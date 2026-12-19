@@ -24,12 +24,25 @@
 // is the segmented control on top, the default transition options are NSViewControllerTransitionAllowUserInteraction,
 // the title propagation is on, the tab view that the controller makes for itself has no tabs and no border, the
 // controller's view is a plain view holding the tab view, and the first tab added is selected.
+// The error cases and the title were observed on macOS 26.1 (tier 2, black-box probes tabsvc-11, -12 and -14, run
+// headless; not yet repeated on 26.7.3): a nil item, an index outside 0...count, an item without a view controller, an
+// item whose view controller is not a child of the controller, and a selected index outside -1...count-1 all raise
+// NSInternalInconsistencyException; adding an item twice, or a second item for a view controller that already has
+// one, is ignored; the selected index -1 deselects while the view is not loaded (tabsvc-11) and leaves the selection
+// as it was once it is (macOS 26.1, t1b-out.txt:3: index 0, tab view selection and title unchanged); the title that follows the selected tab is not stored (it is the
+// own title when one was set, else the selected child's title while propagation is on, else nil).
 
 #import <AppKit/NSTabViewController.h>
 #import <AppKit/NSTabViewItem.h>
 #import <AppKit/NSView.h>
 
-enum { TabFlagNoPropagation = 1 };
+enum { TabFlagNoPropagation = 1, TabFlagInsertingItem = 2 };
+
+static void tabViewControllerRequire(BOOL condition, NSString *description) {
+    if (!condition)
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"Invalid parameter not satisfying: %@", description];
+}
 
 @implementation NSTabViewController
 
@@ -64,6 +77,14 @@ enum { TabFlagNoPropagation = 1 };
 
 - (void) setTransitionOptions: (NSViewControllerTransitionOptions) options {
     _transitionOptions = options;
+}
+
+- (NSString *) title {
+    NSString *own = [super title];
+
+    if (own != nil || (_flags & TabFlagNoPropagation))
+        return own;
+    return [[[_tabView selectedTabViewItem] viewController] title];
 }
 
 - (BOOL) canPropagateSelectedChildViewControllerTitle {
@@ -136,29 +157,70 @@ enum { TabFlagNoPropagation = 1 };
 }
 
 - (void) insertTabViewItem: (NSTabViewItem *) item atIndex: (NSInteger) index {
-    if (item == nil)
+    tabViewControllerRequire(item != nil, @"tabViewItem != nil");
+    tabViewControllerRequire(index >= 0 && index <= (NSInteger) [_tabViewItems count],
+                             @"index <= [[_privateData tabViewItems] count] && index >= 0");
+    tabViewControllerRequire([item viewController] != nil, @"[tabViewItem viewController] != nil");
+    if ([self tabViewItemForViewController: [item viewController]] != nil)
         return;
-    if (index < 0 || index > (NSInteger) [_tabViewItems count])
-        [NSException raise: NSRangeException
-                    format: @"-[NSTabViewController insertTabViewItem:atIndex:]: index %ld is out of range",
-                            (long) index];
-    [_tabViewItems insertObject: item atIndex: index];
-    if ([item viewController] != nil)
+    // -insertChildViewController:atIndex: makes an item for every child that has none; this one has its item.
+    _flags |= TabFlagInsertingItem;
+    @try {
         [self insertChildViewController: [item viewController] atIndex: index];
+    } @finally {
+        _flags &= ~TabFlagInsertingItem;
+    }
+    [_tabViewItems insertObject: item atIndex: index];
     [[self tabView] insertTabViewItem: item atIndex: index];
 }
 
-- (void) removeTabViewItem: (NSTabViewItem *) item {
-    NSUInteger index = [_tabViewItems indexOfObjectIdenticalTo: item];
-
-    if (index == NSNotFound)
+// Items and children are one list (every item has a view controller, and a controller has one item), so an item's
+// index is its controller's index. On macOS 26.1 (probe tabsvc-13) a child added to the controller gets an item, and
+// a child that leaves it (removeChildViewControllerAtIndex:, removeFromParentViewController, a move to another
+// parent) takes its item along (tabsvc-12, "A's controller removed from its parent").
+- (void) insertChildViewController: (NSViewController *) child atIndex: (NSInteger) index {
+    tabViewControllerRequire(child != nil, @"childViewController != nil");
+    tabViewControllerRequire(index >= 0 && index <= (NSInteger) [[self childViewControllers] count],
+                             @"index <= [[self childViewControllers] count] && index >= 0");
+    if (_flags & TabFlagInsertingItem) {
+        [super insertChildViewController: child atIndex: index];
         return;
-    [item retain];
-    [_tabViewItems removeObjectAtIndex: index];
-    if ([item viewController] != nil && [[item viewController] parentViewController] == self)
-        [[item viewController] removeFromParentViewController];
-    [[self tabView] removeTabViewItem: item];
+    }
+    if ([child parentViewController] == self)
+        return;
+    [super insertChildViewController: child atIndex: index];
+    NSTabViewItem *item = [NSTabViewItem tabViewItemWithViewController: child];
+    [_tabViewItems insertObject: item atIndex: index];
+    [[self tabView] insertTabViewItem: item atIndex: index];
+}
+
+- (void) removeChildViewControllerAtIndex: (NSInteger) index {
+    tabViewControllerRequire(index >= 0 && index < (NSInteger) [[self childViewControllers] count],
+                             @"index < [[self childViewControllers] count] && index >= 0");
+    NSTabViewItem *item = [[self tabViewItemForViewController: [[self childViewControllers] objectAtIndex: index]] retain];
+
+    // macOS 26.1, view not loaded (probe tabsvc-13:37-40): removing the selected first of several items selects the
+    // last one, where the tab view would select the second. Every other removal follows the tab view's rule, previous
+    // else next, which fits the loaded data points (t2c-out.txt:4 and :6, tests/appkit-tab-view-controller.m test_remove)
+    // and tabsvc-11:94-97.
+    if (item != nil && item == [_tabView selectedTabViewItem] && index == 0 && [_tabViewItems count] > 1 &&
+        ![self isViewLoaded])
+        [_tabView selectTabViewItem: [_tabViewItems lastObject]];
+    [super removeChildViewControllerAtIndex: index];
+    if (item != nil) {
+        [_tabViewItems removeObjectIdenticalTo: item];
+        [[self tabView] removeTabViewItem: item];
+    }
     [item release];
+}
+
+- (void) removeTabViewItem: (NSTabViewItem *) item {
+    tabViewControllerRequire(item != nil, @"tabViewItem != nil");
+    tabViewControllerRequire([[item viewController] parentViewController] == self,
+                             @"[[tabViewItem viewController] parentViewController] == self");
+    if ([_tabViewItems indexOfObjectIdenticalTo: item] == NSNotFound)
+        return;
+    [[item viewController] removeFromParentViewController];
 }
 
 - (NSTabViewItem *) tabViewItemForViewController: (NSViewController *) viewController {
@@ -175,8 +237,15 @@ enum { TabFlagNoPropagation = 1 };
 }
 
 - (void) setSelectedTabViewItemIndex: (NSInteger) index {
-    if (index >= 0 && index < (NSInteger) [_tabViewItems count])
-        [[self tabView] selectTabViewItemAtIndex: index];
+    NSInteger count = [_tabViewItems count];
+
+    if (index < -1 || index >= count)
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"Selected index (%ld) is outside of the valid bounds (0 - %ld)", (long) index,
+                            (long) count];
+    if (index < 0 && [self isViewLoaded])
+        return;
+    [[self tabView] selectTabViewItem: index < 0 ? nil : [_tabViewItems objectAtIndex: index]];
 }
 
 #pragma mark NSTabViewDelegate
@@ -189,8 +258,6 @@ enum { TabFlagNoPropagation = 1 };
 }
 
 - (void) tabView: (NSTabView *) tabView didSelectTabViewItem: (NSTabViewItem *) item {
-    if ([self canPropagateSelectedChildViewControllerTitle] && [item viewController] != nil)
-        [self setTitle: [[item viewController] title]];
 }
 
 - (void) tabViewDidChangeNumberOfTabViewItems: (NSTabView *) tabView {
