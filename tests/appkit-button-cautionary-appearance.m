@@ -2,8 +2,7 @@
  * Copyright (C) 2026 Lubos Dolezel
  *
  * SwiftUI's button sends -_setUsesCautionaryAppearanceWhenActionIsDestructive: and -_baselineOffsetsAtSize: to its
- * NSButton. The flag is stored and read back (no drawing change); the baselines are the button's own first and last
- * text baselines, as _NSConstraintBasedLayoutHostingView answers them.
+ * NSButton. The flag is stored and read back (no drawing change); the baselines follow the size asked for, as macOS 26.7.3 answers them.
  *
  * Usage: appkit-button-cautionary-appearance
  * Prints PASS/FAIL lines; exit status 1 on failure. No ARC.
@@ -36,6 +35,13 @@ int main(void)
 
 	NSButton *button = [[[NSButton alloc] initWithFrame: NSMakeRect(0, 0, 100, 24)] autorelease];
 	[button setTitle: @"Delete"];
+	// The baselines are answered for a button laid out in a window (macOS 26.7.3 answers a placeholder for one that is not).
+	NSWindow *window = [[[NSWindow alloc] initWithContentRect: NSMakeRect(0, 0, 400, 300)
+	                                                styleMask: NSWindowStyleMaskTitled
+	                                                  backing: NSBackingStoreBuffered
+	                                                    defer: YES] autorelease];
+	[[window contentView] addSubview: button];
+	[window layoutIfNeeded];
 
 	BOOL setter = [button respondsToSelector: @selector(_setUsesCautionaryAppearanceWhenActionIsDestructive:)];
 	BOOL getter = [button respondsToSelector: @selector(_usesCautionaryAppearanceWhenActionIsDestructive)];
@@ -53,11 +59,15 @@ int main(void)
 	}
 
 	if (baseline) {
-		BaselineOffsets b = [button _baselineOffsetsAtSize: NSMakeSize(100, 24)];
-		expect(isfinite(b.firstTextBaseline) && isfinite(b.lastTextBaseline), "baselines are finite");
-		expect(b.firstTextBaseline == [button firstBaselineOffsetFromTop]
-			&& b.lastTextBaseline == [button lastBaselineOffsetFromBottom],
-			"baselines are the button's own first and last baselines");
+		// macOS 26.7.3: the first baseline is the button's own and the two offsets add up to the height asked for.
+		const CGFloat heights[] = { 24, 30, 80 };
+		for (int i = 0; i < 3; i++) {
+			BaselineOffsets b = [button _baselineOffsetsAtSize: NSMakeSize(100, heights[i])];
+			expect(isfinite(b.firstTextBaseline) && isfinite(b.lastTextBaseline), "baselines are finite");
+			expect(b.firstTextBaseline == [button firstBaselineOffsetFromTop], "the first baseline is the button's own");
+			expect(fabs(b.firstTextBaseline + b.lastTextBaseline - heights[i]) < 0.001,
+				"the first and last baselines add up to the height asked for");
+		}
 	}
 
 	[pool drain];

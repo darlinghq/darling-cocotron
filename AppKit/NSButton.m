@@ -648,12 +648,14 @@ static char cautionaryAppearanceKey;
     return [objc_getAssociatedObject(self, &cautionaryAppearanceKey) boolValue];
 }
 
-// Same struct and meaning as _NSConstraintBasedLayoutHostingView: the view's own first and last text baselines.
+// Same struct and meaning as _NSConstraintBasedLayoutHostingView: the first and last text baselines the button would
+// have at the given size. As on macOS 26.7.3, the two offsets always add up to the height asked for (the last baseline
+// is measured from the bottom, the first from the top), so the last one follows the size and the first one is the
+// button's own.
 - (_NSBaselineOffset) _baselineOffsetsAtSize: (NSSize) size {
-    // QUIRK: size is ignored; the baselines come from the current bounds, as in NSControl.
     _NSBaselineOffset offsets;
     offsets.firstTextBaseline = [self firstBaselineOffsetFromTop];
-    offsets.lastTextBaseline = [self lastBaselineOffsetFromBottom];
+    offsets.lastTextBaseline = size.height - offsets.firstTextBaseline;
     return offsets;
 }
 
