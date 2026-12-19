@@ -209,6 +209,18 @@ int main(void) {
         expectTrue(near(flagged->measured.width, 77) && near(flagged->measured.height, 33) && flagged->updatesAtMeasure == 2,
                    "fittingSize from -layout of an existing flagged subview is 77x33 after two updates");
 
+        // macOS 26.1 (X45): after the pass the added subview is still 0x0 at the origin (no second solve), the
+        // existing one is 77x33, neither is flagged for an update, and a second layout call changes nothing.
+        NSRect freshFrame = fresh->sub.frame, flaggedFrame = flagged->sub.frame;
+        expectTrue(NSEqualRects(freshFrame, NSMakeRect(0, 0, 0, 0)) && !fresh->sub.needsUpdateConstraints,
+                   "the subview added in -layout ends 0x0 at the origin with no update pending");
+        expectTrue(NSEqualRects(flaggedFrame, NSMakeRect(0, 0, 77, 33)) && !flagged->sub.needsUpdateConstraints,
+                   "the existing subview flagged in -layout ends 77x33 at the origin with no update pending");
+        [fresh layoutSubtreeIfNeeded];
+        [flagged layoutSubtreeIfNeeded];
+        expectTrue(NSEqualRects(fresh->sub.frame, freshFrame) && NSEqualRects(flagged->sub.frame, flaggedFrame),
+                   "a second layoutSubtreeIfNeeded leaves both frames unchanged");
+
         // Measuring a stack view twice gives the same size: fittingSize adds no growth through the stack's own updates.
         NSStackView *stack = [[NSStackView alloc] initWithFrame: NSMakeRect(0, 0, 10, 10)];
         stack.orientation = NSUserInterfaceLayoutOrientationHorizontal;

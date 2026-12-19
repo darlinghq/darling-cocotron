@@ -3296,7 +3296,8 @@ static char inputContextKey;
 
 // A view that adds constraints in -updateConstraints measures zero until that phase has run, so run it first.
 // Also runs inside -layout callbacks (macOS 26.1, P12b). Skipped for a view in -updateConstraints or an ancestor
-// of one: macOS recurses without limit there (P12c), this stops it.
+// of one. macOS recurses without limit both when a view re-flags and measures itself and when it measures an
+// ancestor (P12c, X45); this guard stops that. Darling-only, so no test asserts it.
 - (NSSize) fittingSize {
     BOOL updating = NO;
     for (UpdatingView *u = updatingViews; u && !updating; u = u->outer)
