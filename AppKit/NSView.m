@@ -1377,7 +1377,9 @@ static inline void buildTransformsIfNeeded(NSView *self) {
 }
 
 - (NSInteger) _vibrantBlendingStyleForSubtree {
-    return 0;
+    // Set by -_setVibrantBlendingStyleForSubtree: in NSView+SwiftUIHosting.m, keyed by that selector.
+    NSNumber *style = objc_getAssociatedObject(self, @selector(_setVibrantBlendingStyleForSubtree:));
+    return [style integerValue];
 }
 
 - (BOOL) _hasSolariumAppearance {
