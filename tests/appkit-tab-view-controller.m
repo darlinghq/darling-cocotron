@@ -130,7 +130,6 @@ static void test_items_and_children(void) {
     CHECK([c selectedTabViewItemIndex] == 1 && [[c title] isEqual: @"A"]);
 }
 
-// macOS 26.1, probe tabsvc-11 (view not loaded): -1 deselects the controller, and the title goes with it.
 @interface LoggingController : NSTabViewController {
 @public
     NSMutableArray *asked;
@@ -164,6 +163,7 @@ static void test_untitled_label(void) {
     CHECK([[makeItem([[NSViewController alloc] init]) label] isEqual: @"NSViewController"]);
 }
 
+// macOS 26.1, probe tabsvc-11 (view not loaded): -1 deselects the controller, and the title goes with it.
 static void test_deselect_unloaded(void) {
     NSTabViewController *c = [[NSTabViewController alloc] init];
     [c addTabViewItem: makeItem(makeChild(@"A"))];

@@ -248,6 +248,8 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
 // only, never about a neighbour that would take over (tabsvc-18-delegate-out.txt:45-47: Z, A, B, D with B selected asks
 // 'B' and not 'D'). Removing the selected item last gives no neighbour to ask. Not reproduced: the delegate is asked
 // 'B' twice there and Darling asks it once or not at all; no single rule that also yields the count was found.
+// Also unreproduced: with the selected item in the new list the list is re-added, so NSTabView selects its first item and
+// the old selection is then restored, and a delegate is asked about both; tabsvc-12-items-out.txt:67-69 does not log the delegate.
 - (void) setTabViewItems: (NSArray *) items {
     NSArray *current = [EX->_tabViewItems copy];
     NSTabViewItem *selected = [[self _selectedItem] retain];
