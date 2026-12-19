@@ -1179,6 +1179,12 @@ static NSArray *onScreenWindowDescriptions(void) {
     [delegate release];
     objc_storeWeak((id *) &NS_EXTRA(NSWindow, self)->_windowController, nil);
     objc_storeWeak(&NS_EXTRA(NSWindow, self)->_appearanceSource, nil);
+    // The toolbar does not retain its window; one that outlives this window (another owner
+    // holds it, or toolbars with one identifier follow each other's appearance) must not
+    // keep reaching the freed window.
+    [_toolbar _setWindow: nil];
+    [_toolbar release];
+    _toolbar = nil;
     [_backgroundView setNextResponder: nil];
     [_backgroundView _setWindow: nil];
     [self _dropPendingCursorRects];
@@ -3404,10 +3410,10 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     if (![self isVisible] || [self isMiniaturized])
         return NO;
     // Absorb any setViewsNeedDisplay:YES from _fitContentSizeToConstraints's resize;
-    // layoutSubtreeIfNeeded and drawing right after serve it in this cycle.
+    // -layoutIfNeeded and drawing right after serve it in this cycle.
     if (clearAfterFit)
         [self setViewsNeedDisplay: NO];
-    [_backgroundView layoutSubtreeIfNeeded];
+    [self layoutIfNeeded];
     return [self isVisible] && ![self isMiniaturized];
 }
 
@@ -3433,7 +3439,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 }
 
 - (void) updateConstraintsIfNeeded {
-    [_contentView updateConstraintsForSubtreeIfNeeded];
+    [(_backgroundView != nil ? _backgroundView : _contentView) updateConstraintsForSubtreeIfNeeded];
 }
 
 /* Resizes the window to the size its content view's constraints ask for. The window resists
@@ -3479,8 +3485,8 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 // A display cycle of the window: the constraints and the layout of a window on screen are brought up to date before
 // it draws, so the views it draws have their frames. Ordering a window in draws it at once, and with the same cycle:
 // a view whose needsLayout was set before then is laid out without another event or display request.
-// Test: tests/appkit-collection-view-scroll-position-none.m (a collection view set up before the window is ordered
-// front gets its content size).
+// Goes through -layoutIfNeeded so overrides and swizzles run in the cycle, as on macOS 26.1 (Mac probe X39).
+// Tests: tests/appkit-collection-view-scroll-position-none.m, tests/appkit-window-layout-if-needed.m
 - (void) _layoutAndDisplayIfNeeded {
     // Runs for a window that asked for a cycle (NSApplication calls this for every window at each wakeup); an app's own
     // setViewsNeedDisplay:NO means no cycle, layout included. The flag is cleared before the cycle so a request made during
@@ -3522,10 +3528,19 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     }
 }
 
+// Lays out the entire window view tree (including titlebar/toolbar views under _backgroundView,
+// as observed on macOS 26.1 in Mac probe X39). Constraint updates run via _fitContentSizeToConstraints
+// (or directly when _contentView is nil or the window is miniaturized) and layoutSubtreeIfNeeded only
+// when layout inputs changed, keeping idle display cycles O(1).
 - (void) layoutIfNeeded {
+    NSView *root = _backgroundView != nil ? _backgroundView : _contentView;
     [self _fitContentSizeToConstraints];
-    [self updateConstraintsIfNeeded];
-    [_contentView layoutSubtreeIfNeeded];
+    if ((_contentView == nil || [self isMiniaturized]) &&
+        root != nil &&
+        DarlingLayoutLastGeneration(root, DarlingLayoutKindLayout) != DarlingLayoutGeneration()) {
+        [self updateConstraintsIfNeeded];
+    }
+    [root layoutSubtreeIfNeeded];
 }
 
 - (void) display {
@@ -5259,6 +5274,27 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 }
 
 - (void) _setTabbedFullHeightSidebarsAreIndependent: (BOOL) independent {
+}
+
+// QUIRK: sent by Xcode 26.3 to its windows (previously an unrecognized selector). The semantics are inferred from the
+// selector names and observed calls; no vendor code was read. The direction is stored in the slot the public
+// -keyViewSelectionDirection reads, the restoration flag is only stored, and the display preference of
+// -_setFrameFromString:preferActiveDisplay: is ignored because the frame string is applied as given.
+// Test: tests/appkit-window-private-setters.m
+- (void) _setKeyViewSelectionDirection: (NSSelectionDirection) direction {
+    NS_EXTRA(NSWindow, self)->_keyViewSelectionDirection = direction;
+}
+
+- (BOOL) _isPerformingRestoration {
+    return NS_EXTRA(NSWindow, self)->_isPerformingRestoration;
+}
+
+- (void) _setIsPerformingRestoration: (BOOL) performing {
+    NS_EXTRA(NSWindow, self)->_isPerformingRestoration = performing;
+}
+
+- (void) _setFrameFromString: (NSString *) value preferActiveDisplay: (BOOL) preferActive {
+    [self setFrameFromString: value];
 }
 
 - (void) setShowsContentSeparator: (BOOL) shows forEdge: (NSRectEdge) edge {

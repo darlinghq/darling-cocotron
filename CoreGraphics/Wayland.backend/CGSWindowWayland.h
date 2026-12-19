@@ -68,6 +68,7 @@ struct CGSWaylandPresentBuffer {
     uint32_t format;      // wl_shm format, used to reuse a matching buffer
     BOOL busy;            // attached and not yet released by the compositor
     BOOL explicitSync;    // committed with a release point: the compositor sends no wl_buffer.release for it
+    CGRect dirty;         // backing-pixel region not yet copied into this slot; CGRectNull when up to date
 };
 
 typedef enum {

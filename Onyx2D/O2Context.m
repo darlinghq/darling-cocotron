@@ -1063,10 +1063,45 @@ uint32_t O2ContextGetFontSmoothingStyle(O2ContextRef self) {
     return [O2ContextCurrentGState(self) fontSmoothingStyle];
 }
 
+void O2ContextSetFontRenderingStyle(O2ContextRef self, uint32_t style) {
+    if (self == nil)
+        return;
+
+    [O2ContextCurrentGState(self) setFontRenderingStyle: style];
+}
+
+uint32_t O2ContextGetFontRenderingStyle(O2ContextRef self) {
+    if (self == nil)
+        return 0;
+
+    return [O2ContextCurrentGState(self) fontRenderingStyle];
+}
+
+void O2ContextSetFontSmoothingBackgroundColor(O2ContextRef self, O2ColorRef color) {
+    if (self == nil)
+        return;
+
+    [O2ContextCurrentGState(self) setFontSmoothingBackgroundColor: color];
+}
+
+O2ColorRef O2ContextGetFontSmoothingBackgroundColor(O2ContextRef self) {
+    if (self == nil)
+        return NULL;
+
+    return [O2ContextCurrentGState(self) fontSmoothingBackgroundColor];
+}
+
 void O2ContextSetLineWidth(O2ContextRef self, O2Float width) {
     if (self == nil)
         return;
 
+    // QUIRK: a negative line width strokes like a width of 1 (not like its absolute value, and not
+    // nothing). Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2): lines and
+    // closed paths stroked with widths -2, -1 and -0.5 give the same pixels as a width of 1, while a
+    // width of 0 strokes nothing.
+    // Test: cg-negative-line-width (a quirk test)
+    if (width < 0)
+        width = 1;
     O2GStateSetLineWidth(O2ContextCurrentGState(self), width);
 }
 

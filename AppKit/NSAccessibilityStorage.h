@@ -95,6 +95,21 @@ __attribute__((visibility("hidden"))) void _NSAccessibilityLegacySetAttributeVal
     ACCESSIBILITY_STORED_OBJECT(NSArray *, accessibilitySelectedChildren,                           \
                                 setAccessibilitySelectedChildren:,                                  \
                                 NSAccessibilitySelectedChildrenAttribute)                           \
+    ACCESSIBILITY_STORED_OBJECT(NSArray *, accessibilityRows, setAccessibilityRows:,               \
+                                NSAccessibilityRowsAttribute)                                       \
+    ACCESSIBILITY_STORED_OBJECT(NSArray *, accessibilityColumns, setAccessibilityColumns:,          \
+                                NSAccessibilityColumnsAttribute)                                    \
+    ACCESSIBILITY_STORED_BOOL(isAccessibilityHidden, setAccessibilityHidden:,                       \
+                              NSAccessibilityHiddenAttribute)                                       \
+    - (NSInteger) accessibilityOrientation {                                                        \
+        id value = _NSAccessibilityStoredObject(self, NSAccessibilityOrientationAttribute, nil);    \
+        return value ? [value integerValue]                                                         \
+                     : NSAccessibilityOrientationUnknown;                                           \
+    }                                                                                               \
+    - (void) setAccessibilityOrientation: (NSInteger) value {                                       \
+        _NSAccessibilitySetStoredValue(self, NSAccessibilityOrientationAttribute,                   \
+                                       [NSNumber numberWithInteger: value]);                        \
+    }                                                                                               \
     ACCESSIBILITY_STORED_OBJECT(NSArray *, accessibilityVisibleChildren,                            \
                                 setAccessibilityVisibleChildren:,                                   \
                                 NSAccessibilityVisibleChildrenAttribute)                            \

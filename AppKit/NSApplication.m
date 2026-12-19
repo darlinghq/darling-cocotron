@@ -1874,6 +1874,24 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
     return NS_EXTRA(NSApplication, self)->_finishedLaunching;
 }
 
+// Private. An application sends isRunningTest and then isLaunchedForTesting to its NSApplication subclass at launch (a launch that
+// answers neither raises an unrecognized selector exception and the app goes on without finishing its startup). Neither
+// the subclass nor anything it inherits defines them; nothing public documents either name. GUESS: both are test
+// environment probes, and an app that is not under a test harness answers NO. A category an application framework defines
+// on NSApplication normally replaces these (the order in which categories of different images attach is undefined).
+- (BOOL) isRunningTest {
+    return NO;
+}
+
+- (BOOL) isLaunchedForTesting {
+    return NO;
+}
+
+// GUESS: private selector an application sends once its launch is done (caught as unrecognized in a run); there is no launch
+// bookkeeping to complete here.
+- (void) markAppLaunchComplete {
+}
+
 - (void) finishLaunching {
     // The launch notifications are delivered once. Applications may call
     // this themselves before -run, which calls it as well.

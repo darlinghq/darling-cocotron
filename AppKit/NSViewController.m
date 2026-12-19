@@ -283,6 +283,11 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
     if (path == nil && !named)
         [NSException raise: NSInternalInconsistencyException
                     format: @"-[%@ loadView] could not load the \"(null)\" nib.", [self class]];
+    // An explicit nibName with no such nib raises too (probe P16 case E, macOS 26.1).
+    if (path == nil)
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"-[NSNib _initWithNibNamed:bundle:options:] could not load the nib '%@' in bundle %@.",
+                            name, bundle];
 
     NSMutableDictionary *nameTable = [NSMutableDictionary dictionaryWithObject: self forKey: NSNibOwner];
     NSDictionary *external = NS_EXTRA(NSViewController, self)->_externalObjectsTableForViewLoading;
@@ -291,10 +296,6 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
         id object = [external objectForKey: key];
         [nameTable setObject: object == [NSNull null] ? self : object forKey: key];
     }
-
-    if (path == nil)
-        NSLog(@"NSViewController unable to find nib named %@, bundle=%@", name,
-              bundle);
 
     // The path is resolved already; the bundle still supplies the nib's resources.
     [bundle _loadNibAtPath: path externalNameTable: nameTable withZone: NULL];

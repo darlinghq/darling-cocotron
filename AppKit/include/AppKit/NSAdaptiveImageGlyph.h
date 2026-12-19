@@ -29,6 +29,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 @end
 
+// Carried only by U+FFFC characters (probe X28).
+APPKIT_EXPORT NSAttributedStringKey const NSAdaptiveImageGlyphAttributeName;
+
 @interface NSAttributedString (NSAttributedStringAdaptiveImageGlyphConveniences)
 + (instancetype)attributedStringWithAdaptiveImageGlyph:(NSAdaptiveImageGlyph *)adaptiveImageGlyph attributes:(NSDictionary<NSAttributedStringKey, id> *)attributes;
 @end

@@ -2229,6 +2229,9 @@ static const CGFloat kTitleStripHeight = 22;
         _uiActivated = activated;
         if (activated) {
             [self bumpOrder];
+            // The compositor made a toplevel of the process the active one: the process has the focus, as a keyboard
+            // enter would tell. A seat that has no keyboard (yet) never sends that enter.
+            _CGSNativeFocusReport(YES);
             // Only the change to activated shows a restore: a configure that repeats the state of a window that was active
             // when it was minimized may already be on its way.
             [self endMinimized];

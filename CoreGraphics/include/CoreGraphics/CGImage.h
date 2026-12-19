@@ -92,13 +92,7 @@ typedef CF_ENUM(uint32_t, CGImagePixelFormatInfo) {
     kCGImagePixelFormatRGBCIF10 = (4 << 16),
 };
 
-// DARLING: SDK consumers get the struct tag macOS's SDK has, which code that
-// forward-declares the type relies on; Darling's own build keeps its own.
-#ifdef DARLING
-typedef struct CF_BRIDGED_TYPE(id) O2Image *CGImageRef;
-#else
 typedef struct CF_BRIDGED_TYPE(id) CGImage *CGImageRef;
-#endif
 
 CF_IMPLICIT_BRIDGING_ENABLED
 

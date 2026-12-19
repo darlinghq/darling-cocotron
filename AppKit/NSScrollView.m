@@ -157,6 +157,13 @@ static const char NSScrollViewMotionKey;
 - (void) _scrollWheelImmediately: (NSEvent *) event;
 @end
 
+// Declared before the first use: a compiler that does not look ahead in the implementation takes a method it has not
+// seen yet for one that returns an object, not a rectangle.
+@interface NSScrollView (NSScrollViewFindBarInternal)
+- (NSRect) _borderInsetBounds;
+- (NSRect) headerClipViewFrame;
+@end
+
 @implementation NSScrollViewMotion
 - (void) stop {
     [timer invalidate];
@@ -527,7 +534,63 @@ static Class _rulerViewClass = nil;
         [_horizontalScroller removeFromSuperview];
 }
 
+// How much room the find bar takes while it is shown: its frame's height.
+- (CGFloat) _findBarHeight {
+    NSView *bar = NS_EXTRA(NSScrollView, self)->_findBarView;
+
+    // The bar of a finder that is gone is no longer in the view.
+    return NS_EXTRA(NSScrollView, self)->_findBarVisible && [bar superview] == self ? [bar frame].size.height : 0;
+}
+
+// Above the horizontal ruler and below the content the bar is cut off the area everything else is laid out in.
+// Above the content it is only cut off the area of the content, by the methods that place it.
+- (CGFloat) _findBarHeightAboveContent {
+    return NS_EXTRA(NSScrollView, self)->_findBarPosition == NSScrollViewFindBarPositionAboveContent
+            ? [self _findBarHeight] : 0;
+}
+
+- (NSRect) findBarFrame {
+    NSRect bounds = [self _borderInsetBounds];
+    CGFloat height = [self _findBarHeight];
+
+    switch (NS_EXTRA(NSScrollView, self)->_findBarPosition) {
+    case NSScrollViewFindBarPositionAboveHorizontalRuler:
+        break;
+    case NSScrollViewFindBarPositionAboveContent:
+        if ([self rulersVisible] && [self hasHorizontalRuler])
+            bounds.origin.y += [NS_EXTRA(NSScrollView, self)->_horizontalRuler requiredThickness];
+        if ([self _headerView] != nil)
+            bounds.origin.y += [self headerClipViewFrame].size.height;
+        break;
+    case NSScrollViewFindBarPositionBelowContent:
+        bounds.origin.y = NSMaxY(bounds) - height;
+        break;
+    }
+    bounds.size.height = height;
+
+    return bounds;
+}
+
 - (NSRect) insetBounds {
+    NSRect bounds = [self _borderInsetBounds];
+    CGFloat height = [self _findBarHeight];
+
+    switch (NS_EXTRA(NSScrollView, self)->_findBarPosition) {
+    case NSScrollViewFindBarPositionAboveHorizontalRuler:
+        bounds.origin.y += height;
+        bounds.size.height -= height;
+        break;
+    case NSScrollViewFindBarPositionAboveContent:
+        break;
+    case NSScrollViewFindBarPositionBelowContent:
+        bounds.size.height -= height;
+        break;
+    }
+
+    return bounds;
+}
+
+- (NSRect) _borderInsetBounds {
     NSRect bounds = [self bounds];
 
     switch (NS_EXTRA(NSScrollView, self)->_borderType) {
@@ -646,6 +709,8 @@ static Class _rulerViewClass = nil;
 - (NSRect) verticalRulerFrame {
     NSRect result = [self insetBounds];
 
+    result.origin.y += [self _findBarHeightAboveContent];
+    result.size.height -= [self _findBarHeightAboveContent];
     result.size.width = [NS_EXTRA(NSScrollView, self)->_verticalRuler requiredThickness];
     if ([self rulersVisible] && [self hasHorizontalRuler]) {
         // The vertical ruler is positioned below the horizontal ruler
@@ -679,6 +744,8 @@ static Class _rulerViewClass = nil;
         result.origin.y += [self headerClipViewFrame].size.height;
         result.size.height -= [self headerClipViewFrame].size.height;
     }
+    result.origin.y += [self _findBarHeightAboveContent];
+    result.size.height -= [self _findBarHeightAboveContent];
 
     return result;
 }
@@ -703,6 +770,8 @@ static Class _rulerViewClass = nil;
         result.origin.y += [NS_EXTRA(NSScrollView, self)->_horizontalRuler requiredThickness];
         result.size.height -= [NS_EXTRA(NSScrollView, self)->_horizontalRuler requiredThickness];
     }
+    result.origin.y += [self _findBarHeightAboveContent];
+    result.size.height -= [self _findBarHeightAboveContent];
     if (!(result.size.height >= 0))
         result.size.height = 0;
 
@@ -791,6 +860,14 @@ static Class _rulerViewClass = nil;
     return NS_EXTRA(NSScrollView, self)->_allowedPocketEdges;
 }
 
+- (void) setHasBottomShadow: (BOOL) flag {
+    NS_EXTRA(NSScrollView, self)->_hasBottomShadow = flag;
+}
+
+- (BOOL) hasBottomShadow {
+    return NS_EXTRA(NSScrollView, self)->_hasBottomShadow;
+}
+
 - (void) dealloc {
     NSScrollViewMotion *motion = objc_getAssociatedObject(self, &NSScrollViewMotionKey);
     if (motion != nil) {
@@ -809,6 +886,7 @@ static Class _rulerViewClass = nil;
     [NS_EXTRA(NSScrollView, self)->_horizontalRuler release];
     [NS_EXTRA(NSScrollView, self)->_verticalRuler release];
     [NS_EXTRA(NSScrollView, self)->_backgroundColor release];
+    [NS_EXTRA(NSScrollView, self)->_findBarView release];
     NS_EXTRA_FREE(NSScrollView, self);
     [super dealloc];
 }
@@ -1356,11 +1434,61 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
     NS_EXTRA(NSScrollView, self)->_allowsMagnification = value;
 }
 
+- (NSView *) findBarView {
+    return NS_EXTRA(NSScrollView, self)->_findBarView;
+}
+
+- (void) setFindBarView: (NSView *) view {
+    NSView *old = NS_EXTRA(NSScrollView, self)->_findBarView;
+
+    if (view == old)
+        return;
+    NS_EXTRA(NSScrollView, self)->_findBarView = [view retain];
+    [old removeFromSuperview];
+    [old release];
+    if (NS_EXTRA(NSScrollView, self)->_findBarVisible && view != nil)
+        [self addSubview: view];
+    [self tile];
+}
+
+- (BOOL) isFindBarVisible {
+    return NS_EXTRA(NSScrollView, self)->_findBarVisible;
+}
+
+- (void) setFindBarVisible: (BOOL) visible {
+    NSView *bar = NS_EXTRA(NSScrollView, self)->_findBarView;
+
+    if (visible == NS_EXTRA(NSScrollView, self)->_findBarVisible)
+        return;
+    NS_EXTRA(NSScrollView, self)->_findBarVisible = visible;
+    if (visible)
+        [self addSubview: bar];
+    else
+        [bar removeFromSuperview];
+    [self tile];
+}
+
+- (NSScrollViewFindBarPosition) findBarPosition {
+    return NS_EXTRA(NSScrollView, self)->_findBarPosition;
+}
+
+- (void) setFindBarPosition: (NSScrollViewFindBarPosition) position {
+    NS_EXTRA(NSScrollView, self)->_findBarPosition = position;
+    [self tile];
+}
+
+- (void) findBarViewDidChangeHeight {
+    [self tile];
+}
+
 - (void) tile {
     NSRect frame;
 
     [self createHeaderAndCornerViewsIfNeeded];
     [self createRulerViewsIfNeeded];
+
+    if (NS_EXTRA(NSScrollView, self)->_findBarVisible)
+        [NS_EXTRA(NSScrollView, self)->_findBarView setFrame: [self findBarFrame]];
 
     frame = [self headerClipViewFrame];
     [_headerClipView setFrame: frame];

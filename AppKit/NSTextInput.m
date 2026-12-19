@@ -183,6 +183,10 @@ static BOOL isInsertableText(NSString *text) {
     return @"U.S.";
 }
 
++ (NSString *) localeForInputSource: (NSTextInputSourceIdentifier) inputSourceIdentifier {
+    return inputSourceIdentifier != nil ? [[NSLocale currentLocale] localeIdentifier] : nil;
+}
+
 - (NSTextInputSourceIdentifier) selectedKeyboardInputSource {
     return @"com.apple.keylayout.US";
 }

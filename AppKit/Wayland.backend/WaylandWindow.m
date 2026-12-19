@@ -102,9 +102,11 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     _titlebarKind = (_styleMask & NSWindowStyleMaskTitled) ? kCGSToplevelTitlebarStandard : kCGSToplevelTitlebarNone;
     _backingType = (CGSBackingStoreType) [delegate backingType];
     _isOpaque = [delegate isOpaque];
+    _hasShadow = [delegate hasShadow];
     _deviceDictionary = [NSMutableDictionary new];
     _surfaceOutputs = [NSMutableSet new];
     _bufferScale = 1; _renderScale120 = 120;
+    _pendingDamage = CGRectNull;
     _display = [(WaylandDisplay *) [NSDisplay currentDisplay] retain];
     _subwindows = [NSMutableArray new];
 
@@ -159,6 +161,13 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     [super dealloc];
 }
 
+- (void) resetBackingTracking {
+    _pendingDamage = CGRectNull;
+    _pendingDamageFull = NO;
+    _decorationsDirty = NO;
+    _presentedCurrentContext = NO;
+}
+
 - (void) invalidate {
     // Like X11Window, this can run several times.
     if (_invalidated) return;
@@ -166,6 +175,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     [_cgsWindow setToplevelHeldBack: NO];
     [_context release];
     _context = nil;
+    [self resetBackingTracking];
     [_cgsWindow discardPresentedBacking];
 
     [_delegate platformWindowDidInvalidateCGContext: self];
@@ -866,6 +876,11 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     // active, as on macOS, until a window system event shows another client has the focus.
     BOOL wasActivated = _activated;
     _activated = NO;
+    _presentedCurrentContext = NO;
+    if (wasActivated && _clientDecorated) {
+        _decorationsDirty = YES;
+        _pendingDamageFull = YES;
+    }
     if (wasActivated) {
         [_display performAfterDispatchTarget: self action: @selector(deactivationDeferred) object: nil other: nil];
     }
@@ -1081,7 +1096,12 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 // Called when the style mask or the title bar kind of a window change, and when it is shown. On a mapped window
 // the mode is updated and the client-side frame switched on or off right away, keeping the content size.
 - (void) updateDecorationsForStyleMask: (NSUInteger) mask {
+    BOOL maskChanged = _styleMask != mask;
     _styleMask = mask;
+    if (maskChanged && _clientDecorated) {
+        _decorationsDirty = YES;
+        _pendingDamageFull = YES;
+    }
     if (_toplevel == NULL)
         return;
     [self updateDecorationMode];
@@ -1347,11 +1367,15 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 }
 
 - (void) setTitle: (NSString *) title {
+    BOOL changed = (_title != title) && ![_title isEqualToString: title];
     [_title release];
     _title = [title copy];
     [self updateTitle];
-    if (_clientDecorated)
+    if (_clientDecorated && changed) {
+        _decorationsDirty = YES;
+        _pendingDamageFull = YES;
         [self flushBuffer];
+    }
     [_display flush];
 }
 
@@ -1403,6 +1427,8 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
 }
 
 - (void) setOpaque: (BOOL) value {
+    if (_isOpaque != value && _context != nil)
+        _pendingDamageFull = YES;
     _isOpaque = value;
 }
 
@@ -1427,6 +1453,8 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
 }
 
 - (void) setHasShadow: (BOOL) value {
+    if (_hasShadow != value && _context != nil)
+        _pendingDamageFull = YES;
     _hasShadow = value;
 }
 
@@ -1616,6 +1644,7 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     [self updateSubwindows];
     [_context release];
     _context = nil;
+    [self resetBackingTracking];
     [_cgsWindow discardPresentedBacking];
     [_delegate platformWindowDidInvalidateCGContext: self];
     // The window and its views learn of the new scale before they redraw.
@@ -1654,11 +1683,19 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
         _context = [[WaylandDrawingContext alloc] initWithSurface: surface logicalSize: logical
                                                           border: _clientDecorated ? WaylandBorder : 0];
         [surface release];
+        if (_context != nil) {
+            _decorationsDirty = YES;
+            _pendingDamageFull = YES;
+            _pendingDamage = CGRectNull;
+            _presentedCurrentContext = NO;
+        }
     }
     return _context;
 }
 
 - (O2Context *) cgContext {
+    if (_context != nil)
+        _pendingDamageFull = YES;
     return [self createCGContextIfNeeded];
 }
 
@@ -1668,14 +1705,52 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
         [self updateClientDecorationLayout];
         [_context release];
         _context = nil;
+        [self resetBackingTracking];
         [_cgsWindow discardPresentedBacking];
         [_delegate platformWindowDidInvalidateCGContext: self];
     }
 }
 
-- (void) drawDecorations {
-    if (!_clientDecorated || _context == nil)
+- (void) dirtyRect: (CGRect) rect {
+    if (_context == nil || _pendingDamageFull || CGRectIsNull(rect))
         return;
+    if (!isfinite(rect.origin.x) || !isfinite(rect.origin.y) ||
+        !isfinite(rect.size.width) || !isfinite(rect.size.height)) {
+        _pendingDamageFull = YES;
+        return;
+    }
+    if (rect.size.width <= 0 || rect.size.height <= 0)
+        return;
+    O2Surface *surface = [_context surface];
+    if (surface == nil) {
+        _pendingDamageFull = YES;
+        return;
+    }
+    size_t width = O2SurfaceGetWidth(surface);
+    size_t height = O2SurfaceGetHeight(surface);
+    NSSize logical = [self logicalSurfaceSize];
+    if (width == 0 || height == 0 || logical.width <= 0 || logical.height <= 0) {
+        _pendingDamageFull = YES;
+        return;
+    }
+    CGFloat border = _clientDecorated ? WaylandBorder : 0;
+    CGFloat sx = (CGFloat) width / logical.width;
+    CGFloat sy = (CGFloat) height / logical.height;
+    CGFloat px0 = floor((rect.origin.x + border) * sx) - 1.0;
+    CGFloat px1 = ceil((rect.origin.x + rect.size.width + border) * sx) + 1.0;
+    CGFloat py0 = floor((CGFloat) height - (rect.origin.y + rect.size.height + border) * sy) - 1.0;
+    CGFloat py1 = ceil((CGFloat) height - (rect.origin.y + border) * sy) + 1.0;
+    CGRect full = CGRectMake(0, 0, (CGFloat) width, (CGFloat) height);
+    CGRect backingRect = CGRectIntersection(CGRectMake(px0, py0, px1 - px0, py1 - py0), full);
+    if (CGRectIsNull(backingRect) || backingRect.size.width <= 0 || backingRect.size.height <= 0)
+        return;
+    _pendingDamage = CGRectIsNull(_pendingDamage) ? backingRect : CGRectUnion(_pendingDamage, backingRect);
+}
+
+- (void) drawDecorations {
+    if (!_clientDecorated || _context == nil || !_decorationsDirty)
+        return;
+    _pendingDamageFull = YES;
     [NSGraphicsContext saveGraphicsState];
     O2ContextSaveGState(_context);
     @try {
@@ -1701,6 +1776,7 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
            withAttributes: [NSDictionary dictionaryWithObjectsAndKeys: [NSFont systemFontOfSize: 12],
                                                                        NSFontAttributeName, [NSColor blackColor],
                                                                        NSForegroundColorAttributeName, nil]];
+        _decorationsDirty = NO;
     } @finally {
         O2ContextRestoreGState(_context);
         [NSGraphicsContext restoreGraphicsState];
@@ -1719,6 +1795,8 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     if (_context == nil)
         return;
     [self drawDecorations];
+    if (_presentedCurrentContext && !_pendingDamageFull && CGRectIsNull(_pendingDamage))
+        return;
     [self drawShadowEdge];
     O2ContextFlush(_context);
     [self presentBacking];
@@ -1737,16 +1815,22 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     size_t stride = O2SurfaceGetBytesPerRow(surface);
     if (pixels == NULL || width == 0 || height == 0 || stride < width * 4)
         return;
+    CGRect damage = (_pendingDamageFull || !_presentedCurrentContext || CGRectIsNull(_pendingDamage))
+        ? CGRectMake(0, 0, width, height) : _pendingDamage;
     [_cgsWindow setPresentedBackingScale: _renderScale120
                             integerScale: _bufferScale
                              logicalSize: NSSizeToCGSize([self logicalSurfaceSize])];
-    [_cgsWindow presentBackingBytes: pixels
-                              width: width
-                             height: height
-                        bytesPerRow: stride
-                             damage: CGRectMake(0, 0, width, height)
-                             opaque: _isOpaque
-                              owner: _context];
+    if ([_cgsWindow presentBackingBytes: pixels
+                                  width: width
+                                 height: height
+                            bytesPerRow: stride
+                                 damage: damage
+                                 opaque: _isOpaque
+                                  owner: _context]) {
+        _pendingDamage = CGRectNull;
+        _pendingDamageFull = NO;
+        _presentedCurrentContext = YES;
+    }
 }
 
 #pragma mark - Events
@@ -2012,6 +2096,7 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     if (decorationChanged) {
         [_context release];
         _context = nil;
+        [self resetBackingTracking];
         [_cgsWindow discardPresentedBacking];
         [_delegate platformWindowDidInvalidateCGContext: self];
         [self updateSizeLimits];
@@ -2141,6 +2226,10 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         _pendingActivationReports = 0;
     }
     _activated = activated;
+    if (activationChanged && _clientDecorated) {
+        _decorationsDirty = YES;
+        _pendingDamageFull = YES;
+    }
 
     if (firstConfigure || sized || moved || activationChanged || decorationChanged) {
         BOOL reportsActivation = activationChanged && activated;

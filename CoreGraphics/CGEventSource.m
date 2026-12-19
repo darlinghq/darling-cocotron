@@ -19,6 +19,8 @@
 #include "CGEventObjC.h"
 #include <CoreGraphics/CGEventSource.h>
 #include <CoreGraphics/CGSConnection.h>
+#include <CoreGraphics/CGEvent.h>
+#include <CoreGraphics/CoreGraphicsPrivate.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <time.h>
@@ -558,4 +560,26 @@ double _CGSDoubleClickInterval(void)
 		CFRelease(value);
 	}
 	return interval;
+}
+
+// Window server calls that Xcode imports; arguments and results follow what macOS 26.1 did when called with them
+// (probe X81).
+
+// Probe X81: the pointer's global position, the same point CGEventGetLocation reports, with a zero result.
+// GUESS: a NULL point gives kCGErrorIllegalArgument (macOS was not asked).
+CGError CGSGetCurrentCursorLocation(CGSConnectionID connection, CGPoint *location) {
+    if (location == NULL)
+        return kCGErrorIllegalArgument;
+    CGEventRef event = CGEventCreate(NULL);
+    *location = CGEventGetLocation(event);
+    if (event != NULL)
+        CFRelease(event);
+    return kCGErrorSuccess;
+}
+
+// Probe X81: 0 for the button numbers 0, 1 and 2 with no button down, as CGEventSourceButtonState does. What the
+// number means is not known (macOS was only called with no button down). GUESS: it is a CGMouseButton and the result
+// is whether that button is down.
+uint32_t CGSInputButtonState(int button) {
+    return CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState, (CGMouseButton) button) ? 1 : 0;
 }

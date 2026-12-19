@@ -152,6 +152,10 @@ typedef enum {
     WaylandFullscreenTracker _fullscreenTracker;
     BOOL _configureUpdatePending;
     NSUInteger _surfaceGeneration;
+    CGRect _pendingDamage;           // backing-pixel region modified since last present; CGRectNull if none
+    BOOL _pendingDamageFull;         // entire backing needs present (new context, decorations, untracked draw)
+    BOOL _decorationsDirty;          // client-side decorations need redrawing before present
+    BOOL _presentedCurrentContext;   // current _context has been handed to _cgsWindow at least once
 }
 
 - (instancetype) initWithDelegate: (NSWindow *) delegate;

@@ -188,11 +188,9 @@ set(AppKit_sources
 	NSPopUpWindow.m
 	NSScrollView.m
 	NSTextAttachmentCell.m
-	NSViewTextAttachmentCell.m
 	NSBannerView.m
 	NSTabBar.m
 	NSUserInterfaceTheme.m
-	NSPrivateSymbols.m
 	NSInterfaceStyle.m
 	NSFontTypeface.m
 	NSBox.m
@@ -203,6 +201,8 @@ set(AppKit_sources
 
 	NSBrowser.m
 	NSToolTipWindow.m
+	NSToolTipPanel.m
+	NSViewTextAttachmentCell.m
 	NSTitlebarAccessoryViewController.m
 	NSScrollEdgeEffectStyle.m
 	NSImageHintSymbolScale.m
@@ -308,6 +308,7 @@ set(AppKit_sources
 	DarlingLayout.mm
 	DarlingLayoutCatch.cpp
 	NSView.m
+	NSView+SwiftUIHosting.m
 	NSConstraintBasedLayoutHostingView.m
 
 	NSAnimation/NSAnimation.m
@@ -349,7 +350,9 @@ set(AppKit_sources
 	NSPopUpButtonCell.m
 	NSPredicateEditor.m
 	NSFont.m
+	NSTextCheckingController.m
 	NSStringDrawing.m
+	NSViewBackgroundColor.m
 	NSTokenField.m
 
 	NSColor.subproj/NSColor.m

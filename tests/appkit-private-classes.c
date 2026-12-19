@@ -8,15 +8,11 @@
 #include <stdio.h>
 #include <string.h>
 
-static const char *const functions[] = {
-    "_NSNameFromKeyEquivalentString",
-    NULL
-};
+static const char *const functions[] = { NULL };
 static const char *const classes[] = {
     "NSBannerView",
     "NSTabBar",
     "NSUserInterfaceTheme",
-    "NSViewTextAttachmentCell",
     NULL
 };
 static const char *const strings[][2] = { {NULL, NULL} };
