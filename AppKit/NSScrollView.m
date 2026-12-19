@@ -157,6 +157,13 @@ static const char NSScrollViewMotionKey;
 - (void) _scrollWheelImmediately: (NSEvent *) event;
 @end
 
+// Declared before the first use: a compiler that does not look ahead in the implementation takes a method it has not
+// seen yet for one that returns an object, not a rectangle.
+@interface NSScrollView (NSScrollViewFindBarInternal)
+- (NSRect) _borderInsetBounds;
+- (NSRect) headerClipViewFrame;
+@end
+
 @implementation NSScrollViewMotion
 - (void) stop {
     [timer invalidate];
