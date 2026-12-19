@@ -89,7 +89,8 @@
 // Evidence: black-box observation on macOS 26.1 (tier 2), tabs-04-group-api-out.txt.
 // Selecting another window of the group notifies twice, as two nested pairs
 // (:45-48); selecting the selected window or nil changes nothing and notifies
-// once (:52, :305-306); a window outside the group raises (:286).
+// once (:52, :305-306); a window outside the group raises (:286). Divergence:
+// macOS sends the prior notification before it raises (:285); this raises first.
 - (void) setSelectedWindow: (NSWindow *) window {
     if (window == nil || window == _selectedWindow) {
         [self willChangeValueForKey: @"selectedWindow"];
@@ -119,9 +120,10 @@
 // at most count-1 (:29-34, :35-40). nil raises NSInvalidArgumentException (:209);
 // macOS leaves the group half-changed there, this raises before any change.
 // The selection stays on its window when a new window is inserted
-// (tabs-02-add-out.txt:32-35) and an empty group selects it (:122-125); a move
-// keeps the selected position, so another window may become selected
-// (tabs-03-twice-out.txt:104, :112-116, :122-123, :140-141).
+// (tabs-02-add-out.txt:7-10) and an empty group selects it (tabs-04:122-125); a
+// move keeps the selected position, so another window may become selected
+// (tabs-03-twice-out.txt:35-41, :44-47, :62-65; tabs-04:23-34). None of these
+// selection changes sends a selectedWindow notification (tabs-04:23-34, :122-125).
 - (void) insertWindow: (NSWindow *) window atIndex: (NSInteger) index {
     if (window == nil)
         [NSException raise: NSInvalidArgumentException format: @"-[NSWindowTabGroup insertWindow:atIndex:]: nil window"];
@@ -156,13 +158,8 @@
         selected = window;
     else if (moves)
         selected = [_windows objectAtIndex: selectedIndex];
-    if (selected != _selectedWindow)
-        [self willChangeValueForKey: @"selectedWindow"];
+    _selectedWindow = selected;
     [window _setTabGroup: self];
-    if (selected != _selectedWindow) {
-        _selectedWindow = selected;
-        [self didChangeValueForKey: @"selectedWindow"];
-    }
     [self didChangeValueForKey: @"windows"];
 }
 
@@ -220,14 +217,18 @@
     BOOL wasSelected = (_selectedWindow == window);
     NSWindow *neighbour = wasSelected ? [self _neighbourOfWindowAtIndex: index] : nil;
 
+    // Removing the last window leaves no selection and sends no selectedWindow
+    // notification (tabs-04:116-121).
+    BOOL notifies = (neighbour != nil);
+
     [self willChangeValueForKey: @"windows"];
-    if (wasSelected)
+    if (notifies)
         [self willChangeValueForKey: @"selectedWindow"];
     [_windows removeObjectAtIndex: index];
-    if (wasSelected) {
+    if (wasSelected)
         _selectedWindow = neighbour;
+    if (notifies)
         [self didChangeValueForKey: @"selectedWindow"];
-    }
     if (leaves) {
         NSWindowTabGroup *own = [[NSWindowTabGroup alloc] _initWithWindow: window];
 

@@ -73,6 +73,17 @@ static BOOL state(NSWindowTabGroup *group, NSString *order, NSWindow *selected)
     return [names([group windows]) isEqualToString:order] && [group selectedWindow] == selected;
 }
 
+// YES when the block raises nothing.
+static BOOL calm(void (^block)(void))
+{
+    @try {
+        block();
+    } @catch (NSException *exception) {
+        return NO;
+    }
+    return YES;
+}
+
 static BOOL raises(NSString *name, void (^block)(void))
 {
     @try {
@@ -104,7 +115,7 @@ int main(void)
         [g addWindow:b];
         expect(state(g, @"AB", a), "addWindow: appends and keeps the selection (T4:10)");
         expect([[b tabGroup] isEqual:g] && [[b tabbedWindows] isEqualToArray:(@[ a, b ])],
-               "the added window reports the group (T4:8, T2:30-31)");
+               "the added window reports the group (T4:8, T2:4-5)");
         expect([[log take] isEqualToArray:(@[ @"windows prior", @"tabGroup prior", @"tabGroup post", @"windows post" ])],
                "an add notifies windows around the window's tabGroup (T4:6-9)");
         [g insertWindow:c atIndex:1];
@@ -116,14 +127,14 @@ int main(void)
         // A member moves (T4:23-40). The selection stays at its position.
         [g addWindow:a];
         expect(state(g, @"CBDA", c), "addWindow: of the selected member moves it to the end; its old position selects C (T4:28)");
-        expect([[log take] isEqualToArray:(@[ @"windows prior", @"selectedWindow prior", @"selectedWindow post", @"windows post" ])],
-               "a move notifies windows once, with the selection change inside");
+        expect([[log take] isEqualToArray:(@[ @"windows prior", @"windows post" ])],
+               "a move that changes the selection notifies windows once and selectedWindow not at all (T4:24-27)");
         [g insertWindow:a atIndex:0];
         expect(state(g, @"ACBD", a), "insertWindow: of a member to 0 moves it; the position kept selects it (T4:34)");
         [g insertWindow:c atIndex:3];
         expect(state(g, @"ABDC", a), "a member's index is the position it ends at (T4:40)");
-        [g insertWindow:c atIndex:4];
-        expect(state(g, @"ABDC", a), "an index equal to the count keeps a last member last (T4:347)");
+        expect(calm(^{ [g insertWindow:c atIndex:4]; }) && state(g, @"ABDC", a),
+               "an index equal to the count keeps a last member last, without raising (T4:342-347)");
         [log take];
 
         // Own-group adds and moves of an unselected window (T3).
@@ -131,20 +142,20 @@ int main(void)
         NSWindowTabGroup *pq = [p tabGroup];
         [pq addWindow:q];
         [pq addWindow:q];
-        expect(state(pq, @"PQ", p), "adding the last member again changes nothing (T3:112-116)");
+        expect(state(pq, @"PQ", p), "adding the last member again changes nothing (T3:35-41)");
         [pq insertWindow:q atIndex:0];
-        expect(state(pq, @"QP", q), "moving an unselected member to 0 selects the window now at the selected position (T3:122-123)");
+        expect(state(pq, @"QP", q), "moving an unselected member to 0 selects the window now at the selected position (T3:44-47)");
         [pq addWindow:q];
-        expect(state(pq, @"PQ", p), "moving it back selects P again");
+        expect(state(pq, @"PQ", p), "moving it back selects P again (the same position rule; not probed on its own, T3:44-47 and :62-65)");
         [pq addWindow:p];
-        expect(state(pq, @"QP", q), "the selected first member moved to the end selects the new first (T3:140-141)");
+        expect(state(pq, @"QP", q), "the selected first member moved to the end selects the new first (T3:62-65)");
 
-        // Adding a new window before the selected one keeps the selection on its window (T2:32-35).
+        // Adding a new window before the selected one keeps the selection on its window (T2:7-10).
         NSWindow *x = makeWindow(@"X"), *y = makeWindow(@"Y"), *z = makeWindow(@"Z");
         NSWindowTabGroup *xg = [x tabGroup];
         [xg addWindow:y];
         [xg insertWindow:z atIndex:0];
-        expect(state(xg, @"ZXY", x), "a window inserted before the selected one does not change the selection (T2:35)");
+        expect(state(xg, @"ZXY", x), "a window inserted before the selected one does not change the selection (T2:8)");
 
         // Selecting (T4:44-59, :284-289, :304-307).
         [g setSelectedWindow:b];
@@ -174,6 +185,58 @@ int main(void)
         expect(raises(NSInternalInconsistencyException, ^{ [g insertWindow:a atIndex:5]; }),
                "a member's index past the count raises (T4:266)");
         expect(state(g, @"ABDC", b) && [[log take] count] == 0, "a rejected insert changes and notifies nothing (T4:171)");
+
+        // Removing (T4:60-103). The group is [A,B,D,C,E] with B selected.
+        [g addWindow:e];
+        expect(state(g, @"ABDCE", b), "setup: five windows");
+        [d addObserver:log forKeyPath:@"tabGroup" options:prior context:NULL];
+        [g setSelectedWindow:d];
+        [log take];
+        [g removeWindow:d];
+        expect(state(g, @"ABCE", c), "removing the selected middle window selects the one that takes its place (T4:65-75)");
+        expect([[log take] isEqualToArray:(@[ @"windows prior", @"selectedWindow prior", @"selectedWindow post", @"tabGroup prior",
+                                              @"tabGroup post", @"windows post" ])],
+               "the notifications nest: windows, selectedWindow, the window's tabGroup (T4:69-74)");
+        [d removeObserver:log forKeyPath:@"tabGroup"];
+        expect([d tabbedWindows] == nil && [d tabGroup] != g && state([d tabGroup], @"D", d),
+               "a removed window has a group of one, selected (T4:106, :113)");
+        [g setSelectedWindow:e];
+        [log take];
+        [g removeWindow:e];
+        expect(state(g, @"ABC", c), "removing the selected last window selects the one before it (T4:76-85)");
+        [g setSelectedWindow:a];
+        [g removeWindow:a];
+        expect(state(g, @"BC", b), "removing the selected first window selects the next (T4:86-97)");
+        [log take];
+        [g removeWindow:c];
+        expect(state(g, @"B", b), "removing an unselected window keeps the selection (T4:98-103)");
+        expect([[log take] isEqualToArray:(@[ @"windows prior", @"windows post" ])],
+               "and sends no selectedWindow notification (T4:99-102)");
+        expect(raises(NSInternalInconsistencyException, ^{ [g removeWindow:a]; }),
+               "removing a window that is not in the group raises NSInternalInconsistencyException (T4:62)");
+        expect(state(g, @"B", b) && [[log take] count] == 0, "and changes nothing (T4:63)");
+        expect(calm(^{ [g removeWindow:nil]; }) && state(g, @"B", b) && [[log take] count] == 0,
+               "removeWindow:nil is ignored (T4:324-327)");
+        [g removeWindow:b];
+        expect(state(g, @"", nil), "removing the last window leaves an empty group with no selection (T4:116-121)");
+        expect([[log take] isEqualToArray:(@[ @"windows prior", @"tabGroup prior", @"tabGroup post", @"windows post" ])],
+               "and sends no selectedWindow notification (T4:117-120)");
+        [g addWindow:f];
+        expect(state(g, @"F", f), "the first window added to an empty group is selected (T4:122-125)");
+        expect([[log take] isEqualToArray:(@[ @"windows prior", @"windows post" ])],
+               "and sends no selectedWindow notification (T4:123-124)");
+
+        // Taking a window out of another group (T4:126-135).
+        NSWindow *h = makeWindow(@"H"), *i = makeWindow(@"I"), *j = makeWindow(@"J");
+        NSWindowTabGroup *hg = [h tabGroup];
+        [hg addWindow:i];
+        [hg addWindow:j];
+        [g addWindow:i];
+        expect(state(g, @"FI", f) && state(hg, @"HJ", h) && [i tabGroup] == g,
+               "adding a window of another group takes it out of that group (T4:129-130)");
+        [g addWindow:h];
+        expect(state(g, @"FIH", f) && state(hg, @"J", j),
+               "taking the selected window selects the other in its old group (T4:134-135)");
     }
     printf("%s\n", failures ? "FAIL" : "PASS");
     return failures ? 1 : 0;
