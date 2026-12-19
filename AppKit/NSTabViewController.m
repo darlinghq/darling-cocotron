@@ -38,6 +38,9 @@
 
 enum { TabFlagNoPropagation = 1, TabFlagInsertingItem = 2 };
 
+// The controller's own state; on the legacy ABI it lives in the extras struct (see the header).
+#define EX NS_EXTRA(NSTabViewController, self)
+
 static void tabViewControllerRequire(BOOL condition, NSString *description) {
     if (!condition)
         [NSException raise: NSInternalInconsistencyException
@@ -49,82 +52,85 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
 - (instancetype) initWithNibName: (NSString *) name bundle: (NSBundle *) bundle {
     if ((self = [super initWithNibName: name bundle: bundle]) == nil)
         return nil;
-    _tabStyle = NSTabViewControllerTabStyleSegmentedControlOnTop;
-    _transitionOptions = NSViewControllerTransitionAllowUserInteraction;
-    _tabViewItems = [[NSMutableArray alloc] init];
+    EX->_tabStyle = NSTabViewControllerTabStyleSegmentedControlOnTop;
+    EX->_transitionOptions = NSViewControllerTransitionAllowUserInteraction;
+    EX->_tabViewItems = [[NSMutableArray alloc] init];
     return self;
 }
 
 - (void) dealloc {
-    if ([_tabView delegate] == self)
-        [_tabView setDelegate: nil];
-    [_tabView release];
-    [_tabViewItems release];
+    if (NS_EXTRA_ALLOCATED(NSTabViewController, self)) {
+        if ([EX->_tabView delegate] == self)
+            [EX->_tabView setDelegate: nil];
+        [EX->_tabView release];
+        [EX->_tabViewItems release];
+    }
+    NS_EXTRA_FREE(NSTabViewController, self);
     [super dealloc];
 }
 
 - (NSTabViewControllerTabStyle) tabStyle {
-    return _tabStyle;
+    return EX->_tabStyle;
 }
 
 - (void) setTabStyle: (NSTabViewControllerTabStyle) style {
-    _tabStyle = style;
+    EX->_tabStyle = style;
 }
 
 - (NSViewControllerTransitionOptions) transitionOptions {
-    return _transitionOptions;
+    return EX->_transitionOptions;
 }
 
 - (void) setTransitionOptions: (NSViewControllerTransitionOptions) options {
-    _transitionOptions = options;
+    EX->_transitionOptions = options;
 }
 
 - (NSString *) title {
     NSString *own = [super title];
 
-    if (own != nil || (_flags & TabFlagNoPropagation))
+    if (own != nil || (EX->_flags & TabFlagNoPropagation))
         return own;
-    return [[[_tabView selectedTabViewItem] viewController] title];
+    return [[[EX->_tabView selectedTabViewItem] viewController] title];
 }
 
 - (BOOL) canPropagateSelectedChildViewControllerTitle {
-    return !(_flags & TabFlagNoPropagation);
+    return !(EX->_flags & TabFlagNoPropagation);
 }
 
 - (void) setCanPropagateSelectedChildViewControllerTitle: (BOOL) propagate {
     if (propagate)
-        _flags &= ~TabFlagNoPropagation;
+        EX->_flags &= ~TabFlagNoPropagation;
     else
-        _flags |= TabFlagNoPropagation;
+        EX->_flags |= TabFlagNoPropagation;
 }
 
 - (NSTabView *) tabView {
-    if (_tabView == nil) {
-        _tabView = [[NSTabView alloc] initWithFrame: NSMakeRect(0, 0, 100, 100)];
-        [_tabView setTabViewType: NSNoTabsNoBorder];
-        [_tabView setDelegate: self];
+    if (EX->_tabView == nil) {
+        EX->_tabView = [[NSTabView alloc] initWithFrame: NSMakeRect(0, 0, 100, 100)];
+        [EX->_tabView setTabViewType: NSNoTabsNoBorder];
+        [EX->_tabView setDelegate: self];
     }
-    return _tabView;
+    return EX->_tabView;
 }
 
 - (void) setTabView: (NSTabView *) tabView {
-    if (tabView == _tabView)
+    if (tabView == EX->_tabView)
         return;
-    if ([_tabView delegate] == self)
-        [_tabView setDelegate: nil];
-    NSTabView *previous = _tabView;
-    _tabView = [tabView retain];
-    [_tabView setDelegate: self];
+    if ([EX->_tabView delegate] == self)
+        [EX->_tabView setDelegate: nil];
+    NSTabView *previous = EX->_tabView;
+    EX->_tabView = [tabView retain];
+    [EX->_tabView setDelegate: self];
     [previous release];
     // The items the controller has go into the new tab view.
-    for (NSTabViewItem *item in _tabViewItems)
-        if ([_tabView indexOfTabViewItem: item] == NSNotFound)
-            [_tabView addTabViewItem: item];
+    for (NSTabViewItem *item in EX->_tabViewItems)
+        if ([EX->_tabView indexOfTabViewItem: item] == NSNotFound)
+            [EX->_tabView addTabViewItem: item];
     if ([self isViewLoaded]) {
         [[self view] setSubviews: [NSArray array]];
-        [_tabView setFrame: [[self view] bounds]];
-        [_tabView setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
-        [[self view] addSubview: _tabView];
+        [EX->_tabView setFrame: [[self view] bounds]];
+        [EX->_tabView setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
+        [[self view] addSubview: EX->_tabView];
     }
 }
 
@@ -139,11 +145,11 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
 }
 
 - (NSArray *) tabViewItems {
-    return [[_tabViewItems copy] autorelease];
+    return [[EX->_tabViewItems copy] autorelease];
 }
 
 - (void) setTabViewItems: (NSArray *) items {
-    NSArray *current = [_tabViewItems copy];
+    NSArray *current = [EX->_tabViewItems copy];
 
     for (NSTabViewItem *item in current)
         [self removeTabViewItem: item];
@@ -153,24 +159,24 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
 }
 
 - (void) addTabViewItem: (NSTabViewItem *) item {
-    [self insertTabViewItem: item atIndex: [_tabViewItems count]];
+    [self insertTabViewItem: item atIndex: [EX->_tabViewItems count]];
 }
 
 - (void) insertTabViewItem: (NSTabViewItem *) item atIndex: (NSInteger) index {
     tabViewControllerRequire(item != nil, @"tabViewItem != nil");
-    tabViewControllerRequire(index >= 0 && index <= (NSInteger) [_tabViewItems count],
+    tabViewControllerRequire(index >= 0 && index <= (NSInteger) [EX->_tabViewItems count],
                              @"index <= [[_privateData tabViewItems] count] && index >= 0");
     tabViewControllerRequire([item viewController] != nil, @"[tabViewItem viewController] != nil");
     if ([self tabViewItemForViewController: [item viewController]] != nil)
         return;
     // -insertChildViewController:atIndex: makes an item for every child that has none; this one has its item.
-    _flags |= TabFlagInsertingItem;
+    EX->_flags |= TabFlagInsertingItem;
     @try {
         [self insertChildViewController: [item viewController] atIndex: index];
     } @finally {
-        _flags &= ~TabFlagInsertingItem;
+        EX->_flags &= ~TabFlagInsertingItem;
     }
-    [_tabViewItems insertObject: item atIndex: index];
+    [EX->_tabViewItems insertObject: item atIndex: index];
     [[self tabView] insertTabViewItem: item atIndex: index];
 }
 
@@ -182,7 +188,7 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
     tabViewControllerRequire(child != nil, @"childViewController != nil");
     tabViewControllerRequire(index >= 0 && index <= (NSInteger) [[self childViewControllers] count],
                              @"index <= [[self childViewControllers] count] && index >= 0");
-    if (_flags & TabFlagInsertingItem) {
+    if (EX->_flags & TabFlagInsertingItem) {
         [super insertChildViewController: child atIndex: index];
         return;
     }
@@ -190,7 +196,7 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
         return;
     [super insertChildViewController: child atIndex: index];
     NSTabViewItem *item = [NSTabViewItem tabViewItemWithViewController: child];
-    [_tabViewItems insertObject: item atIndex: index];
+    [EX->_tabViewItems insertObject: item atIndex: index];
     [[self tabView] insertTabViewItem: item atIndex: index];
 }
 
@@ -203,12 +209,12 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
     // last one, where the tab view would select the second. Every other removal follows the tab view's rule, previous
     // else next, which fits the loaded data points (t2c-out.txt:4 and :6, tests/appkit-tab-view-controller.m test_remove)
     // and tabsvc-11:94-97.
-    if (item != nil && item == [_tabView selectedTabViewItem] && index == 0 && [_tabViewItems count] > 1 &&
+    if (item != nil && item == [EX->_tabView selectedTabViewItem] && index == 0 && [EX->_tabViewItems count] > 1 &&
         ![self isViewLoaded])
-        [_tabView selectTabViewItem: [_tabViewItems lastObject]];
+        [EX->_tabView selectTabViewItem: [EX->_tabViewItems lastObject]];
     [super removeChildViewControllerAtIndex: index];
     if (item != nil) {
-        [_tabViewItems removeObjectIdenticalTo: item];
+        [EX->_tabViewItems removeObjectIdenticalTo: item];
         [[self tabView] removeTabViewItem: item];
     }
     [item release];
@@ -218,13 +224,13 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
     tabViewControllerRequire(item != nil, @"tabViewItem != nil");
     tabViewControllerRequire([[item viewController] parentViewController] == self,
                              @"[[tabViewItem viewController] parentViewController] == self");
-    if ([_tabViewItems indexOfObjectIdenticalTo: item] == NSNotFound)
+    if ([EX->_tabViewItems indexOfObjectIdenticalTo: item] == NSNotFound)
         return;
     [[item viewController] removeFromParentViewController];
 }
 
 - (NSTabViewItem *) tabViewItemForViewController: (NSViewController *) viewController {
-    for (NSTabViewItem *item in _tabViewItems)
+    for (NSTabViewItem *item in EX->_tabViewItems)
         if ([item viewController] == viewController)
             return item;
     return nil;
@@ -233,11 +239,11 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
 - (NSInteger) selectedTabViewItemIndex {
     NSTabViewItem *selected = [[self tabView] selectedTabViewItem];
 
-    return selected != nil ? [_tabView indexOfTabViewItem: selected] : -1;
+    return selected != nil ? [EX->_tabView indexOfTabViewItem: selected] : -1;
 }
 
 - (void) setSelectedTabViewItemIndex: (NSInteger) index {
-    NSInteger count = [_tabViewItems count];
+    NSInteger count = [EX->_tabViewItems count];
 
     if (index < -1 || index >= count)
         [NSException raise: NSInternalInconsistencyException
@@ -245,7 +251,7 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
                             (long) count];
     if (index < 0 && [self isViewLoaded])
         return;
-    [[self tabView] selectTabViewItem: index < 0 ? nil : [_tabViewItems objectAtIndex: index]];
+    [[self tabView] selectTabViewItem: index < 0 ? nil : [EX->_tabViewItems objectAtIndex: index]];
 }
 
 #pragma mark NSTabViewDelegate
