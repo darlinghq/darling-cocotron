@@ -2205,15 +2205,22 @@ static NSArray *onScreenWindowDescriptions(void) {
 // Evidence: black-box observation on macOS 26.1 (tier 2). The window goes after
 // the receiver for NSWindowAbove (tabs-02-add-out.txt:5-6), before it for
 // NSWindowBelow (:8) and for NSWindowOut, which is no position (:12). The
-// receiver stays selected (:5-21). A receiver without a group gets one even when
+// selection does not change (:5-21). A receiver without a group gets one even when
 // it has no tabbing identifier or disallows tabbing (:24-35); the group keeps
 // the receiver's identifier (:23). Adding a window to itself: alone it changes
 // nothing and does not raise (tabs-03-twice-out.txt:3-4, :10-11); with
-// NSWindowAbove in a group of four it moves to the end, and the selected
-// position keeps its index (t4c-out.txt:13, order c,d,a,b to c,d,b,a, selection
-// a to b). Self-add with Below or Out is not probed; it is taken to leave the
-// order as it is, which is what inserting before itself gives.
-// Divergence: nil aborts on macOS (tabs-02-add-out.txt:36-38); here it raises.
+// NSWindowAbove in a group of four it moves to just after its old position, here
+// the end, and the selected position keeps its index (t4c-out.txt:13, order
+// c,d,a,b to c,d,b,a, selection a to b; one data point, a receiver at index 0 is
+// not probed). Self-add with Below or Out is not probed; it is taken to leave the
+// order as it is, which is what inserting before itself gives. A self-add now
+// sends windows and tabGroup KVO notifications, also for a lone window; not
+// probed (tabs-04-group-api-out.txt:342-347 shows macOS notifies on a no-op
+// member insert).
+// nil raises NSInvalidArgumentException on macOS too (tabs-02-add-out.txt:36),
+// but leaves the group broken: the abort at :38 is a later tabbedWindows read
+// hitting a nil in -[NSWindowStackController windows] (:44-45). Here it raises
+// before any change.
 - (void) addTabbedWindow: (NSWindow *) window ordered: (NSWindowOrderingMode) ordered {
     if (window == nil)
         [NSException raise: NSInvalidArgumentException

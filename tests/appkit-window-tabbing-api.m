@@ -9,7 +9,7 @@
  * line it pins (T1 = tabs-01-baseline-out.txt, T2 = tabs-02-add-out.txt, T3 = tabs-03-twice-out.txt, T5 =
  * tabs-05-select-out.txt). Cases the probes do not cover are in the
  * block marked A2 at the end, for the NSWindow API work. addTabbedWindow:nil
- * is not called: it aborts on macOS (T2:36-38). mergeAllWindows:, moveTabToNewWindow:
+ * is not called: macOS raises, then aborts on the next tabbedWindows read (T2:36-45). mergeAllWindows:, moveTabToNewWindow:
  * and ordering effects need shown windows and are not probed headless (T6-T9).
  */
 #import <AppKit/AppKit.h>
@@ -81,7 +81,7 @@ int main(void)
         }
         expect(!raised, "adding a window to itself raises nothing (T3:10-14)");
         expect([[a tabbedWindows] isEqualToArray:(@[ c, d, b, a ])] && [[a tabGroup] selectedWindow] == b,
-               "adding a window to itself in a group of four moves it to the end (26.1, t4c-out.txt:13)");
+               "adding a window to itself in a group of four moves it to just after its old position, here the end (26.1, t4c-out.txt:13)");
 
         NSWindow *lone = makeWindow(@"Lone");
         raised = NO;
