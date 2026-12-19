@@ -99,6 +99,12 @@ APPKIT_EXPORT const NSNotificationName NSViewGlobalFrameDidChangeNotification;
 APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPresentationOptions;
 APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens;
 
+typedef NSString *NSDefinitionOptionKey NS_TYPED_ENUM;
+typedef NSString *NSDefinitionPresentationType NS_TYPED_ENUM;
+
+APPKIT_EXPORT NSDefinitionOptionKey const NSDefinitionPresentationTypeKey;
+APPKIT_EXPORT NSDefinitionPresentationType const NSDefinitionPresentationTypeDictionaryApplication;
+
 // Legacy ObjC ABI (i386): instance size must stay 0x50, Apple's; the ivars
 // before the extras sit at Apple's offsets. Add new state to the extra
 // struct, never as an ivar.
@@ -208,6 +214,9 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens;
         // Whether -invalidateIntrinsicContentSize is the only reason for _needsUpdateConstraints.
         BOOL _updateOnlyForIntrinsicSize;
         BOOL _NSViewOwnsBackingLayer;
+        // Set by -_setInternalAppIntentsIntelligenceProvider:.
+        id _appIntentsIntelligenceProvider;
+        BOOL _hasExplicitLayerContentsRedrawPolicy;
     NS_EXTRA_IVARS_END(NSView)
 }
 

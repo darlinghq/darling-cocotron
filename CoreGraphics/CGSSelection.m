@@ -397,7 +397,7 @@ static CFDataRef bridgeCopyData(CFStringRef name, CFIndex itemIndex, CFStringRef
     CFDataRef data = NULL;
     if (_general != NULL && CFPasteboardGetItemCount(_general, &count) == kCFPasteboardSuccess && count > 0 &&
         CFPasteboardGetItemAtIndex(_general, 0, &item) == kCFPasteboardSuccess &&
-        CFPasteboardCopyData(_general, item, (CFStringRef) type, &data) == kCFPasteboardSuccess && data != NULL)
+        DarlingPasteboardCopyData(_general, item, (CFStringRef) type, &data) == kCFPasteboardSuccess && data != NULL)
         return [(NSData *) data autorelease];
     return nil;
 }
