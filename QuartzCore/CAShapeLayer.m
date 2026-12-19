@@ -280,6 +280,76 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     return YES;
 }
 
+// QUIRK: a negative lineWidth strokes like a width of 1 (see the same quirk in
+// O2ContextSetLineWidth for the evidence: black-box observation on macOS 26.7.3, tier 2, of
+// CAShapeLayer and CGContext rendering), so the stroke still takes room in the layer's extent.
+// Test: quartzcore-shape-layer-negative-line-width (a quirk test)
+static CGFloat strokeWidthOf(CGFloat lineWidth) {
+    return lineWidth < 0 ? 1 : lineWidth;
+}
+
+// A shape layer is not clipped to its bounds (only masksToBounds clips it):
+// the path is drawn wherever it lies in the layer's coordinates, so a layer
+// with empty bounds still shows its path. The extent is the path's bounding
+// box, widened for the stroke, on whole pixels.
+- (CGRect) _contentsExtent {
+    CGPathRef path = NS_EXTRA(CAShapeLayer, self)->_path;
+    if (path == NULL || CGPathIsEmpty(path))
+        return CGRectZero;
+    CGRect box = CGPathGetBoundingBox(path);
+    if (CGRectIsNull(box))
+        return CGRectZero;
+
+    CGFloat width = strokeWidthOf(NS_EXTRA(CAShapeLayer, self)->_lineWidth);
+    if (NS_EXTRA(CAShapeLayer, self)->_strokeColor != NULL && width > 0) {
+        // A miter join reaches up to miterLimit times the half width from the vertex.
+        CGFloat reach = width / 2;
+        if ([NS_EXTRA(CAShapeLayer, self)->_lineJoin isEqualToString: kCALineJoinMiter])
+            reach *= MAX(NS_EXTRA(CAShapeLayer, self)->_miterLimit, 1);
+        else if ([NS_EXTRA(CAShapeLayer, self)->_lineCap isEqualToString: kCALineCapSquare])
+            reach *= M_SQRT2;
+        box = CGRectInset(box, -reach, -reach);
+    }
+
+    // Content is made for the part that shows, when the renderer told. Without
+    // that, an extent beyond what a bitmap can reasonably be is cut to the
+    // part around the path's centre.
+    CGFloat limit = 8192;
+    CGRect part = box;
+    if (NS_EXTRA(CAShapeLayer, self)->_hasVisibleHint)
+        part = CGRectIntersection(box, NS_EXTRA(CAShapeLayer, self)->_visibleHint);
+    else if (box.size.width > limit || box.size.height > limit)
+        part = CGRectIntersection(box, CGRectMake(CGRectGetMidX(box) - limit / 2, CGRectGetMidY(box) - limit / 2, limit, limit));
+    if (CGRectIsNull(part) || CGRectIsEmpty(part))
+        return CGRectZero;
+    if (part.size.width > limit || part.size.height > limit)
+        part = CGRectIntersection(part, CGRectMake(CGRectGetMidX(part) - limit / 2, CGRectGetMidY(part) - limit / 2, limit, limit));
+
+    CGFloat minX = floor(CGRectGetMinX(part));
+    CGFloat minY = floor(CGRectGetMinY(part));
+    return CGRectMake(minX, minY, ceil(CGRectGetMaxX(part)) - minX, ceil(CGRectGetMaxY(part)) - minY);
+}
+
+// The renderer says which part of the layer shows. Content is made for that
+// part, grown by half its size on each side so that a small pan or zoom does
+// not redraw it, and again when the visible part leaves what was made.
+- (void) _setVisibleRectHint: (CGRect) rect {
+    if (CGRectIsNull(rect) || CGRectIsInfinite(rect) || CGRectIsEmpty(rect)) {
+        if (NS_EXTRA(CAShapeLayer, self)->_hasVisibleHint) {
+            NS_EXTRA(CAShapeLayer, self)->_hasVisibleHint = NO;
+            [self setNeedsDisplay];
+        }
+        return;
+    }
+    if (NS_EXTRA(CAShapeLayer, self)->_hasVisibleHint &&
+        CGRectContainsRect(NS_EXTRA(CAShapeLayer, self)->_visibleHint, rect))
+        return;
+    NS_EXTRA(CAShapeLayer, self)->_visibleHint =
+            CGRectInset(rect, -MAX(rect.size.width, 64) / 2, -MAX(rect.size.height, 64) / 2);
+    NS_EXTRA(CAShapeLayer, self)->_hasVisibleHint = YES;
+    [self setNeedsDisplay];
+}
+
 // The path is in layer coordinates. Fill first, then stroke on top.
 - (void) drawInContext: (CGContextRef) context {
     [super drawInContext: context];
@@ -300,7 +370,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
 
     // Trimming to strokeStart/strokeEnd isn't implemented, but an empty range
     // (e.g. the 0/0 start of a "draw the outline" animation) strokes nothing.
-    if (NS_EXTRA(CAShapeLayer, self)->_strokeColor != NULL && NS_EXTRA(CAShapeLayer, self)->_lineWidth > 0 &&
+    if (NS_EXTRA(CAShapeLayer, self)->_strokeColor != NULL && strokeWidthOf(NS_EXTRA(CAShapeLayer, self)->_lineWidth) > 0 &&
         MIN(NS_EXTRA(CAShapeLayer, self)->_strokeEnd, 1) > MAX(NS_EXTRA(CAShapeLayer, self)->_strokeStart, 0)) {
         CGLineCap cap = kCGLineCapButt;
         if ([NS_EXTRA(CAShapeLayer, self)->_lineCap isEqualToString: kCALineCapRound])
@@ -316,7 +386,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
 
         CGContextAddPath(context, NS_EXTRA(CAShapeLayer, self)->_path);
         CGContextSetStrokeColorWithColor(context, NS_EXTRA(CAShapeLayer, self)->_strokeColor);
-        CGContextSetLineWidth(context, NS_EXTRA(CAShapeLayer, self)->_lineWidth);
+        CGContextSetLineWidth(context, strokeWidthOf(NS_EXTRA(CAShapeLayer, self)->_lineWidth));
         CGContextSetMiterLimit(context, NS_EXTRA(CAShapeLayer, self)->_miterLimit);
         CGContextSetLineCap(context, cap);
         CGContextSetLineJoin(context, join);

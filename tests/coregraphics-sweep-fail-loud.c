@@ -62,7 +62,6 @@ int main(void) {
         "CGSSetEventCapture",
         "CGSCaptureWindowsContentsToRectWithOptions",
         "CGImageGetData",
-        "CGImageHasAlpha",
         "CGContextGetAlpha",
         "CGContextGetInterpolationQualityRange",
         "CGContextSetInterpolationQualityRange",

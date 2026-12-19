@@ -1979,16 +1979,18 @@ static NSDictionary* modeInfoToDictionary(const XRRModeInfo* mi, int depth, CGFl
 {
 	CGFloat scale = backingScaleFactor();
 	int count = 0, primary = -1;
-	X11Monitor* monitors = X11MonitorsCopy(_display, &count, &primary);
-	if (monitors == NULL || count == 0 || primary < 0)
+	XRRScreenResources* resources = NULL;
+	X11Monitor* monitors = X11MonitorsCopyWithResources(_display, &count, &primary, &resources);
+	if (monitors == NULL || count == 0 || primary < 0 || resources == NULL)
 	{
 		free(monitors);
+		if (resources != NULL)
+			XRRFreeScreenResources(resources);
 		return [self _rootScreenWithScale: scale];
 	}
 
 	int* order = calloc((size_t) count, sizeof *order);
-	XRRScreenResources* resources = XRRGetScreenResourcesCurrent(_display, DefaultRootWindow(_display));
-	if (order == NULL || resources == NULL)
+	if (order == NULL)
 	{
 		free(order);
 		free(monitors);

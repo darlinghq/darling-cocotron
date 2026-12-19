@@ -39,6 +39,7 @@ int main(void) {
         [root setWantsLayer: YES];
         UpdateLayerView *v = [[UpdateLayerView alloc] initWithFrame: NSMakeRect(10, 10, 100, 50)];
         [v setWantsLayer: YES];
+        [v setLayerContentsRedrawPolicy: NSViewLayerContentsRedrawOnSetNeedsDisplay];
         [root addSubview: v];
         [window setContentView: root];
         [window makeKeyAndOrderFront: nil];

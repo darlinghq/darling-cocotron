@@ -22,6 +22,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2Font.h>
 #import <Onyx2D/O2Font_freetype.h>
 
+// CGFontRef is an O2Font; give it CGFont's type ID for CFGetTypeID.
+@implementation O2Font (CGFontTypeID)
+
+- (CFTypeID) _cfTypeID {
+    return CGFontGetTypeID();
+}
+
+@end
+
+CFTypeID CGFontGetTypeID(void) {
+    return (CFTypeID) [O2Font self];
+}
+
 CGFontRef CGFontCreateWithFontName(CFStringRef name) {
     return (CGFontRef)O2FontCreateWithFontName((NSString *) name);
 }

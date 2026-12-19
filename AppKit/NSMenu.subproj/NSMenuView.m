@@ -957,7 +957,7 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
         NSMenu *menu = [item menu];
         NSInteger index = [menu indexOfItem: item];
 
-        if (menu != nil && index != NSNotFound)
+        if (menu != nil && index >= 0)
             [menu performActionForItemAtIndex: index];
         else
             [NSApp sendAction: [item action] to: [item target] from: item];

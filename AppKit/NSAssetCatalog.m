@@ -932,7 +932,7 @@ static BOOL svgViewBoxSize(NSData *svg, NSSize *size) {
     NSSize size = NSMakeSize(ceil(contentWidth - 1e-6) + padding, ceil(contentHeight - 1e-6) + padding);
     if (size.width > MaxImageSide || size.height > MaxImageSide)
         return nil;
-    NSBitmapImageRep *content = NSRenderSVGData(svg, NSMakeSize(contentWidth, contentHeight), 2.0);
+    NSBitmapImageRep *content = NSRenderSVGSymbolData(svg, NSMakeSize(contentWidth, contentHeight), 2.0);
     if (content == nil)
         return nil;
 

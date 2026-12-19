@@ -1,7 +1,10 @@
 #import <AppKit/NSSharingService.h>
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSMenuItem.h>
+#import <AppKit/NSPrivateConstants.h>
 
+// Values observed on macOS 26.1 (black-box probe of the public constants).
+NSSharingServiceName const NSSharingServiceNameAddToAperture = @"com.apple.share.System.add-to-aperture";
 NSSharingServiceName const NSSharingServiceNameAddToIPhoto = @"com.apple.share.System.add-to-iphoto";
 NSSharingServiceName const NSSharingServiceNameAddToSafariReadingList = @"com.apple.share.System.add-to-safari-reading-list";
 NSSharingServiceName const NSSharingServiceNameComposeEmail = @"com.apple.share.Mail.compose";
@@ -385,3 +388,23 @@ static BOOL gPickerUp;
 }
 
 @end
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const _NSQuickActionPresentationModeFinder = @"Finder";
+NSString *const _NSQuickActionPresentationModeTouchBar = @"TouchBar";
+NSString *const NSServicePresentationModeContextMenu = @"ContextMenu";
+NSString *const NSServicePresentationModeFinderPreview = @"FinderPreview";
+NSString *const NSServicePresentationModeServicesMenu = @"ServicesMenu";
+NSString *const NSServicePresentationModeTouchBar = @"TouchBar";
+NSString *const _NSSharingServiceNameCloudSharingInvitation = @"com.apple.CloudSharingUI.invite";
+NSString *const NSSharingServiceNameExportVideoOnFlickr = @"com.apple.share.Video.upload-video-Flickr";
+NSString *const NSSharingServiceNamePostVideoOnFacebook = @"com.apple.share.Video.upload-Facebook";
+NSString *const NSSharingServiceOptionAlternateItemIdentifierKey = @"NSSharingServiceOptionAlternateItemIdentifierKey";
+NSString *const NSSharingServiceParametersAccountNameKey = @"NSSharingServiceParametersAccountNameKey";
+NSString *const NSSharingServiceParametersAttachmentURLsKey = @"NSSharingServiceParametersAttachmentURLsKey";
+NSString *const NSSharingServiceParametersDefaultSubjectKey = @"NSSharingServiceParametersDefaultSubjectKey";
+NSString *const NSSharingServiceParametersMenuItemCustomTitleKey = @"NSSharingServiceParametersMenuItemCustomTitleKey";
+NSString *const NSSharingServiceParametersMenuItemIsAlternateKey = @"NSSharingServiceParametersMenuItemIsAlternateKey";
+NSString *const NSSharingServiceParametersMenuItemKeyEquivalentKey = @"NSSharingServiceParametersMenuItemKeyEquivalentKey";
+NSString *const NSSharingServiceParametersMenuItemKeyEquivalentModifierMaskKey = @"NSSharingServiceParametersMenuItemKeyEquivalentModifierMaskKey";
+NSString *const NSSharingServiceParametersRecipientsKey = @"NSSharingServiceParametersRecipientsKey";

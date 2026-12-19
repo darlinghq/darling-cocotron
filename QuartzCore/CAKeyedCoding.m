@@ -332,6 +332,11 @@ static void appendElement(void *info, const CGPathElement *element) {
     [_keys addObject: key];
 }
 
+- (void) encodeUnsignedInt: (unsigned int) value forKey: (NSString *) key {
+    [_coder encodeObject: [NSNumber numberWithUnsignedInt: value] forKey: key];
+    [_keys addObject: key];
+}
+
 - (void) encodeFloat: (float) value forKey: (NSString *) key {
     [_coder encodeObject: [NSNumber numberWithFloat: value] forKey: key];
     [_keys addObject: key];
@@ -498,6 +503,16 @@ static void appendElement(void *info, const CGPathElement *element) {
     if (number == nil)
         return NO;
     *value = [number intValue];
+    return YES;
+}
+
+- (BOOL) decodeUnsignedInt: (unsigned int *) value forKey: (NSString *) key {
+    if (![self containsKey: key])
+        return NO;
+    NSNumber *number = [self decodeNumberForKey: key];
+    if (number == nil)
+        return NO;
+    *value = [number unsignedIntValue];
     return YES;
 }
 
