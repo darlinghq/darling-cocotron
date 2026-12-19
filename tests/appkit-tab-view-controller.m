@@ -183,7 +183,9 @@ static void test_removed_item_label(void) {
     [loose addTabViewItem: held];
     CHECK([held tabView] == loose);
     [loose release];
-    CHECK([held tabView] == nil);
+    // On macOS 26.1 [held tabView] is still non-nil after the release (t2k-out.txt:5, T34); whether the tab view was
+    // freed is not known. Darling clears it on purpose so that the relabel below cannot message a freed object: a
+    // deliberate difference, not pinned.
     [held setLabel: @"after free"];
     CHECK([[held label] isEqual: @"after free"]);
 
