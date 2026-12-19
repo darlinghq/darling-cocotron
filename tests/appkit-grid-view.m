@@ -1,0 +1,272 @@
+// NSGridView, NSGridRow, NSGridColumn and NSGridCell: creating a grid view, reaching its rows,
+// columns and cells, adding, inserting, removing and moving rows and columns, merging cells,
+// the settings of rows, columns and cells, and archiving. Layout is in appkit-grid-view-layout.m.
+#import <AppKit/AppKit.h>
+#include <float.h>
+#include <stdio.h>
+
+static int failures;
+
+#define CHECK(cond, ...)                                                       \
+    do {                                                                       \
+        if (!(cond)) {                                                         \
+            printf("FAIL %s:%d: ", __FILE__, __LINE__);                        \
+            printf(__VA_ARGS__);                                               \
+            printf("\n");                                                      \
+            failures++;                                                        \
+        }                                                                      \
+    } while (0)
+
+static NSView *box(CGFloat width, CGFloat height) {
+    return [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, width, height)] autorelease];
+}
+
+static BOOL raises(NSString *name, void (^block)(void)) {
+    @try {
+        block();
+    } @catch (NSException *exception) {
+        return [[exception name] isEqualToString: name];
+    }
+    return NO;
+}
+
+static void testCreation(void) {
+    NSGridView *empty = [NSGridView gridViewWithNumberOfColumns: 3 rows: 2];
+
+    CHECK([empty numberOfColumns] == 3 && [empty numberOfRows] == 2, "3 x 2 grid has %ld columns, %ld rows",
+          (long) [empty numberOfColumns], (long) [empty numberOfRows]);
+    for (NSInteger row = 0; row < 2; row++)
+        for (NSInteger column = 0; column < 3; column++) {
+            NSGridCell *cell = [empty cellAtColumnIndex: column rowIndex: row];
+
+            CHECK(cell != nil && [cell contentView] == nil, "new cell %ld,%ld is empty", (long) column, (long) row);
+            CHECK([cell row] == [empty rowAtIndex: row] && [cell column] == [empty columnAtIndex: column],
+                  "cell %ld,%ld knows its row and column", (long) column, (long) row);
+            CHECK([[empty rowAtIndex: row] cellAtIndex: column] == cell && [[empty columnAtIndex: column] cellAtIndex: row] == cell,
+                  "row and column reach the same cell %ld,%ld", (long) column, (long) row);
+        }
+    CHECK([[empty rowAtIndex: 1] numberOfCells] == 3 && [[empty columnAtIndex: 2] numberOfCells] == 2, "cells per row and column");
+    CHECK([[empty rowAtIndex: 0] gridView] == empty && [[empty columnAtIndex: 0] gridView] == empty, "rows and columns know the grid view");
+    CHECK([empty indexOfRow: [empty rowAtIndex: 1]] == 1 && [empty indexOfColumn: [empty columnAtIndex: 2]] == 2, "indexes of rows and columns");
+    CHECK([empty indexOfRow: [[[NSGridRow alloc] init] autorelease]] == NSNotFound, "a foreign row has no index");
+
+    NSView *a = box(10, 10), *b = box(10, 10), *c = box(10, 10), *d = box(10, 10);
+    NSGridView *grid = [NSGridView gridViewWithViews: @[ @[ a, b ], @[ c ], @[ d, [NSNull null], box(5, 5) ] ]];
+
+    CHECK([grid numberOfColumns] == 3 && [grid numberOfRows] == 3, "from views: %ld x %ld", (long) [grid numberOfColumns], (long) [grid numberOfRows]);
+    CHECK([[grid cellAtColumnIndex: 0 rowIndex: 0] contentView] == a && [[grid cellAtColumnIndex: 1 rowIndex: 0] contentView] == b,
+          "first row holds its views");
+    CHECK([[grid cellAtColumnIndex: 1 rowIndex: 1] contentView] == nil, "a short row leaves cells empty");
+    CHECK([[grid cellAtColumnIndex: 1 rowIndex: 2] contentView] == nil, "NSNull leaves a cell empty");
+    CHECK([a superview] == grid && [d superview] == grid, "content views become subviews of the grid view");
+    CHECK([grid cellForView: c] == [grid cellAtColumnIndex: 0 rowIndex: 1], "cell of a view");
+    CHECK([grid cellForView: box(1, 1)] == nil, "a view outside the grid has no cell");
+
+    NSView *wrapper = box(40, 40), *inner = box(5, 5);
+    [wrapper addSubview: inner];
+    [[grid cellAtColumnIndex: 2 rowIndex: 0] setContentView: wrapper];
+    CHECK([grid cellForView: inner] == [grid cellAtColumnIndex: 2 rowIndex: 0], "cell of a view below a content view");
+
+    CHECK(raises(NSInvalidArgumentException, ^{ [NSGridView gridViewWithNumberOfColumns: -1 rows: 1]; }), "negative columns raise");
+}
+
+static void testDefaults(void) {
+    NSGridView *grid = [NSGridView gridViewWithNumberOfColumns: 1 rows: 1];
+    NSGridRow *row = [grid rowAtIndex: 0];
+    NSGridColumn *column = [grid columnAtIndex: 0];
+    NSGridCell *cell = [grid cellAtColumnIndex: 0 rowIndex: 0];
+
+    CHECK([row height] == NSGridViewSizeForContent && [column width] == NSGridViewSizeForContent, "rows and columns are sized for content");
+    // quirk: the observed value of the constant (smallest positive normalized float), not 0 or -1
+    CHECK((float) NSGridViewSizeForContent == FLT_MIN, "quirk size for content value: %g", (double) NSGridViewSizeForContent);
+    CHECK([row topPadding] == 0 && [row bottomPadding] == 0 && [column leadingPadding] == 0 && [column trailingPadding] == 0, "no padding");
+    CHECK(![row isHidden] && ![column isHidden], "not hidden");
+    CHECK([row yPlacement] == NSGridCellPlacementInherited && [column xPlacement] == NSGridCellPlacementInherited &&
+              [cell xPlacement] == NSGridCellPlacementInherited && [cell yPlacement] == NSGridCellPlacementInherited,
+          "rows, columns and cells inherit placements");
+    CHECK([row rowAlignment] == NSGridRowAlignmentInherited && [cell rowAlignment] == NSGridRowAlignmentInherited, "rows and cells inherit alignment");
+    // quirk defaults (observed on a Mac): spacing 6, placements leading and top, no row alignment
+    CHECK([grid rowSpacing] == 6 && [grid columnSpacing] == 6, "quirk defaults: spacing");
+    CHECK([grid xPlacement] == NSGridCellPlacementLeading && [grid yPlacement] == NSGridCellPlacementTop && [grid rowAlignment] == NSGridRowAlignmentNone,
+          "quirk defaults: grid placements %ld %ld and alignment %ld", (long) [grid xPlacement], (long) [grid yPlacement], (long) [grid rowAlignment]);
+    CHECK(NSGridCellPlacementInherited == 0 && NSGridCellPlacementNone == 1 && NSGridCellPlacementLeading == 2 && NSGridCellPlacementTrailing == 3 &&
+              NSGridCellPlacementCenter == 4 && NSGridCellPlacementFill == 5 && NSGridRowAlignmentInherited == 0 && NSGridRowAlignmentNone == 1 &&
+              NSGridRowAlignmentFirstBaseline == 2 && NSGridRowAlignmentLastBaseline == 3,
+          "enumeration values");
+    CHECK([[cell customPlacementConstraints] count] == 0, "no custom constraints");
+    CHECK([NSGridCell emptyContentView] != nil && [NSGridCell emptyContentView] == [NSGridCell emptyContentView], "one shared empty content view");
+
+    [row setHeight: 30];
+    [column setWidth: 80];
+    [row setTopPadding: 1];
+    [row setBottomPadding: 2];
+    [column setLeadingPadding: 3];
+    [column setTrailingPadding: 4];
+    [row setHidden: YES];
+    [column setHidden: YES];
+    [row setYPlacement: NSGridCellPlacementBottom];
+    [column setXPlacement: NSGridCellPlacementTrailing];
+    [row setRowAlignment: NSGridRowAlignmentLastBaseline];
+    [cell setXPlacement: NSGridCellPlacementFill];
+    [cell setYPlacement: NSGridCellPlacementCenter];
+    [cell setRowAlignment: NSGridRowAlignmentFirstBaseline];
+    [grid setXPlacement: NSGridCellPlacementCenter];
+    [grid setYPlacement: NSGridCellPlacementTop];
+    [grid setRowAlignment: NSGridRowAlignmentFirstBaseline];
+    [grid setRowSpacing: 2];
+    [grid setColumnSpacing: 3];
+    CHECK([row height] == 30 && [column width] == 80 && [row topPadding] == 1 && [row bottomPadding] == 2 &&
+              [column leadingPadding] == 3 && [column trailingPadding] == 4 && [row isHidden] && [column isHidden],
+          "row and column settings are kept");
+    CHECK([row yPlacement] == NSGridCellPlacementBottom && [column xPlacement] == NSGridCellPlacementTrailing &&
+              [row rowAlignment] == NSGridRowAlignmentLastBaseline && [cell xPlacement] == NSGridCellPlacementFill &&
+              [cell yPlacement] == NSGridCellPlacementCenter && [cell rowAlignment] == NSGridRowAlignmentFirstBaseline,
+          "placements and alignments are kept");
+    CHECK([grid xPlacement] == NSGridCellPlacementCenter && [grid yPlacement] == NSGridCellPlacementTop &&
+              [grid rowAlignment] == NSGridRowAlignmentFirstBaseline && [grid rowSpacing] == 2 && [grid columnSpacing] == 3,
+          "grid settings are kept");
+
+    NSLayoutConstraint *constraint = [NSLayoutConstraint constraintWithItem: box(1, 1) attribute: NSLayoutAttributeWidth relatedBy: NSLayoutRelationEqual
+                                                                     toItem: nil attribute: NSLayoutAttributeNotAnAttribute multiplier: 1 constant: 5];
+    [cell setCustomPlacementConstraints: @[ constraint ]];
+    CHECK([[cell customPlacementConstraints] isEqualToArray: @[ constraint ]], "custom placement constraints are kept");
+    CHECK(NSGridCellPlacementTop == NSGridCellPlacementLeading && NSGridCellPlacementBottom == NSGridCellPlacementTrailing, "top and bottom alias leading and trailing");
+}
+
+static void testRowsAndColumns(void) {
+    NSView *a = box(10, 10), *b = box(10, 10), *c = box(10, 10), *d = box(10, 10);
+    NSGridView *grid = [NSGridView gridViewWithNumberOfColumns: 0 rows: 0];
+
+    NSGridRow *first = [grid addRowWithViews: @[ a, b ]];
+    CHECK([grid numberOfRows] == 1 && [grid numberOfColumns] == 2, "a row of two views in an empty grid adds two columns");
+    NSGridRow *second = [grid addRowWithViews: @[ c ]];
+    NSGridRow *inserted = [grid insertRowAtIndex: 1 withViews: @[ d ]];
+    CHECK([grid rowAtIndex: 0] == first && [grid rowAtIndex: 1] == inserted && [grid rowAtIndex: 2] == second, "insert puts the row at the index");
+    CHECK([[grid cellAtColumnIndex: 0 rowIndex: 1] contentView] == d, "inserted row holds its view");
+
+    [grid moveRowAtIndex: 2 toIndex: 0];
+    CHECK([grid rowAtIndex: 0] == second && [grid rowAtIndex: 1] == first && [grid rowAtIndex: 2] == inserted, "row moved to the front");
+    CHECK([[grid cellAtColumnIndex: 0 rowIndex: 0] contentView] == c, "a moved row keeps its cells");
+    [grid removeRowAtIndex: 0];
+    CHECK([grid numberOfRows] == 2 && [c superview] == nil && [second gridView] == nil, "removed row takes its views and grid view with it");
+
+    NSGridColumn *extra = [grid addColumnWithViews: @[ box(3, 3), box(4, 4) ]];
+    CHECK([grid numberOfColumns] == 3 && [grid columnAtIndex: 2] == extra, "column added at the end");
+    CHECK([[extra cellAtIndex: 1] contentView] != nil, "column holds its views");
+    NSGridColumn *front = [grid insertColumnAtIndex: 0 withViews: @[]];
+    CHECK([grid columnAtIndex: 0] == front && [[grid cellAtColumnIndex: 1 rowIndex: 0] contentView] == a, "inserted column shifts the others");
+    [grid moveColumnAtIndex: 0 toIndex: 2];
+    CHECK([[grid cellAtColumnIndex: 0 rowIndex: 0] contentView] == a && [grid columnAtIndex: 2] == front, "column moved to the end with its cells");
+    [grid removeColumnAtIndex: 0];
+    CHECK([grid numberOfColumns] == 3 && [a superview] == nil && [b superview] == grid, "removed column takes its views");
+
+    NSGridColumn *grown = [grid addColumnWithViews: @[ box(1, 1), box(1, 1), box(1, 1) ]];
+    CHECK([grid numberOfRows] == 3 && [grid columnAtIndex: 3] == grown, "a column of more views than rows adds rows");
+
+    CHECK(raises(NSRangeException, ^{ [grid rowAtIndex: 3]; }), "row index out of range raises");
+    CHECK(raises(NSRangeException, ^{ [grid columnAtIndex: -1]; }), "column index out of range raises");
+    CHECK(raises(NSRangeException, ^{ [grid cellAtColumnIndex: 0 rowIndex: 9]; }), "cell index out of range raises");
+    CHECK(raises(NSRangeException, ^{ [grid insertRowAtIndex: 4 withViews: @[]]; }), "insert beyond the end raises");
+    CHECK(raises(NSRangeException, ^{ [grid removeColumnAtIndex: 4]; }), "remove beyond the end raises");
+
+    NSView *replacement = box(7, 7);
+    NSGridCell *cell = [grid cellAtColumnIndex: 0 rowIndex: 0];
+    NSView *old = [cell contentView];
+    CHECK(old == b, "the cell to change holds the remaining view");
+    [cell setContentView: replacement];
+    CHECK([old superview] == nil && [replacement superview] == grid, "replacing a content view swaps the subviews");
+    [cell setContentView: nil];
+    CHECK([replacement superview] == nil && [cell contentView] == nil, "clearing a content view removes it");
+    [cell setContentView: [NSGridCell emptyContentView]];
+    CHECK([[NSGridCell emptyContentView] superview] == nil, "the empty content view is never a subview");
+}
+
+static void testMerge(void) {
+    NSView *views[3][3];
+    NSMutableArray *rows = [NSMutableArray array];
+
+    for (int row = 0; row < 3; row++) {
+        NSMutableArray *line = [NSMutableArray array];
+        for (int column = 0; column < 3; column++) {
+            views[row][column] = box(10, 10);
+            [line addObject: views[row][column]];
+        }
+        [rows addObject: line];
+    }
+
+    NSGridView *grid = [NSGridView gridViewWithViews: rows];
+
+    [grid mergeCellsInHorizontalRange: NSMakeRange(0, 2) verticalRange: NSMakeRange(0, 2)];
+
+    NSGridCell *merged = [grid cellAtColumnIndex: 0 rowIndex: 0];
+    CHECK([grid cellAtColumnIndex: 1 rowIndex: 0] == merged && [grid cellAtColumnIndex: 0 rowIndex: 1] == merged &&
+              [grid cellAtColumnIndex: 1 rowIndex: 1] == merged, "every position of the merged area is the merged cell");
+    CHECK([grid cellAtColumnIndex: 2 rowIndex: 0] != merged && [grid cellAtColumnIndex: 0 rowIndex: 2] != merged, "cells outside stay");
+    CHECK([merged contentView] == views[0][0] && [views[0][0] superview] == grid, "the top-leading view is kept");
+    CHECK([views[0][1] superview] == nil && [views[1][0] superview] == nil && [views[1][1] superview] == nil, "the other views of the area go");
+    CHECK([merged row] == [grid rowAtIndex: 0] && [merged column] == [grid columnAtIndex: 0], "a merged cell reports its top-leading row and column");
+    CHECK([grid numberOfRows] == 3 && [grid numberOfColumns] == 3, "merging does not change the grid");
+
+    CHECK(raises(NSInvalidArgumentException, ^{ [grid moveRowAtIndex: 0 toIndex: 2]; }), "a row of a merged cell cannot be moved");
+    CHECK(raises(NSInvalidArgumentException, ^{ [grid moveColumnAtIndex: 1 toIndex: 2]; }), "a column of a merged cell cannot be moved");
+    CHECK(raises(NSInvalidArgumentException, ^{ [grid mergeCellsInHorizontalRange: NSMakeRange(1, 2) verticalRange: NSMakeRange(0, 1)]; }),
+          "merging into a merged cell from outside raises");
+    CHECK(raises(NSRangeException, ^{ [grid mergeCellsInHorizontalRange: NSMakeRange(2, 2) verticalRange: NSMakeRange(0, 1)]; }), "a range beyond the grid raises");
+
+    [grid insertRowAtIndex: 1 withViews: @[]];
+    CHECK([grid cellAtColumnIndex: 1 rowIndex: 1] == merged && [grid cellAtColumnIndex: 0 rowIndex: 2] == merged, "a row inserted inside a merged cell joins it");
+    [grid insertColumnAtIndex: 1 withViews: @[]];
+    CHECK([grid cellAtColumnIndex: 1 rowIndex: 0] == merged && [grid cellAtColumnIndex: 2 rowIndex: 2] == merged, "a column inserted inside a merged cell joins it");
+    [grid removeRowAtIndex: 0];
+    CHECK([merged row] == [grid rowAtIndex: 0] && [merged contentView] == views[0][0], "removing the first row of a merged cell leaves it in the next");
+    CHECK([views[0][0] superview] == grid, "and keeps its view");
+    [grid removeColumnAtIndex: 0];
+    CHECK([merged column] == [grid columnAtIndex: 0] && [views[0][0] superview] == grid, "same for the first column");
+
+    NSGridView *horizontal = [NSGridView gridViewWithViews: @[ @[ box(1, 1), box(1, 1), box(1, 1) ] ]];
+    [[horizontal rowAtIndex: 0] mergeCellsInRange: NSMakeRange(1, 2)];
+    CHECK([horizontal cellAtColumnIndex: 2 rowIndex: 0] == [horizontal cellAtColumnIndex: 1 rowIndex: 0], "a row merges cells in a range of its columns");
+    CHECK([horizontal cellAtColumnIndex: 0 rowIndex: 0] != [horizontal cellAtColumnIndex: 1 rowIndex: 0], "cells outside the range stay");
+
+    NSGridView *vertical = [NSGridView gridViewWithNumberOfColumns: 2 rows: 3];
+    [[vertical columnAtIndex: 1] mergeCellsInRange: NSMakeRange(0, 3)];
+    CHECK([vertical cellAtColumnIndex: 1 rowIndex: 2] == [vertical cellAtColumnIndex: 1 rowIndex: 0], "a column merges cells in a range of its rows");
+    [vertical removeColumnAtIndex: 1];
+    CHECK([vertical numberOfColumns] == 1 && [vertical cellAtColumnIndex: 0 rowIndex: 2] != nil, "removing a merged column leaves the grid whole");
+}
+
+static void testArchiving(void) {
+    NSGridView *grid = [NSGridView gridViewWithViews: @[ @[ box(10, 10), box(10, 10) ] ]];
+    NSData *data = [NSKeyedArchiver archivedDataWithRootObject: grid];
+    NSGridView *copy = [NSKeyedUnarchiver unarchiveObjectWithData: data];
+
+    CHECK([copy isKindOfClass: [NSGridView class]], "a grid view decodes as a grid view");
+    CHECK([[copy subviews] count] == 2, "decoded subviews are kept: %ld", (long) [[copy subviews] count]);
+    CHECK([copy rowSpacing] == 6 && [copy numberOfRows] == 0, "a decoded grid view has defaults and no rows, as no keys are documented");
+    [copy addRowWithViews: @[ box(5, 5) ]];
+    CHECK([copy numberOfRows] == 1 && [copy numberOfColumns] == 1, "a decoded grid view takes rows");
+
+    NSData *cellData = [NSKeyedArchiver archivedDataWithRootObject: [grid cellAtColumnIndex: 0 rowIndex: 0]];
+    NSGridCell *cell = [NSKeyedUnarchiver unarchiveObjectWithData: cellData];
+    CHECK([cell isKindOfClass: [NSGridCell class]] && [cell row] == nil && [cell contentView] == nil, "a cell, row and column decode as empty objects");
+    NSGridRow *row = [NSKeyedUnarchiver unarchiveObjectWithData: [NSKeyedArchiver archivedDataWithRootObject: [grid rowAtIndex: 0]]];
+    NSGridColumn *column = [NSKeyedUnarchiver unarchiveObjectWithData: [NSKeyedArchiver archivedDataWithRootObject: [grid columnAtIndex: 0]]];
+    CHECK([row numberOfCells] == 0 && [row height] == NSGridViewSizeForContent && [column width] == NSGridViewSizeForContent && [column numberOfCells] == 0,
+          "a decoded row and column have defaults");
+}
+
+int main(void) {
+    @autoreleasepool {
+        testCreation();
+        testDefaults();
+        testRowsAndColumns();
+        testMerge();
+        testArchiving();
+    }
+    if (failures) {
+        printf("%d failures\n", failures);
+        return 1;
+    }
+    printf("PASS\n");
+    return 0;
+}
