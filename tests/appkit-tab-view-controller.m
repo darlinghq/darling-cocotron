@@ -3,8 +3,7 @@
 // NSTabViewController keeps tab view items, one child view controller per item, and the selection. The defaults and the
 // behaviours the public documentation does not state were observed on macOS 26.1 (black-box probes tabsvc-10 to -18,
 // run headless; not yet repeated on 26.7.3). Checks of features that AppKit/NSTabViewController.m does not have yet sit
-// in #if 0 blocks named after the task that restores them (C4 toolbar, C5
-// setTabView:); the rest runs and passes:
+// in #if 0 blocks named after the task that restores them (C4 toolbar); the rest runs and passes:
 //  - a fresh controller: style SegmentedControlOnTop, transition options AllowUserInteraction, title propagation on,
 //    no selection (-1); its view is a container, not the tab view, that holds a tab view without tabs and a segmented
 //    control (styles on top and on bottom only)
@@ -18,6 +17,8 @@
 //  - a child controller added with addChildViewController: gets a tab view item labelled with its title, after the others
 //  - the segmented control follows the items and the selection and its action selects; the toolbar delegate methods
 //    describe one item per tab view item; the toolbar style gives a window without a toolbar one
+//  - setTabView: raises NSInternalInconsistencyException once the view is loaded or the controller has a tab view, and
+//    moves no items otherwise; transition options are stored as given
 //  - the controller's title follows the selected child's title (also when that title changes later) until propagation
 //    is switched off, which leaves nil unless a title was set
 // Needs no window server.
@@ -488,45 +489,82 @@ static void test_title_propagation(void) {
     CHECK([[own title] isEqual: @"Own"]);
 }
 
-#if 0 /* C5: setTabView: raises NSInternalInconsistencyException on macOS 26.1 (tabsvc-18-delegate-out.txt:52, 'A TabView managed by a TabViewController cannot have its delegate modified'), so these checks are wrong as written; rewrite with C5 */
+// macOS 26.1: tabsvc-15-tabview-out.txt, tabsvc-18-delegate-out.txt. The cases that raise leave the controller as it was.
 static void test_tab_view_replacement(void) {
+    NSString *loadedReason = @"the tabView can only be assigned before the view is loaded";
+    NSString *delegateReason = @"A TabView managed by a TabViewController cannot have its delegate modified";
     NSTabViewController *c = [[NSTabViewController alloc] init];
-    NSViewController *a = makeChild(@"A"), *b = makeChild(@"B");
-    NSTabViewItem *ia = makeItem(a), *ib = makeItem(b);
+    NSTabViewItem *ia = makeItem(makeChild(@"A")), *ib = makeItem(makeChild(@"B"));
     [c addTabViewItem: ia];
     [c addTabViewItem: ib];
     NSTabView *old = [c tabView];
-    NSView *container = [c view];
-
+    NSView *container = [c view]; // loaded; the view lays itself out in loadView, as the probe's pass did
     NSTabView *mine = [[NSTabView alloc] initWithFrame: NSMakeRect(0, 0, 300, 200)];
-    [c setTabView: mine];
-    CHECK([c tabView] == mine && [mine delegate] == c && [old delegate] == nil);
-    CHECK([c view] == container && [mine isDescendantOf: container] && [old superview] == nil);
-    CHECK([mine numberOfTabViewItems] == 2 && [old numberOfTabViewItems] == 0);
-    CHECK([[c tabViewItems] objectAtIndex: 0] == ia && [[c childViewControllers] count] == 2);
-    CHECK([c selectedTabViewItemIndex] == 0 && [[a view] superview] == mine);
-    CHECK(raises(NSInvalidArgumentException, ^{ [c setTabView: nil]; }));
+    CHECK([mine tabViewType] == NSTopTabsBezelBorder); // tabsvc-15-tabview-out.txt:3
 
-    // A tab view that already holds items gives its controllers a parent.
+    // tabsvc-15-tabview-out.txt:5, :19, :24: a loaded view refuses a new tab view, the same one and nil.
+    CHECK(raisesReason(NSInternalInconsistencyException, loadedReason, ^{ [c setTabView: mine]; }));
+    CHECK([c tabView] == old && [mine delegate] != c && [old delegate] == c && [c view] == container);
+    CHECK([mine numberOfTabViewItems] == 0 && [old numberOfTabViewItems] == 2);
+    CHECK(![mine isDescendantOf: container] && [old isDescendantOf: container]); // :9
+    CHECK(raisesReason(NSInternalInconsistencyException, loadedReason, ^{ [c setTabView: mine]; }));
+    CHECK(raisesReason(NSInternalInconsistencyException, loadedReason, ^{ [c setTabView: nil]; }));
+    CHECK([c tabView] == old && [[c tabViewItems] count] == 2 && [[c childViewControllers] count] == 2);
+    CHECK([[c tabViewItems] objectAtIndex: 0] == ia && [[c tabViewItems] objectAtIndex: 1] == ib); // :21-22, :26-27
+
+    // tabsvc-15-tabview-out.txt:28-32: a controller with no tab view yet accepts one holding an item, moves nothing, and
+    // leaves the item's view controller without a parent and the view unloaded. Which tab view -tabView then returns and
+    // who its delegate is were not probed.
     NSTabViewController *d = [[NSTabViewController alloc] init];
     NSTabView *full = [[NSTabView alloc] initWithFrame: NSMakeRect(0, 0, 300, 200)];
     NSViewController *x = makeChild(@"X");
     [full addTabViewItem: makeItem(x)];
-    [d setTabView: full];
-    CHECK([x parentViewController] == d && [[d tabViewItems] count] == 1 && [[d childViewControllers] count] == 1);
+    BOOL raised = NO;
+    @try { [d setTabView: full]; } @catch (NSException *e) { raised = YES; }
+    CHECK(!raised);
+    CHECK([x parentViewController] != d && ![d isViewLoaded]);
+    CHECK([[d tabViewItems] count] == 0 && [[d childViewControllers] count] == 0); // :30-31
 
-    // Moved items go after the new tab view's own, in the same order as their controllers.
+    // tabsvc-15-tabview-out.txt:33-39, tabsvc-18-delegate-out.txt:51-52: a controller that already has a tab view (made by
+    // the first item added, or by -tabView) refuses another even with the view unloaded; nothing moves.
     NSTabViewController *e = [[NSTabViewController alloc] init];
-    NSViewController *m1 = makeChild(@"M1"), *m2 = makeChild(@"M2"), *own1 = makeChild(@"Own1");
-    [e addTabViewItem: makeItem(m1)];
-    [e addTabViewItem: makeItem(m2)];
+    [e addTabViewItem: makeItem(makeChild(@"M1"))];
     NSTabView *other = [[NSTabView alloc] initWithFrame: NSMakeRect(0, 0, 300, 200)];
-    [other addTabViewItem: makeItem(own1)];
-    [e setTabView: other];
-    NSArray *kids = [e childViewControllers];
-    CHECK([kids count] == 3 && [[[e tabViewItems] valueForKey: @"viewController"] isEqual: kids]);
+    [other addTabViewItem: makeItem(makeChild(@"Own1"))];
+    CHECK(raisesReason(NSInternalInconsistencyException, delegateReason, ^{ [e setTabView: other]; }));
+    CHECK(![e isViewLoaded] && [[e tabViewItems] count] == 1 && [[e childViewControllers] count] == 1);
+    CHECK([[[[e tabViewItems] objectAtIndex: 0] label] isEqual: @"M1"]);
+    CHECK([other numberOfTabViewItems] == 1 && [[[other tabViewItemAtIndex: 0] label] isEqual: @"Own1"]);
+    NSTabViewController *f = [[NSTabViewController alloc] init];
+    [f setTabViewItems: @[]];
+    [f tabView];
+    CHECK(raisesReason(NSInternalInconsistencyException, delegateReason,
+                       ^{ [f setTabView: [[NSTabView alloc] initWithFrame: NSMakeRect(0, 0, 100, 100)]]; }));
 }
-#endif
+
+// macOS 26.1, tabsvc-15-tabview-out.txt:41-46: the options are stored as given, whatever the value, and tab style
+// changes leave them alone. That a transition runs on selecting a tab was not probed.
+static void test_transition_options(void) {
+    CHECK(NSViewControllerTransitionNone == 0 && NSViewControllerTransitionCrossfade == 1 &&
+          NSViewControllerTransitionSlideUp == 16 && NSViewControllerTransitionSlideDown == 32 &&
+          NSViewControllerTransitionSlideLeft == 64 && NSViewControllerTransitionSlideRight == 128 &&
+          NSViewControllerTransitionSlideForward == 320 && NSViewControllerTransitionSlideBackward == 384 &&
+          NSViewControllerTransitionAllowUserInteraction == 4096); // :41
+    NSTabViewController *t = [[NSTabViewController alloc] init];
+    CHECK([t transitionOptions] == 4096); // :41
+    unsigned long values[] = {0, NSViewControllerTransitionCrossfade,
+                              NSViewControllerTransitionSlideLeft | NSViewControllerTransitionAllowUserInteraction, 0xFFFF};
+    unsigned long expected[] = {0, 1, 4160, 65535}; // :42-45
+    for (int i = 0; i < 4; i++) {
+        [t setTransitionOptions: (NSViewControllerTransitionOptions) values[i]];
+        CHECKV((unsigned long) [t transitionOptions] == expected[i], "set %lu read %lu", values[i],
+               (unsigned long) [t transitionOptions]);
+    }
+    [t setTabStyle: NSTabViewControllerTabStyleToolbar];
+    [t setTransitionOptions: 0];
+    [t setTabStyle: NSTabViewControllerTabStyleSegmentedControlOnTop];
+    CHECK([t transitionOptions] == 0); // :46
+}
 
 int main(void) {
     @autoreleasepool {
@@ -541,10 +579,11 @@ int main(void) {
         test_remove_first_unloaded();
         test_item_moves_and_leaves();
         test_tab_style();
-#if 0 /* C4: test_toolbar; C5: test_tab_view_replacement */
+#if 0 /* C4: test_toolbar */
         test_toolbar();
-        test_tab_view_replacement();
 #endif
+        test_tab_view_replacement();
+        test_transition_options();
         test_title_propagation();
         if (failures) { fprintf(stderr, "%d failure(s)\n", failures); return 1; }
         printf("PASS\n");

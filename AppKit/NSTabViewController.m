@@ -121,21 +121,23 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
     return EX->_tabView;
 }
 
+// macOS 26.1 (tabsvc-15-tabview-out.txt, tabsvc-18-delegate-out.txt, black-box): the tab view can be assigned only
+// while the view is not loaded and the controller has not made or been given a tab view yet (items added, setTabViewItems:
+// and -tabView each make one). Both refusals raise NSInternalInconsistencyException and change nothing, nil and the
+// tab view already in use included (tabsvc-15-tabview-out.txt:5, :19, :24, :34; tabsvc-18-delegate-out.txt:52). The
+// accepted assignment moves no items: the controller's items and children stay as they were and the new tab view keeps
+// its own, whose view controllers get no parent (tabsvc-15-tabview-out.txt:29-32).
+// Not probed and so not pinned: what -tabView and the new tab view's delegate are after an accepted assignment (this
+// sets the controller as delegate so that selection reaches it), and an accepted nil.
 - (void) setTabView: (NSTabView *) tabView {
-    if (tabView == EX->_tabView)
-        return;
-    if ([EX->_tabView delegate] == self)
-        [EX->_tabView setDelegate: nil];
-    NSTabView *previous = EX->_tabView;
+    if ([self isViewLoaded])
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"the tabView can only be assigned before the view is loaded"];
+    if (EX->_tabView != nil)
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"A TabView managed by a TabViewController cannot have its delegate modified"];
     EX->_tabView = [tabView retain];
     [EX->_tabView setDelegate: self];
-    [previous removeFromSuperview];
-    [previous release];
-    // The items the controller has go into the new tab view.
-    for (NSTabViewItem *item in EX->_tabViewItems)
-        if ([EX->_tabView indexOfTabViewItem: item] == NSNotFound)
-            [EX->_tabView addTabViewItem: item];
-    [self _updateContainer];
 }
 
 // macOS 26.1 (tabsvc-10-structure-out.txt:10-14, :17-18): the view is a plain NSView of 500 x 500 that holds the tab view
