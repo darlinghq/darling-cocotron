@@ -198,6 +198,8 @@ set(AppKit_sources
 
 	NSBrowser.m
 	NSToolTipWindow.m
+	NSToolTipPanel.m
+	NSViewTextAttachmentCell.m
 	NSTitlebarAccessoryViewController.m
 	NSScrollEdgeEffectStyle.m
 	NSImageHintSymbolScale.m
