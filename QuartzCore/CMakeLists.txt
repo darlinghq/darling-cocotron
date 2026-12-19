@@ -30,6 +30,7 @@ set(QuartzCore_sources
 	CAPackage.m
 	CAState.m
 	CAStateController.m
+	CAWindowServer.m
 	CABase.m
 	CABasicAnimation.m
 	CAKeyframeAnimation.m
