@@ -3344,9 +3344,15 @@ static char inputContextKey;
     return DarlingLayoutFittingSize(self);
 }
 
+// The inset at the low-y edge follows the superview's flippedness, not the view's own (macOS 26.1 black-box
+// probe P10); a view without a superview, never added or removed again, maps as in an unflipped one (P12).
+static CGFloat alignmentOriginInset(NSView *view, NSEdgeInsets insets) {
+    return [[view superview] isFlipped] ? insets.top : insets.bottom;
+}
+
 - (NSRect) frameForAlignmentRect: (NSRect) alignmentRect {
     NSEdgeInsets insets = [self alignmentRectInsets];
-    CGFloat originInset = [self isFlipped] ? insets.top : insets.bottom;
+    CGFloat originInset = alignmentOriginInset(self, insets);
     return NSMakeRect(alignmentRect.origin.x - insets.left, alignmentRect.origin.y - originInset,
                       alignmentRect.size.width + insets.left + insets.right,
                       alignmentRect.size.height + insets.top + insets.bottom);
@@ -3354,7 +3360,7 @@ static char inputContextKey;
 
 - (NSRect) alignmentRectForFrame: (NSRect) frame {
     NSEdgeInsets insets = [self alignmentRectInsets];
-    CGFloat originInset = [self isFlipped] ? insets.top : insets.bottom;
+    CGFloat originInset = alignmentOriginInset(self, insets);
     return NSMakeRect(frame.origin.x + insets.left, frame.origin.y + originInset,
                       frame.size.width - insets.left - insets.right,
                       frame.size.height - insets.top - insets.bottom);
