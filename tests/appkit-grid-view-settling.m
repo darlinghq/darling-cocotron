@@ -80,6 +80,16 @@ static void expectFrames(CGFloat bx, CGFloat cy, const char *when) {
 #define expectStale(when) expectFrames(380, 10, when)
 #define expectSettled(when) expectFrames(56, 259, when)
 
+// x stale (b in a tight column 1 at the far edge) and y settled (c one spacing below a tight row 0) after the change.
+static void expectSettlesYOnly(void (^change)(NSGridView *grid), const char *what) {
+    NSGridView *grid = grid2x2(-1);
+    NSView *root = laidOut(grid);
+
+    change(grid);
+    [root layoutSubtreeIfNeeded];
+    expectFrames(380, 259, what);
+}
+
 // x57b: stale through more layout passes, settled by the app's -setNeedsUpdateConstraints:YES.
 static void testStaleUntilUpdate(void) {
     NSGridView *grid = grid2x2(-1);
@@ -143,6 +153,37 @@ static void testFillLastRow(void) {
     [root layoutSubtreeIfNeeded];
     expectAt(b, 56, 290, "D3: x settles");
     expectAt(c, 0, 269, "y settles below a 10 high row 0");
+}
+
+// R6.3 rows: a column setter settles y only; xPlacement Center (placed by C5) and replacing a view do not settle x.
+static void testPartialSettling(void) {
+    expectSettlesYOnly(^(NSGridView *grid) { [[grid columnAtIndex: 0] setLeadingPadding: 0]; }, "column 0 leadingPadding");
+    expectSettlesYOnly(^(NSGridView *grid) { [[grid cellAtColumnIndex: 0 rowIndex: 0] setXPlacement: NSGridCellPlacementCenter]; },
+                       "cell (0,0) xPlacement Center");
+    expectSettlesYOnly(^(NSGridView *grid) { [[grid cellAtColumnIndex: 0 rowIndex: 0] setContentView: sized(30, 20)]; },
+                       "cell (0,0) view replaced");
+}
+
+// Lines 1 and 2 tie with one sizing each, fewer than line 0: line 1 takes the extra space (X59 R:32's tie rule).
+static void testLaterLinesTie(void) {
+    SizedView *q = sized(10, 10), *r = sized(10, 10), *s = sized(10, 10), *t = sized(10, 10);
+    NSGridView *grid = [NSGridView gridViewWithViews: @[ @[ sized(10, 10), q, t ], @[ r, [NSNull null], [NSNull null] ],
+                                                         @[ s, [NSNull null], [NSNull null] ] ]];
+
+    laidOut(grid);
+    expectAt(t, 390, 290, "column 1 takes the extra width, column 2 at the far edge");
+    expectAt(s, 0, 0, "row 1 takes the extra height, row 2 at the bottom");
+    expectAt(r, 0, 274, "row 1 one spacing below a tight row 0");
+}
+
+// A laid-out grid freed with its window: NSView's -dealloc removes its constraints, which flags it once more.
+static void testFreeLaidOutGrid(void) {
+    @autoreleasepool {
+        NSGridView *grid = grid2x2(-1);
+        laidOut(grid);
+        [grid removeFromSuperview];
+    }
+    expect(YES, "a laid-out grid freed");
 }
 
 static NSLayoutConstraint *placementOfA(NSGridView *grid) {
@@ -213,7 +254,10 @@ int main(void) {
         run("testBeforeFirstLayout", testBeforeFirstLayout);
         run("testEmptyCellBlocks", testEmptyCellBlocks);
         run("testFillLastRow", testFillLastRow);
+        run("testPartialSettling", testPartialSettling);
         run("testOutsideChanges", testOutsideChanges);
+        run("testLaterLinesTie", testLaterLinesTie);
+        run("testFreeLaidOutGrid", testFreeLaidOutGrid);
     }
     printf("%s (%d failures)\nrc=%d\n", failures ? "FAIL" : "PASS", failures, failures ? 1 : 0);
     return failures ? 1 : 0;
