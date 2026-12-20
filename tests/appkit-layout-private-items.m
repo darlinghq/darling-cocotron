@@ -12,6 +12,8 @@
 #include <stdio.h>
 
 static int failures;
+// Calls to a view's -_layoutEngineConstraints made while it is being freed, when its state may already be gone.
+static int lookupsWhileDeallocating;
 
 static void expect(BOOL ok, const char *what) {
     printf("check: %s\n", what);
@@ -39,6 +41,7 @@ static void expectRect(NSRect r, double x, double y, double w, double h, const c
     NSMutableArray *invisible;
     CGFloat inset;
     NSUInteger rebuilds;
+    BOOL deallocating;
 }
 @end
 
@@ -60,6 +63,7 @@ static void expectRect(NSRect r, double x, double y, double w, double h, const c
 // Releases its state before NSView -dealloc deactivates the listed constraints, as subclasses do; PASS is printed
 // only after the pool that frees the view is drained.
 - (void) dealloc {
+    deallocating = YES;
     [self detachInvisible];
     [invisible release];
     [guide release];
@@ -67,7 +71,13 @@ static void expectRect(NSRect r, double x, double y, double w, double h, const c
 }
 - (BOOL) isFlipped { return YES; }
 - (NSArray *) _layoutEngineGuides { return @[ guide ]; }
-- (NSArray *) _layoutEngineConstraints { return [[invisible copy] autorelease]; }
+- (NSArray *) _layoutEngineConstraints {
+    if (deallocating) {
+        lookupsWhileDeallocating++;
+        return [NSArray array];
+    }
+    return [[invisible copy] autorelease];
+}
 - (void) updateConstraints {
     [self detachInvisible];
     [invisible addObjectsFromArray: @[
@@ -190,6 +200,7 @@ int main(void) {
         if (layOut(grid, "after reactivation"))
             expectRect([cell frame], 20, 20, 10, 10, "the reactivated nil.0 constraint places the cell again");
     }
+    expect(lookupsWhileDeallocating == 0, "freeing the view does not ask it for its private constraints");
     if (failures == 0) puts("PASS");
     return failures ? 1 : 0;
 }
