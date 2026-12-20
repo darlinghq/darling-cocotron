@@ -43,10 +43,26 @@ NSWorkspaceDesktopImageOptionKey const NSWorkspaceDesktopImageFillColorKey =
 NSString *const NSWorkspaceWillPowerOffNotification =
         @"NSWorkspaceWillPowerOffNotification";
 
-NSString *const NSWorkspaceCopyOperation = @"copy";
-NSString *const NSWorkspaceRecycleOperation = @"NSWorkspaceRecycleOperation";
-NSString *const NSWorkspaceDuplicateOperation = @"NSWorkspaceDuplicateOperation";
-NSString *const NSWorkspaceMoveOperation = @"move";
+NSWorkspaceFileOperationName NSWorkspaceMoveOperation = @"move";
+NSWorkspaceFileOperationName NSWorkspaceCopyOperation = @"copy";
+NSWorkspaceFileOperationName NSWorkspaceRecycleOperation = @"NSWorkspaceRecycleOperation";
+NSWorkspaceFileOperationName NSWorkspaceDuplicateOperation = @"NSWorkspaceDuplicateOperation";
+
+// QUIRK: These historical values are link/compress/decompress/encrypt/decrypt/
+// destroy, an empty string, NXDirectoryFileType, app, NXFilesystemFileType,
+// and NXShellCommandFileType, respectively. Tier 2 black-box evidence,
+// macOS 10.14.4, appkit-early-constants-probe.
+NSWorkspaceFileOperationName NSWorkspaceLinkOperation = @"link";
+NSWorkspaceFileOperationName NSWorkspaceCompressOperation = @"compress";
+NSWorkspaceFileOperationName NSWorkspaceDecompressOperation = @"decompress";
+NSWorkspaceFileOperationName NSWorkspaceEncryptOperation = @"encrypt";
+NSWorkspaceFileOperationName NSWorkspaceDecryptOperation = @"decrypt";
+NSWorkspaceFileOperationName NSWorkspaceDestroyOperation = @"destroy";
+NSString *NSPlainFileType = @"";
+NSString *NSDirectoryFileType = @"NXDirectoryFileType";
+NSString *NSApplicationFileType = @"app";
+NSString *NSFilesystemFileType = @"NXFilesystemFileType";
+NSString *NSShellCommandFileType = @"NXShellCommandFileType";
 
 // Not declared in a public header.
 APPKIT_EXPORT const NSNotificationName

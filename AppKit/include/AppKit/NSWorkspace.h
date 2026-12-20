@@ -34,10 +34,23 @@ APPKIT_EXPORT NSWorkspaceDesktopImageOptionKey const NSWorkspaceDesktopImageFill
 
 APPKIT_EXPORT NSString *const NSWorkspaceWillPowerOffNotification;
 
-APPKIT_EXPORT NSString *const NSWorkspaceCopyOperation;
-APPKIT_EXPORT NSString *const NSWorkspaceRecycleOperation;
-APPKIT_EXPORT NSString *const NSWorkspaceDuplicateOperation;
-APPKIT_EXPORT NSString *const NSWorkspaceMoveOperation;
+typedef NSString *NSWorkspaceFileOperationName NS_TYPED_ENUM;
+APPKIT_EXPORT NSWorkspaceFileOperationName NSWorkspaceMoveOperation;
+APPKIT_EXPORT NSWorkspaceFileOperationName NSWorkspaceCopyOperation;
+APPKIT_EXPORT NSWorkspaceFileOperationName NSWorkspaceLinkOperation;
+APPKIT_EXPORT NSWorkspaceFileOperationName NSWorkspaceCompressOperation;
+APPKIT_EXPORT NSWorkspaceFileOperationName NSWorkspaceDecompressOperation;
+APPKIT_EXPORT NSWorkspaceFileOperationName NSWorkspaceEncryptOperation;
+APPKIT_EXPORT NSWorkspaceFileOperationName NSWorkspaceDecryptOperation;
+APPKIT_EXPORT NSWorkspaceFileOperationName NSWorkspaceDestroyOperation;
+APPKIT_EXPORT NSWorkspaceFileOperationName NSWorkspaceRecycleOperation;
+APPKIT_EXPORT NSWorkspaceFileOperationName NSWorkspaceDuplicateOperation;
+
+APPKIT_EXPORT NSString *NSPlainFileType;
+APPKIT_EXPORT NSString *NSDirectoryFileType;
+APPKIT_EXPORT NSString *NSApplicationFileType;
+APPKIT_EXPORT NSString *NSFilesystemFileType;
+APPKIT_EXPORT NSString *NSShellCommandFileType;
 
 APPKIT_EXPORT NSString *const NSWorkspaceLaunchConfigurationAppleEvent;
 APPKIT_EXPORT NSString *const NSWorkspaceLaunchConfigurationArguments;
@@ -137,7 +150,7 @@ typedef NS_ENUM(NSInteger, NSWorkspaceAuthorizationType) {
 - (BOOL) selectFile: (nullable NSString *) path
         inFileViewerRootedAtPath: (NSString *) rootedAtPath;
 - (void) slideImage: (NSImage *) image from: (NSPoint) from to: (NSPoint) to;
-- (BOOL) performFileOperation: (null_unspecified NSString *) operation
+- (BOOL) performFileOperation: (null_unspecified NSWorkspaceFileOperationName) operation
                        source: (NSString *) source
                   destination: (NSString *) destination
                         files: (NSArray *) files
