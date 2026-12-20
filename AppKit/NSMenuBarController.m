@@ -33,6 +33,7 @@
 
 @interface NSWindow (NSMenuBarControllerStrip)
 - (BOOL) hasMainMenu;
++ (void) _updateMainWindowMenuStrips;
 @end
 
 @implementation NSMenuBarWindow
@@ -351,6 +352,9 @@ static void redrawBar(CFRunLoopObserverRef observer, CFRunLoopActivity activity,
                       void *info) {
     NSMenuBarController *controller = info;
 
+    // With the strip in the main window only, the window that carries it follows the main window, the windows that are
+    // shown and the windows of the other frameworks of the process (which wake the run loop when that changes).
+    [NSWindow _updateMainWindowMenuStrips];
     if ([controller barWanted] != [controller barShown])
         [controller update];
     [[controller bar] displayIfNeeded];
