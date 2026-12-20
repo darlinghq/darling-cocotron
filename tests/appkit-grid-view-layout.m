@@ -1,6 +1,6 @@
 // NSGridView under Auto Layout: the constraints a grid view lists, the frames they give, and its sizes. Shapes,
-// counts, identifiers and priorities are from black-box Mac probes X57 (O:7-71, B:17-21), X58 (Q:6-9) and
-// X59 (R:9-11), macOS 26.1; frames derived for integer intrinsic sizes. Build: clang -framework AppKit (no ARC).
+// counts, identifiers and priorities are from black-box Mac probes X57 (O:7-71, B:17-21), X58 (Q:6-9, Q:57-413), X59
+// (R:9-11), X60 (S:5-28, S:116) and X61 (T:32, T:43-61), macOS 26.1; frames derived for integer intrinsic sizes. Build: clang -framework AppKit (no ARC).
 #import <AppKit/AppKit.h>
 #include <math.h>
 #include <stdarg.h>
@@ -217,6 +217,117 @@ static void testPaddingHiddenSpan(void) {
     expect(NSEqualSizes([grid fittingSize], NSMakeSize(100, 51)), "a spans both columns: %s", [NSStringFromSize([grid fittingSize]) UTF8String]);
 }
 
+static NSLayoutConstraint *only(NSGridView *grid, NSString *identifier) {
+    NSLayoutConstraint *found = nil;
+    int matches = 0;
+
+    for (NSLayoutConstraint *c in [grid constraints])
+        if ([[c identifier] isEqualToString: identifier])
+            found = c, matches++;
+    expect(matches == 1, "%s: listed once (%d)", [identifier UTF8String], matches);
+    return found;
+}
+
+// X58 Q:57-279 shapes for a's (b's) placements, one per fresh grid, frames derived (column 0 is 50 wide, row 0 20 high).
+static void testPlacements(void) {
+    SizedView *a, *b, *c, *d;
+    NSGridView *grid = grid2x2(&a, &b, &c, &d);
+
+    [[grid cellAtColumnIndex: 0 rowIndex: 0] setXPlacement: NSGridCellPlacementCenter];
+    [host(grid, 400, 300, NO) layoutSubtreeIfNeeded];
+    expectCount(grid, 26, "x Center");
+    expectRow(grid, a, @"GridView_X_centering", nil, 0, NSLayoutRelationEqual, NSLayoutAttributeCenterX, 1000);
+    expectRow(grid, a, @"GridView.leading_containment", grid, NSLayoutAttributeLeading, NSLayoutRelationLessThanOrEqual, NSLayoutAttributeLeading, 1000);
+    expectRow(grid, a, @"GridView.trailing_containment", nil, 0, NSLayoutRelationGreaterThanOrEqual, NSLayoutAttributeTrailing, 1000);
+    expectFrame(a, 10, 31, 30, 20, "a centred in column 0");
+
+    grid = grid2x2(&a, &b, &c, &d);
+    [[grid cellAtColumnIndex: 1 rowIndex: 0] setYPlacement: NSGridCellPlacementCenter];
+    [host(grid, 400, 300, NO) layoutSubtreeIfNeeded];
+    expectRow(grid, b, @"GridView_Y_centering", nil, 0, NSLayoutRelationEqual, NSLayoutAttributeCenterY, 1000);
+    expectFrame(b, 56, 36, 10, 10, "b centred in row 0");
+
+    grid = grid2x2(&a, &b, &c, &d);
+    [[grid cellAtColumnIndex: 0 rowIndex: 0] setXPlacement: NSGridCellPlacementFill];
+    [host(grid, 400, 300, NO) layoutSubtreeIfNeeded];
+    expectCount(grid, 23, "x Fill");
+    expectRow(grid, a, @"GridView_trailing_placement", nil, 0, NSLayoutRelationEqual, NSLayoutAttributeTrailing, 1000);
+    expectFrame(a, 0, 31, 50, 20, "a fills column 0");
+
+    grid = grid2x2(&a, &b, &c, &d);
+    [[grid cellAtColumnIndex: 0 rowIndex: 0] setXPlacement: NSGridCellPlacementNone];
+    [host(grid, 400, 300, NO) layoutSubtreeIfNeeded];
+    expectCount(grid, 25, "x None: both containments and sizings, no placement");
+}
+
+// X60 S:116 (2x2, grid Center after the first layout) and X61 T:32 (3 columns, grid Center, updated): settled, the last
+// column takes the extra width and its cells are centred in it.
+static void testGridCenter(void) {
+    SizedView *a, *b, *c, *d;
+    NSGridView *grid = grid2x2(&a, &b, &c, &d);
+    NSView *root = host(grid, 400, 300, YES);
+
+    [root layoutSubtreeIfNeeded];
+    [grid setXPlacement: NSGridCellPlacementCenter];
+    [root layoutSubtreeIfNeeded];
+    expectFrame(a, 10, 280, 30, 20, "a centred in column 0 (0..50)");
+    expectFrame(b, 223, 290, 10, 10, "b centred in column 1 (56..400)");
+    expectFrame(d, 218, 249, 20, 25, "d centred in column 1");
+
+    SizedView *p = sized(30, 10, @"p"), *q = sized(30, 10, @"q"), *r = sized(30, 10, @"r");
+    NSGridView *row = [NSGridView gridViewWithViews: @[ @[ p, q, r ] ]];
+    NSView *wide = host(row, 700, 300, YES);
+
+    [row setXPlacement: NSGridCellPlacementCenter];
+    [wide layoutSubtreeIfNeeded];
+    [row setNeedsUpdateConstraints: YES];
+    [wide layoutSubtreeIfNeeded];
+    expectFrame(q, 36, 290, 30, 10, "q in a tight column 1");
+    expectFrame(r, 371, 290, 30, 10, "r centred in the last column (72..700)");
+}
+
+// X57 O:263 / X58 Q:384-413 explicit sizes, X43 p03 (a narrower column compresses), X60 S:21 and X61 T:53 empty lines.
+static void testSizes(void) {
+    SizedView *a, *b, *c, *d;
+    NSGridView *grid = grid2x2(&a, &b, &c, &d);
+
+    [[grid columnAtIndex: 1] setWidth: 120];
+    [host(grid, 400, 300, NO) layoutSubtreeIfNeeded];
+    expectCount(grid, 23, "column 1 width 120: its 2 sizings replaced by one explicit size");
+    NSLayoutConstraint *size = only(grid, @"NSGridColumn.explicit_size");
+    expect(size && [size firstItem] == nil && [size secondItem] == nil && [size constant] == 120 && [size priority] == 1000,
+           "nil.0 == nil.0, 120, 1000");
+    expect(NSEqualSizes([grid fittingSize], NSMakeSize(176, 51)), "fitting %s, want {176, 51}", [NSStringFromSize([grid fittingSize]) UTF8String]);
+
+    grid = grid2x2(&a, &b, &c, &d);
+    [[grid rowAtIndex: 0] setHeight: 50];
+    [[grid columnAtIndex: 0] setWidth: 10];
+    [host(grid, 400, 300, NO) layoutSubtreeIfNeeded];
+    expect(only(grid, @"NSGridRow.explicit_size") != nil, "row 0 height 50");
+    expectFrame(c, 0, 10, 10, 15, "c compressed to column 0's 10");
+    expect(NSEqualSizes([grid fittingSize], NSMakeSize(36, 81)), "fitting %s, want {36, 81}", [NSStringFromSize([grid fittingSize]) UTF8String]);
+
+    // Stale, as macOS (S:27): without the empty size the zero-pull empty column 0 would take the extra width.
+    SizedView *e = sized(10, 10, @"e");
+    grid = [NSGridView gridViewWithViews: @[ @[ [NSNull null], e, sized(20, 10, @"f") ] ]];
+    [host(grid, 400, 300, YES) layoutSubtreeIfNeeded];
+    expectCount(grid, 13, "an empty column");
+    size = only(grid, @"NSGridColumn.empty_size");
+    expect(size && [size firstItem] == grid && [size firstAttribute] == NSLayoutAttributeLeading && [size secondItem] == nil &&
+               [size relation] == NSLayoutRelationEqual && [size priority] == 1000, "empty column: grid.5 == nil.0, 1000");
+    expectFrame(e, 6, 290, 10, 10, "e one spacing after the empty column 0");
+
+    // Derived (plan R6.9 C5): the empty last row is 0 high at the bottom, so row 0 takes the height and a sits at its bottom.
+    grid = [NSGridView gridViewWithViews: @[ @[ a = sized(30, 20, @"a"), sized(10, 10, @"b") ], @[ [NSNull null], [NSNull null] ] ]];
+    [[grid cellAtColumnIndex: 0 rowIndex: 0] setYPlacement: NSGridCellPlacementBottom];
+    [host(grid, 400, 300, YES) layoutSubtreeIfNeeded];
+    expectCount(grid, 13, "an empty last row");
+    size = only(grid, @"NSGridRow.empty_size");
+    expect(size && [size firstItem] == grid && [size firstAttribute] == 0 && [size secondItem] == grid &&
+               [size secondAttribute] == NSLayoutAttributeBottom && [size priority] == 1000, "empty last row: grid.0 == grid.4, 1000");
+    expectFrame(a, 0, 6, 30, 20, "a at the bottom of row 0, one spacing above the empty row");
+}
+
 static void run(const char *name, void (*test)(void)) {
     printf("test: %s\n", name);
     @try {
@@ -235,6 +346,9 @@ int main(void) {
         run("testLargerGrid", testLargerGrid);
         run("testTrailing", testTrailing);
         run("testPaddingHiddenSpan", testPaddingHiddenSpan);
+        run("testPlacements", testPlacements);
+        run("testGridCenter", testGridCenter);
+        run("testSizes", testSizes);
     }
     printf("%s (%d failures)\nrc=%d\n", failures ? "FAIL" : "PASS", failures, failures ? 1 : 0);
     return failures ? 1 : 0;

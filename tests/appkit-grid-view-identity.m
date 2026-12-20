@@ -1,7 +1,6 @@
 // NSGridView keeps some of its listed constraints as the same objects across a constraint update: those whose first
 // item is not nil and whose second item is a content view. Counts from black-box Mac probes X58 (Qb:2-8), X59
-// (R:23-24, R:81-88), X61 (T:38-41) and X64, macOS 26.1; the Trailing/Bottom case is the X59 one without its Center cell
-// (its counts derived by the same rule), the row move is derived from X57's first-row shape. Public API only.
+// (R:23-24, R:81-88), X61 (T:38-41) and X64, macOS 26.1; the row move is derived from X57's first-row shape. Public API only.
 // Build: clang -framework AppKit appkit-grid-view-identity.m (no ARC)
 #import <AppKit/AppKit.h>
 #include <stdarg.h>
@@ -106,21 +105,47 @@ static void testPaddedStartsAreRecreated(void) {
     expectKept(before, grid, @"GridView_leading_placement", 2, 4);
 }
 
-static void testTrailingBottomCell(void) {
+// X59 R:81-88: cell (0,0) Trailing + Bottom, cell (1,0) Center + Center.
+static void testTrailingBottomCenterCells(void) {
     NSView *root;
     NSGridView *grid = laidOutGrid(&root);
-    NSGridCell *cell = [grid cellAtColumnIndex: 0 rowIndex: 0];
+    NSGridCell *cell = [grid cellAtColumnIndex: 0 rowIndex: 0], *centred = [grid cellAtColumnIndex: 1 rowIndex: 0];
 
     [cell setXPlacement: NSGridCellPlacementTrailing];
     [cell setYPlacement: NSGridCellPlacementBottom];
+    [centred setXPlacement: NSGridCellPlacementCenter];
+    [centred setYPlacement: NSGridCellPlacementCenter];
     [root layoutSubtreeIfNeeded];
     NSArray *before = rowSpacingUpdate(grid, root);
-    expectKept(before, grid, @"GridView.leading_containment", 1, 1);
-    expectKept(before, grid, @"GridView.top_containment", 1, 1);
-    expectKept(before, grid, @"GridView.column_sizing", 1, 4);
-    expectKept(before, grid, @"GridView.row_sizing", 1, 4);
+    expect([before count] == 28 && [[grid constraints] count] == 28, "28 before and after (%lu, %lu)", (unsigned long) [before count],
+           (unsigned long) [[grid constraints] count]);
+    expectKept(before, grid, @"GridView_leading_placement", 2, 2);
+    expectKept(before, grid, @"GridView_top_placement", 2, 2);
+    expectKept(before, grid, @"GridView.leading_containment", 2, 2);
+    expectKept(before, grid, @"GridView.top_containment", 2, 2);
+    expectKept(before, grid, @"GridView.column_sizing", 2, 5);
+    expectKept(before, grid, @"GridView.row_sizing", 2, 5);
     expectKept(before, grid, @"GridView_trailing_placement", 0, 1);
     expectKept(before, grid, @"GridView_bottom_placement", 0, 1);
+    expectKept(before, grid, @"GridView_X_centering", 0, 1);
+    expectKept(before, grid, @"GridView_Y_centering", 0, 1);
+    expectKept(before, grid, @"GridView.trailing_containment", 0, 3);
+    expectKept(before, grid, @"GridView.bottom_containment", 0, 3);
+}
+
+// X61 T:40-41: an empty column's NSGridColumn.empty_size (first item the grid, second nil) is made anew.
+static void testEmptySizeIsRecreated(void) {
+    NSGridView *grid = [NSGridView gridViewWithViews: @[ @[ [NSNull null], sized(10, 10), sized(20, 10) ] ]];
+    NSWindow *window = [[[NSWindow alloc] initWithContentRect: NSMakeRect(0, 0, 400, 300) styleMask: NSWindowStyleMaskBorderless
+                                                      backing: NSBackingStoreBuffered defer: YES] autorelease];
+    NSView *root = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 400, 300)] autorelease];
+
+    [window setContentView: root];
+    [grid setTranslatesAutoresizingMaskIntoConstraints: NO];
+    [root addSubview: grid];
+    [root layoutSubtreeIfNeeded];
+    NSArray *before = rowSpacingUpdate(grid, root);
+    expectKept(before, grid, @"NSGridColumn.empty_size", 0, 1);
 }
 
 // A kept constraint the app deactivated is not reused: the grid makes a new one (X59 R:23-24).
@@ -254,7 +279,8 @@ int main(void) {
         [NSApplication sharedApplication];
         run("testRowSpacingKeepsLineStarts", testRowSpacingKeepsLineStarts);
         run("testPaddedStartsAreRecreated", testPaddedStartsAreRecreated);
-        run("testTrailingBottomCell", testTrailingBottomCell);
+        run("testTrailingBottomCenterCells", testTrailingBottomCenterCells);
+        run("testEmptySizeIsRecreated", testEmptySizeIsRecreated);
         run("testDeactivatedIsReplaced", testDeactivatedIsReplaced);
         run("testReactivatedSizingIsDuplicated", testReactivatedSizingIsDuplicated);
         run("testFreedContentView", testFreedContentView);

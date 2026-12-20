@@ -834,20 +834,26 @@ static const CGFloat DefaultSpacing = 6;
 
 // QUIRK: the listed constraints name items macOS does not expose: a line's start is the grid view's edge
 // (Leading, Top) for an unpadded first visible line, else the grid view with attribute 0 (nil.0 when padded);
-// a line's end is nil.0. Per content view and axis, constant 0: Leading (Top) start == near (1000), end >= far
-// (1000), end <= far (249); Trailing (Bottom) end == far (1000), start <= near (1000), start >= near (249).
-// layoutGuides is empty; spacing, padding and the edge ties are unlisted. Evidence: black-box Mac probes X57
-// O:7-66, O:338-362 and X58 Q:414-476 (macOS 26.1, tier 2). Test: tests/appkit-grid-view-layout.m
+// a line's end and centre are nil.0. Per content view and axis, constant 0: Leading (Top) start == near (1000),
+// end >= far (1000), end <= far (249); Trailing (Bottom) the mirror; Center centre == centre (1000) with both
+// containments and both sizings; None both containments and sizings; Fill start == near and end == far. A line
+// with an explicit size lists nil.0 == nil.0 (its size, 1000) and no sizings; one with no content view lists
+// start == nil.0 (the grid view's Bottom for an empty last row; the first and middle row forms are unverified).
+// layoutGuides is empty; spacing, padding and the edge ties are unlisted. Evidence: black-box Mac probes X57 O:7-66, O:263, O:338-362, X58 Q:57-279, Q:384-476,
+// X60 S:5-28 and X61 T:43-61 (macOS 26.1, tier 2). Test: tests/appkit-grid-view-layout.m
 typedef struct {
     BOOL rows;
-    NSLayoutAttribute near, far;
-    NSString *nearPlacement, *farPlacement, *nearContainment, *farContainment, *sizing;
+    NSLayoutAttribute near, far, center, size;
+    NSString *nearPlacement, *farPlacement, *nearContainment, *farContainment, *sizing, *centering, *explicitSize, *emptySize;
 } GridAxis;
 
-static const GridAxis ColumnAxis = { NO, NSLayoutAttributeLeading, NSLayoutAttributeTrailing, @"GridView_leading_placement",
-    @"GridView_trailing_placement", @"GridView.leading_containment", @"GridView.trailing_containment", @"GridView.column_sizing" };
-static const GridAxis RowAxis = { YES, NSLayoutAttributeTop, NSLayoutAttributeBottom, @"GridView_top_placement",
-    @"GridView_bottom_placement", @"GridView.top_containment", @"GridView.bottom_containment", @"GridView.row_sizing" };
+static const GridAxis ColumnAxis = { NO, NSLayoutAttributeLeading, NSLayoutAttributeTrailing, NSLayoutAttributeCenterX,
+    NSLayoutAttributeWidth, @"GridView_leading_placement", @"GridView_trailing_placement", @"GridView.leading_containment",
+    @"GridView.trailing_containment", @"GridView.column_sizing", @"GridView_X_centering", @"NSGridColumn.explicit_size",
+    @"NSGridColumn.empty_size" };
+static const GridAxis RowAxis = { YES, NSLayoutAttributeTop, NSLayoutAttributeBottom, NSLayoutAttributeCenterY, NSLayoutAttributeHeight,
+    @"GridView_top_placement", @"GridView_bottom_placement", @"GridView.top_containment", @"GridView.bottom_containment",
+    @"GridView.row_sizing", @"GridView_Y_centering", @"NSGridRow.explicit_size", @"NSGridRow.empty_size" };
 
 // Each sizing is repeated just above itself for lines that do not end the axis, so those fit their content
 // and the last line takes the extra space of a grid view larger than its content (X57 B:17-21, X61 T:32).
@@ -858,6 +864,18 @@ static CGFloat Padding(id line, const GridAxis *axis, BOOL near) {
     if (axis->rows)
         return near ? [(NSGridRow *) line topPadding] : [(NSGridRow *) line bottomPadding];
     return near ? [(NSGridColumn *) line leadingPadding] : [(NSGridColumn *) line trailingPadding];
+}
+
+static CGFloat ExplicitSize(id line, const GridAxis *axis) {
+    return axis->rows ? [(NSGridRow *) line height] : [(NSGridColumn *) line width];
+}
+
+// A line's start as listed: the grid view's edge for an unpadded first visible line, else attribute 0 (nil when padded).
+static id LineStart(NSGridView *grid, id line, NSArray *visible, const GridAxis *axis, NSLayoutAttribute *attribute) {
+    BOOL edge = line == [visible objectAtIndex: 0], padded = edge && Padding(line, axis, YES) != 0;
+
+    *attribute = edge && !padded ? axis->near : NSLayoutAttributeNotAnAttribute;
+    return padded ? nil : grid;
 }
 
 static NSArray *VisibleLines(NSArray *lines) {
@@ -943,39 +961,84 @@ static NSString *IdentityKey(id item, NSLayoutAttribute attribute, NSLayoutRelat
                           priority: NSLayoutPriorityRequired - 1];
 }
 
-// A Leading (Top) cell is pinned at its start and held inside its end; a Trailing (Bottom) one the other way
-// round. Center, Fill and None are placed as Leading (Top) until their constraint shapes are built.
-- (void) _placeView: (NSView *) view placement: (NSGridCellPlacement) placement from: (id) first to: (id) last
-            visible: (NSArray *) visible axis: (const GridAxis *) axis {
-    BOOL edge = first == [visible objectAtIndex: 0], padded = edge && Padding(first, axis, YES) != 0;
-    BOOL trailing = placement == NSGridCellPlacementTrailing;
-    id start = padded ? nil : self;
-    NSLayoutAttribute startAttribute = edge && !padded ? axis->near : NSLayoutAttributeNotAnAttribute;
-    id pinned = trailing ? nil : start, other = trailing ? start : nil;
-    NSLayoutAttribute pinnedAttribute = trailing ? NSLayoutAttributeNotAnAttribute : startAttribute;
-    NSLayoutAttribute otherAttribute = trailing ? startAttribute : NSLayoutAttributeNotAnAttribute;
-    NSLayoutAttribute pinnedSide = trailing ? axis->far : axis->near, otherSide = trailing ? axis->near : axis->far;
-    NSLayoutGuide *pinnedGuide = [(trailing ? last : first) _guide], *otherGuide = [(trailing ? first : last) _guide];
-    NSLayoutRelation inside = trailing ? NSLayoutRelationLessThanOrEqual : NSLayoutRelationGreaterThanOrEqual; // -inside: <= is -1, >= is 1
-
-    [self _list: pinned attribute: pinnedAttribute relatedBy: NSLayoutRelationEqual view: view side: pinnedSide guide: pinnedGuide constant: 0
-         priority: NSLayoutPriorityRequired identifier: trailing ? axis->farPlacement : axis->nearPlacement];
-    [self _list: other attribute: otherAttribute relatedBy: inside view: view side: otherSide guide: otherGuide constant: 0
-         priority: NSLayoutPriorityRequired identifier: trailing ? axis->nearContainment : axis->farContainment];
-    [self _list: other attribute: otherAttribute relatedBy: -inside view: view side: otherSide guide: otherGuide constant: 0
-         priority: SizingPriority identifier: axis->sizing];
-    // Unlisted, the sizing again. Settled: just above itself, so the cell's lines go tight unless they end the axis.
-    // Stale: for a cell after the first line, in the sizings' tier at a tiny weight growing with the line, so of lines with
-    // as many sizings the earliest takes the extra space (X57 O:72-75, X59 R:32), else the one with fewest (X61 T:7).
-    NSLayoutConstraint *again = [NSLayoutConstraint constraintWithItem: otherGuide attribute: otherSide relatedBy: -inside toItem: view
-                                                             attribute: otherSide multiplier: 1 constant: 0];
+// One side of a cell held inside its line: the containment and, unless the line has an explicit size, the 249 sizing.
+// Unlisted, the sizing again. Settled: just above itself, so the cell's lines go tight unless they end the axis.
+// Stale: for a cell after the first line, in the sizings' tier at a tiny weight growing with the line, so of lines with
+// as many sizings the earliest takes the extra space (X57 O:72-75, X59 R:32), else the one with fewest (X61 T:7).
+- (void) _hold: (NSView *) view side: (NSLayoutAttribute) side item: (id) item attribute: (NSLayoutAttribute) attribute line: (id) line
+        inside: (NSLayoutRelation) inside identifier: (NSString *) identifier from: (id) first to: (id) last visible: (NSArray *) visible
+          axis: (const GridAxis *) axis {
+    NSLayoutGuide *guide = [line _guide];
     BOOL stale = (_settleState & (axis->rows ? GridSettlesY : GridSettlesX)) != 0;
+
+    [self _list: item attribute: attribute relatedBy: inside view: view side: side guide: guide constant: 0
+         priority: NSLayoutPriorityRequired identifier: identifier];
+    if (ExplicitSize(line, axis) != NSGridViewSizeForContent)
+        return;
+    // -inside: <= is -1, >= is 1
+    [self _list: item attribute: attribute relatedBy: -inside view: view side: side guide: guide constant: 0 priority: SizingPriority
+         identifier: axis->sizing];
+    NSLayoutConstraint *again = [NSLayoutConstraint constraintWithItem: guide attribute: side relatedBy: -inside toItem: view
+                                                             attribute: side multiplier: 1 constant: 0];
 
     if (!stale && last != [visible lastObject])
         [self _addEngineConstraint: again priority: SettledHugPriority];
     else if (stale && first != [visible objectAtIndex: 0]) {
         [again _setTierWeight: 1e-3 * [visible indexOfObjectIdenticalTo: first] / [visible count]];
         [self _addEngineConstraint: again priority: SizingPriority];
+    }
+}
+
+// A merged cell is centred on its first line until C7 adds the area guide.
+- (void) _placeView: (NSView *) view placement: (NSGridCellPlacement) placement from: (id) first to: (id) last
+            visible: (NSArray *) visible axis: (const GridAxis *) axis {
+    NSLayoutAttribute startAttribute;
+    id start = LineStart(self, first, visible, axis, &startAttribute);
+    BOOL fill = placement == NSGridCellPlacementFill, trailing = placement == NSGridCellPlacementTrailing;
+    BOOL center = placement == NSGridCellPlacementCenter, none = placement == NSGridCellPlacementNone;
+    BOOL nearPinned = fill || !(trailing || center || none), farPinned = fill || trailing;
+
+    if (nearPinned)
+        [self _list: start attribute: startAttribute relatedBy: NSLayoutRelationEqual view: view side: axis->near guide: [first _guide]
+             constant: 0 priority: NSLayoutPriorityRequired identifier: axis->nearPlacement];
+    if (farPinned)
+        [self _list: nil attribute: NSLayoutAttributeNotAnAttribute relatedBy: NSLayoutRelationEqual view: view side: axis->far
+                guide: [last _guide] constant: 0 priority: NSLayoutPriorityRequired identifier: axis->farPlacement];
+    if (center)
+        [self _list: nil attribute: NSLayoutAttributeNotAnAttribute relatedBy: NSLayoutRelationEqual view: view side: axis->center
+                guide: [first _guide] constant: 0 priority: NSLayoutPriorityRequired identifier: axis->centering];
+    // None: in a line wider than the view the two sizings tie, so its position is the solver's (unprobed, Mac probe X66).
+    if (!nearPinned)
+        [self _hold: view side: axis->near item: start attribute: startAttribute line: first inside: NSLayoutRelationLessThanOrEqual
+            identifier: axis->nearContainment from: first to: last visible: visible axis: axis];
+    if (!farPinned)
+        [self _hold: view side: axis->far item: nil attribute: NSLayoutAttributeNotAnAttribute line: last
+             inside: NSLayoutRelationGreaterThanOrEqual identifier: axis->farContainment from: first to: last visible: visible axis: axis];
+}
+
+// An explicit size fixes the line (X58 Q:384-413); a line with no content view gets size 0 (X60 S:21), shown for an
+// empty last row as its start equal to the grid view's bottom (X61 T:53). Both are made anew on each update.
+- (void) _sizeLines: (NSArray *) visible used: (NSSet *) used axis: (const GridAxis *) axis {
+    for (id line in visible) {
+        NSLayoutAttribute startAttribute;
+        id start = LineStart(self, line, visible, axis, &startAttribute);
+        BOOL lastRow = axis->rows && line == [visible lastObject], fixed = ExplicitSize(line, axis) != NSGridViewSizeForContent;
+        NSLayoutConstraint *constraint;
+
+        if (!fixed && [used containsObject: line])
+            continue;
+        if (fixed)
+            constraint = [[NSLayoutConstraint alloc] _initWithItem: nil attribute: NSLayoutAttributeNotAnAttribute
+                relatedBy: NSLayoutRelationEqual toItem: nil attribute: NSLayoutAttributeNotAnAttribute multiplier: 1
+                constant: ExplicitSize(line, axis) solverItem: [line _guide] solverAttribute: axis->size];
+        else
+            constraint = [[NSLayoutConstraint alloc] _initWithItem: start attribute: startAttribute relatedBy: NSLayoutRelationEqual
+                toItem: lastRow ? self : nil attribute: lastRow ? NSLayoutAttributeBottom : NSLayoutAttributeNotAnAttribute multiplier: 1
+                constant: 0 solverItem: [line _guide] solverAttribute: lastRow ? NSLayoutAttributeTop : axis->size];
+        [constraint setIdentifier: fixed ? axis->explicitSize : axis->emptySize];
+        [_listedConstraints addObject: constraint];
+        [self addConstraint: constraint];
+        [constraint release];
     }
 }
 
@@ -1072,6 +1135,7 @@ static NSString *IdentityKey(id item, NSLayoutAttribute attribute, NSLayoutRelat
             [self removeConstraint: constraint];
 
     NSArray *columns = VisibleLines(_gridColumns), *rows = VisibleLines(_gridRows);
+    NSMutableSet *usedColumns = [NSMutableSet set], *usedRows = [NSMutableSet set];
 
     [self _arrangeLines: columns axis: &ColumnAxis];
     [self _arrangeLines: rows axis: &RowAxis];
@@ -1094,12 +1158,16 @@ static NSString *IdentityKey(id item, NSLayoutAttribute attribute, NSLayoutRelat
                     [cell _setEmptyAtFirstLayout: YES];
                 continue;
             }
+            [usedColumns addObjectsFromArray: [_gridColumns subarrayWithRange: NSMakeRange(columnIndex, [cell _columnSpan])]];
+            [usedRows addObjectsFromArray: [_gridRows subarrayWithRange: NSMakeRange(rowIndex, [cell _rowSpan])]];
             [self _placeView: view placement: [self _placementOfCell: cell axis: &ColumnAxis] from: firstColumn to: lastColumn
                      visible: columns axis: &ColumnAxis];
             [self _placeView: view placement: [self _placementOfCell: cell axis: &RowAxis] from: firstRow to: lastRow
                      visible: rows axis: &RowAxis];
         }
     }
+    [self _sizeLines: columns used: usedColumns axis: &ColumnAxis];
+    [self _sizeLines: rows used: usedRows axis: &RowAxis];
     [self removeConstraints: [_reusable allValues]];
     [_reusable removeAllObjects];
     _settleState |= GridLaidOut;
