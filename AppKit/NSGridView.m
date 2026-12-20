@@ -23,6 +23,7 @@
 #import <AppKit/NSLayoutGuide.h>
 #import "NSLayoutConstraintInternal.h"
 #import "NSViewLayoutInternal.h"
+#import <objc/runtime.h>
 #include <float.h>
 
 // QUIRK: the constant is the smallest positive normalized float. The documentation names it but
@@ -664,6 +665,47 @@ static const CGFloat DefaultSpacing = 6;
     return row;
 }
 
+static const char RemovedGuidesKey;
+
+static BOOL IsSolvedOn(NSArray *constraints, NSLayoutGuide *guide) {
+    for (NSLayoutConstraint *constraint in constraints)
+        if ([constraint _solverItem] == guide)
+            return YES;
+    return NO;
+}
+
+// QUIRK: a grid constraint the app deactivated and activated again is no longer the grid's (X59 R:25-26): it outlives
+// the removal of its line, active and listed (X72 item 1: 55, then 37 after removeRowAtIndex:1). The removed line's
+// guide and its cells' areas it may be solved on are kept here, and laid out by each update while a constraint of the
+// grid view is solved on them (-_layOutRemovedGuides). Not documented. Evidence: black-box Mac probe X72 (macOS 26.1).
+- (void) _keepGuidesOfLine: (id) line cells: (NSArray *) cells {
+    NSMutableArray *removed = objc_getAssociatedObject(self, &RemovedGuidesKey);
+    NSArray *constraints = [self constraints];
+
+    if (removed == nil) {
+        removed = [NSMutableArray array];
+        objc_setAssociatedObject(self, &RemovedGuidesKey, removed, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (IsSolvedOn(constraints, [line _guide]))
+        [removed addObject: [line _guide]];
+    for (NSGridCell *cell in cells)
+        if (IsSolvedOn(constraints, [cell _areaGuide]))
+            [removed addObject: [cell _areaGuide]];
+}
+
+// After the rebuild has removed the grid view's own constraints on removed lines: a guide still solved on is laid out
+// (free, so its constraints hold where they are), one no longer solved on is forgotten.
+- (void) _layOutRemovedGuides {
+    NSMutableArray *removed = objc_getAssociatedObject(self, &RemovedGuidesKey);
+    NSArray *constraints = [self constraints];
+
+    for (NSLayoutGuide *guide in [[removed copy] autorelease])
+        if (IsSolvedOn(constraints, guide))
+            [_engineGuides addObject: guide];
+        else
+            [removed removeObjectIdenticalTo: guide];
+}
+
 // A row that holds a merged cell cannot be removed; the cells of any other row go with it.
 - (void) removeRowAtIndex: (NSInteger) index {
     CheckIndex(index, [_gridRows count], @"Row");
@@ -675,6 +717,7 @@ static const CGFloat DefaultSpacing = 6;
     NSArray *cells = [row _cells];
     NSInteger column;
 
+    [self _keepGuidesOfLine: row cells: cells];
     for (column = 0; column < (NSInteger) [cells count]; column++) {
         NSGridCell *cell = [cells objectAtIndex: column];
 
@@ -741,8 +784,12 @@ static const CGFloat DefaultSpacing = 6;
     }
 
     NSGridColumn *column = [[[_gridColumns objectAtIndex: index] retain] autorelease];
+    NSMutableArray *cells = [NSMutableArray array];
     NSInteger row;
 
+    for (row = 0; row < [self numberOfRows]; row++)
+        [cells addObject: [self _cellAtColumn: index row: row]];
+    [self _keepGuidesOfLine: column cells: cells];
     for (row = 0; row < [self numberOfRows]; row++) {
         NSGridCell *cell = [self _cellAtColumn: index row: row];
 
@@ -1361,6 +1408,7 @@ static BOOL HasCustomOnAxis(NSGridCell *cell, NSView *view, const GridAxis *axis
     [self _sizeLines: rows used: usedRows axis: &RowAxis];
     [self removeConstraints: [_reusable allValues]];
     [_reusable removeAllObjects];
+    [self _layOutRemovedGuides];
     _settleState |= GridLaidOut;
 }
 
