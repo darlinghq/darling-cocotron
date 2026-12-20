@@ -28,6 +28,11 @@
 // Clears the owner link and marks the constraint inactive when the owner is
 // the given view.
 - (void) _detachFromOwner: (id) owner;
+// How much the constraint's error counts against the others of its priority when the layout
+// engine cannot meet them all, in (0, 1]; 1 by default. A small weight (1e-3) breaks ties between
+// equally good layouts without moving one of weight 1. Not archived.
+- (double) _tierWeight;
+- (void) _setTierWeight: (double) weight;
 @end
 
 // Implemented by owners (NSView) that want to hear when an installed constraint's constant or

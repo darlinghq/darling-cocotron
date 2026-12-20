@@ -99,6 +99,7 @@ typedef NS_OPTIONS(NSUInteger, NSLayoutFormatOptions) {
     BOOL _active;
     BOOL _shouldBeArchived;
     id _owner;
+    double _tierWeight;
     NS_EXTRA_IVARS_END(NSLayoutConstraint)
 }
 
