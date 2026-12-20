@@ -41,6 +41,12 @@ static void removeFromResponderChain(NSWindowController *self, NSWindow *window)
 
 @implementation NSWindowController
 
+// As on macOS, a controller with no nib to load counts as loaded from the start.
+static BOOL windowLoaded(NSWindowController *self) {
+    return self->_window != nil ||
+           ([self windowNibName] == nil && NS_EXTRA(NSWindowController, self)->_nibPath == nil);
+}
+
 - initWithWindow: (NSWindow *) window {
     _window = [window retain];
     [_window setWindowController: self];
@@ -117,8 +123,8 @@ static void removeFromResponderChain(NSWindowController *self, NSWindow *window)
 }
 
 - (NSWindow *) window {
-    if (_window == nil && !NS_EXTRA(NSWindowController, self)->_loadingWindowLifecycle && !NS_EXTRA(NSWindowController, self)->_loadingWindowNib &&
-            ([self windowNibName] != nil || NS_EXTRA(NSWindowController, self)->_nibPath != nil)) {
+    if (!windowLoaded(self) && !NS_EXTRA(NSWindowController, self)->_loadingWindowLifecycle &&
+            !NS_EXTRA(NSWindowController, self)->_loadingWindowNib) {
         NS_EXTRA(NSWindowController, self)->_loadingWindowLifecycle = YES;
         @try {
             [self windowWillLoad];
@@ -185,7 +191,7 @@ static void removeFromResponderChain(NSWindowController *self, NSWindow *window)
 }
 
 - (BOOL) isWindowLoaded {
-    return (_window != nil) ? YES : NO;
+    return windowLoaded(self);
 }
 
 - (void) loadWindow {
