@@ -617,17 +617,28 @@ Boolean CGDisplayIsMain(CGDirectDisplayID display) {
     return display != kCGNullDirectDisplay && display == CGMainDisplayID();
 }
 
-// A display is active when it is drawable, that is in CGGetActiveDisplayList().
-boolean_t CGDisplayIsActive(CGDirectDisplayID display) {
-    CGDirectDisplayID active[32];
+static boolean_t displayInList(CGDirectDisplayID display,
+                               CGError (*list)(uint32_t, CGDirectDisplayID *, uint32_t *)) {
+    CGDirectDisplayID displays[32];
     uint32_t count = 0;
-    if (display == kCGNullDirectDisplay || CGGetActiveDisplayList(32, active, &count) != kCGErrorSuccess)
+    if (display == kCGNullDirectDisplay || list(32, displays, &count) != kCGErrorSuccess)
         return false;
     for (uint32_t i = 0; i < count; i++) {
-        if (active[i] == display)
+        if (displays[i] == display)
             return true;
     }
     return false;
+}
+
+// A display is active when it is drawable, that is in CGGetActiveDisplayList().
+boolean_t CGDisplayIsActive(CGDirectDisplayID display) {
+    return displayInList(display, CGGetActiveDisplayList);
+}
+
+// A display is online when it is connected, whether or not it is drawable.
+// https://developer.apple.com/documentation/coregraphics/1454963-cgdisplayisonline
+boolean_t CGDisplayIsOnline(CGDirectDisplayID display) {
+    return displayInList(display, CGGetOnlineDisplayList);
 }
 
 uint32_t CGDisplayUnitNumber(CGDirectDisplayID display) {
