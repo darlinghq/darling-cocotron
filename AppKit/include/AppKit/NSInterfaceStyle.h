@@ -28,5 +28,7 @@ typedef enum {
     NSMacintoshInterfaceStyle
 } NSInterfaceStyle;
 
+APPKIT_EXPORT NSString *const NSInterfaceStyleDefault;
+
 APPKIT_EXPORT NSInterfaceStyle NSInterfaceStyleForKey(NSString *key,
                                                       NSResponder *responder);

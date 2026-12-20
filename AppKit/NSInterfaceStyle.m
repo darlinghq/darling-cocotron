@@ -20,6 +20,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // Original - David Young <daver@geeks.org>
 #import <AppKit/NSInterfaceStyle.h>
 
+// Value from a black-box probe on macOS 26.1 (public symbol, dlsym/NSLog).
+// Test: tests/appkit-interface-style-default.m
+NSString *const NSInterfaceStyleDefault = @"NSInterfaceStyle";
+
 NSInterfaceStyle NSInterfaceStyleForKey(NSString *key, NSResponder *responder) {
     return NSWindows95InterfaceStyle;
 }
