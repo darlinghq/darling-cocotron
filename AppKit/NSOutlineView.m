@@ -259,7 +259,10 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
         _markerCell = [[NSButtonCell alloc] initImageCell: nil];
         [_markerCell setBezelStyle: NSDisclosureBezelStyle];
 
-        [self setIndentationPerLevel: _standardRowHeight]; // square it off
+        // The documented default indentation is 16.
+        [self setIndentationPerLevel: [keyed containsValueForKey: @"NSOutlineViewIndentationPerLevelKey"]
+                                             ? [keyed decodeFloatForKey: @"NSOutlineViewIndentationPerLevelKey"]
+                                             : 16.0];
 
         [self setIndentationMarkerFollowsCell: YES];
         [self setAutoresizesOutlineColumn: YES];
@@ -269,7 +272,8 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
 
         [self invalidateRowCache];
 
-        _outlineTableColumn = [[[self tableColumns] objectAtIndex: 0] retain];
+        if ([[self tableColumns] count] > 0)
+            _outlineTableColumn = [[[self tableColumns] objectAtIndex: 0] retain];
     } else {
         createItemMapTables(self);
 

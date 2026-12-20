@@ -206,15 +206,14 @@ static void O2RasterizerFreeEdgesFrom(O2Context_builtin *self, int start) {
 }
 
 // With a shadow in the graphics state, what an operation paints is painted as a group and composited with the shadow
-// (as for a transparency layer, which turns the shadow off inside itself). YES when that was done; the caller has then
-// painted and must not paint again.
-- (BOOL) paintInShadowGroup: (void (^)(void)) paint {
+// (as for a transparency layer, which turns the shadow off inside itself). YES when a group was begun: the caller then
+// paints, ends the group with endTransparencyLayer and returns. NO when there is no shadow and nothing was begun.
+// (No blocks here: the PowerPC slice is built with a compiler that has none.)
+- (BOOL) beginShadowGroup {
     if (O2ContextCurrentGState(self)->_shadowKernel == NULL)
         return NO;
 
     [self beginTransparencyLayerWithInfo: nil];
-    paint();
-    [self endTransparencyLayer];
     return YES;
 }
 
@@ -820,8 +819,11 @@ ONYX2D_STATIC BOOL tryFillAxisAlignedSolidRects(O2Context_builtin *self,
 }
 
 - (void) drawPath: (O2PathDrawingMode) drawingMode {
-    if ([self paintInShadowGroup: ^{ [self drawPath: drawingMode]; }])
+    if ([self beginShadowGroup]) {
+        [self drawPath: drawingMode];
+        [self endTransparencyLayer];
         return;
+    }
 
     O2GState *gState = O2ContextCurrentGState(self);
 
@@ -1000,8 +1002,11 @@ static BOOL copyBitsPixel(O2Float value, long *pixel) {
 }
 
 - (void) drawShading: (O2Shading *) shading {
-    if ([self paintInShadowGroup: ^{ [self drawShading: shading]; }])
+    if ([self beginShadowGroup]) {
+        [self drawShading: shading];
+        [self endTransparencyLayer];
         return;
+    }
 
     O2GState *gState = O2ContextCurrentGState(self);
     O2ClipState *clipState = O2GStateClipState(gState);
@@ -1522,8 +1527,11 @@ ONYX2D_STATIC O2ImageRef createImageInSurfaceSpace(O2Context_builtin *self,
 }
 
 - (void) drawImage: (O2Image *) image inRect: (O2Rect) rect {
-    if ([self paintInShadowGroup: ^{ [self drawImage: image inRect: rect]; }])
+    if ([self beginShadowGroup]) {
+        [self drawImage: image inRect: rect];
+        [self endTransparencyLayer];
         return;
+    }
 
     O2ImageRef converted = createImageInSurfaceSpace(self, image);
 

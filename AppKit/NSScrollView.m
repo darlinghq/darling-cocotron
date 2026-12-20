@@ -157,6 +157,13 @@ static const char NSScrollViewMotionKey;
 - (void) _scrollWheelImmediately: (NSEvent *) event;
 @end
 
+// Declared before the first use: a compiler that does not look ahead in the implementation takes a method it has not
+// seen yet for one that returns an object, not a rectangle.
+@interface NSScrollView (NSScrollViewFindBarInternal)
+- (NSRect) _borderInsetBounds;
+- (NSRect) headerClipViewFrame;
+@end
+
 @implementation NSScrollViewMotion
 - (void) stop {
     [timer invalidate];
@@ -1172,7 +1179,48 @@ static Class _rulerViewClass = nil;
     return NS_EXTRA(NSScrollView, self)->_scrollerStyle;
 }
 
+// Keep overlay visibility separate from scrolling geometry and the legacy scroller layout.
+- (void) _updateTransientOverlayScrollers {
+    if (![self _usesTransientOverlayScrollers])
+        return;
+    BOOL flashing = NS_EXTRA(NSScrollView, self)->_overlayScrollersAreFlashing;
+    if ([self hasVerticalScroller])
+        [_verticalScroller setHidden: !flashing || ![_verticalScroller isEnabled]];
+    if ([self hasHorizontalScroller])
+        [_horizontalScroller setHidden: !flashing || ![_horizontalScroller isEnabled]];
+}
+
+- (BOOL) _usesTransientOverlayScrollers {
+    return [self scrollerStyle] == NSScrollerStyleOverlay &&
+        NS_EXTRA(NSScrollView, self)->_usesTransientOverlayScrollers;
+}
+
+- (void) _hideFlashedScrollers {
+    NS_EXTRA(NSScrollView, self)->_overlayScrollersAreFlashing = NO;
+    [self _updateTransientOverlayScrollers];
+}
+
+- (void) _showTransientOverlayScrollers {
+    NS_EXTRA(NSScrollView, self)->_usesTransientOverlayScrollers = YES;
+    NS_EXTRA(NSScrollView, self)->_overlayScrollersAreFlashing = YES;
+    NS_EXTRA(NSScrollView, self)->_lastFlashedScrollOrigin = [_clipView bounds].origin;
+    [self _updateTransientOverlayScrollers];
+    [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(_hideFlashedScrollers) object: nil];
+    [self performSelector: @selector(_hideFlashedScrollers) withObject: nil afterDelay: 0.6
+                  inModes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+}
+
+- (void) flashScrollers {
+    if ([self scrollerStyle] == NSScrollerStyleOverlay)
+        [self _showTransientOverlayScrollers];
+}
+
 - (void) setScrollerStyle: (NSScrollerStyle) newScrollerStyle {
+    if ([self scrollerStyle] != newScrollerStyle && [self _usesTransientOverlayScrollers]) {
+        [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(_hideFlashedScrollers) object: nil];
+        NS_EXTRA(NSScrollView, self)->_usesTransientOverlayScrollers = NO;
+        NS_EXTRA(NSScrollView, self)->_overlayScrollersAreFlashing = NO;
+    }
     NS_EXTRA(NSScrollView, self)->_scrollerStyle = newScrollerStyle;
     [_verticalScroller setScrollerStyle: newScrollerStyle];
     [_horizontalScroller setScrollerStyle: newScrollerStyle];
@@ -1571,6 +1619,13 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
                                     knobProportion: clipRect.size.width /
                                                     docRect.size.width];
             }
+        }
+
+        if ([self _usesTransientOverlayScrollers]) {
+            if (!NSEqualPoints([_clipView bounds].origin, NS_EXTRA(NSScrollView, self)->_lastFlashedScrollOrigin))
+                [self _showTransientOverlayScrollers];
+            else
+                [self _updateTransientOverlayScrollers];
         }
 
         // Can't do sublayout in here because it messes with the tile method

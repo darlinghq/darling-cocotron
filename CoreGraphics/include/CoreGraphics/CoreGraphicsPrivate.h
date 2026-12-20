@@ -180,8 +180,12 @@ extern CGError CGSSetWindowCaptureExcludeShape(CGSConnectionID cid, CGSWindowID 
 extern CGError CGSSetWindowTransformAtPlacement(CGSConnectionID cid, CGSWindowID wid, int32_t placement, int32_t reserved, CGAffineTransform transform);
 extern CGError CGSGetWindowTransformAtPlacement(CGSConnectionID cid, CGSWindowID wid, int32_t placement, void *reserved, CGAffineTransform *outTransform);
 
-// Private; accepted and not applied, see CGContext.m.
+// Private; the color is stored on the graphics state and read back by CGContextGetFontSmoothingBackgroundColor, but not
+// applied (Onyx2D has no subpixel text antialiasing), see CGContext.m.
 extern void CGContextSetFontSmoothingBackgroundColor(CGContextRef context, CGColorRef color);
+extern CGColorRef CGContextGetFontSmoothingBackgroundColor(CGContextRef context);
+extern void CGContextSetFontRenderingStyle(CGContextRef context, uint32_t style);
+extern uint32_t CGContextGetFontRenderingStyle(CGContextRef context);
 
 // Queried window server state; 0 means the server is running normally.
 extern int CGSServerOperationState(int state);
@@ -255,8 +259,18 @@ typedef void(*CGSNotifyProcPtr)(CGSNotificationType type, void* data, unsigned l
 extern CGError CGSRegisterNotifyProc(CGSNotifyProcPtr proc, CGSNotificationType notificationType, void* client);
 extern CGError CGSRemoveNotifyProc(CGSNotifyProcPtr proc, CGSNotificationType notificationType);
 
+// Window server display, cursor and button calls (probe X81).
+extern CGError CGSGetCurrentDisplayMode(CGDirectDisplayID display, int *mode);
+extern CGError CGSGetDisplayBounds(CGDirectDisplayID display, CGRect *bounds);
+extern CGError CGSGetDisplayModeDescriptionOfLength(CGDirectDisplayID display, int modeNumber, void *buffer, int length);
+extern CGError CGSGetCurrentCursorLocation(CGSConnectionID connection, CGPoint *location);
+extern uint32_t CGSInputButtonState(int button);
+
 /* Whether font smoothing is disabled for the current user. */
 extern bool CGFontRenderingGetFontSmoothingDisabled(void);
+
+/* Zero on macOS (probe X54). */
+extern const CGFloat CGFontQuantumZero;
 
 // Context state getters and font smoothing style (a graphics state value)
 extern bool CGContextGetAllowsAntialiasing(CGContextRef context);

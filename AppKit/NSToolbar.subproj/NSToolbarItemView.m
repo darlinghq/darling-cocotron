@@ -25,6 +25,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSLayoutConstraint.h>
 #import <AppKit/NSStringDrawer.h>
 #import <AppKit/NSToolbar.h>
+#import <AppKit/NSToolbar-Private.h>
 #import <AppKit/NSToolbarItem.h>
 #import <AppKit/NSWindow.h>
 
@@ -371,10 +372,20 @@ const CGFloat kEdgeThickness = 2.f;
 }
 
 - (void) mouseDown: (NSEvent *) event {
-    BOOL sendAction = NO;
-
     if (![_toolbarItem isEnabled])
         return;
+
+    NSToolbar *toolbar = [_toolbarItem toolbar];
+    NSView *customView = [_toolbarItem view];
+    if (customView != nil && [_toolbarItem action] == NULL &&
+        ![toolbar customizationPaletteIsRunning]) {
+        NSPoint point = [customView convertPoint: [event locationInWindow] fromView: nil];
+        // A custom view may let its mouse-down bubble up while its recognizer
+        // waits for the release. Track here only if the item owns selection.
+        if (NSMouseInRect(point, [customView bounds], [customView isFlipped]) &&
+            ![toolbar _isSelectableItemIdentifier: [_toolbarItem itemIdentifier]])
+            return;
+    }
 
     do {
         NSPoint point = [self convertPoint: [event locationInWindow]

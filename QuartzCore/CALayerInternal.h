@@ -64,6 +64,8 @@
 // YES for a layer whose content is its own state (a path), which a delegate's
 // -displayLayer: must not replace.
 - (BOOL) _drawsOwnContent;
+// Lock-free check for whether any animations are currently attached to the layer.
+- (BOOL) _hasAnyAnimations;
 // Keyed archiving: subclasses call super, then write or read their own keys.
 - (void) _encodeAttributes: (CAArchiveWriter *) writer;
 - (void) _decodeAttributes: (CAArchiveReader *) reader;

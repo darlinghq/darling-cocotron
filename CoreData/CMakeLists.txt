@@ -58,6 +58,7 @@ set(CoreData_sources
     NSXMLPersistentStore.m
     NSMergeConflict.m
     NSMergePolicy.m
+    NSPersistenceUtilities.m
 )
 
 # The sources that need the modern Objective-C runtime (automatic property synthesis, Blocks); the ppc slice leaves them out.
