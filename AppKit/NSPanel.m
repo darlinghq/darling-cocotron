@@ -106,6 +106,9 @@ static NSInteger runAlertPanel(NSString *title, NSString *format,
         panelFrame.origin.x = NSMidX(documentFrame) - panelFrame.size.width / 2;
         panelFrame.origin.y = NSMidY(documentFrame) - panelFrame.size.height / 2;
         [panel setFrameOrigin:panelFrame.origin];
+        // The modal session centres a window that is not visible yet on the
+        // screen; showing the panel first keeps the position chosen above.
+        [panel orderFront:nil];
     }
 
     NSInteger result = [NSApp runModalForWindow: panel];
