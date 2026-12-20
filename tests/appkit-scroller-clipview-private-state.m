@@ -22,14 +22,15 @@ int main(void) {
 
         if (![scroller respondsToSelector: overlay]) { fprintf(stderr, "FAIL: unrecognized selector _overlayScrollerState\n"); failures++; }
         else CHECK(((NSInteger (*)(id, SEL)) objc_msgSend)(scroller, overlay) == 0);
-        if (![clip respondsToSelector: animating]) { fprintf(stderr, "FAIL: unrecognized selector _isAnimatingScroll\n"); failures++; }
+        BOOL hasAnimating = [clip respondsToSelector: animating];
+        if (!hasAnimating) { fprintf(stderr, "FAIL: unrecognized selector _isAnimatingScroll\n"); failures++; }
         else CHECK((((BOOL (*)(id, SEL)) objc_msgSend)(clip, animating) & 0xff) == 0);
         if (![clip respondsToSelector: setCanAnimate]) { fprintf(stderr, "FAIL: unrecognized selector _setCanAnimateScrolls:\n"); failures++; }
         else {
             ((void (*)(id, SEL, BOOL)) objc_msgSend)(clip, setCanAnimate, YES);
-            CHECK((((BOOL (*)(id, SEL)) objc_msgSend)(clip, animating) & 0xff) == 0);
+            if (hasAnimating) CHECK((((BOOL (*)(id, SEL)) objc_msgSend)(clip, animating) & 0xff) == 0);
             ((void (*)(id, SEL, BOOL)) objc_msgSend)(clip, setCanAnimate, NO);
-            CHECK((((BOOL (*)(id, SEL)) objc_msgSend)(clip, animating) & 0xff) == 0);
+            if (hasAnimating) CHECK((((BOOL (*)(id, SEL)) objc_msgSend)(clip, animating) & 0xff) == 0);
         }
     }
     if (failures == 0) fprintf(stderr, "PASS\n");
