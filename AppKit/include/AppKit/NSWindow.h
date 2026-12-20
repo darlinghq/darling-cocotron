@@ -409,6 +409,10 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         // The in-window menu strip was hidden for full screen (and comes back when it ends).
         BOOL _menuViewHiddenForFullScreen;
         BOOL _menuViewHiddenForInvisibleTitlebar;
+        // With the strip in the main window only: the window carries it now, and the order it was last made main in
+        // (0 for never), see +[NSWindow _updateMainWindowMenuStrips].
+        BOOL _carriesMenuStrip;
+        NSUInteger _menuStripMainSequence;
         NSTitlebarSeparatorStyle _titlebarSeparatorStyle;
         NSWindowToolbarStyle _toolbarStyle;
         BOOL _titlebarAppearsTransparent;
