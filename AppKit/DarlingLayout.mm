@@ -203,7 +203,8 @@ private:
     std::map<id, Geometry> geometry;
     // The optional constraints of one priority, and what the solver holds for them once they are solved:
     // satisfied ones as required constraints, unsatisfied ones as equalities at the residual they were left with.
-    struct Soft { Key key; kiwi::Constraint constraint; };
+    // The weight scales the constraint's error against the others of its priority (NSLayoutConstraint -_tierWeight).
+    struct Soft { Key key; kiwi::Constraint constraint; double weight; };
     struct Tier { double priority; std::vector<Soft> items; std::vector<kiwi::Constraint> frozen; };
     // The solved priorities, highest first; the solver holds them on top of the last rebuild's required constraints.
     std::vector<Tier> tiers;
@@ -435,7 +436,7 @@ private:
         if (constraint.strength() == kiwi::strength::required) {
             required.push_back(Item{key, constraint, source});
         } else {
-            optional[constraint.strength()].push_back(Soft{key, constraint});
+            optional[constraint.strength()].push_back(Soft{key, constraint, source ? [source _tierWeight] : 1.0});
         }
     }
 
@@ -942,7 +943,7 @@ private:
         if (tier.priority != now.first || tier.items.size() != now.second.size()) return false;
         for (size_t i = 0; i < tier.items.size(); ++i)
             if (tier.items[i].key < now.second[i].key || now.second[i].key < tier.items[i].key ||
-                !sameConstraint(tier.items[i].constraint, now.second[i].constraint))
+                tier.items[i].weight != now.second[i].weight || !sameConstraint(tier.items[i].constraint, now.second[i].constraint))
                 return false;
         return true;
     }
@@ -1007,7 +1008,7 @@ private:
             std::vector<kiwi::Constraint> soft;
             soft.reserve(tier.items.size());
             for (const Soft &item : tier.items) {
-                soft.push_back(item.constraint | 1.0);
+                soft.push_back(item.constraint | item.weight);
                 solver.addConstraint(soft.back());
             }
             solver.updateVariables();

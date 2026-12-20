@@ -98,6 +98,7 @@ static BOOL _NSLayoutItemIsLegal(id item)
     if ((self = [super init])) {
         NS_EXTRA(NSLayoutConstraint, self)->_multiplier = 1;
         NS_EXTRA(NSLayoutConstraint, self)->_priority = NSLayoutPriorityRequired;
+        NS_EXTRA(NSLayoutConstraint, self)->_tierWeight = 1.0;
     }
     return self;
 }
@@ -260,6 +261,17 @@ static void constraintDidChange(id owner, NSLayoutConstraint *self)
     if (NS_EXTRA(NSLayoutConstraint, self)->_priority == priority)
         return;
     NS_EXTRA(NSLayoutConstraint, self)->_priority = priority;
+    constraintDidChange(NS_EXTRA(NSLayoutConstraint, self)->_owner, self);
+}
+
+- (double)_tierWeight { return NS_EXTRA(NSLayoutConstraint, self)->_tierWeight; }
+- (void)_setTierWeight:(double)weight
+{
+    if (!(weight > 0.0))
+        [NSException raise:NSInternalInconsistencyException format:@"Constraint weight must be positive, got %g", weight];
+    if (NS_EXTRA(NSLayoutConstraint, self)->_tierWeight == weight)
+        return;
+    NS_EXTRA(NSLayoutConstraint, self)->_tierWeight = weight;
     constraintDidChange(NS_EXTRA(NSLayoutConstraint, self)->_owner, self);
 }
 
