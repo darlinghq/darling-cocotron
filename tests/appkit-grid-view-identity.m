@@ -133,6 +133,21 @@ static void testTrailingBottomCenterCells(void) {
     expectKept(before, grid, @"GridView.bottom_containment", 0, 3);
 }
 
+// Derived by the rule: row 0 hidden and shown again, each with an update. a's and b's constraints go with the row and
+// return anew; c's and d's top placements change start (grid.3, then grid.0) and are new; their leading ones are kept.
+static void testHiddenRowRoundTrip(void) {
+    NSView *root;
+    NSGridView *grid = laidOutGrid(&root);
+    NSArray *before = [[[grid constraints] copy] autorelease];
+
+    [[grid rowAtIndex: 0] setHidden: YES];
+    [root layoutSubtreeIfNeeded];
+    [[grid rowAtIndex: 0] setHidden: NO];
+    [root layoutSubtreeIfNeeded];
+    expectKept(before, grid, @"GridView_top_placement", 0, 4);
+    expectKept(before, grid, @"GridView_leading_placement", 2, 4);
+}
+
 // X61 T:40-41: an empty column's NSGridColumn.empty_size (first item the grid, second nil) is made anew.
 static void testEmptySizeIsRecreated(void) {
     NSGridView *grid = [NSGridView gridViewWithViews: @[ @[ [NSNull null], sized(10, 10), sized(20, 10) ] ]];
@@ -281,6 +296,7 @@ int main(void) {
         run("testPaddedStartsAreRecreated", testPaddedStartsAreRecreated);
         run("testTrailingBottomCenterCells", testTrailingBottomCenterCells);
         run("testEmptySizeIsRecreated", testEmptySizeIsRecreated);
+        run("testHiddenRowRoundTrip", testHiddenRowRoundTrip);
         run("testDeactivatedIsReplaced", testDeactivatedIsReplaced);
         run("testReactivatedSizingIsDuplicated", testReactivatedSizingIsDuplicated);
         run("testFreedContentView", testFreedContentView);

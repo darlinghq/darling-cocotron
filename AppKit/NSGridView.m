@@ -36,6 +36,8 @@ const CGFloat NSGridViewSizeForContent = FLT_MIN;
 - (void) _arrangementChanged;
 - (void) _arrangementChanged: (unsigned) settles;
 - (void) _cellChanged: (NSGridCell *) cell settlesX: (BOOL) settlesX;
+- (BOOL) _isCellHidden: (NSGridCell *) cell;
+- (void) _hideOrShowContentOfLine: (id) line;
 @end
 
 // What a change settles (-_settle:), also the stale axes in _settleState with its other bits.
@@ -192,6 +194,9 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
                 [grid addSubview: view];
             // The grid view places its content views with constraints (macOS 26.1, X57: 0 after adding).
             [view setTranslatesAutoresizingMaskIntoConstraints: NO];
+            // A view put into a hidden line is hidden at once and shown with the line (X43 p10-out:6-7).
+            if ([grid _isCellHidden: self])
+                [view setHidden: YES];
             _emptyAtFirstLayout = NO;
         }
     } @finally {
@@ -314,6 +319,7 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
 
 - (void) setHidden: (BOOL) hidden {
     _hidden = hidden;
+    [_gridView _hideOrShowContentOfLine: self];
     [_gridView _arrangementChanged: hidden ? GridSettlesX : GridSettlesBoth];
 }
 
@@ -387,6 +393,7 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
 
 - (void) setHidden: (BOOL) hidden {
     _hidden = hidden;
+    [_gridView _hideOrShowContentOfLine: self];
     [_gridView _arrangementChanged: hidden ? GridSettlesY : GridSettlesBoth];
 }
 
@@ -1047,6 +1054,36 @@ static NSString *IdentityKey(id item, NSLayoutAttribute attribute, NSLayoutRelat
     NSGridCellPlacement line = axis->rows ? [[cell row] yPlacement] : [[cell column] xPlacement];
 
     return own != NSGridCellPlacementInherited ? own : line != NSGridCellPlacementInherited ? line : axis->rows ? _yPlacement : _xPlacement;
+}
+
+// Whether every line the cell spans on either axis is hidden; NO for a cell outside the grid view.
+- (BOOL) _isCellHidden: (NSGridCell *) cell {
+    NSInteger column = [_gridColumns indexOfObjectIdenticalTo: [cell column]], row = [_gridRows indexOfObjectIdenticalTo: [cell row]];
+    id first, last;
+
+    return column != NSNotFound && row != NSNotFound && (!SpannedLines(_gridColumns, column, [cell _columnSpan], &first, &last) ||
+                                                         !SpannedLines(_gridRows, row, [cell _rowSpan], &first, &last));
+}
+
+// QUIRK: hiding a line hides each content view of its cells at once; showing it shows each one, with no memory of
+// what the app set and even while the other axis hides the cell (the view is then shown but not laid out). A view
+// the app hides keeps its lines. Not documented. Evidence: black-box Mac probes X43 p04-out:9-44 and X67 items 1-3
+// (macOS 26.1, tier 2). Test: tests/appkit-grid-view-layout.m (testHiddenLines)
+- (void) _hideOrShowContentOfLine: (id) line {
+    NSInteger column = [_gridColumns indexOfObjectIdenticalTo: line];
+    NSArray *lines = column != NSNotFound ? _gridColumns : _gridRows;
+    id first, last;
+
+    for (NSGridRow *row in _gridRows)
+        if (row == line || column != NSNotFound)
+            for (NSGridCell *cell in column != NSNotFound ? @[ [[row _cells] objectAtIndex: column] ] : [row _cells]) {
+                NSView *view = [cell contentView];
+                id origin = column != NSNotFound ? (id) [cell column] : (id) [cell row];
+                NSInteger span = column != NSNotFound ? [cell _columnSpan] : [cell _rowSpan];
+
+                if (view != nil && view != EmptyContentView())
+                    [view setHidden: !SpannedLines(lines, [lines indexOfObjectIdenticalTo: origin], span, &first, &last)];
+            }
 }
 
 // A cell change settles y unless the cell is in the last visible row (X58 Q:85-88, X59 R:66, R:72, X61 T:8-18).

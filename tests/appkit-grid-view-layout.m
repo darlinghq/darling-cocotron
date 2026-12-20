@@ -328,6 +328,83 @@ static void testSizes(void) {
     expectFrame(a, 0, 6, 30, 20, "a at the bottom of row 0, one spacing above the empty row");
 }
 
+static void expectFitting(NSGridView *grid, CGFloat width, CGFloat height, const char *what) {
+    NSSize size = [grid fittingSize];
+    expect(NSEqualSizes(size, NSMakeSize(width, height)), "%s: fitting %s, want {%g, %g}", what, [NSStringFromSize(size) UTF8String], width, height);
+}
+
+// X43 p04-out:4-44, p10-out:5-7 and X67 items 1-3 with SizedView sizes: a line hides and shows its content views at once, without
+// memory of what the app set; a hidden line has no constraints, size or spacing; a view the app hides keeps its lines.
+static void testHiddenLines(void) {
+    SizedView *a, *b, *c, *d;
+    NSGridView *grid = grid2x2(&a, &b, &c, &d);
+    NSView *root = host(grid, 400, 300, NO);
+
+    [root layoutSubtreeIfNeeded];
+    [b setHidden: YES];
+    [[grid rowAtIndex: 0] setHidden: YES];
+    expect([a isHidden] && [b isHidden] && ![c isHidden], "row 0 hidden: a and b hidden at once, c not");
+    [root layoutSubtreeIfNeeded];
+    expectCount(grid, 12, "row 0 hidden");
+    expectFitting(grid, 76, 25, "row 0 hidden");
+    [[grid rowAtIndex: 0] setHidden: NO];
+    expect(![a isHidden] && ![b isHidden], "row 0 shown: a and b shown, b too though the app had hidden it (X67 item 1)");
+    [root layoutSubtreeIfNeeded];
+    expectCount(grid, 24, "row 0 shown");
+
+    [[grid columnAtIndex: 1] setHidden: YES];
+    [[grid rowAtIndex: 1] setHidden: YES];
+    [root layoutSubtreeIfNeeded];
+    expect(![a isHidden] && [b isHidden] && [c isHidden] && [d isHidden], "column 1 and row 1 hidden: only a shown");
+    expectCount(grid, 6, "column 1 and row 1 hidden");
+    expectFitting(grid, 30, 20, "column 1 and row 1 hidden");
+    [[grid rowAtIndex: 1] setHidden: NO];
+    expect(![c isHidden] && ![d isHidden], "row 1 shown: c and d shown, d though column 1 stays hidden (X67 item 2)");
+    [root layoutSubtreeIfNeeded];
+    expectCount(grid, 12, "row 1 shown, column 1 hidden: d is not laid out (X67 item 2)");
+    [[grid rowAtIndex: 1] setHidden: YES];
+    [[grid rowAtIndex: 0] setHidden: YES];
+    [[grid columnAtIndex: 0] setHidden: YES];
+    [root layoutSubtreeIfNeeded];
+    expectCount(grid, 0, "everything hidden");
+    expectFitting(grid, 0, 0, "everything hidden");
+
+    grid = grid2x2(&a, &b, &c, &d);
+    root = host(grid, 400, 300, NO);
+    [d setHidden: YES];
+    [root layoutSubtreeIfNeeded];
+    expectCount(grid, 24, "d hidden by the app");
+    expectFitting(grid, 76, 51, "d hidden by the app keeps its lines");
+    SizedView *e = sized(10, 10, @"e");
+    [[grid rowAtIndex: 0] setHidden: YES];
+    [[grid cellAtColumnIndex: 1 rowIndex: 0] setContentView: e];
+    expect([e isHidden], "a view put into the hidden row 0 is hidden");
+    [[grid rowAtIndex: 0] setHidden: NO];
+    expect(![e isHidden], "and shown with the row");
+}
+
+// Derived: a hidden line's spacing and padding go with it; the first visible line's padding moves its start to nil.0.
+static void testHiddenLineSpacing(void) {
+    SizedView *p = sized(10, 10, @"p"), *q = sized(10, 20, @"q"), *r = sized(10, 30, @"r");
+    NSGridView *grid = [NSGridView gridViewWithViews: @[ @[ p ], @[ q ], @[ r ] ]];
+    NSView *root = host(grid, 400, 300, NO);
+
+    [[grid rowAtIndex: 1] setHidden: YES];
+    [root layoutSubtreeIfNeeded];
+    expectFitting(grid, 10, 46, "middle row hidden: one spacing between rows 0 and 2");
+    [[grid rowAtIndex: 1] setHidden: NO];
+    [[grid rowAtIndex: 2] setBottomPadding: 4];
+    [[grid rowAtIndex: 2] setHidden: YES];
+    [root layoutSubtreeIfNeeded];
+    expectFitting(grid, 10, 36, "last row hidden: its bottom padding goes too");
+    [[grid rowAtIndex: 2] setHidden: NO];
+    [[grid rowAtIndex: 0] setHidden: YES];
+    [[grid rowAtIndex: 1] setTopPadding: 5];
+    [root layoutSubtreeIfNeeded];
+    expectRow(grid, q, @"GridView_top_placement", nil, 0, NSLayoutRelationEqual, NSLayoutAttributeTop, 1000);
+    expectFitting(grid, 10, 65, "first row hidden: the padded row 1 starts the grid");
+}
+
 static void run(const char *name, void (*test)(void)) {
     printf("test: %s\n", name);
     @try {
@@ -349,6 +426,8 @@ int main(void) {
         run("testPlacements", testPlacements);
         run("testGridCenter", testGridCenter);
         run("testSizes", testSizes);
+        run("testHiddenLines", testHiddenLines);
+        run("testHiddenLineSpacing", testHiddenLineSpacing);
     }
     printf("%s (%d failures)\nrc=%d\n", failures ? "FAIL" : "PASS", failures, failures ? 1 : 0);
     return failures ? 1 : 0;
