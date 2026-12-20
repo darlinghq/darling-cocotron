@@ -110,11 +110,6 @@
 @implementation NSManagedImmutableObject
 @end
 
-@interface _NSPersistenceUtilities : NSObject
-@end
-@implementation _NSPersistenceUtilities
-@end
-
 @interface NSPersistentCloudKitContainerActivityVoucher : NSObject
 @end
 @implementation NSPersistentCloudKitContainerActivityVoucher
