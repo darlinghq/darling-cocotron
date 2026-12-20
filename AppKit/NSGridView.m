@@ -875,6 +875,7 @@ static const GridAxis RowAxis = { YES, NSLayoutAttributeTop, NSLayoutAttributeBo
 // and the last line takes the extra space of a grid view larger than its content (X57 B:17-21, X61 T:32).
 static const NSLayoutPriority SettledHugPriority = 249.5;
 static const NSLayoutPriority SizingPriority = 249;
+static const NSLayoutPriority BaselinePlacementPriority = 650;
 
 static CGFloat Padding(id line, const GridAxis *axis, BOOL near) {
     if (axis->rows)
@@ -939,7 +940,7 @@ static NSString *IdentityKey(id item, NSLayoutAttribute attribute, NSLayoutRelat
 - (void) _list: (id) item attribute: (NSLayoutAttribute) attribute relatedBy: (NSLayoutRelation) relation view: (NSView *) view
           side: (NSLayoutAttribute) side guide: (NSLayoutGuide *) guide constant: (CGFloat) constant priority: (NSLayoutPriority) priority
     identifier: (NSString *) identifier {
-    NSString *key = IdentityKey(item, attribute, relation, view, side, guide, priority, identifier);
+    NSString *key = IdentityKey(item, attribute, relation, view, side, guide ? guide : item, priority, identifier);
     NSLayoutConstraint *constraint = [_reusable objectForKey: key];
 
     if (constraint != nil) {
@@ -1064,7 +1065,11 @@ static NSString *IdentityKey(id item, NSLayoutAttribute attribute, NSLayoutRelat
 }
 
 // An explicit size fixes the line (X58 Q:384-413); a line with no content view gets size 0 (X60 S:21), shown for an
-// empty last row as its start equal to the grid view's bottom (X61 T:53). Both are made anew on each update.
+// empty last row as its start equal to the grid view's bottom (X61 T:53). Both are made anew on each update. A line a
+// merged view only crosses counts as empty: derived from X43 p06-out:35-38 (17 constraints, the crossed last row 0
+// high); a crossed row with cells of its own is sized by them alone (X69 item 3: 30 to 34 constraints, no
+// empty_size), and so is a crossed column (X70 item 3: 18 constraints). Unverified: the shape, and a horizontal
+// merge crossing a column with no cell of its own.
 - (void) _sizeLines: (NSArray *) visible used: (NSSet *) used axis: (const GridAxis *) axis {
     for (id line in visible) {
         NSLayoutAttribute startAttribute;
@@ -1087,6 +1092,50 @@ static NSString *IdentityKey(id item, NSLayoutAttribute attribute, NSLayoutRelat
         [self addConstraint: constraint];
         [constraint release];
     }
+}
+
+- (NSGridRowAlignment) _alignmentOfCell: (NSGridCell *) cell {
+    NSGridRowAlignment own = [cell rowAlignment], line = [[cell row] rowAlignment];
+
+    return own != NSGridRowAlignmentInherited ? own : line != NSGridRowAlignmentInherited ? line : _rowAlignment;
+}
+
+// QUIRK: a cell of a baseline row is held inside its rows on both sides with both sizings; the row's first such cell
+// is also placed by the row's (else the grid view's) yPlacement, at the row's top or bottom (Fill: both) at 650 or
+// centred at 1000, and each next one has its baseline equal to the previous one's (one chain, identifier nil, each
+// side naming its own cell's first or last baseline). A merged cell takes part with its first row, and the cell's own
+// yPlacement is ignored. Not documented. Evidence: black-box Mac probes X58 Q:280-382, X59 R:13-21, X60 S:5-74, X43
+// p06-out:4-38, X69 items 1-3 and X70 item 4 (macOS 26.1, tier 2). Divergence, measured: with the grid view's
+// yPlacement set to Inherited macOS stretches the first cell as with Bottom (p06-out:25); Darling places it at the top.
+// Test: tests/appkit-grid-view-layout.m (testBaselines)
+- (void) _alignView: (NSView *) view cell: (NSGridCell *) cell placement: (NSGridCellPlacement) placement after: (NSView **) previous
+          attribute: (NSLayoutAttribute *) previousBaseline baseline: (NSLayoutAttribute) baseline from: (id) first
+                 to: (id) last visible: (NSArray *) visible {
+    NSLayoutAttribute startAttribute;
+    id start = LineStart(self, first, visible, &RowAxis, &startAttribute);
+    BOOL fill = placement == NSGridCellPlacementFill;
+
+    if (*previous == nil && placement == NSGridCellPlacementCenter)
+        [self _list: nil attribute: NSLayoutAttributeNotAnAttribute relatedBy: NSLayoutRelationEqual view: view side: RowAxis.center
+              guide: first == last ? [first _guide] : [self _areaOf: cell from: first to: last axis: &RowAxis] constant: 0
+           priority: NSLayoutPriorityRequired identifier: RowAxis.centering];
+    else if (*previous == nil) {
+        if (fill || placement != NSGridCellPlacementTrailing)
+            [self _list: start attribute: startAttribute relatedBy: NSLayoutRelationEqual view: view side: NSLayoutAttributeTop
+                  guide: [first _guide] constant: 0 priority: BaselinePlacementPriority identifier: RowAxis.nearPlacement];
+        if (fill || placement == NSGridCellPlacementTrailing)
+            [self _list: nil attribute: NSLayoutAttributeNotAnAttribute relatedBy: NSLayoutRelationEqual view: view
+                   side: NSLayoutAttributeBottom guide: [last _guide] constant: 0 priority: BaselinePlacementPriority
+             identifier: RowAxis.farPlacement];
+    } else
+        [self _list: *previous attribute: *previousBaseline relatedBy: NSLayoutRelationEqual view: view side: baseline guide: nil constant: 0
+             priority: NSLayoutPriorityRequired identifier: nil];
+    [self _hold: view side: NSLayoutAttributeTop item: start attribute: startAttribute line: first inside: NSLayoutRelationLessThanOrEqual
+        identifier: RowAxis.nearContainment from: first to: last visible: visible axis: &RowAxis];
+    [self _hold: view side: NSLayoutAttributeBottom item: nil attribute: NSLayoutAttributeNotAnAttribute line: last
+         inside: NSLayoutRelationGreaterThanOrEqual identifier: RowAxis.farContainment from: first to: last visible: visible axis: &RowAxis];
+    *previous = view;
+    *previousBaseline = baseline;
 }
 
 - (NSGridCellPlacement) _placementOfCell: (NSGridCell *) cell axis: (const GridAxis *) axis {
@@ -1220,6 +1269,8 @@ static NSString *IdentityKey(id item, NSLayoutAttribute attribute, NSLayoutRelat
     for (NSUInteger rowIndex = 0; rowIndex < [_gridRows count]; rowIndex++) {
         NSGridRow *row = [_gridRows objectAtIndex: rowIndex];
         NSArray *cells = [row _cells];
+        NSView *chained = nil;
+        NSLayoutAttribute chainedBaseline = NSLayoutAttributeNotAnAttribute;
 
         for (NSUInteger columnIndex = 0; columnIndex < [cells count]; columnIndex++) {
             NSGridCell *cell = [cells objectAtIndex: columnIndex];
@@ -1236,12 +1287,21 @@ static NSString *IdentityKey(id item, NSLayoutAttribute attribute, NSLayoutRelat
                     [cell _setEmptyAtFirstLayout: YES];
                 continue;
             }
-            [usedColumns addObjectsFromArray: [_gridColumns subarrayWithRange: NSMakeRange(columnIndex, [cell _columnSpan])]];
-            [usedRows addObjectsFromArray: [_gridRows subarrayWithRange: NSMakeRange(rowIndex, [cell _rowSpan])]];
+            NSGridRowAlignment alignment = [self _alignmentOfCell: cell];
+            NSGridCellPlacement y = [self _placementOfCell: cell axis: &RowAxis];
+            NSGridCellPlacement lineY = [row yPlacement] != NSGridCellPlacementInherited ? [row yPlacement] : _yPlacement;
+            BOOL baseline = alignment == NSGridRowAlignmentFirstBaseline || alignment == NSGridRowAlignmentLastBaseline;
+
+            [usedColumns addObject: firstColumn];
+            [usedRows addObject: firstRow];
             [self _placeView: view cell: cell placement: [self _placementOfCell: cell axis: &ColumnAxis] from: firstColumn to: lastColumn
                      visible: columns axis: &ColumnAxis];
-            [self _placeView: view cell: cell placement: [self _placementOfCell: cell axis: &RowAxis] from: firstRow to: lastRow
-                     visible: rows axis: &RowAxis];
+            if (baseline)
+                [self _alignView: view cell: cell placement: lineY after: &chained attribute: &chainedBaseline
+                        baseline: alignment == NSGridRowAlignmentLastBaseline ? NSLayoutAttributeLastBaseline : NSLayoutAttributeFirstBaseline
+                            from: firstRow to: lastRow visible: rows];
+            else
+                [self _placeView: view cell: cell placement: y from: firstRow to: lastRow visible: rows axis: &RowAxis];
         }
     }
     [self _sizeLines: columns used: usedColumns axis: &ColumnAxis];

@@ -40,6 +40,27 @@ static void expectCount(NSGridView *grid, NSUInteger count, const char *what) {
 }
 @end
 
+// X43's BV: an intrinsic size and the two baseline offsets.
+@interface BaselineView : SizedView {
+@public
+    CGFloat _first, _last;
+}
+@end
+@implementation BaselineView
+- (CGFloat) firstBaselineOffsetFromTop {
+    return _first;
+}
+- (CGFloat) lastBaselineOffsetFromBottom {
+    return _last;
+}
+@end
+
+static BaselineView *baselined(CGFloat width, CGFloat height, CGFloat first, CGFloat last) {
+    BaselineView *view = [[[BaselineView alloc] initWithFrame: NSZeroRect] autorelease];
+    view->_size = NSMakeSize(width, height), view->_first = first, view->_last = last;
+    return view;
+}
+
 static SizedView *sized(CGFloat width, CGFloat height, NSString *name) {
     SizedView *view = [[[SizedView alloc] initWithFrame: NSZeroRect] autorelease];
     view->_size = NSMakeSize(width, height);
@@ -604,6 +625,126 @@ static void testKeptAreaConstraint(void) {
     [centering release];
 }
 
+static NSLayoutConstraint *chainOf(NSGridView *grid, NSView *view) {
+    for (NSLayoutConstraint *k in [grid constraints])
+        if ([k firstItem] == view && [[k secondItem] isKindOfClass: [BaselineView class]])
+            return k;
+    return nil;
+}
+
+// X43 p06-out:4-24, 35-38 frames with its BV sizes; X58 Q:280-310 shapes; X60 S:66-74 identity; X69 items 1-2.
+static void testBaselines(void) {
+    BaselineView *v[4] = { baselined(30, 20, 15, 5), baselined(30, 30, 10, 20), baselined(30, 20, 15, 5), baselined(30, 30, 10, 20) };
+    NSGridView *grid = [NSGridView gridViewWithViews: @[ @[ v[0], v[1] ], @[ v[2], v[3] ] ]];
+    NSView *root = host(grid, 400, 300, NO);
+
+    [root layoutSubtreeIfNeeded];
+    expectFitting(grid, 66, 66, "no baseline");
+    expectFrame(v[0], 0, 46, 30, 20, "no baseline: v0 at the top");
+    for (int last = 0; last < 2; last++) {
+        [[grid rowAtIndex: 0] setRowAlignment: last ? NSGridRowAlignmentLastBaseline : NSGridRowAlignmentFirstBaseline];
+        [root layoutSubtreeIfNeeded];
+        expectCount(grid, 28, last ? "row 0 last baseline" : "row 0 first baseline");
+        expectFitting(grid, 66, 71, "row 0 baseline");
+        expectFrame(v[0], 0, 51, 30, 20, "v0 pinned at the top at 650");
+        expectFrame(v[1], 36, 36, 30, 30, "v1 lowered by 5 to v0's baseline");
+        NSLayoutConstraint *chain = chainOf(grid, v[0]);
+        expect(chain && [chain secondItem] == v[1] && [chain identifier] == nil && [chain priority] == 1000 &&
+                   [chain firstAttribute] == (last ? NSLayoutAttributeLastBaseline : NSLayoutAttributeFirstBaseline),
+               "v0 baseline == v1 baseline, 1000, no identifier");
+        expectRow(grid, v[0], @"GridView_top_placement", grid, NSLayoutAttributeTop, NSLayoutRelationEqual, NSLayoutAttributeTop, 650);
+        expectRow(grid, v[1], @"GridView.top_containment", grid, NSLayoutAttributeTop, NSLayoutRelationLessThanOrEqual, NSLayoutAttributeTop, 1000);
+    }
+    NSGridCell *c01 = [grid cellAtColumnIndex: 1 rowIndex: 0];
+    [[grid rowAtIndex: 0] setRowAlignment: NSGridRowAlignmentFirstBaseline];
+    [c01 setRowAlignment: NSGridRowAlignmentLastBaseline];
+    [root layoutSubtreeIfNeeded];
+    NSLayoutConstraint *mixed = chainOf(grid, v[0]);
+    expect(mixed && [mixed secondItem] == v[1] && [mixed firstAttribute] == NSLayoutAttributeFirstBaseline &&
+               [mixed secondAttribute] == NSLayoutAttributeLastBaseline, "one chain, each side its own cell's baseline (X69 item 1)");
+    [c01 setRowAlignment: NSGridRowAlignmentInherited];
+    [c01 setYPlacement: NSGridCellPlacementBottom];
+    [root layoutSubtreeIfNeeded];
+    expect(chainOf(grid, v[0]) != nil, "a cell's own yPlacement Bottom is ignored (X69 item 2)");
+    expectFrame(v[1], 36, 36, 30, 30, "v1 still on v0's baseline");
+    [c01 setYPlacement: NSGridCellPlacementInherited];
+    NSArray *before = [[[grid constraints] copy] autorelease];
+    [grid setRowSpacing: 6];
+    [root layoutSubtreeIfNeeded];
+    expect([[grid constraints] indexOfObjectIdenticalTo: chainOf(grid, v[0])] != NSNotFound &&
+               [before indexOfObjectIdenticalTo: chainOf(grid, v[0])] != NSNotFound, "the chain is kept across an update (S:68-74)");
+
+    // X70 item 4: the row's yPlacement places only the first cell; the chain stays.
+    NSGridCellPlacement rowPlacements[] = { NSGridCellPlacementBottom, NSGridCellPlacementCenter, NSGridCellPlacementFill };
+    for (int i = 0; i < 3; i++) {
+        [[grid rowAtIndex: 0] setYPlacement: rowPlacements[i]];
+        [root layoutSubtreeIfNeeded];
+        expectCount(grid, i == 2 ? 29 : 28, "row 0 baseline with a row yPlacement");
+        expect(chainOf(grid, v[0]) != nil, "the chain stays with row yPlacement %ld", (long) rowPlacements[i]);
+        if (i == 1)
+            expectRow(grid, v[0], @"GridView_Y_centering", nil, NSLayoutAttributeNotAnAttribute, NSLayoutRelationEqual, NSLayoutAttributeCenterY, 1000);
+        else
+            expectRow(grid, v[0], @"GridView_bottom_placement", nil, NSLayoutAttributeNotAnAttribute, NSLayoutRelationEqual, NSLayoutAttributeBottom, 650);
+        if (i == 2)
+            expectRow(grid, v[0], @"GridView_top_placement", grid, NSLayoutAttributeTop, NSLayoutRelationEqual, NSLayoutAttributeTop, 650);
+    }
+    [[grid rowAtIndex: 0] setYPlacement: NSGridCellPlacementInherited];
+
+    [[grid rowAtIndex: 0] setRowAlignment: NSGridRowAlignmentInherited];
+    [grid setRowAlignment: NSGridRowAlignmentFirstBaseline];
+    [root layoutSubtreeIfNeeded];
+    expectCount(grid, 32, "grid first baseline");
+    expectFitting(grid, 66, 76, "grid first baseline");
+    expectFrame(v[2], 0, 15, 30, 20, "row 1 aligned too"), expectFrame(v[3], 36, 0, 30, 30, "v3");
+    // p06-out:26-30: the grid view's yPlacement None to Fill; Bottom and Fill stretch v0 (forced by the chain and
+    // v1's containments), Center grows both rows to 50.
+    static const CGFloat p06[6][3] = { { 0 }, { 56, 20, 76 }, { 56, 20, 76 }, { 41, 35, 76 }, { 71, 20, 106 }, { 41, 35, 76 } };
+    for (NSInteger placement = NSGridCellPlacementNone; placement <= NSGridCellPlacementFill; placement++) {
+        [grid setYPlacement: placement];
+        [root layoutSubtreeIfNeeded];
+        expectFrame(v[0], 0, p06[placement][0], 30, p06[placement][1], "p06 v0 by the grid view's yPlacement");
+        expectFrame(v[1], 36, placement == NSGridCellPlacementCenter ? 56 : 41, 30, 30, "p06 v1");
+        expectFitting(grid, 66, p06[placement][2], "p06 grid by its yPlacement");
+    }
+    [grid setYPlacement: NSGridCellPlacementTop];
+
+    BaselineView *m[3] = { baselined(30, 20, 15, 5), baselined(30, 30, 10, 20), baselined(30, 20, 15, 5) };
+    grid = [NSGridView gridViewWithViews: @[ @[ m[0], m[1] ], @[ m[2], [NSGridCell emptyContentView] ] ]];
+    [grid mergeCellsInHorizontalRange: NSMakeRange(0, 1) verticalRange: NSMakeRange(0, 2)];
+    [grid setRowAlignment: NSGridRowAlignmentFirstBaseline];
+    [host(grid, 400, 300, NO) layoutSubtreeIfNeeded];
+    expectCount(grid, 17, "a merged view in a baseline row");
+    expectFitting(grid, 66, 41, "merged");
+    expectFrame(m[0], 0, 21, 30, 20, "the merged m0 takes part with row 0"), expectFrame(m[1], 36, 6, 30, 30, "m1 on m0's baseline");
+}
+
+// X69 item 3: column 0 merged over both rows of a 2x3 grid, row 1 FirstBaseline; T11/T12's sizes and baselines.
+static void testMergedBaselineRow(void) {
+    SizedView *t00 = sized(23, 13, @"t00"), *t01 = sized(36, 24, @"t01"), *t02 = sized(67, 43, @"t02"), *t10 = sized(28, 17, @"t10");
+    BaselineView *t11 = baselined(40, 28, 23, 5), *t12 = baselined(23, 14, 11, 3);
+    NSGridView *grid = [NSGridView gridViewWithViews: @[ @[ t00, t01, t02 ], @[ t10, t11, t12 ] ]];
+    NSView *root = host(grid, 400, 300, NO);
+
+    [grid setRowSpacing: 6], [grid setColumnSpacing: 6];
+    [grid mergeCellsInHorizontalRange: NSMakeRange(0, 1) verticalRange: NSMakeRange(0, 2)];
+    [root layoutSubtreeIfNeeded];
+    expectCount(grid, 30, "merged");
+    [[grid rowAtIndex: 1] setRowAlignment: NSGridRowAlignmentFirstBaseline];
+    [root layoutSubtreeIfNeeded];
+    expectCount(grid, 34, "merged, row 1 first baseline");
+    for (int i = 0; i < 2; i++) {
+        NSView *view = i ? (NSView *) t12 : (NSView *) t11;
+        int found = 0;
+
+        for (NSLayoutConstraint *c in [grid constraints])
+            found += [[c identifier] isEqualToString: @"GridView.row_sizing"] && [c firstItem] == grid && [c secondItem] == view &&
+                     [c secondAttribute] == NSLayoutAttributeTop && [c relation] == NSLayoutRelationGreaterThanOrEqual && [c priority] == 249;
+        expect(found == 1, "grid >= t1%d.top at 249, row_sizing (%d)", i + 1, found);
+    }
+    expect(fabs(NSMinY([t11 frame])) < .01 && fabs(NSMinY([t12 frame]) - 2) < .01, "t11 at y 0, t12 at y 2: %g %g", NSMinY([t11 frame]),
+           NSMinY([t12 frame]));
+}
+
 static void run(const char *name, void (*test)(void)) {
     printf("test: %s\n", name);
     @try {
@@ -631,6 +772,8 @@ int main(void) {
         run("testMergedCells", testMergedCells);
         run("testMergedCellsX68", testMergedCellsX68);
         run("testKeptAreaConstraint", testKeptAreaConstraint);
+        run("testBaselines", testBaselines);
+        run("testMergedBaselineRow", testMergedBaselineRow);
     }
     printf("%s (%d failures)\nrc=%d\n", failures ? "FAIL" : "PASS", failures, failures ? 1 : 0);
     return failures ? 1 : 0;
