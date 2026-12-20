@@ -21,7 +21,6 @@
 #import <Foundation/NSArray.h>
 #import <Foundation/NSException.h>
 #import "NSViewLayoutInternal.h"
-#import <objc/runtime.h>
 #include <float.h>
 
 // QUIRK: the constant is the smallest positive normalized float. The documentation names it but
@@ -43,9 +42,6 @@ const CGFloat NSGridViewSizeForContent = FLT_MIN;
 - (void) _dropContent;
 - (void) _checkNotHeldByAnotherCell: (NSView *) view grid: (NSGridView *) grid;
 @end
-
-// What the grid view remembers per cell, until its content view changes (see NaturalSize): the size it took and the size it gave.
-static const char naturalSizesKey;
 
 static NSView *EmptyContentView(void) {
     static NSView *view;
@@ -137,7 +133,6 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
 
     _contentView = nil;
     // The view stays a subview of the grid view, as macOS leaves it, with whatever hidden state it has.
-    objc_setAssociatedObject(self, &naturalSizesKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [old release];
 }
 
@@ -356,80 +351,6 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
 // Test: tests/appkit-grid-view.m (testDefaults, quirk defaults)
 static const CGFloat DefaultSpacing = 6;
 
-// The sizes and positions of a grid view's columns and rows, in a coordinate system whose origin is
-// the grid view's top-leading corner: the content box of each visible column and row, the size of
-// them all, and for each row the baseline extents of its baseline-aligned cells.
-typedef struct {
-    NSInteger columns, rows;
-    CGFloat *width, *height, *left, *top;
-    CGFloat *firstAscent, *firstDescent, *lastAscent, *lastDescent;
-    BOOL *columnVisible, *rowVisible;
-    NSSize size;
-} GridMetrics;
-
-static void GridMetricsInit(GridMetrics *m, NSInteger columns, NSInteger rows) {
-    NSInteger total = 4 * columns + 8 * rows;
-
-    m->columns = columns;
-    m->rows = rows;
-    m->width = calloc(total + 1, sizeof(CGFloat));
-    m->left = m->width + columns;
-    m->height = m->left + columns;
-    m->top = m->height + rows;
-    m->firstAscent = m->top + rows;
-    m->firstDescent = m->firstAscent + rows;
-    m->lastAscent = m->firstDescent + rows;
-    m->lastDescent = m->lastAscent + rows;
-    m->columnVisible = calloc(columns + rows + 1, sizeof(BOOL));
-    m->rowVisible = m->columnVisible + columns;
-    m->size = NSZeroSize;
-}
-
-static void GridMetricsFree(GridMetrics *m) {
-    free(m->width);
-    free(m->columnVisible);
-}
-
-static NSGridCellPlacement ResolvePlacement(NSGridCellPlacement cell, NSGridCellPlacement line, NSGridCellPlacement grid,
-                                            NSGridCellPlacement fallback) {
-    if (cell != NSGridCellPlacementInherited)
-        return cell;
-    if (line != NSGridCellPlacementInherited)
-        return line;
-    return grid != NSGridCellPlacementInherited ? grid : fallback;
-}
-
-static NSGridRowAlignment ResolveAlignment(NSGridCell *cell, NSGridRow *row, NSGridRowAlignment grid) {
-    if ([cell rowAlignment] != NSGridRowAlignmentInherited)
-        return [cell rowAlignment];
-    if ([row rowAlignment] != NSGridRowAlignmentInherited)
-        return [row rowAlignment];
-    return grid != NSGridRowAlignmentInherited ? grid : NSGridRowAlignmentNone;
-}
-
-// What a view would take on its own: its intrinsic size, or for a dimension without one the frame
-// the view had before the grid view first set it (a view's frame says nothing else once the grid view
-// has stretched it). The grid view remembers, per cell and content view, the size it took and the size it gave.
-static NSSize NaturalSize(NSGridCell *cell) {
-    NSView *view = [cell contentView];
-    NSSize intrinsic = [view intrinsicContentSize], frame = [view frame].size;
-    NSValue *remembered = objc_getAssociatedObject(cell, &naturalSizesKey);
-    NSRect sizes = remembered ? [remembered rectValue] : NSZeroRect;
-    CGFloat width = intrinsic.width != NSViewNoIntrinsicMetric ? intrinsic.width
-                    : remembered && frame.width == sizes.size.width ? sizes.origin.x : frame.width;
-    CGFloat height = intrinsic.height != NSViewNoIntrinsicMetric ? intrinsic.height
-                     : remembered && frame.height == sizes.size.height ? sizes.origin.y : frame.height;
-
-    return NSMakeSize(width, height);
-}
-
-static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
-    NSSize given = [[cell contentView] frame].size;
-
-    objc_setAssociatedObject(cell, &naturalSizesKey, [NSValue valueWithRect: NSMakeRect(natural.width, natural.height, given.width, given.height)],
-                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-}
-
 // The grid view keeps its rows, and each row keeps the cells of its columns, so a column is only
 // an entry of the grid view's list. Row and column changes that start while the grid view is
 // arranging (a creation method adding many) arrange once, at the end.
@@ -451,7 +372,6 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
         [grid addRowWithViews: @[]];
     grid->_arranging = NO;
     [grid _arrangementChanged];
-    [grid setFrameSize: [grid intrinsicContentSize]];
     return grid;
 }
 
@@ -463,7 +383,6 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
         [grid addRowWithViews: views];
     grid->_arranging = NO;
     [grid _arrangementChanged];
-    [grid setFrameSize: [grid intrinsicContentSize]];
     return grid;
 }
 
@@ -499,7 +418,6 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
     _yPlacement = NSGridCellPlacementTop;
     _rowAlignment = NSGridRowAlignmentNone;
     _rowSpacing = _columnSpacing = DefaultSpacing;
-    _naturalSize = NSMakeSize(-1, -1);
 }
 
 - (instancetype) initWithFrame: (NSRect) frame {

@@ -45,6 +45,7 @@ static void testCreation(void) {
             CHECK([[empty rowAtIndex: row] cellAtIndex: column] == cell && [[empty columnAtIndex: column] cellAtIndex: row] == cell,
                   "row and column reach the same cell %ld,%ld", (long) column, (long) row);
         }
+    CHECK(NSEqualRects([empty frame], NSZeroRect), "a grid of empty cells starts with a zero frame");
     CHECK([[empty rowAtIndex: 1] numberOfCells] == 3 && [[empty columnAtIndex: 2] numberOfCells] == 2, "cells per row and column");
     CHECK([[empty rowAtIndex: 0] gridView] == empty && [[empty columnAtIndex: 0] gridView] == empty, "rows and columns know the grid view");
     CHECK([empty indexOfRow: [empty rowAtIndex: 1]] == 1 && [empty indexOfColumn: [empty columnAtIndex: 2]] == 2, "indexes of rows and columns");
@@ -60,6 +61,7 @@ static void testCreation(void) {
           "first row holds its views");
     CHECK([[grid cellAtColumnIndex: 1 rowIndex: 1] contentView] == nil, "a short row leaves cells empty");
     CHECK([[grid cellAtColumnIndex: 1 rowIndex: 2] contentView] == nil, "the empty content view leaves a cell empty");
+    CHECK(NSEqualRects([grid frame], NSZeroRect), "a grid from views starts with a zero frame");
     CHECK([a superview] == grid && [d superview] == grid, "content views become subviews of the grid view");
     CHECK([grid cellForView: c] == [grid cellAtColumnIndex: 0 rowIndex: 1], "cell of a view");
     CHECK([grid cellForView: box(1, 1)] == nil, "a view outside the grid has no cell");

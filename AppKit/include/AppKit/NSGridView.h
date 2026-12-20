@@ -47,17 +47,15 @@ typedef NS_ENUM(NSInteger, NSGridRowAlignment) {
 // A row's height or a column's width that is this value fits the content views.
 APPKIT_EXPORT const CGFloat NSGridViewSizeForContent;
 
-// A grid view arranges the content views of its cells in rows and columns. It sets their frames
-// itself, in -layout and when its size changes; it does not use constraints.
+// A grid view arranges the content views of its cells in rows and columns.
 @interface NSGridView : NSView <NSCoding> {
     NSMutableArray *_gridRows;
     NSMutableArray *_gridColumns;
     NSGridCellPlacement _xPlacement, _yPlacement;
     NSGridRowAlignment _rowAlignment;
     CGFloat _rowSpacing, _columnSpacing;
-    NSSize _naturalSize;
     BOOL _arranging;
-    NS_LEGACY_IVAR_PAD(_NSGridViewReserved, 11)
+    NS_LEGACY_IVAR_PAD(_NSGridViewReserved, 19)
 }
 
 + (instancetype) gridViewWithNumberOfColumns: (NSInteger) columnCount rows: (NSInteger) rowCount;
