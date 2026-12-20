@@ -349,6 +349,10 @@ static BOOL hostsFieldEditor(NSView *view) {
 - (CGSubWindow *) _presentationSubwindow;
 @end
 
+@interface NSView (NSWindowDisplayPass)
+- (void) _displayIfNeededUntilSettled;
+@end
+
 @implementation NSWindowSheetCompletion
 
 - initWithHandler: (void (^)(NSInteger returnCode)) handler {
@@ -3537,7 +3541,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 
         [NSGraphicsContext setQuartzDebugMode: NO];
         [self disableFlushWindow];
-        [_backgroundView displayIfNeeded];
+        [_backgroundView _displayIfNeededUntilSettled];
         [self enableFlushWindow];
         [self flushWindowIfNeeded];
         [pool drain];

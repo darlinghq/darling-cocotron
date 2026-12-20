@@ -4391,6 +4391,16 @@ display_subviews:
     [self _displayIfNeededWithoutViewWillDraw];
 }
 
+// A pass that draws a view can dirty another one already passed over in the walk (and marks the ancestors again), and the
+// window's display must serve it in the same pass (macOS observation P58). A view's own request is cleared when it has drawn,
+// so it ends the loop; two views that dirty each other keep it running, as they keep macOS redrawing.
+// Test: tests/appkit-window-display-request-in-pass.m
+- (void) _displayIfNeededUntilSettled {
+    do {
+        [self displayIfNeeded];
+    } while ([self needsDisplay] || NS_EXTRA(NSView, self)->_hasDescendantNeedsDisplay);
+}
+
 - (void) displayIfNeededInRect: (NSRect) rect {
     BOOL selfNeedsDisplay = [self needsDisplay];
     if (!selfNeedsDisplay && !NS_EXTRA(NSView, self)->_hasDescendantNeedsDisplay)
