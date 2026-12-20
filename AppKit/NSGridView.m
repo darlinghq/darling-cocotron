@@ -452,6 +452,7 @@ static const CGFloat DefaultSpacing = 6;
     _listedConstraints = [[NSMutableArray alloc] init];
     _engineConstraints = [[NSMutableArray alloc] init];
     _engineGuides = [[NSMutableArray alloc] init];
+    _reusable = [[NSMutableDictionary alloc] init];
 }
 
 - (instancetype) initWithFrame: (NSRect) frame {
@@ -486,7 +487,11 @@ static const CGFloat DefaultSpacing = 6;
         [constraint _detachFromOwner: self];
     [_engineConstraints release];
     [_engineGuides release];
+    // NSView's -dealloc deactivates the listed constraints through -removeConstraint:, which reads these.
     [_listedConstraints release];
+    _listedConstraints = nil;
+    [_reusable release];
+    _reusable = nil;
     [_gridRows release];
     [_gridColumns release];
     [super dealloc];
@@ -854,12 +859,28 @@ static BOOL SpannedLines(NSArray *lines, NSInteger origin, NSInteger span, id *f
     [_engineConstraints addObject: constraint];
 }
 
+// Not the constant: a kept constraint whose constant the app changed is reused with the built one (X64 item 3).
+static NSString *IdentityKey(id item, NSLayoutAttribute attribute, NSLayoutRelation relation, id view, NSLayoutAttribute side,
+                             id guide, NSLayoutPriority priority, NSString *identifier) {
+    return [NSString stringWithFormat: @"%p %ld %ld %p %ld %p %g %@", item, (long) attribute, (long) relation, view, (long) side, guide,
+                                       (double) priority, identifier];
+}
+
 // Listed, as macOS shows it (item, attribute), and solved on the guide's edge of the same side as the view's.
 - (void) _list: (id) item attribute: (NSLayoutAttribute) attribute relatedBy: (NSLayoutRelation) relation view: (NSView *) view
-          side: (NSLayoutAttribute) side guide: (NSLayoutGuide *) guide priority: (NSLayoutPriority) priority identifier: (NSString *) identifier {
-    NSLayoutConstraint *constraint = [[[NSLayoutConstraint alloc] _initWithItem: item attribute: attribute relatedBy: relation toItem: view
-        attribute: side multiplier: 1 constant: 0 solverItem: guide solverAttribute: side] autorelease];
+          side: (NSLayoutAttribute) side guide: (NSLayoutGuide *) guide constant: (CGFloat) constant priority: (NSLayoutPriority) priority
+    identifier: (NSString *) identifier {
+    NSString *key = IdentityKey(item, attribute, relation, view, side, guide, priority, identifier);
+    NSLayoutConstraint *constraint = [_reusable objectForKey: key];
 
+    if (constraint != nil) {
+        [constraint setConstant: constant];
+        [_listedConstraints addObject: constraint];
+        [_reusable removeObjectForKey: key];
+        return;
+    }
+    constraint = [[[NSLayoutConstraint alloc] _initWithItem: item attribute: attribute relatedBy: relation toItem: view
+        attribute: side multiplier: 1 constant: constant solverItem: guide solverAttribute: side] autorelease];
     [constraint setPriority: priority];
     [constraint setIdentifier: identifier];
     [_listedConstraints addObject: constraint];
@@ -903,11 +924,11 @@ static BOOL SpannedLines(NSArray *lines, NSInteger origin, NSInteger span, id *f
     NSLayoutGuide *pinnedGuide = [(trailing ? last : first) _guide], *otherGuide = [(trailing ? first : last) _guide];
     NSLayoutRelation inside = trailing ? NSLayoutRelationLessThanOrEqual : NSLayoutRelationGreaterThanOrEqual; // -inside: <= is -1, >= is 1
 
-    [self _list: pinned attribute: pinnedAttribute relatedBy: NSLayoutRelationEqual view: view side: pinnedSide guide: pinnedGuide
+    [self _list: pinned attribute: pinnedAttribute relatedBy: NSLayoutRelationEqual view: view side: pinnedSide guide: pinnedGuide constant: 0
          priority: NSLayoutPriorityRequired identifier: trailing ? axis->farPlacement : axis->nearPlacement];
-    [self _list: other attribute: otherAttribute relatedBy: inside view: view side: otherSide guide: otherGuide
+    [self _list: other attribute: otherAttribute relatedBy: inside view: view side: otherSide guide: otherGuide constant: 0
          priority: NSLayoutPriorityRequired identifier: trailing ? axis->nearContainment : axis->farContainment];
-    [self _list: other attribute: otherAttribute relatedBy: -inside view: view side: otherSide guide: otherGuide
+    [self _list: other attribute: otherAttribute relatedBy: -inside view: view side: otherSide guide: otherGuide constant: 0
          priority: SizingPriority identifier: axis->sizing];
     // Unlisted: the sizing again, just above itself, so the cell's lines go tight unless they end the axis.
     if (last != [visible lastObject])
@@ -923,6 +944,13 @@ static BOOL SpannedLines(NSArray *lines, NSInteger origin, NSInteger span, id *f
     return own != NSGridCellPlacementInherited ? own : line != NSGridCellPlacementInherited ? line : axis->rows ? _yPlacement : _xPlacement;
 }
 
+// Untracks it, so the next update neither reuses nor removes it.
+- (void) removeConstraint: (NSLayoutConstraint *) constraint {
+    [_listedConstraints removeObjectIdenticalTo: constraint];
+    [_reusable removeObjectsForKeys: [_reusable allKeysForObject: constraint]];
+    [super removeConstraint: constraint];
+}
+
 // Rebuilt on every update: the listed constraints through -removeConstraint:/-addConstraint:, the others
 // detached and attached here, as -removeConstraint: ignores constraints -constraints does not list.
 - (void) updateConstraints {
@@ -930,8 +958,21 @@ static BOOL SpannedLines(NSArray *lines, NSInteger origin, NSInteger span, id *f
         [constraint _detachFromOwner: self];
     [_engineConstraints removeAllObjects];
     [_engineGuides removeAllObjects];
-    [self removeConstraints: _listedConstraints];
+    // QUIRK: an update keeps the same object for a listed constraint whose first item is not nil and whose
+    // second item is a content view, if built again unchanged; the others are made anew. One removed from outside
+    // (the app's -setActive:NO) is no longer the grid's: reactivated, it stays beside the grid's new one (X59 R:25-26).
+    // Not documented. Evidence: black-box Mac probes X58 Qb:2-8 (8 of 24 kept across rowSpacing), X59 R:81-88
+    // (near containments and sizings kept, Trailing and Bottom placements not), X61 T:38-41 (padded starts not
+    // kept), X59 R:23-24 (a deactivated one is replaced), macOS 26.1, tier 2. Test: tests/appkit-grid-view-identity.m
+    NSArray *previous = [[_listedConstraints copy] autorelease];
+
     [_listedConstraints removeAllObjects];
+    for (NSLayoutConstraint *constraint in previous)
+        if ([constraint firstItem] != nil && [constraint secondItem] != nil && [constraint secondItem] != self)
+            [_reusable setObject: constraint forKey: IdentityKey([constraint firstItem], [constraint firstAttribute], [constraint relation],
+                [constraint secondItem], [constraint secondAttribute], [constraint _solverItem], [constraint priority], [constraint identifier])];
+        else
+            [self removeConstraint: constraint];
 
     NSArray *columns = VisibleLines(_gridColumns), *rows = VisibleLines(_gridRows);
 
@@ -958,6 +999,8 @@ static BOOL SpannedLines(NSArray *lines, NSInteger origin, NSInteger span, id *f
                      visible: rows axis: &RowAxis];
         }
     }
+    [self removeConstraints: [_reusable allValues]];
+    [_reusable removeAllObjects];
     // Last: the -addConstraint: calls above flag the view again, and NSView's update clears the flag.
     [super updateConstraints];
 }

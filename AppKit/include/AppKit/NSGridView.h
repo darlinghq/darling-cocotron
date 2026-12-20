@@ -55,8 +55,9 @@ APPKIT_EXPORT const CGFloat NSGridViewSizeForContent;
     NSGridRowAlignment _rowAlignment;
     CGFloat _rowSpacing, _columnSpacing;
     NSMutableArray *_listedConstraints, *_engineConstraints, *_engineGuides;
+    NSMutableDictionary *_reusable;
     BOOL _arranging;
-    NS_LEGACY_IVAR_PAD(_NSGridViewReserved, 7)
+    NS_LEGACY_IVAR_PAD(_NSGridViewReserved, 3)
 }
 
 + (instancetype) gridViewWithNumberOfColumns: (NSInteger) columnCount rows: (NSInteger) rowCount;
