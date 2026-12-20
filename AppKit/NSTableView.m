@@ -236,7 +236,25 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
         NS_EXTRA(NSTableView, self)->_allowsMultipleSelection = (flags & 0x08000000) ? YES : NO;
         NS_EXTRA(NSTableView, self)->_allowsEmptySelection = (flags & 0x10000000) ? YES : NO;
         NS_EXTRA(NSTableView, self)->_allowsColumnSelection = (flags & 0x04000000) ? YES : NO;
+        // Interface Builder archives the spacing as two floats; the documented default is {3, 2}.
         _intercellSpacing = NSMakeSize(3.0, 2.0);
+        if ([keyed containsValueForKey: @"NSIntercellSpacingWidth"])
+            _intercellSpacing.width = [keyed decodeFloatForKey: @"NSIntercellSpacingWidth"];
+        if ([keyed containsValueForKey: @"NSIntercellSpacingHeight"])
+            _intercellSpacing.height = [keyed decodeFloatForKey: @"NSIntercellSpacingHeight"];
+        NS_EXTRA(NSTableView, self)->_selectionHighlightStyle = NSTableViewSelectionHighlightStyleRegular;
+        if ([keyed containsValueForKey: @"NSTableViewSelectionHighlightStyle"])
+            NS_EXTRA(NSTableView, self)->_selectionHighlightStyle = (NSTableViewSelectionHighlightStyle) [keyed
+                    decodeIntegerForKey: @"NSTableViewSelectionHighlightStyle"];
+        // An archive without the key predates row size styles: its rows keep NSRowHeight (Custom),
+        // not the Default style's metrics.
+        if ([keyed containsValueForKey: @"NSTableViewRowSizeStyle"]) {
+            NS_EXTRA(NSTableView, self)->_rowSizeStyle =
+                    (NSTableViewRowSizeStyle) [keyed decodeIntegerForKey: @"NSTableViewRowSizeStyle"];
+            // The nib's NSRowHeight keeps governing the rows; the style's metrics apply once
+            // the style or the table style is set at run time.
+            NS_EXTRA(NSTableView, self)->_styledRowHeight = _standardRowHeight;
+        }
         NS_EXTRA(NSTableView, self)->_selectedRowIndexes = [[NSIndexSet alloc] init];
         NS_EXTRA(NSTableView, self)->_selectedColumns = [[NSMutableArray alloc] init];
         NS_EXTRA(NSTableView, self)->_registeredNibs = [[NSMutableDictionary alloc] init];

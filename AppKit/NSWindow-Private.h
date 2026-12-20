@@ -26,6 +26,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // style flag for private windows (that NSApp doesn't have to know about)
 #define NSAppKitPrivateWindow 0x8000000
 
+@class NSTrackingArea;
+
 @interface NSWindow (NSWindow_private)
 // The window system's edge of a window with a shadow that the window system does not frame (a borderless window with
 // -hasShadow, such as a menu window): drawn by the platform window over the outermost pixels of its backing every time
@@ -107,6 +109,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) _forgetPendingCursorRectsForView: (NSView *) view;
 // Dismisses the shared tool tip window when it belongs to an area of this window that the window no longer has.
 - (void) _dismissLostToolTip;
+- (void) _toolTipAreaWasRemoved: (NSTrackingArea *) area;
 - (void) _setFrameAutosaveNameNoIO: (NSString *) name;
 - (NSWindowAnimationContext *) _animationContext;
 - (void) undo: sender;

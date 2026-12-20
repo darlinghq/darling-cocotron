@@ -218,3 +218,8 @@ bool CGFontRenderingGetFontSmoothingDisabled(void) {
                                                         kCFPreferencesAnyApplication, &valid);
     return valid && smoothing == 0;
 }
+
+/* Private data symbol that Xcode imports. On macOS it is zero in all of its 8 bytes (probe X54). Its meaning is not
+ * observable: it is the "zero" of the subpixel quantization steps that Xcode's glyph rendering compares against, and
+ * Darling has no quantization. GUESS: a CGFloat. */
+const CGFloat CGFontQuantumZero = 0;

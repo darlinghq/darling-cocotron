@@ -222,8 +222,11 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
     if (_surface == NULL)
         return;
 
-    if ([self paintInShadowGroup: ^{ [self showGlyphs: glyphs advances: advances count: count]; }])
+    if ([self beginShadowGroup]) {
+        [self showGlyphs: glyphs advances: advances count: count];
+        [self endTransparencyLayer];
         return;
+    }
 
     O2Size *defaultAdvances = NULL;
     if (advances == NULL) {

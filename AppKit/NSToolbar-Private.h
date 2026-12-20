@@ -8,5 +8,6 @@
 // The automatic validation a window runs after events: -validateVisibleItems for the visible items whose autovalidates
 // is YES. The public -validateVisibleItems validates every visible item.
 - (void) _validateAutovalidatingItems;
+- (BOOL) _isSelectableItemIdentifier: (NSString *) identifier;
 
 @end

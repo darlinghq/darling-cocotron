@@ -201,8 +201,10 @@ int main(int argc, char **argv) {
         }
         if (registrar)
             CHECK(!strips, "with a registrar the windows carry no strip");
-        // What the strip adds to a window's frame, measured on a window with a visible title bar.
+        // What the strip adds to a window's frame, measured on a window with a visible title bar (made the main window,
+        // which has the strip also when only the main window has it).
         NSWindow *plain = makeWindow(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable, NO);
+        [plain makeKeyAndOrderFront: nil];
         CGFloat visibleExtra = [plain frame].size.height - 200;
         [plain close];
         CGFloat strip = [[NSWindow class] frameRectForContentRect: NSMakeRect(0, 0, 300, 200)

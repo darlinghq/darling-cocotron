@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSColor.h>
+#import <AppKit/NSBitmapImageRep.h>
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSGraphicsContext.h>
@@ -30,6 +31,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import "NSPoofAnimation.h"
 #import "NSGraphics-Private.h"
+#include <math.h>
 
 const CGFloat NSBlack = 0;
 const CGFloat NSDarkGray = 0.333;
@@ -177,6 +179,83 @@ void NSEraseRect(NSRect rect) {
     CGContextSetBlendMode(context, kCGBlendModeCopy);
     CGContextFillRect(NSCurrentGraphicsPort(), rect);
     CGContextRestoreGState(context);
+}
+
+NSColor *NSReadPixel(NSPoint point)
+{
+    CGContextRef context = NSCurrentGraphicsPort();
+    if (context == NULL || !CGContextIsBitmapContext(context))
+        return nil;
+
+    CGPoint devicePoint = CGPointApplyAffineTransform(point, CGContextGetCTM(context));
+    NSInteger x = floor(devicePoint.x + 0.5);
+    NSInteger y = floor(devicePoint.y + 0.5);
+    size_t width = CGBitmapContextGetWidth(context);
+    size_t height = CGBitmapContextGetHeight(context);
+    size_t bitsPerSample = CGBitmapContextGetBitsPerComponent(context);
+    CGBitmapInfo info = CGBitmapContextGetBitmapInfo(context);
+    CGImageAlphaInfo alphaInfo = info & kCGBitmapAlphaInfoMask;
+    BOOL hasAlpha = alphaInfo == kCGImageAlphaPremultipliedLast ||
+                    alphaInfo == kCGImageAlphaPremultipliedFirst ||
+                    alphaInfo == kCGImageAlphaLast ||
+                    alphaInfo == kCGImageAlphaFirst;
+
+    if (x < 0 || y < 0 || (size_t)x >= width || (size_t)y >= height ||
+        bitsPerSample != 8 || (info & kCGBitmapFloatComponents) != 0)
+        return nil;
+
+    CGColorSpaceRef space = CGBitmapContextGetColorSpace(context);
+    NSString *spaceName;
+    switch (CGColorSpaceGetModel(space)) {
+    case kCGColorSpaceModelMonochrome:
+        spaceName = NSDeviceWhiteColorSpace;
+        break;
+    case kCGColorSpaceModelRGB:
+        spaceName = NSDeviceRGBColorSpace;
+        break;
+    case kCGColorSpaceModelCMYK:
+        spaceName = NSDeviceCMYKColorSpace;
+        break;
+    default:
+        return nil;
+    }
+
+    NSBitmapFormat format = 0;
+    if (alphaInfo == kCGImageAlphaPremultipliedFirst ||
+        alphaInfo == kCGImageAlphaFirst)
+        format |= NSBitmapFormatAlphaFirst;
+    if (alphaInfo == kCGImageAlphaFirst || alphaInfo == kCGImageAlphaLast)
+        format |= NSBitmapFormatAlphaNonpremultiplied;
+
+    unsigned char *data = CGBitmapContextGetData(context);
+    NSInteger samples = CGColorSpaceGetNumberOfComponents(space) +
+                        (hasAlpha ? 1 : 0);
+    NSBitmapImageRep *bitmap = [[[NSBitmapImageRep alloc]
+            initWithBitmapDataPlanes:&data pixelsWide:width pixelsHigh:height
+            bitsPerSample:bitsPerSample samplesPerPixel:samples
+            hasAlpha:hasAlpha isPlanar:NO colorSpaceName:spaceName
+            bitmapFormat:format
+            bytesPerRow:CGBitmapContextGetBytesPerRow(context)
+            bitsPerPixel:CGBitmapContextGetBitsPerPixel(context)] autorelease];
+    return [bitmap colorAtX:x y:y];
+}
+
+NSInteger NSGetWindowServerMemory(NSInteger context, NSInteger *virtualMemory,
+                                  NSInteger *windowBackingMemory,
+                                  NSString **windowDumpString)
+{
+    if (virtualMemory != NULL)
+        *virtualMemory = 0;
+    if (windowBackingMemory != NULL)
+        *windowBackingMemory = 0;
+
+    // This API has returned no useful accounting since Mac OS X 10.0. Match
+    // its documented empty result without claiming that accounting succeeded.
+    if (context == 0 && [NSGraphicsContext currentContext] == nil)
+        return -1;
+    if (windowDumpString != NULL)
+        *windowDumpString = nil;
+    return 0;
 }
 
 void NSRectFillListUsingOperation(const NSRect *rects, NSInteger count,
@@ -738,6 +817,35 @@ void NSWindowList(NSInteger size, NSInteger list[]) {
 
     for (i = 0; i < n; i++)
         list[i] = [[numbers objectAtIndex: i] integerValue];
+}
+
+static NSArray *windowNumbersForContext(NSInteger context)
+{
+    if (context == 0)
+        return [NSWindow windowNumbersWithOptions:NSWindowNumberListAllApplications];
+    NSGraphicsContext *graphicsContext = [NSGraphicsContext currentContext];
+    if ((graphicsContext != nil && context == [graphicsContext contextID]) ||
+        (NSApp != nil && context == [NSApp contextID]))
+        return [NSWindow windowNumbersWithOptions:0];
+    return [NSArray array];
+}
+
+void NSCountWindowsForContext(NSInteger context, NSInteger *count)
+{
+    if (count != NULL)
+        *count = (NSInteger)[windowNumbersForContext(context) count];
+}
+
+void NSWindowListForContext(NSInteger context, NSInteger size,
+                            NSInteger list[])
+{
+    if (size <= 0 || list == NULL)
+        return;
+
+    NSArray *numbers = windowNumbersForContext(context);
+    NSInteger n = MIN(size, (NSInteger)[numbers count]);
+    for (NSInteger i = 0; i < n; i++)
+        list[i] = [[numbers objectAtIndex:i] integerValue];
 }
 
 // GUESS: the documentation does not state the result for NamedColorSpace

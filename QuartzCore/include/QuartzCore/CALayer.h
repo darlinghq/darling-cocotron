@@ -186,6 +186,7 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
         BOOL _allowsGroupBlending;
         BOOL _allowsDisplayCompositing;
         BOOL _needsLayoutOnGeometryChange;
+        BOOL _hasAnimations;
         uint32_t _disableUpdateMask;
         BOOL _allowsHitTesting;
         BOOL _shadowPathIsBounds;

@@ -121,6 +121,10 @@ APPKIT_EXPORT NSInteger NSNumberOfColorComponents(
         NSColorSpaceName colorSpaceName);
 APPKIT_EXPORT void NSCountWindows(NSInteger *count);
 APPKIT_EXPORT void NSWindowList(NSInteger size, NSInteger list[_Nonnull]);
+APPKIT_EXPORT void NSCountWindowsForContext(NSInteger context,
+                                            NSInteger *count);
+APPKIT_EXPORT void NSWindowListForContext(NSInteger context, NSInteger size,
+                                          NSInteger list[_Nonnull]);
 
 APPKIT_EXPORT const CGFloat NSBlack;
 APPKIT_EXPORT const CGFloat NSDarkGray;
@@ -158,6 +162,11 @@ APPKIT_EXPORT void NSRectFillList(const NSRect *rects, NSInteger count);
 APPKIT_EXPORT void NSRectFill(NSRect rect);
 
 APPKIT_EXPORT void NSEraseRect(NSRect rect);
+APPKIT_EXPORT NSColor *_Nullable NSReadPixel(NSPoint point);
+APPKIT_EXPORT NSInteger NSGetWindowServerMemory(
+        NSInteger context, NSInteger *virtualMemory,
+        NSInteger *windowBackingMemory,
+        NSString *_Nonnull *_Nonnull windowDumpString);
 
 APPKIT_EXPORT void
 NSRectFillListUsingOperation(const NSRect *rects, NSInteger count,
