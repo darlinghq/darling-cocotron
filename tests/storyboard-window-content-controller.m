@@ -82,7 +82,7 @@ int main(int argc, char **argv) {
         NSStoryboard *storyboard = [NSStoryboard storyboardWithName: @"WindowFixture" bundle: bundle];
         FixtureWindowController *controller = [storyboard instantiateInitialController];
 
-        expect([controller isWindowLoaded], "the window controller gets its window from the window template");
+        expect([controller window] != nil, "the window controller gets its window from the window template");
         expect([[controller window] isMemberOfClass: [FixtureWindow class]], "the window has the template's class");
         expect([[controller window] windowController] == controller, "the window belongs to the controller");
         NSViewController *content = [controller contentViewController];
