@@ -59,7 +59,8 @@ int main(void) {
     NSAutoreleasePool *pool = [NSAutoreleasePool new];
     [NSApplication sharedApplication];
 
-    // A tie between two pulls of weight 1 goes the way the weighted pull prefers.
+    // A tie between two pulls of weight 1 goes the way the weighted pull prefers. Ignoring the weight passes these too
+    // (the third pull is then a majority): they pin which way the tie goes; `outweighed` and the reweight check pin the weight.
     Pull tieToWide[] = { { 100, 249, 1 }, { 200, 249, 1 }, { 200, 249, 1e-3 } };
     EXPECT_WIDTH(tieToWide, 200);
     Pull tieToNarrow[] = { { 100, 249, 1 }, { 200, 249, 1 }, { 100, 249, 1e-3 } };
@@ -69,7 +70,8 @@ int main(void) {
     Pull outweighed[] = { { 100, 249, 1 }, { 200, 249, 1e-3 }, { 200, 249, 1e-3 } };
     EXPECT_WIDTH(outweighed, 100);
 
-    // The tie broken in 249 is frozen: pulls of a lower priority cannot reopen it.
+    // The tie broken in 249 is frozen: pulls of a lower priority cannot reopen it. This pins the per-tier freeze that
+    // already exists and the weight relies on, not the weight itself.
     Pull frozen[] = { { 100, 249, 1 }, { 200, 249, 1 }, { 200, 249, 1e-3 }, { 100, 248, 1 }, { 100, 248, 1 } };
     EXPECT_WIDTH(frozen, 200);
 
@@ -88,9 +90,9 @@ int main(void) {
     [host layoutSubtreeIfNeeded];
     CHECK([box frame].size.width == 200);
 
-    // Weights outside (0, 1] are refused.
-    double bad[] = { 0, -1, 1.5, NAN };
-    for (int i = 0; i < 4; i++) {
+    // Weights that are not positive are refused.
+    double bad[] = { 0, -1, NAN };
+    for (int i = 0; i < 3; i++) {
         BOOL raised = NO;
         @try {
             [[[box widthAnchor] constraintEqualToConstant: 1] _setTierWeight: bad[i]];

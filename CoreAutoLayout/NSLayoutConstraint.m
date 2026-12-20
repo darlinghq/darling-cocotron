@@ -240,8 +240,8 @@ static void constraintDidChange(NSLayoutConstraint *self)
 - (double)_tierWeight { return NS_EXTRA(NSLayoutConstraint, self)->_tierWeight; }
 - (void)_setTierWeight:(double)weight
 {
-    if (!(weight > 0.0 && weight <= 1.0))
-        [NSException raise:NSInternalInconsistencyException format:@"Constraint weight must be in (0, 1], got %g", weight];
+    if (!(weight > 0.0))
+        [NSException raise:NSInternalInconsistencyException format:@"Constraint weight must be positive, got %g", weight];
     if (NS_EXTRA(NSLayoutConstraint, self)->_tierWeight == weight)
         return;
     NS_EXTRA(NSLayoutConstraint, self)->_tierWeight = weight;
