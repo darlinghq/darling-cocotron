@@ -19,7 +19,49 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 // Original - David Young <daver@geeks.org>
 #import <AppKit/NSInterfaceStyle.h>
+#import <Foundation/NSUserDefaults.h>
 
-NSInterfaceStyle NSInterfaceStyleForKey(NSString *key, NSResponder *responder) {
-    return NSWindows95InterfaceStyle;
+// QUIRK: The default name is "NSInterfaceStyle". Tier 2 black-box evidence,
+// macOS 10.14.4, appkit-interface-style-probe.
+NSString *NSInterfaceStyleDefault = @"NSInterfaceStyle";
+
+@implementation NSResponder (NSInterfaceStyle)
+
+- (NSInterfaceStyle)interfaceStyle
+{
+    return NSNoInterfaceStyle;
+}
+
+- (void)setInterfaceStyle:(NSInterfaceStyle)interfaceStyle
+{
+}
+
+@end
+
+static NSInterfaceStyle styleFromDefaults(NSUserDefaults *defaults, NSString *key)
+{
+    id value = [defaults objectForKey:key];
+    if (value == nil)
+        return NSNoInterfaceStyle;
+
+    NSInterfaceStyle style = (NSInterfaceStyle)[value integerValue];
+    return style == NSNoInterfaceStyle ? NSNoInterfaceStyle : style;
+}
+
+NSInterfaceStyle NSInterfaceStyleForKey(NSString *key, NSResponder *responder)
+{
+    NSInterfaceStyle style = [responder interfaceStyle];
+    if (style != NSNoInterfaceStyle)
+        return style;
+
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    if (key != nil && (style = styleFromDefaults(defaults, key)) != NSNoInterfaceStyle)
+        return style;
+    if ((style = styleFromDefaults(defaults, NSInterfaceStyleDefault)) != NSNoInterfaceStyle)
+        return style;
+
+    // QUIRK: With no applicable default, AppKit uses the Macintosh style.
+    // Tier 2 black-box evidence, macOS 10.14.4,
+    // appkit-interface-style-probe.
+    return NSMacintoshInterfaceStyle;
 }
