@@ -56,6 +56,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     // on macOS 26.7.3 for a bitmap context).
     _shouldSmoothFonts = YES;
     _fontSmoothingStyle = 0x30;
+    _fontRenderingStyle = 0x3f;
     _alpha = 1.;
     _baseCTM = O2AffineTransformIdentity;
     _style = NULL;
@@ -98,6 +99,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     if (_style != NULL)
         CFRelease(_style);
     O2ColorRelease(_focusRingColor);
+    O2ColorRelease(_fontSmoothingBackgroundColor);
     NSDeallocateObject(self);
     return;
     [super dealloc];
@@ -131,6 +133,7 @@ O2GState *O2GStateCopyWithZone(O2GState *self, NSZone *zone) {
     if (self->_style != NULL)
         CFRetain(self->_style);
     O2ColorRetain(self->_focusRingColor);
+    O2ColorRetain(self->_fontSmoothingBackgroundColor);
 
     return copy;
 }
@@ -492,6 +495,26 @@ void O2GStateSetTextHorizontalScaling(O2GState *self, O2Float value) {
     _fontSmoothingStyle = style;
 }
 
+- (uint32_t) fontRenderingStyle {
+    return _fontRenderingStyle;
+}
+
+// Observed on macOS (probe X80): after a set of 0..5 the style reads 0x30 for an even value and 0x30|value for an odd one.
+// The other values were not probed; GUESS: the same rule.
+- (void) setFontRenderingStyle: (uint32_t) style {
+    _fontRenderingStyle = (style & 1) ? (0x30 | style) : 0x30;
+}
+
+- (O2ColorRef) fontSmoothingBackgroundColor {
+    return _fontSmoothingBackgroundColor;
+}
+
+- (void) setFontSmoothingBackgroundColor: (O2ColorRef) color {
+    O2ColorRetain(color);
+    O2ColorRelease(_fontSmoothingBackgroundColor);
+    _fontSmoothingBackgroundColor = color;
+}
+
 void O2GStateSetLineWidth(O2GState *self, O2Float width) {
     self->_lineWidth = width;
 }
@@ -566,9 +589,10 @@ void O2GStateSetAlpha(O2GState *self, O2Float alpha) {
     [_shadowColor release];
     _shadowColor = color;
     O2GaussianKernelRelease(_shadowKernel);
+    // The blur radius is twice the standard deviation of the Gaussian that blurs the shadow.
     _shadowKernel = (_shadowColor == nil)
                             ? NULL
-                            : O2CreateGaussianKernelWithDeviation(blur);
+                            : O2CreateGaussianKernelWithDeviation(blur / 2);
 }
 
 - (void) setShadowOffset: (O2Size) offset blur: (O2Float) blur {

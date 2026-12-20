@@ -1,4 +1,5 @@
-// Standalone AppKit regression: a view controller with a nil nibName loads the nib named after its class.
+// Standalone AppKit regression: a view controller with a nil nibName loads the nib named after its class, and a
+// missing nib, named or not, raises NSInternalInconsistencyException.
 // usage: viewcontroller-default-nib DIRECTORY_CONTAINING_DefaultNibViewController.nib
 #import <AppKit/AppKit.h>
 #include <stdio.h>
@@ -49,6 +50,20 @@ int main(int argc, char **argv) {
                "no class-named nib raises NSInternalInconsistencyException");
         expect([reason isEqual: @"-[NoNibViewController loadView] could not load the \"(null)\" nib."],
                "the reason names the class and the nil nib");
+
+        NoNibViewController *namedMissing = [[NoNibViewController alloc] initWithNibName: @"NoSuchNib" bundle: bundle];
+        raised = nil;
+        reason = nil;
+        @try {
+            [namedMissing view];
+        } @catch (NSException *exception) {
+            raised = [exception name];
+            reason = [exception reason];
+        }
+        expect([raised isEqual: NSInternalInconsistencyException],
+               "an explicit nib name with no such nib raises NSInternalInconsistencyException");
+        expect([reason hasPrefix: @"-[NSNib _initWithNibNamed:bundle:options:] could not load the nib 'NoSuchNib' in bundle "],
+               "the reason names the missing nib");
 
         printf("default nib checks=%d failures=%d\n", checks, failures);
         return failures != 0;

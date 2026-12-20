@@ -29,6 +29,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #include <dispatch/dispatch.h>
 #include <notify.h>
 #include <pthread.h>
+#import <AppKit/NSPrivateConstants.h>
 
 NSString *const NSWorkspaceApplicationKey = @"NSWorkspaceApplicationKey";
 
@@ -42,10 +43,28 @@ NSWorkspaceDesktopImageOptionKey const NSWorkspaceDesktopImageFillColorKey =
 NSString *const NSWorkspaceWillPowerOffNotification =
         @"NSWorkspaceWillPowerOffNotification";
 
-NSString *const NSWorkspaceCopyOperation = @"copy";
-NSString *const NSWorkspaceRecycleOperation = @"NSWorkspaceRecycleOperation";
-NSString *const NSWorkspaceDuplicateOperation = @"NSWorkspaceDuplicateOperation";
-NSString *const NSWorkspaceMoveOperation = @"move";
+NSWorkspaceFileOperationName NSWorkspaceMoveOperation = @"move";
+NSWorkspaceFileOperationName NSWorkspaceCopyOperation = @"copy";
+NSWorkspaceFileOperationName NSWorkspaceRecycleOperation = @"recycle";
+NSWorkspaceFileOperationName NSWorkspaceDuplicateOperation = @"duplicate";
+
+// QUIRK: The string values of the operation and file-type constants are
+// undocumented. recycle/duplicate/link/compress/decompress/encrypt/decrypt/
+// destroy, an empty string, NXDirectoryFileType, app, NXFilesystemFileType and
+// NXShellCommandFileType were read from the exported symbols on macOS 10.14.4
+// and 26.7.3 (identical on both). Tier 2 black-box evidence.
+// Test: tests/appkit-early-constants.m
+NSWorkspaceFileOperationName NSWorkspaceLinkOperation = @"link";
+NSWorkspaceFileOperationName NSWorkspaceCompressOperation = @"compress";
+NSWorkspaceFileOperationName NSWorkspaceDecompressOperation = @"decompress";
+NSWorkspaceFileOperationName NSWorkspaceEncryptOperation = @"encrypt";
+NSWorkspaceFileOperationName NSWorkspaceDecryptOperation = @"decrypt";
+NSWorkspaceFileOperationName NSWorkspaceDestroyOperation = @"destroy";
+NSString *NSPlainFileType = @"";
+NSString *NSDirectoryFileType = @"NXDirectoryFileType";
+NSString *NSApplicationFileType = @"app";
+NSString *NSFilesystemFileType = @"NXFilesystemFileType";
+NSString *NSShellCommandFileType = @"NXShellCommandFileType";
 
 // Not declared in a public header.
 APPKIT_EXPORT const NSNotificationName
@@ -276,6 +295,10 @@ BOOL NSAccessibilityDisplayShouldIncreaseContrast(void) {
 // No assistive-technology client exists on this platform, so VoiceOver and Switch Control are never running.
 - (BOOL) isVoiceOverEnabled { return NO; }
 - (BOOL) isSwitchControlEnabled { return NO; }
+// Not in the public NSWorkspace documentation (GUESS: NO, like isVoiceOverEnabled and isSwitchControlEnabled;
+// no assistive-technology full keyboard access service exists on this platform). SwiftUI accessibility
+// settings queries it on the shared workspace (for example when opening Settings).
+- (BOOL) isAccessibilityFullKeyboardAccessEnabled { return NO; }
 
 - (NSImage *) iconForFile: (NSString *) path {
     NSInvalidAbstractInvocation();
@@ -663,3 +686,6 @@ NSNotificationName const NSWorkspaceDidChangeFileLabelsNotification = @"NSWorksp
 // AppKit.tbd lists the name, no header or documentation gives the value. The value is what the constant holds on
 // macOS 26.7.3 (read through dlsym, black-box observation); test: tests/appkit-tbd-string-constants.m
 NSNotificationName const NSWorkspaceMenuBarAppearanceDidChangeNotification = @"NSWorkspaceMenuBarAppearanceDidChangeNotification";
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const NSWorkspaceIconAppearanceConfigurationDidChangeNotification = @"NSWorkspaceIconAppearanceConfigurationDidChangeNotification";

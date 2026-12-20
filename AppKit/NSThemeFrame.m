@@ -55,6 +55,13 @@ static void fillThemeBackground(NSWindow *window, NSRect rect) {
     }
 }
 
+// Defined in NSTitlebarAccessoryViewController.m
+@interface NSTitlebarContainerView : NSView
+@end
+@interface NSTitlebarView : NSView
+@end
+
+
 @implementation NSThemeFrame
 
 // The frame view is opaque when the window's background colour is opaque, whatever the window's
@@ -155,6 +162,10 @@ static void fillThemeBackground(NSWindow *window, NSRect rect) {
                 _reservesMenuStripForStyleMask: [[self window] styleMask]]) {
         if (![[self window] hasMainMenu])
             contentFrame.size.height += [NSMainMenuView menuHeight];
+    } else if ([[self window] hasMainMenu]) {
+        // and the other way round: the window carries the strip while the class reserves none (the strip is in
+        // the main window only)
+        contentFrame.size.height -= [NSMainMenuView menuHeight];
     }
 
     NSRect menuFrame = (menuView != nil) ? [menuView frame] : NSZeroRect;
@@ -179,6 +190,12 @@ static void fillThemeBackground(NSWindow *window, NSRect rect) {
     [contentView setFrame: contentFrame];
 }
 
+// Height of the title bar of a titled window: 22 points on macOS 10.14
+// (32 on macOS 26). Measured as the difference between the frame and the
+// content rect of a titled window (+frameRectForContentRect:styleMask:) on
+// macOS 10.14.4 and 26.7.3.
+static const CGFloat NSThemeFrameTitlebarHeight = 22;
+
 // The standard buttons go at the top left of the title bar area, 7, 27 and 47
 // points from the left edge and 3 points below the top, as on Mac OS X
 // 10.14.4 (black-box: -[NSButton frame] of the window's buttons in window
@@ -188,26 +205,58 @@ static NSRect standardButtonFrame(NSWindowButton kind, NSRect bounds) {
     return NSMakeRect(NSMinX(bounds) + 7 + 20 * kind, NSMaxY(bounds) - 3 - 16, 14, 16);
 }
 
+// QUIRK: a window's standard buttons are subviews of a title bar view, inside a title bar container view at the top of the
+// frame view, also when the window manager draws the title bar: -[NSView superview] of a standard button is not nil.
+// Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2): the three buttons of a titled window share
+// the superview of class NSTitlebarView, whose superview is an NSTitlebarContainerView in the frame view.
+// Here that container is hidden while the window manager shows the title bar, because its place is outside the client
+// area. Test: tests/appkit-window-standard-button-superview.m
+- (NSView *) _hiddenTitlebarView {
+    if (_titlebarContainer == nil) {
+        NSRect bounds = [self bounds];
+        _titlebarContainer = [[[NSTitlebarContainerView alloc]
+                initWithFrame: NSMakeRect(NSMinX(bounds), NSMaxY(bounds) - NSThemeFrameTitlebarHeight, NSWidth(bounds),
+                                          NSThemeFrameTitlebarHeight)] autorelease];
+        [_titlebarContainer setAutoresizingMask: NSViewWidthSizable | NSViewMinYMargin];
+        NSTitlebarView *titlebar = [[[NSTitlebarView alloc] initWithFrame: [_titlebarContainer bounds]] autorelease];
+        [titlebar setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
+        [_titlebarContainer addSubview: titlebar];
+        [_titlebarContainer setHidden: YES];
+        [self addSubview: _titlebarContainer positioned: NSWindowBelow relativeTo: nil];
+    }
+    return [[_titlebarContainer subviews] objectAtIndex: 0];
+}
+
 - (void) _updateStandardWindowButtons {
     NSWindow *window = [self window];
-    if (window == nil)
+    if (window == nil || _updatingStandardButtons)
         return;
+    _updatingStandardButtons = YES;
     BOOL shown = [window _hasInvisibleTitlebarForStyleMask: [window styleMask]];
+    NSView *holder = nil;
 
     for (NSWindowButton kind = NSWindowCloseButton; kind <= NSWindowZoomButton; kind++) {
         NSButton *button = [window standardWindowButton: kind];
         if (button == nil)
             continue;
+        NSView *superview = [button superview];
         if (!shown) {
-            if ([button superview] == self)
-                [button removeFromSuperview];
-        } else if ([button superview] == nil) {
+            // The window manager shows the title bar: the buttons wait in the hidden title bar view.
+            if (superview == nil || superview == self) {
+                if (holder == nil)
+                    holder = [self _hiddenTitlebarView];
+                [button setFrame: standardButtonFrame(kind, [holder bounds])];
+                [button setAutoresizingMask: NSViewMaxXMargin | NSViewMinYMargin];
+                [holder addSubview: button];
+            }
+        } else if (superview == nil || (_titlebarContainer != nil && [superview isDescendantOf: _titlebarContainer])) {
             // Placed once: the application may move them afterwards.
             [button setFrame: standardButtonFrame(kind, [self bounds])];
             [button setAutoresizingMask: NSViewMaxXMargin | NSViewMinYMargin];
             [self addSubview: button positioned: NSWindowAbove relativeTo: nil];
         }
     }
+    _updatingStandardButtons = NO;
 }
 
 // The buttons stay in front of the content, also of a content view set after
@@ -223,11 +272,6 @@ static NSRect standardButtonFrame(NSWindowButton kind, NSRect bounds) {
             [self addSubview: view positioned: NSWindowAbove relativeTo: nil];
 }
 
-// Height of the title bar of a titled window: 22 points on macOS 10.14
-// (32 on macOS 26). Measured as the difference between the frame and the
-// content rect of a titled window (+frameRectForContentRect:styleMask:) on
-// macOS 10.14.4 and 26.7.3.
-static const CGFloat NSThemeFrameTitlebarHeight = 22;
 
 // Whether a press that reached the frame view moves the window. That is a
 // press on the window background, or on a view that does not handle it and

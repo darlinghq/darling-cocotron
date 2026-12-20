@@ -25,10 +25,12 @@ set(QuartzCore_sources
 	CAAnimationGroup.m
 	CAAnimation.m
 	CADisplay.m
+	CADisplayMode.m
 	CADisplayLink.m
 	CAPackage.m
 	CAState.m
 	CAStateController.m
+	CAWindowServer.m
 	CABase.m
 	CABasicAnimation.m
 	CAKeyframeAnimation.m
@@ -42,6 +44,7 @@ set(QuartzCore_sources
 	CAKeyedCoding.m
 	CALayer.m
 	CALayerHost.m
+	CARemoteLayer.m
 	CATextLayer.m
 	CAMediaTimingFunction.m
 	CAPropertyAnimation.m
@@ -160,8 +163,10 @@ if (DARLING_PPC)
 	set(cg_ppc_mirror "${CMAKE_BINARY_DIR}/src/external/cocotron/CoreGraphics/ppc-mirror/coregraphics")
 	set(ct_ppc_mirror "${CMAKE_BINARY_DIR}/src/external/cocotron/CoreText/ppc-mirror/coretext")
 	set(quartzcore_ppc_sources "")
+	# CARemoteLayer.m (CARemoteLayerServer and CARemoteLayerClient, Mac OS X 10.7) needs remote contexts, which the ppc
+	# slice lacks (see CAContext.m), and blocks
 	foreach (source IN LISTS QuartzCore_sources)
-		if (source MATCHES "\\.mm$" OR source STREQUAL "CAEAGLLayer.m")
+		if (source MATCHES "\\.mm$" OR source STREQUAL "CAEAGLLayer.m" OR source STREQUAL "CARemoteLayer.m")
 			continue ()
 		endif ()
 		list(APPEND quartzcore_ppc_sources "${qc_ppc_mirror}/${source}")

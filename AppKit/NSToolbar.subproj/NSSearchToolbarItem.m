@@ -61,6 +61,17 @@
     return _searchField;
 }
 
+// The new field becomes the item's view, as the nib path above does.
+- (void) setSearchField: (NSSearchField *) searchField {
+    if (searchField == _searchField)
+        return;
+    [searchField retain];
+    [_searchField release];
+    _searchField = searchField;
+    [self setView: _searchField];
+    [[_searchField cell] _setResignsFirstResponderWithCancel: _resignsFirstResponderWithCancel];
+}
+
 - (CGFloat) preferredWidthForSearchField {
     return _preferredWidthForSearchField;
 }

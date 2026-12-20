@@ -59,6 +59,18 @@ enum { NSCancelButton, NSOKButton };
 
 NS_ASSUME_NONNULL_END
 
+APPKIT_EXPORT NSInteger NSRunAlertPanelRelativeToWindow(
+        NSString *title, NSString *message, NSString *defaultButton,
+        NSString *alternateButton, NSString *otherButton,
+        NSWindow *documentWindow, ...);
+APPKIT_EXPORT NSInteger NSRunInformationalAlertPanelRelativeToWindow(
+        NSString *title, NSString *message, NSString *defaultButton,
+        NSString *alternateButton, NSString *otherButton,
+        NSWindow *documentWindow, ...);
+APPKIT_EXPORT NSInteger NSRunCriticalAlertPanelRelativeToWindow(
+        NSString *title, NSString *message, NSString *defaultButton,
+        NSString *alternateButton, NSString *otherButton,
+        NSWindow *documentWindow, ...);
 APPKIT_EXPORT NSInteger NSRunAlertPanel(NSString *title, NSString *message,
                                         NSString *defaultButton,
                                         NSString *alternateButton,

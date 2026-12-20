@@ -78,6 +78,19 @@ APPKIT_EXPORT NSString *const NSTextStorageDidProcessEditingNotification;
 @end
 
 @protocol NSTextStorageDelegate <NSObject>
+@optional
+- (void) textStorage: (NSTextStorage *) textStorage
+    willProcessEditing: (NSTextStorageEditActions) editedMask
+                 range: (NSRange) editedRange
+        changeInLength: (NSInteger) delta;
+- (void) textStorage: (NSTextStorage *) textStorage
+    didProcessEditing: (NSTextStorageEditActions) editedMask
+                range: (NSRange) editedRange
+       changeInLength: (NSInteger) delta;
+@end
+
+// The notification forms, which predate the protocol methods, are an informal protocol.
+@interface NSObject (NSTextStorageDelegate)
 - (void) textStorageWillProcessEditing: (NSNotification *) note;
 - (void) textStorageDidProcessEditing: (NSNotification *) note;
 @end

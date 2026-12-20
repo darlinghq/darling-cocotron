@@ -19,6 +19,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import "NSViewLayoutInternal.h"
+#import <AppKit/NSFont.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSImageCell.h>
 #import <AppKit/NSImageView.h>
@@ -189,6 +190,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 static char imageViewContentTintColorKey;
+static char imageViewSymbolConfigurationKey;
+
+// Stored only: symbol images are not drawn with a configuration here.
+- (NSImageSymbolConfiguration *) symbolConfiguration {
+    return objc_getAssociatedObject(self, &imageViewSymbolConfigurationKey);
+}
+
+- (void) setSymbolConfiguration: (NSImageSymbolConfiguration *) configuration {
+    objc_setAssociatedObject(self, &imageViewSymbolConfigurationKey, configuration, OBJC_ASSOCIATION_COPY);
+    [self setNeedsDisplay: YES];
+}
 
 - (NSColor *) contentTintColor {
     return objc_getAssociatedObject(self, &imageViewContentTintColorKey);
@@ -197,6 +209,34 @@ static char imageViewContentTintColorKey;
 - (void) setContentTintColor: (NSColor *) color {
     objc_setAssociatedObject(self, &imageViewContentTintColorKey, color,
                              OBJC_ASSOCIATION_COPY);
+    [self setNeedsDisplay: YES];
+}
+
+static char imageViewSymbolScaleKey;
+static char imageViewSymbolFontKey;
+
+// Kept and redrawn on change, not applied when drawing. Defaults observed on macOS 26.7.3: the scale reads -1 until set, and
+// the font reads the 13 point system font until one is set (setting nil restores it).
+- (NSInteger) symbolScale {
+    NSNumber *scale = objc_getAssociatedObject(self, &imageViewSymbolScaleKey);
+
+    return scale != nil ? [scale integerValue] : -1;
+}
+
+- (void) setSymbolScale: (NSInteger) scale {
+    objc_setAssociatedObject(self, &imageViewSymbolScaleKey, [NSNumber numberWithInteger: scale],
+                             OBJC_ASSOCIATION_RETAIN);
+    [self setNeedsDisplay: YES];
+}
+
+- (NSFont *) symbolFont {
+    NSFont *font = objc_getAssociatedObject(self, &imageViewSymbolFontKey);
+
+    return font != nil ? font : [NSFont systemFontOfSize: 13];
+}
+
+- (void) setSymbolFont: (NSFont *) font {
+    objc_setAssociatedObject(self, &imageViewSymbolFontKey, font, OBJC_ASSOCIATION_COPY);
     [self setNeedsDisplay: YES];
 }
 

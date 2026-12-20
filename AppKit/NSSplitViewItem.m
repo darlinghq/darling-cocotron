@@ -52,6 +52,12 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
 // split view itself: it sits in a wrapper view, which is the arranged subview (observed on macOS 26.7.3 and Mac OS X 10.14.4,
 // public API only; the wrapper is a constraint-based view that the item view is pinned to on all four edges, and the item
 // view is constraint-based as well). Collapsing hides the wrapper. Test: tests/appkit-split-view-item-wrapper.m
+@interface NSSplitView (NSSplitViewItemHoldingPrioritySupport)
+- (void) _setHoldingPriority: (NSLayoutPriority) priority
+                  forSubview: (NSView *) subview
+            recordingLengths: (BOOL) recordLengths;
+@end
+
 @interface NSSplitViewItem ()
 - (void) _hostViewDidSetHidden: (BOOL) hidden;
 @end
@@ -177,10 +183,27 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
 
 - (void) setHoldingPriority: (NSLayoutPriority) holdingPriority {
     NS_EXTRA(NSSplitViewItem, self)->_holdingPriority = holdingPriority;
+    NSView *host = NS_EXTRA(NSSplitViewItem, self)->_hostView;
+    if ([[host superview] isKindOfClass: [NSSplitView class]]) {
+        NSSplitView *splitView = (NSSplitView *) [host superview];
+        NSUInteger visibleCount = 0;
+        for (NSView *subview in [splitView arrangedSubviews])
+            if (![splitView isSubviewCollapsed: subview])
+                ++visibleCount;
+        [splitView _setHoldingPriority: holdingPriority
+                            forSubview: host
+                      recordingLengths: visibleCount > 1];
+    }
 }
 
 - (NSSplitViewItemBehavior) behavior {
     return NS_EXTRA(NSSplitViewItem, self)->_behavior;
+}
+
+// Not in the public NSSplitViewItem header (the property is declared readonly);
+// SwiftUI's NavigationSplitViewController calls -setBehavior: directly.
+- (void) setBehavior: (NSSplitViewItemBehavior) behavior {
+    NS_EXTRA(NSSplitViewItem, self)->_behavior = behavior;
 }
 
 - (CGFloat) minimumThickness {

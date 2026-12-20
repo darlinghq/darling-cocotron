@@ -136,6 +136,9 @@ enum {
 	kCGSWindowStyleUnmanaged = 1 << 8,    // the window system neither places nor decorates it
 };
 extern CGError _CGSWindowSetStyle(CGSConnectionID cid, CGSWindowID wid, uint32_t styleFlags);
+// Names the window that owns the window (0 for none; see -[CGSWindow setOwnerWindow:]). Takes effect when the window is next
+// ordered in, or at once for a window that is shown and can be attached to the new owner.
+extern CGError _CGSWindowSetOwner(CGSConnectionID cid, CGSWindowID wid, CGSWindowID owner);
 
 // What the window system tells about the windows, on the thread that runs the main run loop.
 // kCGSWindowEventBounds: the window's content rectangle in global coordinates (y down) changed.
@@ -177,8 +180,12 @@ extern CGError CGSSetWindowCaptureExcludeShape(CGSConnectionID cid, CGSWindowID 
 extern CGError CGSSetWindowTransformAtPlacement(CGSConnectionID cid, CGSWindowID wid, int32_t placement, int32_t reserved, CGAffineTransform transform);
 extern CGError CGSGetWindowTransformAtPlacement(CGSConnectionID cid, CGSWindowID wid, int32_t placement, void *reserved, CGAffineTransform *outTransform);
 
-// Private; accepted and not applied, see CGContext.m.
+// Private; the color is stored on the graphics state and read back by CGContextGetFontSmoothingBackgroundColor, but not
+// applied (Onyx2D has no subpixel text antialiasing), see CGContext.m.
 extern void CGContextSetFontSmoothingBackgroundColor(CGContextRef context, CGColorRef color);
+extern CGColorRef CGContextGetFontSmoothingBackgroundColor(CGContextRef context);
+extern void CGContextSetFontRenderingStyle(CGContextRef context, uint32_t style);
+extern uint32_t CGContextGetFontRenderingStyle(CGContextRef context);
 
 // Queried window server state; 0 means the server is running normally.
 extern int CGSServerOperationState(int state);
@@ -208,6 +215,9 @@ extern CGError CGSAddTrackingRect(CGSConnectionID cid, CGSWindowID wid, CGRect r
 extern CGError CGSRemoveAllTrackingAreas(CGSConnectionID cid, CGSWindowID wid);
 extern CFStringRef CGSCopyManagedDisplayForWindow(const CGSConnectionID cid, CGSWindowID wid);
 extern CGError CGSGetScreenRectForWindow(CGSConnectionID cid, CGSWindowID wid, CGRect *outRect);
+extern CGError CGSFindWindowAndOwner(CGSConnectionID cid, CGSWindowID startWindow,
+    CGSWindowOrderingMode order, Boolean dragging, const CGPoint *screenPoint,
+    CGPoint *windowPoint, CGSWindowID *windowID, CGSConnectionID * _Nullable owner);
 // The IOHIDEvent an event was made from; Darling's events have none, so always NULL.
 extern CFTypeRef CGEventCopyIOHIDEvent(CGEventRef event);
 
@@ -249,8 +259,18 @@ typedef void(*CGSNotifyProcPtr)(CGSNotificationType type, void* data, unsigned l
 extern CGError CGSRegisterNotifyProc(CGSNotifyProcPtr proc, CGSNotificationType notificationType, void* client);
 extern CGError CGSRemoveNotifyProc(CGSNotifyProcPtr proc, CGSNotificationType notificationType);
 
+// Window server display, cursor and button calls (probe X81).
+extern CGError CGSGetCurrentDisplayMode(CGDirectDisplayID display, int *mode);
+extern CGError CGSGetDisplayBounds(CGDirectDisplayID display, CGRect *bounds);
+extern CGError CGSGetDisplayModeDescriptionOfLength(CGDirectDisplayID display, int modeNumber, void *buffer, int length);
+extern CGError CGSGetCurrentCursorLocation(CGSConnectionID connection, CGPoint *location);
+extern uint32_t CGSInputButtonState(int button);
+
 /* Whether font smoothing is disabled for the current user. */
 extern bool CGFontRenderingGetFontSmoothingDisabled(void);
+
+/* Zero on macOS (probe X54). */
+extern const CGFloat CGFontQuantumZero;
 
 // Context state getters and font smoothing style (a graphics state value)
 extern bool CGContextGetAllowsAntialiasing(CGContextRef context);
@@ -496,6 +516,15 @@ extern void CGContextSetOwnerIdentity(CGContextRef context, task_id_token_t owne
 extern bool CGFloatIsValid(CGFloat value);
 extern size_t CGBitmapGetAlignedBytesPerRow(size_t bytesPerRow);
 COREGRAPHICS_EXPORT bool CGImageGetHeadroom(CGImageRef image, float *headroom);
+// Private CGImage SPI; every signature is a GUESS (see CGImage.m).
+COREGRAPHICS_EXPORT uint64_t CGImageGetIdentifier(CGImageRef image);
+COREGRAPHICS_EXPORT CGImageRef CGImageGetMask(CGImageRef image);
+COREGRAPHICS_EXPORT const CGFloat *CGImageGetMaskingColors(CGImageRef image);
+COREGRAPHICS_EXPORT CGImageRef CGImageGetMatte(CGImageRef image);
+COREGRAPHICS_EXPORT CFTypeRef CGImageGetProperty(CGImageRef image, CFStringRef key);
+COREGRAPHICS_EXPORT void CGImageSetProperty(CGImageRef image, CFStringRef key, CFTypeRef value);
+COREGRAPHICS_EXPORT bool CGImageIsSubimage(CGImageRef image);
+COREGRAPHICS_EXPORT CGImageRef CGImageCopyHeadroomFromOriginal(CGImageRef image, CGImageRef original);
 
 // The pixels of a display for a program that draws into the screen (see CGDisplayBaseAddress). The layer above, QuickDraw,
 // tells the framebuffer its depth (8, 16 or 32 bits per pixel; 0 for the display's own) and, at 8 bits, the colors of the
@@ -796,6 +825,8 @@ typedef bool (^CGPDFAnnotationDrawCallbackType)(CGContextRef context, CGPDFPageR
 typedef void *CGPDFAnnotationDrawCallbackType;
 #endif
 extern void CGContextDrawPDFPageWithAnnotations(CGContextRef context, CGPDFPageRef page, CGPDFAnnotationDrawCallbackType callback);
+extern CGColorSpaceRef CGPDFPageGetColorSpace(CGPDFPageRef page);
+extern bool CGPDFPageContainsWideGamutContent(CGPDFPageRef page);
 
 // More private context functions, as WebKit (BSD licensed,
 // Source/WebCore/PAL/pal/spi/cg/CoreGraphicsSPI.h) declares them.
@@ -917,6 +948,17 @@ extern float CGContextGetEDRTargetHeadroom(CGContextRef context);
 extern void *CGContextGetContentToneMappingInfo(CGContextRef context);
 extern CGColorSpaceRef CGContextGetFillColorSpace(CGContextRef context);
 extern CGColorSpaceRef CGContextGetStrokeColorSpace(CGContextRef context);
+
+// Restores the graphics state a new context starts with: saved states are
+// dropped and the current state is a fresh one in the same device space. Does
+// nothing while a transparency layer is open.
+extern void CGContextResetState(CGContextRef context);
+
+// Whether the path is one a renderer may draw by a shape fast path; Darling
+// answers false for every path (always safe).
+extern bool CGPathIsPrimitive(CGPathRef path);
+
+extern bool CGImageHasAlpha(CGImageRef image);
 
 __END_DECLS
 

@@ -25,6 +25,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSString.h>
 #import <Foundation/NSValue.h>
 #import <CoreText/CTFontDescriptor.h>
+#import <CoreText/CTFontSPI.h>
 #import <objc/runtime.h>
 #import "KTFontDescriptor.h"
 
@@ -273,6 +274,20 @@ static NSString *const NSFontUIFontDesignTrait = @"NSCTFontUIFontDesignTrait";
 - (NSFontDescriptor *) matchingFontDescriptorWithMandatoryKeys: (NSSet *) keys {
     NSUnimplementedMethod();
     return nil;
+}
+
++ (NSFontDescriptor *) preferredFontDescriptorForTextStyle: (NSFontTextStyle) style
+                                                   options: (NSDictionary<NSFontTextStyleOptionKey, id> *) options {
+    if (style != nil) {
+        CTFontDescriptorRef ctDescriptor = CTFontDescriptorCreateWithTextStyle((CFStringRef) style, NULL, NULL);
+        if (ctDescriptor != NULL) {
+            NSDictionary *attributes = [(NSDictionary *) CTFontDescriptorCopyAttributes(ctDescriptor) autorelease];
+            CFRelease(ctDescriptor);
+            if (attributes != nil)
+                return [self fontDescriptorWithFontAttributes: attributes];
+        }
+    }
+    return [[NSFont preferredFontForTextStyle: style options: options] fontDescriptor];
 }
 
 @end
