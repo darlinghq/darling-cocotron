@@ -57,7 +57,8 @@ APPKIT_EXPORT const CGFloat NSGridViewSizeForContent;
     NSMutableArray *_listedConstraints, *_engineConstraints, *_engineGuides;
     NSMutableDictionary *_reusable;
     BOOL _arranging;
-    NS_LEGACY_IVAR_PAD(_NSGridViewReserved, 3)
+    unsigned char _settleState, _flagDepth;
+    NS_LEGACY_IVAR_PAD(_NSGridViewReserved, 1)
 }
 
 + (instancetype) gridViewWithNumberOfColumns: (NSInteger) columnCount rows: (NSInteger) rowCount;
@@ -148,7 +149,8 @@ APPKIT_EXPORT const CGFloat NSGridViewSizeForContent;
     NSGridRowAlignment _rowAlignment;
     NSInteger _columnSpan, _rowSpan;
     NSArray *_customPlacementConstraints;
-    NS_LEGACY_IVAR_PAD(_NSGridCellReserved, 8)
+    BOOL _emptyAtFirstLayout;
+    NS_LEGACY_IVAR_PAD(_NSGridCellReserved, 7)
 }
 // The row and column of the cell's top-leading corner.
 @property(nullable, readonly, assign) NSGridRow *row;

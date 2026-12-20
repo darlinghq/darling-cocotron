@@ -34,7 +34,12 @@ const CGFloat NSGridViewSizeForContent = FLT_MIN;
 
 @interface NSGridView ()
 - (void) _arrangementChanged;
+- (void) _arrangementChanged: (unsigned) settles;
+- (void) _cellChanged: (NSGridCell *) cell settlesX: (BOOL) settlesX;
 @end
+
+// What a change settles (-_settle:), also the stale axes in _settleState with its other bits.
+enum { GridSettlesX = 1, GridSettlesY = 2, GridSettlesBoth = 3, GridLaidOut = 4, GridKeepsFirstLayoutStale = 8, GridAddingConstraint = 16 };
 
 @interface NSGridCell ()
 - (void) _setRow: (NSGridRow *) row column: (NSGridColumn *) column;
@@ -43,6 +48,8 @@ const CGFloat NSGridViewSizeForContent = FLT_MIN;
 - (void) _setColumnSpan: (NSInteger) columnSpan rowSpan: (NSInteger) rowSpan;
 - (void) _dropContent;
 - (void) _checkNotHeldByAnotherCell: (NSView *) view grid: (NSGridView *) grid;
+- (BOOL) _emptyAtFirstLayout;
+- (void) _setEmptyAtFirstLayout: (BOOL) flag;
 @end
 
 static NSView *EmptyContentView(void) {
@@ -170,6 +177,7 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
 // The empty content view stands for "no content": it is never made a subview.
 - (void) setContentView: (NSView *) view {
     NSGridView *grid = [_row gridView];
+    BOOL filling = _contentView == nil, real = view != nil && view != EmptyContentView();
 
     if (view == _contentView)
         return;
@@ -184,25 +192,35 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
                 [grid addSubview: view];
             // The grid view places its content views with constraints (macOS 26.1, X57: 0 after adding).
             [view setTranslatesAutoresizingMaskIntoConstraints: NO];
+            _emptyAtFirstLayout = NO;
         }
     } @finally {
-        [grid _arrangementChanged];
+        // Filling an empty cell settles x (X61 T:8, T:18), replacing a view does not (X59 R:72); emptying is unprobed.
+        [grid _cellChanged: self settlesX: filling || !real];
     }
+}
+
+- (BOOL) _emptyAtFirstLayout {
+    return _emptyAtFirstLayout;
+}
+
+- (void) _setEmptyAtFirstLayout: (BOOL) flag {
+    _emptyAtFirstLayout = flag;
 }
 
 - (void) setXPlacement: (NSGridCellPlacement) placement {
     _xPlacement = placement;
-    [[_row gridView] _arrangementChanged];
+    [[_row gridView] _cellChanged: self settlesX: placement != NSGridCellPlacementCenter];
 }
 
 - (void) setYPlacement: (NSGridCellPlacement) placement {
     _yPlacement = placement;
-    [[_row gridView] _arrangementChanged];
+    [[_row gridView] _cellChanged: self settlesX: YES];
 }
 
 - (void) setRowAlignment: (NSGridRowAlignment) alignment {
     _rowAlignment = alignment;
-    [[_row gridView] _arrangementChanged];
+    [[_row gridView] _cellChanged: self settlesX: YES];
 }
 
 // Stored and returned; the grid view does not install them.
@@ -276,7 +294,7 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
 
 - (void) setRowAlignment: (NSGridRowAlignment) alignment {
     _rowAlignment = alignment;
-    [_gridView _arrangementChanged];
+    [_gridView _arrangementChanged: alignment == NSGridRowAlignmentFirstBaseline || alignment == NSGridRowAlignmentLastBaseline ? GridSettlesX : GridSettlesBoth];
 }
 
 - (void) setHeight: (CGFloat) height {
@@ -286,7 +304,7 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
 
 - (void) setTopPadding: (CGFloat) padding {
     _topPadding = padding;
-    [_gridView _arrangementChanged];
+    [_gridView _arrangementChanged: GridSettlesX];
 }
 
 - (void) setBottomPadding: (CGFloat) padding {
@@ -296,7 +314,7 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
 
 - (void) setHidden: (BOOL) hidden {
     _hidden = hidden;
-    [_gridView _arrangementChanged];
+    [_gridView _arrangementChanged: hidden ? GridSettlesX : GridSettlesBoth];
 }
 
 @end
@@ -354,12 +372,12 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
 
 - (void) setWidth: (CGFloat) width {
     _width = width;
-    [_gridView _arrangementChanged];
+    [_gridView _arrangementChanged: GridSettlesY];
 }
 
 - (void) setLeadingPadding: (CGFloat) padding {
     _leadingPadding = padding;
-    [_gridView _arrangementChanged];
+    [_gridView _arrangementChanged: GridSettlesY];
 }
 
 - (void) setTrailingPadding: (CGFloat) padding {
@@ -369,7 +387,7 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
 
 - (void) setHidden: (BOOL) hidden {
     _hidden = hidden;
-    [_gridView _arrangementChanged];
+    [_gridView _arrangementChanged: hidden ? GridSettlesY : GridSettlesBoth];
 }
 
 @end
@@ -414,17 +432,18 @@ static const CGFloat DefaultSpacing = 6;
         [grid addRowWithViews: views];
     grid->_arranging = NO;
     [grid _arrangementChanged];
+    grid->_settleState = GridSettlesBoth;
     return grid;
 }
 
 - (void) setXPlacement: (NSGridCellPlacement) placement {
     _xPlacement = placement;
-    [self _arrangementChanged];
+    [self _arrangementChanged: GridKeepsFirstLayoutStale | GridSettlesBoth];
 }
 
 - (void) setYPlacement: (NSGridCellPlacement) placement {
     _yPlacement = placement;
-    [self _arrangementChanged];
+    [self _arrangementChanged: GridKeepsFirstLayoutStale | (placement == NSGridCellPlacementBottom ? GridSettlesX : GridSettlesBoth)];
 }
 
 - (void) setRowAlignment: (NSGridRowAlignment) alignment {
@@ -466,8 +485,10 @@ static const CGFloat DefaultSpacing = 6;
 // archive keeps no rows. (The row and column classes likewise decode and encode nothing; a cell
 // archives only its content view.)
 - (instancetype) initWithCoder: (NSCoder *) coder {
-    if ((self = [super initWithCoder: coder]) != nil)
+    if ((self = [super initWithCoder: coder]) != nil) {
         [self _setUpGridView];
+        _settleState = GridSettlesBoth;
+    }
     return self;
 }
 
@@ -493,7 +514,11 @@ static const CGFloat DefaultSpacing = 6;
     [_reusable release];
     _reusable = nil;
     [_gridRows release];
+    _gridRows = nil;
     [_gridColumns release];
+    _gridColumns = nil;
+    // NSView's -dealloc removes the listed constraints: an update flag from that settles nothing.
+    _flagDepth++;
     [super dealloc];
 }
 
@@ -551,9 +576,16 @@ static const CGFloat DefaultSpacing = 6;
 }
 
 - (void) _arrangementChanged {
+    [self _arrangementChanged: GridSettlesBoth];
+}
+
+- (void) _arrangementChanged: (unsigned) settles {
     if (_arranging)
         return;
+    [self _settle: settles];
+    _flagDepth++;
     [self setNeedsUpdateConstraints: YES];
+    _flagDepth--;
 }
 
 // NSNull and the empty content view leave their cell empty.
@@ -578,6 +610,7 @@ static const CGFloat DefaultSpacing = 6;
 // inside a merged cell.
 - (NSGridRow *) insertRowAtIndex: (NSInteger) index withViews: (NSArray *) views {
     [self _checkInsertIndex: index count: [_gridRows count] what: @"Row"];
+    unsigned settles = index == (NSInteger) [_gridRows count] ? GridSettlesBoth : GridSettlesX;
     if (index > 0 && index < (NSInteger) [_gridRows count])
         for (NSInteger column = 0; column < [self numberOfColumns]; column++)
             if ([self _cellAtColumn: column row: index - 1] == [self _cellAtColumn: column row: index])
@@ -606,7 +639,7 @@ static const CGFloat DefaultSpacing = 6;
         }
     } @finally {
         _arranging = wasArranging;
-        [self _arrangementChanged];
+        [self _arrangementChanged: settles];
     }
     return row;
 }
@@ -644,6 +677,7 @@ static const CGFloat DefaultSpacing = 6;
 // inserted inside a merged cell.
 - (NSGridColumn *) insertColumnAtIndex: (NSInteger) index withViews: (NSArray *) views {
     [self _checkInsertIndex: index count: [_gridColumns count] what: @"Column"];
+    unsigned settles = index == (NSInteger) [_gridColumns count] ? GridSettlesBoth : GridSettlesY;
     if (index > 0 && index < (NSInteger) [_gridColumns count])
         for (NSInteger row = 0; row < [self numberOfRows]; row++)
             if ([self _cellAtColumn: index - 1 row: row] == [self _cellAtColumn: index row: row])
@@ -671,7 +705,7 @@ static const CGFloat DefaultSpacing = 6;
         }
     } @finally {
         _arranging = wasArranging;
-        [self _arrangementChanged];
+        [self _arrangementChanged: settles];
     }
     return column;
 }
@@ -699,7 +733,7 @@ static const CGFloat DefaultSpacing = 6;
         [[gridRow _cells] removeObjectAtIndex: index];
     [column _setGridView: nil];
     [_gridColumns removeObjectAtIndex: index];
-    [self _arrangementChanged];
+    [self _arrangementChanged: GridSettlesY];
 }
 
 #pragma mark - Moving
@@ -752,7 +786,7 @@ static const CGFloat DefaultSpacing = 6;
         [[row _cells] insertObject: cell atIndex: toIndex];
         [cell release];
     }
-    [self _arrangementChanged];
+    [self _arrangementChanged: GridSettlesY];
 }
 
 #pragma mark - Merging
@@ -793,7 +827,7 @@ static const CGFloat DefaultSpacing = 6;
             [[[_gridRows objectAtIndex: row] _cells] replaceObjectAtIndex: column withObject: merged];
         }
     [merged _setColumnSpan: hRange.length rowSpan: vRange.length];
-    [self _arrangementChanged];
+    [self _arrangementChanged: hRange.length > 1 && vRange.length == 1 ? GridSettlesX : hRange.length == 1 && vRange.length > 1 ? GridSettlesY : GridSettlesBoth];
 }
 
 #pragma mark - Constraints
@@ -930,11 +964,19 @@ static NSString *IdentityKey(id item, NSLayoutAttribute attribute, NSLayoutRelat
          priority: NSLayoutPriorityRequired identifier: trailing ? axis->nearContainment : axis->farContainment];
     [self _list: other attribute: otherAttribute relatedBy: -inside view: view side: otherSide guide: otherGuide constant: 0
          priority: SizingPriority identifier: axis->sizing];
-    // Unlisted: the sizing again, just above itself, so the cell's lines go tight unless they end the axis.
-    if (last != [visible lastObject])
-        [self _addEngineConstraint: [NSLayoutConstraint constraintWithItem: otherGuide attribute: otherSide relatedBy: -inside toItem: view
-                                                                 attribute: otherSide multiplier: 1 constant: 0]
-                          priority: SettledHugPriority];
+    // Unlisted, the sizing again. Settled: just above itself, so the cell's lines go tight unless they end the axis.
+    // Stale: for a cell after the first line, in the sizings' tier at a tiny weight growing with the line, so of lines with
+    // as many sizings the earliest takes the extra space (X57 O:72-75, X59 R:32), else the one with fewest (X61 T:7).
+    NSLayoutConstraint *again = [NSLayoutConstraint constraintWithItem: otherGuide attribute: otherSide relatedBy: -inside toItem: view
+                                                             attribute: otherSide multiplier: 1 constant: 0];
+    BOOL stale = (_settleState & (axis->rows ? GridSettlesY : GridSettlesX)) != 0;
+
+    if (!stale && last != [visible lastObject])
+        [self _addEngineConstraint: again priority: SettledHugPriority];
+    else if (stale && first != [visible objectAtIndex: 0]) {
+        [again _setTierWeight: 1e-3 * [visible indexOfObjectIdenticalTo: first] / [visible count]];
+        [self _addEngineConstraint: again priority: SizingPriority];
+    }
 }
 
 - (NSGridCellPlacement) _placementOfCell: (NSGridCell *) cell axis: (const GridAxis *) axis {
@@ -942,6 +984,61 @@ static NSString *IdentityKey(id item, NSLayoutAttribute attribute, NSLayoutRelat
     NSGridCellPlacement line = axis->rows ? [[cell row] yPlacement] : [[cell column] xPlacement];
 
     return own != NSGridCellPlacementInherited ? own : line != NSGridCellPlacementInherited ? line : axis->rows ? _yPlacement : _xPlacement;
+}
+
+// A cell change settles y unless the cell is in the last visible row (X58 Q:85-88, X59 R:66, R:72, X61 T:8-18).
+- (void) _cellChanged: (NSGridCell *) cell settlesX: (BOOL) settlesX {
+    NSInteger row = [_gridRows indexOfObjectIdenticalTo: [cell row]];
+    id first, last = nil;
+
+    if (row != NSNotFound)
+        SpannedLines(_gridRows, row, [cell _rowSpan], &first, &last);
+    [self _arrangementChanged: (settlesX ? GridSettlesX : 0) | (last != nil && last == [VisibleLines(_gridRows) lastObject] ? 0 : GridSettlesY)];
+}
+
+// QUIRK: a grid made by gridViewWithViews: or decoded lays out first with its extra space before the last line of
+// each axis (stale) and keeps it until a change settles the axis: an outside -setNeedsUpdateConstraints:YES or
+// constraint deactivation settles both, each setter what it settled on macOS (masks at the setters), and while a cell
+// that was empty at the first layout stays empty nothing settles. A setter before the first layout settles both,
+// except the grid's own placements. An app's -addConstraint: on the grid neither settles nor rebuilds it. Evidence:
+// black-box Mac probes X57 B:2-21, X58 Q:37-502, Qn:13-17, X59 R:5-72, X60 S:60-121, X61 T:5-36, X65 items 1-3
+// (macOS 26.1, tier 2). Divergences: Darling breaks ties toward the earliest line (macOS gave a grid-level Center
+// tie to the middle one, T:31), settles y of a grid whose yPlacement was Center before its first layout (T:33-34),
+// settles x when an empty (0,0) is filled (T:13-15), and lays out a filled gridViewWithNumberOfColumns:rows: grid
+// settled (T:26-28). Test: tests/appkit-grid-view-settling.m
+- (void) _settle: (unsigned) settles {
+    if (!(_settleState & GridLaidOut)) {
+        if (!(settles & GridKeepsFirstLayoutStale))
+            _settleState &= ~GridSettlesBoth;
+        return;
+    }
+    for (NSGridRow *row in _gridRows)
+        for (NSGridCell *cell in [row _cells])
+            if ([cell _emptyAtFirstLayout] && [cell row] == row)
+                return;
+    _settleState &= ~(settles & GridSettlesBoth);
+}
+
+- (void) setNeedsUpdateConstraints: (BOOL) flag {
+    if (flag && (_settleState & GridAddingConstraint)) {
+        [self setNeedsLayout: YES];
+        return;
+    }
+    if (flag && _flagDepth == 0)
+        [self _settle: GridSettlesBoth];
+    [super setNeedsUpdateConstraints: flag];
+}
+
+// An added constraint is solved at the next layout without a rebuild (X65 item 1).
+- (void) addConstraint: (NSLayoutConstraint *) constraint {
+    unsigned char adding = _settleState & GridAddingConstraint;
+
+    _settleState |= GridAddingConstraint;
+    @try {
+        [super addConstraint: constraint];
+    } @finally {
+        _settleState = (_settleState & ~GridAddingConstraint) | adding;
+    }
 }
 
 // Untracks it, so the next update neither reuses nor removes it.
@@ -953,7 +1050,7 @@ static NSString *IdentityKey(id item, NSLayoutAttribute attribute, NSLayoutRelat
 
 // Rebuilt on every update: the listed constraints through -removeConstraint:/-addConstraint:, the others
 // detached and attached here, as -removeConstraint: ignores constraints -constraints does not list.
-- (void) updateConstraints {
+- (void) _rebuildConstraints {
     for (NSLayoutConstraint *constraint in _engineConstraints)
         [constraint _detachFromOwner: self];
     [_engineConstraints removeAllObjects];
@@ -988,11 +1085,15 @@ static NSString *IdentityKey(id item, NSLayoutAttribute attribute, NSLayoutRelat
             id firstColumn, lastColumn, firstRow, lastRow;
 
             // A merged cell is placed once, from its top-leading position; covered and empty cells get nothing.
-            if ([cell row] != row || [cell column] != [_gridColumns objectAtIndex: columnIndex] || view == nil || view == EmptyContentView())
-                continue;
-            if (!SpannedLines(_gridColumns, columnIndex, [cell _columnSpan], &firstColumn, &lastColumn) ||
+            if ([cell row] != row || [cell column] != [_gridColumns objectAtIndex: columnIndex] ||
+                !SpannedLines(_gridColumns, columnIndex, [cell _columnSpan], &firstColumn, &lastColumn) ||
                 !SpannedLines(_gridRows, rowIndex, [cell _rowSpan], &firstRow, &lastRow))
                 continue;
+            if (view == nil || view == EmptyContentView()) {
+                if (!(_settleState & GridLaidOut))
+                    [cell _setEmptyAtFirstLayout: YES];
+                continue;
+            }
             [self _placeView: view placement: [self _placementOfCell: cell axis: &ColumnAxis] from: firstColumn to: lastColumn
                      visible: columns axis: &ColumnAxis];
             [self _placeView: view placement: [self _placementOfCell: cell axis: &RowAxis] from: firstRow to: lastRow
@@ -1001,7 +1102,18 @@ static NSString *IdentityKey(id item, NSLayoutAttribute attribute, NSLayoutRelat
     }
     [self removeConstraints: [_reusable allValues]];
     [_reusable removeAllObjects];
-    // Last: the -addConstraint: calls above flag the view again, and NSView's update clears the flag.
+    _settleState |= GridLaidOut;
+}
+
+// The rebuild's own -removeConstraint: calls settle nothing.
+- (void) updateConstraints {
+    _flagDepth++;
+    @try {
+        [self _rebuildConstraints];
+    } @finally {
+        _flagDepth--;
+    }
+    // Last: the -removeConstraint: calls above flag the view again, and NSView's update clears the flag.
     [super updateConstraints];
 }
 
