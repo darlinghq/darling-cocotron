@@ -5359,6 +5359,14 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
     return guides;
 }
 
+- (NSArray *) _layoutEngineGuides {
+    return [NSArray array];
+}
+
+- (NSArray *) _layoutEngineConstraints {
+    return [NSArray array];
+}
+
 - (NSArray *) layoutGuides {
     NSArray *guides = installedViewLayoutGuides(self, NO);
     return guides ? [[guides copy] autorelease] : [NSArray array];
