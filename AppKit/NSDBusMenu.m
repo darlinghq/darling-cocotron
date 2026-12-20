@@ -938,7 +938,7 @@ static NSArray *integerArray(DBusMessageIter *iter) {
     if ([event isEqualToString: @"clicked"]) {
         NSInteger index = [menu indexOfItem: item];
 
-        if (![item hasSubmenu] && index != NSNotFound)
+        if (![item hasSubmenu] && index >= 0)
             [menu performActionForItemAtIndex: index];
     } else if ([event isEqualToString: @"opened"]) {
         id delegate = [[item submenu] delegate];

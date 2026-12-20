@@ -199,3 +199,7 @@ NSNotificationName const NSPopoverDidShowNotification = @"NSPopoverDidShowNotifi
 @end
 
 NSString * const NSPopoverCloseReasonKey = @"NSPopoverCloseReasonKey";
+
+// Values observed on macOS 26.1 (black-box probe of the public constants).
+NSPopoverCloseReasonValue const NSPopoverCloseReasonStandard = @"NSPopoverCloseReasonStandard";
+NSPopoverCloseReasonValue const NSPopoverCloseReasonDetachToWindow = @"NSPopoverCloseReasonDetachToWindow";

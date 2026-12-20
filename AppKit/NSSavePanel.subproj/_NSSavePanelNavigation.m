@@ -162,6 +162,7 @@ static const CGFloat sidebarTextCellInset = 2;
     [_list setTarget: nil];
     [_sidebar setDataSource: nil];
     [_sidebar setDelegate: nil];
+    [_goToSheet setDelegate: nil];
     _list = nil;
     _sidebar = nil;
 }
@@ -175,6 +176,7 @@ static const CGFloat sidebarTextCellInset = 2;
     [_places release];
     [_history release];
     [_notifiedDirectory release];
+    [_goToSheet setDelegate: nil];
     [_goToSheet release];
     [super dealloc];
 }
@@ -897,6 +899,7 @@ static CGFloat accessoryAreaBottom(void) {
                       styleMask: NSTitledWindowMask
                         backing: NSBackingStoreBuffered
                           defer: NO];
+    [_goToSheet setDelegate: self];
     NSView *content = [_goToSheet contentView];
     [content addSubview:
                      makeLabel(NSLocalizedStringFromTableInBundle(
@@ -908,6 +911,11 @@ static CGFloat accessoryAreaBottom(void) {
             initWithFrame: NSMakeRect(margin, height - 64, width - 2 * margin, 24)]
             autorelease];
     [_goToField setStringValue: text];
+    // Return ends editing in the field and sends its action. The sheet is not the
+    // key window's default button while the field editor has the keys, so confirm
+    // from the field itself, as macOS does.
+    [_goToField setTarget: self];
+    [_goToField setAction: @selector(_goToFolderConfirmed:)];
     [content addSubview: _goToField];
     _goToMessage = makeLabel(@"", NSMakeRect(margin, height - 86,
                                              width - 2 * margin, 18));
@@ -947,6 +955,7 @@ static CGFloat accessoryAreaBottom(void) {
                returnCode: (NSInteger) code
               contextInfo: (void *) info
 {
+    [_goToSheet setDelegate: nil];
     [sheet orderOut: nil];
     [_goToSheet release];
     _goToSheet = nil;
@@ -956,6 +965,11 @@ static CGFloat accessoryAreaBottom(void) {
 
 - (IBAction) _goToFolderCancelled: (id) sender {
     [NSApp endSheet: _goToSheet returnCode: NSCancelButton];
+}
+
+- (void) cancelOperation: (id) sender {
+    if (_goToSheet != nil)
+        [self _goToFolderCancelled: sender];
 }
 
 - (IBAction) _goToFolderConfirmed: (id) sender {
@@ -993,9 +1007,12 @@ static CGFloat accessoryAreaBottom(void) {
             NSURL *entry = [entries objectAtIndex: i];
             if ([[entry lastPathComponent] isEqual: selectName] &&
                 [self _isEnabledURL: entry
-                        isDirectory: [_source isDirectoryEntry: entry]])
+                        isDirectory: [_source isDirectoryEntry: entry]]) {
                 [_list selectRowIndexes: [NSIndexSet indexSetWithIndex: i]
                    byExtendingSelection: NO];
+                [_list scrollRowToVisible: i];
+                break;
+            }
         }
     }
 }

@@ -40,6 +40,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSPasteboardAliases.h"
 #import <AppKit/NSRaise.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import <AppKit/NSPrivateConstants.h>
 
 @interface NSImageSymbolConfiguration (Private)
 - (CGFloat) _placeholderSide;
@@ -3030,3 +3031,8 @@ static CGFloat symbolTextStylePointSize(NSFontTextStyle style) {
 
 @end
 
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const NSImageHintSymbolNamedColorOverrides = @"NSImageHintSymbolNamedColorOverrides";
+NSString *const NSImageNameDropDownIndicatorTemplate = @"NSDropDownIndicatorTemplate";
+NSString *const NSImageNameSecurity = @"NSSecurity";
+NSString *const NSImageNameTouchBarCloseTemplate = @"NSTouchBarCloseTemplate";

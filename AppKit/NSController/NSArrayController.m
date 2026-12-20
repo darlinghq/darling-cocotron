@@ -50,6 +50,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (id) _defaultNewObject;
 - (void) _selectionWillChange;
 - (void) _selectionDidChange;
+- (void) _contentWasSet;
 @end
 
 @interface NSArrayController (forwardRefs)
@@ -57,6 +58,134 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) _setContentArray: (id) value;
 - (id) _contentArray;
 @end
+
+/* Observes the content objects for the keys that affect the arrangement and
+ * rearranges the owner when one of them changes. Holds the owner unretained: the
+ * owner holds this object as an associated object and drops it in -dealloc. */
+@interface _NSArrayControllerCriteriaObserver : NSObject {
+    NSArrayController *_controller;
+    NSArray *_objects;
+    NSArray *_keyPaths;
+    NSMutableArray *_pairs;   // {object, keyPath} for each observation that was added
+    NSMutableSet *_logged;    // key paths already reported as unobservable
+}
+- (id) initWithController: (NSArrayController *) controller;
+- (void) observeObjects: (NSArray *) objects keyPaths: (NSArray *) keyPaths;
+- (void) stop;
+@end
+
+static char criteriaObserverKey;
+
+@implementation _NSArrayControllerCriteriaObserver
+
+- (id) initWithController: (NSArrayController *) controller {
+    if ((self = [super init])) {
+        _controller = controller;
+        _pairs = [[NSMutableArray alloc] init];
+        _logged = [[NSMutableSet alloc] init];
+    }
+    return self;
+}
+
+// Stops all observation; the owner calls this before it goes away, so an observer that
+// outlives it neither observes nor messages it.
+- (void) stop {
+    [self observeObjects: nil keyPaths: nil];
+    _controller = nil;
+}
+
+- (void) dealloc {
+    [self stop];
+    [_pairs release];
+    [_logged release];
+    [super dealloc];
+}
+
+- (void) observeObjects: (NSArray *) objects keyPaths: (NSArray *) keyPaths {
+    NSUInteger count = [objects count];
+    NSUInteger i, j;
+    if ([keyPaths isEqual: _keyPaths] && count == [_objects count]) {
+        for (i = 0; i < count; i++) {
+            if ([objects objectAtIndex: i] != [_objects objectAtIndex: i])
+                break;
+        }
+        if (i == count) {
+            return;
+        }
+    }
+
+    for (NSArray *pair in _pairs) {
+        [[pair objectAtIndex: 0] removeObserver: self
+                                     forKeyPath: [pair objectAtIndex: 1]
+                                        context: &criteriaObserverKey];
+    }
+    [_pairs removeAllObjects];
+    [_objects release];
+    _objects = [objects copy];
+    [_keyPaths release];
+    _keyPaths = [keyPaths copy];
+
+    for (i = 0; i < count; i++) {
+        id object = [objects objectAtIndex: i];
+        for (j = 0; j < [keyPaths count]; j++) {
+            NSString *keyPath = [keyPaths objectAtIndex: j];
+            @try {
+                [object addObserver: self
+                         forKeyPath: keyPath
+                            options: 0
+                            context: &criteriaObserverKey];
+                [_pairs addObject: [NSArray arrayWithObjects: object, keyPath, nil]];
+            } @catch (NSException *e) {
+                @try { // undo a partial registration
+                    [object removeObserver: self forKeyPath: keyPath context: &criteriaObserverKey];
+                } @catch (NSException *ignored) {
+                }
+                if (![_logged containsObject: keyPath]) {
+                    [_logged addObject: keyPath];
+                    NSLog(@"NSArrayController: cannot observe \"%@\" on %@ for automatic "
+                          @"rearrangement: %@",
+                          keyPath, [object class], [e reason]);
+                }
+            }
+        }
+    }
+}
+
+- (void) observeValueForKeyPath: (NSString *) keyPath
+                       ofObject: (id) object
+                         change: (NSDictionary *) change
+                        context: (void *) context
+{
+    if (context != &criteriaObserverKey) {
+        [super observeValueForKeyPath: keyPath ofObject: object change: change context: context];
+        return;
+    }
+    [_controller rearrangeObjects];
+}
+
+@end
+
+static void collectExpressionKeyPaths(NSExpression *e, NSMutableArray *keyPaths);
+
+static void collectPredicateKeyPaths(NSPredicate *predicate, NSMutableArray *keyPaths) {
+    if ([predicate isKindOfClass: [NSCompoundPredicate class]]) {
+        for (NSPredicate *sub in [(NSCompoundPredicate *) predicate subpredicates]) {
+            collectPredicateKeyPaths(sub, keyPaths);
+        }
+    } else if ([predicate isKindOfClass: [NSComparisonPredicate class]]) {
+        collectExpressionKeyPaths([(NSComparisonPredicate *) predicate leftExpression], keyPaths);
+        collectExpressionKeyPaths([(NSComparisonPredicate *) predicate rightExpression], keyPaths);
+    }
+}
+
+// Key paths of an expression. Only a key path expression contributes: on macOS 26.7.3 the arrangement criteria of a
+// filter predicate hold the key paths compared directly, but not the ones that sit inside a function call
+// (abs(score)) or a subquery.
+static void collectExpressionKeyPaths(NSExpression *e, NSMutableArray *keyPaths) {
+    if ([e expressionType] == NSKeyPathExpressionType && ![keyPaths containsObject: [e keyPath]]) {
+        [keyPaths addObject: [e keyPath]];
+    }
+}
 
 @interface NSArray (private)
 - (NSUInteger) _insertObject: (id) obj inArraySortedByDescriptors: (id) desc;
@@ -70,19 +199,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 + (void) initialize {
     [self setKeys: [NSArray arrayWithObjects: @"content", nil]
             triggerChangeNotificationsForDependentKey: @"contentArray"];
-    // A change of the selection indexes posts "selection" itself (through
-    // -_selectionWillChange and -_selectionDidChange), so the keys that
-    // follow the selection depend on the indexes, not on "selection" as well:
-    // one change, one notification
-    [self setKeys: [NSArray arrayWithObjects: @"content", @"contentArray", nil]
-            triggerChangeNotificationsForDependentKey: @"selection"];
-    [self setKeys: [NSArray arrayWithObjects: @"content", @"contentArray",
-                                              @"selectionIndexes", nil]
-            triggerChangeNotificationsForDependentKey: @"selectionIndex"];
-    [self setKeys: [NSArray arrayWithObjects: @"content", @"contentArray",
-                                              @"selectionIndexes", @"arrangedObjects",
-                                              nil]
-            triggerChangeNotificationsForDependentKey: @"selectedObjects"];
 
     [self setKeys: [NSArray arrayWithObjects: @"selectionIndexes", nil]
             triggerChangeNotificationsForDependentKey: @"canRemove"];
@@ -221,6 +337,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) dealloc {
     // Autorelease things, don't release them - [super dealloc] is doing
     // some cleaning that need these things to be still alive
+    [(_NSArrayControllerCriteriaObserver *) objc_getAssociatedObject(self, &criteriaObserverKey) stop];
+    objc_setAssociatedObject(self, &criteriaObserverKey, nil, OBJC_ASSOCIATION_RETAIN);
     [_selectionIndexes autorelease];
     [_sortDescriptors autorelease];
     [_filterPredicate autorelease];
@@ -285,10 +403,21 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return [[_arrangedObjects retain] autorelease];
 }
 
-- (void) _rearrangeObjectsSelectingObjects: (NSArray *) addedObjects {
+- (void) _postSelectionKeysWillChange {
+    [self willChangeValueForKey: @"selectionIndexes"];
+    [self willChangeValueForKey: @"selectionIndex"];
     [self _selectionWillChange];
+    [self willChangeValueForKey: @"selectedObjects"];
+}
 
-    // We may need to restore selection
+- (void) _postSelectionKeysDidChange {
+    [self didChangeValueForKey: @"selectionIndexes"];
+    [self didChangeValueForKey: @"selectionIndex"];
+    [self _selectionDidChange];
+    [self didChangeValueForKey: @"selectedObjects"];
+}
+
+- (void) _rearrangeObjectsSelectingObjects: (NSArray *) addedObjects {
     NSMutableArray *selectedObjects = nil;
     if ([self preservesSelection]) {
         selectedObjects = [NSMutableArray arrayWithArray: [self selectedObjects]];
@@ -297,33 +426,39 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         }
     }
 
-    // Arrange the content
     NSArray *arrangedObjects = [self arrangeObjects: [self _contentArray]];
-
-    [self willChangeValueForKey: @"arrangedObjects"];
-
-    // Cache the new arrangement
-    [self _setArrangedObjects: arrangedObjects];
-
-    if ([self preservesSelection]) {
-        // Restore selection before notifying arrangedObjects observers
-        [self setSelectedObjects: selectedObjects];
-    } else {
-        NSUInteger count = [_arrangedObjects count];
-        if ([_selectionIndexes count] > 0 && [_selectionIndexes lastIndex] >= count) {
-            NSMutableIndexSet *clamped = [[_selectionIndexes mutableCopy] autorelease];
-            [clamped removeIndexesInRange: NSMakeRange(count, [_selectionIndexes lastIndex] - count + 1)];
-            [self setSelectionIndexes: clamped];
-        } else if ([_selectionIndexes count] == 0 && count > 0 && [self avoidsEmptySelection]) {
-            [self setSelectionIndexes: [NSIndexSet indexSet]];
-        }
-        if (addedObjects != nil) {
-            [self addSelectedObjects: addedObjects];
-        }
+    if (arrangedObjects == nil) {
+        arrangedObjects = [NSArray array];
     }
 
+    NSMutableIndexSet *newSelection = [NSMutableIndexSet indexSet];
+    NSArray *objectsToSelect = [self preservesSelection] ? selectedObjects : addedObjects;
+    if (objectsToSelect != nil) {
+        NSUInteger i, count = [objectsToSelect count];
+        for (i = 0; i < count; i++) {
+            NSUInteger idx = [arrangedObjects indexOfObject: [objectsToSelect objectAtIndex: i]];
+            if (idx != NSNotFound) {
+                [newSelection addIndex: idx];
+            }
+        }
+    }
+    if ([newSelection count] == 0 && [arrangedObjects count] > 0 && [self avoidsEmptySelection]) {
+        [newSelection addIndex: 0];
+    }
+
+    // Open all KVO brackets before mutating either _arrangedObjects or _selectionIndexes so
+    // old-value reads (notably selectedObjects) use consistent pre-rearrange state.
+    [self willChangeValueForKey: @"arrangedObjects"];
+    [self _postSelectionKeysWillChange];
+
+    [self _setArrangedObjects: arrangedObjects];
+    [_selectionIndexes release];
+    _selectionIndexes = [newSelection mutableCopy];
+
     [self didChangeValueForKey: @"arrangedObjects"];
-    [self _selectionDidChange];
+    [self _postSelectionKeysDidChange];
+
+    [self didChangeArrangementCriteria];
 }
 
 - (void) rearrangeObjects {
@@ -341,7 +476,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     }
 
     [super setContent: [[value mutableCopy] autorelease]];
+}
 
+// Runs before the "content" change is posted (see NSObjectController -_contentWasSet).
+- (void) _contentWasSet {
     if (_flags.clearsFilterPredicateOnInsertion) {
         [self setFilterPredicate: nil];
     }
@@ -484,14 +622,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         return NO;
     }
 
-    [self willChangeValueForKey: @"selectionIndexes"];
-    [self _selectionWillChange];
+    [self _postSelectionKeysWillChange];
 
     [_selectionIndexes release];
     _selectionIndexes = [value mutableCopy];
-    [self _selectionDidChange];
 
-    [self didChangeValueForKey: @"selectionIndexes"];
+    [self _postSelectionKeysDidChange];
     return YES;
 }
 
@@ -505,33 +641,29 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         return YES;
     }
 
-    [self willChangeValueForKey: @"selectionIndexes"];
-    [self _selectionWillChange];
+    [self _postSelectionKeysWillChange];
 
     if (_selectionIndexes == nil) {
         _selectionIndexes = [[NSMutableIndexSet alloc] init];
     }
     [_selectionIndexes addIndexes: indices];
 
-    [self _selectionDidChange];
-    [self didChangeValueForKey: @"selectionIndexes"];
+    [self _postSelectionKeysDidChange];
 
     return YES;
 }
 
 - (BOOL) removeSelectionIndexes: (NSIndexSet *) indices {
-    if ([_selectionIndexes containsIndexes: indices] == NO) {
+    if ([indices count] == 0 || [_selectionIndexes containsIndexes: indices] == NO) {
         // they already deselected so the selection won't change
         return YES;
     }
 
-    [self willChangeValueForKey: @"selectionIndexes"];
-    [self _selectionWillChange];
+    [self _postSelectionKeysWillChange];
 
     [_selectionIndexes removeIndexes: indices];
 
-    [self _selectionDidChange];
-    [self didChangeValueForKey: @"selectionIndexes"];
+    [self _postSelectionKeysDidChange];
     return YES;
 }
 
@@ -768,22 +900,18 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) removeObjectsAtArrangedObjectIndexes: (NSIndexSet *) indexes {
-    [self _selectionWillChange];
+    if ([indexes count] == 0)
+        return;
+
     BOOL oldCanSelectNext = [self canSelectNext];
-    // Batch up the changes to avoid over observing
-    [self willChangeValueForKey: @"content"];
-    if (![self automaticallyRearrangesObjects]) {
-        [self willChangeValueForKey: @"arrangedObjects"];
-    }
-
     NSMutableIndexSet *nextSelection = [[_selectionIndexes mutableCopy] autorelease];
+    NSMutableArray *removedObjects = [NSMutableArray arrayWithCapacity: [indexes count]];
 
-    // Work in reverse order to avoid messing up the array
+    // Compute removed objects and nextSelection before mutating _arrangedObjects so
+    // willChangeValueForKey:@"selectedObjects" never indexes past the shrunk array.
     NSUInteger index = [indexes lastIndex];
     while (index != NSNotFound) {
-        id object = [_arrangedObjects objectAtIndex: index];
-        [_arrangedObjects removeObjectAtIndex: index];
-        [_content removeObject: object];
+        [removedObjects addObject: [_arrangedObjects objectAtIndex: index]];
         if (nextSelection != nil) {
             [nextSelection removeIndex: index];
             [nextSelection shiftIndexesStartingAtIndex: index + 1 by: -1];
@@ -791,13 +919,41 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         index = [indexes indexLessThanIndex: index];
     }
 
-    BOOL selectionChanged = NO;
-    if (nextSelection != nil) {
-        selectionChanged = [self _changeSelectionIndexes: nextSelection];
+    NSUInteger remainingCount = [_arrangedObjects count] - [indexes count];
+    if (_flags.avoidsEmptySelection && [nextSelection count] == 0 && remainingCount > 0) {
+        nextSelection = [NSMutableIndexSet indexSetWithIndex: 0];
     }
-    if (!selectionChanged && oldCanSelectNext != [self canSelectNext]) {
-        [self willChangeValueForKey: @"canSelectNext"];
-        [self didChangeValueForKey: @"canSelectNext"];
+    BOOL selectionChanged = (nextSelection != nil && ![_selectionIndexes isEqualToIndexSet: nextSelection]);
+
+    // Batch up the changes to avoid over observing
+    [self willChangeValueForKey: @"content"];
+    if (![self automaticallyRearrangesObjects]) {
+        [self willChangeValueForKey: @"arrangedObjects"];
+    }
+    if (selectionChanged) {
+        [self _postSelectionKeysWillChange];
+    } else {
+        [self _selectionWillChange];
+    }
+
+    [_arrangedObjects removeObjectsAtIndexes: indexes];
+    NSUInteger i;
+    for (i = 0; i < [removedObjects count]; i++) {
+        [_content removeObject: [removedObjects objectAtIndex: i]];
+    }
+    if (selectionChanged) {
+        [_selectionIndexes release];
+        _selectionIndexes = [nextSelection mutableCopy];
+    }
+
+    if (selectionChanged) {
+        [self _postSelectionKeysDidChange];
+    } else {
+        [self _selectionDidChange];
+        if (oldCanSelectNext != [self canSelectNext]) {
+            [self willChangeValueForKey: @"canSelectNext"];
+            [self didChangeValueForKey: @"canSelectNext"];
+        }
     }
 
     [self didChangeValueForKey: @"content"];
@@ -807,7 +963,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     } else {
         [self didChangeValueForKey: @"arrangedObjects"];
     }
-    [self _selectionDidChange];
 }
 
 - (void) remove: (id) sender {
@@ -903,19 +1058,40 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [self willChangeValueForKey: @"automaticallyRearrangesObjects"];
     _flags.automaticallyRearrangesObjects = flag;
     [self didChangeValueForKey: @"automaticallyRearrangesObjects"];
+    [self didChangeArrangementCriteria];
 }
 
 - (BOOL) automaticallyRearrangesObjects {
     return _flags.automaticallyRearrangesObjects;
 }
 
+// Documented: the keys of the sort descriptors and the filter predicate.
 - (NSArray *) automaticRearrangementKeyPaths {
-    NSUnimplementedMethod();
-    return nil;
+    NSMutableArray *keyPaths = [NSMutableArray array];
+    for (NSSortDescriptor *descriptor in _sortDescriptors) {
+        if ([descriptor key] != nil && ![keyPaths containsObject: [descriptor key]]) {
+            [keyPaths addObject: [descriptor key]];
+        }
+    }
+    collectPredicateKeyPaths(_filterPredicate, keyPaths);
+    return keyPaths;
 }
 
+// Documented: called when the arrangement criteria change. Here it brings the observation
+// of the content objects in line with the flag, the content and the key paths.
 - (void) didChangeArrangementCriteria {
-    NSUnimplementedMethod();
+    _NSArrayControllerCriteriaObserver *observer =
+            objc_getAssociatedObject(self, &criteriaObserverKey);
+    if (![self automaticallyRearrangesObjects]) {
+        [observer observeObjects: nil keyPaths: nil];
+        return;
+    }
+    if (observer == nil) {
+        observer = [[_NSArrayControllerCriteriaObserver alloc] initWithController: self];
+        objc_setAssociatedObject(self, &criteriaObserverKey, observer, OBJC_ASSOCIATION_RETAIN);
+        [observer release];
+    }
+    [observer observeObjects: [self _contentArray] keyPaths: [self automaticRearrangementKeyPaths]];
 }
 
 #pragma mark -

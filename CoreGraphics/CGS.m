@@ -27,11 +27,13 @@
 #import <CoreGraphics/CGSConnection.h>
 #import <CoreGraphics/CGSKeyboardLayout.h>
 #import <CoreGraphics/CGSWindow.h>
+#import <CoreGraphics/CGWindow.h>
 #import <CoreGraphics/CGWindowPrivate.h>
 #import <CoreGraphics/CGSSurface.h>
 #import <CoreGraphics/CGSNativeConnection.h>
 #include "CGSMainThread.h"
 #include <pthread.h>
+#include <math.h>
 #include <stdio.h>
 #include <CoreFoundation/CFNotificationCenter.h>
 #include <notify.h>
@@ -39,6 +41,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <signal.h>
+#include <unistd.h>
 
 static NSMutableDictionary<NSNumber*, CGSConnection*>* g_connections = nil;
 static Boolean g_denyConnections = FALSE;
@@ -825,6 +828,77 @@ CGSConnection* _CGSConnectionForID(CGSConnectionID connId)
 	}
 }
 
+static CGSConnectionID localWindowOwner(CGSWindowID windowID)
+{
+	@synchronized (g_connections)
+	{
+		for (NSNumber* identifier in g_connections)
+		{
+			if ([[g_connections objectForKey: identifier] windowForId: windowID] != nil)
+				return [identifier unsignedIntValue];
+		}
+	}
+	return 0;
+}
+
+CGError CGSFindWindowAndOwner(CGSConnectionID cid, CGSWindowID startWindow,
+	CGSWindowOrderingMode order, Boolean dragging, const CGPoint* screenPoint,
+	CGPoint* windowPoint, CGSWindowID* windowID, CGSConnectionID* owner)
+{
+	(void)dragging;
+	if (!screenPoint || !windowPoint || !windowID ||
+		!isfinite(screenPoint->x) || !isfinite(screenPoint->y))
+		return kCGErrorIllegalArgument;
+
+	CGSConnection* connection;
+	@synchronized (g_connections)
+	{
+		connection = [[g_connections objectForKey: [NSNumber numberWithInt: cid]] retain];
+	}
+	if (connection == nil)
+		return kCGErrorFailure;
+
+	NSArray<NSDictionary*>* windows = [connection copyWindowDescriptions];
+	[connection release];
+	// Match the native search: begin at the reference unless the caller asks for the window below it.
+	NSUInteger start = 0;
+	if (startWindow != 0)
+	{
+		for (NSUInteger i = 0; i < windows.count; ++i)
+		{
+			NSDictionary* description = [windows objectAtIndex: i];
+			if ([[description objectForKey: (NSString*) kCGWindowNumber] unsignedIntValue] == startWindow &&
+				[[description objectForKey: (NSString*) kCGWindowIsOnscreen] boolValue])
+			{
+				start = i + (order == kCGSOrderBelow);
+				break;
+			}
+		}
+	}
+
+	CGPoint point = CGPointMake(trunc(screenPoint->x), trunc(screenPoint->y));
+	*windowPoint = point;
+	*windowID = 0;
+	if (owner)
+		*owner = 0;
+	for (NSUInteger i = start; i < windows.count; ++i)
+	{
+		NSDictionary* description = [windows objectAtIndex: i];
+		CFDictionaryRef boundsDictionary = (CFDictionaryRef) [description objectForKey: (NSString*) kCGWindowBounds];
+		CGRect bounds;
+		if (![[description objectForKey: (NSString*) kCGWindowIsOnscreen] boolValue] || !boundsDictionary ||
+			!CGRectMakeWithDictionaryRepresentation(boundsDictionary, &bounds) || !CGRectContainsPoint(bounds, point))
+			continue;
+		*windowID = [[description objectForKey: (NSString*) kCGWindowNumber] unsignedIntValue];
+		*windowPoint = CGPointMake(point.x - bounds.origin.x, point.y - bounds.origin.y);
+		if (owner && [[description objectForKey: (NSString*) kCGWindowOwnerPID] intValue] == getpid())
+			*owner = localWindowOwner(*windowID);
+		break;
+	}
+	[windows release];
+	return kCGErrorSuccess;
+}
+
 void* _CGSNativeDisplay(CGSConnectionID connId)
 {
 	return [_CGSConnectionForID(connId) nativeDisplay];
@@ -929,6 +1003,8 @@ CGSMenuBarStyle _CGSMenuBarStyle(void)
 	}
 	if ([style isEqualToString: @"window"])
 		return kCGSMenuBarStyleWindow;
+	if ([style isEqualToString: @"main"])
+		return kCGSMenuBarStyleMainWindow;
 	if ([style isEqualToString: @"screen"])
 		return kCGSMenuBarStyleScreen;
 	return kCGSMenuBarStyleAuto;
@@ -939,6 +1015,7 @@ BOOL _CGSMenuBarUsesWindows(void)
 	switch (_CGSMenuBarStyle())
 	{
 		case kCGSMenuBarStyleWindow:
+		case kCGSMenuBarStyleMainWindow:
 			return YES;
 		case kCGSMenuBarStyleScreen:
 			// With no window system the menu counts as outside the windows
@@ -948,6 +1025,11 @@ BOOL _CGSMenuBarUsesWindows(void)
 		default:
 			return !_CGSNativeConnectionGlobalMenuAvailable();
 	}
+}
+
+BOOL _CGSMenuStripOnMainWindowOnly(void)
+{
+	return _CGSMenuBarStyle() != kCGSMenuBarStyleWindow;
 }
 
 static NSMutableSet* g_menuBarWindowOwners;
@@ -1003,6 +1085,89 @@ BOOL _CGSMenuStripCarriedByOthers(const void* owner)
 		NSUInteger count = [g_menuStripOwners count];
 
 		return count > 1 || (count == 1 && ![g_menuStripOwners containsObject: [NSValue valueWithPointer: owner]]);
+	}
+}
+
+// The owners that have a window for the strip, and the order their windows were made main in: most recent first. An
+// owner whose window was never made main comes after those, in the order it said it has one.
+static NSMutableArray* g_mainStripOwners;
+static NSMutableSet* g_mainStripCandidates;
+
+// Asks the main run loop for another pass, where every framework of the process checks its strips again
+static void mainStripChoiceChanged(void)
+{
+	CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+
+static void mainStripListsCreate(void)
+{
+	if (!g_mainStripOwners)
+	{
+		g_mainStripOwners = [[NSMutableArray alloc] init];
+		g_mainStripCandidates = [[NSMutableSet alloc] init];
+	}
+}
+
+void _CGSMenuStripWindowMadeMain(const void* owner)
+{
+	BOOL changed = NO;
+
+	@synchronized([CGSConnection class])
+	{
+		mainStripListsCreate();
+
+		NSValue* key = [NSValue valueWithPointer: owner];
+
+		if ([g_mainStripOwners count] == 0 || ![[g_mainStripOwners objectAtIndex: 0] isEqual: key])
+		{
+			[g_mainStripOwners removeObject: key];
+			[g_mainStripOwners insertObject: key atIndex: 0];
+			changed = YES;
+		}
+	}
+	if (changed)
+		mainStripChoiceChanged();
+}
+
+void _CGSMenuStripSetHasMainWindow(const void* owner, BOOL has)
+{
+	BOOL changed = NO;
+
+	@synchronized([CGSConnection class])
+	{
+		mainStripListsCreate();
+
+		NSValue* key = [NSValue valueWithPointer: owner];
+
+		if (has != [g_mainStripCandidates containsObject: key])
+		{
+			changed = YES;
+			if (has)
+			{
+				[g_mainStripCandidates addObject: key];
+				if (![g_mainStripOwners containsObject: key])
+					[g_mainStripOwners addObject: key];
+			}
+			else
+				[g_mainStripCandidates removeObject: key];
+		}
+	}
+	if (changed)
+		mainStripChoiceChanged();
+}
+
+BOOL _CGSMenuStripGoesToOwner(const void* owner)
+{
+	@synchronized([CGSConnection class])
+	{
+		NSValue* key = [NSValue valueWithPointer: owner];
+
+		for (NSValue* other in g_mainStripOwners)
+		{
+			if ([g_mainStripCandidates containsObject: other])
+				return [other isEqual: key];
+		}
+		return NO;
 	}
 }
 

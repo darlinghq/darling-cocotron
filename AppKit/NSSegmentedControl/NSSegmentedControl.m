@@ -33,6 +33,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // compiler would synthesize, _springLoaded, would clash with the one there.
 @dynamic springLoaded;
 
+// See -[NSControl canBecomeKeyView].
+- (BOOL) _tabsOnlyWithFullKeyboardAccess {
+    return YES;
+}
+
 - (NSControlBorderShape) borderShape
 {
     @synchronized(self) {

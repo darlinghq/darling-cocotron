@@ -117,6 +117,15 @@ APPKIT_EXPORT NSInteger NSBitsPerSampleFromDepth(NSWindowDepth depth);
 APPKIT_EXPORT NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth);
 APPKIT_EXPORT const NSWindowDepth *_Nonnull NSAvailableWindowDepths(void);
 
+APPKIT_EXPORT NSInteger NSNumberOfColorComponents(
+        NSColorSpaceName colorSpaceName);
+APPKIT_EXPORT void NSCountWindows(NSInteger *count);
+APPKIT_EXPORT void NSWindowList(NSInteger size, NSInteger list[_Nonnull]);
+APPKIT_EXPORT void NSCountWindowsForContext(NSInteger context,
+                                            NSInteger *count);
+APPKIT_EXPORT void NSWindowListForContext(NSInteger context, NSInteger size,
+                                          NSInteger list[_Nonnull]);
+
 APPKIT_EXPORT const CGFloat NSBlack;
 APPKIT_EXPORT const CGFloat NSDarkGray;
 APPKIT_EXPORT const CGFloat NSLightGray;
@@ -153,6 +162,11 @@ APPKIT_EXPORT void NSRectFillList(const NSRect *rects, NSInteger count);
 APPKIT_EXPORT void NSRectFill(NSRect rect);
 
 APPKIT_EXPORT void NSEraseRect(NSRect rect);
+APPKIT_EXPORT NSColor *_Nullable NSReadPixel(NSPoint point);
+APPKIT_EXPORT NSInteger NSGetWindowServerMemory(
+        NSInteger context, NSInteger *virtualMemory,
+        NSInteger *windowBackingMemory,
+        NSString *_Nonnull *_Nonnull windowDumpString);
 
 APPKIT_EXPORT void
 NSRectFillListUsingOperation(const NSRect *rects, NSInteger count,
@@ -183,6 +197,10 @@ APPKIT_EXPORT void NSDrawWindowBackground(NSRect rect);
 APPKIT_EXPORT NSRect NSDrawTiledRects(NSRect bounds, NSRect clip,
                                       const NSRectEdge *sides,
                                       const CGFloat *grays, int count);
+APPKIT_EXPORT NSRect NSDrawColorTiledRects(NSRect boundsRect, NSRect clipRect,
+                                           const NSRectEdge *_Nonnull sides,
+                                           NSColor *_Nonnull *_Nonnull colors,
+                                           NSInteger count);
 
 APPKIT_EXPORT void NSHighlightRect(NSRect rect);
 APPKIT_EXPORT void NSCopyBits(int gState, NSRect rect, NSPoint point);

@@ -68,6 +68,17 @@ static O2Paint *paintFromColor(O2ColorRef color, O2Float globalAlpha) {
                                             alpha: components[3] * globalAlpha
                           surfaceToPaintTransform: O2AffineTransformIdentity];
 
+    if (count == 5) { // device CMYK and alpha
+        O2Float rgba[4];
+
+        if (O2ColorConvertComponentsToDeviceRGB(O2ColorGetColorSpace(color), components, rgba))
+            return [[O2Paint_color alloc] initWithRed: rgba[0]
+                                                green: rgba[1]
+                                                 blue: rgba[2]
+                                                alpha: rgba[3] * globalAlpha
+                              surfaceToPaintTransform: O2AffineTransformIdentity];
+    }
+
     return [[O2Paint_color alloc] initWithGray: 0
                                          alpha: globalAlpha
                        surfaceToPaintTransform: O2AffineTransformIdentity];
@@ -211,6 +222,12 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
     if (_surface == NULL)
         return;
 
+    if ([self beginShadowGroup]) {
+        [self showGlyphs: glyphs advances: advances count: count];
+        [self endTransparencyLayer];
+        return;
+    }
+
     O2Size *defaultAdvances = NULL;
     if (advances == NULL) {
         if (count > SIZE_MAX / sizeof(*defaultAdvances))
@@ -221,6 +238,9 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
     }
 
     O2SurfaceLock(_surface);
+
+    // The glyphs go to the open transparency layer when there is one.
+    O2Surface *target = [_layerStack count] > 0 ? O2LayerGetSurface([_layerStack lastObject]) : _surface;
 
     O2GState *gState = O2ContextCurrentGState(self);
     O2Paint *paint = paintFromColor(gState->_fillColor, gState->_alpha);
@@ -245,7 +265,6 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
         FT_Face face = [font face];
 
         NSUInteger i;
-        FT_Error ftError;
 
         if (face == NULL) {
             NSLog(@"face is NULL");
@@ -255,9 +274,7 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
             return;
         }
 
-        if ((ftError =
-                     FT_Set_Char_Size(face, 0, fontSize.height * 64, 72.0, 72.0))) {
-            NSLog(@"FT_Set_Char_Size returned %d", ftError);
+        if (!(fontSize.height > 0 && isfinite(fontSize.height))) {
             O2PaintRelease(paint);
             O2SurfaceUnlock(_surface);
             free(defaultAdvances);
@@ -277,19 +294,20 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
         BOOL quantize = _allowsFontSubpixelQuantization && _shouldSubpixelQuantizeFonts;
         NSUInteger steps = O2FreeTypeSubpixelSteps(quantize);
 
-        // Rotation and shear of the text rendering matrix are applied to the
-        // glyph outlines; plain scaling is already folded into the size.
+        // The linear part of the text rendering matrix, other than the scaling that is
+        // already folded into the size (rotation, shear, and a reflection when the text
+        // matrix and the current transform flip the glyphs), is applied to the glyph
+        // outlines. Device y points down while FreeType's y points up, so the outline
+        // space is (x, -y) of the device: an upright glyph (negative d) maps to the
+        // identity and a vertically mirrored one (positive d) to a vertical flip.
         O2FreeTypeGlyphMatrix glyphMatrix = { 0x10000, 0, 0, 0x10000 };
         const O2FreeTypeGlyphMatrix *matrix = NULL;
         O2Float scale = scaleY;
-        if (scale > 0 && (fabs(Trm.b) > 1e-6 || fabs(Trm.c) > 1e-6)) {
-            // Device y points down while FreeType's y points up; the upright
-            // rendering corresponds to a negative d.
-            O2Float flip = Trm.d < 0 || (Trm.d == 0 && Trm.b > 0) ? 1 : -1;
+        if (scale > 0 && (fabs(Trm.b) > 1e-6 || fabs(Trm.c) > 1e-6 || Trm.d > 0 || Trm.a < 0)) {
             glyphMatrix.xx = (FT_Fixed) lround(Trm.a / scale * 0x10000);
             glyphMatrix.xy = (FT_Fixed) lround(Trm.c / scale * 0x10000);
-            glyphMatrix.yx = (FT_Fixed) lround(flip * -Trm.b / scale * 0x10000);
-            glyphMatrix.yy = (FT_Fixed) lround(flip * -Trm.d / scale * 0x10000);
+            glyphMatrix.yx = (FT_Fixed) lround(-Trm.b / scale * 0x10000);
+            glyphMatrix.yy = (FT_Fixed) lround(-Trm.d / scale * 0x10000);
             matrix = &glyphMatrix;
         }
 
@@ -315,19 +333,21 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
             NSInteger originY = (NSInteger) floor(point.y + 0.5);
 
             // Invisible text only advances the text position, as when text is measured.
+            BOOL ownedGlyph = NO;
             O2FreeTypeCachedGlyph *cached = invisible ? nil :
-                    [font rasterizeGlyph: glyphs[i]
-                               pointSize: fontSize.height
-                                  matrix: matrix
-                                 options: antialias ? O2FreeTypeGlyphAntialiased : 0
-                               smoothing: smoothing
-                           subpixelIndex: subpixelIndex
-                           subpixelSteps: (unsigned) steps];
+                    O2FontFreeTypeRasterizeGlyphLocked(
+                            font, glyphs[i], fontSize.height, matrix,
+                            antialias ? O2FreeTypeGlyphAntialiased : 0,
+                            smoothing, subpixelIndex, (unsigned) steps,
+                            &ownedGlyph);
 
-            if (cached != nil)
-                renderFreeTypeBitmap(self, _surface, &cached->bitmap,
+            if (cached != nil) {
+                renderFreeTypeBitmap(self, target, &cached->bitmap,
                                      originX + cached->left,
                                      originY - cached->top, paint);
+                if (ownedGlyph)
+                    [cached release];
+            }
 
             if (advances != NULL) {
                 // Advances are in text space, so only the linear part of Trm

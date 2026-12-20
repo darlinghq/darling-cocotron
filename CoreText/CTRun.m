@@ -309,8 +309,8 @@ static void fillPattern(CGContextRef context, CGFloat x0, CGFloat x1, CGFloat bo
 
 // top: the top edge of the single line; centre: the single line's centre. Underlines pass isUnderline.
 static void drawDecoration(CGContextRef context, CFDictionaryRef attributes, CFStringRef styleKey, CFStringRef colorKey,
-                           CGColorRef defaultColor, CGFloat x0, CGFloat x1, CGFloat centre, CGFloat thickness,
-                           BOOL isUnderline, CGFloat userOffset)
+                           CFStringRef fallbackColorKey, CGColorRef defaultColor, CGFloat x0, CGFloat x1, CGFloat centre,
+                           CGFloat thickness, BOOL isUnderline, CGFloat userOffset)
 {
     CFTypeRef value = CFDictionaryGetValue(attributes, styleKey);
     if (value == NULL || ![(id)value respondsToSelector:@selector(longValue)])
@@ -321,6 +321,8 @@ static void drawDecoration(CGContextRef context, CFDictionaryRef attributes, CFS
     BOOL isDouble = (style & KTDecorationStyleMask) == KTDecorationDouble;
     BOOL isThick = (style & KTDecorationStyleMask) == KTDecorationThick;
     CGColorRef color = colorFromValue(CFDictionaryGetValue(attributes, colorKey));
+    if (color == NULL && fallbackColorKey != NULL)
+        color = colorFromValue(CFDictionaryGetValue(attributes, fallbackColorKey));
     if (color == NULL)
         color = defaultColor;
     CGFloat unit = MAX(1.0, floor(thickness + 0.5));
@@ -379,9 +381,9 @@ void CTRunDrawDecorations(CTRunRef run, CGContextRef context, CFRange range)
     CGContextSaveGState(context);
     CGAffineTransform textMatrix = CGContextGetTextMatrix(context);
     CGContextConcatCTM(context, textMatrix);
-    drawDecoration(context, attributes, kCTUnderlineStyleAttributeName, CFSTR("NSUnderlineColor"), color, x0, x1,
-                   baseline + CTFontGetUnderlinePosition(font), thickness, YES, textMatrix.tx);
-    drawDecoration(context, attributes, CFSTR("NSStrikethrough"), CFSTR("NSStrikethroughColor"), color, x0, x1,
-                   baseline + CTFontGetXHeight(font) / 2, thickness, NO, textMatrix.tx);
+    drawDecoration(context, attributes, kCTUnderlineStyleAttributeName, kCTUnderlineColorAttributeName, CFSTR("NSUnderlineColor"),
+                   color, x0, x1, baseline + CTFontGetUnderlinePosition(font), thickness, YES, textMatrix.tx);
+    drawDecoration(context, attributes, CFSTR("NSStrikethrough"), CFSTR("NSStrikethroughColor"), NULL,
+                   color, x0, x1, baseline + CTFontGetXHeight(font) / 2, thickness, NO, textMatrix.tx);
     CGContextRestoreGState(context);
 }

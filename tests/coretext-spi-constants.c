@@ -31,6 +31,7 @@ extern const CFStringRef kCTUIFontTextStyleTitle0, kCTUIFontTextStyleTitle1,
 extern const CFStringRef kCTFontUIFontDesignTrait, kCTFontUIFontDesignDefault,
         kCTFontUIFontDesignMonospaced, kCTFontUIFontDesignRounded, kCTFontUIFontDesignSerif;
 extern const CFStringRef kCTFontDescriptorTextStyleAttribute, kCTFontContentSizeCategoryL;
+extern const CFStringRef kCTFontDescriptorTextStyleRegular;
 extern const CFStringRef kCTFontCSSFamilySerif, kCTFontCSSFamilySansSerif,
         kCTFontCSSFamilyCursive, kCTFontCSSFamilyFantasy, kCTFontCSSFamilyMonospace;
 extern const CFStringRef kCTFontOpticalSizeAttribute, kCTFontReferenceURLAttribute,
@@ -86,6 +87,7 @@ int main(void) {
     CHECK(isString(kCTFontUIFontDesignRounded, "NSCTFontUIFontDesignRounded"));
     CHECK(isString(kCTFontUIFontDesignSerif, "NSCTFontUIFontDesignSerif"));
     CHECK(isString(kCTFontDescriptorTextStyleAttribute, "NSCTFontUIUsageAttribute"));
+    CHECK(isString(kCTFontDescriptorTextStyleRegular, "CTFontRegularUsage"));
 
     /* the other strings: present, and distinct from each other and from the
      * documented attribute names */

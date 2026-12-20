@@ -69,6 +69,30 @@ static void reportGLErrors(void) {
 	return nil;
 }
 
+- (void)_setMetalLayerDefaults
+{
+	// Unlike plain CALayers, CAMetalLayer and its subclasses are opaque by default.
+	NS_EXTRA(CALayer, self)->_opaque = YES;
+}
+
+- (instancetype)init
+{
+	self = [super init];
+	if (self != nil) {
+		[self _setMetalLayerDefaults];
+	}
+	return self;
+}
+
+- (instancetype)initWithLayer:(id)layer
+{
+	self = [super initWithLayer:layer];
+	if (self != nil) {
+		[self _setMetalLayerDefaults];
+	}
+	return self;
+}
+
 #if DARLING_METAL_ENABLED
 
 static const char kCAMetalLayerInternalKey = 0;
@@ -84,6 +108,7 @@ static const char kCAMetalLayerInternalKey = 0;
 			internal = (CAMetalLayerInternal *)objc_getAssociatedObject(self, &kCAMetalLayerInternalKey);
 			if (!internal) {
 				internal = [[CAMetalLayerInternal alloc] init];
+				[internal setOpaque:[self isOpaque]];
 				if (NS_EXTRA(CALayer, self)->_context) {
 					[internal _setContext:NS_EXTRA(CALayer, self)->_context];
 				}
@@ -104,6 +129,28 @@ static const char kCAMetalLayerInternalKey = 0;
 		return [CAMetalLayerInternal allocWithZone: zone];
 	} else {
 		return [super allocWithZone: zone];
+	}
+}
+
+- (void)setOpaque:(BOOL)opaque
+{
+	BOOL normalized = opaque ? YES : NO;
+	BOOL changed = NO;
+	if ([self class] != [CAMetalLayerInternal class]) {
+		@synchronized(self) {
+			changed = (([self isOpaque] ? YES : NO) != normalized);
+			[super setOpaque:normalized];
+			CAMetalLayerInternal *internal = (CAMetalLayerInternal *)objc_getAssociatedObject(self, &kCAMetalLayerInternalKey);
+			if (internal) {
+				NS_EXTRA(CALayer, internal)->_opaque = normalized;
+			}
+		}
+	} else {
+		changed = (([self isOpaque] ? YES : NO) != normalized);
+		[super setOpaque:normalized];
+	}
+	if (changed) {
+		[self _startContextTimer];
 	}
 }
 
@@ -151,12 +198,17 @@ static const char kCAMetalLayerInternalKey = 0;
 	return NO;
 }
 
-- (BOOL)_drawLayerContents:(CGRect)bounds opacity:(CGFloat)opacity
+- (BOOL)_drawLayerContents:(CGRect)bounds opacity:(CGFloat)opacity flipped:(BOOL)flipped
 {
 	if ([self class] != [CAMetalLayerInternal class]) {
-		return [[self _metalInternal] _drawLayerContents:bounds opacity:opacity];
+		return [[self _metalInternal] _drawLayerContents:bounds opacity:opacity flipped:flipped];
 	}
 	return NO;
+}
+
+- (BOOL)_drawLayerContents:(CGRect)bounds opacity:(CGFloat)opacity
+{
+	return [self _drawLayerContents:bounds opacity:opacity flipped:NO];
 }
 
 - (NSNumber *)_textureId
@@ -472,21 +524,33 @@ static BOOL forcesOpenGLPresentation(void) {
 // TODO: use CGL here instead of direct OpenGL calls
 //       (once we CGL-ify the rest of QuartzCore)
 
+- (void)_setMetalInternalDefaults
+{
+	_pixelFormat = MTLPixelFormatBGRA8Unorm;
+	_framebufferOnly = YES;
+	_drawableSize = NS_EXTRA(CALayer, self)->_bounds.size; // TODO: multiply by contentsScale, once we add that to CALayer
+	_displaySyncEnabled = YES;
+	_maximumDrawableCount = 3;
+	_allowsNextDrawableTimeout = YES;
+	_developerHUDProperties = [NSDictionary new];
+
+	_drawableCondition = [NSCondition new];
+}
+
 - (instancetype)init
 {
 	self = [super init];
 	if (self != nil) {
-		_pixelFormat = MTLPixelFormatBGRA8Unorm;
-		_framebufferOnly = YES;
-		// Unlike other layers, Metal layers are opaque by default.
-		NS_EXTRA(CALayer, self)->_opaque = YES;
-		_drawableSize = NS_EXTRA(CALayer, self)->_bounds.size; // TODO: multiply by contentsScale, once we add that to CALayer
-		_displaySyncEnabled = YES;
-		_maximumDrawableCount = 3;
-		_allowsNextDrawableTimeout = YES;
-		_developerHUDProperties = [NSDictionary new];
+		[self _setMetalInternalDefaults];
+	}
+	return self;
+}
 
-		_drawableCondition = [NSCondition new];
+- (instancetype)initWithLayer:(id)layer
+{
+	self = [super initWithLayer:layer];
+	if (self != nil) {
+		[self _setMetalInternalDefaults];
 	}
 	return self;
 }
@@ -1271,7 +1335,7 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	// while that looks the same as compositing it: nothing drawn over it, no transform, opacity or clip
 	// that a plane cannot show. Decided again every pass, as views move, hide and stack differently.
 	CALayerContext* context = NS_EXTRA(CALayer, self)->_context;
-	_planeAllowed = CALayerCanPresentOnOwnPlane(self, [context layer]);
+	_planeAllowed = !forcesOpenGLPresentation() && CALayerCanPresentOnOwnPlane(self, [context layer]);
 
 	if ([self presentsThroughSwapchain]) {
 		if (_planeAllowed) {
@@ -1433,7 +1497,7 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 // just binding that texture and emitting the quad. Its texture parameters were
 // set when it was created, and must be left alone: the contents path binds the
 // same texture (via -_textureId) and reallocates it with -glTexImage2D.
-- (BOOL)_drawLayerContents: (CGRect)bounds opacity: (CGFloat)opacity
+- (BOOL)_drawLayerContents: (CGRect)bounds opacity: (CGFloat)opacity flipped: (BOOL)flipped
 {
 	// The layer's native window shows the frames, over what the tree draws beneath it.
 	if ([self presentsThroughSwapchain])
@@ -1455,19 +1519,29 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	// them.
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_A, [self isOpaque] ? GL_ONE : GL_ALPHA);
 
-	// The texture is stored bottom-up like a CGBitmapContext, and the layer's
-	// origin is its bottom-left corner, so the quad is drawn the same way the
-	// contents path draws one.
-	const GLfloat textureVertices[4 * 2] = {0, 1, 1, 1, 0, 0, 1, 0};
+	// Texture row 0 (t = 0) is the top of the Metal drawable. When CARenderer
+	// has flipped the y-axis on screen (flipped == YES, e.g. inside a flipped
+	// NSView or geometryFlipped ancestor), vertex y = 0 is the visual top so
+	// it maps to t = 0; otherwise vertex y = 0 is the visual bottom (t = 1).
+	const GLfloat textureVertices[4 * 2] = {
+		0, flipped ? 0.0f : 1.0f,
+		1, flipped ? 0.0f : 1.0f,
+		0, flipped ? 1.0f : 0.0f,
+		1, flipped ? 1.0f : 0.0f,
+	};
 	const GLfloat vertices[4 * 2] = {0, 0, (GLfloat) bounds.size.width, 0,
 									 0, (GLfloat) bounds.size.height,
 									 (GLfloat) bounds.size.width,
 									 (GLfloat) bounds.size.height};
 
+	GLint prevEnvMode = GL_MODULATE;
+	glGetTexEnviv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, &prevEnvMode);
 	glTexCoordPointer(2, GL_FLOAT, 0, textureVertices);
 	glVertexPointer(2, GL_FLOAT, 0, vertices);
+	glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 	glColor4f(opacity, opacity, opacity, opacity);
 	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+	glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, prevEnvMode);
 
 	glDisableClientState(GL_TEXTURE_COORD_ARRAY);
 	glDisable(GL_TEXTURE_2D);

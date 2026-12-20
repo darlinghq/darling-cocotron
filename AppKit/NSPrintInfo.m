@@ -29,6 +29,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <objc/runtime.h>
 #import <math.h>
 #import <limits.h>
+#import <AppKit/NSPrivateConstants.h>
 
 NSPrintInfoAttributeKey const NSPrintPaperName = @"NSPaperName";
 NSPrintInfoAttributeKey const NSPrintPaperSize = @"NSPaperSize";
@@ -564,3 +565,6 @@ NSString * const NSPrintJobFeatures = @"NSJobFeatures";
 NSString * const NSPrintManualFeed = @"NSPrintManualFeed";
 NSString * const NSPrintPagesPerSheet = @"NSPagesPerSheet";
 NSString * const NSPrintPaperFeed = @"NSPaperFeed";
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const _NSPrintProtected = @"NSPrintProtected";
