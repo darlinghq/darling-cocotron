@@ -47,6 +47,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return NO;
 }
 
+// QUIRK: -_setCanAnimateScrolls: is sent by Xcode to its clip views but is in no public header. The name is
+// from runtime observation and the meaning is inferred: whether scrolls may animate. Darling scrolls a clip
+// view without animating, so there is no state for the flag to change and -_isAnimatingScroll stays NO.
+// Test: tests/appkit-scroller-clipview-private-state.m
+- (void) _setCanAnimateScrolls: (BOOL) value {
+}
+
 - (void) encodeWithCoder: (NSCoder *) coder {
     NSUnimplementedMethod();
 }
