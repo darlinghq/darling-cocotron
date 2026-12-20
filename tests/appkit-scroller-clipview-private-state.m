@@ -4,7 +4,8 @@
 // -[NSClipView _isAnimatingScroll] and -[NSClipView _setCanAnimateScrolls:], seen as unrecognized selectors
 // in a run of Xcode on Darling. The names are from runtime observation; Darling has no overlay scroller
 // state or clip view scroll animation, so the getters answer the neutral 0 or NO and the setter is accepted
-// without effect. Needs no window server.
+// without effect. Needs a window server: creating an NSClipView initialises the dynamic system colours,
+// which reaches +[NSDisplay currentDisplay]. A bare Xvfb is enough, as the test opens no window of its own.
 #import <AppKit/AppKit.h>
 #import <objc/message.h>
 #include <stdio.h>
