@@ -19,10 +19,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 // Original - David Young <daver@geeks.org>
 #import <AppKit/NSInterfaceStyle.h>
-#import <Foundation/NSUserDefaults.h>
 
 // QUIRK: The default name is "NSInterfaceStyle". Tier 2 black-box evidence,
-// macOS 10.14.4, appkit-interface-style-probe.
+// macOS 10.14.4 and 26.7.3 (also observed on 26.1 independently).
 NSString *NSInterfaceStyleDefault = @"NSInterfaceStyle";
 
 @implementation NSResponder (NSInterfaceStyle)
@@ -38,30 +37,19 @@ NSString *NSInterfaceStyleDefault = @"NSInterfaceStyle";
 
 @end
 
-static NSInterfaceStyle styleFromDefaults(NSUserDefaults *defaults, NSString *key)
-{
-    id value = [defaults objectForKey:key];
-    if (value == nil)
-        return NSNoInterfaceStyle;
-
-    NSInterfaceStyle style = (NSInterfaceStyle)[value integerValue];
-    return style == NSNoInterfaceStyle ? NSNoInterfaceStyle : style;
-}
-
 NSInterfaceStyle NSInterfaceStyleForKey(NSString *key, NSResponder *responder)
 {
-    NSInterfaceStyle style = [responder interfaceStyle];
-    if (style != NSNoInterfaceStyle)
-        return style;
-
-    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    if (key != nil && (style = styleFromDefaults(defaults, key)) != NSNoInterfaceStyle)
-        return style;
-    if ((style = styleFromDefaults(defaults, NSInterfaceStyleDefault)) != NSNoInterfaceStyle)
-        return style;
-
-    // QUIRK: With no applicable default, AppKit uses the Macintosh style.
-    // Tier 2 black-box evidence, macOS 10.14.4,
-    // appkit-interface-style-probe.
+    // QUIRK: the documented precedence (the responder's own style, then the
+    // default named by the key, then the global NSInterfaceStyle default) is
+    // not observable: the function answers NSMacintoshInterfaceStyle for every
+    // key (nil or not), every responder (nil, window, view, or a subclass whose
+    // interfaceStyle returns each of 0..5) and every defaults state (unset,
+    // integers 0..4, style-name strings, other strings, a per-key default set
+    // too). The function is deprecated since 10.8.
+    // Evidence: tier 2 black-box observation on macOS 26.7.3 and 10.14.4
+    // (the registered NSInterfaceStyle default there is the string
+    // "macintosh"), plus an independent macOS 26.1 probe of the default name.
+    // Test: tests/appkit-interface-style.m
+    // (test_quirk_interface_style_for_key_is_always_macintosh).
     return NSMacintoshInterfaceStyle;
 }

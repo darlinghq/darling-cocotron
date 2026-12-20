@@ -25,6 +25,10 @@ int main(void)
         CHECK_STRING(NSApplicationFileType, @"app");
         CHECK_STRING(NSFilesystemFileType, @"NXFilesystemFileType");
         CHECK_STRING(NSShellCommandFileType, @"NXShellCommandFileType");
+        CHECK_STRING(NSWorkspaceMoveOperation, @"move");
+        CHECK_STRING(NSWorkspaceCopyOperation, @"copy");
+        CHECK_STRING(NSWorkspaceRecycleOperation, @"recycle");
+        CHECK_STRING(NSWorkspaceDuplicateOperation, @"duplicate");
         CHECK_STRING(NSWorkspaceLinkOperation, @"link");
         CHECK_STRING(NSWorkspaceCompressOperation, @"compress");
         CHECK_STRING(NSWorkspaceDecompressOperation, @"decompress");

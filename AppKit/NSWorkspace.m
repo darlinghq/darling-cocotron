@@ -45,13 +45,15 @@ NSString *const NSWorkspaceWillPowerOffNotification =
 
 NSWorkspaceFileOperationName NSWorkspaceMoveOperation = @"move";
 NSWorkspaceFileOperationName NSWorkspaceCopyOperation = @"copy";
-NSWorkspaceFileOperationName NSWorkspaceRecycleOperation = @"NSWorkspaceRecycleOperation";
-NSWorkspaceFileOperationName NSWorkspaceDuplicateOperation = @"NSWorkspaceDuplicateOperation";
+NSWorkspaceFileOperationName NSWorkspaceRecycleOperation = @"recycle";
+NSWorkspaceFileOperationName NSWorkspaceDuplicateOperation = @"duplicate";
 
-// QUIRK: These historical values are link/compress/decompress/encrypt/decrypt/
-// destroy, an empty string, NXDirectoryFileType, app, NXFilesystemFileType,
-// and NXShellCommandFileType, respectively. Tier 2 black-box evidence,
-// macOS 10.14.4, appkit-early-constants-probe.
+// QUIRK: The string values of the operation and file-type constants are
+// undocumented. recycle/duplicate/link/compress/decompress/encrypt/decrypt/
+// destroy, an empty string, NXDirectoryFileType, app, NXFilesystemFileType and
+// NXShellCommandFileType were read from the exported symbols on macOS 10.14.4
+// and 26.7.3 (identical on both). Tier 2 black-box evidence.
+// Test: tests/appkit-early-constants.m
 NSWorkspaceFileOperationName NSWorkspaceLinkOperation = @"link";
 NSWorkspaceFileOperationName NSWorkspaceCompressOperation = @"compress";
 NSWorkspaceFileOperationName NSWorkspaceDecompressOperation = @"decompress";

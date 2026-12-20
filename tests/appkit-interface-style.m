@@ -50,32 +50,62 @@ int main(void)
         CHECK([NSInterfaceStyleDefault isEqualToString:@"NSInterfaceStyle"],
               "NSInterfaceStyleDefault has its historical key value");
 
+        // test_quirk_interface_style_for_key_is_always_macintosh: on macOS
+        // 10.14.4 and 26.7.3 the function ignores its arguments and the
+        // defaults (the documented precedence is not observable).
         [defaults removeObjectForKey:specificKey];
         [defaults removeObjectForKey:NSInterfaceStyleDefault];
         CHECK(NSInterfaceStyleForKey(nil, nil) == NSMacintoshInterfaceStyle,
               "nil key and responder use the Mac style");
+        CHECK(NSInterfaceStyleForKey(specificKey, nil) == NSMacintoshInterfaceStyle,
+              "a non-nil key with no default uses the Mac style");
+        CHECK(NSInterfaceStyleForKey(NSInterfaceStyleDefault, nil) == NSMacintoshInterfaceStyle,
+              "the global default key itself uses the Mac style");
 
-        [defaults setInteger:NSWindows95InterfaceStyle forKey:specificKey];
-        CHECK(NSInterfaceStyleForKey(specificKey, nil) == NSWindows95InterfaceStyle,
-              "a key-specific default is honored");
-
-        [defaults setInteger:NSNextStepInterfaceStyle forKey:NSInterfaceStyleDefault];
-        CHECK(NSInterfaceStyleForKey(@"NoSuchStyleDefault", nil) == NSNextStepInterfaceStyle,
-              "a missing key falls back to the global style default");
+        NSArray *values = @[ @0, @1, @2, @3, @4, @(-1),
+                             @"0", @"1", @"2", @"3",
+                             @"NSMacintoshInterfaceStyle",
+                             @"NSWindows95InterfaceStyle",
+                             @"NSNextStepInterfaceStyle",
+                             @"macintosh", @"windows", @"nextstep",
+                             @"garbage", @"" ];
+        for (id value in values) {
+            [defaults setObject:value forKey:NSInterfaceStyleDefault];
+            [defaults setObject:value forKey:specificKey];
+            CHECK(NSInterfaceStyleForKey(nil, nil) == NSMacintoshInterfaceStyle,
+                  "a global default never changes the answer");
+            CHECK(NSInterfaceStyleForKey(specificKey, nil) == NSMacintoshInterfaceStyle,
+                  "a per-key default never changes the answer");
+            CHECK(NSInterfaceStyleForKey(NSInterfaceStyleDefault, nil) == NSMacintoshInterfaceStyle,
+                  "the global key never changes the answer");
+        }
 
         NSResponder *base = [[[NSResponder alloc] init] autorelease];
         CHECK([base interfaceStyle] == NSNoInterfaceStyle,
               "NSResponder has no explicit style by default");
-        [base setInterfaceStyle:NSWindows95InterfaceStyle];
-        CHECK([base interfaceStyle] == NSNoInterfaceStyle,
-              "the base NSResponder setter is a no-op");
+        for (NSUInteger style = 0; style <= 4; style++) {
+            [base setInterfaceStyle:style];
+            CHECK([base interfaceStyle] == NSNoInterfaceStyle,
+                  "the base NSResponder setter is a no-op");
+            CHECK(NSInterfaceStyleForKey(specificKey, base) == NSMacintoshInterfaceStyle,
+                  "a plain responder does not change the answer");
+        }
+
+        NSView *view = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)] autorelease];
+        CHECK([view interfaceStyle] == NSNoInterfaceStyle, "a view has no explicit style");
+        CHECK(NSInterfaceStyleForKey(nil, view) == NSMacintoshInterfaceStyle,
+              "a view responder uses the Mac style");
 
         EarlyStyleResponder *responder = [[[EarlyStyleResponder alloc] init] autorelease];
-        [responder setInterfaceStyle:NSMacintoshInterfaceStyle];
-        CHECK([responder interfaceStyle] == NSMacintoshInterfaceStyle,
-              "a responder subclass can round-trip its style");
-        CHECK(NSInterfaceStyleForKey(specificKey, responder) == NSMacintoshInterfaceStyle,
-              "a responder's explicit style overrides defaults");
+        for (NSUInteger style = 0; style <= 5; style++) {
+            [responder setInterfaceStyle:style];
+            CHECK([responder interfaceStyle] == style,
+                  "a responder subclass can round-trip its style");
+            CHECK(NSInterfaceStyleForKey(specificKey, responder) == NSMacintoshInterfaceStyle,
+                  "a responder's own style does not change the answer");
+            CHECK(NSInterfaceStyleForKey(nil, responder) == NSMacintoshInterfaceStyle,
+                  "a responder's own style does not change the answer (nil key)");
+        }
 
         if (savedSpecific != nil)
             [defaults setObject:savedSpecific forKey:specificKey];
