@@ -311,14 +311,24 @@ static void testArchiving(void) {
           "a decoded row and column have no cells and default sizes");
 }
 
+// An exception escaping a test counts as one failure, so the later tests still run.
+static void run(const char *name, void (*test)(void)) {
+    @try {
+        test();
+    } @catch (NSException *e) {
+        printf("FAIL %s: raised %s: %s\n", name, [[e name] UTF8String], [[e reason] UTF8String]);
+        failures++;
+    }
+}
+
 int main(void) {
     @autoreleasepool {
-        testCreation();
-        testDefaults();
-        testRowsAndColumns();
-        testOwnership();
-        testMerge();
-        testArchiving();
+        run("testCreation", testCreation);
+        run("testDefaults", testDefaults);
+        run("testRowsAndColumns", testRowsAndColumns);
+        run("testOwnership", testOwnership);
+        run("testMerge", testMerge);
+        run("testArchiving", testArchiving);
     }
     if (failures) {
         printf("%d failures\n", failures);
