@@ -2089,6 +2089,13 @@ CGFloat CTFontGetSbixImageSizeForGlyphAndContentsScale(CTFontRef font, const CGG
     return 0;
 }
 
+CGImageRef CTFontCopyImageForGlyph(CTFontRef font, CGGlyph glyph, CFDictionaryRef options)
+{
+    // Test: tests/coretext-copy-image-for-glyph.c
+    // macOS returned NULL for an outline glyph (probe X58), and Darling draws no bitmap glyphs.
+    return NULL;
+}
+
 CGFloat CTFontGetAccessibilityBoldWeightOfWeight(CGFloat weight)
 {
     // The weight each named weight becomes, read from this function on macOS

@@ -111,6 +111,9 @@ CORETEXT_EXPORT const CFStringRef kCTUIFontTextStyleTallBody;
 // Content size categories.
 CORETEXT_EXPORT const CFStringRef kCTFontContentSizeCategoryL;
 
+// A table of weights, read by Xcode (see constants.c).
+CORETEXT_EXPORT const double kCTFontDefaultWeights[23];
+
 // Weights (the scale of kCTFontWeightTrait).
 CORETEXT_EXPORT const CGFloat kCTFontWeightUltraLight;
 CORETEXT_EXPORT const CGFloat kCTFontWeightThin;
@@ -224,6 +227,11 @@ CORETEXT_EXPORT CFBitVectorRef CTFontCopyGlyphCoverageForFeature(CTFontRef font,
 // scale; 0 when the glyph has none.
 CORETEXT_EXPORT CGFloat CTFontGetSbixImageSizeForGlyphAndContentsScale(CTFontRef font, const CGGlyph glyph,
                                                                        CGFloat contentsScale);
+
+// The image of a glyph as a CGImage, for the font's bitmap (sbix, color) glyphs. Darling draws no bitmap glyphs, so
+// there is no image: NULL. macOS also returned NULL for a plain outline glyph, for an invalid glyph and for a NULL font
+// (probe X58). The dictionary holds options that no caller of Darling's has been seen to pass.
+CORETEXT_EXPORT CGImageRef CTFontCopyImageForGlyph(CTFontRef font, CGGlyph glyph, CFDictionaryRef options);
 
 // The weight that text of a weight is drawn in when the Bold Text
 // accessibility setting is on.

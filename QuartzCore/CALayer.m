@@ -849,7 +849,8 @@ static void unuseSurfaceContents(id contents) {
     NS_EXTRA(CALayer, self)->_sublayerTransform = CATransform3DIdentity;
     NS_EXTRA(CALayer, self)->_minificationFilter = kCAFilterLinear;
     NS_EXTRA(CALayer, self)->_magnificationFilter = kCAFilterLinear;
-    NS_EXTRA(CALayer, self)->_animations = [[NSMutableDictionary alloc] init];
+    NS_EXTRA(CALayer, self)->_animations = nil;
+    NS_EXTRA(CALayer, self)->_hasAnimations = NO;
     NS_EXTRA(CALayer, self)->_speed = 1;
     NS_EXTRA(CALayer, self)->_fillMode = [kCAFillModeRemoved copy];
     // QUIRK: a new layer has contentsSwizzle "RGBA", contentsScaling "stretch" and a white
@@ -2130,6 +2131,16 @@ static CFTimeInterval layerTimeFromAbsolute(CALayer *layer, CFTimeInterval time)
     [self setNeedsDisplay];
 }
 
+static inline void updateHasAnimationsLocked(CALayer *self) {
+    NSMutableDictionary *animations = NS_EXTRA(CALayer, self)->_animations;
+    BOOL has = animations != nil && [animations count] > 0;
+    __atomic_store_n(&NS_EXTRA(CALayer, self)->_hasAnimations, has, __ATOMIC_RELEASE);
+}
+
+- (BOOL) _hasAnyAnimations {
+    return __atomic_load_n(&NS_EXTRA(CALayer, self)->_hasAnimations, __ATOMIC_ACQUIRE);
+}
+
 - (NSMutableDictionary *) _animationEntriesCreatingIfNeeded: (BOOL) create {
     NSMutableDictionary *entries = objc_getAssociatedObject(self, &CALayerAnimationEntriesKey);
     if (entries == nil && create) {
@@ -2140,6 +2151,8 @@ static CFTimeInterval layerTimeFromAbsolute(CALayer *layer, CFTimeInterval time)
 }
 
 - (BOOL) _hasActiveAnimations {
+    if (![self _hasAnyAnimations])
+        return NO;
     @synchronized(self) {
         NSMutableDictionary *entries = objc_getAssociatedObject(self, &CALayerAnimationEntriesKey);
         for (_CALayerAnimationEntry *entry in [entries allValues]) {
@@ -2184,6 +2197,7 @@ static CFTimeInterval layerTimeFromAbsolute(CALayer *layer, CFTimeInterval time)
             if ([entry->_animation isRemovedOnCompletion]) {
                 [entries removeObjectForKey: key];
                 [NS_EXTRA(CALayer, self)->_animations removeObjectForKey: key];
+                updateHasAnimationsLocked(self);
             }
             shouldStop = YES;
         }
@@ -2230,7 +2244,10 @@ static CFTimeInterval layerTimeFromAbsolute(CALayer *layer, CFTimeInterval time)
             [NS_EXTRA(CALayer, self)->_animations removeObjectForKey: normalizedKey];
         }
         [entries setObject: entry forKey: normalizedKey];
+        if (NS_EXTRA(CALayer, self)->_animations == nil)
+            NS_EXTRA(CALayer, self)->_animations = [[NSMutableDictionary alloc] init];
         [NS_EXTRA(CALayer, self)->_animations setObject: animation forKey: normalizedKey];
+        updateHasAnimationsLocked(self);
         if (NS_EXTRA(CALayer, self)->_context != nil) {
             NSArray *holds = [CATransaction _holdsForAnimation];
             if (holds != nil)
@@ -2246,7 +2263,7 @@ static CFTimeInterval layerTimeFromAbsolute(CALayer *layer, CFTimeInterval time)
 }
 
 - (CAAnimation *) animationForKey: (NSString *) key {
-    if (key == nil)
+    if (key == nil || ![self _hasAnyAnimations])
         return nil;
     @synchronized(self) {
         return [NS_EXTRA(CALayer, self)->_animations objectForKey: key];
@@ -2254,12 +2271,15 @@ static CFTimeInterval layerTimeFromAbsolute(CALayer *layer, CFTimeInterval time)
 }
 
 - (void) removeAllAnimations {
+    if (![self _hasAnyAnimations])
+        return;
     NSArray *allEntries = nil;
     @synchronized(self) {
         NSMutableDictionary *entries = objc_getAssociatedObject(self, &CALayerAnimationEntriesKey);
         allEntries = [[entries allValues] copy];
         [entries removeAllObjects];
         [NS_EXTRA(CALayer, self)->_animations removeAllObjects];
+        updateHasAnimationsLocked(self);
     }
     for (_CALayerAnimationEntry *entry in allEntries)
         [entry notifyDidStopFinished: NO];
@@ -2267,7 +2287,7 @@ static CFTimeInterval layerTimeFromAbsolute(CALayer *layer, CFTimeInterval time)
 }
 
 - (void) removeAnimationForKey: (NSString *) key {
-    if (key == nil)
+    if (key == nil || ![self _hasAnyAnimations])
         return;
     _CALayerAnimationEntry *entry = nil;
     @synchronized(self) {
@@ -2276,6 +2296,7 @@ static CFTimeInterval layerTimeFromAbsolute(CALayer *layer, CFTimeInterval time)
         if (entry != nil)
             [entries removeObjectForKey: key];
         [NS_EXTRA(CALayer, self)->_animations removeObjectForKey: key];
+        updateHasAnimationsLocked(self);
     }
     if (entry != nil) {
         [entry notifyDidStopFinished: NO];
@@ -2284,8 +2305,10 @@ static CFTimeInterval layerTimeFromAbsolute(CALayer *layer, CFTimeInterval time)
 }
 
 - (NSArray *) animationKeys {
+    if (![self _hasAnyAnimations])
+        return [NSArray array];
     @synchronized(self) {
-        return [NS_EXTRA(CALayer, self)->_animations allKeys];
+        return [NS_EXTRA(CALayer, self)->_animations allKeys] ?: [NSArray array];
     }
 }
 

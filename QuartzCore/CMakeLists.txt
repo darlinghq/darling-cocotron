@@ -25,10 +25,12 @@ set(QuartzCore_sources
 	CAAnimationGroup.m
 	CAAnimation.m
 	CADisplay.m
+	CADisplayMode.m
 	CADisplayLink.m
 	CAPackage.m
 	CAState.m
 	CAStateController.m
+	CAWindowServer.m
 	CABase.m
 	CABasicAnimation.m
 	CAKeyframeAnimation.m

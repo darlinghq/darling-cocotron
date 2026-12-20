@@ -141,7 +141,7 @@ static const CGFloat NSTextFinderBarButtonWidth = 88;
 // Shows or hides the replace row; the bar is as high as its rows.
 - (void) setReplaceVisible: (BOOL) visible {
     _replaceVisible = visible;
-    for (NSView *view in @[ _replaceField, _replaceButton, _replaceAllButton ])
+    for (NSView *view in [NSArray arrayWithObjects: _replaceField, _replaceButton, _replaceAllButton, nil])
         [view setHidden: !visible];
     NSRect frame = [self frame];
     frame.size.height = NSTextFinderBarRowHeight * (visible ? 2 : 1);
