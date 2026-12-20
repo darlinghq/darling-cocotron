@@ -1014,13 +1014,25 @@ static NSString *IdentityKey(id item, NSLayoutAttribute attribute, NSLayoutRelat
     if (center)
         [self _list: nil attribute: NSLayoutAttributeNotAnAttribute relatedBy: NSLayoutRelationEqual view: view side: axis->center
                 guide: [first _guide] constant: 0 priority: NSLayoutPriorityRequired identifier: axis->centering];
-    // None: in a line wider than the view the two sizings tie, so its position is the solver's (unprobed, Mac probe X66).
     if (!nearPinned)
         [self _hold: view side: axis->near item: start attribute: startAttribute line: first inside: NSLayoutRelationLessThanOrEqual
             identifier: axis->nearContainment from: first to: last visible: visible axis: axis];
     if (!farPinned)
         [self _hold: view side: axis->far item: nil attribute: NSLayoutAttributeNotAnAttribute line: last
              inside: NSLayoutRelationGreaterThanOrEqual identifier: axis->farContainment from: first to: last visible: visible axis: axis];
+    // QUIRK: None lists no position; in a line larger than the view macOS solves it to the line's far end (X66 items 1-3:
+    // a 40 wide view at 80 in a 120 column, at the bottom of a 60 high row; X58 Q:275). Unlisted here, in the 249.5
+    // tier: inside the containments it can always be met, fixes only the None view's free position, and at weight
+    // 1e-6 costs nothing else. D8: a laid-out grid switched to right-to-left keeps its frames on macOS (X66) and, after
+    // an update, mirrors only the cells of later columns (X67 item 4: b and d at -5); Darling mirrors every cell, as
+    // macOS does for a grid created right-to-left (X67 item 4).
+    if (none) {
+        NSLayoutConstraint *far = [NSLayoutConstraint constraintWithItem: [last _guide] attribute: axis->far relatedBy: NSLayoutRelationEqual
+                                                                  toItem: view attribute: axis->far multiplier: 1 constant: 0];
+
+        [far _setTierWeight: 1e-6];
+        [self _addEngineConstraint: far priority: SettledHugPriority];
+    }
 }
 
 // An explicit size fixes the line (X58 Q:384-413); a line with no content view gets size 0 (X60 S:21), shown for an

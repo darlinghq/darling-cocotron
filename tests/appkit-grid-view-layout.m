@@ -405,6 +405,59 @@ static void testHiddenLineSpacing(void) {
     expectFitting(grid, 10, 65, "first row hidden: the padded row 1 starts the grid");
 }
 
+// The identifiers and relations of the grid's constraints naming the view, sorted, as "identifier:relation".
+static NSString *shapeOf(NSGridView *grid, NSView *view) {
+    NSMutableArray *found = [NSMutableArray array];
+
+    for (NSLayoutConstraint *c in [grid constraints])
+        if ([c secondItem] == view)
+            [found addObject: [NSString stringWithFormat: @"%@:%ld", [c identifier], (long) [c relation]]];
+    return [[found sortedArrayUsingSelector: @selector(compare:)] componentsJoinedByString: @" "];
+}
+
+// X66: a 40x20 and b 200x20 in one row, spacing 0, column 0 120 wide; `rowHeight` 0 leaves the row content-sized.
+static NSGridView *x66Grid(SizedView **a, SizedView **b, NSGridCellPlacement x, NSGridCellPlacement y, CGFloat rowHeight) {
+    NSGridView *grid = [NSGridView gridViewWithViews: @[ @[ *a = sized(40, 20, @"a"), *b = sized(200, 20, @"b") ] ]];
+
+    [grid setRowSpacing: 0];
+    [grid setColumnSpacing: 0];
+    [[grid columnAtIndex: 0] setWidth: 120];
+    if (rowHeight > 0)
+        [[grid rowAtIndex: 0] setHeight: rowHeight];
+    [[grid cellAtColumnIndex: 0 rowIndex: 0] setXPlacement: x];
+    [[grid cellAtColumnIndex: 0 rowIndex: 0] setYPlacement: y];
+    [host(grid, 400, 300, NO) layoutSubtreeIfNeeded];
+    return grid;
+}
+
+// X66 items 1-3: None lists only the containments (no sizing on a fixed line) and solves to the line's far end.
+static void testNoneGoesToTheFarEnd(void) {
+    SizedView *a, *b;
+    NSGridView *grid = x66Grid(&a, &b, NSGridCellPlacementNone, NSGridCellPlacementInherited, 0);
+
+    expectCount(grid, 12, "item 1");
+    expect([shapeOf(grid, a) isEqualToString: @"GridView.bottom_containment:1 GridView.leading_containment:-1 GridView.row_sizing:-1 "
+                                              @"GridView.trailing_containment:1 GridView_top_placement:0"], "item 1 shape: %s", [shapeOf(grid, a) UTF8String]);
+    expectFrame(a, 80, 0, 40, 20, "item 1: x None, a at the trailing end of the 120 column");
+    expectFrame(b, 120, 0, 200, 20, "item 1: b");
+
+    grid = x66Grid(&a, &b, NSGridCellPlacementInherited, NSGridCellPlacementNone, 60);
+    expectCount(grid, 11, "item 2");
+    expect([shapeOf(grid, a) isEqualToString: @"GridView.bottom_containment:1 GridView.top_containment:-1 GridView.trailing_containment:1 "
+                                              @"GridView_leading_placement:0"], "item 2 shape: %s", [shapeOf(grid, a) UTF8String]);
+    expectFrame(a, 0, 0, 40, 20, "item 2: y None, a at the bottom of the 60 row");
+    expectFrame(b, 120, 40, 200, 20, "item 2: b at the top");
+
+    grid = x66Grid(&a, &b, NSGridCellPlacementInherited, NSGridCellPlacementInherited, 60);
+    expectFrame(a, 0, 40, 40, 20, "item 2b control: a at the top");
+
+    grid = x66Grid(&a, &b, NSGridCellPlacementNone, NSGridCellPlacementNone, 60);
+    expectCount(grid, 11, "item 3");
+    expect([shapeOf(grid, a) isEqualToString: @"GridView.bottom_containment:1 GridView.leading_containment:-1 GridView.top_containment:-1 "
+                                              @"GridView.trailing_containment:1"], "item 3 shape: %s", [shapeOf(grid, a) UTF8String]);
+    expectFrame(a, 80, 0, 40, 20, "item 3: both None, a at the far corner");
+}
+
 static void run(const char *name, void (*test)(void)) {
     printf("test: %s\n", name);
     @try {
@@ -428,6 +481,7 @@ int main(void) {
         run("testSizes", testSizes);
         run("testHiddenLines", testHiddenLines);
         run("testHiddenLineSpacing", testHiddenLineSpacing);
+        run("testNoneGoesToTheFarEnd", testNoneGoesToTheFarEnd);
     }
     printf("%s (%d failures)\nrc=%d\n", failures ? "FAIL" : "PASS", failures, failures ? 1 : 0);
     return failures ? 1 : 0;
