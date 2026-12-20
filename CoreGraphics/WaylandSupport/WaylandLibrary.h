@@ -66,6 +66,7 @@
     X(wl_proxy_marshal_array_flags)                                            \
     X(wl_proxy_add_dispatcher)                                                 \
     X(wl_proxy_get_user_data)                                                  \
+    X(wl_proxy_set_user_data)                                                  \
     X(wl_proxy_get_version)                                                    \
     X(wl_proxy_destroy)
 

@@ -229,8 +229,12 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     if (!_surface && !_invalidated) {
         // The wl_surface is the window system window's; this window listens to what it says of the outputs.
         _surface = (struct wl_proxy *) [_cgsWindow nativeWindow];
-        if (_surface != NULL)
+        if (_surface != NULL) {
+            // Fails when the surface already has the dispatcher (CoreGraphics kept the surface because it could not make a
+            // new one, see -prepareSurfaceForRole:); the owner is set either way.
             WL.wl_proxy_add_dispatcher(_surface, ELFCALLS_STRIP(WaylandDispatch), (void *) (uintptr_t) WaylandObjectSurface, self);
+            WL.wl_proxy_set_user_data(_surface, self);
+        }
         // The window system window makes the fractional-scale and viewport objects of the surface, which it also shows the
         // backing through; asking for the preferred scale makes them.
         [_cgsWindow toplevelPreferredScale120];
@@ -426,6 +430,10 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     // The surface is the window system window's: it is destroyed with that window, or when it makes another (which also
     // ends its fractional-scale and viewport objects).
     [[_display renderManager] destroySurface: _surface];
+    // The wl_surface is CoreGraphics', and can outlive this window (it is destroyed with its window system
+    // window): events already queued for it (wl_surface.enter and .leave) must not reach a freed window.
+    if (_surface != NULL)
+        WL.wl_proxy_set_user_data(_surface, NULL);
     _surface = NULL;
     _surfaceCommitted = NO;
 }

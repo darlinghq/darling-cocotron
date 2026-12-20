@@ -137,6 +137,10 @@ int WaylandDispatch(const void *kind, void *proxy, uint32_t opcode,
     id object = (id) WL.wl_proxy_get_user_data(proxy);
     WaylandObjectKind objectKind = (WaylandObjectKind) (uintptr_t) kind;
 
+    // The owner cleared the user data when it let go of the proxy: the event is for nobody.
+    if (object == nil)
+        return 0;
+
     // An exception can't unwind through libwayland's native frames.
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     {
