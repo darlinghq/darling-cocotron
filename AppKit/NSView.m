@@ -4380,13 +4380,20 @@ display_subviews:
 }
 
 // A pass that draws a view can dirty another one already passed over in the walk (and marks the ancestors again), and the
-// window's display must serve it in the same pass (macOS observation P58). A view's own request is cleared when it has drawn,
-// so it ends the loop; two views that dirty each other keep it running, as they keep macOS redrawing.
+// window's display must serve it in the same pass (macOS observation P58). A view's own request ends the loop because it
+// is erased twice: its invalid rects are removed after the recursion (removeRectFromInvalidInVisibleRect) and
+// clearNeedsDisplay runs after its display. Two views that dirty each other would keep the loop running, as P58 saw for
+// unshown and alpha-0 windows; visible windows are unobserved (P59). The bound exists so that a visible window never freezes
+// the main thread inside the pass (flush disabled, no events); 64 is far above what a backward chain needs (a 12-view one
+// takes about 6). What is still dirty after the bound stays marked: the one chained cycle after an outside request draws it, and after that it waits for the next outside request (an event), a bounded cost of about 2x64 walks per event.
 // Test: tests/appkit-window-display-request-in-pass.m
 - (void) _displayIfNeededUntilSettled {
-    do {
+    static const int kMaxSettlingPasses = 64;
+    for (int pass = 0; pass < kMaxSettlingPasses; ++pass) {
         [self displayIfNeeded];
-    } while ([self needsDisplay] || NS_EXTRA(NSView, self)->_hasDescendantNeedsDisplay);
+        if (![self needsDisplay] && !NS_EXTRA(NSView, self)->_hasDescendantNeedsDisplay)
+            break;
+    }
 }
 
 - (void) displayIfNeededInRect: (NSRect) rect {
