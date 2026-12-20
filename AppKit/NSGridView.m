@@ -137,7 +137,6 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
 
     _contentView = nil;
     // The view stays a subview of the grid view, as macOS leaves it, with whatever hidden state it has.
-    _hiddenByGrid = NO;
     objc_setAssociatedObject(self, &naturalSizesKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [old release];
 }
@@ -194,7 +193,7 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
     [[_row gridView] _arrangementChanged];
 }
 
-// Stored and returned; the grid view places content views by frames and does not install them.
+// Stored and returned; the grid view does not install them.
 - (void) setCustomPlacementConstraints: (NSArray *) constraints {
     if (constraints == _customPlacementConstraints)
         return;
@@ -353,8 +352,7 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
 // alignment (1) and 6 points of row and column spacing; those of a new row, column and cell read
 // inherited (0). The documentation gives no defaults. Evidence: black-box observation of the
 // properties of a new grid view, row, column and cell on macOS 26.1 (tier 2; probe P21 of the
-// research notes). Where cells land for those values is implemented from the documented meaning of
-// the placements, not observed.
+// research notes).
 // Test: tests/appkit-grid-view.m (testDefaults, quirk defaults)
 static const CGFloat DefaultSpacing = 6;
 
@@ -432,20 +430,6 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
-@interface NSGridCell (NSGridViewLayout)
-- (BOOL) _hiddenByGrid;
-- (void) _setHiddenByGrid: (BOOL) hidden;
-@end
-
-@implementation NSGridCell (NSGridViewLayout)
-- (BOOL) _hiddenByGrid {
-    return _hiddenByGrid;
-}
-
-- (void) _setHiddenByGrid: (BOOL) hidden {
-    _hiddenByGrid = hidden;
-}
-@end
 // The grid view keeps its rows, and each row keeps the cells of its columns, so a column is only
 // an entry of the grid view's list. Row and column changes that start while the grid view is
 // arranging (a creation method adding many) arrange once, at the end.
@@ -607,8 +591,7 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
 - (void) _arrangementChanged {
     if (_arranging)
         return;
-    [self setNeedsLayout: YES];
-    [self _arrange];
+    [self setNeedsUpdateConstraints: YES];
 }
 
 // NSNull and the empty content view leave their cell empty.
@@ -849,318 +832,6 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
         }
     [merged _setColumnSpan: hRange.length rowSpan: vRange.length];
     [self _arrangementChanged];
-}
-
-#pragma mark - Layout
-
-// The visible columns (rows) a cell covers: the first and last index, or -1 when all are hidden.
-- (void) _visibleColumnsOfCell: (NSGridCell *) cell metrics: (const GridMetrics *) m first: (NSInteger *) first last: (NSInteger *) last {
-    NSInteger column = [self indexOfColumn: [cell column]], i;
-
-    *first = *last = -1;
-    for (i = column; i < column + [cell _columnSpan]; i++)
-        if (m->columnVisible[i]) {
-            if (*first < 0)
-                *first = i;
-            *last = i;
-        }
-}
-
-- (void) _visibleRowsOfCell: (NSGridCell *) cell metrics: (const GridMetrics *) m first: (NSInteger *) first last: (NSInteger *) last {
-    NSInteger row = [self indexOfRow: [cell row]], i;
-
-    *first = *last = -1;
-    for (i = row; i < row + [cell _rowSpan]; i++)
-        if (m->rowVisible[i]) {
-            if (*first < 0)
-                *first = i;
-            *last = i;
-        }
-}
-
-// The length of the area between the content boxes of two visible columns or rows.
-static CGFloat SpanLength(const CGFloat *start, const CGFloat *length, NSInteger first, NSInteger last) {
-    return start[last] + length[last] - start[first];
-}
-
-// Fills the metrics: each visible column's width is its set width or what its widest cell needs,
-// each row's height likewise (with its baseline-aligned cells' extents), then columns and rows are
-// laid out from the top-leading corner, spacing apart. A cell that spans lines widens the last
-// content-sized one it covers if the lines are too small for it.
-- (void) _measure: (GridMetrics *) m {
-    NSInteger columns = [self numberOfColumns], rows = [self numberOfRows], column, row, pass;
-
-    GridMetricsInit(m, columns, rows);
-    for (column = 0; column < columns; column++) {
-        NSGridColumn *line = [_gridColumns objectAtIndex: column];
-
-        m->columnVisible[column] = ![line isHidden];
-        m->width[column] = m->columnVisible[column] && [line width] != NSGridViewSizeForContent ? [line width] : 0;
-    }
-    for (row = 0; row < rows; row++) {
-        NSGridRow *line = [_gridRows objectAtIndex: row];
-
-        m->rowVisible[row] = ![line isHidden];
-        m->height[row] = m->rowVisible[row] && [line height] != NSGridViewSizeForContent ? [line height] : 0;
-    }
-    // Pass 0 takes the cells of one column and one row, pass 1 those that span, whose columns and rows
-    // have their widths and positions by then.
-    for (pass = 0; pass < 2; pass++) {
-        if (pass == 1)
-            [self _positionMetrics: m];
-        for (row = 0; row < rows; row++)
-            for (column = 0; column < columns; column++) {
-                NSGridCell *cell = [self _cellAtColumn: column row: row];
-                NSInteger firstColumn, lastColumn, firstRow, lastRow;
-                NSSize natural;
-
-                if ([cell row] != [_gridRows objectAtIndex: row] || [cell column] != [_gridColumns objectAtIndex: column] ||
-                    [cell contentView] == nil || [cell contentView] == [NSGridCell emptyContentView])
-                    continue;
-                [self _visibleColumnsOfCell: cell metrics: m first: &firstColumn last: &lastColumn];
-                [self _visibleRowsOfCell: cell metrics: m first: &firstRow last: &lastRow];
-                if (firstColumn < 0 || firstRow < 0)
-                    continue;
-                natural = NaturalSize(cell);
-                if (pass == 0)
-                    [self _measureSingleCell: cell natural: natural column: column row: row metrics: m];
-                else
-                    [self _measureSpanningCell: cell natural: natural columns: firstColumn to: lastColumn rows: firstRow to: lastRow metrics: m];
-            }
-    }
-    [self _positionMetrics: m];
-}
-
-- (void) _measureSingleCell: (NSGridCell *) cell natural: (NSSize) natural column: (NSInteger) column row: (NSInteger) row metrics: (GridMetrics *) m {
-    NSView *view = [cell contentView];
-
-    if ([cell _columnSpan] == 1 && [[_gridColumns objectAtIndex: column] width] == NSGridViewSizeForContent)
-        m->width[column] = MAX(m->width[column], natural.width);
-    if ([cell _rowSpan] != 1)
-        return;
-    switch (ResolveAlignment(cell, [_gridRows objectAtIndex: row], _rowAlignment)) {
-    case NSGridRowAlignmentFirstBaseline: {
-        CGFloat ascent = MIN(MAX([view firstBaselineOffsetFromTop], 0), natural.height);
-
-        m->firstAscent[row] = MAX(m->firstAscent[row], ascent);
-        m->firstDescent[row] = MAX(m->firstDescent[row], natural.height - ascent);
-        break;
-    }
-    case NSGridRowAlignmentLastBaseline: {
-        CGFloat descent = MIN(MAX([view lastBaselineOffsetFromBottom], 0), natural.height);
-
-        m->lastAscent[row] = MAX(m->lastAscent[row], natural.height - descent);
-        m->lastDescent[row] = MAX(m->lastDescent[row], descent);
-        break;
-    }
-    default:
-        if ([[_gridRows objectAtIndex: row] height] == NSGridViewSizeForContent)
-            m->height[row] = MAX(m->height[row], natural.height);
-    }
-    if ([[_gridRows objectAtIndex: row] height] == NSGridViewSizeForContent)
-        m->height[row] = MAX(m->height[row], MAX(m->firstAscent[row] + m->firstDescent[row], m->lastAscent[row] + m->lastDescent[row]));
-}
-
-- (void) _measureSpanningCell: (NSGridCell *) cell natural: (NSSize) natural columns: (NSInteger) firstColumn to: (NSInteger) lastColumn
-                         rows: (NSInteger) firstRow to: (NSInteger) lastRow metrics: (GridMetrics *) m {
-    NSInteger line;
-
-    if ([cell _columnSpan] > 1) {
-        CGFloat missing = natural.width - SpanLength(m->left, m->width, firstColumn, lastColumn);
-
-        for (line = lastColumn; missing > 0 && line >= firstColumn; line--)
-            if (m->columnVisible[line] && [[_gridColumns objectAtIndex: line] width] == NSGridViewSizeForContent) {
-                m->width[line] += missing;
-                [self _positionMetrics: m];
-                break;
-            }
-    }
-    if ([cell _rowSpan] > 1) {
-        CGFloat missing = natural.height - SpanLength(m->top, m->height, firstRow, lastRow);
-
-        for (line = lastRow; missing > 0 && line >= firstRow; line--)
-            if (m->rowVisible[line] && [[_gridRows objectAtIndex: line] height] == NSGridViewSizeForContent) {
-                m->height[line] += missing;
-                [self _positionMetrics: m];
-                break;
-            }
-    }
-}
-
-// Where each visible column and row's content box starts, and the size of all of them.
-- (void) _positionMetrics: (GridMetrics *) m {
-    CGFloat offset = 0;
-    BOOL first = YES;
-    NSInteger line;
-
-    for (line = 0; line < m->columns; line++) {
-        NSGridColumn *column = [_gridColumns objectAtIndex: line];
-
-        if (!m->columnVisible[line])
-            continue;
-        offset += (first ? 0 : _columnSpacing) + [column leadingPadding];
-        m->left[line] = offset;
-        offset += m->width[line] + [column trailingPadding];
-        first = NO;
-    }
-    m->size.width = offset;
-    offset = 0;
-    first = YES;
-    for (line = 0; line < m->rows; line++) {
-        NSGridRow *row = [_gridRows objectAtIndex: line];
-
-        if (!m->rowVisible[line])
-            continue;
-        offset += (first ? 0 : _rowSpacing) + [row topPadding];
-        m->top[line] = offset;
-        offset += m->height[line] + [row bottomPadding];
-        first = NO;
-    }
-    m->size.height = offset;
-}
-
-// Sets the frame of each cell's content view in its area, and hides the views of hidden rows and
-// columns. A cell whose placement is none on an axis keeps its view's frame on that axis.
-- (void) _arrange {
-    GridMetrics m = {0};
-    NSRect bounds = [self bounds];
-    BOOL changed;
-    NSInteger column, row;
-
-    if (_arranging)
-        return;
-    _arranging = YES;
-    @try {
-        [self _measure: &m];
-        for (row = 0; row < m.rows; row++)
-            for (column = 0; column < m.columns; column++) {
-                NSGridCell *cell = [self _cellAtColumn: column row: row];
-                NSGridRow *originRow = [cell row];
-                NSView *view = [cell contentView];
-                NSInteger firstColumn, lastColumn, firstRow, lastRow;
-
-                if (originRow != [_gridRows objectAtIndex: row] || [cell column] != [_gridColumns objectAtIndex: column] ||
-                    view == nil || view == [NSGridCell emptyContentView])
-                    continue;
-                [self _visibleColumnsOfCell: cell metrics: &m first: &firstColumn last: &lastColumn];
-                [self _visibleRowsOfCell: cell metrics: &m first: &firstRow last: &lastRow];
-                [self _hideView: firstColumn < 0 || firstRow < 0 ofCell: cell];
-                if (firstColumn < 0 || firstRow < 0)
-                    continue;
-
-                NSSize natural = NaturalSize(cell);
-                NSRect frame = [view frame];
-                NSRect area = NSMakeRect(m.left[firstColumn], m.top[firstRow], SpanLength(m.left, m.width, firstColumn, lastColumn),
-                                         SpanLength(m.top, m.height, firstRow, lastRow));
-                NSGridCellPlacement x = ResolvePlacement([cell xPlacement], [[cell column] xPlacement], _xPlacement, NSGridCellPlacementLeading);
-                NSGridCellPlacement y = ResolvePlacement([cell yPlacement], [originRow yPlacement], _yPlacement, NSGridCellPlacementTop);
-                NSGridRowAlignment alignment = [cell _rowSpan] == 1 ? ResolveAlignment(cell, originRow, _rowAlignment) : NSGridRowAlignmentNone;
-                CGFloat top = 0, height = natural.height;
-
-                CGFloat left = frame.origin.x - NSMinX(bounds);
-
-                [self _place: x within: area.origin.x length: area.size.width natural: natural.width origin: &left size: &frame.size.width];
-                frame.origin.x = NSMinX(bounds) + left;
-                if (alignment == NSGridRowAlignmentFirstBaseline && y != NSGridCellPlacementFill) {
-                    top = area.origin.y + m.firstAscent[row] - MIN(MAX([view firstBaselineOffsetFromTop], 0), natural.height);
-                } else if (alignment == NSGridRowAlignmentLastBaseline && y != NSGridCellPlacementFill) {
-                    top = area.origin.y + area.size.height - m.lastDescent[row] + MIN(MAX([view lastBaselineOffsetFromBottom], 0), natural.height) - natural.height;
-                } else {
-                    [self _place: y within: area.origin.y length: area.size.height natural: natural.height origin: &top size: &height];
-                }
-                if (y != NSGridCellPlacementNone) {
-                    frame.size.height = height;
-                    frame.origin.y = [self isFlipped] ? NSMinY(bounds) + top : NSMaxY(bounds) - top - height;
-                }
-                if (!NSEqualRects(frame, [view frame]))
-                    [view setFrame: frame];
-                RememberNaturalSize(cell, natural);
-            }
-        changed = !NSEqualSizes(m.size, _naturalSize);
-        _naturalSize = m.size;
-    } @finally {
-        GridMetricsFree(&m);
-        _arranging = NO;
-    }
-    if (changed)
-        [self invalidateIntrinsicContentSize];
-}
-
-// A line placement within the area: leading at its start, trailing at its end, center in the middle,
-// fill the area; none leaves the view as it is (the caller's origin and size stay).
-- (void) _place: (NSGridCellPlacement) placement within: (CGFloat) start length: (CGFloat) length natural: (CGFloat) natural
-         origin: (CGFloat *) origin size: (CGFloat *) size {
-    switch (placement) {
-    case NSGridCellPlacementLeading:
-        *origin = start;
-        *size = natural;
-        break;
-    case NSGridCellPlacementTrailing:
-        *origin = start + length - natural;
-        *size = natural;
-        break;
-    case NSGridCellPlacementCenter:
-        *origin = start + (length - natural) / 2;
-        *size = natural;
-        break;
-    case NSGridCellPlacementFill:
-        *origin = start;
-        *size = length;
-        break;
-    default:
-        break;
-    }
-}
-
-// A view hidden only because its row or column is hidden is shown again with them.
-- (void) _hideView: (BOOL) hide ofCell: (NSGridCell *) cell {
-    NSView *view = [cell contentView];
-
-    if (hide && ![view isHidden]) {
-        [view setHidden: YES];
-        [cell _setHiddenByGrid: YES];
-    } else if (!hide && [cell _hiddenByGrid]) {
-        [view setHidden: NO];
-        [cell _setHiddenByGrid: NO];
-    }
-}
-
-- (NSSize) intrinsicContentSize {
-    GridMetrics m;
-    NSSize size;
-
-    [self _measure: &m];
-    size = m.size;
-    GridMetricsFree(&m);
-    return size;
-}
-
-- (NSSize) fittingSize {
-    return [self intrinsicContentSize];
-}
-
-// -layout of the base class only clears the need for layout, so it comes first: a content view that
-// invalidates its intrinsic size while it is placed asks for another pass.
-- (void) layout {
-    [super layout];
-    [self _arrange];
-}
-
-// The cells' views are placed by the grid view, not by their autoresizing masks.
-- (void) resizeSubviewsWithOldSize: (NSSize) oldSize {
-    for (NSView *view in [self subviews])
-        if ([self cellForView: view] == nil)
-            [view resizeWithOldSuperviewSize: oldSize];
-    [self _arrange];
-}
-
-- (void) _subviewIntrinsicContentSizeDidChange: (NSView *) subview {
-    if ([self cellForView: subview] == nil)
-        return;
-    if (_arranging)
-        [self setNeedsLayout: YES];
-    else
-        [self _arrangementChanged];
 }
 
 @end
