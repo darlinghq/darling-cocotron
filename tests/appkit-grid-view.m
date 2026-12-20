@@ -217,7 +217,7 @@ static void testOwnership(void) {
     NSView *twice = named(@"T");
     NSGridView *same = [NSGridView gridViewWithNumberOfColumns: 2 rows: 1];
     CHECK(raises(NSInvalidArgumentException, ^{ [same addRowWithViews: @[ twice, twice ]]; }), "the same view twice in a row raises");
-    CHECK([[same cellAtColumnIndex: 0 rowIndex: 1] contentView] == twice && [[same cellAtColumnIndex: 1 rowIndex: 1] contentView] == nil,
+    CHECK([same numberOfRows] == 2 && [[same cellAtColumnIndex: 0 rowIndex: 1] contentView] == twice && [[same cellAtColumnIndex: 1 rowIndex: 1] contentView] == nil,
           "the first cell keeps the view, the second is empty");
 
     NSView *taken = named(@"X"), *plain = box(4, 4);

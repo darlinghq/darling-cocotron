@@ -527,7 +527,8 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
 
 // The keys under which an archive holds the rows, columns, cells and settings are not documented,
 // so none is read or written: a decoded grid view has its archived subviews and no rows, and an
-// archive keeps no rows. (The cell, row and column classes likewise decode and encode nothing.)
+// archive keeps no rows. (The row and column classes likewise decode and encode nothing; a cell
+// archives only its content view.)
 - (instancetype) initWithCoder: (NSCoder *) coder {
     if ((self = [super initWithCoder: coder]) != nil)
         [self _setUpGridView];
