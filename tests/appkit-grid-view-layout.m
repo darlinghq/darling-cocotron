@@ -745,6 +745,136 @@ static void testMergedBaselineRow(void) {
            NSMinY([t12 frame]));
 }
 
+static NSLayoutConstraint *leadingOf(NSGridView *grid, NSView *view) {
+    for (NSLayoutConstraint *k in [grid constraints])
+        if ([[k identifier] isEqualToString: @"GridView_leading_placement"] && [k secondItem] == view)
+            return k;
+    return nil;
+}
+
+// X70's 2x2 grid with its labels' alignment sizes, spacing 6: t00 22.5x15, t01 46x33, t10 27x19, t11 16x13.
+static NSGridView *x70Grid(SizedView **t) {
+    t[0] = sized(22.5, 15, @"t00"), t[1] = sized(46, 33, @"t01"), t[2] = sized(27, 19, @"t10"), t[3] = sized(16, 13, @"t11");
+    NSGridView *grid = [NSGridView gridViewWithViews: @[ @[ t[0], t[1] ], @[ t[2], t[3] ] ]];
+
+    [grid setRowSpacing: 6], [grid setColumnSpacing: 6];
+    return grid;
+}
+
+// X70 items 1-2 and chk-out:1-5; X43 p07-out:4-15 (c with no intrinsic size and o in a 300x100 grid).
+static void testCustomPlacementConstraints(void) {
+    for (int item = 0; item < 3; item++) {
+        SizedView *t[4];
+        NSGridView *grid = x70Grid(t);
+        NSView *root = host(grid, 400, 300, NO);
+        NSLayoutConstraint *custom = item == 0 ? [[t[0] leadingAnchor] constraintEqualToAnchor: [grid leadingAnchor] constant: 20]
+                                   : item == 1 ? [[t[0] topAnchor] constraintEqualToAnchor: [grid topAnchor] constant: 20]
+                                               : [[t[1] widthAnchor] constraintEqualToConstant: 80];
+        NSGridCell *cell = [grid cellAtColumnIndex: 0 rowIndex: 0];
+
+        [root layoutSubtreeIfNeeded];
+        expectCount(grid, 24, "X70 before");
+        [cell setCustomPlacementConstraints: @[ custom ]];
+        expect(![custom isActive] && ![[grid constraints] containsObject: custom], "X70 item %d: inactive before the layout", item);
+        [root layoutSubtreeIfNeeded];
+        expect([custom isActive], "X70 item %d: active after the layout", item);
+        expectCount(grid, item == 2 ? 24 : 25, "X70 after");
+        expect([[grid constraints] containsObject: custom] == (item < 2) && [[t[1] constraints] containsObject: custom] == (item == 2),
+               "X70 item %d: listed by the grid view, or by t01 when it names only t01", item);
+        if (item == 0) {
+            expectRow(grid, t[0], @"GridView_leading_placement", grid, NSLayoutAttributeLeading, NSLayoutRelationEqual, NSLayoutAttributeLeading, 1000);
+            expectFrame(t[0], 20, 43, 22.5, 15, "the custom wins: t00 at 20"), expectFrame(t[2], 0, 0, 27, 19, "t10 stays");
+            expectFrame(t[1], 48.5, 25, 46, 33, "t01 after the grown column");
+            [grid setRowSpacing: 7];
+            [root layoutSubtreeIfNeeded];
+            expect([[grid constraints] containsObject: custom] && [custom isActive], "the rebuild keeps the app's custom");
+            [cell setCustomPlacementConstraints: nil];
+            expect(![custom isActive] && ![[grid constraints] containsObject: custom], "cleared: deactivated (chk-out:5)");
+            [root layoutSubtreeIfNeeded];
+            expectFrame(t[0], 0, 44, 22.5, 15, "cleared: t00 back at 0");
+        } else if (item == 1) {
+            expectFrame(t[0], 0, 25, 22.5, 15, "t00's top 20 below the grid view's (X70 item 1b)");
+            expectFrame(t[1], 48 - 15, 27, 46, 33, "t01 lowered with row 0");
+            expectFitting(grid, 79, 60, "X70 item 1b");
+        } else {
+            expectFrame(t[1], 33, 25, 80, 33, "t01 80 wide (X70 item 2)");
+            expectFitting(grid, 113, 58, "X70 item 2");
+        }
+    }
+
+    // X71: a in cell (0,0) of a 2x2 grid with columns 100 wide, spacing 6 (grid 206).
+    for (int item = 0; item < 6; item++) {
+        SizedView *a = sized(9, 16, @"a");
+        NSGridView *grid = [NSGridView gridViewWithViews: @[ @[ a, sized(9, 16, @"b") ], @[ sized(9, 16, @"c"), sized(9, 16, @"d") ] ]];
+        NSView *root = host(grid, 400, 300, NO);
+        NSGridCell *cell = [grid cellAtColumnIndex: 0 rowIndex: 0];
+        static const NSLayoutPriority priorities[] = { 1000, 999, 500 };
+        NSLayoutConstraint *custom = item < 2 ? [[a centerXAnchor] constraintEqualToAnchor: [grid centerXAnchor]]
+                                              : [[a leadingAnchor] constraintEqualToAnchor: [grid leadingAnchor] constant: 20];
+
+        [grid setRowSpacing: 6], [grid setColumnSpacing: 6];
+        [[grid columnAtIndex: 0] setWidth: 100], [[grid columnAtIndex: 1] setWidth: 100];
+        if (item == 0)
+            [cell setXPlacement: NSGridCellPlacementLeading];
+        if (item >= 2 && item < 5)
+            [custom setPriority: priorities[item - 2]];
+        [root layoutSubtreeIfNeeded];
+        NSLayoutConstraint *placement = leadingOf(grid, a);
+        expect(fabs(NSMinX([a frame])) < .01, "X71 item %d: x 0 before the custom", item);
+        [cell setCustomPlacementConstraints: @[ custom ]];
+        [root layoutSubtreeIfNeeded];
+        expect([custom isActive] && [[grid constraints] containsObject: custom] && fabs(NSWidth([grid frame]) - 206) < .01,
+               "X71 item %d: the custom active and listed, the grid 206 wide", item);
+        expectCount(grid, 23, "X71 with a custom");
+        expect(placement != nil && leadingOf(grid, a) == placement && [placement isActive] && [placement priority] == 1000,
+               "X71 item %d: the same leading placement object, active, 1000 (item 3)", item);
+        if (item < 2)
+            expectFrame(a, 0, NSMinY([a frame]), 206, 16, "X71 item 1: a stretched to keep both");
+        else if (item < 5)
+            expect(fabs(NSMinX([a frame]) - (item == 2 ? 20 : 0)) < .01, "X71 item 2: leading + 20 at %g: x %g", priorities[item - 2],
+                   NSMinX([a frame]));
+        else {
+            expect(fabs(NSMinX([a frame]) - 20) < .01, "X71 item 3: x 20 with the custom");
+            [cell setCustomPlacementConstraints: nil];
+            [root layoutSubtreeIfNeeded];
+            expect(leadingOf(grid, a) == placement && fabs(NSMinX([a frame])) < .01, "X71 item 3: cleared, the same placement object");
+            expectCount(grid, 22, "X71 cleared");
+        }
+    }
+
+    for (int none = 0; none < 2; none++) {
+        NSView *c = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 40, 20)] autorelease];
+        NSView *o = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 30, 10)] autorelease];
+        NSGridView *grid = [NSGridView gridViewWithViews: @[ @[ c, o ] ]];
+        NSGridCell *cell = [grid cellAtColumnIndex: 0 rowIndex: 0];
+        NSView *root = host(grid, 300, 100, YES);
+
+        [cell setXPlacement: none ? NSGridCellPlacementNone : NSGridCellPlacementLeading];
+        [cell setCustomPlacementConstraints: @[ [[c widthAnchor] constraintEqualToConstant: 70],
+                                                [[c centerXAnchor] constraintEqualToAnchor: [grid centerXAnchor]] ]];
+        [root layoutSubtreeIfNeeded];
+        expect(fabs(NSWidth([c frame]) - 70) < .01, "p07: the custom width applies: %s", [NSStringFromRect([c frame]) UTF8String]);
+        if (none) {
+            expect(fabs(NSMinX([c frame]) - 115) < .01, "p07 None: the centring applies: %s", [NSStringFromRect([c frame]) UTF8String]);
+            expect(fabs(NSMinX([o frame]) - 191) < .01, "o after c's column: %s", [NSStringFromRect([o frame]) UTF8String]);
+        }
+    }
+
+    SizedView *c = sized(40, 20, @"c"), *other = sized(10, 10, @"other");
+    NSGridView *grid = [NSGridView gridViewWithViews: @[ @[ c ] ]];
+    NSGridCell *cell = [grid cellAtColumnIndex: 0 rowIndex: 0];
+    NSLayoutConstraint *kept = [[c widthAnchor] constraintEqualToConstant: 12];
+
+    [grid addSubview: other];
+    [cell setCustomPlacementConstraints: @[ [[other widthAnchor] constraintEqualToConstant: 50] ]];
+    expect([[cell customPlacementConstraints] count] == 1, "one naming another view: stored (p07-out:12)");
+    [cell setCustomPlacementConstraints: @[ kept ]];
+    [cell setContentView: nil];
+    expect([[cell customPlacementConstraints] count] == 1 && ![kept isActive], "kept when the cell loses its view (p07-out:14)");
+    [cell setCustomPlacementConstraints: nil];
+    expect([[cell customPlacementConstraints] count] == 0, "nil clears them (p07-out:15)");
+}
+
 static void run(const char *name, void (*test)(void)) {
     printf("test: %s\n", name);
     @try {
@@ -774,6 +904,7 @@ int main(void) {
         run("testKeptAreaConstraint", testKeptAreaConstraint);
         run("testBaselines", testBaselines);
         run("testMergedBaselineRow", testMergedBaselineRow);
+        run("testCustomPlacementConstraints", testCustomPlacementConstraints);
     }
     printf("%s (%d failures)\nrc=%d\n", failures ? "FAIL" : "PASS", failures, failures ? 1 : 0);
     return failures ? 1 : 0;

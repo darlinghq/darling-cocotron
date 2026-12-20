@@ -235,12 +235,18 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
     [[_row gridView] _cellChanged: self settlesX: YES];
 }
 
-// Stored and returned; the grid view does not install them.
+// Stored as given, whatever they name; activated at the next update (see -_activateCustomsOfCell:), and the ones
+// left out deactivated at once (X70 chk-out:5).
 - (void) setCustomPlacementConstraints: (NSArray *) constraints {
+    constraints = constraints ? constraints : @[];
     if (constraints == _customPlacementConstraints)
         return;
+    for (NSLayoutConstraint *old in _customPlacementConstraints)
+        if ([constraints indexOfObjectIdenticalTo: old] == NSNotFound)
+            [old setActive: NO];
     [_customPlacementConstraints release];
-    _customPlacementConstraints = [(constraints ? constraints : @[]) copy];
+    _customPlacementConstraints = [constraints copy];
+    [[_row gridView] _arrangementChanged];
 }
 
 @end
@@ -876,6 +882,7 @@ static const GridAxis RowAxis = { YES, NSLayoutAttributeTop, NSLayoutAttributeBo
 static const NSLayoutPriority SettledHugPriority = 249.5;
 static const NSLayoutPriority SizingPriority = 249;
 static const NSLayoutPriority BaselinePlacementPriority = 650;
+static const NSLayoutPriority PlacementYieldPriority = 999.5;
 
 static CGFloat Padding(id line, const GridAxis *axis, BOOL near) {
     if (axis->rows)
@@ -979,17 +986,17 @@ static NSString *IdentityKey(id item, NSLayoutAttribute attribute, NSLayoutRelat
                           priority: NSLayoutPriorityRequired - 1];
 }
 
-// One side of a cell held inside its line: the containment and, unless the line has an explicit size, the 249 sizing.
+// One side of a cell held inside its line (solved on the area when given, so a required custom can break it): the containment and, unless the line has an explicit size, the 249 sizing.
 // Unlisted, the sizing again. Settled: just above itself, so the cell's lines go tight unless they end the axis.
 // Stale: for a cell after the first line, in the sizings' tier at a tiny weight growing with the line, so of lines with
 // as many sizings the earliest takes the extra space (X57 O:72-75, X59 R:32), else the one with fewest (X61 T:7).
 - (void) _hold: (NSView *) view side: (NSLayoutAttribute) side item: (id) item attribute: (NSLayoutAttribute) attribute line: (id) line
         inside: (NSLayoutRelation) inside identifier: (NSString *) identifier from: (id) first to: (id) last visible: (NSArray *) visible
-          axis: (const GridAxis *) axis {
+          axis: (const GridAxis *) axis area: (NSLayoutGuide *) area {
     NSLayoutGuide *guide = [line _guide];
     BOOL stale = (_settleState & (axis->rows ? GridSettlesY : GridSettlesX)) != 0;
 
-    [self _list: item attribute: attribute relatedBy: inside view: view side: side guide: guide constant: 0
+    [self _list: item attribute: attribute relatedBy: inside view: view side: side guide: area ? area : guide constant: 0
          priority: NSLayoutPriorityRequired identifier: identifier];
     if (ExplicitSize(line, axis) != NSGridViewSizeForContent)
         return;
@@ -1007,46 +1014,78 @@ static NSString *IdentityKey(id item, NSLayoutAttribute attribute, NSLayoutRelat
     }
 }
 
-// The area of lines first to last, centred on by a merged Center cell, which lists only the usual centering
-// constraint (X43 p05-out:26, X68 item 5: M centred in 105..310).
-- (NSLayoutGuide *) _areaOf: (NSGridCell *) cell from: (id) first to: (id) last axis: (const GridAxis *) axis {
+// The cell's area, lines first to last, that its placements are solved on: a merged Center cell lists only the usual
+// centering constraint (X43 p05-out:26, X68 item 5: M centred in 105..310); one object per cell, so a placement keeps
+// its identity while customs come and go (X71 item 3).
+- (NSLayoutGuide *) _areaOf: (NSGridCell *) cell from: (id) first to: (id) last axis: (const GridAxis *) axis
+                    priority: (NSLayoutPriority) priority {
     NSLayoutGuide *area = [cell _areaGuide];
 
     if ([_engineGuides indexOfObjectIdenticalTo: area] == NSNotFound)
         [_engineGuides addObject: area];
-    [self _addEngineConstraint: [NSLayoutConstraint constraintWithItem: area attribute: axis->near relatedBy: NSLayoutRelationEqual
-                                    toItem: [first _guide] attribute: axis->near multiplier: 1 constant: 0]
-                      priority: NSLayoutPriorityRequired];
+    NSLayoutConstraint *near = [NSLayoutConstraint constraintWithItem: area attribute: axis->near relatedBy: NSLayoutRelationEqual
+                                                               toItem: [first _guide] attribute: axis->near multiplier: 1 constant: 0];
+
+    // Yielding, the near tie weighs more, so the 999.5 tier has one optimum: the area moves at its far end first.
+    if (priority < NSLayoutPriorityRequired)
+        [near _setTierWeight: 2];
+    [self _addEngineConstraint: near priority: priority];
     [self _addEngineConstraint: [NSLayoutConstraint constraintWithItem: area attribute: axis->far relatedBy: NSLayoutRelationEqual
                                     toItem: [last _guide] attribute: axis->far multiplier: 1 constant: 0]
-                      priority: NSLayoutPriorityRequired];
+                      priority: priority];
     return area;
 }
 
+static BOOL OnAxis(NSLayoutAttribute attribute, const GridAxis *axis) {
+    BOOL vertical = attribute == NSLayoutAttributeTop || attribute == NSLayoutAttributeBottom || attribute == NSLayoutAttributeHeight ||
+                    attribute == NSLayoutAttributeCenterY || attribute == NSLayoutAttributeFirstBaseline ||
+                    attribute == NSLayoutAttributeLastBaseline;
+
+    return attribute != NSLayoutAttributeNotAnAttribute && vertical == axis->rows;
+}
+
+static BOOL HasCustomOnAxis(NSGridCell *cell, NSView *view, const GridAxis *axis) {
+    for (NSLayoutConstraint *custom in [cell customPlacementConstraints])
+        if (([custom firstItem] == view && OnAxis([custom firstAttribute], axis)) ||
+            ([custom secondItem] == view && OnAxis([custom secondAttribute], axis)))
+            return YES;
+    return NO;
+}
+
+// QUIRK: a required custom placement constraint wins over the cell's own placement, which stays listed, active,
+// required and the same object (X70 item 1, X71 items 2-3: at 20 with leading == grid.leading + 20 at 1000; at 999 and
+// 500 the placement wins, the custom staying active); a centring on a Leading view is met by stretching it past its
+// 100 wide column, the containment giving way (X71 item 1: {-2, 22}, {210, 16}). So placements and containments are
+// solved on the cell's area, tied to its lines: required, or 999.5 on an axis a custom names the view on, which only
+// a required custom beats; an unfixed line still grows to keep the ties (X70 item 1: t01 moved 15.5).
+// Divergence, measured: with no intrinsic width to stretch, a required centring beats Leading here where X43
+// p07-out:7 kept the placement. Unverified: customs on the 650 and 1000 placements of a baseline row's first cell.
 - (void) _placeView: (NSView *) view cell: (NSGridCell *) cell placement: (NSGridCellPlacement) placement from: (id) first
                  to: (id) last visible: (NSArray *) visible axis: (const GridAxis *) axis {
     NSLayoutAttribute startAttribute;
     id start = LineStart(self, first, visible, axis, &startAttribute);
+    NSLayoutGuide *area = [self _areaOf: cell from: first to: last axis: axis
+                                priority: HasCustomOnAxis(cell, view, axis) ? PlacementYieldPriority : NSLayoutPriorityRequired];
     BOOL fill = placement == NSGridCellPlacementFill, trailing = placement == NSGridCellPlacementTrailing;
     BOOL center = placement == NSGridCellPlacementCenter, none = placement == NSGridCellPlacementNone;
     BOOL nearPinned = fill || !(trailing || center || none), farPinned = fill || trailing;
 
     if (nearPinned)
-        [self _list: start attribute: startAttribute relatedBy: NSLayoutRelationEqual view: view side: axis->near guide: [first _guide]
-             constant: 0 priority: NSLayoutPriorityRequired identifier: axis->nearPlacement];
+        [self _list: start attribute: startAttribute relatedBy: NSLayoutRelationEqual view: view side: axis->near
+                guide: area constant: 0 priority: NSLayoutPriorityRequired identifier: axis->nearPlacement];
     if (farPinned)
         [self _list: nil attribute: NSLayoutAttributeNotAnAttribute relatedBy: NSLayoutRelationEqual view: view side: axis->far
-                guide: [last _guide] constant: 0 priority: NSLayoutPriorityRequired identifier: axis->farPlacement];
+                guide: area constant: 0 priority: NSLayoutPriorityRequired identifier: axis->farPlacement];
     if (center)
         [self _list: nil attribute: NSLayoutAttributeNotAnAttribute relatedBy: NSLayoutRelationEqual view: view side: axis->center
-                guide: first == last ? [first _guide] : [self _areaOf: cell from: first to: last axis: axis] constant: 0
-             priority: NSLayoutPriorityRequired identifier: axis->centering];
+                guide: area constant: 0 priority: NSLayoutPriorityRequired identifier: axis->centering];
     if (!nearPinned)
         [self _hold: view side: axis->near item: start attribute: startAttribute line: first inside: NSLayoutRelationLessThanOrEqual
-            identifier: axis->nearContainment from: first to: last visible: visible axis: axis];
+            identifier: axis->nearContainment from: first to: last visible: visible axis: axis area: area];
     if (!farPinned)
         [self _hold: view side: axis->far item: nil attribute: NSLayoutAttributeNotAnAttribute line: last
-             inside: NSLayoutRelationGreaterThanOrEqual identifier: axis->farContainment from: first to: last visible: visible axis: axis];
+             inside: NSLayoutRelationGreaterThanOrEqual identifier: axis->farContainment from: first to: last visible: visible axis: axis
+               area: area];
     // QUIRK: None lists no position; in a line larger than the view macOS solves it to the line's far end (X66 items 1-3:
     // a 40 wide view at 80 in a 120 column, at the bottom of a 60 high row; X58 Q:275), but a merged one to its near
     // end (X43 p05-out:23, X68 item 3: M at 105 in 105..310). Unlisted here, in the 249.5
@@ -1094,6 +1133,17 @@ static NSString *IdentityKey(id item, NSLayoutAttribute attribute, NSLayoutRelat
     }
 }
 
+// QUIRK: a placed cell's custom placement constraints, inactive after the setter, are the app's own objects activated
+// at the next layout: listed in the grid view's constraints when they relate the cell to the grid view (24 to 25), in
+// the one view's when they name only it, whichever view that is; the rebuild never removes or remakes them. Not
+// documented. Evidence: black-box Mac probes X43 p07-out:4-15 and X70 items 1-2, chk-out:1-5 (macOS 26.1, tier 2).
+// Test: tests/appkit-grid-view-layout.m (testCustomPlacementConstraints)
+- (void) _activateCustomsOfCell: (NSGridCell *) cell {
+    for (NSLayoutConstraint *custom in [cell customPlacementConstraints])
+        if (![custom isActive])
+            [custom setActive: YES];
+}
+
 - (NSGridRowAlignment) _alignmentOfCell: (NSGridCell *) cell {
     NSGridRowAlignment own = [cell rowAlignment], line = [[cell row] rowAlignment];
 
@@ -1117,7 +1167,8 @@ static NSString *IdentityKey(id item, NSLayoutAttribute attribute, NSLayoutRelat
 
     if (*previous == nil && placement == NSGridCellPlacementCenter)
         [self _list: nil attribute: NSLayoutAttributeNotAnAttribute relatedBy: NSLayoutRelationEqual view: view side: RowAxis.center
-              guide: first == last ? [first _guide] : [self _areaOf: cell from: first to: last axis: &RowAxis] constant: 0
+              guide: first == last ? [first _guide]
+                     : [self _areaOf: cell from: first to: last axis: &RowAxis priority: NSLayoutPriorityRequired] constant: 0
            priority: NSLayoutPriorityRequired identifier: RowAxis.centering];
     else if (*previous == nil) {
         if (fill || placement != NSGridCellPlacementTrailing)
@@ -1131,9 +1182,10 @@ static NSString *IdentityKey(id item, NSLayoutAttribute attribute, NSLayoutRelat
         [self _list: *previous attribute: *previousBaseline relatedBy: NSLayoutRelationEqual view: view side: baseline guide: nil constant: 0
              priority: NSLayoutPriorityRequired identifier: nil];
     [self _hold: view side: NSLayoutAttributeTop item: start attribute: startAttribute line: first inside: NSLayoutRelationLessThanOrEqual
-        identifier: RowAxis.nearContainment from: first to: last visible: visible axis: &RowAxis];
+        identifier: RowAxis.nearContainment from: first to: last visible: visible axis: &RowAxis area: nil];
     [self _hold: view side: NSLayoutAttributeBottom item: nil attribute: NSLayoutAttributeNotAnAttribute line: last
-         inside: NSLayoutRelationGreaterThanOrEqual identifier: RowAxis.farContainment from: first to: last visible: visible axis: &RowAxis];
+         inside: NSLayoutRelationGreaterThanOrEqual identifier: RowAxis.farContainment from: first to: last visible: visible axis: &RowAxis
+           area: nil];
     *previous = view;
     *previousBaseline = baseline;
 }
@@ -1302,6 +1354,7 @@ static NSString *IdentityKey(id item, NSLayoutAttribute attribute, NSLayoutRelat
                             from: firstRow to: lastRow visible: rows];
             else
                 [self _placeView: view cell: cell placement: y from: firstRow to: lastRow visible: rows axis: &RowAxis];
+            [self _activateCustomsOfCell: cell];
         }
     }
     [self _sizeLines: columns used: usedColumns axis: &ColumnAxis];
