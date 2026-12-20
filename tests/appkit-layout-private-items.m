@@ -14,6 +14,7 @@
 static int failures;
 
 static void expect(BOOL ok, const char *what) {
+    printf("check: %s\n", what);
     if (!ok) {
         fprintf(stderr, "FAIL: %s\n", what);
         failures++;
@@ -21,6 +22,7 @@ static void expect(BOOL ok, const char *what) {
 }
 
 static void expectRect(NSRect r, double x, double y, double w, double h, const char *what) {
+    printf("check: %s\n", what);
     if (fabs(r.origin.x - x) > .01 || fabs(r.origin.y - y) > .01 ||
         fabs(r.size.width - w) > .01 || fabs(r.size.height - h) > .01) {
         fprintf(stderr, "FAIL: %s: got (%g,%g,%g,%g), expected (%g,%g,%g,%g)\n", what,
@@ -55,6 +57,8 @@ static void expectRect(NSRect r, double x, double y, double w, double h, const c
         [c _detachFromOwner: self];
     [invisible removeAllObjects];
 }
+// Releases its state before NSView -dealloc deactivates the listed constraints, as subclasses do; PASS is printed
+// only after the pool that frees the view is drained.
 - (void) dealloc {
     [self detachInvisible];
     [invisible release];
@@ -98,6 +102,7 @@ static BOOL allActive(NSArray *constraints, BOOL active) {
 }
 
 int main(void) {
+    setvbuf(stdout, NULL, _IONBF, 0);
     @autoreleasepool {
         [NSApplication sharedApplication];
 

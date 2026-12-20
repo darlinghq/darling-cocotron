@@ -52,7 +52,6 @@
 // priority changes.
 @interface NSObject (NSLayoutConstraintOwner)
 - (void) _layoutConstraintDidChange: (NSLayoutConstraint *) constraint;
-// The constraints the owner holds without listing them in -constraints (NSView -_layoutEngineConstraints):
-// -setActive: detaches and attaches those itself.
-- (NSArray *) _layoutEngineConstraints;
+// The constraints the owner lists; one it owns but does not list is held privately (NSView -_layoutEngineConstraints).
+- (NSArray *) constraints;
 @end

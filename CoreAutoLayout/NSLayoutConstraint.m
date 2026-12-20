@@ -283,9 +283,9 @@ static void constraintDidChange(id owner, NSLayoutConstraint *self)
     if (!active) {
         id owner = NS_EXTRA(NSLayoutConstraint, self)->_owner;
         // A constraint its owner holds privately is not in the owner's -constraints, so -removeConstraint: would
-        // leave it owned; it is detached instead and remembers the owner to be attached to again.
-        if ([owner respondsToSelector:@selector(_layoutEngineConstraints)] &&
-            [[owner _layoutEngineConstraints] containsObject:self]) {
+        // leave it owned; it is detached instead and remembers the owner to be attached to again. Only the owner's
+        // public list is asked: NSView -dealloc deactivates that list after a subclass has released its own state.
+        if (owner != nil && ![[owner constraints] containsObject:self]) {
             [self _detachFromOwner:owner];
             NS_EXTRA(NSLayoutConstraint, self)->_privateOwner = owner;
             constraintDidChange(owner, self);
