@@ -24,7 +24,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-@class NSGridView, NSGridRow, NSGridColumn, NSGridCell;
+@class NSGridView, NSGridRow, NSGridColumn, NSGridCell, NSLayoutGuide;
 
 typedef NS_ENUM(NSInteger, NSGridCellPlacement) {
     NSGridCellPlacementInherited = 0,
@@ -54,8 +54,9 @@ APPKIT_EXPORT const CGFloat NSGridViewSizeForContent;
     NSGridCellPlacement _xPlacement, _yPlacement;
     NSGridRowAlignment _rowAlignment;
     CGFloat _rowSpacing, _columnSpacing;
+    NSMutableArray *_listedConstraints, *_engineConstraints, *_engineGuides;
     BOOL _arranging;
-    NS_LEGACY_IVAR_PAD(_NSGridViewReserved, 19)
+    NS_LEGACY_IVAR_PAD(_NSGridViewReserved, 7)
 }
 
 + (instancetype) gridViewWithNumberOfColumns: (NSInteger) columnCount rows: (NSInteger) rowCount;
@@ -99,8 +100,9 @@ APPKIT_EXPORT const CGFloat NSGridViewSizeForContent;
     CGFloat _height, _topPadding, _bottomPadding;
     NSGridCellPlacement _yPlacement;
     NSGridRowAlignment _rowAlignment;
+    NSLayoutGuide *_guide;
     BOOL _hidden;
-    NS_LEGACY_IVAR_PAD(_NSGridRowReserved, 23)
+    NS_LEGACY_IVAR_PAD(_NSGridRowReserved, 19)
 }
 @property(nullable, readonly, assign) NSGridView *gridView;
 @property(readonly) NSInteger numberOfCells;
@@ -120,8 +122,9 @@ APPKIT_EXPORT const CGFloat NSGridViewSizeForContent;
     NSGridView *_gridView;
     CGFloat _width, _leadingPadding, _trailingPadding;
     NSGridCellPlacement _xPlacement;
+    NSLayoutGuide *_guide;
     BOOL _hidden;
-    NS_LEGACY_IVAR_PAD(_NSGridColumnReserved, 23)
+    NS_LEGACY_IVAR_PAD(_NSGridColumnReserved, 19)
 }
 @property(nullable, readonly, assign) NSGridView *gridView;
 @property(readonly) NSInteger numberOfCells;
