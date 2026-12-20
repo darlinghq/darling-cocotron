@@ -67,23 +67,48 @@ static NSString *const NSStoryboardViewDidLoadTrigger = @"IBSegueTriggerViewDidL
 
 @end
 
-@implementation NSStoryboardEmbedSegueTemplate
+// A subclass, not a perform handler: the ppc slice is built by GCC, which has no Blocks.
+@interface NSStoryboardEmbedSegue : NSStoryboardSegue {
+    NSView *_containerView;
+}
+- (void) setContainerView: (NSView *) view;
+@end
+
+@implementation NSStoryboardEmbedSegue
+
+- (void) setContainerView: (NSView *) view {
+    view = [view retain];
+    [_containerView release];
+    _containerView = view;
+}
+
+- (void) dealloc {
+    [_containerView release];
+    [super dealloc];
+}
 
 // The destination becomes a child view controller, its view filling the container view when the segue has one.
+- (void) perform {
+    id destination = [self destinationController];
+    [[self sourceController] addChildViewController: destination];
+    if (_containerView != nil) {
+        NSView *view = [destination view];
+        [view setFrame: [_containerView bounds]];
+        [view setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
+        [_containerView addSubview: view];
+    }
+}
+
+@end
+
+@implementation NSStoryboardEmbedSegueTemplate
+
 - (void) _performFromSource: (id) source {
     id destination = [self _instantiateDestinationForSource: source];
-    NSStoryboardSegue *segue = [NSStoryboardSegue segueWithIdentifier: nil
-                                                               source: source
-                                                          destination: destination
-                                                       performHandler: ^{
-        [source addChildViewController: destination];
-        if (_containerView != nil) {
-            NSView *view = [destination view];
-            [view setFrame: [_containerView bounds]];
-            [view setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
-            [_containerView addSubview: view];
-        }
-    }];
+    NSStoryboardEmbedSegue *segue = [[[NSStoryboardEmbedSegue alloc] initWithIdentifier: nil
+                                                                                 source: source
+                                                                            destination: destination] autorelease];
+    [segue setContainerView: _containerView];
 
     [source prepareForSegue: segue sender: source];
     [segue perform];

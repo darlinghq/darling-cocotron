@@ -112,13 +112,15 @@ static BOOL windowLoaded(NSWindowController *self) {
 // The content view controller's outlets are connected once the scene nib has loaded, so it is installed after that,
 // inside the same load hooks a nib-loaded window gets.
 - (void) _installStoryboardContentViewController {
-    [self _performWindowLoad: ^{
-        NSViewController *controller = NS_EXTRA(NSWindowController, self)->_storyboardContentViewController;
-        NS_EXTRA(NSWindowController, self)->_storyboardContentViewController = nil;
-        if (controller != nil)
-            [_window setContentViewController: controller];
-        [controller release];
-    }];
+    [self _performWindowLoadCalling: @selector(_setStoryboardContentViewControllerOnWindow)];
+}
+
+- (void) _setStoryboardContentViewControllerOnWindow {
+    NSViewController *controller = NS_EXTRA(NSWindowController, self)->_storyboardContentViewController;
+    NS_EXTRA(NSWindowController, self)->_storyboardContentViewController = nil;
+    if (controller != nil)
+        [_window setContentViewController: controller];
+    [controller release];
 }
 
 - (void) dealloc {
@@ -143,12 +145,13 @@ static BOOL windowLoaded(NSWindowController *self) {
     return NS_EXTRA(NSWindowController, self)->_storyboard;
 }
 
-- (void) _performWindowLoad: (void (^)(void)) load {
+// Takes a selector, not a block: the ppc slice is built by GCC, which has no Blocks.
+- (void) _performWindowLoadCalling: (SEL) load {
     NS_EXTRA(NSWindowController, self)->_loadingWindowLifecycle = YES;
     @try {
         [self windowWillLoad];
         [_document windowControllerWillLoadNib: self];
-        load();
+        [self performSelector: load];
         [self windowDidLoad];
         [_document windowControllerDidLoadNib: self];
     } @finally {
@@ -159,9 +162,7 @@ static BOOL windowLoaded(NSWindowController *self) {
 - (NSWindow *) window {
     if (!windowLoaded(self) && !NS_EXTRA(NSWindowController, self)->_loadingWindowLifecycle &&
             !NS_EXTRA(NSWindowController, self)->_loadingWindowNib) {
-        [self _performWindowLoad: ^{
-            [self loadWindow];
-        }];
+        [self _performWindowLoadCalling: @selector(loadWindow)];
     }
 
     return _window;

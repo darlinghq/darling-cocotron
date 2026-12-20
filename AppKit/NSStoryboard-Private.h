@@ -33,7 +33,6 @@ static NSString *const NSStoryboardSceneExternalObjectKey = @"NSStoryboardSceneE
 
 @interface NSWindowController (NSStoryboard_private)
 - (void) _installStoryboardContentViewController;
-- (void) _performWindowLoad: (void (^)(void)) load;
 @end
 
 // File's Owner of a scene nib; compiled scenes connect its sceneController outlet to the scene's own controller.
