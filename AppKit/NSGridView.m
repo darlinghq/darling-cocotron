@@ -355,8 +355,7 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
 // properties of a new grid view, row, column and cell on macOS 26.1 (tier 2; probe P21 of the
 // research notes). Where cells land for those values is implemented from the documented meaning of
 // the placements, not observed.
-// Test: tests/appkit-grid-view.m (testDefaults, quirk defaults), tests/appkit-grid-view-layout.m
-// (testSizesAndPlacements, cells sit at the top of their row)
+// Test: tests/appkit-grid-view.m (testDefaults, quirk defaults)
 static const CGFloat DefaultSpacing = 6;
 
 // The sizes and positions of a grid view's columns and rows, in a coordinate system whose origin is

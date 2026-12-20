@@ -1,6 +1,6 @@
 // NSGridView, NSGridRow, NSGridColumn and NSGridCell: creating a grid view, reaching its rows,
 // columns and cells, adding, inserting, removing and moving rows and columns, merging cells,
-// the settings of rows, columns and cells, and archiving. Layout is in appkit-grid-view-layout.m.
+// the settings of rows, columns and cells, and archiving.
 #import <AppKit/AppKit.h>
 #include <float.h>
 #include <stdio.h>
