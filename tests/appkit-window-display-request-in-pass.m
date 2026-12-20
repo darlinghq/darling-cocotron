@@ -3,9 +3,12 @@
 // same pass (macOS 26.1, owner's Mac, probe P58): N sibling views where view i's drawRect: calls setNeedsDisplay:YES on one
 // neighbour once, all draw exactly once, in the same pass; a view that dirties only itself draws once; two views that dirty
 // each other keep redrawing and AppKit never breaks the loop (no rate is asserted here, and the test bounds the loop itself).
-// Checks that detect the bug (fail on master, by reasoning from the code, not yet run there): (a2), (a4), because the
-// dirtied view lies earlier in the subview walk, which a window pass has already left. (a1), (a3), (b), (c) guard the
-// forward order, the self request and the mutual loop and are expected to pass on master too.
+// Checks that detect the bug (fail on master, by reasoning from the code, not yet run there): (a2), (a4), (a5), because the
+// dirtied view lies earlier in the subview walk, which a window pass has already left, and (c), where master draws only
+// 2 views in the first pass. (a1), (a3), (b) guard the forward order and the self request and are expected to pass on master.
+// (a5) uses opaque views, so a request does not also dirty the window's background view: only the descendant flag of the
+// ancestors tells the pass that something is left. (c2) checks the bound on the settling loop: visible windows are
+// unobserved on macOS (P59), so a pass must return; the bound constant is not asserted, only a generous limit.
 // Public API only, no private API. Run with a window on screen.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
@@ -35,13 +38,18 @@ static void spin(NSTimeInterval seconds) {
 }
 @end
 
-static NSWindow *windowWithProbes(NSMutableArray *probes, int n) {
+@interface OpaqueProbe : Probe @end
+@implementation OpaqueProbe
+- (BOOL)isOpaque { return YES; }
+@end
+
+static NSWindow *windowWithProbes(NSMutableArray *probes, int n, Class cls) {
     NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 20 * n + 20) styleMask:NSWindowStyleMaskTitled
                                                  backing:NSBackingStoreBuffered defer:NO];
     NSView *c = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 20 * n + 20)];
     [w setContentView:c];
     for (int i = 0; i < n; ++i) {
-        Probe *p = [[Probe alloc] initWithFrame:NSMakeRect(0, 20 * i, 300, 20)];
+        Probe *p = [[cls alloc] initWithFrame:NSMakeRect(0, 20 * i, 300, 20)];
         [probes addObject:p];
         [c addSubview:p];
     }
@@ -53,9 +61,9 @@ static NSWindow *windowWithProbes(NSMutableArray *probes, int n) {
 // A chain of n views, one request each. forward: view i dirties view i+1 (later in the subview walk, trigger view 0);
 // otherwise view i dirties view i-1 (earlier in the walk, trigger view n-1). Returns how many views drew exactly once
 // within ONE -displayIfNeeded, and the total number of draws through `total`.
-static int chainDrawsInOnePass(int n, BOOL forward, int *total) {
+static int chainDrawsInOnePass(int n, BOOL forward, Class cls, int *total) {
     NSMutableArray *probes = [NSMutableArray array];
-    NSWindow *w = windowWithProbes(probes, n);
+    NSWindow *w = windowWithProbes(probes, n, cls);
     for (int i = 0; i < n; ++i) {
         Probe *p = probes[i];
         p.draws = 0; p.kind = 0; p.armed = YES;
@@ -79,14 +87,16 @@ int main(void) {
         int total;
 
         // (a) a chain of siblings draws every view exactly once in one pass, N=6 and N=12 (P58 case 1)
-        CHECK("(a1) N=6 chain in walk order: all draw once in one displayIfNeeded", chainDrawsInOnePass(6, YES, &total) == 6 && total == 6);
-        CHECK("(a2) N=6 chain against the walk order: all draw once in one displayIfNeeded", chainDrawsInOnePass(6, NO, &total) == 6 && total == 6);
-        CHECK("(a3) N=12 chain in walk order: all draw once in one displayIfNeeded", chainDrawsInOnePass(12, YES, &total) == 12 && total == 12);
-        CHECK("(a4) N=12 chain against the walk order: all draw once in one displayIfNeeded", chainDrawsInOnePass(12, NO, &total) == 12 && total == 12);
+        CHECK("(a1) N=6 chain in walk order: all draw once in one displayIfNeeded", chainDrawsInOnePass(6, YES, [Probe class], &total) == 6 && total == 6);
+        CHECK("(a2) N=6 chain against the walk order: all draw once in one displayIfNeeded", chainDrawsInOnePass(6, NO, [Probe class], &total) == 6 && total == 6);
+        CHECK("(a3) N=12 chain in walk order: all draw once in one displayIfNeeded", chainDrawsInOnePass(12, YES, [Probe class], &total) == 12 && total == 12);
+        CHECK("(a4) N=12 chain against the walk order: all draw once in one displayIfNeeded", chainDrawsInOnePass(12, NO, [Probe class], &total) == 12 && total == 12);
+
+        CHECK("(a5) N=6 opaque chain against the walk order: all draw once in one displayIfNeeded", chainDrawsInOnePass(6, NO, [OpaqueProbe class], &total) == 6 && total == 6);
 
         // (b) a view that dirties only itself draws once (P58 case 3, X37), in the pass and after the run loop has run
         NSMutableArray *probes = [NSMutableArray array];
-        NSWindow *w = windowWithProbes(probes, 1);
+        NSWindow *w = windowWithProbes(probes, 1, [Probe class]);
         Probe *self1 = probes[0];
         self1.draws = 0; self1.kind = 1; self1.armed = YES;
         [self1 setNeedsDisplay:YES];
@@ -98,7 +108,7 @@ int main(void) {
 
         // (c) two views that dirty each other keep drawing after the first pass; the budget stops it so that the test ends
         probes = [NSMutableArray array];
-        w = windowWithProbes(probes, 2);
+        w = windowWithProbes(probes, 2, [Probe class]);
         Probe *a = probes[0], *b = probes[1];
         int budget = 1000;
         a.target = b; b.target = a; a.budget = &budget; b.budget = &budget;
@@ -106,6 +116,23 @@ int main(void) {
         [a setNeedsDisplay:YES];
         [w displayIfNeeded];
         CHECK("(c) mutually dirtying views are still drawing after one pass", a.draws + b.draws > 2);
+        a.armed = b.armed = NO;
+        [w orderOut:nil];
+
+        // (c2) with a budget that would run for a long time, one pass still returns, with a finite number of draws, and a later
+        // pass draws again (what is left dirty is kept for it)
+        probes = [NSMutableArray array];
+        w = windowWithProbes(probes, 2, [Probe class]);
+        a = probes[0]; b = probes[1];
+        budget = 1000000;
+        a.target = b; b.target = a; a.budget = &budget; b.budget = &budget;
+        a.draws = b.draws = 0; a.kind = b.kind = 2; a.armed = b.armed = YES;
+        [a setNeedsDisplay:YES];
+        [w displayIfNeeded];
+        int firstPass = a.draws + b.draws;
+        CHECK("(c2) one pass of mutual dirtying returns with a bounded number of draws", firstPass > 2 && firstPass <= 64 * 2 + 20);
+        [w displayIfNeeded];
+        CHECK("(c2) a later pass draws again", a.draws + b.draws > firstPass);
         a.armed = b.armed = NO;
         [w orderOut:nil];
     }
