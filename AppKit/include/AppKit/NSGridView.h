@@ -149,8 +149,9 @@ APPKIT_EXPORT const CGFloat NSGridViewSizeForContent;
     NSGridRowAlignment _rowAlignment;
     NSInteger _columnSpan, _rowSpan;
     NSArray *_customPlacementConstraints;
+    NSLayoutGuide *_areaGuide;
     BOOL _emptyAtFirstLayout;
-    NS_LEGACY_IVAR_PAD(_NSGridCellReserved, 7)
+    NS_LEGACY_IVAR_PAD(_NSGridCellReserved, 3)
 }
 // The row and column of the cell's top-leading corner.
 @property(nullable, readonly, assign) NSGridRow *row;

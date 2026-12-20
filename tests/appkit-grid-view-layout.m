@@ -167,7 +167,7 @@ static void testTrailing(void) {
     expectRow(grid, c, @"GridView.leading_containment", grid, NSLayoutAttributeLeading, NSLayoutRelationLessThanOrEqual, NSLayoutAttributeLeading, 1000);
     expectRow(grid, c, @"GridView.column_sizing", grid, NSLayoutAttributeLeading, NSLayoutRelationGreaterThanOrEqual, NSLayoutAttributeLeading, 249);
 
-    // Derived, not printed by a probe: p spans both rows of column 0, so column 0 has one sizing and column 1 two.
+    // Derived, not probed: p spans both rows of column 0, so column 0 has one sizing and column 1 two.
     // Only the 249.5 repeat keeps column 0 tight: without it the two pulls of column 1 win, which puts q at 380
     // with p Leading, and p at 344 with p Trailing. Settled first, as on macOS (x57b order).
     SizedView *p = sized(30, 10, @"p"), *q = sized(20, 10, @"q"), *s = sized(10, 10, @"s");
@@ -180,7 +180,7 @@ static void testTrailing(void) {
     [wide layoutSubtreeIfNeeded];
     expectFrame(p, 0, 290, 30, 10, "p Leading in its own column");
     expectFrame(q, 36, 290, 20, 10, "q one spacing after the tight column 0");
-    expectFrame(s, 36, 274, 10, 10, "s in the last row, which takes the extra height");
+    expectFrame(s, 36, 274, 10, 10, "s in the last row, which takes the extra height once settled (X68 item 4)");
     [[merged cellAtColumnIndex: 0 rowIndex: 0] setXPlacement: NSGridCellPlacementTrailing];
     [wide layoutSubtreeIfNeeded];
     expectFrame(p, 0, 290, 30, 10, "p Trailing in a column of only Trailing cells, not the last: the column stays tight");
@@ -458,6 +458,152 @@ static void testNoneGoesToTheFarEnd(void) {
     expectFrame(a, 80, 0, 40, 20, "item 3: both None, a at the far corner");
 }
 
+// The rows of views, merged over the column and row ranges, hosted (all edges if width > 0) and laid out.
+static NSGridView *merged(NSArray *rows, NSRange columns, NSRange rowRange, CGFloat width, CGFloat height) {
+    NSGridView *grid = [NSGridView gridViewWithViews: rows];
+
+    [grid mergeCellsInHorizontalRange: columns verticalRange: rowRange];
+    [host(grid, width > 0 ? width : 400, height > 0 ? height : 300, width > 0) layoutSubtreeIfNeeded];
+    return grid;
+}
+
+// X57 (a) O:77-137 and X43 p05-out:4-32 with SizedView sizes: a merged view is placed once over its area, the area's
+// extra size goes to its first line, and Center, Trailing and Fill act on the whole area.
+static void testMergedCells(void) {
+    SizedView *a, *b, *c, *d;
+    NSGridView *grid = grid2x2(&a, &b, &c, &d);
+    NSView *root = host(grid, 400, 300, NO);
+
+    [root layoutSubtreeIfNeeded];
+    NSRect before = [b frame];
+    [grid mergeCellsInHorizontalRange: NSMakeRange(0, 2) verticalRange: NSMakeRange(0, 1)];
+    [root layoutSubtreeIfNeeded];
+    expectCount(grid, 18, "a merged over row 0");
+    BOOL named = NO;
+    for (NSLayoutConstraint *k in [grid constraints])
+        named |= [k firstItem] == b || [k secondItem] == b;
+    expect(!named && NSEqualRects([b frame], before), "the covered b is in no constraint and keeps its frame %s", [NSStringFromRect([b frame]) UTF8String]);
+
+    SizedView *v[6];
+    for (int i = 0; i < 6; i++)
+        v[i] = sized(i == 2 ? 100 : 30, 20, [NSString stringWithFormat: @"v%d", i]);
+    grid = merged(@[ @[ v[0], v[1], v[2] ], @[ v[3], v[4], v[5] ] ], NSMakeRange(0, 2), NSMakeRange(0, 1), 0, 0);
+    expectCount(grid, 30, "p05 3 columns");
+    expectFrame(v[2], 72, 26, 100, 20, "v2 in column 2"), expectFrame(v[4], 36, 0, 30, 20, "v4 in column 1");
+
+    a = sized(100, 20, @"wide");
+    grid = merged(@[ @[ a, sized(30, 20, @"x") ], @[ c = sized(30, 20, @"c"), d = sized(30, 20, @"d") ] ], NSMakeRange(0, 2), NSMakeRange(0, 1), 0, 0);
+    expect(NSEqualSizes([grid fittingSize], NSMakeSize(100, 46)), "100 wide over two 30 columns: %s", [NSStringFromSize([grid fittingSize]) UTF8String]);
+    expectFrame(d, 70, 0, 30, 20, "column 0 takes the extra 34, column 1 stays 30");
+
+    a = sized(30, 60, @"tall");
+    grid = merged(@[ @[ a, b = sized(30, 20, @"b") ], @[ sized(30, 20, @"x"), d = sized(30, 20, @"d") ] ], NSMakeRange(0, 1), NSMakeRange(0, 2), 0, 0);
+    expectFrame(b, 36, 40, 30, 20, "row 0 takes the extra 14"), expectFrame(d, 36, 0, 30, 20, "row 1 stays 20");
+
+    NSGridCellPlacement placements[] = { NSGridCellPlacementTrailing, NSGridCellPlacementCenter, NSGridCellPlacementFill, NSGridCellPlacementNone };
+    CGFloat xs[] = { 270, 135, 0, 0 }, widths[] = { 30, 30, 300, 30 };
+    for (int i = 0; i < 4; i++) {
+        grid = [NSGridView gridViewWithViews: @[ @[ a = sized(30, 20, @"a"), sized(30, 20, @"x") ] ]];
+        [grid mergeCellsInHorizontalRange: NSMakeRange(0, 2) verticalRange: NSMakeRange(0, 1)];
+        [[grid cellAtColumnIndex: 0 rowIndex: 0] setXPlacement: placements[i]];
+        [host(grid, 300, 100, YES) layoutSubtreeIfNeeded];
+        expectFrame(a, xs[i], 80, widths[i], 20, "on the 300 wide merged area (Trailing, Center, Fill, None at the near end)");
+    }
+
+    grid = [NSGridView gridViewWithViews: @[ @[ a = sized(30, 20, @"a"), sized(30, 20, @"x") ], @[ c = sized(30, 20, @"c"), d = sized(30, 20, @"d") ] ]];
+    [grid mergeCellsInHorizontalRange: NSMakeRange(0, 2) verticalRange: NSMakeRange(0, 1)];
+    [[grid columnAtIndex: 1] setHidden: YES];
+    [host(grid, 400, 300, NO) layoutSubtreeIfNeeded];
+    expectCount(grid, 12, "column 1 inside the span hidden");
+    expect(![a isHidden] && [d isHidden] && NSEqualSizes([grid fittingSize], NSMakeSize(30, 46)), "the merged a stays shown, d hidden, fitting {30, 46}");
+}
+
+static SizedView *m, *o[4];
+
+// X68: o0 and M (merged over columns 1-2) / o1 o2 o3, spacing 5, laid out top-leading.
+static NSGridView *x68Grid(CGFloat mw, CGFloat ow, NSGridCellPlacement x, NSView **root) {
+    m = sized(mw, 20, @"M");
+    for (int i = 0; i < 4; i++)
+        o[i] = sized(ow, 20, [NSString stringWithFormat: @"o%d", i]);
+    NSGridView *grid = [NSGridView gridViewWithViews: @[ @[ o[0], m, [NSGridCell emptyContentView] ], @[ o[1], o[2], o[3] ] ]];
+
+    [grid setRowSpacing: 5];
+    [grid setColumnSpacing: 5];
+    [grid mergeCellsInHorizontalRange: NSMakeRange(1, 2) verticalRange: NSMakeRange(0, 1)];
+    if (x != NSGridCellPlacementInherited)
+        [[grid cellAtColumnIndex: 1 rowIndex: 0] setXPlacement: x];
+    *root = host(grid, 600, 300, NO);
+    [*root layoutSubtreeIfNeeded];
+    return grid;
+}
+
+static NSArray *namingM(NSGridView *grid) {
+    NSMutableArray *found = [NSMutableArray array];
+
+    for (NSLayoutConstraint *k in [grid constraints])
+        if ([k firstItem] == m || [k secondItem] == m)
+            [found addObject: k];
+    return found;
+}
+
+// X68 items 1-5: the span's first column absorbs at the first layout and the last once settled; the merged view goes
+// with its first column; None sits at the area's near end and Center at its centre.
+static void testMergedCellsX68(void) {
+    NSView *root;
+    NSGridView *grid = x68Grid(300, 40, NSGridCellPlacementInherited, &root);
+
+    expectFrame(m, 45, 25, 300, 20, "item 1: M"), expectFrame(o[3], 305, 0, 40, 20, "item 1: column 1 takes the extra");
+    NSArray *before = namingM(grid);
+    [[grid rowAtIndex: 0] setTopPadding: 5];
+    [root layoutSubtreeIfNeeded];
+    NSUInteger kept = 0;
+    for (id k in namingM(grid))
+        kept += [before indexOfObjectIdenticalTo: k] != NSNotFound;
+    expect([namingM(grid) count] == 6 && kept == 1, "item 4: 1 of 6 naming M kept (%lu)", (unsigned long) kept);
+    expectFrame(o[3], 90, 0, 40, 20, "item 4: settled, the last column takes the extra");
+
+    grid = x68Grid(300, 40, NSGridCellPlacementInherited, &root);
+    [[grid columnAtIndex: 1] setHidden: YES];
+    [root layoutSubtreeIfNeeded];
+    expect([m isHidden] && [[grid constraints] count] == 18, "item 2: column 1 hidden: M hidden and dropped (%lu)", (unsigned long) [[grid constraints] count]);
+    [[grid columnAtIndex: 2] setHidden: YES];
+    [[grid columnAtIndex: 1] setHidden: NO];
+    [root layoutSubtreeIfNeeded];
+    expect(![m isHidden] && [[grid constraints] count] == 24, "item 2: column 1 shown, 2 hidden: M back (%lu)", (unsigned long) [[grid constraints] count]);
+    [[grid columnAtIndex: 1] setHidden: YES];
+    [[grid columnAtIndex: 2] setHidden: NO];
+    [root layoutSubtreeIfNeeded];
+    expect([m isHidden] && [[grid constraints] count] == 18, "item 2: only column 2 shown: M stays hidden (%lu)", (unsigned long) [[grid constraints] count]);
+
+    grid = x68Grid(40, 100, NSGridCellPlacementNone, &root);
+    expect([[grid constraints] count] == 31 && [namingM(grid) count] == 7, "item 3: 31, 7 naming M");
+    expectFrame(m, 105, 25, 40, 20, "item 3: None at the near end of 105..310");
+    grid = x68Grid(40, 100, NSGridCellPlacementCenter, &root);
+    expect([[grid constraints] count] == 32 && [namingM(grid) count] == 8, "item 5: 32, 8 naming M");
+    expectFrame(m, 187.5, 25, 40, 20, "item 5: Center in 105..310");
+}
+
+// A merged Center constraint the app took over keeps a live area guide after the grid rebuilt and the pool drained.
+static void testKeptAreaConstraint(void) {
+    NSView *root;
+    NSGridView *grid = x68Grid(40, 100, NSGridCellPlacementCenter, &root);
+    NSLayoutConstraint *centering = nil;
+
+    for (NSLayoutConstraint *k in [grid constraints])
+        if ([[k identifier] isEqualToString: @"GridView_X_centering"])
+            centering = [k retain];
+    @autoreleasepool {
+        [centering setActive: NO];
+        [root layoutSubtreeIfNeeded];
+        [grid setNeedsUpdateConstraints: YES];
+        [root layoutSubtreeIfNeeded];
+    }
+    [centering setActive: YES];
+    [root layoutSubtreeIfNeeded];
+    expect([centering isActive], "the kept centering constraint reactivates");
+    [centering release];
+}
+
 static void run(const char *name, void (*test)(void)) {
     printf("test: %s\n", name);
     @try {
@@ -482,6 +628,9 @@ int main(void) {
         run("testHiddenLines", testHiddenLines);
         run("testHiddenLineSpacing", testHiddenLineSpacing);
         run("testNoneGoesToTheFarEnd", testNoneGoesToTheFarEnd);
+        run("testMergedCells", testMergedCells);
+        run("testMergedCellsX68", testMergedCellsX68);
+        run("testKeptAreaConstraint", testKeptAreaConstraint);
     }
     printf("%s (%d failures)\nrc=%d\n", failures ? "FAIL" : "PASS", failures, failures ? 1 : 0);
     return failures ? 1 : 0;

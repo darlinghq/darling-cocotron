@@ -52,6 +52,7 @@ enum { GridSettlesX = 1, GridSettlesY = 2, GridSettlesBoth = 3, GridLaidOut = 4,
 - (void) _checkNotHeldByAnotherCell: (NSView *) view grid: (NSGridView *) grid;
 - (BOOL) _emptyAtFirstLayout;
 - (void) _setEmptyAtFirstLayout: (BOOL) flag;
+- (NSLayoutGuide *) _areaGuide;
 @end
 
 static NSView *EmptyContentView(void) {
@@ -129,7 +130,13 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
 - (void) dealloc {
     [_contentView release];
     [_customPlacementConstraints release];
+    [_areaGuide release];
     [super dealloc];
+}
+
+// A merged cell's area, kept as long as the cell, as a constraint the app keeps may name it.
+- (NSLayoutGuide *) _areaGuide {
+    return LineGuide(&_areaGuide, [_row gridView]);
 }
 
 - (void) _setRow: (NSGridRow *) row column: (NSGridColumn *) column {
@@ -834,7 +841,9 @@ static const CGFloat DefaultSpacing = 6;
             [[[_gridRows objectAtIndex: row] _cells] replaceObjectAtIndex: column withObject: merged];
         }
     [merged _setColumnSpan: hRange.length rowSpan: vRange.length];
-    [self _arrangementChanged: hRange.length > 1 && vRange.length == 1 ? GridSettlesX : hRange.length == 1 && vRange.length > 1 ? GridSettlesY : GridSettlesBoth];
+    // Before the first layout a merge keeps it stale (X43 p05-out:11-21, X68 item 1: the span's first line absorbs).
+    [self _arrangementChanged: GridKeepsFirstLayoutStale |
+        (hRange.length > 1 && vRange.length == 1 ? GridSettlesX : hRange.length == 1 && vRange.length > 1 ? GridSettlesY : GridSettlesBoth)];
 }
 
 #pragma mark - Constraints
@@ -894,9 +903,10 @@ static NSArray *VisibleLines(NSArray *lines) {
     return visible;
 }
 
-// The first and last visible lines a cell spans; NO when all of them are hidden.
+// The first and last visible lines a cell spans; NO when its first line is hidden.
+// A merged cell goes with its first line: hidden, it hides and drops the cell even if later lines show (X68 item 2).
 static BOOL SpannedLines(NSArray *lines, NSInteger origin, NSInteger span, id *first, id *last) {
-    NSArray *spanned = VisibleLines([lines subarrayWithRange: NSMakeRange(origin, span)]);
+    NSArray *spanned = [[lines objectAtIndex: origin] isHidden] ? @[] : VisibleLines([lines subarrayWithRange: NSMakeRange(origin, span)]);
 
     *first = [spanned firstObject];
     *last = [spanned lastObject];
@@ -996,9 +1006,24 @@ static NSString *IdentityKey(id item, NSLayoutAttribute attribute, NSLayoutRelat
     }
 }
 
-// A merged cell is centred on its first line until C7 adds the area guide.
-- (void) _placeView: (NSView *) view placement: (NSGridCellPlacement) placement from: (id) first to: (id) last
-            visible: (NSArray *) visible axis: (const GridAxis *) axis {
+// The area of lines first to last, centred on by a merged Center cell, which lists only the usual centering
+// constraint (X43 p05-out:26, X68 item 5: M centred in 105..310).
+- (NSLayoutGuide *) _areaOf: (NSGridCell *) cell from: (id) first to: (id) last axis: (const GridAxis *) axis {
+    NSLayoutGuide *area = [cell _areaGuide];
+
+    if ([_engineGuides indexOfObjectIdenticalTo: area] == NSNotFound)
+        [_engineGuides addObject: area];
+    [self _addEngineConstraint: [NSLayoutConstraint constraintWithItem: area attribute: axis->near relatedBy: NSLayoutRelationEqual
+                                    toItem: [first _guide] attribute: axis->near multiplier: 1 constant: 0]
+                      priority: NSLayoutPriorityRequired];
+    [self _addEngineConstraint: [NSLayoutConstraint constraintWithItem: area attribute: axis->far relatedBy: NSLayoutRelationEqual
+                                    toItem: [last _guide] attribute: axis->far multiplier: 1 constant: 0]
+                      priority: NSLayoutPriorityRequired];
+    return area;
+}
+
+- (void) _placeView: (NSView *) view cell: (NSGridCell *) cell placement: (NSGridCellPlacement) placement from: (id) first
+                 to: (id) last visible: (NSArray *) visible axis: (const GridAxis *) axis {
     NSLayoutAttribute startAttribute;
     id start = LineStart(self, first, visible, axis, &startAttribute);
     BOOL fill = placement == NSGridCellPlacementFill, trailing = placement == NSGridCellPlacementTrailing;
@@ -1013,7 +1038,8 @@ static NSString *IdentityKey(id item, NSLayoutAttribute attribute, NSLayoutRelat
                 guide: [last _guide] constant: 0 priority: NSLayoutPriorityRequired identifier: axis->farPlacement];
     if (center)
         [self _list: nil attribute: NSLayoutAttributeNotAnAttribute relatedBy: NSLayoutRelationEqual view: view side: axis->center
-                guide: [first _guide] constant: 0 priority: NSLayoutPriorityRequired identifier: axis->centering];
+                guide: first == last ? [first _guide] : [self _areaOf: cell from: first to: last axis: axis] constant: 0
+             priority: NSLayoutPriorityRequired identifier: axis->centering];
     if (!nearPinned)
         [self _hold: view side: axis->near item: start attribute: startAttribute line: first inside: NSLayoutRelationLessThanOrEqual
             identifier: axis->nearContainment from: first to: last visible: visible axis: axis];
@@ -1021,17 +1047,19 @@ static NSString *IdentityKey(id item, NSLayoutAttribute attribute, NSLayoutRelat
         [self _hold: view side: axis->far item: nil attribute: NSLayoutAttributeNotAnAttribute line: last
              inside: NSLayoutRelationGreaterThanOrEqual identifier: axis->farContainment from: first to: last visible: visible axis: axis];
     // QUIRK: None lists no position; in a line larger than the view macOS solves it to the line's far end (X66 items 1-3:
-    // a 40 wide view at 80 in a 120 column, at the bottom of a 60 high row; X58 Q:275). Unlisted here, in the 249.5
+    // a 40 wide view at 80 in a 120 column, at the bottom of a 60 high row; X58 Q:275), but a merged one to its near
+    // end (X43 p05-out:23, X68 item 3: M at 105 in 105..310). Unlisted here, in the 249.5
     // tier: inside the containments it can always be met, fixes only the None view's free position, and at weight
     // 1e-6 costs nothing else. D8: a laid-out grid switched to right-to-left keeps its frames on macOS (X66) and, after
     // an update, mirrors only the cells of later columns (X67 item 4: b and d at -5); Darling mirrors every cell, as
     // macOS does for a grid created right-to-left (X67 item 4).
     if (none) {
-        NSLayoutConstraint *far = [NSLayoutConstraint constraintWithItem: [last _guide] attribute: axis->far relatedBy: NSLayoutRelationEqual
-                                                                  toItem: view attribute: axis->far multiplier: 1 constant: 0];
+        NSLayoutAttribute end = first == last ? axis->far : axis->near;
+        NSLayoutConstraint *atEnd = [NSLayoutConstraint constraintWithItem: [(first == last ? last : first) _guide] attribute: end
+                                                                 relatedBy: NSLayoutRelationEqual toItem: view attribute: end multiplier: 1 constant: 0];
 
-        [far _setTierWeight: 1e-6];
-        [self _addEngineConstraint: far priority: SettledHugPriority];
+        [atEnd _setTierWeight: 1e-6];
+        [self _addEngineConstraint: atEnd priority: SettledHugPriority];
     }
 }
 
@@ -1080,7 +1108,8 @@ static NSString *IdentityKey(id item, NSLayoutAttribute attribute, NSLayoutRelat
 // QUIRK: hiding a line hides each content view of its cells at once; showing it shows each one, with no memory of
 // what the app set and even while the other axis hides the cell (the view is then shown but not laid out). A view
 // the app hides keeps its lines. Not documented. Evidence: black-box Mac probes X43 p04-out:9-44 and X67 items 1-3
-// (macOS 26.1, tier 2). Test: tests/appkit-grid-view-layout.m (testHiddenLines)
+// (macOS 26.1, tier 2). A merged view goes with its first line only (X43 p05-out:28-32, X68 item 2).
+// Test: tests/appkit-grid-view-layout.m (testHiddenLines, testMergedCells)
 - (void) _hideOrShowContentOfLine: (id) line {
     NSInteger column = [_gridColumns indexOfObjectIdenticalTo: line];
     NSArray *lines = column != NSNotFound ? _gridColumns : _gridRows;
@@ -1112,9 +1141,9 @@ static NSString *IdentityKey(id item, NSLayoutAttribute attribute, NSLayoutRelat
 // each axis (stale) and keeps it until a change settles the axis: an outside -setNeedsUpdateConstraints:YES or
 // constraint deactivation settles both, each setter what it settled on macOS (masks at the setters), and while a cell
 // that was empty at the first layout stays empty nothing settles. A setter before the first layout settles both,
-// except the grid's own placements. An app's -addConstraint: on the grid neither settles nor rebuilds it. Evidence:
-// black-box Mac probes X57 B:2-21, X58 Q:37-502, Qn:13-17, X59 R:5-72, X60 S:60-121, X61 T:5-36, X65 items 1-3
-// (macOS 26.1, tier 2). Divergences: Darling breaks ties toward the earliest line (macOS gave a grid-level Center
+// except the grid's own placements and a merge. An app's -addConstraint: on the grid neither settles nor rebuilds it.
+// Evidence: black-box Mac probes X57 B:2-21, X58 Q:37-502, Qn:13-17, X59 R:5-72, X60 S:60-121, X61 T:5-36, X65 items 1-3,
+// X68 items 1 and 4 (macOS 26.1, tier 2). Divergences: Darling breaks ties toward the earliest line (macOS gave a grid-level Center
 // tie to the middle one, T:31), settles y of a grid whose yPlacement was Center before its first layout (T:33-34),
 // settles x when an empty (0,0) is filled (T:13-15), and lays out a filled gridViewWithNumberOfColumns:rows: grid
 // settled (T:26-28). Test: tests/appkit-grid-view-settling.m
@@ -1209,9 +1238,9 @@ static NSString *IdentityKey(id item, NSLayoutAttribute attribute, NSLayoutRelat
             }
             [usedColumns addObjectsFromArray: [_gridColumns subarrayWithRange: NSMakeRange(columnIndex, [cell _columnSpan])]];
             [usedRows addObjectsFromArray: [_gridRows subarrayWithRange: NSMakeRange(rowIndex, [cell _rowSpan])]];
-            [self _placeView: view placement: [self _placementOfCell: cell axis: &ColumnAxis] from: firstColumn to: lastColumn
+            [self _placeView: view cell: cell placement: [self _placementOfCell: cell axis: &ColumnAxis] from: firstColumn to: lastColumn
                      visible: columns axis: &ColumnAxis];
-            [self _placeView: view placement: [self _placementOfCell: cell axis: &RowAxis] from: firstRow to: lastRow
+            [self _placeView: view cell: cell placement: [self _placementOfCell: cell axis: &RowAxis] from: firstRow to: lastRow
                      visible: rows axis: &RowAxis];
         }
     }
