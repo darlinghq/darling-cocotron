@@ -101,11 +101,12 @@ add_separated_framework(CoreData
 # (target swiftCoreData) when a Swift toolchain is available (cmake/swift_toolchain.cmake). The same arrangement as
 # CoreText: the overlay links against CoreData, so CoreData re-exports an empty placeholder dylib that carries the
 # overlay's install name. The overlay exists for the 64-bit slices only; without a Swift toolchain CoreData is built
-# without the re-export.
+# without the re-export. The placeholder is an Objective-C file because this directory prefixes every C file with
+# Foundation/Foundation.h (CMAKE_C_FLAGS above), which a plain C file cannot parse.
 if (SWIFT_TOOLCHAIN_FOUND AND BUILD_TARGET_64BIT)
 	set(DYLIB_INSTALL_NAME "/usr/lib/swift/libswiftCoreData.dylib")
 	set(DARLING_LIB_64BIT_ONLY TRUE)
-	add_darling_library(swiftCoreData_placeholder SHARED swift_overlay_placeholder.c)
+	add_darling_library(swiftCoreData_placeholder SHARED swift_overlay_placeholder.m)
 	set(DARLING_LIB_64BIT_ONLY FALSE)
 	unset(DYLIB_INSTALL_NAME)
 	target_link_libraries(swiftCoreData_placeholder system)
