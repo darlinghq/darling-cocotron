@@ -78,6 +78,16 @@ APPKIT_EXPORT NSString *const NSTextStorageDidProcessEditingNotification;
 @end
 
 @protocol NSTextStorageDelegate <NSObject>
+@optional
+- (void) textStorage: (NSTextStorage *) textStorage
+    willProcessEditing: (NSTextStorageEditActions) editedMask
+                 range: (NSRange) editedRange
+        changeInLength: (NSInteger) delta;
+- (void) textStorage: (NSTextStorage *) textStorage
+    didProcessEditing: (NSTextStorageEditActions) editedMask
+                range: (NSRange) editedRange
+       changeInLength: (NSInteger) delta;
+// Deprecated notification forms.
 - (void) textStorageWillProcessEditing: (NSNotification *) note;
 - (void) textStorageDidProcessEditing: (NSNotification *) note;
 @end
