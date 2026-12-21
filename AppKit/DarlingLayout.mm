@@ -228,6 +228,9 @@ private:
     std::vector<int> subtreeEnd;
     std::vector<NSLayoutGuide *> guides;
     std::set<id> seen;
+    // The view keeping each private constraint (-_layoutEngineConstraints), and the views keeping private guides.
+    std::map<id, NSView *> privateOwner;
+    std::set<id> privateLayouts, privateGuides;
     NSMutableArray *constraints = nil;
     struct Item { Key key; kiwi::Constraint constraint; NSLayoutConstraint *source; };
     std::vector<Item> required;
@@ -277,7 +280,7 @@ private:
         [constraints release];
         constraints = nil;
         root = nil;
-        traversal.clear(); subtreeEnd.clear(); guides.clear(); seen.clear();
+        traversal.clear(); subtreeEnd.clear(); guides.clear(); seen.clear(); privateOwner.clear(); privateLayouts.clear(); privateGuides.clear();
         required.clear(); rootSize.clear(); optional.clear();
     }
 
@@ -362,9 +365,15 @@ private:
         traversal.push_back(view);
         subtreeEnd.push_back(0);
         [constraints addObjectsFromArray:[view constraints]];
-        [constraints addObjectsFromArray:[view _layoutEngineConstraints]];
+        NSArray *privateConstraints = [view _layoutEngineConstraints];
+        for (NSUInteger i = 0; i < [privateConstraints count]; i++) privateOwner[[privateConstraints objectAtIndex:i]] = view;
+        [constraints addObjectsFromArray:privateConstraints];
         collectGuides([view layoutGuides]);
-        collectGuides([view _layoutEngineGuides]);
+        NSArray *privateViewGuides = [view _layoutEngineGuides];
+        collectGuides(privateViewGuides);
+        for (NSUInteger i = 0; i < [privateViewGuides count]; i++) privateGuides.insert([privateViewGuides objectAtIndex:i]);
+        if ([privateViewGuides count])
+            privateLayouts.insert(view);
         NSArray *children = [view subviews];
         for (NSUInteger i = 0; i < [children count]; i++) collect([children objectAtIndex:i]);
         subtreeEnd[myIndex] = (int)traversal.size();
@@ -377,9 +386,32 @@ private:
         return rect;
     }
 
+    // The view whose private layout the constraint is part of, if any: one it keeps, one solved on a guide it keeps,
+    // or one between it (with private guides) and its own subview, such as a grid view's edge tie to its first cell.
+    NSView *privateDirection(NSLayoutConstraint *constraint, id solverItem) {
+        auto owner = privateOwner.find(constraint);
+        if (owner != privateOwner.end())
+            return owner->second;
+        if (privateGuides.count(solverItem))
+            return [(NSLayoutGuide *)solverItem owningView];
+        id second = [constraint secondItem];
+        if (privateLayouts.count(solverItem) && [second isKindOfClass:[NSView class]] && [(NSView *)second superview] == solverItem)
+            return (NSView *)solverItem;
+        return nil;
+    }
+
+    // Whether leading and trailing of the item run right to left: those of `direction` when given, else the item's own
+    // (a guide: its owning view's).
+    bool rightToLeft(id item, NSView *direction) {
+        NSView *view = direction ? direction
+                                 : [item isKindOfClass:[NSLayoutGuide class]] ? [(NSLayoutGuide *)item owningView] : (NSView *)item;
+        return [view userInterfaceLayoutDirection] == NSUserInterfaceLayoutDirectionRightToLeft;
+    }
+
     // The edges and sizes layout constraints refer to are those of the view's
-    // alignment rectangle: the frame less the alignment insets.
-    kiwi::Expression attribute(id item, NSInteger attr) {
+    // alignment rectangle: the frame less the alignment insets. Leading and trailing follow the
+    // direction of `direction` when given, else of the item (a guide: its owning view).
+    kiwi::Expression attribute(id item, NSInteger attr, NSView *direction = nil) {
         auto found = geometry.find(item);
         if (found == geometry.end() || !seen.count(item))
             [NSException raise:NSInvalidArgumentException format:@"Layout item is outside the view tree: %@", item];
@@ -387,7 +419,7 @@ private:
         bool isGuide = [item isKindOfClass:[NSLayoutGuide class]];
         NSView *view = isGuide ? [(NSLayoutGuide *)item owningView] : (NSView *)item;
         if (attr == NSLayoutAttributeLeading || attr == NSLayoutAttributeTrailing) {
-            bool rtl = [view userInterfaceLayoutDirection] == NSUserInterfaceLayoutDirectionRightToLeft;
+            bool rtl = rightToLeft(item, direction);
             if (attr == NSLayoutAttributeLeading)
                 attr = rtl ? NSLayoutAttributeRight : NSLayoutAttributeLeft;
             else
@@ -820,9 +852,20 @@ private:
             if (!std::isfinite(priority) || priority <= 0 || priority > NSLayoutPriorityRequired)
                 [NSException raise:NSInvalidArgumentException format:@"Invalid layout priority: %@", constraint];
             double strength = priority == NSLayoutPriorityRequired ? kiwi::strength::required : priority;
-            kiwi::Expression expression = attribute([constraint _solverItem], [constraint _solverAttribute]);
+            // A view's private layout takes that view's direction on both sides, so a right-to-left grid view mirrors
+            // its left-to-right content views (X67 item 4).
+            id solverItem = [constraint _solverItem];
+            NSView *direction = privateDirection(constraint, solverItem);
+            NSLayoutAttribute solverAttribute = [constraint _solverAttribute];
+            kiwi::Expression expression = attribute(solverItem, solverAttribute, direction);
             if ([constraint secondItem])
-                expression = expression - attribute([constraint secondItem], [constraint secondAttribute]) * [constraint multiplier];
+                expression = expression - attribute([constraint secondItem], [constraint secondAttribute], direction) * [constraint multiplier];
+            // Right to left, leading and trailing are measured leftwards: leading == other.trailing + 5 is 5 to its left,
+            // and trailing >= other.trailing is at or left of it.
+            bool mirrored = (solverAttribute == NSLayoutAttributeLeading || solverAttribute == NSLayoutAttributeTrailing) &&
+                            rightToLeft(solverItem, direction);
+            if (mirrored)
+                expression = -expression;
             expression = expression - [constraint constant];
             switch ([constraint relation]) {
             case NSLayoutRelationEqual: add((expression == 0.0) | strength, constraint); break;

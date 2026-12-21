@@ -495,6 +495,27 @@ static void testNoneGoesToTheFarEnd(void) {
     expectFrame(fixed[0], 80, 0, 40, 20, "item 1, constraint-sized views: a at the trailing end of the 120 column");
 }
 
+// X67 item 4 (x67-out:29): a grid made right-to-left before its first layout mirrors its left-to-right content views,
+// column 0 on the right. Views sized by required constraints as in the probe, spacing 5; frames in the grid's coordinates.
+static void testRightToLeft(void) {
+    NSView *v[4];
+    for (int i = 0; i < 4; i++) {
+        v[i] = [[[NSView alloc] initWithFrame: NSZeroRect] autorelease];
+        [v[i] setTranslatesAutoresizingMaskIntoConstraints: NO];
+        [NSLayoutConstraint activateConstraints: @[ [[v[i] widthAnchor] constraintEqualToConstant: 30 + 10 * i],
+                                                    [[v[i] heightAnchor] constraintEqualToConstant: 20] ]];
+    }
+    NSGridView *grid = [NSGridView gridViewWithViews: @[ @[ v[0], v[1] ], @[ v[2], v[3] ] ]];
+    [grid setRowSpacing: 5], [grid setColumnSpacing: 5];
+    [grid setUserInterfaceLayoutDirection: NSUserInterfaceLayoutDirectionRightToLeft];
+    [host(grid, 400, 300, NO) layoutSubtreeIfNeeded];
+    expectFrame(v[0], 85, 25, 30, 20, "a in column 0, on the right");
+    expectFrame(v[1], 20, 25, 40, 20, "b in column 1, at its trailing (left) side");
+    expectFrame(v[2], 65, 0, 50, 20, "c");
+    expectFrame(v[3], 0, 0, 60, 20, "d");
+    expect(NSEqualSizes([grid frame].size, NSMakeSize(115, 45)), "the grid 115x45: %s", [NSStringFromSize([grid frame].size) UTF8String]);
+}
+
 // X73 items 1-2 (x73/out.txt): an app's grid.width == 60, added after a first layout, leaves the grid at its content
 // width up to priority 999.9; at 1000 the grid is 60 wide (and column 0's cells shrink to 24). Views sized by required
 // constraints (40x20, 30x20 / 50x20, 20x20), spacing 6; column 0 auto, or 100 wide (item 2).
@@ -956,6 +977,7 @@ int main(void) {
         run("testHiddenLines", testHiddenLines);
         run("testHiddenLineSpacing", testHiddenLineSpacing);
         run("testNoneGoesToTheFarEnd", testNoneGoesToTheFarEnd);
+        run("testRightToLeft", testRightToLeft);
         run("testAppWidthOnGrid", testAppWidthOnGrid);
         run("testMergedCells", testMergedCells);
         run("testMergedCellsX68", testMergedCellsX68);
