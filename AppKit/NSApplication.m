@@ -2778,6 +2778,14 @@ static BOOL activationInProgress;
     return [NS_EXTRA(NSApplication, self)->_modalStack count] > 0;
 }
 
+// QUIRK: -[NSApplication _isRunningAppModal] answers the same question as _isRunningModal: whether a modal session
+// is running. Private and undocumented. Evidence: inference only (the weakest tier): Firefox's GeckoNSApplication
+// sends it, and its binary has _isRunningModal as well; the name says it is the same question. No observation of
+// macOS itself. Affected OS versions: not known. Test: tests/appkit-application-is-running-app-modal.m
+- (BOOL) _isRunningAppModal {
+    return [self _isRunningModal];
+}
+
 - (NSModalSession) beginModalSessionForWindow: (NSWindow *) window {
     NSModalSessionX *session = [NSModalSessionX sessionWithWindow: window];
 
