@@ -936,6 +936,9 @@ static const NSLayoutPriority SettledHugPriority = 249.5;
 static const NSLayoutPriority SizingPriority = 249;
 static const NSLayoutPriority BaselinePlacementPriority = 650;
 static const NSLayoutPriority PlacementYieldPriority = 999.5;
+// Above the yield, so a custom on a cell stretches the cell past its area instead of moving the grid view's far edge
+// (X71 item 1: a 210 wide, the grid 206); below required, so content that cannot fit still breaks it.
+static const NSLayoutPriority FarEdgePriority = 999.75;
 
 static CGFloat Padding(id line, const GridAxis *axis, BOOL near) {
     if (axis->rows)
@@ -1018,7 +1021,7 @@ static NSString *IdentityKey(id item, NSLayoutAttribute attribute, NSLayoutRelat
 }
 
 // Not listed: the first line starts at the grid view's edge, each next one a spacing after the previous, and
-// the last ends at the far edge (999, so content that cannot fit breaks this rather than a cell's constraint).
+// the last ends at the far edge (FarEdgePriority).
 - (void) _arrangeLines: (NSArray *) visible axis: (const GridAxis *) axis {
     CGFloat spacing = axis->rows ? _rowSpacing : _columnSpacing;
     id previous = nil;
@@ -1036,7 +1039,7 @@ static NSString *IdentityKey(id item, NSLayoutAttribute attribute, NSLayoutRelat
     if (previous != nil)
         [self _addEngineConstraint: [NSLayoutConstraint constraintWithItem: self attribute: axis->far relatedBy: NSLayoutRelationEqual
                                        toItem: [previous _guide] attribute: axis->far multiplier: 1 constant: Padding(previous, axis, NO)]
-                          priority: NSLayoutPriorityRequired - 1];
+                          priority: FarEdgePriority];
 }
 
 // One side of a cell held inside its line (solved on the area when given, so a required custom can break it): the containment and, unless the line has an explicit size, the 249 sizing.
