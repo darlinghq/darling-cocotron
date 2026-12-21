@@ -2054,10 +2054,16 @@ static NSRect layerContextFrame(NSView *self) {
 }
 
 // The part of that native window that shows, in window coordinates: what the clip views above the view leave
-// of it. The window is cropped to the platform window by the backend, but knows nothing of the views.
-// Test: tests/appkit-layer-window-clipped-to-clip-view.m
+// of it, and the window's content area. The window is cropped to the platform window by the backend, but knows
+// nothing of the views, and the native window of a layer-backed view stacks above the title bar and the main menu
+// strip, which belong to the window frame, so a view that reaches past the content view would cover them.
+// Test: tests/appkit-layer-window-clipped-to-clip-view.m, tests/appkit-layer-window-clipped-to-content-view.m
 static NSRect layerContextClipRect(NSView *self) {
     NSRect clip = NSRectFromCGRect(CGRectInfinite);
+    NSView *content = [self->_window contentView];
+
+    if (content != nil && content != self && [self isDescendantOf: content])
+        clip = [content convertRect: [content bounds] toView: nil];
 
     for (NSView *view = self->_superview; view != nil; view = view->_superview) {
         if (![view isKindOfClass: [NSClipView class]])
