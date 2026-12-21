@@ -663,6 +663,14 @@ static void unuseSurfaceContents(id contents) {
     [self _startContextTimer];
 }
 
+// The layer's contents were changed in place (pixels written into the IOSurface or image it
+// already shows): they are taken again at the next render, even if the surface's seed did not
+// move, as setting new contents would.
+- (void) setContentsChanged {
+    [self _setTextureContents: nil];
+    [self _startContextTimer];
+}
+
 - (CGFloat) contentsScale {
     return NS_EXTRA(CALayer, self)->_contentsScale;
 }

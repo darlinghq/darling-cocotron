@@ -993,9 +993,9 @@ static CGFloat accessoryAreaBottom(void) {
         NSBeep();
         return;
     }
-    // a file: show the folder holding it
+    // a file, or a package the panel shows as a file: show the folder holding it
     NSString *selectName = nil;
-    if (!isDirectory) {
+    if (!isDirectory || [_panel _packageAtURL: [NSURL fileURLWithPath: path isDirectory: YES]]) {
         selectName = [path lastPathComponent];
         path = [path stringByDeletingLastPathComponent];
     }

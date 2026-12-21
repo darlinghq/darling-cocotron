@@ -52,7 +52,11 @@ int main(void) {
         [root layoutSubtreeIfNeeded];
 
         CHECK([[stack detachedViews] containsObject: body]);
-        CHECK(NSEqualRects([stack frame], NSMakeRect(0, 284, 44.5, 16)));
+        // The header's size, 44.5 wide at a backing scale of 2 (macOS 26.1); macOS 10.14.4 at a backing scale of 1
+        // aligns the width to whole pixels, 45 (black-box run of this test).
+        printf("stack frame %s\n", [NSStringFromRect([stack frame]) UTF8String]);
+        CHECK([stack frame].origin.x == 0 && [stack frame].origin.y == 284 && NSHeight([stack frame]) == 16 &&
+              fabs(NSWidth([stack frame]) - 44.5) <= 0.5);
         CHECK(![header translatesAutoresizingMaskIntoConstraints]);
         CHECK(![body translatesAutoresizingMaskIntoConstraints]);
     }
