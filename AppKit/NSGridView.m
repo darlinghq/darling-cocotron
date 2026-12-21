@@ -23,6 +23,7 @@
 #import "NSViewLayoutInternal.h"
 #import <objc/runtime.h>
 #include <float.h>
+#include <pthread.h>
 
 // QUIRK: the constant is the smallest positive normalized float. The documentation names it but
 // not its value. Evidence: black-box observation of the constant, and of the width and height of
@@ -47,13 +48,18 @@ const CGFloat NSGridViewSizeForContent = FLT_MIN;
 // What the grid view remembers per cell, until its content view changes (see NaturalSize): the size it took and the size it gave.
 static const char naturalSizesKey;
 
+// pthread_once, not dispatch_once: AppKit is also built by GCC (the ppc slice), which has no blocks, and
+// +[NSGridCell emptyContentView] is public API an app may call from any thread.
+static NSView *emptyContentView;
+static pthread_once_t emptyContentViewOnce = PTHREAD_ONCE_INIT;
+
+static void MakeEmptyContentView(void) {
+    emptyContentView = [[NSView alloc] initWithFrame: NSZeroRect];
+}
+
 static NSView *EmptyContentView(void) {
-    static NSView *view;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        view = [[NSView alloc] initWithFrame: NSZeroRect];
-    });
-    return view;
+    pthread_once(&emptyContentViewOnce, MakeEmptyContentView);
+    return emptyContentView;
 }
 
 @interface NSGridView ()
@@ -199,7 +205,7 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
     if (constraints == _customPlacementConstraints)
         return;
     [_customPlacementConstraints release];
-    _customPlacementConstraints = [(constraints ? constraints : @[]) copy];
+    _customPlacementConstraints = [(constraints ? constraints : [NSArray array]) copy];
 }
 
 @end
@@ -463,9 +469,9 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
 
     grid->_arranging = YES;
     while ([grid numberOfColumns] < columnCount)
-        [grid addColumnWithViews: @[]];
+        [grid addColumnWithViews: [NSArray array]];
     while ([grid numberOfRows] < rowCount)
-        [grid addRowWithViews: @[]];
+        [grid addRowWithViews: [NSArray array]];
     grid->_arranging = NO;
     [grid _arrangementChanged];
     [grid setFrameSize: [grid intrinsicContentSize]];
@@ -646,7 +652,7 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
     _arranging = YES;
     @try {
         while ((NSInteger) [views count] > [self numberOfColumns])
-            [self addColumnWithViews: @[]];
+            [self addColumnWithViews: [NSArray array]];
         [row _setGridView: self];
         for (column = 0; column < [self numberOfColumns]; column++) {
             NSGridCell *cell = [[[NSGridCell alloc] init] autorelease];
@@ -712,7 +718,7 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
     _arranging = YES;
     @try {
         while ((NSInteger) [views count] > [self numberOfRows])
-            [self addRowWithViews: @[]];
+            [self addRowWithViews: [NSArray array]];
         [column _setGridView: self];
         [_gridColumns insertObject: column atIndex: index];
         for (row = 0; row < [self numberOfRows]; row++) {
