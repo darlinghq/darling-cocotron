@@ -46,15 +46,14 @@ static NSOutlineView *FindOutlineView(NSView *root) {
     return nil;
 }
 
-static NSString *SelectedName(NSOpenPanel *panel) {
+static NSString *SelectedName(NSSavePanel *panel) {
     NSOutlineView *list = FindOutlineView([panel contentView]);
     NSInteger row = [list selectedRow];
     return row < 0 ? nil : [[list itemAtRow: row] lastPathComponent];
 }
 
 // Opens a fresh panel on `start`, types `path` in Go to Folder and presses Return in the sheet.
-static NSOpenPanel *GoTo(NSString *start, NSString *path, BOOL packagesAsFolders) {
-    NSOpenPanel *panel = [NSOpenPanel openPanel];
+static NSSavePanel *GoToIn(NSSavePanel *panel, NSString *start, NSString *path, BOOL packagesAsFolders) {
     [panel setTreatsFilePackagesAsDirectories: packagesAsFolders];
     [panel setDirectory: start];
     _NSSavePanelNavigation *nav = [_NSSavePanelNavigation navigationForPanel: panel];
@@ -74,6 +73,10 @@ static NSOpenPanel *GoTo(NSString *start, NSString *path, BOOL packagesAsFolders
         }
     }
     return panel;
+}
+
+static NSOpenPanel *GoTo(NSString *start, NSString *path, BOOL packagesAsFolders) {
+    return (NSOpenPanel *) GoToIn([NSOpenPanel openPanel], start, path, packagesAsFolders);
 }
 
 static BOOL SamePath(NSString *a, NSString *b) {
@@ -116,6 +119,12 @@ int main(void) {
     panel = GoTo(root, folder, NO);
     CHECK(SamePath([panel directory], folder), "a plain folder is entered");
     [panel orderOut: nil];
+
+    // 4. A save panel shares the sheet: it shows the parent, and as it cannot select a package nothing is selected.
+    NSSavePanel *save = GoToIn([NSSavePanel savePanel], root, package, NO);
+    CHECK(SamePath([save directory], parent) && SelectedName(save) == nil,
+          "save panel: package path shows its parent with nothing selected");
+    [save orderOut: nil];
 
     [fm removeItemAtPath: root error: NULL];
     [pool release];
