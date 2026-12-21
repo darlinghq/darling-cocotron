@@ -921,11 +921,15 @@ static const CGFloat kImageMargin = 2.;
 
 // Radios with the same direct superview and non-NULL action form a group, whatever the targets (Apple's NSButton
 // docs, X62). Every state setter ends here; only On clears, so a sibling's -setState: Off cannot recurse.
+// The grouping came with macOS 10.8 and applies to programs built against the 10.8 SDK or later: macOS 10.14.4
+// groups the radios of a program built against the 10.8 or 10.14 SDK, by every setter and by -performClick:, and
+// leaves those of a program built against the 10.6 SDK alone (black-box observation of public API).
 - (void) _turnOffRadioSiblings {
     NSButton *button = [self _radioButton];
     SEL action = [button action];
 
-    if (action == NULL || [self state] != NSControlStateValueOn)
+    if (action == NULL || [self state] != NSControlStateValueOn ||
+        !NSProgramLinkedOnOrAfterSDK(NS_SDK_VERSION_MACOSX_10_8))
         return;
     NSArray *siblings = [[[button superview] subviews] copy];
     for (NSView *view in siblings) {

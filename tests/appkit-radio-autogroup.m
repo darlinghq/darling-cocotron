@@ -10,9 +10,15 @@
 // again stays On, and neither a radio with custom images nor a push button with the radio images is grouped.
 //
 // No display needed. No ARC.
+// The grouping applies to programs built against the 10.8 SDK or later (macOS 10.14.4 leaves the radios of a
+// program built against the 10.6 SDK ungrouped), so build this test with an SDK version of 10.8 or later recorded,
+// e.g. -Wl,-sdk_version,10.14; appkit-radio-autogroup-old-sdk.m covers older SDKs.
 
 #import <AppKit/AppKit.h>
+#include <stdint.h>
 #include <stdio.h>
+
+extern uint32_t dyld_get_program_sdk_version(void);
 
 static int failures = 0;
 
@@ -272,6 +278,11 @@ static void testRadioAutoGroup(void) {
 }
 
 int main(void) {
+    if (dyld_get_program_sdk_version() < 0x000a0800) {
+        printf("FAIL: setup: built against SDK %#x; build with -Wl,-sdk_version,10.8 or later\nrc=1\n",
+               dyld_get_program_sdk_version());
+        return 1;
+    }
     @autoreleasepool {
         [NSApplication sharedApplication];
         testRadioAutoGroup();
