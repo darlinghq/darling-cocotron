@@ -937,8 +937,9 @@ static const NSLayoutPriority SizingPriority = 249;
 static const NSLayoutPriority BaselinePlacementPriority = 650;
 static const NSLayoutPriority PlacementYieldPriority = 999.5;
 // Above the yield, so a custom on a cell stretches the cell past its area instead of moving the grid view's far edge
-// (X71 item 1: a 210 wide, the grid 206); below required, so content that cannot fit still breaks it.
-static const NSLayoutPriority FarEdgePriority = 999.75;
+// (X71 item 1: a 210 wide, the grid 206); and above an app's size constraint up to 999.9, which leaves the grid at its
+// content width (X73 items 1-2). Only a required one moves the edge.
+static const NSLayoutPriority FarEdgePriority = 999.99;
 
 static CGFloat Padding(id line, const GridAxis *axis, BOOL near) {
     if (axis->rows)

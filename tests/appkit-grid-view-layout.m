@@ -495,6 +495,47 @@ static void testNoneGoesToTheFarEnd(void) {
     expectFrame(fixed[0], 80, 0, 40, 20, "item 1, constraint-sized views: a at the trailing end of the 120 column");
 }
 
+// X73 items 1-2 (x73/out.txt): an app's grid.width == 60, added after a first layout, leaves the grid at its content
+// width up to priority 999.9; at 1000 the grid is 60 wide (and column 0's cells shrink to 24). Views sized by required
+// constraints (40x20, 30x20 / 50x20, 20x20), spacing 6; column 0 auto, or 100 wide (item 2).
+static void testAppWidthOnGrid(void) {
+    static const NSLayoutPriority priorities[] = { 999, 999.9, 1000 };
+    for (int item = 0; item < 5; item++) {
+        BOOL explicitColumn = item >= 3;
+        NSLayoutPriority priority = priorities[explicitColumn ? item - 3 : item];
+        NSView *v[4];
+        for (int i = 0; i < 4; i++) {
+            static const CGFloat widths[] = { 40, 30, 50, 20 };
+            v[i] = [[[NSView alloc] initWithFrame: NSZeroRect] autorelease];
+            [v[i] setTranslatesAutoresizingMaskIntoConstraints: NO];
+            [NSLayoutConstraint activateConstraints: @[ [[v[i] widthAnchor] constraintEqualToConstant: widths[i]],
+                                                        [[v[i] heightAnchor] constraintEqualToConstant: 20] ]];
+        }
+        NSGridView *grid = [NSGridView gridViewWithViews: @[ @[ v[0], v[1] ], @[ v[2], v[3] ] ]];
+        [grid setRowSpacing: 6], [grid setColumnSpacing: 6];
+        if (explicitColumn)
+            [[grid columnAtIndex: 0] setWidth: 100];
+        NSView *root = host(grid, 400, 300, NO);
+        [root layoutSubtreeIfNeeded];
+        NSLayoutConstraint *app = [[grid widthAnchor] constraintEqualToConstant: 60];
+        [app setPriority: priority];
+        [app setActive: YES];
+        [root layoutSubtreeIfNeeded], [root layoutSubtreeIfNeeded];
+        CGFloat x1 = explicitColumn ? 106 : 56;
+        if (priority < 1000) {
+            expect(NSEqualSizes([grid frame].size, NSMakeSize(explicitColumn ? 136 : 86, 46)), "X73 item %d at %g: content width, %s",
+                   explicitColumn ? 2 : 1, (double) priority, [NSStringFromSize([grid frame].size) UTF8String]);
+            expectFrame(v[0], 0, 26, 40, 20, "X73 below 1000: v0"), expectFrame(v[1], x1, 26, 30, 20, "v1");
+            expectFrame(v[2], 0, 0, 50, 20, "v2"), expectFrame(v[3], x1, 0, 20, 20, "v3");
+        } else {
+            // Divergence: macOS also shrinks column 0's cells to 24 (v1, v3 at 30), breaking their own required widths
+            // without a log; Darling keeps the cells at their widths, overflowing the 60 wide grid.
+            expect(NSEqualSizes([grid frame].size, NSMakeSize(60, 46)), "X73 item 1 at 1000: 60 wide, %s",
+                   [NSStringFromSize([grid frame].size) UTF8String]);
+        }
+    }
+}
+
 // The rows of views, merged over the column and row ranges, hosted (all edges if width > 0) and laid out.
 static NSGridView *merged(NSArray *rows, NSRange columns, NSRange rowRange, CGFloat width, CGFloat height) {
     NSGridView *grid = [NSGridView gridViewWithViews: rows];
@@ -915,6 +956,7 @@ int main(void) {
         run("testHiddenLines", testHiddenLines);
         run("testHiddenLineSpacing", testHiddenLineSpacing);
         run("testNoneGoesToTheFarEnd", testNoneGoesToTheFarEnd);
+        run("testAppWidthOnGrid", testAppWidthOnGrid);
         run("testMergedCells", testMergedCells);
         run("testMergedCellsX68", testMergedCellsX68);
         run("testKeptAreaConstraint", testKeptAreaConstraint);
