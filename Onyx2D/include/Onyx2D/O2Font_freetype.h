@@ -85,6 +85,11 @@ long O2FontFaceCountOfData(const void *bytes, size_t length);
 
 FT_Library O2FontSharedFreeTypeLibrary();
 FcConfig *O2FontSharedFontConfig();
+/* FcFontList, FcFontSort and FcFontMatch on the shared config, under the lock that guards its changes. The caller
+ * destroys the result. A caller that holds the NSFontFamily lock may call these; they take no AppKit lock. */
+FcFontSet *O2FontListFonts(FcPattern *pattern, FcObjectSet *objects);
+FcFontSet *O2FontSortFonts(FcPattern *pattern, FcBool trim, FcResult *result);
+FcPattern *O2FontMatchFont(FcPattern *pattern, FcResult *result);
 typedef enum {
     O2FontRegistrationSucceeded,
     O2FontRegistrationNotFound,

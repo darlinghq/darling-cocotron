@@ -333,30 +333,52 @@ static void addSystemFontDirectory(FcConfig *config) {
 FcConfig *O2FontSharedFontConfig() {
     static FcConfig *fontConfig = NULL;
 
-    if (fontConfig == NULL) {
+    @synchronized([O2Font_freetype class]) {
+        if (fontConfig == NULL) {
 #ifdef DARLING
-        fontConfig = FcInitLoadConfig();
-        if (fontConfig != NULL) {
-            addPrefixCacheDirectory(fontConfig);
-            FcConfigBuildFonts(fontConfig);
-            addSystemFontDirectory(fontConfig);
-        }
+            fontConfig = FcInitLoadConfig();
+            if (fontConfig != NULL) {
+                addPrefixCacheDirectory(fontConfig);
+                FcConfigBuildFonts(fontConfig);
+                addSystemFontDirectory(fontConfig);
+            }
 #else
-        fontConfig = FcInitLoadConfigAndFonts();
+            fontConfig = FcInitLoadConfigAndFonts();
 #endif
 
-        id appFontsPath = [[NSBundle mainBundle]
-                objectForInfoDictionaryKey: @"ATSApplicationFontsPath"];
-        if ([appFontsPath isKindOfClass: [NSString class]]) {
-            addAppFont(fontConfig, appFontsPath);
-        } else if ([appFontsPath isKindOfClass: [NSArray class]]) {
-            for (NSString *path in appFontsPath) {
-                addAppFont(fontConfig, path);
+            id appFontsPath = [[NSBundle mainBundle]
+                    objectForInfoDictionaryKey: @"ATSApplicationFontsPath"];
+            if ([appFontsPath isKindOfClass: [NSString class]]) {
+                addAppFont(fontConfig, appFontsPath);
+            } else if ([appFontsPath isKindOfClass: [NSArray class]]) {
+                for (NSString *path in appFontsPath) {
+                    addAppFont(fontConfig, path);
+                }
             }
         }
     }
 
     return fontConfig;
+}
+
+// Registration can change the application fonts of the shared config, so it is read only under the class lock.
+// The results hold their own references to the patterns and stay usable after the lock is dropped.
+FcFontSet *O2FontListFonts(FcPattern *pattern, FcObjectSet *objects) {
+    @synchronized([O2Font_freetype class]) {
+        return FcFontList(O2FontSharedFontConfig(), pattern, objects);
+    }
+}
+
+FcFontSet *O2FontSortFonts(FcPattern *pattern, FcBool trim, FcResult *result) {
+    @synchronized([O2Font_freetype class]) {
+        return FcFontSort(O2FontSharedFontConfig(), pattern, trim, NULL, result);
+    }
+}
+
+FcPattern *O2FontMatchFont(FcPattern *pattern, FcResult *result) {
+    @synchronized([O2Font_freetype class]) {
+        return FcFontMatch(O2FontSharedFontConfig(), pattern, result);
+    }
 }
 
 // Answers of O2FontCopyInstalledFamilyForStandardFamily, dropped when fonts are registered.
@@ -560,7 +582,7 @@ static NSArray *copyInstalledFaces(NSString *family, NSString *postScriptName, N
                                (const FcChar8 *) [values[i] UTF8String]);
     }
 
-    FcFontSet *fonts = FcFontList(O2FontSharedFontConfig(), pattern, objects);
+    FcFontSet *fonts = O2FontListFonts(pattern, objects);
     for (int i = 0; fonts != NULL && i < fonts->nfont; i++) {
         // fontconfig lists a variable font once for each of its named
         // instances and once more as the variable font itself, which has no
@@ -710,7 +732,7 @@ NSString *O2FontCopyInstalledFamilyForStandardFamily(NSString *family) {
         FcConfigSubstitute(config, pattern, FcMatchPattern);
         FcDefaultSubstitute(pattern);
         FcResult fcResult;
-        FcFontSet *set = FcFontSort(config, pattern, FcFalse, NULL, &fcResult);
+        FcFontSet *set = O2FontSortFonts(pattern, FcFalse, &fcResult);
         for (int i = 0; set != NULL && i < set->nfont && result == nil; i++) {
             FcBool scalable = FcTrue;
             FcPatternGetBool(set->fonts[i], FC_SCALABLE, 0, &scalable);
@@ -959,7 +981,7 @@ O2FontRef O2FontCreateWithCodePointCoverage(const uint32_t *codePoints,
     FcCharSet *required = NULL; // owned by the pattern
     FcPatternGetCharSet(pattern, FC_CHARSET, 0, &required);
     FcResult result;
-    FcFontSet *candidates = FcFontSort(config, pattern, FcFalse, NULL, &result);
+    FcFontSet *candidates = O2FontSortFonts(pattern, FcFalse, &result);
     if (candidates == NULL) {
         FcPatternDestroy(pattern);
         return nil;
@@ -1035,7 +1057,6 @@ O2FontRef O2FontCreateWithCodePointCoverage(const uint32_t *codePoints,
 + (NSString *) filenameForFace: (NSString *) name
                       property: (const char *) property
                      faceIndex: (int *) faceIndex {
-    FcConfig *config = O2FontSharedFontConfig();
     FcPattern *pattern = FcPatternCreate();
     FcObjectSet *objects = FcObjectSetCreate();
     NSString *result = nil;
@@ -1043,7 +1064,7 @@ O2FontRef O2FontCreateWithCodePointCoverage(const uint32_t *codePoints,
     if (pattern != NULL && objects != NULL && [name length] > 0 &&
         FcPatternAddString(pattern, property, (const FcChar8 *) [name UTF8String]) &&
         FcObjectSetAdd(objects, FC_FILE) && FcObjectSetAdd(objects, FC_INDEX)) {
-        FcFontSet *set = FcFontList(config, pattern, objects);
+        FcFontSet *set = O2FontListFonts(pattern, objects);
         for (int i = 0; set != NULL && i < set->nfont && result == nil; i++) {
             FcChar8 *filename = NULL;
             if (FcPatternGetString(set->fonts[i], FC_FILE, 0, &filename) != FcResultMatch)
@@ -1071,7 +1092,7 @@ O2FontRef O2FontCreateWithCodePointCoverage(const uint32_t *codePoints,
     FcDefaultSubstitute(pat);
 
     FcResult fcResult;
-    FcFontSet *set = FcFontSort(config, pat, FcFalse, NULL, &fcResult);
+    FcFontSet *set = O2FontSortFonts(pat, FcFalse, &fcResult);
     FcPatternDestroy(pat);
     if (set == NULL) {
         return nil;
