@@ -477,6 +477,22 @@ static void testNoneGoesToTheFarEnd(void) {
     expect([shapeOf(grid, a) isEqualToString: @"GridView.bottom_containment:1 GridView.leading_containment:-1 GridView.top_containment:-1 "
                                               @"GridView.trailing_containment:1"], "item 3 shape: %s", [shapeOf(grid, a) UTF8String]);
     expectFrame(a, 80, 0, 40, 20, "item 3: both None, a at the far corner");
+
+    // Item 1 again with the probe's views, sized by required constraints and no intrinsic size: without a preference
+    // the solver leaves such a view at the near end of its column.
+    NSView *fixed[2];
+    for (int i = 0; i < 2; i++) {
+        fixed[i] = [[[NSView alloc] initWithFrame: NSZeroRect] autorelease];
+        [fixed[i] setTranslatesAutoresizingMaskIntoConstraints: NO];
+        [NSLayoutConstraint activateConstraints: @[ [[fixed[i] widthAnchor] constraintEqualToConstant: i ? 200 : 40],
+                                                    [[fixed[i] heightAnchor] constraintEqualToConstant: 20] ]];
+    }
+    grid = [NSGridView gridViewWithViews: @[ @[ fixed[0], fixed[1] ] ]];
+    [grid setRowSpacing: 0], [grid setColumnSpacing: 0];
+    [[grid columnAtIndex: 0] setWidth: 120];
+    [[grid cellAtColumnIndex: 0 rowIndex: 0] setXPlacement: NSGridCellPlacementNone];
+    [host(grid, 400, 300, NO) layoutSubtreeIfNeeded];
+    expectFrame(fixed[0], 80, 0, 40, 20, "item 1, constraint-sized views: a at the trailing end of the 120 column");
 }
 
 // The rows of views, merged over the column and row ranges, hosted (all edges if width > 0) and laid out.
