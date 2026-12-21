@@ -118,7 +118,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) dirtyRect: (NSRect) rect;
 // The restoration class that -encodeRestorableStateWithCoder: recorded in state, or Nil.
 + (Class) _restorationClassFromState: (NSCoder *) state;
-// Sent by SwiftUI while it sets up a window (GUESS: names a first-responder change); Darling has nothing to announce.
+// Sent by SwiftUI's FocusBridge while it moves focus during NSHostingView layout (GUESS: names a first-responder change); Darling has nothing to announce.
 + (void) _postActiveFirstResponderChanged;
 @end
 

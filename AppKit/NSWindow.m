@@ -885,9 +885,9 @@ static BOOL menuStripMainTouched;
     updating = NO;
 }
 
-// Private (not in the public documentation or headers). SwiftUI's AppKit focus bridge sends it to the class when the key window's first
-// responder changed. Darling posts no notification for that and nothing here observes it, so there is nothing to announce. GUESS (not
-// confirmed on a Mac): it only re-announces the key window's first responder to observers.
+// Private (not in the public documentation or headers). SwiftUI's FocusBridge sends it while it moves focus during NSHostingView layout.
+// Darling posts no first-responder NSNotification, and -makeFirstResponder: already sends the firstResponder KVO change itself, so there
+// is nothing left to re-announce. GUESS (not confirmed on a Mac): the name means "first responder changed".
 + (void) _postActiveFirstResponderChanged {
 }
 
