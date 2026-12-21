@@ -2157,6 +2157,8 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         [self resetBackingTracking];
         [_cgsWindow discardPresentedBacking];
         [_delegate platformWindowDidInvalidateCGContext: self];
+        if (_mapped && _backingNeedsOwnPresent)
+            [self schedulePresentWithoutFlush];
         [self updateSizeLimits];
     }
     int32_t width, height;
