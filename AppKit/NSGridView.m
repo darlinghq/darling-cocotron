@@ -480,12 +480,12 @@ static const CGFloat DefaultSpacing = 6;
 
 - (void) setRowSpacing: (CGFloat) spacing {
     _rowSpacing = spacing;
-    [self _arrangementChanged];
+    [self _arrangementChanged: GridKeepsFirstLayoutStale | GridSettlesBoth];
 }
 
 - (void) setColumnSpacing: (CGFloat) spacing {
     _columnSpacing = spacing;
-    [self _arrangementChanged];
+    [self _arrangementChanged: GridKeepsFirstLayoutStale | GridSettlesBoth];
 }
 
 - (void) _setUpGridView {
@@ -1295,7 +1295,8 @@ static BOOL HasCustomOnAxis(NSGridCell *cell, NSView *view, const GridAxis *axis
 // each axis (stale) and keeps it until a change settles the axis: an outside -setNeedsUpdateConstraints:YES or
 // constraint deactivation settles both, each setter what it settled on macOS (masks at the setters), and while a cell
 // that was empty at the first layout stays empty nothing settles. A setter before the first layout settles both,
-// except the grid's own placements and a merge. An app's -addConstraint: on the grid neither settles nor rebuilds it.
+// except the grid's own placements and spacings and a merge (X68 item 1: spacings, then a merge, x still stale; y
+// unverified). An app's -addConstraint: on the grid neither settles nor rebuilds it.
 // Evidence: black-box Mac probes X57 B:2-21, X58 Q:37-502, Qn:13-17, X59 R:5-72, X60 S:60-121, X61 T:5-36, X65 items 1-3,
 // X68 items 1 and 4 (macOS 26.1, tier 2). Divergences: Darling breaks ties toward the earliest line (macOS gave a grid-level Center
 // tie to the middle one, T:31), settles y of a grid whose yPlacement was Center before its first layout (T:33-34),

@@ -104,12 +104,18 @@ static void testStaleUntilUpdate(void) {
     expectSettled("setNeedsUpdateConstraints: settled, lines tight but the last");
 }
 
-// R6.9 rule 1: a setter before the first layout settles, except the grid's own placements.
+// R6.9 rule 1: a setter before the first layout settles, except the grid's own placements and spacings.
 static void testBeforeFirstLayout(void) {
     NSGridView *grid = grid2x2(-1);
-    [grid setRowSpacing: 6];
+    [[grid columnAtIndex: 0] setXPlacement: NSGridCellPlacementCenter];
     laidOut(grid);
-    expectSettled("rowSpacing set before the first layout");
+    expectSettled("column xPlacement set before the first layout");
+
+    // X68 item 1: spacings set before the first layout leave x stale (y unverified, so unchecked).
+    grid = grid2x2(-1);
+    [grid setRowSpacing: 6], [grid setColumnSpacing: 6];
+    laidOut(grid);
+    expectAt(b, 380, 290, "spacings set before the first layout: x stale, b in a tight column 1 at the far edge");
 
     grid = grid2x2(-1);
     [grid setXPlacement: NSGridCellPlacementLeading];
