@@ -162,6 +162,10 @@ static void fillThemeBackground(NSWindow *window, NSRect rect) {
                 _reservesMenuStripForStyleMask: [[self window] styleMask]]) {
         if (![[self window] hasMainMenu])
             contentFrame.size.height += [NSMainMenuView menuHeight];
+    } else if ([[self window] hasMainMenu]) {
+        // and the other way round: the window carries the strip while the class reserves none (the strip is in
+        // the main window only)
+        contentFrame.size.height -= [NSMainMenuView menuHeight];
     }
 
     NSRect menuFrame = (menuView != nil) ? [menuView frame] : NSZeroRect;

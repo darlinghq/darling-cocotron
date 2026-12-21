@@ -1299,11 +1299,12 @@ static const char constraintModeKey;
 }
 
 // Arranged views of a constraint-arranged stack view are placed by constraints,
-// so their autoresizing translation is turned off; it is turned back on for
-// the views this stack view changed when it returns to frame arrangement.
+// so their autoresizing translation is turned off, detached ones included (X43
+// p09-out:15, macOS 26.1: a hidden, detached arranged view reads NO); it is turned
+// back on for the views this stack view changed when it returns to frame arrangement.
 - (void) _applyArrangementMode: (BOOL) active {
     for (NSStackViewEntry *entry in _entries) {
-        if (active && !entry->detached && [entry->view translatesAutoresizingMaskIntoConstraints]) {
+        if (active && [entry->view translatesAutoresizingMaskIntoConstraints]) {
             [entry->view setTranslatesAutoresizingMaskIntoConstraints: NO];
             entry->tamicSetByStack = YES;
         } else if (!active && entry->tamicSetByStack) {

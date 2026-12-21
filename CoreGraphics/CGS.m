@@ -1003,6 +1003,8 @@ CGSMenuBarStyle _CGSMenuBarStyle(void)
 	}
 	if ([style isEqualToString: @"window"])
 		return kCGSMenuBarStyleWindow;
+	if ([style isEqualToString: @"main"])
+		return kCGSMenuBarStyleMainWindow;
 	if ([style isEqualToString: @"screen"])
 		return kCGSMenuBarStyleScreen;
 	return kCGSMenuBarStyleAuto;
@@ -1013,6 +1015,7 @@ BOOL _CGSMenuBarUsesWindows(void)
 	switch (_CGSMenuBarStyle())
 	{
 		case kCGSMenuBarStyleWindow:
+		case kCGSMenuBarStyleMainWindow:
 			return YES;
 		case kCGSMenuBarStyleScreen:
 			// With no window system the menu counts as outside the windows
@@ -1022,6 +1025,11 @@ BOOL _CGSMenuBarUsesWindows(void)
 		default:
 			return !_CGSNativeConnectionGlobalMenuAvailable();
 	}
+}
+
+BOOL _CGSMenuStripOnMainWindowOnly(void)
+{
+	return _CGSMenuBarStyle() != kCGSMenuBarStyleWindow;
 }
 
 static NSMutableSet* g_menuBarWindowOwners;
@@ -1077,6 +1085,89 @@ BOOL _CGSMenuStripCarriedByOthers(const void* owner)
 		NSUInteger count = [g_menuStripOwners count];
 
 		return count > 1 || (count == 1 && ![g_menuStripOwners containsObject: [NSValue valueWithPointer: owner]]);
+	}
+}
+
+// The owners that have a window for the strip, and the order their windows were made main in: most recent first. An
+// owner whose window was never made main comes after those, in the order it said it has one.
+static NSMutableArray* g_mainStripOwners;
+static NSMutableSet* g_mainStripCandidates;
+
+// Asks the main run loop for another pass, where every framework of the process checks its strips again
+static void mainStripChoiceChanged(void)
+{
+	CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+
+static void mainStripListsCreate(void)
+{
+	if (!g_mainStripOwners)
+	{
+		g_mainStripOwners = [[NSMutableArray alloc] init];
+		g_mainStripCandidates = [[NSMutableSet alloc] init];
+	}
+}
+
+void _CGSMenuStripWindowMadeMain(const void* owner)
+{
+	BOOL changed = NO;
+
+	@synchronized([CGSConnection class])
+	{
+		mainStripListsCreate();
+
+		NSValue* key = [NSValue valueWithPointer: owner];
+
+		if ([g_mainStripOwners count] == 0 || ![[g_mainStripOwners objectAtIndex: 0] isEqual: key])
+		{
+			[g_mainStripOwners removeObject: key];
+			[g_mainStripOwners insertObject: key atIndex: 0];
+			changed = YES;
+		}
+	}
+	if (changed)
+		mainStripChoiceChanged();
+}
+
+void _CGSMenuStripSetHasMainWindow(const void* owner, BOOL has)
+{
+	BOOL changed = NO;
+
+	@synchronized([CGSConnection class])
+	{
+		mainStripListsCreate();
+
+		NSValue* key = [NSValue valueWithPointer: owner];
+
+		if (has != [g_mainStripCandidates containsObject: key])
+		{
+			changed = YES;
+			if (has)
+			{
+				[g_mainStripCandidates addObject: key];
+				if (![g_mainStripOwners containsObject: key])
+					[g_mainStripOwners addObject: key];
+			}
+			else
+				[g_mainStripCandidates removeObject: key];
+		}
+	}
+	if (changed)
+		mainStripChoiceChanged();
+}
+
+BOOL _CGSMenuStripGoesToOwner(const void* owner)
+{
+	@synchronized([CGSConnection class])
+	{
+		NSValue* key = [NSValue valueWithPointer: owner];
+
+		for (NSValue* other in g_mainStripOwners)
+		{
+			if ([g_mainStripCandidates containsObject: other])
+				return [other isEqual: key];
+		}
+		return NO;
 	}
 }
 
