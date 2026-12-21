@@ -77,10 +77,7 @@ static void test_grid_in_a_stack_view_p09(void) {
         if (mode == 3)
             [[grid rowAtIndex: 0] setHidden: YES];
         host(stack);
-        // Divergence: macOS also clears it for the detached hidden grid (p09-out:15); Darling's stack view only for the
-        // views it arranges (NSStackView.m, -_applyArrangementMode:).
-        if (mode != 2)
-            CHECK(![grid translatesAutoresizingMaskIntoConstraints]);
+        CHECK(![grid translatesAutoresizingMaskIntoConstraints]);
         if (mode == 0 || mode == 1) {
             EXPECT_RECT([stack frame], 0, mode ? 220 : 244, 86, mode ? 80 : 56);
             EXPECT_RECT([grid frame], 0, 0, 86, 56);
