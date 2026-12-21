@@ -245,7 +245,7 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
 // Stored as given, whatever they name; activated at the next update (see -_activateCustomsOfCell:), and the ones
 // left out deactivated at once (X70 chk-out:5).
 - (void) setCustomPlacementConstraints: (NSArray *) constraints {
-    constraints = constraints ? constraints : @[];
+    constraints = constraints ? constraints : [NSArray array];
     if (constraints == _customPlacementConstraints)
         return;
     for (NSLayoutConstraint *old in _customPlacementConstraints)
@@ -967,7 +967,7 @@ static NSArray *VisibleLines(NSArray *lines) {
 // The first and last visible lines a cell spans; NO when its first line is hidden.
 // A merged cell goes with its first line: hidden, it hides and drops the cell even if later lines show (X68 item 2).
 static BOOL SpannedLines(NSArray *lines, NSInteger origin, NSInteger span, id *first, id *last) {
-    NSArray *spanned = [[lines objectAtIndex: origin] isHidden] ? @[] : VisibleLines([lines subarrayWithRange: NSMakeRange(origin, span)]);
+    NSArray *spanned = [[lines objectAtIndex: origin] isHidden] ? [NSArray array] : VisibleLines([lines subarrayWithRange: NSMakeRange(origin, span)]);
 
     *first = [spanned firstObject];
     *last = [spanned lastObject];
@@ -1271,7 +1271,7 @@ static BOOL HasCustomOnAxis(NSGridCell *cell, NSView *view, const GridAxis *axis
 
     for (NSGridRow *row in _gridRows)
         if (row == line || column != NSNotFound)
-            for (NSGridCell *cell in column != NSNotFound ? @[ [[row _cells] objectAtIndex: column] ] : [row _cells]) {
+            for (NSGridCell *cell in column != NSNotFound ? [NSArray arrayWithObject: [[row _cells] objectAtIndex: column]] : [row _cells]) {
                 NSView *view = [cell contentView];
                 id origin = column != NSNotFound ? (id) [cell column] : (id) [cell row];
                 NSInteger span = column != NSNotFound ? [cell _columnSpan] : [cell _rowSpan];
