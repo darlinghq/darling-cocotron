@@ -508,12 +508,34 @@ static void testRightToLeft(void) {
     NSGridView *grid = [NSGridView gridViewWithViews: @[ @[ v[0], v[1] ], @[ v[2], v[3] ] ]];
     [grid setRowSpacing: 5], [grid setColumnSpacing: 5];
     [grid setUserInterfaceLayoutDirection: NSUserInterfaceLayoutDirectionRightToLeft];
-    [host(grid, 400, 300, NO) layoutSubtreeIfNeeded];
+    NSView *content = host(grid, 400, 300, NO);
+    // The left-to-right content view holds grid.leading == content.leading: x 10 (x67-out:29), not mirrored by the grid.
+    for (NSLayoutConstraint *c in [content constraints])
+        if ([c firstAttribute] == NSLayoutAttributeLeading)
+            [c setConstant: 10];
+    [content layoutSubtreeIfNeeded];
+    expect([grid frame].origin.x == 10, "the grid at x 10: %s", [NSStringFromRect([grid frame]) UTF8String]);
     expectFrame(v[0], 85, 25, 30, 20, "a in column 0, on the right");
     expectFrame(v[1], 20, 25, 40, 20, "b in column 1, at its trailing (left) side");
     expectFrame(v[2], 65, 0, 50, 20, "c");
     expectFrame(v[3], 0, 0, 60, 20, "d");
     expect(NSEqualSizes([grid frame].size, NSMakeSize(115, 45)), "the grid 115x45: %s", [NSStringFromSize([grid frame].size) UTF8String]);
+}
+
+// A constraint is resolved by the direction of the view holding it, not of its items: a right-to-left view's
+// a.leading == view.leading + 10 puts its left-to-right subview a 10 from its right edge (x67-out:29 pins the other way).
+static void testHolderDirection(void) {
+    NSView *view = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 200, 100)] autorelease];
+    NSView *a = [[[NSView alloc] initWithFrame: NSZeroRect] autorelease];
+    [view setUserInterfaceLayoutDirection: NSUserInterfaceLayoutDirectionRightToLeft];
+    [a setTranslatesAutoresizingMaskIntoConstraints: NO];
+    [view addSubview: a];
+    [NSLayoutConstraint activateConstraints: @[ [[a leadingAnchor] constraintEqualToAnchor: [view leadingAnchor] constant: 10],
+                                                [[a widthAnchor] constraintEqualToConstant: 30], [[a heightAnchor] constraintEqualToConstant: 20],
+                                                [[a topAnchor] constraintEqualToAnchor: [view topAnchor]] ]];
+    expect([[view constraints] count] == 2, "the view holds the two edge constraints: %lu", (unsigned long) [[view constraints] count]);
+    [view layoutSubtreeIfNeeded];
+    expectFrame(a, 160, 80, 30, 20, "a 10 from the right-to-left view's right edge");
 }
 
 // X73 items 1-2 (x73/out.txt): an app's grid.width == 60, added after a first layout, leaves the grid at its content
@@ -978,6 +1000,7 @@ int main(void) {
         run("testHiddenLineSpacing", testHiddenLineSpacing);
         run("testNoneGoesToTheFarEnd", testNoneGoesToTheFarEnd);
         run("testRightToLeft", testRightToLeft);
+        run("testHolderDirection", testHolderDirection);
         run("testAppWidthOnGrid", testAppWidthOnGrid);
         run("testMergedCells", testMergedCells);
         run("testMergedCellsX68", testMergedCellsX68);
