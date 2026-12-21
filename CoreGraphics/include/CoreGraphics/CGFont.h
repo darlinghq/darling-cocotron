@@ -38,6 +38,7 @@ COREGRAPHICS_EXPORT CFArrayRef CGFontCopyTableTags(CGFontRef font);
 COREGRAPHICS_EXPORT CFTypeID CGFontGetTypeID(void);
 
 COREGRAPHICS_EXPORT CGFontRef CGFontCreateWithFontName(CFStringRef name);
+COREGRAPHICS_EXPORT CGFontRef CGFontCreateWithPlatformFont(void *platformFontReference); // Deprecated
 COREGRAPHICS_EXPORT CGFontRef CGFontRetain(CGFontRef self);
 COREGRAPHICS_EXPORT void CGFontRelease(CGFontRef self);
 
