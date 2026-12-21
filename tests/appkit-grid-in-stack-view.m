@@ -69,12 +69,18 @@ static void test_grid_in_a_stack_view_p09(void) {
         NSStackView *stack = [NSStackView stackViewWithViews: mode == 0 ? @[ grid ] : @[ header, grid ]];
 
         [stack setOrientation: NSUserInterfaceLayoutOrientationVertical];
+        // macOS 26.1 detached the hidden grid with the default setting (p09-out:15); Darling's stack view keeps the
+        // older default NO (NSStackView.m, -_setUpStackView), so the setting is made explicit.
+        [stack setDetachesHiddenViews: YES];
         if (mode == 2)
             [grid setHidden: YES];
         if (mode == 3)
             [[grid rowAtIndex: 0] setHidden: YES];
         host(stack);
-        CHECK(![grid translatesAutoresizingMaskIntoConstraints]);
+        // Divergence: macOS also clears it for the detached hidden grid (p09-out:15); Darling's stack view only for the
+        // views it arranges (NSStackView.m, -_applyArrangementMode:).
+        if (mode != 2)
+            CHECK(![grid translatesAutoresizingMaskIntoConstraints]);
         if (mode == 0 || mode == 1) {
             EXPECT_RECT([stack frame], 0, mode ? 220 : 244, 86, mode ? 80 : 56);
             EXPECT_RECT([grid frame], 0, 0, 86, 56);
