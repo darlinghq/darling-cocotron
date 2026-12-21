@@ -14,19 +14,25 @@ static void expect(BOOL condition, NSString *message)
     }
 }
 
-@interface FlipView : NSView
+@interface FlipView : NSView {
+    BOOL _flip;
+}
 @property BOOL flip;
 @end
 @implementation FlipView
+@synthesize flip = _flip;
 - (BOOL)isFlipped { return self.flip; }
 - (NSEdgeInsets)alignmentRectInsets { return NSEdgeInsetsMake(6, 7, 10, 7); }
 @end
 
 // A superview without insets of its own, like a window's content view.
-@interface FlatView : NSView
+@interface FlatView : NSView {
+    BOOL _flip;
+}
 @property BOOL flip;
 @end
 @implementation FlatView
+@synthesize flip = _flip;
 - (BOOL)isFlipped { return self.flip; }
 @end
 
