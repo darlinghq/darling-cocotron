@@ -2774,6 +2774,10 @@ static BOOL activationInProgress;
     return [[NS_EXTRA(NSApplication, self)->_modalStack lastObject] modalWindow];
 }
 
+- (BOOL) _isRunningModal {
+    return [NS_EXTRA(NSApplication, self)->_modalStack count] > 0;
+}
+
 - (NSModalSession) beginModalSessionForWindow: (NSWindow *) window {
     NSModalSessionX *session = [NSModalSessionX sessionWithWindow: window];
 
