@@ -83,7 +83,10 @@ static void testViewThatGainsConstraintsInItsUpdate(void) {
     [stack setFrame: NSMakeRect(0, 0, 200, 100)];
     [root addSubview: stack];
     [root layoutSubtreeIfNeeded];
-    expect([late translatesAutoresizingMaskIntoConstraints], "before: arranged by frames");
+    // Not asserted: whether the view is still arranged by frames at this point. macOS 10.14.4 already arranges it
+    // by constraints here (black-box run of this test), so only the state after the view's own update is checked.
+    printf("note: before its update the view %s arranged by frames\n",
+           [late translatesAutoresizingMaskIntoConstraints] ? "is" : "is not");
 
     late->_wantsWidth = YES;
     [late setNeedsUpdateConstraints: YES];
