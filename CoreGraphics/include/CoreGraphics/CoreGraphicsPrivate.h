@@ -266,6 +266,10 @@ extern CGError CGSGetDisplayModeDescriptionOfLength(CGDirectDisplayID display, i
 extern CGError CGSGetCurrentCursorLocation(CGSConnectionID connection, CGPoint *location);
 extern uint32_t CGSInputButtonState(int button);
 
+/* Private font calls that applications look up by name (the Cairo Quartz font backend does). */
+extern void CGFontGetGlyphsForUnichars(CGFontRef font, const UniChar *characters, CGGlyph *glyphs, size_t count);
+extern CGPathRef CGFontGetGlyphPath(CGFontRef font, const CGAffineTransform *textTransform, int unknown, CGGlyph glyph);
+
 /* Whether font smoothing is disabled for the current user. */
 extern bool CGFontRenderingGetFontSmoothingDisabled(void);
 

@@ -50,6 +50,8 @@ typedef struct O2FreeTypeGlyphCache O2FreeTypeGlyphCache;
                             faceIndex: (int) faceIndex;
 
 - (FT_Face) face;
+/* The glyph of each UTF-16 code unit (a character of the Basic Multilingual Plane): 0 when the font has none. */
+- (void) getGlyphs: (O2Glyph *) glyphs forCodePoints: (uint16_t *) codes length: (NSInteger) length;
 /* The outline of a glyph as a new owned path, in font units with the matrix applied to every point (NULL for
  * no transform), or NULL when the glyph has no outline. */
 - (O2MutablePathRef) createOutlinePathForGlyph: (O2Glyph) glyph
