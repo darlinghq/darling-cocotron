@@ -430,6 +430,8 @@ O2FontRegistrationResult O2FontRegisterFontFile(NSString *path) {
         return O2FontRegistrationNotFound;
     path = [path stringByStandardizingPath];
     NSString *key = fontFileKey(path);
+    if (key == nil)
+        return O2FontRegistrationNotFound;
     @synchronized([O2Font_freetype class]) {
         if (registeredFontFiles == nil)
             registeredFontFiles = [[NSMutableDictionary alloc] init];
