@@ -18,9 +18,9 @@
 */
 
 #import <AppKit/NSFontCollection.h>
-#import <AppKit/NSFontDescriptor.h>
 #import <CoreText/CTFontCollection.h>
 #import <CoreText/CTFontDescriptor.h>
+#import "KTFontDescriptor.h"
 #include <dispatch/dispatch.h>
 #include <pthread.h>
 
@@ -59,14 +59,32 @@ static NSString *const ExclusionsCodingKey = @"NSFontCollectionExclusionDescript
 
 // ---- helpers over the CoreText layer --------------------------------------------------------
 
-// The matches of CTFontCollection are CoreText descriptors; callers of this API get NSFontDescriptors.
+// NSFontDescriptor is AppKit's and is looked up at run time, so that this file does not link to AppKit. Only a
+// class that CoreText can read back is used: a descriptor of another one would be read as having no attributes,
+// and a query made of it would match every font. Without it the descriptor is a CoreText one.
+static id descriptorWithAttributes(NSDictionary *attributes) {
+    Class class = NSClassFromString(@"NSFontDescriptor");
+    if ([class instancesRespondToSelector: @selector(_coreTextFontDescriptor)])
+        return [class performSelector: @selector(fontDescriptorWithFontAttributes:) withObject: attributes];
+    return [(id) CTFontDescriptorCreateWithAttributes((CFDictionaryRef) attributes) autorelease];
+}
+
+// CoreText's own descriptors answer -fontAttributes only when AppKit is loaded.
+static NSDictionary *attributesOf(id descriptor) {
+    if ([descriptor isKindOfClass: [KTFontDescriptor class]])
+        return [(NSDictionary *) CTFontDescriptorCopyAttributes((CTFontDescriptorRef) descriptor) autorelease];
+    return [descriptor performSelector: @selector(fontAttributes)];
+}
+
+// The matches of CTFontCollection are CoreText descriptors; callers of this API get NSFontDescriptors when AppKit
+// is loaded.
 static NSArray *fontDescriptorsFromCoreText(NSArray *descriptors) {
     if (descriptors == nil)
         return nil;
     NSMutableArray *result = [NSMutableArray arrayWithCapacity: [descriptors count]];
     for (id descriptor in descriptors) {
         NSDictionary *attributes = (NSDictionary *) CTFontDescriptorCopyAttributes((CTFontDescriptorRef) descriptor);
-        [result addObject: [NSFontDescriptor fontDescriptorWithFontAttributes: attributes]];
+        [result addObject: descriptorWithAttributes(attributes)];
         [attributes release];
     }
     return result;
@@ -74,7 +92,7 @@ static NSArray *fontDescriptorsFromCoreText(NSArray *descriptors) {
 
 // Descriptors are equal when their attributes are (NSFontDescriptor has no -isEqual:).
 static BOOL sameDescriptor(id first, id second) {
-    return [[first fontAttributes] isEqual: [second fontAttributes]];
+    return [attributesOf(first) isEqual: attributesOf(second)];
 }
 
 // A new CTFontCollection with the given queries, exclusions and CoreText options. Without queries it lists
@@ -128,7 +146,7 @@ static NSArray *archivedAttributes(NSArray *descriptors) {
     NSMutableArray *result = [NSMutableArray arrayWithCapacity: [descriptors count]];
     for (id descriptor in descriptors) {
         NSMutableDictionary *attributes = [NSMutableDictionary dictionary];
-        NSDictionary *all = [descriptor fontAttributes];
+        NSDictionary *all = attributesOf(descriptor);
         for (NSString *key in all)
             if (isArchivedValue([all objectForKey: key]))
                 [attributes setObject: [all objectForKey: key] forKey: key];
@@ -152,7 +170,7 @@ static BOOL decodeDescriptors(NSCoder *coder, NSString *key, NSArray **descripto
         for (id attribute in valid ? item : nil)
             valid = valid && [attribute isKindOfClass: [NSString class]];
         if (valid)
-            [decoded addObject: [NSFontDescriptor fontDescriptorWithFontAttributes: item]];
+            [decoded addObject: descriptorWithAttributes(item)];
     }
     if (!valid) {
         if ([coder respondsToSelector: @selector(failWithError:)])
@@ -303,9 +321,8 @@ static NSFontCollection *collectionForReceiver(Class receiver, NSFontCollection 
         [tag appendFormat: @"-%@", script];
     if ([region length] > 0)
         [tag appendFormat: @"-%@", region];
-    NSFontDescriptor *query = [NSFontDescriptor
-            fontDescriptorWithFontAttributes: [NSDictionary dictionaryWithObject: [NSArray arrayWithObject: tag]
-                                                                           forKey: (NSString *) kCTFontLanguagesAttribute]];
+    id query = descriptorWithAttributes([NSDictionary dictionaryWithObject: [NSArray arrayWithObject: tag]
+                                                         forKey: (NSString *) kCTFontLanguagesAttribute]);
     return [self fontCollectionWithDescriptors: [NSArray arrayWithObject: query]];
 }
 
