@@ -25,6 +25,7 @@
 #import "NSViewLayoutInternal.h"
 #import <objc/runtime.h>
 #include <float.h>
+#include <pthread.h>
 
 // QUIRK: the constant is the smallest positive normalized float. The documentation names it but
 // not its value. Evidence: black-box observation of the constant, and of the width and height of
@@ -56,13 +57,18 @@ enum { GridSettlesX = 1, GridSettlesY = 2, GridSettlesBoth = 3, GridLaidOut = 4,
 - (NSLayoutGuide *) _areaGuide;
 @end
 
+// pthread_once, not dispatch_once: AppKit is also built by GCC (the ppc slice), which has no blocks, and
+// +[NSGridCell emptyContentView] is public API an app may call from any thread.
+static NSView *emptyContentView;
+static pthread_once_t emptyContentViewOnce = PTHREAD_ONCE_INIT;
+
+static void MakeEmptyContentView(void) {
+    emptyContentView = [[NSView alloc] initWithFrame: NSZeroRect];
+}
+
 static NSView *EmptyContentView(void) {
-    static NSView *view;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        view = [[NSView alloc] initWithFrame: NSZeroRect];
-    });
-    return view;
+    pthread_once(&emptyContentViewOnce, MakeEmptyContentView);
+    return emptyContentView;
 }
 
 @interface NSGridView ()
@@ -437,9 +443,9 @@ static const CGFloat DefaultSpacing = 6;
 
     grid->_arranging = YES;
     while ([grid numberOfColumns] < columnCount)
-        [grid addColumnWithViews: @[]];
+        [grid addColumnWithViews: [NSArray array]];
     while ([grid numberOfRows] < rowCount)
-        [grid addRowWithViews: @[]];
+        [grid addRowWithViews: [NSArray array]];
     grid->_arranging = NO;
     [grid _arrangementChanged];
     return grid;
@@ -644,7 +650,7 @@ static const CGFloat DefaultSpacing = 6;
     _arranging = YES;
     @try {
         while ((NSInteger) [views count] > [self numberOfColumns])
-            [self addColumnWithViews: @[]];
+            [self addColumnWithViews: [NSArray array]];
         [row _setGridView: self];
         for (column = 0; column < [self numberOfColumns]; column++) {
             NSGridCell *cell = [[[NSGridCell alloc] init] autorelease];
@@ -753,7 +759,7 @@ static BOOL IsSolvedOn(NSArray *constraints, NSLayoutGuide *guide) {
     _arranging = YES;
     @try {
         while ((NSInteger) [views count] > [self numberOfRows])
-            [self addRowWithViews: @[]];
+            [self addRowWithViews: [NSArray array]];
         [column _setGridView: self];
         [_gridColumns insertObject: column atIndex: index];
         for (row = 0; row < [self numberOfRows]; row++) {
