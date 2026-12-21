@@ -1745,7 +1745,8 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
 - (void) enableFlushWindow {
     if (_flushDisabledDepth > 0)
         _flushDisabledDepth--;
-    if (_flushDisabledDepth == 0 && _backingNeedsOwnPresent && !_presentingOwnBacking)
+    if (_flushDisabledDepth == 0 && _backingNeedsOwnPresent && !_presentingOwnBacking &&
+        (_context == nil || !_presentedCurrentContext))
         [self schedulePresentWithoutFlush];
 }
 
