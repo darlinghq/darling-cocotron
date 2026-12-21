@@ -22,13 +22,19 @@ static void spin(NSTimeInterval seconds) {
 
 // kind 0: dirties `target` once, on its first armed draw. kind 1: dirties itself in every armed draw. kind 2: dirties
 // `target` in every armed draw until `*budget` runs out (the test's own bound for the mutual loop).
-@interface Probe : NSView
+@interface Probe : NSView {
+    int _draws, _kind;
+    BOOL _armed;
+    __unsafe_unretained NSView *_target;
+    int *_budget;
+}
 @property int draws, kind;
 @property BOOL armed;
 @property (assign) NSView *target;
 @property (assign) int *budget;
 @end
 @implementation Probe
+@synthesize draws = _draws, kind = _kind, armed = _armed, target = _target, budget = _budget;
 - (void)drawRect:(NSRect)rect {
     self.draws++;
     if (!self.armed) return;
