@@ -1379,8 +1379,11 @@ static const CGFloat kTitleStripHeight = 22;
         return;
 
     if (opcode == WP_TOPLEVEL_EV_CONFIGURE) {
-        // A zero extent means "pick your own size", so the requested one stands.
-        if (args[0].i > 0 && args[1].i > 0) {
+        // A zero extent means "pick your own size", so the requested one stands. A window of a fixed size has told the
+        // compositor that its minimum and maximum size are the size it has (xdg_toplevel.set_min_size, set_max_size), so a
+        // configure for another size is one the compositor sent before it saw a size change of the window (a window that
+        // was made with one size and then resized): the size the window has stands.
+        if (args[0].i > 0 && args[1].i > 0 && !(_styleFlags & kCGSWindowStyleFixedSize)) {
             CGSize size = CGSizeMake(args[0].i, args[1].i);
             if (!CGSizeEqualToSize(size, _frame.size)) {
                 _frame.size = size;
