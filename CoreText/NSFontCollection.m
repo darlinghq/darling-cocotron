@@ -26,7 +26,8 @@
 
 // The collections are built on CTFontCollection, which holds the query and exclusion descriptors
 // and runs the matching against the installed fonts. This class adds the Foundation-typed API,
-// the locale collection and the named-collection registry.
+// the locale collection and the named-collection registry. The classes are in CoreText, as on macOS; AppKit's clients
+// reach them through its re-export of ApplicationServices, which re-exports CoreText.
 //
 // The string values of the option keys, the notification and its user info keys and actions, and the registry
 // behaviour below are what the public constants and calls give on macOS 26.7.3 and 10.14.4 (identical on both,
