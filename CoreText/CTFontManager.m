@@ -106,6 +106,35 @@ void CTFontManagerRegisterFontURLs(CFArrayRef fontURLs, CTFontManagerScope scope
     if (registrationHandler != NULL)
         registrationHandler((CFArrayRef) errors, true);
 }
+
+// The handler is called once, before the function returns, with one error for each URL that was not registered and
+// done set. The scope is ignored, as registrations are for the process whatever it was.
+// GUESS (MC02 pending): a NULL or empty array gives no errors, a URL that is not a file URL is not registered, and the
+// handler is called only once.
+void CTFontManagerUnregisterFontURLs(CFArrayRef fontURLs, CTFontManagerScope scope,
+                                     bool (^registrationHandler)(CFArrayRef errors, bool done))
+{
+    NSMutableArray *paths = [NSMutableArray array];
+    for (NSURL *url in (NSArray *) fontURLs) {
+        if ([url isFileURL] && [url path] != nil)
+            [paths addObject: [url path]];
+    }
+    NSIndexSet *notRegistered = O2FontUnregisterFontFiles(paths);
+
+    NSMutableArray *errors = [NSMutableArray array];
+    NSUInteger pathIndex = 0;
+    for (NSURL *url in (NSArray *) fontURLs) {
+        if ([url isFileURL] && [url path] != nil && ![notRegistered containsIndex: pathIndex++])
+            continue;
+        NSDictionary *userInfo = [NSDictionary dictionaryWithObject: [NSArray arrayWithObject: url]
+                                                             forKey: (NSString *) kCTFontManagerErrorFontURLsKey];
+        [errors addObject: [NSError errorWithDomain: (NSString *) kCTFontManagerErrorDomain
+                                               code: kCTFontManagerErrorNotRegistered
+                                           userInfo: userInfo]];
+    }
+    if (registrationHandler != NULL)
+        registrationHandler((CFArrayRef) errors, true);
+}
 #endif
 
 #ifdef __BLOCKS__ // takes a Block: not in the ppc slice, as no PPC Mac had Blocks
