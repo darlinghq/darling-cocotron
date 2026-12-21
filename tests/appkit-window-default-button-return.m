@@ -121,6 +121,20 @@ int main(void) {
         [w5 makeFirstResponder: f5];
         [w5 sendEvent: returnEvent(w5)];
         CHECK(c5->fieldActions == 1 && c5->clicks == 0, "closing action: action %d clicks %d", c5->fieldActions, c5->clicks);
+
+        // -disableKeyEquivalentForDefaultButtonCell: Return does not click the default button.
+        Counter *c6 = [[Counter alloc] init];
+        NSTextField *f6 = [[NSTextField alloc] initWithFrame: NSMakeRect(10, 100, 200, 22)];
+        NSWindow *w6 = makeWindow(c6, f6);
+        [f6 setTarget: c6];
+        [f6 setAction: @selector(fieldAction:)];
+        [w6 disableKeyEquivalentForDefaultButtonCell];
+        [w6 makeFirstResponder: f6];
+        [w6 sendEvent: returnEvent(w6)];
+        CHECK(c6->fieldActions == 1 && c6->clicks == 0, "disabled key equivalent: action %d clicks %d", c6->fieldActions, c6->clicks);
+        [w6 enableKeyEquivalentForDefaultButtonCell];
+        [w6 insertNewline: nil];
+        CHECK(c6->clicks == 1, "re-enabled key equivalent did not click: %d", c6->clicks);
     }
     printf(failures ? "FAIL\n" : "PASS\n");
     return failures != 0;

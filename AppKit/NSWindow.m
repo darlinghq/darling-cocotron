@@ -4928,7 +4928,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 }
 
 - (void) insertNewline: (id) sender {
-    if (_defaultButtonCell != nil)
+    if (_defaultButtonCell != nil && !NS_EXTRA(NSWindow, self)->_defaultButtonCellKeyEquivalentDisabled)
         [(NSControl *) [_defaultButtonCell controlView] performClick: nil];
 }
 

@@ -22,6 +22,7 @@
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSClipView.h>
 #import <AppKit/NSColor.h>
+#import <AppKit/NSSearchField.h>
 #import <AppKit/NSControl.h>
 #import <AppKit/NSController.h>
 #import <AppKit/NSCursor.h>
@@ -1391,11 +1392,16 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
         // ended, Return is also the window's default button. UNVERIFIED on a Mac: that the field's action runs
         // before the default button (a Mac probe is filed). The action may close the window or end a sheet,
         // which already answered Return, so the button is not clicked then.
+        // Only a field editor serving an NSTextField (not NSSearchField) hands Return to the default button;
+        // cell editing in NSTableView, NSMatrix and NSForm keeps the old behaviour (a Mac probe is filed).
+        id editedControl = [self delegate];
+        BOOL forwardsToDefault = [editedControl isKindOfClass: [NSTextField class]] &&
+                                 ![editedControl isKindOfClass: [NSSearchField class]];
         NSWindow *window = [[self window] retain];
         BOOL wasVisible = [window isVisible];
         if ([self _textDidEndWithMovement: NSReturnTextMovement]) {
             NSButtonCell *defaultCell = [window defaultButtonCell];
-            if (defaultCell != nil && [defaultCell isEnabled] && (!wasVisible || [window isVisible]))
+            if (forwardsToDefault && defaultCell != nil && [defaultCell isEnabled] && (!wasVisible || [window isVisible]))
                 [window insertNewline: sender];
         }
         [window release];
