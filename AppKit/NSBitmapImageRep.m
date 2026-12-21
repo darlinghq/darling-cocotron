@@ -23,6 +23,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSPasteboard.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSView.h>
+#import <Onyx2D/O2BitmapContext.h>
 #import <Onyx2D/O2ImageDestination.h>
 #include <limits.h>
 #include <stdint.h>
@@ -341,7 +342,29 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
         return nil;
     }
 
-    [self initWithData: (NSData *) CGContextCaptureBitmap(graphicsPort, rect)];
+    // Only bitmap-backed contexts hold readable pixels; anything else is a documented failure.
+    if (![(id) graphicsPort isKindOfClass: [O2BitmapContext class]]) {
+        [self dealloc];
+        return nil;
+    }
+
+    CGImageRef contextImage = CGBitmapContextCreateImage(graphicsPort);
+    // The rect is in the focused view's coordinates; the device transform maps it to pixel rows from the top.
+    // The focus clip keeps the rect inside the focused area.
+    CGRect clipped = CGRectIntersection(rect, CGContextGetClipBoundingBox(graphicsPort));
+    CGRect pixels = CGRectIntegral(
+            CGRectApplyAffineTransform(clipped, CGContextGetUserSpaceToDeviceSpaceTransform(graphicsPort)));
+    pixels = CGRectIntersection(pixels, CGRectMake(0, 0, CGImageGetWidth(contextImage), CGImageGetHeight(contextImage)));
+    CGImageRef cropped = CGRectIsEmpty(pixels) ? NULL : CGImageCreateWithImageInRect(contextImage, pixels);
+    CGImageRelease(contextImage);
+
+    if (cropped == NULL) {
+        [self dealloc];
+        return nil;
+    }
+
+    self = [self initWithCGImage: cropped];
+    CGImageRelease(cropped);
 
     return self;
 }
