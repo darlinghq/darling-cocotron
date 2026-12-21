@@ -73,6 +73,8 @@ static char toggleFocusRingPathKey;
 - (NSColor *) _templateImageColor;
 - (void) _applyStockButtonMetricsToSize: (NSSize *) size titleWidth: (CGFloat) titleWidth;
 - (NSEdgeInsets) _toggleAlignmentInsets;
+- (NSButton *) _radioButton;
+- (void) _turnOffRadioSiblings;
 @end
 
 @implementation NSButtonCell
@@ -895,6 +897,51 @@ static const CGFloat kImageMargin = 2.;
 
     if ([[self controlView] respondsToSelector: @selector(updateCell:)])
         [(NSControl *) [self controlView] updateCell: self];
+
+    [self _turnOffRadioSiblings];
+}
+
+// The radio button type with the stock radio image, drawn by an NSButton: a radio with a custom image, a push
+// button with the radio image (X63) and matrix or table cells are not radios here.
+- (NSButton *) _radioButton {
+    NSView *button = [self controlView];
+
+    if (!NS_EXTRA(NSButtonCell, self)->_isRadioType || ![[[self image] name] isEqualToString: @"NSRadioButton"] ||
+        ![button isKindOfClass: [NSButton class]] || [(NSButton *) button cell] != self)
+        return nil;
+    return (NSButton *) button;
+}
+
+// A radio button that is On stays On when clicked again (X63).
+- (NSControlStateValue) nextState {
+    if ([self state] == NSControlStateValueOn && [self _radioButton] != nil)
+        return NSControlStateValueOn;
+    return [super nextState];
+}
+
+// Radios with the same direct superview and non-NULL action form a group, whatever the targets (Apple's NSButton
+// docs, X62). Every state setter ends here; only On clears, so a sibling's -setState: Off cannot recurse.
+// The grouping came with macOS 10.8 and applies to programs built against the 10.8 SDK or later: macOS 10.14.4
+// groups the radios of a program built against the 10.8 or 10.14 SDK, by every setter and by -performClick:, and
+// leaves those of a program built against the 10.6 SDK alone (black-box observation of public API).
+- (void) _turnOffRadioSiblings {
+    NSButton *button = [self _radioButton];
+    SEL action = [button action];
+
+    if (action == NULL || [self state] != NSControlStateValueOn ||
+        !NSProgramLinkedOnOrAfterSDK(NS_SDK_VERSION_MACOSX_10_8))
+        return;
+    NSArray *siblings = [[[button superview] subviews] copy];
+    for (NSView *view in siblings) {
+        if (view == button || ![view isKindOfClass: [NSButton class]])
+            continue;
+        NSButton *sibling = (NSButton *) view;
+        NSButtonCell *cell = [sibling cell];
+        if (sel_isEqual([sibling action], action) && [cell isKindOfClass: [NSButtonCell class]] &&
+            [cell _radioButton] == sibling)
+            [sibling setState: NSControlStateValueOff];
+    }
+    [siblings release];
 }
 
 - (void) setBezelStyle: (NSBezelStyle) bezelStyle {
@@ -902,6 +949,7 @@ static const CGFloat kImageMargin = 2.;
 }
 
 - (void) setButtonType: (NSButtonType) buttonType {
+    NS_EXTRA(NSButtonCell, self)->_isRadioType = buttonType == NSRadioButton;
     switch (buttonType) {
     // QUIRK: highlightsBy and showsStateBy per button type are 12 and 0 for momentary light, 14 and 0 for momentary
     // push in, 14 and 12 for push on push off (the others as before: momentary change 1 and 0, on off 12 and 12,
