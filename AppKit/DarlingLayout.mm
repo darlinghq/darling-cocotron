@@ -346,6 +346,15 @@ private:
         solved = false;
     }
 
+    void collectGuides(NSArray *viewGuides) {
+        for (NSUInteger i = 0; i < [viewGuides count]; i++) {
+            NSLayoutGuide *guide = [viewGuides objectAtIndex:i];
+            geometry.emplace(guide, Geometry());
+            seen.insert(guide);
+            guides.push_back(guide);
+        }
+    }
+
     void collect(NSView *view) {
         geometry.emplace(view, Geometry());
         seen.insert(view);
@@ -353,13 +362,9 @@ private:
         traversal.push_back(view);
         subtreeEnd.push_back(0);
         [constraints addObjectsFromArray:[view constraints]];
-        NSArray *viewGuides = [view layoutGuides];
-        for (NSUInteger i = 0; i < [viewGuides count]; i++) {
-            NSLayoutGuide *guide = [viewGuides objectAtIndex:i];
-            geometry.emplace(guide, Geometry());
-            seen.insert(guide);
-            guides.push_back(guide);
-        }
+        [constraints addObjectsFromArray:[view _layoutEngineConstraints]];
+        collectGuides([view layoutGuides]);
+        collectGuides([view _layoutEngineGuides]);
         NSArray *children = [view subviews];
         for (NSUInteger i = 0; i < [children count]; i++) collect([children objectAtIndex:i]);
         subtreeEnd[myIndex] = (int)traversal.size();
@@ -815,7 +820,7 @@ private:
             if (!std::isfinite(priority) || priority <= 0 || priority > NSLayoutPriorityRequired)
                 [NSException raise:NSInvalidArgumentException format:@"Invalid layout priority: %@", constraint];
             double strength = priority == NSLayoutPriorityRequired ? kiwi::strength::required : priority;
-            kiwi::Expression expression = attribute([constraint firstItem], [constraint firstAttribute]);
+            kiwi::Expression expression = attribute([constraint _solverItem], [constraint _solverAttribute]);
             if ([constraint secondItem])
                 expression = expression - attribute([constraint secondItem], [constraint secondAttribute]) * [constraint multiplier];
             expression = expression - [constraint constant];
