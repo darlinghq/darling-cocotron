@@ -20,6 +20,9 @@
 #import <AppKit/NSVisualEffectView.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSGraphics.h>
+#import <objc/runtime.h>
+
+static char groupNameKey;
 
 @implementation NSVisualEffectView
 
@@ -32,6 +35,18 @@
 - (void) dealloc {
     [_maskImage release];
     [super dealloc];
+}
+
+// Private; semantics inferred from the selector name (store-only, no rendering effect). A new view and a view whose name
+// was set to nil answer the empty string, as macOS 26.7.3 does, not nil.
+- (void) _setGroupName: (NSString *) name {
+    objc_setAssociatedObject(self, &groupNameKey, name, OBJC_ASSOCIATION_COPY_NONATOMIC);
+}
+
+- (NSString *) _groupName {
+    NSString *name = objc_getAssociatedObject(self, &groupNameKey);
+
+    return name != nil ? name : @"";
 }
 
 - (instancetype) initWithFrame: (NSRect) frame {
@@ -54,3 +69,16 @@
 }
 
 @end
+
+#import <AppKit/NSCalledStandins-Private.h>
+
+// Observed on macOS 26.1: 2 for an NSVisualEffectView with the sidebar material or within-window blending,
+// 1 for plain views, labels and window content views. Other effect views were not probed (GUESS: 1).
+NSInteger NSViewGetEffectiveVibrantBlendingStyle(NSView *view) {
+    if ([view isKindOfClass: [NSVisualEffectView class]]) {
+        NSVisualEffectView *v = (NSVisualEffectView *)view;
+        if (v.material == NSVisualEffectMaterialSidebar || v.blendingMode == NSVisualEffectBlendingModeWithinWindow)
+            return 2;
+    }
+    return 1;
+}

@@ -70,6 +70,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #include <sys/event.h>
 #import "NSNotifyRunLoop.h"
 #include <mach-o/dyld_priv.h>
+#import <AppKit/NSPrivateConstants.h>
 
 @interface NSApplication (AppearancePrivate)
 - (void) _systemAppearanceDidChange;
@@ -218,6 +219,19 @@ static NSArray *NSApplicationDocumentsInArguments(NSArray *arguments) {
 - (void) _resignIfNoWindowIsActive;
 @end
 
+// Makes the application the handler of a standard Apple event unless the program has a handler for it already
+static void _installStandardAppleEventHandler(id application, SEL selector, AEEventClass eventClass, AEEventID eventID) {
+    AEEventHandlerUPP existing = NULL;
+    SRefCon refcon = 0;
+
+    if (AEGetEventHandler(eventClass, eventID, &existing, &refcon, false) == noErr && existing != NULL)
+        return;
+    [[NSAppleEventManager sharedAppleEventManager] setEventHandler: application
+                                                       andSelector: selector
+                                                     forEventClass: eventClass
+                                                        andEventID: eventID];
+}
+
 @implementation NSApplication
 
 NS_EXTRA_DEALLOC(NSApplication)
@@ -287,6 +301,13 @@ static NSInteger cachedLayoutDirection = -1;
 // second call is harmless. Test: tests/appkit-accessibility-initialize.m.
 + (void) _accessibilityInitialize {
     [self sharedApplication];
+}
+
+// The element that has the accessibility focus: the first responder of the key window, or the window itself when it has none,
+// and nothing without a key window. Test: tests/appkit-accessibility-focused-element.m.
+- accessibilityFocusedUIElement {
+    NSWindow *window = [self keyWindow];
+    return [window firstResponder] ?: window;
 }
 
 + (NSApplication *) sharedApplication {
@@ -608,36 +629,14 @@ static void registerApplicationBundle(void) {
 
     [self _showSplashImage];
 
-    // URLs opened for the application's schemes arrive as kAEGetURL events. An application that
-    // installs its own handler for the event replaces this one.
-    [[NSAppleEventManager sharedAppleEventManager]
-            setEventHandler: self
-                andSelector: @selector(_handleGetURLEvent:withReplyEvent:)
-              forEventClass: kInternetEventClass
-                 andEventID: kAEGetURL];
-
-    // Documents opened or printed through Launch Services arrive as kAEOpenDocuments and
-    // kAEPrintDocuments events.
-    [[NSAppleEventManager sharedAppleEventManager]
-            setEventHandler: self
-                andSelector: @selector(_handleOpenDocumentsEvent:withReplyEvent:)
-              forEventClass: kCoreEventClass
-                 andEventID: kAEOpenDocuments];
-    [[NSAppleEventManager sharedAppleEventManager]
-            setEventHandler: self
-                andSelector: @selector(_handlePrintDocumentsEvent:withReplyEvent:)
-              forEventClass: kCoreEventClass
-                 andEventID: kAEPrintDocuments];
-    [[NSAppleEventManager sharedAppleEventManager]
-            setEventHandler: self
-                andSelector: @selector(_handleOpenApplicationEvent:withReplyEvent:)
-              forEventClass: kCoreEventClass
-                 andEventID: kAEOpenApplication];
-    [[NSAppleEventManager sharedAppleEventManager]
-            setEventHandler: self
-                andSelector: @selector(_handleReopenApplicationEvent:withReplyEvent:)
-              forEventClass: kCoreEventClass
-                 andEventID: kAEReopenApplication];
+    // The standard handlers of the events that open the application's URLs and documents. A handler that the
+    // program installed before (a Carbon program that uses Navigation Services or another part of the toolkit
+    // reaches here with its own) is kept: the program decides what these events do.
+    _installStandardAppleEventHandler(self, @selector(_handleGetURLEvent:withReplyEvent:), kInternetEventClass, kAEGetURL);
+    _installStandardAppleEventHandler(self, @selector(_handleOpenDocumentsEvent:withReplyEvent:), kCoreEventClass, kAEOpenDocuments);
+    _installStandardAppleEventHandler(self, @selector(_handlePrintDocumentsEvent:withReplyEvent:), kCoreEventClass, kAEPrintDocuments);
+    _installStandardAppleEventHandler(self, @selector(_handleOpenApplicationEvent:withReplyEvent:), kCoreEventClass, kAEOpenApplication);
+    _installStandardAppleEventHandler(self, @selector(_handleReopenApplicationEvent:withReplyEvent:), kCoreEventClass, kAEReopenApplication);
 
     return NSApp;
 }
@@ -884,12 +883,37 @@ static NSMutableArray *pendingOpenURLs = nil;
     return NS_EXTRA(NSApplication, self)->_windowsMenu;
 }
 
++ (BOOL) automaticallyNotifiesObserversForKey: (NSString *) key {
+    if ([key isEqualToString: @"mainWindow"] || [key isEqualToString: @"keyWindow"]) {
+        return NO;
+    }
+    return [super automaticallyNotifiesObserversForKey: key];
+}
+
 - (NSWindow *) mainWindow {
     return _mainWindow;
 }
 
 - (void) _setMainWindow: (NSWindow *) window {
+    if (_mainWindow == window) {
+        return;
+    }
+
+    // Explicit retain/release keeps temporary references scoped so callers like
+    // -_checkForReleasedWindows still observe the original retainCount afterwards.
+    NSWindow *previous = [_mainWindow retain];
+    NSWindow *next = [window retain];
+
+    [self willChangeValueForKey: @"mainWindow"];
+    [previous willChangeValueForKey: @"mainWindow"];
+    [next willChangeValueForKey: @"mainWindow"];
     _mainWindow = window;
+    [next didChangeValueForKey: @"mainWindow"];
+    [previous didChangeValueForKey: @"mainWindow"];
+    [self didChangeValueForKey: @"mainWindow"];
+
+    [next release];
+    [previous release];
 }
 
 - (NSWindow *) keyWindow {
@@ -897,7 +921,23 @@ static NSMutableArray *pendingOpenURLs = nil;
 }
 
 - (void) _setKeyWindow: (NSWindow *) window {
+    if (_keyWindow == window) {
+        return;
+    }
+
+    NSWindow *previous = [_keyWindow retain];
+    NSWindow *next = [window retain];
+
+    [self willChangeValueForKey: @"keyWindow"];
+    [previous willChangeValueForKey: @"keyWindow"];
+    [next willChangeValueForKey: @"keyWindow"];
     _keyWindow = window;
+    [next didChangeValueForKey: @"keyWindow"];
+    [previous didChangeValueForKey: @"keyWindow"];
+    [self didChangeValueForKey: @"keyWindow"];
+
+    [next release];
+    [previous release];
 }
 
 // The icon of the main bundle, named by CFBundleIconFile (the name may leave out the .icns extension).
@@ -988,6 +1028,19 @@ static NSImage *iconOfApplicationBundle(NSBundle *bundle) {
         directory = [directory stringByDeletingLastPathComponent];
     }
     return nil;
+}
+
+// Documented as "whether your application should suppress HDR content based on established policy"
+// (https://developer.apple.com/documentation/appkit/nsapplication/applicationshouldsuppresshighdynamicrangecontent).
+// Darling has no HDR display and posts no begin/end suppression notification, so the policy never asks for it.
+- (BOOL) applicationShouldSuppressHighDynamicRangeContent {
+    return NO;
+}
+
+// QUIRK: SwiftUI's environment setup sends this shorter, undocumented name to the application (seen at run time
+// on Xcode's IDEApplication, darlinghq/darling#1733); it is taken to mean the documented property.
+- (BOOL) applicationShouldSuppressHDRContent {
+    return [self applicationShouldSuppressHighDynamicRangeContent];
 }
 
 - (BOOL) isActiveExcludingWindow: (NSWindow *) exclude {
@@ -1821,6 +1874,24 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
     return NS_EXTRA(NSApplication, self)->_finishedLaunching;
 }
 
+// Private. An application sends isRunningTest and then isLaunchedForTesting to its NSApplication subclass at launch (a launch that
+// answers neither raises an unrecognized selector exception and the app goes on without finishing its startup). Neither
+// the subclass nor anything it inherits defines them; nothing public documents either name. GUESS: both are test
+// environment probes, and an app that is not under a test harness answers NO. A category an application framework defines
+// on NSApplication normally replaces these (the order in which categories of different images attach is undefined).
+- (BOOL) isRunningTest {
+    return NO;
+}
+
+- (BOOL) isLaunchedForTesting {
+    return NO;
+}
+
+// GUESS: private selector an application sends once its launch is done (caught as unrecognized in a run); there is no launch
+// bookkeeping to complete here.
+- (void) markAppLaunchComplete {
+}
+
 - (void) finishLaunching {
     // The launch notifications are delivered once. Applications may call
     // this themselves before -run, which calls it as well.
@@ -2193,7 +2264,8 @@ static BOOL terminateAfterLastWindowClosedSetting(void) {
 
         if ([[self keyWindow] performKeyEquivalent: event])
             return YES;
-        if ([[self mainWindow] performKeyEquivalent: event])
+        // The main window is not modal, so it gets no key equivalent during a modal session.
+        if ([self modalWindow] == nil && [[self mainWindow] performKeyEquivalent: event])
             return YES;
         if ([[self mainMenu] performKeyEquivalent: event])
             return YES;
@@ -2702,6 +2774,10 @@ static BOOL activationInProgress;
     return [[NS_EXTRA(NSApplication, self)->_modalStack lastObject] modalWindow];
 }
 
+- (BOOL) _isRunningModal {
+    return [NS_EXTRA(NSApplication, self)->_modalStack count] > 0;
+}
+
 - (NSModalSession) beginModalSessionForWindow: (NSWindow *) window {
     NSModalSessionX *session = [NSModalSessionX sessionWithWindow: window];
 
@@ -2728,6 +2804,10 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
             return YES;
     }
     return NO;
+}
+
+- (BOOL) _isModalWindowOrItsSheet: (NSWindow *) window {
+    return isModalWindowOrItsSheet(window, [self modalWindow]);
 }
 
 // Processes the events that arrive until the date; returns the stop code. runModalSession: passes the current date
@@ -2949,7 +3029,11 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
 }
 
 - (void) reportException: (NSException *) exception {
-    NSLog(@"NSApplication got exception: %@", exception);
+    // macOS logs "*** <reason>" and then the stack to the unified log; NSLog keeps both on stderr.
+    NSLog(@"*** %@", [exception reason]);
+    NSArray *symbols = [exception callStackSymbols];
+    if ([symbols count] > 0)
+        NSLog(@"%@", symbols);
 }
 
 - (void) _attentionTimer: (NSTimer *) timer {
@@ -3767,3 +3851,15 @@ NSAboutPanelOptionKey const NSAboutPanelOptionVersion = @"Version";
 NSAboutPanelOptionKey const NSAboutPanelOptionApplicationVersion = @"ApplicationVersion";
 NSString * const NSApplicationLaunchRemoteNotificationKey = @"NSApplicationLaunchRemoteNotificationKey";
 NSNotificationName const NSApplicationDidChangeOcclusionStateNotification = @"NSApplicationDidChangeOcclusionStateNotification";
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const NSApplicationDidChangeAccessibilityEnhancedUserInterfaceNotification = @"NSApplicationDidChangeAccessibilityEnhancedUserInterfaceNotification";
+#import <AppKit/NSCalledStandins-Private.h>
+
+// Observed on macOS 26.1: called with a block, returns that same object, which did not fire within 0.5 s.
+// SwiftUI calls it with an observer object (SwiftUI.ScrollViewHelper, which does not implement copying), so the
+// argument is returned as is (+0), never copied. GUESS: the real semantics (idle-time callback, token for
+// _NSUpdateCycleUnregisterIdleObserver) are unknown, so nothing is scheduled or fired.
+id _NSUpdateCycleRegisterIdleObserver(id observer) {
+    return observer;
+}

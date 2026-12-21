@@ -32,6 +32,13 @@ NSTouchBarItemIdentifier const NSTouchBarItemIdentifierCandidateList =
         @"NSTouchBarItemIdentifierCandidateList";
 NSTouchBarItemIdentifier const NSTouchBarItemIdentifierCharacterPicker =
         @"NSTouchBarItemIdentifierCharacterPicker";
+// AppKit.tbd lists the name, no header or documentation gives the value. The value is what the constant holds on
+// macOS 26.7.3 (read through dlsym, black-box observation); test: tests/appkit-tbd-string-constants.m
+NSTouchBarItemIdentifier const NSTouchBarItemIdentifierSystemCloseButton =
+        @"NSTouchBarItemIdentifierSystemCloseButton";
+// Values observed on macOS 26.1 (arm64, Xcode 26.3 probe X54); test: tests/appkit-slider-accessory-width.m
+const NSSliderAccessoryWidth NSSliderAccessoryWidthDefault = 36.0;
+const NSSliderAccessoryWidth NSSliderAccessoryWidthWide = 72.0;
 
 @interface NSColorPickerTouchBarItem : NSTouchBarItem {
     NS_LEGACY_IVAR_PAD(_NSColorPickerTouchBarItemReserved, 64)

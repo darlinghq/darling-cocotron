@@ -30,6 +30,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSUserDefaults.h>
 #import <QuartzCore/CALayer.h>
 #include <pthread.h>
+#import <AppKit/NSPrivateConstants.h>
 
 // The overlay states a scroller imp pair can be locked in.
 enum {
@@ -344,6 +345,13 @@ NSScrollerStyle _NSRecommendedScrollerStyle(void) {
 }
 
 @implementation NSScroller
+
+// QUIRK: -_overlayScrollerState is sent by Xcode's DVTMarkedScroller to its scroller but is in no public
+// header. The name is from runtime observation and the meaning is inferred: the overlay scroller's visibility
+// state. Darling has no overlay scroller animation state to report, so 0. Test: tests/appkit-scroller-clipview-private-state.m
+- (NSInteger) _overlayScrollerState {
+    return 0;
+}
 
 // Operated at once: the click that activates the window is delivered to it
 // (see -[NSWindow sendEvent:]).
@@ -1388,3 +1396,7 @@ NSNotificationName const NSPreferredScrollerStyleDidChangeNotification = @"NSPre
 }
 
 @end
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const NSScrollerClickBehaviorDidChange = @"NSScrollerClickBehaviorDidChange";
+NSString *const NSScrollerPagingBehaviorDefault = @"AppleScrollerPagingBehavior";

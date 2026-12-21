@@ -188,6 +188,9 @@ set(AppKit_sources
 	NSPopUpWindow.m
 	NSScrollView.m
 	NSTextAttachmentCell.m
+	NSBannerView.m
+	NSTabBar.m
+	NSUserInterfaceTheme.m
 	NSInterfaceStyle.m
 	NSFontTypeface.m
 	NSBox.m
@@ -198,6 +201,8 @@ set(AppKit_sources
 
 	NSBrowser.m
 	NSToolTipWindow.m
+	NSToolTipPanel.m
+	NSViewTextAttachmentCell.m
 	NSTitlebarAccessoryViewController.m
 	NSScrollEdgeEffectStyle.m
 	NSImageHintSymbolScale.m
@@ -220,7 +225,7 @@ set(AppKit_sources
 	NSController/NSArrayController.m
 	NSController/NSTreeController.m
 	NSController/NSDictionaryController.m
-	NSController/NSControllerMarker.m
+	NSController/NSBindingSelectionMarker.m
 	NSController/NSUserDefaultsControllerProxy.m
 	NSController/NSObservationProxy.m
 	NSController/NSObjectController.m
@@ -256,6 +261,7 @@ set(AppKit_sources
 	NSGlassEffectView.m
 	NSMenu.subproj/NSCarbonMenuImpl.m
 
+	NSPathControlItem.m
 	NSPathControl.m
 	NSSound.m
 	NSMainThreadCall.m
@@ -302,6 +308,7 @@ set(AppKit_sources
 	DarlingLayout.mm
 	DarlingLayoutCatch.cpp
 	NSView.m
+	NSView+SwiftUIHosting.m
 	NSConstraintBasedLayoutHostingView.m
 
 	NSAnimation/NSAnimation.m
@@ -323,6 +330,7 @@ set(AppKit_sources
 	UIFont.m
 	NSLocalizedUserInterface.m
 	NSProgressIndicator.m
+	NSPSMatrix.m
 	NSQuickDrawView.m
 	NSFontCollection.m
 	NSFontDescriptor.m
@@ -342,7 +350,9 @@ set(AppKit_sources
 	NSPopUpButtonCell.m
 	NSPredicateEditor.m
 	NSFont.m
+	NSTextCheckingController.m
 	NSStringDrawing.m
+	NSViewBackgroundColor.m
 	NSTokenField.m
 
 	NSColor.subproj/NSColor.m
@@ -426,6 +436,7 @@ set(AppKit_sources
 	NSMatrix.m
 	NSSliderCell.m
 	NSTableView.m
+	NSTableViewStyleData.m
 	NSSpellingViewController.m
 
 	NSSystemInfoPanel/NSSystemInfoPanel.m
@@ -455,6 +466,7 @@ set(AppKit_sources
 	NSAccessibility.m
 	NSAccessibilityProtocols.m
 	NSAppearance.m
+	NSAdaptiveImageGlyph.m
 	NSAccessibilityCustomAction.m
 	NSAccessibilityCustomRotor.m
 	NSAccessibilityElement.m
@@ -463,6 +475,7 @@ set(AppKit_sources
 	NSCandidateListTouchBarItem.m
 	NSTouchBarItem.m
 	NSTextContent.m
+	NSTintConfiguration.m
 	NSInspectorBarItemIdentifiers.m
 	NSSpeechSynthesizer.m
 	NSButtonTouchBarItem.m
@@ -490,9 +503,11 @@ set(AppKit_sources
 	NSCollectionViewGridLayout.m
 	NSCollectionViewCompositionalLayout.m
 
+	NSSharingCollaborationModeRestriction.m
 	NSSharingService.m
 	NSUserInterfaceCompressionOptions.m
 	NSPrivateFunctions.m
+	AppKitSwiftStubs.m
 	MacWorkspace.m
 	NSCoder+AppKit.m
 
@@ -523,9 +538,12 @@ set(AppKit_sources
 	NSHaptics.m
 	NSDataAsset.m
 	NSSwitch.m
+	NSBackgroundExtensionView.m
+	NSStepperTouchBarItem.m
 	NSTextFinder.m
 	NSScrubber.m
 	NSScrubberItemView.m
+	NSScrubberLayoutAttributes.m
 	NSUserInterfaceItemIdentification.m
 )
 
@@ -659,6 +677,15 @@ set(AppKit_resources
 	SystemSymbols/system-file-manager-symbolic.svg SystemSymbols/system-file-manager-symbolic.svg
 	SystemSymbols/system-software-install-symbolic.svg SystemSymbols/system-software-install-symbolic.svg
 	SystemSymbols/view-fullscreen-symbolic.svg SystemSymbols/view-fullscreen-symbolic.svg
+	SystemSymbols/x-office-calendar-symbolic.svg SystemSymbols/x-office-calendar-symbolic.svg
+	SystemSymbols/media-playlist-shuffle-symbolic.svg SystemSymbols/media-playlist-shuffle-symbolic.svg
+	SystemSymbols/application-x-addon-symbolic.svg SystemSymbols/application-x-addon-symbolic.svg
+	SystemSymbols/format-indent-less-symbolic.svg SystemSymbols/format-indent-less-symbolic.svg
+	SystemSymbols/format-indent-more-symbolic.svg SystemSymbols/format-indent-more-symbolic.svg
+	SystemSymbols/media-skip-backward-symbolic.svg SystemSymbols/media-skip-backward-symbolic.svg
+	SystemSymbols/media-skip-forward-symbolic.svg SystemSymbols/media-skip-forward-symbolic.svg
+	SystemSymbols/go-top-symbolic.svg SystemSymbols/go-top-symbolic.svg
+	SystemSymbols/go-last-symbolic.svg SystemSymbols/go-last-symbolic.svg
 	SystemSymbols/COPYING.Adwaita SystemSymbols/COPYING.Adwaita
 
 	SystemSymbols/LICENSE.Tabler SystemSymbols/LICENSE.Tabler

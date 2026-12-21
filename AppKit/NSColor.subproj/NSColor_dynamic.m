@@ -17,38 +17,9 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#import <AppKit/NSAppearance.h>
-#import <AppKit/NSColor.h>
+#import <AppKit/NSColor_dynamic.h>
+#import <AppKit/NSDynamicNamedColor+Private.h>
 #import <Foundation/NSUUID.h>
-
-@interface NSColor (NSAppKitPrivate)
-- (NSColor *) _resolvedColor;
-@end
-
-@class NSColor_dynamic;
-
-// A color from +colorWithName:dynamicProvider:, resolved against the current appearance each time it is used.
-// AppKit's own dynamic colors give a function and an argument for it instead of a Block, so that they exist
-// where Blocks do not (the ppc slice).
-typedef NSColor *(*NSColorDynamicFunction)(NSAppearance *appearance, id argument);
-
-@interface NSColor_dynamic : NSColor {
-#if !__OBJC2__ // NSColor's ivars, see NSColor.h
-    NSColorName _colorName;
-#endif
-#if __BLOCKS__
-    NSColor *(^_provider)(NSAppearance *);
-#else
-    id _provider;
-#endif
-    NSColorDynamicFunction _function;
-    id _argument;
-}
-@end
-
-@interface NSColor_dynamic ()
-- (NSColor *) _colorForAppearance: (NSAppearance *) appearance;
-@end
 
 static NSColor *lightOrDark(NSAppearance *appearance, id colors) {
     NSAppearanceName best = [appearance bestMatchFromAppearancesWithNames:
@@ -100,6 +71,10 @@ static NSColor *withAlphaComponent(NSAppearance *appearance, id argument) {
 }
 
 - (NSColor *) _colorForAppearance: (NSAppearance *) appearance {
+    return [self _providedColorForAppearance: appearance];
+}
+
+- (NSColor *) _providedColorForAppearance: (NSAppearance *) appearance {
     if (_function != NULL)
         return _function(appearance, _argument);
 #if __BLOCKS__
@@ -225,6 +200,59 @@ static NSColor *withAlphaComponent(NSAppearance *appearance, id argument) {
 
 - (void) setStroke {
     [[self _resolvedColor] setStroke];
+}
+
+@end
+
+// Evidence for everything below: black-box observation of +colorWithName:dynamicProvider: colors on macOS 26.1
+// (NSCustomDynamicColor). Tests: tests/appkit-color-dynamic-provider.m
+@implementation NSCustomDynamicColor
+
+static NSColor *returnArgument(NSAppearance *appearance, id color) {
+    return color;
+}
+
+#if __BLOCKS__
+// A color made without a name is named by a generated UUID (observed).
+- initWithName: (NSColorName) name provider: (NSColor * (^)(NSAppearance *)) provider {
+    return [super initWithName: name ? name : [[NSUUID UUID] UUIDString] provider: provider];
+}
+#endif
+
+// What -initWithCoder: makes of the archive of a color of this class: a color fixed to the archived (resolved)
+// color, isEqual: to the original through the name. Observed on macOS 26.1: a color made with a nil name does
+// exactly this. A color made with a name stays dynamic there; that is NOT reproduced, since the archive holds no
+// provider and how Apple finds it again is unknown. Apple's class is NSDecodedCustomDynamicColor.
++ (NSColor *) _colorWithArchivedName: (NSColorName) name fallbackColor: (NSColor *) fallback {
+    return [[[NSCustomDynamicColor alloc] initWithName: name function: returnArgument argument: fallback] autorelease];
+}
+
+- (NSColorListName) catalogNameComponent {
+    return @"#$customDynamic";
+}
+
+- (NSColorSpaceName) colorSpaceName {
+    return NSNamedColorSpace;
+}
+
+// Equal by name alone (observed: a second color with the same name and an identical block is equal, with an equal
+// hash; the block is not compared). Colors made without a name differ by their generated names.
+- (BOOL) isEqual: (id) other {
+    return self == other ||
+           ([other isKindOfClass: [NSCustomDynamicColor class]] && [_colorName isEqual: ((NSCustomDynamicColor *) other)->_colorName]);
+}
+
+- (NSUInteger) hash {
+    return [_colorName hash];
+}
+
+// The value is what the provider returns; NSDynamicNamedColor's components raise like those of a catalog color.
+- (NSColor *) resolvedColor {
+    return [self _providedColorForAppearance: [NSAppearance currentAppearance]];
+}
+
+- (NSColor *) _colorForAppearance: (NSAppearance *) appearance {
+    return [self _providedColorForAppearance: appearance];
 }
 
 @end

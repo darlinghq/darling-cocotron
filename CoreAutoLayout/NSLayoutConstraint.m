@@ -225,6 +225,11 @@ static void constraintDidChange(NSLayoutConstraint *self)
 - (NSLayoutPriority)priority { return NS_EXTRA(NSLayoutConstraint, self)->_priority; }
 - (void)setPriority:(NSLayoutPriority)priority
 {
+    if (!(priority > 0.0f && priority <= NSLayoutPriorityRequired)) {
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"Constraint priority must be in (0, 1000], got %g",
+                            (double) priority];
+    }
     if (NS_EXTRA(NSLayoutConstraint, self)->_priority == priority)
         return;
     NS_EXTRA(NSLayoutConstraint, self)->_priority = priority;

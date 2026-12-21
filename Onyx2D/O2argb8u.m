@@ -1,4 +1,9 @@
 #import <Onyx2D/O2argb8u.h>
+#include <string.h>
+
+#if defined(__aarch64__) && defined(__LITTLE_ENDIAN__)
+#include <arm_neon.h>
+#endif
 
 void O2ApplyCoverageAndMaskToSpan_largb8u_PRE(O2argb8u *dst, uint32_t icoverage,
                                               uint8_t *mask, O2argb8u *src,
@@ -179,6 +184,171 @@ void O2argb8u_sover_by_coverage(O2argb8u *src, O2argb8u *dst, unsigned coverage,
 #endif
 }
 
+void O2argb8u_sover_solid_by_coverage(O2argb8u source, O2argb8u *dst,
+                                      unsigned coverage, int length)
+{
+    int i = 0;
+
+    if (length <= 0)
+        return;
+
+    if (coverage == 256) {
+        if (source.a == 255) {
+            O2argb8u_copy_solid_by_coverage(source, dst, 256, length);
+            return;
+        }
+        if (source.a == 0)
+            return;
+
+        uint32_t s_word;
+        memcpy(&s_word, &source, sizeof(s_word));
+
+#if defined(__aarch64__) && defined(__LITTLE_ENDIAN__)
+        if (source.r <= source.a && source.g <= source.a &&
+            source.b <= source.a) {
+            uint16_t invA = (uint16_t)(255u - source.a);
+            uint8x16_t vsrc = vreinterpretq_u8_u32(vdupq_n_u32(s_word));
+            uint16x8_t vhalf = vdupq_n_u16(0x80u);
+            for (; i + 8 <= length; i += 8) {
+                uint8x16_t d0 = vld1q_u8((const uint8_t *)(dst + i));
+                uint8x16_t d1 = vld1q_u8((const uint8_t *)(dst + i + 4));
+
+                uint16x8_t t0l = vmlaq_n_u16(vhalf, vmovl_u8(vget_low_u8(d0)), invA);
+                uint16x8_t t0h = vmlaq_n_u16(vhalf, vmovl_u8(vget_high_u8(d0)), invA);
+                uint16x8_t t1l = vmlaq_n_u16(vhalf, vmovl_u8(vget_low_u8(d1)), invA);
+                uint16x8_t t1h = vmlaq_n_u16(vhalf, vmovl_u8(vget_high_u8(d1)), invA);
+
+                uint8x8_t r0l = vshrn_n_u16(vaddq_u16(t0l, vshrq_n_u16(t0l, 8)), 8);
+                uint8x8_t r0h = vshrn_n_u16(vaddq_u16(t0h, vshrq_n_u16(t0h, 8)), 8);
+                uint8x8_t r1l = vshrn_n_u16(vaddq_u16(t1l, vshrq_n_u16(t1l, 8)), 8);
+                uint8x8_t r1h = vshrn_n_u16(vaddq_u16(t1h, vshrq_n_u16(t1h, 8)), 8);
+
+                vst1q_u8((uint8_t *)(dst + i),
+                         vqaddq_u8(vsrc, vcombine_u8(r0l, r0h)));
+                vst1q_u8((uint8_t *)(dst + i + 4),
+                         vqaddq_u8(vsrc, vcombine_u8(r1l, r1h)));
+            }
+            for (; i + 4 <= length; i += 4) {
+                uint8x16_t d0 = vld1q_u8((const uint8_t *)(dst + i));
+                uint16x8_t t0l = vmlaq_n_u16(vhalf, vmovl_u8(vget_low_u8(d0)), invA);
+                uint16x8_t t0h = vmlaq_n_u16(vhalf, vmovl_u8(vget_high_u8(d0)), invA);
+                uint8x8_t r0l = vshrn_n_u16(vaddq_u16(t0l, vshrq_n_u16(t0l, 8)), 8);
+                uint8x8_t r0h = vshrn_n_u16(vaddq_u16(t0h, vshrq_n_u16(t0h, 8)), 8);
+                vst1q_u8((uint8_t *)(dst + i),
+                         vqaddq_u8(vsrc, vcombine_u8(r0l, r0h)));
+            }
+        }
+#endif
+        for (; i < length; i++) {
+            uint32_t srb = s_word & 0x00FF00FFu;
+            uint32_t sag = (s_word >> 8) & 0x00FF00FFu;
+            uint32_t sa = 255u - (sag >> 16);
+            uint32_t drb;
+            memcpy(&drb, dst + i, sizeof(drb));
+            uint32_t dag = (drb >> 8) & 0x00FF00FFu;
+            drb &= 0x00FF00FFu;
+            srb += Mul8x2(drb, sa);
+            sag += Mul8x2(dag, sa);
+            uint32_t out = (sag << 8) | srb;
+            memcpy(dst + i, &out, sizeof(out));
+        }
+        return;
+    }
+
+    uint32_t oneMinusCoverage = inverseCoverage(coverage);
+    uint32_t s_word;
+    memcpy(&s_word, &source, sizeof(s_word));
+
+#if defined(__aarch64__) && defined(__LITTLE_ENDIAN__)
+    if (source.r <= source.a && source.g <= source.a && source.b <= source.a) {
+        uint16_t invA = (uint16_t)(255u - source.a);
+        uint16_t cov16 = (uint16_t)coverage;
+        uint16_t omc16 = (uint16_t)oneMinusCoverage;
+        uint8x16_t vsrc = vreinterpretq_u8_u32(vdupq_n_u32(s_word));
+        uint16x8_t vhalf = vdupq_n_u16(0x80u);
+        for (; i + 8 <= length; i += 8) {
+            uint8x16_t d0 = vld1q_u8((const uint8_t *)(dst + i));
+            uint8x16_t d1 = vld1q_u8((const uint8_t *)(dst + i + 4));
+
+            uint16x8_t d0l = vmovl_u8(vget_low_u8(d0));
+            uint16x8_t d0h = vmovl_u8(vget_high_u8(d0));
+            uint16x8_t d1l = vmovl_u8(vget_low_u8(d1));
+            uint16x8_t d1h = vmovl_u8(vget_high_u8(d1));
+
+            uint16x8_t t0l = vmlaq_n_u16(vhalf, d0l, invA);
+            uint16x8_t t0h = vmlaq_n_u16(vhalf, d0h, invA);
+            uint16x8_t t1l = vmlaq_n_u16(vhalf, d1l, invA);
+            uint16x8_t t1h = vmlaq_n_u16(vhalf, d1h, invA);
+
+            uint8x8_t s0l = vshrn_n_u16(vaddq_u16(t0l, vshrq_n_u16(t0l, 8)), 8);
+            uint8x8_t s0h = vshrn_n_u16(vaddq_u16(t0h, vshrq_n_u16(t0h, 8)), 8);
+            uint8x8_t s1l = vshrn_n_u16(vaddq_u16(t1l, vshrq_n_u16(t1l, 8)), 8);
+            uint8x8_t s1h = vshrn_n_u16(vaddq_u16(t1h, vshrq_n_u16(t1h, 8)), 8);
+
+            uint8x16_t c0 = vqaddq_u8(vsrc, vcombine_u8(s0l, s0h));
+            uint8x16_t c1 = vqaddq_u8(vsrc, vcombine_u8(s1l, s1h));
+
+            uint8x8_t sc0l = vshrn_n_u16(vmulq_n_u16(vmovl_u8(vget_low_u8(c0)), cov16), 8);
+            uint8x8_t sc0h = vshrn_n_u16(vmulq_n_u16(vmovl_u8(vget_high_u8(c0)), cov16), 8);
+            uint8x8_t sc1l = vshrn_n_u16(vmulq_n_u16(vmovl_u8(vget_low_u8(c1)), cov16), 8);
+            uint8x8_t sc1h = vshrn_n_u16(vmulq_n_u16(vmovl_u8(vget_high_u8(c1)), cov16), 8);
+
+            uint8x8_t dc0l = vshrn_n_u16(vmulq_n_u16(d0l, omc16), 8);
+            uint8x8_t dc0h = vshrn_n_u16(vmulq_n_u16(d0h, omc16), 8);
+            uint8x8_t dc1l = vshrn_n_u16(vmulq_n_u16(d1l, omc16), 8);
+            uint8x8_t dc1h = vshrn_n_u16(vmulq_n_u16(d1h, omc16), 8);
+
+            vst1q_u8((uint8_t *)(dst + i),
+                     vqaddq_u8(vcombine_u8(sc0l, sc0h), vcombine_u8(dc0l, dc0h)));
+            vst1q_u8((uint8_t *)(dst + i + 4),
+                     vqaddq_u8(vcombine_u8(sc1l, sc1h), vcombine_u8(dc1l, dc1h)));
+        }
+        for (; i + 4 <= length; i += 4) {
+            uint8x16_t d0 = vld1q_u8((const uint8_t *)(dst + i));
+            uint16x8_t d0l = vmovl_u8(vget_low_u8(d0));
+            uint16x8_t d0h = vmovl_u8(vget_high_u8(d0));
+            uint16x8_t t0l = vmlaq_n_u16(vhalf, d0l, invA);
+            uint16x8_t t0h = vmlaq_n_u16(vhalf, d0h, invA);
+            uint8x8_t s0l = vshrn_n_u16(vaddq_u16(t0l, vshrq_n_u16(t0l, 8)), 8);
+            uint8x8_t s0h = vshrn_n_u16(vaddq_u16(t0h, vshrq_n_u16(t0h, 8)), 8);
+            uint8x16_t c0 = vqaddq_u8(vsrc, vcombine_u8(s0l, s0h));
+            uint8x8_t sc0l = vshrn_n_u16(vmulq_n_u16(vmovl_u8(vget_low_u8(c0)), cov16), 8);
+            uint8x8_t sc0h = vshrn_n_u16(vmulq_n_u16(vmovl_u8(vget_high_u8(c0)), cov16), 8);
+            uint8x8_t dc0l = vshrn_n_u16(vmulq_n_u16(d0l, omc16), 8);
+            uint8x8_t dc0h = vshrn_n_u16(vmulq_n_u16(d0h, omc16), 8);
+            vst1q_u8((uint8_t *)(dst + i),
+                     vqaddq_u8(vcombine_u8(sc0l, sc0h), vcombine_u8(dc0l, dc0h)));
+        }
+    }
+#endif
+    for (; i < length; i++) {
+        uint32_t srb = s_word & 0x00FF00FFu;
+        uint32_t sag = (s_word >> 8) & 0x00FF00FFu;
+        uint32_t sa = 255u - (sag >> 16);
+        uint32_t drb;
+        memcpy(&drb, dst + i, sizeof(drb));
+        uint32_t dag = (drb >> 8) & 0x00FF00FFu;
+        O2argb8u r;
+
+        drb &= 0x00FF00FFu;
+        srb += Mul8x2(drb, sa);
+        sag += Mul8x2(dag, sa);
+
+        sag = ((sag * coverage) >> 8) & 0x00FF00FFu;
+        srb = ((srb * coverage) >> 8) & 0x00FF00FFu;
+
+        dag = ((dag * oneMinusCoverage) >> 8) & 0x00FF00FFu;
+        drb = ((drb * oneMinusCoverage) >> 8) & 0x00FF00FFu;
+
+        r.a = RI_UINT32_MIN(sag + dag, 0x00FF0000u) >> 16;
+        r.g = RI_UINT32_MIN((sag + dag) & 0xFFFFu, 255u);
+        r.r = RI_UINT32_MIN(srb + drb, 0x00FF0000u) >> 16;
+        r.b = RI_UINT32_MIN((srb + drb) & 0xFFFFu, 255u);
+
+        dst[i] = r;
+    }
+}
+
 void O2argb8u_copy_by_coverage(O2argb8u *src, O2argb8u *dst, unsigned coverage,
                                int length)
 {
@@ -221,40 +391,79 @@ void O2argb8u_copy_by_coverage(O2argb8u *src, O2argb8u *dst, unsigned coverage,
 
 // O2argb8u_copy_by_coverage for a span whose source is one colour: what depends on the source alone is worked out once.
 void O2argb8u_copy_solid_by_coverage(O2argb8u source, O2argb8u *dst, unsigned coverage, int length) {
-    int i;
+    int i = 0;
+
+    if (length <= 0)
+        return;
 
     if (coverage == 256) {
-        for (i = 0; i < length; i++)
+#if defined(__aarch64__) && defined(__LITTLE_ENDIAN__)
+        uint32_t s_word;
+        memcpy(&s_word, &source, sizeof(s_word));
+        uint8x16_t v8 = vreinterpretq_u8_u32(vdupq_n_u32(s_word));
+        for (; i + 16 <= length; i += 16) {
+            vst1q_u8((uint8_t *)(dst + i), v8);
+            vst1q_u8((uint8_t *)(dst + i + 4), v8);
+            vst1q_u8((uint8_t *)(dst + i + 8), v8);
+            vst1q_u8((uint8_t *)(dst + i + 12), v8);
+        }
+        for (; i + 4 <= length; i += 4)
+            vst1q_u8((uint8_t *)(dst + i), v8);
+#endif
+        for (; i < length; i++)
             dst[i] = source;
         return;
     }
 
     uint32_t oneMinusCoverage = inverseCoverage(coverage);
-    uint32_t srb = *(uint32_t *) &source;
-    uint32_t sag = srb >> 8;
+    uint32_t s_raw;
+    memcpy(&s_raw, &source, sizeof(s_raw));
+    uint32_t srb = s_raw & 0x00FF00FFu;
+    uint32_t sag = (s_raw >> 8) & 0x00FF00FFu;
 
-    srb &= 0x00FF00FF;
-    sag &= 0x00FF00FF;
-    sag = ((sag * coverage) >> 8) & 0x00FF00FF;
-    srb = ((srb * coverage) >> 8) & 0x00FF00FF;
+    sag = ((sag * coverage) >> 8) & 0x00FF00FFu;
+    srb = ((srb * coverage) >> 8) & 0x00FF00FFu;
 
-    for (i = 0; i < length; i++, dst++) {
-        uint32_t drb = *(uint32_t *) dst;
-        uint32_t dag = drb >> 8;
+#if defined(__aarch64__) && defined(__LITTLE_ENDIAN__)
+    uint32_t s_scaled_word = (sag << 8) | srb;
+    uint8x16_t vs_scaled = vreinterpretq_u8_u32(vdupq_n_u32(s_scaled_word));
+    uint16_t omc16 = (uint16_t)oneMinusCoverage;
+    for (; i + 8 <= length; i += 8) {
+        uint8x16_t d0 = vld1q_u8((const uint8_t *)(dst + i));
+        uint8x16_t d1 = vld1q_u8((const uint8_t *)(dst + i + 4));
+
+        uint8x8_t d0l = vshrn_n_u16(vmulq_n_u16(vmovl_u8(vget_low_u8(d0)), omc16), 8);
+        uint8x8_t d0h = vshrn_n_u16(vmulq_n_u16(vmovl_u8(vget_high_u8(d0)), omc16), 8);
+        uint8x8_t d1l = vshrn_n_u16(vmulq_n_u16(vmovl_u8(vget_low_u8(d1)), omc16), 8);
+        uint8x8_t d1h = vshrn_n_u16(vmulq_n_u16(vmovl_u8(vget_high_u8(d1)), omc16), 8);
+
+        vst1q_u8((uint8_t *)(dst + i), vqaddq_u8(vs_scaled, vcombine_u8(d0l, d0h)));
+        vst1q_u8((uint8_t *)(dst + i + 4), vqaddq_u8(vs_scaled, vcombine_u8(d1l, d1h)));
+    }
+    for (; i + 4 <= length; i += 4) {
+        uint8x16_t d0 = vld1q_u8((const uint8_t *)(dst + i));
+        uint8x8_t d0l = vshrn_n_u16(vmulq_n_u16(vmovl_u8(vget_low_u8(d0)), omc16), 8);
+        uint8x8_t d0h = vshrn_n_u16(vmulq_n_u16(vmovl_u8(vget_high_u8(d0)), omc16), 8);
+        vst1q_u8((uint8_t *)(dst + i), vqaddq_u8(vs_scaled, vcombine_u8(d0l, d0h)));
+    }
+#endif
+
+    for (; i < length; i++) {
+        uint32_t drb;
+        memcpy(&drb, dst + i, sizeof(drb));
+        uint32_t dag = (drb >> 8) & 0x00FF00FFu;
         O2argb8u r;
 
-        drb &= 0x00FF00FF;
-        dag &= 0x00FF00FF;
+        drb &= 0x00FF00FFu;
+        dag = ((dag * oneMinusCoverage) >> 8) & 0x00FF00FFu;
+        drb = ((drb * oneMinusCoverage) >> 8) & 0x00FF00FFu;
 
-        dag = ((dag * oneMinusCoverage) >> 8) & 0x00FF00FF;
-        drb = ((drb * oneMinusCoverage) >> 8) & 0x00FF00FF;
+        r.a = RI_UINT32_MIN(sag + dag, 0x00FF0000u) >> 16;
+        r.g = RI_UINT32_MIN((sag + dag) & 0xFFFFu, 255u);
+        r.r = RI_UINT32_MIN(srb + drb, 0x00FF0000u) >> 16;
+        r.b = RI_UINT32_MIN((srb + drb) & 0xFFFFu, 255u);
 
-        r.a = RI_UINT32_MIN(sag + dag, 0x00FF0000) >> 16;
-        r.g = RI_UINT32_MIN((sag + dag) & 0xFFFF, 255);
-        r.r = RI_UINT32_MIN(srb + drb, 0x00FF0000) >> 16;
-        r.b = RI_UINT32_MIN((srb + drb) & 0xFFFF, 255);
-
-        *dst = r;
+        dst[i] = r;
     }
 }
 

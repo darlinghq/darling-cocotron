@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSGlassEffectView.h>
 #import <AppKit/NSColor.h>
+#import <AppKit/NSPrivateConstants.h>
 
 @implementation NSGlassEffectView
 
@@ -96,3 +97,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 @end
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const NSGlassEffectDiffusionDidChangeNotification = @"NSGlassEffectDiffusionDidChangeNotification";

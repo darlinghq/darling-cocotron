@@ -150,6 +150,7 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
         BOOL _hidden;
         id _textureContents;
         uint32_t _textureSeed;
+        CGSize _texturePixelSize;
         BOOL _needsDisplayOnBoundsChange;
         NSString *_name;
         id _layoutManager;
@@ -183,7 +184,14 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
         CGFloat _contentsMaximumDesiredEDR;
         NSMutableArray *_presentationModifiers;
         BOOL _allowsGroupBlending;
+        BOOL _allowsDisplayCompositing;
         BOOL _needsLayoutOnGeometryChange;
+        BOOL _hasAnimations;
+        uint32_t _disableUpdateMask;
+        BOOL _allowsHitTesting;
+        BOOL _shadowPathIsBounds;
+        BOOL _hasBeenCommitted;
+        BOOL _punchoutShadow;
     NS_EXTRA_IVARS_END(CALayer)
 }
 
@@ -208,8 +216,8 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
 // How contents maps onto the layer: contentsScale is the ratio of contents
 // pixels to layer points, contentsCenter the stretchable region of the
 // contents in unit coordinates. Stored and defaulted per the documented
-// behaviour, but CARenderer still draws contents unscaled and unstretched,
-// the way masksToBounds is stored without clipping yet.
+// behaviour. CARenderer divides the contents' pixel size by contentsScale to
+// get its size in points, and applies contentsCenter as the nine-part stretch.
 @property CGFloat contentsScale;
 @property CGRect contentsCenter;
 @property(copy) CALayerContentsFormat contentsFormat;
@@ -257,9 +265,11 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
 @property CGPathRef shadowPath;
 @property(getter=isHidden) BOOL hidden;
 @property BOOL allowsGroupOpacity;
-// allowsGroupBlending and needsLayoutOnGeometryChange are implemented (CALayer.m), but not declared here: they are
-// private on macOS, not in the SDK's CALayer.h, and clients that use them declare them themselves (WebKit's
-// QuartzCoreSPI.h redeclares them in a class extension, which a public declaration makes an error).
+// allowsGroupBlending, allowsDisplayCompositing, needsLayoutOnGeometryChange, disableUpdateMask,
+// allowsHitTesting, shadowPathIsBounds, hasBeenCommitted and punchoutShadow are implemented
+// (CALayer.m), but not declared here: they are private on macOS, not in the SDK's CALayer.h,
+// and clients that use them declare them themselves (WebKit's QuartzCoreSPI.h redeclares them
+// in a class extension, which a public declaration makes an error).
 
 // Stored only; CARenderer does not yet antialias layer edges.
 @property BOOL allowsEdgeAntialiasing;

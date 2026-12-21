@@ -49,6 +49,8 @@ CA_EXPORT CAShapeLayerLineCap const kCALineCapSquare NS_SWIFT_NAME(CAShapeLayerL
         NSString *_lineJoin;
         CGFloat _lineDashPhase;
         NSArray *_lineDashPattern;
+        CGRect _visibleHint;
+        BOOL _hasVisibleHint;
     NS_SIDE_IVARS_END(CAShapeLayer)
 }
 

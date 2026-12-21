@@ -716,8 +716,31 @@ static NSImage *DeclaredIconForType(NSString *identifier) {
 
 // Opens urls with LaunchServices; appURL nil means each URL's default
 // application.
-static OSStatus openURLsWithFlags(NSArray *urls, NSURL *appURL,
-                                  LSLaunchFlags flags) {
+static OSStatus openURLsWithParameters(NSArray *urls, NSURL *appURL,
+                                       LSLaunchFlags flags,
+                                       NSArray<NSString *> *arguments,
+                                       NSDictionary<NSString *, NSString *> *environment) {
+    if (arguments != nil || environment != nil) {
+        FSRef appRef;
+        FSRef *appRefPtr = NULL;
+        if (appURL != nil) {
+            // LSOpenURLsWithRole turns the FSRef back into a path and, if that fails, opens
+            // the items with their default application instead; fail here instead.
+            UInt8 path[PATH_MAX];
+            if (!CFURLGetFSRef((CFURLRef) [appURL absoluteURL], &appRef) ||
+                FSRefMakePath(&appRef, path, sizeof(path)) != noErr)
+                return kLSApplicationNotFoundErr;
+            appRefPtr = &appRef;
+        }
+        LSApplicationParameters params;
+        memset(&params, 0, sizeof(params));
+        params.version = 0;
+        params.flags = flags;
+        params.application = appRefPtr;
+        params.environment = (CFDictionaryRef) environment;
+        params.argv = (CFArrayRef) arguments;
+        return LSOpenURLsWithRole((CFArrayRef) urls, kLSRolesAll, NULL, &params, NULL, 0);
+    }
     LSLaunchURLSpec spec;
     memset(&spec, 0, sizeof(spec));
     spec.appURL = (CFURLRef) appURL;
@@ -725,6 +748,27 @@ static OSStatus openURLsWithFlags(NSArray *urls, NSURL *appURL,
     spec.launchFlags = flags;
     return LSOpenFromURLSpec(&spec, NULL);
 }
+
+static OSStatus openURLsWithFlags(NSArray *urls, NSURL *appURL,
+                                  LSLaunchFlags flags) {
+    return openURLsWithParameters(urls, appURL, flags, nil, nil);
+}
+
+#if __BLOCKS__
+// Empty means "nothing to forward". Entries are not filtered: LaunchServices rejects
+// non-string ones with paramErr, which reaches the completion handler.
+static NSArray<NSString *> *argumentsForConfiguration(
+        NSWorkspaceOpenConfiguration *configuration) {
+    NSArray *arguments = configuration != nil ? [configuration arguments] : nil;
+    return [arguments count] > 0 ? arguments : nil;
+}
+
+static NSDictionary<NSString *, NSString *> *environmentForConfiguration(
+        NSWorkspaceOpenConfiguration *configuration) {
+    NSDictionary *environment = configuration != nil ? [configuration environment] : nil;
+    return [environment count] > 0 ? environment : nil;
+}
+#endif /* __BLOCKS__ */
 
 static LSLaunchFlags launchFlagsForConfiguration(
         NSWorkspaceOpenConfiguration *configuration) {
@@ -767,12 +811,14 @@ static LSLaunchFlags launchFlagsForConfiguration(
     completionHandler: (void (^)(NSRunningApplication *app, NSError *error)) completionHandler
 {
     LSLaunchFlags flags = launchFlagsForConfiguration(configuration);
+    NSArray<NSString *> *arguments = [argumentsForConfiguration(configuration) copy];
+    NSDictionary<NSString *, NSString *> *environment = [environmentForConfiguration(configuration) copy];
     [url retain];
     void (^handler)(NSRunningApplication *, NSError *) = [completionHandler copy];
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         OSStatus status = url == nil
                 ? paramErr
-                : openURLsWithFlags([NSArray arrayWithObject: url], nil, flags);
+                : openURLsWithParameters([NSArray arrayWithObject: url], nil, flags, arguments, environment);
         if (handler != nil) {
             NSError *error = nil;
             if (status != noErr)
@@ -783,6 +829,8 @@ static LSLaunchFlags launchFlagsForConfiguration(
         }
         [handler release];
         [url release];
+        [environment release];
+        [arguments release];
     });
 }
 #endif /* __BLOCKS__ */
@@ -925,7 +973,47 @@ static OSStatus sendRevealEvent(NSURL *viewerURL, NSAppleEventDescriptor *event)
                         files: (NSArray *) files
                           tag: (NSInteger *) tag
 {
-    NSUnimplementedMethod();
+    if (![operation isEqualToString: NSWorkspaceCopyOperation]) {
+        NSUnimplementedMethod();
+        return NO;
+    }
+
+    if (tag != NULL)
+        *tag = -1;
+    if (![source isAbsolutePath] || ![destination isAbsolutePath] || files == nil)
+        return NO;
+
+    for (NSString *name in files) {
+        if (![name isKindOfClass: [NSString class]] || [name length] == 0 ||
+            [name rangeOfString: @"/"].location != NSNotFound ||
+            [name isEqualToString: @"."] || [name isEqualToString: @".."])
+            return NO;
+    }
+
+    NSFileManager *fileManager = [[[NSFileManager alloc] init] autorelease];
+    BOOL succeeded = YES;
+    BOOL copiedAny = NO;
+    for (NSString *name in files) {
+        NSString *sourcePath = [source stringByAppendingPathComponent: name];
+        NSString *destinationPath = [destination stringByAppendingPathComponent: name];
+        if (![fileManager copyItemAtPath: sourcePath toPath: destinationPath error: NULL]) {
+            succeeded = NO;
+            break;
+        }
+        copiedAny = YES;
+    }
+
+    if (succeeded && tag != NULL)
+        *tag = 0;
+    if (copiedAny) {
+        // QUIRK: one copy completion notification uses operation number 1, even if a later item failed.
+        // Evidence: public API observation on macOS 26.7.3 (tier 2).
+        // Test: nsworkspace-copy.m.
+        [[self notificationCenter] postNotificationName: NSWorkspaceDidPerformFileOperationNotification
+                                                 object: self
+                                               userInfo: [NSDictionary dictionaryWithObject: [NSNumber numberWithInt: 1] forKey: @"NSOperationNumber"]];
+    }
+    return succeeded;
 }
 
 - (BOOL) getFileSystemInfoForPath: (NSString *) path
@@ -1330,15 +1418,19 @@ static NSRunningApplication *waitForApplicationAtURL(NSURL *applicationURL) {
 
 // Opens the items (none: just launches) with the application. Returns the application's running
 // application when it is one, and sets the error when the request failed.
-static NSRunningApplication *openItemsWithApplication(NSArray<NSURL *> *items, NSURL *applicationURL,
-                                                      LSLaunchFlags flags, NSError **error) {
+static NSRunningApplication *openItemsWithParameters(NSArray<NSURL *> *items, NSURL *applicationURL,
+                                                         LSLaunchFlags flags,
+                                                         NSArray<NSString *> *arguments,
+                                                         NSDictionary<NSString *, NSString *> *environment,
+                                                         NSError **error) {
     if (!applicationExists(applicationURL)) {
         if (error != NULL)
             *error = errorForMissingApplication(applicationURL);
         return nil;
     }
 
-    OSStatus status = openURLsWithFlags([items count] > 0 ? items : nil, applicationURL, flags);
+    OSStatus status = openURLsWithParameters([items count] > 0 ? items : nil, applicationURL,
+                                             flags, arguments, environment);
 
     if (status != noErr) {
         if (error != NULL)
@@ -1348,6 +1440,11 @@ static NSRunningApplication *openItemsWithApplication(NSArray<NSURL *> *items, N
     if (error != NULL)
         *error = nil;
     return waitForApplicationAtURL(applicationURL);
+}
+
+static NSRunningApplication *openItemsWithApplication(NSArray<NSURL *> *items, NSURL *applicationURL,
+                                                      LSLaunchFlags flags, NSError **error) {
+    return openItemsWithParameters(items, applicationURL, flags, nil, nil, error);
 }
 
 #if __BLOCKS__
@@ -1371,19 +1468,24 @@ static void runOnConcurrentQueue(dispatch_block_t block) {
            completionHandler: (void (^)(NSRunningApplication *app, NSError *error)) completionHandler
 {
     LSLaunchFlags flags = launchFlagsForConfiguration(configuration);
+    NSArray<NSString *> *arguments = [argumentsForConfiguration(configuration) copy];
+    NSDictionary<NSString *, NSString *> *environment = [environmentForConfiguration(configuration) copy];
     NSArray *items = [urls copy];
     NSURL *application = [applicationURL retain];
     void (^handler)(NSRunningApplication *, NSError *) = [completionHandler copy];
 
     runOnConcurrentQueue(^{
         NSError *error = nil;
-        NSRunningApplication *running = openItemsWithApplication(items, application, flags, &error);
+        NSRunningApplication *running = openItemsWithParameters(items, application, flags,
+                                                                arguments, environment, &error);
 
         if (handler != nil)
             handler(running, error);
         [handler release];
         [application release];
         [items release];
+        [environment release];
+        [arguments release];
     });
 }
 #endif /* __BLOCKS__ */

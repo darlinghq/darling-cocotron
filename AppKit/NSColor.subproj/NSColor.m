@@ -40,6 +40,10 @@ static int NSColor_ignoresAlpha = -1;
 
 NSNotificationName const NSSystemColorsDidChangeNotification = @"NSSystemColorsDidChangeNotification";
 
+FOUNDATION_EXPORT NSColor *NSSidebarGroupRowTextColor_isEmphasized(BOOL emphasized) {
+    return emphasized ? [NSColor alternateSelectedControlTextColor] : [NSColor secondaryLabelColor];
+}
+
 // NSColor_dynamic.m
 @interface NSColor_dynamic : NSColor
 #if __BLOCKS__
@@ -48,6 +52,10 @@ NSNotificationName const NSSystemColorsDidChangeNotification = @"NSSystemColorsD
 - initWithName: (NSColorName) name function: (NSColor * (*)(NSAppearance *, id)) function argument: (id) argument;
 + (NSColor *) _colorWithName: (NSColorName) name light: (NSColor *) light dark: (NSColor *) dark;
 - (NSColor *) _colorForAppearance: (NSAppearance *) appearance;
+@end
+
+@interface NSCustomDynamicColor : NSColor_dynamic
++ (NSColor *) _colorWithArchivedName: (NSColorName) name fallbackColor: (NSColor *) fallback;
 @end
 
 // NSColor_assetCatalog.m
@@ -464,9 +472,12 @@ void NSColorInitializeDynamicSystemColors(void);
                                             &color];
         }
 
-        result = [NSColor_catalog colorWithArchivedCatalogName: catalogName
-                                                     colorName: colorName
-                                                 fallbackColor: color];
+        if ([catalogName isEqualToString: @"#$customDynamic"] && colorName != nil && color != nil)
+            result = [NSCustomDynamicColor _colorWithArchivedName: colorName fallbackColor: color];
+        else
+            result = [NSColor_catalog colorWithArchivedCatalogName: catalogName
+                                                         colorName: colorName
+                                                     fallbackColor: color];
     } break;
     case 9: // oldSystemColor
     {
@@ -1396,7 +1407,7 @@ static NSColor *systemCatalogColor(NSColorName name, NSColor *fallback) {
 + (NSColor *) colorWithName: (NSColorName) colorName dynamicProvider: (NSColor * (^)(NSAppearance *)) dynamicProvider {
     if (dynamicProvider == nil)
         [NSException raise: NSInvalidArgumentException format: @"+[NSColor colorWithName:dynamicProvider:]: nil provider"];
-    return [[[NSColor_dynamic alloc] initWithName: colorName provider: dynamicProvider] autorelease];
+    return [[[NSCustomDynamicColor alloc] initWithName: colorName provider: dynamicProvider] autorelease];
 }
 #endif /* __BLOCKS__ */
 
@@ -1866,3 +1877,12 @@ static NSColor *withSystemEffect(NSAppearance *appearance, id argument) {
 }
 
 @end
+
+#import <AppKit/NSCalledStandins-Private.h>
+
+// Observed on macOS 26.1: with AppleAccentColor unset (or -1) this returns -2; with 0..6 it returns that value.
+NSInteger NSColorGetUserAccentColor(void) {
+    id accent = [[NSUserDefaults standardUserDefaults] objectForKey: @"AppleAccentColor"];
+    NSInteger code = [accent respondsToSelector: @selector(integerValue)] ? [accent integerValue] : -2;
+    return code >= 0 ? code : -2;
+}

@@ -40,6 +40,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSPasteboardAliases.h"
 #import <AppKit/NSRaise.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import <AppKit/NSPrivateConstants.h>
 
 @interface NSImageSymbolConfiguration (Private)
 - (CGFloat) _placeholderSide;
@@ -163,6 +164,10 @@ NSImageName const NSImageNameTouchBarAudioOutputMuteTemplate =
         @"NSTouchBarAudioOutputMuteTemplate";
 NSImageName const NSImageNameTouchBarAudioOutputVolumeHighTemplate =
         @"NSTouchBarAudioOutputVolumeHighTemplate";
+// AppKit.tbd lists the name, no header or documentation gives the value. The value is what the constant holds on
+// macOS 26.7.3 (read through dlsym, black-box observation); test: tests/appkit-tbd-string-constants.m
+NSImageName const NSImageNameAudioOutputVolumeHighTemplate =
+        @"NSAudioOutputVolumeHighTemplate";
 NSImageName const NSImageNameTouchBarAudioOutputVolumeLowTemplate =
         @"NSTouchBarAudioOutputVolumeLowTemplate";
 NSImageName const NSImageNameTouchBarAudioOutputVolumeMediumTemplate =
@@ -540,6 +545,9 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
         // The size is stored when it is not the one of the representations
         if (!NSEqualSizes(_size, NSZeroSize))
             [coder encodeSize: _size forKey: @"NSImageExplicitSize"];
+        // Private key (ours, not an Apple archive key): keeps -_isSymbolImage across a round trip.
+        if (NS_EXTRA(NSImage, self)->_symbolName != nil)
+            [coder encodeObject: NS_EXTRA(NSImage, self)->_symbolName forKey: @"DarlingSymbolName"];
         return;
     }
     NSUnimplementedMethod();
@@ -582,6 +590,8 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
         [NS_EXTRA(NSImage, self)->_representations addObjectsFromArray: reps];
         if ([keyed containsValueForKey: @"NSImageExplicitSize"])
             _size = [keyed decodeSizeForKey: @"NSImageExplicitSize"];
+        if ([keyed containsValueForKey: @"DarlingSymbolName"])
+            NS_EXTRA(NSImage, self)->_symbolName = [[keyed decodeObjectOfClass: [NSString class] forKey: @"DarlingSymbolName"] copy];
     } else {
         NSInteger version = [coder versionForClassName: @"NSImage"];
 
@@ -717,6 +727,32 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
     return image;
 }
 #endif /* __BLOCKS__ */
+
+// QUIRK: Xcode's DVTIcon creates menu images with this private initializer (darlinghq/darling#1733). The
+// argument is an IconServices ISIcon, which Darling cannot render, so it is never asked for an image. Observed
+// at run time: the argument is an ISBundleIcon with -url (NSURL, always Xcode.app) and -type (NSString, a UTI
+// such as com.apple.xcode.project). The workspace icon of that type stands in, else that of an existing file
+// URL; an icon with neither gives a blank image, as callers only need a non-nil image of a plausible size.
+- initWithISIcon: icon {
+    NSImage *stand = nil;
+    NSWorkspace *workspace = [NSWorkspace sharedWorkspace];
+    if ([icon respondsToSelector: @selector(type)]) {
+        NSString *type = [icon performSelector: @selector(type)];
+        if ([type isKindOfClass: [NSString class]] && [type length] > 0)
+            stand = [workspace iconForFileType: type];
+    }
+    if (stand == nil && [icon respondsToSelector: @selector(url)]) {
+        NSURL *url = [icon performSelector: @selector(url)];
+        if ([url isKindOfClass: [NSURL class]] && [url isFileURL] &&
+            [[NSFileManager defaultManager] fileExistsAtPath: [url path]])
+            stand = [workspace iconForFile: [url path]];
+    }
+    if (stand != nil) {
+        [self release];
+        return [stand copy];
+    }
+    return [self initWithSize: NSMakeSize(32, 32)];
+}
 
 - initWithSize: (NSSize) size {
     _name = nil;
@@ -2579,8 +2615,33 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
     return nil;
 }
 
+// Private spelling of imageWithSystemSymbolName:accessibilityDescription: (selector observed in a runtime
+// exception raised by an application's menu builder); same lookup, nil for a name that is not a symbol.
+// Test: tests/appkit-private-system-symbol-image.m
++ (instancetype) imageWithPrivateSystemSymbolName: (NSString *) name
+                         accessibilityDescription: (NSString *) description
+{
+    return [self imageWithSystemSymbolName: name accessibilityDescription: description];
+}
+
 + (instancetype) _imageWithSystemSymbolName: (NSString *) name {
     return [self imageWithSystemSymbolName: name accessibilityDescription: nil];
+}
+
+// Private: YES for an image made from a symbol name (system symbol or catalog symbol), NO otherwise.
+// Selector observed in a runtime exception; semantics follow its name only.
+// Test: tests/appkit-nsimage-is-symbol-image.m
+- (BOOL) _isSymbolImage
+{
+    return NS_EXTRA(NSImage, self)->_symbolName != nil;
+}
+
+// Private (selector seen in a runtime exception from SwiftUI's resolvedAccessibilityDescription). Darling has
+// no symbol-to-label table and a user-set accessibilityDescription is not a default, so always nil.
+// Test: tests/appkit-image-default-accessibility-description.m
+- (NSString *) _defaultAccessibilityDescription
+{
+    return nil;
 }
 
 - (NSImage *) imageWithSymbolConfiguration:
@@ -2970,3 +3031,8 @@ static CGFloat symbolTextStylePointSize(NSFontTextStyle style) {
 
 @end
 
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const NSImageHintSymbolNamedColorOverrides = @"NSImageHintSymbolNamedColorOverrides";
+NSString *const NSImageNameDropDownIndicatorTemplate = @"NSDropDownIndicatorTemplate";
+NSString *const NSImageNameSecurity = @"NSSecurity";
+NSString *const NSImageNameTouchBarCloseTemplate = @"NSTouchBarCloseTemplate";

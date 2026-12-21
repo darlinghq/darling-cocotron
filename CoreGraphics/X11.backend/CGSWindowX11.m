@@ -431,12 +431,19 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 	if (!(frame.size.width >= 1) || !(frame.size.height >= 1))
 		return kCGErrorIllegalArgument;
 
-	XMoveResizeWindow(_display, _window, lround(frame.origin.x), lround(frame.origin.y),
-		lround(frame.size.width), lround(frame.size.height));
 	// The UI layer of a toplevel window keeps its size hints and draws its pixels itself.
 	if (_toplevel)
+	{
+		XMoveResizeWindow(_display, _window, lround(frame.origin.x), lround(frame.origin.y),
+			lround(frame.size.width), lround(frame.size.height));
 		return kCGSErrorSuccess;
-	[self _setSizeHints];
+	}
+	// The hints that say where and how large the window is (and, for a window of a fixed size, that it may be no other size)
+	// are those of the new frame, set before the request: a window manager keeps a managed window within the hints it
+	// has, so the old ones would hold a window that changes its size at the old size.
+	[self _setSizeHintsForFrame: frame];
+	XMoveResizeWindow(_display, _window, lround(frame.origin.x), lround(frame.origin.y),
+		lround(frame.size.width), lround(frame.size.height));
 	// The server needs the request before the contents are put on the resized window
 	XSync(_display, False);
 	[self resizeContentsTo: frame.size];
@@ -698,6 +705,11 @@ static int ignoreBadWindow(Display* display, XErrorEvent* errorEvent)
 	CGRect frame;
 	if ([self getRect: &frame] != kCGSErrorSuccess)
 		return;
+	[self _setSizeHintsForFrame: frame];
+}
+
+-(void) _setSizeHintsForFrame:(CGRect) frame
+{
 	XSizeHints hints = {0};
 	hints.flags = USPosition | USSize | PWinGravity;
 	// The position is where the window's own area goes, not where the window manager's frame around it

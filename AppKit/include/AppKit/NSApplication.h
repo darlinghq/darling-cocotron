@@ -246,6 +246,7 @@ typedef NSString *NSAboutPanelOptionKey NS_TYPED_ENUM;
 @property(nullable, nonatomic, readonly) NSWindow *keyWindow;
 @property(null_resettable, nonatomic, retain) NSImage *applicationIconImage;
 @property(nonatomic, getter=isActive, readonly) BOOL active;
+@property(nonatomic, readonly) BOOL applicationShouldSuppressHighDynamicRangeContent;
 @property (getter=isHidden, readonly) BOOL hidden;
 @property (readonly) NSApplicationOcclusionState occlusionState;
 @property(nonatomic, getter=isRunning, readonly) BOOL running;

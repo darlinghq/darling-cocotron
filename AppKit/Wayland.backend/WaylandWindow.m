@@ -102,9 +102,11 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     _titlebarKind = (_styleMask & NSWindowStyleMaskTitled) ? kCGSToplevelTitlebarStandard : kCGSToplevelTitlebarNone;
     _backingType = (CGSBackingStoreType) [delegate backingType];
     _isOpaque = [delegate isOpaque];
+    _hasShadow = [delegate hasShadow];
     _deviceDictionary = [NSMutableDictionary new];
     _surfaceOutputs = [NSMutableSet new];
     _bufferScale = 1; _renderScale120 = 120;
+    _pendingDamage = CGRectNull;
     _display = [(WaylandDisplay *) [NSDisplay currentDisplay] retain];
     _subwindows = [NSMutableArray new];
 
@@ -148,6 +150,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     if (_cgsWindow != nil)
         CGSReleaseWindow(CGSMainConnectionID(), [_cgsWindow windowId]);
     [_cgsWindow release];
+    [_subsurfaceOwner release];
     [_subwindows release];
     [_display release];
     [_deviceDictionary release];
@@ -158,6 +161,13 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     [super dealloc];
 }
 
+- (void) resetBackingTracking {
+    _pendingDamage = CGRectNull;
+    _pendingDamageFull = NO;
+    _decorationsDirty = NO;
+    _presentedCurrentContext = NO;
+}
+
 - (void) invalidate {
     // Like X11Window, this can run several times.
     if (_invalidated) return;
@@ -165,6 +175,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     [_cgsWindow setToplevelHeldBack: NO];
     [_context release];
     _context = nil;
+    [self resetBackingTracking];
     [_cgsWindow discardPresentedBacking];
 
     [_delegate platformWindowDidInvalidateCGContext: self];
@@ -218,8 +229,12 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     if (!_surface && !_invalidated) {
         // The wl_surface is the window system window's; this window listens to what it says of the outputs.
         _surface = (struct wl_proxy *) [_cgsWindow nativeWindow];
-        if (_surface != NULL)
+        if (_surface != NULL) {
+            // Fails when the surface already has the dispatcher (CoreGraphics kept the surface because it could not make a
+            // new one, see -prepareSurfaceForRole:); the owner is set either way.
             WL.wl_proxy_add_dispatcher(_surface, ELFCALLS_STRIP(WaylandDispatch), (void *) (uintptr_t) WaylandObjectSurface, self);
+            WL.wl_proxy_set_user_data(_surface, self);
+        }
         // The window system window makes the fractional-scale and viewport objects of the surface, which it also shows the
         // backing through; asking for the preferred scale makes them.
         [_cgsWindow toplevelPreferredScale120];
@@ -415,6 +430,10 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     // The surface is the window system window's: it is destroyed with that window, or when it makes another (which also
     // ends its fractional-scale and viewport objects).
     [[_display renderManager] destroySurface: _surface];
+    // The wl_surface is CoreGraphics', and can outlive this window (it is destroyed with its window system
+    // window): events already queued for it (wl_surface.enter and .leave) must not reach a freed window.
+    if (_surface != NULL)
+        WL.wl_proxy_set_user_data(_surface, NULL);
     _surface = NULL;
     _surfaceCommitted = NO;
 }
@@ -670,13 +689,16 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     _popupWaitingForParent = parent != nil && !parent->_configured;
     if (_popupWaitingForParent)
         return;
-    if (parent == nil && !tooltip && !menu && [self mapWouldTakeFocusFromOthers]) {
+    if (parent == nil && !tooltip && !menu && !_remappingForRole && [self mapWouldTakeFocusFromOthers]) {
         _mapDeferred = YES;
         return;
     }
     _mapDeferred = NO;
     _surfaceGeneration++;
     _configureUpdatePending = NO;
+    // A window that macOS defines as belonging to another window is shown attached to it, at the offset it asked for,
+    // when the compositor gives a client no way to place toplevels.
+    WaylandWindow *owner = (parent == nil && !tooltip && !menu && ![self wantsLayerSurface]) ? [self ownerForAttachment] : nil;
     // WaylandDecorations (org.darlinghq.AppKit) or DARLING_WAYLAND_DECORATIONS set to
     // "client" draw the frame in the client even when the compositor offers to do it.
     char decorations[16] = "";
@@ -686,12 +708,13 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     else
         WaylandCopyPreference("WaylandDecorations", decorations, sizeof(decorations));
     BOOL forceClient = strcmp(decorations, "client") == 0;
-    _pendingClientDecorated = _display->_decorationManager == NULL || forceClient;
+    _pendingClientDecorated = _display->_decorationManager == NULL || forceClient || owner != nil;
 
     BOOL layerRole = [self wantsLayerSurface];
-    BOOL surfaceRenewed = [self prepareSurfaceForRole: layerRole ? WaylandSurfaceRoleLayer
-                                                       : parent != nil ? WaylandSurfaceRolePopup
-                                                                       : WaylandSurfaceRoleToplevel];
+    WaylandSurfaceRole wantedRole = layerRole ? WaylandSurfaceRoleLayer
+                                  : parent != nil ? WaylandSurfaceRolePopup
+                                  : owner != nil ? WaylandSurfaceRoleSubsurface : WaylandSurfaceRoleToplevel;
+    BOOL surfaceRenewed = [self prepareSurfaceForRole: wantedRole];
     [self ensureSurface];
 
     // What the window is, for the window system window that makes the role.
@@ -700,12 +723,17 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
                           : parent == nil ? kCGSToplevelKindNormal
                           : tooltip ? kCGSToplevelKindTooltip
                           : menu ? kCGSToplevelKindDropdownMenu : kCGSToplevelKindPopupMenu,
-        .transientFor = parent != nil ? parent->_cgsWindow : nil,
+        .transientFor = parent != nil ? parent->_cgsWindow : owner != nil ? owner->_cgsWindow : nil,
+        .owned = owner != nil,
+        .ownedRect = owner != nil ? [self surfaceRectForAttachment] : CGRectNull,
     };
     [_cgsWindow setToplevelHints: &hints];
     [self syncCGFrame];
-    _surfaceRole = layerRole ? WaylandSurfaceRoleLayer
-                 : parent != nil ? WaylandSurfaceRolePopup : WaylandSurfaceRoleToplevel;
+    _surfaceRole = wantedRole;
+    if (owner != nil) {
+        [_subsurfaceOwner release];
+        _subsurfaceOwner = [owner retain];
+    }
     _decorationForcedClient = forceClient;
     if (parent != nil) {
         _popupParent = [parent retain];
@@ -739,30 +767,44 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     [_display flush];
 }
 
+// The window's whole surface once it is attached to its owner: the frame with the frame the client draws around it, in the same
+// space as the frame.
+- (CGRect) surfaceRectForAttachment {
+    NSRect frame = _frame;
+    if ([self hasTitlebar] && ![self wantsChromeless])
+        frame = NSMakeRect(frame.origin.x - WaylandBorder, frame.origin.y - WaylandBorder,
+                           frame.size.width + 2 * WaylandBorder, frame.size.height + 2 * WaylandBorder + WaylandTitleHeight);
+    return NSRectToCGRect(frame);
+}
+
+// The window this one belongs to in the sense of macOS (a child window, a sheet, a drawer, a floating panel: the
+// windows updateLevelParent relates to another one), when the compositor leaves a client no way to place a toplevel and
+// the window can therefore only be placed relative to that window. Nil for the other windows and compositors.
+- (WaylandWindow *) ownerForAttachment {
+    BOOL auxiliary = [_delegate respondsToSelector: @selector(_windowPresentation)] &&
+                     [(NSWindow *) _delegate _windowPresentation] != DarlingWindowPresentationApplication;
+    if (DarlingWindowRoleForLevel(_level) != DarlingWindowRoleTransient && !auxiliary)
+        return nil;
+    for (WaylandWindow *candidate in [_display levelParentCandidatesForWindow: self]) {
+        if ([(CGSWindowWayland *) _cgsWindow canShowAsSubsurfaceOf: candidate->_cgsWindow
+                                                      surfaceRect: [self surfaceRectForAttachment]])
+            return candidate;
+    }
+    return nil;
+}
+
 // A toplevel that is not an application window (see DarlingWindowPresentation.h) is left out of the
 // application's window list on macOS. xdg-shell cannot say that, and a client cannot relate a window
 // to another client's window, so a window with nothing of its own application to belong to would be
 // listed. KDE's plasma-shell protocol, which KDE's client libraries use for this, can. Without it
 // (other compositors) the window is only related to its parent, as before.
 - (void) updateTaskbarPresence {
-    if (_toplevel == NULL || _display->_plasmaShell == NULL)
+    if (_toplevel == NULL)
         return;
     BOOL skip = [_delegate respondsToSelector: @selector(_windowPresentation)] &&
                 [(NSWindow *) _delegate _windowPresentation] != DarlingWindowPresentationApplication;
-    // The compositor keeps what a plasma surface set after the surface is gone, so a window that
-    // stops being skipped says so before it lets go of the surface.
-    if (_plasmaSurface == NULL && skip) {
-        union wl_argument args[2] = {{.o = NULL}, {.o = (struct wl_object *) _surface}};
-        _plasmaSurface = WaylandCreateObject(_display->_plasmaShell, WP_PLASMA_SHELL_GET_SURFACE,
-                                             &org_kde_plasma_surface_interface, args, 0, nil);
-    }
-    if (_plasmaSurface == NULL)
-        return;
-    union wl_argument value[1] = {{.u = skip ? 1 : 0}};
-    if (_display->_plasmaShellVersion >= 2)
-        WaylandMarshal(_plasmaSurface, WP_PLASMA_SURFACE_SET_SKIP_TASKBAR, NULL, 0, value);
-    if (_display->_plasmaShellVersion >= 5)
-        WaylandMarshal(_plasmaSurface, WP_PLASMA_SURFACE_SET_SKIP_SWITCHER, NULL, 0, value);
+    // The window system window owns the plasma surface, which also carries where the window is.
+    [(CGSWindowWayland *) _cgsWindow setToplevelSkipsTaskbar: skip];
 }
 
 // Gives the toplevel the application icon the compositor shows for it (xdg-toplevel-icon); the request is
@@ -813,16 +855,16 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 
     [_display unmapPopupsForParent: self];
 
+    if (_subsurfaceOwner != nil) {
+        [_subsurfaceOwner release];
+        _subsurfaceOwner = nil;
+    }
     if (_popup != NULL) {
         _popup = NULL;
         [_popupParent release];
         _popupParent = nil;
         _popupGrabSerial = 0;
         _genericPopup = NO;
-    }
-    if (_plasmaSurface != NULL) {
-        sendRequest(_plasmaSurface, WP_PLASMA_SURFACE_DESTROY, WL_MARSHAL_FLAG_DESTROY);
-        _plasmaSurface = NULL;
     }
     // The window system window destroys the role and hides the surface's content. It keeps the wl_surface across
     // hide/show: EGL child surfaces keep their native-window identity, and the NULL buffer unmaps the entire subtree.
@@ -842,6 +884,11 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     // active, as on macOS, until a window system event shows another client has the focus.
     BOOL wasActivated = _activated;
     _activated = NO;
+    _presentedCurrentContext = NO;
+    if (wasActivated && _clientDecorated) {
+        _decorationsDirty = YES;
+        _pendingDamageFull = YES;
+    }
     if (wasActivated) {
         [_display performAfterDispatchTarget: self action: @selector(deactivationDeferred) object: nil other: nil];
     }
@@ -850,6 +897,8 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     _pendingFullscreen = _fullscreenRecheckPending = NO;
     _appSizeUncommitted = NO;
     _fullscreenReported = NO;
+    _maximized = NO;
+    _unmaximizedSize = NSZeroSize;
     [self updateShortcutsInhibitor];
     [self updateContentType];
     [_display windowUnmapped: self];
@@ -942,6 +991,13 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
         return;
     _keyRequested = YES;
     [self ensureMapped];
+    // A window attached to its owner has the keys by the owner's keyboard focus: the window system window hands them to it
+    // and reports its activation. Any other window takes them back.
+    if (_subsurfaceOwner != nil && _mapped) {
+        [(CGSWindowWayland *) _cgsWindow takeKeyboardAsSubsurfaceWindow: YES];
+        return;
+    }
+    [(CGSWindowWayland *) _cgsWindow takeKeyboardAsSubsurfaceWindow: NO];
     // Without the compositor's focus a window that is shown waits for it. A window that already has
     // it (it was ordered in and focused without becoming key) or that is never shown, so never gets
     // it, is reported as activated now.
@@ -1023,7 +1079,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 
 // Whether this window should draw the client-side frame, given what the compositor asked for.
 - (BOOL) wantsClientDecoration {
-    return _toplevel != NULL && [self hasTitlebar] && ![self wantsChromeless] &&
+    return (_toplevel != NULL || _subsurfaceOwner != nil) && [self hasTitlebar] && ![self wantsChromeless] &&
             _pendingClientDecorated && !_pendingFullscreen;
 }
 
@@ -1048,7 +1104,12 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 // Called when the style mask or the title bar kind of a window change, and when it is shown. On a mapped window
 // the mode is updated and the client-side frame switched on or off right away, keeping the content size.
 - (void) updateDecorationsForStyleMask: (NSUInteger) mask {
+    BOOL maskChanged = _styleMask != mask;
     _styleMask = mask;
+    if (maskChanged && _clientDecorated) {
+        _decorationsDirty = YES;
+        _pendingDamageFull = YES;
+    }
     if (_toplevel == NULL)
         return;
     [self updateDecorationMode];
@@ -1314,11 +1375,15 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 }
 
 - (void) setTitle: (NSString *) title {
+    BOOL changed = (_title != title) && ![_title isEqualToString: title];
     [_title release];
     _title = [title copy];
     [self updateTitle];
-    if (_clientDecorated)
+    if (_clientDecorated && changed) {
+        _decorationsDirty = YES;
+        _pendingDamageFull = YES;
         [self flushBuffer];
+    }
     [_display flush];
 }
 
@@ -1370,6 +1435,8 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
 }
 
 - (void) setOpaque: (BOOL) value {
+    if (_isOpaque != value && _context != nil)
+        _pendingDamageFull = YES;
     _isOpaque = value;
 }
 
@@ -1394,6 +1461,8 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
 }
 
 - (void) setHasShadow: (BOOL) value {
+    if (_hasShadow != value && _context != nil)
+        _pendingDamageFull = YES;
     _hasShadow = value;
 }
 
@@ -1482,7 +1551,7 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
 // The client-side frame AppKit draws (-drawDecorations) is hit-tested by the window system's window: the edges that
 // resize, the title bar that moves, and the buttons. It is told where they are.
 - (void) updateClientDecorationLayout {
-    if (!_clientDecorated || _toplevel == NULL) {
+    if (!_clientDecorated || (_toplevel == NULL && _subsurfaceOwner == nil)) {
         [_cgsWindow setToplevelClientDecorationLayout: NULL];
         return;
     }
@@ -1546,8 +1615,16 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
 - (void) sizeGivenBackDeferred {
     // Nothing to tell the window when it already has the size it was given back.
     NSWindow *delegate = _delegate;
-    if (delegate != nil && !NSEqualSizes([delegate frame].size, _frame.size))
-        [delegate platformWindow: self frameChanged: _frame didSize: YES];
+    if (delegate != nil && !NSEqualSizes([delegate frame].size, _frame.size)) {
+        BOOL wasForced = _reportForced;
+        _reportForced = _maximized || _fullscreenReported;
+        @try {
+            [delegate platformWindow: self frameChanged: _frame didSize: YES];
+        } @finally {
+            _reportForced = wasForced;
+        }
+        [_delegate displayIfNeeded];
+    }
 }
 
 - (void) scheduleScaleUpdate {
@@ -1575,6 +1652,7 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     [self updateSubwindows];
     [_context release];
     _context = nil;
+    [self resetBackingTracking];
     [_cgsWindow discardPresentedBacking];
     [_delegate platformWindowDidInvalidateCGContext: self];
     // The window and its views learn of the new scale before they redraw.
@@ -1613,11 +1691,19 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
         _context = [[WaylandDrawingContext alloc] initWithSurface: surface logicalSize: logical
                                                           border: _clientDecorated ? WaylandBorder : 0];
         [surface release];
+        if (_context != nil) {
+            _decorationsDirty = YES;
+            _pendingDamageFull = YES;
+            _pendingDamage = CGRectNull;
+            _presentedCurrentContext = NO;
+        }
     }
     return _context;
 }
 
 - (O2Context *) cgContext {
+    if (_context != nil)
+        _pendingDamageFull = YES;
     return [self createCGContextIfNeeded];
 }
 
@@ -1627,14 +1713,52 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
         [self updateClientDecorationLayout];
         [_context release];
         _context = nil;
+        [self resetBackingTracking];
         [_cgsWindow discardPresentedBacking];
         [_delegate platformWindowDidInvalidateCGContext: self];
     }
 }
 
-- (void) drawDecorations {
-    if (!_clientDecorated || _context == nil)
+- (void) dirtyRect: (CGRect) rect {
+    if (_context == nil || _pendingDamageFull || CGRectIsNull(rect))
         return;
+    if (!isfinite(rect.origin.x) || !isfinite(rect.origin.y) ||
+        !isfinite(rect.size.width) || !isfinite(rect.size.height)) {
+        _pendingDamageFull = YES;
+        return;
+    }
+    if (rect.size.width <= 0 || rect.size.height <= 0)
+        return;
+    O2Surface *surface = [_context surface];
+    if (surface == nil) {
+        _pendingDamageFull = YES;
+        return;
+    }
+    size_t width = O2SurfaceGetWidth(surface);
+    size_t height = O2SurfaceGetHeight(surface);
+    NSSize logical = [self logicalSurfaceSize];
+    if (width == 0 || height == 0 || logical.width <= 0 || logical.height <= 0) {
+        _pendingDamageFull = YES;
+        return;
+    }
+    CGFloat border = _clientDecorated ? WaylandBorder : 0;
+    CGFloat sx = (CGFloat) width / logical.width;
+    CGFloat sy = (CGFloat) height / logical.height;
+    CGFloat px0 = floor((rect.origin.x + border) * sx) - 1.0;
+    CGFloat px1 = ceil((rect.origin.x + rect.size.width + border) * sx) + 1.0;
+    CGFloat py0 = floor((CGFloat) height - (rect.origin.y + rect.size.height + border) * sy) - 1.0;
+    CGFloat py1 = ceil((CGFloat) height - (rect.origin.y + border) * sy) + 1.0;
+    CGRect full = CGRectMake(0, 0, (CGFloat) width, (CGFloat) height);
+    CGRect backingRect = CGRectIntersection(CGRectMake(px0, py0, px1 - px0, py1 - py0), full);
+    if (CGRectIsNull(backingRect) || backingRect.size.width <= 0 || backingRect.size.height <= 0)
+        return;
+    _pendingDamage = CGRectIsNull(_pendingDamage) ? backingRect : CGRectUnion(_pendingDamage, backingRect);
+}
+
+- (void) drawDecorations {
+    if (!_clientDecorated || _context == nil || !_decorationsDirty)
+        return;
+    _pendingDamageFull = YES;
     [NSGraphicsContext saveGraphicsState];
     O2ContextSaveGState(_context);
     @try {
@@ -1660,6 +1784,7 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
            withAttributes: [NSDictionary dictionaryWithObjectsAndKeys: [NSFont systemFontOfSize: 12],
                                                                        NSFontAttributeName, [NSColor blackColor],
                                                                        NSForegroundColorAttributeName, nil]];
+        _decorationsDirty = NO;
     } @finally {
         O2ContextRestoreGState(_context);
         [NSGraphicsContext restoreGraphicsState];
@@ -1678,6 +1803,8 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     if (_context == nil)
         return;
     [self drawDecorations];
+    if (_presentedCurrentContext && !_pendingDamageFull && CGRectIsNull(_pendingDamage))
+        return;
     [self drawShadowEdge];
     O2ContextFlush(_context);
     [self presentBacking];
@@ -1696,16 +1823,22 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     size_t stride = O2SurfaceGetBytesPerRow(surface);
     if (pixels == NULL || width == 0 || height == 0 || stride < width * 4)
         return;
+    CGRect damage = (_pendingDamageFull || !_presentedCurrentContext || CGRectIsNull(_pendingDamage))
+        ? CGRectMake(0, 0, width, height) : _pendingDamage;
     [_cgsWindow setPresentedBackingScale: _renderScale120
                             integerScale: _bufferScale
                              logicalSize: NSSizeToCGSize([self logicalSurfaceSize])];
-    [_cgsWindow presentBackingBytes: pixels
-                              width: width
-                             height: height
-                        bytesPerRow: stride
-                             damage: CGRectMake(0, 0, width, height)
-                             opaque: _isOpaque
-                              owner: _context];
+    if ([_cgsWindow presentBackingBytes: pixels
+                                  width: width
+                                 height: height
+                            bytesPerRow: stride
+                                 damage: damage
+                                 opaque: _isOpaque
+                                  owner: _context]) {
+        _pendingDamage = CGRectNull;
+        _pendingDamageFull = NO;
+        _presentedCurrentContext = YES;
+    }
 }
 
 #pragma mark - Events
@@ -1776,6 +1909,10 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     case kCGSToplevelEventParentLost:
         // The compositor dropped the relation with the parent: a dialog needs one.
         [self updateDialogForToplevel];
+        // A window attached to the owner that went away is shown again, attached to another window or on its own.
+        // The role can go while the program moves the window, outside any dispatch of compositor events: schedule the run.
+        if (_subsurfaceOwner != nil)
+            [_display performAfterRunLoopPassTarget: self action: @selector(ownerLostDeferred:) object: [NSNumber numberWithUnsignedInteger: _surfaceGeneration] other: nil];
         break;
     case kCGSToplevelEventPreferredScaleChanged:
         [self scheduleScaleUpdate];
@@ -1850,10 +1987,12 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     _pendingResizing = configure->resizing;
     // Configures that are applied together answer the changes of all of them.
     _pendingAnswersDecoration = _pendingAnswersDecoration || configure->answersDecorationRequest;
-    if (_popup != NULL) {
+    if (_popup != NULL || _subsurfaceOwner != nil) {
         _pendingPopupX = configure->popupX;
         _pendingPopupY = configure->popupY;
     }
+    if (_subsurfaceOwner != nil && configure->placementChanged)
+        _pendingSubsurfaceMoved = YES;
     if (configure->decorationReported)
         _pendingClientDecorated = configure->clientDecorated;
     [self scheduleConfigureApply];
@@ -1875,6 +2014,20 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
                                       object: [NSNumber numberWithUnsignedInteger: generation]
                                        other: [NSNumber numberWithBool: tooltip]];
     }
+}
+
+- (void) ownerLostDeferred: (NSNumber *) generation {
+    if (_invalidated || _surfaceGeneration != [generation unsignedIntegerValue] || _subsurfaceOwner == nil)
+        return;
+    BOOL wanted = _shouldBeMapped;
+    [self unmapUnsynced];
+    if (wanted) {
+        // The window was on the screen and only gets another kind of role: that is no new window to take the focus.
+        _remappingForRole = YES;
+        [self ensureMappedUnsynced];
+        _remappingForRole = NO;
+    }
+    [_display flush];
 }
 
 - (void) layerDismissedDeferred: (NSNumber *) generation {
@@ -1912,10 +2065,13 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     if (_configureUpdatePending)
         return;
     _configureUpdatePending = YES;
-    [_display performAfterDispatchTarget: self
-                                  action: @selector(configureUpdateDeferred:)
-                                  object: [NSNumber numberWithUnsignedInteger: _surfaceGeneration]
-                                   other: nil];
+    NSNumber *generation = [NSNumber numberWithUnsignedInteger: _surfaceGeneration];
+    // The configure of a window attached to its owner is the window system's own (nothing the compositor sent, so no
+    // dispatch of compositor events follows it): it asks for a pass of the run loop.
+    if (_subsurfaceOwner != nil)
+        [_display performAfterRunLoopPassTarget: self action: @selector(configureUpdateDeferred:) object: generation other: nil];
+    else
+        [_display performAfterDispatchTarget: self action: @selector(configureUpdateDeferred:) object: generation other: nil];
 }
 
 - (void) configureUpdateDeferred: (NSNumber *) generation {
@@ -1936,6 +2092,11 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         _pendingWidth = (int32_t) ceil(_frame.size.width) + (clientDecorated ? 2 * WaylandBorder : 0);
         _pendingHeight = (int32_t) ceil(_frame.size.height) + (clientDecorated ? 2 * WaylandBorder + WaylandTitleHeight : 0);
     }
+    // The size a window had before it was forced to another one comes back when it is neither maximized nor
+    // fullscreen any more (also through fullscreen, which the tracker would restore to the forced size).
+    if (!_maximized && _pendingMaximized && !_fullscreenReported && !_pendingFullscreen && _unmaximizedSize.width == 0)
+        _unmaximizedSize = _frame.size;
+    BOOL restoring = _unmaximizedSize.width > 0 && !_pendingMaximized && !_pendingFullscreen;
     _maximized = _pendingMaximized;
     // A window that is neither tiled nor maximized any more may be refused a size again later (see -setFrame:).
     if (!_pendingTiled && !_pendingMaximized)
@@ -1943,6 +2104,7 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     if (decorationChanged) {
         [_context release];
         _context = nil;
+        [self resetBackingTracking];
         [_cgsWindow discardPresentedBacking];
         [_delegate platformWindowDidInvalidateCGContext: self];
         [self updateSizeLimits];
@@ -1958,11 +2120,13 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     // size). A compositor may still configure another one, for instance after the work area changed when a
     // layer-shell bar appeared; xdg-shell lets the client choose the surface size, and following the compositor
     // here would draw a window of the new size around content that stays the old size, leaving an unpainted strip.
-    if (_popupParent == nil && !_pendingFullscreen && !leavingFullscreen && !_pendingMaximized &&
+    if (_popupParent == nil && !_pendingFullscreen && (!leavingFullscreen || restoring) && !_pendingMaximized &&
         !(_styleMask & NSWindowStyleMaskResizable) && _frame.size.width > 0 && _frame.size.height > 0)
     {
-        width = WaylandFullscreenRound(_frame.size.width);
-        height = WaylandFullscreenRound(_frame.size.height);
+        // Back from maximized it goes to the size it had, not to the size forced on it.
+        NSSize keep = restoring ? _unmaximizedSize : _frame.size;
+        width = WaylandFullscreenRound(keep.width);
+        height = WaylandFullscreenRound(keep.height);
     }
     BOOL firstConfigure = !_configured;
     _configured = YES;
@@ -1989,6 +2153,17 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         moved = !NSEqualPoints(_frame.origin, origin);
         _frame.origin = origin;
         [self syncCGFrame];
+    } else if (_subsurfaceOwner != nil && _pendingSubsurfaceMoved) {
+        // The user moved the window by its title bar: the place in the owner's surface is the window system's answer.
+        _pendingSubsurfaceMoved = NO;
+        NSRect parent = [_subsurfaceOwner frame];
+        NSPoint parentOffset = [_subsurfaceOwner contentOffset];
+        NSPoint offset = [self contentOffset];
+        NSPoint origin = NSMakePoint(parent.origin.x - parentOffset.x + _pendingPopupX + offset.x,
+                NSMaxY(parent) + parentOffset.y - _pendingPopupY - offset.y - _frame.size.height);
+        moved = !NSEqualPoints(_frame.origin, origin);
+        _frame.origin = origin;
+        [self syncCGFrame];
     }
     // On a floating window a configure is not a request for a size when it carries the size the compositor already
     // knows (the surface it saw committed last: it answers a mode, a state or an activation change), and neither is
@@ -2006,7 +2181,7 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     CGSize committed = [_cgsWindow presentedBackingLogicalSize];
     BOOL known = committed.width > 0 && _pendingWidth == (int32_t) committed.width && _pendingHeight == (int32_t) committed.height;
     BOOL appSizeNewer = !binding && _pendingOlderThanAppSize;
-    BOOL notARequest = !binding && (_pendingAnswersDecoration || known || appSizeNewer);
+    BOOL notARequest = !binding && !restoring && (_pendingAnswersDecoration || known || appSizeNewer);
     _pendingAnswersDecoration = _pendingOlderThanAppSize = NO;
     if (width > 0 && height > 0 && !notARequest &&
         (width != WaylandFullscreenRound(_frame.size.width) ||
@@ -2022,7 +2197,7 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         _appSizeUncommitted = NO;
         [self syncCGFrame];
         sized = YES;
-        if (!(_styleMask & NSWindowStyleMaskResizable) || decorationChanged)
+        if ((!(_styleMask & NSWindowStyleMaskResizable) && !_pendingMaximized) || decorationChanged)
             [self updateSizeLimits];
     }
 
@@ -2059,6 +2234,10 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         _pendingActivationReports = 0;
     }
     _activated = activated;
+    if (activationChanged && _clientDecorated) {
+        _decorationsDirty = YES;
+        _pendingDamageFull = YES;
+    }
 
     if (firstConfigure || sized || moved || activationChanged || decorationChanged) {
         BOOL reportsActivation = activationChanged && activated;
@@ -2069,17 +2248,20 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
                                       object: [NSNumber numberWithUnsignedInteger: (firstConfigure ? 1 : 0) | (sized ? 2 : 0) |
                                                       (moved ? 4 : 0) | (activationChanged ? 8 : 0) |
                                                       (decorationChanged ? 16 : 0) | (reportsActivation ? 32 : 0) |
+                                                      (_pendingMaximized || _pendingFullscreen ? 128 : 0) |
                                                       (activated ? 64 : 0)]
                                        other: nil];
     }
 
     // The window system window may show the backing again: the size the compositor chose is applied.
+    if (restoring)
+        _unmaximizedSize = NSZeroSize;
     [_cgsWindow toplevelConfigureApplied];
 }
 
 // What -applyConfigure tells the window and the delegate once the events are dispatched. `flags` holds the
 // conditions that were known there: first configure 1, sized 2, moved 4, activation changed 8, decoration changed 16,
-// reports activation 32, activated 64.
+// reports activation 32, activated 64, forced size (maximized or fullscreen) 128.
 - (void) configureReportDeferred: (NSNumber *) flags {
     NSUInteger mask = [flags unsignedIntegerValue];
     BOOL firstConfigure = (mask & 1) != 0, sized = (mask & 2) != 0, moved = (mask & 4) != 0;
@@ -2090,10 +2272,13 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     NSWindow *delegate = _delegate;
     if (delegate == nil)
         return;
-    if (sized || moved)
+    if (sized || moved) {
+        _reportForced = (mask & 128) != 0;
         [delegate platformWindow: self
                     frameChanged: _frame
                          didSize: sized];
+        _reportForced = NO;
+    }
     if (firstConfigure || sized)
         [delegate platformWindowExposed: self
                                  inRect: NSMakeRect(0, 0,
@@ -2114,6 +2299,12 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
                     checkForAppDeactivation: NO];
         [_display applicationFocusMayHaveLeft];
     }
+}
+
+// Whether the frame being reported is a size the compositor forces (xdg-shell: maximized and fullscreen sizes are
+// binding), as the configure it comes from had it; only true while -configureReportDeferred: or -sizeGivenBackDeferred reports it.
+- (BOOL) frameSizeIsForced {
+    return _reportForced;
 }
 
 // Whether the compositor currently holds the window fullscreen.

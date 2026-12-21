@@ -36,20 +36,36 @@
 // The seed of the IOSurface contents at their last upload.
 - (uint32_t) _textureSeed;
 - (void) _setTextureSeed: (uint32_t) value;
+// The pixel size of the image contents at their last upload.
+- (CGSize) _texturePixelSize;
+- (void) _setTexturePixelSize: (CGSize) value;
 // For a layer whose content is not a CGImage (CAMetalLayer draws a texture the
 // GPU filled in), draws the content into the current GL context. Called before
 // the contents-based path, so a layer with a NULL contents is not skipped.
 // Return YES if this drew the layer's content, which suppresses that path: it
 // uploads into -_textureId, the very texture such a layer draws from.
 - (BOOL) _drawLayerContents: (CGRect) bounds opacity: (CGFloat) opacity;
+- (BOOL) _drawLayerContents: (CGRect) bounds
+                    opacity: (CGFloat) opacity
+                    flipped: (BOOL) flipped;
 // What CARenderer draws as the layer's contents, and where. The default is
 // -contents across the bounds; *rect comes in as (0, 0, bounds size), in the
 // layer's own coordinates. A CALayerHost draws the hosted context's frame
 // instead, at that frame's size, where the hosted tree lies.
 - (id) _contentsForRendering: (CGRect *) rect;
+// The rectangle, in the layer's own coordinates, that -display fills with content
+// and CARenderer draws it over. The default is the bounds. A shape layer is not
+// clipped to its bounds, so its extent is where its path lies.
+- (CGRect) _contentsExtent;
+// Called by CARenderer before -display with the part of the layer, in the layer's own
+// coordinates, that shows in the frame (CGRectNull: not known). A layer whose
+// extent can be huge makes content for that part only. The default ignores it.
+- (void) _setVisibleRectHint: (CGRect) rect;
 // YES for a layer whose content is its own state (a path), which a delegate's
 // -displayLayer: must not replace.
 - (BOOL) _drawsOwnContent;
+// Lock-free check for whether any animations are currently attached to the layer.
+- (BOOL) _hasAnyAnimations;
 // Keyed archiving: subclasses call super, then write or read their own keys.
 - (void) _encodeAttributes: (CAArchiveWriter *) writer;
 - (void) _decodeAttributes: (CAArchiveReader *) reader;

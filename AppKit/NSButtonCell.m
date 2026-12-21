@@ -73,6 +73,8 @@ static char toggleFocusRingPathKey;
 - (NSColor *) _templateImageColor;
 - (void) _applyStockButtonMetricsToSize: (NSSize *) size titleWidth: (CGFloat) titleWidth;
 - (NSEdgeInsets) _toggleAlignmentInsets;
+- (NSButton *) _radioButton;
+- (void) _turnOffRadioSiblings;
 @end
 
 @implementation NSButtonCell
@@ -638,6 +640,8 @@ static const CGFloat kImageMargin = 2.;
 }
 
 - (NSString *) alternateTitle {
+    if ([_alternateTitle isKindOfClass: [NSAttributedString class]])
+        return [(NSAttributedString *) _alternateTitle string];
     return _alternateTitle;
 }
 
@@ -645,42 +649,54 @@ static const CGFloat kImageMargin = 2.;
     return NS_EXTRA(NSButtonCell, self)->_alternateImage;
 }
 
+- (BOOL) _hasPlainTextTitle {
+    return [NS_EXTRA(NSCell, self)->_titleOrAttributedTitle isKindOfClass: [NSString class]];
+}
+
+- (NSAttributedString *) _attributedTitleForString: (NSString *) title {
+    NSMutableDictionary *attributes = [NSMutableDictionary dictionary];
+    NSMutableParagraphStyle *paraStyle =
+            [[[NSParagraphStyle defaultParagraphStyle] mutableCopy]
+                    autorelease];
+    NSFont *font = [self font];
+
+    if (font != nil)
+        [attributes setObject: font forKey: NSFontAttributeName];
+
+    [paraStyle setLineBreakMode: NS_EXTRA(NSCell, self)->_lineBreakMode];
+    [paraStyle setAlignment: NS_EXTRA(NSCell, self)->_textAlignment];
+    [attributes setObject: paraStyle forKey: NSParagraphStyleAttributeName];
+
+    if ([self isEnabled])
+        [attributes setObject: [NSColor controlTextColor]
+                       forKey: NSForegroundColorAttributeName];
+    else
+        [attributes setObject: [NSColor disabledControlTextColor]
+                       forKey: NSForegroundColorAttributeName];
+
+    return [[[NSAttributedString alloc] initWithString: title ?: @""
+                                            attributes: attributes]
+            autorelease];
+}
+
 - (NSAttributedString *) attributedTitle {
     if (NS_EXTRA(NSCell, self)->_titleOrAttributedTitle == nil) {
         // attributedTitle is explicitly documented to return an empty
         // attributed string when title is nil
-        return [[NSAttributedString alloc] initWithString: @""];
+        return [[[NSAttributedString alloc] initWithString: @""] autorelease];
     } else if ([NS_EXTRA(NSCell, self)->_titleOrAttributedTitle
                        isKindOfClass: [NSAttributedString class]])
         return NS_EXTRA(NSCell, self)->_titleOrAttributedTitle;
     else {
-        NSMutableDictionary *attributes = [NSMutableDictionary dictionary];
-        NSMutableParagraphStyle *paraStyle =
-                [[[NSParagraphStyle defaultParagraphStyle] mutableCopy]
-                        autorelease];
-        NSFont *font = [self font];
-
-        if (font != nil)
-            [attributes setObject: font forKey: NSFontAttributeName];
-
-        [paraStyle setLineBreakMode: NS_EXTRA(NSCell, self)->_lineBreakMode];
-        [paraStyle setAlignment: NS_EXTRA(NSCell, self)->_textAlignment];
-        [attributes setObject: paraStyle forKey: NSParagraphStyleAttributeName];
-
-        if ([self isEnabled])
-            [attributes setObject: [NSColor controlTextColor]
-                           forKey: NSForegroundColorAttributeName];
-        else
-            [attributes setObject: [NSColor disabledControlTextColor]
-                           forKey: NSForegroundColorAttributeName];
-
-        return [[[NSAttributedString alloc] initWithString: [self title]
-                                                attributes: attributes]
-                autorelease];
+        return [self _attributedTitleForString: [self title]];
     }
 }
 
 - (NSAttributedString *) attributedAlternateTitle {
+    // _alternateTitle holds an NSAttributedString once one has been set, as the title does.
+    if ([_alternateTitle isKindOfClass: [NSAttributedString class]])
+        return (NSAttributedString *) _alternateTitle;
+
     NSMutableDictionary *attributes = [NSMutableDictionary dictionary];
     NSMutableParagraphStyle *paraStyle =
             [[[NSParagraphStyle defaultParagraphStyle] mutableCopy]
@@ -839,7 +855,9 @@ static const CGFloat kImageMargin = 2.;
 }
 
 - (void) setAttributedAlternateTitle: (NSAttributedString *) title {
-    NSUnimplementedMethod();
+    title = [title copy];
+    [_alternateTitle release];
+    _alternateTitle = (NSString *) title;
 }
 
 - (void) setHighlightsBy: (int) type {
@@ -879,6 +897,51 @@ static const CGFloat kImageMargin = 2.;
 
     if ([[self controlView] respondsToSelector: @selector(updateCell:)])
         [(NSControl *) [self controlView] updateCell: self];
+
+    [self _turnOffRadioSiblings];
+}
+
+// The radio button type with the stock radio image, drawn by an NSButton: a radio with a custom image, a push
+// button with the radio image (X63) and matrix or table cells are not radios here.
+- (NSButton *) _radioButton {
+    NSView *button = [self controlView];
+
+    if (!NS_EXTRA(NSButtonCell, self)->_isRadioType || ![[[self image] name] isEqualToString: @"NSRadioButton"] ||
+        ![button isKindOfClass: [NSButton class]] || [(NSButton *) button cell] != self)
+        return nil;
+    return (NSButton *) button;
+}
+
+// A radio button that is On stays On when clicked again (X63).
+- (NSControlStateValue) nextState {
+    if ([self state] == NSControlStateValueOn && [self _radioButton] != nil)
+        return NSControlStateValueOn;
+    return [super nextState];
+}
+
+// Radios with the same direct superview and non-NULL action form a group, whatever the targets (Apple's NSButton
+// docs, X62). Every state setter ends here; only On clears, so a sibling's -setState: Off cannot recurse.
+// The grouping came with macOS 10.8 and applies to programs built against the 10.8 SDK or later: macOS 10.14.4
+// groups the radios of a program built against the 10.8 or 10.14 SDK, by every setter and by -performClick:, and
+// leaves those of a program built against the 10.6 SDK alone (black-box observation of public API).
+- (void) _turnOffRadioSiblings {
+    NSButton *button = [self _radioButton];
+    SEL action = [button action];
+
+    if (action == NULL || [self state] != NSControlStateValueOn ||
+        !NSProgramLinkedOnOrAfterSDK(NS_SDK_VERSION_MACOSX_10_8))
+        return;
+    NSArray *siblings = [[[button superview] subviews] copy];
+    for (NSView *view in siblings) {
+        if (view == button || ![view isKindOfClass: [NSButton class]])
+            continue;
+        NSButton *sibling = (NSButton *) view;
+        NSButtonCell *cell = [sibling cell];
+        if (sel_isEqual([sibling action], action) && [cell isKindOfClass: [NSButtonCell class]] &&
+            [cell _radioButton] == sibling)
+            [sibling setState: NSControlStateValueOff];
+    }
+    [siblings release];
 }
 
 - (void) setBezelStyle: (NSBezelStyle) bezelStyle {
@@ -886,6 +949,7 @@ static const CGFloat kImageMargin = 2.;
 }
 
 - (void) setButtonType: (NSButtonType) buttonType {
+    NS_EXTRA(NSButtonCell, self)->_isRadioType = buttonType == NSRadioButton;
     switch (buttonType) {
     // QUIRK: highlightsBy and showsStateBy per button type are 12 and 0 for momentary light, 14 and 0 for momentary
     // push in, 14 and 12 for push on push off (the others as before: momentary change 1 and 0, on off 12 and 12,
@@ -1859,7 +1923,7 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
     // Test: appkit-button-aqua.m
     if ([self isBordered] && image == nil && [title length] > 0 &&
         NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSRoundedBezelStyle &&
-        [NS_EXTRA(NSCell, self)->_titleOrAttributedTitle isKindOfClass: [NSString class]] && [self isEnabled]) {
+        [self _hasPlainTextTitle] && [self isEnabled]) {
         BOOL pressed = ([self highlightsBy] & NSPushInCellMask) && [self isHighlighted];
 
         if (pressed || (defaulted && [[controlView window] isKeyWindow])) {
@@ -1873,7 +1937,7 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
     }
     NSColor *aquaTitleColor = [self _aquaBezelTitleColor];
     if (aquaTitleColor != nil && [title length] > 0 &&
-        [NS_EXTRA(NSCell, self)->_titleOrAttributedTitle isKindOfClass: [NSString class]]) {
+        [self _hasPlainTextTitle]) {
         NSMutableAttributedString *colored = [[title mutableCopy] autorelease];
 
         [colored addAttribute: NSForegroundColorAttributeName value: aquaTitleColor range: NSMakeRange(0, [colored length])];

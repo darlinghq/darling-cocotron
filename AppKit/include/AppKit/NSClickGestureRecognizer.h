@@ -22,7 +22,16 @@
 #import <AppKit/NSGestureRecognizer.h>
 #import <Foundation/Foundation.h>
 
+#define _NS_SIDE_NSClickGestureRecognizer 0, 1,
 @interface NSClickGestureRecognizer : NSGestureRecognizer <NSCoding> {
     NS_LEGACY_IVAR_PAD(_NSClickGestureRecognizerReserved, 40)
+    NS_EXTRA_IVARS_BEGIN(NSClickGestureRecognizer)
+        NSInteger _numberOfClicksRequired;
+        BOOL _numberOfClicksRequiredSet; // NO until set: the count is 1
+    NS_SIDE_IVARS_END(NSClickGestureRecognizer)
 }
+
+// Kept and returned; no events are recognized yet.
+@property NSInteger numberOfClicksRequired;
+
 @end

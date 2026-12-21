@@ -60,6 +60,7 @@ typedef NS_ENUM(NSInteger, NSTintProminence) {
         NSControlBorderShape _borderShape;
         NSInteger _segmentDistributionFromFill; // segmentDistribution - NSSegmentDistributionFill (zero is the default)
         NSTintProminence _tintProminence;
+        BOOL _celllessDisabled; // zero-initialized NO means enabled by default when _cell == nil
     NS_EXTRA_IVARS_END(NSControl)
 }
 

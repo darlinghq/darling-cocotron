@@ -17,12 +17,14 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSController.h>
-#import <AppKit/NSControllerMarker.h>
+#import <AppKit/NSKeyValueBinding.h>
 #import <AppKit/NSRaise.h>
 
-id NSNoSelectionMarker = @"NSNoSelectionMarker";
-id NSMultipleValuesMarker = @"NSMultipleValuesMarker";
-id NSNotApplicableMarker = @"NSNotApplicableMarker";
+// These globals are the NSBindingSelectionMarker singletons, assigned in +[NSBindingSelectionMarker load]
+// (NSKeyValueBinding.h:36-38 deprecates them in favor of the class properties).
+id NSNoSelectionMarker = nil;
+id NSMultipleValuesMarker = nil;
+id NSNotApplicableMarker = nil;
 
 BOOL NSIsControllerMarker(id object) {
     if (object == NSNoSelectionMarker || object == NSMultipleValuesMarker ||
@@ -32,17 +34,6 @@ BOOL NSIsControllerMarker(id object) {
 }
 
 @implementation NSController
-
-+ (void) initialize {
-    if (self == [NSController class]) {
-        NSNoSelectionMarker = [[_NSControllerMarker alloc]
-                initWithString: @"NSNoSelectionMarker"];
-        NSMultipleValuesMarker = [[_NSControllerMarker alloc]
-                initWithString: @"NSMultipleValuesMarker"];
-        NSNotApplicableMarker = [[_NSControllerMarker alloc]
-                initWithString: @"NSNotApplicableMarker"];
-    }
-}
 
 - init {
     self = [super init];

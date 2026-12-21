@@ -25,6 +25,8 @@
 #import FT_TRUETYPE_IDS_H
 #include <math.h>
 
+static void glyphCacheFree(O2FreeTypeGlyphCache *cache);
+
 @implementation O2Font_freetype
 
 // The fonts made for the names of installed fonts, and for the faces that cover
@@ -387,7 +389,7 @@ O2FontRegistrationResult O2FontRegisterFontFile(NSString *path) {
     return O2FontRegistrationSucceeded;
 }
 
-// Slant (kCTFontSlantTrait, -1 to 1, 1 for 30 degrees clockwise) and fixed-pitch flag from a face's
+// Slant (kCTFontSlantTrait, -1 to 1, -angle/180 as observed on macOS) and fixed-pitch flag from a face's
 // 'post' table; the italic angle is counter-clockwise from vertical. The files are read once for each face.
 static void postTableTraitsOfFace(const char *hostFile, int faceIndex, double *outSlant, BOOL *outFixedPitch) {
     static NSMutableDictionary *cache = nil;
@@ -417,7 +419,7 @@ static void postTableTraitsOfFace(const char *hostFile, int faceIndex, double *o
     if (FT_New_Face(O2FontSharedFreeTypeLibrary(), hostFile, faceIndex & 0xFFFF, &face) == 0) {
         TT_Postscript *post = FT_Get_Sfnt_Table(face, FT_SFNT_POST);
         if (post != NULL) {
-            slant = -(post->italicAngle / 65536.0) / 30.0;
+            slant = -(post->italicAngle / 65536.0) / 180.0;
             fixedPitch = (post->isFixedPitch != 0);
         }
         FT_Done_Face(face);
@@ -1202,7 +1204,7 @@ static NSString *resolveFontFile(Class cls, NSString *name, int *faceIndex) {
 - (instancetype) initWithFace: (FT_Face) face {
     _face = face;
     _platformType = O2FontPlatformTypeFreeType;
-    _glyphCache = [NSMutableDictionary new];
+    _glyphCache = NULL;
 
     int i, numberOfCharMaps = face->num_charmaps;
     BOOL hasUnicode = FALSE;
@@ -1264,7 +1266,8 @@ static NSString *resolveFontFile(Class cls, NSString *name, int *faceIndex) {
                 *targets[i] = face->glyph->metrics.horiBearingY;
         }
     }
-    _italicAngle = 0;
+    TT_Postscript *post = FT_Get_Sfnt_Table(face, FT_SFNT_POST);
+    _italicAngle = post != NULL ? (O2Float) ((int32_t) post->italicAngle / 65536.0) : 0;
     _stemV = 0;
     _bbox.origin.x = face->bbox.xMin;
     _bbox.origin.y = face->bbox.yMin;
@@ -1280,7 +1283,8 @@ static NSString *resolveFontFile(Class cls, NSString *name, int *faceIndex) {
     [_faceData release];
     [_sourcePath release];
     [_variation release];
-    [_glyphCache release];
+    glyphCacheFree(_glyphCache);
+    _glyphCache = NULL;
     [_macRomanEncoding release];
     [_macExpertEncoding release];
     [_winAnsiEncoding release];
@@ -1760,20 +1764,164 @@ typedef struct {
     FT_Fixed xx, xy, yx, yy;
 } O2FreeTypeGlyphKey;
 
+typedef struct {
+    O2FreeTypeGlyphKey key;
+    uint64_t hash;
+    O2FreeTypeCachedGlyph *value;
+} O2FreeTypeGlyphCacheEntry;
+
+struct O2FreeTypeGlyphCache {
+    O2FreeTypeGlyphCacheEntry *entries;
+    size_t capacity;
+    size_t count;
+};
+
+static inline uint64_t glyphHashMix(uint64_t h, uint64_t v) {
+    h ^= v;
+    h ^= h >> 30;
+    h *= 0xbf58476d1ce4e5b9ULL;
+    h ^= h >> 27;
+    h *= 0x94d049bb133111ebULL;
+    h ^= h >> 31;
+    return h;
+}
+
+static uint64_t glyphKeyHash(const O2FreeTypeGlyphKey *k) {
+    uint64_t h = 0x9e3779b97f4a7c15ULL;
+    h = glyphHashMix(h, ((uint64_t) k->glyph << 32) | k->size64);
+    h = glyphHashMix(h, ((uint64_t) k->options << 32) | k->smoothing);
+    h = glyphHashMix(h, ((uint64_t) k->subpixelIndex << 32) | k->subpixelSteps);
+    h = glyphHashMix(h, (uint64_t) k->xx);
+    h = glyphHashMix(h, (uint64_t) k->xy);
+    h = glyphHashMix(h, (uint64_t) k->yx);
+    h = glyphHashMix(h, (uint64_t) k->yy);
+    return h;
+}
+
+static inline BOOL glyphKeysEqual(const O2FreeTypeGlyphKey *a,
+                                  const O2FreeTypeGlyphKey *b)
+{
+    return a->glyph == b->glyph &&
+           a->size64 == b->size64 &&
+           a->options == b->options &&
+           a->smoothing == b->smoothing &&
+           a->subpixelIndex == b->subpixelIndex &&
+           a->subpixelSteps == b->subpixelSteps &&
+           a->xx == b->xx && a->xy == b->xy &&
+           a->yx == b->yx && a->yy == b->yy;
+}
+
+static O2FreeTypeCachedGlyph *glyphCacheLookup(const O2FreeTypeGlyphCache *cache,
+                                               const O2FreeTypeGlyphKey *key,
+                                               uint64_t hash)
+{
+    if (cache == NULL || cache->capacity == 0)
+        return nil;
+    size_t mask = cache->capacity - 1;
+    size_t idx = (size_t) hash & mask;
+    for (;;) {
+        const O2FreeTypeGlyphCacheEntry *e = &cache->entries[idx];
+        if (e->value == nil)
+            return nil;
+        if (e->hash == hash && glyphKeysEqual(&e->key, key))
+            return e->value;
+        idx = (idx + 1) & mask;
+    }
+}
+
+static void glyphCacheClear(O2FreeTypeGlyphCache *cache) {
+    if (cache == NULL || cache->entries == NULL)
+        return;
+    for (size_t i = 0; i < cache->capacity; i++) {
+        if (cache->entries[i].value != nil) {
+            [cache->entries[i].value release];
+            cache->entries[i].value = nil;
+        }
+    }
+    cache->count = 0;
+}
+
+static void glyphCacheFree(O2FreeTypeGlyphCache *cache) {
+    if (cache == NULL)
+        return;
+    glyphCacheClear(cache);
+    free(cache->entries);
+    free(cache);
+}
+
+static BOOL glyphCacheEnsureCapacity(O2FreeTypeGlyphCache **cachePtr) {
+    O2FreeTypeGlyphCache *cache = *cachePtr;
+    if (cache == NULL) {
+        cache = calloc(1, sizeof(*cache));
+        if (cache == NULL)
+            return NO;
+        *cachePtr = cache;
+    }
+    if (cache->capacity != 0 && (cache->count + 1) * 2 <= cache->capacity)
+        return YES;
+
+    size_t newCap = cache->capacity == 0 ? 256 : cache->capacity * 2;
+    O2FreeTypeGlyphCacheEntry *newEntries = calloc(newCap, sizeof(*newEntries));
+    if (newEntries == NULL)
+        return NO;
+
+    size_t mask = newCap - 1;
+    for (size_t i = 0; i < cache->capacity; i++) {
+        O2FreeTypeGlyphCacheEntry *old = &cache->entries[i];
+        if (old->value == nil)
+            continue;
+        size_t idx = (size_t) old->hash & mask;
+        while (newEntries[idx].value != nil)
+            idx = (idx + 1) & mask;
+        newEntries[idx] = *old;
+    }
+    free(cache->entries);
+    cache->entries = newEntries;
+    cache->capacity = newCap;
+    return YES;
+}
+
+static BOOL glyphCacheInsert(O2FreeTypeGlyphCache **cachePtr,
+                             const O2FreeTypeGlyphKey *key,
+                             uint64_t hash,
+                             O2FreeTypeCachedGlyph *retainedValue)
+{
+    if (!glyphCacheEnsureCapacity(cachePtr))
+        return NO;
+    O2FreeTypeGlyphCache *cache = *cachePtr;
+    size_t mask = cache->capacity - 1;
+    size_t idx = (size_t) hash & mask;
+    for (;;) {
+        O2FreeTypeGlyphCacheEntry *e = &cache->entries[idx];
+        if (e->value == nil) {
+            e->key = *key;
+            e->hash = hash;
+            e->value = retainedValue;
+            cache->count++;
+            return YES;
+        }
+        if (e->hash == hash && glyphKeysEqual(&e->key, key)) {
+            [e->value release];
+            e->value = retainedValue;
+            return YES;
+        }
+        idx = (idx + 1) & mask;
+    }
+}
+
 NSUInteger O2FreeTypeSubpixelSteps(BOOL quantized) {
     // A quantized position is one of four offsets, as on macOS.
     return quantized ? 4 : 16;
 }
 
-- (O2FreeTypeCachedGlyph *) rasterizeGlyph: (O2Glyph) glyph
-                                  pointSize: (O2Float) pointSize
-                                     matrix: (const O2FreeTypeGlyphMatrix *) matrix
-                                    options: (unsigned) options
-                                  smoothing: (unsigned) smoothing
-                              subpixelIndex: (unsigned) subpixelIndex
-                              subpixelSteps: (unsigned) subpixelSteps
+O2FreeTypeCachedGlyph *O2FontFreeTypeRasterizeGlyphLocked(
+        O2Font_freetype *self, O2Glyph glyph, O2Float pointSize,
+        const O2FreeTypeGlyphMatrix *matrix, unsigned options,
+        unsigned smoothing, unsigned subpixelIndex, unsigned subpixelSteps,
+        BOOL *outOwned)
 {
-    if (_face == NULL || !(pointSize > 0) || subpixelSteps == 0) {
+    *outOwned = NO;
+    if (self == nil || self->_face == NULL || !(pointSize > 0 && isfinite(pointSize)) || subpixelSteps == 0) {
         return nil;
     }
 
@@ -1786,98 +1934,118 @@ NSUInteger O2FreeTypeSubpixelSteps(BOOL quantized) {
      * depends on what size the face was left at by metric queries. */
     O2Float size64 = pointSize * 64;
     BOOL cacheable = size64 < (O2Float)(1 << 24);
+    O2FreeTypeGlyphKey keyValue;
+    uint64_t keyHash = 0;
 
-    @synchronized(self) {
-        NSData *key = nil;
+    if (cacheable) {
+        keyValue.glyph = glyph;
+        keyValue.size64 = (uint32_t)(long) size64;
+        keyValue.options = options;
+        keyValue.smoothing = smoothing;
+        keyValue.subpixelIndex = subpixelIndex;
+        keyValue.subpixelSteps = subpixelSteps;
+        keyValue.xx = matrix != NULL ? matrix->xx : 0x10000;
+        keyValue.xy = matrix != NULL ? matrix->xy : 0;
+        keyValue.yx = matrix != NULL ? matrix->yx : 0;
+        keyValue.yy = matrix != NULL ? matrix->yy : 0x10000;
+        keyHash = glyphKeyHash(&keyValue);
 
-        if (cacheable) {
-            O2FreeTypeGlyphKey keyValue = {
-                .glyph = glyph,
-                .size64 = (uint32_t)(long) size64,
-                .options = options,
-                .smoothing = smoothing,
-                .subpixelIndex = subpixelIndex,
-                .subpixelSteps = subpixelSteps,
-                .xx = matrix != NULL ? matrix->xx : 0x10000,
-                .xy = matrix != NULL ? matrix->xy : 0,
-                .yx = matrix != NULL ? matrix->yx : 0,
-                .yy = matrix != NULL ? matrix->yy : 0x10000,
-            };
-            key = [NSData dataWithBytes: &keyValue length: sizeof(keyValue)];
-
-            O2FreeTypeCachedGlyph *hit = [_glyphCache objectForKey: key];
-            if (hit != nil) {
-                return [[hit retain] autorelease];
-            }
+        O2FreeTypeCachedGlyph *hit = glyphCacheLookup(self->_glyphCache, &keyValue, keyHash);
+        if (hit != nil) {
+            return hit;
         }
+    }
 
-        if (FT_Set_Char_Size(_face, 0, (long) size64, 72.0, 72.0) != 0) {
-            return nil;
-        }
+    if (FT_Set_Char_Size(self->_face, 0, (long) size64, 72.0, 72.0) != 0) {
+        return nil;
+    }
 
-        FT_Matrix ftMatrix = {
-            matrix != NULL ? matrix->xx : 0x10000, matrix != NULL ? matrix->xy : 0,
-            matrix != NULL ? matrix->yx : 0, matrix != NULL ? matrix->yy : 0x10000
-        };
-        // The pen's fractional x as a 26.6 offset applied to the outline.
-        FT_Vector delta = { (FT_Pos)(subpixelIndex * 64 / subpixelSteps), 0 };
-        FT_Set_Transform(_face, &ftMatrix, &delta);
+    FT_Matrix ftMatrix = {
+        matrix != NULL ? matrix->xx : 0x10000, matrix != NULL ? matrix->xy : 0,
+        matrix != NULL ? matrix->yx : 0, matrix != NULL ? matrix->yy : 0x10000
+    };
+    // The pen's fractional x as a 26.6 offset applied to the outline.
+    FT_Vector delta = { (FT_Pos)(subpixelIndex * 64 / subpixelSteps), 0 };
+    FT_Set_Transform(self->_face, &ftMatrix, &delta);
 
-        FT_Int32 loadFlags = O2FONT_GLYPH_LOAD_FLAGS |
-                             (FT_IS_SCALABLE(_face) ? FT_LOAD_NO_BITMAP : 0);
-        FT_Error error = FT_Load_Glyph(_face, glyph, loadFlags);
-        if (error == 0 && smoothing > 0 &&
-            _face->glyph->format == FT_GLYPH_FORMAT_OUTLINE) {
-            // Widen the outline, keeping it centred on the original.
-            FT_Pos strength = (FT_Pos) lround(
-                    O2FONT_SMOOTHING_WIDENING * (smoothing / 2.0) * pointSize * 64);
-            FT_Outline_Embolden(&_face->glyph->outline, strength);
-            FT_Outline_Translate(&_face->glyph->outline, -strength / 2, -strength / 2);
-        }
-        if (error == 0) {
-            error = FT_Render_Glyph(_face->glyph,
-                                    antialiased ? FT_RENDER_MODE_NORMAL
-                                                : FT_RENDER_MODE_MONO);
-        }
-        FT_Set_Transform(_face, NULL, NULL);
-        if (error != 0) {
-            return nil;
-        }
+    FT_Int32 loadFlags = O2FONT_GLYPH_LOAD_FLAGS |
+                         (FT_IS_SCALABLE(self->_face) ? FT_LOAD_NO_BITMAP : 0);
+    FT_Error error = FT_Load_Glyph(self->_face, glyph, loadFlags);
+    if (error == 0 && smoothing > 0 &&
+        self->_face->glyph->format == FT_GLYPH_FORMAT_OUTLINE) {
+        // Widen the outline, keeping it centred on the original.
+        FT_Pos strength = (FT_Pos) lround(
+                O2FONT_SMOOTHING_WIDENING * (smoothing / 2.0) * pointSize * 64);
+        FT_Outline_Embolden(&self->_face->glyph->outline, strength);
+        FT_Outline_Translate(&self->_face->glyph->outline, -strength / 2, -strength / 2);
+    }
+    if (error == 0) {
+        error = FT_Render_Glyph(self->_face->glyph,
+                                antialiased ? FT_RENDER_MODE_NORMAL
+                                            : FT_RENDER_MODE_MONO);
+    }
+    FT_Set_Transform(self->_face, NULL, NULL);
+    if (error != 0) {
+        return nil;
+    }
 
-        FT_GlyphSlot slot = _face->glyph;
-        O2FreeTypeCachedGlyph *cached = [[O2FreeTypeCachedGlyph alloc]
-                initWithBitmap: &slot->bitmap
-                          left: slot->bitmap_left
-                           top: slot->bitmap_top
-                       advance: slot->advance.x];
-        if (cached == nil) {
-            return nil;
-        }
-        [cached autorelease];
+    FT_GlyphSlot slot = self->_face->glyph;
+    O2FreeTypeCachedGlyph *cached = [[O2FreeTypeCachedGlyph alloc]
+            initWithBitmap: &slot->bitmap
+                      left: slot->bitmap_left
+                       top: slot->bitmap_top
+                   advance: slot->advance.x];
+    if (cached == nil) {
+        return nil;
+    }
 
-        if (!cacheable) {
-            return cached;
-        }
-
-        NSUInteger bytes = (NSUInteger) cached->bitmap.rows *
-                           (NSUInteger) cached->bitmap.width;
-
-        if (bytes > O2FONT_GLYPH_CACHE_BYTES_LIMIT) {
-            return cached; /* too large to be worth keeping */
-        }
-
-        /* Bounded by entry count and by bytes; the whole cache is dropped
-         * when either limit would be exceeded. Entries handed out earlier
-         * stay valid because they are retained by their callers. */
-        if ([_glyphCache count] >= O2FONT_GLYPH_CACHE_LIMIT ||
-            _glyphCacheBytes + bytes > O2FONT_GLYPH_CACHE_BYTES_LIMIT) {
-            [_glyphCache removeAllObjects];
-            _glyphCacheBytes = 0;
-        }
-
-        [_glyphCache setObject: cached forKey: key];
-        _glyphCacheBytes += bytes;
+    if (!cacheable) {
+        *outOwned = YES;
         return cached;
+    }
+
+    NSUInteger bytes = (NSUInteger) cached->bitmap.rows *
+                       (NSUInteger) cached->bitmap.width;
+
+    if (bytes > O2FONT_GLYPH_CACHE_BYTES_LIMIT) {
+        *outOwned = YES;
+        return cached; /* too large to be worth keeping */
+    }
+
+    /* Bounded by entry count and by bytes; the whole cache is dropped
+     * when either limit would be exceeded. Entries handed out earlier
+     * stay valid because they are retained by their callers. */
+    if (self->_glyphCache != NULL &&
+        (self->_glyphCache->count >= O2FONT_GLYPH_CACHE_LIMIT ||
+         self->_glyphCacheBytes + bytes > O2FONT_GLYPH_CACHE_BYTES_LIMIT)) {
+        glyphCacheClear(self->_glyphCache);
+        self->_glyphCacheBytes = 0;
+    }
+
+    if (!glyphCacheInsert(&self->_glyphCache, &keyValue, keyHash, cached)) {
+        *outOwned = YES;
+        return cached;
+    }
+    self->_glyphCacheBytes += bytes;
+    return cached;
+}
+
+- (O2FreeTypeCachedGlyph *) rasterizeGlyph: (O2Glyph) glyph
+                                  pointSize: (O2Float) pointSize
+                                     matrix: (const O2FreeTypeGlyphMatrix *) matrix
+                                    options: (unsigned) options
+                                  smoothing: (unsigned) smoothing
+                              subpixelIndex: (unsigned) subpixelIndex
+                              subpixelSteps: (unsigned) subpixelSteps
+{
+    @synchronized(self) {
+        BOOL owned = NO;
+        O2FreeTypeCachedGlyph *hit = O2FontFreeTypeRasterizeGlyphLocked(
+                self, glyph, pointSize, matrix, options, smoothing,
+                subpixelIndex, subpixelSteps, &owned);
+        if (hit == nil)
+            return nil;
+        return owned ? [hit autorelease] : [[hit retain] autorelease];
     }
 }
 

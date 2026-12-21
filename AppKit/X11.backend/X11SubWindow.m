@@ -138,9 +138,10 @@ static BOOL validSubWindowFrame(CGRect frame) {
     return surface;
 }
 
-// The subwindow is shown while it is visible and draws into its own drawable.
+// A native Metal child needs this ancestor mapped even while the layer
+// context is still drawing into the parent's GL drawable.
 - (void) updateMapping {
-    BOOL mapped = _visible && !_usingParentDrawable;
+    BOOL mapped = _visible && (!_usingParentDrawable || [_metalWindows count] != 0);
     if (mapped == _mapped)
         return;
     _mapped = mapped;
@@ -283,17 +284,20 @@ static BOOL validSubWindowFrame(CGRect frame) {
                                         device.size.width, device.size.height, 0, 0, 0);
     if (window == None)
         return NO;
-    // the layer's frames cover every pixel
-    XSetWindowBackgroundPixmap(_display, window, None);
-    XMapWindow(_display, window);
-    // the Vulkan surface is made for a window the server knows
-    XSync(_display, False);
-
     NSNumber *handle = [NSNumber numberWithUnsignedLong: window];
     @synchronized(self) {
         [_metalWindows setObject: handle forKey: layer];
         [_ownedMetalWindows addObject: handle];
     }
+    [self updateMapping];
+
+    // the layer's frames cover every pixel
+    XSetWindowBackgroundPixmap(_display, window, None);
+    XMapWindow(_display, window);
+    // the Vulkan surface is made only after the server knows the window
+    // and its ancestor's updated mapping.
+    XSync(_display, False);
+
     [self describeMetalWindow: window device: device surface: surface];
     return YES;
 }
@@ -346,6 +350,7 @@ static BOOL validSubWindowFrame(CGRect frame) {
             XDestroyWindow(_display, surface.window);
         else
             XUnmapWindow(_display, surface.window);
+        [self updateMapping];
         XFlush(_display);
     }
 }

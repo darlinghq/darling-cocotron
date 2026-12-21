@@ -42,6 +42,8 @@ const NSNotificationName NSToolbarWillAddItemNotification =
 const NSNotificationName NSToolbarDidRemoveItemNotification =
         @"NSToolbarDidRemoveItemNotification";
 NSString *const NSToolbarItemKey = @"item";
+// Values observed on macOS 26.1 (black-box probe of the public constants).
+NSString *const NSToolbarNewIndexKey = @"newIndex";
 
 // Private inter-toolbar notification.
 const NSNotificationName NSToolbarChangeAppearanceNotification =
@@ -684,17 +686,14 @@ static BOOL isStandardItemIdentifier(NSString *identifier) {
     }
 }
 
+- (BOOL) _isSelectableItemIdentifier: (NSString *) identifier {
+    return [_delegate respondsToSelector: @selector(toolbarSelectableItemIdentifiers:)] &&
+            [[_delegate toolbarSelectableItemIdentifiers: self] containsObject: identifier];
+}
+
 - (void) didSelectToolbarItem: (NSString *) identifier {
-    // Cocoa says the selectedItemIdentifier is updated only if the item is in
-    // the selectableItems
-    if ([_delegate respondsToSelector: @selector
-                   (toolbarSelectableItemIdentifiers:)]) {
-        NSArray *selectableIdentifiers =
-                [_delegate toolbarSelectableItemIdentifiers: self];
-        if ([selectableIdentifiers containsObject: identifier]) {
-            [self setSelectedItemIdentifier: identifier];
-        }
-    }
+    if ([self _isSelectableItemIdentifier: identifier])
+        [self setSelectedItemIdentifier: identifier];
 }
 
 - (BOOL) customizationPaletteIsRunning {

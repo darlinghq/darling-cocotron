@@ -340,6 +340,12 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         BOOL _hiddenForDeactivate;
         BOOL _isActive;
         BOOL _viewsNeedDisplay;
+        // Display cycles in a row that ended with a new request made during them; zeroed by a clean cycle and by a cycle
+        // that follows a request made outside any cycle. At the cap the cycle's requests are no-ops, so an always-dirty view
+        // stops costing cycles.
+        NSUInteger _chainedDisplayCycles;
+        BOOL _inDisplayCycle;
+        BOOL _requestedOutsideCycle;
         BOOL _flushNeeded;
         BOOL _isFlushWindowDisabled;
         BOOL _isAutodisplay;
@@ -357,6 +363,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         BOOL _defaultButtonCellKeyEquivalentDisabled;
         BOOL _autorecalculatesKeyViewLoop;
         BOOL _keyViewLoopPending;
+        NSMutableSet *_cursorRectRoots; // views whose cursor rects wait for the end of the run loop turn; nil when none
         BOOL _hasBeenOnScreen;
 
         BOOL _isInLiveResize;
@@ -402,6 +409,10 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         // The in-window menu strip was hidden for full screen (and comes back when it ends).
         BOOL _menuViewHiddenForFullScreen;
         BOOL _menuViewHiddenForInvisibleTitlebar;
+        // With the strip in the main window only: the window carries it now, and the order it was last made main in
+        // (0 for never), see +[NSWindow _updateMainWindowMenuStrips].
+        BOOL _carriesMenuStrip;
+        NSUInteger _menuStripMainSequence;
         NSTitlebarSeparatorStyle _titlebarSeparatorStyle;
         NSWindowToolbarStyle _toolbarStyle;
         BOOL _titlebarAppearsTransparent;
@@ -423,6 +434,11 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         NSWindowTabGroup *_tabGroup;
         // Views that told the window where their scrolled content is (SPI).
         NSMutableSet *_separatorTrackingAdapters;
+        // Set by the private -_setFullScreenPresentationOptions:; zero by default.
+        NSApplicationPresentationOptions _fullScreenPresentationOptions;
+        NSUInteger _firstResponderChangeDepth;
+        // Set by the private -_setIsPerformingRestoration:; NO by default.
+        BOOL _isPerformingRestoration;
     NS_EXTRA_IVARS_END(NSWindow)
 }
 

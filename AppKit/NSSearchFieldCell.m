@@ -234,7 +234,13 @@ static NSButtonCell *defaultButtonCell(NSString *imageName) {
 
 // The cell's own layout of its parts
 - (NSRect) _searchTextRectForBounds: (NSRect) rect {
-    return [self titleRectForBounds: rect];
+    NSRect result = [super titleRectForBounds: rect];
+
+    // between the magnifying glass and the cancel button
+    result.origin.x = NSMinX(rect) + 20;
+    result.size.width = NSWidth(rect) - 20 - 22;
+
+    return result;
 }
 
 // QUIRK: the magnifying glass is 14 points wide and 4 points from the left edge of a search field, the cancel
@@ -304,23 +310,35 @@ static NSButtonCell *defaultButtonCell(NSString *imageName) {
 // macOS 26.7.3 differs: 24/20/16 high and other widths, and Mojave's values are used), probe
 // mac-probes/combobox-searchfield-cellsize.m of the research notes.
 // Test: appkit-combobox-search-field-cell-size.m (test_quirk_search_field_cell_size)
-- (NSSize) cellSize {
+// Inherits -[NSTextFieldCell cellSize] -> -cellSizeForBounds:{{0, 0}, {40000, 40000}}.
+- (NSSize) cellSizeForBounds: (NSRect) rect {
     static const CGFloat insets[3] = {42, 41, 40};
     NSControlSize controlSize = [self controlSize];
     NSSize text = [[self attributedStringValue] size];
+    CGFloat width = ceil(text.width + insets[controlSize == NSSmallControlSize ? 1 : (controlSize == NSMiniControlSize ? 2 : 0)]);
+    CGFloat w = rect.size.width > 0 ? MIN(rect.size.width, width) : 0;
+    CGFloat h = rect.size.height > 0 ? MIN(rect.size.height, [self _aquaRoundedBezelHeight]) : 0;
 
-    return NSMakeSize(ceil(text.width + insets[controlSize == NSSmallControlSize ? 1 : (controlSize == NSMiniControlSize ? 2 : 0)]),
-                      [self _aquaRoundedBezelHeight]);
+    return NSMakeSize(w, h);
 }
 
+// QUIRK: macOS 26.1 black-box probe: titleRectForBounds:, searchTextRectForBounds: and drawingRectForBounds: all
+// return the field's rectForSearchTextWhenCentered: rect, asked with centered YES whatever centersPlaceholder and the
+// text are (probes X1, X4: windowless, unfocused 240x22 field).
+// GUESS: for a frame other than the field's bounds, titleRectForBounds: and drawingRectForBounds: use the cell's own
+// layout, while searchTextRectForBounds: and searchButtonRectForBounds: still return the field's rects; no probe covered it.
+// Test: tests/appkit-searchfield-text-rect.m
 - (NSRect) titleRectForBounds: (NSRect) rect {
-    NSRect result = [super titleRectForBounds: rect];
+    NSSearchField *field = [self _searchField];
 
-    // between the magnifying glass and the cancel button
-    result.origin.x = NSMinX(rect) + 20;
-    result.size.width = NSWidth(rect) - 20 - 22;
+    if (field != nil && NSEqualRects(rect, [field bounds]))
+        return [field rectForSearchTextWhenCentered: YES];
+    return [self _searchTextRectForBounds: rect];
+}
 
-    return result;
+// macOS 26.1 black-box probe: same rect as titleRectForBounds: (plain 240x22 field: {{22,3},{193,16}}).
+- (NSRect) drawingRectForBounds: (NSRect) rect {
+    return [self titleRectForBounds: rect];
 }
 
 - (BOOL) trackMouse: (NSEvent *) event

@@ -13,7 +13,9 @@
 # wl_buffer.release and sends no event, so a window has to look at the release points itself, and it must go on presenting
 # through resizes and closes. "syncobj-sway" sends the wl_buffer.release event too, a moment after the signal, as sway does.
 # Both print SKIP when the host has no render node. "syncobj-never" accepts the points and signals none (the window must not
-# crash, it only stops showing new frames).
+# crash, it only stops showing new frames). "reject-dmabuf" refuses every dma-buf import as Hyprland does (a rejected
+# create_immed also deletes the wl_buffer): the window has to present with wl_shm buffers and stay connected; it prints SKIP
+# when the window never tried a dma-buf, i.e. the host cannot export them.
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 test_binary=$1
@@ -55,7 +57,26 @@ if grep -q '^SKIP' "$out"; then exit 0; fi
 for _ in $(seq 50); do grep -q '^END' "$work/server.out" && break; sleep 0.1; done
 cat "$work/server.out"
 grep -q '^PASS$' "$out" || { echo "FAIL: the program failed"; exit 1; }
-if ! grep -q '^BUFFER [0-9]* [0-9]* dmabuf ' "$work/server.out"; then
+if [ "$mode" = reject-dmabuf ]; then
+    read -r _ rejected pairs < <(grep '^REJECTED ' "$work/server.out") || {
+        echo "FAIL: the compositor did not report its rejections"
+        exit 1
+    }
+    if [ "$rejected" -lt 1 ]; then
+        echo "SKIP: the window never asked for a dma-buf, so the compositor had nothing to reject"
+        exit 0
+    fi
+    # A refused (format, modifier) pair must not be asked for again.
+    if [ "$rejected" -gt "$pairs" ]; then
+        echo "FAIL: the compositor rejected $rejected dma-buf imports for $pairs advertised format pairs; the window asks again for a refused pair"
+        exit 1
+    fi
+    if ! grep -q '^BUFFER [0-9]* [0-9]* shm ' "$work/server.out"; then
+        echo "FAIL: the compositor rejected $rejected dma-buf imports and the window presented no wl_shm buffer"
+        exit 1
+    fi
+    echo "PASS: $rejected dma-buf imports were rejected and the window presented with wl_shm buffers"
+elif ! grep -q '^BUFFER [0-9]* [0-9]* dmabuf ' "$work/server.out"; then
     echo "SKIP: the window shared no dma-bufs, so the window never took the path under test"
     exit 0
 fi

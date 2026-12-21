@@ -214,8 +214,12 @@ static NSString *monitorNameFromEDID(NSData *edid) {
 + (NSScreen *) mainScreen {
     NSScreen *result = [[NSApp keyWindow] screen];
 
-    if (result == nil)
-        result = [[self screens] objectAtIndex: 0];
+    if (result == nil) {
+        NSArray *screens = [self screens];
+        // No screens (connections to the window system denied) means no main screen.
+        if ([screens count] > 0)
+            result = [screens objectAtIndex: 0];
+    }
 
     return result;
 }

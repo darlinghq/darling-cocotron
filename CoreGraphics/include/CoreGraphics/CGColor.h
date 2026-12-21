@@ -22,13 +22,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <CoreGraphics/CoreGraphicsExport.h>
 
-// DARLING: SDK consumers get the struct tag macOS's SDK has, which code that
-// forward-declares the type relies on; Darling's own build keeps its own.
-#ifdef DARLING
-typedef struct CF_BRIDGED_TYPE(id) O2Color *CGColorRef;
-#else
 typedef struct CF_BRIDGED_TYPE(id) CGColor *CGColorRef;
-#endif
 
 #import "CGColorSpace.h"
 #import "CGGeometry.h"
@@ -72,6 +66,11 @@ COREGRAPHICS_EXPORT CGColorSpaceRef CGColorGetColorSpace(CGColorRef self);
 COREGRAPHICS_EXPORT size_t CGColorGetNumberOfComponents(CGColorRef self);
 COREGRAPHICS_EXPORT const CGFloat *CGColorGetComponents(CGColorRef self);
 COREGRAPHICS_EXPORT CGFloat CGColorGetAlpha(CGColorRef self);
+
+COREGRAPHICS_EXPORT CGColorRef CGColorCreateWithContentHeadroom(
+    float headroom, CGColorSpaceRef space, CGFloat red, CGFloat green,
+    CGFloat blue, CGFloat alpha);
+COREGRAPHICS_EXPORT float CGColorGetContentHeadroom(CGColorRef color);
 
 COREGRAPHICS_EXPORT CGPatternRef CGColorGetPattern(CGColorRef self);
 

@@ -34,4 +34,14 @@
 #define cg_nullable
 #endif
 
+// As in the macOS SDK, CGBase.h declares IOSurfaceRef as an opaque pointer, so that
+// CoreGraphics headers can mention a surface without pulling in the IOSurface framework;
+// the functions over it stay in IOSurface. The guard is shared with
+// <IOSurface/IOSurfaceRef.h> so that either include order works: an unguarded second
+// typedef is an error under -std=c99, where redefining one is not yet allowed.
+#ifndef __IOSURFACE_REF_DECLARED
+#define __IOSURFACE_REF_DECLARED
+typedef struct  __IOSurface *IOSurfaceRef;
+#endif
+
 #endif

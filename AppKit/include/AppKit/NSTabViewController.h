@@ -21,6 +21,9 @@
 #import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/Foundation.h>
 #import <AppKit/NSViewController.h>
+#import <AppKit/NSTabView.h>
+
+@class NSTabViewItem;
 
 typedef NS_ENUM(NSInteger, NSTabViewControllerTabStyle) {
     NSTabViewControllerTabStyleSegmentedControlOnTop = 0,
@@ -29,8 +32,31 @@ typedef NS_ENUM(NSInteger, NSTabViewControllerTabStyle) {
     NSTabViewControllerTabStyleUnspecified = -1,
 };
 
-@interface NSTabViewController : NSViewController {
-    NS_LEGACY_IVAR_PAD(_NSTabViewControllerReserved, 12)
+@interface NSTabViewController : NSViewController <NSTabViewDelegate> {
+    NS_LEGACY_IVAR_PAD(_NSTabViewControllerReserved, 8)
+    NS_EXTRA_IVARS_BEGIN(NSTabViewController)
+        NSTabView *_tabView;
+        NSMutableArray *_tabViewItems;
+        NSTabViewControllerTabStyle _tabStyle;
+        NSViewControllerTransitionOptions _transitionOptions;
+        NSInteger _flags;
+    NS_EXTRA_IVARS_END(NSTabViewController)
 }
+
+@property NSTabViewControllerTabStyle tabStyle;
+// The tab view the controller manages. It is created when asked for and not set: a tab view with no tabs and no
+// border. The controller is the tab view's delegate. The controller's view is a plain view that holds the tab view.
+@property(retain) NSTabView *tabView;
+@property NSViewControllerTransitionOptions transitionOptions;
+// Whether the controller's title follows the title of the selected tab's view controller.
+@property BOOL canPropagateSelectedChildViewControllerTitle;
+// Each item's view controller is a child view controller of this controller, in the same order.
+@property(copy) NSArray<NSTabViewItem *> *tabViewItems;
+@property NSInteger selectedTabViewItemIndex;
+
+- (void) addTabViewItem: (NSTabViewItem *) tabViewItem;
+- (void) insertTabViewItem: (NSTabViewItem *) tabViewItem atIndex: (NSInteger) index;
+- (void) removeTabViewItem: (NSTabViewItem *) tabViewItem;
+- (nullable NSTabViewItem *) tabViewItemForViewController: (NSViewController *) viewController;
 
 @end

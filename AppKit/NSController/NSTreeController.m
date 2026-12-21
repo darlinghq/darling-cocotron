@@ -31,6 +31,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @interface NSObjectController (private)
 - (void) _selectionWillChange;
 - (void) _selectionDidChange;
+- (void) _contentWasSet;
 @end
 
 @interface NSTreeController (private)
@@ -391,8 +392,28 @@ static char ChildrenObservationContext;
 
 #pragma mark Content
 
+- (BOOL) _holdsMultipleObjects {
+    return YES;
+}
+
+// QUIRK: setting the same content object again posts one "content" change and arranges the tree inside it, so content
+// changed in place is picked up; an array controller does the same as it always takes a new array, an object controller
+// posts nothing. Not documented. Evidence: black-box observation on macOS 26.1 (tier 2), probe P34: a tree controller
+// created with content and given a children key path arranged 2 objects, still 2 after an in-place add, and after
+// setContent: with the same array 3 and one "content" callback.
+// Test: tests/appkit-controller-content-arranged.m
 - (void) setContent: (id) content {
+    if (content != nil && content == _content) {
+        [self willChangeValueForKey: @"content"];
+        [self _contentWasSet];
+        [self didChangeValueForKey: @"content"];
+        return;
+    }
     [super setContent: content];
+}
+
+// Arranges the tree before the "content" change is posted (see NSObjectController -_contentWasSet).
+- (void) _contentWasSet {
     [self rearrangeObjects];
 }
 

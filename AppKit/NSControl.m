@@ -106,6 +106,9 @@ static NSMutableDictionary *cellClassDictionary = nil;
 
     if (coder.allowsKeyedCoding) {
         [coder encodeObject: _cell forKey: @"NSCell"];
+        if (_cell == nil)
+            [coder encodeBool: !NS_EXTRA(NSControl, self)->_celllessDisabled
+                       forKey: @"NSEnabled"];
         [coder encodeInteger: _aux.tag forKey: @"NSTag"];
         [coder encodeObject: _aux.target forKey: @"NSControlTarget"];
         if (_aux.action != NULL) {
@@ -140,6 +143,9 @@ static NSMutableDictionary *cellClassDictionary = nil;
         if (sel)
             [_aux setAction: sel];
         [_aux setTarget: [keyed decodeObjectForKey: @"NSControlTarget"]];
+        if (_cell == nil && [keyed containsValueForKey: @"NSEnabled"])
+            NS_EXTRA(NSControl, self)->_celllessDisabled =
+                    ![keyed decodeBoolForKey: @"NSEnabled"];
     } else {
         NSInteger version = [coder versionForClassName: @"NSControl"];
 
@@ -220,6 +226,8 @@ static NSMutableDictionary *cellClassDictionary = nil;
 - (void) dealloc {
     // Don't do anything with the cell until we've cleared the bindings!
     [self _unbindAllBindings];
+    if ([_cell controlView] == self)
+        [_cell setControlView: nil];
     [_aux release];
     [_cell release];
     if (NS_EXTRA_ALLOCATED(NSControl, self))
@@ -275,7 +283,9 @@ static NSMutableDictionary *cellClassDictionary = nil;
 }
 
 - (BOOL) isEnabled {
-    return [_cell isEnabled];
+    if (_cell != nil)
+        return [_cell isEnabled];
+    return !NS_EXTRA(NSControl, self)->_celllessDisabled;
 }
 
 - (BOOL) isHighlighted {
@@ -421,6 +431,7 @@ static NSMutableDictionary *cellClassDictionary = nil;
 }
 
 - (void) setEnabled: (BOOL) flag {
+    NS_EXTRA(NSControl, self)->_celllessDisabled = !flag;
     [_cell setEnabled: flag];
     [self setNeedsDisplay: YES];
 }
@@ -795,6 +806,24 @@ static NSMutableDictionary *cellClassDictionary = nil;
 
 - (BOOL) acceptsFirstResponder {
     return ![self refusesFirstResponder];
+}
+
+// QUIRK: with full keyboard access off, Tab and Shift-Tab skip the button-like controls (NSButton, NSPopUpButton,
+// NSSegmentedControl, NSSlider, NSStepper, NSColorWell, NSSwitch, NSComboButton, a matrix of button cells) and stop only at
+// text boxes and lists; with it on they stop at every control. Other controls (NSLevelIndicator, NSPathControl) are not
+// covered yet. Documented: https://support.apple.com/guide/mac-help/mchlc06d1059 (Keyboard navigation). Only the on case
+// was measured (macOS 26.1, acceptsFirstResponder and canBecomeKeyView both YES), so putting the off case in
+// canBecomeKeyView and not in acceptsFirstResponder is Darling's choice: clicks and makeFirstResponder: still work.
+// Without an NSApp the setting reads as off, like its default. Test: appkit-tab-skips-controls-without-full-keyboard-access.m
+- (BOOL) _tabsOnlyWithFullKeyboardAccess {
+    return NO;
+}
+
+- (BOOL) canBecomeKeyView {
+    if ([self _tabsOnlyWithFullKeyboardAccess] && ![NSApp isFullKeyboardAccessEnabled])
+        return NO;
+
+    return [super canBecomeKeyView];
 }
 
 - (BOOL) resignFirstResponder {

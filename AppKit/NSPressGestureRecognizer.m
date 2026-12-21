@@ -26,6 +26,17 @@
     return _NSGestureRecognizerDelaysPrimaryMouseButtonEvents;
 }
 
+- (NSTimeInterval) minimumPressDuration {
+    if (!NS_EXTRA(NSPressGestureRecognizer, self)->_minimumPressDurationSet)
+        return 0.5; // GUESS: the default is not documented
+    return NS_EXTRA(NSPressGestureRecognizer, self)->_minimumPressDuration;
+}
+
+- (void) setMinimumPressDuration: (NSTimeInterval) duration {
+    NS_EXTRA(NSPressGestureRecognizer, self)->_minimumPressDuration = duration;
+    NS_EXTRA(NSPressGestureRecognizer, self)->_minimumPressDurationSet = YES;
+}
+
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
 {
     return [NSMethodSignature signatureWithObjCTypes: "v@:"];

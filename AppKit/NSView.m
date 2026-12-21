@@ -82,6 +82,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSGestureRecognizer-Private.h"
 #import "DarlingLayout.h"
 #import "NSGraphics-Private.h"
+#import <AppKit/NSPrivateConstants.h>
 
 @class IBMetricsTable;
 
@@ -91,6 +92,12 @@ NSString *const NSViewBoundsDidChangeNotification =
         @"NSViewBoundsDidChangeNotification";
 NSString *const NSViewFocusDidChangeNotification =
         @"NSViewFocusDidChangeNotification";
+// Values observed on macOS 26.1 (black-box probe of the public constants).
+NSDefinitionOptionKey const NSDefinitionPresentationTypeKey = @"NSDefinitionPresentationTypeKey";
+NSDefinitionPresentationType const NSDefinitionPresentationTypeDictionaryApplication = @"NSDefinitionPresentationTypeDictionaryApplication";
+
+// Value observed on macOS; name from NSView.h.
+NSNotificationName NSViewDidUpdateTrackingAreasNotification = @"NSViewDidUpdateTrackingAreasNotification";
 const NSNotificationName NSViewGlobalFrameDidChangeNotification =
         @"NSViewGlobalFrameDidChangeNotification";
 
@@ -98,6 +105,8 @@ const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPresentationOptio
         @"NSFullScreenModeApplicationPresentationOptions";
 const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens =
         @"NSFullScreenModeAllScreens";
+
+static CGFloat backingScaleFactor(NSView *view);
 
 @interface NSView (NSView_forward)
 - (CGAffineTransform) transformFromWindow;
@@ -112,6 +121,7 @@ const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens =
 - (void) _createLayersInTreeIfNeeded;
 - (void) _removeLayerBackedViewsFromTree;
 - (void) _layerBackSubviewsOverLayerBackedSiblings;
+- (void) _didChangeHiddenStateOfSubview: (NSView *) subview;
 @end
 
 @implementation _NSDisplayLinkTarget
@@ -316,8 +326,47 @@ static inline void configureLayerGeometry(NSView *self);
 
 static BOOL NSViewLayersEnabled = YES;
 static BOOL NSShowAllViews = NO;
+typedef struct {
+    NSView *view;
+    BOOL skippedCopy;
+} LayerFullRedrawState;
+
+static __thread LayerFullRedrawState currentLayerFullRedraw = { nil, NO };
+
+static inline void markAncestorsHaveDirtyDescendant(NSView *view) {
+    for (NSView *p = view->_superview; p != nil && !NS_EXTRA(NSView, p)->_hasDescendantNeedsDisplay; p = p->_superview)
+        NS_EXTRA(NSView, p)->_hasDescendantNeedsDisplay = YES;
+}
+
+static IMP defaultNSViewDrawRectIMP;
+static IMP defaultNSViewLockFocusIMP;
+static IMP defaultNSViewLockFocusInContextIMP;
+static IMP defaultNSViewUnlockFocusIMP;
+static IMP defaultNSViewSetUpGStateIMP;
+
+static BOOL viewUsesDefaultNoOpDrawRect(NSView *self) {
+    Class cls = object_getClass(self);
+    return defaultNSViewDrawRectIMP != NULL &&
+           class_getMethodImplementation(cls, @selector(drawRect:)) == defaultNSViewDrawRectIMP &&
+           class_getMethodImplementation(cls, @selector(lockFocus)) == defaultNSViewLockFocusIMP &&
+           class_getMethodImplementation(cls, @selector(_lockFocusInContext:)) == defaultNSViewLockFocusInContextIMP &&
+           class_getMethodImplementation(cls, @selector(unlockFocus)) == defaultNSViewUnlockFocusIMP &&
+           class_getMethodImplementation(cls, @selector(setUpGState)) == defaultNSViewSetUpGStateIMP;
+}
 
 + (void) initialize {
+    if (self == [NSView class]) {
+        defaultNSViewDrawRectIMP =
+                class_getMethodImplementation(self, @selector(drawRect:));
+        defaultNSViewLockFocusIMP =
+                class_getMethodImplementation(self, @selector(lockFocus));
+        defaultNSViewLockFocusInContextIMP =
+                class_getMethodImplementation(self, @selector(_lockFocusInContext:));
+        defaultNSViewUnlockFocusIMP =
+                class_getMethodImplementation(self, @selector(unlockFocus));
+        defaultNSViewSetUpGStateIMP =
+                class_getMethodImplementation(self, @selector(setUpGState));
+    }
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     //NSViewLayersEnabled = [defaults boolForKey: @"NSViewLayersEnabled"];
     NSShowAllViews = [defaults boolForKey: @"NSShowAllViews"];
@@ -429,8 +478,9 @@ typedef struct __VFlags {
         [coder encodeBool: NS_EXTRA(NSView, self)->_canDrawConcurrently
                    forKey: @"NSViewCanDrawConcurrently"];
         [coder encodeBool: NS_EXTRA(NSView, self)->_wantsLayer forKey: @"NSViewIsLayerTreeHost"];
-        [coder encodeInteger: NS_EXTRA(NSView, self)->_layerContentsRedrawPolicy
-                      forKey: @"NSViewLayerContentsRedrawPolicy"];
+        if (NS_EXTRA(NSView, self)->_hasExplicitLayerContentsRedrawPolicy)
+            [coder encodeInteger: NS_EXTRA(NSView, self)->_layerContentsRedrawPolicy
+                          forKey: @"NSViewLayerContentsRedrawPolicy"];
         [coder encodeObject: NS_EXTRA(NSView, self)->_contentFilters forKey: @"NSViewContentFilters"];
         [coder encodeBool: NS_EXTRA(NSView, self)->_wantsBestResolutionOpenGLSurface
                    forKey: @"NSViewWantsBestResolutionOpenGLSurface"];
@@ -489,6 +539,12 @@ typedef struct __VFlags {
         [self setContentCompressionResistancePriority: priorities.height
                                        forOrientation: NSLayoutConstraintOrientationVertical];
     }
+    // The layout guides a nib archives under a view (NSViewLayoutGuides, as macOS 26.1 archives them) belong to it.
+    // A guide left without an owning view still takes part in the constraints that name it, and the layout raises.
+    // Test: tests/appkit-nib-view-layout-guides.m
+    for (NSLayoutGuide *guide in [coder decodeObjectForKey: @"NSViewLayoutGuides"])
+        [self addLayoutGuide: guide];
+
     // The items of the constraints are this view and its subviews, which are decoded by now, and the
     // views a stack view detached while it was decoded. A detached view is not in the view hierarchy,
     // and removing a view from its superview removes the constraints that refer to it
@@ -648,9 +704,12 @@ typedef struct __VFlags {
 
         [self _decodeAutoLayoutStateFromKeyedCoder: keyed];
 
-        // TODO: NSViewLayoutGuides, ...
-
         NS_EXTRA(NSView, self)->_needsDisplay = YES;
+        markAncestorsHaveDirtyDescendant(self);
+        NS_EXTRA(NSView, self)->_layerContentsRedrawPolicy = NSViewLayerContentsRedrawOnSetNeedsDisplay;
+        NS_EXTRA(NSView, self)->_hasExplicitLayerContentsRedrawPolicy = NO;
+        if ([keyed containsValueForKey: @"NSViewLayerContentsRedrawPolicy"])
+            [self setLayerContentsRedrawPolicy: [keyed decodeIntegerForKey: @"NSViewLayerContentsRedrawPolicy"]];
         NS_EXTRA(NSView, self)->_invalidRectCount = 0;
         NS_EXTRA(NSView, self)->_invalidRects = NULL;
         NS_EXTRA(NSView, self)->_trackingAreas = [[NSMutableArray alloc] init];
@@ -669,9 +728,6 @@ typedef struct __VFlags {
         } else if (_layer != nil) {
             [self _synchronizeSublayerOrder];
         }
-
-        NS_EXTRA(NSView, self)->_layerContentsRedrawPolicy =
-                [keyed decodeIntegerForKey: @"NSViewLayerContentsRedrawPolicy"];
 
         NS_EXTRA(NSView, self)->_contentFilters =
                 [[keyed decodeObjectForKey: @"NSViewContentFilters"] retain];
@@ -788,6 +844,10 @@ typedef struct __VFlags {
 
         NS_EXTRA(NSView, self)->_autoresizingMask = vflags.vf.autosizing;
         NS_EXTRA(NSView, self)->_autoresizesSubviews = vflags.vf.autoresizeSubviews;
+        if ([_subviews count] > 0) {
+            NS_EXTRA(NSView, self)->_hasDescendantNeedsDisplay = YES;
+            markAncestorsHaveDirtyDescendant(self);
+        }
     }
 
     return self;
@@ -812,6 +872,8 @@ typedef struct __VFlags {
     NS_EXTRA(NSView, self)->_tag = -1; // according to the docs - loading from a nib gets a default of
                // 0.
     NS_EXTRA(NSView, self)->_needsDisplay = YES;
+    NS_EXTRA(NSView, self)->_layerContentsRedrawPolicy = NSViewLayerContentsRedrawOnSetNeedsDisplay;
+    NS_EXTRA(NSView, self)->_hasExplicitLayerContentsRedrawPolicy = NO;
     NS_EXTRA(NSView, self)->_invalidRectCount = 0;
     NS_EXTRA(NSView, self)->_invalidRects = NULL;
     NS_EXTRA(NSView, self)->_trackingAreas = [[NSMutableArray alloc] init];
@@ -878,6 +940,10 @@ typedef struct __VFlags {
     for (NSGestureRecognizer *recognizer in NS_EXTRA(NSView, self)->_gestureRecognizers)
         [recognizer _setView: nil];
     [NS_EXTRA(NSView, self)->_gestureRecognizers release];
+    // The provider's own -dealloc may call the setter back on this view, so the field is cleared before the release.
+    id provider = NS_EXTRA(NSView, self)->_appIntentsIntelligenceProvider;
+    NS_EXTRA(NSView, self)->_appIntentsIntelligenceProvider = nil;
+    [provider release];
 
     NS_EXTRA_FREE(NSView, self);
     [super dealloc];
@@ -1300,6 +1366,43 @@ static inline void buildTransformsIfNeeded(NSView *self) {
     NS_EXTRA(NSView, self)->_semanticContext = context;
 }
 
+// QUIRK: private selector sent by SwiftUI's NSHostingView; no header or documentation. -_semanticContext does not
+// inherit; the effective value is the view's own when set (not 0), else the nearest ancestor's, else 1. Observed on macOS
+// 26.7.3 (black-box, evidence tier 2): a tree of plain views answers 1 everywhere; setting 3 on the root gives 3/3/3
+// down the tree and then 5 on the middle view 3/5/5. Test: tests/appkit-view-effective-semantic-context.m
+- (NSInteger) _effectiveSemanticContext {
+    for (NSView *view = self; view != nil; view = view->_superview) {
+        NSInteger context = [view _semanticContext];
+        if (context != 0)
+            return context;
+    }
+    return 1;
+}
+
+// QUIRK: the four selectors below are sent by SwiftUI's NSHostingView while inferring its environment. They
+// came from runtime exceptions and the meanings are inferred from the names only. Darling draws no glass or
+// Solarium (Liquid Glass) appearance and has no vibrancy styles, so each answers the neutral value, 0 or NO.
+// -_vibrantBlendingStyleForSubtree: the public SDK AppKit.tbd (lines 5181-5182) exports a Swift property of
+// that name on NSGlassEffectView whose type is NSViewVibrantBlendingStyle. Nothing documents the enum values,
+// so the integer 0 is returned as the none/default value.
+- (NSInteger) _effectiveGlassMaterialContext {
+    return 0;
+}
+
+- (NSInteger) effectiveContentStyle {
+    return 0;
+}
+
+- (NSInteger) _vibrantBlendingStyleForSubtree {
+    // Set by -_setVibrantBlendingStyleForSubtree: in NSView+SwiftUIHosting.m, keyed by that selector.
+    NSNumber *style = objc_getAssociatedObject(self, @selector(_setVibrantBlendingStyleForSubtree:));
+    return [style integerValue];
+}
+
+- (BOOL) _hasSolariumAppearance {
+    return NO;
+}
+
 - (BOOL) _drawnByAncestor {
     for (NSView *view = _superview; view != nil; view = view->_superview)
         if (NS_EXTRA(NSView, view)->_drawsOwnDescendants)
@@ -1613,8 +1716,12 @@ static void sendHiddenStateChange(NSView *view, BOOL hidden) {
         BOOL hidden = [self isHiddenOrHasHiddenAncestor];
         if (hidden != wasHidden)
             sendHiddenStateChange(self, hidden);
+        [_superview _didChangeHiddenStateOfSubview: self];
         [NSViewController _didPerformAppearanceTransitions: appearance];
     }
+}
+
+- (void) _didChangeHiddenStateOfSubview: (NSView *) subview {
 }
 
 - (void) viewDidHide {
@@ -1640,18 +1747,31 @@ static void sendHiddenStateChange(NSView *view, BOOL hidden) {
     return objc_loadWeak((id *) &NS_EXTRA(NSView, self)->_nextKeyView);
 }
 
-- (NSView *) nextValidKeyView {
-    NSView *result = [self nextKeyView];
+// The first view after start in the key view chain that can become key view, or nil. A chain can enter a cycle that
+// does not hold start, so the walk also stops at any view it has seen twice.
+static NSView *validKeyView(NSView *start, BOOL forward) {
+    NSView *result = forward ? [start nextKeyView] : [start previousKeyView];
+    CFMutableSetRef visited = NULL;
 
     while (result != nil && ![result canBecomeKeyView]) {
-        // prevent an infinite loop
-        if (result == self)
-            return nil;
+        if (result == start || (visited != NULL && CFSetContainsValue(visited, result))) {
+            result = nil;
+            break;
+        }
+        if (visited == NULL)
+            visited = CFSetCreateMutable(NULL, 0, NULL);
+        CFSetAddValue(visited, result);
 
-        result = [result nextKeyView];
+        result = forward ? [result nextKeyView] : [result previousKeyView];
     }
+    if (visited != NULL)
+        CFRelease(visited);
 
     return result;
+}
+
+- (NSView *) nextValidKeyView {
+    return validKeyView(self, YES);
 }
 
 - (NSView *) previousKeyView {
@@ -1660,16 +1780,7 @@ static void sendHiddenStateChange(NSView *view, BOOL hidden) {
 }
 
 - (NSView *) previousValidKeyView {
-    NSView *result = [self previousKeyView];
-
-    while (result != nil && ![result canBecomeKeyView]) {
-        // prevent an infinite loop
-        if (result == self)
-            return nil;
-        result = [result previousKeyView];
-    }
-
-    return result;
+    return validKeyView(self, NO);
 }
 
 - (NSMenu *) menu {
@@ -1768,10 +1879,12 @@ static void sendHiddenStateChange(NSView *view, BOOL hidden) {
     return self;
 }
 
+// Fall back to the identity transform when nil has no window so detached view conversions match convertSizeAcrossViews.
 - (NSPoint) convertPoint: (NSPoint) point fromView: (NSView *) viewOrNil {
     NSView *fromView =
             (viewOrNil != nil) ? viewOrNil : [[self window] _backgroundView];
-    CGAffineTransform toWindow = [fromView transformToWindow];
+    CGAffineTransform toWindow =
+            (fromView != nil) ? [fromView transformToWindow] : CGAffineTransformIdentity;
     CGAffineTransform fromWindow = [self transformFromWindow];
 
     return CGPointApplyAffineTransform(
@@ -1782,7 +1895,8 @@ static void sendHiddenStateChange(NSView *view, BOOL hidden) {
     NSView *toView =
             (viewOrNil != nil) ? viewOrNil : [[self window] _backgroundView];
     CGAffineTransform toWindow = [self transformToWindow];
-    CGAffineTransform fromWindow = [toView transformFromWindow];
+    CGAffineTransform fromWindow =
+            (toView != nil) ? [toView transformFromWindow] : CGAffineTransformIdentity;
 
     return CGPointApplyAffineTransform(
             CGPointApplyAffineTransform(point, toWindow), fromWindow);
@@ -1820,7 +1934,8 @@ static NSSize convertSizeAcrossViews(NSView *source, NSView *target, NSSize size
 - (NSRect) convertRect: (NSRect) rect fromView: (NSView *) viewOrNil {
     NSView *fromView =
             (viewOrNil != nil) ? viewOrNil : [[self window] _backgroundView];
-    CGAffineTransform toWindow = [fromView transformToWindow];
+    CGAffineTransform toWindow =
+            (fromView != nil) ? [fromView transformToWindow] : CGAffineTransformIdentity;
     CGAffineTransform fromWindow = [self transformFromWindow];
     NSPoint point1 = rect.origin;
     NSPoint point2 = NSMakePoint(NSMaxX(rect), NSMaxY(rect));
@@ -1843,7 +1958,8 @@ static NSSize convertSizeAcrossViews(NSView *source, NSView *target, NSSize size
     NSView *toView =
             (viewOrNil != nil) ? viewOrNil : [[self window] _backgroundView];
     CGAffineTransform toWindow = [self transformToWindow];
-    CGAffineTransform fromWindow = [toView transformFromWindow];
+    CGAffineTransform fromWindow =
+            (toView != nil) ? [toView transformFromWindow] : CGAffineTransformIdentity;
     NSPoint point1 = rect.origin;
     NSPoint point2 = NSMakePoint(NSMaxX(rect), NSMaxY(rect));
 
@@ -1938,10 +2054,16 @@ static NSRect layerContextFrame(NSView *self) {
 }
 
 // The part of that native window that shows, in window coordinates: what the clip views above the view leave
-// of it. The window is cropped to the platform window by the backend, but knows nothing of the views.
-// Test: tests/appkit-layer-window-clipped-to-clip-view.m
+// of it, and the window's content area. The window is cropped to the platform window by the backend, but knows
+// nothing of the views, and the native window of a layer-backed view stacks above the title bar and the main menu
+// strip, which belong to the window frame, so a view that reaches past the content view would cover them.
+// Test: tests/appkit-layer-window-clipped-to-clip-view.m, tests/appkit-layer-window-clipped-to-content-view.m
 static NSRect layerContextClipRect(NSView *self) {
     NSRect clip = NSRectFromCGRect(CGRectInfinite);
+    NSView *content = [self->_window contentView];
+
+    if (content != nil && content != self && [self isDescendantOf: content])
+        clip = [content convertRect: [content bounds] toView: nil];
 
     for (NSView *view = self->_superview; view != nil; view = view->_superview) {
         if (![view isKindOfClass: [NSClipView class]])
@@ -1956,9 +2078,21 @@ static NSRect layerContextClipRect(NSView *self) {
 // given a frame by those calls (their subviews' resulting frames are no layout input either). Per thread: a view
 // that is laid out off the main thread has its own phase.
 static __thread int layoutPhaseDepth, layoutPhaseSizedDepth;
+// Views currently inside their own -updateConstraints on this thread, innermost first. A stack
+// instead of an ivar keeps NSView's ivar layout unchanged.
+typedef struct UpdatingView { NSView *view; struct UpdatingView *outer; } UpdatingView;
+static __thread UpdatingView *updatingViews;
 // View currently calling -setNeedsLayout:YES from applyFrame so -setNeedsLayout: does not re-trigger
 // layoutInputsChanged for that view (applyFrame itself decides whether the resize is a layout input).
 static __thread NSView *applyFrameNeedsLayoutView;
+// Tracks whether displayRectIgnoringOpacity: already recorded narrow damage so -_lockFocusInContext: only marks
+// visibleRect dirty for direct lockFocus callers.
+static __thread BOOL lockFocusDamageTracked;
+// View currently receiving -setNeedsDisplay:YES from applyFrame so custom-layer invalidation follows
+// layerContentsRedrawPolicy (resize policies only on a size change; never on the superview).
+// GUESS: the superview not being dirtied was not probed (P14 only tested -setFrameSize:).
+static __thread NSView *applyFrameNeedsDisplayView;
+static __thread BOOL applyFrameNeedsDisplaySizeChanged;
 
 // Something a layout pass reads changed (a frame, a constraint, an intrinsic size, the view tree): the
 // next display cycle lays the window out again.
@@ -2106,8 +2240,29 @@ static BOOL applyFrame(NSView *self, NSRect frame) {
     // view redrawn at its new size on both. The software window backing needs the repaint,
     // otherwise a view that layout resizes keeps the pixels of its old size.
     // Test: tests/appkit-view-set-frame-needs-display.m
-    [self setNeedsDisplay: YES];
-    [self->_superview setNeedsDisplay: YES];
+    BOOL sizeChanged = !NSEqualSizes(oldFrameSize, frame.size);
+    NSView *prevDisplayView = applyFrameNeedsDisplayView;
+    BOOL prevSizeChanged = applyFrameNeedsDisplaySizeChanged;
+    applyFrameNeedsDisplayView = self;
+    applyFrameNeedsDisplaySizeChanged = sizeChanged;
+    @try {
+        [self setNeedsDisplay: YES];
+    } @finally {
+        applyFrameNeedsDisplayView = prevDisplayView;
+        applyFrameNeedsDisplaySizeChanged = prevSizeChanged;
+    }
+    if (self->_superview != nil) {
+        NSView *prevSuperDisplayView = applyFrameNeedsDisplayView;
+        BOOL prevSuperSizeChanged = applyFrameNeedsDisplaySizeChanged;
+        applyFrameNeedsDisplayView = self->_superview;
+        applyFrameNeedsDisplaySizeChanged = NO;
+        @try {
+            [self->_superview setNeedsDisplay: YES];
+        } @finally {
+            applyFrameNeedsDisplayView = prevSuperDisplayView;
+            applyFrameNeedsDisplaySizeChanged = prevSuperSizeChanged;
+        }
+    }
     return YES;
 }
 
@@ -2242,6 +2397,7 @@ static int setWindowDepth;
         [NSViewController _willPerformAppearanceTransitions: appearance];
         [self viewWillMoveToWindow: window];
 
+        [_window _forgetPendingCursorRectsForView: self];
         _window = window;
 
         if (NS_EXTRA(NSView, self)->_layerContext && _window == nil) {
@@ -2257,8 +2413,10 @@ static int setWindowDepth;
 
         [_subviews makeObjectsPerformSelector: _cmd withObject: window];
         NS_EXTRA(NSView, self)->_validTrackingAreas = NO;
-        [_window invalidateCursorRectsForView: self]; // this also invalidates
-                                                      // tracking areas
+        // A view that joins a window resets the cursor rects of its superview's subtree (macOS, probe X12b: addSubview:
+        // reset the parent, its other subviews and the new view). The subviews recurse and ask for their superview too.
+        [_window invalidateCursorRectsForView: _superview ?: self]; // this also invalidates
+                                                                    // tracking areas
 
         if (windowRecalulatesKeyViewLoop)
             [_window _scheduleKeyViewLoopRecalculation];
@@ -2288,6 +2446,8 @@ static int setWindowDepth;
         for (NSView *p = superview; p != nil && !NS_EXTRA(NSView, p)->_hasDescendantNeedsLayout; p = p->_superview)
             NS_EXTRA(NSView, p)->_hasDescendantNeedsLayout = YES;
     }
+    if (superview != nil && (NS_EXTRA(NSView, self)->_needsDisplay || NS_EXTRA(NSView, self)->_hasDescendantNeedsDisplay))
+        markAncestorsHaveDirtyDescendant(self);
     // The cached transforms to the window follow the superview chain. -_setWindow: places the native windows
     // of root layers from them (layerContextFrame).
     // Test: tests/appkit-layer-backed-subtree-origin.m
@@ -2581,8 +2741,13 @@ static int setWindowDepth;
         NSTrackingArea *area = [areas objectAtIndex: count];
 
         if ([area _isFromTagAPI] && [area _tag] == tag) {
+            NSTrackingArea *toolTipArea = [area _isToolTip] ? [area retain] : nil;
             [areas removeObjectAtIndex: count];
             [self _trackingAreasChanged];
+            if (toolTipArea != nil) {
+                [[self window] _toolTipAreaWasRemoved: toolTipArea];
+                [toolTipArea release];
+            }
             break;
         }
     }
@@ -2593,14 +2758,21 @@ static int setWindowDepth;
 }
 
 - (void) removeAllToolTips {
-    NSInteger count = [NS_EXTRA(NSView, self)->_trackingAreas count];
+    NSMutableArray *areas = NS_EXTRA(NSView, self)->_trackingAreas;
+    NSMutableArray *removed = [NSMutableArray array];
+    NSInteger count = [areas count];
 
     while (--count >= 0) {
-        if ([[NS_EXTRA(NSView, self)->_trackingAreas objectAtIndex: count] _isToolTip] == YES)
-            [NS_EXTRA(NSView, self)->_trackingAreas removeObjectAtIndex: count];
+        NSTrackingArea *area = [areas objectAtIndex: count];
+        if ([area _isToolTip]) {
+            [removed addObject: area];
+            [areas removeObjectAtIndex: count];
+        }
     }
 
     [self _trackingAreasChanged];
+    for (NSTrackingArea *area in removed)
+        [[self window] _toolTipAreaWasRemoved: area];
 }
 
 - (void) addCursorRect: (NSRect) rect cursor: (NSCursor *) cursor {
@@ -3164,13 +3336,29 @@ static char inputContextKey;
     return [self lastBaselineOffsetFromBottom];
 }
 
+// A view that adds constraints in -updateConstraints measures zero until that phase has run, so run it first.
+// Also runs inside -layout callbacks (macOS 26.1, P12b). Skipped for a view in -updateConstraints or an ancestor
+// of one. macOS recurses without limit both when a view re-flags and measures itself and when it measures an
+// ancestor (P12c, X45); this guard stops that. Darling-only, so no test asserts it.
 - (NSSize) fittingSize {
+    BOOL updating = NO;
+    for (UpdatingView *u = updatingViews; u && !updating; u = u->outer)
+        for (NSView *v = u->view; v && !updating; v = v->_superview)
+            updating = (v == self);
+    if (!updating)
+        [self updateConstraintsForSubtreeIfNeeded];
     return DarlingLayoutFittingSize(self);
+}
+
+// The inset at the low-y edge follows the superview's flippedness, not the view's own (macOS 26.1 black-box
+// probe P10); a view without a superview, never added or removed again, maps as in an unflipped one (P12).
+static CGFloat alignmentOriginInset(NSView *view, NSEdgeInsets insets) {
+    return [[view superview] isFlipped] ? insets.top : insets.bottom;
 }
 
 - (NSRect) frameForAlignmentRect: (NSRect) alignmentRect {
     NSEdgeInsets insets = [self alignmentRectInsets];
-    CGFloat originInset = [self isFlipped] ? insets.top : insets.bottom;
+    CGFloat originInset = alignmentOriginInset(self, insets);
     return NSMakeRect(alignmentRect.origin.x - insets.left, alignmentRect.origin.y - originInset,
                       alignmentRect.size.width + insets.left + insets.right,
                       alignmentRect.size.height + insets.top + insets.bottom);
@@ -3178,7 +3366,7 @@ static char inputContextKey;
 
 - (NSRect) alignmentRectForFrame: (NSRect) frame {
     NSEdgeInsets insets = [self alignmentRectInsets];
-    CGFloat originInset = [self isFlipped] ? insets.top : insets.bottom;
+    CGFloat originInset = alignmentOriginInset(self, insets);
     return NSMakeRect(frame.origin.x + insets.left, frame.origin.y + originInset,
                       frame.size.width - insets.left - insets.right,
                       frame.size.height - insets.top - insets.bottom);
@@ -3331,6 +3519,9 @@ static inline void clearOwnedBackingLayerDelegate(NSView *self) {
         _layer = [[self makeBackingLayer] retain];
         createdBackingLayer = (_layer != nil);
         NS_EXTRA(NSView, self)->_NSViewOwnsBackingLayer = createdBackingLayer;
+        // As for -setLayer:, a policy set before an overridden -makeBackingLayer supplies a custom layer is dropped (macOS 26.7.3).
+        if (createdBackingLayer && ![_layer isKindOfClass: [NSViewBackingLayer class]])
+            NS_EXTRA(NSView, self)->_hasExplicitLayerContentsRedrawPolicy = NO;
         [_layer setOpacity: NS_EXTRA(NSView, self)->_alphaValue];
         configureLayerGeometry(self);
         configureLayerMask(self);
@@ -3342,6 +3533,8 @@ static inline void clearOwnedBackingLayerDelegate(NSView *self) {
     if (createdBackingLayer) {
         // Per https://developer.apple.com/documentation/appkit/nsview/makebackinglayer() , the view is the delegate of its backing layer.
         [_layer setDelegate: self];
+        // A new layer starts clean; a custom one displays only when invalidated.
+        [self _setCustomLayerNeedsDisplayInRect: NSZeroRect whole: YES];
     }
 
     [_subviews makeObjectsPerformSelector: _cmd];
@@ -3406,6 +3599,11 @@ static inline void clearOwnedBackingLayerDelegate(NSView *self) {
         [_subviews makeObjectsPerformSelector: @selector
                    (_removeLayerFromSuperlayer)];
 
+        // Observed on macOS 26.7.3: installing a custom layer drops a layerContentsRedrawPolicy set earlier, so the view reads
+        // Never again; a policy set after -setLayer: stays. Test: tests/appkit-view-custom-layer-redisplay.m
+        if (value != nil && ![value isKindOfClass: [NSViewBackingLayer class]])
+            NS_EXTRA(NSView, self)->_hasExplicitLayerContentsRedrawPolicy = NO;
+
         value = [value retain];
 
         if (_layer == nil) {
@@ -3458,12 +3656,28 @@ static inline void clearOwnedBackingLayerDelegate(NSView *self) {
     NS_EXTRA(NSView, self)->_layerContentsPlacement = value;
 }
 
+// Default policy observed on macOS 26.1 (probes P13, P14, X59; SDK NSView.h): a plain view and a wantsUpdateLayer view
+// start with OnSetNeedsDisplay; a view whose class overrides -drawRect: starts with DuringViewResize; a view with a
+// custom layer (-makeBackingLayer, or -setLayer: in either order) reads Never, drawRect: or not (P13), with or
+// without wantsUpdateLayer (X59).
+// GUESS: a plain view given a custom layer by -setLayer: reads Never at the default policy (P13 probed that only
+// for drawRect: views).
 - (NSViewLayerContentsRedrawPolicy) layerContentsRedrawPolicy {
-    return NS_EXTRA(NSView, self)->_layerContentsRedrawPolicy;
+    if (NS_EXTRA(NSView, self)->_hasExplicitLayerContentsRedrawPolicy)
+        return NS_EXTRA(NSView, self)->_layerContentsRedrawPolicy;
+    if (_layer != nil && ![_layer isKindOfClass: [NSViewBackingLayer class]])
+        return NSViewLayerContentsRedrawNever;
+    // GUESS: stock cocotron controls override -drawRect: too, so they report DuringViewResize here; their default
+    // on macOS is unprobed, and only the custom-layer path reads this getter.
+    if (![self wantsUpdateLayer] && defaultNSViewDrawRectIMP != NULL &&
+        class_getMethodImplementation(object_getClass(self), @selector(drawRect:)) != defaultNSViewDrawRectIMP)
+        return NSViewLayerContentsRedrawDuringViewResize;
+    return NSViewLayerContentsRedrawOnSetNeedsDisplay;
 }
 
 - (void) setLayerContentsRedrawPolicy: (NSViewLayerContentsRedrawPolicy) value {
     NS_EXTRA(NSView, self)->_layerContentsRedrawPolicy = value;
+    NS_EXTRA(NSView, self)->_hasExplicitLayerContentsRedrawPolicy = YES;
 }
 
 - (NSArray *) backgroundFilters {
@@ -3623,7 +3837,14 @@ static void clearNeedsDisplay(NSView *self) {
     return link;
 }
 
+// The view that draws what `view` invalidates. A view with a layer draws into that layer, so it is its own
+// root and nothing behind it needs redrawing. A view without a layer draws into the window's backing
+// store, so it escalates to the nearest opaque ancestor, or the top of the hierarchy, to have what is
+// behind it repainted.
+// Test: tests/appkit-layer-draw-cost.m
 static NSView *displayRootView(NSView *view) {
+    if (view->_layer != nil)
+        return view;
     NSView *opaque = [view opaqueAncestor];
     if (opaque != nil)
         return opaque;
@@ -3631,6 +3852,28 @@ static NSView *displayRootView(NSView *view) {
     while ([root superview] != nil)
         root = [root superview];
     return root;
+}
+
+// Any custom layer (not AppKit's NSViewBackingLayer), whether installed via -makeBackingLayer or -setLayer:
+// (SwiftUI's CGDrawingView and RenderBox views use -setLayer: plus an explicit layerContentsRedrawPolicy),
+// is invalidated according to layerContentsRedrawPolicy (observed on macOS 26.1, probes P13 and P14):
+// Never leaves the layer untouched; OnSetNeedsDisplay dirties on -setNeedsDisplay: / -setNeedsDisplayInRect:
+// only; DuringViewResize / BeforeViewResize also dirty on a frame size change.
+// GUESS: X59 saw no first display of a fresh -makeBackingLayer layer under the default Never policy, but its window was
+// never ordered front, so a visible window may display it once; this code never does.
+- (void) _setCustomLayerNeedsDisplayInRect: (NSRect) rect whole: (BOOL) whole {
+    if (_layer == nil || [_layer isKindOfClass: [NSViewBackingLayer class]])
+        return;
+    NSViewLayerContentsRedrawPolicy policy = [self layerContentsRedrawPolicy];
+    if (policy == NSViewLayerContentsRedrawNever)
+        return;
+    if (self == applyFrameNeedsDisplayView &&
+        (!applyFrameNeedsDisplaySizeChanged || policy == NSViewLayerContentsRedrawOnSetNeedsDisplay))
+        return;
+    if (whole)
+        [_layer setNeedsDisplay];
+    else
+        [_layer setNeedsDisplayInRect: [self convertRectToLayer: rect]];
 }
 
 - (void) setNeedsDisplay: (BOOL) flag {
@@ -3641,6 +3884,7 @@ static NSView *displayRootView(NSView *view) {
     clearInvalidRects(self);
 
     if (NS_EXTRA(NSView, self)->_needsDisplay) {
+        markAncestorsHaveDirtyDescendant(self);
         // What is behind a view that does not fill its bounds is part of what has to be redrawn, as for
         // -setNeedsDisplayInRect:. Without it an opaque ancestor that already has a smaller area
         // invalid clips the redraw to that area, and the new content is drawn over the old.
@@ -3648,10 +3892,13 @@ static NSView *displayRootView(NSView *view) {
         if (target != self)
             [target setNeedsDisplayInRect: [self convertRect: [self visibleRect] toView: target]];
         [[self window] setViewsNeedDisplay: YES];
+        [self _setCustomLayerNeedsDisplayInRect: NSZeroRect whole: YES];
     }
 }
 
 - (void) setNeedsDisplayInRect: (NSRect) rect {
+    NSRect layerRect = rect;
+
     // We only add rects if its not the entire view
     if (!NS_EXTRA(NSView, self)->_needsDisplay || NS_EXTRA(NSView, self)->_invalidRects != NULL) {
         NSRect visibleRect = [self visibleRect];
@@ -3683,7 +3930,9 @@ static NSView *displayRootView(NSView *view) {
     }
 
     NS_EXTRA(NSView, self)->_needsDisplay = YES;
+    markAncestorsHaveDirtyDescendant(self);
     [[self window] setViewsNeedDisplay: YES];
+    [self _setCustomLayerNeedsDisplayInRect: layerRect whole: NO];
 }
 
 // The ring is drawn by the superview, around the mask, so the area to redraw is the rectangle in the superview
@@ -3751,6 +4000,8 @@ static NSView *viewBeingPrinted = nil;
         [self viewWillDraw];
         return;
     }
+    if (!NS_EXTRA(NSView, self)->_hasDescendantNeedsDisplay)
+        return;
     NSArray *children = [[_subviews copy] autorelease];
     for (NSView *child in children)
         if ([child superview] == self)
@@ -3758,6 +4009,8 @@ static NSView *viewBeingPrinted = nil;
 }
 
 - (void) viewWillDraw {
+    if (!NS_EXTRA(NSView, self)->_hasDescendantNeedsDisplay)
+        return;
     NSArray *children = [[_subviews copy] autorelease];
     for (NSView *child in children)
         if ([child superview] == self)
@@ -3770,31 +4023,46 @@ static NSView *viewBeingPrinted = nil;
 
 - (void) _lockFocusInContext: (NSGraphicsContext *) context {
     NSGraphicsContext *windowContext = [_window graphicsContext];
+    BOOL ownsLayerBitmap = NO;
 
     if (context == nil) {
         if (viewBeingPrinted != nil) {
             context = [[NSPrintOperation currentOperation] context];
         } else if (_layer != nil) {
             CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
-            CGFloat width = _frame.size.width;
-            CGFloat height = _frame.size.height;
+            // The bitmap has the window's pixel density, so that text drawn into a layer is
+            // rasterized at the output's resolution instead of being scaled up afterwards.
+            CGFloat scale = backingScaleFactor(self);
+            size_t width = (size_t) ceil(_frame.size.width * scale);
+            size_t height = (size_t) ceil(_frame.size.height * scale);
+            ownsLayerBitmap = YES;
             CGContextRef graphicsPort = CGBitmapContextCreate(
                     NULL, width, height, 8, 0, colorSpace,
                     kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
             // The layer keeps what the view drew before: drawing (a redisplay
             // of a dirty rect, or a lockFocus of the view) only changes the
-            // part it draws, as in a window's backing store.
-            id previous = [_layer contents];
-            if (graphicsPort != NULL && previous != nil &&
-                CFGetTypeID((CFTypeRef) previous) == CGImageGetTypeID()) {
-                CGImageRef image = (CGImageRef) previous;
-                size_t pixelsWide = CGBitmapContextGetWidth(graphicsPort);
-                size_t pixelsHigh = CGBitmapContextGetHeight(graphicsPort);
-                if (CGImageGetWidth(image) == pixelsWide &&
-                    CGImageGetHeight(image) == pixelsHigh)
-                    CGContextDrawImage(graphicsPort,
-                                       CGRectMake(0, 0, pixelsWide, pixelsHigh),
-                                       image);
+            // part it draws, as in a window's backing store. Skip the copy when
+            // displayRectIgnoringOpacity: is about to clear the whole bitmap.
+            if (graphicsPort != NULL && currentLayerFullRedraw.view == self) {
+                currentLayerFullRedraw.skippedCopy = YES;
+            } else {
+                id previous = [_layer contents];
+                if (graphicsPort != NULL && previous != nil &&
+                    CFGetTypeID((CFTypeRef) previous) == CGImageGetTypeID()) {
+                    CGImageRef image = (CGImageRef) previous;
+                    size_t pixelsWide = CGBitmapContextGetWidth(graphicsPort);
+                    size_t pixelsHigh = CGBitmapContextGetHeight(graphicsPort);
+                    if (CGImageGetWidth(image) == pixelsWide &&
+                        CGImageGetHeight(image) == pixelsHigh) {
+                        // Destination is freshly zeroed, so Copy uses row memcpy instead of alpha blending.
+                        CGContextSaveGState(graphicsPort);
+                        CGContextSetBlendMode(graphicsPort, kCGBlendModeCopy);
+                        CGContextDrawImage(graphicsPort,
+                                           CGRectMake(0, 0, pixelsWide, pixelsHigh),
+                                           image);
+                        CGContextRestoreGState(graphicsPort);
+                    }
+                }
             }
             context = [NSGraphicsContext
                     graphicsContextWithGraphicsPort: graphicsPort
@@ -3818,6 +4086,11 @@ static NSView *viewBeingPrinted = nil;
     if (context == windowContext) {
         CGContextSetCTM(graphicsPort, [self transformToWindow]);
         CGContextClipToRect(graphicsPort, [self visibleRect]);
+        if (!lockFocusDamageTracked) {
+            NSRect windowDirty = [self convertRect: [self visibleRect] toView: nil];
+            if (!NSIsEmptyRect(windowDirty))
+                [_window dirtyRect: windowDirty];
+        }
     } else {
         CGAffineTransform transform = CGAffineTransformIdentity;
         if (viewBeingPrinted != nil) {
@@ -3828,6 +4101,10 @@ static NSView *viewBeingPrinted = nil;
         NSView *targetView = viewBeingPrinted == nil ? self : viewBeingPrinted;
         transform = CGAffineTransformConcat(transform,
                                             [targetView transformToLayer]);
+        if (ownsLayerBitmap) {
+            CGFloat scale = backingScaleFactor(self);
+            transform = CGAffineTransformConcat(transform, CGAffineTransformMakeScale(scale, scale));
+        }
         CGContextSetCTM(graphicsPort, transform);
     }
 
@@ -3872,6 +4149,7 @@ static NSView *viewBeingPrinted = nil;
 
     if (viewBeingPrinted == nil && [self _viewDrawingBecomesLayerContents]) {
         CGImageRef image = CGBitmapContextCreateImage(context);
+        [_layer setContentsScale: backingScaleFactor(self)];
         [_layer setContents:(id)image];
         CGImageRelease(image);
     }
@@ -4035,7 +4313,11 @@ static void releaseSubviewSnapshot(SubviewSnapshot *snapshot) {
 }
 
 - (void) _displayIfNeededWithoutViewWillDraw {
-    if ([self needsDisplay]) {
+    BOOL selfNeedsDisplay = [self needsDisplay];
+    if (!selfNeedsDisplay && !NS_EXTRA(NSView, self)->_hasDescendantNeedsDisplay)
+        return;
+
+    if (selfNeedsDisplay) {
         int count = NS_EXTRA(NSView, self)->_invalidRectCount;
         if (count > 1 && count <= 16) {
             NSRect rects[16];
@@ -4075,15 +4357,33 @@ static void releaseSubviewSnapshot(SubviewSnapshot *snapshot) {
     }
 
 display_subviews:
-    ;
+    if (!NS_EXTRA(NSView, self)->_hasDescendantNeedsDisplay)
+        return;
 
+    if (![NSGraphicsContext inQuartzDebugMode])
+        NS_EXTRA(NSView, self)->_hasDescendantNeedsDisplay = NO;
+
+    BOOL stillDirty = NO;
+    BOOL completed = NO;
     SubviewSnapshot snapshot;
     takeSubviewSnapshot(self, &snapshot);
-    for (NSUInteger index = 0; index < snapshot.count; ++index) {
-        NSView *subView = snapshot.views[index];
-        [subView _displayIfNeededWithoutViewWillDraw];
+    @try {
+        for (NSUInteger index = 0; index < snapshot.count; ++index) {
+            NSView *subView = snapshot.views[index];
+            [subView _displayIfNeededWithoutViewWillDraw];
+            if (!stillDirty && subView->_superview == self &&
+                (NS_EXTRA(NSView, subView)->_needsDisplay ||
+                 NS_EXTRA(NSView, subView)->_hasDescendantNeedsDisplay))
+                stillDirty = YES;
+        }
+        completed = YES;
+    } @finally {
+        releaseSubviewSnapshot(&snapshot);
+        if (!completed || stillDirty) {
+            NS_EXTRA(NSView, self)->_hasDescendantNeedsDisplay = YES;
+            markAncestorsHaveDirtyDescendant(self);
+        }
     }
-    releaseSubviewSnapshot(&snapshot);
 }
 
 - (void) displayIfNeeded {
@@ -4091,12 +4391,35 @@ display_subviews:
     [self _displayIfNeededWithoutViewWillDraw];
 }
 
+// A pass that draws a view can dirty another one already passed over in the walk (and marks the ancestors again), and the
+// window's display must serve it in the same pass (macOS observation P58). A view's own request ends the loop because it
+// is erased twice: its invalid rects are removed after the recursion (removeRectFromInvalidInVisibleRect) and
+// clearNeedsDisplay runs after its display. Two views that dirty each other would keep the loop running, as P58 saw for
+// unshown and alpha-0 windows; visible windows are unobserved (P59). The bound exists so that a visible window never freezes
+// the main thread inside the pass (flush disabled, no events); 64 is far above what a backward chain needs (a 12-view one
+// takes about 6). What is still dirty after the bound stays marked: the one chained cycle after an outside request draws it, and after that it waits for the next outside request (an event), a bounded cost of about 2x64 walks per event.
+// Test: tests/appkit-window-display-request-in-pass.m
+- (void) _displayIfNeededUntilSettled {
+    static const int kMaxSettlingPasses = 64;
+    for (int pass = 0; pass < kMaxSettlingPasses; ++pass) {
+        [self displayIfNeeded];
+        if (![self needsDisplay] && !NS_EXTRA(NSView, self)->_hasDescendantNeedsDisplay)
+            break;
+    }
+}
+
 - (void) displayIfNeededInRect: (NSRect) rect {
+    BOOL selfNeedsDisplay = [self needsDisplay];
+    if (!selfNeedsDisplay && !NS_EXTRA(NSView, self)->_hasDescendantNeedsDisplay)
+        return;
 
     rect = NSIntersectionRect(unionOfInvalidRects(self), rect);
 
-    if ([self needsDisplay])
+    if (selfNeedsDisplay)
         [self displayRect: rect];
+
+    if (!NS_EXTRA(NSView, self)->_hasDescendantNeedsDisplay)
+        return;
 
     SubviewSnapshot snapshot;
     takeSubviewSnapshot(self, &snapshot);
@@ -4112,11 +4435,17 @@ display_subviews:
 }
 
 - (void) displayIfNeededInRectIgnoringOpacity: (NSRect) rect {
+    BOOL selfNeedsDisplay = [self needsDisplay];
+    if (!selfNeedsDisplay && !NS_EXTRA(NSView, self)->_hasDescendantNeedsDisplay)
+        return;
 
     rect = NSIntersectionRect(unionOfInvalidRects(self), rect);
 
-    if ([self needsDisplay])
+    if (selfNeedsDisplay)
         [self displayRectIgnoringOpacity: rect];
+
+    if (!NS_EXTRA(NSView, self)->_hasDescendantNeedsDisplay)
+        return;
 
     SubviewSnapshot snapshot;
     takeSubviewSnapshot(self, &snapshot);
@@ -4133,17 +4462,40 @@ display_subviews:
 }
 
 - (void) displayIfNeededIgnoringOpacity {
+    BOOL selfNeedsDisplay = [self needsDisplay];
+    if (!selfNeedsDisplay && !NS_EXTRA(NSView, self)->_hasDescendantNeedsDisplay)
+        return;
 
-    if ([self needsDisplay])
+    if (selfNeedsDisplay)
         [self displayRectIgnoringOpacity: unionOfInvalidRects(self)];
 
+    if (!NS_EXTRA(NSView, self)->_hasDescendantNeedsDisplay)
+        return;
+
+    if (![NSGraphicsContext inQuartzDebugMode])
+        NS_EXTRA(NSView, self)->_hasDescendantNeedsDisplay = NO;
+
+    BOOL stillDirty = NO;
+    BOOL completed = NO;
     SubviewSnapshot snapshot;
     takeSubviewSnapshot(self, &snapshot);
-    for (NSUInteger index = 0; index < snapshot.count; ++index) {
-        NSView *child = snapshot.views[index];
-        [child displayIfNeededIgnoringOpacity];
+    @try {
+        for (NSUInteger index = 0; index < snapshot.count; ++index) {
+            NSView *child = snapshot.views[index];
+            [child displayIfNeededIgnoringOpacity];
+            if (!stillDirty && child->_superview == self &&
+                (NS_EXTRA(NSView, child)->_needsDisplay ||
+                 NS_EXTRA(NSView, child)->_hasDescendantNeedsDisplay))
+                stillDirty = YES;
+        }
+        completed = YES;
+    } @finally {
+        releaseSubviewSnapshot(&snapshot);
+        if (!completed || stillDirty) {
+            NS_EXTRA(NSView, self)->_hasDescendantNeedsDisplay = YES;
+            markAncestorsHaveDirtyDescendant(self);
+        }
     }
-    releaseSubviewSnapshot(&snapshot);
 }
 
 - (void) displayRect: (NSRect) rect {
@@ -4167,58 +4519,116 @@ display_subviews:
     BOOL shouldFlush = NO;
 
     if ([self canDraw]) {
-        // This view must be locked/unlocked prior to drawing subviews otherwise
-        // gState changes may affect subviews.
-        [self lockFocus];
+        BOOL canSkipBitmapContext =
+                viewBeingPrinted == nil && _layer != nil &&
+                ![NSGraphicsContext inQuartzDebugMode] && !NSShowAllViews;
 
-        NSGraphicsContext *context = [NSGraphicsContext currentContext];
-        CGContextRef graphicsPort = [context graphicsPort];
-
-        shouldFlush = [context isDrawingToScreen];
-
-        CGContextClipToRect(graphicsPort, rect);
-
-        const NSRect *rects;
-        NSInteger rectsCount;
-        [self getRectsBeingDrawn: &rects count: &rectsCount];
-        // If there is only one rect, it's the visible rect - it's already
-        // clipped
-        if (rectsCount > 1 && !getenv("TOD_NOCLIP"))
-            CGContextClipToRects(graphicsPort, rects, rectsCount);
-
-        // A layer keeps its earlier contents (see -_lockFocusInContext:), so
-        // the part being redrawn starts out clear, as a new layer does.
-        if (_layer != nil && viewBeingPrinted == nil)
-            CGContextClearRect(graphicsPort, rect);
-
-        // [_window dirtyRect:[self convertRect:rect toView:nil]];
-        if ([NSGraphicsContext inQuartzDebugMode]) {
-            [[NSColor yellowColor] set];
-            NSRectFill(rect);
-        } else {
-            NSAppearance *previousAppearance = NSAppearanceBeginCurrentDrawing([self effectiveAppearance]);
+        if (canSkipBitmapContext && [self wantsUpdateLayer]) {
+            // Layer-updating views populate their layer in -updateLayer and
+            // never draw into a backing bitmap context.
+            shouldFlush = YES;
+            NSAppearance *previousAppearance =
+                    NSAppearanceBeginCurrentDrawing([self effectiveAppearance]);
             @try {
-                if (_layer != nil && [self wantsUpdateLayer]) {
-                    [self updateLayer];
-                    // A custom backing layer may implement -display (e.g. a Metal
-                    // blit layer). View invalidation must also invalidate that layer.
-                    // The backing layer AppKit made has no drawing of its own, and
-                    // displaying it would replace what -updateLayer set as contents.
-                    if (![_layer isKindOfClass: [NSViewBackingLayer class]])
-                        [_layer setNeedsDisplay];
-                }
-                else
-                    [self drawRect: rect];
+                [self updateLayer];
             } @finally {
                 NSAppearanceEndCurrentDrawing(previousAppearance);
             }
-            if (NSShowAllViews) {
-                [[self _borderColorForNSShowAllViews] set];
-                NSFrameRect(rect);
-            }
-        }
+        } else if (canSkipBitmapContext &&
+                   [self _viewDrawingBecomesLayerContents] &&
+                   [_layer contents] == nil &&
+                   viewUsesDefaultNoOpDrawRect(self)) {
+            // A layer-backed container inheriting NSView's empty -drawRect:
+            // with no existing contents draws nothing; leave layer.contents nil
+            // instead of allocating and snapshotting a full-frame clear bitmap.
+            shouldFlush = YES;
+        } else {
+            const NSRect *rects;
+            NSInteger rectsCount;
+            [self getRectsBeingDrawn: &rects count: &rectsCount];
 
-        [self unlockFocus];
+            // When redrawing the entire layer backing with no multi-rect clip or
+            // custom lockFocus/gstate hook, the fresh bitmap is already cleared, so
+            // skip copying the previous contents and clearing them right back out.
+            NSRect bounds = [self bounds];
+            Class viewClass = object_getClass(self);
+            BOOL canSkipPreviousCopy = (_layer != nil && viewBeingPrinted == nil &&
+                                        rectsCount <= 1 &&
+                                        NSContainsRect(rect, bounds) &&
+                                        bounds.size.width >= _frame.size.width &&
+                                        bounds.size.height >= _frame.size.height &&
+                                        class_getMethodImplementation(viewClass, @selector(lockFocus)) == defaultNSViewLockFocusIMP &&
+                                        class_getMethodImplementation(viewClass, @selector(_lockFocusInContext:)) == defaultNSViewLockFocusInContextIMP &&
+                                        class_getMethodImplementation(viewClass, @selector(setUpGState)) == defaultNSViewSetUpGStateIMP);
+
+            // This view must be locked/unlocked prior to drawing subviews otherwise
+            // gState changes may affect subviews.
+            BOOL previousDamageTracked = lockFocusDamageTracked;
+            lockFocusDamageTracked = YES;
+            BOOL skippedPreviousCopy = NO;
+            @try {
+                if (canSkipPreviousCopy) {
+                    LayerFullRedrawState saved = currentLayerFullRedraw;
+                    currentLayerFullRedraw.view = self;
+                    currentLayerFullRedraw.skippedCopy = NO;
+                    @try {
+                        [self lockFocus];
+                        skippedPreviousCopy = currentLayerFullRedraw.skippedCopy;
+                    } @finally {
+                        currentLayerFullRedraw = saved;
+                    }
+                } else {
+                    [self lockFocus];
+                }
+            } @finally {
+                lockFocusDamageTracked = previousDamageTracked;
+            }
+
+            NSGraphicsContext *context = [NSGraphicsContext currentContext];
+            CGContextRef graphicsPort = [context graphicsPort];
+
+            shouldFlush = [context isDrawingToScreen];
+            if (shouldFlush && context == [_window graphicsContext]) {
+                NSRect windowDirty = [self convertRect: rect toView: nil];
+                if (!NSIsEmptyRect(windowDirty))
+                    [_window dirtyRect: windowDirty];
+            }
+
+            CGContextClipToRect(graphicsPort, rect);
+
+            // If there is only one rect, it's the visible rect - it's already
+            // clipped
+            if (rectsCount > 1 && !getenv("TOD_NOCLIP"))
+                CGContextClipToRects(graphicsPort, rects, rectsCount);
+
+            // A layer keeps its earlier contents (see -_lockFocusInContext:), so
+            // the part being redrawn starts out clear, as a new layer does.
+            if (_layer != nil && viewBeingPrinted == nil && !skippedPreviousCopy)
+                CGContextClearRect(graphicsPort, rect);
+
+            // [_window dirtyRect:[self convertRect:rect toView:nil]];
+            if ([NSGraphicsContext inQuartzDebugMode]) {
+                [[NSColor yellowColor] set];
+                NSRectFill(rect);
+            } else {
+                NSAppearance *previousAppearance = NSAppearanceBeginCurrentDrawing([self effectiveAppearance]);
+                @try {
+                    if (_layer != nil && [self wantsUpdateLayer]) {
+                        [self updateLayer];
+                    }
+                    else
+                        [self drawRect: rect];
+                } @finally {
+                    NSAppearanceEndCurrentDrawing(previousAppearance);
+                }
+                if (NSShowAllViews) {
+                    [[self _borderColorForNSShowAllViews] set];
+                    NSFrameRect(rect);
+                }
+            }
+
+            [self unlockFocus];
+        }
 
         SubviewSnapshot snapshot;
         takeSubviewSnapshot(self, &snapshot);
@@ -4234,7 +4644,13 @@ display_subviews:
         releaseSubviewSnapshot(&snapshot);
 
         if (anySubviewShowsFocusRing(self)) {
-            [self lockFocus];
+            BOOL previousDamageTracked = lockFocusDamageTracked;
+            lockFocusDamageTracked = YES;
+            @try {
+                [self lockFocus];
+            } @finally {
+                lockFocusDamageTracked = previousDamageTracked;
+            }
             CGContextRef port = [[NSGraphicsContext currentContext] graphicsPort];
 
             CGContextClipToRect(port, rect);
@@ -4903,6 +5319,7 @@ static CGFloat backingScaleFactor(NSView *view) {
 }
 
 - (void) _subviewIntrinsicContentSizeDidChange: (NSView *) subview {
+    [[self superview] _subviewIntrinsicContentSizeDidChange: self];
 }
 
 - (NSArray *) constraints {
@@ -5152,21 +5569,32 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
 }
 
 // The part of this view that the superview's safe area leaves out, as insets from the visual edges of the view.
+// Each edge inherits the superview's inset for that edge, reduced by how far the view's frame lies inside the
+// superview's edge; a view that reaches or passes the edge inherits the whole inset. The overflow of a view past
+// the superview adds nothing, and the size of the view does not cap the inset.
+static CGFloat inheritedSafeAreaInset(CGFloat parentInset, CGFloat distanceInside) {
+    if (parentInset <= 0)
+        return 0;
+    return MAX(0, parentInset - MAX(0, distanceInside));
+}
+
 - (NSEdgeInsets) _safeAreaInsetsFromSuperview {
     NSView *superview = [self superview];
     if (superview == nil)
         return NSEdgeInsetsMake(0, 0, 0, 0);
 
-    NSRect bounds = [self bounds];
-    NSRect safe = [self convertRect: [superview safeAreaRect] fromView: superview];
-    CGFloat left = MIN(MAX(NSMinX(safe) - NSMinX(bounds), 0), NSWidth(bounds));
-    CGFloat right = MIN(MAX(NSMaxX(bounds) - NSMaxX(safe), 0), NSWidth(bounds));
-    CGFloat low = MIN(MAX(NSMinY(safe) - NSMinY(bounds), 0), NSHeight(bounds));
-    CGFloat high = MIN(MAX(NSMaxY(bounds) - NSMaxY(safe), 0), NSHeight(bounds));
-    // The top of a flipped view is at its low y end.
-    if ([self isFlipped])
-        return NSEdgeInsetsMake(low, left, high, right);
-    return NSEdgeInsetsMake(high, left, low, right);
+    NSEdgeInsets parentInsets = [superview safeAreaInsets];
+    NSRect frame = [superview convertRect: [self bounds] fromView: self];
+    NSRect superBounds = [superview bounds];
+    BOOL superFlipped = [superview isFlipped];
+
+    CGFloat left = inheritedSafeAreaInset(parentInsets.left, NSMinX(frame) - NSMinX(superBounds));
+    CGFloat right = inheritedSafeAreaInset(parentInsets.right, NSMaxX(superBounds) - NSMaxX(frame));
+    CGFloat top = inheritedSafeAreaInset(parentInsets.top,
+            superFlipped ? NSMinY(frame) - NSMinY(superBounds) : NSMaxY(superBounds) - NSMaxY(frame));
+    CGFloat bottom = inheritedSafeAreaInset(parentInsets.bottom,
+            superFlipped ? NSMaxY(superBounds) - NSMaxY(frame) : NSMinY(frame) - NSMinY(superBounds));
+    return NSEdgeInsetsMake(top, left, bottom, right);
 }
 
 // The documentation: the insets "reflect the superview's safe area plus any additional insets you specify". A window
@@ -5262,7 +5690,13 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
     if (NS_EXTRA(NSView, self)->_needsUpdateConstraints) {
         NS_EXTRA(NSView, self)->_needsUpdateConstraints = NO;
         NS_EXTRA(NSView, self)->_updateOnlyForIntrinsicSize = NO;
-        [self updateConstraints];
+        UpdatingView entry = {self, updatingViews};
+        updatingViews = &entry;
+        @try {
+            [self updateConstraints];
+        } @finally {
+            updatingViews = entry.outer;
+        }
     }
 }
 
@@ -5541,4 +5975,27 @@ static id anchorForView(NSView *view, Class anchorClass, NSLayoutAttribute attri
     configureLayerMask(self);
 }
 
+// Methods that are not in the public headers (the AppIntents glue that Apple Notes loads sends the getter to a view; without it
+// the call is an unrecognized selector and the program aborts). Observed on macOS 26.1 (black-box probe P36): NSView and every
+// subclass tried (plain, in a window, a window's content view, a custom subclass, NSTextView) respond to both methods and the
+// getter returns nil for a view that was never given a provider; NSWindow, NSViewController, NSResponder and NSApplication
+// respond to neither.
+// GUESS: the setter retains the provider and the getter returns it unchanged afterwards; the probe never set one.
+// Test: appkit-view-intelligence-provider.
+- (id) _internalAppIntentsIntelligenceProvider {
+    return NS_EXTRA(NSView, self)->_appIntentsIntelligenceProvider;
+}
+
+- (void) _setInternalAppIntentsIntelligenceProvider: (id) provider {
+    id old = NS_EXTRA(NSView, self)->_appIntentsIntelligenceProvider;
+
+    NS_EXTRA(NSView, self)->_appIntentsIntelligenceProvider = [provider retain];
+    [old release];
+}
+
 @end
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const NSOcclusionDetectionViewDidBecomeOccludedNotification = @"NSOcclusionDetectionViewDidBecomeOccluded";
+NSString *const NSOcclusionDetectionViewDidBecomeUnoccludedNotification = @"NSOcclusionDetectionViewDidBecomeUnoccluded";
+NSString *const NSViewDidChangeBackingScaleNotification = @"NSViewDidChangeBackingScaleNotification";

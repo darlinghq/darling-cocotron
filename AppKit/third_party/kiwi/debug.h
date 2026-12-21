@@ -6,6 +6,7 @@
 | The full license is in the file LICENSE, distributed with this software.
 |----------------------------------------------------------------------------*/
 #pragma once
+#include <cstddef>
 #include <iostream>
 #include <sstream>
 #include <vector>
@@ -31,7 +32,7 @@ public:
         out << std::endl;
         out << "Tableau" << std::endl;
         out << "-------" << std::endl;
-        dump(solver.m_rows, out);
+        dumpRows(solver, out);
         out << std::endl;
         out << "Infeasible" << std::endl;
         out << "----------" << std::endl;
@@ -52,13 +53,16 @@ public:
         out << std::endl;
     }
 
-    static void dump(const SolverImpl::RowMap &rows, std::ostream &out)
+    static void dumpRows(const SolverImpl &solver, std::ostream &out)
     {
-        for (const auto &rowPair : rows)
+        for (std::size_t rowIdx = 0; rowIdx < solver.m_rowById.size(); ++rowIdx)
         {
-            dump(rowPair.first, out);
+            if (solver.m_rowById[rowIdx] == nullptr)
+                continue;
+            Symbol sym(static_cast<Symbol::Type>(solver.m_rowTypeById[rowIdx]), rowIdx);
+            dump(sym, out);
             out << " | ";
-            dump(*rowPair.second, out);
+            dump(*solver.m_rowById[rowIdx], out);
         }
     }
 
