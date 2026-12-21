@@ -26,10 +26,11 @@
  * Transport. The host listens on a Unix stream socket and each application
  * connects to it (the application finds the socket's path in the environment
  * variable DARLING_POCKET_DISPLAY). Every message is a struct pocket_header
- * and then `size` bytes of payload, in the machine's byte order (both ends run
- * on the same device). The structs below have no padding, and the sizes are
+ * and then `size` bytes of payload (the limit POCKET_MAX_MESSAGE is on the
+ * payload, not on header plus payload), in the machine's byte order (both ends
+ * run on the same device). The structs below have no padding, and the sizes are
  * checked at compile time, so a 32-bit and a 64-bit process agree on them.
- * A message longer than POCKET_MAX_MESSAGE, or a payload shorter than its
+ * A payload longer than POCKET_MAX_MESSAGE, or a payload shorter than its
  * struct, is a broken peer: the receiver closes the connection. Unknown
  * message types are ignored, so a newer peer can add messages.
  *
@@ -39,6 +40,12 @@
  * accept the version in POCKET_HELLO closes the connection. The application
  * waits up to ten seconds for the first POCKET_SCREEN; without it the backend
  * does not start and AppKit tries the next one.
+ *
+ * Bounds. The receiver checks every size before it uses it. For POCKET_KEY,
+ * pocket_key.length <= size - 16 (sizeof(struct pocket_key)). POCKET_ORDER
+ * needs size % 4 == 0. POCKET_BUFFER needs stride >= width * 4 (BGRA is 4
+ * bytes a pixel) and stride * height (computed in 64 bits) <= the size of the descriptor's file,
+ * checked before the file is mapped.
  *
  * Windows. The application describes each window with POCKET_WINDOW (again
  * whenever it moves, resizes, changes level or is shown or hidden), and gives
@@ -131,7 +138,7 @@ enum {
 
 struct pocket_hello {
     uint32_t version; // POCKET_PROTOCOL_VERSION
-    uint32_t pid;
+    uint32_t pid; // the application's own getpid(): a Darwin pid under Darling, not the host's Linux pid
 };
 
 struct pocket_window_id {
