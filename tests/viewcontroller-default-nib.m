@@ -1,5 +1,6 @@
-// Standalone AppKit regression: a view controller with a nil nibName loads the nib named after its class, and a
-// missing nib, named or not, raises NSInternalInconsistencyException.
+// Standalone AppKit regression: a view controller with a nil nibName loads the nib named after its class (for a
+// module-qualified Swift-style class name "Mod.Foo", the nib "Foo"), and a missing nib, named or not, raises
+// NSInternalInconsistencyException.
 // usage: viewcontroller-default-nib DIRECTORY_CONTAINING_DefaultNibViewController.nib
 #import <AppKit/AppKit.h>
 #include <stdio.h>
@@ -43,10 +44,17 @@ int main(int argc, char **argv) {
         Class qualified = objc_allocateClassPair([NSViewController class], "Mod.DefaultNibViewController", 0);
         objc_registerClassPair(qualified);
         NSViewController *swiftLike = [[qualified alloc] initWithNibName: nil bundle: bundle];
-        expect([swiftLike view] != nil && NSEqualSizes([[swiftLike view] frame].size, NSMakeSize(320, 200)),
+        expect([swiftLike nibName] == nil, "nibName stays nil for the module-qualified class");
+        NSView *swiftView = nil;
+        @try {
+            swiftView = [swiftLike view];
+        } @catch (NSException *exception) {
+            printf("exception: %s\n", [[exception reason] UTF8String]);
+        }
+        expect(swiftView != nil && NSEqualSizes([swiftView frame].size, NSMakeSize(320, 200)),
                "Mod.DefaultNibViewController loads DefaultNibViewController.nib");
 
-        // An explicit nibName is used as given, whatever the class is called.
+        // Guard for unchanged behaviour: an explicit nibName is used as given, whatever the class is called.
         NoNibViewController *explicit = [[NoNibViewController alloc] initWithNibName: @"DefaultNibViewController"
                                                                               bundle: bundle];
         expect([explicit view] != nil && NSEqualSizes([[explicit view] frame].size, NSMakeSize(320, 200)),
@@ -54,13 +62,18 @@ int main(int argc, char **argv) {
 
         Class qualifiedMissing = objc_allocateClassPair([NSViewController class], "Mod.NoNibViewController", 0);
         objc_registerClassPair(qualifiedMissing);
-        NSString *qraised = nil;
+        NSString *qraised = nil, *qreason = nil;
         @try {
             [[[qualifiedMissing alloc] initWithNibName: nil bundle: bundle] view];
         } @catch (NSException *exception) {
             qraised = [exception name];
+            qreason = [exception reason];
         }
         expect([qraised isEqual: NSInternalInconsistencyException], "Mod.NoNibViewController with no nib raises");
+        // The reason prints [self class], which is the full "Mod.NoNibViewController" either way, so this cannot
+        // tell a stripped lookup from an unstripped one; it only checks the message still names the class.
+        expect([qreason rangeOfString: @"NoNibViewController"].location != NSNotFound,
+               "the reason names NoNibViewController");
 
         NoNibViewController *missing = [[NoNibViewController alloc] initWithNibName: nil bundle: bundle];
         NSString *raised = nil, *reason = nil;
