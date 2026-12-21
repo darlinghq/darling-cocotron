@@ -1,6 +1,7 @@
 #import <Onyx2D/O2Defines_FreeType.h>
 #import <Onyx2D/O2Font.h>
 #import <Foundation/NSDictionary.h>
+#import <Foundation/NSIndexSet.h>
 
 #ifdef FREETYPE_PRESENT
 
@@ -100,6 +101,10 @@ typedef enum {
 // Adds a font file (or a directory of them) at a guest path to the fonts that
 // names resolve to in this process.
 O2FontRegistrationResult O2FontRegisterFontFile(NSString *path);
+
+/* Removes files that O2FontRegisterFontFile added, given by any path to them; they need not exist any more.
+ * Returns the indexes of the paths that were not registered. */
+NSIndexSet *O2FontUnregisterFontFiles(NSArray *paths);
 
 /* Makes a font that was created from font data (O2FontCreateWithDataProvider) resolve by its PostScript
  * name and its full name, compared without regard to case, in O2FontCreateWithFontName for the rest of the
