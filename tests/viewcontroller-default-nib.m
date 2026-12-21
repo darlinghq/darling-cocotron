@@ -3,6 +3,7 @@
 // usage: viewcontroller-default-nib DIRECTORY_CONTAINING_DefaultNibViewController.nib
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#import <objc/runtime.h>
 
 @interface DefaultNibViewController : NSViewController
 @end
@@ -37,6 +38,29 @@ int main(int argc, char **argv) {
         expect([controller nibName] == nil, "nibName stays nil");
         expect([controller view] != nil && NSEqualSizes([[controller view] frame].size, NSMakeSize(320, 200)),
                "view loads from DefaultNibViewController.nib");
+
+        // A Swift-style module-qualified class name looks up the nib named after the class alone.
+        Class qualified = objc_allocateClassPair([NSViewController class], "Mod.DefaultNibViewController", 0);
+        objc_registerClassPair(qualified);
+        NSViewController *swiftLike = [[qualified alloc] initWithNibName: nil bundle: bundle];
+        expect([swiftLike view] != nil && NSEqualSizes([[swiftLike view] frame].size, NSMakeSize(320, 200)),
+               "Mod.DefaultNibViewController loads DefaultNibViewController.nib");
+
+        // An explicit nibName is used as given, whatever the class is called.
+        NoNibViewController *explicit = [[NoNibViewController alloc] initWithNibName: @"DefaultNibViewController"
+                                                                              bundle: bundle];
+        expect([explicit view] != nil && NSEqualSizes([[explicit view] frame].size, NSMakeSize(320, 200)),
+               "an explicit nibName loads that nib");
+
+        Class qualifiedMissing = objc_allocateClassPair([NSViewController class], "Mod.NoNibViewController", 0);
+        objc_registerClassPair(qualifiedMissing);
+        NSString *qraised = nil;
+        @try {
+            [[[qualifiedMissing alloc] initWithNibName: nil bundle: bundle] view];
+        } @catch (NSException *exception) {
+            qraised = [exception name];
+        }
+        expect([qraised isEqual: NSInternalInconsistencyException], "Mod.NoNibViewController with no nib raises");
 
         NoNibViewController *missing = [[NoNibViewController alloc] initWithNibName: nil bundle: bundle];
         NSString *raised = nil, *reason = nil;
