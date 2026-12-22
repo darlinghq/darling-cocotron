@@ -8,6 +8,7 @@ typedef struct __CTFontCollection* CTMutableFontCollectionRef;
 typedef CFComparisonResult (*CTFontCollectionSortDescriptorsCallback)(CTFontDescriptorRef first, CTFontDescriptorRef second, void *refCon);
 
 CORETEXT_EXPORT const CFStringRef kCTFontCollectionRemoveDuplicatesOption;
+CORETEXT_EXPORT const CFStringRef kCTFontCollectionIncludeDisabledFontsOption;
 
 CORETEXT_EXPORT CFTypeID CTFontCollectionGetTypeID(void);
 CORETEXT_EXPORT CTFontCollectionRef CTFontCollectionCreateFromAvailableFonts(CFDictionaryRef options);
