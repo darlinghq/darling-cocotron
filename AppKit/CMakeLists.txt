@@ -288,6 +288,7 @@ set(AppKit_sources
 
 	NSTableColumn.m
 	NSTextField.m
+	NSTextInsertionIndicator.m
 
 	NSEvent.subproj/NSEvent_periodic.m
 	NSEvent.subproj/NSEvent_mouse.m

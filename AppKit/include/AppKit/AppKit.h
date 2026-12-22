@@ -230,6 +230,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTextField.h>
 #import <AppKit/NSTextFieldCell.h>
 #import <AppKit/NSTextFinder.h>
+#import <AppKit/NSTextInsertionIndicator.h>
 #import <AppKit/NSTextList.h>
 #import <AppKit/NSTextAlternatives.h>
 #import <AppKit/NSTextStorage.h>
