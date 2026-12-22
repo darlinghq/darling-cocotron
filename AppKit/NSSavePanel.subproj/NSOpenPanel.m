@@ -27,6 +27,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) _setFilename: (NSString *) filename;
 - (NSArray *) _selectedPaths;
 - (void) _setAcceptedPaths: (NSArray *) paths;
+- (id) resetToDefaultValues;
 @end
 
 @implementation NSOpenPanel
