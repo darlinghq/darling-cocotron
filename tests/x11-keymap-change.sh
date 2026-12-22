@@ -30,11 +30,14 @@ awk '/if \(event->type == _xkbEventBase\)/ { on = 1 } /else if \(X11RandRHandleL
 [ -s "$temp/select.inc" ] && [ -s "$temp/xkb.inc" ] || { echo "FAIL: the keymap code was not found in $source"; exit 1; }
 cc -Wall -Wno-deprecated-declarations -I"$temp" "$root/tests/x11-keymap-change.c" -lX11 -lXtst -o "$temp/probe"
 
-Xvfb -displayfd 3 -noreset -nolisten tcp -screen 0 640x480x24 3> "$temp/display" > "$temp/xvfb.log" 2>&1 &
+# not -displayfd: it can take the number of a running desktop
+number=200
+while [ -e /tmp/.X$number-lock ] || [ -e /tmp/.X11-unix/X$number ]; do number=$((number + 1)); done
+Xvfb :$number -noreset -nolisten tcp -screen 0 640x480x24 > "$temp/xvfb.log" 2>&1 &
 server=$!
-for _ in $(seq 100); do [ -s "$temp/display" ] && break; sleep 0.1; done
-[ -s "$temp/display" ] || { echo "FAIL: Xvfb did not start"; cat "$temp/xvfb.log"; exit 1; }
-export DISPLAY=:$(cat "$temp/display")
+for _ in $(seq 100); do [ -S /tmp/.X11-unix/X$number ] && break; sleep 0.1; done
+[ -S /tmp/.X11-unix/X$number ] && kill -0 $server || { echo "FAIL: Xvfb did not start"; cat "$temp/xvfb.log"; exit 1; }
+export DISPLAY=:$number
 
 status=0
 "$temp/probe" xkb || status=1
