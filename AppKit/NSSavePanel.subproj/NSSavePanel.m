@@ -18,6 +18,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <AppKit/NSAlert.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSDisplay.h>
 #import "DarlingPortalFileChooser.h"
@@ -394,6 +395,28 @@ static NSString *extensionForAllowedType(NSString *type) {
     return YES;
 }
 
+// The question to ask before ending with a name that is taken, nil when it is free. The link itself is looked
+// at, so a dangling symbolic link counts as taken. Cancel comes first, which makes it the default.
+- (NSAlert *) _replaceQuestionForPath: (NSString *) path {
+    if ([[NSFileManager defaultManager] attributesOfItemAtPath: path error: NULL] == nil)
+        return nil;
+    NSBundle *bundle = [NSBundle bundleForClass: [NSSavePanel class]];
+    NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+    [alert setMessageText: [NSString stringWithFormat:
+                    NSLocalizedStringFromTableInBundle(
+                            @"“%@” already exists. Do you want to replace it?", nil, bundle,
+                            @"The save panel's question about a name that is taken"),
+                    [path lastPathComponent]]];
+    [alert setInformativeText: NSLocalizedStringFromTableInBundle(
+                                       @"Replacing it will overwrite its current contents.", nil, bundle,
+                                       @"The explanation under the save panel's replace question")];
+    [alert addButtonWithTitle: NSLocalizedStringFromTableInBundle(
+                                       @"Cancel", nil, bundle, @"Do not replace the file")];
+    [alert addButtonWithTitle: NSLocalizedStringFromTableInBundle(
+                                       @"Replace", nil, bundle, @"Replace the file")];
+    return alert;
+}
+
 - (IBAction) _selectFile: (id) sender {
     if (_nameField == nil) {
         NSArray *paths = [self _acceptablePaths];
@@ -411,6 +434,10 @@ static NSString *extensionForAllowedType(NSString *type) {
             return;
         [self _setAcceptedPaths: paths];
     } else {
+        // Another OK while a sheet of the panel, such as the replace question, is up does nothing.
+        // (A panel that is itself a sheet run as a modal panel has itself as its attached sheet.)
+        if ([self attachedSheet] != nil && [self attachedSheet] != self)
+            return;
         NSString *name = [self nameFieldStringValue];
         if ([name length] == 0) {
             NSURL *folder = [[_NSSavePanelNavigation navigationForPanel: self]
@@ -433,13 +460,32 @@ static NSString *extensionForAllowedType(NSString *type) {
                         [self _nameWithAllowedExtension: [path lastPathComponent]]];
         if (![self _validatePaths: [NSArray arrayWithObject: target]])
             return;
+        NSAlert *question = [self _replaceQuestionForPath: target];
+        if (question != nil) {
+            [question beginSheetModalForWindow: self
+                             completionHandler: ^(NSModalResponse answer) {
+                if (answer == NSAlertSecondButtonReturn) {
+                    [self _setFilename: target];
+                    [self _endWithCode: NSOKButton];
+                }
+            }];
+            return;
+        }
         [self _setFilename: target];
     }
 
     [self _endWithCode: NSOKButton];
 }
 
+// A question still up is closed unanswered, so that it cannot accept a panel that has ended.
+- (void) _endAttachedSheet {
+    NSWindow *sheet = [self attachedSheet];
+    if (sheet != nil && sheet != self)
+        [NSApp endSheet: sheet returnCode: NSCancelButton];
+}
+
 - (IBAction) _cancel: (id) sender {
+    [self _endAttachedSheet];
     [self _endWithCode: NSCancelButton];
 }
 
@@ -611,6 +657,8 @@ static NSString *extensionForAllowedType(NSString *type) {
         [self center];
         [_nameField selectText: self];
         res = [NSApp runModalForWindow: self];
+        // The app can stop the modal loop while the question is up.
+        [self _endAttachedSheet];
         [self close];
     }
     return res;

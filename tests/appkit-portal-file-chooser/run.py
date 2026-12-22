@@ -164,6 +164,19 @@ check("s'current_name':<s'Report'>" in log and "s'accept_label':<s'Export'>" in 
 check(result(out) == (1, ["/Volumes/SystemRoot/tmp/out.txt"]), "the save result gets the allowed extension: %r" % (result(out),))
 s.close()
 
+# The extension makes a name the dialog never saw: ask when it is taken, and only then.
+taken = os.path.join(work, "taken.txt")
+open(taken, "w").close()
+for name, returned, answer, asks, expected in (
+        ("replace-no", "taken", "Cancel", True, (0, [])),
+        ("replace-yes", "taken", "Replace", True, (1, ["/Volumes/SystemRoot" + taken])),
+        ("replace-same", "taken.txt", "Cancel", False, (1, ["/Volumes/SystemRoot" + taken]))):
+    s = Scenario(name, ["0", "file://" + os.path.join(work, returned)])
+    out = s.run("save-replace", "domain", answer)
+    check(("QUESTION" in out) == asks and result(out) == expected,
+          "%s: the portal returns %s: %r" % (name, returned, result(out)))
+    s.close()
+
 # Sheet: on X11 the parent window is the sheet's window as x11:<id>; Wayland has
 # no handle to give yet. The call returns at once.
 s = Scenario("sheet", URIS)

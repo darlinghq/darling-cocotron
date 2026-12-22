@@ -25,6 +25,7 @@
 #import "DarlingPortalFileChooser.h"
 #import <CoreGraphics/DarlingFileURIList.h>
 #import <AppKit/NSDBusMenu.h>
+#import <AppKit/NSAlert.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSBox.h>
 #import <AppKit/NSButton.h>
@@ -61,6 +62,7 @@ static NSString *const HostRoot = @"/Volumes/SystemRoot";
 
 @interface NSSavePanel (DarlingPortalPrivate)
 - (NSString *) _nameWithAllowedExtension: (NSString *) name;
+- (NSAlert *) _replaceQuestionForPath: (NSString *) path;
 - (void) _setFilename: (NSString *) filename;
 - (void) _setAcceptedPaths: (NSArray *) paths;
 @end
@@ -1117,10 +1119,21 @@ static unsigned long long requestCounter;
                 NSString *path = [paths objectAtIndex: 0];
                 // The portal returns the name as typed; the panel adds the first
                 // allowed extension, like its own.
-                [_panel _setFilename: [[path stringByDeletingLastPathComponent]
-                                              stringByAppendingPathComponent:
-                                                      [_panel _portalNameWithRequiredExtension:
-                                                                      [path lastPathComponent]]]];
+                NSString *name = [_panel _portalNameWithRequiredExtension: [path lastPathComponent]];
+                NSString *target = [[path stringByDeletingLastPathComponent]
+                        stringByAppendingPathComponent: name];
+                // The dialog could only confirm replacing the name it returned.
+                NSAlert *question = [name isEqualToString: [path lastPathComponent]]
+                                            ? nil
+                                            : [_panel _replaceQuestionForPath: target];
+                if (question != nil) {
+                    // The answer is in: nothing more is read while the question runs its own loop.
+                    [self invalidate];
+                    if ([question runModal] != NSAlertSecondButtonReturn)
+                        response = NSCancelButton;
+                }
+                if (response == NSOKButton)
+                    [_panel _setFilename: target];
             }
         }
     }
