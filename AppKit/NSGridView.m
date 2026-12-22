@@ -20,9 +20,12 @@
 #import <AppKit/NSGridView.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSException.h>
+#import <AppKit/NSLayoutGuide.h>
+#import "NSLayoutConstraintInternal.h"
 #import "NSViewLayoutInternal.h"
 #import <objc/runtime.h>
 #include <float.h>
+#include <pthread.h>
 
 // QUIRK: the constant is the smallest positive normalized float. The documentation names it but
 // not its value. Evidence: black-box observation of the constant, and of the width and height of
@@ -33,7 +36,14 @@ const CGFloat NSGridViewSizeForContent = FLT_MIN;
 
 @interface NSGridView ()
 - (void) _arrangementChanged;
+- (void) _arrangementChanged: (unsigned) settles;
+- (void) _cellChanged: (NSGridCell *) cell settlesX: (BOOL) settlesX;
+- (BOOL) _isCellHidden: (NSGridCell *) cell;
+- (void) _hideOrShowContentOfLine: (id) line;
 @end
+
+// What a change settles (-_settle:), also the stale axes in _settleState with its other bits.
+enum { GridSettlesX = 1, GridSettlesY = 2, GridSettlesBoth = 3, GridLaidOut = 4, GridKeepsFirstLayoutStale = 8, GridAddingConstraint = 16 };
 
 @interface NSGridCell ()
 - (void) _setRow: (NSGridRow *) row column: (NSGridColumn *) column;
@@ -41,18 +51,24 @@ const CGFloat NSGridViewSizeForContent = FLT_MIN;
 - (NSInteger) _rowSpan;
 - (void) _setColumnSpan: (NSInteger) columnSpan rowSpan: (NSInteger) rowSpan;
 - (void) _dropContent;
+- (void) _checkNotHeldByAnotherCell: (NSView *) view grid: (NSGridView *) grid;
+- (BOOL) _emptyAtFirstLayout;
+- (void) _setEmptyAtFirstLayout: (BOOL) flag;
+- (NSLayoutGuide *) _areaGuide;
 @end
 
-// What the grid view remembers per cell, until its content view changes (see NaturalSize): the size it took and the size it gave.
-static const char naturalSizesKey;
+// pthread_once, not dispatch_once: AppKit is also built by GCC (the ppc slice), which has no blocks, and
+// +[NSGridCell emptyContentView] is public API an app may call from any thread.
+static NSView *emptyContentView;
+static pthread_once_t emptyContentViewOnce = PTHREAD_ONCE_INIT;
+
+static void MakeEmptyContentView(void) {
+    emptyContentView = [[NSView alloc] initWithFrame: NSZeroRect];
+}
 
 static NSView *EmptyContentView(void) {
-    static NSView *view;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        view = [[NSView alloc] initWithFrame: NSZeroRect];
-    });
-    return view;
+    pthread_once(&emptyContentViewOnce, MakeEmptyContentView);
+    return emptyContentView;
 }
 
 @interface NSGridView ()
@@ -62,11 +78,22 @@ static NSView *EmptyContentView(void) {
 @interface NSGridRow ()
 - (NSMutableArray *) _cells;
 - (void) _setGridView: (NSGridView *) gridView;
+- (NSLayoutGuide *) _guide;
 @end
 
 @interface NSGridColumn ()
 - (void) _setGridView: (NSGridView *) gridView;
+- (NSLayoutGuide *) _guide;
 @end
+
+// The line's private layout guide (not in the grid view's layoutGuides), kept as long as the line.
+static NSLayoutGuide *LineGuide(NSLayoutGuide **guide, NSGridView *gridView) {
+    if (*guide == nil) {
+        *guide = [[NSLayoutGuide alloc] init];
+        [*guide setOwningView: gridView];
+    }
+    return *guide;
+}
 
 static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
     if (index < 0 || index >= count)
@@ -93,19 +120,30 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
     return self;
 }
 
+// The keys of a cell's archive are not documented, so only the content view is archived, under a key of
+// Darling's own; a decoded cell has no row or column. The grid view does not archive its cells, so a
+// whole-grid archive holds each content view once, as a subview.
 - (instancetype) initWithCoder: (NSCoder *) coder {
-    (void) coder;
-    return [self init];
+    if ((self = [self init]) != nil)
+        _contentView = [[coder decodeObjectForKey: @"DarlingGridCellContentView"] retain];
+    return self;
 }
 
 - (void) encodeWithCoder: (NSCoder *) coder {
-    (void) coder;
+    if (_contentView != nil && _contentView != EmptyContentView())
+        [coder encodeObject: _contentView forKey: @"DarlingGridCellContentView"];
 }
 
 - (void) dealloc {
     [_contentView release];
     [_customPlacementConstraints release];
+    [_areaGuide release];
     [super dealloc];
+}
+
+// A merged cell's area, kept as long as the cell, as a constraint the app keeps may name it.
+- (NSLayoutGuide *) _areaGuide {
+    return LineGuide(&_areaGuide, [_row gridView]);
 }
 
 - (void) _setRow: (NSGridRow *) row column: (NSGridColumn *) column {
@@ -130,61 +168,92 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
     NSView *old = _contentView;
 
     _contentView = nil;
-    // A view the grid view hid, and what it remembered of the view, go with the view.
-    if (_hiddenByGrid)
-        [old setHidden: NO];
-    _hiddenByGrid = NO;
-    objc_setAssociatedObject(self, &naturalSizesKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (old != EmptyContentView() && [old superview] == [_row gridView])
-        [old removeFromSuperview];
+    // The view stays a subview of the grid view, as macOS leaves it, with whatever hidden state it has.
     [old release];
 }
 
-// A grid view's cell holds the views that are its direct subviews; a view inside a content view
-// is not one.
-- (BOOL) _isContentOfAnotherCell: (NSView *) view {
-    NSView *parent = [view superview];
-    NSGridCell *owner = [parent isKindOfClass: [NSGridView class]] ? [(NSGridView *) parent cellForView: view] : nil;
+// A view of this grid view that another cell holds, or one inside that cell's content view, cannot
+// be taken. A view held by a cell of another grid view is taken from it (its cell goes empty).
+- (void) _checkNotHeldByAnotherCell: (NSView *) view grid: (NSGridView *) grid {
+    NSGridCell *owner = [grid cellForView: view];
 
-    return owner != nil && owner != self && [owner contentView] == view;
+    if (owner != nil && owner != self)
+        [NSException raise: NSInvalidArgumentException
+                    format: @"Error: content view %@ is already being managed by GridView cell %p.  This is not supported.", view, owner];
+
+    NSGridView *source = [[view superview] isKindOfClass: [NSGridView class]] ? (NSGridView *) [view superview] : nil;
+    NSGridCell *taken = source != grid ? [source cellForView: view] : nil;
+
+    if (taken != nil) {
+        [taken _dropContent];
+        [source _arrangementChanged];
+    }
 }
 
 // The empty content view stands for "no content": it is never made a subview.
 - (void) setContentView: (NSView *) view {
     NSGridView *grid = [_row gridView];
+    BOOL filling = _contentView == nil, real = view != nil && view != EmptyContentView();
 
     if (view == _contentView)
         return;
-    if ([self _isContentOfAnotherCell: view])
-        [NSException raise: NSInvalidArgumentException format: @"%@ is the content view of another cell", view];
+    // The cell is already empty when the check raises, as on macOS.
     [self _dropContent];
-    _contentView = [view retain];
-    if (view != nil && view != EmptyContentView() && grid != nil && [view superview] != grid)
-        [grid addSubview: view];
-    [grid _arrangementChanged];
+    @try {
+        if (view != nil && view != EmptyContentView() && grid != nil)
+            [self _checkNotHeldByAnotherCell: view grid: grid];
+        _contentView = [view retain];
+        if (view != nil && view != EmptyContentView() && grid != nil) {
+            if ([view superview] != grid)
+                [grid addSubview: view];
+            // The grid view places its content views with constraints (macOS 26.1, X57: 0 after adding).
+            [view setTranslatesAutoresizingMaskIntoConstraints: NO];
+            // A view put into a hidden line is hidden at once and shown with the line (X43 p10-out:6-7).
+            if ([grid _isCellHidden: self])
+                [view setHidden: YES];
+            _emptyAtFirstLayout = NO;
+        }
+    } @finally {
+        // Filling an empty cell settles x (X61 T:8, T:18), replacing a view does not (X59 R:72); emptying is unprobed.
+        [grid _cellChanged: self settlesX: filling || !real];
+    }
+}
+
+- (BOOL) _emptyAtFirstLayout {
+    return _emptyAtFirstLayout;
+}
+
+- (void) _setEmptyAtFirstLayout: (BOOL) flag {
+    _emptyAtFirstLayout = flag;
 }
 
 - (void) setXPlacement: (NSGridCellPlacement) placement {
     _xPlacement = placement;
-    [[_row gridView] _arrangementChanged];
+    [[_row gridView] _cellChanged: self settlesX: placement != NSGridCellPlacementCenter];
 }
 
 - (void) setYPlacement: (NSGridCellPlacement) placement {
     _yPlacement = placement;
-    [[_row gridView] _arrangementChanged];
+    [[_row gridView] _cellChanged: self settlesX: YES];
 }
 
 - (void) setRowAlignment: (NSGridRowAlignment) alignment {
     _rowAlignment = alignment;
-    [[_row gridView] _arrangementChanged];
+    [[_row gridView] _cellChanged: self settlesX: YES];
 }
 
-// Stored and returned; the grid view places content views by frames and does not install them.
+// Stored as given, whatever they name; activated at the next update (see -_activateCustomsOfCell:), and the ones
+// left out deactivated at once (X70 chk-out:5).
 - (void) setCustomPlacementConstraints: (NSArray *) constraints {
+    constraints = constraints ? constraints : [NSArray array];
     if (constraints == _customPlacementConstraints)
         return;
+    for (NSLayoutConstraint *old in _customPlacementConstraints)
+        if ([constraints indexOfObjectIdenticalTo: old] == NSNotFound)
+            [old setActive: NO];
     [_customPlacementConstraints release];
-    _customPlacementConstraints = [(constraints ? constraints : @[]) copy];
+    _customPlacementConstraints = [constraints copy];
+    [[_row gridView] _arrangementChanged];
 }
 
 @end
@@ -214,7 +283,12 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
 
 - (void) dealloc {
     [_cells release];
+    [_guide release];
     [super dealloc];
+}
+
+- (NSLayoutGuide *) _guide {
+    return LineGuide(&_guide, _gridView);
 }
 
 - (void) _setGridView: (NSGridView *) gridView {
@@ -245,7 +319,7 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
 
 - (void) setRowAlignment: (NSGridRowAlignment) alignment {
     _rowAlignment = alignment;
-    [_gridView _arrangementChanged];
+    [_gridView _arrangementChanged: alignment == NSGridRowAlignmentFirstBaseline || alignment == NSGridRowAlignmentLastBaseline ? GridSettlesX : GridSettlesBoth];
 }
 
 - (void) setHeight: (CGFloat) height {
@@ -255,7 +329,7 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
 
 - (void) setTopPadding: (CGFloat) padding {
     _topPadding = padding;
-    [_gridView _arrangementChanged];
+    [_gridView _arrangementChanged: GridSettlesX];
 }
 
 - (void) setBottomPadding: (CGFloat) padding {
@@ -265,7 +339,8 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
 
 - (void) setHidden: (BOOL) hidden {
     _hidden = hidden;
-    [_gridView _arrangementChanged];
+    [_gridView _hideOrShowContentOfLine: self];
+    [_gridView _arrangementChanged: hidden ? GridSettlesX : GridSettlesBoth];
 }
 
 @end
@@ -290,8 +365,17 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
     (void) coder;
 }
 
+- (void) dealloc {
+    [_guide release];
+    [super dealloc];
+}
+
 - (void) _setGridView: (NSGridView *) gridView {
     _gridView = gridView;
+}
+
+- (NSLayoutGuide *) _guide {
+    return LineGuide(&_guide, _gridView);
 }
 
 - (NSInteger) numberOfCells {
@@ -314,12 +398,12 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
 
 - (void) setWidth: (CGFloat) width {
     _width = width;
-    [_gridView _arrangementChanged];
+    [_gridView _arrangementChanged: GridSettlesY];
 }
 
 - (void) setLeadingPadding: (CGFloat) padding {
     _leadingPadding = padding;
-    [_gridView _arrangementChanged];
+    [_gridView _arrangementChanged: GridSettlesY];
 }
 
 - (void) setTrailingPadding: (CGFloat) padding {
@@ -329,7 +413,8 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
 
 - (void) setHidden: (BOOL) hidden {
     _hidden = hidden;
-    [_gridView _arrangementChanged];
+    [_gridView _hideOrShowContentOfLine: self];
+    [_gridView _arrangementChanged: hidden ? GridSettlesY : GridSettlesBoth];
 }
 
 @end
@@ -338,100 +423,10 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
 // alignment (1) and 6 points of row and column spacing; those of a new row, column and cell read
 // inherited (0). The documentation gives no defaults. Evidence: black-box observation of the
 // properties of a new grid view, row, column and cell on macOS 26.1 (tier 2; probe P21 of the
-// research notes). Where cells land for those values is implemented from the documented meaning of
-// the placements, not observed.
-// Test: tests/appkit-grid-view.m (testDefaults, quirk defaults), tests/appkit-grid-view-layout.m
-// (testSizesAndPlacements, cells sit at the top of their row)
+// research notes).
+// Test: tests/appkit-grid-view.m (testDefaults, quirk defaults)
 static const CGFloat DefaultSpacing = 6;
 
-// The sizes and positions of a grid view's columns and rows, in a coordinate system whose origin is
-// the grid view's top-leading corner: the content box of each visible column and row, the size of
-// them all, and for each row the baseline extents of its baseline-aligned cells.
-typedef struct {
-    NSInteger columns, rows;
-    CGFloat *width, *height, *left, *top;
-    CGFloat *firstAscent, *firstDescent, *lastAscent, *lastDescent;
-    BOOL *columnVisible, *rowVisible;
-    NSSize size;
-} GridMetrics;
-
-static void GridMetricsInit(GridMetrics *m, NSInteger columns, NSInteger rows) {
-    NSInteger total = 4 * columns + 8 * rows;
-
-    m->columns = columns;
-    m->rows = rows;
-    m->width = calloc(total + 1, sizeof(CGFloat));
-    m->left = m->width + columns;
-    m->height = m->left + columns;
-    m->top = m->height + rows;
-    m->firstAscent = m->top + rows;
-    m->firstDescent = m->firstAscent + rows;
-    m->lastAscent = m->firstDescent + rows;
-    m->lastDescent = m->lastAscent + rows;
-    m->columnVisible = calloc(columns + rows + 1, sizeof(BOOL));
-    m->rowVisible = m->columnVisible + columns;
-    m->size = NSZeroSize;
-}
-
-static void GridMetricsFree(GridMetrics *m) {
-    free(m->width);
-    free(m->columnVisible);
-}
-
-static NSGridCellPlacement ResolvePlacement(NSGridCellPlacement cell, NSGridCellPlacement line, NSGridCellPlacement grid,
-                                            NSGridCellPlacement fallback) {
-    if (cell != NSGridCellPlacementInherited)
-        return cell;
-    if (line != NSGridCellPlacementInherited)
-        return line;
-    return grid != NSGridCellPlacementInherited ? grid : fallback;
-}
-
-static NSGridRowAlignment ResolveAlignment(NSGridCell *cell, NSGridRow *row, NSGridRowAlignment grid) {
-    if ([cell rowAlignment] != NSGridRowAlignmentInherited)
-        return [cell rowAlignment];
-    if ([row rowAlignment] != NSGridRowAlignmentInherited)
-        return [row rowAlignment];
-    return grid != NSGridRowAlignmentInherited ? grid : NSGridRowAlignmentNone;
-}
-
-// What a view would take on its own: its intrinsic size, or for a dimension without one the frame
-// the view had before the grid view first set it (a view's frame says nothing else once the grid view
-// has stretched it). The grid view remembers, per cell and content view, the size it took and the size it gave.
-static NSSize NaturalSize(NSGridCell *cell) {
-    NSView *view = [cell contentView];
-    NSSize intrinsic = [view intrinsicContentSize], frame = [view frame].size;
-    NSValue *remembered = objc_getAssociatedObject(cell, &naturalSizesKey);
-    NSRect sizes = remembered ? [remembered rectValue] : NSZeroRect;
-    CGFloat width = intrinsic.width != NSViewNoIntrinsicMetric ? intrinsic.width
-                    : remembered && frame.width == sizes.size.width ? sizes.origin.x : frame.width;
-    CGFloat height = intrinsic.height != NSViewNoIntrinsicMetric ? intrinsic.height
-                     : remembered && frame.height == sizes.size.height ? sizes.origin.y : frame.height;
-
-    return NSMakeSize(width, height);
-}
-
-static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
-    NSSize given = [[cell contentView] frame].size;
-
-    objc_setAssociatedObject(cell, &naturalSizesKey, [NSValue valueWithRect: NSMakeRect(natural.width, natural.height, given.width, given.height)],
-                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-}
-
-@interface NSGridCell (NSGridViewLayout)
-- (BOOL) _hiddenByGrid;
-- (void) _setHiddenByGrid: (BOOL) hidden;
-@end
-
-@implementation NSGridCell (NSGridViewLayout)
-- (BOOL) _hiddenByGrid {
-    return _hiddenByGrid;
-}
-
-- (void) _setHiddenByGrid: (BOOL) hidden {
-    _hiddenByGrid = hidden;
-}
-@end
 // The grid view keeps its rows, and each row keeps the cells of its columns, so a column is only
 // an entry of the grid view's list. Row and column changes that start while the grid view is
 // arranging (a creation method adding many) arrange once, at the end.
@@ -448,12 +443,11 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
 
     grid->_arranging = YES;
     while ([grid numberOfColumns] < columnCount)
-        [grid addColumnWithViews: @[]];
+        [grid addColumnWithViews: [NSArray array]];
     while ([grid numberOfRows] < rowCount)
-        [grid addRowWithViews: @[]];
+        [grid addRowWithViews: [NSArray array]];
     grid->_arranging = NO;
     [grid _arrangementChanged];
-    [grid setFrameSize: [grid intrinsicContentSize]];
     return grid;
 }
 
@@ -465,18 +459,18 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
         [grid addRowWithViews: views];
     grid->_arranging = NO;
     [grid _arrangementChanged];
-    [grid setFrameSize: [grid intrinsicContentSize]];
+    grid->_settleState = GridSettlesBoth;
     return grid;
 }
 
 - (void) setXPlacement: (NSGridCellPlacement) placement {
     _xPlacement = placement;
-    [self _arrangementChanged];
+    [self _arrangementChanged: GridKeepsFirstLayoutStale | GridSettlesBoth];
 }
 
 - (void) setYPlacement: (NSGridCellPlacement) placement {
     _yPlacement = placement;
-    [self _arrangementChanged];
+    [self _arrangementChanged: GridKeepsFirstLayoutStale | (placement == NSGridCellPlacementBottom ? GridSettlesX : GridSettlesBoth)];
 }
 
 - (void) setRowAlignment: (NSGridRowAlignment) alignment {
@@ -486,12 +480,12 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
 
 - (void) setRowSpacing: (CGFloat) spacing {
     _rowSpacing = spacing;
-    [self _arrangementChanged];
+    [self _arrangementChanged: GridKeepsFirstLayoutStale | GridSettlesBoth];
 }
 
 - (void) setColumnSpacing: (CGFloat) spacing {
     _columnSpacing = spacing;
-    [self _arrangementChanged];
+    [self _arrangementChanged: GridKeepsFirstLayoutStale | GridSettlesBoth];
 }
 
 - (void) _setUpGridView {
@@ -501,7 +495,10 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
     _yPlacement = NSGridCellPlacementTop;
     _rowAlignment = NSGridRowAlignmentNone;
     _rowSpacing = _columnSpacing = DefaultSpacing;
-    _naturalSize = NSMakeSize(-1, -1);
+    _listedConstraints = [[NSMutableArray alloc] init];
+    _engineConstraints = [[NSMutableArray alloc] init];
+    _engineGuides = [[NSMutableArray alloc] init];
+    _reusable = [[NSMutableDictionary alloc] init];
 }
 
 - (instancetype) initWithFrame: (NSRect) frame {
@@ -512,10 +509,13 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
 
 // The keys under which an archive holds the rows, columns, cells and settings are not documented,
 // so none is read or written: a decoded grid view has its archived subviews and no rows, and an
-// archive keeps no rows. (The cell, row and column classes likewise decode and encode nothing.)
+// archive keeps no rows. (The row and column classes likewise decode and encode nothing; a cell
+// archives only its content view.)
 - (instancetype) initWithCoder: (NSCoder *) coder {
-    if ((self = [super initWithCoder: coder]) != nil)
+    if ((self = [super initWithCoder: coder]) != nil) {
         [self _setUpGridView];
+        _settleState = GridSettlesBoth;
+    }
     return self;
 }
 
@@ -531,8 +531,21 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
     }
     for (NSGridColumn *column in _gridColumns)
         [column _setGridView: nil];
+    for (NSLayoutConstraint *constraint in _engineConstraints)
+        [constraint _detachFromOwner: self];
+    [_engineConstraints release];
+    [_engineGuides release];
+    // NSView's -dealloc deactivates the listed constraints through -removeConstraint:, which reads these.
+    [_listedConstraints release];
+    _listedConstraints = nil;
+    [_reusable release];
+    _reusable = nil;
     [_gridRows release];
+    _gridRows = nil;
     [_gridColumns release];
+    _gridColumns = nil;
+    // NSView's -dealloc removes the listed constraints: an update flag from that settles nothing.
+    _flagDepth++;
     [super dealloc];
 }
 
@@ -590,10 +603,16 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
 }
 
 - (void) _arrangementChanged {
+    [self _arrangementChanged: GridSettlesBoth];
+}
+
+- (void) _arrangementChanged: (unsigned) settles {
     if (_arranging)
         return;
-    [self setNeedsLayout: YES];
-    [self _arrange];
+    [self _settle: settles];
+    _flagDepth++;
+    [self setNeedsUpdateConstraints: YES];
+    _flagDepth--;
 }
 
 // NSNull and the empty content view leave their cell empty.
@@ -613,79 +632,103 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
     return [self insertRowAtIndex: [_gridRows count] withViews: views];
 }
 
-// A row of more views than the grid has columns adds columns. An insert that raises (a view that
-// another cell holds) takes the row and those columns out again; views already taken from their
-// old superviews are not put back. A row inserted inside a merged cell
-// becomes part of it.
+// A row of more views than the grid has columns adds columns. An insert that raises on a view that
+// another cell holds keeps the row and the columns it added, as on macOS. A row cannot be inserted
+// inside a merged cell.
 - (NSGridRow *) insertRowAtIndex: (NSInteger) index withViews: (NSArray *) views {
     [self _checkInsertIndex: index count: [_gridRows count] what: @"Row"];
+    unsigned settles = index == (NSInteger) [_gridRows count] ? GridSettlesBoth : GridSettlesX;
+    if (index > 0 && index < (NSInteger) [_gridRows count])
+        for (NSInteger column = 0; column < [self numberOfColumns]; column++)
+            if ([self _cellAtColumn: column row: index - 1] == [self _cellAtColumn: column row: index])
+                [NSException raise: NSInternalInconsistencyException format: @"Inserting a row at index %ld would split a merged cell, and is not allowed.", (long) index];
 
     BOOL wasArranging = _arranging;
     NSGridRow *row = [[[NSGridRow alloc] init] autorelease];
-    NSInteger column, columnsBefore = [self numberOfColumns];
+    NSInteger column;
 
     _arranging = YES;
     @try {
         while ((NSInteger) [views count] > [self numberOfColumns])
-            [self addColumnWithViews: @[]];
+            [self addColumnWithViews: [NSArray array]];
         [row _setGridView: self];
         for (column = 0; column < [self numberOfColumns]; column++) {
-            NSGridCell *above = index > 0 ? [self _cellAtColumn: column row: index - 1] : nil;
-            NSGridCell *below = index < (NSInteger) [_gridRows count] ? [self _cellAtColumn: column row: index] : nil;
-            NSGridCell *cell = above != nil && above == below ? above : [[[NSGridCell alloc] init] autorelease];
+            NSGridCell *cell = [[[NSGridCell alloc] init] autorelease];
 
-            if (cell == above) {
-                if ([cell column] == [_gridColumns objectAtIndex: column])
-                    [cell _setColumnSpan: [cell _columnSpan] rowSpan: [cell _rowSpan] + 1];
-            } else {
-                [cell _setRow: row column: [_gridColumns objectAtIndex: column]];
-            }
+            [cell _setRow: row column: [_gridColumns objectAtIndex: column]];
             [[row _cells] addObject: cell];
         }
         [_gridRows insertObject: row atIndex: index];
         for (column = 0; column < (NSInteger) [views count]; column++) {
             NSGridCell *cell = [[row _cells] objectAtIndex: column];
 
-            if ([cell row] == row)
-                [self _setContentOfCell: cell toView: [views objectAtIndex: column]];
+            [self _setContentOfCell: cell toView: [views objectAtIndex: column]];
         }
-    } @catch (NSException *exception) {
-        NSInteger at = [self indexOfRow: row];
-
-        if (at != NSNotFound)
-            [self removeRowAtIndex: at];
-        while ([self numberOfColumns] > columnsBefore)
-            [self removeColumnAtIndex: [self numberOfColumns] - 1];
-        @throw;
     } @finally {
         _arranging = wasArranging;
-        [self _arrangementChanged];
+        [self _arrangementChanged: settles];
     }
     return row;
 }
 
-// A cell that merged rows loses one of them, and its top-leading row becomes the next if that was
-// the removed one; a cell of only this row goes with it.
+static const char RemovedGuidesKey;
+
+static BOOL IsSolvedOn(NSArray *constraints, NSLayoutGuide *guide) {
+    for (NSLayoutConstraint *constraint in constraints)
+        if ([constraint _solverItem] == guide)
+            return YES;
+    return NO;
+}
+
+// QUIRK: a grid constraint the app deactivated and activated again is no longer the grid's (X59 R:25-26): it outlives
+// the removal of its line, active and listed (X72 item 1: 55, then 37 after removeRowAtIndex:1). The removed line's
+// guide and its cells' areas it may be solved on are kept here, and laid out by each update while a constraint of the
+// grid view is solved on them (-_layOutRemovedGuides). Not documented. Evidence: black-box Mac probe X72 (macOS 26.1).
+- (void) _keepGuidesOfLine: (id) line cells: (NSArray *) cells {
+    NSMutableArray *removed = objc_getAssociatedObject(self, &RemovedGuidesKey);
+    NSArray *constraints = [self constraints];
+
+    if (removed == nil) {
+        removed = [NSMutableArray array];
+        objc_setAssociatedObject(self, &RemovedGuidesKey, removed, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (IsSolvedOn(constraints, [line _guide]))
+        [removed addObject: [line _guide]];
+    for (NSGridCell *cell in cells)
+        if (IsSolvedOn(constraints, [cell _areaGuide]))
+            [removed addObject: [cell _areaGuide]];
+}
+
+// After the rebuild has removed the grid view's own constraints on removed lines: a guide still solved on is laid out
+// (free, so its constraints hold where they are), one no longer solved on is forgotten.
+- (void) _layOutRemovedGuides {
+    NSMutableArray *removed = objc_getAssociatedObject(self, &RemovedGuidesKey);
+    NSArray *constraints = [self constraints];
+
+    for (NSLayoutGuide *guide in [[removed copy] autorelease])
+        if (IsSolvedOn(constraints, guide))
+            [_engineGuides addObject: guide];
+        else
+            [removed removeObjectIdenticalTo: guide];
+}
+
+// A row that holds a merged cell cannot be removed; the cells of any other row go with it.
 - (void) removeRowAtIndex: (NSInteger) index {
     CheckIndex(index, [_gridRows count], @"Row");
+    for (NSGridCell *cell in [[_gridRows objectAtIndex: index] _cells])
+        if ([cell _rowSpan] > 1 || [cell _columnSpan] > 1)
+            [NSException raise: NSInternalInconsistencyException format: @"The row at index %ld contains a merged cell and cannot be removed.", (long) index];
 
     NSGridRow *row = [[[_gridRows objectAtIndex: index] retain] autorelease];
     NSArray *cells = [row _cells];
     NSInteger column;
 
+    [self _keepGuidesOfLine: row cells: cells];
     for (column = 0; column < (NSInteger) [cells count]; column++) {
         NSGridCell *cell = [cells objectAtIndex: column];
 
-        if (column > 0 && [cells objectAtIndex: column - 1] == cell)
-            continue;
-        if ([cell _rowSpan] > 1) {
-            if ([cell row] == row)
-                [cell _setRow: [_gridRows objectAtIndex: index + 1] column: [cell column]];
-            [cell _setColumnSpan: [cell _columnSpan] rowSpan: [cell _rowSpan] - 1];
-        } else {
-            [cell _dropContent];
-            [cell _setRow: nil column: nil];
-        }
+        [cell _dropContent];
+        [cell _setRow: nil column: nil];
     }
     [row _setGridView: nil];
     [_gridRows removeObjectAtIndex: index];
@@ -698,82 +741,72 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
     return [self insertColumnAtIndex: [_gridColumns count] withViews: views];
 }
 
-// A column of more views than the grid has rows adds rows. A column inserted inside a merged cell
-// becomes part of it.
+// A column of more views than the grid has rows adds rows. An insert that raises on a view that
+// another cell holds keeps the column and the rows it added, as on macOS. A column cannot be
+// inserted inside a merged cell.
 - (NSGridColumn *) insertColumnAtIndex: (NSInteger) index withViews: (NSArray *) views {
     [self _checkInsertIndex: index count: [_gridColumns count] what: @"Column"];
+    unsigned settles = index == (NSInteger) [_gridColumns count] ? GridSettlesBoth : GridSettlesY;
+    if (index > 0 && index < (NSInteger) [_gridColumns count])
+        for (NSInteger row = 0; row < [self numberOfRows]; row++)
+            if ([self _cellAtColumn: index - 1 row: row] == [self _cellAtColumn: index row: row])
+                [NSException raise: NSInternalInconsistencyException format: @"Inserting a column at index %ld would split a merged cell, and is not allowed.", (long) index];
 
     BOOL wasArranging = _arranging;
     NSGridColumn *column = [[[NSGridColumn alloc] init] autorelease];
-    NSInteger row, rowsBefore = [self numberOfRows];
+    NSInteger row;
 
     _arranging = YES;
     @try {
         while ((NSInteger) [views count] > [self numberOfRows])
-            [self addRowWithViews: @[]];
+            [self addRowWithViews: [NSArray array]];
         [column _setGridView: self];
         [_gridColumns insertObject: column atIndex: index];
         for (row = 0; row < [self numberOfRows]; row++) {
             NSMutableArray *cells = [[_gridRows objectAtIndex: row] _cells];
-            NSGridCell *left = index > 0 ? [cells objectAtIndex: index - 1] : nil;
-            NSGridCell *right = index < (NSInteger) [cells count] ? [cells objectAtIndex: index] : nil;
-            NSGridCell *cell = left != nil && left == right ? left : [[[NSGridCell alloc] init] autorelease];
+            NSGridCell *cell = [[[NSGridCell alloc] init] autorelease];
 
-            if (cell == left) {
-                if ([cell row] == [_gridRows objectAtIndex: row])
-                    [cell _setColumnSpan: [cell _columnSpan] + 1 rowSpan: [cell _rowSpan]];
-            } else {
-                [cell _setRow: [_gridRows objectAtIndex: row] column: column];
-            }
+            [cell _setRow: [_gridRows objectAtIndex: row] column: column];
             [cells insertObject: cell atIndex: index];
         }
         for (row = 0; row < (NSInteger) [views count]; row++) {
-            NSGridCell *cell = [self _cellAtColumn: index row: row];
-
-            if ([cell column] == column)
-                [self _setContentOfCell: cell toView: [views objectAtIndex: row]];
+            [self _setContentOfCell: [self _cellAtColumn: index row: row] toView: [views objectAtIndex: row]];
         }
-    } @catch (NSException *exception) {
-        NSInteger at = [self indexOfColumn: column];
-
-        if (at != NSNotFound)
-            [self removeColumnAtIndex: at];
-        while ([self numberOfRows] > rowsBefore)
-            [self removeRowAtIndex: [self numberOfRows] - 1];
-        @throw;
     } @finally {
         _arranging = wasArranging;
-        [self _arrangementChanged];
+        [self _arrangementChanged: settles];
     }
     return column;
 }
 
+// A column that holds a merged cell cannot be removed (the message mirrors the row's; not observed).
 - (void) removeColumnAtIndex: (NSInteger) index {
     CheckIndex(index, [_gridColumns count], @"Column");
+    for (NSInteger line = 0; line < [self numberOfRows]; line++) {
+        NSGridCell *cell = [self _cellAtColumn: index row: line];
+
+        if ([cell _rowSpan] > 1 || [cell _columnSpan] > 1)
+            [NSException raise: NSInternalInconsistencyException format: @"The column at index %ld contains a merged cell and cannot be removed.", (long) index];
+    }
 
     NSGridColumn *column = [[[_gridColumns objectAtIndex: index] retain] autorelease];
+    NSMutableArray *cells = [NSMutableArray array];
     NSInteger row;
 
+    for (row = 0; row < [self numberOfRows]; row++)
+        [cells addObject: [self _cellAtColumn: index row: row]];
+    [self _keepGuidesOfLine: column cells: cells];
     for (row = 0; row < [self numberOfRows]; row++) {
         NSGridCell *cell = [self _cellAtColumn: index row: row];
 
-        // A cell that spans rows is in several positions of the column; it is handled at its first.
-        if (row > 0 && [self _cellAtColumn: index row: row - 1] == cell)
-            continue;
-        if ([cell _columnSpan] > 1) {
-            if ([cell column] == column)
-                [cell _setRow: [cell row] column: [_gridColumns objectAtIndex: index + 1]];
-            [cell _setColumnSpan: [cell _columnSpan] - 1 rowSpan: [cell _rowSpan]];
-        } else {
-            [cell _dropContent];
-            [cell _setRow: nil column: nil];
-        }
+        [cell _dropContent];
+        [cell _setRow: nil column: nil];
     }
     for (NSGridRow *gridRow in _gridRows)
         [[gridRow _cells] removeObjectAtIndex: index];
     [column _setGridView: nil];
     [_gridColumns removeObjectAtIndex: index];
-    [self _arrangementChanged];
+    [self _arrangementChanged: GridSettlesY];
 }
 
 #pragma mark - Moving
@@ -789,8 +822,8 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
             NSGridCell *cell = rows ? [self _cellAtColumn: other row: line] : [self _cellAtColumn: line row: other];
 
             if ((rows ? [cell _rowSpan] : [cell _columnSpan]) > 1)
-                [NSException raise: NSInvalidArgumentException
-                            format: @"A %@ of a merged cell cannot be moved", rows ? @"row" : @"column"];
+                [NSException raise: NSInternalInconsistencyException
+                            format: @"The %@ at fromIndex contains a merged cell, and cannot be moved.", rows ? @"row" : @"column"];
         }
 }
 
@@ -826,13 +859,13 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
         [[row _cells] insertObject: cell atIndex: toIndex];
         [cell release];
     }
-    [self _arrangementChanged];
+    [self _arrangementChanged: GridSettlesY];
 }
 
 #pragma mark - Merging
 
-// The cell at the top-leading corner of the ranges covers them all; the others are dropped with
-// their content views. A cell already merged must lie inside the ranges.
+// The cell at the top-leading corner of the ranges covers them all; the others are dropped and
+// their content views stay in the grid view, outside any cell. A cell already merged must lie inside the ranges.
 - (void) mergeCellsInHorizontalRange: (NSRange) hRange verticalRange: (NSRange) vRange {
     if (hRange.length == 0 || vRange.length == 0)
         return;
@@ -867,319 +900,539 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
             [[[_gridRows objectAtIndex: row] _cells] replaceObjectAtIndex: column withObject: merged];
         }
     [merged _setColumnSpan: hRange.length rowSpan: vRange.length];
-    [self _arrangementChanged];
+    // Before the first layout a merge keeps it stale (X43 p05-out:11-21, X68 item 1: the span's first line absorbs).
+    [self _arrangementChanged: GridKeepsFirstLayoutStale |
+        (hRange.length > 1 && vRange.length == 1 ? GridSettlesX : hRange.length == 1 && vRange.length > 1 ? GridSettlesY : GridSettlesBoth)];
 }
 
-#pragma mark - Layout
+#pragma mark - Constraints
 
-// The visible columns (rows) a cell covers: the first and last index, or -1 when all are hidden.
-- (void) _visibleColumnsOfCell: (NSGridCell *) cell metrics: (const GridMetrics *) m first: (NSInteger *) first last: (NSInteger *) last {
-    NSInteger column = [self indexOfColumn: [cell column]], i;
+// QUIRK: the listed constraints name items macOS does not expose: a line's start is the grid view's edge
+// (Leading, Top) for an unpadded first visible line, else the grid view with attribute 0 (nil.0 when padded);
+// a line's end and centre are nil.0. Per content view and axis, constant 0: Leading (Top) start == near (1000),
+// end >= far (1000), end <= far (249); Trailing (Bottom) the mirror; Center centre == centre (1000) with both
+// containments and both sizings; None both containments and sizings; Fill start == near and end == far. A line
+// with an explicit size lists nil.0 == nil.0 (its size, 1000) and no sizings; one with no content view lists
+// start == nil.0 (the grid view's Bottom for an empty last row; the first and middle row forms are unverified).
+// layoutGuides is empty; spacing, padding and the edge ties are unlisted. Evidence: black-box Mac probes X57 O:7-66, O:263, O:338-362, X58 Q:57-279, Q:384-476,
+// X60 S:5-28 and X61 T:43-61 (macOS 26.1, tier 2). Test: tests/appkit-grid-view-layout.m
+typedef struct {
+    BOOL rows;
+    NSLayoutAttribute near, far, center, size;
+    NSString *nearPlacement, *farPlacement, *nearContainment, *farContainment, *sizing, *centering, *explicitSize, *emptySize;
+} GridAxis;
 
-    *first = *last = -1;
-    for (i = column; i < column + [cell _columnSpan]; i++)
-        if (m->columnVisible[i]) {
-            if (*first < 0)
-                *first = i;
-            *last = i;
-        }
+static const GridAxis ColumnAxis = { NO, NSLayoutAttributeLeading, NSLayoutAttributeTrailing, NSLayoutAttributeCenterX,
+    NSLayoutAttributeWidth, @"GridView_leading_placement", @"GridView_trailing_placement", @"GridView.leading_containment",
+    @"GridView.trailing_containment", @"GridView.column_sizing", @"GridView_X_centering", @"NSGridColumn.explicit_size",
+    @"NSGridColumn.empty_size" };
+static const GridAxis RowAxis = { YES, NSLayoutAttributeTop, NSLayoutAttributeBottom, NSLayoutAttributeCenterY, NSLayoutAttributeHeight,
+    @"GridView_top_placement", @"GridView_bottom_placement", @"GridView.top_containment", @"GridView.bottom_containment",
+    @"GridView.row_sizing", @"GridView_Y_centering", @"NSGridRow.explicit_size", @"NSGridRow.empty_size" };
+
+// Each sizing is repeated just above itself for lines that do not end the axis, so those fit their content
+// and the last line takes the extra space of a grid view larger than its content (X57 B:17-21, X61 T:32).
+static const NSLayoutPriority SettledHugPriority = 249.5;
+static const NSLayoutPriority SizingPriority = 249;
+static const NSLayoutPriority BaselinePlacementPriority = 650;
+static const NSLayoutPriority PlacementYieldPriority = 999.5;
+// Above the yield, so a custom on a cell stretches the cell past its area instead of moving the grid view's far edge
+// (X71 item 1: a 210 wide, the grid 206); and above an app's size constraint up to 999.9, which leaves the grid at its
+// content width (X73 items 1-2). Only a required one moves the edge.
+static const NSLayoutPriority FarEdgePriority = 999.99;
+
+static CGFloat Padding(id line, const GridAxis *axis, BOOL near) {
+    if (axis->rows)
+        return near ? [(NSGridRow *) line topPadding] : [(NSGridRow *) line bottomPadding];
+    return near ? [(NSGridColumn *) line leadingPadding] : [(NSGridColumn *) line trailingPadding];
 }
 
-- (void) _visibleRowsOfCell: (NSGridCell *) cell metrics: (const GridMetrics *) m first: (NSInteger *) first last: (NSInteger *) last {
-    NSInteger row = [self indexOfRow: [cell row]], i;
-
-    *first = *last = -1;
-    for (i = row; i < row + [cell _rowSpan]; i++)
-        if (m->rowVisible[i]) {
-            if (*first < 0)
-                *first = i;
-            *last = i;
-        }
+static CGFloat ExplicitSize(id line, const GridAxis *axis) {
+    return axis->rows ? [(NSGridRow *) line height] : [(NSGridColumn *) line width];
 }
 
-// The length of the area between the content boxes of two visible columns or rows.
-static CGFloat SpanLength(const CGFloat *start, const CGFloat *length, NSInteger first, NSInteger last) {
-    return start[last] + length[last] - start[first];
+// A line's start as listed: the grid view's edge for an unpadded first visible line, else attribute 0 (nil when padded).
+static id LineStart(NSGridView *grid, id line, NSArray *visible, const GridAxis *axis, NSLayoutAttribute *attribute) {
+    BOOL edge = line == [visible objectAtIndex: 0], padded = edge && Padding(line, axis, YES) != 0;
+
+    *attribute = edge && !padded ? axis->near : NSLayoutAttributeNotAnAttribute;
+    return padded ? nil : grid;
 }
 
-// Fills the metrics: each visible column's width is its set width or what its widest cell needs,
-// each row's height likewise (with its baseline-aligned cells' extents), then columns and rows are
-// laid out from the top-leading corner, spacing apart. A cell that spans lines widens the last
-// content-sized one it covers if the lines are too small for it.
-- (void) _measure: (GridMetrics *) m {
-    NSInteger columns = [self numberOfColumns], rows = [self numberOfRows], column, row, pass;
+static NSArray *VisibleLines(NSArray *lines) {
+    NSMutableArray *visible = [NSMutableArray array];
 
-    GridMetricsInit(m, columns, rows);
-    for (column = 0; column < columns; column++) {
-        NSGridColumn *line = [_gridColumns objectAtIndex: column];
-
-        m->columnVisible[column] = ![line isHidden];
-        m->width[column] = m->columnVisible[column] && [line width] != NSGridViewSizeForContent ? [line width] : 0;
-    }
-    for (row = 0; row < rows; row++) {
-        NSGridRow *line = [_gridRows objectAtIndex: row];
-
-        m->rowVisible[row] = ![line isHidden];
-        m->height[row] = m->rowVisible[row] && [line height] != NSGridViewSizeForContent ? [line height] : 0;
-    }
-    // Pass 0 takes the cells of one column and one row, pass 1 those that span, whose columns and rows
-    // have their widths and positions by then.
-    for (pass = 0; pass < 2; pass++) {
-        if (pass == 1)
-            [self _positionMetrics: m];
-        for (row = 0; row < rows; row++)
-            for (column = 0; column < columns; column++) {
-                NSGridCell *cell = [self _cellAtColumn: column row: row];
-                NSInteger firstColumn, lastColumn, firstRow, lastRow;
-                NSSize natural;
-
-                if ([cell row] != [_gridRows objectAtIndex: row] || [cell column] != [_gridColumns objectAtIndex: column] ||
-                    [cell contentView] == nil || [cell contentView] == [NSGridCell emptyContentView])
-                    continue;
-                [self _visibleColumnsOfCell: cell metrics: m first: &firstColumn last: &lastColumn];
-                [self _visibleRowsOfCell: cell metrics: m first: &firstRow last: &lastRow];
-                if (firstColumn < 0 || firstRow < 0)
-                    continue;
-                natural = NaturalSize(cell);
-                if (pass == 0)
-                    [self _measureSingleCell: cell natural: natural column: column row: row metrics: m];
-                else
-                    [self _measureSpanningCell: cell natural: natural columns: firstColumn to: lastColumn rows: firstRow to: lastRow metrics: m];
-            }
-    }
-    [self _positionMetrics: m];
+    for (id line in lines)
+        if (![line isHidden])
+            [visible addObject: line];
+    return visible;
 }
 
-- (void) _measureSingleCell: (NSGridCell *) cell natural: (NSSize) natural column: (NSInteger) column row: (NSInteger) row metrics: (GridMetrics *) m {
-    NSView *view = [cell contentView];
+// The first and last visible lines a cell spans; NO when its first line is hidden.
+// A merged cell goes with its first line: hidden, it hides and drops the cell even if later lines show (X68 item 2).
+static BOOL SpannedLines(NSArray *lines, NSInteger origin, NSInteger span, id *first, id *last) {
+    NSArray *spanned = [[lines objectAtIndex: origin] isHidden] ? [NSArray array] : VisibleLines([lines subarrayWithRange: NSMakeRange(origin, span)]);
 
-    if ([cell _columnSpan] == 1 && [[_gridColumns objectAtIndex: column] width] == NSGridViewSizeForContent)
-        m->width[column] = MAX(m->width[column], natural.width);
-    if ([cell _rowSpan] != 1)
+    *first = [spanned firstObject];
+    *last = [spanned lastObject];
+    return *first != nil;
+}
+
+// Read only while laying out, never after -dealloc started.
+- (NSArray *) _layoutEngineGuides {
+    return _engineGuides;
+}
+
+- (NSArray *) _layoutEngineConstraints {
+    return _engineConstraints;
+}
+
+- (void) _addEngineConstraint: (NSLayoutConstraint *) constraint priority: (NSLayoutPriority) priority {
+    [constraint setPriority: priority];
+    [constraint _attachToOwner: self];
+    [_engineConstraints addObject: constraint];
+}
+
+// Not the constant: a kept constraint whose constant the app changed is reused with the built one (X64 item 3).
+static NSString *IdentityKey(id item, NSLayoutAttribute attribute, NSLayoutRelation relation, id view, NSLayoutAttribute side,
+                             id guide, NSLayoutPriority priority, NSString *identifier) {
+    return [NSString stringWithFormat: @"%p %ld %ld %p %ld %p %g %@", item, (long) attribute, (long) relation, view, (long) side, guide,
+                                       (double) priority, identifier];
+}
+
+// Listed, as macOS shows it (item, attribute), and solved on the guide's edge of the same side as the view's.
+- (void) _list: (id) item attribute: (NSLayoutAttribute) attribute relatedBy: (NSLayoutRelation) relation view: (NSView *) view
+          side: (NSLayoutAttribute) side guide: (NSLayoutGuide *) guide constant: (CGFloat) constant priority: (NSLayoutPriority) priority
+    identifier: (NSString *) identifier {
+    NSString *key = IdentityKey(item, attribute, relation, view, side, guide ? guide : item, priority, identifier);
+    NSLayoutConstraint *constraint = [_reusable objectForKey: key];
+
+    if (constraint != nil) {
+        [constraint setConstant: constant];
+        [_listedConstraints addObject: constraint];
+        [_reusable removeObjectForKey: key];
         return;
-    switch (ResolveAlignment(cell, [_gridRows objectAtIndex: row], _rowAlignment)) {
-    case NSGridRowAlignmentFirstBaseline: {
-        CGFloat ascent = MIN(MAX([view firstBaselineOffsetFromTop], 0), natural.height);
-
-        m->firstAscent[row] = MAX(m->firstAscent[row], ascent);
-        m->firstDescent[row] = MAX(m->firstDescent[row], natural.height - ascent);
-        break;
     }
-    case NSGridRowAlignmentLastBaseline: {
-        CGFloat descent = MIN(MAX([view lastBaselineOffsetFromBottom], 0), natural.height);
-
-        m->lastAscent[row] = MAX(m->lastAscent[row], natural.height - descent);
-        m->lastDescent[row] = MAX(m->lastDescent[row], descent);
-        break;
-    }
-    default:
-        if ([[_gridRows objectAtIndex: row] height] == NSGridViewSizeForContent)
-            m->height[row] = MAX(m->height[row], natural.height);
-    }
-    if ([[_gridRows objectAtIndex: row] height] == NSGridViewSizeForContent)
-        m->height[row] = MAX(m->height[row], MAX(m->firstAscent[row] + m->firstDescent[row], m->lastAscent[row] + m->lastDescent[row]));
+    constraint = [[[NSLayoutConstraint alloc] _initWithItem: item attribute: attribute relatedBy: relation toItem: view
+        attribute: side multiplier: 1 constant: constant solverItem: guide solverAttribute: side] autorelease];
+    [constraint setPriority: priority];
+    [constraint setIdentifier: identifier];
+    [_listedConstraints addObject: constraint];
+    [self addConstraint: constraint];
 }
 
-- (void) _measureSpanningCell: (NSGridCell *) cell natural: (NSSize) natural columns: (NSInteger) firstColumn to: (NSInteger) lastColumn
-                         rows: (NSInteger) firstRow to: (NSInteger) lastRow metrics: (GridMetrics *) m {
-    NSInteger line;
+// Not listed: the first line starts at the grid view's edge, each next one a spacing after the previous, and
+// the last ends at the far edge (FarEdgePriority).
+- (void) _arrangeLines: (NSArray *) visible axis: (const GridAxis *) axis {
+    CGFloat spacing = axis->rows ? _rowSpacing : _columnSpacing;
+    id previous = nil;
 
-    if ([cell _columnSpan] > 1) {
-        CGFloat missing = natural.width - SpanLength(m->left, m->width, firstColumn, lastColumn);
+    for (id line in visible) {
+        CGFloat gap = previous ? Padding(previous, axis, NO) + spacing : 0;
 
-        for (line = lastColumn; missing > 0 && line >= firstColumn; line--)
-            if (m->columnVisible[line] && [[_gridColumns objectAtIndex: line] width] == NSGridViewSizeForContent) {
-                m->width[line] += missing;
-                [self _positionMetrics: m];
-                break;
-            }
+        [_engineGuides addObject: [line _guide]];
+        [self _addEngineConstraint: [NSLayoutConstraint constraintWithItem: [line _guide] attribute: axis->near relatedBy: NSLayoutRelationEqual
+                                       toItem: previous ? [previous _guide] : self attribute: previous ? axis->far : axis->near
+                                   multiplier: 1 constant: gap + Padding(line, axis, YES)]
+                          priority: NSLayoutPriorityRequired];
+        previous = line;
     }
-    if ([cell _rowSpan] > 1) {
-        CGFloat missing = natural.height - SpanLength(m->top, m->height, firstRow, lastRow);
-
-        for (line = lastRow; missing > 0 && line >= firstRow; line--)
-            if (m->rowVisible[line] && [[_gridRows objectAtIndex: line] height] == NSGridViewSizeForContent) {
-                m->height[line] += missing;
-                [self _positionMetrics: m];
-                break;
-            }
-    }
+    if (previous != nil)
+        [self _addEngineConstraint: [NSLayoutConstraint constraintWithItem: self attribute: axis->far relatedBy: NSLayoutRelationEqual
+                                       toItem: [previous _guide] attribute: axis->far multiplier: 1 constant: Padding(previous, axis, NO)]
+                          priority: FarEdgePriority];
 }
 
-// Where each visible column and row's content box starts, and the size of all of them.
-- (void) _positionMetrics: (GridMetrics *) m {
-    CGFloat offset = 0;
-    BOOL first = YES;
-    NSInteger line;
+// One side of a cell held inside its line (solved on the area when given, so a required custom can break it): the containment and, unless the line has an explicit size, the 249 sizing.
+// Unlisted, the sizing again. Settled: just above itself, so the cell's lines go tight unless they end the axis.
+// Stale: for a cell after the first line, in the sizings' tier at a tiny weight growing with the line, so of lines with
+// as many sizings the earliest takes the extra space (X57 O:72-75, X59 R:32), else the one with fewest (X61 T:7).
+- (void) _hold: (NSView *) view side: (NSLayoutAttribute) side item: (id) item attribute: (NSLayoutAttribute) attribute line: (id) line
+        inside: (NSLayoutRelation) inside identifier: (NSString *) identifier from: (id) first to: (id) last visible: (NSArray *) visible
+          axis: (const GridAxis *) axis area: (NSLayoutGuide *) area {
+    NSLayoutGuide *guide = [line _guide];
+    BOOL stale = (_settleState & (axis->rows ? GridSettlesY : GridSettlesX)) != 0;
 
-    for (line = 0; line < m->columns; line++) {
-        NSGridColumn *column = [_gridColumns objectAtIndex: line];
-
-        if (!m->columnVisible[line])
-            continue;
-        offset += (first ? 0 : _columnSpacing) + [column leadingPadding];
-        m->left[line] = offset;
-        offset += m->width[line] + [column trailingPadding];
-        first = NO;
-    }
-    m->size.width = offset;
-    offset = 0;
-    first = YES;
-    for (line = 0; line < m->rows; line++) {
-        NSGridRow *row = [_gridRows objectAtIndex: line];
-
-        if (!m->rowVisible[line])
-            continue;
-        offset += (first ? 0 : _rowSpacing) + [row topPadding];
-        m->top[line] = offset;
-        offset += m->height[line] + [row bottomPadding];
-        first = NO;
-    }
-    m->size.height = offset;
-}
-
-// Sets the frame of each cell's content view in its area, and hides the views of hidden rows and
-// columns. A cell whose placement is none on an axis keeps its view's frame on that axis.
-- (void) _arrange {
-    GridMetrics m = {0};
-    NSRect bounds = [self bounds];
-    BOOL changed;
-    NSInteger column, row;
-
-    if (_arranging)
+    [self _list: item attribute: attribute relatedBy: inside view: view side: side guide: area ? area : guide constant: 0
+         priority: NSLayoutPriorityRequired identifier: identifier];
+    if (ExplicitSize(line, axis) != NSGridViewSizeForContent)
         return;
-    _arranging = YES;
-    @try {
-        [self _measure: &m];
-        for (row = 0; row < m.rows; row++)
-            for (column = 0; column < m.columns; column++) {
-                NSGridCell *cell = [self _cellAtColumn: column row: row];
-                NSGridRow *originRow = [cell row];
+    // -inside: <= is -1, >= is 1
+    [self _list: item attribute: attribute relatedBy: -inside view: view side: side guide: guide constant: 0 priority: SizingPriority
+         identifier: axis->sizing];
+    NSLayoutConstraint *again = [NSLayoutConstraint constraintWithItem: guide attribute: side relatedBy: -inside toItem: view
+                                                             attribute: side multiplier: 1 constant: 0];
+
+    if (!stale && last != [visible lastObject])
+        [self _addEngineConstraint: again priority: SettledHugPriority];
+    else if (stale && first != [visible objectAtIndex: 0]) {
+        [again _setTierWeight: 1e-3 * [visible indexOfObjectIdenticalTo: first] / [visible count]];
+        [self _addEngineConstraint: again priority: SizingPriority];
+    }
+}
+
+// The cell's area, lines first to last, that its placements are solved on: a merged Center cell lists only the usual
+// centering constraint (X43 p05-out:26, X68 item 5: M centred in 105..310); one object per cell, so a placement keeps
+// its identity while customs come and go (X71 item 3).
+- (NSLayoutGuide *) _areaOf: (NSGridCell *) cell from: (id) first to: (id) last axis: (const GridAxis *) axis
+                    priority: (NSLayoutPriority) priority {
+    NSLayoutGuide *area = [cell _areaGuide];
+
+    if ([_engineGuides indexOfObjectIdenticalTo: area] == NSNotFound)
+        [_engineGuides addObject: area];
+    NSLayoutConstraint *near = [NSLayoutConstraint constraintWithItem: area attribute: axis->near relatedBy: NSLayoutRelationEqual
+                                                               toItem: [first _guide] attribute: axis->near multiplier: 1 constant: 0];
+
+    // Yielding, the near tie weighs more, so the 999.5 tier has one optimum: the area moves at its far end first.
+    if (priority < NSLayoutPriorityRequired)
+        [near _setTierWeight: 2];
+    [self _addEngineConstraint: near priority: priority];
+    [self _addEngineConstraint: [NSLayoutConstraint constraintWithItem: area attribute: axis->far relatedBy: NSLayoutRelationEqual
+                                    toItem: [last _guide] attribute: axis->far multiplier: 1 constant: 0]
+                      priority: priority];
+    return area;
+}
+
+static BOOL OnAxis(NSLayoutAttribute attribute, const GridAxis *axis) {
+    BOOL vertical = attribute == NSLayoutAttributeTop || attribute == NSLayoutAttributeBottom || attribute == NSLayoutAttributeHeight ||
+                    attribute == NSLayoutAttributeCenterY || attribute == NSLayoutAttributeFirstBaseline ||
+                    attribute == NSLayoutAttributeLastBaseline;
+
+    return attribute != NSLayoutAttributeNotAnAttribute && vertical == axis->rows;
+}
+
+static BOOL HasCustomOnAxis(NSGridCell *cell, NSView *view, const GridAxis *axis) {
+    for (NSLayoutConstraint *custom in [cell customPlacementConstraints])
+        if (([custom firstItem] == view && OnAxis([custom firstAttribute], axis)) ||
+            ([custom secondItem] == view && OnAxis([custom secondAttribute], axis)))
+            return YES;
+    return NO;
+}
+
+// QUIRK: a required custom placement constraint wins over the cell's own placement, which stays listed, active,
+// required and the same object (X70 item 1, X71 items 2-3: at 20 with leading == grid.leading + 20 at 1000; at 999 and
+// 500 the placement wins, the custom staying active); a centring on a Leading view is met by stretching it past its
+// 100 wide column, the containment giving way (X71 item 1: {-2, 22}, {210, 16}). So placements and containments are
+// solved on the cell's area, tied to its lines: required, or 999.5 on an axis a custom names the view on, which only
+// a required custom beats; an unfixed line still grows to keep the ties (X70 item 1: t01 moved 15.5).
+// Divergence, measured: with no intrinsic width to stretch, a required centring beats Leading here where X43
+// p07-out:7 kept the placement. Unverified: customs on the 650 and 1000 placements of a baseline row's first cell.
+- (void) _placeView: (NSView *) view cell: (NSGridCell *) cell placement: (NSGridCellPlacement) placement from: (id) first
+                 to: (id) last visible: (NSArray *) visible axis: (const GridAxis *) axis {
+    NSLayoutAttribute startAttribute;
+    id start = LineStart(self, first, visible, axis, &startAttribute);
+    NSLayoutGuide *area = [self _areaOf: cell from: first to: last axis: axis
+                                priority: HasCustomOnAxis(cell, view, axis) ? PlacementYieldPriority : NSLayoutPriorityRequired];
+    BOOL fill = placement == NSGridCellPlacementFill, trailing = placement == NSGridCellPlacementTrailing;
+    BOOL center = placement == NSGridCellPlacementCenter, none = placement == NSGridCellPlacementNone;
+    BOOL nearPinned = fill || !(trailing || center || none), farPinned = fill || trailing;
+
+    if (nearPinned)
+        [self _list: start attribute: startAttribute relatedBy: NSLayoutRelationEqual view: view side: axis->near
+                guide: area constant: 0 priority: NSLayoutPriorityRequired identifier: axis->nearPlacement];
+    if (farPinned)
+        [self _list: nil attribute: NSLayoutAttributeNotAnAttribute relatedBy: NSLayoutRelationEqual view: view side: axis->far
+                guide: area constant: 0 priority: NSLayoutPriorityRequired identifier: axis->farPlacement];
+    if (center)
+        [self _list: nil attribute: NSLayoutAttributeNotAnAttribute relatedBy: NSLayoutRelationEqual view: view side: axis->center
+                guide: area constant: 0 priority: NSLayoutPriorityRequired identifier: axis->centering];
+    if (!nearPinned)
+        [self _hold: view side: axis->near item: start attribute: startAttribute line: first inside: NSLayoutRelationLessThanOrEqual
+            identifier: axis->nearContainment from: first to: last visible: visible axis: axis area: area];
+    if (!farPinned)
+        [self _hold: view side: axis->far item: nil attribute: NSLayoutAttributeNotAnAttribute line: last
+             inside: NSLayoutRelationGreaterThanOrEqual identifier: axis->farContainment from: first to: last visible: visible axis: axis
+               area: area];
+    // QUIRK: None lists no position; in a line larger than the view macOS solves it to the line's far end (X66 items 1-3:
+    // a 40 wide view at 80 in a 120 column, at the bottom of a 60 high row; X58 Q:275), but a merged one to its near
+    // end (X43 p05-out:23, X68 item 3: M at 105 in 105..310). Unlisted here, in the 249.5
+    // tier: inside the containments it can always be met, fixes only the None view's free position, and at weight
+    // 1e-6 costs nothing else. D8: a laid-out grid switched to right-to-left keeps its frames on macOS (X66) and, after
+    // an update, mirrors only the cells of later columns (X67 item 4: b and d at -5); Darling mirrors every cell, as
+    // macOS does for a grid created right-to-left (X67 item 4).
+    if (none) {
+        NSLayoutAttribute end = first == last ? axis->far : axis->near;
+        NSLayoutConstraint *atEnd = [NSLayoutConstraint constraintWithItem: [(first == last ? last : first) _guide] attribute: end
+                                                                 relatedBy: NSLayoutRelationEqual toItem: view attribute: end multiplier: 1 constant: 0];
+
+        [atEnd _setTierWeight: 1e-6];
+        [self _addEngineConstraint: atEnd priority: SettledHugPriority];
+    }
+}
+
+// An explicit size fixes the line (X58 Q:384-413); a line with no content view gets size 0 (X60 S:21), shown for an
+// empty last row as its start equal to the grid view's bottom (X61 T:53). Both are made anew on each update. A line a
+// merged view only crosses counts as empty: derived from X43 p06-out:35-38 (17 constraints, the crossed last row 0
+// high); a crossed row with cells of its own is sized by them alone (X69 item 3: 30 to 34 constraints, no
+// empty_size), and so is a crossed column (X70 item 3: 18 constraints). Unverified: the shape, and a horizontal
+// merge crossing a column with no cell of its own.
+- (void) _sizeLines: (NSArray *) visible used: (NSSet *) used axis: (const GridAxis *) axis {
+    for (id line in visible) {
+        NSLayoutAttribute startAttribute;
+        id start = LineStart(self, line, visible, axis, &startAttribute);
+        BOOL lastRow = axis->rows && line == [visible lastObject], fixed = ExplicitSize(line, axis) != NSGridViewSizeForContent;
+        NSLayoutConstraint *constraint;
+
+        if (!fixed && [used containsObject: line])
+            continue;
+        if (fixed)
+            constraint = [[NSLayoutConstraint alloc] _initWithItem: nil attribute: NSLayoutAttributeNotAnAttribute
+                relatedBy: NSLayoutRelationEqual toItem: nil attribute: NSLayoutAttributeNotAnAttribute multiplier: 1
+                constant: ExplicitSize(line, axis) solverItem: [line _guide] solverAttribute: axis->size];
+        else
+            constraint = [[NSLayoutConstraint alloc] _initWithItem: start attribute: startAttribute relatedBy: NSLayoutRelationEqual
+                toItem: lastRow ? self : nil attribute: lastRow ? NSLayoutAttributeBottom : NSLayoutAttributeNotAnAttribute multiplier: 1
+                constant: 0 solverItem: [line _guide] solverAttribute: lastRow ? NSLayoutAttributeTop : axis->size];
+        [constraint setIdentifier: fixed ? axis->explicitSize : axis->emptySize];
+        [_listedConstraints addObject: constraint];
+        [self addConstraint: constraint];
+        [constraint release];
+    }
+}
+
+// QUIRK: a placed cell's custom placement constraints, inactive after the setter, are the app's own objects activated
+// at the next layout: listed in the grid view's constraints when they relate the cell to the grid view (24 to 25), in
+// the one view's when they name only it, whichever view that is; the rebuild never removes or remakes them. Not
+// documented. Evidence: black-box Mac probes X43 p07-out:4-15 and X70 items 1-2, chk-out:1-5 (macOS 26.1, tier 2).
+// Test: tests/appkit-grid-view-layout.m (testCustomPlacementConstraints)
+- (void) _activateCustomsOfCell: (NSGridCell *) cell {
+    for (NSLayoutConstraint *custom in [cell customPlacementConstraints])
+        if (![custom isActive])
+            [custom setActive: YES];
+}
+
+- (NSGridRowAlignment) _alignmentOfCell: (NSGridCell *) cell {
+    NSGridRowAlignment own = [cell rowAlignment], line = [[cell row] rowAlignment];
+
+    return own != NSGridRowAlignmentInherited ? own : line != NSGridRowAlignmentInherited ? line : _rowAlignment;
+}
+
+// QUIRK: a cell of a baseline row is held inside its rows on both sides with both sizings; the row's first such cell
+// is also placed by the row's (else the grid view's) yPlacement, at the row's top or bottom (Fill: both) at 650 or
+// centred at 1000, and each next one has its baseline equal to the previous one's (one chain, identifier nil, each
+// side naming its own cell's first or last baseline). A merged cell takes part with its first row, and the cell's own
+// yPlacement is ignored. Not documented. Evidence: black-box Mac probes X58 Q:280-382, X59 R:13-21, X60 S:5-74, X43
+// p06-out:4-38, X69 items 1-3 and X70 item 4 (macOS 26.1, tier 2). Divergence, measured: with the grid view's
+// yPlacement set to Inherited macOS stretches the first cell as with Bottom (p06-out:25); Darling places it at the top.
+// Test: tests/appkit-grid-view-layout.m (testBaselines)
+- (void) _alignView: (NSView *) view cell: (NSGridCell *) cell placement: (NSGridCellPlacement) placement after: (NSView **) previous
+          attribute: (NSLayoutAttribute *) previousBaseline baseline: (NSLayoutAttribute) baseline from: (id) first
+                 to: (id) last visible: (NSArray *) visible {
+    NSLayoutAttribute startAttribute;
+    id start = LineStart(self, first, visible, &RowAxis, &startAttribute);
+    BOOL fill = placement == NSGridCellPlacementFill;
+
+    if (*previous == nil && placement == NSGridCellPlacementCenter)
+        [self _list: nil attribute: NSLayoutAttributeNotAnAttribute relatedBy: NSLayoutRelationEqual view: view side: RowAxis.center
+              guide: first == last ? [first _guide]
+                     : [self _areaOf: cell from: first to: last axis: &RowAxis priority: NSLayoutPriorityRequired] constant: 0
+           priority: NSLayoutPriorityRequired identifier: RowAxis.centering];
+    else if (*previous == nil) {
+        if (fill || placement != NSGridCellPlacementTrailing)
+            [self _list: start attribute: startAttribute relatedBy: NSLayoutRelationEqual view: view side: NSLayoutAttributeTop
+                  guide: [first _guide] constant: 0 priority: BaselinePlacementPriority identifier: RowAxis.nearPlacement];
+        if (fill || placement == NSGridCellPlacementTrailing)
+            [self _list: nil attribute: NSLayoutAttributeNotAnAttribute relatedBy: NSLayoutRelationEqual view: view
+                   side: NSLayoutAttributeBottom guide: [last _guide] constant: 0 priority: BaselinePlacementPriority
+             identifier: RowAxis.farPlacement];
+    } else
+        [self _list: *previous attribute: *previousBaseline relatedBy: NSLayoutRelationEqual view: view side: baseline guide: nil constant: 0
+             priority: NSLayoutPriorityRequired identifier: nil];
+    [self _hold: view side: NSLayoutAttributeTop item: start attribute: startAttribute line: first inside: NSLayoutRelationLessThanOrEqual
+        identifier: RowAxis.nearContainment from: first to: last visible: visible axis: &RowAxis area: nil];
+    [self _hold: view side: NSLayoutAttributeBottom item: nil attribute: NSLayoutAttributeNotAnAttribute line: last
+         inside: NSLayoutRelationGreaterThanOrEqual identifier: RowAxis.farContainment from: first to: last visible: visible axis: &RowAxis
+           area: nil];
+    *previous = view;
+    *previousBaseline = baseline;
+}
+
+- (NSGridCellPlacement) _placementOfCell: (NSGridCell *) cell axis: (const GridAxis *) axis {
+    NSGridCellPlacement own = axis->rows ? [cell yPlacement] : [cell xPlacement];
+    NSGridCellPlacement line = axis->rows ? [[cell row] yPlacement] : [[cell column] xPlacement];
+
+    return own != NSGridCellPlacementInherited ? own : line != NSGridCellPlacementInherited ? line : axis->rows ? _yPlacement : _xPlacement;
+}
+
+// Whether every line the cell spans on either axis is hidden; NO for a cell outside the grid view.
+- (BOOL) _isCellHidden: (NSGridCell *) cell {
+    NSInteger column = [_gridColumns indexOfObjectIdenticalTo: [cell column]], row = [_gridRows indexOfObjectIdenticalTo: [cell row]];
+    id first, last;
+
+    return column != NSNotFound && row != NSNotFound && (!SpannedLines(_gridColumns, column, [cell _columnSpan], &first, &last) ||
+                                                         !SpannedLines(_gridRows, row, [cell _rowSpan], &first, &last));
+}
+
+// QUIRK: hiding a line hides each content view of its cells at once; showing it shows each one, with no memory of
+// what the app set and even while the other axis hides the cell (the view is then shown but not laid out). A view
+// the app hides keeps its lines. Not documented. Evidence: black-box Mac probes X43 p04-out:9-44 and X67 items 1-3
+// (macOS 26.1, tier 2). A merged view goes with its first line only (X43 p05-out:28-32, X68 item 2).
+// Test: tests/appkit-grid-view-layout.m (testHiddenLines, testMergedCells)
+- (void) _hideOrShowContentOfLine: (id) line {
+    NSInteger column = [_gridColumns indexOfObjectIdenticalTo: line];
+    NSArray *lines = column != NSNotFound ? _gridColumns : _gridRows;
+    id first, last;
+
+    for (NSGridRow *row in _gridRows)
+        if (row == line || column != NSNotFound)
+            for (NSGridCell *cell in column != NSNotFound ? [NSArray arrayWithObject: [[row _cells] objectAtIndex: column]] : [row _cells]) {
                 NSView *view = [cell contentView];
-                NSInteger firstColumn, lastColumn, firstRow, lastRow;
+                id origin = column != NSNotFound ? (id) [cell column] : (id) [cell row];
+                NSInteger span = column != NSNotFound ? [cell _columnSpan] : [cell _rowSpan];
 
-                if (originRow != [_gridRows objectAtIndex: row] || [cell column] != [_gridColumns objectAtIndex: column] ||
-                    view == nil || view == [NSGridCell emptyContentView])
-                    continue;
-                [self _visibleColumnsOfCell: cell metrics: &m first: &firstColumn last: &lastColumn];
-                [self _visibleRowsOfCell: cell metrics: &m first: &firstRow last: &lastRow];
-                [self _hideView: firstColumn < 0 || firstRow < 0 ofCell: cell];
-                if (firstColumn < 0 || firstRow < 0)
-                    continue;
-
-                NSSize natural = NaturalSize(cell);
-                NSRect frame = [view frame];
-                NSRect area = NSMakeRect(m.left[firstColumn], m.top[firstRow], SpanLength(m.left, m.width, firstColumn, lastColumn),
-                                         SpanLength(m.top, m.height, firstRow, lastRow));
-                NSGridCellPlacement x = ResolvePlacement([cell xPlacement], [[cell column] xPlacement], _xPlacement, NSGridCellPlacementLeading);
-                NSGridCellPlacement y = ResolvePlacement([cell yPlacement], [originRow yPlacement], _yPlacement, NSGridCellPlacementTop);
-                NSGridRowAlignment alignment = [cell _rowSpan] == 1 ? ResolveAlignment(cell, originRow, _rowAlignment) : NSGridRowAlignmentNone;
-                CGFloat top = 0, height = natural.height;
-
-                CGFloat left = frame.origin.x - NSMinX(bounds);
-
-                [self _place: x within: area.origin.x length: area.size.width natural: natural.width origin: &left size: &frame.size.width];
-                frame.origin.x = NSMinX(bounds) + left;
-                if (alignment == NSGridRowAlignmentFirstBaseline && y != NSGridCellPlacementFill) {
-                    top = area.origin.y + m.firstAscent[row] - MIN(MAX([view firstBaselineOffsetFromTop], 0), natural.height);
-                } else if (alignment == NSGridRowAlignmentLastBaseline && y != NSGridCellPlacementFill) {
-                    top = area.origin.y + area.size.height - m.lastDescent[row] + MIN(MAX([view lastBaselineOffsetFromBottom], 0), natural.height) - natural.height;
-                } else {
-                    [self _place: y within: area.origin.y length: area.size.height natural: natural.height origin: &top size: &height];
-                }
-                if (y != NSGridCellPlacementNone) {
-                    frame.size.height = height;
-                    frame.origin.y = [self isFlipped] ? NSMinY(bounds) + top : NSMaxY(bounds) - top - height;
-                }
-                if (!NSEqualRects(frame, [view frame]))
-                    [view setFrame: frame];
-                RememberNaturalSize(cell, natural);
+                if (view != nil && view != EmptyContentView())
+                    [view setHidden: !SpannedLines(lines, [lines indexOfObjectIdenticalTo: origin], span, &first, &last)];
             }
-        changed = !NSEqualSizes(m.size, _naturalSize);
-        _naturalSize = m.size;
-    } @finally {
-        GridMetricsFree(&m);
-        _arranging = NO;
-    }
-    if (changed)
-        [self invalidateIntrinsicContentSize];
 }
 
-// A line placement within the area: leading at its start, trailing at its end, center in the middle,
-// fill the area; none leaves the view as it is (the caller's origin and size stay).
-- (void) _place: (NSGridCellPlacement) placement within: (CGFloat) start length: (CGFloat) length natural: (CGFloat) natural
-         origin: (CGFloat *) origin size: (CGFloat *) size {
-    switch (placement) {
-    case NSGridCellPlacementLeading:
-        *origin = start;
-        *size = natural;
-        break;
-    case NSGridCellPlacementTrailing:
-        *origin = start + length - natural;
-        *size = natural;
-        break;
-    case NSGridCellPlacementCenter:
-        *origin = start + (length - natural) / 2;
-        *size = natural;
-        break;
-    case NSGridCellPlacementFill:
-        *origin = start;
-        *size = length;
-        break;
-    default:
-        break;
-    }
+// A cell change settles y unless the cell is in the last visible row (X58 Q:85-88, X59 R:66, R:72, X61 T:8-18).
+- (void) _cellChanged: (NSGridCell *) cell settlesX: (BOOL) settlesX {
+    NSInteger row = [_gridRows indexOfObjectIdenticalTo: [cell row]];
+    id first, last = nil;
+
+    if (row != NSNotFound)
+        SpannedLines(_gridRows, row, [cell _rowSpan], &first, &last);
+    [self _arrangementChanged: (settlesX ? GridSettlesX : 0) | (last != nil && last == [VisibleLines(_gridRows) lastObject] ? 0 : GridSettlesY)];
 }
 
-// A view hidden only because its row or column is hidden is shown again with them.
-- (void) _hideView: (BOOL) hide ofCell: (NSGridCell *) cell {
-    NSView *view = [cell contentView];
-
-    if (hide && ![view isHidden]) {
-        [view setHidden: YES];
-        [cell _setHiddenByGrid: YES];
-    } else if (!hide && [cell _hiddenByGrid]) {
-        [view setHidden: NO];
-        [cell _setHiddenByGrid: NO];
-    }
-}
-
-- (NSSize) intrinsicContentSize {
-    GridMetrics m;
-    NSSize size;
-
-    [self _measure: &m];
-    size = m.size;
-    GridMetricsFree(&m);
-    return size;
-}
-
-- (NSSize) fittingSize {
-    return [self intrinsicContentSize];
-}
-
-// -layout of the base class only clears the need for layout, so it comes first: a content view that
-// invalidates its intrinsic size while it is placed asks for another pass.
-- (void) layout {
-    [super layout];
-    [self _arrange];
-}
-
-// The cells' views are placed by the grid view, not by their autoresizing masks.
-- (void) resizeSubviewsWithOldSize: (NSSize) oldSize {
-    for (NSView *view in [self subviews])
-        if ([self cellForView: view] == nil)
-            [view resizeWithOldSuperviewSize: oldSize];
-    [self _arrange];
-}
-
-- (void) _subviewIntrinsicContentSizeDidChange: (NSView *) subview {
-    if ([self cellForView: subview] == nil)
+// QUIRK: a grid made by gridViewWithViews: or decoded lays out first with its extra space before the last line of
+// each axis (stale) and keeps it until a change settles the axis: an outside -setNeedsUpdateConstraints:YES or
+// constraint deactivation settles both, each setter what it settled on macOS (masks at the setters), and while a cell
+// that was empty at the first layout stays empty nothing settles. A setter before the first layout settles both,
+// except the grid's own placements and spacings and a merge (X68 item 1: spacings, then a merge, x still stale; y
+// unverified). An app's -addConstraint: on the grid neither settles nor rebuilds it.
+// Evidence: black-box Mac probes X57 B:2-21, X58 Q:37-502, Qn:13-17, X59 R:5-72, X60 S:60-121, X61 T:5-36, X65 items 1-3,
+// X68 items 1 and 4 (macOS 26.1, tier 2). Divergences: Darling breaks ties toward the earliest line (macOS gave a grid-level Center
+// tie to the middle one, T:31), settles y of a grid whose yPlacement was Center before its first layout (T:33-34),
+// settles x when an empty (0,0) is filled (T:13-15), and lays out a filled gridViewWithNumberOfColumns:rows: grid
+// settled (T:26-28). Test: tests/appkit-grid-view-settling.m
+- (void) _settle: (unsigned) settles {
+    if (!(_settleState & GridLaidOut)) {
+        if (!(settles & GridKeepsFirstLayoutStale))
+            _settleState &= ~GridSettlesBoth;
         return;
-    if (_arranging)
+    }
+    for (NSGridRow *row in _gridRows)
+        for (NSGridCell *cell in [row _cells])
+            if ([cell _emptyAtFirstLayout] && [cell row] == row)
+                return;
+    _settleState &= ~(settles & GridSettlesBoth);
+}
+
+- (void) setNeedsUpdateConstraints: (BOOL) flag {
+    if (flag && (_settleState & GridAddingConstraint)) {
         [self setNeedsLayout: YES];
-    else
-        [self _arrangementChanged];
+        return;
+    }
+    if (flag && _flagDepth == 0)
+        [self _settle: GridSettlesBoth];
+    [super setNeedsUpdateConstraints: flag];
+}
+
+// An added constraint is solved at the next layout without a rebuild (X65 item 1).
+- (void) addConstraint: (NSLayoutConstraint *) constraint {
+    unsigned char adding = _settleState & GridAddingConstraint;
+
+    _settleState |= GridAddingConstraint;
+    @try {
+        [super addConstraint: constraint];
+    } @finally {
+        _settleState = (_settleState & ~GridAddingConstraint) | adding;
+    }
+}
+
+// Untracks it, so the next update neither reuses nor removes it.
+- (void) removeConstraint: (NSLayoutConstraint *) constraint {
+    [_listedConstraints removeObjectIdenticalTo: constraint];
+    [_reusable removeObjectsForKeys: [_reusable allKeysForObject: constraint]];
+    [super removeConstraint: constraint];
+}
+
+// Rebuilt on every update: the listed constraints through -removeConstraint:/-addConstraint:, the others
+// detached and attached here, as -removeConstraint: ignores constraints -constraints does not list.
+- (void) _rebuildConstraints {
+    for (NSLayoutConstraint *constraint in _engineConstraints)
+        [constraint _detachFromOwner: self];
+    [_engineConstraints removeAllObjects];
+    [_engineGuides removeAllObjects];
+    // QUIRK: an update keeps the same object for a listed constraint whose first item is not nil and whose
+    // second item is a content view, if built again unchanged; the others are made anew. One removed from outside
+    // (the app's -setActive:NO) is no longer the grid's: reactivated, it stays beside the grid's new one (X59 R:25-26).
+    // Not documented. Evidence: black-box Mac probes X58 Qb:2-8 (8 of 24 kept across rowSpacing), X59 R:81-88
+    // (near containments and sizings kept, Trailing and Bottom placements not), X61 T:38-41 (padded starts not
+    // kept), X59 R:23-24 (a deactivated one is replaced), macOS 26.1, tier 2. Test: tests/appkit-grid-view-identity.m
+    NSArray *previous = [[_listedConstraints copy] autorelease];
+
+    [_listedConstraints removeAllObjects];
+    for (NSLayoutConstraint *constraint in previous)
+        if ([constraint firstItem] != nil && [constraint secondItem] != nil && [constraint secondItem] != self)
+            [_reusable setObject: constraint forKey: IdentityKey([constraint firstItem], [constraint firstAttribute], [constraint relation],
+                [constraint secondItem], [constraint secondAttribute], [constraint _solverItem], [constraint priority], [constraint identifier])];
+        else
+            [self removeConstraint: constraint];
+
+    NSArray *columns = VisibleLines(_gridColumns), *rows = VisibleLines(_gridRows);
+    NSMutableSet *usedColumns = [NSMutableSet set], *usedRows = [NSMutableSet set];
+
+    [self _arrangeLines: columns axis: &ColumnAxis];
+    [self _arrangeLines: rows axis: &RowAxis];
+    for (NSUInteger rowIndex = 0; rowIndex < [_gridRows count]; rowIndex++) {
+        NSGridRow *row = [_gridRows objectAtIndex: rowIndex];
+        NSArray *cells = [row _cells];
+        NSView *chained = nil;
+        NSLayoutAttribute chainedBaseline = NSLayoutAttributeNotAnAttribute;
+
+        for (NSUInteger columnIndex = 0; columnIndex < [cells count]; columnIndex++) {
+            NSGridCell *cell = [cells objectAtIndex: columnIndex];
+            NSView *view = [cell contentView];
+            id firstColumn, lastColumn, firstRow, lastRow;
+
+            // A merged cell is placed once, from its top-leading position; covered and empty cells get nothing.
+            if ([cell row] != row || [cell column] != [_gridColumns objectAtIndex: columnIndex] ||
+                !SpannedLines(_gridColumns, columnIndex, [cell _columnSpan], &firstColumn, &lastColumn) ||
+                !SpannedLines(_gridRows, rowIndex, [cell _rowSpan], &firstRow, &lastRow))
+                continue;
+            if (view == nil || view == EmptyContentView()) {
+                if (!(_settleState & GridLaidOut))
+                    [cell _setEmptyAtFirstLayout: YES];
+                continue;
+            }
+            NSGridRowAlignment alignment = [self _alignmentOfCell: cell];
+            NSGridCellPlacement y = [self _placementOfCell: cell axis: &RowAxis];
+            NSGridCellPlacement lineY = [row yPlacement] != NSGridCellPlacementInherited ? [row yPlacement] : _yPlacement;
+            BOOL baseline = alignment == NSGridRowAlignmentFirstBaseline || alignment == NSGridRowAlignmentLastBaseline;
+
+            [usedColumns addObject: firstColumn];
+            [usedRows addObject: firstRow];
+            [self _placeView: view cell: cell placement: [self _placementOfCell: cell axis: &ColumnAxis] from: firstColumn to: lastColumn
+                     visible: columns axis: &ColumnAxis];
+            if (baseline)
+                [self _alignView: view cell: cell placement: lineY after: &chained attribute: &chainedBaseline
+                        baseline: alignment == NSGridRowAlignmentLastBaseline ? NSLayoutAttributeLastBaseline : NSLayoutAttributeFirstBaseline
+                            from: firstRow to: lastRow visible: rows];
+            else
+                [self _placeView: view cell: cell placement: y from: firstRow to: lastRow visible: rows axis: &RowAxis];
+            [self _activateCustomsOfCell: cell];
+        }
+    }
+    [self _sizeLines: columns used: usedColumns axis: &ColumnAxis];
+    [self _sizeLines: rows used: usedRows axis: &RowAxis];
+    [self removeConstraints: [_reusable allValues]];
+    [_reusable removeAllObjects];
+    [self _layOutRemovedGuides];
+    _settleState |= GridLaidOut;
+}
+
+// The rebuild's own -removeConstraint: calls settle nothing.
+- (void) updateConstraints {
+    _flagDepth++;
+    @try {
+        [self _rebuildConstraints];
+    } @finally {
+        _flagDepth--;
+    }
+    // Last: the -removeConstraint: calls above flag the view again, and NSView's update clears the flag.
+    [super updateConstraints];
 }
 
 @end

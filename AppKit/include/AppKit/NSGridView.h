@@ -24,7 +24,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-@class NSGridView, NSGridRow, NSGridColumn, NSGridCell;
+@class NSGridView, NSGridRow, NSGridColumn, NSGridCell, NSLayoutGuide;
 
 typedef NS_ENUM(NSInteger, NSGridCellPlacement) {
     NSGridCellPlacementInherited = 0,
@@ -47,17 +47,18 @@ typedef NS_ENUM(NSInteger, NSGridRowAlignment) {
 // A row's height or a column's width that is this value fits the content views.
 APPKIT_EXPORT const CGFloat NSGridViewSizeForContent;
 
-// A grid view arranges the content views of its cells in rows and columns. It sets their frames
-// itself, in -layout and when its size changes; it does not use constraints.
+// A grid view arranges the content views of its cells in rows and columns.
 @interface NSGridView : NSView <NSCoding> {
     NSMutableArray *_gridRows;
     NSMutableArray *_gridColumns;
     NSGridCellPlacement _xPlacement, _yPlacement;
     NSGridRowAlignment _rowAlignment;
     CGFloat _rowSpacing, _columnSpacing;
-    NSSize _naturalSize;
+    NSMutableArray *_listedConstraints, *_engineConstraints, *_engineGuides;
+    NSMutableDictionary *_reusable;
     BOOL _arranging;
-    NS_LEGACY_IVAR_PAD(_NSGridViewReserved, 11)
+    unsigned char _settleState, _flagDepth;
+    NS_LEGACY_IVAR_PAD(_NSGridViewReserved, 1)
 }
 
 + (instancetype) gridViewWithNumberOfColumns: (NSInteger) columnCount rows: (NSInteger) rowCount;
@@ -101,8 +102,9 @@ APPKIT_EXPORT const CGFloat NSGridViewSizeForContent;
     CGFloat _height, _topPadding, _bottomPadding;
     NSGridCellPlacement _yPlacement;
     NSGridRowAlignment _rowAlignment;
+    NSLayoutGuide *_guide;
     BOOL _hidden;
-    NS_LEGACY_IVAR_PAD(_NSGridRowReserved, 23)
+    NS_LEGACY_IVAR_PAD(_NSGridRowReserved, 19)
 }
 @property(nullable, readonly, assign) NSGridView *gridView;
 @property(readonly) NSInteger numberOfCells;
@@ -122,8 +124,9 @@ APPKIT_EXPORT const CGFloat NSGridViewSizeForContent;
     NSGridView *_gridView;
     CGFloat _width, _leadingPadding, _trailingPadding;
     NSGridCellPlacement _xPlacement;
+    NSLayoutGuide *_guide;
     BOOL _hidden;
-    NS_LEGACY_IVAR_PAD(_NSGridColumnReserved, 23)
+    NS_LEGACY_IVAR_PAD(_NSGridColumnReserved, 19)
 }
 @property(nullable, readonly, assign) NSGridView *gridView;
 @property(readonly) NSInteger numberOfCells;
@@ -146,8 +149,9 @@ APPKIT_EXPORT const CGFloat NSGridViewSizeForContent;
     NSGridRowAlignment _rowAlignment;
     NSInteger _columnSpan, _rowSpan;
     NSArray *_customPlacementConstraints;
-    BOOL _hiddenByGrid;
-    NS_LEGACY_IVAR_PAD(_NSGridCellReserved, 7)
+    NSLayoutGuide *_areaGuide;
+    BOOL _emptyAtFirstLayout;
+    NS_LEGACY_IVAR_PAD(_NSGridCellReserved, 3)
 }
 // The row and column of the cell's top-leading corner.
 @property(nullable, readonly, assign) NSGridRow *row;
