@@ -332,15 +332,16 @@ static BOOL isDirectoryAtPath(NSString *path) {
                 [NSString stringWithFormat: @"The source store %@ does not exist.", [sourceURL path]]);
     // Copy to temporary names beside the destination first, so that a failed copy leaves the destination as it was; the
     // old destination goes (with the -wal and -shm the source lacks) and the copies are renamed into place only once
-    // every copy has been made. A plain file copy is chosen over
-    // sqlite3_backup: the store here is only a file (or three), whatever its type, and the copy is of closed files.
+    // every copy has been made. A plain file copy is chosen over sqlite3_backup: the store here is only a file (or
+    // three), whatever its type. The source must not be open in a coordinator (a precondition, as on macOS).
     NSString *destination = [destinationURL path];
     NSString *tempBase = [[destination stringByDeletingLastPathComponent]
             stringByAppendingPathComponent: [NSString stringWithFormat: @".replace-%d-%@", (int) getpid(), [destination lastPathComponent]]];
     NSMutableArray *copied = [NSMutableArray array];
     BOOL ok = YES;
     for (NSString *suffix in suffixes) {
-        NSString *from = [[sourceURL path] stringByAppendingString: suffix];
+        // copyItemAtPath: does not follow a symbolic link, so the link would be copied instead of the store
+        NSString *from = [[[sourceURL path] stringByAppendingString: suffix] stringByResolvingSymlinksInPath];
         if (![fm fileExistsAtPath: from])
             continue;
         NSString *temp = [tempBase stringByAppendingString: suffix];
@@ -352,7 +353,8 @@ static BOOL isDirectoryAtPath(NSString *path) {
     if (ok)
         ok = [self destroyPersistentStoreAtURL: destinationURL withType: storeType options: destinationOptions error: error];
     if (ok) {
-        for (NSString *suffix in copied) {
+        // the -wal and -shm first and the main file last: a crash in between never leaves a new main file with an old log
+        for (NSString *suffix in [copied reverseObjectEnumerator]) {
             if (!(ok = rename([[tempBase stringByAppendingString: suffix] fileSystemRepresentation],
                               [[destination stringByAppendingString: suffix] fileSystemRepresentation]) == 0)) {
                 storeFailure(error, NSFileWriteUnknownError,

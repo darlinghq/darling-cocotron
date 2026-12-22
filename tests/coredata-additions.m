@@ -5,6 +5,8 @@
 // for (a store migration, CloudKit, an incremental store without a subclass). Prints PASS when everything holds; the
 // exit code is the number of failed checks.
 
+#include <sys/stat.h>
+#include <unistd.h>
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 #import <CoreData/CoreData.h>
@@ -166,6 +168,16 @@ int main(void) {
         CHECK(![fm fileExistsAtPath: [d stringByAppendingString: @"-wal"]]);
         for (NSString *name in [fm contentsOfDirectoryAtPath: dir error: NULL])
             CHECK(![name hasPrefix: @".replace"]);
+        // a source that is a symbolic link (absolute) is copied as the store it points to, not as a link
+        NSString *real = [dir stringByAppendingPathComponent: @"real.sqlite"], *link = [dir stringByAppendingPathComponent: @"link.sqlite"];
+        NSString *g = [dir stringByAppendingPathComponent: @"g.sqlite"];
+        [@"R" writeToFile: real atomically: NO encoding: NSUTF8StringEncoding error: NULL];
+        CHECK(symlink([real fileSystemRepresentation], [link fileSystemRepresentation]) == 0);
+        CHECK([psc replacePersistentStoreAtURL: [NSURL fileURLWithPath: g] destinationOptions: nil
+                withPersistentStoreFromURL: [NSURL fileURLWithPath: link] sourceOptions: nil storeType: NSSQLiteStoreType error: &error]);
+        struct stat st;
+        CHECK(lstat([g fileSystemRepresentation], &st) == 0 && S_ISREG(st.st_mode));
+        CHECK([[NSString stringWithContentsOfFile: g encoding: NSUTF8StringEncoding error: NULL] isEqual: @"R"]);
         [fm removeItemAtPath: dir error: NULL];
 
         // copying an entity keeps a nil list of indexes nil: the archive of the copy is the archive of the entity
