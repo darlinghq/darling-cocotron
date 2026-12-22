@@ -1208,6 +1208,9 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
     WaylandWindow *window = [self windowForSurface: surface];
     id delegate = [window delegate];
     int64_t number = CGEventGetIntegerValueField(event, kCGMouseEventButtonNumber);
+    // A surface of none of this display's windows belongs to a window made with CoreGraphics alone (a classic
+    // program's windows, for instance, next to an AppKit panel): its events are not this display's to refuse.
+    BOOL wanted = window == nil || delegate != nil;
 
     switch (CGEventGetType(event)) {
     case kCGEventLeftMouseDown:
@@ -1223,7 +1226,7 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
         _firstPressSerial = firstPress ? serial : 0;
         if (delegate != nil)
             CGEventSetIntegerValueField(event, kCGSMouseEventWindowKeyState, [delegate isKeyWindow] ? 1 : 2);
-        return delegate != nil;
+        return wanted;
     }
     case kCGEventLeftMouseUp:
     case kCGEventRightMouseUp:
@@ -1231,14 +1234,14 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
         _pressedButtons &= ~buttonMaskForNumber(number);
         if (buttonCodeForNumber(number) == _dragPressButton)
             [self consumeDragPress];
-        return delegate != nil;
+        return wanted;
     case kCGEventMouseMoved:
     case kCGEventLeftMouseDragged:
     case kCGEventRightMouseDragged:
     case kCGEventOtherMouseDragged:
-        return delegate != nil && (CGEventGetType(event) != kCGEventMouseMoved || [delegate acceptsMouseMovedEvents]);
+        return wanted && (CGEventGetType(event) != kCGEventMouseMoved || window == nil || [delegate acceptsMouseMovedEvents]);
     default:
-        return delegate != nil;
+        return wanted;
     }
 }
 
