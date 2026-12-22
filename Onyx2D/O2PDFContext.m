@@ -695,9 +695,11 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
 }
 
 - (void) drawImage: (O2Image *) image inRect: (O2Rect) rect {
-    [self emitSaveGState];
-
     O2PDFObject *pdfObject = [image encodeReferenceWithContext: self];
+    if (pdfObject == nil)
+        return;
+
+    [self emitSaveGState];
     O2PDFObject *name = [self nameForResource: pdfObject inCategory: "XObject"];
     [self emitCurrentGState];
 
