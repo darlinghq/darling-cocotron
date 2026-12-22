@@ -1,3 +1,4 @@
+// CFLAGS: -framework CoreText -framework CoreFoundation
 /* Copyright (C) 2026 Lubos Dolezel */
 /* CTFontCopyDefaultCascadeListForLanguages returns a new array of font descriptors for a valid
  * font (never NULL, empty if the host has no fallback face), with or without a language list,
