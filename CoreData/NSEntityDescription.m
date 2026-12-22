@@ -303,10 +303,12 @@ static BOOL isGeneratedManagedAccessor(IMP implementation) {
     copy->_isAbstract = _isAbstract;
     copy->_userInfo = [_userInfo copyWithZone: zone];
     copy->_versionHashModifier = [_versionHashModifier copyWithZone: zone];
-    NSMutableArray *indexes = [NSMutableArray array];
-    for (NSFetchIndexDescription *index in _indexes)
-        [indexes addObject: [[index copy] autorelease]];
-    [copy setIndexes: indexes];
+    if (_indexes != nil) {   // nil stays nil: an archive tells an entity without indexes from one with an empty list
+        NSMutableArray *indexes = [NSMutableArray array];
+        for (NSFetchIndexDescription *index in _indexes)
+            [indexes addObject: [[index copy] autorelease]];
+        [copy setIndexes: indexes];
+    }
     copy->_superentity = nil;
     copy->_model = nil;
     copy->_hasBeenInstantiated = NO;
