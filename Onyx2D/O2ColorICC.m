@@ -348,6 +348,36 @@ bool O2ICCProfileIsWideGamutRGB(CFDataRef profile) {
     return isWideGamut(colorants);
 }
 
+// The linearized Bradford cone response (ICC.1, Annex E) of an XYZ color.
+static void bradfordCone(const double xyz[3], double cone[3]) {
+    cone[0] = 0.8951 * xyz[0] + 0.2664 * xyz[1] - 0.1614 * xyz[2];
+    cone[1] = -0.7502 * xyz[0] + 1.7135 * xyz[1] + 0.0367 * xyz[2];
+    cone[2] = 0.0389 * xyz[0] - 0.0685 * xyz[1] + 1.0296 * xyz[2];
+}
+
+bool O2CalibratedRGBIsWideGamut(const double matrix[9], const double whitePoint[3]) {
+    // The matrix is relative to the space's white point; adapt its primaries to
+    // D50, as the colorants of an ICC profile are.
+    static const double d50[3] = {0.9642, 1.0, 0.8249};
+    double source[3], destination[3];
+    bradfordCone(whitePoint, source);
+    bradfordCone(d50, destination);
+    if (source[0] <= 0 || source[1] <= 0 || source[2] <= 0)
+        return false;
+
+    double colorants[3][3];
+    for (unsigned primary = 0; primary < 3; primary++) {
+        double cone[3];
+        bradfordCone(matrix + 3 * primary, cone);
+        for (unsigned i = 0; i < 3; i++)
+            cone[i] *= destination[i] / source[i];
+        colorants[primary][0] = 0.9869929 * cone[0] - 0.1470543 * cone[1] + 0.1599627 * cone[2];
+        colorants[primary][1] = 0.4323053 * cone[0] + 0.5183603 * cone[1] + 0.0492912 * cone[2];
+        colorants[primary][2] = -0.0085287 * cone[0] + 0.0400428 * cone[1] + 0.9684867 * cone[2];
+    }
+    return isWideGamut(colorants);
+}
+
 // Text without the NUL padding that may follow it.
 static CFStringRef createTrimmedString(const UInt8 *bytes, size_t length,
                                        CFStringEncoding encoding, size_t unit)

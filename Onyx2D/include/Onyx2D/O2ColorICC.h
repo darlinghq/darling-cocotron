@@ -47,4 +47,8 @@ CFStringRef O2ICCProfileCopyDescription(CFDataRef profile);
 // LUT-only one) gives false.
 bool O2ICCProfileIsWideGamutRGB(CFDataRef profile);
 
+// The same test for a calibrated RGB space (PDF 1.7 CalRGB): the matrix holds the
+// XYZ of the red, green and blue primaries in turn, relative to whitePoint.
+bool O2CalibratedRGBIsWideGamut(const double matrix[9], const double whitePoint[3]);
+
 #endif

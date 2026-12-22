@@ -381,6 +381,44 @@ bool CGColorSpaceIsHLGBased(CGColorSpaceRef space) {
            CFEqual(name, kCGColorSpaceDisplayP3_HLG);
 }
 
+// Documented: true if the gamut is greater than 85% of the NTSC gamut. A calibrated RGB space is measured from its
+// matrix (the identity, the PDF default, makes XYZ itself the primaries, which is wide). NULL, device, indexed and
+// pattern spaces and ICC profiles without colorant tags (LUT only) give false; macOS has not been observed for them.
+// Test: tests/coregraphics-colorspace-wide-gamut.c, tests/o2coloricc-host.c
+bool CGColorSpaceIsWideGamutRGB(CGColorSpaceRef space) {
+    if (space != NULL && CGColorSpaceGetModel(space) == kCGColorSpaceModelRGB &&
+        O2ColorSpaceIsCalibrated((O2ColorSpaceRef) space)) {
+        O2ColorSpace_calibrated *calibrated = (O2ColorSpace_calibrated *) space;
+        double matrix[9], whitePoint[3];
+        for (int i = 0; i < 9; i++)
+            matrix[i] = calibrated->_matrix[i];
+        for (int i = 0; i < 3; i++)
+            whitePoint[i] = calibrated->_whitePoint[i];
+        return O2CalibratedRGBIsWideGamut(matrix, whitePoint);
+    }
+
+    // The PQ, HLG and sRGB-gamma names have no ICC data here. BT.2100 takes its primaries, which alone give the gamut,
+    // from BT.2020, and the Display P3 names have those of Display P3; they are measured as these. ITUR_709_PQ has the
+    // narrow BT.709 primaries, so the false that a space without ICC data gives is right for it.
+    CFStringRef name = CGColorSpaceGetName(space);
+    CFStringRef samePrimaries = NULL;
+    if (name != NULL) {
+        if (CFEqual(name, kCGColorSpaceITUR_2100_PQ) || CFEqual(name, kCGColorSpaceITUR_2100_HLG) ||
+            CFEqual(name, kCGColorSpaceITUR_2020_sRGBGamma))
+            samePrimaries = kCGColorSpaceITUR_2020;
+        else if (CFEqual(name, kCGColorSpaceDisplayP3_PQ) || CFEqual(name, kCGColorSpaceDisplayP3_HLG))
+            samePrimaries = kCGColorSpaceDisplayP3;
+    }
+
+    CGColorSpaceRef standIn = samePrimaries != NULL ? CGColorSpaceCreateWithName(samePrimaries) : NULL;
+    CFDataRef data = CGColorSpaceCopyICCData(standIn != NULL ? standIn : space);
+    bool wide = O2ICCProfileIsWideGamutRGB(data);
+    if (data != NULL)
+        CFRelease(data);
+    CGColorSpaceRelease(standIn);
+    return wide;
+}
+
 // QUIRK: which spaces count as HDR is not documented. Observed on macOS 26.7.3
 // (tier 2, one query per named space): true for kCGColorSpaceITUR_2100_PQ,
 // kCGColorSpaceITUR_2100_HLG and kCGColorSpaceDisplayP3_PQ, false for sRGB,
