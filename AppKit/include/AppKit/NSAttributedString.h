@@ -145,7 +145,7 @@ enum {
     NSSpellingStateGrammarFlag = 0x02,
 };
 
-enum {
+typedef NS_OPTIONS(NSInteger, NSUnderlineStyle) {
     NSUnderlineStyleNone = 0x00,
     NSUnderlineStyleSingle = 0x01,
     NSUnderlineStyleThick = 0x02,
