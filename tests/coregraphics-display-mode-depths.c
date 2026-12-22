@@ -7,11 +7,9 @@
 // the test checks that it cannot switch to 16). A depth-only switch of the current size is not a no-op, the switch and the
 // readers of the depth (CGDisplayCurrentMode, CGDisplayBitsPerPixel, CGDisplayBytesPerRow) agree, the block keeps its address,
 // CGDisplayRelease and CGReleaseAllDisplays put the depth back, and a depth that does not fit the caller's memory is refused
-// with nothing changed. Needs a display. Checks 52-56 switch to another size and are skipped when the display lists only one
-// (plain Xvfb); CG_DEPTH_TEST_REQUIRE_SECOND_SIZE=1 makes that a failure. Run it that way under
-// coregraphics-display-mode-switch.sh, which adds two smaller modes with x11-add-modes.c:
-// ./coregraphics-display-mode-switch.sh env CG_DEPTH_TEST_REQUIRE_SECOND_SIZE=1 darling <path to this test>
-// A larger added mode would also exercise the swap to a larger block; the script's modes are smaller than its screen.
+// with nothing changed. Needs a display. Checks 52-56 switch to a listed size larger than the current one (the block must
+// be replaced) and are skipped when there is none; CG_DEPTH_TEST_REQUIRE_SECOND_SIZE=1 makes that a failure. Plain Xvfb lists
+// one mode: start x11-add-modes.c with X11_ADD_MODES_START=800x480 and the modes 1024x600 800x480 on an Xvfb of 1280x720 or more.
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <stdio.h>
@@ -41,17 +39,25 @@ static CGError switchDepth(CGDirectDisplayID display, int bits) {
     return error;
 }
 
-// The listed mode of a size that is not the current one, with that size, or NULL.
-static CFDictionaryRef otherSize(CGDirectDisplayID display, int *w, int *h) {
+// The largest listed mode that is bigger than the current one (so the block the process has is too small for it), with its
+// size, or NULL.
+static CFDictionaryRef largerMode(CGDirectDisplayID display, int *w, int *h) {
     CFArrayRef modes = CGDisplayAvailableModes(display);
+    CFDictionaryRef best = NULL;
+    long bestArea = (long) CGDisplayPixelsWide(display) * (long) CGDisplayPixelsHigh(display);
     for (CFIndex i = 0; modes != NULL && i < CFArrayGetCount(modes); i++) {
         CFDictionaryRef mode = CFArrayGetValueAtIndex(modes, i);
-        CFNumberGetValue(CFDictionaryGetValue(mode, kCGDisplayWidth), kCFNumberIntType, w);
-        CFNumberGetValue(CFDictionaryGetValue(mode, kCGDisplayHeight), kCFNumberIntType, h);
-        if ((size_t) *w != CGDisplayPixelsWide(display) || (size_t) *h != CGDisplayPixelsHigh(display))
-            return mode;
+        int mw = 0, mh = 0;
+        CFNumberGetValue(CFDictionaryGetValue(mode, kCGDisplayWidth), kCFNumberIntType, &mw);
+        CFNumberGetValue(CFDictionaryGetValue(mode, kCGDisplayHeight), kCFNumberIntType, &mh);
+        if ((long) mw * mh > bestArea) {
+            bestArea = (long) mw * mh;
+            best = mode;
+            *w = mw;
+            *h = mh;
+        }
     }
-    return NULL;
+    return best;
 }
 
 static int currentModeBits(CGDirectDisplayID display, CFStringRef key) {
@@ -130,12 +136,12 @@ int main(void) {
     CHECK(50, CGDisplayRelease(display) == kCGErrorSuccess);
     CHECK(51, _CGSDisplaySetFramebufferDepth(display, 0) == kCGErrorSuccess);
 
-    // The block and the rows follow the size the display will have, not the one it has. Needs a second size, which Xvfb lists
-    // only when tests/x11-add-modes.c holds some (see coregraphics-display-mode-switch.sh).
+    // The block and the rows follow the size the display will have, not the one it has. Needs a listed size larger than the
+    // current one, so the block must be replaced: tests/x11-add-modes.c with X11_ADD_MODES_START set to a smaller size.
     int otherWidth = 0, otherHeight = 0;
-    CFDictionaryRef listed = otherSize(display, &otherWidth, &otherHeight);
+    CFDictionaryRef listed = largerMode(display, &otherWidth, &otherHeight);
     if (listed == NULL) {
-        printf("%s checks 52-56: the display lists no second size\n", gRequireSecondSize ? "FAIL" : "SKIP");
+        printf("%s checks 52-56: the display lists no size larger than the current one\n", gRequireSecondSize ? "FAIL" : "SKIP");
         if (gRequireSecondSize)
             return 52;
     } else {
