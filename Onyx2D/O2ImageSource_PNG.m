@@ -88,9 +88,13 @@ static void png_read_data(png_structp pngPtr, png_bytep data, png_size_t length)
     //This is the parameter we passed to the png_set_read_fn() function.
     //Our std::istream pointer.
     png_data_t *a = (png_data_t *)png_get_io_ptr(pngPtr);
-    //Cast the pointer to std::istream* and read 'length' bytes into 'data'
+    // libpng has no way to take a short read, so a truncated file is an error.
+    // png_error longjmps to the setjmp in load_png_image and does not return.
+    if (length > (png_size_t) a->len)
+        png_error(pngPtr, "read past the end of the data");
     memcpy(data, a->data, length);
-	a->data += length;
+    a->data += length;
+    a->len -= length;
 }
 
 // Load an unpacked image into outData - RGBA 8 bits/pixels
