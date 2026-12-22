@@ -98,6 +98,34 @@ static BOOL _NSLayoutItemIsLegal(id item)
     if ((self = [super init])) {
         NS_EXTRA(NSLayoutConstraint, self)->_multiplier = 1;
         NS_EXTRA(NSLayoutConstraint, self)->_priority = NSLayoutPriorityRequired;
+        NS_EXTRA(NSLayoutConstraint, self)->_tierWeight = 1.0;
+    }
+    return self;
+}
+
+- (instancetype)_initWithItem:(id)item
+                    attribute:(NSLayoutAttribute)attribute
+                    relatedBy:(NSLayoutRelation)relation
+                       toItem:(id)secondItem
+                    attribute:(NSLayoutAttribute)secondAttribute
+                   multiplier:(CGFloat)multiplier
+                     constant:(CGFloat)constant
+                   solverItem:(id)solverItem
+              solverAttribute:(NSLayoutAttribute)solverAttribute
+{
+    if ((self = [self init])) {
+        NS_EXTRA(NSLayoutConstraint, self)->_firstItem = item;
+        NS_EXTRA(NSLayoutConstraint, self)->_firstAttribute = attribute;
+        NS_EXTRA(NSLayoutConstraint, self)->_relation = relation;
+        NS_EXTRA(NSLayoutConstraint, self)->_secondItem = secondItem;
+        NS_EXTRA(NSLayoutConstraint, self)->_secondAttribute = secondAttribute;
+        NS_EXTRA(NSLayoutConstraint, self)->_multiplier = multiplier;
+        NS_EXTRA(NSLayoutConstraint, self)->_constant = constant;
+        // Retained, unlike the public items: the private item is often the constraint's only link to it. An
+        // NSLayoutGuide holds no constraints (AppKit/include/AppKit/NSLayoutGuide.h:27-32). A solver item must never
+        // be a view that could own the constraint, or the view and the constraint retain each other.
+        NS_EXTRA(NSLayoutConstraint, self)->_solverItem = [solverItem retain];
+        NS_EXTRA(NSLayoutConstraint, self)->_solverAttribute = solverAttribute;
     }
     return self;
 }
@@ -264,6 +292,17 @@ static void constraintDidChange(id owner, NSLayoutConstraint *self)
     if (NS_EXTRA(NSLayoutConstraint, self)->_priority == priority)
         return;
     NS_EXTRA(NSLayoutConstraint, self)->_priority = priority;
+    constraintDidChange(NS_EXTRA(NSLayoutConstraint, self)->_owner, self);
+}
+
+- (double)_tierWeight { return NS_EXTRA(NSLayoutConstraint, self)->_tierWeight; }
+- (void)_setTierWeight:(double)weight
+{
+    if (!(weight > 0.0))
+        [NSException raise:NSInternalInconsistencyException format:@"Constraint weight must be positive, got %g", weight];
+    if (NS_EXTRA(NSLayoutConstraint, self)->_tierWeight == weight)
+        return;
+    NS_EXTRA(NSLayoutConstraint, self)->_tierWeight = weight;
     constraintDidChange(NS_EXTRA(NSLayoutConstraint, self)->_owner, self);
 }
 
