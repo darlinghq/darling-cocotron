@@ -1099,7 +1099,7 @@ static void collectExpressionKeyPaths(NSExpression *e, NSMutableArray *keyPaths)
 
 - (NSString *) description {
     return [NSString
-            stringWithFormat: @"<%@ %x> content: %@ arrangedObjects: %@",
+            stringWithFormat: @"<%@ %p> content: %@ arrangedObjects: %@",
                               [self class], self, _content, _arrangedObjects];
 }
 
