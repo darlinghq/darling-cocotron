@@ -25,6 +25,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSView.h>
 #import <Onyx2D/O2BitmapContext.h>
 #import <Onyx2D/O2ImageDestination.h>
+#import <QuartzCore/CIImage.h>
 #include <limits.h>
 #include <stdint.h>
 #include <string.h>
@@ -604,6 +605,18 @@ static int64_t bytesForRow(int64_t bits, int64_t width) {
     if ([name isEqualToString: NSDeviceCMYKColorSpace])
         return [NSColorSpace deviceCMYKColorSpace];
     return nil;
+}
+
+// GUESS: nil or an image without pixels gives nil. Apple documents an exception for an image whose extent is
+// not finite; it is not raised here.
+- (instancetype) initWithCIImage: (CIImage *) ciImage {
+    CGImageRef image = [ciImage CGImage];
+
+    if (image == NULL) {
+        [self release];
+        return nil;
+    }
+    return [self initWithCGImage: image];
 }
 
 - initWithCGImage: (CGImageRef) cgImage {
