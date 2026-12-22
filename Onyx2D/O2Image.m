@@ -510,6 +510,11 @@ ONYX2D_STATIC BOOL initFunctionsForParameters(O2Image *self,
     }
 }
 
+// An image has pixels: the edge readers would ask one without for column or row -1.
+- (BOOL) mayBeEmpty {
+    return NO;
+}
+
 - initWithWidth: (size_t) width
                   height: (size_t) height
         bitsPerComponent: (size_t) bitsPerComponent
@@ -543,6 +548,12 @@ ONYX2D_STATIC BOOL initFunctionsForParameters(O2Image *self,
     _directLength = 0;
 
     _clampExternalPixels = NO; // only do this if premultiplied format
+
+    if ((width == 0 || height == 0) && ![self mayBeEmpty]) {
+        NSLog(@"O2Image: no image of size %zu x %zu", width, height);
+        [self release];
+        return nil;
+    }
 
     // The readers walk `width` pixels along each row, so a row must hold them.
     if (bitsPerPixel == 0 || width > (SIZE_MAX - 7) / bitsPerPixel ||

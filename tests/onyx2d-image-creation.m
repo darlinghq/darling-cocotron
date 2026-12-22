@@ -1,7 +1,7 @@
-// Checks which images O2Image's initializer makes: a row has to hold the
-// pixels the width declares, so that no reader walks past it. Run
-// tests/onyx2d-image-creation.sh, which extracts the functions from
-// Onyx2D/O2Image.m. Pixels and spans are allocated at their exact size, so that
+// Checks which images O2Image's initializer makes: one has pixels, and a row
+// holds those the width declares, so that no reader walks past it. A surface
+// may be empty, and drawing an empty one does nothing. Run tests/onyx2d-image-creation.sh, which extracts the
+// functions from Onyx2D. Pixels and spans are allocated at their exact size, so that
 // AddressSanitizer sees any access outside them.
 
 #include <math.h>
@@ -13,6 +13,7 @@
 
 #define ONYX2D_STATIC static
 #define ONYX2D_STATIC_INLINE static inline
+#define RI_ASSERT(x)
 #define NSLog(...)
 #define nil ((id) 0)
 #define YES 1
@@ -112,6 +113,13 @@ static BOOL initFunctionsForParameters(O2Image *self, size_t bitsPerComponent, s
 #include "init.inc"
 @end
 
+@interface O2Surface : O2Image
+@end
+
+@implementation O2Surface
+#include "surface.inc"
+@end
+
 static O2Image *create(Class class, size_t width, size_t height, size_t bitsPerPixel, size_t bytesPerRow) {
     return [[class alloc] initWithWidth: width
                                  height: height
@@ -145,6 +153,55 @@ static void expect(const char *what, size_t width, size_t height, size_t bitsPer
     }
 }
 
+#include "size.inc"
+
+typedef struct {
+    O2Float x, y, width, height;
+} O2Rect;
+typedef O2Image *O2ImageRef;
+
+@interface O2Context_builtin : Root
+- (void) drawImage: (O2Image *) image inRect: (O2Rect) rect;
+- (void) drawImageAsIs: (O2Image *) image inRect: (O2Rect) rect;
+- (BOOL) beginShadowGroup;
+- (void) endTransparencyLayer;
+@end
+
+// How often drawImage:inRect: went on to rasterize, which reads edge pixels.
+static int rasterized;
+
+static O2ImageRef createImageInSurfaceSpace(O2Context_builtin *self, O2ImageRef image) {
+    return NULL;
+}
+
+static void O2ImageRelease(O2ImageRef image) {
+}
+
+@implementation O2Context_builtin
+- (void) drawImageAsIs: (O2Image *) image inRect: (O2Rect) rect {
+    rasterized++;
+}
+- (BOOL) beginShadowGroup {
+    return NO;
+}
+- (void) endTransparencyLayer {
+}
+#include "draw.inc"
+@end
+
+static void expectDraw(size_t width, size_t height, int drawn) {
+    O2Image *surface = create([O2Surface class], width, height, 8, width);
+    O2Context_builtin *context = [O2Context_builtin alloc];
+    int before = rasterized;
+    [context drawImage: surface inRect: (O2Rect){0, 0, 4, 4}];
+    if (rasterized != before + drawn) {
+        printf("FAIL: a %zu x %zu surface was %s\n", width, height, drawn ? "not drawn" : "drawn");
+        failures++;
+    }
+    [context release];
+    [surface release];
+}
+
 int main(void) {
     // Rows of 4 bytes under a width of 16: if the image is made, reading its
     // last row runs past the data, as drawing it would.
@@ -171,8 +228,43 @@ int main(void) {
     expect("a row size that does not fit", SIZE_MAX / 8 + 2, HEIGHT, 32, 4, 0);
     expect("no bits per pixel", WIDTH, HEIGHT, 0, WIDTH, 0);
 
+    // With no columns or no rows there is no edge pixel to repeat: if the image
+    // is made, the edge reader reads in front of its data.
+    static const size_t empty[][2] = {{0, HEIGHT}, {WIDTH, 0}, {0, 0}};
+    for (size_t i = 0; i < sizeof(empty) / sizeof(empty[0]); i++) {
+        size_t width = empty[i][0], height = empty[i][1];
+        int before = releases;
+        O2Image *image = create([O2Image class], width, height, 8, width);
+        if (image != nil) {
+            uint8_t *pixels = malloc(width * height);
+            O2argb8u span[1];
+            image->_directBytes = pixels;
+            image->_directLength = width * height;
+            printf("FAIL: an empty image was made: %zu x %zu\n", width, height);
+            failures++;
+            fflush(stdout);
+            O2ImageReadTileSpanExtendEdge_largb8u_PRE(image, -1, -1, span, 1);
+            free(pixels);
+            [image release];
+        }
+        if (releases != before + 1) {
+            printf("FAIL: the empty image was not freed: %zu x %zu\n", width, height);
+            failures++;
+        }
+        O2Image *surface = create([O2Surface class], width, height, 8, width);
+        if (surface == nil) {
+            printf("FAIL: no surface of size %zu x %zu\n", width, height);
+            failures++;
+        }
+        [surface release];
+    }
+
+    expectDraw(WIDTH, HEIGHT, 1);
+    expectDraw(0, HEIGHT, 0);
+    expectDraw(WIDTH, 0, 0);
+
     if (failures)
         return 1;
-    printf("PASS: only images whose rows hold their width are made\n");
+    printf("PASS: only images with pixels and whole rows are made\n");
     return 0;
 }

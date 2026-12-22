@@ -810,6 +810,11 @@ static O2DataProvider *o2SurfaceCreateOwnedProvider(size_t size) {
     return self;
 }
 
+// A surface is made at the size of what it backs, which can be empty.
+- (BOOL) mayBeEmpty {
+    return YES;
+}
+
 - (void) dealloc {
     _pixelBytes =
             NULL; // if we own it, it's in the provider, if not, no release
