@@ -152,6 +152,7 @@ set(AppKit_sources
 	NSPopover.m
 	NSKeyboardShortcut.m
 	NSTextPlaceholder.m
+	NSTextPreview.m
 	NSRunningApplication.m
 	NSAccessibilityCustomChooser.m
 
