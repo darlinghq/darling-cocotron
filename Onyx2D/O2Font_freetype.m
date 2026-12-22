@@ -15,6 +15,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <pthread.h>
+#include <elfcalls.h>
 #import FT_TRUETYPE_TABLES_H
 #import FT_OUTLINE_H
 #import FT_MULTIPLE_MASTERS_H
@@ -1505,6 +1506,70 @@ static NSString *variationAxisName(FT_Face face, FT_UInt nameID) {
         return O2RectMake(metrics.horiBearingX,
                           metrics.horiBearingY - metrics.height,
                           metrics.width, metrics.height);
+    }
+}
+
+typedef struct {
+    O2MutablePathRef path;
+    const O2AffineTransform *matrix;
+    BOOL contourOpen;
+} O2FontOutlineBuilder;
+
+static int outlineMoveTo(const FT_Vector *to, void *user) {
+    O2FontOutlineBuilder *builder = user;
+
+    if (builder->contourOpen)
+        O2PathCloseSubpath(builder->path);
+    O2PathMoveToPoint(builder->path, builder->matrix, to->x, to->y);
+    builder->contourOpen = YES;
+    return 0;
+}
+
+static int outlineLineTo(const FT_Vector *to, void *user) {
+    O2FontOutlineBuilder *builder = user;
+
+    O2PathAddLineToPoint(builder->path, builder->matrix, to->x, to->y);
+    return 0;
+}
+
+static int outlineConicTo(const FT_Vector *control, const FT_Vector *to, void *user) {
+    O2FontOutlineBuilder *builder = user;
+
+    O2PathAddQuadCurveToPoint(builder->path, builder->matrix, control->x, control->y, to->x, to->y);
+    return 0;
+}
+
+static int outlineCubicTo(const FT_Vector *control1, const FT_Vector *control2, const FT_Vector *to,
+                          void *user)
+{
+    O2FontOutlineBuilder *builder = user;
+
+    O2PathAddCurveToPoint(builder->path, builder->matrix, control1->x, control1->y, control2->x,
+                          control2->y, to->x, to->y);
+    return 0;
+}
+
+// The face has a single glyph slot, so the load is serialized on the font object. Unscaled outlines are in font
+// units, so the size of the shared face is left alone.
+- (O2MutablePathRef) createOutlinePathForGlyph: (O2Glyph) glyph
+                                     transform: (const O2AffineTransform *) matrix
+{
+    @synchronized(self) {
+        if (_face == NULL || FT_Load_Glyph(_face, glyph, FT_LOAD_NO_SCALE) != 0 ||
+            _face->glyph->format != FT_GLYPH_FORMAT_OUTLINE)
+            return NULL;
+
+        O2FontOutlineBuilder builder = {O2PathCreateMutable(), matrix, NO};
+        const FT_Outline_Funcs funcs = {ELFCALLS_STRIP(outlineMoveTo), ELFCALLS_STRIP(outlineLineTo),
+                                        ELFCALLS_STRIP(outlineConicTo), ELFCALLS_STRIP(outlineCubicTo), 0, 0};
+
+        if (FT_Outline_Decompose(&_face->glyph->outline, &funcs, &builder) != 0) {
+            O2PathRelease(builder.path);
+            return NULL;
+        }
+        if (builder.contourOpen)
+            O2PathCloseSubpath(builder.path);
+        return builder.path;
     }
 }
 

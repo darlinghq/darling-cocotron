@@ -40,30 +40,38 @@
 
 ONYX2D_STATIC_INLINE const void *scanlineAtY(O2Image *self, int y);
 
-ONYX2D_STATIC O2argb8u *O2ImageRead_G1_to_argb8u(O2Image *self, NSInteger x, NSInteger y, O2argb8u *span) {
+ONYX2D_STATIC O2argb8u *O2ImageRead_G1_to_argb8u(O2Image *self, int x, int y, O2argb8u *span, int length) {
     // scanlineAtY loads the pixel bytes on first use
-    const uint8_t *src = (const uint8_t *)scanlineAtY(self, (int)y) + (x / 8);
-    for (NSInteger i = 0; i < (NSInteger)self->_width - x; ++i) {
+    const uint8_t *src = (const uint8_t *)scanlineAtY(self, y);
+    if (src == NULL)
+        return NULL;
+    // The data may hold fewer pixels a row than the width says
+    for (NSInteger i = 0; i < length && i < (NSInteger)self->_width - x &&
+                          (size_t)((x + i) / 8) < self->_bytesPerRow; ++i) {
         NSInteger bitIndex = (x + i) % 8;
-        uint8_t byte = src[(x + i) / 8 - (x / 8)];
+        uint8_t byte = src[(x + i) / 8];
         uint8_t val = (byte & (0x80 >> bitIndex)) ? 255 : 0;
         span[i].r = val;
         span[i].g = val;
         span[i].b = val;
         span[i].a = 255;
     }
-    return span;
+    return NULL;
 }
 
-ONYX2D_STATIC uint8_t *O2ImageRead_G1_to_A8(O2Image *self, NSInteger x, NSInteger y, uint8_t *alpha) {
+ONYX2D_STATIC uint8_t *O2ImageRead_G1_to_A8(O2Image *self, int x, int y, uint8_t *alpha, int length) {
     // scanlineAtY loads the pixel bytes on first use
-    const uint8_t *src = (const uint8_t *)scanlineAtY(self, (int)y) + (x / 8);
-    for (NSInteger i = 0; i < (NSInteger)self->_width - x; ++i) {
+    const uint8_t *src = (const uint8_t *)scanlineAtY(self, y);
+    if (src == NULL)
+        return NULL;
+    // The data may hold fewer pixels a row than the width says
+    for (NSInteger i = 0; i < length && i < (NSInteger)self->_width - x &&
+                          (size_t)((x + i) / 8) < self->_bytesPerRow; ++i) {
         NSInteger bitIndex = (x + i) % 8;
-        uint8_t byte = src[(x + i) / 8 - (x / 8)];
+        uint8_t byte = src[(x + i) / 8];
         alpha[i] = (byte & (0x80 >> bitIndex)) ? 255 : 0;
     }
-    return alpha;
+    return NULL;
 }
 
 // Pixels of 16-bit (integer or half-float) and 32-bit float components in gray, RGB or CMYK, with an optional alpha
@@ -690,13 +698,13 @@ ONYX2D_STATIC_INLINE const void *directBytes(O2Image *self) {
 
 ONYX2D_STATIC_INLINE const void *scanlineAtY(O2Image *self, int y) {
     const void *bytes = directBytes(self);
-    int offset = self->_bytesPerRow * y;
-    int max = offset + self->_bytesPerRow;
 
-    if (max <= self->_directLength)
-        return bytes + offset;
+    // Counted in whole rows, so that no product can wrap.
+    if (y < 0 || self->_bytesPerRow == 0 ||
+        (size_t) y >= self->_directLength / self->_bytesPerRow)
+        return NULL;
 
-    return NULL;
+    return bytes + self->_bytesPerRow * (size_t) y;
 }
 
 - (NSData *) directData {
@@ -1517,7 +1525,8 @@ O2ImageReadTileSpanExtendEdge_largb8u_PRE(O2Image *self, int u, int v,
             span[i] = direct[0];
     }
 
-    int chunk = RI_MIN(length - i, self->_width - u);
+    // Signed: at or past the right edge there is nothing to copy
+    int chunk = RI_MIN(length - i, RI_MAX((NSInteger)self->_width - u, 0));
     direct = self->_read_argb8u(self, u, v, span + i, chunk);
     if (direct != NULL) {
         int k;
@@ -1551,7 +1560,8 @@ void O2ImageReadTileSpanExtendEdge__largb32f_PRE(O2Image *self, int u, int v,
             span[i] = direct[0];
     }
 
-    int chunk = RI_MIN(length - i, self->_width - u);
+    // Signed: at or past the right edge there is nothing to copy
+    int chunk = RI_MIN(length - i, RI_MAX((NSInteger)self->_width - u, 0));
     direct = O2Image_read_argb32f(self, u, v, span + i, chunk);
     if (direct != NULL) {
         int k;

@@ -504,6 +504,9 @@ typedef struct {
 // For the backends, when the window's size is not what the contents have: resizes the contents
 // (what was in them stays at the top left, the rest is transparent).
 -(void) resizeContentsTo:(CGSize) size;
+// For the backends: the size the contents are made with when a drawing finds a window of the given size. The window's size, unless
+// the backend knows of another one, such as a size the program asked for that the window system has not yet answered.
+-(CGSize) contentsSizeForWindowSize:(CGSize) size;
 // For the backends: calls the function with the pixels (BGRA, premultiplied), their row length and
 // size, and the context, with the contents locked. Not called when there are no contents yet.
 -(BOOL) withContentsFunction:(void (*)(const void* bytes, size_t rowBytes, CGSize size, void* context)) function
