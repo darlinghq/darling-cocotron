@@ -90,7 +90,8 @@ static void socketCallback(CFSocketRef s, CFSocketCallBackType type, CFDataRef a
     fcntl(_socket, F_SETFD, FD_CLOEXEC);
     // A write to a closed host must fail with EPIPE (handled in -send:...), not kill the process with SIGPIPE.
     int noSigPipe = 1;
-    setsockopt(_socket, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, sizeof(noSigPipe));
+    if (setsockopt(_socket, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, sizeof(noSigPipe)) < 0)
+        NSLog(@"Pocket: setsockopt(SO_NOSIGPIPE) failed: %s", strerror(errno));
     fcntl(_socket, F_SETFL, fcntl(_socket, F_GETFL) | O_NONBLOCK);
 
     struct pocket_hello hello = {POCKET_PROTOCOL_VERSION, (uint32_t) getpid()};
