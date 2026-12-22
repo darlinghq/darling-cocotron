@@ -117,9 +117,12 @@
         return;
     BOOL wasVisible = _visible;
     _visible = YES;
-    [_display windowRaised: self force: !wasVisible];
-    if (!wasVisible) {
+    if (wasVisible) {
+        [_display windowRaised: self force: NO];
+    } else {
+        // The host must see POCKET_WINDOW before the order that names it.
         [self sendState];
+        [_display windowRaised: self force: YES];
         [_delegate platformWindowActivated: self displayIfNeeded: YES];
     }
 }
