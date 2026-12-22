@@ -515,6 +515,7 @@ set(AppKit_sources
 	NSMovieView.m
 
 	NSTextInput.m
+	NSTextInsertionIndicator.m
 	NSInputManager.m
 	NSDynamicNamedColor.m
 	NSCatalogColor.m
