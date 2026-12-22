@@ -1,6 +1,6 @@
 // CFLAGS: -framework AppKit -framework Foundation
-// NSPrintPhotoJobStyleHint and the Play and Pause template image names are
-// exported by AppKit. The expected values are the ones a program run in a Darling
+// The print panel job style hints and the Play and Pause template image names
+// are exported by AppKit. The expected values are the ones a program run in a Darling
 // guest read from the shared cache of macOS 26.6.2 (25G83).
 #import <AppKit/AppKit.h>
 #include <dlfcn.h>
@@ -11,6 +11,8 @@ static const struct {
     const char *value;
 } constants[] = {
     {"NSPrintPhotoJobStyleHint", "Photo"},
+    {"NSPrintAllPresetsJobStyleHint", "All"},
+    {"NSPrintNoPresetsJobStyleHint", "None"},
     {"NSImageNamePlayTemplate", "NSPlayTemplate"},
     {"NSImageNamePauseTemplate", "NSPauseTemplate"},
 };

@@ -273,6 +273,8 @@ Tags:
   SwiftName: NSPrintInfo.Orientation
 - Name: NSPrintingPaginationMode
   SwiftName: NSPrintInfo.PaginationMode
+- Name: NSPrintPanelJobStyleHint
+  SwiftName: NSPrintPanel.JobStyleHint
 - Name: NSPrintPanelOptions
   SwiftName: NSPrintPanel.Options
 - Name: NSProgressIndicatorStyle
@@ -1721,8 +1723,14 @@ Globals:
   SwiftName: predicateFormat
 - Name: NSPrefixSpacesDocumentAttribute
   SwiftName: prefixSpaces
+- Name: NSPrintAllPresetsJobStyleHint
+  SwiftName: allPresets
 - Name: NSPrintCancelJob
   SwiftName: cancel
+- Name: NSPrintNoPresetsJobStyleHint
+  SwiftName: noPresets
+- Name: NSPrintPhotoJobStyleHint
+  SwiftName: photo
 - Name: NSPrintPreviewJob
   SwiftName: preview
 - Name: NSPrintSaveJob
