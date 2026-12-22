@@ -83,6 +83,29 @@ bool CTFontManagerRegisterFontsForURL(CFURLRef fontURL, CTFontManagerScope scope
     return false;
 }
 
+// The scope is ignored, as CTFontManagerRegisterFontsForURL ignores it: every registration is for the process, so
+// a scope other than the one of the registration is not reported as kCTFontManagerErrorNotRegistered.
+// Not observed on macOS: the codes for a URL that is no file and for a system font (both NotRegistered here).
+bool CTFontManagerUnregisterFontsForURL(CFURLRef fontURL, CTFontManagerScope scope, CFErrorRef * error)
+{
+    NSURL *url = (NSURL *) fontURL;
+    NSString *path = [url isFileURL] ? [url path] : nil;
+
+    if (path != nil && [O2FontUnregisterFontFiles([NSArray arrayWithObject: path]) count] == 0) {
+        if (error != NULL)
+            *error = NULL;
+        return true;
+    }
+    if (error != NULL) {
+        NSDictionary *userInfo = url == nil ? nil
+            : [NSDictionary dictionaryWithObject: [NSArray arrayWithObject: url]
+                                          forKey: (NSString *) kCTFontManagerErrorFontURLsKey];
+        *error = CFErrorCreate(kCFAllocatorDefault, kCTFontManagerErrorDomain, kCTFontManagerErrorNotRegistered,
+                               (CFDictionaryRef) userInfo);
+    }
+    return false;
+}
+
 #ifdef __BLOCKS__ // takes a Block: not in the ppc slice, as no PPC Mac had Blocks
 // The handler is called once, before the function returns, with every error and done set, as on
 // macOS 26.7.3 (tests/coretext-manager-register-font-urls.m). Without a URL to register, its one
