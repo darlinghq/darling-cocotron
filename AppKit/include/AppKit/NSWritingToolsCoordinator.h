@@ -30,6 +30,7 @@ typedef NSInteger NSWritingToolsCoordinatorState API_AVAILABLE(macos(15.2));
 typedef NSInteger NSWritingToolsCoordinatorTextAnimation API_AVAILABLE(macos(15.2));
 typedef NSInteger NSWritingToolsCoordinatorTextReplacementReason API_AVAILABLE(macos(15.2));
 typedef NSInteger NSWritingToolsCoordinatorTextUpdateReason API_AVAILABLE(macos(15.2));
+typedef NSUInteger NSWritingToolsResultOptions API_AVAILABLE(macos(15.0));
 
 // Never called: there are no Writing Tools.
 API_AVAILABLE(macos(15.2))
@@ -102,6 +103,8 @@ API_AVAILABLE(macos(15.2))
     NSView *_effectContainerView;                    // weak
     NSView *_decorationContainerView;                // weak
     NSWritingToolsBehavior _preferredBehavior;
+    NSWritingToolsResultOptions _preferredResultOptions;
+    BOOL _includesTextListMarkers;
 }
 
 @property(class, readonly) BOOL isWritingToolsAvailable;
@@ -115,6 +118,10 @@ API_AVAILABLE(macos(15.2))
 @property(weak, nullable) NSView *decorationContainerView;
 @property NSWritingToolsBehavior preferredBehavior;
 @property(readonly) NSWritingToolsBehavior behavior;
+@property(readonly) NSWritingToolsCoordinatorState state;
+@property NSWritingToolsResultOptions preferredResultOptions;
+@property(readonly) NSWritingToolsResultOptions resultOptions;
+@property BOOL includesTextListMarkers API_AVAILABLE(macos(26.0));
 
 - (void) stopWritingTools;
 - (void) updateRange: (NSRange) range

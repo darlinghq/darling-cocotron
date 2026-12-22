@@ -36,6 +36,19 @@ static int g_delegatesFreed, g_coordinatorsFreed;
 - (void) dealloc { g_delegatesFreed++; [super dealloc]; }
 @end
 
+// Hands its coordinator to another view while it is being deallocated.
+@interface HandOffView : NSView {
+  @public
+    NSView *_heir;
+}
+@end
+@implementation HandOffView
+- (void) dealloc {
+    [_heir setWritingToolsCoordinator: [self writingToolsCoordinator]];
+    [super dealloc];
+}
+@end
+
 @interface Coordinator : NSWritingToolsCoordinator
 @end
 @implementation Coordinator
@@ -69,6 +82,26 @@ int main(void) {
         EXPECT([coordinator preferredBehavior] == NSWritingToolsBehaviorComplete);
         EXPECT([coordinator behavior] == NSWritingToolsBehaviorNone);
         [coordinator stopWritingTools];
+
+        // 0 stands for the unconfirmed numbers of the inactive state and the default options.
+        EXPECT([coordinator state] == 0);
+        EXPECT([coordinator preferredResultOptions] == 0);
+        EXPECT([coordinator resultOptions] == 0);
+        EXPECT(![coordinator includesTextListMarkers]);
+        [coordinator setPreferredResultOptions: 6];
+        EXPECT([coordinator preferredResultOptions] == 6);
+        EXPECT([coordinator resultOptions] == 0);
+        [coordinator setIncludesTextListMarkers: YES];
+        EXPECT([coordinator includesTextListMarkers]);
+
+        NSUUID *contextID = [NSUUID UUID];
+        NSAttributedString *text = [[[NSAttributedString alloc] initWithString: @"typed"] autorelease];
+        [coordinator updateRange: NSMakeRange(0, 3)
+                        withText: text
+                          reason: (NSWritingToolsCoordinatorTextUpdateReason) 0
+        forContextWithIdentifier: contextID];
+        [coordinator updateForReflowedTextInContextWithIdentifier: contextID];
+        EXPECT([coordinator state] == 0);
 
         @autoreleasepool {
             NSView *effect = newView(), *decoration = newView();
@@ -131,6 +164,25 @@ int main(void) {
             [second release];
         }
         EXPECT(g_coordinatorsFreed == 4);
+
+        @autoreleasepool {
+            NSView *heir = newView();
+            HandOffView *dying = [[HandOffView alloc] initWithFrame: NSZeroRect];
+            Coordinator *handed = [[Coordinator alloc] initWithDelegate: nil];
+            dying->_heir = heir;
+            @autoreleasepool {
+                [dying setWritingToolsCoordinator: handed];
+                [handed release];
+            }
+            @autoreleasepool {
+                [dying release];
+            }
+            EXPECT([heir writingToolsCoordinator] == handed);
+            EXPECT([handed view] == heir);
+            EXPECT(g_coordinatorsFreed == 4);
+            [heir release];
+        }
+        EXPECT(g_coordinatorsFreed == 5);
     }
     printf(g_failures ? "FAIL\n" : "PASS\n");
     return g_failures ? 1 : 0;

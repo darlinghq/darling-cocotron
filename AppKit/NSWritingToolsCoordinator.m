@@ -30,6 +30,10 @@
     if ((self = [super init])) {
         objc_storeWeak((id *) &_delegate, delegate);
         _preferredBehavior = NSWritingToolsBehaviorDefault;
+        // GUESS: 0 is NSWritingToolsResultDefault. NOT TO BE MERGED before it is confirmed on macOS.
+        _preferredResultOptions = 0;
+        // GUESS: the page of includesTextListMarkers states no default.
+        _includesTextListMarkers = NO;
     }
     return self;
 }
@@ -80,6 +84,34 @@
 
 - (NSWritingToolsBehavior) behavior {
     return NSWritingToolsBehaviorNone;
+}
+
+// Without a session the coordinator stays in the state it starts in, inactive.
+// GUESS: 0 is NSWritingToolsCoordinatorStateInactive. NOT TO BE MERGED before it is confirmed on macOS.
+- (NSWritingToolsCoordinatorState) state {
+    return 0;
+}
+
+- (NSWritingToolsResultOptions) preferredResultOptions {
+    return _preferredResultOptions;
+}
+
+- (void) setPreferredResultOptions: (NSWritingToolsResultOptions) options {
+    _preferredResultOptions = options;
+}
+
+// Nothing is generated, so no options.
+// GUESS: the empty set, 0, is what macOS reports when unavailable. NOT TO BE MERGED before it is confirmed on macOS.
+- (NSWritingToolsResultOptions) resultOptions {
+    return 0;
+}
+
+- (BOOL) includesTextListMarkers {
+    return _includesTextListMarkers;
+}
+
+- (void) setIncludesTextListMarkers: (BOOL) flag {
+    _includesTextListMarkers = flag;
 }
 
 // No Writing Tools session can exist, so there is nothing to stop or to keep up to date.
