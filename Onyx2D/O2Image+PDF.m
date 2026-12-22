@@ -69,10 +69,12 @@ const char *O2ImageNameWithIntent(O2ColorRenderingIntent intent) {
     [dictionary setNameForKey: "Intent"
                         value: O2ImageNameWithIntent(_renderingIntent)];
     [dictionary setBooleanForKey: "ImageMask" value: _isMask];
-    if (_mask != nil)
-        [dictionary
-                setObjectForKey: "Mask"
-                          value: [_mask encodeReferenceWithContext: context]];
+    if (_mask != nil) {
+        O2PDFObject *mask = [_mask encodeReferenceWithContext: context];
+        if (mask == nil)
+            return nil;
+        [dictionary setObjectForKey: "Mask" value: mask];
+    }
     if (_decode != NULL)
         [dictionary
                 setObjectForKey: "Decode"
@@ -95,6 +97,15 @@ const char *O2ImageNameWithIntent(O2ColorRenderingIntent intent) {
         [[result mutableData] appendData: (NSData *) dctData];
         CFRelease(dctData);
     } else {
+        // A row too wide to count its bits, or to allocate, is refused.
+        if (_bitsPerPixel != 0 && _width > (SIZE_MAX - 7) / _bitsPerPixel)
+            return nil;
+        size_t rowBytes = (_width * _bitsPerPixel + 7) / 8;
+        // Each row is read from a copy: one the data does not hold stays zero, and the zeros after it take the reads
+        // of three bytes from pixels that are narrower. calloc: NSMutableData raises for a row of 2 GiB or more.
+        uint8_t *row = calloc(1, rowBytes + 4);
+        if (row == NULL)
+            return nil;
 #define CHUNK 65536
 
         // Input buffer for image data
@@ -121,7 +132,7 @@ const char *O2ImageNameWithIntent(O2ColorRenderingIntent intent) {
         uint8_t *out = in;
 #endif
 
-        const void *bytes = [self directBytes];
+        const uint8_t *bytes = [self directBytes];
 
         /* FIX, generate soft mask for alpha data
          [dictionary setObjectForKey:"SMask" value:[softMask
@@ -134,7 +145,6 @@ const char *O2ImageNameWithIntent(O2ColorRenderingIntent intent) {
         // Export RGB bytes, without the alpha data, in the expected order
         // TODO : support non 32 bits pixels, respect the premultiplied state,
         // non-RGB pixels...
-        const uint8_t *ptr = bytes;
         int alphaInfo = _bitmapInfo & kO2BitmapAlphaInfoMask;
         BOOL hasAlpha = alphaInfo != kO2ImageAlphaNone;
         BOOL alphaFirst = alphaInfo == kO2ImageAlphaPremultipliedFirst ||
@@ -148,15 +158,22 @@ const char *O2ImageNameWithIntent(O2ColorRenderingIntent intent) {
                             byteOrder == kO2BitmapByteOrder32Little;
         BOOL bigEndian = littleEndian == NO;
         int bytesPerPixel = _bitsPerPixel / 8;
-        // A one component image of 8 bits per component is written as it is (one byte per pixel, the color
-        // space of the image dictionary is the gray one): the stream then has the width by height bytes that the
-        // dictionary says. The pixels of other color spaces are written as RGB.
-        BOOL grayPixels = _colorSpace != nil &&
-                          O2ColorSpaceGetNumberOfComponents(_colorSpace) == 1 &&
-                          _bitsPerComponent == 8 && bytesPerPixel >= 1;
-        for (int i = 0; i < _height; i++, ptr += _bytesPerRow) {
-            const uint8_t *linePtr = ptr;
-            for (int j = 0; j < _width; j++, linePtr += bytesPerPixel) {
+        // Pixels of one component alone are written as they are packed in the data, which is what the color space
+        // and bits per component of the image dictionary say; gray with alpha loses the alpha. Others become RGB.
+        BOOL oneComponent = _colorSpace != nil && O2ColorSpaceGetNumberOfComponents(_colorSpace) == 1;
+        BOOL packed = oneComponent && _bitsPerPixel == _bitsPerComponent && _bitsPerComponent <= 16;
+        BOOL grayPixels = oneComponent && _bitsPerComponent == 8 && bytesPerPixel >= 1;
+        // PDF samples are big-endian
+        int swap = packed && _bitsPerComponent == 16 && littleEndian;
+        size_t count = packed ? rowBytes : _width;
+        for (size_t i = 0; i < _height; i++) {
+            // The last row need not be padded to bytesPerRow. Divided, so that the product below cannot wrap.
+            if (rowBytes <= _directLength && (i == 0 || _bytesPerRow <= (_directLength - rowBytes) / i))
+                memcpy(row, bytes + i * _bytesPerRow, rowBytes);
+            else
+                memset(row, 0, rowBytes);
+            const uint8_t *linePtr = row;
+            for (size_t j = 0; j < count; j++, linePtr += bytesPerPixel) {
                 const uint8_t *pixelPtr = linePtr;
                 /*
                  AlphaFirst => The Alpha channel is next to the Red channel
@@ -174,7 +191,9 @@ const char *O2ImageNameWithIntent(O2ColorRenderingIntent intent) {
                     // Skip the alpha
                     ++pixelPtr;
                 }
-                if (grayPixels) {
+                if (packed) {
+                    in[idx++] = row[j ^ swap];
+                } else if (grayPixels) {
                     in[idx++] = *pixelPtr;
                 } else if (bigEndian) {
                     r = *pixelPtr++;
@@ -185,19 +204,18 @@ const char *O2ImageNameWithIntent(O2ColorRenderingIntent intent) {
                     g = *pixelPtr++;
                     r = *pixelPtr++;
                 }
-                if (!grayPixels) {
+                if (!packed && !grayPixels) {
                     in[idx++] = r;
                     in[idx++] = g;
                     in[idx++] = b;
                 }
                 BOOL flush =
-                        (i == _height - 1 && j == _width - 1) || (idx > CHUNK);
+                        (i == _height - 1 && j == count - 1) || (idx > CHUNK);
                 if (flush) {
 #if ZLIB_PRESENT
                     strm.avail_in = idx;
-                    flush = ((i == _height - 1 && j == _width - 1))
-                                    ? Z_FINISH
-                                    : Z_NO_FLUSH;
+                    // not in flush: Z_FINISH does not fit in a BOOL that is a bool
+                    int mode = (i == _height - 1 && j == count - 1) ? Z_FINISH : Z_NO_FLUSH;
                     strm.next_in = in;
 
                     // run deflate() on input until the output buffer is not
@@ -205,7 +223,7 @@ const char *O2ImageNameWithIntent(O2ColorRenderingIntent intent) {
                     do {
                         strm.avail_out = idx;
                         strm.next_out = out;
-                        deflate(&strm, flush);
+                        deflate(&strm, mode);
                         have = idx - strm.avail_out;
                         [[result mutableData] appendBytes: out length: have];
                     } while (strm.avail_out == 0);
@@ -219,6 +237,7 @@ const char *O2ImageNameWithIntent(O2ColorRenderingIntent intent) {
 #if ZLIB_PRESENT
         deflateEnd(&strm);
 #endif
+        free(row);
     }
     return [context encodeIndirectPDFObject: result];
 }
