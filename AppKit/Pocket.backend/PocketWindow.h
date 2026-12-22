@@ -63,7 +63,9 @@
 // For a view that draws all of its frames into the surface itself: the shared buffer is filled and
 // handed over on a queue, while the next frame is being made. The drawing context waits for the last
 // such present whenever a view locks focus on it (the window's context is cached per thread, so the wait
-// cannot rest in -cgContext alone).
+// cannot rest in -cgContext alone). Drawing inside lockFocus waits automatically (through
+// clipToState:); code that writes the surface pixels directly, or draws on a context held outside
+// lockFocus, must call -waitForPresent first.
 - (void) flushBufferAsync;
 - (void) waitForPresent;
 

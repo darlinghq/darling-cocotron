@@ -130,14 +130,19 @@ static int createSharedMemory(size_t size) {
     [super dealloc];
 }
 
+// An old context retained elsewhere must not keep a dangling unretained window pointer.
+- (void) releaseContext {
+    [(PocketDrawingContext *) _context setWindow: nil];
+    [_context release];
+    _context = nil;
+}
+
 - (void) invalidate {
     if (_invalidated)
         return;
     [self waitForPresent];
     _invalidated = YES;
-    [(PocketDrawingContext *) _context setWindow: nil];
-    [_context release];
-    _context = nil;
+    [self releaseContext];
     [_delegate platformWindowDidInvalidateCGContext: self];
     _delegate = nil;
     struct pocket_window_id message = {[self number]};
@@ -261,8 +266,7 @@ static int createSharedMemory(size_t size) {
     if (NSEqualRects(frame, _frame))
         return;
     if (!NSEqualSizes(frame.size, _frame.size)) {
-        [_context release];
-        _context = nil;
+        [self releaseContext];
         [_delegate platformWindowDidInvalidateCGContext: self];
     }
     _frame = frame;
@@ -271,8 +275,7 @@ static int createSharedMemory(size_t size) {
 
 // The screen's scale or size changed.
 - (void) screenChanged {
-    [_context release];
-    _context = nil;
+    [self releaseContext];
     [_delegate platformWindowDidInvalidateCGContext: self];
     [self sendState];
     [_delegate display];
