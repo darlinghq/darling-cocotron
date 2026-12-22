@@ -21,8 +21,8 @@
 #include <stdlib.h>
 #include <unistd.h>
 
-// Whether the environment names a window server, which is what the X11 and Wayland backends go by.
-// Asking does not connect to it.
+// Whether the environment names a window server; the X11 and Wayland backends look at the same two
+// variables. Asking does not connect to it.
 static int inGUISession(void) {
     const char *x11 = getenv("DISPLAY"), *wayland = getenv("WAYLAND_DISPLAY");
     return (x11 != NULL && x11[0] != '\0') || (wayland != NULL && wayland[0] != '\0');
