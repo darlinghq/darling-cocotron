@@ -1341,25 +1341,32 @@ static BOOL sameBackendMode(NSDictionary *a, NSDictionary *b) {
 static void initDisplayState(void);
 static NSMutableDictionary *stateForDisplay(CGDirectDisplayID display);
 
-// The framebuffer depth override a mode dictionary asks for (0 for the display's own 32 bits, KEEP_FRAMEBUFFER_DEPTH when it
-// names no depth or the one the display has now); NO for a depth that is neither 32 nor 16 (24 counts as 32).
+// The framebuffer depth override a mode dictionary asks for (0 for the display's own depth, KEEP_FRAMEBUFFER_DEPTH when it
+// names no depth or the one the display has now); NO for a depth that is neither the screen's own (24 and 32 count as it)
+// nor 16. The screen's own depth is not that of the chosen list entry: with a live framebuffer the list has a 16-bit copy of each mode.
 static BOOL requestedFramebufferDepth(NSDictionary *wanted, CGDirectDisplayID display, uint32_t *depth) {
-    NSNumber *bits = [wanted objectForKey: (NSString *) kCGDisplayBitsPerPixel] ?: [wanted objectForKey: @"Depth"];
+    NSNumber *number = [wanted objectForKey: (NSString *) kCGDisplayBitsPerPixel] ?: [wanted objectForKey: @"Depth"];
     uint32_t current = framebufferDepthOverride(display);
     *depth = KEEP_FRAMEBUFFER_DEPTH;
-    if (bits == nil || [bits unsignedIntValue] == (current != 0 ? current : 32))
+    if (number == nil)
         return YES;
-    switch ([bits unsignedIntValue]) {
-    case 24:
-    case 32:
-        // A depth QuickDraw's SetDepth chose stays; only one an earlier switch chose goes back to 32.
+    unsigned bits = [number unsignedIntValue];
+    if (current != 0 && bits == current)
+        return YES;
+    // A screen whose current mode is not in its list has no current mode dictionary; its modes all share the screen's depth.
+    CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
+    NSArray *screenModes = [screen modes];
+    NSDictionary *own = [screen currentModeDictionary] ?: ([screenModes count] > 0 ? [screenModes objectAtIndex: 0] : nil);
+    if (bits == listedBitsPerPixel(own) || bits == 24 || bits == 32) {
+        // A depth QuickDraw's SetDepth chose stays; only one an earlier switch chose goes back to the display's own.
         initDisplayState();
         @synchronized(gDisplayStateLock) {
             if ([[stateForDisplay(display) objectForKey: @"depthFromSwitch"] boolValue])
                 *depth = 0;
         }
         return YES;
-    case 16:
+    }
+    if (bits == 16) {
         *depth = 16;
         return YES;
     }
