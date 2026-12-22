@@ -5,6 +5,9 @@
 
 const CFStringRef kCTFontCollectionRemoveDuplicatesOption =
         CFSTR("kCTFontCollectionRemoveDuplicatesOption");
+// Accepted and without effect: every installed font is enabled.
+const CFStringRef kCTFontCollectionIncludeDisabledFontsOption =
+        CFSTR("NSCTFontCollectionIncludeDisabledFontsOption");
 
 // A collection keeps the query descriptors it was made from; matching runs
 // each query against the installed fonts when it is asked for.
