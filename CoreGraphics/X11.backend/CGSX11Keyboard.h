@@ -38,6 +38,7 @@
 #include <CoreGraphics/CGGeometry.h>
 #include <X11/Xlib.h>
 #include <stdint.h>
+#include "X11ModifierMap.h"
 
 @class CGSConnectionX11;
 @class NSMutableSet;
@@ -47,10 +48,9 @@
     CGSConnectionX11 *_connection; // not retained: the connection owns the keyboard
     Display *_display;
     uint64_t _flags;               // the modifier flags of the keyboard as a whole (no device bits)
-    // The modifier keys held down by X key code: the virtual key code of the key (-1: none) and the X mask
-    // it drives, as they were when the key went down.
-    short _heldKeyCode[256];
-    unsigned char _heldMask[256];
+    X11HeldModifiers _held;
+    X11ModifierMap _modifierMap;
+    BOOL _modifierMapValid;
     KeySym _lastKeySym;
     void *_source; // CGEventSourceRef of the hardware state
     // Dead keys and Compose sequences, when CoreGraphics composes them (no input method does); see -composesKeys.
@@ -69,6 +69,8 @@
 - (void) resyncWithState: (unsigned int) state window: (Window) window root: (CGPoint) root;
 // The sequence in progress ends (the keymap changed, or the focus moved): the next key starts afresh.
 - (void) resetComposition;
+// The keyboard or modifier mapping changed: the composition ends and the modifier mapping is read again.
+- (void) keymapChanged;
 // A window of the process got the keyboard focus: keys went up and down meanwhile, so the keys that are
 // held and the modifier state are read from the server.
 - (void) focusGainedInWindow: (Window) window;
@@ -76,7 +78,7 @@
 // The modifier flags in effect, with the device-dependent bits of the keys held down.
 - (uint64_t) modifierFlags;
 // The CGEventFlags the X server's modifier state (the core event state mask) stands for.
-+ (uint64_t) flagsForState: (unsigned int) state;
+- (uint64_t) flagsForState: (unsigned int) state;
 
 @end
 
