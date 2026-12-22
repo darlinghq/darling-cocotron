@@ -92,8 +92,9 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
     EX->_transitionOptions = options;
 }
 
-// The tab view's delegate callbacks post the change for every way the selection can move (segment click, setTabViewItems:,
-// removing the selected item, the first add, a direct tab view selection), so the setter must not post it a second time.
+// The tab view's will/didSelect delegate callbacks post this change, so the setter must not post it a second time.
+// Not covered: NSTabView clears the selection without a callback when the last remaining item is removed, and inserting
+// or removing an item before the selection shifts the index; neither posts a change yet.
 + (BOOL) automaticallyNotifiesObserversForKey: (NSString *) key {
     if ([key isEqualToString: @"selectedTabViewItemIndex"])
         return NO;
