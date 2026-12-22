@@ -3,8 +3,8 @@
 # refused with NSMallocException, never at a length that wrapped in int arithmetic. -createBitmapIfNeeded,
 # -_allocateOwnedPlanes and -createCGImageIfNeeded are cut out of NSBitmapImageRep.m and compiled on the host as C,
 # against an allocator that records what it is asked for and gives out nothing over 1 MiB. -initWithCGImage: refuses
-# geometry that its int ivars cannot hold; it, the end of -initWithData: and -[NSImage initWithCGImage:size:] are run
-# the same way. The copy of an image's pixels stays inside both the plane and the provider's data, which may be short
+# geometry that its int ivars cannot hold, and rows too short for their pixels; it, the end of -initWithData: and
+# -[NSImage initWithCGImage:size:] are run the same way. The copy of an image's pixels stays inside both the plane and the provider's data, which may be short
 # or missing.
 # Usage: tests/appkit-bitmapimagerep-plane-size.sh [NSBitmapImageRep.m [NSImage.m]]
 set -euo pipefail
@@ -25,6 +25,7 @@ done | sed -E \
     -e '/\[NSException raise:/,/\];$/c\RAISE();' >"$temp/methods.inc"
 
 {
+    awk '/^static int64_t bytesForRow\(/ { on = 1 } on { print } on && /^}/ { exit }' "$source"
     echo 'static Rep *initWithCGImage(Rep *self, CGImageRef cgImage) {'
     awk '/^- initWithCGImage: \(CGImageRef\) cgImage \{/ { on = 1; next } on { print } on && /^}/ { exit }' "$source" |
         sed -E -e 's/\[NSBitmapImageRep _colorSpaceNameForCGColorSpace: colorSpace\]/0/' -e 's/\[self release\]/release(self)/'
@@ -55,7 +56,7 @@ typedef uint32_t CGBitmapInfo;
 enum { kCGImageAlphaNone = 0, kCGImageAlphaLast = 3, kCGImageAlphaFirst = 4, kCGImageAlphaOnly = 7,
        kCGBitmapFloatComponents = 1 << 8, NSAlphaNonpremultipliedBitmapFormat = 2,
        NSFloatingPointSamplesBitmapFormat = 4 };
-typedef struct { size_t width, height, bytesPerRow; } Image;
+typedef struct { size_t width, height, bytesPerRow, bitsPerPixel; } Image;
 enum { kCGBitmapAlphaInfoMask = 31, kCGBitmapByteOrderMask = 0x7000, kCGBitmapByteOrderDefault = 0,
        kCGBitmapByteOrder32Big = 4 << 12, kCGImageAlphaPremultipliedLast = 1, kCGImageAlphaPremultipliedFirst,
        kCGImageAlphaNoneSkipLast = 5, kCGImageAlphaNoneSkipFirst, NSAlphaFirstBitmapFormat = 1,
@@ -115,7 +116,11 @@ static int CGImageGetBitsPerComponent(CGImageRef image) { (void) image; return 8
 static int CGImageGetAlphaInfo(CGImageRef image) { (void) image; return kCGImageAlphaNone; }
 static void release(Rep *rep) { (void) rep; releasedReps++; }
 static CGBitmapInfo CGImageGetBitmapInfo(CGImageRef image) { (void) image; return 0; }
-static size_t CGImageGetBitsPerPixel(CGImageRef image) { (void) image; return bitsPerPixel; }
+/* an image made for a copy leaves its pixel size to the case that runs */
+static size_t CGImageGetBitsPerPixel(CGImageRef image) {
+    size_t own = ((Image *) image)->bitsPerPixel;
+    return own != 0 ? own : (size_t) bitsPerPixel;
+}
 static CGDataProviderRef CGImageGetDataProvider(CGImageRef image) { return image; }
 static CFDataRef CGDataProviderCopyData(CGDataProviderRef provider) { return imageBytes != NULL ? provider : NULL; }
 static const unsigned char *CFDataGetBytePtr(CFDataRef data) {
@@ -199,17 +204,21 @@ int main(void) {
     setvbuf(stdout, NULL, _IOLBF, 0);
 
     static const struct { Image image; int fits; const char *what; } images[] = {
-        {{(1u << 30) + 4, 1, (1ULL << 32) + 16}, 0, "a row length that int truncates to 16 is refused"},
-        {{1ULL << 31, 1, 16}, 0, "a width over INT_MAX is refused"},
-        {{1, 1ULL << 31, 16}, 0, "a height over INT_MAX is refused"},
-        {{INT_MAX, INT_MAX, INT_MAX}, 1, "INT_MAX geometry is accepted"},
+        {{(1u << 30) + 4, 1, (1ULL << 32) + 16, 32}, 0, "a row length that int truncates to 16 is refused"},
+        {{1ULL << 31, 1, 1ULL << 28, 1}, 0, "a width over INT_MAX is refused"},
+        {{1, 1ULL << 31, 16, 8}, 0, "a height over INT_MAX is refused"},
+        {{8, 1, 16, 1ULL << 61}, 0, "a pixel size over INT_MAX is refused"},
+        {{1000, 1, 16, 32}, 0, "a row shorter than its pixels is refused"},
+        {{3, 1, 1, 3}, 0, "a row one bit short of its pixels is refused"},
+        {{3, 1, 2, 3}, 1, "a row that just holds its pixels is accepted"},
+        {{INT_MAX, INT_MAX, INT_MAX, 8}, 1, "INT_MAX geometry is accepted"},
     };
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 8; i++) {
         Image image = images[i].image;
         Rep made = {0};
         retained = releasedReps = added = 0;
         Rep *got = initWithCGImage(&made, &image);
-        check(images[i].fits ? got == &made && made._bytesPerRow == INT_MAX && retained == 1
+        check(images[i].fits ? got == &made && made._bytesPerRow == (int) image.bytesPerRow && retained == 1
                              : got == NULL && releasedReps == 1 && retained == 0,
               images[i].what);
         imageInitWithCGImage(&made, &image);
@@ -259,17 +268,17 @@ int main(void) {
 
     /* 32 bit sources in another component order are converted a whole pixel at a time */
     bitsPerPixel = 32;
+    provide(8);
+    rep = fromImage(5, 1);
+    threw = create(&rep);
+    check(!threw && rep._bitmapPlanes[0][0] == imageBytes[2] && rep._bitmapPlanes[0][4] == 0,
+          "a plane of 5 bytes takes one pixel");
+
     provide(22);
     rep = fromImage(16, 3);
     threw = create(&rep);
     check(!threw && rep._bitmapPlanes[0][16] == imageBytes[18] && rep._bitmapPlanes[0][20] == 0,
           "a pixel cut short in the data stays zero");
-
-    provide(5);
-    rep = fromImage(5, 1);
-    threw = create(&rep);
-    check(!threw && rep._bitmapPlanes[0][0] == imageBytes[2] && rep._bitmapPlanes[0][4] == 0,
-          "a plane of 5 bytes takes one pixel");
     bitsPerPixel = 8;
     provide(1 << 16);
 
@@ -284,7 +293,7 @@ int main(void) {
     asked = imageLength;
     check(imageLength == 65536ULL * 65537, "the image of a large plane gets its full length");
 
-    return failures != 0 || checks != 24;
+    return failures != 0 || checks != 36;
 }
 PROBE
 ${CC:-cc} -w -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -I"$temp" "$temp/probe.c" -o "$temp/probe"

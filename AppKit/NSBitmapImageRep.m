@@ -50,6 +50,11 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrameDuration =
         @"NSImageCurrentFrameDuration";
 NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
 
+// The bytes that a row of `width` items of `bits` bits takes.
+static int64_t bytesForRow(int64_t bits, int64_t width) {
+    return (bits * width + 7) / 8;
+}
+
 @implementation NSBitmapImageRep
 
 + (BOOL) supportsSecureCoding {
@@ -243,9 +248,8 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
 
     // A row of a planar image holds one sample per pixel: bytesPerRow is
     // the length of a scan line within one plane.
-    int64_t rowBits = (int64_t)(NS_EXTRA(NSBitmapImageRep, self)->_isPlanar ? _bitsPerSample : _bitsPerPixel) *
-                      _pixelsWide;
-    int64_t minimumRowBytes = (rowBits + 7) / 8;
+    int64_t minimumRowBytes =
+            bytesForRow(NS_EXTRA(NSBitmapImageRep, self)->_isPlanar ? _bitsPerSample : _bitsPerPixel, _pixelsWide);
 
     if (bytesPerRow != 0) {
         if (bytesPerRow < minimumRowBytes) {
@@ -602,9 +606,12 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
 }
 
 - initWithCGImage: (CGImageRef) cgImage {
-    // The geometry is kept in int ivars; a truncated row length would give a plane too short for the width.
-    if (CGImageGetWidth(cgImage) > INT_MAX || CGImageGetHeight(cgImage) > INT_MAX ||
-        CGImageGetBytesPerRow(cgImage) > INT_MAX) {
+    size_t width = CGImageGetWidth(cgImage), rowBytes = CGImageGetBytesPerRow(cgImage),
+           pixelBits = CGImageGetBitsPerPixel(cgImage);
+
+    // The geometry is kept in int ivars, and a row has to hold its pixels, or the plane is too short for the width.
+    if (width > INT_MAX || CGImageGetHeight(cgImage) > INT_MAX || rowBytes > INT_MAX || pixelBits > INT_MAX ||
+        (int64_t) rowBytes < bytesForRow(pixelBits, width)) {
         [self release];
         return nil;
     }
