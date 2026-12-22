@@ -70,8 +70,8 @@ typedef CF_ENUM(int32_t, CGBlendMode) {
     kCGBlendModeLighten,
     kCGBlendModeColorDodge,
     kCGBlendModeColorBurn,
-    kCGBlendModeHardLight,
     kCGBlendModeSoftLight,
+    kCGBlendModeHardLight,
     kCGBlendModeDifference,
     kCGBlendModeExclusion,
     // nonseperable
