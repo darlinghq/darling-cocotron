@@ -232,6 +232,12 @@ O2ColorRef O2ContextFillColor(O2ContextRef self) {
     return O2SizeMake(0, 0);
 }
 
+- (O2Rect) deviceBounds {
+    O2Size size = [self size];
+
+    return O2RectMake(0, 0, size.width, size.height);
+}
+
 - (O2ContextRef) createCompatibleContextWithSize: (O2Size) size
                                           unused: (NSDictionary *) unused
 {
@@ -578,10 +584,8 @@ O2Rect O2ContextGetClipBoundingBox(O2ContextRef self) {
     if (self == nil)
         return O2RectZero;
 
-    O2Size size = [self size];
-
     return [O2ContextCurrentGState(self)
-            clipBoundingBoxWithinDeviceBounds: O2RectMake(0, 0, size.width, size.height)];
+            clipBoundingBoxWithinDeviceBounds: [self deviceBounds]];
 }
 
 O2AffineTransform O2ContextGetTextMatrix(O2ContextRef self) {

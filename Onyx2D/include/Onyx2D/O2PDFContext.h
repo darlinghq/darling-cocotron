@@ -46,6 +46,7 @@ extern const NSString *kO2PDFContextCreator;
     size_t _length;
     O2Rect _defaultBoxes[5];
     BOOL _defaultBoxPresent[5];
+    O2Rect _pageBounds; // the media box of the current page
     NSMutableDictionary *_destinations;
     NSDictionary *_outline;
 }

@@ -93,6 +93,7 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
         [self release];
         return nil;
     }
+    _pageBounds = _defaultBoxes[0];
 
     _dataConsumer = [consumer retain];
     // keyed by the font itself, as fonts made from data have no name.
@@ -713,6 +714,11 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
 - (void) drawLayer: (O2LayerRef) layer inRect: (O2Rect) rect {
 }
 
+// -size stays zero: the media box need not start at the origin.
+- (O2Rect) deviceBounds {
+    return _pageBounds;
+}
+
 - (void) beginPDFPage: (NSDictionary *) pageInfo {
     [self beginPageWithInfo:pageInfo mediaBox:NULL];
 }
@@ -735,6 +741,7 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
     if (!O2PDFReadBoxes(pageInfo, boxes, present))
         [NSException raise:NSInvalidArgumentException
                     format:@"PDF page boxes must contain finite CGRect data"];
+    _pageBounds = boxes[0];
     if (!present[1])
         boxes[1] = boxes[0];
     for (NSUInteger i = 2; i < 5; i++)

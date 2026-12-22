@@ -196,6 +196,8 @@ O2ColorRef O2ContextFillColor(O2ContextRef self);
 - (void) close;
 
 - (O2Size) size;
+// The bounds of the context in device space, of zero size if it has none.
+- (O2Rect) deviceBounds;
 - (O2ContextRef) createCompatibleContextWithSize: (O2Size) size
                                           unused: (NSDictionary *) unused;
 
