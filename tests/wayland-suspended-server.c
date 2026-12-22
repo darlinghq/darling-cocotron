@@ -106,10 +106,26 @@ static struct wl_resource *attached;
 static void surface_attach(struct wl_client *c, struct wl_resource *r, struct wl_resource *b, int32_t x, int32_t y) {
     attached = b;
 }
+// Whether a pixel of the buffer is red (tests/appkit-window-configured-size-first-present.m paints a stale layout so).
+static int has_red(struct wl_shm_buffer *buffer) {
+    int red = 0;
+    wl_shm_buffer_begin_access(buffer);
+    for (int y = 0; y < wl_shm_buffer_get_height(buffer) && !red; y++) {
+        const uint32_t *row = (const uint32_t *) ((const char *) wl_shm_buffer_get_data(buffer) +
+                                                  y * wl_shm_buffer_get_stride(buffer));
+        for (int x = 0; x < wl_shm_buffer_get_width(buffer) && !red; x++)
+            red = ((row[x] >> 16) & 0xff) > 200 && ((row[x] >> 8) & 0xff) < 60 && (row[x] & 0xff) < 60;
+    }
+    wl_shm_buffer_end_access(buffer);
+    return red;
+}
+
 static void surface_commit(struct wl_client *c, struct wl_resource *r) {
     struct wl_shm_buffer *buffer = attached ? wl_shm_buffer_get(attached) : NULL;
     if (buffer) {
         printf("COMMIT %d %d\n", wl_shm_buffer_get_width(buffer), wl_shm_buffer_get_height(buffer));
+        if (has_red(buffer))
+            printf("RED %d %d\n", wl_shm_buffer_get_width(buffer), wl_shm_buffer_get_height(buffer));
         fflush(stdout);
         if (current && last_acked && later_next < later_count && wl_shm_buffer_get_width(buffer) == forced_width) {
             if (later_count == 1) // maximized: step only after 500 ms without a commit, so the forced size stays up
