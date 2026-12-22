@@ -889,6 +889,12 @@ static BOOL menuStripMainTouched;
     updating = NO;
 }
 
+// Private (not in the public documentation or headers). SwiftUI's FocusBridge sends it while it moves focus during NSHostingView layout.
+// Darling posts no first-responder NSNotification, and -makeFirstResponder: already sends the firstResponder KVO change itself, so there
+// is nothing left to re-announce. GUESS (not confirmed on a Mac): the name means "first responder changed".
++ (void) _postActiveFirstResponderChanged {
+}
+
 /* This method is Cococtron specific and can be override by subclasses, do not
  * change method name */
 + (BOOL) hasMainMenuForStyleMask: (NSWindowStyleMask) styleMask {
