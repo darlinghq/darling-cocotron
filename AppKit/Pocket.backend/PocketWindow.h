@@ -61,8 +61,9 @@
 - (uint32_t) number;
 
 // For a view that draws all of its frames into the surface itself: the shared buffer is filled and
-// handed over on a queue, while the next frame is being made. Waits for the last such present
-// before drawing.
+// handed over on a queue, while the next frame is being made. The drawing context waits for the last
+// such present whenever a view locks focus on it (the window's context is cached per thread, so the wait
+// cannot rest in -cgContext alone).
 - (void) flushBufferAsync;
 - (void) waitForPresent;
 
