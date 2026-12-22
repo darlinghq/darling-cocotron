@@ -150,6 +150,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSPageController.h>
 #import <AppKit/NSPageLayout.h>
 #import <AppKit/NSPDFInfo.h>
+#import <AppKit/NSPDFPanel.h>
 #import <AppKit/NSPanel.h>
 #import <AppKit/NSParagraphStyle.h>
 #import <AppKit/NSPasteboard.h>

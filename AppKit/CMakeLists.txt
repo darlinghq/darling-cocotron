@@ -487,6 +487,7 @@ set(AppKit_sources
 	NSFilePromiseReceiver.m
 	NSGroupTouchBarItem.m
 	NSPDFInfo.m
+	NSPDFPanel.m
 	NSKeyBindingManager.m
 	NSMediaLibraryBrowserController.m
 	NSPasteboardItem.m
