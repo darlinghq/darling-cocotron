@@ -232,7 +232,8 @@ typedef struct {
 // resizes it. A zero or very large extent is no limit in that dimension; limits that are both absent
 // leave the size free.
 -(CGError) setToplevelMinimumSize:(CGSize) minimum maximumSize:(CGSize) maximum;
-// The window's opacity, 0 to 1, for a window system that composites windows.
+// The window's opacity, 0 to 1, for a window system that composites windows. Also for the windows of
+// CGSNewWindow (CGSSetWindowAlpha).
 -(CGError) setToplevelAlpha:(CGFloat) alpha;
 
 // What the window system reports about the window goes to the process' one UI layer through this handler (NULL
