@@ -57,25 +57,9 @@ enum
 };
 
 #if LIBPNG_PRESENT
-#ifdef DARLING
 #include <elfcalls.h>
-#endif
 // libpng is a host (ELF) library and branches to the callbacks it is given
-// without authenticating them, so under arm64e they must be passed as plain
-// addresses. ELFCALLS_STRIP comes from elfcalls.h (darling#1469). Until the
-// superproject carries it, this fallback, spelled as in O2TIFFImageDirectory.m,
-// is used; it is to be shared or removed once the macro is available.
-#ifndef ELFCALLS_STRIP
-#if defined(__has_feature)
-#if __has_feature(ptrauth_calls)
-# define ELFCALLS_STRIP(fn) \
-	((__typeof__(&*(fn)))__builtin_ptrauth_strip((void*)(fn), 0))
-#endif
-#endif
-#endif
-#ifndef ELFCALLS_STRIP
-#define ELFCALLS_STRIP(fn) (fn)
-#endif
+// without authenticating them: they are passed through ELFCALLS_STRIP.
 #include <png.h>
 
 typedef struct png_data_t {
