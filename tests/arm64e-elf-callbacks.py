@@ -7,7 +7,7 @@
 # the compiler's view of arm64e shows the difference, so this reads clang's AST of the call sites:
 #   arm64e-elf-callbacks.py SDK [CLANG-ARGUMENT...]
 # SDK is Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk of a darling source tree, whose
-# elfcalls.h has ELFCALLS_STRIP. The tree's framework-include is used too. The arguments
+# elfcalls.h has ELFCALLS_STRIP. The tree's framework-include, libcxx and indium are used too. The arguments
 # go to clang first, for example -I of other headers. CLANG names the compiler (default: clang). Nothing is
 # generated or run. Exits 0 on success, 1 on failure, 77 when the SDK, a host header or an arm64e-capable
 # clang is missing.
@@ -20,7 +20,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CLANG = os.environ.get("CLANG", "clang")
 STRIP, SIGN = "__builtin_ptrauth_strip", "__builtin_ptrauth_sign_unauthenticated"
 HOST_HEADERS = ("png.h", "gif_lib.h", "jpeglib.h", "tiffio.h", "freetype2/ft2build.h", "X11/Xlib.h",
-                "fontconfig/fontconfig.h")
+                "fontconfig/fontconfig.h", "vulkan/vulkan.h")
 
 XHANDLER = "CoreGraphics/X11.backend/CGSConnectionX11.m"
 # file, function or method, callbacks that must be stripped, host pointers that must be signed
@@ -51,6 +51,9 @@ SITES = (
     ("CoreGraphics/X11.backend/CGSWindowX11.m", "_toplevelDidConfigure", "ignoreBadWindow", ""),
     ("CoreGraphics/X11.backend/CGSX11InputMethod.m", "create",
      "preeditStartCallback preeditDoneCallback preeditDrawCallback preeditCaretCallback", ""),
+    ("QuartzCore/CAMetalZeroCopyEGL.mm", "probeEGL", "",
+     "createImage destroyImage createSync destroySync waitSync dupNativeFenceFD imageTargetTexture2D "
+     "queryModifiers"),
 )
 
 
@@ -59,12 +62,19 @@ def skip(why):
     sys.exit(77)
 
 
-def command(sdk, extra):
+def command(sdk, extra, source):
     tree = os.path.abspath(os.path.join(sdk, *[".."] * 6))
+    cxx = source.endswith(".mm")
     args = [CLANG, "-fsyntax-only", "-w", "-Wno-implicit-function-declaration", "-target", "arm64e-apple-macos11",
-            "-x", "objective-c", "-fobjc-exceptions", "-isysroot", sdk, "-DDARLING"]
+            "-x", "objective-c++" if cxx else "objective-c", "-fobjc-exceptions", "-isysroot", sdk, "-DDARLING"]
     args += extra
-    args += ["-include", "math.h", "-include", "stdlib.h", "-include", "CoreFoundation/CoreFoundation.h"]
+    if cxx:
+        args += ["-std=gnu++17", "-DDARLING_METAL_ENABLED=1", "-nostdinc++",
+                 "-isystem", os.path.join(tree, "src/external/libcxx/include"),
+                 "-I", os.path.join(tree, "src/external/metal/deps/indium/include"),
+                 "-I", os.path.join(tree, "src/external/metal/deps/indium/private-include")]
+    else:
+        args += ["-include", "math.h", "-include", "stdlib.h", "-include", "CoreFoundation/CoreFoundation.h"]
     args += ["-include", "Foundation/Foundation.h"]
     for directory in ("Onyx2D", "CoreGraphics", "CoreText", "AppKit", "OpenGL", "QuartzCore", "CoreData"):
         args += ["-I", os.path.join(ROOT, directory, "include")]
@@ -130,7 +140,7 @@ def main():
 
     failures = 0
     for source, function, stripped, signed in SITES:
-        result = subprocess.run(command(sdk, extra)
+        result = subprocess.run(command(sdk, extra, source)
                                 + ["-Xclang", "-ast-dump", "-Xclang", "-ast-dump-filter=" + function,
                                    os.path.join(ROOT, source)], capture_output=True, text=True, errors="replace")
         if result.returncode:
