@@ -147,7 +147,32 @@ int main(void) {
             CHECK([psc destroyPersistentStoreAtURL: [NSURL fileURLWithPath: c] withType: NSSQLiteStoreType options: nil error: &error]);
             CHECK([[psc persistentStores] count] == 0 && ![fm fileExistsAtPath: c]);
         }
+        // a missing source fails before the destination is touched; the destination keeps all its files
+        NSString *missing = [dir stringByAppendingPathComponent: @"missing.sqlite"];
+        NSString *d = [dir stringByAppendingPathComponent: @"d.sqlite"];
+        [@"D" writeToFile: d atomically: NO encoding: NSUTF8StringEncoding error: NULL];
+        [@"D-wal" writeToFile: [d stringByAppendingString: @"-wal"] atomically: NO encoding: NSUTF8StringEncoding error: NULL];
+        error = nil;
+        CHECK(![psc replacePersistentStoreAtURL: [NSURL fileURLWithPath: d] destinationOptions: nil
+                withPersistentStoreFromURL: [NSURL fileURLWithPath: missing] sourceOptions: nil storeType: NSSQLiteStoreType error: &error] && error != nil);
+        CHECK([[NSString stringWithContentsOfFile: d encoding: NSUTF8StringEncoding error: NULL] isEqual: @"D"]);
+        CHECK([fm fileExistsAtPath: [d stringByAppendingString: @"-wal"]]);
+        // a replacement that succeeds leaves no temporary file, and drops the destination's -wal that the source lacks
+        NSString *e = [dir stringByAppendingPathComponent: @"e.sqlite"];
+        [@"E" writeToFile: e atomically: NO encoding: NSUTF8StringEncoding error: NULL];
+        CHECK([psc replacePersistentStoreAtURL: [NSURL fileURLWithPath: d] destinationOptions: nil
+                withPersistentStoreFromURL: [NSURL fileURLWithPath: e] sourceOptions: nil storeType: NSSQLiteStoreType error: &error]);
+        CHECK([[NSString stringWithContentsOfFile: d encoding: NSUTF8StringEncoding error: NULL] isEqual: @"E"]);
+        CHECK(![fm fileExistsAtPath: [d stringByAppendingString: @"-wal"]]);
+        for (NSString *name in [fm contentsOfDirectoryAtPath: dir error: NULL])
+            CHECK(![name hasPrefix: @".replace"]);
         [fm removeItemAtPath: dir error: NULL];
+
+        // copying an entity keeps a nil list of indexes nil: the archive of the copy is the archive of the entity
+        NSEntityDescription *plain = [[[NSEntityDescription alloc] init] autorelease];
+        [plain setName: @"Plain"];
+        NSEntityDescription *plainCopy = [[plain copy] autorelease];
+        CHECK([[NSKeyedArchiver archivedDataWithRootObject: plain] isEqual: [NSKeyedArchiver archivedDataWithRootObject: plainCopy]]);
 
         // a store type is found from metadata that has the previous keys, read only
         [NSPersistentStoreCoordinator registerStoreClass: [OldKeysStore class] forStoreType: @"OldKeys"];

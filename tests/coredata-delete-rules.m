@@ -107,6 +107,35 @@ int main(void) {
         CHECK([context save: &error]);
         CHECK(countOf(context, @"Owner") == 0 && countOf(context, @"Item") == 0);
 
+        // an item moved to another owner in the event its owner is deleted in is not cascaded (the rules run at
+        // processPendingChanges), with the default undo manager that checkpoints on each registration
+        context = makeContext(NSCascadeDeleteRule);
+        owner = seed(context, &items);
+        NSManagedObject *newOwner = [NSEntityDescription insertNewObjectForEntityForName: @"Owner" inManagedObjectContext: context];
+        [context deleteObject: owner];
+        [[items objectAtIndex: 0] setValue: newOwner forKey: @"owner"];
+        [context processPendingChanges];
+        CHECK(![[items objectAtIndex: 0] isDeleted] && [[items objectAtIndex: 1] isDeleted]);
+        CHECK([[[items objectAtIndex: 0] valueForKey: @"owner"] isEqual: newOwner]);
+        CHECK([context save: &error]);
+        CHECK(countOf(context, @"Owner") == 1 && countOf(context, @"Item") == 1);
+
+        // the rules run once per deletion: a nullified item that is given the deleted owner back before the next
+        // processing is not cleared again by a second checkpoint
+        context = makeContext(NSNullifyDeleteRule);
+        owner = seed(context, &items);
+        NSUndoManager *grouped = [[[NSUndoManager alloc] init] autorelease];
+        [grouped setGroupsByEvent: NO];
+        [context setUndoManager: grouped];
+        [grouped beginUndoGrouping];
+        [context deleteObject: owner];
+        [grouped endUndoGrouping];   // a checkpoint runs the nullify rule
+        for (NSManagedObject *item in items) CHECK([item valueForKey: @"owner"] == nil);
+        [[items objectAtIndex: 0] setValue: owner forKey: @"owner"];
+        [grouped beginUndoGrouping];
+        [grouped endUndoGrouping];   // another checkpoint: the deletion is already propagated
+        CHECK([[items objectAtIndex: 0] valueForKey: @"owner"] == owner);
+
         // no action: nothing is done to the items, and the save goes through
         context = makeContext(NSNoActionDeleteRule);
         owner = seed(context, &items);
