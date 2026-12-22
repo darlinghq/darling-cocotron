@@ -31,7 +31,6 @@
 
 @interface _NSAttributeRun : NSObject <NSCopying> {
     NSRange _range;
-    NSTextStorage *_textStorage;
     // Array of _NSAttributes
     NSMutableArray *_attributesArray;
 }

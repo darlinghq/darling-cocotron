@@ -279,7 +279,7 @@ typedef NS_ENUM(NSInteger, NSTextScalingType) {
 - (void)enumerateAttribute: (NSAttributedStringKey) attrName 
                    inRange: (NSRange) enumerationRange 
                    options: (NSAttributedStringEnumerationOptions) opts 
-                usingBlock: (void (^)(id value, NSRange range, BOOL *stop)) block;
+                usingBlock: (void (NS_NOESCAPE ^)(id value, NSRange range, BOOL *stop)) block;
 #endif /* __BLOCKS__ */
 
 #pragma mark -

@@ -40,6 +40,11 @@
 	GC _gc;                  // for putting the contents on the window; created when first needed
 	BOOL _contentsShaped;    // the window's shape follows the alpha of its contents
 	BOOL _displayOverlay;    // -becomeDisplayOverlay: made this window the cover of a display
+	// A new size that -setRegion: asked for and that the server does not show yet: the window manager carries out the request
+	// for a managed window when it gets to it
+	BOOL _resizePending;
+	CGSize _sizeAsked;
+	CGSize _sizeBeforeAsked;
 
 	// A toplevel window of the application's UI layer (see CGSWindow.h), which draws into it itself.
 	BOOL _toplevel;

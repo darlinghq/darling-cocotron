@@ -1508,6 +1508,69 @@ static NSString *variationAxisName(FT_Face face, FT_UInt nameID) {
     }
 }
 
+typedef struct {
+    O2MutablePathRef path;
+    const O2AffineTransform *matrix;
+    BOOL contourOpen;
+} O2FontOutlineBuilder;
+
+static int outlineMoveTo(const FT_Vector *to, void *user) {
+    O2FontOutlineBuilder *builder = user;
+
+    if (builder->contourOpen)
+        O2PathCloseSubpath(builder->path);
+    O2PathMoveToPoint(builder->path, builder->matrix, to->x, to->y);
+    builder->contourOpen = YES;
+    return 0;
+}
+
+static int outlineLineTo(const FT_Vector *to, void *user) {
+    O2FontOutlineBuilder *builder = user;
+
+    O2PathAddLineToPoint(builder->path, builder->matrix, to->x, to->y);
+    return 0;
+}
+
+static int outlineConicTo(const FT_Vector *control, const FT_Vector *to, void *user) {
+    O2FontOutlineBuilder *builder = user;
+
+    O2PathAddQuadCurveToPoint(builder->path, builder->matrix, control->x, control->y, to->x, to->y);
+    return 0;
+}
+
+static int outlineCubicTo(const FT_Vector *control1, const FT_Vector *control2, const FT_Vector *to,
+                          void *user)
+{
+    O2FontOutlineBuilder *builder = user;
+
+    O2PathAddCurveToPoint(builder->path, builder->matrix, control1->x, control1->y, control2->x,
+                          control2->y, to->x, to->y);
+    return 0;
+}
+
+// The face has a single glyph slot, so the load is serialized on the font object. Unscaled outlines are in font
+// units, so the size of the shared face is left alone.
+- (O2MutablePathRef) createOutlinePathForGlyph: (O2Glyph) glyph
+                                     transform: (const O2AffineTransform *) matrix
+{
+    @synchronized(self) {
+        if (_face == NULL || FT_Load_Glyph(_face, glyph, FT_LOAD_NO_SCALE) != 0 ||
+            _face->glyph->format != FT_GLYPH_FORMAT_OUTLINE)
+            return NULL;
+
+        O2FontOutlineBuilder builder = {O2PathCreateMutable(), matrix, NO};
+        const FT_Outline_Funcs funcs = {outlineMoveTo, outlineLineTo, outlineConicTo, outlineCubicTo, 0, 0};
+
+        if (FT_Outline_Decompose(&_face->glyph->outline, &funcs, &builder) != 0) {
+            O2PathRelease(builder.path);
+            return NULL;
+        }
+        if (builder.contourOpen)
+            O2PathCloseSubpath(builder.path);
+        return builder.path;
+    }
+}
+
 - (CFArrayRef) copyTableTags {
     FT_ULong count = 0;
     if (!_face || FT_Sfnt_Table_Info(_face, 0, NULL, &count) != 0 ||

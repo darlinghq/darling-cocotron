@@ -88,9 +88,13 @@ static void png_read_data(png_structp pngPtr, png_bytep data, png_size_t length)
     //This is the parameter we passed to the png_set_read_fn() function.
     //Our std::istream pointer.
     png_data_t *a = (png_data_t *)png_get_io_ptr(pngPtr);
-    //Cast the pointer to std::istream* and read 'length' bytes into 'data'
+    // libpng has no way to take a short read, so a truncated file is an error.
+    // png_error longjmps to the setjmp in load_png_image and does not return.
+    if (length > (png_size_t) a->len)
+        png_error(pngPtr, "read past the end of the data");
     memcpy(data, a->data, length);
-	a->data += length;
+    a->data += length;
+    a->len -= length;
 }
 
 // Load an unpacked image into outData - RGBA 8 bits/pixels
@@ -154,13 +158,15 @@ bool load_png_image(const unsigned char *buffer, int length, int *outWidth, int 
         int height = png_get_image_height(png_ptr, info_ptr);
 
         // Adjust the size to adding the alpha if needed
-        unsigned int row_bytes = png_get_rowbytes(png_ptr, info_ptr);
+        size_t row_bytes = png_get_rowbytes(png_ptr, info_ptr);
         if (nb_comp == 3) {
             row_bytes += width; // Add some room for the alpha
         }
-        *outData = (unsigned char*) malloc(row_bytes * height);
+        // libpng allows 1,000,000 pixels a side, which is more than 32 bits of bytes.
+        size_t total_bytes;
+        *outData = __builtin_mul_overflow(row_bytes, height, &total_bytes) ? NULL : malloc(total_bytes);
         if (*outData == NULL) {
-            NSLog(@"Can't allocate %d bytes for %dx%d bitmap", row_bytes*height, width, height);
+            NSLog(@"Can't allocate a %dx%d bitmap", width, height);
             png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
             return false;
         }
@@ -874,18 +880,21 @@ static unsigned char *O2PNGLoadCgBI(const unsigned char *buffer, NSUInteger leng
                                            &height, &comp, STBI_rgb_alpha);
     int bitsPerPixel = 32;
     int bytesPerRow = (bitsPerPixel / (sizeof(char) * 8)) * width;
+    size_t byteLength;
     NSData *bitmap;
 
     if (pixels == NULL)
         return nil;
+    // Cannot wrap: the decoder that made the pixels allocated this many bytes.
+    byteLength = (size_t) bytesPerRow * height;
 
     // A file without alpha (gray, RGB or palette without transparency) yields an image
     // without an alpha channel: its fourth byte is padding.
     BOOL hasAlpha = comp == 2 || comp == 4;
 
     // PNG stores straight alpha; the image below is declared premultiplied.
-    int i;
-    for (i = 0; hasAlpha && !premultiplied && i < bytesPerRow * height; i += 4) {
+    size_t i;
+    for (i = 0; hasAlpha && !premultiplied && i < byteLength; i += 4) {
         unsigned a = pixels[i + 3];
         if (a != 0xff) {
             pixels[i + 0] = (unsigned char) ((pixels[i + 0] * a + 127) / 255);
@@ -895,7 +904,7 @@ static unsigned char *O2PNGLoadCgBI(const unsigned char *buffer, NSUInteger leng
     }
 
     bitmap = [[NSData alloc] initWithBytesNoCopy: pixels
-                                          length: bytesPerRow * height];
+                                          length: byteLength];
 
     O2DataProvider *provider =
             O2DataProviderCreateWithCFData((CFDataRef) bitmap);

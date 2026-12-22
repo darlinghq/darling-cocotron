@@ -501,6 +501,10 @@ static CGContextRef createContents(size_t width, size_t height) {
     }
 }
 
+- (CGSize) contentsSizeForWindowSize: (CGSize) size {
+    return size;
+}
+
 - (CGError) drawImage: (CGImageRef) image atPoint: (CGPoint) origin {
     if (image == NULL)
         return kCGErrorIllegalArgument;
@@ -508,7 +512,8 @@ static CGContextRef createContents(size_t width, size_t height) {
     CGRect frame;
     if ([self getRect: &frame] != kCGSErrorSuccess)
         return kCGErrorFailure;
-    size_t width = (size_t) frame.size.width, height = (size_t) frame.size.height;
+    CGSize size = [self contentsSizeForWindowSize: frame.size];
+    size_t width = (size_t) size.width, height = (size_t) size.height;
     if (width < 1 || height < 1)
         return kCGErrorFailure;
 
