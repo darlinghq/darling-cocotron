@@ -202,38 +202,6 @@ void O2BlendSpanScreen_ffff(O2argb32f *src, O2argb32f *dst, int length) {
     }
 }
 
-void O2BlendSpanOverlay_ffff(O2argb32f *src, O2argb32f *dst, int length) {
-    // broken
-    int i;
-
-    for (i = 0; i < length; i++) {
-        O2argb32f s = src[i];
-        O2argb32f d = dst[i];
-        O2argb32f r;
-
-        O2Float max = RI_MAX(s.r, RI_MAX(s.g, s.b));
-        O2Float min = RI_MIN(s.r, RI_MIN(s.g, s.b));
-        O2Float lum = (max + min) / 2 * (1.0 - d.a);
-        if (lum <= 0.5)
-            r.r = s.r * (1.0f - d.a + d.r) + d.r * (1.0f - s.a);
-        else
-            r.r = s.r + d.r - s.r * d.r;
-
-        if (lum <= 0.5)
-            r.g = s.g * (1.0f - d.a + d.g) + d.g * (1.0f - s.a);
-        else
-            r.g = s.g + d.g - s.g * d.g;
-
-        if (lum <= 0.5)
-            r.b = s.b * (1.0f - d.a + d.b) + d.b * (1.0f - s.a);
-        else
-            r.b = s.b + d.b - s.b * d.b;
-
-        r.a = s.a + d.a * (1.0f - s.a);
-
-        src[i] = r;
-    }
-}
 void O2BlendSpanDarken_ffff(O2argb32f *src, O2argb32f *dst, int length) {
     // Passes Visual Test
     int i;
@@ -271,8 +239,37 @@ void O2BlendSpanLighten_ffff(O2argb32f *src, O2argb32f *dst, int length) {
         src[i] = r;
     }
 }
+// ColorDodge and ColorBurn of W3C Compositing and Blending Level 1, sections
+// 10.1.7 and 10.1.8, composited source-over. The blend term is sa * da * B.
+static inline O2Float colorDodge(O2Float sp, O2Float sa, O2Float dp,
+                                 O2Float da) {
+    O2Float blend;
+
+    if (dp <= 0)
+        blend = 0;
+    else if (dp * sa >= da * (sa - sp)) // B is 1, also for Cs 1
+        blend = sa * da;
+    else
+        blend = dp * sa * sa / (sa - sp);
+
+    return sp * (1 - da) + dp * (1 - sa) + blend;
+}
+
+static inline O2Float colorBurn(O2Float sp, O2Float sa, O2Float dp,
+                                O2Float da) {
+    O2Float blend;
+
+    if (dp >= da)
+        blend = sa * da;
+    else if ((da - dp) * sa >= da * sp) // B is 0, also for Cs 0
+        blend = 0;
+    else
+        blend = sa * da - (da - dp) * sa * sa / sp;
+
+    return sp * (1 - da) + dp * (1 - sa) + blend;
+}
+
 void O2BlendSpanColorDodge_ffff(O2argb32f *src, O2argb32f *dst, int length) {
-    // broken
     int i;
 
     for (i = 0; i < length; i++) {
@@ -280,16 +277,14 @@ void O2BlendSpanColorDodge_ffff(O2argb32f *src, O2argb32f *dst, int length) {
         O2argb32f d = dst[i];
         O2argb32f r;
 
-        r.r = (s.r == 1.0f) ? 1.0f : RI_MIN(1.0f, d.r / (1.0f - s.r));
-        r.g = (s.g == 1.0f) ? 1.0f : RI_MIN(1.0f, d.g / (1.0f - s.g));
-        r.b = (s.b == 1.0f) ? 1.0f : RI_MIN(1.0f, d.b / (1.0f - s.b));
-
+        r.r = colorDodge(s.r, s.a, d.r, d.a);
+        r.g = colorDodge(s.g, s.a, d.g, d.a);
+        r.b = colorDodge(s.b, s.a, d.b, d.a);
         r.a = s.a + d.a * (1.0f - s.a);
         src[i] = r;
     }
 }
 void O2BlendSpanColorBurn_ffff(O2argb32f *src, O2argb32f *dst, int length) {
-    // broken
     int i;
 
     for (i = 0; i < length; i++) {
@@ -297,9 +292,9 @@ void O2BlendSpanColorBurn_ffff(O2argb32f *src, O2argb32f *dst, int length) {
         O2argb32f d = dst[i];
         O2argb32f r;
 
-        r.r = (s.r == 0) ? 0 : 1.0 - RI_MIN(1.0, (1.0 - d.r) / s.r);
-        r.g = (s.g == 0) ? 0 : 1.0 - RI_MIN(1.0, (1.0 - d.g) / s.g);
-        r.b = (s.b == 0) ? 0 : 1.0 - RI_MIN(1.0, (1.0 - d.b) / s.b);
+        r.r = colorBurn(s.r, s.a, d.r, d.a);
+        r.g = colorBurn(s.g, s.a, d.g, d.a);
+        r.b = colorBurn(s.b, s.a, d.b, d.a);
         r.a = s.a + d.a * (1.0f - s.a);
         src[i] = r;
     }
@@ -394,6 +389,22 @@ void O2BlendSpanExclusion_ffff(O2argb32f *src, O2argb32f *dst, int length) {
               d.g * (1 - s.a);
         r.b = (s.b * d.a + d.b * s.a - 2 * s.b * d.b) + s.b * (1 - d.a) +
               d.b * (1 - s.a);
+        r.a = s.a + d.a * (1.0f - s.a);
+        src[i] = r;
+    }
+}
+// Overlay(Cb, Cs) is HardLight(Cs, Cb), W3C section 10.1.4.
+void O2BlendSpanOverlay_ffff(O2argb32f *src, O2argb32f *dst, int length) {
+    int i;
+
+    for (i = 0; i < length; i++) {
+        O2argb32f s = src[i];
+        O2argb32f d = dst[i];
+        O2argb32f r;
+
+        r.r = hardLight(d.r, d.a, s.r, s.a);
+        r.g = hardLight(d.g, d.a, s.g, s.a);
+        r.b = hardLight(d.b, d.a, s.b, s.a);
         r.a = s.a + d.a * (1.0f - s.a);
         src[i] = r;
     }
