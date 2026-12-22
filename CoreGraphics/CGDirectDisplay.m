@@ -1283,7 +1283,7 @@ typedef struct {
     size_t length;
 } FramebufferSpare;
 static CGError framebufferPrepareDepth(CGDirectDisplayID display, uint32_t bitsPerPixel, unsigned pixelsWide, unsigned pixelsHigh,
-                                       unsigned pointsWide, unsigned pointsHigh, FramebufferSpare *spare);
+                                       unsigned pointsWide, unsigned pointsHigh, BOOL checkCallerMemory, FramebufferSpare *spare);
 static void framebufferApplyDepth(CGDirectDisplayID display, uint32_t bitsPerPixel, FramebufferSpare *spare);
 static void framebufferDiscardSpare(FramebufferSpare *spare);
 
@@ -1422,13 +1422,14 @@ static CGError changeBackendMode(CGDirectDisplayID displayID, NSDictionary *mode
     if (!sizeChange && !depthChange)
         return kCGErrorSuccess;
     FramebufferSpare spare = {NULL, 0};
-    // A restore (remember NO) is never refused: caller memory sized for the depth switched to may be too small for the one it goes back to.
-    if (depthChange && remember) {
+    if (depthChange) {
+        // A restore (remember NO) skips the caller-memory check: that memory, sized for the depth switched to, may be too small for the one it goes back to.
         // Everything that can refuse the depth happens before the display changes, so a refusal needs no rollback.
         NSNumber *width = [mode objectForKey: @"Width"], *height = [mode objectForKey: @"Height"];
         NSNumber *pixelWidth = [mode objectForKey: @"PixelWidth"] ?: width, *pixelHeight = [mode objectForKey: @"PixelHeight"] ?: height;
         if (framebufferPrepareDepth(displayID, depth, [pixelWidth unsignedIntValue], [pixelHeight unsignedIntValue],
-                                    [width unsignedIntValue], [height unsignedIntValue], &spare) != kCGErrorSuccess)
+                                    [width unsignedIntValue], [height unsignedIntValue],
+                                    remember, &spare) != kCGErrorSuccess)
             return kCGErrorFailure;
     }
 
@@ -1924,7 +1925,7 @@ static void framebufferScreenWindowChanged(CGDirectDisplayID display) {
 // will have, which a mode switch passes before it changes the display. A block the display needs for that size is allocated but
 // not made the display's until framebufferApplyDepth, so a switch that fails afterwards leaves the old one presented.
 static CGError framebufferPrepareDepth(CGDirectDisplayID display, uint32_t bitsPerPixel, unsigned pixelsWide, unsigned pixelsHigh,
-                                       unsigned pointsWide, unsigned pointsHigh, FramebufferSpare *spare) {
+                                       unsigned pointsWide, unsigned pointsHigh, BOOL checkCallerMemory, FramebufferSpare *spare) {
     if (!framebufferIsLive())
         return kCGErrorNoneAvailable;
     if (bitsPerPixel != 0 && bitsPerPixel != 1 && bitsPerPixel != 2 && bitsPerPixel != 4 && bitsPerPixel != 8 && bitsPerPixel != 16 && bitsPerPixel != 32)
@@ -1937,7 +1938,7 @@ static CGError framebufferPrepareDepth(CGDirectDisplayID display, uint32_t bitsP
         error = kCGErrorIllegalArgument;
     } else if (entry->callerMemory) {
         // Memory the layer above gave has a size of its own.
-        if (framebufferRowBytes(pointsWide, bitsPerPixel != 0 ? bitsPerPixel : 32) * pointsHigh > entry->length)
+        if (checkCallerMemory && framebufferRowBytes(pointsWide, bitsPerPixel != 0 ? bitsPerPixel : 32) * pointsHigh > entry->length)
             error = kCGErrorRangeCheck;
     } else if (length == 0) {
         error = kCGErrorIllegalArgument;
@@ -1994,7 +1995,7 @@ CGError _CGSDisplaySetFramebufferDepth(CGDirectDisplayID display, uint32_t bitsP
     FramebufferSpare spare = {NULL, 0};
     CGError error = framebufferPrepareDepth(display, bitsPerPixel, [[mode objectForKey: @"kCGDisplayPixelsWide"] unsignedIntValue],
                                             [[mode objectForKey: @"kCGDisplayPixelsHigh"] unsignedIntValue],
-                                            (unsigned) CGDisplayPixelsWide(display), (unsigned) CGDisplayPixelsHigh(display), &spare);
+                                            (unsigned) CGDisplayPixelsWide(display), (unsigned) CGDisplayPixelsHigh(display), YES, &spare);
     if (error != kCGErrorSuccess)
         return error;
     framebufferApplyDepth(display, bitsPerPixel, &spare);

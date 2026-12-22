@@ -170,5 +170,7 @@ int main(void) {
     CHECK(32, switchDepth(display, 16) == kCGErrorSuccess && CGDisplayBitsPerPixel(display) == 16);
     CHECK(33, CGDisplayBaseAddress(display) == memory);
     CHECK(34, CGDisplayRelease(display) == kCGErrorSuccess && CGDisplayBitsPerPixel(display) == 32);
+    // The caller's memory is too small for 32 bits, so the block reads as absent, as before the switch.
+    CHECK(57, CGDisplayBaseAddress(display) == NULL);
     return 0;
 }
