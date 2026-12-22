@@ -1807,7 +1807,8 @@ void O2RasterizerSetShouldAntialias(O2Context_builtin *self, BOOL antialias,
     O2Float sampleY = self->samplesInitialY;
 
     for (i = 0; i < numberOfSamples; i++, sampleY += self->samplesDeltaY) {
-        self->samplesX[i] = (O2Float) radicalInverseBase2(i);
+        // A lone sample sits at the pixel's centre, where images are sampled.
+        self->samplesX[i] = numberOfSamples == 1 ? 0.5 : (O2Float) radicalInverseBase2(i);
         self->samplesY[i] = sampleY;
         self->samplesWeight = MAX_SAMPLES / numberOfSamples;
     }
