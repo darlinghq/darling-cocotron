@@ -12,7 +12,7 @@
 // one mode: start x11-add-modes.c with X11_ADD_MODES_START=800x480 and the modes 1024x600 800x480 on an Xvfb of 1280x720 or more.
 // The mode list: an old SDK lists every size and rate at 32 bits and then at 16 (checks 60-72; the 32-bit entry first, which
 // aglSetFullScreen's first-match search depends on), a later SDK only at 32, unless it has a screen in a window
-// (_CGSDisplaySetScreenWindow, as a Classic program does), whose framebuffer is live whatever the SDK (checks 81-84). Listed 16-bit entries can be switched to (73-80).
+// (_CGSDisplaySetScreenWindow, as a Classic program does), whose framebuffer is live whatever the SDK (checks 81-86). Listed 16-bit entries can be switched to (73-80).
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <CoreGraphics/CoreGraphicsPrivate.h>
