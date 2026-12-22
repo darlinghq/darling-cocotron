@@ -221,3 +221,6 @@ NSString *const NSPrintPanelAccessorySummaryItemNameKey =
         @"NSPrintPanelAccessorySummaryItemName";
 NSString *const NSPrintPanelAccessorySummaryItemDescriptionKey =
         @"NSPrintPanelAccessorySummaryItemDescription";
+
+// The value is what a program run in a Darling guest read from the shared cache of macOS 26.6.2 (25G83).
+NSPrintPanelJobStyleHint const NSPrintPhotoJobStyleHint = @"Photo";
