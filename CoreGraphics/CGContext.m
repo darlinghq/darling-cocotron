@@ -904,10 +904,13 @@ void CGContextDrawTiledImage(CGContextRef c, CGRect rect, CGImageRef image)
     O2ContextSetAntialiasingQuality((O2ContextRef) c, 1);
     O2ContextSetRepeatedImage((O2ContextRef) c, (O2ImageRef) image);
     for (long row = 0; row < (long) rows; row++) {
-        for (long column = 0; column < (long) columns; column++) {
-            CGRect tile = CGRectMake(rect.origin.x + (first + column) * width,
-                                     rect.origin.y + (bottom + row) * height, width, height);
-            CGContextDrawImage(c, tile, image);
+        // A PDF context makes objects for every tile: each row releases its own.
+        @autoreleasepool {
+            for (long column = 0; column < (long) columns; column++) {
+                CGRect tile = CGRectMake(rect.origin.x + (first + column) * width,
+                                         rect.origin.y + (bottom + row) * height, width, height);
+                CGContextDrawImage(c, tile, image);
+            }
         }
     }
     O2ContextSetRepeatedImage((O2ContextRef) c, NULL);

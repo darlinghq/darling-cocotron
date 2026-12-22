@@ -734,9 +734,12 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
 - (void) drawLayer: (O2LayerRef) layer inRect: (O2Rect) rect {
 }
 
-// -size stays zero: the media box need not start at the origin.
+// -size stays zero: the media box need not start at the origin, and its size may be negative.
 - (O2Rect) deviceBounds {
-    return _pageBounds;
+    O2Rect box = _pageBounds;
+
+    return O2RectMake(MIN(box.origin.x, box.origin.x + box.size.width),
+                      MIN(box.origin.y, box.origin.y + box.size.height), fabs(box.size.width), fabs(box.size.height));
 }
 
 - (void) beginPDFPage: (NSDictionary *) pageInfo {

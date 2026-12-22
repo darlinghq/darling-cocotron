@@ -69,6 +69,8 @@ static void O2ContextSetAntialiasingQuality(O2ContextRef g, int quality) { g->qu
 
 static void O2ContextSetRepeatedImage(O2ContextRef g, O2ImageRef image) { g->repeated = image; }
 
+static long pools; // autorelease pools opened
+
 static bool onGrid(double value, double step) { return fabs(value / step - round(value / step)) < 1e-6; }
 
 static void CGContextDrawImage(CGContextRef g, CGRect r, CGImageRef image) {
@@ -98,6 +100,7 @@ static void check(const char *name, CGRect rect, double a, double b, double c, d
     static __typeof__(*(CGContextRef) 0) g;
     g = (__typeof__(g)) {a, b, c, d, 3.25, 5.75, clip, false, 64};
     g.anchor = CGRectStandardize(rect).origin;
+    pools = 0;
     CGContextDrawTiledImage(&g, rect, "image");
     int missed = 0, twice = 0;
     for (int y = 0; y < SIZE; y++)
@@ -112,6 +115,10 @@ static void check(const char *name, CGRect rect, double a, double b, double c, d
     if (missed || twice || g.offGrid || !sameSize || g.antialiased || g.depth != 0 || g.quality != 64 || g.unannounced || g.repeated) {
         printf("FAIL %s: %d pixels missed, %d drawn twice, off grid %d, size kept %d, antialiased %ld, depth %d\n",
                name, missed, twice, g.offGrid, sameSize, g.antialiased, g.depth);
+        failures++;
+    }
+    if (pools == 0) {
+        printf("FAIL %s: no autorelease pool\n", name);
         failures++;
     }
 }
