@@ -224,7 +224,9 @@ int main(void) {
             NSRect rFrameWin = [del.rangeTamicView convertRect: [del.rangeTamicView bounds] toView: nil];
             NSRect adjFrameWin = [[adj view] convertRect: [[adj view] bounds] toView: nil];
             NSRect rightFrameWin = [del.rightView convertRect: [del.rightView bounds] toView: nil];
-            CHECK(rFrameWin.size.width > 300, "range view should expand past 300 in 1200px window, got %g", rFrameWin.size.width);
+            // Compare with minSize, not the requested 1200 px: a tiling window manager may shrink the window.
+            CHECK(rFrameWin.size.width > 160.5, "range view should expand past minSize, got %g (window %g wide)",
+                  rFrameWin.size.width, [[w contentView] frame].size.width);
 
             CGFloat gapLeft = NSMinX(rFrameWin) - NSMaxX(adjFrameWin);
             CGFloat gapRight = NSMinX(rightFrameWin) - NSMaxX(rFrameWin);
