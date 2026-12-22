@@ -4,7 +4,7 @@
 #import <Onyx2D/O2Font_freetype.h>
 
 const CFStringRef kCTFontCollectionRemoveDuplicatesOption =
-        CFSTR("kCTFontCollectionRemoveDuplicatesOption");
+        CFSTR("NSCTFontCollectionRemoveDuplicatesOption");
 // Accepted and without effect: every installed font is enabled.
 const CFStringRef kCTFontCollectionIncludeDisabledFontsOption =
         CFSTR("NSCTFontCollectionIncludeDisabledFontsOption");
