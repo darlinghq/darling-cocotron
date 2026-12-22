@@ -162,17 +162,22 @@ static int createSharedMemory(size_t size) {
 }
 
 - (void) show {
+    if (_invalidated)
+        return;
     BOOL wasVisible = _visible;
     _visible = YES;
-    [_display windowRaised: self];
-    if (!wasVisible) {
+    if (wasVisible) {
+        [_display windowRaised: self force: NO];
+    } else {
+        // The host must see POCKET_WINDOW before the order that names it.
         [self sendState];
+        [_display windowRaised: self force: YES];
         [_delegate platformWindowActivated: self displayIfNeeded: YES];
     }
 }
 
 - (void) hide {
-    if (!_visible)
+    if (_invalidated || !_visible)
         return;
     _visible = NO;
     [self sendState];
