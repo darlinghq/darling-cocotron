@@ -117,9 +117,10 @@ hasMainMenuForStyleMask:]`) draw the menu in a strip of their own. A compositor 
 gets a menu bar surface along the top of the screen (an `NSMenuBarWindow`, see `NSMenuBarController`), shown only
 while the application is active, has a main menu and no visible window carries the strip: an application with
 only borderless or utility windows, or none. An xdg-shell client alone cannot place such a surface, so there the
-strips are all there is. The bar follows the application's activation: it goes away after a moment when another
-client takes the keyboard focus. Closing the last window does not end the activation, because nothing shows
-whether another client has the focus then.
+strips are all there is, and a titled window keeps its strip also under a full-size content view or an invisible
+title bar. The bar follows the application's activation: it goes away after a moment when another client takes the
+keyboard focus. Closing the last window does not end the activation, because nothing shows whether another client has
+the focus then.
 
 The `DarlingMenuBarStyle` preference (application domain, NSGlobalDomain or `org.darlinghq.AppKit`) changes the
 choice: `window` always uses the strips (the global menu is not used), `screen` never uses them while the menu

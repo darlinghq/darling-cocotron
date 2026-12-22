@@ -20,6 +20,7 @@
 // Prints PASS lines, FAIL lines and a final PASS or FAIL.
 #import <AppKit/AppKit.h>
 #import "test-argument-words.h"
+#import "test-menu-bar-placement.h"
 #include <objc/message.h>
 #include <stdio.h>
 #include <string.h>
@@ -197,6 +198,11 @@ int main(int argc, char **argv) {
             // The registrar is reached through the session bus on X11; a Wayland compositor shows the global menu
             // only through its own protocol (KWin), so there is none to test on the others.
             printf("SKIP: the desktop does not show the global menu here (strips are used)\n");
+            return 0;
+        }
+        if (strips && TestPlacesNoMenuBar()) {
+            // Every titled window keeps its strip then (appkit-window-menu-strip-fullsize.m).
+            printf("SKIP: no menu bar window can be placed here\n");
             return 0;
         }
         if (registrar)
