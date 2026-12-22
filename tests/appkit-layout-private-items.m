@@ -92,6 +92,18 @@ static void expectRect(NSRect r, double x, double y, double w, double h, const c
 }
 @end
 
+// A private guide that counts its frees, so a constraint dropping it shows without reading freed memory.
+static int guidesFreed;
+
+@interface CountedGuide : NSLayoutGuide
+@end
+@implementation CountedGuide
+- (void) dealloc {
+    guidesFreed++;
+    [super dealloc];
+}
+@end
+
 static BOOL layOut(NSView *root, const char *what) {
     @try {
         [root setNeedsUpdateConstraints: YES];
@@ -199,6 +211,38 @@ int main(void) {
         expect([nilItem isActive] && listed == 1, "a reactivated nil.0 constraint is listed once by its owner");
         if (layOut(grid, "after reactivation"))
             expectRect([cell frame], 20, 20, 10, 10, "the reactivated nil.0 constraint places the cell again");
+
+        // testSolverItemIsRetained: a kept or reactivated constraint can be the last holder of its private item, as
+        // NSGridView's constraints are of a removed line's guide.
+        NSView *owner = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 100, 100)] autorelease];
+        NSView *item = [[[NSView alloc] initWithFrame: NSZeroRect] autorelease];
+        NSLayoutConstraint *kept;
+        id dropped;
+
+        [item setTranslatesAutoresizingMaskIntoConstraints: NO];
+        [owner addSubview: item];
+        @autoreleasepool {
+            CountedGuide *guide = [[CountedGuide alloc] init];
+
+            [guide setOwningView: owner];
+            dropped = guide;
+            kept = [[NSLayoutConstraint alloc] _initWithItem: nil attribute: NSLayoutAttributeNotAnAttribute
+                                                   relatedBy: NSLayoutRelationEqual toItem: item attribute: NSLayoutAttributeLeading
+                                                  multiplier: 1 constant: 0 solverItem: guide solverAttribute: NSLayoutAttributeLeading];
+            [guide release];
+        }
+        expect(guidesFreed == 0, "the constraint keeps its private item alive after every other reference goes");
+        expect([kept _solverItem] == dropped, "and still solves that same object");
+        if (guidesFreed == 0) {
+            @autoreleasepool {
+                [kept setActive: YES];
+                expect([kept isActive] && [[owner constraints] indexOfObjectIdenticalTo: kept] != NSNotFound,
+                       "it activates on its private item's owning view");
+                [kept setActive: NO];
+            }
+        }
+        [kept release];
+        expect(guidesFreed == 1, "freeing the constraint frees the private item");
     }
     expect(lookupsWhileDeallocating == 0, "freeing the view does not ask it for its private constraints");
     if (failures == 0) puts("PASS");

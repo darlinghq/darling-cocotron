@@ -121,7 +121,37 @@ static BOOL _NSLayoutItemIsLegal(id item)
         NS_EXTRA(NSLayoutConstraint, self)->_secondAttribute = secondAttribute;
         NS_EXTRA(NSLayoutConstraint, self)->_multiplier = multiplier;
         NS_EXTRA(NSLayoutConstraint, self)->_constant = constant;
-        NS_EXTRA(NSLayoutConstraint, self)->_solverItem = solverItem;
+        // Retained, unlike the public items: the private item is often the constraint's only link to it. An
+        // NSLayoutGuide holds no constraints (AppKit/include/AppKit/NSLayoutGuide.h:27-32). A solver item must never
+        // be a view that could own the constraint, or the view and the constraint retain each other.
+        NS_EXTRA(NSLayoutConstraint, self)->_solverItem = [solverItem retain];
+        NS_EXTRA(NSLayoutConstraint, self)->_solverAttribute = solverAttribute;
+    }
+    return self;
+}
+
+- (instancetype)_initWithItem:(id)item
+                    attribute:(NSLayoutAttribute)attribute
+                    relatedBy:(NSLayoutRelation)relation
+                       toItem:(id)secondItem
+                    attribute:(NSLayoutAttribute)secondAttribute
+                   multiplier:(CGFloat)multiplier
+                     constant:(CGFloat)constant
+                   solverItem:(id)solverItem
+              solverAttribute:(NSLayoutAttribute)solverAttribute
+{
+    if ((self = [self init])) {
+        NS_EXTRA(NSLayoutConstraint, self)->_firstItem = item;
+        NS_EXTRA(NSLayoutConstraint, self)->_firstAttribute = attribute;
+        NS_EXTRA(NSLayoutConstraint, self)->_relation = relation;
+        NS_EXTRA(NSLayoutConstraint, self)->_secondItem = secondItem;
+        NS_EXTRA(NSLayoutConstraint, self)->_secondAttribute = secondAttribute;
+        NS_EXTRA(NSLayoutConstraint, self)->_multiplier = multiplier;
+        NS_EXTRA(NSLayoutConstraint, self)->_constant = constant;
+        // Retained, unlike the public items: the private item is often the constraint's only link to it. An
+        // NSLayoutGuide holds no constraints (AppKit/include/AppKit/NSLayoutGuide.h:27-32). A solver item must never
+        // be a view that could own the constraint, or the view and the constraint retain each other.
+        NS_EXTRA(NSLayoutConstraint, self)->_solverItem = [solverItem retain];
         NS_EXTRA(NSLayoutConstraint, self)->_solverAttribute = solverAttribute;
     }
     return self;
@@ -209,6 +239,7 @@ static BOOL _NSLayoutItemIsLegal(id item)
 
 - (void)dealloc
 {
+    [NS_EXTRA(NSLayoutConstraint, self)->_solverItem release];
     [NS_EXTRA(NSLayoutConstraint, self)->_identifier release];
     [NS_EXTRA(NSLayoutConstraint, self)->_symbolicConstant release];
     NS_EXTRA_FREE(NSLayoutConstraint, self);
