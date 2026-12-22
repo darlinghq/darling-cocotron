@@ -193,6 +193,8 @@ void O2ImageDestinationAddImageFromSource(O2ImageDestinationRef self,
 }
 
 bool O2ImageDestinationFinalize(O2ImageDestinationRef self) {
+    bool written = true;
+
     switch (self->_type) {
 
     case O2ImageFileUnknown:
@@ -222,6 +224,7 @@ bool O2ImageDestinationFinalize(O2ImageDestinationRef self) {
         break;
 
     case O2ImageFilePNG:
+        written = !((O2PNGEncoderRef) self->_encoder)->_failed;
         O2PNGEncoderDealloc(self->_encoder);
         self->_encoder = NULL;
         break;
@@ -236,7 +239,7 @@ bool O2ImageDestinationFinalize(O2ImageDestinationRef self) {
         CFRelease(self->_options);
     self->_options = NULL;
 
-    return TRUE;
+    return written;
 }
 
 @end
