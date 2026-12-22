@@ -1085,10 +1085,15 @@ static NSDictionary *modeAddingIOFlags(NSDictionary *mode, BOOL isDefault) {
     return flagged;
 }
 
-static NSDictionary *legacyModeDictionary(NSDictionary *mode, NSUInteger index, BOOL isDefault) {
-    NSNumber *depthNumber = [mode objectForKey: @"Depth"];
+// The BitsPerPixel the legacy list shows for a backend mode: its Depth (24 when absent), with 24 listed as 32.
+static unsigned listedBitsPerPixel(NSDictionary *backendMode) {
+    NSNumber *depthNumber = [backendMode objectForKey: @"Depth"];
     unsigned depth = depthNumber ? [depthNumber unsignedIntValue] : 24;
-    unsigned bitsPerPixel = (depth == 24) ? 32 : depth;
+    return (depth == 24) ? 32 : depth;
+}
+
+static NSDictionary *legacyModeDictionary(NSDictionary *mode, NSUInteger index, BOOL isDefault) {
+    unsigned bitsPerPixel = listedBitsPerPixel(mode);
     unsigned bitsPerSample = (bitsPerPixel >= 24) ? 8 : (bitsPerPixel == 16 ? 5 : bitsPerPixel);
     unsigned samplesPerPixel = (bitsPerPixel > 8) ? 3 : 1;
     unsigned width = [[mode objectForKey: @"Width"] unsignedIntValue];
@@ -1307,25 +1312,28 @@ static BOOL sameBackendMode(NSDictionary *a, NSDictionary *b) {
 static void initDisplayState(void);
 static NSMutableDictionary *stateForDisplay(CGDirectDisplayID display);
 
-// The framebuffer depth override a mode dictionary asks for (0 for the display's own 32 bits, KEEP_FRAMEBUFFER_DEPTH when it
-// names no depth or the one the display has now); NO for a depth that is neither 32 nor 16 (24 counts as 32).
-static BOOL requestedFramebufferDepth(NSDictionary *wanted, CGDirectDisplayID display, uint32_t *depth) {
-    NSNumber *bits = [wanted objectForKey: (NSString *) kCGDisplayBitsPerPixel] ?: [wanted objectForKey: @"Depth"];
+// The framebuffer depth override a mode dictionary asks for (0 for the display's own depth, KEEP_FRAMEBUFFER_DEPTH when it
+// names no depth or the one the display has now, including the depth the backend mode lists); NO for a depth that is
+// neither the display's own (24 and 32 count as it) nor 16.
+static BOOL requestedFramebufferDepth(NSDictionary *wanted, NSDictionary *backendMode, CGDirectDisplayID display, uint32_t *depth) {
+    NSNumber *number = [wanted objectForKey: (NSString *) kCGDisplayBitsPerPixel] ?: [wanted objectForKey: @"Depth"];
     uint32_t current = framebufferDepthOverride(display);
     *depth = KEEP_FRAMEBUFFER_DEPTH;
-    if (bits == nil || [bits unsignedIntValue] == (current != 0 ? current : 32))
+    if (number == nil)
         return YES;
-    switch ([bits unsignedIntValue]) {
-    case 24:
-    case 32:
-        // A depth QuickDraw's SetDepth chose stays; only one an earlier switch chose goes back to 32.
+    unsigned bits = [number unsignedIntValue];
+    if (current != 0 && bits == current)
+        return YES;
+    if (bits == listedBitsPerPixel(backendMode) || bits == 24 || bits == 32) {
+        // A depth QuickDraw's SetDepth chose stays; only one an earlier switch chose goes back to the display's own.
         initDisplayState();
         @synchronized(gDisplayStateLock) {
             if ([[stateForDisplay(display) objectForKey: @"depthFromSwitch"] boolValue])
                 *depth = 0;
         }
         return YES;
-    case 16:
+    }
+    if (bits == 16) {
         *depth = 16;
         return YES;
     }
@@ -1520,7 +1528,7 @@ CGError CGDisplaySwitchToMode(CGDirectDisplayID displayID, CFDictionaryRef mode)
 
     NSUInteger index = indexOfMode(modes, (NSDictionary *) mode);
     uint32_t depth;
-    if (index == NSNotFound || !requestedFramebufferDepth((NSDictionary *) mode, displayID, &depth))
+    if (index == NSNotFound || !requestedFramebufferDepth((NSDictionary *) mode, [modes objectAtIndex: index], displayID, &depth))
         return kCGErrorFailure;
     return changeBackendMode(displayID, [modes objectAtIndex: index], depth, YES);
 }
@@ -1533,7 +1541,7 @@ CGError CGDisplaySetDisplayMode(CGDirectDisplayID displayID, CGDisplayModeRef mo
         return kCGErrorFailure;
     NSUInteger index = indexOfMode(modes, (NSDictionary *) mode);
     uint32_t depth;
-    if (index == NSNotFound || !requestedFramebufferDepth((NSDictionary *) mode, displayID, &depth))
+    if (index == NSNotFound || !requestedFramebufferDepth((NSDictionary *) mode, [modes objectAtIndex: index], displayID, &depth))
         return kCGErrorFailure;
     return changeBackendMode(displayID, [modes objectAtIndex: index], depth, YES);
 }

@@ -10,6 +10,8 @@
 // with nothing changed. Needs a display. Checks 52-56 switch to a listed size larger than the current one (the block must
 // be replaced) and are skipped when there is none; CG_DEPTH_TEST_REQUIRE_SECOND_SIZE=1 makes that a failure. Plain Xvfb lists
 // one mode: start x11-add-modes.c with X11_ADD_MODES_START=800x480 and the modes 1024x600 800x480 on an Xvfb of 1280x720 or more.
+// Checks 58-63 run first and switch to a listed mode at its own BitsPerPixel, which keeps the depth whatever the screen's;
+// CG_DEPTH_TEST_LISTED_ONLY=1 stops after them, for a depth-30 or depth-16 Xvfb screen where the 32-bit checks do not apply.
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <stdio.h>
@@ -71,6 +73,22 @@ static int currentModeBits(CGDirectDisplayID display, CFStringRef key) {
 int main(void) {
     gRequireSecondSize = getenv("CG_DEPTH_TEST_REQUIRE_SECOND_SIZE") != NULL;
     CGDirectDisplayID display = CGMainDisplayID();
+    // A listed mode at its own depth is a keep, whatever depth the screen has; this runs first so a size change is undone
+    // before the framebuffer block is fetched.
+    CFDictionaryRef currentMode = CFDictionaryCreateCopy(NULL, CGDisplayCurrentMode(display));
+    size_t bitsBefore = CGDisplayBitsPerPixel(display);
+    size_t wideBefore = CGDisplayPixelsWide(display), highBefore = CGDisplayPixelsHigh(display);
+    CHECK(58, CGDisplaySwitchToMode(display, currentMode) == kCGErrorSuccess);
+    CHECK(59, CGDisplayBitsPerPixel(display) == bitsBefore);
+    CFArrayRef listedModes = CGDisplayAvailableModes(display);
+    CHECK(60, listedModes != NULL && CFArrayGetCount(listedModes) > 0);
+    CHECK(61, CGDisplaySwitchToMode(display, CFArrayGetValueAtIndex(listedModes, 0)) == kCGErrorSuccess);
+    CHECK(62, CGDisplayBitsPerPixel(display) == bitsBefore);
+    CHECK(63, CGDisplaySwitchToMode(display, currentMode) == kCGErrorSuccess && CGDisplayPixelsWide(display) == wideBefore &&
+              CGDisplayPixelsHigh(display) == highBefore);
+    CFRelease(currentMode);
+    if (getenv("CG_DEPTH_TEST_LISTED_ONLY") != NULL)
+        return 0;
     size_t width = CGDisplayPixelsWide(display), height = CGDisplayPixelsHigh(display);
     unsigned char *base = CGDisplayBaseAddress(display);
     CHECK(1, base != NULL);
