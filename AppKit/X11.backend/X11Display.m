@@ -415,7 +415,7 @@ static int errorHandler(Display *display, XErrorEvent *errorEvent) {
         //
         // this is an ugly hack because we miss FocusOut events sometimes and
         // retaining the window causes it to keep popping back up endlessly even after dismissing it
-        if (lastFocusedWindow && [[lastFocusedWindow platformWindow] windowHandle] == i)
+        if (lastFocusedWindow && [(X11Window *) [lastFocusedWindow platformWindow] windowHandle] == i)
             lastFocusedWindow = nil;
         // The server released a grab on a window that became unviewable.
         if (_confinedWindow == i)

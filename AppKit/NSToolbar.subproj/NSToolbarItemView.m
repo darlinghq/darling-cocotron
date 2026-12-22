@@ -28,6 +28,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSToolbar-Private.h>
 #import <AppKit/NSToolbarItem.h>
 #import <AppKit/NSWindow.h>
+#import "NSViewLayoutInternal.h"
 
 @interface NSToolbarItem (private)
 - (void) drawInRect: (NSRect) bounds highlighted: (BOOL) highlighted;

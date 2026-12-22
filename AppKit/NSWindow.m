@@ -179,6 +179,11 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
 
 @interface CGWindow (private)
 - (void) dirtyRect: (CGRect) rect;
+- (O2Context *) cgContext;
+@end
+
+@interface NSLayoutGuide (NSWindowContentLayoutGuide)
+- (void) setFrame: (NSRect) frame;
 @end
 
 @interface NSToolbar (NSToolbar_privateForWindow)
@@ -1374,7 +1379,7 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 - (CGContextRef) cgContext {
-    return [[self platformWindow] cgContext];
+    return (CGContextRef) [[self platformWindow] cgContext];
 }
 
 // What the window shows of a title bar, for the window system's window to follow (see CGSToplevelTitlebarKind): none, the

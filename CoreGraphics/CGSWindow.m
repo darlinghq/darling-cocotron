@@ -18,6 +18,7 @@
 */
 #include <pthread.h>
 #import <CoreGraphics/CGSConnection.h>
+#import <CoreGraphics/CGSDrag.h>
 #import <CoreGraphics/CGSWindow.h>
 #include "CGSVirtualHID.h"
 #import <Foundation/NSRaise.h>
