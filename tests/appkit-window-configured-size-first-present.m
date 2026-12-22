@@ -5,21 +5,25 @@
 */
 // A window that displays between a size configure of the compositor and the report of that size to the NSWindow must
 // not show that frame, with the old layout, in a buffer of the new size (darlinghq/darling#4070). The window is
-// borderless (no client-side frame: the surface has the size of the window), asks for 400x300 and
-// wayland-suspended-server configures 1000x600 maximized. The window displays when its CG context is invalidated,
-// which happens while the configure is applied. The view paints red when the context size, the window frame and the
-// content view disagree and green when they agree; the compositor, which prints RED for a committed buffer with a red
-// pixel, must never get a red one of 1000x600. Run by appkit-window-configured-size-first-present-wayland.sh. Prints
-// PASS on success.
+// borderless and not resizable: Resizable alone gives a title bar to a program linked before SDK 10.7, and with it a
+// client-side frame that makes the surface larger than the window. It asks for 400x300 and wayland-suspended-server
+// configures 1000x600 maximized, a size that binds a window of any style. The window displays when its CG context is
+// invalidated, which happens while the configure is applied. The view paints red when the context size, the window
+// frame and the content view disagree and green when they agree; the compositor, which prints RED for a committed
+// buffer with a red pixel, must never get a red one of 1000x600. Run by
+// appkit-window-configured-size-first-present-wayland.sh. Prints PASS on success.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
 static int gapDraws, staleDraws, agreedAtForcedSize;
+static BOOL inGap;
 
 static void printSizes(const char *when, NSWindow *window) {
     NSSize frame = [window frame].size, content = [[window contentView] bounds].size;
-    printf("INFO: %s: window %g x %g, content view %g x %g\n", when, frame.width, frame.height, content.width,
-           content.height);
+    CGContextRef context = [[window graphicsContext] graphicsPort];
+    printf("INFO: %s: style mask %lu, context %zu x %zu, window %g x %g, content view %g x %g\n", when,
+           (unsigned long) [window styleMask], CGBitmapContextGetWidth(context), CGBitmapContextGetHeight(context),
+           frame.width, frame.height, content.width, content.height);
 }
 
 @interface NSWindow (PlatformWindowCallbacks)
@@ -35,8 +39,10 @@ static void printSizes(const char *when, NSWindow *window) {
         return;
     gapDraws++;
     printSizes("context invalidated", self);
+    inGap = YES;
     [[self contentView] display];
     [self flushWindow];
+    inGap = NO;
 }
 // Posted by the report of a configure to the window.
 - (void) printNotifiedSizes: (NSNotification *) note {
@@ -53,7 +59,8 @@ static void printSizes(const char *when, NSWindow *window) {
     NSSize frame = [[self window] frame].size;
     BOOL agree = NSEqualSizes(buffer, frame) && NSEqualSizes([self bounds].size, frame);
     if (!agree) {
-        staleDraws++;
+        if (inGap)
+            staleDraws++;
         printf("INFO: stale draw: context %g x %g, window %g x %g, content view %g x %g\n", buffer.width,
                buffer.height, frame.width, frame.height, [self bounds].size.width, [self bounds].size.height);
     } else if (frame.width == 1000 && frame.height == 600)
@@ -70,8 +77,7 @@ int main(void) {
         [NSApp setActivationPolicy: NSApplicationActivationPolicyRegular];
         [NSApp finishLaunching];
         NSWindow *window = [[GapWindow alloc] initWithContentRect: NSMakeRect(100, 100, 400, 300)
-                                                        styleMask: NSWindowStyleMaskBorderless |
-                                                                   NSWindowStyleMaskResizable
+                                                        styleMask: NSWindowStyleMaskBorderless
                                                           backing: NSBackingStoreBuffered
                                                             defer: NO];
         CheckView *view = [[CheckView alloc] initWithFrame: NSMakeRect(0, 0, 400, 300)];
@@ -84,6 +90,7 @@ int main(void) {
                                                  selector: @selector(printNotifiedSizes:)
                                                      name: NSWindowDidExposeNotification
                                                    object: window];
+        printSizes("before the configure", window);
         [window orderFront: nil];
 
         // Until one second after the first draw at the configured size, for the frames after it.
@@ -106,7 +113,7 @@ int main(void) {
             printf("FAIL: the window was never drawn at the configured size\n");
             return 1;
         }
-        if (staleDraws == 0) {
+        if (gapDraws == 0 || staleDraws == 0) {
             printf("FAIL: no draw fell between the configure and its report, nothing was checked\n");
             return 1;
         }
