@@ -22,13 +22,14 @@ sed -n '/^- (void) drawImage: (O2Image \*) image inRect: (O2Rect) rect {$/,/^}$/
 } >"$out/size.inc"
 {
     sed -n '/^ONYX2D_STATIC_INLINE const void \*scanlineAtY(.*{$/,/^}$/p' "$source"
+    sed -n '/^ONYX2D_STATIC const uint8_t \*scanlineOrZero(.*{$/,/^}$/p' "$source"
     sed -n '/^O2argb8u \*O2ImageRead_G8_to_argb8u(/,/^}$/p' "$source"
     sed -n '/^static inline [A-Za-z0-9_]* RI_\(MIN\|MAX\|INT_CLAMP\)(.*{$/,/^}$/p' \
         "$tests/../Onyx2D/include/Onyx2D/VGmath.h"
     echo 'static void'
     sed -n '/^O2ImageReadTileSpanExtendEdge_largb8u_PRE(/,/^}$/p' "$source"
 } >"$out/readers.inc"
-clang -x objective-c -fobjc-runtime=gcc -g -O2 -Wall -fsanitize=address,undefined \
+clang -x objective-c -fobjc-runtime=gcc -g -O2 -Wall -Wno-objc-root-class -fsanitize=address,undefined \
     -fno-sanitize-recover=all -I"$out" -o "$out/test" "$tests/onyx2d-image-creation.m" -lobjc
 # libobjc never frees its own start-up tables, which LeakSanitizer would report.
 ASAN_OPTIONS=detect_leaks=0 "$out/test"

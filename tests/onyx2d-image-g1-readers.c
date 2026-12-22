@@ -1,6 +1,6 @@
 // Checks the spans O2Image's 1-bit gray readers write: no more than the length
-// asked for, nothing past the end of the row or of its bytes, and nothing for
-// a row the data does not hold. Run tests/onyx2d-image-g1-readers.sh, which extracts the
+// asked for, nothing past the end of the row or of its bytes, and zeros for a
+// row the data does not hold. Run tests/onyx2d-image-g1-readers.sh, which extracts the
 // functions from Onyx2D/O2Image.m. Spans and pixels are allocated at their
 // exact size, so that AddressSanitizer sees any access outside them.
 
@@ -57,8 +57,9 @@ static int check(O2Image *image, int x, int y, int length, int hasRow) {
     for (int i = 0; i < (int) entries; i++) {
         int written = hasRow && i < length && x + i < (int) image->_width &&
                       (size_t) (x + i) / 8 < image->_bytesPerRow;
-        int gray = written ? (bit(x + i, y) ? 255 : 0) : UNTOUCHED;
-        int opaque = written ? 255 : UNTOUCHED;
+        int zeroed = !hasRow && i < length;
+        int gray = written ? (bit(x + i, y) ? 255 : 0) : zeroed ? 0 : UNTOUCHED;
+        int opaque = written ? 255 : zeroed ? 0 : UNTOUCHED;
         ok &= span[i].r == gray && span[i].g == gray && span[i].b == gray &&
               span[i].a == opaque && alpha[i] == gray;
     }
