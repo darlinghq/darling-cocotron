@@ -42,6 +42,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTrackingArea.h>
 #import <AppKit/NSAnimatorProxy.h>
 #import <AppKit/NSView.h>
+#import <AppKit/NSWritingToolsCoordinator.h>
 #import <AppKit/NSScreen.h>
 #import <AppKit/NSBitmapImageRep.h>
 #import <AppKit/NSViewBackingLayer.h>
@@ -260,6 +261,10 @@ static void layoutInputsChanged(NSView *self);
 @end
 
 @implementation NSView (NSViewLayerDelegate)
+@end
+
+@interface NSWritingToolsCoordinator (NSViewOwnership)
+- (void) _setView: (NSView *) view;
 @end
 
 @implementation NSView
@@ -944,6 +949,10 @@ typedef struct __VFlags {
     id provider = NS_EXTRA(NSView, self)->_appIntentsIntelligenceProvider;
     NS_EXTRA(NSView, self)->_appIntentsIntelligenceProvider = nil;
     [provider release];
+    // No _setView: nil, a subclass's -dealloc may have handed the coordinator to another view.
+    NSWritingToolsCoordinator *coordinator = NS_EXTRA(NSView, self)->_writingToolsCoordinator;
+    NS_EXTRA(NSView, self)->_writingToolsCoordinator = nil;
+    [coordinator release];
 
     NS_EXTRA_FREE(NSView, self);
     [super dealloc];
@@ -5998,6 +6007,25 @@ static id anchorForView(NSView *view, Class anchorClass, NSLayoutAttribute attri
     id old = NS_EXTRA(NSView, self)->_appIntentsIntelligenceProvider;
 
     NS_EXTRA(NSView, self)->_appIntentsIntelligenceProvider = [provider retain];
+    [old release];
+}
+
+- (NSWritingToolsCoordinator *) writingToolsCoordinator {
+    return NS_EXTRA(NSView, self)->_writingToolsCoordinator;
+}
+
+// GUESS: a coordinator serves one view, so assigning it takes it from its previous view, and a replaced one no longer
+// has a view. Apple's pages do not say what happens in either case.
+- (void) setWritingToolsCoordinator: (NSWritingToolsCoordinator *) coordinator {
+    [coordinator retain];
+    NSView *previous = [coordinator view];
+    if (previous != self)
+        [previous setWritingToolsCoordinator: nil];
+    // Read only now: detaching can run app code that assigns to this view.
+    NSWritingToolsCoordinator *old = NS_EXTRA(NSView, self)->_writingToolsCoordinator;
+    [old _setView: nil];
+    NS_EXTRA(NSView, self)->_writingToolsCoordinator = coordinator;
+    [coordinator _setView: self];
     [old release];
 }
 
