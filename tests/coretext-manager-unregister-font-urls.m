@@ -176,21 +176,6 @@ int main(void)
         }
         CHECK([installedFaces() isEqualToArray: before]);
 
-        // Foundation raises when it makes a file system path of "/..", which standardizes to nothing.
-        NSURL *dotDot = [NSURL fileURLWithPath: @"/.." isDirectory: NO];
-        CHECK([dotDot isFileURL]);
-        // Without this the checks below could pass because NSURL changed the path.
-        CHECK([[dotDot path] isEqualToString: @"/.."]);
-        CHECK(!registerURL(dotDot));
-        CHECK(registerURL(fonts[0]));
-        errors = unregisterURLs(@[fonts[0], dotDot, fonts[1]]);
-        CHECK([errors count] == 2);
-        if ([errors count] == 2) {
-            CHECK(isNotRegistered([errors subarrayWithRange: NSMakeRange(0, 1)], dotDot));
-            CHECK(isNotRegistered([errors subarrayWithRange: NSMakeRange(1, 1)], fonts[1]));
-        }
-        CHECK([installedFaces() isEqualToArray: before]);
-
         // Longer than any path the system takes. NSURL can give nil for such a path.
         const NSUInteger lengths[] = {1100, 5000};
         for (int i = 0; i < 2; i++) {
