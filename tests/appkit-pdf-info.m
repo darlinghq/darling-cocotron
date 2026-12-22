@@ -1,0 +1,66 @@
+// NSPDFInfo's members, copy and archive, and -[NSPrintInfo takeSettingsFromPDFInfo:]. What Apple's documentation
+// does not say is marked GUESS. No display connection is needed.
+#import <AppKit/AppKit.h>
+#include <stdio.h>
+
+#define EXPECT(cond, msg) do { if (!(cond)) { printf("FAIL: %s\n", msg); return 1; } } while (0)
+
+int main(void) {
+    NSAutoreleasePool *pool = [NSAutoreleasePool new];
+    // by name, so that a build without the class prints a FAIL line instead of failing to link
+    Class infoClass = NSClassFromString(@"NSPDFInfo");
+    EXPECT(infoClass != Nil, "NSPDFInfo exists");
+
+    [[NSPrintInfo sharedPrintInfo] setOrientation: NSLandscapeOrientation];
+    NSPDFInfo *turned = [[infoClass alloc] init];
+    EXPECT(turned.orientation == NSPaperOrientationLandscape, "GUESS: the orientation is the shared print info's");
+    [[NSPrintInfo sharedPrintInfo] setOrientation: NSPortraitOrientation];
+
+    NSPDFInfo *pdf = [[infoClass alloc] init];
+    EXPECT(pdf.URL == nil && !pdf.fileExtensionHidden && [pdf.tagNames count] == 0 &&
+           pdf.orientation == NSPaperOrientationPortrait && [pdf.attributes count] == 0 &&
+           NSEqualSizes(pdf.paperSize, [[NSPrintInfo sharedPrintInfo] paperSize]), "GUESS: initial values");
+
+    NSURL *url = [NSURL fileURLWithPath: @"/tmp/a.pdf"];
+    pdf.URL = url;
+    pdf.fileExtensionHidden = YES;
+    pdf.tagNames = @[ @"red", @"work" ];
+    pdf.orientation = NSPaperOrientationLandscape;
+    pdf.paperSize = NSMakeSize(595, 842);
+    [pdf.attributes setObject: @"v" forKey: @"k"];
+
+    NSPDFInfo *copy = [pdf copy];
+    [pdf.attributes setObject: @"w" forKey: @"k2"];
+    EXPECT([copy.attributes isEqual: @{ @"k" : @"v" }], "GUESS: a copy has its own attributes");
+    NSPDFInfo *decoded = [NSKeyedUnarchiver unarchiveObjectWithData: [NSKeyedArchiver archivedDataWithRootObject: copy]];
+    for (NSPDFInfo *other in @[ copy, decoded ])
+        EXPECT([other.URL isEqual: url] && other.fileExtensionHidden && [other.tagNames isEqual: (@[ @"red", @"work" ])] &&
+               other.orientation == NSPaperOrientationLandscape && NSEqualSizes(other.paperSize, NSMakeSize(595, 842)) &&
+               [other.attributes isEqual: @{ @"k" : @"v" }], "a copy and an archive keep every property");
+
+    NSPrintInfo *print = [[NSPrintInfo alloc] init];
+    [print takeSettingsFromPDFInfo: copy];
+    NSDictionary *d = [print dictionary];
+    EXPECT(NSEqualSizes([print paperSize], NSMakeSize(595, 842)) && [print orientation] == NSLandscapeOrientation,
+           "the print info takes the paper size and orientation");
+    EXPECT([[d objectForKey: @"k"] isEqual: @"v"], "the print info takes the attributes");
+    EXPECT([[print jobDisposition] isEqual: NSPrintSaveJob] && [[d objectForKey: NSPrintJobSavingURL] isEqual: url] &&
+           [[d objectForKey: NSPrintSavePath] isEqual: @"/tmp/a.pdf"] &&
+           [[d objectForKey: NSPrintJobSavingFileNameExtensionHidden] boolValue], "GUESS: a URL makes a save job");
+
+    NSPrintInfo *unsaved = [[NSPrintInfo alloc] init];
+    copy.URL = nil;
+    [unsaved takeSettingsFromPDFInfo: copy];
+    EXPECT([unsaved jobDisposition] == nil && [[unsaved dictionary] objectForKey: NSPrintSavePath] == nil,
+           "GUESS: without a URL the job's destination is left alone");
+
+    NSPrintInfo *remote = [[NSPrintInfo alloc] init];
+    copy.URL = [NSURL URLWithString: @"https://example.com/a.pdf"];
+    [remote takeSettingsFromPDFInfo: copy];
+    EXPECT([remote jobDisposition] == nil && [[remote dictionary] objectForKey: NSPrintSavePath] == nil,
+           "GUESS: a URL that is not a file URL does not make a save job");
+
+    [pool drain];
+    printf("PASS: NSPDFInfo\n");
+    return 0;
+}

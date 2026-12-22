@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSPrintInfo.h>
+#import <AppKit/NSPDFInfo.h>
 #import <AppKit/NSPrinter.h>
 #import <AppKit/AKThreadShared.h>
 #import <ApplicationServices/ApplicationServices.h>
@@ -335,6 +336,28 @@ static const char pmObjectsKey;
 
 - (void) setUpPrintOperationDefaultValues {
     // do nothing ?
+}
+
+// The documentation says "all the settings and attributes". GUESS: attributes are merged into the dictionary
+// first, so that the named settings win; a file URL also makes this a job saved to it. No key takes the tag names.
+- (void) takeSettingsFromPDFInfo: (NSPDFInfo *) pdfInfo {
+    NSURL *url = [pdfInfo URL];
+
+    [_attributes addEntriesFromDictionary: [pdfInfo attributes]];
+    [self setPaperSize: [pdfInfo paperSize]];
+    [self setOrientation: (NSPrintingOrientation) [pdfInfo orientation]];
+    [_attributes setObject: [NSNumber numberWithBool: [pdfInfo isFileExtensionHidden]]
+                    forKey: NSPrintJobSavingFileNameExtensionHidden];
+    if (url == nil)
+        return;
+    [_attributes setObject: url forKey: NSPrintJobSavingURL];
+
+    // what printing in this tree reads
+    NSString *path = [url isFileURL] ? [url path] : nil;
+    if (path != nil) {
+        [_attributes setObject: path forKey: NSPrintSavePath];
+        [self setJobDisposition: NSPrintSaveJob];
+    }
 }
 
 
