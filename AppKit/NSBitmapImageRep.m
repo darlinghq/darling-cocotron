@@ -116,10 +116,11 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
         CGImageDestinationAddImage(dest, [bitmap CGImage], (CFDictionaryRef) properties);
     }
 
-    CGImageDestinationFinalize(dest);
+    BOOL written = CGImageDestinationFinalize(dest);
     CFRelease(dest);
 
-    return result;
+    // A failed write leaves no data or part of it in the buffer.
+    return written ? result : nil;
 }
 
 + (NSData *) representationOfImageRepsInArray: (NSArray *) array
@@ -1049,10 +1050,11 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
     CGImageDestinationAddImage(dest, [self CGImage],
                                (CFDictionaryRef) CGProperties);
 
-    CGImageDestinationFinalize(dest);
+    BOOL written = CGImageDestinationFinalize(dest);
     CFRelease(dest);
 
-    return result;
+    // A failed write leaves no data or part of it in the buffer.
+    return written ? result : nil;
 }
 
 - (NSData *) TIFFRepresentation {
