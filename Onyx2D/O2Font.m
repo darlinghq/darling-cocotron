@@ -529,6 +529,11 @@ BOOL O2FontGetGlyphAdvances(O2FontRef self, const O2Glyph *glyphs, size_t count,
         [self fetchAdvances];
         table = __atomic_load_n(&self->_advances, __ATOMIC_ACQUIRE);
     }
+    // No table could be built this time; the next call tries again.
+    if (table == NULL) {
+        memset(advances, 0, count * sizeof(*advances));
+        return NO;
+    }
 
     for (i = 0; i < count; i++) {
         O2Glyph glyph = glyphs[i];

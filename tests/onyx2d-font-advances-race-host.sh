@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-only
 # Ancillary test tooling, GPL-3.0; the patched cocotron sources keep their own licence.
-# Runs the real O2FontGetGlyphAdvances of Onyx2D/O2Font.m and -fetchAdvances of Onyx2D/O2Font_freetype.m from
-# several threads under ThreadSanitizer, against a mock face (no Foundation, no FreeType).
+# Runs the real O2FontGetGlyphAdvances of Onyx2D/O2Font.m, and -fetchAdvances and the other methods of
+# Onyx2D/O2Font_freetype.m that call FreeType on the face, from several threads under ThreadSanitizer, against a
+# mock face (no Foundation, no FreeType).
 # Usage: tests/onyx2d-font-advances-race-host.sh [OBJC_PREFIX]
 #   Environment: CC (default clang), OBJC_RUNTIME (default gcc), OBJC_LIBS (default "-lobjc -lpthread"),
 #   OBJC_CFLAGS, ONYX2D_SRC_DIR (another copy of Onyx2D/, to check the test fails there).
@@ -20,11 +21,18 @@ awk '/^- \(void\) fetchAdvances \{/ {on=1; found=1} on {print; if (/^}/) on=0} E
 awk '/^BOOL O2FontGetGlyphAdvances\(/ {on=1; found=1} on {print; if (/^}/) on=0} END {exit !found}' \
     "$src/O2Font.m" >"$temp/get.inc" ||
     { echo "FAIL: no O2FontGetGlyphAdvances in O2Font.m; update $0" >&2; exit 1; }
+for method in 'copyVariationAxes' 'copyPostScriptName' 'copyFullName' 'copyTableTags' 'copyTableForTag:' \
+    'glyphWithGlyphName:' 'copyGlyphNameForGlyph:' 'getGlyphs:'; do
+    awk -v name=") $method" '/^- \(/ && index($0, name) {on=1; found=1} on {print; if (/^}/) on=0} END {exit !found}' \
+        "$src/O2Font_freetype.m" >>"$temp/methods.inc" ||
+        { echo "FAIL: no -$method in O2Font_freetype.m; update $0" >&2; exit 1; }
+done
 
 # shellcheck disable=SC2086
 ${CC:-clang} -x objective-c -fobjc-runtime="${OBJC_RUNTIME:-gcc}" -fobjc-exceptions -fno-objc-arc -O2 -g \
-    -fsanitize=thread -Wall -Wno-objc-root-class ${OBJC_CFLAGS:-} \
+    -fsanitize=thread -Wall -Wno-objc-root-class -fconstant-string-class=NSString ${OBJC_CFLAGS:-} \
     -DFETCH_INC="\"$temp/fetch.inc\"" -DGET_INC="\"$temp/get.inc\"" \
+    -DMETHODS_INC="\"$temp/methods.inc\"" \
     "${prefix_flags[@]}" "$root/tests/onyx2d-font-advances-race-host.m" ${OBJC_LIBS:--lobjc -lpthread} \
     -o "$temp/advances-race"
 TSAN_OPTIONS=${TSAN_OPTIONS:-exitcode=66} "$temp/advances-race"
