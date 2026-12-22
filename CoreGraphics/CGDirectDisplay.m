@@ -48,6 +48,10 @@ const CFStringRef kCGDisplayShowDuplicateLowResolutionModes = CFSTR("kCGDisplayS
 // The IOKit flags of the display modes (see modeIOFlags).
 static NSUInteger defaultListedModeIndex(CGDirectDisplayID displayID, NSArray *modes, NSUInteger currentIndex);
 static NSDictionary *modeAddingIOFlags(NSDictionary *mode, BOOL isDefault);
+static NSArray *backendModesForDisplay(CGDirectDisplayID displayID, NSUInteger *currentIndex);
+static uint32_t framebufferDepthOverride(CGDirectDisplayID display);
+static BOOL framebufferIsLive(void);
+static unsigned listedBitsPerPixel(NSDictionary *mode);
 
 // The displays are the ones the window system connection of this process reports (see
 // -[CGSConnection createScreens]); CoreGraphics knows nothing of the frameworks above it.
@@ -647,15 +651,20 @@ CGDirectDisplayID CGDisplayMirrorsDisplay(CGDirectDisplayID display) {
 // NULL for a display that does not exist, as on macOS 10.14.4 and 26.7.3 (observed through the public API;
 // tests/coregraphics-displays-without-appkit.m).
 CGDisplayModeRef CGDisplayCopyDisplayMode(CGDirectDisplayID displayId) {
-    CGSScreen *screen = screenForDisplayID(activeScreens(NULL), displayId);
-
-    NSDictionary *current = [screen currentModeDictionary];
-    if (current == nil)
+    NSUInteger index = 0;
+    NSArray *modes = backendModesForDisplay(displayId, &index);
+    if ([modes count] == 0)
         return NULL;
-    NSArray *modes = [screen modes];
+    NSDictionary *current = [modes objectAtIndex: index];
+    // A depth QuickDraw chose (1, 2, 4 or 8 bits) has no entry in the list; the mode shows it as CGDisplayBitsPerPixel does.
+    uint32_t override = framebufferDepthOverride(displayId);
+    if (override != 0 && override != listedBitsPerPixel(current)) {
+        NSMutableDictionary *changed = [NSMutableDictionary dictionaryWithDictionary: current];
+        [changed setObject: [NSNumber numberWithUnsignedInt: override] forKey: @"Depth"];
+        current = changed;
+    }
     // The current mode is the default one unless this process changed the display's mode.
-    NSUInteger index = [screen currentMode] >= 0 && (NSUInteger) [screen currentMode] < [modes count] ? (NSUInteger) [screen currentMode] : 0;
-    BOOL isDefault = [modes count] == 0 || index == defaultListedModeIndex(displayId, modes, index);
+    BOOL isDefault = index == defaultListedModeIndex(displayId, modes, index);
     return (CGDisplayModeRef) [modeAddingIOFlags(current, isDefault) retain];
 }
 
@@ -717,12 +726,10 @@ const CFStringRef kCGSDisplayColorTargetMaxFALLKey = CFSTR("TargetMaxFALL");
 CFArrayRef CGDisplayCopyAllDisplayModes(CGDirectDisplayID displayIndex,
                                         CFDictionaryRef options)
 {
-    CGSScreen *screen = screenForDisplayID(activeScreens(NULL), displayIndex);
-
-    NSArray *modes = [screen modes];
+    NSUInteger current = 0;
+    NSArray *modes = backendModesForDisplay(displayIndex, &current);
     if (modes == nil)
         return NULL;
-    NSUInteger current = [screen currentMode] >= 0 && (NSUInteger) [screen currentMode] < [modes count] ? (NSUInteger) [screen currentMode] : 0;
     NSUInteger defaultIndex = defaultListedModeIndex(displayIndex, modes, current);
     NSMutableArray *flagged = [[NSMutableArray alloc] initWithCapacity: [modes count]];
     for (NSUInteger i = 0; i < [modes count]; i++)
@@ -1057,7 +1064,15 @@ static BOOL sameBackendMode(NSDictionary *a, NSDictionary *b);
 static NSMutableDictionary *gDisplayState;
 static NSObject *gDisplayStateLock;
 
-// The index of the display's default mode: the mode it had before this process changed it, else its current mode.
+// The bits a pixel of the mode has (the backend's 24-bit depth is 32 bits a pixel).
+static unsigned listedBitsPerPixel(NSDictionary *mode) {
+    NSNumber *depth = [mode objectForKey: @"Depth"];
+    unsigned bits = depth ? [depth unsignedIntValue] : 24;
+    return bits == 24 ? 32 : bits;
+}
+
+// The index of the display's default mode: the mode it had before this process changed it, else its current mode. The first
+// entry of a size is the one at the display's own depth, so that is the default of a size whatever depth the process has now.
 static NSUInteger defaultListedModeIndex(CGDirectDisplayID displayID, NSArray *modes, NSUInteger currentIndex) {
     NSDictionary *original = nil;
     @synchronized(gDisplayStateLock) {
@@ -1086,9 +1101,7 @@ static NSDictionary *modeAddingIOFlags(NSDictionary *mode, BOOL isDefault) {
 }
 
 static NSDictionary *legacyModeDictionary(NSDictionary *mode, NSUInteger index, BOOL isDefault) {
-    NSNumber *depthNumber = [mode objectForKey: @"Depth"];
-    unsigned depth = depthNumber ? [depthNumber unsignedIntValue] : 24;
-    unsigned bitsPerPixel = (depth == 24) ? 32 : depth;
+    unsigned bitsPerPixel = listedBitsPerPixel(mode);
     unsigned bitsPerSample = (bitsPerPixel >= 24) ? 8 : (bitsPerPixel == 16 ? 5 : bitsPerPixel);
     unsigned samplesPerPixel = (bitsPerPixel > 8) ? 3 : 1;
     unsigned width = [[mode objectForKey: @"Width"] unsignedIntValue];
@@ -1114,7 +1127,12 @@ static NSDictionary *legacyModeDictionary(NSDictionary *mode, NSUInteger index, 
 }
 
 // The display's modes, or its current mode alone when the backend lists none.
-// nil for a display that does not exist.
+// nil for a display that does not exist. A program that has a framebuffer block (framebufferIsLive) sees each mode
+// twice, at the display's own 32 bits a pixel and at 16, because the block is plain memory the presenter converts and
+// can hold either; the 32-bit entry comes first, so a caller that takes the first mode of a size (AGL.c
+// copyFullScreenMode) gets the display's own depth. GUESS: macOS of that era listed its depths in this order (tier 5, no
+// Mac to ask). A later SDK sees the backend's list, as macOS 10.14.4 and 26.7.3 list one 32-bit mode a size.
+// currentIndex is the entry at the depth the program has now.
 static NSArray *backendModesForDisplay(CGDirectDisplayID displayID, NSUInteger *currentIndex) {
     if (displayID == kCGNullDirectDisplay)
         return nil;
@@ -1127,10 +1145,26 @@ static NSArray *backendModesForDisplay(CGDirectDisplayID displayID, NSUInteger *
     if ([modes count] == 0)
         modes = [current count] > 0 ? [NSArray arrayWithObject: current] : nil;
 
-    if (currentIndex) {
-        *currentIndex = [screen currentMode] >= 0 && (NSUInteger) [screen currentMode] < [modes count]
-                                ? (NSUInteger) [screen currentMode] : 0;
+    NSUInteger index = [screen currentMode] >= 0 && (NSUInteger) [screen currentMode] < [modes count]
+                               ? (NSUInteger) [screen currentMode] : 0;
+    if (framebufferIsLive()) {
+        BOOL sixteen = framebufferDepthOverride(displayID) == 16;
+        NSUInteger listedIndex = 0;
+        NSMutableArray *listed = [NSMutableArray arrayWithCapacity: [modes count] * 2];
+        for (NSUInteger i = 0; i < [modes count]; i++) {
+            NSDictionary *mode = [modes objectAtIndex: i];
+            NSMutableDictionary *variant = [NSMutableDictionary dictionaryWithDictionary: mode];
+            [variant setObject: [NSNumber numberWithUnsignedInt: 16] forKey: @"Depth"];
+            if (i == index)
+                listedIndex = [listed count] + (sixteen ? 1 : 0);
+            [listed addObject: mode];
+            [listed addObject: variant];
+        }
+        modes = listed;
+        index = listedIndex;
     }
+    if (currentIndex)
+        *currentIndex = index;
     return modes;
 }
 
@@ -1276,7 +1310,6 @@ CFDictionaryRef CGDisplayBestModeForParameters(CGDirectDisplayID display,
 
 #pragma mark - Mode switching, capture and release
 
-static uint32_t framebufferDepthOverride(CGDirectDisplayID display);
 // A block allocated for a larger size, not yet the display's.
 typedef struct {
     void *memory;
@@ -2778,6 +2811,7 @@ id CGDirectDisplayCopyCurrentMetalDevice(CGDirectDisplayID displayID) {
 
 // Probe X81: the current mode number, with a zero result. GUESS: a display that does not exist gives
 // kCGErrorIllegalArgument (macOS was not asked).
+// The numbering is the backend's, without the 16-bit entries CGDisplayAvailableModes adds for old SDKs.
 CGError CGSGetCurrentDisplayMode(CGDirectDisplayID display, int *mode) {
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
 
@@ -2807,6 +2841,7 @@ CGError CGSGetDisplayBounds(CGDirectDisplayID display, CGRect *bounds) {
 // leaves untouched past the record is left untouched (X81 dumped only bytes 0..95). A mode number the display does not
 // have gives kCGErrorIllegalArgument for a negative number (macOS 10.14.4 and 26.7.3 answered 1001); GUESS: the same for
 // one past the last mode.
+// Lists the backend's modes only, at 32 bits a pixel (see CGSGetCurrentDisplayMode).
 CGError CGSGetDisplayModeDescriptionOfLength(CGDirectDisplayID display, int modeNumber, void *buffer, int length) {
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
     NSArray *modes = [screen modes];

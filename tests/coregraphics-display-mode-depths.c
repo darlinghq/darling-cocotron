@@ -10,6 +10,8 @@
 // with nothing changed. Needs a display. Checks 52-56 switch to a listed size larger than the current one (the block must
 // be replaced) and are skipped when there is none; CG_DEPTH_TEST_REQUIRE_SECOND_SIZE=1 makes that a failure. Plain Xvfb lists
 // one mode: start x11-add-modes.c with X11_ADD_MODES_START=800x480 and the modes 1024x600 800x480 on an Xvfb of 1280x720 or more.
+// The mode list: an old SDK lists every size and rate at 32 bits and then at 16 (checks 60-72; the 32-bit entry first, which
+// aglSetFullScreen's first-match search depends on), a later SDK only at 32. Listed 16-bit entries can be switched to (73-80).
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <stdio.h>
@@ -68,6 +70,67 @@ static int currentModeBits(CGDirectDisplayID display, CFStringRef key) {
     return value;
 }
 
+static long number(CFDictionaryRef dictionary, CFStringRef key) {
+    long value = -1;
+    CFNumberRef n = CFDictionaryGetValue(dictionary, key);
+    if (n != NULL)
+        CFNumberGetValue(n, kCFNumberLongType, &value);
+    return value;
+}
+
+static CFStringRef encoding(int bits) {
+    return bits == 16 ? CFSTR("-RRRRRGGGGGBBBBB") : CFSTR("--------RRRRRRRRGGGGGGGGBBBBBBBB");
+}
+
+// The legacy list and the CGDisplayModeRef list at the display's current state; 0, or the number of the failing check.
+static int checkListing(CGDirectDisplayID display, int both) {
+    CFArrayRef modes = CGDisplayAvailableModes(display);
+    CFArrayRef all = CGDisplayCopyAllDisplayModes(display, NULL);
+    CHECK(60, modes != NULL && all != NULL && CFArrayGetCount(modes) == CFArrayGetCount(all));
+    CFIndex count = CFArrayGetCount(modes);
+    CHECK(61, count > 0 && (!both || count % 2 == 0));
+    int defaults = 0, sixteen = 0;
+    for (CFIndex i = 0; i < count; i++) {
+        CFDictionaryRef mode = CFArrayGetValueAtIndex(modes, i);
+        CGDisplayModeRef ref = (CGDisplayModeRef) CFArrayGetValueAtIndex(all, i);
+        long bits = number(mode, kCGDisplayBitsPerPixel);
+        CHECK(62, number(mode, kCGDisplayMode) == i);
+        CHECK(63, bits == (both && i % 2 ? 16 : 32));
+        CHECK(64, number(mode, kCGDisplayBitsPerSample) == (bits == 16 ? 5 : 8));
+        CHECK(65, number(mode, kCGDisplayBytesPerRow) == number(mode, CFSTR("kCGDisplayPixelsWide")) * bits / 8);
+        CHECK(66, (size_t) number(mode, kCGDisplayWidth) == CGDisplayModeGetWidth(ref)
+                  && (size_t) number(mode, kCGDisplayHeight) == CGDisplayModeGetHeight(ref));
+        CHECK(67, number(mode, kCGDisplayIOFlags) == (long) CGDisplayModeGetIOFlags(ref));
+        CFStringRef pixels = CGDisplayModeCopyPixelEncoding(ref);
+        CHECK(68, CFEqual(pixels, encoding((int) bits)));
+        CFRelease(pixels);
+        if (number(mode, kCGDisplayIOFlags) & 4)
+            defaults++;
+        if (bits == 16) {
+            sixteen++;
+            // The first entry of this size and rate is the 32-bit one (what aglSetFullScreen takes).
+            CGDisplayModeRef pair = (CGDisplayModeRef) CFArrayGetValueAtIndex(all, i - 1);
+            CHECK(69, CGDisplayModeGetWidth(pair) == CGDisplayModeGetWidth(ref) && CGDisplayModeGetHeight(pair) == CGDisplayModeGetHeight(ref)
+                      && CGDisplayModeGetRefreshRate(pair) == CGDisplayModeGetRefreshRate(ref));
+            for (CFIndex j = 0; j < i; j++) {
+                CGDisplayModeRef first = (CGDisplayModeRef) CFArrayGetValueAtIndex(all, j);
+                if (CGDisplayModeGetWidth(first) != CGDisplayModeGetWidth(ref) || CGDisplayModeGetHeight(first) != CGDisplayModeGetHeight(ref)
+                    || CGDisplayModeGetRefreshRate(first) != CGDisplayModeGetRefreshRate(ref))
+                    continue;
+                CFStringRef firstPixels = CGDisplayModeCopyPixelEncoding(first);
+                int is32 = CFEqual(firstPixels, encoding(32));
+                CFRelease(firstPixels);
+                CHECK(70, is32);
+                break;
+            }
+        }
+    }
+    CHECK(71, defaults == 1);
+    CHECK(72, sixteen == (both ? count / 2 : 0));
+    CFRelease(all);
+    return 0;
+}
+
 int main(void) {
     gRequireSecondSize = getenv("CG_DEPTH_TEST_REQUIRE_SECOND_SIZE") != NULL;
     CGDirectDisplayID display = CGMainDisplayID();
@@ -76,6 +139,14 @@ int main(void) {
     CHECK(1, base != NULL);
     CHECK(2, CGDisplayBitsPerPixel(display) == 32);
     CHECK(3, CGDisplayRegisterReconfigurationCallback(reconfigured, NULL) == kCGErrorSuccess);
+    int listing = checkListing(display, 
+#ifdef DEFAULT_SDK
+                               0);
+#else
+                               1);
+#endif
+    if (listing != 0)
+        return listing;
 #ifdef DEFAULT_SDK
     CHECK(4, switchDepth(display, 16) == kCGErrorFailure);
     CHECK(5, CGDisplayBitsPerPixel(display) == 32);
@@ -135,6 +206,25 @@ int main(void) {
     CHECK(49, switchDepth(display, 32) == kCGErrorSuccess && CGDisplayBitsPerPixel(display) == 32);
     CHECK(50, CGDisplayRelease(display) == kCGErrorSuccess);
     CHECK(51, _CGSDisplaySetFramebufferDepth(display, 0) == kCGErrorSuccess);
+
+    // A listed 16-bit entry, as the program got it, switches the depth (what a program that filters the list for 16 bits does).
+    boolean_t exact = 0;
+    CFDictionaryRef best = CGDisplayBestModeForParametersAndRefreshRate(display, 16, width, height, 0, &exact);
+    CHECK(73, best != NULL && exact && number(best, kCGDisplayBitsPerPixel) == 16);
+    long bestIndex = number(best, kCGDisplayMode);
+    CHECK(74, CGDisplaySwitchToMode(display, best) == kCGErrorSuccess && CGDisplayBitsPerPixel(display) == 16);
+    CHECK(75, number(CGDisplayCurrentMode(display), kCGDisplayMode) == bestIndex);
+    CHECK(76, checkListing(display, 1) == 0);
+    // The 32-bit entry of the same size, from the list.
+    CFArrayRef modes = CGDisplayAvailableModes(display);
+    CHECK(77, CGDisplaySwitchToMode(display, CFArrayGetValueAtIndex(modes, bestIndex - 1)) == kCGErrorSuccess
+              && CGDisplayBitsPerPixel(display) == 32);
+    // The same through CGDisplayModeRef.
+    CFArrayRef all = CGDisplayCopyAllDisplayModes(display, NULL);
+    CHECK(78, CGDisplaySetDisplayMode(display, (CGDisplayModeRef) CFArrayGetValueAtIndex(all, bestIndex), NULL) == kCGErrorSuccess);
+    CHECK(79, CGDisplayBitsPerPixel(display) == 16);
+    CFRelease(all);
+    CHECK(80, CGDisplayRelease(display) == kCGErrorSuccess && CGDisplayBitsPerPixel(display) == 32 && checkListing(display, 1) == 0);
 
     // The block and the rows follow the size the display will have, not the one it has. Needs a listed size larger than the
     // current one, so the block must be replaced: tests/x11-add-modes.c with X11_ADD_MODES_START set to a smaller size.
