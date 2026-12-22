@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Ancillary test tooling, GPL-3.0; the patched cocotron sources keep their own licence.
-/* Threads that share a font ask for advances while its table is built, then use every method that reads the face.
- * Each must get the real advances, the table must be built once, a load that ran out of memory must not be kept,
- * and ThreadSanitizer must report no race. The .sh extracts the real code from Onyx2D. */
+/* Threads that share a font ask for advances while its table is built. Then, for each method that reads the face,
+ * all threads start together and call only that method, so no other method's lock orders them; the same for the
+ * functions that create and destroy faces. Each thread must get the real advances, the table must be built once, a
+ * load that ran out of memory must not be kept, and ThreadSanitizer must report no race. The .sh extracts the real
+ * code from Onyx2D. */
 #include <limits.h>
 #include <pthread.h>
 #include <stddef.h>
@@ -15,7 +17,8 @@
 typedef long NSInteger;
 typedef unsigned short O2Glyph;
 // Every mock FreeType call writes to the face, as FreeType may, so two unserialized calls are a data race.
-typedef struct { struct { struct { long x; } advance; } slot, *glyph; long uses; } *FT_Face;
+typedef struct { long horiBearingX, horiBearingY, width, height; } FT_Glyph_Metrics;
+typedef struct { struct { struct { long x, y; } advance; FT_Glyph_Metrics metrics; } slot, *glyph; long uses; } *FT_Face;
 typedef int FT_Error;
 typedef unsigned int FT_UInt;
 typedef unsigned long FT_ULong;
@@ -23,11 +26,14 @@ typedef unsigned long FT_ULong;
 #define FT_LOAD_NO_SCALE 1
 #define FT_LOAD_NO_HINTING 2
 #define FT_LOAD_IGNORE_TRANSFORM 4
+#define FT_LOAD_VERTICAL_LAYOUT 8
+typedef long FT_Long;
+typedef struct { long faces; } *FT_Library;
 #define NSLog(...)
 // declared here: not every host runtime package ships objc/runtime.h
 id class_createInstance(Class cls, size_t extraBytes);
 
-enum { GLYPHS = 200, THREADS = 4 };
+enum { GLYPHS = 200, THREADS = 4, REPETITIONS = 5 };
 
 static FT_Error nextError; // what the next load returns, once
 
@@ -69,6 +75,32 @@ __attribute__((objc_root_class))
 - (void) release {} - (const char *) cString { return "A"; }
 - (signed char) isEqualToString: (NSString *) other { return 0; }
 @end
+typedef struct { double x, y, width, height; } O2Rect;
+static O2Rect O2RectMake(double x, double y, double width, double height) { return (O2Rect) {x, y, width, height}; }
+typedef void NSCharacterSet, *CFMutableCharacterSetRef;
+typedef struct { long location, length; } CFRange;
+static CFRange CFRangeMake(long location, long length) { return (CFRange) {location, length}; }
+static CFMutableCharacterSetRef CFCharacterSetCreateMutable(void *allocator) { static int set; return &set; }
+static void CFCharacterSetAddCharactersInRange(CFMutableCharacterSetRef set, CFRange range) {}
+static FT_ULong FT_Get_First_Char(FT_Face face, FT_UInt *glyph) { face->uses++; *glyph = 1; return 'A'; }
+static FT_ULong FT_Get_Next_Char(FT_Face face, FT_ULong code, FT_UInt *glyph) { face->uses++; *glyph = 0; return 0; }
+// The library keeps a list of its faces: creating and destroying one writes to it.
+static FT_Library mockLibrary;
+static int FT_Init_FreeType(FT_Library *library) {
+    static __typeof__(**library) one;
+    *library = mockLibrary = &one;
+    return 0;
+}
+static FT_Error FT_New_Face(FT_Library library, const char *path, FT_Long index, FT_Face *face) {
+    library->faces++;
+    return 0;
+}
+static FT_Error FT_New_Memory_Face(FT_Library library, const void *bytes, FT_Long n, FT_Long index, FT_Face *face) {
+    library->faces++;
+    return 0;
+}
+static void FT_Done_Face(FT_Face face) { mockLibrary->faces--; }
+#include FACES_INC
 // copyVariationAxes returns before it uses these, but they must compile.
 #define MOCK_CLASS(name) __attribute__((objc_root_class)) @interface name @end @implementation name
 MOCK_CLASS(NSNumber)
@@ -88,7 +120,7 @@ typedef struct { unsigned long tag; long minimum, maximum, def; unsigned strid; 
 typedef struct { unsigned num_axis; FT_Var_Axis *axis; } FT_MM_Var;
 static int FT_Get_MM_Var(FT_Face face, FT_MM_Var **master) { face->uses++; return 1; }
 static void FT_Get_Var_Axis_Flags(FT_MM_Var *master, unsigned axis, unsigned *flags) {}
-static void FT_Done_MM_Var(void *library, FT_MM_Var *master) {} static void *O2FontSharedFreeTypeLibrary(void) { return NULL; }
+static void FT_Done_MM_Var(void *library, FT_MM_Var *master) {}
 static NSString *variationAxisName(FT_Face face, unsigned name) { face->uses++; return nil; }
 static const char *FT_Get_Postscript_Name(FT_Face face) { face->uses++; return "A"; }
 static int FT_Sfnt_Table_Info(FT_Face face, unsigned index, FT_ULong *tag, FT_ULong *length) {
@@ -119,6 +151,7 @@ __attribute__((objc_root_class))
     NSInteger *_advances;
     size_t _numberOfGlyphs;
     FT_Face _face;
+    NSCharacterSet *_coveredCharSet;
 }
 - (void) fetchAdvances;
 @end
@@ -151,21 +184,36 @@ static void *measure(void *unused) {
     return (void *) wrong;
 }
 
-static void useFace(void) {
-    O2Glyph glyph;
-    uint16_t code = 'A';
-    [font copyVariationAxes];
-    [font copyPostScriptName];
-    [font copyFullName];
-    [font copyTableTags];
-    [font copyTableForTag: 1234];
-    [font glyphWithGlyphName: [NSString alloc]];
-    [font copyGlyphNameForGlyph: 1];
-    [font getGlyphs: &glyph forCodePoints: &code length: 1];
-}
+static void call_fetchAdvances(void) { [font fetchAdvances]; }
+static void call_copyVariationAxes(void) { [font copyVariationAxes]; }
+static void call_copyPostScriptName(void) { [font copyPostScriptName]; }
+static void call_copyFullName(void) { [font copyFullName]; }
+static void call_copyTableTags(void) { [font copyTableTags]; }
+static void call_copyTableForTag(void) { [font copyTableForTag: 1234]; }
+static void call_glyphWithGlyphName(void) { [font glyphWithGlyphName: [NSString alloc]]; }
+static void call_copyGlyphNameForGlyph(void) { [font copyGlyphNameForGlyph: 1]; }
+static void call_getGlyphs(void) { O2Glyph glyph; uint16_t code = 'A'; [font getGlyphs: &glyph forCodePoints: &code length: 1]; }
+static void call_boundingRectForGlyph(void) { [font boundingRectForGlyph: 1]; }
+static void call_verticalAdvanceForGlyph(void) { [font verticalAdvanceForGlyph: 1]; }
+static void call_coveredCharacterSet(void) { [font coveredCharacterSet]; }
+static void call_newFace(void) { FT_Face face = NULL; newFace("font", 0, &face); }
+static void call_newMemoryFace(void) { FT_Face face = NULL; newMemoryFace("font", 4, 0, &face); }
+static void call_doneFace(void) { doneFace(NULL); }
+static void call_library(void) { O2FontSharedFreeTypeLibrary(); }
+static void (*const calls[])(void) = {
+    call_library, // first, so that the threads create the library
+    call_fetchAdvances, call_copyVariationAxes, call_copyPostScriptName, call_copyFullName,
+    call_copyTableTags, call_copyTableForTag, call_glyphWithGlyphName,
+    call_copyGlyphNameForGlyph, call_getGlyphs, call_boundingRectForGlyph,
+    call_verticalAdvanceForGlyph, call_coveredCharacterSet,
+    call_newFace, call_newMemoryFace, call_doneFace};
 
-static void *readFace(void *unused) {
-    for (int round = 0; round < 200; round++) useFace();
+static pthread_barrier_t start;
+
+static void *callAlone(void *index) {
+    pthread_barrier_wait(&start);
+    for (int round = 0; round < 20; round++)
+        calls[(long) index]();
     return NULL;
 }
 int main(void) {
@@ -187,13 +235,20 @@ int main(void) {
         wrong += (long) result;
     }
     int built = tables;
-    for (int i = 0; i < THREADS; i++)
-        pthread_create(&threads[i], NULL, readFace, NULL);
-    for (int i = 0; i < THREADS; pthread_join(threads[i++], NULL)) {}
+    pthread_barrier_init(&start, NULL, THREADS);
+    for (int repetition = 0; repetition < REPETITIONS; repetition++)
+        for (long call = 0; call < (long) (sizeof calls / sizeof *calls); call++) {
+            font->_advances = NULL; // so that every repetition builds the table and the set again
+            font->_coveredCharSet = NULL;
+            for (int i = 0; i < THREADS; i++)
+                pthread_create(&threads[i], NULL, callAlone, (void *) call);
+            for (int i = 0; i < THREADS; pthread_join(threads[i++], NULL)) {}
+        }
     // A method called while the thread holds the font's lock, as the text drawing does, must not deadlock.
     alarm(60);
     @synchronized(font) {
-        useFace();
+        for (long call = 0; call < (long) (sizeof calls / sizeof *calls); call++)
+            calls[call]();
     }
 
     // Out of memory: nothing is kept and the next call gets the advances. Another error belongs to the glyph.

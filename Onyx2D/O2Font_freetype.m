@@ -27,6 +27,45 @@
 
 static void glyphCacheFree(O2FreeTypeGlyphCache *cache);
 
+// FreeType wants one thread at a time creating or destroying the faces of a library. A leaf lock:
+// nothing else is taken while it is held.
+static pthread_mutex_t freeTypeFaceLock = PTHREAD_MUTEX_INITIALIZER;
+
+FT_Library O2FontSharedFreeTypeLibrary() {
+    static FT_Library library = NULL;
+
+    pthread_mutex_lock(&freeTypeFaceLock);
+    if (library == NULL) {
+        if (FT_Init_FreeType(&library) != 0) {
+            NSLog(@"FT_Init_FreeType failed");
+        }
+    }
+    pthread_mutex_unlock(&freeTypeFaceLock);
+    return library;
+}
+
+static FT_Error newFace(const char *path, FT_Long index, FT_Face *face) {
+    FT_Library library = O2FontSharedFreeTypeLibrary();
+    pthread_mutex_lock(&freeTypeFaceLock);
+    FT_Error error = FT_New_Face(library, path, index, face);
+    pthread_mutex_unlock(&freeTypeFaceLock);
+    return error;
+}
+
+static FT_Error newMemoryFace(const void *bytes, FT_Long length, FT_Long index, FT_Face *face) {
+    FT_Library library = O2FontSharedFreeTypeLibrary();
+    pthread_mutex_lock(&freeTypeFaceLock);
+    FT_Error error = FT_New_Memory_Face(library, bytes, length, index, face);
+    pthread_mutex_unlock(&freeTypeFaceLock);
+    return error;
+}
+
+static void doneFace(FT_Face face) {
+    pthread_mutex_lock(&freeTypeFaceLock);
+    FT_Done_Face(face);
+    pthread_mutex_unlock(&freeTypeFaceLock);
+}
+
 @implementation O2Font_freetype
 
 // The fonts made for the names of installed fonts, and for the faces that cover
@@ -179,26 +218,14 @@ O2FontRef O2FontCreateWithDataProviderAndFaceIndex(O2DataProviderRef provider, i
 long O2FontFaceCountOfData(const void *bytes, size_t length) {
     FT_Face face = NULL;
     if (bytes == NULL || length == 0 ||
-        FT_New_Memory_Face(O2FontSharedFreeTypeLibrary(), bytes, length, -1, &face) != 0)
+        newMemoryFace(bytes, length, -1, &face) != 0)
         return 0;
     long count = face->num_faces;
-    FT_Done_Face(face);
+    doneFace(face);
     return count;
 }
 
 #endif
-
-FT_Library O2FontSharedFreeTypeLibrary() {
-    static FT_Library library = NULL;
-
-    if (library == NULL) {
-        if (FT_Init_FreeType(&library) != 0) {
-            NSLog(@"FT_Init_FreeType failed");
-        }
-    }
-
-    return library;
-}
 
 #ifdef DARLING
 // FreeType and fontconfig are host libraries: they take and report host
@@ -416,13 +443,13 @@ static void postTableTraitsOfFace(const char *hostFile, int faceIndex, double *o
 
     FT_Face face = NULL;
     // Bits 16 and up of the index of a fontconfig face select a variation instance.
-    if (FT_New_Face(O2FontSharedFreeTypeLibrary(), hostFile, faceIndex & 0xFFFF, &face) == 0) {
+    if (newFace(hostFile, faceIndex & 0xFFFF, &face) == 0) {
         TT_Postscript *post = FT_Get_Sfnt_Table(face, FT_SFNT_POST);
         if (post != NULL) {
             slant = -(post->italicAngle / 65536.0) / 180.0;
             fixedPitch = (post->isFixedPitch != 0);
         }
-        FT_Done_Face(face);
+        doneFace(face);
     }
     if (slant > 1)
         slant = 1;
@@ -850,7 +877,7 @@ static O2Font_freetype *copyCoveringFont(FT_Face face, NSString *sourcePath,
         font = [[installedFontByFace objectForKey: key] retain];
     }
     if (font != nil) {
-        FT_Done_Face(face);
+        doneFace(face);
         return font;
     }
     font = [[O2Font_freetype alloc] initWithFace: face];
@@ -991,8 +1018,7 @@ O2FontRef O2FontCreateWithCodePointCoverage(const uint32_t *codePoints,
             continue;
         // FC_FILE is a host path and FreeType is a host library: no guest-to-host
         // path mapping applies here (that is for paths guest code supplies).
-        if (FT_New_Face(O2FontSharedFreeTypeLibrary(), (const char *)filename,
-                        faceIndex, &face) != 0) {
+        if (newFace((const char *)filename, faceIndex, &face) != 0) {
             face = NULL;
             continue;
         }
@@ -1005,7 +1031,7 @@ O2FontRef O2FontCreateWithCodePointCoverage(const uint32_t *codePoints,
             sourceFaceIndex = faceIndex;
             sourcePath = [[NSString alloc] initWithUTF8String: (const char *)filename];
         } else {
-            FT_Done_Face(face);
+            doneFace(face);
             face = NULL;
         }
     }
@@ -1110,8 +1136,7 @@ O2FontRef O2FontCreateWithCodePointCoverage(const uint32_t *codePoints,
     }
 
     FT_Face face;
-    int error = FT_New_Memory_Face(O2FontSharedFreeTypeLibrary(), bytes, length,
-                                   faceIndex, &face);
+    int error = newMemoryFace(bytes, length, faceIndex, &face);
 
     if (error != 0) {
         NSLog(@"FT_New_Memory_Face() = %d", error);
@@ -1187,8 +1212,7 @@ static NSString *resolveFontFile(Class cls, NSString *name, int *faceIndex) {
     }
 
     FT_Face face;
-    FT_Error error = FT_New_Face(O2FontSharedFreeTypeLibrary(),
-                                 [filename fileSystemRepresentation], faceIndex, &face);
+    FT_Error error = newFace([filename fileSystemRepresentation], faceIndex, &face);
 
     if (error != 0) {
         NSLog(@"FT_New_Face() = %d", error);
@@ -1279,7 +1303,7 @@ static NSString *resolveFontFile(Class cls, NSString *name, int *faceIndex) {
 }
 
 - (void) dealloc {
-    FT_Done_Face(_face);
+    doneFace(_face);
     [_faceData release];
     [_sourcePath release];
     [_variation release];
@@ -1403,12 +1427,10 @@ static NSString *variationAxisName(FT_Face face, FT_UInt nameID) {
     const void *bytes = _faceData != nil ? [_faceData bytes] : [_provider bytes];
     size_t length = _faceData != nil ? [_faceData length] : [_provider length];
     if (_sourcePath == nil && bytes != NULL) {
-        if (FT_New_Memory_Face(O2FontSharedFreeTypeLibrary(), bytes, length,
-                               _sourceFaceIndex, &face) != 0)
+        if (newMemoryFace(bytes, length, _sourceFaceIndex, &face) != 0)
             face = NULL;
     } else if (_sourcePath != nil) {
-        if (FT_New_Face(O2FontSharedFreeTypeLibrary(), [_sourcePath fileSystemRepresentation],
-                        _sourceFaceIndex, &face) != 0)
+        if (newFace([_sourcePath fileSystemRepresentation], _sourceFaceIndex, &face) != 0)
             face = NULL;
     }
     if (face == NULL) {
@@ -1433,7 +1455,7 @@ static NSString *variationAxisName(FT_Face face, FT_UInt nameID) {
     free(coordinates);
     [axes release];
     if (error != 0) {
-        FT_Done_Face(face);
+        doneFace(face);
         [settings release];
         return nil;
     }
@@ -1570,34 +1592,32 @@ static NSString *variationAxisName(FT_Face face, FT_UInt nameID) {
 }
 
 - (NSCharacterSet *) coveredCharacterSet {
-    if (_coveredCharSet == nil && _face != NULL) {
-        @synchronized(self) {
-            if (_coveredCharSet == nil && _face != NULL) {
-                CFMutableCharacterSetRef set = CFCharacterSetCreateMutable(kCFAllocatorDefault);
-                FT_UInt gindex = 0;
-                FT_ULong charcode = FT_Get_First_Char(_face, &gindex);
-                FT_ULong rangeStart = 0;
-                FT_ULong rangeLength = 0;
+    @synchronized(self) {
+        if (_coveredCharSet == nil && _face != NULL) {
+            CFMutableCharacterSetRef set = CFCharacterSetCreateMutable(kCFAllocatorDefault);
+            FT_UInt gindex = 0;
+            FT_ULong charcode = FT_Get_First_Char(_face, &gindex);
+            FT_ULong rangeStart = 0;
+            FT_ULong rangeLength = 0;
 
-                while (gindex != 0) {
-                    if (charcode <= 0x10FFFF) {
-                        if (rangeLength > 0 && charcode == rangeStart + rangeLength) {
-                            rangeLength++;
-                        } else {
-                            if (rangeLength > 0) {
-                                CFCharacterSetAddCharactersInRange(set, CFRangeMake(rangeStart, rangeLength));
-                            }
-                            rangeStart = charcode;
-                            rangeLength = 1;
+            while (gindex != 0) {
+                if (charcode <= 0x10FFFF) {
+                    if (rangeLength > 0 && charcode == rangeStart + rangeLength) {
+                        rangeLength++;
+                    } else {
+                        if (rangeLength > 0) {
+                            CFCharacterSetAddCharactersInRange(set, CFRangeMake(rangeStart, rangeLength));
                         }
+                        rangeStart = charcode;
+                        rangeLength = 1;
                     }
-                    charcode = FT_Get_Next_Char(_face, charcode, &gindex);
                 }
-                if (rangeLength > 0) {
-                    CFCharacterSetAddCharactersInRange(set, CFRangeMake(rangeStart, rangeLength));
-                }
-                _coveredCharSet = (NSCharacterSet *) set;
+                charcode = FT_Get_Next_Char(_face, charcode, &gindex);
             }
+            if (rangeLength > 0) {
+                CFCharacterSetAddCharactersInRange(set, CFRangeMake(rangeStart, rangeLength));
+            }
+            _coveredCharSet = (NSCharacterSet *) set;
         }
     }
     return _coveredCharSet;
