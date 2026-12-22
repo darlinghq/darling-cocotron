@@ -64,6 +64,52 @@ static int documentsEnded;
 }
 @end
 
+// Runs other operations while its first page is drawn, and records what is left of its own
+@interface NestingView : PagedView {
+@public
+    int _kept, _pages;
+}
+@end
+@implementation NestingView
+- (void) drawRect: (NSRect) rect {
+    NSPrintOperation *operation = [NSPrintOperation currentOperation];
+
+    if (_pages++ == 0) {
+        NSRect inside = NSMakeRect(0, 0, 10, 10);
+        RecordingView *raising = [[[RecordingView alloc] initWithFrame: inside] autorelease];
+        NSMutableString *outerDrawn = drawn;
+
+        raising->_raises = YES;
+        drawn = [NSMutableString string];
+        [self dataWithEPSInsideRect: inside];
+        [[[[RecordingView alloc] initWithFrame: inside] autorelease] dataWithPDFInsideRect: inside];
+        @try {
+            [raising dataWithPDFInsideRect: inside];
+        } @catch (NSException *exception) {
+        }
+        drawn = outerDrawn;
+    }
+    if ([NSPrintOperation currentOperation] == operation && operation != nil && [self canDraw])
+        _kept++;
+}
+@end
+
+// Runs its own operation again while its first page is drawn
+@interface SelfRunningView : PagedView {
+@public
+    int _pages, _refused;
+}
+@end
+@implementation SelfRunningView
+- (void) drawRect: (NSRect) rect {
+    NSPrintOperation *operation = [NSPrintOperation currentOperation];
+
+    if (_pages++ == 0 && ![operation runOperation] &&
+        NSEqualRanges([operation pageRange], NSMakeRange(2, 3)) && [NSPrintOperation currentOperation] == operation)
+        _refused++;
+}
+@end
+
 @interface CountingOperation : NSPrintOperation
 @end
 static int delivered, cleanedUp;
@@ -274,6 +320,25 @@ int main(void) {
         CHECK(run(saving([NSPrintOperation class], paged)), "the next operation runs");
         CHECK(pagesInFile() == 3, "three pages in the file");
 
+        NestingView *nesting = [[[NestingView alloc] initWithFrame: NSMakeRect(0, 0, 100, 300)] autorelease];
+        CHECK(run(saving([NSPrintOperation class], nesting)), "run with operations inside it");
+        CHECK(nesting->_pages == 3 && nesting->_kept == 3, "the outer operation stays current on every page");
+        CHECK([NSPrintOperation currentOperation] == nil, "no current operation after nested runs");
+        CHECK(pagesInFile() == 3, "nested runs add no pages");
+
+        // one that the application set as current is not running, and no run leaves it current
+        operation = saving([NSPrintOperation class], paged);
+        [NSPrintOperation setCurrentOperation: operation];
+        CHECK(run(operation), "run of the operation set as current");
+        CHECK([NSPrintOperation currentOperation] == nil, "no current operation after it");
+        pagesInFile();
+
+        SelfRunningView *again = [[[SelfRunningView alloc] initWithFrame: NSMakeRect(0, 0, 100, 300)] autorelease];
+        CHECK(run(saving([NSPrintOperation class], again)), "run that tries to run itself");
+        CHECK(again->_refused == 1 && again->_pages == 3, "the second run is refused and changes nothing");
+        CHECK([NSPrintOperation currentOperation] == nil, "no current operation after the refused run");
+        CHECK(pagesInFile() == 3, "three pages in the file");
+
         NSString *missing = [directory stringByAppendingPathComponent: @"missing/job.pdf"];
         NSPrintInfo *info = [[[NSPrintInfo alloc] init] autorelease];
         operation = [NSPrintOperation PDFOperationWithView: paged
@@ -285,8 +350,8 @@ int main(void) {
 
         rmdir(name);
     }
-    if (checks != 60) {
-        printf("FAIL appkit-print-operation-members: %d checks ran, 60 expected\n", checks);
+    if (checks != 70) {
+        printf("FAIL appkit-print-operation-members: %d checks ran, 70 expected\n", checks);
         return 1;
     }
     printf("%s appkit-print-operation-members\n", failures ? "FAIL" : "PASS");

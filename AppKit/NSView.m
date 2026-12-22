@@ -4718,6 +4718,15 @@ display_subviews:
     [[NSPrintOperation printOperationWithView: self] runOperation];
 }
 
+// For an operation run inside another one, whose -endDocument clears the view of the outer one
++ (NSView *) _viewBeingPrinted {
+    return viewBeingPrinted;
+}
+
++ (void) _setViewBeingPrinted: (NSView *) view {
+    viewBeingPrinted = view;
+}
+
 - (void) beginDocument {
     viewBeingPrinted = self;
 }

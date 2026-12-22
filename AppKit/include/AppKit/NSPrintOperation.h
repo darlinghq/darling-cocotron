@@ -57,6 +57,7 @@ typedef NS_ENUM(NSInteger, NSPrintRenderingQuality) {
     BOOL _viewPageOpen;
     BOOL _documentOpen;
     BOOL _resultReady;
+    BOOL _running;
     NS_SIDE_IVARS_END(NSPrintOperation)
 }
 
