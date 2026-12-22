@@ -25,7 +25,7 @@ HOST_HEADERS = ("png.h", "gif_lib.h", "jpeglib.h", "tiffio.h", "freetype2/ft2bui
 XHANDLER = "CoreGraphics/X11.backend/CGSConnectionX11.m"
 # file, function or method, callbacks that must be stripped, host pointers that must be signed
 SITES = (
-    ("Onyx2D/O2Encoder_PNG.m", "O2PNGEncoderWriteImage", "O2PNGEncoderError o2png_write_data", ""),
+    ("Onyx2D/O2Encoder_PNG.m", "O2PNGEncoderWriteImage", "O2PNGEncoderError o2png_write_data longjmp", ""),
     ("Onyx2D/O2ImageSource_PNG.m", "load_png_image", "png_read_data longjmp", ""),
     ("Onyx2D/O2TIFFImageDirectory.m", "readImage:directory:",
      "sTIFFReadProc sTIFFWriteProc sTIFFSeekProc sTIFFCloseProc sTIFFSizeProc sTIFFMapFileProc "

@@ -88,7 +88,8 @@ void O2PNGEncoderWriteImage(O2PNGEncoderRef self, O2ImageRef image,
         goto fail;
 
     // libpng errors come back here. Nothing assigned after this is read on that path.
-    if (setjmp(png_jmpbuf(png_ptr)))
+    // png_jmpbuf() spelled out: libpng calls the longjmp it is given.
+    if (setjmp(*png_set_longjmp_fn(png_ptr, ELFCALLS_STRIP(longjmp), sizeof(jmp_buf))))
         goto fail;
 
     png_set_error_fn(png_ptr, NULL, ELFCALLS_STRIP(O2PNGEncoderError), NULL);
