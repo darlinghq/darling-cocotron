@@ -26,6 +26,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreData/NSManagedObjectModel.h>
 #import <CoreData/NSPersistentStoreCoordinator.h>
 #import <Foundation/NSRaise.h>
+#include <stdio.h>
+#include <unistd.h>
 
 NSString *const NSStoreTypeKey = @"NSStoreType";
 NSString *const NSStoreUUIDKey = @"NSStoreUUID";
@@ -324,15 +326,44 @@ static BOOL isDirectoryAtPath(NSString *path) {
         if (isDirectoryAtPath([[sourceURL path] stringByAppendingString: suffix]))
             return storeFailure(error, NSFileWriteUnknownError,
                     [NSString stringWithFormat: @"%@ is a directory, not the file of a %@ store.", [sourceURL path], storeType]);
-    if (![self destroyPersistentStoreAtURL: destinationURL withType: storeType options: destinationOptions error: error])
-        return NO;
+    // The main file of the source must exist; nothing is touched before that is known.
+    if (![fm fileExistsAtPath: [sourceURL path]])
+        return storeFailure(error, NSFileReadNoSuchFileError,
+                [NSString stringWithFormat: @"The source store %@ does not exist.", [sourceURL path]]);
+    // Copy to temporary names beside the destination first, so that a failed copy leaves the destination as it was; the
+    // old destination goes (with the -wal and -shm the source lacks) and the copies are renamed into place only once
+    // every copy has been made. A plain file copy is chosen over
+    // sqlite3_backup: the store here is only a file (or three), whatever its type, and the copy is of closed files.
+    NSString *destination = [destinationURL path];
+    NSString *tempBase = [[destination stringByDeletingLastPathComponent]
+            stringByAppendingPathComponent: [NSString stringWithFormat: @".replace-%d-%@", (int) getpid(), [destination lastPathComponent]]];
+    NSMutableArray *copied = [NSMutableArray array];
+    BOOL ok = YES;
     for (NSString *suffix in suffixes) {
         NSString *from = [[sourceURL path] stringByAppendingString: suffix];
-        if ([fm fileExistsAtPath: from] &&
-            ![fm copyItemAtPath: from toPath: [[destinationURL path] stringByAppendingString: suffix] error: error])
-            return NO;
+        if (![fm fileExistsAtPath: from])
+            continue;
+        NSString *temp = [tempBase stringByAppendingString: suffix];
+        [fm removeItemAtPath: temp error: NULL];
+        if (!(ok = [fm copyItemAtPath: from toPath: temp error: error]))
+            break;
+        [copied addObject: suffix];
     }
-    return YES;
+    if (ok)
+        ok = [self destroyPersistentStoreAtURL: destinationURL withType: storeType options: destinationOptions error: error];
+    if (ok) {
+        for (NSString *suffix in copied) {
+            if (!(ok = rename([[tempBase stringByAppendingString: suffix] fileSystemRepresentation],
+                              [[destination stringByAppendingString: suffix] fileSystemRepresentation]) == 0)) {
+                storeFailure(error, NSFileWriteUnknownError,
+                        [NSString stringWithFormat: @"Could not move the copy of the store into place at %@.", destination]);
+                break;
+            }
+        }
+    }
+    for (NSString *suffix in copied)
+        [fm removeItemAtPath: [tempBase stringByAppendingString: suffix] error: NULL];
+    return ok;
 }
 
 - (NSPersistentStore *) _persistentStoreWithIdentifier: (NSString *) identifier
