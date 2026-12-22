@@ -3,16 +3,46 @@
 
  Licensed under the MIT license, the same as the rest of this project.
 */
-// A window that draws on every run loop pass while the compositor resizes it must not show a frame with the old
-// layout in a buffer of the new size (darlinghq/darling#4070). The window asks for 400x300 and
-// wayland-suspended-server configures 1000x600. The view paints red when the context size, the window frame and
-// the content view disagree and green when they agree. Such draws happen between the configure and its report to
-// the NSWindow (they are counted); the compositor, which prints RED for a committed buffer with a red pixel, must
-// never get one. Run by appkit-window-configured-size-first-present-wayland.sh. Prints PASS on success.
+// A window that displays between a size configure of the compositor and the report of that size to the NSWindow must
+// not show that frame, with the old layout, in a buffer of the new size (darlinghq/darling#4070). The window is
+// borderless (no client-side frame: the surface has the size of the window), asks for 400x300 and
+// wayland-suspended-server configures 1000x600 maximized. The window displays when its CG context is invalidated,
+// which happens while the configure is applied. The view paints red when the context size, the window frame and the
+// content view disagree and green when they agree; the compositor, which prints RED for a committed buffer with a red
+// pixel, must never get a red one of 1000x600. Run by appkit-window-configured-size-first-present-wayland.sh. Prints
+// PASS on success.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
-static int mismatched, agreedAtForcedSize;
+static int gapDraws, staleDraws, agreedAtForcedSize;
+
+static void printSizes(const char *when, NSWindow *window) {
+    NSSize frame = [window frame].size, content = [[window contentView] bounds].size;
+    printf("INFO: %s: window %g x %g, content view %g x %g\n", when, frame.width, frame.height, content.width,
+           content.height);
+}
+
+@interface NSWindow (PlatformWindowCallbacks)
+- (void) platformWindowDidInvalidateCGContext: (id) platformWindow;
+@end
+
+@interface GapWindow : NSWindow
+@end
+@implementation GapWindow
+- (void) platformWindowDidInvalidateCGContext: (id) platformWindow {
+    [super platformWindowDidInvalidateCGContext: platformWindow];
+    if (![self isVisible])
+        return;
+    gapDraws++;
+    printSizes("context invalidated", self);
+    [[self contentView] display];
+    [self flushWindow];
+}
+// Posted by the report of a configure to the window.
+- (void) printNotifiedSizes: (NSNotification *) note {
+    printSizes([[note name] UTF8String], self);
+}
+@end
 
 @interface CheckView : NSView
 @end
@@ -23,9 +53,9 @@ static int mismatched, agreedAtForcedSize;
     NSSize frame = [[self window] frame].size;
     BOOL agree = NSEqualSizes(buffer, frame) && NSEqualSizes([self bounds].size, frame);
     if (!agree) {
-        if (mismatched++ == 0)
-            printf("INFO: context %g x %g, window %g x %g, content view %g x %g\n", buffer.width, buffer.height,
-                   frame.width, frame.height, [self bounds].size.width, [self bounds].size.height);
+        staleDraws++;
+        printf("INFO: stale draw: context %g x %g, window %g x %g, content view %g x %g\n", buffer.width,
+               buffer.height, frame.width, frame.height, [self bounds].size.width, [self bounds].size.height);
     } else if (frame.width == 1000 && frame.height == 600)
         agreedAtForcedSize++;
     CGContextSetRGBFillColor(context, agree ? 0 : 1, agree ? 1 : 0, 0, 1);
@@ -33,47 +63,50 @@ static int mismatched, agreedAtForcedSize;
 }
 @end
 
-static void drawNow(CFRunLoopObserverRef observer, CFRunLoopActivity activity, void *info) {
-    NSView *view = info;
-    [view setNeedsDisplay: YES];
-    [view displayIfNeeded];
-}
-
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     @autoreleasepool {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy: NSApplicationActivationPolicyRegular];
         [NSApp finishLaunching];
-        NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(100, 100, 400, 300)
-                                                       styleMask: NSWindowStyleMaskBorderless |
-                                                                  NSWindowStyleMaskResizable
-                                                         backing: NSBackingStoreBuffered
-                                                           defer: NO];
+        NSWindow *window = [[GapWindow alloc] initWithContentRect: NSMakeRect(100, 100, 400, 300)
+                                                        styleMask: NSWindowStyleMaskBorderless |
+                                                                   NSWindowStyleMaskResizable
+                                                          backing: NSBackingStoreBuffered
+                                                            defer: NO];
         CheckView *view = [[CheckView alloc] initWithFrame: NSMakeRect(0, 0, 400, 300)];
         [window setContentView: view];
+        [[NSNotificationCenter defaultCenter] addObserver: window
+                                                 selector: @selector(printNotifiedSizes:)
+                                                     name: NSWindowDidResizeNotification
+                                                   object: window];
+        [[NSNotificationCenter defaultCenter] addObserver: window
+                                                 selector: @selector(printNotifiedSizes:)
+                                                     name: NSWindowDidExposeNotification
+                                                   object: window];
         [window orderFront: nil];
-        CFRunLoopObserverContext info = {0, view, NULL, NULL, NULL};
-        CFRunLoopObserverRef observer = CFRunLoopObserverCreate(NULL, kCFRunLoopAllActivities, YES, 0, drawNow, &info);
-        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
 
-        // Long enough for the configure and for the frames after it.
+        // Until one second after the first draw at the configured size, for the frames after it.
         NSDate *until = [NSDate dateWithTimeIntervalSinceNow: 10];
-        while ([until timeIntervalSinceNow] > 0 && agreedAtForcedSize < 30) {
+        NSDate *settled = nil;
+        while ([until timeIntervalSinceNow] > 0 && (settled == nil || [settled timeIntervalSinceNow] > 0)) {
             NSEvent *event = [NSApp nextEventMatchingMask: NSEventMaskAny
                                                 untilDate: [NSDate dateWithTimeIntervalSinceNow: 0.05]
                                                    inMode: NSDefaultRunLoopMode
                                                   dequeue: YES];
             if (event)
                 [NSApp sendEvent: event];
+            if (settled == nil && agreedAtForcedSize > 0)
+                settled = [NSDate dateWithTimeIntervalSinceNow: 1];
         }
-        CFRunLoopObserverInvalidate(observer);
-        printf("INFO: %d draws disagreed, %d agreed at 1000x600\n", mismatched, agreedAtForcedSize);
+        printSizes("end", window);
+        printf("INFO: %d gap draws, %d stale draws, %d draws agreed at 1000x600\n", gapDraws, staleDraws,
+               agreedAtForcedSize);
         if (agreedAtForcedSize == 0) {
             printf("FAIL: the window was never drawn at the configured size\n");
             return 1;
         }
-        if (mismatched == 0) {
+        if (staleDraws == 0) {
             printf("FAIL: no draw fell between the configure and its report, nothing was checked\n");
             return 1;
         }

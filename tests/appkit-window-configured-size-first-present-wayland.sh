@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT
 # Copyright (C) 2026 Darling Developers
 # Runs tests/appkit-window-configured-size-first-present.m ($1) against wayland-suspended-server configuring 1000x600
-# without a state, and checks that no committed buffer had the red of a stale layout. $2 is the command that runs the
+# maximized (maximized-release: every buffer is released, so that each one is looked at), and checks that no committed
+# buffer had the red of a stale layout. $2 is the command that runs the
 # guest binary; it has to give the program the DARLING_APPKIT_BACKEND, WAYLAND_DISPLAY and XDG_RUNTIME_DIR this script
 # exports. The test's output goes to $3. Needs cc, wayland-scanner, wayland-protocols and the libwayland server library.
 set -euo pipefail
@@ -18,7 +19,7 @@ wayland-scanner server-header "$protocols/stable/xdg-shell/xdg-shell.xml" "$work
 wayland-scanner private-code "$protocols/stable/xdg-shell/xdg-shell.xml" "$work/xdg-shell-server.c"
 cc -Wall -I"$work" -o "$work/server" "$here/wayland-suspended-server.c" "$work/xdg-shell-server.c" -lwayland-server
 mkdir -m 700 "$work/run"
-XDG_RUNTIME_DIR="$work/run" "$work/server" test-wayland-1 1000 600 plain > "$work/server.out" 2>&1 &
+XDG_RUNTIME_DIR="$work/run" "$work/server" test-wayland-1 1000 600 maximized-release > "$work/server.out" 2>&1 &
 server=$!
 for _ in $(seq 50); do grep -q '^LISTENING' "$work/server.out" && break; sleep 0.1; done
 grep -q '^LISTENING' "$work/server.out" || { echo "FAIL: the test compositor did not start"; exit 1; }
