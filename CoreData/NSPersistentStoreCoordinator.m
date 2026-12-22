@@ -339,9 +339,11 @@ static BOOL isDirectoryAtPath(NSString *path) {
             stringByAppendingPathComponent: [NSString stringWithFormat: @".replace-%d-%@", (int) getpid(), [destination lastPathComponent]]];
     NSMutableArray *copied = [NSMutableArray array];
     BOOL ok = YES;
+    // copyItemAtPath: does not follow a symbolic link, so the link would be copied instead of the store; the -wal and
+    // -shm are beside the link's target, so the main path is resolved once
+    NSString *source = [[sourceURL path] stringByResolvingSymlinksInPath];
     for (NSString *suffix in suffixes) {
-        // copyItemAtPath: does not follow a symbolic link, so the link would be copied instead of the store
-        NSString *from = [[[sourceURL path] stringByAppendingString: suffix] stringByResolvingSymlinksInPath];
+        NSString *from = [source stringByAppendingString: suffix];
         if (![fm fileExistsAtPath: from])
             continue;
         NSString *temp = [tempBase stringByAppendingString: suffix];

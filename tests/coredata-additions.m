@@ -172,12 +172,14 @@ int main(void) {
         NSString *real = [dir stringByAppendingPathComponent: @"real.sqlite"], *link = [dir stringByAppendingPathComponent: @"link.sqlite"];
         NSString *g = [dir stringByAppendingPathComponent: @"g.sqlite"];
         [@"R" writeToFile: real atomically: NO encoding: NSUTF8StringEncoding error: NULL];
+        [@"R-wal" writeToFile: [real stringByAppendingString: @"-wal"] atomically: NO encoding: NSUTF8StringEncoding error: NULL];   // beside the target, not the link
         CHECK(symlink([real fileSystemRepresentation], [link fileSystemRepresentation]) == 0);
         CHECK([psc replacePersistentStoreAtURL: [NSURL fileURLWithPath: g] destinationOptions: nil
                 withPersistentStoreFromURL: [NSURL fileURLWithPath: link] sourceOptions: nil storeType: NSSQLiteStoreType error: &error]);
         struct stat st;
         CHECK(lstat([g fileSystemRepresentation], &st) == 0 && S_ISREG(st.st_mode));
         CHECK([[NSString stringWithContentsOfFile: g encoding: NSUTF8StringEncoding error: NULL] isEqual: @"R"]);
+        CHECK([[NSString stringWithContentsOfFile: [g stringByAppendingString: @"-wal"] encoding: NSUTF8StringEncoding error: NULL] isEqual: @"R-wal"]);
         [fm removeItemAtPath: dir error: NULL];
 
         // copying an entity keeps a nil list of indexes nil: the archive of the copy is the archive of the entity
