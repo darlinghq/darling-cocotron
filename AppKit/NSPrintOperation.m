@@ -26,6 +26,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSPrintPanel.h>
 #import <AppKit/NSView.h>
 
+#import "NSPrintPagePlan.h"
 #import "NSPrintProgressPanelController.h"
 
 // Private to the print info: the page inside its margins and the imageable area
@@ -33,6 +34,20 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSRect) _printableArea;
 @end
 #import <objc/message.h>
+
+// Private to the graphics context: what an exception may have left saved
+@interface NSGraphicsContext (NSPrintOperationStates)
++ (NSUInteger) _savedGraphicsStateCount;
+@end
+
+static void restoreGraphicsStatesDownTo(NSUInteger count) {
+    while ([NSGraphicsContext _savedGraphicsStateCount] > count)
+        [NSGraphicsContext restoreGraphicsState];
+}
+
+static int viewHasPage(void *view, long page) {
+    return !NSIsEmptyRect([(NSView *) view rectForPage: page]);
+}
 
 enum {
     NSPrintOperationPDFInRect,
@@ -79,6 +94,7 @@ static NSString *const NSPrintOperationCurrentKey = @"NSPrintOperationCurrent";
     NS_EXTRA(NSPrintOperation, self)->_insideRect = rect;
     NS_EXTRA(NSPrintOperation, self)->_mutableData = [data retain];
     NS_EXTRA(NSPrintOperation, self)->_type = type;
+    NS_EXTRA(NSPrintOperation, self)->_pageOrder = NSUnknownPageOrder;
     return self;
 }
 
@@ -219,10 +235,10 @@ static NSString *const NSPrintOperationCurrentKey = @"NSPrintOperationCurrent";
     NS_EXTRA(NSPrintOperation, self)->_showsPrintProgressPanel = flag;
 }
 
-- (void) _autopaginatePageRange: (NSRange) pageRange
-                actualPageRange: (NSRange *) rangep
+// The rectangles of the pages of a view that does not give them itself, in the order of the page numbers.
+- (NSArray *) _autopaginatedPageRects
 {
-    NSRange result = NSMakeRange(1, 0);
+    NSMutableArray *rects = [NSMutableArray array];
     NSRect bounds = [NS_EXTRA(NSPrintOperation, self)->_view bounds];
     CGFloat scale = [NS_EXTRA(NSPrintOperation, self)->_printInfo scalingFactor];
     // The part of the view that fits a page: the printable area of the page, as large as the scaling factor lets
@@ -274,19 +290,8 @@ static NSString *const NSPrintOperationCurrentKey = @"NSPrintOperationCurrent";
                             bottom: bottom
                              limit: bottomLimit];
 
-        if (pageRange.location == NSNotFound ||
-            NSLocationInRange(NSMaxRange(result), pageRange)) {
-            // the rectangle of the page, whichever way the view runs
-            NSRect rect = NSMakeRect(left, MIN(top, bottom), right - left, fabs(bottom - top));
-            NSPoint location = [NS_EXTRA(NSPrintOperation, self)->_view locationOfPrintRect: rect];
-
-            [self _beginPageInRect: rect atPlacement: location];
-            [NS_EXTRA(NSPrintOperation, self)->_view drawRect: rect];
-            [self _endPage];
-            NS_EXTRA(NSPrintOperation, self)->_currentPage++;
-        }
-
-        result.length++;
+        // the rectangle of the page, whichever way the view runs
+        [rects addObject: [NSValue valueWithRect: NSMakeRect(left, MIN(top, bottom), right - left, fabs(bottom - top))]];
 
         top = bottom;
 
@@ -299,13 +304,39 @@ static NSString *const NSPrintOperationCurrentKey = @"NSPrintOperationCurrent";
         }
     }
 
-    *rangep = result;
+    return rects;
 }
 
-- (void) _paginateWithPageRange: (NSRange) pageRange
-{
-    int i;
+- (BOOL) _printsAllPages {
+    NSNumber *all = [[NS_EXTRA(NSPrintOperation, self)->_printInfo dictionary] objectForKey: NSPrintAllPages];
 
+    return all == nil || [all boolValue];
+}
+
+- (long) _selectedLastPage {
+    NSNumber *last = [[NS_EXTRA(NSPrintOperation, self)->_printInfo dictionary] objectForKey: NSPrintLastPage];
+
+    return DarlingSelectedLast([self _printsAllPages], last != nil, [last integerValue]);
+}
+
+// The pages of the view that the print info selects
+- (DarlingPageSpan) _printedPagesOf: (DarlingPageSpan) viewPages {
+    NSDictionary *dict = [NS_EXTRA(NSPrintOperation, self)->_printInfo dictionary];
+
+    return DarlingPrintedPages(viewPages, [self _printsAllPages],
+                               [[dict objectForKey: NSPrintFirstPage] integerValue], [self _selectedLastPage]);
+}
+
+- (void) _setPageSpan: (DarlingPageSpan) span {
+    NS_EXTRA(NSPrintOperation, self)->_pageRange = NSMakeRange(span.first, span.count);
+}
+
+// Draws the selected pages in the page order. rects holds the pages found by pagination, and is nil when the
+// view gives the rectangle of each page itself.
+- (void) _drawPages: (DarlingPageSpan) span rects: (NSArray *) rects
+{
+    NSView *view = NS_EXTRA(NSPrintOperation, self)->_view;
+    BOOL descending = NS_EXTRA(NSPrintOperation, self)->_pageOrder == NSDescendingPageOrder;
     NSPrintProgressPanelController *printProgressPanelController = nil;
 
     if ([self showsProgressPanel]) {
@@ -316,20 +347,26 @@ static NSString *const NSPrintOperationCurrentKey = @"NSPrintOperationCurrent";
             [printProgressPanelController
                     setTitle: NSLocalizedString(@"Save", @"Save a print job")];
         }
-        [printProgressPanelController setMaxPages: pageRange.length];
+        [printProgressPanelController setMaxPages: span.count];
         [printProgressPanelController showPanel];
     }
-    for (i = 0, NS_EXTRA(NSPrintOperation, self)->_currentPage = pageRange.location; i < pageRange.length;
-         i++, NS_EXTRA(NSPrintOperation, self)->_currentPage++) {
-        NSRect rect = [NS_EXTRA(NSPrintOperation, self)->_view rectForPage: NS_EXTRA(NSPrintOperation, self)->_currentPage];
-        NSPoint location = [NS_EXTRA(NSPrintOperation, self)->_view locationOfPrintRect: rect];
+    @try {
+        for (long i = 0; i < span.count; i++) {
+            long page = DarlingPageAtIndex(span, i, descending);
 
-        [self _beginPageInRect: rect atPlacement: location];
-        [NS_EXTRA(NSPrintOperation, self)->_view drawRect: rect];
-        [self _endPage];
-        [printProgressPanelController setCurrentPage: i];
+            NS_EXTRA(NSPrintOperation, self)->_currentPage = page;
+
+            NSRect rect = rects != nil ? [[rects objectAtIndex: page - 1] rectValue] : [view rectForPage: page];
+            NSPoint location = [view locationOfPrintRect: rect];
+
+            [self _beginPageInRect: rect atPlacement: location];
+            [view drawRect: rect];
+            [self _endPage];
+            [printProgressPanelController setCurrentPage: i];
+        }
+    } @finally {
+        [printProgressPanelController hidePanel];
     }
-    [printProgressPanelController hidePanel];
 }
 
 // The PDF document info: the job title, else the view's window title. A view
@@ -394,10 +431,14 @@ static NSString *const NSPrintOperationCurrentKey = @"NSPrintOperationCurrent";
         }
     }
     [NS_EXTRA(NSPrintOperation, self)->_view beginPageInRect: rect atPlacement: placement];
+    NS_EXTRA(NSPrintOperation, self)->_viewPageOpen = YES;
 }
 
 - (void) _endPage {
-    [NS_EXTRA(NSPrintOperation, self)->_view endPage];
+    if (NS_EXTRA(NSPrintOperation, self)->_viewPageOpen) {
+        NS_EXTRA(NSPrintOperation, self)->_viewPageOpen = NO;
+        [NS_EXTRA(NSPrintOperation, self)->_view endPage];
+    }
     if (NS_EXTRA(NSPrintOperation, self)->_printCorePageOpen) {
         PMSessionEndPageNoDialog([NS_EXTRA(NSPrintOperation, self)->_printInfo PMPrintSession]);
         NS_EXTRA(NSPrintOperation, self)->_printCorePageOpen = NO;
@@ -456,93 +497,172 @@ static NSString *const NSPrintOperationCurrentKey = @"NSPrintOperationCurrent";
     return NS_EXTRA(NSPrintOperation, self)->_context;
 }
 
+- (NSPrintingPageOrder) pageOrder {
+    return NS_EXTRA(NSPrintOperation, self)->_pageOrder;
+}
+
+- (void) setPageOrder: (NSPrintingPageOrder) order {
+    NS_EXTRA(NSPrintOperation, self)->_pageOrder = order;
+}
+
+- (NSRange) pageRange {
+    return NS_EXTRA(NSPrintOperation, self)->_pageRange;
+}
+
+- (BOOL) canSpawnSeparateThread {
+    return NS_EXTRA(NSPrintOperation, self)->_canSpawnSeparateThread;
+}
+
+- (void) setCanSpawnSeparateThread: (BOOL) flag {
+    NS_EXTRA(NSPrintOperation, self)->_canSpawnSeparateThread = flag;
+}
+
+- (NSPrintRenderingQuality) preferredRenderingQuality {
+    return NSPrintRenderingQualityBest;
+}
+
+- (BOOL) deliverResult {
+    if (!NS_EXTRA(NSPrintOperation, self)->_resultReady)
+        return NO;
+    NS_EXTRA(NSPrintOperation, self)->_resultReady = NO;
+
+    if ([self _usesPrintCore]) {
+        NS_EXTRA(NSPrintOperation, self)->_documentOpen = NO;
+        return PMSessionEndDocumentNoDialog([NS_EXTRA(NSPrintOperation, self)->_printInfo PMPrintSession]) == noErr;
+    }
+    if (NS_EXTRA(NSPrintOperation, self)->_path != nil)
+        return [NS_EXTRA(NSPrintOperation, self)->_mutableData writeToFile: NS_EXTRA(NSPrintOperation, self)->_path
+                                                               atomically: YES];
+    // the data of a ...toData: operation is filled when its context is closed
+    return YES;
+}
+
+- (void) cleanUpOperation {
+    if ([NSPrintOperation currentOperation] == self)
+        [NSPrintOperation setCurrentOperation: nil];
+}
+
 - (BOOL) runOperation {
-    NSRange pageRange = NSMakeRange(NSNotFound, NSNotFound);
-    BOOL knowsPageRange;
-    BOOL printCore = [self _usesPrintCore];
-    CGContextRef cgContext = NULL;
-    NSMutableDictionary *dict = [NS_EXTRA(NSPrintOperation, self)->_printInfo dictionary];
+    BOOL success = NO;
 
     [NSPrintOperation setCurrentOperation: self];
+    NS_EXTRA(NSPrintOperation, self)->_pageRange = NSMakeRange(0, 0);
+    // a view may raise at any point of the job
+    @try {
+        success = [self _performOperation];
+    } @finally {
+        [self cleanUpOperation];
+    }
+    return success;
+}
+
+// The job, from the page range of the view to the delivery of the result
+- (BOOL) _performOperation {
+    NSRange viewRange = NSMakeRange(NSNotFound, NSNotFound);
+    BOOL knowsPageRange;
+    BOOL printCore = [self _usesPrintCore];
+    BOOL onePage = NS_EXTRA(NSPrintOperation, self)->_type == NSPrintOperationPDFInRect;
+    CGContextRef cgContext = NULL;
+    NSView *view = NS_EXTRA(NSPrintOperation, self)->_view;
+    NSMutableDictionary *dict = [NS_EXTRA(NSPrintOperation, self)->_printInfo dictionary];
 
     // Set the page range if not set yet
-    knowsPageRange = [NS_EXTRA(NSPrintOperation, self)->_view knowsPageRange: &pageRange];
+    knowsPageRange = [view knowsPageRange: &viewRange];
 
-    if (knowsPageRange) {
-        if ([dict objectForKey: NSPrintFirstPage] == nil) {
-            [dict setObject: [NSNumber numberWithInt: pageRange.location]
-                     forKey: NSPrintFirstPage];
-        }
-        if ([dict objectForKey: NSPrintLastPage] == nil) {
-            [dict setObject: [NSNumber numberWithInt: NSMaxRange(pageRange) - 1]
-                     forKey: NSPrintLastPage];
-        }
-    } else {
-        if ([dict objectForKey: NSPrintFirstPage] == nil) {
-            [dict setObject: [NSNumber numberWithInt: 1]
-                     forKey: NSPrintFirstPage];
-        }
-        if ([dict objectForKey: NSPrintLastPage] == nil) {
-            [dict setObject: [NSNumber numberWithInt: 1]
-                     forKey: NSPrintLastPage];
-        }
+    if ([dict objectForKey: NSPrintFirstPage] == nil) {
+        [dict setObject: [NSNumber numberWithInteger: knowsPageRange ? viewRange.location : 1]
+                 forKey: NSPrintFirstPage];
+    }
+    // A selection whose last page is not known stays without one. Otherwise the print panel shows 1.
+    BOOL countKnown = knowsPageRange && viewRange.length != NSIntegerMax;
+    if ([dict objectForKey: NSPrintLastPage] == nil && DarlingFillsLastPage(countKnown, [self _printsAllPages])) {
+        [dict setObject: [NSNumber numberWithInteger: countKnown ? NSMaxRange(viewRange) - 1 : 1]
+                 forKey: NSPrintLastPage];
     }
 
     if (printCore) {
         // The print panel may be cancelled by the user.
-        if (![self _confirmedByPrintPanel] || ![self _beginPrintCoreDocument]) {
-            [NSPrintOperation setCurrentOperation: nil];
+        if (![self _confirmedByPrintPanel] || ![self _beginPrintCoreDocument])
             return NO;
-        }
+        NS_EXTRA(NSPrintOperation, self)->_documentOpen = YES;
     } else {
         NS_EXTRA(NSPrintOperation, self)->_context = [[self createContext] retain];
-        if (NS_EXTRA(NSPrintOperation, self)->_context == nil) {
-            [NSPrintOperation setCurrentOperation: nil];
+        if (NS_EXTRA(NSPrintOperation, self)->_context == nil)
             return NO;
-        }
         cgContext = [NS_EXTRA(NSPrintOperation, self)->_context graphicsPort];
-    }
-
-    if (knowsPageRange) {
-        int firstPage = [[dict objectForKey: NSPrintFirstPage] intValue];
-        int lastPage = [[dict objectForKey: NSPrintLastPage] intValue];
-        pageRange.location = firstPage;
-        pageRange.length = lastPage - firstPage + 1;
     }
 
     [NS_EXTRA(NSPrintOperation, self)->_printInfo setUpPrintOperationDefaultValues];
 
-    [NSGraphicsContext saveGraphicsState];
-    if (NS_EXTRA(NSPrintOperation, self)->_context != nil)
-        [NSGraphicsContext setCurrentContext: NS_EXTRA(NSPrintOperation, self)->_context];
-    [NS_EXTRA(NSPrintOperation, self)->_view beginDocument];
-
-    if (NS_EXTRA(NSPrintOperation, self)->_type == NSPrintOperationPDFInRect) {
-        [NS_EXTRA(NSPrintOperation, self)->_view beginPageInRect: NS_EXTRA(NSPrintOperation, self)->_insideRect atPlacement: NSMakePoint(0, 0)];
-        [NS_EXTRA(NSPrintOperation, self)->_view displayRect: NS_EXTRA(NSPrintOperation, self)->_insideRect];
-        [NS_EXTRA(NSPrintOperation, self)->_view endPage];
-    } else {
-        if (knowsPageRange)
-            [self _paginateWithPageRange: pageRange];
-        else
-            [self _autopaginatePageRange: pageRange
-                         actualPageRange: &pageRange];
+    DarlingPageSpan viewPages = {1, LONG_MAX};
+    DarlingPageSpan pages = {1, 1};
+    if (knowsPageRange) {
+        viewPages.first = viewRange.location;
+        viewPages.count = viewRange.length;
     }
+    if (!onePage)
+        pages = [self _printedPagesOf: viewPages];
+    [self _setPageSpan: pages];
 
-    [NS_EXTRA(NSPrintOperation, self)->_view endDocument];
-    if (printCore)
-        PMSessionEndDocumentNoDialog([NS_EXTRA(NSPrintOperation, self)->_printInfo PMPrintSession]);
-    else
-        CGPDFContextClose(cgContext);
-    [NSGraphicsContext restoreGraphicsState];
+    NSGraphicsContext *previousContext = [[NSGraphicsContext currentContext] retain];
+    NSUInteger savedStates = [NSGraphicsContext _savedGraphicsStateCount];
+    [NSGraphicsContext saveGraphicsState];
+    NSUInteger jobStates = [NSGraphicsContext _savedGraphicsStateCount];
+    BOOL documentBegun = NO;
+    BOOL delivered = NO;
+    @try {
+        if (NS_EXTRA(NSPrintOperation, self)->_context != nil)
+            [NSGraphicsContext setCurrentContext: NS_EXTRA(NSPrintOperation, self)->_context];
+        // set first: -endDocument is also due when an override raises after super
+        documentBegun = YES;
+        [view beginDocument];
 
-    [self destroyContext];
+        if (onePage) {
+            NS_EXTRA(NSPrintOperation, self)->_currentPage = 1;
+            [self _beginPageInRect: NS_EXTRA(NSPrintOperation, self)->_insideRect atPlacement: NSMakePoint(0, 0)];
+            [view displayRect: NS_EXTRA(NSPrintOperation, self)->_insideRect];
+            [self _endPage];
+        } else {
+            NSArray *rects = nil;
+            if (knowsPageRange && !countKnown) {
+                viewPages = DarlingCountedPages(viewPages.first, [self _selectedLastPage], viewHasPage, view);
+                pages = [self _printedPagesOf: viewPages];
+                [self _setPageSpan: pages];
+            } else if (!knowsPageRange) {
+                rects = [self _autopaginatedPageRects];
+                viewPages.count = [rects count];
+                pages = [self _printedPagesOf: viewPages];
+                [self _setPageSpan: pages];
+            }
+            [self _drawPages: pages rects: rects];
+        }
 
-    [NSPrintOperation setCurrentOperation: nil];
-
-    if (NS_EXTRA(NSPrintOperation, self)->_path != nil)
-        return [NS_EXTRA(NSPrintOperation, self)->_mutableData writeToFile: NS_EXTRA(NSPrintOperation, self)->_path atomically: YES];
-    return YES;
+        documentBegun = NO;
+        [view endDocument];
+        if (!printCore)
+            CGPDFContextClose(cgContext);
+        NS_EXTRA(NSPrintOperation, self)->_resultReady = YES;
+        delivered = [self deliverResult];
+    } @finally {
+        // after an exception, and for a subclass that delivers without calling super. A view that raised may
+        // have left focus locked or another context current.
+        restoreGraphicsStatesDownTo(jobStates);
+        if (NS_EXTRA(NSPrintOperation, self)->_context != nil)
+            [NSGraphicsContext setCurrentContext: NS_EXTRA(NSPrintOperation, self)->_context];
+        [self _endPage];
+        if (documentBegun)
+            [view endDocument];
+        if (NS_EXTRA(NSPrintOperation, self)->_documentOpen) {
+            PMSessionEndDocumentNoDialog([NS_EXTRA(NSPrintOperation, self)->_printInfo PMPrintSession]);
+            NS_EXTRA(NSPrintOperation, self)->_documentOpen = NO;
+        }
+        NS_EXTRA(NSPrintOperation, self)->_resultReady = NO;
+        restoreGraphicsStatesDownTo(savedStates);
+        [NSGraphicsContext setCurrentContext: previousContext];
+        [previousContext release];
+        [self destroyContext];
+    }
+    return delivered;
 }
 
 @end

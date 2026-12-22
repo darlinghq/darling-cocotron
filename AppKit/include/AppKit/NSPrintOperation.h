@@ -51,6 +51,12 @@ typedef NS_ENUM(NSInteger, NSPrintRenderingQuality) {
     BOOL _showsPrintProgressPanel;
     NSString *_jobTitle;
     BOOL _printCorePageOpen;
+    NSPrintingPageOrder _pageOrder;
+    NSRange _pageRange;
+    BOOL _canSpawnSeparateThread;
+    BOOL _viewPageOpen;
+    BOOL _documentOpen;
+    BOOL _resultReady;
     NS_SIDE_IVARS_END(NSPrintOperation)
 }
 
@@ -99,6 +105,29 @@ typedef NS_ENUM(NSInteger, NSPrintRenderingQuality) {
 - (NSGraphicsContext *) context;
 
 - (BOOL) runOperation;
+
+// NSDescendingPageOrder produces the pages from the last to the first; every other order produces them
+// from the first to the last. The initial NSUnknownPageOrder is not checked against macOS.
+@property NSPrintingPageOrder pageOrder;
+
+// The page numbers of the operation. While it runs, the count is NSIntegerMax until the number of pages is
+// known (a view without -knowsPageRange: is paginated after -beginDocument). Kept after the run; {0, 0}
+// before the first one (not checked against macOS).
+@property(readonly) NSRange pageRange;
+
+// Permission to run on another thread. Darling does not use it: the operation always runs on the calling
+// thread. The initial NO is not checked against macOS.
+@property BOOL canSpawnSeparateThread;
+
+// Always NSPrintRenderingQualityBest: every page is drawn once, for the output.
+@property(readonly) NSPrintRenderingQuality preferredRenderingQuality;
+
+// Called by -runOperation once the pages are made: finishes a PrintCore job or writes the file of a
+// ...toPath: operation. NO when that fails, or when there is nothing to deliver.
+- (BOOL) deliverResult;
+
+// Called by -runOperation once, however it ends: the operation stops being the current one.
+- (void) cleanUpOperation;
 
 @end
 

@@ -208,6 +208,11 @@ NSMutableArray *NSCurrentFocusStack() {
     }
 }
 
+// How many states +saveGraphicsState has saved on this thread
++ (NSUInteger) _savedGraphicsStateCount {
+    return [_contextStack() count];
+}
+
 + (BOOL) currentContextDrawingToScreen {
     return [[NSGraphicsContext currentContext] isDrawingToScreen];
 }
