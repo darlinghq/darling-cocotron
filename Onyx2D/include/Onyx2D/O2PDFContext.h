@@ -49,6 +49,7 @@ extern const NSString *kO2PDFContextCreator;
     O2Rect _pageBounds; // the media box of the current page
     O2Image *_repeatedImage;
     O2PDFObject *_repeatedName; // its resource name on the current page
+    BOOL _repeatedRefused; // the encoder refused it
     NSMutableDictionary *_destinations;
     NSDictionary *_outline;
 }
