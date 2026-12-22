@@ -29,6 +29,8 @@ const CFStringRef kCTForegroundColorAttributeName = CFSTR("CTForegroundColor");
 const CFStringRef kCTParagraphStyleAttributeName = CFSTR("NSParagraphStyle");
 const CFStringRef kCTGlyphInfoAttributeName = CFSTR("NSGlyphInfo");
 const CFStringRef kCTKernAttributeName = CFSTR("CTKernAttributeName");
+// The string of AppKit's NSBaselineOffsetAttributeName, read from the exported constant on macOS 10.14.4.
+const CFStringRef kCTBaselineOffsetAttributeName = CFSTR("NSBaselineOffset");
 // Values printed from the constants of macOS's own CoreText; names from the public SDK headers.
 const CFStringRef kCTBackgroundColorAttributeName = CFSTR("CTBackgroundColor");
 const CFStringRef kCTUnderlineColorAttributeName = CFSTR("CTUnderlineColor");
