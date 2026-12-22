@@ -41,6 +41,7 @@
 #import <GL/glx.h>
 #endif
 #include <math.h>
+#include <elfcalls.h>
 
 // Xlib is the host's, which passes the arguments after the eighth in 8-byte stack slots (AAPCS64), while this code
 // packs two 4-byte ones into one slot (Apple arm64). The host then read the last argument of XCreateImage()
@@ -680,7 +681,7 @@ static int ignoreBadWindow(Display* display, XErrorEvent* errorEvent)
 {
 	if (errorEvent->error_code == BadWindow || g_previousErrorHandler == NULL)
 		return 0;
-	return g_previousErrorHandler(display, errorEvent);
+	return ((XErrorHandler) ELFCALLS_SIGN(g_previousErrorHandler))(display, errorEvent);
 }
 
 -(void) windowSystemDidConfigure
@@ -1200,7 +1201,7 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	if (_window == None)
 		return;
 
-	g_previousErrorHandler = XSetErrorHandler(ignoreBadWindow);
+	g_previousErrorHandler = XSetErrorHandler(ELFCALLS_STRIP(ignoreBadWindow));
 	Window root, child;
 	int x, y, rootX = 0, rootY = 0;
 	unsigned int width, height, border, depth;

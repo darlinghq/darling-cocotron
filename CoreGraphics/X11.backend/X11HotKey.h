@@ -35,6 +35,13 @@
 #include <stdbool.h>
 #include <X11/Xlib.h>
 
+#ifdef DARLING
+#include <elfcalls.h>
+#else // the native build of tests/x11-hotkey-grab.c
+#define ELFCALLS_STRIP(fn) (fn)
+#define ELFCALLS_SIGN(raw) (raw)
+#endif
+
 enum
 {
 	// The modifiers that take part in matching a hot key. Caps Lock (LockMask)
@@ -79,7 +86,8 @@ static int X11HotKeyErrorHandler(Display* display, XErrorEvent* event)
 			x11HotKeyErrorCode = event->error_code;
 		return 0;
 	}
-	return x11HotKeyPreviousHandler ? x11HotKeyPreviousHandler(display, event) : 0;
+	return x11HotKeyPreviousHandler
+		? ((XErrorHandler) ELFCALLS_SIGN(x11HotKeyPreviousHandler))(display, event) : 0;
 }
 
 // Grabs keycode with modifiers (and its lock variants) on the root window.
@@ -92,7 +100,7 @@ static inline X11HotKeyGrabResult X11HotKeyGrab(Display* display, int keycode, u
 	pthread_mutex_lock(&x11HotKeyErrorLock);
 	x11HotKeyErrorDisplay = display;
 	x11HotKeyErrorCode = 0;
-	x11HotKeyPreviousHandler = XSetErrorHandler(X11HotKeyErrorHandler);
+	x11HotKeyPreviousHandler = XSetErrorHandler(ELFCALLS_STRIP(X11HotKeyErrorHandler));
 
 	for (int i = 0; i < 4; i++)
 		XGrabKey(display, keycode, modifiers | x11HotKeyLockVariants[i], root, False, GrabModeAsync, GrabModeAsync);

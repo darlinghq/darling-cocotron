@@ -129,7 +129,8 @@ bool load_png_image(const unsigned char *buffer, int length, int *outWidth, int 
        Objective-C exception raised from its error callback cannot unwind through
        libpng's C frames and aborted the process. Nothing is allocated by us before
        png_read_png, the only call that can fail. */
-    if (setjmp(png_jmpbuf(png_ptr))) {
+    // png_jmpbuf() spelled out: libpng calls the longjmp it is given.
+    if (setjmp(*png_set_longjmp_fn(png_ptr, ELFCALLS_STRIP(longjmp), sizeof(jmp_buf)))) {
         png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
         return false;
     }

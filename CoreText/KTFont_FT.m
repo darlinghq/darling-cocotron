@@ -25,6 +25,7 @@
 #endif
 #import <ft2build.h>
 #import FT_OUTLINE_H
+#include <elfcalls.h>
 #ifdef DARLING
 #undef __linux__
 #endif
@@ -278,8 +279,8 @@ static BOOL KTUIFontSpecForType(CTFontUIFontType type, KTUIFontSpec *spec) {
             matrix = CGAffineTransformConcat(matrix, *xform);
 
         GlyphPathBuilder builder = {CGPathCreateMutable(), &matrix, NO};
-        const FT_Outline_Funcs funcs = {glyphPathMoveTo, glyphPathLineTo, glyphPathConicTo,
-                                        glyphPathCubicTo, 0, 0};
+        const FT_Outline_Funcs funcs = {ELFCALLS_STRIP(glyphPathMoveTo), ELFCALLS_STRIP(glyphPathLineTo),
+                                        ELFCALLS_STRIP(glyphPathConicTo), ELFCALLS_STRIP(glyphPathCubicTo), 0, 0};
 
         if (FT_Outline_Decompose(&face->glyph->outline, &funcs, &builder) != 0) {
             CGPathRelease(builder.path);
