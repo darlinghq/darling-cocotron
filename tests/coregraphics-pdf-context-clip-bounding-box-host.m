@@ -14,6 +14,9 @@ static O2Rect O2RectMake(double x, double y, double w, double h) { return (O2Rec
 static const O2Rect O2RectZero;
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 #define nil ((void *) 0)
+typedef signed char BOOL;
+#define YES ((BOOL) 1)
+#define NO ((BOOL) 0)
 // declared here: not every host runtime package ships objc/runtime.h
 id class_createInstance(Class cls, size_t extraBytes);
 
