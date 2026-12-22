@@ -16,6 +16,10 @@
 #include <CoreGraphics/CoreGraphics.h>
 #else
 #include <CoreGraphics/CoreGraphics.h>
+// CoreGraphics must not include IOSurface: as modules the two would import each other.
+#ifdef IOSURFACE_REF_H
+#error "CoreGraphics.h includes IOSurface"
+#endif
 #include <IOSurface/IOSurfaceRef.h>
 #endif
 #include <stddef.h>
