@@ -1239,7 +1239,6 @@ static void takeSnapshot(void *argument) {
 }
 
 - (void) _propagateDeletesLoop {
-    [_propagatedDeletes intersectSet: _pendingDeleted];   // an undone deletion that is deleted again propagates again
     for (;;) {
         NSMutableArray *todo = [NSMutableArray array];
         for (NSManagedObject *object in _pendingDeleted)
@@ -1289,11 +1288,14 @@ static void takeSnapshot(void *argument) {
 - (void) _registerUndoWithSelector: (SEL) selector object: (id) object {
     BOOL ownGroup = [_undoManager groupingLevel] == 0 && ![_undoManager groupsByEvent];
 
+    // the checkpoints this registration causes (a group of its own ends here) never propagate the delete rules
+    _mutationDepth++;
     if (ownGroup)
         [_undoManager beginUndoGrouping];
     [_undoManager registerUndoWithTarget: _undoTarget selector: selector object: object];
     if (ownGroup)
         [_undoManager endUndoGrouping];
+    _mutationDepth--;
 }
 
 - (void) _undoInsertOfObject: (NSManagedObject *) object {
@@ -1353,6 +1355,7 @@ static void takeSnapshot(void *argument) {
 - (void) _markDeleted: (NSManagedObject *) object {
     [_deletedObjects addObject:object];
     [_pendingDeleted addObject:object];
+    [_propagatedDeletes removeObject: object];   // a deletion that was dropped (rollback, refresh) and is made again propagates again
     [_pendingUpdated removeObject:object];
     [object _setInserted:[_insertedObjects containsObject:object] updated:NO deleted:YES];
     _hasChanges = YES;

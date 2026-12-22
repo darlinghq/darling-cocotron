@@ -108,17 +108,33 @@ int main(void) {
         CHECK(countOf(context, @"Owner") == 0 && countOf(context, @"Item") == 0);
 
         // an item moved to another owner in the event its owner is deleted in is not cascaded (the rules run at
-        // processPendingChanges), with the default undo manager that checkpoints on each registration
+        // processPendingChanges). The undo manager is a fresh one after the seeding, whose inserts leave a group open,
+        // so that the insert after the deletion would checkpoint (and cascade) if a registration did.
         context = makeContext(NSCascadeDeleteRule);
         owner = seed(context, &items);
-        NSManagedObject *newOwner = [NSEntityDescription insertNewObjectForEntityForName: @"Owner" inManagedObjectContext: context];
+        [context setUndoManager: [[[NSUndoManager alloc] init] autorelease]];
         [context deleteObject: owner];
+        NSManagedObject *newOwner = [NSEntityDescription insertNewObjectForEntityForName: @"Owner" inManagedObjectContext: context];
         [[items objectAtIndex: 0] setValue: newOwner forKey: @"owner"];
         [context processPendingChanges];
         CHECK(![[items objectAtIndex: 0] isDeleted] && [[items objectAtIndex: 1] isDeleted]);
         CHECK([[[items objectAtIndex: 0] valueForKey: @"owner"] isEqual: newOwner]);
         CHECK([context save: &error]);
         CHECK(countOf(context, @"Owner") == 1 && countOf(context, @"Item") == 1);
+
+        // a deletion that a rollback dropped propagates again when it is made again
+        context = makeContext(NSCascadeDeleteRule);
+        owner = seed(context, &items);
+        [context deleteObject: owner];
+        [context processPendingChanges];
+        for (NSManagedObject *item in items) CHECK([item isDeleted]);
+        [context rollback];
+        for (NSManagedObject *item in items) CHECK(![item isDeleted]);
+        [context deleteObject: owner];
+        [context processPendingChanges];
+        for (NSManagedObject *item in items) CHECK([item isDeleted]);
+        CHECK([context save: &error]);
+        CHECK(countOf(context, @"Owner") == 0 && countOf(context, @"Item") == 0);
 
         // the rules run once per deletion: a nullified item that is given the deleted owner back before the next
         // processing is not cleared again by a second checkpoint
