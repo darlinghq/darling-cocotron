@@ -41,17 +41,17 @@ static CGError switchDepth(CGDirectDisplayID display, int bits) {
     return error;
 }
 
-// The size of a mode that is not the current one, or 0 (the mode of the same size and another rate does not count).
-static int otherSize(CGDirectDisplayID display, int *w, int *h) {
+// The listed mode of a size that is not the current one, with that size, or NULL.
+static CFDictionaryRef otherSize(CGDirectDisplayID display, int *w, int *h) {
     CFArrayRef modes = CGDisplayAvailableModes(display);
     for (CFIndex i = 0; modes != NULL && i < CFArrayGetCount(modes); i++) {
         CFDictionaryRef mode = CFArrayGetValueAtIndex(modes, i);
         CFNumberGetValue(CFDictionaryGetValue(mode, kCGDisplayWidth), kCFNumberIntType, w);
         CFNumberGetValue(CFDictionaryGetValue(mode, kCGDisplayHeight), kCFNumberIntType, h);
         if ((size_t) *w != CGDisplayPixelsWide(display) || (size_t) *h != CGDisplayPixelsHigh(display))
-            return 1;
+            return mode;
     }
-    return 0;
+    return NULL;
 }
 
 static int currentModeBits(CGDirectDisplayID display, CFStringRef key) {
@@ -133,16 +133,14 @@ int main(void) {
     // The block and the rows follow the size the display will have, not the one it has. Needs a second size, which Xvfb lists
     // only when tests/x11-add-modes.c holds some (see coregraphics-display-mode-switch.sh).
     int otherWidth = 0, otherHeight = 0;
-    if (!otherSize(display, &otherWidth, &otherHeight)) {
+    CFDictionaryRef listed = otherSize(display, &otherWidth, &otherHeight);
+    if (listed == NULL) {
         printf("%s checks 52-56: the display lists no second size\n", gRequireSecondSize ? "FAIL" : "SKIP");
         if (gRequireSecondSize)
             return 52;
     } else {
-        CFMutableDictionaryRef target = CFDictionaryCreateMutableCopy(NULL, 0, CGDisplayCurrentMode(display));
-        CFNumberRef w = CFNumberCreate(NULL, kCFNumberIntType, &otherWidth), h = CFNumberCreate(NULL, kCFNumberIntType, &otherHeight);
-        CFDictionarySetValue(target, kCGDisplayWidth, w);
-        CFDictionarySetValue(target, kCGDisplayHeight, h);
-        CFDictionaryRemoveValue(target, kCGDisplayMode);
+        // The listed mode itself: a dictionary edited in one size key names no mode (the pixel size keys would still be the old).
+        CFMutableDictionaryRef target = CFDictionaryCreateMutableCopy(NULL, 0, listed);
         int bits = 16;
         CFNumberRef bitsNumber = CFNumberCreate(NULL, kCFNumberIntType, &bits);
         CFDictionarySetValue(target, kCGDisplayBitsPerPixel, bitsNumber);
@@ -153,8 +151,6 @@ int main(void) {
         CHECK(55, CGDisplayRelease(display) == kCGErrorSuccess);
         CHECK(56, CGDisplayPixelsWide(display) == width && CGDisplayBitsPerPixel(display) == 32);
         CFRelease(target);
-        CFRelease(w);
-        CFRelease(h);
         CFRelease(bitsNumber);
     }
 
