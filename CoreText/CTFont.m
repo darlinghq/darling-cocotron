@@ -1481,7 +1481,8 @@ CFArrayRef CTFontCopyDefaultCascadeListForLanguages(CTFontRef font, CFArrayRef l
 
     CFArrayRef result = NULL;
     // A plain-C caller (pango) may have no autorelease pool; only the returned copy escapes it.
-    @autoreleasepool {
+    // NSAutoreleasePool, not @autoreleasepool: the ppc slice is built with GCC.
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     NSMutableArray *cascade = [NSMutableArray array];
     NSMutableSet *seen = [NSMutableSet set];
     NSString *ownName = (NSString *) CTFontCopyPostScriptName(font);
@@ -1531,7 +1532,7 @@ CFArrayRef CTFontCopyDefaultCascadeListForLanguages(CTFontRef font, CFArrayRef l
     CGFontRelease(graphicsFont);
 
     result = (CFArrayRef) [cascade copy];
-    }
+    [pool drain];
     return result;
 }
 
