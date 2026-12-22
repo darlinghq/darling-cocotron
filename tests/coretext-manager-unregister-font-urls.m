@@ -41,6 +41,18 @@ static BOOL isNotRegistered(NSArray *errors, NSURL *url)
         && [[urls objectAtIndex: 0] isEqual: url];
 }
 
+// Long enough that no path the system takes matches it.
+static BOOL isOverLong(NSURL *url)
+{
+    return [url isFileURL] && [[url path] length] >= 4096;
+}
+
+static NSString *describeURL(NSURL *url)
+{
+    return url == nil ? @"nil" : [NSString stringWithFormat: @"a URL with isFileURL %d and path length %lu",
+            (int) [url isFileURL], (unsigned long) [[url path] length]];
+}
+
 static BOOL registerURL(NSURL *url)
 {
     return CTFontManagerRegisterFontsForURL((CFURLRef) url, kCTFontManagerScopeProcess, NULL);
@@ -140,6 +152,7 @@ int main(void)
         for (int i = 0; i < 3; i++) {
             names[i] = [NSString stringWithFormat: @"unregister-%d-%d.%@", getpid(), i, extension];
             fonts[i] = [NSURL fileURLWithPath: [real stringByAppendingPathComponent: names[i]]];
+            CHECK(fonts[i] != nil);
             CHECK([files copyItemAtURL: source toURL: fonts[i] error: NULL]);
         }
 
@@ -160,6 +173,7 @@ int main(void)
 
         // An error each, in order, for the URL that is no file and the file that is not registered.
         NSURL *web = [NSURL URLWithString: @"http://example.invalid/font.ttf"];
+        CHECK(web != nil);
         errors = unregisterURLs(@[web, fonts[1], fonts[0]]);
         CHECK([errors count] == 2);
         if ([errors count] == 2) {
@@ -168,17 +182,37 @@ int main(void)
         }
         CHECK([installedFaces() isEqualToArray: before]);
 
-        // Longer than any path the system takes.
+        // Longer than any path the system takes. fileURLWithPath: can give nil for it.
+        NSString *longPath = [@"/" stringByPaddingToLength: 5000 withString: @"a" startingAtIndex: 0];
         // isDirectory: keeps NSURL from calling stat, which in older builds overflows on a path this long.
-        NSURL *overLong = [NSURL fileURLWithPath:
-                [@"/" stringByPaddingToLength: 5000 withString: @"a" startingAtIndex: 0] isDirectory: NO];
-        CHECK(isNotRegistered(unregisterURLs(@[overLong]), overLong));
+        NSURL *fromPath = [NSURL fileURLWithPath: longPath isDirectory: NO];
+        NSURL *fromString = nil;
+        NSURL *overLong = fromPath;
+        if (!isOverLong(overLong)) {
+            fromString = [NSURL URLWithString: [@"file://" stringByAppendingString: longPath]];
+            overLong = isOverLong(fromString) ? fromString : nil;
+        }
+        if (overLong == nil) {
+            printf("SKIP over-long path: fileURLWithPath: gave %s; URLWithString: gave %s\n",
+                    [describeURL(fromPath) UTF8String], [describeURL(fromString) UTF8String]);
+        } else {
+            CHECK(isNotRegistered(unregisterURLs(@[overLong]), overLong));
+            CHECK(registerURL(fonts[0]));
+            errors = unregisterURLs(@[fonts[0], overLong, fonts[1]]);
+            CHECK([errors count] == 2);
+            if ([errors count] == 2) {
+                CHECK(isNotRegistered([errors subarrayWithRange: NSMakeRange(0, 1)], overLong));
+                CHECK(isNotRegistered([errors subarrayWithRange: NSMakeRange(1, 1)], fonts[1]));
+            }
+            CHECK([installedFaces() isEqualToArray: before]);
+        }
 
         // What a name resolved to is forgotten when its font is unregistered.
         NSString *unique = [[NSString stringWithFormat: @"Q%d", getpid()]
                 stringByPaddingToLength: [original length] withString: @"Q" startingAtIndex: 0];
         NSURL *renamed = [NSURL fileURLWithPath: [real stringByAppendingPathComponent:
                 [NSString stringWithFormat: @"unregister-%d-renamed.%@", getpid(), extension]]];
+        CHECK(renamed != nil);
         CHECK([files copyItemAtURL: source toURL: renamed error: NULL]);
         CHECK(renameFont(renamed, original, unique));
         CHECK(registerURL(renamed));
@@ -188,6 +222,7 @@ int main(void)
         CHECK(!nameResolves(unique));
 
         NSURL *throughLink = [NSURL fileURLWithPath: [link stringByAppendingPathComponent: names[2]]];
+        CHECK(throughLink != nil);
         CHECK(registerURL(throughLink));
         errors = unregisterURLs(@[fonts[2]]);
         CHECK(errors != nil && [errors count] == 0);
