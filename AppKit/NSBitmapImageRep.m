@@ -404,10 +404,10 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
         return nil;
     }
 
-    if ((self = [self initWithCGImage: cgImage]) == nil)
-        return nil;
-
+    self = [self initWithCGImage: cgImage];
     CGImageRelease(cgImage);
+    if (self == nil)
+        return nil;
 
     if (xres != nil && [xres doubleValue] > 0)
         _size.width *= 72.0 / [xres doubleValue];
@@ -485,69 +485,73 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
 }
 
 - (void) createBitmapIfNeeded {
-    [self _allocateOwnedPlanes];
+    // A rep made from a CGImage gets its pixels on first use.
+    BOOL fromImage = NS_EXTRA(NSBitmapImageRep, self)->_cgImage != NULL &&
+                     (NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes == NULL ||
+                      NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0] == NULL);
 
     if (NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes == NULL) {
         NS_EXTRA(NSBitmapImageRep, self)->_freeWhenDone = YES;
         NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes = NSZoneCalloc(NULL, 1, sizeof(unsigned char *));
-        NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0] = NSZoneCalloc(NULL, _bytesPerRow * _pixelsHigh, 1);
+    }
+    // Computes the plane length in size_t and raises NSMallocException for one that cannot be allocated.
+    [self _allocateOwnedPlanes];
 
-        if (NS_EXTRA(NSBitmapImageRep, self)->_cgImage != NULL) {
-            CGBitmapInfo bitmapInfo = CGImageGetBitmapInfo(NS_EXTRA(NSBitmapImageRep, self)->_cgImage);
-            CGDataProviderRef provider = CGImageGetDataProvider(NS_EXTRA(NSBitmapImageRep, self)->_cgImage);
-            // FIXME: inefficient but there is no API to get mutable bytes out
-            // of an image or image source
-            CFDataRef bitmapData = CGDataProviderCopyData(provider);
-            const unsigned char *bytes = CFDataGetBytePtr(bitmapData);
-            int i, length = _bytesPerRow * _pixelsHigh;
+    if (fromImage && NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0] != NULL) {
+        CGBitmapInfo bitmapInfo = CGImageGetBitmapInfo(NS_EXTRA(NSBitmapImageRep, self)->_cgImage);
+        CGDataProviderRef provider = CGImageGetDataProvider(NS_EXTRA(NSBitmapImageRep, self)->_cgImage);
+        // FIXME: inefficient but there is no API to get mutable bytes out
+        // of an image or image source
+        CFDataRef bitmapData = CGDataProviderCopyData(provider);
+        const unsigned char *bytes = CFDataGetBytePtr(bitmapData);
+        size_t i, length = (size_t) _bytesPerRow * (size_t) _pixelsHigh;
 
-            // The planes use component order, with alpha first when
-            // _bitmapFormat says so (see -CGBitmapInfo). Big-endian
-            // premultiplied sources are already in that order.
-            BOOL alphaFirst = (_bitmapFormat & NSAlphaFirstBitmapFormat) != 0;
+        // The planes use component order, with alpha first when
+        // _bitmapFormat says so (see -CGBitmapInfo). Big-endian
+        // premultiplied sources are already in that order.
+        BOOL alphaFirst = (_bitmapFormat & NSAlphaFirstBitmapFormat) != 0;
 
-            CGBitmapInfo alphaInfo = bitmapInfo & kCGBitmapAlphaInfoMask;
-            CGBitmapInfo byteOrder = bitmapInfo & kCGBitmapByteOrderMask;
+        CGBitmapInfo alphaInfo = bitmapInfo & kCGBitmapAlphaInfoMask;
+        CGBitmapInfo byteOrder = bitmapInfo & kCGBitmapByteOrderMask;
 
-            // The default byte order and the 32-bit big-endian one both mean
-            // component order for 8-bit samples.
-            size_t imageBitsPerPixel = CGImageGetBitsPerPixel(NS_EXTRA(NSBitmapImageRep, self)->_cgImage);
+        // The default byte order and the 32-bit big-endian one both mean
+        // component order for 8-bit samples.
+        size_t imageBitsPerPixel = CGImageGetBitsPerPixel(NS_EXTRA(NSBitmapImageRep, self)->_cgImage);
 
-            if (imageBitsPerPixel != 32) {
-                // Images without a padding byte (24 bit RGB, 8 bit gray) already have the
-                // layout of the planes
-                for (i = 0; i < length; i++)
-                    NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i] = bytes[i];
-            } else if ((alphaInfo == kCGImageAlphaPremultipliedLast ||
-                        alphaInfo == kCGImageAlphaPremultipliedFirst ||
-                        alphaInfo == kCGImageAlphaNoneSkipLast ||
-                        alphaInfo == kCGImageAlphaNoneSkipFirst) &&
-                       (byteOrder == kCGBitmapByteOrderDefault ||
-                        byteOrder == kCGBitmapByteOrder32Big)) {
-                for (i = 0; i < length; i++)
-                    NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i] = bytes[i];
-            } else {
-                for (i = 0; i < length; i += 4) {
-                    unsigned char b = bytes[i + 0];
-                    unsigned char g = bytes[i + 1];
-                    unsigned char r = bytes[i + 2];
-                    unsigned char a = bytes[i + 3];
+        if (imageBitsPerPixel != 32) {
+            // Images without a padding byte (24 bit RGB, 8 bit gray) already have the
+            // layout of the planes
+            for (i = 0; i < length; i++)
+                NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i] = bytes[i];
+        } else if ((alphaInfo == kCGImageAlphaPremultipliedLast ||
+                    alphaInfo == kCGImageAlphaPremultipliedFirst ||
+                    alphaInfo == kCGImageAlphaNoneSkipLast ||
+                    alphaInfo == kCGImageAlphaNoneSkipFirst) &&
+                   (byteOrder == kCGBitmapByteOrderDefault ||
+                    byteOrder == kCGBitmapByteOrder32Big)) {
+            for (i = 0; i < length; i++)
+                NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i] = bytes[i];
+        } else {
+            for (i = 0; i < length; i += 4) {
+                unsigned char b = bytes[i + 0];
+                unsigned char g = bytes[i + 1];
+                unsigned char r = bytes[i + 2];
+                unsigned char a = bytes[i + 3];
 
-                    if (alphaFirst) {
-                        NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i + 0] = a;
-                        NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i + 1] = r;
-                        NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i + 2] = g;
-                        NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i + 3] = b;
-                    } else {
-                        NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i + 0] = r;
-                        NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i + 1] = g;
-                        NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i + 2] = b;
-                        NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i + 3] = a;
-                    }
+                if (alphaFirst) {
+                    NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i + 0] = a;
+                    NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i + 1] = r;
+                    NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i + 2] = g;
+                    NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i + 3] = b;
+                } else {
+                    NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i + 0] = r;
+                    NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i + 1] = g;
+                    NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i + 2] = b;
+                    NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i + 3] = a;
                 }
             }
-            CFRelease(bitmapData);
         }
+        CFRelease(bitmapData);
     }
 }
 
@@ -592,6 +596,13 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
 }
 
 - initWithCGImage: (CGImageRef) cgImage {
+    // The geometry is kept in int ivars; a truncated row length would give a plane too short for the width.
+    if (CGImageGetWidth(cgImage) > INT_MAX || CGImageGetHeight(cgImage) > INT_MAX ||
+        CGImageGetBytesPerRow(cgImage) > INT_MAX) {
+        [self release];
+        return nil;
+    }
+
     NS_EXTRA(NSBitmapImageRep, self)->_cgImage = CGImageRetain(cgImage);
     _size.width = CGImageGetWidth(NS_EXTRA(NSBitmapImageRep, self)->_cgImage);
     _size.height = CGImageGetHeight(NS_EXTRA(NSBitmapImageRep, self)->_cgImage);
@@ -1155,7 +1166,7 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
     }
 
     CGDataProviderRef provider = CGDataProviderCreateWithData(
-            NULL, NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0], _bytesPerRow * _pixelsHigh, NULL);
+            NULL, NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0], (size_t) _bytesPerRow * (size_t) _pixelsHigh, NULL);
 
     size_t bpc = _bitsPerSample ? _bitsPerSample : (_bitsPerPixel / _samplesPerPixel);
 
