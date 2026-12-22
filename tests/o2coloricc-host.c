@@ -107,31 +107,6 @@ static void named(const char *name, bool gray, bool expected)
     free((void *) data);
 }
 
-// calibrated spaces begin
-static void calibrated(void)
-{
-    static const double d65[3] = {0.950456, 1.0, 1.089058};
-    static const double srgb[9] = {0.412391, 0.212639, 0.019331, 0.357584, 0.715169, 0.119195,
-                                   0.180481, 0.072192, 0.950532};
-    static const double p3[9] = {0.486571, 0.228975, 0.0, 0.265668, 0.691739, 0.045113,
-                                 0.198217, 0.079287, 1.043944};
-    // Primaries 0.7 of the way from sRGB to Display P3: 88% of NTSC relative to D65, 84% once adapted to D50.
-    static const double between[9] = {0.467708, 0.226152, 0.006301, 0.289429, 0.69652, 0.064609,
-                                      0.193319, 0.077328, 1.018147};
-    static const double identity[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
-    static const double ap0[9] = {0.952552, 0.343966, 0.0, 0.0, 0.728166, 0.0, 0.000094, -0.072133, 1.008825};
-    static const double acesWhite[3] = {0.952646, 1.0, 1.008825};
-    static const double noWhite[3] = {0, 0, 0};
-
-    check("calibrated sRGB", O2CalibratedRGBIsWideGamut(srgb, d65), false);
-    check("calibrated Display P3", O2CalibratedRGBIsWideGamut(p3, d65), true);
-    check("calibrated, adapted to D50", O2CalibratedRGBIsWideGamut(between, d65), false);
-    check("calibrated identity", O2CalibratedRGBIsWideGamut(identity, d65), true);
-    check("calibrated ACES AP0", O2CalibratedRGBIsWideGamut(ap0, acesWhite), true);
-    check("calibrated, zero white point", O2CalibratedRGBIsWideGamut(p3, noWhite), false);
-}
-// calibrated spaces end
-
 int main(void)
 {
     named("kCGColorSpaceSRGB", false, false);
@@ -170,9 +145,7 @@ int main(void)
     check("truncated header", wide("RGB ", ap0, 100), false);
     check("no profile", O2ICCProfileIsWideGamutRGB(NULL), false);
 
-    calibrated();
-
     if (failures == 0)
-        printf("PASS: ICC and calibrated RGB gamut\n");
+        printf("PASS: ICC gamut\n");
     return failures ? 1 : 0;
 }

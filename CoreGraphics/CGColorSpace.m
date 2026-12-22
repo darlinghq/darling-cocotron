@@ -381,20 +381,18 @@ bool CGColorSpaceIsHLGBased(CGColorSpaceRef space) {
            CFEqual(name, kCGColorSpaceDisplayP3_HLG);
 }
 
-// Documented: true if the gamut is greater than 85% of the NTSC gamut. A calibrated RGB space is measured from its
-// matrix (the identity, the PDF default, makes XYZ itself the primaries, which is wide). NULL, device, indexed and
-// pattern spaces and ICC profiles without colorant tags (LUT only) give false; macOS has not been observed for them.
-// Test: tests/coregraphics-colorspace-wide-gamut.c, tests/o2coloricc-host.c
+// Documented: true if the gamut is greater than 85% of the NTSC gamut. NULL, device, indexed and pattern spaces
+// give false, as on macOS 10.14.4.
+// QUIRK: a calibrated RGB space gives false whatever its matrix is (identity, Display P3 and BT.2020 matrices were
+// asked), and an extended-range RGB space gives true whatever its primaries are (extended sRGB and extended linear
+// sRGB included). Not documented. Evidence: black-box observation on macOS 10.14.4 (tier 2).
+// Test: tests/coregraphics-colorspace-wide-gamut.c
 bool CGColorSpaceIsWideGamutRGB(CGColorSpaceRef space) {
-    if (space != NULL && CGColorSpaceGetModel(space) == kCGColorSpaceModelRGB &&
-        O2ColorSpaceIsCalibrated((O2ColorSpaceRef) space)) {
-        O2ColorSpace_calibrated *calibrated = (O2ColorSpace_calibrated *) space;
-        double matrix[9], whitePoint[3];
-        for (int i = 0; i < 9; i++)
-            matrix[i] = calibrated->_matrix[i];
-        for (int i = 0; i < 3; i++)
-            whitePoint[i] = calibrated->_whitePoint[i];
-        return O2CalibratedRGBIsWideGamut(matrix, whitePoint);
+    if (space != NULL && CGColorSpaceGetModel(space) == kCGColorSpaceModelRGB) {
+        if (O2ColorSpaceIsCalibrated((O2ColorSpaceRef) space))
+            return false;
+        if (CGColorSpaceUsesExtendedRange(space))
+            return true;
     }
 
     // The PQ, HLG and sRGB-gamma names have no ICC data here. BT.2100 takes its primaries, which alone give the gamut,

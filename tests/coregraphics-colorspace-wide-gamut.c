@@ -1,7 +1,7 @@
 // CGColorSpaceIsWideGamutRGB: "true if the color space is greater than 85% of the NTSC gamut" (Apple's
 // documentation). The named RGB expectations follow from the primaries each standard publishes. The false answers
-// for NULL, device, indexed and pattern spaces, and the calibrated identity matrix being wide, are this
-// implementation's; macOS has not been observed for them.
+// for NULL, device, indexed, pattern and calibrated spaces, and the true ones for extended-range sRGB, are what
+// macOS 10.14.4 answers.
 #include <CoreGraphics/CoreGraphics.h>
 #include <stdio.h>
 
@@ -26,15 +26,16 @@ static void expect(const char *what, CGColorSpaceRef space, bool wide)
 int main(void)
 {
     NAMED(kCGColorSpaceSRGB, false);
-    NAMED(kCGColorSpaceExtendedSRGB, false);
+    NAMED(kCGColorSpaceExtendedSRGB, true);
     NAMED(kCGColorSpaceLinearSRGB, false);
-    NAMED(kCGColorSpaceExtendedLinearSRGB, false);
+    NAMED(kCGColorSpaceExtendedLinearSRGB, true);
     NAMED(kCGColorSpaceITUR_709, false);
     NAMED(kCGColorSpaceITUR_709_PQ, false);
     NAMED(kCGColorSpaceGenericRGB, false);
     NAMED(kCGColorSpaceGenericRGBLinear, false);
     NAMED(kCGColorSpaceGenericGrayGamma2_2, false);
     NAMED(kCGColorSpaceGenericCMYK, false);
+    NAMED(kCGColorSpaceExtendedGray, false);
 
     NAMED(kCGColorSpaceDisplayP3, true);
     NAMED(kCGColorSpaceExtendedDisplayP3, true);
@@ -66,13 +67,13 @@ int main(void)
     }
     CGColorSpaceRelease(p3);
 
-    // Calibrated spaces, D65 white: the sRGB and Display P3 matrices.
+    // Calibrated spaces give false whatever the matrix is (macOS 10.14.4). D65 white, sRGB and Display P3 matrices.
     const CGFloat white[3] = {0.950456, 1.0, 1.089058};
     const CGFloat srgb[9] = {0.412391, 0.212639, 0.019331, 0.357584, 0.715169, 0.119195, 0.180481, 0.072192, 0.950532};
     const CGFloat p3Matrix[9] = {0.486571, 0.228975, 0.0, 0.265668, 0.691739, 0.045113, 0.198217, 0.079287, 1.043944};
     expect("calibrated sRGB", CGColorSpaceCreateCalibratedRGB(white, NULL, NULL, srgb), false);
-    expect("calibrated Display P3", CGColorSpaceCreateCalibratedRGB(white, NULL, NULL, p3Matrix), true);
-    expect("calibrated identity", CGColorSpaceCreateCalibratedRGB(white, NULL, NULL, NULL), true);
+    expect("calibrated Display P3", CGColorSpaceCreateCalibratedRGB(white, NULL, NULL, p3Matrix), false);
+    expect("calibrated identity", CGColorSpaceCreateCalibratedRGB(white, NULL, NULL, NULL), false);
 
     expect("device RGB", CGColorSpaceCreateDeviceRGB(), false);
     expect("device gray", CGColorSpaceCreateDeviceGray(), false);
