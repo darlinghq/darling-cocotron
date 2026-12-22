@@ -1,7 +1,7 @@
 /* Copyright (C) 2026 Lubos Dolezel */
 /* CTFontCopyDefaultCascadeListForLanguages returns a new array of font descriptors for a valid
  * font (never NULL, empty if the host has no fallback face), with or without a language list,
- * yields descriptors with traits and name attributes, and returns NULL for NULL. */
+ * yields descriptors with traits and style name attributes and no face twice, and returns NULL for NULL. */
 #include <CoreText/CoreText.h>
 #include <stdio.h>
 
