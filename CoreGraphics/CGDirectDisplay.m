@@ -1127,11 +1127,12 @@ static NSDictionary *legacyModeDictionary(NSDictionary *mode, NSUInteger index, 
 }
 
 // The display's modes, or its current mode alone when the backend lists none.
-// nil for a display that does not exist. A program that has a framebuffer block (framebufferIsLive) sees each mode
-// twice, at the display's own 32 bits a pixel and at 16, because the block is plain memory the presenter converts and
-// can hold either; the 32-bit entry comes first, so a caller that takes the first mode of a size (AGL.c
-// copyFullScreenMode) gets the display's own depth. GUESS: macOS of that era listed its depths in this order (tier 5, no
-// Mac to ask). A later SDK sees the backend's list, as macOS 10.14.4 and 26.7.3 list one 32-bit mode a size.
+// nil for a display that does not exist. A program whose framebuffer is live (framebufferIsLive: an SDK before 10.6, or
+// a screen window set, as a Classic program has) sees each mode twice, at the display's own 32 bits a pixel and at 16,
+// because the block is plain memory the presenter converts and can hold either; the 32-bit entry comes first, so a caller
+// that takes the first mode of a size (AGL.c copyFullScreenMode) gets the display's own depth. GUESS: macOS of that era
+// listed its depths in this order (tier 5, no Mac to ask). Any other program sees the backend's list, as macOS 10.14.4
+// and 26.7.3 list one 32-bit mode a size.
 // currentIndex is the entry at the depth the program has now.
 static NSArray *backendModesForDisplay(CGDirectDisplayID displayID, NSUInteger *currentIndex) {
     if (displayID == kCGNullDirectDisplay)

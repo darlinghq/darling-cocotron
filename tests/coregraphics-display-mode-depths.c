@@ -11,9 +11,12 @@
 // be replaced) and are skipped when there is none; CG_DEPTH_TEST_REQUIRE_SECOND_SIZE=1 makes that a failure. Plain Xvfb lists
 // one mode: start x11-add-modes.c with X11_ADD_MODES_START=800x480 and the modes 1024x600 800x480 on an Xvfb of 1280x720 or more.
 // The mode list: an old SDK lists every size and rate at 32 bits and then at 16 (checks 60-72; the 32-bit entry first, which
-// aglSetFullScreen's first-match search depends on), a later SDK only at 32. Listed 16-bit entries can be switched to (73-80).
+// aglSetFullScreen's first-match search depends on), a later SDK only at 32, unless it has a screen in a window
+// (_CGSDisplaySetScreenWindow, as a Classic program does), whose framebuffer is live whatever the SDK (checks 81-84). Listed 16-bit entries can be switched to (73-80).
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
+#include <CoreGraphics/CoreGraphicsPrivate.h>
+#include <CoreGraphics/CGSServerSPI.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -150,6 +153,18 @@ int main(void) {
 #ifdef DEFAULT_SDK
     CHECK(4, switchDepth(display, 16) == kCGErrorFailure);
     CHECK(5, CGDisplayBitsPerPixel(display) == 32);
+    CGSConnectionID cid = CGSMainConnectionID();
+    CGRect frame = CGRectMake(40, 60, 320, 200);
+    CGSRegionRef region = NULL;
+    CGSWindowID wid = 0;
+    CHECK(81, CGSNewRegionWithRect(&frame, &region) == kCGErrorSuccess);
+    CHECK(82, CGSNewWindow(cid, 0, 0, 0, region, &wid) == kCGErrorSuccess && wid != 0);
+    CGSRegionRelease(region);
+    CGSOrderWindow(cid, wid, kCGSOrderAbove, 0);
+    CHECK(83, _CGSDisplaySetScreenWindow(display, cid, wid, CGSizeMake(320, 200)) == kCGErrorSuccess);
+    CHECK(84, checkListing(display, 1) == 0);
+    CHECK(85, _CGSDisplaySetScreenWindow(display, cid, 0, CGSizeZero) == kCGErrorSuccess);
+    CHECK(86, checkListing(display, 0) == 0);
     return 0;
 #endif
     // Only 32 and 16 bits can be switched to.
