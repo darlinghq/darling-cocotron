@@ -417,6 +417,20 @@ static NSString *extensionForAllowedType(NSString *type) {
     return alert;
 }
 
+// The answer to the replace question. contextInfo is the path asked about, retained for this call.
+- (void) _replaceQuestionDidEnd: (NSAlert *) alert
+                     returnCode: (NSModalResponse) code
+                    contextInfo: (void *) info
+{
+    NSString *target = [(NSString *) info autorelease];
+    if (code == NSAlertSecondButtonReturn) {
+        [self _setFilename: target];
+        [self _endWithCode: NSOKButton];
+    }
+    // Balances the retain taken with the question; autorelease, as the sender may still be using the panel.
+    [self autorelease];
+}
+
 - (IBAction) _selectFile: (id) sender {
     if (_nameField == nil) {
         NSArray *paths = [self _acceptablePaths];
@@ -462,13 +476,12 @@ static NSString *extensionForAllowedType(NSString *type) {
             return;
         NSAlert *question = [self _replaceQuestionForPath: target];
         if (question != nil) {
+            // No block: the PowerPC slice is built without them.
+            [self retain];
             [question beginSheetModalForWindow: self
-                             completionHandler: ^(NSModalResponse answer) {
-                if (answer == NSAlertSecondButtonReturn) {
-                    [self _setFilename: target];
-                    [self _endWithCode: NSOKButton];
-                }
-            }];
+                                 modalDelegate: self
+                                didEndSelector: @selector(_replaceQuestionDidEnd:returnCode:contextInfo:)
+                                   contextInfo: [target retain]];
             return;
         }
         [self _setFilename: target];
