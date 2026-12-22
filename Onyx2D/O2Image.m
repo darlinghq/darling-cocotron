@@ -1525,7 +1525,8 @@ O2ImageReadTileSpanExtendEdge_largb8u_PRE(O2Image *self, int u, int v,
             span[i] = direct[0];
     }
 
-    int chunk = RI_MIN(length - i, self->_width - u);
+    // Signed: at or past the right edge there is nothing to copy
+    int chunk = RI_MIN(length - i, RI_MAX((NSInteger)self->_width - u, 0));
     direct = self->_read_argb8u(self, u, v, span + i, chunk);
     if (direct != NULL) {
         int k;
@@ -1559,7 +1560,8 @@ void O2ImageReadTileSpanExtendEdge__largb32f_PRE(O2Image *self, int u, int v,
             span[i] = direct[0];
     }
 
-    int chunk = RI_MIN(length - i, self->_width - u);
+    // Signed: at or past the right edge there is nothing to copy
+    int chunk = RI_MIN(length - i, RI_MAX((NSInteger)self->_width - u, 0));
     direct = O2Image_read_argb32f(self, u, v, span + i, chunk);
     if (direct != NULL) {
         int k;
