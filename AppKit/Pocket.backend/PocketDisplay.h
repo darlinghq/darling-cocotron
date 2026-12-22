@@ -74,7 +74,7 @@ extern NSString *const PocketKeyboardHeightDidChangeNotification;
 
 - (void) windowCreated: (PocketWindow *) window;
 - (void) windowDestroyed: (PocketWindow *) window;
-- (void) windowRaised: (PocketWindow *) window;
+- (void) windowRaised: (PocketWindow *) window force: (BOOL) force;
 - (void) windowLowered: (PocketWindow *) window;
 // Asks the host to show the soft keyboard while text is being edited, with the traits of the text.
 // A window calls it when it changes what is on the screen.
