@@ -20,7 +20,18 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreData/NSFetchRequest.h>
 #import <CoreData/NSManagedObject.h>
 #import <CoreData/NSManagedObjectContext.h>
+#import <Foundation/NSCoder.h>
 #import <Foundation/NSRaise.h>
+#import <Foundation/NSString.h>
+
+/* Keyed flags observed in macOS 26.7.3 archives of ordinary fetch requests. */
+enum {
+    FetchRequestDistinctResults = 1 << 0,
+    FetchRequestIncludesSubentities = 1 << 1,
+    FetchRequestIncludesPropertyValues = 1 << 2,
+    FetchRequestReturnsFaults = 1 << 3,
+    FetchRequestIncludesPendingChanges = 1 << 4,
+};
 
 @implementation NSFetchRequest
 
@@ -49,12 +60,64 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSString *)entityName { return _entity ? [_entity name] : _entityName; }
 
 - initWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
-    return nil;
+    if (![coder allowsKeyedCoding])
+        [NSException raise: NSInvalidArgumentException format: @"%@ requires keyed coding", [self class]];
+
+    self = [self init];
+    if (!self)
+        return nil;
+
+    id entity = [coder decodeObjectForKey: @"NSEntity"];
+    if ([entity isKindOfClass: [NSString class]])
+        _entityName = [entity copy];
+    else
+        _entity = [entity retain];
+
+    _predicate = [[coder decodeObjectForKey: @"NSPredicate"] retain];
+    _sortDescriptors = [[coder decodeObjectForKey: @"NSSortDescriptors"] copy];
+    _propertiesToFetch = [[coder decodeObjectForKey: @"NSValuesToFetch"] copy];
+    _relationshipKeyPathsForPrefetching =
+            [[coder decodeObjectForKey: @"NSRelationshipKeyPathsForPrefetching"] copy];
+
+    _fetchLimit = [coder decodeIntegerForKey: @"NSFetchLimit"];
+    _fetchBatchSize = [coder decodeIntegerForKey: @"NSBatchSize"];
+    _fetchOffset = [coder decodeIntegerForKey: @"NSFetchOffset"];
+    _resultType = [coder decodeIntegerForKey: @"NSResultType"];
+
+    if ([coder decodeBoolForKey: @"NSHasFetchRequestFlags"]) {
+        int flags = [coder decodeIntForKey: @"NSFetchRequestFlags"];
+        _returnsDistinctResults = (flags & FetchRequestDistinctResults) != 0;
+        _includesSubentities = (flags & FetchRequestIncludesSubentities) != 0;
+        _includesPropertyValues = (flags & FetchRequestIncludesPropertyValues) != 0;
+        _returnsObjectsAsFaults = (flags & FetchRequestReturnsFaults) != 0;
+        _includesPendingChanges = (flags & FetchRequestIncludesPendingChanges) != 0;
+    }
+
+    return self;
 }
 
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    if (![coder allowsKeyedCoding])
+        [NSException raise: NSInvalidArgumentException format: @"%@ requires keyed coding", [self class]];
+
+    [coder encodeObject: (_entity ? (id) _entity : _entityName) forKey: @"NSEntity"];
+    [coder encodeObject: _predicate forKey: @"NSPredicate"];
+    [coder encodeObject: _sortDescriptors forKey: @"NSSortDescriptors"];
+    [coder encodeObject: _propertiesToFetch forKey: @"NSValuesToFetch"];
+    [coder encodeObject: _relationshipKeyPathsForPrefetching forKey: @"NSRelationshipKeyPathsForPrefetching"];
+
+    [coder encodeInteger: _fetchLimit forKey: @"NSFetchLimit"];
+    [coder encodeInteger: _fetchBatchSize forKey: @"NSBatchSize"];
+    [coder encodeInteger: _fetchOffset forKey: @"NSFetchOffset"];
+    [coder encodeInteger: _resultType forKey: @"NSResultType"];
+
+    int flags = (_returnsDistinctResults ? FetchRequestDistinctResults : 0) |
+            (_includesSubentities ? FetchRequestIncludesSubentities : 0) |
+            (_includesPropertyValues ? FetchRequestIncludesPropertyValues : 0) |
+            (_returnsObjectsAsFaults ? FetchRequestReturnsFaults : 0) |
+            (_includesPendingChanges ? FetchRequestIncludesPendingChanges : 0);
+    [coder encodeBool: YES forKey: @"NSHasFetchRequestFlags"];
+    [coder encodeInt: flags forKey: @"NSFetchRequestFlags"];
 }
 
 - copyWithZone: (NSZone *) zone {
@@ -77,6 +140,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [_entity release];
     [_predicate release];
     [_sortDescriptors release];
+    [_propertiesToFetch release];
+    [_relationshipKeyPathsForPrefetching release];
     [super dealloc];
 }
 

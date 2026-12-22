@@ -21,7 +21,9 @@
 #import <Foundation/NSObject.h>
 #import <Foundation/NSDictionary.h>
 #include <CoreGraphics/CoreGraphicsPrivate.h>
+#if defined(__clang__) /* the ppc slice has the atomic operations from its compat header */
 #include <stdatomic.h>
+#endif
 
 @class CGSSurface;
 @class CGSConnection;
@@ -110,6 +112,9 @@ typedef struct {
 	// Whether the window system told who draws the window's frame (decorationReported), and that it is the client
 	// (clientDecorated).
 	bool decorationReported, clientDecorated;
+	// popupX and popupY are a new place of a window shown attached to its owner, which the window system chose (the user
+	// moved the window); otherwise the window keeps the place its frame says.
+	bool placementChanged;
 } CGSToplevelConfigure;
 
 typedef struct {
@@ -135,6 +140,9 @@ typedef enum {
 	kCGSToplevelKindPopupMenu,
 	kCGSToplevelKindTooltip,
 	kCGSToplevelKindDock,          // a panel of the desktop: on every desktop, above the windows
+	// The background of the desktop: on every desktop, below all windows, without a frame, not taking the focus. Where the
+	// window system has no such role the window is an ordinary toplevel.
+	kCGSToplevelKindDesktop,
 } CGSToplevelKind;
 
 typedef struct {
@@ -148,12 +156,21 @@ typedef struct {
 	bool skipsTaskList;
 	// The window it belongs to (for placement, stacking and grouping), nil for none; not retained.
 	CGSWindow* transientFor;
+	// The window belongs to transientFor in the sense of the application's own window system: it is a child window, a
+	// sheet, a drawer or a floating panel of that window, and its place is relative to it. A window system that gives
+	// a client no way to place its toplevels may then show the window attached to that one, at its exact offset, with
+	// the frame drawn by the client; the others ignore this.
+	bool owned;
+	// With owned: the window's whole surface (its frame and what the client draws around it) in the UI layer's space. A window
+	// is attached to its owner only when this lies within the owner's surface: a compositor shows what is attached to a window
+	// only inside the window, so a window that reaches past its owner stays a toplevel of its own, related to the owner.
+	CGRect ownedRect;
 } CGSToplevelHints;
 
 @interface CGSWindow : NSObject {
 	CGSConnection* _connection;
 	CGSWindowID _windowId;
-	_Atomic CGSSurfaceID _nextSurfaceId;
+	atomic_int _nextSurfaceId;
 	NSMutableDictionary<NSNumber*, CGSSurface*>* _surfaces;
 	// The window contents (see -drawImage:atPoint:): 32 bits per pixel, premultiplied alpha, the
 	// first row on top, as big as the window. Guarded by @synchronized(self).
@@ -472,6 +489,11 @@ typedef struct {
 // Sets the style bits (kCGSWindowStyle...). The backends override it to apply them to their
 // windows (it may be called before the window is first ordered in, and again later).
 -(CGError) setStyle:(uint32_t) styleFlags;
+// The window that owns this one in the sense of the application's own window manager (0: none): a floating or utility
+// window of a document window, or any other window of a classic program that keeps its windows together. A window system
+// that gives a client no way to place windows may show the window attached to its owner (see CGSToplevelHints.owned).
+// The default window system ignores it.
+-(CGError) setOwnerWindow:(CGSWindowID) owner;
 @property (readonly) uint32_t styleFlags;
 // The window's level (see CGWindowLevel.h), 0 until set. A window system that stacks windows by
 // role rather than by number (Wayland) reads from it what the window is: a menu bar, a menu, a
@@ -482,9 +504,14 @@ typedef struct {
 // For the backends, when the window's size is not what the contents have: resizes the contents
 // (what was in them stays at the top left, the rest is transparent).
 -(void) resizeContentsTo:(CGSize) size;
-// For the backends: runs the block with the pixels (BGRA, premultiplied), their row length and
-// size, with the contents locked. Not called when there are no contents yet.
+// For the backends: calls the function with the pixels (BGRA, premultiplied), their row length and
+// size, and the context, with the contents locked. Not called when there are no contents yet.
+-(BOOL) withContentsFunction:(void (*)(const void* bytes, size_t rowBytes, CGSize size, void* context)) function
+	context:(void*) context;
+#ifdef __BLOCKS__
+// The same with a block.
 -(BOOL) withContents:(void (^)(const void* bytes, size_t rowBytes, CGSize size)) block;
+#endif
 
 // Used, for example, by CGWindowContextCreate()
 -(void*) nativeWindow;

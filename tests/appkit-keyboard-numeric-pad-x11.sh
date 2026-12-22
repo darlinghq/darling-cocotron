@@ -27,8 +27,9 @@ xdotool windowactivate --sync "$win" 2>/dev/null
 xdotool windowfocus --sync "$win" 2>/dev/null
 sleep 0.4
 
-# keypad +, keypad 1 (KP_End with Num Lock off), keypad =, left arrow, 1 and = of the main block, q
-for code in 86 87 125 113 10 21 24; do
+# keypad +, keypad 1 (KP_End with Num Lock off), keypad =, left arrow, 1 and = of the main block, q (24),
+# keypad Enter (104) before it
+for code in 86 87 125 113 10 21 104 24; do
     K 150 $code:1 $code:0
     sleep 0.3
 done

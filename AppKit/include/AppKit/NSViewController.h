@@ -89,6 +89,10 @@ typedef NS_OPTIONS(NSUInteger, NSViewControllerTransitionOptions) {
 // owner calls it.
 - (void) updateViewConstraints API_AVAILABLE(macos(10.10));
 
+// Sent immediately before and after -[NSView layout] on the controller's view.
+- (void) viewWillLayout API_AVAILABLE(macos(10.10));
+- (void) viewDidLayout API_AVAILABLE(macos(10.10));
+
 - (void) discardEditing;
 
 - (BOOL) commitEditing;

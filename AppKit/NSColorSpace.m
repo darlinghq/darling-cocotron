@@ -20,6 +20,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSColorSpace.h>
 #import <Foundation/NSRaise.h>
 #import <dispatch/dispatch.h>
+#include <pthread.h>
 
 // not sure where these belong
 NSString *const _NSColorCoreUICatalogMainBundleID =
@@ -49,15 +50,21 @@ NSString *const _NSColorCoreUICatalogNamePrefix =
 
 + (NSColorSpace *) extendedSRGBColorSpace {
     static NSColorSpace *shared = nil;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
+    static BOOL made;
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+
+    // made once, by the class first asked
+    pthread_mutex_lock(&lock);
+    if (!made) {
+      made = YES;
       CGColorSpaceRef space =
               CGColorSpaceCreateWithName(kCGColorSpaceExtendedSRGB);
       if (space != NULL) {
           shared = [[self alloc] initWithCGColorSpace: space];
           CGColorSpaceRelease(space);
       }
-    });
+    }
+    pthread_mutex_unlock(&lock);
     return shared;
 }
 

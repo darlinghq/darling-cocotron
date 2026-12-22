@@ -7,6 +7,13 @@ if(NOT CMAKE_BUILD_TYPE)
 	add_compile_options(-O2)
 endif()
 
+# The ppc slices of the frameworks below AppKit that declare their API in AppKit's headers (CoreAutoLayout,
+# CollectionViewCore) read them from this copy (see darling_ppc_mirror()).
+if (DARLING_PPC)
+	darling_ppc_mirror(appkit_headers_ppc_mirror_target "${CMAKE_CURRENT_SOURCE_DIR}/AppKit/include"
+		"${CMAKE_BINARY_DIR}/src/external/cocotron/ppc-mirror/appkit-include")
+endif ()
+
 add_subdirectory(CoreGraphics)
 # Foundation re-exports CoreAutoLayout, so the top-level build adds it with Foundation (also without the GUI
 # components); this covers builds that configure cocotron on its own.

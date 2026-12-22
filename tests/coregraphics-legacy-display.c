@@ -130,6 +130,37 @@ int main(void) {
     CGPaletteRelease(palette);
     CHECK(38, CGPaletteCreateWithDisplay(display) == NULL);
 
+    // Every mode of the legacy list carries the IOKit flags: valid, safe and always shown (kDisplayModeValidFlag 1,
+    // kDisplayModeSafeFlag 2, kDisplayModeDefaultFlag 4, kDisplayModeAlwaysShowFlag 8), and the default mode, which is the
+    // current one here, also the default flag. The machine with a single mode reported 0xF for it (macOS 26.7.3 x86_64);
+    // that only the default mode carries the default flag is an inference. CGDisplayModeGetIOFlags agrees.
+    CFIndex defaults = 0;
+    for (CFIndex i = 0; i < CFArrayGetCount(modes); i++) {
+        long flags = number(CFArrayGetValueAtIndex(modes, i), kCGDisplayIOFlags, &found);
+        CHECK(39, found && (flags & 0xB) == 0xB);
+        if (flags & 4)
+            defaults++;
+        if (number(CFArrayGetValueAtIndex(modes, i), kCGDisplayMode, &found) == number(current, kCGDisplayMode, &found))
+            CHECK(42, (flags & 4) != 0);
+    }
+    CHECK(43, defaults == 1);
+    if (CFArrayGetCount(modes) == 1)
+        CHECK(44, number(current, kCGDisplayIOFlags, &found) == 0xF && found);
+    CFArrayRef all = CGDisplayCopyAllDisplayModes(display, NULL);
+    CHECK(40, all != NULL && CFArrayGetCount(all) >= 1);
+    defaults = 0;
+    for (CFIndex i = 0; i < CFArrayGetCount(all); i++) {
+        uint32_t flags = CGDisplayModeGetIOFlags((CGDisplayModeRef) CFArrayGetValueAtIndex(all, i));
+        CHECK(41, (flags & 0xB) == 0xB);
+        if (flags & 4)
+            defaults++;
+    }
+    CHECK(45, defaults == 1);
+    CGDisplayModeRef currentModern = CGDisplayCopyDisplayMode(display);
+    CHECK(46, currentModern != NULL && (CGDisplayModeGetIOFlags(currentModern) & 0xF) == 0xF);
+    CGDisplayModeRelease(currentModern);
+    CFRelease(all);
+
     printf("PASS\n");
     return 0;
 }

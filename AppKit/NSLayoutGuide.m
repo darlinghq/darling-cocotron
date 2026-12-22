@@ -43,7 +43,9 @@
     if (self) {
         if ([coder allowsKeyedCoding]) {
             _frame = [coder decodeRectForKey: @"NSFrame"];
-            _identifier = [[coder decodeObjectForKey: @"NSUserInterfaceItemIdentifier"] copy];
+            // Observed on macOS 26.1: an archived layout guide keeps its identifier under NSLayoutGuideIdentifier.
+            // Test: tests/appkit-nib-view-layout-guides.m
+            _identifier = [[coder decodeObjectForKey: @"NSLayoutGuideIdentifier"] copy];
         } else {
             _frame = NSZeroRect;
             _identifier = nil;
@@ -56,7 +58,7 @@
 - (void) encodeWithCoder: (NSCoder *) coder {
     if ([coder allowsKeyedCoding]) {
         [coder encodeRect: _frame forKey: @"NSFrame"];
-        [coder encodeObject: _identifier forKey: @"NSUserInterfaceItemIdentifier"];
+        [coder encodeObject: _identifier forKey: @"NSLayoutGuideIdentifier"];
     }
 }
 

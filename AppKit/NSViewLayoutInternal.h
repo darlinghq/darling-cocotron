@@ -23,7 +23,8 @@
 @interface NSView (NSViewLayoutInternal)
 // Sent to a view's superview by -invalidateIntrinsicContentSize. A container
 // that arranges its subviews from their intrinsic sizes without constraints
-// overrides it to arrange them again; the default does nothing.
+// overrides it to arrange them again; the default forwards to the superview so
+// an ancestor container (such as a toolbar item view) hears about descendant changes.
 - (void) _subviewIntrinsicContentSizeDidChange: (NSView *) subview;
 // Sent to a view's superview when the view's content hugging priority changes, for a container
 // that arranges its subviews itself; the default does nothing.
@@ -37,4 +38,13 @@
 // The content hugging priority of a view whose priority was not set: NSLayoutPriorityDefaultLow,
 // unless the class (or its state, as a button's bezel) calls for another one.
 - (NSLayoutPriority) _defaultContentHuggingPriorityForOrientation: (NSLayoutConstraintOrientation) orientation;
+// Sent to a view's superview after a layout pass gave the view a new frame; marks the superview as needing layout.
+- (void) _solverMovedSubview;
+// Layout guides and constraints a view keeps to itself, solved with its public ones but not listed by -layoutGuides
+// or -constraints. Empty by default. Each guide's owningView is the view; each constraint is attached with
+// -_attachToOwner: (active, owned by the view) and detached by the view with -_detachFromOwner:, never with
+// -removeConstraint:, which ignores constraints -constraints does not list. The view detaches those naming a subview
+// when the subview is removed: -removeFromSuperview deactivates only the constraints -constraints lists.
+- (NSArray *) _layoutEngineGuides;
+- (NSArray *) _layoutEngineConstraints;
 @end

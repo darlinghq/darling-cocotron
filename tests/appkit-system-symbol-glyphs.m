@@ -50,6 +50,10 @@ static BOOL clearAround(NSBitmapImageRep *rep, int x, int y) {
     return YES;
 }
 
+static BOOL clearAt(NSBitmapImageRep *rep, int x, int y) {
+    return [rep bitmapData][y * [rep bytesPerRow] + x * 4 + 3] <= 40;
+}
+
 static BOOL sameBitmap(NSBitmapImageRep *a, NSBitmapImageRep *b) {
     return a != nil && b != nil && memcmp([a bitmapData], [b bitmapData], 32 * [a bytesPerRow]) == 0;
 }
@@ -120,6 +124,8 @@ int main(void) {
         CHECK(clearAround(terminal, 16, 8));
         CHECK(clearAround(terminal, 23, 14));
         CHECK(sameBitmap(terminal, render(@"apple.terminal")));
+        // Adwaita has no filled terminal, so terminal.fill is drawn with the same icon.
+        CHECK(sameBitmap(terminal, render(@"terminal.fill")));
     }
 
     // Darling's own drawings of names an application asks for (not Apple's artwork, not an observation of it).
@@ -160,10 +166,16 @@ int main(void) {
     // Names Darling draws itself for an application that asks for them (not Apple's artwork). Each row lists the
     // points where the 32 x 32 bitmap has ink, then the points where it has none (the drawing is inset by three
     // pixels); coordinates are (x, y) from the top left.
+    // checklist, tablecells, tablecells.badge.ellipsis and waveform were observed to give a non-nil template image
+    // on macOS 26.1 (arm64), where an unknown name gives nil. Their points are taken from 16 x 16 alpha maps of those
+    // images (a map cell is 2 x 2 pixels of this bitmap): an ink point is one whose 5 x 5 block touches a cell with
+    // alpha above 100, a clear point one whose 3 x 3 block touches only clear cells. The clear points also keep one
+    // pixel from any ink of Darling's own drawing. The ellipsis dots are too small at this size for a clear point, so
+    // they are not tested.
     static const struct {
         const char *name;
         int inkCount, clearCount;
-        int points[8][2];
+        int points[11][2];
     } shapes[] = {
         { "inset.filled.righthalf.rectangle", 2, 1, { {24, 16}, {4, 16}, {10, 16} } },
         { "inset.filled.bottomhalf.rectangle", 2, 1, { {16, 23}, {16, 4}, {16, 9} } },
@@ -199,6 +211,34 @@ int main(void) {
         { "checkmark.seal", 3, 2, { {4, 16}, {28, 16}, {18, 16}, {4, 4}, {22, 22} } },
         { "xmark.diamond", 3, 2, { {16, 4}, {16, 16}, {12, 12}, {6, 6}, {26, 26} } },
         { "xmark.seal", 3, 2, { {4, 16}, {16, 16}, {12, 12}, {4, 4}, {16, 8} } },
+        { "macwindow", 3, 2, { {16, 10}, {3, 20}, {16, 28}, {16, 20}, {8, 6} } },
+        { "tray", 4, 3, { {16, 26}, {3, 22}, {16, 20}, {16, 7}, {16, 12}, {8, 22}, {4, 4} } },
+        { "archivebox", 5, 3, { {16, 5}, {16, 18}, {16, 26}, {16, 13}, {5, 22}, {16, 9}, {16, 22}, {16, 30} } },
+        { "bolt", 2, 5, { {16, 16}, {14, 25}, {4, 4}, {28, 28}, {5, 24}, {11, 8}, {22, 24} } },
+        { "creditcard", 3, 3, { {16, 13}, {4, 16}, {8, 21}, {22, 19}, {16, 3}, {16, 17} } },
+        { "chart.bar", 5, 3, { {16, 17}, {8, 21}, {24, 20}, {16, 27}, {16, 10}, {8, 8}, {24, 8}, {8, 14} } },
+        { "camera.viewfinder", 6, 3, { {3, 3}, {28, 28}, {28, 3}, {3, 28}, {20, 16}, {16, 11}, {16, 16}, {16, 5}, {8, 16} } },
+        { "playpause", 3, 4, { {7, 16}, {20, 16}, {27, 16}, {24, 3}, {3, 3}, {11, 26}, {11, 5} } },
+        { "appearance", 3, 4, { {24, 16}, {3, 16}, {16, 3}, {8, 16}, {28, 28}, {25, 2}, {13, 7} } },
+        { "arrow.right.and.smalltarget", 4, 6, { {8, 16}, {24, 16}, {21, 10}, {16, 16}, {16, 6}, {16, 26}, {24, 26}, {4, 8}, {16, 11}, {28, 23} } },
+        { "bolt.horizontal", 3, 6, { {16, 15}, {8, 17}, {20, 14}, {4, 4}, {28, 28}, {8, 10}, {24, 22}, {13, 7}, {28, 17} } },
+        { "bubbles.and.sparkles", 6, 5, { {10, 2}, {3, 12}, {10, 22}, {25, 7}, {25, 19}, {7, 26}, {10, 12}, {14, 28}, {26, 2}, {22, 2}, {15, 6} } },
+        { "car", 4, 7, { {16, 7}, {3, 17}, {10, 24}, {22, 24}, {16, 12}, {4, 6}, {16, 28}, {16, 17}, {8, 4}, {13, 11}, {8, 5} } },
+        { "character.textbox", 4, 3, { {16, 5}, {11, 19}, {20, 12}, {20, 18}, {6, 12}, {23, 9}, {4, 2} } },
+        { "doc.text.magnifyingglass", 4, 6, { {3, 12}, {8, 9}, {8, 14}, {26, 18}, {10, 20}, {24, 5}, {8, 29}, {24, 4}, {6, 6}, {12, 6} } },
+        { "document.viewfinder.fill", 4, 6, { {3, 3}, {28, 28}, {16, 16}, {16, 12}, {16, 4}, {4, 16}, {8, 8}, {27, 16}, {25, 25}, {6, 6} } },
+        { "filemenu.and.selection", 5, 5, { {16, 3}, {3, 16}, {16, 9}, {16, 13}, {16, 20}, {16, 16}, {24, 13}, {24, 16}, {1, 1}, {7, 6} } },
+        { "memorychip", 4, 6, { {8, 16}, {12, 4}, {3, 12}, {26, 18}, {16, 16}, {16, 12}, {23, 4}, {4, 4}, {11, 11}, {9, 2} } },
+        { "metal", 4, 6, { {4, 16}, {10, 15}, {16, 14}, {16, 3}, {14, 22}, {16, 22}, {2, 2}, {16, 9}, {18, 8}, {7, 2} } },
+        { "paintbrush.pointed", 4, 7, { {14, 18}, {24, 6}, {8, 24}, {28, 3}, {4, 4}, {28, 28}, {8, 8}, {24, 24}, {26, 16}, {3, 23}, {19, 21} } },
+        { "radar", 3, 3, { {3, 16}, {16, 28}, {22, 10}, {6, 16}, {15, 25}, {28, 28} } },
+        { "slider.horizontal.below.square.fill.and.square", 4, 5, { {8, 10}, {28, 10}, {10, 22}, {16, 22}, {24, 10}, {22, 10}, {16, 28}, {16, 26}, {25, 12} } },
+        { "square.resize", 4, 5, { {16, 16}, {3, 16}, {20, 12}, {10, 20}, {8, 8}, {24, 24}, {7, 6}, {12, 12}, {24, 7} } },
+        { "switch.2", 4, 6, { {3, 8}, {24, 8}, {6, 24}, {16, 13}, {10, 8}, {18, 24}, {16, 10}, {30, 30}, {7, 7}, {17, 6} } },
+        { "checklist", 3, 2, { {22, 8}, {22, 23}, {4, 24}, {22, 16}, {26, 28} } },
+        { "tablecells", 3, 2, { {16, 16}, {8, 12}, {3, 16}, {9, 16}, {22, 7} } },
+        { "waveform", 3, 2, { {13, 16}, {13, 5}, {21, 9}, {5, 5}, {17, 27} } },
+        { "tablecells.badge.ellipsis", 3, 3, { {3, 12}, {13, 8}, {23, 27}, {28, 4}, {8, 29}, {8, 21} } },
     };
     for (size_t i = 0; i < sizeof(shapes) / sizeof(shapes[0]); i++) {
         NSBitmapImageRep *rep = render([NSString stringWithUTF8String: shapes[i].name]);
@@ -221,7 +261,7 @@ int main(void) {
     static const struct {
         const char *name;
         int inkCount, clearCount;
-        int points[6][2];
+        int points[8][2];
     } adwaitaShapes[] = {
         { "checkmark.square", 1, 1, { {16, 2}, {8, 8} } },                                  // checkbox-checked
         { "clock", 3, 2, { {16, 2}, {18, 16}, {10, 11}, {20, 22}, {2, 2} } },               // preferences-system-time
@@ -235,6 +275,10 @@ int main(void) {
         { "target", 3, 2, { {16, 15}, {2, 15}, {16, 2}, {16, 10}, {4, 4} } },               // find-location
         { "lock.open", 3, 3, { {16, 24}, {10, 6}, {21, 12}, {16, 8}, {4, 8}, {10, 13} } },  // changes-allow
         { "document", 3, 2, { {5, 16}, {27, 16}, {16, 28}, {16, 16}, {28, 4} } },           // text-x-generic
+        { "shippingbox", 4, 3, { {16, 9}, {3, 16}, {16, 28}, {16, 12}, {9, 9}, {22, 17}, {16, 23} } }, // package-x-generic
+        { "finder", 6, 0, { {16, 3}, {3, 16}, {28, 16}, {16, 9}, {16, 19}, {16, 29} } },             // system-file-manager
+        { "appstore", 3, 3, { {16, 20}, {12, 8}, {20, 14}, {16, 4}, {3, 20}, {26, 8} } },              // system-software-install
+        { "arrow.down.left.and.arrow.up.right", 4, 3, { {28, 2}, {3, 28}, {22, 10}, {10, 22}, {16, 16}, {4, 4}, {28, 28} } }, // view-fullscreen
     };
     for (size_t i = 0; i < sizeof(adwaitaShapes) / sizeof(adwaitaShapes[0]); i++) {
         NSBitmapImageRep *rep = render([NSString stringWithUTF8String: adwaitaShapes[i].name]);
@@ -258,6 +302,10 @@ int main(void) {
     CHECK(!sameBitmap(render(@"arrow.up.circle"), render(@"arrow.up.circle.dotted")));
     CHECK(!sameBitmap(render(@"arrow.down.circle"), render(@"arrow.down.circle.dotted")));
     CHECK(!sameBitmap(render(@"folder.fill"), render(@"folder")));
+    // The file manager icon has narrow gaps between its drawers: check single pixels there.
+    NSBitmapImageRep *finder = render(@"finder");
+    CHECK(finder != nil && clearAt(finder, 16, 7) && clearAt(finder, 16, 17) && clearAt(finder, 6, 12));
+    CHECK(sameBitmap(render(@"appstore.app.fill"), render(@"appstore")));
 
     // Each name below is drawn with the same glyph as the existing name listed beside it. macwindow.badge.plus has
     // none to compare with and is only checked to give an image.
@@ -269,10 +317,12 @@ int main(void) {
         { "list.dash", "list" }, { "pause.fill", "pause" }, { "play.fill", "play" }, { "stop.fill", "stop" },
         { "doc.badge.plus", "doc" }, { "line.3.horizontal.decrease.circle", "line.3.horizontal.decrease" },
         { "macwindow.badge.plus", NULL },
+        { "magnifyingglass.circle", "magnifyingglass" },
         { "eye", "eyeglasses" }, { "arrow.up.forward.square", "arrow.up.right.square" },
         { "arrow.up.forward.app.fill", "arrow.up.forward.app" }, { "gearshape.2", "gearshape" },
         { "chevron.compact.right", "chevron.right" }, { "arrow.trianglehead.2.clockwise.rotate.90", "arrow.clockwise" },
         { "square.and.arrow.down", "tray.and.arrow.down" }, { "text.book.closed", "book.closed" },
+        { "slider.horizontal.below.square.filled.and.square", "slider.horizontal.below.square.fill.and.square" },
     };
     for (size_t i = 0; i < sizeof(variants) / sizeof(variants[0]); i++) {
         NSBitmapImageRep *named = render([NSString stringWithUTF8String: variants[i][0]]);
@@ -283,6 +333,12 @@ int main(void) {
             CHECK(sameBitmap(named, sibling));
         }
     }
+
+    // A search field of an application shows magnifyingglass.circle (a public SF Symbols name) and the Swift initializer
+    // is failable, so nil would be fatal in an application that unwraps it: it is an image, a template one.
+    NSImage *circle = [NSImage imageWithSystemSymbolName: @"magnifyingglass.circle" accessibilityDescription: @"search"];
+    CHECK(circle != nil);
+    CHECK([circle isTemplate]);
 
     [pool release];
     if (failures == 0)

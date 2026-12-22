@@ -32,8 +32,13 @@
 #import <sys/mman.h>
 #include <dispatch/dispatch.h>
 #include <errno.h>
+#include <math.h>
 #include <string.h>
 #include <unistd.h>
+
+static inline CGRect unionDirtyRect(CGRect existing, CGRect added) {
+    return CGRectIsNull(existing) ? added : CGRectUnion(existing, added);
+}
 
 static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPresentBuffer *buffer) {
     if (buffer->buffer != NULL) {
@@ -43,8 +48,10 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
     }
     if (buffer->data != NULL)
         munmap(buffer->data, buffer->size);
+#ifdef WAYLAND_HAS_IOSURFACE
     if (buffer->surface != NULL)
         CFRelease(buffer->surface);
+#endif
     memset(buffer, 0, sizeof(*buffer));
 }
 
@@ -128,6 +135,11 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
         width > INT32_MAX / 4 || height > INT32_MAX / (width * 4) || rowBytes < width * 4)
         return NO;
 
+    BOOL backingReplaced = (_uiBacking == nil || _uiBacking != owner ||
+                            _uiBackingBytes != bytes || _uiBackingWidth != width ||
+                            _uiBackingHeight != height || _uiBackingRowBytes != rowBytes ||
+                            _uiBackingOpaque != opaque);
+
     [owner retain];
     [_uiBacking release];
     _uiBacking = owner;
@@ -137,10 +149,25 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
     _uiBackingRowBytes = rowBytes;
     _uiBackingOpaque = opaque;
 
-    CGRect part = CGRectIntersection(CGRectIntegral(damage), CGRectMake(0, 0, width, height));
-    if (!CGRectIsNull(part) && part.size.width >= 1 && part.size.height >= 1) {
-        _uiBackingDamage = _uiBackingPending ? CGRectUnion(_uiBackingDamage, part) : part;
+    CGRect full = CGRectMake(0, 0, width, height);
+    if (backingReplaced) {
+        for (int i = 0; i < 2; i++)
+            if (_uiBuffers[i].buffer != NULL)
+                _uiBuffers[i].dirty = full;
+        _uiBackingDamage = full;
         _uiBackingPending = YES;
+    } else {
+        CGRect part = CGRectNull;
+        if (isfinite(damage.origin.x) && isfinite(damage.origin.y) &&
+            isfinite(damage.size.width) && isfinite(damage.size.height))
+            part = CGRectIntersection(CGRectIntegral(damage), full);
+        if (!CGRectIsNull(part) && part.size.width >= 1 && part.size.height >= 1) {
+            _uiBackingDamage = _uiBackingPending ? CGRectUnion(_uiBackingDamage, part) : part;
+            _uiBackingPending = YES;
+            for (int i = 0; i < 2; i++)
+                if (_uiBuffers[i].buffer != NULL)
+                    _uiBuffers[i].dirty = unionDirtyRect(_uiBuffers[i].dirty, part);
+        }
     }
     [self presentBackingIfPossible];
     return YES;
@@ -192,8 +219,7 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
 - (void) commitToplevelStateChanges {
     if (!_ui || _surface == NULL || !_shown || _role == CGSWaylandRoleNone || !_uiConfigureApplied)
         return;
-    union wl_argument none[1] = {{.o = NULL}};
-    WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
+    [self commitUISurface];
     [_waylandConnection flush];
 }
 
@@ -206,7 +232,7 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
     WaylandRenderManager *render = [_waylandConnection renderManager];
     for (int i = 0; i < 2; i++) {
         struct CGSWaylandPresentBuffer *buffer = &_uiBuffers[i];
-        // A dma-buf the compositor rejected cannot be attached again; rebuild it as shm.
+        // A dma-buf that can no longer be presented is rebuilt as shm.
         if (buffer->buffer != NULL && [render bufferCreationFailed: buffer->buffer])
             discardBuffer(_waylandConnection, buffer);
         if (buffer->busy) {
@@ -236,6 +262,7 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
     // When the compositor advertised a format/modifier it can import, the pixels live in an IOSurface whose memory the host
     // exports as a dma-buf. The same IOSurface backs every frame of the slot, so GPU contents survive between commits and
     // the CPU view the copy writes to stays coherent. Any step that is not available falls back to wl_shm.
+#ifdef WAYLAND_HAS_IOSURFACE
     uint32_t drmFormat = 0;
     uint64_t modifier = 0;
     BOOL needsAlpha = format == WP_SHM_FORMAT_ARGB8888;
@@ -270,7 +297,7 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
                                                                 offset: 0
                                                                 stride: (uint32_t) pitch];
                 if (proxy != NULL) {
-                    // create_immed has no dispatcher of its own. Without explicit synchronization the compositor still
+                    // The buffer has no dispatcher of its own. Without explicit synchronization the compositor still
                     // sends wl_buffer.release, which frees this slot.
                     [_waylandConnection attachDispatcherTo: proxy kind: CGSWaylandObjectPresentBuffer object: self];
                     reusable->buffer = proxy;
@@ -278,12 +305,14 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
                     reusable->width = width;
                     reusable->height = height;
                     reusable->format = format;
+                    reusable->dirty = CGRectMake(0, 0, width, height);
                     return reusable;
                 }
                 CFRelease(surface);
             }
         }
     }
+#endif
 
     if (_waylandConnection->_shm == NULL)
         return NULL;
@@ -330,6 +359,7 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
     reusable->width = width;
     reusable->height = height;
     reusable->format = format;
+    reusable->dirty = CGRectMake(0, 0, width, height);
     return reusable;
 }
 
@@ -375,10 +405,21 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
     if (!waiting || _uiReleasePollPending)
         return;
     _uiReleasePollPending = YES;
+#if __BLOCKS__
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-        self->_uiReleasePollPending = NO;
-        [self presentBackingIfPossible];
+        [self releasePollExpired];
     });
+#else
+    [self performSelector: @selector(releasePollExpired)
+               withObject: nil
+               afterDelay: 0.004
+                  inModes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+#endif
+}
+
+- (void) releasePollExpired {
+    _uiReleasePollPending = NO;
+    [self presentBackingIfPossible];
 }
 
 // Copies the backing into a buffer and commits it, at most once per frame callback, and only while the window is ready: shown,
@@ -405,20 +446,54 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
         return;
     }
 
-    // Both start with the top row. An IOSurface's stride can differ from the tight shm stride.
-    if (buffer->surface != NULL) {
-        if (IOSurfaceLock(buffer->surface, 0, NULL) != kIOSurfaceSuccess)
-            return;
-        uint8_t *destination = (uint8_t *) IOSurfaceGetBaseAddressOfPlane(buffer->surface, 0);
-        size_t destinationStride = IOSurfaceGetBytesPerRowOfPlane(buffer->surface, 0);
-        if (destination != NULL && destinationStride >= width * 4) {
-            for (size_t row = 0; row < height; row++)
-                memcpy(destination + row * destinationStride, pixels + row * sourceStride, width * 4);
+    CGRect full = CGRectMake(0, 0, width, height);
+    CGRect copyRect = CGRectIsNull(buffer->dirty) ? CGRectNull : CGRectIntersection(CGRectIntegral(buffer->dirty), full);
+    if (!CGRectIsNull(copyRect) && !CGRectIsEmpty(copyRect) &&
+        copyRect.origin.x >= 0 && copyRect.origin.y >= 0 &&
+        copyRect.size.width >= 1 && copyRect.size.height >= 1) {
+        size_t x0 = (size_t) copyRect.origin.x;
+        size_t y0 = (size_t) copyRect.origin.y;
+        size_t cw = (size_t) copyRect.size.width;
+        size_t ch = (size_t) copyRect.size.height;
+        if (x0 < width && y0 < height) {
+            if (cw > width - x0)
+                cw = width - x0;
+            if (ch > height - y0)
+                ch = height - y0;
+            size_t xOffset = x0 * 4;
+            size_t rowCopyBytes = cw * 4;
+            BOOL copied = NO;
+            // Both start with the top row. An IOSurface's stride can differ from the tight shm stride.
+#ifdef WAYLAND_HAS_IOSURFACE
+            if (buffer->surface != NULL) {
+                if (IOSurfaceLock(buffer->surface, 0, NULL) != kIOSurfaceSuccess)
+                    return;
+                uint8_t *destination = (uint8_t *) IOSurfaceGetBaseAddressOfPlane(buffer->surface, 0);
+                size_t destinationStride = IOSurfaceGetBytesPerRowOfPlane(buffer->surface, 0);
+                if (destination != NULL && destinationStride >= width * 4) {
+                    for (size_t row = y0; row < y0 + ch; row++)
+                        memcpy(destination + row * destinationStride + xOffset,
+                               pixels + row * sourceStride + xOffset, rowCopyBytes);
+                    copied = YES;
+                }
+                IOSurfaceUnlock(buffer->surface, 0, NULL);
+            } else
+#endif
+            {
+                size_t destinationStride = width * 4;
+                for (size_t row = y0; row < y0 + ch; row++)
+                    memcpy((uint8_t *) buffer->data + row * destinationStride + xOffset,
+                           pixels + row * sourceStride + xOffset, rowCopyBytes);
+                copied = YES;
+            }
+            if (!copied)
+                return;
+            buffer->dirty = CGRectNull;
+        } else {
+            buffer->dirty = CGRectNull;
         }
-        IOSurfaceUnlock(buffer->surface, 0, NULL);
     } else {
-        for (size_t row = 0; row < height; row++)
-            memcpy((uint8_t *) buffer->data + row * width * 4, pixels + row * sourceStride, width * 4);
+        buffer->dirty = CGRectNull;
     }
 
     uint32_t compositorVersion = WL.wl_proxy_get_version(_waylandConnection->_compositor);
@@ -437,9 +512,12 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
 
     union wl_argument damage[4] = {{.i = 0}, {.i = 0}, {.i = logicalWidth}, {.i = logicalHeight}};
     if (compositorVersion >= 4) {
-        CGRect part = CGRectIntersection(_uiBackingDamage, CGRectMake(0, 0, width, height));
-        if (CGRectIsNull(part))
-            part = CGRectMake(0, 0, width, height);
+        CGRect part = full;
+        if (CGSizeEqualToSize(_uiCommittedSize, CGSizeMake(logicalWidth, logicalHeight))) {
+            part = CGRectIntersection(_uiBackingDamage, full);
+            if (CGRectIsNull(part) || part.size.width < 1 || part.size.height < 1)
+                part = full;
+        }
         damage[0].i = (int32_t) part.origin.x;
         damage[1].i = (int32_t) part.origin.y;
         damage[2].i = (int32_t) part.size.width;
@@ -450,10 +528,10 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
     _uiCommittedSize = CGSizeMake(logicalWidth, logicalHeight);
     _uiFrameCallback = [self newFrameCallback];
 
+    [self updateWindowGeometryForSize: _uiCommittedSize];
     // fifo (and explicit sync for a dma-buf buffer, if one was attached) must be set before commit.
     buffer->explicitSync = [[_waylandConnection renderManager] beginFrameForSurface: _surface buffer: buffer->buffer];
-    union wl_argument none[1] = {{.o = NULL}};
-    WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
+    [self commitUISurface];
     buffer->busy = YES;
     _uiBackingPending = NO;
     _uiBackingDamage = CGRectNull;

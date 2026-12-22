@@ -145,6 +145,7 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     _eglWindow = WL.wl_egl_window_create((struct wl_surface *) _surface, 1, 1);
     if (!_eglWindow) { [self release]; return nil; }
     _drawablePixelSize = CGSizeMake(1, 1);
+    WaylandViewportTrackerInit(&_viewportTracker, 0, 0);
     [self ensureColorObjects];
     [parent addSubwindow: self];
     [self updateGeometry];
@@ -157,9 +158,29 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     }
 }
 - (void) dealloc {
-    for (CAMetalLayer *layer in [[_metalSurfaces keyEnumerator] allObjects])
-        [self destroyMetalSurfaceForLayer: layer];
-    [_metalSurfaces release];
+    NSMutableArray *surfaces = nil;
+    @synchronized(self) {
+        surfaces = _ownedMetalSurfaces;
+        _ownedMetalSurfaces = nil;
+        [_metalSurfaces release];
+        _metalSurfaces = nil;
+    }
+    for (WaylandMetalSurface *metal in surfaces) {
+        if (metal->viewport) {
+            request(metal->viewport, WP_VIEWPORT_DESTROY, WL_MARSHAL_FLAG_DESTROY);
+            metal->viewport = NULL;
+        }
+        if (metal->subsurface) {
+            request(metal->subsurface, WP_SUBSURFACE_DESTROY, WL_MARSHAL_FLAG_DESTROY);
+            metal->subsurface = NULL;
+        }
+        if (metal->surface) {
+            request(metal->surface, WP_SURFACE_DESTROY, WL_MARSHAL_FLAG_DESTROY);
+            metal->surface = NULL;
+        }
+        metal->layer = nil;
+    }
+    [surfaces release];
     [_edrLayers release];
     [self destroyColorObjects];
     [_parent removeSubwindow: self];
@@ -183,10 +204,11 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     _preferredScale120 = scale120; _needsScaleRedraw = YES; _scaleRedrawRequested = NO;
     if (_scaleUpdatePending) return;
     _scaleUpdatePending = YES;
-    [[_parent waylandDisplay] performAfterDispatch: ^{
-        self->_scaleUpdatePending = NO;
-        if (![self->_parent isInvalidated]) [self updateGeometry];
-    }];
+    [[_parent waylandDisplay] performAfterDispatchTarget: self action: @selector(scaleUpdateDeferred) object: nil other: nil];
+}
+- (void) scaleUpdateDeferred {
+    _scaleUpdatePending = NO;
+    if (![_parent isInvalidated]) [self updateGeometry];
 }
 - (CGSize) drawablePixelSize { return _drawablePixelSize; }
 - (void) updateGeometry {
@@ -222,14 +244,15 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     _fullRect = full;
     _pendingRect = crop;
     [self applyOpaqueRegion];
-    if (_viewport) {
-        // EGL can swap a backbuffer allocated before this resize. Clear the old
-        // crop before its implicit commit, then crop the actual buffer in flush.
-        unsetViewportSource(_viewport);
-    }
     if ([_parent waylandDisplay]->_compositorVersion >= 3) {
         union wl_argument scaling[] = {{.i = _viewport ? 1 : scale}};
         WaylandMarshal(_surface, WP_SURFACE_SET_BUFFER_SCALE, NULL, 0, scaling);
+        _surfaceStatePending = YES;
+    }
+    if (_viewport && WaylandViewportTrackerOnResize(&_viewportTracker, width, height)) {
+        // EGL can swap a pre-resize backbuffer smaller than the last committed crop.
+        unsetViewportSource(_viewport);
+        WaylandViewportTrackerMarkUnset(&_viewportTracker);
     }
     CGSize pixels = CGSizeMake(width, height);
     if (!CGSizeEqualToSize(pixels, _drawablePixelSize)) {
@@ -261,6 +284,7 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     }
     union wl_argument set[1] = {{.o = (struct wl_object *) region}};
     WaylandMarshal(_surface, WP_SURFACE_SET_OPAQUE_REGION, NULL, 0, set);
+    _surfaceStatePending = YES;
     if (region != NULL)
         request(region, WP_REGION_DESTROY, WL_MARSHAL_FLAG_DESTROY);
 }
@@ -335,6 +359,7 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
          renderingIntent: WP_COLOR_RENDER_INTENT_PERCEPTUAL
               hdrMetadata: &metadata
                 onSurface: _colorSurface];
+    _surfaceStatePending = YES;
     CGColorSpaceRelease(space);
 }
 
@@ -371,15 +396,15 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
 // state owned by the main thread, so a swap on another thread asks the main thread to do it.
 // Requests made before the main thread gets to it are merged; it presents the latest
 // geometry, and the parent's commit applies the newest cached buffer.
-- (void) flush {
-    if (![NSThread isMainThread]) {
-        if (__atomic_exchange_n(&_flushPending, 1, __ATOMIC_ACQ_REL)) return;
-        [self retain];
-        [self performSelectorOnMainThread: @selector(flushOnMainThread) withObject: nil waitUntilDone: NO
-                                    modes: [NSArray arrayWithObject: (NSString *) kCFRunLoopCommonModes]];
-        return;
-    }
-    if (!_visible || _clipped || !_eglWindow || [_parent isInvalidated]) return;
+- (BOOL) prepareForParentCommitNeedTrailingUnset: (BOOL *) needsTrailingUnset {
+    if (needsTrailingUnset)
+        *needsTrailingUnset = NO;
+    if (!_visible || _clipped || !_eglWindow || [_parent isInvalidated])
+        return NO;
+    struct wl_proxy *parentSurface = [_parent ensureSurface];
+    if (!parentSurface)
+        return NO;
+    int trailingUnset = 0;
     if (_viewport) {
         int width, height;
         WL.wl_egl_window_get_attached_size(_eglWindow, &width, &height);
@@ -392,17 +417,22 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
                 (int32_t)(CGRectGetMaxY(_pendingRect) - _fullRect.origin.y), &y, &h)) {
             NSLog(@"Cannot crop Wayland drawable with attached size %dx%d", width, height);
             [self removeRole];
-            return;
+            return NO;
         }
-        union wl_argument source[] = {{.f = x}, {.f = y}, {.f = w}, {.f = h}};
-        WaylandMarshal(_viewport, WP_VIEWPORT_SET_SOURCE, NULL, 0, source);
-        union wl_argument destination[] = {{.i = (int)_pendingRect.size.width},
-                                          {.i = (int)_pendingRect.size.height}};
-        WaylandMarshal(_viewport, WP_VIEWPORT_SET_DESTINATION, NULL, 0, destination);
-        request(_surface, WP_SURFACE_COMMIT, 0);
+        int needsCommit = 0;
+        WaylandViewportTrackerOnFlush(&_viewportTracker, width, height,
+            x, y, w, h, (int32_t)_pendingRect.size.width, (int32_t)_pendingRect.size.height,
+            _surfaceStatePending ? 1 : 0, &needsCommit, &trailingUnset);
+        if (needsCommit) {
+            union wl_argument source[] = {{.f = x}, {.f = y}, {.f = w}, {.f = h}};
+            WaylandMarshal(_viewport, WP_VIEWPORT_SET_SOURCE, NULL, 0, source);
+            union wl_argument destination[] = {{.i = (int)_pendingRect.size.width},
+                                              {.i = (int)_pendingRect.size.height}};
+            WaylandMarshal(_viewport, WP_VIEWPORT_SET_DESTINATION, NULL, 0, destination);
+            request(_surface, WP_SURFACE_COMMIT, 0);
+        }
     }
-    struct wl_proxy *parentSurface = [_parent ensureSurface];
-    if (!parentSurface) return;
+    _surfaceStatePending = NO;
     if (!_subsurface) {
         union wl_argument args[] = {{.o = NULL}, {.o = (struct wl_object *)_surface},
                                     {.o = (struct wl_object *)parentSurface}};
@@ -413,22 +443,58 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     }
     union wl_argument position[] = {{.i = (int)_pendingRect.origin.x}, {.i = (int)_pendingRect.origin.y}};
     WaylandMarshal(_subsurface, WP_SUBSURFACE_SET_POSITION, NULL, 0, position);
-    [_parent stackSubwindows];
-    request(parentSurface, WP_SURFACE_COMMIT, 0);
     _presentedRect = _pendingRect;
-    // A later swap may attach the resized backbuffer without another geometry
-    // update. Leave source unset pending for that implicit child commit.
-    if (_viewport) unsetViewportSource(_viewport);
     // The caller invokes flush only after a successful drawable swap. A queued
     // preference still needs its geometry/redraw pass; don't consume it here.
     if (!_scaleUpdatePending) _needsScaleRedraw = NO;
     _scaleRedrawRequested = NO;
+    if (needsTrailingUnset)
+        *needsTrailingUnset = trailingUnset != 0;
+    return YES;
+}
+
+- (void) completeAfterParentCommit: (BOOL) needsTrailingUnset {
+    if (needsTrailingUnset && _viewport) {
+        // While a smaller pre-resize backbuffer can still swap, leave source unset
+        // pending for EGL's implicit child commit after the parent commits this crop.
+        unsetViewportSource(_viewport);
+        WaylandViewportTrackerMarkUnset(&_viewportTracker);
+    }
+}
+
+// Only drains queued off-thread swaps (_flushPending): steady-state swaps keep
+// sourceUnsetPending == 0, while pre-convergence shrinks still arm unset for safety.
+- (BOOL) flushPendingBeforeParentCommitNeedTrailingUnset: (BOOL *) needsTrailingUnset {
+    if (!__atomic_exchange_n(&_flushPending, 0, __ATOMIC_ACQ_REL))
+        return NO;
+    return [self prepareForParentCommitNeedTrailingUnset: needsTrailingUnset];
+}
+
+- (void) commitOnMainThread {
+    BOOL needsTrailingUnset = NO;
+    if (![self prepareForParentCommitNeedTrailingUnset: &needsTrailingUnset])
+        return;
+    struct wl_proxy *parentSurface = [_parent ensureSurface];
+    [_parent commitParentSurface: parentSurface];
+    [self completeAfterParentCommit: needsTrailingUnset];
     [[_parent waylandDisplay] flush];
 }
 
-- (void) flushOnMainThread {
+- (void) flush {
+    if (![NSThread isMainThread]) {
+        if (__atomic_exchange_n(&_flushPending, 1, __ATOMIC_ACQ_REL)) return;
+        [self retain];
+        [self performSelectorOnMainThread: @selector(flushOnMainThread) withObject: nil waitUntilDone: NO
+                                    modes: [NSArray arrayWithObject: (NSString *) kCFRunLoopCommonModes]];
+        return;
+    }
     __atomic_store_n(&_flushPending, 0, __ATOMIC_RELEASE);
-    [self flush];
+    [self commitOnMainThread];
+}
+
+- (void) flushOnMainThread {
+    if (__atomic_exchange_n(&_flushPending, 0, __ATOMIC_ACQ_REL))
+        [self commitOnMainThread];
     [self release];
 }
 
@@ -447,6 +513,8 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
 
 - (void) placeMetalSurface: (WaylandMetalSurface *) metal frame: (CGRect) frame {
     metal->frame = frame;
+    if ([_parent isInvalidated])
+        return;
     if (metal->subsurface) {
         NSPoint offset = [_parent contentOffset];
         CGRect inParent = CGRectOffset(frame, _frame.origin.x, _frame.origin.y);
@@ -467,10 +535,9 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
         WaylandMarshal(metal->surface, WP_SURFACE_SET_BUFFER_SCALE, NULL, 0, scaling);
     }
     // the position and the stacking apply with the parent's commit
-    [_parent stackSubwindows];
     struct wl_proxy *parentSurface = [_parent ensureSurface];
     if (parentSurface)
-        request(parentSurface, WP_SURFACE_COMMIT, 0);
+        [_parent commitParentSurface: parentSurface];
     [display flush];
 }
 
@@ -488,6 +555,8 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
 // is destroyed (unmapping the surface) while this subwindow is hidden. The surface keeps the
 // last frame it was given, so showing the subwindow again shows it.
 - (void) attachSubsurfaceOfMetalSurface: (WaylandMetalSurface *) metal {
+    if ([_parent isInvalidated])
+        return;
     struct wl_proxy *parentSurface = [_parent ensureSurface];
     WaylandDisplay *display = [_parent waylandDisplay];
     if (metal->subsurface || !parentSurface || !display->_subcompositor)
@@ -502,17 +571,21 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
 
 - (void) detachMetalSubsurfaces {
     BOOL any = NO;
-    for (CAMetalLayer *layer in [[_metalSurfaces keyEnumerator] allObjects]) {
-        WaylandMetalSurface *metal = [_metalSurfaces objectForKey: layer];
-        if (metal->subsurface) {
-            request(metal->subsurface, WP_SUBSURFACE_DESTROY, WL_MARSHAL_FLAG_DESTROY);
-            metal->subsurface = NULL;
-            any = YES;
+    @synchronized(self) {
+        for (CAMetalLayer *layer in [[_metalSurfaces keyEnumerator] allObjects]) {
+            WaylandMetalSurface *metal = [_metalSurfaces objectForKey: layer];
+            if (metal->subsurface) {
+                request(metal->subsurface, WP_SUBSURFACE_DESTROY, WL_MARSHAL_FLAG_DESTROY);
+                metal->subsurface = NULL;
+                any = YES;
+            }
         }
     }
-    struct wl_proxy *parentSurface = [_parent ensureSurface];
-    if (any && parentSurface && ![_parent isInvalidated])
-        request(parentSurface, WP_SURFACE_COMMIT, 0);
+    if (any && ![_parent isInvalidated]) {
+        struct wl_proxy *parentSurface = [_parent ensureSurface];
+        if (parentSurface)
+            [_parent commitParentSurface: parentSurface];
+    }
     [[_parent waylandDisplay] flush];
 }
 
@@ -523,13 +596,18 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
 
 // An EGL child's subsurface is made again by its next swap (see -flush); a Metal layer's at once.
 - (void) parentSurfaceReplaced {
-    if (_visible)
+    if (_visible && ![_parent isInvalidated])
         [self attachMetalSubsurfaces];
 }
 
 - (void) attachMetalSubsurfaces {
-    for (CAMetalLayer *layer in [[_metalSurfaces keyEnumerator] allObjects]) {
-        WaylandMetalSurface *metal = [_metalSurfaces objectForKey: layer];
+    if ([_parent isInvalidated])
+        return;
+    NSArray *list = nil;
+    @synchronized(self) {
+        list = [[_metalSurfaces objectEnumerator] allObjects];
+    }
+    for (WaylandMetalSurface *metal in list) {
         [self attachSubsurfaceOfMetalSurface: metal];
         [self placeMetalSurface: metal frame: metal->frame];
     }
@@ -563,12 +641,14 @@ static NSComparisonResult compareLayerOrder(WaylandMetalSurface *a, WaylandMetal
 // returns the topmost surface.
 - (struct wl_proxy *) stackMetalSurfacesAbove: (struct wl_proxy *) below {
     NSMutableArray *surfaces = [NSMutableArray array];
-    for (CAMetalLayer *layer in [[_metalSurfaces keyEnumerator] allObjects]) {
-        WaylandMetalSurface *metal = [_metalSurfaces objectForKey: layer];
-        if (metal->subsurface)
-            [surfaces addObject: metal];
+    @synchronized(self) {
+        for (CAMetalLayer *layer in [[_metalSurfaces keyEnumerator] allObjects]) {
+            WaylandMetalSurface *metal = [_metalSurfaces objectForKey: layer];
+            if (metal->subsurface && metal->layer != nil)
+                [surfaces addObject: metal];
+        }
+        [surfaces sortUsingFunction: (NSInteger (*)(id, id, void *)) compareLayerOrder context: NULL];
     }
-    [surfaces sortUsingFunction: (NSInteger (*)(id, id, void *)) compareLayerOrder context: NULL];
     for (WaylandMetalSurface *metal in surfaces) {
         union wl_argument args[] = {{.o = (struct wl_object *) below}};
         WaylandMarshal(metal->subsurface, WP_SUBSURFACE_PLACE_ABOVE, NULL, 0, args);
@@ -580,11 +660,18 @@ static NSComparisonResult compareLayerOrder(WaylandMetalSurface *a, WaylandMetal
 - (BOOL) createMetalSurface: (CANativeSurface *) surface
                    forLayer: (CAMetalLayer *) layer
                       frame: (CGRect) frame {
-    if (_metalSurfaces == nil)
-        _metalSurfaces = [[NSMapTable mapTableWithWeakToStrongObjects] retain];
-    WaylandMetalSurface *existing = [_metalSurfaces objectForKey: layer];
-    if (existing != nil)
+    WaylandMetalSurface *existing = nil;
+    @synchronized(self) {
+        if (_metalSurfaces == nil)
+            _metalSurfaces = [[NSMapTable mapTableWithWeakToStrongObjects] retain];
+        if (_ownedMetalSurfaces == nil)
+            _ownedMetalSurfaces = [[NSMutableArray alloc] init];
+        existing = [[_metalSurfaces objectForKey: layer] retain];
+    }
+    if (existing != nil) {
+        [existing release];
         return [self updateMetalSurface: surface forLayer: layer frame: frame];
+    }
     if (!validFrame(frame) || [_parent isInvalidated])
         return NO;
     WaylandDisplay *display = [_parent waylandDisplay];
@@ -596,6 +683,8 @@ static NSComparisonResult compareLayerOrder(WaylandMetalSurface *a, WaylandMetal
     union wl_argument args[3] = {{.o = NULL}};
     metal->surface = WaylandCreateObject(display->_compositor, WP_COMPOSITOR_CREATE_SURFACE,
                                          &wl_surface_interface, args, 0, nil);
+    if (metal->surface == NULL)
+        return NO;
     if (display->_viewporter) {
         args[0].o = NULL; args[1].o = (struct wl_object *) metal->surface;
         metal->viewport = WaylandCreateObject(display->_viewporter, WP_VIEWPORTER_GET_VIEWPORT,
@@ -605,16 +694,21 @@ static NSComparisonResult compareLayerOrder(WaylandMetalSurface *a, WaylandMetal
     args[0].o = NULL;
     struct wl_proxy *region = WaylandCreateObject(display->_compositor, WP_COMPOSITOR_CREATE_REGION,
                                                   &wl_region_interface, args, 0, nil);
-    args[0].o = (struct wl_object *) region;
-    WaylandMarshal(metal->surface, WP_SURFACE_SET_INPUT_REGION, NULL, 0, args);
-    request(region, WP_REGION_DESTROY, WL_MARSHAL_FLAG_DESTROY);
+    if (region != NULL) {
+        args[0].o = (struct wl_object *) region;
+        WaylandMarshal(metal->surface, WP_SURFACE_SET_INPUT_REGION, NULL, 0, args);
+        request(region, WP_REGION_DESTROY, WL_MARSHAL_FLAG_DESTROY);
+    }
     metal->layer = layer;
     static NSUInteger sequence;
     metal->sequence = ++sequence;
     if (_visible)
         [self attachSubsurfaceOfMetalSurface: metal];
 
-    [_metalSurfaces setObject: metal forKey: layer];
+    @synchronized(self) {
+        [_metalSurfaces setObject: metal forKey: layer];
+        [_ownedMetalSurfaces addObject: metal];
+    }
     [self placeMetalSurface: metal frame: frame];
     [self describeMetalSurface: metal frame: frame surface: surface];
     return YES;
@@ -623,27 +717,94 @@ static NSComparisonResult compareLayerOrder(WaylandMetalSurface *a, WaylandMetal
 - (BOOL) updateMetalSurface: (CANativeSurface *) surface
                    forLayer: (CAMetalLayer *) layer
                       frame: (CGRect) frame {
-    WaylandMetalSurface *metal = [_metalSurfaces objectForKey: layer];
-    if (metal == nil || !validFrame(frame))
+    WaylandMetalSurface *metal = nil;
+    @synchronized(self) {
+        metal = [[_metalSurfaces objectForKey: layer] retain];
+    }
+    if (metal == nil || !validFrame(frame) || [_parent isInvalidated]) {
+        [metal release];
         return NO;
+    }
     [self placeMetalSurface: metal frame: frame];
     [self describeMetalSurface: metal frame: frame surface: surface];
+    [metal release];
     return YES;
 }
 
-- (void) destroyMetalSurfaceForLayer: (CAMetalLayer *) layer {
-    WaylandMetalSurface *metal = [[_metalSurfaces objectForKey: layer] retain];
+- (void) clearMetalSurfaceLayer: (CAMetalLayer *) layer {
+    @synchronized(self) {
+        WaylandMetalSurface *metal = [_metalSurfaces objectForKey: layer];
+        if (metal != nil) {
+            metal->layer = nil;
+            [_metalSurfaces removeObjectForKey: layer];
+        }
+    }
+}
+
+- (void) releaseMetalSurface: (CANativeSurface) surface destroySurface: (BOOL) destroyWlSurface {
+    if (surface.kind != CANativeSurfaceKindWayland || surface.surface == NULL)
+        return;
+    WaylandMetalSurface *metal = nil;
+    @synchronized(self) {
+        for (WaylandMetalSurface *candidate in _ownedMetalSurfaces) {
+            if (candidate->surface == surface.surface) {
+                metal = [candidate retain];
+                break;
+            }
+        }
+        if (metal != nil) {
+            if (destroyWlSurface)
+                [_ownedMetalSurfaces removeObjectIdenticalTo: metal];
+            if ([_metalSurfaces count] > 0) {
+                for (CAMetalLayer *layer in [[_metalSurfaces keyEnumerator] allObjects]) {
+                    if ([_metalSurfaces objectForKey: layer] == metal)
+                        [_metalSurfaces removeObjectForKey: layer];
+                }
+            }
+            metal->layer = nil;
+        }
+    }
     if (metal == nil)
         return;
-    [_metalSurfaces removeObjectForKey: layer];
-    if (metal->viewport) request(metal->viewport, WP_VIEWPORT_DESTROY, WL_MARSHAL_FLAG_DESTROY);
-    if (metal->subsurface) request(metal->subsurface, WP_SUBSURFACE_DESTROY, WL_MARSHAL_FLAG_DESTROY);
-    request(metal->surface, WP_SURFACE_DESTROY, WL_MARSHAL_FLAG_DESTROY);
-    struct wl_proxy *parentSurface = [_parent ensureSurface];
-    if (parentSurface && ![_parent isInvalidated])
-        request(parentSurface, WP_SURFACE_COMMIT, 0);
+    if (metal->viewport) {
+        request(metal->viewport, WP_VIEWPORT_DESTROY, WL_MARSHAL_FLAG_DESTROY);
+        metal->viewport = NULL;
+    }
+    if (metal->subsurface) {
+        request(metal->subsurface, WP_SUBSURFACE_DESTROY, WL_MARSHAL_FLAG_DESTROY);
+        metal->subsurface = NULL;
+    }
+    if (destroyWlSurface && metal->surface) {
+        request(metal->surface, WP_SURFACE_DESTROY, WL_MARSHAL_FLAG_DESTROY);
+        metal->surface = NULL;
+    }
+    if (![_parent isInvalidated]) {
+        struct wl_proxy *parentSurface = [_parent ensureSurface];
+        if (parentSurface)
+            [_parent commitParentSurface: parentSurface];
+    }
     [[_parent waylandDisplay] flush];
     [metal release];
+}
+
+- (void) detachMetalSurface: (CANativeSurface) surface {
+    [self releaseMetalSurface: surface destroySurface: NO];
+}
+
+- (void) detachMetalSurfaceForLayer: (CAMetalLayer *) layer {
+    CANativeSurface surface = {};
+    @synchronized(self) {
+        WaylandMetalSurface *metal = [_metalSurfaces objectForKey: layer];
+        if (metal == nil || metal->surface == NULL)
+            return;
+        surface.kind = CANativeSurfaceKindWayland;
+        surface.surface = metal->surface;
+    }
+    [self releaseMetalSurface: surface destroySurface: NO];
+}
+
+- (void) destroyMetalSurface: (CANativeSurface) surface {
+    [self releaseMetalSurface: surface destroySurface: YES];
 }
 
 @end

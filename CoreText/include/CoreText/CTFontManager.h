@@ -28,17 +28,21 @@ CORETEXT_EXPORT CTFontManagerScope CTFontManagerGetScopeForURL(CFURLRef fontURL)
 CORETEXT_EXPORT void CTFontManagerEnableFontDescriptors(CFArrayRef descriptors, bool enable);
 
 CORETEXT_EXPORT bool CTFontManagerRegisterFontsForURL(CFURLRef fontURL, CTFontManagerScope scope, CFErrorRef * error);
+#ifdef __BLOCKS__
 // Registers the fonts of the files, then calls the handler with the errors of
 // the files that failed. It returns whether to go on; done is true on the last call.
 CORETEXT_EXPORT void CTFontManagerRegisterFontURLs(CFArrayRef fontURLs, CTFontManagerScope scope, bool enabled,
                                                    bool (^registrationHandler)(CFArrayRef errors, bool done));
+#endif
 
 // Not in Apple's public headers: exported because applications import it.
 // The signature is a guess.
 CORETEXT_EXPORT bool CTFontManagerEnableSystemVisibleFonts(void);
+#ifdef __BLOCKS__
 // Registers the faces that the descriptors describe (descriptors from CTFontManagerCreateFontDescriptorsFromData
 // or URL), then calls the handler with the errors and done set.
 CORETEXT_EXPORT void CTFontManagerRegisterFontDescriptors(CFArrayRef fontDescriptors, CTFontManagerScope scope, bool enabled,
                                                           bool (^registrationHandler)(CFArrayRef errors, bool done));
+#endif
 
 CF_IMPLICIT_BRIDGING_DISABLED

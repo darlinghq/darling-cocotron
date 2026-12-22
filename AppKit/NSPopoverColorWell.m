@@ -219,11 +219,11 @@ static const NSUInteger kColumns = 12;
 static NSColorList *topBarColors(void)
 {
     NSColorList *list = [[[NSColorList alloc] initWithName:@"_NSColorPopoverTopBar"] autorelease];
-    NSArray *colors = @[
+    NSArray *colors = [NSArray arrayWithObjects:
         [NSColor blackColor], [NSColor darkGrayColor], [NSColor grayColor], [NSColor lightGrayColor],
         [NSColor whiteColor], [NSColor redColor], [NSColor orangeColor], [NSColor yellowColor],
         [NSColor greenColor], [NSColor cyanColor], [NSColor blueColor], [NSColor purpleColor],
-    ];
+    nil];
     for (NSUInteger i = 0; i < [colors count]; i++)
         [list insertColor:[colors objectAtIndex:i] key:[NSString stringWithFormat:@"%lu", (unsigned long) i] atIndex:i];
     return list;

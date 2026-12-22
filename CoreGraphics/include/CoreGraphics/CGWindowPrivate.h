@@ -132,6 +132,9 @@ typedef enum {
 - (void) flushCGLContext: (CGLContextObj) cglContext;
 
 - (CGSubWindow *) createSubWindowWithFrame: (CGRect) frame;
+// Stacks the native windows of the subwindows, which the window system keeps in the order they were created,
+// from the lowest to the highest in the order of the array.
+- (void) orderSubWindows: (NSArray *) subwindows;
 
 // A window system that persists toplevel state across launches identifies a toplevel by a stable
 // name. The default is no session support: the methods do nothing and return nil.

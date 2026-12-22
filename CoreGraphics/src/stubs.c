@@ -60,8 +60,3 @@ CGError CGSetDisplayTransferByTable(CGDirectDisplayID a, uint32_t b, const CGGam
     return (CGError)0;
 }
 
-CGWindowLevel CGShieldingWindowLevel(void) {
-    if(verbose)
-        puts("STUB: CGShieldingWindowLevel called");
-    return 0;
-}

@@ -23,8 +23,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @class NSString;
 @class NSAccessibilityCustomAction;
 
+#if __BLOCKS__
 typedef BOOL (^NSAccessibilityCustomActionHandler)(
         NSAccessibilityCustomAction *action);
+#endif /* __BLOCKS__ */
 
 // An application-defined action of an accessibility element. AppKit only
 // holds the name and what to run; an assistive client is what invokes it.
@@ -34,17 +36,25 @@ APPKIT_EXPORT
     NSString *_name;
     id _target;
     SEL _selector;
+#if __BLOCKS__
     NSAccessibilityCustomActionHandler _handler;
+#else
+    id _handler;
+#endif /* __BLOCKS__ */
 }
 
+#if __BLOCKS__
 - (instancetype) initWithName: (NSString *) name
                       handler: (NSAccessibilityCustomActionHandler) handler;
+#endif /* __BLOCKS__ */
 - (instancetype) initWithName: (NSString *) name
                        target: (id) target
                      selector: (SEL) selector;
 
 @property(copy) NSString *name;
+#if __BLOCKS__
 @property(copy) NSAccessibilityCustomActionHandler handler;
+#endif /* __BLOCKS__ */
 // Not retained, like a weak reference.
 @property(assign) id target;
 @property SEL selector;

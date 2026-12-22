@@ -75,7 +75,9 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 // Called on the main thread when another client has become the owner of the selection (while this process was
 // not its owner): what the process knew of the selection is out of date. X11 sends no event for that, so the
 // owner is polled.
+#ifdef __BLOCKS__
 - (void) setHostChangeHandler: (void (^)(void)) handler;
+#endif
 
 @optional
 // X11: the helper window that owns the selection and answers its requests, and the selection's atom. A drag

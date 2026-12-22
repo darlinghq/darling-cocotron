@@ -12,6 +12,21 @@
 #include <math.h>
 #include <stdio.h>
 
+// One pixel per point on any display: -bitmapImageRepForCachingDisplayInRect: sizes the bitmap in backing pixels
+// (twice the points with backing scale 2), and the checks below name pixels as points.
+static NSBitmapImageRep *bitmapRepOnePixelPerPoint(NSRect rect) {
+    return [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes: NULL
+                                                   pixelsWide: (NSInteger) ceil(NSWidth(rect))
+                                                   pixelsHigh: (NSInteger) ceil(NSHeight(rect))
+                                                bitsPerSample: 8
+                                              samplesPerPixel: 4
+                                                     hasAlpha: YES
+                                                     isPlanar: NO
+                                               colorSpaceName: NSDeviceRGBColorSpace
+                                                  bytesPerRow: 0
+                                                 bitsPerPixel: 0] autorelease];
+}
+
 static int g_failures;
 #define CHECK(cond) do { \
         if (!(cond)) { printf("FAIL %d: %s\n", __LINE__, #cond); g_failures++; } \
@@ -47,7 +62,7 @@ static NSColor *selectedPixel(NSTableView *table, NSScrollView *sv, NSWindow *w)
 {
     spin();
     [w displayIfNeeded];
-    NSBitmapImageRep *rep = [sv bitmapImageRepForCachingDisplayInRect:[sv bounds]];
+    NSBitmapImageRep *rep = bitmapRepOnePixelPerPoint([sv bounds]);
     [sv cacheDisplayInRect:[sv bounds] toBitmapImageRep:rep];
     NSRect r = [sv convertRect:[table rectOfRow:1] fromView:table];
     CGFloat midY = NSMidY(r);

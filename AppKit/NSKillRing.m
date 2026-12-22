@@ -6,6 +6,7 @@
 #import "NSKillRing-Private.h"
 #import <Foundation/NSString.h>
 #import <Foundation/NSLock.h>
+#include <pthread.h>
 
 // QUIRK: the ring behaves as follows, none of it documented. Before
 // _NSInitializeKillRing() every function is a no-op and the yank returns nil.
@@ -20,11 +21,14 @@ static NSLock *killRingLock;
 static NSMutableString *currentEntry; // nil until initialised
 static BOOL nextAppendStartsNewEntry;
 
+static pthread_once_t lockKillRingOnce = PTHREAD_ONCE_INIT;
+
+static void lockKillRingInit(void) {
+    killRingLock = [[NSLock alloc] init];
+}
+
 static void lockKillRing(void) {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        killRingLock = [[NSLock alloc] init];
-    });
+    pthread_once(&lockKillRingOnce, lockKillRingInit);
     [killRingLock lock];
 }
 

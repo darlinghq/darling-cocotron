@@ -27,6 +27,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSNotification.h>
 #import <Foundation/NSRunLoop.h>
 #import <AppKit/NSAccessibilityProtocols.h>
+#import <AppKit/NSMenu.h>
+#import <AppKit/NSUserInterfaceValidation.h>
 
 @class NSDocument;
 
@@ -79,10 +81,12 @@ APPKIT_EXPORT const NSAppKitVersion NSAppKitVersionNumber;
 
 typedef id NSModalSession;
 
+// The values of NSModalResponseStop, NSModalResponseAbort and NSModalResponseContinue: those are const variables,
+// which C does not accept as enumerator values
 enum {
-    NSRunStoppedResponse = NSModalResponseStop,
-    NSRunAbortedResponse = NSModalResponseAbort,
-    NSRunContinuesResponse = NSModalResponseContinue
+    NSRunStoppedResponse = -1000,
+    NSRunAbortedResponse = -1001,
+    NSRunContinuesResponse = -1002
 };
 
 typedef NS_ENUM(NSUInteger, NSApplicationTerminateReply) {
@@ -146,7 +150,7 @@ typedef NS_OPTIONS(NSUInteger, NSRemoteNotificationType) {
 // struct, never as an ivar.
 typedef NSString *NSAboutPanelOptionKey NS_TYPED_ENUM;
 
-@interface NSApplication : NSResponder {
+@interface NSApplication : NSResponder <NSMenuItemValidation, NSUserInterfaceValidations> {
     NSEvent *_currentEvent;
     NSMutableArray *_windows;
     NSWindow *_keyWindow;
@@ -242,6 +246,7 @@ typedef NSString *NSAboutPanelOptionKey NS_TYPED_ENUM;
 @property(nullable, nonatomic, readonly) NSWindow *keyWindow;
 @property(null_resettable, nonatomic, retain) NSImage *applicationIconImage;
 @property(nonatomic, getter=isActive, readonly) BOOL active;
+@property(nonatomic, readonly) BOOL applicationShouldSuppressHighDynamicRangeContent;
 @property (getter=isHidden, readonly) BOOL hidden;
 @property (readonly) NSApplicationOcclusionState occlusionState;
 @property(nonatomic, getter=isRunning, readonly) BOOL running;
@@ -285,6 +290,8 @@ typedef NSString *NSAboutPanelOptionKey NS_TYPED_ENUM;
 - (nullable id) targetForAction: (SEL) action to: (nullable id) target from: (nullable id) sender;
 - (BOOL) sendAction: (SEL) action to: (nullable id) target from: (nullable id) sender;
 - (BOOL) tryToPerform: (SEL) selector with: (nullable id) object;
+- (BOOL) validateMenuItem: (NSMenuItem *) menuItem;
+- (BOOL) validateUserInterfaceItem: (id<NSValidatedUserInterfaceItem>) item;
 
 - (void) setWindowsNeedUpdate: (BOOL) value;
 - (void) updateWindows;
@@ -443,16 +450,20 @@ APPKIT_EXPORT BOOL NSPerformService(NSString *itemName,
                                     NSPasteboard *pasteboard);
 
 @interface NSApplication (NSWindowEnumeration)
+#if __BLOCKS__
 - (void) enumerateWindowsWithOptions: (NSWindowListOptions) options
                                 usingBlock: (void (NS_NOESCAPE ^)(NSWindow *window, BOOL *stop)) block;
+#endif /* __BLOCKS__ */
 @end
 
 @interface NSApplication (NSWindowRestoration)
 // Asks the restoration class recorded in the window state to recreate the
 // window; NO when the state names no usable class.
+#if __BLOCKS__
 - (BOOL) restoreWindowWithIdentifier: (NSString *) identifier
                                state: (NSCoder *) state
                    completionHandler: (void (^)(NSWindow *_Nullable window, NSError *_Nullable error)) completionHandler;
+#endif /* __BLOCKS__ */
 - (void) extendStateRestoration;
 - (void) completeStateRestoration;
 @end

@@ -148,6 +148,8 @@ static BOOL KTUIFontSpecForType(CTFontUIFontType type, KTUIFontSpec *spec) {
     }
     if (size == 0)
         size = spec.size;
+    else if (size < 0 || size != size)
+        size = 12;
 
     O2Font *font = O2FontCreateWithFontName(spec.pattern);
     if (font == nil) {

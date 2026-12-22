@@ -19,6 +19,8 @@
 #include "CGEventObjC.h"
 #include <CoreGraphics/CGEventSource.h>
 #include <CoreGraphics/CGSConnection.h>
+#include <CoreGraphics/CGEvent.h>
+#include <CoreGraphics/CoreGraphicsPrivate.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <time.h>
@@ -37,6 +39,9 @@ typedef struct {
 	int32_t id;
 	uint32_t flags;
 	uint64_t keys[4];
+	// The keys among those down that the window system reported as pressed (and that no posted event has
+	// touched since): its word, not the program's, is the last on whether they are still down.
+	uint64_t windowSystemKeys[4];
 	uint32_t buttons;
 	uint64_t lastTime[kTypeSlots + 1];
 	uint32_t counter[kTypeSlots + 1];
@@ -98,14 +103,33 @@ void _CGEventStateReleasePrivateTable(int32_t tableId)
 	pthread_mutex_unlock(&g_tablesLock);
 }
 
+// Set while an event of the window system is being posted (_CGSEventStreamPost) on this thread.
+static __thread bool t_postingWindowSystemEvent;
+
+void _CGEventStateBeginWindowSystemPost(void)
+{
+	t_postingWindowSystemEvent = true;
+}
+
+void _CGEventStateEndWindowSystemPost(void)
+{
+	t_postingWindowSystemEvent = false;
+}
+
 static void setKey(StateTable* t, CGKeyCode key, bool down)
 {
 	if (key >= 256)
 		return;
+	const uint64_t bit = 1ULL << (key % 64);
+
 	if (down)
-		t->keys[key / 64] |= 1ULL << (key % 64);
+		t->keys[key / 64] |= bit;
 	else
-		t->keys[key / 64] &= ~(1ULL << (key % 64));
+		t->keys[key / 64] &= ~bit;
+	if (down && t_postingWindowSystemEvent)
+		t->windowSystemKeys[key / 64] |= bit;
+	else
+		t->windowSystemKeys[key / 64] &= ~bit;
 }
 
 static void recordInTable(StateTable* t, CGEvent* e)
@@ -178,6 +202,35 @@ void _CGEventStateRecordEvent(CGEventRef event)
 	pthread_mutex_unlock(&g_tablesLock);
 }
 
+// The window system tells a program of a key going up only while one of its windows has the keyboard focus. A key
+// released meanwhile would stay down in the tables for ever, so the backends say which keys the hardware has down
+// (a bitmap as in _CGEventStateKeyBitmap) whenever they learn it, and the keys the window system reported as pressed
+// that are not in it go up. Keys that the program posted itself are not touched.
+void _CGEventStateSyncWindowSystemKeys(const uint8_t bitmap[32])
+{
+	pthread_mutex_lock(&g_tablesLock);
+
+	StateTable* tables[2] = { &g_hid, &g_combined };
+
+	for (int n = 0; n < 2; n++)
+	{
+		for (int i = 0; i < 4; i++)
+		{
+			uint64_t down = 0;
+
+			for (int b = 0; b < 8; b++)
+				down |= (uint64_t) bitmap[i * 8 + b] << (b * 8);
+
+			const uint64_t lost = tables[n]->windowSystemKeys[i] & ~down;
+
+			tables[n]->keys[i] &= ~lost;
+			tables[n]->windowSystemKeys[i] &= ~lost;
+		}
+	}
+
+	pthread_mutex_unlock(&g_tablesLock);
+}
+
 bool _CGEventStateKeyDown(int32_t tableId, CGKeyCode key, bool* known)
 {
 	bool down = false;
@@ -193,6 +246,23 @@ bool _CGEventStateKeyDown(int32_t tableId, CGKeyCode key, bool* known)
 
 	pthread_mutex_unlock(&g_tablesLock);
 	return down;
+}
+
+// ORs the keys of the table into a bitmap of 256 bits (bit n of the map, from the lowest bit of the first byte, is
+// the key code n). The bytes are made by shifts, so the bitmap is the same on little and big endian hosts.
+void _CGEventStateKeyBitmap(int32_t tableId, uint8_t bitmap[32])
+{
+	pthread_mutex_lock(&g_tablesLock);
+
+	StateTable* t = findTableLocked(tableId);
+
+	if (t)
+	{
+		for (int i = 0; i < 32; i++)
+			bitmap[i] |= (uint8_t) (t->keys[i / 8] >> ((i % 8) * 8));
+	}
+
+	pthread_mutex_unlock(&g_tablesLock);
 }
 
 bool _CGEventStateButtonDown(int32_t tableId, CGMouseButton button, bool* known)
@@ -340,17 +410,19 @@ CGEventFlags CGEventSourceFlagsState(CGEventSourceStateID stateID) {
 
 // The time the local mouse events are suppressed after CGWarpMouseCursorPosition(), for the whole session
 // (documented default 0.25 seconds). A negative one is refused (observed on macOS 26.7.3 and Mojave).
-static _Atomic(double) gLocalEventsSuppressionInterval = 0.25;
+static double gLocalEventsSuppressionInterval = 0.25;
 
 CGError CGSetLocalEventsSuppressionInterval(CFTimeInterval seconds) {
     if (!(seconds >= 0))
         return kCGErrorRangeCheck;
-    __c11_atomic_store(&gLocalEventsSuppressionInterval, seconds, __ATOMIC_RELAXED);
+    __atomic_store(&gLocalEventsSuppressionInterval, &seconds, __ATOMIC_RELAXED);
     return kCGErrorSuccess;
 }
 
 double _CGSLocalEventsSuppressionInterval(void) {
-    return __c11_atomic_load(&gLocalEventsSuppressionInterval, __ATOMIC_RELAXED);
+    double seconds;
+    __atomic_load(&gLocalEventsSuppressionInterval, &seconds, __ATOMIC_RELAXED);
+    return seconds;
 }
 
 void CGEventSourceSetLocalEventsSuppressionInterval(CGEventSourceRef source, CFTimeInterval seconds) {
@@ -385,6 +457,11 @@ CGEventFilterMask CGEventSourceGetLocalEventsFilterDuringSuppressionState(CGEven
     return src->_filters[state];
 }
 
+// How old the window system's state may be when a question about it is answered, in nanoseconds (the same age the
+// backends give the key map they read from the window system), and when the main thread last took it.
+static const uint64_t kHardwareStateMaxAge = 1000000;
+static uint64_t gHardwareStateTime;
+
 // The hardware state of the window system, for the states that follow it.
 static CGSConnection *hardwareStateConnection(CGEventSourceStateID stateID) {
     if (stateID != kCGEventSourceStateCombinedSessionState &&
@@ -392,9 +469,16 @@ static CGSConnection *hardwareStateConnection(CGEventSourceStateID stateID) {
         return nil;
     CGSConnection *connection = _CGSConnectionForID(CGSDefaultConnection);
     // The state is the window system's now, not what the program's event loop has taken so far; a tap's callback has the state
-    // of its event.
-    if (!_CGEventInTapCallback())
-        [connection refreshHardwareState];
+    // of its event. Programs ask in bursts (Carbon's GetKeys() asks for the 128 key codes one after the other, and games do
+    // that in every frame), so the window system is asked at most once in kHardwareStateMaxAge and the questions in
+    // between are answered from what it said then. Only the main thread takes the window system's events.
+    if (!_CGEventInTapCallback() && pthread_main_np()) {
+        uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+        if (gHardwareStateTime == 0 || now - gHardwareStateTime >= kHardwareStateMaxAge) {
+            [connection refreshHardwareState];
+            gHardwareStateTime = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+        }
+    }
     return connection;
 }
 
@@ -406,6 +490,16 @@ bool CGEventSourceKeyState(CGEventSourceStateID stateID, CGKeyCode key) {
     if (_CGEventStateKeyDown(stateID, key, NULL))
         return true;
     return [connection isKeyDown: key];
+}
+
+// All the keys at once: what CGEventSourceKeyState() says for every key code from 0 to 255, in one question to the
+// window system and one look at the tables instead of a question for each key.
+void _CGEventSourceGetKeyBitmap(CGEventSourceStateID stateID, uint8_t bitmap[32]) {
+    CGSConnection *connection = hardwareStateConnection(stateID);
+
+    memset(bitmap, 0, 32);
+    _CGEventStateKeyBitmap(stateID, bitmap);
+    [connection addKeysDownToBitmap: bitmap];
 }
 
 bool CGEventSourceButtonState(CGEventSourceStateID stateID, CGMouseButton button) {
@@ -466,4 +560,26 @@ double _CGSDoubleClickInterval(void)
 		CFRelease(value);
 	}
 	return interval;
+}
+
+// Window server calls that Xcode imports; arguments and results follow what macOS 26.1 did when called with them
+// (probe X81).
+
+// Probe X81: the pointer's global position, the same point CGEventGetLocation reports, with a zero result.
+// GUESS: a NULL point gives kCGErrorIllegalArgument (macOS was not asked).
+CGError CGSGetCurrentCursorLocation(CGSConnectionID connection, CGPoint *location) {
+    if (location == NULL)
+        return kCGErrorIllegalArgument;
+    CGEventRef event = CGEventCreate(NULL);
+    *location = CGEventGetLocation(event);
+    if (event != NULL)
+        CFRelease(event);
+    return kCGErrorSuccess;
+}
+
+// Probe X81: 0 for the button numbers 0, 1 and 2 with no button down, as CGEventSourceButtonState does. What the
+// number means is not known (macOS was only called with no button down). GUESS: it is a CGMouseButton and the result
+// is whether that button is down.
+uint32_t CGSInputButtonState(int button) {
+    return CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState, (CGMouseButton) button) ? 1 : 0;
 }

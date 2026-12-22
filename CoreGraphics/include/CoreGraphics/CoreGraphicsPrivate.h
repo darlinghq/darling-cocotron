@@ -136,6 +136,9 @@ enum {
 	kCGSWindowStyleUnmanaged = 1 << 8,    // the window system neither places nor decorates it
 };
 extern CGError _CGSWindowSetStyle(CGSConnectionID cid, CGSWindowID wid, uint32_t styleFlags);
+// Names the window that owns the window (0 for none; see -[CGSWindow setOwnerWindow:]). Takes effect when the window is next
+// ordered in, or at once for a window that is shown and can be attached to the new owner.
+extern CGError _CGSWindowSetOwner(CGSConnectionID cid, CGSWindowID wid, CGSWindowID owner);
 
 // What the window system tells about the windows, on the thread that runs the main run loop.
 // kCGSWindowEventBounds: the window's content rectangle in global coordinates (y down) changed.
@@ -177,8 +180,12 @@ extern CGError CGSSetWindowCaptureExcludeShape(CGSConnectionID cid, CGSWindowID 
 extern CGError CGSSetWindowTransformAtPlacement(CGSConnectionID cid, CGSWindowID wid, int32_t placement, int32_t reserved, CGAffineTransform transform);
 extern CGError CGSGetWindowTransformAtPlacement(CGSConnectionID cid, CGSWindowID wid, int32_t placement, void *reserved, CGAffineTransform *outTransform);
 
-// Private; accepted and not applied, see CGContext.m.
+// Private; the color is stored on the graphics state and read back by CGContextGetFontSmoothingBackgroundColor, but not
+// applied (Onyx2D has no subpixel text antialiasing), see CGContext.m.
 extern void CGContextSetFontSmoothingBackgroundColor(CGContextRef context, CGColorRef color);
+extern CGColorRef CGContextGetFontSmoothingBackgroundColor(CGContextRef context);
+extern void CGContextSetFontRenderingStyle(CGContextRef context, uint32_t style);
+extern uint32_t CGContextGetFontRenderingStyle(CGContextRef context);
 
 // Queried window server state; 0 means the server is running normally.
 extern int CGSServerOperationState(int state);
@@ -208,6 +215,9 @@ extern CGError CGSAddTrackingRect(CGSConnectionID cid, CGSWindowID wid, CGRect r
 extern CGError CGSRemoveAllTrackingAreas(CGSConnectionID cid, CGSWindowID wid);
 extern CFStringRef CGSCopyManagedDisplayForWindow(const CGSConnectionID cid, CGSWindowID wid);
 extern CGError CGSGetScreenRectForWindow(CGSConnectionID cid, CGSWindowID wid, CGRect *outRect);
+extern CGError CGSFindWindowAndOwner(CGSConnectionID cid, CGSWindowID startWindow,
+    CGSWindowOrderingMode order, Boolean dragging, const CGPoint *screenPoint,
+    CGPoint *windowPoint, CGSWindowID *windowID, CGSConnectionID * _Nullable owner);
 // The IOHIDEvent an event was made from; Darling's events have none, so always NULL.
 extern CFTypeRef CGEventCopyIOHIDEvent(CGEventRef event);
 
@@ -249,8 +259,18 @@ typedef void(*CGSNotifyProcPtr)(CGSNotificationType type, void* data, unsigned l
 extern CGError CGSRegisterNotifyProc(CGSNotifyProcPtr proc, CGSNotificationType notificationType, void* client);
 extern CGError CGSRemoveNotifyProc(CGSNotifyProcPtr proc, CGSNotificationType notificationType);
 
+// Window server display, cursor and button calls (probe X81).
+extern CGError CGSGetCurrentDisplayMode(CGDirectDisplayID display, int *mode);
+extern CGError CGSGetDisplayBounds(CGDirectDisplayID display, CGRect *bounds);
+extern CGError CGSGetDisplayModeDescriptionOfLength(CGDirectDisplayID display, int modeNumber, void *buffer, int length);
+extern CGError CGSGetCurrentCursorLocation(CGSConnectionID connection, CGPoint *location);
+extern uint32_t CGSInputButtonState(int button);
+
 /* Whether font smoothing is disabled for the current user. */
 extern bool CGFontRenderingGetFontSmoothingDisabled(void);
+
+/* Zero on macOS (probe X54). */
+extern const CGFloat CGFontQuantumZero;
 
 // Context state getters and font smoothing style (a graphics state value)
 extern bool CGContextGetAllowsAntialiasing(CGContextRef context);
@@ -496,6 +516,83 @@ extern void CGContextSetOwnerIdentity(CGContextRef context, task_id_token_t owne
 extern bool CGFloatIsValid(CGFloat value);
 extern size_t CGBitmapGetAlignedBytesPerRow(size_t bytesPerRow);
 COREGRAPHICS_EXPORT bool CGImageGetHeadroom(CGImageRef image, float *headroom);
+// Private CGImage SPI; every signature is a GUESS (see CGImage.m).
+COREGRAPHICS_EXPORT uint64_t CGImageGetIdentifier(CGImageRef image);
+COREGRAPHICS_EXPORT CGImageRef CGImageGetMask(CGImageRef image);
+COREGRAPHICS_EXPORT const CGFloat *CGImageGetMaskingColors(CGImageRef image);
+COREGRAPHICS_EXPORT CGImageRef CGImageGetMatte(CGImageRef image);
+COREGRAPHICS_EXPORT CFTypeRef CGImageGetProperty(CGImageRef image, CFStringRef key);
+COREGRAPHICS_EXPORT void CGImageSetProperty(CGImageRef image, CFStringRef key, CFTypeRef value);
+COREGRAPHICS_EXPORT bool CGImageIsSubimage(CGImageRef image);
+COREGRAPHICS_EXPORT CGImageRef CGImageCopyHeadroomFromOriginal(CGImageRef image, CGImageRef original);
+
+// The pixels of a display for a program that draws into the screen (see CGDisplayBaseAddress). The layer above, QuickDraw,
+// tells the framebuffer its depth (8, 16 or 32 bits per pixel; 0 for the display's own) and, at 8 bits, the colors of the
+// table of its screen device (count entries of 0x00RRGGBB, at most 256). Nothing of the host display changes. Both give
+// kCGErrorNoneAvailable for a program that was linked against SDK 10.6 or later.
+COREGRAPHICS_EXPORT CGError _CGSDisplaySetFramebufferDepth(CGDirectDisplayID display, uint32_t bitsPerPixel);
+// Places the block of the display in memory the caller owns (length bytes at memory, at least as large as the 1-bit block):
+// for a program that can address only the low part of the address space. The block is cleared; a depth whose rows do not
+// fit gives kCGErrorRangeCheck. Same SDK condition as the two calls here.
+COREGRAPHICS_EXPORT CGError _CGSDisplaySetFramebufferMemory(CGDirectDisplayID display, void *memory, size_t length);
+COREGRAPHICS_EXPORT CGError _CGSDisplaySetFramebufferPalette(CGDirectDisplayID display, const uint32_t *rgb, uint32_t count);
+// Tells the layer above what the program drew into the block of a display (see CGDisplayBaseAddress): the handler is called with the
+// rectangle of display pixels that holds the pixels that differ from what the last call reported (rows from the first to the last that
+// changed, in each row from the first to the last pixel that changed), and with the block as it was before, in the same layout and
+// with the same row size (the rows of the rectangle are valid), so that the layer above can tell the pixels that changed from the ones
+// in between. It is called on the thread of the main run loop that finds the change (about 60 times a second at most), and on the
+// calling thread by _CGSDisplayCollectFramebufferDamage below. It is not called for a change of the palette or the depth, nor for a
+// block shown in a window made the screen by _CGSDisplaySetScreenWindow, which shows the block itself. The layer above uses it for
+// what belongs to its own windows: on a Mac a window's pixels were in the screen's memory, so what was written there showed over
+// the window. NULL removes the handler. kCGErrorNoneAvailable for a program linked against SDK 10.6 or later (its block shows nothing).
+typedef void (*CGSFramebufferDamageHandler)(CGDirectDisplayID display, CGRect damage, const void *before, size_t rowBytes);
+COREGRAPHICS_EXPORT CGError _CGSDisplaySetFramebufferDamageHandler(CGDirectDisplayID display, CGSFramebufferDamageHandler handler);
+// Reports now, to the handler and on the calling thread, what the program wrote inside `area` (display pixels) since it was last
+// reported, instead of at the next frame: the layer above calls it before it draws into a window so that what the program wrote
+// earlier is applied first and the drawing that follows replaces it, as the order in time decides on a Mac. Only the part of the
+// block inside the area is compared, so the cost follows the size of the area. No handler, no report: kCGErrorSuccess.
+COREGRAPHICS_EXPORT CGError _CGSDisplayCollectFramebufferDamage(CGDirectDisplayID display, CGRect area);
+
+// Makes a window of the process (wid of the connection cid, which the caller made and shows) the main display for this process,
+// as the one screen a program of the classic Mac OS owned: the active displays are that display alone, of `size` points at (0, 0)
+// of the global space, with one mode of that size; its framebuffer block (CGDisplayBaseAddress, whatever SDK the program has) is
+// that size and is shown in the window; and the pointer is in that space (the location of the window system's pointer events,
+// that of CGEventCreate(NULL), the point of CGWarpMouseCursorPosition): the top left of the window's content is (0, 0). A size as
+// large as the display makes the window fullscreen. wid 0 gives the displays of the window system back.
+// kCGErrorIllegalArgument for a display that is not the main one or a window that is not the connection's, kCGErrorRangeCheck
+// for a size below one point or larger than the display, kCGErrorInvalidConnection without a connection.
+COREGRAPHICS_EXPORT CGError _CGSDisplaySetScreenWindow(CGDirectDisplayID display, CGSConnectionID cid, CGSWindowID wid, CGSize size);
+// The window that shows the framebuffer of a display that is not captured (CGDisplayBaseAddress) shows a 1-bit block that nothing was drawn in as a
+// white screen, covering the desktop: the screen of the Macs of the time. A program that shares the screen with others and has its windows in the
+// window system does not have the screen to itself; with shown false the block is not shown until something is drawn in it. Per process; the default
+// is true.
+COREGRAPHICS_EXPORT void _CGDisplaySetBlankFramebufferShown(CGDirectDisplayID display, boolean_t shown);
+// Shows the screen in a window (above) at an integer scale, 1 (as set by _CGSDisplaySetScreenWindow) to 8: each pixel of the
+// screen is a square of scale by scale pixels of the window, and the pointer's position in the window is divided by the scale.
+// The display, its framebuffer and the pointer keep the screen's size and coordinates; the window should be scale times the
+// screen's size. kCGErrorIllegalArgument without a screen window on the display, kCGErrorRangeCheck for a scale out of range or
+// one at which the screen is larger than the display.
+COREGRAPHICS_EXPORT CGError _CGSDisplaySetScreenWindowScale(CGDirectDisplayID display, uint32_t scale);
+
+// Gives this process a display of its own size, as a screen smaller than the real one: the active displays are that display alone,
+// of `size` points at (0, 0) of the global space, with one mode of that size, a framebuffer block (CGDisplayBaseAddress, whatever SDK
+// the program has) of that size and the pointer in its space (the location of the window system's pointer events, that of
+// CGEventCreate(NULL) and the point of CGWarpMouseCursorPosition). Unlike _CGSDisplaySetScreenWindow the screen is not a window:
+// the process keeps its windows of the window system, whose frames stay in the window system's own space, and the screen is the
+// part of the real display, centred on it, that is at the origin that _CGSDisplayGetLogicalOrigin gives. The layer that makes the
+// windows adds the origin to the places it gives them and subtracts it from the ones it is told. A size of (0, 0) gives the real
+// displays back. kCGErrorIllegalArgument for a display that is not the main one or while a screen window is set (and
+// _CGSDisplaySetScreenWindow, while a logical screen is set), kCGErrorRangeCheck
+// for a size below one point or larger than the display, kCGErrorInvalidConnection without a connection.
+COREGRAPHICS_EXPORT CGError _CGSDisplaySetLogicalSize(CGDirectDisplayID display, CGSize size);
+// The top left of the logical screen of the display (above) in the window system's global space; kCGErrorNoneAvailable when the
+// display has none.
+COREGRAPHICS_EXPORT CGError _CGSDisplayGetLogicalOrigin(CGDirectDisplayID display, CGPoint *origin);
+
+// The state of the keys for all the key codes at once, for the frameworks that report the keyboard to programs that
+// poll it (Carbon GetKeys()): bit n of the 256 bit map, counted from the lowest bit of the first byte, is set
+// where CGEventSourceKeyState() is true for the key code n. The same answer as 256 questions, for the price of one.
+extern void _CGEventSourceGetKeyBitmap(CGEventSourceStateID stateID, uint8_t bitmap[32]);
 
 extern CGEventRef CGEventCreateWithEventRecord(const CGSEventRecordPtr event, uint32_t eventRecordSize);
 extern CGError CGEventGetEventRecord(CGEventRef event, CGSEventRecordPtr eventRecord, uint32_t eventRecordSize);
@@ -511,6 +608,11 @@ extern uint32_t CGEventGetEventRecordSize(CGEventRef event);
 // _CGSEventStreamPost() is for the window system: it enters the event at the first tap, as an
 // event of the hardware, and retains it until it has been delivered.
 extern void _CGSEventStreamPost(CGEventRef event);
+// For the window system: the keys it knows to be down now, as a bitmap of 256 bits (bit n of the map, from the lowest
+// bit of the first byte, is the key code n). A key that _CGSEventStreamPost() reported as pressed and that is not in the
+// map has been released without the process hearing of it (the keyboard focus was elsewhere), and goes up in the
+// hardware and combined key states. Keys that were posted with CGEventPost() are left alone.
+extern void _CGSEventStreamSyncKeys(const uint8_t bitmap[32]);
 // The oldest event, which the caller releases, or NULL once the stream is empty. A reader that was
 // woken has to call this until it returns NULL: the source is signalled again only after that.
 extern CGEventRef _CGSEventStreamCopyNextEvent(void);
@@ -723,6 +825,8 @@ typedef bool (^CGPDFAnnotationDrawCallbackType)(CGContextRef context, CGPDFPageR
 typedef void *CGPDFAnnotationDrawCallbackType;
 #endif
 extern void CGContextDrawPDFPageWithAnnotations(CGContextRef context, CGPDFPageRef page, CGPDFAnnotationDrawCallbackType callback);
+extern CGColorSpaceRef CGPDFPageGetColorSpace(CGPDFPageRef page);
+extern bool CGPDFPageContainsWideGamutContent(CGPDFPageRef page);
 
 // More private context functions, as WebKit (BSD licensed,
 // Source/WebCore/PAL/pal/spi/cg/CoreGraphicsSPI.h) declares them.
@@ -787,9 +891,8 @@ extern CGColorRef CGColorTransformConvertColor(CGColorTransformRef transform, CG
 // The kind of a colour space as an integer, for callers that do not use the model.
 // QUIRK: values observed black-box on macOS 26.1 (probe p16): device gray 0, device RGB 1, device CMYK 2,
 // calibrated gray 3, calibrated RGB 4, Lab 5, every named or ICC profile space 6, indexed 7, pattern 9
-// (with or without a base space). 8 was not observed and is not assigned. Calibrated spaces cannot be
-// created here. A NULL space gives -1 (observed on macOS 26.7.3 and 10.14.4). A DeviceN space was not
-// observed: it aborts with a message.
+// (with or without a base space). 8 was not observed and is not assigned. A NULL space gives -1 (observed
+// on macOS 26.7.3 and 10.14.4). A DeviceN space was not observed: it aborts with a message.
 // Test: tests/coregraphics-colorspace-get-type.c
 extern int32_t CGColorSpaceGetType(CGColorSpaceRef space);
 
@@ -845,6 +948,17 @@ extern float CGContextGetEDRTargetHeadroom(CGContextRef context);
 extern void *CGContextGetContentToneMappingInfo(CGContextRef context);
 extern CGColorSpaceRef CGContextGetFillColorSpace(CGContextRef context);
 extern CGColorSpaceRef CGContextGetStrokeColorSpace(CGContextRef context);
+
+// Restores the graphics state a new context starts with: saved states are
+// dropped and the current state is a fresh one in the same device space. Does
+// nothing while a transparency layer is open.
+extern void CGContextResetState(CGContextRef context);
+
+// Whether the path is one a renderer may draw by a shape fast path; Darling
+// answers false for every path (always safe).
+extern bool CGPathIsPrimitive(CGPathRef path);
+
+extern bool CGImageHasAlpha(CGImageRef image);
 
 __END_DECLS
 

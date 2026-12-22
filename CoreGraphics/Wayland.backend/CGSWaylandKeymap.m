@@ -299,6 +299,9 @@ static int modifierKeyCodeOfKeysym(xkb_keysym_t sym) {
 - (uint32_t) codepointForKeysym: (xkb_keysym_t) keysym {
     // CGSKeySymToUnicode knows the private-use codes of the function keys; XKB keysyms have the
     // values of the X11 ones.
+    // The Enter key of the keypad is the Enter character (U+0003), not Return's (CGEventKeyboardCharacters.m)
+    if (keysym == XKB_KEY_KP_Enter)
+        return 0x03;
     uint32_t codepoint = CGSKeySymToUnicode(keysym);
     if (codepoint == 0)
         codepoint = WL.xkb_keysym_to_utf32(keysym);
@@ -326,6 +329,8 @@ static int modifierKeyCodeOfKeysym(xkb_keysym_t sym) {
         if (_state == NULL)
             return @"";
         xkb_keysym_t keysym = WL.xkb_state_key_get_one_sym(_state, keycode);
+        if (keysym == XKB_KEY_KP_Enter)
+            return stringWithCodepoint(0x03);
         uint32_t special = CGSKeySymToUnicode(keysym);
         if (special >= 0xF700 && special <= 0xF8FF)
             return stringWithCodepoint(special);

@@ -24,6 +24,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSImageCell.h>
+#import <AppKit/NSImageView.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <Foundation/NSKeyedArchiver.h>
 
@@ -256,16 +257,30 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
         // black-box renders of an image view over a dark backdrop on macOS 10.14.4 and 26.7.3 (tier 2): light neutral
         // ink, about 0.66 luminance over a 0.20 backdrop.
         // Test: tests/appkit-template-image-dark-appearance.m (test_template_image_view_suits_appearance)
-        if ([image isKindOfClass: [NSImage class]] && [image isTemplate])
-            [image _drawTemplateInRect: drawInRect
-                                 color: [NSColor colorWithCalibratedWhite: _isDarkDrawingAppearance() ? 1.0 : 0.0
-                                                                    alpha: 0.5]
-                              fraction: 1.0];
-        else
+        // The contentTintColor of an image view, when set, is the colour of a template image (NSImageView).
+        // QUIRK: on an emphasized background (e.g. a selected emphasized table row), a template image draws in solid
+        // white regardless of contentTintColor or enabled state; on a normal background, disabled dims alpha by half.
+        // Evidence: black-box observation on macOS 26.1 (25B78), probe P19 Part B (Aqua and DarkAqua).
+        // Test: tests/appkit-table-row-width-and-image-tint.m
+        if ([image isKindOfClass: [NSImage class]] && [image isTemplate]) {
+            NSColor *color = nil;
+            CGFloat fraction = 1.0;
+            if ([self backgroundStyle] == NSBackgroundStyleEmphasized) {
+                color = [NSColor colorWithCalibratedWhite: 1.0 alpha: 1.0];
+            } else {
+                color = [control isKindOfClass: [NSImageView class]] ? [(NSImageView *) control contentTintColor] : nil;
+                if (color == nil)
+                    color = [NSColor colorWithCalibratedWhite: _isDarkDrawingAppearance() ? 1.0 : 0.0 alpha: 0.5];
+                if (![self isEnabled])
+                    fraction = 0.5;
+            }
+            [image _drawTemplateInRect: drawInRect color: color fraction: fraction];
+        } else {
             [image drawInRect: drawInRect
                      fromRect: NSZeroRect
                     operation: NSCompositeSourceOver
                      fraction: 1.0];
+        }
 
         CGContextRestoreGState(ctx);
     }

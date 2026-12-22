@@ -30,6 +30,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSStringEncoding _encoding;
     int _state;
     unichar _univalue;
+    int _unicodeFallbackCount; // characters after a \u that stand in for it
 
     NSInteger _currentCharset;
 

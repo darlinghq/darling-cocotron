@@ -66,7 +66,9 @@ APPKIT_EXPORT BOOL NSSolariumEnabled(void);
 // -performAsCurrentDrawingAppearance: or +setCurrentAppearance: installed,
 // else the application's effective appearance.
 + (NSAppearance *) currentDrawingAppearance;
+#if __BLOCKS__
 - (void) performAsCurrentDrawingAppearance: (void (NS_NOESCAPE ^)(void)) block;
+#endif /* __BLOCKS__ */
 + (NSAppearance *) currentAppearance;
 + (void) setCurrentAppearance: (nullable NSAppearance *) appearance;
 

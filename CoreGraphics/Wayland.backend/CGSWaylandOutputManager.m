@@ -230,12 +230,12 @@
     for (CGSWaylandOutputHeadMode *mode in head->_modes) {
         if (mode->_width <= 0 || mode->_height <= 0)
             continue;
-        NSDictionary *dictionary = @{
-            @"Width" : @(mode->_width),
-            @"Height" : @(mode->_height),
-            @"Depth" : @(24),
-            @"RefreshRate" : @(mode->_refresh / 1000.0)
-        };
+        NSDictionary *dictionary = [NSDictionary dictionaryWithObjectsAndKeys:
+            [NSNumber numberWithInt: mode->_width], @"Width",
+            [NSNumber numberWithInt: mode->_height], @"Height",
+            [NSNumber numberWithInt: 24], @"Depth",
+            [NSNumber numberWithDouble: mode->_refresh / 1000.0], @"RefreshRate",
+            nil];
         if (![modes containsObject: dictionary])
             [modes addObject: dictionary];
     }

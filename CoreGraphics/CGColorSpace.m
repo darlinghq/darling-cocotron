@@ -32,6 +32,10 @@ const CFStringRef kCGColorSpaceLinearDisplayP3 =
         CFSTR("kCGColorSpaceLinearDisplayP3");
 const CFStringRef kCGColorSpaceExtendedLinearDisplayP3 =
         CFSTR("kCGColorSpaceExtendedLinearDisplayP3");
+const CFStringRef kCGColorSpaceDisplayP3_HLG =
+        CFSTR("kCGColorSpaceDisplayP3_HLG");
+const CFStringRef kCGColorSpaceDisplayP3_PQ =
+        CFSTR("kCGColorSpaceDisplayP3_PQ");
 const CFStringRef kCGColorSpaceGenericGray = CFSTR("kCGColorSpaceGenericGray");
 const CFStringRef kCGColorSpaceGenericRGB = CFSTR("kCGColorSpaceGenericRGB");
 const CFStringRef kCGColorSpaceGenericCMYK = CFSTR("kCGColorSpaceGenericCMYK");
@@ -47,7 +51,10 @@ const CFStringRef kCGColorSpaceGenericLab = CFSTR("kCGColorSpaceGenericLab");
 const CFStringRef kCGColorSpaceACESCGLinear =
         CFSTR("kCGColorSpaceACESCGLinear");
 const CFStringRef kCGColorSpaceITUR_709 = CFSTR("kCGColorSpaceITUR_709");
+const CFStringRef kCGColorSpaceITUR_709_PQ = CFSTR("kCGColorSpaceITUR_709_PQ");
 const CFStringRef kCGColorSpaceITUR_2020 = CFSTR("kCGColorSpaceITUR_2020");
+const CFStringRef kCGColorSpaceITUR_2020_sRGBGamma =
+        CFSTR("kCGColorSpaceITUR_2020_sRGBGamma");
 const CFStringRef kCGColorSpaceITUR_2100_PQ = CFSTR("kCGColorSpaceITUR_2100_PQ");
 const CFStringRef kCGColorSpaceITUR_2100_HLG = CFSTR("kCGColorSpaceITUR_2100_HLG");
 const CFStringRef kCGColorSpaceROMMRGB = CFSTR("kCGColorSpaceROMMRGB");
@@ -112,6 +119,19 @@ CGColorSpaceRef CGColorSpaceCreatePattern(CGColorSpaceRef baseSpace) {
 
 CGColorSpaceRef CGColorSpaceCreateIndexed(CGColorSpaceRef baseSpace, size_t lastIndex, const unsigned char *colorTable) {
     return (CGColorSpaceRef)O2ColorSpaceCreateIndexed((O2ColorSpaceRef)baseSpace, lastIndex, colorTable);
+}
+
+CGColorSpaceRef CGColorSpaceCreateCalibratedGray(const CGFloat whitePoint[3], const CGFloat blackPoint[3], CGFloat gamma) {
+    return (CGColorSpaceRef)O2ColorSpaceCreateCalibratedGray(whitePoint, blackPoint, gamma);
+}
+
+CGColorSpaceRef CGColorSpaceCreateCalibratedRGB(const CGFloat whitePoint[3], const CGFloat blackPoint[3], const CGFloat gamma[3],
+                                                const CGFloat matrix[9]) {
+    return (CGColorSpaceRef)O2ColorSpaceCreateCalibratedRGB(whitePoint, blackPoint, gamma, matrix);
+}
+
+CGColorSpaceRef CGColorSpaceCreateLab(const CGFloat whitePoint[3], const CGFloat blackPoint[3], const CGFloat range[4]) {
+    return (CGColorSpaceRef)O2ColorSpaceCreateLab(whitePoint, blackPoint, range);
 }
 
 CGColorSpaceRef CGColorSpaceGetBaseColorSpace(CGColorSpaceRef self) {
@@ -347,12 +367,18 @@ bool CGColorSpaceUsesITUR_2100TF(CGColorSpaceRef space) {
     if (name == NULL)
         return false;
     return CFEqual(name, kCGColorSpaceITUR_2100_PQ) ||
-           CFEqual(name, kCGColorSpaceITUR_2100_HLG);
+           CFEqual(name, kCGColorSpaceITUR_2100_HLG) ||
+           CFEqual(name, kCGColorSpaceDisplayP3_PQ) ||
+           CFEqual(name, kCGColorSpaceDisplayP3_HLG) ||
+           CFEqual(name, kCGColorSpaceITUR_709_PQ);
 }
 
 bool CGColorSpaceIsHLGBased(CGColorSpaceRef space) {
     CFStringRef name = space != NULL ? CGColorSpaceGetName(space) : NULL;
-    return name != NULL && CFEqual(name, kCGColorSpaceITUR_2100_HLG);
+    if (name == NULL)
+        return false;
+    return CFEqual(name, kCGColorSpaceITUR_2100_HLG) ||
+           CFEqual(name, kCGColorSpaceDisplayP3_HLG);
 }
 
 // QUIRK: which spaces count as HDR is not documented. Observed on macOS 26.7.3
@@ -385,6 +411,8 @@ int32_t CGColorSpaceGetType(CGColorSpaceRef space) {
         typeDeviceGray = 0,
         typeDeviceRGB = 1,
         typeDeviceCMYK = 2,
+        typeCalibratedGray = 3,
+        typeCalibratedRGB = 4,
         typeLab = 5,
         typeProfile = 6,
         typeIndexed = 7,
@@ -406,6 +434,8 @@ int32_t CGColorSpaceGetType(CGColorSpaceRef space) {
     case kCGColorSpaceModelMonochrome:
     case kCGColorSpaceModelRGB:
     case kCGColorSpaceModelCMYK: {
+        if (O2ColorSpaceIsCalibrated((O2ColorSpaceRef) space))
+            return model == kCGColorSpaceModelMonochrome ? typeCalibratedGray : typeCalibratedRGB;
         // A named space or one made from an ICC profile; a device space has neither. A space without
         // a name has ICC data only when it was made from it, so named spaces skip the profile copy.
         if (CGColorSpaceGetName(space) != NULL)

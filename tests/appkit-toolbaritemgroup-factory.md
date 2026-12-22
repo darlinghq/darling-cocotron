@@ -18,6 +18,6 @@ subitems; and `respondsToSelector:` for the factory and the accessors.
 
 Observed on macOS 26.7.3 (probe tig.m, marked QUIRK in the source): the subitems get UUID identifiers of their own and a label is also the palette label, the target and action are the group's, the factory makes an `NSToolbarItemGroup` also when sent to a subclass, and a copy has copies of the subitems and the default selection mode. On master the factory and `selectionMode` do not exist: with
 ARC the test does not compile against master's headers, without ARC the factory call raises
-an unrecognized-selector exception. The mode is only stored, so no drawing or selection is
-tested; `selectedIndex`, `isSelected(at:)`, `controlRepresentation` and the titles factory are
+an unrecognized-selector exception. The mode only sets how the toolbar's segmented control tracks (see appkit-toolbaritemgroup-segments), so no drawing or selection is
+tested here; `selectedIndex`, `isSelected(at:)`, `controlRepresentation` and the titles factory are
 not implemented.

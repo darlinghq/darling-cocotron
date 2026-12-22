@@ -22,6 +22,7 @@
 #import <Foundation/NSArray.h>
 #import <dispatch/dispatch.h>
 #import <objc/runtime.h>
+#include <pthread.h>
 
 @interface NSKeyBindingManager (Private)
 - (void) interpretKeyEvents: (NSArray *) eventArray forClient: (id) client;
@@ -35,10 +36,13 @@ static char keyBindingDictionaryKey;
 
 + (NSKeyBindingManager *) sharedKeyBindingManager {
     static NSKeyBindingManager *shared = nil;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+
+    // made once, by the class first asked
+    pthread_mutex_lock(&lock);
+    if (shared == nil)
         shared = [[self alloc] init];
-    });
+    pthread_mutex_unlock(&lock);
     return shared;
 }
 

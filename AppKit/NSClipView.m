@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSClipView.h>
+#import <math.h>
 #import "NSCoder+AppKit.h"
 #import <AppKit/NSColor.h>
 #import <AppKit/NSCursor.h>
@@ -33,7 +34,25 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) _clipInvalidRectsToRect: (NSRect) clipRect;
 @end
 
+@interface NSScrollView (NSClipViewFloatingSync)
+- (void) _updateFloatingSubviewContainers;
+@end
+
 @implementation NSClipView
+
+// QUIRK: -_isAnimatingScroll is sent by Xcode to its clip views but is in no public header. The name is from
+// runtime observation and the meaning is inferred: a scroll animation is running. Darling scrolls without
+// animating a clip view, so NO. Test: tests/appkit-scroller-clipview-private-state.m
+- (BOOL) _isAnimatingScroll {
+    return NO;
+}
+
+// QUIRK: -_setCanAnimateScrolls: is sent by Xcode to its clip views but is in no public header. The name is
+// from runtime observation and the meaning is inferred: whether scrolls may animate. Darling scrolls a clip
+// view without animating, so there is no state for the flag to change and -_isAnimatingScroll stays NO.
+// Test: tests/appkit-scroller-clipview-private-state.m
+- (void) _setCanAnimateScrolls: (BOOL) value {
+}
 
 - (void) encodeWithCoder: (NSCoder *) coder {
     NSUnimplementedMethod();
@@ -184,7 +203,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) setContentInsets: (NSEdgeInsets) insets {
+    if (!isfinite(insets.top) || !isfinite(insets.left) ||
+        !isfinite(insets.bottom) || !isfinite(insets.right))
+        return;
     NS_EXTRA(NSClipView, self)->_contentInsets = insets;
+    NSView *superview = [self superview];
+    if ([superview isKindOfClass: [NSScrollView class]] &&
+        [(NSScrollView *) superview contentView] == self)
+        [(NSScrollView *) superview _updateFloatingSubviewContainers];
 }
 
 - (BOOL) copiesOnScroll {

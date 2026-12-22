@@ -48,11 +48,13 @@ NS_ASSUME_NONNULL_BEGIN
 @property(readonly) NSInteger draggingSequenceNumber;
 @property(readonly) NSPoint draggingLocation;
 
+#if __BLOCKS__
 - (void) enumerateDraggingItemsWithOptions: (NSDraggingItemEnumerationOptions) enumOpts
                                    forView: (nullable NSView *) view
                                    classes: (NSArray<Class> *) classArray
                              searchOptions: (NSDictionary *) searchOptions
                                 usingBlock: (void (^)(NSDraggingItem *draggingItem, NSInteger idx, BOOL *stop)) block;
+#endif /* __BLOCKS__ */
 
 @end
 

@@ -97,7 +97,13 @@ enum { kFrameSlots = 3 };
 
 // Whether objects made in the two contexts are the same objects.
 static BOOL contextsShareObjects(CGLContextObj a, CGLContextObj b) {
+#ifndef __ppc__
     return a != NULL && b != NULL && (a == b || CGLGetShareGroup(a) == CGLGetShareGroup(b));
+#else
+    // Mac OS X 10.5 cannot tell (CGLGetShareGroup is 10.6 API), and without IOSurface sharing is the only way a
+    // frame reaches the compositing context: the contexts are taken to share, as the default ones do.
+    return a != NULL && b != NULL;
+#endif /* __ppc__ */
 }
 
 static void setFrameTextureParameters(void) {
@@ -110,20 +116,31 @@ static void setFrameTextureParameters(void) {
 // Makes the texture bound to GL_TEXTURE_2D in the current context use the
 // surface as its storage: the texture is the surface's pixels on macOS, and
 // here when the driver can import the surface's memory (see OpenGL.c).
+#ifndef __ppc__
 static CGLError bindFrameSurface(IOSurfaceRef surface, GLsizei width, GLsizei height) {
     return CGLTexImageIOSurface2D(CGLGetCurrentContext(), GL_TEXTURE_2D, GL_RGBA8, width, height,
                                   GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, surface, 0);
 }
 
 static IOSurfaceRef createFrameSurface(GLsizei width, GLsizei height) {
-    NSDictionary *properties = @{
-        (NSString *) kIOSurfaceWidth : @(width),
-        (NSString *) kIOSurfaceHeight : @(height),
-        (NSString *) kIOSurfaceBytesPerElement : @4,
-        (NSString *) kIOSurfacePixelFormat : @((uint32_t) 'BGRA'),
-    };
+    NSDictionary *properties = [NSDictionary dictionaryWithObjectsAndKeys:
+        [NSNumber numberWithLong: width], (NSString *) kIOSurfaceWidth,
+        [NSNumber numberWithLong: height], (NSString *) kIOSurfaceHeight,
+        [NSNumber numberWithInt: 4], (NSString *) kIOSurfaceBytesPerElement,
+        [NSNumber numberWithUnsignedInt: (uint32_t) 'BGRA'], (NSString *) kIOSurfacePixelFormat,
+        nil];
     return IOSurfaceCreate((CFDictionaryRef) properties);
 }
+#else
+// No IOSurface on ppc (Mac OS X 10.6 API): frames are only composited by contexts that share objects with the layer's.
+static CGLError bindFrameSurface(IOSurfaceRef surface, GLsizei width, GLsizei height) {
+    return kCGLBadContext;
+}
+
+static IOSurfaceRef createFrameSurface(GLsizei width, GLsizei height) {
+    return NULL;
+}
+#endif /* __ppc__ */
 
 // Called with the layer's context current: makes sure that the slot has a
 // texture of width x height pixels, bound to a surface of that size if

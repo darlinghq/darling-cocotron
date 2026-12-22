@@ -21,10 +21,14 @@
 #include <CoreGraphics/CGDirectDisplay.h>
 #include <CoreGraphics/CGError.h>
 #include <CoreGraphics/CoreGraphicsExport.h>
+#include <IOKit/IOKitLib.h>
 
 // Window-server names of two documented display functions. Prototypes: WebKit's CoreGraphicsSPI.h and the
 // CGSInternal header collection (CGSDisplays.h).
 COREGRAPHICS_EXPORT CGDirectDisplayID CGSMainDisplayID(void);
 COREGRAPHICS_EXPORT CGDisplayErr CGSGetOnlineDisplayList(uint32_t maxDisplays, CGDirectDisplayID *displays, uint32_t *outDisplayCount);
+COREGRAPHICS_EXPORT CGError CGSAcceleratorForDisplayNumber(CGDirectDisplayID display,
+                                                         io_service_t *accelerator,
+                                                         uint32_t *framebufferIndex);
 
 #endif

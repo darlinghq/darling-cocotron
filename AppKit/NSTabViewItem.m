@@ -56,6 +56,10 @@ NSString *_NSTruncatedStringWithAttributesInRect(NSString *string,
 + (instancetype) tabViewItemWithViewController: (NSViewController *) viewController {
     NSTabViewItem *item = [[[self alloc] initWithIdentifier: nil] autorelease];
     [item setViewController: viewController];
+    // QUIRK: the item's label starts as the view controller's title. Not documented. Evidence: black-box observation
+    // on macOS 26.7.3 (tier 2). Test: tests/appkit-tabviewcontroller.m
+    if ([viewController title] != nil)
+        [item setLabel: [viewController title]];
     return item;
 }
 
@@ -159,6 +163,11 @@ NSString *_NSTruncatedStringWithAttributesInRect(NSString *string,
         if (!controllerChanged)
             break;
     }
+    // QUIRK: an item with no view and no view controller has a plain empty view, made the first time it is asked for
+    // and the same afterwards. Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2). Test:
+    // tests/appkit-tabviewitem-default-view.m
+    if (_view == nil && _viewController == nil)
+        _view = [[NSView alloc] initWithFrame: NSZeroRect];
     return _view;
 }
 

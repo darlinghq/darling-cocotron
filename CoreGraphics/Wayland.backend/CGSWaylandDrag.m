@@ -217,6 +217,10 @@ static void destroyProxy(struct wl_proxy *proxy, uint32_t opcode) {
 - (void) sourceActions: (uint32_t) actions;
 - (void) selectedAction: (uint32_t) action;
 - (void) motion: (CGPoint) surfacePoint;
+// -motion: for a deferred call, which takes objects: the point in an NSValue of CGPoint.
+- (void) motionToPointValue: (NSValue *) value;
+// Whether the session is of that offer (see -readFromOffer:mime:whileValid:context:).
+- (BOOL) holdsOffer: (struct wl_proxy *) offer;
 - (void) markDropped;
 - (void) drop;
 - (void) willLeave;
@@ -253,6 +257,17 @@ static void destroyProxy(struct wl_proxy *proxy, uint32_t opcode) {
 - (CGSDragOperation) localOperations;
 - (void) sourceEvent: (uint32_t) opcode proxy: (struct wl_proxy *) proxy arguments: (union wl_argument *) args;
 @end
+
+// What the read of an offer's data asks about while it waits: whether the session still has that offer.
+struct OfferValidity {
+    CGSWaylandDropSession *session;
+    struct wl_proxy *offer;
+};
+
+static BOOL offerUnchanged(void *context) {
+    struct OfferValidity *validity = context;
+    return [validity->session holdsOffer: validity->offer];
+}
 
 @implementation CGSWaylandDropSession
 
@@ -373,6 +388,10 @@ static void destroyProxy(struct wl_proxy *proxy, uint32_t opcode) {
     return nil;
 }
 
+- (BOOL) holdsOffer: (struct wl_proxy *) offer {
+    return _offer == offer;
+}
+
 - (NSData *) dataForType: (NSString *) type {
     if ([type isEqual: @"DELETE"] || ![_types containsObject: type])
         return nil;
@@ -387,9 +406,8 @@ static void destroyProxy(struct wl_proxy *proxy, uint32_t opcode) {
     NSData *wire = [_wireCache objectForKey: mime];
     if (wire == nil) {
         struct wl_proxy *offer = _offer;
-        wire = [_drag->_clipboard readFromOffer: offer mime: mime whileValid: ^BOOL {
-            return self->_offer == offer;
-        }];
+        struct OfferValidity validity = {self, offer};
+        wire = [_drag->_clipboard readFromOffer: offer mime: mime whileValid: offerUnchanged context: &validity];
         if (wire == nil)
             return nil;
         [_wireCache setObject: wire forKey: mime];
@@ -415,6 +433,12 @@ static void destroyProxy(struct wl_proxy *proxy, uint32_t opcode) {
     if (_fromThisProcess)
         actions &= actionsFromOperations(_localOperations);
     return actions;
+}
+
+- (void) motionToPointValue: (NSValue *) value {
+    CGPoint point;
+    [value getValue: &point];
+    [self motion: point];
 }
 
 - (void) motion: (CGPoint) surfacePoint {
@@ -636,7 +660,7 @@ static void destroyProxy(struct wl_proxy *proxy, uint32_t opcode) {
         // A marker nobody can reuse stands for the data: it names the drag, and carries nothing.
         _localMime = [[NSString alloc] initWithFormat: @"%@-%08x%08x%08x%08x", LocalMarkerPrefix, arc4random(),
                                                        arc4random(), arc4random(), arc4random()];
-        _snapshot = [@{_localMime : [NSData data]} copy];
+        _snapshot = [[NSDictionary dictionaryWithObject: [NSData data] forKey: _localMime] copy];
     } else {
         _snapshot = [snapshot copy];
     }
@@ -805,7 +829,7 @@ static void destroyProxy(struct wl_proxy *proxy, uint32_t opcode) {
     }
 }
 
-- (CGSDragOperation) concludePumping: (void (^)(NSDate *until)) pump {
+- (CGSDragOperation) concludePumping: (void (*)(NSDate *until, void *context)) pump context: (void *) context {
     // The compositor says how the drag ended: the UI layer calls this once it has seen the end, or the release.
     double started;
     if (!monotonicSeconds(&started))
@@ -820,7 +844,7 @@ static void destroyProxy(struct wl_proxy *proxy, uint32_t opcode) {
             [self cancel];
             break;
         }
-        pump([NSDate dateWithTimeIntervalSinceNow: 0.02]);
+        pump([NSDate dateWithTimeIntervalSinceNow: 0.02], context);
     }
     if (_finished && isFinalAction(_action) && (_action & _offeredActions) &&
         (!_localOnly || _completedLocalAction == _action))
@@ -897,10 +921,15 @@ static void destroyProxy(struct wl_proxy *proxy, uint32_t opcode) {
                       atPoint: (CGPoint) point {
     CGSWaylandDropSession *old = _incoming;
     [old willLeave];
-    if (old != nil)
+    if (old != nil) {
+#if __BLOCKS__
         [_connection performAfterDispatch: ^{
             [old leave];
         }];
+#else
+        [_connection performAfterDispatchTarget: old action: @selector(leave) object: nil other: nil];
+#endif
+    }
     CGSWaylandDropSession *session = [[CGSWaylandDropSession alloc] initWithDrag: self
                                                                            offer: offer
                                                                            mimes: mimes
@@ -909,39 +938,62 @@ static void destroyProxy(struct wl_proxy *proxy, uint32_t opcode) {
                                                                    sourceActions: actions];
     _incoming = session;
     [old release];
+#if __BLOCKS__
     [_connection performAfterDispatch: ^{
         [session motion: point];
     }];
+#else
+    [_connection performAfterDispatchTarget: session
+                                     action: @selector(motionToPointValue:)
+                                     object: [NSValue valueWithBytes: &point objCType: @encode(CGPoint)]
+                                      other: nil];
+#endif
 }
 
 - (void) deviceMovedToPoint: (CGPoint) point {
     CGSWaylandDropSession *session = _incoming;
     // The session is kept for the callback, which can end the drag.
+#if __BLOCKS__
     [session retain];
     [_connection performAfterDispatch: ^{
         [session motion: point];
         [session release];
     }];
+#else
+    // The deferred call keeps the session.
+    [_connection performAfterDispatchTarget: session
+                                     action: @selector(motionToPointValue:)
+                                     object: [NSValue valueWithBytes: &point objCType: @encode(CGPoint)]
+                                      other: nil];
+#endif
 }
 
 - (void) deviceDropped {
     CGSWaylandDropSession *session = _incoming;
     [session markDropped];
+#if __BLOCKS__
     [session retain];
     [_connection performAfterDispatch: ^{
         [session drop];
         [session release];
     }];
+#else
+    [_connection performAfterDispatchTarget: session action: @selector(drop) object: nil other: nil];
+#endif
 }
 
 - (void) deviceLeft {
     CGSWaylandDropSession *session = _incoming;
     [session willLeave];
+#if __BLOCKS__
     [session retain];
     [_connection performAfterDispatch: ^{
         [session leave];
         [session release];
     }];
+#else
+    [_connection performAfterDispatchTarget: session action: @selector(leave) object: nil other: nil];
+#endif
     // A drop's session stays until the drop is performed (it ends the session itself).
     if (session != nil && ![session isDropAnnounced]) {
         [_incoming release];

@@ -92,5 +92,7 @@ BOOL DarlingPortalRunModal(NSSavePanel *panel, NSModalResponse *response);
 
 // Returns at once; the handler runs on the main thread when the dialog closes.
 // The parent window, if any, is the window the dialog belongs to.
+#if __BLOCKS__
 BOOL DarlingPortalBegin(NSSavePanel *panel, NSWindow *parent,
                         void (^handler)(NSModalResponse response));
+#endif /* __BLOCKS__ */

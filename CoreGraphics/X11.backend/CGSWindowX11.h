@@ -95,6 +95,8 @@
 // Whether the window is a display overlay (see -becomeDisplayOverlay:). Its input is the process' own, but
 // belongs to no window of the application: its events name no window.
 -(BOOL) isDisplayOverlay;
+// Puts the window directly above or below another window of this backend (ICCCM: the request goes through the window manager).
+-(CGError) _stackRelativeTo:(CGSWindow*) sibling mode:(int) mode;
 
 // A toplevel window's reports of the window system (see CGSToplevelEvent): the user asked to close it.
 -(void) windowSystemDidRequestClose;

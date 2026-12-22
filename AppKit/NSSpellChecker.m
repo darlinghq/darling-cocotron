@@ -30,7 +30,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSOrthography.h>
 #import <dispatch/dispatch.h>
 #import <Foundation/NSUserDefaults.h>
+#import <AppKit/NSPrivateConstants.h>
 
+// Values observed on macOS 26.1 (black-box probe of the public constants).
+NSString *const NSSpellCheckerDidChangeAutomaticTextCompletionNotification = @"NSSpellCheckerDidChangeAutomaticTextCompletionNotification";
 NSString *const NSSpellCheckerDidChangeAutomaticTextReplacementNotification =
         @"NSSpellCheckerDidChangeAutomaticTextReplacementNotification";
 NSString *const NSSpellCheckerDidChangeAutomaticSpellingCorrectionNotification =
@@ -719,3 +722,6 @@ static NSString *candidateReplacement(NSString *word) {
 }
 
 @end
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const NSTextCheckingSuppressAdaptationKey = @"SuppressAdaptation";

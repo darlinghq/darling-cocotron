@@ -121,7 +121,7 @@ static char centersPlaceholderKey;
 }
 
 - (void) setCentersPlaceholder: (BOOL) flag {
-    objc_setAssociatedObject(self, &centersPlaceholderKey, flag ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, &centersPlaceholderKey, flag ? [NSNumber numberWithBool: YES] : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [self setNeedsDisplay: YES];
 }
 

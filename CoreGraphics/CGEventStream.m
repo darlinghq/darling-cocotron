@@ -26,6 +26,7 @@
 // grow.
 
 #include <CoreGraphics/CoreGraphicsPrivate.h>
+#include <math.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include "CGEventTapInternal.h"
@@ -175,13 +176,48 @@ void _CGEventStreamEnqueue(CGEventRef event)
 	}
 }
 
+extern BOOL _CGSScreenWindowPointFromGlobal(CGPoint global, CGPoint* point);
+
+// While a window of the process is its screen (_CGSDisplaySetScreenWindow), the pointer is in that screen's space: the
+// location of a pointer event of the window system is moved there, and the location it was posted with with it.
+static void mapPointerLocation(CGEventRef event)
+{
+	switch (CGEventGetType(event)) {
+		case kCGEventLeftMouseDown: case kCGEventLeftMouseUp: case kCGEventRightMouseDown: case kCGEventRightMouseUp:
+		case kCGEventMouseMoved: case kCGEventLeftMouseDragged: case kCGEventRightMouseDragged: case kCGEventScrollWheel:
+		case kCGEventTabletPointer: case kCGEventTabletProximity: case kCGEventOtherMouseDown: case kCGEventOtherMouseUp:
+		case kCGEventOtherMouseDragged:
+			break;
+		default:
+			return;
+	}
+	CGPoint global = CGEventGetLocation(event), point;
+	if (!_CGSScreenWindowPointFromGlobal(global, &point))
+		return;
+	BOOL posted = CGEventGetIntegerValueField(event, kCGSEventPostedLocationX) == llround(global.x * 1024) &&
+		CGEventGetIntegerValueField(event, kCGSEventPostedLocationY) == llround(global.y * 1024);
+	CGEventSetLocation(event, point);
+	if (posted) {
+		CGEventSetIntegerValueField(event, kCGSEventPostedLocationX, llround(point.x * 1024));
+		CGEventSetIntegerValueField(event, kCGSEventPostedLocationY, llround(point.y * 1024));
+	}
+}
+
 void _CGSEventStreamPost(CGEventRef event)
 {
 	if (event) {
+		mapPointerLocation(event);
 		// What the keyboard and pointer of the machine would have delivered
 		_CGSVirtualHIDPost(event);
+		_CGEventStateBeginWindowSystemPost();
 		_CGEventPostToPipeline(event, kCGHIDEventTap, 0, false);
+		_CGEventStateEndWindowSystemPost();
 	}
+}
+
+void _CGSEventStreamSyncKeys(const uint8_t bitmap[32])
+{
+	_CGEventStateSyncWindowSystemKeys(bitmap);
 }
 
 void _CGSEventSetClientData(CGEventRef event, CFTypeRef data)

@@ -116,6 +116,8 @@ typedef enum {
     // (a position for a toplevel), xdg-decoration (the frame is the compositor's).
     struct wl_proxy *_layerShell, *_plasmaShell, *_decorationManager;
     uint32_t _plasmaShellVersion;
+    // The window attached to its owner whose title bar the pointer holds (not retained), nil for none.
+    CGSWindowWayland *_subsurfaceDragWindow;
     // KDE's appmenu protocol, when the compositor has it: a window tells where its application menu is (see
     // -[CGSWindow setToplevelApplicationMenuServiceName:objectPath:]).
     struct wl_proxy *_appMenuManager;
@@ -185,7 +187,8 @@ typedef enum {
     // when it was.
     uint32_t _inputSerial;
     CFAbsoluteTime _inputSerialTime;
-    // Blocks to run once the events read are dispatched (see -performAfterDispatch:).
+    // The work to run once the events read are dispatched (see -performAfterDispatch:): blocks, and deferred calls
+    // (see -performAfterDispatchTarget:action:object:other:).
     NSMutableArray *_afterDispatch;
     BOOL _afterDispatchRunQueued, _dispatching, _refreshingInput, _refreshFinishQueued;
     // pointer-warp-v1, when the compositor offers it: CGWarpMouseCursorPosition() sends a warp request
@@ -199,7 +202,9 @@ typedef enum {
     uint32_t _cursorShapeManagerName, _fractionalScaleManagerName, _viewporterName;
     // IOPM assertions: the queue that asks IOKit about them, the notify(3) token of their change
     // notification, and whether this process holds one that keeps the display awake.
+#if __BLOCKS__
     dispatch_queue_t _assertionsQueue;
+#endif
     int _assertionsNotifyToken;
     BOOL _assertionsNotifyRegistered, _displaySleepPrevented;
     // The registered global hot keys (CGSWaylandHotKeyEntry), guarded by @synchronized(self).
@@ -214,6 +219,11 @@ typedef enum {
     // libnotify registration for requests to activate this process' windows.
     BOOL _activationRegistered;
     int _activationNotifyToken;
+#if !__BLOCKS__
+    // Without libdispatch the notification arrives as a message on a Mach port, which the main run loop serves.
+    CFMachPortRef _activationPort;
+    CFRunLoopSourceRef _activationSource;
+#endif
 }
 
 - (void) flush;
@@ -232,7 +242,13 @@ typedef enum {
 // Runs the block after the events the connection has read are dispatched: not inside a listener of the
 // compositor's events, where a request that waits for the compositor would nest in the dispatch. Blocks queued by
 // those blocks wait for the next pass. Main thread.
+#if __BLOCKS__
 - (void) performAfterDispatch: (void (^)(void)) block;
+#endif
+// The same for the call [target action: object]  (or [target action: object other: other] for an action that takes two
+// arguments, which is chosen by the number of colons of the action); the arguments are retained until it runs. This is the
+// form of code that cannot use a block.
+- (void) performAfterDispatchTarget: (id) target action: (SEL) action object: (id) object other: (id) other;
 // A toplevel of another client (or of this process) became the activated one, as the compositor lists them. When
 // this process has no window and no keyboard focus, the focus has gone to another client.
 - (void) foreignToplevelActivated;
@@ -298,6 +314,8 @@ typedef enum {
 - (void) activationTokenDone: (const char *) token;
 // The window an activation request from another process is for: the one activated last that is shown as a toplevel.
 - (CGSWindowWayland *) windowForActivation;
+// Orders a toplevel window of the UI layer directly above or below another one in the order the process keeps.
+- (CGError) orderToplevel: (CGSWindowWayland *) window nextTo: (CGSWindowWayland *) sibling above: (BOOL) above;
 // The window of this connection whose toplevel surface is the wl_surface, 0 when none is.
 - (uint32_t) windowIDForSurface: (struct wl_proxy *) surface;
 // The serial of the left pointer button press that is held down on a surface of this connection, 0 when the button is not
@@ -313,6 +331,18 @@ typedef enum {
 // The wl_output of the display whose bounds contain the center of the rectangle (global coordinates, as
 // CGDisplayBounds() reports them), NULL when no display does.
 - (struct wl_proxy *) outputProxyForDisplayRect: (CGRect) rect;
+// A point of the displays' global space (as CGDisplayBounds() reports it) in the compositor's logical layout.
+- (CGPoint) compositorPointForDisplayPoint: (CGPoint) point;
+// The window attached to its owner whose title bar the pointer holds, which the pointer's motion moves (nil for none).
+- (void) setSubsurfaceDragWindow: (CGSWindowWayland *) window;
+- (BOOL) subsurfaceDragMotionToPoint: (CGPoint) point onSurface: (struct wl_proxy *) surface;
+// The window whose title strip (drawn by the client above a window attached to its owner) is the surface, nil for none.
+- (CGSWindowWayland *) titleStripWindowForSurface: (struct wl_proxy *) surface;
+// The press that holds a title bar ended (YES when one was held).
+- (BOOL) endSubsurfaceDrag;
+// The surface that a key event is for when the keyboard focus is on `focus`: a window attached to the focused window
+// may have the keys.
+- (struct wl_proxy *) keyboardTargetSurfaceForFocus: (struct wl_proxy *) focus;
 // Where a point of the surface is in global coordinates, when it is a surface of this connection's windows.
 - (BOOL) globalLocation: (CGPoint *) location ofSurface: (struct wl_proxy *) surface point: (CGPoint) point;
 // The uids of the active hot keys that a press of the virtual key keyCode, with the given modifier flags

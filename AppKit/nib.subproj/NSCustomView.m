@@ -59,7 +59,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
                 NS_EXTRA(NSView, newView)->_autoresizingMask = vFlags & 0x3F;
                 NS_EXTRA(NSView, newView)->_autoresizesSubviews = (vFlags & 0x100) ? YES : NO;
-                NS_EXTRA(NSView, newView)->_isHidden = (vFlags & 0x80000000) ? YES : NO;
+                NS_EXTRA(NSView, newView)->_NSViewHiddenFlag = (vFlags & 0x80000000) ? YES : NO;
             }
             // Despite the fact it appears _autoresizesSubviews is encoded in
             // the flags, it should always be on
@@ -87,11 +87,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             // constraints of a view are decoded with their items resolving to newView.
             [newView _decodeAutoLayoutStateFromKeyedCoder: (NSKeyedUnarchiver *) coder];
 
+            if ([coder containsValueForKey: @"NSViewLayerContentsRedrawPolicy"])
+                [newView setLayerContentsRedrawPolicy:
+                                 [coder decodeIntegerForKey: @"NSViewLayerContentsRedrawPolicy"]];
             [newView setWantsLayer: [coder decodeBoolForKey:
                                                     @"NSViewIsLayerTreeHost"]];
-            [newView setLayerContentsRedrawPolicy:
-                             [coder decodeIntegerForKey: @"NSViewLayerContentsR"
-                                                         @"edrawPolicy"]];
             [self release];
             return (NSCustomView*)newView;
         }

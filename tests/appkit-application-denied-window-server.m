@@ -37,6 +37,33 @@ int main(void) {
         }
         CHECK(screens != nil && screens.count == 0, "+[NSScreen screens] is an empty array");
 
+        NSScreen *mainScreen = nil;
+        BOOL mainScreenRaised = NO;
+        @try {
+            mainScreen = [NSScreen mainScreen];
+        } @catch (NSException *e) {
+            mainScreenRaised = YES;
+            printf("mainScreen raised %s: %s\n", e.name.UTF8String, e.reason.UTF8String);
+        }
+        CHECK(!mainScreenRaised && mainScreen == nil, "+[NSScreen mainScreen] is nil without screens");
+
+        // Not observed on macOS: Darling's choice is that a window can still be made, and -center leaves it in
+        // place, when there is no screen to centre on (both used to index an empty screen list).
+        NSRect start = NSMakeRect(10, 20, 300, 200);
+        NSWindow *window = nil;
+        @try {
+            window = [[NSWindow alloc] initWithContentRect: start
+                                                 styleMask: NSWindowStyleMaskTitled
+                                                   backing: NSBackingStoreBuffered
+                                                     defer: YES];
+            NSRect before = window.frame;
+            [window center];
+            CHECK(NSEqualRects(window.frame, before), "-center without screens leaves the frame alone");
+        } @catch (NSException *e) {
+            printf("center raised %s: %s\n", e.name.UTF8String, e.reason.UTF8String);
+            CHECK(NO, "-center without screens leaves the frame alone");
+        }
+
         CHECK(CGSSetDenyWindowServerConnections(0) == 0, "connections can be allowed again");
     }
     printf("%s\n", failures ? "FAILED" : "ALL PASSED");

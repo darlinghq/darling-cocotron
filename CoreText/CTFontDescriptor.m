@@ -773,6 +773,9 @@ CGFloat CTFontDescriptorGetTextStyleSize(CFStringRef style, CFTypeRef sizeCatego
 CTFontDescriptorRef CTFontDescriptorCreateWithTextStyle(CFStringRef style, CFStringRef sizeCategory,
                                                         CFStringRef language)
 {
+    // The legacy regular usage describes the 12-point UI font independently of dynamic text metrics.
+    if (style != NULL && CFEqual(style, kCTFontDescriptorTextStyleRegular))
+        return CTFontDescriptorCreateForUIType(kCTFontUIFontSystem, 12, language);
     const KTTextStyleMetrics *metrics = textStyleMetrics(style);
     if (metrics == NULL)
         return NULL;

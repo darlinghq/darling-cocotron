@@ -35,6 +35,17 @@ static void destroyProxy(struct wl_proxy *proxy, uint32_t opcode) {
     }
 }
 
+// What the read of an offer's data asks about while it waits: whether the selection is still the one it began with.
+struct SelectionValidity {
+    CGSWaylandClipboard *clipboard;
+    NSUInteger generation;
+};
+
+static BOOL selectionUnchanged(void *context) {
+    struct SelectionValidity *validity = context;
+    return [validity->clipboard selectionGenerationIs: validity->generation];
+}
+
 @implementation CGSWaylandClipboard
 
 - (id<CGSSelectionSource>) source {
@@ -87,7 +98,9 @@ static void destroyProxy(struct wl_proxy *proxy, uint32_t opcode) {
 
 - (void) dealloc {
     [self invalidate];
+#ifdef __BLOCKS__
     [_hostChangeHandler release];
+#endif
     [_offers release];
     [_offerActions release];
     [_types release];
@@ -107,10 +120,12 @@ static void destroyProxy(struct wl_proxy *proxy, uint32_t opcode) {
     return _owned;
 }
 
+#ifdef __BLOCKS__
 - (void) setHostChangeHandler: (void (^)(void)) handler {
     [_hostChangeHandler release];
     _hostChangeHandler = [handler copy];
 }
+#endif
 
 - (NSInteger) changeCount {
     [_connection processPendingEvents];
@@ -125,10 +140,18 @@ static void destroyProxy(struct wl_proxy *proxy, uint32_t opcode) {
     if (!_needsPublish || _publishQueued || _publishing || _device == NULL)
         return;
     _publishQueued = YES;
+#if __BLOCKS__
     [_connection performAfterDispatch: ^{
-      self->_publishQueued = NO;
-      [self publishSelection];
+      [self publishQueuedSelection];
     }];
+#else
+    [_connection performAfterDispatchTarget: self action: @selector(publishQueuedSelection) object: nil other: nil];
+#endif
+}
+
+- (void) publishQueuedSelection {
+    _publishQueued = NO;
+    [self publishSelection];
 }
 
 // The process holds the selection and what it holds is not yet with the compositor.
@@ -161,7 +184,7 @@ static void destroyProxy(struct wl_proxy *proxy, uint32_t opcode) {
 - (NSArray<NSString *> *) remoteTypes {
     [_connection processPendingEvents];
     if (_owned || _device == NULL)
-        return @[];
+        return [NSArray array];
     NSMutableArray *types = [NSMutableArray array];
     for (NSString *mime in [_offers objectForKey: [NSValue valueWithPointer: _selection]]) {
         for (NSString *type in _CGSSelectionTypesForMime(mime))
@@ -216,7 +239,10 @@ static void destroyProxy(struct wl_proxy *proxy, uint32_t opcode) {
 }
 
 // The data an offer gives for a MIME type, read from a pipe the offer's owner writes to.
-- (NSData *) readFromOffer: (struct wl_proxy *) offer mime: (NSString *) mime whileValid: (BOOL (^)(void)) valid {
+- (NSData *) readFromOffer: (struct wl_proxy *) offer
+                      mime: (NSString *) mime
+                 whileValid: (BOOL (*)(void *)) valid
+                    context: (void *) context {
     if (offer == NULL || mime == nil || _device == NULL)
         return nil;
     int fds[2];
@@ -238,7 +264,7 @@ static void destroyProxy(struct wl_proxy *proxy, uint32_t opcode) {
     BOOL complete = NO;
     NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + TransferTimeout;
     @try {
-        while ([NSDate timeIntervalSinceReferenceDate] < deadline && valid()) {
+        while ([NSDate timeIntervalSinceReferenceDate] < deadline && valid(context)) {
             char bytes[16384];
             ssize_t count = read(fds[0], bytes, sizeof(bytes));
             if (count == 0) {
@@ -265,7 +291,7 @@ static void destroyProxy(struct wl_proxy *proxy, uint32_t opcode) {
     } @finally {
         close(fds[0]);
     }
-    return complete && valid() ? data : nil;
+    return complete && valid(context) ? data : nil;
 }
 
 // The data of a type the selection's owner offers.
@@ -282,11 +308,13 @@ static void destroyProxy(struct wl_proxy *proxy, uint32_t opcode) {
         }
     if (mime == nil || _selection == NULL)
         return nil;
-    NSUInteger generation = _selectionGeneration;
-    NSData *data = [self readFromOffer: _selection mime: mime whileValid: ^BOOL {
-        return generation == self->_selectionGeneration;
-    }];
+    struct SelectionValidity validity = {self, _selectionGeneration};
+    NSData *data = [self readFromOffer: _selection mime: mime whileValid: selectionUnchanged context: &validity];
     return data != nil ? _CGSSelectionDecodeData(data, type, mime) : nil;
+}
+
+- (BOOL) selectionGenerationIs: (NSUInteger) generation {
+    return generation == _selectionGeneration;
 }
 
 - (void) removeOffer: (struct wl_proxy *) offer {
@@ -317,6 +345,7 @@ static void destroyProxy(struct wl_proxy *proxy, uint32_t opcode) {
                 _owned = NO;
             _selectionGeneration++;
             _changeCount++;
+#ifdef __BLOCKS__
             if (offer != NULL && !_owned && _hostChangeHandler != nil) {
                 void (^handler)(void) = [_hostChangeHandler retain];
                 [_connection performAfterDispatch: ^{
@@ -324,6 +353,7 @@ static void destroyProxy(struct wl_proxy *proxy, uint32_t opcode) {
                   [handler release];
                 }];
             }
+#endif
             // A local source may receive its own offer. Cancellation tells us
             // when ownership actually changes; NULL on focus loss is not loss.
         } else if (opcode == WP_DATA_DEVICE_EV_ENTER) {
@@ -386,9 +416,13 @@ static void destroyProxy(struct wl_proxy *proxy, uint32_t opcode) {
             _needsPublish = NO;
             _changeCount++;
             [_types removeAllObjects];
+#if __BLOCKS__
             [_connection performAfterDispatch: ^{
               [_delegateSource selectionLost];
             }];
+#else
+            [_connection performAfterDispatchTarget: _delegateSource action: @selector(selectionLost) object: nil other: nil];
+#endif
         }
     }
 }

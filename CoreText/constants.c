@@ -29,6 +29,9 @@ const CFStringRef kCTForegroundColorAttributeName = CFSTR("CTForegroundColor");
 const CFStringRef kCTParagraphStyleAttributeName = CFSTR("NSParagraphStyle");
 const CFStringRef kCTGlyphInfoAttributeName = CFSTR("NSGlyphInfo");
 const CFStringRef kCTKernAttributeName = CFSTR("CTKernAttributeName");
+// Values printed from the constants of macOS's own CoreText; names from the public SDK headers.
+const CFStringRef kCTBackgroundColorAttributeName = CFSTR("CTBackgroundColor");
+const CFStringRef kCTUnderlineColorAttributeName = CFSTR("CTUnderlineColor");
 // the string values of the next two are those of macOS 10.14.4 and 26.7.3 (printed from the constants)
 const CFStringRef kCTLanguageAttributeName = CFSTR("NSLanguage");
 const CFStringRef kCTTypesetterOptionForcedEmbeddingLevel = CFSTR("CTTypesetterOptionForcedEmbeddingLevel");
@@ -45,7 +48,7 @@ const CFStringRef kCTStrokeColorAttributeName = CFSTR("CTStrokeColor");
 const CFStringRef kCTWritingDirectionAttributeName = CFSTR("NSWritingDirection");
 const CFStringRef kCTTabColumnTerminatorsAttributeName = CFSTR("NSTabColumnTerminatorsAttributeName");
 const CFStringRef kCTFontWeightTrait = CFSTR("NSCTFontWeightTrait");
-const CFStringRef kCTFontWidthTrait = CFSTR("NSCTFontWidthTrait");
+const CFStringRef kCTFontWidthTrait = CFSTR("NSCTFontProportionTrait");
 const CFStringRef kCTFontSlantTrait = CFSTR("NSCTFontSlantTrait");
 const CFStringRef kCTFontOpenTypeFeatureTag = CFSTR("CTFeatureOpenTypeTag");
 const CFStringRef kCTFontOpenTypeFeatureValue = CFSTR("CTFeatureOpenTypeValue");
@@ -63,6 +66,7 @@ const CFStringRef NSTextEncapsulationAttributeName = CFSTR("NSTextEncapsulation"
 // widths other than Condensed, Standard and Expanded (which 10.14.4 holds as single-precision values).
 // Test: tests/coretext-spi-constants.c
 const CFStringRef kCTFontDescriptorTextStyleAttribute = CFSTR("NSCTFontUIUsageAttribute");
+const CFStringRef kCTFontDescriptorTextStyleRegular = CFSTR("CTFontRegularUsage");
 const CFStringRef kCTFontUIFontDesignTrait = CFSTR("NSCTFontUIFontDesignTrait");
 const CFStringRef kCTFontUIFontDesignDefault = CFSTR("NSCTFontUIFontDesignDefault");
 const CFStringRef kCTFontUIFontDesignMonospaced = CFSTR("NSCTFontUIFontDesignMonospaced");
@@ -119,6 +123,19 @@ const CGFloat kCTFontWeightSemibold = 0.3f;
 const CGFloat kCTFontWeightBold = 0.4f;
 const CGFloat kCTFontWeightHeavy = 0.56f;
 const CGFloat kCTFontWeightBlack = 0.62f;
+
+// Private data symbol that Xcode imports: a table of doubles. Probe X82 read, from the start of it on macOS 26.1: the
+// nine weights from kCTFontWeightUltraLight to kCTFontWeightBlack, 0, -0.2, then -0.8 -0.6 -0.4 0.23 0.3 0.56 0.62
+// 0.4 0, then 0.707107 (read as 0.707107 with %g; GUESS: 1/sqrt(2)) and two zeros. How long the table is and what the
+// rows mean is not known: GUESS, it ends with the two zeros read (macOS 26.7.3 holds other values, 14 and 21, there, so
+// the last two entries are not pinned by the test). The weights are the float constants widened, as
+// above, and -0.2 is a double (bit patterns in X82). GUESS for the rows from index 11 on: X82's %g output cannot tell a
+// float widened to a double from a double, so the float suffixes there are inferred from the named weights.
+const double kCTFontDefaultWeights[23] = {
+    -0.8f, -0.6f, -0.4f, 0, 0.23f, 0.3f, 0.4f, 0.56f, 0.62f, 0,
+    -0.2, -0.8f, -0.6f, -0.4f, 0.23f, 0.3f, 0.56f, 0.62f, 0.4f, 0,
+    0.70710678118654752, 0, 0,
+};
 
 const CGFloat kCTFontWidthUltraCompressed = -0.5;
 const CGFloat kCTFontWidthExtraCompressed = -0.4;

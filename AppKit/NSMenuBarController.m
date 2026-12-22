@@ -29,9 +29,11 @@
 #include <notify.h>
 #include <dispatch/dispatch.h>
 #include <unistd.h>
+#import "NSNotifyRunLoop.h"
 
 @interface NSWindow (NSMenuBarControllerStrip)
 - (BOOL) hasMainMenu;
++ (void) _updateMainWindowMenuStrips;
 @end
 
 @implementation NSMenuBarWindow
@@ -101,6 +103,10 @@
 
 @end
 
+#if !__BLOCKS__
+static void ownershipNotified(void *controller);
+#endif
+
 @implementation NSMenuBarController
 
 static NSString *applicationName(void) {
@@ -125,6 +131,7 @@ static NSString *applicationName(void) {
     // leaving the Darling applications is posted under this name.
     // The block does not retain the controller (a __block variable is not retained by a copied
     // block under manual reference counting); -dealloc cancels the registration.
+#if __BLOCKS__
     __block NSMenuBarController *controller = self;
 
     notify_register_dispatch(kCGSFrontProcessNotificationName, &_ownerToken, dispatch_get_main_queue(),
@@ -132,6 +139,10 @@ static NSString *applicationName(void) {
                                  [controller refreshOwnership];
                                  [controller update];
                              });
+#else
+    if (!_NSObserveNotifyNameOnMainRunLoop(kCGSFrontProcessNotificationName, ownershipNotified, self, &_ownerToken))
+        _ownerToken = -1;
+#endif
     [self refreshOwnership];
 
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
@@ -160,8 +171,13 @@ static NSString *applicationName(void) {
 }
 
 - (void) dealloc {
-    if (_ownerToken >= 0)
+    if (_ownerToken >= 0) {
+#if __BLOCKS__
         notify_cancel(_ownerToken);
+#else
+        _NSCancelNotifyObservation(_ownerToken);
+#endif
+    }
     _delegate = nil;
     [self cancelHide];
     [self stopRedrawingBar];
@@ -336,6 +352,9 @@ static void redrawBar(CFRunLoopObserverRef observer, CFRunLoopActivity activity,
                       void *info) {
     NSMenuBarController *controller = info;
 
+    // With the strip in the main window only, the window that carries it follows the main window, the windows that are
+    // shown and the windows of the other frameworks of the process (which wake the run loop when that changes).
+    [NSWindow _updateMainWindowMenuStrips];
     if ([controller barWanted] != [controller barShown])
         [controller update];
     [[controller bar] displayIfNeeded];
@@ -373,3 +392,10 @@ static void redrawBar(CFRunLoopObserverRef observer, CFRunLoopActivity activity,
 }
 
 @end
+
+#if !__BLOCKS__
+static void ownershipNotified(void *controller) {
+    [(NSMenuBarController *) controller refreshOwnership];
+    [(NSMenuBarController *) controller update];
+}
+#endif
