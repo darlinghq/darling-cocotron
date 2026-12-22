@@ -1468,11 +1468,12 @@ CFDictionaryRef CTFontCopyTraits(CTFontRef font)
     return (CFDictionaryRef) traits;
 }
 
-// The fallback cascade: the font's explicit cascade list first, then, for each language of the
-// preference list and for each script in a fixed set, the face fontconfig picks to cover a sample
-// code point of it (ranked by the font's style and the language), without repeats. GUESS: the
-// scripts and their order are not those of macOS, whose list is the system's own; the list may be
-// empty. Never NULL for a valid font, as on macOS.
+// The fallback cascade: for each language of the preference list and for each script in a fixed
+// set, the face fontconfig picks to cover a sample code point of it (ranked by the font's style
+// and the language), without repeats and without the font itself. GUESS: the scripts and their
+// order are not those of macOS, whose list is the system's own, and it is open whether macOS
+// includes the font's own cascade list (Mac probe P19 pending); the list may be empty. Never NULL
+// for a valid font, as on macOS.
 CFArrayRef CTFontCopyDefaultCascadeListForLanguages(CTFontRef font, CFArrayRef languagePrefList)
 {
     if (ktFont(font) == nil)
@@ -1487,25 +1488,6 @@ CFArrayRef CTFontCopyDefaultCascadeListForLanguages(CTFontRef font, CFArrayRef l
     if (ownName != nil)
         [seen addObject: ownName];
     [ownName release];
-    for (id descriptor in fontCascade(font)) {
-        [cascade addObject: descriptor];
-        // Keyed by the PostScript name of the font it resolves to, as the fallback entries are;
-        // the name attribute may be a family or display name. A descriptor that resolves to no
-        // font is keyed by its name attribute.
-        NSString *name = nil;
-        CTFontRef resolved = CTFontCreateWithFontDescriptor((CTFontDescriptorRef) descriptor,
-                                                             CTFontGetSize(font), NULL);
-        if (resolved != NULL) {
-            name = (NSString *) CTFontCopyPostScriptName(resolved);
-            CFRelease(resolved);
-        }
-        if (name == nil)
-            name = (NSString *) CTFontDescriptorCopyAttribute(
-                    (CTFontDescriptorRef) descriptor, kCTFontNameAttribute);
-        if (name != nil)
-            [seen addObject: name];
-        [name release];
-    }
 
     CGFontRef graphicsFont = [ktFont(font) copyGraphicsFont];
     FT_Face baseFace = NULL;

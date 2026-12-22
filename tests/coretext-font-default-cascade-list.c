@@ -1,7 +1,7 @@
 /* Copyright (C) 2026 Lubos Dolezel */
 /* CTFontCopyDefaultCascadeListForLanguages returns a new array of font descriptors for a valid
  * font (never NULL, empty if the host has no fallback face), with or without a language list,
- * keeps the font's explicit cascade first, and returns NULL for NULL. */
+ * yields descriptors with traits and name attributes, and returns NULL for NULL. */
 #include <CoreText/CoreText.h>
 #include <stdio.h>
 
@@ -62,7 +62,7 @@ int main(void) {
     if (withLanguage != NULL && CFArrayGetCount(withLanguage) == 0)
         puts("NOTE empty cascade: no fallback face on this host");
 
-    // The explicit cascade list of the font comes first.
+    // A font with an explicit cascade list still gets a well-formed list.
     CFStringRef courier = CFSTR("Courier");
     const void *keys[1] = { kCTFontNameAttribute };
     CFDictionaryRef attrs = CFDictionaryCreate(NULL, keys, (const void **) &courier, 1,
@@ -77,14 +77,8 @@ int main(void) {
     CTFontDescriptorRef descriptor = CTFontDescriptorCreateWithAttributes(attrs2);
     CTFontRef cascaded = CTFontCreateWithFontDescriptor(descriptor, 14, NULL);
     CFArrayRef list = CTFontCopyDefaultCascadeListForLanguages(cascaded, NULL);
-    CHECK(list != NULL && CFArrayGetCount(list) >= 1);
-    if (list != NULL && CFArrayGetCount(list) >= 1) {
-        CFStringRef first = CTFontDescriptorCopyAttribute(
-                (CTFontDescriptorRef) CFArrayGetValueAtIndex(list, 0), kCTFontNameAttribute);
-        CHECK(first != NULL && CFEqual(first, courier));
-        if (first != NULL)
-            CFRelease(first);
-    }
+    CHECK(list != NULL);
+    checkDescriptors(list);
 
     CHECK(CTFontCopyDefaultCascadeListForLanguages(NULL, NULL) == NULL);
 
