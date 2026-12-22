@@ -179,6 +179,9 @@ int main(void)
         // Foundation raises when it makes a file system path of "/..", which standardizes to nothing.
         NSURL *dotDot = [NSURL fileURLWithPath: @"/.." isDirectory: NO];
         CHECK([dotDot isFileURL]);
+        // Without this the checks below could pass because NSURL changed the path.
+        CHECK([[dotDot path] isEqualToString: @"/.."]);
+        CHECK(!registerURL(dotDot));
         CHECK(registerURL(fonts[0]));
         errors = unregisterURLs(@[fonts[0], dotDot, fonts[1]]);
         CHECK([errors count] == 2);

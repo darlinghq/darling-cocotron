@@ -420,9 +420,14 @@ static void invalidateFontCaches(void) {
     [coveringFontByQuery removeAllObjects];
 }
 
-// Standardizing is lexical; the host path also follows the symlinks among the directories.
+// Standardizing is lexical; the host path also follows the symlinks among the directories. Foundation raises for
+// some paths ("/..", very long ones), which then have no key.
 static NSString *fontFileKey(NSString *path) {
-    return hostPathFromGuestPath([path stringByStandardizingPath]);
+    @try {
+        return hostPathFromGuestPath([path stringByStandardizingPath]);
+    } @catch (NSException *exception) {
+        return nil;
+    }
 }
 
 O2FontRegistrationResult O2FontRegisterFontFile(NSString *path) {
@@ -431,7 +436,7 @@ O2FontRegistrationResult O2FontRegisterFontFile(NSString *path) {
     path = [path stringByStandardizingPath];
     NSString *key = fontFileKey(path);
     if (key == nil)
-        return O2FontRegistrationNotFound;
+        return O2FontRegistrationUnrecognized;
     @synchronized([O2Font_freetype class]) {
         if (registeredFontFiles == nil)
             registeredFontFiles = [[NSMutableDictionary alloc] init];
@@ -451,15 +456,8 @@ NSIndexSet *O2FontUnregisterFontFiles(NSArray *paths) {
     NSMutableIndexSet *notRegistered = [NSMutableIndexSet indexSet];
     // All keys first, before any font is forgotten.
     NSMutableArray *keys = [NSMutableArray arrayWithCapacity: [paths count]];
-    for (NSString *path in paths) {
-        // Foundation raises for some paths ("/..", very long ones), which registering cannot add either: NSNull.
-        NSString *key = nil;
-        @try {
-            key = fontFileKey(path);
-        } @catch (NSException *exception) {
-        }
-        [keys addObject: key != nil ? key : (id) [NSNull null]];
-    }
+    for (NSString *path in paths)
+        [keys addObject: fontFileKey(path) ?: (id) [NSNull null]]; // no key: never registered
     @synchronized([O2Font_freetype class]) {
         BOOL removed = NO;
         for (NSUInteger i = 0; i < [keys count]; i++) {
