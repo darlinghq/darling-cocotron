@@ -1478,6 +1478,9 @@ CFArrayRef CTFontCopyDefaultCascadeListForLanguages(CTFontRef font, CFArrayRef l
     if (ktFont(font) == nil)
         return NULL;
 
+    CFArrayRef result = NULL;
+    // A plain-C caller (pango) may have no autorelease pool; only the returned copy escapes it.
+    @autoreleasepool {
     NSMutableArray *cascade = [NSMutableArray array];
     NSMutableSet *seen = [NSMutableSet set];
     NSString *ownName = (NSString *) CTFontCopyPostScriptName(font);
@@ -1486,8 +1489,19 @@ CFArrayRef CTFontCopyDefaultCascadeListForLanguages(CTFontRef font, CFArrayRef l
     [ownName release];
     for (id descriptor in fontCascade(font)) {
         [cascade addObject: descriptor];
-        NSString *name = (NSString *) CTFontDescriptorCopyAttribute(
-                (CTFontDescriptorRef) descriptor, kCTFontNameAttribute);
+        // Keyed by the PostScript name of the font it resolves to, as the fallback entries are;
+        // the name attribute may be a family or display name. A descriptor that resolves to no
+        // font is keyed by its name attribute.
+        NSString *name = nil;
+        CTFontRef resolved = CTFontCreateWithFontDescriptor((CTFontDescriptorRef) descriptor,
+                                                             CTFontGetSize(font), NULL);
+        if (resolved != NULL) {
+            name = (NSString *) CTFontCopyPostScriptName(resolved);
+            CFRelease(resolved);
+        }
+        if (name == nil)
+            name = (NSString *) CTFontDescriptorCopyAttribute(
+                    (CTFontDescriptorRef) descriptor, kCTFontNameAttribute);
         if (name != nil)
             [seen addObject: name];
         [name release];
@@ -1534,7 +1548,9 @@ CFArrayRef CTFontCopyDefaultCascadeListForLanguages(CTFontRef font, CFArrayRef l
     }
     CGFontRelease(graphicsFont);
 
-    return (CFArrayRef) [cascade copy];
+    result = (CFArrayRef) [cascade copy];
+    }
+    return result;
 }
 
 CFStringRef CTFontCopyPostScriptName(CTFontRef font)

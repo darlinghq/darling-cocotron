@@ -10,9 +10,31 @@ static int failures;
 #define CHECK(condition) do { if (!(condition)) { \
     fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #condition); failures++; } } while (0)
 
+/* Every element is a descriptor with the traits and style name pango dereferences without a NULL
+ * check, and no two elements are the same face. */
 static void checkDescriptors(CFArrayRef list) {
-    for (CFIndex i = 0; list != NULL && i < CFArrayGetCount(list); i++)
-        CHECK(CFGetTypeID(CFArrayGetValueAtIndex(list, i)) == CTFontDescriptorGetTypeID());
+    for (CFIndex i = 0; list != NULL && i < CFArrayGetCount(list); i++) {
+        CTFontDescriptorRef d = (CTFontDescriptorRef) CFArrayGetValueAtIndex(list, i);
+        CHECK(CFGetTypeID(d) == CTFontDescriptorGetTypeID());
+        CFTypeRef traits = CTFontDescriptorCopyAttribute(d, kCTFontTraitsAttribute);
+        CHECK(traits != NULL);
+        if (traits != NULL)
+            CFRelease(traits);
+        CFTypeRef style = CTFontDescriptorCopyAttribute(d, kCTFontStyleNameAttribute);
+        CHECK(style != NULL);
+        if (style != NULL)
+            CFRelease(style);
+        CFStringRef name = CTFontDescriptorCopyAttribute(d, kCTFontNameAttribute);
+        for (CFIndex j = 0; name != NULL && j < i; j++) {
+            CFStringRef other = CTFontDescriptorCopyAttribute(
+                    (CTFontDescriptorRef) CFArrayGetValueAtIndex(list, j), kCTFontNameAttribute);
+            CHECK(other == NULL || !CFEqual(name, other));
+            if (other != NULL)
+                CFRelease(other);
+        }
+        if (name != NULL)
+            CFRelease(name);
+    }
 }
 
 int main(void) {
@@ -23,6 +45,14 @@ int main(void) {
     CHECK(plain != NULL);
     CHECK(plain == NULL || CFGetTypeID(plain) == CFArrayGetTypeID());
     checkDescriptors(plain);
+
+    CFArrayRef noLanguages = CFArrayCreate(NULL, NULL, 0, &kCFTypeArrayCallBacks);
+    CFArrayRef emptyLanguages = CTFontCopyDefaultCascadeListForLanguages(base, noLanguages);
+    CHECK(emptyLanguages != NULL);
+    checkDescriptors(emptyLanguages);
+    if (emptyLanguages != NULL)
+        CFRelease(emptyLanguages);
+    CFRelease(noLanguages);
 
     CFStringRef zh = CFSTR("zh-Hans");
     CFArrayRef languages = CFArrayCreate(NULL, (const void **) &zh, 1, &kCFTypeArrayCallBacks);
