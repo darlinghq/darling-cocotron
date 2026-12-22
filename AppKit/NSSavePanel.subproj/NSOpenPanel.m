@@ -24,6 +24,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "_NSSavePanelNavigation.h"
 
 @interface NSSavePanel (Private)
+- (void) _centerOnScreen;
 - (void) _setFilename: (NSString *) filename;
 - (NSArray *) _selectedPaths;
 - (void) _setAcceptedPaths: (NSArray *) paths;
@@ -204,7 +205,7 @@ static NSOpenPanel *_newPanel = nil;
     } else {
         [[_NSSavePanelNavigation navigationForPanel: self] panelWillShow];
         // Like macOS, show the panel centered rather than at the (screen-clamped) origin saved in its nib.
-        [self center];
+        [self _centerOnScreen];
         res = [NSApp runModalForWindow: self];
         [self close];
     }
