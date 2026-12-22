@@ -490,7 +490,8 @@ static CGContextRef createContents(size_t width, size_t height) {
             if (old != NULL) {
                 CGContextSetBlendMode(bigger, kCGBlendModeCopy);
                 // The origin of the bitmap is its bottom left corner: keep the top left
-                CGContextDrawImage(bigger, CGRectMake(0, height - CGImageGetHeight(old),
+                // size_t heights: as integers the difference wraps when the window shrinks
+                CGContextDrawImage(bigger, CGRectMake(0, (CGFloat) height - (CGFloat) CGImageGetHeight(old),
                         CGImageGetWidth(old), CGImageGetHeight(old)), old);
                 CGImageRelease(old);
             }

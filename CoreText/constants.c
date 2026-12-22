@@ -182,3 +182,6 @@ const CFStringRef kCTFontContentSizeCategoryAccessibilityL = CFSTR("UICTContentS
 const CFStringRef kCTFontContentSizeCategoryAccessibilityXL = CFSTR("UICTContentSizeCategoryAccessibilityXL");
 const CFStringRef kCTFontContentSizeCategoryAccessibilityXXL = CFSTR("UICTContentSizeCategoryAccessibilityXXL");
 const CFStringRef kCTFontContentSizeCategoryAccessibilityXXXL = CFSTR("UICTContentSizeCategoryAccessibilityXXXL");
+
+// The key for the progress of a font download. Nothing is downloaded here, so no progress is reported under it.
+const CFStringRef kCTFontDescriptorMatchingPercentage = CFSTR("CTFontDescriptorMatchingPercentage");

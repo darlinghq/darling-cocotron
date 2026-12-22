@@ -417,7 +417,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         NSWindowToolbarStyle _toolbarStyle;
         BOOL _titlebarAppearsTransparent;
         BOOL _isMovable;
-        NSButton *_standardWindowButtons[3];
+        NSButton *_Nullable _standardWindowButtons[3];
 
         NSMutableArray *_titlebarAccessoryViewControllers;
         // Inverted so that the zero-filled extras give the documented defaults.

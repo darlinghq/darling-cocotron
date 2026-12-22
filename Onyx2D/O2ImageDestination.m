@@ -226,6 +226,7 @@ bool O2ImageDestinationFinalize(O2ImageDestinationRef self) {
         break;
 
     case O2ImageFilePNG:
+        written = !((O2PNGEncoderRef) self->_encoder)->_failed;
         O2PNGEncoderDealloc(self->_encoder);
         self->_encoder = NULL;
         break;

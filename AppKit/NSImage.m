@@ -846,7 +846,8 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
     if (self = [self initWithSize: size]) {
         NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc]
                 initWithCGImage: cgImage] autorelease];
-        [NS_EXTRA(NSImage, self)->_representations addObject: rep];
+        if (rep != nil)
+            [NS_EXTRA(NSImage, self)->_representations addObject: rep];
     }
     return self;
 }

@@ -1188,6 +1188,13 @@ void O2ContextSetShadow(O2ContextRef self, O2Size offset, O2Float blur) {
     O2GStateSetStyle(O2ContextCurrentGState(self), NULL);
 }
 
+void O2ContextSetAntialiasingQuality(O2ContextRef self, int quality) {
+    if (self == nil)
+        return;
+
+    [O2ContextCurrentGState(self) setAntialiasingQuality: quality];
+}
+
 void O2ContextSetShouldAntialias(O2ContextRef self, BOOL yesOrNo) {
     if (self == nil)
         return;
