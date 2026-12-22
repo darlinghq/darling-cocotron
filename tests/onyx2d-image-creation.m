@@ -1,0 +1,178 @@
+// Checks which images O2Image's initializer makes: a row has to hold the
+// pixels the width declares, so that no reader walks past it. Run
+// tests/onyx2d-image-creation.sh, which extracts the functions from
+// Onyx2D/O2Image.m. Pixels and spans are allocated at their exact size, so that
+// AddressSanitizer sees any access outside them.
+
+#include <math.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define ONYX2D_STATIC static
+#define ONYX2D_STATIC_INLINE static inline
+#define NSLog(...)
+#define nil ((id) 0)
+#define YES 1
+#define NO 0
+
+typedef signed char BOOL;
+typedef long NSInteger;
+typedef struct objc_class *Class;
+typedef struct objc_object {
+    Class isa;
+} *id;
+extern id class_createInstance(Class cls, size_t extra);
+
+@interface Root {
+    Class isa;
+}
++ (id) alloc;
++ (Class) class;
+- (id) retain;
+- (void) release;
+@end
+
+// Counted, not leak checked: libobjc never frees its own start-up tables.
+static int releases;
+
+@implementation Root
++ (id) alloc {
+    return class_createInstance(self, 0);
+}
++ (Class) class {
+    return self;
+}
+- (id) retain {
+    return (id) self;
+}
+- (void) release {
+    releases++;
+    free(self);
+}
+@end
+
+typedef double O2Float;
+typedef int O2BitmapInfo, O2ColorRenderingIntent;
+typedef Root O2ColorSpace, O2ImageDecoder, O2DataProvider;
+typedef O2ColorSpace *O2ColorSpaceRef;
+
+typedef struct {
+    uint8_t b, g, r, a;
+} O2argb8u;
+
+@class O2Image;
+typedef O2argb8u *(*ReadARGB)(O2Image *, int, int, O2argb8u *, int);
+
+@interface O2Image : Root {
+@public
+    size_t _width, _height, _bitsPerComponent, _bitsPerPixel, _bytesPerRow;
+    O2ColorSpaceRef _colorSpace;
+    O2BitmapInfo _bitmapInfo;
+    O2ImageDecoder *_decoder;
+    O2DataProvider *_provider;
+    O2Float *_decode;
+    BOOL _interpolate, _isMask, _clampExternalPixels;
+    O2ColorRenderingIntent _renderingIntent;
+    id _mask;
+    float _contentHeadroom;
+    const void *_directBytes;
+    size_t _directLength;
+    ReadARGB _read_argb8u;
+}
+- initWithWidth: (size_t) width
+                  height: (size_t) height
+        bitsPerComponent: (size_t) bitsPerComponent
+            bitsPerPixel: (size_t) bitsPerPixel
+             bytesPerRow: (size_t) bytesPerRow
+              colorSpace: (O2ColorSpaceRef) colorSpace
+              bitmapInfo: (O2BitmapInfo) bitmapInfo
+                 decoder: (O2ImageDecoder *) decoder
+                provider: (O2DataProvider *) provider
+                  decode: (const O2Float *) decode
+             interpolate: (BOOL) interpolate
+         renderingIntent: (O2ColorRenderingIntent) renderingIntent;
+@end
+
+static const void *directBytes(O2Image *self) {
+    return self->_directBytes;
+}
+
+#include "readers.inc"
+
+static BOOL initFunctionsForParameters(O2Image *self, size_t bitsPerComponent, size_t bitsPerPixel,
+                                       O2ColorSpaceRef colorSpace, O2BitmapInfo bitmapInfo) {
+    self->_read_argb8u = O2ImageRead_G8_to_argb8u;
+    return YES;
+}
+
+@implementation O2Image
+#include "init.inc"
+@end
+
+static O2Image *create(Class class, size_t width, size_t height, size_t bitsPerPixel, size_t bytesPerRow) {
+    return [[class alloc] initWithWidth: width
+                                 height: height
+                       bitsPerComponent: 8
+                           bitsPerPixel: bitsPerPixel
+                            bytesPerRow: bytesPerRow
+                             colorSpace: nil
+                             bitmapInfo: 0
+                                decoder: nil
+                               provider: nil
+                                 decode: NULL
+                            interpolate: NO
+                        renderingIntent: 0];
+}
+
+static int failures;
+
+static void expect(const char *what, size_t width, size_t height, size_t bitsPerPixel, size_t bytesPerRow,
+                   int made) {
+    int before = releases;
+    O2Image *image = create([O2Image class], width, height, bitsPerPixel, bytesPerRow);
+    if ((image != nil) != made) {
+        printf("FAIL: %s: %s\n", what, made ? "no image" : "an image was made");
+        failures++;
+    }
+    [image release];
+    // Made or not, the object is freed, once.
+    if (releases != before + 1) {
+        printf("FAIL: %s: the object was not freed\n", what);
+        failures++;
+    }
+}
+
+int main(void) {
+    // Rows of 4 bytes under a width of 16: if the image is made, reading its
+    // last row runs past the data, as drawing it would.
+    enum { WIDTH = 16, HEIGHT = 4, SHORT_ROW = 4 };
+    O2Image *narrow = create([O2Image class], WIDTH, HEIGHT, 8, SHORT_ROW);
+    if (narrow != nil) {
+        uint8_t *pixels = calloc(HEIGHT, SHORT_ROW);
+        O2argb8u *span = malloc(WIDTH * sizeof(*span));
+        narrow->_directBytes = pixels;
+        narrow->_directLength = HEIGHT * SHORT_ROW;
+        fflush(stdout);
+        narrow->_read_argb8u(narrow, 0, HEIGHT - 1, span, WIDTH);
+        free(span);
+        free(pixels);
+        [narrow release];
+    }
+
+    expect("a short row", WIDTH, HEIGHT, 8, SHORT_ROW, 0);
+    expect("a row one byte short", WIDTH, HEIGHT, 32, WIDTH * 4 - 1, 0);
+    expect("an exact row", WIDTH, HEIGHT, 32, WIDTH * 4, 1);
+    expect("a padded row", WIDTH, HEIGHT, 32, WIDTH * 4 + 12, 1);
+    expect("1-bit pixels, the last byte missing", 9, HEIGHT, 1, 1, 0);
+    expect("1-bit pixels, a partly used last byte", 9, HEIGHT, 1, 2, 1);
+    expect("a row size that does not fit", SIZE_MAX / 8 + 2, HEIGHT, 32, 4, 0);
+    expect("no bits per pixel", WIDTH, HEIGHT, 0, WIDTH, 0);
+
+    if (failures)
+        return 1;
+    printf("PASS: only images whose rows hold their width are made\n");
+    return 0;
+}

@@ -331,7 +331,6 @@ int main(void) {
         CGColorSpaceRef cmyk = CGColorSpaceCreateDeviceCMYK();
         CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
         struct { CGImageRef img; CGFloat w, h; const char *name; } rejects[] = {
-            {makeImageWithSpace(13, 2, 8, 32, 16, rgb, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Little, smallBuf, sizeof(smallBuf)), 13, 2, "undersized bpr"},
             {makeImageWithSpace(0, 4, 8, 32, 16, rgb, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Little, onePx, sizeof(onePx)), 4, 4, "zero width"},
             {makeImageWithSpace(4, 4, 8, 32, 16, rgb, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Little, onePx, 0), 4, 4, "empty CFData"},
             {makeImageWithSpace(2, 2, 32, 128, 32, rgb, kCGBitmapFloatComponents | kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Little, floatPx, sizeof(floatPx)), 2, 2, "float components"},
@@ -341,6 +340,9 @@ int main(void) {
             {makeImageWithSpace(2, 2, 8, 32, 8, rgb, kCGBitmapByteOrder16Little | kCGImageAlphaPremultipliedLast, badFmtPx, sizeof(badFmtPx)), 2, 2, "16Little byteOrder on 32bpp"},
             {makeImageWithSpace(2, 2, 8, 32, 8, rgb, kCGImagePixelFormatRGB101010 | kCGImageAlphaPremultipliedLast, badFmtPx, sizeof(badFmtPx)), 2, 2, "non-packed pixel format"},
         };
+        // Rows too short for the width: no image at all.
+        CHECK(makeImageWithSpace(13, 2, 8, 32, 16, rgb, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Little, smallBuf, sizeof(smallBuf)) == NULL,
+              "undersized bpr: CGImageCreate made an image");
         CGColorSpaceRelease(gray);
         CGColorSpaceRelease(cmyk);
         CGColorSpaceRelease(rgb);

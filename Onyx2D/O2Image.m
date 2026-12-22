@@ -483,9 +483,6 @@ ONYX2D_STATIC BOOL initFunctionsForParameters(O2Image *self,
 
     O2WideLayout wide;
     if (wideLayout(&wide, bitsPerComponent, bitsPerPixel, colorSpace, self->_bitmapInfo)) {
-        // Rows must hold the pixels the readers walk, or the last row would be read past the data.
-        if (self->_width > SIZE_MAX / bitsPerPixel || self->_bytesPerRow < (self->_width * bitsPerPixel + 7) / 8)
-            return NO;
         self->_read_argb8u = readWide_argb8u;
         self->_read_argb32f = readWide_argb32f;
         return YES;
@@ -546,6 +543,15 @@ ONYX2D_STATIC BOOL initFunctionsForParameters(O2Image *self,
     _directLength = 0;
 
     _clampExternalPixels = NO; // only do this if premultiplied format
+
+    // The readers walk `width` pixels along each row, so a row must hold them.
+    if (bitsPerPixel == 0 || width > (SIZE_MAX - 7) / bitsPerPixel ||
+        bytesPerRow < (width * bitsPerPixel + 7) / 8) {
+        NSLog(@"O2Image: %zu bytes per row do not hold %zu pixels of %zu bits", bytesPerRow, width, bitsPerPixel);
+        [self release];
+        return nil;
+    }
+
     if (!initFunctionsForParameters(self, bitsPerComponent, bitsPerPixel,
                                     colorSpace, bitmapInfo)) {
         NSLog(@"O2Image failed to init with bpc=%zu, "
