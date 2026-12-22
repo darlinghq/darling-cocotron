@@ -1587,6 +1587,8 @@ typedef struct {
     size_t shownRowBytes;   // the row size of shadow
     uint32_t shownDepth;
     CFRunLoopTimerRef timer;
+    unsigned quietPasses;   // passes of the timer in a row that found nothing to show
+    BOOL idlePresenter;     // the timer runs at the idle rate (see presenterAdapt)
     CGSWindow *window;
     BOOL windowCaptured;    // which kind of window the one above is
     BOOL windowShown;
@@ -1730,16 +1732,70 @@ static BOOL framebufferEnsureMemory(DisplayFramebuffer *entry, size_t length) {
     return YES;
 }
 
+// How often the timer looks at the block: sixty times a second while the program draws, and four times a second after half a
+// second of passes that found nothing changed. Comparing the whole block costs more than anything else a program that waits for
+// its input does, so a program that is idle spends that on nothing; what it draws next is shown within a quarter of a second (and
+// at once when the layer that composes the screen says it drew, _CGSDisplayFramebufferTouched). GUESS: the half second and the
+// quarter second are chosen, no document gives them; the rate while the program draws is the one the timer always had.
+#define PRESENT_BUSY_INTERVAL (1.0 / 60.0)
+#define PRESENT_IDLE_INTERVAL (1.0 / 4.0)
+#define PRESENT_QUIET_PASSES 30
+
+// With the lock held: the timer of the entry, at the busy or the idle rate (an earlier one is taken away).
+static void framebufferStartTimer(DisplayFramebuffer *entry, BOOL idle) {
+    if (entry->timer != NULL) {
+        CFRunLoopTimerInvalidate(entry->timer);
+        CFRelease(entry->timer);
+        entry->timer = NULL;
+    }
+    CFTimeInterval interval = idle ? PRESENT_IDLE_INTERVAL : PRESENT_BUSY_INTERVAL;
+    CFRunLoopTimerContext context = {0, NULL, NULL, NULL, NULL};
+    context.info = (void *) (uintptr_t) entry->display;
+    entry->timer = CFRunLoopTimerCreate(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + interval, interval, 0, 0,
+                                        presentFramebuffer, &context);
+    entry->idlePresenter = idle;
+    if (entry->timer != NULL)
+        CFRunLoopAddTimer(CFRunLoopGetMain(), entry->timer, kCFRunLoopCommonModes);
+}
+
 // With the lock held: starts the timer that shows the block, once.
 static void framebufferStartPresenter(DisplayFramebuffer *entry) {
     if (entry->timer != NULL)
         return;
-    CFRunLoopTimerContext context = {0, NULL, NULL, NULL, NULL};
-    context.info = (void *) (uintptr_t) entry->display;
-    entry->timer = CFRunLoopTimerCreate(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 1.0 / 60.0, 1.0 / 60.0, 0, 0,
-                                        presentFramebuffer, &context);
-    if (entry->timer != NULL)
-        CFRunLoopAddTimer(CFRunLoopGetMain(), entry->timer, kCFRunLoopCommonModes);
+    entry->quietPasses = 0;
+    framebufferStartTimer(entry, NO);
+}
+
+// After a pass of the timer: it goes to the idle rate once the passes find nothing, and back to the busy one with the first pass
+// that does.
+static void presenterAdapt(CGDirectDisplayID display, BOOL found) {
+    pthread_mutex_lock(&gFramebufferLock);
+    DisplayFramebuffer *entry = framebufferEntry(display, NO);
+    if (entry != NULL && entry->timer != NULL) {
+        if (found) {
+            entry->quietPasses = 0;
+        } else if (entry->quietPasses < PRESENT_QUIET_PASSES) {
+            entry->quietPasses++;
+        }
+        BOOL idle = entry->quietPasses >= PRESENT_QUIET_PASSES;
+        if (idle != entry->idlePresenter)
+            framebufferStartTimer(entry, idle);
+    }
+    pthread_mutex_unlock(&gFramebufferLock);
+}
+
+// The layer that composes the screen (the classic Window Manager) calls this when it wrote into the block: the timer looks at it
+// now, and runs at the busy rate while there is something to show.
+__attribute__((visibility("default"))) void _CGSDisplayFramebufferTouched(void) {
+    pthread_mutex_lock(&gFramebufferLock);
+    for (size_t i = 0; i < gFramebufferCount; i++) {
+        DisplayFramebuffer *entry = &gFramebuffers[i];
+        if (entry->timer != NULL && entry->idlePresenter) {
+            entry->quietPasses = 0;
+            CFRunLoopTimerSetNextFireDate(entry->timer, CFAbsoluteTimeGetCurrent());
+        }
+    }
+    pthread_mutex_unlock(&gFramebufferLock);
 }
 
 void *CGDisplayBaseAddress(CGDirectDisplayID display) {
@@ -2113,14 +2169,36 @@ static void framebufferReportDamage(CGDirectDisplayID display, CGRect area) {
     }
 }
 
+// The size of the display's mode, for the timer. Building the mode costs round trips to the window system, which the timer would
+// make sixty times a second for as long as the process lives, so the size is kept for as long as the count of the changes of the
+// framebuffer (framebufferChanged: the mode, the depth, the memory, the screen window) says nothing changed.
+static void presenterModeSize(CGDirectDisplayID display, unsigned *width, unsigned *height) {
+    static struct {
+        CGDirectDisplayID display;
+        uint32_t generation;
+        unsigned width, height;
+        BOOL known;
+    } cache;
+    uint32_t generation = _CGSDisplayFramebufferGeneration();
+    if (!cache.known || cache.display != display || cache.generation != generation) {
+        NSDictionary *mode = legacyCurrentMode(display);
+        cache.width = [[mode objectForKey: @"kCGDisplayPixelsWide"] unsignedIntValue];
+        cache.height = [[mode objectForKey: @"kCGDisplayPixelsHigh"] unsignedIntValue];
+        cache.display = display;
+        cache.generation = generation;
+        cache.known = cache.width != 0 && cache.height != 0;
+    }
+    *width = cache.width;
+    *height = cache.height;
+}
+
 // The timer of the main run loop: shows what the program drew. The rows of the block that differ from the last frame are
 // converted (through the palette at 2, 4 and 8 bits) into the backing of the window, which shows the changed part.
-static void presentFramebuffer(CFRunLoopTimerRef timer, void *info) {
-    CGDirectDisplayID display = (CGDirectDisplayID) (uintptr_t) info;
+// Says whether it found something to show (or the window's state changed).
+static BOOL presentFramebufferPass(CGDirectDisplayID display) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-    NSDictionary *mode = legacyCurrentMode(display);
-    unsigned width = [[mode objectForKey: @"kCGDisplayPixelsWide"] unsignedIntValue];
-    unsigned height = [[mode objectForKey: @"kCGDisplayPixelsHigh"] unsignedIntValue];
+    unsigned width, height;
+    presenterModeSize(display, &width, &height);
     BOOL captured = CGDisplayIsCaptured(display);
 
     pthread_mutex_lock(&gFramebufferLock);
@@ -2147,14 +2225,14 @@ static void presentFramebuffer(CFRunLoopTimerRef timer, void *info) {
             [own release];
         }
         [pool release];
-        return;
+        return NO;
     }
     uint32_t blockDepth = entry != NULL && entry->depth != 0 ? entry->depth : 32;
     if (entry == NULL || entry->memory == NULL || width == 0 || height == 0 ||
         framebufferRowBytes(width, blockDepth) * height > entry->length) {
         pthread_mutex_unlock(&gFramebufferLock);
         [pool release];
-        return;
+        return NO;
     }
     uint32_t depth = entry->depth != 0 ? entry->depth : 32;
     size_t rowBytes = framebufferRowBytes(width, depth);
@@ -2170,7 +2248,7 @@ static void presentFramebuffer(CFRunLoopTimerRef timer, void *info) {
     if (entry->shadow == NULL) {
         pthread_mutex_unlock(&gFramebufferLock);
         [pool release];
-        return;
+        return NO;
     }
     if (depth == 2 || depth == 4 || depth == 8)
         framebufferDefaultPalette(entry);
@@ -2236,7 +2314,7 @@ static void presentFramebuffer(CFRunLoopTimerRef timer, void *info) {
         }
         [screenWindow release];
         [pool release];
-        return;
+        return image != NULL;
     }
     CGSWindow *window = entry->window;
     // A 1-bit block that nothing was drawn in is a white screen, which is shown (a program that sets the 1-bit screen expects the
@@ -2246,7 +2324,7 @@ static void presentFramebuffer(CFRunLoopTimerRef timer, void *info) {
     if (!changed && !(window != nil && entry->windowCaptured != captured)) {
         pthread_mutex_unlock(&gFramebufferLock);
         [pool release];
-        return;
+        return NO;
     }
     if (window != nil && entry->windowCaptured != captured) {
         // The display was captured, or released: the window of the other kind shows the block.
@@ -2286,6 +2364,13 @@ static void presentFramebuffer(CFRunLoopTimerRef timer, void *info) {
     }
     [owner release];
     [pool release];
+    return YES;
+}
+
+static void presentFramebuffer(CFRunLoopTimerRef timer, void *info) {
+    CGDirectDisplayID display = (CGDirectDisplayID) (uintptr_t) info;
+    BOOL found = presentFramebufferPass(display);
+    presenterAdapt(display, found);
 }
 
 void *CGDisplayAddressForPosition(CGDirectDisplayID display, CGDisplayCoord x, CGDisplayCoord y) {
