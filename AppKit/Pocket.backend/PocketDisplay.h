@@ -62,7 +62,7 @@
 
 - (void) windowCreated: (PocketWindow *) window;
 - (void) windowDestroyed: (PocketWindow *) window;
-- (void) windowRaised: (PocketWindow *) window;
+- (void) windowRaised: (PocketWindow *) window force: (BOOL) force;
 - (void) windowLowered: (PocketWindow *) window;
 
 @end
