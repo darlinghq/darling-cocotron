@@ -122,7 +122,7 @@ to restore its toplevels.
 ## pointer-warp
 
 `pointer-warp-v1.xml` is the staging `wp_pointer_warp_v1` protocol. The CoreGraphics Wayland backend uses it to
-honour `CGWarpMouseCursorPosition()` when the compositor offers it, instead of asking for a short pointer lock.
+honour `CGWarpMouseCursorPosition()` when the compositor offers it, instead of holding a pointer lock while the warps go on.
 
 - Source: https://gitlab.freedesktop.org/wayland/wayland-protocols, `staging/pointer-warp/pointer-warp-v1.xml`
   (wayland-protocols 1.50)
