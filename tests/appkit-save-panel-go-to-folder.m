@@ -39,6 +39,20 @@ static NSEvent *EscapeKeyEvent(NSWindow *window) {
                              keyCode: 53];
 }
 
+static NSEvent *ReturnKeyEvent(NSWindow *window) {
+    NSString *ret = [NSString stringWithCharacters: (unichar[]){0x0D} length: 1];
+    return [NSEvent keyEventWithType: NSKeyDown
+                            location: NSZeroPoint
+                       modifierFlags: 0
+                           timestamp: 0
+                        windowNumber: [window windowNumber]
+                             context: nil
+                          characters: ret
+         charactersIgnoringModifiers: ret
+                           isARepeat: NO
+                             keyCode: 36];
+}
+
 static NSButton *FindButtonTitled(NSView *root, NSString *title) {
     if ([root isKindOfClass: [NSButton class]] &&
         [[(NSButton *) root title] isEqualToString: title])
@@ -134,7 +148,33 @@ int main(void) {
             }
         }
 
-        // 2. Navigating to a symlinked directory populates the file list.
+        // 2. Return while editing confirms the Go to Folder sheet.
+        [nav showGoToFolderWithText: realDir];
+        SpinRunLoop(0.2);
+
+        NSWindow *returnSheet = [panel attachedSheet];
+        CHECK(returnSheet != nil, "Return test Go to Folder sheet attached");
+        if (returnSheet != nil) {
+            id fr = [returnSheet firstResponder];
+            CHECK([fr isKindOfClass: [NSText class]] && [fr isFieldEditor],
+                  "field editor is active before Return");
+
+            [returnSheet sendEvent: ReturnKeyEvent(returnSheet)];
+            SpinRunLoop(0.25);
+
+            CHECK([panel attachedSheet] == nil,
+                  "Return while editing confirms Go to Folder sheet");
+            CHECK([[[panel directory] stringByStandardizingPath]
+                          isEqualToString: [realDir stringByStandardizingPath]],
+                  "Return in Go to Folder sheet sets the panel directory");
+
+            if ([panel attachedSheet] != nil) {
+                [NSApp endSheet: returnSheet returnCode: NSCancelButton];
+                SpinRunLoop(0.2);
+            }
+        }
+
+        // 3. Navigating to a symlinked directory populates the file list.
         [nav showGoToFolderWithText: linkDir];
         SpinRunLoop(0.2);
 

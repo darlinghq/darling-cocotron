@@ -2216,21 +2216,22 @@ static void presentFramebuffer(CFRunLoopTimerRef timer, void *info) {
     unsigned scale = 1;
     CGSWindow *screenWindow = copyScreenWindowScaled(NULL, NULL, &scale);
     if (screenWindow != nil) {
-        // The screen in a window (see _CGSDisplaySetScreenWindow): the block is shown in that window, and the framebuffer's own
-        // window is not used.
+        // The screen in a window (see _CGSDisplaySetScreenWindow) is one retained surface, so give the window a complete image.
+        // A window-system backend may not preserve pixels outside a partial update while the pointer is grabbed for tracking.
+        // The framebuffer's own window is not used.
         CGSWindow *own = entry->window;
         entry->window = nil;
         entry->windowShown = NO;
         CGImageRef image = NULL;
         if (bottom > top && right > left)
-            image = framebufferCreateImage(backing, width, CGRectMake(left, top, right - left, bottom - top), scale);
+            image = framebufferCreateImage(backing, width, CGRectMake(0, 0, width, height), scale);
         pthread_mutex_unlock(&gFramebufferLock);
         if (own != nil) {
             [own orderWindow: kCGSOrderOut relativeTo: nil];
             [own release];
         }
         if (image != NULL) {
-            [screenWindow drawImage: image atPoint: CGPointMake(left * scale, top * scale)];
+            [screenWindow drawImage: image atPoint: CGPointZero];
             CGImageRelease(image);
         }
         [screenWindow release];

@@ -4,10 +4,13 @@
 // no SDK header declares it; the macOS QuartzCore tbd exports it. The expectation is the C form of -[CALayer delegate]:
 // the delegate that was set, nil for a layer without one, nil for NULL, with no reference kept beyond the caller's autorelease pool.
 // Observed on macOS 26.1 (probe X27) and 26.7.3: the results above; the retain count of the delegate returns to its value once the pool is drained. Only the signature (a CALayer in) is inferred (see QuartzCore/CAPrivateNames.m).
+// The function also comes from QuartzCore itself, where SwiftUICore binds it (dladdr; observed on macOS 26.1).
 // Build: clang -framework QuartzCore -framework Foundation quartzcore-private-layer-delegate.m (no ARC)
 #import <Foundation/Foundation.h>
 #import <QuartzCore/QuartzCore.h>
+#include <dlfcn.h>
 #include <stdio.h>
+#include <string.h>
 
 id CALayerGetDelegate(CALayer *layer);
 
@@ -37,6 +40,10 @@ int main(void) {
     layer.delegate = nil;
     CHECK(CALayerGetDelegate(layer) == nil);
     CHECK(CALayerGetDelegate(NULL) == nil);
+
+    // The function is exported by QuartzCore itself, where SwiftUICore binds it.
+    Dl_info info;
+    CHECK(dladdr((void *) CALayerGetDelegate, &info) && info.dli_fname && strstr(info.dli_fname, "QuartzCore") != NULL);
 
     [pool drain];
     printf(failures ? "FAILED\n" : "PASS\n");

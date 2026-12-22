@@ -2774,6 +2774,10 @@ static BOOL activationInProgress;
     return [[NS_EXTRA(NSApplication, self)->_modalStack lastObject] modalWindow];
 }
 
+- (BOOL) _isRunningModal {
+    return [NS_EXTRA(NSApplication, self)->_modalStack count] > 0;
+}
+
 - (NSModalSession) beginModalSessionForWindow: (NSWindow *) window {
     NSModalSessionX *session = [NSModalSessionX sessionWithWindow: window];
 
@@ -3710,7 +3714,7 @@ int NSApplicationMain(int argc, const char *argv[]) {
 }
 
 void NSUpdateDynamicServices(void) {
-    NSUnimplementedFunction();
+    // No-op: Darling has no Services registry to rescan, and the function returns nothing.
 }
 
 BOOL NSPerformService(NSString *itemName, NSPasteboard *pasteboard) {

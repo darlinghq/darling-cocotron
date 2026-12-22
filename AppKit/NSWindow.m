@@ -198,6 +198,9 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
 - (void) _setCurrentFirstResponder: (NSResponder *) responder;
 
 - (BOOL) hasMainMenu;
+- (BOOL) _menuStripPossible;
+- (BOOL) _hasMenuItemsToShow;
+- (void) _updateMenuViewForInvisibleTitlebar;
 - (NSRect) _restoredFrameFromSavedFrame: (NSRect) saved;
 - (void) _sizeLimitsChanged;
 - (void) _updateMenuViewForFullScreen;
@@ -344,6 +347,10 @@ static BOOL hostsFieldEditor(NSView *view) {
 
 @interface NSOpenGLContext (NativeSubWindows)
 - (CGSubWindow *) _presentationSubwindow;
+@end
+
+@interface NSView (NSWindowDisplayPass)
+- (void) _displayIfNeededUntilSettled;
 @end
 
 @implementation NSWindowSheetCompletion
@@ -751,12 +758,15 @@ static BOOL _allowsAutomaticWindowTabbing;
 }
 
 static BOOL usesInWindowMenuBar;
+static BOOL menuStripOnMainWindowOnly;
 static pthread_once_t _usesInWindowMenuBarOnce = PTHREAD_ONCE_INIT;
 
 static void _usesInWindowMenuBarInit(void) {
   // Whether the desktop has a global menu is looked for first (a display answers once and tells CoreGraphics),
   // unless the strips are asked for whatever the desktop has
-  if (_CGSMenuBarStyle() != kCGSMenuBarStyleWindow) {
+  CGSMenuBarStyle style = _CGSMenuBarStyle();
+
+  if (style != kCGSMenuBarStyleWindow && style != kCGSMenuBarStyleMainWindow) {
       NSDisplay *display = [NSDisplay currentDisplay];
 
       if (_CGSMenuBarStyle() == kCGSMenuBarStyleScreen)
@@ -765,16 +775,20 @@ static void _usesInWindowMenuBarInit(void) {
           [display _desktopShowsMainMenu];
   }
   usesInWindowMenuBar = _CGSMenuBarUsesWindows();
+  menuStripOnMainWindowOnly = usesInWindowMenuBar && _CGSMenuStripOnMainWindowOnly();
 }
 
 // Where the main menu is shown is a Darling setting, DarlingMenuBarStyle (read by CoreGraphics, which
 // the Menu Manager of HIToolbox asks as well, see _CGSMenuBarStyle() and _CGSMenuBarUsesWindows()):
+//   "main": a strip inside the application's main window, always (see
+//             +_updateMainWindowMenuStrips);
 //   "window": a strip inside each window that can carry one, always;
 //   "screen": outside the windows, in the desktop's global menu or in a menu
 //             bar along the top of the screen, whenever the display backend
 //             can show it there;
 //   "auto" (the default, also for any other value): the desktop's global menu
-//             when the desktop has one, and the strips otherwise.
+//             when the desktop has one, and the strip in the main window
+//             otherwise (as with "screen" when that has to use the strips).
 // The older boolean DarlingInWindowMenuBar means "window" when it is YES, if
 // DarlingMenuBarStyle is not set.
 // Whichever the style, the menu bar along the top of the screen is also shown
@@ -784,6 +798,101 @@ static void _usesInWindowMenuBarInit(void) {
 + (BOOL) _usesInWindowMenuBar {
     pthread_once(&_usesInWindowMenuBarOnce, _usesInWindowMenuBarInit);
     return usesInWindowMenuBar;
+}
+
+// Whether the strip is in the main window only, rather than in each window that can carry one.
++ (BOOL) _menuStripOnMainWindowOnly {
+    pthread_once(&_usesInWindowMenuBarOnce, _usesInWindowMenuBarInit);
+    return menuStripOnMainWindowOnly;
+}
+
+// The last number given to a window that was made main and could carry the strip.
+static NSUInteger menuStripMainSequence;
+// A window was made main since the strips were checked.
+static BOOL menuStripMainTouched;
+
+// Whether the window could carry the strip now: it is shown, has room and a menu for it, and is no sheet and no
+// modal window (a dialog), as panels are not either (+[NSPanel hasMainMenuForStyleMask:]).
+- (BOOL) _canCarryMainWindowMenuStrip {
+    return NS_EXTRA(NSWindow, self)->_menuView != nil && [self isVisible] && ![self isMiniaturized] &&
+           ![self isSheet] && [NSApp modalWindow] != self &&
+           [self _menuStripPossible] && [self _hasMenuItemsToShow];
+}
+
+- (void) _setCarriesMenuStrip: (BOOL) carries {
+    if (NS_EXTRA(NSWindow, self)->_carriesMenuStrip == carries)
+        return;
+    NS_EXTRA(NSWindow, self)->_carriesMenuStrip = carries;
+    // The frame grows or shrinks by the strip's height at its top, so that the content keeps its size and place.
+    [self _updateMenuViewForInvisibleTitlebar];
+    [NS_EXTRA(NSWindow, self)->_menuView setNeedsDisplay: YES];
+}
+
+// The window was made the main window (by the program, or by the window system when the user activated it, which also
+// happens to a window that is main already after a window of another framework of the process was).
+- (void) _menuStripWindowMadeMain {
+    if (![NSWindow _menuStripOnMainWindowOnly])
+        return;
+    menuStripMainTouched = YES;
+    [NSWindow _updateMainWindowMenuStrips];
+}
+
+// With the strip in the main window only, puts it in the window that should carry it and takes it out of the others.
+// That is the application's main window (NSApp's mainWindow: Apple's Window Programming Guide, "Key and Main Windows").
+// While the main window cannot carry it (a sheet, a panel or a modal window is main, or there is none: the application
+// is not active, or the main window was closed and no other has taken over yet), the window that was main most recently
+// and could carry it keeps it, as long as it is shown. A window of another framework of the process (a Carbon window)
+// that was made main more recently takes it from all of them (_CGSMenuStripGoesToOwner()). With no window to carry it,
+// the menu bar along the top of the screen is shown (NSMenuBarController).
++ (void) _updateMainWindowMenuStrips {
+    static char stripOwner;
+    // Giving or taking the strip changes the window, which asks again (-_updateMenuViewForInvisibleTitlebar)
+    static BOOL updating;
+
+    if (![NSWindow _menuStripOnMainWindowOnly] || NSApp == nil || updating)
+        return;
+    updating = YES;
+
+    NSWindow *main = [NSApp mainWindow];
+    BOOL madeMain = NO;
+    NSArray *windows = [NSApp windows];
+    NSWindow *chosen = nil;
+
+    if (main != nil && [main _canCarryMainWindowMenuStrip]) {
+        if (NS_EXTRA(NSWindow, main)->_menuStripMainSequence != menuStripMainSequence || menuStripMainSequence == 0) {
+            NS_EXTRA(NSWindow, main)->_menuStripMainSequence = ++menuStripMainSequence;
+            madeMain = YES;
+        }
+        madeMain = madeMain || menuStripMainTouched;
+    }
+    menuStripMainTouched = NO;
+
+    for (NSWindow *window in windows) {
+        NSUInteger sequence = NS_EXTRA(NSWindow, window)->_menuStripMainSequence;
+
+        if (sequence != 0 && (chosen == nil || sequence > NS_EXTRA(NSWindow, chosen)->_menuStripMainSequence) &&
+            [window _canCarryMainWindowMenuStrip])
+            chosen = window;
+    }
+
+    if (madeMain)
+        _CGSMenuStripWindowMadeMain(&stripOwner);
+    _CGSMenuStripSetHasMainWindow(&stripOwner, chosen != nil);
+    if (chosen != nil && !_CGSMenuStripGoesToOwner(&stripOwner))
+        chosen = nil;
+
+    // The strip is taken out of the others first, so that no two windows carry it at once.
+    for (NSWindow *window in windows)
+        if (window != chosen)
+            [window _setCarriesMenuStrip: NO];
+    [chosen _setCarriesMenuStrip: YES];
+    updating = NO;
+}
+
+// Private (not in the public documentation or headers). SwiftUI's FocusBridge sends it while it moves focus during NSHostingView layout.
+// Darling posts no first-responder NSNotification, and -makeFirstResponder: already sends the firstResponder KVO change itself, so there
+// is nothing left to re-announce. GUESS (not confirmed on a Mac): the name means "first responder changed".
++ (void) _postActiveFirstResponderChanged {
 }
 
 /* This method is Cococtron specific and can be override by subclasses, do not
@@ -823,14 +932,18 @@ static void _usesInWindowMenuBarInit(void) {
 - (BOOL) hasMainMenu {
     // A window that shows no title bar of its own (the application's content covers the title bar area) has
     // no room for the strip either, as with a full-size content view: the frame is the content. Nor is there
-    // a strip when there is no menu item to show.
-    return [self _menuStripPossible] && [self _hasMenuItemsToShow];
+    // a strip when there is no menu item to show. With the strip in the main window only, the window has it
+    // while it is the one chosen for it (+_updateMainWindowMenuStrips).
+    return [self _menuStripPossible] && [self _hasMenuItemsToShow] &&
+           (![NSWindow _menuStripOnMainWindowOnly] || NS_EXTRA(NSWindow, self)->_carriesMenuStrip);
 }
 
 // The strip a window of this class and style takes out of the frame while the application's main menu has items.
-// The class-level frame computations use it, as they run before there is a window to ask.
+// The class-level frame computations use it, as they run before there is a window to ask. With the strip in the main
+// window only, a window starts without it (it is not the main window yet) and grows when it gets it.
 + (BOOL) _reservesMenuStripForStyleMask: (NSWindowStyleMask) styleMask {
-    return [self hasMainMenuForStyleMask: styleMask] && [[NSApp mainMenu] numberOfItems] > 0;
+    return ![NSWindow _menuStripOnMainWindowOnly] && [self hasMainMenuForStyleMask: styleMask] &&
+           [[NSApp mainMenu] numberOfItems] > 0;
 }
 
 + (NSRect) frameRectForContentRect: (NSRect) contentRect
@@ -3066,6 +3179,8 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 
 - (void) becomeMainWindow {
     if ([self isMainWindow]) {
+        // made main again, which may take the strip back from a window of another framework of the process
+        [self _menuStripWindowMadeMain];
         return;
     }
 
@@ -3073,6 +3188,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     [[self platformWindow] makeMain];
     [NSApp _setMainWindow: self];
     [mainWindow resignMainWindow];
+    [self _menuStripWindowMadeMain];
 
     [self postNotificationName: NSWindowDidBecomeMainNotification];
 }
@@ -3431,7 +3547,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 
         [NSGraphicsContext setQuartzDebugMode: NO];
         [self disableFlushWindow];
-        [_backgroundView displayIfNeeded];
+        [_backgroundView _displayIfNeededUntilSettled];
         [self enableFlushWindow];
         [self flushWindowIfNeeded];
         [pool drain];
@@ -4004,6 +4120,8 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         }
         if ([self isKeyWindow])
             [self _passKeyToFrontmostWindow];
+        // A window that carried the strip gives it to the main window, or to the last main window still shown
+        [NSWindow _updateMainWindowMenuStrips];
         break;
     }
 
@@ -5286,6 +5404,9 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
         [menuView setHidden: NO];
         [self _resizeWithOldMenuViewSize: NSZeroSize];
     }
+    // With the strip in the main window only, whether the window can carry it may have changed (a menu to show, room
+    // for it), and the strip goes where it belongs now
+    [NSWindow _updateMainWindowMenuStrips];
 }
 
 - (void) _showMenuViewIfNeeded {
@@ -5615,6 +5736,8 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     }
     if ([self canBecomeMainWindow] && ![self isMainWindow]) {
         [self becomeMainWindow];
+    } else if ([self isMainWindow]) {
+        [self _menuStripWindowMadeMain];
     }
 
     [NS_EXTRA(NSWindow, self)->_menuView setNeedsDisplay: YES];

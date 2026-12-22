@@ -911,6 +911,11 @@ static CGFloat accessoryAreaBottom(void) {
             initWithFrame: NSMakeRect(margin, height - 64, width - 2 * margin, 24)]
             autorelease];
     [_goToField setStringValue: text];
+    // Return ends editing in the field and sends its action. The sheet is not the
+    // key window's default button while the field editor has the keys, so confirm
+    // from the field itself, as macOS does.
+    [_goToField setTarget: self];
+    [_goToField setAction: @selector(_goToFolderConfirmed:)];
     [content addSubview: _goToField];
     _goToMessage = makeLabel(@"", NSMakeRect(margin, height - 86,
                                              width - 2 * margin, 18));
@@ -988,9 +993,9 @@ static CGFloat accessoryAreaBottom(void) {
         NSBeep();
         return;
     }
-    // a file: show the folder holding it
+    // a file, or a package the panel shows as a file: show the folder holding it
     NSString *selectName = nil;
-    if (!isDirectory) {
+    if (!isDirectory || [_panel _packageAtURL: [NSURL fileURLWithPath: path isDirectory: YES]]) {
         selectName = [path lastPathComponent];
         path = [path stringByDeletingLastPathComponent];
     }

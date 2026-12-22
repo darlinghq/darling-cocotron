@@ -4,8 +4,8 @@
 // already YES and the end of the cycle then cleared it, and an exception in the cycle left it YES for good. The flag is now
 // cleared before the cycle, so requests queue the next one. A view that asks for a layout in every -layout would then
 // cost a cycle per run-loop turn; the cycles in a row are capped at one chained cycle per outside request, as on macOS 26.1 (Mac probe X37).
-// macOS gives 1 draw for setNeedsDisplay: on itself inside drawRect:; ours may give 2, because the chained cycle redraws it
-// (not asserted). Checks that detect the bug (fail on master): (a1), (a2), (b), (d), (e2), (h). Checks that pass on master and only guard
+// macOS gives 1 draw for setNeedsDisplay: on itself inside drawRect:; ours gives 1 as well, pinned in
+// tests/appkit-window-display-request-in-pass.m (not asserted here). Checks that detect the bug (fail on master): (a1), (a2), (b), (d), (e2), (h). Checks that pass on master and only guard
 // the cap: (c), (f), (g), and (e1) (setNeedsUpdateConstraints: from a pass; it passes on master). (j) fails on master too. (i): its first check (displayIfNeeded lays out) fails on master, whose displayIfNeeded never laid out; "not lost afterwards" passes there. (b2) guards the !completed recovery; (k) guards the post-layout visibility check before draw.
 // Not run on macOS: (b) drives the private -_displayAllWindowsIfNeeded, which may not exist there (the "threw" check would
 // then pass on an unrecognized selector). The checks state what Darling must do, not a verified macOS observation.

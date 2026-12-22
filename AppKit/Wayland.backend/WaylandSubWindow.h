@@ -43,6 +43,9 @@ struct wl_egl_window;
     NSHashTable *_edrLayers;
     // The surfaces Metal layers present to, by layer (not retained): WaylandMetalSurface objects.
     NSMapTable *_metalSurfaces;
+    // All live WaylandMetalSurface objects created by this subwindow, including detached ones
+    // still awaiting deferred destruction after swapchain/VkSurfaceKHR teardown.
+    NSMutableArray *_ownedMetalSurfaces;
 }
 - (id) initWithParentWindow: (WaylandWindow *) parent frame: (CGRect) frame;
 - (void) updateGeometry;

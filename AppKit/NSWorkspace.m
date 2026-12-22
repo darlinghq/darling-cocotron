@@ -43,10 +43,28 @@ NSWorkspaceDesktopImageOptionKey const NSWorkspaceDesktopImageFillColorKey =
 NSString *const NSWorkspaceWillPowerOffNotification =
         @"NSWorkspaceWillPowerOffNotification";
 
-NSString *const NSWorkspaceCopyOperation = @"copy";
-NSString *const NSWorkspaceRecycleOperation = @"NSWorkspaceRecycleOperation";
-NSString *const NSWorkspaceDuplicateOperation = @"NSWorkspaceDuplicateOperation";
-NSString *const NSWorkspaceMoveOperation = @"move";
+NSWorkspaceFileOperationName NSWorkspaceMoveOperation = @"move";
+NSWorkspaceFileOperationName NSWorkspaceCopyOperation = @"copy";
+NSWorkspaceFileOperationName NSWorkspaceRecycleOperation = @"recycle";
+NSWorkspaceFileOperationName NSWorkspaceDuplicateOperation = @"duplicate";
+
+// QUIRK: The string values of the operation and file-type constants are
+// undocumented. recycle/duplicate/link/compress/decompress/encrypt/decrypt/
+// destroy, an empty string, NXDirectoryFileType, app, NXFilesystemFileType and
+// NXShellCommandFileType were read from the exported symbols on macOS 10.14.4
+// and 26.7.3 (identical on both). Tier 2 black-box evidence.
+// Test: tests/appkit-early-constants.m
+NSWorkspaceFileOperationName NSWorkspaceLinkOperation = @"link";
+NSWorkspaceFileOperationName NSWorkspaceCompressOperation = @"compress";
+NSWorkspaceFileOperationName NSWorkspaceDecompressOperation = @"decompress";
+NSWorkspaceFileOperationName NSWorkspaceEncryptOperation = @"encrypt";
+NSWorkspaceFileOperationName NSWorkspaceDecryptOperation = @"decrypt";
+NSWorkspaceFileOperationName NSWorkspaceDestroyOperation = @"destroy";
+NSString *NSPlainFileType = @"";
+NSString *NSDirectoryFileType = @"NXDirectoryFileType";
+NSString *NSApplicationFileType = @"app";
+NSString *NSFilesystemFileType = @"NXFilesystemFileType";
+NSString *NSShellCommandFileType = @"NXShellCommandFileType";
 
 // Not declared in a public header.
 APPKIT_EXPORT const NSNotificationName
