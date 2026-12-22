@@ -5292,16 +5292,15 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 }
 
 // YES while the window is hidden only because the application was
-// deactivated; it is still open.
+// deactivated; it is still open. One taken off screen since then is not.
 - (BOOL) _isHiddenForDeactivation {
-    return NS_EXTRA(NSWindow, self)->_hiddenForDeactivate;
+    return NS_EXTRA(NSWindow, self)->_hiddenForDeactivate && [self isVisible];
 }
 
 - (void) _showForActivation {
-    if (NS_EXTRA(NSWindow, self)->_hiddenForDeactivate) {
-        NS_EXTRA(NSWindow, self)->_hiddenForDeactivate = NO;
+    if ([self _isHiddenForDeactivation])
         [[self platformWindow] showWindowForAppActivation: _frame];
-    }
+    NS_EXTRA(NSWindow, self)->_hiddenForDeactivate = NO;
 }
 
 - (void) _hideForDeactivation {
