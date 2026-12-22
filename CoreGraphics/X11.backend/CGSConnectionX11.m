@@ -439,7 +439,7 @@ static void beforeWaitingCallback(CFRunLoopObserverRef observer, CFRunLoopActivi
 {
 	// A sequence in progress ends with the keymap that started it. A change of the group does not end it:
 	// the key that selects the other group may be released between a dead key and its letter.
-	[_keyboard resetComposition];
+	[_keyboard keymapChanged];
 	[self _keyboardLayoutChanged];
 }
 
@@ -1016,7 +1016,7 @@ static double windowOpacity(Display* display, Window window)
 	XkbStateRec state;
 	if (XkbGetState(_display, XkbUseCoreKbd, &state) != Success)
 		return decoded;
-	uint64_t flags = [CGSX11Keyboard flagsForState: state.mods];
+	uint64_t flags = [_keyboard flagsForState: state.mods];
 	const uint64_t modifiers = kCGEventFlagMaskShift | kCGEventFlagMaskControl | kCGEventFlagMaskAlphaShift |
 		kCGEventFlagMaskCommand | kCGEventFlagMaskAlternate | kCGEventFlagMaskSecondaryFn;
 	return (decoded & modifiers) == flags ? decoded : flags;

@@ -18,7 +18,7 @@ cleanup() {
 trap cleanup EXIT
 source=$root/CoreGraphics/X11.backend/CGSConnectionX11.m
 objc='s/^-(void) \(_[A-Za-z]*\)$/static void \1(void)/; s/\[self \(_[A-Za-z]*\)\];/\1();/
-    s/\[_keyboardLayout release\];/dropLayout();/; s/\[_keyboard resetComposition\];/resetComposition();/
+    s/\[_keyboardLayout release\];/dropLayout();/; s/\[_keyboard keymapChanged\];/resetComposition();/
     s/_keyboardLayout = nil;//; s/@synchronized (self)//'
 grep -E 'keymapEvents =|XkbSelectEvents\(|XkbSelectEventDetails\(' "$source" > "$temp/select.inc"
 # The methods and the MappingNotify case may be absent; the XKB branch may not.
