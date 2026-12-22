@@ -21,10 +21,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
  * http://www.nothings.org/stb_image.c  V 0.57 */
 
 #import <Foundation/NSString.h>
+#import <Onyx2D/O2zlib.h>
 
 #import <assert.h>
+#import <limits.h>
 #import <memory.h>
 #import <stdlib.h>
+#import <zlib.h>
 
 typedef unsigned short uint16;
 static int e(const char *str) {
@@ -207,255 +210,57 @@ static int zhuffman_decode(O2FlateDecode *inflate, zhuffman *z) {
     return z->value[b];
 }
 
-// need to make room for n bytes
-static void expand(O2FlateDecode *inflate, int n) {
-    if (inflate->outPosition + n > inflate->outLength) {
-        do {
-            inflate->outLength *= 2;
-        } while (inflate->outPosition + n > inflate->outLength);
-
-        inflate->outBytes =
-                NSZoneRealloc(NULL, inflate->outBytes, inflate->outLength);
-    }
-}
-
-static void appendBytes(O2FlateDecode *inflate, const unsigned char *bytes,
-                        unsigned length)
-{
-    unsigned i;
-
-    for (i = 0; i < length; i++)
-        inflate->outBytes[inflate->outPosition++] = bytes[i];
-}
-
-static int parse_huffman_block(O2FlateDecode *inflate) {
-    for (;;) {
-        int z = zhuffman_decode(inflate, &(inflate->z_length));
-
-        if (z < 256) {
-            if (z < 0)
-                return e("bad huffman code"); // error in huffman codes
-
-            expand(inflate, 1);
-            inflate->outBytes[inflate->outPosition++] = z;
-        } else {
-            int len, dist;
-
-            if (z == 256)
-                return 1;
-
-            z -= 257;
-            len = length_base[z];
-            if (length_extra[z])
-                len += zreceive(inflate, length_extra[z]);
-
-            z = zhuffman_decode(inflate, &(inflate->z_distance));
-
-            if (z < 0)
-                return e("bad huffman code");
-
-            dist = dist_base[z];
-            if (dist_extra[z])
-                dist += zreceive(inflate, dist_extra[z]);
-
-            if (inflate->outPosition < dist)
-                return e("bad dist");
-
-            expand(inflate, len); // we need to pre-expand to make sure outBytes
-                                  // doesn't change
-            appendBytes(inflate,
-                        inflate->outBytes + inflate->outPosition - dist, len);
-        }
-    }
-}
-
-static int compute_huffman_codes(O2FlateDecode *inflate) {
-    static unsigned char length_dezigzag[19] = {
-            16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15};
-    zhuffman z_codelength;
-    unsigned char lencodes[286 + 32 + 137]; // padding for maximum single op
-    unsigned char codelength_sizes[19];
-    int i, n;
-
-    int hlit = zreceive(inflate, 5) + 257;
-    int hdist = zreceive(inflate, 5) + 1;
-    int hclen = zreceive(inflate, 4) + 4;
-
-    memset(codelength_sizes, 0, sizeof(codelength_sizes));
-    for (i = 0; i < hclen; ++i) {
-        int s = zreceive(inflate, 3);
-
-        codelength_sizes[length_dezigzag[i]] = s;
-    }
-    if (!zbuild_huffman(&z_codelength, codelength_sizes, 19))
-        return 0;
-
-    n = 0;
-    while (n < hlit + hdist) {
-        int c = zhuffman_decode(inflate, &z_codelength);
-
-        assert(c >= 0 && c < 19);
-
-        if (c < 16)
-            lencodes[n++] = c;
-        else if (c == 16) {
-            c = zreceive(inflate, 2) + 3;
-            memset(lencodes + n, lencodes[n - 1], c);
-            n += c;
-        } else if (c == 17) {
-            c = zreceive(inflate, 3) + 3;
-            memset(lencodes + n, 0, c);
-            n += c;
-        } else {
-            assert(c == 18);
-            c = zreceive(inflate, 7) + 11;
-            memset(lencodes + n, 0, c);
-            n += c;
-        }
-    }
-    if (n != hlit + hdist)
-        return e("bad codelengths");
-    if (!zbuild_huffman(&(inflate->z_length), lencodes, hlit))
-        return 0;
-    if (!zbuild_huffman(&(inflate->z_distance), lencodes + hlit, hdist))
-        return 0;
-
-    return 1;
-}
-
-static int parse_uncompressed_block(O2FlateDecode *inflate) {
-    unsigned char header[4];
-    int len, nlen, k;
-
-    if (inflate->num_bits & 7)
-        zreceive(inflate, inflate->num_bits & 7); // discard
-
-    // drain the bit-packed data into header
-    k = 0;
-    while (inflate->num_bits > 0) {
-        header[k++] =
-                (unsigned char) (inflate->code_buffer & 255); // wtf this warns?
-        inflate->code_buffer >>= 8;
-        inflate->num_bits -= 8;
-    }
-
-    assert(inflate->num_bits == 0);
-
-    // now fill header the normal way
-    while (k < 4)
-        header[k++] = O2FlateDecodeNextByte(inflate);
-
-    len = header[1] * 256 + header[0];
-    nlen = header[3] * 256 + header[2];
-
-    if (nlen != (len ^ 0xffff))
-        return e("zlib corrupt");
-    if (inflate->inPosition + len > inflate->inLength)
-        return e("read past buffer");
-
-    expand(inflate, len);
-    appendBytes(inflate, inflate->inBytes + inflate->inPosition, len);
-    inflate->inPosition += len;
-
-    return 1;
-}
-
-static int parse_zlib_header(O2FlateDecode *inflate) {
-    int cmf = O2FlateDecodeNextByte(inflate);
-    int cm = cmf & 15;
-    // int cinfo    = cmf >> 4;
-    int flg = O2FlateDecodeNextByte(inflate);
-
-    if ((cmf * 256 + flg) % 31 != 0)
-        return e("bad zlib header"); // zlib spec
-    if (flg & 32)
-        return e("no preset dict"); // preset dictionary not allowed in png
-    if (cm != 8)
-        return e("bad compression"); // DEFLATE required for png
-    // window = 1 << (8 + cinfo)... but who cares, we fully buffer output
-
-    return 1;
-}
-
-static const unsigned char default_length[288] = {
-        8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
-        8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
-        8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
-        8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
-        8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
-        8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
-        9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9,
-        9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9,
-        9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9,
-        9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9,
-        9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 7, 7, 7, 7, 7, 7, 7, 7,
-        7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 8, 8, 8, 8, 8, 8, 8, 8,
-
-};
-
-static const unsigned char default_distance[32] = {
-        5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5,
-        5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5,
-};
-
-static int parse_zlib(O2FlateDecode *inflate) {
-    int final, type;
-
-    if (!parse_zlib_header(inflate))
-        return 0;
-    inflate->num_bits = 0;
-    inflate->code_buffer = 0;
-    do {
-        final = zreceive(inflate, 1);
-        type = zreceive(inflate, 2);
-        if (type == 0) {
-            if (!parse_uncompressed_block(inflate))
-                return 0;
-        } else if (type == 3) {
-            return 0;
-        } else {
-            if (type == 1) {
-                if (!zbuild_huffman(&(inflate->z_length), default_length, 288))
-                    return 0;
-                if (!zbuild_huffman(&(inflate->z_distance), default_distance,
-                                    32))
-                    return 0;
-            } else {
-                if (!compute_huffman_codes(inflate))
-                    return 0;
-            }
-            if (!parse_huffman_block(inflate))
-                return 0;
-        }
-    } while (!final);
-
-    return 1;
-}
-
 unsigned char *stbi_zlib_decode_malloc(const unsigned char *buffer, int len,
                                        int *outlen)
 {
-    O2FlateDecode inflateX;
-    O2FlateDecode *inflate = &inflateX;
-    int initial_size = 8192;
-    unsigned char *p = NSZoneMalloc(NULL, initial_size);
-
-    inflate->inBytes = buffer;
-    inflate->inLength = len;
-    inflate->inPosition = 0;
-
-    if (p == NULL)
-        return NULL;
-
-    inflate->outBytes = p;
-    inflate->outPosition = 0;
-    inflate->outLength = initial_size;
-
-    if (parse_zlib(inflate)) {
-        *outlen = inflate->outPosition;
-        return inflate->outBytes;
-    } else {
-        free(inflate->outBytes);
+    // RFC 1950: the method is deflate, the header check holds, and no preset
+    // dictionary is used.
+    if (len < 2 || (buffer[0] & 15) != Z_DEFLATED ||
+        (buffer[0] * 256 + buffer[1]) % 31 != 0 || (buffer[1] & 32) != 0) {
+        NSLog(@"O2zlib: bad zlib header");
         return NULL;
     }
+
+    // Raw inflate of what follows the header, so the Adler-32 trailer is not
+    // required: PDF streams with a damaged or missing one stay readable.
+    z_stream stream = {0};
+    if (inflateInit2(&stream, -MAX_WBITS) != Z_OK)
+        return NULL;
+    stream.next_in = (Bytef *) buffer + 2;
+    stream.avail_in = len - 2;
+
+    size_t capacity = 8192, length = 0;
+    unsigned char *out = malloc(capacity);
+    int status = out != NULL ? Z_OK : Z_MEM_ERROR;
+
+    while (status == Z_OK) {
+        if (length == capacity) {
+            // The length is returned in an int.
+            size_t larger = capacity > INT_MAX / 2 ? INT_MAX : capacity * 2;
+            unsigned char *grown =
+                    larger > capacity ? realloc(out, larger) : NULL;
+            if (grown == NULL) {
+                status = Z_MEM_ERROR;
+                break;
+            }
+            out = grown;
+            capacity = larger;
+        }
+        stream.next_out = out + length;
+        stream.avail_out = capacity - length;
+        status = inflate(&stream, Z_NO_FLUSH);
+        length = capacity - stream.avail_out;
+    }
+    inflateEnd(&stream);
+
+    // Z_BUF_ERROR with room left to write means the input ran out. A truncated
+    // stream gives what it holds; PDF files are often slightly damaged.
+    if (status != Z_STREAM_END && status != Z_BUF_ERROR) {
+        NSLog(@"O2zlib: inflate failed: %d", status);
+        free(out);
+        return NULL;
+    }
+
+    *outlen = (int) length;
+    return out;
 }
