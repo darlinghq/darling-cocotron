@@ -34,6 +34,9 @@
 // string is not spelt like its name.
 const CFStringRef kCGColorConversionBlackPointCompensation = CFSTR("kCGColorTransformBlackPointCompensation");
 const CFStringRef kCGColorConversionTRCSize = CFSTR("kCGColorConversionTRCSize");
+// Not in Apple's public headers: exported because applications import it. The same string as the black point
+// option key above; nothing here reads either.
+const CFStringRef kCGColorTransformBlackPointCompensation = CFSTR("kCGColorTransformBlackPointCompensation");
 
 struct CGColorConversionInfo {
     CFRuntimeBase base;
