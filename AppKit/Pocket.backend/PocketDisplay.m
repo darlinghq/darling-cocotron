@@ -353,7 +353,7 @@ static pthread_mutex_t sendLock = PTHREAD_MUTEX_INITIALIZER;
     NSEvent *event = [NSEvent keyEventWithType: down ? NSKeyDown : NSKeyUp
                                       location: NSZeroPoint
                                  modifierFlags: modifiers
-                                     timestamp: [NSDate timeIntervalSinceReferenceDate]
+                                     timestamp: [[NSProcessInfo processInfo] systemUptime]
                                   windowNumber: [window windowNumber]
                                        context: nil
                                     characters: characters
@@ -395,6 +395,7 @@ static NSString *charactersForSpecialKey(uint32_t keycode) {
     NSString *special = charactersForSpecialKey(key.keycode);
     if (special != nil)
         characters = special;
+    // 0xFFFF means the key has no keycode; it posts as keyCode 0, which doubles as kVK_ANSI_A.
     [self postKey: key.down != 0
           keyCode: key.keycode == 0xFFFF ? 0 : (unsigned short) key.keycode
         modifiers: key.modifiers
@@ -405,6 +406,7 @@ static NSString *charactersForSpecialKey(uint32_t keycode) {
 - (void) commitText: (NSString *) text {
     if ([text length] == 0)
         return;
+    // keyCode 0 doubles as kVK_ANSI_A; the text, not the keycode, is what the application reads.
     [self postKey: YES keyCode: 0 modifiers: 0 characters: text];
     [self postKey: NO keyCode: 0 modifiers: 0 characters: text];
 }
@@ -417,7 +419,9 @@ static NSString *charactersForSpecialKey(uint32_t keycode) {
 static BOOL respondsToTyping(NSResponder *responder) {
     if ([responder isKindOfClass: [NSText class]])
         return YES;
-    Protocol *keyInput = objc_getProtocol("UIKeyInput");
+    static Protocol *keyInput;
+    if (keyInput == NULL)
+        keyInput = objc_getProtocol("UIKeyInput");
     return keyInput != NULL && [responder conformsToProtocol: keyInput];
 }
 

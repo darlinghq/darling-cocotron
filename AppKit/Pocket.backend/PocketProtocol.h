@@ -183,7 +183,7 @@ struct pocket_touch {
     uint32_t phase;  // POCKET_TOUCH_*
     uint32_t finger; // the same while the finger is down, reused afterwards
     float x, y;      // pixels
-    double time;     // seconds, any epoch
+    double time;     // seconds on the host's uptime clock
 };
 
 struct pocket_key {
