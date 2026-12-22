@@ -19,19 +19,23 @@ void O2PNGEncoderDealloc(O2PNGEncoderRef self) {
 
 #ifdef LIBPNG_PRESENT
 #include <png.h>
+#include <setjmp.h>
 #include <zlib.h>
 
 static void o2png_write_data(png_structp png_ptr, png_bytep data,
                              png_size_t length)
 {
     O2PNGEncoderRef self = (O2PNGEncoderRef) png_get_io_ptr(png_ptr);
-    O2DataConsumerPutBytes(self->_consumer, data, length);
+    if (O2DataConsumerPutBytes(self->_consumer, data, length) != length)
+        png_error(png_ptr, "the data consumer did not take all bytes");
 }
 
 static void O2PNGEncoderError(png_structp png_ptr,
                               png_const_charp error_message)
 {
-    [NSException raise: @"PNG exception" format: @"%s", error_message];
+    NSLog(@"Error writing PNG: %s", error_message);
+    // An Objective-C exception cannot unwind through libpng's C frames.
+    longjmp(png_jmpbuf(png_ptr), 1);
 }
 
 void O2PNGEncoderWriteImage(O2PNGEncoderRef self, O2ImageRef image,
@@ -44,8 +48,10 @@ void O2PNGEncoderWriteImage(O2PNGEncoderRef self, O2ImageRef image,
     // PNG stores straight alpha in R, G, B (, A) byte order; the helper
     // converts from whatever layout the image has.
     uint8_t *rgba = O2ImageCreateStraightRGBA8(image, &hasAlpha);
-    if (rgba == NULL)
+    if (rgba == NULL) {
+        self->_failed = true;
         return;
+    }
 
     size_t channels = hasAlpha ? 4 : 3;
     uint8_t *packed = NULL;
@@ -53,6 +59,7 @@ void O2PNGEncoderWriteImage(O2PNGEncoderRef self, O2ImageRef image,
     if (!hasAlpha) {
         packed = NSZoneMalloc(NULL, width * height * channels);
         if (packed == NULL) {
+            self->_failed = true;
             free(row_pointers);
             NSZoneFree(NULL, rgba);
             return;
@@ -64,13 +71,24 @@ void O2PNGEncoderWriteImage(O2PNGEncoderRef self, O2ImageRef image,
         }
     }
     const uint8_t *bytes = hasAlpha ? rgba : packed;
+    png_structp png_ptr = NULL;
+    png_infop info_ptr = NULL;
+    if (row_pointers == NULL)
+        goto fail;
     for (size_t i = 0; i < height; ++i) {
         row_pointers[i] = (uint8_t *) (bytes + i * width * channels);
     }
 
-    png_structp png_ptr =
-            png_create_write_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
-    png_infop info_ptr = png_create_info_struct(png_ptr);
+    png_ptr = png_create_write_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
+    if (png_ptr == NULL)
+        goto fail;
+    info_ptr = png_create_info_struct(png_ptr);
+    if (info_ptr == NULL)
+        goto fail;
+
+    // libpng errors come back here. Nothing assigned after this is read on that path.
+    if (setjmp(png_jmpbuf(png_ptr)))
+        goto fail;
 
     png_set_error_fn(png_ptr, NULL, O2PNGEncoderError, NULL);
 
@@ -81,40 +99,18 @@ void O2PNGEncoderWriteImage(O2PNGEncoderRef self, O2ImageRef image,
             png_ptr,
             3); // range is 0 (NONE) to 9 (BEST) - 3 is a reasonable compromise
 
-    @try {
-        png_set_write_fn(png_ptr, self, o2png_write_data, NULL);
+    png_set_write_fn(png_ptr, self, o2png_write_data, NULL);
+    png_set_IHDR(png_ptr, info_ptr, width, height, 8,
+                 hasAlpha ? PNG_COLOR_TYPE_RGB_ALPHA : PNG_COLOR_TYPE_RGB,
+                 PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_BASE,
+                 PNG_FILTER_TYPE_BASE);
+    png_write_info(png_ptr, info_ptr);
+    png_write_image(png_ptr, row_pointers);
+    png_write_end(png_ptr, NULL);
+    goto out;
 
-        png_set_IHDR(png_ptr, info_ptr, width, height, 8,
-                     hasAlpha ? PNG_COLOR_TYPE_RGB_ALPHA : PNG_COLOR_TYPE_RGB,
-                     PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_BASE,
-                     PNG_FILTER_TYPE_BASE);
-
-    } @catch (NSException *ex) {
-        NSLog(@"Error initializing PNG encoder: %@", ex);
-        goto out;
-    }
-
-    @try {
-        png_write_info(png_ptr, info_ptr);
-    } @catch (NSException *ex) {
-        NSLog(@"Error writing PNG header: %@", ex);
-        goto out;
-    }
-
-    @try {
-        png_write_image(png_ptr, row_pointers);
-    } @catch (NSException *ex) {
-        NSLog(@"Error writing PNG image data: %@", ex);
-        goto out;
-    }
-
-    @try {
-        png_write_end(png_ptr, NULL);
-    } @catch (NSException *ex) {
-        NSLog(@"Error finishing PNG image data: %@", ex);
-        goto out;
-    }
-
+fail:
+    self->_failed = true;
 out:
     png_destroy_write_struct(&png_ptr, &info_ptr);
     free(row_pointers);
