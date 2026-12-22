@@ -92,6 +92,11 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
     EX->_transitionOptions = options;
 }
 
+// The title follows the selection and the propagation flag, so observers of title hear about both.
++ (NSSet *) keyPathsForValuesAffectingTitle {
+    return [NSSet setWithObjects: @"selectedTabViewItemIndex", @"canPropagateSelectedChildViewControllerTitle", nil];
+}
+
 - (NSString *) title {
     NSString *own = [super title];
 
