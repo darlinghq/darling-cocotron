@@ -878,8 +878,8 @@ void CGContextDrawTiledImage(CGContextRef c, CGRect rect, CGImageRef image)
 
     // Keeps the edges off the sample points, where the last bit of a coordinate decides which side a sample is
     // on: a shift of the grid far below a pixel.
-    rect.origin.x -= width * 1.7e-7;
-    rect.origin.y -= height * 1.3e-7;
+    rect.origin.x -= width * 1.7e-9;
+    rect.origin.y -= height * 1.3e-9;
 
     double first, bottom, columns, rows;
     for (;;) {
