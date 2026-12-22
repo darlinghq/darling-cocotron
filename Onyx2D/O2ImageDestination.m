@@ -193,7 +193,11 @@ void O2ImageDestinationAddImageFromSource(O2ImageDestinationRef self,
 }
 
 bool O2ImageDestinationFinalize(O2ImageDestinationRef self) {
-    switch (self->_type) {
+    // A type without an encoder, such as JPEG 2000, was never written.
+    bool written = self->_encoder != NULL;
+
+    // Without an encoder, as on a second call, there is none to end or free.
+    switch (written ? self->_type : O2ImageFileUnknown) {
 
     case O2ImageFileUnknown:
         break;
@@ -236,7 +240,7 @@ bool O2ImageDestinationFinalize(O2ImageDestinationRef self) {
         CFRelease(self->_options);
     self->_options = NULL;
 
-    return TRUE;
+    return written;
 }
 
 @end
