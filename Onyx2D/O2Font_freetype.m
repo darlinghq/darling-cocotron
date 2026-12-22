@@ -1662,7 +1662,9 @@ FT_Face O2FontFreeTypeFace(O2Font_freetype *self) {
 
 - (void) fetchAdvances {
     @synchronized(self) {
-        _advances = NSZoneMalloc(NULL, sizeof(NSInteger) * _numberOfGlyphs);
+        if (_advances != NULL)
+            return;
+        NSInteger *advances = NSZoneMalloc(NULL, sizeof(NSInteger) * _numberOfGlyphs);
 
         // Design-unit advances: unscaled and unhinted, so that scaling them to
         // any point size gives the exact fractional advance.
@@ -1670,10 +1672,12 @@ FT_Face O2FontFreeTypeFace(O2Font_freetype *self) {
             if (FT_Load_Glyph(_face, glyph,
                               FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING |
                                       FT_LOAD_IGNORE_TRANSFORM) == 0)
-                _advances[glyph] = _face->glyph->advance.x;
+                advances[glyph] = _face->glyph->advance.x;
             else
-                _advances[glyph] = 0;
+                advances[glyph] = 0;
         }
+        // O2FontGetGlyphAdvances reads without the lock: publish only the filled table.
+        __atomic_store_n(&_advances, advances, __ATOMIC_RELEASE);
     }
 }
 
