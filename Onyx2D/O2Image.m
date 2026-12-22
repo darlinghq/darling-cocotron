@@ -716,9 +716,12 @@ ONYX2D_STATIC_INLINE const void *directBytes(O2Image *self) {
 ONYX2D_STATIC_INLINE const void *scanlineAtY(O2Image *self, int y) {
     const void *bytes = directBytes(self);
 
-    // Counted in whole rows, so that no product can wrap.
-    if (y < 0 || self->_bytesPerRow == 0 ||
-        (size_t) y >= self->_directLength / self->_bytesPerRow)
+    size_t rowBytes = (self->_width * self->_bitsPerPixel + 7) / 8;
+
+    // A row is there when its pixels are: the last one need not be padded to bytesPerRow. Divided, not multiplied,
+    // so that nothing can wrap.
+    if (y < 0 || rowBytes == 0 || rowBytes > self->_directLength ||
+        (y > 0 && self->_bytesPerRow > (self->_directLength - rowBytes) / (size_t) y))
         return NULL;
 
     return bytes + self->_bytesPerRow * (size_t) y;

@@ -24,6 +24,7 @@ typedef struct {
     const void *_directBytes;
     size_t _bytesPerRow;
     size_t _directLength;
+    size_t _bitsPerPixel;
 } O2Image;
 
 static const void *directBytes(O2Image *self) {
@@ -78,7 +79,7 @@ int main(void) {
 
     // Every start in the row and every length, up to past the row end. A
     // negative length writes nothing either.
-    O2Image image = {WIDTH, pixels, ROW_BYTES, HEIGHT * ROW_BYTES};
+    O2Image image = {WIDTH, pixels, ROW_BYTES, HEIGHT * ROW_BYTES, 1};
     for (int y = 0; y < HEIGHT; y++)
         for (int x = 0; x < WIDTH; x++)
             for (int length = -1; length <= WIDTH - x + 9; length++)
@@ -95,9 +96,10 @@ int main(void) {
 
     // Rows of fewer bytes than the width needs, down to none.
     for (size_t rowBytes = 0; rowBytes <= 2; rowBytes++) {
-        uint8_t *bytes = malloc(rowBytes);
-        memcpy(bytes, pixels, rowBytes);
-        O2Image narrow = {64, bytes, rowBytes, rowBytes};
+        // The data holds all 64 pixels; only bytesPerRow is short.
+        uint8_t *bytes = malloc(8);
+        memcpy(bytes, pixels, 8);
+        O2Image narrow = {64, bytes, rowBytes, 8, 1};
         for (int x = 0; x < 64; x++)
             for (int length = 0; length <= 20; length++)
                 if (!check(&narrow, x, 0, length, 1))
@@ -108,7 +110,7 @@ int main(void) {
     // Data that ends one byte short of the last row, and a row below the image.
     uint8_t *cut = malloc(HEIGHT * ROW_BYTES - 1);
     memcpy(cut, pixels, HEIGHT * ROW_BYTES - 1);
-    O2Image truncated = {WIDTH, cut, ROW_BYTES, HEIGHT * ROW_BYTES - 1};
+    O2Image truncated = {WIDTH, cut, ROW_BYTES, HEIGHT * ROW_BYTES - 1, 1};
     if (!check(&truncated, 0, HEIGHT - 2, 4, 1) || !check(&truncated, 0, HEIGHT - 1, 4, 0) ||
         !check(&truncated, 13, HEIGHT - 1, 4, 0) || !check(&truncated, 13, HEIGHT, 4, 0))
         return 1;
