@@ -303,6 +303,7 @@ set(AppKit_sources
 	NSPrintPanel.m
 	NSWindowController.m
 	NSWindowTabGroup.m
+	NSWritingToolsCoordinatorContext.m
 	NSColorSampler.m
 	NSColorSpace.m
 	DarlingLayout.mm

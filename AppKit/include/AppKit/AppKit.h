@@ -271,5 +271,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWindowRestoration.h>
 #import <AppKit/NSWindowTabGroup.h>
 #import <AppKit/NSWorkspace.h>
+#import <AppKit/NSWritingToolsCoordinatorContext.h>
 
 #import <ApplicationServices/ApplicationServices.h>
