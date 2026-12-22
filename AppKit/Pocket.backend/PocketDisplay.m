@@ -410,7 +410,9 @@ static NSString *charactersForSpecialKey(uint32_t keycode) {
 static BOOL respondsToTyping(NSResponder *responder) {
     if ([responder isKindOfClass: [NSText class]])
         return YES;
-    Protocol *keyInput = objc_getProtocol("UIKeyInput");
+    static Protocol *keyInput;
+    if (keyInput == NULL)
+        keyInput = objc_getProtocol("UIKeyInput");
     return keyInput != NULL && [responder conformsToProtocol: keyInput];
 }
 
