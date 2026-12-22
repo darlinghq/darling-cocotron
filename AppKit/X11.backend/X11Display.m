@@ -689,15 +689,6 @@ static int errorHandler(Display *display, XErrorEvent *errorEvent) {
         // system's window's to report (see CGSToplevelEvent).
         break;
 
-    case MappingNotify:
-        // Xlib caches the keyboard and modifier mappings, and the client has
-        // to tell it when they change, or XLookupString() and
-        // XKeycodeToKeysym() keep answering for the old layout.
-        if (ev->xmapping.request == MappingKeyboard ||
-            ev->xmapping.request == MappingModifier)
-            XRefreshKeyboardMapping(&ev->xmapping);
-        break;
-
     case GenericEvent:
         // The events of XInput2 (touch screens, pinch gestures, smooth scrolling) are CoreGraphics', which
         // decodes them into CGEvents; the events of other extensions are not used.
