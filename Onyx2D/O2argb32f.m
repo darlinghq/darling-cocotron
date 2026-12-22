@@ -67,87 +67,6 @@
 */
 /*-------------------------------------------------------------------*/
 
-static inline O2Float colorFromTemp(O2Float c, O2Float q, O2Float p) {
-    if (6.0 * c < 1)
-        c = p + (q - p) * 6.0 * c;
-    else if (2.0 * c < 1)
-        c = q;
-    else if (3.0 * c < 2)
-        c = p + (q - p) * ((2.0 / 3.0) - c) * 6.0;
-    else
-        c = p;
-    return c;
-}
-
-static inline void HSLToRGB(O2Float hue, O2Float saturation, O2Float luminance,
-                            O2Float32 *redp, O2Float32 *greenp,
-                            O2Float32 *bluep)
-{
-    O2Float red = luminance, green = luminance, blue = luminance;
-
-    if (saturation != 0) {
-        O2Float p, q;
-
-        if (luminance < 0.5)
-            q = luminance * (1 + saturation);
-        else
-            q = luminance + saturation - (luminance * saturation);
-        p = 2 * luminance - q;
-
-        red = hue + 1.0 / 3.0;
-        if (red < 0)
-            red += 1.0;
-        green = hue;
-        if (green < 0)
-            green += 1.0;
-        blue = hue - 1.0 / 3.0;
-        if (blue < 0)
-            blue += 1.0;
-
-        red = colorFromTemp(red, q, p);
-        green = colorFromTemp(green, q, p);
-        blue = colorFromTemp(blue, q, p);
-    }
-
-    *redp = red;
-    *greenp = green;
-    *bluep = blue;
-}
-
-static inline void RGBToHSL(O2Float r, O2Float g, O2Float b, O2Float *huep,
-                            O2Float *saturationp, O2Float *luminancep)
-{
-    O2Float hue = 0, saturation = 0, luminance, min, max;
-
-    max = MAX(r, MAX(g, b));
-    min = MIN(r, MIN(g, b));
-    if (max == min)
-        hue = 0;
-    else if (max == r && g >= b)
-        hue = 60 * ((g - b) / (max - min));
-    else if (max == r && g < b)
-        hue = 60 * ((g - b) / (max - min)) + 360;
-    else if (max == g)
-        hue = 60 * ((b - r) / (max - min)) + 120;
-    else if (max == b)
-        hue = 60 * ((r - g) / (max - min)) + 240;
-
-    luminance = (max + min) / 2.0;
-    if (max == min)
-        saturation = 0;
-    else if (luminance <= 0.5)
-        saturation = (max - min) / (max + min);
-    else
-        saturation = (max - min) / (2 - (max + min));
-
-    if (huep != NULL)
-        *huep = fmod(hue, 360) / 360.0;
-    if (saturationp != NULL)
-        *saturationp = saturation;
-    if (luminancep != NULL)
-        *luminancep = luminance;
-}
-
 void O2BlendSpanNormal_ffff(O2argb32f *src, O2argb32f *dst, int length) {
     // Passes Visual Test
     int i;
@@ -409,66 +328,129 @@ void O2BlendSpanOverlay_ffff(O2argb32f *src, O2argb32f *dst, int length) {
         src[i] = r;
     }
 }
+// Hue, Saturation, Color and Luminosity: W3C Compositing and Blending Level 1,
+// section 10.2, the same formulas as "Nonseparable blend modes" in the PDF
+// Reference. All colours here are scaled by k = sa * da, which gives sa * da *
+// B without dividing by alpha.
+typedef struct {
+    O2Float r, g, b;
+} O2RGB;
+
+static inline O2Float lum(O2RGB c) {
+    return (O2Float) 0.3 * c.r + (O2Float) 0.59 * c.g + (O2Float) 0.11 * c.b;
+}
+
+static inline O2Float sat(O2RGB c) {
+    return RI_MAX(c.r, RI_MAX(c.g, c.b)) - RI_MIN(c.r, RI_MIN(c.g, c.b));
+}
+
+static inline O2RGB setSat(O2RGB c, O2Float s) {
+    O2Float min = RI_MIN(c.r, RI_MIN(c.g, c.b));
+    O2Float range = sat(c);
+
+    if (range <= 0)
+        return (O2RGB) {0, 0, 0};
+    return (O2RGB) {(c.r - min) * s / range, (c.g - min) * s / range,
+                    (c.b - min) * s / range};
+}
+
+// SetLum and ClipColor. l is in 0..k and is the luminosity of the shifted
+// colour, so neither division is by zero.
+static inline O2RGB setLum(O2RGB c, O2Float l, O2Float k) {
+    O2Float shift = l - lum(c);
+
+    c.r += shift;
+    c.g += shift;
+    c.b += shift;
+
+    O2Float n = RI_MIN(c.r, RI_MIN(c.g, c.b));
+    O2Float x = RI_MAX(c.r, RI_MAX(c.g, c.b));
+
+    if (n < 0) {
+        c.r = l + (c.r - l) * l / (l - n);
+        c.g = l + (c.g - l) * l / (l - n);
+        c.b = l + (c.b - l) * l / (l - n);
+    }
+    if (x > k) {
+        c.r = l + (c.r - l) * (k - l) / (x - l);
+        c.g = l + (c.g - l) * (k - l) / (x - l);
+        c.b = l + (c.b - l) * (k - l) / (x - l);
+    }
+    return c;
+}
+
+// The colour of a premultiplied pixel times the alpha of the other layer.
+static inline O2RGB scaledColor(O2argb32f c, O2Float other) {
+    return (O2RGB) {RI_MIN(RI_MAX(c.r, 0), c.a) * other,
+                    RI_MIN(RI_MAX(c.g, 0), c.a) * other,
+                    RI_MIN(RI_MAX(c.b, 0), c.a) * other};
+}
+
+static inline O2argb32f compositeBlend(O2argb32f s, O2argb32f d, O2RGB blend) {
+    O2argb32f r;
+
+    r.r = s.r * (1 - d.a) + d.r * (1 - s.a) + blend.r;
+    r.g = s.g * (1 - d.a) + d.g * (1 - s.a) + blend.g;
+    r.b = s.b * (1 - d.a) + d.b * (1 - s.a) + blend.b;
+    r.a = s.a + d.a * (1.0f - s.a);
+    return r;
+}
+
 void O2BlendSpanHue_ffff(O2argb32f *src, O2argb32f *dst, int length) {
-    // broken
     int i;
 
     for (i = 0; i < length; i++) {
         O2argb32f s = src[i];
         O2argb32f d = dst[i];
-        O2argb32f r;
+        O2Float k = (O2Float) s.a * d.a;
+        O2RGB cs = scaledColor(s, d.a);
+        O2RGB cb = scaledColor(d, s.a);
 
-        O2Float sh, ss, sl;
-        O2Float dh, ds, dl;
-
-        RGBToHSL(s.r, s.g, s.b, &sh, &ss, &sl);
-        RGBToHSL(d.r, d.g, d.b, &dh, &ds, &dl);
-        HSLToRGB(sh, ds, dl, &r.r, &r.g, &r.b);
-        r.a = s.a + d.a * (1.0f - s.a);
-        src[i] = r;
+        src[i] = compositeBlend(
+                s, d, setLum(setSat(cs, sat(cb)), RI_MIN(lum(cb), k), k));
     }
 }
+
 void O2BlendSpanSaturation_ffff(O2argb32f *src, O2argb32f *dst, int length) {
-    // broken
     int i;
 
     for (i = 0; i < length; i++) {
         O2argb32f s = src[i];
         O2argb32f d = dst[i];
-        O2argb32f r;
+        O2Float k = (O2Float) s.a * d.a;
+        O2RGB cs = scaledColor(s, d.a);
+        O2RGB cb = scaledColor(d, s.a);
 
-        O2Float sh, ss, sl;
-        O2Float dh, ds, dl;
-
-        RGBToHSL(s.r, s.g, s.b, &sh, &ss, &sl);
-        RGBToHSL(d.r, d.g, d.b, &dh, &ds, &dl);
-        HSLToRGB(dh, ss, dl, &r.r, &r.g, &r.b);
-        r.a = s.a + d.a * (1.0f - s.a);
-        src[i] = r;
+        src[i] = compositeBlend(
+                s, d, setLum(setSat(cb, sat(cs)), RI_MIN(lum(cb), k), k));
     }
 }
+
 void O2BlendSpanColor_ffff(O2argb32f *src, O2argb32f *dst, int length) {
-    // broken
     int i;
 
     for (i = 0; i < length; i++) {
-        // O2argb32f s=src[i];
+        O2argb32f s = src[i];
         O2argb32f d = dst[i];
-        O2argb32f r = d;
+        O2Float k = (O2Float) s.a * d.a;
+        O2RGB cs = scaledColor(s, d.a);
+        O2RGB cb = scaledColor(d, s.a);
 
-        src[i] = r;
+        src[i] = compositeBlend(s, d, setLum(cs, RI_MIN(lum(cb), k), k));
     }
 }
+
 void O2BlendSpanLuminosity_ffff(O2argb32f *src, O2argb32f *dst, int length) {
-    // broken
     int i;
 
     for (i = 0; i < length; i++) {
-        // O2argb32f s=src[i];
+        O2argb32f s = src[i];
         O2argb32f d = dst[i];
-        O2argb32f r = d;
+        O2Float k = (O2Float) s.a * d.a;
+        O2RGB cs = scaledColor(s, d.a);
+        O2RGB cb = scaledColor(d, s.a);
 
-        src[i] = r;
+        src[i] = compositeBlend(s, d, setLum(cb, RI_MIN(lum(cs), k), k));
     }
 }
 

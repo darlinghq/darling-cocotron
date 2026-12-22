@@ -30,10 +30,57 @@ SEPARABLE(refOverlay, overlay)
 SEPARABLE(refColorDodge, dodge)
 SEPARABLE(refColorBurn, burn)
 
+// Section 10.2, as the specification words it.
+static double lumOf(const double *c) { return 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]; }
+
+static void setLumOf(const double *color, double l, double *out) {
+    double d = l - lumOf(color);
+    for (int c = 0; c < 3; c++) out[c] = color[c] + d;
+    // ClipColor
+    double L = lumOf(out), n = fmin(out[0], fmin(out[1], out[2])), x = fmax(out[0], fmax(out[1], out[2]));
+    if (n < 0)
+        for (int c = 0; c < 3; c++) out[c] = L + (out[c] - L) * L / (L - n);
+    if (x > 1)
+        for (int c = 0; c < 3; c++) out[c] = L + (out[c] - L) * (1 - L) / (x - L);
+}
+
+static double satOf(const double *c) { return fmax(c[0], fmax(c[1], c[2])) - fmin(c[0], fmin(c[1], c[2])); }
+
+static void setSatOf(const double *color, double s, double *out) {
+    int max = 0, min = 0;
+    for (int c = 1; c < 3; c++) {
+        if (color[c] > color[max]) max = c;
+        if (color[c] < color[min]) min = c;
+    }
+    out[0] = out[1] = out[2] = 0;
+    if (color[max] > color[min]) {
+        int mid = 3 - max - min;
+        out[mid] = (color[mid] - color[min]) * s / (color[max] - color[min]);
+        out[max] = s;
+    }
+}
+
+static void refHue(const double *cb, const double *cs, double *b) {
+    double t[3];
+    setSatOf(cs, satOf(cb), t);
+    setLumOf(t, lumOf(cb), b);
+}
+static void refSaturation(const double *cb, const double *cs, double *b) {
+    double t[3];
+    setSatOf(cb, satOf(cs), t);
+    setLumOf(t, lumOf(cb), b);
+}
+static void refColor(const double *cb, const double *cs, double *b) { setLumOf(cs, lumOf(cb), b); }
+static void refLuminosity(const double *cb, const double *cs, double *b) { setLumOf(cb, lumOf(cs), b); }
+
 static const struct mode { const char *name; span_function span; blend_function blend; } modes[] = {
     {"Overlay", O2BlendSpanOverlay_ffff, refOverlay},
     {"ColorDodge", O2BlendSpanColorDodge_ffff, refColorDodge},
     {"ColorBurn", O2BlendSpanColorBurn_ffff, refColorBurn},
+    {"Hue", O2BlendSpanHue_ffff, refHue},
+    {"Saturation", O2BlendSpanSaturation_ffff, refSaturation},
+    {"Color", O2BlendSpanColor_ffff, refColor},
+    {"Luminosity", O2BlendSpanLuminosity_ffff, refLuminosity},
 };
 
 #define TOLERANCE 3e-6 // the span stores single precision, and ColorDodge and ColorBurn divide
@@ -153,6 +200,20 @@ int main(void) {
     failures += checkAnchor("ColorDodge black backdrop", O2BlendSpanColorDodge_ffff, white, black, 0, 0, 0);
     failures += checkAnchor("ColorBurn", O2BlendSpanColorBurn_ffff, light, light, 2.0 / 3, 2.0 / 3, 2.0 / 3);
     failures += checkAnchor("ColorBurn white backdrop", O2BlendSpanColorBurn_ffff, black, white, 1, 1, 1);
+
+    // Lum(red) is 0.3. Green with that luminosity is 0.3 / 0.59 of full green.
+    static const double red[] = {1, 0, 0}, green[] = {0, 1, 0};
+    failures += checkAnchor("Color", O2BlendSpanColor_ffff, green, red, 0, 0.3 / 0.59, 0);
+    failures += checkAnchor("Hue", O2BlendSpanHue_ffff, green, red, 0, 0.3 / 0.59, 0);
+    // A grey has no saturation, so the result is the backdrop's grey.
+    failures += checkAnchor("Saturation", O2BlendSpanSaturation_ffff, grey, red, 0.3, 0.3, 0.3);
+    // Red with the luminosity of green is clipped towards that luminosity, 0.59.
+    failures += checkAnchor("Luminosity", O2BlendSpanLuminosity_ffff, green, red, 1, 0.29 / 0.7, 0.29 / 0.7);
+
+    // A component above its alpha is taken as the alpha: Color of (1.5, 0.5, 0) is Color of (1, 0.5, 0).
+    static const double over[] = {1.5, 0.5, 0}, mid[] = {0.5, 0.5, 0.5};
+    failures += checkAnchor("Color above alpha", O2BlendSpanColor_ffff, over, mid, 0.5 + 0.405 * 0.5 / 0.595,
+                            0.5 - 0.095 * 0.5 / 0.595, 0);
 
     if (failures == 0)
         printf("PASS\n");
