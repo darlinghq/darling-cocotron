@@ -16,7 +16,9 @@ static const NSTimeInterval blinkInterval = 0.5;
 - (void) dealloc {
     [_blinkTimer invalidate];
     [_color release];
+#if __BLOCKS__
     [_effectsViewInserter release];
+#endif /* __BLOCKS__ */
     [super dealloc];
 }
 
@@ -83,6 +85,7 @@ static const NSTimeInterval blinkInterval = 0.5;
     _automaticModeOptions = options;
 }
 
+#if __BLOCKS__
 - (void (^)(NSView *)) effectsViewInserter {
     return _effectsViewInserter;
 }
@@ -92,6 +95,7 @@ static const NSTimeInterval blinkInterval = 0.5;
     [_effectsViewInserter release];
     _effectsViewInserter = copy;
 }
+#endif /* __BLOCKS__ */
 
 - (void) drawRect: (NSRect) dirtyRect {
     if (_displayMode == NSTextInsertionIndicatorDisplayModeHidden || _blinkedOff)

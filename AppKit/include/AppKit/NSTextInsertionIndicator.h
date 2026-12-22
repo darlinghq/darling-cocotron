@@ -27,7 +27,9 @@ APPKIT_EXPORT
     NSTextInsertionIndicatorDisplayMode _displayMode;
     NSTextInsertionIndicatorAutomaticModeOptions _automaticModeOptions;
     NSColor *_color;
+#if __BLOCKS__
     void (^_effectsViewInserter)(NSView *);
+#endif /* __BLOCKS__ */
     NSTimer *_blinkTimer;
     BOOL _blinkedOff;
 }
@@ -35,6 +37,8 @@ APPKIT_EXPORT
 @property NSTextInsertionIndicatorDisplayMode displayMode;
 @property (null_resettable, copy) NSColor *color;
 @property NSTextInsertionIndicatorAutomaticModeOptions automaticModeOptions;
+#if __BLOCKS__
 @property (nullable, copy) void (^effectsViewInserter)(NSView *);
+#endif /* __BLOCKS__ */
 
 @end
