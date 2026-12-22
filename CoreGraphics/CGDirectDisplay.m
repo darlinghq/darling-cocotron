@@ -1422,7 +1422,8 @@ static CGError changeBackendMode(CGDirectDisplayID displayID, NSDictionary *mode
     if (!sizeChange && !depthChange)
         return kCGErrorSuccess;
     FramebufferSpare spare = {NULL, 0};
-    if (depthChange) {
+    // A restore (remember NO) is never refused: caller memory sized for the depth switched to may be too small for the one it goes back to.
+    if (depthChange && remember) {
         // Everything that can refuse the depth happens before the display changes, so a refusal needs no rollback.
         NSNumber *width = [mode objectForKey: @"Width"], *height = [mode objectForKey: @"Height"];
         NSNumber *pixelWidth = [mode objectForKey: @"PixelWidth"] ?: width, *pixelHeight = [mode objectForKey: @"PixelHeight"] ?: height;
