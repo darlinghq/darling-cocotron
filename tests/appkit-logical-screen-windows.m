@@ -4,7 +4,8 @@
 // windows of the window system, in the window system's own space. An AppKit window has to be where its frame says on
 // the logical screen: at the logical screen's origin plus its place on it, both when the window is placed (-center, as
 // the open and save panels are) and when its frame is read back after the window system moved it. A panel is also no
-// larger than the screen. Needs an X11 display larger than 640x480 with a window manager or none.
+// larger than the screen. Needs an X11 display larger than 640x480 with a window manager or none, or a Wayland
+// compositor. A Wayland compositor places the windows itself, so the places are checked on the X11 backend only.
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
 #include <stdio.h>
@@ -50,29 +51,34 @@ int main(void) {
 		NSRect screen = [[NSScreen mainScreen] frame];
 		CHECK(screen.size.width == width && screen.size.height == height, "screen %gx%g", screen.size.width, screen.size.height);
 
-		NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(0, 0, 300, 200) styleMask: NSTitledWindowMask
-			backing: NSBackingStoreBuffered defer: NO];
-		[window center];
-		[window makeKeyAndOrderFront: nil];
-		spin(1.0);
+		id server = [NSClassFromString(@"NSDisplay") performSelector: NSSelectorFromString(@"currentDisplay")];
+		if ([NSStringFromClass([server class]) isEqualToString: @"WaylandDisplay"]) {
+			printf("SKIP: a Wayland compositor places the windows itself\n");
+		} else {
+			NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(0, 0, 300, 200) styleMask: NSTitledWindowMask
+				backing: NSBackingStoreBuffered defer: NO];
+			[window center];
+			[window makeKeyAndOrderFront: nil];
+			spin(1.0);
 
-		NSRect frame = [window frame];
-		CGRect bounds = CGRectZero;
-		CHECK(CGSGetWindowBounds(CGSMainConnectionID(), [window windowNumber], &bounds) == kCGErrorSuccess, "no bounds");
-		CGRect want = wanted(frame, origin, height);
-		CHECK(fabs(bounds.origin.x - want.origin.x) <= 1 && fabs(bounds.origin.y - want.origin.y) <= 1,
-			"window at %g,%g, frame says %g,%g", bounds.origin.x, bounds.origin.y, want.origin.x, want.origin.y);
+			NSRect frame = [window frame];
+			CGRect bounds = CGRectZero;
+			CHECK(CGSGetWindowBounds(CGSMainConnectionID(), [window windowNumber], &bounds) == kCGErrorSuccess, "no bounds");
+			CGRect want = wanted(frame, origin, height);
+			CHECK(fabs(bounds.origin.x - want.origin.x) <= 1 && fabs(bounds.origin.y - want.origin.y) <= 1,
+				"window at %g,%g, frame says %g,%g", bounds.origin.x, bounds.origin.y, want.origin.x, want.origin.y);
 
-		// moved by the window system: the frame that is read back is the logical one
-		CGPoint moved = CGPointMake(origin.x + 40, origin.y + 60);
-		CHECK(CGSMoveWindow(CGSMainConnectionID(), [window windowNumber], &moved) == kCGErrorSuccess, "move failed");
-		spin(1.0);
-		CHECK(CGSGetWindowBounds(CGSMainConnectionID(), [window windowNumber], &bounds) == kCGErrorSuccess, "no bounds");
-		frame = [window frame];
-		want = wanted(frame, origin, height);
-		CHECK(fabs(bounds.origin.x - want.origin.x) <= 1 && fabs(bounds.origin.y - want.origin.y) <= 1,
-			"after the move the window is at %g,%g, frame says %g,%g", bounds.origin.x, bounds.origin.y, want.origin.x, want.origin.y);
-		[window close];
+			// moved by the window system: the frame that is read back is the logical one
+			CGPoint moved = CGPointMake(origin.x + 40, origin.y + 60);
+			CHECK(CGSMoveWindow(CGSMainConnectionID(), [window windowNumber], &moved) == kCGErrorSuccess, "move failed");
+			spin(1.0);
+			CHECK(CGSGetWindowBounds(CGSMainConnectionID(), [window windowNumber], &bounds) == kCGErrorSuccess, "no bounds");
+			frame = [window frame];
+			want = wanted(frame, origin, height);
+			CHECK(fabs(bounds.origin.x - want.origin.x) <= 1 && fabs(bounds.origin.y - want.origin.y) <= 1,
+				"after the move the window is at %g,%g, frame says %g,%g", bounds.origin.x, bounds.origin.y, want.origin.x, want.origin.y);
+			[window close];
+		}
 
 		// the save panel is wider than this screen as designed: it is shown no larger than the screen
 		NSSavePanel *panel = [NSSavePanel savePanel];
