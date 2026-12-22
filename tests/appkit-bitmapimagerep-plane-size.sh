@@ -4,7 +4,8 @@
 # -_allocateOwnedPlanes and -createCGImageIfNeeded are cut out of NSBitmapImageRep.m and compiled on the host as C,
 # against an allocator that records what it is asked for and gives out nothing over 1 MiB. -initWithCGImage: refuses
 # geometry that its int ivars cannot hold; it, the end of -initWithData: and -[NSImage initWithCGImage:size:] are run
-# the same way.
+# the same way. The copy of an image's pixels stays inside both the plane and the provider's data, which may be short
+# or missing.
 # Usage: tests/appkit-bitmapimagerep-plane-size.sh [NSBitmapImageRep.m [NSImage.m]]
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -86,7 +87,10 @@ static jmp_buf raised;
 
 static unsigned long long asked, imageLength;
 static int refuse;
-static unsigned char imageBytes[1 << 16];
+/* what the image's provider gives: allocated to its exact length, so that the sanitizer sees a read past it */
+static unsigned char *imageBytes;
+static long dataLength;
+static int bitsPerPixel = 8;
 
 static void *NSZoneCalloc(void *zone, size_t count, size_t size) {
     (void) zone;
@@ -111,11 +115,23 @@ static int CGImageGetBitsPerComponent(CGImageRef image) { (void) image; return 8
 static int CGImageGetAlphaInfo(CGImageRef image) { (void) image; return kCGImageAlphaNone; }
 static void release(Rep *rep) { (void) rep; releasedReps++; }
 static CGBitmapInfo CGImageGetBitmapInfo(CGImageRef image) { (void) image; return 0; }
-static size_t CGImageGetBitsPerPixel(CGImageRef image) { (void) image; return 8; }
+static size_t CGImageGetBitsPerPixel(CGImageRef image) { (void) image; return bitsPerPixel; }
 static CGDataProviderRef CGImageGetDataProvider(CGImageRef image) { return image; }
-static CFDataRef CGDataProviderCopyData(CGDataProviderRef provider) { return provider; }
-static const unsigned char *CFDataGetBytePtr(CFDataRef data) { (void) data; return imageBytes; }
-static void CFRelease(CFDataRef data) { (void) data; }
+static CFDataRef CGDataProviderCopyData(CGDataProviderRef provider) { return imageBytes != NULL ? provider : NULL; }
+static const unsigned char *CFDataGetBytePtr(CFDataRef data) {
+    if (data == NULL)
+        abort();
+    return imageBytes;
+}
+static long CFDataGetLength(CFDataRef data) {
+    if (data == NULL)
+        abort();
+    return dataLength;
+}
+static void CFRelease(CFDataRef data) {
+    if (data == NULL)
+        abort();
+}
 static CGDataProviderRef CGDataProviderCreateWithData(void *info, const void *data, size_t size, void *release) {
     (void) info, (void) release;
     imageLength = size;
@@ -162,6 +178,14 @@ static int create(Rep *rep) {
     return 0;
 }
 
+static void provide(long length) {
+    free(imageBytes);
+    imageBytes = length < 0 ? NULL : malloc(length);
+    dataLength = length < 0 ? 0 : length;
+    for (long i = 0; i < length; i++)
+        imageBytes[i] = (unsigned char) (i % 251 + 1);
+}
+
 static Rep fromImage(int rowBytes, int rows) {
     static Image image;
     Rep rep = {0};
@@ -194,9 +218,7 @@ int main(void) {
         initWithData(&made, &image);
         check(released == 1, "-initWithData: releases its image");
     }
-    for (size_t i = 0; i < sizeof(imageBytes); i++)
-        imageBytes[i] = (unsigned char) (i % 251 + 1);
-
+    provide(1 << 16);
     Rep rep = fromImage(16, 3);
     int threw = create(&rep);
     check(!threw && asked == 48 && rep._bitmapPlanes[0][47] == imageBytes[47], "a small image is copied");
@@ -223,6 +245,34 @@ int main(void) {
     threw = create(&rep);
     check(!threw && rep._bitmapPlanes[0][0] == 0, "a later access keeps the written pixels");
 
+    provide(-1);
+    rep = fromImage(16, 3);
+    threw = create(&rep);
+    check(!threw && rep._bitmapPlanes[0][0] == 0 && rep._bitmapPlanes[0][47] == 0, "no provider data gives a zero plane");
+
+    provide(20);
+    rep = fromImage(16, 3);
+    threw = create(&rep);
+    check(!threw && rep._bitmapPlanes[0][19] == imageBytes[19] && rep._bitmapPlanes[0][20] == 0 &&
+              rep._bitmapPlanes[0][47] == 0,
+          "short provider data fills the start of the plane, the rest is zero");
+
+    /* 32 bit sources in another component order are converted a whole pixel at a time */
+    bitsPerPixel = 32;
+    provide(22);
+    rep = fromImage(16, 3);
+    threw = create(&rep);
+    check(!threw && rep._bitmapPlanes[0][16] == imageBytes[18] && rep._bitmapPlanes[0][20] == 0,
+          "a pixel cut short in the data stays zero");
+
+    provide(5);
+    rep = fromImage(5, 1);
+    threw = create(&rep);
+    check(!threw && rep._bitmapPlanes[0][0] == imageBytes[2] && rep._bitmapPlanes[0][4] == 0,
+          "a plane of 5 bytes takes one pixel");
+    bitsPerPixel = 8;
+    provide(1 << 16);
+
     /* planes the caller owns: only their length is computed */
     unsigned char borrowed = 0, *planes[1] = {&borrowed};
     Rep own = {0};
@@ -234,7 +284,7 @@ int main(void) {
     asked = imageLength;
     check(imageLength == 65536ULL * 65537, "the image of a large plane gets its full length");
 
-    return failures != 0 || checks != 20;
+    return failures != 0 || checks != 24;
 }
 PROBE
 ${CC:-cc} -w -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -I"$temp" "$temp/probe.c" -o "$temp/probe"

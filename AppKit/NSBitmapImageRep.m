@@ -503,8 +503,13 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
         // FIXME: inefficient but there is no API to get mutable bytes out
         // of an image or image source
         CFDataRef bitmapData = CGDataProviderCopyData(provider);
-        const unsigned char *bytes = CFDataGetBytePtr(bitmapData);
+        const unsigned char *bytes = bitmapData != NULL ? CFDataGetBytePtr(bitmapData) : NULL;
+        size_t available = bitmapData != NULL ? (size_t) CFDataGetLength(bitmapData) : 0;
         size_t i, length = (size_t) _bytesPerRow * (size_t) _pixelsHigh;
+
+        // What the provider cannot supply stays zero in the plane.
+        if (length > available)
+            length = available;
 
         // The planes use component order, with alpha first when
         // _bitmapFormat says so (see -CGBitmapInfo). Big-endian
@@ -532,7 +537,7 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
             for (i = 0; i < length; i++)
                 NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i] = bytes[i];
         } else {
-            for (i = 0; i < length; i += 4) {
+            for (i = 0; i + 4 <= length; i += 4) {
                 unsigned char b = bytes[i + 0];
                 unsigned char g = bytes[i + 1];
                 unsigned char r = bytes[i + 2];
@@ -551,7 +556,8 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
                 }
             }
         }
-        CFRelease(bitmapData);
+        if (bitmapData != NULL)
+            CFRelease(bitmapData);
     }
 }
 
