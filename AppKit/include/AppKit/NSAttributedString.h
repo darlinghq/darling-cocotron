@@ -274,15 +274,6 @@ typedef NS_ENUM(NSInteger, NSTextScalingType) {
 #pragma mark Getting the Bounding Rectangle of Rendered Strings
 
 #pragma mark -
-#pragma mark Getting Attribute Data
-#if __BLOCKS__
-- (void)enumerateAttribute: (NSAttributedStringKey) attrName 
-                   inRange: (NSRange) enumerationRange 
-                   options: (NSAttributedStringEnumerationOptions) opts 
-                usingBlock: (void (^)(id value, NSRange range, BOOL *stop)) block;
-#endif /* __BLOCKS__ */
-
-#pragma mark -
 #pragma mark Testing String Data Sources
 
 + (NSArray *) textTypes;

@@ -37,7 +37,6 @@
 {
     if ((self = [super init])) {
         _range = range;
-        _textStorage = [_textStorage retain];
 
         _attributesArray = [[NSMutableArray alloc] init];
         // A storage rejects an index past its end, so an empty range at the end has nothing to record.
@@ -60,7 +59,6 @@
 }
 
 - (void) dealloc {
-    [_textStorage release];
     [_attributesArray release];
 
     [super dealloc];
@@ -78,7 +76,6 @@
     _NSAttributeRun *run = [[[self class] allocWithZone: zone] init];
     run->_range = _range;
     run->_attributesArray = [_attributesArray copyWithZone: zone];
-    run->_textStorage = [_textStorage retain];
     return run;
 }
 

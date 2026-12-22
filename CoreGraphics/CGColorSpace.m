@@ -381,6 +381,42 @@ bool CGColorSpaceIsHLGBased(CGColorSpaceRef space) {
            CFEqual(name, kCGColorSpaceDisplayP3_HLG);
 }
 
+// Documented: true if the gamut is greater than 85% of the NTSC gamut. NULL, device, indexed and pattern spaces
+// give false, as on macOS 10.14.4.
+// QUIRK: a calibrated RGB space gives false whatever its matrix is (identity, Display P3 and BT.2020 matrices were
+// asked), and an extended-range RGB space gives true whatever its primaries are (extended sRGB and extended linear
+// sRGB included). Not documented. Evidence: black-box observation on macOS 10.14.4 (tier 2).
+// Test: tests/coregraphics-colorspace-wide-gamut.c
+bool CGColorSpaceIsWideGamutRGB(CGColorSpaceRef space) {
+    if (space != NULL && CGColorSpaceGetModel(space) == kCGColorSpaceModelRGB) {
+        if (O2ColorSpaceIsCalibrated((O2ColorSpaceRef) space))
+            return false;
+        if (CGColorSpaceUsesExtendedRange(space))
+            return true;
+    }
+
+    // The PQ, HLG and sRGB-gamma names have no ICC data here. BT.2100 takes its primaries, which alone give the gamut,
+    // from BT.2020, and the Display P3 names have those of Display P3; they are measured as these. ITUR_709_PQ has the
+    // narrow BT.709 primaries, so the false that a space without ICC data gives is right for it.
+    CFStringRef name = CGColorSpaceGetName(space);
+    CFStringRef samePrimaries = NULL;
+    if (name != NULL) {
+        if (CFEqual(name, kCGColorSpaceITUR_2100_PQ) || CFEqual(name, kCGColorSpaceITUR_2100_HLG) ||
+            CFEqual(name, kCGColorSpaceITUR_2020_sRGBGamma))
+            samePrimaries = kCGColorSpaceITUR_2020;
+        else if (CFEqual(name, kCGColorSpaceDisplayP3_PQ) || CFEqual(name, kCGColorSpaceDisplayP3_HLG))
+            samePrimaries = kCGColorSpaceDisplayP3;
+    }
+
+    CGColorSpaceRef standIn = samePrimaries != NULL ? CGColorSpaceCreateWithName(samePrimaries) : NULL;
+    CFDataRef data = CGColorSpaceCopyICCData(standIn != NULL ? standIn : space);
+    bool wide = O2ICCProfileIsWideGamutRGB(data);
+    if (data != NULL)
+        CFRelease(data);
+    CGColorSpaceRelease(standIn);
+    return wide;
+}
+
 // QUIRK: which spaces count as HDR is not documented. Observed on macOS 26.7.3
 // (tier 2, one query per named space): true for kCGColorSpaceITUR_2100_PQ,
 // kCGColorSpaceITUR_2100_HLG and kCGColorSpaceDisplayP3_PQ, false for sRGB,

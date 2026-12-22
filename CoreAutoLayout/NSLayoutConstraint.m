@@ -27,6 +27,15 @@
 #import <Foundation/NSException.h>
 #import <Foundation/NSValue.h>
 
+@class NSView;
+
+@interface NSObject (NSLayoutItem)
+- (NSView *) superview;
+- (NSView *) owningView;
+- (void) addConstraint: (NSLayoutConstraint *) constraint;
+- (void) removeConstraint: (NSLayoutConstraint *) constraint;
+@end
+
 // The container that holds an item: a view's superview, or a layout guide's
 // owning view. CoreAutoLayout sits below AppKit, so the items are asked through
 // the selectors of the layout-item protocol instead of through AppKit's classes.

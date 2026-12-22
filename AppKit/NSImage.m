@@ -26,6 +26,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSEPSImageRep.h>
 #import <AppKit/NSGraphicsContextFunctions.h>
 #import <AppKit/NSImage.h>
+#import <AppKit/NSScreen.h>
 #import <AppKit/NSWorkspace.h>
 #import "NSCoder+AppKit.h"
 #import <AppKit/NSAppearance.h>
@@ -846,7 +847,8 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
     if (self = [self initWithSize: size]) {
         NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc]
                 initWithCGImage: cgImage] autorelease];
-        [NS_EXTRA(NSImage, self)->_representations addObject: rep];
+        if (rep != nil)
+            [NS_EXTRA(NSImage, self)->_representations addObject: rep];
     }
     return self;
 }

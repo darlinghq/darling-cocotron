@@ -56,26 +56,41 @@ NSString *const NSDeviceResolution = @"NSDeviceResolution";
 NSString *const NSDeviceColorSpaceName = @"NSDeviceColorSpaceName";
 NSString *const NSDeviceBitsPerSample = @"NSDeviceBitsPerSample";
 
-static inline CGBlendMode blendModeForCompositeOp(NSCompositingOperation op) {
-    static CGBlendMode table[] = {
-            kCGBlendModeClear,
-            kCGBlendModeCopy,
-            kCGBlendModeNormal,
-            kCGBlendModeSourceIn,
-            kCGBlendModeSourceOut,
-            kCGBlendModeSourceAtop,
-            kCGBlendModeDestinationOver,
-            kCGBlendModeDestinationIn,
-            kCGBlendModeDestinationOut,
-            kCGBlendModeDestinationAtop,
-            kCGBlendModeXOR,
-            kCGBlendModePlusDarker,
-            kCGBlendModeNormal, // FIXME: highlight
-            kCGBlendModePlusLighter,
+CGBlendMode _NSBlendModeForCompositingOperation(NSCompositingOperation op) {
+    static const CGBlendMode table[] = {
+            [NSCompositingOperationClear] = kCGBlendModeClear,
+            [NSCompositingOperationCopy] = kCGBlendModeCopy,
+            [NSCompositingOperationSourceOver] = kCGBlendModeNormal,
+            [NSCompositingOperationSourceIn] = kCGBlendModeSourceIn,
+            [NSCompositingOperationSourceOut] = kCGBlendModeSourceOut,
+            [NSCompositingOperationSourceAtop] = kCGBlendModeSourceAtop,
+            [NSCompositingOperationDestinationOver] = kCGBlendModeDestinationOver,
+            [NSCompositingOperationDestinationIn] = kCGBlendModeDestinationIn,
+            [NSCompositingOperationDestinationOut] = kCGBlendModeDestinationOut,
+            [NSCompositingOperationDestinationAtop] = kCGBlendModeDestinationAtop,
+            [NSCompositingOperationXOR] = kCGBlendModeXOR,
+            [NSCompositingOperationPlusDarker] = kCGBlendModePlusDarker,
+            [NSCompositingOperationHighlight] = kCGBlendModeNormal, // FIXME: highlight
+            [NSCompositingOperationPlusLighter] = kCGBlendModePlusLighter,
+            [NSCompositingOperationMultiply] = kCGBlendModeMultiply,
+            [NSCompositingOperationScreen] = kCGBlendModeScreen,
+            [NSCompositingOperationOverlay] = kCGBlendModeOverlay,
+            [NSCompositingOperationDarken] = kCGBlendModeDarken,
+            [NSCompositingOperationLighten] = kCGBlendModeLighten,
+            [NSCompositingOperationColorDodge] = kCGBlendModeColorDodge,
+            [NSCompositingOperationColorBurn] = kCGBlendModeColorBurn,
+            [NSCompositingOperationSoftLight] = kCGBlendModeSoftLight,
+            [NSCompositingOperationHardLight] = kCGBlendModeHardLight,
+            [NSCompositingOperationDifference] = kCGBlendModeDifference,
+            [NSCompositingOperationExclusion] = kCGBlendModeExclusion,
+            [NSCompositingOperationHue] = kCGBlendModeHue,
+            [NSCompositingOperationSaturation] = kCGBlendModeSaturation,
+            [NSCompositingOperationColor] = kCGBlendModeColor,
+            [NSCompositingOperationLuminosity] = kCGBlendModeLuminosity,
     };
 
-    if (op < NSCompositeClear || op > NSCompositePlusLighter)
-        return (CGBlendMode)NSCompositeCopy;
+    if (op >= sizeof(table) / sizeof(table[0]))
+        return kCGBlendModeCopy;
 
     return table[op];
 }
@@ -265,7 +280,7 @@ void NSRectFillListUsingOperation(const NSRect *rects, NSInteger count,
     BOOL paint = focusRingBeforeRects(context, rects, count);
 
     CGContextSaveGState(context);
-    CGContextSetBlendMode(context, blendModeForCompositeOp(operation));
+    CGContextSetBlendMode(context, _NSBlendModeForCompositingOperation(operation));
     if (paint)
         CGContextFillRects(NSCurrentGraphicsPort(), rects, count);
     CGContextRestoreGState(context);
@@ -300,7 +315,7 @@ void NSFrameRectWithWidthUsingOperation(NSRect rect, CGFloat width,
 {
     CGContextRef context = NSCurrentGraphicsPort();
     CGContextSaveGState(context);
-    CGContextSetBlendMode(context, blendModeForCompositeOp(operation));
+    CGContextSetBlendMode(context, _NSBlendModeForCompositingOperation(operation));
     CGRect edge[4];
     // left
     edge[0].origin.x = rect.origin.x;

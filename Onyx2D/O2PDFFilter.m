@@ -17,9 +17,6 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
-/*  zlib decode is based on the public domain zlib decode v0.2 by Sean Barrett
- * 2006-11-18  http://www.nothings.org/stb_image.c  V 0.57 */
-
 #include <stdlib.h>
 #import <Foundation/NSData.h>
 #import <Foundation/NSException.h>

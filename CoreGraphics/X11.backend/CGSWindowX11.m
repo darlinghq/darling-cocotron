@@ -1188,7 +1188,8 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 // opaque), which a compositing window manager applies.
 -(CGError) setToplevelAlpha:(CGFloat) alpha
 {
-	if (!_toplevel)
+	// Every CGS window is a child of the root window, whether or not the UI layer made it
+	if (_window == None)
 		return kCGErrorIllegalArgument;
 
 	Atom opacity = XInternAtom(_display, "_NET_WM_WINDOW_OPACITY", False);

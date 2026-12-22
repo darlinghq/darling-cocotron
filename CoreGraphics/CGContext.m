@@ -28,6 +28,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2Context.h>
 #import <Onyx2D/O2GraphicsState.h>
 #import <Onyx2D/O2MutablePath.h>
+#include <math.h>
 
 CGContextRef CGContextRetain(CGContextRef context) {
     return (CGContextRef)O2ContextRetain((O2ContextRef)context);
@@ -859,9 +860,56 @@ void CGContextDrawRadialGradient(CGContextRef c,
     CGShadingRelease(shading);
 }
 
+// Documented contract: the image is scaled to the rectangle and repeated, on a grid through the rectangle's origin
+// in user space, until it fills the clip.
 void CGContextDrawTiledImage(CGContextRef c, CGRect rect, CGImageRef image)
 {
-    printf("STUB %s\n", __PRETTY_FUNCTION__);
+    // Enough for tiles of 2x2 pixels on a 3840x2160 surface (2 million); it only bounds the time of absurd input.
+    const double maxTiles = 1 << 22;
+
+    if (c == NULL || image == NULL)
+        return;
+    rect = CGRectStandardize(rect);
+    CGRect clip = CGContextGetClipBoundingBox(c);
+    double width = rect.size.width, height = rect.size.height;
+    // An empty clip is CGRectNull, whose size is zero.
+    if (!(width > 0 && height > 0 && clip.size.width > 0 && clip.size.height > 0))
+        return;
+
+    // Keeps the edges off the sample points, where the last bit of a coordinate decides which side a sample is
+    // on: a shift of the grid far below a pixel.
+    rect.origin.x -= width * 1.7e-9;
+    rect.origin.y -= height * 1.3e-9;
+
+    double first, bottom, columns, rows;
+    for (;;) {
+        first = floor((CGRectGetMinX(clip) - rect.origin.x) / width);
+        bottom = floor((CGRectGetMinY(clip) - rect.origin.y) / height);
+        columns = ceil((CGRectGetMaxX(clip) - rect.origin.x) / width) - first;
+        rows = ceil((CGRectGetMaxY(clip) - rect.origin.y) / height) - bottom;
+        if (columns * rows <= maxTiles)
+            break;
+        // Too many tiles to draw one by one: draw larger ones, on a grid through the same origin.
+        if (columns >= rows)
+            width *= 2;
+        else
+            height *= 2;
+        if (!isfinite(width) || !isfinite(height)) // non-finite input
+            return;
+    }
+
+    CGContextSaveGState(c);
+    // With one sample a pixel, at the same place in every pixel, each pixel belongs to exactly one of two tiles
+    // that share an edge. Antialiased edges would leave seams, and painting every touched pixel paints some twice.
+    O2ContextSetAntialiasingQuality((O2ContextRef) c, 1);
+    for (long row = 0; row < (long) rows; row++) {
+        for (long column = 0; column < (long) columns; column++) {
+            CGRect tile = CGRectMake(rect.origin.x + (first + column) * width,
+                                     rect.origin.y + (bottom + row) * height, width, height);
+            CGContextDrawImage(c, tile, image);
+        }
+    }
+    CGContextRestoreGState(c);
 }
 
 void CGContextShowGlyphsAtPositions(CGContextRef c,

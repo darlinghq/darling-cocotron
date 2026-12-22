@@ -4,7 +4,10 @@
 #import <Onyx2D/O2Font_freetype.h>
 
 const CFStringRef kCTFontCollectionRemoveDuplicatesOption =
-        CFSTR("kCTFontCollectionRemoveDuplicatesOption");
+        CFSTR("NSCTFontCollectionRemoveDuplicatesOption");
+// Accepted and without effect: every installed font is enabled.
+const CFStringRef kCTFontCollectionIncludeDisabledFontsOption =
+        CFSTR("NSCTFontCollectionIncludeDisabledFontsOption");
 
 // A collection keeps the query descriptors it was made from; matching runs
 // each query against the installed fonts when it is asked for.
@@ -117,12 +120,8 @@ CTFontCollectionRef CTFontCollectionCreateCopyWithFontDescriptors(CTFontCollecti
     return CTFontCollectionCreateWithFontDescriptors((CFArrayRef) queries, options);
 }
 
-CFArrayRef _Nullable CTFontCollectionCreateMatchingFontDescriptors(CTFontCollectionRef collection)
+static CFArrayRef createMatches(KTFontCollection *object, NSDictionary *options)
 {
-    if (collection == NULL)
-        return NULL;
-
-    KTFontCollection *object = (KTFontCollection *) collection;
     NSArray *queries = [object queries];
     if (queries == nil) {
         CTFontDescriptorRef all = CTFontDescriptorCreateWithAttributes(
@@ -135,7 +134,7 @@ CFArrayRef _Nullable CTFontCollectionCreateMatchingFontDescriptors(CTFontCollect
     // kCTFontCollectionRemoveDuplicatesOption, faces with the same
     // PostScript name are also reported once.
     BOOL removeDuplicates =
-            optionIsSet([object options], kCTFontCollectionRemoveDuplicatesOption);
+            optionIsSet(options, kCTFontCollectionRemoveDuplicatesOption);
     NSMutableArray *matches = [NSMutableArray array];
     NSMutableSet *seen = [NSMutableSet set];
     for (id query in queries) {
@@ -172,6 +171,24 @@ CFArrayRef _Nullable CTFontCollectionCreateMatchingFontDescriptors(CTFontCollect
     if ([matches count] == 0)
         return NULL;
     return (CFArrayRef) [matches copy];
+}
+
+CFArrayRef _Nullable CTFontCollectionCreateMatchingFontDescriptors(CTFontCollectionRef collection)
+{
+    if (collection == NULL)
+        return NULL;
+    KTFontCollection *object = (KTFontCollection *) collection;
+    return createMatches(object, [object options]);
+}
+
+CFArrayRef _Nullable CTFontCollectionCreateMatchingFontDescriptorsWithOptions(CTFontCollectionRef collection,
+                                                                             CFDictionaryRef _Nullable options)
+{
+    if (collection == NULL)
+        return NULL;
+    KTFontCollection *object = (KTFontCollection *) collection;
+    // GUESS: non-NULL options replace the creation options rather than add to them.
+    return createMatches(object, options != NULL ? (NSDictionary *) options : [object options]);
 }
 
 CFArrayRef CTFontCollectionCreateMatchingFontDescriptorsForFamily(CTFontCollectionRef collection,

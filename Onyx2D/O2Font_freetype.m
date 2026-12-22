@@ -27,6 +27,45 @@
 
 static void glyphCacheFree(O2FreeTypeGlyphCache *cache);
 
+// FreeType wants one thread at a time creating or destroying the faces of a library. A leaf lock:
+// nothing else is taken while it is held.
+static pthread_mutex_t freeTypeFaceLock = PTHREAD_MUTEX_INITIALIZER;
+
+FT_Library O2FontSharedFreeTypeLibrary() {
+    static FT_Library library = NULL;
+
+    pthread_mutex_lock(&freeTypeFaceLock);
+    if (library == NULL) {
+        if (FT_Init_FreeType(&library) != 0) {
+            NSLog(@"FT_Init_FreeType failed");
+        }
+    }
+    pthread_mutex_unlock(&freeTypeFaceLock);
+    return library;
+}
+
+static FT_Error newFace(const char *path, FT_Long index, FT_Face *face) {
+    FT_Library library = O2FontSharedFreeTypeLibrary();
+    pthread_mutex_lock(&freeTypeFaceLock);
+    FT_Error error = FT_New_Face(library, path, index, face);
+    pthread_mutex_unlock(&freeTypeFaceLock);
+    return error;
+}
+
+static FT_Error newMemoryFace(const void *bytes, FT_Long length, FT_Long index, FT_Face *face) {
+    FT_Library library = O2FontSharedFreeTypeLibrary();
+    pthread_mutex_lock(&freeTypeFaceLock);
+    FT_Error error = FT_New_Memory_Face(library, bytes, length, index, face);
+    pthread_mutex_unlock(&freeTypeFaceLock);
+    return error;
+}
+
+static void doneFace(FT_Face face) {
+    pthread_mutex_lock(&freeTypeFaceLock);
+    FT_Done_Face(face);
+    pthread_mutex_unlock(&freeTypeFaceLock);
+}
+
 @implementation O2Font_freetype
 
 // The fonts made for the names of installed fonts, and for the faces that cover
@@ -179,26 +218,14 @@ O2FontRef O2FontCreateWithDataProviderAndFaceIndex(O2DataProviderRef provider, i
 long O2FontFaceCountOfData(const void *bytes, size_t length) {
     FT_Face face = NULL;
     if (bytes == NULL || length == 0 ||
-        FT_New_Memory_Face(O2FontSharedFreeTypeLibrary(), bytes, length, -1, &face) != 0)
+        newMemoryFace(bytes, length, -1, &face) != 0)
         return 0;
     long count = face->num_faces;
-    FT_Done_Face(face);
+    doneFace(face);
     return count;
 }
 
 #endif
-
-FT_Library O2FontSharedFreeTypeLibrary() {
-    static FT_Library library = NULL;
-
-    if (library == NULL) {
-        if (FT_Init_FreeType(&library) != 0) {
-            NSLog(@"FT_Init_FreeType failed");
-        }
-    }
-
-    return library;
-}
 
 #ifdef DARLING
 // FreeType and fontconfig are host libraries: they take and report host
@@ -416,13 +443,13 @@ static void postTableTraitsOfFace(const char *hostFile, int faceIndex, double *o
 
     FT_Face face = NULL;
     // Bits 16 and up of the index of a fontconfig face select a variation instance.
-    if (FT_New_Face(O2FontSharedFreeTypeLibrary(), hostFile, faceIndex & 0xFFFF, &face) == 0) {
+    if (newFace(hostFile, faceIndex & 0xFFFF, &face) == 0) {
         TT_Postscript *post = FT_Get_Sfnt_Table(face, FT_SFNT_POST);
         if (post != NULL) {
             slant = -(post->italicAngle / 65536.0) / 180.0;
             fixedPitch = (post->isFixedPitch != 0);
         }
-        FT_Done_Face(face);
+        doneFace(face);
     }
     if (slant > 1)
         slant = 1;
@@ -850,7 +877,7 @@ static O2Font_freetype *copyCoveringFont(FT_Face face, NSString *sourcePath,
         font = [[installedFontByFace objectForKey: key] retain];
     }
     if (font != nil) {
-        FT_Done_Face(face);
+        doneFace(face);
         return font;
     }
     font = [[O2Font_freetype alloc] initWithFace: face];
@@ -991,8 +1018,7 @@ O2FontRef O2FontCreateWithCodePointCoverage(const uint32_t *codePoints,
             continue;
         // FC_FILE is a host path and FreeType is a host library: no guest-to-host
         // path mapping applies here (that is for paths guest code supplies).
-        if (FT_New_Face(O2FontSharedFreeTypeLibrary(), (const char *)filename,
-                        faceIndex, &face) != 0) {
+        if (newFace((const char *)filename, faceIndex, &face) != 0) {
             face = NULL;
             continue;
         }
@@ -1005,7 +1031,7 @@ O2FontRef O2FontCreateWithCodePointCoverage(const uint32_t *codePoints,
             sourceFaceIndex = faceIndex;
             sourcePath = [[NSString alloc] initWithUTF8String: (const char *)filename];
         } else {
-            FT_Done_Face(face);
+            doneFace(face);
             face = NULL;
         }
     }
@@ -1110,8 +1136,7 @@ O2FontRef O2FontCreateWithCodePointCoverage(const uint32_t *codePoints,
     }
 
     FT_Face face;
-    int error = FT_New_Memory_Face(O2FontSharedFreeTypeLibrary(), bytes, length,
-                                   faceIndex, &face);
+    int error = newMemoryFace(bytes, length, faceIndex, &face);
 
     if (error != 0) {
         NSLog(@"FT_New_Memory_Face() = %d", error);
@@ -1187,8 +1212,7 @@ static NSString *resolveFontFile(Class cls, NSString *name, int *faceIndex) {
     }
 
     FT_Face face;
-    FT_Error error = FT_New_Face(O2FontSharedFreeTypeLibrary(),
-                                 [filename fileSystemRepresentation], faceIndex, &face);
+    FT_Error error = newFace([filename fileSystemRepresentation], faceIndex, &face);
 
     if (error != 0) {
         NSLog(@"FT_New_Face() = %d", error);
@@ -1279,7 +1303,7 @@ static NSString *resolveFontFile(Class cls, NSString *name, int *faceIndex) {
 }
 
 - (void) dealloc {
-    FT_Done_Face(_face);
+    doneFace(_face);
     [_faceData release];
     [_sourcePath release];
     [_variation release];
@@ -1330,35 +1354,39 @@ static NSString *variationAxisName(FT_Face face, FT_UInt nameID) {
     return [other autorelease];
 }
 
+// FreeType does not let two threads use a face at once (its glyph slot, stream and caches are shared), so
+// every call on it is serialized on the font object (see O2Context_builtin_FT and KTFont_FT).
 - (NSArray *) copyVariationAxes {
-    if (!FT_HAS_MULTIPLE_MASTERS(_face))
-        return nil;
-    FT_MM_Var *master = NULL;
-    if (FT_Get_MM_Var(_face, &master) != 0 || master == NULL)
-        return nil;
-    NSMutableArray *axes = [[NSMutableArray alloc] init];
-    for (FT_UInt i = 0; i < master->num_axis; i++) {
-        FT_Var_Axis *axis = &master->axis[i];
-        NSMutableDictionary *info = [NSMutableDictionary dictionary];
-        [info setObject: [NSNumber numberWithUnsignedInt: (unsigned int) axis->tag] forKey: @"tag"];
-        [info setObject: [NSNumber numberWithDouble: axis->minimum / 65536.0] forKey: @"minimum"];
-        [info setObject: [NSNumber numberWithDouble: axis->maximum / 65536.0] forKey: @"maximum"];
-        [info setObject: [NSNumber numberWithDouble: axis->def / 65536.0] forKey: @"default"];
-        NSString *name = variationAxisName(_face, axis->strid);
-        if (name != nil)
-            [info setObject: name forKey: @"name"];
-        FT_UInt flags = 0;
-        FT_Get_Var_Axis_Flags(master, i, &flags);
-        [info setObject: [NSNumber numberWithBool: (flags & FT_VAR_AXIS_FLAG_HIDDEN) != 0]
-                 forKey: @"hidden"];
-        [axes addObject: info];
+    @synchronized(self) {
+        if (!FT_HAS_MULTIPLE_MASTERS(_face))
+            return nil;
+        FT_MM_Var *master = NULL;
+        if (FT_Get_MM_Var(_face, &master) != 0 || master == NULL)
+            return nil;
+        NSMutableArray *axes = [[NSMutableArray alloc] init];
+        for (FT_UInt i = 0; i < master->num_axis; i++) {
+            FT_Var_Axis *axis = &master->axis[i];
+            NSMutableDictionary *info = [NSMutableDictionary dictionary];
+            [info setObject: [NSNumber numberWithUnsignedInt: (unsigned int) axis->tag] forKey: @"tag"];
+            [info setObject: [NSNumber numberWithDouble: axis->minimum / 65536.0] forKey: @"minimum"];
+            [info setObject: [NSNumber numberWithDouble: axis->maximum / 65536.0] forKey: @"maximum"];
+            [info setObject: [NSNumber numberWithDouble: axis->def / 65536.0] forKey: @"default"];
+            NSString *name = variationAxisName(_face, axis->strid);
+            if (name != nil)
+                [info setObject: name forKey: @"name"];
+            FT_UInt flags = 0;
+            FT_Get_Var_Axis_Flags(master, i, &flags);
+            [info setObject: [NSNumber numberWithBool: (flags & FT_VAR_AXIS_FLAG_HIDDEN) != 0]
+                     forKey: @"hidden"];
+            [axes addObject: info];
+        }
+        FT_Done_MM_Var(O2FontSharedFreeTypeLibrary(), master);
+        if ([axes count] == 0) {
+            [axes release];
+            return nil;
+        }
+        return axes;
     }
-    FT_Done_MM_Var(O2FontSharedFreeTypeLibrary(), master);
-    if ([axes count] == 0) {
-        [axes release];
-        return nil;
-    }
-    return axes;
 }
 
 - (NSDictionary *) copyVariationSettings {
@@ -1399,12 +1427,10 @@ static NSString *variationAxisName(FT_Face face, FT_UInt nameID) {
     const void *bytes = _faceData != nil ? [_faceData bytes] : [_provider bytes];
     size_t length = _faceData != nil ? [_faceData length] : [_provider length];
     if (_sourcePath == nil && bytes != NULL) {
-        if (FT_New_Memory_Face(O2FontSharedFreeTypeLibrary(), bytes, length,
-                               _sourceFaceIndex, &face) != 0)
+        if (newMemoryFace(bytes, length, _sourceFaceIndex, &face) != 0)
             face = NULL;
     } else if (_sourcePath != nil) {
-        if (FT_New_Face(O2FontSharedFreeTypeLibrary(), [_sourcePath fileSystemRepresentation],
-                        _sourceFaceIndex, &face) != 0)
+        if (newFace([_sourcePath fileSystemRepresentation], _sourceFaceIndex, &face) != 0)
             face = NULL;
     }
     if (face == NULL) {
@@ -1429,7 +1455,7 @@ static NSString *variationAxisName(FT_Face face, FT_UInt nameID) {
     free(coordinates);
     [axes release];
     if (error != 0) {
-        FT_Done_Face(face);
+        doneFace(face);
         [settings release];
         return nil;
     }
@@ -1462,10 +1488,12 @@ static NSString *variationAxisName(FT_Face face, FT_UInt nameID) {
 }
 
 - (NSString *) copyPostScriptName {
-    const char *name = FT_Get_Postscript_Name(_face);
-    if (name == NULL)
-        return [super copyPostScriptName];
-    return [[NSString alloc] initWithUTF8String: name];
+    @synchronized(self) {
+        const char *name = FT_Get_Postscript_Name(_face);
+        if (name == NULL)
+            return [super copyPostScriptName];
+        return [[NSString alloc] initWithUTF8String: name];
+    }
 }
 
 - (NSString *) copyFamilyName {
@@ -1483,19 +1511,19 @@ static NSString *variationAxisName(FT_Face face, FT_UInt nameID) {
 // The full font name of the name table when the font was created with its own PostScript name
 // or has no created name (made from data), else the name the font was created with.
 - (NSString *) copyFullName {
-    NSString *name = [super copyFullName];
-    if (name != nil) {
-        const char *postScript = FT_Get_Postscript_Name(_face);
-        if (postScript == NULL || ![name isEqualToString: [NSString stringWithUTF8String: postScript]])
-            return name;
-        [name release];
+    @synchronized(self) {
+        NSString *name = [super copyFullName];
+        if (name != nil) {
+            const char *postScript = FT_Get_Postscript_Name(_face);
+            if (postScript == NULL || ![name isEqualToString: [NSString stringWithUTF8String: postScript]])
+                return name;
+            [name release];
+        }
+        NSString *tableName = [variationAxisName(_face, TT_NAME_ID_FULL_NAME) copy];
+        return tableName != nil ? tableName : [super copyFullName];
     }
-    NSString *tableName = [variationAxisName(_face, TT_NAME_ID_FULL_NAME) copy];
-    return tableName != nil ? tableName : [super copyFullName];
 }
 
-// The face has a single glyph slot, so every FT_Load_Glyph on it is
-// serialized on the font object (see O2Context_builtin_FT and KTFont_FT).
 - (O2Rect) boundingRectForGlyph: (O2Glyph) glyph {
     @synchronized(self) {
         if (FT_Load_Glyph(_face, glyph,
@@ -1508,86 +1536,151 @@ static NSString *variationAxisName(FT_Face face, FT_UInt nameID) {
     }
 }
 
-- (CFArrayRef) copyTableTags {
-    FT_ULong count = 0;
-    if (!_face || FT_Sfnt_Table_Info(_face, 0, NULL, &count) != 0 ||
-        count > UINT_MAX || count > LONG_MAX || count > SIZE_MAX / sizeof(void *))
-        return NULL;
-    const void **tags = count ? malloc((size_t)count * sizeof(*tags)) : NULL;
-    if (count && !tags) return NULL;
-    CFIndex used = 0;
-    for (FT_UInt index = 0; index < count; ++index) {
-        FT_ULong tag = 0, length = 0;
-        if (FT_Sfnt_Table_Info(_face, index, &tag, &length) != 0 || tag > UINT32_MAX) {
-            free(tags);
+typedef struct {
+    O2MutablePathRef path;
+    const O2AffineTransform *matrix;
+    BOOL contourOpen;
+} O2FontOutlineBuilder;
+
+static int outlineMoveTo(const FT_Vector *to, void *user) {
+    O2FontOutlineBuilder *builder = user;
+
+    if (builder->contourOpen)
+        O2PathCloseSubpath(builder->path);
+    O2PathMoveToPoint(builder->path, builder->matrix, to->x, to->y);
+    builder->contourOpen = YES;
+    return 0;
+}
+
+static int outlineLineTo(const FT_Vector *to, void *user) {
+    O2FontOutlineBuilder *builder = user;
+
+    O2PathAddLineToPoint(builder->path, builder->matrix, to->x, to->y);
+    return 0;
+}
+
+static int outlineConicTo(const FT_Vector *control, const FT_Vector *to, void *user) {
+    O2FontOutlineBuilder *builder = user;
+
+    O2PathAddQuadCurveToPoint(builder->path, builder->matrix, control->x, control->y, to->x, to->y);
+    return 0;
+}
+
+static int outlineCubicTo(const FT_Vector *control1, const FT_Vector *control2, const FT_Vector *to,
+                          void *user)
+{
+    O2FontOutlineBuilder *builder = user;
+
+    O2PathAddCurveToPoint(builder->path, builder->matrix, control1->x, control1->y, control2->x,
+                          control2->y, to->x, to->y);
+    return 0;
+}
+
+// The face has a single glyph slot, so the load is serialized on the font object. Unscaled outlines are in font
+// units, so the size of the shared face is left alone.
+- (O2MutablePathRef) createOutlinePathForGlyph: (O2Glyph) glyph
+                                     transform: (const O2AffineTransform *) matrix
+{
+    @synchronized(self) {
+        if (_face == NULL || FT_Load_Glyph(_face, glyph, FT_LOAD_NO_SCALE) != 0 ||
+            _face->glyph->format != FT_GLYPH_FORMAT_OUTLINE)
+            return NULL;
+
+        O2FontOutlineBuilder builder = {O2PathCreateMutable(), matrix, NO};
+        const FT_Outline_Funcs funcs = {outlineMoveTo, outlineLineTo, outlineConicTo, outlineCubicTo, 0, 0};
+
+        if (FT_Outline_Decompose(&_face->glyph->outline, &funcs, &builder) != 0) {
+            O2PathRelease(builder.path);
             return NULL;
         }
-        if (length != 0)
-            tags[used++] = (const void *)(uintptr_t)tag;
+        if (builder.contourOpen)
+            O2PathCloseSubpath(builder.path);
+        return builder.path;
     }
-    CFArrayRef result = CFArrayCreate(kCFAllocatorDefault, tags, used, NULL);
-    free(tags);
-    return result;
+}
+
+- (CFArrayRef) copyTableTags {
+    @synchronized(self) {
+        FT_ULong count = 0;
+        if (!_face || FT_Sfnt_Table_Info(_face, 0, NULL, &count) != 0 ||
+            count > UINT_MAX || count > LONG_MAX || count > SIZE_MAX / sizeof(void *))
+            return NULL;
+        const void **tags = count ? malloc((size_t)count * sizeof(*tags)) : NULL;
+        if (count && !tags) return NULL;
+        CFIndex used = 0;
+        for (FT_UInt index = 0; index < count; ++index) {
+            FT_ULong tag = 0, length = 0;
+            if (FT_Sfnt_Table_Info(_face, index, &tag, &length) != 0 || tag > UINT32_MAX) {
+                free(tags);
+                return NULL;
+            }
+            if (length != 0)
+                tags[used++] = (const void *)(uintptr_t)tag;
+        }
+        CFArrayRef result = CFArrayCreate(kCFAllocatorDefault, tags, used, NULL);
+        free(tags);
+        return result;
+    }
 }
 
 - (NSData *) copyTableForTag: (uint32_t) requestedTag {
-    FT_ULong count = 0, length = 0;
-    if (!_face || FT_Sfnt_Table_Info(_face, 0, NULL, &count) != 0 || count > UINT_MAX)
-        return nil;
-    for (FT_UInt index = 0; index < count; ++index) {
-        FT_ULong tag = 0, tableLength = 0;
-        if (FT_Sfnt_Table_Info(_face, index, &tag, &tableLength) != 0)
+    @synchronized(self) {
+        FT_ULong count = 0, length = 0;
+        if (!_face || FT_Sfnt_Table_Info(_face, 0, NULL, &count) != 0 || count > UINT_MAX)
             return nil;
-        if (tag == requestedTag) {
-            length = tableLength;
-            break;
+        for (FT_UInt index = 0; index < count; ++index) {
+            FT_ULong tag = 0, tableLength = 0;
+            if (FT_Sfnt_Table_Info(_face, index, &tag, &tableLength) != 0)
+                return nil;
+            if (tag == requestedTag) {
+                length = tableLength;
+                break;
+            }
         }
+        if (!length || length > SIZE_MAX || length > NSUIntegerMax || length > LONG_MAX ||
+            requestedTag == 0 || requestedTag == 1)
+            return nil;
+        void *bytes = malloc((size_t)length);
+        if (!bytes) return nil;
+        FT_ULong loaded = length;
+        if (FT_Load_Sfnt_Table(_face, requestedTag, 0, bytes, &loaded) != 0 || loaded != length) {
+            free(bytes);
+            return nil;
+        }
+        CFDataRef result = CFDataCreateWithBytesNoCopy(kCFAllocatorDefault, bytes,
+                (CFIndex)length, kCFAllocatorMalloc);
+        if (!result) free(bytes);
+        return (NSData *)result;
     }
-    if (!length || length > SIZE_MAX || length > NSUIntegerMax || length > LONG_MAX ||
-        requestedTag == 0 || requestedTag == 1)
-        return nil;
-    void *bytes = malloc((size_t)length);
-    if (!bytes) return nil;
-    FT_ULong loaded = length;
-    if (FT_Load_Sfnt_Table(_face, requestedTag, 0, bytes, &loaded) != 0 || loaded != length) {
-        free(bytes);
-        return nil;
-    }
-    CFDataRef result = CFDataCreateWithBytesNoCopy(kCFAllocatorDefault, bytes,
-            (CFIndex)length, kCFAllocatorMalloc);
-    if (!result) free(bytes);
-    return (NSData *)result;
 }
 
 - (NSCharacterSet *) coveredCharacterSet {
-    if (_coveredCharSet == nil && _face != NULL) {
-        @synchronized(self) {
-            if (_coveredCharSet == nil && _face != NULL) {
-                CFMutableCharacterSetRef set = CFCharacterSetCreateMutable(kCFAllocatorDefault);
-                FT_UInt gindex = 0;
-                FT_ULong charcode = FT_Get_First_Char(_face, &gindex);
-                FT_ULong rangeStart = 0;
-                FT_ULong rangeLength = 0;
+    @synchronized(self) {
+        if (_coveredCharSet == nil && _face != NULL) {
+            CFMutableCharacterSetRef set = CFCharacterSetCreateMutable(kCFAllocatorDefault);
+            FT_UInt gindex = 0;
+            FT_ULong charcode = FT_Get_First_Char(_face, &gindex);
+            FT_ULong rangeStart = 0;
+            FT_ULong rangeLength = 0;
 
-                while (gindex != 0) {
-                    if (charcode <= 0x10FFFF) {
-                        if (rangeLength > 0 && charcode == rangeStart + rangeLength) {
-                            rangeLength++;
-                        } else {
-                            if (rangeLength > 0) {
-                                CFCharacterSetAddCharactersInRange(set, CFRangeMake(rangeStart, rangeLength));
-                            }
-                            rangeStart = charcode;
-                            rangeLength = 1;
+            while (gindex != 0) {
+                if (charcode <= 0x10FFFF) {
+                    if (rangeLength > 0 && charcode == rangeStart + rangeLength) {
+                        rangeLength++;
+                    } else {
+                        if (rangeLength > 0) {
+                            CFCharacterSetAddCharactersInRange(set, CFRangeMake(rangeStart, rangeLength));
                         }
+                        rangeStart = charcode;
+                        rangeLength = 1;
                     }
-                    charcode = FT_Get_Next_Char(_face, charcode, &gindex);
                 }
-                if (rangeLength > 0) {
-                    CFCharacterSetAddCharactersInRange(set, CFRangeMake(rangeStart, rangeLength));
-                }
-                _coveredCharSet = (NSCharacterSet *) set;
+                charcode = FT_Get_Next_Char(_face, charcode, &gindex);
             }
+            if (rangeLength > 0) {
+                CFCharacterSetAddCharactersInRange(set, CFRangeMake(rangeStart, rangeLength));
+            }
+            _coveredCharSet = (NSCharacterSet *) set;
         }
     }
     return _coveredCharSet;
@@ -1599,18 +1692,26 @@ FT_Face O2FontFreeTypeFace(O2Font_freetype *self) {
 
 - (void) fetchAdvances {
     @synchronized(self) {
-        _advances = NSZoneMalloc(NULL, sizeof(NSInteger) * _numberOfGlyphs);
+        if (_advances != NULL)
+            return;
+        NSInteger *advances = NSZoneMalloc(NULL, sizeof(NSInteger) * _numberOfGlyphs);
 
         // Design-unit advances: unscaled and unhinted, so that scaling them to
         // any point size gives the exact fractional advance.
         for (O2Glyph glyph = 0; glyph < _numberOfGlyphs; glyph++) {
-            if (FT_Load_Glyph(_face, glyph,
-                              FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING |
-                                      FT_LOAD_IGNORE_TRANSFORM) == 0)
-                _advances[glyph] = _face->glyph->advance.x;
-            else
-                _advances[glyph] = 0;
+            FT_Error error = FT_Load_Glyph(_face, glyph,
+                                           FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING |
+                                                   FT_LOAD_IGNORE_TRANSFORM);
+            // Memory can be free again on the next call: publish nothing. Any other error is the
+            // glyph's own (the face reads mapped or in-memory data) and would only repeat.
+            if (error == FT_Err_Out_Of_Memory) {
+                NSZoneFree(NULL, advances);
+                return;
+            }
+            advances[glyph] = error == 0 ? _face->glyph->advance.x : 0;
         }
+        // O2FontGetGlyphAdvances reads without the lock: publish only the filled table.
+        __atomic_store_n(&_advances, advances, __ATOMIC_RELEASE);
     }
 }
 
@@ -1628,42 +1729,48 @@ FT_Face O2FontFreeTypeFace(O2Font_freetype *self) {
 }
 
 - (O2Glyph) glyphWithGlyphName: (NSString *) name {
-    return FT_Get_Name_Index(_face, (char *) [name cString]);
+    @synchronized(self) {
+        return FT_Get_Name_Index(_face, (char *) [name cString]);
+    }
 }
 
 - (NSString *) copyGlyphNameForGlyph: (O2Glyph) glyph {
-    char initial[100];
-    char *buffer = initial;
-    FT_UInt capacity = sizeof(initial);
-    NSString *result = nil;
-    for (;;) {
-        if (FT_Get_Glyph_Name(_face, glyph, buffer, capacity) != 0)
-            break;
-        char *end = memchr(buffer, 0, capacity);
-        if (!end) break;
-        if ((size_t)(end - buffer) < capacity - 1) {
-            result = [[NSString alloc] initWithUTF8String:buffer];
-            break;
+    @synchronized(self) {
+        char initial[100];
+        char *buffer = initial;
+        FT_UInt capacity = sizeof(initial);
+        NSString *result = nil;
+        for (;;) {
+            if (FT_Get_Glyph_Name(_face, glyph, buffer, capacity) != 0)
+                break;
+            char *end = memchr(buffer, 0, capacity);
+            if (!end) break;
+            if ((size_t)(end - buffer) < capacity - 1) {
+                result = [[NSString alloc] initWithUTF8String:buffer];
+                break;
+            }
+            if (capacity > UINT_MAX / 2 || capacity > SIZE_MAX / 2 ||
+                capacity > PTRDIFF_MAX / 2)
+                break;
+            char *grown = malloc((size_t)capacity * 2);
+            if (!grown) break;
+            if (buffer != initial) free(buffer);
+            buffer = grown;
+            capacity *= 2;
         }
-        if (capacity > UINT_MAX / 2 || capacity > SIZE_MAX / 2 ||
-            capacity > PTRDIFF_MAX / 2)
-            break;
-        char *grown = malloc((size_t)capacity * 2);
-        if (!grown) break;
         if (buffer != initial) free(buffer);
-        buffer = grown;
-        capacity *= 2;
+        return result;
     }
-    if (buffer != initial) free(buffer);
-    return result;
 }
 
 - (void) getGlyphs: (O2Glyph *) glyphs
         forCodePoints: (uint16_t *) codes
                length: (NSInteger) length
 {
-    for (int i = 0; i < length; i++) {
-        glyphs[i] = FT_Get_Char_Index(_face, codes[i]);
+    @synchronized(self) {
+        for (int i = 0; i < length; i++) {
+            glyphs[i] = FT_Get_Char_Index(_face, codes[i]);
+        }
     }
 }
 

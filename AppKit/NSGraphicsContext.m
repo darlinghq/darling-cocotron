@@ -252,68 +252,9 @@ NSMutableArray *NSCurrentFocusStack() {
 }
 
 - (void) setCompositingOperation: (NSCompositingOperation) value {
-    switch ((int)value) {
-    case NSCompositingOperationClear:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeClear); break;
-    case NSCompositingOperationCopy:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeCopy); break;
-    case NSCompositingOperationSourceOver:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeNormal); break;
-    case NSCompositingOperationSourceIn:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeSourceIn); break;
-    case NSCompositingOperationSourceOut:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeSourceOut); break;
-    case NSCompositingOperationSourceAtop:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeSourceAtop); break;
-    case NSCompositingOperationDestinationOver:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeDestinationOver); break;
-    case NSCompositingOperationDestinationIn:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeDestinationIn); break;
-    case NSCompositingOperationDestinationOut:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeDestinationOut); break;
-    case NSCompositingOperationDestinationAtop:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeDestinationAtop); break;
-    case NSCompositingOperationXOR:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeXOR); break;
-    case NSCompositingOperationPlusDarker:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModePlusDarker); break;
-    case NSCompositingOperationHighlight:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeNormal); break;
-    case NSCompositingOperationPlusLighter:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModePlusLighter); break;
-    case NSCompositingOperationMultiply:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeMultiply); break;
-    case NSCompositingOperationScreen:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeScreen); break;
-    case NSCompositingOperationOverlay:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeOverlay); break;
-    case NSCompositingOperationDarken:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeDarken); break;
-    case NSCompositingOperationLighten:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeLighten); break;
-    case NSCompositingOperationColorDodge:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeColorDodge); break;
-    case NSCompositingOperationColorBurn:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeColorBurn); break;
-    case NSCompositingOperationSoftLight:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeSoftLight); break;
-    case NSCompositingOperationHardLight:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeHardLight); break;
-    case NSCompositingOperationDifference:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeDifference); break;
-    case NSCompositingOperationExclusion:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeExclusion); break;
-    case NSCompositingOperationHue:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeHue); break;
-    case NSCompositingOperationSaturation:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeSaturation); break;
-    case NSCompositingOperationColor:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeColor); break;
-    case NSCompositingOperationLuminosity:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeLuminosity); break;
-    default:
+    if (value > NSCompositingOperationLuminosity)
         return;
-    }
+    CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, _NSBlendModeForCompositingOperation(value));
     NS_EXTRA(NSGraphicsContext, self)->_compOperation = value;
 }
 

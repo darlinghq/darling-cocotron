@@ -58,6 +58,10 @@ COREGRAPHICS_EXPORT bool CGFontGetGlyphAdvances(CGFontRef self,
                                                 const CGGlyph *glyphs,
                                                 size_t count, int *advances);
 
+/* The bounding box of each of the glyphs, in glyph space units. False if the boxes cannot be retrieved. */
+COREGRAPHICS_EXPORT bool CGFontGetGlyphBBoxes(CGFontRef self, const CGGlyph *glyphs, size_t count,
+                                              CGRect *bboxes);
+
 COREGRAPHICS_EXPORT CGGlyph CGFontGetGlyphWithGlyphName(CGFontRef self,
                                                         CFStringRef name);
 COREGRAPHICS_EXPORT CFStringRef CGFontCopyGlyphNameForGlyph(CGFontRef self,

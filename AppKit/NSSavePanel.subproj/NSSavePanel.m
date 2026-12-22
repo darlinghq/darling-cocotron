@@ -19,6 +19,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSAlert.h>
+#import <AppKit/NSScreen.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSDisplay.h>
 #import "DarlingPortalFileChooser.h"
@@ -42,6 +43,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) _setFilename: (NSString *) filename;
 - (void) _addNameField;
 - (void) _endWithCode: (NSModalResponse) code;
+- (void) _centerOnScreen;
 @end
 
 @implementation NSSavePanel
@@ -552,7 +554,7 @@ static NSString *extensionForAllowedType(NSString *type) {
     _modelessCompletionHandler = [handler copy];
     _runsModeless = YES;
     [[_NSSavePanelNavigation navigationForPanel: self] panelWillShow];
-    [self center];
+    [self _centerOnScreen];
     [_nameField selectText: self];
     [self makeKeyAndOrderFront: nil];
 }
@@ -667,7 +669,7 @@ static NSString *extensionForAllowedType(NSString *type) {
     } else {
         [[_NSSavePanelNavigation navigationForPanel: self] panelWillShow];
         // Like macOS, show the panel centered rather than at the (screen-clamped) origin saved in its nib.
-        [self center];
+        [self _centerOnScreen];
         [_nameField selectText: self];
         res = [NSApp runModalForWindow: self];
         // The app can stop the modal loop while the question is up.
@@ -675,6 +677,24 @@ static NSString *extensionForAllowedType(NSString *type) {
         [self close];
     }
     return res;
+}
+
+// The panel is centred on its screen and no larger than it: a panel laid out for a larger screen would have its
+// buttons outside a small one.
+- (void) _centerOnScreen {
+    NSScreen *screen = [self screen];
+    if (screen == nil && [[NSScreen screens] count] > 0)
+        screen = [[NSScreen screens] objectAtIndex: 0];
+    if (screen != nil) {
+        NSSize available = [screen visibleFrame].size;
+        NSRect frame = [self frame];
+        if (frame.size.width > available.width || frame.size.height > available.height) {
+            frame.size.width = MIN(frame.size.width, available.width);
+            frame.size.height = MIN(frame.size.height, available.height);
+            [self setFrame: frame display: NO];
+        }
+    }
+    [self center];
 }
 
 - (NSString *) directory {
