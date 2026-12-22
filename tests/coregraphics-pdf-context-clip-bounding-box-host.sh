@@ -16,14 +16,16 @@ trap 'rm -rf "$temp"' EXIT
 
 # A tree without -deviceBounds leaves these empty, and the test fails on what it gets.
 awk '/^- \(O2Rect\) deviceBounds/ {on=1} on {print; if (/^}/) on=0}' "$src/O2Context.m" >"$temp/base.inc"
-awk '/^- \(O2Rect\) deviceBounds/ {on=1} on {print; if (/^}/) on=0}' "$src/O2PDFContext.m" >"$temp/pdf.inc"
+awk '/^- \((O2Rect\) deviceBounds|void\) setRepeatedImage:|void\) drawImage:)/ {on=1} on {print; if (/^}/) on=0}' \
+    "$src/O2PDFContext.m" >"$temp/pdf.inc"
 awk '/^O2Rect O2ContextGetClipBoundingBox\(/ {on=1; found=1} on {print; if (/^}/) on=0} END {exit !found}' \
     "$src/O2Context.m" >"$temp/box.inc" ||
     { echo "FAIL: no O2ContextGetClipBoundingBox in O2Context.m; update $0" >&2; exit 1; }
 
 # shellcheck disable=SC2086
 ${CC:-clang} -x objective-c -fobjc-runtime="${OBJC_RUNTIME:-gcc}" -fobjc-exceptions -fno-objc-arc -O2 -g \
-    -Wall -Wno-objc-root-class -Wno-incomplete-implementation ${OBJC_CFLAGS:-} \
+    -Wall -Wno-objc-root-class -Wno-incomplete-implementation \
+    -fconstant-string-class=NSString ${OBJC_CFLAGS:-} \
     -DBASE_INC="\"$temp/base.inc\"" -DPDF_INC="\"$temp/pdf.inc\"" -DBOX_INC="\"$temp/box.inc\"" \
     "${prefix_flags[@]}" "$root/tests/coregraphics-pdf-context-clip-bounding-box-host.m" \
     ${OBJC_LIBS:--lobjc -lpthread} -o "$temp/box"

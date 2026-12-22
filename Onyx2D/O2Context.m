@@ -1199,6 +1199,13 @@ void O2ContextSetAntialiasingQuality(O2ContextRef self, int quality) {
     [O2ContextCurrentGState(self) setAntialiasingQuality: quality];
 }
 
+- (void) setRepeatedImage: (O2Image *) image {
+}
+
+void O2ContextSetRepeatedImage(O2ContextRef self, O2ImageRef image) {
+    [self setRepeatedImage: image];
+}
+
 void O2ContextSetShouldAntialias(O2ContextRef self, BOOL yesOrNo) {
     if (self == nil)
         return;

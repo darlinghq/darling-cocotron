@@ -902,6 +902,7 @@ void CGContextDrawTiledImage(CGContextRef c, CGRect rect, CGImageRef image)
     // With one sample a pixel, at the same place in every pixel, each pixel belongs to exactly one of two tiles
     // that share an edge. Antialiased edges would leave seams, and painting every touched pixel paints some twice.
     O2ContextSetAntialiasingQuality((O2ContextRef) c, 1);
+    O2ContextSetRepeatedImage((O2ContextRef) c, (O2ImageRef) image);
     for (long row = 0; row < (long) rows; row++) {
         for (long column = 0; column < (long) columns; column++) {
             CGRect tile = CGRectMake(rect.origin.x + (first + column) * width,
@@ -909,6 +910,7 @@ void CGContextDrawTiledImage(CGContextRef c, CGRect rect, CGImageRef image)
             CGContextDrawImage(c, tile, image);
         }
     }
+    O2ContextSetRepeatedImage((O2ContextRef) c, NULL);
     CGContextRestoreGState(c);
 }
 

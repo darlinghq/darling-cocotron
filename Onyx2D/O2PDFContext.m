@@ -695,11 +695,23 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
     [self emitRestoreGState];
 }
 
+- (void) setRepeatedImage: (O2Image *) image {
+    [_repeatedName release];
+    _repeatedName = nil;
+    _repeatedImage = image;
+}
+
 - (void) drawImage: (O2Image *) image inRect: (O2Rect) rect {
     [self emitSaveGState];
 
-    O2PDFObject *pdfObject = [image encodeReferenceWithContext: self];
-    O2PDFObject *name = [self nameForResource: pdfObject inCategory: "XObject"];
+    // A repeated image is stored and named once: encoding it for every tile grew the file with each one.
+    O2PDFObject *name = image == _repeatedImage ? _repeatedName : nil;
+    if (name == nil) {
+        O2PDFObject *pdfObject = [image encodeReferenceWithContext: self];
+        name = [self nameForResource: pdfObject inCategory: "XObject"];
+        if (image == _repeatedImage)
+            _repeatedName = [name retain];
+    }
     [self emitCurrentGState];
 
     [self emitSaveGState];
