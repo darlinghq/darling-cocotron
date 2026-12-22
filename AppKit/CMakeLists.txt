@@ -839,6 +839,8 @@ if (DARLING_PPC)
 		list(APPEND appkit_host_ppc_include_options -idirafter "${dir}")
 	endforeach ()
 	set(appkit_ppc_sources "")
+	# what the copy writes; a source used from where it is must not be among them, or `ninja -t clean` deletes it
+	set(appkit_ppc_byproducts "")
 	foreach (source IN LISTS AppKit_sources)
 		# TextKit 2, which UIFoundation's ppc slice leaves out
 		if (source STREQUAL "NSTextSelection.m")
@@ -849,9 +851,11 @@ if (DARLING_PPC)
 			list(APPEND appkit_ppc_sources "${CMAKE_CURRENT_SOURCE_DIR}/${source}")
 		else ()
 			list(APPEND appkit_ppc_sources "${ak_ppc_mirror}/${source}")
+			list(APPEND appkit_ppc_byproducts "${ak_ppc_mirror}/${source}")
 		endif ()
 	endforeach ()
 	list(REMOVE_DUPLICATES appkit_ppc_sources)
+	list(REMOVE_DUPLICATES appkit_ppc_byproducts)
 	# The Objective-C sources get the headers the other slices force-include (CMAKE_C_FLAGS above); plain C++ does not
 	set(appkit_ppc_objc_sources ${appkit_ppc_sources})
 	list(FILTER appkit_ppc_objc_sources INCLUDE REGEX "\\.mm?$")
@@ -873,7 +877,7 @@ if (DARLING_PPC)
 	list(APPEND wayland_backend_ppc_sources "${ak_ppc_mirror_root}/CoreGraphics/WaylandSupport/WaylandLibrary.m")
 	# the whole of cocotron, for the sibling directories AppKit includes from (CoreAutoLayout, CoreText)
 	darling_ppc_mirror(appkit_ppc_mirror_target "${CMAKE_CURRENT_SOURCE_DIR}/.." "${ak_ppc_mirror_root}"
-		BYPRODUCTS ${appkit_ppc_sources} ${x11_backend_ppc_sources} ${wayland_backend_ppc_sources}
+		BYPRODUCTS ${appkit_ppc_byproducts} ${x11_backend_ppc_sources} ${wayland_backend_ppc_sources}
 			"${ak_ppc_mirror_root}/Cocoa/Cocoa.m")
 	set(appkit_ppc_include_directories "${ak_ppc_mirror}" "${ak_ppc_mirror_root}" "${ak_ppc_mirror_root}/CoreText"
 		"${ak_ppc_mirror_root}/CoreAutoLayout" "${ak_ppc_mirror}/private-include" "${ak_ppc_mirror}/include")
