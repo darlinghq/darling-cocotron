@@ -12,6 +12,7 @@ typedef struct { double x, y; } CGPoint;
 typedef struct { double width, height; } CGSize;
 typedef struct { CGPoint origin; CGSize size; } CGRect;
 typedef const void *CGImageRef;
+typedef double CGFloat;
 
 static CGRect CGRectMake(double x, double y, double w, double h) { return (CGRect) {{x, y}, {w, h}}; }
 static double CGRectGetMinX(CGRect r) { return r.origin.x; }
@@ -31,13 +32,15 @@ enum { SIZE = 64 };
 typedef struct {
     double a, b, c, d, tx, ty;
     CGRect clip; // in device space
-    bool antialias, countOnly; // countOnly: tiles are counted, pixels not looked at
+    bool countOnly; // tiles are counted, pixels not looked at
+    int quality; // samples a pixel
     int depth, hits[SIZE][SIZE];
     long tiles, antialiased;
     CGSize tile;
     CGPoint anchor;
     bool offGrid;
 } *CGContextRef;
+typedef CGContextRef O2ContextRef;
 
 static CGPoint toUser(CGContextRef g, double x, double y) {
     double det = g->a * g->d - g->b * g->c;
@@ -58,18 +61,18 @@ static CGRect CGContextGetClipBoundingBox(CGContextRef g) {
 }
 
 static void CGContextSaveGState(CGContextRef g) { g->depth++; }
-static void CGContextRestoreGState(CGContextRef g) { g->depth--, g->antialias = true; }
-static void CGContextSetShouldAntialias(CGContextRef g, bool value) { g->antialias = value; }
+static void CGContextRestoreGState(CGContextRef g) { g->depth--, g->quality = 64; }
+static void O2ContextSetAntialiasingQuality(O2ContextRef g, int quality) { g->quality = quality; }
 
 static bool onGrid(double value, double step) { return fabs(value / step - round(value / step)) < 1e-6; }
 
 static void CGContextDrawImage(CGContextRef g, CGRect r, CGImageRef image) {
     g->tiles++;
-    if (g->tiles > 4000000) {
+    if (g->tiles > 5000000) {
         printf("FAIL: the number of tiles is not bounded\n");
         exit(1);
     }
-    g->antialiased += g->antialias || g->depth == 0;
+    g->antialiased += g->quality != 1 || g->depth == 0;
     g->tile = r.size;
     g->offGrid |= !onGrid(r.origin.x - g->anchor.x, r.size.width) || !onGrid(r.origin.y - g->anchor.y, r.size.height);
     if (g->countOnly)
@@ -87,7 +90,7 @@ static int failures;
 
 static void check(const char *name, CGRect rect, double a, double b, double c, double d, CGRect clip) {
     static __typeof__(*(CGContextRef) 0) g;
-    g = (__typeof__(g)) {a, b, c, d, 3.25, 5.75, clip, true};
+    g = (__typeof__(g)) {a, b, c, d, 3.25, 5.75, clip, false, 64};
     g.anchor = CGRectStandardize(rect).origin;
     CGContextDrawTiledImage(&g, rect, "image");
     int missed = 0, twice = 0;
@@ -100,7 +103,7 @@ static void check(const char *name, CGRect rect, double a, double b, double c, d
             twice += g.hits[y][x] > 1;
         }
     bool sameSize = g.tile.width == fabs(rect.size.width) && g.tile.height == fabs(rect.size.height);
-    if (missed || twice || g.offGrid || !sameSize || g.antialiased || g.depth != 0 || !g.antialias) {
+    if (missed || twice || g.offGrid || !sameSize || g.antialiased || g.depth != 0 || g.quality != 64) {
         printf("FAIL %s: %d pixels missed, %d drawn twice, off grid %d, size kept %d, antialiased %ld, depth %d\n",
                name, missed, twice, g.offGrid, sameSize, g.antialiased, g.depth);
         failures++;
@@ -110,8 +113,7 @@ static void check(const char *name, CGRect rect, double a, double b, double c, d
 // The number of tiles drawn, for inputs that must not draw one tile for each rectangle's worth of clip.
 static void bounded(const char *name, CGRect rect, CGRect clip, long atMost) {
     static __typeof__(*(CGContextRef) 0) g;
-    g = (__typeof__(g)) {1, 0, 0, 1, 0, 0, clip, true};
-    g.countOnly = true;
+    g = (__typeof__(g)) {1, 0, 0, 1, 0, 0, clip, true, 64};
     CGContextDrawTiledImage(&g, rect, "image");
     if (g.tiles > atMost || g.depth != 0) {
         printf("FAIL %s: %ld tiles (at most %ld)\n", name, g.tiles, atMost);
@@ -137,9 +139,17 @@ int main(void) {
     bounded("empty clip", CGRectMake(0, 0, 5, 5), CGRectMake(0, 0, 0, 0), 0);
     bounded("NaN origin", CGRectMake(NAN, 0, 5, 5), all, 0);
     bounded("infinite origin", CGRectMake(INFINITY, 0, 5, 5), all, 0);
-    bounded("tiny rectangle", CGRectMake(0, 0, 1e-9, 1e-9), all, 1 << 20);
-    bounded("denormal width", CGRectMake(0, 0, 1e-320, 5), all, 1 << 20);
-    bounded("huge clip", CGRectMake(0, 0, 1, 1), CGRectMake(-1e12, -1e12, 2e12, 2e12), 1 << 20);
+    bounded("tiny rectangle", CGRectMake(0, 0, 1e-9, 1e-9), all, 1 << 22);
+    bounded("denormal width", CGRectMake(0, 0, 1e-320, 5), all, 1 << 22);
+    bounded("huge clip", CGRectMake(0, 0, 1, 1), CGRectMake(-1e12, -1e12, 2e12, 2e12), 1 << 22);
+
+    static __typeof__(*(CGContextRef) 0) g;
+    g = (__typeof__(g)) {1, 0, 0, 1, 0, 0, {{0, 0}, {3840, 2160}}, true, 64};
+    CGContextDrawTiledImage(&g, CGRectMake(0, 0, 2, 2), "image");
+    if (g.tile.width != 2 || g.tile.height != 2) {
+        printf("FAIL 2x2 tiles on 3840x2160: drawn as %gx%g\n", g.tile.width, g.tile.height);
+        failures++;
+    }
     printf("%s: %d failures\n", failures ? "FAIL" : "PASS", failures);
     return failures != 0;
 }

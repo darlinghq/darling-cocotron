@@ -864,7 +864,8 @@ void CGContextDrawRadialGradient(CGContextRef c,
 // in user space, until it fills the clip.
 void CGContextDrawTiledImage(CGContextRef c, CGRect rect, CGImageRef image)
 {
-    const double maxTiles = 1 << 20;
+    // Enough for tiles of 2x2 pixels on a 3840x2160 surface (2 million); it only bounds the time of absurd input.
+    const double maxTiles = 1 << 22;
 
     if (c == NULL || image == NULL)
         return;
@@ -874,6 +875,11 @@ void CGContextDrawTiledImage(CGContextRef c, CGRect rect, CGImageRef image)
     // An empty clip is CGRectNull, whose size is zero.
     if (!(width > 0 && height > 0 && clip.size.width > 0 && clip.size.height > 0))
         return;
+
+    // Keeps the edges off the sample points, where the last bit of a coordinate decides which side a sample is
+    // on: a shift of the grid far below a pixel.
+    rect.origin.x -= width * 1.7e-7;
+    rect.origin.y -= height * 1.3e-7;
 
     double first, bottom, columns, rows;
     for (;;) {
@@ -893,8 +899,9 @@ void CGContextDrawTiledImage(CGContextRef c, CGRect rect, CGImageRef image)
     }
 
     CGContextSaveGState(c);
-    // Antialiased edges would each cover part of a shared pixel and leave a seam between the tiles.
-    CGContextSetShouldAntialias(c, false);
+    // With one sample a pixel, at the same place in every pixel, each pixel belongs to exactly one of two tiles
+    // that share an edge. Antialiased edges would leave seams, and painting every touched pixel paints some twice.
+    O2ContextSetAntialiasingQuality((O2ContextRef) c, 1);
     for (long row = 0; row < (long) rows; row++) {
         for (long column = 0; column < (long) columns; column++) {
             CGRect tile = CGRectMake(rect.origin.x + (first + column) * width,
