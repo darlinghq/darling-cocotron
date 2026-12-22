@@ -449,10 +449,17 @@ O2FontRegistrationResult O2FontRegisterFontFile(NSString *path) {
 // GUESS (MC02 pending): a path given twice is reported as not registered the second time.
 NSIndexSet *O2FontUnregisterFontFiles(NSArray *paths) {
     NSMutableIndexSet *notRegistered = [NSMutableIndexSet indexSet];
-    // All keys first: making one can raise, which must not leave a font forgotten but still in fontconfig.
+    // All keys first, before any font is forgotten.
     NSMutableArray *keys = [NSMutableArray arrayWithCapacity: [paths count]];
-    for (NSString *path in paths)
-        [keys addObject: fontFileKey(path)];
+    for (NSString *path in paths) {
+        // Foundation raises for some paths ("/..", very long ones), which registering cannot add either: NSNull.
+        NSString *key = nil;
+        @try {
+            key = fontFileKey(path);
+        } @catch (NSException *exception) {
+        }
+        [keys addObject: key != nil ? key : (id) [NSNull null]];
+    }
     @synchronized([O2Font_freetype class]) {
         BOOL removed = NO;
         for (NSUInteger i = 0; i < [keys count]; i++) {

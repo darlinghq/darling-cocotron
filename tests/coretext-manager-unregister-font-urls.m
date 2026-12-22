@@ -41,16 +41,10 @@ static BOOL isNotRegistered(NSArray *errors, NSURL *url)
         && [[urls objectAtIndex: 0] isEqual: url];
 }
 
-// Long enough that no path the system takes matches it.
+// Foundation raises when it standardizes a path this long.
 static BOOL isOverLong(NSURL *url)
 {
-    return [url isFileURL] && [[url path] length] >= 4096;
-}
-
-static NSString *describeURL(NSURL *url)
-{
-    return url == nil ? @"nil" : [NSString stringWithFormat: @"a URL with isFileURL %d and path length %lu",
-            (int) [url isFileURL], (unsigned long) [[url path] length]];
+    return [url isFileURL] && [[url path] length] >= 1023;
 }
 
 static BOOL registerURL(NSURL *url)
@@ -182,20 +176,31 @@ int main(void)
         }
         CHECK([installedFaces() isEqualToArray: before]);
 
-        // Longer than any path the system takes. fileURLWithPath: can give nil for it.
-        NSString *longPath = [@"/" stringByPaddingToLength: 5000 withString: @"a" startingAtIndex: 0];
-        // isDirectory: keeps NSURL from calling stat, which in older builds overflows on a path this long.
-        NSURL *fromPath = [NSURL fileURLWithPath: longPath isDirectory: NO];
-        NSURL *fromString = nil;
-        NSURL *overLong = fromPath;
-        if (!isOverLong(overLong)) {
-            fromString = [NSURL URLWithString: [@"file://" stringByAppendingString: longPath]];
-            overLong = isOverLong(fromString) ? fromString : nil;
+        // Foundation raises when it makes a file system path of "/..", which standardizes to nothing.
+        NSURL *dotDot = [NSURL fileURLWithPath: @"/.." isDirectory: NO];
+        CHECK([dotDot isFileURL]);
+        CHECK(registerURL(fonts[0]));
+        errors = unregisterURLs(@[fonts[0], dotDot, fonts[1]]);
+        CHECK([errors count] == 2);
+        if ([errors count] == 2) {
+            CHECK(isNotRegistered([errors subarrayWithRange: NSMakeRange(0, 1)], dotDot));
+            CHECK(isNotRegistered([errors subarrayWithRange: NSMakeRange(1, 1)], fonts[1]));
         }
-        if (overLong == nil) {
-            printf("SKIP over-long path: fileURLWithPath: gave %s; URLWithString: gave %s\n",
-                    [describeURL(fromPath) UTF8String], [describeURL(fromString) UTF8String]);
-        } else {
+        CHECK([installedFaces() isEqualToArray: before]);
+
+        // Longer than any path the system takes. NSURL can give nil for such a path.
+        const NSUInteger lengths[] = {1100, 5000};
+        for (int i = 0; i < 2; i++) {
+            NSString *longPath = [@"/" stringByPaddingToLength: lengths[i] withString: @"a" startingAtIndex: 0];
+            // isDirectory: keeps NSURL from calling stat, which in older builds overflows on a path this long.
+            NSURL *overLong = [NSURL fileURLWithPath: longPath isDirectory: NO];
+            if (overLong == nil)
+                overLong = [NSURL URLWithString: [@"file://" stringByAppendingString: longPath]];
+            if (overLong == nil) {
+                printf("SKIP over-long path: no URL for %lu characters\n", (unsigned long) lengths[i]);
+                continue;
+            }
+            CHECK(isOverLong(overLong));
             CHECK(isNotRegistered(unregisterURLs(@[overLong]), overLong));
             CHECK(registerURL(fonts[0]));
             errors = unregisterURLs(@[fonts[0], overLong, fonts[1]]);
