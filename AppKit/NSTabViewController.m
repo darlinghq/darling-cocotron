@@ -92,6 +92,14 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
     EX->_transitionOptions = options;
 }
 
+// The tab view's delegate callbacks post the change for every way the selection can move (segment click, setTabViewItems:,
+// removing the selected item, the first add, a direct tab view selection), so the setter must not post it a second time.
++ (BOOL) automaticallyNotifiesObserversForKey: (NSString *) key {
+    if ([key isEqualToString: @"selectedTabViewItemIndex"])
+        return NO;
+    return [super automaticallyNotifiesObserversForKey: key];
+}
+
 // The title follows the selection and the propagation flag, so observers of title hear about both.
 + (NSSet *) keyPathsForValuesAffectingTitle {
     return [NSSet setWithObjects: @"selectedTabViewItemIndex", @"canPropagateSelectedChildViewControllerTitle", nil];
@@ -382,9 +390,11 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
 }
 
 - (void) tabView: (NSTabView *) tabView willSelectTabViewItem: (NSTabViewItem *) item {
+    [self willChangeValueForKey: @"selectedTabViewItemIndex"];
 }
 
 - (void) tabView: (NSTabView *) tabView didSelectTabViewItem: (NSTabViewItem *) item {
+    [self didChangeValueForKey: @"selectedTabViewItemIndex"];
     [self _updateContainer];
 }
 

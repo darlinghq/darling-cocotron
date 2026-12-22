@@ -8,6 +8,15 @@
 #include <stdio.h>
 
 static int failures;
+
+@interface TitleCounter : NSObject { @public int count; }
+@end
+@implementation TitleCounter
+- (void) observeValueForKeyPath: (NSString *) keyPath ofObject: (id) object change: (NSDictionary *) change context: (void *) context {
+    count++;
+}
+@end
+
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
 
 static NSViewController *makeChild(NSString *title) {
@@ -34,6 +43,15 @@ int main(void) {
         [t addTabViewItem: ia];
         [t addTabViewItem: ib];
         [t setSelectedTabViewItemIndex: 1];
+
+        // A selection made through the tab view reaches title observers once.
+        TitleCounter *counter = [[TitleCounter alloc] init];
+        [t addObserver: counter forKeyPath: @"title" options: 0 context: NULL];
+        [[t tabView] selectTabViewItemAtIndex: 0];
+        CHECK(counter->count == 1);
+        [t setSelectedTabViewItemIndex: 1];
+        CHECK(counter->count == 2);
+        [t removeObserver: counter forKeyPath: @"title"];
 
         NSWindow *window = newWindow();
         [window setContentView: [t view]];
