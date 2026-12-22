@@ -113,9 +113,11 @@
 }
 
 - (void) show {
+    if (_invalidated)
+        return;
     BOOL wasVisible = _visible;
     _visible = YES;
-    [_display windowRaised: self];
+    [_display windowRaised: self force: !wasVisible];
     if (!wasVisible) {
         [self sendState];
         [_delegate platformWindowActivated: self displayIfNeeded: YES];
@@ -123,7 +125,7 @@
 }
 
 - (void) hide {
-    if (!_visible)
+    if (_invalidated || !_visible)
         return;
     _visible = NO;
     [self sendState];

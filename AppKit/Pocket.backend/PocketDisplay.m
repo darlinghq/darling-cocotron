@@ -299,23 +299,27 @@ static void socketCallback(CFSocketRef s, CFSocketCallBackType type, CFDataRef a
         CFArrayRemoveValueAtIndex(_windows, index);
 }
 
-- (void) windowRaised: (PocketWindow *) window {
+// force: a window that is first shown is already last, but the host has not been told the order with it in it.
+- (void) windowRaised: (PocketWindow *) window force: (BOOL) force {
     CFIndex count = CFArrayGetCount(_windows);
     CFIndex index = CFArrayGetFirstIndexOfValue(_windows, CFRangeMake(0, count), window);
-    if (index == count - 1)
+    if (index == kCFNotFound)
         return;
-    if (index != kCFNotFound)
-        CFArrayRemoveValueAtIndex(_windows, index);
+    if (index == count - 1) {
+        if (force)
+            [self sendOrder];
+        return;
+    }
+    CFArrayRemoveValueAtIndex(_windows, index);
     CFArrayAppendValue(_windows, window);
     [self sendOrder];
 }
 
 - (void) windowLowered: (PocketWindow *) window {
     CFIndex index = CFArrayGetFirstIndexOfValue(_windows, CFRangeMake(0, CFArrayGetCount(_windows)), window);
-    if (index == 0)
+    if (index == kCFNotFound || index == 0)
         return;
-    if (index != kCFNotFound)
-        CFArrayRemoveValueAtIndex(_windows, index);
+    CFArrayRemoveValueAtIndex(_windows, index);
     CFArrayInsertValueAtIndex(_windows, 0, window);
     [self sendOrder];
 }
