@@ -1290,12 +1290,15 @@ static void takeSnapshot(void *argument) {
 
     // the checkpoints this registration causes (a group of its own ends here) never propagate the delete rules
     _mutationDepth++;
-    if (ownGroup)
-        [_undoManager beginUndoGrouping];
-    [_undoManager registerUndoWithTarget: _undoTarget selector: selector object: object];
-    if (ownGroup)
-        [_undoManager endUndoGrouping];
-    _mutationDepth--;
+    @try {
+        if (ownGroup)
+            [_undoManager beginUndoGrouping];
+        [_undoManager registerUndoWithTarget: _undoTarget selector: selector object: object];
+        if (ownGroup)
+            [_undoManager endUndoGrouping];
+    } @finally {
+        _mutationDepth--;
+    }
 }
 
 - (void) _undoInsertOfObject: (NSManagedObject *) object {

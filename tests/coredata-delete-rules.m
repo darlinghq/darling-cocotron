@@ -126,7 +126,8 @@ int main(void) {
         context = makeContext(NSCascadeDeleteRule);
         owner = seed(context, &items);
         [context deleteObject: owner];
-        [context processPendingChanges];
+        [[context undoManager] beginUndoGrouping];
+        [[context undoManager] endUndoGrouping];   // a bare checkpoint propagates (processPendingChanges would also clear the marks)
         for (NSManagedObject *item in items) CHECK([item isDeleted]);
         [context rollback];
         for (NSManagedObject *item in items) CHECK(![item isDeleted]);
@@ -135,6 +136,19 @@ int main(void) {
         for (NSManagedObject *item in items) CHECK([item isDeleted]);
         CHECK([context save: &error]);
         CHECK(countOf(context, @"Owner") == 0 && countOf(context, @"Item") == 0);
+
+        // a context whose undo manager does not group by event: the registrations of an insert and of a reassignment
+        // (each in a group of its own) do not run the rules before the processing
+        context = makeContext(NSCascadeDeleteRule);
+        owner = seed(context, &items);
+        NSUndoManager *manual = [[[NSUndoManager alloc] init] autorelease];
+        [manual setGroupsByEvent: NO];
+        [context setUndoManager: manual];
+        [context deleteObject: owner];
+        newOwner = [NSEntityDescription insertNewObjectForEntityForName: @"Owner" inManagedObjectContext: context];
+        [[items objectAtIndex: 0] setValue: newOwner forKey: @"owner"];
+        [context processPendingChanges];
+        CHECK(![[items objectAtIndex: 0] isDeleted] && [[items objectAtIndex: 1] isDeleted]);
 
         // the rules run once per deletion: a nullified item that is given the deleted owner back before the next
         // processing is not cleared again by a second checkpoint
