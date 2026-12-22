@@ -438,6 +438,11 @@ ONYX2D_STATIC BOOL initFunctionsForIndexedColorSpace(O2Image *self,
                                                      O2BitmapInfo bitmapInfo)
 {
 
+    // The reader takes one index a pixel, of up to 8 bits.
+    if (bitsPerPixel != bitsPerComponent ||
+        !(bitsPerPixel == 1 || bitsPerPixel == 2 || bitsPerPixel == 4 || bitsPerPixel == 8))
+        return NO;
+
     switch ([[(O2ColorSpace_indexed *) colorSpace baseColorSpace] type]) {
 
     case kO2ColorSpaceModelRGB:
@@ -1479,18 +1484,19 @@ O2argb8u *O2ImageRead_I8_to_argb8u(O2Image *self, int x, int y, O2argb8u *span,
     const unsigned char *palette = [indexed paletteBytes];
 
     const uint8_t *scanline = scanlineOrZero(self, y, span, length * (NSInteger) sizeof(*span));
+    size_t bits = self->_bitsPerPixel;
     int i;
 
     if (scanline == NULL)
         return NULL;
 
-    scanline += x;
-
     for (i = 0; i < length; i++) {
-        unsigned index = *scanline++;
+        // Indexes under 8 bits are packed from the high bit down.
+        size_t bit = (size_t) (x + i) * bits;
+        unsigned index = (scanline[bit / 8] >> (8 - bits - bit % 8)) & ((1u << bits) - 1);
         O2argb8u argb;
 
-        RI_INT_CLAMP(index, 0, hival); // it is external data after all
+        index = RI_INT_CLAMP(index, 0, hival); // it is external data after all
 
         argb.r = palette[index * 3 + 0];
         argb.g = palette[index * 3 + 1];
