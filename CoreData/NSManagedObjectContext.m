@@ -294,6 +294,7 @@ static void adoptChildSave(void *argument) {
     _pendingInserted = [NSMutableSet new];
     _pendingUpdated = [NSMutableSet new];
     _pendingDeleted = [NSMutableSet new];
+    _propagatedDeletes = [NSMutableSet new];
     _pendingRefreshed = [NSMutableSet new];
     _lock = [[NSLock alloc] init];
     _storeCoordinator = nil;
@@ -376,6 +377,7 @@ static void adoptChildSave(void *argument) {
     [_pendingInserted release];
     [_pendingUpdated release];
     [_pendingDeleted release];
+    [_propagatedDeletes release];
     [_mergePolicy release];
     [_lock release];
     NSFreeMapTable(_objectIdToObject);
@@ -659,15 +661,15 @@ static void takeSnapshot(void *argument) {
                                                      name: NSUndoManagerCheckpointNotification object: _undoManager];
 }
 
-// The undo manager closes a group: the pending changes (the delete rules of the objects deleted in it) are processed
-// first, so that their undo actions land in the same group (the documented end-of-event processPendingChanges).
-// Only the delete rules are propagated (they register undo actions, which belong in the closing group); the
-// change notification is left to the end of the event, a save or processPendingChanges, so a checkpoint posts nothing.
+// The undo manager closes a group (the end of an event, or the application's own grouping): the pending changes (the
+// delete rules of the objects deleted in it) are processed first, so that their undo actions land in the same group.
+// A checkpoint that the context itself causes, by registering the undo action of a change or a deletion, is ignored:
+// the delete rules wait for the end of the event, a save or processPendingChanges, so that a relationship moved away
+// from a deleted object in the same event is not cascaded. Only the delete rules are propagated; the change
+// notification is left to processPendingChanges, so a checkpoint posts nothing.
 - (void) _undoManagerCheckpoint: (NSNotification *) note {
-    if (_mutationDepth > 0) {
-        _deferredCheckpoint = YES;   // inside a change of a value: run when it has returned
+    if (_mutationDepth > 0)
         return;
-    }
     [self _propagateDeletes];
 }
 
@@ -676,10 +678,7 @@ static void takeSnapshot(void *argument) {
 }
 
 - (void) _endMutation {
-    if (--_mutationDepth == 0 && _deferredCheckpoint) {
-        _deferredCheckpoint = NO;
-        [self _propagateDeletes];
-    }
+    _mutationDepth--;
 }
 
 - (void) setRetainsRegisteredObjects: (BOOL) value {
@@ -811,6 +810,7 @@ static void takeSnapshot(void *argument) {
     [_pendingInserted removeAllObjects];
     [_pendingUpdated removeAllObjects];
     [_pendingDeleted removeAllObjects];
+    [_propagatedDeletes removeAllObjects];
     [_pendingRefreshed removeAllObjects];
     _hasChanges = NO;
     [_undoManager removeAllActions];
@@ -1239,16 +1239,16 @@ static void takeSnapshot(void *argument) {
 }
 
 - (void) _propagateDeletesLoop {
-    NSMutableSet *done = [NSMutableSet set];
+    [_propagatedDeletes intersectSet: _pendingDeleted];   // an undone deletion that is deleted again propagates again
     for (;;) {
         NSMutableArray *todo = [NSMutableArray array];
         for (NSManagedObject *object in _pendingDeleted)
-            if (![done containsObject: object])
+            if (![_propagatedDeletes containsObject: object])
                 [todo addObject: object];
         if ([todo count] == 0)
             return;
         for (NSManagedObject *object in todo) {
-            [done addObject: object];
+            [_propagatedDeletes addObject: object];
             for (NSRelationshipDescription *relationship in [[[object entity] relationshipsByName] allValues]) {
                 switch ([relationship deleteRule]) {
                 case NSNoActionDeleteRule:
@@ -1451,6 +1451,7 @@ static void takeSnapshot(void *argument) {
     if ([_pendingInserted count] || [_pendingUpdated count] || [_pendingDeleted count] || [_pendingRefreshed count]) {
         NSDictionary *changes = _DarlingChangeNotificationInfo(_pendingInserted, _pendingUpdated, _pendingDeleted, _pendingRefreshed);
         [_pendingInserted removeAllObjects]; [_pendingUpdated removeAllObjects]; [_pendingDeleted removeAllObjects]; [_pendingRefreshed removeAllObjects];
+        [_propagatedDeletes removeAllObjects];
         [[NSNotificationCenter defaultCenter] postNotificationName:NSManagedObjectContextObjectsDidChangeNotification object:self userInfo:changes];
     }
 }

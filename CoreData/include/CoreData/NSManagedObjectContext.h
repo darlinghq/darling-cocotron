@@ -73,13 +73,14 @@ typedef NS_ENUM(NSUInteger, NSManagedObjectContextConcurrencyType) {
     NSMutableSet *_updatedObjects;
     NSMutableSet *_deletedObjects;
     NSMutableSet *_pendingInserted, *_pendingUpdated, *_pendingDeleted, *_pendingRefreshed;
+    NSMutableSet *_propagatedDeletes;   // the pending deletions whose delete rules have run
     NSManagedObjectContext *_parentContext;
     NSString *_name;
 
     NSMapTable *_objectIdToObject;
 
     BOOL _hasChanges;
-    BOOL _automaticallyMergesChangesFromParent, _mergingChanges, _propagatingDeletes, _deferredCheckpoint;
+    BOOL _automaticallyMergesChangesFromParent, _mergingChanges, _propagatingDeletes;
     NSInteger _mutationDepth;
 
     //

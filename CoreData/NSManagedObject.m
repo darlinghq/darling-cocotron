@@ -568,8 +568,8 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
     return [super valueForKey: key];
 }
 
-// A change of a value can make the undo manager checkpoint (it registers an undo action), which propagates the delete
-// rules into other objects' relationships; the context holds that back until the change has returned.
+// A change of a value can make the undo manager checkpoint (it registers an undo action); the context ignores a
+// checkpoint that the change itself causes.
 - (void) setValue: value forKey: (NSString *) key {
     [_context _beginMutation];
     @try {
