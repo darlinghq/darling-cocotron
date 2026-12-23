@@ -311,6 +311,21 @@ static NSString *HTMLToPlainText(NSString *html)
                               attributes: attributes] autorelease];
 }
 
++ (NSAttributedString *) attributedStringWithAttachment: (NSTextAttachment *) attachment
+                                             attributes: (NSDictionary *) attributes
+{
+    unichar unicode = NSAttachmentCharacter;
+    NSString *string = [NSString stringWithCharacters: &unicode length: 1];
+    NSMutableDictionary *all = [NSMutableDictionary dictionaryWithDictionary: attributes];
+    [all setObject: attachment forKey: NSAttachmentAttributeName];
+
+    return [[[self alloc] initWithString: string attributes: all] autorelease];
+}
+
+- (BOOL) prefersRTFDInRange: (NSRange) range {
+    return [self containsAttachmentsInRange: range];
+}
+
 - initWithData: (NSData *) data
                    options: (NSDictionary *) options
         documentAttributes: (NSDictionary **) attributes
@@ -1070,6 +1085,45 @@ static BOOL paragraphContainsTextList(NSArray *lists, NSTextList *list) {
 + (NSArray *) readableTypesForPasteboard: (NSPasteboard *) pasteboard {
     return [NSArray arrayWithObjects: NSPasteboardTypeRTFD, NSPasteboardTypeRTF,
                                       NSPasteboardTypeString, nil];
+}
+
+@end
+
+@implementation NSMutableAttributedString (NSMutableAttributedString_AppKit)
+
+- (BOOL) readFromData: (NSData *) data
+              options: (NSDictionary *) options
+   documentAttributes: (NSDictionary **) attributes
+                error: (NSError **) error
+{
+    NSAttributedString *read = [[NSAttributedString alloc] initWithData: data
+                                                                options: options
+                                                     documentAttributes: attributes
+                                                                  error: error];
+    if (read == nil)
+        return NO;
+    [self setAttributedString: read];
+    [read release];
+    return YES;
+}
+
+- (BOOL) readFromURL: (NSURL *) url
+             options: (NSDictionary *) options
+  documentAttributes: (NSDictionary **) attributes
+               error: (NSError **) error
+{
+    NSData *data = [NSData dataWithContentsOfURL: url options: 0 error: error];
+    if (data == nil)
+        return NO;
+    return [self readFromData: data options: options documentAttributes: attributes error: error];
+}
+
+- (BOOL) readFromFileURL: (NSURL *) url
+                 options: (NSDictionary *) options
+      documentAttributes: (NSDictionary **) attributes
+                   error: (NSError **) error
+{
+    return [self readFromURL: url options: options documentAttributes: attributes error: error];
 }
 
 @end
