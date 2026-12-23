@@ -98,7 +98,11 @@ CGError CGAcquireDisplayFadeReservation(CGDisplayReservationInterval seconds,
     // Observed on macOS 26.7.3: an interval of 0, a negative one and minus infinity, and a NULL token pointer,
     // are illegal arguments; any positive interval is accepted, also one above kCGMaxDisplayReservationInterval
     // (15.001, 100, infinity, 1e30) and NaN.
-    if (token == NULL || seconds <= 0)
+    if (token == NULL)
+        return kCGErrorIllegalArgument;
+    // Also observed: every refusal, for the interval or because a reservation is held, sets the token to 0.
+    *token = kCGDisplayFadeReservationInvalidToken;
+    if (seconds <= 0)
         return kCGErrorIllegalArgument;
 
     FadeRecord record;
