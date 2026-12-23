@@ -1972,6 +1972,33 @@ __attribute__((visibility("default"))) void _CGSDisplayFramebufferTouched(void) 
     pthread_mutex_unlock(&gFramebufferLock);
 }
 
+// The layer that composes the screen calls this when a call of the program ends. The timer that shows the block runs on the main
+// run loop, which a program of the era of direct screen access does not run while it works: one that fills a document for minutes
+// without asking for an event would show nothing of it all that time, where the screen of such a machine shows what is in its memory
+// at once. So on the main thread a pass that is due (its timer should have fired) is made now, and the timer counts from it.
+__attribute__((visibility("default"))) void _CGSDisplayFramebufferPresentDue(void) {
+    if (!pthread_main_np())
+        return;
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    CGDirectDisplayID due[8];
+    size_t count = 0;
+    pthread_mutex_lock(&gFramebufferLock);
+    for (size_t i = 0; i < gFramebufferCount && count < sizeof(due) / sizeof(due[0]); i++) {
+        DisplayFramebuffer *entry = &gFramebuffers[i];
+        if (entry->timer != NULL && CFRunLoopTimerGetNextFireDate(entry->timer) <= now)
+            due[count++] = entry->display;
+    }
+    pthread_mutex_unlock(&gFramebufferLock);
+    for (size_t i = 0; i < count; i++) {
+        presentFramebuffer(NULL, (void *) (uintptr_t) due[i]);
+        pthread_mutex_lock(&gFramebufferLock);
+        DisplayFramebuffer *entry = framebufferEntry(due[i], NO);
+        if (entry != NULL && entry->timer != NULL)
+            CFRunLoopTimerSetNextFireDate(entry->timer, CFAbsoluteTimeGetCurrent() + CFRunLoopTimerGetInterval(entry->timer));
+        pthread_mutex_unlock(&gFramebufferLock);
+    }
+}
+
 void *CGDisplayBaseAddress(CGDirectDisplayID display) {
     // Rows are counted in pixels, which are not points on a scaled display.
     NSDictionary *mode = legacyCurrentMode(display);
