@@ -130,6 +130,13 @@ CGError CGConfigureDisplayWithDisplayMode(CGDisplayConfigRef config, CGDirectDis
     }
     if (modes != NULL)
         CFRelease(modes);
+    if (!listed) {
+        CGDisplayModeRef current = CGDisplayCopyDisplayMode(display);
+        if (current != NULL && CGDisplayModeGetIODisplayModeID(current) == CGDisplayModeGetIODisplayModeID(mode))
+            listed = YES;
+        if (current != NULL)
+            CGDisplayModeRelease(current);
+    }
     return listed ? addChange(config, display, (id) mode) : kCGErrorIllegalArgument;
 }
 

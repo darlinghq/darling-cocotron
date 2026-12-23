@@ -237,8 +237,13 @@ int main(void) {
     CHECK(47, switchDepth(display, 32) == kCGErrorSuccess && CGDisplayBitsPerPixel(display) == 8);
     CHECK(48, switchDepth(display, 16) == kCGErrorSuccess && CGDisplayBitsPerPixel(display) == 16);
     CHECK(49, switchDepth(display, 32) == kCGErrorSuccess && CGDisplayBitsPerPixel(display) == 32);
-    CHECK(50, CGDisplayRelease(display) == kCGErrorSuccess);
+    CHECK(50, CGDisplayRelease(display) == kCGErrorSuccess && CGDisplayBitsPerPixel(display) == 8);
     CHECK(51, _CGSDisplaySetFramebufferDepth(display, 0) == kCGErrorSuccess);
+
+    // Invalid display IDs must not consume permanent gFramebuffers slots.
+    for (int i = 0; i < 20; i++)
+        CHECK(93, _CGSDisplaySetFramebufferDepth(0x7fffff01, 16) == kCGErrorIllegalArgument);
+    CHECK(94, _CGSDisplaySetFramebufferDepth(display, 16) == kCGErrorSuccess && _CGSDisplaySetFramebufferDepth(display, 0) == kCGErrorSuccess);
 
     // A listed 16-bit entry, as the program got it, switches the depth (what a program that filters the list for 16 bits does).
     boolean_t exact = 0;
@@ -258,6 +263,51 @@ int main(void) {
     CHECK(79, CGDisplayBitsPerPixel(display) == 16);
     CFRelease(all);
     CHECK(80, CGDisplayRelease(display) == kCGErrorSuccess && CGDisplayBitsPerPixel(display) == 32 && checkListing(display, 1) == 0);
+
+    // Session configuration with depth, single callback pair, and restoring sessionDepth after a 32-bit switch.
+    CFArrayRef allCfg = CGDisplayCopyAllDisplayModes(display, NULL);
+    CGDisplayModeRef listed16Ref = (CGDisplayModeRef) CFArrayGetValueAtIndex(allCfg, bestIndex);
+    CGDisplayConfigRef cfg = NULL;
+    int beforeCfg = gSetMode;
+    CHECK(95, CGBeginDisplayConfiguration(&cfg) == kCGErrorSuccess
+              && CGConfigureDisplayWithDisplayMode(cfg, display, listed16Ref, NULL) == kCGErrorSuccess
+              && CGCompleteDisplayConfiguration(cfg, kCGConfigureForSession) == kCGErrorSuccess);
+    CHECK(96, gSetMode == beforeCfg + 1 && CGDisplayBitsPerPixel(display) == 16);
+    CHECK(97, switchDepth(display, 32) == kCGErrorSuccess && CGDisplayBitsPerPixel(display) == 32);
+    CHECK(98, CGDisplayRelease(display) == kCGErrorSuccess && CGDisplayBitsPerPixel(display) == 16);
+    CGRestorePermanentDisplayConfiguration();
+    CHECK(99, CGDisplayBitsPerPixel(display) == 32);
+
+    // Session depth restore must preserve QuickDraw's original depth for a later permanent restore.
+    CHECK(100, _CGSDisplaySetFramebufferDepth(display, 8) == kCGErrorSuccess && CGDisplayBitsPerPixel(display) == 8);
+    CHECK(101, CGBeginDisplayConfiguration(&cfg) == kCGErrorSuccess
+               && CGConfigureDisplayWithDisplayMode(cfg, display, listed16Ref, NULL) == kCGErrorSuccess
+               && CGCompleteDisplayConfiguration(cfg, kCGConfigureForSession) == kCGErrorSuccess
+               && CGDisplayBitsPerPixel(display) == 16);
+    CHECK(102, switchDepth(display, 32) == kCGErrorSuccess && CGDisplayBitsPerPixel(display) == 32);
+    CHECK(103, CGDisplayRelease(display) == kCGErrorSuccess && CGDisplayBitsPerPixel(display) == 16);
+    CGRestorePermanentDisplayConfiguration();
+    CHECK(104, CGDisplayBitsPerPixel(display) == 8 && _CGSDisplaySetFramebufferDepth(display, 0) == kCGErrorSuccess);
+    CFRelease(allCfg);
+
+    // QuickDraw depth 16 with no mode switch keeps kDisplayModeDefaultFlag on the 32-bit entry.
+    CHECK(105, _CGSDisplaySetFramebufferDepth(display, 16) == kCGErrorSuccess && checkListing(display, 1) == 0);
+    CGDisplayModeRef curQD16 = CGDisplayCopyDisplayMode(display);
+    CHECK(106, curQD16 != NULL && (CGDisplayModeGetIOFlags(curQD16) & 4) == 0);
+    if (curQD16 != NULL)
+        CGDisplayModeRelease(curQD16);
+    CHECK(107, _CGSDisplaySetFramebufferDepth(display, 0) == kCGErrorSuccess);
+
+    // A QuickDraw depth-8 current mode round-trips through CGConfigureDisplayWithDisplayMode.
+    CHECK(108, _CGSDisplaySetFramebufferDepth(display, 8) == kCGErrorSuccess && CGDisplayBitsPerPixel(display) == 8);
+    CGDisplayModeRef qd8 = CGDisplayCopyDisplayMode(display);
+    CHECK(109, qd8 != NULL && CGBeginDisplayConfiguration(&cfg) == kCGErrorSuccess
+               && CGConfigureDisplayWithDisplayMode(cfg, display, qd8, NULL) == kCGErrorSuccess
+               && CGCompleteDisplayConfiguration(cfg, kCGConfigureForAppOnly) == kCGErrorSuccess
+               && CGDisplayBitsPerPixel(display) == 8);
+    if (qd8 != NULL)
+        CGDisplayModeRelease(qd8);
+    CHECK(110, _CGSDisplaySetFramebufferDepth(display, 0) == kCGErrorSuccess);
 
     // The block and the rows follow the size the display will have, not the one it has. Needs a listed size larger than the
     // current one, so the block must be replaced: tests/x11-add-modes.c with X11_ADD_MODES_START set to a smaller size.
