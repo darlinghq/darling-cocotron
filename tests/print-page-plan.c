@@ -42,10 +42,6 @@ int main(void) {
     // a selection without a last page goes to the end of the view
     CHECK(is(DarlingPrintedPages(five, 0, 2, LONG_MAX), 2, 4));
 
-    // a selection without a last page is not given the 1 of a view that does not know its pages
-    CHECK(!DarlingFillsLastPage(0, 0));
-    CHECK(DarlingFillsLastPage(0, 1));
-    CHECK(DarlingFillsLastPage(1, 0));
     CHECK(DarlingSelectedLast(0, 0, 0) == LONG_MAX);
     CHECK(DarlingSelectedLast(0, 1, 3) == 3);
     CHECK(DarlingSelectedLast(1, 1, 3) == LONG_MAX);
@@ -53,15 +49,17 @@ int main(void) {
 
     // a view that does not know its count: counted to its last page or the selected one
     long last = 4, endless = LONG_MAX;
-    DarlingPageSpan counted = DarlingCountedPages(2, LONG_MAX, upTo, &last);
+    DarlingPageSpan counted = DarlingCountedPages((DarlingPageSpan){2, LONG_MAX}, upTo, &last);
     CHECK(is(counted, 2, 3));
     CHECK(DarlingPageAtIndex(counted, 0, 0) == 2);
     CHECK(DarlingPageAtIndex(counted, 0, 1) == 4);
-    CHECK(is(DarlingCountedPages(1, 3, upTo, &endless), 1, 3));
-    CHECK(is(DarlingPrintedPages(DarlingCountedPages(1, 3, upTo, &endless), 0, 2, 3), 2, 2));
-    CHECK(DarlingCountedPages(5, LONG_MAX, upTo, &last).count == 0);
-    CHECK(DarlingCountedPages(3, 2, upTo, &last).count == 0);
-    CHECK(is(DarlingCountedPages(LONG_MAX - 1, LONG_MAX, upTo, &endless), LONG_MAX - 1, 2));
+    CHECK(is(DarlingCountedPages(DarlingPrintedPages(unknown, 0, 2, 3), upTo, &endless), 2, 2));
+    // a view that reports more pages than it gives rectangles for
+    CHECK(is(DarlingCountedPages(five, upTo, &last), 1, 4));
+    CHECK(is(DarlingCountedPages(five, upTo, &endless), 1, 5));
+    CHECK(DarlingCountedPages((DarlingPageSpan){5, LONG_MAX}, upTo, &last).count == 0);
+    CHECK(DarlingCountedPages(none, upTo, &last).count == 0);
+    CHECK(is(DarlingCountedPages((DarlingPageSpan){LONG_MAX - 1, LONG_MAX}, upTo, &endless), LONG_MAX - 1, 2));
 
     // the order
     CHECK(DarlingPageAtIndex(offset, 0, 0) == 10);
@@ -69,8 +67,8 @@ int main(void) {
     CHECK(DarlingPageAtIndex(offset, 0, 1) == 12);
     CHECK(DarlingPageAtIndex(offset, 2, 1) == 10);
 
-    if (checks != 35) {
-        fprintf(stderr, "FAIL print-page-plan: %d checks ran, 35 expected\n", checks);
+    if (checks != 33) {
+        fprintf(stderr, "FAIL print-page-plan: %d checks ran, 33 expected\n", checks);
         return 1;
     }
     printf("%s print-page-plan\n", failures ? "FAIL" : "PASS");

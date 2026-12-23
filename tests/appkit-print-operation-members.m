@@ -64,6 +64,19 @@ static int documentsEnded;
 }
 @end
 
+// Reports pages 1 to 3 but has no rectangle for page 2
+@interface GapView : UncountedView
+@end
+@implementation GapView
+- (BOOL) knowsPageRange: (NSRange *) range {
+    *range = NSMakeRange(1, 3);
+    return YES;
+}
+- (NSRect) rectForPage: (NSInteger) page {
+    return page == 2 ? NSZeroRect : [super rectForPage: page];
+}
+@end
+
 @interface CountingOperation : NSPrintOperation
 @end
 static int delivered, cleanedUp;
@@ -153,8 +166,13 @@ int main(void) {
         NSView *paged = [[[PagedView alloc] initWithFrame: NSMakeRect(0, 0, 100, 300)] autorelease];
         NSPrintOperation *operation = saving([CountingOperation class], paged);
 
-        CHECK([operation pageOrder] == NSUnknownPageOrder, "initial page order");
-        CHECK(NSEqualRanges([operation pageRange], NSMakeRange(0, 0)), "page range before the run");
+        // what macOS 26.7.3 has before a run
+        NSDictionary *selection = [[operation printInfo] dictionary];
+        CHECK([[selection objectForKey: NSPrintAllPages] boolValue], "all pages by default");
+        CHECK([[selection objectForKey: NSPrintFirstPage] intValue] == 1, "default first page");
+        CHECK([[selection objectForKey: NSPrintLastPage] intValue] == INT_MAX, "default last page");
+        CHECK([operation pageOrder] == NSAscendingPageOrder, "initial page order");
+        CHECK(NSEqualRanges([operation pageRange], NSMakeRange(2, 3)), "page range before the run");
         CHECK(![operation canSpawnSeparateThread], "initial canSpawnSeparateThread");
         operation.canSpawnSeparateThread = YES;
         CHECK(operation.canSpawnSeparateThread, "canSpawnSeparateThread is kept");
@@ -181,15 +199,17 @@ int main(void) {
         select_pages(operation, 3, 9);
         CHECK(run(operation), "selection run");
         CHECK([drawn isEqualToString: @"3 4 "], "selected pages that the view has");
-        CHECK(NSEqualRanges([operation pageRange], NSMakeRange(3, 2)), "page range of the selection");
+        CHECK(NSEqualRanges([operation pageRange], NSMakeRange(2, 3)), "a selection leaves the page range");
         CHECK(pagesInFile() == 2, "two pages in the file");
 
         // a view that is paginated automatically: three pages high
         NSView *tall = [[[RecordingView alloc] initWithFrame: NSMakeRect(0, 0, 400, 2000)] autorelease];
         operation = saving([NSPrintOperation class], tall);
         operation.pageOrder = NSDescendingPageOrder;
+        CHECK(NSEqualRanges([operation pageRange], NSMakeRange(1, 3)), "automatic pages before the run");
         CHECK(run(operation), "automatic pagination run");
-        CHECK(rangeAtBegin.location == 1 && rangeAtBegin.length == NSIntegerMax, "page count unknown at first");
+        CHECK(NSEqualRanges(rangeAtBegin, NSMakeRange(1, 3)), "automatic pages at the start");
+        CHECK([[[[operation printInfo] dictionary] objectForKey: NSPrintLastPage] intValue] == INT_MAX, "the run leaves the last page");
         CHECK(NSEqualRanges([operation pageRange], NSMakeRange(1, 3)), "page range of automatic pagination");
         CHECK([drawn isEqualToString: @"3 2 1 "], "automatic pages in descending order");
         CHECK(pagesInFile() == 3, "three pages in the file");
@@ -215,7 +235,7 @@ int main(void) {
         NSView *uncounted = [[[UncountedView alloc] initWithFrame: NSMakeRect(0, 0, 100, 300)] autorelease];
         operation = saving([NSPrintOperation class], uncounted);
         CHECK(run(operation), "uncounted ascending run");
-        CHECK(rangeAtBegin.length == NSIntegerMax, "uncounted pages at first");
+        CHECK(NSEqualRanges(rangeAtDraw, NSMakeRange(1, NSIntegerMax)), "uncounted pages while drawing");
         CHECK([drawn isEqualToString: @"1 2 3 "], "uncounted pages in ascending order");
         CHECK(NSEqualRanges([operation pageRange], NSMakeRange(1, 3)), "counted page range");
         CHECK(pagesInFile() == 3, "three pages in the file");
@@ -231,6 +251,13 @@ int main(void) {
         CHECK(run(operation), "uncounted selection run");
         CHECK([drawn isEqualToString: @"2 3 "], "uncounted pages from the first selected one");
         CHECK(pagesInFile() == 2, "two pages in the file");
+
+        NSView *gap = [[[GapView alloc] initWithFrame: NSMakeRect(0, 0, 100, 300)] autorelease];
+        operation = saving([NSPrintOperation class], gap);
+        CHECK(run(operation), "run with an empty page");
+        CHECK([drawn isEqualToString: @"1 "], "an empty page ends the job");
+        CHECK(NSEqualRanges([operation pageRange], NSMakeRange(1, 3)), "the reported pages stay");
+        CHECK(pagesInFile() == 1, "one page in the file");
 
         // the context and the states saved by the caller survive a job
         NSGraphicsContext *outer = bitmap_context(), *inner = bitmap_context();
@@ -281,12 +308,13 @@ int main(void) {
                                                     toPath: missing
                                                  printInfo: info];
         CHECK(!run(operation), "a file that cannot be written is a failure");
-        CHECK(NSEqualRanges([operation pageRange], NSMakeRange(1, 1)), "one page for a rectangle");
+        CHECK(NSEqualRanges([operation pageRange], NSMakeRange(2, 3)), "the pages of the view for a rectangle");
+        CHECK([drawn isEqualToString: @"0 "], "no current page for a rectangle");
 
         rmdir(name);
     }
-    if (checks != 60) {
-        printf("FAIL appkit-print-operation-members: %d checks ran, 60 expected\n", checks);
+    if (checks != 70) {
+        printf("FAIL appkit-print-operation-members: %d checks ran, 70 expected\n", checks);
         return 1;
     }
     printf("%s appkit-print-operation-members\n", failures ? "FAIL" : "PASS");

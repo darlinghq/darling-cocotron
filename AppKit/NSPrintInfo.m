@@ -117,6 +117,13 @@ static const char pmObjectsKey;
     // holds the factor too, as on macOS 26.7.3.
     if ([_attributes objectForKey: NSPrintScalingFactor] == nil)
         [_attributes setObject: [NSNumber numberWithDouble: 1.0] forKey: NSPrintScalingFactor];
+    // The page selection is there too, with these values on macOS 26.7.3
+    if ([_attributes objectForKey: NSPrintAllPages] == nil)
+        [_attributes setObject: [NSNumber numberWithBool: YES] forKey: NSPrintAllPages];
+    if ([_attributes objectForKey: NSPrintFirstPage] == nil)
+        [_attributes setObject: [NSNumber numberWithInt: 1] forKey: NSPrintFirstPage];
+    if ([_attributes objectForKey: NSPrintLastPage] == nil)
+        [_attributes setObject: [NSNumber numberWithInt: INT_MAX] forKey: NSPrintLastPage];
     return self;
 }
 
@@ -124,7 +131,6 @@ static const char pmObjectsKey;
     NSDictionary *defaults = [NSDictionary
             dictionaryWithObjectsAndKeys:
                     [NSNumber numberWithInt: 1], NSPrintCopies,
-                    [NSNumber numberWithBool: YES], NSPrintAllPages,
                     @"US Letter", NSPrintPaperName,
                     [NSValue valueWithSize: NSMakeSize(612, 792)],
                     NSPrintPaperSize, [NSNumber numberWithFloat: 36],
