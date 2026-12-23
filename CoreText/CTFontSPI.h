@@ -25,6 +25,11 @@ CORETEXT_EXPORT bool CTFontShouldAntiAlias(CTFontRef font);
 // name. NULL gives false.
 CORETEXT_EXPORT bool CTFontDescriptorIsSystemUIFont(CTFontDescriptorRef descriptor);
 
+// Whether the font may be offered to the user: false for a descriptor read from font data or matched by CoreText to an
+// installed face whose family name starts with a period, for one of a system UI font and for NULL. CTFontDescriptor.m
+// lists the derived descriptors that count as visible.
+CORETEXT_EXPORT bool CTFontDescriptorIsVisible(CTFontDescriptorRef descriptor);
+
 // Options of CTFontShapeGlyphs().
 typedef CF_OPTIONS(CFOptionFlags, CTFontShapeOptions) {
     kCTFontShapeWithKerning = (1 << 0),

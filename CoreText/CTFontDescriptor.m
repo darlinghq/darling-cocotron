@@ -357,6 +357,23 @@ bool CTFontDescriptorIsSystemUIFont(CTFontDescriptorRef descriptor)
     return [value isKindOfClass: [NSNumber class]] && [value boolValue];
 }
 
+// Not documented (SPI). Evidence: black-box observation on macOS 15.8.3 (tier 2): of 1854 descriptors read from font
+// files, exactly the 1157 whose family name starts with a period are hidden, three of them with a PostScript name that
+// does not. A descriptor made only from attributes is visible, even if its name or family starts with a period.
+// GUESS: a matched installed face is judged as one read from a file. A copy of a data descriptor is judged by its
+// current family. A descriptor that lost its data or match (a face-changing copy of a match, an NSFontCollection
+// result, CTFontCopyFontDescriptor) is visible.
+// Test: tests/coretext-font-descriptor-visible.m
+bool CTFontDescriptorIsVisible(CTFontDescriptorRef descriptor)
+{
+    if (descriptor == NULL || CTFontDescriptorIsSystemUIFont(descriptor))
+        return false;
+    KTFontDescriptor *object = descriptorObject(descriptor);
+    if ([object fontData] == nil && !KTFontDescriptorIsMatchedFace(descriptor))
+        return true;
+    return ![stringAttribute([object attributes], kCTFontFamilyNameAttribute) hasPrefix: @"."];
+}
+
 // GUESS (rung 6): no public header or documentation gives the signature of CTFontDescriptorCopyNameForSystemFontOfWeight, and
 // none is installed. The name says: copy the name of the system font for a weight. Cocotron has one system font whatever the
 // weight (CTFontCreateUIFontForLanguage and +[NSFont systemFontOfSize:] name it "San Francisco"; bold is a trait applied
