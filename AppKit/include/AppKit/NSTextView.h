@@ -209,6 +209,7 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
         NSUInteger _writingToolsAllowedInputOptions;
         NSInteger _mathExpressionCompletionType;
         NSTextFinder *_textFinder;
+        NSAttributedString *_placeholderForEmptyText;
     NS_EXTRA_IVARS_END_IN_SUPER(NSTextView)
 }
 
