@@ -1,9 +1,10 @@
 // CFLAGS: -fno-objc-arc -framework Foundation -framework AppKit
 // What NSWorkspace returns for an application that starts but does not become a window system client (soon).
 // launchApplicationAtURL:options:configuration:error: returns the application at once, without an error.
-// openApplicationAtURL:configuration:completionHandler: reports it once it connected or ended.
+// openApplicationAtURL:configuration:completionHandler: reports it once it connected or ended, or after 30 s.
 // Expected values: black-box observation on macOS 15.8.3 and 26.7.3; the times there were under 1 s for every
 // synchronous launch, and 8 s and 20 s for an open of an application that connects or exits after that time.
+// An open of an application that keeps running without connecting completed after 30 s on macOS 26.7.3.
 //
 // The program copies itself into .app bundles; the LaunchResultMode key of a bundle says how its copy behaves.
 // Needs a window system session. Prints PASS on success.
@@ -14,6 +15,7 @@
 #include <unistd.h>
 
 static const unsigned kDelay = 7; // longer than the 5 s that a launch used to wait
+static const unsigned kForever = 60; // longer than the 30 s limit of an open
 
 static int failures;
 
@@ -25,11 +27,11 @@ static void expect(BOOL condition, NSString *mode, const char *what) {
 }
 
 static int runAsApplication(NSString *mode) {
-    alarm(30);
+    alarm(90);
     if ([mode isEqualToString: @"exits"])
         return 3;
-    sleep(kDelay);
-    if ([mode isEqualToString: @"never"])
+    sleep([mode isEqualToString: @"forever"] ? kForever : kDelay);
+    if ([mode isEqualToString: @"never"] || [mode isEqualToString: @"forever"])
         return 0;
     [NSApplication sharedApplication];
     [NSApp run];
@@ -118,6 +120,33 @@ int main(void) {
             expect([opened isTerminated] == !late, mode, "the application is terminated unless it connected");
             if (!late)
                 expect(![opened isFinishedLaunching], mode, "an application that ended has not finished launching");
+            end(opened);
+            [opened release];
+            [openError release];
+            dispatch_release(done);
+        }
+        // An application that neither connects nor ends is reported after 30 s, still running.
+        NSURL *url = makeApplication(directory, @"forever-open", @"forever");
+        dispatch_semaphore_t done = dispatch_semaphore_create(0);
+        __block NSRunningApplication *opened = nil;
+        __block NSError *openError = nil;
+        NSDate *start = [NSDate date];
+        [workspace openApplicationAtURL: url
+                          configuration: [NSWorkspaceOpenConfiguration configuration]
+                      completionHandler: ^(NSRunningApplication *application, NSError *failure) {
+            opened = [application retain];
+            openError = [failure retain];
+            dispatch_semaphore_signal(done);
+        }];
+        BOOL completed = dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 45 * NSEC_PER_SEC)) == 0;
+        NSTimeInterval seconds = -[start timeIntervalSinceNow];
+
+        expect(completed, @"forever", "the open completes");
+        if (completed) {
+            expect(opened != nil && openError == nil, @"forever", "the open gives the application and no error");
+            expect(seconds > 28, @"forever", "the open waits for 30 s");
+            expect(![opened isTerminated] && ![opened isFinishedLaunching], @"forever",
+                   "the application still runs and has not connected");
             end(opened);
             [opened release];
             [openError release];

@@ -1461,12 +1461,19 @@ static void runOnConcurrentQueue(dispatch_block_t block) {
             running = launchApplication(application, items, flags, arguments, environment, &error);
         else
             error = errorForMissingApplication(application);
-        // The handler runs once a new process connected to the window system or ended (same observation as for
-        // launchApplication()). An instance that was running before may never connect. The start time of a
-        // process can be over a second early, because the boot time it is computed from is in whole seconds.
-        if (running != nil && [[running launchDate] timeIntervalSinceDate: start] > -2)
-            while (![running isFinishedLaunching] && ![running isTerminated])
+        // QUIRK: the handler runs once a new process connected to the window system or ended, and after 30 s when it
+        // does neither; it gets the application and no error. An instance that was running before is not waited for.
+        // Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2): handler after 30 s for an
+        // application that keeps running without connecting, at once for an instance that was already running.
+        // Test: tests/appkit-workspace-launch-result.m
+        // The start time of a process can be over a second early, because the boot time it is computed from is in
+        // whole seconds.
+        if (running != nil && [[running launchDate] timeIntervalSinceDate: start] > -2) {
+            NSDate *limit = [NSDate dateWithTimeIntervalSinceNow: 30];
+
+            while (![running isFinishedLaunching] && ![running isTerminated] && [limit timeIntervalSinceNow] > 0)
                 usleep(100 * 1000);
+        }
 
         if (handler != nil)
             handler(running, error);
