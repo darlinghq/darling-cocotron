@@ -144,8 +144,8 @@ CGError CGReleaseDisplayFadeReservation(CGDisplayFadeReservationToken token) {
     return result;
 }
 
-// Observed on macOS 26.7.3: true for as long as the reservation is held, before, during and after a fade, and false
-// once it is released.
+// Observed on macOS 26.7.3: true in every process for as long as a reservation is held, before, during and after a
+// fade, and false once it is released or its interval has passed.
 boolean_t CGDisplayFadeOperationInProgress(void) {
     // Only reads: no file means that nothing was ever reserved.
     int fd = open(FADE_PATH, O_RDONLY | O_CLOEXEC);
