@@ -142,6 +142,11 @@ APPKIT_EXPORT NSImageHintKey const NSImageHintSymbolFont;
 NSImageHintKey const NSImageHintSymbolFont = @"NSImageHintSymbolFont";
 APPKIT_EXPORT NSImageName const NSImageNameToolbarBookmarks;
 NSImageName const NSImageNameToolbarBookmarks = @"NSToolbarBookmarks";
+// Values read by a program run in a Darling guest from the shared cache of macOS 26.6.2 (25G83).
+APPKIT_EXPORT NSImageName const NSImageNamePlayTemplate;
+NSImageName const NSImageNamePlayTemplate = @"NSPlayTemplate";
+APPKIT_EXPORT NSImageName const NSImageNamePauseTemplate;
+NSImageName const NSImageNamePauseTemplate = @"NSPauseTemplate";
 
 NSImageName const NSImageNameTouchBarDeleteTemplate =
         @"NSTouchBarDeleteTemplate";
