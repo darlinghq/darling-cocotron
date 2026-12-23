@@ -3,8 +3,8 @@
 
  Licensed under the MIT license, the same as the rest of this project.
 */
-// NSTextInsertionIndicator stores its documented properties, defaults to the insertion point colour and the automatic
-// mode, and the font variation axis keys match those CoreText puts in its axis dictionaries.
+// NSTextInsertionIndicator stores its documented properties, defaults to the insertion point colour, the automatic
+// mode and showing the effects view, and the font variation axis keys match those CoreText puts in its axis dictionaries.
 #import <AppKit/AppKit.h>
 #import <CoreText/CoreText.h>
 #include <stdio.h>
@@ -19,12 +19,25 @@ static void expect(BOOL condition, const char *label)
 
 int main(void)
 {
+    // Unbuffered, so that a crash does not lose the failures already found.
+    setvbuf(stdout, NULL, _IONBF, 0);
     NSAutoreleasePool *pool = [NSAutoreleasePool new];
     [NSApplication sharedApplication];
 
     NSTextInsertionIndicator *indicator =
         [[NSTextInsertionIndicator alloc] initWithFrame: NSMakeRect(0, 0, 2, 16)];
     expect([indicator isKindOfClass: [NSView class]], "is a view");
+    expect([indicator automaticModeOptions] == NSTextInsertionIndicatorAutomaticModeOptionsShowEffectsView,
+           "default options");
+    // macOS 26.7.3 answers 100, which the enumeration does not have, until the indicator's window has been
+    // shown. Darling does not copy that, so the mode is checked in a shown window.
+    NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(100, 100, 300, 200)
+                                                   styleMask: NSWindowStyleMaskTitled
+                                                     backing: NSBackingStoreBuffered
+                                                       defer: NO];
+    [[window contentView] addSubview: indicator];
+    [window makeKeyAndOrderFront: nil];
+    [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.5]];
     expect([indicator displayMode] == NSTextInsertionIndicatorDisplayModeAutomatic, "automatic by default");
     expect([[indicator color] isEqual: [NSColor textInsertionPointColor]], "default colour");
     [indicator setColor: [NSColor redColor]];
@@ -38,7 +51,9 @@ int main(void)
            "options");
     [indicator setEffectsViewInserter: ^(NSView *view) {}];
     expect([indicator effectsViewInserter] != nil, "inserter is kept");
+    [indicator removeFromSuperview];
     [indicator release];
+    [window orderOut: nil];
 
     expect([NSFontVariationAxisIdentifierKey isEqualToString: (NSString *) kCTFontVariationAxisIdentifierKey],
            "identifier key");
