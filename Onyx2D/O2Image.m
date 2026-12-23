@@ -74,6 +74,32 @@ ONYX2D_STATIC uint8_t *O2ImageRead_G1_to_A8(O2Image *self, int x, int y, uint8_t
     return NULL;
 }
 
+// The 2- or 4-bit gray sample of a column, scaled to 0...255, or -1 past the pixels or the bytes of the row.
+ONYX2D_STATIC_INLINE int smallGrayAtColumn(O2Image *self, const uint8_t *row, NSInteger column) {
+    NSInteger bits = self->_bitsPerPixel;
+    size_t byte = column * bits / 8;
+    if (column >= (NSInteger) self->_width || byte >= self->_bytesPerRow)
+        return -1;
+    int max = (1 << bits) - 1;
+    return ((row[byte] >> (8 - bits - column * bits % 8)) & max) * (255 / max);
+}
+
+ONYX2D_STATIC O2argb8u *readSmallGray_argb8u(O2Image *self, int x, int y, O2argb8u *span, int length) {
+    const uint8_t *row = scanlineAtY(self, y);
+    int gray;
+    for (NSInteger i = 0; row != NULL && i < length && (gray = smallGrayAtColumn(self, row, x + i)) >= 0; i++)
+        span[i] = (O2argb8u) {.r = gray, .g = gray, .b = gray, .a = 255};
+    return NULL;
+}
+
+ONYX2D_STATIC uint8_t *readSmallGray_A8(O2Image *self, int x, int y, uint8_t *alpha, int length) {
+    const uint8_t *row = scanlineAtY(self, y);
+    int gray;
+    for (NSInteger i = 0; row != NULL && i < length && (gray = smallGrayAtColumn(self, row, x + i)) >= 0; i++)
+        alpha[i] = gray;
+    return NULL;
+}
+
 // Pixels of 16-bit (integer or half-float) and 32-bit float components in gray, RGB or CMYK, with an optional alpha
 // component first or last, and CMYK with 8-bit components. They are read as straight floats and converted to the
 // premultiplied RGB the paint code takes: gray repeats into the three channels, CMYK is converted as the colour
@@ -235,6 +261,14 @@ ONYX2D_STATIC BOOL initFunctionsForMonochrome(O2Image *self,
         if (bitsPerPixel == 1) {
             self->_read_a8u = O2ImageRead_G1_to_A8;
             self->_read_argb8u = O2ImageRead_G1_to_argb8u;
+            return YES;
+        }
+        break;
+    case 2:
+    case 4:
+        if (bitsPerPixel == bitsPerComponent) {
+            self->_read_a8u = readSmallGray_A8;
+            self->_read_argb8u = readSmallGray_argb8u;
             return YES;
         }
         break;
