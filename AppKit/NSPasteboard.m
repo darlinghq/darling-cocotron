@@ -727,8 +727,8 @@ static NSMutableDictionary *uniquePasteboards;
     if (data == nil)
         return nil;
 
-    // UTF-8 is what other clients' data is read as; data that is not valid UTF-8 (what -setString:forType:
-    // stores for a type other than the string type) is read as Unicode.
+    // UTF-8 is what other clients' data is read as; data that is not valid UTF-8 is read as Unicode,
+    // except for the string type.
     NSString *string = [[[NSString alloc] initWithData: data encoding: NSUTF8StringEncoding] autorelease];
     if (string == nil && ![NSPasteboardCanonicalType(type) isEqual: NSPasteboardTypeString])
         string = [[[NSString alloc] initWithData: data encoding: NSUnicodeStringEncoding] autorelease];
@@ -842,10 +842,8 @@ static NSMutableDictionary *uniquePasteboards;
 }
 
 - (BOOL) setString: (NSString *) string forType: (NSPasteboardType) type {
-    NSStringEncoding encoding = [NSPasteboardCanonicalType(type) isEqual: NSPasteboardTypeString]
-            ? NSUTF8StringEncoding : NSUnicodeStringEncoding;
-    NSData *data = [string dataUsingEncoding: encoding];
-    return [self setData: data forType: type];
+    // As on macOS, also for the UTF-16 types.
+    return [self setData: [string dataUsingEncoding: NSUTF8StringEncoding] forType: type];
 }
 
 - (BOOL) setPropertyList: (id) plist forType: (NSPasteboardType) type {
