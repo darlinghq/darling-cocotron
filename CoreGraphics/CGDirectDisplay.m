@@ -30,6 +30,7 @@
 #import <IOKit/graphics/IOGraphicsLib.h>
 #import <IOKit/graphics/IOGraphicsTypes.h>
 #include <dlfcn.h>
+#include <elfcalls.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -37,6 +38,8 @@
 #if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
 #include <screen_capture_backend.h>
 #endif
+
+extern struct elf_calls *_elfcalls;
 
 // not sure what type or value this has
 unsigned int kCGDisplayPixelHeight = 8200;
@@ -1616,6 +1619,11 @@ typedef struct {
     size_t reportedLength;
     size_t reportedRowBytes;
     uint32_t reportedDepth;
+    // How often the block was found written (framebufferWrites), and that count when the presenter and when the damage
+    // handler last compared the whole block
+    uint64_t writes;
+    uint64_t shownWrites;
+    uint64_t reportedWrites;
     unsigned modeWidth, modeHeight; // the size of the display that the last frame saw
 } DisplayFramebuffer;
 
@@ -1732,6 +1740,32 @@ static CGImageRef framebufferCreateImage(const uint8_t *backing, size_t width, C
     return image;
 }
 
+
+// With the lock held: a count that changes when the block was written into since it was last asked, whatever made the write
+// (the program, the layers above, a host library), so that one who compared the block need not compare it again while the
+// count is the same. 0 when the system cannot tell (memory_written of elfcalls.h), and the block has to be compared.
+static uint64_t framebufferWrites(DisplayFramebuffer *entry) {
+    if (_elfcalls == NULL || _elfcalls->memory_written == NULL || entry->memory == NULL)
+        return 0;
+    int written = _elfcalls->memory_written(entry->memory, entry->length);
+    if (written < 0)
+        return 0;
+    if (written > 0 || entry->writes == 0)
+        entry->writes++;
+    return entry->writes;
+}
+
+// framebufferWrites of the display's block, for the layer that composes the screen in it (the classic Window Manager): it looks
+// for what the program wrote into the block only when the count has changed.
+__attribute__((visibility("default"))) uint64_t _CGSDisplayFramebufferWrites(CGDirectDisplayID display) {
+    uint64_t writes = 0;
+    pthread_mutex_lock(&gFramebufferLock);
+    DisplayFramebuffer *entry = framebufferEntry(display, NO);
+    if (entry != NULL)
+        writes = framebufferWrites(entry);
+    pthread_mutex_unlock(&gFramebufferLock);
+    return writes;
+}
 
 // With the lock held: the memory of the block, as large as one of the display's pixels at 32 bits needs, kept for the life of
 // the process (a larger mode needs a new block; the old one stays valid for code still using it).
@@ -2129,8 +2163,15 @@ static void framebufferReportDamage(CGDirectDisplayID display, CGRect area) {
         entry->reportedLength = entry->reported != NULL && entry->snapshot != NULL ? entry->length : 0;
         entry->reportedRowBytes = rowBytes;
         entry->reportedDepth = depth;
+        entry->reportedWrites = 0;
     }
     if (entry->reportedLength == 0) {
+        pthread_mutex_unlock(&gFramebufferLock);
+        return;
+    }
+    // nothing was written since the whole block was last reported: there is nothing to find in any part of it
+    uint64_t writes = framebufferWrites(entry);
+    if (writes != 0 && writes == entry->reportedWrites) {
         pthread_mutex_unlock(&gFramebufferLock);
         return;
     }
@@ -2168,6 +2209,9 @@ static void framebufferReportDamage(CGDirectDisplayID display, CGRect area) {
         if (first < dLeft) dLeft = first;
         if (last > dRight) dRight = last;
     }
+    BOOL whole = y0 == 0 && y1 >= height && b0 == 0 && b1 >= rowBytes;
+    if (whole && !(dBottom > dTop && dRight > dLeft))
+        entry->reportedWrites = writes;
     pthread_mutex_unlock(&gFramebufferLock);
     if (dBottom > dTop && dRight > dLeft) {
         pthread_mutex_lock(&reportLock);
@@ -2178,9 +2222,12 @@ static void framebufferReportDamage(CGDirectDisplayID display, CGRect area) {
         // what was compared is what the handler has been told about
         pthread_mutex_lock(&gFramebufferLock);
         entry = framebufferEntry(display, NO);
-        if (entry != NULL && entry->reported == reported && entry->snapshot == snapshot)
+        if (entry != NULL && entry->reported == reported && entry->snapshot == snapshot) {
             for (unsigned y = dTop; y < dBottom; y++)
                 memcpy(reported + (size_t) y * rowBytes + b0, snapshot + (size_t) y * rowBytes + b0, b1 - b0);
+            if (whole)
+                entry->reportedWrites = writes;
+        }
         pthread_mutex_unlock(&gFramebufferLock);
     }
 }
@@ -2281,8 +2328,12 @@ static BOOL presentFramebufferPass(CGDirectDisplayID display) {
     uint8_t *shadow = entry->shadow;
     uint8_t *backing = [entry->backing mutableBytes];
     BOOL all = entry->repaint;
+    // asked before the comparison, so that a write made during it counts for the next one
+    uint64_t writes = framebufferWrites(entry);
+    BOOL unwritten = !all && writes != 0 && writes == entry->shownWrites;
+    entry->shownWrites = writes;
     unsigned top = height, bottom = 0, left = width, right = 0;
-    for (unsigned y = 0; y < height; y++) {
+    for (unsigned y = 0; y < height && !unwritten; y++) {
         const uint8_t *row = memory + (size_t) y * rowBytes;
         uint8_t *shown = shadow + (size_t) y * rowBytes;
         unsigned first = 0, last = width;
