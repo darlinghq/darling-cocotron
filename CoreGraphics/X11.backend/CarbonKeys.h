@@ -11,14 +11,7 @@
 // not something we could easily map to Carbon constants.
 
 // Missing:
-// kVK_ANSI_KeypadEquals
 // kVK_Function
-// kVK_F16
-// kVK_F17
-// kVK_F18
-// kVK_F19
-// kVK_F20
-// kVK_Help
 
 static const uint8_t x11ToCarbon[256] = {
     [38] = kVK_ANSI_A,
@@ -91,13 +84,14 @@ static const uint8_t x11ToCarbon[256] = {
     [65] = kVK_Space,
     [22] = kVK_Delete,
     [9] = kVK_Escape,
-    [64] = kVK_Command,
+    [64] = kVK_Option, // Alt, as in the events (CGSX11Keyboard.m); Super is Command
     [50] = kVK_Shift,
     [66] = kVK_CapsLock,
-    [133] = kVK_Option,
+    [133] = kVK_Command,
     [37] = kVK_Control,
     [62] = kVK_RightShift,
-    [134] = kVK_RightOption,
+    [134] = 0x36, // right Command
+    [108] = kVK_RightOption,
     [105] = kVK_RightControl,
     [123] = kVK_VolumeUp,
     [122] = kVK_VolumeDown,
@@ -126,6 +120,13 @@ static const uint8_t x11ToCarbon[256] = {
     [114] = kVK_RightArrow,
     [116] = kVK_DownArrow,
     [111] = kVK_UpArrow,
+    [94] = kVK_ISO_Section,
+    [118] = kVK_Help,
+    [194] = kVK_F16,
+    [195] = kVK_F17,
+    [196] = kVK_F18,
+    [197] = kVK_F19,
+    [198] = kVK_F20,
 };
 
 static const uint8_t carbonToX11[256] = {
@@ -198,13 +199,14 @@ static const uint8_t carbonToX11[256] = {
     [kVK_Space] = 65,
     [kVK_Delete] = 22,
     [kVK_Escape] = 9,
-    [kVK_Command] = 64,
+    [kVK_Command] = 133,
     [kVK_Shift] = 50,
     [kVK_CapsLock] = 66,
-    [kVK_Option] = 133,
+    [kVK_Option] = 64,
     [kVK_Control] = 37,
     [kVK_RightShift] = 62,
-    [kVK_RightOption] = 134,
+    [kVK_RightOption] = 108,
+    [0x36] = 134, // right Command
     [kVK_RightControl] = 105,
     [kVK_VolumeUp] = 123,
     [kVK_VolumeDown] = 122,
@@ -233,6 +235,14 @@ static const uint8_t carbonToX11[256] = {
     [kVK_RightArrow] = 114,
     [kVK_DownArrow] = 116,
     [kVK_UpArrow] = 111,
+    [kVK_ISO_Section] = 94,
+    [kVK_Help] = 118,
+    [kVK_F16] = 194,
+    [kVK_F17] = 195,
+    [kVK_F18] = 196,
+    [kVK_F19] = 197,
+    [kVK_F20] = 198,
+    [kVK_ANSI_KeypadEquals] = 125,
 };
 
 
