@@ -108,16 +108,15 @@ typedef NS_ENUM(NSInteger, NSPrintRenderingQuality) {
 - (BOOL) runOperation;
 
 // NSDescendingPageOrder produces the pages from the last to the first; every other order produces them
-// from the first to the last. The initial NSUnknownPageOrder is not checked against macOS.
+// from the first to the last. Initially NSAscendingPageOrder, as on macOS 26.7.3.
 @property NSPrintingPageOrder pageOrder;
 
-// The page numbers of the operation. While it runs, the count is NSIntegerMax until the number of pages is
-// known (a view without -knowsPageRange: is paginated after -beginDocument). Kept after the run; {0, 0}
-// before the first one (not checked against macOS).
+// The page numbers of the view, whatever part of them is selected; before a run the view is asked for them. A view
+// that does not count its pages has NSIntegerMax of them until they are printed (as on macOS 26.7.3).
 @property(readonly) NSRange pageRange;
 
 // Permission to run on another thread. Darling does not use it: the operation always runs on the calling
-// thread. The initial NO is not checked against macOS.
+// thread. Initially NO, as on macOS 26.7.3.
 @property BOOL canSpawnSeparateThread;
 
 // Always NSPrintRenderingQualityBest: every page is drawn once, for the output.

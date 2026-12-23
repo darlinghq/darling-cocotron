@@ -117,7 +117,7 @@ static const char pmObjectsKey;
     // holds the factor too, as on macOS 26.7.3.
     if ([_attributes objectForKey: NSPrintScalingFactor] == nil)
         [_attributes setObject: [NSNumber numberWithDouble: 1.0] forKey: NSPrintScalingFactor];
-    // The page selection is there too, with these values on macOS 26.7.3
+    // The page selection is there too; an operation's print info has these values on macOS 26.7.3
     if ([_attributes objectForKey: NSPrintAllPages] == nil)
         [_attributes setObject: [NSNumber numberWithBool: YES] forKey: NSPrintAllPages];
     if ([_attributes objectForKey: NSPrintFirstPage] == nil)

@@ -12,6 +12,7 @@ static int checks, failures;
 
 // What the view saw while it was printed
 static NSMutableString *drawn;
+static NSMutableString *calls; // r: UncountedView was asked for a page, d: a page was drawn
 static NSRange rangeAtBegin, rangeAtDraw;
 static int documentsEnded;
 
@@ -33,6 +34,7 @@ static int documentsEnded;
     NSPrintOperation *operation = [NSPrintOperation currentOperation];
     rangeAtDraw = [operation pageRange];
     [drawn appendFormat: @"%d ", (int) [operation currentPage]];
+    [calls appendFormat: @"d%d ", (int) [operation currentPage]];
     if (_raises)
         [NSException raise: @"RecordingViewException" format: @"raised while drawing"];
 }
@@ -60,6 +62,7 @@ static int documentsEnded;
     return YES;
 }
 - (NSRect) rectForPage: (NSInteger) page {
+    [calls appendFormat: @"r%d ", (int) page];
     return page >= 1 && page <= 3 ? NSMakeRect(0, (page - 1) * 100, 100, 100) : NSZeroRect;
 }
 @end
@@ -154,6 +157,7 @@ static NSPrintOperation *saving(Class class, NSView *view) {
 
 static BOOL run(NSPrintOperation *operation) {
     drawn = [NSMutableString string];
+    calls = [NSMutableString string];
     delivered = cleanedUp = documentsEnded = 0;
     return [operation runOperation];
 }
@@ -278,11 +282,20 @@ int main(void) {
         CHECK([drawn isEqualToString: @"1 2 3 "], "every automatic page");
         CHECK(pagesInFile() == 3, "three pages in the file");
 
+        // a page without room for the view: pagination ends
+        NSPrintInfo *noPaper = [[[NSPrintInfo alloc] init] autorelease];
+        [noPaper setPaperSize: NSZeroSize];
+        [noPaper setTopMargin: 0];
+        [noPaper setBottomMargin: 0];
+        CHECK([[NSPrintOperation printOperationWithView: tall printInfo: noPaper] pageRange].length == 1,
+              "one page without a paper size");
+
         NSView *uncounted = [[[UncountedView alloc] initWithFrame: NSMakeRect(0, 0, 100, 300)] autorelease];
         operation = saving([NSPrintOperation class], uncounted);
         CHECK(run(operation), "uncounted ascending run");
         CHECK(NSEqualRanges(rangeAtDraw, NSMakeRange(1, NSIntegerMax)), "uncounted pages while drawing");
         CHECK([drawn isEqualToString: @"1 2 3 "], "uncounted pages in ascending order");
+        CHECK([calls isEqualToString: @"r1 d1 r2 d2 r3 d3 r4 "], "each page is asked for before it is drawn");
         CHECK(NSEqualRanges([operation pageRange], NSMakeRange(1, 3)), "counted page range");
         CHECK(pagesInFile() == 3, "three pages in the file");
 
@@ -378,8 +391,8 @@ int main(void) {
 
         rmdir(name);
     }
-    if (checks != 80) {
-        printf("FAIL appkit-print-operation-members: %d checks ran, 80 expected\n", checks);
+    if (checks != 82) {
+        printf("FAIL appkit-print-operation-members: %d checks ran, 82 expected\n", checks);
         return 1;
     }
     printf("%s appkit-print-operation-members\n", failures ? "FAIL" : "PASS");
