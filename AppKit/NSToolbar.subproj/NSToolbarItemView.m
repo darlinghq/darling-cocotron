@@ -113,6 +113,19 @@ static CGFloat clampToolbarDimension(CGFloat value, CGFloat minDim, CGFloat maxD
     return MAX((CGFloat) 0.0, MIN(value, available));
 }
 
+// Size of an item whose size follows its view: the minimum size, widened up to the maximum
+// (a view that can expand, see -[NSToolbarItem maxSize]) as far as the available width allows.
+static NSSize followViewSize(NSToolbarItem *item, NSRect availableRect) {
+    NSSize minSize = [item minSize];
+    NSSize maxSize = [item maxSize];
+    NSSize size = minSize;
+    if (maxSize.width > minSize.width) {
+        size.width = clampToolbarDimension(NSWidth(availableRect),
+                                           minSize.width, maxSize.width, NSWidth(availableRect));
+    }
+    return size;
+}
+
 - (NSRect) _targetRectForSubview: (NSView *) view {
     NSRect availableRect = [self availableRectForSubview];
     NSRect viewRect = [view frame];
@@ -121,7 +134,7 @@ static CGFloat clampToolbarDimension(CGFloat value, CGFloat minDim, CGFloat maxD
     // explicit-size items resize flexible subviews directly from availableRect
     // (clamped to min/max) rather than letting superview autoresizing compound.
     if ([_toolbarItem _sizeFollowsView]) {
-        viewRect.size = [_toolbarItem _viewSize];
+        viewRect.size = followViewSize(_toolbarItem, availableRect);
     } else {
         NSSize minSize = [_toolbarItem minSize];
         NSSize maxSize = [_toolbarItem maxSize];
@@ -148,14 +161,14 @@ static CGFloat clampToolbarDimension(CGFloat value, CGFloat minDim, CGFloat maxD
     return viewRect;
 }
 
-// Target size for an Auto Layout (tamic == NO) custom view, derived from _viewSize or
+// Target size for an Auto Layout (tamic == NO) custom view, derived from followViewSize() or
 // availableRect clamped to the item's min/max sizes rather than [view frame] or autoresizingMask.
 // For height on explicit-size items, start from the view's preferred height when available so
 // views with a natural height are not stretched to full toolbar height when maxSize.height is
 // unbounded or taller than the view.
 - (NSSize) _autoLayoutTargetSizeForAvailableRect: (NSRect) availableRect {
     if ([_toolbarItem _sizeFollowsView])
-        return [_toolbarItem _viewSize];
+        return followViewSize(_toolbarItem, availableRect);
     NSSize minSize = [_toolbarItem minSize];
     NSSize maxSize = [_toolbarItem maxSize];
     CGFloat targetW = clampToolbarDimension(NSWidth(availableRect),
