@@ -41,7 +41,7 @@
 ONYX2D_STATIC_INLINE const void *scanlineAtY(O2Image *self, int y);
 
 // The row, or NULL with the span blanked when the data does not hold it: what a reader leaves there is painted and
-// written into encoded files. An image mask gets the sample that paints nothing, as on macOS 26.7.3.
+// written into encoded files. An image mask gets the sample that paints nothing (8-bit masks do so on macOS 26.7.3).
 ONYX2D_STATIC const uint8_t *scanlineOrBlank(O2Image *self, int y, void *span, NSInteger spanBytes) {
     const uint8_t *scanline = scanlineAtY(self, y);
     if (scanline == NULL && spanBytes > 0)
@@ -779,7 +779,8 @@ O2ImageRef O2ImageCreate(size_t width, size_t height, size_t bitsPerComponent,
                                           interpolate: shouldInterpolate
                                       renderingIntent: renderingIntent];
 
-    // On macOS 26.7.3 data that ends before the last row gives no image. A mask is made (O2ImageMaskCreate).
+    // On macOS 26.7.3 data without its last two rows gives no image, but a mask is made (O2ImageMaskCreate). Guesses: a
+    // last row without all its pixels counts as missing, and data of unknown length is not read to find out.
     if (image != NULL && O2DataProviderKnowsLength(dataProvider) && scanlineAtY(image, height - 1) == NULL) {
         [image release];
         return NULL;
