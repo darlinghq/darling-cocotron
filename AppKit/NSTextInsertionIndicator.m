@@ -13,6 +13,18 @@ static const NSTimeInterval blinkInterval = 0.5;
 
 @implementation NSTextInsertionIndicator
 
+- initWithFrame: (NSRect) frame {
+    if ((self = [super initWithFrame: frame]))
+        _automaticModeOptions = NSTextInsertionIndicatorAutomaticModeOptionsShowEffectsView;
+    return self;
+}
+
+- initWithCoder: (NSCoder *) coder {
+    if ((self = [super initWithCoder: coder]))
+        _automaticModeOptions = NSTextInsertionIndicatorAutomaticModeOptionsShowEffectsView;
+    return self;
+}
+
 - (void) dealloc {
     [_blinkTimer invalidate];
     [_color release];
