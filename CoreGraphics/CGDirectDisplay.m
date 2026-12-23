@@ -1398,13 +1398,13 @@ static NSMutableDictionary *gDisplayState;
 static NSObject *gDisplayStateLock;
 static pthread_once_t gDisplayStateOnce = PTHREAD_ONCE_INIT;
 
-static void restoreAllDisplayModes(void);
+static void restoreDisplayModesOnExit(void);
 
 static void createDisplayState(void) {
     gDisplayState = [[NSMutableDictionary alloc] init];
     gDisplayStateLock = [[NSObject alloc] init];
     // The modes this process changed go back when it exits.
-    atexit(restoreAllDisplayModes);
+    atexit(restoreDisplayModesOnExit);
 }
 
 static void initDisplayState(void) {
@@ -1457,35 +1457,105 @@ static CGError changeBackendMode(CGDirectDisplayID displayID, NSDictionary *mode
     return changed ? kCGErrorSuccess : kCGErrorFailure;
 }
 
-// Puts the display back in the mode it had before this process changed it.
-static void restoreDisplayMode(CGDirectDisplayID displayID) {
-    NSDictionary *original = nil;
+// Puts the display back in the mode it had before this process changed it. Unless permanent is set, that is the mode
+// the process configured for the login session (CGCompleteDisplayConfiguration), if it did.
+static void restoreDisplayMode(CGDirectDisplayID displayID, BOOL permanent) {
+    NSDictionary *target = nil;
     @synchronized(gDisplayStateLock) {
         NSMutableDictionary *state = [gDisplayState objectForKey: [NSNumber numberWithUnsignedInt: displayID]];
-        original = [[state objectForKey: @"original"] retain];
-        [state removeObjectForKey: @"original"];
+        target = permanent ? nil : [[state objectForKey: @"session"] retain];
+        if (target == nil) {
+            target = [[state objectForKey: @"original"] retain];
+            [state removeObjectForKey: @"original"];
+            [state removeObjectForKey: @"session"];
+        }
     }
-    if (original) {
-        changeBackendMode(displayID, original, NO);
-        [original release];
+    if (target) {
+        changeBackendMode(displayID, target, NO);
+        [target release];
     }
 }
 
-static void restoreAllDisplayModes(void) {
+static void restoreAllDisplayModes(BOOL permanent) {
     NSArray *ids;
     @synchronized(gDisplayStateLock) {
         ids = [[gDisplayState allKeys] copy];
     }
     for (NSNumber *key in ids)
-        restoreDisplayMode([key unsignedIntValue]);
+        restoreDisplayMode([key unsignedIntValue], permanent);
     [ids release];
+}
+
+static void restoreDisplayModesOnExit(void) {
+    restoreAllDisplayModes(NO);
 }
 
 // Puts every display back into the mode it had before this process changed it (the mode the user
 // configured). Nothing changes for a process that has not switched a display's mode.
 void CGRestorePermanentDisplayConfiguration(void) {
     initDisplayState();
-    restoreAllDisplayModes();
+    restoreAllDisplayModes(YES);
+}
+
+// Applies the modes of a display configuration transaction (CGDisplayModeRefs keyed by display ID, or NSNull for a
+// display that only has a change that needs nothing done). Every mode is checked before any is applied, and the
+// displays already switched are switched back when one fails.
+CGError CGDisplayApplyConfiguration(NSDictionary *changes, BOOL forSession) {
+    NSMutableDictionary *wanted = [NSMutableDictionary dictionary], *before = [NSMutableDictionary dictionary];
+    for (NSNumber *key in changes) {
+        NSArray *modes = backendModesForDisplay([key unsignedIntValue], NULL);
+        if (modes == nil)
+            return kCGErrorIllegalArgument;
+        id mode = [changes objectForKey: key];
+        if (mode != [NSNull null]) {
+            NSUInteger index = indexOfMode(modes, mode);
+            if (index == NSNotFound)
+                return kCGErrorIllegalArgument;
+            [wanted setObject: [modes objectAtIndex: index] forKey: key];
+        }
+        // nil when the backend does not list the current mode: that display cannot be switched back.
+        NSDictionary *current = [screenForDisplayID(activeScreens(NULL), [key unsignedIntValue]) currentModeDictionary];
+        if (current != nil)
+            [before setObject: current forKey: key];
+    }
+
+    NSMutableArray *switched = [NSMutableArray array];
+    for (NSNumber *key in wanted) {
+        CGError error = changeBackendMode([key unsignedIntValue], [wanted objectForKey: key], YES);
+        if (error != kCGErrorSuccess) {
+            for (NSNumber *done in switched) {
+                NSDictionary *was = [before objectForKey: done];
+                if (was != nil)
+                    changeBackendMode([done unsignedIntValue], was, NO);
+            }
+            return error;
+        }
+        [switched addObject: key];
+    }
+
+    if (forSession && [wanted count] > 0) {
+        initDisplayState();
+        @synchronized(gDisplayStateLock) {
+            for (NSNumber *key in wanted) {
+                // Only for a display this process has switched: else there is nothing to undo at exit, and putting
+                // the mode back would undo a change the user made since.
+                NSMutableDictionary *state = stateForDisplay([key unsignedIntValue]);
+                if ([state objectForKey: @"original"])
+                    [state setObject: [wanted objectForKey: key] forKey: @"session"];
+            }
+        }
+    }
+
+    // A completed change is reported also when it left the mode as it was (observed on macOS 26.7.3 for a new origin
+    // of the only display). GUESS: the same for a transaction that asks for the current mode.
+    for (NSNumber *key in changes) {
+        NSDictionary *mode = [wanted objectForKey: key];
+        if (mode == nil || sameBackendMode([before objectForKey: key], mode)) {
+            CGDisplayPostReconfiguration([key unsignedIntValue], kCGDisplayBeginConfigurationFlag);
+            CGDisplayPostReconfiguration([key unsignedIntValue], 0);
+        }
+    }
+    return kCGErrorSuccess;
 }
 
 // The mode must be one the display lists (as the dictionaries the legacy
@@ -1563,7 +1633,7 @@ CGError CGDisplayRelease(CGDirectDisplayID display) {
     }
     if (!known)
         return kCGErrorIllegalArgument;
-    restoreDisplayMode(display);
+    restoreDisplayMode(display, NO);
     return kCGErrorSuccess;
 }
 
@@ -1594,7 +1664,7 @@ CGError CGReleaseAllDisplays(void) {
         }
     }
     for (NSNumber *key in ids)
-        restoreDisplayMode([key unsignedIntValue]);
+        restoreDisplayMode([key unsignedIntValue], NO);
     [ids release];
     return any ? kCGErrorSuccess : kCGErrorFailure;
 }

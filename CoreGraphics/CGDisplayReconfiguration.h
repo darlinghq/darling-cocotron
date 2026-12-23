@@ -17,8 +17,13 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 #import <CoreGraphics/CGDisplayConfiguration.h>
+#import <Foundation/NSDictionary.h>
 
 // Calls every registered reconfiguration callback, on the calling thread, for
 // a change this process makes through CoreGraphics. Library-internal.
 __attribute__((visibility("hidden")))
 void CGDisplayPostReconfiguration(CGDirectDisplayID display, CGDisplayChangeSummaryFlags flags);
+
+// See CGDirectDisplay.m. Library-internal.
+__attribute__((visibility("hidden")))
+CGError CGDisplayApplyConfiguration(NSDictionary *changes, BOOL forSession);
