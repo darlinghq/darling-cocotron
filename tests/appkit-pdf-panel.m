@@ -1,7 +1,10 @@
+// CFLAGS: -DDARLING=1 -framework Foundation -framework AppKit
 // NSPDFPanel's members and the save panel it shows: confirmed and cancelled, without a window and as a sheet, and
 // with NSPDFPanelRequestsParentDirectory. The panel is confirmed with -ok: and -cancel:, without user interaction.
 // What Apple's documentation does not say is marked GUESS. Needs a display, and the desktop file chooser must be
 // off (DesktopFileChooser unset). No ARC.
+// The checks under DARLING need the save panel's contents or confirm it: on macOS 26.7.3 the former failed and
+// the confirmed panel timed out.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,6 +33,8 @@ static BOOL controllerDeallocated;
     BOOL _accessoryShown;
     NSView *_accessory;
     NSTextField *_typeInto;
+    NSViewController *_controller;
+    id _represented;
 }
 @end
 @implementation Presser
@@ -42,6 +47,7 @@ static BOOL controllerDeallocated;
     if (![panel isKindOfClass: [NSOpenPanel class]])
         _name = [[panel nameFieldStringValue] copy];
     _accessoryShown = _accessory != nil && [_accessory window] == panel;
+    _represented = [_controller representedObject];
     if (_typeInto != nil) {
         // leaves the field in editing
         [panel makeFirstResponder: _typeInto];
@@ -72,19 +78,25 @@ static void waitFor(const int *calls) {
 static NSInteger show(NSPDFPanel *panel, NSPDFInfo *info, Presser *presser) {
     __block int calls = 0;
     __block NSInteger result = -1;
+#ifdef DARLING
     __block BOOL detached = NO;
     NSView *accessory = presser->_accessory;
+#endif
 
     [presser performSelector: @selector(press) withObject: nil afterDelay: 0.5
                      inModes: @[NSModalPanelRunLoopMode, NSDefaultRunLoopMode]];
     [panel beginSheetWithPDFInfo: info modalForWindow: presser->_window completionHandler: ^(NSInteger response) {
         calls++;
         result = response;
+#ifdef DARLING
         detached = [accessory superview] == nil;
+#endif
     }];
     waitFor(&calls);
     CHECK(calls == 1, "the completion handler is called exactly once");
+#ifdef DARLING
     CHECK(detached, "the accessory view is out of the panel when the handler runs");
+#endif
     return result;
 }
 
@@ -104,7 +116,7 @@ int main(void) {
               "no accessory controller, and \"Untitled\" (documented)");
         CHECK(panel.options == 0, "GUESS: no options are set");
         CHECK(NSPDFPanelShowsPaperSize == 1 << 2 && NSPDFPanelShowsOrientation == 1 << 3 &&
-              NSPDFPanelRequestsParentDirectory == 1 << 24, "GUESS: option values");
+              NSPDFPanelRequestsParentDirectory == 1 << 24, "option values");
 
         NSViewController *accessory = [[NSViewController alloc] init];
         accessory.view = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 200, 40)] autorelease];
@@ -117,12 +129,15 @@ int main(void) {
 
         Presser *presser = [[Presser alloc] init];
         presser->_accessory = accessory.view;
+        presser->_controller = accessory;
         presser->_button = @selector(cancel:);
         CHECK(show(panel, info, presser) == NSModalResponseCancel, "GUESS: cancelled");
         CHECK(info.URL == nil, "a cancelled panel leaves the URL alone");
+        CHECK(accessory.representedObject != info, "QUIRK: the info is not the represented object afterwards");
+#ifdef DARLING
         CHECK([presser->_name isEqual: @"Report.pdf"], "the name field offers the default name");
         CHECK(presser->_accessoryShown, "the accessory view is in the panel");
-        CHECK(accessory.representedObject == info, "GUESS: the accessory controller represents the info");
+        CHECK(presser->_represented == info, "GUESS: the controller represents the info while the panel is up");
 
         presser->_button = @selector(ok:);
         CHECK(show(panel, info, presser) == NSModalResponseOK, "GUESS: saved");
@@ -153,6 +168,28 @@ int main(void) {
         CHECK(show(panel, info, presser) == NSModalResponseOK && [[field stringValue] isEqual: @"typed"],
               "text still being edited in the accessory view is kept");
         presser->_typeInto = nil;
+
+        // the handler shows the panel again as a sheet, with a second info
+        NSPDFInfo *second = [[infoClass alloc] init];
+        NSString *original = @"original";
+        accessory.representedObject = original;
+        presser->_button = @selector(cancel:);
+        __block int firstCalls = 0, secondCalls = 0;
+        [presser performSelector: @selector(press) withObject: nil afterDelay: 0.5
+                         inModes: @[NSModalPanelRunLoopMode, NSDefaultRunLoopMode]];
+        [panel beginSheetWithPDFInfo: info modalForWindow: window completionHandler: ^(NSInteger response) {
+            firstCalls++;
+            [presser performSelector: @selector(press) withObject: nil afterDelay: 0.5
+                             inModes: @[NSModalPanelRunLoopMode, NSDefaultRunLoopMode]];
+            [panel beginSheetWithPDFInfo: second modalForWindow: window completionHandler: ^(NSInteger again) {
+                secondCalls++;
+            }];
+        }];
+        waitFor(&secondCalls);
+        CHECK(firstCalls == 1 && secondCalls == 1, "a handler can show the panel again");
+        CHECK(presser->_represented == second, "the second info is the represented object while its sheet is up");
+        CHECK(accessory.representedObject == original, "the original represented object comes back");
+        presser->_button = @selector(ok:);
 
         panel.options = NSPDFPanelRequestsParentDirectory;
         info.URL = nil;
@@ -192,6 +229,7 @@ int main(void) {
         presser->_window = nil;
         void (^none)(NSInteger) = nil;
         [panel beginSheetWithPDFInfo: info modalForWindow: nil completionHandler: none];
+#endif
     }
     if (failures == 0)
         printf("PASS: NSPDFPanel\n");

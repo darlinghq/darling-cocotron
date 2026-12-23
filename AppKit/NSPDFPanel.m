@@ -49,7 +49,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #if __BLOCKS__
 // GUESS: the handler gets NSModalResponseOK or NSModalResponseCancel, and without a window the panel runs modally.
-// The accessoryController page says that the panel passes the NSPDFInfo to the controller.
 - (void) beginSheetWithPDFInfo: (NSPDFInfo *) pdfInfo
                 modalForWindow: (NSWindow *) docWindow
              completionHandler: (void (^)(NSInteger result)) completionHandler {
@@ -57,6 +56,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     // The application may drop this panel while the sheet is up. The controls of the accessory view do not retain
     // their target, so the handler's block holds the controller.
     NSViewController *controller = [[_accessoryController retain] autorelease];
+    id represented = [[[controller representedObject] retain] autorelease];
 
     if (_options & NSPDFPanelRequestsParentDirectory) {
         // The URL is the directory; the application appends the file names.
@@ -76,7 +76,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             [panel setNameFieldStringValue: [name stringByAppendingPathExtension: @"pdf"]];
     }
     if (controller != nil) {
-        // GUESS: the info is passed as the represented object, as NSPrintPanel passes its print info.
+        // QUIRK: the info is the represented object only while the panel is up. The accessoryController page says
+        // that the panel passes it to the controller, but on macOS 26.7.3 it was not the represented object after
+        // a cancelled panel. Only that was measured, about half a second after the handler. GUESS: it is there while
+        // the panel is up, and the earlier object is back when the handler runs, also after a confirmed panel.
+        // Test: tests/appkit-pdf-panel.m.
         [controller setRepresentedObject: pdfInfo];
         [panel setAccessoryView: [controller view]];
     }
@@ -88,7 +92,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                       [panel makeFirstResponder: nil];
                       // the panel is never released and would go on holding and observing the view
                       [panel setAccessoryView: nil];
-                      [controller self]; // the reference that keeps it until here
+                      // before the handler, which may show the panel again; this also keeps the controller until here
+                      [controller setRepresentedObject: represented];
                       if (completionHandler != nil)
                           completionHandler(response);
                   }];

@@ -28,13 +28,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @synthesize paperSize = _paperSize;
 @synthesize attributes = _attributes;
 
-// GUESS: the documentation gives no initial values. No URL, a visible extension, no tags, the shared print
-// info's paper size and orientation, and no attributes.
+// QUIRK: a hidden extension, no URL, tags or attributes, portrait and 612 x 792 points, whatever the shared print
+// info says. Not documented. Public-API programs on macOS 26.7.3 saw these values, the last two with the shared
+// print info in landscape and in portrait. GUESS: also where the paper of the locale is not
+// 612 x 792. Test: tests/appkit-pdf-info.m.
 - (instancetype) init {
     if ((self = [super init])) {
+        _fileExtensionHidden = YES;
         _tagNames = [NSArray new];
-        _paperSize = [[NSPrintInfo sharedPrintInfo] paperSize];
-        _orientation = (NSPaperOrientation) [[NSPrintInfo sharedPrintInfo] orientation];
+        _paperSize = NSMakeSize(612, 792);
+        _orientation = NSPaperOrientationPortrait;
         _attributes = [NSMutableDictionary new];
     }
     return self;

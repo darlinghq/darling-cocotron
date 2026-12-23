@@ -13,17 +13,18 @@ int main(void) {
 
     [[NSPrintInfo sharedPrintInfo] setOrientation: NSLandscapeOrientation];
     NSPDFInfo *turned = [[infoClass alloc] init];
-    EXPECT(turned.orientation == NSPaperOrientationLandscape, "GUESS: the orientation is the shared print info's");
+    EXPECT(turned.orientation == NSPaperOrientationPortrait && NSEqualSizes(turned.paperSize, NSMakeSize(612, 792)),
+           "QUIRK: a new info is portrait 612 x 792 when the shared print info is landscape");
     [[NSPrintInfo sharedPrintInfo] setOrientation: NSPortraitOrientation];
 
     NSPDFInfo *pdf = [[infoClass alloc] init];
-    EXPECT(pdf.URL == nil && !pdf.fileExtensionHidden && [pdf.tagNames count] == 0 &&
+    EXPECT(pdf.URL == nil && pdf.fileExtensionHidden && [pdf.tagNames count] == 0 &&
            pdf.orientation == NSPaperOrientationPortrait && [pdf.attributes count] == 0 &&
-           NSEqualSizes(pdf.paperSize, [[NSPrintInfo sharedPrintInfo] paperSize]), "GUESS: initial values");
+           NSEqualSizes(pdf.paperSize, NSMakeSize(612, 792)), "QUIRK: initial values");
 
     NSURL *url = [NSURL fileURLWithPath: @"/tmp/a.pdf"];
     pdf.URL = url;
-    pdf.fileExtensionHidden = YES;
+    pdf.fileExtensionHidden = NO;
     pdf.tagNames = @[ @"red", @"work" ];
     pdf.orientation = NSPaperOrientationLandscape;
     pdf.paperSize = NSMakeSize(595, 842);
@@ -34,7 +35,7 @@ int main(void) {
     EXPECT([copy.attributes isEqual: @{ @"k" : @"v" }], "GUESS: a copy has its own attributes");
     NSPDFInfo *decoded = [NSKeyedUnarchiver unarchiveObjectWithData: [NSKeyedArchiver archivedDataWithRootObject: copy]];
     for (NSPDFInfo *other in @[ copy, decoded ])
-        EXPECT([other.URL isEqual: url] && other.fileExtensionHidden && [other.tagNames isEqual: (@[ @"red", @"work" ])] &&
+        EXPECT([other.URL isEqual: url] && !other.fileExtensionHidden && [other.tagNames isEqual: (@[ @"red", @"work" ])] &&
                other.orientation == NSPaperOrientationLandscape && NSEqualSizes(other.paperSize, NSMakeSize(595, 842)) &&
                [other.attributes isEqual: @{ @"k" : @"v" }], "a copy and an archive keep every property");
 
@@ -46,7 +47,7 @@ int main(void) {
     EXPECT([[d objectForKey: @"k"] isEqual: @"v"], "the print info takes the attributes");
     EXPECT([[print jobDisposition] isEqual: NSPrintSaveJob] && [[d objectForKey: NSPrintJobSavingURL] isEqual: url] &&
            [[d objectForKey: NSPrintSavePath] isEqual: @"/tmp/a.pdf"] &&
-           [[d objectForKey: NSPrintJobSavingFileNameExtensionHidden] boolValue], "GUESS: a URL makes a save job");
+           [[d objectForKey: NSPrintJobSavingFileNameExtensionHidden] isEqual: @NO], "GUESS: a URL makes a save job");
 
     NSPrintInfo *unsaved = [[NSPrintInfo alloc] init];
     copy.URL = nil;

@@ -24,8 +24,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 NS_ASSUME_NONNULL_BEGIN
 
-// GUESS: the values are not in Apple's public documentation. They are those of GNUstep's public NSPDFPanel.h.
-// NOT TO BE MERGED before the values of NSPDFPanelOptions are confirmed on macOS.
+// The values are not in Apple's public documentation. They are those of GNUstep's public NSPDFPanel.h, and a
+// public-API test on macOS 26.7.3 confirmed them.
 typedef NS_OPTIONS(NSInteger, NSPDFPanelOptions) {
     NSPDFPanelShowsPaperSize = 1 << 2,
     NSPDFPanelShowsOrientation = 1 << 3,
