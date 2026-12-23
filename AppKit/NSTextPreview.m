@@ -21,7 +21,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @implementation NSTextPreview
 
-// GUESS: without candidate rectangles the array is empty; the documentation does not say.
 - (instancetype) initWithSnapshotImage: (CGImageRef) snapshotImage
                      presentationFrame: (NSRect) presentationFrame {
     return [self initWithSnapshotImage: snapshotImage
@@ -35,7 +34,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     if ((self = [super init])) {
         _previewImage = CGImageRetain(snapshotImage);
         _presentationFrame = presentationFrame;
-        _candidateRects = [candidateRects copy];
+        // QUIRK: no array or an empty one gives nil, and another array is kept, not copied, so later changes to
+        // it show. Not documented. A public-API program on macOS 26.7.3 saw all of this.
+        // Test: tests/appkit-text-preview.m.
+        if ([candidateRects count] > 0)
+            _candidateRects = [candidateRects retain];
     }
     return self;
 }
@@ -54,6 +57,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return _presentationFrame;
 }
 
+// The getter can return nil although it is declared nonnull, as on macOS.
 - (NSArray<NSValue *> *) candidateRects {
     return _candidateRects;
 }

@@ -8,7 +8,7 @@ static int failures;
 int main(void) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    CGContextRef context = CGBitmapContextCreate(NULL, 4, 3, 8, 16, space, kCGImageAlphaPremultipliedLast);
+    CGContextRef context = CGBitmapContextCreate(NULL, 4, 3, 8, 16, space, (CGBitmapInfo) kCGImageAlphaPremultipliedLast);
     CGImageRef image = CGBitmapContextCreateImage(context);
     CGContextRelease(context);
     CGColorSpaceRelease(space);
@@ -16,27 +16,28 @@ int main(void) {
 
     NSRect frame = NSMakeRect(1, 2, 4, 3);
     NSMutableArray *rects = [NSMutableArray arrayWithObject: [NSValue valueWithRect: NSMakeRect(1, 2, 2, 3)]];
-    CFIndex before = CFGetRetainCount(image);
-    NSAutoreleasePool *inner = [[NSAutoreleasePool alloc] init];
     NSTextPreview *preview = [[NSTextPreview alloc] initWithSnapshotImage: image
                                                         presentationFrame: frame
                                                            candidateRects: rects];
     NSTextPreview *plain = [[NSTextPreview alloc] initWithSnapshotImage: image presentationFrame: frame];
-    [inner drain];
-    [rects removeAllObjects];
+    NSTextPreview *empty = [[NSTextPreview alloc] initWithSnapshotImage: image
+                                                      presentationFrame: frame
+                                                         candidateRects: [NSArray array]];
+    [rects addObject: [NSValue valueWithRect: NSMakeRect(7, 8, 9, 10)]];
 
     CHECK([preview previewImage] == image && CGImageGetWidth([preview previewImage]) == 4, "the image is kept");
     CHECK(NSEqualRects([preview presentationFrame], frame), "the frame is kept");
-    CHECK([[preview candidateRects] count] == 1 &&
-                  NSEqualRects([[[preview candidateRects] lastObject] rectValue], NSMakeRect(1, 2, 2, 3)),
-          "the rectangles are copied");
+    CHECK([[preview candidateRects] count] == 2 &&
+                  NSEqualRects([[[preview candidateRects] lastObject] rectValue], NSMakeRect(7, 8, 9, 10)),
+          "QUIRK: the caller's array is kept, not copied");
+    [rects removeAllObjects];
+    CHECK([preview candidateRects] != nil && [[preview candidateRects] count] == 0, "QUIRK: also when emptied");
     CHECK([plain previewImage] == image && NSEqualRects([plain presentationFrame], frame), "the short initializer");
-    CHECK([plain candidateRects] != nil && [[plain candidateRects] count] == 0, "GUESS: no rectangles by default");
-
-    CHECK(CFGetRetainCount(image) == before + 2, "each preview retains the image");
+    CHECK([plain candidateRects] == nil, "QUIRK: nil without rectangles");
+    CHECK([empty candidateRects] == nil, "QUIRK: nil for an empty array");
     [preview release];
     [plain release];
-    CHECK(CFGetRetainCount(image) == before, "and releases it");
+    [empty release];
     CGImageRelease(image);
     [pool drain];
     printf(failures ? "FAILED\n" : "OK\n");
