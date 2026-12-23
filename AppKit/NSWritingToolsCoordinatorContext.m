@@ -46,8 +46,12 @@
     return _range;
 }
 
+// QUIRK: a new context answers the range it was created with, although Apple's page says the location
+// starts as NSNotFound. Evidence: black-box observation (tier 2) through the public API on macOS 26.7.3
+// (25G342), https://github.com/cristim/darling/actions/runs/51249785941. Test:
+// tests/appkit-writing-tools-context.m.
 - (NSRange) resolvedRange {
-    return NSMakeRange(NSNotFound, 0);
+    return _range;
 }
 
 - (NSUUID *) identifier {
