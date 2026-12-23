@@ -3,10 +3,10 @@
 // Documented: -[NSBitmapImageRep initWithCIImage:] makes a rep of the Core Image object's picture,
 // so its pixel size and colors are the ones of the image. The source images here are made from a
 // CGImage, with the pixels in R,G,B,A order and in B,G,R,A (32-bit little-endian, alpha first).
-// Darling's behaviour only, checked under DARLING: nil for a nil image and for +emptyImage. Apple documents an
-// exception for an image whose extent is not finite, which Darling does not raise.
+// Apple documents an exception for an image whose extent is not finite; macOS 10.14.4 and 26.7.3 raise
+// NSInternalInconsistencyException for +emptyImage and for a nil image.
 //
-// The test needs no display. Build: clang -DDARLING=1 -framework AppKit -framework QuartzCore
+// The test needs no display. Build: clang -framework AppKit -framework QuartzCore
 // appkit-bitmapimagerep-init-ciimage.m
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
@@ -79,11 +79,17 @@ int main(void) {
         checkRep(kCGImageAlphaPremultipliedLast, "RGBA");
         checkRep(kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little, "BGRA");
 
-#ifdef DARLING
-        CIImage *none = nil;
-        CHECK([[NSBitmapImageRep alloc] initWithCIImage: none] == nil, "nil image gave a rep");
-        CHECK([[NSBitmapImageRep alloc] initWithCIImage: [CIImage emptyImage]] == nil, "empty image gave a rep");
-#endif
+        CIImage *images[] = { nil, [CIImage emptyImage] };
+        for (int i = 0; i < 2; i++) {
+            NSString *raised = nil;
+            @try {
+                [[[NSBitmapImageRep alloc] initWithCIImage: images[i]] autorelease];
+            } @catch (NSException *exception) {
+                raised = [exception name];
+            }
+            CHECK([raised isEqualToString: NSInternalInconsistencyException], "%s image raised %s", i ? "empty" : "nil",
+                  raised ? [raised UTF8String] : "nothing");
+        }
     }
     if (failures == 0)
         printf("OK\n");

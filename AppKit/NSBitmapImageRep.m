@@ -607,9 +607,15 @@ static int64_t bytesForRow(int64_t bits, int64_t width) {
     return nil;
 }
 
-// GUESS: nil or an image without pixels gives nil. Apple documents an exception for an image whose extent is
-// not finite; it is not raised here.
+// Raises NSInternalInconsistencyException for nil and for an image whose extent is not finite (the null extent
+// of +emptyImage included), as macOS 10.14.4 and 26.7.3 do (black-box observation). An image with a finite
+// extent and no CGImage gives nil (Darling's own limit).
+// Test: tests/appkit-bitmapimagerep-init-ciimage.m
 - (instancetype) initWithCIImage: (CIImage *) ciImage {
+    NSParameterAssert(ciImage != nil);
+    CGRect extent = [ciImage extent];
+    NSParameterAssert(!CGRectIsNull(extent) && !CGRectIsInfinite(extent));
+
     CGImageRef image = [ciImage CGImage];
 
     if (image == NULL) {
