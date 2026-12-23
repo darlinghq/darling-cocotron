@@ -17,7 +17,7 @@ int main(void) {
 
     check(layer != NULL && CFGetTypeID(layer) == CGLayerGetTypeID(), "a layer has the type");
     check(image != NULL && CFGetTypeID(image) != CGLayerGetTypeID(), "an image does not");
-    check(CGLayerGetTypeID() != CGContextGetTypeID() && CGLayerGetTypeID() != CGColorSpaceGetTypeID(), "it is a separate type");
+    check(CGLayerGetTypeID() != CGFontGetTypeID() && CGLayerGetTypeID() != CGColorSpaceGetTypeID(), "it is a separate type");
 
     CGImageRelease(image);
     CGLayerRelease(layer);

@@ -39,6 +39,10 @@ static int64_t nowNanoseconds(void) {
     return (int64_t) now.tv_sec * 1000000000LL + now.tv_nsec;
 }
 
+static bool reservationEnded(const FadeRecord *record) {
+    return nowNanoseconds() >= record->expiry || (kill(record->owner, 0) != 0 && errno == ESRCH);
+}
+
 // Opens and locks the record, reads it into `record` (a fresh one when the file is new or damaged) and drops a
 // reservation that has ended. Returns the descriptor holding the lock, or -1.
 static int lockRecord(FadeRecord *record) {
@@ -55,8 +59,7 @@ static int lockRecord(FadeRecord *record) {
         memset(record, 0, sizeof *record);
         record->magic = FADE_MAGIC;
     }
-    if (record->heldToken != 0 &&
-        (nowNanoseconds() >= record->expiry || (kill(record->owner, 0) != 0 && errno == ESRCH)))
+    if (record->heldToken != 0 && reservationEnded(record))
         record->heldToken = 0;
     return fd;
 }
@@ -144,11 +147,16 @@ CGError CGReleaseDisplayFadeReservation(CGDisplayFadeReservationToken token) {
 // Observed on macOS 26.7.3: true for as long as the reservation is held, before, during and after a fade, and false
 // once it is released.
 boolean_t CGDisplayFadeOperationInProgress(void) {
-    FadeRecord record;
-    int fd = lockRecord(&record);
+    // Only reads: no file means that nothing was ever reserved.
+    int fd = open(FADE_PATH, O_RDONLY | O_CLOEXEC);
     if (fd < 0)
         return false;
-    boolean_t held = record.heldToken != 0;
-    unlockRecord(fd, &record);
+    int locked;
+    while ((locked = flock(fd, LOCK_SH)) != 0 && errno == EINTR)
+        ;
+    FadeRecord record;
+    boolean_t held = locked == 0 && pread(fd, &record, sizeof record, 0) == (ssize_t) sizeof record &&
+                     record.magic == FADE_MAGIC && record.heldToken != 0 && !reservationEnded(&record);
+    close(fd);
     return held;
 }
