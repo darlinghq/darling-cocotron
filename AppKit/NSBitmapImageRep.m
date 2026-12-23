@@ -517,28 +517,18 @@ static int64_t bytesForRow(int64_t bits, int64_t width) {
             length = available;
 
         // The planes use component order, with alpha first when
-        // _bitmapFormat says so (see -CGBitmapInfo). Big-endian
-        // premultiplied sources are already in that order.
+        // _bitmapFormat says so (see -CGBitmapInfo).
         BOOL alphaFirst = (_bitmapFormat & NSAlphaFirstBitmapFormat) != 0;
 
-        CGBitmapInfo alphaInfo = bitmapInfo & kCGBitmapAlphaInfoMask;
         CGBitmapInfo byteOrder = bitmapInfo & kCGBitmapByteOrderMask;
-
-        // The default byte order and the 32-bit big-endian one both mean
-        // component order for 8-bit samples.
         size_t imageBitsPerPixel = CGImageGetBitsPerPixel(NS_EXTRA(NSBitmapImageRep, self)->_cgImage);
+        size_t imageBitsPerComponent = CGImageGetBitsPerComponent(NS_EXTRA(NSBitmapImageRep, self)->_cgImage);
 
-        if (imageBitsPerPixel != 32) {
-            // Images without a padding byte (24 bit RGB, 8 bit gray) already have the
-            // layout of the planes
-            for (i = 0; i < length; i++)
-                NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i] = bytes[i];
-        } else if ((alphaInfo == kCGImageAlphaPremultipliedLast ||
-                    alphaInfo == kCGImageAlphaPremultipliedFirst ||
-                    alphaInfo == kCGImageAlphaNoneSkipLast ||
-                    alphaInfo == kCGImageAlphaNoneSkipFirst) &&
-                   (byteOrder == kCGBitmapByteOrderDefault ||
-                    byteOrder == kCGBitmapByteOrder32Big)) {
+        // Only 32-bit pixels of 8-bit samples in a little-endian order need reordering (Onyx2D draws
+        // 16-bit little-endian ones like 32-bit ones). In the other orders the bytes are in component
+        // order whatever the alpha info. Wider samples keep the image's byte order (see -CGBitmapInfo).
+        if (imageBitsPerPixel != 32 || imageBitsPerComponent != 8 ||
+            (byteOrder != kCGBitmapByteOrder32Little && byteOrder != kCGBitmapByteOrder16Little)) {
             for (i = 0; i < length; i++)
                 NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i] = bytes[i];
         } else {
