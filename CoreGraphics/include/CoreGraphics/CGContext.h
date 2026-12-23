@@ -383,6 +383,8 @@ COREGRAPHICS_EXPORT void
 CGContextDrawLayerInRect(CGContextRef context, CGRect rect, CGLayerRef layer);
 COREGRAPHICS_EXPORT void CGContextDrawPDFPage(CGContextRef context,
                                               CGPDFPageRef page);
+COREGRAPHICS_EXPORT void CGContextDrawPDFDocument(CGContextRef context, CGRect rect,
+                                                  CGPDFDocumentRef document, int page);
 
 COREGRAPHICS_EXPORT void CGContextFlush(CGContextRef context);
 COREGRAPHICS_EXPORT void CGContextSynchronize(CGContextRef context);

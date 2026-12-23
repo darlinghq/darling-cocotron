@@ -48,6 +48,20 @@ CGPDFPageRef CGPDFDocumentGetPage(CGPDFDocumentRef self, size_t pageNumber) {
     return (CGPDFPageRef)[self pageAtNumber: pageNumber];
 }
 
+// The deprecated per-page accessors of the document. Observed on Mac OS X 10.14.4 (i386): a page the document does not
+// have (0 or past the last) has a null media box and a rotation angle of 0.
+CGRect CGPDFDocumentGetMediaBox(CGPDFDocumentRef self, int pageNumber) {
+    CGPDFPageRef page = pageNumber > 0 ? CGPDFDocumentGetPage(self, (size_t) pageNumber) : NULL;
+
+    return page ? CGPDFPageGetBoxRect(page, kCGPDFMediaBox) : CGRectNull;
+}
+
+int CGPDFDocumentGetRotationAngle(CGPDFDocumentRef self, int pageNumber) {
+    CGPDFPageRef page = pageNumber > 0 ? CGPDFDocumentGetPage(self, (size_t) pageNumber) : NULL;
+
+    return page ? CGPDFPageGetRotationAngle(page) : 0;
+}
+
 CGPDFDictionaryRef CGPDFDocumentGetInfo(CGPDFDocumentRef self) {
     return (CGPDFDictionaryRef)[(O2PDFDocument *)self infoDictionary];
 }
