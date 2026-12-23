@@ -38,6 +38,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import "NSCellUndoManager.h"
 #import <AppKit/NSTextView.h>
+#import <AppKit/NSTextView+Placeholder.h>
 #import <Foundation/NSLocale.h>
 #import <Foundation/NSNumberFormatter.h>
 
@@ -1430,6 +1431,9 @@ static BOOL bindingValueIsTrue(id value) {
     if ([self respondsToSelector: @selector(backgroundColor)])
         [editor setBackgroundColor: [self performSelector: @selector
                                             (backgroundColor)]];
+    // The field editor is shared: it starts without the placeholder of the field it edited before.
+    if ([editor isKindOfClass: [NSTextView class]])
+        [(NSTextView *) editor _setPlaceholderForEmptyText: nil];
 
     return editor;
 }

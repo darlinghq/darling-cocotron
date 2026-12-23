@@ -57,6 +57,7 @@
 #import <Foundation/NSKeyedArchiver.h>
 
 #import "NSRulerMarker+NSTextExtensions.h"
+#import <AppKit/NSTextView+Placeholder.h>
 #import "NSUndoTextOperation.h"
 #import "NSKillRing-Private.h"
 #import <AppKit/NSPrivateConstants.h>
@@ -608,6 +609,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
     [NS_EXTRA(NSTextView, self)->_font release];
     [NS_EXTRA(NSTextView, self)->_textColor release];
     [NS_EXTRA(NSTextView, self)->_insertionPointColor release];
+    [NS_EXTRA(NSTextView, self)->_placeholderForEmptyText release];
     [NS_EXTRA(NSTextView, self)->_insertionPointTimer invalidate];
     [NS_EXTRA(NSTextView, self)->_insertionPointTimer release];
     [NS_EXTRA(NSTextView, self)->_selectedRanges release];
@@ -1149,6 +1151,9 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 }
 
 - (void) didChangeText {
+    // The placeholder comes and goes with the whole text, so all of it is drawn again.
+    if (NS_EXTRA(NSTextView, self)->_placeholderForEmptyText != nil)
+        [self setNeedsDisplay: YES];
     [[NSNotificationCenter defaultCenter]
             postNotificationName: NSTextDidChangeNotification
                           object: self];
@@ -3873,6 +3878,33 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     [super doCommandBySelector: selector];
 }
 
+- (NSAttributedString *) _placeholderForEmptyText {
+    return NS_EXTRA(NSTextView, self)->_placeholderForEmptyText;
+}
+
+- (void) _setPlaceholderForEmptyText: (NSAttributedString *) placeholder {
+    if (placeholder == NS_EXTRA(NSTextView, self)->_placeholderForEmptyText)
+        return;
+    [NS_EXTRA(NSTextView, self)->_placeholderForEmptyText release];
+    NS_EXTRA(NSTextView, self)->_placeholderForEmptyText = [placeholder copy];
+    if ([[self textStorage] length] == 0)
+        [self setNeedsDisplay: YES];
+}
+
+// Draws the placeholder where the first line of text starts, while there is no text.
+- (void) _drawPlaceholderForEmptyText {
+    NSAttributedString *placeholder = NS_EXTRA(NSTextView, self)->_placeholderForEmptyText;
+    if ([placeholder length] == 0 || [[self textStorage] length] > 0)
+        return;
+    NSPoint origin = [self textContainerOrigin];
+    CGFloat padding = [[self textContainer] lineFragmentPadding];
+    NSRect bounds = [self bounds];
+    NSRect textRect = NSMakeRect(origin.x + padding, origin.y,
+                                 MAX(0, NSMaxX(bounds) - origin.x - 2 * padding),
+                                 MAX(0, NSMaxY(bounds) - origin.y));
+    [placeholder drawWithRect: textRect options: NSStringDrawingUsesLineFragmentOrigin];
+}
+
 - (void) drawRect: (NSRect) rect {
     NSLayoutManager *layoutManager = [self layoutManager];
     NSPoint origin = [self textContainerOrigin];
@@ -3885,6 +3917,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         gRange = [layoutManager glyphRangeForTextContainer: [self textContainer]];
 
     [self drawViewBackgroundInRect: rect];
+    [self _drawPlaceholderForEmptyText];
     if (![self _drawTextWithTextLayoutManagerInRect: rect usingViewport: YES]) {
         [layoutManager drawBackgroundForGlyphRange: gRange atPoint: origin];
         [layoutManager drawGlyphsForGlyphRange: gRange atPoint: origin];
