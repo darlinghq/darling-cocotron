@@ -378,8 +378,8 @@ static NSInteger executableArchitectureAtPath(const char *path) {
 
 // The application of a process that LaunchServices just started. It need not have connected to the window system yet.
 // QUIRK: the identifier and URLs of a running application are there at once; one that already ended has process identifier -1.
-// Not documented. Evidence: black-box observation of launchApplicationAtURL:options:configuration:error: on macOS 26.7.3
-// (tier 2). Test: tests/appkit-workspace-launch-result.m (the identifier and URL; when an application ends is up to timing)
+// Not documented. Evidence: black-box observation of launchApplicationAtURL:options:configuration:error: on macOS 15.8.3
+// and 26.7.3 (tier 2). Test: tests/appkit-workspace-launch-result.m (the identifier and URL; when an application ends is up to timing)
 + (NSRunningApplication *) _applicationWithLaunchedProcess: (pid_t) pid {
     NSRunningApplication *application = [[[self alloc] _initWithProcessIdentifier: pid] autorelease];
 

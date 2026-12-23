@@ -2,7 +2,7 @@
 // What NSWorkspace returns for an application that starts but does not become a window system client (soon).
 // launchApplicationAtURL:options:configuration:error: returns the application at once, without an error.
 // openApplicationAtURL:configuration:completionHandler: reports it once it connected or ended.
-// Expected values: black-box observation on macOS 15.8.3 and 26.7.3 (the identifier and URL at once: 26.7.3); the times there were under 1 s for every
+// Expected values: black-box observation on macOS 15.8.3 and 26.7.3; the times there were under 1 s for every
 // synchronous launch, and 8 s and 20 s for an open of an application that connects or exits after that time.
 //
 // The program copies itself into .app bundles; the LaunchResultMode key of a bundle says how its copy behaves.
