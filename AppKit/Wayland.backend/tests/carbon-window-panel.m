@@ -13,7 +13,8 @@ int main(void)
 
 	Rect bounds = { 100, 100, 400, 580 };
 	WindowRef window = NULL;
-	OSStatus status = CreateNewWindow(kDocumentWindowClass, kWindowCloseBoxAttribute, &bounds, &window);
+	// A 64-bit program has compositing windows only: CreateNewWindow() refuses any other (errUnsupportedWindowAttributesForClass)
+	OSStatus status = CreateNewWindow(kDocumentWindowClass, kWindowCloseBoxAttribute | kWindowCompositingAttribute, &bounds, &window);
 	if (status != noErr) {
 		printf("FAIL: CreateNewWindow %d\n", (int)status);
 		return 1;
