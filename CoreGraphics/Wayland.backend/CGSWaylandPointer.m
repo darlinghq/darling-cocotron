@@ -602,6 +602,8 @@ static BOOL sProcessLastGlobalValid;
         if (window != nil && [window handleToplevelDecorationButton: code pressed: pressed serial: serial atPoint: _point])
             return;
     }
+    if (_focus != NULL && pressed)
+        [[_connection toplevelForSurface: _focus] keepModalWindowsInFront];
     if ([observer respondsToSelector: @selector(nativeConnectionPointerButton:pressed:serial:)] &&
         [observer nativeConnectionPointerButton: code pressed: pressed serial: serial])
         return;

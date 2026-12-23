@@ -543,6 +543,43 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
     }
 }
 
+// A compositor that knows no modal windows (wlroots ones, sway) puts the window the user clicks in front of the others,
+// its own children included, so a click on another window of the program hides the modal dialog, while the program takes
+// no clicks but the dialog's. A modal window is in front of every other window of its program: the modal windows are
+// mapped again after such a click, which puts them in front. Done after the event that reported it was handled, once for
+// a click that is reported both as a button press and as an activation. KWin (the plasma shell) keeps a child window in
+// front of its parent itself, and the UI layer orders its own windows.
+- (void) keepModalWindowsInFront {
+    CGSWindowWayland *clicked = [self subsurfaceRoot];
+    if (_modalRaisePending || clicked->_ui || clicked->_role != CGSWaylandRoleToplevel || !clicked->_shown ||
+        [clicked isModalLevel] || _waylandConnection->_plasmaShell != NULL)
+        return;
+    _modalRaisePending = YES;
+    [self performSelectorOnMainThread: @selector(mapModalWindowsInFront) withObject: nil waitUntilDone: NO];
+}
+
+- (void) mapModalWindowsInFront {
+    _modalRaisePending = NO;
+    NSArray *windows = [_waylandConnection copyAllWindows];
+    NSMutableArray *modals = [NSMutableArray array];
+    for (CGSWindow *candidate in windows) {
+        CGSWindowWayland *window = (CGSWindowWayland *) candidate;
+        if (!window->_ui && window->_role == CGSWaylandRoleToplevel && window->_shown && [window isModalLevel] &&
+            [window withContentsFunction: noContentsAction context: NULL]) {
+            // In the order they were shown in, so that the last shown one is in front again.
+            NSUInteger i = [modals count];
+            while (i > 0 && ((CGSWindowWayland *) [modals objectAtIndex: i - 1])->_rawShownOrder > window->_rawShownOrder)
+                i--;
+            [modals insertObject: window atIndex: i];
+        }
+    }
+    [windows release];
+    for (CGSWindowWayland *window in modals) {
+        [window orderWindow: kCGSOrderOut relativeTo: nil];
+        [window orderWindow: kCGSOrderIn relativeTo: nil];
+    }
+}
+
 // Where the window asked to be, for a compositor whose plasma shell lets a client say so; the other
 // compositors place a toplevel themselves. The window is also kept out of task lists when it is a
 // utility window.
@@ -1452,6 +1489,8 @@ static const CGFloat kTitleStripHeight = 22;
             _activated = activated;
             if (activated)
                 [self bumpOrder];
+            if (activated)
+                [self keepModalWindowsInFront];
             _CGSPostWindowEvent(activated ? kCGSWindowEventActivated : kCGSWindowEventDeactivated,
                                 self.windowId, CGRectNull);
         }
@@ -2799,10 +2838,10 @@ static const CGFloat kTitleStripHeight = 22;
                     [window updateLevelParent];
             [windows release];
         }
-        // A toplevel is mapped by its first committed buffer. A window that a program draws into
+        // A toplevel is mapped by its first committed buffer. A window that a program draws into (or has drawn into)
         // shows its contents, or a blank window while it has drawn none; the others appear when
         // their surface swaps.
-        if (_usesContents)
+        if (_usesContents || [self withContentsFunction: noContentsAction context: NULL])
             [self _showBlankContentsIfNone];
         if (restored) {
             // KWin takes the parent of a shown-again toplevel only when it changes
