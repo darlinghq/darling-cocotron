@@ -38,6 +38,7 @@ COREGRAPHICS_EXPORT CFArrayRef CGFontCopyTableTags(CGFontRef font);
 COREGRAPHICS_EXPORT CFTypeID CGFontGetTypeID(void);
 
 COREGRAPHICS_EXPORT CGFontRef CGFontCreateWithFontName(CFStringRef name);
+COREGRAPHICS_EXPORT CGFontRef CGFontCreateWithPlatformFont(void *platformFontReference); // Deprecated
 COREGRAPHICS_EXPORT CGFontRef CGFontRetain(CGFontRef self);
 COREGRAPHICS_EXPORT void CGFontRelease(CGFontRef self);
 
@@ -57,6 +58,10 @@ COREGRAPHICS_EXPORT size_t CGFontGetNumberOfGlyphs(CGFontRef self);
 COREGRAPHICS_EXPORT bool CGFontGetGlyphAdvances(CGFontRef self,
                                                 const CGGlyph *glyphs,
                                                 size_t count, int *advances);
+
+/* The bounding box of each of the glyphs, in glyph space units. False if the boxes cannot be retrieved. */
+COREGRAPHICS_EXPORT bool CGFontGetGlyphBBoxes(CGFontRef self, const CGGlyph *glyphs, size_t count,
+                                              CGRect *bboxes);
 
 COREGRAPHICS_EXPORT CGGlyph CGFontGetGlyphWithGlyphName(CGFontRef self,
                                                         CFStringRef name);

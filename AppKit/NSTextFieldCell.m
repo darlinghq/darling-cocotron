@@ -31,6 +31,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSStringDrawer.h>
 #import <AppKit/NSStringDrawing.h>
 #import <AppKit/NSTextFieldCell.h>
+#import <AppKit/NSTextView+Placeholder.h>
 #import <Foundation/NSKeyedArchiver.h>
 
 // NSActionCell's private flush of the field editor into the cell.
@@ -482,7 +483,7 @@ static BOOL drawsOpaqueBackground(NSTextFieldCell *cell) {
               delegate: (id) delegate
                  event: (NSEvent *) event
 {
-    frame = [self titleRectForBounds: frame];
+    frame = [self drawingRectForBounds: frame];
     [super editWithFrame: frame
                   inView: view
                   editor: editor
@@ -497,7 +498,7 @@ static BOOL drawsOpaqueBackground(NSTextFieldCell *cell) {
                    start: (NSInteger) location
                   length: (NSInteger) length
 {
-    frame = [self titleRectForBounds: frame];
+    frame = [self drawingRectForBounds: frame];
     [super selectWithFrame: frame
                     inView: view
                     editor: editor
@@ -506,23 +507,54 @@ static BOOL drawsOpaqueBackground(NSTextFieldCell *cell) {
                     length: length];
 }
 
+// The placeholder as it is drawn, or nil without one: an attributed placeholder as it is, a plain
+// one in the placeholder text color.
+- (NSAttributedString *) _placeholderToDrawWithValue: (NSAttributedString *) value {
+    id placeholder = NS_EXTRA(NSTextFieldCell, self)->_placeholder;
+    if ([placeholder length] == 0)
+        return nil;
+    if ([placeholder isKindOfClass: [NSAttributedString class]])
+        return placeholder;
+    if (![placeholder isKindOfClass: [NSString class]])
+        return nil;
+    NSMutableAttributedString *placeString = [[value mutableCopy] autorelease];
+    [[placeString mutableString] setString: placeholder];
+    [placeString addAttribute: NSForegroundColorAttributeName
+                        value: [NSColor placeholderTextColor]
+                        range: NSMakeRange(0, [placeString length])];
+    return placeString;
+}
+
+// While the field is edited, the field editor covers the cell; it shows the placeholder while
+// the text is empty, as the cell does.
+- (NSText *) setUpFieldEditorAttributes: (NSText *) editor {
+    editor = [super setUpFieldEditorAttributes: editor];
+    if ([editor isKindOfClass: [NSTextView class]]) {
+        NSMutableAttributedString *placeholder = [[[self _placeholderToDrawWithValue: [[[NSAttributedString alloc] init] autorelease]] mutableCopy] autorelease];
+        if (placeholder != nil && ![NS_EXTRA(NSTextFieldCell, self)->_placeholder isKindOfClass: [NSAttributedString class]]) {
+            // in the editor's font and alignment, where the text being typed appears
+            NSMutableParagraphStyle *style = [[[NSParagraphStyle defaultParagraphStyle] mutableCopy] autorelease];
+            [style setAlignment: [self alignment]];
+            [placeholder addAttribute: NSFontAttributeName value: [self font] range: NSMakeRange(0, [placeholder length])];
+            [placeholder addAttribute: NSParagraphStyleAttributeName value: style range: NSMakeRange(0, [placeholder length])];
+        }
+        [(NSTextView *) editor _setPlaceholderForEmptyText: placeholder];
+    }
+    return editor;
+}
+
 - (void) drawInteriorWithFrame: (NSRect) frame inView: (NSView *) control {
-    NSRect titleRect = [self titleRectForBounds: frame];
+    // Subclasses such as token field cells reserve interior space by overriding -drawingRectForBounds:
+    // without overriding -titleRectForBounds: (observed on macOS 26.1: -drawInteriorWithFrame:inView:,
+    // -editWithFrame:..., and -selectWithFrame:... call -drawingRectForBounds: and not -titleRectForBounds:).
+    NSRect titleRect = [self drawingRectForBounds: frame];
 
     NSAttributedString *drawValue = [self attributedStringValue];
 
-    if ([drawValue length] == 0 && [NS_EXTRA(NSTextFieldCell, self)->_placeholder length] > 0) {
-        if ([NS_EXTRA(NSTextFieldCell, self)->_placeholder isKindOfClass: [NSAttributedString class]])
-            drawValue = NS_EXTRA(NSTextFieldCell, self)->_placeholder;
-        else if ([NS_EXTRA(NSTextFieldCell, self)->_placeholder isKindOfClass: [NSString class]]) {
-            NSMutableAttributedString *placeString =
-                    [[drawValue mutableCopy] autorelease];
-            [[placeString mutableString] setString: NS_EXTRA(NSTextFieldCell, self)->_placeholder];
-            [placeString addAttribute: NSForegroundColorAttributeName
-                                value: [NSColor placeholderTextColor]
-                                range: NSMakeRange(0, [placeString length])];
-            drawValue = placeString;
-        }
+    if ([drawValue length] == 0) {
+        NSAttributedString *placeholder = [self _placeholderToDrawWithValue: drawValue];
+        if (placeholder != nil)
+            drawValue = placeholder;
     }
     NSInteger maximumLines = NS_EXTRA(NSTextFieldCell, self)->_maximumNumberOfLines;
     BOOL hidden = NO;
@@ -577,7 +609,7 @@ static BOOL drawsOpaqueBackground(NSTextFieldCell *cell) {
 }
 
 - (void) drawWithFrame: (NSRect) frame inView: (NSView *) control {
-    NSRect backRect = [self drawingRectForBounds: frame];
+    NSRect backRect = [self _valueRectForBounds: frame];
 
     _controlView = control;
 
@@ -610,7 +642,8 @@ static BOOL drawsOpaqueBackground(NSTextFieldCell *cell) {
 
     if ([self drawsBackground]) {
         if (!([self isBezeled] &&
-              [self bezelStyle] == NSTextFieldRoundedBezel)) {
+              [self bezelStyle] == NSTextFieldRoundedBezel) &&
+            !NSIsEmptyRect(backRect)) {
             NSColor *color = (_backgroundColor == nil) ? [NSColor controlColor]
                                                        : _backgroundColor;
 

@@ -24,7 +24,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSImageRep.h>
 #import <ApplicationServices/ApplicationServices.h>
 
-@class NSImageRep;
+@class CIImage, NSImageRep;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -165,6 +165,7 @@ typedef NS_ENUM(NSInteger, NSImageRepLoadStatus) {
 - (nullable instancetype) initWithData: (NSData *) data;
 - (nullable instancetype) initWithContentsOfFile: (NSString *) path;
 - (instancetype) initWithCGImage: (CGImageRef) cgImage;
+- (instancetype) initWithCIImage: (CIImage *) ciImage;
 
 - (int) incrementalLoadFromData: (NSData *) data complete: (BOOL) complete;
 

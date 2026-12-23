@@ -21,6 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <math.h>
 #import "NSCoder+AppKit.h"
 #import <AppKit/NSColor.h>
+#import <AppKit/NSColor_dynamic.h>
 #import <AppKit/NSCursor.h>
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSGraphics.h>

@@ -113,6 +113,9 @@ COREGRAPHICS_EXPORT CGColorSpaceRef CGColorSpaceCreateExtendedLinearized(CGColor
 COREGRAPHICS_EXPORT CGColorSpaceRef CGColorSpaceCreateCopyWithStandardRange(CGColorSpaceRef space);
 COREGRAPHICS_EXPORT bool CGColorSpaceUsesExtendedRange(CGColorSpaceRef space);
 
+// True if the space is RGB and covers more than 85% of the NTSC gamut (macOS 10.12, iOS 10).
+COREGRAPHICS_EXPORT bool CGColorSpaceIsWideGamutRGB(CGColorSpaceRef space);
+
 // True if the space uses a transfer function defined in ITU-R BT.2100 (PQ or HLG).
 COREGRAPHICS_EXPORT bool CGColorSpaceUsesITUR_2100TF(CGColorSpaceRef space);
 COREGRAPHICS_EXPORT bool CGColorSpaceIsHLGBased(CGColorSpaceRef space);

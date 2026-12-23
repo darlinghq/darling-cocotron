@@ -80,6 +80,10 @@ O2ImageDestinationCreateWithDataConsumer(O2DataConsumerRef dataConsumer,
                                          CFStringRef type, size_t imageCount,
                                          CFDictionaryRef options)
 {
+    // No destination for an unknown type, as on macOS 26.7.3
+    if (fileTypeForUTI(type) == O2ImageFileUnknown)
+        return NULL;
+
     O2ImageDestinationRef self =
             NSAllocateObject([O2ImageDestination class], 0, NULL);
 
@@ -146,7 +150,12 @@ void O2ImageDestinationSetProperties(O2ImageDestinationRef self,
 void O2ImageDestinationAddImage(O2ImageDestinationRef self, O2ImageRef image,
                                 CFDictionaryRef properties)
 {
+    // A NULL image counts as none, as on macOS: the BMP and GIF encoders would write nothing for it
+    if (self == NULL || image == NULL)
+        return;
+
     self->_imageCount--;
+    self->_hasImage = YES;
 
     switch (self->_type) {
 
@@ -193,7 +202,14 @@ void O2ImageDestinationAddImageFromSource(O2ImageDestinationRef self,
 }
 
 bool O2ImageDestinationFinalize(O2ImageDestinationRef self) {
-    switch (self->_type) {
+    if (self == NULL)
+        return false;
+
+    // A type without an encoder, such as JPEG 2000, was never written, and a file needs an image.
+    bool written = self->_encoder != NULL && self->_hasImage;
+
+    // Without an encoder, as on a second call, there is none to end or free.
+    switch (self->_encoder != NULL ? self->_type : O2ImageFileUnknown) {
 
     case O2ImageFileUnknown:
         break;
@@ -222,6 +238,7 @@ bool O2ImageDestinationFinalize(O2ImageDestinationRef self) {
         break;
 
     case O2ImageFilePNG:
+        written = written && !((O2PNGEncoderRef) self->_encoder)->_failed;
         O2PNGEncoderDealloc(self->_encoder);
         self->_encoder = NULL;
         break;
@@ -236,7 +253,7 @@ bool O2ImageDestinationFinalize(O2ImageDestinationRef self) {
         CFRelease(self->_options);
     self->_options = NULL;
 
-    return TRUE;
+    return written;
 }
 
 @end

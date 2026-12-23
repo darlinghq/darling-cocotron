@@ -21,6 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSKeyValueBinding/NSKVOBinder.h"
 #import "NSKeyValueBinding/NSMultipleValueBinder.h"
 #import <AppKit/AppKit.h>
+#import <AppKit/NSColor_dynamic.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSTableCornerView.h>
 #import <AppKit/NSTableCellView.h>
@@ -1664,11 +1665,15 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     }
 }
 
+// As a user action it changes nothing where multiple selection is not allowed,
+// and it asks the delegate.
 - (void) selectAll: sender {
-    [self selectRowIndexes: [NSIndexSet
-                                    indexSetWithIndexesInRange:
-                                            NSMakeRange(0, [self numberOfRows])]
-            byExtendingSelection: NO];
+    if (![self allowsMultipleSelection] || ![self delegateSelectionShouldChange])
+        return;
+    [self _userSelectRowIndexes: [NSIndexSet
+                                         indexSetWithIndexesInRange:
+                                                 NSMakeRange(0, [self numberOfRows])]
+           byExtendingSelection: NO];
 }
 
 - (void) deselectAll: sender {
@@ -2749,17 +2754,14 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
         return result != nil ? result : [NSIndexSet indexSet];
     }
 
-    if ([_delegate respondsToSelector: @selector(tableView:shouldSelectRow:)]) {
-        NSMutableIndexSet *allowed = [[proposed mutableCopy] autorelease];
+    // NSOutlineView overrides delegateShouldSelectRow: to ask about the item
+    NSMutableIndexSet *allowed = [[proposed mutableCopy] autorelease];
 
-        for (NSUInteger row = [proposed firstIndex]; row != NSNotFound; row = [proposed indexGreaterThanIndex: row]) {
-            if (![_delegate tableView: self shouldSelectRow: row])
-                [allowed removeIndex: row];
-        }
-        return allowed;
+    for (NSUInteger row = [proposed firstIndex]; row != NSNotFound; row = [proposed indexGreaterThanIndex: row]) {
+        if (![self delegateShouldSelectRow: row])
+            [allowed removeIndex: row];
     }
-
-    return proposed;
+    return allowed;
 }
 
 - (BOOL) _userSelectRowIndexes: (NSIndexSet *) indexes byExtendingSelection: (BOOL) extend {
@@ -3389,7 +3391,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 }
 
 - (NSString *) description {
-    return [NSString stringWithFormat: @"<%@ %0x08lx tableColumns: %@>",
+    return [NSString stringWithFormat: @"<%@ %p tableColumns: %@>",
                                        [self class], self, _tableColumns];
 }
 

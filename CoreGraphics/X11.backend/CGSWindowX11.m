@@ -26,6 +26,7 @@
 #import "X11OpaqueRegion.h"
 #import "X11RoundedShape.h"
 #import "X11InputShape.h"
+#import "X11Image.h"
 #import "X11InvisibleWindow.h"
 #import "X11Fullscreen.h"
 #import "X11WindowManager.h"
@@ -34,6 +35,7 @@
 #import <Foundation/NSData.h>
 #import <Foundation/NSThread.h>
 #import <Foundation/NSProcessInfo.h>
+#import <CoreGraphics/CGSNativeConnection.h>
 #import <X11/Xutil.h>
 #import <X11/Xatom.h>
 #import <X11/extensions/shape.h>
@@ -320,6 +322,7 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 		case kCGSOrderOut:
 			XUnmapWindow(_display, _window);
 			_toplevelShown = NO;
+			[self _cgsWindowShownChanged: NO];
 			if (_holdsMenuInput)
 				[(CGSConnectionX11*) _connection menuWindowHidden: self];
 			if (_toplevel)
@@ -337,6 +340,7 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 			XMapWindow(_display, _window);
 			[self _keepDesktopWindowBelow];
 			_toplevelShown = YES;
+			[self _cgsWindowShownChanged: YES];
 			_miniaturizedKnown = NO;
 			if (_holdsMenuInput)
 				[(CGSConnectionX11*) _connection menuWindowShown: self];
@@ -350,6 +354,7 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 			// pointer on the window once it is announced, so it must be
 			// mapped on the server by then.
 			XSync(_display, False);
+			[self _cgsWindowShownChanged: YES];
 			if (_displayOverlay)
 				[self _displayOverlayShown];
 			if (_holdsMenuInput)
@@ -442,12 +447,29 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 	// are those of the new frame, set before the request: a window manager keeps a managed window within the hints it
 	// has, so the old ones would hold a window that changes its size at the old size.
 	[self _setSizeHintsForFrame: frame];
+	// The window has the size asked for at once, as far as the program is concerned: it draws for that size before the window
+	// manager has resized the window, and what it draws must be in the contents when the window gets there
+	CGRect before;
+	if ([self getRect: &before] == kCGSErrorSuccess)
+	{
+		_sizeAsked = CGSizeMake(lround(frame.size.width), lround(frame.size.height));
+		_sizeBeforeAsked = before.size;
+		_resizePending = !CGSizeEqualToSize(_sizeAsked, _sizeBeforeAsked);
+	}
 	XMoveResizeWindow(_display, _window, lround(frame.origin.x), lround(frame.origin.y),
 		lround(frame.size.width), lround(frame.size.height));
 	// The server needs the request before the contents are put on the resized window
 	XSync(_display, False);
-	[self resizeContentsTo: frame.size];
+	[self resizeContentsTo: [self contentsSizeForWindowSize: frame.size]];
 	return kCGSErrorSuccess;
+}
+
+// While a resize is pending the contents are as large as both sizes: what is drawn for either of them is kept
+-(CGSize) contentsSizeForWindowSize:(CGSize) size
+{
+	if (!_resizePending)
+		return size;
+	return CGSizeMake(fmax(size.width, _sizeAsked.width), fmax(size.height, _sizeAsked.height));
 }
 
 -(CGError) getRect:(CGRect*) outRect
@@ -550,7 +572,7 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 
 	// The pixels belong to the window's contents
 	image->data = NULL;
-	XDestroyImage(image);
+	X11DestroyImage(image);
 	XFlush(_display);
 }
 
@@ -596,7 +618,7 @@ static void presentContents(const void* bytes, size_t rowBytes, CGSize size, voi
 	putImage(_display, _window, _gc, image, part);
 	// The pixels are the caller's
 	image->data = NULL;
-	XDestroyImage(image);
+	X11DestroyImage(image);
 	XFlush(_display);
 	return YES;
 }
@@ -694,7 +716,11 @@ static int ignoreBadWindow(Display* display, XErrorEvent* errorEvent)
 	CGRect frame;
 	if ([self getRect: &frame] != kCGSErrorSuccess)
 		return;
-	[self resizeContentsTo: frame.size];
+	// Another size than before the request is the window manager's answer to it, whether or not it is the size asked for. A
+	// configure that leaves the size as it was (a move, a change of the window's frame) may come before that answer.
+	if (_resizePending && !CGSizeEqualToSize(frame.size, _sizeBeforeAsked))
+		_resizePending = NO;
+	[self resizeContentsTo: [self contentsSizeForWindowSize: frame.size]];
 	_CGSPostWindowEvent(kCGSWindowEventBounds, self.windowId, frame);
 }
 
@@ -753,6 +779,90 @@ static int ignoreBadWindow(Display* display, XErrorEvent* errorEvent)
 	}
 }
 
+// The levels of modal dialogs and sheets: above the floating windows, below the menu bar.
+-(BOOL) _isModalLevel
+{
+	return _level >= kCGModalPanelWindowLevel && _level < kCGMainMenuWindowLevel;
+}
+
+// Whether the window of the CGS layer floats, without being a modal one.
+-(BOOL) _isFloatingCGSWindow
+{
+	return !_toplevel && ![self _isModalLevel] &&
+		((_styleFlags & kCGSWindowStyleFloating) != 0 ||
+			(_level > kCGNormalWindowLevel && _level < kCGMainMenuWindowLevel));
+}
+
+// A modal dialog or sheet is in front of the floating windows of its program (the levels of NSWindowLevel). The window
+// manager stacks them: the dialog is a transient for the floating window shown last, which is above the other ones.
+-(void) _updateModalRelations
+{
+	NSArray* windows = [_x11Connection copyAllWindows];
+	CGSWindowX11* floating = nil;
+	for (CGSWindowX11* window in windows)
+		if ([window isKindOfClass: [CGSWindowX11 class]] && window->_toplevelShown && [window _isFloatingCGSWindow] &&
+			(floating == nil || window->_shownSerial > floating->_shownSerial))
+			floating = window;
+	for (CGSWindowX11* window in windows)
+		if ([window isKindOfClass: [CGSWindowX11 class]] && !window->_toplevel && [window _isModalLevel])
+		{
+			if (floating != nil)
+				XSetTransientForHint(_display, window->_window, floating->_window);
+			else
+				XDeleteProperty(_display, window->_window, XA_WM_TRANSIENT_FOR);
+		}
+	[windows release];
+}
+
+// The window of the CGS layer was shown or hidden.
+-(void) _cgsWindowShownChanged: (BOOL) shown
+{
+	static unsigned long serial;
+	if (_toplevel)
+		return;
+	if (shown)
+		_shownSerial = ++serial;
+	[self _updateModalRelations];
+	XFlush(_display);
+}
+
+// A window that floats over the others does not take the keyboard focus by being shown (ordering a window does not make it
+// the key window): the user time 0 tells the window manager (EWMH _NET_WM_USER_TIME). A click still gives it the focus.
+-(void) _updateFocusOnShow
+{
+	Atom userTime = XInternAtom(_display, "_NET_WM_USER_TIME", False);
+	if ([self _isFloatingCGSWindow])
+	{
+		unsigned long zero = 0;
+		XChangeProperty(_display, _window, userTime, XA_CARDINAL, 32, PropModeReplace, (const unsigned char*) &zero, 1);
+	}
+	else
+		XDeleteProperty(_display, _window, userTime);
+}
+
+// A window of a modal level is kept above, as a floating one is. Windows of the UI layer say what they belong to with
+// -setToplevelHints: instead.
+-(CGError) setLevel:(CGWindowLevel) level
+{
+	BOOL wasModal = [self _isModalLevel];
+	BOOL wasFloating = [self _isFloatingCGSWindow];
+	CGError result = [super setLevel: level];
+	BOOL modal = [self _isModalLevel];
+	if (_toplevel || (modal == wasModal && wasFloating == [self _isFloatingCGSWindow]))
+		return result;
+
+	[self _updateFocusOnShow];
+	if (modal != wasModal)
+	{
+		if (!modal)
+			XDeleteProperty(_display, _window, XA_WM_TRANSIENT_FOR);
+		[self _setNetWmState: XInternAtom(_display, "_NET_WM_STATE_ABOVE", False)
+			on: modal || (_styleFlags & kCGSWindowStyleFloating) != 0];
+	}
+	[self _updateModalRelations];
+	return result;
+}
+
 -(CGError) setStyle:(uint32_t) styleFlags
 {
 	uint32_t previous = _styleFlags;
@@ -760,8 +870,12 @@ static int ignoreBadWindow(Display* display, XErrorEvent* errorEvent)
 	[super setStyle: styleFlags];
 
 	if (changed & kCGSWindowStyleFloating)
+	{
 		[self _setNetWmState: XInternAtom(_display, "_NET_WM_STATE_ABOVE", False)
-			on: (styleFlags & kCGSWindowStyleFloating) != 0];
+			on: (styleFlags & kCGSWindowStyleFloating) != 0 || [self _isModalLevel]];
+		if (!_toplevel)
+			[self _updateFocusOnShow];
+	}
 
 	if (changed & kCGSWindowStyleUtility)
 	{
@@ -1167,7 +1281,8 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 // opaque), which a compositing window manager applies.
 -(CGError) setToplevelAlpha:(CGFloat) alpha
 {
-	if (!_toplevel)
+	// Every CGS window is a child of the root window, whether or not the UI layer made it
+	if (_window == None)
 		return kCGErrorIllegalArgument;
 
 	Atom opacity = XInternAtom(_display, "_NET_WM_WINDOW_OPACITY", False);

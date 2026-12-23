@@ -30,6 +30,7 @@
 #import <IOKit/graphics/IOGraphicsLib.h>
 #import <IOKit/graphics/IOGraphicsTypes.h>
 #include <dlfcn.h>
+#include <elfcalls.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -37,6 +38,8 @@
 #if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
 #include <screen_capture_backend.h>
 #endif
+
+extern struct elf_calls *_elfcalls;
 
 // not sure what type or value this has
 unsigned int kCGDisplayPixelHeight = 8200;
@@ -353,6 +356,22 @@ CGError _CGSDisplayGetLogicalOrigin(CGDirectDisplayID display, CGPoint *origin) 
     return kCGErrorSuccess;
 }
 
+CGError _CGSDisplayGetLogicalFrameOffset(CGDirectDisplayID display, CGPoint *offset) {
+    CGDirectDisplayID logical;
+    CGSize size;
+    CGPoint where;
+    if (!copyLogicalScreen(&logical, &size, &where) || logical != display)
+        return kCGErrorNoneAvailable;
+    BOOL connected;
+    NSArray<CGSScreen *> *screens = windowSystemScreens(&connected);
+    if ([screens count] == 0)
+        return kCGErrorInvalidConnection;
+    CGRect real = [[screens objectAtIndex: 0] bounds];
+    if (offset != NULL)
+        *offset = CGPointMake(where.x - real.origin.x, real.origin.y + real.size.height - (where.y + size.height));
+    return kCGErrorSuccess;
+}
+
 static CGSScreen *screenForDisplayID(NSArray<CGSScreen *> *screens,
                                      CGDirectDisplayID displayID)
 {
@@ -621,17 +640,28 @@ Boolean CGDisplayIsMain(CGDirectDisplayID display) {
     return display != kCGNullDirectDisplay && display == CGMainDisplayID();
 }
 
-// A display is active when it is drawable, that is in CGGetActiveDisplayList().
-boolean_t CGDisplayIsActive(CGDirectDisplayID display) {
-    CGDirectDisplayID active[32];
+static boolean_t displayInList(CGDirectDisplayID display,
+                               CGError (*list)(uint32_t, CGDirectDisplayID *, uint32_t *)) {
+    CGDirectDisplayID displays[32];
     uint32_t count = 0;
-    if (display == kCGNullDirectDisplay || CGGetActiveDisplayList(32, active, &count) != kCGErrorSuccess)
+    if (display == kCGNullDirectDisplay || list(32, displays, &count) != kCGErrorSuccess)
         return false;
     for (uint32_t i = 0; i < count; i++) {
-        if (active[i] == display)
+        if (displays[i] == display)
             return true;
     }
     return false;
+}
+
+// A display is active when it is drawable, that is in CGGetActiveDisplayList().
+boolean_t CGDisplayIsActive(CGDirectDisplayID display) {
+    return displayInList(display, CGGetActiveDisplayList);
+}
+
+// A display is online when it is connected, whether or not it is drawable.
+// https://developer.apple.com/documentation/coregraphics/1454963-cgdisplayisonline
+boolean_t CGDisplayIsOnline(CGDirectDisplayID display) {
+    return displayInList(display, CGGetOnlineDisplayList);
 }
 
 uint32_t CGDisplayUnitNumber(CGDirectDisplayID display) {
@@ -646,6 +676,33 @@ CGDirectDisplayID CGDisplayMirrorsDisplay(CGDirectDisplayID display) {
     // STUB!
     // TODO: Get this from XRandR
     return kCGNullDirectDisplay;
+}
+
+// Displays here are neither mirrored in hardware nor run in stereo.
+// QUIRK: for an ID that is no display the three queries answer -1 (all bits set, so true) and CGDisplayPrimaryDisplay
+// gives 0xffffffff, but 0 for the null display. Not documented. Evidence: black-box observation on macOS 26.7.3
+// (tier 2). Test: tests/coregraphics-display-configuration.c.
+// GUESS: the null display answers the queries like any other ID that is no display.
+static boolean_t falseForDisplay(CGDirectDisplayID display) {
+    return screenForDisplayID(activeScreens(NULL), display) != nil ? 0 : (boolean_t) -1;
+}
+
+boolean_t CGDisplayIsAlwaysInMirrorSet(CGDirectDisplayID display) {
+    return falseForDisplay(display);
+}
+
+boolean_t CGDisplayIsInHWMirrorSet(CGDirectDisplayID display) {
+    return falseForDisplay(display);
+}
+
+boolean_t CGDisplayIsStereo(CGDirectDisplayID display) {
+    return falseForDisplay(display);
+}
+
+CGDirectDisplayID CGDisplayPrimaryDisplay(CGDirectDisplayID display) {
+    if (display == kCGNullDirectDisplay || falseForDisplay(display) == 0)
+        return display;
+    return (CGDirectDisplayID) -1;
 }
 
 // NULL for a display that does not exist, as on macOS 10.14.4 and 26.7.3 (observed through the public API;
@@ -677,6 +734,21 @@ CGDisplayModeRef CGDisplayModeRetain(CGDisplayModeRef mode) {
     if (mode)
         CFRetain(mode);
     return mode;
+}
+
+// The documentation calls this I/O Kit's mode ID. The window systems here have no such number, so it is made from what
+// tells the modes of a display apart: it is the same in every run, and never 0, which a program can use for "no mode".
+int32_t CGDisplayModeGetIODisplayModeID(CGDisplayModeRef mode) {
+    if (mode == NULL)
+        return 0;
+    NSString *keys[] = {@"Width", @"Height", @"PixelWidth", @"PixelHeight", @"Depth", @"RefreshRate"};
+    uint32_t hash = 2166136261u; // FNV-1a, one word per property
+    for (size_t i = 0; i < sizeof keys / sizeof *keys; i++) {
+        double value = [[(NSDictionary *) mode objectForKey: keys[i]] doubleValue];
+        hash = (hash ^ (uint32_t) llround(value * 100)) * 16777619u;
+    }
+    hash &= INT32_MAX;
+    return hash != 0 ? (int32_t) hash : 1;
 }
 
 size_t CGDisplayModeGetHeight(CGDisplayModeRef mode) {
@@ -1420,18 +1492,13 @@ static NSMutableDictionary *gDisplayState;
 static NSObject *gDisplayStateLock;
 static pthread_once_t gDisplayStateOnce = PTHREAD_ONCE_INIT;
 
-static void restoreAllDisplayModes(BOOL restoreDepth);
-
-// The framebuffer depth is per process and goes with it, so only the mode is put back at exit.
-static void restoreAllDisplayModesAtExit(void) {
-    restoreAllDisplayModes(NO);
-}
+static void restoreDisplayModesOnExit(void);
 
 static void createDisplayState(void) {
     gDisplayState = [[NSMutableDictionary alloc] init];
     gDisplayStateLock = [[NSObject alloc] init];
     // The modes this process changed go back when it exits.
-    atexit(restoreAllDisplayModesAtExit);
+    atexit(restoreDisplayModesOnExit);
 }
 
 static void initDisplayState(void) {
@@ -1496,7 +1563,8 @@ static CGError changeBackendMode(CGDirectDisplayID displayID, NSDictionary *mode
         if (remember) {
             @synchronized(gDisplayStateLock) {
                 NSMutableDictionary *state = stateForDisplay(displayID);
-                if (![state objectForKey: @"original"]) {
+                // before is nil when the backend does not list the mode the display was in: there is none to go back to.
+                if (before != nil && ![state objectForKey: @"original"]) {
                     [state setObject: before forKey: @"original"];
                     [state setObject: [NSNumber numberWithUnsignedInt: beforeDepth] forKey: @"originalDepth"];
                 }
@@ -1507,40 +1575,128 @@ static CGError changeBackendMode(CGDirectDisplayID displayID, NSDictionary *mode
     return changed ? kCGErrorSuccess : kCGErrorFailure;
 }
 
-// Puts the display back in the mode it had before this process changed it, and with restoreDepth the framebuffer depth too.
-static void restoreDisplayMode(CGDirectDisplayID displayID, BOOL restoreDepth) {
-    NSDictionary *original = nil;
-    uint32_t originalDepth = KEEP_FRAMEBUFFER_DEPTH;
+// Puts the display back in the mode it had before this process changed it. Unless permanent is set, that is the mode
+// the process configured for the login session (CGCompleteDisplayConfiguration), if it did. With restoreDepth, the
+// framebuffer depth is put back too.
+static void restoreDisplayMode(CGDirectDisplayID displayID, BOOL permanent, BOOL restoreDepth) {
+    NSDictionary *target = nil;
+    uint32_t targetDepth = KEEP_FRAMEBUFFER_DEPTH;
     @synchronized(gDisplayStateLock) {
         NSMutableDictionary *state = [gDisplayState objectForKey: [NSNumber numberWithUnsignedInt: displayID]];
-        original = [[state objectForKey: @"original"] retain];
-        // A depth QuickDraw set since the switch is not this process's switch to undo.
-        if (restoreDepth && original && [[state objectForKey: @"depthFromSwitch"] boolValue])
-            originalDepth = [[state objectForKey: @"originalDepth"] unsignedIntValue];
-        [state removeObjectForKey: @"original"];
-        [state removeObjectForKey: @"originalDepth"];
+        target = permanent ? nil : [[state objectForKey: @"session"] retain];
+        if (target != nil) {
+            NSNumber *sessionDepth = [state objectForKey: @"sessionDepth"];
+            if (restoreDepth && [[state objectForKey: @"depthFromSwitch"] boolValue] && sessionDepth != nil)
+                targetDepth = [sessionDepth unsignedIntValue];
+        } else {
+            target = [[state objectForKey: @"original"] retain];
+            // A depth QuickDraw set since the switch is not this process's switch to undo.
+            if (restoreDepth && target && [[state objectForKey: @"depthFromSwitch"] boolValue])
+                targetDepth = [[state objectForKey: @"originalDepth"] unsignedIntValue];
+            [state removeObjectForKey: @"original"];
+            [state removeObjectForKey: @"originalDepth"];
+            [state removeObjectForKey: @"session"];
+            [state removeObjectForKey: @"sessionDepth"];
+        }
     }
-    if (original) {
-        changeBackendMode(displayID, original, originalDepth, NO);
-        [original release];
+    if (target) {
+        changeBackendMode(displayID, target, targetDepth, NO);
+        [target release];
     }
 }
 
-static void restoreAllDisplayModes(BOOL restoreDepth) {
+static void restoreAllDisplayModes(BOOL permanent, BOOL restoreDepth) {
     NSArray *ids;
     @synchronized(gDisplayStateLock) {
         ids = [[gDisplayState allKeys] copy];
     }
     for (NSNumber *key in ids)
-        restoreDisplayMode([key unsignedIntValue], restoreDepth);
+        restoreDisplayMode([key unsignedIntValue], permanent, restoreDepth);
     [ids release];
+}
+
+static void restoreDisplayModesOnExit(void) {
+    restoreAllDisplayModes(NO, NO);
 }
 
 // Puts every display back into the mode it had before this process changed it (the mode the user
 // configured). Nothing changes for a process that has not switched a display's mode.
 void CGRestorePermanentDisplayConfiguration(void) {
     initDisplayState();
-    restoreAllDisplayModes(YES);
+    restoreAllDisplayModes(YES, YES);
+}
+
+// Applies the modes of a display configuration transaction (CGDisplayModeRefs keyed by display ID, or NSNull for a
+// display that only has a change that needs nothing done). Every mode is checked before any is applied, and the
+// displays already switched are switched back when one fails.
+CGError CGDisplayApplyConfiguration(NSDictionary *changes, BOOL forSession) {
+    NSMutableDictionary *wanted = [NSMutableDictionary dictionary], *before = [NSMutableDictionary dictionary];
+    NSMutableDictionary *wantedDepths = [NSMutableDictionary dictionary], *beforeDepths = [NSMutableDictionary dictionary];
+    for (NSNumber *key in changes) {
+        CGDirectDisplayID displayID = [key unsignedIntValue];
+        NSArray *modes = backendModesForDisplay(displayID, NULL);
+        if (modes == nil)
+            return kCGErrorIllegalArgument;
+        id mode = [changes objectForKey: key];
+        if (mode != [NSNull null]) {
+            NSUInteger index = indexOfMode(modes, mode);
+            uint32_t depth = KEEP_FRAMEBUFFER_DEPTH;
+            if (index == NSNotFound || !requestedFramebufferDepth(mode, displayID, &depth))
+                return kCGErrorIllegalArgument;
+            [wanted setObject: [modes objectAtIndex: index] forKey: key];
+            [wantedDepths setObject: [NSNumber numberWithUnsignedInt: depth] forKey: key];
+        }
+        // nil when the backend does not list the current mode: that display cannot be switched back.
+        NSDictionary *current = [screenForDisplayID(activeScreens(NULL), displayID) currentModeDictionary];
+        if (current != nil)
+            [before setObject: current forKey: key];
+        [beforeDepths setObject: [NSNumber numberWithUnsignedInt: framebufferDepthOverride(displayID)] forKey: key];
+    }
+
+    NSMutableArray *switched = [NSMutableArray array];
+    for (NSNumber *key in wanted) {
+        CGError error = changeBackendMode([key unsignedIntValue], [wanted objectForKey: key],
+                                          [[wantedDepths objectForKey: key] unsignedIntValue], YES);
+        if (error != kCGErrorSuccess) {
+            for (NSNumber *done in switched) {
+                NSDictionary *was = [before objectForKey: done];
+                if (was != nil)
+                    changeBackendMode([done unsignedIntValue], was,
+                                      [[beforeDepths objectForKey: done] unsignedIntValue], NO);
+            }
+            return error;
+        }
+        [switched addObject: key];
+    }
+
+    if (forSession && [wanted count] > 0) {
+        initDisplayState();
+        @synchronized(gDisplayStateLock) {
+            for (NSNumber *key in wanted) {
+                // Only for a display this process has switched: else there is nothing to undo at exit, and putting
+                // the mode back would undo a change the user made since.
+                NSMutableDictionary *state = stateForDisplay([key unsignedIntValue]);
+                if ([state objectForKey: @"original"]) {
+                    [state setObject: [wanted objectForKey: key] forKey: @"session"];
+                    [state setObject: [NSNumber numberWithUnsignedInt: framebufferDepthOverride([key unsignedIntValue])] forKey: @"sessionDepth"];
+                }
+            }
+        }
+    }
+
+    // A completed change is reported also when it left the mode as it was (observed on macOS 26.7.3 for a new origin
+    // of the only display). GUESS: the same for a transaction that asks for the current mode.
+    for (NSNumber *key in changes) {
+        NSDictionary *mode = [wanted objectForKey: key];
+        uint32_t wantedDepth = mode != nil ? [[wantedDepths objectForKey: key] unsignedIntValue] : KEEP_FRAMEBUFFER_DEPTH;
+        uint32_t beforeDepth = [[beforeDepths objectForKey: key] unsignedIntValue];
+        BOOL depthChanged = mode != nil && wantedDepth != KEEP_FRAMEBUFFER_DEPTH && wantedDepth != beforeDepth;
+        if (mode == nil || (sameBackendMode([before objectForKey: key], mode) && !depthChanged)) {
+            CGDisplayPostReconfiguration([key unsignedIntValue], kCGDisplayBeginConfigurationFlag);
+            CGDisplayPostReconfiguration([key unsignedIntValue], 0);
+        }
+    }
+    return kCGErrorSuccess;
 }
 
 // The mode must be one the display lists (as the dictionaries the legacy
@@ -1620,7 +1776,7 @@ CGError CGDisplayRelease(CGDirectDisplayID display) {
     }
     if (!known)
         return kCGErrorIllegalArgument;
-    restoreDisplayMode(display, YES);
+    restoreDisplayMode(display, NO, YES);
     return kCGErrorSuccess;
 }
 
@@ -1651,7 +1807,7 @@ CGError CGReleaseAllDisplays(void) {
         }
     }
     for (NSNumber *key in ids)
-        restoreDisplayMode([key unsignedIntValue], YES);
+        restoreDisplayMode([key unsignedIntValue], NO, YES);
     [ids release];
     return any ? kCGErrorSuccess : kCGErrorFailure;
 }
@@ -1719,6 +1875,11 @@ typedef struct {
     size_t reportedLength;
     size_t reportedRowBytes;
     uint32_t reportedDepth;
+    // How often the block was found written (framebufferWrites), and that count when the presenter and when the damage
+    // handler last compared the whole block
+    uint64_t writes;
+    uint64_t shownWrites;
+    uint64_t reportedWrites;
     unsigned modeWidth, modeHeight; // the size of the display that the last frame saw
 } DisplayFramebuffer;
 
@@ -1836,6 +1997,32 @@ static CGImageRef framebufferCreateImage(const uint8_t *backing, size_t width, C
 }
 
 
+// With the lock held: a count that changes when the block was written into since it was last asked, whatever made the write
+// (the program, the layers above, a host library), so that one who compared the block need not compare it again while the
+// count is the same. 0 when the system cannot tell (memory_written of elfcalls.h), and the block has to be compared.
+static uint64_t framebufferWrites(DisplayFramebuffer *entry) {
+    if (_elfcalls == NULL || _elfcalls->memory_written == NULL || entry->memory == NULL)
+        return 0;
+    int written = _elfcalls->memory_written(entry->memory, entry->length);
+    if (written < 0)
+        return 0;
+    if (written > 0 || entry->writes == 0)
+        entry->writes++;
+    return entry->writes;
+}
+
+// framebufferWrites of the display's block, for the layer that composes the screen in it (the classic Window Manager): it looks
+// for what the program wrote into the block only when the count has changed.
+__attribute__((visibility("default"))) uint64_t _CGSDisplayFramebufferWrites(CGDirectDisplayID display) {
+    uint64_t writes = 0;
+    pthread_mutex_lock(&gFramebufferLock);
+    DisplayFramebuffer *entry = framebufferEntry(display, NO);
+    if (entry != NULL)
+        writes = framebufferWrites(entry);
+    pthread_mutex_unlock(&gFramebufferLock);
+    return writes;
+}
+
 // With the lock held: the memory of the block, as large as one of the display's pixels at 32 bits needs, kept for the life of
 // the process (a larger mode needs a new block; the old one stays valid for code still using it).
 static BOOL framebufferEnsureMemory(DisplayFramebuffer *entry, size_t length) {
@@ -1915,6 +2102,33 @@ __attribute__((visibility("default"))) void _CGSDisplayFramebufferTouched(void) 
         }
     }
     pthread_mutex_unlock(&gFramebufferLock);
+}
+
+// The layer that composes the screen calls this when a call of the program ends. The timer that shows the block runs on the main
+// run loop, which a program of the era of direct screen access does not run while it works: one that fills a document for minutes
+// without asking for an event would show nothing of it all that time, where the screen of such a machine shows what is in its memory
+// at once. So on the main thread a pass that is due (its timer should have fired) is made now, and the timer counts from it.
+__attribute__((visibility("default"))) void _CGSDisplayFramebufferPresentDue(void) {
+    if (!pthread_main_np())
+        return;
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    CGDirectDisplayID due[8];
+    size_t count = 0;
+    pthread_mutex_lock(&gFramebufferLock);
+    for (size_t i = 0; i < gFramebufferCount && count < sizeof(due) / sizeof(due[0]); i++) {
+        DisplayFramebuffer *entry = &gFramebuffers[i];
+        if (entry->timer != NULL && CFRunLoopTimerGetNextFireDate(entry->timer) <= now)
+            due[count++] = entry->display;
+    }
+    pthread_mutex_unlock(&gFramebufferLock);
+    for (size_t i = 0; i < count; i++) {
+        presentFramebuffer(NULL, (void *) (uintptr_t) due[i]);
+        pthread_mutex_lock(&gFramebufferLock);
+        DisplayFramebuffer *entry = framebufferEntry(due[i], NO);
+        if (entry != NULL && entry->timer != NULL)
+            CFRunLoopTimerSetNextFireDate(entry->timer, CFAbsoluteTimeGetCurrent() + CFRunLoopTimerGetInterval(entry->timer));
+        pthread_mutex_unlock(&gFramebufferLock);
+    }
 }
 
 void *CGDisplayBaseAddress(CGDirectDisplayID display) {
@@ -2285,8 +2499,15 @@ static void framebufferReportDamage(CGDirectDisplayID display, CGRect area) {
         entry->reportedLength = entry->reported != NULL && entry->snapshot != NULL ? entry->length : 0;
         entry->reportedRowBytes = rowBytes;
         entry->reportedDepth = depth;
+        entry->reportedWrites = 0;
     }
     if (entry->reportedLength == 0) {
+        pthread_mutex_unlock(&gFramebufferLock);
+        return;
+    }
+    // nothing was written since the whole block was last reported: there is nothing to find in any part of it
+    uint64_t writes = framebufferWrites(entry);
+    if (writes != 0 && writes == entry->reportedWrites) {
         pthread_mutex_unlock(&gFramebufferLock);
         return;
     }
@@ -2324,6 +2545,9 @@ static void framebufferReportDamage(CGDirectDisplayID display, CGRect area) {
         if (first < dLeft) dLeft = first;
         if (last > dRight) dRight = last;
     }
+    BOOL whole = y0 == 0 && y1 >= height && b0 == 0 && b1 >= rowBytes;
+    if (whole && !(dBottom > dTop && dRight > dLeft))
+        entry->reportedWrites = writes;
     pthread_mutex_unlock(&gFramebufferLock);
     if (dBottom > dTop && dRight > dLeft) {
         pthread_mutex_lock(&reportLock);
@@ -2334,9 +2558,12 @@ static void framebufferReportDamage(CGDirectDisplayID display, CGRect area) {
         // what was compared is what the handler has been told about
         pthread_mutex_lock(&gFramebufferLock);
         entry = framebufferEntry(display, NO);
-        if (entry != NULL && entry->reported == reported && entry->snapshot == snapshot)
+        if (entry != NULL && entry->reported == reported && entry->snapshot == snapshot) {
             for (unsigned y = dTop; y < dBottom; y++)
                 memcpy(reported + (size_t) y * rowBytes + b0, snapshot + (size_t) y * rowBytes + b0, b1 - b0);
+            if (whole)
+                entry->reportedWrites = writes;
+        }
         pthread_mutex_unlock(&gFramebufferLock);
     }
 }
@@ -2437,8 +2664,12 @@ static BOOL presentFramebufferPass(CGDirectDisplayID display) {
     uint8_t *shadow = entry->shadow;
     uint8_t *backing = [entry->backing mutableBytes];
     BOOL all = entry->repaint;
+    // asked before the comparison, so that a write made during it counts for the next one
+    uint64_t writes = framebufferWrites(entry);
+    BOOL unwritten = !all && writes != 0 && writes == entry->shownWrites;
+    entry->shownWrites = writes;
     unsigned top = height, bottom = 0, left = width, right = 0;
-    for (unsigned y = 0; y < height; y++) {
+    for (unsigned y = 0; y < height && !unwritten; y++) {
         const uint8_t *row = memory + (size_t) y * rowBytes;
         uint8_t *shown = shadow + (size_t) y * rowBytes;
         unsigned first = 0, last = width;

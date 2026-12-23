@@ -29,12 +29,16 @@ const CFStringRef kCTForegroundColorAttributeName = CFSTR("CTForegroundColor");
 const CFStringRef kCTParagraphStyleAttributeName = CFSTR("NSParagraphStyle");
 const CFStringRef kCTGlyphInfoAttributeName = CFSTR("NSGlyphInfo");
 const CFStringRef kCTKernAttributeName = CFSTR("CTKernAttributeName");
+// The string of AppKit's NSBaselineOffsetAttributeName, read from the exported constant on macOS 10.14.4.
+const CFStringRef kCTBaselineOffsetAttributeName = CFSTR("NSBaselineOffset");
 // Values printed from the constants of macOS's own CoreText; names from the public SDK headers.
 const CFStringRef kCTBackgroundColorAttributeName = CFSTR("CTBackgroundColor");
 const CFStringRef kCTUnderlineColorAttributeName = CFSTR("CTUnderlineColor");
 // the string values of the next two are those of macOS 10.14.4 and 26.7.3 (printed from the constants)
 const CFStringRef kCTLanguageAttributeName = CFSTR("NSLanguage");
 const CFStringRef kCTTypesetterOptionForcedEmbeddingLevel = CFSTR("CTTypesetterOptionForcedEmbeddingLevel");
+// Accepted and without effect: the typesetter reads no option.
+const CFStringRef kCTTypesetterOptionAllowUnboundedLayout = CFSTR("CTTypesetterOptionAllowUnboundedLayout");
 // The same attribute as AppKit's NSVerticalGlyphFormAttributeName (so documented), whose string,
 // "CTVerticalForms", was read on macOS 26.7.3 and 10.14 (see appkit-attribute-name-constants.m).
 const CFStringRef kCTVerticalFormsAttributeName = CFSTR("CTVerticalForms");
@@ -56,6 +60,11 @@ const CFStringRef kCTFontOpenTypeFeatureValue = CFSTR("CTFeatureOpenTypeValue");
 // Not declared in the public SDK headers, but exported by macOS's CoreText (as an NSString attribute name) and bound by
 // applications. The string was read from the exported constant on macOS 26.7.3 (black-box observation; absent on macOS 10.14).
 const CFStringRef NSTextEncapsulationAttributeName = CFSTR("NSTextEncapsulation");
+
+// Keys of the font matching progress dictionary. Downloading is not implemented, so nothing is reported under them.
+const CFStringRef kCTFontDescriptorMatchingError = CFSTR("CTFontDescriptorMatchingError");
+const CFStringRef kCTFontDescriptorMatchingTotalAssetSize = CFSTR("CTFontDescriptorMatchingTotalAssetSize");
+const CFStringRef kCTFontDescriptorMatchingTotalDownloadedSize = CFSTR("CTFontDescriptorMatchingTotalDownloadedSize");
 
 // Constants exported by macOS's CoreText but not declared in the SDK headers (CTFontSPI.h and
 // CTLineSPI.h declare them), and kCTFontOpticalSizeAttribute, which CTFontDescriptor.h declares.
@@ -182,3 +191,6 @@ const CFStringRef kCTFontContentSizeCategoryAccessibilityL = CFSTR("UICTContentS
 const CFStringRef kCTFontContentSizeCategoryAccessibilityXL = CFSTR("UICTContentSizeCategoryAccessibilityXL");
 const CFStringRef kCTFontContentSizeCategoryAccessibilityXXL = CFSTR("UICTContentSizeCategoryAccessibilityXXL");
 const CFStringRef kCTFontContentSizeCategoryAccessibilityXXXL = CFSTR("UICTContentSizeCategoryAccessibilityXXXL");
+
+// The key for the progress of a font download. Nothing is downloaded here, so no progress is reported under it.
+const CFStringRef kCTFontDescriptorMatchingPercentage = CFSTR("CTFontDescriptorMatchingPercentage");
