@@ -1481,7 +1481,13 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	[_drawableCondition lock];
 	BOOL queued = _queuedDrawableCount > 0;
 	[_drawableCondition unlock];
-	return queued;
+	if (queued) {
+		return YES;
+	}
+	// the drawable composited by the last pass is reported as presented by the next one, so there has to be one
+	@synchronized(self) {
+		return _lastPresentedDrawable != nullptr;
+	}
 }
 
 - (void)prepareRender
