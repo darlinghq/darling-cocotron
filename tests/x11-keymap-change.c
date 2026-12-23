@@ -25,7 +25,9 @@ static int compositionPending;
 static int xkbEvents;
 static int failures;
 
+static int regrabs;
 static void dropLayout(void) { layoutCached = 0; }
+static void _updateHotKeyGrabs(void) { regrabs++; }
 static void resetComposition(void) { compositionPending = 0; }
 #include "methods.inc"
 
@@ -61,6 +63,7 @@ static void report(const char *mode, const char *step, int ok) {
     printf("%s %s: %s: cached layout %s, composition %s, %d XKB events\n", ok ? "ok  " : "FAIL", mode, step,
            layoutCached ? "kept" : "dropped", compositionPending ? "kept" : "reset", xkbEvents);
     failures += !ok;
+    regrabs = 0;
     layoutCached = 1;
     compositionPending = 1;
     xkbEvents = 0;
@@ -72,7 +75,9 @@ static void check(const char *mode, const char *step, unsigned group, char expec
     char typed = lookup(group);
     if (typed != expected)
         printf("FAIL %s: %s: keycode 24 gives '%c', want '%c'\n", mode, step, typed, expected);
-    report(mode, step, typed == expected && !layoutCached && compositionPending == keepsComposition);
+    // Hot keys are grabbed again when the keymap changed (which ends the composition), not for another group.
+    report(mode, step, typed == expected && !layoutCached && compositionPending == keepsComposition
+            && (keepsComposition || regrabs > 0));
 }
 
 static void run(const char *command) {

@@ -71,6 +71,8 @@
 - (void) resetComposition;
 // The keyboard or modifier mapping changed: the composition ends and the modifier mapping is read again.
 - (void) keymapChanged;
+// The server's modifier mapping (see X11ModifierMap.h), read again after it changed.
+- (X11ModifierMap) modifierMap;
 // A window of the process got the keyboard focus: keys went up and down meanwhile, so the keys that are
 // held and the modifier state are read from the server.
 - (void) focusGainedInWindow: (Window) window;

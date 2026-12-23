@@ -68,7 +68,7 @@
 	CGKeyCode virtualKey;
 	CGEventFlags flags;
 	int keycode;
-	unsigned modifiers;
+	unsigned modifiers; // as X11ModifierMap.h names them
 	BOOL enabled;
 }
 @end
@@ -76,9 +76,16 @@
 @implementation X11HotKeyEntry
 @end
 
-static NSNumber* grabKey(int keycode, unsigned modifiers)
+// The grabs that make up a hot key under the server's modifier mapping: key code, state bits and lock bits
+static NSArray* grabKeys(int keycode, unsigned modifiers, const X11ModifierMap* map)
 {
-	return [NSNumber numberWithUnsignedLongLong: ((unsigned long long) keycode << 32) | modifiers];
+	unsigned char masks[256];
+	int count = X11HotKeyGrabMasks(map, modifiers, masks);
+	unsigned long long locks = X11HotKeyLockMask(map);
+	NSMutableArray* keys = [NSMutableArray arrayWithCapacity: count];
+	for (int i = 0; i < count; i++)
+		[keys addObject: [NSNumber numberWithUnsignedLongLong: ((unsigned long long) keycode << 32) | (locks << 8) | masks[i]]];
+	return keys;
 }
 
 // The connection of this process, for the class methods that act on its behalf (not retained: it is
@@ -444,6 +451,11 @@ static void beforeWaitingCallback(CFRunLoopObserverRef observer, CFRunLoopActivi
 	// the key that selects the other group may be released between a dead key and its letter.
 	[_keyboard keymapChanged];
 	[self _keyboardLayoutChanged];
+	// The hot keys' state bits may have moved: the old grabs are released and the new ones made.
+	@synchronized (self)
+	{
+		[self _updateHotKeyGrabs];
+	}
 }
 
 -(CGSKeyboardLayout*) createKeyboardLayout
@@ -1677,17 +1689,24 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 	return entry->enabled && atomic_load(&_hotKeyOperatingMode) == 0;
 }
 
-// Makes the grabs on the X server those of the active hot keys. Returns NO if a grab was
-// refused. Called with the lock held.
--(BOOL) _updateHotKeyGrabs
+// Makes the grabs on the X server those of the active hot keys. Called with the lock held.
+-(void) _updateHotKeyGrabs
+{
+	// Without hot keys a keymap change costs no round trip
+	if ([_hotKeys count] == 0 && [_grabbedHotKeys count] == 0)
+		return;
+	X11ModifierMap map = [_keyboard modifierMap];
+	[self _updateHotKeyGrabsWithMap: &map];
+}
+
+-(void) _updateHotKeyGrabsWithMap:(const X11ModifierMap*) map
 {
 	NSMutableSet* wanted = [NSMutableSet set];
-	BOOL allGrabbed = YES;
 
 	for (X11HotKeyEntry* entry in _hotKeys)
 	{
 		if (entry->keycode != 0 && [self _hotKeyIsActive: entry])
-			[wanted addObject: grabKey(entry->keycode, entry->modifiers)];
+			[wanted addObjectsFromArray: grabKeys(entry->keycode, entry->modifiers, map)];
 	}
 	if (!_grabbedHotKeys)
 		_grabbedHotKeys = [[NSMutableSet alloc] init];
@@ -1697,7 +1716,7 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 		if (![wanted containsObject: key])
 		{
 			unsigned long long v = [key unsignedLongLongValue];
-			X11HotKeyUngrab(_display, (int) (v >> 32), (unsigned) v);
+			X11HotKeyUngrab(_display, (int) (v >> 32), (unsigned) v & 0xFF, (unsigned) (v >> 8) & 0xFF);
 			[_grabbedHotKeys removeObject: key];
 		}
 	}
@@ -1714,12 +1733,9 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 			_detectableAutoRepeat = supported;
 		}
 		unsigned long long v = [key unsignedLongLongValue];
-		if (X11HotKeyGrab(_display, (int) (v >> 32), (unsigned) v) == X11HotKeyGrabbed)
+		if (X11HotKeyGrab(_display, (int) (v >> 32), (unsigned) v & 0xFF, (unsigned) (v >> 8) & 0xFF) == X11HotKeyGrabbed)
 			[_grabbedHotKeys addObject: key];
-		else
-			allGrabbed = NO;
 	}
-	return allGrabbed;
 }
 
 // The hot keys a grabbed key event selects are reported outside the lock, because the procs
@@ -1732,6 +1748,7 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 
 	@synchronized (self)
 	{
+		X11ModifierMap map = [_keyboard modifierMap];
 		for (X11HotKeyEntry* entry in _hotKeys)
 		{
 			if (entry->keycode == 0 || entry->keycode != (int) event->keycode)
@@ -1739,7 +1756,7 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 
 			NSNumber* uid = [NSNumber numberWithInt: entry->uid];
 			// A press of a key already held down is its autorepeat (the detectable form), which is no new press
-			if (pressed ? ([self _hotKeyIsActive: entry] && X11HotKeyMatches(event->state, entry->modifiers)
+			if (pressed ? ([self _hotKeyIsActive: entry] && X11HotKeyMatches(&map, event->state, entry->modifiers)
 					&& ![_pressedHotKeys containsObject: uid])
 				: [_pressedHotKeys containsObject: uid])
 			{
@@ -1758,17 +1775,8 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 		}
 	}
 
-	CGEventFlags flags = 0;
-	if (event->state & ShiftMask)
-		flags |= kCGEventFlagMaskShift;
-	if (event->state & LockMask)
-		flags |= kCGEventFlagMaskAlphaShift;
-	if (event->state & ControlMask)
-		flags |= kCGEventFlagMaskControl;
-	if (event->state & Mod1Mask)
-		flags |= kCGEventFlagMaskAlternate;
-	if (event->state & Mod4Mask)
-		flags |= kCGEventFlagMaskCommand;
+	// The flags of key events, without the third level's
+	CGEventFlags flags = [_keyboard flagsForState: event->state] & ~(uint64_t) kCGEventFlagMaskSecondaryFn;
 
 	CGPoint point = [self _cgPointFromRoot: CGPointMake(event->x_root, event->y_root)];
 	for (NSNumber* uid in uids)
@@ -1808,11 +1816,15 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 		if (!_hotKeys)
 			_hotKeys = [[NSMutableArray alloc] init];
 		[_hotKeys addObject: entry];
-		[self _updateHotKeyGrabs];
+		// One reading of the mapping for the grabs and for the check of them below
+		X11ModifierMap map = [_keyboard modifierMap];
+		[self _updateHotKeyGrabsWithMap: &map];
 
 		// A combination the server refused (another client holds it) is not kept. With hot
-		// keys switched off nothing is grabbed, and the hot key is kept.
-		if (entry->keycode != 0 && [self _hotKeyIsActive: entry] && ![_grabbedHotKeys containsObject: grabKey(entry->keycode, entry->modifiers)])
+		// keys switched off, or no key for one of its modifiers, nothing is grabbed and the
+		// hot key is kept.
+		if (entry->keycode != 0 && [self _hotKeyIsActive: entry]
+				&& ![[NSSet setWithArray: grabKeys(entry->keycode, entry->modifiers, &map)] isSubsetOfSet: _grabbedHotKeys])
 		{
 			[_hotKeys removeObject: entry];
 			[self _updateHotKeyGrabs];
