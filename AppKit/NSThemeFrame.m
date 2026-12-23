@@ -266,6 +266,15 @@ static NSRect standardButtonFrame(NSWindowButton kind, NSRect bounds) {
 
 // The buttons stay in front of the content, also of a content view set after
 // they were shown.
+// QUIRK: the frame view answers the private -_updateMouseTracking, which applications send to it after they change the
+// window. Not documented. Evidence: black-box observation on Mac OS X 10.14.4 (tier 2, runtime queries only): NSThemeFrame
+// responds to it, the frame view of a titled window is an NSThemeFrame, and the message returns normally. Here it makes the
+// window collect its tracking areas again the next time it needs them, as a frame change does.
+// Test: tests/appkit-theme-frame-update-mouse-tracking.m
+- (void) _updateMouseTracking {
+    [[self window] _invalidateTrackingAreas];
+}
+
 - (void) didAddSubview: (NSView *) subview {
     [super didAddSubview: subview];
 
