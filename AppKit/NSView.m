@@ -3857,7 +3857,10 @@ static void clearNeedsDisplay(NSView *self) {
 // behind it repainted.
 // Test: tests/appkit-layer-draw-cost.m
 static NSView *displayRootView(NSView *view) {
-    if (view->_layer != nil)
+    // A view without a superview has nothing behind it: it is its own root, and it is not asked whether it is
+    // opaque. Subclasses mark themselves for display (-setFocusRingType: and the like) in -initWithFrame:
+    // before the state their -isOpaque reads exists.
+    if (view->_layer != nil || view->_superview == nil)
         return view;
     NSView *opaque = [view opaqueAncestor];
     if (opaque != nil)
