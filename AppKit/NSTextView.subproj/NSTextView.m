@@ -43,6 +43,7 @@
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSRichTextReader.h>
 #import <AppKit/NSRichTextWriter.h>
+#import <AppKit/UIFontUnwrap.h>
 #import <AppKit/NSRulerMarker.h>
 #import <AppKit/NSRulerView.h>
 #import <AppKit/NSScrollView.h>
@@ -2745,7 +2746,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     NSRange selectedRange = [self selectedRange];
     if (selectedRange.length == 0) {
         // Use the font from the typing attributes
-        NSFont *font = [NS_EXTRA(NSTextView, self)->_typingAttributes objectForKey: NSFontAttributeName];
+        NSFont *font = _NSFontUnwrappingUIFont([NS_EXTRA(NSTextView, self)->_typingAttributes objectForKey: NSFontAttributeName]);
         if (font) {
             [[NSFontManager sharedFontManager] setSelectedFont: font
                                                     isMultiple: NO];
@@ -2756,21 +2757,21 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         // (underline, colour, ...) are not another font, and a run without a
         // font attribute uses the view's font.
         NSTextStorage *storage = NS_EXTRA(NSTextView, self)->_textStorage;
-        NSFont *defaultFont = [self font] ?: [NSFont userFontOfSize: 0];
+        NSFont *defaultFont = _NSFontUnwrappingUIFont([self font]) ?: [NSFont userFontOfSize: 0];
         NSRange effectiveRange = NSMakeRange(0, 0);
-        NSFont *font = [storage attribute: NSFontAttributeName
-                                  atIndex: selectedRange.location
-                    longestEffectiveRange: &effectiveRange
-                                  inRange: selectedRange];
+        NSFont *font = _NSFontUnwrappingUIFont([storage attribute: NSFontAttributeName
+                                                          atIndex: selectedRange.location
+                                            longestEffectiveRange: &effectiveRange
+                                                          inRange: selectedRange]);
         if (font == nil)
             font = defaultFont;
         BOOL isMultiple = NO;
         NSUInteger position = NSMaxRange(effectiveRange);
         while (isMultiple == NO && position < NSMaxRange(selectedRange)) {
-            NSFont *other = [storage attribute: NSFontAttributeName
-                                       atIndex: position
-                         longestEffectiveRange: &effectiveRange
-                                       inRange: selectedRange];
+            NSFont *other = _NSFontUnwrappingUIFont([storage attribute: NSFontAttributeName
+                                                               atIndex: position
+                                                 longestEffectiveRange: &effectiveRange
+                                                               inRange: selectedRange]);
             if (other == nil)
                 other = defaultFont;
             if (other != font && [other isEqual: font] == NO)
@@ -3343,7 +3344,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     }
 
     if (![self isRichText]) {
-        NSFont *oldFont = [self font] ?: [NSFont userFontOfSize: 0];
+        NSFont *oldFont = _NSFontUnwrappingUIFont([self font]) ?: [NSFont userFontOfSize: 0];
         NSFont *font = [sender convertFont: oldFont];
         if (font != nil && ![font isEqual: oldFont]) {
             if (range.length == 0) {
@@ -3356,7 +3357,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         return;
     }
 
-    NSFont *defaultFont = [self font] ?: [NSFont userFontOfSize: 0];
+    NSFont *defaultFont = _NSFontUnwrappingUIFont([self font]) ?: [NSFont userFontOfSize: 0];
 
     // A caret has no text to change: only the typing attributes below.
     if (range.length > 0) {
@@ -3373,7 +3374,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
                                   atIndex: location
                     longestEffectiveRange: &runRange
                                   inRange: range];
-            NSFont *oldFont = value ?: defaultFont;
+            NSFont *oldFont = _NSFontUnwrappingUIFont(value) ?: defaultFont;
             NSFont *font = [sender convertFont: oldFont];
             if (font != nil && ![font isEqual: oldFont]) {
                 [changes addObject: [NSArray arrayWithObjects: [NSValue valueWithRange: runRange], font, nil]];
@@ -3401,7 +3402,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         }
     }
 
-    NSFont *typingFont = [[self typingAttributes] objectForKey: NSFontAttributeName] ?: defaultFont;
+    NSFont *typingFont = _NSFontUnwrappingUIFont([[self typingAttributes] objectForKey: NSFontAttributeName]) ?: defaultFont;
     if (typingFont) {
         NSFont *font = [sender convertFont: typingFont];
         if (font != nil && ![font isEqual: typingFont]) {
