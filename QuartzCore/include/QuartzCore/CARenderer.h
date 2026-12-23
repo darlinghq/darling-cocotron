@@ -5,6 +5,9 @@
 #import <QuartzCore/CABase.h>
 
 CA_EXPORT NSString *const kCARendererColorSpace;
+CA_EXPORT NSString *const kCARendererMetalCommandQueue;
+// Exported by QuartzCore (listed in the macOS SDK QuartzCore.tbd) but not declared in the public SDK headers.
+CA_EXPORT NSString *const kCARendererClearsDestination;
 
 @class CALayer, O2Surface;
 
