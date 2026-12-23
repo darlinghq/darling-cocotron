@@ -26,6 +26,7 @@
 #import "X11OpaqueRegion.h"
 #import "X11RoundedShape.h"
 #import "X11InputShape.h"
+#import "X11Image.h"
 #import "X11InvisibleWindow.h"
 #import "X11Fullscreen.h"
 #import "X11WindowManager.h"
@@ -570,7 +571,7 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 
 	// The pixels belong to the window's contents
 	image->data = NULL;
-	XDestroyImage(image);
+	X11DestroyImage(image);
 	XFlush(_display);
 }
 
@@ -616,7 +617,7 @@ static void presentContents(const void* bytes, size_t rowBytes, CGSize size, voi
 	putImage(_display, _window, _gc, image, part);
 	// The pixels are the caller's
 	image->data = NULL;
-	XDestroyImage(image);
+	X11DestroyImage(image);
 	XFlush(_display);
 	return YES;
 }
