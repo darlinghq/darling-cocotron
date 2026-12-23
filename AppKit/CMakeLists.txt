@@ -278,7 +278,6 @@ set(AppKit_sources
 	NSTextView.subproj/NSLayoutManager+AppKit.m
 	NSTextView.subproj/NSTextViewSharedData.m
 	NSTextView.subproj/NSTextKit2.m
-	NSTextSelection.m
 	NSTextView.subproj/NSSubTextStorage.m
 	NSTextView.subproj/NSArray+NSRangeSearch.m
 	NSTextView.subproj/NSRulerMarker+NSTextExtensions.m
@@ -845,10 +844,6 @@ if (DARLING_PPC)
 	# what the copy writes; a source used from where it is must not be among them, or `ninja -t clean` deletes it
 	set(appkit_ppc_byproducts "")
 	foreach (source IN LISTS AppKit_sources)
-		# TextKit 2, which UIFoundation's ppc slice leaves out
-		if (source STREQUAL "NSTextSelection.m")
-			continue ()
-		endif ()
 		if (source MATCHES "\\.cpp$")
 			# plain C++, which the copy leaves out
 			list(APPEND appkit_ppc_sources "${CMAKE_CURRENT_SOURCE_DIR}/${source}")
