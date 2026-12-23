@@ -6144,8 +6144,9 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
                 mouseWasInside && !mouseIsInside) {
                 [exited addObject: area];
             }
-            if (options & NSTrackingMouseMoved && mouseIsInside &&
-                [self acceptsMouseMovedEvents]) {
+            // -acceptsMouseMovedEvents does not apply to tracking areas: it
+            // only says whether the window itself gets mouse-moved events.
+            if (options & NSTrackingMouseMoved && mouseIsInside) {
                 [moved addObject: area];
             }
             if (options & NSTrackingCursorUpdate && !mouseWasInside &&

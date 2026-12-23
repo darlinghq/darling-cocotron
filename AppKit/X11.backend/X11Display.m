@@ -365,34 +365,6 @@ static int errorHandler(Display *display, XErrorEvent *errorEvent) {
         [xwin setLastKnownCursorPosition: [xwin logicalPoint: NSMakePoint(windowX, windowY)]];
 }
 
-- (BOOL) cursorAwaitsPointerMotion {
-    return _cursorHiddenUntilMouseMoves;
-}
-
-// Windows re-select their events when the wait for motion starts and when it ends.
-- (void) selectPointerMotionOnWindows {
-    for (id window in [_windowsByID allValues]) {
-        if ([window isKindOfClass: [X11Window class]])
-            [window syncDelegateProperties];
-    }
-}
-
-- (void) setCursorHiddenUntilMouseMoves: (BOOL) flag {
-    BOOL awaited = _cursorHiddenUntilMouseMoves;
-
-    [super setCursorHiddenUntilMouseMoves: flag];
-    if (awaited != _cursorHiddenUntilMouseMoves)
-        [self selectPointerMotionOnWindows];
-}
-
-- (void) pointerMoved {
-    BOOL awaited = _cursorHiddenUntilMouseMoves;
-
-    [super pointerMoved];
-    if (awaited)
-        [self selectPointerMotionOnWindows];
-}
-
 - (void) beep {
     XBell(_display, 100);
 }
@@ -573,9 +545,6 @@ static int errorHandler(Display *display, XErrorEvent *errorEvent) {
         [window setLastKnownCursorPosition:
                         [window logicalPoint: NSMakePoint(ev->xmotion.x, ev->xmotion.y)]];
         [self pointerMoved];
-        BOOL moved = !(ev->xmotion.state & (Button1Mask | Button2Mask | Button3Mask));
-        if (moved && ![delegate acceptsMouseMovedEvents])
-            break;
         [delegate platformWindowSetCursorEvent: window];
         break;
     }
