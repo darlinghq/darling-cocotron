@@ -164,8 +164,9 @@ static int64_t bytesForRow(int64_t bits, int64_t width) {
         CGImageRef cgImage =
                 CGImageSourceCreateImageAtIndex(imageSource, i, nil);
 
+        // A page that cannot be decoded does not hide the ones after it.
         if (cgImage == nil)
-            break;
+            continue;
 
         CFDictionaryRef properties =
                 CGImageSourceCopyPropertiesAtIndex(imageSource, i, nil);
