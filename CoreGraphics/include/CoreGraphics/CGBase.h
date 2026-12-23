@@ -40,12 +40,9 @@
 // the functions over it stay in IOSurface. The guard is shared with
 // <IOSurface/IOSurfaceRef.h> so that either include order works: an unguarded second
 // typedef is an error under -std=c99, where redefining one is not yet allowed.
-// No CF_SWIFT_NAME(IOSurfaceRef) as in the macOS SDK: Darling has no IOSurface module
-// with the Objective-C IOSurface class, so Swift code (OpenSwiftUI) finds that name
-// only as this type, which Swift imports as IOSurface without the rename.
 #ifndef __IOSURFACE_REF_DECLARED
 #define __IOSURFACE_REF_DECLARED
-typedef struct CF_BRIDGED_TYPE(id) CF_BRIDGED_MUTABLE_TYPE(IOSurface) __IOSurface *IOSurfaceRef;
+typedef struct CF_BRIDGED_TYPE(id) CF_BRIDGED_MUTABLE_TYPE(IOSurface) __IOSurface *IOSurfaceRef CF_SWIFT_NAME(IOSurfaceRef);
 #endif
 
 #endif
