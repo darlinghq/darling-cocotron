@@ -648,6 +648,26 @@ void CGContextDrawPDFPage(CGContextRef context, CGPDFPageRef page) {
     O2ContextDrawPDFPage((O2ContextRef)context, (O2PDFPageRef)page);
 }
 
+// The media box of the page is mapped onto the rectangle, each axis scaled on its own; the page's rotation is not applied
+// (observed on Mac OS X 10.14.4, i386). A page the document does not have draws nothing.
+void CGContextDrawPDFDocument(CGContextRef context, CGRect rect, CGPDFDocumentRef document, int pageNumber) {
+    CGPDFPageRef page = pageNumber > 0 ? CGPDFDocumentGetPage(document, (size_t) pageNumber) : NULL;
+
+    if (!page)
+        return;
+
+    CGRect box = CGPDFPageGetBoxRect(page, kCGPDFMediaBox);
+
+    if (box.size.width <= 0 || box.size.height <= 0)
+        return;
+    CGContextSaveGState(context);
+    CGContextTranslateCTM(context, rect.origin.x, rect.origin.y);
+    CGContextScaleCTM(context, rect.size.width / box.size.width, rect.size.height / box.size.height);
+    CGContextTranslateCTM(context, -box.origin.x, -box.origin.y);
+    CGContextDrawPDFPage(context, page);
+    CGContextRestoreGState(context);
+}
+
 // Onyx2D draws a page's content stream only, not the appearance of its
 // annotations, so there is no annotation to ask the callback about.
 void CGContextDrawPDFPageWithAnnotations(CGContextRef context, CGPDFPageRef page, CGPDFAnnotationDrawCallbackType callback) {
