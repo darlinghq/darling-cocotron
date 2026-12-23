@@ -89,6 +89,7 @@ typedef NSString *NSToolbarIdentifier NS_SWIFT_BRIDGED_TYPEDEF;
         CGFloat _preferredPrincipalItemWidthRatio;
         NSToolbarItemIdentifier _centeredItemIdentifier;
         NSSet<NSToolbarItemIdentifier> *_centeredItemIdentifiers;
+        CGFloat _minimumInlineWindowTitleWidth;
     NS_SIDE_IVARS_END(NSToolbar)
 }
 

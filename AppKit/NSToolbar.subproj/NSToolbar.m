@@ -635,6 +635,16 @@ static BOOL isDuplicateStandardItemIdentifier(NSString *identifier) {
     NS_EXTRA(NSToolbar, self)->_preferredPrincipalItemWidthRatio = ratio;
 }
 
+// Private and undocumented. GUESS from the name: the least width kept for the window title when it is on one line with
+// the toolbar items. The CGFloat type and the default of 0 are guesses too. Only stored: the layout does not use it.
+- (CGFloat) minimumInlineWindowTitleWidth {
+    return NS_EXTRA(NSToolbar, self)->_minimumInlineWindowTitleWidth;
+}
+
+- (void) setMinimumInlineWindowTitleWidth: (CGFloat) width {
+    NS_EXTRA(NSToolbar, self)->_minimumInlineWindowTitleWidth = width;
+}
+
 - (NSToolbarItemIdentifier) centeredItemIdentifier {
     return NS_EXTRA(NSToolbar, self)->_centeredItemIdentifier;
 }
