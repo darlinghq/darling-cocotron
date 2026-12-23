@@ -546,8 +546,20 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSRect) titleRectForBounds: (NSRect) rect {
     // Keep some room for the button
     NSRect buttonFrame = [self buttonRectForBounds: rect];
-    rect.size.width = NSMinX(buttonFrame) - rect.origin.x;
+    rect.size.width = MAX(0.0, NSMinX(buttonFrame) - rect.origin.x);
     rect = [super titleRectForBounds: rect];
+    rect.size.width = MAX(0.0, rect.size.width);
+    rect.size.height = MAX(0.0, rect.size.height);
+
+    return rect;
+}
+
+- (NSRect) drawingRectForBounds: (NSRect) rect {
+    NSRect buttonFrame = [self buttonRectForBounds: rect];
+    rect.size.width = MAX(0.0, NSMinX(buttonFrame) - rect.origin.x);
+    rect = [super drawingRectForBounds: rect];
+    rect.size.width = MAX(0.0, rect.size.width);
+    rect.size.height = MAX(0.0, rect.size.height);
 
     return rect;
 }
