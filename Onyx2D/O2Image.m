@@ -779,8 +779,8 @@ O2ImageRef O2ImageCreate(size_t width, size_t height, size_t bitsPerComponent,
                                           interpolate: shouldInterpolate
                                       renderingIntent: renderingIntent];
 
-    // On macOS 26.7.3 data without its last two rows gives no image, but a mask is made (O2ImageMaskCreate). Guesses: a
-    // last row without all its pixels counts as missing, and data of unknown length is not read to find out.
+    // On macOS 26.7.3 data without all the pixels of its last row gives no image, but a mask is made (O2ImageMaskCreate).
+    // A guess: data of unknown length is not read to find out.
     if (image != NULL && O2DataProviderKnowsLength(dataProvider) && scanlineAtY(image, height - 1) == NULL) {
         [image release];
         return NULL;
