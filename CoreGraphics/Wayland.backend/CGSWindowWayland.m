@@ -2898,8 +2898,17 @@ static const CGFloat kTitleStripHeight = 22;
     // A Wayland client cannot place its own toplevels (xdg_toplevel.move only starts an interactive
     // drag, which is not what this asks for); a compositor with KDE's plasma shell takes a position.
     // The role of a layer surface or a popup fixes where it is.
-    if (_waylandConnection->_plasmaShell == NULL || _role == CGSWaylandRoleLayer || _role == CGSWaylandRolePopup)
+    if (_waylandConnection->_plasmaShell == NULL || _role == CGSWaylandRoleLayer || _role == CGSWaylandRolePopup) {
+        // A toplevel that is not on the screen has no place there: the compositor chooses one when the window
+        // is mapped. Until then a move is taken as asked, so that the origin -getRect: reports as the requested
+        // one (which the window's pointer locations are measured from) is the last one asked for, and not the
+        // one the window was made with.
+        if (!_shown && !_ui && [self wantedRole] == CGSWaylandRoleToplevel) {
+            _frame.origin = *point;
+            return kCGSErrorSuccess;
+        }
         return kCGErrorNotImplemented;
+    }
     _frame.origin = *point;
     if (_role == CGSWaylandRoleToplevel) {
         [self updatePlasmaSurface];
