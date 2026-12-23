@@ -1,6 +1,6 @@
 /* CTFontManagerUnregisterFontsForURL removes a font that CTFontManagerRegisterFontsForURL added, so that it no
  * longer takes part in descriptor matching. It returns false with kCTFontManagerErrorNotRegistered, naming the
- * URL, for a file that is not registered (CTFontManagerErrors.h). */
+ * URL, for a file that is not registered, and with kCTFontManagerErrorInvalidFontData for a URL that is no file. */
 #import <Foundation/Foundation.h>
 #import <CoreText/CoreText.h>
 #include <stdio.h>
@@ -19,15 +19,20 @@ static BOOL unregisterURL(NSURL *url, CFErrorRef *error)
     return CTFontManagerUnregisterFontsForURL((CFURLRef) url, kCTFontManagerScopeProcess, error);
 }
 
-static void checkNotRegistered(NSURL *url)
+static void checkRefused(NSURL *url, CFIndex code)
 {
     CFErrorRef error = NULL;
     CHECK(!unregisterURL(url, &error));
     NSError *failure = [(NSError *) error autorelease];
     CHECK([[failure domain] isEqualToString: (NSString *) kCTFontManagerErrorDomain]);
-    CHECK([failure code] == kCTFontManagerErrorNotRegistered);
+    CHECK([failure code] == code);
     CHECK([[[failure userInfo] objectForKey: (NSString *) kCTFontManagerErrorFontURLsKey] isEqual: @[url]]);
     CHECK(!unregisterURL(url, NULL));
+}
+
+static void checkNotRegistered(NSURL *url)
+{
+    checkRefused(url, kCTFontManagerErrorNotRegistered);
 }
 
 // Whether matching reports a face of the file.
@@ -65,6 +70,9 @@ int main(void)
         CHECK([[NSFileManager defaultManager] copyItemAtURL: source toURL: font error: NULL]);
 
         checkNotRegistered(font);
+        checkNotRegistered(source);
+        checkNotRegistered([NSURL fileURLWithPath: @"/nonexistent/font.ttf"]);
+        checkRefused([NSURL URLWithString: @"http://localhost/font.ttf"], kCTFontManagerErrorInvalidFontData);
 
         CHECK(registerURL(font));
         CHECK(isMatched(name));

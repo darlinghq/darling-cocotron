@@ -122,6 +122,7 @@ static NSIndexSet *O2FontUnregisterFontFiles(NSArray *paths) {
 }
 
 typedef unsigned CTFontManagerScope;
+typedef long CFIndex;
 typedef const struct __CFURL *CFURLRef;
 typedef const struct __CFDictionary *CFDictionaryRef;
 typedef const void *CFStringRef;
@@ -131,7 +132,7 @@ typedef struct {
     NSDictionary *userInfo;
 } *CFErrorRef;
 #define kCFAllocatorDefault NULL
-enum { kCTFontManagerErrorNotRegistered = 201 };
+enum { kCTFontManagerErrorInvalidFontData = 104, kCTFontManagerErrorNotRegistered = 201 };
 static const char domain[] = "domain", urlsKey[] = "urls";
 static CFStringRef kCTFontManagerErrorDomain = domain;
 static CFStringRef kCTFontManagerErrorFontURLsKey = urlsKey;
@@ -169,9 +170,9 @@ static BOOL unregister(NSURL *url, CTFontManagerScope scope, CFErrorRef *error) 
     return CTFontManagerUnregisterFontsForURL((CFURLRef) url, scope, error);
 }
 
-// NotRegistered in the CoreText domain, naming the URL.
-static BOOL isNotRegistered(CFErrorRef error, NSURL *url) {
-    if (error == NULL || error->domain != kCTFontManagerErrorDomain || error->code != 201)
+// The code in the CoreText domain, naming the URL.
+static BOOL isError(CFErrorRef error, NSURL *url, long code) {
+    if (error == NULL || error->domain != kCTFontManagerErrorDomain || error->code != code)
         return NO;
     if (url == nil)
         return error->userInfo == nil;
@@ -187,7 +188,7 @@ int main(void) {
 
     error = NULL;
     CHECK(!unregister(font, 1, &error));
-    CHECK(isNotRegistered(error, font));
+    CHECK(isError(error, font, 201));
 
     registered = font->path;
     error = stale;
@@ -198,7 +199,7 @@ int main(void) {
     // A second unregistration of the same file.
     error = NULL;
     CHECK(!unregister(font, 1, &error));
-    CHECK(isNotRegistered(error, font));
+    CHECK(isError(error, font, 201));
 
     // No error pointer, on success and on failure.
     registered = font->path;
@@ -217,7 +218,7 @@ int main(void) {
     for (int i = 0; i < 3; i++) {
         error = NULL;
         CHECK(!unregister(others[i], 1, &error));
-        CHECK(isNotRegistered(error, others[i]));
+        CHECK(isError(error, others[i], i == 0 ? 104 : 201));
         CHECK(!unregister(others[i], 1, NULL));
     }
     CHECK(helperCalls == calls);

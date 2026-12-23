@@ -83,9 +83,9 @@ bool CTFontManagerRegisterFontsForURL(CFURLRef fontURL, CTFontManagerScope scope
     return false;
 }
 
-// The scope is ignored, as CTFontManagerRegisterFontsForURL ignores it: every registration is for the process, so
-// a scope other than the one of the registration is not reported as kCTFontManagerErrorNotRegistered.
-// Not observed on macOS: the codes for a URL that is no file and for a system font (both NotRegistered here).
+// The codes are those of macOS 26.7.3, except that macOS also answers NotRegistered for a scope other than that of the
+// registration (ignored here, as CTFontManagerRegisterFontsForURL does) and for a registered file that was deleted,
+// and another code for a NULL URL.
 bool CTFontManagerUnregisterFontsForURL(CFURLRef fontURL, CTFontManagerScope scope, CFErrorRef * error)
 {
     NSURL *url = (NSURL *) fontURL;
@@ -100,7 +100,8 @@ bool CTFontManagerUnregisterFontsForURL(CFURLRef fontURL, CTFontManagerScope sco
         NSDictionary *userInfo = url == nil ? nil
             : [NSDictionary dictionaryWithObject: [NSArray arrayWithObject: url]
                                           forKey: (NSString *) kCTFontManagerErrorFontURLsKey];
-        *error = CFErrorCreate(kCFAllocatorDefault, kCTFontManagerErrorDomain, kCTFontManagerErrorNotRegistered,
+        CFIndex code = url != nil && ![url isFileURL] ? kCTFontManagerErrorInvalidFontData : kCTFontManagerErrorNotRegistered;
+        *error = CFErrorCreate(kCFAllocatorDefault, kCTFontManagerErrorDomain, code,
                                (CFDictionaryRef) userInfo);
     }
     return false;
