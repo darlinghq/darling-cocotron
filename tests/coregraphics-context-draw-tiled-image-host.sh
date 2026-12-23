@@ -15,7 +15,7 @@ awk '/^void CGContextDrawTiledImage\(/ {on=1; found=1} on {print; if (/^}/) on=0
     "$src/CGContext.m" >"$temp/tiled.inc" ||
     { echo "FAIL: no CGContextDrawTiledImage in CGContext.m; update $0" >&2; exit 1; }
 # The mock is plain C: a pool is counted instead.
-sed -i 's/@autoreleasepool {/if (++pools) {/' "$temp/tiled.inc"
+sed -i -e 's/NSAutoreleasePool \*pool = \[\[NSAutoreleasePool alloc\] init\];/long pool = ++pools;/' -e 's/\[pool release\];/(void) pool;/' "$temp/tiled.inc"
 ${CC:-cc} -O2 -g -Wall -fsanitize=address,undefined -DTILED_INC="\"$temp/tiled.inc\"" \
     "$root/tests/coregraphics-context-draw-tiled-image-host.c" -lm -o "$temp/tiled"
 timeout 120 "$temp/tiled"
