@@ -93,7 +93,6 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
         [self release];
         return nil;
     }
-    _pageBounds = _defaultBoxes[0];
 
     _dataConsumer = [consumer retain];
     // keyed by the font itself, as fonts made from data have no name.
@@ -849,6 +848,7 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
 
     [_page release];
     _page = nil;
+    _pageBounds = O2RectZero;
 
     // Encode any indirect object now, so they can be released - don't encode
     // the catalog, kids or pages now else subsequent pages are not saved,
