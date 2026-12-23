@@ -2,7 +2,8 @@
 // Ancillary test tooling, GPL-3.0; the patched cocotron sources keep their own licence.
 /* An image destination of a type Onyx2D has no encoder for (JPEG 2000, an unknown type, JPEG without libjpeg)
  * writes nothing, so Finalize must return false and -representationUsingType:properties: nil. A second Finalize
- * must return false too and touch no encoder. The .sh extracts the real code. */
+ * must return false too and touch no encoder. As on macOS 26.7.3 an unknown type gives no destination, and one
+ * without an image fails. The .sh extracts the real code. */
 #include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -87,6 +88,7 @@ typedef Consumer *O2DataConsumerRef;
     O2DataConsumerRef _consumer;
     int _type;
     size_t _imageCount;
+    BOOL _hasImage;
     CFDictionaryRef _options;
     void *_encoder;
 }
@@ -195,7 +197,6 @@ int main(void) {
         {@"public.jpeg", NSJPEGFileType, JPEG_WRITTEN},
         {@"public.png", NSPNGFileType, true},
         {@"public.jpeg-2000", NSJPEG2000FileType, false},
-        {@"public.heic", -1, false},
     };
     NSBitmapImageRep *rep = class_createInstance([NSBitmapImageRep class], 0);
 
@@ -217,8 +218,6 @@ int main(void) {
             failures++;
         }
         printf("%s: Finalize %d, %zu bytes\n", types[i].uti->c, written, data->length);
-        if (types[i].representation < 0)
-            continue;
         NSData *representation = [rep representationUsingType: (NSBitmapImageFileType) types[i].representation
                                                    properties: nil];
         if ((representation != nil) != types[i].written) {
@@ -226,6 +225,27 @@ int main(void) {
                    representation ? "data, though nothing was written" : "nil");
             failures++;
         }
+    }
+    // no image added
+    for (int i = 0; i < (int) (sizeof(types) / sizeof(types[0])); i++) {
+        O2ImageDestinationRef destination = O2ImageDestinationCreateWithData([NSMutableData data], types[i].uti, 1, nil);
+        if (O2ImageDestinationFinalize(destination) || lastConsumer->references != 0) {
+            printf("FAIL: %s: Finalize without an image returned true or keeps %d references\n", types[i].uti->c,
+                   lastConsumer->references);
+            failures++;
+        }
+    }
+
+    // an unknown type: no destination, and the calls that follow without a check do nothing
+    O2ImageDestinationRef unknown = O2ImageDestinationCreateWithData([NSMutableData data], @"public.heic", 1, nil);
+    if (unknown != nil || lastConsumer->references != 0) {
+        printf("FAIL: an unknown type gave a destination or keeps %d references\n", lastConsumer->references);
+        failures++;
+    }
+    O2ImageDestinationAddImage(nil, NULL, nil);
+    if (O2ImageDestinationFinalize(nil)) {
+        printf("FAIL: Finalize of no destination returned true\n");
+        failures++;
     }
     printf("%s: %d failures (JPEG %s)\n", failures ? "FAIL" : "PASS", failures, JPEG_WRITTEN ? "on" : "off");
     return failures != 0;
