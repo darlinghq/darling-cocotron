@@ -108,7 +108,8 @@ static int errorHandler(Display* display, XErrorEvent* errorEvent)
 // then fails with BadWindow, which is no error there. The same holds for a window of another client that the server
 // named a moment ago, such as the focused one. Any other error goes to the handler that was installed
 // before. The handler is swapped through the process-wide XSetErrorHandler and a file-scope variable, which is
-// safe only because the connection and these methods are used from the main thread alone.
+// safe only while the connection and these methods are used from the main thread alone; nothing enforces that for
+// CGWindowListCopyWindowInfo, which runs on its caller's thread.
 static XErrorHandler previousOrderingErrorHandler;
 
 static int ignoreBadWindowWhileOrdering(Display* display, XErrorEvent* errorEvent)
@@ -120,14 +121,16 @@ static int ignoreBadWindowWhileOrdering(Display* display, XErrorEvent* errorEven
 
 // Runs requests about a window that can be destroyed at any moment. A request that has no reply (XSelectInput) is
 // answered by an error only when the server gets to it, so those are followed by a round trip before the handler is
-// put back; the requests that have a reply (property reads) get their error back as they return.
+// put back; the requests that have a reply (property reads) get their error back as they return. Calls can be nested.
 static void withBadWindowIgnored(Display* display, BOOL requestsWithoutReply, void (*requests)(void* context),
 	void* context)
 {
 	if (requestsWithoutReply)
 		XSync(display, False);
 	XErrorHandler previousHandler = XSetErrorHandler(ignoreBadWindowWhileOrdering);
-	previousOrderingErrorHandler = previousHandler;
+	XErrorHandler outerOrderingErrorHandler = previousOrderingErrorHandler;
+	if (previousHandler != ignoreBadWindowWhileOrdering)
+		previousOrderingErrorHandler = previousHandler;
 	@try
 	{
 		requests(context);
@@ -137,7 +140,7 @@ static void withBadWindowIgnored(Display* display, BOOL requestsWithoutReply, vo
 	@finally
 	{
 		XSetErrorHandler(previousHandler);
-		previousOrderingErrorHandler = NULL;
+		previousOrderingErrorHandler = outerOrderingErrorHandler;
 	}
 }
 
@@ -726,14 +729,31 @@ static double windowOpacity(Display* display, Window window)
 	return opacity;
 }
 
+struct WindowListQuery {
+	CGSConnectionX11* connection;
+	NSMutableArray<NSDictionary*>* descriptions;
+};
+
+static void queryWindowList(void* context)
+{
+	struct WindowListQuery* query = (struct WindowListQuery*) context;
+	[query->connection _addWindowDescriptionsTo: query->descriptions];
+}
+
 -(NSArray<NSDictionary*>*) copyWindowDescriptions
 {
-	NSMutableArray<NSDictionary*>* result = [[NSMutableArray alloc] init];
+	struct WindowListQuery query = { self, [[NSMutableArray alloc] init] };
+	withBadWindowIgnored(_display, YES, queryWindowList, &query); // YES: errors of earlier requests are still reported
+	return query.descriptions;
+}
+
+-(void) _addWindowDescriptionsTo:(NSMutableArray<NSDictionary*>*) result
+{
 	Window root = DefaultRootWindow(_display), rootReturn, parentReturn, *children = NULL;
 	unsigned int count = 0;
 
 	if (!XQueryTree(_display, root, &rootReturn, &parentReturn, &children, &count))
-		return result;
+		return;
 
 	Atom wmState = XInternAtom(_display, "WM_STATE", True);
 	Atom netWmPid = XInternAtom(_display, "_NET_WM_PID", True);
@@ -816,7 +836,6 @@ static double windowOpacity(Display* display, Window window)
 
 	if (children != NULL)
 		XFree(children);
-	return result;
 }
 
 +(CGSX11Pointer*) _processPointer
@@ -2389,6 +2408,19 @@ static BOOL windowBelongsToProcess(Display* display, Window window, int depth)
 	return found;
 }
 
+struct CursorUnderPointer {
+	Display* display;
+	Window window;
+	Cursor cursor;
+};
+
+static void defineCursorIfOwnWindow(void* context)
+{
+	struct CursorUnderPointer* pointer = (struct CursorUnderPointer*) context;
+	if (windowBelongsToProcess(pointer->display, pointer->window, 2))
+		XDefineCursor(pointer->display, pointer->window, pointer->cursor);
+}
+
 // The windows the connection made show the cursor; so does the process' window under the pointer that is not one of
 // them (a framework above that made its own X windows; it asks again as the pointer enters one), and the cursor
 // stays the process' while the pointer is over it. A window of another process is left alone.
@@ -2433,9 +2465,8 @@ static BOOL windowBelongsToProcess(Display* display, Window window, int depth)
 	{
 		// The window under the pointer is checked once, until the cursor or that window changes.
 		_appliedUnderPointer = child;
-		_appliedUnderPointerBelongs = windowBelongsToProcess(_display, child, 2);
-		if (_appliedUnderPointerBelongs)
-			XDefineCursor(_display, child, cursor);
+		struct CursorUnderPointer pointer = { _display, child, cursor };
+		withBadWindowIgnored(_display, YES, defineCursorIfOwnWindow, &pointer);
 	}
 	XFlush(_display);
 }
