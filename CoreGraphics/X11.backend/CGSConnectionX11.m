@@ -866,6 +866,18 @@ static void queryWindowList(void* context)
 // to whoever asked for them (_CGSSetWindowEventProc). A toplevel window of the UI layer draws itself and
 // has its own handler for the repaints, the close request and the changes of its frame (see
 // -[CGSWindow setToplevelEventProc:info:]); its focus is the UI layer's.
+// A FocusIn is read some time after the focus moved. If the focus has moved on to another of the process's windows since
+// (the program raised it, which a window manager may answer with the focus), the event is out of date: reporting it would
+// have the program activate the first window again, raise it and so send the focus back and forth without end.
+-(BOOL) _focusMovedToAnotherWindow:(Window) window
+{
+	Window focused;
+	int revert;
+
+	XGetInputFocus(_display, &focused, &revert);
+	return focused != window && [self _cgsWindowForNativeWindow: focused] != nil;
+}
+
 -(void) _windowSystemEvent:(XEvent*) event
 {
 	switch (event->type)
@@ -903,7 +915,7 @@ static void queryWindowList(void* context)
 		case FocusIn:
 			if (!toplevel && event->xfocus.mode != NotifyGrab && event->xfocus.mode != NotifyUngrab &&
 				event->xfocus.detail != NotifyPointer && event->xfocus.detail != NotifyPointerRoot &&
-				event->xfocus.detail != NotifyInferior)
+				event->xfocus.detail != NotifyInferior && ![self _focusMovedToAnotherWindow: event->xfocus.window])
 				_CGSPostWindowEvent(kCGSWindowEventActivated, window.windowId, CGRectNull);
 			break;
 		case FocusOut:

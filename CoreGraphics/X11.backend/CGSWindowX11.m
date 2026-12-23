@@ -824,6 +824,20 @@ static int ignoreBadWindow(Display* display, XErrorEvent* errorEvent)
 	XFlush(_display);
 }
 
+// A window that floats over the others does not take the keyboard focus by being shown (ordering a window does not make it
+// the key window): the user time 0 tells the window manager (EWMH _NET_WM_USER_TIME). A click still gives it the focus.
+-(void) _updateFocusOnShow
+{
+	Atom userTime = XInternAtom(_display, "_NET_WM_USER_TIME", False);
+	if ([self _isFloatingCGSWindow])
+	{
+		unsigned long zero = 0;
+		XChangeProperty(_display, _window, userTime, XA_CARDINAL, 32, PropModeReplace, (const unsigned char*) &zero, 1);
+	}
+	else
+		XDeleteProperty(_display, _window, userTime);
+}
+
 // A window of a modal level is kept above, as a floating one is. Windows of the UI layer say what they belong to with
 // -setToplevelHints: instead.
 -(CGError) setLevel:(CGWindowLevel) level
@@ -835,6 +849,7 @@ static int ignoreBadWindow(Display* display, XErrorEvent* errorEvent)
 	if (_toplevel || (modal == wasModal && wasFloating == [self _isFloatingCGSWindow]))
 		return result;
 
+	[self _updateFocusOnShow];
 	if (modal != wasModal)
 	{
 		if (!modal)
@@ -853,8 +868,12 @@ static int ignoreBadWindow(Display* display, XErrorEvent* errorEvent)
 	[super setStyle: styleFlags];
 
 	if (changed & kCGSWindowStyleFloating)
+	{
 		[self _setNetWmState: XInternAtom(_display, "_NET_WM_STATE_ABOVE", False)
 			on: (styleFlags & kCGSWindowStyleFloating) != 0 || [self _isModalLevel]];
+		if (!_toplevel)
+			[self _updateFocusOnShow];
+	}
 
 	if (changed & kCGSWindowStyleUtility)
 	{
