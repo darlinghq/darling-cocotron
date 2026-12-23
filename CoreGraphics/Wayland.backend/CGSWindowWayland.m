@@ -2323,6 +2323,30 @@ static const CGFloat kTitleStripHeight = 22;
     return _ui ? _levelParent : nil;
 }
 
+- (CGError) setToplevelParentToWindowManagerWindow {
+    if (!_ui)
+        return kCGErrorNotImplemented;
+    CGSWindowWayland *active = nil, *newest = nil;
+    NSArray *windows = [_waylandConnection copyAllWindows];
+    for (CGSWindow *candidate in windows) {
+        if (![candidate isKindOfClass: [CGSWindowWayland class]])
+            continue;
+        CGSWindowWayland *window = (CGSWindowWayland *) candidate;
+        if (window->_ui || !window->_shown || [window isFloating])
+            continue;
+        window = [window subsurfaceRoot];
+        if (window->_role != CGSWaylandRoleToplevel)
+            continue;
+        if (window->_activated)
+            active = window;
+        if (newest == nil || window.windowId > newest.windowId)
+            newest = window;
+    }
+    CGSWindowWayland *parent = active != nil ? active : newest;
+    [windows release];  // the connection still holds the windows
+    return parent != nil ? [self setToplevelParent: parent] : kCGErrorFailure;
+}
+
 - (CGError) setToplevelParent: (CGSWindow *) parentWindow {
     if (!_ui)
         return kCGErrorNotImplemented;

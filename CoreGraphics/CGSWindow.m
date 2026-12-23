@@ -388,6 +388,10 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
     return kCGErrorNotImplemented;
 }
 
+- (CGError) setToplevelParentToWindowManagerWindow {
+    return kCGErrorNotImplemented;
+}
+
 - (CGSWindow *) toplevelParent {
     return nil;
 }

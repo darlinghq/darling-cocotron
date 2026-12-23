@@ -1235,6 +1235,10 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
             if ([_cgsWindow setToplevelParent: candidate->_cgsWindow] == kCGSErrorSuccess)
                 return;
         }
+        // The application's windows may all be the Window Manager's (a Carbon program that runs an Open panel): the panel
+        // is in front of them, as it is on macOS, so it belongs to one of them.
+        if ([_cgsWindow setToplevelParentToWindowManagerWindow] == kCGSErrorSuccess)
+            return;
     }
     [_cgsWindow setToplevelParent: nil];
 }
