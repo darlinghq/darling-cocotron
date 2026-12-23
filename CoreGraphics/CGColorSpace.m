@@ -518,6 +518,24 @@ bool CGColorSpaceEqualToColorSpace(CGColorSpaceRef space1, CGColorSpaceRef space
     return equal;
 }
 
+// QUIRK: spaces that differ only in range (standard or extended) are equal; the primaries and the transfer function
+// still count. Two NULL spaces are equal, a NULL space and another one are not. Not documented. Evidence: black-box
+// observation on macOS 15.8.4, arm64 and x86_64 (tier 2).
+// Test: tests/coregraphics-colorspace-equal-ignoring-range.c
+bool CGColorSpaceEqualToColorSpaceIgnoringRange(CGColorSpaceRef space1, CGColorSpaceRef space2) {
+    if (space1 == space2)
+        return true;
+    if (space1 == NULL || space2 == NULL)
+        return false;
+
+    CGColorSpaceRef standard1 = CGColorSpaceCreateCopyWithStandardRange(space1);
+    CGColorSpaceRef standard2 = CGColorSpaceCreateCopyWithStandardRange(space2);
+    bool equal = CGColorSpaceEqualToColorSpace(standard1, standard2);
+    CGColorSpaceRelease(standard1);
+    CGColorSpaceRelease(standard2);
+    return equal;
+}
+
 CFStringRef CGColorSpaceCopyICCProfileDescription(CGColorSpaceRef space) {
     if (space == NULL)
         return NULL;
