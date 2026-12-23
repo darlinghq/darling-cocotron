@@ -16,12 +16,6 @@ typedef struct {
     long count;
 } DarlingPageSpan;
 
-// Whether an operation gives a print info without NSPrintLastPage one: the last page of the view when it
-// knows it, else 1 for the print panel to show, but never for a selection, which would end there.
-static inline int DarlingFillsLastPage(int countKnown, int allPages) {
-    return countKnown || allPages;
-}
-
 // The last page of the selection; LONG_MAX when there is no selection or it has no last page.
 static inline long DarlingSelectedLast(int allPages, int hasLast, long last) {
     return allPages || !hasLast ? LONG_MAX : last;
@@ -47,16 +41,16 @@ static inline DarlingPageSpan DarlingPrintedPages(DarlingPageSpan view, int allP
     return span;
 }
 
-// The pages of a view that knows its page numbers but not their count (LONG_MAX): counted from first until
-// hasPage says no, and no further than the selected last page.
-static inline DarlingPageSpan DarlingCountedPages(long first, long selectionLast, int (*hasPage)(void *, long),
-                                                  void *context) {
-    DarlingPageSpan span = {first, 0};
-    for (long page = first; page <= selectionLast && hasPage(context, page); page++) {
-        span.count++;
-        if (page == LONG_MAX)
+// The pages of span up to the first one that hasPage denies: a view that gives the rectangles of its pages ends
+// with an empty one, whatever number of pages it reports.
+static inline DarlingPageSpan DarlingCountedPages(DarlingPageSpan span, int (*hasPage)(void *, long), void *context) {
+    long count = 0;
+    while (count < span.count && hasPage(context, span.first + count)) {
+        count++;
+        if (span.first + (count - 1) == LONG_MAX)
             break;
     }
+    span.count = count;
     return span;
 }
 
