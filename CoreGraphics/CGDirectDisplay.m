@@ -1391,6 +1391,7 @@ CFDictionaryRef CGDisplayBestModeForParameters(CGDirectDisplayID display,
 
 #pragma mark - Mode switching, capture and release
 
+static size_t framebufferRowBytes(unsigned width, uint32_t depth);
 // A block allocated for a larger size, not yet the display's.
 typedef struct {
     void *memory;
