@@ -744,7 +744,7 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
     [values addEntriesFromDictionary: _changedValues];
 
     return [NSString
-            stringWithFormat: @"<%@ %x:objectID=%@ entity name=%@, values=%@>",
+            stringWithFormat: @"<%@ %p:objectID=%@ entity name=%@, values=%@>",
                               [self class], self, _objectID, [self entity],
                               values];
 }

@@ -29,6 +29,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <objc/runtime.h>
 #import "KTFontDescriptor.h"
 
+NSFontVariationAxisKey const NSFontVariationAxisIdentifierKey = @"NSCTVariationAxisIdentifier";
+NSFontVariationAxisKey const NSFontVariationAxisMinimumValueKey = @"NSCTVariationAxisMinimumValue";
+NSFontVariationAxisKey const NSFontVariationAxisMaximumValueKey = @"NSCTVariationAxisMaximumValue";
+NSFontVariationAxisKey const NSFontVariationAxisDefaultValueKey = @"NSCTVariationAxisDefaultValue";
+NSFontVariationAxisKey const NSFontVariationAxisNameKey = @"NSCTVariationAxisName";
+
 NSFontDescriptorAttributeName NSFontFamilyAttribute = @"NSFontFamilyAttribute";
 NSFontDescriptorAttributeName NSFontNameAttribute = @"NSFontNameAttribute";
 NSFontDescriptorAttributeName NSFontFaceAttribute = @"NSFontFaceAttribute";

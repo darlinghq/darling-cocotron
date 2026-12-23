@@ -234,6 +234,11 @@ static NSRect standardButtonFrame(NSWindowButton kind, NSRect bounds) {
     _updatingStandardButtons = YES;
     BOOL shown = [window _hasInvisibleTitlebarForStyleMask: [window styleMask]];
     NSView *holder = nil;
+    // Below the menu strip, where the window has one. A strip that comes or goes later resizes the frame view
+    // without moving its subviews.
+    NSRect area = [self bounds];
+    if (shown && [window hasMainMenu])
+        area.size.height -= [NSMainMenuView menuHeight];
 
     for (NSWindowButton kind = NSWindowCloseButton; kind <= NSWindowZoomButton; kind++) {
         NSButton *button = [window standardWindowButton: kind];
@@ -251,7 +256,7 @@ static NSRect standardButtonFrame(NSWindowButton kind, NSRect bounds) {
             }
         } else if (superview == nil || (_titlebarContainer != nil && [superview isDescendantOf: _titlebarContainer])) {
             // Placed once: the application may move them afterwards.
-            [button setFrame: standardButtonFrame(kind, [self bounds])];
+            [button setFrame: standardButtonFrame(kind, area)];
             [button setAutoresizingMask: NSViewMaxXMargin | NSViewMinYMargin];
             [self addSubview: button positioned: NSWindowAbove relativeTo: nil];
         }
@@ -292,8 +297,9 @@ static NSRect standardButtonFrame(NSWindowButton kind, NSRect bounds) {
         return YES;
 
     NSPoint point = [self convertPoint: location fromView: nil];
+    CGFloat strip = [window hasMainMenu] ? [NSMainMenuView menuHeight] : 0;
     return [window _hasInvisibleTitlebarForStyleMask: [window styleMask]] &&
-           point.y >= NSMaxY([self bounds]) - NSThemeFrameTitlebarHeight;
+           point.y >= NSMaxY([self bounds]) - strip - NSThemeFrameTitlebarHeight;
 }
 
 // The frame view is the window's own chrome: the press that activates a window

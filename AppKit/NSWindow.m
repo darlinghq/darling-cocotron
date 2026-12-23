@@ -179,6 +179,11 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
 
 @interface CGWindow (private)
 - (void) dirtyRect: (CGRect) rect;
+- (O2Context *) cgContext;
+@end
+
+@interface NSLayoutGuide (NSWindowContentLayoutGuide)
+- (void) setFrame: (NSRect) frame;
 @end
 
 @interface NSToolbar (NSToolbar_privateForWindow)
@@ -759,6 +764,7 @@ static BOOL _allowsAutomaticWindowTabbing;
 
 static BOOL usesInWindowMenuBar;
 static BOOL menuStripOnMainWindowOnly;
+static BOOL menuStripIsOnlyMenu;
 static pthread_once_t _usesInWindowMenuBarOnce = PTHREAD_ONCE_INIT;
 
 static void _usesInWindowMenuBarInit(void) {
@@ -776,6 +782,7 @@ static void _usesInWindowMenuBarInit(void) {
   }
   usesInWindowMenuBar = _CGSMenuBarUsesWindows();
   menuStripOnMainWindowOnly = usesInWindowMenuBar && _CGSMenuStripOnMainWindowOnly();
+  menuStripIsOnlyMenu = usesInWindowMenuBar && !_CGSNativeConnectionPlacesMenuBar();
 }
 
 // Where the main menu is shown is a Darling setting, DarlingMenuBarStyle (read by CoreGraphics, which
@@ -804,6 +811,13 @@ static void _usesInWindowMenuBarInit(void) {
 + (BOOL) _menuStripOnMainWindowOnly {
     pthread_once(&_usesInWindowMenuBarOnce, _usesInWindowMenuBarInit);
     return menuStripOnMainWindowOnly;
+}
+
+// Whether no menu bar window can be placed either: a window then keeps the strip even where its content covers
+// the title bar, or the application would show no menu at all.
++ (BOOL) _menuStripIsOnlyMenu {
+    pthread_once(&_usesInWindowMenuBarOnce, _usesInWindowMenuBarInit);
+    return menuStripIsOnlyMenu;
 }
 
 // The last number given to a window that was made main and could carry the strip.
@@ -908,9 +922,9 @@ static BOOL menuStripMainTouched;
         return NO;
 
     // A full-size content view covers the whole frame, leaving no room for
-    // the menu.
+    // the menu, which then has to be elsewhere.
     return (styleMask & NSTitledWindowMask) &&
-           !(styleMask & NSWindowStyleMaskFullSizeContentView);
+           (!(styleMask & NSWindowStyleMaskFullSizeContentView) || [NSWindow _menuStripIsOnlyMenu]);
 }
 
 /* This method is Cococtron specific and can be override by subclasses, do not
@@ -926,14 +940,16 @@ static BOOL menuStripMainTouched;
 // Whether the window's style leaves room for the strip, with or without a menu to put in it.
 - (BOOL) _menuStripPossible {
     return [[self class] hasMainMenuForStyleMask: NS_EXTRA(NSWindow, self)->_styleMask] &&
-           ![self _hasInvisibleTitlebarForStyleMask: NS_EXTRA(NSWindow, self)->_styleMask];
+           ([NSWindow _menuStripIsOnlyMenu] ||
+            ![self _hasInvisibleTitlebarForStyleMask: NS_EXTRA(NSWindow, self)->_styleMask]);
 }
 
 - (BOOL) hasMainMenu {
     // A window that shows no title bar of its own (the application's content covers the title bar area) has
-    // no room for the strip either, as with a full-size content view: the frame is the content. Nor is there
-    // a strip when there is no menu item to show. With the strip in the main window only, the window has it
-    // while it is the one chosen for it (+_updateMainWindowMenuStrips).
+    // no room for the strip either, as with a full-size content view: the frame is the content (unless the strip
+    // is the only menu, +_menuStripIsOnlyMenu). Nor is there a strip when there is no menu item to show. With the
+    // strip in the main window only, the window has it while it is the one chosen for it
+    // (+_updateMainWindowMenuStrips).
     return [self _menuStripPossible] && [self _hasMenuItemsToShow] &&
            (![NSWindow _menuStripOnMainWindowOnly] || NS_EXTRA(NSWindow, self)->_carriesMenuStrip);
 }
@@ -1363,7 +1379,7 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 - (CGContextRef) cgContext {
-    return [[self platformWindow] cgContext];
+    return (CGContextRef) [[self platformWindow] cgContext];
 }
 
 // What the window shows of a title bar, for the window system's window to follow (see CGSToplevelTitlebarKind): none, the
@@ -5281,16 +5297,15 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 }
 
 // YES while the window is hidden only because the application was
-// deactivated; it is still open.
+// deactivated; it is still open. One taken off screen since then is not.
 - (BOOL) _isHiddenForDeactivation {
-    return NS_EXTRA(NSWindow, self)->_hiddenForDeactivate;
+    return NS_EXTRA(NSWindow, self)->_hiddenForDeactivate && [self isVisible];
 }
 
 - (void) _showForActivation {
-    if (NS_EXTRA(NSWindow, self)->_hiddenForDeactivate) {
-        NS_EXTRA(NSWindow, self)->_hiddenForDeactivate = NO;
+    if ([self _isHiddenForDeactivation])
         [[self platformWindow] showWindowForAppActivation: _frame];
-    }
+    NS_EXTRA(NSWindow, self)->_hiddenForDeactivate = NO;
 }
 
 - (void) _hideForDeactivation {
@@ -5380,10 +5395,10 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     }
 }
 
-// The strip is taken out of a window that has no room for it (see -hasMainMenu: no title bar of its own, or a
-// style without one, or a full-size content view) and put back when it has. The frame shrinks or grows by the strip's
-// height, keeping its origin, so that it stays the frame of the same content. A window in full screen is left to
-// -_updateMenuViewForFullScreen.
+// The strip is taken out of a window that has no room for it (see -hasMainMenu: a style without a title bar, or,
+// with the menu shown elsewhere too, no title bar of its own or a full-size content view) and put back when it has.
+// The frame shrinks or grows by the strip's height, keeping its origin, so that it stays the frame of the same
+// content. A window in full screen is left to -_updateMenuViewForFullScreen.
 - (void) _updateMenuViewForInvisibleTitlebar {
     NSView *menuView = NS_EXTRA(NSWindow, self)->_menuView;
     NSUInteger styleMask = NS_EXTRA(NSWindow, self)->_styleMask;
@@ -6483,6 +6498,8 @@ static void collectSubWindows(NSView *view, NSMutableArray *subwindows) {
         NSToolbar *toolbar = _toolbar;
         if ([toolbar _view] != nil && ![[toolbar _view] isHidden])
             result.size.height -= [[toolbar _view] frame].size.height;
+        if ([self hasMainMenu])
+            result.size.height -= [NSMainMenuView menuHeight];
     } else {
         result = [self contentRectForFrameRect: frame];
     }

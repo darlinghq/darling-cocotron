@@ -119,6 +119,9 @@ const CGFloat *NSFontIdentityMatrix = identityFontMatrix;
 
 @interface NSFont (CoreTextFonts)
 + (NSFont *) _fontWithCoreTextFont: (CTFontRef) ctFont;
++ (NSFont *) _fontWithCoreTextFont: (CTFontRef) ctFont
+                              name: (NSString *) name
+                          encoding: (NSStringEncoding) encoding;
 @end
 
 @implementation NSFont

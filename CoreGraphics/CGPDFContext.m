@@ -49,14 +49,20 @@ const CFStringRef kCGPDFContextArtBox = CFSTR("ArtBox");
 // provided anyway). Test: coregraphics-pdf-context-keys.
 // The keys are declared so callers can use them; CGPDFContextCreate accepts them and does not write them: the
 // subject (like the keywords) is dropped because only the title, author and creator reach the file, and the
-// PDF/A and PDF/X keys have no effect.
+// PDF/A and PDF/X keys have no effect. Neither do the two PDF/X names below, nor the OutputIntents key, although the
+// header says the intents are written to the document's catalog.
 const CFStringRef kCGPDFContextSubject = CFSTR("kCGPDFContextSubject");
 const CFStringRef kCGPDFContextCreatePDFA = CFSTR("CGPDFContextCreatePDFA");
 const CFStringRef kCGPDFContextOutputIntent = CFSTR("kCGPDFContextOutputIntent");
+const CFStringRef kCGPDFContextOutputIntents = CFSTR("kCGPDFContextOutputIntents");
 const CFStringRef kCGPDFXInfo = CFSTR("Info");
 const CFStringRef kCGPDFXOutputConditionIdentifier = CFSTR("OutputConditionIdentifier");
 const CFStringRef kCGPDFXOutputIntentSubtype = CFSTR("S");
 const CFStringRef kCGPDFXDestinationOutputProfile = CFSTR("DestOutputProfile");
+
+// Not in Apple's public headers: exported because applications import them.
+const CFStringRef kCGPDFXTrapped = CFSTR("Trapped");
+const CFStringRef kCGPDFXVersion = CFSTR("GTS_PDFXVersion");
 
 // The keys of the outline dictionary of CGPDFContextSetOutline and CGPDFDocumentGetOutline (same observation).
 const CFStringRef kCGPDFOutlineTitle = CFSTR("Title");

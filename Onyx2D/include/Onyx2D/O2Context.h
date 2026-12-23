@@ -76,8 +76,8 @@ typedef enum {
     kO2BlendModeLighten,
     kO2BlendModeColorDodge,
     kO2BlendModeColorBurn,
-    kO2BlendModeHardLight,
     kO2BlendModeSoftLight,
+    kO2BlendModeHardLight,
     kO2BlendModeDifference,
     kO2BlendModeExclusion,
     // nonseperable

@@ -349,6 +349,22 @@ CGError _CGSDisplayGetLogicalOrigin(CGDirectDisplayID display, CGPoint *origin) 
     return kCGErrorSuccess;
 }
 
+CGError _CGSDisplayGetLogicalFrameOffset(CGDirectDisplayID display, CGPoint *offset) {
+    CGDirectDisplayID logical;
+    CGSize size;
+    CGPoint where;
+    if (!copyLogicalScreen(&logical, &size, &where) || logical != display)
+        return kCGErrorNoneAvailable;
+    BOOL connected;
+    NSArray<CGSScreen *> *screens = windowSystemScreens(&connected);
+    if ([screens count] == 0)
+        return kCGErrorInvalidConnection;
+    CGRect real = [[screens objectAtIndex: 0] bounds];
+    if (offset != NULL)
+        *offset = CGPointMake(where.x - real.origin.x, real.origin.y + real.size.height - (where.y + size.height));
+    return kCGErrorSuccess;
+}
+
 static CGSScreen *screenForDisplayID(NSArray<CGSScreen *> *screens,
                                      CGDirectDisplayID displayID)
 {

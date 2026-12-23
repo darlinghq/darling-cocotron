@@ -30,8 +30,13 @@ CORETEXT_EXPORT const CFStringRef kCTFontPriorityAttribute;
 CORETEXT_EXPORT const CFStringRef kCTFontDownloadableAttribute;
 CORETEXT_EXPORT const CFStringRef kCTFontDownloadedAttribute;
 CORETEXT_EXPORT const CFStringRef kCTFontDescriptorLanguageAttribute;
+CORETEXT_EXPORT const CFStringRef kCTFontDescriptorMatchingPercentage;
 // CFNumber (the optical size in points) or the CFString "auto" or "none"
 CORETEXT_EXPORT const CFStringRef kCTFontOpticalSizeAttribute;
+// Keys of the font matching progress dictionary
+CORETEXT_EXPORT const CFStringRef kCTFontDescriptorMatchingError;
+CORETEXT_EXPORT const CFStringRef kCTFontDescriptorMatchingTotalAssetSize;
+CORETEXT_EXPORT const CFStringRef kCTFontDescriptorMatchingTotalDownloadedSize;
 
 CF_IMPLICIT_BRIDGING_ENABLED
 

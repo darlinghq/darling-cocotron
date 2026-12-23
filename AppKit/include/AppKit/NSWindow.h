@@ -417,7 +417,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         NSWindowToolbarStyle _toolbarStyle;
         BOOL _titlebarAppearsTransparent;
         BOOL _isMovable;
-        NSButton *_standardWindowButtons[3];
+        NSButton *_Nullable _standardWindowButtons[3];
 
         NSMutableArray *_titlebarAccessoryViewControllers;
         // Inverted so that the zero-filled extras give the documented defaults.
@@ -860,11 +860,6 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
                                          maxAllowedSize: (NSSize) maxAllowedFrameSize;
 - (void) window: (NSWindow *) window willEncodeRestorableState: (NSCoder *) state;
 - (void) window: (NSWindow *) window didDecodeRestorableState: (NSCoder *) state;
-
-- (null_unspecified CGSubWindow *) _createSubWindowWithFrame: (CGRect) frame;
-// Puts the native subwindows of the views (layer-backed views and OpenGL views) in the order of the views, as the
-// window system would draw the views.
-- (void) _restackSubWindows;
 
 @end
 

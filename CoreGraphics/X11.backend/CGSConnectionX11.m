@@ -286,7 +286,11 @@ static void beforeWaitingCallback(CFRunLoopObserverRef observer, CFRunLoopActivi
 
 	if (XkbLibraryVersion(&major, &minor) && XkbQueryExtension(_display, NULL, &_xkbEventBase, &major, &minor, NULL))
 	{
-		XkbSelectEvents(_display, XkbUseCoreKbd, XkbMapNotifyMask | XkbNewKeyboardNotifyMask | XkbStateNotifyMask, 1);
+		// The last argument says which of the events named before it to select, not whether to select them.
+		const unsigned keymapEvents = XkbMapNotifyMask | XkbNewKeyboardNotifyMask;
+		XkbSelectEvents(_display, XkbUseCoreKbd, keymapEvents, keymapEvents);
+		// Of the state, the layout group only: the whole event also reports every modifier and button change.
+		XkbSelectEventDetails(_display, XkbUseCoreKbd, XkbStateNotify, XkbGroupStateMask, XkbGroupStateMask);
 
 		// A held key reports its repeats as key presses without a release in between, which is what
 		// tells the keyboard a press is a repeat (without it, every repeat is a release and a press).
@@ -417,6 +421,26 @@ static void beforeWaitingCallback(CFRunLoopObserverRef observer, CFRunLoopActivi
 	[_dragSupport release];
 
 	[super dealloc];
+}
+
+// Drops the layout of the previous keymap or layout group; it is rebuilt when next asked for.
+-(void) _keyboardLayoutChanged
+{
+	// TODO: Emit kTISNotifySelectedKeyboardInputSourceChanged via NSDistributedNotificationCenter
+
+	@synchronized (self)
+	{
+		[_keyboardLayout release];
+		_keyboardLayout = nil;
+	}
+}
+
+-(void) _keyboardMappingChanged
+{
+	// A sequence in progress ends with the keymap that started it. A change of the group does not end it:
+	// the key that selects the other group may be released between a dead key and its letter.
+	[_keyboard keymapChanged];
+	[self _keyboardLayoutChanged];
 }
 
 -(CGSKeyboardLayout*) createKeyboardLayout
@@ -992,7 +1016,7 @@ static double windowOpacity(Display* display, Window window)
 	XkbStateRec state;
 	if (XkbGetState(_display, XkbUseCoreKbd, &state) != Success)
 		return decoded;
-	uint64_t flags = [CGSX11Keyboard flagsForState: state.mods];
+	uint64_t flags = [_keyboard flagsForState: state.mods];
 	const uint64_t modifiers = kCGEventFlagMaskShift | kCGEventFlagMaskControl | kCGEventFlagMaskAlphaShift |
 		kCGEventFlagMaskCommand | kCGEventFlagMaskAlternate | kCGEventFlagMaskSecondaryFn;
 	return (decoded & modifiers) == flags ? decoded : flags;
@@ -1239,6 +1263,14 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 			break;
 		case KeymapNotify:
 			break;
+		case MappingNotify:
+			// The core protocol's keymap change: all a server without XKB sends, and also sent for xmodmap's.
+			if (event->xmapping.request != MappingPointer)
+			{
+				XRefreshKeyboardMapping(&event->xmapping);
+				[self _keyboardMappingChanged];
+			}
+			return YES;
 		case Expose:
 			break;
 		case ConfigureNotify:
@@ -1267,20 +1299,17 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 			BOOL keymapChanged = xkbevt->any.xkb_type == XkbMapNotify || xkbevt->any.xkb_type == XkbNewKeyboardNotify;
 			BOOL groupChanged = xkbevt->any.xkb_type == XkbStateNotify && _keyboardLayoutGroup != xkbevt->state.group;
 
-			// Invalidate cached keyboard layout information
-			if (keymapChanged || groupChanged)
-			{
-				// A sequence in progress ends with the keymap that started it.
-				[_keyboard resetComposition];
-				// TODO: Emit kTISNotifySelectedKeyboardInputSourceChanged via NSDistributedNotificationCenter
+			// Before anything is rebuilt from Xlib's copy of the map (XLookupString, XkbKeycodeToKeysym).
+			if (xkbevt->any.xkb_type == XkbMapNotify)
+				XkbRefreshKeyboardMapping(&xkbevt->map);
 
-				@synchronized (self)
-				{
-					[_keyboardLayout release];
-					_keyboardLayout = nil;
-				}
-				if (groupChanged)
-					_keyboardLayoutGroup = xkbevt->state.group;
+			// Invalidate cached keyboard layout information
+			if (keymapChanged)
+				[self _keyboardMappingChanged];
+			else if (groupChanged)
+			{
+				[self _keyboardLayoutChanged];
+				_keyboardLayoutGroup = xkbevt->state.group;
 			}
 
 			return YES;

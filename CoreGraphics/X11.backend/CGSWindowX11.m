@@ -442,12 +442,29 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 	// are those of the new frame, set before the request: a window manager keeps a managed window within the hints it
 	// has, so the old ones would hold a window that changes its size at the old size.
 	[self _setSizeHintsForFrame: frame];
+	// The window has the size asked for at once, as far as the program is concerned: it draws for that size before the window
+	// manager has resized the window, and what it draws must be in the contents when the window gets there
+	CGRect before;
+	if ([self getRect: &before] == kCGSErrorSuccess)
+	{
+		_sizeAsked = CGSizeMake(lround(frame.size.width), lround(frame.size.height));
+		_sizeBeforeAsked = before.size;
+		_resizePending = !CGSizeEqualToSize(_sizeAsked, _sizeBeforeAsked);
+	}
 	XMoveResizeWindow(_display, _window, lround(frame.origin.x), lround(frame.origin.y),
 		lround(frame.size.width), lround(frame.size.height));
 	// The server needs the request before the contents are put on the resized window
 	XSync(_display, False);
-	[self resizeContentsTo: frame.size];
+	[self resizeContentsTo: [self contentsSizeForWindowSize: frame.size]];
 	return kCGSErrorSuccess;
+}
+
+// While a resize is pending the contents are as large as both sizes: what is drawn for either of them is kept
+-(CGSize) contentsSizeForWindowSize:(CGSize) size
+{
+	if (!_resizePending)
+		return size;
+	return CGSizeMake(fmax(size.width, _sizeAsked.width), fmax(size.height, _sizeAsked.height));
 }
 
 -(CGError) getRect:(CGRect*) outRect
@@ -694,7 +711,11 @@ static int ignoreBadWindow(Display* display, XErrorEvent* errorEvent)
 	CGRect frame;
 	if ([self getRect: &frame] != kCGSErrorSuccess)
 		return;
-	[self resizeContentsTo: frame.size];
+	// Another size than before the request is the window manager's answer to it, whether or not it is the size asked for. A
+	// configure that leaves the size as it was (a move, a change of the window's frame) may come before that answer.
+	if (_resizePending && !CGSizeEqualToSize(frame.size, _sizeBeforeAsked))
+		_resizePending = NO;
+	[self resizeContentsTo: [self contentsSizeForWindowSize: frame.size]];
 	_CGSPostWindowEvent(kCGSWindowEventBounds, self.windowId, frame);
 }
 
@@ -1167,7 +1188,8 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 // opaque), which a compositing window manager applies.
 -(CGError) setToplevelAlpha:(CGFloat) alpha
 {
-	if (!_toplevel)
+	// Every CGS window is a child of the root window, whether or not the UI layer made it
+	if (_window == None)
 		return kCGErrorIllegalArgument;
 
 	Atom opacity = XInternAtom(_display, "_NET_WM_WINDOW_OPACITY", False);

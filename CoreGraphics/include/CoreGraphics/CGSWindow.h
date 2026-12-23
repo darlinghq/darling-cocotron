@@ -232,7 +232,8 @@ typedef struct {
 // resizes it. A zero or very large extent is no limit in that dimension; limits that are both absent
 // leave the size free.
 -(CGError) setToplevelMinimumSize:(CGSize) minimum maximumSize:(CGSize) maximum;
-// The window's opacity, 0 to 1, for a window system that composites windows.
+// The window's opacity, 0 to 1, for a window system that composites windows. Also for the windows of
+// CGSNewWindow (CGSSetWindowAlpha).
 -(CGError) setToplevelAlpha:(CGFloat) alpha;
 
 // What the window system reports about the window goes to the process' one UI layer through this handler (NULL
@@ -504,6 +505,9 @@ typedef struct {
 // For the backends, when the window's size is not what the contents have: resizes the contents
 // (what was in them stays at the top left, the rest is transparent).
 -(void) resizeContentsTo:(CGSize) size;
+// For the backends: the size the contents are made with when a drawing finds a window of the given size. The window's size, unless
+// the backend knows of another one, such as a size the program asked for that the window system has not yet answered.
+-(CGSize) contentsSizeForWindowSize:(CGSize) size;
 // For the backends: calls the function with the pixels (BGRA, premultiplied), their row length and
 // size, and the context, with the contents locked. Not called when there are no contents yet.
 -(BOOL) withContentsFunction:(void (*)(const void* bytes, size_t rowBytes, CGSize size, void* context)) function

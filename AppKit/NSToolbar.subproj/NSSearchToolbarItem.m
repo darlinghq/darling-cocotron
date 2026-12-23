@@ -1,4 +1,5 @@
 #import <AppKit/NSSearchToolbarItem.h>
+#import <AppKit/NSToolbar-Private.h>
 #import <AppKit/NSSearchField.h>
 #import <AppKit/NSSearchFieldCell.h>
 #import <AppKit/NSWindow.h>
