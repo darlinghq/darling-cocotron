@@ -163,11 +163,13 @@ public:
     // The root's size when it is pulled towards target at the given priority instead of being
     // held at its bounds. No view is changed. Returns false when the subtree has no constraints
     // and onlyWithConstraints is set.
-    bool fit(LayoutView view, NSSize target, double priority, bool onlyWithConstraints, NSSize *result) {
+    bool fit(LayoutView view, NSSize target, double priority, bool onlyWithConstraints, NSSize *result,
+             double verticalPriority = 0) {
         Pass pass(*this, view);
         if (onlyWithConstraints && [constraints count] == 0) { pass.done = true; return false; }
         this->target = target;
         targetPriority = priority;
+        verticalTargetPriority = verticalPriority > 0 ? verticalPriority : priority;
         solve();
         Geometry &g = geometry.at(root);
         *result = NSMakeSize(g.width.value(), g.height.value());
@@ -242,7 +244,7 @@ private:
     id generatedOwner = nil;
     int generatedOrdinal = 0;
     NSSize target = NSZeroSize;
-    double targetPriority = 0;
+    double targetPriority = 0, verticalTargetPriority = 0;
 
     // Sets up and tears down one pass. A pass that ends with an exception leaves the solver in an
     // unknown state, so it is made again from scratch the next time.
@@ -847,7 +849,7 @@ private:
             generatedOwner = root;
             generatedOrdinal = 1000;
             add((g.width == (double)target.width) | targetPriority);
-            add((g.height == (double)target.height) | targetPriority);
+            add((g.height == (double)target.height) | verticalTargetPriority);
         }
     }
 
@@ -1190,6 +1192,25 @@ NSSize DarlingLayoutFittingSize(id root) {
     std::string message;
     if (!DarlingLayoutUnlessException([&] {
             engine->fit(root, NSZeroSize, NSLayoutPriorityFittingSizeCompression, false, &result);
+        }, &message)) {
+        NSLog(@"Unable to simultaneously satisfy constraints: %s", message.c_str());
+        result = NSZeroSize;
+    }
+    if (temporary) delete engine;
+    else engine->forgetReads();
+    return result;
+}
+
+NSSize DarlingLayoutSizeFitting(id root, NSSize target, float horizontalPriority, float verticalPriority) {
+    bool temporary;
+    Engine *engine = engineFor(root, Engine::FitMode, &temporary);
+    NSSize result = NSZeroSize;
+    std::string message;
+    // A priority of required or more would make a conflict with the content unsolvable.
+    double horizontal = std::max(1.0, std::min(999.0, (double)horizontalPriority));
+    double vertical = std::max(1.0, std::min(999.0, (double)verticalPriority));
+    if (!DarlingLayoutUnlessException([&] {
+            engine->fit(root, target, horizontal, false, &result, vertical);
         }, &message)) {
         NSLog(@"Unable to simultaneously satisfy constraints: %s", message.c_str());
         result = NSZeroSize;

@@ -31,6 +31,9 @@ void DarlingLayoutSubtree(id root);
 // The smallest frame size of root that satisfies the constraints of its subtree;
 // no frame is changed.
 NSSize DarlingLayoutFittingSize(id root);
+// The frame size of root that satisfies the constraints of its subtree and is pulled towards
+// target with the given priority in each dimension (below required); no frame is changed.
+NSSize DarlingLayoutSizeFitting(id root, NSSize target, float horizontalPriority, float verticalPriority);
 // The largest frame size of root (clamped to 10000x10000) that satisfies the constraints
 // of its subtree at NSLayoutPriorityFittingSizeCompression; no frame is changed.
 NSSize DarlingLayoutMaxFittingSize(id root);

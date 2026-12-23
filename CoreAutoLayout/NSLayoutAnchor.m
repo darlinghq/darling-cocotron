@@ -85,10 +85,40 @@
 
 @end
 
+// The system spacing between two items, observed as 8 points (systemSpacing anchor constraints of a
+// Mac Catalyst process on macOS 27.3).
+static const CGFloat systemSpacing = 8;
+
 @implementation NSLayoutXAxisAnchor
+
+- (NSLayoutConstraint *) constraintEqualToSystemSpacingAfterAnchor: (NSLayoutXAxisAnchor *) anchor multiplier: (CGFloat) m {
+    return [self _constraintWithRelation: NSLayoutRelationEqual anchor: anchor multiplier: 1 constant: systemSpacing * m];
+}
+
+- (NSLayoutConstraint *) constraintGreaterThanOrEqualToSystemSpacingAfterAnchor: (NSLayoutXAxisAnchor *) anchor multiplier: (CGFloat) m {
+    return [self _constraintWithRelation: NSLayoutRelationGreaterThanOrEqual anchor: anchor multiplier: 1 constant: systemSpacing * m];
+}
+
+- (NSLayoutConstraint *) constraintLessThanOrEqualToSystemSpacingAfterAnchor: (NSLayoutXAxisAnchor *) anchor multiplier: (CGFloat) m {
+    return [self _constraintWithRelation: NSLayoutRelationLessThanOrEqual anchor: anchor multiplier: 1 constant: systemSpacing * m];
+}
+
 @end
 
 @implementation NSLayoutYAxisAnchor
+
+- (NSLayoutConstraint *) constraintEqualToSystemSpacingBelowAnchor: (NSLayoutYAxisAnchor *) anchor multiplier: (CGFloat) m {
+    return [self _constraintWithRelation: NSLayoutRelationEqual anchor: anchor multiplier: 1 constant: systemSpacing * m];
+}
+
+- (NSLayoutConstraint *) constraintGreaterThanOrEqualToSystemSpacingBelowAnchor: (NSLayoutYAxisAnchor *) anchor multiplier: (CGFloat) m {
+    return [self _constraintWithRelation: NSLayoutRelationGreaterThanOrEqual anchor: anchor multiplier: 1 constant: systemSpacing * m];
+}
+
+- (NSLayoutConstraint *) constraintLessThanOrEqualToSystemSpacingBelowAnchor: (NSLayoutYAxisAnchor *) anchor multiplier: (CGFloat) m {
+    return [self _constraintWithRelation: NSLayoutRelationLessThanOrEqual anchor: anchor multiplier: 1 constant: systemSpacing * m];
+}
+
 @end
 
 @implementation NSLayoutDimension
