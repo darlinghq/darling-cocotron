@@ -25,6 +25,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSView.h>
 #import <Onyx2D/O2BitmapContext.h>
 #import <Onyx2D/O2ImageDestination.h>
+#import <QuartzCore/CIImage.h>
 #include <limits.h>
 #include <stdint.h>
 #include <string.h>
@@ -604,6 +605,24 @@ static int64_t bytesForRow(int64_t bits, int64_t width) {
     if ([name isEqualToString: NSDeviceCMYKColorSpace])
         return [NSColorSpace deviceCMYKColorSpace];
     return nil;
+}
+
+// Raises NSInternalInconsistencyException for nil and for an image whose extent is not finite (the null extent
+// of +emptyImage included), as macOS 10.14.4 and 26.7.3 do (black-box observation). An image with a finite
+// extent and no CGImage gives nil (Darling's own limit).
+// Test: tests/appkit-bitmapimagerep-init-ciimage.m
+- (instancetype) initWithCIImage: (CIImage *) ciImage {
+    NSParameterAssert(ciImage != nil);
+    CGRect extent = [ciImage extent];
+    NSParameterAssert(!CGRectIsNull(extent) && !CGRectIsInfinite(extent));
+
+    CGImageRef image = [ciImage CGImage];
+
+    if (image == NULL) {
+        [self release];
+        return nil;
+    }
+    return [self initWithCGImage: image];
 }
 
 - initWithCGImage: (CGImageRef) cgImage {
