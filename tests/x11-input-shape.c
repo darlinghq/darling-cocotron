@@ -78,6 +78,18 @@ int main(void) {
     CHECK(windowUnder(display, 150, 150) == overlay, "clickable again at its centre");
     CHECK(windowUnder(display, 300, 300) == below, "points outside the overlay still go to the window below");
 
+    /* The region given back holds any size of the window, so that a window manager's copy on its frame does too. */
+    rectangles = XShapeGetRectangles(display, overlay, ShapeInput, &rectangleCount, &ordering);
+    CHECK(rectangleCount == 1 && rectangles && rectangles[0].x == 0 && rectangles[0].y == 0 &&
+                  rectangles[0].width >= 32767 && rectangles[0].height >= 32767,
+          "the input region given back holds any window size (%d rectangles)", rectangleCount);
+    if (rectangles)
+        XFree(rectangles);
+    XResizeWindow(display, overlay, 200, 200);
+    XSync(display, False);
+    CHECK(windowUnder(display, 250, 250) == overlay, "the part a clickable window grew is clickable");
+    CHECK(windowUnder(display, 350, 350) == below, "points outside the grown overlay still go to the window below");
+
     XCloseDisplay(display);
     if (failures) {
         printf("%d of %d checks FAILED\n", failures, checks);
