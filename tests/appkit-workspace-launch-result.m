@@ -1,3 +1,4 @@
+// CFLAGS: -fno-objc-arc -framework Foundation -framework AppKit
 // What NSWorkspace returns for an application that starts but does not become a window system client (soon).
 // launchApplicationAtURL:options:configuration:error: returns the application at once, without an error.
 // openApplicationAtURL:configuration:completionHandler: reports it once it connected or ended.
@@ -6,7 +7,6 @@
 //
 // The program copies itself into .app bundles; the LaunchResultMode key of a bundle says how its copy behaves.
 // Needs a window system session. Prints PASS on success.
-// Build: clang -fno-objc-arc -framework AppKit appkit-workspace-launch-result.m
 #import <AppKit/AppKit.h>
 #include <signal.h>
 #include <stdio.h>

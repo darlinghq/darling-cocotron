@@ -1,3 +1,4 @@
+// CFLAGS: -fno-objc-arc -framework Foundation -framework AppKit -framework CoreServices -framework UniformTypeIdentifiers
 /*
  Copyright (C) 2026 Lubos Dolezel
 
