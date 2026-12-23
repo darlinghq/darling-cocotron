@@ -749,6 +749,36 @@ static OSStatus openURLsWithParameters(NSArray *urls, NSURL *appURL,
     return LSOpenFromURLSpec(&spec, NULL);
 }
 
+// The error of a launch that LaunchServices refused with status; url names what was to be launched.
+// QUIRK: an application that cannot be run gets an NSCocoaErrorDomain error with the LaunchServices status
+// underneath. Not documented. Evidence: black-box observation of launchApplicationAtURL:options:configuration:error:
+// on macOS 10.14.4 (tier 2). macOS 26.7.3 gives the same but for two codes (a "#!" interpreter that is not there:
+// 256 over kLSUnknownErr; a missing executable: 259); the older ones are kept. Test: tests/appkit-workspace-launch-errors.m
+static NSError *errorForLaunchStatus(OSStatus status, NSURL *url) {
+    NSInteger code;
+
+    switch (status) {
+        case fnfErr:
+            code = NSFileNoSuchFileError;
+            break;
+        case kLSExecutableIncorrectFormat:
+        case kLSNoExecutableErr:
+            code = NSExecutableNotLoadableError;
+            break;
+        case kLSUnknownErr:
+        case kLSNoRosettaEnvironmentErr:
+            code = NSFileReadUnknownError;
+            break;
+        default:
+            return [NSError errorWithDomain: NSOSStatusErrorDomain code: status userInfo: nil];
+    }
+    NSMutableDictionary *info = [NSMutableDictionary dictionaryWithObject:
+            [NSError errorWithDomain: NSOSStatusErrorDomain code: status userInfo: nil]
+                                                                   forKey: NSUnderlyingErrorKey];
+    [info setValue: url forKey: NSURLErrorKey];
+    return [NSError errorWithDomain: NSCocoaErrorDomain code: code userInfo: info];
+}
+
 static OSStatus openURLsWithFlags(NSArray *urls, NSURL *appURL,
                                   LSLaunchFlags flags) {
     return openURLsWithParameters(urls, appURL, flags, nil, nil);
@@ -822,9 +852,7 @@ static LSLaunchFlags launchFlagsForConfiguration(
         if (handler != nil) {
             NSError *error = nil;
             if (status != noErr)
-                error = [NSError errorWithDomain: NSOSStatusErrorDomain
-                                            code: status
-                                        userInfo: nil];
+                error = errorForLaunchStatus(status, url);
             handler(nil, error);
         }
         [handler release];
@@ -1421,7 +1449,7 @@ static NSRunningApplication *launchApplication(NSURL *applicationURL, NSArray<NS
                                                        NULL, &pid);
 
     if (error != NULL)
-        *error = status == noErr ? nil : [NSError errorWithDomain: NSOSStatusErrorDomain code: status userInfo: nil];
+        *error = status == noErr ? nil : errorForLaunchStatus(status, applicationURL != nil ? applicationURL : [items firstObject]);
     return status == noErr && pid > 0 ? [NSRunningApplication _applicationWithLaunchedProcess: pid] : nil;
 }
 
