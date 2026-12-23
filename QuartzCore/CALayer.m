@@ -7,6 +7,7 @@
 #import <QuartzCore/CALayer.h>
 #import <QuartzCore/CALayerContext.h>
 #import <QuartzCore/CAScrollLayer.h>
+#import <QuartzCore/CATransition.h>
 #import <QuartzCore/CATransaction.h>
 #import <IOSurface/IOSurface.h>
 #import <Onyx2D/O2Image.h>
@@ -63,6 +64,9 @@ NSString *const CAToneMapModeNever = @"never";
 NSString *const CAToneMapModeIfSupported = @"ifSupported";
 
 static char CALayerAnimationEntriesKey;
+// An array of the running transition and the snapshot of the layer tree as it
+// was when the transition was added.
+static char CALayerTransitionKey;
 
 @interface _CALayerAnimationEntry : NSObject {
 @public
@@ -158,6 +162,8 @@ static char CALayerAnimationEntriesKey;
 - (void) _setContext: (CALayerContext *) context {
     CALayerContext *oldContext = NS_EXTRA(CALayer, self)->_context;
     if (oldContext != context) {
+        // The snapshot points at the old context too.
+        [self _discardTransitionSnapshot];
         [oldContext deleteTextureId: NS_EXTRA(CALayer, self)->_textureId];
         [NS_EXTRA(CALayer, self)->_textureId release];
         NS_EXTRA(CALayer, self)->_textureId = nil;
@@ -909,6 +915,79 @@ static void unuseSurfaceContents(id contents) {
 
 static char CALayerModelLayerKey;
 
+// A plain layer that looks like this one does now, with copies of its sublayers.
+- (CALayer *) _snapshotLayer {
+    CALayer *copy = [CALayer layer];
+
+    [copy setAnchorPoint: [self anchorPoint]];
+    [copy setPosition: [self position]];
+    [copy setBounds: [self bounds]];
+    [copy setTransform: [self transform]];
+    [copy setSublayerTransform: [self sublayerTransform]];
+    [copy setOpacity: [self opacity]];
+    [copy setHidden: [self isHidden]];
+    [copy setZPosition: [self zPosition]];
+    [copy setGeometryFlipped: [self isGeometryFlipped]];
+    [copy setCornerRadius: [self cornerRadius]];
+    [copy setCornerCurve: [self cornerCurve]];
+    [copy setMaskedCorners: [self maskedCorners]];
+    [copy setBorderWidth: [self borderWidth]];
+    [copy setBorderColor: [self borderColor]];
+    [copy setBackgroundColor: [self backgroundColor]];
+    [copy setMasksToBounds: [self masksToBounds]];
+    [copy setContents: [self contents]];
+    [copy setContentsScale: [self contentsScale]];
+    [copy setContentsGravity: [self contentsGravity]];
+    [copy setContentsRect: [self contentsRect]];
+    [copy setContentsCenter: [self contentsCenter]];
+
+    for (CALayer *child in [self sublayers])
+        [copy addSublayer: [child _snapshotLayer]];
+    return copy;
+}
+
+- (void) _captureTransitionSnapshot: (CATransition *) transition {
+    [self _discardTransitionSnapshot];
+
+    [CATransaction begin];
+    [CATransaction setDisableActions: YES];
+    CALayer *snapshot = [self _snapshotLayer];
+    // Its layers need the context for their textures.
+    [snapshot _setContext: NS_EXTRA(CALayer, self)->_context];
+    [CATransaction commit];
+
+    objc_setAssociatedObject(self, &CALayerTransitionKey,
+                             [NSArray arrayWithObjects: transition, snapshot, nil],
+                             OBJC_ASSOCIATION_RETAIN);
+}
+
+- (void) _discardTransitionSnapshot {
+    NSArray *running = objc_getAssociatedObject(self, &CALayerTransitionKey);
+
+    if (running != nil) {
+        [(CALayer *) [running objectAtIndex: 1] _setContext: nil];
+        objc_setAssociatedObject(self, &CALayerTransitionKey, nil, OBJC_ASSOCIATION_RETAIN);
+    }
+}
+
+- (CALayer *) _transitionSnapshot: (CATransition **) transition {
+    NSArray *running = objc_getAssociatedObject(self, &CALayerTransitionKey);
+
+    if (running == nil)
+        return nil;
+
+    id animation = [running objectAtIndex: 0];
+
+    for (NSString *key in [self animationKeys]) {
+        if ([self animationForKey: key] == animation) {
+            *transition = animation;
+            return [running objectAtIndex: 1];
+        }
+    }
+    [self _discardTransitionSnapshot];
+    return nil;
+}
+
 // The layer as it appears now: a copy that has the values the running
 // animations give. Its sublayers are not copied.
 // GUESS: nil for a layer that was never part of a hosted tree and has no
@@ -934,7 +1013,8 @@ static char CALayerModelLayerKey;
     [copy setBackgroundColor: [self backgroundColor]];
     [copy setMasksToBounds: [self masksToBounds]];
     [copy setContents: [self contents]];
-    _CALayerApplyAnimations(self, copy, CACurrentMediaTime());
+    _CALayerApplyAnimations(self, copy,
+                            [self convertTime: CACurrentMediaTime() fromLayer: nil]);
 
     // Set last: the delegate must not be asked for actions of the copy, and
     // the pointers are not retained.
@@ -1268,6 +1348,7 @@ static BOOL isOpaqueBlack(CGColorRef color) {
 }
 
 - (void) dealloc {
+    [self _discardTransitionSnapshot];
     for (CALayer *layer in NS_EXTRA(CALayer, self)->_sublayers)
         NS_EXTRA(CALayer, layer)->_superlayer = nil;
     [NS_EXTRA(CALayer, self)->_sublayers release];
@@ -2068,6 +2149,10 @@ static CFTimeInterval layerTimeFromAbsolute(CALayer *layer, CFTimeInterval time)
     return parentTimeToLocal(layer, layerTimeFromAbsolute(NS_EXTRA(CALayer, layer)->_superlayer, time));
 }
 
+- (CFTimeInterval) _localTimeForParentTime: (CFTimeInterval) time {
+    return parentTimeToLocal(self, time);
+}
+
 - (CFTimeInterval) convertTime: (CFTimeInterval) time fromLayer: (CALayer *) layer {
     return layerTimeFromAbsolute(self, absoluteTimeFromLayer(layer, time));
 }
@@ -2273,8 +2358,11 @@ static inline void updateHasAnimationsLocked(CALayer *self) {
         }
     }
 
-    if (shouldStop)
+    if (shouldStop) {
+        CATransition *running = nil;
+        [self _transitionSnapshot: &running];
         [entry notifyDidStopFinished: YES];
+    }
     [entry release];
 }
 
@@ -2283,6 +2371,12 @@ static inline void updateHasAnimationsLocked(CALayer *self) {
     // hosted layer tree; the context, if there is one, starts driving it.
     if (animation == nil)
         return;
+
+    // GUESS: the old state of a transition is the layer's state when the
+    // transition is added; changes made before that in the same transaction
+    // are not seen.
+    if ([animation isKindOfClass: [CATransition class]])
+        [self _captureTransitionSnapshot: (CATransition *) animation];
 
     NSString *normalizedKey = key != nil ? [[key copy] autorelease] : nil;
     _CALayerAnimationEntry *entry = [[_CALayerAnimationEntry alloc] initWithAnimation: animation];
@@ -2351,6 +2445,7 @@ static inline void updateHasAnimationsLocked(CALayer *self) {
         [NS_EXTRA(CALayer, self)->_animations removeAllObjects];
         updateHasAnimationsLocked(self);
     }
+    [self _discardTransitionSnapshot];
     for (_CALayerAnimationEntry *entry in allEntries)
         [entry notifyDidStopFinished: NO];
     [allEntries release];
@@ -2368,6 +2463,8 @@ static inline void updateHasAnimationsLocked(CALayer *self) {
         [NS_EXTRA(CALayer, self)->_animations removeObjectForKey: key];
         updateHasAnimationsLocked(self);
     }
+    CATransition *running = nil;
+    [self _transitionSnapshot: &running];
     if (entry != nil) {
         [entry notifyDidStopFinished: NO];
         [entry release];
