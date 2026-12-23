@@ -120,10 +120,12 @@ typedef struct O2PNGEncoder {
     bool _failed;
 } *O2PNGEncoderRef;
 
-static void *encoderCreate(O2DataConsumerRef consumer) { return consumer; }
+static int liveEncoders;
+static void *encoderCreate(O2DataConsumerRef consumer) { liveEncoders++; return consumer; }
 static void *pngEncoderCreate(O2DataConsumerRef consumer) {
     O2PNGEncoderRef encoder = calloc(1, sizeof(*encoder));
     encoder->_consumer = consumer;
+    liveEncoders++;
     return encoder;
 }
 static void writeImage(void *encoder) { ((Consumer *) encoder)->data->length += 8; }
@@ -136,8 +138,12 @@ static void encoderUse(void *encoder) {
         failures++;
     }
 }
-static void pngEncoderDealloc(void *encoder) {
+static void encoderDealloc(void *encoder) {
     encoderUse(encoder);
+    liveEncoders--;
+}
+static void pngEncoderDealloc(void *encoder) {
+    encoderDealloc(encoder);
     free(encoder);
 }
 #define O2TIFFEncoderCreate encoderCreate
@@ -147,10 +153,10 @@ static void pngEncoderDealloc(void *encoder) {
 #define O2PNGEncoderCreate pngEncoderCreate
 #define O2TIFFEncoderBegin(encoder) ((void) 0)
 #define O2TIFFEncoderEnd encoderUse
-#define O2TIFFEncoderDealloc encoderUse
-#define O2BMPEncoderDealloc encoderUse
-#define O2GIFEncoderDealloc encoderUse
-#define O2JPGEncoderDealloc encoderUse
+#define O2TIFFEncoderDealloc encoderDealloc
+#define O2BMPEncoderDealloc encoderDealloc
+#define O2GIFEncoderDealloc encoderDealloc
+#define O2JPGEncoderDealloc encoderDealloc
 #define O2PNGEncoderDealloc pngEncoderDealloc
 #define O2TIFFEncoderWriteImage(encoder, image, properties, last) writeImage(encoder)
 #define O2BMPEncoderWriteImage(encoder, image, properties) writeImage(encoder)
@@ -190,6 +196,7 @@ __attribute__((objc_root_class))
 #endif
 
 int main(void) {
+    setvbuf(stdout, NULL, _IONBF, 0);
     const struct { NSString *uti; int representation; bool written; } types[] = {
         {@"public.tiff", NSTIFFFileType, true},
         {@"com.microsoft.bmp", NSBMPFileType, true},
@@ -245,6 +252,10 @@ int main(void) {
     O2ImageDestinationAddImage(nil, NULL, nil);
     if (O2ImageDestinationFinalize(nil)) {
         printf("FAIL: Finalize of no destination returned true\n");
+        failures++;
+    }
+    if (liveEncoders != 0) {
+        printf("FAIL: %d encoders were not freed\n", liveEncoders);
         failures++;
     }
     printf("%s: %d failures (JPEG %s)\n", failures ? "FAIL" : "PASS", failures, JPEG_WRITTEN ? "on" : "off");
