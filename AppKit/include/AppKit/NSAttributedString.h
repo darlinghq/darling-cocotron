@@ -145,11 +145,19 @@ enum {
     NSSpellingStateGrammarFlag = 0x02,
 };
 
-enum {
+typedef NS_OPTIONS(NSInteger, NSUnderlineStyle) {
     NSUnderlineStyleNone = 0x00,
     NSUnderlineStyleSingle = 0x01,
     NSUnderlineStyleThick = 0x02,
     NSUnderlineStyleDouble = 0x09,
+
+    NSUnderlineStylePatternSolid = 0x0000,
+    NSUnderlineStylePatternDot = 0x0100,
+    NSUnderlineStylePatternDash = 0x0200,
+    NSUnderlineStylePatternDashDot = 0x0300,
+    NSUnderlineStylePatternDashDotDot = 0x0400,
+
+    NSUnderlineStyleByWord = 0x8000,
 };
 
 // Deprecated constants
@@ -272,15 +280,6 @@ typedef NS_ENUM(NSInteger, NSTextScalingType) {
 
 #pragma mark -
 #pragma mark Getting the Bounding Rectangle of Rendered Strings
-
-#pragma mark -
-#pragma mark Getting Attribute Data
-#if __BLOCKS__
-- (void)enumerateAttribute: (NSAttributedStringKey) attrName 
-                   inRange: (NSRange) enumerationRange 
-                   options: (NSAttributedStringEnumerationOptions) opts 
-                usingBlock: (void (^)(id value, NSRange range, BOOL *stop)) block;
-#endif /* __BLOCKS__ */
 
 #pragma mark -
 #pragma mark Testing String Data Sources

@@ -29,6 +29,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSNibLoading.h>
 #import <AppKit/NSRaise.h>
+#import <AppKit/UIFontUnwrap.h>
 #import <Onyx2D/O2Font_freetype.h>
 #import <AppKit/AKThreadShared.h>
 #import <AppKit/NSPrivateConstants.h>
@@ -483,7 +484,7 @@ static const char NSFontManagerEnabledKey;
 }
 
 - (void) setSelectedAttributes: (NSDictionary *) attributes isMultiple: (BOOL) flag {
-    NSFont *font = [attributes objectForKey: NSFontAttributeName];
+    NSFont *font = _NSFontUnwrappingUIFont([attributes objectForKey: NSFontAttributeName]);
     if (font != nil)
         [self setSelectedFont: font isMultiple: flag];
 }

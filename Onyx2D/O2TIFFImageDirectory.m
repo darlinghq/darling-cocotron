@@ -199,7 +199,12 @@ static void sTIFFUnmapFileProc(thandle_t userData, tdata_t data, toff_t size) {
     return 0;
 }
 
-- (void) readImage: (void *) pixelBytes directory: (int) directory {
+// NO when pixelBytes, sized for expectedWidth by expectedHeight RGBA pixels, was not completely decoded.
+- (BOOL) readImage: (void *) pixelBytes
+         directory: (int) directory
+             width: (int) expectedWidth
+            height: (int) expectedHeight
+{
     const char *data = [_data bytes];
 
     // Temporary disable warnings - we're getting too many at app launch
@@ -219,14 +224,23 @@ static void sTIFFUnmapFileProc(thandle_t userData, tdata_t data, toff_t size) {
         // not a TIFF that libtiff can open: nothing to read
         NSLog(@"Couldn't not open TIFF Image at index %d", directory);
         TIFFSetWarningHandler(prevHandler);
-        return;
+        return NO;
     }
+
+    BOOL decoded = NO;
 
     uint32 width = 0;
     uint32 height = 0;
-    TIFFSetDirectory(tif, directory);
-    if (O2TIFFGetUInt32Field(tif, TIFFTAG_IMAGEWIDTH, &width) != 0 &&
-        O2TIFFGetUInt32Field(tif, TIFFTAG_IMAGELENGTH, &height) != 0) {
+    if (TIFFSetDirectory(tif, directory) == 0) {
+        NSLog(@"Couldn't read TIFF Image directory at index %d", directory);
+    } else if (O2TIFFGetUInt32Field(tif, TIFFTAG_IMAGEWIDTH, &width) == 0 ||
+               O2TIFFGetUInt32Field(tif, TIFFTAG_IMAGELENGTH, &height) == 0) {
+        NSLog(@"Couldn't not read TIFF Image dimensions at index %d",
+              directory);
+    } else if (width != (uint32) expectedWidth || height != (uint32) expectedHeight) {
+        // libtiff writes width * height pixels as it reads the tags, so its reading has to match the buffer.
+        NSLog(@"TIFF Image dimensions at index %d differ from its directory", directory);
+    } else {
         // The pixels as stored, row 0 at the top: asking libtiff for the file's
         // own orientation makes it convert nothing (its default, bottom-left,
         // would flip them). Like CGImageSourceCreateImageAtIndex on macOS, the
@@ -240,30 +254,28 @@ static void sTIFFUnmapFileProc(thandle_t userData, tdata_t data, toff_t size) {
         if (TIFFReadRGBAImageOriented(tif, width, height, pixelBytes,
                                       storedOrientation, 1) == 0) {
             NSLog(@"Couldn't not decode TIFF Image at index %d", directory);
-        }
+        } else {
+            decoded = YES;
 #ifdef __BIG_ENDIAN__
-        else {
             // libtiff packs each pixel in a uint32_t as A, B, G, R from the high
             // byte down, which is the bytes R, G, B, A in memory on a little-endian
             // machine; here the bytes are written in that order from the values.
             uint32_t *words = (uint32_t *) pixelBytes;
             uint8_t *bytes = (uint8_t *) pixelBytes;
-            for (uint32 i = 0; i < width * height; i++) {
+            for (size_t i = 0; i < (size_t) width * height; i++) {
                 uint32_t pixel = words[i];
                 bytes[i * 4] = (uint8_t) TIFFGetR(pixel);
                 bytes[i * 4 + 1] = (uint8_t) TIFFGetG(pixel);
                 bytes[i * 4 + 2] = (uint8_t) TIFFGetB(pixel);
                 bytes[i * 4 + 3] = (uint8_t) TIFFGetA(pixel);
             }
-        }
 #endif
-    } else {
-        NSLog(@"Couldn't not read TIFF Image dimensions at index %d",
-              directory);
+        }
     }
     TIFFClose(tif);
 
     TIFFSetWarningHandler(prevHandler);
+    return decoded;
 }
 @end
 
@@ -648,8 +660,12 @@ void depredict_R8G8B8A8(uint8_t *pixelBytes, unsigned bytesPerRow,
     // directory object (in order to support more image codecs than the one
     // supported natively by cocotron)
     O2TIFFReader *tiffReader = [[O2TIFFReader alloc] initWithData: data];
-    [tiffReader readImage: pixelBytes directory: _idx];
+    BOOL decoded = [tiffReader readImage: pixelBytes
+                               directory: _idx
+                                   width: _imageWidth
+                                  height: _imageLength];
     [tiffReader release];
+    return decoded;
 #else
     const unsigned char *bytes = [data bytes];
     unsigned length = [data length];
@@ -789,8 +805,8 @@ void depredict_R8G8B8A8(uint8_t *pixelBytes, unsigned bytesPerRow,
         NSLog(@"TIFF predictor error, floating point unsupported");
         break;
     }
-#endif
     return YES;
+#endif
 }
 
 - (NSDictionary *) properties {

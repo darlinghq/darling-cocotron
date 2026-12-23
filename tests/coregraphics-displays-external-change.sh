@@ -33,11 +33,24 @@ if [ "$backend" = x11 ]; then
     for tool in Xvfb xrandr cc; do
         command -v "$tool" >/dev/null || { echo "need $tool" >&2; exit 2; }
     done
-    Xvfb -screen 0 1280x720x24 -displayfd 3 3> "$work/display" > "$work/xvfb.log" 2>&1 &
-    xvfb_pid=$!
-    for _ in $(seq 50); do [ -s "$work/display" ] && break; sleep 0.1; done
-    [ -s "$work/display" ] || { echo "Xvfb did not start" >&2; exit 2; }
-    export DISPLAY=:$(head -n 1 "$work/display")
+    # A fixed display number: when Xvfb picks the number itself, it ignores the running servers' locks and can take over their display.
+    display=
+    for n in $(seq 200 299); do
+        [ -e "/tmp/.X$n-lock" ] || [ -e "/tmp/.X11-unix/X$n" ] && continue
+        Xvfb ":$n" -screen 0 1280x720x24 -nolisten tcp > "$work/xvfb.log" 2>&1 &
+        xvfb_pid=$!
+        for _ in $(seq 50); do
+            kill -0 "$xvfb_pid" 2>/dev/null || break
+            # The lock names our server, so the socket is not one that another server made meanwhile.
+            [ -S "/tmp/.X11-unix/X$n" ] && [ "$(tr -d ' ' 2>/dev/null < "/tmp/.X$n-lock")" = "$xvfb_pid" ] &&
+                { display=:$n; break; }
+            sleep 0.1
+        done
+        # An early exit means the number was taken meanwhile: try the next one.
+        [ -z "$display" ] && ! kill -0 "$xvfb_pid" 2>/dev/null || break
+    done
+    [ -n "$display" ] || { echo "Xvfb did not start" >&2; cat "$work/xvfb.log" >&2; exit 2; }
+    export DISPLAY=$display
     cc -Wall -o "$work/add-modes" "$here/x11-add-modes.c" -lX11 -lXrandr || exit 2
     "$work/add-modes" 1024x600 > "$work/modes.log" &
     modes_pid=$!

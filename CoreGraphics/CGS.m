@@ -1575,6 +1575,17 @@ OSStatus CGSOrderWindow(CGSConnectionID cid, CGSWindowID wid, CGSWindowOrderingM
 	return [window orderWindow: place relativeTo: relativeTo];
 }
 
+CGError _CGSWindowRecordOrigin(CGSConnectionID cid, CGSWindowID wid, const CGPoint *origin)
+{
+	CGSWindow* window;
+	CGError err = getWindow(cid, wid, &window);
+
+	if (err != kCGSErrorSuccess)
+		return err;
+
+	return [window recordOrigin: origin];
+}
+
 CGError CGSMoveWindow(CGSConnectionID cid, CGSWindowID wid, const CGPoint *window_pos)
 {
 	CGSWindow* window;

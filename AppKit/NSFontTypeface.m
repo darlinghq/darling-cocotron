@@ -75,7 +75,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (NSString *) description {
-    return [NSString stringWithFormat: @"<%@ 0x%x %@ %@ %@>", [self class],
+    return [NSString stringWithFormat: @"<%@ %p %@ %@ %@>", [self class],
                                        self, _name, _displayName, _traitName];
 }
 

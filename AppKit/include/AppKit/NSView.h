@@ -43,7 +43,8 @@ NS_ASSUME_NONNULL_BEGIN
 @class CADisplayLink, NSBezierPath, NSWindow, NSMenu, NSMenuItem, NSCursor, NSClipView, NSPasteboard,
         NSTextInputContext, NSImage, NSBitmapImageRep, NSScrollView,
         NSTrackingArea, NSShadow, NSScreen, CALayer, CIFilter, CALayerContext, NSView,
-        NSLayoutGuide, NSGestureRecognizer, NSLayoutDimension, NSLayoutXAxisAnchor, NSLayoutYAxisAnchor;
+        NSLayoutGuide, NSGestureRecognizer, NSLayoutDimension, NSLayoutXAxisAnchor, NSLayoutYAxisAnchor,
+        NSWritingToolsCoordinator;
 
 // See Cocoa Event Handling Guide : Using Tracking-Area Objects : Compatibility
 // Issues
@@ -98,6 +99,8 @@ APPKIT_EXPORT const NSNotificationName NSViewGlobalFrameDidChangeNotification;
 
 APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPresentationOptions;
 APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens;
+APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeSetting;
+APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeWindowLevel;
 
 typedef NSString *NSDefinitionOptionKey NS_TYPED_ENUM;
 typedef NSString *NSDefinitionPresentationType NS_TYPED_ENUM;
@@ -218,8 +221,11 @@ APPKIT_EXPORT NSDefinitionPresentationType const NSDefinitionPresentationTypeDic
         // Set by -_setInternalAppIntentsIntelligenceProvider:.
         id _appIntentsIntelligenceProvider;
         BOOL _hasExplicitLayerContentsRedrawPolicy;
+        NSWritingToolsCoordinator *_writingToolsCoordinator;
     NS_EXTRA_IVARS_END(NSView)
 }
+
+@property(nullable, retain) NSWritingToolsCoordinator *writingToolsCoordinator API_AVAILABLE(macos(15.2));
 
 // Constraints installed on this view, in the order they were added. A
 // constraint is installed on the closest common ancestor of its items, see

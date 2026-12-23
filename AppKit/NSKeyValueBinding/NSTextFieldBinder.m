@@ -25,6 +25,7 @@
 #import <AppKit/NSDocument.h>
 #import <AppKit/NSText.h>
 #import <AppKit/NSWindow.h>
+#import <AppKit/NSWindowController.h>
 #import <Foundation/Foundation.h>
 
 @implementation _NSTextFieldBinder

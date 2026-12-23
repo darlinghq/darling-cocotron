@@ -758,6 +758,10 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     // configure of the role answers, so no older state is left to guard against.
     _appSizeUncommitted = NO;
     // What the window drew before it was mapped is shown with its first frame.
+    if (_context == nil) {
+        _backingNeedsOwnPresent = YES;
+        [self schedulePresentWithoutFlush];
+    }
     [self presentBacking];
     if (surfaceRenewed) {
         for (NSValue *value in _subwindows)
@@ -1231,6 +1235,10 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
             if ([_cgsWindow setToplevelParent: candidate->_cgsWindow] == kCGSErrorSuccess)
                 return;
         }
+        // The application's windows may all be the Window Manager's (a Carbon program that runs an Open panel): the panel
+        // is in front of them, as it is on macOS, so it belongs to one of them.
+        if ([_cgsWindow setToplevelParentToWindowManagerWindow] == kCGSErrorSuccess)
+            return;
     }
     [_cgsWindow setToplevelParent: nil];
 }
@@ -1707,6 +1715,45 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     return [self createCGContextIfNeeded];
 }
 
+// A toplevel maps only once its surface has a buffer. A window whose content is an opaque OpenGL view is never flushed
+// (-[NSWindow flushWindow] skips it), and one drawing only through its own surfaces never asks for the context, so a
+// window that maps without a context, or loses it to a resize, draws and presents itself here, after the run loop pass
+// that mapped or resized it. Once the application flushes the window itself, -flushBuffer ends this.
+- (void) schedulePresentWithoutFlush {
+    [_display performAfterRunLoopPassTarget: self action: @selector(presentBackingWithoutFlush) object: nil other: nil];
+}
+
+- (void) presentBackingWithoutFlush {
+    // -[NSWindow display] draws nothing for a window that is not visible (an unmap can be pending while _mapped is set).
+    if (!_mapped || !_backingNeedsOwnPresent || _presentingOwnBacking || _flushDisabledDepth > 0 ||
+        ![_delegate isVisible])
+        return;
+    if (_context != nil && _presentedCurrentContext)
+        return;
+    if (_context == nil && [self createCGContextIfNeeded] == nil)
+        return;
+    _presentingOwnBacking = YES;
+    @try {
+        [_delegate display];
+        [self flushBackingBuffer];
+    } @finally {
+        _presentingOwnBacking = NO;
+    }
+}
+
+- (void) disableFlushWindow {
+    _flushDisabledDepth++;
+}
+
+// What -presentBackingWithoutFlush found the flush disabled for is done when the application allows flushing again.
+- (void) enableFlushWindow {
+    if (_flushDisabledDepth > 0)
+        _flushDisabledDepth--;
+    if (_flushDisabledDepth == 0 && _backingNeedsOwnPresent && !_presentingOwnBacking &&
+        (_context == nil || !_presentedCurrentContext))
+        [self schedulePresentWithoutFlush];
+}
+
 - (void) invalidateContextWithNewSize: (NSSize) size {
     if (!NSEqualSizes(_frame.size, size)) {
         _frame.size = size;
@@ -1716,6 +1763,8 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
         [self resetBackingTracking];
         [_cgsWindow discardPresentedBacking];
         [_delegate platformWindowDidInvalidateCGContext: self];
+        if (_mapped && _backingNeedsOwnPresent)
+            [self schedulePresentWithoutFlush];
     }
 }
 
@@ -1800,6 +1849,11 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
 }
 
 - (void) flushBuffer {
+    _backingNeedsOwnPresent = NO;
+    [self flushBackingBuffer];
+}
+
+- (void) flushBackingBuffer {
     if (_context == nil)
         return;
     [self drawDecorations];
@@ -2107,6 +2161,8 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         [self resetBackingTracking];
         [_cgsWindow discardPresentedBacking];
         [_delegate platformWindowDidInvalidateCGContext: self];
+        if (_mapped && _backingNeedsOwnPresent)
+            [self schedulePresentWithoutFlush];
         [self updateSizeLimits];
     }
     int32_t width, height;

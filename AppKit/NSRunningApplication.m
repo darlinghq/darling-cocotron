@@ -282,12 +282,12 @@ static NSInteger executableArchitectureAtPath(const char *path) {
                            (NSTimeInterval) info.pbi_start_tvsec + info.pbi_start_tvusec / 1e6];
 }
 
-// An application has finished launching once its -finishLaunching ran. Other processes are only known
-// once they connected to the window system, which an application does while it launches.
+// An application has finished launching once its -finishLaunching ran. Of another process only its connection to
+// the window system is known, which an application makes while it launches.
 - (BOOL) isFinishedLaunching {
     if ([self _isCurrent])
         return NSApp != nil && [NSApp _isFinishedLaunching];
-    return ![self isTerminated];
+    return _CGSProcessHasConnection(_processIdentifier);
 }
 
 // Unlike -terminate, which asks the application to quit, this ends the process at once.
@@ -376,26 +376,19 @@ static NSInteger executableArchitectureAtPath(const char *path) {
     return result;
 }
 
-// The applications running from the bundle at the URL, for the launch calls of NSWorkspace.
-+ (NSArray<NSRunningApplication *> *) _runningApplicationsWithBundleURL: (NSURL *) bundleURL {
-    NSMutableArray *result = [NSMutableArray array];
-    NSString *path = [[bundleURL URLByStandardizingPath] path];
-    int count = proc_listallpids(NULL, 0);
+// The application of a process that LaunchServices just started. It need not have connected to the window system yet.
+// QUIRK: the identifier and URLs of a running application are there at once; one that already ended has process identifier -1.
+// Not documented. Evidence: black-box observation of launchApplicationAtURL:options:configuration:error: on macOS 15.8.3
+// and 26.7.3 (tier 2). Test: tests/appkit-workspace-launch-result.m (the identifier and URL; when an application ends is up to timing)
++ (NSRunningApplication *) _applicationWithLaunchedProcess: (pid_t) pid {
+    NSRunningApplication *application = [[[self alloc] _initWithProcessIdentifier: pid] autorelease];
 
-    if (path == nil || count <= 0)
-        return result;
-    pid_t *pids = calloc((size_t) count + 16, sizeof(pid_t));
-    if (pids == NULL)
-        return result;
-    count = proc_listallpids(pids, (int) (((size_t) count + 16) * sizeof(pid_t)));
-    for (int i = 0; i < count; i++) {
-        NSRunningApplication *application = [self runningApplicationWithProcessIdentifier: pids[i]];
-
-        if ([[[[application bundleURL] URLByStandardizingPath] path] isEqualToString: path])
-            [result addObject: application];
-    }
-    free(pids);
-    return result;
+    // launchd reports the process before its executable path is set. The limit is for programs outside a bundle.
+    for (int attempt = 0; attempt < 100 && ![application isTerminated] && [application _isOutsideApplicationBundle]; attempt++)
+        usleep(10 * 1000);
+    if ([application isTerminated])
+        application->_processIdentifier = -1;
+    return application;
 }
 
 @end

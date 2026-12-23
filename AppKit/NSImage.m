@@ -26,6 +26,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSEPSImageRep.h>
 #import <AppKit/NSGraphicsContextFunctions.h>
 #import <AppKit/NSImage.h>
+#import <AppKit/NSScreen.h>
 #import <AppKit/NSWorkspace.h>
 #import "NSCoder+AppKit.h"
 #import <AppKit/NSAppearance.h>
@@ -141,6 +142,11 @@ APPKIT_EXPORT NSImageHintKey const NSImageHintSymbolFont;
 NSImageHintKey const NSImageHintSymbolFont = @"NSImageHintSymbolFont";
 APPKIT_EXPORT NSImageName const NSImageNameToolbarBookmarks;
 NSImageName const NSImageNameToolbarBookmarks = @"NSToolbarBookmarks";
+// Values read by a program run in a Darling guest from the shared cache of macOS 26.6.2 (25G83).
+APPKIT_EXPORT NSImageName const NSImageNamePlayTemplate;
+NSImageName const NSImageNamePlayTemplate = @"NSPlayTemplate";
+APPKIT_EXPORT NSImageName const NSImageNamePauseTemplate;
+NSImageName const NSImageNamePauseTemplate = @"NSPauseTemplate";
 
 NSImageName const NSImageNameTouchBarDeleteTemplate =
         @"NSTouchBarDeleteTemplate";
@@ -846,7 +852,8 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
     if (self = [self initWithSize: size]) {
         NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc]
                 initWithCGImage: cgImage] autorelease];
-        [NS_EXTRA(NSImage, self)->_representations addObject: rep];
+        if (rep != nil)
+            [NS_EXTRA(NSImage, self)->_representations addObject: rep];
     }
     return self;
 }

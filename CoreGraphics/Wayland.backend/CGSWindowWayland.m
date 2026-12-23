@@ -201,10 +201,11 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
 // window it is attached to, and a compositor places toplevel windows by itself, so only the window that the popup
 // belongs to puts the popup next to what it comes out of.
 - (CGSWindowWayland *) windowToAttachTo: (BOOL) allowBar {
-    CGSWindowWayland *bar = nil, *active = nil, *any = nil, *under = nil, *underActive = nil;
+    CGSWindowWayland *bar = nil, *active = nil, *any = nil, *under = nil, *underActive = nil, *floating = nil;
     BOOL popup = _level > kCGMainMenuWindowLevel;
     // A modal dialog or sheet is in front of every window of the program, the floating ones too, so it belongs to
-    // the window the user works in whatever its kind, and not to a document window below a floating one.
+    // the front floating window when there is one (a child of the document window would be a sibling of the floating
+    // windows), else to the window the user works in.
     BOOL modal = [self isModalLevel];
     NSArray *windows = [_waylandConnection copyAllWindows];
     for (CGSWindow *candidate in windows) {
@@ -220,10 +221,15 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
                 if (window->_activated)
                     underActive = window;
             }
-            if (![window isFloating] || (modal && ![window isModalLevel])) {
+            // The list of windows has no order of its own: the front one is found by its rank.
+            if (![window isFloating]) {
                 if (window->_activated)
                     active = window;
-                any = window;
+                if (any == nil || [window orderRank] > [any orderRank])
+                    any = window;
+            } else if (modal && ![window isModalLevel]) {
+                if (floating == nil || [window orderRank] > [floating orderRank])
+                    floating = window;
             }
         }
     }
@@ -234,6 +240,8 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
         result = underActive;
     else if (popup && under != nil)
         result = under;
+    else if (floating != nil)
+        result = floating;
     else
         result = (allowBar && bar != nil) ? bar : active != nil ? active : any;
     [result retain];
@@ -471,6 +479,17 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
     [_waylandConnection flush];
 }
 
+- (void) reparentModalChildren {
+    NSArray *windows = [_waylandConnection copyAllWindows];
+    for (CGSWindowWayland *window in windows)
+        if (window != self && !window->_ui && window->_role == CGSWaylandRoleToplevel && [window isModalLevel] &&
+            window->_levelParent == self) {
+            window->_levelParent = nil;
+            [window updateLevelParent];
+        }
+    [windows release];
+}
+
 // A compositor that follows the xdg-shell rule that an unmapped toplevel goes back to its initial state
 // (wlroots ones, sway) has forgotten the title, the size limits and the parent when the window is
 // shown again: they are said again before its next buffer maps it.
@@ -504,6 +523,18 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
     for (CGSWindowWayland *window in windows) {
         if (window == self || window->_role != CGSWaylandRoleToplevel || !window->_shown ||
             ![window isFloating] || window->_levelParent != self)
+            continue;
+        if (![window withContentsFunction: noContentsAction context: NULL])
+            continue;
+        [window orderWindow: kCGSOrderOut relativeTo: nil];
+        [window orderWindow: kCGSOrderIn relativeTo: nil];
+    }
+}
+
+- (void) mapModalWindowsAgain: (NSArray *) windows {
+    for (CGSWindowWayland *window in windows) {
+        if (window == self || window->_role != CGSWaylandRoleToplevel || !window->_shown || ![window isModalLevel] ||
+            window->_levelParent != self)
             continue;
         if (![window withContentsFunction: noContentsAction context: NULL])
             continue;
@@ -562,6 +593,22 @@ static const CGFloat kTitleStripHeight = 22;
     for (CGSWindowWayland *up = owner; up != nil && depth < 16; up = up->_subsurfaceParent, depth++)
         if (up == self)
             return nil;
+    // A window of the same owner that could not be attached to it is a toplevel related to it, which the compositor keeps in
+    // front of the owner and of everything attached to it. A window shown later is in front of that one (the Window Manager
+    // puts a window it shows in front): it is attached to the last shown of those windows that it lies within.
+    CGSWindowWayland *front = nil;
+    NSArray *windows = [_waylandConnection copyAllWindows];
+    for (CGSWindowWayland *window in windows) {
+        if (window != self && !window->_ui && window->_shown && window->_role == CGSWaylandRoleToplevel &&
+            window->_ownerID == _ownerID && window->_level < kCGMainMenuWindowLevel &&
+            (_rawBelow == nil || window->_rawShownOrder < _rawBelow->_rawShownOrder) &&
+            (front == nil || window->_rawShownOrder > front->_rawShownOrder) &&
+            CGRectContainsRect(window->_frame, [self rawSurfaceRect]))
+            front = window;
+    }
+    [windows release];
+    if (front != nil)
+        return front;
     // What is attached to a window shows only inside it (a compositor clips the surfaces of a toplevel to its geometry): the
     // window, with its title strip, has to lie within the owner. The others stay toplevels, related to the owner.
     if (!CGRectContainsRect(owner->_frame, [self rawSurfaceRect]))
@@ -847,6 +894,8 @@ static const CGFloat kTitleStripHeight = 22;
     [[_waylandConnection renderManager] observeSurface: _surface];
     _surfaceKind = 0;
     _unmappedToplevel = NO;
+    if (_uiAlphaSet)
+        [self applyUIAlpha];
     [_waylandConnection flush];
     return YES;
 }
@@ -1515,19 +1564,17 @@ static const CGFloat kTitleStripHeight = 22;
 // UINT32_MAX for fully opaque. Without the protocol the opacity is not applied (the compositor composites the window as
 // it is); the UI layer decides what to do with a window that must be invisible (see -toplevelWindowSystemComposites).
 - (CGError) setToplevelAlpha: (CGFloat) alpha {
-    if (!_ui)
-        return kCGErrorNotImplemented;
     _uiAlpha = alpha > 0 ? (alpha < 1 ? alpha : 1) : 0;
     [self applyUIAlpha];
     return kCGSErrorSuccess;
 }
 
 - (CGFloat) listedAlpha {
-    return _ui && _uiAlphaSet ? _uiAlpha : 1;
+    return _uiAlphaSet ? _uiAlpha : 1;
 }
 
 - (void) alphaModifierAvailable {
-    if (_ui && _uiAlphaSet)
+    if (_uiAlphaSet)
         [self applyUIAlpha];
 }
 
@@ -1562,7 +1609,7 @@ static const CGFloat kTitleStripHeight = 22;
     union wl_argument value[1] = {{.u = (uint32_t) ((double) _uiAlpha * (double) UINT32_MAX)}};
     WaylandMarshal(_alphaModifier, WP_ALPHA_MODIFIER_SURFACE_SET_MULTIPLIER, NULL, 0, value);
     // The multiplier is double-buffered: a surface that shows content takes it with its next commit.
-    if (_uiConfigured) {
+    if (_ui ? _uiConfigured : _shown) {
         [self commitUISurface];
         [_waylandConnection flush];
     }
@@ -2323,6 +2370,30 @@ static const CGFloat kTitleStripHeight = 22;
     return _ui ? _levelParent : nil;
 }
 
+- (CGError) setToplevelParentToWindowManagerWindow {
+    if (!_ui)
+        return kCGErrorNotImplemented;
+    CGSWindowWayland *active = nil, *newest = nil;
+    NSArray *windows = [_waylandConnection copyAllWindows];
+    for (CGSWindow *candidate in windows) {
+        if (![candidate isKindOfClass: [CGSWindowWayland class]])
+            continue;
+        CGSWindowWayland *window = (CGSWindowWayland *) candidate;
+        if (window->_ui || !window->_shown || [window isFloating])
+            continue;
+        window = [window subsurfaceRoot];
+        if (window->_role != CGSWaylandRoleToplevel)
+            continue;
+        if (window->_activated)
+            active = window;
+        if (newest == nil || window.windowId > newest.windowId)
+            newest = window;
+    }
+    CGSWindowWayland *parent = active != nil ? active : newest;
+    [windows release];  // the connection still holds the windows
+    return parent != nil ? [self setToplevelParent: parent] : kCGErrorFailure;
+}
+
 - (CGError) setToplevelParent: (CGSWindow *) parentWindow {
     if (!_ui)
         return kCGErrorNotImplemented;
@@ -2604,6 +2675,18 @@ static const CGFloat kTitleStripHeight = 22;
             return [self showToplevel];
         return kCGErrorNotImplemented;
     }
+    // A window of the Window Manager that is shown behind another one of the process is not attached to that one, nor to the
+    // windows shown after it (see -rawOwner), and it is put below the window when both are attached to the same one.
+    if (window != nil && place == kCGSOrderBelow && [window isKindOfClass: [CGSWindowWayland class]] &&
+        !((CGSWindowWayland *) window)->_ui && ((CGSWindowWayland *) window)->_shown && window != self) {
+        CGSWindowWayland *sibling = (CGSWindowWayland *) window;
+        _rawBelow = sibling;
+        CGError error = [self orderWindow: kCGSOrderIn relativeTo: nil];
+        _rawBelow = nil;
+        if (error == kCGSErrorSuccess)
+            [self placeSubsurfaceNextTo: sibling above: NO];
+        return error;
+    }
     if (window != nil) {
         // Wayland gives a client no say in how its toplevels stack: the caller shows the window instead (the Carbon
         // Window Manager does, which asks for a place relative to another window whenever it shows one). Said once.
@@ -2669,6 +2752,8 @@ static const CGFloat kTitleStripHeight = 22;
             _hasPendingConfigure = NO;
             [self acknowledgeConfigure: _pendingConfigureSerial];
         }
+        // The compositor dropped the parent of the hidden window's children: a modal dialog gets another one.
+        [self reparentModalChildren];
         if (result < 0) {
             NSLog(@"CoreGraphics Wayland backend: the connection failed while "
                   @"hiding window %d", (int) self.windowId);
@@ -2694,6 +2779,8 @@ static const CGFloat kTitleStripHeight = 22;
             return kCGErrorFailure;
         BOOL wasShown = _shown;
         _shown = YES;
+        static unsigned long shownOrder;
+        _rawShownOrder = ++shownOrder;
         BOOL restored = _unmappedToplevel;
         if (restored)
             [self restoreToplevelState];
@@ -2730,6 +2817,12 @@ static const CGFloat kTitleStripHeight = 22;
         if (!wasShown && [self isDocumentLike] && _usesContents) {
             NSArray *windows = [_waylandConnection copyAllWindows];
             [self mapFloatingWindowsAgain: windows];
+            [windows release];
+        }
+        // The same for a modal dialog that was shown before the floating window it now belongs to.
+        if (!wasShown && [self isFloating] && ![self isModalLevel] && _usesContents) {
+            NSArray *windows = [_waylandConnection copyAllWindows];
+            [self mapModalWindowsAgain: windows];
             [windows release];
         }
         // The pointer of the relative mouse mode is locked to an overlay while there is one.
@@ -2805,13 +2898,40 @@ static const CGFloat kTitleStripHeight = 22;
     // A Wayland client cannot place its own toplevels (xdg_toplevel.move only starts an interactive
     // drag, which is not what this asks for); a compositor with KDE's plasma shell takes a position.
     // The role of a layer surface or a popup fixes where it is.
-    if (_waylandConnection->_plasmaShell == NULL || _role == CGSWaylandRoleLayer || _role == CGSWaylandRolePopup)
+    if (_waylandConnection->_plasmaShell == NULL || _role == CGSWaylandRoleLayer || _role == CGSWaylandRolePopup) {
+        // A toplevel that is not on the screen has no place there: the compositor chooses one when the window
+        // is mapped. Until then a move is taken as asked, so that the origin -getRect: reports as the requested
+        // one (which the window's pointer locations are measured from) is the last one asked for, and not the
+        // one the window was made with.
+        if (!_shown && !_ui && [self wantedRole] == CGSWaylandRoleToplevel) {
+            _frame.origin = *point;
+            return kCGSErrorSuccess;
+        }
         return kCGErrorNotImplemented;
+    }
     _frame.origin = *point;
     if (_role == CGSWaylandRoleToplevel) {
         [self updatePlasmaSurface];
         [_waylandConnection flush];
     }
+    return kCGSErrorSuccess;
+}
+
+// Where the compositor places the window, the origin is what was asked for when the window was made. A caller that
+// keeps the window's content in place while it grows or shrinks at the top (a menu strip) says so here, so that
+// the following -setRegion: is a resize and the content's origin stays as reported.
+- (CGError) recordOrigin: (const CGPoint *) point {
+    if (point == NULL)
+        return kCGErrorIllegalArgument;
+    // Only for a toplevel of the Window Manager that -moveTo: cannot place.
+    BOOL attachable = _ownerID != 0 && _level < kCGMainMenuWindowLevel && _waylandConnection->_subcompositor != NULL;
+    if (_ui || _role == CGSWaylandRoleLayer || _role == CGSWaylandRolePopup || _role == CGSWaylandRoleSubsurface ||
+        attachable || _waylandConnection->_plasmaShell != NULL)
+        return kCGErrorNotImplemented;
+    _frame.origin = *point;
+    // The windows attached to this one keep their places, which are relative to the origin.
+    [self updateRawSubsurfaceChildren];
+    [_waylandConnection flush];
     return kCGSErrorSuccess;
 }
 

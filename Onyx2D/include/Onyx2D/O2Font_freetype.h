@@ -1,5 +1,6 @@
 #import <Onyx2D/O2Defines_FreeType.h>
 #import <Onyx2D/O2Font.h>
+#import <Onyx2D/O2MutablePath.h>
 #import <Foundation/NSDictionary.h>
 
 #ifdef FREETYPE_PRESENT
@@ -49,6 +50,10 @@ typedef struct O2FreeTypeGlyphCache O2FreeTypeGlyphCache;
                             faceIndex: (int) faceIndex;
 
 - (FT_Face) face;
+/* The outline of a glyph as a new owned path, in font units with the matrix applied to every point (NULL for
+ * no transform), or NULL when the glyph has no outline. */
+- (O2MutablePathRef) createOutlinePathForGlyph: (O2Glyph) glyph
+                                     transform: (const O2AffineTransform *) matrix;
 
 /* A new owned font that opens the same font data as this one (a font made from a data provider) for
  * its own face, or NULL for a font that was opened from a file by name. */

@@ -156,6 +156,9 @@ typedef enum {
     BOOL _pendingDamageFull;         // entire backing needs present (new context, decorations, untracked draw)
     BOOL _decorationsDirty;          // client-side decorations need redrawing before present
     BOOL _presentedCurrentContext;   // current _context has been handed to _cgsWindow at least once
+    BOOL _backingNeedsOwnPresent;    // mapped without a context: nothing flushes the window (see -presentBackingWithoutFlush)
+    BOOL _presentingOwnBacking;
+    NSInteger _flushDisabledDepth;   // -disableFlushWindow calls not yet answered by -enableFlushWindow
 }
 
 - (instancetype) initWithDelegate: (NSWindow *) delegate;

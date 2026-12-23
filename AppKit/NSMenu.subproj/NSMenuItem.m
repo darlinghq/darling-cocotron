@@ -648,7 +648,7 @@ static NSString *keyEquivalentKeyName(NSString *key, BOOL symbols) {
 
 - (NSString *) description {
     return [NSString stringWithFormat:
-                             @"<%@[0x%x]: title: %@ action: %@ hasSubmenu: %@>",
+                             @"<%@[%p]: title: %@ action: %@ hasSubmenu: %@>",
                              [self class], self, [self title],
                              NSStringFromSelector(NS_EXTRA(NSMenuItem, self)->_action),
                              ([self hasSubmenu] ? @"YES" : @"NO")];

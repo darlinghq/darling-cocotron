@@ -234,6 +234,11 @@ static NSRect standardButtonFrame(NSWindowButton kind, NSRect bounds) {
     _updatingStandardButtons = YES;
     BOOL shown = [window _hasInvisibleTitlebarForStyleMask: [window styleMask]];
     NSView *holder = nil;
+    // Below the menu strip, where the window has one. A strip that comes or goes later resizes the frame view
+    // without moving its subviews.
+    NSRect area = [self bounds];
+    if (shown && [window hasMainMenu])
+        area.size.height -= [NSMainMenuView menuHeight];
 
     for (NSWindowButton kind = NSWindowCloseButton; kind <= NSWindowZoomButton; kind++) {
         NSButton *button = [window standardWindowButton: kind];
@@ -251,7 +256,7 @@ static NSRect standardButtonFrame(NSWindowButton kind, NSRect bounds) {
             }
         } else if (superview == nil || (_titlebarContainer != nil && [superview isDescendantOf: _titlebarContainer])) {
             // Placed once: the application may move them afterwards.
-            [button setFrame: standardButtonFrame(kind, [self bounds])];
+            [button setFrame: standardButtonFrame(kind, area)];
             [button setAutoresizingMask: NSViewMaxXMargin | NSViewMinYMargin];
             [self addSubview: button positioned: NSWindowAbove relativeTo: nil];
         }
@@ -261,6 +266,15 @@ static NSRect standardButtonFrame(NSWindowButton kind, NSRect bounds) {
 
 // The buttons stay in front of the content, also of a content view set after
 // they were shown.
+// QUIRK: the frame view answers the private -_updateMouseTracking, which applications send to it after they change the
+// window. Not documented. Evidence: black-box observation on Mac OS X 10.14.4 (tier 2, runtime queries only): NSThemeFrame
+// responds to it, the frame view of a titled window is an NSThemeFrame, and the message returns normally. Here it makes the
+// window collect its tracking areas again the next time it needs them, as a frame change does.
+// Test: tests/appkit-theme-frame-update-mouse-tracking.m
+- (void) _updateMouseTracking {
+    [[self window] _invalidateTrackingAreas];
+}
+
 - (void) didAddSubview: (NSView *) subview {
     [super didAddSubview: subview];
 
@@ -292,8 +306,9 @@ static NSRect standardButtonFrame(NSWindowButton kind, NSRect bounds) {
         return YES;
 
     NSPoint point = [self convertPoint: location fromView: nil];
+    CGFloat strip = [window hasMainMenu] ? [NSMainMenuView menuHeight] : 0;
     return [window _hasInvisibleTitlebarForStyleMask: [window styleMask]] &&
-           point.y >= NSMaxY([self bounds]) - NSThemeFrameTitlebarHeight;
+           point.y >= NSMaxY([self bounds]) - strip - NSThemeFrameTitlebarHeight;
 }
 
 // The frame view is the window's own chrome: the press that activates a window
