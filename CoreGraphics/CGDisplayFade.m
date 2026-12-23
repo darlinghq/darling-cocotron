@@ -140,3 +140,15 @@ CGError CGReleaseDisplayFadeReservation(CGDisplayFadeReservationToken token) {
     unlockRecord(fd, &record);
     return result;
 }
+
+// Observed on macOS 26.7.3: true for as long as the reservation is held, before, during and after a fade, and false
+// once it is released.
+boolean_t CGDisplayFadeOperationInProgress(void) {
+    FadeRecord record;
+    int fd = lockRecord(&record);
+    if (fd < 0)
+        return false;
+    boolean_t held = record.heldToken != 0;
+    unlockRecord(fd, &record);
+    return held;
+}

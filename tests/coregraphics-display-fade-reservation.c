@@ -12,6 +12,7 @@
  *    positive interval is accepted, also above kCGMaxDisplayReservationInterval (15.001, 100, infinity, 1e30), and NaN;
  *  - releasing, or fading with, a token that is released, expired, zero or never issued is
  *    kCGErrorIllegalArgument; fading with the token in effect succeeds.
+ *  - CGDisplayFadeOperationInProgress is true while the reservation is held, also when nothing fades.
  * Exit code 0 is success, otherwise the number of the failed check.
  */
 #include <CoreGraphics/CoreGraphics.h>
@@ -42,11 +43,14 @@ static int acquireInChild(void) {
 int main(void) {
     // The token is written: a caller that starts from a recognisable value gets another one back.
     CGDisplayFadeReservationToken token = 0xdeadbeef;
+    CHECK(80, !CGDisplayFadeOperationInProgress());
     CHECK(1, CGAcquireDisplayFadeReservation(2, &token) == kCGErrorSuccess);
     CHECK(2, token != 0xdeadbeef && token != kCGDisplayFadeReservationInvalidToken);
 
     // The token is the one the other fade functions take.
+    CHECK(81, CGDisplayFadeOperationInProgress());
     CHECK(3, CGDisplayFade(token, 0, 0, 0, 0, 0, 0, 1) == kCGErrorSuccess);
+    CHECK(82, CGDisplayFadeOperationInProgress());
 
     // One reservation is in effect, so a second one is refused and leaves the caller's token alone.
     CGDisplayFadeReservationToken second = 0xdeadbeef;
@@ -57,6 +61,7 @@ int main(void) {
 
     // Releasing ends it, so the hardware can be reserved again, with a new token, also by another process.
     CHECK(7, CGReleaseDisplayFadeReservation(token) == kCGErrorSuccess);
+    CHECK(83, !CGDisplayFadeOperationInProgress());
     CHECK(8, acquireInChild() == 1);
     CHECK(9, CGAcquireDisplayFadeReservation(2, &second) == kCGErrorSuccess);
     CHECK(10, second != token);
