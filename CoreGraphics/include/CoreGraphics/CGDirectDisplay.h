@@ -160,4 +160,44 @@ COREGRAPHICS_EXPORT CFStringRef
 CGDisplayModeCopyPixelEncoding(CGDisplayModeRef mode);
 COREGRAPHICS_EXPORT uint32_t CGDisplayGammaTableCapacity(CGDirectDisplayID display);
 
+typedef float CGGammaValue;
+
+COREGRAPHICS_EXPORT CGError CGSetDisplayTransferByFormula(CGDirectDisplayID display,
+                                                          CGGammaValue redMin,
+                                                          CGGammaValue redMax,
+                                                          CGGammaValue redGamma,
+                                                          CGGammaValue greenMin,
+                                                          CGGammaValue greenMax,
+                                                          CGGammaValue greenGamma,
+                                                          CGGammaValue blueMin,
+                                                          CGGammaValue blueMax,
+                                                          CGGammaValue blueGamma);
+COREGRAPHICS_EXPORT CGError CGGetDisplayTransferByFormula(CGDirectDisplayID display,
+                                                          CGGammaValue *redMin,
+                                                          CGGammaValue *redMax,
+                                                          CGGammaValue *redGamma,
+                                                          CGGammaValue *greenMin,
+                                                          CGGammaValue *greenMax,
+                                                          CGGammaValue *greenGamma,
+                                                          CGGammaValue *blueMin,
+                                                          CGGammaValue *blueMax,
+                                                          CGGammaValue *blueGamma);
+COREGRAPHICS_EXPORT CGError CGSetDisplayTransferByTable(CGDirectDisplayID display,
+                                                        uint32_t tableSize,
+                                                        const CGGammaValue *redTable,
+                                                        const CGGammaValue *greenTable,
+                                                        const CGGammaValue *blueTable);
+COREGRAPHICS_EXPORT CGError CGSetDisplayTransferByByteTable(CGDirectDisplayID display,
+                                                            uint32_t tableSize,
+                                                            const CGByteValue *redTable,
+                                                            const CGByteValue *greenTable,
+                                                            const CGByteValue *blueTable);
+COREGRAPHICS_EXPORT CGError CGGetDisplayTransferByTable(CGDirectDisplayID display,
+                                                        uint32_t capacity,
+                                                        CGGammaValue *redTable,
+                                                        CGGammaValue *greenTable,
+                                                        CGGammaValue *blueTable,
+                                                        uint32_t *sampleCount);
+COREGRAPHICS_EXPORT void CGDisplayRestoreColorSyncSettings(void);
+
 #endif /* CGDIRECTDISPLAY_H */
