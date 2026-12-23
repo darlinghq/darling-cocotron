@@ -54,6 +54,7 @@
 	CGRect _toplevelRoot;        // the window's frame on the root window, in points (y down)
 	CGFloat _toplevelScale;      // device pixels per point the window is sized with
 	BOOL _toplevelShown;
+	unsigned long _shownSerial;  // of a window of the CGS layer: when it was shown, later ones higher
 	BOOL _hasPendingExpose;      // an expose event of a series was received; _pendingExpose is their union (device pixels)
 	CGRect _pendingExpose;
 	BOOL _hasShadow;
