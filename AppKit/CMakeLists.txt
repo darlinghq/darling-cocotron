@@ -308,8 +308,7 @@ set(AppKit_sources
 	NSWritingToolsCoordinatorContext.m
 	NSColorSampler.m
 	NSColorSpace.m
-	DarlingLayout.mm
-	DarlingLayoutCatch.cpp
+	NSViewLayoutHost.m
 	NSView.m
 	NSView+SwiftUIHosting.m
 	NSConstraintBasedLayoutHostingView.m
@@ -864,12 +863,6 @@ if (DARLING_PPC)
 	list(FILTER appkit_ppc_objc_sources INCLUDE REGEX "\\.mm?$")
 	set_property(SOURCE ${appkit_ppc_objc_sources} APPEND_STRING PROPERTY PPC_COMPILE_FLAGS
 		" -include math.h -include stdlib.h -include CoreFoundation/CoreFoundation.h -include Foundation/Foundation.h")
-	# Kiwi, the constraint solver, reports what cannot be solved with C++ exceptions (see DarlingLayoutCatch.h); the
-	# libdispatch object types are C types in C++
-	foreach (source IN ITEMS "${ak_ppc_mirror}/DarlingLayout.mm" "${CMAKE_CURRENT_SOURCE_DIR}/DarlingLayoutCatch.cpp")
-		set_property(SOURCE "${source}" APPEND_STRING PROPERTY PPC_COMPILE_FLAGS
-			" -std=gnu++14 -fexceptions -frtti -DOS_OBJECT_USE_OBJC=0")
-	endforeach ()
 	# The X11 backend's and Cocoa's ppc slices are compiled from this copy as well, so their sources are byproducts of it too
 	set(x11_backend_ppc_sources X11Display.m X11AppMenu.m X11Window.m X11SubWindow.m X11Event.m)
 	list(TRANSFORM x11_backend_ppc_sources PREPEND "${ak_ppc_mirror}/X11.backend/")
@@ -1031,8 +1024,6 @@ if (DARLING_PPC)
 	darling_ppc_merge(X11_backend X11_backend)
 endif ()
 
-set_source_files_properties(DarlingLayout.mm PROPERTIES LANGUAGE CXX COMPILE_FLAGS "-std=c++14 -fexceptions")
-set_source_files_properties(DarlingLayoutCatch.cpp PROPERTIES COMPILE_FLAGS "-std=c++14 -fexceptions")
 
 # Wayland backend. It is used when a compositor is advertised unless the backend is chosen
 # explicitly (see WaylandBackendSelected()); otherwise AppKit falls through to X11.
