@@ -52,6 +52,26 @@ CGPDFDictionaryRef CGPDFDocumentGetInfo(CGPDFDocumentRef self) {
     return (CGPDFDictionaryRef)[(O2PDFDocument *)self infoDictionary];
 }
 
+// The catalog and the file identifier are what the trailer's Root and ID name, owned by the document.
+// Both are given for a locked document too.
+// QUIRK: NULL for an ID that is absent or not an array. An array is returned as it is: measured for an empty one
+// and for one or two strings, assumed for other contents.
+// Evidence: black-box observation through the public API on macOS 26.7.3 (tier 2).
+// Test: tests/coregraphics-pdf-catalog-and-id.c
+// GUESS: NULL for a NULL document and for a Root that is absent or not a dictionary (macOS 26.7.3 does not open
+// such a file).
+CGPDFDictionaryRef CGPDFDocumentGetCatalog(CGPDFDocumentRef document) {
+    return (CGPDFDictionaryRef)[(O2PDFDocument *)document catalog];
+}
+
+CGPDFArrayRef CGPDFDocumentGetID(CGPDFDocumentRef document) {
+    O2PDFArray *identifier;
+
+    if (![[[(O2PDFDocument *)document xref] trailer] getArrayForKey: "ID" value: &identifier])
+        return NULL;
+    return (CGPDFArrayRef)identifier;
+}
+
 // Reads the /Outlines tree of the catalog: NULL when the catalog has none (observed on macOS 26.7.3 and
 // Mac OS X 10.14.4, as is NULL for a NULL document), else a dictionary with one key, kCGPDFOutlineChildren,
 // an array of dictionaries with kCGPDFOutlineTitle and, for an item with sub-items, kCGPDFOutlineChildren.
