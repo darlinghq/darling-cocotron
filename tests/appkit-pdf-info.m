@@ -1,3 +1,4 @@
+// CFLAGS: -DDARLING=1 -framework Foundation -framework AppKit
 // NSPDFInfo's members, copy and archive, and -[NSPrintInfo takeSettingsFromPDFInfo:]. What Apple's documentation
 // does not say is marked GUESS. No display connection is needed.
 #import <AppKit/AppKit.h>
@@ -33,11 +34,19 @@ int main(void) {
     NSPDFInfo *copy = [pdf copy];
     [pdf.attributes setObject: @"w" forKey: @"k2"];
     EXPECT([copy.attributes isEqual: @{ @"k" : @"v" }], "GUESS: a copy has its own attributes");
-    NSPDFInfo *decoded = [NSKeyedUnarchiver unarchiveObjectWithData: [NSKeyedArchiver archivedDataWithRootObject: copy]];
-    for (NSPDFInfo *other in @[ copy, decoded ])
+    NSPDFInfo *others[] = {
+        copy,
+#ifdef DARLING
+        // macOS 26.7.3 gives nil here
+        [NSKeyedUnarchiver unarchiveObjectWithData: [NSKeyedArchiver archivedDataWithRootObject: copy]],
+#endif
+    };
+    for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); i++) {
+        NSPDFInfo *other = others[i];
         EXPECT([other.URL isEqual: url] && !other.fileExtensionHidden && [other.tagNames isEqual: (@[ @"red", @"work" ])] &&
                other.orientation == NSPaperOrientationLandscape && NSEqualSizes(other.paperSize, NSMakeSize(595, 842)) &&
                [other.attributes isEqual: @{ @"k" : @"v" }], "a copy and an archive keep every property");
+    }
 
     NSPrintInfo *print = [[NSPrintInfo alloc] init];
     [print takeSettingsFromPDFInfo: copy];
