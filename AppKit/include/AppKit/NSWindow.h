@@ -439,6 +439,12 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         NSUInteger _firstResponderChangeDepth;
         // Set by the private -_setIsPerformingRestoration:; NO by default.
         BOOL _isPerformingRestoration;
+        // While -makeFirstResponder: asks the old responder to resign: the responder it switches to. While it asks
+        // the new one to become first responder: the responder it switches from (SPI).
+        NSResponder *_responderAfterResigning;
+        NSResponder *_responderBeforeBecoming;
+        // The inverse of -_needsToResetDragMargins, which is YES by default (SPI).
+        BOOL _dragMarginsReset;
     NS_EXTRA_IVARS_END(NSWindow)
 }
 

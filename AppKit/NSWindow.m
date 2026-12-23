@@ -2697,6 +2697,62 @@ static NSArray *onScreenWindowDescriptions(void) {
     return ([NSApp keyWindow] == self) ? YES : NO;
 }
 
+// SPI: whether the window is drawn as the key window. WebKit's WebView asks it to decide whether its page is
+// active. Windows respond to it, and a window that is not key reports NO (black-box observation, macOS 26.7.3;
+// tests/appkit-responder-event-notifications.m). Darling draws no separate key appearance, so it follows
+// -isKeyWindow.
+- (BOOL) _hasKeyAppearance {
+    return [self isKeyWindow];
+}
+
+// SPI WebKit sends to the window of a WebView. Black-box observation on macOS 26.7.3
+// (tests/appkit-responder-event-notifications.m): windows respond to all of them.
+
+// Inside a responder's -resignFirstResponder called by -makeFirstResponder:, the responder the window switches to
+// (nil when it was passed nil); inside -becomeFirstResponder, the responder it switches from (the window itself
+// when it was the first responder). macOS raises when either is asked at any other time; here they return nil.
+- (NSResponder *) _newFirstResponderAfterResigning {
+    return NS_EXTRA(NSWindow, self)->_responderAfterResigning;
+}
+
+- (NSResponder *) _oldFirstResponderBeforeBecoming {
+    return NS_EXTRA(NSWindow, self)->_responderBeforeBecoming;
+}
+
+// A flag the caller keeps on the window; YES for a new window.
+- (BOOL) _needsToResetDragMargins {
+    return !NS_EXTRA(NSWindow, self)->_dragMarginsReset;
+}
+
+- (void) _setNeedsToResetDragMargins: (BOOL) flag {
+    NS_EXTRA(NSWindow, self)->_dragMarginsReset = !flag;
+}
+
+// NO: a window made by AppKit does not wrap a Carbon window.
+- (BOOL) _wrapsCarbonWindow {
+    return NO;
+}
+
+// Zero for a window that is not a child window with a priority of its own.
+- (NSInteger) _childWindowOrderingPriority {
+    return 0;
+}
+
+// Requests about when and how the window redraws, and how its controls are drawn. They return without raising;
+// Darling draws a window when its views ask for it and has no separate inactive appearance, so they have no
+// effect.
+- (void) _disableDelayedWindowDisplay {
+}
+
+- (void) _enableDelayedWindowDisplay {
+}
+
+- (void) _enableScreenUpdatesIfNeeded {
+}
+
+- (void) _setForceActiveControls: (BOOL) flag {
+}
+
 - (BOOL) isMainWindow {
     return ([NSApp mainWindow] == self) ? YES : NO;
 }
@@ -3075,7 +3131,11 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     // a field editor forgets its control once it resigns, so find the control first
     NSView *previousView = [NSView _focusRingViewForResponder: previous];
 
-    if (![previous resignFirstResponder]) {
+    NSResponder *outerAfterResigning = NS_EXTRA(NSWindow, self)->_responderAfterResigning;
+    NS_EXTRA(NSWindow, self)->_responderAfterResigning = responder;
+    BOOL resigned = [previous resignFirstResponder];
+    NS_EXTRA(NSWindow, self)->_responderAfterResigning = outerAfterResigning;
+    if (!resigned) {
         return NO;
     }
 
@@ -3089,7 +3149,10 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     NS_EXTRA(NSWindow, self)->_firstResponderChangeDepth++;
 
     [self _setCurrentFirstResponder: target];
+    NSResponder *outerBeforeBecoming = NS_EXTRA(NSWindow, self)->_responderBeforeBecoming;
+    NS_EXTRA(NSWindow, self)->_responderBeforeBecoming = previous;
     BOOL became = [target becomeFirstResponder];
+    NS_EXTRA(NSWindow, self)->_responderBeforeBecoming = outerBeforeBecoming;
     if (!became) {
         [self _setCurrentFirstResponder: self];
     }
