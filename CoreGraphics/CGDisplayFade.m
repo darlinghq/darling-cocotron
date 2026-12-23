@@ -100,7 +100,8 @@ CGError CGAcquireDisplayFadeReservation(CGDisplayReservationInterval seconds,
     // (15.001, 100, infinity, 1e30) and NaN.
     if (token == NULL)
         return kCGErrorIllegalArgument;
-    // Also observed: every refusal, for the interval or because a reservation is held, sets the token to 0.
+    // Also observed: a refusal for the interval, or because a reservation is held, sets the token to 0. (GUESS: so does
+    // the failure below.)
     *token = kCGDisplayFadeReservationInvalidToken;
     if (seconds <= 0)
         return kCGErrorIllegalArgument;

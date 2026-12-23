@@ -8,7 +8,7 @@
  * kCGErrorNoneAvailable; the token stops being valid when the interval ends or when it is released.
  * Undocumented details pinned to what was observed on macOS 26.7.3 (black-box, through the public API):
  *  - the reservation is system-wide: a second acquire from another process fails while one is held;
- *  - every refused acquire sets the token to 0;
+ *  - an acquire refused for its interval or because a reservation is held sets the token to 0;
  *  - an interval of 0, a negative one, minus infinity and a NULL token pointer are kCGErrorIllegalArgument; any
  *    positive interval is accepted, also above kCGMaxDisplayReservationInterval (15.001, 100, infinity, 1e30), and NaN;
  *  - releasing, or fading with, a token that is released, expired, zero or never issued is
@@ -29,8 +29,9 @@
 
 static const char *self;
 
-// Runs this program again as another process: a forked copy cannot use these functions on macOS.
-static int inChild(const char *what) {
+// Whether this program, run again as another process, gives the expected result. It is started with exec: on macOS 26.7.3
+// acquiring failed in a forked copy that had not called exec.
+static int inChild(const char *what, int expected) {
     pid_t pid = fork();
     if (pid == 0) {
         execl(self, self, what, (char *) NULL);
@@ -38,7 +39,10 @@ static int inChild(const char *what) {
     }
     int status = 0;
     waitpid(pid, &status, 0);
-    return WIFEXITED(status) ? WEXITSTATUS(status) : 3;
+    int result = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+    if (result != expected)
+        printf("%s in another process: %d, expected %d\n", what, result, expected);
+    return result == expected;
 }
 
 // Acquiring must report none available while the parent holds the reservation (0), and succeed when the parent holds
@@ -53,13 +57,18 @@ static int acquire(void) {
 
 int main(int argc, char *argv[]) {
     self = argv[0];
+    if (argc > 1 && strcmp(argv[1], "acquire") == 0)
+        return acquire();
+    if (argc > 1 && strcmp(argv[1], "progress") == 0)
+        return CGDisplayFadeOperationInProgress() ? 1 : 0;
     if (argc > 1)
-        return strcmp(argv[1], "acquire") == 0 ? acquire() : CGDisplayFadeOperationInProgress();
+        return 5;
 
     // The token is written: a caller that starts from a recognisable value gets another one back.
     CGDisplayFadeReservationToken token = 0xdeadbeef;
     CHECK(80, !CGDisplayFadeOperationInProgress());
-    CHECK(1, CGAcquireDisplayFadeReservation(2, &token) == kCGErrorSuccess);
+    // Long enough for a slow machine to start two processes; released below.
+    CHECK(1, CGAcquireDisplayFadeReservation(15, &token) == kCGErrorSuccess);
     CHECK(2, token != 0xdeadbeef && token != kCGDisplayFadeReservationInvalidToken);
 
     // The token is the one the other fade functions take.
@@ -72,14 +81,14 @@ int main(int argc, char *argv[]) {
     CHECK(4, CGAcquireDisplayFadeReservation(2, &second) == kCGErrorNoneAvailable);
     CHECK(5, second == kCGDisplayFadeReservationInvalidToken);
     // System-wide: another process is refused too.
-    CHECK(6, inChild("acquire") == 0);
-    CHECK(84, inChild("progress") == 1);
+    CHECK(6, inChild("acquire", 0));
+    CHECK(84, inChild("progress", 1));
 
     // Releasing ends it, so the hardware can be reserved again, with a new token, also by another process.
     CHECK(7, CGReleaseDisplayFadeReservation(token) == kCGErrorSuccess);
     CHECK(83, !CGDisplayFadeOperationInProgress());
-    CHECK(85, inChild("progress") == 0);
-    CHECK(8, inChild("acquire") == 1);
+    CHECK(85, inChild("progress", 0));
+    CHECK(8, inChild("acquire", 1));
     CHECK(9, CGAcquireDisplayFadeReservation(2, &second) == kCGErrorSuccess);
     CHECK(10, second != token);
     // The old token is no reservation any more.
