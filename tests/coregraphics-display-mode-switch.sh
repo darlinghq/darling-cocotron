@@ -47,6 +47,9 @@ for n in $(seq 200 299); do
 done
 [ -n "$display" ] || { echo "Xvfb did not start" >&2; cat "$work/xvfb.log" >&2; exit 2; }
 export DISPLAY=$display
+# never the Wayland output of the user's own session
+unset WAYLAND_DISPLAY
+export DARLING_APPKIT_BACKEND=x11
 
 command -v cc >/dev/null || { echo "need cc" >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
@@ -66,5 +69,12 @@ CG_TEST_MODE=1024x600 "$@" || fail=1
 # Leaving the process without releasing restores the mode too.
 CG_TEST_MODE=1024x600 "$@" exit || fail=1
 [ "$(current)" = 1280x720 ] || { echo "FAIL: the display is $(current) after exit, not 1280x720"; fail=1; }
+
+# A configuration for the program only is undone at exit; one for the session stays. This one runs last: it leaves
+# the private display in the other mode.
+CG_TEST_MODE=1024x600 "$@" configure-app || fail=1
+[ "$(current)" = 1280x720 ] || { echo "FAIL: the display is $(current) after an app-only configuration, not 1280x720"; fail=1; }
+CG_TEST_MODE=1024x600 "$@" configure-session || fail=1
+[ "$(current)" = 1024x600 ] || { echo "FAIL: the display is $(current) after a session configuration, not 1024x600"; fail=1; }
 
 [ $fail = 0 ] && echo PASS || { echo FAIL; exit 1; }

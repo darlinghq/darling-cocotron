@@ -81,6 +81,10 @@ COREGRAPHICS_EXPORT uint32_t CGDisplayUnitNumber(CGDirectDisplayID display);
 COREGRAPHICS_EXPORT boolean_t CGDisplayUsesOpenGLAcceleration(CGDirectDisplayID display);
 COREGRAPHICS_EXPORT CGDirectDisplayID
 CGDisplayMirrorsDisplay(CGDirectDisplayID display);
+COREGRAPHICS_EXPORT CGDirectDisplayID CGDisplayPrimaryDisplay(CGDirectDisplayID display);
+COREGRAPHICS_EXPORT boolean_t CGDisplayIsAlwaysInMirrorSet(CGDirectDisplayID display);
+COREGRAPHICS_EXPORT boolean_t CGDisplayIsInHWMirrorSet(CGDirectDisplayID display);
+COREGRAPHICS_EXPORT boolean_t CGDisplayIsStereo(CGDirectDisplayID display);
 
 COREGRAPHICS_EXPORT CFDictionaryRef
 CGDisplayBestModeForParameters(CGDirectDisplayID display, size_t bitsPerPixel,
@@ -117,6 +121,7 @@ COREGRAPHICS_EXPORT CGError CGDisplaySwitchToMode(CGDirectDisplayID display,
 COREGRAPHICS_EXPORT size_t CGDisplayModeGetPixelWidth(CGDisplayModeRef mode);
 COREGRAPHICS_EXPORT size_t CGDisplayModeGetPixelHeight(CGDisplayModeRef mode);
 COREGRAPHICS_EXPORT uint32_t CGDisplayModeGetIOFlags(CGDisplayModeRef mode);
+COREGRAPHICS_EXPORT int32_t CGDisplayModeGetIODisplayModeID(CGDisplayModeRef mode);
 COREGRAPHICS_EXPORT boolean_t CGDisplayModeIsUsableForDesktopGUI(CGDisplayModeRef mode);
 COREGRAPHICS_EXPORT CGSize CGDisplayScreenSize(CGDirectDisplayID display);
 COREGRAPHICS_EXPORT boolean_t CGDisplayIsBuiltin(CGDirectDisplayID display);
