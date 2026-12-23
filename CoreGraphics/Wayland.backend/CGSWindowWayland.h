@@ -123,6 +123,8 @@ typedef enum {
     // The window a floating window is a child of (not retained, see -updateLevelParent).
     CGSWindowWayland *_levelParent;
     BOOL _shown; // ordered in and not ordered out since
+    unsigned long _rawShownOrder; // a window of the Window Manager: when it was last ordered in, counting up
+    CGSWindowWayland *_rawBelow; // while it is ordered in behind that window, not retained
     // While the window is being unmapped the configures that arrive include ones the compositor sent
     // before it saw the unmapping, and acknowledging those is a protocol error: only the last one, the
     // answer to the empty commit, is acknowledged, when the unmapping is over.

@@ -593,6 +593,22 @@ static const CGFloat kTitleStripHeight = 22;
     for (CGSWindowWayland *up = owner; up != nil && depth < 16; up = up->_subsurfaceParent, depth++)
         if (up == self)
             return nil;
+    // A window of the same owner that could not be attached to it is a toplevel related to it, which the compositor keeps in
+    // front of the owner and of everything attached to it. A window shown later is in front of that one (the Window Manager
+    // puts a window it shows in front): it is attached to the last shown of those windows that it lies within.
+    CGSWindowWayland *front = nil;
+    NSArray *windows = [_waylandConnection copyAllWindows];
+    for (CGSWindowWayland *window in windows) {
+        if (window != self && !window->_ui && window->_shown && window->_role == CGSWaylandRoleToplevel &&
+            window->_ownerID == _ownerID && window->_level < kCGMainMenuWindowLevel &&
+            (_rawBelow == nil || window->_rawShownOrder < _rawBelow->_rawShownOrder) &&
+            (front == nil || window->_rawShownOrder > front->_rawShownOrder) &&
+            CGRectContainsRect(window->_frame, [self rawSurfaceRect]))
+            front = window;
+    }
+    [windows release];
+    if (front != nil)
+        return front;
     // What is attached to a window shows only inside it (a compositor clips the surfaces of a toplevel to its geometry): the
     // window, with its title strip, has to lie within the owner. The others stay toplevels, related to the owner.
     if (!CGRectContainsRect(owner->_frame, [self rawSurfaceRect]))
@@ -2659,6 +2675,18 @@ static const CGFloat kTitleStripHeight = 22;
             return [self showToplevel];
         return kCGErrorNotImplemented;
     }
+    // A window of the Window Manager that is shown behind another one of the process is not attached to that one, nor to the
+    // windows shown after it (see -rawOwner), and it is put below the window when both are attached to the same one.
+    if (window != nil && place == kCGSOrderBelow && [window isKindOfClass: [CGSWindowWayland class]] &&
+        !((CGSWindowWayland *) window)->_ui && ((CGSWindowWayland *) window)->_shown && window != self) {
+        CGSWindowWayland *sibling = (CGSWindowWayland *) window;
+        _rawBelow = sibling;
+        CGError error = [self orderWindow: kCGSOrderIn relativeTo: nil];
+        _rawBelow = nil;
+        if (error == kCGSErrorSuccess)
+            [self placeSubsurfaceNextTo: sibling above: NO];
+        return error;
+    }
     if (window != nil) {
         // Wayland gives a client no say in how its toplevels stack: the caller shows the window instead (the Carbon
         // Window Manager does, which asks for a place relative to another window whenever it shows one). Said once.
@@ -2751,6 +2779,8 @@ static const CGFloat kTitleStripHeight = 22;
             return kCGErrorFailure;
         BOOL wasShown = _shown;
         _shown = YES;
+        static unsigned long shownOrder;
+        _rawShownOrder = ++shownOrder;
         BOOL restored = _unmappedToplevel;
         if (restored)
             [self restoreToplevelState];
