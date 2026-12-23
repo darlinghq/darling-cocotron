@@ -201,10 +201,11 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
 // window it is attached to, and a compositor places toplevel windows by itself, so only the window that the popup
 // belongs to puts the popup next to what it comes out of.
 - (CGSWindowWayland *) windowToAttachTo: (BOOL) allowBar {
-    CGSWindowWayland *bar = nil, *active = nil, *any = nil, *under = nil, *underActive = nil;
+    CGSWindowWayland *bar = nil, *active = nil, *any = nil, *under = nil, *underActive = nil, *floating = nil;
     BOOL popup = _level > kCGMainMenuWindowLevel;
     // A modal dialog or sheet is in front of every window of the program, the floating ones too, so it belongs to
-    // the window the user works in whatever its kind, and not to a document window below a floating one.
+    // the front floating window when there is one (a child of the document window would be a sibling of the floating
+    // windows), else to the window the user works in.
     BOOL modal = [self isModalLevel];
     NSArray *windows = [_waylandConnection copyAllWindows];
     for (CGSWindow *candidate in windows) {
@@ -220,10 +221,15 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
                 if (window->_activated)
                     underActive = window;
             }
-            if (![window isFloating] || (modal && ![window isModalLevel])) {
+            // The list of windows has no order of its own: the front one is found by its rank.
+            if (![window isFloating]) {
                 if (window->_activated)
                     active = window;
-                any = window;
+                if (any == nil || [window orderRank] > [any orderRank])
+                    any = window;
+            } else if (modal && ![window isModalLevel]) {
+                if (floating == nil || [window orderRank] > [floating orderRank])
+                    floating = window;
             }
         }
     }
@@ -234,6 +240,8 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
         result = underActive;
     else if (popup && under != nil)
         result = under;
+    else if (floating != nil)
+        result = floating;
     else
         result = (allowBar && bar != nil) ? bar : active != nil ? active : any;
     [result retain];
@@ -471,6 +479,17 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
     [_waylandConnection flush];
 }
 
+- (void) reparentModalChildren {
+    NSArray *windows = [_waylandConnection copyAllWindows];
+    for (CGSWindowWayland *window in windows)
+        if (window != self && !window->_ui && window->_role == CGSWaylandRoleToplevel && [window isModalLevel] &&
+            window->_levelParent == self) {
+            window->_levelParent = nil;
+            [window updateLevelParent];
+        }
+    [windows release];
+}
+
 // A compositor that follows the xdg-shell rule that an unmapped toplevel goes back to its initial state
 // (wlroots ones, sway) has forgotten the title, the size limits and the parent when the window is
 // shown again: they are said again before its next buffer maps it.
@@ -504,6 +523,18 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
     for (CGSWindowWayland *window in windows) {
         if (window == self || window->_role != CGSWaylandRoleToplevel || !window->_shown ||
             ![window isFloating] || window->_levelParent != self)
+            continue;
+        if (![window withContentsFunction: noContentsAction context: NULL])
+            continue;
+        [window orderWindow: kCGSOrderOut relativeTo: nil];
+        [window orderWindow: kCGSOrderIn relativeTo: nil];
+    }
+}
+
+- (void) mapModalWindowsAgain: (NSArray *) windows {
+    for (CGSWindowWayland *window in windows) {
+        if (window == self || window->_role != CGSWaylandRoleToplevel || !window->_shown || ![window isModalLevel] ||
+            window->_levelParent != self)
             continue;
         if (![window withContentsFunction: noContentsAction context: NULL])
             continue;
@@ -2669,6 +2700,8 @@ static const CGFloat kTitleStripHeight = 22;
             _hasPendingConfigure = NO;
             [self acknowledgeConfigure: _pendingConfigureSerial];
         }
+        // The compositor dropped the parent of the hidden window's children: a modal dialog gets another one.
+        [self reparentModalChildren];
         if (result < 0) {
             NSLog(@"CoreGraphics Wayland backend: the connection failed while "
                   @"hiding window %d", (int) self.windowId);
@@ -2730,6 +2763,12 @@ static const CGFloat kTitleStripHeight = 22;
         if (!wasShown && [self isDocumentLike] && _usesContents) {
             NSArray *windows = [_waylandConnection copyAllWindows];
             [self mapFloatingWindowsAgain: windows];
+            [windows release];
+        }
+        // The same for a modal dialog that was shown before the floating window it now belongs to.
+        if (!wasShown && [self isFloating] && ![self isModalLevel] && _usesContents) {
+            NSArray *windows = [_waylandConnection copyAllWindows];
+            [self mapModalWindowsAgain: windows];
             [windows release];
         }
         // The pointer of the relative mouse mode is locked to an overlay while there is one.

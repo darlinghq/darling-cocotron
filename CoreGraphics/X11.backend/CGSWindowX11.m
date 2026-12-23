@@ -320,6 +320,7 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 		case kCGSOrderOut:
 			XUnmapWindow(_display, _window);
 			_toplevelShown = NO;
+			[self _cgsWindowShownChanged: NO];
 			if (_holdsMenuInput)
 				[(CGSConnectionX11*) _connection menuWindowHidden: self];
 			if (_toplevel)
@@ -337,6 +338,7 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 			XMapWindow(_display, _window);
 			[self _keepDesktopWindowBelow];
 			_toplevelShown = YES;
+			[self _cgsWindowShownChanged: YES];
 			_miniaturizedKnown = NO;
 			if (_holdsMenuInput)
 				[(CGSConnectionX11*) _connection menuWindowShown: self];
@@ -350,6 +352,7 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 			// pointer on the window once it is announced, so it must be
 			// mapped on the server by then.
 			XSync(_display, False);
+			[self _cgsWindowShownChanged: YES];
 			if (_displayOverlay)
 				[self _displayOverlayShown];
 			if (_holdsMenuInput)
@@ -774,6 +777,75 @@ static int ignoreBadWindow(Display* display, XErrorEvent* errorEvent)
 	}
 }
 
+// The levels of modal dialogs and sheets: above the floating windows, below the menu bar.
+-(BOOL) _isModalLevel
+{
+	return _level >= kCGModalPanelWindowLevel && _level < kCGMainMenuWindowLevel;
+}
+
+// Whether the window of the CGS layer floats, without being a modal one.
+-(BOOL) _isFloatingCGSWindow
+{
+	return !_toplevel && ![self _isModalLevel] &&
+		((_styleFlags & kCGSWindowStyleFloating) != 0 ||
+			(_level > kCGNormalWindowLevel && _level < kCGMainMenuWindowLevel));
+}
+
+// A modal dialog or sheet is in front of the floating windows of its program (the levels of NSWindowLevel). The window
+// manager stacks them: the dialog is a transient for the floating window shown last, which is above the other ones.
+-(void) _updateModalRelations
+{
+	NSArray* windows = [_x11Connection copyAllWindows];
+	CGSWindowX11* floating = nil;
+	for (CGSWindowX11* window in windows)
+		if ([window isKindOfClass: [CGSWindowX11 class]] && window->_toplevelShown && [window _isFloatingCGSWindow] &&
+			(floating == nil || window->_shownSerial > floating->_shownSerial))
+			floating = window;
+	for (CGSWindowX11* window in windows)
+		if ([window isKindOfClass: [CGSWindowX11 class]] && !window->_toplevel && [window _isModalLevel])
+		{
+			if (floating != nil)
+				XSetTransientForHint(_display, window->_window, floating->_window);
+			else
+				XDeleteProperty(_display, window->_window, XA_WM_TRANSIENT_FOR);
+		}
+	[windows release];
+}
+
+// The window of the CGS layer was shown or hidden.
+-(void) _cgsWindowShownChanged: (BOOL) shown
+{
+	static unsigned long serial;
+	if (_toplevel)
+		return;
+	if (shown)
+		_shownSerial = ++serial;
+	[self _updateModalRelations];
+	XFlush(_display);
+}
+
+// A window of a modal level is kept above, as a floating one is. Windows of the UI layer say what they belong to with
+// -setToplevelHints: instead.
+-(CGError) setLevel:(CGWindowLevel) level
+{
+	BOOL wasModal = [self _isModalLevel];
+	BOOL wasFloating = [self _isFloatingCGSWindow];
+	CGError result = [super setLevel: level];
+	BOOL modal = [self _isModalLevel];
+	if (_toplevel || (modal == wasModal && wasFloating == [self _isFloatingCGSWindow]))
+		return result;
+
+	if (modal != wasModal)
+	{
+		if (!modal)
+			XDeleteProperty(_display, _window, XA_WM_TRANSIENT_FOR);
+		[self _setNetWmState: XInternAtom(_display, "_NET_WM_STATE_ABOVE", False)
+			on: modal || (_styleFlags & kCGSWindowStyleFloating) != 0];
+	}
+	[self _updateModalRelations];
+	return result;
+}
+
 -(CGError) setStyle:(uint32_t) styleFlags
 {
 	uint32_t previous = _styleFlags;
@@ -782,7 +854,7 @@ static int ignoreBadWindow(Display* display, XErrorEvent* errorEvent)
 
 	if (changed & kCGSWindowStyleFloating)
 		[self _setNetWmState: XInternAtom(_display, "_NET_WM_STATE_ABOVE", False)
-			on: (styleFlags & kCGSWindowStyleFloating) != 0];
+			on: (styleFlags & kCGSWindowStyleFloating) != 0 || [self _isModalLevel]];
 
 	if (changed & kCGSWindowStyleUtility)
 	{
