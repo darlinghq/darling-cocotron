@@ -35,6 +35,7 @@
 #import <Foundation/NSData.h>
 #import <Foundation/NSThread.h>
 #import <Foundation/NSProcessInfo.h>
+#import <CoreGraphics/CGSNativeConnection.h>
 #import <X11/Xutil.h>
 #import <X11/Xatom.h>
 #import <X11/extensions/shape.h>
