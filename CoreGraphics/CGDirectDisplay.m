@@ -663,6 +663,33 @@ CGDirectDisplayID CGDisplayMirrorsDisplay(CGDirectDisplayID display) {
     return kCGNullDirectDisplay;
 }
 
+// Displays here are neither mirrored in hardware nor run in stereo.
+// QUIRK: for an ID that is no display the three queries answer -1 (all bits set, so true) and CGDisplayPrimaryDisplay
+// gives 0xffffffff, but 0 for the null display. Not documented. Evidence: black-box observation on macOS 26.7.3
+// (tier 2). Test: tests/coregraphics-display-configuration.c.
+// GUESS: the null display answers the queries like any other ID that is no display.
+static boolean_t falseForDisplay(CGDirectDisplayID display) {
+    return screenForDisplayID(activeScreens(NULL), display) != nil ? 0 : (boolean_t) -1;
+}
+
+boolean_t CGDisplayIsAlwaysInMirrorSet(CGDirectDisplayID display) {
+    return falseForDisplay(display);
+}
+
+boolean_t CGDisplayIsInHWMirrorSet(CGDirectDisplayID display) {
+    return falseForDisplay(display);
+}
+
+boolean_t CGDisplayIsStereo(CGDirectDisplayID display) {
+    return falseForDisplay(display);
+}
+
+CGDirectDisplayID CGDisplayPrimaryDisplay(CGDirectDisplayID display) {
+    if (display == kCGNullDirectDisplay || falseForDisplay(display) == 0)
+        return display;
+    return (CGDirectDisplayID) -1;
+}
+
 // NULL for a display that does not exist, as on macOS 10.14.4 and 26.7.3 (observed through the public API;
 // tests/coregraphics-displays-without-appkit.m).
 CGDisplayModeRef CGDisplayCopyDisplayMode(CGDirectDisplayID displayId) {
@@ -687,6 +714,21 @@ CGDisplayModeRef CGDisplayModeRetain(CGDisplayModeRef mode) {
     if (mode)
         CFRetain(mode);
     return mode;
+}
+
+// The documentation calls this I/O Kit's mode ID. The window systems here have no such number, so it is made from what
+// tells the modes of a display apart: it is the same in every run, and never 0, which a program can use for "no mode".
+int32_t CGDisplayModeGetIODisplayModeID(CGDisplayModeRef mode) {
+    if (mode == NULL)
+        return 0;
+    NSString *keys[] = {@"Width", @"Height", @"PixelWidth", @"PixelHeight", @"Depth", @"RefreshRate"};
+    uint32_t hash = 2166136261u; // FNV-1a, one word per property
+    for (size_t i = 0; i < sizeof keys / sizeof *keys; i++) {
+        double value = [[(NSDictionary *) mode objectForKey: keys[i]] doubleValue];
+        hash = (hash ^ (uint32_t) llround(value * 100)) * 16777619u;
+    }
+    hash &= INT32_MAX;
+    return hash != 0 ? (int32_t) hash : 1;
 }
 
 size_t CGDisplayModeGetHeight(CGDisplayModeRef mode) {
