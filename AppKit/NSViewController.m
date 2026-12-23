@@ -3,6 +3,7 @@
 #import <AppKit/NSNibLoading.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSStoryboard-Private.h>
+#import <AppKit/NSStoryboardSegueTemplate-Private.h>
 #import <AppKit/NSViewController.h>
 #import <AppKit/NSViewController-Private.h>
 #import <AppKit/NSView.h>
@@ -64,6 +65,8 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
         // The objects the view's nib asks its loader for; a storyboard scene archives them with the
         // controller. The controller itself is usually one of them: it is stored as NSNull so that
         // the table does not retain its owner.
+        NS_EXTRA(NSViewController, self)->_segueTemplates =
+                [[coder decodeObjectForKey: @"NSStoryboardSegueTemplates"] retain];
         NSDictionary *external = [coder decodeObjectForKey: @"NSExternalObjectsTableForViewLoading"];
         if ([external isKindOfClass: [NSDictionary class]]) {
             NSMutableDictionary *table = [NSMutableDictionary dictionaryWithCapacity: [external count]];
@@ -88,6 +91,7 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
             NS_EXTRA(NSViewController, child)->_parentViewController = nil;
         [NS_EXTRA(NSViewController, self)->_childViewControllers release];
         [NS_EXTRA(NSViewController, self)->_storyboard release];
+        [NS_EXTRA(NSViewController, self)->_segueTemplates release];
         [NS_EXTRA(NSViewController, self)->_editors release];
         [NS_EXTRA(NSViewController, self)->_autounbinder release];
     }
@@ -119,8 +123,10 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
 - (NSView *) view {
     if (_view == nil) {
         [self loadView];
-        if (_view != nil)
+        if (_view != nil) {
+            NSStoryboardPerformViewDidLoadSegues(NS_EXTRA(NSViewController, self)->_segueTemplates, self);
             [self viewDidLoad];
+        }
     }
 
     return _view;
@@ -367,8 +373,8 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
 - (void) prepareForSegue: (NSStoryboardSegue *) segue sender: (id) sender {
 }
 
-// The segue templates of a storyboard are not loaded, so there is never a segue to perform. A controller without a
-// matching segue returns without raising on macOS 10.14.4 and 26.7.3, whether or not it came from a storyboard.
+// Only the segues that fire by themselves when the view loads are performed; one performed by identifier is not.
+// A controller without a matching segue returns without raising on macOS 10.14.4 and 26.7.3, whether or not it came from a storyboard.
 - (void) performSegueWithIdentifier: (NSStoryboardSegueIdentifier) identifier sender: (id) sender {
 }
 
