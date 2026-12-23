@@ -196,6 +196,9 @@ typedef struct {
 
 -(CGError) orderWindow:(CGSWindowOrderingMode) place relativeTo:(CGSWindow*) window;
 -(CGError) moveTo:(const CGPoint*) point;
+// For a window the window system does not let a program move: takes the point as the origin the window reports
+// (-getRect:) without moving it. kCGErrorNotImplemented where -moveTo: works.
+-(CGError) recordOrigin:(const CGPoint*) point;
 -(CGError) setRegion:(CGSRegionRef) region;
 -(CGError) getRect:(CGRect*) outRect;
 -(CGError) setProperty:(CFStringRef) key value:(CFTypeRef) value;

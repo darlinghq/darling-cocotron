@@ -2908,6 +2908,24 @@ static const CGFloat kTitleStripHeight = 22;
     return kCGSErrorSuccess;
 }
 
+// Where the compositor places the window, the origin is what was asked for when the window was made. A caller that
+// keeps the window's content in place while it grows or shrinks at the top (a menu strip) says so here, so that
+// the following -setRegion: is a resize and the content's origin stays as reported.
+- (CGError) recordOrigin: (const CGPoint *) point {
+    if (point == NULL)
+        return kCGErrorIllegalArgument;
+    // Only for a toplevel of the Window Manager that -moveTo: cannot place.
+    BOOL attachable = _ownerID != 0 && _level < kCGMainMenuWindowLevel && _waylandConnection->_subcompositor != NULL;
+    if (_ui || _role == CGSWaylandRoleLayer || _role == CGSWaylandRolePopup || _role == CGSWaylandRoleSubsurface ||
+        attachable || _waylandConnection->_plasmaShell != NULL)
+        return kCGErrorNotImplemented;
+    _frame.origin = *point;
+    // The windows attached to this one keep their places, which are relative to the origin.
+    [self updateRawSubsurfaceChildren];
+    [_waylandConnection flush];
+    return kCGSErrorSuccess;
+}
+
 - (CGError) setRegion: (CGSRegionRef) region {
     if (region == NULL)
         return kCGErrorIllegalArgument;
