@@ -62,7 +62,7 @@
 // thread-safe as using the plain ivars was.
 //
 // This header is private to the frameworks that use it (it sits in
-// QuartzCore, the lowest of them, so that AppKit and QuartzCore share one
+// QuartzCore so that AppKit, QuartzCore and CoreText share one
 // implementation); applications are compiled against Apple's headers and
 // never include it.
 //

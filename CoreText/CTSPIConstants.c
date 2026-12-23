@@ -14,11 +14,3 @@ const CFStringRef kCTFontManagerAvailableFontURLsAddedKey = CFSTR("CTFontManager
 const CFStringRef kCTFontManagerAvailableFontURLsRemovedKey = CFSTR("CTFontManagerAvailableFontURLsRemoved"); // probe1:49
 const CFStringRef kCTFontValidationOptionRunDynamic = CFSTR("dynamic"); // probe1:50
 const CFStringRef kCTFontValidationResults = CFSTR("results"); // probe1:51
-
-// The font collection names Font Book imports from CoreText. Cocotron declares them nowhere (its AppKit has only a
-// stub NSFontCollection class), so they live here, where the import binds. Observed on a real Mac (probe1:64-68).
-const CFStringRef NSFontCollectionAllFonts = CFSTR("com.apple.AllFonts");
-const CFStringRef NSFontCollectionUser = CFSTR("com.apple.UserFonts");
-const CFStringRef NSFontCollectionFavorites = CFSTR("com.apple.Favorites");
-const CFStringRef NSFontCollectionRecentlyUsed = CFSTR("com.apple.Recents");
-const CFStringRef NSFontCollectionDidChangeNotification = CFSTR("NSFontCollectionDidChange");

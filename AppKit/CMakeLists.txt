@@ -335,7 +335,6 @@ set(AppKit_sources
 	NSProgressIndicator.m
 	NSPSMatrix.m
 	NSQuickDrawView.m
-	NSFontCollection.m
 	NSFontDescriptor.m
 	UIFontNames.m
 	NSDisplay.m
