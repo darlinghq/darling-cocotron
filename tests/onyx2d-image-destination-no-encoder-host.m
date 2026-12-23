@@ -2,7 +2,7 @@
 // Ancillary test tooling, GPL-3.0; the patched cocotron sources keep their own licence.
 /* An image destination of a type Onyx2D has no encoder for (JPEG 2000, an unknown type, JPEG without libjpeg)
  * writes nothing, so Finalize must return false and -representationUsingType:properties: nil. A second Finalize
- * must return false too and touch no encoder. As on macOS 26.7.3 an unknown type gives no destination, and one
+ * must return false too and touch no encoder. As on macOS 26.7.3 a type we do not know gives no destination, and one
  * without an image fails. The .sh extracts the real code. */
 #include <math.h>
 #include <stdbool.h>
@@ -130,6 +130,7 @@ static void *pngEncoderCreate(O2DataConsumerRef consumer) {
 }
 static void writeImage(void *encoder) { ((Consumer *) encoder)->data->length += 8; }
 static int failures;
+static char pixels; // an image: only its address is used
 
 // The real ones read the encoder, so NULL would crash them.
 static void encoderUse(void *encoder) {
@@ -185,7 +186,7 @@ __attribute__((objc_root_class))
 @end
 @implementation NSBitmapImageRep
 + (Class) class { return self; }
-- (CGImageRef) CGImage { return NULL; }
+- (CGImageRef) CGImage { return &pixels; }
 #include "representation.inc"
 @end
 
@@ -210,7 +211,7 @@ int main(void) {
     for (int i = 0; i < (int) (sizeof(types) / sizeof(types[0])); i++) {
         NSMutableData *data = [NSMutableData data];
         O2ImageDestinationRef destination = O2ImageDestinationCreateWithData(data, types[i].uti, 1, nil);
-        O2ImageDestinationAddImage(destination, NULL, nil);
+        O2ImageDestinationAddImage(destination, &pixels, nil);
         bool written = O2ImageDestinationFinalize(destination);
         if (written != types[i].written || (data->length != 0) != types[i].written) {
             printf("FAIL: %s: Finalize returned %d with %zu bytes\n", types[i].uti->c, written, data->length);
@@ -233,9 +234,12 @@ int main(void) {
             failures++;
         }
     }
-    // no image added
+    // no image added, or a NULL one
+    for (int round = 0; round < 2; round++)
     for (int i = 0; i < (int) (sizeof(types) / sizeof(types[0])); i++) {
         O2ImageDestinationRef destination = O2ImageDestinationCreateWithData([NSMutableData data], types[i].uti, 1, nil);
+        if (i % 2 == round)
+            O2ImageDestinationAddImage(destination, NULL, nil);
         if (O2ImageDestinationFinalize(destination) || lastConsumer->references != 0) {
             printf("FAIL: %s: Finalize without an image returned true or keeps %d references\n", types[i].uti->c,
                    lastConsumer->references);
@@ -249,7 +253,7 @@ int main(void) {
         printf("FAIL: an unknown type gave a destination or keeps %d references\n", lastConsumer->references);
         failures++;
     }
-    O2ImageDestinationAddImage(nil, NULL, nil);
+    O2ImageDestinationAddImage(nil, &pixels, nil);
     if (O2ImageDestinationFinalize(nil)) {
         printf("FAIL: Finalize of no destination returned true\n");
         failures++;
