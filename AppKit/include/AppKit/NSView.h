@@ -99,6 +99,8 @@ APPKIT_EXPORT const NSNotificationName NSViewGlobalFrameDidChangeNotification;
 
 APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPresentationOptions;
 APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens;
+APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeSetting;
+APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeWindowLevel;
 
 typedef NSString *NSDefinitionOptionKey NS_TYPED_ENUM;
 typedef NSString *NSDefinitionPresentationType NS_TYPED_ENUM;
