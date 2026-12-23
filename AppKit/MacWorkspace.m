@@ -1402,6 +1402,31 @@ static BOOL applicationExists(NSURL *applicationURL) {
            [[NSFileManager defaultManager] fileExistsAtPath: [applicationURL path]];
 }
 
+// QUIRK: an executable that can't be launched gives a Cocoa error, with LaunchServices' status as the underlying error.
+// Not documented. Evidence: black-box observation of launchApplicationAtURL:options:configuration:error: and
+// openApplicationAtURL:configuration:completionHandler: on macOS 26.7.3 (tier 2). Any other status is
+// passed on as it is. Not observed: the calls that open items. Those that use launchApplication() get the same errors;
+// openURL:configuration:completionHandler: still gives the plain status.
+// Test: tests/appkit-workspace-launch-unusable-executable.m
+static NSError *errorForLaunchStatus(OSStatus status) {
+    NSError *underlying = [NSError errorWithDomain: NSOSStatusErrorDomain code: status userInfo: nil];
+    NSInteger code;
+
+    switch (status) {
+    case kLSExecutableIncorrectFormat:
+        code = NSExecutableNotLoadableError;
+        break;
+    case kLSNoExecutableErr:
+        code = NSFileReadCorruptFileError;
+        break;
+    default:
+        return underlying;
+    }
+    return [NSError errorWithDomain: NSCocoaErrorDomain
+                               code: code
+                           userInfo: [NSDictionary dictionaryWithObject: underlying forKey: NSUnderlyingErrorKey]];
+}
+
 // Launches the application (nil: the default one of each item) with the items (none: just launches) and returns it,
 // whatever becomes of its process. Nil without an error means that the host's desktop opened the item, so there is no process.
 // QUIRK: an application that exits at once, or that never connects to the window system, is still returned, without an error.
@@ -1421,7 +1446,7 @@ static NSRunningApplication *launchApplication(NSURL *applicationURL, NSArray<NS
                                                        NULL, &pid);
 
     if (error != NULL)
-        *error = status == noErr ? nil : [NSError errorWithDomain: NSOSStatusErrorDomain code: status userInfo: nil];
+        *error = status == noErr ? nil : errorForLaunchStatus(status);
     return status == noErr && pid > 0 ? [NSRunningApplication _applicationWithLaunchedProcess: pid] : nil;
 }
 
