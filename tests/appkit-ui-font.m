@@ -70,6 +70,8 @@ int main(void) {
         expect(decoded != nil, @"the archive of a UIFont unarchives");
         expect([decoded isKindOfClass:[NSFont class]] && [[decoded fontName] isEqualToString:[font fontName]] && [decoded pointSize] == [font pointSize], @"the unarchived font has the face and size of the original");
         NSKeyedUnarchiver *reader = [[NSKeyedUnarchiver alloc] initForReadingFromData:archive error:&error];
+        // This initializer requires secure coding, and then -decodeObjectForKey: decodes no object.
+        [reader setRequiresSecureCoding:NO];
         [reader setClass:[UIFont class] forClassName:@"NSFont"];
         id asUIFont = [reader decodeObjectForKey:NSKeyedArchiveRootObjectKey];
         [reader finishDecoding];
