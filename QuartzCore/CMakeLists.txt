@@ -43,6 +43,7 @@ set(QuartzCore_sources
 	CALayerPlane.m
 	CAKeyedCoding.m
 	CALayer.m
+	CALayer+RenderInContext.m
 	CALayerHost.m
 	CARemoteLayer.m
 	CATextLayer.m

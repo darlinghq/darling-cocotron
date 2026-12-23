@@ -297,6 +297,9 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
 // YES when an odd number of layers from this one up to the root are flipped.
 - (BOOL) contentsAreFlipped;
 
+// Draws the layer tree into the context, in the layer's coordinates.
+- (void) renderInContext: (nonnull CGContextRef) context;
+
 - (nonnull instancetype)init;
 // Makes a layer in the default state; subclasses override it to copy their own
 // state from the layer they are given. The properties of that layer are not
