@@ -151,8 +151,13 @@ int main(void) {
     CHECK(47, switchDepth(display, 32) == kCGErrorSuccess && CGDisplayBitsPerPixel(display) == 8);
     CHECK(48, switchDepth(display, 16) == kCGErrorSuccess && CGDisplayBitsPerPixel(display) == 16);
     CHECK(49, switchDepth(display, 32) == kCGErrorSuccess && CGDisplayBitsPerPixel(display) == 32);
-    CHECK(50, CGDisplayRelease(display) == kCGErrorSuccess);
+    CHECK(50, CGDisplayRelease(display) == kCGErrorSuccess && CGDisplayBitsPerPixel(display) == 8);
     CHECK(51, _CGSDisplaySetFramebufferDepth(display, 0) == kCGErrorSuccess);
+
+    // Invalid display IDs must not consume permanent gFramebuffers slots.
+    for (int i = 0; i < 20; i++)
+        CHECK(93, _CGSDisplaySetFramebufferDepth(0x7fffff01, 16) == kCGErrorIllegalArgument);
+    CHECK(94, _CGSDisplaySetFramebufferDepth(display, 16) == kCGErrorSuccess && _CGSDisplaySetFramebufferDepth(display, 0) == kCGErrorSuccess);
 
     // The block and the rows follow the size the display will have, not the one it has. Needs a listed size larger than the
     // current one, so the block must be replaced: tests/x11-add-modes.c with X11_ADD_MODES_START set to a smaller size.

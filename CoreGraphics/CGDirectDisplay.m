@@ -1361,7 +1361,7 @@ typedef struct {
 } FramebufferSpare;
 static CGError framebufferPrepareDepth(CGDirectDisplayID display, uint32_t bitsPerPixel, unsigned pixelsWide, unsigned pixelsHigh,
                                        unsigned pointsWide, unsigned pointsHigh, BOOL checkCallerMemory, FramebufferSpare *spare);
-static void framebufferApplyDepth(CGDirectDisplayID display, uint32_t bitsPerPixel, FramebufferSpare *spare);
+static CGError framebufferApplyDepth(CGDirectDisplayID display, uint32_t bitsPerPixel, size_t minCallerLength, FramebufferSpare *spare);
 static void framebufferDiscardSpare(FramebufferSpare *spare);
 
 // Leaves the framebuffer depth as it is.
@@ -1497,11 +1497,14 @@ static CGError changeBackendMode(CGDirectDisplayID displayID, NSDictionary *mode
     if (!sizeChange && !depthChange)
         return kCGErrorSuccess;
     FramebufferSpare spare = {NULL, 0};
+    size_t minCallerLength = 0;
     if (depthChange) {
         // A restore (remember NO) skips the caller-memory check: that memory, sized for the depth switched to, may be too small for the one it goes back to.
         // Everything that can refuse the depth happens before the display changes, so a refusal needs no rollback.
         NSNumber *width = [mode objectForKey: @"Width"], *height = [mode objectForKey: @"Height"];
         NSNumber *pixelWidth = [mode objectForKey: @"PixelWidth"] ?: width, *pixelHeight = [mode objectForKey: @"PixelHeight"] ?: height;
+        if (remember)
+            minCallerLength = framebufferRowBytes([width unsignedIntValue], depth != 0 ? depth : 32) * [height unsignedIntValue];
         if (framebufferPrepareDepth(displayID, depth, [pixelWidth unsignedIntValue], [pixelHeight unsignedIntValue],
                                     [width unsignedIntValue], [height unsignedIntValue],
                                     remember, &spare) != kCGErrorSuccess)
@@ -1512,9 +1515,12 @@ static CGError changeBackendMode(CGDirectDisplayID displayID, NSDictionary *mode
     CGDisplayPostReconfiguration(displayID, kCGDisplayBeginConfigurationFlag);
     BOOL changed = sizeChange ? [connection changeMode: mode forScreen: displayID - 1] : YES;
     if (changed && depthChange) {
-        framebufferApplyDepth(displayID, depth, &spare);
-        @synchronized(gDisplayStateLock) {
-            [stateForDisplay(displayID) setObject: [NSNumber numberWithBool: remember && depth != 0] forKey: @"depthFromSwitch"];
+        if (framebufferApplyDepth(displayID, depth, minCallerLength, &spare) != kCGErrorSuccess) {
+            changed = NO;
+        } else if (remember) {
+            @synchronized(gDisplayStateLock) {
+                [stateForDisplay(displayID) setObject: [NSNumber numberWithBool: YES] forKey: @"depthFromSwitch"];
+            }
         }
     }
     framebufferDiscardSpare(&spare);
@@ -1558,12 +1564,15 @@ static void restoreDisplayMode(CGDirectDisplayID displayID, BOOL permanent, BOOL
         } else {
             target = [[state objectForKey: @"original"] retain];
             // A depth QuickDraw set since the switch is not this process's switch to undo.
-            if (restoreDepth && target && [[state objectForKey: @"depthFromSwitch"] boolValue])
-                targetDepth = [[state objectForKey: @"originalDepth"] unsignedIntValue];
+            NSNumber *originalDepth = [state objectForKey: @"originalDepth"];
+            if (restoreDepth && target && [[state objectForKey: @"depthFromSwitch"] boolValue] && originalDepth != nil)
+                targetDepth = [originalDepth unsignedIntValue];
             [state removeObjectForKey: @"original"];
             [state removeObjectForKey: @"originalDepth"];
             [state removeObjectForKey: @"session"];
             [state removeObjectForKey: @"sessionDepth"];
+            if (restoreDepth)
+                [state removeObjectForKey: @"depthFromSwitch"];
         }
     }
     if (target) {
@@ -1597,19 +1606,24 @@ void CGRestorePermanentDisplayConfiguration(void) {
 // display that only has a change that needs nothing done). Every mode is checked before any is applied, and the
 // displays already switched are switched back when one fails.
 CGError CGDisplayApplyConfiguration(NSDictionary *changes, BOOL forSession) {
+    initDisplayState();
     NSMutableDictionary *wanted = [NSMutableDictionary dictionary], *before = [NSMutableDictionary dictionary];
     NSMutableDictionary *wantedDepths = [NSMutableDictionary dictionary], *beforeDepths = [NSMutableDictionary dictionary];
+    NSMutableDictionary *beforeDepthFromSwitch = [NSMutableDictionary dictionary], *hadOriginal = [NSMutableDictionary dictionary];
     for (NSNumber *key in changes) {
         CGDirectDisplayID displayID = [key unsignedIntValue];
         NSArray *modes = backendModesForDisplay(displayID, NULL);
         if (modes == nil)
             return kCGErrorIllegalArgument;
+        uint32_t curDepth = framebufferDepthOverride(displayID);
         id mode = [changes objectForKey: key];
         if (mode != [NSNull null]) {
             NSUInteger index = indexOfMode(modes, mode);
             uint32_t depth = KEEP_FRAMEBUFFER_DEPTH;
             if (index == NSNotFound || !requestedFramebufferDepth(mode, [modes objectAtIndex: index], displayID, &depth))
                 return kCGErrorIllegalArgument;
+            if (depth != KEEP_FRAMEBUFFER_DEPTH && depth != curDepth && !framebufferIsLive())
+                return kCGErrorFailure;
             [wanted setObject: [modes objectAtIndex: index] forKey: key];
             [wantedDepths setObject: [NSNumber numberWithUnsignedInt: depth] forKey: key];
         }
@@ -1617,7 +1631,12 @@ CGError CGDisplayApplyConfiguration(NSDictionary *changes, BOOL forSession) {
         NSDictionary *current = [screenForDisplayID(activeScreens(NULL), displayID) currentModeDictionary];
         if (current != nil)
             [before setObject: current forKey: key];
-        [beforeDepths setObject: [NSNumber numberWithUnsignedInt: framebufferDepthOverride(displayID)] forKey: key];
+        [beforeDepths setObject: [NSNumber numberWithUnsignedInt: curDepth] forKey: key];
+        @synchronized(gDisplayStateLock) {
+            NSMutableDictionary *state = [gDisplayState objectForKey: key];
+            [beforeDepthFromSwitch setObject: [NSNumber numberWithBool: [[state objectForKey: @"depthFromSwitch"] boolValue]] forKey: key];
+            [hadOriginal setObject: [NSNumber numberWithBool: [state objectForKey: @"original"] != nil] forKey: key];
+        }
     }
 
     NSMutableArray *switched = [NSMutableArray array];
@@ -1626,10 +1645,33 @@ CGError CGDisplayApplyConfiguration(NSDictionary *changes, BOOL forSession) {
                                           [[wantedDepths objectForKey: key] unsignedIntValue], YES);
         if (error != kCGErrorSuccess) {
             for (NSNumber *done in switched) {
+                CGDirectDisplayID doneID = [done unsignedIntValue];
+                uint32_t origDepth = [[beforeDepths objectForKey: done] unsignedIntValue];
                 NSDictionary *was = [before objectForKey: done];
-                if (was != nil)
-                    changeBackendMode([done unsignedIntValue], was,
-                                      [[beforeDepths objectForKey: done] unsignedIntValue], NO);
+                if (was != nil) {
+                    changeBackendMode(doneID, was, origDepth, NO);
+                } else if (framebufferDepthOverride(doneID) != origDepth) {
+                    NSDictionary *curMode = legacyCurrentMode(doneID);
+                    FramebufferSpare spare = {NULL, 0};
+                    unsigned pw = [[curMode objectForKey: @"kCGDisplayPixelsWide"] unsignedIntValue];
+                    unsigned ph = [[curMode objectForKey: @"kCGDisplayPixelsHigh"] unsignedIntValue];
+                    unsigned ptsW = (unsigned) CGDisplayPixelsWide(doneID);
+                    unsigned ptsH = (unsigned) CGDisplayPixelsHigh(doneID);
+                    if (framebufferPrepareDepth(doneID, origDepth, pw, ph, ptsW, ptsH, NO, &spare) == kCGErrorSuccess)
+                        framebufferApplyDepth(doneID, origDepth, 0, &spare);
+                    framebufferDiscardSpare(&spare);
+                }
+                @synchronized(gDisplayStateLock) {
+                    NSMutableDictionary *state = stateForDisplay(doneID);
+                    if ([[beforeDepthFromSwitch objectForKey: done] boolValue])
+                        [state setObject: [NSNumber numberWithBool: YES] forKey: @"depthFromSwitch"];
+                    else
+                        [state removeObjectForKey: @"depthFromSwitch"];
+                    if (![[hadOriginal objectForKey: done] boolValue]) {
+                        [state removeObjectForKey: @"original"];
+                        [state removeObjectForKey: @"originalDepth"];
+                    }
+                }
             }
             return error;
         }
@@ -2155,16 +2197,23 @@ static CGError framebufferPrepareDepth(CGDirectDisplayID display, uint32_t bitsP
     CGError error = kCGErrorSuccess;
     size_t length = (size_t) pixelsWide * 4 * pixelsHigh;
     pthread_mutex_lock(&gFramebufferLock);
-    DisplayFramebuffer *entry = framebufferEntry(display, YES);
+    DisplayFramebuffer *entry = framebufferEntry(display, NO);
     if (entry == NULL) {
-        error = kCGErrorIllegalArgument;
-    } else if (entry->callerMemory) {
+        if (length == 0) {
+            error = kCGErrorIllegalArgument;
+        } else {
+            entry = framebufferEntry(display, YES);
+            if (entry == NULL)
+                error = kCGErrorIllegalArgument;
+        }
+    }
+    if (error == kCGErrorSuccess && entry->callerMemory) {
         // Memory the layer above gave has a size of its own.
         if (checkCallerMemory && framebufferRowBytes(pointsWide, bitsPerPixel != 0 ? bitsPerPixel : 32) * pointsHigh > entry->length)
             error = kCGErrorRangeCheck;
-    } else if (length == 0) {
+    } else if (error == kCGErrorSuccess && length == 0) {
         error = kCGErrorIllegalArgument;
-    } else if (entry->length < length) {
+    } else if (error == kCGErrorSuccess && entry->length < length) {
         void *memory = mmap(NULL, length, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
         if (memory == MAP_FAILED) {
             error = kCGErrorIllegalArgument;
@@ -2184,11 +2233,16 @@ static void framebufferDiscardSpare(FramebufferSpare *spare) {
 }
 
 // With framebufferPrepareDepth done: makes the spare block the display's (the old one stays mapped for code still using it), sets
-// the depth, clears the block and shows it again as a whole.
-static void framebufferApplyDepth(CGDirectDisplayID display, uint32_t bitsPerPixel, FramebufferSpare *spare) {
+// the depth, clears the block and shows it again as a whole. Re-checks caller memory length under gFramebufferLock when
+// minCallerLength > 0 so a concurrent _CGSDisplaySetFramebufferMemory cannot bypass the check.
+static CGError framebufferApplyDepth(CGDirectDisplayID display, uint32_t bitsPerPixel, size_t minCallerLength, FramebufferSpare *spare) {
     pthread_mutex_lock(&gFramebufferLock);
     DisplayFramebuffer *entry = framebufferEntry(display, NO);
     if (entry != NULL) {
+        if (entry->callerMemory && minCallerLength > 0 && minCallerLength > entry->length) {
+            pthread_mutex_unlock(&gFramebufferLock);
+            return kCGErrorRangeCheck;
+        }
         BOOL swapped = spare->memory != NULL && !entry->callerMemory && entry->length < spare->length;
         if (swapped) {
             entry->memory = spare->memory;
@@ -2197,7 +2251,8 @@ static void framebufferApplyDepth(CGDirectDisplayID display, uint32_t bitsPerPix
         }
         if (swapped || entry->depth != bitsPerPixel) {
             entry->depth = bitsPerPixel;
-            memset(entry->memory, 0, entry->length);
+            if (!swapped)
+                memset(entry->memory, 0, entry->length);
             entry->repaint = YES;
             framebufferChanged();
         }
@@ -2205,6 +2260,7 @@ static void framebufferApplyDepth(CGDirectDisplayID display, uint32_t bitsPerPix
             framebufferStartPresenter(entry);
     }
     pthread_mutex_unlock(&gFramebufferLock);
+    return kCGErrorSuccess;
 }
 
 // Sets the depth of the block of the display (1, 2, 4, 8, 16 or 32 bits per pixel; 0 for the display's own) for the program of the
@@ -2214,14 +2270,18 @@ static void framebufferApplyDepth(CGDirectDisplayID display, uint32_t bitsPerPix
 CGError _CGSDisplaySetFramebufferDepth(CGDirectDisplayID display, uint32_t bitsPerPixel) {
     // The block is in pixels, which are not the points of CGDisplayPixelsWide on a scaled display.
     NSDictionary *mode = legacyCurrentMode(display);
+    unsigned pointsWide = (unsigned) CGDisplayPixelsWide(display), pointsHigh = (unsigned) CGDisplayPixelsHigh(display);
     FramebufferSpare spare = {NULL, 0};
     CGError error = framebufferPrepareDepth(display, bitsPerPixel, [[mode objectForKey: @"kCGDisplayPixelsWide"] unsignedIntValue],
                                             [[mode objectForKey: @"kCGDisplayPixelsHigh"] unsignedIntValue],
-                                            (unsigned) CGDisplayPixelsWide(display), (unsigned) CGDisplayPixelsHigh(display), YES, &spare);
+                                            pointsWide, pointsHigh, YES, &spare);
     if (error != kCGErrorSuccess)
         return error;
-    framebufferApplyDepth(display, bitsPerPixel, &spare);
+    size_t minCallerLength = framebufferRowBytes(pointsWide, bitsPerPixel != 0 ? bitsPerPixel : 32) * pointsHigh;
+    error = framebufferApplyDepth(display, bitsPerPixel, minCallerLength, &spare);
     framebufferDiscardSpare(&spare);
+    if (error != kCGErrorSuccess)
+        return error;
     initDisplayState();
     @synchronized(gDisplayStateLock) {
         [stateForDisplay(display) removeObjectForKey: @"depthFromSwitch"];
