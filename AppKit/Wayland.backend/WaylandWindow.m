@@ -2299,26 +2299,45 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         BOOL reportsActivation = activationChanged && activated;
         if (reportsActivation)
             _pendingActivationReports++;
-        [_display performAfterDispatchTarget: self
-                                      action: @selector(configureReportDeferred:)
-                                      object: [NSNumber numberWithUnsignedInteger: (firstConfigure ? 1 : 0) | (sized ? 2 : 0) |
-                                                      (moved ? 4 : 0) | (activationChanged ? 8 : 0) |
-                                                      (decorationChanged ? 16 : 0) | (reportsActivation ? 32 : 0) |
-                                                      (_pendingMaximized || _pendingFullscreen ? 128 : 0) |
-                                                      (activated ? 64 : 0)]
-                                       other: nil];
+        if (firstConfigure || sized)
+            _sizeSerial++;
+        // Not every caller is followed by a dispatch, and presenting may wait for this report: ask for a pass.
+        [_display performAfterRunLoopPassTarget: self
+                                         action: @selector(configureReportDeferred:sizeSerial:)
+                                         object: [NSNumber numberWithUnsignedInteger: (firstConfigure ? 1 : 0) | (sized ? 2 : 0) |
+                                                         (moved ? 4 : 0) | (activationChanged ? 8 : 0) |
+                                                         (decorationChanged ? 16 : 0) | (reportsActivation ? 32 : 0) |
+                                                         (_pendingMaximized || _pendingFullscreen ? 128 : 0) |
+                                                         (activated ? 64 : 0)]
+                                          other: [NSNumber numberWithUnsignedInteger: _sizeSerial]];
     }
 
-    // The window system window may show the backing again: the size the compositor chose is applied.
     if (restoring)
         _unmaximizedSize = NSZeroSize;
-    [_cgsWindow toplevelConfigureApplied];
+    [self showBackingIfSizeReported];
+}
+
+// The window system window may show the backing again. Not while the NSWindow still has to hear of a new size:
+// what it draws until then has the old layout.
+- (void) showBackingIfSizeReported {
+    if (_sizeSerial == _reportedSizeSerial)
+        [_cgsWindow toplevelConfigureApplied];
+}
+
+// The NSWindow has laid out and displayed the size of the report `flags`. A report left over from an earlier
+// mapping must not let the new surface present before its first configure.
+- (void) sizeReported: (NSUInteger) flags serial: (NSUInteger) serial {
+    if ((flags & 3) == 0)
+        return;
+    _reportedSizeSerial = MAX(_reportedSizeSerial, serial);
+    if (_configured)
+        [self showBackingIfSizeReported];
 }
 
 // What -applyConfigure tells the window and the delegate once the events are dispatched. `flags` holds the
 // conditions that were known there: first configure 1, sized 2, moved 4, activation changed 8, decoration changed 16,
 // reports activation 32, activated 64, forced size (maximized or fullscreen) 128.
-- (void) configureReportDeferred: (NSNumber *) flags {
+- (void) configureReportDeferred: (NSNumber *) flags sizeSerial: (NSNumber *) sizeSerial {
     NSUInteger mask = [flags unsignedIntegerValue];
     BOOL firstConfigure = (mask & 1) != 0, sized = (mask & 2) != 0, moved = (mask & 4) != 0;
     BOOL activationChanged = (mask & 8) != 0, decorationChanged = (mask & 16) != 0;
@@ -2326,24 +2345,32 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     if (reportsActivation && _pendingActivationReports > 0)
         _pendingActivationReports--;
     NSWindow *delegate = _delegate;
-    if (delegate == nil)
+    NSUInteger serial = [sizeSerial unsignedIntegerValue];
+    if (delegate == nil) {
+        [self sizeReported: mask serial: serial];
         return;
-    if (sized || moved) {
-        _reportForced = (mask & 128) != 0;
-        [delegate platformWindow: self
-                    frameChanged: _frame
-                         didSize: sized];
-        _reportForced = NO;
     }
-    if (firstConfigure || sized)
-        [delegate platformWindowExposed: self
-                                 inRect: NSMakeRect(0, 0,
-                                                    _frame.size.width,
-                                                    _frame.size.height)];
-    if (firstConfigure || sized || decorationChanged)
-        [delegate display];
-    else if (activationChanged)
-        [self flushBuffer];
+    // Release the hold even if a callback raises: nothing else would until the next new size.
+    @try {
+        if (sized || moved) {
+            _reportForced = (mask & 128) != 0;
+            [delegate platformWindow: self
+                        frameChanged: _frame
+                             didSize: sized];
+            _reportForced = NO;
+        }
+        if (firstConfigure || sized)
+            [delegate platformWindowExposed: self
+                                     inRect: NSMakeRect(0, 0,
+                                                        _frame.size.width,
+                                                        _frame.size.height)];
+        if (firstConfigure || sized || decorationChanged)
+            [delegate display];
+        else if (activationChanged)
+            [self flushBuffer];
+    } @finally {
+        [self sizeReported: mask serial: serial];
+    }
     if (activationChanged && activated) {
         [_display windowActivated: self];
         if ([delegate attachedSheet] != nil)
@@ -2358,7 +2385,7 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
 }
 
 // Whether the frame being reported is a size the compositor forces (xdg-shell: maximized and fullscreen sizes are
-// binding), as the configure it comes from had it; only true while -configureReportDeferred: or -sizeGivenBackDeferred reports it.
+// binding), as the configure it comes from had it; only true while -configureReportDeferred:sizeSerial: or -sizeGivenBackDeferred reports it.
 - (BOOL) frameSizeIsForced {
     return _reportForced;
 }

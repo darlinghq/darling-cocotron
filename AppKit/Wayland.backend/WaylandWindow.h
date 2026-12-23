@@ -131,6 +131,8 @@ typedef enum {
     // Activations in the compositor's configure events of this window whose report to the NSWindow is still queued
     // on the display (see -awaitsActivation).
     NSUInteger _pendingActivationReports;
+    // Size configures applied and reported to the NSWindow; presenting is held while they differ.
+    NSUInteger _sizeSerial, _reportedSizeSerial;
     // The activation is being reported to the NSWindow; its -becomeKeyWindow asks -makeKey, which is no new request.
     BOOL _reportingActivation;
     BOOL _configured;
