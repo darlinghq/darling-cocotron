@@ -12,6 +12,7 @@ typedef struct { double x, y; } CGPoint;
 typedef struct { double width, height; } CGSize;
 typedef struct { CGPoint origin; CGSize size; } CGRect;
 typedef const void *CGImageRef;
+typedef CGImageRef O2ImageRef;
 typedef double CGFloat;
 
 static CGRect CGRectMake(double x, double y, double w, double h) { return (CGRect) {{x, y}, {w, h}}; }
@@ -34,6 +35,8 @@ typedef struct {
     CGRect clip; // in device space
     bool countOnly; // tiles are counted, pixels not looked at
     int quality; // samples a pixel
+    const void *repeated;
+    long unannounced; // tiles drawn outside O2ContextSetRepeatedImage
     int depth, hits[SIZE][SIZE];
     long tiles, antialiased;
     CGSize tile;
@@ -64,10 +67,15 @@ static void CGContextSaveGState(CGContextRef g) { g->depth++; }
 static void CGContextRestoreGState(CGContextRef g) { g->depth--, g->quality = 64; }
 static void O2ContextSetAntialiasingQuality(O2ContextRef g, int quality) { g->quality = quality; }
 
+static void O2ContextSetRepeatedImage(O2ContextRef g, O2ImageRef image) { g->repeated = image; }
+
+static long pools; // autorelease pools opened
+
 static bool onGrid(double value, double step) { return fabs(value / step - round(value / step)) < 1e-6; }
 
 static void CGContextDrawImage(CGContextRef g, CGRect r, CGImageRef image) {
     g->tiles++;
+    g->unannounced += g->repeated != image;
     if (g->tiles > 5000000) {
         printf("FAIL: the number of tiles is not bounded\n");
         exit(1);
@@ -92,6 +100,7 @@ static void check(const char *name, CGRect rect, double a, double b, double c, d
     static __typeof__(*(CGContextRef) 0) g;
     g = (__typeof__(g)) {a, b, c, d, 3.25, 5.75, clip, false, 64};
     g.anchor = CGRectStandardize(rect).origin;
+    pools = 0;
     CGContextDrawTiledImage(&g, rect, "image");
     int missed = 0, twice = 0;
     for (int y = 0; y < SIZE; y++)
@@ -103,9 +112,13 @@ static void check(const char *name, CGRect rect, double a, double b, double c, d
             twice += g.hits[y][x] > 1;
         }
     bool sameSize = g.tile.width == fabs(rect.size.width) && g.tile.height == fabs(rect.size.height);
-    if (missed || twice || g.offGrid || !sameSize || g.antialiased || g.depth != 0 || g.quality != 64) {
+    if (missed || twice || g.offGrid || !sameSize || g.antialiased || g.depth != 0 || g.quality != 64 || g.unannounced || g.repeated) {
         printf("FAIL %s: %d pixels missed, %d drawn twice, off grid %d, size kept %d, antialiased %ld, depth %d\n",
                name, missed, twice, g.offGrid, sameSize, g.antialiased, g.depth);
+        failures++;
+    }
+    if (pools == 0) {
+        printf("FAIL %s: no autorelease pool\n", name);
         failures++;
     }
 }
