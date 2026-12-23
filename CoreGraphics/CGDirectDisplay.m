@@ -1405,7 +1405,8 @@ static CGError changeBackendMode(CGDirectDisplayID displayID, NSDictionary *mode
         if (remember) {
             @synchronized(gDisplayStateLock) {
                 NSMutableDictionary *state = stateForDisplay(displayID);
-                if (![state objectForKey: @"original"])
+                // before is nil when the backend does not list the mode the display was in: there is none to go back to.
+                if (before != nil && ![state objectForKey: @"original"])
                     [state setObject: before forKey: @"original"];
             }
         }
