@@ -905,13 +905,14 @@ void CGContextDrawTiledImage(CGContextRef c, CGRect rect, CGImageRef image)
     O2ContextSetRepeatedImage((O2ContextRef) c, (O2ImageRef) image);
     for (long row = 0; row < (long) rows; row++) {
         // A PDF context makes objects for every tile: each row releases its own.
-        @autoreleasepool {
-            for (long column = 0; column < (long) columns; column++) {
-                CGRect tile = CGRectMake(rect.origin.x + (first + column) * width,
-                                         rect.origin.y + (bottom + row) * height, width, height);
-                CGContextDrawImage(c, tile, image);
-            }
+        // Not @autoreleasepool: the PowerPC slice is built with GCC, which lacks it.
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+        for (long column = 0; column < (long) columns; column++) {
+            CGRect tile = CGRectMake(rect.origin.x + (first + column) * width,
+                                     rect.origin.y + (bottom + row) * height, width, height);
+            CGContextDrawImage(c, tile, image);
         }
+        [pool release];
     }
     O2ContextSetRepeatedImage((O2ContextRef) c, NULL);
     CGContextRestoreGState(c);
