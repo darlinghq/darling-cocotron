@@ -899,11 +899,14 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 			CALayerContext* context = [NS_EXTRA(CALayer, self)->_context retain];
 			if (context != nil) {
 				NSUInteger queuedBefore = _queuedDrawableCount;
+				NSUInteger takenBefore = _takenPresentCount;
 				[_drawableCondition unlock];
 				BOOL rendered = [context renderPendingPresents];
 				[_drawableCondition lock];
 				[context release];
-				if (rendered && _queuedDrawableCount < queuedBefore) {
+				// Presents queued while the pass ran must neither hide that it took one nor be slept through: the
+				// wait below is not woken for them.
+				if (rendered && (_takenPresentCount != takenBefore || _queuedDrawableCount > queuedBefore)) {
 					if (_usableDrawablesBitmap == 0) {
 						// The pass above made the drawable it took the layer's displayed one, and
 						// that one is only recycled when another present replaces it. This thread
@@ -1539,6 +1542,7 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	if (_queuedDrawableCount > 0) {
 		drawable = _drawables[_queuedDrawables[0]];
 		--_queuedDrawableCount;
+		++_takenPresentCount;
 		std::copy(_queuedDrawables.begin() + 1, _queuedDrawables.end(), _queuedDrawables.begin());
 	}
 	[_drawableCondition unlock];
