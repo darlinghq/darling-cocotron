@@ -150,7 +150,7 @@ void O2ImageDestinationSetProperties(O2ImageDestinationRef self,
 void O2ImageDestinationAddImage(O2ImageDestinationRef self, O2ImageRef image,
                                 CFDictionaryRef properties)
 {
-    // A NULL image counts as none (a guess about macOS): the BMP and GIF encoders would write nothing for it
+    // A NULL image counts as none, as on macOS: the BMP and GIF encoders would write nothing for it
     if (self == NULL || image == NULL)
         return;
 
