@@ -40,6 +40,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 + (NSUInteger) _savedGraphicsStateCount;
 @end
 
+// Private to the view: the view whose document is being printed
+@interface NSView (NSPrintOperationNesting)
++ (NSView *) _viewBeingPrinted;
++ (void) _setViewBeingPrinted: (NSView *) view;
+@end
+
 static void restoreGraphicsStatesDownTo(NSUInteger count) {
     while ([NSGraphicsContext _savedGraphicsStateCount] > count)
         [NSGraphicsContext restoreGraphicsState];
@@ -566,15 +572,32 @@ static NSString *const NSPrintOperationCurrentKey = @"NSPrintOperationCurrent";
 }
 
 - (BOOL) runOperation {
-    BOOL success = NO;
+    // a second run from inside the first would take its context and page range
+    if (NS_EXTRA(NSPrintOperation, self)->_running)
+        return NO;
 
+    BOOL success = NO;
+    // The operation this one runs inside of, when a view prints or makes PDF data while being printed. One
+    // that is only set as current is not running and is not put back.
+    NSPrintOperation *current = [NSPrintOperation currentOperation];
+    BOOL nested = current != nil && NS_EXTRA(NSPrintOperation, current)->_running;
+    NSPrintOperation *outer = nested ? [current retain] : nil;
+    NSView *outerView = outer != nil ? [NSView _viewBeingPrinted] : nil;
+
+    NS_EXTRA(NSPrintOperation, self)->_running = YES;
     [NSPrintOperation setCurrentOperation: self];
     NS_EXTRA(NSPrintOperation, self)->_pageRange = NSMakeRange(0, 0);
     // a view may raise at any point of the job
     @try {
         success = [self _performOperation];
     } @finally {
+        NS_EXTRA(NSPrintOperation, self)->_running = NO;
         [self cleanUpOperation];
+        if (outer != nil) {
+            [NSPrintOperation setCurrentOperation: outer];
+            [NSView _setViewBeingPrinted: outerView];
+            [outer release];
+        }
     }
     return success;
 }
