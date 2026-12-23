@@ -667,22 +667,30 @@ NSArray *O2FontCopyInstalledFacesSupportingLanguages(NSArray *languages, NSStrin
     return copyInstalledFaces(family, postScriptName, style, fullName, languages);
 }
 
-// The families macOS ships, each with the generic class that picks its stand-in, so that a
-// name fontconfig has no alias for (Lucida Grande) still resolves like its siblings.
-static const struct { const char *family; const char *generic; } standardFamilies[] = {
-    { "Times", "serif" },          { "Times New Roman", "serif" },
-    { "Georgia", "serif" },        { "Helvetica", "sans-serif" },
-    { "Helvetica Neue", "sans-serif" }, { "Arial", "sans-serif" },
-    { "Lucida Grande", "sans-serif" }, { "Geneva", "sans-serif" },
-    { "Verdana", "sans-serif" },   { "San Francisco", "sans-serif" },
-    { ".AppleSystemUIFont", "sans-serif" }, { ".AppleSystemUIFontSerif", "serif" },
-    { ".AppleSystemUIFontMonospaced", "monospace" },
-    { "Courier", "monospace" },    { "Courier New", "monospace" },
-    { "Menlo", "monospace" },      { "Monaco", "monospace" },
+// The families macOS ships, each with the free families that have its advance widths, if any, and the generic class that picks
+// its stand-in, so that a name fontconfig has no alias for (Lucida Grande) still resolves like its siblings. The families
+// with the same widths come before the generic class: fontconfig would otherwise take the user's default face of the class,
+// whose widths differ, and text that fits its box on macOS would not fit.
+static const struct { const char *family; const char *sameWidths; const char *generic; } standardFamilies[] = {
+#define TIMES_WIDTHS "TeX Gyre Termes,Nimbus Roman,Liberation Serif,Tinos,"
+#define HELVETICA_WIDTHS "TeX Gyre Heros,Nimbus Sans,Liberation Sans,Arimo,"
+#define COURIER_WIDTHS "TeX Gyre Cursor,Nimbus Mono PS,Liberation Mono,Cousine,"
+    { "Times", TIMES_WIDTHS, "serif" },          { "Times New Roman", "Liberation Serif,Tinos,", "serif" },
+    { "Georgia", "Gelasio,", "serif" },          { "Helvetica", HELVETICA_WIDTHS, "sans-serif" },
+    { "Helvetica Neue", "", "sans-serif" },      { "Arial", "Liberation Sans,Arimo,", "sans-serif" },
+    { "Lucida Grande", "", "sans-serif" },       { "Geneva", "", "sans-serif" },
+    { "Verdana", "", "sans-serif" },             { "San Francisco", "", "sans-serif" },
+    { ".AppleSystemUIFont", "", "sans-serif" },  { ".AppleSystemUIFontSerif", "", "serif" },
+    { ".AppleSystemUIFontMonospaced", "", "monospace" },
+    { "Courier", COURIER_WIDTHS, "monospace" },  { "Courier New", "Liberation Mono,Cousine,", "monospace" },
+    { "Menlo", "", "monospace" },                { "Monaco", "", "monospace" },
+#undef TIMES_WIDTHS
+#undef HELVETICA_WIDTHS
+#undef COURIER_WIDTHS
 };
 
 // The fontconfig pattern for a font name that is one of the families macOS ships: the name
-// followed by its generic class, as "Menlo,monospace". Nil for any other name.
+// followed by the families of its widths and its generic class, as "Menlo,monospace". Nil for any other name.
 static NSString *standardFamilyPattern(NSString *name, NSString **canonicalName) {
     if (name == nil)
         return nil;
@@ -691,7 +699,7 @@ static NSString *standardFamilyPattern(NSString *name, NSString **canonicalName)
         if ([candidate caseInsensitiveCompare: name] == NSOrderedSame) {
             if (canonicalName != NULL)
                 *canonicalName = candidate;
-            return [NSString stringWithFormat: @"%@,%s", candidate,
+            return [NSString stringWithFormat: @"%@,%s%s", candidate, standardFamilies[i].sameWidths,
                                                standardFamilies[i].generic];
         }
     }
