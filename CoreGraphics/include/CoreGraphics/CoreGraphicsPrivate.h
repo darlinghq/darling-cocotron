@@ -558,7 +558,7 @@ COREGRAPHICS_EXPORT CGError _CGSDisplayCollectFramebufferDamage(CGDirectDisplayI
 
 // Makes a window of the process (wid of the connection cid, which the caller made and shows) the main display for this process,
 // as the one screen a program of the classic Mac OS owned: the active displays are that display alone, of `size` points at (0, 0)
-// of the global space, with one mode of that size; its framebuffer block (CGDisplayBaseAddress, whatever SDK the program has) is
+// of the global space, with one mode of that size (at 32 and, while the framebuffer is live, at 16 bits a pixel); its framebuffer block (CGDisplayBaseAddress, whatever SDK the program has) is
 // that size and is shown in the window; and the pointer is in that space (the location of the window system's pointer events,
 // that of CGEventCreate(NULL), the point of CGWarpMouseCursorPosition): the top left of the window's content is (0, 0). A size as
 // large as the display makes the window fullscreen. wid 0 gives the displays of the window system back.
