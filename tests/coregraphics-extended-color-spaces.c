@@ -69,6 +69,20 @@ int main(void) {
                    kCGColorSpaceExtendedLinearITUR_2020, false, 90)))
         return r;
 
+    // The extended gray spaces use extended range (observed on macOS 15.8.4).
+    if ((r = check(kCGColorSpaceGenericGrayGamma2_2, kCGColorSpaceExtendedGray,
+                   kCGColorSpaceExtendedLinearGray, false, 170)))
+        return r;
+    if ((r = check(kCGColorSpaceLinearGray, kCGColorSpaceExtendedLinearGray,
+                   kCGColorSpaceExtendedLinearGray, false, 180)))
+        return r;
+    if ((r = check(kCGColorSpaceExtendedGray, kCGColorSpaceExtendedGray,
+                   kCGColorSpaceExtendedLinearGray, true, 190)))
+        return r;
+    if ((r = check(kCGColorSpaceExtendedLinearGray, kCGColorSpaceExtendedLinearGray,
+                   kCGColorSpaceExtendedLinearGray, true, 200)))
+        return r;
+
     // CGColorSpaceCreateCopyWithStandardRange: an extended space gives its
     // standard-range form; a standard-range space is given back as it is.
     if ((r = checkStandard(kCGColorSpaceExtendedSRGB, kCGColorSpaceSRGB, 100)))
@@ -80,6 +94,10 @@ int main(void) {
     if ((r = checkStandard(kCGColorSpaceExtendedITUR_2020, kCGColorSpaceITUR_2020, 130)))
         return r;
     if ((r = checkStandard(kCGColorSpaceExtendedLinearITUR_2020, kCGColorSpaceLinearITUR_2020, 140)))
+        return r;
+    if ((r = checkStandard(kCGColorSpaceExtendedGray, kCGColorSpaceGenericGrayGamma2_2, 210)))
+        return r;
+    if ((r = checkStandard(kCGColorSpaceExtendedLinearGray, kCGColorSpaceLinearGray, 220)))
         return r;
     if ((r = checkStandard(kCGColorSpaceSRGB, kCGColorSpaceSRGB, 150)))
         return r;

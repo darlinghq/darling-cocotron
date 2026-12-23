@@ -323,6 +323,10 @@ static const CGColorSpaceRangeForms rangeForms[] = {
     {&kCGColorSpaceExtendedITUR_2020, &kCGColorSpaceITUR_2020, &kCGColorSpaceExtendedITUR_2020, &kCGColorSpaceExtendedLinearITUR_2020},
     {&kCGColorSpaceLinearITUR_2020, &kCGColorSpaceLinearITUR_2020, &kCGColorSpaceExtendedLinearITUR_2020, &kCGColorSpaceExtendedLinearITUR_2020},
     {&kCGColorSpaceExtendedLinearITUR_2020, &kCGColorSpaceLinearITUR_2020, &kCGColorSpaceExtendedLinearITUR_2020, &kCGColorSpaceExtendedLinearITUR_2020},
+    {&kCGColorSpaceGenericGrayGamma2_2, &kCGColorSpaceGenericGrayGamma2_2, &kCGColorSpaceExtendedGray, &kCGColorSpaceExtendedLinearGray},
+    {&kCGColorSpaceExtendedGray, &kCGColorSpaceGenericGrayGamma2_2, &kCGColorSpaceExtendedGray, &kCGColorSpaceExtendedLinearGray},
+    {&kCGColorSpaceLinearGray, &kCGColorSpaceLinearGray, &kCGColorSpaceExtendedLinearGray, &kCGColorSpaceExtendedLinearGray},
+    {&kCGColorSpaceExtendedLinearGray, &kCGColorSpaceLinearGray, &kCGColorSpaceExtendedLinearGray, &kCGColorSpaceExtendedLinearGray},
 };
 
 static const CGColorSpaceRangeForms *rangeFormsForSpace(CGColorSpaceRef space) {
