@@ -33,7 +33,7 @@ API_AVAILABLE(macos(15.2))
 
 @property(copy, readonly) NSAttributedString *attributedString;
 @property(readonly) NSRange range;
-// {NSNotFound, 0}: there are no Writing Tools to assess the text.
+// The range given at creation: there are no Writing Tools to assess the text.
 @property(readonly) NSRange resolvedRange;
 @property(retain, readonly) NSUUID *identifier;
 

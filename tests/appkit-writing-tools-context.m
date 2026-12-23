@@ -18,8 +18,9 @@
 */
 
 // https://developer.apple.com/documentation/appkit/nswritingtoolscoordinator/context
-// The context copies the string, keeps the range, has its own identifier and, with no Writing Tools
-// to assess the text, keeps the initial resolvedRange. Built without ARC.
+// The context copies the string, keeps the range and has its own identifier. With no Writing Tools to
+// assess the text, resolvedRange is the given range: a quirk observed on macOS 26.7.3, where Apple's page
+// says the location starts as NSNotFound. Built without ARC.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
@@ -38,8 +39,7 @@ int main(void) {
 
         EXPECT([[[context attributedString] string] isEqualToString: @"one two three"]);
         EXPECT(NSEqualRanges([context range], NSMakeRange(4, 3)));
-        EXPECT([context resolvedRange].location == NSNotFound);
-        EXPECT([context resolvedRange].length == 0);
+        EXPECT(NSEqualRanges([context resolvedRange], NSMakeRange(4, 3)));
         EXPECT([[context identifier] isKindOfClass: [NSUUID class]]);
         EXPECT([[context identifier] isEqual: [context identifier]]);
 
