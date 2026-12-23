@@ -36,6 +36,7 @@ COREGRAPHICS_EXPORT CFDictionaryRef CGPDFDocumentGetOutline(CGPDFDocumentRef doc
 
 COREGRAPHICS_EXPORT bool CGPDFDocumentIsEncrypted(CGPDFDocumentRef self);
 COREGRAPHICS_EXPORT bool CGPDFDocumentIsUnlocked(CGPDFDocumentRef self);
+COREGRAPHICS_EXPORT bool CGPDFDocumentUnlockWithPassword(CGPDFDocumentRef document, const char *password);
 
 CF_IMPLICIT_BRIDGING_DISABLED
 
