@@ -27,6 +27,7 @@ export DARLING_APPKIT_BACKEND=wayland WAYLAND_DISPLAY="$work/run/test-wayland-1"
 status=0
 $runner "$test_binary" > "$out" 2>&1 < /dev/null || status=1
 cat "$out"
+grep -E '^(CONFIGURED|COMMIT|RED)' "$work/server.out" | sed 's/^/INFO: server: /' || true
 grep -q '^PASS$' "$out" || { echo "FAIL: the program failed"; status=1; }
 grep -q '^COMMIT 1000 600$' "$work/server.out" || { echo "FAIL: no buffer of the configured size was committed"; status=1; }
 red=$(grep -c '^RED 1000 600$' "$work/server.out" || true)

@@ -12,9 +12,9 @@
 // (UNMAXIMIZED); sequence: maximized, fullscreen, maximized, then 0x0 without states (sequence: or 500 ms after the
 // acknowledgement, whichever comes first; maximized: 500 ms after the last commit, restarted by every commit).
 // maximized-release: maximized-stay, but every shm buffer is released once it has been looked at, and the configure of
-// the given size follows the first committed buffer instead of the first acknowledgement, so that the client has had
-// the frame callback and the release of that buffer when it applies it. It never suspends. Every commit of a shm buffer
-// prints COMMIT <width> <height>, and a commit without a new shm buffer prints COMMIT-NOBUF.
+// the given size is sent 200 ms after the last initial shm buffer commit (restarted on each shm commit) instead of
+// on the first acknowledgement, so that initial-show redraws settle before the configure arrives. It never suspends.
+// Every commit of a shm buffer prints COMMIT <width> <height>, and a commit without a new shm buffer prints COMMIT-NOBUF.
 // Build: cc wayland-suspended-server.c xdg-shell-server.c -lwayland-server (xdg-shell-server-protocol.h and
 // xdg-shell-server.c come from wayland-scanner server-header and private-code on xdg-shell.xml)
 #include <stdio.h>
@@ -83,8 +83,12 @@ static void next_step(struct toplevel *t) {
 
 static int timer_fired(void *data) {
     struct toplevel *t = data;
-    if (forced_width > 0) { // forced-size mode: the timer only advances the steps
-        next_step(t);
+    if (forced_width > 0) { // forced-size mode: send the delayed configure or advance the steps
+        if (configure_on_commit && current == t) {
+            configure_on_commit = 0;
+            send_forced_size(t, forced_width, forced_height, forced_state);
+        } else
+            next_step(t);
         return 0;
     }
     if (t->phase == 1) {
@@ -133,10 +137,8 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r) {
         fflush(stdout);
         if (release_buffers)
             wl_buffer_send_release(attached);
-        if (current && configure_on_commit) {
-            configure_on_commit = 0;
-            send_forced_size(current, forced_width, forced_height, forced_state);
-        }
+        if (current && configure_on_commit)
+            wl_event_source_timer_update(current->timer, 200);
         if (current && last_acked && later_next < later_count && wl_shm_buffer_get_width(buffer) == forced_width) {
             if (later_count == 1) // maximized: step only after 500 ms without a commit, so the forced size stays up
                 wl_event_source_timer_update(current->timer, 500);
