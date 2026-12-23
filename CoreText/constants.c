@@ -123,6 +123,15 @@ const CFStringRef kCTFontPaletteAttribute = CFSTR("CTFontPaletteAttribute");
 const CFStringRef kCTFontPaletteColorsAttribute = CFSTR("CTFontPaletteColorsAttribute");
 const CFStringRef kCTFrameMaximumNumberOfLinesAttributeName = CFSTR("CTFrameMaximumNumberOfLines");
 
+// The names of CTFrame.h and kCTSuperscriptAttributeName, printed from the constants of macOS 26.7.3. Frames do not use
+// these attributes yet. The superscript does not change a line there: bounds and glyphs are the same for -2 to 2.
+const CFStringRef kCTFrameProgressionAttributeName = CFSTR("CTFrameProgression");
+const CFStringRef kCTFramePathFillRuleAttributeName = CFSTR("CTFramePathFillRule");
+const CFStringRef kCTFramePathWidthAttributeName = CFSTR("CTFramePathWidth");
+const CFStringRef kCTFrameClippingPathsAttributeName = CFSTR("CTFrameClippingPaths");
+const CFStringRef kCTFramePathClippingPathAttributeName = CFSTR("CTFramePathClippingPath");
+const CFStringRef kCTSuperscriptAttributeName = CFSTR("CTSuperscript");
+
 const CGFloat kCTFontWeightUltraLight = -0.8f;
 const CGFloat kCTFontWeightThin = -0.6f;
 const CGFloat kCTFontWeightLight = -0.4f;
