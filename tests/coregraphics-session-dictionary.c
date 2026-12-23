@@ -41,7 +41,7 @@ int main(void) {
         CFDictionaryRef session = CGSessionCopyCurrentDictionary();
         EXPECT(session != NULL, "a session when a window server is named");
         EXPECT(number(session, kCGSessionUserIDKey) == (long long) getuid(), "the user id is the caller's");
-        EXPECT(number(session, kCGSessionConsoleSetKey) >= 0, "the console set is a number");
+        EXPECT(!CFDictionaryContainsKey(session, kCGSessionConsoleSetKey), "no console set, as on macOS");
         EXPECT(CFDictionaryGetValue(session, kCGSessionOnConsoleKey) == kCFBooleanTrue, "on console");
         EXPECT(CFDictionaryGetValue(session, kCGSessionLoginDoneKey) == kCFBooleanTrue, "login done");
 

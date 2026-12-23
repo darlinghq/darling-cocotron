@@ -54,9 +54,9 @@ CFDictionaryRef CGSessionCopyCurrentDictionary(void) {
         }
     }
 
-    // A container has one console and one logged in user, whose session is the one on it. The number
-    // of that console set is a GUESS.
-    setNumber(session, kCGSessionConsoleSetKey, 0);
+    // A container has one console and one logged in user, whose session is the one on it.
+    // kCGSessionConsoleSetKey is left out: the dictionary of a GUI session on macOS 26.7.3 does not
+    // have it, nor does the one macOS 10.14.4 returns. Test: coregraphics-session-dictionary.c.
     CFDictionarySetValue(session, kCGSessionOnConsoleKey, kCFBooleanTrue);
     CFDictionarySetValue(session, kCGSessionLoginDoneKey, kCFBooleanTrue);
     return session;
