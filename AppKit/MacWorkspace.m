@@ -1403,10 +1403,10 @@ static BOOL applicationExists(NSURL *applicationURL) {
 }
 
 // QUIRK: an executable that can't be launched gives a Cocoa error, with LaunchServices' status as the underlying error.
-// Not documented. Evidence: black-box observation of launchApplicationAtURL:options:configuration:error: and
-// openApplicationAtURL:configuration:completionHandler: on macOS 26.7.3 (tier 2). Any other status is
-// passed on as it is. Not observed: the calls that open items. Those that use launchApplication() get the same errors;
-// openURL:configuration:completionHandler: still gives the plain status.
+// Not documented. Evidence: black-box observation on macOS 26.7.3 and 15.8.3 (tier 2) of
+// launchApplicationAtURL:options:configuration:error:, openApplicationAtURL:configuration:completionHandler: and the
+// openURLs:withApplicationAtURL: calls. Any other status is passed on as it is. Not observed:
+// openURL:configuration:completionHandler:, which still gives the plain status.
 // Test: tests/appkit-workspace-launch-unusable-executable.m
 static NSError *errorForLaunchStatus(OSStatus status) {
     NSError *underlying = [NSError errorWithDomain: NSOSStatusErrorDomain code: status userInfo: nil];
