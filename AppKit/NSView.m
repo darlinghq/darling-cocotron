@@ -949,7 +949,7 @@ typedef struct __VFlags {
     id provider = NS_EXTRA(NSView, self)->_appIntentsIntelligenceProvider;
     NS_EXTRA(NSView, self)->_appIntentsIntelligenceProvider = nil;
     [provider release];
-    // No _setView: nil, a subclass's -dealloc may have handed the coordinator to another view.
+    // The coordinator's reference to its view is weak and clears by itself.
     NSWritingToolsCoordinator *coordinator = NS_EXTRA(NSView, self)->_writingToolsCoordinator;
     NS_EXTRA(NSView, self)->_writingToolsCoordinator = nil;
     [coordinator release];
@@ -6014,16 +6014,12 @@ static id anchorForView(NSView *view, Class anchorClass, NSLayoutAttribute attri
     return NS_EXTRA(NSView, self)->_writingToolsCoordinator;
 }
 
-// GUESS: a coordinator serves one view, so assigning it takes it from its previous view, and a replaced one no longer
-// has a view. Apple's pages do not say what happens in either case.
+// QUIRK: assigning a coordinator makes this view the coordinator's view, and nothing else changes: a view that
+// had it keeps it, and a replaced or removed coordinator keeps its view. Not documented. Evidence: black-box
+// observation on macOS 26.7.3 (tier 2). Test: tests/appkit-writing-tools-coordinator.m
 - (void) setWritingToolsCoordinator: (NSWritingToolsCoordinator *) coordinator {
     [coordinator retain];
-    NSView *previous = [coordinator view];
-    if (previous != self)
-        [previous setWritingToolsCoordinator: nil];
-    // Read only now: detaching can run app code that assigns to this view.
     NSWritingToolsCoordinator *old = NS_EXTRA(NSView, self)->_writingToolsCoordinator;
-    [old _setView: nil];
     NS_EXTRA(NSView, self)->_writingToolsCoordinator = coordinator;
     [coordinator _setView: self];
     [old release];

@@ -30,7 +30,7 @@
     if ((self = [super init])) {
         objc_storeWeak((id *) &_delegate, delegate);
         _preferredBehavior = NSWritingToolsBehaviorDefault;
-        // GUESS: 0 is NSWritingToolsResultDefault. NOT TO BE MERGED before it is confirmed on macOS.
+        // NSWritingToolsResultDefault, the value macOS 26.7.3 reports for a new coordinator.
         _preferredResultOptions = 0;
         // GUESS: the page of includesTextListMarkers states no default.
         _includesTextListMarkers = NO;
@@ -82,12 +82,15 @@
     _preferredBehavior = behavior;
 }
 
+// QUIRK: although Writing Tools are unavailable, the behavior and the result options are the preferred
+// ones, with the defaults resolved to NSWritingToolsBehaviorComplete and to all four result types. Not
+// documented. Evidence: black-box observation on macOS 26.7.3 on a machine without Writing Tools (tier 2).
+// Test: tests/appkit-writing-tools-coordinator.m
 - (NSWritingToolsBehavior) behavior {
-    return NSWritingToolsBehaviorNone;
+    return _preferredBehavior == NSWritingToolsBehaviorDefault ? NSWritingToolsBehaviorComplete : _preferredBehavior;
 }
 
-// Without a session the coordinator stays in the state it starts in, inactive.
-// GUESS: 0 is NSWritingToolsCoordinatorStateInactive. NOT TO BE MERGED before it is confirmed on macOS.
+// Without a session the coordinator stays in the state it starts in, inactive, which macOS numbers 0.
 - (NSWritingToolsCoordinatorState) state {
     return 0;
 }
@@ -100,10 +103,9 @@
     _preferredResultOptions = options;
 }
 
-// Nothing is generated, so no options.
-// GUESS: the empty set, 0, is what macOS reports when unavailable. NOT TO BE MERGED before it is confirmed on macOS.
+// The four result types: plain text, rich text, lists and tables. See the QUIRK comment at -behavior.
 - (NSWritingToolsResultOptions) resultOptions {
-    return 0;
+    return _preferredResultOptions ? _preferredResultOptions : 0xf;
 }
 
 - (BOOL) includesTextListMarkers {

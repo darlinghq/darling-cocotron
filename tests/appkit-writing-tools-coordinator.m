@@ -19,8 +19,8 @@
 
 // https://developer.apple.com/documentation/appkit/nswritingtoolscoordinator
 // https://developer.apple.com/documentation/appkit/nsview/writingtoolscoordinator
-// Writing Tools are unavailable; the view owns its coordinator, the coordinator refers back weakly and
-// serves one view at a time. Built without ARC.
+// Writing Tools are unavailable; the view owns its coordinator and the coordinator refers back weakly to
+// the view that was assigned it last, as on macOS 26.7.3. Built without ARC.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
@@ -77,20 +77,21 @@ int main(void) {
         EXPECT([coordinator effectContainerView] == nil);
         EXPECT([coordinator decorationContainerView] == nil);
         EXPECT([coordinator preferredBehavior] == NSWritingToolsBehaviorDefault);
+        EXPECT([coordinator behavior] == NSWritingToolsBehaviorComplete);
+        [coordinator setPreferredBehavior: NSWritingToolsBehaviorNone];
         EXPECT([coordinator behavior] == NSWritingToolsBehaviorNone);
-        [coordinator setPreferredBehavior: NSWritingToolsBehaviorComplete];
-        EXPECT([coordinator preferredBehavior] == NSWritingToolsBehaviorComplete);
-        EXPECT([coordinator behavior] == NSWritingToolsBehaviorNone);
+        [coordinator setPreferredBehavior: NSWritingToolsBehaviorLimited];
+        EXPECT([coordinator preferredBehavior] == NSWritingToolsBehaviorLimited);
+        EXPECT([coordinator behavior] == NSWritingToolsBehaviorLimited);
         [coordinator stopWritingTools];
 
-        // 0 stands for the unconfirmed numbers of the inactive state and the default options.
         EXPECT([coordinator state] == 0);
         EXPECT([coordinator preferredResultOptions] == 0);
-        EXPECT([coordinator resultOptions] == 0);
+        EXPECT([coordinator resultOptions] == 15);
         EXPECT(![coordinator includesTextListMarkers]);
         [coordinator setPreferredResultOptions: 6];
         EXPECT([coordinator preferredResultOptions] == 6);
-        EXPECT([coordinator resultOptions] == 0);
+        EXPECT([coordinator resultOptions] == 6);
         [coordinator setIncludesTextListMarkers: YES];
         EXPECT([coordinator includesTextListMarkers]);
 
@@ -141,21 +142,21 @@ int main(void) {
             Coordinator *one = [[Coordinator alloc] initWithDelegate: nil], *two = [[Coordinator alloc] initWithDelegate: nil];
             [first setWritingToolsCoordinator: one];
             [second setWritingToolsCoordinator: one];
-            EXPECT([first writingToolsCoordinator] == nil);
+            EXPECT([first writingToolsCoordinator] == one);
             EXPECT([second writingToolsCoordinator] == one);
             EXPECT([one view] == second);
 
             [second setWritingToolsCoordinator: two];
-            EXPECT([one view] == nil);
+            EXPECT([one view] == second);
             EXPECT([two view] == second);
 
             [second setWritingToolsCoordinator: nil];
             EXPECT([second writingToolsCoordinator] == nil);
-            EXPECT([two view] == nil);
+            EXPECT([two view] == second);
 
             [one release];
             [two release];
-            EXPECT(g_coordinatorsFreed == 3);
+            EXPECT(g_coordinatorsFreed == 2);
 
             Coordinator *last = [[Coordinator alloc] initWithDelegate: nil];
             [first setWritingToolsCoordinator: last];
