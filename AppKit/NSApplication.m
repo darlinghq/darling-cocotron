@@ -2069,7 +2069,13 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
                 [self _setMainWindow: nil];
             }
 
+            // The list may hold the last reference, and releases it while
+            // the window is still in it. Keep the window alive until it is
+            // out: what its deallocation causes (focus changes, window
+            // updates) reads the list and must not find a dying window.
+            [check retain];
             [_windows removeObjectAtIndex: count];
+            [check release];
             [self _updateOcclusionState];
         }
     }
