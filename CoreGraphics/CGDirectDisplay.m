@@ -649,6 +649,19 @@ boolean_t CGDisplayIsActive(CGDirectDisplayID display) {
     return false;
 }
 
+// A display is online when it is connected, that is in CGGetOnlineDisplayList().
+boolean_t CGDisplayIsOnline(CGDirectDisplayID display) {
+    CGDirectDisplayID online[32];
+    uint32_t count = 0;
+    if (display == kCGNullDirectDisplay || CGGetOnlineDisplayList(32, online, &count) != kCGErrorSuccess)
+        return false;
+    for (uint32_t i = 0; i < count; i++) {
+        if (online[i] == display)
+            return true;
+    }
+    return false;
+}
+
 uint32_t CGDisplayUnitNumber(CGDirectDisplayID display) {
     return (display > 0) ? (display - 1) : 0;
 }
