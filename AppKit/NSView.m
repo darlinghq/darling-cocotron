@@ -107,6 +107,10 @@ const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPresentationOptio
         @"NSFullScreenModeApplicationPresentationOptions";
 const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens =
         @"NSFullScreenModeAllScreens";
+const NSViewFullScreenModeOptionKey NSFullScreenModeSetting =
+        @"NSFullScreenModeSetting";
+const NSViewFullScreenModeOptionKey NSFullScreenModeWindowLevel =
+        @"NSFullScreenModeWindowLevel";
 
 static CGFloat backingScaleFactor(NSView *view);
 
