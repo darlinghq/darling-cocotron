@@ -115,6 +115,9 @@ extern CGError CGSNewWindow(CGSConnectionID conn, CFIndex flags, float, float, c
 extern CGError CGSReleaseWindow(CGSConnectionID cid, CGSWindowID wid);
 
 extern CGError CGSSetWindowShape(CGSConnectionID cid, CGSWindowID wid, float x_offset, float y_offset, const CGSRegionRef shape);
+// Darling SPI. Where the window system does not let a program move a window (Wayland), records the origin the
+// window reports from now on, without moving it. kCGErrorNotImplemented where the window can be moved.
+extern CGError _CGSWindowRecordOrigin(CGSConnectionID cid, CGSWindowID wid, const CGPoint *origin);
 extern OSStatus CGSOrderWindow(CGSConnectionID cid, CGSWindowID wid, CGSWindowOrderingMode place, CGSWindowID relativeToWindow);
 extern CGError CGSMoveWindow(CGSConnectionID cid, CGSWindowID wid, const CGPoint *window_pos);
 // The pixels and the events of a CGS window, for a process that has no UI framework of its own above

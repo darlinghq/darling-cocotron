@@ -171,6 +171,10 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
     NSInvalidAbstractInvocation();
 }
 
+- (CGError) recordOrigin: (const CGPoint *) point {
+    return kCGErrorNotImplemented;
+}
+
 - (CGError) setRegion: (CGSRegionRef) region {
     NSInvalidAbstractInvocation();
 }
