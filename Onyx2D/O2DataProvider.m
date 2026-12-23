@@ -164,6 +164,10 @@ void O2DataProviderRelease(O2DataProviderRef self) {
         CFRelease(self);
 }
 
+BOOL O2DataProviderKnowsLength(O2DataProviderRef self) {
+    return self != NULL && self->_data != nil;
+}
+
 CFDataRef O2DataProviderCopyData(O2DataProviderRef self) {
     // CGDataProviderCopyData returns NULL for a NULL provider.
     if (self == NULL)

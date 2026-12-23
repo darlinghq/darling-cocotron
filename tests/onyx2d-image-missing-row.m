@@ -1,5 +1,6 @@
 // Checks what O2Image's narrow readers put in a span for a row that the data
-// does not hold: zeros, as the wide-format readers do, not whatever was there.
+// does not hold: zeros, as the wide-format readers do, not whatever was there;
+// for an image mask 255, which paints nothing.
 // Run tests/onyx2d-image-missing-row.sh, which extracts the functions from
 // Onyx2D/O2Image.m.
 
@@ -68,6 +69,7 @@ typedef struct {
     O2BitmapInfo _bitmapInfo;
     id _colorSpace;
     size_t _bitsPerPixel;
+    BOOL _isMask;
 } O2Image;
 
 static const void *directBytes(O2Image *self) {
@@ -84,34 +86,36 @@ static id indexedSpace;
 
 // Reads row 1 of an image whose data ends `cut` bytes before the last pixel of
 // that row. The data never has the padding that follows the row.
-static int checkRow(const char *name, Reader read, size_t entry, size_t bitsPerPixel, size_t cut) {
+static int checkRow(const char *name, Reader read, size_t entry, size_t bitsPerPixel, size_t cut, BOOL isMask) {
     size_t rowBytes = (WIDTH * bitsPerPixel + 7) / 8;
     size_t length = rowBytes + PADDING + rowBytes - cut;
     uint8_t *pixels = malloc(length);
     memset(pixels, 0xC3, length);
-    O2Image image = {WIDTH, pixels, rowBytes + PADDING, length, 0, indexedSpace, bitsPerPixel};
+    O2Image image = {WIDTH, pixels, rowBytes + PADDING, length, 0, indexedSpace, bitsPerPixel, isMask};
     uint8_t *span = malloc(LENGTH * entry);
-    uint8_t *zeros = calloc(LENGTH, entry);
+    uint8_t *missing = malloc(LENGTH * entry);
+    memset(missing, isMask ? 0xFF : 0, LENGTH * entry);
     int ok = 1;
 
     memset(span, UNTOUCHED, LENGTH * entry);
     fflush(stdout);
     void *direct = read(&image, 0, 1, span, LENGTH);
-    int blank = memcmp(direct != NULL ? direct : span, zeros, LENGTH * entry) == 0;
+    int blank = memcmp(direct != NULL ? direct : span, missing, LENGTH * entry) == 0;
     if (cut == 0 && blank)
         ok = 0, printf("FAIL: %s: nothing read from a row that is there\n", name);
     if (cut != 0 && (direct != NULL || !blank))
-        ok = 0, printf("FAIL: %s: the span of a missing row is not zero\n", name);
+        ok = 0, printf("FAIL: %s: the span of a missing %s row is not blank\n", name, isMask ? "mask" : "image");
 
-    free(zeros);
+    free(missing);
     free(span);
     free(pixels);
     return ok;
 }
 
 static int check(const char *name, Reader read, size_t entry, size_t bitsPerPixel) {
-    int ok = checkRow(name, read, entry, bitsPerPixel, 0);
-    return checkRow(name, read, entry, bitsPerPixel, 1) && ok;
+    int ok = checkRow(name, read, entry, bitsPerPixel, 0, 0);
+    ok &= checkRow(name, read, entry, bitsPerPixel, 1, 0);
+    return checkRow(name, read, entry, bitsPerPixel, 1, 1) && ok;
 }
 
 int main(void) {
@@ -139,6 +143,6 @@ int main(void) {
     free(indexedSpace);
     if (!ok)
         return 1;
-    printf("PASS: a missing row reads as zeros\n");
+    printf("PASS: a missing row reads as blank\n");
     return 0;
 }

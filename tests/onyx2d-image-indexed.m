@@ -71,6 +71,7 @@ struct O2Image {
     size_t _directLength;
     O2ColorSpaceRef _colorSpace;
     O2argb8u *(*_read_argb8u)(O2Image *, int, int, O2argb8u *, int);
+    int _isMask;
 };
 
 static const void *directBytes(O2Image *self) {

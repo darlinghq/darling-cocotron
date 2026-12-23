@@ -97,7 +97,15 @@ typedef O2argb8u *(*ReadARGB)(O2Image *, int, int, O2argb8u *, int);
          renderingIntent: (O2ColorRenderingIntent) renderingIntent;
 @end
 
+// The content of the provider that O2ImageCreate is tested with
+static const void *providedBytes;
+static size_t providedLength;
+
 static const void *directBytes(O2Image *self) {
+    if (self->_directBytes == NULL) {
+        self->_directBytes = providedBytes;
+        self->_directLength = providedLength;
+    }
     return self->_directBytes;
 }
 
@@ -159,6 +167,35 @@ typedef struct {
     O2Float x, y, width, height;
 } O2Rect;
 typedef O2Image *O2ImageRef;
+typedef O2DataProvider *O2DataProviderRef;
+
+static BOOL lengthIsKnown;
+static BOOL O2DataProviderKnowsLength(O2DataProviderRef provider) {
+    return lengthIsKnown;
+}
+
+#include "create.inc"
+
+// O2ImageCreate with 4 rows of 6 bytes of pixels and 2 of padding, over `length` bytes
+static void expectFromData(const char *what, size_t length, BOOL known, int made) {
+    static const uint8_t bytes[4 * 8];
+    int before = releases;
+    providedBytes = bytes;
+    providedLength = length;
+    lengthIsKnown = known;
+    O2ImageRef image = O2ImageCreate(6, 4, 8, 8, 8, nil, 0, nil, NULL, NO, 0);
+    if ((image != nil) != made) {
+        printf("FAIL: %s: %s\n", what, made ? "no image" : "an image was made");
+        failures++;
+    }
+    [image release];
+    if (releases != before + 1) {
+        printf("FAIL: %s: the object was not freed\n", what);
+        failures++;
+    }
+    providedBytes = NULL;
+    providedLength = 0;
+}
 
 @interface O2Context_builtin : Root
 - (void) drawImage: (O2Image *) image inRect: (O2Rect) rect;
@@ -258,6 +295,14 @@ int main(void) {
         }
         [surface release];
     }
+
+    expectFromData("all rows", 32, YES, 1);
+    expectFromData("all rows but the last padding", 30, YES, 1);
+    expectFromData("the last pixel missing", 29, YES, 0);
+    expectFromData("half of the rows", 16, YES, 0);
+    expectFromData("no data", 0, YES, 0);
+    // a file or callbacks: not read before the image is drawn
+    expectFromData("data of unknown length", 0, NO, 1);
 
     expectDraw(WIDTH, HEIGHT, 1);
     expectDraw(0, HEIGHT, 0);

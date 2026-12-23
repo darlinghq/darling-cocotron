@@ -11,7 +11,7 @@ trap 'rm -rf "$out"' EXIT
 {
     sed -n '/^static inline [A-Za-z0-9_]* RI_INT_CLAMP(.*{$/,/^}$/p' "$tests/../Onyx2D/include/Onyx2D/VGmath.h"
     sed -n '/^ONYX2D_STATIC_INLINE const void \*scanlineAtY(.*{$/,/^}$/p' "$source"
-    sed -n '/^ONYX2D_STATIC const uint8_t \*scanlineOrZero(.*{$/,/^}$/p' "$source"
+    sed -n '/^ONYX2D_STATIC const uint8_t \*scanlineOrBlank(.*{$/,/^}$/p' "$source"
     sed -n '/^static inline BOOL imageSkipsAlpha(.*{$/,/^}$/p' "$source"
     for name in O2ImageRead_G1_to_argb8u O2ImageRead_G1_to_A8 O2ImageRead_G8_to_A8 O2ImageRead_G8_to_argb8u \
         O2ImageRead_A8_to_argb8u O2ImageRead_GA88_to_argb8u O2ImageRead_RGBA8888_to_argb8u \

@@ -25,6 +25,7 @@ typedef struct {
     size_t _bytesPerRow;
     size_t _directLength;
     size_t _bitsPerPixel;
+    int _isMask;
 } O2Image;
 
 static const void *directBytes(O2Image *self) {

@@ -11,7 +11,7 @@ trap 'rm -rf "$out"' EXIT
 {
     sed -n '/^static inline [A-Za-z0-9_]* RI_INT_CLAMP(.*{$/,/^}$/p' "$tests/../Onyx2D/include/Onyx2D/VGmath.h"
     sed -n '/^ONYX2D_STATIC_INLINE const void \*scanlineAtY(.*{$/,/^}$/p' "$source"
-    sed -n '/^ONYX2D_STATIC const uint8_t \*scanlineOrZero(.*{$/,/^}$/p' "$source"
+    sed -n '/^ONYX2D_STATIC const uint8_t \*scanlineOrBlank(.*{$/,/^}$/p' "$source"
     sed -n '/^O2argb8u \*O2ImageRead_I8_to_argb8u(.*[^;]$/,/^}$/p' "$source"
     sed -n '/^ONYX2D_STATIC BOOL initFunctionsForIndexedColorSpace(/,/^}$/p' "$source"
 } >"$out/indexed.inc"
