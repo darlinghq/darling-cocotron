@@ -293,6 +293,9 @@ static NSString *const NSPrintOperationCurrentKey = @"NSPrintOperationCurrent";
         // the rectangle of the page, whichever way the view runs
         [rects addObject: [NSValue valueWithRect: NSMakeRect(left, MIN(top, bottom), right - left, fabs(bottom - top))]];
 
+        // no height left for the view: a page without room, or a view that moved the edge back
+        if (!(isFlipped ? bottom > top : bottom < top))
+            break;
         top = bottom;
 
         if (isFlipped) {
@@ -336,13 +339,18 @@ static NSString *const NSPrintOperationCurrentKey = @"NSPrintOperationCurrent";
     return range;
 }
 
-// Draws the selected pages in the page order. rects holds the pages found by pagination, and is nil when the
-// view gives the rectangle of each page itself.
-- (void) _drawPages: (DarlingPageSpan) span rects: (NSArray *) rects
+// Draws the selected pages in the page order and returns how many there were. rects holds the pages found by
+// pagination, and is nil when the view gives the rectangle of each page itself: then an empty one ends the job. Each
+// is asked for just before its page is drawn, as on macOS 26.7.3; the descending order has to find the last page first.
+- (long) _drawPages: (DarlingPageSpan) span rects: (NSArray *) rects
 {
     NSView *view = NS_EXTRA(NSPrintOperation, self)->_view;
     BOOL descending = NS_EXTRA(NSPrintOperation, self)->_pageOrder == NSDescendingPageOrder;
     NSPrintProgressPanelController *printProgressPanelController = nil;
+    long drawn = 0;
+
+    if (rects == nil && descending)
+        span = DarlingCountedPages(span, viewHasPage, view);
 
     if ([self showsProgressPanel]) {
         printProgressPanelController =
@@ -356,22 +364,25 @@ static NSString *const NSPrintOperationCurrentKey = @"NSPrintOperationCurrent";
         [printProgressPanelController showPanel];
     }
     @try {
-        for (long i = 0; i < span.count; i++) {
-            long page = DarlingPageAtIndex(span, i, descending);
+        for (; drawn < span.count; drawn++) {
+            long page = DarlingPageAtIndex(span, drawn, descending);
 
             NS_EXTRA(NSPrintOperation, self)->_currentPage = page;
 
             NSRect rect = rects != nil ? [[rects objectAtIndex: page - 1] rectValue] : [view rectForPage: page];
+            if (rects == nil && NSIsEmptyRect(rect))
+                break;
             NSPoint location = [view locationOfPrintRect: rect];
 
             [self _beginPageInRect: rect atPlacement: location];
             [view drawRect: rect];
             [self _endPage];
-            [printProgressPanelController setCurrentPage: i];
+            [printProgressPanelController setCurrentPage: drawn];
         }
     } @finally {
         [printProgressPanelController hidePanel];
     }
+    return drawn;
 }
 
 // The PDF document info: the job title, else the view's window title. A view
@@ -466,9 +477,13 @@ static NSString *const NSPrintOperationCurrentKey = @"NSPrintOperationCurrent";
 
     [[NS_EXTRA(NSPrintOperation, self)->_printInfo dictionary] setObject: NS_EXTRA(NSPrintOperation, self)->_view forKey: @"_NSView"];
     [[NS_EXTRA(NSPrintOperation, self)->_printInfo dictionary] setObject: title forKey: @"_title"];
-    panelResult = [printPanel runModal];
-    [[NS_EXTRA(NSPrintOperation, self)->_printInfo dictionary] removeObjectForKey: @"_NSView"];
-    [[NS_EXTRA(NSPrintOperation, self)->_printInfo dictionary] removeObjectForKey: @"_title"];
+    // the panel asks the view for its pages, and a view may raise there
+    @try {
+        panelResult = [printPanel runModal];
+    } @finally {
+        [[NS_EXTRA(NSPrintOperation, self)->_printInfo dictionary] removeObjectForKey: @"_NSView"];
+        [[NS_EXTRA(NSPrintOperation, self)->_printInfo dictionary] removeObjectForKey: @"_title"];
+    }
     return panelResult == NSOKButton;
 }
 
@@ -510,7 +525,7 @@ static NSString *const NSPrintOperationCurrentKey = @"NSPrintOperationCurrent";
     NS_EXTRA(NSPrintOperation, self)->_pageOrder = order;
 }
 
-// The pages of the view, also with a selection. They are asked for until a run has set them.
+// The pages of the view, also with a selection. The view is asked each time until a run has set them.
 - (NSRange) pageRange {
     NSRange range = NS_EXTRA(NSPrintOperation, self)->_pageRange;
 
@@ -616,11 +631,10 @@ static NSString *const NSPrintOperationCurrentKey = @"NSPrintOperationCurrent";
             DarlingPageSpan pages = DarlingPrintedPages((DarlingPageSpan){range.location, range.length}, [self _printsAllPages],
                                                         [[dict objectForKey: NSPrintFirstPage] integerValue],
                                                         [self _selectedLastPage]);
-            if (rects == nil)
-                pages = DarlingCountedPages(pages, viewHasPage, view);
-            [self _drawPages: pages rects: rects];
-            if (range.length == NSIntegerMax && pages.count > 0)
-                NS_EXTRA(NSPrintOperation, self)->_pageRange.length = pages.first + pages.count - range.location;
+            long drawn = [self _drawPages: pages rects: rects];
+            // with a selection the count is a guess: up to the last page printed
+            if (range.length == NSIntegerMax && drawn > 0)
+                NS_EXTRA(NSPrintOperation, self)->_pageRange.length = pages.first + drawn - range.location;
         }
 
         documentBegun = NO;
