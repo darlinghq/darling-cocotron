@@ -44,9 +44,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #ifndef ELFCALLS_STRIP
 #define ELFCALLS_STRIP(fn) (fn)
 #endif
+// A host header: Mageia's tiffconf.h cannot find its architecture's header if it does not know the system.
+#ifdef DARLING
+#define __linux__
+#endif
 #define uint64 tiff_uint64
 #import <tiffio.h>
 #undef uint64
+#ifdef DARLING
+#undef __linux__
+#endif
 
 // TIFF Reader from NSData memory
 @interface O2TIFFReader : NSObject {
