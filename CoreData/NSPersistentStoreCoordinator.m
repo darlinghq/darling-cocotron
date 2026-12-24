@@ -55,6 +55,8 @@ NSString *const NSSQLitePragmasOption = @"NSSQLitePragmasOption";
 NSString *const NSPersistentStoreTimeoutOption = @"NSPersistentStoreTimeoutOption";
 NSString *const NSStoreModelVersionHashesKey =
         @"NSStoreModelVersionHashesKey";
+NSString *const NSStoreModelVersionIdentifiersKey = @"NSStoreModelVersionIdentifiersKey";
+NSString *const NSPersistentStoreConnectionPoolMaxSizeKey = @"NSPersistentStoreConnectionPoolMaxSizeKey";
 
 @implementation NSPersistentStoreCoordinator
 

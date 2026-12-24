@@ -44,6 +44,9 @@ COREDATA_EXPORT NSString *const NSReadOnlyPersistentStoreOption;
 COREDATA_EXPORT NSString *const NSSQLiteManualVacuumOption;
 COREDATA_EXPORT NSString *const NSSQLitePragmasOption;
 COREDATA_EXPORT NSString *const NSPersistentStoreTimeoutOption;
+COREDATA_EXPORT NSString *const NSPersistentStoreConnectionPoolMaxSizeKey;
+COREDATA_EXPORT NSString *const NSStoreModelVersionHashesKey;
+COREDATA_EXPORT NSString *const NSStoreModelVersionIdentifiersKey;
 
 @interface NSPersistentStoreCoordinator : NSObject <NSLocking> {
     NSLock *_lock;

@@ -32,6 +32,7 @@ set(CoreData_sources
     NSEntityDescription.m
     NSEntityMapping.m
     NSFetchedPropertyDescription.m
+    NSFetchedResultsController.m
     NSFetchRequest.m
     NSFetchRequestExpression.m
     NSInMemoryPersistentStore.m

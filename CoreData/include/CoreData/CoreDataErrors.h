@@ -4,6 +4,8 @@
 COREDATA_EXPORT NSString *const NSAffectedStoresErrorKey;
 COREDATA_EXPORT NSString *const NSAffectedObjectsErrorKey;
 COREDATA_EXPORT NSString *const NSDetailedErrorsKey;
+// The domain of the errors SQLite reports for a store.
+COREDATA_EXPORT NSString *const NSSQLiteErrorDomain;
 
 // Validation failures. Values as in the public CoreDataErrors.h; the domain is NSCocoaErrorDomain.
 enum {
