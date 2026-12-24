@@ -30,6 +30,12 @@ CORETEXT_EXPORT bool CTFontDescriptorIsSystemUIFont(CTFontDescriptorRef descript
 // lists the derived descriptors that count as visible.
 CORETEXT_EXPORT bool CTFontDescriptorIsVisible(CTFontDescriptorRef descriptor);
 
+// The name, by a key of CTFontCopyName(), of the font that the descriptor gives.
+CORETEXT_EXPORT CFStringRef CTFontDescriptorCopyName(CTFontDescriptorRef descriptor, CFStringRef nameKey);
+
+// The character that the font maps to a glyph; empty when there is none.
+CORETEXT_EXPORT CFStringRef CTFontCopyStringForGlyph(CTFontRef font, CGGlyph glyph);
+
 // Options of CTFontShapeGlyphs().
 typedef CF_OPTIONS(CFOptionFlags, CTFontShapeOptions) {
     kCTFontShapeWithKerning = (1 << 0),
