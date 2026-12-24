@@ -226,6 +226,9 @@ typedef NS_ENUM(NSInteger, NSTextScalingType) {
 #pragma mark -
 #pragma mark Retrieving Font Attribute Information
 
++ (NSAttributedString *) attributedStringWithAttachment: (NSTextAttachment *) attachment
+                                             attributes: (NSDictionary *) attributes;
+- (BOOL) prefersRTFDInRange: (NSRange) range;
 - (BOOL) containsAttachments;
 - (BOOL) containsAttachmentsInRange: (NSRange) range;
 - (NSDictionary *) fontAttributesInRange: (NSRange) range;
@@ -303,6 +306,18 @@ typedef NS_ENUM(NSInteger, NSTextScalingType) {
 + (NSArray *) readableTypesForPasteboard: (NSPasteboard *) pasteboard;
 
 @end
+
+@interface NSMutableAttributedString (NSMutableAttributedString_AppKit)
+- (BOOL) readFromData: (NSData *) data
+              options: (NSDictionary *) options
+   documentAttributes: (NSDictionary **) attributes
+                error: (NSError **) error;
+- (BOOL) readFromFileURL: (NSURL *) url
+                 options: (NSDictionary *) options
+      documentAttributes: (NSDictionary **) attributes
+                   error: (NSError **) error;
+@end
+
 
 #pragma mark -
 #pragma mark Private
