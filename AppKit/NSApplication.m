@@ -920,6 +920,22 @@ static NSMutableArray *pendingOpenURLs = nil;
     return _keyWindow;
 }
 
+// The cursor that the most recent cursor update of a cursor rectangle (-[NSView addCursorRect:cursor:]) set.
+static NSCursor *cursorRectCursor = nil;
+
+// Private AppKit method that WebKit sends before it sets the cursor for the content under the pointer. Same answers
+// as macOS 26.7.3 (black box): nil until the pointer has entered a cursor rectangle, then that rectangle's cursor,
+// which stays after the pointer left the rectangle or the window.
+- (NSCursor *) _cursorRectCursor {
+    return cursorRectCursor;
+}
+
+- (void) _setCursorRectCursor: (NSCursor *) cursor {
+    [cursor retain];
+    [cursorRectCursor release];
+    cursorRectCursor = cursor;
+}
+
 - (void) _setKeyWindow: (NSWindow *) window {
     if (_keyWindow == window) {
         return;
