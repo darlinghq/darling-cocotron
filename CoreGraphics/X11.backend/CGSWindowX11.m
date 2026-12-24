@@ -28,6 +28,7 @@
 #import "X11InputShape.h"
 #import "X11Image.h"
 #import "X11InvisibleWindow.h"
+#import "X11AlphaShape.h"
 #import "X11Fullscreen.h"
 #import "X11WindowManager.h"
 
@@ -244,6 +245,7 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 	}
 
 	[_title release];
+	[_contentsOutline release];
 	[_menuService release];
 	[_menuPath release];
 
@@ -632,6 +634,7 @@ static void presentContents(const void* bytes, size_t rowBytes, CGSize size, voi
 	image->byte_order = LSBFirst;
 	image->bitmap_bit_order = LSBFirst;
 	putImage(_display, _window, _gc, image, part);
+	[self _shapeToplevelToContents: (const uint8_t*) bytes rowBytes: rowBytes size: CGSizeMake(width, height)];
 	// The pixels are the caller's
 	image->data = NULL;
 	X11DestroyImage(image);
@@ -640,47 +643,54 @@ static void presentContents(const void* bytes, size_t rowBytes, CGSize size, voi
 }
 
 // Without a compositor an X11 window cannot be translucent: the window takes the outline of what
-// has any alpha, so a transparent window does not block what is below where it draws nothing.
+// has any alpha, so a transparent window does not block what is below where it draws nothing
+// (see X11AlphaShape.h). Most presents leave the outline as it was; the server hears only of a change.
 -(void) _shapeWindowToAlpha:(const uint8_t*) bytes rowBytes:(size_t) rowBytes size:(CGSize) size
 {
-	int width = (int) size.width, height = (int) size.height;
-	size_t capacity = 64, count = 0;
-	XRectangle* rects = malloc(capacity * sizeof(XRectangle));
+	size_t count = 0;
+	XRectangle* rects = X11AlphaOutlineCreate(bytes, rowBytes, (int) size.width, (int) size.height, &count);
 	if (rects == NULL)
 		return;
-
-	for (int y = 0; y < height; y++)
+	NSData* outline = [[NSData alloc] initWithBytesNoCopy: rects length: count * sizeof(XRectangle) freeWhenDone: YES];
+	if (!_contentsShaped || ![outline isEqualToData: _contentsOutline])
 	{
-		const uint8_t* row = bytes + (size_t) y * rowBytes;
-		int x = 0;
-		while (x < width)
-		{
-			while (x < width && row[x * 4 + 3] == 0)
-				x++;
-			int start = x;
-			while (x < width && row[x * 4 + 3] != 0)
-				x++;
-			if (x > start)
-			{
-				if (count == capacity)
-				{
-					XRectangle* grown = realloc(rects, capacity * 2 * sizeof(XRectangle));
-					if (grown == NULL)
-					{
-						free(rects);
-						return;
-					}
-					rects = grown;
-					capacity *= 2;
-				}
-				rects[count++] = (XRectangle) { (short) start, (short) y, (unsigned short) (x - start), 1 };
-			}
-		}
+		XShapeCombineRectangles(_display, _window, ShapeBounding, 0, 0, rects, (int) count, ShapeSet, YXBanded);
+		_contentsShaped = YES;
+		[_contentsOutline release];
+		_contentsOutline = [outline retain];
 	}
+	[outline release];
+}
 
-	XShapeCombineRectangles(_display, _window, ShapeBounding, 0, 0, rects, (int) count, ShapeSet, YXBanded);
-	_contentsShaped = YES;
-	free(rects);
+// The window's shape no longer follows its contents: it is the whole rectangle again.
+-(void) _unshapeWindowFromAlpha
+{
+	if (!_contentsShaped)
+		return;
+	XShapeCombineMask(_display, _window, ShapeBounding, 0, 0, None, ShapeSet);
+	_contentsShaped = NO;
+	[_contentsOutline release];
+	_contentsOutline = nil;
+}
+
+// A toplevel window that is not opaque shows what is below it where its pixels are transparent. Without a
+// compositing manager it takes the outline of its pixels instead (as a window of the CGS layer does, see
+// -_presentContents:rowBytes:size:rect:); with one, the alpha channel does that and the window keeps its whole
+// rectangle and its corners. A window made invisible by an empty shape keeps that.
+// Test: tests/x11-alpha-shape.sh (the outline), tests/appkit-translucent-window-x11.sh and
+// tests/appkit-translucent-window-wayland.sh (what shows through a transparent window on both backends).
+-(void) _shapeToplevelToContents:(const uint8_t*) bytes rowBytes:(size_t) rowBytes size:(CGSize) size
+{
+	if (_shapeEmpty)
+		return;
+	if (!_contentsOpaque && !X11CompositorRunning(_display, DefaultScreen(_display)))
+		[self _shapeWindowToAlpha: bytes rowBytes: rowBytes size: size];
+	else if (_contentsShaped)
+	{
+		[self _unshapeWindowFromAlpha];
+		_roundedShapeSet = NO;
+		[self _applyCornerShape];
+	}
 }
 
 -(void) windowSystemDidExpose:(const XExposeEvent*) event
@@ -941,11 +951,8 @@ static int ignoreBadWindow(Display* display, XErrorEvent* errorEvent)
 		XSetWMHints(_display, _window, &wmHints);
 	}
 
-	if ((changed & kCGSWindowStyleTransparent) && !(styleFlags & kCGSWindowStyleTransparent) && _contentsShaped)
-	{
-		XShapeCombineMask(_display, _window, ShapeBounding, 0, 0, None, ShapeSet);
-		_contentsShaped = NO;
-	}
+	if ((changed & kCGSWindowStyleTransparent) && !(styleFlags & kCGSWindowStyleTransparent))
+		[self _unshapeWindowFromAlpha];
 
 	XFlush(_display);
 	return kCGSErrorSuccess;
@@ -1152,6 +1159,9 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	_opaqueRegionSize = CGSizeZero;
 	_roundedShapeSet = NO;
 	_shapeEmpty = NO;
+	_contentsShaped = NO;
+	[_contentsOutline release];
+	_contentsOutline = nil;
 	_ignoresMouse = NO;
 	[self _applyApplicationMenu];
 	_skipsTaskList = NO;
@@ -1765,10 +1775,10 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 }
 
 // The bounding shape follows the window's size and whether it has rounded corners; a window that has an
-// empty shape keeps it.
+// empty shape keeps it, and one shaped to its contents keeps that outline (its corners are in it).
 -(void) _applyCornerShape
 {
-	if (_window == None || _shapeEmpty || (_cornerRadius <= 0 && !_roundedShapeSet))
+	if (_window == None || _shapeEmpty || _contentsShaped || (_cornerRadius <= 0 && !_roundedShapeSet))
 		return;
 	CGSize device = [self _toplevelDeviceSize];
 	if (X11WindowSetRoundedCorners(_display, _window, (int) device.width, (int) device.height,
@@ -1809,6 +1819,10 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	if (!X11WindowSetBoundingEmpty(_display, _window, empty))
 		return kCGErrorFailure;
 	_shapeEmpty = empty;
+	// That replaced an outline of the contents; the next present makes it again.
+	_contentsShaped = NO;
+	[_contentsOutline release];
+	_contentsOutline = nil;
 	if (!empty)
 		[self _applyCornerShape];
 	return kCGSErrorSuccess;
