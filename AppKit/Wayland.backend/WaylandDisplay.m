@@ -1590,9 +1590,15 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
 
 // The window a pop-up window of the application (see DarlingWindowPresentation.h) is shown as a
 // popup of: the window it is attached to as a child window, else the application's main window,
-// else its key window. It must be mapped (a popup of a window that is not shown is a protocol
-// error); the caller waits for its first configure.
+// else its key window. A popup of a window that is not shown is a protocol error, so the caller
+// waits for the parent's first configure. A child window belongs to its parent alone: while the
+// parent is not on screen (not mapped yet, or fully transparent) the child waits for it instead of
+// being shown at its offset from another window (on macOS a child window is shown whatever its
+// parent's alpha). The other candidates must be mapped.
 - (WaylandWindow *) popupParentForGenericPopup: (WaylandWindow *) window {
+    id attachedTo = [[[window delegate] parentWindow] _platformWindow];
+    if ([attachedTo isKindOfClass: [WaylandWindow class]] && attachedTo != window)
+        return attachedTo;
     NSWindow *candidates[3] = {[[window delegate] parentWindow], [NSApp mainWindow], [NSApp keyWindow]};
     for (int i = 0; i < 3; i++) {
         id platform = [candidates[i] _platformWindow];
@@ -1627,6 +1633,17 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
     // Never use a stale serial for a programmatically opened popup.
     return _inputWindow == parent && _inputEvent != nil && [NSApp currentEvent] == _inputEvent
             ? _inputSerial : 0;
+}
+
+// The pop-up windows of the application (not menus or tool tips) that are mapped as popups of `parent`.
+- (NSArray *) genericPopupsOfParent: (WaylandWindow *) parent {
+    NSMutableArray *result = [NSMutableArray array];
+    for (CFIndex i = 0; i < CFArrayGetCount(_windows); i++) {
+        WaylandWindow *window = (WaylandWindow *) CFArrayGetValueAtIndex(_windows, i);
+        if ([window popupParent] == parent && [window isGenericPopup])
+            [result addObject: window];
+    }
+    return result;
 }
 
 - (void) unmapPopupsForParent: (WaylandWindow *) parent {
