@@ -1252,20 +1252,18 @@ static void invalidateSystemAppearance(void) {
         return;
     NSArray *windows = [[self windows] copy];
 
-    [self willChangeValueForKey: @"effectiveAppearance"];
-    for (NSWindow *window in windows) {
-        if ([window appearance] == nil)
-            [window willChangeValueForKey: @"effectiveAppearance"];
-    }
+    // The application's own effectiveAppearance observers are told through the dependency on appearance
+    // (+keyPathsForValuesAffectingEffectiveAppearance), so it is not announced a second time here.
+    // Windows that have an appearance of their own report it too (macOS 10.14.4 and 26.7.3 did for a window on screen).
+    for (NSWindow *window in windows)
+        [window willChangeValueForKey: @"effectiveAppearance"];
     appearance = [appearance retain];
     [_appearance release];
     _appearance = appearance;
-    [self didChangeValueForKey: @"effectiveAppearance"];
     for (NSWindow *window in windows) {
-        if ([window appearance] == nil) {
-            [window didChangeValueForKey: @"effectiveAppearance"];
+        [window didChangeValueForKey: @"effectiveAppearance"];
+        if ([window appearance] == nil)
             _propagateAppearanceChangeToView([window contentView]);
-        }
     }
     [windows release];
 }
