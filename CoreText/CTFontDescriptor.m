@@ -388,13 +388,16 @@ static NSString *familyOfFont(KTFontDescriptor *descriptor)
 
 // Not documented (SPI). Evidence: black-box observation (tier 2). macOS 15.8.3: of 1854 descriptors read from font files,
 // exactly the 1157 whose family name starts with a period are hidden, three of them with a PostScript name that does
-// not. A name and a family that are not of the same font give no font, and kCTFontPostScriptNameAttribute names the font
-// as kCTFontNameAttribute does. macOS 26.7.3: the font decides, also for a copy with another family name and for a
-// descriptor that only names the font or its family; one that gives no font is visible.
+// not. The name of a font of the system with the family of another one gives no font, and
+// kCTFontPostScriptNameAttribute names the font as kCTFontNameAttribute does. macOS 26.7.3: the font decides, also for a
+// copy with another family name and for a descriptor that only names the font or its family; one that gives no font is
+// visible.
 // GUESS: a hidden font whose name starts with a period is found by that name together with its family.
 // Differences: the descriptor that CTFontCopyFontDescriptor gives for a font made from data is hidden on macOS; here it
-// has lost the data and is visible. If a hidden and a visible font have the same PostScript name, macOS 26.7.3 took the
-// hidden, registered one; here it is the first that fontconfig lists. Test: tests/coretext-font-descriptor-visible.m
+// has lost the data and is visible. A registered copy of a font, renamed to a hidden family, is hidden on macOS when it
+// is asked for by its name and the family it had before (other families were not tried); here it is visible. If a
+// hidden and a visible font have the same PostScript name, macOS 26.7.3 took the hidden, registered one; here it is the
+// first that fontconfig lists. Test: tests/coretext-font-descriptor-visible.m
 bool CTFontDescriptorIsVisible(CTFontDescriptorRef descriptor)
 {
     if (descriptor == NULL || CTFontDescriptorIsSystemUIFont(descriptor))
