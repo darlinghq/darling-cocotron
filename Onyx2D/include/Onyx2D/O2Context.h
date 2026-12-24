@@ -182,6 +182,8 @@ O2ColorRef O2ContextFillColor(O2ContextRef self);
 - (void) showGlyphs: (const O2Glyph *) glyphs
            advances: (const O2Size *) advances
               count: (NSUInteger) count;
+// Whether the context puts each glyph of a run where the advances given with it say.
+- (BOOL) showsGlyphsAtAdvances;
 
 - (void) drawShading: (O2Shading *) shading;
 - (void) drawImage: (O2Image *) image inRect: (O2Rect) rect;

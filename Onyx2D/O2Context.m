@@ -1460,6 +1460,10 @@ void O2ContextShowGlyphsAtPoint(O2ContextRef self, O2Float x, O2Float y,
     O2ContextShowGlyphs(self, glyphs, count);
 }
 
+- (BOOL) showsGlyphsAtAdvances {
+    return NO;
+}
+
 - (void) showGlyphs: (const O2Glyph *) glyphs
            advances: (const O2Size *) advances
               count: (NSUInteger) count
