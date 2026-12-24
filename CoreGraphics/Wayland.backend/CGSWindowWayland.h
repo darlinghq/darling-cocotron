@@ -103,6 +103,8 @@ typedef enum {
     CGPoint _subsurfaceGrab, _subsurfaceGrabOffset;
     // The offset in the parent's surface that was sent last.
     CGPoint _subsurfaceOffset;
+    // The place among the windows attached to the same one: above it when positive, below when negative.
+    double _subsurfaceOrder;
     // The window system's activation of the toplevel at the root of the tree, which subsurface windows share.
     BOOL _rootActivated;
     // A window of the Window Manager (not the UI layer's): the window it belongs to, and the strip above it that the
@@ -273,6 +275,12 @@ typedef enum {
 - (BOOL) continueSubsurfaceDragToPoint: (CGPoint) point onSurface: (struct wl_proxy *) surface;
 - (void) endSubsurfaceDrag;
 // The window whose title strip the surface is, for the pointer that is over it (nil when it is no title strip).
+- (CGFloat) titleStripHeight;
+- (CGSWindowWayland *) subsurfaceRoot;
+// Hit testing of the windows attached to this one, for the pointer (see CGSWindowWayland.m).
+- (void) commitSubsurfaceParent;
+- (CGPoint) offsetInSubsurfaceRoot;
+- (struct wl_proxy *) surfaceAtPoint: (CGPoint) point localPoint: (CGPoint *) local depth: (int) depth;
 - (BOOL) isTitleStripSurface: (struct wl_proxy *) surface;
 // The press or release of the left button on the title strip: the close box acts, the rest takes hold of the window.
 - (void) titleStripButtonPressed: (BOOL) pressed atPoint: (CGPoint) point;
