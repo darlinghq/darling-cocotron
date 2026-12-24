@@ -1,6 +1,7 @@
 # Copyright (C) 2026 Lubos Dolezel
 # Writes Assets.xcassets: sliced (stretchable) images, each of the nine regions a solid color of its own, and
-# images with lossy compression, which actool stores with 16 bits per pixel. The pixel formulas are also in
+# an image with lossy compression, which actool stores with 16 bits per pixel when it is the only one (two would
+# share a packed image, compressed as HEIC, which this reader does not decode). The pixel formulas are also in
 # tests/appkit-asset-catalog-slices.m.
 import json, os, struct, sys, zlib
 
@@ -57,5 +58,4 @@ sliced('BigNine', 300, 200, '9-part', {'mode': 'stretch', 'width': 200, 'height'
 def gradient(x, y):
     return ((x * 2) & 255, (y * 2) & 255, (x + y) & 255)
 
-imageset('Lossy', 32, 24, gradient, properties={'compression-type': 'lossy'})
-imageset('LossyBig', 128, 96, gradient, properties={'compression-type': 'lossy'})
+imageset('Lossy', 128, 96, gradient, properties={'compression-type': 'lossy'})

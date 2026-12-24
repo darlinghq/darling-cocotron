@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Lubos Dolezel
 //
 // Sliced images of an asset catalog (their size is the caps and the stretched piece, with cap insets and a resizing
-// mode) and images with lossy compression (16 bits per pixel). The fixture tests/fixtures/assetcatalog/
+// mode) and an image with lossy compression (16 bits per pixel). The fixture tests/fixtures/assetcatalog/
 // Assets-slices.car was compiled with actool (Xcode 26.5, --platform macosx --minimum-deployment-target 11.0)
 // from fixtures/assetcatalog/make-xcassets-slices.py. Passes on macOS 26.7.3 (x86_64), where the sizes, insets
 // and modes were observed.
@@ -119,8 +119,7 @@ int main(int argc, char **argv) {
     checkSliced(bundle, @"Across", NSMakeSize(26, 30), 0, 10, 0, 12, NSImageResizingModeStretch);
     checkSliced(bundle, @"Down", NSMakeSize(40, 20), 8, 0, 9, 0, NSImageResizingModeTile);
     checkSliced(bundle, @"BigNine", NSMakeSize(290, 195) , 20, 40, 25, 50, NSImageResizingModeStretch);
-    checkLossy(bundle, @"Lossy", 32, 24);
-    checkLossy(bundle, @"LossyBig", 128, 96);
+    checkLossy(bundle, @"Lossy", 128, 96);
 
     [[NSFileManager defaultManager] removeItemAtPath: dir error: NULL];
     if (failures == 0)
