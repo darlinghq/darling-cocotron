@@ -1107,17 +1107,6 @@ static BOOL paragraphContainsTextList(NSArray *lists, NSTextList *list) {
     return YES;
 }
 
-- (BOOL) readFromURL: (NSURL *) url
-             options: (NSDictionary *) options
-  documentAttributes: (NSDictionary **) attributes
-               error: (NSError **) error
-{
-    NSData *data = [NSData dataWithContentsOfURL: url options: 0 error: error];
-    if (data == nil)
-        return NO;
-    return [self readFromData: data options: options documentAttributes: attributes error: error];
-}
-
 - (BOOL) readFromFileURL: (NSURL *) url
                  options: (NSDictionary *) options
       documentAttributes: (NSDictionary **) attributes

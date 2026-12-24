@@ -312,10 +312,6 @@ typedef NS_ENUM(NSInteger, NSTextScalingType) {
               options: (NSDictionary *) options
    documentAttributes: (NSDictionary **) attributes
                 error: (NSError **) error;
-- (BOOL) readFromURL: (NSURL *) url
-             options: (NSDictionary *) options
-  documentAttributes: (NSDictionary **) attributes
-               error: (NSError **) error;
 - (BOOL) readFromFileURL: (NSURL *) url
                  options: (NSDictionary *) options
       documentAttributes: (NSDictionary **) attributes
