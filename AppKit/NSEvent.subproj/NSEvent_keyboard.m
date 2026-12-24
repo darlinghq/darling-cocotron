@@ -49,6 +49,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [super dealloc];
 }
 
+- (id) copyWithZone: (NSZone *) zone {
+    NSEvent_keyboard *copy = [super copyWithZone: zone];
+    [copy->_characters retain];
+    [copy->_charactersIgnoringModifiers retain];
+    return copy;
+}
+
 - (NSString *) characters {
     return _characters;
 }
