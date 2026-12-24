@@ -28,6 +28,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSInterfacePartDisabledAttributedString.h>
 #import <AppKit/NSAppearance.h>
 #import <AppKit/NSWindow.h>
+#include "darling-ustring.h"
 
 /* Whether the control being drawn takes the dark look: the drawing appearance (set from the view's effective
    appearance while it displays) is DarkAqua or one derived from it. */
@@ -827,7 +828,7 @@ static void NSAquaDrawProgressTrack(NSRect bar) {
        arrow=[[[class alloc] initWithMarlettCharacter:code] autorelease];
     */
     NSString *arrow =
-            vertical ? (upOrLeft ? @"▲" : @"▼") : (upOrLeft ? @"◀" : @"▶");
+            vertical ? (upOrLeft ? DARLING_USTR("▲") : DARLING_USTR("▼")) : (upOrLeft ? DARLING_USTR("◀") : DARLING_USTR("▶"));
 
     if (!NSIsEmptyRect(rect)) {
         NSSize arrowSize =

@@ -25,6 +25,7 @@
 #import <AppKit/NSDisplay.h>
 #import <AppKit/NSRichTextReader.h>
 #import <AppKit/NSTextAttachment.h>
+#include "darling-ustring.h"
 
 enum {
     STATE_SKIPLAST,
@@ -754,7 +755,7 @@ static inline void flushPreviousString(NSRichTextReader *self) {
                 if (_unicodeFallbackCount > 0)
                     _unicodeFallbackCount--; // but macOS keeps the symbol
                 if ([self currentDestination] == DESTINATION_STRING && !NSLocationInRange(position, _attachmentTail))
-                    [self appendStringWithCurrentAttributes: code == '_' ? @"\u2011" : @"\u00a0"]; // no-break hyphen, space
+                    [self appendStringWithCurrentAttributes: code == '_' ? DARLING_USTR("\u2011") : DARLING_USTR("\u00a0")]; // no-break hyphen, space
                 break;
             } else if (code == '\r' || code == '\n') {
                 /* "A carriage return (character value 13) or linefeed

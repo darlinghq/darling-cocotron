@@ -27,6 +27,7 @@
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSWindow.h>
 #import <Foundation/NSArray.h>
+#include "darling-ustring.h"
 
 // The class hierarchy, and the controller's delegate, popover and topBarMatrixView properties,
 // follow what macOS exposes (observed on macOS 26.7.3); the layout and the colors offered are
@@ -281,7 +282,7 @@ static NSColorList *gridColors(void)
     [view addSubview:_matrixView];
 
     _showColorsButton = [[NSButton alloc] initWithFrame:NSZeroRect];
-    [_showColorsButton setTitle:@"Show Colors…"];
+    [_showColorsButton setTitle:DARLING_USTR("Show Colors…")];
     [_showColorsButton setBezelStyle:NSBezelStyleRounded];
     [_showColorsButton setTarget:self];
     [_showColorsButton setAction:@selector(_showColors:)];

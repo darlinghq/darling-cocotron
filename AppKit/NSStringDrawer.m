@@ -27,6 +27,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSView.h>
 #import <AppKit/AKThreadShared.h>
 #import <ApplicationServices/ApplicationServices.h>
+#include "darling-ustring.h"
 
 const CGFloat NSStringDrawerLargeDimension = 1000000.;
 
@@ -443,7 +444,7 @@ __attribute__((visibility("hidden"))) NSAttributedString *NSStringDrawerEllipsiz
 
     // Get the attributes of the last character
     NSDictionary *attributes = [string attributesAtIndex:[string length] - 1 effectiveRange: NULL];
-    NSAttributedString *ellipsis = [[[NSAttributedString alloc] initWithString:@"…" attributes: attributes] autorelease];
+    NSAttributedString *ellipsis = [[[NSAttributedString alloc] initWithString:DARLING_USTR("…") attributes: attributes] autorelease];
 
     NSInteger left = 0;
     NSInteger right = [string length] + 1;
