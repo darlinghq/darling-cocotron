@@ -53,6 +53,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSArray *) subentities;
 - (NSDictionary *) userInfo;
 
+- (NSData *) versionHash;
+- (NSString *) versionHashModifier;
+- (void) setVersionHashModifier: (NSString *) modifier;
 - (void) setName: (NSString *) value;
 - (void) setAbstract: (BOOL) value;
 - (void) setManagedObjectClassName: (NSString *) value;

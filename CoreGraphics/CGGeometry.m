@@ -71,7 +71,7 @@ CGRect CGRectIntersection(CGRect rect0, CGRect rect1) {
 }
 
 CGRect CGRectIntegral(CGRect rect) {
-    if (!CGRectIsEmpty(rect)) {
+    if (!CGRectIsNull(rect) && (rect.size.width != 0 || rect.size.height != 0)) {
         CGFloat maxX = ceil(CGRectGetMaxX(rect));
         CGFloat maxY = ceil(CGRectGetMaxY(rect));
         rect.origin.x = floor(rect.origin.x);
@@ -286,7 +286,8 @@ CGRect CGRectOffset(CGRect rect, CGFloat dx, CGFloat dy) {
 }
 
 bool CGRectIsEmpty(CGRect rect) {
-    return ((rect.size.width == 0) && (rect.size.height == 0)) ? TRUE : FALSE;
+    // the null rectangle, or one without area
+    return CGRectIsNull(rect) || rect.size.width == 0 || rect.size.height == 0;
 }
 
 bool CGRectIntersectsRect(CGRect a, CGRect b) {

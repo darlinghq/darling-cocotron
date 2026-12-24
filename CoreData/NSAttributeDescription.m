@@ -45,8 +45,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _defaultValue = [[coder decodeObjectForKey: @"NSDefaultValue"] retain];
     _valueTransformerName =
             [[coder decodeObjectForKey: @"NSValueTransformerName"] retain];
-    if (_valueTransformerName != nil)
-        NSLog(@"UNIMPLEMENTED _valueTransformerName=%@", _valueTransformerName);
 
     return self;
 }
@@ -109,6 +107,26 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     value = [value retain];
     [_defaultValue release];
     _defaultValue = value;
+}
+
+- (NSString *) valueTransformerName {
+    return _valueTransformerName;
+}
+
+- (void) setValueTransformerName: (NSString *) value {
+    [self _checkMutable];
+
+    value = [value copy];
+    [_valueTransformerName release];
+    _valueTransformerName = value;
+}
+
+- (void) setAttributeValueClassName: (NSString *) value {
+    [self _checkMutable];
+
+    value = [value copy];
+    [_valueClassName release];
+    _valueClassName = value;
 }
 
 @end

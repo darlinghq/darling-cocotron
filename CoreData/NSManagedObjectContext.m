@@ -297,6 +297,7 @@ static void adoptChildSave(void *argument) {
     _objectIdToObject = NSCreateMapTable(NSObjectMapKeyCallBacks,
                                          NSObjectMapValueCallBacks, 0);
     _requestedProcessPendingChanges = NO;
+    _shouldDeleteInaccessibleFaults = YES;
     return self;
 }
 
@@ -362,6 +363,9 @@ static void adoptChildSave(void *argument) {
     [_pendingUpdated release];
     [_pendingDeleted release];
     [_mergePolicy release];
+    [_userInfo release];
+    [_transactionAuthor release];
+    [_queryGenerationToken release];
     [_lock release];
     NSFreeMapTable(_objectIdToObject);
     [super dealloc];
@@ -515,6 +519,99 @@ static void callInPool(void *argument) {
 
 - (NSString *) name {
     return _name;
+}
+
+- (NSMutableDictionary *) userInfo {
+    if (_userInfo == nil)
+        _userInfo = [[NSMutableDictionary alloc] init];
+    return _userInfo;
+}
+
+- (NSString *) transactionAuthor {
+    return _transactionAuthor;
+}
+
+- (void) setTransactionAuthor: (NSString *) value {
+    value = [value copy];
+    [_transactionAuthor release];
+    _transactionAuthor = value;
+}
+
+- (BOOL) shouldDeleteInaccessibleFaults {
+    return _shouldDeleteInaccessibleFaults;
+}
+
+- (void) setShouldDeleteInaccessibleFaults: (BOOL) value {
+    _shouldDeleteInaccessibleFaults = value;
+}
+
+- (NSQueryGenerationToken *) queryGenerationToken {
+    return _queryGenerationToken;
+}
+
+// Pinning needs a store that keeps generations (SQLite in WAL mode); Darling's stores do not, so a context
+// pinned to the current generation keeps reading the latest contents. nil unpins the context.
+- (BOOL) setQueryGenerationFromToken: (NSQueryGenerationToken *) generation error: (NSError **) error {
+    [generation retain];
+    [_queryGenerationToken release];
+    _queryGenerationToken = generation;
+    return YES;
+}
+
+// As documented: every registered object is refreshed, keeping its unsaved changes.
+- (void) refreshAllObjects {
+    for (NSManagedObject *object in [[_registeredObjects copy] autorelease])
+        [self refreshObject: object mergeChanges: YES];
+}
+
+// The registered object for the ID, or the object if the store has it. An ID the store does not know fails with
+// NSManagedObjectReferentialIntegrityError, as does a temporary ID of an object this context does not have.
+- (id) existingObjectWithID: (NSManagedObjectID *) objectID error: (NSError **) error {
+    NSManagedObject *object = [self objectRegisteredForID: objectID];
+    if (object != nil && ![_deletedObjects containsObject: object])
+        return object;
+    if (object == nil && ![objectID isTemporaryID]) {
+        if (_parentContext != nil && [_parentContext objectRegisteredForID: objectID] != nil)
+            return [self objectWithID: objectID];
+        id store = [[self _coordinator] _persistentStoreForObjectID: objectID];
+        if ([store respondsToSelector: @selector(cacheNodeForObjectID:)] && [store cacheNodeForObjectID: objectID] != nil)
+            return [self objectWithID: objectID];
+    }
+    if (error != NULL)
+        *error = [NSError errorWithDomain: NSCocoaErrorDomain code: NSManagedObjectReferentialIntegrityError userInfo: nil];
+    return nil;
+}
+
+// The changes are given as object IDs or their URI representations under the keys of a save notification; each
+// context merges them as it would merge a save notification of another context.
++ (void) mergeChangesFromRemoteContextSave: (NSDictionary *) changeNotificationData
+                              intoContexts: (NSArray *) contexts
+{
+    for (NSManagedObjectContext *context in contexts) {
+        NSPersistentStoreCoordinator *coordinator = [context _coordinator];
+        NSMutableDictionary *userInfo = [NSMutableDictionary dictionary];
+        for (NSString *key in changeNotificationData) {
+            NSMutableSet *ids = [NSMutableSet set];
+            for (id item in [changeNotificationData objectForKey: key]) {
+                NSManagedObjectID *objectID = item;
+                if ([item isKindOfClass: [NSURL class]])
+                    objectID = [coordinator managedObjectIDForURIRepresentation: item];
+                if ([objectID isKindOfClass: [NSManagedObjectID class]])
+                    [ids addObject: objectID];
+            }
+            [userInfo setObject: ids forKey: key];
+        }
+        NSNotification *note = [NSNotification notificationWithName: NSManagedObjectContextDidSaveNotification
+                                                              object: nil
+                                                            userInfo: userInfo];
+#if __BLOCKS__
+        if ([context concurrencyType] != NSConfinementConcurrencyType) {
+            [context performBlockAndWait: ^{ [context mergeChangesFromContextDidSaveNotification: note]; }];
+            continue;
+        }
+#endif
+        [context mergeChangesFromContextDidSaveNotification: note];
+    }
 }
 
 - (void) setName: (NSString *) value {
@@ -894,14 +991,102 @@ static void takeSnapshot(void *argument) {
     return predicate;
 }
 
+// The value of one entry of propertiesToFetch for a dictionary result: an attribute's value, or the object ID of a
+// to-one relationship's destination.
+static id fetchedPropertyValue(NSManagedObject *object, NSString *keyPath) {
+    id value = [object valueForKeyPath: keyPath];
+    return [value isKindOfClass: [NSManagedObject class]] ? [(NSManagedObject *) value objectID] : value;
+}
+
 - (NSArray *) executeFetchRequest: (NSFetchRequest *) fetchRequest
                             error: (NSError **) error
+{
+    NSFetchRequestResultType resultType = [fetchRequest resultType];
+    if (resultType == NSManagedObjectResultType)
+        return [self _executeObjectFetchRequest: fetchRequest error: error];
+    if (resultType != NSManagedObjectIDResultType && resultType != NSDictionaryResultType && resultType != NSCountResultType) {
+        if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSPersistentStoreOperationError userInfo:nil];
+        return nil;
+    }
+
+    // The other result types are made from the managed objects the request matches.
+    NSFetchRequest *objectRequest = [[fetchRequest copy] autorelease];
+    [objectRequest setResultType: NSManagedObjectResultType];
+    NSManagedObjectContext *source = self;
+    BOOL distinct = resultType == NSDictionaryResultType && [fetchRequest returnsDistinctResults];
+    if (resultType == NSDictionaryResultType) {
+        // As documented, dictionary results show the persistent store as it is, without the context's pending
+        // changes; and the offset and limit count distinct results.
+        if ([self _coordinator] != nil) {
+            source = [[[NSManagedObjectContext alloc] init] autorelease];
+            [source setPersistentStoreCoordinator: [self _coordinator]];
+        }
+        if (distinct) {
+            [objectRequest setFetchOffset: 0];
+            [objectRequest setFetchLimit: 0];
+        }
+    }
+    NSArray *objects = [source _executeObjectFetchRequest: objectRequest error: error];
+    if (objects == nil)
+        return nil;
+
+    if (resultType == NSCountResultType)
+        return [NSArray arrayWithObject: [NSNumber numberWithUnsignedInteger: [objects count]]];
+    if (resultType == NSManagedObjectIDResultType)
+        return [objects valueForKey: @"objectID"];
+
+    NSEntityDescription *entity = [objects count] ? [[objects objectAtIndex: 0] entity] : nil;
+    NSMutableArray *keyPaths = [NSMutableArray array];
+    NSArray *properties = [fetchRequest propertiesToFetch];
+    if (properties == nil)
+        // Without propertiesToFetch every attribute is fetched.
+        properties = entity ? [[entity attributesByName] allKeys] : [NSArray array];
+    for (id property in properties) {
+        if ([property isKindOfClass: [NSPropertyDescription class]])
+            [keyPaths addObject: [(NSPropertyDescription *) property name]];
+        else if ([property isKindOfClass: [NSString class]])
+            [keyPaths addObject: property];
+        else {
+            if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSPersistentStoreOperationError userInfo:nil];
+            return nil;
+        }
+    }
+
+    NSMutableArray *result = [NSMutableArray arrayWithCapacity: [objects count]];
+    NSMutableSet *seen = distinct ? [NSMutableSet set] : nil;
+    for (NSManagedObject *object in objects) {
+        NSMutableDictionary *row = [NSMutableDictionary dictionaryWithCapacity: [keyPaths count]];
+        for (NSString *keyPath in keyPaths) {
+            id value = fetchedPropertyValue(object, keyPath);
+            // A nil value leaves its key out.
+            if (value != nil && value != [NSNull null])
+                [row setObject: value forKey: keyPath];
+        }
+        if (seen != nil) {
+            if ([seen containsObject: row])
+                continue;
+            [seen addObject: row];
+        }
+        [result addObject: row];
+    }
+    if (distinct) {
+        NSUInteger offset = [fetchRequest fetchOffset], limit = [fetchRequest fetchLimit];
+        [result removeObjectsInRange: NSMakeRange(0, MIN(offset, [result count]))];
+        if (limit > 0 && [result count] > limit)
+            [result removeObjectsInRange: NSMakeRange(limit, [result count] - limit)];
+    }
+    return result;
+}
+
+- (NSArray *) _executeObjectFetchRequest: (NSFetchRequest *) fetchRequest
+                                   error: (NSError **) error
 {
     NSEntityDescription *requestedEntity = [fetchRequest _entityIfKnown];
     if (!requestedEntity) requestedEntity = [[[[self _coordinator] managedObjectModel] entitiesByName] objectForKey:[fetchRequest entityName]];
     BOOL supported = requestedEntity && [[[[self _coordinator] managedObjectModel] entities] containsObject:requestedEntity] &&
-        [fetchRequest resultType] == NSManagedObjectResultType &&
-        [fetchRequest includesPendingChanges] && ![fetchRequest returnsDistinctResults] && ![[fetchRequest propertiesToFetch] count] && ![[fetchRequest relationshipKeyPathsForPrefetching] count];
+        // As documented, propertiesToFetch and returnsDistinctResults apply to dictionary results only, and prefetching
+        // relationships only saves faulting later: for managed objects all three leave the result as it is.
+        [fetchRequest includesPendingChanges];
     for (NSSortDescriptor *descriptor in [fetchRequest sortDescriptors]) {
         NSAttributeDescription *attribute = [[requestedEntity attributesByName] objectForKey:[descriptor key]];
         NSAttributeType type = [attribute attributeType];
@@ -1031,7 +1216,7 @@ static void takeSnapshot(void *argument) {
 - (NSUInteger) countForFetchRequest: (NSFetchRequest *) request
                               error: (NSError **) error
 {
-    NSArray *result = [self executeFetchRequest:request error:error];
+    NSArray *result = [self _executeObjectFetchRequest:request error:error];
     return result ? [result count] : NSNotFound;
 }
 
@@ -1167,12 +1352,27 @@ static void takeSnapshot(void *argument) {
 - (void) deleteObject: (NSManagedObject *) object {
     if ([object managedObjectContext] != self)
         [NSException raise:NSInvalidArgumentException format:@"The object belongs to another context."];
+    if ([_deletedObjects containsObject:object])
+        return;
+    // The delete rules, as documented: nullify clears the relationship (and so the inverse); cascade deletes the
+    // destination objects too; deny and no action leave the relationship and its destination objects as they are
+    // (the documented refusal of a denied deletion belongs to validation when saving, which this context doesn't
+    // run yet).
+    NSMutableArray *cascade = [NSMutableArray array];
     for (NSRelationshipDescription *relationship in [[[object entity] relationshipsByName] allValues]) {
-        if ([relationship deleteRule] != NSNullifyDeleteRule)
-            [NSException raise:NSInvalidArgumentException format:@"Unsupported delete rule."];
+        NSDeleteRule rule = [relationship deleteRule];
+        if (rule == NSDenyDeleteRule || rule == NSNoActionDeleteRule)
+            continue;
+        id value = [object valueForKey:[relationship name]];
+        if (rule == NSCascadeDeleteRule) {
+            if ([relationship isToMany]) [cascade addObjectsFromArray:[value allObjects]];
+            else if (value) [cascade addObject:value];
+        }
         [object setValue:([relationship isToMany] ? (id)[NSSet set] : nil) forKey:[relationship name]];
     }
     [self _markDeleted:object];
+    for (NSManagedObject *destination in cascade)
+        [self deleteObject:destination];
     [self _registerUndoWithSelector: @selector(undoDelete:) object: object];
 }
 
@@ -1593,6 +1793,35 @@ static void takeSnapshot(void *argument) {
 
 - (void) objectDidEndEditing: (id) editor {
     NSUnimplementedMethod();
+}
+
+@end
+
+@implementation NSQueryGenerationToken
+
++ (NSQueryGenerationToken *) currentQueryGenerationToken {
+    static NSQueryGenerationToken *current;
+    @synchronized (self) {
+        if (current == nil)
+            current = [[NSQueryGenerationToken alloc] init];
+    }
+    return current;
+}
+
++ (BOOL) supportsSecureCoding {
+    return YES;
+}
+
+- (id) copyWithZone: (NSZone *) zone {
+    return [self retain];
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+}
+
+- (id) initWithCoder: (NSCoder *) coder {
+    [self release];
+    return [[NSQueryGenerationToken currentQueryGenerationToken] retain];
 }
 
 @end

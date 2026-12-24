@@ -10,7 +10,9 @@
 // the time; with another client active, that must leave the input focus with
 // the other client. Needs a window server and a focus-granting window manager
 // (DARLING_APPKIT_BACKEND=x11 on Xvfb with xfwm4, or DARLING_APPKIT_BACKEND=wayland
-// in a compositor with a seat).
+// in a compositor with a seat). All combinations take about five minutes. A run cut short by a timeout on the
+// darling launcher goes on in the guest and keeps taking the activation from whatever runs next on the display:
+// give it the time, or run "darling shutdown" after cutting it short.
 //
 //   appkit-inactive-app-orders-windows                  all combinations (24 runs)
 //   appkit-inactive-app-orders-windows bg <policy> <when> <call> <secs> <kind>

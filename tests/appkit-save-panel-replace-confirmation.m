@@ -6,6 +6,7 @@
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 @interface NSSavePanel (Confirming)
 - (void) ok: (id) sender;
@@ -142,9 +143,13 @@ int main(void) {
         [manager createDirectoryAtPath: [directory stringByAppendingPathComponent: @"folder"]
            withIntermediateDirectories: NO attributes: nil error: NULL];
         [[NSData data] writeToFile: [directory stringByAppendingPathComponent: @"a.txt"] atomically: NO];
+        if (symlink("nowhere", [[directory stringByAppendingPathComponent: @"dangling.txt"] fileSystemRepresentation]) != 0)
+            return 2;
 
         run(directory, @"a.txt", nil, @"Cancel", nil);
         run(directory, @"a.txt", nil, @"Replace", @"a.txt");
+        run(directory, @"dangling.txt", nil, @"Cancel", nil);
+        run(directory, @"dangling.txt", nil, @"Replace", @"dangling.txt");
         run(directory, @"a", @[ @"txt" ], @"Cancel", nil);
         run(directory, @"a", @[ @"txt" ], @"Replace", @"a.txt");
         run(directory, @"a.txt", nil, @"Return", nil);
