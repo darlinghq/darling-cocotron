@@ -38,6 +38,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #include "darling-ustring.h"
 
 static const char skipsReplaceConfirmationKey;
+static const char replaceSheetDelegateKey;
 
 // UTType; Darling's UTType may not implement it.
 @interface NSObject (NSSavePanelContentTypes)
@@ -50,6 +51,8 @@ static const char skipsReplaceConfirmationKey;
 - (void) _endWithCode: (NSModalResponse) code;
 - (void) _centerOnScreen;
 - (void) _setConfirmsReplacement: (BOOL) flag;
+- (BOOL) _shouldConfirmReplacingPath: (NSString *) path;
+- (BOOL) _confirmReplacingModal: (NSString *) path;
 - (void) _acceptSavePath: (NSString *) path;
 @end
 
@@ -436,11 +439,15 @@ static NSString *extensionForAllowedType(NSString *type) {
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
-// QUIRK: before a save panel takes the name of an existing file or folder it asks in a sheet whether to replace
-// it: Cancel is the default button and keeps the panel up, Replace (Command-R) goes on, and the delegate's
-// panel:validateURL:error: is asked after that. Evidence: black-box observation on macOS 10.14.4 (tier 2).
-// Test: appkit-save-panel-replace-confirmation.m
-- (void) _confirmReplacing: (NSString *) path {
+// The link itself is looked at, so a dangling symbolic link counts as taken.
+- (BOOL) _shouldConfirmReplacingPath: (NSString *) path {
+    return objc_getAssociatedObject(self, &skipsReplaceConfirmationKey) == nil &&
+           [[NSFileManager defaultManager] attributesOfItemAtPath: path error: NULL] != nil;
+}
+
+- (NSAlert *) _replaceAlertForPath: (NSString *) path
+                     replaceButton: (NSButton **) replaceButton
+{
     NSBundle *bundle = [NSBundle bundleForClass: [NSSavePanel class]];
     NSFileManager *manager = [NSFileManager defaultManager];
     NSAlert *alert = [[[NSAlert alloc] init] autorelease];
@@ -461,6 +468,21 @@ static NSString *extensionForAllowedType(NSString *type) {
     // Return answers Cancel: the alert makes the button with that key its default one
     [replace setKeyEquivalent: @""];
     [cancel setKeyEquivalent: @"\r"];
+    id escape = [[[_NSSavePanelReplaceSheetDelegate alloc] initWithCancelButton: cancel] autorelease];
+    objc_setAssociatedObject([alert window], &replaceSheetDelegateKey, escape, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [[alert window] setDelegate: escape];
+    if (replaceButton != NULL)
+        *replaceButton = replace;
+    return alert;
+}
+
+// QUIRK: before a save panel takes the name of an existing file or folder it asks in a sheet whether to replace
+// it: Cancel is the default button and keeps the panel up, Replace (Command-R) goes on, and the delegate's
+// panel:validateURL:error: is asked after that. Evidence: black-box observation on macOS 10.14.4 (tier 2).
+// Test: appkit-save-panel-replace-confirmation.m
+- (void) _confirmReplacing: (NSString *) path {
+    NSButton *replace = nil;
+    NSAlert *alert = [self _replaceAlertForPath: path replaceButton: &replace];
     [alert beginSheetModalForWindow: self
                       modalDelegate: self
                      didEndSelector: @selector(_replaceSheetDidEnd:returnCode:contextInfo:)
@@ -468,9 +490,15 @@ static NSString *extensionForAllowedType(NSString *type) {
     // set now: making Cancel the default button takes the key of the first one
     [replace setKeyEquivalent: @"r"];
     [replace setKeyEquivalentModifierMask: NSCommandKeyMask];
-    id escape = [[[_NSSavePanelReplaceSheetDelegate alloc] initWithCancelButton: cancel] autorelease];
-    objc_setAssociatedObject([alert window], &skipsReplaceConfirmationKey, escape, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [[alert window] setDelegate: escape];
+}
+
+// Modal form used after a desktop portal dialog returns a name whose added extension is already taken.
+- (BOOL) _confirmReplacingModal: (NSString *) path {
+    NSButton *replace = nil;
+    NSAlert *alert = [self _replaceAlertForPath: path replaceButton: &replace];
+    [replace setKeyEquivalent: @"r"];
+    [replace setKeyEquivalentModifierMask: NSCommandKeyMask];
+    return [alert runModal] == NSAlertFirstButtonReturn;
 }
 
 - (void) _replaceSheetDidEnd: (NSAlert *) alert
@@ -532,8 +560,7 @@ static NSString *extensionForAllowedType(NSString *type) {
         NSString *target = [[path stringByDeletingLastPathComponent]
                 stringByAppendingPathComponent:
                         [self _nameWithAllowedExtension: [path lastPathComponent]]];
-        if (objc_getAssociatedObject(self, &skipsReplaceConfirmationKey) == nil &&
-            [[NSFileManager defaultManager] fileExistsAtPath: target])
+        if ([self _shouldConfirmReplacingPath: target])
             [self _confirmReplacing: target];
         else
             [self _acceptSavePath: target];
