@@ -542,6 +542,51 @@ static BOOL appendLZFSE(NSMutableData *output, Span input, size_t expected) {
     return produced > 0;
 }
 
+// The LZVN or LZFSE stream of a deepmap2 rendition, which holds expected bytes. A small image's stream is
+// bare LZVN, without the block header that names the two sizes, so one is put around it.
+static BOOL appendDeepmapStream(NSMutableData *output, Span stream, size_t expected) {
+    if (stream.length >= 4 && memcmp(stream.bytes, "bvx", 3) == 0)
+        return appendLZFSE(output, stream, expected);
+    if (expected == 0 || expected > (size_t) MaxImageSide * MaxImageSide * 4 || stream.length > UINT32_MAX)
+        return NO;
+    uint32_t sizes[2] = { (uint32_t) expected, (uint32_t) stream.length };
+    uint8_t header[12] = { 'b', 'v', 'x', 'n' };
+    for (int i = 0; i < 8; i++)
+        header[4 + i] = sizes[i / 4] >> (8 * (i % 4));
+    NSMutableData *block = [NSMutableData dataWithBytes: header length: sizeof(header)];
+    [block appendBytes: stream.bytes length: stream.length];
+    [block appendBytes: "bvx$" length: 4];
+    Span wrapped = { [block bytes], [block length] };
+    size_t start = [output length];
+    return appendLZFSE(output, wrapped, expected) && [output length] - start == expected;
+}
+
+// The deepmap2 form for an image of few colors (mode 4): after the image size come the number of colors and
+// the bytes of each (16 bits each), the colors, the length of the stream and the stream of one index per pixel.
+static NSMutableData *decodeDeepmapPalette(Span body, size_t pixelSize, uint32_t width, uint32_t height) {
+    size_t colors = body.bytes[28] | (body.bytes[29] << 8);
+    size_t colorSize = body.bytes[30] | (body.bytes[31] << 8);
+    Span palette, length, stream;
+    if (colorSize != pixelSize || colors == 0 || colors > 256 ||
+        !spanWithin(body, 32, colors * colorSize, &palette) ||
+        !spanWithin(body, 32 + palette.length, 4, &length) ||
+        !spanWithin(body, 36 + palette.length, le32(length.bytes), &stream))
+        return nil;
+    size_t count = (size_t) width * height;
+    NSMutableData *indices = [NSMutableData data];
+    if (!appendDeepmapStream(indices, stream, count) || [indices length] != count)
+        return nil;
+    NSMutableData *pixels = [NSMutableData dataWithLength: count * pixelSize];
+    const uint8_t *index = [indices bytes];
+    uint8_t *out = [pixels mutableBytes];
+    for (size_t i = 0; i < count; i++) {
+        if (index[i] >= colors)
+            return nil;
+        memcpy(out + i * pixelSize, palette.bytes + index[i] * colorSize, pixelSize);
+    }
+    return pixels;
+}
+
 // The pixels of a bitmap rendition, rows top first, and their stride; nil if
 // the rendition is not a bitmap this reader understands.
 static NSData *decodeBitmapPixels(Span rendition, size_t *strideOut) {
@@ -590,13 +635,18 @@ static NSData *decodeBitmapPixels(Span rendition, size_t *strideOut) {
         if (body.length < 32 || memcmp(body.bytes + 16, "dmp2", 4) != 0)
             return nil;
         uint32_t payloadLen = le32(body.bytes + 28);
-        Span stream;
-        if (!spanWithin(body, 32, payloadLen, &stream))
+        Span stream = { NULL, 0 };
+        if (body.bytes[20] == 4)
+            pixels = decodeDeepmapPalette(body, pixelSize, width, height);
+        else if (!spanWithin(body, 32, payloadLen, &stream))
             return nil;
         if (body.bytes[20] == 2 && pixelSize == 2) {
             size_t planeBound = (size_t) width * height * 4 + height + 4096;
             NSMutableData *raw = [NSMutableData data];
-            if (!appendLZFSE(raw, stream, planeBound) || [raw length] < (size_t) width * height)
+            // A bare stream holds three bytes per pixel and one per row.
+            size_t planes = stream.length >= 3 && memcmp(stream.bytes, "bvx", 3) == 0
+                                    ? planeBound : (size_t) width * height * 3 + height;
+            if (!appendDeepmapStream(raw, stream, planes) || [raw length] < (size_t) width * height)
                 return nil;
             // Only the alpha plane, the first, is read. The planes after it hold the grey of the pixels, which
             // are all zero for black images (the template images this form is used for); a catalog with grey
@@ -612,7 +662,7 @@ static NSData *decodeBitmapPixels(Span rendition, size_t *strideOut) {
                 out[i * 2] = 0;
                 out[i * 2 + 1] = alpha[i];
             }
-        } else {
+        } else if (body.bytes[20] != 4) {
             pixels = [NSMutableData data];
             if (!appendLZFSE(pixels, stream, bound))
                 return nil;
