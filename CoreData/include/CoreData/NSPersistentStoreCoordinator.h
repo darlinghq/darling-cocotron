@@ -49,7 +49,10 @@ COREDATA_EXPORT NSString *const NSPersistentStoreTimeoutOption;
     NSLock *_lock;
     NSManagedObjectModel *_model;
     NSMutableArray *_stores;
+    NSString *_name;
 }
+
+@property(nullable, copy) NSString *name;
 
 + (NSDictionary *) registeredStoreTypes;
 + (void) registerStoreClass: (Class) storeClass

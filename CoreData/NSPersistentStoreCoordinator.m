@@ -93,7 +93,26 @@ static NSMutableDictionary *_storeTypes = nil;
     [_lock release];
     [_model release];
     [_stores release];
+    [_name release];
     [super dealloc];
+}
+
+- (NSString *) name {
+    NSString *result;
+    @synchronized (self) {
+        result = [_name retain];
+    }
+    return [result autorelease];
+}
+
+- (void) setName: (NSString *) value {
+    NSString *copied = [value copy];
+    NSString *old;
+    @synchronized (self) {
+        old = _name;
+        _name = copied;
+    }
+    [old release];
 }
 
 - (NSManagedObjectModel *) managedObjectModel {
