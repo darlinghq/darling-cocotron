@@ -44,12 +44,15 @@
 #endif
 #include <math.h>
 
-// Xlib is the host's, which passes the arguments after the eighth in 8-byte stack slots (AAPCS64), while this code
-// packs two 4-byte ones into one slot (Apple arm64). The host then read the last argument of XCreateImage()
-// (bytes_per_line) and of XPutImage() (height) from the wrong word. Arguments of 8 bytes lie the same in both,
-// so these two calls declare their last arguments as long.
 static BOOL X11HasWindowManager(Display* display);
 
+// Arguments after the eighth go on the stack. The Apple arm64 convention this code is compiled with packs two 4-byte
+// ones into one 8-byte slot, while the Linux AAPCS64 gives each its own slot. On an arm64 Linux host this code calls the
+// host's Xlib directly, which then reads the last argument of XCreateImage() (bytes_per_line) and of XPutImage()
+// (height) from the wrong word, so there these two calls declare their last two arguments as long, which lie the same
+// in both. Everywhere else the real prototypes are used: on x86_64 and i386, and for arm64 code that mldr runs on an
+// x86_64 host, whose host-library bridge reads the arguments by the Apple convention.
+#if defined(__arm64__) && defined(DARLING_HOST_XLIB_AAPCS64)
 static XImage* createImage(Display* display, Visual* visual, unsigned depth, char* data, unsigned width,
 	unsigned height, size_t rowBytes)
 {
@@ -63,6 +66,19 @@ static void putImage(Display* display, Window window, GC gc, XImage* image, CGRe
 	((Call) XPutImage)(display, window, gc, image, (int) part.origin.x, (int) part.origin.y, (int) part.origin.x,
 		(int) part.origin.y, (unsigned long) part.size.width, (unsigned long) part.size.height);
 }
+#else
+static XImage* createImage(Display* display, Visual* visual, unsigned depth, char* data, unsigned width,
+	unsigned height, size_t rowBytes)
+{
+	return XCreateImage(display, visual, depth, ZPixmap, 0, data, width, height, 32, (int) rowBytes);
+}
+
+static void putImage(Display* display, Window window, GC gc, XImage* image, CGRect part)
+{
+	XPutImage(display, window, gc, image, (int) part.origin.x, (int) part.origin.y, (int) part.origin.x,
+		(int) part.origin.y, (unsigned) part.size.width, (unsigned) part.size.height);
+}
+#endif
 
 // X11's stacking requests need both windows mapped, which is the only precondition
 // XConfigureWindow() does not check for us.
