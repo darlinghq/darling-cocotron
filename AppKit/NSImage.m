@@ -346,6 +346,7 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
 @interface NSImage ()
 - (BOOL) _hasAppearanceVariants;
 - (NSArray *) _representationsForCurrentAppearance;
+- (BOOL) _hasResolutionVariantsOnly;
 + (NSImage *) _drawnTemplateNamed: (NSString *) name;
 - (NSDictionary *) _scaleHint: (CGFloat) scale;
 - (BOOL) _focusBitmapHasNoAlphaForOldPrograms;
@@ -1233,7 +1234,8 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
                                                       size: (NSSize) size
 {
     // A catalog image with appearance variants: the variant, and of it the scale, that suits the destination.
-    if ([self _hasAppearanceVariants])
+    // Likewise for representations that differ only in resolution, where the points do not tell them apart.
+    if ([self _hasAppearanceVariants] || [self _hasResolutionVariantsOnly])
         return [self bestRepresentationForRect: NSMakeRect(0, 0, ABS(size.width), ABS(size.height))
                                        context: nil
                                          hints: nil];
@@ -1414,6 +1416,21 @@ static BOOL appearanceIsDark(NSAppearance *appearance) {
         if (objc_getAssociatedObject(rep, &catalogAppearanceKey) != nil)
             return YES;
     return NO;
+}
+
+// Whether there are several bitmaps of one point size and different numbers of pixels, and nothing else to draw.
+- (BOOL) _hasResolutionVariantsOnly {
+    NSArray *representations = [self _drawableRepresentations];
+    if ([representations count] < 2)
+        return NO;
+    NSImageRep *first = [representations objectAtIndex: 0];
+    BOOL differ = NO;
+    for (NSImageRep *rep in representations) {
+        if (![rep isKindOfClass: [NSBitmapImageRep class]] || !NSEqualSizes([rep size], [first size]))
+            return NO;
+        differ = differ || [rep pixelsWide] != [first pixelsWide];
+    }
+    return differ;
 }
 
 // The representations without the ones that are for another appearance than the current one.
