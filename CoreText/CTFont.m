@@ -1607,6 +1607,14 @@ CGFloat CTFontGetAscent(CTFontRef self) {
     return [ktFont(self) ascender];
 }
 
+// Not documented (SPI). Evidence: black-box observation on macOS 15.8.3 and 26.7.3 (tier 2): the ascent for 495 of 526
+// and 497 of 528 available fonts, 0 for a NULL font (26.7.3 only). Difference: for the others, such as Helvetica and
+// Palatino, macOS adds a fifth of ascent plus descent. All of those have a line gap of 0, but so have many fonts without
+// the addition; what selects them is not known, so it is left out here. Test: tests/coretext-font-descriptor-names.m
+CGFloat CTFontGetDefaultAscent(CTFontRef font) {
+    return CTFontGetAscent(font);
+}
+
 CGFloat CTFontGetDescent(CTFontRef self) {
     return [ktFont(self) descender];
 }

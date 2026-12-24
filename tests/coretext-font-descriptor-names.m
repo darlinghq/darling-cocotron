@@ -7,6 +7,7 @@
 #include <stdio.h>
 
 extern CFStringRef CTFontDescriptorCopyName(CTFontDescriptorRef descriptor, CFStringRef nameKey);
+extern CGFloat CTFontGetDefaultAscent(CTFontRef font);
 extern CFStringRef CTFontCopyStringForGlyph(CTFontRef font, CGGlyph glyph);
 
 static int failures;
@@ -55,6 +56,13 @@ int main(void)
             expect("a glyph", CTFontCopyStringForGlyph(font, glyphs[i]), [NSString stringWithCharacters:&characters[i] length:1]);
         expect("glyph 0", CTFontCopyStringForGlyph(font, 0), @"");
         expect("a glyph the font does not have", CTFontCopyStringForGlyph(font, 65000), @"");
+        // Menlo is one of the fonts for which macOS adds nothing
+        CTFontRef menlo = CTFontCreateWithName(CFSTR("Menlo-Regular"), 12, NULL);
+        if (CTFontGetAscent(menlo) <= 0 || CTFontGetDefaultAscent(menlo) != CTFontGetAscent(menlo) || CTFontGetDefaultAscent(NULL) != 0) {
+            printf("FAIL: the default ascent of Menlo or of a NULL font\n");
+            failures++;
+        }
+        CFRelease(menlo);
         CFRelease(descriptor);
         CFRelease(font);
         if (failures == 0)
