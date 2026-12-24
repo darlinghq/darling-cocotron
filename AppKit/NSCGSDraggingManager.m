@@ -24,6 +24,7 @@
 #import <AppKit/NSDisplay.h>
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSImage.h>
+#import <AppKit/NSScreen.h>
 #import <AppKit/NSWindow.h>
 #import <CoreGraphics/CGSDrag.h>
 #import <Foundation/NSDate.h>

@@ -450,6 +450,20 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
     return NSDefaultMallocZone();
 }
 
+// Private AppKit class method that WebKit sends with every mouse event it handles: whether the event opens a context
+// menu. Same answers as macOS 26.7.3 (black box): 1 (a context menu) for a right mouse down and for a left mouse down
+// with Control held, whatever other modifiers are held too; 0 (none) for any other event, and for nil.
++ (NSInteger) menuTypeForEvent: (NSEvent *) event {
+    switch ([event type]) {
+    case NSEventTypeRightMouseDown:
+        return 1;
+    case NSEventTypeLeftMouseDown:
+        return ([event modifierFlags] & NSEventModifierFlagControl) ? 1 : 0;
+    default:
+        return 0;
+    }
+}
+
 // Private AppKit class method that Print Center calls. Apple documents nothing
 // about it, so this cannot honour it: it accepts the call and does nothing,
 // which keeps the app running. Cocotron has no sideband menu updaters whose

@@ -2118,6 +2118,14 @@ static CFTimeInterval layerTimeFromAbsolute(CALayer *layer, CFTimeInterval time)
         [NS_EXTRA(CALayer, self)->_delegate drawLayer: self inContext: context];
 }
 
+// Private method that WebKit sends while a layer draws, for the region of the layer being drawn; without one it draws
+// the whole clip of the context. Cocotron redraws a layer completely, so there is no smaller region: NULL, which is
+// also what macOS 26.7.3 answers for a layer outside drawing and for one drawn with -display outside a window (black
+// box).
+- (void *) regionBeingDrawn {
+    return NULL;
+}
+
 - (BOOL) needsDisplay {
     return NS_EXTRA(CALayer, self)->_needsDisplay;
 }

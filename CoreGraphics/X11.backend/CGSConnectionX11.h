@@ -119,7 +119,6 @@
 	Cursor _appliedCursor;
 	BOOL _appliedUndefine;
 	Window _appliedUnderPointer;
-	BOOL _appliedUnderPointerBelongs;
 }
 
 -(instancetype) initWithConnectionID:(CGSConnectionID)connId;
@@ -148,6 +147,7 @@
 // selected cursor. Main thread.
 -(void) _applyCursor;
 -(NSArray<NSDictionary*>*) copyWindowDescriptions;
+-(void) _addWindowDescriptionsTo:(NSMutableArray<NSDictionary*>*) result;
 // The toplevel windows of the UI layer.
 -(NSArray<CGSWindowX11*>*) _toplevelWindows;
 // The toplevel window that has this X window, nil when none.

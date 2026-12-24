@@ -12,6 +12,7 @@
 #include <CoreGraphics/CoreGraphicsPrivate.h>
 #include <CoreGraphics/CGSServerSPI.h>
 #include <objc/runtime.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,6 +32,12 @@ static CGError recordDrawImage(id window, SEL selector, CGImageRef image, CGPoin
     drawnHeight = CGImageGetHeight(image);
     drawnOrigin = origin;
     return ((CGError (*)(id, SEL, CGImageRef, CGPoint)) originalDrawImage)(window, selector, image, origin);
+}
+
+// Whether offset is that of a 320x200 screen, with y up, at the middle of the window at.
+static int centredOffset(CGRect at, CGRect real, CGPoint offset) {
+    CGFloat x = floor(CGRectGetMidX(at) - 160), y = floor(CGRectGetMidY(at) - 100);
+    return offset.x == x - real.origin.x && offset.y == real.origin.y + real.size.height - (y + 200);
 }
 
 int main(void) {
@@ -102,6 +109,13 @@ int main(void) {
     spin(0.5);
     CHECK(31, drawnWidth == 320 && drawnHeight == 200 && drawnOrigin.x == 0 && drawnOrigin.y == 0);
 
+    // the other windows of the process are placed from the middle of the window: the offset for frames with y up
+    CGPoint offset = CGPointZero;
+    CGRect at;
+    CHECK(32, CGSGetWindowBounds(cid, wid, &at) == kCGErrorSuccess);
+    CHECK(33, _CGSDisplayGetLogicalFrameOffset(display, &offset) == kCGErrorSuccess);
+    CHECK(34, centredOffset(at, real, offset));
+
     // the pointer: a point of the screen is the same point when it is read back
     if (CGWarpMouseCursorPosition(CGPointMake(15, 25)) == kCGErrorSuccess) {
         spin(0.3);
@@ -122,6 +136,10 @@ int main(void) {
     CHECK(24, _CGSDisplaySetScreenWindowScale(display, 2) == kCGErrorSuccess);
     CHECK(25, CGDisplayPixelsWide(display) == 320 && CGDisplayPixelsHigh(display) == 200);
     spin(0.5);
+    // the screen is then in the middle of the window, at its own size
+    CHECK(35, CGSGetWindowBounds(cid, wid, &at) == kCGErrorSuccess);
+    CHECK(36, _CGSDisplayGetLogicalFrameOffset(display, &offset) == kCGErrorSuccess);
+    CHECK(37, centredOffset(at, real, offset));
     shown = _CGSWindowCopyContents(cid, wid);
     CHECK(26, shown != NULL && CGImageGetWidth(shown) >= 640 && CGImageGetHeight(shown) >= 400);
     iw = CGImageGetWidth(shown);
@@ -151,6 +169,7 @@ int main(void) {
     // the displays of the window system come back
     CHECK(19, _CGSDisplaySetScreenWindow(display, cid, 0, CGSizeZero) == kCGErrorSuccess);
     CHECK(20, CGRectEqualToRect(CGDisplayBounds(display), real));
+    CHECK(38, _CGSDisplayGetLogicalFrameOffset(display, &offset) == kCGErrorNoneAvailable);
     method_setImplementation(drawImage, originalDrawImage);
     CGSReleaseWindow(cid, wid);
     printf("PASS\n");

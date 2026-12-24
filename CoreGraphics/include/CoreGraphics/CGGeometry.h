@@ -109,8 +109,8 @@ bool CGPointMakeWithDictionaryRepresentation(CFDictionaryRef dict,
                                              CGPoint *point);
 
 CFDictionaryRef CGSizeCreateDictionaryRepresentation(CGSize size);
-bool CGSizetMakeWithDictionaryRepresentation(CFDictionaryRef dict,
-                                             CGSize *size);
+bool CGSizeMakeWithDictionaryRepresentation(CFDictionaryRef dict,
+                                            CGSize *size);
 
 CFDictionaryRef CGRectCreateDictionaryRepresentation(CGRect rect);
 bool CGRectMakeWithDictionaryRepresentation(CFDictionaryRef dict, CGRect *rect);

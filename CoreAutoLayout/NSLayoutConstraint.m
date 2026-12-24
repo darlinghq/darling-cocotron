@@ -27,6 +27,15 @@
 #import <Foundation/NSException.h>
 #import <Foundation/NSValue.h>
 
+@class NSView;
+
+@interface NSObject (NSLayoutItem)
+- (NSView *) superview;
+- (NSView *) owningView;
+- (void) addConstraint: (NSLayoutConstraint *) constraint;
+- (void) removeConstraint: (NSLayoutConstraint *) constraint;
+@end
+
 // The container that holds an item: a view's superview, or a layout guide's
 // owning view. CoreAutoLayout sits below AppKit, so the items are asked through
 // the selectors of the layout-item protocol instead of through AppKit's classes.
@@ -77,15 +86,8 @@ static BOOL _NSLayoutItemIsLegal(id item)
         [NSException raise:NSInvalidArgumentException
                     format:@"A layout constraint relates views and layout guides; %@ is neither", !_NSLayoutItemIsLegal(view1) ? view1 : view2];
 
-    NSLayoutConstraint *constraint = [[self alloc] init];
-    NS_EXTRA(NSLayoutConstraint, constraint)->_firstItem = view1;
-    NS_EXTRA(NSLayoutConstraint, constraint)->_firstAttribute = attr1;
-    NS_EXTRA(NSLayoutConstraint, constraint)->_relation = relation;
-    NS_EXTRA(NSLayoutConstraint, constraint)->_secondItem = view2;
-    NS_EXTRA(NSLayoutConstraint, constraint)->_secondAttribute = attr2;
-    NS_EXTRA(NSLayoutConstraint, constraint)->_multiplier = multiplier;
-    NS_EXTRA(NSLayoutConstraint, constraint)->_constant = c;
-    return [constraint autorelease];
+    return [[[self alloc] _initWithItem:view1 attribute:attr1 relatedBy:relation toItem:view2 attribute:attr2
+                             multiplier:multiplier constant:c solverItem:nil solverAttribute:NSLayoutAttributeNotAnAttribute] autorelease];
 }
 
 + (void)activateConstraints:(NSArray *)constraints
@@ -105,6 +107,34 @@ static BOOL _NSLayoutItemIsLegal(id item)
     if ((self = [super init])) {
         NS_EXTRA(NSLayoutConstraint, self)->_multiplier = 1;
         NS_EXTRA(NSLayoutConstraint, self)->_priority = NSLayoutPriorityRequired;
+        NS_EXTRA(NSLayoutConstraint, self)->_tierWeight = 1.0;
+    }
+    return self;
+}
+
+- (instancetype)_initWithItem:(id)item
+                    attribute:(NSLayoutAttribute)attribute
+                    relatedBy:(NSLayoutRelation)relation
+                       toItem:(id)secondItem
+                    attribute:(NSLayoutAttribute)secondAttribute
+                   multiplier:(CGFloat)multiplier
+                     constant:(CGFloat)constant
+                   solverItem:(id)solverItem
+              solverAttribute:(NSLayoutAttribute)solverAttribute
+{
+    if ((self = [self init])) {
+        NS_EXTRA(NSLayoutConstraint, self)->_firstItem = item;
+        NS_EXTRA(NSLayoutConstraint, self)->_firstAttribute = attribute;
+        NS_EXTRA(NSLayoutConstraint, self)->_relation = relation;
+        NS_EXTRA(NSLayoutConstraint, self)->_secondItem = secondItem;
+        NS_EXTRA(NSLayoutConstraint, self)->_secondAttribute = secondAttribute;
+        NS_EXTRA(NSLayoutConstraint, self)->_multiplier = multiplier;
+        NS_EXTRA(NSLayoutConstraint, self)->_constant = constant;
+        // Retained, unlike the public items: the private item is often the constraint's only link to it. An
+        // NSLayoutGuide holds no constraints (AppKit/include/AppKit/NSLayoutGuide.h:27-32). A solver item must never
+        // be a view that could own the constraint, or the view and the constraint retain each other.
+        NS_EXTRA(NSLayoutConstraint, self)->_solverItem = [solverItem retain];
+        NS_EXTRA(NSLayoutConstraint, self)->_solverAttribute = solverAttribute;
     }
     return self;
 }
@@ -191,6 +221,7 @@ static BOOL _NSLayoutItemIsLegal(id item)
 
 - (void)dealloc
 {
+    [NS_EXTRA(NSLayoutConstraint, self)->_solverItem release];
     [NS_EXTRA(NSLayoutConstraint, self)->_identifier release];
     [NS_EXTRA(NSLayoutConstraint, self)->_symbolicConstant release];
     NS_EXTRA_FREE(NSLayoutConstraint, self);
@@ -201,14 +232,24 @@ static BOOL _NSLayoutItemIsLegal(id item)
 - (id)secondItem { return NS_EXTRA(NSLayoutConstraint, self)->_secondItem; }
 - (NSLayoutAttribute)firstAttribute { return NS_EXTRA(NSLayoutConstraint, self)->_firstAttribute; }
 - (NSLayoutAttribute)secondAttribute { return NS_EXTRA(NSLayoutConstraint, self)->_secondAttribute; }
+- (id)_solverItem
+{
+    return NS_EXTRA(NSLayoutConstraint, self)->_solverItem ?: NS_EXTRA(NSLayoutConstraint, self)->_firstItem;
+}
+
+- (NSLayoutAttribute)_solverAttribute
+{
+    return NS_EXTRA(NSLayoutConstraint, self)->_solverItem ? NS_EXTRA(NSLayoutConstraint, self)->_solverAttribute
+                                                           : NS_EXTRA(NSLayoutConstraint, self)->_firstAttribute;
+}
+
 - (NSLayoutRelation)relation { return NS_EXTRA(NSLayoutConstraint, self)->_relation; }
 - (CGFloat)multiplier { return NS_EXTRA(NSLayoutConstraint, self)->_multiplier; }
 
 // An installed constraint tells its owner when its constant or priority changes, so the owner's
 // layout is updated without the owner having to compare the constraints it holds.
-static void constraintDidChange(NSLayoutConstraint *self)
+static void constraintDidChange(id owner, NSLayoutConstraint *self)
 {
-    id owner = NS_EXTRA(NSLayoutConstraint, self)->_owner;
     if (owner != nil && [owner respondsToSelector:@selector(_layoutConstraintDidChange:)])
         [owner _layoutConstraintDidChange:self];
 }
@@ -219,7 +260,7 @@ static void constraintDidChange(NSLayoutConstraint *self)
     if (NS_EXTRA(NSLayoutConstraint, self)->_constant == constant)
         return;
     NS_EXTRA(NSLayoutConstraint, self)->_constant = constant;
-    constraintDidChange(self);
+    constraintDidChange(NS_EXTRA(NSLayoutConstraint, self)->_owner, self);
 }
 
 - (NSLayoutPriority)priority { return NS_EXTRA(NSLayoutConstraint, self)->_priority; }
@@ -233,7 +274,18 @@ static void constraintDidChange(NSLayoutConstraint *self)
     if (NS_EXTRA(NSLayoutConstraint, self)->_priority == priority)
         return;
     NS_EXTRA(NSLayoutConstraint, self)->_priority = priority;
-    constraintDidChange(self);
+    constraintDidChange(NS_EXTRA(NSLayoutConstraint, self)->_owner, self);
+}
+
+- (double)_tierWeight { return NS_EXTRA(NSLayoutConstraint, self)->_tierWeight; }
+- (void)_setTierWeight:(double)weight
+{
+    if (!(weight > 0.0))
+        [NSException raise:NSInternalInconsistencyException format:@"Constraint weight must be positive, got %g", weight];
+    if (NS_EXTRA(NSLayoutConstraint, self)->_tierWeight == weight)
+        return;
+    NS_EXTRA(NSLayoutConstraint, self)->_tierWeight = weight;
+    constraintDidChange(NS_EXTRA(NSLayoutConstraint, self)->_owner, self);
 }
 
 - (NSString *)identifier { return NS_EXTRA(NSLayoutConstraint, self)->_identifier; }
@@ -247,22 +299,36 @@ static void constraintDidChange(NSLayoutConstraint *self)
 - (BOOL)isActive { return NS_EXTRA(NSLayoutConstraint, self)->_active; }
 
 // Activation installs the constraint on the closest common ancestor of its two
-// items (the first item itself for a one-item constraint) and raises if the
+// items (the first item itself for a one-item constraint; the solved first item,
+// which a view's private constraint has in place of a nil one) and raises if the
 // items are not in one hierarchy (NSGenericException). The view's -addConstraint: links the
 // constraint back through -_attachToOwner:.
 - (void)setActive:(BOOL)active
 {
     if (!active) {
         id owner = NS_EXTRA(NSLayoutConstraint, self)->_owner;
-        if (owner != nil)
+        // A constraint its owner holds privately is not in the owner's -constraints, so -removeConstraint: would
+        // leave it owned; it is detached instead and remembers the owner to be attached to again. Only the owner's
+        // public list is asked: NSView -dealloc deactivates that list after a subclass has released its own state.
+        if (owner != nil && ![[owner constraints] containsObject:self]) {
+            [self _detachFromOwner:owner];
+            NS_EXTRA(NSLayoutConstraint, self)->_privateOwner = owner;
+            constraintDidChange(owner, self);
+        } else if (owner != nil)
             [owner removeConstraint:self];
         NS_EXTRA(NSLayoutConstraint, self)->_active = NO;
         return;
     }
     if (NS_EXTRA(NSLayoutConstraint, self)->_active && NS_EXTRA(NSLayoutConstraint, self)->_owner != nil)
         return;
+    id privateOwner = NS_EXTRA(NSLayoutConstraint, self)->_privateOwner;
+    if (privateOwner != nil) {
+        [self _attachToOwner:privateOwner];
+        constraintDidChange(privateOwner, self);
+        return;
+    }
 
-    id owner = NS_EXTRA(NSLayoutConstraint, self)->_firstItem;
+    id owner = [self _solverItem];
     if (NS_EXTRA(NSLayoutConstraint, self)->_secondItem != nil) {
         while (owner != nil && !_NSLayoutItemIsWithin(NS_EXTRA(NSLayoutConstraint, self)->_secondItem, owner))
             owner = _NSLayoutItemParent(owner);
@@ -285,6 +351,7 @@ static void constraintDidChange(NSLayoutConstraint *self)
     if (NS_EXTRA(NSLayoutConstraint, self)->_owner != nil && NS_EXTRA(NSLayoutConstraint, self)->_owner != owner)
         [NS_EXTRA(NSLayoutConstraint, self)->_owner removeConstraint:self];
     NS_EXTRA(NSLayoutConstraint, self)->_owner = owner;
+    NS_EXTRA(NSLayoutConstraint, self)->_privateOwner = nil;
     NS_EXTRA(NSLayoutConstraint, self)->_active = YES;
 }
 
@@ -294,6 +361,8 @@ static void constraintDidChange(NSLayoutConstraint *self)
         NS_EXTRA(NSLayoutConstraint, self)->_owner = nil;
         NS_EXTRA(NSLayoutConstraint, self)->_active = NO;
     }
+    if (NS_EXTRA(NSLayoutConstraint, self)->_privateOwner == owner)
+        NS_EXTRA(NSLayoutConstraint, self)->_privateOwner = nil;
 }
 
 - (BOOL)shouldBeArchived { return NS_EXTRA(NSLayoutConstraint, self)->_shouldBeArchived; }

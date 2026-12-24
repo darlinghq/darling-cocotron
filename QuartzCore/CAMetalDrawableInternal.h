@@ -62,20 +62,22 @@ class CAMetalDrawableTexture: public Indium::PrivateTexture {
 	bool _exportsSemaphore = true;
 	// the values are linear light (the colorspace of the layer says so), which the 8-bit internal image encodes
 	bool _linearLight = false;
-	// OpenGL runs on another GPU than the Metal device, so the image cannot be shared: the internal image is host
-	// visible, and its pixels are uploaded to the GL texture when the drawable is composited
+	// OpenGL runs on another GPU than the Metal device, so the image cannot be shared: the internal image is copied
+	// into a host-visible buffer, whose pixels are uploaded to the GL texture when the drawable is composited
 	bool _usesCPUUpload = false;
 	// The internal image is a DMA-BUF that GL imports as an EGLImage, with explicit sync files both ways (CAMetalZeroCopy.h)
 	bool _usesDMABuf = false;
 	const CAMetalZeroCopyEGL* _egl = nullptr;
 	std::unique_ptr<Indium::DMABufImage> _dmabuf;
 	CAMetalZeroCopyGLImage _glImage;
-	void* _mappedInternal = nullptr;
-	VkDeviceSize _internalOffset = 0;
-	VkDeviceSize _internalRowPitch = 0;
+	// the CPU upload's host-visible copy of the internal image, tightly packed RGBA8 rows
+	VkBuffer _readbackBuffer = VK_NULL_HANDLE;
+	VkDeviceMemory _readbackMemory = VK_NULL_HANDLE;
+	void* _mappedReadback = nullptr;
 
 	void destroyVulkanObjects();
 	void destroyGLObjects();
+	void createReadbackBuffer();
 	void build();
 
 public:

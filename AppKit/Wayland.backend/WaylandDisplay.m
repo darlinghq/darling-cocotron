@@ -1208,6 +1208,9 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
     WaylandWindow *window = [self windowForSurface: surface];
     id delegate = [window delegate];
     int64_t number = CGEventGetIntegerValueField(event, kCGMouseEventButtonNumber);
+    // A surface of none of this display's windows belongs to a window made with CoreGraphics alone (a classic
+    // program's windows, for instance, next to an AppKit panel): its events are not this display's to refuse.
+    BOOL wanted = window == nil || delegate != nil;
 
     switch (CGEventGetType(event)) {
     case kCGEventLeftMouseDown:
@@ -1223,7 +1226,7 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
         _firstPressSerial = firstPress ? serial : 0;
         if (delegate != nil)
             CGEventSetIntegerValueField(event, kCGSMouseEventWindowKeyState, [delegate isKeyWindow] ? 1 : 2);
-        return delegate != nil;
+        return wanted;
     }
     case kCGEventLeftMouseUp:
     case kCGEventRightMouseUp:
@@ -1231,14 +1234,14 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
         _pressedButtons &= ~buttonMaskForNumber(number);
         if (buttonCodeForNumber(number) == _dragPressButton)
             [self consumeDragPress];
-        return delegate != nil;
+        return wanted;
     case kCGEventMouseMoved:
     case kCGEventLeftMouseDragged:
     case kCGEventRightMouseDragged:
     case kCGEventOtherMouseDragged:
-        return delegate != nil && (CGEventGetType(event) != kCGEventMouseMoved || [delegate acceptsMouseMovedEvents]);
+        return wanted && (CGEventGetType(event) != kCGEventMouseMoved || window == nil || [delegate acceptsMouseMovedEvents]);
     default:
-        return delegate != nil;
+        return wanted;
     }
 }
 
@@ -1314,7 +1317,7 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
 // The window system's input method follows the first responder and the caret (see NSCGSInputMethod): the window
 // tells CoreGraphics, which runs the text input protocol.
 - (void) textInputCandidateRectChangedInWindow: (NSWindow *) window {
-    WaylandWindow *platformWindow = (WaylandWindow *) [window platformWindow];
+    WaylandWindow *platformWindow = (WaylandWindow *) [window _platformWindow];
 
     if ([platformWindow isKindOfClass: [WaylandWindow class]])
         [platformWindow updateInputMethodSpot];
@@ -1422,7 +1425,7 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
 // pop-up that holds the focus. A pop-up that cannot become the key window (a child panel the key window keeps
 // the keyboard for) does not hold the keyboard.
 - (WaylandWindow *) keyEventTargetForSurfaceWindow: (WaylandWindow *) window {
-    id keyPlatformWindow = [[NSApp keyWindow] platformWindow];
+    id keyPlatformWindow = [[NSApp keyWindow] _platformWindow];
     if ([keyPlatformWindow isKindOfClass: [WaylandWindow class]] &&
         (window == nil || ![window isPopup] ||
          ([window isGenericPopup] && ![[window delegate] canBecomeKeyWindow])))
@@ -1570,7 +1573,7 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
         return _inputWindow;
     if (_pointerWindow != window && [_pointerWindow isMapped])
         return _pointerWindow;
-    id key = [[NSApp keyWindow] platformWindow];
+    id key = [[NSApp keyWindow] _platformWindow];
     if (key != window && [key isKindOfClass: [WaylandWindow class]] && [key isMapped])
         return key;
     // No pointer, input or key window yet (the compositor has not configured and activated the
@@ -1592,7 +1595,7 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
 - (WaylandWindow *) popupParentForGenericPopup: (WaylandWindow *) window {
     NSWindow *candidates[3] = {[[window delegate] parentWindow], [NSApp mainWindow], [NSApp keyWindow]};
     for (int i = 0; i < 3; i++) {
-        id platform = [candidates[i] platformWindow];
+        id platform = [candidates[i] _platformWindow];
         if ([platform isKindOfClass: [WaylandWindow class]] && platform != window && [platform isMapped])
             return platform;
     }
@@ -1609,7 +1612,7 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
     NSMutableArray *result = [NSMutableArray array];
 
     for (int i = 0; i < 4; i++) {
-        id platform = [candidates[i] platformWindow];
+        id platform = [candidates[i] _platformWindow];
         if (![platform isKindOfClass: [WaylandWindow class]] || platform == window || ![platform isMapped] ||
             [platform isPopup])
             continue;
@@ -1886,7 +1889,7 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
     // The bell is associated with the window that asked for it when there is one; a NULL surface is
     // also valid and says there is no particular toplevel (NSBeep is often called without an event).
     struct wl_proxy *surface = NULL;
-    id platformWindow = [[NSApp keyWindow] platformWindow];
+    id platformWindow = [[NSApp keyWindow] _platformWindow];
     if ([platformWindow isKindOfClass: [WaylandWindow class]])
         surface = [(WaylandWindow *) platformWindow surface];
     union wl_argument args[1] = {{.o = surface != NULL ? (struct wl_object *) surface : NULL}};

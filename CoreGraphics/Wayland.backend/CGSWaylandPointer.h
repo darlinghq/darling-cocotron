@@ -30,8 +30,8 @@
 // The pointer lock is this object's too: CGAssociateMouseAndMouseCursorPosition(false) locks the pointer to a
 // surface of the process and the relative pointer's motion makes the mouse events (the cursor stays where it
 // was, the events carry the deltas), CGWarpMouseCursorPosition() moves where the cursor is while it is locked
-// and asks the compositor for the position through a short lock otherwise, and the hide count of the cursor
-// is applied to the pointer's cursor (CGDisplayHideCursor()).
+// and otherwise moves the pointer with pointer-warp or with a lock held until the warps stop, and the hide count
+// of the cursor is applied to the pointer's cursor (CGDisplayHideCursor()).
 
 #ifndef CGSWAYLANDPOINTER_H
 #define CGSWAYLANDPOINTER_H
@@ -113,10 +113,10 @@ struct wl_proxy;
     struct wl_proxy *_lock, *_relative, *_lockSurface;
     BOOL _lockActive, _loggedLockMissing;
     double _relativeRemainderX, _relativeRemainderY;
-    // A warp of the unlocked pointer: the short lock that gives the compositor the new position, the surface
-    // and the point.
-    struct wl_proxy *_warpLock, *_warpSurface;
-    CGPoint _warpPoint;
+    // Warps of the unlocked pointer on a compositor without pointer-warp: a lock of the surface and its relative
+    // pointer, held while the application keeps warping. _point is where the pointer is in the meantime.
+    struct wl_proxy *_warpLock, *_warpRelative, *_warpSurface;
+    BOOL _warpLockActive;
     // What the pointer shows (see CGSWaylandCursor.h).
     CGSWaylandCursor *_cursorObject;
 }

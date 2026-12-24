@@ -1,0 +1,70 @@
+/*
+ This file is part of Darling.
+
+ Copyright (C) 2026 Lubos Dolezel
+
+ Darling is free software: you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation, either version 3 of the License, or
+ (at your option) any later version.
+
+ Darling is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+
+ You should have received a copy of the GNU General Public License
+ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+// What the layout engine asks of the views and layout guides it solves. NSView and
+// NSLayoutGuide (AppKit) and UIView and UILayoutGuide (UIKitCore) implement these
+// methods; CoreAutoLayout sits below both, so it imports neither. NSRect and NSEdgeInsets
+// have the layouts of CGRect and UIEdgeInsets. Not installed.
+#import <Foundation/Foundation.h>
+
+@class NSLayoutConstraint;
+
+@protocol DarlingLayoutView <NSObject>
+// Public in both AppKit and UIKit, with the same meaning.
+- (NSArray *) constraints;
+- (NSArray *) subviews;
+- (NSArray *) layoutGuides;
+- (id) superview;
+- (NSRect) bounds;
+- (NSRect) frame;
+- (void) setFrame: (NSRect) frame;
+- (BOOL) translatesAutoresizingMaskIntoConstraints;
+- (NSUInteger) autoresizingMask;
+- (NSEdgeInsets) alignmentRectInsets;
+- (NSRect) convertRect: (NSRect) rect toView: (id) view;
+
+// Where AppKit and UIKit differ.
+- (BOOL) _layoutIsFlipped;
+- (BOOL) _layoutIsRightToLeft;
+- (BOOL) _layoutIsDescendantOf: (id) view;
+// axis: 0 horizontal, 1 vertical.
+- (float) _layoutHuggingPriorityForAxis: (NSInteger) axis;
+- (float) _layoutCompressionPriorityForAxis: (NSInteger) axis;
+- (CGFloat) _layoutFirstBaselineOffsetFromTop;
+- (CGFloat) _layoutLastBaselineOffsetFromBottom;
+// Whether the frames of subviews leave out the bounds origin (a scrolling container, where
+// the origin is the scroll position and no layout input).
+- (BOOL) _layoutIgnoresBoundsOrigin;
+
+// The intrinsic size the solver uses; -1 in a dimension without one.
+- (NSSize) _intrinsicContentSizeForLayout;
+// The layout generation at which the intrinsic size was last invalidated, 0 if never.
+- (uint64_t) _intrinsicInvalidatedAt;
+// Guides and constraints a view keeps to itself, solved with the public ones.
+- (NSArray *) _layoutEngineGuides;
+- (NSArray *) _layoutEngineConstraints;
+// Sent to the superview after a pass gave one of its views a new frame.
+- (void) _solverMovedSubview;
+@end
+
+@protocol DarlingLayoutGuideItem <NSObject>
+- (id) owningView;
+// The solved rectangle, in the owning view's coordinates.
+- (void) _layoutSetFrame: (NSRect) frame;
+@end

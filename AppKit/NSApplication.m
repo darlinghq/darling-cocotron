@@ -920,6 +920,22 @@ static NSMutableArray *pendingOpenURLs = nil;
     return _keyWindow;
 }
 
+// The cursor that the most recent cursor update of a cursor rectangle (-[NSView addCursorRect:cursor:]) set.
+static NSCursor *cursorRectCursor = nil;
+
+// Private AppKit method that WebKit sends before it sets the cursor for the content under the pointer. Same answers
+// as macOS 26.7.3 (black box): nil until the pointer has entered a cursor rectangle, then that rectangle's cursor,
+// which stays after the pointer left the rectangle or the window.
+- (NSCursor *) _cursorRectCursor {
+    return cursorRectCursor;
+}
+
+- (void) _setCursorRectCursor: (NSCursor *) cursor {
+    [cursor retain];
+    [cursorRectCursor release];
+    cursorRectCursor = cursor;
+}
+
 - (void) _setKeyWindow: (NSWindow *) window {
     if (_keyWindow == window) {
         return;
@@ -2069,7 +2085,13 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
                 [self _setMainWindow: nil];
             }
 
+            // The list may hold the last reference, and releases it while
+            // the window is still in it. Keep the window alive until it is
+            // out: what its deallocation causes (focus changes, window
+            // updates) reads the list and must not find a dying window.
+            [check retain];
             [_windows removeObjectAtIndex: count];
+            [check release];
             [self _updateOcclusionState];
         }
     }
@@ -3714,7 +3736,7 @@ int NSApplicationMain(int argc, const char *argv[]) {
 }
 
 void NSUpdateDynamicServices(void) {
-    NSUnimplementedFunction();
+    // No-op: Darling has no Services registry to rescan, and the function returns nothing.
 }
 
 BOOL NSPerformService(NSString *itemName, NSPasteboard *pasteboard) {

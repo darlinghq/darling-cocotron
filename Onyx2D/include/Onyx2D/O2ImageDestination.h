@@ -18,6 +18,7 @@ extern const CFStringRef kO2ImageDestinationDPI;
     O2DataConsumerRef _consumer;
     int _type;
     size_t _imageCount;
+    BOOL _hasImage;
     CFDictionaryRef _options;
     void *_encoder;
 }

@@ -20,6 +20,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSApplication.h>
+#import <AppKit/NSBezierPath.h>
 #import <AppKit/NSViewController-Private.h>
 #import <AppKit/NSClipView.h>
 #import <AppKit/NSColor.h>
@@ -42,6 +43,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTrackingArea.h>
 #import <AppKit/NSAnimatorProxy.h>
 #import <AppKit/NSView.h>
+#import <AppKit/NSWritingToolsCoordinator.h>
 #import <AppKit/NSScreen.h>
 #import <AppKit/NSBitmapImageRep.h>
 #import <AppKit/NSViewBackingLayer.h>
@@ -105,6 +107,10 @@ const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPresentationOptio
         @"NSFullScreenModeApplicationPresentationOptions";
 const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens =
         @"NSFullScreenModeAllScreens";
+const NSViewFullScreenModeOptionKey NSFullScreenModeSetting =
+        @"NSFullScreenModeSetting";
+const NSViewFullScreenModeOptionKey NSFullScreenModeWindowLevel =
+        @"NSFullScreenModeWindowLevel";
 
 static CGFloat backingScaleFactor(NSView *view);
 
@@ -260,6 +266,10 @@ static void layoutInputsChanged(NSView *self);
 @end
 
 @implementation NSView (NSViewLayerDelegate)
+@end
+
+@interface NSWritingToolsCoordinator (NSViewOwnership)
+- (void) _setView: (NSView *) view;
 @end
 
 @implementation NSView
@@ -944,6 +954,10 @@ typedef struct __VFlags {
     id provider = NS_EXTRA(NSView, self)->_appIntentsIntelligenceProvider;
     NS_EXTRA(NSView, self)->_appIntentsIntelligenceProvider = nil;
     [provider release];
+    // The coordinator's reference to its view is weak and clears by itself.
+    NSWritingToolsCoordinator *coordinator = NS_EXTRA(NSView, self)->_writingToolsCoordinator;
+    NS_EXTRA(NSView, self)->_writingToolsCoordinator = nil;
+    [coordinator release];
 
     NS_EXTRA_FREE(NSView, self);
     [super dealloc];
@@ -3843,7 +3857,10 @@ static void clearNeedsDisplay(NSView *self) {
 // behind it repainted.
 // Test: tests/appkit-layer-draw-cost.m
 static NSView *displayRootView(NSView *view) {
-    if (view->_layer != nil)
+    // A view without a superview has nothing behind it: it is its own root, and it is not asked whether it is
+    // opaque. Subclasses mark themselves for display (-setFocusRingType: and the like) in -initWithFrame:
+    // before the state their -isOpaque reads exists.
+    if (view->_layer != nil || view->_superview == nil)
         return view;
     NSView *opaque = [view opaqueAncestor];
     if (opaque != nil)
@@ -4139,6 +4156,19 @@ static NSView *viewBeingPrinted = nil;
 // QUIRK: AppKit does not make the bitmap the contents of a layer from an overridden -makeBackingLayer either, which is
 // not documented. Evidence: black-box probe on macOS 10.14.4 and 26.7.3 (tier 2), the same on both.
 // Test: tests/appkit-layer-contents-ownership.m (the custom backing layer case)
+// Whether the view is displayed by its -displayLayer:. A layer-backed view is its layer's delegate, and a view class
+// that implements the CALayerDelegate method -displayLayer: (NSView itself does not) displays its layer there instead
+// of in -drawRect:. For the backing layer AppKit made, -updateLayer still comes first when -wantsUpdateLayer is YES;
+// a layer from an overridden -makeBackingLayer goes to -displayLayer: either way.
+// Test: tests/appkit-view-display-layer.m (macOS 27.3 arm64 shows the same calls)
+- (BOOL) _displaysThroughDisplayLayer {
+    if (_layer == nil || ![self respondsToSelector: @selector(displayLayer:)])
+        return NO;
+    if ([_layer isKindOfClass: [NSViewBackingLayer class]])
+        return ![self wantsUpdateLayer];
+    return YES;
+}
+
 - (BOOL) _viewDrawingBecomesLayerContents {
     return _layer != nil && [_layer isKindOfClass: [NSViewBackingLayer class]] && ![self wantsUpdateLayer];
 }
@@ -4523,7 +4553,21 @@ display_subviews:
                 viewBeingPrinted == nil && _layer != nil &&
                 ![NSGraphicsContext inQuartzDebugMode] && !NSShowAllViews;
 
-        if (canSkipBitmapContext && [self wantsUpdateLayer]) {
+        if (canSkipBitmapContext && [self _displaysThroughDisplayLayer]) {
+            // The view sets its layer's contents itself. A layer of its own with the Never redraw policy (the default
+            // for one) is not redisplayed when the view is.
+            shouldFlush = YES;
+            if ([_layer isKindOfClass: [NSViewBackingLayer class]] ||
+                [self layerContentsRedrawPolicy] != NSViewLayerContentsRedrawNever) {
+                NSAppearance *previousAppearance =
+                        NSAppearanceBeginCurrentDrawing([self effectiveAppearance]);
+                @try {
+                    [(id) self displayLayer: _layer];
+                } @finally {
+                    NSAppearanceEndCurrentDrawing(previousAppearance);
+                }
+            }
+        } else if (canSkipBitmapContext && [self wantsUpdateLayer]) {
             // Layer-updating views populate their layer in -updateLayer and
             // never draw into a backing bitmap context.
             shouldFlush = YES;
@@ -4716,6 +4760,15 @@ display_subviews:
 
 - (void) print: sender {
     [[NSPrintOperation printOperationWithView: self] runOperation];
+}
+
+// For an operation run inside another one, whose -endDocument clears the view of the outer one
++ (NSView *) _viewBeingPrinted {
+    return viewBeingPrinted;
+}
+
++ (void) _setViewBeingPrinted: (NSView *) view {
+    viewBeingPrinted = view;
 }
 
 - (void) beginDocument {
@@ -5388,6 +5441,14 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
     return guides;
 }
 
+- (NSArray *) _layoutEngineGuides {
+    return [NSArray array];
+}
+
+- (NSArray *) _layoutEngineConstraints {
+    return [NSArray array];
+}
+
 - (NSArray *) layoutGuides {
     NSArray *guides = installedViewLayoutGuides(self, NO);
     return guides ? [[guides copy] autorelease] : [NSArray array];
@@ -5990,6 +6051,21 @@ static id anchorForView(NSView *view, Class anchorClass, NSLayoutAttribute attri
     id old = NS_EXTRA(NSView, self)->_appIntentsIntelligenceProvider;
 
     NS_EXTRA(NSView, self)->_appIntentsIntelligenceProvider = [provider retain];
+    [old release];
+}
+
+- (NSWritingToolsCoordinator *) writingToolsCoordinator {
+    return NS_EXTRA(NSView, self)->_writingToolsCoordinator;
+}
+
+// QUIRK: assigning a coordinator makes this view the coordinator's view, and nothing else changes: a view that
+// had it keeps it, and a replaced or removed coordinator keeps its view. Not documented. Evidence: black-box
+// observation on macOS 26.7.3 (tier 2). Test: tests/appkit-writing-tools-coordinator.m
+- (void) setWritingToolsCoordinator: (NSWritingToolsCoordinator *) coordinator {
+    [coordinator retain];
+    NSWritingToolsCoordinator *old = NS_EXTRA(NSView, self)->_writingToolsCoordinator;
+    NS_EXTRA(NSView, self)->_writingToolsCoordinator = coordinator;
+    [coordinator _setView: self];
     [old release];
 }
 
