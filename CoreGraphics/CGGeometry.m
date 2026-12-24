@@ -126,14 +126,14 @@ bool CGPointMakeWithDictionaryRepresentation(CFDictionaryRef dict,
     CFNumberRef num;
 
     num = (CFNumberRef) CFDictionaryGetValue(dict, CFSTR("X"));
-    if (CFGetTypeID(num) != CFNumberGetTypeID())
+    if (!num || CFGetTypeID(num) != CFNumberGetTypeID())
         return NO;
 
     if (!CFNumberGetValue(num, kCFNumberCGFloatType, &point->x))
         return NO;
 
     num = (CFNumberRef) CFDictionaryGetValue(dict, CFSTR("Y"));
-    if (CFGetTypeID(num) != CFNumberGetTypeID())
+    if (!num || CFGetTypeID(num) != CFNumberGetTypeID())
         return NO;
 
     if (!CFNumberGetValue(num, kCFNumberCGFloatType, &point->y))
@@ -168,14 +168,14 @@ bool CGSizeMakeWithDictionaryRepresentation(CFDictionaryRef dict, CGSize *size)
     CFNumberRef num;
 
     num = (CFNumberRef) CFDictionaryGetValue(dict, CFSTR("Width"));
-    if (CFGetTypeID(num) != CFNumberGetTypeID())
+    if (!num || CFGetTypeID(num) != CFNumberGetTypeID())
         return NO;
 
     if (!CFNumberGetValue(num, kCFNumberCGFloatType, &size->width))
         return NO;
 
     num = (CFNumberRef) CFDictionaryGetValue(dict, CFSTR("Height"));
-    if (CFGetTypeID(num) != CFNumberGetTypeID())
+    if (!num || CFGetTypeID(num) != CFNumberGetTypeID())
         return NO;
 
     if (!CFNumberGetValue(num, kCFNumberCGFloatType, &size->height))

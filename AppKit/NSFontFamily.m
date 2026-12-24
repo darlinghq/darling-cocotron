@@ -460,7 +460,7 @@ static NSMutableDictionary *familyByTypefaceName = nil;
 }
 
 - (NSString *) description {
-    return [NSString stringWithFormat: @"<%@ 0x%x %@ %@>", [self class], self,
+    return [NSString stringWithFormat: @"<%@ %p %@ %@>", [self class], self,
                                        _name, _typefaces];
 }
 @end

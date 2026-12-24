@@ -320,9 +320,11 @@ BOOL CGSX11SelectionHandleEvent(XEvent *event) {
         return nil;
     }
 
-    // TEXT lets the owner pick the encoding, and the property type says which.
+    // TEXT lets the owner pick the encoding, and the property type says which. The answer to TARGETS is a list of
+    // atoms (ICCCM 2.6.2).
     _receivedType = type;
-    if (type != target && !(target == _textAtom && (type == XA_STRING || type == _utf8StringAtom))) {
+    if (type != target && !(target == _targetsAtom && type == XA_ATOM) &&
+        !(target == _textAtom && (type == XA_STRING || type == _utf8StringAtom))) {
         // The bytes would be read as a flavour nobody asked for.
         NSLog(@"X11 selection: the owner of %@ answered one target with the type of another", _name);
     }

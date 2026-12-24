@@ -1,3 +1,4 @@
+// CFLAGS: -fno-objc-arc -framework Foundation -framework AppKit -framework CoreServices -framework UniformTypeIdentifiers
 /*
  Copyright (C) 2026 Lubos Dolezel
 
@@ -18,6 +19,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
+
+// LaunchServices' own lookup (LSDeliver.h): the running instance that a launch without NewInstance reopens.
+extern pid_t _LSFindRunningApplication(CFURLRef appURL);
 
 static int failures;
 
@@ -47,6 +51,14 @@ static void endApplication(NSRunningApplication *app) {
         usleep(100 * 1000);
     if (![app isTerminated])
         kill([app processIdentifier], SIGKILL);
+}
+
+// What the helper wrote; a synchronous launch returns before the helper runs.
+static NSDictionary *waitForReport(NSString *path) {
+    NSDictionary *report = nil;
+    for (int i = 0; i < 100 && (report = [NSDictionary dictionaryWithContentsOfFile: path]) == nil; i++)
+        usleep(100 * 1000);
+    return report;
 }
 
 int main(int argc, char **argv) {
@@ -248,6 +260,9 @@ int main(int argc, char **argv) {
                                                              configuration: @{}
                                                                      error: &error3];
         expect(launched != nil && error3 == nil, "launchApplicationAtURL: starts the helper");
+        // Only an instance that checked in is reopened below instead of starting another one.
+        for (int i = 0; i < 100 && _LSFindRunningApplication((CFURLRef) bundleURL) <= 0; i++)
+            usleep(100 * 1000);
 
         LSLaunchURLSpec spec = { .appURL = (CFURLRef) bundleURL, .launchFlags = kLSLaunchDefaults };
         CFURLRef reopenedURL = NULL;
@@ -271,7 +286,7 @@ int main(int argc, char **argv) {
                                                         error: &urlError];
             expect(viaURL != nil && urlError == nil && [viaURL.bundleIdentifier isEqualToString: identifier],
                    "openURL:options:configuration:error: returns the launched application");
-            NSDictionary *recorded = [NSDictionary dictionaryWithContentsOfFile: report];
+            NSDictionary *recorded = waitForReport(report);
             expect([recorded[@"argument"] isEqualToString: @"argument with spaces"],
                    "the application receives the configured arguments and environment");
             expect(viaURL.processIdentifier > 0 && viaURL.processIdentifier != launched.processIdentifier &&
@@ -302,7 +317,7 @@ int main(int argc, char **argv) {
         expect(explicitApp != nil && explicitError == nil && explicitApp.processIdentifier > 0 &&
                        [explicitApp.bundleIdentifier isEqualToString: identifier],
                "synchronously opening URLs with an explicit app returns its running process");
-        NSDictionary *explicitResult = [NSDictionary dictionaryWithContentsOfFile: explicitReport];
+        NSDictionary *explicitResult = waitForReport(explicitReport);
         expect([explicitResult[@"argument"] isEqualToString: @"explicit launch"],
                "synchronously opening URLs with an explicit app passes the launch configuration");
         expect(explicitApp.processIdentifier > 0 && explicitApp.processIdentifier != launched.processIdentifier &&

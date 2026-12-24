@@ -2,6 +2,7 @@
 #define __CGBase_H__
 
 // As in the macOS SDK, CoreFoundation owns CGFloat and the geometry structs.
+#include <CoreFoundation/CFBase.h>
 #include <CoreFoundation/CFCGTypes.h>
 
 #if CGFLOAT_IS_DOUBLE
@@ -41,7 +42,7 @@
 // typedef is an error under -std=c99, where redefining one is not yet allowed.
 #ifndef __IOSURFACE_REF_DECLARED
 #define __IOSURFACE_REF_DECLARED
-typedef struct  __IOSurface *IOSurfaceRef;
+typedef struct CF_BRIDGED_TYPE(id) CF_BRIDGED_MUTABLE_TYPE(IOSurface) __IOSurface *IOSurfaceRef CF_SWIFT_NAME(IOSurfaceRef);
 #endif
 
 #endif

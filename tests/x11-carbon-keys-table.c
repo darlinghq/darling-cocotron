@@ -21,6 +21,10 @@ static int failures;
 
 int main(void) {
     static const struct { int x11; int carbon; const char *name; } want[] = {
+        { 64,  kVK_Option, "Alt_L -> kVK_Option" },
+        { 108, kVK_RightOption, "Alt_R -> kVK_RightOption" },
+        { 133, kVK_Command, "Super_L -> kVK_Command" },
+        { 134, 0x36, "Super_R -> the right Command key" },
         { 94,  0x0A, "ISO key left of Z -> kVK_ISO_Section" },
         { 118, kVK_Help, "Insert -> kVK_Help" },
         { 125, kVK_ANSI_KeypadEquals, "KP_Equal -> kVK_ANSI_KeypadEquals" },

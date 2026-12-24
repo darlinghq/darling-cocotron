@@ -39,6 +39,12 @@ add_backend(X11
 		xkbfile
 )
 
+# On an arm64 host, Darling's arm64 code calls the host's Xlib directly, with the Linux AAPCS64 stack layout
+# (CGSWindowX11.m). On an x86_64 host, arm64 code reaches Xlib through mldr's bridge, which takes the Apple layout.
+if (CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+	target_compile_definitions(X11_cgbackend PRIVATE DARLING_HOST_XLIB_AAPCS64=1)
+endif ()
+
 if (XKBCOMMON_FOUND)
 	target_include_directories(X11_cgbackend PRIVATE
 		${CMAKE_SOURCE_DIR}/src/startup/mldr/elfcalls

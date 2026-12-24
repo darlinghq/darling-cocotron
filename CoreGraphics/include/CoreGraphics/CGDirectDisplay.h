@@ -81,6 +81,10 @@ COREGRAPHICS_EXPORT uint32_t CGDisplayUnitNumber(CGDirectDisplayID display);
 COREGRAPHICS_EXPORT boolean_t CGDisplayUsesOpenGLAcceleration(CGDirectDisplayID display);
 COREGRAPHICS_EXPORT CGDirectDisplayID
 CGDisplayMirrorsDisplay(CGDirectDisplayID display);
+COREGRAPHICS_EXPORT CGDirectDisplayID CGDisplayPrimaryDisplay(CGDirectDisplayID display);
+COREGRAPHICS_EXPORT boolean_t CGDisplayIsAlwaysInMirrorSet(CGDirectDisplayID display);
+COREGRAPHICS_EXPORT boolean_t CGDisplayIsInHWMirrorSet(CGDirectDisplayID display);
+COREGRAPHICS_EXPORT boolean_t CGDisplayIsStereo(CGDirectDisplayID display);
 
 COREGRAPHICS_EXPORT CFDictionaryRef
 CGDisplayBestModeForParameters(CGDirectDisplayID display, size_t bitsPerPixel,
@@ -117,11 +121,13 @@ COREGRAPHICS_EXPORT CGError CGDisplaySwitchToMode(CGDirectDisplayID display,
 COREGRAPHICS_EXPORT size_t CGDisplayModeGetPixelWidth(CGDisplayModeRef mode);
 COREGRAPHICS_EXPORT size_t CGDisplayModeGetPixelHeight(CGDisplayModeRef mode);
 COREGRAPHICS_EXPORT uint32_t CGDisplayModeGetIOFlags(CGDisplayModeRef mode);
+COREGRAPHICS_EXPORT int32_t CGDisplayModeGetIODisplayModeID(CGDisplayModeRef mode);
 COREGRAPHICS_EXPORT boolean_t CGDisplayModeIsUsableForDesktopGUI(CGDisplayModeRef mode);
 COREGRAPHICS_EXPORT CGSize CGDisplayScreenSize(CGDirectDisplayID display);
 COREGRAPHICS_EXPORT boolean_t CGDisplayIsBuiltin(CGDirectDisplayID display);
 COREGRAPHICS_EXPORT boolean_t CGDisplayIsAsleep(CGDirectDisplayID display);
 COREGRAPHICS_EXPORT boolean_t CGDisplayIsActive(CGDirectDisplayID display);
+COREGRAPHICS_EXPORT boolean_t CGDisplayIsOnline(CGDirectDisplayID display);
 COREGRAPHICS_EXPORT double CGDisplayRotation(CGDirectDisplayID display);
 COREGRAPHICS_EXPORT CGColorSpaceRef CGDisplayCopyColorSpace(CGDirectDisplayID display);
 COREGRAPHICS_EXPORT CGImageRef CGDisplayCreateImage(CGDirectDisplayID displayID);
@@ -153,5 +159,45 @@ COREGRAPHICS_EXPORT size_t CGDisplayModeGetHeight(CGDisplayModeRef mode);
 COREGRAPHICS_EXPORT CFStringRef
 CGDisplayModeCopyPixelEncoding(CGDisplayModeRef mode);
 COREGRAPHICS_EXPORT uint32_t CGDisplayGammaTableCapacity(CGDirectDisplayID display);
+
+typedef float CGGammaValue;
+
+COREGRAPHICS_EXPORT CGError CGSetDisplayTransferByFormula(CGDirectDisplayID display,
+                                                          CGGammaValue redMin,
+                                                          CGGammaValue redMax,
+                                                          CGGammaValue redGamma,
+                                                          CGGammaValue greenMin,
+                                                          CGGammaValue greenMax,
+                                                          CGGammaValue greenGamma,
+                                                          CGGammaValue blueMin,
+                                                          CGGammaValue blueMax,
+                                                          CGGammaValue blueGamma);
+COREGRAPHICS_EXPORT CGError CGGetDisplayTransferByFormula(CGDirectDisplayID display,
+                                                          CGGammaValue *redMin,
+                                                          CGGammaValue *redMax,
+                                                          CGGammaValue *redGamma,
+                                                          CGGammaValue *greenMin,
+                                                          CGGammaValue *greenMax,
+                                                          CGGammaValue *greenGamma,
+                                                          CGGammaValue *blueMin,
+                                                          CGGammaValue *blueMax,
+                                                          CGGammaValue *blueGamma);
+COREGRAPHICS_EXPORT CGError CGSetDisplayTransferByTable(CGDirectDisplayID display,
+                                                        uint32_t tableSize,
+                                                        const CGGammaValue *redTable,
+                                                        const CGGammaValue *greenTable,
+                                                        const CGGammaValue *blueTable);
+COREGRAPHICS_EXPORT CGError CGSetDisplayTransferByByteTable(CGDirectDisplayID display,
+                                                            uint32_t tableSize,
+                                                            const CGByteValue *redTable,
+                                                            const CGByteValue *greenTable,
+                                                            const CGByteValue *blueTable);
+COREGRAPHICS_EXPORT CGError CGGetDisplayTransferByTable(CGDirectDisplayID display,
+                                                        uint32_t capacity,
+                                                        CGGammaValue *redTable,
+                                                        CGGammaValue *greenTable,
+                                                        CGGammaValue *blueTable,
+                                                        uint32_t *sampleCount);
+COREGRAPHICS_EXPORT void CGDisplayRestoreColorSyncSettings(void);
 
 #endif /* CGDIRECTDISPLAY_H */

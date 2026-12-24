@@ -77,7 +77,7 @@ typedef enum {
         // font reports NSFontAntialiasedRenderingMode.
         BOOL _isScreenFont;
         NSFontRenderingMode _renderingMode;
-        NSFont *_screenFonts[NSFontAntialiasedIntegerAdvancementsRenderingMode + 1];
+        NSFont *_Nullable _screenFonts[NSFontAntialiasedIntegerAdvancementsRenderingMode + 1];
     NS_EXTRA_IVARS_END(NSFont)
 }
 

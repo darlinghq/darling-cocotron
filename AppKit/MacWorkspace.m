@@ -29,8 +29,8 @@
 #include <pthread.h>
 #include <dlfcn.h>
 
-@interface NSRunningApplication (LaunchLookup)
-+ (NSArray<NSRunningApplication *> *) _runningApplicationsWithBundleURL: (NSURL *) bundleURL;
+@interface NSRunningApplication (Launch)
++ (NSRunningApplication *) _applicationWithLaunchedProcess: (pid_t) pid;
 @end
 
 static NSCache *_workspaceIconCache;
@@ -749,6 +749,36 @@ static OSStatus openURLsWithParameters(NSArray *urls, NSURL *appURL,
     return LSOpenFromURLSpec(&spec, NULL);
 }
 
+// The error of a launch that LaunchServices refused with status; url names what was to be launched.
+// QUIRK: an application that cannot be run gets an NSCocoaErrorDomain error with the LaunchServices status
+// underneath. Not documented. Evidence: black-box observation of launchApplicationAtURL:options:configuration:error:
+// on macOS 10.14.4 (tier 2). macOS 26.7.3 gives the same but for two codes (a "#!" interpreter that is not there:
+// 256 over kLSUnknownErr; a missing executable: 259); the older ones are kept. Test: tests/appkit-workspace-launch-errors.m
+static NSError *errorForLaunchStatus(OSStatus status, NSURL *url) {
+    NSInteger code;
+
+    switch (status) {
+        case fnfErr:
+            code = NSFileNoSuchFileError;
+            break;
+        case kLSExecutableIncorrectFormat:
+        case kLSNoExecutableErr:
+            code = NSExecutableNotLoadableError;
+            break;
+        case kLSUnknownErr:
+        case kLSNoRosettaEnvironmentErr:
+            code = NSFileReadUnknownError;
+            break;
+        default:
+            return [NSError errorWithDomain: NSOSStatusErrorDomain code: status userInfo: nil];
+    }
+    NSMutableDictionary *info = [NSMutableDictionary dictionaryWithObject:
+            [NSError errorWithDomain: NSOSStatusErrorDomain code: status userInfo: nil]
+                                                                   forKey: NSUnderlyingErrorKey];
+    [info setValue: url forKey: NSURLErrorKey];
+    return [NSError errorWithDomain: NSCocoaErrorDomain code: code userInfo: info];
+}
+
 static OSStatus openURLsWithFlags(NSArray *urls, NSURL *appURL,
                                   LSLaunchFlags flags) {
     return openURLsWithParameters(urls, appURL, flags, nil, nil);
@@ -822,9 +852,7 @@ static LSLaunchFlags launchFlagsForConfiguration(
         if (handler != nil) {
             NSError *error = nil;
             if (status != noErr)
-                error = [NSError errorWithDomain: NSOSStatusErrorDomain
-                                            code: status
-                                        userInfo: nil];
+                error = errorForLaunchStatus(status, url);
             handler(nil, error);
         }
         [handler release];
@@ -1402,49 +1430,27 @@ static BOOL applicationExists(NSURL *applicationURL) {
            [[NSFileManager defaultManager] fileExistsAtPath: [applicationURL path]];
 }
 
-// The application that was launched, once it is known to the registry of running applications: the
-// launch itself does not report a process, so the registry is polled for a short while.
-static NSRunningApplication *waitForApplicationAtURL(NSURL *applicationURL) {
-    for (int attempt = 0; attempt < 50; attempt++) {
-        NSRunningApplication *application =
-                [[NSRunningApplication _runningApplicationsWithBundleURL: applicationURL] firstObject];
+// Launches the application (nil: the default one of each item) with the items (none: just launches) and returns it,
+// whatever becomes of its process. Nil without an error means that the host's desktop opened the item, so there is no process.
+// QUIRK: an application that exits at once, or that never connects to the window system, is still returned, without an error.
+// Not documented. Evidence: black-box observation of launchApplicationAtURL:options:configuration:error: and
+// openApplicationAtURL:configuration:completionHandler: on macOS 15.8.3 and 26.7.3 (tier 2).
+// Test: tests/appkit-workspace-launch-result.m
+static NSRunningApplication *launchApplication(NSURL *applicationURL, NSArray<NSURL *> *items, LSLaunchFlags flags,
+                                               NSArray<NSString *> *arguments,
+                                               NSDictionary<NSString *, NSString *> *environment, NSError **error) {
+    LSLaunchURLSpec spec = {
+        .appURL = (CFURLRef) [applicationURL absoluteURL],
+        .itemURLs = (CFArrayRef) items,
+        .launchFlags = flags,
+    };
+    pid_t pid = 0;
+    OSStatus status = _LSOpenFromURLSpecWithParameters(&spec, (CFArrayRef) arguments, (CFDictionaryRef) environment,
+                                                       NULL, &pid);
 
-        if (application != nil)
-            return application;
-        usleep(100 * 1000);
-    }
-    return nil;
-}
-
-// Opens the items (none: just launches) with the application. Returns the application's running
-// application when it is one, and sets the error when the request failed.
-static NSRunningApplication *openItemsWithParameters(NSArray<NSURL *> *items, NSURL *applicationURL,
-                                                         LSLaunchFlags flags,
-                                                         NSArray<NSString *> *arguments,
-                                                         NSDictionary<NSString *, NSString *> *environment,
-                                                         NSError **error) {
-    if (!applicationExists(applicationURL)) {
-        if (error != NULL)
-            *error = errorForMissingApplication(applicationURL);
-        return nil;
-    }
-
-    OSStatus status = openURLsWithParameters([items count] > 0 ? items : nil, applicationURL,
-                                             flags, arguments, environment);
-
-    if (status != noErr) {
-        if (error != NULL)
-            *error = [NSError errorWithDomain: NSOSStatusErrorDomain code: status userInfo: nil];
-        return nil;
-    }
     if (error != NULL)
-        *error = nil;
-    return waitForApplicationAtURL(applicationURL);
-}
-
-static NSRunningApplication *openItemsWithApplication(NSArray<NSURL *> *items, NSURL *applicationURL,
-                                                      LSLaunchFlags flags, NSError **error) {
-    return openItemsWithParameters(items, applicationURL, flags, nil, nil, error);
+        *error = status == noErr ? nil : errorForLaunchStatus(status, applicationURL != nil ? applicationURL : [items firstObject]);
+    return status == noErr && pid > 0 ? [NSRunningApplication _applicationWithLaunchedProcess: pid] : nil;
 }
 
 #if __BLOCKS__
@@ -1476,8 +1482,26 @@ static void runOnConcurrentQueue(dispatch_block_t block) {
 
     runOnConcurrentQueue(^{
         NSError *error = nil;
-        NSRunningApplication *running = openItemsWithParameters(items, application, flags,
-                                                                arguments, environment, &error);
+        NSRunningApplication *running = nil;
+        NSDate *start = [NSDate date];
+
+        if (applicationExists(application))
+            running = launchApplication(application, items, flags, arguments, environment, &error);
+        else
+            error = errorForMissingApplication(application);
+        // QUIRK: the handler runs once a new process connected to the window system or ended, and after 30 s when it
+        // does neither; it gets the application and no error. An instance that was running before is not waited for.
+        // Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2): handler after 30 s for an
+        // application that keeps running without connecting, at once for an instance that was already running.
+        // Test: tests/appkit-workspace-launch-result.m
+        // The start time of a process can be over a second early, because the boot time it is computed from is in
+        // whole seconds.
+        if (running != nil && [[running launchDate] timeIntervalSinceDate: start] > -2) {
+            NSDate *limit = [NSDate dateWithTimeIntervalSinceNow: 30];
+
+            while (![running isFinishedLaunching] && ![running isTerminated] && [limit timeIntervalSinceNow] > 0)
+                usleep(100 * 1000);
+        }
 
         if (handler != nil)
             handler(running, error);
@@ -1502,31 +1526,9 @@ static NSRunningApplication *openWithLaunchConfiguration(NSURL *applicationURL, 
                         NSWorkspaceLaunchNewInstance |
                         NSWorkspaceLaunchAndHide |
                         NSWorkspaceLaunchAndHideOthers));
-    LSLaunchURLSpec spec = {
-        .appURL = (CFURLRef) applicationURL,
-        .itemURLs = (CFArrayRef) items,
-        .launchFlags = flags,
-    };
-    pid_t applicationPID = 0;
-    OSStatus status = _LSOpenFromURLSpecWithParameters(&spec,
-            (CFArrayRef) [configuration objectForKey: NSWorkspaceLaunchConfigurationArguments],
-            (CFDictionaryRef) [configuration objectForKey: NSWorkspaceLaunchConfigurationEnvironment], NULL, &applicationPID);
-    if (error != NULL)
-        *error = status == noErr ? nil : [NSError errorWithDomain: NSOSStatusErrorDomain
-                                                            code: status
-                                                        userInfo: nil];
-    if (status != noErr || applicationPID <= 0)
-        return nil;
-
-    // Wait for this process to connect to the window system, even when another instance is already registered.
-    for (int attempt = 0; attempt < 50; attempt++) {
-        NSRunningApplication *application = [NSRunningApplication runningApplicationWithProcessIdentifier: applicationPID];
-
-        if (application != nil)
-            return application;
-        usleep(100 * 1000);
-    }
-    return nil;
+    return launchApplication(applicationURL, items, flags,
+                             [configuration objectForKey: NSWorkspaceLaunchConfigurationArguments],
+                             [configuration objectForKey: NSWorkspaceLaunchConfigurationEnvironment], error);
 }
 
 - (NSRunningApplication *) openURL: (NSURL *) url

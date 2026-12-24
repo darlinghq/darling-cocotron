@@ -1,5 +1,10 @@
 #import <AppKit/NSUserInterfaceItemIdentification.h>
 
+@interface NSObject (NSUserInterfaceItemIdentificationAccessors)
+- (NSUserInterfaceItemIdentifier) identifier;
+- (void) setIdentifier: (NSUserInterfaceItemIdentifier) identifier;
+@end
+
 @implementation NSObject (NSUserInterfaceItemIdentification)
 
 - (NSUserInterfaceItemIdentifier) userInterfaceItemIdentifier {

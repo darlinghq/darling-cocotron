@@ -149,6 +149,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSPICTImageRep.h>
 #import <AppKit/NSPageController.h>
 #import <AppKit/NSPageLayout.h>
+#import <AppKit/NSPDFInfo.h>
+#import <AppKit/NSPDFPanel.h>
 #import <AppKit/NSPanel.h>
 #import <AppKit/NSParagraphStyle.h>
 #import <AppKit/NSPasteboard.h>
@@ -230,12 +232,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTextField.h>
 #import <AppKit/NSTextFieldCell.h>
 #import <AppKit/NSTextFinder.h>
+#import <AppKit/NSTextInsertionIndicator.h>
 #import <AppKit/NSTextList.h>
 #import <AppKit/NSTextAlternatives.h>
 #import <AppKit/NSTextStorage.h>
 #import <AppKit/NSTextRange.h>
 #import <AppKit/NSTextContentManager.h>
 #import <AppKit/NSTextLayoutManager.h>
+#import <AppKit/NSTextPreview.h>
 #import <AppKit/NSTextSelection.h>
 #import <AppKit/NSTextTab.h>
 #import <AppKit/NSTextTable.h>
@@ -271,5 +275,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWindowRestoration.h>
 #import <AppKit/NSWindowTabGroup.h>
 #import <AppKit/NSWorkspace.h>
+#import <AppKit/NSWritingToolsCoordinator.h>
+#import <AppKit/NSWritingToolsCoordinatorContext.h>
 
 #import <ApplicationServices/ApplicationServices.h>

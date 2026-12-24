@@ -27,6 +27,15 @@
 #import <Foundation/NSException.h>
 #import <Foundation/NSValue.h>
 
+@class NSView;
+
+@interface NSObject (NSLayoutItem)
+- (NSView *) superview;
+- (NSView *) owningView;
+- (void) addConstraint: (NSLayoutConstraint *) constraint;
+- (void) removeConstraint: (NSLayoutConstraint *) constraint;
+@end
+
 // The container that holds an item: a view's superview, or a layout guide's
 // owning view. CoreAutoLayout sits below AppKit, so the items are asked through
 // the selectors of the layout-item protocol instead of through AppKit's classes.
@@ -99,33 +108,6 @@ static BOOL _NSLayoutItemIsLegal(id item)
         NS_EXTRA(NSLayoutConstraint, self)->_multiplier = 1;
         NS_EXTRA(NSLayoutConstraint, self)->_priority = NSLayoutPriorityRequired;
         NS_EXTRA(NSLayoutConstraint, self)->_tierWeight = 1.0;
-    }
-    return self;
-}
-
-- (instancetype)_initWithItem:(id)item
-                    attribute:(NSLayoutAttribute)attribute
-                    relatedBy:(NSLayoutRelation)relation
-                       toItem:(id)secondItem
-                    attribute:(NSLayoutAttribute)secondAttribute
-                   multiplier:(CGFloat)multiplier
-                     constant:(CGFloat)constant
-                   solverItem:(id)solverItem
-              solverAttribute:(NSLayoutAttribute)solverAttribute
-{
-    if ((self = [self init])) {
-        NS_EXTRA(NSLayoutConstraint, self)->_firstItem = item;
-        NS_EXTRA(NSLayoutConstraint, self)->_firstAttribute = attribute;
-        NS_EXTRA(NSLayoutConstraint, self)->_relation = relation;
-        NS_EXTRA(NSLayoutConstraint, self)->_secondItem = secondItem;
-        NS_EXTRA(NSLayoutConstraint, self)->_secondAttribute = secondAttribute;
-        NS_EXTRA(NSLayoutConstraint, self)->_multiplier = multiplier;
-        NS_EXTRA(NSLayoutConstraint, self)->_constant = constant;
-        // Retained, unlike the public items: the private item is often the constraint's only link to it. An
-        // NSLayoutGuide holds no constraints (AppKit/include/AppKit/NSLayoutGuide.h:27-32). A solver item must never
-        // be a view that could own the constraint, or the view and the constraint retain each other.
-        NS_EXTRA(NSLayoutConstraint, self)->_solverItem = [solverItem retain];
-        NS_EXTRA(NSLayoutConstraint, self)->_solverAttribute = solverAttribute;
     }
     return self;
 }

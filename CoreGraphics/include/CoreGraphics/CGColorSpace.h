@@ -40,6 +40,10 @@ COREGRAPHICS_EXPORT const CFStringRef kCGColorSpaceITUR_2020;
 COREGRAPHICS_EXPORT const CFStringRef kCGColorSpaceITUR_2020_sRGBGamma;
 COREGRAPHICS_EXPORT const CFStringRef kCGColorSpaceITUR_2100_PQ;
 COREGRAPHICS_EXPORT const CFStringRef kCGColorSpaceITUR_2100_HLG;
+COREGRAPHICS_EXPORT const CFStringRef kCGColorSpaceDisplayP3_PQ_EOTF;
+COREGRAPHICS_EXPORT const CFStringRef kCGColorSpaceITUR_2020_HLG;
+COREGRAPHICS_EXPORT const CFStringRef kCGColorSpaceITUR_2020_PQ;
+COREGRAPHICS_EXPORT const CFStringRef kCGColorSpaceITUR_2020_PQ_EOTF;
 COREGRAPHICS_EXPORT const CFStringRef kCGColorSpaceROMMRGB;
 COREGRAPHICS_EXPORT const CFStringRef kCGColorSpaceDCIP3;
 COREGRAPHICS_EXPORT const CFStringRef kCGColorSpaceExtendedSRGB;
@@ -112,6 +116,9 @@ COREGRAPHICS_EXPORT CGColorSpaceRef CGColorSpaceCreateExtended(CGColorSpaceRef s
 COREGRAPHICS_EXPORT CGColorSpaceRef CGColorSpaceCreateExtendedLinearized(CGColorSpaceRef space);
 COREGRAPHICS_EXPORT CGColorSpaceRef CGColorSpaceCreateCopyWithStandardRange(CGColorSpaceRef space);
 COREGRAPHICS_EXPORT bool CGColorSpaceUsesExtendedRange(CGColorSpaceRef space);
+
+// True if the space is RGB and covers more than 85% of the NTSC gamut (macOS 10.12, iOS 10).
+COREGRAPHICS_EXPORT bool CGColorSpaceIsWideGamutRGB(CGColorSpaceRef space);
 
 // True if the space uses a transfer function defined in ITU-R BT.2100 (PQ or HLG).
 COREGRAPHICS_EXPORT bool CGColorSpaceUsesITUR_2100TF(CGColorSpaceRef space);

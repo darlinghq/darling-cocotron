@@ -106,10 +106,10 @@ set(CoreGraphics_sources
 	CGDirectDisplay.m
 	CGDirectPalette.m
 	CGDisplayConfiguration.m
+	CGDisplayGamma.c
 	CGDisplayStream.m
 	src/CGEvent.c
 	src/CPS.c
-	src/stubs.c
 	CGFont.m
 	CGFunction.m
 	CGGeometry.m
@@ -148,6 +148,7 @@ set(CoreGraphics_sources
 	CGSKeySymToUnicode.m
 	CGSDisplaySPI.c
 	CGSSessionSPI.c
+	CGSession.c
 	CGUnimplemented.c
 	CGSRegion.m
 	CGSScreen.m

@@ -1,11 +1,8 @@
-#import "DarlingLayout.h"
-#import <AppKit/NSClipView.h>
+#import "DarlingLayoutEngine.h"
+#import "DarlingLayoutItem.h"
 #import <AppKit/NSLayoutConstraint.h>
-#import <AppKit/NSLayoutGuide.h>
-#import <AppKit/NSWindow.h>
-#import "NSViewLayoutInternal.h"
 #import "NSLayoutConstraintInternal.h"
-#import <Foundation/NSException.h>
+#import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 #include "third_party/kiwi/kiwi.h"
 #include "DarlingLayoutCatch.h"
@@ -15,11 +12,18 @@
 #include <cmath>
 #include <algorithm>
 
-// Layout guides take part as rectangles without a view. The solved frame
-// is set on the guide, measured from its owning view's own origin.
-@interface NSLayoutGuide (DarlingLayout)
-- (void) setFrame: (NSRect) frame;
-@end
+// The view and layout guide classes are those of AppKit and UIKitCore; the engine reaches
+// them through the selectors of DarlingLayoutItem.h only.
+typedef id<DarlingLayoutView> LayoutView;
+typedef id<DarlingLayoutGuideItem> LayoutGuide;
+
+// The autoresizing bits are those of NSAutoresizingMaskOptions and UIViewAutoresizing alike.
+enum {
+    FlexibleMinX = 1, FlexibleWidth = 2, FlexibleMaxX = 4,
+    FlexibleMinY = 8, FlexibleHeight = 16, FlexibleMaxY = 32,
+};
+// NSViewNoIntrinsicMetric and UIViewNoIntrinsicMetric.
+static const double noIntrinsicMetric = -1;
 
 static uint64_t layoutGeneration = 1;
 // The generation of the latest change that was not only an invalidated intrinsic size: a pass that began
@@ -29,7 +33,7 @@ static uint64_t structuralGeneration = 1;
 // changes in one window are kept with its content view (windowFitStructural). A change of the frame of a view the
 // solver sizes is in neither.
 static uint64_t fitStructuralGeneration = 1;
-static NSView *viewBeingPlaced;
+static LayoutView viewBeingPlaced;
 
 static void advance(uint64_t *marker, uint64_t generation) {
     uint64_t seen = __atomic_load_n(marker, __ATOMIC_RELAXED);
@@ -56,8 +60,9 @@ uint64_t DarlingLayoutGeneration(void) {
     return __atomic_load_n(&layoutGeneration, __ATOMIC_RELAXED);
 }
 
-BOOL DarlingLayoutIsPlacing(NSView *view) {
-    return viewBeingPlaced != nil && view != nil && (view == viewBeingPlaced || [view isDescendantOf:viewBeingPlaced]);
+BOOL DarlingLayoutIsPlacing(id item) {
+    LayoutView view = (LayoutView)item;
+    return viewBeingPlaced != nil && view != nil && (view == viewBeingPlaced || [view _layoutIsDescendantOf:viewBeingPlaced]);
 }
 
 namespace {
@@ -80,6 +85,7 @@ struct ViewReads {
 struct Geometry {
     kiwi::Variable x, y, width, height;
     ViewReads reads;
+    bool isGuide = false;
 };
 
 // Identifies a constraint from one pass to the next: the NSLayoutConstraint it stands
@@ -146,7 +152,7 @@ public:
 
     // Solves with the root held at its bounds and sets the frames of the views laid out with
     // constraints, and of layout guides.
-    void layout(NSView *view) {
+    void layout(LayoutView view) {
         Pass pass(*this, view);
         if ([constraints count] == 0) { pass.done = true; return; }
         solve();
@@ -157,11 +163,13 @@ public:
     // The root's size when it is pulled towards target at the given priority instead of being
     // held at its bounds. No view is changed. Returns false when the subtree has no constraints
     // and onlyWithConstraints is set.
-    bool fit(NSView *view, NSSize target, double priority, bool onlyWithConstraints, NSSize *result) {
+    bool fit(LayoutView view, NSSize target, double priority, bool onlyWithConstraints, NSSize *result,
+             double verticalPriority = 0) {
         Pass pass(*this, view);
         if (onlyWithConstraints && [constraints count] == 0) { pass.done = true; return false; }
         this->target = target;
         targetPriority = priority;
+        verticalTargetPriority = verticalPriority > 0 ? verticalPriority : priority;
         solve();
         Geometry &g = geometry.at(root);
         *result = NSMakeSize(g.width.value(), g.height.value());
@@ -176,7 +184,7 @@ public:
 
     // Whether the views of the subtree whose intrinsic size was invalidated after generation `since` still answer
     // what the last pass read from them (a view that pass read nothing from is no input of it).
-    bool intrinsicSizesUnchanged(NSView *view, uint64_t since) {
+    bool intrinsicSizesUnchanged(LayoutView view, uint64_t since) {
         return intrinsicSizesKnown && !busy && unchangedSince(view, since);
     }
 
@@ -185,7 +193,7 @@ public:
     // read. Unseen when the pass read no intrinsic size from it (the root of a pass, a view whose size nothing asks
     // for). Changed when it answers another thing, and also while a pass is running or when the last one did not run
     // to its end: nothing is known then.
-    Answer answerOf(NSView *view) {
+    Answer answerOf(LayoutView view) {
         auto found = geometry.find(view);
         if (found == geometry.end())
             return Unseen;
@@ -223,14 +231,14 @@ private:
     size_t deadGeometryCount = 0;
 
     // Per pass.
-    NSView *root = nil;
-    std::vector<NSView *> traversal;
+    LayoutView root = nil;
+    std::vector<LayoutView > traversal;
     std::vector<int> subtreeEnd;
-    std::vector<NSLayoutGuide *> guides;
+    std::vector<LayoutGuide > guides;
     std::set<id> seen;
     // The view holding each constraint (-constraints or -_layoutEngineConstraints): its direction resolves the
     // constraint's leading and trailing (X67 x67-out:29).
-    std::map<id, NSView *> holder;
+    std::map<id, LayoutView> holder;
     NSMutableArray *constraints = nil;
     struct Item { Key key; kiwi::Constraint constraint; NSLayoutConstraint *source; };
     std::vector<Item> required;
@@ -239,14 +247,14 @@ private:
     id generatedOwner = nil;
     int generatedOrdinal = 0;
     NSSize target = NSZeroSize;
-    double targetPriority = 0;
+    double targetPriority = 0, verticalTargetPriority = 0;
 
     // Sets up and tears down one pass. A pass that ends with an exception leaves the solver in an
     // unknown state, so it is made again from scratch the next time.
     struct Pass {
         Engine &engine;
         bool done = false;
-        Pass(Engine &engine, NSView *view) : engine(engine) {
+        Pass(Engine &engine, LayoutView view) : engine(engine) {
             engine.busy = true;
             engine.begin(view);
         }
@@ -259,7 +267,7 @@ private:
         }
     };
 
-    void begin(NSView *view) {
+    void begin(LayoutView view) {
         intrinsicSizesKnown = false;
         for (auto &entry : geometry) entry.second.reads = ViewReads();
         root = view;
@@ -285,15 +293,15 @@ private:
     }
 
     // Whether the view still answers what the last pass read from it (nothing, if the pass did not use it).
-    static bool readsUnchanged(NSView *view, const ViewReads &read) {
+    static bool readsUnchanged(LayoutView view, const ViewReads &read) {
         if (read.intrinsic) {
             NSSize now = [view _intrinsicContentSizeForLayout];
             if (now.width != read.intrinsicSize.width || now.height != read.intrinsicSize.height)
                 return false;
             // A button's default hugging priority follows its bezel and image, which are invalidated, not set.
             for (int axis = 0; axis < 2; ++axis)
-                if ([view contentHuggingPriorityForOrientation:(NSLayoutConstraintOrientation)axis] != read.hugging[axis] ||
-                    [view contentCompressionResistancePriorityForOrientation:(NSLayoutConstraintOrientation)axis] !=
+                if ([view _layoutHuggingPriorityForAxis:axis] != read.hugging[axis] ||
+                    [view _layoutCompressionPriorityForAxis:axis] !=
                             read.compression[axis])
                     return false;
         }
@@ -303,14 +311,14 @@ private:
                 now.bottom != read.alignmentInsets.bottom || now.right != read.alignmentInsets.right)
                 return false;
         }
-        if (read.firstBaseline && [view firstBaselineOffsetFromTop] != read.firstBaselineOffset)
+        if (read.firstBaseline && [view _layoutFirstBaselineOffsetFromTop] != read.firstBaselineOffset)
             return false;
-        if (read.lastBaseline && [view lastBaselineOffsetFromBottom] != read.lastBaselineOffset)
+        if (read.lastBaseline && [view _layoutLastBaselineOffsetFromBottom] != read.lastBaselineOffset)
             return false;
         return true;
     }
 
-    bool unchangedSince(NSView *view, uint64_t since) {
+    bool unchangedSince(LayoutView view, uint64_t since) {
         if ([view _intrinsicInvalidatedAt] > since) {
             auto found = geometry.find(view);
             if (found == geometry.end())
@@ -351,15 +359,15 @@ private:
 
     void collectGuides(NSArray *viewGuides) {
         for (NSUInteger i = 0; i < [viewGuides count]; i++) {
-            NSLayoutGuide *guide = [viewGuides objectAtIndex:i];
-            geometry.emplace(guide, Geometry());
+            LayoutGuide guide = [viewGuides objectAtIndex:i];
+            geometry[guide].isGuide = true;
             seen.insert(guide);
             guides.push_back(guide);
         }
     }
 
-    void collect(NSView *view) {
-        geometry.emplace(view, Geometry());
+    void collect(LayoutView view) {
+        geometry[view].isGuide = false;
         seen.insert(view);
         size_t myIndex = traversal.size();
         traversal.push_back(view);
@@ -377,7 +385,7 @@ private:
 
     // Maps a rectangle in the root's coordinates to the solver's.
     NSRect solverRect(NSRect rect) const {
-        if (![root isFlipped])
+        if (![root _layoutIsFlipped])
             rect.origin.y = NSMaxY([root bounds]) - NSMaxY(rect);
         return rect;
     }
@@ -390,8 +398,8 @@ private:
         if (found == geometry.end() || !seen.count(item))
             [NSException raise:NSInvalidArgumentException format:@"Layout item is outside the view tree: %@", item];
         Geometry &g = found->second;
-        bool isGuide = [item isKindOfClass:[NSLayoutGuide class]];
-        NSView *view = isGuide ? [(NSLayoutGuide *)item owningView] : (NSView *)item;
+        bool isGuide = g.isGuide;
+        LayoutView view = isGuide ? (LayoutView)[(LayoutGuide)item owningView] : (LayoutView)item;
         if (attr == NSLayoutAttributeLeading || attr == NSLayoutAttributeTrailing) {
             if (attr == NSLayoutAttributeLeading)
                 attr = rtl ? NSLayoutAttributeRight : NSLayoutAttributeLeft;
@@ -420,12 +428,12 @@ private:
         case NSLayoutAttributeFirstBaseline:
             if (isGuide) break;
             g.reads.firstBaseline = true;
-            g.reads.firstBaselineOffset = [view firstBaselineOffsetFromTop];
+            g.reads.firstBaselineOffset = [view _layoutFirstBaselineOffsetFromTop];
             return above + g.reads.firstBaselineOffset;
         case NSLayoutAttributeLastBaseline:
             if (isGuide) break;
             g.reads.lastBaseline = true;
-            g.reads.lastBaselineOffset = [view lastBaselineOffsetFromBottom];
+            g.reads.lastBaselineOffset = [view _layoutLastBaselineOffsetFromBottom];
             return below - g.reads.lastBaselineOffset;
         default:
             break;
@@ -445,14 +453,14 @@ private:
         }
     }
 
-    void intrinsic(NSView *view, Geometry &g) {
+    void intrinsic(LayoutView view, Geometry &g) {
         NSSize size = [view _intrinsicContentSizeForLayout];
         NSEdgeInsets insets = [view alignmentRectInsets];
         g.reads.intrinsic = true;
         g.reads.intrinsicSize = size;
         for (int axis = 0; axis < 2; ++axis) {
-            g.reads.hugging[axis] = [view contentHuggingPriorityForOrientation:(NSLayoutConstraintOrientation)axis];
-            g.reads.compression[axis] = [view contentCompressionResistancePriorityForOrientation:(NSLayoutConstraintOrientation)axis];
+            g.reads.hugging[axis] = [view _layoutHuggingPriorityForAxis:axis];
+            g.reads.compression[axis] = [view _layoutCompressionPriorityForAxis:axis];
         }
         g.reads.insets = true;
         g.reads.alignmentInsets = insets;
@@ -461,11 +469,11 @@ private:
                                          g.height - (insets.top + insets.bottom)};
         double values[] = {size.width, size.height};
         for (int axis = 0; axis < 2; ++axis) {
-            if (values[axis] == NSViewNoIntrinsicMetric) continue;
+            if (values[axis] == noIntrinsicMetric) continue;
             if (!std::isfinite(values[axis]) || values[axis] < 0)
                 [NSException raise:NSInvalidArgumentException format:@"Invalid intrinsic size for %@", view];
-            double hugging = [view contentHuggingPriorityForOrientation:(NSLayoutConstraintOrientation)axis];
-            double compression = [view contentCompressionResistancePriorityForOrientation:(NSLayoutConstraintOrientation)axis];
+            double hugging = [view _layoutHuggingPriorityForAxis:axis];
+            double compression = [view _layoutCompressionPriorityForAxis:axis];
             add((dimensions[axis] <= values[axis]) | hugging);
             add((dimensions[axis] >= values[axis]) | compression);
         }
@@ -504,8 +512,8 @@ private:
         }
     }
 
-    void autoresizing(NSView *view, Geometry &g) {
-        NSView *parent = [view superview];
+    void autoresizing(LayoutView view, Geometry &g) {
+        LayoutView parent = (LayoutView)[view superview];
         Geometry &p = geometry.at(parent);
         NSRect frame = [view frame];
         NSRect bounds = [parent bounds];
@@ -513,19 +521,19 @@ private:
         double lowX = frame.origin.x - bounds.origin.x;
         autoresizingAxis(g.x - p.x, g.width, p.x + p.width - g.x - g.width, p.width,
                          lowX, frame.size.width, bounds.size.width - lowX - frame.size.width,
-                         mask & NSViewMinXMargin, mask & NSViewWidthSizable, mask & NSViewMaxXMargin);
+                         mask & FlexibleMinX, mask & FlexibleWidth, mask & FlexibleMaxX);
         double nearY = frame.origin.y - bounds.origin.y;
         double farY = bounds.size.height - nearY - frame.size.height;
         // The solver's y axis runs downwards: in an unflipped superview, minY is at the bottom
         // (p.y + p.height - g.y - g.height) and maxY is at the top (g.y - p.y).
-        if ([parent isFlipped])
+        if ([parent _layoutIsFlipped])
             autoresizingAxis(g.y - p.y, g.height, p.y + p.height - g.y - g.height, p.height,
                              nearY, frame.size.height, farY,
-                             mask & NSViewMinYMargin, mask & NSViewHeightSizable, mask & NSViewMaxYMargin);
+                             mask & FlexibleMinY, mask & FlexibleHeight, mask & FlexibleMaxY);
         else
             autoresizingAxis(p.y + p.height - g.y - g.height, g.height, g.y - p.y, p.height,
                              nearY, frame.size.height, farY,
-                             mask & NSViewMinYMargin, mask & NSViewHeightSizable, mask & NSViewMaxYMargin);
+                             mask & FlexibleMinY, mask & FlexibleHeight, mask & FlexibleMaxY);
     }
 
     // The Auto Layout documentation says an ambiguous layout has several valid solutions and the system picks one.
@@ -579,9 +587,13 @@ private:
     // Test: tests/appkit-layout-underconstrained-origin.m, tests/appkit-layout-underconstrained-size.m,
     // tests/appkit-layout-underconstrained-subview-edge.m
     bool isAutoresizingConstraint(const Key &key) const {
+        // The owner of a generated key is a view or a guide; a constraint's key is the constraint.
         id owner = (id)key.owner;
-        return owner != root && [owner isKindOfClass:[NSView class]] &&
-               [(NSView *)owner translatesAutoresizingMaskIntoConstraints];
+        if (owner == root)
+            return false;
+        auto found = geometry.find(owner);
+        return found != geometry.end() && seen.count(owner) && !found->second.isGuide &&
+               [(LayoutView)owner translatesAutoresizingMaskIntoConstraints];
     }
 
     void keepUndeterminedOrigins() {
@@ -596,8 +608,8 @@ private:
             xVar[g.x] = idx;
             yVar[g.y] = idx;
         };
-        for (NSView *view : traversal) addItemIndex(view, (int)itemIndex.size());
-        for (NSLayoutGuide *guide : guides) addItemIndex(guide, itemIndex.at([(NSLayoutGuide *)guide owningView]));
+        for (LayoutView view : traversal) addItemIndex(view, (int)itemIndex.size());
+        for (LayoutGuide guide : guides) addItemIndex(guide, itemIndex.at([(LayoutGuide)guide owningView]));
         int rootIdx = itemIndex.at(root);
         int itemCount = (int)itemIndex.size();
         std::vector<int> ufX(itemCount), ufY(itemCount);
@@ -679,28 +691,28 @@ private:
         };
         // The constraints that decide the height of each view the solver sizes (see above), found by the coefficients on the
         // view's y and height variables of each constraint, and the view each item's variables are placed in.
-        std::map<kiwi::Variable, std::pair<NSView *, bool>> tracked;
-        std::map<kiwi::Variable, NSView *> placedIn;
+        std::map<kiwi::Variable, std::pair<LayoutView , bool>> tracked;
+        std::map<kiwi::Variable, LayoutView > placedIn;
         for (auto &entry : geometry) {
             // Items that left the subtree since the last pass are erased when this pass ends; they may be freed already.
             if (!seen.count(entry.first)) continue;
             id item = entry.first;
-            bool isGuide = [item isKindOfClass:[NSLayoutGuide class]];
-            NSView *view = isGuide ? [(NSLayoutGuide *)item owningView] : (NSView *)item;
+            bool isGuide = entry.second.isGuide;
+            LayoutView view = isGuide ? (LayoutView)[(LayoutGuide)item owningView] : (LayoutView)item;
             Geometry &g = entry.second;
-            NSView *within = isGuide ? view : [view superview];
+            LayoutView within = isGuide ? view : [view superview];
             placedIn[g.x] = within; placedIn[g.y] = within; placedIn[g.width] = within; placedIn[g.height] = within;
             if (!isGuide && view != root && ![view translatesAutoresizingMaskIntoConstraints]) {
                 tracked[g.y] = {view, false};
                 tracked[g.height] = {view, true};
             }
         }
-        std::map<NSView *, long> decidedHeight;
+        std::map<LayoutView , long> decidedHeight;
         auto consider = [&](const Key &key, const kiwi::Constraint &constraint) {
             // A subview's generated autoresizing constraints are local to the parent and never decide its height.
             if (isAutoresizingConstraint(key)) return;
-            std::map<NSView *, std::pair<double, double>> coefficients;
-            std::set<NSView *> hosts;
+            std::map<LayoutView , std::pair<double, double>> coefficients;
+            std::set<LayoutView > hosts;
             for (const kiwi::Term &term : constraint.expression().terms()) {
                 auto placed = placedIn.find(term.variable());
                 if (placed != placedIn.end()) hosts.insert(placed->second);
@@ -710,13 +722,13 @@ private:
                 c += term.coefficient();
             }
             for (const auto &entry : coefficients) {
-                NSView *view = entry.first;
+                LayoutView view = entry.first;
                 double onY = std::fabs(entry.second.first), onHeight = std::fabs(entry.second.second);
                 // A constraint between the view and one of its own subviews or layout guides names the view's edges in
                 // the view's own space; any other names them in its superview's space. The edge that is not the origin
                 // edge of that space (and the centre) is origin + height: the bottom edge in a flipped space, the top
                 // edge in an unflipped one.
-                bool flippedSpace = hosts.count(view) ? [view isFlipped] : [[view superview] isFlipped];
+                bool flippedSpace = hosts.count(view) ? [view _layoutIsFlipped] : [(LayoutView)[view superview] _layoutIsFlipped];
                 bool decides = flippedSpace ? onHeight > 1e-9 : std::fabs(onY - onHeight) > 1e-9;
                 if (decides) decidedHeight[view]++;
             }
@@ -724,7 +736,7 @@ private:
         for (const Item &item : required) consider(item.key, item.constraint);
         for (const auto &tier : optional)
             for (const Soft &item : tier.second) consider(item.key, item.constraint);
-        for (NSView *view : traversal) {
+        for (LayoutView view : traversal) {
             if (view == root || [view translatesAutoresizingMaskIntoConstraints]) continue;
             Geometry &g = geometry.at(view);
             int viewIdx = itemIndex.at(view);
@@ -737,11 +749,11 @@ private:
             bool keepWidth = mentions(g.width) == 1;
             bool keepHeight = decidedHeight[view] == 1;
             if (!keepX && !keepY && !keepWidth && !keepHeight) continue;
-            NSView *parent = [view superview];
+            LayoutView parent = (LayoutView)[view superview];
             Geometry &p = geometry.at(parent);
             int parentIdx = itemIndex.at(parent);
             // The inverse of applyResults: the frame less the parent's bounds origin, which a clip view does not add.
-            NSPoint offset = [parent isKindOfClass:[NSClipView class]] ? NSZeroPoint : [parent bounds].origin;
+            NSPoint offset = [parent _layoutIgnoresBoundsOrigin] ? NSZeroPoint : [parent bounds].origin;
             NSPoint origin = NSMakePoint([view frame].origin.x - offset.x, [view frame].origin.y - offset.y);
             generatedOwner = view;
             generatedOrdinal = 500;
@@ -750,7 +762,7 @@ private:
                 unite(ufX, viewIdx, parentIdx);
             }
             if (keepY) {
-                if ([parent isFlipped])
+                if ([parent _layoutIsFlipped])
                     add(g.y - p.y == origin.y);
                 else
                     add(p.y + p.height - g.y - g.height == origin.y);
@@ -766,7 +778,7 @@ private:
     }
 
     void build() {
-        for (NSView *view : traversal) {
+        for (LayoutView view : traversal) {
             Geometry &g = geometry.at(view);
             generatedOwner = view;
             generatedOrdinal = 0;
@@ -777,7 +789,7 @@ private:
                     intrinsic(view, g);
                 } else {
                     NSRect bounds = [root bounds];
-                    add(g.x == bounds.origin.x); add(g.y == ([root isFlipped] ? bounds.origin.y : 0.0));
+                    add(g.x == bounds.origin.x); add(g.y == ([root _layoutIsFlipped] ? bounds.origin.y : 0.0));
                     // The pass holds the root at its bounds unless the root has a required constraint on its own size
                     // (height == 15 on a view that lays itself out while its frame says another height): that
                     // one wins in the solve, so the subviews follow it, and the root's frame stays as it is.
@@ -811,7 +823,7 @@ private:
                 intrinsic(view, g);
             }
         }
-        for (NSLayoutGuide *guide : guides) {
+        for (LayoutGuide guide : guides) {
             Geometry &g = geometry.at(guide);
             generatedOwner = guide;
             generatedOrdinal = 0;
@@ -827,7 +839,7 @@ private:
             double strength = priority == NSLayoutPriorityRequired ? kiwi::strength::required : priority;
             // The holding view's direction resolves both sides, so a right-to-left grid view mirrors its left-to-right
             // content (X67 item 4) while its superview's constraints on it stay left to right (x67-out:29).
-            bool rtl = [holder.at(constraint) userInterfaceLayoutDirection] == NSUserInterfaceLayoutDirectionRightToLeft;
+            bool rtl = [holder.at(constraint) _layoutIsRightToLeft];
             NSLayoutAttribute solverAttribute = [constraint _solverAttribute];
             kiwi::Expression expression = attribute([constraint _solverItem], solverAttribute, rtl);
             if ([constraint secondItem])
@@ -850,7 +862,7 @@ private:
             generatedOwner = root;
             generatedOrdinal = 1000;
             add((g.width == (double)target.width) | targetPriority);
-            add((g.height == (double)target.height) | targetPriority);
+            add((g.height == (double)target.height) | verticalTargetPriority);
         }
     }
 
@@ -1039,20 +1051,20 @@ private:
 
     void applyResults() {
         // Convert every result before changing any ancestor frame.
-        std::vector<std::pair<NSView *, NSRect>> frames;
-        for (NSView *view : traversal) {
+        std::vector<std::pair<LayoutView , NSRect>> frames;
+        for (LayoutView view : traversal) {
             if (view == root || [view translatesAutoresizingMaskIntoConstraints]) continue;
             Geometry &g = geometry.at(view);
-            NSView *parent = [view superview];
+            LayoutView parent = (LayoutView)[view superview];
             Geometry &p = geometry.at(parent);
             NSRect relative = NSMakeRect(g.x.value() - p.x.value(), g.y.value() - p.y.value(),
                                          g.width.value(), g.height.value());
-            if (![parent isFlipped])
+            if (![parent _layoutIsFlipped])
                 relative.origin.y = p.height.value() - relative.origin.y - relative.size.height;
             // A clip view's bounds origin is its scroll position, which is no layout input: the view
             // it scrolls keeps its frame, or every layout pass would scroll the document back.
             // Test: tests/appkit-layout-clipview-document-keeps-frame.m
-            if (![parent isKindOfClass:[NSClipView class]]) {
+            if (![parent _layoutIgnoresBoundsOrigin]) {
                 relative.origin.x += [parent bounds].origin.x;
                 relative.origin.y += [parent bounds].origin.y;
             }
@@ -1062,7 +1074,7 @@ private:
         for (auto &entry : frames) [keep addObject:entry.first];
         for (auto &entry : frames) {
             // The frames set here are the result of this pass, not new input to the next one.
-            NSView *previous = viewBeingPlaced;
+            LayoutView previous = viewBeingPlaced;
             viewBeingPlaced = entry.first;
             NSRect before = [entry.first frame];
             @try {
@@ -1082,22 +1094,22 @@ private:
             // macOS 26.7.3 and Mac OS X 10.14.4 (x86_64).
             // Test: tests/appkit-layout-superview-layout-after-solve.m
             if (!NSEqualRects(before, [entry.first frame]))
-                [[entry.first superview] _solverMovedSubview];
+                [(LayoutView)[entry.first superview] _solverMovedSubview];
         }
-        for (NSLayoutGuide *guide : guides) {
-            NSView *owner = [guide owningView];
+        for (LayoutGuide guide : guides) {
+            LayoutView owner = (LayoutView)[guide owningView];
             if (owner == nil || !seen.count(owner)) continue;
             Geometry &g = geometry.at(guide), &p = geometry.at(owner);
             NSRect relative = NSMakeRect(g.x.value() - p.x.value(), g.y.value() - p.y.value(), g.width.value(), g.height.value());
-            if (![owner isFlipped])
+            if (![owner _layoutIsFlipped])
                 relative.origin.y = p.height.value() - relative.origin.y - relative.size.height;
-            [guide setFrame:relative];
+            [guide _layoutSetFrame:relative];
         }
     }
 };
 }
 
-@interface _NSViewLayoutEngines : NSObject {
+@interface _DarlingLayoutEngines : NSObject {
 @public
     Engine *layout;
     Engine *fit;
@@ -1107,7 +1119,7 @@ private:
 }
 @end
 
-@implementation _NSViewLayoutEngines
+@implementation _DarlingLayoutEngines
 - (void) dealloc {
     delete layout;
     delete fit;
@@ -1117,10 +1129,10 @@ private:
 
 static char layoutEnginesKey;
 
-static _NSViewLayoutEngines *layoutEngines(NSView *view, bool create) {
-    _NSViewLayoutEngines *engines = objc_getAssociatedObject(view, &layoutEnginesKey);
+static _DarlingLayoutEngines *layoutEngines(LayoutView view, bool create) {
+    _DarlingLayoutEngines *engines = objc_getAssociatedObject(view, &layoutEnginesKey);
     if (engines == nil && create) {
-        engines = [[_NSViewLayoutEngines alloc] init];
+        engines = [[_DarlingLayoutEngines alloc] init];
         objc_setAssociatedObject(view, &layoutEnginesKey, engines, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [engines release];
     }
@@ -1129,8 +1141,8 @@ static _NSViewLayoutEngines *layoutEngines(NSView *view, bool create) {
 
 // The view's engine of the given kind, or a temporary one (deleted by the caller) when the
 // persistent one is in the middle of a pass further up the stack.
-static Engine *engineFor(NSView *view, Engine::Mode mode, bool *temporary) {
-    _NSViewLayoutEngines *engines = layoutEngines(view, true);
+static Engine *engineFor(LayoutView view, Engine::Mode mode, bool *temporary) {
+    _DarlingLayoutEngines *engines = layoutEngines(view, true);
     Engine *&engine = mode == Engine::LayoutMode ? engines->layout : engines->fit;
     if (engine == nullptr)
         engine = new Engine(mode);
@@ -1138,34 +1150,34 @@ static Engine *engineFor(NSView *view, Engine::Mode mode, bool *temporary) {
     return engine->busy ? new Engine(mode) : engine;
 }
 
-void DarlingLayoutInputsChangedInWindow(NSWindow *window) {
+void DarlingLayoutInputsChangedInTree(id contentView) {
     uint64_t generation = __atomic_add_fetch(&layoutGeneration, 1, __ATOMIC_RELAXED);
     advance(&structuralGeneration, generation);
     // A view in no window is in no window's fit. A window whose content view has no engines has not been fitted yet.
-    _NSViewLayoutEngines *engines = window ? layoutEngines([window contentView], false) : nil;
+    _DarlingLayoutEngines *engines = contentView ? layoutEngines(contentView, false) : nil;
     if (engines != nil)
         advance(&engines->windowFitStructural, generation);
 }
 
-uint64_t DarlingLayoutLastGeneration(NSView *root, DarlingLayoutKind kind) {
-    _NSViewLayoutEngines *engines = layoutEngines(root, false);
+uint64_t DarlingLayoutLastGeneration(id root, DarlingLayoutKind kind) {
+    _DarlingLayoutEngines *engines = layoutEngines(root, false);
     return engines ? engines->generations[kind] : 0;
 }
 
-void DarlingLayoutSetLastGeneration(NSView *root, DarlingLayoutKind kind, uint64_t generation) {
+void DarlingLayoutSetLastGeneration(id root, DarlingLayoutKind kind, uint64_t generation) {
     layoutEngines(root, true)->generations[kind] = generation;
 }
 
-DarlingLayoutSolveCounts DarlingLayoutSolveStatistics(NSView *root, DarlingLayoutKind kind) {
-    _NSViewLayoutEngines *engines = layoutEngines(root, false);
+DarlingLayoutSolveCounts DarlingLayoutSolveStatistics(id root, DarlingLayoutKind kind) {
+    _DarlingLayoutEngines *engines = layoutEngines(root, false);
     Engine *engine = engines ? (kind == DarlingLayoutKindLayout ? engines->layout : engines->fit) : nullptr;
     DarlingLayoutSolveCounts none = {0, 0, 0, 0};
     return engine ? engine->solveCounts() : none;
 }
 
-BOOL DarlingLayoutPassNeeded(NSView *root, DarlingLayoutKind kind) {
+BOOL DarlingLayoutPassNeeded(id root, DarlingLayoutKind kind) {
     uint64_t current = DarlingLayoutGeneration();
-    _NSViewLayoutEngines *engines = layoutEngines(root, false);
+    _DarlingLayoutEngines *engines = layoutEngines(root, false);
     uint64_t last = engines ? engines->generations[kind] : 0;
     if (last == current)
         return NO;
@@ -1181,12 +1193,12 @@ BOOL DarlingLayoutPassNeeded(NSView *root, DarlingLayoutKind kind) {
     return NO;
 }
 
-BOOL DarlingLayoutViewAnswersAsRead(NSView *view, NSView *root) {
-    _NSViewLayoutEngines *engines = layoutEngines(root, false);
+BOOL DarlingLayoutViewAnswersAsRead(id view, id root) {
+    _DarlingLayoutEngines *engines = layoutEngines(root, false);
     return engines != nil && engines->layout != nullptr && engines->layout->answerOf(view) == Engine::Same;
 }
 
-NSSize DarlingLayoutFittingSize(NSView *root) {
+NSSize DarlingLayoutFittingSize(id root) {
     bool temporary;
     Engine *engine = engineFor(root, Engine::FitMode, &temporary);
     NSSize result = NSZeroSize;
@@ -1202,7 +1214,42 @@ NSSize DarlingLayoutFittingSize(NSView *root) {
     return result;
 }
 
-void DarlingLayoutSubtree(NSView *root) {
+NSSize DarlingLayoutSizeFitting(id root, NSSize target, float horizontalPriority, float verticalPriority) {
+    bool temporary;
+    Engine *engine = engineFor(root, Engine::FitMode, &temporary);
+    NSSize result = NSZeroSize;
+    std::string message;
+    // A priority of required or more would make a conflict with the content unsolvable.
+    double horizontal = std::max(1.0, std::min(999.0, (double)horizontalPriority));
+    double vertical = std::max(1.0, std::min(999.0, (double)verticalPriority));
+    if (!DarlingLayoutUnlessException([&] {
+            engine->fit(root, target, horizontal, false, &result, vertical);
+        }, &message)) {
+        NSLog(@"Unable to simultaneously satisfy constraints: %s", message.c_str());
+        result = NSZeroSize;
+    }
+    if (temporary) delete engine;
+    else engine->forgetReads();
+    return result;
+}
+
+NSSize DarlingLayoutMaxFittingSize(id root) {
+    bool temporary;
+    Engine *engine = engineFor(root, Engine::FitMode, &temporary);
+    NSSize result = NSZeroSize;
+    std::string message;
+    if (!DarlingLayoutUnlessException([&] {
+            engine->fit(root, NSMakeSize(10000.0, 10000.0), NSLayoutPriorityFittingSizeCompression, false, &result);
+        }, &message)) {
+        NSLog(@"Unable to simultaneously satisfy constraints: %s", message.c_str());
+        result = NSZeroSize;
+    }
+    if (temporary) delete engine;
+    else engine->forgetReads();
+    return result;
+}
+
+void DarlingLayoutSubtree(id root) {
     bool temporary;
     Engine *engine = engineFor(root, Engine::LayoutMode, &temporary);
     std::string message;
@@ -1211,7 +1258,7 @@ void DarlingLayoutSubtree(NSView *root) {
     if (temporary) delete engine;
 }
 
-NSSize DarlingLayoutPreferredSize(NSView *root, NSSize currentSize) {
+NSSize DarlingLayoutPreferredSize(id root, NSSize currentSize) {
     bool temporary;
     Engine *engine = engineFor(root, Engine::FitMode, &temporary);
     NSSize result = currentSize;
