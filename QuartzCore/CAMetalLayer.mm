@@ -27,6 +27,8 @@
 #import <Metal/MTLDeviceInternal.h>
 #import <QuartzCore/CALayerContext.h>
 #import <CoreGraphics/CGColorSpace.h>
+#import <CoreGraphics/CGDirectDisplay.h>
+#import <QuartzCore/CABase.h>
 #import <Metal/stubs.h>
 
 #import <Metal/MTLDeviceInternal.h>
@@ -614,6 +616,17 @@ static BOOL forcesOpenGLPresentation(void) {
 }
 
 #endif
+
+static CFTimeInterval displayFrameInterval(void) {
+	double rate = 0;
+	CGDisplayModeRef mode = CGDisplayCopyDisplayMode(CGMainDisplayID());
+
+	if (mode != NULL) {
+		rate = CGDisplayModeGetRefreshRate(mode);
+		CGDisplayModeRelease(mode);
+	}
+	return 1.0 / (rate > 0 && isfinite(rate) ? rate : 60.0);
+}
 
 @implementation CAMetalLayerInternal
 
@@ -1250,7 +1263,14 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	swapchain->setFramebufferSize(surface.pixelSize.width, surface.pixelSize.height);
 	swapchain->setImageCount(_maximumDrawableCount);
 	swapchain->setFramebufferOnly(_framebufferOnly);
-	swapchain->setDisplaySyncEnabled(_displaySyncEnabled);
+	// Where an in-order present can block for ever (see metalSurfacePresentsCanStall) the swapchain replaces the
+	// queued frame instead, and -nextDrawable keeps to the display's rate.
+	const BOOL stalls = [subwindow respondsToSelector: @selector(metalSurfacePresentsCanStall)] &&
+	                    [(id<CAMetalLayerSurfaceProvider>)subwindow metalSurfacePresentsCanStall];
+	swapchain->setDisplaySyncEnabled(stalls ? false : _displaySyncEnabled);
+	[_drawableCondition lock];
+	_swapchainFrameInterval = stalls && _displaySyncEnabled ? displayFrameInterval() : 0;
+	[_drawableCondition unlock];
 	// Also covers a metadata-only change on a swapchain that was not recreated here.
 	swapchain->setHdrMetadata(hdrMetadata);
 
@@ -1291,7 +1311,19 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	}
 	++_swapchainOutstanding;
 	NSUInteger drawableID = _nextSwapchainDrawableID++;
+
+	CFTimeInterval delay = 0;
+	if (_swapchainFrameInterval > 0) {
+		const CFTimeInterval now = CACurrentMediaTime();
+		const CFTimeInterval due = std::max(_swapchainNextFrameTime, now);
+		delay = due - now;
+		_swapchainNextFrameTime = due + _swapchainFrameInterval;
+	}
 	[_drawableCondition unlock];
+
+	if (delay > 0) {
+		[NSThread sleepForTimeInterval: delay];
+	}
 
 	std::shared_ptr<IndiumKit::Drawable> drawable;
 

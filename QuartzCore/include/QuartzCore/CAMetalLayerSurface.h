@@ -92,6 +92,12 @@ typedef struct CANativeSurface {
 // Idempotent if the surface was already destroyed.
 - (void) destroyMetalSurface: (CANativeSurface) surface;
 
+@optional
+
+// Whether an in-order (FIFO) present to the surface can block for as long as the surface is not shown.
+// The layer then presents without waiting and paces -nextDrawable itself. NO when not implemented.
+- (BOOL) metalSurfacePresentsCanStall;
+
 @end
 
 #endif
