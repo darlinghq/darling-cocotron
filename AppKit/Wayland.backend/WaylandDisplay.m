@@ -1803,6 +1803,9 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
     [self performAfterDispatchTarget: self action: @selector(pointerLockTargetChangedDeferred) object: nil other: nil];
     if (_dragPressWindow == window) [self consumeDragPress];
     if (_pointerWindow == window) {
+        // The pointer is over no part of a window that is gone, and the compositor's leave for it, if one comes, no
+        // longer names it: its tracking areas are exited here.
+        [self performAfterRunLoopPassTarget: self action: @selector(pointerLeftWindow:) object: window other: nil];
         _pointerWindow = nil;
         _pointerEnterSerial = 0;
         _pressedButtons = 0;

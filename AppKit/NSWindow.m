@@ -6125,6 +6125,14 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 }
 
 - (BOOL) platformWindowSetCursorEvent: (CGWindow *) window {
+    return [self _updateTrackingAreasWithPointerOverWindow: YES];
+}
+
+- (void) platformWindowPointerLeft: (CGWindow *) window {
+    [self _updateTrackingAreasWithPointerOverWindow: NO];
+}
+
+- (BOOL) _updateTrackingAreasWithPointerOverWindow: (BOOL) pointerOverWindow {
     NSMutableArray *exited = [NSMutableArray array];
     NSMutableArray *entered = [NSMutableArray array];
     NSMutableArray *moved = [NSMutableArray array];
@@ -6143,7 +6151,8 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 
     for (NSTrackingArea *area in NS_EXTRA(NSWindow, self)->_trackingAreas) {
         BOOL mouseWasInside = [area _mouseInside];
-        BOOL mouseIsInside = NSPointInRect(mousePoint, [area _rectInWindow]);
+        BOOL mouseIsInside = pointerOverWindow &&
+                             NSPointInRect(mousePoint, [area _rectInWindow]);
         id owner = [area owner];
 
         if ([area _isToolTip]) {
@@ -6320,7 +6329,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 
     [self _updateToolTipForAreas: toolTipAreas atPoint: mousePoint];
 
-    if (!cursorIsSet) {
+    if (!cursorIsSet && pointerOverWindow) {
         NSPoint check = [_contentView convertPoint: mousePoint fromView: nil];
 
         // We set the cursor to the current cursor if it is inside the content

@@ -9,6 +9,7 @@
 #include <stdlib.h>
 
 static NSString *sEntered, *sDown, *sScrolled;
+static NSMutableString *sExited;
 static int sFailures, sStep;
 
 static void expect(BOOL good, const char *what) {
@@ -34,6 +35,7 @@ static void expect(BOOL good, const char *what) {
 }
 - (void) mouseEntered: (NSEvent *) event { sEntered = name; }
 - (void) mouseExited: (NSEvent *) event {
+    [sExited appendString: name];
     if ([sEntered isEqual: name])
         sEntered = nil;
 }
@@ -81,6 +83,7 @@ static NSWindow *window(NSRect frame, NSString *name) {
 int main(void) {
     NSAutoreleasePool *pool = [NSAutoreleasePool new];
     [NSApplication sharedApplication];
+    sExited = [NSMutableString new];
     NSWindow *a = [[NSWindow alloc] initWithContentRect: NSMakeRect(240, 180, 800, 600)
                                               styleMask: NSTitledWindowMask
                                                 backing: NSBackingStoreBuffered
@@ -98,9 +101,11 @@ int main(void) {
     step(&sEntered);
     expect([sEntered isEqual: @"A"], "pointer is over A");
 
+    [sExited setString: @""];
     [b makeKeyAndOrderFront: nil];
     run(2);
     expect([sEntered isEqual: @"B"], "a window shown under the still pointer is entered");
+    expect([sExited isEqual: @"A"], "the window it covers is exited");
     sDown = nil;
     step(&sDown);
     expect([sDown isEqual: @"B"], "a press without motion goes to the window shown under the pointer");
@@ -109,8 +114,10 @@ int main(void) {
     step(&sScrolled);
     expect([sScrolled isEqual: @"B"], "a scroll without motion goes to the window shown under the pointer");
 
+    [sExited setString: @""];
     [b orderOut: nil];
     run(2);
+    expect([sExited isEqual: @"B"], "the hidden window is exited");
     expect([sEntered isEqual: @"A"], "the window below is entered when the window above it is hidden");
     sDown = nil;
     step(&sDown);
