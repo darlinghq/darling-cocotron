@@ -23,7 +23,14 @@
 
 @class CAArchiveWriter, CAArchiveReader;
 
+@class CATransition;
+
 @interface CALayer (Internal)
+// The layer's local time for a time of its superlayer (CAMediaTiming).
+- (CFTimeInterval) _localTimeForParentTime: (CFTimeInterval) time;
+// The copy of the layer tree taken when the running transition was added, and
+// the transition; nil without one.
+- (CALayer *) _transitionSnapshot: (CATransition **) transition;
 - (CALayerContext *) _context;
 - (void) _setContext: (CALayerContext *) context;
 // Asks the layer's context for a frame; safe to call from any thread.
