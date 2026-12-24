@@ -75,7 +75,11 @@ static void testInstalledFont(NSData *data, NSString *name, NSString *family, NS
 
 static void testFontData(void)
 {
-    for (NSURL *url in [(NSArray *)CTFontManagerCopyAvailableFontURLs() autorelease]) {
+    CTFontCollectionRef installed = CTFontCollectionCreateFromAvailableFonts(NULL);
+    NSArray *faces = [(NSArray *)CTFontCollectionCreateMatchingFontDescriptors(installed) autorelease];
+    CFRelease(installed);
+    for (id face in faces) {
+        NSURL *url = [(NSURL *)CTFontDescriptorCopyAttribute((CTFontDescriptorRef)face, kCTFontURLAttribute) autorelease];
         NSMutableData *data = [NSMutableData dataWithContentsOfFile:[url path]];
         CTFontDescriptorRef font = data ? CTFontManagerCreateFontDescriptorFromData((CFDataRef)data) : NULL;
         if (font == NULL)

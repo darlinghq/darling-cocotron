@@ -1,3 +1,4 @@
+// CFLAGS: -framework CoreText
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <signal.h>
