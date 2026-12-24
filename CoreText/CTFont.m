@@ -1591,6 +1591,23 @@ CFStringRef _Nullable CTFontCopyName(CTFontRef font, CFStringRef nameKey)
     return NULL;
 }
 
+// Not documented (SPI). Evidence: black-box observation on macOS 15.8.3 (tier 2): the names of the font that the
+// descriptor gives, by the keys of CTFontCopyName; NULL for a string that is no such key. On macOS 26.7.3: NULL for a NULL
+// descriptor or key. Differences: macOS 15.8.3 also gives the copyright, which CTFontCopyName here does not support.
+// macOS 26.7.3 gives NULL for a font that is not installed and for a font name with the family of another font. Here those
+// give the names of the font that CTFontCreateWithFontDescriptor makes, which may stand in for one that every macOS has.
+// Test: tests/coretext-font-descriptor-names.m
+CFStringRef CTFontDescriptorCopyName(CTFontDescriptorRef descriptor, CFStringRef nameKey)
+{
+    if (descriptor == NULL)
+        return NULL;
+    CTFontRef font = CTFontCreateWithFontDescriptor(descriptor, 0, NULL);
+    CFStringRef name = CTFontCopyName(font, nameKey);
+    if (font != NULL)
+        CFRelease(font);
+    return name;
+}
+
 CFStringRef CTFontCopyLocalizedName(CTFontRef font, CFStringRef nameKey,
                                     CFStringRef  _Nullable *actualLanguage)
 {
@@ -1599,6 +1616,34 @@ CFStringRef CTFontCopyLocalizedName(CTFontRef font, CFStringRef nameKey,
     if (actualLanguage) *actualLanguage = NULL;
     if (!font || !nameKey) return NULL;
     return CTFontCopyName(font, nameKey);
+}
+
+// Not documented (SPI). Evidence: black-box observation on macOS 15.8.3 and 26.7.3 (tier 2): the character the font maps
+// to the glyph, and an empty string for glyph 0, for one the font does not have and for a NULL font (26.7.3 only).
+// Of several characters it is the lowest one that is not a control character (15.8.3, five fonts). Differences: two
+// glyphs of Lucida Grande give U+2018 and U+2019 there instead of U+02BB and U+02BC, and one that only U+0009, U+000A and
+// U+000D map to gives U+000D; here a glyph with only control characters gives an empty string. GUESS: an empty string for
+// a font without a Unicode map. Test: tests/coretext-font-descriptor-names.m
+CFStringRef CTFontCopyStringForGlyph(CTFontRef font, CGGlyph glyph)
+{
+    O2Font_freetype *freeType = font != NULL ? copyFreeTypeFont(font) : nil;
+    if (freeType == nil)
+        return CFSTR("");
+    FT_ULong character = 0;
+    @synchronized(freeType) {
+        FT_Face face = [freeType face];
+        if (face != NULL && face->charmap != NULL && face->charmap->encoding == FT_ENCODING_UNICODE) {
+            FT_UInt found = 0;
+            character = FT_Get_First_Char(face, &found);
+            // ends with character 0 if there is none
+            while (found != 0 && (found != glyph || character < ' '))
+                character = FT_Get_Next_Char(face, character, &found);
+        }
+    }
+    [freeType release];
+    UniChar units[2];
+    CFIndex count = character == 0 ? 0 : CFStringGetSurrogatePairForLongCharacter((UTF32Char) character, units) ? 2 : 1;
+    return CFStringCreateWithCharacters(kCFAllocatorDefault, units, count);
 }
 
 CFCharacterSetRef CTFontCopyCharacterSet(CTFontRef font)
@@ -1622,6 +1667,14 @@ CFArrayRef CTFontCopySupportedLanguages(CTFontRef font)
 
 CGFloat CTFontGetAscent(CTFontRef self) {
     return [ktFont(self) ascender];
+}
+
+// Not documented (SPI). Evidence: black-box observation on macOS 15.8.3 and 26.7.3 (tier 2): the ascent for 495 of 526
+// and 497 of 528 available fonts, 0 for a NULL font (26.7.3 only). Difference: for the others, such as Helvetica and
+// Palatino, macOS adds a fifth of ascent plus descent. All of those have a line gap of 0, but so have many fonts without
+// the addition; what selects them is not known, so it is left out here. Test: tests/coretext-font-descriptor-names.m
+CGFloat CTFontGetDefaultAscent(CTFontRef font) {
+    return CTFontGetAscent(font);
 }
 
 CGFloat CTFontGetDescent(CTFontRef self) {
