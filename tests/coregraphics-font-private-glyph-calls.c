@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Lubos Dolezel
 //
-// The private CGFontGetGlyphsForUnichars and CGFontGetGlyphPath, which the Cairo Quartz font backend looks up by
-// name and refuses to make a font without. Neither is documented by Apple; what is checked is what that backend
-// relies on (its cairo-quartz-font.c: the glyph of a character, and the outline of a glyph in units of the em
-// square, with the text transform applied) and nothing else. The glyph of a character must be the one the
-// documented CGFontGetGlyphWithGlyphName gives for the glyph of the same name.
+// QUIRK test: the private CGFontGetGlyphsForUnichars and CGFontGetGlyphPath. Neither is documented by Apple; what
+// is checked is what was observed on macOS 15.8.3 (Intel) with Helvetica, Menlo and Times New Roman, reported on
+// darling-cocotron#2063: the glyph of a character (0 for a character the font lacks), the outline of a glyph in
+// units of the em square with the text transform applied, an empty path for a space and for a glyph number the
+// font does not have, NULL for a NULL font. The glyph of a character must be the one the documented
+// CGFontGetGlyphWithGlyphName gives for the glyph of the same name. The int argument of CGFontGetGlyphPath is
+// not tested: only 0 was observed to work.
 #include <CoreGraphics/CoreGraphics.h>
 #include <dlfcn.h>
 #include <stdio.h>
@@ -72,7 +74,19 @@ int main(void)
             CGPathRelease(scaled);
         CGPathRelease(path);
     }
-    expect(glyphPath(font, NULL, 0, 0xFFFF) == NULL, "a glyph the font does not have gives NULL");
+    // QUIRK (observed on macOS 15.8.3, Intel): a glyph the font does not have gives an empty path, not NULL
+    CGPathRef missing = glyphPath(font, NULL, 0, 0xFFFF);
+    expect(missing != NULL && CGPathIsEmpty(missing), "a glyph the font does not have gives an empty path");
+    if (missing != NULL)
+        CGPathRelease(missing);
+    // QUIRK (observed on macOS 15.8.3, Intel): a space has no outline and gives an empty path, not NULL
+    CGGlyph space = CGFontGetGlyphWithGlyphName(font, CFSTR("space"));
+    if (space != 0) {
+        CGPathRef spacePath = glyphPath(font, NULL, 0, space);
+        expect(spacePath != NULL && CGPathIsEmpty(spacePath), "a space gives an empty path");
+        if (spacePath != NULL)
+            CGPathRelease(spacePath);
+    }
     expect(glyphPath(NULL, NULL, 0, h) == NULL, "a NULL font gives NULL");
 
     CGFontRelease(font);
