@@ -4522,8 +4522,10 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     return result;
 }
 
+// The attributedString binding sets the text through this: a nil value (no null placeholder) shows no text, as on
+// macOS, and a controller marker shows the empty placeholder.
 - (void) setAttributedString: (NSAttributedString *) attrString {
-    if (!NSIsControllerMarker(attrString)) {
+    if (attrString != nil && !NSIsControllerMarker(attrString)) {
         [NS_EXTRA(NSTextView, self)->_textStorage setAttributedString: attrString];
     } else {
         [NS_EXTRA(NSTextView, self)->_textStorage
