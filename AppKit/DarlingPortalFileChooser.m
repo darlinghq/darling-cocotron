@@ -291,8 +291,9 @@ static NSString *globForExtension(NSString *extension) {
         NSString *name = [self nameFieldStringValue];
         if ([name length] == 0)
             name = [[self filename] lastPathComponent];
+        // The dialog of the host takes a file name, which has ":" for a "/" of the name field.
         if ([name length] > 0)
-            [options setObject: name forKey: @"current_name"];
+            [options setObject: [name stringByReplacingOccurrencesOfString: @"/" withString: @":"] forKey: @"current_name"];
     }
 
     return [NSDictionary dictionaryWithObjectsAndKeys:
