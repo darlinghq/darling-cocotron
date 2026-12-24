@@ -39,6 +39,7 @@
 //    and a length (or, when the data is in "KCBC" chunks, their count). Chunks
 //    have a 20 byte header ending in the row count and the compressed length.
 //    The pixels are rows of a stride that is the decoded length over the height.
+//  - Compression 11 is "deepmap2", described at its decoder below.
 //  - Compression 4 is LZFSE. Compression 1 is a run-length encoding: three
 //    words (a format code, the width, the height), the offset of each row's
 //    runs, and the runs: a word count, with the top bit set for a run of one
@@ -542,13 +543,120 @@ static BOOL appendLZFSE(NSMutableData *output, Span input, size_t expected) {
     return produced > 0;
 }
 
-// The LZVN or LZFSE stream of a deepmap2 rendition, which holds expected bytes. A small image's stream is
-// bare LZVN, without the block header that names the two sizes, so one is put around it.
+// The "deepmap2" compression (11), as actool writes it for recent deployment targets. A block is a header of
+// four words (a version, the bytes per pixel, a length, zero), "dmp2", a mode byte, a byte 1, a byte 10, the
+// bytes per pixel, and the width and a row count (16 bits each), then:
+//  1: the pixels as they are;
+//  2: bands of rows, each a length and a stream holding the band's prediction residuals (the row count is the
+//     height of a band, the last one shorter);
+//  3: a length and a stream of the pixels;
+//  4: the number of colors and the bytes of each (16 bits each), the colors, a length and a stream of one index
+//     per pixel.
+// A large image's data is in "KCBC" chunks, each with the rows it covers, top first, and its own block.
+// A stream is LZFSE, or bare LZVN without the block header that names the two sizes (small data).
+//
+// The data of a mode 2 band is, for n pixels and h rows: n alpha bytes, h row filter types, then the high bytes
+// and then the low bytes of the residuals, one (GA) or three (color) per pixel, padded to a multiple of 16
+// bytes. A residual's low bit is its sign and the other bits its magnitude. A color pixel's three values are a
+// luma Y, an orange chroma Co and a green chroma Cg, of the premultiplied color: G = Y + Cg,
+// R = Y - Cg - Co, B = Y - Cg + Co. A value is its residual added to a prediction from the values of the pixels
+// to the left (a), above (b) and above left (c), by the row's filter: 0 none; 1 a or b, a if the luma of b is
+// at least as close to that of c as the luma of a is; 2 a; 3 b; 4 the mean of a and b rounded up (C division).
+// The first pixel of a row is predicted from b, except by filters 0 and 2, which predict zero.
+// Established black-box, from catalogs that actool compiled from our own images
+// (fixtures/assetcatalog/make-xcassets-deepmap2.py and make-xcassets-deepmap2-predicted.py) and the pixels
+// macOS 26.7.3 draws for them.
+// Test: tests/appkit-asset-catalog-deepmap2-predicted.m
+enum {
+    DeepmapRaw = 1,
+    DeepmapPredicted = 2,
+    DeepmapCompressed = 3,
+    DeepmapPalette = 4,
+    DeepmapHeaderSize = 28,
+};
+
+static uint8_t clampByte(int value) {
+    return value < 0 ? 0 : value > 255 ? 255 : value;
+}
+
+// Appends the pixels of one band of residuals, raw, of rows rows of width pixels.
+static BOOL appendPredictedBand(NSMutableData *output, const uint8_t *raw, size_t pixelSize, uint32_t width,
+                                uint32_t rows) {
+    size_t channels = pixelSize == 4 ? 3 : 1;
+    size_t count = (size_t) width * rows;
+    const uint8_t *alpha = raw, *filters = raw + count;
+    const uint8_t *high = filters + rows, *low = high + channels * count;
+    // The values of the row above and of the current one.
+    NSMutableData *lines = [NSMutableData dataWithLength: 2 * (size_t) width * channels * sizeof(int)];
+    int *above = [lines mutableBytes], *current = above + (size_t) width * channels;
+    size_t start = [output length];
+    [output setLength: start + count * pixelSize];
+    uint8_t *out = (uint8_t *) [output mutableBytes] + start;
+
+    for (uint32_t row = 0; row < rows; row++) {
+        uint8_t filter = filters[row];
+        if (filter > 4)
+            return NO;
+        for (uint32_t column = 0; column < width; column++) {
+            size_t pixel = (size_t) row * width + column;
+            int *value = current + (size_t) column * channels;
+            const int *a = value - channels, *b = above + (size_t) column * channels, *c = b - channels;
+            // (the row above the first one is all zero)
+            BOOL takeLeft = filter == 1 && column > 0 && abs(b[0] - c[0]) <= abs(a[0] - c[0]);
+            for (size_t k = 0; k < channels; k++) {
+                int prediction = 0;
+                if (filter == 2)
+                    prediction = column > 0 ? a[k] : 0;
+                else if (filter != 0 && column == 0)
+                    prediction = b[k];
+                else if (filter == 1)
+                    prediction = takeLeft ? a[k] : b[k];
+                else if (filter == 3)
+                    prediction = b[k];
+                else if (filter == 4)
+                    prediction = (a[k] + b[k] + 1) / 2;
+                size_t i = pixel * channels + k;
+                int code = low[i] | (high[i] << 8);
+                value[k] = prediction + ((code & 1) ? -(code >> 1) : code >> 1);
+                // Far outside what a byte channel needs: damaged data, and the sums could overflow.
+                if (value[k] < -1024 || value[k] > 1024)
+                    return NO;
+            }
+            uint8_t *target = out + pixel * pixelSize;
+            if (channels == 3) {
+                int y = value[0], co = value[1], cg = value[2];
+                target[0] = clampByte(y - cg + co);
+                target[1] = clampByte(y + cg);
+                target[2] = clampByte(y - cg - co);
+                target[3] = alpha[pixel];
+            } else {
+                target[0] = clampByte(value[0]);
+                target[1] = alpha[pixel];
+            }
+        }
+        int *swap = above;
+        above = current;
+        current = swap;
+    }
+    return YES;
+}
+
+// The stream that follows its length at offset in the block; *offset is moved past it.
+static BOOL deepmapStream(Span block, size_t *offset, Span *out) {
+    Span length;
+    if (!spanWithin(block, *offset, 4, &length) || !spanWithin(block, *offset + 4, le32(length.bytes), out))
+        return NO;
+    *offset += 4 + out->length;
+    return YES;
+}
+
+// Appends the expected bytes of a stream; NO if it holds another number.
 static BOOL appendDeepmapStream(NSMutableData *output, Span stream, size_t expected) {
-    if (stream.length >= 4 && memcmp(stream.bytes, "bvx", 3) == 0)
-        return appendLZFSE(output, stream, expected);
     if (expected == 0 || expected > (size_t) MaxImageSide * MaxImageSide * 4 || stream.length > UINT32_MAX)
         return NO;
+    size_t start = [output length];
+    if (stream.length >= 4 && memcmp(stream.bytes, "bvx", 3) == 0)
+        return appendLZFSE(output, stream, expected) && [output length] - start == expected;
     uint32_t sizes[2] = { (uint32_t) expected, (uint32_t) stream.length };
     uint8_t header[12] = { 'b', 'v', 'x', 'n' };
     for (int i = 0; i < 8; i++)
@@ -557,34 +665,84 @@ static BOOL appendDeepmapStream(NSMutableData *output, Span stream, size_t expec
     [block appendBytes: stream.bytes length: stream.length];
     [block appendBytes: "bvx$" length: 4];
     Span wrapped = { [block bytes], [block length] };
-    size_t start = [output length];
     return appendLZFSE(output, wrapped, expected) && [output length] - start == expected;
 }
 
-// The deepmap2 form for an image of few colors (mode 4): after the image size come the number of colors and
-// the bytes of each (16 bits each), the colors, the length of the stream and the stream of one index per pixel.
-static NSMutableData *decodeDeepmapPalette(Span body, size_t pixelSize, uint32_t width, uint32_t height) {
-    size_t colors = body.bytes[28] | (body.bytes[29] << 8);
-    size_t colorSize = body.bytes[30] | (body.bytes[31] << 8);
-    Span palette, length, stream;
-    if (colorSize != pixelSize || colors == 0 || colors > 256 ||
-        !spanWithin(body, 32, colors * colorSize, &palette) ||
-        !spanWithin(body, 32 + palette.length, 4, &length) ||
-        !spanWithin(body, 36 + palette.length, le32(length.bytes), &stream))
-        return nil;
-    size_t count = (size_t) width * height;
+// Appends the pixels of one deepmap2 block, rows rows of width pixels.
+static BOOL appendDeepmapBlock(NSMutableData *output, Span block, size_t pixelSize, uint32_t width, uint32_t rows) {
+    if (block.length < DeepmapHeaderSize || memcmp(block.bytes + 16, "dmp2", 4) != 0 || block.bytes[23] != pixelSize ||
+        le16(block.bytes + 24) != width || rows == 0)
+        return NO;
+    uint8_t mode = block.bytes[20];
+    size_t count = (size_t) width * rows, offset = DeepmapHeaderSize, start = [output length];
+    Span stream;
+    if (mode == DeepmapRaw) {
+        if (!spanWithin(block, offset, count * pixelSize, &stream))
+            return NO;
+        [output appendBytes: stream.bytes length: stream.length];
+        return YES;
+    }
+    if (mode == DeepmapCompressed)
+        return deepmapStream(block, &offset, &stream) && appendDeepmapStream(output, stream, count * pixelSize);
+    if (mode == DeepmapPredicted) {
+        uint32_t bandRows = le16(block.bytes + 26);
+        if (bandRows == 0)
+            return NO;
+        for (uint32_t done = 0; done < rows;) {
+            uint32_t these = MIN(bandRows, rows - done);
+            size_t length = these + (size_t) width * these * (pixelSize == 4 ? 7 : 3);
+            length = (length + 15) & ~(size_t) 15;
+            NSMutableData *raw = [NSMutableData data];
+            if (!deepmapStream(block, &offset, &stream) || !appendDeepmapStream(raw, stream, length) ||
+                !appendPredictedBand(output, [raw bytes], pixelSize, width, these))
+                return NO;
+            done += these;
+        }
+        return YES;
+    }
+    Span header, palette;
+    if (mode != DeepmapPalette || !spanWithin(block, offset, 4, &header))
+        return NO;
+    size_t colors = le16(header.bytes), colorSize = le16(header.bytes + 2);
+    offset += 4;
+    if (colorSize != pixelSize || colors == 0 || colors > 256 || !spanWithin(block, offset, colors * colorSize, &palette))
+        return NO;
+    offset += palette.length;
     NSMutableData *indices = [NSMutableData data];
-    if (!appendDeepmapStream(indices, stream, count) || [indices length] != count)
-        return nil;
-    NSMutableData *pixels = [NSMutableData dataWithLength: count * pixelSize];
+    if (!deepmapStream(block, &offset, &stream) || !appendDeepmapStream(indices, stream, count))
+        return NO;
+    [output setLength: start + count * pixelSize];
     const uint8_t *index = [indices bytes];
-    uint8_t *out = [pixels mutableBytes];
+    uint8_t *out = (uint8_t *) [output mutableBytes] + start;
     for (size_t i = 0; i < count; i++) {
         if (index[i] >= colors)
-            return nil;
+            return NO;
         memcpy(out + i * pixelSize, palette.bytes + index[i] * colorSize, pixelSize);
     }
-    return pixels;
+    return YES;
+}
+
+// The pixels of a deepmap2 rendition: one block, or a block per "KCBC" chunk.
+static NSMutableData *decodeDeepmap(Span body, uint32_t chunkCount, size_t pixelSize, uint32_t width,
+                                    uint32_t height) {
+    NSMutableData *pixels = [NSMutableData data];
+    if (body.length >= 4 && memcmp(body.bytes, "KCBC", 4) == 0) {
+        size_t position = 0;
+        uint32_t done = 0;
+        for (uint32_t i = 0; i < chunkCount; i++) {
+            Span chunk;
+            if (!spanWithin(body, position, 20, &chunk) || memcmp(chunk.bytes, "KCBC", 4) != 0)
+                return nil;
+            uint32_t rows = le32(chunk.bytes + 12), length = le32(chunk.bytes + 16);
+            if (rows > height - done || !spanWithin(body, position + 20, length, &chunk) ||
+                !appendDeepmapBlock(pixels, chunk, pixelSize, width, rows))
+                return nil;
+            done += rows;
+            position += 20 + length;
+        }
+        return done == height ? pixels : nil;
+    }
+    return appendDeepmapBlock(pixels, body, pixelSize, width, height) ? pixels : nil;
 }
 
 // The pixels of a bitmap rendition, rows top first, and their stride; nil if
@@ -632,42 +790,7 @@ static NSData *decodeBitmapPixels(Span rendition, size_t *strideOut) {
                 return nil;
         }
     } else if (compression == CompressionDeepmap2) {
-        if (body.length < 32 || memcmp(body.bytes + 16, "dmp2", 4) != 0)
-            return nil;
-        uint32_t payloadLen = le32(body.bytes + 28);
-        Span stream = { NULL, 0 };
-        if (body.bytes[20] == 4)
-            pixels = decodeDeepmapPalette(body, pixelSize, width, height);
-        else if (!spanWithin(body, 32, payloadLen, &stream))
-            return nil;
-        if (body.bytes[20] == 2 && pixelSize == 2) {
-            size_t planeBound = (size_t) width * height * 4 + height + 4096;
-            NSMutableData *raw = [NSMutableData data];
-            // A bare stream holds three bytes per pixel and one per row, the rows rounded up to 16 (sizes seen
-            // for images 10, 12, 16 and 40 rows high).
-            size_t planes = stream.length >= 3 && memcmp(stream.bytes, "bvx", 3) == 0
-                                    ? planeBound : (size_t) width * height * 3 + (((size_t) height + 15) & ~(size_t) 15);
-            if (!appendDeepmapStream(raw, stream, planes) || [raw length] < (size_t) width * height)
-                return nil;
-            // Only the alpha plane, the first, is read. The planes after it hold the grey of the pixels, which
-            // are all zero for black images (the template images this form is used for); a catalog with grey
-            // that varies is not decoded rather than shown with the wrong pixels.
-            const uint8_t *rawBytes = [raw bytes];
-            for (size_t i = (size_t) width * height; i < [raw length]; i++)
-                if (rawBytes[i] != 0)
-                    return nil;
-            pixels = [NSMutableData dataWithLength: (size_t) width * height * 2];
-            const uint8_t *alpha = [raw bytes];
-            uint8_t *out = [pixels mutableBytes];
-            for (size_t i = 0; i < (size_t) width * height; i++) {
-                out[i * 2] = 0;
-                out[i * 2 + 1] = alpha[i];
-            }
-        } else if (body.bytes[20] != 4) {
-            pixels = [NSMutableData data];
-            if (!appendLZFSE(pixels, stream, bound))
-                return nil;
-        }
+        pixels = decodeDeepmap(body, lengthOrCount, pixelSize, width, height);
     }
     if (pixels == nil || [pixels length] % height != 0 || [pixels length] / height < (size_t) width * pixelSize)
         return nil;
