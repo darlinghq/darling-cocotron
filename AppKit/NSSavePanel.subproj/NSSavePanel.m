@@ -271,9 +271,14 @@ static NSSavePanel *_newPanel = nil;
     return [[_nameFieldStringValue copy] autorelease];
 }
 
+// The name field holds a display name: a ":" of a file name is shown as "/", and a "/" of the display name
+// is a ":" in the file name (see _selectFile:).
+// QUIRK: a save panel takes "/" for a character of the name, not for a separator of folders, and shows ":" as
+// "/". Not documented. Evidence: black-box observation of -nameFieldStringValue and -URL on macOS 10.14.4
+// (tier 2). Test: appkit-save-panel-slash-names.m
 - (void) setNameFieldStringValue: (NSString *) value {
     [_nameFieldStringValue release];
-    _nameFieldStringValue = [value copy];
+    _nameFieldStringValue = [[value stringByReplacingOccurrencesOfString: @":" withString: @"/"] copy];
 
     if (_nameFieldStringValue == nil) {
         _nameFieldStringValue = @"";
@@ -426,10 +431,12 @@ static NSString *extensionForAllowedType(NSString *type) {
             return;
         }
         // Like macOS, a typed path starting with / or ~ names the folder too.
+        // Any other name is one file name (see setNameFieldStringValue:).
         NSString *path = [name stringByExpandingTildeInPath];
         if (![path isAbsolutePath])
             path = [[self _selectedDirectory]
-                    stringByAppendingPathComponent: name];
+                    stringByAppendingPathComponent:
+                            [name stringByReplacingOccurrencesOfString: @"/" withString: @":"]];
         NSString *target = [[path stringByDeletingLastPathComponent]
                 stringByAppendingPathComponent:
                         [self _nameWithAllowedExtension: [path lastPathComponent]]];
