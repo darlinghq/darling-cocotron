@@ -14,7 +14,6 @@
 #include <sys/stat.h>
 #include <stdint.h>
 #include <stdlib.h>
-#include <dispatch/dispatch.h>
 #include <pthread.h>
 #import FT_TRUETYPE_TABLES_H
 #import FT_OUTLINE_H
@@ -384,15 +383,19 @@ static FcConfig *createFontConfig(void) {
     return fontConfig;
 }
 
-// Fonts are made on any thread, so the configuration is loaded once.
-FcConfig *O2FontSharedFontConfig() {
-    static FcConfig *fontConfig = NULL;
-    static dispatch_once_t once;
+static FcConfig *sharedFontConfig = NULL;
 
-    dispatch_once(&once, ^{
-        fontConfig = createFontConfig();
-    });
-    return fontConfig;
+static void loadSharedFontConfig(void) {
+    sharedFontConfig = createFontConfig();
+}
+
+// Fonts are made on any thread, so the configuration is loaded once.
+// With pthread_once, as the PowerPC compiler has no blocks.
+FcConfig *O2FontSharedFontConfig() {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+
+    pthread_once(&once, loadSharedFontConfig);
+    return sharedFontConfig;
 }
 
 // Answers of O2FontCopyInstalledFamilyForStandardFamily, dropped when fonts are registered.
