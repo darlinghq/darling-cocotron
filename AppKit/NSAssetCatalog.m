@@ -34,7 +34,8 @@
 // images (tests/fixtures/assetcatalog):
 //  - The rendition header gives flags (bits 3-4: 1 for a template image), the
 //    pixel size, the scale times 100 and the pixel format: "ARGB" (premultiplied
-//    BGRA bytes), "GA8 " (premultiplied gray and alpha bytes) or "PDF ".
+//    BGRA bytes), "GA8 " (premultiplied gray and alpha bytes), "RGB5" (lossy compression: 16 bits, 5 each of
+//    red, green and blue from the top, no alpha) or "PDF ".
 //  - A bitmap rendition's data is a "MLEC" record: a version, the compression
 //    and a length (or, when the data is in "KCBC" chunks, their count). Chunks
 //    have a 20 byte header ending in the row count and the compressed length.
@@ -64,6 +65,7 @@ enum {
     RenditionLayoutInternalLink = 1003,
     RenditionLayoutPackedImage = 1004,
     RenditionLayoutColor = 1009,
+    TLVSlices = 1001,
     TLVUTI = 1005,
     TLVInternalLink = 1010,
     CompressionNone = 0,
@@ -72,6 +74,7 @@ enum {
     CompressionDeepmap2 = 11,
     PixelFormatARGB = 0x41524742,
     PixelFormatGA8 = 0x47413820,
+    PixelFormatRGB5 = 0x52474235,
     PixelFormatPDF = 0x50444620,
     PixelFormatSVG = 0x53564720,
     PixelFormatJPEG = 0x4a504547,
@@ -526,7 +529,7 @@ static BOOL renditionData(Span rendition, Span *out) {
 }
 
 static size_t bytesPerPixel(uint32_t pixelFormat) {
-    return pixelFormat == PixelFormatARGB ? 4 : pixelFormat == PixelFormatGA8 ? 2 : 0;
+    return pixelFormat == PixelFormatARGB ? 4 : pixelFormat == PixelFormatGA8 || pixelFormat == PixelFormatRGB5 ? 2 : 0;
 }
 
 // Run-length encoded rows into rows of width * pixelSize bytes.
@@ -822,7 +825,7 @@ static NSData *decodeBitmapPixels(Span rendition, size_t *strideOut) {
             else if (!appendLZFSE(pixels, stream, bound))
                 return nil;
         }
-    } else if (compression == CompressionDeepmap2) {
+    } else if (compression == CompressionDeepmap2 && le32(rendition.bytes + 24) != PixelFormatRGB5) {
         pixels = decodeDeepmap(body, lengthOrCount, pixelSize, width, height);
     }
     if (pixels == nil || [pixels length] % height != 0 || [pixels length] / height < (size_t) width * pixelSize)
@@ -859,6 +862,12 @@ static NSBitmapImageRep *bitmapFromPixels(NSData *pixels, size_t stride, uint32_
                 target[1] = source[1];
                 target[2] = source[0];
                 target[3] = source[3];
+            } else if (pixelFormat == PixelFormatRGB5) {
+                uint16_t color = le16(source);
+                target[0] = ((color >> 10) & 31) * 255 / 31;
+                target[1] = ((color >> 5) & 31) * 255 / 31;
+                target[2] = (color & 31) * 255 / 31;
+                target[3] = 255;
             } else {
                 target[0] = target[1] = target[2] = source[0];
                 target[3] = source[1];
@@ -867,6 +876,41 @@ static NSBitmapImageRep *bitmapFromPixels(NSData *pixels, size_t stride, uint32_
     }
     [rep setSize: NSMakeSize(width / scale, height / scale)];
     return rep;
+}
+
+// The stretchable parts of a sliced image. The rendition's layout (that of the link record, for a packed image)
+// says how it is cut: 20 and 21 in three across, 23 and 24 in three down, 30 and 31 in nine; the first of each
+// pair tiles the middle and the second stretches it. A TLV 1001 holds the number of pieces and their rectangles
+// (x, y, width, height), top row first. actool keeps only as much of the middle as the set asks for, so the
+// image is that much smaller than its source. Established on macOS 26.7.3 (test tests/appkit-asset-catalog-slices.m).
+static void setSlicing(NSImage *image, Span rendition, CGFloat scale) {
+    uint16_t layout = le16(rendition.bytes + 36);
+    Span link, slices;
+    if (layout == RenditionLayoutInternalLink) {
+        if (!renditionTLV(rendition, TLVInternalLink, &link) || link.length < 26)
+            return;
+        layout = le16(link.bytes + 24);
+    }
+    BOOL across = layout == 20 || layout == 21, down = layout == 23 || layout == 24, nine = layout == 30 || layout == 31;
+    if (!across && !down && !nine)
+        return;
+    size_t count = nine ? 9 : 3;
+    if (!renditionTLV(rendition, TLVSlices, &slices) || slices.length < 4 + 16 * count || le32(slices.bytes) != count)
+        return;
+    const uint8_t *first = slices.bytes + 4;
+    CGFloat width = le32(first + 8) / scale, height = le32(first + 12) / scale;
+    NSEdgeInsets insets = NSEdgeInsetsMake(0, 0, 0, 0);
+    if (across || nine) {
+        insets.left = width;
+        insets.right = le32(first + 2 * 16 + 8) / scale;
+    }
+    if (down || nine) {
+        insets.top = height;
+        insets.bottom = le32(first + (nine ? 6 : 2) * 16 + 12) / scale;
+    }
+    [image setCapInsets: insets];
+    [image setResizingMode: layout == 20 || layout == 23 || layout == 30 ? NSImageResizingModeTile
+                                                                         : NSImageResizingModeStretch];
 }
 
 // What the leaves of the trees fill in while the catalog's images are indexed.
@@ -1254,8 +1298,11 @@ static BOOL svgViewBoxSize(NSData *svg, NSSize *size) {
                     continue;
                 if (dark != light)
                     [rep _setCatalogDarkAppearance: appearance != 0];
-                if (image == nil)
+                if (image == nil) {
                     image = [[[NSImage alloc] initWithSize: [rep size]] autorelease];
+                    CGFloat scale = le32(rendition->value.bytes + 20) / 100.0;
+                    setSlicing(image, rendition->value, scale > 0 ? scale : 1);
+                }
                 [image addRepresentation: rep];
                 uint32_t pixelFormat = le32(rendition->value.bytes + 24);
                 if ((bytesPerPixel(pixelFormat) != 0 || pixelFormat == PixelFormatSVG) &&
