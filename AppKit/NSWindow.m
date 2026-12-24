@@ -1379,7 +1379,7 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 - (CGContextRef) cgContext {
-    return (CGContextRef) [[self platformWindow] cgContext];
+    return (CGContextRef) [[self _platformWindow] cgContext];
 }
 
 // What the window shows of a title bar, for the window system's window to follow (see CGSToplevelTitlebarKind): none, the
@@ -1891,7 +1891,7 @@ static NSArray *onScreenWindowDescriptions(void) {
     // thing to do, delay it.
     if (display) {
         if (!NS_EXTRA(NSWindow, self)->_isDeferred || _platformWindow != nil)
-            [self platformWindow];
+            [self _platformWindow];
         [_backgroundView setNeedsDisplay: YES];
     }
 
@@ -2594,7 +2594,7 @@ static NSArray *onScreenWindowDescriptions(void) {
     // first ordered in; asking for the number must not create the device.
     if (NS_EXTRA(NSWindow, self)->_isDeferred && _platformWindow == nil)
         return -1;
-    return [[self platformWindow] windowNumber];
+    return [[self _platformWindow] windowNumber];
 }
 
 - (int) gState {
@@ -2839,7 +2839,7 @@ static NSArray *onScreenWindowDescriptions(void) {
     NS_EXTRA(NSWindow, self)->_collectionBehavior = behavior;
     // The collection behavior decides whether the window is an application window (see
     // -_windowPresentation), which a window that is already on screen has to tell the window system.
-    id<NSWindowPlatformWindowQueries> platform = [self platformWindow];
+    id<NSWindowPlatformWindowQueries> platform = [self _platformWindow];
     if ([platform respondsToSelector: @selector(presentationChanged)])
         [platform presentationChanged];
 }
@@ -3190,7 +3190,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 - (void) makeKeyWindow {
     // An application that is not active does not take the input focus by making a window key.
     if ([NSApp _mayTakeInputFocus])
-        [[self platformWindow] makeKey];
+        [[self _platformWindow] makeKey];
 
     if (NS_EXTRA(NSWindow, self)->_hasBeenOnScreen) {
         return;
@@ -3264,7 +3264,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     }
 
     NSWindow *mainWindow = [NSApp mainWindow];
-    [[self platformWindow] makeMain];
+    [[self _platformWindow] makeMain];
     [NSApp _setMainWindow: self];
     [mainWindow resignMainWindow];
     [self _menuStripWindowMadeMain];
@@ -3583,7 +3583,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         doFlush = NO;
     }
     if (doFlush) {
-        [[self platformWindow] flushBuffer];
+        [[self _platformWindow] flushBuffer];
     }
 }
 
@@ -4132,7 +4132,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         [self update];
         appearance = [self _willChangeViewAppearanceForVisible: YES];
         NS_EXTRA(NSWindow, self)->_isVisible = YES;
-        [[self platformWindow] placeAboveWindow: relativeTo];
+        [[self _platformWindow] placeAboveWindow: relativeTo];
         /* In some instances when a COMMAND is issued from a menu item to bring
            a window front, the window is not displayed right (black,
            incomplete). This may be the right place to do this, maybe not,
@@ -4159,7 +4159,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         [self update];
         appearance = [self _willChangeViewAppearanceForVisible: YES];
         NS_EXTRA(NSWindow, self)->_isVisible = YES;
-        [[self platformWindow] placeBelowWindow: relativeTo];
+        [[self _platformWindow] placeBelowWindow: relativeTo];
         /* In some instances when a COMMAND is issued from a menu item to bring
            a window front, the window is not displayed right (black,
            incomplete). This may be the right place to do this, maybe not,
@@ -4189,7 +4189,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         appearance = [self _willChangeViewAppearanceForVisible: NO];
         NS_EXTRA(NSWindow, self)->_isVisible = NO;
         [self _dismissToolTipOfWindow];
-        [[self platformWindow] hideWindow];
+        [[self _platformWindow] hideWindow];
         // A window that the application closes reports through its close
         // notification instead.
         if (wasVisible && !NS_EXTRA(NSWindow, self)->_isClosed)
@@ -4249,7 +4249,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
                             dequeue: (BOOL) dequeue
 {
     // This should get migrated down into event queue.
-    [[self platformWindow] captureEvents];
+    [[self _platformWindow] captureEvents];
 
     NSEvent *event;
     do {
@@ -4949,9 +4949,9 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     NSArray *appearance = [self _willChangeViewAppearanceForVisible: visible];
     NS_EXTRA(NSWindow, self)->_isVisible = visible;
     if (visible) {
-        [[self platformWindow] showWindowWithoutActivation];
+        [[self _platformWindow] showWindowWithoutActivation];
     } else {
-        [[self platformWindow] hideWindow];
+        [[self _platformWindow] hideWindow];
     }
     [self _updateOcclusionState];
     [NSViewController _didPerformAppearanceTransitions: appearance];
@@ -5094,11 +5094,11 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     if (![self isMiniaturized]) {
         [self postNotificationName: NSWindowWillMiniaturizeNotification];
     }
-    [[self platformWindow] miniaturize];
+    [[self _platformWindow] miniaturize];
 }
 
 - (void) deminiaturize: (id) sender {
-    [[self platformWindow] deminiaturize];
+    [[self _platformWindow] deminiaturize];
 }
 
 // Private setter that applications call to change the miniaturized state. On
@@ -5367,7 +5367,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 
 - (void) _showForActivation {
     if ([self _isHiddenForDeactivation])
-        [[self platformWindow] showWindowForAppActivation: _frame];
+        [[self _platformWindow] showWindowForAppActivation: _frame];
     NS_EXTRA(NSWindow, self)->_hiddenForDeactivate = NO;
 }
 
@@ -5375,7 +5375,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     if ([self hidesOnDeactivate] && [self isVisible] &&
         ![self isMiniaturized]) {
         NS_EXTRA(NSWindow, self)->_hiddenForDeactivate = YES;
-        [[self platformWindow] hideWindowForAppDeactivation: _frame];
+        [[self _platformWindow] hideWindowForAppDeactivation: _frame];
     }
 }
 
@@ -5383,7 +5383,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     if ([self isVisible]) {
         NS_EXTRA(NSWindow, self)->_hiddenForDeactivate = YES;
         // _hiddenKeyWindow=[self isKeyWindow];
-        [[self platformWindow] hideWindowForAppDeactivation: _frame];
+        [[self _platformWindow] hideWindowForAppDeactivation: _frame];
     }
 }
 
@@ -5513,7 +5513,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 // Whether the window system has been asked to give this window the input focus (it was made key and shown) and
 // has not answered yet.
 - (BOOL) _awaitsPlatformActivation {
-    id<NSWindowPlatformWindowQueries> platform = [self platformWindow];
+    id<NSWindowPlatformWindowQueries> platform = [self _platformWindow];
 
     return [platform respondsToSelector: @selector(awaitsActivation)] && [platform awaitsActivation];
 }
@@ -5742,8 +5742,8 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     if (!NSEqualSizes([sheet frame].size, initialSheetSize))
         [self _setSheetOrigin];
     NSRect sheetFrame = [sheet frame];
-    [[sheet platformWindow] sheetOrderFrontFromFrame: sheetFrame
-                                         aboveWindow: [self platformWindow]];
+    [[sheet _platformWindow] sheetOrderFrontFromFrame: sheetFrame
+                                         aboveWindow: [self _platformWindow]];
     [sheet makeKeyWindow];
 }
 
@@ -5765,7 +5765,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 
     NSArray *sheetAppearance = [sheet _willChangeViewAppearanceForVisible: NO];
     NS_EXTRA(NSWindow, sheet)->_isVisible = NO;
-    [[sheet platformWindow] sheetOrderOutToFrame: sheetFrame];
+    [[sheet _platformWindow] sheetOrderOutToFrame: sheetFrame];
     [sheet _updateOcclusionState];
     [NSViewController _didPerformAppearanceTransitions: sheetAppearance];
     [(NSThemeFrame *) [sheet _backgroundView] setWindowBorderType: (NSWindowBorderType)NSNoBorder];
@@ -5778,7 +5778,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 
 - (void) _flashWindow {
     if ([self _isApplicationWindow])
-        [[self platformWindow] flashWindow];
+        [[self _platformWindow] flashWindow];
 }
 
 - (void) platformWindowActivated: (CGWindow *) window
@@ -5799,11 +5799,11 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     // application must not take the key status away from it (ordering a window in does not make
     // it key). A window the application asked to make key (-makeKeyWindow,
     // -makeKeyAndOrderFront:, a modal session) does take it.
-    id<NSWindowPlatformWindowQueries> platform = [self platformWindow];
+    id<NSWindowPlatformWindowQueries> platform = [self _platformWindow];
     BOOL requested = [platform respondsToSelector: @selector(takeKeyRequest)] &&
                      [platform takeKeyRequest];
     NSWindow *currentKey = [NSApp keyWindow];
-    id<NSWindowPlatformWindowQueries> currentKeyPlatform = currentKey != self ? [currentKey platformWindow] : nil;
+    id<NSWindowPlatformWindowQueries> currentKeyPlatform = currentKey != self ? [currentKey _platformWindow] : nil;
     BOOL keyStays = !requested &&
                     [currentKeyPlatform respondsToSelector: @selector(isFullyTransparent)] &&
                     [currentKeyPlatform isFullyTransparent];
@@ -6349,7 +6349,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 }
 
 - (void) dirtyRect: (NSRect) rect {
-    [[self platformWindow] dirtyRect: rect];
+    [[self _platformWindow] dirtyRect: rect];
 }
 
 // The native subwindows of the views in the tree below view, in the order the views are drawn: the lowest first.
@@ -6374,14 +6374,14 @@ static void collectSubWindows(NSView *view, NSMutableArray *subwindows) {
     if (root == nil)
         return;
     collectSubWindows(root, subwindows);
-    [[self platformWindow] orderSubWindows: subwindows];
+    [[self _platformWindow] orderSubWindows: subwindows];
 }
 
 - (CGSubWindow *) _createSubWindowWithFrame: (CGRect) frame {
     // A view can get a layer or an OpenGL context before the window is first
     // shown, which is when the platform window is otherwise created. The
     // subwindow needs its parent, so create the platform window now.
-    return [[self platformWindow] createSubWindowWithFrame: frame];
+    return [[self _platformWindow] createSubWindowWithFrame: frame];
 }
 
 + (BOOL) allowsAutomaticWindowTabbing {
@@ -6706,7 +6706,7 @@ static inline NSRect scaleWindowRect(NSRect rect, CGFloat scale) {
 
 @implementation NSWindow (Darling)
 
-- (CGWindow *) platformWindow {
+- (CGWindow *) _platformWindow {
     if (_platformWindow == nil) {
         [self performSelectorOnMainThread: @selector
                 (_createPlatformWindowOnMainThread)
@@ -6716,6 +6716,10 @@ static inline NSRect scaleWindowRect(NSRect rect, CGFloat scale) {
     }
 
     return _platformWindow;
+}
+
+- (CGWindow *) platformWindow {
+    return [self _platformWindow];
 }
 
 @end

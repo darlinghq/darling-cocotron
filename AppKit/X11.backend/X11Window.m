@@ -368,7 +368,7 @@ static NSArray<NSData *> *windowIconImages(X11Display *display) {
     if (isTransient) {
         NSWindow *candidates[3] = {[delegate parentWindow], [NSApp mainWindow], [NSApp keyWindow]};
         for (int i = 0; i < 3 && parent == nil; i++) {
-            X11Window *platform = (X11Window *) [candidates[i] platformWindow];
+            X11Window *platform = (X11Window *) [candidates[i] _platformWindow];
             if (![platform isKindOfClass: [X11Window class]] || platform == self || platform->_window == 0)
                 continue;
             const void *ancestors[16];
