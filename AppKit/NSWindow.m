@@ -606,6 +606,7 @@ static void runPendingSourcesDuringDrag(NSTimeInterval budget) {
 @implementation NSWindow
 
 static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen);
+static NSRect constrainTopEdgeToScreen(NSRect rect, NSScreen *screen, BOOL resizable);
 
 static id loadWeakRetained(id *location) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
@@ -1861,6 +1862,12 @@ static NSArray *onScreenWindowDescriptions(void) {
           display: (BOOL) display
           animate: (BOOL) animate
 {
+    // A frame set on a window that is on screen goes through -constrainFrameRect:toScreen: (black-box observation on
+    // macOS 26.7.3: -setFrame:display:, -setFrame:display:animate: and -setFrameOrigin: of a shown window send it, a
+    // hidden window's do not; see the QUIRK there). The window system decides the frame of a window in full screen.
+    if ([self isVisible] && !(NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskFullScreen)) {
+        newFrame = [self constrainFrameRect: newFrame toScreen: [self _screenForFrame: newFrame]];
+    }
     BOOL didSize = !NSEqualSizes(newFrame.size, _frame.size);
     BOOL didMove = !NSEqualPoints(newFrame.origin, _frame.origin);
     NSSize moved = NSMakeSize(newFrame.origin.x - _frame.origin.x, newFrame.origin.y - _frame.origin.y);
@@ -2986,11 +2993,57 @@ static NSArray *onScreenWindowDescriptions(void) {
 // Borderless windows are left where they are; titled ones are kept inside
 // the visible frame of the screen. A window taller than the visible frame
 // keeps its top edge (and with it the title bar) on the screen.
+// QUIRK: for a window that is on screen only the top edge is constrained: a frame whose top is above the visible
+// frame of the screen is moved down to it, and a resizable window taller than the visible frame is fitted into it;
+// a frame left of, right of or below the visible frame is returned unchanged. A window that is ordered in has all
+// four edges moved into the visible frame. Documented for the top edge only. Evidence: black-box observation on
+// macOS 26.7.3 x86_64 (tier 2) of the frames an NSWindow subclass's -constrainFrameRect:toScreen: override gets
+// from super, for a titled window that is shown and then moved, and for one ordered in.
+// Test: tests/appkit-window-constrain-shown.m (shown window QUIRK).
 - (NSRect) constrainFrameRect: (NSRect) rect toScreen: (NSScreen *) screen {
     if (!(NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskTitled)) {
         return rect;
     }
+    if ([self isVisible]) {
+        return constrainTopEdgeToScreen(rect, screen, (NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskResizable) != 0);
+    }
     return constrainRectToScreen(rect, screen);
+}
+
+// The top edge part of -constrainFrameRect:toScreen: for a window that is on screen.
+static NSRect constrainTopEdgeToScreen(NSRect rect, NSScreen *screen, BOOL resizable) {
+    if (!screen) {
+        return rect;
+    }
+    NSRect visRect = [screen visibleFrame];
+
+    if (NSMaxY(rect) > NSMaxY(visRect)) {
+        rect.origin.y = NSMaxY(visRect) - rect.size.height;
+    }
+    // Shortened from the bottom: the top edge stays where it is.
+    if (resizable && rect.size.height > visRect.size.height) {
+        rect.origin.y += rect.size.height - visRect.size.height;
+        rect.size.height = visRect.size.height;
+    }
+    return rect;
+}
+
+// The screen whose -constrainFrameRect:toScreen: a frame set on a shown window gets: the one the frame covers most,
+// else the window's screen.
+- (NSScreen *) _screenForFrame: (NSRect) frame {
+    NSScreen *best = nil;
+    CGFloat bestArea = 0;
+    for (NSScreen *screen in [NSScreen screens]) {
+        NSRect common = NSIntersectionRect(frame, [screen frame]);
+        CGFloat area = common.size.width * common.size.height;
+        if (area > bestArea) {
+            best = screen;
+            bestArea = area;
+        }
+    }
+    if (best == nil)
+        best = [self screen];
+    return best != nil ? best : [NSScreen mainScreen];
 }
 
 // Run when a window that was not on screen is ordered in: the frame may have
