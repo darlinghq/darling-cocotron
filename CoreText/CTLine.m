@@ -227,7 +227,11 @@ static CFDictionaryRef createRun(CFAttributedStringRef attributedString,
         CFIndex characterIndex = range.location + index;
         CFRange cluster = CFStringGetRangeOfComposedCharactersAtIndex(
                 string, characterIndex);
-        if (cluster.location >= range.location &&
+        // U+034F joins the letters around it into one composed sequence, but CoreText still sets the letter after it
+        // beside the one before (tests/coretext-default-ignorables.m).
+        bool joined = index > 0 && characters[index - 1] == 0x034F &&
+                !CFCharacterSetIsCharacterMember(CFCharacterSetGetPredefined(kCFCharacterSetNonBase), characters[index]);
+        if (!joined && cluster.location >= range.location &&
             cluster.location < characterIndex) {
             CFIndex baseIndex = cluster.location - range.location;
             positions[index] = positions[baseIndex];
