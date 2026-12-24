@@ -579,7 +579,7 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
         NSMutableSet *newIDs = [NSMutableSet set];
         NSSet *newObjects = [relationship isToMany] ? value : (value ? [NSSet setWithObject:value] : [NSSet set]);
         for (NSManagedObject *target in newObjects) {
-            if (![target isKindOfClass:[NSManagedObject class]] || [target managedObjectContext] != _context || [target entity] != [relationship destinationEntity])
+            if (![target isKindOfClass:[NSManagedObject class]] || [target managedObjectContext] != _context || ![[target entity] _isKindOfEntity:[relationship destinationEntity]])
                 [NSException raise:NSInvalidArgumentException format:@"A relationship requires objects in this context with the declared entity."];
             [newIDs addObject:[target objectID]];
         }

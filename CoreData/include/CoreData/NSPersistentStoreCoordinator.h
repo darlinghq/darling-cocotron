@@ -52,6 +52,8 @@ COREDATA_EXPORT NSString *const NSStoreModelVersionIdentifiersKey;
     NSLock *_lock;
     NSManagedObjectModel *_model;
     NSMutableArray *_stores;
+    // The coordinator's queue (a dispatch_queue_t where blocks are available).
+    void *_queue;
 }
 
 + (NSDictionary *) registeredStoreTypes;
@@ -97,5 +99,19 @@ COREDATA_EXPORT NSString *const NSStoreModelVersionIdentifiersKey;
 + (NSDictionary *) metadataForPersistentStoreOfType: (NSString *) storeType
                                                 URL: (NSURL *) url
                                               error: (NSError **) error;
++ (NSDictionary *) metadataForPersistentStoreOfType: (NSString *) storeType
+                                                URL: (NSURL *) url
+                                            options: (NSDictionary *) options
+                                              error: (NSError **) error;
++ (BOOL) setMetadata: (NSDictionary *) metadata
+        forPersistentStoreOfType: (NSString *) storeType
+                             URL: (NSURL *) url
+                         options: (NSDictionary *) options
+                           error: (NSError **) error;
+
+#if __BLOCKS__
+- (void) performBlock: (void (^)(void)) block;
+- (void) performBlockAndWait: (void (^)(void)) block;
+#endif
 
 @end
