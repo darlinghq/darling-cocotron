@@ -55,6 +55,13 @@
 	CGRect _toplevelRoot;        // the window's frame on the root window, in points (y down)
 	CGFloat _toplevelScale;      // device pixels per point the window is sized with
 	BOOL _toplevelShown;
+	// The latest request that placed the window (see -_placeToplevel): its sequence number, how many requests of a
+	// managed window the window manager has not answered yet, the sequence number of the first of those, and when
+	// the latest of them was made.
+	unsigned long _placeSerial;
+	unsigned long _unansweredSerial;
+	unsigned int _placementsUnanswered;
+	CFAbsoluteTime _placedAt;
 	unsigned long _shownSerial;  // of a window of the CGS layer: when it was shown, later ones higher
 	BOOL _hasPendingExpose;      // an expose event of a series was received; _pendingExpose is their union (device pixels)
 	CGRect _pendingExpose;
@@ -116,7 +123,10 @@
 // The window system asked for the window to be painted again (an expose event): the contents are put on it.
 -(void) windowSystemDidExpose:(const XExposeEvent*) event;
 // The window changed place or size (a configure event): follows with the contents and reports the bounds.
--(void) windowSystemDidConfigure;
+// The window system configured the window; serial is the last request of this client the server had carried out.
+-(void) windowSystemDidConfigure:(unsigned long) serial;
+// The window manager set the frame extents of the window, as it does when asked to (see -_placeToplevel).
+-(void) windowSystemDidSetFrameExtents:(unsigned long) serial;
 // The window system's focus came to the window or left it (a FocusIn or FocusOut that is not a grab or the
 // pointer passing over), the window was mapped (the manager has stacked it by now) or put in a manager's frame,
 // or its _NET_WM_STATE changed.

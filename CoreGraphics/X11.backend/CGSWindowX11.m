@@ -722,6 +722,28 @@ static void presentContents(const void* bytes, size_t rowBytes, CGSize size, voi
 	[self postToplevelEvent: &report];
 }
 
+// Whether the manager lists the atom in _NET_SUPPORTED on the root window (EWMH).
+static BOOL X11ManagerSupports(Display* display, const char* name)
+{
+	Atom wanted = XInternAtom(display, name, False);
+	Atom type;
+	int format;
+	unsigned long count, after;
+	unsigned char* data = NULL;
+	BOOL found = NO;
+	if (XGetWindowProperty(display, DefaultRootWindow(display), XInternAtom(display, "_NET_SUPPORTED", False), 0, 4096, False,
+						   XA_ATOM, &type, &format, &count, &after, &data) == Success &&
+		data != NULL && type == XA_ATOM && format == 32)
+	{
+		Atom* atoms = (Atom*) data;
+		for (unsigned long i = 0; i < count && !found; i++)
+			found = atoms[i] == wanted;
+	}
+	if (data != NULL)
+		XFree(data);
+	return found;
+}
+
 // The window can be destroyed while its configure event is handled.
 static XErrorHandler g_previousErrorHandler;
 static int ignoreBadWindow(Display* display, XErrorEvent* errorEvent)
@@ -731,11 +753,36 @@ static int ignoreBadWindow(Display* display, XErrorEvent* errorEvent)
 	return g_previousErrorHandler(display, errorEvent);
 }
 
--(void) windowSystemDidConfigure
+// A window manager that does not answer keeps reports back no longer than this.
+static const CFTimeInterval placementAnswerTimeout = 1;
+
+// A configure of a toplevel window is out of date while its latest frame is on the way: the event was made before the
+// server saw the request, or the window manager, which carries the requests out when it gets to them, has not answered
+// them all. Reporting the old geometry would give the program back a frame it has replaced, and a program that sizes
+// its window to what it is told would ask for that one again.
+-(BOOL) _isOutdatedConfigure:(unsigned long) serial
+{
+	if (serial < _placeSerial)
+		return YES;
+	if (_placementsUnanswered > 0 && CFAbsoluteTimeGetCurrent() - _placedAt > placementAnswerTimeout)
+		_placementsUnanswered = 0;
+	return _placementsUnanswered > 0;
+}
+
+-(void) windowSystemDidSetFrameExtents:(unsigned long) serial
+{
+	if (_placementsUnanswered == 0 || serial < _unansweredSerial || --_placementsUnanswered > 0)
+		return;
+	// Whatever the manager made of the requests is the window's frame now.
+	[self _toplevelDidConfigure];
+}
+
+-(void) windowSystemDidConfigure:(unsigned long) serial
 {
 	if (_toplevel)
 	{
-		[self _toplevelDidConfigure];
+		if (![self _isOutdatedConfigure: serial])
+			[self _toplevelDidConfigure];
 		return;
 	}
 
@@ -1171,6 +1218,8 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	_miniaturizedKnown = NO;
 	_occluded = NO;
 	_configureKnown = NO;
+	_placeSerial = 0;
+	_placementsUnanswered = 0;
 	[self _refreshToplevelShapes];
 	// A window that takes drops is a target on its new X window as well.
 	if (_dragDestination != nil)
@@ -1240,12 +1289,34 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	return kCGSErrorSuccess;
 }
 
+// Asks the manager of a window it manages for the frame extents (EWMH _NET_REQUEST_FRAME_EXTENTS). It takes its events
+// in order, so the property it sets in answer follows what it did with the requests made before.
+-(void) _requestPlacementAnswer
+{
+	if (_toplevelUnmanaged || !_toplevelShown || !X11WindowManagerIsRunning(_display) ||
+		!X11ManagerSupports(_display, "_NET_REQUEST_FRAME_EXTENTS"))
+		return;
+
+	XEvent message = {0};
+	message.xclient.type = ClientMessage;
+	message.xclient.window = _window;
+	message.xclient.message_type = XInternAtom(_display, "_NET_REQUEST_FRAME_EXTENTS", False);
+	message.xclient.format = 32;
+	unsigned long serial = XNextRequest(_display);
+	XSendEvent(_display, DefaultRootWindow(_display), False, SubstructureRedirectMask | SubstructureNotifyMask, &message);
+	if (_placementsUnanswered++ == 0)
+		_unansweredSerial = serial;
+	_placedAt = CFAbsoluteTimeGetCurrent();
+}
+
 // Puts the window on its frame (kept in points, so at the current scale), and what depends on its size with it.
 -(void) _placeToplevel
 {
 	CGRect device = [self _deviceRectForRootPoints: _toplevelRoot];
+	_placeSerial = XNextRequest(_display);
 	XMoveResizeWindow(_display, _window, (int) device.origin.x, (int) device.origin.y,
 		(unsigned) device.size.width, (unsigned) device.size.height);
+	[self _requestPlacementAnswer];
 	[self _refreshToplevelShapes];
 	XFlush(_display);
 }
@@ -1963,28 +2034,6 @@ static BOOL X11HasWindowManager(Display* display)
 						   False, XA_WINDOW, &type, &format, &count, &after, &data) == Success &&
 		data != NULL && type == XA_WINDOW && format == 32 && count == 1)
 		found = YES;
-	if (data != NULL)
-		XFree(data);
-	return found;
-}
-
-// Whether the manager lists the atom in _NET_SUPPORTED on the root window (EWMH).
-static BOOL X11ManagerSupports(Display* display, const char* name)
-{
-	Atom wanted = XInternAtom(display, name, False);
-	Atom type;
-	int format;
-	unsigned long count, after;
-	unsigned char* data = NULL;
-	BOOL found = NO;
-	if (XGetWindowProperty(display, DefaultRootWindow(display), XInternAtom(display, "_NET_SUPPORTED", False), 0, 4096, False,
-						   XA_ATOM, &type, &format, &count, &after, &data) == Success &&
-		data != NULL && type == XA_ATOM && format == 32)
-	{
-		Atom* atoms = (Atom*) data;
-		for (unsigned long i = 0; i < count && !found; i++)
-			found = atoms[i] == wanted;
-	}
 	if (data != NULL)
 		XFree(data);
 	return found;
