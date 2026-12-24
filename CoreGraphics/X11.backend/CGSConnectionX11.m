@@ -1515,6 +1515,16 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 			Window managedTop = anchorUnmanaged ? otherTop : anchorTop;
 			if (unmanagedTop == None || managedTop == None)
 				continue;
+			// A window that belongs to another one (a child window, a pop-up of a window) stays in front of it,
+			// whatever their levels, as a window manager keeps a managed transient window in front of its
+			// parent: a managed window ordered in front, or framed and raised by the window manager, takes the
+			// unmanaged windows transient for it along.
+			if (unmanaged->_transientForWindow != None && unmanaged->_transientForWindow == managed->_window)
+			{
+				if (!anchorUnmanaged)
+					X11StackAboveIfBelow(_display, unmanagedTop, managedTop);
+				continue;
+			}
 			if (X11UnmanagedBelowManaged(anchorUnmanaged, [unmanaged stackingLevel], [managed stackingLevel]))
 				X11StackBelowIfAbove(_display, unmanagedTop, managedTop);
 			else if (!anchorUnmanaged && X11UnmanagedAboveManaged([unmanaged stackingLevel], [managed stackingLevel]))
