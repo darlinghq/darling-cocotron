@@ -928,12 +928,7 @@ static int ignoreBadWindow(Display* display, XErrorEvent* errorEvent)
 	}
 
 	if (changed & kCGSWindowStyleIgnoresMouse)
-	{
-		if (styleFlags & kCGSWindowStyleIgnoresMouse)
-			XShapeCombineRectangles(_display, _window, ShapeInput, 0, 0, NULL, 0, ShapeSet, Unsorted);
-		else
-			XShapeCombineMask(_display, _window, ShapeInput, 0, 0, None, ShapeSet);
-	}
+		X11WindowSetIgnoresMouseEvents(_display, _window, (styleFlags & kCGSWindowStyleIgnoresMouse) != 0);
 
 	if (changed & kCGSWindowStyleFixedSize)
 		[self _setSizeHints];
