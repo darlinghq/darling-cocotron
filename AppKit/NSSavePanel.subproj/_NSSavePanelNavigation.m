@@ -1091,7 +1091,10 @@ static CGFloat accessoryAreaBottom(void) {
 {
     if (tableView == _sidebar)
         return [[_places objectAtIndex: row] objectForKey: @"title"];
-    return [[column identifier] isEqual: @"name"] ? [[(NSOutlineView *) tableView itemAtRow: row] lastPathComponent] : nil;
+    return [[column identifier] isEqual: @"name"]
+            ? [[[(NSOutlineView *) tableView itemAtRow: row] lastPathComponent]
+                      stringByReplacingOccurrencesOfString: @":" withString: @"/"]
+            : nil;
 }
 
 - (void) tableViewSelectionDidChange: (NSNotification *) notification {
