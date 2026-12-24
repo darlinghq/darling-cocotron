@@ -412,6 +412,7 @@ static NSArray<NSData *> *windowIconImages(X11Display *display) {
 
 - (void) dealloc {
     [self invalidate];
+    free(_subWindowOrder);
     [_deviceDictionary release];
     [super dealloc];
 }
@@ -1500,6 +1501,17 @@ static void X11WindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *ev
 // its subwindow late (a layer-backed view, an OpenGL view) would be above the views that follow it.
 - (void) orderSubWindows: (NSArray *) subwindows {
     NSUInteger count = [subwindows count];
+
+    free(_subWindowOrder);
+    _subWindowOrder = count != 0 ? malloc(count * sizeof(id)) : NULL;
+    _subWindowOrderCount = _subWindowOrder != NULL ? count : 0;
+    for (NSUInteger i = 0; i < _subWindowOrderCount; i++)
+        _subWindowOrder[i] = [subwindows objectAtIndex: i];
+    // What lies beneath a subwindow may have changed (see -[X11SubWindow createBackdropImage]).
+    for (id subwindow in subwindows)
+        [[NSNotificationCenter defaultCenter] postNotificationName: CGSubWindowBackdropDidChangeNotification
+                                                            object: subwindow];
+
     if (count < 2 || [self windowHandle] == None)
         return;
     // XRestackWindows takes the windows from the top to the bottom
@@ -1510,6 +1522,18 @@ static void X11WindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *ev
         handles[i] = (Window) [[subwindows objectAtIndex: count - 1 - i] nativeWindow];
     XRestackWindows([(X11Display *) [NSDisplay currentDisplay] display], handles, (int) count);
     free(handles);
+}
+
+- (NSArray *) orderedSubWindows {
+    return [NSArray arrayWithObjects: _subWindowOrder count: _subWindowOrderCount];
+}
+
+- (void) forgetSubWindow: (id) subwindow {
+    NSUInteger kept = 0;
+    for (NSUInteger i = 0; i < _subWindowOrderCount; i++)
+        if (_subWindowOrder[i] != subwindow)
+            _subWindowOrder[kept++] = _subWindowOrder[i];
+    _subWindowOrderCount = kept;
 }
 
 - (X11SubWindow *) createSubWindowWithFrame: (CGRect) frame {
