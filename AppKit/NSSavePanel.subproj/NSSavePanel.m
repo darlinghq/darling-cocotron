@@ -35,6 +35,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "_NSSavePanelNavigation.h"
 #import <CoreServices/CoreServices.h>
 #import <objc/runtime.h>
+#include "darling-ustring.h"
 
 static const char skipsReplaceConfirmationKey;
 
@@ -445,12 +446,12 @@ static NSString *extensionForAllowedType(NSString *type) {
     NSAlert *alert = [[[NSAlert alloc] init] autorelease];
     [alert setMessageText: [NSString stringWithFormat:
             NSLocalizedStringFromTableInBundle(
-                    @"\u201c%@\u201d already exists. Do you want to replace it?", nil, bundle,
+                    DARLING_USTR("\u201c%@\u201d already exists. Do you want to replace it?"), nil, bundle,
                     @"The question of a save panel about a name that is in use"),
             [manager displayNameAtPath: path]]];
     [alert setInformativeText: [NSString stringWithFormat:
             NSLocalizedStringFromTableInBundle(
-                    @"There is already an item with this name in the folder \u201c%@\u201d. Replacing it discards what it holds.",
+                    DARLING_USTR("There is already an item with this name in the folder \u201c%@\u201d. Replacing it discards what it holds."),
                     nil, bundle, @"The explanation of the question about replacing"),
             [manager displayNameAtPath: [path stringByDeletingLastPathComponent]]]];
     NSButton *replace = [alert addButtonWithTitle: NSLocalizedStringFromTableInBundle(

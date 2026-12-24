@@ -26,6 +26,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSStringDrawer.h>
 #import <AppKit/NSStringDrawing.h>
 #import <CoreText/CoreText.h>
+#include "darling-ustring.h"
 
 // NSStringDrawingContext lives in UIFoundation, as on macOS. Drawing and measuring read the line limit
 // and the wrapping of truncating line break modes from it and report their results through it.
@@ -53,8 +54,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // is left out. The wrapping modes show the same ellipsis at the end of that last
 // line when NSStringDrawingTruncatesLastVisibleLine is set.
 
-static NSString *const ellipsisString = @"…";
-static NSString *const lineSeparatorString = @"\u2028";
+static NSString *const ellipsisString = DARLING_USTR("…");
+static NSString *const lineSeparatorString = DARLING_USTR("\u2028");
 
 static NSSize sizeOf(NSAttributedString *text, NSSize maxSize) {
     return [[NSStringDrawer sharedStringDrawer] sizeOfAttributedString: text
