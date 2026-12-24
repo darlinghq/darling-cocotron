@@ -933,27 +933,10 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
               ofView: (NSView *) controlView
         untilMouseUp: (BOOL) flag
 {
-    NSPoint origin = [controlView bounds].origin;
-
-#if 0
-   // Note: the min options don't mean much unless we don't have room for the menu, so either way we just pop
-   // up over the button itself. However, maxX and maxY *do* have special meanings
-   switch( NS_EXTRA(NSPopUpButtonCell, self)->_preferredEdge )
-   {
-      case NSMinXEdge:
-      case NSMinYEdge:
-	     break;
-	  case NSMaxXEdge:
-		 origin.x += [controlView bounds].size.width;
-	     break;
-	  case NSMaxYEdge: 
-         // Remember, our Y axis is flipped in Cocoa. Also, not sure why we need the -4 offset here, 
-		 // can't figure out where the offset comes from, but it works			
-		 origin.y -= [controlView bounds].size.height - 4;
-	     break;
-   }
-#endif
-    origin = [controlView convertPoint: origin toView: nil];
+    // The menu drops from the cell's frame, which need not be the whole view (a cell in a table or matrix): a
+    // pull-down's below its bottom edge, a pop-up's with the selected item over it. NSPopUpWindow is given the
+    // cell's bottom left corner, whichever way up the view is.
+    NSPoint origin = [controlView convertRect: cellFrame toView: nil].origin;
     origin = [[controlView window] convertBaseToScreen: origin];
 
     // The delegate calls are optional, and go to the menu itself, not to the copy shown for a pull-down: the
