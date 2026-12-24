@@ -25,6 +25,7 @@
 
 @interface CALayer (PrivateMultiplyColor)
 - (CGColorRef) contentsMultiplyColor;
+- (NSString *) contentsSwizzle;
 @end
 
 @interface CASpringAnimation (Private)
@@ -1404,10 +1405,27 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect rect, CGSize size
         drawContents = setPremultipliedColor(multiplyColor, opacity);
     else
         glColor4f(opacity, opacity, opacity, opacity);
+    // A contentsSwizzle of "AAAA" reads every channel from the contents'
+    // alpha, so the premultiplied colour above is scaled by coverage alone:
+    // the contents are a mask filled with contentsMultiplyColor.
+    if ([@"AAAA" isEqualToString: [layer contentsSwizzle]]) {
+        glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
+        glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_MODULATE);
+        glTexEnvi(GL_TEXTURE_ENV, GL_SOURCE0_RGB, GL_PRIMARY_COLOR);
+        glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND0_RGB, GL_SRC_COLOR);
+        glTexEnvi(GL_TEXTURE_ENV, GL_SOURCE1_RGB, GL_TEXTURE);
+        glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND1_RGB, GL_SRC_ALPHA);
+        glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA, GL_MODULATE);
+        glTexEnvi(GL_TEXTURE_ENV, GL_SOURCE0_ALPHA, GL_PRIMARY_COLOR);
+        glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND0_ALPHA, GL_SRC_ALPHA);
+        glTexEnvi(GL_TEXTURE_ENV, GL_SOURCE1_ALPHA, GL_TEXTURE);
+        glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND1_ALPHA, GL_SRC_ALPHA);
+    }
     if (drawContents) {
         ensureModelviewLoaded(frame, matrix);
         glDrawArrays(GL_TRIANGLES, 0, count);
     }
+    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 
     glDisableClientState(GL_TEXTURE_COORD_ARRAY);
     glDisable(GL_TEXTURE_2D);
