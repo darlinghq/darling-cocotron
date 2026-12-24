@@ -357,33 +357,45 @@ static void addSystemFontDirectory(FcConfig *config) {
     FcConfigAppFontAddDir(config, (const FcChar8 *) [hostPath UTF8String]);
 }
 
-FcConfig *O2FontSharedFontConfig() {
-    static FcConfig *fontConfig = NULL;
-
-    if (fontConfig == NULL) {
+static FcConfig *createFontConfig(void) {
+    FcConfig *fontConfig;
 #ifdef DARLING
-        fontConfig = FcInitLoadConfig();
-        if (fontConfig != NULL) {
-            addPrefixCacheDirectory(fontConfig);
-            FcConfigBuildFonts(fontConfig);
-            addSystemFontDirectory(fontConfig);
-        }
+    fontConfig = FcInitLoadConfig();
+    if (fontConfig != NULL) {
+        addPrefixCacheDirectory(fontConfig);
+        FcConfigBuildFonts(fontConfig);
+        addSystemFontDirectory(fontConfig);
+    }
 #else
-        fontConfig = FcInitLoadConfigAndFonts();
+    fontConfig = FcInitLoadConfigAndFonts();
 #endif
 
-        id appFontsPath = [[NSBundle mainBundle]
-                objectForInfoDictionaryKey: @"ATSApplicationFontsPath"];
-        if ([appFontsPath isKindOfClass: [NSString class]]) {
-            addAppFont(fontConfig, appFontsPath);
-        } else if ([appFontsPath isKindOfClass: [NSArray class]]) {
-            for (NSString *path in appFontsPath) {
-                addAppFont(fontConfig, path);
-            }
+    id appFontsPath = [[NSBundle mainBundle]
+            objectForInfoDictionaryKey: @"ATSApplicationFontsPath"];
+    if ([appFontsPath isKindOfClass: [NSString class]]) {
+        addAppFont(fontConfig, appFontsPath);
+    } else if ([appFontsPath isKindOfClass: [NSArray class]]) {
+        for (NSString *path in appFontsPath) {
+            addAppFont(fontConfig, path);
         }
     }
 
     return fontConfig;
+}
+
+static FcConfig *sharedFontConfig = NULL;
+
+static void loadSharedFontConfig(void) {
+    sharedFontConfig = createFontConfig();
+}
+
+// Fonts are made on any thread, so the configuration is loaded once.
+// With pthread_once, as the PowerPC compiler has no blocks.
+FcConfig *O2FontSharedFontConfig() {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+
+    pthread_once(&once, loadSharedFontConfig);
+    return sharedFontConfig;
 }
 
 // Answers of O2FontCopyInstalledFamilyForStandardFamily, dropped when fonts are registered.
