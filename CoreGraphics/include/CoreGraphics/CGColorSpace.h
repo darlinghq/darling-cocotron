@@ -65,16 +65,17 @@ typedef CF_ENUM(int32_t, CGColorRenderingIntent) {
     kCGRenderingIntentSaturation CF_SWIFT_NAME(saturation),
 };
 
-typedef enum {
+typedef CF_ENUM(int32_t, CGColorSpaceModel) {
     kCGColorSpaceModelUnknown = -1,
     kCGColorSpaceModelMonochrome,
-    kCGColorSpaceModelRGB,
-    kCGColorSpaceModelCMYK,
+    kCGColorSpaceModelRGB CF_SWIFT_NAME(rgb),
+    kCGColorSpaceModelCMYK CF_SWIFT_NAME(cmyk),
     kCGColorSpaceModelLab,
     kCGColorSpaceModelDeviceN,
     kCGColorSpaceModelIndexed,
     kCGColorSpaceModelPattern,
-} CGColorSpaceModel;
+    kCGColorSpaceModelXYZ,
+};
 
 COREGRAPHICS_EXPORT CFTypeID CGColorSpaceGetTypeID(void);
 COREGRAPHICS_EXPORT CGColorSpaceRef CGColorSpaceRetain(CGColorSpaceRef colorSpace);
