@@ -1,0 +1,215 @@
+/*
+ This file is part of Darling.
+
+ Copyright (C) 2026 Lubos Dolezel
+
+ Darling is free software: you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation, either version 3 of the License, or
+ (at your option) any later version.
+
+ Darling is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+
+ You should have received a copy of the GNU General Public License
+ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
+*/
+/*
+ * -[CALayer renderInContext:]: the layer tree drawn with Core Graphics, in the
+ * receiver's own coordinates.  Animations, filters, masks and 3D transforms
+ * are left out.
+ */
+#import <QuartzCore/CALayer.h>
+#import <math.h>
+
+// A path around rect with the masked corners rounded.
+static void addRoundedRect(CGContextRef context, CGRect rect, CGFloat radius,
+                           CACornerMask corners) {
+    radius = fmin(radius, fmin(rect.size.width, rect.size.height) / 2);
+    if (radius <= 0) {
+        CGContextAddRect(context, rect);
+        return;
+    }
+    CGFloat minX = CGRectGetMinX(rect), maxX = CGRectGetMaxX(rect);
+    CGFloat minY = CGRectGetMinY(rect), maxY = CGRectGetMaxY(rect);
+    CGFloat r00 = (corners & kCALayerMinXMinYCorner) ? radius : 0;
+    CGFloat r10 = (corners & kCALayerMaxXMinYCorner) ? radius : 0;
+    CGFloat r01 = (corners & kCALayerMinXMaxYCorner) ? radius : 0;
+    CGFloat r11 = (corners & kCALayerMaxXMaxYCorner) ? radius : 0;
+    CGContextMoveToPoint(context, minX + r00, minY);
+    CGContextAddArcToPoint(context, maxX, minY, maxX, maxY, r10);
+    CGContextAddArcToPoint(context, maxX, maxY, minX, maxY, r11);
+    CGContextAddArcToPoint(context, minX, maxY, minX, minY, r01);
+    CGContextAddArcToPoint(context, minX, minY, maxX, minY, r00);
+    CGContextClosePath(context);
+}
+
+// Where contents of size go in bounds, after contentsGravity.  "Top" is the
+// smaller y in flipped geometry.
+static CGRect contentsRectForGravity(NSString *gravity, CGRect bounds,
+                                     CGSize size, BOOL flipped) {
+    if (size.width <= 0 || size.height <= 0 ||
+        [gravity isEqualToString: kCAGravityResize])
+        return bounds;
+    if ([gravity isEqualToString: kCAGravityResizeAspect] ||
+        [gravity isEqualToString: kCAGravityResizeAspectFill]) {
+        CGFloat horizontal = bounds.size.width / size.width;
+        CGFloat vertical = bounds.size.height / size.height;
+        CGFloat scale = [gravity isEqualToString: kCAGravityResizeAspect]
+                                ? fmin(horizontal, vertical)
+                                : fmax(horizontal, vertical);
+        size.width *= scale;
+        size.height *= scale;
+    }
+    CGRect result = CGRectMake(CGRectGetMidX(bounds) - size.width / 2,
+                               CGRectGetMidY(bounds) - size.height / 2,
+                               size.width, size.height);
+    if ([gravity isEqualToString: kCAGravityLeft] ||
+        [gravity isEqualToString: kCAGravityTopLeft] ||
+        [gravity isEqualToString: kCAGravityBottomLeft])
+        result.origin.x = bounds.origin.x;
+    if ([gravity isEqualToString: kCAGravityRight] ||
+        [gravity isEqualToString: kCAGravityTopRight] ||
+        [gravity isEqualToString: kCAGravityBottomRight])
+        result.origin.x = CGRectGetMaxX(bounds) - size.width;
+    BOOL top = [gravity isEqualToString: kCAGravityTop] ||
+               [gravity isEqualToString: kCAGravityTopLeft] ||
+               [gravity isEqualToString: kCAGravityTopRight];
+    BOOL bottom = [gravity isEqualToString: kCAGravityBottom] ||
+                  [gravity isEqualToString: kCAGravityBottomLeft] ||
+                  [gravity isEqualToString: kCAGravityBottomRight];
+    if (top || bottom)
+        result.origin.y = (top == flipped) ? bounds.origin.y
+                                           : CGRectGetMaxY(bounds) - size.height;
+    return result;
+}
+
+@implementation CALayer (CALayerRender)
+
+// Images are upright on the output whatever way the context's y axis points.
+- (void) _renderContentsInContext: (CGContextRef) context {
+    id contents = [self contents];
+    if (contents == nil ||
+        CFGetTypeID((CFTypeRef) contents) != CGImageGetTypeID())
+        return;
+    CGImageRef image = (CGImageRef) contents;
+    CGRect unit = [self contentsRect];
+    if (!CGRectEqualToRect(unit, CGRectMake(0, 0, 1, 1))) {
+        CGRect crop = CGRectMake(
+                unit.origin.x * CGImageGetWidth(image),
+                unit.origin.y * CGImageGetHeight(image),
+                unit.size.width * CGImageGetWidth(image),
+                unit.size.height * CGImageGetHeight(image));
+        image = CGImageCreateWithImageInRect(image, CGRectIntegral(crop));
+        if (image == NULL)
+            return;
+    } else {
+        CGImageRetain(image);
+    }
+    CGFloat scale = [self contentsScale] > 0 ? [self contentsScale] : 1;
+    CGRect rect = contentsRectForGravity(
+            [self contentsGravity], [self bounds],
+            CGSizeMake(CGImageGetWidth(image) / scale,
+                       CGImageGetHeight(image) / scale),
+            [self contentsAreFlipped]);
+    CGAffineTransform ctm = CGContextGetCTM(context);
+    CGContextSaveGState(context);
+    if (ctm.a * ctm.d - ctm.b * ctm.c < 0) {
+        CGContextTranslateCTM(context, 0, CGRectGetMinY(rect) + CGRectGetMaxY(rect));
+        CGContextScaleCTM(context, 1, -1);
+    }
+    CGContextDrawImage(context, rect, image);
+    CGContextRestoreGState(context);
+    CGImageRelease(image);
+}
+
+- (void) renderInContext: (CGContextRef) context {
+    if (context == NULL || [self isHidden] || [self opacity] <= 0)
+        return;
+    [self layoutIfNeeded];
+    [self displayIfNeeded];
+
+    CGRect bounds = [self bounds];
+    CGFloat radius = [self cornerRadius];
+    CACornerMask corners = [self maskedCorners];
+
+    CGContextSaveGState(context);
+    BOOL grouped = [self opacity] < 1;
+    if (grouped) {
+        CGContextSetAlpha(context, [self opacity]);
+        CGContextBeginTransparencyLayer(context, NULL);
+    }
+
+    CGColorRef background = [self backgroundColor];
+    if (background != NULL) {
+        CGContextSaveGState(context);
+        if ([self shadowOpacity] > 0 && [self shadowColor] != NULL) {
+            CGColorRef shadow = CGColorCreateCopyWithAlpha(
+                    [self shadowColor],
+                    CGColorGetAlpha([self shadowColor]) * [self shadowOpacity]);
+            CGContextSetShadowWithColor(context, [self shadowOffset],
+                                        [self shadowRadius], shadow);
+            CGColorRelease(shadow);
+        }
+        CGContextSetFillColorWithColor(context, background);
+        CGContextBeginPath(context);
+        addRoundedRect(context, bounds, radius, corners);
+        CGContextFillPath(context);
+        CGContextRestoreGState(context);
+    }
+
+    CGContextSaveGState(context);
+    if ([self masksToBounds]) {
+        CGContextBeginPath(context);
+        addRoundedRect(context, bounds, radius, corners);
+        CGContextClip(context);
+    }
+    [self _renderContentsInContext: context];
+
+    // The sublayerTransform applies about the anchor point.
+    CGPoint anchor = CGPointMake(
+            bounds.origin.x + bounds.size.width * [self anchorPoint].x,
+            bounds.origin.y + bounds.size.height * [self anchorPoint].y);
+    CGAffineTransform sublayers =
+            CATransform3DGetAffineTransform([self sublayerTransform]);
+    for (CALayer *child in [self sublayers]) {
+        CGRect childBounds = [child bounds];
+        CGContextSaveGState(context);
+        CGContextTranslateCTM(context, anchor.x, anchor.y);
+        CGContextConcatCTM(context, sublayers);
+        CGContextTranslateCTM(context, -anchor.x, -anchor.y);
+        CGContextTranslateCTM(context, [child position].x, [child position].y);
+        CGContextConcatCTM(context, [child affineTransform]);
+        CGContextTranslateCTM(context,
+                              -childBounds.size.width * [child anchorPoint].x,
+                              -childBounds.size.height * [child anchorPoint].y);
+        if ([child isGeometryFlipped]) {
+            CGContextTranslateCTM(context, 0, childBounds.size.height);
+            CGContextScaleCTM(context, 1, -1);
+        }
+        CGContextTranslateCTM(context, -childBounds.origin.x,
+                              -childBounds.origin.y);
+        [child renderInContext: context];
+        CGContextRestoreGState(context);
+    }
+    CGContextRestoreGState(context);
+
+    // The border is drawn above the sublayers.
+    CGFloat border = [self borderWidth];
+    if (border > 0 && [self borderColor] != NULL) {
+        CGContextSetStrokeColorWithColor(context, [self borderColor]);
+        CGContextSetLineWidth(context, border);
+        CGContextBeginPath(context);
+        addRoundedRect(context, CGRectInset(bounds, border / 2, border / 2),
+                       radius - border / 2, corners);
+        CGContextStrokePath(context);
+    }
+
+    if (grouped)
+        CGContextEndTransparencyLayer(context);
+    CGContextRestoreGState(context);
+}
+
+@end
