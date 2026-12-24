@@ -2153,6 +2153,11 @@ static NSArray *onScreenWindowDescriptions(void) {
 
     _contentView = view;
 
+    // The window places its content view by frame, whatever the view asked for before (macOS 10.14.4 and 26.7.3 report
+    // YES after -setContentView:); a view that is to be constraint based again is switched back by the program.
+    // Test: tests/appkit-window-content-view-translates.m
+    [_contentView setTranslatesAutoresizingMaskIntoConstraints: YES];
+
     [_backgroundView addSubview: _contentView];
 }
 
