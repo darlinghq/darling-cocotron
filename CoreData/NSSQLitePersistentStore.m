@@ -330,13 +330,20 @@ static NSNumber *numberFromRowKey(NSString *key, NSString *entityName) {
     return bytes && [bytes length] <= INT_MAX && sqlite3_bind_blob(statement, 6, [bytes length] ? [bytes bytes] : "", (int)[bytes length], SQLITE_TRANSIENT) == SQLITE_OK;
 }
 
+static BOOL mergePolicyTypeForPolicy(id policy, NSMergePolicyType *outType) {
+    if (![policy isMemberOfClass:[NSMergePolicy class]]) return NO;
+    *outType = [(NSMergePolicy *)policy mergeType];
+    return YES;
+}
+
 - (BOOL)_writeObject:(NSManagedObject *)object inserted:(BOOL)inserted {
     NSString *reference = rowKeyForObjectID([object objectID]);
     sqlite3_stmt *statement = [self _prepare:inserted ? "INSERT INTO darling_objects VALUES(?,?,?)" : "SELECT entity,revision FROM darling_objects WHERE identifier=?"];
     BOOL success = statement && bindString(statement, 1, reference) == SQLITE_OK;
     if (inserted) success = success && bindString(statement, 2, [[object entity] name]) == SQLITE_OK && sqlite3_bind_int64(statement, 3, _revision + 1) == SQLITE_OK && sqlite3_step(statement) == SQLITE_DONE;
     else success = success && sqlite3_step(statement) == SQLITE_ROW && [columnString(statement, 0) isEqual:[[object entity] name]];
-    BOOL objectTrump = [[object managedObjectContext] mergePolicy] == NSMergeByPropertyObjectTrumpMergePolicy;
+    NSMergePolicyType policyType = NSErrorMergePolicyType;
+    BOOL objectTrump = !inserted && mergePolicyTypeForPolicy([[object managedObjectContext] mergePolicy], &policyType) && policyType == NSMergeByPropertyObjectTrumpMergePolicyType;
     if (success && !inserted && !objectTrump && sqlite3_column_int64(statement, 1) != [object _storeVersion]) success = NO;
     sqlite3_finalize(statement);
     if (!success) return NO;
@@ -389,8 +396,9 @@ static NSNumber *numberFromRowKey(NSString *key, NSString *entityName) {
 - (BOOL)_commitInserted:(NSSet *)inserted updated:(NSSet *)updated deleted:(NSSet *)deleted error:(NSError **)error {
     @synchronized(self) {
         for (NSManagedObject *object in updated) {
-            id policy = [[object managedObjectContext] mergePolicy];
-            if (policy != NSErrorMergePolicy && policy != NSMergeByPropertyObjectTrumpMergePolicy)
+            NSMergePolicyType policyType = NSErrorMergePolicyType;
+            if (!mergePolicyTypeForPolicy([[object managedObjectContext] mergePolicy], &policyType) ||
+                (policyType != NSErrorMergePolicyType && policyType != NSMergeByPropertyObjectTrumpMergePolicyType))
                 return storeError(error, NSPersistentStoreOperationError);
         }
         if (_isReadOnly || ![self _execute:"BEGIN IMMEDIATE"]) return storeError(error, NSPersistentStoreSaveError);
