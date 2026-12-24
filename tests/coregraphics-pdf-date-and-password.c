@@ -98,13 +98,13 @@ static const struct dateCase dates[] = {
     {"(D:15821004000000Z)", 1, -13197686400.0},
     {"(D:15821010000000Z)", 1, -13197168000.0},
     {"(D:15821015000000Z)", 1, -13197600000.0},
-#ifdef DARLING
-    // macOS 26.7.3 ignores the zone in these: HH or HH'mm without the apostrophe, or no seconds
-    {"(D:20240315152435+02'00)", 1, 732201875},
-    {"(D:20240315152435+02)", 1, 732201875},
-    {"(D:199812231952-08'00)", 1, -63835680}, // the example of the standard
-    {"(D:202403151324+01'00')", 1, 732198240},
-#endif
+    // a zone without its last apostrophe, or after a time without seconds, is ignored
+    {"(D:20240315152435+02'00)", 1, 732209075},
+    {"(D:20240315152435+02)", 1, 732209075},
+    {"(D:199812231952-08'00)", 1, -63864480}, // the example of the standard
+    {"(D:202403151324+01'00')", 1, 732201840},
+    {"(D:2024031515+02'00')", 1, 732207600},
+    {"(D:20240315152435+02'')", 1, 732201875},
 };
 
 enum { dateCount = sizeof(dates) / sizeof(dates[0]) };

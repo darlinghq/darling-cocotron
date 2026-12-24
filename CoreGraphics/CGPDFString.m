@@ -77,18 +77,14 @@ static bool dateField(const unsigned char *text, size_t length, size_t *at, int 
     return true;
 }
 
-// The seconds that HH, HH', HH'mm' or HH'mm after a + or - stand for, else 0. HH and HH'mm count only at the
-// end of the string. HH' also counts when what follows it is not two digits ("+02'x", "+02'0"), as on macOS.
+// The seconds that HH', HH'mm' (or HH' followed by anything but two digits) after a + or - stand for, else 0.
+// As on macOS, a zone needs the apostrophe after its hours, and one after its minutes if it has them.
 static int zoneSeconds(const unsigned char *text, size_t length, size_t at) {
     int hours, minutes = 0;
-    if (!dateField(text, length, &at, &hours))
+    if (!dateField(text, length, &at, &hours) || at >= length || text[at++] != '\'')
         return 0;
-    if (at < length) {
-        if (text[at++] != '\'')
-            return 0;
-        if (dateField(text, length, &at, &minutes) && at < length && text[at] != '\'')
-            return 0;
-    }
+    if (dateField(text, length, &at, &minutes) && (at >= length || text[at] != '\''))
+        return 0;
     return hours > 23 || minutes > 59 ? 0 : (hours * 60 + minutes) * 60;
 }
 
@@ -99,11 +95,11 @@ static int zoneSeconds(const unsigned char *text, size_t length, size_t at) {
 // the year is required; reading stops at the first field that is not two digits, and whatever follows is ignored;
 // a value out of range carries over (month 13 is the next January, month 99 is eight years on); dates before
 // 1582-10-15 are Julian; Z, and a zone that is not as above, do not move the time; a date without a counted zone
-// is UT also where the system zone is not. Evidence: black-box observation through the public API on macOS 26.7.3
-// (tier 2). Test: tests/coregraphics-pdf-date-and-password.c
+// is UT also where the system zone is not. A zone counts only after a time with seconds, and only with the
+// apostrophe after its hours and after its minutes ("+HH'mm" at the end of the string is ignored, also the
+// standard's own example without seconds). Evidence: black-box observation through the public API on
+// macOS 26.7.3 and Mac OS X 10.14.4 (tier 2). Test: tests/coregraphics-pdf-date-and-password.c
 //
-// Unlike macOS, a zone also counts after a time without seconds (the standard's own example has none), and as HH
-// or HH'mm at the end of the string; macOS 26.7.3 ignores it there (it does read HH' after seconds).
 // GUESS: NULL for a NULL string.
 CFDateRef CGPDFStringCopyDate(CGPDFStringRef string) {
     if (string == NULL)
@@ -121,8 +117,8 @@ CFDateRef CGPDFStringCopyDate(CGPDFStringRef string) {
         fields++;
 
     int offset = 0;
-    // without minutes there is no zone, as on macOS
-    if (fields >= 4 && at < length && (text[at] == '+' || text[at] == '-'))
+    // without seconds there is no zone, as on macOS
+    if (fields == 5 && at < length && (text[at] == '+' || text[at] == '-'))
         offset = text[at] == '-' ? -zoneSeconds(text, length, at + 1) : zoneSeconds(text, length, at + 1);
 
     // Lenient, and Julian before the Gregorian reform, unlike CFGregorianDate.
