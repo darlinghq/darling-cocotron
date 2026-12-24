@@ -26,7 +26,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // style flag for private windows (that NSApp doesn't have to know about)
 #define NSAppKitPrivateWindow 0x8000000
 
-@class NSTrackingArea;
+@class NSCursor, NSTrackingArea;
 
 @interface NSWindow (NSWindow_private)
 // The window system's edge of a window with a shadow that the window system does not frame (a borderless window with
@@ -139,6 +139,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @interface NSApplication (NSApplication_private)
 // Posts NSApplicationDidChangeOcclusionStateNotification when -occlusionState changed.
 - (void) _updateOcclusionState;
+// Remembers the cursor a cursor rectangle set, for -_cursorRectCursor.
+- (void) _setCursorRectCursor: (NSCursor *) cursor;
 @end
 
 // Used by the persistent window state restoration in NSStateRestoration.m.
