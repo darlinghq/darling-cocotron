@@ -21,6 +21,7 @@ CA_EXPORT NSString *const kCARendererColorSpace;
         unsigned int _backdropBlurProgram;
         BOOL _backdropBlurUnavailable;
         int _backdropDestination;
+        BOOL _compositesOnly;
     NS_EXTRA_IVARS_END(CARenderer)
 }
 

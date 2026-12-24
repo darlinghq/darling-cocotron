@@ -104,6 +104,9 @@ BOOL CALayerTransformComponent(NSString *component, CATransform3D *transform, CG
 // An image drawn over the cleared drawable before the layers, for a drawable that cannot
 // blend with what is behind it (nil for none; retained). Fills the drawable.
 - (void) _setBackdropImage: (CGImageRef) image;
+// While set, -render draws the tree as it is: it neither lays out the layers nor has them
+// display, so no delegate or layer subclass code runs in the pass.
+- (void) _setCompositesOnly: (BOOL) value;
 // The area -render draws the tree into at the given time, in the coordinates
 // of the root layer's superlayer (where its position is), or CGRectNull when
 // it draws nothing: the frames of the visible layers, with their transforms,
