@@ -68,13 +68,13 @@ int main(int argc, char **argv) {
     }
 
     NSImage *mask = [bundle imageForResource: @"Mask"];
-    CHECK(mask != nil && NSEqualSizes([mask size], NSMakeSize(24, 10)) && [mask isTemplate]);
+    CHECK(mask != nil && NSEqualSizes([mask size], NSMakeSize(24, 40)) && [mask isTemplate]);
     if (mask != nil) {
-        NSBitmapImageRep *rep = render(mask, 24, 10);
+        NSBitmapImageRep *rep = render(mask, 24, 40);
         int wrong = 0;
-        for (int y = 0; y < 10; y++)
+        for (int y = 0; y < 40; y++)
             for (int x = 0; x < 24; x++)
-                if (pixel(rep, x, y)[3] != (x >= 4 && x < 20 && y >= 2 && y < 8 ? 255 : 0))
+                if (pixel(rep, x, y)[3] != (x >= 4 && x < 20 && y >= 8 && y < 32 ? 255 : 0))
                     wrong++;
         CHECK(wrong == 0);
     }

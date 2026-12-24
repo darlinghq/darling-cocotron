@@ -27,6 +27,6 @@ os.makedirs(root, exist_ok=True)
 json.dump({'info': {'version': 1, 'author': 'xcode'}}, open(os.path.join(root, 'Contents.json'), 'w'))
 # Two: 40 x 24 pixels at scale 2, the left half red, the right half blue.
 imageset(root, 'Two', '2x', lambda p: png(p, 40, 24, lambda x, y: (255, 0, 0, 255) if x < 20 else (0, 0, 255, 255)))
-# Mask: 24 x 10 pixels, black, opaque inside the columns 4..19 of the rows 2..7.
-imageset(root, 'Mask', '1x', lambda p: png(p, 24, 10, lambda x, y: (0, 255 if 4 <= x < 20 and 2 <= y < 8 else 0), 4),
+# Mask: 24 x 40 pixels, black, opaque inside the columns 4..19 of the rows 8..31.
+imageset(root, 'Mask', '1x', lambda p: png(p, 24, 40, lambda x, y: (0, 255 if 4 <= x < 20 and 8 <= y < 32 else 0), 4),
          {'template-rendering-intent': 'template'})

@@ -643,9 +643,10 @@ static NSData *decodeBitmapPixels(Span rendition, size_t *strideOut) {
         if (body.bytes[20] == 2 && pixelSize == 2) {
             size_t planeBound = (size_t) width * height * 4 + height + 4096;
             NSMutableData *raw = [NSMutableData data];
-            // A bare stream holds three bytes per pixel and one per row.
+            // A bare stream holds three bytes per pixel and one per row, the rows rounded up to 16 (sizes seen
+            // for images 10, 12, 16 and 40 rows high).
             size_t planes = stream.length >= 3 && memcmp(stream.bytes, "bvx", 3) == 0
-                                    ? planeBound : (size_t) width * height * 3 + height;
+                                    ? planeBound : (size_t) width * height * 3 + (((size_t) height + 15) & ~(size_t) 15);
             if (!appendDeepmapStream(raw, stream, planes) || [raw length] < (size_t) width * height)
                 return nil;
             // Only the alpha plane, the first, is read. The planes after it hold the grey of the pixels, which
