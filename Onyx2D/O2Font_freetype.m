@@ -14,6 +14,7 @@
 #include <sys/stat.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <dispatch/dispatch.h>
 #include <pthread.h>
 #import FT_TRUETYPE_TABLES_H
 #import FT_OUTLINE_H
@@ -357,32 +358,40 @@ static void addSystemFontDirectory(FcConfig *config) {
     FcConfigAppFontAddDir(config, (const FcChar8 *) [hostPath UTF8String]);
 }
 
-FcConfig *O2FontSharedFontConfig() {
-    static FcConfig *fontConfig = NULL;
-
-    if (fontConfig == NULL) {
+static FcConfig *createFontConfig(void) {
+    FcConfig *fontConfig;
 #ifdef DARLING
-        fontConfig = FcInitLoadConfig();
-        if (fontConfig != NULL) {
-            addPrefixCacheDirectory(fontConfig);
-            FcConfigBuildFonts(fontConfig);
-            addSystemFontDirectory(fontConfig);
-        }
+    fontConfig = FcInitLoadConfig();
+    if (fontConfig != NULL) {
+        addPrefixCacheDirectory(fontConfig);
+        FcConfigBuildFonts(fontConfig);
+        addSystemFontDirectory(fontConfig);
+    }
 #else
-        fontConfig = FcInitLoadConfigAndFonts();
+    fontConfig = FcInitLoadConfigAndFonts();
 #endif
 
-        id appFontsPath = [[NSBundle mainBundle]
-                objectForInfoDictionaryKey: @"ATSApplicationFontsPath"];
-        if ([appFontsPath isKindOfClass: [NSString class]]) {
-            addAppFont(fontConfig, appFontsPath);
-        } else if ([appFontsPath isKindOfClass: [NSArray class]]) {
-            for (NSString *path in appFontsPath) {
-                addAppFont(fontConfig, path);
-            }
+    id appFontsPath = [[NSBundle mainBundle]
+            objectForInfoDictionaryKey: @"ATSApplicationFontsPath"];
+    if ([appFontsPath isKindOfClass: [NSString class]]) {
+        addAppFont(fontConfig, appFontsPath);
+    } else if ([appFontsPath isKindOfClass: [NSArray class]]) {
+        for (NSString *path in appFontsPath) {
+            addAppFont(fontConfig, path);
         }
     }
 
+    return fontConfig;
+}
+
+// Fonts are made on any thread, so the configuration is loaded once.
+FcConfig *O2FontSharedFontConfig() {
+    static FcConfig *fontConfig = NULL;
+    static dispatch_once_t once;
+
+    dispatch_once(&once, ^{
+        fontConfig = createFontConfig();
+    });
     return fontConfig;
 }
 
