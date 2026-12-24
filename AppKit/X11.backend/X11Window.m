@@ -47,7 +47,6 @@
 #import <CoreGraphics/CGSServerSPI.h>
 #import <CoreGraphics/CoreGraphicsPrivate.h>
 #import "X11FullscreenPolicy.h"
-#import "X11PointerMotion.h"
 #import "X11SubWindow.h"
 #import "X11Window.h"
 #import "X11AppMenu.h"
@@ -837,9 +836,10 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
                 VisibilityChangeMask | FocusChangeMask | PropertyChangeMask |
                 SubstructureRedirectMask;
 
-    mask |= X11PointerMotionEventMask(
-            [_delegate acceptsMouseMovedEvents],
-            [(X11Display *) [NSDisplay currentDisplay] cursorAwaitsPointerMotion]);
+    // The motion without a pressed button, whether or not the window accepts mouse-moved events: its tracking
+    // areas and cursor rectangles follow the pointer, and a cursor hidden until the pointer moves comes back on it.
+    // Mouse-moved events of a window that does not accept them are dropped when they are made.
+    mask |= PointerMotionMask;
     XSelectInput(_display, _window, mask);
     // Touch screens and pinch gestures are CoreGraphics': it selects them and posts them as CGEvents.
     _CGSNativeConnectionSelectTouchInput(_window);
