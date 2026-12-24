@@ -2,6 +2,7 @@
 #import <CoreText/CTRun.h>
 #import <CoreText/CTStringAttributes.h>
 #import "KTCoreTextInternal.h"
+#include "KTDefaultIgnorables.h"
 #include <stdlib.h>
 #include <math.h>
 #include <CoreFoundation/CFRuntime.h>
@@ -204,13 +205,17 @@ static CFDictionaryRef createRun(CFAttributedStringRef attributedString,
     UniChar space = ' ';
     CGGlyph blank = 0;
     CTFontGetGlyphsForCharacters(font, &space, &blank, 1);
-    for (CFIndex index = 0; index < range.length; ++index)
-        if (isLineSeparator(characters[index]))
+    for (CFIndex index = 0; index < range.length; ++index) {
+        if (isLineSeparator(characters[index]) || KTIsZeroWidthBlankCharacter(characters[index]))
             glyphs[index] = blank;
+        else if (KTIsDeletedCharacter(characters[index]))
+            glyphs[index] = KT_DELETED_GLYPH;
+    }
     CTFontGetAdvancesForGlyphs(font, kCTFontOrientationDefault, glyphs,
                                advances, range.length);
     for (CFIndex index = 0; index < range.length; ++index)
-        if (isLineSeparator(characters[index]) && !separatorTakesSpaceAdvance(characters[index]))
+        if ((isLineSeparator(characters[index]) && !separatorTakesSpaceAdvance(characters[index])) ||
+            KTIsDefaultIgnorableCharacter(characters[index]))
             advances[index] = CGSizeZero;
 
     CFStringRef string = CFAttributedStringGetString(attributedString);
@@ -230,7 +235,8 @@ static CFDictionaryRef createRun(CFAttributedStringRef attributedString,
             indices[index] = cluster.location;
         } else {
             bool separator = isLineSeparator(characters[index]);
-            if (pairKerning && previousBase >= 0 && !separator) {
+            bool ignorable = KTIsDefaultIgnorableCharacter(characters[index]);
+            if (pairKerning && previousBase >= 0 && !separator && !ignorable) {
                 CGFloat kerning = KTFontGetPairKerning(font, glyphs[previousBase], glyphs[index]);
                 advances[previousBase].width += kerning;
                 runWidth += kerning;
@@ -238,10 +244,24 @@ static CFDictionaryRef createRun(CFAttributedStringRef attributedString,
             positions[index] = CGPointMake(*linePosition + runWidth, 0);
             indices[index] = characterIndex;
             runWidth += advances[index].width;
-            previousBase = separator ? -1 : index;
+            // Pairs kern across an ignorable character as if it were not there.
+            if (!ignorable)
+                previousBase = separator ? -1 : index;
         }
     }
     *linePosition += runWidth;
+
+    // Deleted characters leave no glyph, except one that starts the run.
+    size_t glyphCount = 0;
+    for (size_t index = 0; index < count; ++index) {
+        if (glyphCount > 0 && KTIsDeletedCharacter(characters[index]))
+            continue;
+        glyphs[glyphCount] = glyphs[index];
+        positions[glyphCount] = positions[index];
+        advances[glyphCount] = advances[index];
+        indices[glyphCount] = indices[index];
+        ++glyphCount;
+    }
 
     CFMutableDictionaryRef run = CFDictionaryCreateMutable(
             kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks,
@@ -254,25 +274,25 @@ static CFDictionaryRef createRun(CFAttributedStringRef attributedString,
 
     CFDataRef data = CFDataCreate(kCFAllocatorDefault,
                                   (const UInt8 *)glyphs,
-                                  count * sizeof(*glyphs));
+                                  glyphCount * sizeof(*glyphs));
     CFDictionarySetValue(run, KTRunGlyphsKey, data);
     CFRelease(data);
     data = CFDataCreate(kCFAllocatorDefault, (const UInt8 *)positions,
-                        count * sizeof(*positions));
+                        glyphCount * sizeof(*positions));
     CFDictionarySetValue(run, KTRunPositionsKey, data);
     CFRelease(data);
     data = CFDataCreate(kCFAllocatorDefault, (const UInt8 *)advances,
-                        count * sizeof(*advances));
+                        glyphCount * sizeof(*advances));
     CFDictionarySetValue(run, KTRunAdvancesKey, data);
     CFRelease(data);
     data = CFDataCreate(kCFAllocatorDefault, (const UInt8 *)indices,
-                        count * sizeof(*indices));
+                        glyphCount * sizeof(*indices));
     CFDictionarySetValue(run, KTRunIndicesKey, data);
     CFRelease(data);
 
     KTCoreTextDictionarySetIndex(run, KTRunRangeLocationKey, range.location);
     KTCoreTextDictionarySetIndex(run, KTRunRangeLengthKey, range.length);
-    KTCoreTextDictionarySetIndex(run, KTRunGlyphCountKey, range.length);
+    KTCoreTextDictionarySetIndex(run, KTRunGlyphCountKey, glyphCount);
     KTCoreTextDictionarySetFloat(run, KTRunWidthKey, runWidth);
     KTCoreTextDictionarySetFloat(run, KTRunAscentKey, CTFontGetAscent(font));
     KTCoreTextDictionarySetFloat(run, KTRunDescentKey, CTFontGetDescent(font));
@@ -335,7 +355,10 @@ static unsigned char *createClusterRunFlags(CFAttributedStringRef attributedStri
             }
             continue;
         }
-        if (glyphs[index] == 0) {
+        // A missing glyph for an ignorable character asks for no fallback font. A variation selector does: it can
+        // change which font the whole sequence needs.
+        bool selector = characters[index] >= 0xFE00 && characters[index] <= 0xFE0F;
+        if (glyphs[index] == 0 && (selector || !KTIsDefaultIgnorableCharacter(characters[index]))) {
             CFRange cluster = CFStringGetRangeOfComposedCharactersAtIndex(
                     string, range.location + index);
             CFIndex from = MAX(cluster.location, range.location) - range.location;
@@ -410,7 +433,10 @@ static CFDictionaryRef createClusterRun(
 
     CFIndex glyphCount = 0;
     for (CFIndex index = 0; index < characterCount; ++index) {
-        glyphs[glyphCount] = mappedGlyphs[index];
+        bool ignorable = KTIsDefaultIgnorableCharacter(characters[index]);
+        if (ignorable && glyphCount > 0)
+            continue;
+        glyphs[glyphCount] = ignorable ? KT_DELETED_GLYPH : mappedGlyphs[index];
         indices[glyphCount] = sourceRange.location;
         if (characters[index] >= 0xD800 && characters[index] <= 0xDBFF &&
             index + 1 < characterCount && characters[index + 1] >= 0xDC00 &&
@@ -424,6 +450,8 @@ static CFDictionaryRef createClusterRun(
     CGFloat runWidth = 0;
     for (CFIndex index = 0; index < glyphCount; ++index) {
         positions[index] = CGPointMake(*linePosition, 0);
+        if (glyphs[index] == KT_DELETED_GLYPH)
+            advances[index] = CGSizeZero;
         if (index == 0)
             runWidth += advances[index].width;
         else
