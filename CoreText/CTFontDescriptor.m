@@ -376,27 +376,25 @@ static NSString *familyOfFont(KTFontDescriptor *descriptor)
     // a matched face still has the family of its font; no need to list the fonts again
     if (KTFontDescriptorIsMatchedFace((CTFontDescriptorRef) descriptor))
         return family;
-    // macOS does not find a font by a PostScript name that starts with a period.
-    if ([name hasPrefix: @"."])
-        name = nil;
-    if (name == nil && family == nil)
-        return nil;
-    NSArray *faces = [O2FontCopyInstalledFaces(name == nil ? family : nil, name, nil, nil) autorelease];
+    // macOS does not find a font by a PostScript name alone that starts with a period.
+    NSArray *faces = family == nil && (name == nil || [name hasPrefix: @"."])
+            ? nil : [O2FontCopyInstalledFaces(family, name, nil, nil) autorelease];
     if ([faces count] > 0)
         return [[faces objectAtIndex: 0] objectForKey: @"family"];
     // a family that every macOS has, such as .AppleSystemUIFont, keeps its own name when another one stands in for it
-    NSString *standIn = name == nil ? [O2FontCopyInstalledFamilyForStandardFamily(family) autorelease] : nil;
-    return standIn == nil ? nil : family;
+    NSString *only = name == nil ? family : family == nil ? name : nil;
+    return [O2FontCopyInstalledFamilyForStandardFamily(only) autorelease] == nil ? nil : only;
 }
 
 // Not documented (SPI). Evidence: black-box observation (tier 2). macOS 15.8.3: of 1854 descriptors read from font files,
 // exactly the 1157 whose family name starts with a period are hidden, three of them with a PostScript name that does
-// not. macOS 26.7.3: the font decides, also for a copy with another family name and for a descriptor that only names the
-// font or its family; one that gives no font is visible. GUESS: kCTFontPostScriptNameAttribute names the font as
-// kCTFontNameAttribute does. Differences: the descriptor that CTFontCopyFontDescriptor gives for a font made from data is
-// hidden on macOS; here it has lost the data and is visible. If a hidden and a visible font have the same PostScript
-// name, macOS 26.7.3 took the hidden, registered one; here it is the first that fontconfig lists.
-// Test: tests/coretext-font-descriptor-visible.m
+// not. A name and a family that are not of the same font give no font, and kCTFontPostScriptNameAttribute names the font
+// as kCTFontNameAttribute does. macOS 26.7.3: the font decides, also for a copy with another family name and for a
+// descriptor that only names the font or its family; one that gives no font is visible.
+// GUESS: a hidden font whose name starts with a period is found by that name together with its family.
+// Differences: the descriptor that CTFontCopyFontDescriptor gives for a font made from data is hidden on macOS; here it
+// has lost the data and is visible. If a hidden and a visible font have the same PostScript name, macOS 26.7.3 took the
+// hidden, registered one; here it is the first that fontconfig lists. Test: tests/coretext-font-descriptor-visible.m
 bool CTFontDescriptorIsVisible(CTFontDescriptorRef descriptor)
 {
     if (descriptor == NULL || CTFontDescriptorIsSystemUIFont(descriptor))

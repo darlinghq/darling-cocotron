@@ -50,6 +50,7 @@ int main(void)
             printf("FAIL: the font lacks a character of the test\n");
             failures++;
         }
+        // the space must not come back as a tab, if the font has one glyph for both; few fonts do
         for (int i = 0; i < 4; i++)
             expect("a glyph", CTFontCopyStringForGlyph(font, glyphs[i]), [NSString stringWithCharacters:&characters[i] length:1]);
         expect("glyph 0", CTFontCopyStringForGlyph(font, 0), @"");

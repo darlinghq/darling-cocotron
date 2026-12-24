@@ -1558,8 +1558,10 @@ CFStringRef CTFontCopyLocalizedName(CTFontRef font, CFStringRef nameKey,
 
 // Not documented (SPI). Evidence: black-box observation on macOS 15.8.3 and 26.7.3 (tier 2): the character the font maps
 // to the glyph, and an empty string for glyph 0, for one the font does not have and for a NULL font (26.7.3 only).
-// GUESS: the lowest character but U+0000 if several map to the glyph; an empty string for a glyph that no other
-// character maps to and for a font without a Unicode map. Test: tests/coretext-font-descriptor-names.m
+// Of several characters it is the lowest one that is not a control character (15.8.3, five fonts). Differences: two
+// glyphs of Lucida Grande give U+2018 and U+2019 there instead of U+02BB and U+02BC, and one that only U+0009, U+000A and
+// U+000D map to gives U+000D; here a glyph with only control characters gives an empty string. GUESS: an empty string for
+// a font without a Unicode map. Test: tests/coretext-font-descriptor-names.m
 CFStringRef CTFontCopyStringForGlyph(CTFontRef font, CGGlyph glyph)
 {
     O2Font_freetype *freeType = font != NULL ? copyFreeTypeFont(font) : nil;
@@ -1572,7 +1574,7 @@ CFStringRef CTFontCopyStringForGlyph(CTFontRef font, CGGlyph glyph)
             FT_UInt found = 0;
             character = FT_Get_First_Char(face, &found);
             // ends with character 0 if there is none
-            while (found != 0 && (found != glyph || character == 0))
+            while (found != 0 && (found != glyph || character < ' '))
                 character = FT_Get_Next_Char(face, character, &found);
         }
     }

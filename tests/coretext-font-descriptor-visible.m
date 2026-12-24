@@ -1,8 +1,8 @@
 // CFLAGS: -framework CoreText -framework Foundation
 // CTFontDescriptorIsVisible is false when the font that the descriptor gives belongs to a family whose name starts with
 // a period, for a system UI font and for NULL. The font decides, not the family name that the descriptor asks for.
-// macOS 26.7.3 gave these answers; there, the query for a hidden family was made for fonts of the system, not for a
-// registered one.
+// Every answer is one that macOS 15.8.3 or 26.7.3 gave, in some cases for a hidden font of the system instead of the
+// renamed, registered one that is used here.
 #import <CoreText/CoreText.h>
 #import <Foundation/Foundation.h>
 #include <stdio.h>
@@ -48,7 +48,7 @@ static void expectCopy(const char *what, CTFontDescriptorRef original, NSString 
 }
 
 // The same font as a registered file: it is hidden however it is asked for.
-static void testInstalledFont(NSData *data, NSString *name, NSString *family)
+static void testInstalledFont(NSData *data, NSString *name, NSString *family, NSString *otherFamily)
 {
     NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"font-visible-%d.ttf", getpid()]];
     [data writeToFile:path atomically:YES];
@@ -57,6 +57,8 @@ static void testInstalledFont(NSData *data, NSString *name, NSString *family)
         failures++;
     }
     expectAttributes("an installed hidden font, asked for by name", @{(id)kCTFontNameAttribute: name}, false);
+    expectAttributes("a hidden font's name with another family", @{(id)kCTFontNameAttribute: name, (id)kCTFontFamilyNameAttribute: otherFamily}, true);
+    expectAttributes("a hidden family with a name that no font has", @{(id)kCTFontNameAttribute: @"NoSuchFont", (id)kCTFontFamilyNameAttribute: family}, true);
     CTFontDescriptorRef query = CTFontDescriptorCreateWithAttributes((CFDictionaryRef)@{(id)kCTFontFamilyNameAttribute: family});
     CTFontDescriptorRef match = CTFontDescriptorCreateMatchingFontDescriptor(query, NULL);
     expect("an installed hidden family, asked for by family", query, false);
@@ -97,7 +99,7 @@ static void testFontData(void)
                 expect("a font read from data whose family starts with a period", hidden, false);
                 expectCopy("a visible font, copied with a hidden family", font, now, true);
                 expectCopy("a hidden font, copied with a visible family", hidden, family, false);
-                testInstalledFont(data, name, now);
+                testInstalledFont(data, name, now, family);
                 CFRelease(hidden);
                 CFRelease(font);
                 return;
@@ -122,6 +124,7 @@ int main(void)
         expectAttributes("a family with a period that no font has", @{family: @".NoSuchFamily"}, true);
         expectAttributes("name Helvetica, family with a period", @{name: @"Helvetica", family: @".NoSuchFamily"}, true);
         expectAttributes("the family of the system UI font", @{family: @".AppleSystemUIFont"}, false);
+        expectAttributes("the name of the system UI font", @{name: @".AppleSystemUIFont"}, false);
         testFontData();
 
         CTFontRef ui = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, 12, NULL);
