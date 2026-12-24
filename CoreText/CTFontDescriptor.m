@@ -357,21 +357,51 @@ bool CTFontDescriptorIsSystemUIFont(CTFontDescriptorRef descriptor)
     return [value isKindOfClass: [NSNumber class]] && [value boolValue];
 }
 
-// Not documented (SPI). Evidence: black-box observation on macOS 15.8.3 (tier 2): of 1854 descriptors read from font
-// files, exactly the 1157 whose family name starts with a period are hidden, three of them with a PostScript name that
-// does not. A descriptor made only from attributes is visible, even if its name or family starts with a period.
-// GUESS: a matched installed face is judged as one read from a file. A copy of a data descriptor is judged by its
-// current family. A descriptor that lost its data or match (a face-changing copy of a match, an NSFontCollection
-// result, CTFontCopyFontDescriptor) is visible.
+// The family name of the font that the descriptor stands for, whatever family name it asks for; nil if there is none.
+static NSString *familyOfFont(KTFontDescriptor *descriptor)
+{
+    if ([descriptor fontData] != nil) {
+        CGDataProviderRef provider = CGDataProviderCreateWithCFData((CFDataRef) [descriptor fontData]);
+        O2FontRef font = provider == NULL ? NULL
+            : O2FontCreateWithDataProviderAndFaceIndex((O2DataProviderRef) provider, [descriptor faceIndex]);
+        CGDataProviderRelease(provider);
+        NSString *family = font == NULL ? nil : (NSString *) O2FontCopyFamilyName(font);
+        CGFontRelease((CGFontRef) font);
+        return [family autorelease];
+    }
+    NSString *name = stringAttribute([descriptor attributes], kCTFontNameAttribute);
+    NSString *family = stringAttribute([descriptor attributes], kCTFontFamilyNameAttribute);
+    if (name == nil)
+        name = stringAttribute([descriptor attributes], kCTFontPostScriptNameAttribute);
+    // a matched face still has the family of its font; no need to list the fonts again
+    if (KTFontDescriptorIsMatchedFace((CTFontDescriptorRef) descriptor))
+        return family;
+    // macOS does not find a font by a PostScript name that starts with a period.
+    if ([name hasPrefix: @"."])
+        name = nil;
+    if (name == nil && family == nil)
+        return nil;
+    NSArray *faces = [O2FontCopyInstalledFaces(name == nil ? family : nil, name, nil, nil) autorelease];
+    if ([faces count] > 0)
+        return [[faces objectAtIndex: 0] objectForKey: @"family"];
+    // a family that every macOS has, such as .AppleSystemUIFont, keeps its own name when another one stands in for it
+    NSString *standIn = name == nil ? [O2FontCopyInstalledFamilyForStandardFamily(family) autorelease] : nil;
+    return standIn == nil ? nil : family;
+}
+
+// Not documented (SPI). Evidence: black-box observation (tier 2). macOS 15.8.3: of 1854 descriptors read from font files,
+// exactly the 1157 whose family name starts with a period are hidden, three of them with a PostScript name that does
+// not. macOS 26.7.3: the font decides, also for a copy with another family name and for a descriptor that only names the
+// font or its family; one that gives no font is visible. GUESS: kCTFontPostScriptNameAttribute names the font as
+// kCTFontNameAttribute does. Differences: the descriptor that CTFontCopyFontDescriptor gives for a font made from data is
+// hidden on macOS; here it has lost the data and is visible. If a hidden and a visible font have the same PostScript
+// name, macOS 26.7.3 took the hidden, registered one; here it is the first that fontconfig lists.
 // Test: tests/coretext-font-descriptor-visible.m
 bool CTFontDescriptorIsVisible(CTFontDescriptorRef descriptor)
 {
     if (descriptor == NULL || CTFontDescriptorIsSystemUIFont(descriptor))
         return false;
-    KTFontDescriptor *object = descriptorObject(descriptor);
-    if ([object fontData] == nil && !KTFontDescriptorIsMatchedFace(descriptor))
-        return true;
-    return ![stringAttribute([object attributes], kCTFontFamilyNameAttribute) hasPrefix: @"."];
+    return ![familyOfFont(descriptorObject(descriptor)) hasPrefix: @"."];
 }
 
 // GUESS (rung 6): no public header or documentation gives the signature of CTFontDescriptorCopyNameForSystemFontOfWeight, and

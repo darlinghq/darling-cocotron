@@ -1530,9 +1530,11 @@ CFStringRef _Nullable CTFontCopyName(CTFontRef font, CFStringRef nameKey)
 }
 
 // Not documented (SPI). Evidence: black-box observation on macOS 15.8.3 (tier 2): the names of the font that the
-// descriptor gives, by the keys of CTFontCopyName; NULL for a string that is no such key. macOS also gives the
-// copyright, which CTFontCopyName here does not support. GUESS: NULL for a NULL descriptor or key, and the names of the
-// substitute for a font that is not installed. Test: tests/coretext-font-descriptor-names.m
+// descriptor gives, by the keys of CTFontCopyName; NULL for a string that is no such key. On macOS 26.7.3: NULL for a NULL
+// descriptor or key. Differences: macOS 15.8.3 also gives the copyright, which CTFontCopyName here does not support.
+// macOS 26.7.3 gives NULL for a font that is not installed and for a font name with the family of another font. Here those
+// give the names of the font that CTFontCreateWithFontDescriptor makes, which may stand in for one that every macOS has.
+// Test: tests/coretext-font-descriptor-names.m
 CFStringRef CTFontDescriptorCopyName(CTFontDescriptorRef descriptor, CFStringRef nameKey)
 {
     if (descriptor == NULL)
@@ -1554,10 +1556,10 @@ CFStringRef CTFontCopyLocalizedName(CTFontRef font, CFStringRef nameKey,
     return CTFontCopyName(font, nameKey);
 }
 
-// Not documented (SPI). Evidence: black-box observation on macOS 15.8.3 (tier 2): the character the font maps to the
-// glyph, and an empty string for glyph 0 and for one the font does not have. GUESS: the lowest character but U+0000 if
-// several map to the glyph; an empty string for a glyph that no other character maps to, for a font without a Unicode map
-// and for a NULL font. Test: tests/coretext-font-descriptor-names.m
+// Not documented (SPI). Evidence: black-box observation on macOS 15.8.3 and 26.7.3 (tier 2): the character the font maps
+// to the glyph, and an empty string for glyph 0, for one the font does not have and for a NULL font (26.7.3 only).
+// GUESS: the lowest character but U+0000 if several map to the glyph; an empty string for a glyph that no other
+// character maps to and for a font without a Unicode map. Test: tests/coretext-font-descriptor-names.m
 CFStringRef CTFontCopyStringForGlyph(CTFontRef font, CGGlyph glyph)
 {
     O2Font_freetype *freeType = font != NULL ? copyFreeTypeFont(font) : nil;

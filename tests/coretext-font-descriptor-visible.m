@@ -1,7 +1,8 @@
 // CFLAGS: -framework CoreText -framework Foundation
-// CTFontDescriptorIsVisible is false for the descriptor of a font whose family name starts with a period, for that of
-// a system UI font and for NULL. The names a descriptor merely asks for do not hide it. macOS 15.8.3 gave these
-// answers, there for the hidden fonts it ships; the renamed font used here, and matching it, were not tried on macOS.
+// CTFontDescriptorIsVisible is false when the font that the descriptor gives belongs to a family whose name starts with
+// a period, for a system UI font and for NULL. The font decides, not the family name that the descriptor asks for.
+// macOS 26.7.3 gave these answers; there, the query for a hidden family was made for fonts of the system, not for a
+// registered one.
 #import <CoreText/CoreText.h>
 #import <Foundation/Foundation.h>
 #include <stdio.h>
@@ -18,29 +19,36 @@ static void expect(const char *what, CTFontDescriptorRef descriptor, bool visibl
     failures++;
 }
 
-static void expectAttributes(const char *what, NSDictionary *attributes)
+static void expectAttributes(const char *what, NSDictionary *attributes, bool visible)
 {
     CTFontDescriptorRef descriptor = CTFontDescriptorCreateWithAttributes((CFDictionaryRef)attributes);
-    expect(what, descriptor, true);
+    expect(what, descriptor, visible);
     CFRelease(descriptor);
 }
 
-// Puts a period in place of the first letter of the family name, in every 8-bit and UTF-16BE copy of it.
-static void hideFamily(NSMutableData *data, NSString *family)
+// Replaces the letter at an index of a name, in every 8-bit and UTF-16BE copy of the name in a font.
+static void changeLetter(NSMutableData *data, NSString *name, NSUInteger index, char letter)
 {
     NSStringEncoding encodings[] = {NSASCIIStringEncoding, NSUTF16BigEndianStringEncoding};
-    for (int i = 0; i < 2; i++) {
-        NSData *name = [family dataUsingEncoding:encodings[i]];
+    for (NSUInteger i = 0; i < 2; i++) {
+        NSData *bytes = [name dataUsingEncoding:encodings[i]];
         NSRange left = NSMakeRange(0, [data length]), found;
-        while ((found = [data rangeOfData:name options:0 range:left]).location != NSNotFound) {
-            ((char *)[data mutableBytes])[found.location + (NSUInteger)i] = '.';
+        while ((found = [data rangeOfData:bytes options:0 range:left]).location != NSNotFound) {
+            ((char *)[data mutableBytes])[found.location + (i == 0 ? index : 2 * index + 1)] = letter;
             left = NSMakeRange(NSMaxRange(found), [data length] - NSMaxRange(found));
         }
     }
 }
 
-// The same font as a registered file: the installed face that a query matches is hidden, the query itself is not.
-static void testMatchedFace(NSData *data, NSString *family)
+static void expectCopy(const char *what, CTFontDescriptorRef original, NSString *family, bool visible)
+{
+    CTFontDescriptorRef copy = CTFontDescriptorCreateCopyWithAttributes(original, (CFDictionaryRef)@{(id)kCTFontFamilyNameAttribute: family});
+    expect(what, copy, visible);
+    CFRelease(copy);
+}
+
+// The same font as a registered file: it is hidden however it is asked for.
+static void testInstalledFont(NSData *data, NSString *name, NSString *family)
 {
     NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"font-visible-%d.ttf", getpid()]];
     [data writeToFile:path atomically:YES];
@@ -48,9 +56,10 @@ static void testMatchedFace(NSData *data, NSString *family)
         printf("FAIL: the renamed font could not be registered\n");
         failures++;
     }
+    expectAttributes("an installed hidden font, asked for by name", @{(id)kCTFontNameAttribute: name}, false);
     CTFontDescriptorRef query = CTFontDescriptorCreateWithAttributes((CFDictionaryRef)@{(id)kCTFontFamilyNameAttribute: family});
     CTFontDescriptorRef match = CTFontDescriptorCreateMatchingFontDescriptor(query, NULL);
-    expect("a query for the hidden family", query, true);
+    expect("an installed hidden family, asked for by family", query, false);
     if (match == NULL) {
         printf("FAIL: the renamed font is not matched\n");
         failures++;
@@ -70,16 +79,25 @@ static void testFontData(void)
         if (font == NULL)
             continue;
         NSString *family = [(NSString *)CTFontDescriptorCopyAttribute(font, kCTFontFamilyNameAttribute) autorelease];
-        if ([family length] > 3 && ![family hasPrefix:@"."] && [family canBeConvertedToEncoding:NSASCIIStringEncoding]) {
-            hideFamily(data, family);
+        NSString *original = [(NSString *)CTFontDescriptorCopyAttribute(font, kCTFontNameAttribute) autorelease];
+        if ([family length] > 3 && ![family hasPrefix:@"."] && [family canBeConvertedToEncoding:NSASCIIStringEncoding] &&
+            [original length] > 3 && [original canBeConvertedToEncoding:NSASCIIStringEncoding]) {
+            // a name of its own, so that asking for it cannot give the font that was copied
+            NSUInteger last = [original length] - 1;
+            char letter = [original characterAtIndex:last] == 'Q' ? 'Z' : 'Q';
+            NSString *renamed = [[original substringToIndex:last] stringByAppendingFormat:@"%c", letter];
+            changeLetter(data, original, last, letter);
+            changeLetter(data, family, 0, '.');
             CTFontDescriptorRef hidden = CTFontManagerCreateFontDescriptorFromData((CFDataRef)data);
             NSString *now = hidden ? [(NSString *)CTFontDescriptorCopyAttribute(hidden, kCTFontFamilyNameAttribute) autorelease] : nil;
             NSString *name = hidden ? [(NSString *)CTFontDescriptorCopyAttribute(hidden, kCTFontNameAttribute) autorelease] : nil;
             // the family decides, so the PostScript name must not start with a period too
-            if ([now hasPrefix:@"."] && name != nil && ![name hasPrefix:@"."]) {
+            if ([now hasPrefix:@"."] && [name isEqualToString:renamed]) {
                 expect("a font read from data", font, true);
                 expect("a font read from data whose family starts with a period", hidden, false);
-                testMatchedFace(data, now);
+                expectCopy("a visible font, copied with a hidden family", font, now, true);
+                expectCopy("a hidden font, copied with a visible family", hidden, family, false);
+                testInstalledFont(data, name, now);
                 CFRelease(hidden);
                 CFRelease(font);
                 return;
@@ -97,12 +115,13 @@ int main(void)
 {
     @autoreleasepool {
         id name = (id)kCTFontNameAttribute, family = (id)kCTFontFamilyNameAttribute;
-        expectAttributes("no attributes", @{});
-        expectAttributes("name Helvetica", @{name: @"Helvetica"});
-        expectAttributes("a name that no font has", @{name: @"NoSuchFont"});
-        expectAttributes("a name with a period that no font has", @{name: @".NoSuchFont"});
-        expectAttributes("a family with a period that no font has", @{family: @".NoSuchFamily"});
-        expectAttributes("name Helvetica, family with a period", @{name: @"Helvetica", family: @".NoSuchFamily"});
+        expectAttributes("no attributes", @{}, true);
+        expectAttributes("name Helvetica", @{name: @"Helvetica"}, true);
+        expectAttributes("a name that no font has", @{name: @"NoSuchFont"}, true);
+        expectAttributes("a name with a period that no font has", @{name: @".NoSuchFont"}, true);
+        expectAttributes("a family with a period that no font has", @{family: @".NoSuchFamily"}, true);
+        expectAttributes("name Helvetica, family with a period", @{name: @"Helvetica", family: @".NoSuchFamily"}, true);
+        expectAttributes("the family of the system UI font", @{family: @".AppleSystemUIFont"}, false);
         testFontData();
 
         CTFontRef ui = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, 12, NULL);
