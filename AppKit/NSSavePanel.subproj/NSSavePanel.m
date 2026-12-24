@@ -18,6 +18,8 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <AppKit/NSAlert.h>
+#import <AppKit/NSButton.h>
 #import <AppKit/NSScreen.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSDisplay.h>
@@ -32,6 +34,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "_NSFileSystemDataSource.h"
 #import "_NSSavePanelNavigation.h"
 #import <CoreServices/CoreServices.h>
+#import <objc/runtime.h>
+
+static const char skipsReplaceConfirmationKey;
 
 // UTType; Darling's UTType may not implement it.
 @interface NSObject (NSSavePanelContentTypes)
@@ -43,6 +48,27 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) _addNameField;
 - (void) _endWithCode: (NSModalResponse) code;
 - (void) _centerOnScreen;
+- (void) _setConfirmsReplacement: (BOOL) flag;
+- (void) _acceptSavePath: (NSString *) path;
+@end
+
+// The delegate of the sheet that asks about replacing: Escape answers it as Cancel does.
+@interface _NSSavePanelReplaceSheetDelegate : NSObject {
+    NSButton *_cancel;
+}
+- (id) initWithCancelButton: (NSButton *) cancel;
+@end
+
+@implementation _NSSavePanelReplaceSheetDelegate
+- (id) initWithCancelButton: (NSButton *) cancel {
+    if ((self = [super init]) != nil)
+        _cancel = cancel; // in the sheet, which holds this object
+    return self;
+}
+
+- (void) cancelOperation: (id) sender {
+    [_cancel performClick: nil];
+}
 @end
 
 @implementation NSSavePanel
@@ -85,6 +111,7 @@ static NSString *defaultDirectory(void) {
     _treatsFilePackagesAsDirectories = NO;
     [self setAccessoryView: nil];
     _showsHiddenFiles = false;
+    [self _setConfirmsReplacement: YES];
     // QUIRK: a new save panel allows making folders (canCreateDirectories is YES). Not documented.
     // Evidence: black-box observation on macOS 10.14.4 and 26.7.3 (tier 2).
     // Test: appkit-panel-create-directories.m
@@ -401,7 +428,71 @@ static NSString *extensionForAllowedType(NSString *type) {
     return YES;
 }
 
+// For a client that asks the panel not to confirm (kNavDontConfirmReplacement of Navigation Services).
+- (void) _setConfirmsReplacement: (BOOL) flag {
+    objc_setAssociatedObject(self, &skipsReplaceConfirmationKey,
+                             flag ? nil : [NSNumber numberWithBool: YES],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+// QUIRK: before a save panel takes the name of an existing file or folder it asks in a sheet whether to replace
+// it: Cancel is the default button and keeps the panel up, Replace (Command-R) goes on, and the delegate's
+// panel:validateURL:error: is asked after that. Evidence: black-box observation on macOS 10.14.4 (tier 2).
+// Test: appkit-save-panel-replace-confirmation.m
+- (void) _confirmReplacing: (NSString *) path {
+    NSBundle *bundle = [NSBundle bundleForClass: [NSSavePanel class]];
+    NSFileManager *manager = [NSFileManager defaultManager];
+    NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+    [alert setMessageText: [NSString stringWithFormat:
+            NSLocalizedStringFromTableInBundle(
+                    @"\u201c%@\u201d already exists. Do you want to replace it?", nil, bundle,
+                    @"The question of a save panel about a name that is in use"),
+            [manager displayNameAtPath: path]]];
+    [alert setInformativeText: [NSString stringWithFormat:
+            NSLocalizedStringFromTableInBundle(
+                    @"There is already an item with this name in the folder \u201c%@\u201d. Replacing it discards what it holds.",
+                    nil, bundle, @"The explanation of the question about replacing"),
+            [manager displayNameAtPath: [path stringByDeletingLastPathComponent]]]];
+    NSButton *replace = [alert addButtonWithTitle: NSLocalizedStringFromTableInBundle(
+            @"Replace", nil, bundle, @"The button that replaces an existing file")];
+    NSButton *cancel = [alert addButtonWithTitle: NSLocalizedStringFromTableInBundle(
+            @"Cancel", nil, bundle, @"The button that keeps an existing file")];
+    // Return answers Cancel: the alert makes the button with that key its default one
+    [replace setKeyEquivalent: @""];
+    [cancel setKeyEquivalent: @"\r"];
+    [alert beginSheetModalForWindow: self
+                      modalDelegate: self
+                     didEndSelector: @selector(_replaceSheetDidEnd:returnCode:contextInfo:)
+                        contextInfo: [path copy]];
+    // set now: making Cancel the default button takes the key of the first one
+    [replace setKeyEquivalent: @"r"];
+    [replace setKeyEquivalentModifierMask: NSCommandKeyMask];
+    id escape = [[[_NSSavePanelReplaceSheetDelegate alloc] initWithCancelButton: cancel] autorelease];
+    objc_setAssociatedObject([alert window], &skipsReplaceConfirmationKey, escape, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [[alert window] setDelegate: escape];
+}
+
+- (void) _replaceSheetDidEnd: (NSAlert *) alert
+                  returnCode: (NSInteger) code
+                 contextInfo: (void *) info
+{
+    NSString *path = [(NSString *) info autorelease];
+    // the sheet is away before the panel is, or before the delegate shows anything
+    [[alert window] orderOut: nil];
+    if (code == NSAlertFirstButtonReturn)
+        [self _acceptSavePath: path];
+}
+
+- (void) _acceptSavePath: (NSString *) path {
+    if (![self _validatePaths: [NSArray arrayWithObject: path]])
+        return;
+    [self _setFilename: path];
+    [self _endWithCode: NSOKButton];
+}
+
 - (IBAction) _selectFile: (id) sender {
+    if ([self attachedSheet] != nil)
+        return;
     if (_nameField == nil) {
         NSArray *paths = [self _acceptablePaths];
         if ([paths count] == 0) {
@@ -440,9 +531,12 @@ static NSString *extensionForAllowedType(NSString *type) {
         NSString *target = [[path stringByDeletingLastPathComponent]
                 stringByAppendingPathComponent:
                         [self _nameWithAllowedExtension: [path lastPathComponent]]];
-        if (![self _validatePaths: [NSArray arrayWithObject: target]])
-            return;
-        [self _setFilename: target];
+        if (objc_getAssociatedObject(self, &skipsReplaceConfirmationKey) == nil &&
+            [[NSFileManager defaultManager] fileExistsAtPath: target])
+            [self _confirmReplacing: target];
+        else
+            [self _acceptSavePath: target];
+        return;
     }
 
     [self _endWithCode: NSOKButton];
