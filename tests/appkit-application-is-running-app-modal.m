@@ -1,4 +1,5 @@
 // Copyright (C) 2026 Lubos Dolezel
+// Copyright (C) 2026 Georgii Dryndin (zitaker)
 //
 // QUIRK test: -[NSApplication _isRunningAppModal] is a private BOOL method (type encoding c16@0:8 on x86_64).
 // Observed on macOS 15.8.3 (Intel), reported on darling-cocotron#2064: it is 0 outside a modal session, 1 right
