@@ -53,6 +53,8 @@ namespace IndiumKit {
 	std::array<std::shared_ptr<CAMetalDrawableActual>, 3> _drawables;
 	std::array<NSUInteger, 3> _queuedDrawables;
 	NSUInteger _queuedDrawableCount;
+	// how many queued presents the render passes have taken, under _drawableCondition
+	NSUInteger _takenPresentCount;
 	uint8_t _usableDrawablesBitmap;
 	NSCondition* _drawableCondition;
 	// YES while the main thread waits for a drawable in -nextDrawable; guarded by _drawableCondition.

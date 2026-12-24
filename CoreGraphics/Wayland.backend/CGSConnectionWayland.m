@@ -2170,6 +2170,53 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
     return found;
 }
 
+// The window of a surface, and where the surface's origin is in the window's surface.
+- (CGSWindowWayland *) windowOfPointerSurface: (struct wl_proxy *) surface origin: (CGPoint *) origin {
+    *origin = CGPointZero;
+    CGSWindowWayland *window = [self toplevelForSurface: surface];
+    if (window == nil) {
+        window = [self titleStripWindowForSurface: surface];
+        if (window != nil)
+            origin->y = -[window titleStripHeight];
+    }
+    return window;
+}
+
+- (struct wl_proxy *) pointerTargetForSurface: (struct wl_proxy *) surface point: (CGPoint) point local: (CGPoint *) local {
+    CGPoint origin;
+    CGSWindowWayland *window = [self windowOfPointerSurface: surface origin: &origin];
+    *local = point;
+    if (window == nil)
+        return surface;
+    CGPoint offset = [window offsetInSubsurfaceRoot];
+    CGPoint inRoot = CGPointMake(point.x + origin.x + offset.x, point.y + origin.y + offset.y);
+    CGPoint found;
+    struct wl_proxy *target = [[window subsurfaceRoot] surfaceAtPoint: inRoot localPoint: &found depth: 0];
+    if (target == NULL || target == surface)
+        return surface;
+    *local = found;
+    return target;
+}
+
+- (CGPoint) convertPoint: (CGPoint) point fromSurface: (struct wl_proxy *) from toSurface: (struct wl_proxy *) to {
+    CGPoint fromOrigin, toOrigin;
+    CGSWindowWayland *source = [self windowOfPointerSurface: from origin: &fromOrigin];
+    CGSWindowWayland *destination = [self windowOfPointerSurface: to origin: &toOrigin];
+    if (from == to || source == nil || destination == nil)
+        return point;
+    CGPoint a = [source offsetInSubsurfaceRoot], b = [destination offsetInSubsurfaceRoot];
+    return CGPointMake(point.x + fromOrigin.x + a.x - toOrigin.x - b.x, point.y + fromOrigin.y + a.y - toOrigin.y - b.y);
+}
+
+- (void) pointerSurface: (struct wl_proxy *) surface detachedFrom: (struct wl_proxy *) root offset: (CGPoint) offset {
+    [(CGSWaylandPointer *) _pointerDecoder surface: surface detachedFrom: root offset: offset];
+}
+
+- (void) pointerTargetsChanged {
+    [(CGSWaylandPointer *) _pointerDecoder performSelectorOnMainThread: @selector(retargetAfterChange) withObject: nil
+                                                         waitUntilDone: NO];
+}
+
 - (struct wl_proxy *) keyboardTargetSurfaceForFocus: (struct wl_proxy *) focus {
     return [[self toplevelForSurface: focus] keyboardTargetSurfaceForFocus: focus] ?: focus;
 }

@@ -222,8 +222,14 @@ static const char kCAMetalLayerInternalKey = 0;
 	return nil;
 }
 
+// As for any layer, a delegate that implements -displayLayer: does the whole job of -display.
 - (void)display
 {
+	id delegate = [self delegate];
+	if ([delegate respondsToSelector:@selector(displayLayer:)]) {
+		[delegate displayLayer:self];
+		return;
+	}
 	if ([self class] != [CAMetalLayerInternal class]) {
 		[[self _metalInternal] display];
 	} else {
@@ -899,11 +905,14 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 			CALayerContext* context = [NS_EXTRA(CALayer, self)->_context retain];
 			if (context != nil) {
 				NSUInteger queuedBefore = _queuedDrawableCount;
+				NSUInteger takenBefore = _takenPresentCount;
 				[_drawableCondition unlock];
 				BOOL rendered = [context renderPendingPresents];
 				[_drawableCondition lock];
 				[context release];
-				if (rendered && _queuedDrawableCount < queuedBefore) {
+				// Presents queued while the pass ran must neither hide that it took one nor be slept through: the
+				// wait below is not woken for them.
+				if (rendered && (_takenPresentCount != takenBefore || _queuedDrawableCount > queuedBefore)) {
 					if (_usableDrawablesBitmap == 0) {
 						// The pass above made the drawable it took the layer's displayed one, and
 						// that one is only recycled when another present replaces it. This thread
@@ -914,6 +923,20 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 						[self releaseDisplayedDrawable];
 						[_drawableCondition lock];
 					}
+					continue;
+				}
+				if (!rendered && _queuedDrawableCount > 0) {
+					// This thread is inside a render pass of the layer's context, which takes no
+					// queued present until it returns: a delegate's -displayLayer: runs in one, and
+					// it may render more than one frame there. The frame being made now supersedes
+					// the oldest queued present, which is reported as dropped. That recycles its
+					// drawable instead of waiting for a pass that only this thread could run.
+					std::shared_ptr<CAMetalDrawableActual> superseded = _drawables[_queuedDrawables[0]];
+					--_queuedDrawableCount;
+					std::copy(_queuedDrawables.begin() + 1, _queuedDrawables.end(), _queuedDrawables.begin());
+					[_drawableCondition unlock];
+					superseded->didDrop();
+					[_drawableCondition lock];
 					continue;
 				}
 			}
@@ -1338,11 +1361,9 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 		overflowed->didDrop();
 	}
 
-	// we now need to schedule a render
-	//
-	// FIXME: once we fix up CALayer and make it more featureful, this needs to change to `self.needsDisplay = YES` or equivalently `[self setNeedsDisplay: YES]`
-	// right now, CALayer is missing all the needs-display logic (which is currently in NSView)
-	[self display];
+	// Get the presented drawable composited. Not through -display: presenting
+	// does not ask the delegate to display the layer again.
+	[self _startContextTimer];
 }
 
 // Reports the drawable shown by the last composited present as presented, which
@@ -1481,7 +1502,13 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	[_drawableCondition lock];
 	BOOL queued = _queuedDrawableCount > 0;
 	[_drawableCondition unlock];
-	return queued;
+	if (queued) {
+		return YES;
+	}
+	// the drawable composited by the last pass is reported as presented by the next one, so there has to be one
+	@synchronized(self) {
+		return _lastPresentedDrawable != nullptr;
+	}
 }
 
 - (void)prepareRender
@@ -1533,6 +1560,7 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	if (_queuedDrawableCount > 0) {
 		drawable = _drawables[_queuedDrawables[0]];
 		--_queuedDrawableCount;
+		++_takenPresentCount;
 		std::copy(_queuedDrawables.begin() + 1, _queuedDrawables.end(), _queuedDrawables.begin());
 	}
 	[_drawableCondition unlock];
@@ -1708,10 +1736,15 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 
 // A Metal layer's content is whatever the app last rendered through -nextDrawable,
 // so -drawInContext: has nothing to draw and rasterising it would only produce
-// a blank bitmap, which the contents path would then upload over _tex.
+// a blank bitmap, which the contents path would then upload over _tex. A delegate
+// that implements -displayLayer: is asked to display the layer, as for any layer.
 - (void)display
 {
-	[self _startContextTimer];
+	id delegate = [self delegate];
+	if ([delegate respondsToSelector:@selector(displayLayer:)])
+		[delegate displayLayer:self];
+	else
+		[self _startContextTimer];
 }
 
 //

@@ -1468,10 +1468,72 @@ CFDictionaryRef CTFontCopyTraits(CTFontRef font)
     return (CFDictionaryRef) traits;
 }
 
+// The fallback cascade: for each language of the preference list and for each script in a fixed
+// set, the face fontconfig picks to cover a sample code point of it (ranked by the font's style
+// and the language), without repeats and without the font itself. GUESS: the scripts and their
+// order are not those of macOS, whose list is the system's own, and it is open whether macOS
+// includes the font's own cascade list (Mac probe P19 pending); the list may be empty. Never NULL
+// for a valid font, as on macOS.
 CFArrayRef CTFontCopyDefaultCascadeListForLanguages(CTFontRef font, CFArrayRef languagePrefList)
 {
-    printf("STUB %s\n", __PRETTY_FUNCTION__);
-    return nil;
+    if (ktFont(font) == nil)
+        return NULL;
+
+    CFArrayRef result = NULL;
+    // A plain-C caller (pango) may have no autorelease pool; only the returned copy escapes it.
+    // NSAutoreleasePool, not @autoreleasepool: the ppc slice is built with GCC.
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSMutableArray *cascade = [NSMutableArray array];
+    NSMutableSet *seen = [NSMutableSet set];
+    NSString *ownName = (NSString *) CTFontCopyPostScriptName(font);
+    if (ownName != nil)
+        [seen addObject: ownName];
+    [ownName release];
+
+    CGFontRef graphicsFont = [ktFont(font) copyGraphicsFont];
+    FT_Face baseFace = NULL;
+    if ([(id) graphicsFont isKindOfClass: [O2Font_freetype class]])
+        baseFace = [(O2Font_freetype *) graphicsFont face];
+
+    // One query per script sample, for each language of the list and then for none.
+    static const uint32_t scripts[] = { 0x0627, 0x05D0, 0x0E01, 0x0905, 0x4E2D, 0x3042, 0xAC00 };
+    NSMutableArray *languages = [NSMutableArray array];
+    for (id language in (NSArray *) languagePrefList) {
+        if ([language isKindOfClass: [NSString class]])
+            [languages addObject: language];
+    }
+    [languages addObject: [NSNull null]];
+
+    for (id language in languages) {
+        const char *languageName = language == [NSNull null] ? NULL : [language UTF8String];
+        for (size_t i = 0; i < sizeof(scripts) / sizeof(*scripts); i++) {
+            uint32_t codePoint = scripts[i];
+            O2FontRef substitute = O2FontCreateWithCodePointCoverage(
+                    &codePoint, 1, baseFace, substituteLanguage(&codePoint, 1, languageName));
+            if (substitute == nil)
+                continue;
+            CTFontRef candidate = createFont((CGFontRef) substitute, CTFontGetSize(font));
+            O2FontRelease(substitute);
+            if (candidate == NULL)
+                continue;
+            NSString *name = (NSString *) CTFontCopyPostScriptName(candidate);
+            if (name != nil && ![seen containsObject: name]) {
+                [seen addObject: name];
+                CTFontDescriptorRef descriptor = CTFontCopyFontDescriptor(candidate);
+                if (descriptor != NULL) {
+                    [cascade addObject: (id) descriptor];
+                    CFRelease(descriptor);
+                }
+            }
+            [name release];
+            CFRelease(candidate);
+        }
+    }
+    CGFontRelease(graphicsFont);
+
+    result = (CFArrayRef) [cascade copy];
+    [pool drain];
+    return result;
 }
 
 CFStringRef CTFontCopyPostScriptName(CTFontRef font)

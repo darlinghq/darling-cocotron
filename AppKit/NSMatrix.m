@@ -595,32 +595,36 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [self setNeedsDisplayInRect: [self cellFrameAtRow: row column: column]];
 }
 
+// Inserting rows and columns: an index past the last row or column appends. Given cells must be one per column
+// (row) or one per row (column), else NSInternalInconsistencyException is raised and the matrix is unchanged; nil
+// cells make new ones with -makeCellAtRow:column:.
+
 - (void) addRow {
-    NSInteger i;
+    [self insertRow: _numberOfRows withCells: nil];
+}
 
-    for (i = 0; i < _numberOfColumns; i++)
-        [_cells addObject: [self makeCellAtRow: _numberOfRows column: i]];
-
-    _numberOfRows++;
+- (void) addRowWithCells: (NSArray *) cells {
+    [self insertRow: _numberOfRows withCells: cells];
 }
 
 - (void) insertRow: (NSInteger) row {
-    NSInteger i;
-
-    for (i = 0; i < _numberOfColumns; i++) {
-        [_cells insertObject: [self makeCellAtRow: row column: i]
-                     atIndex: row * _numberOfColumns];
-    }
-    _numberOfRows++;
+    [self insertRow: row withCells: nil];
 }
 
 - (void) insertRow: (NSInteger) row withCells: (NSArray *) cells {
-    NSInteger i;
+    if (cells != nil && (NSInteger) [cells count] != _numberOfColumns)
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"-[NSMatrix insertRow:withCells:] needs one cell per column (%ld), got %lu",
+                            (long) _numberOfColumns, (unsigned long) [cells count]];
+    if (row < 0)
+        row = 0;
+    if (row > _numberOfRows)
+        row = _numberOfRows;
 
-    for (i = 0; i < _numberOfColumns; i++)
-        [_cells insertObject: [cells objectAtIndex: i]
-                     atIndex: row * _numberOfColumns + i];
-
+    for (NSInteger column = 0; column < _numberOfColumns; column++) {
+        NSCell *cell = cells ? [cells objectAtIndex: column] : [self makeCellAtRow: row column: column];
+        [_cells insertObject: cell atIndex: row * _numberOfColumns + column];
+    }
     _numberOfRows++;
 }
 
@@ -635,21 +639,38 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) addColumn {
-    NSInteger i = _numberOfRows;
-    for (; i > 0; i--) {
-        NSCell *cell = [self makeCellAtRow: i - 1 column: _numberOfColumns];
+    [self insertColumn: _numberOfColumns withCells: nil];
+}
 
-        [_cells insertObject: cell atIndex: i * _numberOfColumns];
+- (void) addColumnWithCells: (NSArray *) cells {
+    [self insertColumn: _numberOfColumns withCells: cells];
+}
+
+- (void) insertColumn: (NSInteger) column {
+    [self insertColumn: column withCells: nil];
+}
+
+- (void) insertColumn: (NSInteger) column withCells: (NSArray *) cells {
+    if (cells != nil && (NSInteger) [cells count] != _numberOfRows)
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"-[NSMatrix insertColumn:withCells:] needs one cell per row (%ld), got %lu",
+                            (long) _numberOfRows, (unsigned long) [cells count]];
+    if (column < 0)
+        column = 0;
+    if (column > _numberOfColumns)
+        column = _numberOfColumns;
+
+    // from the last row up, so that the indexes of the rows above stay as they were
+    for (NSInteger row = _numberOfRows - 1; row >= 0; row--) {
+        NSCell *cell = cells ? [cells objectAtIndex: row] : [self makeCellAtRow: row column: column];
+        [_cells insertObject: cell atIndex: row * _numberOfColumns + column];
     }
-
     _numberOfColumns++;
 }
 
 - (void) removeColumn: (NSInteger) col {
-    NSInteger i;
-
-    for (i = _numberOfRows; i >= 1; i--)
-        [_cells removeObjectAtIndex: (i * col)];
+    for (NSInteger row = _numberOfRows - 1; row >= 0; row--)
+        [_cells removeObjectAtIndex: row * _numberOfColumns + col];
 
     _numberOfColumns--;
 }

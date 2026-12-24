@@ -3391,7 +3391,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 }
 
 - (NSString *) description {
-    return [NSString stringWithFormat: @"<%@ %0x08lx tableColumns: %@>",
+    return [NSString stringWithFormat: @"<%@ %p tableColumns: %@>",
                                        [self class], self, _tableColumns];
 }
 

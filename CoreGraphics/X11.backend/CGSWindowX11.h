@@ -39,6 +39,7 @@
 	NSString* _title;
 	GC _gc;                  // for putting the contents on the window; created when first needed
 	BOOL _contentsShaped;    // the window's shape follows the alpha of its contents
+	NSData* _contentsOutline; // the XRectangles of that shape
 	BOOL _displayOverlay;    // -becomeDisplayOverlay: made this window the cover of a display
 	// A new size that -setRegion: asked for and that the server does not show yet: the window manager carries out the request
 	// for a managed window when it gets to it
@@ -54,6 +55,7 @@
 	CGRect _toplevelRoot;        // the window's frame on the root window, in points (y down)
 	CGFloat _toplevelScale;      // device pixels per point the window is sized with
 	BOOL _toplevelShown;
+	unsigned long _shownSerial;  // of a window of the CGS layer: when it was shown, later ones higher
 	BOOL _hasPendingExpose;      // an expose event of a series was received; _pendingExpose is their union (device pixels)
 	CGRect _pendingExpose;
 	BOOL _hasShadow;
@@ -71,6 +73,8 @@
 	NSString* _menuPath;
 	// Ordering, focus and the window system's state of a toplevel window (see CGSWindow.h).
 	CGSToplevelKind _toplevelKind;
+	// The window this one was made transient for (WM_TRANSIENT_FOR), None if none.
+	Window _transientForWindow;
 	int _toplevelLevel;
 	BOOL _toplevelStacksByLevel;
 	BOOL _wantsInputFocus;       // the focus was asked for before the window was viewable: asked again when it is

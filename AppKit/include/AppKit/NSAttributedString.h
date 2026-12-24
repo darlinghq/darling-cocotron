@@ -145,11 +145,19 @@ enum {
     NSSpellingStateGrammarFlag = 0x02,
 };
 
-enum {
+typedef NS_OPTIONS(NSInteger, NSUnderlineStyle) {
     NSUnderlineStyleNone = 0x00,
     NSUnderlineStyleSingle = 0x01,
     NSUnderlineStyleThick = 0x02,
     NSUnderlineStyleDouble = 0x09,
+
+    NSUnderlineStylePatternSolid = 0x0000,
+    NSUnderlineStylePatternDot = 0x0100,
+    NSUnderlineStylePatternDash = 0x0200,
+    NSUnderlineStylePatternDashDot = 0x0300,
+    NSUnderlineStylePatternDashDotDot = 0x0400,
+
+    NSUnderlineStyleByWord = 0x8000,
 };
 
 // Deprecated constants
@@ -218,6 +226,9 @@ typedef NS_ENUM(NSInteger, NSTextScalingType) {
 #pragma mark -
 #pragma mark Retrieving Font Attribute Information
 
++ (NSAttributedString *) attributedStringWithAttachment: (NSTextAttachment *) attachment
+                                             attributes: (NSDictionary *) attributes;
+- (BOOL) prefersRTFDInRange: (NSRange) range;
 - (BOOL) containsAttachments;
 - (BOOL) containsAttachmentsInRange: (NSRange) range;
 - (NSDictionary *) fontAttributesInRange: (NSRange) range;
@@ -295,6 +306,18 @@ typedef NS_ENUM(NSInteger, NSTextScalingType) {
 + (NSArray *) readableTypesForPasteboard: (NSPasteboard *) pasteboard;
 
 @end
+
+@interface NSMutableAttributedString (NSMutableAttributedString_AppKit)
+- (BOOL) readFromData: (NSData *) data
+              options: (NSDictionary *) options
+   documentAttributes: (NSDictionary **) attributes
+                error: (NSError **) error;
+- (BOOL) readFromFileURL: (NSURL *) url
+                 options: (NSDictionary *) options
+      documentAttributes: (NSDictionary **) attributes
+                   error: (NSError **) error;
+@end
+
 
 #pragma mark -
 #pragma mark Private

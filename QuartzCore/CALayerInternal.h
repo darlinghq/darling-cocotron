@@ -23,7 +23,14 @@
 
 @class CAArchiveWriter, CAArchiveReader;
 
+@class CATransition;
+
 @interface CALayer (Internal)
+// The layer's local time for a time of its superlayer (CAMediaTiming).
+- (CFTimeInterval) _localTimeForParentTime: (CFTimeInterval) time;
+// The copy of the layer tree taken when the running transition was added, and
+// the transition; nil without one.
+- (CALayer *) _transitionSnapshot: (CATransition **) transition;
 - (CALayerContext *) _context;
 - (void) _setContext: (CALayerContext *) context;
 // Asks the layer's context for a frame; safe to call from any thread.
@@ -81,6 +88,14 @@
                  inRect: (CGRect) rect
             topRowFirst: (BOOL) topRowFirst;
 @end
+
+// Applies the values the model layer's animations have at the given time to
+// another layer, the presentation copy (CARenderer.m).
+void _CALayerApplyAnimations(CALayer *model, CALayer *presentation, CFTimeInterval time);
+
+// Reads (set NO) or writes a member of a transform named as in the key paths
+// transform.rotation.z or transform.scale.x (CALayer.m).
+BOOL CALayerTransformComponent(NSString *component, CATransform3D *transform, CGFloat *value, BOOL set);
 
 @interface CARenderer (Internal)
 // Clear to transparent rather than opaque black before drawing, for frames

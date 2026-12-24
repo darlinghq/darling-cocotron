@@ -302,6 +302,14 @@ int main(void) {
     CHECK(!sameBitmap(render(@"arrow.up.circle"), render(@"arrow.up.circle.dotted")));
     CHECK(!sameBitmap(render(@"arrow.down.circle"), render(@"arrow.down.circle.dotted")));
     CHECK(!sameBitmap(render(@"folder.fill"), render(@"folder")));
+    // A plain document is a blank page, a text document a page with lines; neither is the "new document" glyph
+    // (darlinghq/darling#3439: file rows drew doc.badge.plus's page with a plus).
+    CHECK(sameBitmap(render(@"doc"), render(@"document")));
+    CHECK(!sameBitmap(render(@"doc"), render(@"doc.badge.plus")));
+    CHECK(sameBitmap(render(@"doc.text"), render(@"text.document")));
+    CHECK(sameBitmap(render(@"doc.plaintext"), render(@"text.document")));
+    CHECK(sameBitmap(render(@"text.page"), render(@"text.document")));
+    CHECK(!sameBitmap(render(@"doc.text"), render(@"doc")));
     // The file manager icon has narrow gaps between its drawers: check single pixels there.
     NSBitmapImageRep *finder = render(@"finder");
     CHECK(finder != nil && clearAt(finder, 16, 7) && clearAt(finder, 16, 17) && clearAt(finder, 6, 12));
@@ -315,7 +323,7 @@ int main(void) {
         { "uiwindow.split.2x1", "rectangle.split.3x1" },
         { "arrow.uturn.backward", "arrow.counterclockwise" }, { "bold", "bold.italic.underline" },
         { "list.dash", "list" }, { "pause.fill", "pause" }, { "play.fill", "play" }, { "stop.fill", "stop" },
-        { "doc.badge.plus", "doc" }, { "line.3.horizontal.decrease.circle", "line.3.horizontal.decrease" },
+        { "doc.badge.plus", "text.append" }, { "line.3.horizontal.decrease.circle", "line.3.horizontal.decrease" },
         { "macwindow.badge.plus", NULL },
         { "magnifyingglass.circle", "magnifyingglass" },
         { "eye", "eyeglasses" }, { "arrow.up.forward.square", "arrow.up.right.square" },

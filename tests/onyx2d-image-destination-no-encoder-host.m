@@ -2,7 +2,8 @@
 // Ancillary test tooling, GPL-3.0; the patched cocotron sources keep their own licence.
 /* An image destination of a type Onyx2D has no encoder for (JPEG 2000, an unknown type, JPEG without libjpeg)
  * writes nothing, so Finalize must return false and -representationUsingType:properties: nil. A second Finalize
- * must return false too and touch no encoder. The .sh extracts the real code. */
+ * must return false too and touch no encoder. As on macOS 26.7.3 a type we do not know gives no destination, and one
+ * without an image fails. The .sh extracts the real code. */
 #include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -87,6 +88,7 @@ typedef Consumer *O2DataConsumerRef;
     O2DataConsumerRef _consumer;
     int _type;
     size_t _imageCount;
+    BOOL _hasImage;
     CFDictionaryRef _options;
     void *_encoder;
 }
@@ -118,14 +120,17 @@ typedef struct O2PNGEncoder {
     bool _failed;
 } *O2PNGEncoderRef;
 
-static void *encoderCreate(O2DataConsumerRef consumer) { return consumer; }
+static int liveEncoders;
+static void *encoderCreate(O2DataConsumerRef consumer) { liveEncoders++; return consumer; }
 static void *pngEncoderCreate(O2DataConsumerRef consumer) {
     O2PNGEncoderRef encoder = calloc(1, sizeof(*encoder));
     encoder->_consumer = consumer;
+    liveEncoders++;
     return encoder;
 }
 static void writeImage(void *encoder) { ((Consumer *) encoder)->data->length += 8; }
 static int failures;
+static char pixels; // an image: only its address is used
 
 // The real ones read the encoder, so NULL would crash them.
 static void encoderUse(void *encoder) {
@@ -134,8 +139,12 @@ static void encoderUse(void *encoder) {
         failures++;
     }
 }
-static void pngEncoderDealloc(void *encoder) {
+static void encoderDealloc(void *encoder) {
     encoderUse(encoder);
+    liveEncoders--;
+}
+static void pngEncoderDealloc(void *encoder) {
+    encoderDealloc(encoder);
     free(encoder);
 }
 #define O2TIFFEncoderCreate encoderCreate
@@ -145,10 +154,10 @@ static void pngEncoderDealloc(void *encoder) {
 #define O2PNGEncoderCreate pngEncoderCreate
 #define O2TIFFEncoderBegin(encoder) ((void) 0)
 #define O2TIFFEncoderEnd encoderUse
-#define O2TIFFEncoderDealloc encoderUse
-#define O2BMPEncoderDealloc encoderUse
-#define O2GIFEncoderDealloc encoderUse
-#define O2JPGEncoderDealloc encoderUse
+#define O2TIFFEncoderDealloc encoderDealloc
+#define O2BMPEncoderDealloc encoderDealloc
+#define O2GIFEncoderDealloc encoderDealloc
+#define O2JPGEncoderDealloc encoderDealloc
 #define O2PNGEncoderDealloc pngEncoderDealloc
 #define O2TIFFEncoderWriteImage(encoder, image, properties, last) writeImage(encoder)
 #define O2BMPEncoderWriteImage(encoder, image, properties) writeImage(encoder)
@@ -177,7 +186,7 @@ __attribute__((objc_root_class))
 @end
 @implementation NSBitmapImageRep
 + (Class) class { return self; }
-- (CGImageRef) CGImage { return NULL; }
+- (CGImageRef) CGImage { return &pixels; }
 #include "representation.inc"
 @end
 
@@ -188,6 +197,7 @@ __attribute__((objc_root_class))
 #endif
 
 int main(void) {
+    setvbuf(stdout, NULL, _IONBF, 0);
     const struct { NSString *uti; int representation; bool written; } types[] = {
         {@"public.tiff", NSTIFFFileType, true},
         {@"com.microsoft.bmp", NSBMPFileType, true},
@@ -195,14 +205,13 @@ int main(void) {
         {@"public.jpeg", NSJPEGFileType, JPEG_WRITTEN},
         {@"public.png", NSPNGFileType, true},
         {@"public.jpeg-2000", NSJPEG2000FileType, false},
-        {@"public.heic", -1, false},
     };
     NSBitmapImageRep *rep = class_createInstance([NSBitmapImageRep class], 0);
 
     for (int i = 0; i < (int) (sizeof(types) / sizeof(types[0])); i++) {
         NSMutableData *data = [NSMutableData data];
         O2ImageDestinationRef destination = O2ImageDestinationCreateWithData(data, types[i].uti, 1, nil);
-        O2ImageDestinationAddImage(destination, NULL, nil);
+        O2ImageDestinationAddImage(destination, &pixels, nil);
         bool written = O2ImageDestinationFinalize(destination);
         if (written != types[i].written || (data->length != 0) != types[i].written) {
             printf("FAIL: %s: Finalize returned %d with %zu bytes\n", types[i].uti->c, written, data->length);
@@ -217,8 +226,6 @@ int main(void) {
             failures++;
         }
         printf("%s: Finalize %d, %zu bytes\n", types[i].uti->c, written, data->length);
-        if (types[i].representation < 0)
-            continue;
         NSData *representation = [rep representationUsingType: (NSBitmapImageFileType) types[i].representation
                                                    properties: nil];
         if ((representation != nil) != types[i].written) {
@@ -226,6 +233,34 @@ int main(void) {
                    representation ? "data, though nothing was written" : "nil");
             failures++;
         }
+    }
+    // no image added, or a NULL one
+    for (int round = 0; round < 2; round++)
+    for (int i = 0; i < (int) (sizeof(types) / sizeof(types[0])); i++) {
+        O2ImageDestinationRef destination = O2ImageDestinationCreateWithData([NSMutableData data], types[i].uti, 1, nil);
+        if (i % 2 == round)
+            O2ImageDestinationAddImage(destination, NULL, nil);
+        if (O2ImageDestinationFinalize(destination) || lastConsumer->references != 0) {
+            printf("FAIL: %s: Finalize without an image returned true or keeps %d references\n", types[i].uti->c,
+                   lastConsumer->references);
+            failures++;
+        }
+    }
+
+    // an unknown type: no destination, and the calls that follow without a check do nothing
+    O2ImageDestinationRef unknown = O2ImageDestinationCreateWithData([NSMutableData data], @"public.heic", 1, nil);
+    if (unknown != nil || lastConsumer->references != 0) {
+        printf("FAIL: an unknown type gave a destination or keeps %d references\n", lastConsumer->references);
+        failures++;
+    }
+    O2ImageDestinationAddImage(nil, &pixels, nil);
+    if (O2ImageDestinationFinalize(nil)) {
+        printf("FAIL: Finalize of no destination returned true\n");
+        failures++;
+    }
+    if (liveEncoders != 0) {
+        printf("FAIL: %d encoders were not freed\n", liveEncoders);
+        failures++;
     }
     printf("%s: %d failures (JPEG %s)\n", failures ? "FAIL" : "PASS", failures, JPEG_WRITTEN ? "on" : "off");
     return failures != 0;

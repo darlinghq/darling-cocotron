@@ -38,6 +38,7 @@ NS_ASSUME_NONNULL_BEGIN
         BOOL _drawsBackground;
         BOOL _copiesOnScroll;
         BOOL _automaticallyAdjustsContentInsets;
+        BOOL _syncingScrollView;
         NSEdgeInsets _contentInsets;
     NS_EXTRA_IVARS_END(NSClipView)
 }

@@ -58,7 +58,8 @@ enum { kCGImageAlphaNone = 0, kCGImageAlphaLast = 3, kCGImageAlphaFirst = 4, kCG
        NSFloatingPointSamplesBitmapFormat = 4 };
 typedef struct { size_t width, height, bytesPerRow, bitsPerPixel; } Image;
 enum { kCGBitmapAlphaInfoMask = 31, kCGBitmapByteOrderMask = 0x7000, kCGBitmapByteOrderDefault = 0,
-       kCGBitmapByteOrder32Big = 4 << 12, kCGImageAlphaPremultipliedLast = 1, kCGImageAlphaPremultipliedFirst,
+       kCGBitmapByteOrder16Little = 1 << 12, kCGBitmapByteOrder32Little = 2 << 12, kCGBitmapByteOrder32Big = 4 << 12,
+       kCGImageAlphaPremultipliedLast = 1, kCGImageAlphaPremultipliedFirst,
        kCGImageAlphaNoneSkipLast = 5, kCGImageAlphaNoneSkipFirst, NSAlphaFirstBitmapFormat = 1,
        kCGRenderingIntentDefault = 0 };
 
@@ -115,7 +116,7 @@ static size_t CGColorSpaceGetNumberOfComponents(void *space) { (void) space; ret
 static int CGImageGetBitsPerComponent(CGImageRef image) { (void) image; return 8; }
 static int CGImageGetAlphaInfo(CGImageRef image) { (void) image; return kCGImageAlphaNone; }
 static void release(Rep *rep) { (void) rep; releasedReps++; }
-static CGBitmapInfo CGImageGetBitmapInfo(CGImageRef image) { (void) image; return 0; }
+static CGBitmapInfo CGImageGetBitmapInfo(CGImageRef image) { (void) image; return kCGBitmapByteOrder32Little; }
 /* an image made for a copy leaves its pixel size to the case that runs */
 static size_t CGImageGetBitsPerPixel(CGImageRef image) {
     size_t own = ((Image *) image)->bitsPerPixel;

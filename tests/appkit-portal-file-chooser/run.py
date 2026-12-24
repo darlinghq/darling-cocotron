@@ -15,6 +15,7 @@
 # a C compiler with the libdbus-1 headers, and `darling` on PATH (DPREFIX as
 # for any darling command).
 import os
+import pathlib
 import re
 import subprocess
 import sys
@@ -167,11 +168,15 @@ s.close()
 # The extension makes a name the dialog never saw: ask when it is taken, and only then.
 taken = os.path.join(work, "taken.txt")
 open(taken, "w").close()
+dangling = os.path.join(work, "dangling.txt")
+os.symlink("nowhere", dangling)
 for name, returned, answer, asks, expected in (
         ("replace-no", "taken", "Cancel", True, (0, [])),
         ("replace-yes", "taken", "Replace", True, (1, ["/Volumes/SystemRoot" + taken])),
-        ("replace-same", "taken.txt", "Cancel", False, (1, ["/Volumes/SystemRoot" + taken]))):
-    s = Scenario(name, ["0", "file://" + os.path.join(work, returned)])
+        ("replace-same", "taken.txt", "Cancel", False, (1, ["/Volumes/SystemRoot" + taken])),
+        ("replace-dangling", "dangling", "Cancel", True, (0, [])),
+        ("replace-dangling-yes", "dangling", "Replace", True, (1, ["/Volumes/SystemRoot" + dangling]))):
+    s = Scenario(name, ["0", pathlib.Path(os.path.join(work, returned)).as_uri()])
     out = s.run("save-replace", "domain", answer)
     check(("QUESTION" in out) == asks and result(out) == expected,
           "%s: the portal returns %s: %r" % (name, returned, result(out)))

@@ -525,6 +525,7 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
     }
     WaylandMarshal(_surface, compositorVersion >= 4 ? WP_SURFACE_DAMAGE_BUFFER : WP_SURFACE_DAMAGE, NULL, 0, damage);
 
+    BOOL first = _uiCommittedSize.width < 1;
     _uiCommittedSize = CGSizeMake(logicalWidth, logicalHeight);
     _uiFrameCallback = [self newFrameCallback];
 
@@ -533,6 +534,11 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
     buffer->explicitSync = [[_waylandConnection renderManager] beginFrameForSurface: _surface buffer: buffer->buffer];
     [self commitUISurface];
     buffer->busy = YES;
+    if (first && _role == CGSWaylandRoleSubsurface) {
+        // The window now takes the pointer, which may be over it.
+        [self commitSubsurfaceParent];
+        [_waylandConnection pointerTargetsChanged];
+    }
     _uiBackingPending = NO;
     _uiBackingDamage = CGRectNull;
     [_waylandConnection flush];

@@ -69,7 +69,10 @@ CATransform3D CATransform3DMakeRotation(CGFloat angle, CGFloat x, CGFloat y, CGF
 
     r.m31 = z * x * t + y * s;
     r.m32 = z * y * t - x * s;
-    r.m33 = c + z * z * t;
+    // Algebraically c + z * z * t, which in floating point can miss 1 about the
+    // z axis and make CATransform3DIsAffine answer false. This form is exactly 1
+    // there, and at angle 0 about any axis.
+    r.m33 = 1 - (x * x + y * y) * t;
 
     return r;
 }
@@ -158,6 +161,16 @@ bool CATransform3DEqualToTransform(CATransform3D a, CATransform3D b) {
 
 bool CATransform3DIsIdentity(CATransform3D t) {
     return CATransform3DEqualToTransform(t, CATransform3DIdentity);
+}
+
+// The elements CATransform3DMakeAffineTransform leaves alone must hold their
+// identity values exactly. m11, m12, m21, m22, m41 and m42 may hold anything.
+// GUESS: -0 counts as 0, and a NaN in a fixed element makes t not affine, as
+// == has it.
+bool CATransform3DIsAffine(CATransform3D t) {
+    return t.m13 == 0 && t.m14 == 0 && t.m23 == 0 && t.m24 == 0 &&
+           t.m31 == 0 && t.m32 == 0 && t.m33 == 1 && t.m34 == 0 &&
+           t.m43 == 0 && t.m44 == 1;
 }
 
 CATransform3D CATransform3DTranslate(CATransform3D t, CGFloat tx, CGFloat ty, CGFloat tz) {

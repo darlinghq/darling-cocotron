@@ -17,8 +17,8 @@ typedef NS_ENUM(NSUInteger, NSAssetCatalogColorSpace) {
     NSAssetCatalogColorSpaceExtendedGray = 6,
 };
 
-// One stored value of a named color: the one for the default appearance, or
-// the one for a dark appearance. A value that refers to a system color (a class
+// One stored value of a named color: the one for the light appearances, or
+// the one for the dark ones. A value that refers to a system color (a class
 // method of NSColor, such as labelColor) names it and also carries the color
 // that name had when the catalog was compiled, in the components.
 @interface NSAssetCatalogColor : NSObject {
@@ -47,8 +47,8 @@ typedef NS_ENUM(NSUInteger, NSAssetCatalogColorSpace) {
 // per file; nil if the bundle has none.
 + (NSAssetCatalog *) catalogForBundle: (NSBundle *) bundle;
 
-// The stored values of the named color: at most one per appearance, the
-// default appearance's first. nil if the catalog has no color of that name.
+// The stored values of the named color: at most one for the light appearances
+// and one for the dark ones, the light one first. nil if the catalog has no color of that name.
 - (NSArray *) colorsNamed: (NSString *) name;
 
 // A new image of the named image set: a bitmap representation for each scale
@@ -66,6 +66,12 @@ typedef NS_ENUM(NSUInteger, NSAssetCatalogColorSpace) {
 // nil if the catalog has no data asset of that name or its rendition cannot be read.
 - (NSData *) dataNamed: (NSString *) name typeIdentifier: (NSString **) outTypeIdentifier;
 
+@end
+
+// Marks a representation of an image set as the one for the dark appearance, or for the others (implemented in
+// NSImage.m); NSImage draws the ones for the appearance it is drawn in.
+@interface NSImageRep (NSAssetCatalogAppearance)
+- (void) _setCatalogDarkAppearance: (BOOL) dark;
 @end
 
 // Set on the image of a custom symbol, so that a symbol configuration is applied by sizing the symbol again from

@@ -152,6 +152,7 @@ set(AppKit_sources
 	NSPopover.m
 	NSKeyboardShortcut.m
 	NSTextPlaceholder.m
+	NSTextPreview.m
 	NSRunningApplication.m
 	NSAccessibilityCustomChooser.m
 
@@ -278,7 +279,6 @@ set(AppKit_sources
 	NSTextView.subproj/NSLayoutManager+AppKit.m
 	NSTextView.subproj/NSTextViewSharedData.m
 	NSTextView.subproj/NSTextKit2.m
-	NSTextSelection.m
 	NSTextView.subproj/NSSubTextStorage.m
 	NSTextView.subproj/NSArray+NSRangeSearch.m
 	NSTextView.subproj/NSRulerMarker+NSTextExtensions.m
@@ -288,6 +288,7 @@ set(AppKit_sources
 
 	NSTableColumn.m
 	NSTextField.m
+	NSTextInsertionIndicator.m
 
 	NSEvent.subproj/NSEvent_periodic.m
 	NSEvent.subproj/NSEvent_mouse.m
@@ -303,10 +304,11 @@ set(AppKit_sources
 	NSPrintPanel.m
 	NSWindowController.m
 	NSWindowTabGroup.m
+	NSWritingToolsCoordinator.m
+	NSWritingToolsCoordinatorContext.m
 	NSColorSampler.m
 	NSColorSpace.m
-	DarlingLayout.mm
-	DarlingLayoutCatch.cpp
+	NSViewLayoutHost.m
 	NSView.m
 	NSView+SwiftUIHosting.m
 	NSConstraintBasedLayoutHostingView.m
@@ -332,7 +334,6 @@ set(AppKit_sources
 	NSProgressIndicator.m
 	NSPSMatrix.m
 	NSQuickDrawView.m
-	NSFontCollection.m
 	NSFontDescriptor.m
 	UIFontNames.m
 	NSDisplay.m
@@ -486,6 +487,8 @@ set(AppKit_sources
 	NSDraggingSession.m
 	NSFilePromiseReceiver.m
 	NSGroupTouchBarItem.m
+	NSPDFInfo.m
+	NSPDFPanel.m
 	NSKeyBindingManager.m
 	NSMediaLibraryBrowserController.m
 	NSPasteboardItem.m
@@ -523,6 +526,7 @@ set(AppKit_sources
 	NSPulseGestureRecognizer.m
 	NSStoryboard.m
 	NSStoryboardSegue.m
+	NSStoryboardSegueTemplate.m
 	NSTokenAttachment.m
 	NSTouchDevice.m
 	NSTouchDevice.m
@@ -842,10 +846,6 @@ if (DARLING_PPC)
 	# what the copy writes; a source used from where it is must not be among them, or `ninja -t clean` deletes it
 	set(appkit_ppc_byproducts "")
 	foreach (source IN LISTS AppKit_sources)
-		# TextKit 2, which UIFoundation's ppc slice leaves out
-		if (source STREQUAL "NSTextSelection.m")
-			continue ()
-		endif ()
 		if (source MATCHES "\\.cpp$")
 			# plain C++, which the copy leaves out
 			list(APPEND appkit_ppc_sources "${CMAKE_CURRENT_SOURCE_DIR}/${source}")
@@ -861,12 +861,6 @@ if (DARLING_PPC)
 	list(FILTER appkit_ppc_objc_sources INCLUDE REGEX "\\.mm?$")
 	set_property(SOURCE ${appkit_ppc_objc_sources} APPEND_STRING PROPERTY PPC_COMPILE_FLAGS
 		" -include math.h -include stdlib.h -include CoreFoundation/CoreFoundation.h -include Foundation/Foundation.h")
-	# Kiwi, the constraint solver, reports what cannot be solved with C++ exceptions (see DarlingLayoutCatch.h); the
-	# libdispatch object types are C types in C++
-	foreach (source IN ITEMS "${ak_ppc_mirror}/DarlingLayout.mm" "${CMAKE_CURRENT_SOURCE_DIR}/DarlingLayoutCatch.cpp")
-		set_property(SOURCE "${source}" APPEND_STRING PROPERTY PPC_COMPILE_FLAGS
-			" -std=gnu++14 -fexceptions -frtti -DOS_OBJECT_USE_OBJC=0")
-	endforeach ()
 	# The X11 backend's and Cocoa's ppc slices are compiled from this copy as well, so their sources are byproducts of it too
 	set(x11_backend_ppc_sources X11Display.m X11AppMenu.m X11Window.m X11SubWindow.m X11Event.m)
 	list(TRANSFORM x11_backend_ppc_sources PREPEND "${ak_ppc_mirror}/X11.backend/")
@@ -1028,8 +1022,6 @@ if (DARLING_PPC)
 	darling_ppc_merge(X11_backend X11_backend)
 endif ()
 
-set_source_files_properties(DarlingLayout.mm PROPERTIES LANGUAGE CXX COMPILE_FLAGS "-std=c++14 -fexceptions")
-set_source_files_properties(DarlingLayoutCatch.cpp PROPERTIES COMPILE_FLAGS "-std=c++14 -fexceptions")
 
 # Wayland backend. It is used when a compositor is advertised unless the backend is chosen
 # explicitly (see WaylandBackendSelected()); otherwise AppKit falls through to X11.

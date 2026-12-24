@@ -57,6 +57,16 @@ const CFStringRef kCGColorSpaceITUR_2020_sRGBGamma =
         CFSTR("kCGColorSpaceITUR_2020_sRGBGamma");
 const CFStringRef kCGColorSpaceITUR_2100_PQ = CFSTR("kCGColorSpaceITUR_2100_PQ");
 const CFStringRef kCGColorSpaceITUR_2100_HLG = CFSTR("kCGColorSpaceITUR_2100_HLG");
+// Deprecated names, with the values of macOS 26.7.3: those of the spaces that
+// replaced them. Test: tests/coregraphics-colorspace-alias-names.c
+const CFStringRef kCGColorSpaceDisplayP3_PQ_EOTF =
+        CFSTR("kCGColorSpaceDisplayP3_PQ");
+const CFStringRef kCGColorSpaceITUR_2020_HLG =
+        CFSTR("kCGColorSpaceITUR_2100_HLG");
+const CFStringRef kCGColorSpaceITUR_2020_PQ =
+        CFSTR("kCGColorSpaceITUR_2100_PQ");
+const CFStringRef kCGColorSpaceITUR_2020_PQ_EOTF =
+        CFSTR("kCGColorSpaceITUR_2100_PQ");
 const CFStringRef kCGColorSpaceROMMRGB = CFSTR("kCGColorSpaceROMMRGB");
 const CFStringRef kCGColorSpaceDCIP3 = CFSTR("kCGColorSpaceDCIP3");
 const CFStringRef kCGColorSpaceExtendedSRGB =

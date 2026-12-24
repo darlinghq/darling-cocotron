@@ -648,6 +648,26 @@ void CGContextDrawPDFPage(CGContextRef context, CGPDFPageRef page) {
     O2ContextDrawPDFPage((O2ContextRef)context, (O2PDFPageRef)page);
 }
 
+// The media box of the page is mapped onto the rectangle, each axis scaled on its own; the page's rotation is not applied
+// (observed on Mac OS X 10.14.4, i386). A page the document does not have draws nothing.
+void CGContextDrawPDFDocument(CGContextRef context, CGRect rect, CGPDFDocumentRef document, int pageNumber) {
+    CGPDFPageRef page = pageNumber > 0 ? CGPDFDocumentGetPage(document, (size_t) pageNumber) : NULL;
+
+    if (!page)
+        return;
+
+    CGRect box = CGPDFPageGetBoxRect(page, kCGPDFMediaBox);
+
+    if (box.size.width <= 0 || box.size.height <= 0)
+        return;
+    CGContextSaveGState(context);
+    CGContextTranslateCTM(context, rect.origin.x, rect.origin.y);
+    CGContextScaleCTM(context, rect.size.width / box.size.width, rect.size.height / box.size.height);
+    CGContextTranslateCTM(context, -box.origin.x, -box.origin.y);
+    CGContextDrawPDFPage(context, page);
+    CGContextRestoreGState(context);
+}
+
 // Onyx2D draws a page's content stream only, not the appearance of its
 // annotations, so there is no annotation to ask the callback about.
 void CGContextDrawPDFPageWithAnnotations(CGContextRef context, CGPDFPageRef page, CGPDFAnnotationDrawCallbackType callback) {
@@ -902,13 +922,19 @@ void CGContextDrawTiledImage(CGContextRef c, CGRect rect, CGImageRef image)
     // With one sample a pixel, at the same place in every pixel, each pixel belongs to exactly one of two tiles
     // that share an edge. Antialiased edges would leave seams, and painting every touched pixel paints some twice.
     O2ContextSetAntialiasingQuality((O2ContextRef) c, 1);
+    O2ContextSetRepeatedImage((O2ContextRef) c, (O2ImageRef) image);
     for (long row = 0; row < (long) rows; row++) {
+        // A PDF context makes objects for every tile: each row releases its own.
+        // Not @autoreleasepool: the PowerPC slice is built with GCC, which lacks it.
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
         for (long column = 0; column < (long) columns; column++) {
             CGRect tile = CGRectMake(rect.origin.x + (first + column) * width,
                                      rect.origin.y + (bottom + row) * height, width, height);
             CGContextDrawImage(c, tile, image);
         }
+        [pool release];
     }
+    O2ContextSetRepeatedImage((O2ContextRef) c, NULL);
     CGContextRestoreGState(c);
 }
 
@@ -927,9 +953,29 @@ void CGContextShowGlyphsAtPositions(CGContextRef c,
     // they were.
     CGAffineTransform matrix = CGContextGetTextMatrix(c);
     CGPoint saved = CGContextGetTextPosition(c);
-    for (size_t i = 0; i < count; i++) {
-        CGPoint origin = CGPointApplyAffineTransform(positions[i], matrix);
-        CGContextShowGlyphsAtPoint(c, origin.x, origin.y, glyphs + i, 1);
+    if (![(O2Context *) c showsGlyphsAtAdvances]) {
+        for (size_t i = 0; i < count; i++) {
+            CGPoint origin = CGPointApplyAffineTransform(positions[i], matrix);
+            CGContextShowGlyphsAtPoint(c, origin.x, origin.y, glyphs + i, 1);
+        }
+        CGContextSetTextMatrix(c, matrix);
+        CGContextSetTextPosition(c, saved.x, saved.y);
+        return;
+    }
+    // The glyphs are drawn as one run, each advancing to the next one's position: showing a run has a cost of its
+    // own (the paint, the preferences that shape the glyphs) that is large next to the drawing of one glyph.
+    enum { kChunk = 128 };
+    CGSize advances[kChunk];
+    for (size_t first = 0; first < count; first += kChunk) {
+        size_t length = count - first < kChunk ? count - first : kChunk;
+        for (size_t i = 0; i < length; i++) {
+            size_t next = first + i + 1 < count ? first + i + 1 : first + i;
+            advances[i] = CGSizeMake(positions[next].x - positions[first + i].x,
+                                     positions[next].y - positions[first + i].y);
+        }
+        CGPoint origin = CGPointApplyAffineTransform(positions[first], matrix);
+        CGContextSetTextPosition(c, origin.x, origin.y);
+        CGContextShowGlyphsWithAdvances(c, glyphs + first, advances, length);
     }
     CGContextSetTextMatrix(c, matrix);
     CGContextSetTextPosition(c, saved.x, saved.y);

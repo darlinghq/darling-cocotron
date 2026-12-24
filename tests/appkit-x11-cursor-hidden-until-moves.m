@@ -4,8 +4,8 @@
  Licensed under the MIT license, the same as the rest of this project.
 */
 // +[NSCursor setHiddenUntilMouseMoves:YES] on the X11 backend: the cursor comes back when the pointer moves over
-// a window of the application, also when no window accepts mouse-moved events (the default), because the backend
-// then asks the server for the motion itself (X11PointerMotion.h). The pointer is moved with
+// a window of the application, also when no window accepts mouse-moved events (the default), because every
+// window asks the server for the motion. The pointer is moved with
 // CGWarpMouseCursorPosition, which the X11 backend turns into XWarpPointer, so the window gets real MotionNotify
 // events. The hide count is CoreGraphics' (CGCursorIsVisible()): the changes of the cursor between visible and
 // hidden are counted whenever the test looks. Needs an X session; skipped on others. Build without ARC.
