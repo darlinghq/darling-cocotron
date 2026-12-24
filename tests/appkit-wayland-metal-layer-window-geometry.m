@@ -8,6 +8,9 @@
  * tall, for instance) must not enlarge the window: each configure then followed the grown box, and the window grew
  * with every commit until it filled the output.
  *
+ * The frame may include what AppKit adds around the content (the menu strip, which the main window gets once it is
+ * shown), so what must be as asked is the size of the content view, and the frame must not change after that.
+ *
  * The test shows a window with a main menu (shown in the window by default) and a Metal view that reaches 24 points
  * below, 16 points above and 30 points beyond the right edge of the content area, presents frames for a few seconds while the driver
  * (appkit-wayland-metal-layer-window-geometry.sh) focuses the window and moves a pointer over it, and checks that the
@@ -93,7 +96,7 @@ int main(void)
 		}
 		layer.drawableSize = CGSizeMake(510, 400);
 
-		NSSize wanted = [window frame].size;
+		NSSize wanted = root.frame.size;
 		[NSApp activateIgnoringOtherApps: YES];
 		[window makeKeyAndOrderFront: nil];
 		for (int i = 0; i < 10; i++) {
@@ -101,14 +104,17 @@ int main(void)
 			spin(0.1);
 		}
 		NSSize shown = [window frame].size;
-		printf("window %gx%g once shown, %gx%g was asked for\n", shown.width, shown.height, wanted.width, wanted.height);
+		NSSize content = root.frame.size;
+		printf("content %gx%g (frame %gx%g) once shown, %gx%g was asked for\n", content.width, content.height, shown.width,
+		       shown.height, wanted.width, wanted.height);
 		printf("READY\n");
 		fflush(stdout);
 
 		// the driver moves the pointer over the window during this time
 		int failures = 0;
-		if (!NSEqualSizes(shown, wanted)) {
-			printf("FAIL: the window is %gx%g, not the %gx%g it was given\n", shown.width, shown.height, wanted.width, wanted.height);
+		if (!NSEqualSizes(content, wanted)) {
+			printf("FAIL: the content is %gx%g, not the %gx%g it was given\n", content.width, content.height, wanted.width,
+			       wanted.height);
 			failures++;
 		}
 		NSSize largest = shown;
