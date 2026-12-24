@@ -45,10 +45,10 @@ void NSColorInitializeDynamicSystemColors(void);
 // QUIRK: the colors of the System catalog (+controlTextColor, +textColor, +windowBackgroundColor, ... and
 // +colorWithCatalogName:@"System" colorName:...) are shared instances that live as long as the process: every call
 // for a name answers the same object, and an application may keep one without retaining it, as it may keep the named
-// constant colors (NSColor.m). Not documented. Evidence: inference (tier 5, needs maintainer approval): the named
-// constant colors are shared instances on macOS 10.14.4 and 26.7.3 (black-box observation, NSColor.m), and a widely
-// used cross-platform toolkit keeps the pointers these methods return in a static table, filled before main(),
-// without retaining them, which works on macOS only if they are shared. Not yet observed on a Mac.
+// constant colors (NSColor.m). Not documented. Evidence: black-box observation (tier 2) on macOS 26.7.3 (x86_64)
+// and macOS 27.3 (arm64): tests/appkit-color-system-catalog-shared.m passes there, so each call for a name answers
+// the same object, the catalog lookup answers that object too, and objects kept without a retain stay usable after
+// the autorelease pools drain.
 // Test: tests/appkit-color-system-catalog-shared.m
 // A shared color stands for the catalog's entry: when the System color list replaces the color of a name, the next
 // call answers a new shared color, and the old one stays alive for whoever kept it.
