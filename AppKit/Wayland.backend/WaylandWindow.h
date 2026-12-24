@@ -200,6 +200,8 @@ typedef enum {
 - (BOOL) isPopup;
 - (struct wl_proxy *) layerSurface;
 - (BOOL) isPopupWaitingForParent;
+// Shown again as a popup of its parent once the parent is shown again (the parent was hidden, this window was not).
+- (void) waitForParent;
 - (void) ensureMapped;
 // A tool tip window: placed as an ungrabbed popup next to the pointer.
 - (BOOL) isTooltip;
