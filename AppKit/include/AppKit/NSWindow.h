@@ -935,7 +935,10 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
 @end
 
 @interface NSWindow (Darling)
+// Darling's platform window of the window. Darling's own frameworks call -_platformWindow instead, because an
+// application's subclass may define -platformWindow for a purpose of its own.
 - (null_unspecified CGWindow *) platformWindow;
+- (null_unspecified CGWindow *) _platformWindow;
 @end
 
 // Private AppKit compatibility used by older window subclasses.

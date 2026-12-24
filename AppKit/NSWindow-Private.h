@@ -33,7 +33,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // -hasShadow, such as a menu window): drawn by the platform window over the outermost pixels of its backing every time
 // it flushes. size is the window's size in points and scale its backing scale, which gives the line its width.
 - (void) _drawShadowEdgeIntoContext: (O2ContextRef) context size: (CGSize) size scale: (CGFloat) scale;
-- (CGWindow *) platformWindow;
+// The window's platform window, created on first use. AppKit and its backends reach it only through this method:
+// -platformWindow is not part of Apple's API, so an application's NSWindow subclass may define a method of that
+// name for a purpose of its own. Test: tests/appkit-window-subclass-platform-window.m
+- (CGWindow *) _platformWindow;
 - (CGSubWindow *) _createSubWindowWithFrame: (CGRect) frame;
 // Puts the native subwindows of the views (layer-backed views and OpenGL views) in the order of the views, as the
 // window system would draw the views.

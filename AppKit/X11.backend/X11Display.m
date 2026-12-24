@@ -218,7 +218,7 @@ static int errorHandler(Display *display, XErrorEvent *errorEvent) {
 }
 
 - (void) textInputCandidateRectChangedInWindow: (NSWindow *) window {
-    X11Window *platformWindow = (X11Window *) [window platformWindow];
+    X11Window *platformWindow = (X11Window *) [window _platformWindow];
 
     if ([platformWindow isKindOfClass: [X11Window class]])
         [platformWindow updateInputMethodSpot];
@@ -227,7 +227,7 @@ static int errorHandler(Display *display, XErrorEvent *errorEvent) {
 // The file chooser portal names a parent window of an X11 client as "x11:"
 // and the window's id in hexadecimal.
 - (NSString *) portalParentHandleForWindow: (NSWindow *) window {
-    X11Window *platformWindow = (X11Window *) [window platformWindow];
+    X11Window *platformWindow = (X11Window *) [window _platformWindow];
 
     if (![platformWindow isKindOfClass: [X11Window class]])
         return nil;
@@ -337,7 +337,7 @@ static int errorHandler(Display *display, XErrorEvent *errorEvent) {
         if (!nswin && [windows count] > 0)
             nswin = [windows objectAtIndex: 0];
     }
-    X11Window *xwin = (X11Window *) [nswin platformWindow];
+    X11Window *xwin = (X11Window *) [nswin _platformWindow];
     return xwin ? (unsigned long) [xwin windowHandle] : 0;
 }
 
@@ -387,7 +387,7 @@ static int errorHandler(Display *display, XErrorEvent *errorEvent) {
         //
         // this is an ugly hack because we miss FocusOut events sometimes and
         // retaining the window causes it to keep popping back up endlessly even after dismissing it
-        if (lastFocusedWindow && [(X11Window *) [lastFocusedWindow platformWindow] windowHandle] == i)
+        if (lastFocusedWindow && [(X11Window *) [lastFocusedWindow _platformWindow] windowHandle] == i)
             lastFocusedWindow = nil;
         // The server released a grab on a window that became unviewable.
         if (_confinedWindow == i)
@@ -742,7 +742,7 @@ static int errorHandler(Display *display, XErrorEvent *errorEvent) {
     if (![window isKindOfClass: [X11Window class]])
         window = nil;
     NSWindow *keyWindow = [NSApp keyWindow];
-    id keyPlatformWindow = [keyWindow platformWindow];
+    id keyPlatformWindow = [keyWindow _platformWindow];
     if (window != nil && ![window isMenuOrPopup] && keyPlatformWindow != window &&
         [keyPlatformWindow isKindOfClass: [X11Window class]] && [keyPlatformWindow isMapped])
         window = keyPlatformWindow;
@@ -794,7 +794,7 @@ void CGNativeBorderFrameWidthsForStyle(NSUInteger styleMask, CGFloat *top,
     BOOL relativeRequested = NO;
     _CGSNativeConnectionRelativeMouseState(&relativeRequested, NULL);
     if (!relativeRequested && lastFocusedWindow != nil) {
-        X11Window *window = (X11Window *) [lastFocusedWindow platformWindow];
+        X11Window *window = (X11Window *) [lastFocusedWindow _platformWindow];
         if ([window isKindOfClass: [X11Window class]] && [window isMapped] &&
             [window isFullscreen])
             target = [window windowHandle];
