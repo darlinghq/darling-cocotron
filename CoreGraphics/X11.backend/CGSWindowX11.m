@@ -2079,9 +2079,15 @@ static BOOL X11ManagerSupports(Display* display, const char* name)
 
 	CGSWindow* parent = hints->transientFor;
 	if (parent != nil && [parent isKindOfClass: [CGSWindowX11 class]] && ((CGSWindowX11*) parent)->_window != None)
-		XSetTransientForHint(_display, _window, ((CGSWindowX11*) parent)->_window);
+	{
+		_transientForWindow = ((CGSWindowX11*) parent)->_window;
+		XSetTransientForHint(_display, _window, _transientForWindow);
+	}
 	else
+	{
+		_transientForWindow = None;
 		XDeleteProperty(_display, _window, XA_WM_TRANSIENT_FOR);
+	}
 
 	XWMHints wmHints = {0};
 	wmHints.flags = InputHint;

@@ -72,6 +72,8 @@
 	NSString* _menuPath;
 	// Ordering, focus and the window system's state of a toplevel window (see CGSWindow.h).
 	CGSToplevelKind _toplevelKind;
+	// The window this one was made transient for (WM_TRANSIENT_FOR), None if none.
+	Window _transientForWindow;
 	int _toplevelLevel;
 	BOOL _toplevelStacksByLevel;
 	BOOL _wantsInputFocus;       // the focus was asked for before the window was viewable: asked again when it is
