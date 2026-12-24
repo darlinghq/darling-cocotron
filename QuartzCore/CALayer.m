@@ -317,6 +317,20 @@ static char CALayerAnimationEntriesKey;
     return NS_EXTRA(CALayer, self)->_position;
 }
 
+// Asks for the action of a property that is about to change, as -setPosition:
+// does, so that the implicit animation of a hosted layer (or the one its
+// delegate answers with) starts from the value the property has now.
+- (void) _requestImplicitActionForKey: (NSString *) key {
+    CAAnimation *animation = [self animationForKey: key];
+
+    [CATransaction _openImplicitTransactionIfNeeded];
+    if (animation == nil && ![CATransaction disableActions]) {
+        id<CAAction> action = [self actionForKey: key];
+
+        [action runActionForKey: key object: self arguments: nil];
+    }
+}
+
 - (void) setPosition: (CGPoint) value {
     // QUIRK: setting an animatable property to the value it has changes
     // nothing: the delegate and the layer's actions are not asked and no
@@ -768,6 +782,7 @@ static void unuseSurfaceContents(id contents) {
 - (void) setTransform: (CATransform3D) value {
     if (CATransform3DEqualToTransform(NS_EXTRA(CALayer, self)->_transform, value))
         return;
+    [self _requestImplicitActionForKey: @"transform"];
     NS_EXTRA(CALayer, self)->_transform = value;
     [self _startContextTimer];
 }
@@ -789,6 +804,7 @@ static void unuseSurfaceContents(id contents) {
 - (void) setSublayerTransform: (CATransform3D) value {
     if (CATransform3DEqualToTransform(NS_EXTRA(CALayer, self)->_sublayerTransform, value))
         return;
+    [self _requestImplicitActionForKey: @"sublayerTransform"];
     NS_EXTRA(CALayer, self)->_sublayerTransform = value;
     [self _startContextTimer];
 }
@@ -889,6 +905,47 @@ static void unuseSurfaceContents(id contents) {
     if (self != nil)
         [self _setDefaults];
     return self;
+}
+
+static char CALayerModelLayerKey;
+
+// The layer as it appears now: a copy that has the values the running
+// animations give. Its sublayers are not copied.
+// GUESS: nil for a layer that was never part of a hosted tree and has no
+// animations, standing for "not committed yet" in the documentation.
+- (instancetype) presentationLayer {
+    if (NS_EXTRA(CALayer, self)->_context == nil && ![self _hasAnyAnimations])
+        return nil;
+
+    CALayer *copy = [[[[self class] alloc] initWithLayer: self] autorelease];
+    if (copy == nil)
+        return nil;
+    [copy setAnchorPoint: [self anchorPoint]];
+    [copy setPosition: [self position]];
+    [copy setBounds: [self bounds]];
+    [copy setTransform: [self transform]];
+    [copy setSublayerTransform: [self sublayerTransform]];
+    [copy setOpacity: [self opacity]];
+    [copy setHidden: [self isHidden]];
+    [copy setZPosition: [self zPosition]];
+    [copy setCornerRadius: [self cornerRadius]];
+    [copy setBorderWidth: [self borderWidth]];
+    [copy setBorderColor: [self borderColor]];
+    [copy setBackgroundColor: [self backgroundColor]];
+    [copy setMasksToBounds: [self masksToBounds]];
+    [copy setContents: [self contents]];
+    _CALayerApplyAnimations(self, copy, CACurrentMediaTime());
+
+    // Set last: the delegate must not be asked for actions of the copy, and
+    // the pointers are not retained.
+    NS_EXTRA(CALayer, copy)->_delegate = NS_EXTRA(CALayer, self)->_delegate;
+    NS_EXTRA(CALayer, copy)->_superlayer = NS_EXTRA(CALayer, self)->_superlayer;
+    objc_setAssociatedObject(copy, &CALayerModelLayerKey, self, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return copy;
+}
+
+- (instancetype) modelLayer {
+    return objc_getAssociatedObject(self, &CALayerModelLayerKey) ?: self;
 }
 
 + (BOOL) supportsSecureCoding {
@@ -1283,6 +1340,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
 - (void) setBackgroundColor: (CGColorRef) value {
     if (colorsEqual(NS_EXTRA(CALayer, self)->_backgroundColor, value))
         return;
+    [self _requestImplicitActionForKey: @"backgroundColor"];
     replaceColor(&NS_EXTRA(CALayer, self)->_backgroundColor, value);
     [self _startContextTimer];
 }
@@ -1294,6 +1352,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
 - (void) setBorderColor: (CGColorRef) value {
     if (colorsEqual(NS_EXTRA(CALayer, self)->_borderColor, value))
         return;
+    [self _requestImplicitActionForKey: @"borderColor"];
     replaceColor(&NS_EXTRA(CALayer, self)->_borderColor, value);
     [self _startContextTimer];
 }
@@ -1305,6 +1364,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
 - (void) setBorderWidth: (CGFloat) value {
     if (NS_EXTRA(CALayer, self)->_borderWidth == value)
         return;
+    [self _requestImplicitActionForKey: @"borderWidth"];
     NS_EXTRA(CALayer, self)->_borderWidth = value;
     [self _startContextTimer];
 }
@@ -1316,6 +1376,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
 - (void) setCornerRadius: (CGFloat) value {
     if (NS_EXTRA(CALayer, self)->_cornerRadius == value)
         return;
+    [self _requestImplicitActionForKey: @"cornerRadius"];
     NS_EXTRA(CALayer, self)->_cornerRadius = value;
     [self _startContextTimer];
 }
@@ -1568,6 +1629,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
 - (void) setZPosition: (CGFloat) value {
     if (NS_EXTRA(CALayer, self)->_zPosition == value)
         return;
+    [self _requestImplicitActionForKey: @"zPosition"];
     NS_EXTRA(CALayer, self)->_zPosition = value;
     [self _startContextTimer];
 }
@@ -2356,6 +2418,17 @@ static char CALayerUndefinedValuesKey;
         return [NSValue valueWithRect: NS_EXTRA(CALayer, self)->_bounds];
     if ([key isEqualToString: @"frame"])
         return [NSValue valueWithRect: [self frame]];
+    // Colours are objects to key-value coding, transforms NSValues.
+    if ([key isEqualToString: @"backgroundColor"])
+        return (id) NS_EXTRA(CALayer, self)->_backgroundColor;
+    if ([key isEqualToString: @"borderColor"])
+        return (id) NS_EXTRA(CALayer, self)->_borderColor;
+    if ([key isEqualToString: @"shadowColor"])
+        return (id) NS_EXTRA(CALayer, self)->_shadowColor;
+    if ([key isEqualToString: @"transform"])
+        return [NSValue valueWithCATransform3D: NS_EXTRA(CALayer, self)->_transform];
+    if ([key isEqualToString: @"sublayerTransform"])
+        return [NSValue valueWithCATransform3D: NS_EXTRA(CALayer, self)->_sublayerTransform];
 
     return [super valueForKey: key];
 }
@@ -2415,7 +2488,7 @@ static CGFloat *CALayerStructMember(CALayerStructKind kind, NSString *tail, CGRe
 
 // The rotation or scale entries of a transform that a key path like
 // transform.rotation.z or transform.scale.x addresses.
-static BOOL CALayerTransformComponent(NSString *tail, CATransform3D *t, CGFloat *value, BOOL set) {
+BOOL CALayerTransformComponent(NSString *tail, CATransform3D *t, CGFloat *value, BOOL set) {
     CGFloat v = set ? *value : 0;
 
     if ([tail isEqualToString: @"scale"] || [tail isEqualToString: @"scale.x"]) {
