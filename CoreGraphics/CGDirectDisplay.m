@@ -356,11 +356,32 @@ CGError _CGSDisplayGetLogicalOrigin(CGDirectDisplayID display, CGPoint *origin) 
     return kCGErrorSuccess;
 }
 
+// The place of a screen of the given size at the middle of the screen window's content, in the window system's global
+// space, or NO when there is no screen window. The other windows of the process stay windows of the window system, which
+// the process places in the screen's coordinates; this is where its screen is for them: what it centres on its screen is
+// centred on the screen window, and at scale 1 the screen's coordinates are those of the window's content.
+static BOOL copyScreenWindowPlace(CGDirectDisplayID *display, CGSize *size, CGPoint *where) {
+    CGDirectDisplayID screen;
+    CGSize screenSize;
+    CGSWindow *window = copyScreenWindow(&screen, &screenSize);
+    CGRect frame;
+    BOOL known = window != nil && [window getRect: &frame] == kCGSErrorSuccess;
+    [window release];
+    if (!known)
+        return NO;
+    *display = screen;
+    *size = screenSize;
+    *where = CGPointMake(floor(CGRectGetMidX(frame) - screenSize.width / 2), floor(CGRectGetMidY(frame) - screenSize.height / 2));
+    return YES;
+}
+
 CGError _CGSDisplayGetLogicalFrameOffset(CGDirectDisplayID display, CGPoint *offset) {
     CGDirectDisplayID logical;
     CGSize size;
     CGPoint where;
-    if (!copyLogicalScreen(&logical, &size, &where) || logical != display)
+    if (!copyScreenWindowPlace(&logical, &size, &where) && !copyLogicalScreen(&logical, &size, &where))
+        return kCGErrorNoneAvailable;
+    if (logical != display)
         return kCGErrorNoneAvailable;
     BOOL connected;
     NSArray<CGSScreen *> *screens = windowSystemScreens(&connected);

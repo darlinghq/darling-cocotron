@@ -593,7 +593,9 @@ COREGRAPHICS_EXPORT CGError _CGSDisplaySetLogicalSize(CGDirectDisplayID display,
 COREGRAPHICS_EXPORT CGError _CGSDisplayGetLogicalOrigin(CGDirectDisplayID display, CGPoint *origin);
 // The same place for a layer that gives its windows frames with y up (-[CGSWindow setToplevelFrame:], AppKit's frames): the
 // bottom left of the logical screen from the bottom left of the real display, to add to a frame on the logical screen to
-// have it in the window system's space. kCGErrorNoneAvailable, with offset left alone, when the display has no logical screen.
+// have it in the window system's space. With a screen window (_CGSDisplaySetScreenWindow) it is the same for a screen at the
+// middle of that window, where the other windows of the process are placed. kCGErrorNoneAvailable, with offset left alone,
+// when the display has neither.
 COREGRAPHICS_EXPORT CGError _CGSDisplayGetLogicalFrameOffset(CGDirectDisplayID display, CGPoint *offset);
 
 // The state of the keys for all the key codes at once, for the frameworks that report the keyboard to programs that
