@@ -39,6 +39,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSArray *) validationPredicates;
 - (NSArray *) validationWarnings;
 
+- (NSData *) versionHash;
 - (void) setName: (NSString *) value;
 - (void) setOptional: (BOOL) value;
 - (void) setTransient: (BOOL) value;
