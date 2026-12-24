@@ -922,7 +922,7 @@ static void queryWindowList(void* context)
 			[window windowSystemDidExpose: &event->xexpose];
 			break;
 		case ConfigureNotify:
-			[window windowSystemDidConfigure];
+			[window windowSystemDidConfigure: event->xconfigure.serial];
 			break;
 		case FocusIn:
 			if (!toplevel && event->xfocus.mode != NotifyGrab && event->xfocus.mode != NotifyUngrab &&
@@ -1294,6 +1294,11 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 			{
 				// The manager hid, restored or fullscreened the window, whoever asked.
 				[[self _toplevelForNativeWindow: event->xproperty.window] windowSystemStateChanged];
+			}
+			else if (event->xproperty.atom == XInternAtom(_display, "_NET_FRAME_EXTENTS", False))
+			{
+				[[self _toplevelForNativeWindow: event->xproperty.window]
+					windowSystemDidSetFrameExtents: event->xproperty.serial];
 			}
 			break;
 		case MapNotify:
