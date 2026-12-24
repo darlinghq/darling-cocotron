@@ -1109,7 +1109,7 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     WaylandWindow *window = _pointerWindow;
     if (window != nil && !_CGSNativeConnectionPointerLocked() &&
         !(_pressedButtons == 0 && [window isDecorationPoint: _pointerSurfacePoint])) {
-        [self performAfterDispatchTarget: self action: @selector(setCursorEventDeferred:) object: window other: nil];
+        [self performAfterRunLoopPassTarget: self action: @selector(setCursorEventDeferred:) object: window other: nil];
     }
 }
 
@@ -1125,7 +1125,7 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     _pressedButtons = 0;
     [self consumeDragPress];
     if (left != nil && !_CGSNativeConnectionPointerLocked())
-        [self performAfterDispatchTarget: self action: @selector(pointerLeftWindow:) object: left other: nil];
+        [self performAfterRunLoopPassTarget: self action: @selector(pointerLeftWindow:) object: left other: nil];
     _pointerWindow = nil;
     _pendingCursorMotionWindow = nil;
     _pointerEnterSerial = 0;
