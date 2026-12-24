@@ -2765,6 +2765,14 @@ static NSArray *onScreenWindowDescriptions(void) {
 - (void) _setForceActiveControls: (BOOL) flag {
 }
 
+// SPI WKWebView sends to its window when it is resized: AppKit may keep showing a snapshot of the window until the
+// returned block (void (^)(void), declared as id for compilers without blocks) is called. Darling takes no
+// snapshots, so there is no block. macOS 26.7.3 returns nil too for a window that is not in a live resize, shown or
+// not (tests/appkit-window-resize-snapshot-hold.m).
+- (id) _holdResizeSnapshotWithReason: (NSString *) reason {
+    return nil;
+}
+
 - (BOOL) isMainWindow {
     return ([NSApp mainWindow] == self) ? YES : NO;
 }
