@@ -359,9 +359,9 @@ static unsigned char *createClusterRunFlags(CFAttributedStringRef attributedStri
             }
             continue;
         }
-        // A missing glyph for an ignorable character asks for no fallback font. A variation selector does: it can
-        // change which font the whole sequence needs.
-        bool selector = characters[index] >= 0xFE00 && characters[index] <= 0xFE0F;
+        // A missing glyph for an ignorable character asks for no fallback font. The text and emoji variation selectors
+        // do: they can change which font the whole sequence needs (as for U+FE0F on macOS 26.7.3, but not U+FE00).
+        bool selector = characters[index] == 0xFE0E || characters[index] == 0xFE0F;
         if (glyphs[index] == 0 && (selector || !KTIsDefaultIgnorableCharacter(characters[index]))) {
             CFRange cluster = CFStringGetRangeOfComposedCharactersAtIndex(
                     string, range.location + index);
