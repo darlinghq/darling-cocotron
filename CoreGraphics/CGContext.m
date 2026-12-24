@@ -953,9 +953,29 @@ void CGContextShowGlyphsAtPositions(CGContextRef c,
     // they were.
     CGAffineTransform matrix = CGContextGetTextMatrix(c);
     CGPoint saved = CGContextGetTextPosition(c);
-    for (size_t i = 0; i < count; i++) {
-        CGPoint origin = CGPointApplyAffineTransform(positions[i], matrix);
-        CGContextShowGlyphsAtPoint(c, origin.x, origin.y, glyphs + i, 1);
+    if (![(O2Context *) c showsGlyphsAtAdvances]) {
+        for (size_t i = 0; i < count; i++) {
+            CGPoint origin = CGPointApplyAffineTransform(positions[i], matrix);
+            CGContextShowGlyphsAtPoint(c, origin.x, origin.y, glyphs + i, 1);
+        }
+        CGContextSetTextMatrix(c, matrix);
+        CGContextSetTextPosition(c, saved.x, saved.y);
+        return;
+    }
+    // The glyphs are drawn as one run, each advancing to the next one's position: showing a run has a cost of its
+    // own (the paint, the preferences that shape the glyphs) that is large next to the drawing of one glyph.
+    enum { kChunk = 128 };
+    CGSize advances[kChunk];
+    for (size_t first = 0; first < count; first += kChunk) {
+        size_t length = count - first < kChunk ? count - first : kChunk;
+        for (size_t i = 0; i < length; i++) {
+            size_t next = first + i + 1 < count ? first + i + 1 : first + i;
+            advances[i] = CGSizeMake(positions[next].x - positions[first + i].x,
+                                     positions[next].y - positions[first + i].y);
+        }
+        CGPoint origin = CGPointApplyAffineTransform(positions[first], matrix);
+        CGContextSetTextPosition(c, origin.x, origin.y);
+        CGContextShowGlyphsWithAdvances(c, glyphs + first, advances, length);
     }
     CGContextSetTextMatrix(c, matrix);
     CGContextSetTextPosition(c, saved.x, saved.y);
