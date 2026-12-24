@@ -423,7 +423,10 @@ static inline void flushPreviousString(NSRichTextReader *self) {
         // default font and size (dropping bold and italic), and underline,
         // strikethrough and the text color are removed. Paragraph attributes
         // are left alone.
-        [_currentAttributes setObject: [NSFont systemFontOfSize: 0]
+        // Cocoa's default font for rich text is Helvetica 12, not the
+        // system font.
+        [_currentAttributes setObject: [NSFont fontWithName: @"Helvetica"
+                                                       size: 12]
                                forKey: NSFontAttributeName];
         [_currentAttributes removeObjectForKey: NSUnderlineStyleAttributeName];
         [_currentAttributes removeObjectForKey: NSUnderlineColorAttributeName];
