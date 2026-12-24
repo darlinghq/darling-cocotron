@@ -280,8 +280,47 @@ static NSAssetCatalogColor *colorFromRecord(Span record, BOOL dark) {
     return color;
 }
 
+// What the name of an appearance value (APPEARANCEKEYS) says it is for. A variant for the light appearance is
+// preferred over the one for any appearance in light appearances, and the one for any appearance serves the dark
+// ones when there is no dark variant (observed on macOS 26.7.3, test tests/appkit-asset-catalog-appearance.m).
+// Increased contrast variants are not chosen: macOS does not choose them either unless the user increases the
+// contrast, which this reader does not follow yet.
+typedef enum {
+    AppearanceAny,
+    AppearanceLight,
+    AppearanceDark,
+    AppearanceHighContrast,
+} AppearanceClass;
+
+// value -> NSNumber of its AppearanceClass; values that are not listed are for any appearance.
+static void appearanceLeaf(Span key, Span value, void *context) {
+    if (value.length < 2 || key.length == 0)
+        return;
+    NSString *name = [[[NSString alloc] initWithBytes: key.bytes length: key.length encoding: NSUTF8StringEncoding] autorelease];
+    AppearanceClass appearance = AppearanceAny;
+    if ([name rangeOfString: @"Accessibility"].location != NSNotFound ||
+        [name rangeOfString: @"HighContrast"].location != NSNotFound)
+        appearance = AppearanceHighContrast;
+    else if ([name rangeOfString: @"Dark"].location != NSNotFound)
+        appearance = AppearanceDark;
+    else if ([name rangeOfString: @"Aqua"].location != NSNotFound || [name rangeOfString: @"Light"].location != NSNotFound)
+        appearance = AppearanceLight;
+    [(NSMutableDictionary *) context setObject: [NSNumber numberWithInt: appearance]
+                                        forKey: [NSNumber numberWithUnsignedShort: le16(value.bytes)]];
+}
+
+static NSDictionary *appearanceClasses(const BOMStore *bom) {
+    NSMutableDictionary *classes = [NSMutableDictionary dictionary];
+    bomTree(bom, "APPEARANCEKEYS", appearanceLeaf, classes);
+    return classes;
+}
+
+static AppearanceClass appearanceClass(NSDictionary *classes, uint16_t value) {
+    return [[classes objectForKey: [NSNumber numberWithUnsignedShort: value]] intValue];
+}
+
 // name -> NSArray of NSAssetCatalogColor (empty if the file isn't a readable catalog).
-// the default appearance's value first
+// the light appearances' value first
 static NSInteger compareDefaultFirst(id a, id b, void *context) {
     BOOL darkA = ((NSAssetCatalogColor *) a)->dark, darkB = ((NSAssetCatalogColor *) b)->dark;
     return darkA == darkB ? NSOrderedSame : (darkA ? NSOrderedDescending : NSOrderedAscending);
@@ -289,18 +328,12 @@ static NSInteger compareDefaultFirst(id a, id b, void *context) {
 
 // What the leaves of the trees fill in while the catalog's colors are read.
 struct ColorParse {
-    NSMutableSet *darkAppearances;
+    NSDictionary *appearances;
     NSMutableDictionary *byIdentifier;
-    NSMutableDictionary *gamuts;
+    NSMutableDictionary *ranks;
     NSMutableDictionary *colors;
     long appearanceSlot, identifierSlot, gamutSlot;
 };
-
-static void darkAppearanceLeaf(Span key, Span value, void *context) {
-    struct ColorParse *p = context;
-    if (value.length >= 2 && key.length >= 4 && memmem(key.bytes, key.length, "Dark", 4) != NULL)
-        [p->darkAppearances addObject: [NSNumber numberWithUnsignedShort: le16(value.bytes)]];
-}
 
 static void colorRenditionLeaf(Span key, Span value, void *context) {
     struct ColorParse *p = context;
@@ -311,8 +344,12 @@ static void colorRenditionLeaf(Span key, Span value, void *context) {
     Span record;
     if (!spanFrom(value, RenditionHeaderSize + (size_t) le32(value.bytes + 168), &record))
         return;
-    BOOL dark = p->appearanceSlot >= 0 && (size_t) p->appearanceSlot < slots &&
-                [p->darkAppearances containsObject: [NSNumber numberWithUnsignedShort: le16(key.bytes + 2 * p->appearanceSlot)]];
+    AppearanceClass appearance = AppearanceAny;
+    if (p->appearanceSlot >= 0 && (size_t) p->appearanceSlot < slots)
+        appearance = appearanceClass(p->appearances, le16(key.bytes + 2 * p->appearanceSlot));
+    if (appearance == AppearanceHighContrast)
+        return;
+    BOOL dark = appearance == AppearanceDark;
     NSAssetCatalogColor *color = colorFromRecord(record, dark);
     if (color == nil)
         return;
@@ -323,18 +360,20 @@ static void colorRenditionLeaf(Span key, Span value, void *context) {
         values = [NSMutableArray array];
         [p->byIdentifier setObject: values forKey: identifier];
     }
+    // Of the values for one of the two, the light appearance's own before any's, then the standard gamut.
+    unsigned rank = (appearance == AppearanceAny ? 0x10000 : 0) + gamut;
     NSNumber *variant = [NSNumber numberWithUnsignedLong: (unsigned long) [identifier unsignedShortValue] * 2 + dark];
     for (NSUInteger i = 0; i < [values count]; i++) {
         if (((NSAssetCatalogColor *) [values objectAtIndex: i])->dark != dark)
             continue;
-        if (gamut < [[p->gamuts objectForKey: variant] unsignedShortValue]) {
+        if (rank < [[p->ranks objectForKey: variant] unsignedIntValue]) {
             [values replaceObjectAtIndex: i withObject: color];
-            [p->gamuts setObject: [NSNumber numberWithUnsignedShort: gamut] forKey: variant];
+            [p->ranks setObject: [NSNumber numberWithUnsignedInt: rank] forKey: variant];
         }
         return;
     }
     [values addObject: color];
-    [p->gamuts setObject: [NSNumber numberWithUnsignedShort: gamut] forKey: variant];
+    [p->ranks setObject: [NSNumber numberWithUnsignedInt: rank] forKey: variant];
 }
 
 static void colorFacetLeaf(Span key, Span value, void *context) {
@@ -380,16 +419,10 @@ static NSDictionary *parseCatalogColors(NSData *data) {
     if (identifierSlot < 0)
         return colors;
 
-    NSMutableSet *darkAppearances = [NSMutableSet set];
-    struct ColorParse parse = {darkAppearances, nil, nil, colors, appearanceSlot, identifierSlot, gamutSlot};
-    bomTree(&bom, "APPEARANCEKEYS", darkAppearanceLeaf, &parse);
-
-    // identifier -> [default appearance value, dark value]; where a catalog has several gamut variants of
-    // one appearance the standard gamut wins.
-    NSMutableDictionary *byIdentifier = [NSMutableDictionary dictionary];
-    NSMutableDictionary *gamuts = [NSMutableDictionary dictionary];
-    parse.byIdentifier = byIdentifier;
-    parse.gamuts = gamuts;
+    // identifier -> [light value, dark value]; where a catalog has several gamut variants of one appearance the
+    // standard gamut wins.
+    struct ColorParse parse = {appearanceClasses(&bom), [NSMutableDictionary dictionary], [NSMutableDictionary dictionary],
+                               colors, appearanceSlot, identifierSlot, gamutSlot};
     bomTree(&bom, "RENDITIONS", colorRenditionLeaf, &parse);
 
     bomTree(&bom, "FACETKEYS", colorFacetLeaf, &parse);
@@ -1022,6 +1055,38 @@ static BOOL svgViewBoxSize(NSData *svg, NSSize *size) {
     return image;
 }
 
+- (NSDictionary *) _appearanceClasses {
+    BOMStore bom;
+    if (_data == nil || !bomOpen((Span) { [_data bytes], [_data length] }, &bom))
+        return [NSDictionary dictionary];
+    return appearanceClasses(&bom);
+}
+
+// Of the renditions, one for each variant (the key without the appearance and the display gamut, and the pixel
+// format), with the standard gamut if there is one; ordered by scale.
+- (NSArray *) _variantsOf: (NSArray *) renditions format: (const KeyFormat *) format {
+    NSMutableDictionary *chosen = [NSMutableDictionary dictionary];
+    for (NSAssetCatalogRendition *rendition in renditions) {
+        uint32_t pixelFormat = le32(rendition->value.bytes + 24);
+        NSMutableData *variant = [NSMutableData dataWithBytes: rendition->key.bytes length: rendition->key.length];
+        uint16_t zero = 0;
+        for (unsigned attribute = 0; attribute < 32; attribute++) {
+            long slot = format->slots[attribute];
+            if ((attribute == AttributeAppearance || attribute == AttributeDisplayGamut) && slot >= 0 &&
+                (size_t) slot < [variant length] / 2)
+                [variant replaceBytesInRange: NSMakeRange(2 * slot, 2) withBytes: &zero];
+        }
+        [variant appendBytes: &pixelFormat length: sizeof(pixelFormat)];
+        NSAssetCatalogRendition *previous = [chosen objectForKey: variant];
+        if (previous == nil || keyAttribute(format, rendition->key, AttributeDisplayGamut) <
+                                       keyAttribute(format, previous->key, AttributeDisplayGamut))
+            [chosen setObject: rendition forKey: variant];
+    }
+    NSMutableArray *ordered = [NSMutableArray arrayWithArray: [chosen allValues]];
+    [ordered sortUsingFunction: compareRenditionSizes context: NULL];
+    return ordered;
+}
+
 - (NSImage *) imageNamed: (NSString *) name {
     KeyFormat format;
     if (name == nil || ![self _keyFormat: &format])
@@ -1034,10 +1099,12 @@ static BOOL svgViewBoxSize(NSData *svg, NSSize *size) {
         NSNumber *identifier = [_identifiers objectForKey: name];
         NSArray *renditions = identifier ? [_renditions objectForKey: identifier] : nil;
 
-        // For each variant (the key without the appearance and the display
-        // gamut), the rendition of the default appearance and the standard
-        // gamut if there is one.
-        NSMutableDictionary *chosen = [NSMutableDictionary dictionary];
+        // The renditions for the light appearances and for the dark ones: each takes the ones made for it, and
+        // the ones for any appearance when there are none. macOS chooses the appearance before the scale.
+        NSDictionary *classes = [self _appearanceClasses];
+        NSMutableArray *ofClass[AppearanceHighContrast + 1];
+        for (int i = 0; i <= AppearanceHighContrast; i++)
+            ofClass[i] = [NSMutableArray array];
         for (NSAssetCatalogRendition *rendition in renditions) {
             uint32_t pixelFormat = le32(rendition->value.bytes + 24);
             uint16_t layout = le16(rendition->value.bytes + 36);
@@ -1045,40 +1112,33 @@ static BOOL svgViewBoxSize(NSData *svg, NSSize *size) {
                 (bytesPerPixel(pixelFormat) == 0 && pixelFormat != PixelFormatPDF && pixelFormat != PixelFormatSVG &&
                  pixelFormat != PixelFormatJPEG))
                 continue;
-            NSMutableData *variant = [NSMutableData dataWithBytes: rendition->key.bytes length: rendition->key.length];
-            uint16_t zero = 0;
-            for (unsigned attribute = 0; attribute < 32; attribute++) {
-                long slot = format.slots[attribute];
-                if ((attribute == AttributeAppearance || attribute == AttributeDisplayGamut) && slot >= 0 &&
-                    (size_t) slot < [variant length] / 2)
-                    [variant replaceBytesInRange: NSMakeRange(2 * slot, 2) withBytes: &zero];
-            }
-            [variant appendBytes: &pixelFormat length: sizeof(pixelFormat)];
-            NSAssetCatalogRendition *previous = [chosen objectForKey: variant];
-            unsigned rank = keyAttribute(&format, rendition->key, AttributeAppearance) * 2 +
-                            (keyAttribute(&format, rendition->key, AttributeDisplayGamut) != 0);
-            if (previous == nil ||
-                rank < keyAttribute(&format, previous->key, AttributeAppearance) * 2 +
-                               (keyAttribute(&format, previous->key, AttributeDisplayGamut) != 0))
-                [chosen setObject: rendition forKey: variant];
+            [ofClass[appearanceClass(classes, keyAttribute(&format, rendition->key, AttributeAppearance))]
+                    addObject: rendition];
         }
-
-        NSMutableArray *ordered = [NSMutableArray arrayWithArray: [chosen allValues]];
-        [ordered sortUsingFunction: compareRenditionSizes context: NULL];
+        NSArray *light = [ofClass[AppearanceLight] count] ? ofClass[AppearanceLight] : ofClass[AppearanceAny];
+        NSArray *dark = [ofClass[AppearanceDark] count] ? ofClass[AppearanceDark] : ofClass[AppearanceAny];
+        if ([light count] == 0)
+            light = [dark count] ? dark : ofClass[AppearanceHighContrast];
+        if ([dark count] == 0)
+            dark = light;
 
         NSImage *image = nil;
         BOOL template = NO;
-        for (NSAssetCatalogRendition *rendition in ordered) {
-            NSImageRep *rep = [self _representation: rendition format: &format];
-            if (rep == nil)
-                continue;
-            if (image == nil)
-                image = [[[NSImage alloc] initWithSize: [rep size]] autorelease];
-            [image addRepresentation: rep];
-            uint32_t pixelFormat = le32(rendition->value.bytes + 24);
-            if ((bytesPerPixel(pixelFormat) != 0 || pixelFormat == PixelFormatSVG) &&
-                ((le32(rendition->value.bytes + 8) >> 3) & 3) == 1)
-                template = YES;
+        for (int appearance = 0; appearance < (dark == light ? 1 : 2); appearance++) {
+            for (NSAssetCatalogRendition *rendition in [self _variantsOf: appearance ? dark : light format: &format]) {
+                NSImageRep *rep = [self _representation: rendition format: &format];
+                if (rep == nil)
+                    continue;
+                if (dark != light)
+                    [rep _setCatalogDarkAppearance: appearance != 0];
+                if (image == nil)
+                    image = [[[NSImage alloc] initWithSize: [rep size]] autorelease];
+                [image addRepresentation: rep];
+                uint32_t pixelFormat = le32(rendition->value.bytes + 24);
+                if ((bytesPerPixel(pixelFormat) != 0 || pixelFormat == PixelFormatSVG) &&
+                    ((le32(rendition->value.bytes + 8) >> 3) & 3) == 1)
+                    template = YES;
+            }
         }
         [image setTemplate: template];
         return image;
