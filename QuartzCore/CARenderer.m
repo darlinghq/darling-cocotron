@@ -89,6 +89,10 @@ NS_EXTRA_SYNTHESIZE_RETAIN(CARenderer, layer, _rootLayer, CALayer *, layer, setL
     NS_EXTRA(CARenderer, self)->_clearsToTransparent = value;
 }
 
+- (void) _setCompositesOnly: (BOOL) value {
+    NS_EXTRA(CARenderer, self)->_compositesOnly = value;
+}
+
 - (void) _setBackdropImage: (CGImageRef) image {
     if (image != NULL)
         CGImageRetain(image);
@@ -3070,11 +3074,13 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
 }
 
 - (void) render {
-    [NS_EXTRA(CARenderer, self)->_rootLayer layoutIfNeeded];
-    displayLayerTreeIfNeeded(NS_EXTRA(CARenderer, self)->_rootLayer, CATransform3DIdentity,
-                             NS_EXTRA(CARenderer, self)->_bounds,
-                             timeOfSuperlayer(NS_EXTRA(CARenderer, self)->_rootLayer,
-                                              CACurrentMediaTime()));
+    if (!NS_EXTRA(CARenderer, self)->_compositesOnly) {
+        [NS_EXTRA(CARenderer, self)->_rootLayer layoutIfNeeded];
+        displayLayerTreeIfNeeded(NS_EXTRA(CARenderer, self)->_rootLayer, CATransform3DIdentity,
+                                 NS_EXTRA(CARenderer, self)->_bounds,
+                                 timeOfSuperlayer(NS_EXTRA(CARenderer, self)->_rootLayer,
+                                                  CACurrentMediaTime()));
+    }
 
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();

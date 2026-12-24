@@ -506,11 +506,22 @@ static BOOL layerTreeNeedsAnotherFrame(CALayer *layer) {
     return NO;
 }
 
+// -[CAMetalLayer nextDrawable] on the main thread runs this to get a drawable back, in the
+// middle of whatever the caller is doing (often its own -displayLayer: or a frame of a
+// renderer that is not reentrant). On macOS the call only waits: it never lays out or
+// displays layers, so no delegate is called back from inside it. The pass therefore only
+// composites the tree as it is; the layers that need display are displayed by the next
+// regular pass.
 - (BOOL) renderPendingPresents {
     if (_renderInProgress || ![NSThread isMainThread])
         return NO;
 
-    [self render];
+    [_renderer _setCompositesOnly: YES];
+    @try {
+        [self render];
+    } @finally {
+        [_renderer _setCompositesOnly: NO];
+    }
     [self flush];
     return YES;
 }
