@@ -354,6 +354,10 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
 
 @end
 
+@interface CALayer (CALayerRender)
+- (void) renderInContext: (CGContextRef) context;
+@end
+
 // NSNull in an actions dictionary disables the action for its key.
 @interface NSNull (CAActionAdditions) <CAAction>
 @end
