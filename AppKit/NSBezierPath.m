@@ -1445,21 +1445,29 @@ static CGPathRef focusRingPathForBezierPath(NSBezierPath *self) {
     }
 }
 
+// The clip is the area the path encloses by its winding rule, as for -fill.
+// Test: tests/appkit-bezierpath-clip-winding-rule.m
+static void clipToPath(NSBezierPath *path, CGContextRef context) {
+    _addPathToContext(path, context);
+    if ([path windingRule] == NSEvenOddWindingRule)
+        CGContextEOClip(context);
+    else
+        CGContextClip(context);
+}
+
 - (void) addClip {
     CGContextRef context = [[NSGraphicsContext currentContext] graphicsPort];
 
     if (CGContextIsPathEmpty(context))
         CGContextBeginPath(context);
-    _addPathToContext(self, context);
-    CGContextClip(context);
+    clipToPath(self, context);
 }
 
 - (void) setClip {
     CGContextRef context = [[NSGraphicsContext currentContext] graphicsPort];
 
     CGContextBeginPath(context);
-    _addPathToContext(self, context);
-    CGContextClip(context);
+    clipToPath(self, context);
 }
 
 - (NSString *) description {
