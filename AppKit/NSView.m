@@ -4156,6 +4156,19 @@ static NSView *viewBeingPrinted = nil;
 // QUIRK: AppKit does not make the bitmap the contents of a layer from an overridden -makeBackingLayer either, which is
 // not documented. Evidence: black-box probe on macOS 10.14.4 and 26.7.3 (tier 2), the same on both.
 // Test: tests/appkit-layer-contents-ownership.m (the custom backing layer case)
+// Whether the view is displayed by its -displayLayer:. A layer-backed view is its layer's delegate, and a view class
+// that implements the CALayerDelegate method -displayLayer: (NSView itself does not) displays its layer there instead
+// of in -drawRect:. For the backing layer AppKit made, -updateLayer still comes first when -wantsUpdateLayer is YES;
+// a layer from an overridden -makeBackingLayer goes to -displayLayer: either way.
+// Test: tests/appkit-view-display-layer.m (macOS 27.3 arm64 shows the same calls)
+- (BOOL) _displaysThroughDisplayLayer {
+    if (_layer == nil || ![self respondsToSelector: @selector(displayLayer:)])
+        return NO;
+    if ([_layer isKindOfClass: [NSViewBackingLayer class]])
+        return ![self wantsUpdateLayer];
+    return YES;
+}
+
 - (BOOL) _viewDrawingBecomesLayerContents {
     return _layer != nil && [_layer isKindOfClass: [NSViewBackingLayer class]] && ![self wantsUpdateLayer];
 }
@@ -4540,7 +4553,21 @@ display_subviews:
                 viewBeingPrinted == nil && _layer != nil &&
                 ![NSGraphicsContext inQuartzDebugMode] && !NSShowAllViews;
 
-        if (canSkipBitmapContext && [self wantsUpdateLayer]) {
+        if (canSkipBitmapContext && [self _displaysThroughDisplayLayer]) {
+            // The view sets its layer's contents itself. A layer of its own with the Never redraw policy (the default
+            // for one) is not redisplayed when the view is.
+            shouldFlush = YES;
+            if ([_layer isKindOfClass: [NSViewBackingLayer class]] ||
+                [self layerContentsRedrawPolicy] != NSViewLayerContentsRedrawNever) {
+                NSAppearance *previousAppearance =
+                        NSAppearanceBeginCurrentDrawing([self effectiveAppearance]);
+                @try {
+                    [(id) self displayLayer: _layer];
+                } @finally {
+                    NSAppearanceEndCurrentDrawing(previousAppearance);
+                }
+            }
+        } else if (canSkipBitmapContext && [self wantsUpdateLayer]) {
             // Layer-updating views populate their layer in -updateLayer and
             // never draw into a backing bitmap context.
             shouldFlush = YES;
