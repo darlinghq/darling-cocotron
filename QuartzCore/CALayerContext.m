@@ -360,10 +360,37 @@ static BOOL drawableSizes(CGSubWindow *subwindow, CGSize size, GLint *width,
                  pixelsWidth: pixelWidth
                 pixelsHeight: pixelHeight
                  topRowFirst: NO];
+        [self _captureBackdropPixelsWithHeight: pixelHeight];
     } @finally {
         if (previous != _glContext)
             CGLSetCurrentContext(previous);
     }
+}
+
+// Reads back, from the frame just drawn, what the subwindows above this one show over it (see
+// -[CGSubWindow backdropCaptureRect]).
+- (void) _captureBackdropPixelsWithHeight: (GLsizei) pixelHeight {
+    CGRect rect = [_subwindow backdropCaptureRect];
+    if (CGRectIsNull(rect) || CGRectIsEmpty(rect))
+        return;
+    size_t width = (size_t) rect.size.width, height = (size_t) rect.size.height;
+    size_t bytesPerRow = width * 4;
+    uint8_t *pixels = malloc(bytesPerRow * height);
+    uint8_t *row = malloc(bytesPerRow);
+    if (pixels != NULL && row != NULL) {
+        glPixelStorei(GL_PACK_ALIGNMENT, 4);
+        glReadPixels((GLint) rect.origin.x, pixelHeight - (GLint) CGRectGetMaxY(rect), (GLsizei) width,
+                     (GLsizei) height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+        // GL gives the bottom row first.
+        for (size_t top = 0, bottom = height - 1; top < bottom; top++, bottom--) {
+            memcpy(row, pixels + top * bytesPerRow, bytesPerRow);
+            memcpy(pixels + top * bytesPerRow, pixels + bottom * bytesPerRow, bytesPerRow);
+            memcpy(pixels + bottom * bytesPerRow, row, bytesPerRow);
+        }
+        [_subwindow setBackdropPixels: pixels bytesPerRow: bytesPerRow inRect: rect];
+    }
+    free(row);
+    free(pixels);
 }
 
 - (void) _drawLayerTree: (CALayer *) layer
