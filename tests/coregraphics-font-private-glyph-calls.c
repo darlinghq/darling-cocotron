@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Lubos Dolezel
+// Copyright (C) 2026 Georgii Dryndin (zitaker)
 //
 // QUIRK test: the private CGFontGetGlyphsForUnichars and CGFontGetGlyphPath. Neither is documented by Apple; what
 // is checked is what was observed on macOS 15.8.3 (Intel) with Helvetica, Menlo and Times New Roman, reported on
