@@ -70,6 +70,9 @@ int main(void) {
         // The sub-entity's copy of an element stays when the model comes into use, and takes the source's changes.
         NSAttributeDescription *kept = [[(NSCompositeAttributeDescription *) [child propertiesByName][@"composite"] elements] firstObject];
         [element setDefaultValue: @"changed"];
+        // a model in use is immutable: what is changed below is copied before
+        NSCompositeAttributeDescription *spare = [[composite copy] autorelease];
+        NSDerivedAttributeDescription *spareDerived = [[derived copy] autorelease];
         NSPersistentStoreCoordinator *coordinator = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: model] autorelease];
         NSError *error = nil;
         // macOS takes composite attributes in a SQLite store only; Darling's SQLite store does not take them yet
@@ -80,11 +83,15 @@ int main(void) {
                                                   URL: url options: nil error: &error] != nil);
         CHECK([[(NSCompositeAttributeDescription *) [child propertiesByName][@"composite"] elements] firstObject] == kept);
         CHECK([[kept name] isEqual: @"element"] && [[kept defaultValue] isEqual: @"changed"]);
+        NSAttributeDescription *now = [[(NSCompositeAttributeDescription *) [child propertiesByName][@"composite"] elements] firstObject];
+        if (now != kept || ![[kept defaultValue] isEqual: @"changed"])   // what macOS does instead is to be seen
+            NSLog(@"element: same object %d, kept %@=%@, now %@=%@", now == kept, [kept name], [kept defaultValue],
+                  [now name], [now defaultValue]);
 
         // A decoded value of another class is left out.
-        [composite setElements: (NSArray *) @[@"wrong"]];
-        [derived setDerivationExpression: (NSExpression *) @"wrong"];
-        NSData *bad = [NSKeyedArchiver archivedDataWithRootObject: @[composite, derived] requiringSecureCoding: NO error: NULL];
+        [spare setElements: (NSArray *) @[@"wrong"]];
+        [spareDerived setDerivationExpression: (NSExpression *) @"wrong"];
+        NSData *bad = [NSKeyedArchiver archivedDataWithRootObject: @[spare, spareDerived] requiringSecureCoding: NO error: NULL];
         NSArray *read = [NSKeyedUnarchiver unarchiveObjectWithData: bad];
         CHECK([read count] == 2 && [read[0] elements] == nil && [read[1] derivationExpression] == nil);
     }

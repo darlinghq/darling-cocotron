@@ -37,7 +37,8 @@ COREDATA_EXPORT NSString *const NSValidationValueErrorKey;
     BOOL _awaitsInsert; // made without a context: each insertObject: sends awakeFromInsert (macOS 26.7.3)
     NSDictionary *_committedValues;
     NSMutableDictionary *_changedValues;
-    NSMutableDictionary *_primitiveBefore; // relationships between willChange and didChange
+    NSCountedSet *_openPairs; // relationships between willChange and didChange, once per open pair
+    NSMutableDictionary *_primitiveBefore; // what one of them held before its first primitive set
     void *_observationInfo;
 }
 
