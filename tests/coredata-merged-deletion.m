@@ -259,6 +259,8 @@ static void reinserted(NSString *type, BOOL ownDeletion) {
     [first undo];
     saveAndMerge(first, second);
     BOOL deleted = [theirs isDeleted];
+    // a store without versions cannot tell the new row from the one deleted here, so a deletion of its own stays
+    BOOL back = !ownDeletion || [type isEqual: NSSQLiteStoreType];
     [theirChild setValue: @"changed" forKey: @"name"];
     BOOL saved = save(second, "save after a deletion that was undone");
     NSPersistentStoreCoordinator *reading = coordinator;
@@ -274,10 +276,10 @@ static void reinserted(NSString *type, BOOL ownDeletion) {
            [type UTF8String], ownDeletion, deleted, saved,
            [[[[rows valueForKey: @"name"] componentsJoinedByString: @","] description] UTF8String], [owned UTF8String]);
     if ([[NSFileManager defaultManager] fileExistsAtPath: @"/Volumes/SystemRoot"]) {
-        CHECK(!deleted);
+        CHECK(deleted == !back);
         CHECK(saved);
-        CHECK([[rows valueForKey: @"name"] isEqual: (@[@"changed", @"gone"])]);
-        CHECK([owned isEqual: @"gone"]);
+        CHECK([[rows valueForKey: @"name"] isEqual: back ? (@[@"changed", @"gone"]) : (@[@"changed"])]);
+        CHECK(back ? [owned isEqual: @"gone"] : owned == nil);
     }
     [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
 }
@@ -313,6 +315,29 @@ static void failedSave(void) {
     CHECK(save(context, "save after the failed ones"));
     CHECK([storedNames(coordinator, NSXMLStoreType, url) isEqual: (@[@"doomed", @"good", @"kept"])]);
     [files removeItemAtURL: url error: NULL];
+}
+
+// the other context's insertion is merged only after this one has read the object and deleted it: the deletion stays
+static void lateMerge(NSString *type) {
+    NSURL *url = [NSURL fileURLWithPath: [NSTemporaryDirectory() stringByAppendingPathComponent:
+        [NSString stringWithFormat: @"cd-late-merge-%d-%@", getpid(), type]]];
+    [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
+    NSPersistentStoreCoordinator *coordinator = coordinatorFor(type, url);
+    NSManagedObjectContext *first = contextOn(coordinator), *second = contextOn(coordinator);
+    NSManagedObject *made = insert(first, @"new");
+    __block NSNotification *queued = nil;
+    id observer = [[NSNotificationCenter defaultCenter] addObserverForName: NSManagedObjectContextDidSaveNotification
+        object: first queue: nil usingBlock: ^(NSNotification *note) { queued = [note retain]; }];
+    CHECK(save(first, "insert"));
+    [[NSNotificationCenter defaultCenter] removeObserver: observer];
+    NSManagedObject *seen = [second objectWithID: [made objectID]];
+    CHECK([[seen valueForKey: @"name"] isEqual: @"new"]);
+    [second deleteObject: seen];
+    [second mergeChangesFromContextDidSaveNotification: [queued autorelease]];
+    CHECK([seen isDeleted]);
+    CHECK(save(second, "delete after a late merge"));
+    CHECK([storedNames(coordinator, type, url) count] == 0);
+    [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
 }
 
 // an update of what another context deleted and saved, without a merge: the error policy refuses it in every store;
@@ -360,6 +385,7 @@ int main(void) {
             updateOfDeleted(type, YES);
             reinserted(type, NO);
             reinserted(type, YES);
+            lateMerge(type);
         }
     }
     printf(failures == 0 ? "PASS\n" : "FAIL\n");

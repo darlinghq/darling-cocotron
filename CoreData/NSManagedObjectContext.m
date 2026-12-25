@@ -456,6 +456,7 @@ static NSDictionary *batchDeleteRefusal(NSEntityDescription *entity, BOOL subent
     [_name release];
     [_pendingRefreshed release];
     [_snapshotObjects release];
+    [_deletedByMerge release];
     [_undoManager removeAllActionsWithTarget: _undoTarget];
     [_undoManager release];
     [_undoTarget release];
@@ -565,12 +566,18 @@ static NSDictionary *batchDeleteRefusal(NSEntityDescription *entity, BOOL subent
             NSManagedObject *held = [self objectRegisteredForID:objectID];
             NSManagedObject *object = held ?: [self objectWithID:objectID];
             if (held && stored && ![_insertedObjects containsObject:held]) {
-                if ([_deletedObjects containsObject:held])
-                    [self _takeBackDeletionOf:held];
-                else
+                NSPersistentStore *store = [[held objectID] persistentStore];
+                if (![_deletedObjects containsObject:held])
                     [held _mergeCommittedValues];
+                // taken back only if it is known to be another row than the one deleted here: by its version, or, in a
+                // store without versions, because a merge told of the deletion
+                else if ([store isKindOfClass:[NSSQLitePersistentStore class]]
+                        ? [(NSSQLitePersistentStore *) store _versionForObjectID:[held objectID]] != [held _storeVersion]
+                        : [_deletedByMerge containsObject:held])
+                    [self _takeBackDeletionOf:held];
             }
-            [_pendingInserted addObject:object];
+            if (![_deletedObjects containsObject:object])
+                [_pendingInserted addObject:object];
         }
     } @finally { _mergingChanges = NO; }
     NSMutableArray *deleted = [NSMutableArray array];
@@ -584,8 +591,12 @@ static NSDictionary *batchDeleteRefusal(NSEntityDescription *entity, BOOL subent
     @try {
         for (NSManagedObjectID *objectID in [identifiers objectForKey:NSDeletedObjectsKey]) {
             NSManagedObject *object = [self objectRegisteredForID:objectID];
-            if (object && ![_deletedObjects containsObject:object])
+            if (object && ![_deletedObjects containsObject:object]) {
                 [self _markDeleted:object];
+                if (_deletedByMerge == nil)
+                    _deletedByMerge = [[NSMutableSet alloc] init];
+                [_deletedByMerge addObject:object];
+            }
         }
     } @finally { _mergingChanges = NO; }
     [self processPendingChanges];
@@ -1042,6 +1053,7 @@ static void takeSnapshot(void *argument) {
     for (NSManagedObject *object in _snapshotObjects)
         [object _takeSnapshotEvents];
     [_snapshotObjects removeAllObjects];
+    [_deletedByMerge removeAllObjects];
     _hasChanges = NO;
     [_undoManager removeAllActions];
 
@@ -1792,6 +1804,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
 
 - (void) _markDeleted: (NSManagedObject *) object {
     [_deletedObjects addObject:object];
+    [_deletedByMerge removeObject:object];
     [_pendingDeleted addObject:object];
     [_pendingUpdated removeObject:object];
     [object _setInserted:[_insertedObjects containsObject:object] updated:NO deleted:YES];
