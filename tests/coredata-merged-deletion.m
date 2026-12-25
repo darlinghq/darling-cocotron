@@ -259,8 +259,8 @@ static void reinserted(NSString *type, BOOL ownDeletion) {
     [first undo];
     saveAndMerge(first, second);
     BOOL deleted = [theirs isDeleted];
-    // a store without versions cannot tell the new row from the one deleted here, so a deletion of its own stays
-    BOOL back = !ownDeletion || [type isEqual: NSSQLiteStoreType];
+    // a deletion of its own stays, and deletes the new row
+    BOOL back = !ownDeletion;
     [theirChild setValue: @"changed" forKey: @"name"];
     BOOL saved = save(second, "save after a deletion that was undone");
     NSPersistentStoreCoordinator *reading = coordinator;
@@ -310,11 +310,46 @@ static void failedSave(void) {
     [request setSortDescriptors: @[[NSSortDescriptor sortDescriptorWithKey: @"name" ascending: YES]]];
     NSArray *held = [[contextOn(coordinator) executeFetchRequest: request error: NULL] valueForKey: @"name"];
     printf("OPEN after failed saves the store holds %s\n", [[held componentsJoinedByString: @","] UTF8String]);
-    CHECK([held isEqual: (@[@"doomed", @"kept"])]);
+    // macOS keeps the abandoned changes in the store and writes them with the next save
+    BOOL onDarling = [files fileExistsAtPath: @"/Volumes/SystemRoot"];
+    if (onDarling)
+        CHECK([held isEqual: (@[@"doomed", @"kept"])]);
     insert(context, @"good");
     CHECK(save(context, "save after the failed ones"));
-    CHECK([storedNames(coordinator, NSXMLStoreType, url) isEqual: (@[@"doomed", @"good", @"kept"])]);
+    if (onDarling)
+        CHECK([storedNames(coordinator, NSXMLStoreType, url) isEqual: (@[@"doomed", @"good", @"kept"])]);
     [files removeItemAtURL: url error: NULL];
+}
+
+// writer, main context, worker: the main one deletes, saves to the writer, undoes and saves again, so the store's row
+// never changes; the worker, which merged both, has the object again
+static void undoneAbove(NSString *type) {
+    NSURL *url = [NSURL fileURLWithPath: [NSTemporaryDirectory() stringByAppendingPathComponent:
+        [NSString stringWithFormat: @"cd-undone-above-%d-%@", getpid(), type]]];
+    [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
+    NSPersistentStoreCoordinator *coordinator = coordinatorFor(type, url);
+    NSManagedObjectContext *writer = contextOn(coordinator);
+    NSManagedObjectContext *mainContext = [[[NSManagedObjectContext alloc] initWithConcurrencyType: NSMainQueueConcurrencyType] autorelease];
+    NSManagedObjectContext *worker = [[[NSManagedObjectContext alloc] initWithConcurrencyType: NSMainQueueConcurrencyType] autorelease];
+    [mainContext setParentContext: writer];
+    [worker setParentContext: mainContext];
+    NSManagedObject *gone = insert(writer, @"gone"), *kept = insert(writer, @"kept");
+    CHECK(save(writer, "setup"));
+    NSManagedObject *inMain = [mainContext objectWithID: [gone objectID]], *inWorker = [worker objectWithID: [gone objectID]];
+    CHECK([[inMain valueForKey: @"name"] isEqual: @"gone"]);
+    CHECK([[inWorker valueForKey: @"name"] isEqual: @"gone"]);
+    [mainContext setUndoManager: [[[NSUndoManager alloc] init] autorelease]];
+    [mainContext deleteObject: inMain];
+    saveAndMerge(mainContext, worker);
+    [mainContext undo];
+    saveAndMerge(mainContext, worker);
+    CHECK(![inWorker isDeleted]);
+    [[worker objectWithID: [kept objectID]] setValue: @"changed" forKey: @"name"];
+    CHECK(save(worker, "worker's save"));
+    CHECK(save(mainContext, "main's save"));
+    CHECK(save(writer, "writer's save"));
+    CHECK([storedNames(coordinator, type, url) isEqual: (@[@"changed", @"gone"])]);
+    [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
 }
 
 // this context moves the child away from the object (to another one, or to none) and has not saved that when the
@@ -359,10 +394,11 @@ static void movedAway(NSString *type, BOOL toAnother) {
     [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
 }
 
-// the other context's insertion is merged only after this one has read the object and deleted it: the deletion stays
-static void lateMerge(NSString *type) {
+// the other context's insertion is merged only after this one has read the object and deleted it (and the other has
+// perhaps changed it since): the deletion stays
+static void lateMerge(NSString *type, BOOL changed) {
     NSURL *url = [NSURL fileURLWithPath: [NSTemporaryDirectory() stringByAppendingPathComponent:
-        [NSString stringWithFormat: @"cd-late-merge-%d-%@", getpid(), type]]];
+        [NSString stringWithFormat: @"cd-late-merge-%d-%@-%d", getpid(), type, changed]]];
     [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
     NSPersistentStoreCoordinator *coordinator = coordinatorFor(type, url);
     NSManagedObjectContext *first = contextOn(coordinator), *second = contextOn(coordinator);
@@ -375,6 +411,10 @@ static void lateMerge(NSString *type) {
     NSManagedObject *seen = [second objectWithID: [made objectID]];
     CHECK([[seen valueForKey: @"name"] isEqual: @"new"]);
     [second deleteObject: seen];
+    if (changed) {
+        [made setValue: @"newer" forKey: @"name"];
+        CHECK(save(first, "change"));
+    }
     [second mergeChangesFromContextDidSaveNotification: [queued autorelease]];
     CHECK([seen isDeleted]);
     CHECK(save(second, "delete after a late merge"));
@@ -489,7 +529,9 @@ int main(void) {
             updateOfDeleted(type, YES);
             reinserted(type, NO);
             reinserted(type, YES);
-            lateMerge(type);
+            lateMerge(type, NO);
+            lateMerge(type, YES);
+            undoneAbove(type);
             movedAway(type, YES);
             movedAway(type, NO);
         }

@@ -566,15 +566,11 @@ static NSDictionary *batchDeleteRefusal(NSEntityDescription *entity, BOOL subent
             NSManagedObject *held = [self objectRegisteredForID:objectID];
             NSManagedObject *object = held ?: [self objectWithID:objectID];
             if (held && stored && ![_insertedObjects containsObject:held]) {
-                NSPersistentStore *store = [[held objectID] persistentStore];
-                if (![_deletedObjects containsObject:held])
-                    [held _mergeCommittedValues];
-                // taken back only if it is known to be another row than the one deleted here: by its version, or, in a
-                // store without versions, because a merge told of the deletion
-                else if ([store isKindOfClass:[NSSQLitePersistentStore class]]
-                        ? [(NSSQLitePersistentStore *) store _versionForObjectID:[held objectID]] != [held _storeVersion]
-                        : [_deletedByMerge containsObject:held])
+                // Only a deletion a merge told of is taken back. One of this context's own stays, and is of the new row.
+                if ([_deletedObjects containsObject:held] && [_deletedByMerge containsObject:held])
                     [self _takeBackDeletionOf:held];
+                else
+                    [held _mergeCommittedValues];
             }
             if (![_deletedObjects containsObject:object])
                 [_pendingInserted addObject:object];
@@ -603,32 +599,12 @@ static NSDictionary *batchDeleteRefusal(NSEntityDescription *entity, BOOL subent
 }
 
 // The pending deletion goes. Runs while merging: none of this is a change of this context. What this context changed
-// itself stays on top of the new row; a deletion of its own goes with its changes, also on the other side of the
-// object's relationships.
+// itself stays on top of the new row.
 - (void) _takeBackDeletionOf: (NSManagedObject *) object {
-    BOOL own = ![_deletedByMerge containsObject: object];
     [_deletedObjects removeObject: object];
     [_pendingDeleted removeObject: object];
-    if (own) {
-        [_updatedObjects removeObject: object];
-        [_pendingUpdated removeObject: object];
-    }
-    [object _reloadCommittedValuesDiscardingChanges: own];
+    [object _mergeCommittedValues];
     [object _setInserted: NO updated: [_updatedObjects containsObject: object] deleted: NO];
-    for (NSRelationshipDescription *relationship in own ? [[[object entity] relationshipsByName] allValues] : nil) {
-        NSString *inverse = [[relationship inverseRelationship] name];
-        id value = [object _primitiveIDsForKey: [relationship name]];
-
-        for (NSManagedObjectID *objectID in [value isKindOfClass: [NSSet class]] ? value
-                : (value != nil ? [NSSet setWithObject: value] : nil)) {
-            NSManagedObject *other = [self objectRegisteredForID: objectID];
-
-            if (inverse != nil && [[other _changedIDs] objectForKey: inverse] != nil) {
-                [self _giveBack: object to: other forKey: inverse];
-                [self _objectDidChangeThroughUndo: other];
-            }
-        }
-    }
     [self _recomputeHasChanges];
 }
 
@@ -2185,6 +2161,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     }
     [_insertedObjects removeAllObjects];
     [_updatedObjects removeAllObjects];
+    [_deletedByMerge minusSet:_deletedObjects];
     [_deletedObjects removeAllObjects];
     _hasChanges = NO;
     [[NSNotificationCenter defaultCenter] postNotificationName: NSManagedObjectContextDidSaveNotification
@@ -2480,6 +2457,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
                 NSMapRemove(_objectIdToObject, [object objectID]);
                 [_registeredObjects removeObject:object];
             }
+            [_deletedByMerge minusSet:_deletedObjects];
             [_insertedObjects removeAllObjects]; [_updatedObjects removeAllObjects]; [_deletedObjects removeAllObjects];
             _hasChanges = NO;
         }
