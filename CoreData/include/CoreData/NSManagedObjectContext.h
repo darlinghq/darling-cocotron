@@ -94,6 +94,9 @@ typedef NS_ENUM(NSUInteger, NSManagedObjectContextConcurrencyType) {
     NSString *_transactionAuthor;
     NSQueryGenerationToken *_queryGenerationToken;
     BOOL _shouldDeleteInaccessibleFaults;
+    // The state of its own. An i386 or ppc subclass is compiled with the size of Apple's class, so the instance must
+    // not grow beyond it.
+    struct _NSManagedObjectContextState *_state;
 }
 
 - (instancetype)initWithConcurrencyType:(NSManagedObjectContextConcurrencyType)type;
