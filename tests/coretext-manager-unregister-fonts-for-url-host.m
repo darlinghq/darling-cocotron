@@ -147,6 +147,18 @@ static CFErrorRef CFErrorCreate(const void *allocator, CFStringRef errorDomain, 
     return error;
 }
 
+static const char removedKey[] = "removed";
+static CFStringRef kCTFontManagerAvailableFontURLsRemovedKey = removedKey;
+static int posts;
+static id postedURL;
+
+// Stands in for the posting of kCTFontManagerRegisteredFontsChangedNotification.
+static void postFontsChanged(CFStringRef key, NSArray *urls) {
+    if (key == kCTFontManagerAvailableFontURLsRemovedKey)
+        posts++;
+    postedURL = urls->object;
+}
+
 #include "function.inc"
 
 static int failures;
@@ -189,11 +201,13 @@ int main(void) {
     error = NULL;
     CHECK(!unregister(font, 1, &error));
     CHECK(isError(error, font, 201));
+    CHECK(posts == 0);
 
     registered = font->path;
     error = stale;
     CHECK(unregister(font, 1, &error));
     CHECK(error == NULL);
+    CHECK(posts == 1 && postedURL == (id) font);
     CHECK(registered == nil);
 
     // A second unregistration of the same file.
@@ -222,6 +236,8 @@ int main(void) {
         CHECK(!unregister(others[i], 1, NULL));
     }
     CHECK(helperCalls == calls);
+    // One notification for each successful unregistration above, none for a failed one.
+    CHECK(posts == 6);
 
     if (failures != 0)
         return 1;
