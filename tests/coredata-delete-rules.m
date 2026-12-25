@@ -120,6 +120,8 @@ static id batchDeleteOwner(NSDeleteRule rule, NSURL *url, NSManagedObjectContext
     NSArray *items;
     NSPersistentStoreCoordinator *sqlite = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:
             [[makeContext(rule) persistentStoreCoordinator] managedObjectModel]] autorelease];
+    // a file per rule: the coordinator of an earlier one still has its own open
+    url = [NSURL fileURLWithPath: [[url path] stringByAppendingFormat: @"-%lu", (unsigned long) rule]];
     [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
     CHECK([sqlite addPersistentStoreWithType: NSSQLiteStoreType configuration: nil URL: url options: nil error: error] != nil);
     *context = [[[NSManagedObjectContext alloc] init] autorelease];
@@ -274,7 +276,8 @@ int main(void) {
                     [error domain], (long) [error code], [error userInfo], (unsigned long) countOf(fresh, @"Owner"),
                     (unsigned long) countOf(fresh, @"Item"));
         }
-        [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
+        for (int rule = 0; rule < 4; rule++)
+            [[NSFileManager defaultManager] removeItemAtPath: [[url path] stringByAppendingFormat: @"-%d", rule] error: NULL];
     }
     if (failures == 0) puts("PASS");
     return failures;

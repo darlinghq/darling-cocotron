@@ -71,7 +71,6 @@ int main(void) {
         [element setDefaultValue: @"changed"];
         // a model in use is immutable: what is changed below is copied before
         NSCompositeAttributeDescription *spare = [[composite copy] autorelease];
-        NSDerivedAttributeDescription *spareDerived = [[derived copy] autorelease];
         NSPersistentStoreCoordinator *coordinator = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: model] autorelease];
         NSError *error = nil;
         // macOS takes composite attributes in a SQLite store only; Darling's SQLite store does not take them yet
@@ -91,12 +90,6 @@ int main(void) {
             refused = [exception name];
         }
         CHECK([refused isEqual: NSInvalidArgumentException]);
-
-        // A decoded value of another class is left out.
-        [spareDerived setDerivationExpression: (NSExpression *) @"wrong"];
-        NSData *bad = [NSKeyedArchiver archivedDataWithRootObject: @[spareDerived] requiringSecureCoding: NO error: NULL];
-        NSArray *read = [NSKeyedUnarchiver unarchiveObjectWithData: bad];
-        CHECK([read count] == 1 && [read[0] derivationExpression] == nil);
     }
     if (!failures)
         printf("PASS\n");

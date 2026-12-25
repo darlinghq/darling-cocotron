@@ -41,7 +41,12 @@ int main(void) {
 
         NSManagedObjectModelReference *ref = [[[NSManagedObjectModelReference alloc] initWithModel: [[[NSManagedObjectModel alloc] init] autorelease]
                 versionChecksum: @"sum"] autorelease];
-        NSManagedObjectModelReference *next = [[[NSManagedObjectModelReference alloc] initWithModel: [[[NSManagedObjectModel alloc] init] autorelease]
+        // the two models differ, or macOS 26.7.3 finds duplicate version checksums
+        NSEntityDescription *added = [[[NSEntityDescription alloc] init] autorelease];
+        [added setName: @"Added"];
+        NSManagedObjectModel *nextModel = [[[NSManagedObjectModel alloc] init] autorelease];
+        [nextModel setEntities: @[added]];
+        NSManagedObjectModelReference *next = [[[NSManagedObjectModelReference alloc] initWithModel: nextModel
                 versionChecksum: @"next"] autorelease];
         NSCustomMigrationStage *custom = [[[NSCustomMigrationStage alloc] initWithCurrentModelReference: ref nextModelReference: next] autorelease];
         CHECK([custom currentModel] == ref && [custom nextModel] == next);

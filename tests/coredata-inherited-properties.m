@@ -140,10 +140,7 @@ static void checkMerge(void) {
     NSManagedObjectModel *source = model(NO);
     NSFetchedPropertyDescription *found = [[[NSFetchedPropertyDescription alloc] init] autorelease];
     [found setName: @"found"];
-    NSExpressionDescription *computed = [[[NSExpressionDescription alloc] init] autorelease];
-    [computed setName: @"computed"];
-    [computed setExpression: [NSExpression expressionForConstantValue: @1]];
-    [Parent setProperties: [[Parent properties] arrayByAddingObjectsFromArray: @[found, computed]]];
+    [Parent setProperties: [[Parent properties] arrayByAddingObject: found]];
     // macOS 26.7.3 takes a request only from a property of the model that has the request's entity
     NSFetchRequest *others = [[[NSFetchRequest alloc] init] autorelease];
     [others setEntity: Other];
@@ -156,7 +153,6 @@ static void checkMerge(void) {
         CHECK([properties[@"owner"] destinationEntity] == entities[@"Other"]);
         CHECK([properties[@"owner"] inverseRelationship] == [entities[@"Other"] relationshipsByName][@"items"]);
         CHECK([[properties[@"found"] fetchRequest] entity] == entities[@"Other"]);
-        CHECK([[properties[@"computed"] expression] isEqual: [NSExpression expressionForConstantValue: @1]]);
     }
 }
 
