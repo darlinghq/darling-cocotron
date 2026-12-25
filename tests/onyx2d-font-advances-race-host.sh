@@ -26,7 +26,7 @@ awk '/^BOOL O2FontGetGlyphAdvances\(/ {on=1; found=1} on {print; if (/^}/) on=0}
     { echo "FAIL: no O2FontGetGlyphAdvances in O2Font.m; update $0" >&2; exit 1; }
 for method in 'copyVariationAxes' 'copyPostScriptName' 'copyFullName' 'copyTableTags' 'copyTableForTag:' \
     'glyphWithGlyphName:' 'copyGlyphNameForGlyph:' 'getGlyphs:' 'boundingRectForGlyph:' 'verticalAdvanceForGlyph:' \
-    'coveredCharacterSet' 'getGlyphAdvances:'; do
+    'coveredCharacterSet' 'hasKerning' 'getASCIIGlyphs:' 'getGlyphAdvances:'; do
     awk -v name=") $method" '/^- \(/ && index($0, name) {on=1; found=1} on {print; if (/^}/) on=0} END {exit !found}' \
         "$src/O2Font_freetype.m" >>"$temp/methods.inc" ||
         { echo "FAIL: no -$method in O2Font_freetype.m; update $0" >&2; exit 1; }

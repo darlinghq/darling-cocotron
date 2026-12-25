@@ -197,6 +197,9 @@ __attribute__((objc_root_class))
 @public
     NSCharacterSet *_coveredCharSet;
     uint32_t *_lazyAdvances;
+    O2Glyph _asciiGlyphs[128];
+    int _asciiGlyphsReady;
+    BOOL _hasKerning;
 }
 @end
 
@@ -232,6 +235,12 @@ static void call_getGlyphAdvances(void) {
     int advances[4];
     [font getGlyphAdvances: advances forGlyphs: glyphs count: 4];
 }
+static void call_getASCIIGlyphs(void) {
+    O2Glyph glyphs[4];
+    unichar chars[4] = {'A', 'B', 'C', 'D'};
+    [font getASCIIGlyphs: glyphs forCharacters: chars length: 4];
+}
+static void call_hasKerning(void) { (void) [font hasKerning]; }
 static void call_copyVariationAxes(void) { [font copyVariationAxes]; }
 static void call_copyPostScriptName(void) { [font copyPostScriptName]; }
 static void call_copyFullName(void) { [font copyFullName]; }
@@ -249,7 +258,7 @@ static void call_doneFace(void) { doneFace(NULL); }
 static void call_library(void) { O2FontSharedFreeTypeLibrary(); }
 static void (*const calls[])(void) = {
     call_library, // first, so that the threads create the library
-    call_fetchAdvances, call_getGlyphAdvances,
+    call_fetchAdvances, call_getGlyphAdvances, call_getASCIIGlyphs, call_hasKerning,
     call_copyVariationAxes, call_copyPostScriptName, call_copyFullName,
     call_copyTableTags, call_copyTableForTag, call_glyphWithGlyphName,
     call_copyGlyphNameForGlyph, call_getGlyphs, call_boundingRectForGlyph,
@@ -311,6 +320,7 @@ int main(void) {
             font->_advances = NULL; // so that every repetition builds the table and the set again
             free(font->_lazyAdvances);
             font->_lazyAdvances = NULL;
+            font->_asciiGlyphsReady = 0;
             font->_coveredCharSet = NULL;
             for (int i = 0; i < THREADS; i++)
                 pthread_create(&threads[i], NULL, callAlone, (void *) call);
@@ -394,10 +404,23 @@ int main(void) {
     int lazyCacheCheck = O2FontGetGlyphAdvances(font, glyphs, 2, advances) &&
                          advances[0] == -42 && advances[1] == 2;
 
+    // Non-Unicode charmap: getASCIIGlyphs: returns NO, sets -1, and getGlyphs: falls back properly.
+    static FT_CharMapRec nonUnicodeCharmap = { 0 };
+    face.charmap = &nonUnicodeCharmap;
+    font->_asciiGlyphsReady = 0;
+    unichar codeA = 'A';
+    O2Glyph outG = 0;
+    int nonUni = ![font getASCIIGlyphs: &outG forCharacters: &codeA length: 1] &&
+                 font->_asciiGlyphsReady == -1;
+    uint16_t code16 = 'B';
+    [font getGlyphs: &outG forCodePoints: &code16 length: 1];
+    nonUni = nonUni && outG == 'B';
+    face.charmap = &unicodeCharmap;
+
     int bad = wrong != 0 || built != 1 || !lazyBuilt || !retried || !kept ||
-              !lazyOom0 || !lazyOom1 || !lazyBad || !lazyNeg || !lazyMin || !lazyCacheCheck;
-    printf("%s: %ld wrong, %d eager tables (want 1), lazy %d, eager oom %d bad %d, lazy oom0 %d oom1 %d bad %d neg %d min %d cache %d\n",
+              !lazyOom0 || !lazyOom1 || !lazyBad || !lazyNeg || !lazyMin || !lazyCacheCheck || !nonUni;
+    printf("%s: %ld wrong, %d eager tables (want 1), lazy %d, eager oom %d bad %d, lazy oom0 %d oom1 %d bad %d neg %d min %d cache %d nonuni %d\n",
            bad ? "FAIL" : "PASS", wrong, built, lazyBuilt, retried, kept,
-           lazyOom0, lazyOom1, lazyBad, lazyNeg, lazyMin, lazyCacheCheck);
+           lazyOom0, lazyOom1, lazyBad, lazyNeg, lazyMin, lazyCacheCheck, nonUni);
     return bad;
 }

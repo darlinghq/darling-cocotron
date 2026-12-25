@@ -1432,6 +1432,8 @@ static NSString *resolveFontFile(Class cls, NSString *name, int *faceIndex) {
     _numberOfGlyphs = face->num_glyphs;
     _advances = NULL;
     _lazyAdvances = NULL;
+    _asciiGlyphsReady = 0;
+    _hasKerning = (FT_HAS_KERNING(face) != 0);
     return self;
 }
 
@@ -1825,6 +1827,55 @@ FT_Face O2FontFreeTypeFace(O2Font_freetype *self) {
     return self->_face;
 }
 
+- (BOOL) hasKerning {
+    return _hasKerning;
+}
+
+- (BOOL) getASCIIGlyphs: (O2Glyph *) glyphs
+          forCharacters: (const unichar *) characters
+                 length: (NSUInteger) length
+{
+    if (length == 0)
+        return YES;
+    if (glyphs == NULL || characters == NULL)
+        return NO;
+
+    int ready = __atomic_load_n(&_asciiGlyphsReady, __ATOMIC_ACQUIRE);
+    if (ready < 0)
+        return NO;
+
+    for (NSUInteger i = 0; i < length; i++) {
+        if (characters[i] >= 128)
+            return NO;
+    }
+
+    if (ready == 0) {
+        @synchronized(self) {
+            ready = _asciiGlyphsReady;
+            if (ready == 0) {
+                if (_face == NULL || _face->charmap == NULL ||
+                    _face->charmap->encoding != FT_ENCODING_UNICODE) {
+                    __atomic_store_n(&_asciiGlyphsReady, -1, __ATOMIC_RELEASE);
+                    return NO;
+                }
+                for (FT_ULong c = 0; c < 128; c++) {
+                    FT_UInt g = FT_Get_Char_Index(_face, c);
+                    _asciiGlyphs[c] = g <= UINT16_MAX ? (O2Glyph) g : 0;
+                }
+                ready = 1;
+                __atomic_store_n(&_asciiGlyphsReady, 1, __ATOMIC_RELEASE);
+            }
+        }
+        if (ready < 0)
+            return NO;
+    }
+
+    for (NSUInteger i = 0; i < length; i++) {
+        glyphs[i] = _asciiGlyphs[characters[i]];
+    }
+    return YES;
+}
+
 - (BOOL) getGlyphAdvances: (int *) advances
                 forGlyphs: (const O2Glyph *) glyphs
                     count: (size_t) count
@@ -1985,9 +2036,18 @@ FT_Face O2FontFreeTypeFace(O2Font_freetype *self) {
         forCodePoints: (uint16_t *) codes
                length: (NSInteger) length
 {
+    if (length <= 0)
+        return;
+    if ([self getASCIIGlyphs: glyphs forCharacters: (const unichar *) codes length: (NSUInteger) length])
+        return;
     @synchronized(self) {
-        for (int i = 0; i < length; i++) {
-            glyphs[i] = FT_Get_Char_Index(_face, codes[i]);
+        if (_face == NULL) {
+            memset(glyphs, 0, (size_t) length * sizeof(*glyphs));
+            return;
+        }
+        for (NSInteger i = 0; i < length; i++) {
+            FT_UInt g = FT_Get_Char_Index(_face, codes[i]);
+            glyphs[i] = g <= UINT16_MAX ? (O2Glyph) g : 0;
         }
     }
 }
