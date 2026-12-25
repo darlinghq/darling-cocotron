@@ -763,6 +763,10 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
     return result;
 }
 
+- (BOOL) isKindOfEntity: (NSEntityDescription *) entity {
+    return [self _isKindOfEntity: entity];
+}
+
 - (BOOL) _isKindOfEntity: (NSEntityDescription *) other {
     NSEntityDescription *check = self;
 

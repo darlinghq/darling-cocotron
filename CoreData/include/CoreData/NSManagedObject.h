@@ -29,12 +29,24 @@ COREDATA_EXPORT NSString *const NSValidationObjectErrorKey;
 COREDATA_EXPORT NSString *const NSValidationPredicateErrorKey;
 COREDATA_EXPORT NSString *const NSValidationValueErrorKey;
 
+typedef NS_OPTIONS(NSUInteger, NSSnapshotEventType) {
+    NSSnapshotEventUndoInsertion = 1 << 1,
+    NSSnapshotEventUndoDeletion = 1 << 2,
+    NSSnapshotEventUndoUpdate = 1 << 3,
+    NSSnapshotEventRollback = 1 << 4,
+    NSSnapshotEventRefresh = 1 << 5,
+    NSSnapshotEventMergePolicy = 1 << 6,
+};
+
 @interface NSManagedObject : NSObject <NSFetchRequestResult> {
     NSManagedObjectID *_objectID;
     long long _storeVersion;
     NSManagedObjectContext *_context;
     BOOL _isInserted, _isUpdated, _isDeleted, _isFault;
     NSMutableArray *_droppedReferences;
+    NSMutableDictionary *_eventValues; // what the persistent properties changed in this event held before
+    NSUInteger _eventGeneration;       // the event _eventValues belongs to
+    NSSnapshotEventType _snapshotEvents; // to be told by -awakeFromSnapshotEvents:
     BOOL _wasSaved;
     BOOL _awaitsInsert; // made without a context: each insertObject: sends awakeFromInsert (macOS 26.7.3)
     NSDictionary *_committedValues;
@@ -64,6 +76,14 @@ COREDATA_EXPORT NSString *const NSValidationValueErrorKey;
 
 - (void) awakeFromFetch;
 - (void) awakeFromInsert;
+- (void) awakeFromSnapshotEvents: (NSSnapshotEventType) flags;
+- (void) prepareForDeletion;
++ (BOOL) contextShouldIgnoreUnmodeledPropertyChanges;
+- (BOOL) hasChanges;
+- (BOOL) hasPersistentChangedValues;
+- (NSUInteger) faultingState;
+- (NSDictionary *) changedValuesForCurrentEvent;
+- (NSArray *) objectIDsForRelationshipNamed: (NSString *) key;
 - (NSDictionary *) changedValues;
 - (NSDictionary *) committedValuesForKeys: (NSArray *) keys;
 - (void) dealloc;

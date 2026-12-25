@@ -72,6 +72,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSEntityDescription *) superentity;
 - (NSDictionary *) subentitiesByName;
 - (NSDictionary *) attributesByName;
+- (BOOL) isKindOfEntity: (NSEntityDescription *) entity;
 - (NSDictionary *) propertiesByName;
 - (NSDictionary *) relationshipsByName;
 - (NSArray *) relationshipsWithDestinationEntity:

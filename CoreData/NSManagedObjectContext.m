@@ -200,6 +200,10 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
 - (void) _undoInsertOfObject: (NSManagedObject *) object;
 - (void) _deleteSavedInsertion: (NSManagedObject *) object;
 - (NSSet *) _referrersOfDeletedObjects;
+- (void) _noteSnapshotEvents: (NSSnapshotEventType) flags of: (NSManagedObject *) object;
+- (void) _sendSnapshotEvents;
+- (void) _prepareDeletionOf: (NSManagedObject *) object;
+- (void) _deleteObject: (NSManagedObject *) object;
 - (void) _redoInsertOfObject: (NSManagedObject *) object;
 - (void) _giveBack: (NSManagedObject *) object to: (NSManagedObject *) referrer forKey: (NSString *) key;
 - (void) _insertObject: (NSManagedObject *) object;
@@ -222,6 +226,7 @@ static NSMutableSet *relatedObjects(id value) {
     id object = [change objectForKey: @"object"];
     id value = [change objectForKey: @"value"];
 
+    [[object managedObjectContext] _noteSnapshotEvents: NSSnapshotEventUndoUpdate of: object];
     [object setValue: (value == [NSNull null] ? nil : value) forKey: [change objectForKey: @"key"]];
     [[object managedObjectContext] _objectDidChangeThroughUndo: object];
 }
@@ -240,6 +245,7 @@ static NSMutableSet *relatedObjects(id value) {
 
     if ([context objectRegisteredForID: [object objectID]] != object)
         return;
+    [context _noteSnapshotEvents: NSSnapshotEventUndoUpdate of: object];
     // A to-one side that changed gets its old object alone.
     if (toMany)
         [ids unionSet: current ?: [NSSet set]];
@@ -261,10 +267,22 @@ static NSMutableSet *relatedObjects(id value) {
     [context _reportUpdatedByUndo: [NSSet setWithObject: object]];
 }
 
-- (void) undoInsert: (NSManagedObject *) object { [[object managedObjectContext] _undoInsertOfObject: object]; }
-- (void) redoInsert: (NSManagedObject *) object { [[object managedObjectContext] _redoInsertOfObject: object]; }
-- (void) undoDelete: (NSManagedObject *) object { [[object managedObjectContext] _undoDeleteOfObject: object]; }
-- (void) redoDelete: (NSManagedObject *) object { [[object managedObjectContext] _redoDeleteOfObject: object]; }
+- (void) undoInsert: (NSManagedObject *) object {
+    [[object managedObjectContext] _noteSnapshotEvents: NSSnapshotEventUndoInsertion of: object];
+    [[object managedObjectContext] _undoInsertOfObject: object];
+}
+- (void) redoInsert: (NSManagedObject *) object {
+    [[object managedObjectContext] _noteSnapshotEvents: NSSnapshotEventUndoInsertion of: object];
+    [[object managedObjectContext] _redoInsertOfObject: object];
+}
+- (void) undoDelete: (NSManagedObject *) object {
+    [[object managedObjectContext] _noteSnapshotEvents: NSSnapshotEventUndoDeletion of: object];
+    [[object managedObjectContext] _undoDeleteOfObject: object];
+}
+- (void) redoDelete: (NSManagedObject *) object {
+    [[object managedObjectContext] _noteSnapshotEvents: NSSnapshotEventUndoDeletion of: object];
+    [[object managedObjectContext] _redoDeleteOfObject: object];
+}
 
 @end
 
@@ -433,6 +451,7 @@ static NSDictionary *batchDeleteRefusal(NSEntityDescription *entity, BOOL subent
     [_parentContext release];
     [_name release];
     [_pendingRefreshed release];
+    [_snapshotObjects release];
     [_undoManager removeAllActionsWithTarget: _undoTarget];
     [_undoManager release];
     [_undoTarget release];
@@ -912,6 +931,7 @@ static void takeSnapshot(void *argument) {
     }
 #endif /* __BLOCKS__ */
     [_undoManager undo];
+    [self _sendSnapshotEvents];
 }
 
 - (void) redo {
@@ -922,6 +942,7 @@ static void takeSnapshot(void *argument) {
     }
 #endif /* __BLOCKS__ */
     [_undoManager redo];
+    [self _sendSnapshotEvents];
 }
 
 // The documentation says every managed object of the context is forgotten and the context
@@ -948,6 +969,7 @@ static void takeSnapshot(void *argument) {
     [_pendingUpdated removeAllObjects];
     [_pendingDeleted removeAllObjects];
     [_pendingRefreshed removeAllObjects];
+    [_snapshotObjects removeAllObjects];
     _hasChanges = NO;
     [_undoManager removeAllActions];
 
@@ -959,6 +981,10 @@ static void takeSnapshot(void *argument) {
 }
 
 - (void)rollback {
+    NSMutableSet *changed = [NSMutableSet setWithSet: _updatedObjects];
+
+    [changed unionSet: _insertedObjects];
+    [changed unionSet: _deletedObjects];
     for (NSManagedObject *object in _registeredObjects) [object _discardPendingValues];
     for (NSManagedObject *object in _insertedObjects) {
         for (NSString *key in [[[object entity] propertiesByName] allKeys]) [object removeObserver:self forKeyPath:key];
@@ -969,6 +995,8 @@ static void takeSnapshot(void *argument) {
     [_pendingInserted removeAllObjects]; [_pendingUpdated removeAllObjects]; [_pendingDeleted removeAllObjects];
     _hasChanges = NO;
     [_undoManager removeAllActionsWithTarget: _undoTarget];
+    for (NSManagedObject *object in changed)
+        [object awakeFromSnapshotEvents: NSSnapshotEventRollback];
 }
 
 - (NSAtomicStoreCacheNode *) _cacheNodeForObjectID:
@@ -1471,6 +1499,43 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     BOOL ownGroup = [_undoManager groupingLevel] == 0 && ![_undoManager groupsByEvent];
     if (ownGroup)
         [_undoManager beginUndoGrouping];
+    BOOL outermost = _preparedForDeletion == nil;
+    if (outermost)
+        _preparedForDeletion = [[NSMutableSet alloc] init];
+    @try {
+        [self _prepareDeletionOf: object];
+        // -prepareForDeletion may have deleted it
+        if (![_deletedObjects containsObject: object])
+            [self _deleteObject: object];
+    } @finally {
+        if (outermost) {
+            [_preparedForDeletion release];
+            _preparedForDeletion = nil;
+        }
+    }
+    if (ownGroup)
+        [_undoManager endUndoGrouping];
+}
+
+// -prepareForDeletion for the object and everything a cascade reaches from it, while the relationships are intact
+- (void) _prepareDeletionOf: (NSManagedObject *) object {
+    if ([_deletedObjects containsObject: object] || [_preparedForDeletion containsObject: object])
+        return;
+    [_preparedForDeletion addObject: object];
+    [object prepareForDeletion];
+    for (NSRelationshipDescription *relationship in [[[object entity] relationshipsByName] allValues]) {
+        if ([relationship deleteRule] != NSCascadeDeleteRule)
+            continue;
+        id value = [object valueForKey: [relationship name]];
+        if ([relationship isToMany]) {
+            for (NSManagedObject *destination in [value allObjects])
+                [self _prepareDeletionOf: destination];
+        } else if (value != nil)
+            [self _prepareDeletionOf: value];
+    }
+}
+
+- (void) _deleteObject: (NSManagedObject *) object {
     NSMutableArray *cascade = [NSMutableArray array];
     for (NSRelationshipDescription *relationship in [[[object entity] relationshipsByName] allValues]) {
         NSDeleteRule rule = [relationship deleteRule];
@@ -1489,8 +1554,6 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     for (NSManagedObject *destination in cascade)
         [self deleteObject:destination];
     [self _registerUndoWithSelector: @selector(undoDelete:) object: object];
-    if (ownGroup)
-        [_undoManager endUndoGrouping];
 }
 
 // The undo and redo of insertions and deletions (see -undo). Undoing an insertion forgets the
@@ -1718,6 +1781,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     }
     [_pendingRefreshed addObject: object];
     [self _requestProcessPendingChanges];
+    [object awakeFromSnapshotEvents: NSSnapshotEventRefresh];
 }
 
 - (void) _requestProcessPendingChanges {
@@ -1742,11 +1806,46 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
 
 - (void) _processPendingChanges {
     _requestedProcessPendingChanges = NO;
+    [self _sendSnapshotEvents];
     if ([_pendingInserted count] || [_pendingUpdated count] || [_pendingDeleted count] || [_pendingRefreshed count]) {
         NSDictionary *changes = _DarlingChangeNotificationInfo(_pendingInserted, _pendingUpdated, _pendingDeleted, _pendingRefreshed);
         [_pendingInserted removeAllObjects]; [_pendingUpdated removeAllObjects]; [_pendingDeleted removeAllObjects]; [_pendingRefreshed removeAllObjects];
         [[NSNotificationCenter defaultCenter] postNotificationName:NSManagedObjectContextObjectsDidChangeNotification object:self userInfo:changes];
     }
+    // after the notification: its observers still see what the event changed
+    _eventGeneration++;
+}
+
+- (NSUInteger) _eventGeneration {
+    return _eventGeneration;
+}
+
+- (void) _noteUnmodeledChange: (NSManagedObject *) object {
+    if (_mergingChanges || [self objectRegisteredForID: [object objectID]] != object
+            || [_insertedObjects containsObject: object] || [_deletedObjects containsObject: object])
+        return;
+    [_updatedObjects addObject: object];
+    [_pendingUpdated addObject: object];
+    [object _setInserted: NO updated: YES deleted: NO];
+    _hasChanges = YES;
+    [self _requestProcessPendingChanges];
+}
+
+- (void) _noteSnapshotEvents: (NSSnapshotEventType) flags of: (NSManagedObject *) object {
+    if (_snapshotObjects == nil)
+        _snapshotObjects = [[NSMutableArray alloc] init];
+    if ([_snapshotObjects indexOfObjectIdenticalTo: object] == NSNotFound)
+        [_snapshotObjects addObject: object];
+    [object _addSnapshotEvents: flags];
+    [self _requestProcessPendingChanges];
+}
+
+- (void) _sendSnapshotEvents {
+    NSArray *objects = [_snapshotObjects autorelease];
+
+    _snapshotObjects = nil;
+    for (NSManagedObject *object in objects)
+        [object awakeFromSnapshotEvents: [object _takeSnapshotEvents]];
 }
 
 - (void) processPendingChanges {

@@ -297,6 +297,7 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
     [_openPairs release];
     [_primitiveBefore release];
     [_droppedReferences release];
+    [_eventValues release];
     [_committedValues release];
     [super dealloc];
 }
@@ -353,6 +354,73 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
 
 - (void) awakeFromFetch {
     NSUnimplementedMethod();
+}
+
+- (void) prepareForDeletion {
+}
+
+- (void) awakeFromSnapshotEvents: (NSSnapshotEventType) flags {
+}
+
+- (void) _addSnapshotEvents: (NSSnapshotEventType) flags {
+    _snapshotEvents |= flags;
+}
+
+- (NSSnapshotEventType) _takeSnapshotEvents {
+    NSSnapshotEventType flags = _snapshotEvents;
+
+    _snapshotEvents = 0;
+    return flags;
+}
+
++ (BOOL) contextShouldIgnoreUnmodeledPropertyChanges {
+    return YES;
+}
+
+- (BOOL) hasChanges {
+    return _isInserted || _isUpdated || _isDeleted;
+}
+
+// there is no transition between being a fault and not to report
+- (NSUInteger) faultingState {
+    return 0;
+}
+
+// Whether a changed value is what is stored: nil is NSNull, or an empty set for a to-many relationship.
+static BOOL sameAsStored(id changed, id stored) {
+    if (changed == stored || (stored != nil && [changed isEqual: stored]))
+        return YES;
+    return stored == nil && (changed == [NSNull null] || ([changed isKindOfClass: [NSSet class]] && [changed count] == 0));
+}
+
+- (BOOL) hasPersistentChangedValues {
+    for (NSString *key in _changedValues) {
+        NSPropertyDescription *property = [[self entity] _propertyNamed: key];
+
+        if (property != nil && ![property isTransient]
+                && !sameAsStored([_changedValues objectForKey: key], [[self _committedValues] objectForKey: key]))
+            return YES;
+    }
+    return NO;
+}
+
+- (NSDictionary *) changedValuesForCurrentEvent {
+    if (_eventValues == nil || _eventGeneration != [_context _eventGeneration])
+        return [NSDictionary dictionary];
+    return [self _objectValues: _eventValues];
+}
+
+- (NSArray *) objectIDsForRelationshipNamed: (NSString *) key {
+    NSRelationshipDescription *relationship = [self _relationshipNamed: key];
+
+    if (relationship == nil)
+        [NSException raise: NSInvalidArgumentException
+                    format: @"%@ has no relationship named %@.", [[self entity] name], key];
+    id value = [self _primitiveIDsForKey: key];
+
+    if ([relationship isToMany])
+        return value != nil ? [value allObjects] : [NSArray array];
+    return value != nil ? [NSArray arrayWithObject: value] : [NSArray array];
 }
 
 - (void) _wasInsertedInto: (NSManagedObjectContext *) context {
@@ -517,6 +585,8 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
 // Reloads the committed values from the store's cache, optionally dropping the object's own
 // changes (and its updated and deleted state) in the same observed step.
 - (void)_reloadCommittedValuesDiscardingChanges:(BOOL)discard {
+    [_eventValues release];
+    _eventValues = nil;
     NSArray *keys = [[[self entity] propertiesByName] allKeys];
     for (NSString *key in keys) [self willChangeValueForKey:key];
     if (discard) {
@@ -539,8 +609,7 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
         id changed = [_changedValues objectForKey:key];
         id stored = [committed objectForKey:key];
 
-        if (changed == stored || (stored != nil && [changed isEqual:stored]) || (stored == nil && changed == [NSNull null]) ||
-            (stored == nil && [changed isKindOfClass:[NSSet class]] && [changed count] == 0))
+        if (sameAsStored(changed, stored))
             [_changedValues removeObjectForKey:key];
     }
 }
@@ -557,6 +626,8 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
 }
 
 - (void)_discardPendingValues {
+    [_eventValues release];
+    _eventValues = nil;
     [_changedValues removeAllObjects];
     [self _forgetOpenPairs];
     _isInserted = _isUpdated = _isDeleted = NO;
@@ -582,6 +653,8 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
 }
 
 - (void)_didCommit {
+    [_eventValues release];
+    _eventValues = nil;
     _wasSaved = YES;
     [_changedValues removeAllObjects];
     [self _forgetOpenPairs];
@@ -756,6 +829,8 @@ static NSSet *relatedIDs(id value) {
     NSUndoManager *ownGroup = [self _undoGroupForPrimitiveChange: key];
     id before = [self _takePrimitiveCapture: key];
 
+    if (![[self class] contextShouldIgnoreUnmodeledPropertyChanges] && [[self entity] _propertyNamed: key] == nil)
+        [_context _noteUnmodeledChange: self];
     [super didChangeValueForKey: key];
     [self _applyPrimitiveCapture: before forKey: key];
     [ownGroup endUndoGrouping];
@@ -895,6 +970,19 @@ static NSSet *relatedIDs(id value) {
 }
 
 - (void) _setPrimitiveIDs: value forKey: (NSString *) key {
+    NSUInteger generation = [_context _eventGeneration];
+    NSPropertyDescription *property = [[self entity] _propertyNamed: key];
+
+    if (_eventValues == nil || _eventGeneration != generation) {
+        [_eventValues release];
+        _eventValues = [[NSMutableDictionary alloc] init];
+        _eventGeneration = generation;
+    }
+    if (property != nil && ![property isTransient] && [_eventValues objectForKey: key] == nil) {
+        id old = [[[self _primitiveIDsForKey: key] copy] autorelease];
+
+        [_eventValues setObject: old ?: [NSNull null] forKey: key];
+    }
     [_changedValues setObject:(value ?: [NSNull null]) forKey:key];
 }
 

@@ -8,6 +8,9 @@
 - (void) _registerObject: (NSManagedObject *) object;
 - (NSPersistentStoreCoordinator *) _coordinator;
 - (id) _storableIDs: (id) value;
+- (NSUInteger) _eventGeneration;
+// an unmodeled property of object changed, and its class wants that to count
+- (void) _noteUnmodeledChange: (NSManagedObject *) object;
 - (NSDictionary *) _storableChangesOf: (NSManagedObject *) object;
 - (void) _performSync: (void (*)(void *context)) function context: (void *) context;
 - (NSDictionary *) _snapshotForObjectID: (NSManagedObjectID *) objectID;
