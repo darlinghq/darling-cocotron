@@ -30,7 +30,9 @@ enum { DarlingVersionUnread = -2 };
 - (void) _noteUnmodeledChange: (NSManagedObject *) object;
 - (NSDictionary *) _storableChangesOf: (NSManagedObject *) object;
 - (void) _performSync: (void (*)(void *context)) function context: (void *) context;
-- (NSDictionary *) _snapshotForObjectID: (NSManagedObjectID *) objectID;
+// for a child context: the values without the relationships of unread, which it asks for on first use
+- (NSDictionary *) _snapshotForObjectID: (NSManagedObjectID *) objectID unread: (NSSet **) unread;
+- (id) _relatedIDsForKey: (NSString *) key ofObjectID: (NSManagedObjectID *) objectID;
 - (void) _markDeleted: (NSManagedObject *) object;
 - (void) _adoptChangesInserted: (NSSet *) inserted updated: (NSSet *) updated deleted: (NSSet *) deleted;
 - (NSArray *) _executeObjectFetchRequest: (NSFetchRequest *) fetchRequest error: (NSError **) error;

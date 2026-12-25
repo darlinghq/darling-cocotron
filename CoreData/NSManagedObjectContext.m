@@ -811,6 +811,7 @@ struct SnapshotRequest {
     NSManagedObjectContext *context;
     NSManagedObjectID *objectID;
     NSDictionary *result; // retained
+    NSSet *unread; // retained
 };
 
 static void takeSnapshot(void *argument) {
@@ -825,7 +826,9 @@ static void takeSnapshot(void *argument) {
         if (object != nil) {
             NSMutableDictionary *values = [NSMutableDictionary dictionaryWithDictionary: [object _committedValues]];
             NSDictionary *changed = [object _changedIDs];
+            NSSet *unread = [object _unreadRelationships];
 
+            [values removeObjectsForKeys: [unread allObjects] ?: [NSArray array]];
             for (NSString *key in changed) {
                 id value = [changed objectForKey: key];
 
@@ -835,14 +838,38 @@ static void takeSnapshot(void *argument) {
                     [values setObject: value forKey: key];
             }
             request->result = [values retain];
+            request->unread = [unread retain];
         }
     }
 }
 
-- (NSDictionary *) _snapshotForObjectID: (NSManagedObjectID *) objectID {
-    struct SnapshotRequest request = { self, objectID, nil };
+- (NSDictionary *) _snapshotForObjectID: (NSManagedObjectID *) objectID unread: (NSSet **) unread {
+    struct SnapshotRequest request = { self, objectID, nil, nil };
 
     [self _performSync: takeSnapshot context: &request];
+    *unread = [request.unread autorelease];
+    return [request.result autorelease];
+}
+
+struct RelatedRequest {
+    NSManagedObjectContext *context;
+    NSManagedObjectID *objectID;
+    NSString *key;
+    id result; // retained
+};
+
+static void takeRelated(void *argument) {
+    struct RelatedRequest *request = argument;
+    id value = [[request->context objectWithID: request->objectID] _primitiveIDsForKey: request->key];
+
+    request->result = [value copy];
+}
+
+// The relationship as this context has it, which from then on is in use here.
+- (id) _relatedIDsForKey: (NSString *) key ofObjectID: (NSManagedObjectID *) objectID {
+    struct RelatedRequest request = { self, objectID, key, nil };
+
+    [self _performSync: takeRelated context: &request];
     return [request.result autorelease];
 }
 

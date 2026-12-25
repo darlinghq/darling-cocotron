@@ -51,6 +51,8 @@ typedef NS_OPTIONS(NSUInteger, NSSnapshotEventType) {
     BOOL _wasSaved;
     BOOL _awaitsInsert; // made without a context: each insertObject: sends awakeFromInsert (macOS 26.7.3)
     NSDictionary *_committedValues;
+    BOOL _asCreated;                    // those are still the ones read when the object was made
+    NSMutableSet *_accessedRelationships; // and these have been read again since
     NSMutableDictionary *_changedValues;
     NSCountedSet *_openPairs; // relationships between willChange and didChange, once per open pair
     NSMutableDictionary *_primitiveBefore; // what one of them held before its first primitive set
