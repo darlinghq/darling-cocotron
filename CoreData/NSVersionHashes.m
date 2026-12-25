@@ -42,6 +42,9 @@ static NSData *digest(id propertyList) {
     } else {
         [parts addObject: NSStringFromClass([self class])];
     }
+    // only when there is one, so that the hashes of stores written before stay what they were
+    if ([self versionHashModifier] != nil)
+        [parts addObject: [self versionHashModifier]];
     return digest(parts);
 }
 

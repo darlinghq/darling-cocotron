@@ -50,6 +50,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             [[coder decodeObjectForKey: @"_NSDestinationEntityName"] copy];
     _inverseRelationshipName =
             [[coder decodeObjectForKey: @"_NSInverseRelationshipName"] copy];
+    // The key compiled models use for this is not known: this is Darling's own.
+    _ordered = [coder decodeBoolForKey: @"DarlingIsOrdered"];
 
     return self;
 }
@@ -69,12 +71,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [coder encodeInt: _minCount forKey: @"NSMinCount"];
     [coder encodeObject: _destinationEntityName forKey: @"_NSDestinationEntityName"];
     [coder encodeObject: _inverseRelationshipName forKey: @"_NSInverseRelationshipName"];
+    [coder encodeBool: _ordered forKey: @"DarlingIsOrdered"];
 }
 
 - (id) copyWithZone: (NSZone *) zone {
     NSRelationshipDescription *copy = [super copyWithZone: zone];
     if (copy) {
         copy->_deleteRule = _deleteRule;
+        copy->_ordered = _ordered;
         copy->_destinationEntity = nil;
         copy->_inverseRelationship = nil;
         copy->_maxCount = _maxCount;
@@ -90,6 +94,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [super _takeValuesFrom: property];
     NSRelationshipDescription *source = (NSRelationshipDescription *) property;
     _deleteRule = source->_deleteRule;
+    _ordered = source->_ordered;
     _destinationEntity = source->_destinationEntity;
     _inverseRelationship = source->_inverseRelationship;
     _maxCount = source->_maxCount;
@@ -137,6 +142,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (NSRelationshipDescription *) inverseRelationship {
     return _inverseRelationship;
+}
+
+- (BOOL) isOrdered {
+    return _ordered;
+}
+
+- (void) setOrdered: (BOOL) value {
+    [self _checkMutable];
+    _ordered = value;
 }
 
 - (void) setMaxCount: (NSUInteger) value {

@@ -51,6 +51,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _optional = source->_optional;
     _optionalWasSet = source->_optionalWasSet;
     _transient = source->_transient;
+    _indexed = source->_indexed;
+    _indexedBySpotlight = source->_indexedBySpotlight;
+    _storedInExternalRecord = source->_storedInExternalRecord;
+    [source->_renamingIdentifier retain];
+    [_renamingIdentifier release];
+    _renamingIdentifier = source->_renamingIdentifier;
+    [source->_versionHashModifier retain];
+    [_versionHashModifier release];
+    _versionHashModifier = source->_versionHashModifier;
     [source->_userInfo retain];
     [_userInfo release];
     _userInfo = source->_userInfo;
@@ -70,6 +79,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void)dealloc {
     [_lineage release];
     [_propertyName release];
+    [_renamingIdentifier release];
+    [_versionHashModifier release];
     [_userInfo release];
     [_validationPredicates release];
     [_validationWarnings release];
@@ -87,6 +98,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _optional = [coder decodeBoolForKey: @"NSIsOptional"];
     _optionalWasSet = YES;
     _transient = [coder decodeBoolForKey: @"NSIsTransient"];
+    // momc records the property's name here also where no renaming identifier was given
+    NSString *renaming = [coder decodeObjectForKey: @"NSRenamingIdentifier"];
+    if (![renaming isEqual: _propertyName])
+        _renamingIdentifier = [renaming copy];
+    _versionHashModifier = [[coder decodeObjectForKey: @"NSVersionHashModifier"] copy];
+    // The keys compiled models use for these three are not known: these are Darling's own.
+    _indexed = [coder decodeBoolForKey: @"DarlingIsIndexed"];
+    _indexedBySpotlight = [coder decodeBoolForKey: @"DarlingIsIndexedBySpotlight"];
+    _storedInExternalRecord = [coder decodeBoolForKey: @"DarlingIsStoredInExternalRecord"];
 
     return self;
 }
@@ -103,6 +123,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [coder encodeObject: _propertyName forKey: @"NSPropertyName"];
     [coder encodeBool: _optional forKey: @"NSIsOptional"];
     [coder encodeBool: _transient forKey: @"NSIsTransient"];
+    [coder encodeObject: _renamingIdentifier forKey: @"NSRenamingIdentifier"];
+    [coder encodeObject: _versionHashModifier forKey: @"NSVersionHashModifier"];
+    [coder encodeBool: _indexed forKey: @"DarlingIsIndexed"];
+    [coder encodeBool: _indexedBySpotlight forKey: @"DarlingIsIndexedBySpotlight"];
+    [coder encodeBool: _storedInExternalRecord forKey: @"DarlingIsStoredInExternalRecord"];
 }
 
 - (BOOL) isEqual: (id) object {
@@ -128,6 +153,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         copy->_optional = _optional;
         copy->_optionalWasSet = _optionalWasSet;
         copy->_transient = _transient;
+        copy->_renamingIdentifier = [_renamingIdentifier copyWithZone: zone];
+        copy->_versionHashModifier = [_versionHashModifier copyWithZone: zone];
+        copy->_indexed = _indexed;
+        copy->_indexedBySpotlight = _indexedBySpotlight;
+        copy->_storedInExternalRecord = _storedInExternalRecord;
         copy->_userInfo = [_userInfo copyWithZone: zone];
         copy->_validationPredicates = [_validationPredicates copyWithZone: zone];
         copy->_validationWarnings = [_validationWarnings copyWithZone: zone];
@@ -149,6 +179,55 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (BOOL) isTransient {
     return _transient;
+}
+
+- (NSString *) renamingIdentifier {
+    return _renamingIdentifier;
+}
+
+- (NSString *) versionHashModifier {
+    return _versionHashModifier;
+}
+
+- (BOOL) isIndexed {
+    return _indexed;
+}
+
+- (BOOL) isIndexedBySpotlight {
+    return _indexedBySpotlight;
+}
+
+- (BOOL) isStoredInExternalRecord {
+    return _storedInExternalRecord;
+}
+
+- (void) setRenamingIdentifier: (NSString *) value {
+    [self _checkMutable];
+    value = [value copy];
+    [_renamingIdentifier release];
+    _renamingIdentifier = value;
+}
+
+- (void) setVersionHashModifier: (NSString *) value {
+    [self _checkMutable];
+    value = [value copy];
+    [_versionHashModifier release];
+    _versionHashModifier = value;
+}
+
+- (void) setIndexed: (BOOL) value {
+    [self _checkMutable];
+    _indexed = value;
+}
+
+- (void) setIndexedBySpotlight: (BOOL) value {
+    [self _checkMutable];
+    _indexedBySpotlight = value;
+}
+
+- (void) setStoredInExternalRecord: (BOOL) value {
+    [self _checkMutable];
+    _storedInExternalRecord = value;
 }
 
 // Observed on macOS 10.14.4 and 26.7.3 (black-box, tier 2): a new property has an empty user info

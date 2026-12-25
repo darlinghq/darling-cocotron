@@ -45,6 +45,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _defaultValue = [[coder decodeObjectForKey: @"NSDefaultValue"] retain];
     _valueTransformerName =
             [[coder decodeObjectForKey: @"NSValueTransformerName"] retain];
+    // The keys compiled models use for these are not known: these are Darling's own.
+    _allowsExternalBinaryDataStorage = [coder decodeBoolForKey: @"DarlingAllowsExternalBinaryDataStorage"];
+    _allowsCloudEncryption = [coder decodeBoolForKey: @"DarlingAllowsCloudEncryption"];
+    _preservesValueInHistoryOnDeletion = [coder decodeBoolForKey: @"DarlingPreservesValueInHistoryOnDeletion"];
 
     return self;
 }
@@ -55,12 +59,18 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [coder encodeObject: _valueClassName forKey: @"NSAttributeValueClassName"];
     [coder encodeObject: _defaultValue forKey: @"NSDefaultValue"];
     [coder encodeObject: _valueTransformerName forKey: @"NSValueTransformerName"];
+    [coder encodeBool: _allowsExternalBinaryDataStorage forKey: @"DarlingAllowsExternalBinaryDataStorage"];
+    [coder encodeBool: _allowsCloudEncryption forKey: @"DarlingAllowsCloudEncryption"];
+    [coder encodeBool: _preservesValueInHistoryOnDeletion forKey: @"DarlingPreservesValueInHistoryOnDeletion"];
 }
 
 - copyWithZone: (NSZone *) zone {
     NSAttributeDescription *copy = [super copyWithZone: zone];
     if (copy) {
         copy->_attributeType = _attributeType;
+        copy->_allowsExternalBinaryDataStorage = _allowsExternalBinaryDataStorage;
+        copy->_allowsCloudEncryption = _allowsCloudEncryption;
+        copy->_preservesValueInHistoryOnDeletion = _preservesValueInHistoryOnDeletion;
         copy->_valueClassName = [_valueClassName copyWithZone: zone];
         copy->_defaultValue =
                 [_defaultValue respondsToSelector: @selector(copyWithZone:)]
@@ -84,6 +94,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [source->_valueTransformerName retain];
     [_valueTransformerName release];
     _valueTransformerName = source->_valueTransformerName;
+    _allowsExternalBinaryDataStorage = ((NSAttributeDescription *) property)->_allowsExternalBinaryDataStorage;
+    _allowsCloudEncryption = ((NSAttributeDescription *) property)->_allowsCloudEncryption;
+    _preservesValueInHistoryOnDeletion = ((NSAttributeDescription *) property)->_preservesValueInHistoryOnDeletion;
 }
 
 - (void) dealloc {
@@ -142,6 +155,33 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     value = [value copy];
     [_valueClassName release];
     _valueClassName = value;
+}
+
+- (BOOL) allowsExternalBinaryDataStorage {
+    return _allowsExternalBinaryDataStorage;
+}
+
+- (void) setAllowsExternalBinaryDataStorage: (BOOL) value {
+    [self _checkMutable];
+    _allowsExternalBinaryDataStorage = value;
+}
+
+- (BOOL) allowsCloudEncryption {
+    return _allowsCloudEncryption;
+}
+
+- (void) setAllowsCloudEncryption: (BOOL) value {
+    [self _checkMutable];
+    _allowsCloudEncryption = value;
+}
+
+- (BOOL) preservesValueInHistoryOnDeletion {
+    return _preservesValueInHistoryOnDeletion;
+}
+
+- (void) setPreservesValueInHistoryOnDeletion: (BOOL) value {
+    [self _checkMutable];
+    _preservesValueInHistoryOnDeletion = value;
 }
 
 @end
