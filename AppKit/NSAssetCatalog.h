@@ -32,10 +32,6 @@
 - (NSImage *) symbolImageNamed: (NSString *) name pointSize: (CGFloat) pointSize weight: (CGFloat) weight
                          scale: (NSInteger) symbolScale;
 
-// The raw bytes and UTI of the named data asset.
-// nil if the catalog has no data asset of that name or its rendition cannot be read.
-- (NSData *) dataNamed: (NSString *) name typeIdentifier: (NSString **) outTypeIdentifier;
-
 @end
 
 // Marks a representation of an image set as the one for the dark appearance, or for the others (implemented in
