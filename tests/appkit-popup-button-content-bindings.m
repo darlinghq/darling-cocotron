@@ -1,3 +1,4 @@
+// CFLAGS: -fno-objc-arc -framework Foundation -framework AppKit
 // Copyright (C) 2026 Lubos Dolezel
 //
 // NSPopUpButton content, contentObjects, contentValues and selectedObject bindings. The contract
@@ -71,6 +72,59 @@ static int failures;
 @implementation Model
 @synthesize things = _things, titles = _titles, stand = _stand, selected = _selected;
 @synthesize value = _value, index = _index, tag = _tag;
+@end
+
+@interface ComputedOpt : NSObject {
+    NSArray *_langs;
+    NSString *_source;
+}
+@property(copy) NSArray *langs;
+@property(copy) NSString *source;
+- (NSArray *) displayValues;
+@end
+@implementation ComputedOpt
+@synthesize langs = _langs, source = _source;
++ (NSSet *) keyPathsForValuesAffectingDisplayValues {
+    return [NSSet setWithObject: @"source"];
+}
+- (NSArray *) displayValues {
+    NSMutableArray *arr = [NSMutableArray array];
+    for (NSString *s in _langs ?: [NSArray array]) {
+        [arr addObject: [NSDictionary dictionaryWithObjectsAndKeys: s, @"title", s, @"value", nil]];
+    }
+    return [NSArray arrayWithArray: arr];
+}
+- (void) dealloc {
+    [_langs release];
+    [_source release];
+    [super dealloc];
+}
+@end
+
+@interface MutableDictModel : NSObject {
+    NSArray *_items;
+}
+@property(retain) NSArray *items;
+@end
+@implementation MutableDictModel
+@synthesize items = _items;
+- (void) dealloc {
+    [_items release];
+    [super dealloc];
+}
+@end
+
+@interface NestedContainerModel : NSObject {
+    MutableDictModel *_container;
+}
+@property(retain) MutableDictModel *container;
+@end
+@implementation NestedContainerModel
+@synthesize container = _container;
+- (void) dealloc {
+    [_container release];
+    [super dealloc];
+}
 @end
 
 static NSPopUpButton *makeButton(void) {
@@ -498,6 +552,134 @@ static void test_quirk_index_bindings_make_items_stand_for_indexes(void) {
     CHECK([[[valueBound itemAtIndex: 1] representedObject] isEqual: @"B"]);
 }
 
+// Observed on macOS 26.1 (probe P20 Part A a1-a5): content, contentValues and contentObjects bound to a
+// computed array of fresh dictionaries must handle initial bind, manual KVO change, dependent key change,
+// unnotified mutation followed by unbind, and rebinding to a second model without raising.
+static void test_computed_collection_display_values_bindings(void) {
+    NSPopUpButton *button = makeButton();
+    ComputedOpt *opt1 = [[ComputedOpt new] autorelease];
+
+    opt1.langs = [NSArray arrayWithObjects: @"Swift", @"Objective-C", nil];
+    opt1.source = @"init";
+
+    [button bind: NSContentBinding toObject: opt1 withKeyPath: @"displayValues" options: nil];
+    [button bind: NSContentValuesBinding toObject: opt1 withKeyPath: @"displayValues.title" options: nil];
+    [button bind: NSContentObjectsBinding toObject: opt1 withKeyPath: @"displayValues.value" options: nil];
+    CHECK([button numberOfItems] == 2);
+    CHECK(([[button itemTitles] isEqual: [NSArray arrayWithObjects: @"Swift", @"Objective-C", nil]]));
+    CHECK(([representedObjectsOf(button) isEqual: [NSArray arrayWithObjects: @"Swift", @"Objective-C", nil]]));
+
+    [opt1 willChangeValueForKey: @"displayValues"];
+    opt1.langs = [NSArray arrayWithObjects: @"C", @"C++", nil];
+    [opt1 didChangeValueForKey: @"displayValues"];
+    CHECK([button numberOfItems] == 2);
+    CHECK(([[button itemTitles] isEqual: [NSArray arrayWithObjects: @"C", @"C++", nil]]));
+    CHECK(([representedObjectsOf(button) isEqual: [NSArray arrayWithObjects: @"C", @"C++", nil]]));
+
+    opt1.langs = [NSArray arrayWithObject: @"Swift"];
+    opt1.source = @"changed";
+    CHECK([button numberOfItems] == 1);
+    CHECK([[button itemTitleAtIndex: 0] isEqualToString: @"Swift"]);
+    CHECK([[[button itemAtIndex: 0] representedObject] isEqual: @"Swift"]);
+
+    // Unnotified mutation before unbind must remove observers from the saved snapshot, not fresh dicts.
+    opt1.langs = [NSArray arrayWithObject: @"Rust"];
+    [button unbind: NSContentValuesBinding];
+    [button unbind: NSContentObjectsBinding];
+    [button unbind: NSContentBinding];
+    CHECK([opt1 observationInfo] == NULL);
+
+    ComputedOpt *opt2 = [[ComputedOpt new] autorelease];
+    opt2.langs = [NSArray arrayWithObject: @"Swift"];
+    opt2.source = @"second";
+    [button bind: NSContentBinding toObject: opt2 withKeyPath: @"displayValues" options: nil];
+    [button bind: NSContentValuesBinding toObject: opt2 withKeyPath: @"displayValues.title" options: nil];
+    [button bind: NSContentObjectsBinding toObject: opt2 withKeyPath: @"displayValues.value" options: nil];
+    CHECK([button numberOfItems] == 1);
+    CHECK([[button itemTitleAtIndex: 0] isEqualToString: @"Swift"]);
+    CHECK([[[button itemAtIndex: 0] representedObject] isEqual: @"Swift"]);
+    [button unbind: NSContentValuesBinding];
+    [button unbind: NSContentObjectsBinding];
+    [button unbind: NSContentBinding];
+    CHECK([opt2 observationInfo] == NULL);
+}
+
+// Observed on macOS 26.1 (probe P20 Part A a6): elements of a bound mutable dictionary array are observed
+// individually so mutating title or value updates the menu items live, and unbind removes all observers.
+static void test_mutable_dict_element_observation_and_nested_nil_transition(void) {
+    NSPopUpButton *button = makeButton();
+    NSMutableDictionary *d = [NSMutableDictionary dictionaryWithObjectsAndKeys:
+            @"Alpha", @"title", @"a", @"value", nil];
+    MutableDictModel *m = [[MutableDictModel new] autorelease];
+    m.items = [NSArray arrayWithObject: d];
+
+    [button bind: NSContentBinding toObject: m withKeyPath: @"items" options: nil];
+    [button bind: NSContentValuesBinding toObject: m withKeyPath: @"items.title" options: nil];
+    [button bind: NSContentObjectsBinding toObject: m withKeyPath: @"items.value" options: nil];
+    CHECK([d observationInfo] != NULL);
+    [d setObject: @"Beta" forKey: @"title"];
+    [d setObject: @"b" forKey: @"value"];
+    CHECK([[button itemTitleAtIndex: 0] isEqualToString: @"Beta"]);
+    CHECK([[[button itemAtIndex: 0] representedObject] isEqual: @"b"]);
+    [button unbind: NSContentValuesBinding];
+    [button unbind: NSContentObjectsBinding];
+    [button unbind: NSContentBinding];
+    CHECK([d observationInfo] == NULL);
+    CHECK([m observationInfo] == NULL);
+
+    // Multi-level path starting nil, transitioning to non-nil, mutating element, then clearing.
+    NSPopUpButton *nested = makeButton();
+    NestedContainerModel *root = [[NestedContainerModel new] autorelease];
+    [nested bind: NSContentBinding toObject: root withKeyPath: @"container.items" options: nil];
+    [nested bind: NSContentValuesBinding toObject: root withKeyPath: @"container.items.title" options: nil];
+    CHECK([nested numberOfItems] == 0);
+    root.container = m;
+    CHECK([nested numberOfItems] == 1);
+    CHECK([[nested itemTitleAtIndex: 0] isEqualToString: @"Beta"]);
+    [d setObject: @"Gamma" forKey: @"title"];
+    CHECK([[nested itemTitleAtIndex: 0] isEqualToString: @"Gamma"]);
+    root.container = nil;
+    CHECK([nested numberOfItems] == 0);
+    CHECK([d observationInfo] == NULL);
+    [nested unbind: NSContentValuesBinding];
+    [nested unbind: NSContentBinding];
+    CHECK([root observationInfo] == NULL);
+
+    // Solo contentValues binding on nested nil -> non-nil -> nil (keeps root observer alive across swap).
+    NSPopUpButton *solo = makeButton();
+    NestedContainerModel *soloRoot = [[NestedContainerModel new] autorelease];
+    [solo bind: NSContentValuesBinding toObject: soloRoot withKeyPath: @"container.items.title" options: nil];
+    CHECK([solo numberOfItems] == 0);
+    soloRoot.container = m;
+    CHECK([solo numberOfItems] == 1);
+    CHECK([[solo itemTitleAtIndex: 0] isEqualToString: @"Gamma"]);
+    soloRoot.container = nil;
+    CHECK([solo numberOfItems] == 0);
+    CHECK([soloRoot observationInfo] != NULL);
+    CHECK([d observationInfo] == NULL);
+    [solo unbind: NSContentValuesBinding];
+    CHECK([soloRoot observationInfo] == NULL);
+
+    // Collection operator path and button dealloc while bound.
+    NSAutoreleasePool *pool = [NSAutoreleasePool new];
+    NSPopUpButton *ephemeral = [[NSPopUpButton alloc] initWithFrame: NSMakeRect(0, 0, 100, 22) pullsDown: NO];
+    [ephemeral bind: NSContentBinding toObject: m withKeyPath: @"items" options: nil];
+    [ephemeral bind: NSContentValuesBinding toObject: m withKeyPath: @"items.@unionOfObjects.title" options: nil];
+    CHECK([ephemeral numberOfItems] == 1);
+    CHECK([[ephemeral itemTitleAtIndex: 0] isEqualToString: @"Gamma"]);
+    CHECK([d observationInfo] == NULL);
+    NSMutableDictionary *d2 = [NSMutableDictionary dictionaryWithObjectsAndKeys:
+            @"Delta", @"title", @"d", @"value", nil];
+    m.items = [NSArray arrayWithObject: d2];
+    CHECK([[ephemeral itemTitleAtIndex: 0] isEqualToString: @"Delta"]);
+    CHECK([d2 observationInfo] == NULL);
+    [ephemeral release];
+    [pool release];
+    CHECK([m observationInfo] == NULL);
+    CHECK([d observationInfo] == NULL);
+    CHECK([d2 observationInfo] == NULL);
+}
+
 #define RUN(t) do { @try { t; } @catch (id e) { fprintf(stderr, "FAIL: %s raised %s\n", #t, [[e description] UTF8String]); failures++; } } while (0)
 
 int main(void) {
@@ -515,6 +697,8 @@ int main(void) {
     RUN(test_quirk_first_bound_selection_wins_on_content_change());
     RUN(test_quirk_bound_items_are_tagged_by_index());
     RUN(test_quirk_index_bindings_make_items_stand_for_indexes());
+    RUN(test_computed_collection_display_values_bindings());
+    RUN(test_mutable_dict_element_observation_and_nested_nil_transition());
     if (failures == 0)
         printf("PASS appkit-popup-button-content-bindings\n");
     [pool release];
