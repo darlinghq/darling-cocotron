@@ -10,6 +10,12 @@ static int failures;
 
 static NSString *const digits = @"12345678901234567890.123456789";
 
+// -stringValue of an older Foundation prints 6 digits only.
+static NSString *text(id number) {
+    NSDecimal decimal = [number decimalValue];
+    return NSDecimalString(&decimal, nil);
+}
+
 static NSAttributeDescription *attribute(NSString *name, NSAttributeType type, id value) {
     NSAttributeDescription *a = [[[NSAttributeDescription alloc] init] autorelease];
     [a setName: name];
@@ -68,7 +74,7 @@ static void checkStore(NSString *configuration, BOOL older) {
     NSArray *found = [context executeFetchRequest: request error: &error];
     CHECK([found count] == 1);
     id amount = [[found firstObject] valueForKey: @"amount"];
-    CHECK([amount isKindOfClass: [NSDecimalNumber class]] && [[amount stringValue] isEqual: digits]);
+    CHECK([amount isKindOfClass: [NSDecimalNumber class]] && [text(amount) isEqual: digits]);
     [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
 }
 
@@ -88,8 +94,7 @@ static void checkValue(NSNumber *value, NSString *expected) {
         context = contextFor(model(YES), nil, url);
         NSFetchRequest *request = [NSFetchRequest fetchRequestWithEntityName: @"Child"];
         id amount = [[[context executeFetchRequest: request error: &error] firstObject] valueForKey: @"amount"];
-        NSDecimal decimal = [amount decimalValue];
-        CHECK([NSDecimalString(&decimal, nil) isEqual: expected]);
+        CHECK([text(amount) isEqual: expected]);
     }
     [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
 }
@@ -140,7 +145,7 @@ static void checkXML(NSNumber *value) {
         } else {
             NSFetchRequest *request = [NSFetchRequest fetchRequestWithEntityName: @"Child"];
             id amount = [[[context executeFetchRequest: request error: &error] firstObject] valueForKey: @"amount"];
-            CHECK([value isKindOfClass: [NSDecimalNumber class]] ? [[amount stringValue] isEqual: [value stringValue]]
+            CHECK([value isKindOfClass: [NSDecimalNumber class]] ? [text(amount) isEqual: text(value)]
                                                               : [amount doubleValue] == [value doubleValue]);
         }
     }
@@ -153,8 +158,7 @@ int main(void) {
         checkStore(@"ChildOnly", YES);
         NSString *wide = @"12345678901234567890123456789.012345678";
         checkValue([NSDecimalNumber decimalNumberWithString: wide locale: nil], wide);
-        NSDecimal decimal = [longMantissa() decimalValue];
-        CHECK([NSDecimalString(&decimal, nil) isEqual: @"225000000000000000030000000000000000001"]);
+        CHECK([text(longMantissa()) isEqual: @"225000000000000000030000000000000000001"]);
         checkValue(longMantissa(), nil);
         checkValue([NSDecimalNumber maximumDecimalNumber], nil);
         checkValue([NSNumber numberWithDouble: 1e200], nil);
