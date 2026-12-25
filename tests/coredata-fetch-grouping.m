@@ -79,6 +79,17 @@ static NSExpression *function(NSString *name) {
             arguments:[NSArray arrayWithObject:[NSExpression expressionForKeyPath:@"amount"]]];
 }
 
+static void printExecute(NSFetchRequest *request, const char *where) {
+    @try {
+        NSError *error = nil;
+        NSArray *found = [request execute:&error];
+        printf("OPEN execute: outside a block, %s: %lu results, error %ld\n", where, (unsigned long)[found count],
+               (long)[error code]);
+    } @catch (NSException *exception) {
+        printf("OPEN execute: outside a block, %s: raises %s\n", where, [[exception name] UTF8String]);
+    }
+}
+
 static NSString *raisedByCount(NSManagedObjectContext *context, NSFetchRequest *request) {
     @try {
         [context countForFetchRequest:request error:NULL];
@@ -271,6 +282,36 @@ static int checkStore(NSString *storeType, NSString *path) {
     CHECK([[mine valueForKey:@"city"] isEqual:@"Basel"]);
     [context rollback];
 
+    END_PART
+
+    BEGIN_PART
+    // -execute: uses the context of the running block
+    NSManagedObjectContext *queued = [[[NSManagedObjectContext alloc] initWithConcurrencyType:NSPrivateQueueConcurrencyType] autorelease];
+    [queued setPersistentStoreCoordinator:coordinator];
+    NSFetchRequest *all = sales();
+    __block BOOL fetched = NO;
+    [queued performBlockAndWait:^{
+        NSArray *found = [all execute:NULL];
+        fetched = [found count] == 6 && [[found lastObject] managedObjectContext] == queued;
+        [context performBlockAndWait:^{
+            fetched = fetched && [[[all execute:NULL] lastObject] managedObjectContext] == context;
+        }];
+        fetched = fetched && [[[all execute:NULL] lastObject] managedObjectContext] == queued;
+    }];
+    CHECK(fetched);
+    printExecute(all, "main thread");
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        @autoreleasepool {
+            printExecute(all, "background thread");
+        }
+        dispatch_semaphore_signal(done);
+    });
+    dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+    dispatch_release(done);
+    NSError *outside = nil;
+    CHECK([all execute:&outside] == nil);
+    CHECK([[outside domain] isEqual:NSCocoaErrorDomain] && [outside code] == 134060);
     END_PART
 
     [[NSFileManager defaultManager] removeItemAtPath:path error:nil];

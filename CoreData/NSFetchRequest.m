@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSManagedObjectContext-Private.h"
 #import <CoreData/NSEntityDescription.h>
 #import <CoreData/NSExpressionDescription.h>
+#import <CoreData/CoreDataErrors.h>
 #import <CoreData/NSFetchRequest.h>
 #import <CoreData/NSManagedObject.h>
 #import <CoreData/NSManagedObjectContext.h>
@@ -553,6 +554,18 @@ static NSString *nameOfProperty(id property) {
 
 - (void) setShouldRefreshRefetchedObjects: (BOOL) value {
     _shouldRefreshRefetchedObjects = value;
+}
+
+- (NSArray *) execute: (NSError **) error {
+    NSManagedObjectContext *context = [NSManagedObjectContext _contextOfCurrentBlock];
+
+    // QUIRK: no exception outside a block, unlike most misuse (macOS 26.7.3).
+    if (context == nil) {
+        if (error != NULL)
+            *error = [NSError errorWithDomain: NSCocoaErrorDomain code: NSCoreDataError userInfo: nil];
+        return nil;
+    }
+    return [context executeFetchRequest: self error: error];
 }
 
 - (NSUInteger) _countInContext: (NSManagedObjectContext *) _context {

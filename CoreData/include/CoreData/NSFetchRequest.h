@@ -116,6 +116,9 @@ typedef NS_ENUM(NSUInteger, NSFetchRequestResultType) {
 - (BOOL) shouldRefreshRefetchedObjects;
 - (void) setShouldRefreshRefetchedObjects: (BOOL) value;
 
+// Fetches with the context whose performBlock: or performBlockAndWait: block is running.
+- (NSArray<ResultType> *) execute: (NSError **) error;
+
 - (NSUInteger) _countInContext: (NSManagedObjectContext *) _context;
 
 @end

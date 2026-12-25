@@ -34,6 +34,7 @@ enum {
     NSPersistentStoreIncompatibleSchemaError = 134020,
     NSPersistentStoreSaveError = 134030,
     NSPersistentStoreIncompleteSaveError = 134040,
+    NSCoreDataError = 134060,
     NSPersistentStoreOperationError = 134070,
     NSPersistentStoreOpenError = 134080,
     NSPersistentStoreTimeoutError = 134090,

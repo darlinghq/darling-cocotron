@@ -419,12 +419,34 @@ static NSDictionary *batchDeleteRefusal(NSEntityDescription *entity, BOOL subent
 }
 
 #if __BLOCKS__
+// Per thread: a block of a main queue context has no queue of its own to find the context by.
+static NSString *const CurrentContextKey = @"DarlingCoreDataCurrentContext";
+
+static void runBlockOfContext(NSManagedObjectContext *context, void (^block)(void)) {
+    NSMutableDictionary *thread = [[NSThread currentThread] threadDictionary];
+    id previous = [[[thread objectForKey: CurrentContextKey] retain] autorelease];
+
+    [thread setObject: context forKey: CurrentContextKey];
+    @try {
+        block();
+    } @finally {
+        if (previous != nil)
+            [thread setObject: previous forKey: CurrentContextKey];
+        else
+            [thread removeObjectForKey: CurrentContextKey];
+    }
+}
+
++ (NSManagedObjectContext *) _contextOfCurrentBlock {
+    return [[[NSThread currentThread] threadDictionary] objectForKey: CurrentContextKey];
+}
+
 - (void)performBlock:(void (^)(void))block {
     if (!_contextQueue)
         [NSException raise:NSInvalidArgumentException format:@"A queue-based context is required"];
     dispatch_async(_contextQueue, ^{
         @autoreleasepool {
-            block();
+            runBlockOfContext(self, block);
             [self processPendingChanges];
         }
     });
@@ -435,7 +457,7 @@ static NSDictionary *batchDeleteRefusal(NSEntityDescription *entity, BOOL subent
         [NSException raise:NSInvalidArgumentException format:@"A queue-based context is required"];
     void (^work)(void) = ^{
         @autoreleasepool {
-            block();
+            runBlockOfContext(self, block);
             [self processPendingChanges];
         }
     };
