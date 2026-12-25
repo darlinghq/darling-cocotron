@@ -201,6 +201,7 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
 - (void) _undoDeleteOfObject: (NSManagedObject *) object;
 - (void) _redoDeleteOfObject: (NSManagedObject *) object;
 - (void) _objectDidChangeThroughUndo: (NSManagedObject *) object;
+- (void) _reportUpdatedByUndo: (NSSet *) objects;
 @end
 
 // The undo action that gives a relationship, which the deletion of an object cleared, the value it has now.
@@ -246,6 +247,8 @@ static void addDestinations(NSMutableSet *objects, id value) {
     [object setValue: value forKey: key];
     for (NSManagedObject *each in changed)
         [context _objectDidChangeThroughUndo: each];
+    if (deleted != nil)
+        [context _reportUpdatedByUndo: changed];
 }
 
 - (void) undoInsert: (NSManagedObject *) object { [[object managedObjectContext] _undoInsertOfObject: object]; }
@@ -1480,7 +1483,14 @@ static id fetchedPropertyValue(NSManagedObject *object, NSString *keyPath) {
     if (![_deletedObjects containsObject: object])
         return;
     [_deletedObjects removeObject: object];
-    [_pendingDeleted removeObject: object];
+    // A deletion that was reported is taken back by reporting an insertion (GUESS: as macOS reports it); one that was
+    // not reported yet is just dropped.
+    if ([_pendingDeleted containsObject: object])
+        [_pendingDeleted removeObject: object];
+    else {
+        [_pendingInserted addObject: object];
+        [_pendingUpdated removeObject: object];
+    }
     [object _setInserted: [_insertedObjects containsObject: object] updated: NO deleted: NO];
     [self _recomputeHasChanges];
     [self _registerUndoWithSelector: @selector(redoDelete:) object: object];
@@ -1501,6 +1511,15 @@ static id fetchedPropertyValue(NSManagedObject *object, NSString *keyPath) {
     [_pendingUpdated removeObject: object];
     [object _setInserted: NO updated: NO deleted: NO];
     [self _recomputeHasChanges];
+}
+
+// What the undo of a delete changed is reported as updated, also where it equals the saved state again, which takes
+// it out of updatedObjects.
+- (void) _reportUpdatedByUndo: (NSSet *) objects {
+    for (NSManagedObject *object in objects)
+        if (![_pendingInserted containsObject: object] && ![_deletedObjects containsObject: object])
+            [_pendingUpdated addObject: object];
+    [self _requestProcessPendingChanges];
 }
 
 - (void) _recomputeHasChanges {

@@ -1,8 +1,8 @@
 // CFLAGS: -framework Foundation -framework CoreData
 // SPDX-License-Identifier: MIT
 //
-// Undoing a delete over a SQLite store: before a save it restores what the delete rules cleared and leaves nothing
-// updated; after a save it points nothing at the deleted row, so later saves and a reopen work. Prints PASS when
+// Undoing a delete over a SQLite store: before a save it restores what the delete rules cleared, leaves nothing
+// updated and reports the changes, also to a fetched results controller; after a save it points nothing at the deleted row, so later saves and a reopen work. Prints PASS when
 // everything holds; the exit code is the number of failed checks.
 
 #import <Foundation/Foundation.h>
@@ -12,6 +12,20 @@
 
 static int failures;
 #define CHECK(...) do { if (!(__VA_ARGS__)) { printf("FAIL line %d: %s\n", __LINE__, #__VA_ARGS__); failures++; } } while (0)
+
+@interface Watcher : NSObject <NSFetchedResultsControllerDelegate> {
+@public
+    NSDictionary *changes; // of the last ObjectsDidChange notification
+}
+@end
+@implementation Watcher
+- (void) changed: (NSNotification *) note {
+    [changes release];
+    changes = [[note userInfo] retain];
+}
+- (void) controllerDidChangeContent: (NSFetchedResultsController *) controller {
+}
+@end
 
 static NSManagedObjectModel *makeModel(NSDeleteRule rule) {
     NSEntityDescription *owner = [[[NSEntityDescription alloc] init] autorelease];
@@ -26,7 +40,10 @@ static NSManagedObjectModel *makeModel(NSDeleteRule rule) {
     [of setDeleteRule: NSNullifyDeleteRule];
     [items setInverseRelationship: of];
     [of setInverseRelationship: items];
-    [owner setProperties: @[items]];
+    NSAttributeDescription *name = [[[NSAttributeDescription alloc] init] autorelease];
+    [name setName: @"name"];
+    [name setAttributeType: NSStringAttributeType];
+    [owner setProperties: @[items, name]];
     [item setProperties: @[of]];
     NSManagedObjectModel *model = [[[NSManagedObjectModel alloc] init] autorelease];
     [model setEntities: @[owner, item]];
@@ -63,8 +80,26 @@ int main(void) {
             NSUndoManager *undoManager = [[[NSUndoManager alloc] init] autorelease];
             [undoManager setGroupsByEvent: NO];
             [context setUndoManager: undoManager];
+            Watcher *watcher = [[[Watcher alloc] init] autorelease];
+            [[NSNotificationCenter defaultCenter] addObserver: watcher selector: @selector(changed:)
+                    name: NSManagedObjectContextObjectsDidChangeNotification object: context];
+            NSFetchRequest *request = [NSFetchRequest fetchRequestWithEntityName: @"Owner"];
+            [request setSortDescriptors: @[[NSSortDescriptor sortDescriptorWithKey: @"name" ascending: YES]]];
+            NSFetchedResultsController *frc = [[[NSFetchedResultsController alloc] initWithFetchRequest: request
+                    managedObjectContext: context sectionNameKeyPath: nil cacheName: nil] autorelease];
+            [frc setDelegate: watcher];
+            CHECK([frc performFetch: &error] && [[frc fetchedObjects] count] == 1);
             [context deleteObject: owner];
+            [context processPendingChanges];
+            CHECK([[frc fetchedObjects] count] == 0);
             [undoManager undo];
+            [context processPendingChanges];
+            CHECK([[frc fetchedObjects] count] == 1);
+            CHECK([[watcher->changes objectForKey: NSInsertedObjectsKey] containsObject: owner]);
+            // the item comes back as inserted after a cascade, and as updated after a nullify
+            CHECK([[watcher->changes objectForKey: cascade ? NSInsertedObjectsKey : NSUpdatedObjectsKey] containsObject: item]);
+            [frc setDelegate: nil];
+            [[NSNotificationCenter defaultCenter] removeObserver: watcher];
             CHECK([item valueForKey: @"owner"] == owner && ![item isDeleted]);
             CHECK([[context updatedObjects] count] == 0 && ![context hasChanges]);
 
