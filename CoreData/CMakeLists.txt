@@ -68,6 +68,7 @@ set(CoreData_modern_sources
     NSCoreDataAdditions.m
     NSCoreDataConstants.m
     NSCoreDataMigration.m
+    NSCoreDataPrivateClasses.m
 )
 
 set_source_files_properties(${CoreData_sources} ${CoreData_modern_sources} LANGUAGE C)
