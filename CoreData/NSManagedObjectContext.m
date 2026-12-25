@@ -1820,8 +1820,8 @@ static id fetchedPropertyValue(NSManagedObject *object, NSString *keyPath) {
     return state;
 }
 
-// willSave goes to every pending object, again as long as it changes something. GUESS: at most 100 rounds, so a
-// willSave that sets a new value every time ends.
+// willSave goes to every pending object, again as long as it changes something. macOS 26.7.3 fails a save that is
+// still dirty after 1000 rounds; here the rounds end silently after 100.
 - (void) _sendWillSave {
     NSMapTable *state = [self _pendingState];
 
@@ -1904,7 +1904,7 @@ static id fetchedPropertyValue(NSManagedObject *object, NSString *keyPath) {
     if (![self _validateForSave: error])
         return NO;
     [self _sendWillSave];
-    // GUESS: what validators and willSave changed, inserted or deleted is validated before it is written.
+    // What validators and willSave changed, inserted or deleted is validated before it is written (macOS 26.7.3).
     return sameChanges(validated, [self _pendingState]) || [self _validateForSave: error];
 }
 
