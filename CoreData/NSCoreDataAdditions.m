@@ -13,23 +13,15 @@
         copy->_elements = [[NSArray alloc] initWithArray: _elements copyItems: YES];
     return copy;
 }
-- (void)_takeValuesFrom:(NSPropertyDescription *)property {
-    [super _takeValuesFrom: property];
-    // As with the sub-entity's properties, an existing copy is updated in place: a caller may point at it.
-    NSArray *sources = [(NSCompositeAttributeDescription *) property elements];
-    NSMutableArray *elements = sources != nil ? [NSMutableArray array] : nil;
-    for (NSAttributeDescription *source in sources) {
-        NSAttributeDescription *mine = nil;
-        for (NSAttributeDescription *element in _elements)
-            if ([[element name] isEqual: [source name]] && [element isMemberOfClass: [source class]])
-                mine = element;
-        if (mine == nil)
-            mine = [[source copy] autorelease];
-        [mine _takeValuesFrom: source];
-        [elements addObject: mine];
-    }
-    [_elements autorelease];
-    _elements = [elements copy];
+// macOS 26.7.3 takes attributes only. The elements of a sub-entity's copy do not follow later changes of the source
+// there, so there is no -_takeValuesFrom: for them.
+- (void) setElements: (NSArray *) elements {
+    for (id element in elements)
+        if (![element isKindOfClass: [NSAttributeDescription class]])
+            [NSException raise: NSInvalidArgumentException format: @"Unsupported attribute type for composite."];
+    elements = [elements copy];
+    [_elements release];
+    _elements = elements;
 }
 - initWithCoder: (NSCoder *) coder {
     if ((self = [super initWithCoder: coder]) != nil) {
