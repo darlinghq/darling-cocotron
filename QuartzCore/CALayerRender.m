@@ -89,7 +89,20 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect bounds,
 
 @implementation CALayer (CALayerRender)
 
-// Images are upright on the output whatever way the context's y axis points.
+// Whether the contents image is drawn mirrored in y. In a tree with a
+// geometryFlipped layer this follows the geometry, as on macOS 26.7.3: the image
+// is mirrored when the layer's content is flipped, whatever the context's
+// transform. In a tree without one, the image is upright on the output whatever
+// way the context's y axis points (UIKit renders such trees into flipped
+// contexts).
+- (BOOL) _mirrorsContentsInContext: (CGContextRef) context {
+    for (CALayer *layer = self; layer != nil; layer = [layer superlayer])
+        if ([layer isGeometryFlipped])
+            return [self contentsAreFlipped];
+    CGAffineTransform ctm = CGContextGetCTM(context);
+    return ctm.a * ctm.d - ctm.b * ctm.c < 0;
+}
+
 - (void) _renderContentsInContext: (CGContextRef) context {
     id contents = [self contents];
     if (contents == nil ||
@@ -120,9 +133,8 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect bounds,
     CGRect extent = [self _contentsExtent];
     if (!CGRectIsEmpty(extent) && !CGRectEqualToRect(extent, [self bounds]))
         rect = extent;
-    CGAffineTransform ctm = CGContextGetCTM(context);
     CGContextSaveGState(context);
-    if (ctm.a * ctm.d - ctm.b * ctm.c < 0) {
+    if ([self _mirrorsContentsInContext: context]) {
         CGContextTranslateCTM(context, 0, CGRectGetMinY(rect) + CGRectGetMaxY(rect));
         CGContextScaleCTM(context, 1, -1);
     }
