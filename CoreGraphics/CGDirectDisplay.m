@@ -31,6 +31,7 @@
 #import <IOKit/graphics/IOGraphicsTypes.h>
 #include <dlfcn.h>
 #include <elfcalls.h>
+#include <limits.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -3150,6 +3151,21 @@ CGError CGSGetCurrentDisplayMode(CGDirectDisplayID display, int *mode) {
     if (current < 0)
         return kCGErrorIllegalArgument;
     *mode = (int) current;
+    return kCGErrorSuccess;
+}
+
+// Count of backend display modes for `display`, matching the 0..count-1 index range
+// accepted by CGSGetCurrentDisplayMode and CGSGetDisplayModeDescriptionOfLength.
+// GUESS: an unknown display returns kCGErrorIllegalArgument (matching CGSGetCurrentDisplayMode).
+// Test: tests/coregraphics-cgs-display-modes-count.c
+CGError CGSGetNumberOfDisplayModes(CGDirectDisplayID display, int *count) {
+    CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
+
+    if (screen == nil || count == NULL)
+        return kCGErrorIllegalArgument;
+    NSArray *modes = [screen modes];
+    NSUInteger n = [modes count];
+    *count = (n > (NSUInteger) INT_MAX) ? INT_MAX : (int) n;
     return kCGErrorSuccess;
 }
 

@@ -269,6 +269,9 @@ extern CGError CGSGetDisplayModeDescriptionOfLength(CGDirectDisplayID display, i
 extern CGError CGSGetCurrentCursorLocation(CGSConnectionID connection, CGPoint *location);
 extern uint32_t CGSInputButtonState(int button);
 
+// Count of backend display modes matching CGSGetCurrentDisplayMode/CGSGetDisplayModeDescriptionOfLength.
+extern CGError CGSGetNumberOfDisplayModes(CGDirectDisplayID display, int *count);
+
 /* Whether font smoothing is disabled for the current user. */
 extern bool CGFontRenderingGetFontSmoothingDisabled(void);
 
