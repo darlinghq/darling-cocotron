@@ -1,3 +1,4 @@
+// CFLAGS: -fno-objc-arc -framework Foundation -framework AppKit
 // Copyright (C) 2026 Lubos Dolezel
 //
 // The colors of the System catalog are shared instances that live as long as the process: every call for a name
@@ -11,12 +12,44 @@
 static int failures;
 #define CHECK(cond, label) do { if (!(cond)) { printf("FAIL %s (line %d)\n", label, __LINE__); failures++; } } while (0)
 
+static void checkSameColor(NSColor *a, NSColor *b, const char *label) {
+    NSColor *sa = [a colorUsingColorSpace: [NSColorSpace sRGBColorSpace]];
+    NSColor *sb = [b colorUsingColorSpace: [NSColorSpace sRGBColorSpace]];
+    CGFloat ra = 0, ga = 0, ba = 0, aa = 0;
+    CGFloat rb = 0, gb = 0, bb = 0, ab = 0;
+    CHECK(sa != nil && sb != nil, label);
+    if (sa == nil || sb == nil)
+        return;
+    [sa getRed: &ra green: &ga blue: &ba alpha: &aa];
+    [sb getRed: &rb green: &gb blue: &bb alpha: &ab];
+    double dr = ra > rb ? ra - rb : rb - ra;
+    double dg = ga > gb ? ga - gb : gb - ga;
+    double db = ba > bb ? ba - bb : bb - ba;
+    double da = aa > ab ? aa - ab : ab - aa;
+    CHECK(dr < 1e-4 && dg < 1e-4 && db < 1e-4 && da < 1e-4, label);
+}
+
 int main(void) {
+    // Calling colorWithCatalogName: before the class method must return the same shared object
+    // and must not overwrite the display backend's color in the System color list with the fallback.
+    NSColor *pinkCatalogFirst = [NSColor colorWithCatalogName: @"System" colorName: @"systemPinkColor"];
+    NSColor *pinkMethod = [NSColor systemPinkColor];
+    CHECK(pinkMethod != nil, "systemPinkColor");
+    if (pinkCatalogFirst != nil)
+        CHECK(pinkCatalogFirst == pinkMethod, "systemPinkColor matches prior catalog lookup");
+    NSColor *pinkList = [[NSColorList colorListNamed: @"System"] colorWithKey: @"systemPinkColor"];
+    if (pinkList != nil)
+        checkSameColor(pinkMethod, pinkList, "systemPinkColor matches System color list entry");
+
     SEL names[] = { @selector(controlTextColor), @selector(disabledControlTextColor), @selector(textColor),
                     @selector(headerTextColor), @selector(controlColor), @selector(windowBackgroundColor),
                     @selector(selectedTextBackgroundColor), @selector(labelColor), @selector(gridColor),
                     @selector(keyboardFocusIndicatorColor), @selector(controlBackgroundColor),
-                    @selector(selectedControlTextColor), @selector(textBackgroundColor) };
+                    @selector(selectedControlTextColor), @selector(textBackgroundColor),
+                    @selector(quinaryLabelColor), @selector(underPageBackgroundColor), @selector(findHighlightColor),
+                    @selector(systemFillColor), @selector(secondarySystemFillColor), @selector(systemRedColor),
+                    @selector(systemGreenColor), @selector(systemBlueColor), @selector(systemPinkColor),
+                    @selector(systemGrayColor), @selector(systemCyanColor) };
     const int count = sizeof(names) / sizeof(names[0]);
     NSColor *kept[sizeof(names) / sizeof(names[0])];
     NSString *described[sizeof(names) / sizeof(names[0])];
