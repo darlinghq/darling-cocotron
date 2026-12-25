@@ -85,6 +85,25 @@ static Node *insert(NSString *name) {
     return node;
 }
 
+// four nodes are stored or pending
+static void checkFour(int line) {
+    NSArray *nodes = [context executeFetchRequest: [NSFetchRequest fetchRequestWithEntityName: @"Node"] error: NULL];
+
+    if ([nodes count] != 4) {
+        NSMutableArray *names = [NSMutableArray array];
+        for (NSManagedObject *node in nodes) {
+            @try {
+                [names addObject: [node valueForKey: @"name"] ?: @"unnamed"];
+            } @catch (NSException *exception) {
+                [names addObject: [exception name]];
+            }
+        }
+        printf("FAIL line %d: %lu nodes: %s\n", line, (unsigned long) [nodes count],
+               [[names componentsJoinedByString: @" "] UTF8String]);
+        failures++;
+    }
+}
+
 // Every relationship of the objects the test made before the change.
 static NSString *state(void) {
     NSMutableString *text = [NSMutableString string];
@@ -376,7 +395,7 @@ int main(void) {
         // macOS 26.7.3 refuses this save
         if ([[NSFileManager defaultManager] fileExistsAtPath: @"/Volumes/SystemRoot"]) {
             CHECK([context save: NULL]);
-            CHECK([context countForFetchRequest: [NSFetchRequest fetchRequestWithEntityName: @"Node"] error: NULL] == 4);
+            checkFour(__LINE__);
         }
 
         // a reference made while registration was off to an insertion that is undone is left out of the save, also
@@ -400,7 +419,7 @@ int main(void) {
             named(referrer, @"owner");
             CHECK(!fromChild || [holder save: NULL]);
             CHECK([context save: NULL]);
-            CHECK([context countForFetchRequest: [NSFetchRequest fetchRequestWithEntityName: @"Node"] error: NULL] == 4);
+            checkFour(__LINE__);
         }
 
         // a save that fails leaves memory as it was
