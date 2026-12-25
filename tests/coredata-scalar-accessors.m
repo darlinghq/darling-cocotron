@@ -3,7 +3,8 @@
 //
 // The accessors generated for @dynamic scalar properties, unsigned types included, through an in-memory and a SQLite
 // store; a block property works as an object, and properties of other types keep the class's accessors or get none.
-// A class-written getter with a name of its own is the one key-value coding calls. An unsigned value needs an attribute type
+// A class-written getter with a name of its own is the one key-value coding calls; generated accessors with getter=
+// and setter= names work directly and through key-value coding, also when two getters have each other's names. An unsigned value needs an attribute type
 // wide enough for it, and a 64-bit one above INT64_MAX is kept as its bit pattern in an Integer 64 attribute. Prints
 // PASS when everything holds; the exit code is the number of failed checks.
 
@@ -15,6 +16,7 @@
 
 static int failures;
 static int getterCalls;
+static int setterCalls;
 #define CHECK(...) do { if (!(__VA_ARGS__)) { printf("FAIL line %d: %s\n", __LINE__, #__VA_ARGS__); failures++; } } while (0)
 
 typedef NS_ENUM(NSUInteger, Kind) { KindNone = 0, KindLast = NSUIntegerMax };
@@ -50,6 +52,7 @@ typedef struct { int x, y; } Spot;
     return [[self primitiveValueForKey: @"on"] boolValue];
 }
 - (void) setOn: (BOOL) on {
+    setterCalls++;
     [self setPrimitiveValue: [NSNumber numberWithBool: on] forKey: @"on"];
 }
 - (Spot) point {
@@ -70,6 +73,111 @@ typedef struct { int x, y; } Spot;
     return 42;
 }
 @end
+
+@interface Named : NSManagedObject
+@property(nonatomic, getter=isOn, setter=turnOn:) BOOL on;
+@property(nonatomic, retain, getter=fetchTitle, setter=assignTitle:) NSString *title;
+@property(nonatomic, retain, getter=right) NSString *left; // each getter has the other property's name
+@property(nonatomic, retain, getter=left) NSString *right;
+@property(nonatomic, retain, setter=setCaption:) NSString *heading; // written in the class
+@property(nonatomic, setter=storeLevel:) int level;                  // written in the class
+@end
+@implementation Named
+@dynamic on, title, left, right, heading, level;
+- (void) setCaption: (NSString *) value {
+    [self setValue: [value stringByAppendingString: @"!"] forKey: @"heading"];
+}
+- (void) storeLevel: (int) value {
+    [self setValue: [NSNumber numberWithInt: value + 1] forKey: @"level"];
+}
+@end
+
+@interface Changes : NSObject {
+@public
+    int count;
+}
+@end
+@implementation Changes
+- (void) observeValueForKeyPath: (NSString *) keyPath ofObject: (id) object change: (NSDictionary *) change context: (void *) context {
+    count++;
+}
+@end
+
+static void checkNamed(void) {
+    NSMutableArray *properties = [NSMutableArray array];
+    NSString *names[] = {@"on", @"title", @"left", @"right", @"heading", @"level"};
+    for (int i = 0; i < 6; i++) {
+        NSAttributeDescription *attribute = [[[NSAttributeDescription alloc] init] autorelease];
+        [attribute setName: names[i]];
+        [attribute setAttributeType: i == 0 ? NSBooleanAttributeType : i == 5 ? NSInteger32AttributeType : NSStringAttributeType];
+        [attribute setOptional: i != 1];
+        [properties addObject: attribute];
+    }
+    NSEntityDescription *named = [[[NSEntityDescription alloc] init] autorelease];
+    [named setName: @"Named"];
+    [named setManagedObjectClassName: @"Named"];
+    [named setProperties: properties];
+    NSManagedObjectModel *model = [[[NSManagedObjectModel alloc] init] autorelease];
+    [model setEntities: @[named]];
+    NSPersistentStoreCoordinator *coordinator = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: model] autorelease];
+    NSError *error = nil;
+    CHECK([coordinator addPersistentStoreWithType: NSInMemoryStoreType configuration: nil URL: nil options: nil error: &error] != nil);
+    NSManagedObjectContext *context = [[[NSManagedObjectContext alloc] init] autorelease];
+    [context setPersistentStoreCoordinator: coordinator];
+
+    Named *object = [NSEntityDescription insertNewObjectForEntityForName: @"Named" inManagedObjectContext: context];
+    [object assignTitle: @"first"];
+    [object turnOn: YES];
+    CHECK([object isOn] && [[object valueForKey: @"on"] boolValue]);
+    CHECK([[object fetchTitle] isEqual: @"first"] && [[object valueForKey: @"title"] isEqual: @"first"]);
+    [object setValue: @"second" forKey: @"title"];
+    [object setValue: @NO forKey: @"on"];
+    CHECK([[object fetchTitle] isEqual: @"second"] && ![object isOn]);
+
+    [object setLeft: @"l"];
+    [object setRight: @"r"];
+    CHECK([[object right] isEqual: @"l"] && [[object left] isEqual: @"r"]); // the getters are crossed
+    CHECK([[object valueForKey: @"left"] isEqual: @"l"] && [[object valueForKey: @"right"] isEqual: @"r"]);
+    [object setValue: @"L" forKey: @"left"];
+    CHECK([[object right] isEqual: @"L"] && [[object left] isEqual: @"r"]);
+
+    [object setCaption: @"h"];
+    CHECK([[object heading] isEqual: @"h!"]);
+    [object setValue: @"k" forKey: @"heading"]; // setCaption: is not key-value coding's setter
+    CHECK([[object heading] isEqual: @"k"]);
+
+    Changes *changes = [[[Changes alloc] init] autorelease];
+    [object addObserver: changes forKeyPath: @"on" options: 0 context: NULL];
+    [object turnOn: YES];
+    CHECK(changes->count == 1);
+    [object setValue: @NO forKey: @"on"];
+    CHECK(changes->count == 2);
+    [object removeObserver: changes forKeyPath: @"on"];
+
+    // validation reads every property
+    CHECK([object validateForInsert: &error]);
+    CHECK([context save: &error]);
+
+    NSUndoManager *undoManager = [[[NSUndoManager alloc] init] autorelease];
+    [undoManager setGroupsByEvent: NO];
+    [context setUndoManager: undoManager];
+    [object assignTitle: @"third"];
+    [undoManager undo];
+    CHECK([[object fetchTitle] isEqual: @"second"]);
+    [object turnOn: YES];
+    [undoManager undo];
+    CHECK(![object isOn]);
+
+    // undo restores the values without running the class's setters again
+    [object setCaption: @"m"];
+    [undoManager undo];
+    CHECK([[object heading] isEqual: @"k"]);
+    CHECK([object valueForKey: @"level"] == nil);
+    [object storeLevel: 4];
+    CHECK(object.level == 5);
+    [undoManager undo];
+    CHECK([object valueForKey: @"level"] == nil && object.level == 0);
+}
 
 static NSEntityDescription *entity(NSString *name) {
     struct { NSString *name; NSAttributeType type; } attributes[] = {
@@ -117,6 +225,7 @@ static void checkValues(Scalars *object) {
 
 int main(void) {
     @autoreleasepool {
+        checkNamed();
         NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent: [NSString stringWithFormat: @"cd-scalars-%d.sqlite", getpid()]];
         NSString *types[] = {NSInMemoryStoreType, NSSQLiteStoreType};
         for (int round = 0; round < 2; round++) {
@@ -134,6 +243,9 @@ int main(void) {
             CHECK(![object respondsToSelector: @selector(setFixed:)]);
             getterCalls = 0;
             CHECK([[object valueForKey: @"on"] boolValue] && getterCalls == 1);
+            setterCalls = 0;
+            [object setValue: @YES forKey: @"on"]; // the class's setOn:, beside a custom getter
+            CHECK(setterCalls == 1 && [object isOn]);
 
             Spot point = {1, 2};
             [object setPoint: point];

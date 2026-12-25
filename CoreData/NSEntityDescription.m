@@ -39,6 +39,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) _setProperty: (NSPropertyDescription *) property;
 @end
 
+@interface NSManagedObject (DarlingStoredValues)
+- (id) _valueForProperty: (NSPropertyDescription *) property;
+- (void) _setValue: (id) value forProperty: (NSPropertyDescription *) property;
+@end
+
 @implementation NSEntityDescription
 
 - init {
@@ -68,17 +73,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         [_properties removeObjectForKey:oldName];
 }
 
+// The generated accessors go to the stored value directly: key-value coding would call a custom-named accessor again.
 static id getValue(id self, SEL selector) {
     NSPropertyDescription *property =
             [[self entity] _propertyForSelector: selector];
-    id result = [self valueForKey: [property name]];
-    return result;
+    return [self _valueForProperty: property];
 }
 
 static void setValue(id self, SEL selector, id newValue) {
     NSPropertyDescription *property =
             [[self entity] _propertyForSelector: selector];
-    [self setValue: newValue forKey: [property name]];
+    [self _setValue: newValue forProperty: property];
 }
 
 static void addObject(id self, SEL selector, id value) {
@@ -130,8 +135,8 @@ static void appendMethodToList(Class class, NSString *selectorName, IMP imp,
 }
 
 #define SCALAR_ACCESSORS(SUFFIX, TYPE, GET, BOX) \
-static TYPE get##SUFFIX(id object, SEL selector) { return [[object valueForKey:[[[object entity] _propertyForSelector:selector] name]] GET]; } \
-static void set##SUFFIX(id object, SEL selector, TYPE value) { [object setValue:[NSNumber BOX:value] forKey:[[[object entity] _propertyForSelector:selector] name]]; }
+static TYPE get##SUFFIX(id object, SEL selector) { return [[object _valueForProperty:[[object entity] _propertyForSelector:selector]] GET]; } \
+static void set##SUFFIX(id object, SEL selector, TYPE value) { [object _setValue:[NSNumber BOX:value] forProperty:[[object entity] _propertyForSelector:selector]]; }
 SCALAR_ACCESSORS(Char, signed char, charValue, numberWithChar)
 SCALAR_ACCESSORS(Bool, _Bool, boolValue, numberWithBool)
 SCALAR_ACCESSORS(Short, short, shortValue, numberWithShort)
@@ -164,6 +169,58 @@ static BOOL isGeneratedManagedAccessor(IMP implementation) {
     return NO;
 }
 
+// What the class declares for a property; what it leaves out keeps the value the caller set.
+static void declaredAccessors(Class managedClass, NSString *name, NSString **getter, NSString **setter, BOOL *readonly,
+                              NSString **typeEncoding) {
+    objc_property_t declaration = class_getProperty(managedClass, [name UTF8String]);
+    if (!declaration)
+        return;
+    NSString *attributes = [NSString stringWithUTF8String:property_getAttributes(declaration)];
+    for (NSString *attribute in [attributes componentsSeparatedByString:@","]) {
+        if ([attribute hasPrefix:@"T"] && [attribute length] > 1) *typeEncoding = [attribute substringFromIndex:1];
+        else if ([attribute hasPrefix:@"G"]) *getter = [attribute substringFromIndex:1];
+        else if ([attribute hasPrefix:@"S"]) *setter = [attribute substringFromIndex:1];
+        else if ([attribute isEqual:@"R"]) *readonly = YES;
+    }
+}
+
+static NSString *defaultSetter(NSString *name) {
+    return [NSString stringWithFormat:@"set%@%@:", [[name substringToIndex:1] uppercaseString], [name substringFromIndex:1]];
+}
+
+static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
+    Method method = class_getInstanceMethod(managedClass, NSSelectorFromString(selectorName));
+    return method != NULL && !isGeneratedManagedAccessor(method_getImplementation(method));
+}
+
+- (NSPropertyDescription *) _propertyForKey: (NSString *) key {
+    for (NSEntityDescription *entity = self; entity; entity = [entity superentity]) {
+        NSPropertyDescription *property = [entity->_properties objectForKey: key];
+        if (property)
+            return property;
+    }
+    return [self _propertyForSelector: NSSelectorFromString(key)];
+}
+
+- (NSString *) _classGetterKeyForProperty: (NSPropertyDescription *) property ofClass: (Class) managedClass {
+    NSString *name = [property name];
+    // The usual case, an accessor with the property's name: the stored value, as before.
+    if ([self _propertyForSelector: NSSelectorFromString(name)] == property)
+        return nil;
+    NSString *getter = name, *setter = nil, *type = nil;
+    BOOL readonly = NO;
+    declaredAccessors(managedClass, name, &getter, &setter, &readonly, &type);
+    return isClassWritten(managedClass, getter) ? getter : nil;
+}
+
+- (NSString *) _classSetterKeyForProperty: (NSPropertyDescription *) property ofClass: (Class) managedClass {
+    NSString *name = [property name];
+    if ([self _propertyForSelector: NSSelectorFromString(name)] == property)
+        return nil;
+    // Key-value coding knows set<Key>: only, never a setter named with setter=.
+    return isClassWritten(managedClass, defaultSetter(name)) ? name : nil;
+}
+
 - (void)_prepareAccessors {
     Class managedClass = NSClassFromString([self managedObjectClassName]);
     // A class that is not there (a model compiled for Swift names its classes by module) gets plain
@@ -177,23 +234,11 @@ static BOOL isGeneratedManagedAccessor(IMP implementation) {
             NSString *name = [property name];
             NSString *upper = [[[name substringToIndex:1] uppercaseString] stringByAppendingString:[name substringFromIndex:1]];
             NSString *getter = name;
-            NSString *setter = [NSString stringWithFormat:@"set%@:", upper];
+            NSString *setter = defaultSetter(name);
             BOOL readonly = NO;
-            char type = '@';
             NSString *typeEncoding = nil;
-            objc_property_t declaration = class_getProperty(managedClass, [name UTF8String]);
-            if (declaration) {
-                NSString *attributes = [NSString stringWithUTF8String:property_getAttributes(declaration)];
-                for (NSString *attribute in [attributes componentsSeparatedByString:@","]) {
-                    if ([attribute hasPrefix:@"T"] && [attribute length] > 1) {
-                        type = [attribute characterAtIndex:1];
-                        typeEncoding = [attribute substringFromIndex:1];
-                    }
-                    else if ([attribute hasPrefix:@"G"]) getter = [attribute substringFromIndex:1];
-                    else if ([attribute hasPrefix:@"S"]) setter = [attribute substringFromIndex:1];
-                    else if ([attribute isEqual:@"R"]) readonly = YES;
-                }
-            }
+            declaredAccessors(managedClass, name, &getter, &setter, &readonly, &typeEncoding);
+            char type = typeEncoding != nil ? [typeEncoding characterAtIndex:0] : '@';
             IMP get = NULL, set = NULL;
             const char *encoding = "";
 #define ACCESSOR_CASE(CODE, SUFFIX, TYPE) case CODE: get = (IMP)get##SUFFIX; set = (IMP)set##SUFFIX; encoding = @encode(TYPE); break
@@ -220,11 +265,13 @@ static BOOL isGeneratedManagedAccessor(IMP implementation) {
             NSString *getTypes = [NSString stringWithFormat:@"%s@:", encoding];
             NSString *setTypes = [NSString stringWithFormat:@"v@:%s", encoding];
             // Said at the first preparation only, before the property is recorded: every new object prepares again.
-            if (get == NULL && [_selectorPropertyMap objectForKey:keyObjectForSelector(NSSelectorFromString(getter))] == nil &&
-                (!class_getInstanceMethod(managedClass, NSSelectorFromString(getter)) ||
-                 (!readonly && !class_getInstanceMethod(managedClass, NSSelectorFromString(setter)))))
-                NSLog(@"CoreData: no accessor is made for %@.%@ of class %@ (type %@) and the class has none.",
-                      [self name], name, NSStringFromClass(managedClass), typeEncoding);
+            if (get == NULL && [_selectorPropertyMap objectForKey:keyObjectForSelector(NSSelectorFromString(getter))] == nil) {
+                NSString *missing = !class_getInstanceMethod(managedClass, NSSelectorFromString(getter)) ? getter
+                        : (!readonly && !class_getInstanceMethod(managedClass, NSSelectorFromString(setter)) ? setter : nil);
+                if (missing != nil)
+                    NSLog(@"CoreData: no accessor is made for %@.%@ of class %@ (type %@), which has no %@ for it.",
+                          [self name], name, NSStringFromClass(managedClass), typeEncoding, missing);
+            }
             SEL selector;
             appendMethodToList(managedClass, getter, get, [getTypes UTF8String], &selector);
             [_selectorPropertyMap setObject:property forKey:keyObjectForSelector(selector)];
