@@ -19,12 +19,13 @@
 
 #import <AppKit/NSMediaLibraryBrowserController.h>
 #import "NSStubForwarding-Private.h"
+#import <Foundation/NSLegacyIvarAccess.h>
 
 // There is no media browser panel: it is never visible, and showing or
 // toggling it is logged once.
 @implementation NSMediaLibraryBrowserController
-@synthesize frame = _frame;
-@synthesize mediaLibraries = _mediaLibraries;
+NS_EXTRA_SYNTHESIZE_ASSIGN(NSMediaLibraryBrowserController, frame, _frame, NSRect, frame, setFrame:)
+NS_EXTRA_SYNTHESIZE_ASSIGN(NSMediaLibraryBrowserController, mediaLibraries, _mediaLibraries, NSMediaLibrary, mediaLibraries, setMediaLibraries:)
 
 + (NSMediaLibraryBrowserController *) sharedMediaLibraryBrowserController {
     static NSMediaLibraryBrowserController *shared;
@@ -47,5 +48,7 @@
 - (void) togglePanel: (id) sender {
     NSStubLogUnimplementedOnce([self class], _cmd);
 }
+
+NS_EXTRA_DEALLOC(NSMediaLibraryBrowserController)
 
 @end
