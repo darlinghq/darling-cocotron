@@ -17,6 +17,7 @@
 #include <pthread.h>
 #import FT_TRUETYPE_TABLES_H
 #import FT_OUTLINE_H
+#import FT_ADVANCES_H
 #import FT_MULTIPLE_MASTERS_H
 #import FT_SFNT_NAMES_H
 #import FT_TRUETYPE_IDS_H
@@ -1430,10 +1431,13 @@ static NSString *resolveFontFile(Class cls, NSString *name, int *faceIndex) {
     _bbox.size.height = face->bbox.yMax - face->bbox.yMin;
     _numberOfGlyphs = face->num_glyphs;
     _advances = NULL;
+    _lazyAdvances = NULL;
     return self;
 }
 
 - (void) dealloc {
+    free(_lazyAdvances);
+    _lazyAdvances = NULL;
     doneFace(_face);
     [_faceData release];
     [_sourcePath release];
@@ -1821,25 +1825,108 @@ FT_Face O2FontFreeTypeFace(O2Font_freetype *self) {
     return self->_face;
 }
 
+- (BOOL) getGlyphAdvances: (int *) advances
+                forGlyphs: (const O2Glyph *) glyphs
+                    count: (size_t) count
+{
+    if (count == 0)
+        return YES;
+    if (advances == NULL || glyphs == NULL)
+        return NO;
+
+    const uint32_t sentinel = 0x80000000u;
+    uint32_t *table = __atomic_load_n(&_lazyAdvances, __ATOMIC_ACQUIRE);
+    if (table != NULL) {
+        BOOL missed = NO;
+        for (size_t i = 0; i < count; i++) {
+            O2Glyph glyph = glyphs[i];
+            if (glyph >= _numberOfGlyphs) {
+                missed = YES;
+                break;
+            }
+            uint32_t entry = __atomic_load_n(&table[glyph], __ATOMIC_RELAXED);
+            if (entry == 0) {
+                missed = YES;
+                break;
+            }
+            advances[i] = (int) (int32_t) (entry ^ sentinel);
+        }
+        if (!missed)
+            return YES;
+    }
+
+    @synchronized(self) {
+        table = _lazyAdvances;
+        if (table == NULL && _numberOfGlyphs > 0) {
+            size_t tableCount = (size_t) _numberOfGlyphs > 65536
+                    ? 65536
+                    : (size_t) _numberOfGlyphs;
+            table = calloc(tableCount, sizeof(uint32_t));
+            if (table != NULL)
+                __atomic_store_n(&_lazyAdvances, table, __ATOMIC_RELEASE);
+        }
+        for (size_t i = 0; i < count; i++) {
+            O2Glyph glyph = glyphs[i];
+            if (glyph >= _numberOfGlyphs) {
+                NSLog(@"unknown glyph %d", glyph);
+                advances[i] = 0;
+                continue;
+            }
+            if (table != NULL) {
+                uint32_t entry = __atomic_load_n(&table[glyph], __ATOMIC_RELAXED);
+                if (entry != 0) {
+                    advances[i] = (int) (int32_t) (entry ^ sentinel);
+                    continue;
+                }
+            }
+            FT_Fixed adv = 0;
+            FT_Error err = (_face != NULL)
+                    ? FT_Get_Advance(_face, glyph,
+                                     FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING |
+                                             FT_LOAD_IGNORE_TRANSFORM,
+                                     &adv)
+                    : FT_Err_Invalid_Face_Handle;
+            if (err == FT_Err_Out_Of_Memory) {
+                memset(advances, 0, count * sizeof(*advances));
+                return NO;
+            }
+            int32_t val = err == 0 ? (int32_t) adv : 0;
+            advances[i] = (int) val;
+            if (table != NULL) {
+                uint32_t packed = ((uint32_t) val) ^ sentinel;
+                if (packed != 0)
+                    __atomic_store_n(&table[glyph], packed, __ATOMIC_RELAXED);
+            }
+        }
+    }
+    return YES;
+}
+
 - (void) fetchAdvances {
     @synchronized(self) {
-        if (_advances != NULL)
+        if (_advances != NULL || _numberOfGlyphs <= 0)
             return;
-        NSInteger *advances = NSZoneMalloc(NULL, sizeof(NSInteger) * _numberOfGlyphs);
+        NSInteger *advances = NSZoneMalloc(NULL, sizeof(NSInteger) * (size_t) _numberOfGlyphs);
+        if (advances == NULL)
+            return;
 
         // Design-unit advances: unscaled and unhinted, so that scaling them to
         // any point size gives the exact fractional advance.
-        for (O2Glyph glyph = 0; glyph < _numberOfGlyphs; glyph++) {
-            FT_Error error = FT_Load_Glyph(_face, glyph,
-                                           FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING |
-                                                   FT_LOAD_IGNORE_TRANSFORM);
+        for (NSInteger glyph = 0; glyph < _numberOfGlyphs; glyph++) {
+            FT_Fixed adv = 0;
+            FT_Error error = (_face != NULL)
+                    ? FT_Get_Advance(_face, (FT_UInt) glyph,
+                                     FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING |
+                                             FT_LOAD_IGNORE_TRANSFORM,
+                                     &adv)
+                    : FT_Err_Invalid_Face_Handle;
             // Memory can be free again on the next call: publish nothing. Any other error is the
             // glyph's own (the face reads mapped or in-memory data) and would only repeat.
             if (error == FT_Err_Out_Of_Memory) {
                 NSZoneFree(NULL, advances);
                 return;
             }
-            advances[glyph] = error == 0 ? _face->glyph->advance.x : 0;
+            advances[glyph] = error == 0 ? (NSInteger) adv : 0;
         }
         // O2FontGetGlyphAdvances reads without the lock: publish only the filled table.
         __atomic_store_n(&_advances, advances, __ATOMIC_RELEASE);

@@ -97,6 +97,9 @@ typedef enum {
 - (O2Float) nativeSizeForSize: (O2Float) size;
 
 - (void) fetchAdvances;
+- (BOOL) getGlyphAdvances: (int *) advances
+                forGlyphs: (const O2Glyph *) glyphs
+                    count: (size_t) count;
 // The vertical-layout advance of a glyph in design units (the font's vhea/vmtx
 // value), or 0 where the font has no vertical metrics.
 - (int) verticalAdvanceForGlyph: (O2Glyph) glyph;

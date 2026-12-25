@@ -43,6 +43,7 @@ typedef struct O2FreeTypeGlyphCache O2FreeTypeGlyphCache;
     // Tag (NSNumber, the four characters as a 32-bit integer) to value
     // (NSNumber) of the variation axes this font was explicitly set to.
     NSDictionary *_variation;
+    uint32_t *_lazyAdvances;
 }
 
 - (instancetype) initWithFace: (FT_Face) face;
