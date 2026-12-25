@@ -83,7 +83,8 @@ static NSError *unsupported(NSString *what) {
 #endif
     [super dealloc];
 }
-- (instancetype) initMigratingFromModel: (NSManagedObjectModelReference *) currentModel toModel: (NSManagedObjectModelReference *) nextModel {
+- (instancetype) initWithCurrentModelReference: (NSManagedObjectModelReference *) currentModel
+                            nextModelReference: (NSManagedObjectModelReference *) nextModel {
     self = [super init];
     _currentModel = [currentModel retain];
     _nextModel = [nextModel retain];

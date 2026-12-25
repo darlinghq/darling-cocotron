@@ -41,7 +41,7 @@ int main(void) {
 
         NSManagedObjectModelReference *ref = [[[NSManagedObjectModelReference alloc] initWithModel: [[[NSManagedObjectModel alloc] init] autorelease]
                 versionChecksum: @"sum"] autorelease];
-        NSCustomMigrationStage *custom = [[[NSCustomMigrationStage alloc] initMigratingFromModel: ref toModel: ref] autorelease];
+        NSCustomMigrationStage *custom = [[[NSCustomMigrationStage alloc] initWithCurrentModelReference: ref nextModelReference: ref] autorelease];
         CHECK([custom currentModel] == ref && [custom nextModel] == ref);
         NSLightweightMigrationStage *light = [[[NSLightweightMigrationStage alloc] initWithVersionChecksums: @[@"a", @"b"]] autorelease];
         [light setLabel: @"stage"];
