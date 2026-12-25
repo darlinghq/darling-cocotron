@@ -210,18 +210,9 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
 
 - (NSString *) _classSetterKeyForProperty: (NSPropertyDescription *) property ofClass: (Class) managedClass {
     NSString *name = [property name];
-    if ([self _propertyForSelector: NSSelectorFromString(defaultSetter(name))] == property)
+    if ([self _propertyForSelector: NSSelectorFromString(name)] == property)
         return nil;
-    NSString *getter = name, *setter = defaultSetter(name), *type = nil;
-    BOOL readonly = NO;
-    declaredAccessors(managedClass, name, &getter, &setter, &readonly, &type);
-    if (readonly && [self _propertyForSelector: NSSelectorFromString(name)] == property)
-        return nil;
-    if (isClassWritten(managedClass, setter) && [setter hasPrefix:@"set"] && [setter length] > 4) {
-        NSString *key = [setter substringWithRange: NSMakeRange(3, [setter length] - 4)];
-        return [[[key substringToIndex:1] lowercaseString] stringByAppendingString:[key substringFromIndex:1]];
-    }
-    // A custom setter not spelled set...: is out of key-value coding's reach, which then stores the value.
+    // Key-value coding knows set<Key>: only, never a setter named with setter=.
     return isClassWritten(managedClass, defaultSetter(name)) ? name : nil;
 }
 

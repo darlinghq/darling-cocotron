@@ -16,6 +16,7 @@
 
 static int failures;
 static int getterCalls;
+static int setterCalls;
 #define CHECK(...) do { if (!(__VA_ARGS__)) { printf("FAIL line %d: %s\n", __LINE__, #__VA_ARGS__); failures++; } } while (0)
 
 typedef NS_ENUM(NSUInteger, Kind) { KindNone = 0, KindLast = NSUIntegerMax };
@@ -51,6 +52,7 @@ typedef struct { int x, y; } Spot;
     return [[self primitiveValueForKey: @"on"] boolValue];
 }
 - (void) setOn: (BOOL) on {
+    setterCalls++;
     [self setPrimitiveValue: [NSNumber numberWithBool: on] forKey: @"on"];
 }
 - (Spot) point {
@@ -78,13 +80,15 @@ typedef struct { int x, y; } Spot;
 @property(nonatomic, retain, getter=right) NSString *left; // each getter has the other property's name
 @property(nonatomic, retain, getter=left) NSString *right;
 @property(nonatomic, retain, setter=setCaption:) NSString *heading; // written in the class
+@property(nonatomic, setter=storeLevel:) int level;                  // written in the class
 @end
 @implementation Named
-@dynamic on, title, left, right, heading;
+@dynamic on, title, left, right, heading, level;
 - (void) setCaption: (NSString *) value {
-    [self willChangeValueForKey: @"heading"];
-    [self setPrimitiveValue: [value uppercaseString] forKey: @"heading"];
-    [self didChangeValueForKey: @"heading"];
+    [self setValue: [value stringByAppendingString: @"!"] forKey: @"heading"];
+}
+- (void) storeLevel: (int) value {
+    [self setValue: [NSNumber numberWithInt: value + 1] forKey: @"level"];
 }
 @end
 
@@ -101,11 +105,11 @@ typedef struct { int x, y; } Spot;
 
 static void checkNamed(void) {
     NSMutableArray *properties = [NSMutableArray array];
-    NSString *names[] = {@"on", @"title", @"left", @"right", @"heading"};
-    for (int i = 0; i < 5; i++) {
+    NSString *names[] = {@"on", @"title", @"left", @"right", @"heading", @"level"};
+    for (int i = 0; i < 6; i++) {
         NSAttributeDescription *attribute = [[[NSAttributeDescription alloc] init] autorelease];
         [attribute setName: names[i]];
-        [attribute setAttributeType: i == 0 ? NSBooleanAttributeType : NSStringAttributeType];
+        [attribute setAttributeType: i == 0 ? NSBooleanAttributeType : i == 5 ? NSInteger32AttributeType : NSStringAttributeType];
         [attribute setOptional: i != 1];
         [properties addObject: attribute];
     }
@@ -137,8 +141,10 @@ static void checkNamed(void) {
     [object setValue: @"L" forKey: @"left"];
     CHECK([[object right] isEqual: @"L"] && [[object left] isEqual: @"r"]);
 
-    [object setValue: @"h" forKey: @"heading"];
-    CHECK([[object heading] isEqual: @"H"]);
+    [object setCaption: @"h"];
+    CHECK([[object heading] isEqual: @"h!"]);
+    [object setValue: @"k" forKey: @"heading"]; // setCaption: is not key-value coding's setter
+    CHECK([[object heading] isEqual: @"k"]);
 
     Changes *changes = [[[Changes alloc] init] autorelease];
     [object addObserver: changes forKeyPath: @"on" options: 0 context: NULL];
@@ -161,6 +167,16 @@ static void checkNamed(void) {
     [object turnOn: YES];
     [undoManager undo];
     CHECK(![object isOn]);
+
+    // undo restores the values without running the class's setters again
+    [object setCaption: @"m"];
+    [undoManager undo];
+    CHECK([[object heading] isEqual: @"k"]);
+    CHECK([object valueForKey: @"level"] == nil);
+    [object storeLevel: 4];
+    CHECK(object.level == 5);
+    [undoManager undo];
+    CHECK([object valueForKey: @"level"] == nil && object.level == 0);
 }
 
 static NSEntityDescription *entity(NSString *name) {
@@ -227,6 +243,9 @@ int main(void) {
             CHECK(![object respondsToSelector: @selector(setFixed:)]);
             getterCalls = 0;
             CHECK([[object valueForKey: @"on"] boolValue] && getterCalls == 1);
+            setterCalls = 0;
+            [object setValue: @YES forKey: @"on"]; // the class's setOn:, beside a custom getter
+            CHECK(setterCalls == 1 && [object isOn]);
 
             Spot point = {1, 2};
             [object setPoint: point];
