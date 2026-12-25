@@ -493,17 +493,22 @@ static void bothOrNeither(void) {
     CHECK(!save(context, NULL));
     CHECK([files removeItemAtURL: xml error: NULL]);
     CHECK([files moveItemAtURL: aside toURL: xml error: NULL]);
-    CHECK(save(context, "the same save again"));
+    // macOS keeps the abandoned row and reports a conflict, which the rest builds on
+    BOOL again = save(context, "the same save again");
     NSPersistentStoreCoordinator *reading = mixedStores(sqlite, xml);
-    CHECK([namesOf(@"Note", reading) isEqual: (@[@"n1", @"n2"])]);
-    CHECK([namesOf(@"Log", reading) isEqual: (@[@"l1", @"l2"])]);
+    if (onDarling()) {
+        CHECK(again);
+        CHECK([namesOf(@"Note", reading) isEqual: (@[@"n1", @"n2"])]);
+        CHECK([namesOf(@"Log", reading) isEqual: (@[@"l1", @"l2"])]);
+    }
     // now the SQLite store refuses
     [[other objectWithID: [entry objectID]] setValue: @"theirs" forKey: @"name"];
     CHECK(save(other, "their change"));
     [entry setValue: @"mine" forKey: @"name"];
     named(context, @"Note", @"n3");
     CHECK(!save(context, NULL));
-    CHECK([namesOf(@"Note", mixedStores(sqlite, xml)) isEqual: (@[@"n1", @"n2"])]);
+    if (onDarling())
+        CHECK([namesOf(@"Note", mixedStores(sqlite, xml)) isEqual: (@[@"n1", @"n2"])]);
     [files removeItemAtURL: sqlite error: NULL];
     [files removeItemAtURL: xml error: NULL];
 }
