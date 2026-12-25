@@ -692,7 +692,7 @@ static void takeSnapshot(void *argument) {
             object = [context objectWithID: objectID];
         if (object != nil) {
             NSMutableDictionary *values = [NSMutableDictionary dictionaryWithDictionary: [object _committedValues]];
-            NSDictionary *changed = [object changedValues];
+            NSDictionary *changed = [object _changedIDs];
 
             for (NSString *key in changed) {
                 id value = [changed objectForKey: key];
@@ -1514,7 +1514,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
 // An object whose values were all set back to the committed ones by an undo is not updated any more.
 - (void) _objectDidChangeThroughUndo: (NSManagedObject *) object {
     [object _dropChangedValuesEqualToCommitted];
-    if ([_insertedObjects containsObject: object] || [_deletedObjects containsObject: object] || [[object changedValues] count] > 0)
+    if ([_insertedObjects containsObject: object] || [_deletedObjects containsObject: object] || [[object _changedIDs] count] > 0)
         return;
     [_updatedObjects removeObject: object];
     [_pendingUpdated removeObject: object];
@@ -1724,10 +1724,10 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
             object = [[[NSManagedObject alloc] initWithObjectID: [child objectID]
                                            managedObjectContext: self] autorelease];
 
-        NSDictionary *values = [child changedValues];
+        NSDictionary *values = [child _changedIDs];
 
         for (NSString *key in values)
-            [object setPrimitiveValue: [values objectForKey: key] forKey: key];
+            [object _setPrimitiveIDs: [values objectForKey: key] forKey: key];
         [_insertedObjects addObject: object];
         [object _setInserted: YES updated: NO deleted: NO];
         _hasChanges = YES;
@@ -1738,11 +1738,11 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     }
     for (NSManagedObject *child in updated) {
         NSManagedObject *object = [self objectWithID: [child objectID]];
-        NSDictionary *values = [[[child changedValues] copy] autorelease];
+        NSDictionary *values = [[[child _changedIDs] copy] autorelease];
 
         for (NSString *key in values) {
             [object willChangeValueForKey: key];
-            [object setPrimitiveValue: [values objectForKey: key] forKey: key];
+            [object _setPrimitiveIDs: [values objectForKey: key] forKey: key];
             [object didChangeValueForKey: key];
         }
     }
@@ -1750,10 +1750,10 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
         NSManagedObject *object = [self objectWithID: [child objectID]];
 
         // The child's delete rules cleared relationships of the object; validation here has to see that.
-        NSDictionary *values = [child changedValues];
+        NSDictionary *values = [child _changedIDs];
 
         for (NSString *key in values)
-            [object setPrimitiveValue: [values objectForKey: key] forKey: key];
+            [object _setPrimitiveIDs: [values objectForKey: key] forKey: key];
         if (![_deletedObjects containsObject: object])
             [self _markDeleted: object];
     }
@@ -1820,7 +1820,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     [pending unionSet: _deletedObjects];
     for (NSManagedObject *object in pending)
         [state setObject: [NSArray arrayWithObjects: [NSNumber numberWithBool: [object isDeleted]],
-                                                     [NSDictionary dictionaryWithDictionary: [object changedValues]], nil]
+                                                     [NSDictionary dictionaryWithDictionary: [object _changedIDs]], nil]
                   forKey: object];
     return state;
 }
