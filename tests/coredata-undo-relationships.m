@@ -290,12 +290,19 @@ int main(void) {
         CHECK([context save: NULL]);
 
         // a change of a pending deletion under the deny and no action rules: its undo also takes the deletion back
-        for (int noAction = 0; noAction < 2; noAction++) {
+        // (changed from either side)
+        for (int variant = 0; variant < 4; variant++) {
+            int noAction = variant & 1, fromOwner = variant & 2;
             openStore(noAction ? NSNoActionDeleteRule : NSDenyDeleteRule);
             group(^{ [c setValue: b forKey: @"owner"]; });
             saveAll();
             group(^{ [context deleteObject: b]; });
-            group(^{ [c setValue: nil forKey: @"owner"]; });
+            group(^{
+                if (fromOwner)
+                    [b setValue: [NSSet set] forKey: @"items"];
+                else
+                    [c setValue: nil forKey: @"owner"];
+            });
             for (int undone = 0; undone < 2; undone++) {
                 undo();
                 CHECK(![b isDeleted] && [c valueForKey: @"owner"] == b && [[b valueForKey: @"items"] containsObject: c]);
@@ -337,7 +344,84 @@ int main(void) {
             CHECK([context countForFetchRequest: [NSFetchRequest fetchRequestWithEntityName: @"Node"] error: NULL] == 4);
         }
 
-        for (int i = 0; i < 8; i++)
+        // the undo of an insertion that the child and then this context saved deletes the object, on every side
+        openStore(NSNullifyDeleteRule);
+        NSManagedObjectContext *child = queueContext();
+        [child setParentContext: context];
+        Node *e = [NSEntityDescription insertNewObjectForEntityForName: @"Node" inManagedObjectContext: child];
+        [e setValue: @"e" forKey: @"name"];
+        [e setValue: [child objectWithID: [a objectID]] forKey: @"owner"];
+        group(^{ CHECK([child save: NULL]); });
+        Node *pe = [[context insertedObjects] anyObject];
+        CHECK([context save: NULL]);
+        undo();
+        CHECK([[context deletedObjects] isEqual: [NSSet setWithObject: pe]] && [[context updatedObjects] isEqual: [NSSet setWithObject: a]]);
+        CHECK([pe valueForKey: @"owner"] == nil && [[a valueForKey: @"items"] isEqual: [NSSet setWithObject: c]]);
+        redo();
+        CHECK(![pe isDeleted] && [pe valueForKey: @"owner"] == a && [[a valueForKey: @"items"] count] == 2);
+        undo();
+        CHECK([context save: NULL]);
+        CHECK([context countForFetchRequest: [NSFetchRequest fetchRequestWithEntityName: @"Node"] error: NULL] == 4);
+
+        // a child that undoes a deletion it saved takes it back here: nothing is inserted, and later edits are stored
+        openStore(NSNullifyDeleteRule);
+        NSManagedObjectContext *deleter = queueContext();
+        [deleter setParentContext: context];
+        [deleter setUndoManager: [[[NSUndoManager alloc] init] autorelease]];
+        [[deleter undoManager] setGroupsByEvent: NO];
+        NSManagedObject *gone = [deleter objectWithID: [d objectID]];
+        [[deleter undoManager] beginUndoGrouping];
+        [deleter deleteObject: gone];
+        [deleter processPendingChanges];
+        [[deleter undoManager] endUndoGrouping];
+        CHECK([deleter save: NULL] && [d isDeleted]);
+        [deleter undo];
+        [deleter processPendingChanges];
+        CHECK([deleter save: NULL]);
+        CHECK(![d isDeleted] && [[context deletedObjects] count] == 0 && [[context insertedObjects] count] == 0 && [context hasChanges]);
+        [gone setValue: @"edited" forKey: @"name"];
+        CHECK([deleter save: NULL] && [context save: NULL]);
+        CHECK([[d valueForKey: @"name"] isEqual: @"edited"]);
+        CHECK([context countForFetchRequest: [NSFetchRequest fetchRequestWithEntityName: @"Node"] error: NULL] == 4);
+
+        // nothing that is pending deletion is restored, so no store gets a reference to it
+        for (NSString *type in @[NSSQLiteStoreType, NSXMLStoreType]) {
+            NSURL *file = [NSURL fileURLWithPath: [NSTemporaryDirectory() stringByAppendingPathComponent:
+                [NSString stringWithFormat: @"cd-undo-gone-%d-%@", getpid(), type]]];
+            [[NSFileManager defaultManager] removeItemAtURL: file error: NULL];
+            NSPersistentStoreCoordinator *psc = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: model(NSNullifyDeleteRule)] autorelease];
+            CHECK([psc addPersistentStoreWithType: type configuration: nil URL: file options: nil error: NULL] != nil);
+            context = queueContext();
+            [context setPersistentStoreCoordinator: psc];
+            [context setUndoManager: nil];
+            a = insert(@"a"); b = insert(@"b"); c = insert(@"c");
+            [c setValue: b forKey: @"owner"];
+            [c setValue: b forKey: @"pin"];
+            CHECK([context save: NULL]);
+            manager = [[[NSUndoManager alloc] init] autorelease];
+            [manager setGroupsByEvent: NO];
+            [context setUndoManager: manager];
+            group(^{ [c setValue: a forKey: @"owner"]; [c setValue: a forKey: @"pin"]; });
+            [manager disableUndoRegistration];
+            [context deleteObject: b];
+            [context processPendingChanges];
+            [manager enableUndoRegistration];
+            while ([manager canUndo])
+                undo();
+            CHECK([b isDeleted] && [c valueForKey: @"owner"] == nil && [c valueForKey: @"pin"] == nil);
+            CHECK([context save: NULL]);
+            psc = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: model(NSNullifyDeleteRule)] autorelease];
+            CHECK([psc addPersistentStoreWithType: type configuration: nil URL: file options: nil error: NULL] != nil);
+            NSManagedObjectContext *reader = queueContext();
+            [reader setPersistentStoreCoordinator: psc];
+            NSArray *stored = [reader executeFetchRequest: [NSFetchRequest fetchRequestWithEntityName: @"Node"] error: NULL];
+            CHECK([stored count] == 2);
+            for (NSManagedObject *node in stored)
+                CHECK([node valueForKey: @"owner"] == nil && [node valueForKey: @"pin"] == nil);
+            [[NSFileManager defaultManager] removeItemAtURL: file error: NULL];
+        }
+
+        for (int i = 0; i < 11; i++)
             [[NSFileManager defaultManager] removeItemAtPath: [NSTemporaryDirectory() stringByAppendingPathComponent:
                 [NSString stringWithFormat: @"cd-undo-rel-%d-%d.sqlite", getpid(), i]] error: NULL];
     }

@@ -79,6 +79,7 @@ typedef NS_ENUM(NSUInteger, NSManagedObjectContextConcurrencyType) {
     NSMutableSet *_updatedObjects;
     NSMutableSet *_deletedObjects;
     NSMutableSet *_pendingInserted, *_pendingUpdated, *_pendingDeleted, *_pendingRefreshed;
+    NSUInteger _deletingDepth; // inside -deleteObject:
     NSManagedObjectContext *_parentContext;
     NSString *_name;
 

@@ -229,6 +229,17 @@ int main(void) {
         [context undo];
         [context redo];
         CHECK(awakes == 3 && [[context insertedObjects] containsObject: again]);
+        // nor does the undo of a saved deletion, which keeps the values the object had
+        [again setValue: @"later" forKey: @"born"];
+        CHECK([context save: &error]);
+        [undo removeAllActions];
+        [undo beginUndoGrouping];
+        [context deleteObject: again];
+        [context processPendingChanges];
+        [undo endUndoGrouping];
+        CHECK([context save: &error]);
+        [context undo];
+        CHECK(awakes == 3 && [[again valueForKey: @"born"] isEqual: @"later"]);
 
         // a batch delete is not stopped by a deny rule; it needs a SQLite store
         NSURL *url = [NSURL fileURLWithPath: [NSTemporaryDirectory() stringByAppendingPathComponent:

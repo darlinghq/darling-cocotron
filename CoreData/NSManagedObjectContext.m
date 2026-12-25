@@ -198,6 +198,7 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
 @interface NSManagedObjectContext (DarlingUndo)
 - (void) _registerUndoWithSelector: (SEL) selector object: (id) object;
 - (void) _undoInsertOfObject: (NSManagedObject *) object;
+- (void) _deleteSavedInsertion: (NSManagedObject *) object;
 - (void) _redoInsertOfObject: (NSManagedObject *) object;
 - (void) _insertObject: (NSManagedObject *) object;
 - (void) _undoDeleteOfObject: (NSManagedObject *) object;
@@ -244,8 +245,10 @@ static NSMutableSet *relatedObjects(id value) {
         [ids addObject: current];
     for (NSManagedObject *target in added)
         [ids removeObject: [target objectID]];
+    // macOS 26.7.3 also restores one whose deletion is pending and then refuses the save: that would leave a reference
+    // to a deleted object. (An object that got a new owner in a merge keeps it on the other side, as on macOS.)
     for (NSManagedObject *target in removed)
-        if ([context objectRegisteredForID: [target objectID]] == target)
+        if ([context objectRegisteredForID: [target objectID]] == target && ![[context deletedObjects] containsObject: target])
             [ids addObject: [target objectID]];
     [object willChangeValueForKey: key];
     [object _setPrimitiveIDs: (toMany ? (id) ids : [ids anyObject]) forKey: key];
@@ -1431,6 +1434,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     BOOL ownGroup = [_undoManager groupingLevel] == 0 && ![_undoManager groupsByEvent];
     if (ownGroup)
         [_undoManager beginUndoGrouping];
+    _deletingDepth++;
     NSMutableArray *cascade = [NSMutableArray array];
     for (NSRelationshipDescription *relationship in [[[object entity] relationshipsByName] allValues]) {
         NSDeleteRule rule = [relationship deleteRule];
@@ -1449,15 +1453,16 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     for (NSManagedObject *destination in cascade)
         [self deleteObject:destination];
     [self _registerUndoWithSelector: @selector(undoDelete:) object: object];
+    _deletingDepth--;
     if (ownGroup)
         [_undoManager endUndoGrouping];
 }
 
 // The undo and redo of insertions and deletions (see -undo). Undoing an insertion forgets the
-// object as a rollback does for it, redoing it inserts the object again; undoing a deletion makes
-// the object a registered object again (a saved deletion: inserts it again), redoing it deletes it. Each records the inverse with the
-// undo manager, which files it as the redo or the undo according to the manager's state. An
-// object that the context has meanwhile saved or lost is left alone.
+// object as a rollback does for it (a saved insertion: deletes it), redoing it inserts the object again; undoing a
+// deletion makes the object a registered object again (a saved deletion: inserts it again), redoing it deletes it.
+// Each records the inverse with the undo manager, which files it as the redo or the undo according to the manager's
+// state. An object that the context has meanwhile lost is left alone.
 // Records an action with the undo manager. A manager that does not group by event and has no open group
 // would raise: the context then records each action in a group of its own, as macOS does (observed on
 // macOS 10.14.4 and 26.7.3, probe und2.m of batch11b: an undo step per change, no group left open).
@@ -1475,8 +1480,11 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
 }
 
 - (void) _undoInsertOfObject: (NSManagedObject *) object {
-    if (![_insertedObjects containsObject: object])
+    if (![_insertedObjects containsObject: object]) {
+        if (NSMapGet(_objectIdToObject, [object objectID]) == object && ![_deletedObjects containsObject: object])
+            [self _deleteSavedInsertion: object];
         return;
+    }
     for (NSString *key in [[[object entity] propertiesByName] allKeys])
         [object removeObserver: self forKeyPath: key];
     [_registeredObjects removeObject: object];
@@ -1491,6 +1499,20 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     [self _recomputeHasChanges];
     [self _registerUndoWithSelector: @selector(redoInsert:) object: object];
     [self _requestProcessPendingChanges];
+}
+
+// Undoing an insertion that was saved since, here or through a child: the object leaves its relationships and is
+// deleted, without the delete rules (macOS 26.7.3). Redo takes the deletion back.
+- (void) _deleteSavedInsertion: (NSManagedObject *) object {
+    for (NSRelationshipDescription *relationship in [[[object entity] relationshipsByName] allValues]) {
+        id value = [object valueForKey: [relationship name]];
+
+        if ([relationship isToMany] ? [value count] > 0 : value != nil)
+            [object setValue: ([relationship isToMany] ? (id) [NSSet set] : nil) forKey: [relationship name]];
+    }
+    [_updatedObjects removeObject: object];
+    [self _markDeleted: object];
+    [self _registerUndoWithSelector: @selector(undoDelete:) object: object];
 }
 
 - (void) _redoInsertOfObject: (NSManagedObject *) object {
@@ -1714,8 +1736,16 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
                                                                    object, @"object", keyPath, @"key",
                                                                    added, @"added", removed, @"removed", nil]];
             // Undoing this change also takes the deletion back (macOS 26.7.3, deny and no action rules).
-            if (deleted && ![_undoManager isUndoing] && ![_undoManager isRedoing])
-                [self _registerUndoWithSelector: @selector(undoDelete:) object: object];
+            if (![_undoManager isUndoing] && ![_undoManager isRedoing]) {
+                if (deleted)
+                    [self _registerUndoWithSelector: @selector(undoDelete:) object: object];
+                // The record of the deleted side may be older than this one, and nothing deleted is restored: take
+                // the deletion back first here too.
+                else if (_deletingDepth == 0)
+                    for (NSManagedObject *target in removed)
+                        if ([_deletedObjects containsObject: target])
+                            [self _registerUndoWithSelector: @selector(undoDelete:) object: target];
+            }
         }
         _hasChanges = YES;
         [self _requestProcessPendingChanges];
@@ -1772,6 +1802,23 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
 
         NSDictionary *values = [child _changedIDs];
 
+        // The child took back a deletion it had saved here: that takes the deletion back and inserts nothing, and the
+        // context still has changes (macOS 26.7.3).
+        if ([_deletedObjects containsObject: object]) {
+            [self _undoDeleteOfObject: object];
+            for (NSString *key in values) {
+                id value = [values objectForKey: key], current = [object _primitiveIDsForKey: key];
+
+                if (![(value == [NSNull null] ? nil : value) isEqual: current] && (current != nil || value != [NSNull null])) {
+                    [object willChangeValueForKey: key];
+                    [object _setPrimitiveIDs: value forKey: key];
+                    [object didChangeValueForKey: key];
+                }
+            }
+            [self _objectDidChangeThroughUndo: object];
+            _hasChanges = YES;
+            continue;
+        }
         for (NSString *key in values)
             [object _setPrimitiveIDs: [values objectForKey: key] forKey: key];
         [_insertedObjects addObject: object];
