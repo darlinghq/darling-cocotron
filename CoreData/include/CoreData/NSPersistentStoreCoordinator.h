@@ -54,7 +54,10 @@ COREDATA_EXPORT NSString *const NSStoreModelVersionIdentifiersKey;
     NSMutableArray *_stores;
     // The coordinator's queue (a dispatch_queue_t where blocks are available).
     void *_queue;
+    NSString *_name;
 }
+
+@property(nullable, copy) NSString *name;
 
 + (NSDictionary *) registeredStoreTypes;
 + (void) registerStoreClass: (Class) storeClass
