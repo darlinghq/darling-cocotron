@@ -1058,7 +1058,7 @@ static NSUndoManager *openOwnUndoGroup(NSManagedObjectContext *context) {
 
     NSManagedObject *refused = nil;
 
-    if (inverse == nil)
+    if (inverse == nil || _context == nil) // without a context there is no other side
         return nil;
     NSString *inverseName = [inverse name];
     // only the members that came or went: the others stay as they are and hear nothing
