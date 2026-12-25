@@ -121,12 +121,18 @@ static NSMutableSet *LiveModels;
             if ([mappedSubs count] > 0)
                 [dst setSubentities: mappedSubs];
         }
+    }
+
+    // Wired only when every entity has its sub-entities, and through own properties only, whatever the order of the
+    // entities: the copies the sub-entities hold are brought up to date at the end.
+    for (NSUInteger i = 0; i < [sourceEntities count]; i++) {
+        NSEntityDescription *src = [sourceEntities objectAtIndex: i];
+        NSEntityDescription *dst = [entities objectAtIndex: i];
 
         NSDictionary *srcRels = [src relationshipsByName];
-        NSDictionary *dstRels = [dst relationshipsByName];
         for (NSString *relName in srcRels) {
             NSRelationshipDescription *srcRel = [srcRels objectForKey: relName];
-            NSRelationshipDescription *dstRel = [dstRels objectForKey: relName];
+            NSRelationshipDescription *dstRel = [[dst _ownPropertiesByName] objectForKey: relName];
             NSString *destName = [[srcRel destinationEntity] name];
             if (![destName length])
                 destName = [srcRel _destinationEntityName];
@@ -136,7 +142,7 @@ static NSMutableSet *LiveModels;
                 [dstRel setDestinationEntity: mappedDest];
         }
 
-        for (NSPropertyDescription *prop in [dst properties]) {
+        for (NSPropertyDescription *prop in [[dst _ownPropertiesByName] allValues]) {
             if ([prop isKindOfClass: [NSFetchedPropertyDescription class]]) {
                 NSFetchedPropertyDescription *fetched =
                         (NSFetchedPropertyDescription *) prop;

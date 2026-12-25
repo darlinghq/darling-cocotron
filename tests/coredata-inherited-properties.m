@@ -135,6 +135,30 @@ static void checkChanges(void) {
     }
 }
 
+// Properties of every kind, set after the sub-entity has its copies or wired by a merge, reach the copies. Looked at
+// before any coordinator has the model, which would bring them up to date again.
+static void checkMerge(void) {
+    NSManagedObjectModel *source = model(NO);
+    NSFetchedPropertyDescription *found = [[[NSFetchedPropertyDescription alloc] init] autorelease];
+    [found setName: @"found"];
+    [found setFetchRequest: [NSFetchRequest fetchRequestWithEntityName: @"Other"]];
+    [[found fetchRequest] setEntity: Other];
+    NSExpressionDescription *computed = [[[NSExpressionDescription alloc] init] autorelease];
+    [computed setName: @"computed"];
+    [computed setExpression: [NSExpression expressionForConstantValue: @1]];
+    [Parent setProperties: [[Parent properties] arrayByAddingObjectsFromArray: @[found, computed]]];
+
+    NSManagedObjectModel *merged = [NSManagedObjectModel modelByMergingModels: @[source]];
+    NSDictionary *entities = [merged entitiesByName];
+    for (NSString *name in @[@"Child", @"Grand", @"Loose"]) {
+        NSDictionary *properties = [entities[name] propertiesByName];
+        CHECK([properties[@"owner"] destinationEntity] == entities[@"Other"]);
+        CHECK([properties[@"owner"] inverseRelationship] == [entities[@"Other"] relationshipsByName][@"items"]);
+        CHECK([[properties[@"found"] fetchRequest] entity] == entities[@"Other"]);
+        CHECK([[properties[@"computed"] expression] isEqual: [NSExpression expressionForConstantValue: @1]]);
+    }
+}
+
 static NSManagedObjectContext *contextFor(NSManagedObjectModel *m, NSString *type, NSURL *url) {
     NSPersistentStoreCoordinator *coordinator = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: m] autorelease];
     NSError *error = nil;
@@ -264,6 +288,7 @@ int main(void) {
         NSManagedObjectModel *m = model(NO);
         checkEntities(m);
         checkChanges();
+        checkMerge();
         checkObjects(m);
         checkEntities(m); // in use
         checkStore(NSSQLiteStoreType);

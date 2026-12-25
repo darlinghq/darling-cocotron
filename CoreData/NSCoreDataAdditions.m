@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: MIT
 // The classes of NSCoreDataAdditions.h (the ppc slice leaves this file out).
+#import "NSPropertyDescription-Private.h"
 #import <CoreData/NSCoreDataAdditions.h>
 #import <CoreData/CoreData.h>
 
 @implementation NSCompositeAttributeDescription
 @synthesize elements = _elements;
+- (void)_takeValuesFrom:(NSPropertyDescription *)property {
+    [super _takeValuesFrom: property];
+    self.elements = [(NSCompositeAttributeDescription *) property elements];
+}
 - (void) dealloc {
     [_elements release];
     [super dealloc];
@@ -13,6 +18,10 @@
 
 @implementation NSDerivedAttributeDescription
 @synthesize derivationExpression = _derivationExpression;
+- (void)_takeValuesFrom:(NSPropertyDescription *)property {
+    [super _takeValuesFrom: property];
+    self.derivationExpression = [(NSDerivedAttributeDescription *) property derivationExpression];
+}
 - (void) dealloc {
     [_derivationExpression release];
     [super dealloc];
