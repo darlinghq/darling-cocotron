@@ -141,6 +141,29 @@ static id transformedFromData(NSAttributeDescription *attribute, NSData *data) {
     return transformerRunsReversed(name) ? [transformer transformedValue:data] : [transformer reverseTransformedValue:data];
 }
 
+// Opens an existing file for reading. With no log or journal beside it the file is the whole database, and reading
+// it as immutable leaves no -wal or -shm behind.
+static int openForReading(const char *path, sqlite3 **database) {
+    NSString *file = [NSString stringWithUTF8String:path];
+    BOOL settled = access([[file stringByAppendingString:@"-wal"] fileSystemRepresentation], F_OK) != 0 &&
+        access([[file stringByAppendingString:@"-journal"] fileSystemRepresentation], F_OK) != 0;
+    NSString *name = settled ? [[[NSURL fileURLWithPath:file] absoluteString] stringByAppendingString:@"?immutable=1"] : file;
+    return sqlite3_open_v2([name UTF8String], database,
+                           SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX | (settled ? SQLITE_OPEN_URI : 0), NULL);
+}
+
+// Another program's database, told without a read-write connection: closing one may move its log into the file.
+static BOOL isForeignDatabase(const char *path) {
+    sqlite3 *database = NULL;
+    sqlite3_stmt *statement = NULL;
+    BOOL foreign = openForReading(path, &database) == SQLITE_OK &&
+        sqlite3_busy_timeout(database, 5000) == SQLITE_OK &&
+        sqlite3_prepare_v2(database, "SELECT format FROM darling_metadata", -1, &statement, NULL) == SQLITE_ERROR;
+    sqlite3_finalize(statement);
+    sqlite3_close(database);
+    return foreign;
+}
+
 @implementation NSSQLitePersistentStore
 
 + (NSDictionary *)metadataForPersistentStoreWithURL:(NSURL *)url error:(NSError **)error {
@@ -148,7 +171,7 @@ static id transformedFromData(NSAttributeDescription *attribute, NSData *data) {
     sqlite3_stmt *statement = NULL;
     NSDictionary *metadata = nil;
     NSString *uuid = nil;
-    if ([url isFileURL] && sqlite3_open_v2([[url path] fileSystemRepresentation], &database, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, NULL) == SQLITE_OK &&
+    if ([url isFileURL] && openForReading([[url path] fileSystemRepresentation], &database) == SQLITE_OK &&
         sqlite3_prepare_v2(database, "SELECT format,version,uuid FROM darling_metadata", -1, &statement, NULL) == SQLITE_OK && sqlite3_step(statement) == SQLITE_ROW &&
         [columnString(statement, 0) isEqual:@"DarlingCoreData"] && sqlite3_column_int(statement, 1) == 1 && [columnString(statement, 2) length])
         uuid = columnString(statement, 2);
@@ -163,6 +186,8 @@ static id transformedFromData(NSAttributeDescription *attribute, NSData *data) {
 + (BOOL)setMetadata:(NSDictionary *)metadata forPersistentStoreWithURL:(NSURL *)url error:(NSError **)error {
     sqlite3 *database = NULL;
     sqlite3_stmt *statement = NULL;
+    if ([url isFileURL] && isForeignDatabase([[url path] fileSystemRepresentation]))
+        return storeError(error, NSPersistentStoreOperationError);
     BOOL success = [url isFileURL] && sqlite3_open_v2([[url path] fileSystemRepresentation], &database, SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, NULL) == SQLITE_OK &&
         sqlite3_busy_timeout(database, 5000) == SQLITE_OK &&
         sqlite3_exec(database, "BEGIN IMMEDIATE", NULL, NULL, NULL) == SQLITE_OK &&
@@ -177,7 +202,7 @@ static id transformedFromData(NSAttributeDescription *attribute, NSData *data) {
 
 static BOOL openAndValidateSQLiteSource(const char *srcPath, sqlite3 **outDb, NSError **error) {
     sqlite3 *db = NULL;
-    if (sqlite3_open_v2(srcPath, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, NULL) != SQLITE_OK) {
+    if (openForReading(srcPath, &db) != SQLITE_OK) {
         if (db) sqlite3_close(db);
         return storeError(error, NSPersistentStoreOpenError);
     }
@@ -616,20 +641,13 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
         return NO;
     }
     if (exists && !S_ISREG(metadata.st_mode)) return storeError(error, NSPersistentStoreOpenError);
+    if (exists && isForeignDatabase([path fileSystemRepresentation]))
+        return storeError(error, NSPersistentStoreIncompatibleSchemaError);
     int flags = (_isReadOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE) | SQLITE_OPEN_FULLMUTEX;
     if (sqlite3_open_v2([path fileSystemRepresentation], &_database, flags, NULL) != SQLITE_OK) return storeError(error, NSPersistentStoreOpenError);
     if (![self _execute:"PRAGMA foreign_keys=ON"]) return storeError(error, NSPersistentStoreOpenError);
     [_lastNumbers release];
     _lastNumbers = [[NSMutableDictionary alloc] init];
-    if (exists && !_isReadOnly && ![self _execute:"CREATE TABLE IF NOT EXISTS darling_counters(entity TEXT PRIMARY KEY,last INTEGER NOT NULL)"])
-        return storeError(error, NSPersistentStoreOpenError);
-    // Numbers of deleted objects are not handed out again, so the highest number ever used is kept.
-    sqlite3_stmt *counters = exists ? [self _prepare:"SELECT entity,last FROM darling_counters"] : NULL;
-    while (counters && sqlite3_step(counters) == SQLITE_ROW) {
-        NSString *entityName = columnString(counters, 0);
-        if (entityName) [_lastNumbers setObject:[NSNumber numberWithLongLong:sqlite3_column_int64(counters, 1)] forKey:entityName];
-    }
-    sqlite3_finalize(counters);
     if (!exists) {
         if (![self _execute:"BEGIN IMMEDIATE"] ||
             ![self _execute:"CREATE TABLE darling_metadata(format TEXT NOT NULL,version INTEGER NOT NULL,uuid TEXT NOT NULL,model BLOB NOT NULL,revision INTEGER NOT NULL); CREATE TABLE darling_objects(identifier TEXT PRIMARY KEY,entity TEXT NOT NULL,revision INTEGER NOT NULL); CREATE TABLE darling_values(object TEXT NOT NULL REFERENCES darling_objects(identifier) ON DELETE CASCADE,key TEXT NOT NULL,kind INTEGER NOT NULL,integer_value INTEGER,real_value REAL,bytes_value BLOB,PRIMARY KEY(object,key)); CREATE TABLE darling_edges(source TEXT NOT NULL REFERENCES darling_objects(identifier) ON DELETE CASCADE,key TEXT NOT NULL,target TEXT NOT NULL REFERENCES darling_objects(identifier) ON DELETE CASCADE,PRIMARY KEY(source,key,target)); CREATE TABLE darling_counters(entity TEXT PRIMARY KEY,last INTEGER NOT NULL)"]) {
@@ -652,7 +670,9 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
         if (!nodes || ![self _execute:"COMMIT"]) { [self _execute:"ROLLBACK"]; return storeError(error, NSPersistentStoreOpenError); }
     }
     sqlite3_stmt *statement = [self _prepare:"SELECT format,version,uuid,model,revision FROM darling_metadata"];
-    if (!statement) return storeError(error, NSPersistentStoreIncompatibleSchemaError);
+    // a file that is no database at all cannot be opened
+    if (!statement) return storeError(error, sqlite3_errcode(_database) == SQLITE_ERROR
+                                                     ? NSPersistentStoreIncompatibleSchemaError : NSPersistentStoreOpenError);
     BOOL valid = sqlite3_step(statement) == SQLITE_ROW && [columnString(statement, 0) isEqual:@"DarlingCoreData"] && sqlite3_column_int(statement, 1) == 1;
     NSString *uuid = valid ? [[columnString(statement, 2) copy] autorelease] : nil;
     NSData *description = valid ? [NSData dataWithBytes:sqlite3_column_blob(statement, 3) length:sqlite3_column_bytes(statement, 3)] : nil;
@@ -660,6 +680,16 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
     valid = valid && [uuid length] && [description isEqual:_modelDescription] && sqlite3_step(statement) == SQLITE_DONE;
     sqlite3_finalize(statement);
     if (!valid) return storeError(error, NSPersistentStoreIncompatibleSchemaError);
+    // only now is the file known to be a store of this model, and may be written
+    if (!_isReadOnly && ![self _execute:"CREATE TABLE IF NOT EXISTS darling_counters(entity TEXT PRIMARY KEY,last INTEGER NOT NULL)"])
+        return storeError(error, NSPersistentStoreOpenError);
+    // Numbers of deleted objects are not handed out again, so the highest number ever used is kept.
+    sqlite3_stmt *counters = [self _prepare:"SELECT entity,last FROM darling_counters"];
+    while (counters && sqlite3_step(counters) == SQLITE_ROW) {
+        NSString *entityName = columnString(counters, 0);
+        if (entityName) [_lastNumbers setObject:[NSNumber numberWithLongLong:sqlite3_column_int64(counters, 1)] forKey:entityName];
+    }
+    sqlite3_finalize(counters);
     [self setIdentifier:uuid];
     [self setMetadata:storeMetadata(_database, uuid)];
     return [self _readCache:error];
