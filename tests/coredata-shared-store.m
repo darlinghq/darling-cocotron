@@ -161,10 +161,113 @@ static void outdatedEnd(void) {
     }
 }
 
+// A child context that reads a relationship its parent has not read makes the parent read it: what the child saves is
+// merged against that value, and not against what the parent finds later.
+static void childReadsFirst(void) {
+    NSMergePolicyType types[] = {NSMergeByPropertyStoreTrumpMergePolicyType, NSMergeByPropertyObjectTrumpMergePolicyType,
+                                 NSOverwriteMergePolicyType, NSRollbackMergePolicyType};
+    for (int i = 0; i < 4; i++) {
+        @autoreleasepool {
+            openStore(NSSQLiteStoreType, 100 + i);
+            NSManagedObjectContext *seed = contextWith(NSErrorMergePolicyType);
+            NSManagedObject *x = insert(seed, @"Folder", @"x"), *w = insert(seed, @"Folder", @"w");
+            NSManagedObject *one = insert(seed, @"Note", @"1");
+            [one setValue:x forKey:@"owner"];
+            CHECK([seed save:NULL]);
+
+            NSManagedObjectContext *parent = contextWith(types[i]), *m = contextWith(NSErrorMergePolicyType);
+            NSManagedObjectContext *child = [[[NSManagedObjectContext alloc]
+                    initWithConcurrencyType:NSMainQueueConcurrencyType] autorelease];
+            [child setParentContext:parent];
+            seenBy(parent, x);
+            NSManagedObject *mine = seenBy(child, x);
+            CHECK([[mine valueForKey:@"items"] count] == 1);
+            [seenBy(m, one) setValue:seenBy(m, w) forKey:@"owner"];
+            CHECK([m save:NULL]);
+
+            [[mine mutableSetValueForKey:@"items"] addObject:insert(child, @"Note", @"2")];
+            CHECK([child save:NULL]);
+            BOOL saved = [parent save:NULL];
+            NSString *inX = stored(x, @"items"), *inW = stored(w, @"items");
+            printf("OPEN child read first, policy %d: saved %d, x [%s] w [%s]\n", (int)types[i], saved, [inX UTF8String],
+                   [inW UTF8String]);
+            if (onDarling() && types[i] != NSRollbackMergePolicyType) {
+                CHECK(saved);
+                CHECK([inX isEqual:@"2"]);
+                CHECK([inW isEqual:@"1"]);
+            }
+        }
+    }
+}
+
+// One context saves on a queue of its own while another reads relationships for the first time and fetches.
+static void savesWhileReading(void) {
+    NSArray *types = [NSArray arrayWithObjects:NSSQLiteStoreType, NSXMLStoreType, NSInMemoryStoreType, nil];
+    for (int t = 0; t < 3; t++) {
+        @autoreleasepool {
+            openStore([types objectAtIndex:t], 200 + t);
+            NSManagedObjectContext *seed = contextWith(NSErrorMergePolicyType);
+            NSManagedObject *a = insert(seed, @"Folder", @"a"), *b = insert(seed, @"Folder", @"b");
+            NSMutableArray *ids = [NSMutableArray array];
+            NSMutableArray *notes = [NSMutableArray array];
+            for (int i = 0; i < 20; i++) {
+                NSManagedObject *note = insert(seed, @"Note", @"n");
+                [note setValue:a forKey:@"owner"];
+                [notes addObject:note];
+            }
+            CHECK([seed save:NULL]);
+            for (NSManagedObject *note in notes)
+                [ids addObject:[note objectID]];
+            NSManagedObjectID *first = [a objectID], *second = [b objectID];
+            NSDate *until = [NSDate dateWithTimeIntervalSinceNow:0.7];
+            NSManagedObjectContext *writer = [[[NSManagedObjectContext alloc]
+                    initWithConcurrencyType:NSPrivateQueueConcurrencyType] autorelease];
+            [writer setPersistentStoreCoordinator:coordinator];
+            __block int saves = 0, failedSaves = 0;
+            [writer performBlock:^{
+                while ([until timeIntervalSinceNow] > 0) {
+                    @autoreleasepool {
+                        NSManagedObject *note = [writer objectWithID:[ids objectAtIndex:saves % 20]];
+                        NSManagedObject *to = [writer objectWithID:(saves / 20) % 2 ? first : second];
+                        [note setValue:to forKey:@"owner"];
+                        [to setValue:[NSString stringWithFormat:@"%d", saves] forKey:@"name"];
+                        if (![writer save:NULL])
+                            failedSaves++;
+                        saves++;
+                    }
+                }
+            }];
+            NSManagedObjectContext *reader = contextWith(NSErrorMergePolicyType);
+            int reads = 0;
+            while ([until timeIntervalSinceNow] > 0) {
+                @autoreleasepool {
+                    [reader reset];
+                    for (NSManagedObjectID *noteID in ids)
+                        CHECK([[[reader objectWithID:noteID] valueForKeyPath:@"owner.items"] count] <= 20);
+                    NSFetchRequest *request = [NSFetchRequest fetchRequestWithEntityName:@"Note"];
+                    CHECK([[reader executeFetchRequest:request error:NULL] count] == 20);
+                    reads++;
+                }
+            }
+            [writer performBlockAndWait:^{}];
+            CHECK(saves > 0 && reads > 0 && failedSaves == 0);
+            NSManagedObjectContext *check = contextWith(NSErrorMergePolicyType);
+            NSUInteger members = [[[check objectWithID:first] valueForKey:@"items"] count]
+                    + [[[check objectWithID:second] valueForKey:@"items"] count];
+            CHECK(members == 20);
+            for (NSManagedObjectID *noteID in ids) {
+                NSManagedObject *note = [check objectWithID:noteID];
+                CHECK([[note valueForKeyPath:@"owner.items"] containsObject:note]);
+            }
+            printf("OPEN %s: %d saves beside %d reads\n", [[types objectAtIndex:t] UTF8String], saves, reads);
+        }
+    }
+}
+
 int main(void) {
     @autoreleasepool {
         setvbuf(stdout, NULL, _IONBF, 0);
-        void (*parts[])(void) = {outdatedEnd};
+        void (*parts[])(void) = {outdatedEnd, childReadsFirst, savesWhileReading};
         for (size_t i = 0; i < sizeof(parts) / sizeof(*parts); i++) {
             @try {
                 parts[i]();
