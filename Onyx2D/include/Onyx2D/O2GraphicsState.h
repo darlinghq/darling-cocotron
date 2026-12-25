@@ -89,6 +89,8 @@ extern "C" {
     O2ColorRef _focusRingColor;
     O2Float _focusRingRadius;
     int _focusRingOrdering;
+    // Target EDR headroom for HDR rendering (0 = unknown, >= 1 = ratio; default 1).
+    float _edrTargetHeadroom;
 }
 
 - initWithDeviceTransform: (O2AffineTransform) deviceTransform;
