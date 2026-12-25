@@ -2197,6 +2197,8 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
             for (NSManagedObject *object in _registeredObjects) {
                 if ([_deletedObjects containsObject:object]) continue;
                 if ([inserted containsObject:object] || [_updatedObjects containsObject:object]) [object _didCommit];
+                // the store no longer has what it pointed to: read again, or a later save would write it
+                else if ([referrers containsObject:object]) [object _dropCommittedValues];
             }
             for (NSManagedObject *object in _deletedObjects) {
                 // undoing the deletion registers, and observes, the object again

@@ -572,6 +572,11 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
     _droppedReferences = references;
 }
 
+- (void) _dropCommittedValues {
+    [_committedValues release];
+    _committedValues = nil;
+}
+
 - (BOOL) _wasSaved {
     return _wasSaved;
 }

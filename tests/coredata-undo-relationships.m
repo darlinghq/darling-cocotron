@@ -251,7 +251,7 @@ int main(void) {
         NSString *moved = state();
         group(^{ [context deleteObject: a]; });
         CHECK([context save: NULL]);
-        [c valueForKey: @"pin"]; // a read of a reference to the deleted object does not keep it from coming back
+        [context objectWithID: [a objectID]]; // a read of the deleted object does not keep it from coming back
         undo();
         CHECK([[context insertedObjects] containsObject: a] && [state() isEqual: moved]);
         undo();
@@ -443,6 +443,12 @@ int main(void) {
                     [manager enableUndoRegistration];
                 }
                 CHECK([context save: NULL]);
+                // nor does a later save of the object write what the deletion dropped
+                [manager disableUndoRegistration];
+                [c setValue: @"later" forKey: @"name"];
+                [context processPendingChanges];
+                [manager enableUndoRegistration];
+                CHECK([context save: NULL]);
                 NSPersistentStoreCoordinator *again = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: model(NSNullifyDeleteRule)] autorelease];
                 CHECK([again addPersistentStoreWithType: type configuration: nil URL: file options: nil error: NULL] != nil);
                 NSManagedObjectContext *reader = queueContext();
@@ -592,6 +598,14 @@ int main(void) {
                 printf("%s save: %d\n", [type UTF8String], [context save: NULL]);
             printf("%s after save: b deleted=%d owner=%s pin=%s\n", [type UTF8String], [b isDeleted],
                    [named(c, @"owner") UTF8String], [named(c, @"pin") UTF8String]);
+            // a later save of the object does not write what that save left out
+            if (onDarling) {
+                [manager disableUndoRegistration];
+                [c setValue: @"later" forKey: @"name"];
+                [context processPendingChanges];
+                [manager enableUndoRegistration];
+                CHECK([context save: NULL]);
+            }
             psc = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: model(NSNullifyDeleteRule)] autorelease];
             CHECK([psc addPersistentStoreWithType: type configuration: nil URL: file options: nil error: NULL] != nil);
             NSManagedObjectContext *reader = queueContext();
