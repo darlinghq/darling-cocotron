@@ -353,7 +353,6 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
 - (void) _wasInsertedInto: (NSManagedObjectContext *) context {
     if (!_awaitsInsert)
         return;
-    _awaitsInsert = NO;
     _context = context;
     [self awakeFromInsert];
 }
