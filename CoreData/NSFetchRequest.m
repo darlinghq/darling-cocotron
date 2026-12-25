@@ -315,6 +315,10 @@ static NSString *nameOfProperty(id property) {
     _fetchBatchSize = [coder decodeIntegerForKey: @"NSBatchSize"];
     _fetchOffset = [coder decodeIntegerForKey: @"NSFetchOffset"];
     _resultType = [coder decodeIntegerForKey: @"NSResultType"];
+    // the keys macOS archives these under are not documented
+    _propertiesToGroupBy = [[coder decodeObjectForKey: @"DarlingPropertiesToGroupBy"] copy];
+    _havingPredicate = [[coder decodeObjectForKey: @"DarlingHavingPredicate"] retain];
+    _shouldRefreshRefetchedObjects = [coder decodeBoolForKey: @"DarlingShouldRefreshRefetchedObjects"];
 
     if ([coder decodeBoolForKey: @"NSHasFetchRequestFlags"]) {
         int flags = [coder decodeIntForKey: @"NSFetchRequestFlags"];
@@ -342,6 +346,9 @@ static NSString *nameOfProperty(id property) {
     [coder encodeInteger: _fetchBatchSize forKey: @"NSBatchSize"];
     [coder encodeInteger: _fetchOffset forKey: @"NSFetchOffset"];
     [coder encodeInteger: _resultType forKey: @"NSResultType"];
+    [coder encodeObject: _propertiesToGroupBy forKey: @"DarlingPropertiesToGroupBy"];
+    [coder encodeObject: _havingPredicate forKey: @"DarlingHavingPredicate"];
+    [coder encodeBool: _shouldRefreshRefetchedObjects forKey: @"DarlingShouldRefreshRefetchedObjects"];
 
     int flags = (_returnsDistinctResults ? FetchRequestDistinctResults : 0) |
             (_includesSubentities ? FetchRequestIncludesSubentities : 0) |

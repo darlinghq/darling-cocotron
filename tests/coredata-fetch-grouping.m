@@ -79,6 +79,15 @@ static NSExpression *function(NSString *name) {
             arguments:[NSArray arrayWithObject:[NSExpression expressionForKeyPath:@"amount"]]];
 }
 
+static NSString *raisedByCount(NSManagedObjectContext *context, NSFetchRequest *request) {
+    @try {
+        [context countForFetchRequest:request error:NULL];
+    } @catch (NSException *exception) {
+        return [exception name];
+    }
+    return nil;
+}
+
 static int checkStore(NSString *storeType, NSString *path) {
     NSURL *url = path ? [NSURL fileURLWithPath:path] : nil;
     [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
@@ -163,6 +172,27 @@ static int checkStore(NSString *storeType, NSString *path) {
     CHECK([[[request copy] autorelease] havingPredicate] != nil);
     }
 
+    END_PART
+
+    BEGIN_PART
+    // counting counts the rows, and an archived request keeps what shapes them
+    if (onDarling() || [storeType isEqual:NSSQLiteStoreType]) {
+        NSFetchRequest *grouped = sales();
+        [grouped setResultType:NSDictionaryResultType];
+        [grouped setPropertiesToGroupBy:[NSArray arrayWithObject:@"city"]];
+        [grouped setPropertiesToFetch:[NSArray arrayWithObjects:@"city", aggregate(@"total", @"sum:", @"amount"), nil]];
+        [grouped setHavingPredicate:[NSPredicate predicateWithFormat:@"$total > 10"]];
+        [grouped setShouldRefreshRefetchedObjects:YES];
+        CHECK([raisedByCount(context, grouped) isEqual:NSInvalidArgumentException]);
+        NSFetchRequest *decoded = [NSKeyedUnarchiver unarchiveObjectWithData:[NSKeyedArchiver archivedDataWithRootObject:grouped]];
+        CHECK([[decoded propertiesToGroupBy] count] == 1 && [decoded havingPredicate] != nil);
+        CHECK([decoded shouldRefreshRefetchedObjects]);
+        // macOS raises for a decoded predicate that was not allowed to be evaluated
+        if (onDarling()) {
+            NSArray *again = [context executeFetchRequest:decoded error:NULL];
+            CHECK([again count] == 2 && [[[again lastObject] objectForKey:@"total"] intValue] == 30);
+        }
+    }
     END_PART
 
     BEGIN_PART
