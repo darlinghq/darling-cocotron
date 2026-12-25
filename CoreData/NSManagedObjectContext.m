@@ -19,6 +19,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSEntityDescription-Private.h"
 #import "NSSQLitePersistentStore.h"
 #import <CoreData/NSMergePolicy.h>
+#import <CoreData/NSMergeConflict.h>
+#import "NSMergePolicy-Private.h"
 #import <Foundation/NSComparisonPredicate.h>
 #import <Foundation/NSCompoundPredicate.h>
 #import <Foundation/NSExpression.h>
@@ -382,6 +384,17 @@ static void addEdge(NSMapTable *edges, NSManagedObjectID *from, NSRelationshipDe
     [edgesFrom(edges, from, [relationship name]) addObject: to];
     if ([relationship inverseRelationship] != nil)
         [edgesFrom(edges, to, [[relationship inverseRelationship] name]) addObject: from];
+}
+
+// Whether one of the conflicts is about a row that the merge policy, handed the versions by object ID, was not asked about.
+static BOOL writtenSince(NSArray *conflicts, NSDictionary *handed) {
+    for (NSMergeConflict *conflict in conflicts) {
+        NSNumber *version = [handed objectForKey: [[conflict sourceObject] objectID]];
+
+        if (version == nil || [version unsignedIntegerValue] != [conflict newVersionNumber])
+            return YES;
+    }
+    return NO;
 }
 
 @interface NSManagedObjectContext (DarlingMerging)
@@ -2747,39 +2760,188 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     return sameChanges(validated, [self _pendingState]) || [self _validateForSave: error];
 }
 
+// The changes and deletions whose stored object is no longer the one they were made from. The caller holds the
+// coordinator's lock. Nil, with the error, when a store cannot be read.
+- (NSArray *) _saveConflicts: (NSError **) error {
+    NSMutableArray *conflicts = [NSMutableArray array];
+    NSMutableSet *changed = [NSMutableSet setWithSet: _updatedObjects];
+
+    [changed unionSet: _deletedObjects];
+    [changed minusSet: _insertedObjects];
+    for (NSManagedObject *object in changed) {
+        NSAtomicStore *store = (NSAtomicStore *) [[object objectID] persistentStore];
+
+        if (![store isKindOfClass: [NSAtomicStore class]])
+            continue;
+        long long version = [store _versionForObjectID: [object objectID]];
+        long long known = [object _storeVersion];
+
+        // taken for a deleted row, a failed read would have a policy drop the changes
+        if (version == DarlingVersionUnread || known == DarlingVersionUnread) {
+            if (error != NULL)
+                *error = [NSError errorWithDomain: NSCocoaErrorDomain code: NSPersistentStoreSaveError userInfo: nil];
+            return nil;
+        }
+        // a row that is gone already is what a deletion asks for
+        if (version == known || (version == 0 && [_deletedObjects containsObject: object])
+                || (version != 0 && ![store isKindOfClass: [NSSQLitePersistentStore class]]))
+            continue;
+        NSDictionary *row = version == 0 ? [NSDictionary dictionary]
+                : [object _snapshotOfValues: [object _valuesInStore]];
+        NSMergeConflict *conflict = [[NSMergeConflict alloc] initWithSource: object newVersion: (NSUInteger) version
+                oldVersion: (NSUInteger) MAX(known, 0) cachedSnapshot: row persistedSnapshot: nil];
+
+        [conflicts addObject: conflict];
+        [conflict release];
+    }
+    return conflicts;
+}
+
+// Neither in its store nor about to be written to it.
+- (BOOL) _isLost: (NSManagedObjectID *) objectID {
+    NSAtomicStore *store = (NSAtomicStore *) [objectID persistentStore];
+
+    if ([objectID isTemporaryID] || ![store isKindOfClass: [NSAtomicStore class]] || [store _versionForObjectID: objectID] != 0)
+        return NO;
+    NSManagedObject *object = [self objectRegisteredForID: objectID];
+
+    return ![_insertedObjects containsObject: object]
+            && !([_updatedObjects containsObject: object] && [object _storeVersion] == 0);
+}
+
+- (BOOL) _isPendingObject: (NSManagedObject *) object {
+    return [_updatedObjects containsObject: object] || [_insertedObjects containsObject: object]
+            || [_deletedObjects containsObject: object];
+}
+
+- (void) _setMergedIDs: (id) value forKey: (NSString *) key of: (NSManagedObject *) object {
+    [object willChangeValueForKey: key];
+    [object _setPrimitiveIDs: value forKey: key];
+    [object didChangeValueForKey: key];
+    if (![_insertedObjects containsObject: object]) {
+        [_updatedObjects addObject: object];
+        [_pendingUpdated addObject: object];
+        [object _setInserted: NO updated: YES deleted: NO];
+        _hasChanges = YES;
+        [self _requestProcessPendingChanges];
+    }
+}
+
+// Settles the conflicts of this context's objects as the merge type says. Merging: none of it is a change of this
+// context or a step to undo.
+- (void) _settleConflicts: (NSArray *) conflicts mergeType: (NSMergePolicyType) type {
+    BOOL wasMerging = _mergingChanges;
+    DarlingRelationshipMerge *merge = [[DarlingRelationshipMerge alloc]
+            initWithContext: self type: type];
+
+    _mergingChanges = YES;
+    @try {
+        NSMutableArray *ours = [NSMutableArray array];
+
+        for (NSMergeConflict *conflict in conflicts) {
+            NSManagedObject *object = [conflict sourceObject];
+
+            if ([object managedObjectContext] != self)
+                continue;
+            NSUInteger version = [conflict newVersionNumber];
+            // only the overwrite policy writes a deleted row again
+            BOOL discarded = version == 0 && type != NSOverwriteMergePolicyType;
+            BOOL restored = type == NSRollbackMergePolicyType && !discarded && [_deletedObjects containsObject: object];
+            // a row that is written again has what was read
+            NSDictionary *stored = version == 0 ? [object _committedValues]
+                    : [conflict persistedSnapshot] ?: [conflict cachedSnapshot];
+
+            [merge addConflicting: object stored: stored gone: discarded restored: restored];
+            [ours addObject: conflict];
+        }
+        NSMutableSet *pending = [NSMutableSet setWithSet: _updatedObjects];
+
+        [pending unionSet: _insertedObjects];
+        [pending unionSet: _deletedObjects];
+        // everything is decided before the first value changes
+        [merge collectChangesOf: pending];
+        [merge decide];
+
+        for (NSMergeConflict *conflict in ours) {
+            NSManagedObject *object = [conflict sourceObject];
+            NSUInteger version = [conflict newVersionNumber];
+
+            if (type == NSRollbackMergePolicyType || (version == 0 && type != NSOverwriteMergePolicyType))
+                [self refreshObject: object mergeChanges: NO];
+            else
+                // a deletion has no values to merge: it goes ahead against the version found
+                [object _resolveWithMergeType: ([_deletedObjects containsObject: object]
+                                                        ? NSMergeByPropertyObjectTrumpMergePolicyType : type)
+                                 storedValues: [conflict persistedSnapshot] ?: [conflict cachedSnapshot]
+                                      version: (long long) version];
+        }
+        [merge apply];
+    } @finally {
+        _mergingChanges = wasMerging;
+        [merge release];
+    }
+}
+
+// Hands the conflicts to the merge policy, which may be a subclass of the app's, before anything is written.
+- (BOOL) _resolveSaveConflicts: (NSError **) error handed: (NSMutableDictionary *) handed {
+    [_storeCoordinator lock];
+    NSArray *conflicts = [self _saveConflicts: error];
+    [_storeCoordinator unlock];
+
+    if (conflicts == nil)
+        return NO;
+    for (NSMergeConflict *conflict in conflicts)
+        [handed setObject: [NSNumber numberWithUnsignedInteger: [conflict newVersionNumber]]
+                   forKey: [[conflict sourceObject] objectID]];
+    if ([conflicts count] == 0 || ![_mergePolicy respondsToSelector: @selector(resolveConflicts:error:)])
+        return YES;
+    if (![_mergePolicy resolveConflicts: conflicts error: error])
+        return NO;
+    [self processPendingChanges];
+    return YES;
+}
+
 - (BOOL)save:(NSError **)error {
     if (_parentContext != nil)
         return [self _saveToParent: error];
     [[NSNotificationCenter defaultCenter] postNotificationName:NSManagedObjectContextWillSaveNotification object:self];
     [self processPendingChanges];
     if (![self _prepareSave: error]) return NO;
-    NSMutableSet *inserted = [NSMutableSet setWithSet:_insertedObjects];
-    [inserted minusSet:_deletedObjects];
-    if (![self obtainPermanentIDsForObjects:[inserted allObjects] error:error]) return NO;
-    NSSet *referrers = [self _referrersOfDeletedObjects];
-    NSDictionary *changes = _DarlingChangeNotificationInfo(inserted, _updatedObjects, _deletedObjects, nil);
+    NSMutableDictionary *handed = [NSMutableDictionary dictionary];
+    NSArray *conflicts = nil;
+    // A row written between the resolution and the check under the lock is resolved again, three times at most.
+    for (int attempt = 1; ; attempt++) {
+        if (![self _resolveSaveConflicts: error handed: handed]) return NO;
+        [_storeCoordinator lock];
+        // Looked for before any store is written: what the policy left unsettled fails the save.
+        conflicts = [self _saveConflicts: error];
+        if (attempt == 3 || !writtenSince(conflicts, handed))
+            break;
+        [_storeCoordinator unlock];
+    }
+    NSDictionary *changes = nil;
     BOOL success = YES;
-    [_storeCoordinator lock];
     @try {
-        // An update of an object whose row is gone is a conflict, as SQLite finds by itself; the overwrite policy writes
-        // the object again. Looked for before any store is written.
+        NSMutableSet *inserted = [NSMutableSet setWithSet:_insertedObjects];
+        [inserted minusSet:_deletedObjects];
+        if (![self obtainPermanentIDsForObjects:[inserted allObjects] error:error]) return NO;
+        NSSet *referrers = [self _referrersOfDeletedObjects];
+        changes = _DarlingChangeNotificationInfo(inserted, _updatedObjects, _deletedObjects, nil);
+        if (conflicts == nil)
+            success = NO;
+        else if ([conflicts count] > 0) {
+            if (error != NULL)
+                *error = _DarlingMergeError(NSManagedObjectMergeError, conflicts);
+            success = NO;
+        }
+        // settled conflicts with a lost object leave it to be written again
         NSMutableSet *rewritten = [NSMutableSet set];
         for (NSManagedObject *object in _updatedObjects) {
             NSAtomicStore *store = (NSAtomicStore *) [[object objectID] persistentStore];
-            if ([store isKindOfClass:[NSSQLitePersistentStore class]] || [inserted containsObject:object]
-                    || [_deletedObjects containsObject:object])
-                continue;
-            NSAtomicStoreCacheNode *node = [store cacheNodeForObjectID:[object objectID]];
-            // a removed node can still be found by its ID, but is no longer one of the store's
-            if (node != nil && [[store cacheNodes] containsObject:node])
-                continue;
-            if ([_mergePolicy isMemberOfClass:[NSMergePolicy class]] && [(NSMergePolicy *) _mergePolicy mergeType] == NSOverwriteMergePolicyType)
+
+            if ([store isKindOfClass:[NSAtomicStore class]] && ![inserted containsObject:object]
+                    && ![_deletedObjects containsObject:object] && [store _versionForObjectID:[object objectID]] == 0)
                 [rewritten addObject:object];
-            else {
-                if (error != NULL)
-                    *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSPersistentStoreSaveError userInfo:nil];
-                success = NO;
-            }
         }
         // what the atomic stores had of the objects written, to put back if the save fails, and the stores that wrote
         NSMutableArray *journal = [NSMutableArray array], *written = [NSMutableArray array];

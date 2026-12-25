@@ -514,7 +514,7 @@ static void bothOrNeither(void) {
 }
 
 // an update of what another context deleted and saved, without a merge: the error policy refuses it in every store;
-// with the overwrite policy an atomic store writes the object again, Darling's SQLite store has no such policy
+// with the overwrite policy every store writes the object again
 static void updateOfDeleted(NSString *type, BOOL overwrite) {
     NSURL *url = [NSURL fileURLWithPath: [NSTemporaryDirectory() stringByAppendingPathComponent:
         [NSString stringWithFormat: @"cd-update-of-deleted-%d-%@-%d", getpid(), type, overwrite]]];
@@ -536,7 +536,7 @@ static void updateOfDeleted(NSString *type, BOOL overwrite) {
            (unsigned long) [names count]);
     CHECK(!saved || [names isEqual: @[@"back"]]);
     if (onDarling())
-        CHECK(saved == (overwrite && ![type isEqual: NSSQLiteStoreType]));
+        CHECK(saved == overwrite);
     [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
 }
 

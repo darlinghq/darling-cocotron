@@ -73,31 +73,6 @@ static int checkSQLitePolicies(CustomMergePolicy *custom) {
     CHECK([ctx save:&err]);
     [objTrumpPolicy release];
 
-    NSMergePolicyType rejectedTypes[4] = {
-        NSMergeByPropertyStoreTrumpMergePolicyType,
-        NSOverwriteMergePolicyType,
-        NSRollbackMergePolicyType,
-        (NSMergePolicyType)99
-    };
-    for (int i = 0; i < 4; i++) {
-        NSMergePolicy *bad = [[NSMergePolicy alloc] initWithMergeType:rejectedTypes[i]];
-        [ctx setMergePolicy:bad];
-        [obj setValue:[NSString stringWithFormat:@"bad-%d", i] forKey:@"name"];
-        err = nil;
-        CHECK(![ctx save:&err]);
-        CHECK(err != nil && [err code] == NSPersistentStoreOperationError);
-        [bad release];
-    }
-
-    id rejectedObjs[3] = { nil, @"not-a-policy", custom };
-    for (int i = 0; i < 3; i++) {
-        [ctx setMergePolicy:rejectedObjs[i]];
-        [obj setValue:[NSString stringWithFormat:@"badobj-%d", i] forKey:@"name"];
-        err = nil;
-        CHECK(![ctx save:&err]);
-        CHECK(err != nil && [err code] == NSPersistentStoreOperationError);
-    }
-
     [ctx release];
     [psc release];
     [fm removeItemAtPath:path error:nil];
