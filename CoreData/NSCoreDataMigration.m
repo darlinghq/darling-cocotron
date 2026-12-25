@@ -165,3 +165,135 @@ static NSError *unsupported(NSString *what) {
 - (BOOL) performCustomValidationForEntityMapping: (NSEntityMapping *) m manager: (NSMigrationManager *) mgr error: (NSError **) e { return YES; }
 - (BOOL) endEntityMapping: (NSEntityMapping *) m manager: (NSMigrationManager *) mgr error: (NSError **) e { return YES; }
 @end
+
+// MARK: incremental stores
+
+@interface NSIncrementalStoreNode ()
+@property(nonatomic, retain) NSManagedObjectID *objectID;
+@property(nonatomic) uint64_t version;
+@end
+@implementation NSIncrementalStoreNode
+@synthesize objectID = _objectID;
+@synthesize version = _version;
+- (void) dealloc {
+    [_objectID release];
+    [_values release];
+    [super dealloc];
+}
+- (instancetype) initWithObjectID: (NSManagedObjectID *) objectID withValues: (NSDictionary *) values version: (uint64_t) version {
+    self = [super init];
+    _objectID = [objectID retain];
+    _values = [values copy];
+    _version = version;
+    return self;
+}
+- (void) updateWithValues: (NSDictionary *) values version: (uint64_t) version {
+    NSMutableDictionary *merged = [[_values mutableCopy] autorelease] ?: [NSMutableDictionary dictionary];
+    [merged addEntriesFromDictionary: values];
+    [_values release];
+    _values = [merged copy];
+    _version = version;
+}
+- (id) valueForPropertyDescription: (NSPropertyDescription *) prop {
+    return [_values objectForKey: [prop name]];
+}
+@end
+
+@implementation NSIncrementalStore
+// What the coordinator sends a store it adds: no subclass gets its data loaded here.
+- (BOOL) load: (NSError **) error {
+    if (error)
+        *error = unsupported(@"Adding an incremental store");
+    return NO;
+}
++ (id) identifierForNewStoreAtURL: (NSURL *) storeURL { return [[NSProcessInfo processInfo] globallyUniqueString]; }
+- (BOOL) loadMetadata: (NSError **) error {
+    if (error)
+        *error = unsupported(@"An incremental store without a loadMetadata: of its own");
+    return NO;
+}
+- (id) executeRequest: (NSPersistentStoreRequest *) request withContext: (NSManagedObjectContext *) context error: (NSError **) error {
+    if (error)
+        *error = unsupported(@"An incremental store without an executeRequest:withContext:error: of its own");
+    return nil;
+}
+- (NSIncrementalStoreNode *) newValuesForObjectWithID: (NSManagedObjectID *) objectID withContext: (NSManagedObjectContext *) context error: (NSError **) error {
+    if (error)
+        *error = unsupported(@"newValuesForObjectWithID:");
+    return nil;
+}
+- (id) newValueForRelationship: (NSRelationshipDescription *) relationship forObjectWithID: (NSManagedObjectID *) objectID
+                   withContext: (NSManagedObjectContext *) context error: (NSError **) error {
+    if (error)
+        *error = unsupported(@"newValueForRelationship:");
+    return nil;
+}
+- (NSArray *) obtainPermanentIDsForObjects: (NSArray *) array error: (NSError **) error {
+    if (error)
+        *error = unsupported(@"obtainPermanentIDsForObjects:");
+    return nil;
+}
+- (NSManagedObjectID *) newObjectIDForEntity: (NSEntityDescription *) entity referenceObject: (id) data { return nil; }
+- (id) referenceObjectForObjectID: (NSManagedObjectID *) objectID { return nil; }
+@end
+
+// MARK: CloudKit and Spotlight
+
+@interface NSPersistentCloudKitContainerOptions ()
+@property(nonatomic, copy) NSString *containerIdentifier;
+@end
+@implementation NSPersistentCloudKitContainerOptions
+@synthesize containerIdentifier = _containerIdentifier;
+@synthesize databaseScope = _databaseScope;
+- (void) dealloc {
+    [_containerIdentifier release];
+    [super dealloc];
+}
+- (instancetype) initWithContainerIdentifier: (NSString *) containerIdentifier {
+    self = [super init];
+    _containerIdentifier = [containerIdentifier copy];
+    return self;
+}
+@end
+
+@implementation NSPersistentCloudKitContainerEvent
+- (id) copyWithZone: (NSZone *) zone { return [self retain]; }
+- (NSUUID *) identifier { return nil; }
+- (NSString *) storeIdentifier { return nil; }
+- (NSInteger) type { return 0; }
+- (NSDate *) startDate { return nil; }
+- (NSDate *) endDate { return nil; }
+- (BOOL) succeeded { return NO; }
+- (NSError *) error { return nil; }
+@end
+
+@implementation NSPersistentCloudKitContainerEventResult
+- (id) result { return nil; }
+- (NSInteger) resultType { return 0; }
+@end
+
+@implementation NSPersistentCloudKitContainerEventRequest
+@synthesize resultType = _resultType;
++ (instancetype) fetchEventsAfterDate: (NSDate *) date { return [[[self alloc] init] autorelease]; }
++ (instancetype) fetchEventsMatchingFetchRequest: (NSFetchRequest *) fetchRequest { return [[[self alloc] init] autorelease]; }
+@end
+
+@implementation NSPersistentCloudKitContainer
+- (BOOL) initializeCloudKitSchemaWithOptions: (NSUInteger) options error: (NSError **) error {
+    if (error)
+        *error = unsupported(@"CloudKit");
+    return NO;
+}
+- (NSArray *) recordsForManagedObjectsWithIDs: (NSArray *) managedObjectIDs { return nil; }
+- (NSManagedObjectID *) recordIDForManagedObjectWithID: (NSManagedObjectID *) managedObjectID { return nil; }
+@end
+
+@implementation NSCoreDataCoreSpotlightDelegate
+- (instancetype) initForStoreWithDescription: (NSPersistentStoreDescription *) description coordinator: (NSPersistentStoreCoordinator *) psc {
+    return [super init];
+}
+- (NSString *) domainIdentifier { return nil; }
+- (NSString *) indexName { return nil; }
+- (void) startSpotlightIndexing {}
+- (void) stopSpotlightIndexing {}
+@end

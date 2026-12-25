@@ -102,3 +102,78 @@
 - (BOOL) performCustomValidationForEntityMapping: (NSEntityMapping *) mapping manager: (NSMigrationManager *) manager error: (NSError **) error;
 - (BOOL) endEntityMapping: (NSEntityMapping *) mapping manager: (NSMigrationManager *) manager error: (NSError **) error;
 @end
+
+// MARK: incremental stores (a subclass supplies the store; this class has none)
+
+@interface NSIncrementalStoreNode : NSObject {
+    NSManagedObjectID *_objectID;
+    uint64_t _version;
+    NSDictionary *_values;
+}
+- (instancetype) initWithObjectID: (NSManagedObjectID *) objectID withValues: (NSDictionary *) values version: (uint64_t) version;
+- (void) updateWithValues: (NSDictionary *) values version: (uint64_t) version;
+@property(nonatomic, readonly, retain) NSManagedObjectID *objectID;
+@property(nonatomic, readonly) uint64_t version;
+- (id) valueForPropertyDescription: (NSPropertyDescription *) prop;
+@end
+
+@interface NSIncrementalStore : NSPersistentStore
++ (id) identifierForNewStoreAtURL: (NSURL *) storeURL;
+- (BOOL) loadMetadata: (NSError **) error;
+- (id) executeRequest: (NSPersistentStoreRequest *) request withContext: (NSManagedObjectContext *) context error: (NSError **) error;
+- (NSIncrementalStoreNode *) newValuesForObjectWithID: (NSManagedObjectID *) objectID withContext: (NSManagedObjectContext *) context error: (NSError **) error;
+- (id) newValueForRelationship: (NSRelationshipDescription *) relationship forObjectWithID: (NSManagedObjectID *) objectID
+                   withContext: (NSManagedObjectContext *) context error: (NSError **) error;
+- (NSArray *) obtainPermanentIDsForObjects: (NSArray *) array error: (NSError **) error;
+- (NSManagedObjectID *) newObjectIDForEntity: (NSEntityDescription *) entity referenceObject: (id) data;
+- (id) referenceObjectForObjectID: (NSManagedObjectID *) objectID;
+@end
+
+// MARK: CloudKit and Spotlight (no service behind them: they fail or answer nil)
+
+@interface NSPersistentCloudKitContainerOptions : NSObject {
+    NSString *_containerIdentifier;
+    NSInteger _databaseScope;
+}
+- (instancetype) initWithContainerIdentifier: (NSString *) containerIdentifier;
+@property(nonatomic, readonly, copy) NSString *containerIdentifier;
+@property(nonatomic) NSInteger databaseScope;
+@end
+
+@interface NSPersistentCloudKitContainerEvent : NSObject <NSCopying>
+@property(nonatomic, readonly, copy) NSUUID *identifier;
+@property(nonatomic, readonly, copy) NSString *storeIdentifier;
+@property(nonatomic, readonly) NSInteger type;
+@property(nonatomic, readonly, copy) NSDate *startDate;
+@property(nonatomic, readonly, copy) NSDate *endDate;
+@property(nonatomic, readonly) BOOL succeeded;
+@property(nonatomic, readonly, copy) NSError *error;
+@end
+
+@interface NSPersistentCloudKitContainerEventResult : NSPersistentStoreResult
+@property(nonatomic, readonly, retain) id result;
+@property(nonatomic, readonly) NSInteger resultType;
+@end
+
+@interface NSPersistentCloudKitContainerEventRequest : NSPersistentStoreRequest {
+    NSInteger _resultType;
+}
++ (instancetype) fetchEventsAfterDate: (NSDate *) date;
++ (instancetype) fetchEventsMatchingFetchRequest: (NSFetchRequest *) fetchRequest;
+@property(nonatomic) NSInteger resultType;
+@end
+
+@interface NSPersistentCloudKitContainer : NSPersistentContainer
+- (BOOL) initializeCloudKitSchemaWithOptions: (NSUInteger) options error: (NSError **) error;
+- (NSArray *) recordsForManagedObjectsWithIDs: (NSArray *) managedObjectIDs;
+- (NSManagedObjectID *) recordIDForManagedObjectWithID: (NSManagedObjectID *) managedObjectID;
+@end
+
+@interface NSCoreDataCoreSpotlightDelegate : NSObject
+- (instancetype) initForStoreWithDescription: (NSPersistentStoreDescription *) description coordinator: (NSPersistentStoreCoordinator *) psc;
+- (NSString *) domainIdentifier;
+- (NSString *) indexName;
+- (void) startSpotlightIndexing;
+- (void) stopSpotlightIndexing;
+@end
+
