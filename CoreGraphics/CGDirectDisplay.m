@@ -19,6 +19,7 @@
 
 #import "CGDisplayGeometry.h"
 #import "CGDisplayReconfiguration.h"
+#include "CGDisplayUUID.h"
 #import <CoreGraphics/CGSConnection.h>
 #import <CoreGraphics/CGSDisplaySPI.h>
 #import <CoreGraphics/CGSPointerController.h>
@@ -180,6 +181,7 @@ static NSArray<CGSScreen *> *activeScreens(BOOL *connected) {
     [screen setBounds: CGRectMake(0, 0, size.width, size.height)];
     [screen setBackingScale: 1];
     [screen setName: [real name]];
+    [screen setConnectorName: [real connectorName]];
     [screen setColorInfo: [real colorInfo]];
     [screen setEdid: [real edid]];
     [screen setModes: [NSArray arrayWithObject: mode]];
@@ -869,16 +871,84 @@ CFDictionaryRef _CGSDisplayCopyColorInfo(CGDirectDisplayID display) {
     return (CFDictionaryRef) [[screen colorInfo] retain];
 }
 
-static NSData *edidForDisplay(CGDirectDisplayID displayId) {
-    CGSScreen *screen = screenForDisplayID(activeScreens(NULL), displayId);
-    if (!screen)
-        return nil;
-
+static NSData *screenEDID(CGSScreen *screen) {
     NSData *edid = [screen edid];
     if (edid && [edid length] >= 16)
         return edid;
 
     return nil;
+}
+
+static NSData *edidForDisplay(CGDirectDisplayID displayId) {
+    return screenEDID(screenForDisplayID(activeScreens(NULL), displayId));
+}
+
+// The numbers of an EDID block (VESA E-EDID): the manufacturer ID is big-endian, the product code and the serial
+// number are little-endian.
+static uint32_t edidSerialNumber(NSData *edid) {
+    return CFSwapInt32LittleToHost(*(const uint32_t *) ((const uint8_t *) [edid bytes] + 12));
+}
+
+static uint32_t edidModelNumber(NSData *edid) {
+    return CFSwapInt16LittleToHost(*(const uint16_t *) ((const uint8_t *) [edid bytes] + 10));
+}
+
+static uint32_t edidVendorNumber(NSData *edid) {
+    return CFSwapInt16BigToHost(*(const uint16_t *) ((const uint8_t *) [edid bytes] + 8));
+}
+
+// The UUIDs are those of the window system's displays: a screen window or logical screen stands on one of them and
+// keeps its ID, and every monitor stays one to tell apart from.
+static NSData *displayUUIDBytes(NSArray<CGSScreen *> *screens, NSUInteger index) {
+    NSUInteger count = [screens count];
+    NSMutableData *storage = [NSMutableData dataWithLength: count * sizeof(CGDisplayIdentity)];
+    CGDisplayIdentity *identities = [storage mutableBytes];
+
+    for (NSUInteger i = 0; i < count; i++) {
+        CGSScreen *screen = [screens objectAtIndex: i];
+        NSData *edid = screenEDID(screen);
+        identities[i].hasEDID = edid != nil;
+        if (edid != nil) {
+            identities[i].vendor = edidVendorNumber(edid);
+            identities[i].model = edidModelNumber(edid);
+            identities[i].serial = edidSerialNumber(edid);
+        }
+        identities[i].connector = [[screen connectorName] UTF8String];
+        identities[i].unit = CGDisplayUnitNumber([screen displayID]);
+    }
+
+    uint8_t bytes[16];
+    CGDisplayIdentityUUIDBytes(identities, count, index, bytes);
+    return [NSData dataWithBytes: bytes length: sizeof bytes];
+}
+
+static CFUUIDRef createUUID(NSData *data) {
+    CFUUIDBytes bytes;
+    memcpy(&bytes, [data bytes], sizeof bytes);
+    return CFUUIDCreateFromUUIDBytes(kCFAllocatorDefault, bytes);
+}
+
+CFUUIDRef _CGSDisplayCopyUUID(CGDirectDisplayID display) {
+    NSArray<CGSScreen *> *screens = windowSystemScreens(NULL);
+
+    for (NSUInteger i = 0; i < [screens count]; i++) {
+        if ([[screens objectAtIndex: i] displayID] == display)
+            return createUUID(displayUUIDBytes(screens, i));
+    }
+    return NULL;
+}
+
+CGDirectDisplayID _CGSDisplayForUUID(CFUUIDRef uuid) {
+    if (uuid == NULL)
+        return kCGNullDirectDisplay;
+    CFUUIDBytes wanted = CFUUIDGetUUIDBytes(uuid);
+    NSArray<CGSScreen *> *screens = windowSystemScreens(NULL);
+
+    for (NSUInteger i = 0; i < [screens count]; i++) {
+        if (memcmp([displayUUIDBytes(screens, i) bytes], &wanted, sizeof wanted) == 0)
+            return [[screens objectAtIndex: i] displayID];
+    }
+    return kCGNullDirectDisplay;
 }
 
 // EDID 1.x, first 18-byte descriptor at offset 54. Returns the image size in mm
@@ -934,7 +1004,7 @@ uint32_t CGDisplaySerialNumber(CGDirectDisplayID displayId) {
     if (!edid)
         return displayId;
 
-    return CFSwapInt32LittleToHost(*(uint32_t *) (&[edid bytes][12]));
+    return edidSerialNumber(edid);
 }
 
 uint32_t CGDisplayModelNumber(CGDirectDisplayID displayId) {
@@ -942,7 +1012,7 @@ uint32_t CGDisplayModelNumber(CGDirectDisplayID displayId) {
     if (!edid)
         return kDisplayProductIDGeneric;
 
-    return CFSwapInt16LittleToHost(*(uint16_t *) (&[edid bytes][10]));
+    return edidModelNumber(edid);
 }
 
 uint32_t CGDisplayVendorNumber(CGDirectDisplayID displayId) {
@@ -950,7 +1020,7 @@ uint32_t CGDisplayVendorNumber(CGDirectDisplayID displayId) {
     if (!edid)
         return kDisplayVendorIDUnknown;
 
-    return CFSwapInt16BigToHost(*(uint16_t *) (&[edid bytes][8]));
+    return edidVendorNumber(edid);
 }
 
 io_service_t CGDisplayIOServicePort(CGDirectDisplayID displayID) {

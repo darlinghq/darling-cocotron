@@ -298,6 +298,10 @@ extern CFDataRef _CGSDisplayCopyEDID(CGDirectDisplayID display);
 // The name the window system gives the display's output (a description or a connector name), or NULL; the
 // caller releases it.
 extern CFStringRef _CGSDisplayCopyOutputName(CGDirectDisplayID display);
+// The display's UUID (the caller releases it), the same in every process, or NULL for no display; and the display of
+// such a UUID, or 0. ColorSync gives them to programs (CGDisplayCreateUUIDFromDisplayID).
+extern CFUUIDRef _CGSDisplayCopyUUID(CGDirectDisplayID display);
+extern CGDirectDisplayID _CGSDisplayForUUID(CFUUIDRef uuid);
 // Keys of the dictionary a display's color description uses. Values are CFNumbers. Luminances use
 // the color-management protocol's units (minimum luminance is scaled by 10000); absent keys mean
 // the compositor did not report them.
