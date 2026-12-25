@@ -127,6 +127,19 @@ static int failures;
 }
 @end
 
+@interface MutableItem : NSObject {
+    NSString *_title;
+}
+@property(copy) NSString *title;
+@end
+@implementation MutableItem
+@synthesize title = _title;
+- (void) dealloc {
+    [_title release];
+    [super dealloc];
+}
+@end
+
 static NSPopUpButton *makeButton(void) {
     return [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(0, 0, 100, 22) pullsDown: NO] autorelease];
 }
@@ -605,7 +618,10 @@ static void test_computed_collection_display_values_bindings(void) {
 }
 
 // Observed on macOS 26.1 (probe P20 Part A a6): elements of a bound mutable dictionary array are observed
-// individually so mutating title or value updates the menu items live, and unbind removes all observers.
+// individually so mutating title or value updates the menu items live, and unbind detaches observers.
+// Note: Darling Foundation keeps an empty NSKeyValueObservationInfo on unswizzled classes such as
+// NSMutableDictionary after removing the last observer (src/NSKeyValueObserving.m:694-702), so detachment
+// on d is verified behaviorally while MutableItem verifies observationInfo == NULL on a swizzled element.
 static void test_mutable_dict_element_observation_and_nested_nil_transition(void) {
     NSPopUpButton *button = makeButton();
     NSMutableDictionary *d = [NSMutableDictionary dictionaryWithObjectsAndKeys:
@@ -624,23 +640,30 @@ static void test_mutable_dict_element_observation_and_nested_nil_transition(void
     [button unbind: NSContentValuesBinding];
     [button unbind: NSContentObjectsBinding];
     [button unbind: NSContentBinding];
-    CHECK([d observationInfo] == NULL);
     CHECK([m observationInfo] == NULL);
+    [d setObject: @"AfterUnbind" forKey: @"title"];
+    CHECK([[button itemTitleAtIndex: 0] isEqualToString: @"Beta"]);
 
     // Multi-level path starting nil, transitioning to non-nil, mutating element, then clearing.
+    MutableItem *item = [[MutableItem new] autorelease];
+    item.title = @"Beta";
+    MutableDictModel *mItem = [[MutableDictModel new] autorelease];
+    mItem.items = [NSArray arrayWithObject: item];
+
     NSPopUpButton *nested = makeButton();
     NestedContainerModel *root = [[NestedContainerModel new] autorelease];
     [nested bind: NSContentBinding toObject: root withKeyPath: @"container.items" options: nil];
     [nested bind: NSContentValuesBinding toObject: root withKeyPath: @"container.items.title" options: nil];
     CHECK([nested numberOfItems] == 0);
-    root.container = m;
+    root.container = mItem;
     CHECK([nested numberOfItems] == 1);
+    CHECK([item observationInfo] != NULL);
     CHECK([[nested itemTitleAtIndex: 0] isEqualToString: @"Beta"]);
-    [d setObject: @"Gamma" forKey: @"title"];
+    item.title = @"Gamma";
     CHECK([[nested itemTitleAtIndex: 0] isEqualToString: @"Gamma"]);
     root.container = nil;
     CHECK([nested numberOfItems] == 0);
-    CHECK([d observationInfo] == NULL);
+    CHECK([item observationInfo] == NULL);
     [nested unbind: NSContentValuesBinding];
     [nested unbind: NSContentBinding];
     CHECK([root observationInfo] == NULL);
@@ -650,33 +673,38 @@ static void test_mutable_dict_element_observation_and_nested_nil_transition(void
     NestedContainerModel *soloRoot = [[NestedContainerModel new] autorelease];
     [solo bind: NSContentValuesBinding toObject: soloRoot withKeyPath: @"container.items.title" options: nil];
     CHECK([solo numberOfItems] == 0);
-    soloRoot.container = m;
+    soloRoot.container = mItem;
     CHECK([solo numberOfItems] == 1);
+    CHECK([item observationInfo] != NULL);
     CHECK([[solo itemTitleAtIndex: 0] isEqualToString: @"Gamma"]);
     soloRoot.container = nil;
     CHECK([solo numberOfItems] == 0);
     CHECK([soloRoot observationInfo] != NULL);
-    CHECK([d observationInfo] == NULL);
+    CHECK([item observationInfo] == NULL);
     [solo unbind: NSContentValuesBinding];
     CHECK([soloRoot observationInfo] == NULL);
 
-    // Collection operator path and button dealloc while bound.
+    // Collection operator path and button dealloc while bound (use fresh never-observed dicts).
+    MutableDictModel *mOp = [[MutableDictModel new] autorelease];
+    NSMutableDictionary *dOp = [NSMutableDictionary dictionaryWithObjectsAndKeys:
+            @"Gamma", @"title", @"g", @"value", nil];
+    mOp.items = [NSArray arrayWithObject: dOp];
     NSAutoreleasePool *pool = [NSAutoreleasePool new];
     NSPopUpButton *ephemeral = [[NSPopUpButton alloc] initWithFrame: NSMakeRect(0, 0, 100, 22) pullsDown: NO];
-    [ephemeral bind: NSContentBinding toObject: m withKeyPath: @"items" options: nil];
-    [ephemeral bind: NSContentValuesBinding toObject: m withKeyPath: @"items.@unionOfObjects.title" options: nil];
+    [ephemeral bind: NSContentBinding toObject: mOp withKeyPath: @"items" options: nil];
+    [ephemeral bind: NSContentValuesBinding toObject: mOp withKeyPath: @"items.@unionOfObjects.title" options: nil];
     CHECK([ephemeral numberOfItems] == 1);
     CHECK([[ephemeral itemTitleAtIndex: 0] isEqualToString: @"Gamma"]);
-    CHECK([d observationInfo] == NULL);
+    CHECK([dOp observationInfo] == NULL);
     NSMutableDictionary *d2 = [NSMutableDictionary dictionaryWithObjectsAndKeys:
             @"Delta", @"title", @"d", @"value", nil];
-    m.items = [NSArray arrayWithObject: d2];
+    mOp.items = [NSArray arrayWithObject: d2];
     CHECK([[ephemeral itemTitleAtIndex: 0] isEqualToString: @"Delta"]);
     CHECK([d2 observationInfo] == NULL);
     [ephemeral release];
     [pool release];
-    CHECK([m observationInfo] == NULL);
-    CHECK([d observationInfo] == NULL);
+    CHECK([mOp observationInfo] == NULL);
+    CHECK([dOp observationInfo] == NULL);
     CHECK([d2 observationInfo] == NULL);
 }
 

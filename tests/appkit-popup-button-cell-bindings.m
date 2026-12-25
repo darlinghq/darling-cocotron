@@ -295,8 +295,11 @@ static void test_cell_computed_collection_and_mutable_dict_observation(void) {
     [mutCell unbind: NSContentValuesBinding];
     [mutCell unbind: NSContentObjectsBinding];
     [mutCell unbind: NSContentBinding];
-    CHECK([d observationInfo] == NULL);
     CHECK([m observationInfo] == NULL);
+    // Darling Foundation keeps an empty NSKeyValueObservationInfo on unswizzled classes such as
+    // NSMutableDictionary after removing the last observer (src/NSKeyValueObserving.m:694-702).
+    [d setObject: @"AfterUnbind" forKey: @"title"];
+    CHECK([[mutButton itemTitleAtIndex: 0] isEqualToString: @"Beta"]);
 }
 
 #define RUN(t) do { @try { t; } @catch (id e) { fprintf(stderr, "FAIL: %s raised %s\n", #t, [[e description] UTF8String]); failures++; } } while (0)
