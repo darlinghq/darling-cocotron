@@ -87,6 +87,7 @@ typedef NS_ENUM(NSUInteger, NSManagedObjectContextConcurrencyType) {
     BOOL _hasChanges;
     BOOL _bypassesSaveHooks, _validatingSave; // a batch request's context; inside a save's validation
     BOOL _automaticallyMergesChangesFromParent, _mergingChanges;
+    BOOL _applyingDeleteRules; // relationship changes are not recorded for undo: the deletion records its own
 
     //
     BOOL _requestedProcessPendingChanges;

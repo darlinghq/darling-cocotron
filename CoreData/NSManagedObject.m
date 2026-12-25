@@ -609,6 +609,12 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
         id previous = [self primitiveValueForKey:propertyName];
         NSSet *oldIDs = [relationship isToMany] ? (previous ?: [NSSet set]) : (previous ? [NSSet setWithObject:previous] : [NSSet set]);
         oldIDs = [[oldIDs copy] autorelease];
+        // All sides are one undo step, also with a manager that has no open group.
+        NSUndoManager *undoManager = [_context undoManager];
+        BOOL ownGroup = [undoManager groupingLevel] == 0 && ![undoManager groupsByEvent] &&
+            [undoManager isUndoRegistrationEnabled] && ![oldIDs isEqualToSet:newIDs];
+        if (ownGroup)
+            [undoManager beginUndoGrouping];
         [self willChangeValueForKey:propertyName];
         [self setPrimitiveValue:([relationship isToMany] ? (id)newIDs : [newIDs anyObject]) forKey:propertyName];
         [self didChangeValueForKey:propertyName];
@@ -642,6 +648,8 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
                 [target didChangeValueForKey:inverseName];
             }
         }
+        if (ownGroup)
+            [undoManager endUndoGrouping];
         return;
     }
 

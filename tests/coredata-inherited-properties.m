@@ -3,7 +3,6 @@
 // accessors, relationships from both sides, undo, validation), in the SQLite and XML stores and after archiving.
 // The expectations are those of a black-box probe of the public API on macOS 15.8.3 and 26.7.3. The last case opens
 // a store that has no values for inherited properties, as one written before sub-entities had them. Public API only.
-// Not covered, a known bug: undo does not take back a change of a relationship, inherited or not.
 #import <CoreData/CoreData.h>
 #include <stdio.h>
 

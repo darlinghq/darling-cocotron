@@ -188,6 +188,7 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
 // acts on lead back to their context.
 @interface DarlingContextUndoTarget : NSObject
 - (void) undoChange: (NSDictionary *) change;
+- (void) undoRelationship: (NSDictionary *) change;
 - (void) undoInsert: (NSManagedObject *) object;
 - (void) redoInsert: (NSManagedObject *) object;
 - (void) undoDelete: (NSManagedObject *) object;
@@ -201,6 +202,7 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
 - (void) _undoDeleteOfObject: (NSManagedObject *) object;
 - (void) _redoDeleteOfObject: (NSManagedObject *) object;
 - (void) _objectDidChangeThroughUndo: (NSManagedObject *) object;
+- (void) _setApplyingDeleteRules: (BOOL) applying;
 - (void) _reportUpdatedByUndo: (NSSet *) objects;
 @end
 
@@ -244,11 +246,38 @@ static void addDestinations(NSMutableSet *objects, id value) {
         // A relationship is not observed like an attribute, so the inverse step is recorded here.
         [context _registerUndoWithSelector: @selector(undoChange:) object: relationshipChange(object, key, deleted)];
     }
+    // The step back of a deleted object's relationship is the one registered above.
+    NSManagedObjectContext *recording = deleted != nil ? context : nil;
+    [recording _setApplyingDeleteRules: YES];
     [object setValue: value forKey: key];
+    [recording _setApplyingDeleteRules: NO];
     for (NSManagedObject *each in changed)
         [context _objectDidChangeThroughUndo: each];
     if (deleted != nil)
         [context _reportUpdatedByUndo: changed];
+}
+
+// The undo and redo of a relationship change give each side its old value alone, so nothing propagates again; the
+// observer records the step back. An object that is gone (its deletion saved, its insertion undone) is left out.
+- (void) undoRelationship: (NSDictionary *) change {
+    NSManagedObject *object = [change objectForKey: @"object"];
+    NSManagedObjectContext *context = [object managedObjectContext];
+    NSString *key = [change objectForKey: @"key"];
+    id value = [change objectForKey: @"value"];
+    BOOL toMany = [value isKindOfClass: [NSSet class]];
+    NSMutableSet *ids = [NSMutableSet set];
+
+    if ([context objectRegisteredForID: [object objectID]] != object)
+        return;
+    for (NSManagedObject *target in toMany ? value : [NSSet setWithObject: value])
+        if (value != [NSNull null] && [context objectRegisteredForID: [target objectID]] == target)
+            [ids addObject: [target objectID]];
+    [object willChangeValueForKey: key];
+    [object setPrimitiveValue: (toMany ? (id) ids : [ids anyObject]) forKey: key];
+    [object didChangeValueForKey: key];
+    [context _objectDidChangeThroughUndo: object];
+    // also reported when it equals the saved state again, as a fetched results controller has to see it
+    [context _reportUpdatedByUndo: [NSSet setWithObject: object]];
 }
 
 - (void) undoInsert: (NSManagedObject *) object { [[object managedObjectContext] _undoInsertOfObject: object]; }
@@ -1438,7 +1467,10 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
         }
         if ([relationship isToMany] ? [value count] > 0 : value != nil)
             [self _registerUndoWithSelector: @selector(undoChange:) object: relationshipChange(object, [relationship name], object)];
+        BOOL applying = _applyingDeleteRules;
+        _applyingDeleteRules = YES;
         [object setValue:([relationship isToMany] ? (id)[NSSet set] : nil) forKey:[relationship name]];
+        _applyingDeleteRules = applying;
     }
     [self _markDeleted:object];
     for (NSManagedObject *destination in cascade)
@@ -1456,7 +1488,13 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
 // Records an action with the undo manager. A manager that does not group by event and has no open group
 // would raise: the context then records each action in a group of its own, as macOS does (observed on
 // macOS 10.14.4 and 26.7.3, probe und2.m of batch11b: an undo step per change, no group left open).
+- (void) _setApplyingDeleteRules: (BOOL) applying {
+    _applyingDeleteRules = applying;
+}
+
 - (void) _registerUndoWithSelector: (SEL) selector object: (id) object {
+    if (![_undoManager isUndoRegistrationEnabled])
+        return;
     BOOL ownGroup = [_undoManager groupingLevel] == 0 && ![_undoManager groupsByEvent];
 
     if (ownGroup)
@@ -1675,6 +1713,20 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
                                      object: [NSDictionary dictionaryWithObjectsAndKeys:
                                                                    object, @"object", keyPath, @"key",
                                                                    old ?: [NSNull null], @"value", nil]];
+        } else if (_undoManager != nil && !_applyingDeleteRules && [[[object entity] relationshipsByName] objectForKey: keyPath] != nil) {
+            id old = [change objectForKey: NSKeyValueChangeOldKey], new = [change objectForKey: NSKeyValueChangeNewKey];
+
+            // the objects themselves, not the live view of the set
+            if ([old isKindOfClass: [NSSet class]])
+                old = [NSSet setWithSet: old];
+            if ([new isKindOfClass: [NSSet class]])
+                new = [NSSet setWithSet: new];
+            // setting one side also tells the others, whether they change or not
+            if (old != new && ![old isEqual: new])
+                [self _registerUndoWithSelector: @selector(undoRelationship:)
+                                         object: [NSDictionary dictionaryWithObjectsAndKeys:
+                                                                       object, @"object", keyPath, @"key",
+                                                                       old ?: [NSNull null], @"value", nil]];
         }
         _hasChanges = YES;
         [self _requestProcessPendingChanges];
