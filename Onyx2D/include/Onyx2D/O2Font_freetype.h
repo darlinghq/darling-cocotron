@@ -111,6 +111,9 @@ O2FontRegistrationResult O2FontRegisterFontFile(NSString *path);
  * Returns the indexes of the paths that were not registered. */
 NSIndexSet *O2FontUnregisterFontFiles(NSArray *paths);
 
+/* A number that changes whenever the registered font files change. */
+NSUInteger O2FontRegistryGeneration(void);
+
 /* Makes a font that was created from font data (O2FontCreateWithDataProvider) resolve by its PostScript
  * name and its full name, compared without regard to case, in O2FontCreateWithFontName for the rest of the
  * process, ahead of the installed fonts. Unrecognized: a font that is not made from data. AlreadyRegistered:
