@@ -2144,6 +2144,8 @@ static NSDictionary* modeInfoToDictionary(const XRRModeInfo* mi, int depth, CGFl
 		XRROutputInfo* output = XRRGetOutputInfo(_display, resources, monitors[i].output);
 		if (output != NULL)
 		{
+			cgScreen.connectorName = [[[NSString alloc] initWithBytes: output->name
+				length: (NSUInteger) output->nameLen encoding: NSUTF8StringEncoding] autorelease];
 			RRMode currentID = None;
 			XRRCrtcInfo* crtc = output->crtc != None ? XRRGetCrtcInfo(_display, resources, output->crtc) : NULL;
 			if (crtc != NULL)

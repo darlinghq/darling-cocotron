@@ -36,6 +36,7 @@
 	CGRect _nativeFrame;
 	BOOL _hasNativeFrame;
 	NSString* _name;
+	NSString* _connectorName;
 	NSDictionary* _colorInfo;
 }
 
@@ -55,6 +56,9 @@
 // The name the window system gives the output (a description or connector name), or nil. It is
 // only used when the display has no EDID that names the monitor.
 @property(readwrite, copy) NSString* name;
+// The window system's name of the output (the connector, "DP-1"), or nil when it gives none. Unlike name it
+// differs between two identical monitors.
+@property(readwrite, copy) NSString* connectorName;
 // The output's color description from the window system (see the kCGSDisplayColor* keys in
 // CoreGraphicsPrivate.h), or nil when it is unknown.
 @property(readwrite, copy) NSDictionary* colorInfo;
