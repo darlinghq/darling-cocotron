@@ -141,8 +141,10 @@ static void checkMerge(void) {
     NSManagedObjectModel *source = model(NO);
     NSFetchedPropertyDescription *found = [[[NSFetchedPropertyDescription alloc] init] autorelease];
     [found setName: @"found"];
-    [found setFetchRequest: [NSFetchRequest fetchRequestWithEntityName: @"Other"]];
-    [[found fetchRequest] setEntity: Other];
+    // macOS refuses a request made by name here
+    NSFetchRequest *others = [[[NSFetchRequest alloc] init] autorelease];
+    [others setEntity: Other];
+    [found setFetchRequest: others];
     NSExpressionDescription *computed = [[[NSExpressionDescription alloc] init] autorelease];
     [computed setName: @"computed"];
     [computed setExpression: [NSExpression expressionForConstantValue: @1]];
