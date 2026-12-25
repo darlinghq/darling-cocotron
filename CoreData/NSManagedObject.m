@@ -293,6 +293,7 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
 
     [_objectID release];
     [_changedValues release];
+    [_openPairs release];
     [_primitiveBefore release];
     [_committedValues release];
     [super dealloc];
@@ -502,6 +503,7 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
     NSArray *keys = [[[self entity] propertiesByName] allKeys];
     for (NSString *key in keys) [self willChangeValueForKey:key];
     [_changedValues removeAllObjects];
+    [self _forgetOpenPairs];
     _isInserted = _isUpdated = _isDeleted = NO;
     for (NSString *key in keys) [self didChangeValueForKey:key];
 }
@@ -520,6 +522,7 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
         _isUpdated = _isDeleted = NO;
     }
     [_committedValues release]; _committedValues = nil;
+    [self _forgetOpenPairs];
     [self _committedValues];
     if ([[_objectID persistentStore] isKindOfClass:[NSSQLitePersistentStore class]])
         _storeVersion = [(NSSQLitePersistentStore *)[_objectID persistentStore] _versionForObjectID:_objectID];
@@ -542,11 +545,13 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
 
 - (void)_discardPendingValues {
     [_changedValues removeAllObjects];
+    [self _forgetOpenPairs];
     _isInserted = _isUpdated = _isDeleted = NO;
 }
 
 - (void)_didCommit {
     [_changedValues removeAllObjects];
+    [self _forgetOpenPairs];
     [_committedValues release];
     _committedValues = nil;
     [self _committedValues];
@@ -665,11 +670,11 @@ static NSSet *relatedIDs(id value) {
 - (void) _relationshipWillChange: (NSString *) key {
     if ([[self _relationshipNamed: key] inverseRelationship] == nil)
         return;
-    if (_primitiveBefore == nil)
+    if (_openPairs == nil) {
+        _openPairs = [[NSCountedSet alloc] init];
         _primitiveBefore = [[NSMutableDictionary alloc] init];
-    // a nested pair keeps what the outer one captured
-    if ([_primitiveBefore objectForKey: key] == nil)
-        [_primitiveBefore setObject: [NSNull null] forKey: key];
+    }
+    [_openPairs addObject: key];
 }
 
 // Taken out before observers hear of the change, as they may change the relationship again.
@@ -677,11 +682,18 @@ static NSSet *relatedIDs(id value) {
     id before = [[[_primitiveBefore objectForKey: key] retain] autorelease];
 
     [_primitiveBefore removeObjectForKey: key];
+    [_openPairs removeObject: key]; // nothing to remove after a did without a will
     return before;
 }
 
+// for when the values the open pairs are about go away
+- (void) _forgetOpenPairs {
+    [_openPairs removeAllObjects];
+    [_primitiveBefore removeAllObjects];
+}
+
 - (void) _applyPrimitiveCapture: (id) before forKey: (NSString *) key {
-    if ([before isKindOfClass: [NSSet class]])
+    if (before != nil)
         [self _changeInverseOf: [self _relationshipNamed: key]
                           from: before
                             to: relatedIDs([self _primitiveIDsForKey: key])];
@@ -775,7 +787,7 @@ static NSSet *relatedIDs(id value) {
     NSRelationshipDescription *relationship = [self _relationshipNamed: key];
 
     // also for nil: the pair around it takes the object out of the inverse
-    if (relationship != nil && [_primitiveBefore objectForKey: key] == [NSNull null])
+    if ([_openPairs countForObject: key] > 0 && [_primitiveBefore objectForKey: key] == nil)
         [_primitiveBefore setObject: relatedIDs([self _primitiveIDsForKey: key]) forKey: key];
     if (relationship != nil && value != nil) {
         if ([relationship isToMany]) {

@@ -17,4 +17,5 @@
 - (NSDictionary *) _changedIDs;
 - (id) _primitiveIDsForKey: (NSString *) key;
 - (void) _setPrimitiveIDs: (id) value forKey: (NSString *) key;
+- (void) _forgetOpenPairs;
 @end
