@@ -37,6 +37,62 @@ NSSpeechPropertyKey const NSSpeechRateProperty = @"rate";
 NSSpeechPropertyKey const NSSpeechPitchBaseProperty = @"pbas";
 NSSpeechPropertyKey const NSSpeechVolumeProperty = @"volm";
 
+// Values observed on macOS 26.7.3.
+NSVoiceGenderName const NSVoiceGenderNeutral = @"VoiceGenderNeutral";
+
+NSVoiceAttributeKey const NSVoiceAge = @"VoiceAge";
+NSVoiceAttributeKey const NSVoiceIndividuallySpokenCharacters = @"VoiceIndividuallySpokenCharacters";
+NSVoiceAttributeKey const NSVoiceSupportedCharacters = @"VoiceSupportedCharacters";
+
+NSSpeechPropertyKey const NSSpeechCharacterModeProperty = @"char";
+NSSpeechPropertyKey const NSSpeechCommandDelimiterProperty = @"dlim";
+NSSpeechPropertyKey const NSSpeechCurrentVoiceProperty = @"cvox";
+NSSpeechPropertyKey const NSSpeechErrorsProperty = @"erro";
+NSSpeechPropertyKey const NSSpeechInputModeProperty = @"inpt";
+NSSpeechPropertyKey const NSSpeechNumberModeProperty = @"nmbr";
+NSSpeechPropertyKey const NSSpeechOutputToFileURLProperty = @"opaf";
+NSSpeechPropertyKey const NSSpeechPhonemeSymbolsProperty = @"phsy";
+NSSpeechPropertyKey const NSSpeechPitchModProperty = @"pmod";
+NSSpeechPropertyKey const NSSpeechRecentSyncProperty = @"sync";
+NSSpeechPropertyKey const NSSpeechResetProperty = @"rset";
+NSSpeechPropertyKey const NSSpeechStatusProperty = @"stat";
+NSSpeechPropertyKey const NSSpeechSynthesizerInfoProperty = @"vers";
+
+NSSpeechMode const NSSpeechModeLiteral = @"LTRL";
+NSSpeechMode const NSSpeechModeNormal = @"NORM";
+NSSpeechMode const NSSpeechModePhoneme = @"PHON";
+NSSpeechMode const NSSpeechModeText = @"TEXT";
+
+NSSpeechCommandDelimiterKey const NSSpeechCommandPrefix = @"Prefix";
+NSSpeechCommandDelimiterKey const NSSpeechCommandSuffix = @"Suffix";
+
+NSSpeechStatusKey const NSSpeechStatusNumberOfCharactersLeft = @"NumberOfCharactersLeft";
+NSSpeechStatusKey const NSSpeechStatusOutputBusy = @"OutputBusy";
+NSSpeechStatusKey const NSSpeechStatusOutputPaused = @"OutputPaused";
+NSSpeechStatusKey const NSSpeechStatusPhonemeCode = @"PhonemeCode";
+
+NSSpeechErrorKey const NSSpeechErrorCount = @"Count";
+NSSpeechErrorKey const NSSpeechErrorNewestCharacterOffset = @"NewestCharacterOffset";
+NSSpeechErrorKey const NSSpeechErrorNewestCode = @"NewestCode";
+NSSpeechErrorKey const NSSpeechErrorOldestCharacterOffset = @"OldestCharacterOffset";
+NSSpeechErrorKey const NSSpeechErrorOldestCode = @"OldestCode";
+
+NSSpeechPhonemeInfoKey const NSSpeechPhonemeInfoExample = @"Example";
+NSSpeechPhonemeInfoKey const NSSpeechPhonemeInfoHiliteEnd = @"HiliteEnd";
+NSSpeechPhonemeInfoKey const NSSpeechPhonemeInfoHiliteStart = @"HiliteStart";
+NSSpeechPhonemeInfoKey const NSSpeechPhonemeInfoOpcode = @"Opcode";
+NSSpeechPhonemeInfoKey const NSSpeechPhonemeInfoSymbol = @"Symbol";
+
+NSSpeechDictionaryKey const NSSpeechDictionaryAbbreviations = @"Abbreviations";
+NSSpeechDictionaryKey const NSSpeechDictionaryEntryPhonemes = @"Phonemes";
+NSSpeechDictionaryKey const NSSpeechDictionaryEntrySpelling = @"Spelling";
+NSSpeechDictionaryKey const NSSpeechDictionaryLocaleIdentifier = @"LocaleIdentifier";
+NSSpeechDictionaryKey const NSSpeechDictionaryModificationDate = @"ModificationDate";
+NSSpeechDictionaryKey const NSSpeechDictionaryPronunciations = @"Pronunciations";
+
+NSSpeechSynthesizerInfoKey const NSSpeechSynthesizerInfoIdentifier = @"Identifier";
+NSSpeechSynthesizerInfoKey const NSSpeechSynthesizerInfoVersion = @"Version";
+
 @implementation NSSpeechSynthesizer
 
 // There is no speech synthesizer, so there are no voices.

@@ -51,12 +51,23 @@ const CFStringRef kCGColorSpaceGenericLab = CFSTR("kCGColorSpaceGenericLab");
 const CFStringRef kCGColorSpaceACESCGLinear =
         CFSTR("kCGColorSpaceACESCGLinear");
 const CFStringRef kCGColorSpaceITUR_709 = CFSTR("kCGColorSpaceITUR_709");
+const CFStringRef kCGColorSpaceCoreMedia709 = CFSTR("kCGColorSpaceCoreMedia709");
 const CFStringRef kCGColorSpaceITUR_709_PQ = CFSTR("kCGColorSpaceITUR_709_PQ");
 const CFStringRef kCGColorSpaceITUR_2020 = CFSTR("kCGColorSpaceITUR_2020");
 const CFStringRef kCGColorSpaceITUR_2020_sRGBGamma =
         CFSTR("kCGColorSpaceITUR_2020_sRGBGamma");
 const CFStringRef kCGColorSpaceITUR_2100_PQ = CFSTR("kCGColorSpaceITUR_2100_PQ");
 const CFStringRef kCGColorSpaceITUR_2100_HLG = CFSTR("kCGColorSpaceITUR_2100_HLG");
+// Deprecated names, with the values of macOS 26.7.3: those of the spaces that
+// replaced them. Test: tests/coregraphics-colorspace-alias-names.c
+const CFStringRef kCGColorSpaceDisplayP3_PQ_EOTF =
+        CFSTR("kCGColorSpaceDisplayP3_PQ");
+const CFStringRef kCGColorSpaceITUR_2020_HLG =
+        CFSTR("kCGColorSpaceITUR_2100_HLG");
+const CFStringRef kCGColorSpaceITUR_2020_PQ =
+        CFSTR("kCGColorSpaceITUR_2100_PQ");
+const CFStringRef kCGColorSpaceITUR_2020_PQ_EOTF =
+        CFSTR("kCGColorSpaceITUR_2100_PQ");
 const CFStringRef kCGColorSpaceROMMRGB = CFSTR("kCGColorSpaceROMMRGB");
 const CFStringRef kCGColorSpaceDCIP3 = CFSTR("kCGColorSpaceDCIP3");
 const CFStringRef kCGColorSpaceExtendedSRGB =
@@ -379,6 +390,15 @@ bool CGColorSpaceIsHLGBased(CGColorSpaceRef space) {
         return false;
     return CFEqual(name, kCGColorSpaceITUR_2100_HLG) ||
            CFEqual(name, kCGColorSpaceDisplayP3_HLG);
+}
+
+bool CGColorSpaceIsPQBased(CGColorSpaceRef space) {
+    CFStringRef name = space != NULL ? CGColorSpaceGetName(space) : NULL;
+    if (name == NULL)
+        return false;
+    return CFEqual(name, kCGColorSpaceITUR_2100_PQ) ||
+           CFEqual(name, kCGColorSpaceDisplayP3_PQ) ||
+           CFEqual(name, kCGColorSpaceITUR_709_PQ);
 }
 
 // Documented: true if the gamut is greater than 85% of the NTSC gamut. NULL, device, indexed and pattern spaces

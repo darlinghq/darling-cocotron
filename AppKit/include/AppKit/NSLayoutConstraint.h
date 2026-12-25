@@ -82,6 +82,8 @@ typedef NS_OPTIONS(NSUInteger, NSLayoutFormatOptions) {
 	NSLayoutFormatDirectionMask = 0x3 << 16,
 };
 
+@class NSLayoutAnchor;
+
 @interface NSLayoutConstraint : NSObject
 {
     NS_LEGACY_IVAR_PAD(_NSLayoutConstraintReserved, 44)
@@ -118,6 +120,8 @@ typedef NS_OPTIONS(NSUInteger, NSLayoutFormatOptions) {
 
 @property(readonly, assign) id firstItem;
 @property(readonly, assign) id secondItem;
+@property(readonly, copy) NSLayoutAnchor *firstAnchor;
+@property(readonly, copy, nullable) NSLayoutAnchor *secondAnchor;
 @property(readonly) NSLayoutAttribute firstAttribute;
 @property(readonly) NSLayoutAttribute secondAttribute;
 @property(readonly) NSLayoutRelation relation;

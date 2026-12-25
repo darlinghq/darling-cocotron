@@ -45,6 +45,7 @@ SITES = (
     (XHANDLER, "orderedToplevelWindowIDs", "ignoreBadWindowWhileOrdering", ""),
     (XHANDLER, "_restackToplevelWindowsForLevelsAround:", "ignoreBadWindowWhileOrdering", ""),
     (XHANDLER, "setMode:forScreen:", "isRandRLayoutEvent", ""),
+    (XHANDLER, "refreshHardwareState", "isInputEvent", ""),
     (XHANDLER, "X11HotKeyGrab", "X11HotKeyErrorHandler", ""),
     (XHANDLER, "X11HotKeyErrorHandler", "", "x11HotKeyPreviousHandler"),
     ("CoreGraphics/X11.backend/CGSWindowX11.m", "ignoreBadWindow", "", "g_previousErrorHandler"),

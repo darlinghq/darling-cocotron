@@ -232,6 +232,12 @@ O2ColorRef O2ContextFillColor(O2ContextRef self) {
     return O2SizeMake(0, 0);
 }
 
+- (O2Rect) deviceBounds {
+    O2Size size = [self size];
+
+    return O2RectMake(0, 0, size.width, size.height);
+}
+
 - (O2ContextRef) createCompatibleContextWithSize: (O2Size) size
                                           unused: (NSDictionary *) unused
 {
@@ -578,10 +584,8 @@ O2Rect O2ContextGetClipBoundingBox(O2ContextRef self) {
     if (self == nil)
         return O2RectZero;
 
-    O2Size size = [self size];
-
     return [O2ContextCurrentGState(self)
-            clipBoundingBoxWithinDeviceBounds: O2RectMake(0, 0, size.width, size.height)];
+            clipBoundingBoxWithinDeviceBounds: [self deviceBounds]];
 }
 
 O2AffineTransform O2ContextGetTextMatrix(O2ContextRef self) {
@@ -1195,6 +1199,13 @@ void O2ContextSetAntialiasingQuality(O2ContextRef self, int quality) {
     [O2ContextCurrentGState(self) setAntialiasingQuality: quality];
 }
 
+- (void) setRepeatedImage: (O2Image *) image {
+}
+
+void O2ContextSetRepeatedImage(O2ContextRef self, O2ImageRef image) {
+    [self setRepeatedImage: image];
+}
+
 void O2ContextSetShouldAntialias(O2ContextRef self, BOOL yesOrNo) {
     if (self == nil)
         return;
@@ -1447,6 +1458,10 @@ void O2ContextShowGlyphsAtPoint(O2ContextRef self, O2Float x, O2Float y,
 {
     O2ContextSetTextPosition(self, x, y);
     O2ContextShowGlyphs(self, glyphs, count);
+}
+
+- (BOOL) showsGlyphsAtAdvances {
+    return NO;
 }
 
 - (void) showGlyphs: (const O2Glyph *) glyphs

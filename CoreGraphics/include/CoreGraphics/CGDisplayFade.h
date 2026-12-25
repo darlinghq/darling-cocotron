@@ -15,5 +15,6 @@ COREGRAPHICS_EXPORT CGError CGDisplayFade(CGDisplayFadeReservationToken token, C
 
 COREGRAPHICS_EXPORT CGError CGAcquireDisplayFadeReservation(CGDisplayReservationInterval seconds, CGDisplayFadeReservationToken *token);
 COREGRAPHICS_EXPORT CGError CGReleaseDisplayFadeReservation(CGDisplayFadeReservationToken token);
+COREGRAPHICS_EXPORT boolean_t CGDisplayFadeOperationInProgress(void);
 
 #endif /* CGDISPLAYFADE_H */

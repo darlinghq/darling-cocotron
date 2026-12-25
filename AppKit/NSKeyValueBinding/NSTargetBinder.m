@@ -20,6 +20,7 @@
 #import "NSTargetBinder.h"
 #import "NSObject+BindingSupport.h"
 #import <AppKit/NSController.h>
+#import <AppKit/NSControl.h>
 #import <AppKit/NSKeyValueBinding.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSCharacterSet.h>

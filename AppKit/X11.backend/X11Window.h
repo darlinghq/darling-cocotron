@@ -83,6 +83,10 @@ extern NSString *const X11WindowBackingDidFlushNotification;
     // The presentation hints as last written to the window.
     BOOL _bypassCompositorHint;
     BOOL _variableRefreshHint;
+    // The subwindows in the order they are drawn, the lowest first, as -orderSubWindows: last gave them (not
+    // retained: a subwindow takes itself out when it goes, see -forgetSubWindow:).
+    id *_subWindowOrder;
+    NSUInteger _subWindowOrderCount;
 
 @public
     // The window's use of the window system's input method (see NSCGSInputMethod.h); nil when there is none.
@@ -133,6 +137,10 @@ extern NSString *const X11WindowBackingDidFlushNotification;
 - (void) releaseLayerDrawable: (id) owner;
 
 - (void) setLastKnownCursorPosition: (CGPoint) point;
+
+// The subwindows in the order they are drawn, the lowest first.
+- (NSArray *) orderedSubWindows;
+- (void) forgetSubWindow: (id) subwindow;
 
 - (void) setStyleMaskInternal: (NSUInteger) styleMask force: (BOOL) force;
 

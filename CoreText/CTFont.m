@@ -1468,10 +1468,72 @@ CFDictionaryRef CTFontCopyTraits(CTFontRef font)
     return (CFDictionaryRef) traits;
 }
 
+// The fallback cascade: for each language of the preference list and for each script in a fixed
+// set, the face fontconfig picks to cover a sample code point of it (ranked by the font's style
+// and the language), without repeats and without the font itself. GUESS: the scripts and their
+// order are not those of macOS, whose list is the system's own, and it is open whether macOS
+// includes the font's own cascade list (Mac probe P19 pending); the list may be empty. Never NULL
+// for a valid font, as on macOS.
 CFArrayRef CTFontCopyDefaultCascadeListForLanguages(CTFontRef font, CFArrayRef languagePrefList)
 {
-    printf("STUB %s\n", __PRETTY_FUNCTION__);
-    return nil;
+    if (ktFont(font) == nil)
+        return NULL;
+
+    CFArrayRef result = NULL;
+    // A plain-C caller (pango) may have no autorelease pool; only the returned copy escapes it.
+    // NSAutoreleasePool, not @autoreleasepool: the ppc slice is built with GCC.
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSMutableArray *cascade = [NSMutableArray array];
+    NSMutableSet *seen = [NSMutableSet set];
+    NSString *ownName = (NSString *) CTFontCopyPostScriptName(font);
+    if (ownName != nil)
+        [seen addObject: ownName];
+    [ownName release];
+
+    CGFontRef graphicsFont = [ktFont(font) copyGraphicsFont];
+    FT_Face baseFace = NULL;
+    if ([(id) graphicsFont isKindOfClass: [O2Font_freetype class]])
+        baseFace = [(O2Font_freetype *) graphicsFont face];
+
+    // One query per script sample, for each language of the list and then for none.
+    static const uint32_t scripts[] = { 0x0627, 0x05D0, 0x0E01, 0x0905, 0x4E2D, 0x3042, 0xAC00 };
+    NSMutableArray *languages = [NSMutableArray array];
+    for (id language in (NSArray *) languagePrefList) {
+        if ([language isKindOfClass: [NSString class]])
+            [languages addObject: language];
+    }
+    [languages addObject: [NSNull null]];
+
+    for (id language in languages) {
+        const char *languageName = language == [NSNull null] ? NULL : [language UTF8String];
+        for (size_t i = 0; i < sizeof(scripts) / sizeof(*scripts); i++) {
+            uint32_t codePoint = scripts[i];
+            O2FontRef substitute = O2FontCreateWithCodePointCoverage(
+                    &codePoint, 1, baseFace, substituteLanguage(&codePoint, 1, languageName));
+            if (substitute == nil)
+                continue;
+            CTFontRef candidate = createFont((CGFontRef) substitute, CTFontGetSize(font));
+            O2FontRelease(substitute);
+            if (candidate == NULL)
+                continue;
+            NSString *name = (NSString *) CTFontCopyPostScriptName(candidate);
+            if (name != nil && ![seen containsObject: name]) {
+                [seen addObject: name];
+                CTFontDescriptorRef descriptor = CTFontCopyFontDescriptor(candidate);
+                if (descriptor != NULL) {
+                    [cascade addObject: (id) descriptor];
+                    CFRelease(descriptor);
+                }
+            }
+            [name release];
+            CFRelease(candidate);
+        }
+    }
+    CGFontRelease(graphicsFont);
+
+    result = (CFArrayRef) [cascade copy];
+    [pool drain];
+    return result;
 }
 
 CFStringRef CTFontCopyPostScriptName(CTFontRef font)
@@ -1529,6 +1591,23 @@ CFStringRef _Nullable CTFontCopyName(CTFontRef font, CFStringRef nameKey)
     return NULL;
 }
 
+// Not documented (SPI). Evidence: black-box observation on macOS 15.8.3 (tier 2): the names of the font that the
+// descriptor gives, by the keys of CTFontCopyName; NULL for a string that is no such key. On macOS 26.7.3: NULL for a NULL
+// descriptor or key. Differences: macOS 15.8.3 also gives the copyright, which CTFontCopyName here does not support.
+// macOS 26.7.3 gives NULL for a font that is not installed and for a font name with the family of another font. Here those
+// give the names of the font that CTFontCreateWithFontDescriptor makes, which may stand in for one that every macOS has.
+// Test: tests/coretext-font-descriptor-names.m
+CFStringRef CTFontDescriptorCopyName(CTFontDescriptorRef descriptor, CFStringRef nameKey)
+{
+    if (descriptor == NULL)
+        return NULL;
+    CTFontRef font = CTFontCreateWithFontDescriptor(descriptor, 0, NULL);
+    CFStringRef name = CTFontCopyName(font, nameKey);
+    if (font != NULL)
+        CFRelease(font);
+    return name;
+}
+
 CFStringRef CTFontCopyLocalizedName(CTFontRef font, CFStringRef nameKey,
                                     CFStringRef  _Nullable *actualLanguage)
 {
@@ -1537,6 +1616,34 @@ CFStringRef CTFontCopyLocalizedName(CTFontRef font, CFStringRef nameKey,
     if (actualLanguage) *actualLanguage = NULL;
     if (!font || !nameKey) return NULL;
     return CTFontCopyName(font, nameKey);
+}
+
+// Not documented (SPI). Evidence: black-box observation on macOS 15.8.3 and 26.7.3 (tier 2): the character the font maps
+// to the glyph, and an empty string for glyph 0, for one the font does not have and for a NULL font (26.7.3 only).
+// Of several characters it is the lowest one that is not a control character (15.8.3, five fonts). Differences: two
+// glyphs of Lucida Grande give U+2018 and U+2019 there instead of U+02BB and U+02BC, and one that only U+0009, U+000A and
+// U+000D map to gives U+000D; here a glyph with only control characters gives an empty string. GUESS: an empty string for
+// a font without a Unicode map. Test: tests/coretext-font-descriptor-names.m
+CFStringRef CTFontCopyStringForGlyph(CTFontRef font, CGGlyph glyph)
+{
+    O2Font_freetype *freeType = font != NULL ? copyFreeTypeFont(font) : nil;
+    if (freeType == nil)
+        return CFSTR("");
+    FT_ULong character = 0;
+    @synchronized(freeType) {
+        FT_Face face = [freeType face];
+        if (face != NULL && face->charmap != NULL && face->charmap->encoding == FT_ENCODING_UNICODE) {
+            FT_UInt found = 0;
+            character = FT_Get_First_Char(face, &found);
+            // ends with character 0 if there is none
+            while (found != 0 && (found != glyph || character < ' '))
+                character = FT_Get_Next_Char(face, character, &found);
+        }
+    }
+    [freeType release];
+    UniChar units[2];
+    CFIndex count = character == 0 ? 0 : CFStringGetSurrogatePairForLongCharacter((UTF32Char) character, units) ? 2 : 1;
+    return CFStringCreateWithCharacters(kCFAllocatorDefault, units, count);
 }
 
 CFCharacterSetRef CTFontCopyCharacterSet(CTFontRef font)
@@ -1560,6 +1667,14 @@ CFArrayRef CTFontCopySupportedLanguages(CTFontRef font)
 
 CGFloat CTFontGetAscent(CTFontRef self) {
     return [ktFont(self) ascender];
+}
+
+// Not documented (SPI). Evidence: black-box observation on macOS 15.8.3 and 26.7.3 (tier 2): the ascent for 495 of 526
+// and 497 of 528 available fonts, 0 for a NULL font (26.7.3 only). Difference: for the others, such as Helvetica and
+// Palatino, macOS adds a fifth of ascent plus descent. All of those have a line gap of 0, but so have many fonts without
+// the addition; what selects them is not known, so it is left out here. Test: tests/coretext-font-descriptor-names.m
+CGFloat CTFontGetDefaultAscent(CTFontRef font) {
+    return CTFontGetAscent(font);
 }
 
 CGFloat CTFontGetDescent(CTFontRef self) {

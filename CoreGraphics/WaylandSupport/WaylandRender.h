@@ -83,6 +83,9 @@ typedef NS_ENUM(NSUInteger, WaylandRenderPixelFormat) {
 - (void) bindDMABuf: (struct wl_proxy *) proxy version: (uint32_t) version name: (uint32_t) name;
 - (void) bindSyncobjManager: (struct wl_proxy *) proxy name: (uint32_t) name;
 - (void) bindFifoManager: (struct wl_proxy *) proxy name: (uint32_t) name;
+// Whether the compositor has wp_fifo_manager_v1: without it, a client that presents in order (Vulkan's FIFO mode)
+// waits for a frame callback, which a surface that is not shown never gets.
+- (BOOL) hasFifoManager;
 - (void) globalRemoved: (uint32_t) name;
 
 // Creates the per-surface feedback object when dma-buf v4 or newer is available. Call once when

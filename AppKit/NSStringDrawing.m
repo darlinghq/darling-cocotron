@@ -26,6 +26,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSStringDrawer.h>
 #import <AppKit/NSStringDrawing.h>
 #import <CoreText/CoreText.h>
+#include "darling-ustring.h"
 
 // NSStringDrawingContext lives in UIFoundation, as on macOS. Drawing and measuring read the line limit
 // and the wrapping of truncating line break modes from it and report their results through it.
@@ -53,7 +54,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // is left out. The wrapping modes show the same ellipsis at the end of that last
 // line when NSStringDrawingTruncatesLastVisibleLine is set.
 
-static NSString *const ellipsisString = @"…";
+static NSString *const ellipsisString = DARLING_USTR("…");
+static NSString *const lineSeparatorString = DARLING_USTR("\u2028");
 
 static NSSize sizeOf(NSAttributedString *text, NSSize maxSize) {
     return [[NSStringDrawer sharedStringDrawer] sizeOfAttributedString: text
@@ -168,15 +170,21 @@ static NSAttributedString *endedAtLine(NSAttributedString *text, NSRange line, C
     NSAttributedString *rest = [text attributedSubstringFromRange: NSMakeRange(line.location, contentsEnd - line.location)];
     NSMutableAttributedString *result = [[[NSMutableAttributedString alloc]
             initWithAttributedString: [text attributedSubstringFromRange: NSMakeRange(0, line.location)]] autorelease];
+    // The line must stay a line of its own, and what was wrapped before it must stay there: the ellipsis
+    // can make its first word short enough to fit on the line before. A line separator in place of the
+    // space the text wrapped at (or inserted where it wrapped inside a word) keeps the break.
+    if (line.location > 0) {
+        unichar before = [plain characterAtIndex: line.location - 1];
+        if (before == ' ' || before == '\t') {
+            [result replaceCharactersInRange: NSMakeRange(line.location - 1, 1) withString: lineSeparatorString];
+        } else if (![[NSCharacterSet newlineCharacterSet] characterIsMember: before]) {
+            NSDictionary *attributes = [text attributesAtIndex: line.location - 1 effectiveRange: NULL];
+            [result appendAttributedString: [[[NSAttributedString alloc] initWithString: lineSeparatorString
+                                                                              attributes: attributes] autorelease]];
+        }
+    }
     if ([rest length] > 0) {
-        // The line must stay a line of its own: with the spaces made non-breaking it cannot give a
-        // word to the line before it (the ellipsis can make its first word short enough to fit there).
-        NSMutableAttributedString *line = [[[NSMutableAttributedString alloc]
-                initWithAttributedString: NSStringDrawerEllipsizedString(rest, width, mode)] autorelease];
-        for (NSUInteger i = 0; i < [line length]; i++)
-            if ([[line string] characterAtIndex: i] == ' ')
-                [line replaceCharactersInRange: NSMakeRange(i, 1) withString: @"\u00A0"];
-        [result appendAttributedString: line];
+        [result appendAttributedString: NSStringDrawerEllipsizedString(rest, width, mode)];
     } else {
         NSDictionary *attributes = [text attributesAtIndex: MIN(line.location, [text length] - 1) effectiveRange: NULL];
         [result appendAttributedString: [[[NSAttributedString alloc] initWithString: ellipsisString

@@ -115,6 +115,9 @@ extern CGError CGSNewWindow(CGSConnectionID conn, CFIndex flags, float, float, c
 extern CGError CGSReleaseWindow(CGSConnectionID cid, CGSWindowID wid);
 
 extern CGError CGSSetWindowShape(CGSConnectionID cid, CGSWindowID wid, float x_offset, float y_offset, const CGSRegionRef shape);
+// Darling SPI. Where the window system does not let a program move a window (Wayland), records the origin the
+// window reports from now on, without moving it. kCGErrorNotImplemented where the window can be moved.
+extern CGError _CGSWindowRecordOrigin(CGSConnectionID cid, CGSWindowID wid, const CGPoint *origin);
 extern OSStatus CGSOrderWindow(CGSConnectionID cid, CGSWindowID wid, CGSWindowOrderingMode place, CGSWindowID relativeToWindow);
 extern CGError CGSMoveWindow(CGSConnectionID cid, CGSWindowID wid, const CGPoint *window_pos);
 // The pixels and the events of a CGS window, for a process that has no UI framework of its own above
@@ -555,7 +558,7 @@ COREGRAPHICS_EXPORT CGError _CGSDisplayCollectFramebufferDamage(CGDirectDisplayI
 
 // Makes a window of the process (wid of the connection cid, which the caller made and shows) the main display for this process,
 // as the one screen a program of the classic Mac OS owned: the active displays are that display alone, of `size` points at (0, 0)
-// of the global space, with one mode of that size; its framebuffer block (CGDisplayBaseAddress, whatever SDK the program has) is
+// of the global space, with one mode of that size (at 32 and, while the framebuffer is live, at 16 bits a pixel); its framebuffer block (CGDisplayBaseAddress, whatever SDK the program has) is
 // that size and is shown in the window; and the pointer is in that space (the location of the window system's pointer events,
 // that of CGEventCreate(NULL), the point of CGWarpMouseCursorPosition): the top left of the window's content is (0, 0). A size as
 // large as the display makes the window fullscreen. wid 0 gives the displays of the window system back.
@@ -588,6 +591,12 @@ COREGRAPHICS_EXPORT CGError _CGSDisplaySetLogicalSize(CGDirectDisplayID display,
 // The top left of the logical screen of the display (above) in the window system's global space; kCGErrorNoneAvailable when the
 // display has none.
 COREGRAPHICS_EXPORT CGError _CGSDisplayGetLogicalOrigin(CGDirectDisplayID display, CGPoint *origin);
+// The same place for a layer that gives its windows frames with y up (-[CGSWindow setToplevelFrame:], AppKit's frames): the
+// bottom left of the logical screen from the bottom left of the real display, to add to a frame on the logical screen to
+// have it in the window system's space. With a screen window (_CGSDisplaySetScreenWindow) it is the same for a screen at the
+// middle of that window, where the other windows of the process are placed. kCGErrorNoneAvailable, with offset left alone,
+// when the display has neither.
+COREGRAPHICS_EXPORT CGError _CGSDisplayGetLogicalFrameOffset(CGDirectDisplayID display, CGPoint *offset);
 
 // The state of the keys for all the key codes at once, for the frameworks that report the keyboard to programs that
 // poll it (Carbon GetKeys()): bit n of the 256 bit map, counted from the lowest bit of the first byte, is set

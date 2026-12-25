@@ -14,7 +14,9 @@
  You should have received a copy of the GNU General Public License
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
+#import <CoreGraphics/CGSConnection.h>
 #import <CoreGraphics/CGSServerSPI.h>
+#import <CoreGraphics/CGSWindow.h>
 #import <CoreGraphics/CGWindowPrivate.h>
 #include <math.h>
 #include <pthread.h>
@@ -66,15 +68,27 @@ void _CGSResetMainConnection(void)
 CGError CGSSetWindowAlpha(CGSConnectionID connection, CGSWindowID windowID,
                           float alpha)
 {
-    // GUESS: the identifier is the window number AppKit reports for the window.
-    CGWindow *window = [CGWindow windowWithWindowNumber: windowID];
-    // GUESS: an unknown window is an illegal argument.
-    if (window == nil)
-        return kCGErrorIllegalArgument;
+    // The identifier is a CGS window of the connection, or the window number AppKit reports for one of
+    // its windows.
+    CGSWindow *window = [[_CGSConnectionForID(connection) windowForId: windowID] retain];
+    CGWindow *appWindow = [CGWindow windowWithWindowNumber: windowID];
 
     // GUESS: clamp to the NSWindow.alphaValue range (NaN becomes 0).
-    [window setAlphaValue: fmin(fmax(alpha, 0.0), 1.0)];
-    return kCGErrorSuccess;
+    CGFloat clamped = fmin(fmax(alpha, 0.0), 1.0);
+    CGError error = kCGErrorSuccess;
+
+    // AppKit's window keeps its own record of the alpha, so it is told of it. A number AppKit gave a
+    // window that has no CGS window of its own does not hide a CGS window with the same id.
+    if (appWindow != nil &&
+        (window == nil || [appWindow _assignedWindowNumber] == (NSInteger) windowID))
+        [appWindow setAlphaValue: clamped];
+    else if (window != nil)
+        error = [window setToplevelAlpha: clamped];
+    else
+        error = kCGErrorIllegalArgument; // GUESS: an unknown window is an illegal argument.
+
+    [window release];
+    return error;
 }
 
 #pragma mark - Connection properties

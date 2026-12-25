@@ -11,4 +11,5 @@
 - (NSDictionary *) _snapshotForObjectID: (NSManagedObjectID *) objectID;
 - (void) _markDeleted: (NSManagedObject *) object;
 - (void) _adoptChangesInserted: (NSSet *) inserted updated: (NSSet *) updated deleted: (NSSet *) deleted;
+- (NSArray *) _executeObjectFetchRequest: (NSFetchRequest *) fetchRequest error: (NSError **) error;
 @end

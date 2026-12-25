@@ -18,6 +18,7 @@
 */
 
 #import <AppKit/NSLayoutConstraint.h>
+#import <AppKit/NSLayoutAnchor.h>
 #import "NSLayoutConstraintInternal.h"
 #import <Foundation/NSArray.h>
 #import <Foundation/NSCoder.h>
@@ -26,6 +27,15 @@
 #import <Foundation/NSString.h>
 #import <Foundation/NSException.h>
 #import <Foundation/NSValue.h>
+
+@class NSView;
+
+@interface NSObject (NSLayoutItem)
+- (NSView *) superview;
+- (NSView *) owningView;
+- (void) addConstraint: (NSLayoutConstraint *) constraint;
+- (void) removeConstraint: (NSLayoutConstraint *) constraint;
+@end
 
 // The container that holds an item: a view's superview, or a layout guide's
 // owning view. CoreAutoLayout sits below AppKit, so the items are asked through
@@ -223,6 +233,31 @@ static BOOL _NSLayoutItemIsLegal(id item)
 - (id)secondItem { return NS_EXTRA(NSLayoutConstraint, self)->_secondItem; }
 - (NSLayoutAttribute)firstAttribute { return NS_EXTRA(NSLayoutConstraint, self)->_firstAttribute; }
 - (NSLayoutAttribute)secondAttribute { return NS_EXTRA(NSLayoutConstraint, self)->_secondAttribute; }
+static NSLayoutAnchor *anchorFor(id item, NSLayoutAttribute attribute)
+{
+    Class cls;
+    switch ((NSInteger)attribute) {
+        case NSLayoutAttributeWidth:
+        case NSLayoutAttributeHeight:
+            cls = [NSLayoutDimension class];
+            break;
+        case NSLayoutAttributeTop:
+        case NSLayoutAttributeBottom:
+        case NSLayoutAttributeCenterY:
+        case NSLayoutAttributeLastBaseline:
+        case NSLayoutAttributeFirstBaseline:
+            cls = [NSLayoutYAxisAnchor class];
+            break;
+        default:
+            cls = [NSLayoutXAxisAnchor class];
+            break;
+    }
+    return item == nil ? nil : [[[cls alloc] initWithItem:item attribute:attribute] autorelease];
+}
+
+- (NSLayoutAnchor *)firstAnchor { return anchorFor([self firstItem], [self firstAttribute]); }
+- (NSLayoutAnchor *)secondAnchor { return anchorFor([self secondItem], [self secondAttribute]); }
+
 - (id)_solverItem
 {
     return NS_EXTRA(NSLayoutConstraint, self)->_solverItem ?: NS_EXTRA(NSLayoutConstraint, self)->_firstItem;

@@ -18,6 +18,7 @@
 */
 #include <pthread.h>
 #import <CoreGraphics/CGSConnection.h>
+#import <CoreGraphics/CGSDrag.h>
 #import <CoreGraphics/CGSWindow.h>
 #include "CGSVirtualHID.h"
 #import <Foundation/NSRaise.h>
@@ -168,6 +169,10 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
 
 - (CGError) moveTo: (const CGPoint *) point {
     NSInvalidAbstractInvocation();
+}
+
+- (CGError) recordOrigin: (const CGPoint *) point {
+    return kCGErrorNotImplemented;
 }
 
 - (CGError) setRegion: (CGSRegionRef) region {
@@ -384,6 +389,10 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
 }
 
 - (CGError) setToplevelParent: (CGSWindow *) parent {
+    return kCGErrorNotImplemented;
+}
+
+- (CGError) setToplevelParentToWindowManagerWindow {
     return kCGErrorNotImplemented;
 }
 

@@ -694,13 +694,31 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
     [self emitRestoreGState];
 }
 
+- (void) setRepeatedImage: (O2Image *) image {
+    [_repeatedName release];
+    _repeatedName = nil;
+    _repeatedImage = image;
+    _repeatedRefused = NO;
+}
+
 - (void) drawImage: (O2Image *) image inRect: (O2Rect) rect {
-    O2PDFObject *pdfObject = [image encodeReferenceWithContext: self];
-    if (pdfObject == nil)
+    // A repeated image is encoded once, also when the encoder refuses it: encoding it for every tile grew the file
+    // with each one.
+    if (image == _repeatedImage && _repeatedRefused)
         return;
+    O2PDFObject *name = image == _repeatedImage ? _repeatedName : nil;
+    if (name == nil) {
+        O2PDFObject *pdfObject = [image encodeReferenceWithContext: self];
+        if (pdfObject == nil) {
+            _repeatedRefused = image == _repeatedImage;
+            return;
+        }
+        name = [self nameForResource: pdfObject inCategory: "XObject"];
+        if (image == _repeatedImage)
+            _repeatedName = [name retain];
+    }
 
     [self emitSaveGState];
-    O2PDFObject *name = [self nameForResource: pdfObject inCategory: "XObject"];
     [self emitCurrentGState];
 
     [self emitSaveGState];
@@ -713,6 +731,14 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
 }
 
 - (void) drawLayer: (O2LayerRef) layer inRect: (O2Rect) rect {
+}
+
+// -size stays zero: the media box need not start at the origin, and its size may be negative.
+- (O2Rect) deviceBounds {
+    O2Rect box = _pageBounds;
+
+    return O2RectMake(MIN(box.origin.x, box.origin.x + box.size.width),
+                      MIN(box.origin.y, box.origin.y + box.size.height), fabs(box.size.width), fabs(box.size.height));
 }
 
 - (void) beginPDFPage: (NSDictionary *) pageInfo {
@@ -737,6 +763,7 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
     if (!O2PDFReadBoxes(pageInfo, boxes, present))
         [NSException raise:NSInvalidArgumentException
                     format:@"PDF page boxes must contain finite CGRect data"];
+    _pageBounds = boxes[0];
     if (!present[1])
         boxes[1] = boxes[0];
     for (NSUInteger i = 2; i < 5; i++)
@@ -821,6 +848,7 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
 
     [_page release];
     _page = nil;
+    _pageBounds = O2RectZero;
 
     // Encode any indirect object now, so they can be released - don't encode
     // the catalog, kids or pages now else subsequent pages are not saved,

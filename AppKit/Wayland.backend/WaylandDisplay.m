@@ -1109,7 +1109,7 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     WaylandWindow *window = _pointerWindow;
     if (window != nil && !_CGSNativeConnectionPointerLocked() &&
         !(_pressedButtons == 0 && [window isDecorationPoint: _pointerSurfacePoint])) {
-        [self performAfterDispatchTarget: self action: @selector(setCursorEventDeferred:) object: window other: nil];
+        [self performAfterRunLoopPassTarget: self action: @selector(setCursorEventDeferred:) object: window other: nil];
     }
 }
 
@@ -1125,7 +1125,7 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     _pressedButtons = 0;
     [self consumeDragPress];
     if (left != nil && !_CGSNativeConnectionPointerLocked())
-        [self performAfterDispatchTarget: self action: @selector(pointerLeftWindow:) object: left other: nil];
+        [self performAfterRunLoopPassTarget: self action: @selector(pointerLeftWindow:) object: left other: nil];
     _pointerWindow = nil;
     _pendingCursorMotionWindow = nil;
     _pointerEnterSerial = 0;
@@ -1317,7 +1317,7 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
 // The window system's input method follows the first responder and the caret (see NSCGSInputMethod): the window
 // tells CoreGraphics, which runs the text input protocol.
 - (void) textInputCandidateRectChangedInWindow: (NSWindow *) window {
-    WaylandWindow *platformWindow = (WaylandWindow *) [window platformWindow];
+    WaylandWindow *platformWindow = (WaylandWindow *) [window _platformWindow];
 
     if ([platformWindow isKindOfClass: [WaylandWindow class]])
         [platformWindow updateInputMethodSpot];
@@ -1425,7 +1425,7 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
 // pop-up that holds the focus. A pop-up that cannot become the key window (a child panel the key window keeps
 // the keyboard for) does not hold the keyboard.
 - (WaylandWindow *) keyEventTargetForSurfaceWindow: (WaylandWindow *) window {
-    id keyPlatformWindow = [[NSApp keyWindow] platformWindow];
+    id keyPlatformWindow = [[NSApp keyWindow] _platformWindow];
     if ([keyPlatformWindow isKindOfClass: [WaylandWindow class]] &&
         (window == nil || ![window isPopup] ||
          ([window isGenericPopup] && ![[window delegate] canBecomeKeyWindow])))
@@ -1573,7 +1573,7 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
         return _inputWindow;
     if (_pointerWindow != window && [_pointerWindow isMapped])
         return _pointerWindow;
-    id key = [[NSApp keyWindow] platformWindow];
+    id key = [[NSApp keyWindow] _platformWindow];
     if (key != window && [key isKindOfClass: [WaylandWindow class]] && [key isMapped])
         return key;
     // No pointer, input or key window yet (the compositor has not configured and activated the
@@ -1590,12 +1590,18 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
 
 // The window a pop-up window of the application (see DarlingWindowPresentation.h) is shown as a
 // popup of: the window it is attached to as a child window, else the application's main window,
-// else its key window. It must be mapped (a popup of a window that is not shown is a protocol
-// error); the caller waits for its first configure.
+// else its key window. A popup of a window that is not shown is a protocol error, so the caller
+// waits for the parent's first configure. A child window belongs to its parent alone: while the
+// parent is not on screen (not mapped yet, or fully transparent) the child waits for it instead of
+// being shown at its offset from another window (on macOS a child window is shown whatever its
+// parent's alpha). The other candidates must be mapped.
 - (WaylandWindow *) popupParentForGenericPopup: (WaylandWindow *) window {
+    id attachedTo = [[[window delegate] parentWindow] _platformWindow];
+    if ([attachedTo isKindOfClass: [WaylandWindow class]] && attachedTo != window)
+        return attachedTo;
     NSWindow *candidates[3] = {[[window delegate] parentWindow], [NSApp mainWindow], [NSApp keyWindow]};
     for (int i = 0; i < 3; i++) {
-        id platform = [candidates[i] platformWindow];
+        id platform = [candidates[i] _platformWindow];
         if ([platform isKindOfClass: [WaylandWindow class]] && platform != window && [platform isMapped])
             return platform;
     }
@@ -1612,7 +1618,7 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
     NSMutableArray *result = [NSMutableArray array];
 
     for (int i = 0; i < 4; i++) {
-        id platform = [candidates[i] platformWindow];
+        id platform = [candidates[i] _platformWindow];
         if (![platform isKindOfClass: [WaylandWindow class]] || platform == window || ![platform isMapped] ||
             [platform isPopup])
             continue;
@@ -1627,6 +1633,17 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
     // Never use a stale serial for a programmatically opened popup.
     return _inputWindow == parent && _inputEvent != nil && [NSApp currentEvent] == _inputEvent
             ? _inputSerial : 0;
+}
+
+// The pop-up windows of the application (not menus or tool tips) that are mapped as popups of `parent`.
+- (NSArray *) genericPopupsOfParent: (WaylandWindow *) parent {
+    NSMutableArray *result = [NSMutableArray array];
+    for (CFIndex i = 0; i < CFArrayGetCount(_windows); i++) {
+        WaylandWindow *window = (WaylandWindow *) CFArrayGetValueAtIndex(_windows, i);
+        if ([window popupParent] == parent && [window isGenericPopup])
+            [result addObject: window];
+    }
+    return result;
 }
 
 - (void) unmapPopupsForParent: (WaylandWindow *) parent {
@@ -1786,6 +1803,9 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
     [self performAfterDispatchTarget: self action: @selector(pointerLockTargetChangedDeferred) object: nil other: nil];
     if (_dragPressWindow == window) [self consumeDragPress];
     if (_pointerWindow == window) {
+        // The pointer is over no part of a window that is gone, and the compositor's leave for it, if one comes, no
+        // longer names it: its tracking areas are exited here.
+        [self performAfterRunLoopPassTarget: self action: @selector(pointerLeftWindow:) object: window other: nil];
         _pointerWindow = nil;
         _pointerEnterSerial = 0;
         _pressedButtons = 0;
@@ -1889,7 +1909,7 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
     // The bell is associated with the window that asked for it when there is one; a NULL surface is
     // also valid and says there is no particular toplevel (NSBeep is often called without an event).
     struct wl_proxy *surface = NULL;
-    id platformWindow = [[NSApp keyWindow] platformWindow];
+    id platformWindow = [[NSApp keyWindow] _platformWindow];
     if ([platformWindow isKindOfClass: [WaylandWindow class]])
         surface = [(WaylandWindow *) platformWindow surface];
     union wl_argument args[1] = {{.o = surface != NULL ? (struct wl_object *) surface : NULL}};

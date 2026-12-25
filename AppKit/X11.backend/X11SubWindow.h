@@ -21,6 +21,10 @@
     // All live X11 child Windows created for Metal layers, including detached ones
     // awaiting deferred destruction after swapchain/VkSurfaceKHR teardown.
     NSMutableSet *_ownedMetalWindows;
+    // What the owner last drew in its -backdropCaptureRect, and where (pixels of the drawable, origin at the top left).
+    NSData *_backdropPixels;
+    size_t _backdropBytesPerRow;
+    CGRect _backdropPixelsRect;
 }
 
 - initWithParentWindow: (X11Window *) parent frame: (CGRect) frame;

@@ -212,6 +212,9 @@ static BOOL sProcessLastGlobalValid;
         [_cursorObject objectsChanged];
     }
     _focus = NULL;
+    _wireFocus = NULL;
+    [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(finishLeave) object: nil];
+    _leavePending = _redirected = NO;
     _enterSerial = 0;
     _pressed = 0;
     [self setPressedNumbers: 0];
@@ -238,6 +241,8 @@ static BOOL sProcessLastGlobalValid;
         [self cancelFingerScroll];
     if (_scrollSurface == surface)
         [self discardPendingScroll];
+    if (_wireFocus == surface)
+        _wireFocus = NULL;
     if (_focus == surface) {
         _focus = NULL;
         _enterSerial = 0;
@@ -403,12 +408,25 @@ static BOOL sProcessLastGlobalValid;
         [self postPendingScroll];
     // A modifier key the keyboard has not yet seen the effect of comes before the pointer event it modifies.
     [_connection flushPendingKeyboardEvents];
-
     switch (opcode) {
-    case WP_POINTER_EV_ENTER:
+    case WP_POINTER_EV_ENTER: {
         _enterSerial = args[0].u;
-        _focus = (struct wl_proxy *) args[1].o;
-        _point = CGPointMake(wl_fixed_to_double(args[2].f), wl_fixed_to_double(args[3].f));
+        _wireFocus = (struct wl_proxy *) args[1].o;
+        _wirePoint = CGPointMake(wl_fixed_to_double(args[2].f), wl_fixed_to_double(args[3].f));
+        CGPoint local;
+        struct wl_proxy *target = _pressed == 0
+                ? [_connection pointerTargetForSurface: _wireFocus point: _wirePoint local: &local]
+                : _wireFocus;
+        if (target == _wireFocus)
+            local = _wirePoint;
+        // The pointer the observer was told of stays where it is when the compositor only catches up with it.
+        if (_leavePending && target != _focus && [observer respondsToSelector: @selector(nativeConnectionPointerLeft)])
+            [observer nativeConnectionPointerLeft];
+        [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(finishLeave) object: nil];
+        _leavePending = NO;
+        _redirected = target != _wireFocus;
+        _focus = target;
+        _point = local;
         // A motion's delta does not reach across surfaces, whose coordinates are their own.
         _located = YES;
         _lastPoint = _point;
@@ -421,6 +439,7 @@ static BOOL sProcessLastGlobalValid;
             [observer nativeConnectionPointerEntered: _focus serial: _enterSerial x: _point.x y: _point.y];
         [self updatePointerLock];
         break;
+    }
 
     case WP_POINTER_EV_LEAVE:
         [self cancelFingerScroll];
@@ -428,16 +447,20 @@ static BOOL sProcessLastGlobalValid;
         _dragSerial = 0;
         [self setPressedNumbers: 0];
         [_downClickState removeAllObjects];
-        if ([observer respondsToSelector: @selector(nativeConnectionPointerLeft)])
-            [observer nativeConnectionPointerLeft];
-        _focus = NULL;
-        _enterSerial = 0;
-        _located = NO;
+        if (_redirected) {
+            // The enter of the next surface, if there is one, is in the events being dispatched.
+            _leavePending = YES;
+            [self performSelector: @selector(finishLeave) withObject: nil afterDelay: 0
+                          inModes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+        } else {
+            [self finishLeave];
+        }
+        _wireFocus = NULL;
         [self discardPendingScroll];
         break;
 
     case WP_POINTER_EV_MOTION:
-        [self motionToX: wl_fixed_to_double(args[1].f) y: wl_fixed_to_double(args[2].f)];
+        [self wireMotionToX: wl_fixed_to_double(args[1].f) y: wl_fixed_to_double(args[2].f)];
         break;
 
     case WP_POINTER_EV_BUTTON:
@@ -471,6 +494,82 @@ static BOOL sProcessLastGlobalValid;
         [self postPendingScroll];
         break;
     }
+}
+
+- (void) finishLeave {
+    id<CGSNativeConnectionObserver> observer = [self observer];
+
+    _leavePending = NO;
+    _redirected = NO;
+    if ([observer respondsToSelector: @selector(nativeConnectionPointerLeft)])
+        [observer nativeConnectionPointerLeft];
+    _focus = NULL;
+    _enterSerial = 0;
+    _located = NO;
+}
+
+// Finds the surface under the pointer from what the compositor last said, and tells the observer when it is another one
+// than before, as the compositor's leave and enter would. A held button keeps the surface it was pressed on (the
+// compositor's implicit grab does the same), and a locked pointer stays where it is.
+- (void) retarget {
+    if (_wireFocus == NULL || _leavePending)
+        return;
+    CGPoint local;
+    struct wl_proxy *target = _focus;
+    if (_pressed == 0 && _lock == NULL && _warpLock == NULL)
+        target = [_connection pointerTargetForSurface: _wireFocus point: _wirePoint local: &local];
+    else if (_focus != NULL)
+        local = [_connection convertPoint: _wirePoint fromSurface: _wireFocus toSurface: _focus];
+    if (target == _focus) {
+        if (_focus != NULL)
+            _point = local;
+        return;
+    }
+    id<CGSNativeConnectionObserver> observer = [self observer];
+
+    if (_focus != NULL && [observer respondsToSelector: @selector(nativeConnectionPointerLeft)])
+        [observer nativeConnectionPointerLeft];
+    _focus = target;
+    _redirected = YES;
+    _point = local;
+    _located = YES;
+    _lastPoint = _point;
+    _remainderX = _remainderY = 0;
+    [self noteGlobalLocation];
+    if ([observer respondsToSelector: @selector(nativeConnectionPointerEntered:serial:x:y:)])
+        [observer nativeConnectionPointerEntered: _focus serial: _enterSerial x: _point.x y: _point.y];
+}
+
+- (void) surface: (struct wl_proxy *) surface detachedFrom: (struct wl_proxy *) root offset: (CGPoint) offset {
+    if (_wireFocus != surface || root == NULL)
+        return;
+    _wireFocus = root;
+    _wirePoint = CGPointMake(_wirePoint.x + offset.x, _wirePoint.y + offset.y);
+    _redirected = YES;
+}
+
+- (void) retargetAfterChange {
+    if (_pressed == 0)
+        [self retarget];
+}
+
+// A motion of the compositor's pointer, in the surface it gave it.
+- (void) wireMotionToX: (double) x y: (double) y {
+    _wirePoint = CGPointMake(x, y);
+    CGPoint point = _wirePoint;
+
+    if (_wireFocus != NULL) {
+        // Changing surface here would take the motion's delta with it, so only the position is moved over.
+        CGPoint local;
+        struct wl_proxy *target = _pressed == 0
+                ? [_connection pointerTargetForSurface: _wireFocus point: _wirePoint local: &local]
+                : _focus;
+        if (target != _focus)
+            [self retarget];
+        if (_focus != NULL)
+            point = [_connection convertPoint: _wirePoint fromSurface: _wireFocus toSurface: _focus];
+    }
+    [self motionToX: point.x y: point.y];
 }
 
 - (void) motionToX: (double) x y: (double) y {
@@ -578,6 +677,9 @@ static BOOL sProcessLastGlobalValid;
 - (void) button: (uint32_t) code pressed: (BOOL) pressed time: (uint32_t) time serial: (uint32_t) serial {
     id<CGSNativeConnectionObserver> observer = [self observer];
 
+    // The press goes to what is under the pointer now.
+    if (pressed && _pressed == 0)
+        [self retarget];
     if (_focus != NULL && serial != 0)
         [_connection inputPressedWithSerial: serial];
 
@@ -602,6 +704,8 @@ static BOOL sProcessLastGlobalValid;
         if (window != nil && [window handleToplevelDecorationButton: code pressed: pressed serial: serial atPoint: _point])
             return;
     }
+    if (_focus != NULL && pressed)
+        [[_connection toplevelForSurface: _focus] keepModalWindowsInFront];
     if ([observer respondsToSelector: @selector(nativeConnectionPointerButton:pressed:serial:)] &&
         [observer nativeConnectionPointerButton: code pressed: pressed serial: serial])
         return;
@@ -663,7 +767,7 @@ static const NSTimeInterval kWarpLockHold = 0.25;
     if (surface == NULL && [observer respondsToSelector: @selector(nativeConnectionSurfaceForPointerLock)])
         surface = [observer nativeConnectionSurfaceForPointerLock];
     if (surface == NULL)
-        surface = _focus;
+        surface = _wireFocus != NULL ? _wireFocus : _focus;
     if (surface == NULL)
         surface = [_connection keyboardFocus];
     return (struct wl_proxy *) surface;
@@ -729,7 +833,8 @@ static const NSTimeInterval kWarpLockHold = 0.25;
 - (void) releasePointerLock {
     if (_lock == NULL)
         return;
-    union wl_argument hint[2] = {{.f = wl_fixed_from_double(_point.x)}, {.f = wl_fixed_from_double(_point.y)}};
+    CGPoint at = _focus != NULL ? [_connection convertPoint: _point fromSurface: _focus toSurface: _lockSurface] : _point;
+    union wl_argument hint[2] = {{.f = wl_fixed_from_double(at.x)}, {.f = wl_fixed_from_double(at.y)}};
     WaylandMarshal(_lock, WP_LOCKED_POINTER_SET_CURSOR_POSITION_HINT, NULL, 0, hint);
     union wl_argument none[1] = {{.o = NULL}};
     WaylandMarshal(_lockSurface, WP_SURFACE_COMMIT, NULL, 0, none);
@@ -766,7 +871,8 @@ static const NSTimeInterval kWarpLockHold = 0.25;
 - (void) releaseWarpLock {
     if (_warpLock == NULL)
         return;
-    union wl_argument hint[2] = {{.f = wl_fixed_from_double(_point.x)}, {.f = wl_fixed_from_double(_point.y)}};
+    CGPoint at = _focus != NULL ? [_connection convertPoint: _point fromSurface: _focus toSurface: _warpSurface] : _point;
+    union wl_argument hint[2] = {{.f = wl_fixed_from_double(at.x)}, {.f = wl_fixed_from_double(at.y)}};
     WaylandMarshal(_warpLock, WP_LOCKED_POINTER_SET_CURSOR_POSITION_HINT, NULL, 0, hint);
     union wl_argument none[1] = {{.o = NULL}};
     WaylandMarshal(_warpSurface, WP_SURFACE_COMMIT, NULL, 0, none);
@@ -855,7 +961,7 @@ static const NSTimeInterval kWarpLockHold = 0.25;
 // at the end the compositor is given the position as the hint (it may honour it). A lock per warp would lose the
 // motion of a program that warps every frame, as a locked pointer sends no motion.
 - (CGError) warpToGlobalPoint: (CGPoint) global {
-    struct wl_proxy *surface = _lock != NULL ? _lockSurface : _focus;
+    struct wl_proxy *surface = _lock != NULL ? _lockSurface : _wireFocus != NULL ? _wireFocus : _focus;
     id<CGSNativeConnectionObserver> observer = [self observer];
     CGPoint target;
 
@@ -872,11 +978,14 @@ static const NSTimeInterval kWarpLockHold = 0.25;
     if (_lock == NULL && !canLock && (warp == NULL || _enterSerial == 0))
         return kCGErrorCannotComplete;
 
-    _point = target;
-    _lastPoint = target;
+    // The request is made of the surface the compositor gave the pointer; the position is kept in the one under it.
+    _point = _focus != NULL ? [_connection convertPoint: target fromSurface: surface toSurface: _focus] : target;
+    if (surface == _wireFocus)
+        _wirePoint = target;
+    _lastPoint = _point;
     _remainderX = _remainderY = kNothing;
     if ([observer respondsToSelector: @selector(nativeConnectionPointerWarpedToX:y:)])
-        [observer nativeConnectionPointerWarpedToX: target.x y: target.y];
+        [observer nativeConnectionPointerWarpedToX: _point.x y: _point.y];
     if (_lock != NULL)
         return kCGErrorSuccess;
     [_connection noteMouseWarp];
@@ -932,6 +1041,8 @@ static const NSTimeInterval kWarpLockHold = 0.25;
 - (void) startScrollFrame {
     if (_scrollActive)
         return;
+    if (_pressed == 0 && !_fingerActive)
+        [self retarget];
     _scrollSurface = _focus;
     _scrollPoint = _point;
     _scrollFlags = [_connection modifierFlags];

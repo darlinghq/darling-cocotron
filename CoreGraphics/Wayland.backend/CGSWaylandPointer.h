@@ -59,6 +59,13 @@ struct wl_proxy;
     // Where the pointer is: the surface (compared by value), the compositor's serial of the enter, the
     // position in the surface in points.
     struct wl_proxy *_focus;
+    // The surface the compositor gave the pointer and the position in it. _focus and _point are the surface under the
+    // pointer, which differs while a window attached there is one the compositor has not noticed (see -retarget).
+    struct wl_proxy *_wireFocus;
+    CGPoint _wirePoint;
+    // Whether the pointer was moved over from the surface the compositor gave it since its last enter. Its leave then
+    // waits for the enter that usually follows, as the observer already is where that will be.
+    BOOL _redirected, _leavePending;
     uint32_t _enterSerial;
     // The serial of the latest button press while a button is still down in a surface of the process, 0 otherwise: what a
     // drag that starts from the press is tied to.
@@ -137,6 +144,10 @@ struct wl_proxy;
 - (void) holdEvent: (uint32_t) opcode arguments: (union wl_argument *) args;
 // Posts the scroll frame that is not complete yet (before an event of another device).
 - (void) flushPending;
+// A surface attached at `offset` to `root`'s surface was detached.
+- (void) surface: (struct wl_proxy *) surface detachedFrom: (struct wl_proxy *) root offset: (CGPoint) offset;
+// The windows of the process changed under the pointer.
+- (void) retargetAfterChange;
 // The connection closes, or the seat has no pointer any more.
 - (void) stop;
 // The window system object is gone: the pointer focus on it ends without a leave event.

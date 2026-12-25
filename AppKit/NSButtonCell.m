@@ -868,6 +868,80 @@ static const CGFloat kImageMargin = 2.;
     NS_EXTRA(NSButtonCell, self)->_showsStateBy = type;
 }
 
+// The highlight and state attributes are the bits of -highlightsBy and -showsStateBy (black-box observation on Mac OS X
+// 10.14.4, tier 2: they follow -setButtonType: for the eight button types, and setting one sets its bit). The image
+// attributes read the image position.
+// QUIRK: a button cell's NSCellIsBordered attribute is a flag of its own: it reads 0 for a new button cell, which is
+// bordered, setting it changes neither -isBordered nor the reverse. Not documented. Evidence: black-box observation on
+// Mac OS X 10.14.4 (tier 2): bordered and unbordered button cells, before and after -setBordered: and setting the attribute.
+// Test: tests/appkit-cell-attributes.m
+static int buttonAttributeMask(NSCellAttribute attribute, BOOL *highlight) {
+    *highlight = YES;
+    switch (attribute) {
+    case NSPushInCell:
+        return NSPushInCellMask;
+    case NSCellLightsByContents:
+        return NSContentsCellMask;
+    case NSCellLightsByGray:
+        return NSChangeGrayCellMask;
+    case NSCellLightsByBackground:
+        return NSChangeBackgroundCellMask;
+    default:
+        break;
+    }
+    *highlight = NO;
+    switch (attribute) {
+    case NSChangeGrayCell:
+        return NSChangeGrayCellMask;
+    case NSChangeBackgroundCell:
+        return NSChangeBackgroundCellMask;
+    case NSCellChangesContents:
+        return NSContentsCellMask;
+    default:
+        return 0;
+    }
+}
+
+- (NSInteger) cellAttribute: (NSCellAttribute) attribute {
+    BOOL highlight;
+    int mask = buttonAttributeMask(attribute, &highlight);
+    if (mask != 0)
+        return (((highlight ? [self highlightsBy] : [self showsStateBy]) & mask) != 0);
+
+    NSCellImagePosition position = [self imagePosition];
+    switch (attribute) {
+    case NSCellIsBordered:
+        return NS_EXTRA(NSButtonCell, self)->_borderedAttribute;
+    case NSCellHasOverlappingImage:
+        return position == NSImageOverlaps;
+    case NSCellHasImageHorizontal:
+        return position == NSImageLeft || position == NSImageRight;
+    case NSCellHasImageOnLeftOrBottom:
+        return position == NSImageLeft || position == NSImageBelow;
+    default:
+        return [super cellAttribute: attribute];
+    }
+}
+
+- (void) setCellAttribute: (NSCellAttribute) attribute to: (NSInteger) value {
+    BOOL highlight;
+    int mask = buttonAttributeMask(attribute, &highlight);
+    if (attribute == NSCellIsBordered) {
+        NS_EXTRA(NSButtonCell, self)->_borderedAttribute = value != 0;
+        return;
+    }
+    if (mask == 0) {
+        [super setCellAttribute: attribute to: value];
+        return;
+    }
+    int bits = highlight ? [self highlightsBy] : [self showsStateBy];
+    bits = value ? (bits | mask) : (bits & ~mask);
+    if (highlight)
+        [self setHighlightsBy: bits];
+    else
+        [self setShowsStateBy: bits];
+}
+
 - (void) setImageDimsWhenDisabled: (BOOL) flag {
     NS_EXTRA(NSButtonCell, self)->_imageDimsWhenDisabled = flag;
 }

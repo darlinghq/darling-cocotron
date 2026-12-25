@@ -1,0 +1,45 @@
+// The event access functions: CGPreflight/CGRequest Post/Listen EventAccess.
+//
+// On macOS the answers depend on the permissions of the process, so there the test only checks
+// that asking is repeatable and does not hang; it never calls the Request functions, which may
+// show a dialog. In Darling posted events and taps do not cross processes, so the answer to all
+// of them is no.
+//
+// Copyright (C) 2026 Lubos Dolezel
+#include <ApplicationServices/ApplicationServices.h>
+#include <stdio.h>
+#include <unistd.h>
+
+#ifdef DARLING
+// Darling's HIServices headers do not declare it.
+extern Boolean AXIsProcessTrusted(void);
+#endif
+
+static int failures;
+#define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
+
+int main(void) {
+    alarm(30);
+
+    bool post = CGPreflightPostEventAccess();
+    bool listen = CGPreflightListenEventAccess();
+    for (int i = 0; i < 100; i++) {
+        CHECK(CGPreflightPostEventAccess() == post);
+        CHECK(CGPreflightListenEventAccess() == listen);
+    }
+
+#ifdef DARLING
+    CHECK(!post);
+    CHECK(!listen);
+    CHECK(!CGRequestPostEventAccess());
+    CHECK(!CGRequestListenEventAccess());
+    // Asking does not grant anything.
+    CHECK(!CGPreflightPostEventAccess());
+    CHECK(!CGPreflightListenEventAccess());
+    // The accessibility right includes posting events, so the two agree.
+    CHECK(!AXIsProcessTrusted());
+#endif
+
+    printf(failures ? "FAILED\n" : "PASSED\n");
+    return failures != 0;
+}
