@@ -124,7 +124,7 @@ static void removeObjectSet(id self, SEL selector, NSSet *values) {
 // primitive<Key> and setPrimitive<Key>:; the key is the property's name, which may or may not start in upper case.
 static NSString *primitiveKey(id self, NSString *upper) {
     NSString *lower = [[[upper substringToIndex:1] lowercaseString] stringByAppendingString:[upper substringFromIndex:1]];
-    return [[[self entity] propertiesByName] objectForKey:lower] ? lower : upper;
+    return [[self entity] _propertyNamed:lower] ? lower : upper;
 }
 
 static id getPrimitive(id self, SEL selector) {
@@ -151,7 +151,13 @@ static void appendMethodToList(Class class, NSString *selectorName, IMP imp,
     SEL selector = NSSelectorFromString(selectorName);
 
     Method existing = class_getInstanceMethod(class, selector);
-    if (imp != NULL && (!existing || isGeneratedManagedAccessor(method_getImplementation(existing))))
+    IMP current = existing ? method_getImplementation(existing) : NULL;
+    if (imp == NULL) {
+        // no accessor of this type: only the selector is recorded
+    } else if (current == (IMP)getPrimitive || current == (IMP)setPrimitive) {
+        // a property named primitive<Key> has its own accessor, whichever of the two properties came first
+        class_replaceMethod(class, selector, imp, types);
+    } else if (!existing || isGeneratedManagedAccessor(current))
         class_addMethod(class, selector, imp, types);
 
     *selectorp = selector;
@@ -296,11 +302,17 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
                           [self name], name, NSStringFromClass(managedClass), typeEncoding, missing);
             }
             SEL selector;
-            // The primitive accessors are generated for objects; a scalar one would need its own conversions.
-            objc_property_t primitive = class_getProperty(managedClass, [[@"primitive" stringByAppendingString:upper] UTF8String]);
-            if (type == '@' && (!primitive || strncmp(property_getAttributes(primitive), "T@", 2) == 0)) {
-                appendMethodToList(managedClass, [@"primitive" stringByAppendingString:upper], (IMP)getPrimitive, "@@:", &selector);
-                appendMethodToList(managedClass, [NSString stringWithFormat:@"setPrimitive%@:", upper], (IMP)setPrimitive, "v@:@", &selector);
+            // The primitive accessors are generated for objects, as their declaration says if there is one: a scalar
+            // property may have an object primitive.
+            NSString *primitiveGetter = [@"primitive" stringByAppendingString:upper];
+            objc_property_t primitive = class_getProperty(managedClass, [primitiveGetter UTF8String]);
+            if (primitive ? strncmp(property_getAttributes(primitive), "T@", 2) == 0 : type == '@') {
+                SEL primitiveSelector = NSSelectorFromString(primitiveGetter);
+                SEL primitiveSetter = NSSelectorFromString([NSString stringWithFormat:@"setPrimitive%@:", upper]);
+                if (!class_getInstanceMethod(managedClass, primitiveSelector))
+                    class_addMethod(managedClass, primitiveSelector, (IMP)getPrimitive, "@@:");
+                if (!class_getInstanceMethod(managedClass, primitiveSetter))
+                    class_addMethod(managedClass, primitiveSetter, (IMP)setPrimitive, "v@:@");
             }
             appendMethodToList(managedClass, getter, get, [getTypes UTF8String], &selector);
             [_selectorPropertyMap setObject:property forKey:keyObjectForSelector(selector)];
@@ -485,6 +497,16 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
     for (entity = self; entity; entity = [entity superentity]) {
         NSPropertyDescription *result =
                 [entity->_selectorPropertyMap objectForKey: keyObject];
+
+        if (result)
+            return result;
+    }
+    return nil;
+}
+
+- (NSPropertyDescription *) _propertyNamed: (NSString *) name {
+    for (NSEntityDescription *entity = self; entity; entity = [entity superentity]) {
+        NSPropertyDescription *result = [entity->_properties objectForKey: name];
 
         if (result)
             return result;
