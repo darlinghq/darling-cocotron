@@ -1528,6 +1528,10 @@ static void X11WindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *ev
     return [NSArray arrayWithObjects: _subWindowOrder count: _subWindowOrderCount];
 }
 
+- (void) subWindowsDidChange {
+    [(CGSWindowX11 *) _cgsWindow childWindowsDidChange];
+}
+
 - (void) forgetSubWindow: (id) subwindow {
     NSUInteger kept = 0;
     for (NSUInteger i = 0; i < _subWindowOrderCount; i++)
