@@ -72,7 +72,12 @@ int main(void) {
         [element setDefaultValue: @"changed"];
         NSPersistentStoreCoordinator *coordinator = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: model] autorelease];
         NSError *error = nil;
-        CHECK([coordinator addPersistentStoreWithType: NSInMemoryStoreType configuration: nil URL: nil options: nil error: &error] != nil);
+        // macOS takes composite attributes in a SQLite store only; Darling's SQLite store does not take them yet
+        BOOL onDarling = [[NSFileManager defaultManager] fileExistsAtPath: @"/Volumes/SystemRoot"];
+        NSURL *url = onDarling ? nil : [NSURL fileURLWithPath: [NSTemporaryDirectory() stringByAppendingPathComponent:
+            [[NSProcessInfo processInfo] globallyUniqueString]]];
+        CHECK([coordinator addPersistentStoreWithType: onDarling ? NSInMemoryStoreType : NSSQLiteStoreType configuration: nil
+                                                  URL: url options: nil error: &error] != nil);
         CHECK([[(NSCompositeAttributeDescription *) [child propertiesByName][@"composite"] elements] firstObject] == kept);
         CHECK([[kept name] isEqual: @"element"] && [[kept defaultValue] isEqual: @"changed"]);
 
