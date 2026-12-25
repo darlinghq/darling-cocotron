@@ -256,7 +256,8 @@
             NSDecimalNumber *exact = [NSDecimalNumber decimalNumberWithString: stringValue locale: nil];
             NSDecimal decimal = [exact decimalValue];
             NSDecimalCompact(&decimal);
-            // Text that a decimal does not give back, such as the "1e+200" of a plain number, is read as a double.
+            // Text that a decimal does not give back, such as the "1e+200" of a plain number or more than 38 digits, is
+            // read as a double.
             objectValue = [NSDecimalString(&decimal, nil) isEqualToString: stringValue]
                     ? (id) exact
                     : [NSNumber numberWithDouble: [stringValue doubleValue]];
