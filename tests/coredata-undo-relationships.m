@@ -228,8 +228,6 @@ int main(void) {
 
         // the undo of a saved deletion inserts the object again with every side, and a save stores all of it
         openStore(NSNullifyDeleteRule);
-        // a one-way reference to the deleted object is not restored, unlike macOS
-        group(^{ [c setValue: nil forKey: @"pin"]; });
         saveAll();
         NSString *saved = state();
         group(^{ [c setValue: b forKey: @"owner"]; });
@@ -237,6 +235,7 @@ int main(void) {
         NSString *moved = state();
         group(^{ [context deleteObject: a]; });
         CHECK([context save: NULL]);
+        [c valueForKey: @"pin"]; // a read of a reference to the deleted object does not keep it from coming back
         undo();
         CHECK([[context insertedObjects] containsObject: a] && [state() isEqual: moved]);
         undo();
@@ -314,6 +313,86 @@ int main(void) {
             CHECK([c valueForKey: @"owner"] == nil && ![manager canRedo]);
         }
 
+        // references among objects deleted together come back, in one step or in two
+        for (int twoSteps = 0; twoSteps < 2; twoSteps++) {
+            openStore(NSCascadeDeleteRule);
+            Node *e = insert(@"e");
+            [e setValue: a forKey: @"owner"];
+            [e setValue: c forKey: @"pin"];
+            [c setValue: e forKey: @"pin"];
+            [objects addObject: e];
+            saveAll();
+            NSString *before = state();
+            if (twoSteps) {
+                group(^{ [context deleteObject: c]; });
+                group(^{ [context deleteObject: e]; });
+                undo();
+                undo();
+                CHECK([state() isEqual: before] && ![context hasChanges]);
+            } else {
+                step(__LINE__, ^{ [context deleteObject: a]; });
+            }
+        }
+
+        // so do references among saved insertions that are undone and redone
+        openStore(NSNullifyDeleteRule);
+        __block Node *first, *second;
+        group(^{
+            first = insert(@"first");
+            second = insert(@"second");
+            [first setValue: second forKey: @"pin"];
+            [second setValue: first forKey: @"pin"];
+        });
+        CHECK([context save: NULL]);
+        undo();
+        redo();
+        CHECK([first valueForKey: @"pin"] == second && [second valueForKey: @"pin"] == first);
+        CHECK([context save: NULL]);
+
+        // an insertion that a refresh forgot was never stored: its undo deletes nothing
+        openStore(NSNullifyDeleteRule);
+        group(^{ first = insert(@"forgotten"); });
+        [context refreshObject: first mergeChanges: NO];
+        [context processPendingChanges];
+        undo();
+        CHECK([context save: NULL]);
+        CHECK([context countForFetchRequest: [NSFetchRequest fetchRequestWithEntityName: @"Node"] error: NULL] == 4);
+
+        // a reference made while registration was off to an insertion that is undone is left out of the save
+        openStore(NSNullifyDeleteRule);
+        group(^{ first = insert(@"undone"); });
+        [manager disableUndoRegistration];
+        [c setValue: first forKey: @"owner"];
+        [context processPendingChanges];
+        [manager enableUndoRegistration];
+        undo();
+        CHECK([context save: NULL]);
+        CHECK([c valueForKey: @"owner"] == nil);
+
+        // without an open group, a change of either kind is still one step
+        openStore(NSNullifyDeleteRule);
+        NSString *unchanged = state();
+        for (int primitive = 0; primitive < 2; primitive++) {
+            if (primitive) {
+                [c willChangeValueForKey: @"owner"];
+                [c setPrimitiveValue: b forKey: @"owner"];
+                [c didChangeValueForKey: @"owner"];
+            } else
+                [c setValue: b forKey: @"owner"];
+            [context processPendingChanges];
+            undo();
+            CHECK([state() isEqual: unchanged] && ![manager canUndo]);
+        }
+
+        // not measured on macOS: printed, not checked
+        openStore(NSDenyDeleteRule);
+        group(^{ [c setValue: b forKey: @"pin"]; });
+        saveAll();
+        group(^{ [context deleteObject: b]; });
+        group(^{ [c setValue: nil forKey: @"pin"]; });
+        undo();
+        printf("b still deleted after undoing c.pin=nil: %d\n", [b isDeleted]);
+
         // a child's save is one step in the parent, with every side: an insertion and a deletion
         for (int deletion = 0; deletion < 2; deletion++) {
             openStore(NSNullifyDeleteRule);
@@ -384,7 +463,8 @@ int main(void) {
         CHECK([[d valueForKey: @"name"] isEqual: @"edited"]);
         CHECK([context countForFetchRequest: [NSFetchRequest fetchRequestWithEntityName: @"Node"] error: NULL] == 4);
 
-        // nothing that is pending deletion is restored, so no store gets a reference to it
+        // undo restores a reference to an object pending deletion, and the save leaves it out, so no store gets it
+        // (macOS 26.7.3 keeps it dangling in SQLite)
         for (NSString *type in @[NSSQLiteStoreType, NSXMLStoreType]) {
             NSURL *file = [NSURL fileURLWithPath: [NSTemporaryDirectory() stringByAppendingPathComponent:
                 [NSString stringWithFormat: @"cd-undo-gone-%d-%@", getpid(), type]]];
@@ -408,8 +488,9 @@ int main(void) {
             [manager enableUndoRegistration];
             while ([manager canUndo])
                 undo();
-            CHECK([b isDeleted] && [c valueForKey: @"owner"] == nil && [c valueForKey: @"pin"] == nil);
+            CHECK([b isDeleted] && [c valueForKey: @"owner"] == b && [c valueForKey: @"pin"] == b);
             CHECK([context save: NULL]);
+            CHECK([c valueForKey: @"owner"] == nil && [c valueForKey: @"pin"] == nil);
             psc = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: model(NSNullifyDeleteRule)] autorelease];
             CHECK([psc addPersistentStoreWithType: type configuration: nil URL: file options: nil error: NULL] != nil);
             NSManagedObjectContext *reader = queueContext();
@@ -421,7 +502,7 @@ int main(void) {
             [[NSFileManager defaultManager] removeItemAtURL: file error: NULL];
         }
 
-        for (int i = 0; i < 11; i++)
+        for (int i = 0; i < 20; i++)
             [[NSFileManager defaultManager] removeItemAtPath: [NSTemporaryDirectory() stringByAppendingPathComponent:
                 [NSString stringWithFormat: @"cd-undo-rel-%d-%d.sqlite", getpid(), i]] error: NULL];
     }

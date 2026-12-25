@@ -561,7 +561,12 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
     _isInserted = _isUpdated = _isDeleted = NO;
 }
 
+- (BOOL) _wasSaved {
+    return _wasSaved;
+}
+
 - (void)_didCommit {
+    _wasSaved = YES;
     [_changedValues removeAllObjects];
     [self _forgetOpenPairs];
     [_committedValues release];
@@ -728,7 +733,7 @@ static NSSet *relatedIDs(id value) {
 }
 
 - (NSUndoManager *) _undoGroupForPrimitiveChange: (NSString *) key {
-    return [[_primitiveBefore objectForKey: key] isKindOfClass: [NSSet class]] ? openOwnUndoGroup(_context) : nil;
+    return [_primitiveBefore objectForKey: key] != nil ? openOwnUndoGroup(_context) : nil;
 }
 
 - (void) didChangeValueForKey: (NSString *) key {

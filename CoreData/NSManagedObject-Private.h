@@ -18,4 +18,5 @@
 - (id) _primitiveIDsForKey: (NSString *) key;
 - (void) _setPrimitiveIDs: (id) value forKey: (NSString *) key;
 - (void) _forgetOpenPairs;
+- (BOOL) _wasSaved; // by -save:, of this context or of a child
 @end
