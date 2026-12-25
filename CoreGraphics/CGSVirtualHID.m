@@ -24,6 +24,7 @@
 #include <dispatch/dispatch.h>
 #endif
 #include <pthread.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -85,12 +86,23 @@ typedef struct {
 	int64_t scrollY, scrollX;
 } Input;
 
-// All of the state below belongs to the queue (without libdispatch, the ppc slice: to the holder of the lock, and the
-// input is handled in the poster's thread)
+// All of the state below belongs to the queue (without libdispatch, the ppc slice: to the worker thread). The poster
+// never handles the input itself: looking for the devices waits for launchd and iokitd, and the poster is usually
+// the main thread.
 #ifdef __BLOCKS__
 static dispatch_queue_t g_queue;
 #else
+typedef struct Work {
+	struct Work* next;
+	BOOL releaseAll;
+	Input input;
+} Work;
+
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_posted = PTHREAD_COND_INITIALIZER;
+static Work* g_first;
+static Work* g_last;
+static BOOL g_workerStarted;
 #endif
 static io_connect_t g_keyboard, g_pointer;
 static time_t g_nextLookup;
@@ -302,6 +314,60 @@ static dispatch_queue_t queue(void)
 	pthread_once(&once, createQueue);
 	return g_queue;
 }
+#else
+static void* work(void* unused)
+{
+	for (;;) {
+		pthread_mutex_lock(&g_lock);
+		while (g_first == NULL)
+			pthread_cond_wait(&g_posted, &g_lock);
+		Work* item = g_first;
+		g_first = item->next;
+		if (g_first == NULL)
+			g_last = NULL;
+		pthread_mutex_unlock(&g_lock);
+
+		if (item->releaseAll)
+			releaseAll();
+		else
+			handle(&item->input);
+		free(item);
+	}
+	return NULL;
+}
+
+// Hands the input to the worker, in order. NULL releases everything.
+static void enqueue(const Input* input)
+{
+	Work* item = calloc(1, sizeof(*item));
+
+	if (item == NULL)
+		return;
+	if (input != NULL)
+		item->input = *input;
+	else
+		item->releaseAll = YES;
+
+	pthread_mutex_lock(&g_lock);
+	if (!g_workerStarted) {
+		pthread_t thread;
+
+		if (pthread_create(&thread, NULL, work, NULL) != 0) {
+			pthread_mutex_unlock(&g_lock);
+			free(item);
+			return;
+		}
+		pthread_detach(thread);
+		g_workerStarted = YES;
+	}
+	if (g_last != NULL)
+		g_last->next = item;
+	else
+		g_first = item;
+	g_last = item;
+	pthread_cond_signal(&g_posted);
+	pthread_mutex_unlock(&g_lock);
+}
 #endif
 
 void _CGSVirtualHIDPost(CGEventRef event)
@@ -359,9 +425,7 @@ void _CGSVirtualHIDPost(CGEventRef event)
 		handle(&input);
 	});
 #else
-	pthread_mutex_lock(&g_lock);
-	handle(&input);
-	pthread_mutex_unlock(&g_lock);
+	enqueue(&input);
 #endif
 }
 
@@ -372,8 +436,6 @@ void _CGSVirtualHIDReleaseAll(void)
 		releaseAll();
 	});
 #else
-	pthread_mutex_lock(&g_lock);
-	releaseAll();
-	pthread_mutex_unlock(&g_lock);
+	enqueue(NULL);
 #endif
 }
