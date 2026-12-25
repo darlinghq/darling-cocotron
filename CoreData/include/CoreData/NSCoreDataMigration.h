@@ -75,7 +75,8 @@
     float _migrationProgress;
     BOOL _usesStoreSpecificMigrationManager;
 }
-- (instancetype) initWithSourceModel: (NSManagedObjectModel *) sourceModel destinationModel: (NSManagedObjectModel *) destinationModel;
+- (nonnull instancetype) initWithSourceModel: (nonnull NSManagedObjectModel *) sourceModel
+                             destinationModel: (nonnull NSManagedObjectModel *) destinationModel;
 - (BOOL) migrateStoreFromURL: (NSURL *) sourceURL type: (NSString *) sStoreType options: (NSDictionary *) sOptions
             withMappingModel: (NSMappingModel *) mappings toDestinationURL: (NSURL *) dURL
              destinationType: (NSString *) dStoreType destinationOptions: (NSDictionary *) dOptions error: (NSError **) error;

@@ -338,7 +338,10 @@ static NSIndexSet *longestIncreasingSubsequence(NSArray *values) {
 
     id<NSFetchedResultsControllerDelegate> delegate = _delegate;
     NSSet *updated = [[note userInfo] objectForKey: NSUpdatedObjectsKey];
-    BOOL changed = ![oldObjects isEqualToArray: _fetchedObjects];
+    // by identity: after -reset the fetched objects are new instances that are -isEqual: to the old ones
+    BOOL changed = [oldObjects count] != [_fetchedObjects count];
+    for (NSUInteger index = 0; !changed && index < [_fetchedObjects count]; index++)
+        changed = [oldObjects objectAtIndex: index] != [_fetchedObjects objectAtIndex: index];
     if (!changed) {
         for (id object in updated) {
             if ([_fetchedObjects indexOfObjectIdenticalTo: object] != NSNotFound) {
