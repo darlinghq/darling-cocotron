@@ -257,7 +257,9 @@ static void laterChecks(NSPersistentStoreCoordinator *coordinator, NSManagedObje
     deletedWithIt = n;
     [context mergeChangesFromContextDidSaveNotification: saved];
     printf("OPEN prepared for two merged deletions: %s\n", [[prepared description] UTF8String]);
-    CHECK([prepared count] == 2);
+    // macOS 26.7.3 prepares n twice
+    if (onDarling())
+        CHECK([prepared count] == 2);
     [saved release];
     context = contextOn(coordinator, NSMainQueueConcurrencyType);
     l = (Node *) [context objectWithID: loudID];

@@ -39,8 +39,9 @@ typedef enum {
     NSString *_valueClassName;
     id _defaultValue;
     NSString *_valueTransformerName;
-    NSUInteger _flags; // NSFlagsKey of compiled models
+    BOOL _allowsExternalBinaryDataStorage;
     BOOL _allowsCloudEncryption;
+    BOOL _preservesValueInHistoryOnDeletion;
 }
 
 // Recorded with the model; values are stored the same way whatever they say.

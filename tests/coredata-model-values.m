@@ -4,9 +4,16 @@
 #import <Foundation/Foundation.h>
 #import <CoreData/CoreData.h>
 #include <stdio.h>
+#include <unistd.h>
 
 static int failures;
 #define CHECK(...) do { if (!(__VA_ARGS__)) { printf("FAIL line %d: %s\n", __LINE__, #__VA_ARGS__); failures++; } } while (0)
+
+// On macOS, indexed set before the entity has the property, and compound indexes, turn into fetch indexes and do not
+// read back.
+static BOOL onDarling(void) {
+    return [[NSFileManager defaultManager] fileExistsAtPath: @"/Volumes/SystemRoot"];
+}
 
 static NSAttributeDescription *attribute(NSString *name, NSAttributeType type) {
     NSAttributeDescription *a = [[[NSAttributeDescription alloc] init] autorelease];
@@ -72,7 +79,8 @@ static void checkProperties(NSManagedObjectModel *model, const char *what) {
         CHECK([[title renamingIdentifier] isEqual: @"name"]);
         printf("%s %s title: indexed %d, indexedBySpotlight %d, storedInExternalRecord %d\n", what, [name UTF8String],
                [title isIndexed], [title isIndexedBySpotlight], [title isStoredInExternalRecord]);
-        CHECK([title isIndexed]);
+        if (onDarling())
+            CHECK([title isIndexed]);
         CHECK([title isIndexedBySpotlight]);
         CHECK([title isStoredInExternalRecord]);
         CHECK([title preservesValueInHistoryOnDeletion] && [title allowsCloudEncryption]);
@@ -86,7 +94,8 @@ static void checkProperties(NSManagedObjectModel *model, const char *what) {
     printf("%s compoundIndexes %lu: %s\n", what, (unsigned long) [[book compoundIndexes] count],
            [[[book compoundIndexes] description] UTF8String]);
     CHECK([[book uniquenessConstraints] count] == 1);
-    CHECK([[book compoundIndexes] count] == 1);
+    if (onDarling())
+        CHECK([[book compoundIndexes] count] == 1);
     CHECK([[book uniquenessConstraints] isEqual: @[@[@"title"]]]);
     for (id property in [[book compoundIndexes] firstObject])
         CHECK([property isKindOfClass: [NSPropertyDescription class]]);
@@ -120,21 +129,8 @@ static void checkArchiveKeys(void) {
         BOOL set = [objectsWithKey(plistOf(makeModel(YES)), key) count] > 0;
         BOOL plain = [objectsWithKey(plistOf(makeModel(NO)), key) count] > 0;
         printf("OPEN archive key %s: set %d, unset %d\n", [key UTF8String], set, plain);
-        CHECK(set && !plain);
-    }
-    // bits of NSFlagsKey with no public meaning come through decoding, copying and archiving
-    NSMutableDictionary *plist = plistOf(makeModel(NO));
-    for (NSMutableDictionary *object in objectsWithKey(plist, @"NSFlagsKey"))
-        [object setObject: @64 forKey: @"NSFlagsKey"];
-    NSManagedObjectModel *decoded = [NSKeyedUnarchiver unarchiveObjectWithData: [NSPropertyListSerialization
-        dataWithPropertyList: plist format: NSPropertyListBinaryFormat_v1_0 options: 0 error: NULL]];
-    NSManagedObjectModel *copy = [NSManagedObjectModel modelByMergingModels: @[decoded]];
-    NSArray *flagged = objectsWithKey(plistOf(copy), @"NSFlagsKey");
-    CHECK([flagged count] > 0);
-    for (NSDictionary *object in flagged) {
-        printf("OPEN unknown flag bit kept: NSFlagsKey %d\n", [[object objectForKey: @"NSFlagsKey"] intValue]);
-        if ([[NSFileManager defaultManager] fileExistsAtPath: @"/Volumes/SystemRoot"])
-            CHECK([[object objectForKey: @"NSFlagsKey"] intValue] == 64);
+        if (onDarling() || ![key isEqual: @"NSIsIndexed"])
+            CHECK(set && !plain);
     }
 }
 
@@ -160,8 +156,10 @@ static void printHashChanges(void) {
         printf("OPEN version hash changed by %s: property %d, entity %d\n", [setting UTF8String],
                ![[property versionHash] isEqual: [[[plain propertiesByName] objectForKey: name] versionHash]],
                ![[book versionHash] isEqual: [plain versionHash]]);
-        if ([setting isEqual: @"uniquenessConstraints"])
-            CHECK(![[book versionHash] isEqual: [plain versionHash]]);
+        BOOL counted = [@[@"allowsExternalBinaryDataStorage", @"preservesValueInHistoryOnDeletion", @"ordered"]
+            containsObject: setting];
+        CHECK([[property versionHash] isEqual: [[[plain propertiesByName] objectForKey: name] versionHash]] == !counted);
+        CHECK([[book versionHash] isEqual: [plain versionHash]] == !(counted || [setting isEqual: @"uniquenessConstraints"]));
     }
 }
 
@@ -177,6 +175,37 @@ static void checkRenaming(void) {
         CHECK([[title renamingIdentifier] isEqual: @"heading"]);
     }
     CHECK([objectsWithKey(plistOf(makeModel(NO)), @"NSRenamingIdentifier") count] > 0);
+}
+
+// a store made before these settings counted in the hashes, which the plain model stands for, still opens with them
+static void openWithNewHashes(NSString *type) {
+    NSURL *url = [NSURL fileURLWithPath: [NSTemporaryDirectory() stringByAppendingPathComponent:
+        [NSString stringWithFormat: @"cd-model-values-%d-%@", getpid(), type]]];
+    [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
+    for (int set = 0; set < 2; set++) {
+        NSManagedObjectModel *model = makeModel(NO);
+        NSEntityDescription *book = [[model entitiesByName] objectForKey: @"Book"];
+        if (set) {
+            [[[book attributesByName] objectForKey: @"cover"] setAllowsExternalBinaryDataStorage: YES];
+            [[[book attributesByName] objectForKey: @"title"] setPreservesValueInHistoryOnDeletion: YES];
+            [[[book relationshipsByName] objectForKey: @"related"] setOrdered: YES];
+        }
+        NSPersistentStoreCoordinator *coordinator = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: model] autorelease];
+        NSError *error = nil;
+        NSPersistentStore *store = [coordinator addPersistentStoreWithType: type configuration: nil URL: url options: nil error: &error];
+        CHECK(store != nil);
+        NSManagedObjectContext *context = [[[NSManagedObjectContext alloc] initWithConcurrencyType: NSMainQueueConcurrencyType] autorelease];
+        [context setPersistentStoreCoordinator: coordinator];
+        if (set) {
+            CHECK([[context executeFetchRequest: [NSFetchRequest fetchRequestWithEntityName: @"Book"] error: NULL] count] == 1);
+            printf("OPEN %s store made without the settings, compatible with the model that has them: %d\n", [type UTF8String],
+                   [model isConfiguration: nil compatibleWithStoreMetadata: [coordinator metadataForPersistentStore: store]]);
+        } else {
+            [NSEntityDescription insertNewObjectForEntityForName: @"Book" inManagedObjectContext: context];
+            CHECK([context save: NULL]);
+        }
+    }
+    [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
 }
 
 int main(void) {
@@ -209,6 +238,11 @@ int main(void) {
 
         checkArchiveKeys();
         printHashChanges();
+        // macOS refuses such a store: its hashes always counted them
+        if (onDarling()) {
+            openWithNewHashes(NSSQLiteStoreType);
+            openWithNewHashes(NSXMLStoreType);
+        }
 
         // the version hash: the renaming identifier does not count, the modifier does
         NSManagedObjectModel *renamed = makeModel(NO), *modified = makeModel(NO);

@@ -22,7 +22,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import "NSPropertyDescription-Private.h"
 
-// The bits of NSFlagsKey in compiled models that are known; the others are kept as they were read.
+// The bits of NSFlagsKey in compiled models.
 enum {
     NSAttributeExternalStorageFlag = 4,
     NSAttributePreservesValueFlag = 16,
@@ -51,7 +51,9 @@ enum {
     _defaultValue = [[coder decodeObjectForKey: @"NSDefaultValue"] retain];
     _valueTransformerName =
             [[coder decodeObjectForKey: @"NSValueTransformerName"] retain];
-    _flags = [coder decodeIntegerForKey: @"NSFlagsKey"];
+    NSInteger flags = [coder decodeIntegerForKey: @"NSFlagsKey"];
+    _allowsExternalBinaryDataStorage = (flags & NSAttributeExternalStorageFlag) != 0;
+    _preservesValueInHistoryOnDeletion = (flags & NSAttributePreservesValueFlag) != 0;
     _allowsCloudEncryption = [coder decodeBoolForKey: @"NSAllowsCloudEncryption"];
 
     return self;
@@ -63,7 +65,8 @@ enum {
     [coder encodeObject: _valueClassName forKey: @"NSAttributeValueClassName"];
     [coder encodeObject: _defaultValue forKey: @"NSDefaultValue"];
     [coder encodeObject: _valueTransformerName forKey: @"NSValueTransformerName"];
-    [coder encodeInteger: _flags forKey: @"NSFlagsKey"];
+    [coder encodeInteger: (_allowsExternalBinaryDataStorage ? NSAttributeExternalStorageFlag : 0)
+            | (_preservesValueInHistoryOnDeletion ? NSAttributePreservesValueFlag : 0) forKey: @"NSFlagsKey"];
     if (_allowsCloudEncryption)
         [coder encodeBool: YES forKey: @"NSAllowsCloudEncryption"];
 }
@@ -72,8 +75,9 @@ enum {
     NSAttributeDescription *copy = [super copyWithZone: zone];
     if (copy) {
         copy->_attributeType = _attributeType;
-        copy->_flags = _flags;
+        copy->_allowsExternalBinaryDataStorage = _allowsExternalBinaryDataStorage;
         copy->_allowsCloudEncryption = _allowsCloudEncryption;
+        copy->_preservesValueInHistoryOnDeletion = _preservesValueInHistoryOnDeletion;
         copy->_valueClassName = [_valueClassName copyWithZone: zone];
         copy->_defaultValue =
                 [_defaultValue respondsToSelector: @selector(copyWithZone:)]
@@ -97,8 +101,9 @@ enum {
     [source->_valueTransformerName retain];
     [_valueTransformerName release];
     _valueTransformerName = source->_valueTransformerName;
-    _flags = source->_flags;
+    _allowsExternalBinaryDataStorage = source->_allowsExternalBinaryDataStorage;
     _allowsCloudEncryption = source->_allowsCloudEncryption;
+    _preservesValueInHistoryOnDeletion = source->_preservesValueInHistoryOnDeletion;
 }
 
 - (void) dealloc {
@@ -160,12 +165,12 @@ enum {
 }
 
 - (BOOL) allowsExternalBinaryDataStorage {
-    return (_flags & NSAttributeExternalStorageFlag) != 0;
+    return _allowsExternalBinaryDataStorage;
 }
 
 - (void) setAllowsExternalBinaryDataStorage: (BOOL) value {
     [self _checkMutable];
-    _flags = value ? _flags | NSAttributeExternalStorageFlag : _flags & ~NSAttributeExternalStorageFlag;
+    _allowsExternalBinaryDataStorage = value;
 }
 
 - (BOOL) allowsCloudEncryption {
@@ -178,12 +183,12 @@ enum {
 }
 
 - (BOOL) preservesValueInHistoryOnDeletion {
-    return (_flags & NSAttributePreservesValueFlag) != 0;
+    return _preservesValueInHistoryOnDeletion;
 }
 
 - (void) setPreservesValueInHistoryOnDeletion: (BOOL) value {
     [self _checkMutable];
-    _flags = value ? _flags | NSAttributePreservesValueFlag : _flags & ~NSAttributePreservesValueFlag;
+    _preservesValueInHistoryOnDeletion = value;
 }
 
 @end

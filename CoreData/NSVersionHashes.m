@@ -42,6 +42,15 @@ static NSData *digest(id propertyList) {
     } else {
         [parts addObject: NSStringFromClass([self class])];
     }
+    // the settings macOS 26.7.3 counts, each only when set, so that other hashes stay what they were
+    if ([self isKindOfClass: [NSAttributeDescription class]]) {
+        if ([(NSAttributeDescription *) self allowsExternalBinaryDataStorage])
+            [parts addObject: @"externalStorage"];
+        if ([(NSAttributeDescription *) self preservesValueInHistoryOnDeletion])
+            [parts addObject: @"preservesValue"];
+    } else if ([self isKindOfClass: [NSRelationshipDescription class]] && [(NSRelationshipDescription *) self isOrdered]) {
+        [parts addObject: @"ordered"];
+    }
     // only when there is one, so that the hashes of stores written before stay what they were
     if ([self versionHashModifier] != nil)
         [parts addObject: [self versionHashModifier]];
