@@ -86,7 +86,7 @@ static void checkProperties(NSManagedObjectModel *model, const char *what) {
 }
 
 static NSData *hashOf(NSManagedObjectModel *model) {
-    return [[[[model entitiesByName] objectForKey: @"Book"] attributesByName] objectForKey: @"title"].versionHash;
+    return [[[[[model entitiesByName] objectForKey: @"Book"] attributesByName] objectForKey: @"title"] versionHash];
 }
 
 int main(void) {
@@ -126,13 +126,13 @@ int main(void) {
         CHECK([[other versionHashModifier] isEqual: @"2"]);
         CHECK(![hashOf(modified) isEqual: hashOf(plain)]);
         printf("OPEN entity hash with renaming, constraints and the other values set equals the plain one: %d\n",
-               [[[model entitiesByName] objectForKey: @"Book"].versionHash isEqual: [book versionHash]]);
+               [[[[model entitiesByName] objectForKey: @"Book"] versionHash] isEqual: [book versionHash]]);
         printf("OPEN version hash with the other values set equals the plain one: title %d, cover %d, related %d\n",
                [hashOf(model) isEqual: hashOf(plain)],
-               [[[[[model entitiesByName] objectForKey: @"Book"] attributesByName] objectForKey: @"cover"].versionHash
-                   isEqual: [[book attributesByName] objectForKey: @"cover"].versionHash],
-               [[[[[model entitiesByName] objectForKey: @"Book"] relationshipsByName] objectForKey: @"related"].versionHash
-                   isEqual: [[book relationshipsByName] objectForKey: @"related"].versionHash]);
+               [[[[[[model entitiesByName] objectForKey: @"Book"] attributesByName] objectForKey: @"cover"] versionHash]
+                   isEqual: [[[book attributesByName] objectForKey: @"cover"] versionHash]],
+               [[[[[[model entitiesByName] objectForKey: @"Book"] relationshipsByName] objectForKey: @"related"] versionHash]
+                   isEqual: [[[book relationshipsByName] objectForKey: @"related"] versionHash]]);
     }
     printf(failures == 0 ? "PASS\n" : "FAIL\n");
     return failures != 0;
