@@ -43,6 +43,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void)_takeValuesFrom:(NSPropertyDescription *)source {
+    if (source->_lineage == nil)
+        source->_lineage = [[NSObject alloc] init];
+    [source->_lineage retain];
+    [_lineage release];
+    _lineage = source->_lineage;
     _optional = source->_optional;
     _optionalWasSet = source->_optionalWasSet;
     _transient = source->_transient;
@@ -63,6 +68,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void)dealloc {
+    [_lineage release];
     [_propertyName release];
     [_userInfo release];
     [_validationPredicates release];
@@ -105,16 +111,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSPropertyDescription *property = (NSPropertyDescription *) object;
     if (![_propertyName isEqualToString: [property name]])
         return NO;
-    if (_entity == [property entity])
-        return YES;
-    // As on macOS, the copy a sub-entity holds equals the property it was copied from.
-    for (NSEntityDescription *entity = [_entity superentity]; entity; entity = [entity superentity])
-        if (entity == [property entity])
-            return YES;
-    for (NSEntityDescription *entity = [[property entity] superentity]; entity; entity = [entity superentity])
-        if (entity == _entity)
-            return YES;
-    return NO;
+    // As on macOS, the copy a sub-entity holds equals the property it was copied from. Neither entity is read: a
+    // property may outlive the entities.
+    return _entity == property->_entity || (_lineage != nil && _lineage == property->_lineage);
 }
 
 - (NSUInteger) hash {
