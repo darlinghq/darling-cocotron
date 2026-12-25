@@ -1,6 +1,8 @@
 // CFLAGS: -framework Foundation -framework CoreData
 // Undo and redo of relationship changes, on both sides: every kind of relationship, the ways of changing one, together
-// with insertions and deletions, after a save. What macOS does is not measured here (GUESS). Public API only.
+// with insertions and deletions, after a save, a merge or a refresh. The same value set again, a registration that is
+// off, a merge and a change of a pending deletion are as measured on macOS 26.7.3. Every change is in an explicit
+// group: without one, a manager that does not group by event raises on macOS. Public API only.
 #import <Foundation/Foundation.h>
 #import <CoreData/CoreData.h>
 #include <stdio.h>
@@ -21,6 +23,8 @@ static int failures;
 static NSManagedObjectContext *context;
 static NSUndoManager *manager;
 static NSMutableArray *objects;
+static NSURL *url;
+static Node *a, *b, *c, *d;
 
 static NSRelationshipDescription *relationship(NSString *name, NSEntityDescription *destination, BOOL toMany) {
     NSRelationshipDescription *r = [[[NSRelationshipDescription alloc] init] autorelease];
@@ -38,7 +42,7 @@ static void invert(NSRelationshipDescription *a, NSRelationshipDescription *b) {
 }
 
 // One entity that refers to itself in every way.
-static NSManagedObjectModel *model(void) {
+static NSManagedObjectModel *model(NSDeleteRule itemsRule) {
     NSEntityDescription *node = [[[NSEntityDescription alloc] init] autorelease];
     [node setName: @"Node"];
     [node setManagedObjectClassName: @"Node"];
@@ -49,6 +53,7 @@ static NSManagedObjectModel *model(void) {
         *spouse = relationship(@"spouse", node, NO), *tags = relationship(@"tags", node, YES),
         *tagged = relationship(@"tagged", node, YES), *pin = relationship(@"pin", node, NO),
         *stars = relationship(@"stars", node, YES);
+    [items setDeleteRule: itemsRule];
     invert(owner, items);
     [spouse setInverseRelationship: spouse];
     invert(tags, tagged);
@@ -79,37 +84,78 @@ static NSString *state(void) {
     return text;
 }
 
+static void group(void (^change)(void)) {
+    [manager beginUndoGrouping];
+    change();
+    [context processPendingChanges];
+    [manager endUndoGrouping];
+}
+
+static void undo(void) {
+    [context undo];
+    [context processPendingChanges];
+}
+
+static void redo(void) {
+    [context redo];
+    [context processPendingChanges];
+}
+
+// A save that leaves nothing to undo.
+static void saveAll(void) {
+    CHECK([context save: NULL]);
+    [manager removeAllActions];
+}
+
+static NSManagedObjectContext *queueContext(void) {
+    return [[[NSManagedObjectContext alloc] initWithConcurrencyType: NSMainQueueConcurrencyType] autorelease];
+}
+
+// A new SQLite store with c.owner=a c.spouse=d c.tags={a} c.pin=a a.stars={c}, saved; then the undo manager.
+static void openStore(NSDeleteRule itemsRule) {
+    static int count;
+    url = [NSURL fileURLWithPath: [NSTemporaryDirectory() stringByAppendingPathComponent:
+        [NSString stringWithFormat: @"cd-undo-rel-%d-%d.sqlite", getpid(), count++]]];
+    [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
+    NSPersistentStoreCoordinator *coordinator = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: model(itemsRule)] autorelease];
+    CHECK([coordinator addPersistentStoreWithType: NSSQLiteStoreType configuration: nil URL: url options: nil error: NULL] != nil);
+    context = queueContext();
+    [context setPersistentStoreCoordinator: coordinator];
+    [context setUndoManager: nil];
+    a = insert(@"a"); b = insert(@"b"); c = insert(@"c"); d = insert(@"d");
+    objects = [NSMutableArray arrayWithObjects: a, b, c, d, nil];
+    [c setValue: a forKey: @"owner"];
+    [c setValue: d forKey: @"spouse"];
+    [c setValue: [NSSet setWithObject: a] forKey: @"tags"];
+    [c setValue: a forKey: @"pin"];
+    [a setValue: [NSSet setWithObject: c] forKey: @"stars"];
+    CHECK([context save: NULL]);
+    manager = [[[NSUndoManager alloc] init] autorelease];
+    [manager setGroupsByEvent: NO];
+    [context setUndoManager: manager];
+}
+
 // The change, as one undo step: undone and redone it gives the states before and after it, and undone it leaves no
 // changes. It ends undone.
 static void step(int line, void (^change)(void)) {
-    CHECK([context save: NULL]);
-    [manager removeAllActions];
+    saveAll();
     NSString *before = state();
-    change();
-    [context processPendingChanges];
+    group(change);
     NSString *after = state();
     for (int round = 0; round < 2; round++) {
-        [context undo];
-        [context processPendingChanges];
+        undo();
         if (![state() isEqual: before] || [manager canUndo] || [context hasChanges] || [[context updatedObjects] count] > 0) {
             printf("FAIL line %d undo %d: %s, expected %s\n", line, round, [state() UTF8String], [before UTF8String]);
             failures++;
         }
         if (round == 1)
             break;
-        [context redo];
-        [context processPendingChanges];
+        redo();
         if (![state() isEqual: after] || [manager canRedo]) {
             printf("FAIL line %d redo: %s, expected %s\n", line, [state() UTF8String], [after UTF8String]);
             failures++;
         }
     }
-}
-
-static void group(void (^change)(void)) {
-    [manager beginUndoGrouping];
-    change();
-    [manager endUndoGrouping];
 }
 
 @interface Watcher : NSObject {
@@ -126,24 +172,7 @@ static void group(void (^change)(void)) {
 
 int main(void) {
     @autoreleasepool {
-        NSURL *url = [NSURL fileURLWithPath: [NSTemporaryDirectory() stringByAppendingPathComponent:
-            [NSString stringWithFormat: @"cd-undo-rel-%d.sqlite", getpid()]]];
-        [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
-        NSPersistentStoreCoordinator *coordinator = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: model()] autorelease];
-        CHECK([coordinator addPersistentStoreWithType: NSSQLiteStoreType configuration: nil URL: url options: nil error: NULL] != nil);
-        context = [[[NSManagedObjectContext alloc] init] autorelease];
-        [context setPersistentStoreCoordinator: coordinator];
-        manager = [[[NSUndoManager alloc] init] autorelease];
-        [manager setGroupsByEvent: NO];
-        [context setUndoManager: manager];
-
-        Node *a = insert(@"a"), *b = insert(@"b"), *c = insert(@"c"), *d = insert(@"d");
-        objects = [NSMutableArray arrayWithObjects: a, b, c, d, nil];
-        [c setValue: a forKey: @"owner"];
-        [c setValue: d forKey: @"spouse"];
-        [c setValue: [NSSet setWithObject: a] forKey: @"tags"];
-        [c setValue: a forKey: @"pin"];
-        [a setValue: [NSSet setWithObject: c] forKey: @"stars"];
+        openStore(NSNullifyDeleteRule);
 
         step(__LINE__, ^{ [c setValue: b forKey: @"owner"]; });
         step(__LINE__, ^{ [c setValue: nil forKey: @"owner"]; });
@@ -159,57 +188,107 @@ int main(void) {
         step(__LINE__, ^{ [c setValue: b forKey: @"pin"]; });
         step(__LINE__, ^{ [a setValue: [NSSet setWithObjects: b, d, nil] forKey: @"stars"]; });
 
-        // the same value records nothing, nor does a change while registration is off
-        CHECK([context save: NULL]);
-        [manager removeAllActions];
-        [c setValue: a forKey: @"owner"];
-        CHECK(![manager canUndo]);
-        [manager disableUndoRegistration];
-        [c setValue: b forKey: @"owner"];
-        [manager enableUndoRegistration];
-        CHECK(![manager canUndo]);
-        [c setValue: a forKey: @"owner"];
-        [manager removeAllActions];
+        // the same value set again is a step, and marks the object it was set on alone
+        saveAll();
+        group(^{ [c setValue: a forKey: @"owner"]; });
+        CHECK([manager canUndo] && [context hasChanges] && [[context updatedObjects] isEqual: [NSSet setWithObject: c]]);
+        undo();
+        CHECK(![manager canUndo] && ![context hasChanges] && [[context updatedObjects] count] == 0);
+        CHECK([c valueForKey: @"owner"] == a);
+        redo();
+        CHECK([manager canUndo] && [context hasChanges] && [[context updatedObjects] isEqual: [NSSet setWithObject: c]]);
 
-        // one change per object in the notification
-        CHECK([context save: NULL]);
+        // a change made while registration is off stays
+        saveAll();
+        group(^{
+            [manager disableUndoRegistration];
+            [c setValue: b forKey: @"owner"];
+            [context processPendingChanges];
+            [manager enableUndoRegistration];
+        });
+        undo();
+        CHECK([c valueForKey: @"owner"] == b);
+        group(^{ [c setValue: a forKey: @"owner"]; });
+
+        // the notification of an undo lists every side
+        saveAll();
         Watcher *watcher = [[[Watcher alloc] init] autorelease];
         [[NSNotificationCenter defaultCenter] addObserver: watcher selector: @selector(changed:)
                 name: NSManagedObjectContextObjectsDidChangeNotification object: context];
-        [c setValue: b forKey: @"owner"];
-        [context processPendingChanges];
-        [context undo];
-        [context processPendingChanges];
+        group(^{ [c setValue: b forKey: @"owner"]; });
+        undo();
         CHECK([watcher->updated containsObject: a] && [watcher->updated containsObject: b] && [watcher->updated containsObject: c]);
         [[NSNotificationCenter defaultCenter] removeObserver: watcher];
 
-        // with a deletion or an insertion in the same event, in either order
-        step(__LINE__, ^{ group(^{ [c setValue: b forKey: @"owner"]; [context deleteObject: b]; }); });
-        step(__LINE__, ^{ group(^{ [context deleteObject: b]; [c setValue: d forKey: @"owner"]; }); });
-        step(__LINE__, ^{ group(^{ [context deleteObject: c]; [a setValue: [NSSet setWithObject: d] forKey: @"items"]; }); });
-        step(__LINE__, ^{ group(^{ Node *e = insert(@"e"); [c setValue: e forKey: @"owner"]; [e setValue: d forKey: @"pin"]; }); });
+        // with a deletion or an insertion in the same step, in either order
+        step(__LINE__, ^{ [c setValue: b forKey: @"owner"]; [context deleteObject: b]; });
+        step(__LINE__, ^{ [context deleteObject: b]; [c setValue: d forKey: @"owner"]; });
+        step(__LINE__, ^{ [context deleteObject: c]; [a setValue: [NSSet setWithObject: d] forKey: @"items"]; });
+        step(__LINE__, ^{ Node *e = insert(@"e"); [c setValue: e forKey: @"owner"]; [e setValue: d forKey: @"pin"]; });
 
         // after the object a step would point at was deleted and saved
-        CHECK([context save: NULL]);
-        [manager removeAllActions];
-        [c setValue: b forKey: @"owner"];
+        saveAll();
+        group(^{ [c setValue: b forKey: @"owner"]; });
         CHECK([context save: NULL]);
         group(^{ [context deleteObject: a]; });
         CHECK([context save: NULL]);
-        [context undo];
-        [context undo];
+        undo();
+        undo();
         CHECK([c valueForKey: @"owner"] == nil && [[b valueForKey: @"items"] count] == 0);
         CHECK([context save: NULL]);
 
-        // after a refresh that turned the objects back to their saved state
-        [manager removeAllActions];
-        [c setValue: d forKey: @"owner"];
+        // after a refresh that turned the objects back to their saved state (not measured on macOS)
+        saveAll();
+        id owner = [c valueForKey: @"owner"];
+        group(^{ [c setValue: d forKey: @"owner"]; });
         [context refreshObject: c mergeChanges: NO];
         [context refreshObject: d mergeChanges: NO];
-        [context undo];
-        CHECK([c valueForKey: @"owner"] == nil && [[d valueForKey: @"items"] count] == 0);
+        undo();
+        CHECK([c valueForKey: @"owner"] == owner && [[d valueForKey: @"items"] count] == 0);
         CHECK([context save: NULL]);
-        [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
+
+        // undo takes back the difference: what a merge added since stays
+        openStore(NSNullifyDeleteRule);
+        group(^{ [c setValue: b forKey: @"owner"]; });
+        CHECK([context save: NULL]);
+        NSManagedObjectContext *other = [[[NSManagedObjectContext alloc] init] autorelease];
+        [other setPersistentStoreCoordinator: [context persistentStoreCoordinator]];
+        NSFetchRequest *request = [NSFetchRequest fetchRequestWithEntityName: @"Node"];
+        [request setPredicate: [NSPredicate predicateWithFormat: @"name == 'a'"]];
+        Node *f = [NSEntityDescription insertNewObjectForEntityForName: @"Node" inManagedObjectContext: other];
+        [f setValue: @"f" forKey: @"name"];
+        [f setValue: [[other executeFetchRequest: request error: NULL] firstObject] forKey: @"owner"];
+        id token = [[NSNotificationCenter defaultCenter] addObserverForName: NSManagedObjectContextDidSaveNotification
+            object: other queue: nil usingBlock: ^(NSNotification *note) { [context mergeChangesFromContextDidSaveNotification: note]; }];
+        CHECK([other save: NULL]);
+        [[NSNotificationCenter defaultCenter] removeObserver: token];
+        undo();
+        NSArray *names = [[[[a valueForKey: @"items"] allObjects] valueForKey: @"name"] sortedArrayUsingSelector: @selector(compare:)];
+        CHECK([names isEqual: (@[@"c", @"f"])]);
+        CHECK([c valueForKey: @"owner"] == a && [[b valueForKey: @"items"] count] == 0);
+        CHECK([context save: NULL]);
+
+        // a change of a pending deletion under the deny and no action rules: its undo also takes the deletion back
+        for (int noAction = 0; noAction < 2; noAction++) {
+            openStore(noAction ? NSNoActionDeleteRule : NSDenyDeleteRule);
+            group(^{ [c setValue: b forKey: @"owner"]; });
+            saveAll();
+            group(^{ [context deleteObject: b]; });
+            group(^{ [c setValue: nil forKey: @"owner"]; });
+            for (int undone = 0; undone < 2; undone++) {
+                undo();
+                CHECK(![b isDeleted] && [c valueForKey: @"owner"] == b && [[b valueForKey: @"items"] containsObject: c]);
+            }
+            CHECK(![manager canUndo]);
+            redo();
+            CHECK(([b isDeleted] || [b managedObjectContext] == nil) && [c valueForKey: @"owner"] == b);
+            redo();
+            CHECK([c valueForKey: @"owner"] == nil && ![manager canRedo]);
+        }
+
+        for (int i = 0; i < 8; i++)
+            [[NSFileManager defaultManager] removeItemAtPath: [NSTemporaryDirectory() stringByAppendingPathComponent:
+                [NSString stringWithFormat: @"cd-undo-rel-%d-%d.sqlite", getpid(), i]] error: NULL];
     }
     if (!failures)
         printf("PASS\n");

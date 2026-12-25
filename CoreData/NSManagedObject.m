@@ -612,7 +612,7 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
         // All sides are one undo step, also with a manager that has no open group.
         NSUndoManager *undoManager = [_context undoManager];
         BOOL ownGroup = [undoManager groupingLevel] == 0 && ![undoManager groupsByEvent] &&
-            [undoManager isUndoRegistrationEnabled] && ![oldIDs isEqualToSet:newIDs];
+            [undoManager isUndoRegistrationEnabled];
         if (ownGroup)
             [undoManager beginUndoGrouping];
         [self willChangeValueForKey:propertyName];
@@ -626,6 +626,10 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
                 BOOL added = [newIDs containsObject:targetID];
                 NSManagedObject *target = [_context objectWithID:targetID];
                 id oldInverse = [target primitiveValueForKey:inverseName];
+                // An object whose side stays as it is is not touched: setting the same value changes this one only.
+                if ([inverse isToMany] ? [oldInverse containsObject:[self objectID]] == added
+                                       : (oldInverse == [self objectID]) == added)
+                    continue;
                 if (added && ![inverse isToMany] && oldInverse && oldInverse != [self objectID]) {
                     NSManagedObject *oldOwner = [_context objectWithID:oldInverse];
                     id oldOwnerValue = [oldOwner primitiveValueForKey:propertyName];
