@@ -28,6 +28,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSMutableDictionary *_properties;
     NSMutableDictionary *_subentities;
     NSArray *_subentityOrder;
+    NSArray *_indexes;
     NSEntityDescription *_superentity;
     NSDictionary *_userInfo;
     id _versionHashModifier;
@@ -52,6 +53,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSArray *) properties;
 - (NSArray *) subentities;
 - (NSDictionary *) userInfo;
+
+// The indexes of the entity, as NSFetchIndexDescriptions; they are recorded, the stores do not use them.
+- (NSArray *) indexes;
+- (void) setIndexes: (NSArray *) value;
 
 - (NSData *) versionHash;
 - (NSString *) versionHashModifier;

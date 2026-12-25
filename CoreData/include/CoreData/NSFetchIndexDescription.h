@@ -28,8 +28,9 @@ typedef NS_ENUM(NSUInteger, NSFetchIndexElementType) {
 };
 
 // One property (or expression) of a fetch index.
-@interface NSFetchIndexElementDescription : NSObject <NSCopying> {
+@interface NSFetchIndexElementDescription : NSObject <NSCoding, NSCopying> {
     NSPropertyDescription *_property;
+    NSString *_propertyName; // of a decoded element, until its entity binds the property
     NSFetchIndexElementType _collationType;
     BOOL _ascending;
 }
@@ -45,7 +46,7 @@ typedef NS_ENUM(NSUInteger, NSFetchIndexElementType) {
 @end
 
 // An index of an entity, which speeds up fetches in stores that support it.
-@interface NSFetchIndexDescription : NSObject <NSCopying> {
+@interface NSFetchIndexDescription : NSObject <NSCoding, NSCopying> {
     NSString *_name;
     NSArray *_elements;
     NSPredicate *_partialIndexPredicate;
