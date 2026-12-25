@@ -5,6 +5,7 @@
 #import <CoreData/NSBatchDeleteRequest.h>
 #import <CoreData/NSBatchInsertRequest.h>
 #import <CoreData/NSBatchUpdateRequest.h>
+#import <CoreData/NSCoreDataAdditions.h>
 #import <CoreData/NSEntityDescription.h>
 #import <CoreData/NSEntityMapping.h>
 #import <CoreData/NSExpressionDescription.h>
