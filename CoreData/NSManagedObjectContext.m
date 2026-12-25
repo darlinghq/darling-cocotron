@@ -79,6 +79,8 @@ NSString *const NSInvalidatedObjectIDsKey = @"invalidated_objectIDs";
 
 @interface NSAtomicStore (private)
 - (void) _uniqueObjectID: (NSManagedObjectID *) objectID;
+- (id) _stateOfObjectID: (NSManagedObjectID *) objectID;
+- (void) _restoreState: (id) state ofObjectID: (NSManagedObjectID *) objectID;
 @end
 
 // The queues of the queue-based contexts (NSPrivateQueueConcurrencyType and NSMainQueueConcurrencyType) are
@@ -2383,6 +2385,8 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
                 success = NO;
             }
         }
+        // what the atomic stores had of the objects written, to put back if the save fails, and the stores that wrote
+        NSMutableArray *journal = [NSMutableArray array], *written = [NSMutableArray array];
         if (success) for (NSAtomicStore *store in [_storeCoordinator persistentStores]) {
             NSMutableSet *storeInserted = [NSMutableSet set], *storeUpdated = [NSMutableSet set], *storeDeleted = [NSMutableSet set];
             for (NSManagedObject *object in inserted) if ([[object objectID] persistentStore] == store) [storeInserted addObject:object];
@@ -2403,6 +2407,13 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
             if ([store isKindOfClass:[NSSQLitePersistentStore class]]) {
                 success = [(NSSQLitePersistentStore *)store _commitInserted:storeInserted updated:storeUpdated deleted:storeDeleted error:error];
             } else {
+                NSMutableSet *touched = [NSMutableSet setWithSet:storeInserted];
+                [touched unionSet:storeUpdated];
+                [touched unionSet:storeDeleted];
+                for (NSManagedObject *object in touched) {
+                    NSManagedObjectID *objectID = [object objectID];
+                    [journal addObject:[NSArray arrayWithObjects:store, objectID, [store _stateOfObjectID:objectID], nil]];
+                }
                 for (NSManagedObject *object in storeDeleted) {
                     NSAtomicStoreCacheNode *node = [store cacheNodeForObjectID:[object objectID]];
                     // one that another context removed is deleted already
@@ -2419,8 +2430,16 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
                     [store updateCacheNode:[store cacheNodeForObjectID:[object objectID]] fromManagedObject:object];
                 for (NSManagedObject *object in storeUpdated) if (![storeDeleted containsObject:object]) [store updateCacheNode:[store cacheNodeForObjectID:[object objectID]] fromManagedObject:object];
                 success = [store save:error];
+                if (success) [written addObject:store];
             }
             if (!success) break;
+        }
+        if (!success) {
+            for (NSArray *entry in [journal reverseObjectEnumerator])
+                [[entry objectAtIndex:0] _restoreState:[entry objectAtIndex:2] ofObjectID:[entry objectAtIndex:1]];
+            // a store that wrote before another one refused writes what it had again
+            for (NSAtomicStore *store in written)
+                [store save:NULL];
         }
         if (success) {
             for (NSManagedObject *object in _registeredObjects) {

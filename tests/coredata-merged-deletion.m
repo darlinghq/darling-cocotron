@@ -282,6 +282,39 @@ static void reinserted(NSString *type, BOOL ownDeletion) {
     [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
 }
 
+// a save that the XML store cannot write (there is a directory where its file goes) leaves the store as it was
+static void failedSave(void) {
+    NSURL *url = [NSURL fileURLWithPath: [NSTemporaryDirectory() stringByAppendingPathComponent:
+        [NSString stringWithFormat: @"cd-failed-save-%d", getpid()]]];
+    NSFileManager *files = [NSFileManager defaultManager];
+    [files removeItemAtURL: url error: NULL];
+    NSPersistentStoreCoordinator *coordinator = coordinatorFor(NSXMLStoreType, url);
+    NSManagedObjectContext *context = contextOn(coordinator);
+    NSManagedObject *kept = insert(context, @"kept"), *doomed = insert(context, @"doomed");
+    CHECK(save(context, "setup"));
+    CHECK([files removeItemAtURL: url error: NULL]);
+    CHECK([files createDirectoryAtPath: [url path] withIntermediateDirectories: NO attributes: nil error: NULL]);
+    insert(context, @"abandoned");
+    CHECK(!save(context, NULL));
+    [context rollback];
+    [kept setValue: @"abandoned change" forKey: @"name"];
+    CHECK(!save(context, NULL));
+    [context rollback];
+    [context deleteObject: doomed];
+    CHECK(!save(context, NULL));
+    [context rollback];
+    CHECK([files removeItemAtURL: url error: NULL]);
+    NSFetchRequest *request = [NSFetchRequest fetchRequestWithEntityName: @"Note"];
+    [request setSortDescriptors: @[[NSSortDescriptor sortDescriptorWithKey: @"name" ascending: YES]]];
+    NSArray *held = [[contextOn(coordinator) executeFetchRequest: request error: NULL] valueForKey: @"name"];
+    printf("OPEN after failed saves the store holds %s\n", [[held componentsJoinedByString: @","] UTF8String]);
+    CHECK([held isEqual: (@[@"doomed", @"kept"])]);
+    insert(context, @"good");
+    CHECK(save(context, "save after the failed ones"));
+    CHECK([storedNames(coordinator, NSXMLStoreType, url) isEqual: (@[@"doomed", @"good", @"kept"])]);
+    [files removeItemAtURL: url error: NULL];
+}
+
 // an update of what another context deleted and saved, without a merge: the error policy refuses it in every store;
 // with the overwrite policy an atomic store writes the object again, Darling's SQLite store has no such policy
 static void updateOfDeleted(NSString *type, BOOL overwrite) {
@@ -318,6 +351,7 @@ int main(void) {
         throughAChild(YES);
         throughAChild(NO);
         threeLevels();
+        failedSave();
         for (NSString *type in @[NSSQLiteStoreType, NSXMLStoreType, NSInMemoryStoreType]) {
             takeBack(@"rollback", type);
             takeBack(@"refresh", type);

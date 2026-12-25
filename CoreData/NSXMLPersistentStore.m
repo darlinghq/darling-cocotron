@@ -20,6 +20,13 @@
    - binary data??
  */
 
+#import <CoreData/CoreDataErrors.h>
+
+@interface NSAtomicStore (DarlingSaveState)
+- (id) _stateOfObjectID: (NSManagedObjectID *) objectID;
+- (void) _restoreState: (id) state ofObjectID: (NSManagedObjectID *) objectID;
+@end
+
 @implementation NSXMLPersistentStore
 
 + (NSDictionary *) metadataForPersistentStoreWithURL: (NSURL *) url
@@ -393,7 +400,11 @@
 
     NSData *data = [_document XMLData];
 
-    return [data writeToURL: [self URL] atomically: YES];
+    if ([data writeToURL: [self URL] atomically: YES])
+        return YES;
+    if (error != NULL)
+        *error = [NSError errorWithDomain: NSCocoaErrorDomain code: NSPersistentStoreSaveError userInfo: nil];
+    return NO;
 }
 
 - (NSXMLElement *) entityElementForObjectID: (NSManagedObjectID *) objectID {
@@ -676,6 +687,32 @@
 
         // Should really be maintaining our own set for this
         [_cacheNodes removeObject: node];
+    }
+}
+
+// Also the object's element: a copy, as an update replaces what is in it.
+- (id) _stateOfObjectID: (NSManagedObjectID *) objectID {
+    NSXMLElement *element = [[[self entityElementForObjectID: objectID] copy] autorelease];
+
+    return [NSArray arrayWithObjects: [super _stateOfObjectID: objectID], element, nil];
+}
+
+- (void) _restoreState: (id) state ofObjectID: (NSManagedObjectID *) objectID {
+    [super _restoreState: [state objectAtIndex: 0] ofObjectID: objectID];
+
+    id reference = [self referenceObjectForObjectID: objectID];
+    NSXMLElement *current = [_referenceToElement objectForKey: reference];
+
+    if (current != nil) {
+        NSUInteger index = [[[self databaseElement] children] indexOfObjectIdenticalTo: current];
+        if (index != NSNotFound)
+            [[self databaseElement] removeChildAtIndex: index];
+        [_referenceToElement removeObjectForKey: reference];
+    }
+    if ([state count] > 1) {
+        NSXMLElement *element = [state objectAtIndex: 1];
+        [[self databaseElement] addChild: element];
+        [_referenceToElement setObject: element forKey: reference];
     }
 }
 
