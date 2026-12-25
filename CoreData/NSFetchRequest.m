@@ -32,6 +32,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <string.h>
 #import <Foundation/NSRaise.h>
 #import <Foundation/NSString.h>
+#import <Foundation/NSLegacyIvarAccess.h>
 
 /* Keyed flags observed in macOS 26.7.3 archives of ordinary fetch requests. */
 enum {
@@ -198,8 +199,8 @@ static NSString *nameOfProperty(id property) {
 
 // The rows of a dictionary result for the matching objects, nil when propertiesToFetch names something else.
 - (NSArray *) _dictionaryRowsForObjects: (NSArray *) objects {
-    NSArray *properties = _propertiesToFetch;
-    NSArray *grouping = [_propertiesToGroupBy count] ? _propertiesToGroupBy : nil;
+    NSArray *properties = NS_EXTRA(NSFetchRequest, self)->_propertiesToFetch;
+    NSArray *grouping = [NS_EXTRA(NSFetchRequest, self)->_propertiesToGroupBy count] ? NS_EXTRA(NSFetchRequest, self)->_propertiesToGroupBy : nil;
 
     if (properties == nil)
         // Without propertiesToFetch every attribute is fetched, or what the rows are grouped by.
@@ -250,8 +251,8 @@ static NSString *nameOfProperty(id property) {
     NSArray *columns = grouping != nil ? [properties arrayByAddingObjectsFromArray: grouping] : nil;
 
     for (NSArray *group in groups) {
-        if (grouping != nil && _havingPredicate != nil
-                && ![resolveAggregatesOfPredicate(_havingPredicate, group, columns) evaluateWithObject: [group objectAtIndex: 0]])
+        if (grouping != nil && NS_EXTRA(NSFetchRequest, self)->_havingPredicate != nil
+                && ![resolveAggregatesOfPredicate(NS_EXTRA(NSFetchRequest, self)->_havingPredicate, group, columns) evaluateWithObject: [group objectAtIndex: 0]])
             continue;
         NSMutableDictionary *row = [NSMutableDictionary dictionaryWithCapacity: [properties count]];
 
@@ -308,8 +309,8 @@ static NSString *nameOfProperty(id property) {
 
     _predicate = [[coder decodeObjectForKey: @"NSPredicate"] retain];
     _sortDescriptors = [[coder decodeObjectForKey: @"NSSortDescriptors"] copy];
-    _propertiesToFetch = [[coder decodeObjectForKey: @"NSValuesToFetch"] copy];
-    _relationshipKeyPathsForPrefetching =
+    NS_EXTRA(NSFetchRequest, self)->_propertiesToFetch = [[coder decodeObjectForKey: @"NSValuesToFetch"] copy];
+    NS_EXTRA(NSFetchRequest, self)->_relationshipKeyPathsForPrefetching =
             [[coder decodeObjectForKey: @"NSRelationshipKeyPathsForPrefetching"] copy];
 
     _fetchLimit = [coder decodeIntegerForKey: @"NSFetchLimit"];
@@ -317,9 +318,9 @@ static NSString *nameOfProperty(id property) {
     _fetchOffset = [coder decodeIntegerForKey: @"NSFetchOffset"];
     _resultType = [coder decodeIntegerForKey: @"NSResultType"];
     // the keys macOS archives these under are not documented
-    _propertiesToGroupBy = [[coder decodeObjectForKey: @"DarlingPropertiesToGroupBy"] copy];
-    _havingPredicate = [[coder decodeObjectForKey: @"DarlingHavingPredicate"] retain];
-    _shouldRefreshRefetchedObjects = [coder decodeBoolForKey: @"DarlingShouldRefreshRefetchedObjects"];
+    NS_EXTRA(NSFetchRequest, self)->_propertiesToGroupBy = [[coder decodeObjectForKey: @"DarlingPropertiesToGroupBy"] copy];
+    NS_EXTRA(NSFetchRequest, self)->_havingPredicate = [[coder decodeObjectForKey: @"DarlingHavingPredicate"] retain];
+    NS_EXTRA(NSFetchRequest, self)->_shouldRefreshRefetchedObjects = [coder decodeBoolForKey: @"DarlingShouldRefreshRefetchedObjects"];
 
     if ([coder decodeBoolForKey: @"NSHasFetchRequestFlags"]) {
         int flags = [coder decodeIntForKey: @"NSFetchRequestFlags"];
@@ -340,16 +341,16 @@ static NSString *nameOfProperty(id property) {
     [coder encodeObject: (_entity ? (id) _entity : _entityName) forKey: @"NSEntity"];
     [coder encodeObject: _predicate forKey: @"NSPredicate"];
     [coder encodeObject: _sortDescriptors forKey: @"NSSortDescriptors"];
-    [coder encodeObject: _propertiesToFetch forKey: @"NSValuesToFetch"];
-    [coder encodeObject: _relationshipKeyPathsForPrefetching forKey: @"NSRelationshipKeyPathsForPrefetching"];
+    [coder encodeObject: NS_EXTRA(NSFetchRequest, self)->_propertiesToFetch forKey: @"NSValuesToFetch"];
+    [coder encodeObject: NS_EXTRA(NSFetchRequest, self)->_relationshipKeyPathsForPrefetching forKey: @"NSRelationshipKeyPathsForPrefetching"];
 
     [coder encodeInteger: _fetchLimit forKey: @"NSFetchLimit"];
     [coder encodeInteger: _fetchBatchSize forKey: @"NSBatchSize"];
     [coder encodeInteger: _fetchOffset forKey: @"NSFetchOffset"];
     [coder encodeInteger: _resultType forKey: @"NSResultType"];
-    [coder encodeObject: _propertiesToGroupBy forKey: @"DarlingPropertiesToGroupBy"];
-    [coder encodeObject: _havingPredicate forKey: @"DarlingHavingPredicate"];
-    [coder encodeBool: _shouldRefreshRefetchedObjects forKey: @"DarlingShouldRefreshRefetchedObjects"];
+    [coder encodeObject: NS_EXTRA(NSFetchRequest, self)->_propertiesToGroupBy forKey: @"DarlingPropertiesToGroupBy"];
+    [coder encodeObject: NS_EXTRA(NSFetchRequest, self)->_havingPredicate forKey: @"DarlingHavingPredicate"];
+    [coder encodeBool: NS_EXTRA(NSFetchRequest, self)->_shouldRefreshRefetchedObjects forKey: @"DarlingShouldRefreshRefetchedObjects"];
 
     int flags = (_returnsDistinctResults ? FetchRequestDistinctResults : 0) |
             (_includesSubentities ? FetchRequestIncludesSubentities : 0) |
@@ -362,17 +363,18 @@ static NSString *nameOfProperty(id property) {
 
 - copyWithZone: (NSZone *) zone {
     NSFetchRequest *result = NSCopyObject(self, 0, zone);
+    NS_EXTRA_COPY(NSFetchRequest, result, self);
 
     result->_entityName = [_entityName copy];
     result->_entity = [_entity retain];
     result->_predicate = [_predicate copy];
     result->_sortDescriptors = [_sortDescriptors copy];
     result->_affectedStores = [_affectedStores copy];
-    result->_propertiesToFetch = [_propertiesToFetch copy];
-    result->_relationshipKeyPathsForPrefetching =
-            [_relationshipKeyPathsForPrefetching copy];
-    result->_propertiesToGroupBy = [_propertiesToGroupBy copy];
-    result->_havingPredicate = [_havingPredicate copy];
+    NS_EXTRA(NSFetchRequest, result)->_propertiesToFetch = [NS_EXTRA(NSFetchRequest, self)->_propertiesToFetch copy];
+    NS_EXTRA(NSFetchRequest, result)->_relationshipKeyPathsForPrefetching =
+            [NS_EXTRA(NSFetchRequest, self)->_relationshipKeyPathsForPrefetching copy];
+    NS_EXTRA(NSFetchRequest, result)->_propertiesToGroupBy = [NS_EXTRA(NSFetchRequest, self)->_propertiesToGroupBy copy];
+    NS_EXTRA(NSFetchRequest, result)->_havingPredicate = [NS_EXTRA(NSFetchRequest, self)->_havingPredicate copy];
 
     return result;
 }
@@ -382,10 +384,11 @@ static NSString *nameOfProperty(id property) {
     [_entity release];
     [_predicate release];
     [_sortDescriptors release];
-    [_propertiesToFetch release];
-    [_relationshipKeyPathsForPrefetching release];
-    [_propertiesToGroupBy release];
-    [_havingPredicate release];
+    [NS_EXTRA(NSFetchRequest, self)->_propertiesToFetch release];
+    [NS_EXTRA(NSFetchRequest, self)->_relationshipKeyPathsForPrefetching release];
+    [NS_EXTRA(NSFetchRequest, self)->_propertiesToGroupBy release];
+    [NS_EXTRA(NSFetchRequest, self)->_havingPredicate release];
+    NS_EXTRA_FREE(NSFetchRequest, self);
     [super dealloc];
 }
 
@@ -455,11 +458,11 @@ static NSString *nameOfProperty(id property) {
 }
 
 - (NSArray *) propertiesToFetch {
-    return _propertiesToFetch;
+    return NS_EXTRA(NSFetchRequest, self)->_propertiesToFetch;
 }
 
 - (NSArray *) relationshipKeyPathsForPrefetching {
-    return _relationshipKeyPathsForPrefetching;
+    return NS_EXTRA(NSFetchRequest, self)->_relationshipKeyPathsForPrefetching;
 }
 
 - (void) setResultType: (NSFetchRequestResultType) type {
@@ -518,42 +521,42 @@ static NSString *nameOfProperty(id property) {
 
 - (void) setPropertiesToFetch: (NSArray *) value {
     value = [value copy];
-    [_propertiesToFetch release];
-    _propertiesToFetch = value;
+    [NS_EXTRA(NSFetchRequest, self)->_propertiesToFetch release];
+    NS_EXTRA(NSFetchRequest, self)->_propertiesToFetch = value;
 }
 
 - (void) setRelationshipKeyPathsForPrefetching: (NSArray *) value {
     value = [value copy];
-    [_relationshipKeyPathsForPrefetching release];
-    _relationshipKeyPathsForPrefetching = value;
+    [NS_EXTRA(NSFetchRequest, self)->_relationshipKeyPathsForPrefetching release];
+    NS_EXTRA(NSFetchRequest, self)->_relationshipKeyPathsForPrefetching = value;
 }
 
 - (NSArray *) propertiesToGroupBy {
-    return _propertiesToGroupBy;
+    return NS_EXTRA(NSFetchRequest, self)->_propertiesToGroupBy;
 }
 
 - (void) setPropertiesToGroupBy: (NSArray *) value {
     value = [value copy];
-    [_propertiesToGroupBy release];
-    _propertiesToGroupBy = value;
+    [NS_EXTRA(NSFetchRequest, self)->_propertiesToGroupBy release];
+    NS_EXTRA(NSFetchRequest, self)->_propertiesToGroupBy = value;
 }
 
 - (NSPredicate *) havingPredicate {
-    return _havingPredicate;
+    return NS_EXTRA(NSFetchRequest, self)->_havingPredicate;
 }
 
 - (void) setHavingPredicate: (NSPredicate *) value {
     value = [value retain];
-    [_havingPredicate release];
-    _havingPredicate = value;
+    [NS_EXTRA(NSFetchRequest, self)->_havingPredicate release];
+    NS_EXTRA(NSFetchRequest, self)->_havingPredicate = value;
 }
 
 - (BOOL) shouldRefreshRefetchedObjects {
-    return _shouldRefreshRefetchedObjects;
+    return NS_EXTRA(NSFetchRequest, self)->_shouldRefreshRefetchedObjects;
 }
 
 - (void) setShouldRefreshRefetchedObjects: (BOOL) value {
-    _shouldRefreshRefetchedObjects = value;
+    NS_EXTRA(NSFetchRequest, self)->_shouldRefreshRefetchedObjects = value;
 }
 
 - (NSArray *) execute: (NSError **) error {
