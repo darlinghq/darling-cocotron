@@ -42,6 +42,21 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _entity = entity;
 }
 
+- (void)_takeValuesFrom:(NSPropertyDescription *)source {
+    _optional = source->_optional;
+    _optionalWasSet = source->_optionalWasSet;
+    _transient = source->_transient;
+    [source->_userInfo retain];
+    [_userInfo release];
+    _userInfo = source->_userInfo;
+    [source->_validationPredicates retain];
+    [_validationPredicates release];
+    _validationPredicates = source->_validationPredicates;
+    [source->_validationWarnings retain];
+    [_validationWarnings release];
+    _validationWarnings = source->_validationWarnings;
+}
+
 - (void)_checkMutable {
     if ([_entity _hasBeenInstantiated])
         [NSException raise:NSInvalidArgumentException format:@"The managed object model is in use."];
@@ -88,11 +103,22 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     if (![object isKindOfClass: [NSPropertyDescription class]])
         return NO;
     NSPropertyDescription *property = (NSPropertyDescription *) object;
-    if ((_entity == [property entity]) &&
-        [_propertyName isEqualToString: [property name]])
-        return YES;
-    else
+    if (![_propertyName isEqualToString: [property name]])
         return NO;
+    if (_entity == [property entity])
+        return YES;
+    // As on macOS, the copy a sub-entity holds equals the property it was copied from.
+    for (NSEntityDescription *entity = [_entity superentity]; entity; entity = [entity superentity])
+        if (entity == [property entity])
+            return YES;
+    for (NSEntityDescription *entity = [[property entity] superentity]; entity; entity = [entity superentity])
+        if (entity == _entity)
+            return YES;
+    return NO;
+}
+
+- (NSUInteger) hash {
+    return [_propertyName hash];
 }
 
 - (id) copyWithZone: (NSZone *) zone {

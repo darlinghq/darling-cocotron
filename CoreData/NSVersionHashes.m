@@ -7,6 +7,7 @@
 #import <CoreData/NSRelationshipDescription.h>
 #import <CoreData/NSManagedObjectModel.h>
 #import <CoreData/NSPersistentStoreCoordinator.h>
+#import "NSEntityDescription-Private.h"
 #include <CommonCrypto/CommonDigest.h>
 
 // Version hashes identify the parts of a model that decide whether a store fits it. As documented they cover the
@@ -60,7 +61,8 @@ static NSData *digest(id propertyList) {
 
 - (NSData *) versionHash {
     NSMutableArray *properties = [NSMutableArray array];
-    NSDictionary *byName = [self propertiesByName];
+    // Inherited properties are the superentity's to hash: stores written before there were copies still fit.
+    NSDictionary *byName = [self _ownPropertiesByName];
     for (NSString *name in [[byName allKeys] sortedArrayUsingSelector: @selector(compare:)])
         [properties addObject: [[byName objectForKey: name] versionHash]];
     NSArray *parts = [NSArray arrayWithObjects: [self name] ?: @"", [NSNumber numberWithBool: [self isAbstract]],

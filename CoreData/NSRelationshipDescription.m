@@ -60,6 +60,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [super dealloc];
 }
 
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [self _encodePropertyWithCoder: coder];
+    [coder encodeInt: _deleteRule forKey: @"NSDeleteRule"];
+    [coder encodeObject: _destinationEntity forKey: @"NSDestinationEntity"];
+    [coder encodeObject: _inverseRelationship forKey: @"NSInverseRelationship"];
+    [coder encodeInt: _maxCount forKey: @"NSMaxCount"];
+    [coder encodeInt: _minCount forKey: @"NSMinCount"];
+    [coder encodeObject: _destinationEntityName forKey: @"_NSDestinationEntityName"];
+    [coder encodeObject: _inverseRelationshipName forKey: @"_NSInverseRelationshipName"];
+}
+
 - (id) copyWithZone: (NSZone *) zone {
     NSRelationshipDescription *copy = [super copyWithZone: zone];
     if (copy) {
@@ -72,6 +83,23 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         copy->_inverseRelationshipName = [_inverseRelationshipName copyWithZone: zone];
     }
     return copy;
+}
+
+// The copy keeps the inverse of the original, whose own inverse stays the original (as on macOS).
+- (void)_takeValuesFrom:(NSPropertyDescription *)property {
+    [super _takeValuesFrom: property];
+    NSRelationshipDescription *source = (NSRelationshipDescription *) property;
+    _deleteRule = source->_deleteRule;
+    _destinationEntity = source->_destinationEntity;
+    _inverseRelationship = source->_inverseRelationship;
+    _maxCount = source->_maxCount;
+    _minCount = source->_minCount;
+    [source->_destinationEntityName retain];
+    [_destinationEntityName release];
+    _destinationEntityName = source->_destinationEntityName;
+    [source->_inverseRelationshipName retain];
+    [_inverseRelationshipName release];
+    _inverseRelationshipName = source->_inverseRelationshipName;
 }
 
 - (NSString *) _destinationEntityName {

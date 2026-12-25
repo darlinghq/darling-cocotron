@@ -26,6 +26,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSString *_name;
     NSManagedObjectModel *_model;
     NSMutableDictionary *_properties;
+    NSMutableSet *_inheritedNames;
     NSMutableDictionary *_subentities;
     NSArray *_subentityOrder;
     NSArray *_indexes;

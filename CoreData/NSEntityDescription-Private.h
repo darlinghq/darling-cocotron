@@ -13,4 +13,8 @@
 - (void)_setInUse;
 - (void)_renameProperty:(NSPropertyDescription *)property from:(NSString *)oldName to:(NSString *)newName;
 - (void)_prepareAccessors;
+// The properties this entity declares itself; -propertiesByName has copies of the superentities' ones too.
+- (NSDictionary *) _ownPropertiesByName;
+// Brings those copies, here and in the sub-entities, up to date.
+- (void) _inheritProperties;
 @end
