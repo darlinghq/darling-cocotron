@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSEntityDescription-Private.h"
 #import <CoreData/NSAttributeDescription.h>
+#import <CoreData/NSFetchIndexDescription.h>
 #import <CoreData/NSManagedObject.h>
 #import <CoreData/NSManagedObjectContext.h>
 #import <CoreData/NSManagedObjectModel.h>
@@ -33,6 +34,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <objc/objc-class.h>
 #import <stdint.h>
 #import <string.h>
+
+@interface NSFetchIndexElementDescription (EntityOwner)
+- (void) _setProperty: (NSPropertyDescription *) property;
+@end
 
 @implementation NSEntityDescription
 
@@ -153,7 +158,11 @@ static BOOL isGeneratedManagedAccessor(IMP implementation) {
 
 - (void)_prepareAccessors {
     Class managedClass = NSClassFromString([self managedObjectClassName]);
-    if (!managedClass || ![managedClass isSubclassOfClass:[NSManagedObject class]])
+    // A class that is not there (a model compiled for Swift names its classes by module) gets plain
+    // NSManagedObjects, as -[NSManagedObject initWithObjectID:managedObjectContext:] makes them.
+    if (!managedClass)
+        managedClass = [NSManagedObject class];
+    if (![managedClass isSubclassOfClass:[NSManagedObject class]])
         [NSException raise:NSInvalidArgumentException format:@"The managed class must exist and inherit NSManagedObject."];
     @synchronized(managedClass) {
         for (NSPropertyDescription *property in [self properties]) {
@@ -210,6 +219,21 @@ static BOOL isGeneratedManagedAccessor(IMP implementation) {
     }
 }
 
+- (NSArray *) indexes {
+    // a decoded element names its property; bound here, when the whole model graph exists
+    for (NSFetchIndexDescription *index in _indexes)
+        for (NSFetchIndexElementDescription *element in [index elements])
+            if ([element property] == nil)
+                [element _setProperty: [[self propertiesByName] objectForKey: [element propertyName]]];
+    return _indexes != nil ? _indexes : [NSArray array];
+}
+
+- (void) setIndexes: (NSArray *) value {
+    value = [value copy];
+    [_indexes release];
+    _indexes = value;
+}
+
 - initWithCoder: (NSCoder *) coder {
     if (![coder allowsKeyedCoding]) {
         [NSException raise: NSInvalidArgumentException
@@ -229,6 +253,8 @@ static BOOL isGeneratedManagedAccessor(IMP implementation) {
             [[coder decodeObjectForKey: @"NSVersionHashModifier"] retain];
     _isAbstract = [coder decodeBoolForKey: @"NSIsAbstract"];
 
+    _indexes = [[coder decodeObjectForKey: @"NSFetchIndexDescriptions"] retain];
+
     _selectorPropertyMap = [[NSMutableDictionary alloc] init];
 
     _hasBeenInstantiated = NO;
@@ -242,6 +268,7 @@ static BOOL isGeneratedManagedAccessor(IMP implementation) {
     [_properties release];
     [_subentities release];
     [_subentityOrder release];
+    [_indexes release];
     [_userInfo release];
     [_versionHashModifier release];
     [_selectorPropertyMap release];
@@ -261,6 +288,7 @@ static BOOL isGeneratedManagedAccessor(IMP implementation) {
     [coder encodeObject: _userInfo forKey: @"NSUserInfo"];
     [coder encodeObject: _versionHashModifier forKey: @"NSVersionHashModifier"];
     [coder encodeBool: _isAbstract forKey: @"NSIsAbstract"];
+    [coder encodeObject: _indexes forKey: @"NSFetchIndexDescriptions"];
 }
 
 - copyWithZone: (NSZone *) zone {
@@ -283,6 +311,24 @@ static BOOL isGeneratedManagedAccessor(IMP implementation) {
             [copy->_properties setObject: propCopy forKey: key];
             [propCopy release];
         }
+    }
+    if (_indexes != nil) { // nil stays nil: an archive tells an entity without indexes from one with an empty list
+        NSMutableArray *indexes = [NSMutableArray array];
+        for (NSFetchIndexDescription *index in _indexes) {
+            NSFetchIndexDescription *indexCopy = [[index copy] autorelease];
+            NSMutableArray *elements = [NSMutableArray array];
+            for (NSFetchIndexElementDescription *element in [index elements]) {
+                NSFetchIndexElementDescription *elementCopy = [[element copy] autorelease];
+                // an inherited property is not in _properties: the element keeps it
+                NSPropertyDescription *property = [copy->_properties objectForKey: [element propertyName]];
+                if (property != nil)
+                    [elementCopy _setProperty: property];
+                [elements addObject: elementCopy];
+            }
+            [indexCopy setElements: elements];
+            [indexes addObject: indexCopy];
+        }
+        [copy setIndexes: indexes];
     }
     return copy;
 }

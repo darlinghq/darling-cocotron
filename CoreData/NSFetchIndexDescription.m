@@ -20,6 +20,7 @@
 #import <CoreData/NSFetchIndexDescription.h>
 #import <CoreData/NSPropertyDescription.h>
 #import <Foundation/NSArray.h>
+#import <Foundation/NSCoder.h>
 #import <Foundation/NSPredicate.h>
 #import <Foundation/NSString.h>
 
@@ -40,18 +41,42 @@
 }
 
 - (NSString *) propertyName {
-    return [_property name];
+    return _property != nil ? [_property name] : _propertyName;
+}
+
+- (void) _setProperty: (NSPropertyDescription *) property {
+    [property retain];
+    [_property release];
+    _property = property;
+}
+
+// The keys of a compiled model.
+- (instancetype) initWithCoder: (NSCoder *) coder {
+    if ((self = [super init]) != nil) {
+        _propertyName = [[coder decodeObjectForKey: @"NSPropertyName"] copy];
+        _collationType = [coder decodeIntegerForKey: @"NSFetchIndexElementType"];
+        _ascending = [coder decodeBoolForKey: @"NSAscending"];
+    }
+    return self;
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [coder encodeObject: [self propertyName] forKey: @"NSPropertyName"];
+    [coder encodeInteger: _collationType forKey: @"NSFetchIndexElementType"];
+    [coder encodeBool: _ascending forKey: @"NSAscending"];
 }
 
 - (id) copyWithZone: (NSZone *) zone {
     NSFetchIndexElementDescription *copy = [[[self class] allocWithZone: zone]
             initWithProperty: _property collationType: _collationType];
+    copy->_propertyName = [_propertyName copy];
     copy->_ascending = _ascending;
     return copy;
 }
 
 - (void) dealloc {
     [_property release];
+    [_propertyName release];
     [super dealloc];
 }
 
@@ -73,6 +98,19 @@
 
 - (NSEntityDescription *) entity {
     return [[[_elements firstObject] property] entity];
+}
+
+- (instancetype) initWithCoder: (NSCoder *) coder {
+    if ((self = [self initWithName: [coder decodeObjectForKey: @"NSIndexName"]
+                          elements: [coder decodeObjectForKey: @"NSIndexElements"]]) != nil)
+        _partialIndexPredicate = [[coder decodeObjectForKey: @"NSPartialIndexPredicate"] copy];
+    return self;
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [coder encodeObject: _name forKey: @"NSIndexName"];
+    [coder encodeObject: _elements forKey: @"NSIndexElements"];
+    [coder encodeObject: _partialIndexPredicate forKey: @"NSPartialIndexPredicate"];
 }
 
 - (id) copyWithZone: (NSZone *) zone {
