@@ -197,7 +197,30 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
 - (BOOL) _isValidatingSave;
 @end
 
+struct _NSManagedObjectState {
+    NSMutableArray *droppedReferences;
+    NSMutableDictionary *eventValues; // what the persistent properties changed in this event held before
+    NSUInteger eventGeneration;       // the event eventValues belongs to
+    NSMutableDictionary *nextEventValues; // changes made while that event is being reported
+    NSSnapshotEventType snapshotEvents; // to be told by -awakeFromSnapshotEvents:
+    BOOL wasSaved;
+    BOOL awaitsInsert; // made without a context: each insertObject: sends awakeFromInsert (macOS 26.7.3)
+    NSCountedSet *openPairs; // relationships between willChange and didChange, once per open pair
+    NSMutableDictionary *primitiveBefore; // what one of them held before its first primitive set
+    BOOL asCreated;                        // the committed values are still the ones read when the object was made
+    NSMutableSet *accessedRelationships;   // and these have been read again since
+};
+
 @implementation NSManagedObject
+
++ (id) allocWithZone: (NSZone *) zone {
+    NSManagedObject *instance = [super allocWithZone: zone];
+    if (instance != nil && (instance->_state = calloc(1, sizeof(*instance->_state))) == NULL) {
+        [instance release];
+        return nil;
+    }
+    return instance;
+}
 
 + (NSEntityDescription *)entity {
     return [NSManagedObjectModel _entityForManagedClass:self];
@@ -254,7 +277,7 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
         [self _readValuesAndVersion];
         // in a child context the values say themselves what of them is still to be read
         if ([context parentContext] == nil)
-            _asCreated = YES;
+            _state->asCreated = YES;
     }
     return self;
 }
@@ -288,23 +311,24 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
     if (context != nil)
         [self awakeFromInsert];
     else
-        _awaitsInsert = YES;
+        _state->awaitsInsert = YES;
 
     return self;
 }
 
 - (void) dealloc {
-    _asCreated = NO; // the context may be gone
+    _state->asCreated = NO; // the context may be gone
     [self didTurnIntoFault];
 
     [_objectID release];
     [_changedValues release];
-    [_openPairs release];
-    [_primitiveBefore release];
-    [_droppedReferences release];
-    [_accessedRelationships release];
+    [_state->openPairs release];
+    [_state->primitiveBefore release];
+    [_state->droppedReferences release];
+    [_state->accessedRelationships release];
     [self _dropEventValues];
     [_committedValues release];
+    free(_state);
     [super dealloc];
 }
 
@@ -369,16 +393,16 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
 }
 
 - (BOOL) _addSnapshotEvents: (NSSnapshotEventType) flags {
-    BOOL first = _snapshotEvents == 0;
+    BOOL first = _state->snapshotEvents == 0;
 
-    _snapshotEvents |= flags;
+    _state->snapshotEvents |= flags;
     return first;
 }
 
 - (NSSnapshotEventType) _takeSnapshotEvents {
-    NSSnapshotEventType flags = _snapshotEvents;
+    NSSnapshotEventType flags = _state->snapshotEvents;
 
-    _snapshotEvents = 0;
+    _state->snapshotEvents = 0;
     // the steps on the relationships of an object that comes or goes are no update of their own
     if (flags & (NSSnapshotEventUndoInsertion | NSSnapshotEventUndoDeletion))
         flags &= ~(NSSnapshotEventType) NSSnapshotEventUndoUpdate;
@@ -420,30 +444,30 @@ static BOOL sameAsStored(id changed, id stored) {
 - (void) _rollEventValues {
     NSUInteger generation = [_context _eventGeneration];
 
-    if (_eventValues == nil || _eventGeneration == generation)
+    if (_state->eventValues == nil || _state->eventGeneration == generation)
         return;
-    [_eventValues release];
-    _eventValues = nil;
-    if (_eventGeneration + 1 == generation) {
-        _eventValues = _nextEventValues;
-        _eventGeneration = generation;
+    [_state->eventValues release];
+    _state->eventValues = nil;
+    if (_state->eventGeneration + 1 == generation) {
+        _state->eventValues = _state->nextEventValues;
+        _state->eventGeneration = generation;
     } else
-        [_nextEventValues release];
-    _nextEventValues = nil;
+        [_state->nextEventValues release];
+    _state->nextEventValues = nil;
 }
 
 - (void) _dropEventValues {
-    [_eventValues release];
-    [_nextEventValues release];
-    _eventValues = _nextEventValues = nil;
+    [_state->eventValues release];
+    [_state->nextEventValues release];
+    _state->eventValues = _state->nextEventValues = nil;
 }
 
 - (NSDictionary *) changedValuesForCurrentEvent {
     NSMutableDictionary *changed = [NSMutableDictionary dictionary];
 
     [self _rollEventValues];
-    for (NSString *key in _eventValues) {
-        id old = [_eventValues objectForKey: key];
+    for (NSString *key in _state->eventValues) {
+        id old = [_state->eventValues objectForKey: key];
         id now = [self _primitiveIDsForKey: key];
 
         if (now == nil)
@@ -468,7 +492,7 @@ static BOOL sameAsStored(id changed, id stored) {
 }
 
 - (void) _wasInsertedInto: (NSManagedObjectContext *) context {
-    if (!_awaitsInsert)
+    if (!_state->awaitsInsert)
         return;
     _context = context;
     [self awakeFromInsert];
@@ -536,10 +560,10 @@ static BOOL sameAsStored(id changed, id stored) {
                 }
                 _committedValues = values;
                 // what the parent has not read is not taken from it before it is used here
-                [_accessedRelationships release];
-                _accessedRelationships = [[NSMutableSet alloc] initWithArray: [[[self entity] relationshipsByName] allKeys]];
-                [_accessedRelationships minusSet: unread ?: [NSSet set]];
-                _asCreated = [unread count] > 0;
+                [_state->accessedRelationships release];
+                _state->accessedRelationships = [[NSMutableSet alloc] initWithArray: [[[self entity] relationshipsByName] allKeys]];
+                [_state->accessedRelationships minusSet: unread ?: [NSSet set]];
+                _state->asCreated = [unread count] > 0;
                 // a change held here needs the value it was made against
                 for (NSString *key in unread)
                     if ([_changedValues objectForKey: key] != nil)
@@ -715,7 +739,7 @@ static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *
         _isUpdated = _isDeleted = NO;
     }
     [_committedValues release]; _committedValues = nil;
-    _asCreated = NO;
+    _state->asCreated = NO;
     [self _forgetOpenPairs];
     [self _readValuesAndVersion];
     for (NSString *key in keys) [self didChangeValueForKey:key];
@@ -745,7 +769,7 @@ static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *
             [_changedValues setObject:[committed objectForKey:key] forKey:key];
     [_committedValues release];
     _committedValues = nil;
-    _asCreated = NO;
+    _state->asCreated = NO;
 }
 
 - (void)_discardPendingValues {
@@ -756,33 +780,33 @@ static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *
 }
 
 - (NSMutableArray *) _droppedReferences {
-    return _droppedReferences;
+    return _state->droppedReferences;
 }
 
 - (void) _setDroppedReferences: (NSMutableArray *) references {
     [references retain];
-    [_droppedReferences release];
-    _droppedReferences = references;
+    [_state->droppedReferences release];
+    _state->droppedReferences = references;
 }
 
 - (void) _dropCommittedValues {
     [_committedValues release];
     _committedValues = nil;
-    _asCreated = NO;
+    _state->asCreated = NO;
 }
 
 - (BOOL) _wasSaved {
-    return _wasSaved;
+    return _state->wasSaved;
 }
 
 - (void)_didCommit {
     [self _dropEventValues];
-    _wasSaved = YES;
+    _state->wasSaved = YES;
     [_changedValues removeAllObjects];
     [self _forgetOpenPairs];
     [_committedValues release];
     _committedValues = nil;
-    _asCreated = NO;
+    _state->asCreated = NO;
     [self _readValuesAndVersion];
     _isInserted = _isUpdated = NO;
     _isFault = NO;
@@ -908,26 +932,26 @@ static NSSet *relatedIDs(id value) {
 - (void) _relationshipWillChange: (NSString *) key {
     if ([[self _relationshipNamed: key] inverseRelationship] == nil)
         return;
-    if (_openPairs == nil) {
-        _openPairs = [[NSCountedSet alloc] init];
-        _primitiveBefore = [[NSMutableDictionary alloc] init];
+    if (_state->openPairs == nil) {
+        _state->openPairs = [[NSCountedSet alloc] init];
+        _state->primitiveBefore = [[NSMutableDictionary alloc] init];
     }
-    [_openPairs addObject: key];
+    [_state->openPairs addObject: key];
 }
 
 // Taken out before observers hear of the change, as they may change the relationship again.
 - (id) _takePrimitiveCapture: (NSString *) key {
-    id before = [[[_primitiveBefore objectForKey: key] retain] autorelease];
+    id before = [[[_state->primitiveBefore objectForKey: key] retain] autorelease];
 
-    [_primitiveBefore removeObjectForKey: key];
-    [_openPairs removeObject: key]; // nothing to remove after a did without a will
+    [_state->primitiveBefore removeObjectForKey: key];
+    [_state->openPairs removeObject: key]; // nothing to remove after a did without a will
     return before;
 }
 
 // for when the values the open pairs are about go away
 - (void) _forgetOpenPairs {
-    [_openPairs removeAllObjects];
-    [_primitiveBefore removeAllObjects];
+    [_state->openPairs removeAllObjects];
+    [_state->primitiveBefore removeAllObjects];
 }
 
 - (void) _applyPrimitiveCapture: (id) before forKey: (NSString *) key {
@@ -943,7 +967,7 @@ static NSSet *relatedIDs(id value) {
 }
 
 - (NSUndoManager *) _undoGroupForPrimitiveChange: (NSString *) key {
-    return [_primitiveBefore objectForKey: key] != nil ? openOwnUndoGroup(_context) : nil;
+    return [_state->primitiveBefore objectForKey: key] != nil ? openOwnUndoGroup(_context) : nil;
 }
 
 - (void) didChangeValueForKey: (NSString *) key {
@@ -1057,15 +1081,15 @@ static NSSet *relatedIDs(id value) {
     if ([_changedValues objectForKey: key] != nil || [self _relationshipNamed: key] == nil)
         return;
     [self _committedValues]; // in a child context this is what tells the unread relationships
-    if (_asCreated && ![_accessedRelationships containsObject: key])
+    if (_state->asCreated && ![_state->accessedRelationships containsObject: key])
         [self _readRelationship: key];
 }
 
 // Takes the relationship from where the values of the object come from, the store or the parent context.
 - (void) _readRelationship: (NSString *) key {
-    if (_accessedRelationships == nil)
-        _accessedRelationships = [[NSMutableSet alloc] init];
-    [_accessedRelationships addObject: key];
+    if (_state->accessedRelationships == nil)
+        _state->accessedRelationships = [[NSMutableSet alloc] init];
+    [_state->accessedRelationships addObject: key];
     NSManagedObjectContext *parent = [_context parentContext];
     id value = nil;
 
@@ -1088,11 +1112,11 @@ static NSSet *relatedIDs(id value) {
 }
 
 - (NSSet *) _unreadRelationships {
-    if (!_asCreated)
+    if (!_state->asCreated)
         return nil;
     NSMutableSet *unread = [NSMutableSet setWithArray: [[[self entity] relationshipsByName] allKeys]];
 
-    [unread minusSet: _accessedRelationships ?: [NSSet set]];
+    [unread minusSet: _state->accessedRelationships ?: [NSSet set]];
     [unread minusSet: [NSSet setWithArray: [_changedValues allKeys]]];
     return unread;
 }
@@ -1112,8 +1136,8 @@ static NSSet *relatedIDs(id value) {
     NSRelationshipDescription *relationship = [self _relationshipNamed: key];
 
     // also for nil: the pair around it takes the object out of the inverse
-    if ([_openPairs countForObject: key] > 0 && [_primitiveBefore objectForKey: key] == nil)
-        [_primitiveBefore setObject: relatedIDs([self _primitiveIDsForKey: key]) forKey: key];
+    if ([_state->openPairs countForObject: key] > 0 && [_state->primitiveBefore objectForKey: key] == nil)
+        [_state->primitiveBefore setObject: relatedIDs([self _primitiveIDsForKey: key]) forKey: key];
     if (relationship != nil && value != nil) {
         if ([relationship isToMany]) {
             NSMutableSet *ids = [NSMutableSet set];
@@ -1143,16 +1167,16 @@ static NSSet *relatedIDs(id value) {
     NSPropertyDescription *property = [[self entity] _propertyNamed: key];
 
     [self _rollEventValues];
-    if (_eventValues == nil) {
-        _eventValues = [[NSMutableDictionary alloc] init];
-        _eventGeneration = [_context _eventGeneration];
+    if (_state->eventValues == nil) {
+        _state->eventValues = [[NSMutableDictionary alloc] init];
+        _state->eventGeneration = [_context _eventGeneration];
     }
-    NSMutableDictionary *values = _eventValues;
+    NSMutableDictionary *values = _state->eventValues;
 
     if ([_context _isReportingChanges]) {
-        if (_nextEventValues == nil)
-            _nextEventValues = [[NSMutableDictionary alloc] init];
-        values = _nextEventValues;
+        if (_state->nextEventValues == nil)
+            _state->nextEventValues = [[NSMutableDictionary alloc] init];
+        values = _state->nextEventValues;
     }
     if (property != nil && [values objectForKey: key] == nil) {
         id old = [[[self _primitiveIDsForKey: key] copy] autorelease];

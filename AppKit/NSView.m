@@ -67,6 +67,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // Private to the print operation: whether a page of its PrintCore session is open
 @interface NSPrintOperation (NSViewPrinting)
 - (BOOL) _printCorePageIsOpen;
+- (BOOL) _isAutopaginated;
+- (CGAffineTransform) _pageTransform;
+- (void) _setPageTransform: (CGAffineTransform) transform;
 - (BOOL) _usesPrintCore;
 @end
 
@@ -3990,7 +3993,14 @@ static NSView *displayRootView(NSView *view) {
     NSUnimplementedMethod();
 }
 
+
+// The view a printing operation prints, and what is drawn of the view being drawn for it (in its own coordinates).
 static NSView *viewBeingPrinted = nil;
+static NSRect printedRect;
+
+static BOOL isBeingPrinted(NSView *view) {
+    return viewBeingPrinted != nil && [view isDescendantOf: viewBeingPrinted];
+}
 
 - (BOOL) canDraw {
     return (viewBeingPrinted != nil &&
@@ -4109,15 +4119,15 @@ static NSView *viewBeingPrinted = nil;
                 [_window dirtyRect: windowDirty];
         }
     } else {
-        CGAffineTransform transform = CGAffineTransformIdentity;
+        CGAffineTransform transform;
         if (viewBeingPrinted != nil) {
-            transform = CGAffineTransformConcat(
-                    [self transformToWindow],
-                    [viewBeingPrinted transformFromWindow]);
+            transform = self == viewBeingPrinted
+                    ? CGAffineTransformIdentity
+                    : CGAffineTransformConcat([self transformToWindow], [viewBeingPrinted transformFromWindow]);
+            transform = CGAffineTransformConcat(transform, [[NSPrintOperation currentOperation] _pageTransform]);
+        } else {
+            transform = [self transformToLayer];
         }
-        NSView *targetView = viewBeingPrinted == nil ? self : viewBeingPrinted;
-        transform = CGAffineTransformConcat(transform,
-                                            [targetView transformToLayer]);
         if (ownsLayerBitmap) {
             CGFloat scale = backingScaleFactor(self);
             transform = CGAffineTransformConcat(transform, CGAffineTransformMakeScale(scale, scale));
@@ -4193,7 +4203,7 @@ static NSView *viewBeingPrinted = nil;
 - (BOOL) needsToDrawRect: (NSRect) rect {
     BOOL needsToDrawRect = NO;
 
-    if (NSIntersectsRect(rect, NS_EXTRA(NSView, self)->_visibleRect)) {
+    if (isBeingPrinted(self) || NSIntersectsRect(rect, NS_EXTRA(NSView, self)->_visibleRect)) {
         const NSRect *rects;
         NSInteger count;
         [self getRectsBeingDrawn: &rects count: &count];
@@ -4209,6 +4219,12 @@ static NSView *viewBeingPrinted = nil;
 - (void) getRectsBeingDrawn: (const NSRect **) rects
                       count: (NSInteger *) count
 {
+    if (isBeingPrinted(self)) {
+        *rects = &printedRect;
+        *count = 1;
+        return;
+    }
+
     // This method returns all the rects being drawn concerning the view
     // That's all of the dirty rects from the view, but also all the ones
     // from the superview that might have caused the redraw.
@@ -4538,10 +4554,16 @@ display_subviews:
 
 - (void) displayRectIgnoringOpacity: (NSRect) rect {
     NSRect visibleRect = [self visibleRect];
+    // What a view shows on the screen does not matter when it is printed, nor what of it needs display there. The
+    // printed view itself draws all of the page, also what is outside its bounds.
+    BOOL printing = isBeingPrinted(self);
 
-    rect = NSIntersectionRect(rect, visibleRect);
+    if (!printing)
+        rect = NSIntersectionRect(rect, visibleRect);
+    else if (self != viewBeingPrinted)
+        rect = NSIntersectionRect(rect, [self bounds]);
 
-    if (NSIsEmptyRect(rect))
+    if (NSIsEmptyRect(rect) || (printing && [self isHidden]))
         return;
 
     [self _layerBackSubviewsOverLayerBackedSiblings];
@@ -4589,6 +4611,8 @@ display_subviews:
         } else {
             const NSRect *rects;
             NSInteger rectsCount;
+            if (printing)
+                printedRect = rect;
             [self getRectsBeingDrawn: &rects count: &rectsCount];
 
             // When redrawing the entire layer backing with no multi-rect clip or
@@ -4706,7 +4730,7 @@ display_subviews:
     [NS_EXTRA(NSView, self)->_layerContext render];
 
     // Don't do anything to interfere with what will be drawn in non-debug mode
-    if ([NSGraphicsContext inQuartzDebugMode] == NO) {
+    if ([NSGraphicsContext inQuartzDebugMode] == NO && !printing) {
         removeRectFromInvalidInVisibleRect(self, rect, visibleRect);
 
         // Rects being drawn are only valid while we redraw
@@ -4786,13 +4810,25 @@ display_subviews:
     CGFloat scale = [self _printScaleOfOperation: operation];
     CGAffineTransform transform = CGAffineTransformIdentity;
 
-    [NSCurrentFocusStack() addObject: self];
-
     // A page of a PrintCore job is begun by the operation, in the session that owns the context; a second begin
     // would leave that page open
     if (![operation _printCorePageIsOpen])
         CGContextBeginPage(graphicsPort, &mediaBox);
     CGContextSaveGState(graphicsPort);
+
+    // The border is drawn on the whole paper, whose lower left corner is the origin, before the view. Only the
+    // scaling factor of the print info applies, also when the view provides another for its own drawing.
+    if ([operation _usesPrintCore]) {
+        NSPrintInfo *printInfo = [operation printInfo];
+        CGFloat factor = [printInfo scalingFactor] > 0 ? [printInfo scalingFactor] : 1;
+
+        CGContextSaveGState(graphicsPort);
+        CGContextScaleCTM(graphicsPort, factor, factor);
+        [self drawPageBorderWithSize: [printInfo paperSize]];
+        CGContextRestoreGState(graphicsPort);
+    }
+
+    [NSCurrentFocusStack() addObject: self];
 
     // The rectangle of the view lands on the page at the placement (its lower left corner, or its upper left
     // one for a flipped view), scaled by the scaling factor of the print info, and nothing outside it is drawn.
@@ -4808,13 +4844,23 @@ display_subviews:
     transform = CGAffineTransformTranslate(transform, -rect.origin.x, -rect.origin.y);
 
     CGContextConcatCTM(graphicsPort, transform);
+    [operation _setPageTransform: CGContextGetCTM(graphicsPort)];
 
     [self setUpGState];
 }
 
+// The scale the view is drawn with on the paper. A view that divides itself into pages is not scaled: by the
+// documentation of NSView, it takes the scaling factor into account itself.
+// QUIRK: such a view can provide the scale by overriding this method, which has no public declaration. WebKit's open
+// source does, to shrink a page to the paper. Evidence: that source, and black-box observation on macOS 26.7.3 (tier
+// 2). Test: tests/appkit-print-page-borders.m
+- (CGFloat) _provideTotalScaleFactorForPrintOperation: (NSPrintOperation *) operation {
+    return [operation _isAutopaginated] ? [[operation printInfo] scalingFactor] : 1;
+}
+
 // The scale the pages of a printing operation have; the PDF and EPS operations are made at the size of the view.
 - (CGFloat) _printScaleOfOperation: (NSPrintOperation *) operation {
-    CGFloat scale = [operation _usesPrintCore] ? [[operation printInfo] scalingFactor] : 1;
+    CGFloat scale = [operation _usesPrintCore] ? [self _provideTotalScaleFactorForPrintOperation: operation] : 1;
 
     return scale > 0 ? scale : 1;
 }
@@ -4852,8 +4898,8 @@ display_subviews:
     NSUnimplementedMethod();
 }
 
+// For views that mark the page outside the printed rectangle, such as with a header. Nothing here.
 - (void) drawPageBorderWithSize: (NSSize) size {
-    NSUnimplementedMethod();
 }
 
 - (CGFloat) widthAdjustLimit {
