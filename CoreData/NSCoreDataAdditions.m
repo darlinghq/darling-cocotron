@@ -32,8 +32,15 @@
     _elements = [elements copy];
 }
 - initWithCoder: (NSCoder *) coder {
-    if ((self = [super initWithCoder: coder]) != nil)
-        _elements = [[coder decodeObjectForKey: @"NSCompositeElements"] copy];
+    if ((self = [super initWithCoder: coder]) != nil) {
+        id elements = [coder decodeObjectForKey: @"NSCompositeElements"];
+        BOOL attributes = [elements isKindOfClass: [NSArray class]];
+        if (attributes)
+            for (id element in elements)
+                attributes = attributes && [element isKindOfClass: [NSAttributeDescription class]];
+        if (attributes)
+            _elements = [elements copy];
+    }
     return self;
 }
 - (void) encodeWithCoder: (NSCoder *) coder {
@@ -58,8 +65,11 @@
     self.derivationExpression = [(NSDerivedAttributeDescription *) property derivationExpression];
 }
 - initWithCoder: (NSCoder *) coder {
-    if ((self = [super initWithCoder: coder]) != nil)
-        _derivationExpression = [[coder decodeObjectForKey: @"NSDerivationExpression"] retain];
+    if ((self = [super initWithCoder: coder]) != nil) {
+        id expression = [coder decodeObjectForKey: @"NSDerivationExpression"];
+        if ([expression isKindOfClass: [NSExpression class]])
+            _derivationExpression = [expression retain];
+    }
     return self;
 }
 - (void) encodeWithCoder: (NSCoder *) coder {

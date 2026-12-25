@@ -70,6 +70,13 @@ int main(void) {
         CHECK([coordinator addPersistentStoreWithType: NSInMemoryStoreType configuration: nil URL: nil options: nil error: &error] != nil);
         CHECK([[(NSCompositeAttributeDescription *) [child propertiesByName][@"composite"] elements] firstObject] == kept);
         CHECK([[kept name] isEqual: @"element"] && [[kept defaultValue] isEqual: @"changed"]);
+
+        // A decoded value of another class is left out.
+        [composite setElements: (NSArray *) @[@"wrong"]];
+        [derived setDerivationExpression: (NSExpression *) @"wrong"];
+        NSData *bad = [NSKeyedArchiver archivedDataWithRootObject: @[composite, derived] requiringSecureCoding: NO error: NULL];
+        NSArray *read = [NSKeyedUnarchiver unarchiveObjectWithData: bad];
+        CHECK([read count] == 2 && [read[0] elements] == nil && [read[1] derivationExpression] == nil);
     }
     if (!failures)
         printf("PASS\n");
