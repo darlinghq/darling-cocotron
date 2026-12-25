@@ -179,6 +179,41 @@ int main(void) {
                 managedObjectContext: context sectionNameKeyPath: nil cacheName: nil] autorelease];
         CHECK([empty performFetch: &error] && [[empty sections] count] == 1 && [[empty fetchedObjects] count] == 0);
     }
+    @autoreleasepool {
+        // three updated rows that pass one unchanged row: they are the moves, however many they are
+        NSAttributeDescription *name = [[[NSAttributeDescription alloc] init] autorelease];
+        [name setName: @"name"]; [name setAttributeType: NSStringAttributeType];
+        NSEntityDescription *item = [[[NSEntityDescription alloc] init] autorelease];
+        [item setName: @"Item"];
+        [item setProperties: @[name]];
+        NSManagedObjectModel *model = [[[NSManagedObjectModel alloc] init] autorelease];
+        [model setEntities: @[item]];
+        NSPersistentStoreCoordinator *psc = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: model] autorelease];
+        NSError *error = nil;
+        CHECK([psc addPersistentStoreWithType: NSInMemoryStoreType configuration: nil URL: nil options: nil error: &error] != nil);
+        NSManagedObjectContext *context = [[[NSManagedObjectContext alloc] init] autorelease];
+        [context setPersistentStoreCoordinator: psc];
+        NSMutableArray *rows = [NSMutableArray array];
+        for (NSString *value in @[@"c", @"x", @"y", @"z"]) {
+            NSManagedObject *o = [NSEntityDescription insertNewObjectForEntityForName: @"Item" inManagedObjectContext: context];
+            [o setValue: value forKey: @"name"];
+            [rows addObject: o];
+        }
+        CHECK([context save: &error]);
+        NSFetchRequest *request = [NSFetchRequest fetchRequestWithEntityName: @"Item"];
+        [request setSortDescriptors: @[[NSSortDescriptor sortDescriptorWithKey: @"name" ascending: YES]]];
+        NSFetchedResultsController *flat = [[[NSFetchedResultsController alloc] initWithFetchRequest: request
+                managedObjectContext: context sectionNameKeyPath: nil cacheName: nil] autorelease];
+        Watcher *watcher = [[[Watcher alloc] init] autorelease];
+        [flat setDelegate: watcher];
+        CHECK([flat performFetch: &error]);
+        for (int i = 1; i < 4; i++)
+            [[rows objectAtIndex: i] setValue: [NSString stringWithFormat: @"a%d", i] forKey: @"name"];
+        CHECK([context save: &error]);
+        NSArray *expected = @[@"will", @"move 0.1 -> 0.0", @"move 0.2 -> 0.1", @"move 0.3 -> 0.2", @"did"];
+        CHECK([watcher->log isEqual: expected]);
+        if (![watcher->log isEqual: expected]) NSLog(@"%@", watcher->log);
+    }
     if (failures == 0) puts("PASS");
     return failures;
 }
