@@ -102,3 +102,127 @@
 }
 - (NSPersistentStoreRequestType) requestType { return NSSaveRequestType; }
 @end
+
+// MARK: persistent history
+
+@implementation NSPersistentHistoryToken
++ (BOOL) supportsSecureCoding { return YES; }
+- (id) copyWithZone: (NSZone *) zone { return [self retain]; }
+- (void) encodeWithCoder: (NSCoder *) coder {}
+- (id) initWithCoder: (NSCoder *) coder { return [self init]; }
+@end
+
+@implementation NSPersistentHistoryChange
+- (id) copyWithZone: (NSZone *) zone { return [self retain]; }
+- (int64_t) changeID { return 0; }
+- (NSManagedObjectID *) changedObjectID { return nil; }
+- (NSPersistentHistoryChangeType) changeType { return NSPersistentHistoryChangeTypeInsert; }
+- (NSPersistentHistoryTransaction *) transaction { return nil; }
+- (NSDictionary *) tombstone { return nil; }
+- (NSSet *) updatedProperties { return nil; }
+@end
+
+@implementation NSPersistentHistoryTransaction
+- (id) copyWithZone: (NSZone *) zone { return [self retain]; }
+- (NSDate *) timestamp { return nil; }
+- (NSArray *) changes { return nil; }
+- (int64_t) transactionNumber { return 0; }
+- (NSString *) storeID { return nil; }
+- (NSString *) bundleID { return nil; }
+- (NSString *) processID { return nil; }
+- (NSString *) contextName { return nil; }
+- (NSString *) author { return nil; }
+- (NSPersistentHistoryToken *) token { return nil; }
+- (NSNotification *) objectIDNotification { return nil; }
+@end
+
+@interface NSPersistentHistoryResult ()
+@property(nonatomic, retain) id result;
+@property(nonatomic) NSPersistentHistoryResultType resultType;
+@end
+@implementation NSPersistentHistoryResult
+@synthesize result = _result;
+@synthesize resultType = _resultType;
+- (void) dealloc {
+    [_result release];
+    [super dealloc];
+}
+@end
+
+@interface NSPersistentHistoryChangeRequest ()
+@end
+@implementation NSPersistentHistoryChangeRequest
+@synthesize resultType = _resultType;
+@synthesize token = _token;
+- (void) dealloc {
+    [_token release];
+    [_date release];
+    [super dealloc];
+}
+// GUESS: the result types a fetch and a delete start with.
++ (instancetype) _requestAfterDate: (NSDate *) date token: (NSPersistentHistoryToken *) token deletes: (BOOL) deletes {
+    NSPersistentHistoryChangeRequest *r = [[[self alloc] init] autorelease];
+    r->_date = [date copy];
+    r->_token = [token copy];
+    r->_deletes = deletes;
+    r->_resultType = deletes ? NSPersistentHistoryResultTypeStatusOnly : NSPersistentHistoryResultTypeTransactionsAndChanges;
+    return r;
+}
++ (instancetype) fetchHistoryAfterDate: (NSDate *) date { return [self _requestAfterDate: date token: nil deletes: NO]; }
++ (instancetype) fetchHistoryAfterToken: (NSPersistentHistoryToken *) token { return [self _requestAfterDate: nil token: token deletes: NO]; }
++ (instancetype) fetchHistoryAfterTransaction: (NSPersistentHistoryTransaction *) transaction {
+    return [self fetchHistoryAfterToken: [transaction token]];
+}
++ (instancetype) deleteHistoryBeforeDate: (NSDate *) date { return [self _requestAfterDate: date token: nil deletes: YES]; }
++ (instancetype) deleteHistoryBeforeToken: (NSPersistentHistoryToken *) token { return [self _requestAfterDate: nil token: token deletes: YES]; }
+- (BOOL) _isDeleteRequest { return _deletes; }
+- (NSPersistentHistoryToken *) token { return _token; }
+@end
+
+// MARK: constraints
+
+@interface NSConstraintConflict ()
+@property(nonatomic, copy) NSArray *constraint;
+@property(nonatomic, retain) NSManagedObject *databaseObject;
+@property(nonatomic, copy) NSDictionary *databaseSnapshot;
+@property(nonatomic, copy) NSArray *conflictingObjects;
+@property(nonatomic, copy) NSArray *conflictingSnapshots;
+@end
+@implementation NSConstraintConflict
+@synthesize constraint = _constraint;
+@synthesize databaseObject = _databaseObject;
+@synthesize databaseSnapshot = _databaseSnapshot;
+@synthesize conflictingObjects = _conflictingObjects;
+@synthesize conflictingSnapshots = _conflictingSnapshots;
+- (void) dealloc {
+    [_constraint release];
+    [_databaseObject release];
+    [_databaseSnapshot release];
+    [_conflictingObjects release];
+    [_conflictingSnapshots release];
+    [super dealloc];
+}
+- (instancetype) initWithConstraint: (NSArray *) contraint databaseObject: (NSManagedObject *) databaseObject
+                   databaseSnapshot: (NSDictionary *) databaseSnapshot conflictingObjects: (NSArray *) conflictingObjects
+                 conflictingSnapshots: (NSArray *) conflictingSnapshots {
+    self = [super init];
+    _constraint = [contraint copy];
+    _databaseObject = [databaseObject retain];
+    _databaseSnapshot = [databaseSnapshot copy];
+    _conflictingObjects = [conflictingObjects copy];
+    _conflictingSnapshots = [conflictingSnapshots copy];
+    return self;
+}
+- (NSDictionary *) constraintValues {
+    // the values of the constraint's properties in the first conflicting object
+    NSMutableDictionary *values = [NSMutableDictionary dictionary];
+    NSManagedObject *first = [_conflictingObjects firstObject];
+    for (NSString *key in _constraint) {
+        id value = [first valueForKey: key];
+        if (value)
+            [values setObject: value forKey: key];
+    }
+    return values;
+}
+@end
+

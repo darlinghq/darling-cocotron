@@ -82,3 +82,89 @@
 @property(nonatomic, readonly, copy) NSSet *deletedObjects;
 @property(nonatomic, readonly, copy) NSSet *lockedObjects;
 @end
+
+// MARK: persistent history (the stores keep none: a history request fails)
+
+@interface NSPersistentHistoryToken : NSObject <NSCopying, NSSecureCoding>
+@end
+
+@class NSPersistentHistoryTransaction;
+typedef NS_ENUM(NSInteger, NSPersistentHistoryChangeType) {
+    NSPersistentHistoryChangeTypeInsert = 0,
+    NSPersistentHistoryChangeTypeUpdate = 1,
+    NSPersistentHistoryChangeTypeDelete = 2
+};
+
+@interface NSPersistentHistoryChange : NSObject <NSCopying>
+@property(nonatomic, readonly) int64_t changeID;
+@property(nonatomic, readonly, retain) NSManagedObjectID *changedObjectID;
+@property(nonatomic, readonly) NSPersistentHistoryChangeType changeType;
+@property(nonatomic, readonly, retain) NSPersistentHistoryTransaction *transaction;
+@property(nonatomic, readonly, copy) NSDictionary *tombstone;
+@property(nonatomic, readonly, copy) NSSet *updatedProperties;
+@end
+
+@interface NSPersistentHistoryTransaction : NSObject <NSCopying>
+@property(nonatomic, readonly, copy) NSDate *timestamp;
+@property(nonatomic, readonly, copy) NSArray *changes;
+@property(nonatomic, readonly) int64_t transactionNumber;
+@property(nonatomic, readonly, copy) NSString *storeID;
+@property(nonatomic, readonly, copy) NSString *bundleID;
+@property(nonatomic, readonly, copy) NSString *processID;
+@property(nonatomic, readonly, copy) NSString *contextName;
+@property(nonatomic, readonly, copy) NSString *author;
+@property(nonatomic, readonly, retain) NSPersistentHistoryToken *token;
+- (NSNotification *) objectIDNotification;
+@end
+
+typedef NS_ENUM(NSInteger, NSPersistentHistoryResultType) {
+    NSPersistentHistoryResultTypeStatusOnly = 0,
+    NSPersistentHistoryResultTypeObjectIDs = 1,
+    NSPersistentHistoryResultTypeCount = 2,
+    NSPersistentHistoryResultTypeTransactionsOnly = 3,
+    NSPersistentHistoryResultTypeChangesOnly = 4,
+    NSPersistentHistoryResultTypeTransactionsAndChanges = 5
+};
+
+@interface NSPersistentHistoryResult : NSPersistentStoreResult {
+    id _result;
+    NSPersistentHistoryResultType _resultType;
+}
+@property(nonatomic, readonly, retain) id result;
+@property(nonatomic, readonly) NSPersistentHistoryResultType resultType;
+@end
+
+@interface NSPersistentHistoryChangeRequest : NSPersistentStoreRequest {
+    NSPersistentHistoryResultType _resultType;
+    NSPersistentHistoryToken *_token;
+    NSDate *_date;
+    BOOL _deletes;
+}
++ (instancetype) fetchHistoryAfterDate: (NSDate *) date;
++ (instancetype) fetchHistoryAfterToken: (NSPersistentHistoryToken *) token;
++ (instancetype) fetchHistoryAfterTransaction: (NSPersistentHistoryTransaction *) transaction;
++ (instancetype) deleteHistoryBeforeDate: (NSDate *) date;
++ (instancetype) deleteHistoryBeforeToken: (NSPersistentHistoryToken *) token;
+@property(nonatomic) NSPersistentHistoryResultType resultType;
+@property(nonatomic, readonly, copy) NSPersistentHistoryToken *token;
+@end
+
+// MARK: constraints
+
+@interface NSConstraintConflict : NSObject {
+    NSArray *_constraint;
+    NSManagedObject *_databaseObject;
+    NSDictionary *_databaseSnapshot;
+    NSArray *_conflictingObjects;
+    NSArray *_conflictingSnapshots;
+}
+- (instancetype) initWithConstraint: (NSArray *) contraint databaseObject: (NSManagedObject *) databaseObject
+                   databaseSnapshot: (NSDictionary *) databaseSnapshot conflictingObjects: (NSArray *) conflictingObjects
+                 conflictingSnapshots: (NSArray *) conflictingSnapshots;
+@property(nonatomic, readonly, copy) NSArray *constraint;
+@property(nonatomic, readonly, copy) NSDictionary *constraintValues;
+@property(nonatomic, readonly, retain) NSManagedObject *databaseObject;
+@property(nonatomic, readonly, copy) NSDictionary *databaseSnapshot;
+@property(nonatomic, readonly, copy) NSArray *conflictingObjects;
+@property(nonatomic, readonly, copy) NSArray *conflictingSnapshots;
+@end
