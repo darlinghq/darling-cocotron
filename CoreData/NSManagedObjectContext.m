@@ -558,12 +558,27 @@ static NSDictionary *batchDeleteRefusal(NSEntityDescription *entity, BOOL subent
             NSManagedObject *object = [self objectWithID:objectID];
             [_pendingInserted addObject:object];
         }
-        // all of them first, while their relationships are intact
+    } @finally { _mergingChanges = NO; }
+    // All hooks first, while the relationships are intact, and as ordinary changes: what they do is to be saved.
+    BOOL outermost = _preparedForDeletion == nil;
+    if (outermost)
+        _preparedForDeletion = [[NSMutableSet alloc] init];
+    @try {
         for (NSManagedObjectID *objectID in [identifiers objectForKey:NSDeletedObjectsKey]) {
             NSManagedObject *object = [self objectRegisteredForID:objectID];
-            if (object && ![_deletedObjects containsObject:object])
+            if (object && ![_deletedObjects containsObject:object] && ![_preparedForDeletion containsObject:object]) {
+                [_preparedForDeletion addObject:object];
                 [object prepareForDeletion];
+            }
         }
+    } @finally {
+        if (outermost) {
+            [_preparedForDeletion release];
+            _preparedForDeletion = nil;
+        }
+    }
+    _mergingChanges = YES;
+    @try {
         for (NSManagedObjectID *objectID in [identifiers objectForKey:NSDeletedObjectsKey]) {
             NSManagedObject *object = [self objectRegisteredForID:objectID];
             if (object && ![_deletedObjects containsObject:object])
@@ -1597,7 +1612,9 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
         }
         return;
     }
-    [object prepareForDeletion];
+    // one deleted without an undo step has been told already
+    if (![_deletedObjects containsObject: object])
+        [object prepareForDeletion];
     for (NSString *key in [[[object entity] propertiesByName] allKeys])
         [object removeObserver: self forKeyPath: key];
     [_registeredObjects removeObject: object];
@@ -1823,20 +1840,29 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
 - (void) _processPendingChanges {
     _requestedProcessPendingChanges = NO;
     [self _sendSnapshotEvents];
-    if ([_pendingInserted count] || [_pendingUpdated count] || [_pendingDeleted count] || [_pendingRefreshed count]) {
-        NSDictionary *changes = _DarlingChangeNotificationInfo(_pendingInserted, _pendingUpdated, _pendingDeleted, _pendingRefreshed);
-        [_pendingInserted removeAllObjects]; [_pendingUpdated removeAllObjects]; [_pendingDeleted removeAllObjects]; [_pendingRefreshed removeAllObjects];
-        BOOL reporting = _isReportingChanges;
-
-        _isReportingChanges = YES;
-        @try {
-            [[NSNotificationCenter defaultCenter] postNotificationName:NSManagedObjectContextObjectsDidChangeNotification object:self userInfo:changes];
-        } @finally {
-            _isReportingChanges = reporting;
-        }
+    BOOL pending = [_pendingInserted count] || [_pendingUpdated count] || [_pendingDeleted count] || [_pendingRefreshed count];
+    // Called by an observer of the changes: with more to report the event it observes ends here, else it goes on.
+    if ([self _isReportingChanges]) {
+        if (!pending)
+            return;
+        _eventGeneration++;
     }
-    // after the notification: its observers still see what the event changed
-    _eventGeneration++;
+    if (!pending) {
+        _eventGeneration++;
+        return;
+    }
+    NSDictionary *changes = _DarlingChangeNotificationInfo(_pendingInserted, _pendingUpdated, _pendingDeleted, _pendingRefreshed);
+    [_pendingInserted removeAllObjects]; [_pendingUpdated removeAllObjects]; [_pendingDeleted removeAllObjects]; [_pendingRefreshed removeAllObjects];
+    NSUInteger reported = _eventGeneration + 1;
+
+    _reportedEvent = reported;
+    @try {
+        [[NSNotificationCenter defaultCenter] postNotificationName:NSManagedObjectContextObjectsDidChangeNotification object:self userInfo:changes];
+    } @finally {
+        // After the notification, so that its observers still see what the event changed; unless one of them ended it.
+        if (_eventGeneration + 1 == reported)
+            _eventGeneration++;
+    }
 }
 
 - (NSUInteger) _eventGeneration {
@@ -1844,7 +1870,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
 }
 
 - (BOOL) _isReportingChanges {
-    return _isReportingChanges;
+    return _reportedEvent == _eventGeneration + 1;
 }
 
 - (void) _noteUnmodeledChange: (NSManagedObject *) object {

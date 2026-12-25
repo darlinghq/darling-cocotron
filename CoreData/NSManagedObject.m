@@ -889,6 +889,8 @@ static NSSet *relatedIDs(id value) {
     NSUndoManager *ownGroup = [self _undoGroupForPrimitiveChange: key];
     id before = [self _takePrimitiveCapture: key];
 
+    if (![[self class] contextShouldIgnoreUnmodeledPropertyChanges] && [[self entity] _propertyNamed: key] == nil)
+        [_context _noteUnmodeledChange: self];
     [super didChangeValueForKey: key withSetMutation: kind usingObjects: objects];
     [self _applyPrimitiveCapture: before forKey: key];
     [ownGroup endUndoGrouping];
