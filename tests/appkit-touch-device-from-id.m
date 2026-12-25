@@ -1,3 +1,4 @@
+// CFLAGS: -framework AppKit
 // Xcode asks NSTouchDevice for the device of an ID when its Run button is pressed. No touch has a device object here.
 //   clang -framework AppKit appkit-touch-device-from-id.m -o t && ./t
 #import <AppKit/AppKit.h>
