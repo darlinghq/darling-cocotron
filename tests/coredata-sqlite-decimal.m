@@ -121,6 +121,32 @@ static void checkSort(void) {
     [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
 }
 
+static void checkXML(NSNumber *value) {
+    NSURL *url = [NSURL fileURLWithPath: [NSTemporaryDirectory() stringByAppendingPathComponent:
+        [NSString stringWithFormat: @"cd-decimal-%d.xml", getpid()]]];
+    [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
+    NSError *error = nil;
+    for (int pass = 0; pass < 2; pass++) {
+        NSPersistentStoreCoordinator *coordinator = [[[NSPersistentStoreCoordinator alloc]
+            initWithManagedObjectModel: model(YES)] autorelease];
+        CHECK([coordinator addPersistentStoreWithType: NSXMLStoreType configuration: nil URL: url
+                                              options: nil error: &error] != nil);
+        NSManagedObjectContext *context = [[[NSManagedObjectContext alloc] init] autorelease];
+        [context setPersistentStoreCoordinator: coordinator];
+        if (pass == 0) {
+            [[NSEntityDescription insertNewObjectForEntityForName: @"Child" inManagedObjectContext: context]
+                setValue: value forKey: @"amount"];
+            CHECK([context save: &error]);
+        } else {
+            NSFetchRequest *request = [NSFetchRequest fetchRequestWithEntityName: @"Child"];
+            id amount = [[[context executeFetchRequest: request error: &error] firstObject] valueForKey: @"amount"];
+            CHECK([value isKindOfClass: [NSDecimalNumber class]] ? [[amount stringValue] isEqual: [value stringValue]]
+                                                              : [amount doubleValue] == [value doubleValue]);
+        }
+    }
+    [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
+}
+
 int main(void) {
     @autoreleasepool {
         checkStore(nil, NO);
@@ -134,6 +160,8 @@ int main(void) {
         checkValue([NSNumber numberWithDouble: 1e200], nil);
         checkValue([NSNumber numberWithDouble: 0.1], @"0.1");
         checkSort();
+        checkXML([NSDecimalNumber decimalNumberWithString: wide locale: nil]);
+        checkXML([NSNumber numberWithDouble: 1e200]);
     }
     if (!failures)
         printf("PASS\n");
