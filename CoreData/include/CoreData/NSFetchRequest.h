@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSObject.h>
 #import <CoreData/NSPersistentStoreRequest.h>
 #import <Foundation/NSObjCRuntime.h>
+#import <Foundation/NSLegacyIvarLayout.h>
 
 @class NSEntityDescription, NSPredicate, NSArray, NSManagedObjectContext;
 
@@ -54,11 +55,13 @@ typedef NS_ENUM(NSUInteger, NSFetchRequestResultType) {
     BOOL _includesSubentities;
     BOOL _returnsDistinctResults;
     BOOL _returnsObjectsAsFaults;
+    NS_EXTRA_IVARS_BEGIN(NSFetchRequest)
     NSArray *_propertiesToFetch;
     NSArray *_relationshipKeyPathsForPrefetching;
     NSArray *_propertiesToGroupBy;
     NSPredicate *_havingPredicate;
     BOOL _shouldRefreshRefetchedObjects;
+    NS_EXTRA_IVARS_END(NSFetchRequest)
 }
 
 + (instancetype) fetchRequestWithEntityName: (NSString *) entityName;
