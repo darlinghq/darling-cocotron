@@ -285,8 +285,14 @@ static NSError *unsupported(NSString *what) {
         *error = unsupported(@"CloudKit");
     return NO;
 }
-- (NSArray *) recordsForManagedObjectsWithIDs: (NSArray *) managedObjectIDs { return nil; }
-- (NSManagedObjectID *) recordIDForManagedObjectWithID: (NSManagedObjectID *) managedObjectID { return nil; }
+- (id) recordForManagedObjectID: (NSManagedObjectID *) managedObjectID { return nil; }
+- (NSDictionary *) recordsForManagedObjectIDs: (NSArray *) managedObjectIDs { return [NSDictionary dictionary]; }
+- (id) recordIDForManagedObjectID: (NSManagedObjectID *) managedObjectID { return nil; }
+- (NSDictionary *) recordIDsForManagedObjectIDs: (NSArray *) managedObjectIDs { return [NSDictionary dictionary]; }
+// GUESS: YES, as no store here is mirrored to CloudKit
+- (BOOL) canUpdateRecordForManagedObjectWithID: (NSManagedObjectID *) objectID { return YES; }
+- (BOOL) canDeleteRecordForManagedObjectWithID: (NSManagedObjectID *) objectID { return YES; }
+- (BOOL) canModifyManagedObjectsInStore: (NSPersistentStore *) store { return YES; }
 @end
 
 @implementation NSCoreDataCoreSpotlightDelegate
