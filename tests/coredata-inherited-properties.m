@@ -307,6 +307,32 @@ static void checkConfiguration(void) {
     [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
 }
 
+// A store of such a configuration that exists already still opens and saves; a value it cannot hold fails the save.
+static void checkExistingConfiguration(void) {
+    NSURL *url = temporaryStore();
+    NSError *error = nil;
+    for (int flat = 1; flat >= 0; flat--) {
+        @autoreleasepool {
+            NSManagedObjectModel *m = model(flat);
+            [Parent setProperties: [[Parent properties] arrayByAddingObject: attribute(@"amount", NSDecimalAttributeType, nil, YES)]];
+            [m setEntities: @[Child, Grand] forConfiguration: @"ChildOnly"];
+            NSPersistentStoreCoordinator *coordinator = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: m] autorelease];
+            CHECK([coordinator addPersistentStoreWithType: NSSQLiteStoreType configuration: @"ChildOnly" URL: url
+                                                  options: nil error: &error] != nil);
+            NSManagedObjectContext *context = [[[NSManagedObjectContext alloc] init] autorelease];
+            [context setPersistentStoreCoordinator: coordinator];
+            NSManagedObject *child = insert(@"Child", context);
+            [child setValue: @"kept" forKey: @"extra"];
+            CHECK([context save: &error]);
+            if (!flat) {
+                [child setValue: [NSDecimalNumber one] forKey: @"amount"];
+                CHECK(![context save: &error]);
+            }
+        }
+    }
+    [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
+}
+
 int main(void) {
     @autoreleasepool {
         NSManagedObjectModel *m = model(NO);
@@ -320,6 +346,7 @@ int main(void) {
         checkStore(NSXMLStoreType);
         checkOldStore();
         checkConfiguration();
+        checkExistingConfiguration();
 
         NSData *data = [NSKeyedArchiver archivedDataWithRootObject: model(NO) requiringSecureCoding: NO error: NULL];
         NSManagedObjectModel *copy = [NSKeyedUnarchiver unarchiveObjectWithData: data];
