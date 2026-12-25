@@ -84,6 +84,12 @@ CG_FAIL_LOUD(CGGlyphBuilderUnlockBitmaps)
 CG_FAIL_LOUD(CGGlyphBuilderRelease)
 CG_FAIL_LOUD(CGFontRenderingGetCustomAntialiasingStyle)
 
+// Private CGS/CPS functions imported by Terminal at launch.
+CG_FAIL_LOUD(CGSSetSecureEventInput)
+CG_FAIL_LOUD(CGSSetWindowBackgroundBlurRadiusWithOpacityHint)
+CG_FAIL_LOUD(CPSStealKeyFocus)
+CG_FAIL_LOUD(CPSReleaseKeyFocus)
+
 // Private. Probe X80: for the styles 0 to 4 on a font it returned the 64-bit value 0x100000001, which reads as two
 // 32-bit values, 1 and 1. GUESS: any other style, and a NULL font, give the same.
 typedef struct { uint32_t x, y; } CGFontQuantizationLevel;
