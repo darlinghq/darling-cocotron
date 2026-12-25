@@ -382,6 +382,67 @@ static void lateMerge(NSString *type) {
     [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
 }
 
+// a model with one entity for a SQLite store and one for an XML store, on new or existing files
+static NSPersistentStoreCoordinator *mixedStores(NSURL *sqlite, NSURL *xml) {
+    NSManagedObjectModel *m = model();
+    NSEntityDescription *note = [[m entities] firstObject], *log = [[[model() entities] firstObject] copy];
+    [log setName: @"Log"];
+    [m setEntities: @[note, [log autorelease]]];
+    [m setEntities: @[log] forConfiguration: @"S"];
+    [m setEntities: @[note] forConfiguration: @"X"];
+    NSPersistentStoreCoordinator *made = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: m] autorelease];
+    CHECK([made addPersistentStoreWithType: NSSQLiteStoreType configuration: @"S" URL: sqlite options: nil error: NULL] != nil);
+    CHECK([made addPersistentStoreWithType: NSXMLStoreType configuration: @"X" URL: xml options: nil error: NULL] != nil);
+    return made;
+}
+
+static NSArray *namesOf(NSString *entity, NSPersistentStoreCoordinator *coordinator) {
+    NSFetchRequest *request = [NSFetchRequest fetchRequestWithEntityName: entity];
+    [request setSortDescriptors: @[[NSSortDescriptor sortDescriptorWithKey: @"name" ascending: YES]]];
+    return [[contextOn(coordinator) executeFetchRequest: request error: NULL] valueForKey: @"name"];
+}
+
+static NSManagedObject *named(NSManagedObjectContext *context, NSString *entity, NSString *name) {
+    NSManagedObject *made = [NSEntityDescription insertNewObjectForEntityForName: entity inManagedObjectContext: context];
+    [made setValue: name forKey: @"name"];
+    return made;
+}
+
+// a save that one of the two stores refuses writes neither, so that it can be tried again
+static void bothOrNeither(void) {
+    NSString *base = [NSTemporaryDirectory() stringByAppendingPathComponent:
+        [NSString stringWithFormat: @"cd-mixed-%d", getpid()]];
+    NSURL *sqlite = [NSURL fileURLWithPath: [base stringByAppendingString: @".sqlite"]],
+        *xml = [NSURL fileURLWithPath: [base stringByAppendingString: @".xml"]];
+    NSFileManager *files = [NSFileManager defaultManager];
+    [files removeItemAtURL: sqlite error: NULL];
+    [files removeItemAtURL: xml error: NULL];
+    NSPersistentStoreCoordinator *coordinator = mixedStores(sqlite, xml);
+    NSManagedObjectContext *context = contextOn(coordinator), *other = contextOn(coordinator);
+    named(context, @"Note", @"n1");
+    NSManagedObject *entry = named(context, @"Log", @"l1");
+    CHECK(save(context, "setup"));
+    CHECK([files removeItemAtURL: xml error: NULL]);
+    CHECK([files createDirectoryAtPath: [xml path] withIntermediateDirectories: NO attributes: nil error: NULL]);
+    named(context, @"Note", @"n2");
+    named(context, @"Log", @"l2");
+    CHECK(!save(context, NULL));
+    CHECK([files removeItemAtURL: xml error: NULL]);
+    CHECK(save(context, "the same save again"));
+    NSPersistentStoreCoordinator *reading = mixedStores(sqlite, xml);
+    CHECK([namesOf(@"Note", reading) isEqual: (@[@"n1", @"n2"])]);
+    CHECK([namesOf(@"Log", reading) isEqual: (@[@"l1", @"l2"])]);
+    // now the SQLite store refuses
+    [[other objectWithID: [entry objectID]] setValue: @"theirs" forKey: @"name"];
+    CHECK(save(other, "their change"));
+    [entry setValue: @"mine" forKey: @"name"];
+    named(context, @"Note", @"n3");
+    CHECK(!save(context, NULL));
+    CHECK([namesOf(@"Note", mixedStores(sqlite, xml)) isEqual: (@[@"n1", @"n2"])]);
+    [files removeItemAtURL: sqlite error: NULL];
+    [files removeItemAtURL: xml error: NULL];
+}
+
 // an update of what another context deleted and saved, without a merge: the error policy refuses it in every store;
 // with the overwrite policy an atomic store writes the object again, Darling's SQLite store has no such policy
 static void updateOfDeleted(NSString *type, BOOL overwrite) {
@@ -419,6 +480,7 @@ int main(void) {
         throughAChild(NO);
         threeLevels();
         failedSave();
+        bothOrNeither();
         for (NSString *type in @[NSSQLiteStoreType, NSXMLStoreType, NSInMemoryStoreType]) {
             takeBack(@"rollback", type);
             takeBack(@"refresh", type);

@@ -2405,7 +2405,14 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
         }
         // what the atomic stores had of the objects written, to put back if the save fails, and the stores that wrote
         NSMutableArray *journal = [NSMutableArray array], *written = [NSMutableArray array];
-        if (success) for (NSAtomicStore *store in [_storeCoordinator persistentStores]) {
+        // SQLite stores last: each is all or nothing by itself, and an atomic store can be put back. Of two SQLite
+        // stores the first stays written when the second refuses.
+        NSMutableArray *stores = [NSMutableArray array];
+        NSUInteger atomicStores = 0;
+        for (NSPersistentStore *store in [_storeCoordinator persistentStores])
+            if ([store isKindOfClass:[NSSQLitePersistentStore class]]) [stores addObject:store];
+            else [stores insertObject:store atIndex:atomicStores++];
+        if (success) for (NSAtomicStore *store in stores) {
             NSMutableSet *storeInserted = [NSMutableSet set], *storeUpdated = [NSMutableSet set], *storeDeleted = [NSMutableSet set];
             for (NSManagedObject *object in inserted) if ([[object objectID] persistentStore] == store) [storeInserted addObject:object];
             for (NSManagedObject *object in _updatedObjects) if ([[object objectID] persistentStore] == store) [storeUpdated addObject:object];
