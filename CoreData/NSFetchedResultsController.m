@@ -9,9 +9,12 @@
 // same value. There is no persistent section cache: the cache name is kept but unused.
 //
 // Change tracking runs while the delegate implements one of the change methods: when the context reports changes, the
-// fetch is repeated and the delegate is told: the objects deleted, inserted, moved and updated, then the sections
-// deleted and inserted. A move is an object that changed its section or lies outside a longest run of objects that
-// kept their order (the fewest moves that explain the new order).
+// fetch is repeated and the delegate is told: the sections inserted and deleted, then the objects deleted, inserted,
+// moved and updated; a section that goes with a deleted object follows the objects (macOS 26.7.3). Old index paths
+// and deleted sections are numbered as before, new ones and inserted sections as after. A move is an object that
+// changed its section, or one that lies outside a longest run of objects that kept their order (the fewest moves that
+// explain the new order; unchanged objects stay rather than updated ones). With sections, an updated object whose
+// sort or section value changed is a move even in place (macOS 26.7.3; without sections it is an update).
 
 @interface NSFetchedResultsSection : NSObject <NSFetchedResultsSectionInfo> {
     NSString *_name;
@@ -148,6 +151,7 @@ static NSIndexSet *longestIncreasingSubsequence(NSArray *values) {
     [_cacheName release];
     [_fetchedObjects release];
     [_sections release];
+    [_sortValues release];
     [super dealloc];
 }
 
@@ -221,6 +225,24 @@ static NSIndexSet *longestIncreasingSubsequence(NSArray *values) {
     return sections;
 }
 
+- (NSMapTable *) sortValuesOfObjects: (NSArray *) objects {
+    if (_sectionNameKeyPath == nil)
+        return nil;
+    NSMapTable *values = [NSMapTable mapTableWithKeyOptions: NSPointerFunctionsObjectPointerPersonality
+                                               valueOptions: NSPointerFunctionsStrongMemory];
+    NSMutableArray *keys = [NSMutableArray arrayWithObject: _sectionNameKeyPath];
+    for (NSSortDescriptor *descriptor in [_fetchRequest sortDescriptors])
+        if ([descriptor key] != nil)
+            [keys addObject: [descriptor key]];
+    for (id object in objects) {
+        NSMutableArray *each = [NSMutableArray array];
+        for (NSString *key in keys)
+            [each addObject: [object valueForKeyPath: key] ?: [NSNull null]];
+        [values setObject: each forKey: object];
+    }
+    return values;
+}
+
 - (BOOL) performFetch: (NSError **) error {
     NSArray *objects = [_managedObjectContext executeFetchRequest: _fetchRequest error: error];
     if (objects == nil)
@@ -229,6 +251,8 @@ static NSIndexSet *longestIncreasingSubsequence(NSArray *values) {
     _fetchedObjects = [objects copy];
     [_sections release];
     _sections = [[self sectionsForObjects: _fetchedObjects] copy];
+    [_sortValues release];
+    _sortValues = [[self sortValuesOfObjects: _fetchedObjects] retain];
     [self updateObserving];
     return YES;
 }
@@ -272,7 +296,8 @@ static NSIndexSet *longestIncreasingSubsequence(NSArray *values) {
     return NSNotFound;
 }
 
-- (void) reportObjectChangesFromSections: (NSArray *) oldSections objects: (NSArray *) oldObjects updated: (NSSet *) updated {
+- (void) reportObjectChangesFromSections: (NSArray *) oldSections objects: (NSArray *) oldObjects
+        sortValues: (NSMapTable *) oldValues updated: (NSSet *) updated {
     id<NSFetchedResultsControllerDelegate> delegate = _delegate;
     NSMapTable *oldPaths = pathsOfSections(oldSections), *newPaths = pathsOfSections(_sections);
     NSMapTable *oldIndex = [NSMapTable mapTableWithKeyOptions: NSPointerFunctionsObjectPointerPersonality
@@ -285,13 +310,16 @@ static NSIndexSet *longestIncreasingSubsequence(NSArray *values) {
                 forChangeType: NSFetchedResultsChangeDelete newIndexPath: nil];
     }
 
-    // the kept objects in their new order, as their old positions
+    // The kept objects in their new order, as their old positions. An object that was not updated counts twice, so
+    // that it is the updated one that moves past it.
     NSMutableArray *kept = [NSMutableArray array], *keptOldPositions = [NSMutableArray array];
     for (id object in _fetchedObjects) {
         NSNumber *old = [oldIndex objectForKey: object];
-        if (old != nil) {
+        if (old == nil)
+            continue;
+        for (NSUInteger copy = 0; copy < ([updated containsObject: object] ? 1 : 2); copy++) {
             [kept addObject: object];
-            [keptOldPositions addObject: old];
+            [keptOldPositions addObject: [NSNumber numberWithUnsignedInteger: 2 * [old unsignedIntegerValue] + copy]];
         }
     }
     NSHashTable *staying = [NSHashTable hashTableWithOptions: NSPointerFunctionsObjectPointerPersonality];
@@ -309,30 +337,42 @@ static NSIndexSet *longestIncreasingSubsequence(NSArray *values) {
         BOOL sectionChanged = _sectionNameKeyPath != nil &&
                 ![[[oldSections objectAtIndex: [from indexAtPosition: 0]] name]
                         isEqualToString: [[_sections objectAtIndex: [to indexAtPosition: 0]] name]];
-        if (sectionChanged || ![staying containsObject: object])
+        BOOL resorted = _sortValues != nil && [updated containsObject: object] &&
+                ![[_sortValues objectForKey: object] isEqual: [oldValues objectForKey: object]];
+        if (sectionChanged || resorted || ![staying containsObject: object])
             [delegate controller: self didChangeObject: object atIndexPath: from
                 forChangeType: NSFetchedResultsChangeMove newIndexPath: to];
         else if ([updated containsObject: object])
             [delegate controller: self didChangeObject: object atIndexPath: from
-                forChangeType: NSFetchedResultsChangeUpdate newIndexPath: nil];
+                forChangeType: NSFetchedResultsChangeUpdate newIndexPath: to];
     }
 }
 
-- (void) reportSectionChangesFromSections: (NSArray *) oldSections {
+// Reports the sections inserted and deleted. A deleted section one of whose objects was deleted is left for after the
+// objects (withDeletedObjects YES).
+- (void) reportSectionChangesFromSections: (NSArray *) oldSections withDeletedObjects: (BOOL) withDeleted {
     NSArray *oldNames = [oldSections valueForKey: @"name"], *newNames = [_sections valueForKey: @"name"];
-    for (NSUInteger index = 0; index < [oldNames count]; index++)
-        if (![newNames containsObject: [oldNames objectAtIndex: index]])
+    if (!withDeleted)
+        for (NSUInteger index = 0; index < [newNames count]; index++)
+            if (![oldNames containsObject: [newNames objectAtIndex: index]])
+                [_delegate controller: self didChangeSection: [_sections objectAtIndex: index] atIndex: index
+                    forChangeType: NSFetchedResultsChangeInsert];
+    for (NSUInteger index = 0; index < [oldNames count]; index++) {
+        if ([newNames containsObject: [oldNames objectAtIndex: index]])
+            continue;
+        BOOL lostByDeletion = NO;
+        for (id object in [[oldSections objectAtIndex: index] objects])
+            lostByDeletion = lostByDeletion || [_fetchedObjects indexOfObjectIdenticalTo: object] == NSNotFound;
+        if (lostByDeletion == withDeleted)
             [_delegate controller: self didChangeSection: [oldSections objectAtIndex: index] atIndex: index
                 forChangeType: NSFetchedResultsChangeDelete];
-    for (NSUInteger index = 0; index < [newNames count]; index++)
-        if (![oldNames containsObject: [newNames objectAtIndex: index]])
-            [_delegate controller: self didChangeSection: [_sections objectAtIndex: index] atIndex: index
-                forChangeType: NSFetchedResultsChangeInsert];
+    }
 }
 
 - (void) contextDidChange: (NSNotification *) note {
     NSArray *oldObjects = [[_fetchedObjects retain] autorelease];
     NSArray *oldSections = [[_sections retain] autorelease];
+    NSMapTable *oldValues = [[_sortValues retain] autorelease];
     if (![self performFetch: NULL])
         return;
 
@@ -356,10 +396,14 @@ static NSIndexSet *longestIncreasingSubsequence(NSArray *values) {
     if ([delegate respondsToSelector: @selector(controllerWillChangeContent:)])
         [delegate controllerWillChangeContent: self];
 
+    BOOL sectioned = _sectionNameKeyPath != nil &&
+            [delegate respondsToSelector: @selector(controller:didChangeSection:atIndex:forChangeType:)];
+    if (sectioned)
+        [self reportSectionChangesFromSections: oldSections withDeletedObjects: NO];
     if ([delegate respondsToSelector: @selector(controller:didChangeObject:atIndexPath:forChangeType:newIndexPath:)])
-        [self reportObjectChangesFromSections: oldSections objects: oldObjects updated: updated];
-    if (_sectionNameKeyPath != nil && [delegate respondsToSelector: @selector(controller:didChangeSection:atIndex:forChangeType:)])
-        [self reportSectionChangesFromSections: oldSections];
+        [self reportObjectChangesFromSections: oldSections objects: oldObjects sortValues: oldValues updated: updated];
+    if (sectioned)
+        [self reportSectionChangesFromSections: oldSections withDeletedObjects: YES];
 
     if ([delegate respondsToSelector: @selector(controllerDidChangeContent:)])
         [delegate controllerDidChangeContent: self];

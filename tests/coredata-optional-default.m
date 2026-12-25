@@ -32,10 +32,9 @@ static NSManagedObjectModel *makeModel(BOOL oldDefault) {
     return model;
 }
 
-static NSManagedObjectContext *openStore(NSManagedObjectModel *model, NSURL *url) {
+static NSManagedObjectContext *openStore(NSManagedObjectModel *model, NSURL *url, NSError **failure) {
     NSPersistentStoreCoordinator *coordinator = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: model] autorelease];
-    NSError *error = nil;
-    if (![coordinator addPersistentStoreWithType: NSSQLiteStoreType configuration: nil URL: url options: nil error: &error])
+    if (![coordinator addPersistentStoreWithType: NSSQLiteStoreType configuration: nil URL: url options: nil error: failure])
         return nil;
     NSManagedObjectContext *context = [[[NSManagedObjectContext alloc] init] autorelease];
     [context setPersistentStoreCoordinator: coordinator];
@@ -49,7 +48,7 @@ int main(void) {
         NSError *error = nil;
 
         @autoreleasepool {
-            NSManagedObjectContext *context = openStore(makeModel(YES), url);
+            NSManagedObjectContext *context = openStore(makeModel(YES), url, &error);
             CHECK(context != nil);
             NSManagedObject *first = [NSEntityDescription insertNewObjectForEntityForName: @"Node" inManagedObjectContext: context];
             [first setValue: first forKey: @"next"];
@@ -57,7 +56,10 @@ int main(void) {
         }
         for (int round = 0; round < 2; round++) {
             @autoreleasepool {
-                NSManagedObjectContext *context = openStore(makeModel(NO), url);
+                NSManagedObjectContext *context = openStore(makeModel(NO), url, &error);
+                // macOS refuses the store (134100, the model is not the store's); Darling opens it
+                if (context == nil && [error code] == NSPersistentStoreIncompatibleVersionHashError)
+                    break;
                 CHECK(context != nil);
                 NSArray *nodes = [context executeFetchRequest: [NSFetchRequest fetchRequestWithEntityName: @"Node"] error: &error];
                 CHECK([nodes count] == (NSUInteger) round + 1);

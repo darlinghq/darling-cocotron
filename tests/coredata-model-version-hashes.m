@@ -47,7 +47,9 @@ int main(void) {
         CHECK(![[makeModel(NSStringAttributeType, YES, @"NSManagedObject", @"v2") entityVersionHashesByName] isEqual:hashes]);
         CHECK([[[[base entitiesByName] objectForKey:@"Item"] versionHashModifier] length] == 0);
 
-        NSDictionary *metadata = [NSDictionary dictionaryWithObject:hashes forKey:NSStoreModelVersionHashesKey];
+        // macOS compares the hashes strictly only with their version, a key it has no public constant for.
+        NSDictionary *metadata = [NSDictionary dictionaryWithObjectsAndKeys:hashes, NSStoreModelVersionHashesKey,
+            [NSNumber numberWithInt:3], @"NSStoreModelVersionHashesVersion", nil];
         CHECK([base isConfiguration:nil compatibleWithStoreMetadata:metadata]);
         CHECK(![makeModel(NSDateAttributeType, YES, @"NSManagedObject", nil) isConfiguration:nil compatibleWithStoreMetadata:metadata]);
         CHECK(![base isConfiguration:nil compatibleWithStoreMetadata:[NSDictionary dictionary]]);
