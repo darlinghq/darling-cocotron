@@ -355,6 +355,7 @@ static NSString *const NSPrintOperationCurrentKey = @"NSPrintOperationCurrent";
     NSPrintProgressPanelController *printProgressPanelController = nil;
     long drawn = 0;
 
+    NS_EXTRA(NSPrintOperation, self)->_autopaginated = rects != nil;
     if (rects == nil && descending)
         span = DarlingCountedPages(span, viewHasPage, view);
 
@@ -381,7 +382,7 @@ static NSString *const NSPrintOperationCurrentKey = @"NSPrintOperationCurrent";
             NSPoint location = [view locationOfPrintRect: rect];
 
             [self _beginPageInRect: rect atPlacement: location];
-            [view drawRect: rect];
+            [view displayRectIgnoringOpacity: rect];
             [self _endPage];
             [printProgressPanelController setCurrentPage: drawn];
         }
@@ -413,6 +414,20 @@ static NSString *const NSPrintOperationCurrentKey = @"NSPrintOperationCurrent";
 - (BOOL) _usesPrintCore {
     return NS_EXTRA(NSPrintOperation, self)->_type == NSPrintOperationPrinter ||
            NS_EXTRA(NSPrintOperation, self)->_type == NSPrintOperationFile;
+}
+
+// The current transform of the open page: from the coordinates of the printed view to the page.
+- (CGAffineTransform) _pageTransform {
+    return NS_EXTRA(NSPrintOperation, self)->_pageTransform;
+}
+
+- (void) _setPageTransform: (CGAffineTransform) transform {
+    NS_EXTRA(NSPrintOperation, self)->_pageTransform = transform;
+}
+
+// Whether AppKit divides the view into pages (the view does not do so itself, see -[NSView knowsPageRange:]).
+- (BOOL) _isAutopaginated {
+    return NS_EXTRA(NSPrintOperation, self)->_autopaginated;
 }
 
 // Whether a page of the PrintCore session is open: the page and its graphics context are PrintCore's, and the
@@ -646,7 +661,7 @@ static NSString *const NSPrintOperationCurrentKey = @"NSPrintOperationCurrent";
 
         if (onePage) {
             [self _beginPageInRect: NS_EXTRA(NSPrintOperation, self)->_insideRect atPlacement: NSMakePoint(0, 0)];
-            [view displayRect: NS_EXTRA(NSPrintOperation, self)->_insideRect];
+            [view displayRectIgnoringOpacity: NS_EXTRA(NSPrintOperation, self)->_insideRect];
             [self _endPage];
         } else {
             NSRange range = NS_EXTRA(NSPrintOperation, self)->_pageRange;

@@ -18,12 +18,15 @@ trap 'rm -rf "$temp"' EXIT
 awk '/^- \(void\) fetchAdvances \{/ {on=1; found=1} on {print; if (/^}/) on=0} END {exit !found}' \
     "$src/O2Font_freetype.m" >"$temp/fetch.inc" ||
     { echo "FAIL: no -fetchAdvances in O2Font_freetype.m; update $0" >&2; exit 1; }
+awk '/^- \(BOOL\) getGlyphAdvances:/ {on=1; found=1} on {print; if (/^}/) on=0} END {exit !found}' \
+    "$src/O2Font.m" >"$temp/base_get.inc" ||
+    { echo "FAIL: no -getGlyphAdvances: in O2Font.m; update $0" >&2; exit 1; }
 awk '/^BOOL O2FontGetGlyphAdvances\(/ {on=1; found=1} on {print; if (/^}/) on=0} END {exit !found}' \
     "$src/O2Font.m" >"$temp/get.inc" ||
     { echo "FAIL: no O2FontGetGlyphAdvances in O2Font.m; update $0" >&2; exit 1; }
 for method in 'copyVariationAxes' 'copyPostScriptName' 'copyFullName' 'copyTableTags' 'copyTableForTag:' \
     'glyphWithGlyphName:' 'copyGlyphNameForGlyph:' 'getGlyphs:' 'boundingRectForGlyph:' 'verticalAdvanceForGlyph:' \
-    'coveredCharacterSet'; do
+    'coveredCharacterSet' 'hasKerning' 'getASCIIGlyphs:' 'getGlyphAdvances:'; do
     awk -v name=") $method" '/^- \(/ && index($0, name) {on=1; found=1} on {print; if (/^}/) on=0} END {exit !found}' \
         "$src/O2Font_freetype.m" >>"$temp/methods.inc" ||
         { echo "FAIL: no -$method in O2Font_freetype.m; update $0" >&2; exit 1; }
@@ -37,7 +40,7 @@ awk '/^static pthread_mutex_t freeTypeFaceLock/ {on=1; found=1} on {print} /^sta
 # shellcheck disable=SC2086
 ${CC:-clang} -x objective-c -fobjc-runtime="${OBJC_RUNTIME:-gcc}" -fobjc-exceptions -fno-objc-arc -O2 -g \
     -fsanitize=thread -Wall -Wno-objc-root-class -fconstant-string-class=NSString ${OBJC_CFLAGS:-} \
-    -DFETCH_INC="\"$temp/fetch.inc\"" -DGET_INC="\"$temp/get.inc\"" \
+    -DFETCH_INC="\"$temp/fetch.inc\"" -DBASE_GET_INC="\"$temp/base_get.inc\"" -DGET_INC="\"$temp/get.inc\"" \
     -DMETHODS_INC="\"$temp/methods.inc\"" -DFACES_INC="\"$temp/faces.inc\"" \
     "${prefix_flags[@]}" "$root/tests/onyx2d-font-advances-race-host.m" ${OBJC_LIBS:--lobjc -lpthread} \
     -o "$temp/advances-race"
