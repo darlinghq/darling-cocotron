@@ -1355,7 +1355,7 @@ static id fetchedPropertyValue(NSManagedObject *object, NSString *keyPath) {
         NSDictionary *refusal = nil;
 
         if (fetch != nil)
-            refusal = batchDeleteRefusal([fetch entity] ?: [[[[self _coordinator] managedObjectModel] entitiesByName]
+            refusal = batchDeleteRefusal([fetch _entityIfKnown] ?: [[[[self _coordinator] managedObjectModel] entitiesByName]
                     objectForKey: [fetch entityName]], [fetch includesSubentities]);
         for (NSManagedObjectID *objectID in [delete _objectIDs])
             if (refusal == nil)
