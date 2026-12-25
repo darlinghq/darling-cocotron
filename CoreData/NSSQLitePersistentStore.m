@@ -135,6 +135,10 @@ static id transformedFromData(NSAttributeDescription *attribute, NSData *data) {
     return transformerRunsReversed(name) ? [transformer transformedValue:data] : [transformer reverseTransformedValue:data];
 }
 
+@interface NSPropertyDescription (DarlingOptionalDefault)
+- (BOOL) _optionalWasSet;
+@end
+
 @implementation NSSQLitePersistentStore
 
 + (NSDictionary *)metadataForPersistentStoreWithURL:(NSURL *)url error:(NSError **)error {
@@ -174,6 +178,7 @@ static id transformedFromData(NSAttributeDescription *attribute, NSData *data) {
 - (void)dealloc {
     sqlite3_close(_database);
     [_modelDescription release];
+    [_oldModelDescription release];
     [_selectedEntities release];
     [_lastNumbers release];
     [super dealloc];
@@ -197,11 +202,11 @@ static id transformedFromData(NSAttributeDescription *attribute, NSData *data) {
     NSArray *entities = [model entitiesForConfiguration:[self configurationName]];
     if (!entities || ![entities count]) return storeError(error, NSPersistentStoreIncompatibleSchemaError);
     _selectedEntities = [entities copy];
-    NSMutableArray *description = [NSMutableArray array];
+    NSMutableArray *description = [NSMutableArray array], *oldDescription = [NSMutableArray array];
     NSArray *names = [[[NSDictionary dictionaryWithObjects:entities forKeys:[entities valueForKey:@"name"]] allKeys] sortedArrayUsingSelector:@selector(compare:)];
     for (NSString *name in names) {
         NSEntityDescription *entity = [[model entitiesByName] objectForKey:name];
-        NSMutableArray *properties = [NSMutableArray array];
+        NSMutableArray *properties = [NSMutableArray array], *oldProperties = [NSMutableArray array];
         for (NSString *key in [[[entity propertiesByName] allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
             NSPropertyDescription *property = [[entity propertiesByName] objectForKey:key];
             NSMutableArray *item = [NSMutableArray arrayWithObjects:key, [NSNumber numberWithBool:[property isOptional]], [NSNumber numberWithBool:[property isTransient]], nil];
@@ -230,11 +235,19 @@ static id transformedFromData(NSAttributeDescription *attribute, NSData *data) {
                 [item addObjectsFromArray:[NSArray arrayWithObjects: @"relationship", [[relationship destinationEntity] name], [inverse name] ?: @"", [NSNumber numberWithUnsignedInteger:[relationship maxCount]], nil]];
             } else return storeError(error, NSPersistentStoreIncompatibleSchemaError);
             [properties addObject:item];
+            if ([property isKindOfClass:[NSRelationshipDescription class]] && ![property _optionalWasSet]) {
+                NSMutableArray *oldItem = [NSMutableArray arrayWithArray:item];
+                [oldItem replaceObjectAtIndex:1 withObject:[NSNumber numberWithBool:NO]];
+                [oldProperties addObject:oldItem];
+            } else
+                [oldProperties addObject:item];
         }
         [description addObject:[NSArray arrayWithObjects: name, [entity managedObjectClassName], properties, nil]];
+        [oldDescription addObject:[NSArray arrayWithObjects: name, [entity managedObjectClassName], oldProperties, nil]];
     }
     _modelDescription = [[NSPropertyListSerialization dataWithPropertyList:description format:NSPropertyListBinaryFormat_v1_0 options:0 error:error] retain];
-    return _modelDescription != nil;
+    _oldModelDescription = [[NSPropertyListSerialization dataWithPropertyList:oldDescription format:NSPropertyListBinaryFormat_v1_0 options:0 error:error] retain];
+    return _modelDescription != nil && _oldModelDescription != nil;
 }
 
 - (NSDictionary *)_readNodes:(NSError **)error {
@@ -378,7 +391,7 @@ static id transformedFromData(NSAttributeDescription *attribute, NSData *data) {
     NSString *uuid = valid ? [[columnString(statement, 2) copy] autorelease] : nil;
     NSData *description = valid ? [NSData dataWithBytes:sqlite3_column_blob(statement, 3) length:sqlite3_column_bytes(statement, 3)] : nil;
     _revision = valid ? sqlite3_column_int64(statement, 4) : 0;
-    valid = valid && [uuid length] && [description isEqual:_modelDescription] && sqlite3_step(statement) == SQLITE_DONE;
+    valid = valid && [uuid length] && ([description isEqual:_modelDescription] || [description isEqual:_oldModelDescription]) && sqlite3_step(statement) == SQLITE_DONE;
     sqlite3_finalize(statement);
     if (!valid) return storeError(error, NSPersistentStoreIncompatibleSchemaError);
     [self setIdentifier:uuid];

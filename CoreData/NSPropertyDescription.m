@@ -29,7 +29,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         NSInvalidAbstractInvocation();
         return nil;
     }
-    return [super init];
+    if ((self = [super init]) != nil)
+        _optional = YES;   // the documented default of isOptional
+    return self;
+}
+
+- (BOOL) _optionalWasSet {
+    return _optionalWasSet;
 }
 
 - (void)_setEntity:(NSEntityDescription *)entity {
@@ -58,6 +64,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _entity = [coder decodeObjectForKey: @"NSEntity"];
     _propertyName = [[coder decodeObjectForKey: @"NSPropertyName"] copy];
     _optional = [coder decodeBoolForKey: @"NSIsOptional"];
+    _optionalWasSet = YES;
     _transient = [coder decodeBoolForKey: @"NSIsTransient"];
 
     return self;
@@ -94,6 +101,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         copy->_entity = nil;
         copy->_propertyName = [_propertyName copyWithZone: zone];
         copy->_optional = _optional;
+        copy->_optionalWasSet = _optionalWasSet;
         copy->_transient = _transient;
         copy->_userInfo = [_userInfo copyWithZone: zone];
         copy->_validationPredicates = [_validationPredicates copyWithZone: zone];
@@ -151,6 +159,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) setOptional: (BOOL) value {
     [self _checkMutable];
     _optional = value;
+    _optionalWasSet = YES;
 }
 
 - (void) setTransient: (BOOL) value {
