@@ -7,12 +7,14 @@
 - init {
     _type = O2ClipStateTypeNone;
     _phases = nil;
+    _softMask = nil;
     return self;
 }
 
 - (void) dealloc {
     O2PathRelease(_path);
     [_phases release];
+    [_softMask release];
     [super dealloc];
 }
 
@@ -25,6 +27,7 @@ O2ClipState *O2ClipStateCreateCopy(O2ClipState *self) {
 
     result->_path = O2PathCreateCopy(self->_path);
     result->_phases = [[NSMutableArray alloc] initWithArray: self->_phases];
+    result->_softMask = [self->_softMask retain];
 
     return result;
 }
@@ -35,6 +38,8 @@ void O2ClipStateReset(O2ClipState *self) {
     self->_path = nil;
     [self->_phases release];
     self->_phases = nil;
+    [self->_softMask release];
+    self->_softMask = nil;
 }
 
 O2Path *O2ClipStateOnePath(O2ClipState *self) {
@@ -43,6 +48,10 @@ O2Path *O2ClipStateOnePath(O2ClipState *self) {
 
 - (NSArray *) clipPhases {
     return _phases;
+}
+
+- (O2ClipPhase *) softMask {
+    return _softMask;
 }
 
 - (void) addPath: (O2Path *) path evenOdd: (BOOL) evenOdd {
@@ -144,6 +153,20 @@ O2Path *O2ClipStateOnePath(O2ClipState *self) {
     [phase release];
 
     _type = O2ClipStateTypeManyPathsAndMasks;
+}
+
+- (void) setSoftMask: (O2Image *) image
+              inRect: (O2Rect) rect
+           transform: (O2AffineTransform) transform
+{
+    O2ClipPhase *phase = nil;
+
+    if (image != nil)
+        phase = [[O2ClipPhase alloc] initWithMask: image
+                                             rect: rect
+                                        transform: transform];
+    [_softMask release];
+    _softMask = phase;
 }
 
 @end

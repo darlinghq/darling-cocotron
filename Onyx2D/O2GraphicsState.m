@@ -334,6 +334,12 @@ void O2GStateAddClipToMask(O2GState *self, O2Image *image, O2Rect rect) {
                     transform: self->_deviceSpaceTransform];
 }
 
+void O2GStateSetSoftMask(O2GState *self, O2Image *image, O2Rect rect,
+                         O2AffineTransform transform)
+{
+    [self->_clipState setSoftMask: image inRect: rect transform: transform];
+}
+
 O2ColorRef O2GStateStrokeColor(O2GState *self) {
     return self->_strokeColor;
 }

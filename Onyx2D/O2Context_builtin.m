@@ -556,6 +556,10 @@ static void O2ContextDeviceClipToMask_builtin(O2Context_builtin *self,
             break;
         }
     }
+
+    O2ClipPhase *softMask = [O2GStateClipState(gState) softMask];
+    if (softMask != nil)
+        O2ContextDeviceClipToMask_builtin(self, softMask);
 }
 
 ONYX2D_STATIC O2ColorRef matchColorToSurface(O2Context_builtin *self, O2ColorRef color,
