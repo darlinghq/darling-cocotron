@@ -1,5 +1,7 @@
 #import <CoreData/NSManagedObject.h>
 
+@class NSAtomicStoreCacheNode;
+
 @interface NSManagedObject (private)
 - initWithObjectID: (NSManagedObjectID *) objectID
         managedObjectContext: (NSManagedObjectContext *) context;
@@ -12,6 +14,8 @@
 - (void)_dropChangedValuesEqualToCommitted;
 - (void)_discardPendingValues;
 - (NSDictionary *) _committedValues;
+- (NSDictionary *) _valuesOfCacheNode: (NSAtomicStoreCacheNode *) node;
+- (NSDictionary *) _valuesInStore;
 // The values as kept: relationships as NSManagedObjectIDs or sets of them, nil as NSNull in _changedIDs. The public
 // methods take and give managed objects.
 - (NSDictionary *) _changedIDs;

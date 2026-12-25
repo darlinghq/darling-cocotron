@@ -701,18 +701,27 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
 
 - newReferenceObjectForManagedObject:(NSManagedObject *)object {
     NSString *name = [[object entity] name];
-    long long next = [[_lastNumbers objectForKey:name] longLongValue] + 1;
-    NSNumber *number = [NSNumber numberWithLongLong:next];
-    [_lastNumbers setObject:number forKey:name];
-    return [number retain];
+    // a commit of another queue reads the counters
+    @synchronized(self) {
+        long long next = [[_lastNumbers objectForKey:name] longLongValue] + 1;
+        NSNumber *number = [NSNumber numberWithLongLong:next];
+        [_lastNumbers setObject:number forKey:name];
+        return [number retain];
+    }
 }
 
 - (long long)_versionForObjectID:(NSManagedObjectID *)objectID {
     @synchronized(self) {
         sqlite3_stmt *statement = [self _prepare:"SELECT revision FROM darling_objects WHERE identifier=?"];
-        long long version = -1;
-        if (statement && bindString(statement, 1, rowKeyForObjectID(objectID)) == SQLITE_OK && sqlite3_step(statement) == SQLITE_ROW)
-            version = sqlite3_column_int64(statement, 0);
+        long long version = DarlingVersionUnread;
+        if (statement && bindString(statement, 1, rowKeyForObjectID(objectID)) == SQLITE_OK) {
+            int status = sqlite3_step(statement);
+            // only a read that succeeded can tell that there is no row
+            if (status == SQLITE_ROW)
+                version = sqlite3_column_int64(statement, 0);
+            else if (status == SQLITE_DONE)
+                version = 0;
+        }
         sqlite3_finalize(statement);
         return version;
     }

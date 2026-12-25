@@ -1357,7 +1357,12 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     }
 
     for (NSAtomicStore *store in (_parentContext != nil ? [NSArray array] : affectedStores)) {
-        NSSet *nodes = [store cacheNodes];
+        NSArray *nodes;
+
+        // a copy: a save of another queue changes the set
+        @synchronized (store) {
+            nodes = [[store cacheNodes] allObjects];
+        }
 
         for (NSAtomicStoreCacheNode *node in nodes) {
             NSManagedObjectID *checkID = [node objectID];
@@ -2428,7 +2433,8 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
             if (![storeInserted count] && ![storeUpdated count] && ![storeDeleted count]) continue;
             if ([store isKindOfClass:[NSSQLitePersistentStore class]]) {
                 success = [(NSSQLitePersistentStore *)store _commitInserted:storeInserted updated:storeUpdated deleted:storeDeleted error:error];
-            } else {
+            } else @synchronized(store) {
+                // readers on other queues wait while the nodes change
                 NSMutableSet *touched = [NSMutableSet setWithSet:storeInserted];
                 [touched unionSet:storeUpdated];
                 [touched unionSet:storeDeleted];
@@ -2458,7 +2464,9 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
         }
         if (!success) {
             for (NSArray *entry in [journal reverseObjectEnumerator])
-                [[entry objectAtIndex:0] _restoreState:[entry objectAtIndex:2] ofObjectID:[entry objectAtIndex:1]];
+                @synchronized([entry objectAtIndex:0]) {
+                    [[entry objectAtIndex:0] _restoreState:[entry objectAtIndex:2] ofObjectID:[entry objectAtIndex:1]];
+                }
             // a store that wrote before another one refused writes what it had again
             for (NSAtomicStore *store in written)
                 [store save:NULL];

@@ -251,9 +251,7 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
     _changedValues = [[NSMutableDictionary alloc] init];
     _isFault = YES;
     if (![objectID isTemporaryID]) {
-        [self _committedValues];
-        if ([[objectID persistentStore] isKindOfClass:[NSSQLitePersistentStore class]])
-            _storeVersion = [(NSSQLitePersistentStore *)[objectID persistentStore] _versionForObjectID:objectID];
+        [self _readValuesAndVersion];
     }
     return self;
 }
@@ -539,50 +537,62 @@ static BOOL sameAsStored(id changed, id stored) {
         return nil;
 
     if (_committedValues == nil) {
-        NSAtomicStoreCacheNode *node =
-                [_context _cacheNodeForObjectID: [self objectID]];
-        NSDictionary *propertyCache = [node propertyCache];
-        NSMutableDictionary *storedValues = [[NSMutableDictionary alloc] init];
-
-        NSArray *properties = [[self entity] properties];
-
-        for (NSPropertyDescription *property in properties) {
-            NSString *name = [property name];
-
-            if ([property isKindOfClass: [NSAttributeDescription class]]) {
-                id value = [propertyCache objectForKey: name];
-
-                if (value != nil) {
-                    [storedValues setObject: value forKey: name];
-                }
-            } else if ([property isKindOfClass: [NSRelationshipDescription
-                                                        class]]) {
-                NSRelationshipDescription *relationship =
-                        (NSRelationshipDescription *) property;
-                id indirectValue = [propertyCache objectForKey: name];
-
-                if (indirectValue != nil) {
-                    id value;
-
-                    if (![relationship isToMany])
-                        value = [indirectValue objectID];
-                    else {
-                        value = [NSMutableSet set];
-
-                        for (NSAtomicStoreCacheNode *relNode in indirectValue) {
-                            [value addObject: [relNode objectID]];
-                        }
-                    }
-
-                    [storedValues setObject: value forKey: name];
-                }
-            }
-        }
-
-        [_committedValues release];
-        _committedValues = storedValues;
+        _committedValues = [[self _valuesInStore] retain];
     }
     return _committedValues;
+}
+
+// Read under the lock the store's saves write under: one on another queue rebuilds or changes the nodes meanwhile.
+- (NSDictionary *) _valuesInStore {
+    @synchronized ([_objectID persistentStore]) {
+        return [self _valuesOfCacheNode: [_context _cacheNodeForObjectID: _objectID]];
+    }
+}
+
+// As one: a save in between would leave old values with the new version, and what it changed would be lost.
+- (void) _readValuesAndVersion {
+    // a child context asks its parent's queue for the values, which must not happen under the lock
+    @synchronized ([_context parentContext] == nil ? [_objectID persistentStore] : nil) {
+        [self _committedValues];
+        [self _readStoreVersion];
+    }
+}
+
+// What a cache node holds of one property, in the form of the committed values; nil for nothing.
+static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *property) {
+    id value = [[node propertyCache] objectForKey: [property name]];
+
+    if ([property isKindOfClass: [NSAttributeDescription class]] || value == nil)
+        return value;
+    if (![property isKindOfClass: [NSRelationshipDescription class]])
+        return nil;
+    if (![(NSRelationshipDescription *) property isToMany])
+        return [value objectID];
+    NSMutableSet *ids = [NSMutableSet set];
+
+    for (NSAtomicStoreCacheNode *related in value)
+        [ids addObject: [related objectID]];
+    return ids;
+}
+
+- (NSDictionary *) _valuesOfCacheNode: (NSAtomicStoreCacheNode *) node {
+    NSMutableDictionary *storedValues = [NSMutableDictionary dictionary];
+
+    for (NSPropertyDescription *property in [[self entity] properties]) {
+        id value = valueInCacheNode(node, property);
+
+        if (value != nil)
+            [storedValues setObject: value forKey: [property name]];
+    }
+    return storedValues;
+}
+
+// 0, what a store answers for an object it lost, is kept for an object that is to be written again.
+- (void) _readStoreVersion {
+    NSPersistentStore *store = [_objectID persistentStore];
+
+    if ([store isKindOfClass: [NSAtomicStore class]])
+        _storeVersion = [(NSAtomicStore *) store _versionForObjectID: _objectID] ?: -1;
 }
 
 - (NSDictionary *) committedValuesForKeys: (NSArray *) keys {
@@ -637,9 +647,7 @@ static BOOL sameAsStored(id changed, id stored) {
     }
     [_committedValues release]; _committedValues = nil;
     [self _forgetOpenPairs];
-    [self _committedValues];
-    if ([[_objectID persistentStore] isKindOfClass:[NSSQLitePersistentStore class]])
-        _storeVersion = [(NSSQLitePersistentStore *)[_objectID persistentStore] _versionForObjectID:_objectID];
+    [self _readValuesAndVersion];
     for (NSString *key in keys) [self didChangeValueForKey:key];
 }
 
@@ -700,9 +708,7 @@ static BOOL sameAsStored(id changed, id stored) {
     [self _forgetOpenPairs];
     [_committedValues release];
     _committedValues = nil;
-    [self _committedValues];
-    if ([[_objectID persistentStore] isKindOfClass:[NSSQLitePersistentStore class]])
-        _storeVersion = [(NSSQLitePersistentStore *)[_objectID persistentStore] _versionForObjectID:_objectID];
+    [self _readValuesAndVersion];
     _isInserted = _isUpdated = NO;
     _isFault = NO;
     [self didSave];

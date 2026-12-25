@@ -1,3 +1,4 @@
+#import <CoreData/NSAtomicStore.h>
 #import <CoreData/NSFetchRequest.h>
 #import <CoreData/NSManagedObjectContext.h>
 
@@ -5,6 +6,13 @@
 
 @interface NSFetchRequest (DarlingRows)
 - (NSArray *) _dictionaryRowsForObjects: (NSArray *) objects;
+@end
+
+enum { DarlingVersionUnread = -2 };
+
+@interface NSAtomicStore (DarlingVersions)
+// 0 when the object is not in the store, DarlingVersionUnread when the store could not tell
+- (long long) _versionForObjectID: (NSManagedObjectID *) objectID;
 @end
 
 @interface NSManagedObjectContext (private)
