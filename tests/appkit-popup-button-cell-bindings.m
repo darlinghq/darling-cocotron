@@ -63,6 +63,19 @@ static int failures;
 }
 @end
 
+@interface CellMutableItem : NSObject {
+    NSString *_title;
+}
+@property(copy) NSString *title;
+@end
+@implementation CellMutableItem
+@synthesize title = _title;
+- (void) dealloc {
+    [_title release];
+    [super dealloc];
+}
+@end
+
 static NSPopUpButton *makeButton(void) {
     return [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(0, 0, 100, 22) pullsDown: NO] autorelease];
 }
@@ -297,9 +310,28 @@ static void test_cell_computed_collection_and_mutable_dict_observation(void) {
     [mutCell unbind: NSContentBinding];
     CHECK([m observationInfo] == NULL);
     // Darling Foundation keeps an empty NSKeyValueObservationInfo on unswizzled classes such as
-    // NSMutableDictionary after removing the last observer (src/NSKeyValueObserving.m:694-702).
+    // NSMutableDictionary after removing the last observer (src/NSKeyValueObserving.m:694-702, darling#5480),
+    // so verify no UI update here and use CellMutableItem below to prove unbind detaches observers.
     [d setObject: @"AfterUnbind" forKey: @"title"];
+    [d setObject: @"after-unbind" forKey: @"value"];
     CHECK([[mutButton itemTitleAtIndex: 0] isEqualToString: @"Beta"]);
+    CHECK([[[mutButton itemAtIndex: 0] representedObject] isEqual: @"b"]);
+
+    CellMutableItem *item = [[CellMutableItem new] autorelease];
+    item.title = @"Live";
+    Model *mItem = [[Model new] autorelease];
+    mItem.things = [NSArray arrayWithObject: item];
+    NSPopUpButton *itemButton = makeButton();
+    NSPopUpButtonCell *itemCell = [itemButton cell];
+    [itemCell bind: NSContentBinding toObject: mItem withKeyPath: @"things" options: nil];
+    [itemCell bind: NSContentValuesBinding toObject: mItem withKeyPath: @"things.title" options: nil];
+    CHECK([item observationInfo] != NULL);
+    item.title = @"Live2";
+    CHECK([[itemButton itemTitleAtIndex: 0] isEqualToString: @"Live2"]);
+    [itemCell unbind: NSContentValuesBinding];
+    [itemCell unbind: NSContentBinding];
+    CHECK([item observationInfo] == NULL);
+    CHECK([mItem observationInfo] == NULL);
 }
 
 #define RUN(t) do { @try { t; } @catch (id e) { fprintf(stderr, "FAIL: %s raised %s\n", #t, [[e description] UTF8String]); failures++; } } while (0)

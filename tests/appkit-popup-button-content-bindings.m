@@ -620,8 +620,9 @@ static void test_computed_collection_display_values_bindings(void) {
 // Observed on macOS 26.1 (probe P20 Part A a6): elements of a bound mutable dictionary array are observed
 // individually so mutating title or value updates the menu items live, and unbind detaches observers.
 // Note: Darling Foundation keeps an empty NSKeyValueObservationInfo on unswizzled classes such as
-// NSMutableDictionary after removing the last observer (src/NSKeyValueObserving.m:694-702), so detachment
-// on d is verified behaviorally while MutableItem verifies observationInfo == NULL on a swizzled element.
+// NSMutableDictionary after removing the last observer (src/NSKeyValueObserving.m:694-702, darling#5480),
+// so the d post-unbind check only verifies no UI update occurs; MutableItem verifies actual observer
+// detachment (observationInfo == NULL) on both live unbind and container clearing.
 static void test_mutable_dict_element_observation_and_nested_nil_transition(void) {
     NSPopUpButton *button = makeButton();
     NSMutableDictionary *d = [NSMutableDictionary dictionaryWithObjectsAndKeys:
@@ -642,7 +643,25 @@ static void test_mutable_dict_element_observation_and_nested_nil_transition(void
     [button unbind: NSContentBinding];
     CHECK([m observationInfo] == NULL);
     [d setObject: @"AfterUnbind" forKey: @"title"];
+    [d setObject: @"after-unbind" forKey: @"value"];
     CHECK([[button itemTitleAtIndex: 0] isEqualToString: @"Beta"]);
+    CHECK([[[button itemAtIndex: 0] representedObject] isEqual: @"b"]);
+
+    // Verify live unbind detaches element observers while the item remains in the collection.
+    MutableItem *liveItem = [[MutableItem new] autorelease];
+    liveItem.title = @"Live";
+    MutableDictModel *mLive = [[MutableDictModel new] autorelease];
+    mLive.items = [NSArray arrayWithObject: liveItem];
+    NSPopUpButton *liveBtn = makeButton();
+    [liveBtn bind: NSContentBinding toObject: mLive withKeyPath: @"items" options: nil];
+    [liveBtn bind: NSContentValuesBinding toObject: mLive withKeyPath: @"items.title" options: nil];
+    CHECK([liveItem observationInfo] != NULL);
+    liveItem.title = @"Live2";
+    CHECK([[liveBtn itemTitleAtIndex: 0] isEqualToString: @"Live2"]);
+    [liveBtn unbind: NSContentValuesBinding];
+    [liveBtn unbind: NSContentBinding];
+    CHECK([liveItem observationInfo] == NULL);
+    CHECK([mLive observationInfo] == NULL);
 
     // Multi-level path starting nil, transitioning to non-nil, mutating element, then clearing.
     MutableItem *item = [[MutableItem new] autorelease];
@@ -704,8 +723,6 @@ static void test_mutable_dict_element_observation_and_nested_nil_transition(void
     [ephemeral release];
     [pool release];
     CHECK([mOp observationInfo] == NULL);
-    CHECK([dOp observationInfo] == NULL);
-    CHECK([d2 observationInfo] == NULL);
 }
 
 #define RUN(t) do { @try { t; } @catch (id e) { fprintf(stderr, "FAIL: %s raised %s\n", #t, [[e description] UTF8String]); failures++; } } while (0)
