@@ -21,22 +21,6 @@ static BOOL storeError(NSError **error, NSInteger code) {
     return NO;
 }
 
-// The text of a decimal, or nil where it does not read back as the same value: a mantissa of more digits than the
-// parser keeps, or a number beyond the range of a decimal.
-static NSString *decimalText(NSNumber *value) {
-    NSDecimal decimal = [value decimalValue];
-    if (NSDecimalIsNotANumber(&decimal)) return nil;
-    NSDecimalCompact(&decimal);
-    NSString *text = NSDecimalString(&decimal, nil);
-    NSDecimalNumber *read = [NSDecimalNumber decimalNumberWithString:text locale:nil];
-    NSDecimal parsed = [read decimalValue];
-    NSDecimalCompact(&parsed);
-    if (![NSDecimalString(&parsed, nil) isEqualToString:text]) return nil;
-    double real = [value doubleValue];
-    if (![value isKindOfClass:[NSDecimalNumber class]] && !(fabs([read doubleValue] - real) <= fabs(real) * 1e-12)) return nil;
-    return text;
-}
-
 static NSString *columnString(sqlite3_stmt *statement, int column) {
     const void *bytes = sqlite3_column_blob(statement, column);
     int length = sqlite3_column_bytes(statement, column);
@@ -525,7 +509,10 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
                 id defaultValue = [(NSAttributeDescription *)property defaultValue];
                 if ([defaultValue isKindOfClass:[NSURL class]]) defaultValue = [defaultValue absoluteString];
                 // A property list would hold a decimal as a double.
-                if (type == NSDecimalAttributeType && defaultValue) defaultValue = decimalText(defaultValue);
+                if (type == NSDecimalAttributeType && defaultValue) {
+                    NSDecimal decimal = [defaultValue decimalValue];
+                    defaultValue = NSDecimalString(&decimal, nil);
+                }
                 // The default of a transformable attribute need not be a property list: its transformer stands for it.
                 if (type == NSTransformableAttributeType) defaultValue = [(NSAttributeDescription *)property valueTransformerName];
                 [item addObject:defaultValue ?: [NSArray array]];
@@ -594,7 +581,13 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
             case NSDateAttributeType: value = [NSDate dateWithTimeIntervalSinceReferenceDate:sqlite3_column_double(statement, 4)]; break;
             case NSBinaryDataAttributeType: value = [NSData dataWithBytes:sqlite3_column_blob(statement, 5) length:sqlite3_column_bytes(statement, 5)]; break;
             case NSStringAttributeType: value = columnString(statement, 5); break;
-            case NSDecimalAttributeType: value = [NSDecimalNumber decimalNumberWithString:columnString(statement, 5) locale:nil]; break;
+            case NSDecimalAttributeType: {
+                NSDecimal decimal;
+                if (sqlite3_column_bytes(statement, 5) != sizeof(decimal)) break;
+                memcpy(&decimal, sqlite3_column_blob(statement, 5), sizeof(decimal));
+                if (decimal._length <= NSDecimalMaxSize) value = [NSDecimalNumber decimalNumberWithDecimal:decimal];
+                break;
+            }
             case NSURIAttributeType: value = [NSURL URLWithString:columnString(statement, 5)]; break;
             case NSTransformableAttributeType:
                 value = transformedFromData(attribute, [NSData dataWithBytes:sqlite3_column_blob(statement, 5) length:sqlite3_column_bytes(statement, 5)]);
@@ -751,9 +744,17 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
             if (![value isKindOfClass:[NSString class]]) return NO;
             bytes = [value dataUsingEncoding:NSUTF8StringEncoding]; break;
         case NSDecimalAttributeType: {
-            // As text: neither column type of a number holds all its digits.
+            // The NSDecimal itself: neither column type of a number holds all its digits.
             if (![value isKindOfClass:[NSNumber class]]) return NO;
-            bytes = [decimalText(value) dataUsingEncoding:NSUTF8StringEncoding]; break;
+            NSDecimal decimal = [value decimalValue];
+            if (NSDecimalIsNotANumber(&decimal)) return NO;
+            // -decimalValue of a plain number cuts what is beyond the range of a decimal.
+            if (![value isKindOfClass:[NSDecimalNumber class]]) {
+                real = [value doubleValue];
+                if (!isfinite(real) || !(fabs([[NSDecimalNumber decimalNumberWithDecimal:decimal] doubleValue] - real) <= fabs(real) * 1e-12)) return NO;
+            }
+            decimal._reserved = 0;
+            bytes = [NSData dataWithBytes:&decimal length:sizeof(decimal)]; break;
         }
         case NSURIAttributeType:
             if (![value isKindOfClass:[NSURL class]] || ![[value scheme] length]) return NO;

@@ -78,24 +78,37 @@ static void checkStore(NSString *configuration, BOOL older) {
     [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
 }
 
-// Saves one object with `value` and reads it back; a value the store cannot hold fails the save with an error.
-static void checkValue(NSNumber *value, NSString *expected) {
+// Saves a row, then another with `value`, and reads that back. A value the store cannot hold (no expected one) fails the
+// save with an error, and leaves the context its changes and the store its rows.
+static void checkValue(NSNumber *value, NSDecimalNumber *expected) {
     NSURL *url = [NSURL fileURLWithPath: [NSTemporaryDirectory() stringByAppendingPathComponent:
         [NSString stringWithFormat: @"cd-decimal-value-%d.sqlite", getpid()]]];
     [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
     NSManagedObjectContext *context = contextFor(model(YES), nil, url);
+    NSDecimalNumber *half = [NSDecimalNumber decimalNumberWithString: @"0.5" locale: nil];
+    NSManagedObject *first = [NSEntityDescription insertNewObjectForEntityForName: @"Child" inManagedObjectContext: context];
+    [first setValue: half forKey: @"amount"];
+    [first setValue: @"first" forKey: @"extra"];
+    NSError *error = nil;
+    CHECK([context save: &error]);
     NSManagedObject *child = [NSEntityDescription insertNewObjectForEntityForName: @"Child" inManagedObjectContext: context];
     [child setValue: value forKey: @"amount"];
-    NSError *error = nil;
+    [child setValue: @"second" forKey: @"extra"];
     if (expected == nil) {
+        error = nil;
         CHECK(![context save: &error] && error != nil);
+        CHECK([context hasChanges] && [[context insertedObjects] containsObject: child]);
     } else {
         CHECK([context save: &error]);
-        context = contextFor(model(YES), nil, url);
-        NSFetchRequest *request = [NSFetchRequest fetchRequestWithEntityName: @"Child"];
-        id amount = [[[context executeFetchRequest: request error: &error] firstObject] valueForKey: @"amount"];
-        CHECK([text(amount) isEqual: expected]);
     }
+    context = contextFor(model(YES), nil, url);
+    NSFetchRequest *request = [NSFetchRequest fetchRequestWithEntityName: @"Child"];
+    [request setSortDescriptors: @[[NSSortDescriptor sortDescriptorWithKey: @"extra" ascending: YES]]];
+    NSArray *found = [context executeFetchRequest: request error: &error];
+    CHECK([found count] == (expected == nil ? 1 : 2));
+    NSDecimal read = [[[found lastObject] valueForKey: @"amount"] decimalValue];
+    NSDecimal wanted = [(expected ?: half) decimalValue];
+    CHECK(NSDecimalCompare(&read, &wanted) == NSOrderedSame);
     [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
 }
 
@@ -157,12 +170,16 @@ int main(void) {
         checkStore(nil, NO);
         checkStore(@"ChildOnly", YES);
         NSString *wide = @"12345678901234567890123456789.012345678";
-        checkValue([NSDecimalNumber decimalNumberWithString: wide locale: nil], wide);
         CHECK([text(longMantissa()) isEqual: @"225000000000000000030000000000000000001"]);
-        checkValue(longMantissa(), nil);
-        checkValue([NSDecimalNumber maximumDecimalNumber], nil);
+        NSDecimalNumber *thirds = [[[NSDecimalNumber decimalNumberWithString: @"10" locale: nil]
+            decimalNumberByDividingBy: [NSDecimalNumber decimalNumberWithString: @"3" locale: nil]]
+            decimalNumberByMultiplyingBy: [NSDecimalNumber decimalNumberWithString: @"4" locale: nil]];
+        for (NSDecimalNumber *value in @[[NSDecimalNumber decimalNumberWithString: wide locale: nil], longMantissa(), thirds,
+                                         [NSDecimalNumber maximumDecimalNumber], [NSDecimalNumber minimumDecimalNumber]])
+            checkValue(value, value);
         checkValue([NSNumber numberWithDouble: 1e200], nil);
-        checkValue([NSNumber numberWithDouble: 0.1], @"0.1");
+        checkValue([NSDecimalNumber notANumber], nil);
+        checkValue([NSNumber numberWithDouble: 0.5], [NSDecimalNumber decimalNumberWithString: @"0.5" locale: nil]);
         checkSort();
         checkXML([NSDecimalNumber decimalNumberWithString: wide locale: nil]);
         checkXML([NSNumber numberWithDouble: 1e200]);
