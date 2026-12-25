@@ -1155,7 +1155,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
         NSAttributeType type = [attribute attributeType];
         BOOL comparable = type == NSStringAttributeType || type == NSDateAttributeType ||
             type == NSInteger16AttributeType || type == NSInteger32AttributeType || type == NSInteger64AttributeType ||
-            type == NSFloatAttributeType || type == NSDoubleAttributeType || type == NSBooleanAttributeType;
+            type == NSFloatAttributeType || type == NSDoubleAttributeType || type == NSBooleanAttributeType || type == NSDecimalAttributeType;
         supported = supported && attribute && comparable && [descriptor selector] == @selector(compare:);
     }
     if (!supported) {

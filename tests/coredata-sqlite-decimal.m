@@ -102,6 +102,25 @@ static NSDecimalNumber *longMantissa(void) {
     return [value decimalNumberByAdding: [NSDecimalNumber one]];
 }
 
+static void checkSort(void) {
+    NSURL *url = [NSURL fileURLWithPath: [NSTemporaryDirectory() stringByAppendingPathComponent:
+        [NSString stringWithFormat: @"cd-decimal-sort-%d.sqlite", getpid()]]];
+    [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
+    NSManagedObjectContext *context = contextFor(model(YES), nil, url);
+    for (NSString *text in @[@"9", @"10", @"-1", @"0.5"])
+        [[NSEntityDescription insertNewObjectForEntityForName: @"Child" inManagedObjectContext: context]
+            setValue: [NSDecimalNumber decimalNumberWithString: text locale: nil] forKey: @"amount"];
+    NSError *error = nil;
+    CHECK([context save: &error]);
+    context = contextFor(model(YES), nil, url);
+    NSFetchRequest *request = [NSFetchRequest fetchRequestWithEntityName: @"Child"];
+    [request setSortDescriptors: @[[NSSortDescriptor sortDescriptorWithKey: @"amount" ascending: YES]]];
+    NSArray *sorted = [[context executeFetchRequest: request error: &error] valueForKey: @"amount"];
+    NSArray *expected = @[@-1, @0.5, @9, @10];
+    CHECK([sorted isEqual: expected]);
+    [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
+}
+
 int main(void) {
     @autoreleasepool {
         checkStore(nil, NO);
@@ -114,6 +133,7 @@ int main(void) {
         checkValue([NSDecimalNumber maximumDecimalNumber], nil);
         checkValue([NSNumber numberWithDouble: 1e200], nil);
         checkValue([NSNumber numberWithDouble: 0.1], @"0.1");
+        checkSort();
     }
     if (!failures)
         printf("PASS\n");
