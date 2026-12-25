@@ -2773,6 +2773,13 @@ static NSArray *onScreenWindowDescriptions(void) {
     return nil;
 }
 
+// SPI WKWebView reads after the editor state changes, to update the window's inspector bar (the text formatting bar
+// some editors show) when it is visible. A window has none unless one is set up, and Darling never sets one up:
+// macOS 26.7.3 answers nil for a new window too.
+- (id) inspectorBar {
+    return nil;
+}
+
 - (BOOL) isMainWindow {
     return ([NSApp mainWindow] == self) ? YES : NO;
 }
