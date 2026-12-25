@@ -5,6 +5,7 @@
 #import <QuartzCore/CABase.h>
 
 CA_EXPORT NSString *const kCARendererColorSpace;
+CA_EXPORT NSString *const kCARendererMetalCommandQueue;
 
 @class CALayer, O2Surface;
 

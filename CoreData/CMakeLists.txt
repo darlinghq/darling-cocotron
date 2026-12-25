@@ -28,6 +28,9 @@ set(CoreData_sources
     NSAtomicStore.m
     NSAttributeDescription.m
     NSBatchDeleteRequest.m
+    NSBatchInsertRequest.m
+    NSExpressionDescription.m
+    NSFetchIndexDescription.m
     NSBatchUpdateRequest.m
     NSEntityDescription.m
     NSEntityMapping.m
