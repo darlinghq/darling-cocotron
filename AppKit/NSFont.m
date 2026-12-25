@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSFont.h>
+#include "../CoreText/KTDefaultIgnorables.h"
 #import <AppKit/NSFontDescriptor.h>
 #import <AppKit/NSFontFamily.h>
 #import <AppKit/NSFontTypeface.h>
@@ -1219,7 +1220,7 @@ static const CGFloat NSFontDefaultScreenIntegerAdvancementsLimit = 16;
         unichar check = characters[i];
 
         if (check < ' ' || (check >= 0x7F && check <= 0x9F) ||
-            check == 0x200B || check == 0x2028 || check == 0x2029)
+            check == 0x2028 || check == 0x2029 || KTIsDefaultIgnorableCharacter(check))
             glyphs[i] = NSControlGlyph;
         else
             glyphs[i] = cgGlyphs[i];
