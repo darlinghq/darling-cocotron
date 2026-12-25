@@ -2382,7 +2382,27 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     BOOL success = YES;
     [_storeCoordinator lock];
     @try {
-        for (NSAtomicStore *store in [_storeCoordinator persistentStores]) {
+        // An update of an object whose row is gone is a conflict, as SQLite finds by itself; the overwrite policy writes
+        // the object again. Looked for before any store is written.
+        NSMutableSet *rewritten = [NSMutableSet set];
+        for (NSManagedObject *object in _updatedObjects) {
+            NSAtomicStore *store = (NSAtomicStore *) [[object objectID] persistentStore];
+            if ([store isKindOfClass:[NSSQLitePersistentStore class]] || [inserted containsObject:object]
+                    || [_deletedObjects containsObject:object])
+                continue;
+            NSAtomicStoreCacheNode *node = [store cacheNodeForObjectID:[object objectID]];
+            // a removed node can still be found by its ID, but is no longer one of the store's
+            if (node != nil && [[store cacheNodes] containsObject:node])
+                continue;
+            if ([_mergePolicy isMemberOfClass:[NSMergePolicy class]] && [(NSMergePolicy *) _mergePolicy mergeType] == NSOverwriteMergePolicyType)
+                [rewritten addObject:object];
+            else {
+                if (error != NULL)
+                    *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSPersistentStoreSaveError userInfo:nil];
+                success = NO;
+            }
+        }
+        if (success) for (NSAtomicStore *store in [_storeCoordinator persistentStores]) {
             NSMutableSet *storeInserted = [NSMutableSet set], *storeUpdated = [NSMutableSet set], *storeDeleted = [NSMutableSet set];
             for (NSManagedObject *object in inserted) if ([[object objectID] persistentStore] == store) [storeInserted addObject:object];
             for (NSManagedObject *object in _updatedObjects) if ([[object objectID] persistentStore] == store) [storeUpdated addObject:object];
@@ -2393,6 +2413,11 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
             if (![store isKindOfClass:[NSSQLitePersistentStore class]])
                 for (NSManagedObject *object in referrers)
                     if ([[object objectID] persistentStore] == store && ![inserted containsObject:object]) [storeUpdated addObject:object];
+            for (NSManagedObject *object in rewritten)
+                if ([[object objectID] persistentStore] == store) {
+                    [storeUpdated removeObject:object];
+                    [storeInserted addObject:object];
+                }
             if (![storeInserted count] && ![storeUpdated count] && ![storeDeleted count]) continue;
             if ([store isKindOfClass:[NSSQLitePersistentStore class]]) {
                 // SQLite has one row per object, which the merged save removed. An atomic store writes all it caches,

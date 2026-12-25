@@ -187,6 +187,33 @@ static void throughAChild(BOOL childDeletes) {
     [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
 }
 
+// an update of what another context deleted and saved, without a merge: the error policy refuses it in every store;
+// with the overwrite policy an atomic store writes the object again, Darling's SQLite store has no such policy
+static void updateOfDeleted(NSString *type, BOOL overwrite) {
+    NSURL *url = [NSURL fileURLWithPath: [NSTemporaryDirectory() stringByAppendingPathComponent:
+        [NSString stringWithFormat: @"cd-update-of-deleted-%d-%@-%d", getpid(), type, overwrite]]];
+    [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
+    NSPersistentStoreCoordinator *coordinator = coordinatorFor(type, url);
+    NSManagedObjectContext *first = contextOn(coordinator), *second = contextOn(coordinator);
+    if (overwrite)
+        [second setMergePolicy: [[[NSMergePolicy alloc] initWithMergeType: NSOverwriteMergePolicyType] autorelease]];
+    NSManagedObject *gone = insert(first, @"gone");
+    CHECK(save(first, "setup"));
+    NSManagedObject *theirs = [second objectWithID: [gone objectID]];
+    CHECK([[theirs valueForKey: @"name"] isEqual: @"gone"]);
+    [first deleteObject: gone];
+    CHECK(save(first, "delete"));
+    [theirs setValue: @"back" forKey: @"name"];
+    BOOL saved = save(second, NULL);
+    NSArray *names = storedNames(coordinator, type, url);
+    printf("OPEN %s update of a deleted object, overwrite %d: saves %d, stored %lu\n", [type UTF8String], overwrite, saved,
+           (unsigned long) [names count]);
+    CHECK(!saved || [names isEqual: @[@"back"]]);
+    if ([[NSFileManager defaultManager] fileExistsAtPath: @"/Volumes/SystemRoot"])
+        CHECK(saved == (overwrite && ![type isEqual: NSSQLiteStoreType]));
+    [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
+}
+
 int main(void) {
     @autoreleasepool {
         alarm(30);
@@ -198,6 +225,10 @@ int main(void) {
         takeBack(@"undo");
         throughAChild(YES);
         throughAChild(NO);
+        for (NSString *type in @[NSSQLiteStoreType, NSXMLStoreType, NSInMemoryStoreType]) {
+            updateOfDeleted(type, NO);
+            updateOfDeleted(type, YES);
+        }
     }
     printf(failures == 0 ? "PASS\n" : "FAIL\n");
     return failures != 0;
