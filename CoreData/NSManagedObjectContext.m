@@ -1137,6 +1137,10 @@ static id fetchedPropertyValue(NSManagedObject *object, NSString *keyPath) {
     return result;
 }
 
+static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested, NSEntityDescription *entity) {
+    return [request includesSubentities] ? [entity _isKindOfEntity: requested] : [[entity name] isEqual: [requested name]];
+}
+
 - (NSArray *) _executeObjectFetchRequest: (NSFetchRequest *) fetchRequest
                                    error: (NSError **) error
 {
@@ -1168,7 +1172,7 @@ static id fetchedPropertyValue(NSManagedObject *object, NSString *keyPath) {
     for (NSManagedObject *check in _registeredObjects) {
         NSEntityDescription *entity = [check entity];
 
-        if ([entity _isKindOfEntity: requestedEntity]) {
+        if (fetchCovers(fetchRequest, requestedEntity, entity)) {
             if (![_deletedObjects containsObject: check]) {
                 if ([affectedStores count] == 0 ||
                     [[check objectID] persistentStore] == nil ||
@@ -1183,7 +1187,7 @@ static id fetchedPropertyValue(NSManagedObject *object, NSString *keyPath) {
     for (NSManagedObject *check in _insertedObjects) {
         NSEntityDescription *entity = [check entity];
 
-        if ([entity _isKindOfEntity: requestedEntity]) {
+        if (fetchCovers(fetchRequest, requestedEntity, entity)) {
             if (![_deletedObjects containsObject: check]) {
                 if ([affectedStores count] == 0 ||
                     [[check objectID] persistentStore] == nil ||
@@ -1202,6 +1206,7 @@ static id fetchedPropertyValue(NSManagedObject *object, NSString *keyPath) {
         struct ParentFetch fetch = { _parentContext, parentFetch, nil, nil };
 
         [parentFetch setEntity: requestedEntity];
+        [parentFetch setIncludesSubentities: [fetchRequest includesSubentities]];
         [parentFetch setAffectedStores: [fetchRequest affectedStores]];
         [_parentContext _performSync: fetchInParent context: &fetch];
         NSArray *parentIDs = [fetch.ids autorelease];
@@ -1225,7 +1230,7 @@ static id fetchedPropertyValue(NSManagedObject *object, NSString *keyPath) {
             NSManagedObjectID *checkID = [node objectID];
             NSEntityDescription *entity = [checkID entity];
 
-            if ([entity _isKindOfEntity: requestedEntity]) {
+            if (fetchCovers(fetchRequest, requestedEntity, entity)) {
                 NSManagedObject *check = [self objectWithID: checkID];
 
                 if (![_deletedObjects containsObject: check]) {

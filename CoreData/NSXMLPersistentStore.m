@@ -358,6 +358,17 @@
     int i, count = [objects count];
     NSMutableSet *newNodes = [NSMutableSet set];
 
+    // First every node with the entity of its own element: a relationship names only the entity it was declared
+    // with, and its target may be of a sub-entity.
+    for (i = 0; i < count; i++) {
+        NSXMLElement *element = [objects objectAtIndex: i];
+        NSEntityDescription *entity =
+                [[model entitiesByName] objectForKey: [[element attributeForName: @"type"] stringValue]];
+
+        if (entity != nil)
+            [self cacheNodeForEntity: entity referenceObject: [[element attributeForName: @"id"] stringValue]];
+    }
+
     for (i = 0; i < count; i++) {
         NSXMLElement *element = [objects objectAtIndex: i];
         NSAtomicStoreCacheNode *node = [self loadEntityElement: element
@@ -522,7 +533,7 @@
             [idrefArray addObject: referenceObject];
 
             NSAtomicStoreCacheNode *relNode =
-                    [self cacheNodeForEntity: destinationEntity
+                    [self cacheNodeForEntity: [objectID entity]
                              referenceObject: referenceObject];
 
             if (relNode != nil)

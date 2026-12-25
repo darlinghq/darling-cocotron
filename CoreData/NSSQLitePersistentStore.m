@@ -207,8 +207,11 @@ static id transformedFromData(NSAttributeDescription *attribute, NSData *data) {
     for (NSString *name in names) {
         NSEntityDescription *entity = [[model entitiesByName] objectForKey:name];
         NSMutableArray *properties = [NSMutableArray array], *oldProperties = [NSMutableArray array];
-        for (NSString *key in [[[entity propertiesByName] allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
-            NSPropertyDescription *property = [[entity propertiesByName] objectForKey:key];
+        // Inherited properties are described with their own entity, so a store written before sub-entities had copies
+        // of them still opens: it has no values for them, and they read as nil.
+        NSDictionary *own = [entity _ownPropertiesByName];
+        for (NSString *key in [[own allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+            NSPropertyDescription *property = [own objectForKey:key];
             NSMutableArray *item = [NSMutableArray arrayWithObjects:key, [NSNumber numberWithBool:[property isOptional]], [NSNumber numberWithBool:[property isTransient]], nil];
             if ([property isKindOfClass:[NSAttributeDescription class]]) {
                 NSAttributeType type = [(NSAttributeDescription *)property attributeType];
