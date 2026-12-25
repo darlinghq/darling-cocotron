@@ -24,14 +24,15 @@
 #import <Foundation/NSPredicate.h>
 #import <Foundation/NSString.h>
 #import "NSBatchRequests-Private.h"
+#import <Foundation/NSLegacyIvarAccess.h>
 
 @implementation NSBatchUpdateRequest
 
 @synthesize entityName = _entityName;
 @synthesize predicate = _predicate;
-@synthesize propertiesToUpdate = _propertiesToUpdate;
-@synthesize resultType = _resultType;
-@synthesize includesSubentities = _includesSubentities;
+NS_EXTRA_SYNTHESIZE_COPY(NSBatchUpdateRequest, propertiesToUpdate, _propertiesToUpdate, NSDictionary *, propertiesToUpdate, setPropertiesToUpdate:)
+NS_EXTRA_SYNTHESIZE_ASSIGN(NSBatchUpdateRequest, resultType, _resultType, NSBatchUpdateRequestResultType, resultType, setResultType:)
+NS_EXTRA_SYNTHESIZE_ASSIGN(NSBatchUpdateRequest, includesSubentities, _includesSubentities, BOOL, includesSubentities, setIncludesSubentities:)
 
 + (instancetype) batchUpdateRequestWithEntityName: (NSString *) entityName {
     return [[[self alloc] initWithEntityName: entityName] autorelease];
@@ -40,7 +41,7 @@
 - (instancetype) initWithEntityName: (NSString *) entityName {
     if ((self = [super init]) != nil) {
         _entityName = [entityName copy];
-        _includesSubentities = YES;
+        NS_EXTRA(NSBatchUpdateRequest, self)->_includesSubentities = YES;
     }
     return self;
 }
@@ -72,9 +73,9 @@
     copy->_entityName = [_entityName copy];
     copy->_entity = [_entity retain];
     copy->_predicate = [_predicate retain];
-    copy->_propertiesToUpdate = [_propertiesToUpdate copy];
-    copy->_resultType = _resultType;
-    copy->_includesSubentities = _includesSubentities;
+    NS_EXTRA(NSBatchUpdateRequest, copy)->_propertiesToUpdate = [NS_EXTRA(NSBatchUpdateRequest, self)->_propertiesToUpdate copy];
+    NS_EXTRA(NSBatchUpdateRequest, copy)->_resultType = NS_EXTRA(NSBatchUpdateRequest, self)->_resultType;
+    NS_EXTRA(NSBatchUpdateRequest, copy)->_includesSubentities = NS_EXTRA(NSBatchUpdateRequest, self)->_includesSubentities;
     return copy;
 }
 
@@ -82,7 +83,8 @@
     [_entityName release];
     [_entity release];
     [_predicate release];
-    [_propertiesToUpdate release];
+    [NS_EXTRA(NSBatchUpdateRequest, self)->_propertiesToUpdate release];
+    NS_EXTRA_FREE(NSBatchUpdateRequest, self);
     [super dealloc];
 }
 

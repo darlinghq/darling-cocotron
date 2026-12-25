@@ -39,7 +39,18 @@ typedef enum {
     NSString *_valueClassName;
     id _defaultValue;
     NSString *_valueTransformerName;
+    BOOL _allowsExternalBinaryDataStorage;
+    BOOL _allowsCloudEncryption;
+    BOOL _preservesValueInHistoryOnDeletion;
 }
+
+// Recorded with the model; values are stored the same way whatever they say.
+- (BOOL) allowsExternalBinaryDataStorage;
+- (BOOL) allowsCloudEncryption;
+- (BOOL) preservesValueInHistoryOnDeletion;
+- (void) setAllowsExternalBinaryDataStorage: (BOOL) value;
+- (void) setAllowsCloudEncryption: (BOOL) value;
+- (void) setPreservesValueInHistoryOnDeletion: (BOOL) value;
 
 - (NSString *) attributeValueClassName;
 

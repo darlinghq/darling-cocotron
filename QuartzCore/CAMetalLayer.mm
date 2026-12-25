@@ -369,6 +369,24 @@ static const char kCAMetalLayerInternalKey = 0;
 	return [[self _metalInternal] nextDrawable];
 }
 
+// The drawables need no residency calls here, so the set has nothing in it; an application adds it to
+// its queue as it would the real one.
+- (id<MTLResidencySet>)residencySet
+{
+	static const char key = 0;
+	id<MTLResidencySet> set = nil;
+
+	@synchronized(self) {
+		set = objc_getAssociatedObject(self, &key);
+		if (set == nil && self.device != nil) {
+			set = [self.device newResidencySetWithDescriptor: [[MTLResidencySetDescriptor new] autorelease] error: NULL];
+			objc_setAssociatedObject(self, &key, set, OBJC_ASSOCIATION_RETAIN);
+			[set release];
+		}
+	}
+	return set;
+}
+
 #else
 
 // Without Metal the accessors are forwarded like every other method; leave
@@ -376,7 +394,7 @@ static const char kCAMetalLayerInternalKey = 0;
 // which would clash with those of CAMetalLayerInternal.
 @dynamic device, preferredDevice, pixelFormat, colorspace, framebufferOnly, drawableSize,
 	presentsWithTransaction, displaySyncEnabled, wantsExtendedDynamicRangeContent, EDRMetadata,
-	maximumDrawableCount, allowsNextDrawableTimeout, developerHUDProperties;
+	maximumDrawableCount, allowsNextDrawableTimeout, developerHUDProperties, residencySet;
 
 MTL_UNSUPPORTED_CLASS
 
