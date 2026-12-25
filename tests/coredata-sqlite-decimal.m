@@ -1,9 +1,11 @@
 // CFLAGS: -framework CoreData -framework Foundation
-// The SQLite store keeps decimal attributes with all their digits, also inherited ones with a default in a store whose
-// configuration has the sub-entity without its parent. Public API only.
+// The SQLite store keeps decimal attributes, also inherited ones with a default in a store whose configuration has the
+// sub-entity without its parent. Darling keeps all their digits and refuses what it cannot hold; macOS 26.7.3 keeps the
+// precision of a double, so the exact digits and the refusals are checked on Darling only. Public API only.
 #import <CoreData/CoreData.h>
 #include <stdio.h>
 #include <unistd.h>
+#include <math.h>
 
 static int failures;
 #define CHECK(...) do { if (!(__VA_ARGS__)) { printf("FAIL line %d: %s\n", __LINE__, #__VA_ARGS__); failures++; } } while (0)
@@ -14,6 +16,19 @@ static NSString *const digits = @"12345678901234567890.123456789";
 static NSString *text(id number) {
     NSDecimal decimal = [number decimalValue];
     return NSDecimalString(&decimal, nil);
+}
+
+static BOOL onDarling(void) {
+    return [[NSFileManager defaultManager] fileExistsAtPath: @"/Volumes/SystemRoot"];
+}
+
+// A path of its own for each store: the files of an earlier one may still be open.
+static NSURL *newStore(void) {
+    static int count;
+    NSURL *url = [NSURL fileURLWithPath: [NSTemporaryDirectory() stringByAppendingPathComponent:
+        [NSString stringWithFormat: @"cd-decimal-%d-%d.sqlite", getpid(), count++]]];
+    [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
+    return url;
 }
 
 static NSAttributeDescription *attribute(NSString *name, NSAttributeType type, id value) {
@@ -45,8 +60,10 @@ static NSManagedObjectModel *model(BOOL amount) {
 static NSManagedObjectContext *contextFor(NSManagedObjectModel *m, NSString *configuration, NSURL *url) {
     NSPersistentStoreCoordinator *coordinator = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: m] autorelease];
     NSError *error = nil;
+    // macOS opens a store made with an older model only when it may migrate it
+    NSDictionary *options = @{NSMigratePersistentStoresAutomaticallyOption: @YES, NSInferMappingModelAutomaticallyOption: @YES};
     CHECK([coordinator addPersistentStoreWithType: NSSQLiteStoreType configuration: configuration URL: url
-                                          options: nil error: &error] != nil);
+                                          options: options error: &error] != nil);
     NSManagedObjectContext *context = [[[NSManagedObjectContext alloc] init] autorelease];
     [context setPersistentStoreCoordinator: coordinator];
     return context;
@@ -54,9 +71,7 @@ static NSManagedObjectContext *contextFor(NSManagedObjectModel *m, NSString *con
 
 // Saves a new child and reads its amount in a second coordinator.
 static void checkStore(NSString *configuration, BOOL older) {
-    NSURL *url = [NSURL fileURLWithPath: [NSTemporaryDirectory() stringByAppendingPathComponent:
-        [NSString stringWithFormat: @"cd-decimal-%d.sqlite", getpid()]]];
-    [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
+    NSURL *url = newStore();
     NSError *error = nil;
     if (older) {
         NSManagedObjectContext *context = contextFor(model(NO), configuration, url);
@@ -74,16 +89,16 @@ static void checkStore(NSString *configuration, BOOL older) {
     NSArray *found = [context executeFetchRequest: request error: &error];
     CHECK([found count] == 1);
     id amount = [[found firstObject] valueForKey: @"amount"];
-    CHECK([amount isKindOfClass: [NSDecimalNumber class]] && [text(amount) isEqual: digits]);
+    CHECK([amount isKindOfClass: [NSDecimalNumber class]]);
+    double wanted = [digits doubleValue];
+    CHECK(onDarling() ? [text(amount) isEqual: digits] : fabs([amount doubleValue] - wanted) <= wanted * 1e-12);
     [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
 }
 
 // Saves a row, then another with `value`, and reads that back. A value the store cannot hold (no expected one) fails the
 // save with an error, and leaves the context its changes and the store its rows.
 static void checkValue(NSNumber *value, NSDecimalNumber *expected) {
-    NSURL *url = [NSURL fileURLWithPath: [NSTemporaryDirectory() stringByAppendingPathComponent:
-        [NSString stringWithFormat: @"cd-decimal-value-%d.sqlite", getpid()]]];
-    [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
+    NSURL *url = newStore();
     NSManagedObjectContext *context = contextFor(model(YES), nil, url);
     NSDecimalNumber *half = [NSDecimalNumber decimalNumberWithString: @"0.5" locale: nil];
     NSManagedObject *first = [NSEntityDescription insertNewObjectForEntityForName: @"Child" inManagedObjectContext: context];
@@ -121,9 +136,7 @@ static NSDecimalNumber *longMantissa(void) {
 }
 
 static void checkSort(void) {
-    NSURL *url = [NSURL fileURLWithPath: [NSTemporaryDirectory() stringByAppendingPathComponent:
-        [NSString stringWithFormat: @"cd-decimal-sort-%d.sqlite", getpid()]]];
-    [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
+    NSURL *url = newStore();
     NSManagedObjectContext *context = contextFor(model(YES), nil, url);
     for (NSString *text in @[@"9", @"10", @"-1", @"0.5"])
         [[NSEntityDescription insertNewObjectForEntityForName: @"Child" inManagedObjectContext: context]
@@ -170,16 +183,18 @@ int main(void) {
         checkStore(nil, NO);
         checkStore(@"ChildOnly", YES);
         NSString *wide = @"12345678901234567890123456789.012345678";
-        CHECK([text(longMantissa()) isEqual: @"225000000000000000030000000000000000001"]);
-        NSDecimalNumber *thirds = [[[NSDecimalNumber decimalNumberWithString: @"10" locale: nil]
-            decimalNumberByDividingBy: [NSDecimalNumber decimalNumberWithString: @"3" locale: nil]]
-            decimalNumberByMultiplyingBy: [NSDecimalNumber decimalNumberWithString: @"4" locale: nil]];
-        for (NSDecimalNumber *value in @[[NSDecimalNumber decimalNumberWithString: wide locale: nil], longMantissa(), thirds,
-                                         [NSDecimalNumber maximumDecimalNumber], [NSDecimalNumber minimumDecimalNumber]])
-            checkValue(value, value);
-        checkValue([NSNumber numberWithDouble: 1e200], nil);
-        checkValue([NSDecimalNumber notANumber], nil);
-        checkValue([NSNumber numberWithDouble: 0.5], [NSDecimalNumber decimalNumberWithString: @"0.5" locale: nil]);
+        if (onDarling()) {
+            CHECK([text(longMantissa()) isEqual: @"225000000000000000030000000000000000001"]);
+            NSDecimalNumber *thirds = [[[NSDecimalNumber decimalNumberWithString: @"10" locale: nil]
+                decimalNumberByDividingBy: [NSDecimalNumber decimalNumberWithString: @"3" locale: nil]]
+                decimalNumberByMultiplyingBy: [NSDecimalNumber decimalNumberWithString: @"4" locale: nil]];
+            for (NSDecimalNumber *value in @[[NSDecimalNumber decimalNumberWithString: wide locale: nil], longMantissa(), thirds,
+                                             [NSDecimalNumber maximumDecimalNumber], [NSDecimalNumber minimumDecimalNumber]])
+                checkValue(value, value);
+            checkValue([NSNumber numberWithDouble: 1e200], nil);
+            checkValue([NSDecimalNumber notANumber], nil);
+            checkValue([NSNumber numberWithDouble: 0.5], [NSDecimalNumber decimalNumberWithString: @"0.5" locale: nil]);
+        }
         checkSort();
         checkXML([NSDecimalNumber decimalNumberWithString: wide locale: nil]);
         checkXML([NSNumber numberWithDouble: 1e200]);

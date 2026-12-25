@@ -26,7 +26,12 @@ int main(void) {
         NSDerivedAttributeDescription *derived = [[[NSDerivedAttributeDescription alloc] init] autorelease];
         [derived setName: @"derived"];
         [derived setAttributeType: NSStringAttributeType];
-        [derived setDerivationExpression: [NSExpression expressionForKeyPath: @"title"]];
+        // macOS wants a function or a path through a relationship, and the attribute it names
+        [derived setDerivationExpression: [NSExpression expressionForFunction: @"lowercase:"
+            arguments: @[[NSExpression expressionForKeyPath: @"title"]]]];
+        NSAttributeDescription *title = [[[NSAttributeDescription alloc] init] autorelease];
+        [title setName: @"title"];
+        [title setAttributeType: NSStringAttributeType];
         NSAttributeDescription *element = [[[NSAttributeDescription alloc] init] autorelease];
         [element setName: @"element"];
         [element setAttributeType: NSStringAttributeType];
@@ -39,7 +44,7 @@ int main(void) {
         NSEntityDescription *child = [[[NSEntityDescription alloc] init] autorelease];
         [parent setName: @"Parent"];
         [child setName: @"Child"];
-        [parent setProperties: @[derived, composite]];
+        [parent setProperties: @[title, derived, composite]];
         [parent setSubentities: @[child]];
         NSManagedObjectModel *model = [[[NSManagedObjectModel alloc] init] autorelease];
         [model setEntities: @[parent, child]];
