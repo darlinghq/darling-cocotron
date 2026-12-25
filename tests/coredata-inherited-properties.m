@@ -314,7 +314,7 @@ static void checkExistingConfiguration(void) {
     for (int flat = 1; flat >= 0; flat--) {
         @autoreleasepool {
             NSManagedObjectModel *m = model(flat);
-            [Parent setProperties: [[Parent properties] arrayByAddingObject: attribute(@"amount", NSDecimalAttributeType, nil, YES)]];
+            [Parent setProperties: [[Parent properties] arrayByAddingObject: attribute(@"amount", NSUndefinedAttributeType, nil, YES)]];
             [m setEntities: @[Child, Grand] forConfiguration: @"ChildOnly"];
             NSPersistentStoreCoordinator *coordinator = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: m] autorelease];
             CHECK([coordinator addPersistentStoreWithType: NSSQLiteStoreType configuration: @"ChildOnly" URL: url

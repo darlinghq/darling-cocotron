@@ -501,13 +501,15 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
                 switch (type) {
                     case NSStringAttributeType: case NSInteger16AttributeType: case NSInteger32AttributeType: case NSInteger64AttributeType:
                     case NSBooleanAttributeType: case NSFloatAttributeType: case NSDoubleAttributeType: case NSDateAttributeType:
-                    case NSBinaryDataAttributeType: case NSURIAttributeType: case NSTransformableAttributeType: break;
+                    case NSBinaryDataAttributeType: case NSURIAttributeType: case NSTransformableAttributeType: case NSDecimalAttributeType: break;
                     default: return storeError(error, NSPersistentStoreIncompatibleSchemaError);
                 }
                 [item addObject:@"attribute"];
                 [item addObject:[NSNumber numberWithUnsignedInteger:type]];
                 id defaultValue = [(NSAttributeDescription *)property defaultValue];
                 if ([defaultValue isKindOfClass:[NSURL class]]) defaultValue = [defaultValue absoluteString];
+                // A property list would hold a decimal as a double.
+                if (type == NSDecimalAttributeType) defaultValue = [defaultValue stringValue];
                 // The default of a transformable attribute need not be a property list: its transformer stands for it.
                 if (type == NSTransformableAttributeType) defaultValue = [(NSAttributeDescription *)property valueTransformerName];
                 [item addObject:defaultValue ?: [NSArray array]];
@@ -576,6 +578,7 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
             case NSDateAttributeType: value = [NSDate dateWithTimeIntervalSinceReferenceDate:sqlite3_column_double(statement, 4)]; break;
             case NSBinaryDataAttributeType: value = [NSData dataWithBytes:sqlite3_column_blob(statement, 5) length:sqlite3_column_bytes(statement, 5)]; break;
             case NSStringAttributeType: value = columnString(statement, 5); break;
+            case NSDecimalAttributeType: value = [NSDecimalNumber decimalNumberWithString:columnString(statement, 5) locale:nil]; break;
             case NSURIAttributeType: value = [NSURL URLWithString:columnString(statement, 5)]; break;
             case NSTransformableAttributeType:
                 value = transformedFromData(attribute, [NSData dataWithBytes:sqlite3_column_blob(statement, 5) length:sqlite3_column_bytes(statement, 5)]);
@@ -731,6 +734,13 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
         case NSStringAttributeType:
             if (![value isKindOfClass:[NSString class]]) return NO;
             bytes = [value dataUsingEncoding:NSUTF8StringEncoding]; break;
+        case NSDecimalAttributeType: {
+            // As text: neither column type of a number holds all its digits.
+            if (![value isKindOfClass:[NSNumber class]]) return NO;
+            NSDecimal decimal = [value decimalValue];
+            if (NSDecimalIsNotANumber(&decimal)) return NO;
+            bytes = [[value stringValue] dataUsingEncoding:NSUTF8StringEncoding]; break;
+        }
         case NSURIAttributeType:
             if (![value isKindOfClass:[NSURL class]] || ![[value scheme] length]) return NO;
             bytes = [[value absoluteString] dataUsingEncoding:NSUTF8StringEncoding]; break;
