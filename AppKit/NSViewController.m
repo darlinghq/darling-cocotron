@@ -277,8 +277,13 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
 
     // Since OS X 10.10 a nil nibName means the nib named after the class.
     BOOL named = name != nil;
-    if (!named)
+    if (!named) {
+        // A Swift class name is module-qualified ("Module.Class"); the nib is named after the class alone.
         name = NSStringFromClass([self class]);
+        NSRange dot = [name rangeOfString: @"." options: NSBackwardsSearch];
+        if (dot.location != NSNotFound)
+            name = [name substringFromIndex: NSMaxRange(dot)];
+    }
 
     // A storyboard scene's view is archived in its own nib inside the storyboard.
     NSString *path = [NS_EXTRA(NSViewController, self)->_storyboard _pathForNibNamed: name];
