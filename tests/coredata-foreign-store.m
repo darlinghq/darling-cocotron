@@ -89,12 +89,53 @@ static void storeWithoutCounters(void) {
     CHECK(openStore(url) == 0);
 }
 
+// What Notes calls after a failed load: the backup is a copy of the foreign file's content.
+static void backup(void) {
+    NSURL *source = temporary(@"source"), *destination = temporary(@"backup");
+    sqlite3 *database = NULL;
+    CHECK(sqlite3_open([[source path] fileSystemRepresentation], &database) == SQLITE_OK);
+    run(database, "CREATE TABLE ZACCOUNT(ZNAME TEXT); INSERT INTO ZACCOUNT VALUES('a')");
+    sqlite3_close(database);
+    NSData *before = [NSData dataWithContentsOfURL:source];
+
+    NSPersistentStoreCoordinator *coordinator = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:model()] autorelease];
+    SEL selector = NSSelectorFromString(@"_replacePersistentStoreAtURL:destinationOptions:withPersistentStoreFromURL:"
+                                        @"sourceOptions:storeType:error:");
+    CHECK([coordinator respondsToSelector:selector]);
+    if (![coordinator respondsToSelector:selector])
+        return;
+    NSInvocation *call = [NSInvocation invocationWithMethodSignature:[coordinator methodSignatureForSelector:selector]];
+    NSDictionary *options = nil;
+    NSString *type = NSSQLiteStoreType;
+    NSError **error = NULL;
+    [call setSelector:selector];
+    [call setArgument:&destination atIndex:2];
+    [call setArgument:&options atIndex:3];
+    [call setArgument:&source atIndex:4];
+    [call setArgument:&options atIndex:5];
+    [call setArgument:&type atIndex:6];
+    [call setArgument:&error atIndex:7];
+    [call invokeWithTarget:coordinator];
+    BOOL replaced = NO;
+    [call getReturnValue:&replaced];
+    CHECK(replaced);
+
+    CHECK([[NSData dataWithContentsOfURL:source] isEqual:before]);
+    sqlite3_stmt *statement = NULL;
+    CHECK(sqlite3_open([[destination path] fileSystemRepresentation], &database) == SQLITE_OK);
+    CHECK(sqlite3_prepare_v2(database, "SELECT ZNAME FROM ZACCOUNT", -1, &statement, NULL) == SQLITE_OK
+          && sqlite3_step(statement) == SQLITE_ROW);
+    sqlite3_finalize(statement);
+    sqlite3_close(database);
+}
+
 int main(void) {
     @autoreleasepool {
         setvbuf(stdout, NULL, _IONBF, 0);
         for (int mode = 0; mode < 3; mode++)
             foreign(mode);
         storeWithoutCounters();
+        backup();
         puts(failures == 0 ? "PASS_COREDATA_FOREIGN_STORE" : "FAIL");
     }
     return failures != 0;

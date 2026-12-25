@@ -411,6 +411,18 @@ static BOOL replaceFileStore(NSURL *destinationURL, NSURL *sourceURL, NSError **
     return replaceFileStore(destinationURL, sourceURL, error);
 }
 
+// Private on macOS; Notes calls it to back up a store that failed to load.
+- (BOOL) _replacePersistentStoreAtURL: (NSURL *) destinationURL
+                   destinationOptions: (NSDictionary *) destinationOptions
+           withPersistentStoreFromURL: (NSURL *) sourceURL
+                        sourceOptions: (NSDictionary *) sourceOptions
+                            storeType: (NSString *) storeType
+                                error: (NSError **) error
+{
+    return [self replacePersistentStoreAtURL: destinationURL destinationOptions: destinationOptions
+                  withPersistentStoreFromURL: sourceURL sourceOptions: sourceOptions storeType: storeType error: error];
+}
+
 - (NSArray *) persistentStores {
     return _stores;
 }
