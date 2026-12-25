@@ -295,6 +295,8 @@ void O2ContextRotateCTM(O2ContextRef self, O2Float radians);
 void O2ContextClip(O2ContextRef self);
 void O2ContextEOClip(O2ContextRef self);
 void O2ContextClipToMask(O2ContextRef self, O2Rect rect, O2ImageRef image);
+void O2ContextSetSoftMask(O2ContextRef self, O2ImageRef image, O2Rect rect,
+                          O2AffineTransform transform);
 void O2ContextClipToRect(O2ContextRef self, O2Rect rect);
 void O2ContextClipToRects(O2ContextRef self, const O2Rect *rects,
                           NSUInteger count);
