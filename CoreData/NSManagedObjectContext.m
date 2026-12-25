@@ -1517,7 +1517,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
         // the ID it had (macOS 26.7.3 reports it as inserted).
         [object _becomeNewAgain];
         [_undoManager disableUndoRegistration];
-        [self insertObject: object];
+        [self _insertObject: object];
         [_undoManager enableUndoRegistration];
     } else if ([self objectRegisteredForID: [object objectID]] != object)
         return;
