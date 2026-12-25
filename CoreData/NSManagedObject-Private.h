@@ -12,4 +12,17 @@
 - (void)_dropChangedValuesEqualToCommitted;
 - (void)_discardPendingValues;
 - (NSDictionary *) _committedValues;
+// The values as kept: relationships as NSManagedObjectIDs or sets of them, nil as NSNull in _changedIDs. The public
+// methods take and give managed objects.
+- (NSDictionary *) _changedIDs;
+- (id) _primitiveIDsForKey: (NSString *) key;
+- (void) _setPrimitiveIDs: (id) value forKey: (NSString *) key;
+- (void) _forgetOpenPairs;
+- (NSMutableArray *) _droppedReferences; // [referrer, key] pairs, kept from the save that deleted this object
+- (void) _setDroppedReferences: (NSMutableArray *) references;
+- (void) _dropCommittedValues; // they are read again when next needed; changes stay
+- (NSSnapshotEventType) _takeSnapshotEvents;
+// NO when flags were already waiting to be sent
+- (BOOL) _addSnapshotEvents: (NSSnapshotEventType) flags;
+- (BOOL) _wasSaved; // by -save:, of this context or of a child
 @end

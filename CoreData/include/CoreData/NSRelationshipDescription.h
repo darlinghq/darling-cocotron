@@ -33,7 +33,12 @@ typedef enum {
     NSUInteger _minCount;
     NSString *_destinationEntityName;
     NSString *_inverseRelationshipName;
+    BOOL _ordered;
 }
+
+// Recorded with the model; the values of an ordered relationship are still sets.
+- (BOOL) isOrdered;
+- (void) setOrdered: (BOOL) value;
 
 - (BOOL) isToMany;
 - (NSUInteger) maxCount;

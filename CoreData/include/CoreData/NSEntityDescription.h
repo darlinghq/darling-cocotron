@@ -26,11 +26,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSString *_name;
     NSManagedObjectModel *_model;
     NSMutableDictionary *_properties;
+    NSMutableSet *_inheritedNames;
     NSMutableDictionary *_subentities;
     NSArray *_subentityOrder;
+    NSArray *_indexes;
     NSEntityDescription *_superentity;
     NSDictionary *_userInfo;
     id _versionHashModifier;
+    NSString *_renamingIdentifier;
+    NSArray *_uniquenessConstraints;
+    NSArray *_compoundIndexes;
     NSMutableDictionary *_selectorPropertyMap;
     BOOL _isAbstract;
     BOOL _hasBeenInstantiated;
@@ -53,9 +58,20 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSArray *) subentities;
 - (NSDictionary *) userInfo;
 
+// The indexes of the entity, as NSFetchIndexDescriptions; they are recorded, the stores do not use them.
+- (NSArray *) indexes;
+- (void) setIndexes: (NSArray *) value;
+
 - (NSData *) versionHash;
 - (NSString *) versionHashModifier;
 - (void) setVersionHashModifier: (NSString *) modifier;
+- (NSString *) renamingIdentifier;
+- (void) setRenamingIdentifier: (NSString *) value;
+// Arrays of property names or descriptions. Recorded with the model; no store enforces or indexes them.
+- (NSArray *) uniquenessConstraints;
+- (void) setUniquenessConstraints: (NSArray *) value;
+- (NSArray *) compoundIndexes;
+- (void) setCompoundIndexes: (NSArray *) value;
 - (void) setName: (NSString *) value;
 - (void) setAbstract: (BOOL) value;
 - (void) setManagedObjectClassName: (NSString *) value;
@@ -66,6 +82,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSEntityDescription *) superentity;
 - (NSDictionary *) subentitiesByName;
 - (NSDictionary *) attributesByName;
+- (BOOL) isKindOfEntity: (NSEntityDescription *) entity;
 - (NSDictionary *) propertiesByName;
 - (NSDictionary *) relationshipsByName;
 - (NSArray *) relationshipsWithDestinationEntity:

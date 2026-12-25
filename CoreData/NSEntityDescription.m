@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSEntityDescription-Private.h"
 #import <CoreData/NSAttributeDescription.h>
+#import <CoreData/NSFetchIndexDescription.h>
 #import <CoreData/NSManagedObject.h>
 #import <CoreData/NSManagedObjectContext.h>
 #import <CoreData/NSManagedObjectModel.h>
@@ -34,10 +35,30 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <stdint.h>
 #import <string.h>
 
+@interface NSFetchIndexElementDescription (EntityOwner)
+- (void) _setProperty: (NSPropertyDescription *) property;
+@end
+
 @interface NSManagedObject (DarlingStoredValues)
 - (id) _valueForProperty: (NSPropertyDescription *) property;
 - (void) _setValue: (id) value forProperty: (NSPropertyDescription *) property;
 @end
+
+// Lists of properties with each description replaced by its name; nil stays nil.
+static NSArray *propertyNames(NSArray *lists) {
+    if (lists == nil)
+        return nil;
+    NSMutableArray *result = [NSMutableArray array];
+
+    for (NSArray *list in lists) {
+        NSMutableArray *names = [NSMutableArray array];
+
+        for (id property in list)
+            [names addObject: [property isKindOfClass: [NSPropertyDescription class]] ? [property name] : property];
+        [result addObject: names];
+    }
+    return result;
+}
 
 @implementation NSEntityDescription
 
@@ -61,8 +82,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (void)_renameProperty:(NSPropertyDescription *)property from:(NSString *)oldName to:(NSString *)newName {
     NSPropertyDescription *existing = [_properties objectForKey:newName];
-    if (existing && existing != property)
-        [NSException raise:NSInvalidArgumentException format:@"Property names must be unique within an entity."];
+    if (existing && existing != property) {
+        if (![_inheritedNames containsObject:newName])
+            [NSException raise:NSInvalidArgumentException format:@"Property names must be unique within an entity."];
+        [existing _setEntity:nil];
+        [_inheritedNames removeObject:newName];
+    }
+    if (oldName)
+        [_inheritedNames removeObject:oldName];
     [_properties setObject:property forKey:newName];
     if (oldName && ![oldName isEqual:newName])
         [_properties removeObjectForKey:oldName];
@@ -110,6 +137,23 @@ static void removeObjectSet(id self, SEL selector, NSSet *values) {
     [set minusSet: values];
 }
 
+// primitive<Key> and setPrimitive<Key>:; the key is the property's name, which may or may not start in upper case.
+static NSString *primitiveKey(id self, NSString *upper) {
+    NSString *lower = [[[upper substringToIndex:1] lowercaseString] stringByAppendingString:[upper substringFromIndex:1]];
+    return [[self entity] _propertyNamed:lower] ? lower : upper;
+}
+
+static id getPrimitive(id self, SEL selector) {
+    NSString *upper = [NSStringFromSelector(selector) substringFromIndex:[@"primitive" length]];
+    return [self primitiveValueForKey:primitiveKey(self, upper)];
+}
+
+static void setPrimitive(id self, SEL selector, id value) {
+    NSString *name = NSStringFromSelector(selector);
+    NSRange upper = NSMakeRange([@"setPrimitive" length], [name length] - [@"setPrimitive:" length]);
+    [self setPrimitiveValue:value forKey:primitiveKey(self, [name substringWithRange:upper])];
+}
+
 id keyObjectForSelector(SEL selector) {
     return [NSNumber numberWithInteger: (NSInteger) selector];
 }
@@ -123,7 +167,13 @@ static void appendMethodToList(Class class, NSString *selectorName, IMP imp,
     SEL selector = NSSelectorFromString(selectorName);
 
     Method existing = class_getInstanceMethod(class, selector);
-    if (imp != NULL && (!existing || isGeneratedManagedAccessor(method_getImplementation(existing))))
+    IMP current = existing ? method_getImplementation(existing) : NULL;
+    if (imp == NULL) {
+        // no accessor of this type: only the selector is recorded
+    } else if (current == (IMP)getPrimitive || current == (IMP)setPrimitive) {
+        // a property named primitive<Key> has its own accessor, whichever of the two properties came first
+        class_replaceMethod(class, selector, imp, types);
+    } else if (!existing || isGeneratedManagedAccessor(current))
         class_addMethod(class, selector, imp, types);
 
     *selectorp = selector;
@@ -150,7 +200,7 @@ SCALAR_ACCESSORS(Double, double, doubleValue, numberWithDouble)
 static BOOL isGeneratedManagedAccessor(IMP implementation) {
     const IMP generated[] = {
         (IMP)getValue, (IMP)setValue, (IMP)addObject, (IMP)removeObject,
-        (IMP)addObjectSet, (IMP)removeObjectSet,
+        (IMP)addObjectSet, (IMP)removeObjectSet, (IMP)getPrimitive, (IMP)setPrimitive,
         (IMP)getChar, (IMP)setChar, (IMP)getBool, (IMP)setBool,
         (IMP)getShort, (IMP)setShort, (IMP)getInt, (IMP)setInt,
         (IMP)getLong, (IMP)setLong, (IMP)getLongLong, (IMP)setLongLong,
@@ -218,7 +268,11 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
 
 - (void)_prepareAccessors {
     Class managedClass = NSClassFromString([self managedObjectClassName]);
-    if (!managedClass || ![managedClass isSubclassOfClass:[NSManagedObject class]])
+    // A class that is not there (a model compiled for Swift names its classes by module) gets plain
+    // NSManagedObjects, as -[NSManagedObject initWithObjectID:managedObjectContext:] makes them.
+    if (!managedClass)
+        managedClass = [NSManagedObject class];
+    if (![managedClass isSubclassOfClass:[NSManagedObject class]])
         [NSException raise:NSInvalidArgumentException format:@"The managed class must exist and inherit NSManagedObject."];
     @synchronized(managedClass) {
         for (NSPropertyDescription *property in [self properties]) {
@@ -264,6 +318,18 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
                           [self name], name, NSStringFromClass(managedClass), typeEncoding, missing);
             }
             SEL selector;
+            // The primitive accessors are generated for objects, as their declaration says if there is one: a scalar
+            // property may have an object primitive.
+            NSString *primitiveGetter = [@"primitive" stringByAppendingString:upper];
+            objc_property_t primitive = class_getProperty(managedClass, [primitiveGetter UTF8String]);
+            if (primitive ? strncmp(property_getAttributes(primitive), "T@", 2) == 0 : type == '@') {
+                SEL primitiveSelector = NSSelectorFromString(primitiveGetter);
+                SEL primitiveSetter = NSSelectorFromString([NSString stringWithFormat:@"setPrimitive%@:", upper]);
+                if (!class_getInstanceMethod(managedClass, primitiveSelector))
+                    class_addMethod(managedClass, primitiveSelector, (IMP)getPrimitive, "@@:");
+                if (!class_getInstanceMethod(managedClass, primitiveSetter))
+                    class_addMethod(managedClass, primitiveSetter, (IMP)setPrimitive, "v@:@");
+            }
             appendMethodToList(managedClass, getter, get, [getTypes UTF8String], &selector);
             [_selectorPropertyMap setObject:property forKey:keyObjectForSelector(selector)];
             if (!readonly) {
@@ -280,6 +346,109 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
             }
         }
     }
+}
+
+- (NSDictionary *) _ownPropertiesByName {
+    NSMutableDictionary *own = [NSMutableDictionary dictionaryWithDictionary: _properties];
+    [own removeObjectsForKeys: [_inheritedNames allObjects]];
+    return own;
+}
+
+// An existing copy is updated in place: an inverse relationship or a caller may point at it.
+- (void) _inheritProperties {
+    NSDictionary *inherited = _superentity != nil ? _superentity->_properties : nil;
+    if (_inheritedNames == nil)
+        _inheritedNames = [[NSMutableSet alloc] init];
+    for (NSString *name in [_inheritedNames allObjects]) {
+        if ([inherited objectForKey: name] == nil) {
+            [[_properties objectForKey: name] _setEntity: nil];
+            [_properties removeObjectForKey: name];
+            [_inheritedNames removeObject: name];
+        }
+    }
+    for (NSString *name in inherited) {
+        NSPropertyDescription *source = [inherited objectForKey: name];
+        NSPropertyDescription *mine = [_properties objectForKey: name];
+        // A property of the same name that this entity declares itself takes the place of the inherited one.
+        // GUESS: which of the two macOS keeps; it lists the name once and raises nothing.
+        if (mine != nil && ![_inheritedNames containsObject: name])
+            continue;
+        if (![mine isMemberOfClass: [source class]]) {
+            mine = [[source copy] autorelease];
+            [mine _setEntity: self];
+            [_properties setObject: mine forKey: name];
+            [_inheritedNames addObject: name];
+        }
+        [mine _takeValuesFrom: source];
+    }
+    for (NSEntityDescription *subentity in [_subentities allValues])
+        [subentity _inheritProperties];
+}
+
+// As on macOS, the own name where none was set, so it follows a rename.
+- (NSString *) renamingIdentifier {
+    return _renamingIdentifier ?: _name;
+}
+
+- (void) setRenamingIdentifier: (NSString *) value {
+    if (_hasBeenInstantiated)
+        [NSException raise:NSInvalidArgumentException format:@"The managed object model is in use."];
+
+    value = [value copy];
+    [_renamingIdentifier release];
+    _renamingIdentifier = value;
+}
+
+// Both setters take names or descriptions; as the header says, this returns names and compoundIndexes descriptions.
+- (NSArray *) uniquenessConstraints {
+    return propertyNames(_uniquenessConstraints) ?: [NSArray array];
+}
+
+- (void) setUniquenessConstraints: (NSArray *) value {
+    if (_hasBeenInstantiated)
+        [NSException raise:NSInvalidArgumentException format:@"The managed object model is in use."];
+
+    value = [value copy];
+    [_uniquenessConstraints release];
+    _uniquenessConstraints = value;
+}
+
+- (NSArray *) compoundIndexes {
+    NSMutableArray *result = [NSMutableArray array];
+
+    for (NSArray *list in _compoundIndexes) {
+        NSMutableArray *properties = [NSMutableArray array];
+
+        // a name of no property of this entity stays a name
+        for (id item in list)
+            [properties addObject: ([item isKindOfClass: [NSString class]] ? [self _propertyNamed: item] : nil) ?: item];
+        [result addObject: properties];
+    }
+    return result;
+}
+
+- (void) setCompoundIndexes: (NSArray *) value {
+    if (_hasBeenInstantiated)
+        [NSException raise:NSInvalidArgumentException format:@"The managed object model is in use."];
+
+    value = [value copy];
+    [_compoundIndexes release];
+    _compoundIndexes = value;
+}
+
+- (NSArray *) indexes {
+    // a decoded element names its property; bound here, when the whole model graph exists
+    for (NSFetchIndexDescription *index in _indexes)
+        for (NSFetchIndexElementDescription *element in [index elements])
+            if ([element property] == nil)
+                [element _setProperty: [[self propertiesByName] objectForKey: [element propertyName]]];
+    return _indexes != nil ? _indexes : [NSArray array];
+}
+
+- (void) setIndexes: (NSArray *) value {
+    value = [value copy];
+    [_indexes release];
+    _indexes = value;
 }
 
 - initWithCoder: (NSCoder *) coder {
@@ -301,6 +470,14 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
             [[coder decodeObjectForKey: @"NSVersionHashModifier"] retain];
     _isAbstract = [coder decodeBoolForKey: @"NSIsAbstract"];
 
+    _indexes = [[coder decodeObjectForKey: @"NSFetchIndexDescriptions"] retain];
+    // momc records the entity's name here also where no renaming identifier was given
+    NSString *renaming = [coder decodeObjectForKey: @"NSRenamingIdentifier"];
+    if (![renaming isEqual: _name])
+        _renamingIdentifier = [renaming copy];
+    _compoundIndexes = [[coder decodeObjectForKey: @"NSCompoundIndexes"] retain];
+    _uniquenessConstraints = [[coder decodeObjectForKey: @"NSUniqueTuples"] retain];
+
     _selectorPropertyMap = [[NSMutableDictionary alloc] init];
 
     _hasBeenInstantiated = NO;
@@ -312,10 +489,15 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
     [_name release];
     [_className release];
     [_properties release];
+    [_inheritedNames release];
     [_subentities release];
     [_subentityOrder release];
+    [_indexes release];
     [_userInfo release];
     [_versionHashModifier release];
+    [_renamingIdentifier release];
+    [_uniquenessConstraints release];
+    [_compoundIndexes release];
     [_selectorPropertyMap release];
     [super dealloc];
 }
@@ -327,12 +509,18 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
     [coder encodeObject: _className forKey: @"NSClassNameForEntity"];
     [coder encodeObject: _name forKey: @"NSEntityName"];
     [coder encodeConditionalObject: _model forKey: @"NSManagedObjectModel"];
-    [coder encodeObject: _properties forKey: @"NSProperties"];
+    // Own properties only, as compiled models have them; the model inherits the rest after decoding.
+    [coder encodeObject: [self _ownPropertiesByName] forKey: @"NSProperties"];
     [coder encodeObject: _subentities forKey: @"NSSubentities"];
     [coder encodeConditionalObject: _superentity forKey: @"NSSuperentity"];
     [coder encodeObject: _userInfo forKey: @"NSUserInfo"];
     [coder encodeObject: _versionHashModifier forKey: @"NSVersionHashModifier"];
     [coder encodeBool: _isAbstract forKey: @"NSIsAbstract"];
+    [coder encodeObject: _indexes forKey: @"NSFetchIndexDescriptions"];
+    [coder encodeObject: [self renamingIdentifier] forKey: @"NSRenamingIdentifier"];
+    [coder encodeObject: propertyNames(_compoundIndexes) forKey: @"NSCompoundIndexes"];
+    if ([_uniquenessConstraints count] > 0)
+        [coder encodeObject: propertyNames(_uniquenessConstraints) forKey: @"NSUniqueTuples"];
 }
 
 - copyWithZone: (NSZone *) zone {
@@ -344,17 +532,40 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
     copy->_isAbstract = _isAbstract;
     copy->_userInfo = [_userInfo copyWithZone: zone];
     copy->_versionHashModifier = [_versionHashModifier copyWithZone: zone];
+    copy->_renamingIdentifier = [_renamingIdentifier copyWithZone: zone];
+    // by name: the copy must not refer to this entity's properties
+    copy->_uniquenessConstraints = [propertyNames(_uniquenessConstraints) retain];
+    copy->_compoundIndexes = [propertyNames(_compoundIndexes) retain];
     copy->_superentity = nil;
     copy->_model = nil;
     copy->_hasBeenInstantiated = NO;
-    for (NSString *key in _properties) {
+    NSDictionary *own = [self _ownPropertiesByName];
+    for (NSString *key in own) {
         NSPropertyDescription *propCopy =
-                [[_properties objectForKey: key] copyWithZone: zone];
+                [[own objectForKey: key] copyWithZone: zone];
         if (propCopy != nil) {
             [propCopy _setEntity: copy];
             [copy->_properties setObject: propCopy forKey: key];
             [propCopy release];
         }
+    }
+    if (_indexes != nil) { // nil stays nil: an archive tells an entity without indexes from one with an empty list
+        NSMutableArray *indexes = [NSMutableArray array];
+        for (NSFetchIndexDescription *index in _indexes) {
+            NSFetchIndexDescription *indexCopy = [[index copy] autorelease];
+            NSMutableArray *elements = [NSMutableArray array];
+            for (NSFetchIndexElementDescription *element in [index elements]) {
+                NSFetchIndexElementDescription *elementCopy = [[element copy] autorelease];
+                // an inherited property is not in _properties: the element keeps it
+                NSPropertyDescription *property = [copy->_properties objectForKey: [element propertyName]];
+                if (property != nil)
+                    [elementCopy _setProperty: property];
+                [elements addObject: elementCopy];
+            }
+            [indexCopy setElements: elements];
+            [indexes addObject: indexCopy];
+        }
+        [copy setIndexes: indexes];
     }
     return copy;
 }
@@ -370,6 +581,16 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
     for (entity = self; entity; entity = [entity superentity]) {
         NSPropertyDescription *result =
                 [entity->_selectorPropertyMap objectForKey: keyObject];
+
+        if (result)
+            return result;
+    }
+    return nil;
+}
+
+- (NSPropertyDescription *) _propertyNamed: (NSString *) name {
+    for (NSEntityDescription *entity = self; entity; entity = [entity superentity]) {
+        NSPropertyDescription *result = [entity->_properties objectForKey: name];
 
         if (result)
             return result;
@@ -505,6 +726,14 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
             [NSException raise:NSInvalidArgumentException format:@"Invalid or duplicate entity property."];
         [properties setObject:property forKey:[property name]];
     }
+    // An inherited copy handed back stays inherited; the others are carried over unless the new list has the name.
+    for (NSString *name in [_inheritedNames allObjects]) {
+        NSPropertyDescription *mine = [_properties objectForKey:name];
+        if ([properties objectForKey:name] == nil)
+            [properties setObject:mine forKey:name];
+        else if ([properties objectForKey:name] != mine)
+            [_inheritedNames removeObject:name];
+    }
     for (NSPropertyDescription *property in [_properties allValues])
         if ([properties objectForKey:[property name]] != property)
             [property _setEntity:nil];
@@ -512,6 +741,7 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
         [property _setEntity:self];
     [_properties release];
     _properties = [properties retain];
+    [self _inheritProperties];
 }
 
 - (void) setSubentities: (NSArray *) value {
@@ -546,14 +776,17 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
         [order addObject:entity];
     }
     for (NSEntityDescription *entity in [_subentities allValues])
-        if ([subentities objectForKey:[entity name]] != entity)
+        if ([subentities objectForKey:[entity name]] != entity) {
             entity->_superentity = nil;
+            [entity _inheritProperties];
+        }
     for (NSEntityDescription *entity in order)
         entity->_superentity = self;
     [_subentities release];
     _subentities = [subentities retain];
     [_subentityOrder release];
     _subentityOrder = [order retain];
+    [self _inheritProperties];
 }
 
 - (void) setUserInfo: (NSDictionary *) value {
@@ -612,6 +845,10 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
     }
 
     return result;
+}
+
+- (BOOL) isKindOfEntity: (NSEntityDescription *) entity {
+    return [self _isKindOfEntity: entity];
 }
 
 - (BOOL) _isKindOfEntity: (NSEntityDescription *) other {

@@ -19,6 +19,7 @@
 
 #import <CoreData/NSExpressionDescription.h>
 #import <Foundation/NSExpression.h>
+#import "NSPropertyDescription-Private.h"
 
 @implementation NSExpressionDescription
 
@@ -36,6 +37,13 @@
     copy->_expression = [_expression retain];
     copy->_expressionResultType = _expressionResultType;
     return copy;
+}
+
+- (void)_takeValuesFrom:(NSPropertyDescription *)property {
+    [super _takeValuesFrom: property];
+    NSExpressionDescription *source = (NSExpressionDescription *) property;
+    self.expression = source.expression;
+    _expressionResultType = source->_expressionResultType;
 }
 
 - (void) dealloc {
