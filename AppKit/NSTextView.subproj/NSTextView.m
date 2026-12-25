@@ -5511,7 +5511,8 @@ enum {
     NS_EXTRA(NSTextView, self)->_allowsCharacterPickerDisabled = !value;
 }
 
-// Stored only: input sources are not switched per text view.
+// Stored only: input sources are not switched per text view. The view's input context is given the same
+// locales, as on macOS; setting them on the context leaves the view's alone.
 - (NSArray *) allowedInputSourceLocales {
     return NS_EXTRA(NSTextView, self)->_allowedInputSourceLocales;
 }
@@ -5520,6 +5521,7 @@ enum {
     NSArray *copy = [locales copy];
     [NS_EXTRA(NSTextView, self)->_allowedInputSourceLocales release];
     NS_EXTRA(NSTextView, self)->_allowedInputSourceLocales = copy;
+    [[self inputContext] setAllowedInputSourceLocales: copy];
 }
 
 // Stored only: the find bar is not shown; find actions use the find panel.
