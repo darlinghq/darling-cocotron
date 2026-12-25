@@ -4,11 +4,31 @@
 #import <CoreData/NSCoreDataAdditions.h>
 #import <CoreData/CoreData.h>
 
+// GUESS: the archive keys; macOS's are not documented.
 @implementation NSCompositeAttributeDescription
 @synthesize elements = _elements;
+- (void) _copyElements: (NSArray *) elements {
+    NSArray *copy = elements != nil ? [[NSArray alloc] initWithArray: elements copyItems: YES] : nil;
+    [_elements release];
+    _elements = copy;
+}
+- (id) copyWithZone: (NSZone *) zone {
+    NSCompositeAttributeDescription *copy = [super copyWithZone: zone];
+    [copy _copyElements: _elements];
+    return copy;
+}
 - (void)_takeValuesFrom:(NSPropertyDescription *)property {
     [super _takeValuesFrom: property];
-    self.elements = [(NSCompositeAttributeDescription *) property elements];
+    [self _copyElements: [(NSCompositeAttributeDescription *) property elements]];
+}
+- initWithCoder: (NSCoder *) coder {
+    if ((self = [super initWithCoder: coder]) != nil)
+        _elements = [[coder decodeObjectForKey: @"NSCompositeElements"] copy];
+    return self;
+}
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [super encodeWithCoder: coder];
+    [coder encodeObject: _elements forKey: @"NSCompositeElements"];
 }
 - (void) dealloc {
     [_elements release];
@@ -18,9 +38,23 @@
 
 @implementation NSDerivedAttributeDescription
 @synthesize derivationExpression = _derivationExpression;
+- (id) copyWithZone: (NSZone *) zone {
+    NSDerivedAttributeDescription *copy = [super copyWithZone: zone];
+    copy.derivationExpression = _derivationExpression;
+    return copy;
+}
 - (void)_takeValuesFrom:(NSPropertyDescription *)property {
     [super _takeValuesFrom: property];
     self.derivationExpression = [(NSDerivedAttributeDescription *) property derivationExpression];
+}
+- initWithCoder: (NSCoder *) coder {
+    if ((self = [super initWithCoder: coder]) != nil)
+        _derivationExpression = [[coder decodeObjectForKey: @"NSDerivationExpression"] retain];
+    return self;
+}
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [super encodeWithCoder: coder];
+    [coder encodeObject: _derivationExpression forKey: @"NSDerivationExpression"];
 }
 - (void) dealloc {
     [_derivationExpression release];
