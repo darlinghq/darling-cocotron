@@ -615,9 +615,10 @@ static BOOL writtenSince(NSArray *conflicts, NSDictionary *handed) {
             [others unionSet: idSet([object _primitiveIDsForKey: key])];
             [others unionSet: [self stored: [object objectID] key: key]];
             for (NSManagedObjectID *otherID in others) {
-                @autoreleasepool {
-                    [self decide: [object objectID] by: relationship to: otherID];
-                }
+                NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+
+                [self decide: [object objectID] by: relationship to: otherID];
+                [pool drain];
             }
         }
 }
@@ -654,13 +655,16 @@ static BOOL writtenSince(NSArray *conflicts, NSDictionary *handed) {
     NSMutableArray *queue = [NSMutableArray arrayWithObject: first];
 
     while ([queue count] > 0) {
-        @autoreleasepool {
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+        {
             NSManagedObject *object = [[[queue lastObject] retain] autorelease];
 
             [queue removeLastObject];
             if ([_caughtUp containsObject: [object objectID]] || [_context _isPendingObject: object]
-                    || [_context _isLost: [object objectID]])
+                    || [_context _isLost: [object objectID]]) {
+                [pool drain];
                 continue;
+            }
             [_caughtUp addObject: [object objectID]];
             NSDictionary *before = [[[object _committedValues] retain] autorelease];
 
@@ -682,6 +686,7 @@ static BOOL writtenSince(NSArray *conflicts, NSDictionary *handed) {
                 }
             }
         }
+        [pool drain];
     }
 }
 
@@ -727,10 +732,13 @@ static NSSet *merged(NSSet *ids, NSSet *on, NSSet *off, BOOL toMany) {
     for (NSManagedObjectID *objectID in _off)
         [objectIDs addObject: objectID];
     for (NSManagedObjectID *objectID in objectIDs) {
-        @autoreleasepool {
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+        {
             // what is deleted keeps its values
-            if ([self isDead: objectID])
+            if ([self isDead: objectID]) {
+                [pool drain];
                 continue;
+            }
             NSManagedObject *object = [_context objectWithID: objectID];
             NSMutableSet *keys = [NSMutableSet setWithArray: [[_on objectForKey: objectID] allKeys] ?: [NSArray array]];
 
@@ -738,6 +746,7 @@ static NSSet *merged(NSSet *ids, NSSet *on, NSSet *off, BOOL toMany) {
             for (NSString *key in keys)
                 [self apply: key of: object];
         }
+        [pool drain];
     }
 }
 
