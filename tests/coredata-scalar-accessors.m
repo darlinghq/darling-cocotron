@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 //
 // The accessors generated for @dynamic scalar properties, unsigned types included, through an in-memory and a SQLite
-// store; properties of other types keep the class's accessors or get none. An unsigned value needs an attribute type
+// store; a block property works as an object, and properties of other types keep the class's accessors or get none.
+// A class-written getter with a name of its own is the one key-value coding calls. An unsigned value needs an attribute type
 // wide enough for it, and a 64-bit one above INT64_MAX is kept as its bit pattern in an Integer 64 attribute. Prints
 // PASS when everything holds; the exit code is the number of failed checks.
 
@@ -13,6 +14,7 @@
 #include <unistd.h>
 
 static int failures;
+static int getterCalls;
 #define CHECK(...) do { if (!(__VA_ARGS__)) { printf("FAIL line %d: %s\n", __LINE__, #__VA_ARGS__); failures++; } } while (0)
 
 typedef NS_ENUM(NSUInteger, Kind) { KindNone = 0, KindLast = NSUIntegerMax };
@@ -35,14 +37,21 @@ typedef struct { int x, y; } Spot;
 @property(nonatomic) BOOL flag;
 @property(nonatomic) Kind kind;
 @property(nonatomic, readonly) int fixed;
-@property(nonatomic, getter=isOn, setter=turnOn:) BOOL on;
+@property(nonatomic, getter=isOn) BOOL on; // written in the class
 @property(nonatomic) Spot point;
 @property(nonatomic) Spot unimplemented;
 @property(nonatomic, copy) void (^handler)(void);
 @end
 @implementation Scalars
 @dynamic int8, int16, int32, plainLong, int64, uint8, uint16, uint32, plainUlong, uint64, count, single, wide, flag, kind,
-        fixed, on, unimplemented, handler;
+        fixed, unimplemented, handler;
+- (BOOL) isOn {
+    getterCalls++;
+    return [[self primitiveValueForKey: @"on"] boolValue];
+}
+- (void) setOn: (BOOL) on {
+    [self setPrimitiveValue: [NSNumber numberWithBool: on] forKey: @"on"];
+}
 - (Spot) point {
     Spot point = {0, 0};
     [[self primitiveValueForKey: @"point"] getValue: &point];
@@ -120,14 +129,20 @@ int main(void) {
             [object setPlainUlong: ULONG_MAX]; [object setUint64: ULLONG_MAX]; [object setCount: NSUIntegerMax];
             [object setSingle: 1.5f]; [object setWide: 2.25]; [object setFlag: YES]; [object setKind: KindLast];
             [object setValue: @7 forKey: @"fixed"];
-            [object turnOn: YES];
+            [object setOn: YES];
             checkValues(object);
-            CHECK(![object respondsToSelector: @selector(setFixed:)] && [[object valueForKey: @"on"] boolValue]);
+            CHECK(![object respondsToSelector: @selector(setFixed:)]);
+            getterCalls = 0;
+            CHECK([[object valueForKey: @"on"] boolValue] && getterCalls == 1);
 
             Spot point = {1, 2};
             [object setPoint: point];
             CHECK([object point].x == 1 && [object point].y == 2);
-            CHECK(![object respondsToSelector: @selector(unimplemented)] && ![object respondsToSelector: @selector(handler)]);
+            CHECK(![object respondsToSelector: @selector(unimplemented)]);
+            [object setHandler: ^{ getterCalls = -1; }]; // captures nothing, so it needs no copy
+            CHECK([object handler] != nil);
+            [object handler]();
+            CHECK(getterCalls == -1);
             [object setValue: @"kept" forKey: @"unimplemented"];
             CHECK([[object valueForKey: @"unimplemented"] isEqual: @"kept"]);
             [object setValue: nil forKey: @"unimplemented"];

@@ -180,12 +180,15 @@ static BOOL isGeneratedManagedAccessor(IMP implementation) {
             NSString *setter = [NSString stringWithFormat:@"set%@:", upper];
             BOOL readonly = NO;
             char type = '@';
+            NSString *typeEncoding = nil;
             objc_property_t declaration = class_getProperty(managedClass, [name UTF8String]);
             if (declaration) {
                 NSString *attributes = [NSString stringWithUTF8String:property_getAttributes(declaration)];
                 for (NSString *attribute in [attributes componentsSeparatedByString:@","]) {
-                    if ([attribute hasPrefix:@"T@?"]) type = '?'; // a block is not an object value to generate for
-                    else if ([attribute hasPrefix:@"T"] && [attribute length] > 1) type = [attribute characterAtIndex:1];
+                    if ([attribute hasPrefix:@"T"] && [attribute length] > 1) {
+                        type = [attribute characterAtIndex:1];
+                        typeEncoding = [attribute substringFromIndex:1];
+                    }
                     else if ([attribute hasPrefix:@"G"]) getter = [attribute substringFromIndex:1];
                     else if ([attribute hasPrefix:@"S"]) setter = [attribute substringFromIndex:1];
                     else if ([attribute isEqual:@"R"]) readonly = YES;
@@ -209,16 +212,20 @@ static BOOL isGeneratedManagedAccessor(IMP implementation) {
                 ACCESSOR_CASE('Q', UnsignedLongLong, unsigned long long);
                 ACCESSOR_CASE('f', Float, float);
                 ACCESSOR_CASE('d', Double, double);
-                // A struct, pointer, class or block: accessors the class has are used as they are, and none is made up.
+                // A struct, pointer or class: accessors the class has are used as they are, and none is made up.
                 // GUESS: where it has none, only a call of the accessor fails and the rest of the entity works.
                 default: break;
             }
 #undef ACCESSOR_CASE
             NSString *getTypes = [NSString stringWithFormat:@"%s@:", encoding];
             NSString *setTypes = [NSString stringWithFormat:@"v@:%s", encoding];
+            // Said at the first preparation only, before the property is recorded: every new object prepares again.
+            if (get == NULL && [_selectorPropertyMap objectForKey:keyObjectForSelector(NSSelectorFromString(getter))] == nil &&
+                (!class_getInstanceMethod(managedClass, NSSelectorFromString(getter)) ||
+                 (!readonly && !class_getInstanceMethod(managedClass, NSSelectorFromString(setter)))))
+                NSLog(@"CoreData: no accessor is made for %@.%@ of class %@ (type %@) and the class has none.",
+                      [self name], name, NSStringFromClass(managedClass), typeEncoding);
             SEL selector;
-            // Key-value coding asks by the property's name, also when the accessors are named differently.
-            [_selectorPropertyMap setObject:property forKey:keyObjectForSelector(NSSelectorFromString(name))];
             appendMethodToList(managedClass, getter, get, [getTypes UTF8String], &selector);
             [_selectorPropertyMap setObject:property forKey:keyObjectForSelector(selector)];
             if (!readonly) {
