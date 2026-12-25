@@ -57,8 +57,9 @@ int main(void) {
         for (int round = 0; round < 2; round++) {
             @autoreleasepool {
                 NSManagedObjectContext *context = openStore(makeModel(NO), url, &error);
-                // macOS refuses the store (134100, the model is not the store's); Darling opens it
-                if (context == nil && [error code] == NSPersistentStoreIncompatibleVersionHashError)
+                // macOS refuses the store (134100, the model is not the store's); Darling must open it
+                if (context == nil && [error code] == NSPersistentStoreIncompatibleVersionHashError &&
+                        ![[NSFileManager defaultManager] fileExistsAtPath: @"/Volumes/SystemRoot"])
                     break;
                 CHECK(context != nil);
                 NSArray *nodes = [context executeFetchRequest: [NSFetchRequest fetchRequestWithEntityName: @"Node"] error: &error];

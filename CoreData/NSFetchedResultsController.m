@@ -84,34 +84,32 @@ static NSMapTable *pathsOfSections(NSArray *sections) {
     return paths;
 }
 
-// The positions (indexes into values) of a longest strictly increasing subsequence of values, by patience sorting.
-static NSIndexSet *longestIncreasingSubsequence(NSArray *values) {
-    NSUInteger n = [values count];
-    NSMutableIndexSet *result = [NSMutableIndexSet indexSet];
-    if (n == 0)
-        return result;
-    NSUInteger *tails = calloc(n, sizeof(NSUInteger));   // tails[k]: position of the smallest tail of a run of length k+1
-    NSInteger *previous = calloc(n, sizeof(NSInteger));
-    NSUInteger length = 0;
+// The positions of the heaviest strictly increasing run of values, which are distinct and below limit. The tree is a
+// Fenwick tree over the values that holds, as position + 1, where the heaviest run so far ends.
+static NSIndexSet *heaviestIncreasingRun(const NSUInteger *values, const NSUInteger *weights, NSUInteger n,
+                                         NSUInteger limit) {
+    NSUInteger *total = calloc(n, sizeof(NSUInteger)), *previous = calloc(n, sizeof(NSUInteger));
+    NSUInteger *tree = calloc(limit + 1, sizeof(NSUInteger));
+    NSUInteger last = 0;
     for (NSUInteger i = 0; i < n; i++) {
-        NSUInteger value = [[values objectAtIndex: i] unsignedIntegerValue];
-        NSUInteger low = 0, high = length;
-        while (low < high) {
-            NSUInteger mid = (low + high) / 2;
-            if ([[values objectAtIndex: tails[mid]] unsignedIntegerValue] < value)
-                low = mid + 1;
-            else
-                high = mid;
-        }
-        previous[i] = low > 0 ? (NSInteger) tails[low - 1] : -1;
-        tails[low] = i;
-        if (low == length)
-            length++;
+        NSUInteger best = 0;
+        for (NSUInteger k = values[i]; k > 0; k &= k - 1)
+            if (tree[k] != 0 && (best == 0 || total[tree[k] - 1] > total[best - 1]))
+                best = tree[k];
+        previous[i] = best;
+        total[i] = weights[i] + (best != 0 ? total[best - 1] : 0);
+        for (NSUInteger k = values[i] + 1; k <= limit; k += k & -k)
+            if (tree[k] == 0 || total[i] > total[tree[k] - 1])
+                tree[k] = i + 1;
+        if (last == 0 || total[i] > total[last - 1])
+            last = i + 1;
     }
-    for (NSInteger at = (NSInteger) tails[length - 1]; at >= 0; at = previous[at])
-        [result addIndex: (NSUInteger) at];
-    free(tails);
+    NSMutableIndexSet *result = [NSMutableIndexSet indexSet];
+    for (NSUInteger at = last; at != 0; at = previous[at - 1])
+        [result addIndex: at - 1];
+    free(total);
     free(previous);
+    free(tree);
     return result;
 }
 
@@ -310,22 +308,27 @@ static NSIndexSet *longestIncreasingSubsequence(NSArray *values) {
                 forChangeType: NSFetchedResultsChangeDelete newIndexPath: nil];
     }
 
-    // The kept objects in their new order, as their old positions. An object that was not updated counts twice, so
-    // that it is the updated one that moves past it.
-    NSMutableArray *kept = [NSMutableArray array], *keptOldPositions = [NSMutableArray array];
-    for (id object in _fetchedObjects) {
-        NSNumber *old = [oldIndex objectForKey: object];
-        if (old == nil)
-            continue;
-        for (NSUInteger copy = 0; copy < ([updated containsObject: object] ? 1 : 2); copy++) {
+    // The kept objects in their new order, with their old positions. One that was not updated weighs more than all
+    // updated ones together, so that it is the updated ones that move past it.
+    NSMutableArray *kept = [NSMutableArray array];
+    for (id object in _fetchedObjects)
+        if ([oldIndex objectForKey: object] != nil)
             [kept addObject: object];
-            [keptOldPositions addObject: [NSNumber numberWithUnsignedInteger: 2 * [old unsignedIntegerValue] + copy]];
-        }
+    NSUInteger *positions = calloc([kept count], sizeof(NSUInteger)), *weights = calloc([kept count], sizeof(NSUInteger));
+    NSUInteger heavy = 1;
+    for (id object in kept)
+        heavy += [updated containsObject: object] ? 1 : 0;
+    for (NSUInteger i = 0; i < [kept count]; i++) {
+        id object = [kept objectAtIndex: i];
+        positions[i] = [[oldIndex objectForKey: object] unsignedIntegerValue];
+        weights[i] = [updated containsObject: object] ? 1 : heavy;
     }
     NSHashTable *staying = [NSHashTable hashTableWithOptions: NSPointerFunctionsObjectPointerPersonality];
-    NSIndexSet *stays = longestIncreasingSubsequence(keptOldPositions);
+    NSIndexSet *stays = heaviestIncreasingRun(positions, weights, [kept count], [oldObjects count]);
     for (NSUInteger at = [stays firstIndex]; at != NSNotFound; at = [stays indexGreaterThanIndex: at])
         [staying addObject: [kept objectAtIndex: at]];
+    free(positions);
+    free(weights);
 
     for (id object in _fetchedObjects) {
         NSIndexPath *from = [oldPaths objectForKey: object], *to = [newPaths objectForKey: object];
