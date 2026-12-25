@@ -1,9 +1,9 @@
 // CFLAGS: -framework Foundation -framework CoreData
 // SPDX-License-Identifier: MIT
 //
-// -destroyPersistentStoreAtURL:: the store's files go, also through a symbolic link, an added store goes however its
-// URL is spelled, and a failure returns NO with an error. Prints PASS when everything holds; the exit code is the
-// number of failed checks.
+// -destroyPersistentStoreAtURL:: an added store is detached and its URL opens as an empty store again; a URL that is
+// no file URL and a directory are refused. Prints PASS when everything holds; the exit code is the number of failed
+// checks.
 
 #import <Foundation/Foundation.h>
 #import <CoreData/CoreData.h>
@@ -30,21 +30,27 @@ int main(void) {
         [fm createDirectoryAtPath: dir withIntermediateDirectories: YES attributes: nil error: NULL];
         NSEntityDescription *thing = [[[NSEntityDescription alloc] init] autorelease];
         [thing setName: @"Thing"];
+        [thing setManagedObjectClassName: @"NSManagedObject"];
         NSManagedObjectModel *model = [[[NSManagedObjectModel alloc] init] autorelease];
         [model setEntities: @[thing]];
         NSPersistentStoreCoordinator *psc = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: model] autorelease];
         NSError *error = nil;
 
-        NSString *real = [dir stringByAppendingPathComponent: @"real.sqlite"], *link = [dir stringByAppendingPathComponent: @"link.sqlite"];
+        NSString *real = [dir stringByAppendingPathComponent: @"real.sqlite"];
         CHECK([psc addPersistentStoreWithType: NSSQLiteStoreType configuration: nil URL: [NSURL fileURLWithPath: real] options: nil error: &error] != nil);
-        for (NSString *suffix in @[@"-journal", @"-wal", @"-shm"])
-            touch([real stringByAppendingString: suffix]);
-        CHECK(symlink([real fileSystemRepresentation], [link fileSystemRepresentation]) == 0);
-        CHECK([psc destroyPersistentStoreAtURL: [NSURL fileURLWithPath: link] withType: NSSQLiteStoreType options: nil error: &error]);
+        NSManagedObjectContext *context = [[[NSManagedObjectContext alloc] init] autorelease];
+        [context setPersistentStoreCoordinator: psc];
+        [NSEntityDescription insertNewObjectForEntityForName: @"Thing" inManagedObjectContext: context];
+        CHECK([context save: &error]);
+        // An attached store is detached, and its URL opens as an empty store again. What is left of the files differs:
+        // macOS keeps an empty database, Darling removes them.
+        CHECK([psc destroyPersistentStoreAtURL: [NSURL fileURLWithPath: real] withType: NSSQLiteStoreType options: nil error: &error]);
         CHECK([[psc persistentStores] count] == 0);
-        CHECK(!present(link) && !present(real));
-        for (NSString *suffix in @[@"-journal", @"-wal", @"-shm"])
-            CHECK(!present([real stringByAppendingString: suffix]));
+        CHECK([psc addPersistentStoreWithType: NSSQLiteStoreType configuration: nil URL: [NSURL fileURLWithPath: real] options: nil error: &error] != nil);
+        context = [[[NSManagedObjectContext alloc] init] autorelease];
+        [context setPersistentStoreCoordinator: psc];
+        CHECK([context countForFetchRequest: [NSFetchRequest fetchRequestWithEntityName: @"Thing"] error: &error] == 0);
+        CHECK([psc removePersistentStore: [[psc persistentStores] firstObject] error: &error]);
 
         // a URL that is not a file URL is refused, also where its path names a file
         NSString *kept = [dir stringByAppendingPathComponent: @"kept.sqlite"];

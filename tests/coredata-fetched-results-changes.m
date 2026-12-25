@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 //
 // What an NSFetchedResultsController tells its delegate, over an in-memory store: objects and sections inserted and
-// deleted, the fewest moves that explain a new order, and a reload after a reset. INFERRED (not pinned against
-// macOS): which objects count as moved, and the order of the callbacks. Prints PASS when everything holds; the exit
+// deleted, the fewest moves that explain a new order, and a reload after a reset. The order of the callbacks and the
+// kinds of change are those of macOS 26.7.3; the reload after a reset is INFERRED and checked on Darling only. Prints PASS when everything holds; the exit
 // code is the number of failed checks.
 
 #import <Foundation/Foundation.h>
@@ -95,8 +95,8 @@ int main(void) {
         NSManagedObject *added = [NSEntityDescription insertNewObjectForEntityForName: @"Item" inManagedObjectContext: context];
         [added setValue: @"d1" forKey: @"name"]; [added setValue: @"D" forKey: @"group"];
         CHECK([context save: &error]);
-        // the order is will, objects, sections, did (D sorts last: a new row 0 of a new section 3)
-        NSArray *expected = @[@"will", @"insert - -> 3.0", @"section insert 3", @"did"];
+        // the order is will, sections, objects, did (D sorts last: a new row 0 of a new section 3)
+        NSArray *expected = @[@"will", @"section insert 3", @"insert - -> 3.0", @"did"];
         CHECK([watcher->log isEqual: expected]);
         if (![watcher->log isEqual: expected]) NSLog(@"%@", watcher->log);
         CHECK([[frc fetchedObjects] count] == 5 && [[frc sections] count] == 4);
@@ -108,14 +108,14 @@ int main(void) {
         CHECK([context save: &error]);
         CHECK([watcher->log count] == 0);
 
-        // an update in place
+        // a changed sort value in a sectioned controller is a move, also in place
         [added setValue: @"d0" forKey: @"name"];
         CHECK([context save: &error]);
-        expected = @[@"will", @"update 3.0 -> -", @"did"];
+        expected = @[@"will", @"move 3.0 -> 3.0", @"did"];
         CHECK([watcher->log isEqual: expected]);
         if (![watcher->log isEqual: expected]) NSLog(@"%@", watcher->log);
 
-        // a delete takes its section along
+        // a delete takes its section along, the object first
         [watcher->log removeAllObjects];
         [context deleteObject: added];
         CHECK([context save: &error]);
@@ -155,18 +155,21 @@ int main(void) {
         if (![watcher->log isEqual: expected]) NSLog(@"%@", watcher->log);
 
         // a reset is a full reload: will, every object out and in, did (the sections keep their names)
-        [watcher->log removeAllObjects];
-        [context reset];
-        NSUInteger deletes = 0, inserts = 0, sectionDeletes = 0, sectionInserts = 0;
-        for (NSString *entry in watcher->log) {
-            if ([entry hasPrefix: @"delete"]) deletes++;
-            if ([entry hasPrefix: @"insert"]) inserts++;
-            if ([entry hasPrefix: @"section delete"]) sectionDeletes++;
-            if ([entry hasPrefix: @"section insert"]) sectionInserts++;
+        // macOS 26.7.3 raises inside CoreData here, so this runs on Darling only
+        if ([[NSFileManager defaultManager] fileExistsAtPath: @"/Volumes/SystemRoot"]) {
+            [watcher->log removeAllObjects];
+            [context reset];
+            NSUInteger deletes = 0, inserts = 0, sectionDeletes = 0, sectionInserts = 0;
+            for (NSString *entry in watcher->log) {
+                if ([entry hasPrefix: @"delete"]) deletes++;
+                if ([entry hasPrefix: @"insert"]) inserts++;
+                if ([entry hasPrefix: @"section delete"]) sectionDeletes++;
+                if ([entry hasPrefix: @"section insert"]) sectionInserts++;
+            }
+            CHECK(deletes == 4 && inserts == 4 && sectionDeletes == 0 && sectionInserts == 0);
+            CHECK([[watcher->log firstObject] isEqual: @"will"] && [[watcher->log lastObject] isEqual: @"did"]);
+            CHECK([[frc fetchedObjects] count] == 4);
         }
-        CHECK(deletes == 4 && inserts == 4 && sectionDeletes == 0 && sectionInserts == 0);
-        CHECK([[watcher->log firstObject] isEqual: @"will"] && [[watcher->log lastObject] isEqual: @"did"]);
-        CHECK([[frc fetchedObjects] count] == 4);
 
         // no section key path: one section, even for an empty result
         NSFetchRequest *none = [NSFetchRequest fetchRequestWithEntityName: @"Item"];

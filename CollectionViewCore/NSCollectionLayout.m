@@ -40,6 +40,7 @@ enum {
     DimensionKindFractionalHeight,
     DimensionKindAbsolute,
     DimensionKindEstimated,
+    DimensionKindUniformAcrossSiblings,
 };
 
 @implementation NSCollectionLayoutDimension
@@ -76,6 +77,11 @@ enum {
                               dimension: estimatedDimension] autorelease];
 }
 
++ (instancetype) uniformAcrossSiblingsWithEstimate: (CGFloat) estimatedDimension {
+    return [[[self alloc] _initWithKind: DimensionKindUniformAcrossSiblings
+                              dimension: estimatedDimension] autorelease];
+}
+
 - (BOOL) isFractionalWidth {
     return _kind == DimensionKindFractionalWidth;
 }
@@ -88,8 +94,13 @@ enum {
     return _kind == DimensionKindAbsolute;
 }
 
+// A uniform dimension is an estimate too (macOS 26.7.3 answers YES).
 - (BOOL) isEstimated {
-    return _kind == DimensionKindEstimated;
+    return _kind == DimensionKindEstimated || _kind == DimensionKindUniformAcrossSiblings;
+}
+
+- (BOOL) isUniformAcrossSiblings {
+    return _kind == DimensionKindUniformAcrossSiblings;
 }
 
 - (CGFloat) dimension {
@@ -710,6 +721,36 @@ enum {
     return group;
 }
 
++ (instancetype) _groupWithLayoutSize: (NSCollectionLayoutSize *) layoutSize
+                     repeatingSubitem: (NSCollectionLayoutItem *) subitem
+                                count: (NSInteger) count
+                             vertical: (BOOL) vertical {
+    if (count < 1)
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"A repeating %@ group should specify a count >= 1", vertical ? @"vertical" : @"horizontal"];
+    if (subitem == nil)
+        [NSException raise: NSInvalidArgumentException format: @"attempt to insert nil subitem"];
+
+    NSCollectionLayoutGroup *group = [self _groupWithLayoutSize: layoutSize subitems: [NSArray arrayWithObject: subitem]
+                                                       vertical: vertical checked: YES];
+
+    group->_count = count;
+    group->_repeating = YES;
+    return group;
+}
+
++ (instancetype) horizontalGroupWithLayoutSize: (NSCollectionLayoutSize *) layoutSize
+                              repeatingSubitem: (NSCollectionLayoutItem *) subitem
+                                         count: (NSInteger) count {
+    return [self _groupWithLayoutSize: layoutSize repeatingSubitem: subitem count: count vertical: NO];
+}
+
++ (instancetype) verticalGroupWithLayoutSize: (NSCollectionLayoutSize *) layoutSize
+                            repeatingSubitem: (NSCollectionLayoutItem *) subitem
+                                       count: (NSInteger) count {
+    return [self _groupWithLayoutSize: layoutSize repeatingSubitem: subitem count: count vertical: YES];
+}
+
 + (instancetype) horizontalGroupWithLayoutSize: (NSCollectionLayoutSize *) layoutSize
                                        subitem: (NSCollectionLayoutItem *) subitem
                                          count: (NSInteger) count {
@@ -769,7 +810,7 @@ enum {
     if (![object isKindOfClass: [NSCollectionLayoutGroup class]])
         return NO;
     NSCollectionLayoutGroup *other = object;
-    return [super isEqual: object] && propertiesEqual(_subitems, other->_subitems) && _count == other->_count &&
+    return [super isEqual: object] && propertiesEqual(_subitems, other->_subitems) && _count == other->_count && _repeating == other->_repeating &&
            _vertical == other->_vertical && propertiesEqual(_interItemSpacing, other->_interItemSpacing);
 }
 
@@ -779,6 +820,7 @@ enum {
     copy->_subitems = [_subitems copy];
     copy->_vertical = _vertical;
     copy->_count = _count;
+    copy->_repeating = _repeating;
     copy->_interItemSpacing = [_interItemSpacing copy];
     copy->_itemProvider = [_itemProvider copy];
     return copy;

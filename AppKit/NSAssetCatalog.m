@@ -353,15 +353,6 @@ static NSInteger glyphWeightForFontWeight(CGFloat weight) {
     return image;
 }
 
-- (NSData *) dataNamed: (NSString *) name typeIdentifier: (NSString **) outTypeIdentifier {
-    CUINamedData *data = [_catalog dataWithName: name];
-    if (data == nil)
-        return nil;
-    if (outTypeIdentifier != NULL)
-        *outTypeIdentifier = [data utiType];
-    return [data data];
-}
-
 + (NSAssetCatalog *) catalogForBundle: (NSBundle *) bundle {
     static NSMutableDictionary *catalogs = nil;
     CUICatalog *catalog = [CUICatalog defaultUICatalogForBundle: bundle ? bundle : [NSBundle mainBundle]];
@@ -402,10 +393,6 @@ static NSInteger glyphWeightForFontWeight(CGFloat weight) {
 
 - (NSImage *) symbolImageNamed: (NSString *) name pointSize: (CGFloat) pointSize weight: (CGFloat) weight
                          scale: (NSInteger) symbolScale {
-    return nil;
-}
-
-- (NSData *) dataNamed: (NSString *) name typeIdentifier: (NSString **) outTypeIdentifier {
     return nil;
 }
 
