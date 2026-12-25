@@ -22,6 +22,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSFontTypeface.h>
 #import <AppKit/NSGraphicsContext.h>
 #import <CoreText/CoreText.h>
+#import <Onyx2D/O2Font_freetype.h>
 
 @interface NSFontFamily ()
 + (NSMutableArray *) fontFamilies;
@@ -123,16 +124,29 @@ static NSMutableDictionary *sharedByName = nil;
 // Each typeface name and the first family of sharedList that lists it. Built
 // when first needed, and dropped when a family or a typeface is added.
 static NSMutableDictionary *familyByTypefaceName = nil;
+// What +_familyAndStyleForFontName: has answered for each name.
+static NSMutableDictionary *resolvedNames = nil;
+// The registry generation that the lists and name caches were filled at.
+static NSUInteger listedGeneration = 0;
 
 + (NSMutableArray *) fontFamilies {
     @synchronized([NSFontFamily class]) {
-        if (sharedList == nil) {
+        // Read before building, so that a change during the build is seen by the next call.
+        NSUInteger generation = O2FontRegistryGeneration();
+
+        if (sharedList == nil || generation != listedGeneration) {
+            listedGeneration = generation;
+            [sharedList release];
+            [sharedByName release];
+            [self _typefacesChanged];
+            [resolvedNames removeAllObjects];
             sharedList = [NSMutableArray new];
             sharedByName = [NSMutableDictionary new];
             [self buildFontFamilies];
         }
 
-        return sharedList;
+        // Retained for the caller: a change of the fonts releases the list.
+        return [[sharedList retain] autorelease];
     }
 }
 
@@ -177,7 +191,8 @@ static NSMutableDictionary *familyByTypefaceName = nil;
     if (family == nil)
         return;
     @synchronized([NSFontFamily class]) {
-        [[self fontFamilies] addObject: family];
+        // Not +fontFamilies: it is building the list here, and a change meanwhile would start a second build.
+        [sharedList addObject: family];
         NSString *name = [family name];
         if (name != nil)
             [sharedByName setObject: family forKey: name];
@@ -242,7 +257,7 @@ static NSMutableDictionary *familyByTypefaceName = nil;
         [self fontFamilies]; // Ensure buildFontFamilies has run
         NSFontFamily *family = [sharedByName objectForKey: name];
         if (family != nil)
-            return family;
+            return [[family retain] autorelease];
 
         // Pretend to have this family.
         return [self addFontFamilyWithName: name];
@@ -254,16 +269,18 @@ static NSMutableDictionary *familyByTypefaceName = nil;
 // system substitutes. Ask the font system which face the name resolves to,
 // and return that face's family and style names, or nil.
 + (NSArray *) _familyAndStyleForFontName: (NSString *) name {
-    static NSMutableDictionary *resolved = nil;
     NSArray *result;
+    NSUInteger generation;
 
     if (name == nil)
         return nil;
 
     @synchronized(self) {
-        if (resolved == nil)
-            resolved = [NSMutableDictionary new];
-        result = [[[resolved objectForKey: name] retain] autorelease];
+        [self fontFamilies]; // Forgets the answers if the fonts changed
+        generation = listedGeneration;
+        if (resolvedNames == nil)
+            resolvedNames = [NSMutableDictionary new];
+        result = [[[resolvedNames objectForKey: name] retain] autorelease];
     }
 
     if (result == nil) {
@@ -284,7 +301,8 @@ static NSMutableDictionary *familyByTypefaceName = nil;
         [style release];
 
         @synchronized(self) {
-            [resolved setObject: result forKey: name];
+            if (generation == O2FontRegistryGeneration())
+                [resolvedNames setObject: result forKey: name];
         }
     }
 
@@ -297,7 +315,9 @@ static NSMutableDictionary *familyByTypefaceName = nil;
     @synchronized([NSFontFamily class]) {
         [self fontFamilies];
         NSFontFamily *family = [sharedByName objectForKey: name];
-        return family != nil && family->_installed ? family : nil;
+        return family != nil && family->_installed
+                ? [[family retain] autorelease]
+                : nil;
     }
 }
 

@@ -21,6 +21,12 @@
 
 @implementation NSTouchDevice
 
+// Touches carry no device here, so no ID has one. Xcode asks when its Run button is pressed.
++ (instancetype)touchDeviceFromDeviceID:(NSInteger)deviceID
+{
+    return nil;
+}
+
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
 {
     return [NSMethodSignature signatureWithObjCTypes: "v@:"];
