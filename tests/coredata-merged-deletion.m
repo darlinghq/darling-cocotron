@@ -217,6 +217,71 @@ static void threeLevels(void) {
     [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
 }
 
+static NSManagedObjectModel *familyModel(void) {
+    NSManagedObjectModel *m = model();
+    NSEntityDescription *note = [[m entitiesByName] objectForKey: @"Note"];
+    NSRelationshipDescription *owner = [[[NSRelationshipDescription alloc] init] autorelease],
+        *items = [[[NSRelationshipDescription alloc] init] autorelease];
+    for (NSRelationshipDescription *r in @[owner, items]) {
+        [r setDestinationEntity: note];
+        [r setOptional: YES];
+        [r setDeleteRule: NSNullifyDeleteRule];
+    }
+    [owner setName: @"owner"];
+    [owner setMaxCount: 1];
+    [items setName: @"items"];
+    [owner setInverseRelationship: items];
+    [items setInverseRelationship: owner];
+    [note setProperties: [[note properties] arrayByAddingObjectsFromArray: @[owner, items]]];
+    return m;
+}
+
+// another context deletes, then undoes and saves again (same ID, new row); this one merged both, and may have
+// deleted the object itself before
+static void reinserted(NSString *type, BOOL ownDeletion) {
+    NSURL *url = [NSURL fileURLWithPath: [NSTemporaryDirectory() stringByAppendingPathComponent:
+        [NSString stringWithFormat: @"cd-reinserted-%d-%@-%d", getpid(), type, ownDeletion]]];
+    [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
+    NSPersistentStoreCoordinator *coordinator = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: familyModel()] autorelease];
+    CHECK([coordinator addPersistentStoreWithType: type configuration: nil URL: url options: nil error: NULL] != nil);
+    NSManagedObjectContext *first = contextOn(coordinator), *second = contextOn(coordinator);
+    NSManagedObject *gone = insert(first, @"gone"), *child = insert(first, @"child");
+    [child setValue: gone forKey: @"owner"];
+    CHECK(save(first, "setup"));
+    NSManagedObject *theirs = [second objectWithID: [gone objectID]], *theirChild = [second objectWithID: [child objectID]];
+    CHECK([[theirs valueForKey: @"items"] count] == 1);
+    CHECK([theirChild valueForKey: @"owner"] == theirs);
+    if (ownDeletion)
+        [second deleteObject: theirs];
+    [first setUndoManager: [[[NSUndoManager alloc] init] autorelease]];
+    [first deleteObject: gone];
+    saveAndMerge(first, second);
+    [first undo];
+    saveAndMerge(first, second);
+    BOOL deleted = [theirs isDeleted];
+    [theirChild setValue: @"changed" forKey: @"name"];
+    BOOL saved = save(second, "save after a deletion that was undone");
+    NSPersistentStoreCoordinator *reading = coordinator;
+    if (![type isEqual: NSInMemoryStoreType]) {
+        reading = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: familyModel()] autorelease];
+        CHECK([reading addPersistentStoreWithType: type configuration: nil URL: url options: nil error: NULL] != nil);
+    }
+    NSFetchRequest *request = [NSFetchRequest fetchRequestWithEntityName: @"Note"];
+    [request setSortDescriptors: @[[NSSortDescriptor sortDescriptorWithKey: @"name" ascending: YES]]];
+    NSArray *rows = [contextOn(reading) executeFetchRequest: request error: NULL];
+    NSString *owned = [[[rows firstObject] valueForKey: @"owner"] valueForKey: @"name"];
+    printf("OPEN %s deleted and undone elsewhere, own deletion %d: isDeleted %d, saves %d, rows %s, owner %s\n",
+           [type UTF8String], ownDeletion, deleted, saved,
+           [[[[rows valueForKey: @"name"] componentsJoinedByString: @","] description] UTF8String], [owned UTF8String]);
+    if ([[NSFileManager defaultManager] fileExistsAtPath: @"/Volumes/SystemRoot"]) {
+        CHECK(!deleted);
+        CHECK(saved);
+        CHECK([[rows valueForKey: @"name"] isEqual: (@[@"changed", @"gone"])]);
+        CHECK([owned isEqual: @"gone"]);
+    }
+    [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
+}
+
 // an update of what another context deleted and saved, without a merge: the error policy refuses it in every store;
 // with the overwrite policy an atomic store writes the object again, Darling's SQLite store has no such policy
 static void updateOfDeleted(NSString *type, BOOL overwrite) {
@@ -259,6 +324,8 @@ int main(void) {
             takeBack(@"undo", type);
             updateOfDeleted(type, NO);
             updateOfDeleted(type, YES);
+            reinserted(type, NO);
+            reinserted(type, YES);
         }
     }
     printf(failures == 0 ? "PASS\n" : "FAIL\n");

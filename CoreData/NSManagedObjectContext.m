@@ -205,6 +205,7 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
 - (void) _prepareDeletionOf: (NSManagedObject *) object;
 - (void) _deleteObject: (NSManagedObject *) object;
 - (void) _prepareDeletionsFromElsewhere: (NSArray *) objects;
+- (void) _takeBackDeletionOf: (NSManagedObject *) object;
 - (void) _redoInsertOfObject: (NSManagedObject *) object;
 - (void) _giveBack: (NSManagedObject *) object to: (NSManagedObject *) referrer forKey: (NSString *) key;
 - (void) _insertObject: (NSManagedObject *) object;
@@ -555,8 +556,18 @@ static NSDictionary *batchDeleteRefusal(NSEntityDescription *entity, BOOL subent
                 [_pendingRefreshed addObject:object];
             }
         }
+        // An object held here that another context inserted into the store again (an undone deletion) has a new row.
+        NSManagedObjectContext *source = [notification object];
+        BOOL stored = [source parentContext] == nil || source == _parentContext;
         for (NSManagedObjectID *objectID in [identifiers objectForKey:NSInsertedObjectsKey]) {
-            NSManagedObject *object = [self objectWithID:objectID];
+            NSManagedObject *held = [self objectRegisteredForID:objectID];
+            NSManagedObject *object = held ?: [self objectWithID:objectID];
+            if (held && stored && ![_insertedObjects containsObject:held]) {
+                if ([_deletedObjects containsObject:held])
+                    [self _takeBackDeletionOf:held];
+                else
+                    [held _mergeCommittedValues];
+            }
             [_pendingInserted addObject:object];
         }
     } @finally { _mergingChanges = NO; }
@@ -576,6 +587,31 @@ static NSDictionary *batchDeleteRefusal(NSEntityDescription *entity, BOOL subent
         }
     } @finally { _mergingChanges = NO; }
     [self processPendingChanges];
+}
+
+// The pending deletion goes, with the object's own changes and what the deletion did to the other side of its
+// relationships. Runs while merging: none of this is a change of this context.
+- (void) _takeBackDeletionOf: (NSManagedObject *) object {
+    [_deletedObjects removeObject: object];
+    [_updatedObjects removeObject: object];
+    [_pendingDeleted removeObject: object];
+    [_pendingUpdated removeObject: object];
+    [object _reloadCommittedValuesDiscardingChanges: YES];
+    for (NSRelationshipDescription *relationship in [[[object entity] relationshipsByName] allValues]) {
+        NSString *inverse = [[relationship inverseRelationship] name];
+        id value = [object _primitiveIDsForKey: [relationship name]];
+
+        for (NSManagedObjectID *objectID in [value isKindOfClass: [NSSet class]] ? value
+                : (value != nil ? [NSSet setWithObject: value] : nil)) {
+            NSManagedObject *other = [self objectRegisteredForID: objectID];
+
+            if (inverse != nil && [[other _changedIDs] objectForKey: inverse] != nil) {
+                [self _giveBack: object to: other forKey: inverse];
+                [self _objectDidChangeThroughUndo: other];
+            }
+        }
+    }
+    [self _recomputeHasChanges];
 }
 
 // -prepareForDeletion for objects another context deleted, before any of them changes. It runs as an ordinary change,
