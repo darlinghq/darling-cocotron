@@ -23,11 +23,16 @@
 #import <AppKit/NSPopover.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSViewController.h>
+#import "NSPopover-Private.h"
 
 NSNotificationName const NSPopoverDidCloseNotification = @"NSPopoverDidCloseNotification";
 NSNotificationName const NSPopoverWillCloseNotification = @"NSPopoverWillCloseNotification";
 NSNotificationName const NSPopoverWillShowNotification = @"NSPopoverWillShowNotification";
 NSNotificationName const NSPopoverDidShowNotification = @"NSPopoverDidShowNotification";
+
+// The shown popovers that close on their own (transient and semitransient), each with the window of the view
+// it was shown next to. Neither is retained: a popover leaves the table when it closes or goes away.
+static CFMutableDictionaryRef closingPopovers;
 
 @implementation NSPopover
 
@@ -76,6 +81,8 @@ NSNotificationName const NSPopoverDidShowNotification = @"NSPopoverDidShowNotifi
 }
 
 - (void) dealloc {
+    if (closingPopovers != NULL)
+        CFDictionaryRemoveValue(closingPopovers, self);
     [self setDelegate: nil];
     [_panel orderOut: nil];
     [_panel release];
@@ -176,6 +183,13 @@ NSNotificationName const NSPopoverDidShowNotification = @"NSPopoverDidShowNotifi
     [_panel setContentView: content];
     [_panel setFrame: NSMakeRect(origin.x, origin.y, size.width, size.height) display: NO];
 
+    if (closingPopovers == NULL)
+        closingPopovers = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, NULL, NULL);
+    if (_behavior == NSPopoverBehaviorTransient || _behavior == NSPopoverBehaviorSemitransient)
+        CFDictionarySetValue(closingPopovers, self, window);
+    else
+        CFDictionaryRemoveValue(closingPopovers, self);
+
     [self _notify: NSPopoverWillShowNotification delegateSelector: @selector(popoverWillShow:)];
     [_panel orderFront: nil];
     [self _notify: NSPopoverDidShowNotification delegateSelector: @selector(popoverDidShow:)];
@@ -191,9 +205,42 @@ NSNotificationName const NSPopoverDidShowNotification = @"NSPopoverDidShowNotifi
 - (void) close {
     if (![self isShown])
         return;
+    if (closingPopovers != NULL)
+        CFDictionaryRemoveValue(closingPopovers, self);
     [self _notify: NSPopoverWillCloseNotification delegateSelector: @selector(popoverWillClose:)];
     [_panel orderOut: nil];
     [self _notify: NSPopoverDidCloseNotification delegateSelector: @selector(popoverDidClose:)];
+}
+
+// The popover's own window, or the window of a popover shown (at any depth) from a view in it.
+- (BOOL) _ownsWindow: (NSWindow *) window {
+    for (int depth = 0; window != nil && depth < 16; depth++) {
+        if (window == _panel)
+            return YES;
+        NSWindow *next = nil;
+        for (NSPopover *other in [(NSDictionary *) closingPopovers allKeys])
+            if (other->_panel == window)
+                next = (NSWindow *) CFDictionaryGetValue(closingPopovers, other);
+        window = next;
+    }
+    return NO;
+}
+
+// A transient popover closes when the user interacts with something outside it, a semitransient one when that is
+// in the window of the view it was shown next to; the delegate may keep it open (popoverShouldClose:). The event
+// goes on to its target either way.
++ (void) _closeForMouseDown: (NSEvent *) event {
+    if (closingPopovers == NULL || CFDictionaryGetCount(closingPopovers) == 0)
+        return;
+    NSWindow *window = [event window];
+    NSArray *popovers = [(NSDictionary *) closingPopovers allKeys];
+    for (NSPopover *popover in popovers) {
+        if (CFDictionaryGetValue(closingPopovers, popover) == NULL || ![popover isShown] || [popover _ownsWindow: window])
+            continue;
+        if (popover->_behavior == NSPopoverBehaviorSemitransient && window != CFDictionaryGetValue(closingPopovers, popover))
+            continue;
+        [popover performClose: nil];
+    }
 }
 
 @end

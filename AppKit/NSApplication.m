@@ -59,6 +59,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreGraphics/CGWindowPrivate.h>
 #import <CoreGraphics/CGSConnection.h>
 #import "NSEventQueue.h"
+#import "NSPopover-Private.h"
 #import <Foundation/NSAppleEventManager.h>
 #import "private-include/AppKit/NSEventTime.h"
 #import <Foundation/NSAppleEventDescriptor.h>
@@ -2322,6 +2323,16 @@ static BOOL terminateAfterLastWindowClosedSetting(void) {
         if (carbonEvent != NULL)
             SendEventToEventTarget(carbonEvent, GetEventDispatcherTarget());
         return;
+    }
+
+    switch ([event type]) {
+    case NSLeftMouseDown:
+    case NSRightMouseDown:
+    case NSOtherMouseDown:
+        [NSPopover _closeForMouseDown: event];
+        break;
+    default:
+        break;
     }
 
     if ([event type] == NSKeyDown) {
