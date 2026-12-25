@@ -142,6 +142,20 @@ int main(void) {
         x.primitiveName = @"x";
         x.primitiveOwner = a;
 
+        // one undo step takes back a custom accessor's change on every side
+        CHECK([context save: &error]);
+        NSUndoManager *undo = [[[NSUndoManager alloc] init] autorelease];
+        [undo setGroupsByEvent: NO];
+        [context setUndoManager: undo];
+        [undo beginUndoGrouping];
+        [x moveTo: b];
+        [context processPendingChanges];
+        [undo endUndoGrouping];
+        [context undo];
+        CHECK([x valueForKey: @"owner"] == a && [[a valueForKey: @"items"] containsObject: x]);
+        CHECK(![[b valueForKey: @"items"] containsObject: x]);
+        [context setUndoManager: nil];
+
         // a new object's primitive value is saved for its own side
         Item *n = named(context, @"Item", @"n");
         [n setPrimitiveValue: a forKey: @"owner"];
