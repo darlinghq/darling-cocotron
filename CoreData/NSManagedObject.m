@@ -370,21 +370,30 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
 - (NSDictionary *) _objectValues: (NSDictionary *) values {
     NSMutableDictionary *result = [NSMutableDictionary dictionaryWithDictionary: values];
 
-    if (_context == nil)
-        return result;
-    for (NSString *key in [[[self entity] relationshipsByName] allKeys]) {
+    for (NSString *key in values) {
         id value = [values objectForKey: key];
 
-        if ([value isKindOfClass: [NSSet class]]) {
+        if (value == [NSNull null] || [self _relationshipNamed: key] == nil)
+            continue;
+        // without a context there are no objects to give for the IDs
+        if (_context == nil)
+            [result removeObjectForKey: key];
+        else if ([value isKindOfClass: [NSSet class]]) {
             NSMutableSet *objects = [NSMutableSet set];
 
             for (NSManagedObjectID *objectID in value)
                 [objects addObject: [_context objectWithID: objectID]];
             [result setObject: objects forKey: key];
-        } else if ([value isKindOfClass: [NSManagedObjectID class]])
+        } else
             [result setObject: [_context objectWithID: value] forKey: key];
     }
     return result;
+}
+
+- (NSRelationshipDescription *) _relationshipNamed: (NSString *) key {
+    NSPropertyDescription *property = [[self entity] _propertyNamed: key];
+
+    return [property isKindOfClass: [NSRelationshipDescription class]] ? (id) property : nil;
 }
 
 - (NSDictionary *) changedValues {
@@ -613,9 +622,12 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
     if (inverse == nil)
         return;
     NSString *inverseName = [inverse name];
-    NSMutableSet *allIDs = [NSMutableSet setWithSet:oldIDs];
-    [allIDs unionSet:newIDs];
-    for (NSManagedObjectID *targetID in allIDs) {
+    // only the members that came or went: the others stay as they are and hear nothing
+    NSMutableSet *changedIDs = [NSMutableSet setWithSet:oldIDs], *addedIDs = [NSMutableSet setWithSet:newIDs];
+    [changedIDs minusSet:newIDs];
+    [addedIDs minusSet:oldIDs];
+    [changedIDs unionSet:addedIDs];
+    for (NSManagedObjectID *targetID in changedIDs) {
         BOOL added = [newIDs containsObject:targetID];
         NSManagedObject *target = [_context objectWithID:targetID];
         id oldInverse = [target _primitiveIDsForKey:inverseName];
@@ -651,19 +663,26 @@ static NSSet *relatedIDs(id value) {
 // A custom accessor sets the primitive value between willChange and didChange: the inverse follows at didChange
 // (macOS 26.7.3), from what the relationship held before the first such set.
 - (void) _relationshipWillChange: (NSString *) key {
-    if ([[[[self entity] relationshipsByName] objectForKey: key] inverseRelationship] == nil)
+    if ([[self _relationshipNamed: key] inverseRelationship] == nil)
         return;
     if (_primitiveBefore == nil)
         _primitiveBefore = [[NSMutableDictionary alloc] init];
-    [_primitiveBefore setObject: [NSNull null] forKey: key];
+    // a nested pair keeps what the outer one captured
+    if ([_primitiveBefore objectForKey: key] == nil)
+        [_primitiveBefore setObject: [NSNull null] forKey: key];
 }
 
-- (void) _relationshipDidChange: (NSString *) key {
+// Taken out before observers hear of the change, as they may change the relationship again.
+- (id) _takePrimitiveCapture: (NSString *) key {
     id before = [[[_primitiveBefore objectForKey: key] retain] autorelease];
 
     [_primitiveBefore removeObjectForKey: key];
+    return before;
+}
+
+- (void) _applyPrimitiveCapture: (id) before forKey: (NSString *) key {
     if ([before isKindOfClass: [NSSet class]])
-        [self _changeInverseOf: [[[self entity] relationshipsByName] objectForKey: key]
+        [self _changeInverseOf: [self _relationshipNamed: key]
                           from: before
                             to: relatedIDs([self _primitiveIDsForKey: key])];
 }
@@ -674,8 +693,10 @@ static NSSet *relatedIDs(id value) {
 }
 
 - (void) didChangeValueForKey: (NSString *) key {
+    id before = [self _takePrimitiveCapture: key];
+
     [super didChangeValueForKey: key];
-    [self _relationshipDidChange: key];
+    [self _applyPrimitiveCapture: before forKey: key];
 }
 
 - (void) willChangeValueForKey: (NSString *) key
@@ -688,8 +709,10 @@ static NSSet *relatedIDs(id value) {
 - (void) didChangeValueForKey: (NSString *) key
               withSetMutation: (NSKeyValueSetMutationKind) kind
                  usingObjects: (NSSet *) objects {
+    id before = [self _takePrimitiveCapture: key];
+
     [super didChangeValueForKey: key withSetMutation: kind usingObjects: objects];
-    [self _relationshipDidChange: key];
+    [self _applyPrimitiveCapture: before forKey: key];
 }
 
 - (void) setValue: value forKey: (NSString *) key {
@@ -728,7 +751,7 @@ static NSSet *relatedIDs(id value) {
 }
 
 - primitiveValueForKey: (NSString *) key {
-    NSRelationshipDescription *relationship = [[[self entity] relationshipsByName] objectForKey: key];
+    NSRelationshipDescription *relationship = [self _relationshipNamed: key];
 
     if ([relationship isToMany])
         return [[[NSManagedObjectPrimitiveSet alloc] initWithManagedObject: self key: key] autorelease];
@@ -749,8 +772,11 @@ static NSSet *relatedIDs(id value) {
 
 // Stores what stands for value: no inverse is kept and no observer told, as documented.
 - (void) setPrimitiveValue: value forKey: (NSString *) key {
-    NSRelationshipDescription *relationship = [[[self entity] relationshipsByName] objectForKey: key];
+    NSRelationshipDescription *relationship = [self _relationshipNamed: key];
 
+    // also for nil: the pair around it takes the object out of the inverse
+    if (relationship != nil && [_primitiveBefore objectForKey: key] == [NSNull null])
+        [_primitiveBefore setObject: relatedIDs([self _primitiveIDsForKey: key]) forKey: key];
     if (relationship != nil && value != nil) {
         if ([relationship isToMany]) {
             NSMutableSet *ids = [NSMutableSet set];
@@ -760,8 +786,6 @@ static NSSet *relatedIDs(id value) {
             value = ids;
         } else
             value = [self _IDOfRelated: value by: relationship];
-        if ([_primitiveBefore objectForKey: key] == [NSNull null])
-            [_primitiveBefore setObject: relatedIDs([self _primitiveIDsForKey: key]) forKey: key];
     }
     [self _setPrimitiveIDs: value forKey: key];
 }
