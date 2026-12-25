@@ -1748,8 +1748,12 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
 
 // Takes over the changes of a child context that is saving: objects inserted there appear here
 // as inserted (with the same temporary IDs), updated ones receive the changed values, deleted
-// ones are deleted. Nothing reaches the stores until this context is saved.
+// ones are deleted. Nothing reaches the stores until this context is saved. All of it is one undo step here, every
+// relationship side included (macOS 26.7.3).
 - (void) _adoptChangesInserted: (NSSet *) inserted updated: (NSSet *) updated deleted: (NSSet *) deleted {
+    BOOL ownGroup = [_undoManager groupingLevel] == 0 && ![_undoManager groupsByEvent];
+    if (ownGroup)
+        [_undoManager beginUndoGrouping];
     for (NSManagedObject *child in inserted) {
         NSManagedObject *object = [self objectRegisteredForID: [child objectID]];
 
@@ -1767,6 +1771,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
         [_pendingInserted addObject: object];
         if (NSMapGet(_objectIdToObject, [object objectID]) != object)
             [self _registerObject: object];
+        [self _registerUndoWithSelector: @selector(undoInsert:) object: object];
         [self _requestProcessPendingChanges];
     }
     for (NSManagedObject *child in updated) {
@@ -1785,12 +1790,19 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
         // The child's delete rules cleared relationships of the object; validation here has to see that.
         NSDictionary *values = [child changedValues];
 
-        for (NSString *key in values)
+        for (NSString *key in values) {
+            [object willChangeValueForKey: key];
             [object setPrimitiveValue: [values objectForKey: key] forKey: key];
-        if (![_deletedObjects containsObject: object])
+            [object didChangeValueForKey: key];
+        }
+        if (![_deletedObjects containsObject: object]) {
             [self _markDeleted: object];
+            [self _registerUndoWithSelector: @selector(undoDelete:) object: object];
+        }
     }
     [self processPendingChanges];
+    if (ownGroup)
+        [_undoManager endUndoGrouping];
 }
 
 // The save of a child context: the changes move into the parent context.

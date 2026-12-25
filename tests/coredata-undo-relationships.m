@@ -286,6 +286,36 @@ int main(void) {
             CHECK([c valueForKey: @"owner"] == nil && ![manager canRedo]);
         }
 
+        // a child's save is one step in the parent, with every side: an insertion and a deletion
+        for (int deletion = 0; deletion < 2; deletion++) {
+            openStore(NSNullifyDeleteRule);
+            if (deletion) {
+                group(^{ [c setValue: b forKey: @"owner"]; });
+                saveAll();
+            }
+            NSString *before = state();
+            NSManagedObjectContext *child = queueContext();
+            [child setParentContext: context];
+            if (deletion) {
+                [child deleteObject: [child objectWithID: [b objectID]]];
+            } else {
+                Node *e = [NSEntityDescription insertNewObjectForEntityForName: @"Node" inManagedObjectContext: child];
+                [e setValue: @"e" forKey: @"name"];
+                [e setValue: [child objectWithID: [a objectID]] forKey: @"owner"];
+            }
+            group(^{ CHECK([child save: NULL]); });
+            NSString *after = state();
+            CHECK(![after isEqual: before] && (deletion ? [b isDeleted] : [[context insertedObjects] count] == 1));
+            undo();
+            CHECK([state() isEqual: before] && ![manager canUndo] && ![context hasChanges]);
+            redo();
+            CHECK([state() isEqual: after] && ![manager canRedo]);
+            undo();
+            CHECK([context save: NULL]);
+            CHECK([state() isEqual: before]);
+            CHECK([context countForFetchRequest: [NSFetchRequest fetchRequestWithEntityName: @"Node"] error: NULL] == 4);
+        }
+
         for (int i = 0; i < 8; i++)
             [[NSFileManager defaultManager] removeItemAtPath: [NSTemporaryDirectory() stringByAppendingPathComponent:
                 [NSString stringWithFormat: @"cd-undo-rel-%d-%d.sqlite", getpid(), i]] error: NULL];
