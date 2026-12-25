@@ -18,6 +18,12 @@ enum { kW = 120, kH = 40 };
 static CGFloat gFontSize = 30;
 // When not empty (view bounds coordinates, top-down), the ink is counted only inside it.
 static NSRect gInkRect;
+// Leaf of buildFull: 0 the "T" view, 1 an Xcode-like cell labelled "No Selection" (plus a "TTTT" strip), 2 a cell "T".
+static int gLeafKind;
+// Level 4 of buildFull: 0 a plain view, else an NSClipView holding the next levels as non-document subviews. 1 unflipped
+// document, 2 flipped one (later replaced by an unflipped one), 3 none (later an unflipped one), 4 unflipped (later flipped).
+static int gClipMode;
+static NSClipView *gClip;
 
 @interface OrientView : NSView {
     BOOL flipped;
@@ -58,6 +64,68 @@ static NSRect gInkRect;
     return self;
 }
 - (BOOL) isFlipped { return flipped; }
+@end
+
+@interface WULContainer : NSView {
+    BOOL flipped;
+}
+- (instancetype) initFlipped: (BOOL) f frame: (NSRect) frame;
+@end
+
+@implementation WULContainer
+- (instancetype) initFlipped: (BOOL) f frame: (NSRect) frame {
+    self = [super initWithFrame: frame];
+    flipped = f;
+    return self;
+}
+- (BOOL) isFlipped { return flipped; }
+- (BOOL) wantsUpdateLayer { return YES; }
+- (void) updateLayer {}
+@end
+
+// An Xcode-like label: a flipped NSControl whose cell draws an attributed string in -drawInteriorWithFrame:inView:
+// with a clip equal to the text rect.
+@interface LtoCell : NSActionCell
+@end
+
+@implementation LtoCell
+- (void) drawInteriorWithFrame: (NSRect) frame inView: (NSView *) view {
+    NSMutableParagraphStyle *ps = [[[NSParagraphStyle defaultParagraphStyle] mutableCopy] autorelease];
+    NSFont *font = [NSFont systemFontOfSize: gLeafKind == 2 ? 20 : 11];
+    NSDictionary *attrs = [NSDictionary dictionaryWithObjectsAndKeys: font, NSFontAttributeName, ps, NSParagraphStyleAttributeName,
+                           [NSColor blackColor], NSForegroundColorAttributeName, nil];
+    NSRect r = gLeafKind == 2 ? NSMakeRect(7, 2, 46, 24) : NSMakeRect(7, 7, 46, 12);
+    NSString *text = gLeafKind == 2 ? @"T" : @"No Selection";
+    [NSGraphicsContext saveGraphicsState];
+    NSRectClip(r);
+    [[[[NSAttributedString alloc] initWithString: text attributes: attrs] autorelease] drawInRect: r];
+    [NSGraphicsContext restoreGraphicsState];
+    if (gLeafKind == 1) {
+        NSRect strip = NSMakeRect(60, 7, 100, 12);
+        [NSGraphicsContext saveGraphicsState];
+        NSRectClip(strip);
+        [[[[NSAttributedString alloc] initWithString: @"TTTT" attributes: attrs] autorelease] drawInRect: strip];
+        [NSGraphicsContext restoreGraphicsState];
+    }
+}
+@end
+
+@interface LtoControl : NSControl
+@end
+
+@implementation LtoControl
++ (Class) cellClass { return [LtoCell class]; }
+- (instancetype) initWithFrame: (NSRect) frame {
+    self = [super initWithFrame: frame];
+    [self setCell: [[[LtoCell alloc] init] autorelease]];
+    return self;
+}
+- (BOOL) isFlipped { return YES; }
+- (void) drawRect: (NSRect) dirty {
+    [[NSColor whiteColor] set];
+    NSRectFill([self bounds]);
+    [[self cell] drawWithFrame: [self bounds] inView: self];
+}
 @end
 
 // Ink in the top and bottom thirds of a w x h, 8-bit RGBA, top row first buffer.
@@ -331,6 +399,149 @@ static void runChain(const char *flips, BOOL xcode) {
     }
 }
 
+// Xcode's full view chain, root (level 18) down to the leaf (level 0), flips from the root. Levels 15 and 7 are
+// DVTSplitViews (wantsUpdateLayer), level 13 is an NSVisualEffectView, levels 3 to 0 are the jump bar strip.
+// With contentOf set, the root becomes that window's contentView; rootFlip >= 0 overrides the root's flip.
+static NSView *buildFull(NSView *parent, NSWindow *contentOf, int rootFlip, NSRect rootFrame, BOOL vev, BOOL wul,
+                         NSMutableArray *chain) {
+    static const char *flips = "0101100100010001001";
+    CGFloat W = rootFrame.size.width, H = rootFrame.size.height;
+    NSView *cur = nil;
+    for (int i = 0; i < 19; i++) {
+        int level = 18 - i;
+        BOOL f = (i == 0 && rootFlip >= 0) ? rootFlip == 1 : flips[i] == '1';
+        BOOL isWul = wul && (level == 15 || level == 7);
+        NSRect fr = NSMakeRect(0, 0, W, H);
+        if (level == 3) fr = NSMakeRect(0, [cur isFlipped] ? 0 : H - 28, W, 28);
+        else if (level == 2) fr = NSMakeRect(0, 0, W, 27);
+        else if (level == 1) fr = NSMakeRect(72, 0, 265, 27);
+        else if (level == 0) fr = NSMakeRect(0, 0, 265, 27);
+        NSView *v;
+        if (level == 0 && gLeafKind) v = [[[LtoControl alloc] initWithFrame: fr] autorelease];
+        else if (level == 0) { v = [[[OrientView alloc] initFlipped: f] autorelease]; [v setFrame: fr]; }
+        else if (level == 4 && gClipMode) {
+            NSClipView *clip = [[[NSClipView alloc] initWithFrame: fr] autorelease];
+            if (gClipMode != 3) {
+                Container *doc = [[[Container alloc] initFlipped: gClipMode == 2 frame: [clip bounds]] autorelease];
+                [clip setDocumentView: doc];
+            }
+            gClip = clip;
+            v = clip;
+        }
+        else if (level == 13 && vev) v = [[[NSVisualEffectView alloc] initWithFrame: fr] autorelease];
+        else if (isWul) v = [[[WULContainer alloc] initFlipped: f frame: fr] autorelease];
+        else v = [[[Container alloc] initFlipped: f frame: fr] autorelease];
+        if (i == 0) { [v setFrame: rootFrame]; [v setWantsLayer: YES];
+            if (contentOf) [contentOf setContentView: v]; else [parent addSubview: v]; }
+        else [cur addSubview: v];
+        [chain addObject: v];
+        cur = v;
+    }
+    return cur;
+}
+
+@interface ToolbarDelegate : NSObject <NSToolbarDelegate>
+@end
+@implementation ToolbarDelegate
+- (NSArray *) toolbarDefaultItemIdentifiers: (NSToolbar *) t { return [NSArray arrayWithObject: NSToolbarFlexibleSpaceItemIdentifier]; }
+- (NSArray *) toolbarAllowedItemIdentifiers: (NSToolbar *) t { return [NSArray arrayWithObject: NSToolbarFlexibleSpaceItemIdentifier]; }
+- (NSToolbarItem *) toolbar: (NSToolbar *) t itemForItemIdentifier: (NSString *) i willBeInsertedIntoToolbar: (BOOL) f { return nil; }
+@end
+
+// mode 0: the chain hangs below a plain contentView. 1: the root is the contentView. 2: as 1 with a full size
+// content view and a unified toolbar. 3: as 1 with a flipped root. Modes 1 to 3 stay open, stacked at x=1250.
+static void runFull(const char *name, BOOL vev, BOOL wul, int mode) {
+    NSWindowStyleMask mask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable;
+    if (mode == 2) mask |= NSWindowStyleMaskFullSizeContentView;
+    NSRect cr = NSMakeRect(100, 100, 400, mode ? 150 : 120);
+    NSWindow *window = [[[NSWindow alloc] initWithContentRect: cr styleMask: mask backing: NSBackingStoreBuffered defer: NO] autorelease];
+    [window setReleasedWhenClosed: NO];
+    if (mode == 2) {
+        static ToolbarDelegate *delegate;
+        if (!delegate) delegate = [[ToolbarDelegate alloc] init];
+        NSToolbar *tb = [[[NSToolbar alloc] initWithIdentifier: @"lto"] autorelease];
+        [tb setDelegate: delegate];
+        [window setToolbar: tb];
+        if ([window respondsToSelector: @selector(setToolbarStyle:)])
+            [window setToolbarStyle: NSWindowToolbarStyleUnified];
+        [window setTitlebarAppearsTransparent: NO];
+    }
+    if (mode) {
+        static int stacked;
+        [window setFrameOrigin: NSMakePoint(1250, 800 - 200 * stacked++)];
+    }
+    NSMutableArray *chain = [NSMutableArray array];
+    CGFloat saved = gFontSize;
+    gFontSize = 20;
+    NSRect rf = mode ? [[window contentView] frame] : NSMakeRect(0, 0, 400, 120);
+    rf.origin = NSZeroPoint;
+    NSView *leaf = buildFull([window contentView], mode ? window : nil, mode == 3 ? 1 : (mode ? 0 : -1), rf, vev, wul, chain);
+    [window orderFront: nil];
+    measure(name, window, leaf);
+    gFontSize = saved;
+    for (NSUInteger i = 0; i < [chain count]; i++) {
+        char what[32];
+        snprintf(what, sizeof what, "level%d", 18 - (int) i);
+        printFlags(name, what, [chain objectAtIndex: i]);
+    }
+}
+
+// shape 0: the leaf of the full chain; 1: directly in a layer-backed flipped root; 2: in a window without layers.
+static void runCell(const char *name, int kind, int shape) {
+    NSWindow *window = [[[NSWindow alloc] initWithContentRect: NSMakeRect(100, 100, 400, 150)
+        styleMask: NSWindowStyleMaskTitled | NSWindowStyleMaskClosable backing: NSBackingStoreBuffered defer: NO] autorelease];
+    [window setReleasedWhenClosed: NO];
+    NSMutableArray *chain = [NSMutableArray array];
+    gLeafKind = kind;
+    gInkRect = kind == 1 ? NSMakeRect(60, 7, 100, 12) : NSZeroRect;
+    NSView *leaf;
+    if (shape == 0) leaf = buildFull([window contentView], nil, -1, NSMakeRect(0, 0, 400, 120), YES, YES, chain);
+    else {
+        Container *root = [[[Container alloc] initFlipped: YES frame: NSMakeRect(0, 0, 400, 150)] autorelease];
+        [root setWantsLayer: shape == 1];
+        [[window contentView] addSubview: root];
+        leaf = [[[LtoControl alloc] initWithFrame: NSMakeRect(0, 0, 265, 27)] autorelease];
+        [root addSubview: leaf];
+        [chain addObject: root]; [chain addObject: leaf];
+    }
+    [window orderFront: nil];
+    measure(name, window, leaf);
+    for (NSUInteger i = 0; i < [chain count]; i++) {
+        char what[32];
+        snprintf(what, sizeof what, "view%lu", (unsigned long) i);
+        printFlags(name, what, [chain objectAtIndex: i]);
+    }
+    gLeafKind = 0;
+    gInkRect = NSZeroRect;
+}
+
+static void runClip(const char *name, int mode) {
+    NSWindow *window = [[[NSWindow alloc] initWithContentRect: NSMakeRect(100, 100, 400, 120)
+        styleMask: NSWindowStyleMaskTitled | NSWindowStyleMaskClosable backing: NSBackingStoreBuffered defer: NO] autorelease];
+    [window setReleasedWhenClosed: NO];
+    NSMutableArray *chain = [NSMutableArray array];
+    CGFloat saved = gFontSize;
+    gFontSize = 20;
+    gClipMode = mode;
+    NSView *leaf = buildFull([window contentView], nil, -1, NSMakeRect(0, 0, 400, 120), YES, YES, chain);
+    gClipMode = 0;
+    [window orderFront: nil];
+    for (int i = 0; i < 3; i++) {
+        [window displayIfNeeded];
+        [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.1]];
+    }
+    if (mode == 2 || mode == 3 || mode == 4) {
+        Container *doc = [[[Container alloc] initFlipped: mode == 4 frame: [gClip bounds]] autorelease];
+        [gClip setDocumentView: doc];
+        [gClip setNeedsDisplay: YES];
+    }
+    measure(name, window, leaf);
+    gFontSize = saved;
+    printFlags(name, "navbar(level3)", [chain objectAtIndex: 15]);
+    printf("INFO %s clip.isFlipped=%d documentView=%s\n", name, (int) [gClip isFlipped],
+           [gClip documentView] ? ([[gClip documentView] isFlipped] ? "flipped" : "unflipped") : "none");
+}
+
 static const char *kChains[] = { "1", "11", "101", "1001", "01", "001" };
 enum { kChainCount = 6 };
 
@@ -343,6 +554,22 @@ int main(void) {
                 runCase(vf, YES, sf, 0);
                 runCase(vf, YES, sf, 1);
             }
+        runFull("xcode-full", YES, YES, 0);
+        runFull("xcode-full-noVEV", NO, YES, 0);
+        runFull("xcode-full-noWUL", YES, NO, 0);
+        runFull("xcode-full-plain", NO, NO, 0);
+        runFull("root-content", YES, YES, 1);
+        runFull("root-content-fsc", YES, YES, 2);
+        runFull("root-content-flipped", YES, YES, 3);
+        runCell("xcode-cell", 1, 0);
+        runCell("xcode-cell-plain", 1, 1);
+        runCell("xcode-cell-nolayer", 1, 2);
+        runCell("xcode-cell-T", 2, 0);
+        runClip("clip-navbar", 1);
+        runClip("clip-navbar-flipdoc-then-unflipped", 2);
+        runClip("clip-navbar-nodoc-then-doc", 3);
+        runClip("clip-navbar-unflipped-then-flipdoc", 4);
+        runChain("1001", YES);
         for (int i = 0; i < kChainCount; i++)
             runChain(kChains[i], NO);
     }
