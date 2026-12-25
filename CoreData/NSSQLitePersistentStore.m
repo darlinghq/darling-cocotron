@@ -6,9 +6,15 @@
 #import <CoreData/CoreData.h>
 #import <CoreData/CoreDataErrors.h>
 #import <CoreFoundation/CFUUID.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 static BOOL storeError(NSError **error, NSInteger code) {
     if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:code userInfo:nil];
@@ -167,6 +173,279 @@ static id transformedFromData(NSAttributeDescription *attribute, NSData *data) {
     if (!success && database) sqlite3_exec(database, "ROLLBACK", NULL, NULL, NULL);
     sqlite3_close(database);
     return success ? YES : storeError(error, NSPersistentStoreOperationError);
+}
+
+static BOOL openAndValidateSQLiteSource(const char *srcPath, sqlite3 **outDb, NSError **error) {
+    sqlite3 *db = NULL;
+    if (sqlite3_open_v2(srcPath, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, NULL) != SQLITE_OK) {
+        if (db) sqlite3_close(db);
+        return storeError(error, NSPersistentStoreOpenError);
+    }
+    sqlite3_busy_timeout(db, 5000);
+    sqlite3_stmt *stmt = NULL;
+    int prepRc = sqlite3_prepare_v2(db, "SELECT 1 FROM sqlite_master LIMIT 1", -1, &stmt, NULL);
+    int stepRc = (prepRc == SQLITE_OK) ? sqlite3_step(stmt) : prepRc;
+    sqlite3_finalize(stmt);
+    if (prepRc != SQLITE_OK || (stepRc != SQLITE_ROW && stepRc != SQLITE_DONE)) {
+        sqlite3_close(db);
+        return storeError(error, NSPersistentStoreOpenError);
+    }
+    *outDb = db;
+    return YES;
+}
+
+static BOOL performSQLiteBackup(sqlite3 *srcDb, sqlite3 *dstDb) {
+    sqlite3_backup *backup = sqlite3_backup_init(dstDb, "main", srcDb, "main");
+    if (!backup) return NO;
+    int rc = SQLITE_OK;
+    int retries = 0;
+    do {
+        rc = sqlite3_backup_step(backup, -1);
+        if (rc == SQLITE_BUSY || rc == SQLITE_LOCKED) {
+            if (++retries > 200) break;
+            sqlite3_sleep(25);
+        }
+    } while (rc == SQLITE_OK || rc == SQLITE_BUSY || rc == SQLITE_LOCKED);
+    int finishRc = sqlite3_backup_finish(backup);
+    return rc == SQLITE_DONE && finishRc == SQLITE_OK;
+}
+
+static BOOL unlinkSQLiteSidecars(const char *basePath, BOOL ignoreErrors) {
+    static const char *const suffixes[3] = { "-wal", "-shm", "-journal" };
+    size_t baseLen = strlen(basePath);
+    size_t cap = baseLen + sizeof("-journal");
+    char *sidecar = (char *)malloc(cap);
+    if (!sidecar) return ignoreErrors;
+    BOOL ok = YES;
+    for (int i = 0; i < 3; i++) {
+        snprintf(sidecar, cap, "%s%s", basePath, suffixes[i]);
+        if (unlink(sidecar) != 0 && errno != ENOENT && !ignoreErrors)
+            ok = NO;
+    }
+    free(sidecar);
+    return ok;
+}
+
+static BOOL fsyncFilePath(const char *path) {
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return NO;
+    BOOL ok = (fsync(fd) == 0);
+    if (close(fd) != 0) ok = NO;
+    return ok;
+}
+
+static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const char **outPath) {
+    *outOwned = NULL;
+    *outPath = dstPath;
+    struct stat lst;
+    if (lstat(dstPath, &lst) == 0 && S_ISLNK(lst.st_mode)) {
+        char *resolved = realpath(dstPath, NULL);
+        if (!resolved) return NO;
+        *outOwned = resolved;
+        *outPath = resolved;
+    }
+    return YES;
+}
+
++ (BOOL)_replacePersistentStoreAtURL:(NSURL *)destinationURL
+                  destinationOptions:(NSDictionary *)destinationOptions
+          withPersistentStoreFromURL:(NSURL *)sourceURL
+                       sourceOptions:(NSDictionary *)sourceOptions
+                               error:(NSError **)error {
+    (void)sourceOptions;
+    if ([[destinationOptions objectForKey:NSReadOnlyPersistentStoreOption] boolValue])
+        return storeError(error, NSPersistentStoreOperationError);
+
+    const char *srcPath = [[sourceURL path] fileSystemRepresentation];
+    const char *rawDstPath = [[destinationURL path] fileSystemRepresentation];
+    if (!srcPath || !rawDstPath) return storeError(error, NSPersistentStoreOperationError);
+
+    struct stat srcSt;
+    if (stat(srcPath, &srcSt) != 0 || !S_ISREG(srcSt.st_mode) || srcSt.st_size == 0)
+        return storeError(error, NSPersistentStoreOpenError);
+
+    char *resolvedDst = NULL;
+    const char *dstPath = NULL;
+    if (!resolveDestinationPath(rawDstPath, &resolvedDst, &dstPath))
+        return storeError(error, NSPersistentStoreOperationError);
+
+    struct stat dstSt;
+    BOOL dstExists = (stat(dstPath, &dstSt) == 0);
+    if (dstExists && !S_ISREG(dstSt.st_mode)) {
+        free(resolvedDst);
+        return storeError(error, NSPersistentStoreOperationError);
+    }
+
+    sqlite3 *srcDb = NULL;
+    if (!openAndValidateSQLiteSource(srcPath, &srcDb, error)) {
+        free(resolvedDst);
+        return NO;
+    }
+
+    if (dstExists && srcSt.st_dev == dstSt.st_dev && srcSt.st_ino == dstSt.st_ino) {
+        sqlite3_close(srcDb);
+        free(resolvedDst);
+        return YES;
+    }
+
+    size_t dstLen = strlen(dstPath);
+    size_t tmpCap = dstLen + sizeof(".rplXXXXXX");
+    char *tmpPath = (char *)malloc(tmpCap);
+    if (!tmpPath) {
+        sqlite3_close(srcDb);
+        free(resolvedDst);
+        return storeError(error, NSPersistentStoreOperationError);
+    }
+    snprintf(tmpPath, tmpCap, "%s.rplXXXXXX", dstPath);
+
+    int tmpFd = mkstemp(tmpPath);
+    if (tmpFd < 0) {
+        free(tmpPath);
+        sqlite3_close(srcDb);
+        free(resolvedDst);
+        return storeError(error, NSPersistentStoreOperationError);
+    }
+    close(tmpFd);
+
+    sqlite3 *dstDb = NULL;
+    BOOL ok = (sqlite3_open_v2(tmpPath, &dstDb, SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, NULL) == SQLITE_OK);
+    if (ok) {
+        sqlite3_busy_timeout(dstDb, 5000);
+        ok = performSQLiteBackup(srcDb, dstDb);
+    }
+    if (dstDb && sqlite3_close(dstDb) != SQLITE_OK) ok = NO;
+    sqlite3_close(srcDb);
+
+    if (ok) ok = fsyncFilePath(tmpPath);
+    if (ok && dstExists && chmod(tmpPath, dstSt.st_mode & 0777) != 0) ok = NO;
+
+    if (ok && rename(tmpPath, dstPath) == 0) {
+        unlinkSQLiteSidecars(tmpPath, YES);
+        BOOL sidecarsOk = unlinkSQLiteSidecars(dstPath, NO);
+        free(tmpPath);
+        free(resolvedDst);
+        return sidecarsOk ? YES : storeError(error, NSPersistentStoreOperationError);
+    }
+
+    unlinkSQLiteSidecars(tmpPath, YES);
+    unlink(tmpPath);
+    free(tmpPath);
+    free(resolvedDst);
+    return storeError(error, NSPersistentStoreOperationError);
+}
+
+- (BOOL)_replaceDatabaseFromURL:(NSURL *)sourceURL
+                  sourceOptions:(NSDictionary *)sourceOptions
+                          error:(NSError **)error {
+    (void)sourceOptions;
+    const char *srcPath = [[sourceURL path] fileSystemRepresentation];
+    const char *dstPath = [[[self URL] path] fileSystemRepresentation];
+    if (!srcPath || !dstPath) return storeError(error, NSPersistentStoreOperationError);
+
+    @synchronized(self) {
+        if (_isReadOnly) return storeError(error, NSPersistentStoreOperationError);
+
+        struct stat srcSt;
+        if (stat(srcPath, &srcSt) != 0 || !S_ISREG(srcSt.st_mode) || srcSt.st_size == 0)
+            return storeError(error, NSPersistentStoreOpenError);
+
+        sqlite3 *srcDb = NULL;
+        if (!openAndValidateSQLiteSource(srcPath, &srcDb, error))
+            return NO;
+
+        struct stat dstSt;
+        if (stat(dstPath, &dstSt) == 0 && srcSt.st_dev == dstSt.st_dev && srcSt.st_ino == dstSt.st_ino) {
+            sqlite3_close(srcDb);
+            return YES;
+        }
+
+        sqlite3_stmt *metaStmt = NULL;
+        BOOL validMeta = (sqlite3_prepare_v2(srcDb, "SELECT format,version,uuid,model,revision FROM darling_metadata", -1, &metaStmt, NULL) == SQLITE_OK &&
+                          sqlite3_step(metaStmt) == SQLITE_ROW &&
+                          [columnString(metaStmt, 0) isEqual:@"DarlingCoreData"] &&
+                          sqlite3_column_int(metaStmt, 1) == 1);
+        NSString *uuid = validMeta ? [[columnString(metaStmt, 2) copy] autorelease] : nil;
+        const void *blob = validMeta ? sqlite3_column_blob(metaStmt, 3) : NULL;
+        int blobLen = validMeta ? sqlite3_column_bytes(metaStmt, 3) : 0;
+        NSData *desc = (validMeta && (blob || blobLen == 0)) ? [NSData dataWithBytes:(blob ?: "") length:blobLen] : nil;
+        long long rev = validMeta ? sqlite3_column_int64(metaStmt, 4) : 0;
+        validMeta = validMeta && [uuid length] && [desc isEqual:_modelDescription] && sqlite3_step(metaStmt) == SQLITE_DONE;
+        sqlite3_finalize(metaStmt);
+        if (!validMeta) {
+            sqlite3_close(srcDb);
+            return storeError(error, NSPersistentStoreIncompatibleSchemaError);
+        }
+
+        NSMutableDictionary *newCounters = [[NSMutableDictionary alloc] init];
+        sqlite3_stmt *counters = NULL;
+        int cStatus = sqlite3_prepare_v2(srcDb, "SELECT entity,last FROM darling_counters", -1, &counters, NULL);
+        if (cStatus == SQLITE_OK) {
+            while ((cStatus = sqlite3_step(counters)) == SQLITE_ROW) {
+                NSString *entityName = columnString(counters, 0);
+                if (entityName) [newCounters setObject:[NSNumber numberWithLongLong:sqlite3_column_int64(counters, 1)] forKey:entityName];
+            }
+        }
+        sqlite3_finalize(counters);
+        if (cStatus != SQLITE_DONE) {
+            [newCounters release];
+            sqlite3_close(srcDb);
+            return storeError(error, NSPersistentStoreOpenError);
+        }
+
+        // Validate rows against srcDb with a fresh objectID table before overwriting _database.
+        sqlite3 *savedDb = _database;
+        NSMutableDictionary *savedOIDTable = _objectIDTable;
+        NSMutableDictionary *savedLastNumbers = _lastNumbers;
+        NSString *savedId = [[self identifier] copy];
+        NSDictionary *savedMeta = [[self metadata] copy];
+        NSMutableDictionary *newOIDTable = [[NSMutableDictionary alloc] init];
+        _database = srcDb;
+        _objectIDTable = newOIDTable;
+        _lastNumbers = newCounters;
+        [self setIdentifier:uuid];
+        NSDictionary *nodes = nil;
+        BOOL threw = YES;
+        @try {
+            nodes = [self _readNodes:error];
+            threw = NO;
+        } @finally {
+            _database = savedDb;
+            if (threw) {
+                sqlite3_close(srcDb);
+                _objectIDTable = savedOIDTable;
+                _lastNumbers = savedLastNumbers;
+                [self setIdentifier:savedId];
+                [self setMetadata:savedMeta];
+                [savedId release];
+                [savedMeta release];
+                [newOIDTable release];
+                [newCounters release];
+            }
+        }
+
+        BOOL ok = (nodes != nil) && performSQLiteBackup(srcDb, _database);
+        sqlite3_close(srcDb);
+        if (!ok) {
+            _objectIDTable = savedOIDTable;
+            _lastNumbers = savedLastNumbers;
+            [self setIdentifier:savedId];
+            [self setMetadata:savedMeta];
+            [savedId release];
+            [savedMeta release];
+            [newOIDTable release];
+            [newCounters release];
+            return (nodes == nil) ? NO : storeError(error, NSPersistentStoreOperationError);
+        }
+
+        _revision = rev;
+        [self setMetadata:storeMetadata(_database, uuid)];
+        [self _installNodes:nodes];
+        [savedOIDTable release];
+        [savedLastNumbers release];
+        [savedId release];
+        [savedMeta release];
+        return YES;
+    }
 }
 
 - (NSString *)type { return NSSQLiteStoreType; }
