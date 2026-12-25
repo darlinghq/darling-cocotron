@@ -501,10 +501,251 @@ static void endsOfDifferentAge(void) {
     }
 }
 
+// a one-to-one relationship x-1 moved to x-2 by the other context, by this one, or to x-2 and z-1 by both
+static void oneToOneMoved(void) {
+    NSMergePolicyType types[] = {NSMergeByPropertyStoreTrumpMergePolicyType, NSMergeByPropertyObjectTrumpMergePolicyType,
+                                 NSOverwriteMergePolicyType, NSRollbackMergePolicyType};
+    const char *labels[] = {"moved there", "moved here", "moved on both"};
+    for (int mover = 0; mover < 3; mover++)
+    for (int i = 0; i < 4; i++) {
+        @autoreleasepool {
+            openPair(2000 + mover * 4 + i, types[i]);
+            relate(folders[0], notes[0], OneToOne, YES);
+            CHECK([seedContext save:NULL]);
+            for (int o = 0; o < 5; o++) {
+                readObject(sContext, mine, o, OneToOne);
+                readObject(mContext, theirs, o, OneToOne);
+            }
+            BOOL objectWins = types[i] == NSMergeByPropertyObjectTrumpMergePolicyType || types[i] == NSOverwriteMergePolicyType;
+            NSString *expected;
+            if (mover == 0) {
+                relate(theirs[0], theirs[4], OneToOne, YES);
+                [mine[3] setValue:@"mine" forKey:@"note"];
+                [mine[4] setValue:@"mine" forKey:@"note"];
+                expected = @"x:2 z: w: 1: 2:x ";
+            } else if (mover == 1) {
+                relate(mine[0], mine[4], OneToOne, YES);
+                [theirs[0] setValue:@"theirs" forKey:@"name"];
+                [theirs[3] setValue:@"theirs" forKey:@"note"];
+                expected = @"x:2 z: w: 1: 2:x ";
+            } else {
+                relate(theirs[0], theirs[4], OneToOne, YES);
+                relate(mine[1], mine[3], OneToOne, YES);
+                expected = objectWins ? @"x: z:1 w: 1:z 2: " : @"x:2 z: w: 1: 2:x ";
+            }
+            CHECK([mContext save:NULL]);
+            saveAndCheck(labels[mover], OneToOne, (int)types[i], expected, NO);
+            CHECK([sContext save:NULL]);
+        }
+    }
+}
+
+// The merge reloads w, which the other context gave notes 1 and 2: note 2 and its folder z are reloaded with it, so
+// that taking note 2 out of w here reaches both ends.
+static void reloadedEndsAgree(void) {
+    NSMergePolicyType types[] = {NSMergeByPropertyStoreTrumpMergePolicyType, NSMergeByPropertyObjectTrumpMergePolicyType,
+                                 NSOverwriteMergePolicyType, NSRollbackMergePolicyType};
+    for (int kind = 0; kind < 2; kind++)
+    for (int i = 0; i < 4; i++) {
+        @autoreleasepool {
+            openPair(3000 + kind * 4 + i, types[i]);
+            relate(folders[0], notes[0], kind, YES);
+            relate(folders[1], notes[1], kind, YES);
+            CHECK([seedContext save:NULL]);
+            for (int o = 0; o < 5; o++) {
+                readObject(sContext, mine, o, kind);
+                readObject(mContext, theirs, o, kind);
+            }
+            for (int note = 3; note < 5; note++) {
+                relate(theirs[note - 3], theirs[note], kind, NO);
+                relate(theirs[2], theirs[note], kind, YES);
+            }
+            [theirs[0] setValue:@"theirs" forKey:@"name"];
+            CHECK([mContext save:NULL]);
+            [mine[0] setValue:@"X" forKey:@"name"];
+            saveAndCheck("reloaded", kind, (int)types[i], @"x: z: w:1,2 1:w 2:w ", YES);
+            relate(mine[2], mine[4], kind, NO);
+            saveAndCheck("removed after the reload", kind, (int)types[i], @"x: z: w:1 1:w 2: ", NO);
+        }
+    }
+}
+
+// The second is checked against what macOS stores; the others are printed only, to compare with it.
+static void openSequences(void) {
+    NSMergePolicyType types[] = {NSMergeByPropertyStoreTrumpMergePolicyType, NSMergeByPropertyObjectTrumpMergePolicyType,
+                                 NSOverwriteMergePolicyType, NSRollbackMergePolicyType};
+    const char *labels[] = {"no conflict, stale note", "added at a stale folder, then moved", "removed, then deletion"};
+    for (int sequence = 0; sequence < 3; sequence++)
+    for (int kind = 0; kind < 2; kind++)
+    for (int i = 0; i < 4; i++) {
+        @autoreleasepool {
+            openPair(20000 + sequence * 8 + kind * 4 + i, types[i]);
+            if (sequence != 1)
+                relate(folders[0], notes[0], kind, YES);
+            if (sequence == 2)
+                relate(folders[0], notes[1], kind, YES);
+            CHECK([seedContext save:NULL]);
+            for (int o = 0; o < 5; o++)
+                readObject(mContext, theirs, o, kind);
+            if (sequence == 0) {
+                readObject(sContext, mine, 3, kind);
+                relate(theirs[0], theirs[3], kind, NO);
+                CHECK([mContext save:NULL]);
+                readObject(sContext, mine, 0, kind);
+                relate(mine[0], mine[3], kind, YES);
+            } else if (sequence == 1) {
+                readObject(sContext, mine, 0, kind);
+                relate(theirs[0], theirs[3], kind, YES);
+                CHECK([mContext save:NULL]);
+                readObject(sContext, mine, 2, kind);
+                readObject(sContext, mine, 3, kind);
+                relate(theirs[0], theirs[3], kind, NO);
+                relate(theirs[2], theirs[3], kind, YES);
+                CHECK([mContext save:NULL]);
+                relate(mine[0], mine[3], kind, YES);
+            } else {
+                for (int o = 0; o < 5; o++)
+                    readObject(sContext, mine, o, kind);
+                relate(mine[0], mine[3], kind, NO);
+                [sContext processPendingChanges];
+                [sContext deleteObject:mine[0]];
+                [theirs[0] setValue:@"theirs" forKey:@"name"];
+                CHECK([mContext save:NULL]);
+            }
+            id observer = [[NSNotificationCenter defaultCenter] addObserverForName:NSManagedObjectContextDidSaveNotification
+                    object:sContext queue:nil usingBlock:^(NSNotification *note) { [mContext mergeChangesFromContextDidSaveNotification:note]; }];
+            BOOL saved = [sContext save:NULL];
+            [[NSNotificationCenter defaultCenter] removeObserver:observer];
+            printf("OPEN %s, %s, policy %d: saved %d\n", labels[sequence], kinds[kind], (int)types[i], saved);
+            NSString *expected = nil;
+            if (sequence == 1) {
+                BOOL linked = types[i] == NSOverwriteMergePolicyType
+                        || (kind == ManyToMany && types[i] != NSRollbackMergePolicyType);
+                expected = !linked ? @"x: z: w:1 1:w 2: " : kind == ManyToMany ? @"x:1 z: w:1 1:w,x 2: " : @"x:1 z: w: 1:x 2: ";
+                CHECK(saved);
+            }
+            checkSides(labels[sequence], kind, (int)types[i], sContext, mContext, expected, YES);
+        }
+    }
+}
+
+// Time to settle a rename conflict of a folder with that many notes.
+static double renameConflict(int count, NSMergePolicyType type) {
+    openStore(4000 + count + (int)type);
+    NSManagedObjectContext *seed = contextWith(NSErrorMergePolicyType);
+    NSManagedObject *folder = insert(seed, @"Folder", @"x");
+    // set once: each single addition would copy the set
+    NSMutableSet *members = [NSMutableSet set];
+    for (int i = 0; i < count; i++)
+        [members addObject:insert(seed, @"Note", @"n")];
+    [folder setValue:members forKey:@"items"];
+    CHECK([seed save:NULL]);
+    NSManagedObjectContext *s = contextWith(type), *m = contextWith(NSErrorMergePolicyType);
+    NSManagedObject *here = seenBy(s, folder);
+    CHECK([[here valueForKey:@"items"] count] == (NSUInteger)count);
+    [seenBy(m, folder) setValue:@"theirs" forKey:@"name"];
+    CHECK([m save:NULL]);
+    [here setValue:@"mine" forKey:@"name"];
+    NSDate *start = [NSDate date];
+    CHECK([s save:NULL]);
+    double seconds = -[start timeIntervalSinceNow];
+    CHECK(storedCount(folder) == (NSUInteger)count);
+    printf("OPEN rename conflict, policy %d, %d members: %.3f s\n", (int)type, count, seconds);
+    return seconds;
+}
+
+static void manyMembers(void) {
+    NSMergePolicyType types[] = {NSMergeByPropertyStoreTrumpMergePolicyType, NSRollbackMergePolicyType};
+    for (int i = 0; i < 2; i++) {
+        double few, many;
+        @autoreleasepool {
+            few = renameConflict(1000, types[i]);
+        }
+        @autoreleasepool {
+            many = renameConflict(10000, types[i]);
+        }
+        // ten times the members: a quadratic merge takes a hundred times as long
+        if (onDarling())
+            CHECK(many < 40 * few + 1);
+    }
+}
+
+// A store that cannot be read is no deleted row: the save fails and the change stays. Darling only.
+static void unreadableStore(void) {
+    if (![[NSFileManager defaultManager] fileExistsAtPath:@"/Volumes/SystemRoot"])
+        return;
+    makeFamily(40);
+    NSManagedObjectContext *mine = contextWith(NSMergeByPropertyStoreTrumpMergePolicyType);
+    NSManagedObject *myChild = seenBy(mine, child);
+    [myChild setValue:@"renamed" forKey:@"name"];
+    void *other = NULL;
+    CHECK(sqlite3_open([[storeURL path] fileSystemRepresentation], &other) == 0);
+    CHECK(sqlite3_exec(other, "BEGIN EXCLUSIVE", NULL, NULL, NULL) == 0);
+    NSError *error = nil;
+    CHECK(![mine save:&error]);
+    CHECK([error code] == NSPersistentStoreSaveError);
+    CHECK(sqlite3_exec(other, "COMMIT", NULL, NULL, NULL) == 0);
+    sqlite3_close(other);
+    CHECK([mine hasChanges] && [[myChild valueForKey:@"name"] isEqual:@"renamed"]);
+    CHECK([mine save:NULL]);
+    CHECK([stored(child, @"name") isEqual:@"renamed"]);
+}
+
+// Another save of the row lands after the policy resolved and before the resolving save writes.
+static NSManagedObject *lateChild;
+static int lateWrites, resolutions;
+
+@interface LateWriter : NSMergePolicy
+@end
+@implementation LateWriter
+- (BOOL) resolveConflicts:(NSArray *)list error:(NSError **)error {
+    BOOL resolved = [super resolveConflicts:list error:error];
+    resolutions++;
+    if (lateWrites > 0) {
+        lateWrites--;
+        [lateChild setValue:[NSString stringWithFormat:@"late%d", resolutions] forKey:@"note"];
+        CHECK([[lateChild managedObjectContext] save:NULL]);
+    }
+    return resolved;
+}
+@end
+
+// Resolved again, and refused only when the row keeps changing. Darling only: the other save runs inside the policy.
+static void writtenWhileResolving(void) {
+    if (![[NSFileManager defaultManager] fileExistsAtPath:@"/Volumes/SystemRoot"])
+        return;
+    int writes[] = {1, 100};
+    for (int i = 0; i < 2; i++) {
+        makeFamily(50 + i);
+        NSManagedObjectContext *mine = contextWith(NSErrorMergePolicyType), *theirs = contextWith(NSErrorMergePolicyType);
+        [mine setMergePolicy:[[[LateWriter alloc] initWithMergeType:NSMergeByPropertyObjectTrumpMergePolicyType] autorelease]];
+        NSManagedObject *myChild = seenBy(mine, child);
+        lateChild = seenBy(theirs, child);
+        [myChild setValue:@"mine" forKey:@"name"];
+        [lateChild setValue:@"first" forKey:@"note"];
+        CHECK([theirs save:NULL]);
+        lateWrites = writes[i];
+        resolutions = 0;
+        NSError *error = nil;
+        BOOL saved = [mine save:&error];
+        if (writes[i] == 1) {
+            CHECK(saved && resolutions == 2);
+            CHECK([stored(child, @"name") isEqual:@"mine"]);
+            CHECK([stored(child, @"note") isEqual:@"late1"]);
+        } else {
+            CHECK(!saved && [error code] == NSManagedObjectMergeError && resolutions == 3);
+            CHECK([stored(child, @"name") isEqual:@"child"]);
+            CHECK([mine hasChanges]);
+        }
+    }
+}
+
 int main(void) {
     @autoreleasepool {
         setvbuf(stdout, NULL, _IONBF, 0);
-        void (*parts[])(void) = {undoAfterResolution, movedOnBothSides, deletedAgainstChange, referenceToDeleted, toManyMemberByMember, endsOfDifferentAge};
+        void (*parts[])(void) = {undoAfterResolution, movedOnBothSides, deletedAgainstChange, referenceToDeleted, toManyMemberByMember,
+                                 endsOfDifferentAge, oneToOneMoved, reloadedEndsAgree, openSequences, manyMembers, unreadableStore,
+                                 writtenWhileResolving};
         for (size_t i = 0; i < sizeof(parts) / sizeof(*parts); i++) {
             @try {
                 parts[i]();
