@@ -1,4 +1,4 @@
-// CFLAGS: -framework Cocoa -framework OpenGL
+// CFLAGS: -fno-objc-arc -framework Cocoa -framework OpenGL -lobjc
 // Regression test for -[NSWindow _restackSubWindows] collecting OpenGL context
 // subwindows attached to plain NSViews (via -[NSOpenGLContext setView:]) without
 // lazily instantiating unused NSOpenGLView contexts.
@@ -6,6 +6,7 @@
 // Needs a display backend exposing orderedSubWindows (e.g. X11). No ARC, no blocks.
 #import <Cocoa/Cocoa.h>
 #import <OpenGL/gl.h>
+#import <objc/runtime.h>
 #include <stdio.h>
 
 static int g_failures;
@@ -25,13 +26,51 @@ static id getSubwindow(id obj, SEL sel) {
     return nil;
 }
 
+static char kRecordedSubWindowsKey;
+static void (*gOrigOrderSubWindows)(id, SEL, NSArray *);
+static BOOL gUseRecordedOrder;
+
+static void recordingOrderSubWindows(id self, SEL _cmd, NSArray *subwindows) {
+    objc_setAssociatedObject(self, &kRecordedSubWindowsKey, subwindows,
+                             OBJC_ASSOCIATION_COPY_NONATOMIC);
+    if (gOrigOrderSubWindows != NULL)
+        gOrigOrderSubWindows(self, _cmd, subwindows);
+}
+
+static id platformWindowForWindow(NSWindow *window) {
+    if ([window respondsToSelector: @selector(_platformWindow)])
+        return [window performSelector: @selector(_platformWindow)];
+    if ([window respondsToSelector: @selector(platformWindow)])
+        return [window performSelector: @selector(platformWindow)];
+    return nil;
+}
+
+static BOOL ensureOrderObservation(NSWindow *window) {
+    id platform = platformWindowForWindow(window);
+    if (platform == nil)
+        return NO;
+    if ([platform respondsToSelector: @selector(orderedSubWindows)])
+        return YES;
+    if (gUseRecordedOrder)
+        return YES;
+    Method m = class_getInstanceMethod([platform class], @selector(orderSubWindows:));
+    if (m == NULL)
+        return NO;
+    gOrigOrderSubWindows = (void (*)(id, SEL, NSArray *)) method_getImplementation(m);
+    method_setImplementation(m, (IMP) recordingOrderSubWindows);
+    gUseRecordedOrder = YES;
+    return YES;
+}
+
 static NSArray *orderedSubwindowsForWindow(NSWindow *window) {
-    if (![window respondsToSelector: @selector(_platformWindow)])
+    id platform = platformWindowForWindow(window);
+    if (platform == nil)
         return nil;
-    id platform = [window performSelector: @selector(_platformWindow)];
-    if (platform == nil || ![platform respondsToSelector: @selector(orderedSubWindows)])
-        return nil;
-    return [platform performSelector: @selector(orderedSubWindows)];
+    if (!gUseRecordedOrder && [platform respondsToSelector: @selector(orderedSubWindows)])
+        return [platform performSelector: @selector(orderedSubWindows)];
+    if (gUseRecordedOrder)
+        return objc_getAssociatedObject(platform, &kRecordedSubWindowsKey);
+    return nil;
 }
 
 static void restackWindow(NSWindow *window) {
@@ -57,9 +96,8 @@ int main(void) {
     NSRect bounds = [content bounds];
 
     [window makeKeyAndOrderFront: nil];
-    if (![window respondsToSelector: @selector(_platformWindow)] ||
-        ![[window performSelector: @selector(_platformWindow)] respondsToSelector: @selector(orderedSubWindows)]) {
-        printf("SKIP backend has no orderedSubWindows\n");
+    if (!ensureOrderObservation(window)) {
+        printf("SKIP backend has no orderedSubWindows or orderSubWindows:\n");
         [window orderOut: nil];
         [window release];
         [pool release];
