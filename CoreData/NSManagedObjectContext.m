@@ -198,6 +198,7 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
 - (void) _registerUndoWithSelector: (SEL) selector object: (id) object;
 - (void) _undoInsertOfObject: (NSManagedObject *) object;
 - (void) _redoInsertOfObject: (NSManagedObject *) object;
+- (void) _insertObject: (NSManagedObject *) object;
 - (void) _undoDeleteOfObject: (NSManagedObject *) object;
 - (void) _redoDeleteOfObject: (NSManagedObject *) object;
 - (void) _objectDidChangeThroughUndo: (NSManagedObject *) object;
@@ -1387,6 +1388,12 @@ static id fetchedPropertyValue(NSManagedObject *object, NSString *keyPath) {
 }
 
 - (void) insertObject: (NSManagedObject *) object {
+    [self _insertObject: object];
+    // only a direct insertion: undo and redo send no awakeFromInsert, which may make objects of its own
+    [object _wasInsertedInto: self];
+}
+
+- (void) _insertObject: (NSManagedObject *) object {
     NSPersistentStore *store =
             [[self _coordinator] _persistentStoreForObject: object];
 
@@ -1400,7 +1407,6 @@ static id fetchedPropertyValue(NSManagedObject *object, NSString *keyPath) {
     [self _registerObject:object];
     [self _registerUndoWithSelector: @selector(undoInsert:) object: object];
     [self _requestProcessPendingChanges];
-    [object _wasInsertedInto: self];
 }
 
 - (void) deleteObject: (NSManagedObject *) object {
@@ -1474,7 +1480,7 @@ static id fetchedPropertyValue(NSManagedObject *object, NSString *keyPath) {
 - (void) _redoInsertOfObject: (NSManagedObject *) object {
     if ([_registeredObjects containsObject: object])
         return;
-    [self insertObject: object];
+    [self _insertObject: object];
 }
 
 - (void) _undoDeleteOfObject: (NSManagedObject *) object {

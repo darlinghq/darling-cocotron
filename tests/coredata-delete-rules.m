@@ -214,6 +214,21 @@ int main(void) {
         [context insertObject: loose];
         CHECK(awakes == 2);
 
+        // undo and redo of the insertion send no awakeFromInsert
+        NSUndoManager *undo = [[[NSUndoManager alloc] init] autorelease];
+        [undo setGroupsByEvent: NO];
+        [context processPendingChanges];
+        [context setUndoManager: undo];
+        NSManagedObject *again = [[[NSManagedObject alloc] initWithEntity: stampedEntity insertIntoManagedObjectContext: nil] autorelease];
+        [undo beginUndoGrouping];
+        [context insertObject: again];
+        [context processPendingChanges];
+        [undo endUndoGrouping];
+        CHECK(awakes == 3);
+        [context undo];
+        [context redo];
+        CHECK(awakes == 3 && [[context insertedObjects] containsObject: again]);
+
         // a batch delete is not stopped by a deny rule; it needs a SQLite store
         NSURL *url = [NSURL fileURLWithPath: [NSTemporaryDirectory() stringByAppendingPathComponent:
                 [NSString stringWithFormat: @"cd-delete-rules-%d.sqlite", getpid()]]];
