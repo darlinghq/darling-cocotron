@@ -23,15 +23,50 @@ static void spin(double seconds) {
     CFRunLoopRunInMode(kCFRunLoopDefaultMode, seconds, false);
 }
 
-static IMP originalDrawImage;
-static size_t drawnWidth, drawnHeight;
-static CGPoint drawnOrigin;
+static IMP originalPresentRect;
+static CGRect presented;
+static int presentedCount;
 
-static CGError recordDrawImage(id window, SEL selector, CGImageRef image, CGPoint origin) {
-    drawnWidth = CGImageGetWidth(image);
-    drawnHeight = CGImageGetHeight(image);
-    drawnOrigin = origin;
-    return ((CGError (*)(id, SEL, CGImageRef, CGPoint)) originalDrawImage)(window, selector, image, origin);
+static void recordPresentRect(id window, SEL selector, CGRect rect) {
+    presented = rect;
+    presentedCount++;
+    ((void (*)(id, SEL, CGRect)) originalPresentRect)(window, selector, rect);
+}
+
+// The contents of the window as RGBA, the first row on top
+static unsigned char *copyPixels(CGSConnectionID cid, CGSWindowID wid, size_t *width, size_t *height) {
+    CGImageRef shown = _CGSWindowCopyContents(cid, wid);
+    if (shown == NULL)
+        return NULL;
+    size_t w = *width = CGImageGetWidth(shown), h = *height = CGImageGetHeight(shown);
+    unsigned char *all = calloc(w * h, 4);
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef probe = CGBitmapContextCreate(all, w, h, 8, w * 4, space, kCGImageAlphaPremultipliedLast);
+    CGContextDrawImage(probe, CGRectMake(0, 0, w, h), shown);
+    CGContextRelease(probe);
+    CGColorSpaceRelease(space);
+    CGImageRelease(shown);
+    return all;
+}
+
+// Whether the window shows the white screen with the black block of 20 by 10 at (100, 50) and black pixels at (5, 5) and, if
+// more, at (300, 190), each pixel of the screen being scale by scale pixels of the window; 0, or 1 + the index of the first wrong pixel.
+static long wrongPixel(CGSConnectionID cid, CGSWindowID wid, unsigned scale, int more) {
+    size_t w = 0, h = 0;
+    unsigned char *all = copyPixels(cid, wid, &w, &h);
+    long wrong = all == NULL || w < 320 * scale || h < 200 * scale ? 1 : 0;
+    for (size_t y = 0; !wrong && y < 200 * scale; y++) {
+        for (size_t x = 0; !wrong && x < 320 * scale; x++) {
+            size_t sx = x / scale, sy = y / scale;
+            int black = (sx >= 100 && sx < 120 && sy >= 50 && sy < 60) || (sx == 5 && sy == 5) || (more && sx == 300 && sy == 190);
+            const unsigned char *p = all + (y * w + x) * 4;
+            for (int c = 0; c < 3; c++)
+                if (black ? p[c] >= 0x20 : p[c] <= 0xE0)
+                    wrong = 1 + (long) (y * w + x);
+        }
+    }
+    free(all);
+    return wrong;
 }
 
 // Whether offset is that of a 320x200 screen, with y up, at the middle of the window at.
@@ -46,11 +81,15 @@ int main(void) {
     CGSConnectionID cid = CGSMainConnectionID();
     CHECK(1, real.size.width >= 320 && real.size.height >= 200);
 
-    // Record what framebuffer presentation gives the retained screen window. Every update is a complete image: a backend may
-    // lose pixels outside a partial update while the pointer is grabbed, but the classic screen is one retained surface.
-    Method drawImage = class_getInstanceMethod(objc_getClass("CGSWindow"), sel_registerName("drawImage:atPoint:"));
-    CHECK(30, drawImage != NULL);
-    originalDrawImage = method_setImplementation(drawImage, (IMP) recordDrawImage);
+    // Record what framebuffer presentation shows of the retained screen window. Every update is of the complete window: a backend
+    // may lose pixels outside a partial update while the pointer is grabbed, but the classic screen is one retained surface.
+    Class backendWindow = objc_getClass("CGSWindowX11");
+    const char *backendName = getenv("DARLING_APPKIT_BACKEND");
+    if (backendWindow == Nil || (backendName != NULL && strcmp(backendName, "wayland") == 0))
+        backendWindow = objc_getClass("CGSWindowWayland");
+    Method presentRect = class_getInstanceMethod(backendWindow, sel_registerName("presentRect:"));
+    CHECK(30, presentRect != NULL);
+    originalPresentRect = method_setImplementation(presentRect, (IMP) recordPresentRect);
 
     CGRect frame = CGRectMake(40, 60, 320, 200);
     CGSRegionRef region = NULL;
@@ -104,10 +143,12 @@ int main(void) {
     CHECK(16, pixels[0] < 0x20 && pixels[1] < 0x20 && pixels[2] < 0x20);
     CHECK(17, pixels[4] > 0xE0 && pixels[5] > 0xE0 && pixels[6] > 0xE0);
 
-    drawnWidth = drawnHeight = 0;
-    base[5 * rowBytes + 5 * 4] ^= 0xFF;
+    presentedCount = 0;
+    memset(base + 5 * rowBytes + 5 * 4, 0, 4);
     spin(0.5);
-    CHECK(31, drawnWidth == 320 && drawnHeight == 200 && drawnOrigin.x == 0 && drawnOrigin.y == 0);
+    CHECK(31, presentedCount > 0 && presented.origin.x == 0 && presented.origin.y == 0 && presented.size.width >= 320 &&
+                  presented.size.height >= 200);
+    CHECK(39, wrongPixel(cid, wid, 1, 0) == 0);     // the one pixel changed and the rest is what it was
 
     // the other windows of the process are placed from the middle of the window: the offset for frames with y up
     CGPoint offset = CGPointZero;
@@ -136,6 +177,10 @@ int main(void) {
     CHECK(24, _CGSDisplaySetScreenWindowScale(display, 2) == kCGErrorSuccess);
     CHECK(25, CGDisplayPixelsWide(display) == 320 && CGDisplayPixelsHigh(display) == 200);
     spin(0.5);
+    CHECK(40, wrongPixel(cid, wid, 2, 0) == 0);     // all of the screen is drawn again at the new scale
+    memset(base + 190 * rowBytes + 300 * 4, 0, 4);
+    spin(0.5);
+    CHECK(41, wrongPixel(cid, wid, 2, 1) == 0);
     // the screen is then in the middle of the window, at its own size
     CHECK(35, CGSGetWindowBounds(cid, wid, &at) == kCGErrorSuccess);
     CHECK(36, _CGSDisplayGetLogicalFrameOffset(display, &offset) == kCGErrorSuccess);
@@ -170,7 +215,7 @@ int main(void) {
     CHECK(19, _CGSDisplaySetScreenWindow(display, cid, 0, CGSizeZero) == kCGErrorSuccess);
     CHECK(20, CGRectEqualToRect(CGDisplayBounds(display), real));
     CHECK(38, _CGSDisplayGetLogicalFrameOffset(display, &offset) == kCGErrorNoneAvailable);
-    method_setImplementation(drawImage, originalDrawImage);
+    method_setImplementation(presentRect, originalPresentRect);
     CGSReleaseWindow(cid, wid);
     printf("PASS\n");
     return 0;
