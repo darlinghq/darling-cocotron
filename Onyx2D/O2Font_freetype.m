@@ -17,6 +17,7 @@
 #include <pthread.h>
 #import FT_TRUETYPE_TABLES_H
 #import FT_OUTLINE_H
+#import FT_ADVANCES_H
 #import FT_MULTIPLE_MASTERS_H
 #import FT_SFNT_NAMES_H
 #import FT_TRUETYPE_IDS_H
@@ -273,11 +274,11 @@ static void guestRootPrefixInit(void) {
     }
 }
 
-static NSString *guestPathFromHostPath(const char *path) {
-    static pthread_once_t once = PTHREAD_ONCE_INIT;
+static pthread_once_t guestRootPrefixOnce = PTHREAD_ONCE_INIT;
 
+static NSString *guestPathFromHostPath(const char *path) {
     // the guest root as the host sees it, looked up once (pthread_once: the ppc slice has no libdispatch)
-    pthread_once(&once, guestRootPrefixInit);
+    pthread_once(&guestRootPrefixOnce, guestRootPrefixInit);
 
     if (prefixLength == 0 || path[0] != '/')
         return [NSString stringWithUTF8String: path];
@@ -287,6 +288,15 @@ static NSString *guestPathFromHostPath(const char *path) {
                 path[prefixLength] ? path + prefixLength : "/"];
     return [NSString stringWithFormat: @"%s%s", hostRootInGuest, path];
 }
+
+// The inverse of guestPathFromHostPath: unlike hostPathFromGuestPath it keeps directory symlinks, as fontconfig does.
+static NSString *writtenHostPathFromGuestPath(NSString *path) {
+    pthread_once(&guestRootPrefixOnce, guestRootPrefixInit);
+
+    if ([path hasPrefix: [NSString stringWithFormat: @"%s/", hostRootInGuest]])
+        return [path substringFromIndex: strlen(hostRootInGuest)];
+    return [[NSString stringWithUTF8String: prefix] stringByAppendingString: path];
+}
 #else
 static NSString *hostPathFromGuestPath(NSString *path) {
     return path;
@@ -294,6 +304,10 @@ static NSString *hostPathFromGuestPath(NSString *path) {
 
 static NSString *guestPathFromHostPath(const char *path) {
     return [NSString stringWithUTF8String: path];
+}
+
+static NSString *writtenHostPathFromGuestPath(NSString *path) {
+    return path;
 }
 #endif
 
@@ -443,7 +457,9 @@ static NSMutableDictionary *standardFamilyCache = nil;
 static NSMutableDictionary *fontFileCache = nil;
 // The slant and fixed-pitch flag read from each face's 'post' table.
 static NSMutableDictionary *postTraitsCache = nil;
-// The registered font files: the host path, which every spelling of a path shares, to the guest path.
+// The registered font files: the host path, which every spelling of a path shares, to an array of the guest
+// path, an NSNumber of the scope, an NSNumber that says whether the file is disabled and the set of lower case
+// PostScript names it had when disabled, as a disabled file is not among the fonts.
 static NSMutableDictionary *registeredFontFiles = nil;
 
 // The caller holds the class lock.
@@ -457,6 +473,12 @@ static void invalidateFontCaches(void) {
     [coveringFontByQuery removeAllObjects];
 }
 
+NSUInteger O2FontRegistryGeneration(void) {
+    @synchronized([O2Font_freetype class]) {
+        return fontGeneration;
+    }
+}
+
 // Standardizing is lexical; the host path also follows the symlinks among the directories. Foundation raises for
 // very long paths, which then have no key.
 static NSString *fontFileKey(NSString *path) {
@@ -467,7 +489,42 @@ static NSString *fontFileKey(NSString *path) {
     }
 }
 
-O2FontRegistrationResult O2FontRegisterFontFile(NSString *path) {
+// fontconfig cannot remove one file: clear the application fonts and add the enabled ones again. A file that has
+// since vanished is not added. The caller holds the class lock.
+static void rebuildAppFonts(void) {
+    FcConfig *config = O2FontSharedFontConfig();
+    FcConfigAppFontClear(config);
+#ifdef DARLING
+    addSystemFontDirectory(config);
+#endif
+    addBundleFonts(config);
+    for (NSArray *record in [registeredFontFiles objectEnumerator]) {
+        if (![[record objectAtIndex: 2] boolValue])
+            addFontFile(config, [record objectAtIndex: 0]);
+    }
+}
+
+// The names of the faces that the application fonts hold of a file, given by the host path addFontFile passed on.
+// The caller holds the class lock.
+static void addAppFontNames(NSMutableSet *names, NSString *hostPath) {
+    FcFontSet *fonts = FcConfigGetFonts(O2FontSharedFontConfig(), FcSetApplication);
+    for (int i = 0; fonts != NULL && i < fonts->nfont; i++) {
+        FcBool variable = FcFalse;
+        FcChar8 *file = NULL, *name = NULL;
+        // As in copyInstalledFaces, the variable font itself is no face.
+        if (FcPatternGetBool(fonts->fonts[i], FC_VARIABLE, 0, &variable) == FcResultMatch && variable)
+            continue;
+        if (FcPatternGetString(fonts->fonts[i], FC_FILE, 0, &file) != FcResultMatch ||
+            strcmp((const char *) file, [hostPath UTF8String]) != 0 ||
+            FcPatternGetString(fonts->fonts[i], FC_POSTSCRIPT_NAME, 0, &name) != FcResultMatch)
+            continue;
+        NSString *string = [NSString stringWithUTF8String: (const char *) name];
+        if (string != nil)
+            [names addObject: [string lowercaseString]];
+    }
+}
+
+O2FontRegistrationResult O2FontRegisterFontFile(NSString *path, int scope) {
     if (path == nil || ![[NSFileManager defaultManager] fileExistsAtPath: path])
         return O2FontRegistrationNotFound;
     path = [path stringByStandardizingPath];
@@ -477,12 +534,15 @@ O2FontRegistrationResult O2FontRegisterFontFile(NSString *path) {
     @synchronized([O2Font_freetype class]) {
         if (registeredFontFiles == nil)
             registeredFontFiles = [[NSMutableDictionary alloc] init];
-        if ([registeredFontFiles objectForKey: key] != nil)
+        NSArray *record = [registeredFontFiles objectForKey: key];
+        if (record != nil && ![[record objectAtIndex: 2] boolValue])
             return O2FontRegistrationAlreadyRegistered;
         FcConfig *config = O2FontSharedFontConfig();
         if (config == NULL || !addFontFile(config, path))
             return O2FontRegistrationUnrecognized;
-        [registeredFontFiles setObject: path forKey: key];
+        [registeredFontFiles setObject: [NSMutableArray arrayWithObjects: path, [NSNumber numberWithInt: scope],
+                                                        [NSNumber numberWithBool: NO], [NSMutableSet set], nil]
+                                forKey: key];
         invalidateFontCaches();
     }
     return O2FontRegistrationSucceeded;
@@ -499,7 +559,8 @@ NSIndexSet *O2FontUnregisterFontFiles(NSArray *paths) {
         BOOL removed = NO;
         for (NSUInteger i = 0; i < [keys count]; i++) {
             NSString *key = [keys objectAtIndex: i];
-            if ([registeredFontFiles objectForKey: key] == nil) {
+            NSArray *record = [registeredFontFiles objectForKey: key];
+            if (record == nil || [[record objectAtIndex: 2] boolValue]) {
                 [notRegistered addIndex: i];
             } else {
                 [registeredFontFiles removeObjectForKey: key];
@@ -507,20 +568,85 @@ NSIndexSet *O2FontUnregisterFontFiles(NSArray *paths) {
             }
         }
         if (removed) {
-            // fontconfig cannot remove one file: clear the application fonts and add the others again. A file
-            // that has since vanished is not added.
-            FcConfig *config = O2FontSharedFontConfig();
-            FcConfigAppFontClear(config);
-#ifdef DARLING
-            addSystemFontDirectory(config);
-#endif
-            addBundleFonts(config);
-            for (NSString *path in [registeredFontFiles objectEnumerator])
-                addFontFile(config, path);
+            rebuildAppFonts();
             invalidateFontCaches();
         }
     }
     return notRegistered;
+}
+
+NSArray *O2FontSetFontFilesEnabled(NSArray *paths, BOOL enabled) {
+    NSMutableSet *keys = [NSMutableSet setWithCapacity: [paths count]];
+    for (NSString *path in paths) {
+        NSString *key = fontFileKey(path);
+        if (key != nil)
+            [keys addObject: key];
+    }
+    NSMutableArray *changed = [NSMutableArray array];
+    @synchronized([O2Font_freetype class]) {
+        for (NSString *key in keys) {
+            NSMutableArray *record = [registeredFontFiles objectForKey: key];
+            // Only a real change: a file added twice is in the application fonts twice.
+            if (record == nil || [[record objectAtIndex: 2] boolValue] != enabled)
+                continue;
+            [record replaceObjectAtIndex: 2 withObject: [NSNumber numberWithBool: !enabled]];
+            if (enabled)
+                addFontFile(O2FontSharedFontConfig(), [record objectAtIndex: 0]);
+            else // before the rebuild drops the file
+                addAppFontNames([record objectAtIndex: 3], key);
+            [changed addObject: [record objectAtIndex: 0]];
+        }
+        if ([changed count] > 0) {
+            if (!enabled)
+                rebuildAppFonts();
+            invalidateFontCaches();
+        }
+    }
+    return changed;
+}
+
+NSArray *O2FontCopyDisabledFontFilesNamed(NSString *postScriptName) {
+    NSMutableArray *paths = [[NSMutableArray alloc] init];
+    NSString *name = [postScriptName lowercaseString];
+    @synchronized([O2Font_freetype class]) {
+        for (NSArray *record in [registeredFontFiles objectEnumerator]) {
+            if ([[record objectAtIndex: 2] boolValue] && [[record objectAtIndex: 3] containsObject: name])
+                [paths addObject: [record objectAtIndex: 0]];
+        }
+    }
+    return paths;
+}
+
+int O2FontScopeOfFontFile(NSString *path) {
+    NSString *key = fontFileKey(path);
+    if (key == nil)
+        return 0;
+    int scope = 0;
+    @synchronized([O2Font_freetype class]) {
+        NSArray *record = [registeredFontFiles objectForKey: key];
+        if (record != nil && ![[record objectAtIndex: 2] boolValue])
+            return [[record objectAtIndex: 1] intValue];
+
+        // fontconfig may know the file by the path as written or with its symlinks followed. Its sets are walked
+        // as FcFontList ignores letter case, also when it drops duplicates, and the file system does not.
+        const char *written = [writtenHostPathFromGuestPath(path) UTF8String];
+        const char *resolved = [key UTF8String];
+        FcConfig *config = O2FontSharedFontConfig();
+        const FcSetName sets[] = { FcSetSystem, FcSetApplication };
+        for (int i = 0; config != NULL && i < 2 && scope == 0; i++) {
+            FcFontSet *fonts = FcConfigGetFonts(config, sets[i]);
+            for (int j = 0; fonts != NULL && j < fonts->nfont; j++) {
+                FcChar8 *file = NULL;
+                if (FcPatternGetString(fonts->fonts[j], FC_FILE, 0, &file) == FcResultMatch &&
+                    ((written != NULL && strcmp((const char *) file, written) == 0) ||
+                     strcmp((const char *) file, resolved) == 0)) {
+                    scope = 2; // kCTFontManagerScopeUser: an installed font
+                    break;
+                }
+            }
+        }
+    }
+    return scope;
 }
 
 // Slant (kCTFontSlantTrait, -1 to 1, -angle/180 as observed on macOS) and fixed-pitch flag from a face's
@@ -1430,10 +1556,15 @@ static NSString *resolveFontFile(Class cls, NSString *name, int *faceIndex) {
     _bbox.size.height = face->bbox.yMax - face->bbox.yMin;
     _numberOfGlyphs = face->num_glyphs;
     _advances = NULL;
+    _lazyAdvances = NULL;
+    _asciiGlyphsReady = 0;
+    _hasKerning = (FT_HAS_KERNING(face) != 0);
     return self;
 }
 
 - (void) dealloc {
+    free(_lazyAdvances);
+    _lazyAdvances = NULL;
     doneFace(_face);
     [_faceData release];
     [_sourcePath release];
@@ -1821,25 +1952,157 @@ FT_Face O2FontFreeTypeFace(O2Font_freetype *self) {
     return self->_face;
 }
 
+- (BOOL) hasKerning {
+    return _hasKerning;
+}
+
+- (BOOL) getASCIIGlyphs: (O2Glyph *) glyphs
+          forCharacters: (const unichar *) characters
+                 length: (NSUInteger) length
+{
+    if (length == 0)
+        return YES;
+    if (glyphs == NULL || characters == NULL)
+        return NO;
+
+    int ready = __atomic_load_n(&_asciiGlyphsReady, __ATOMIC_ACQUIRE);
+    if (ready < 0)
+        return NO;
+
+    for (NSUInteger i = 0; i < length; i++) {
+        if (characters[i] >= 128)
+            return NO;
+    }
+
+    if (ready == 0) {
+        @synchronized(self) {
+            ready = _asciiGlyphsReady;
+            if (ready == 0) {
+                if (_face == NULL || _face->charmap == NULL ||
+                    _face->charmap->encoding != FT_ENCODING_UNICODE) {
+                    __atomic_store_n(&_asciiGlyphsReady, -1, __ATOMIC_RELEASE);
+                    return NO;
+                }
+                for (FT_ULong c = 0; c < 128; c++) {
+                    FT_UInt g = FT_Get_Char_Index(_face, c);
+                    _asciiGlyphs[c] = g <= UINT16_MAX ? (O2Glyph) g : 0;
+                }
+                ready = 1;
+                __atomic_store_n(&_asciiGlyphsReady, 1, __ATOMIC_RELEASE);
+            }
+        }
+        if (ready < 0)
+            return NO;
+    }
+
+    for (NSUInteger i = 0; i < length; i++) {
+        glyphs[i] = _asciiGlyphs[characters[i]];
+    }
+    return YES;
+}
+
+- (BOOL) getGlyphAdvances: (int *) advances
+                forGlyphs: (const O2Glyph *) glyphs
+                    count: (size_t) count
+{
+    if (count == 0)
+        return YES;
+    if (advances == NULL || glyphs == NULL)
+        return NO;
+
+    const uint32_t sentinel = 0x80000000u;
+    uint32_t *table = __atomic_load_n(&_lazyAdvances, __ATOMIC_ACQUIRE);
+    if (table != NULL) {
+        BOOL missed = NO;
+        for (size_t i = 0; i < count; i++) {
+            O2Glyph glyph = glyphs[i];
+            if (glyph >= _numberOfGlyphs) {
+                missed = YES;
+                break;
+            }
+            uint32_t entry = __atomic_load_n(&table[glyph], __ATOMIC_RELAXED);
+            if (entry == 0) {
+                missed = YES;
+                break;
+            }
+            advances[i] = (int) (int32_t) (entry ^ sentinel);
+        }
+        if (!missed)
+            return YES;
+    }
+
+    @synchronized(self) {
+        table = _lazyAdvances;
+        if (table == NULL && _numberOfGlyphs > 0) {
+            size_t tableCount = (size_t) _numberOfGlyphs > 65536
+                    ? 65536
+                    : (size_t) _numberOfGlyphs;
+            table = calloc(tableCount, sizeof(uint32_t));
+            if (table != NULL)
+                __atomic_store_n(&_lazyAdvances, table, __ATOMIC_RELEASE);
+        }
+        for (size_t i = 0; i < count; i++) {
+            O2Glyph glyph = glyphs[i];
+            if (glyph >= _numberOfGlyphs) {
+                NSLog(@"unknown glyph %d", glyph);
+                advances[i] = 0;
+                continue;
+            }
+            if (table != NULL) {
+                uint32_t entry = __atomic_load_n(&table[glyph], __ATOMIC_RELAXED);
+                if (entry != 0) {
+                    advances[i] = (int) (int32_t) (entry ^ sentinel);
+                    continue;
+                }
+            }
+            FT_Fixed adv = 0;
+            FT_Error err = (_face != NULL)
+                    ? FT_Get_Advance(_face, glyph,
+                                     FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING |
+                                             FT_LOAD_IGNORE_TRANSFORM,
+                                     &adv)
+                    : FT_Err_Invalid_Face_Handle;
+            if (err == FT_Err_Out_Of_Memory) {
+                memset(advances, 0, count * sizeof(*advances));
+                return NO;
+            }
+            int32_t val = err == 0 ? (int32_t) adv : 0;
+            advances[i] = (int) val;
+            if (table != NULL) {
+                uint32_t packed = ((uint32_t) val) ^ sentinel;
+                if (packed != 0)
+                    __atomic_store_n(&table[glyph], packed, __ATOMIC_RELAXED);
+            }
+        }
+    }
+    return YES;
+}
+
 - (void) fetchAdvances {
     @synchronized(self) {
-        if (_advances != NULL)
+        if (_advances != NULL || _numberOfGlyphs <= 0)
             return;
-        NSInteger *advances = NSZoneMalloc(NULL, sizeof(NSInteger) * _numberOfGlyphs);
+        NSInteger *advances = NSZoneMalloc(NULL, sizeof(NSInteger) * (size_t) _numberOfGlyphs);
+        if (advances == NULL)
+            return;
 
         // Design-unit advances: unscaled and unhinted, so that scaling them to
         // any point size gives the exact fractional advance.
-        for (O2Glyph glyph = 0; glyph < _numberOfGlyphs; glyph++) {
-            FT_Error error = FT_Load_Glyph(_face, glyph,
-                                           FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING |
-                                                   FT_LOAD_IGNORE_TRANSFORM);
+        for (NSInteger glyph = 0; glyph < _numberOfGlyphs; glyph++) {
+            FT_Fixed adv = 0;
+            FT_Error error = (_face != NULL)
+                    ? FT_Get_Advance(_face, (FT_UInt) glyph,
+                                     FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING |
+                                             FT_LOAD_IGNORE_TRANSFORM,
+                                     &adv)
+                    : FT_Err_Invalid_Face_Handle;
             // Memory can be free again on the next call: publish nothing. Any other error is the
             // glyph's own (the face reads mapped or in-memory data) and would only repeat.
             if (error == FT_Err_Out_Of_Memory) {
                 NSZoneFree(NULL, advances);
                 return;
             }
-            advances[glyph] = error == 0 ? _face->glyph->advance.x : 0;
+            advances[glyph] = error == 0 ? (NSInteger) adv : 0;
         }
         // O2FontGetGlyphAdvances reads without the lock: publish only the filled table.
         __atomic_store_n(&_advances, advances, __ATOMIC_RELEASE);
@@ -1898,9 +2161,18 @@ FT_Face O2FontFreeTypeFace(O2Font_freetype *self) {
         forCodePoints: (uint16_t *) codes
                length: (NSInteger) length
 {
+    if (length <= 0)
+        return;
+    if ([self getASCIIGlyphs: glyphs forCharacters: (const unichar *) codes length: (NSUInteger) length])
+        return;
     @synchronized(self) {
-        for (int i = 0; i < length; i++) {
-            glyphs[i] = FT_Get_Char_Index(_face, codes[i]);
+        if (_face == NULL) {
+            memset(glyphs, 0, (size_t) length * sizeof(*glyphs));
+            return;
+        }
+        for (NSInteger i = 0; i < length; i++) {
+            FT_UInt g = FT_Get_Char_Index(_face, codes[i]);
+            glyphs[i] = g <= UINT16_MAX ? (O2Glyph) g : 0;
         }
     }
 }

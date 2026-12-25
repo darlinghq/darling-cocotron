@@ -82,6 +82,12 @@ COREDATA_EXPORT NSString *const NSStoreModelVersionIdentifiersKey;
                                        options: (NSDictionary *) options
                                       withType: (NSString *) storeType
                                          error: (NSError **) error;
+- (BOOL) replacePersistentStoreAtURL: (NSURL *) destinationURL
+                  destinationOptions: (NSDictionary *) destinationOptions
+          withPersistentStoreFromURL: (NSURL *) sourceURL
+                       sourceOptions: (NSDictionary *) sourceOptions
+                           storeType: (NSString *) storeType
+                               error: (NSError **) error;
 - (NSArray *) persistentStores;
 - (NSPersistentStore *) persistentStoreForURL: (NSURL *) URL;
 - (NSURL *) URLForPersistentStore: (NSPersistentStore *) store;
