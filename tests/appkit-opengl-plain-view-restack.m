@@ -10,14 +10,14 @@
 
 static int g_failures;
 
-static void check(int cond, const char *label, int line) {
+static void expect_cond(int cond, const char *label, int line) {
     if (!cond) {
         fprintf(stderr, "FAIL line %d: %s\n", line, label);
         g_failures++;
     }
 }
 
-#define CHECK(cond, label) check((cond), (label), __LINE__)
+#define CHECK(cond, label) expect_cond((cond), (label), __LINE__)
 
 static id getSubwindow(id obj, SEL sel) {
     if (obj != nil && [obj respondsToSelector: sel])
