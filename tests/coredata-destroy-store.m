@@ -46,6 +46,14 @@ int main(void) {
         for (NSString *suffix in @[@"-journal", @"-wal", @"-shm"])
             CHECK(!present([real stringByAppendingString: suffix]));
 
+        // a URL that is not a file URL is refused, also where its path names a file
+        NSString *kept = [dir stringByAppendingPathComponent: @"kept.sqlite"];
+        touch(kept);
+        error = nil;
+        NSURL *web = [NSURL URLWithString: [@"http://localhost" stringByAppendingString: kept]];
+        CHECK(![psc destroyPersistentStoreAtURL: web withType: NSSQLiteStoreType options: nil error: &error]);
+        CHECK(error != nil && present(kept));
+
         // a directory at the store's path is not removed
         NSString *folder = [dir stringByAppendingPathComponent: @"folder.sqlite"];
         [fm createDirectoryAtPath: folder withIntermediateDirectories: YES attributes: nil error: NULL];

@@ -378,7 +378,7 @@ static BOOL sameFile(NSString *path, NSString *other) {
     if ([storeType isEqualToString: NSInMemoryStoreType])
         return YES;
     NSString *path = [url path];
-    if ([path length] == 0)
+    if (![url isFileURL] || [path length] == 0)
         return storeFailure(error, NSFileWriteInvalidFileNameError, @"A persistent store to destroy needs a file URL.");
 
     // Through a symbolic link the store is the file it leads to, and SQLite keeps its other files beside that one.
