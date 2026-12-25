@@ -218,7 +218,7 @@ static int errorHandler(Display *display, XErrorEvent *errorEvent) {
 }
 
 - (void) textInputCandidateRectChangedInWindow: (NSWindow *) window {
-    X11Window *platformWindow = (X11Window *) [window platformWindow];
+    X11Window *platformWindow = (X11Window *) [window _platformWindow];
 
     if ([platformWindow isKindOfClass: [X11Window class]])
         [platformWindow updateInputMethodSpot];
@@ -227,7 +227,7 @@ static int errorHandler(Display *display, XErrorEvent *errorEvent) {
 // The file chooser portal names a parent window of an X11 client as "x11:"
 // and the window's id in hexadecimal.
 - (NSString *) portalParentHandleForWindow: (NSWindow *) window {
-    X11Window *platformWindow = (X11Window *) [window platformWindow];
+    X11Window *platformWindow = (X11Window *) [window _platformWindow];
 
     if (![platformWindow isKindOfClass: [X11Window class]])
         return nil;
@@ -337,7 +337,7 @@ static int errorHandler(Display *display, XErrorEvent *errorEvent) {
         if (!nswin && [windows count] > 0)
             nswin = [windows objectAtIndex: 0];
     }
-    X11Window *xwin = (X11Window *) [nswin platformWindow];
+    X11Window *xwin = (X11Window *) [nswin _platformWindow];
     return xwin ? (unsigned long) [xwin windowHandle] : 0;
 }
 
@@ -365,34 +365,6 @@ static int errorHandler(Display *display, XErrorEvent *errorEvent) {
         [xwin setLastKnownCursorPosition: [xwin logicalPoint: NSMakePoint(windowX, windowY)]];
 }
 
-- (BOOL) cursorAwaitsPointerMotion {
-    return _cursorHiddenUntilMouseMoves;
-}
-
-// Windows re-select their events when the wait for motion starts and when it ends.
-- (void) selectPointerMotionOnWindows {
-    for (id window in [_windowsByID allValues]) {
-        if ([window isKindOfClass: [X11Window class]])
-            [window syncDelegateProperties];
-    }
-}
-
-- (void) setCursorHiddenUntilMouseMoves: (BOOL) flag {
-    BOOL awaited = _cursorHiddenUntilMouseMoves;
-
-    [super setCursorHiddenUntilMouseMoves: flag];
-    if (awaited != _cursorHiddenUntilMouseMoves)
-        [self selectPointerMotionOnWindows];
-}
-
-- (void) pointerMoved {
-    BOOL awaited = _cursorHiddenUntilMouseMoves;
-
-    [super pointerMoved];
-    if (awaited)
-        [self selectPointerMotionOnWindows];
-}
-
 - (void) beep {
     XBell(_display, 100);
 }
@@ -415,7 +387,7 @@ static int errorHandler(Display *display, XErrorEvent *errorEvent) {
         //
         // this is an ugly hack because we miss FocusOut events sometimes and
         // retaining the window causes it to keep popping back up endlessly even after dismissing it
-        if (lastFocusedWindow && [(X11Window *) [lastFocusedWindow platformWindow] windowHandle] == i)
+        if (lastFocusedWindow && [(X11Window *) [lastFocusedWindow _platformWindow] windowHandle] == i)
             lastFocusedWindow = nil;
         // The server released a grab on a window that became unviewable.
         if (_confinedWindow == i)
@@ -573,34 +545,35 @@ static int errorHandler(Display *display, XErrorEvent *errorEvent) {
         [window setLastKnownCursorPosition:
                         [window logicalPoint: NSMakePoint(ev->xmotion.x, ev->xmotion.y)]];
         [self pointerMoved];
-        BOOL moved = !(ev->xmotion.state & (Button1Mask | Button2Mask | Button3Mask));
-        if (moved && ![delegate acceptsMouseMovedEvents])
-            break;
         [delegate platformWindowSetCursorEvent: window];
         break;
     }
 
     case EnterNotify:
-        if (!_CGSNativeConnectionRelativeMouseState(NULL, NULL))
-            [window setLastKnownCursorPosition:
-                            [window logicalPoint: NSMakePoint(
-                                                          ev->xcrossing.x,
+        // The pointer is over the window now, either because it moved there or because the window stack changed
+        // under a pointer that stayed still (a window shown, or the one above hidden, moved or lowered): the
+        // server sends the crossing for both, and no motion for the latter. A grab (NotifyGrab) moves no pointer.
+        if (window == nil || _CGSNativeConnectionRelativeMouseState(NULL, NULL) || !ev->xcrossing.same_screen ||
+            ev->xcrossing.mode == NotifyGrab)
+            break;
+        [window setLastKnownCursorPosition:
+                        [window logicalPoint: NSMakePoint(ev->xcrossing.x,
                                                           ev->xcrossing.y)]];
+        [delegate platformWindowSetCursorEvent: window];
         break;
 
     case LeaveNotify:
         // The pointer left the window (X11Crossing.h says which crossings mean that), and the event carries where it
-        // was. The window re-evaluates its tracking areas at that position, as it does for a motion, and sends the
-        // exits for the areas the position is outside. A leave that comes with the pointer still inside the window's
-        // rectangle (another window mapped over it) finds the areas still containing it and sends nothing. A pointer
-        // on another screen has no usable position here.
+        // was, which may still be inside the window's rectangle (the window was hidden, or another one is over it
+        // now). The window sends the exits for the areas the pointer was in. A pointer on another screen has no
+        // usable position here.
         if (window == nil || _CGSNativeConnectionRelativeMouseState(NULL, NULL) || !ev->xcrossing.same_screen ||
             !X11LeaveNotifyMeansPointerLeft(ev->xcrossing.mode, ev->xcrossing.detail))
             break;
         [window setLastKnownCursorPosition:
                         [window logicalPoint: NSMakePoint(ev->xcrossing.x,
                                                           ev->xcrossing.y)]];
-        [delegate platformWindowSetCursorEvent: window];
+        [delegate platformWindowPointerLeft: window];
         break;
 
     case FocusIn:
@@ -773,7 +746,7 @@ static int errorHandler(Display *display, XErrorEvent *errorEvent) {
     if (![window isKindOfClass: [X11Window class]])
         window = nil;
     NSWindow *keyWindow = [NSApp keyWindow];
-    id keyPlatformWindow = [keyWindow platformWindow];
+    id keyPlatformWindow = [keyWindow _platformWindow];
     if (window != nil && ![window isMenuOrPopup] && keyPlatformWindow != window &&
         [keyPlatformWindow isKindOfClass: [X11Window class]] && [keyPlatformWindow isMapped])
         window = keyPlatformWindow;
@@ -825,7 +798,7 @@ void CGNativeBorderFrameWidthsForStyle(NSUInteger styleMask, CGFloat *top,
     BOOL relativeRequested = NO;
     _CGSNativeConnectionRelativeMouseState(&relativeRequested, NULL);
     if (!relativeRequested && lastFocusedWindow != nil) {
-        X11Window *window = (X11Window *) [lastFocusedWindow platformWindow];
+        X11Window *window = (X11Window *) [lastFocusedWindow _platformWindow];
         if ([window isKindOfClass: [X11Window class]] && [window isMapped] &&
             [window isFullscreen])
             target = [window windowHandle];

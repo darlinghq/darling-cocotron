@@ -199,6 +199,12 @@ static NSInteger defaultButtonNumber(NSEventType type) {
     [super dealloc];
 }
 
+- (id) copyWithZone: (NSZone *) zone {
+    NSEvent_mouse *copy = [super copyWithZone: zone];
+    [copy->_trackingArea retain];
+    return copy;
+}
+
 - (NSInteger) trackingNumber {
     return _trackingNumber;
 }

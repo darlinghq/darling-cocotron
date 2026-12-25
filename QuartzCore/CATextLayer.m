@@ -21,6 +21,7 @@
 #import <CoreText/CTFont.h>
 #import "CAKeyedCoding.h"
 #import "CALayerInternal.h"
+#include "darling-ustring.h"
 
 NSString *const kCAAlignmentNatural = @"natural";
 NSString *const kCAAlignmentLeft = @"left";
@@ -142,7 +143,7 @@ static BOOL drawTruncatedLine(CGContextRef context, CTFontRef font,
     NSAttributedString *string =
             [[NSAttributedString alloc] initWithString: text attributes: attributes];
     NSAttributedString *ellipsis =
-            [[NSAttributedString alloc] initWithString: @"\u2026" attributes: attributes];
+            [[NSAttributedString alloc] initWithString: DARLING_USTR("\u2026") attributes: attributes];
     CTLineRef line = CTLineCreateWithAttributedString((CFAttributedStringRef) string);
     CTLineRef token = CTLineCreateWithAttributedString((CFAttributedStringRef) ellipsis);
     CTLineRef truncated = (line != NULL && token != NULL)

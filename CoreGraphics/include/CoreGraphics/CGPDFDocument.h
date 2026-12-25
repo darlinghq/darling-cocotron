@@ -31,11 +31,16 @@ COREGRAPHICS_EXPORT bool CGPDFDocumentAllowsCopying(CGPDFDocumentRef self);
 
 COREGRAPHICS_EXPORT size_t CGPDFDocumentGetNumberOfPages(CGPDFDocumentRef self);
 COREGRAPHICS_EXPORT CGPDFPageRef CGPDFDocumentGetPage(CGPDFDocumentRef self, size_t pageNumber);
+COREGRAPHICS_EXPORT CGRect CGPDFDocumentGetMediaBox(CGPDFDocumentRef document, int page);
+COREGRAPHICS_EXPORT int CGPDFDocumentGetRotationAngle(CGPDFDocumentRef document, int page);
 COREGRAPHICS_EXPORT CGPDFDictionaryRef CGPDFDocumentGetInfo(CGPDFDocumentRef self);
+COREGRAPHICS_EXPORT CGPDFDictionaryRef CGPDFDocumentGetCatalog(CGPDFDocumentRef document);
+COREGRAPHICS_EXPORT CGPDFArrayRef CGPDFDocumentGetID(CGPDFDocumentRef document);
 COREGRAPHICS_EXPORT CFDictionaryRef CGPDFDocumentGetOutline(CGPDFDocumentRef document);
 
 COREGRAPHICS_EXPORT bool CGPDFDocumentIsEncrypted(CGPDFDocumentRef self);
 COREGRAPHICS_EXPORT bool CGPDFDocumentIsUnlocked(CGPDFDocumentRef self);
+COREGRAPHICS_EXPORT bool CGPDFDocumentUnlockWithPassword(CGPDFDocumentRef document, const char *password);
 
 CF_IMPLICIT_BRIDGING_DISABLED
 

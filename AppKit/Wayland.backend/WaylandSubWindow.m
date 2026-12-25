@@ -20,6 +20,7 @@
 #import "WaylandWindow.h"
 #import "WaylandLibrary.h"
 #import "WaylandProtocol.h"
+#import "WaylandRender.h"
 #import "WaylandColor.h"
 #import <AppKit/NSColorSpace.h>
 #import <QuartzCore/CALayer.h>
@@ -655,6 +656,10 @@ static NSComparisonResult compareLayerOrder(WaylandMetalSurface *a, WaylandMetal
         below = metal->surface;
     }
     return below;
+}
+
+- (BOOL) metalSurfacePresentsCanStall {
+    return ![[[_parent waylandDisplay] renderManager] hasFifoManager];
 }
 
 - (BOOL) createMetalSurface: (CANativeSurface *) surface

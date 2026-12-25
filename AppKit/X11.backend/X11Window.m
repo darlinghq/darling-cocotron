@@ -47,7 +47,6 @@
 #import <CoreGraphics/CGSServerSPI.h>
 #import <CoreGraphics/CoreGraphicsPrivate.h>
 #import "X11FullscreenPolicy.h"
-#import "X11PointerMotion.h"
 #import "X11SubWindow.h"
 #import "X11Window.h"
 #import "X11AppMenu.h"
@@ -369,7 +368,7 @@ static NSArray<NSData *> *windowIconImages(X11Display *display) {
     if (isTransient) {
         NSWindow *candidates[3] = {[delegate parentWindow], [NSApp mainWindow], [NSApp keyWindow]};
         for (int i = 0; i < 3 && parent == nil; i++) {
-            X11Window *platform = (X11Window *) [candidates[i] platformWindow];
+            X11Window *platform = (X11Window *) [candidates[i] _platformWindow];
             if (![platform isKindOfClass: [X11Window class]] || platform == self || platform->_window == 0)
                 continue;
             const void *ancestors[16];
@@ -413,6 +412,7 @@ static NSArray<NSData *> *windowIconImages(X11Display *display) {
 
 - (void) dealloc {
     [self invalidate];
+    free(_subWindowOrder);
     [_deviceDictionary release];
     [super dealloc];
 }
@@ -835,11 +835,11 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
                 StructureNotifyMask | EnterWindowMask | LeaveWindowMask |
                 ButtonPressMask | ButtonReleaseMask | ButtonMotionMask |
                 VisibilityChangeMask | FocusChangeMask | PropertyChangeMask |
-                SubstructureRedirectMask;
+                SubstructureRedirectMask |
+                // Tracking areas and cursor rects follow the pointer whether
+                // or not the window accepts mouse-moved events.
+                PointerMotionMask;
 
-    mask |= X11PointerMotionEventMask(
-            [_delegate acceptsMouseMovedEvents],
-            [(X11Display *) [NSDisplay currentDisplay] cursorAwaitsPointerMotion]);
     XSelectInput(_display, _window, mask);
     // Touch screens and pinch gestures are CoreGraphics': it selects them and posts them as CGEvents.
     _CGSNativeConnectionSelectTouchInput(_window);
@@ -1501,6 +1501,17 @@ static void X11WindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *ev
 // its subwindow late (a layer-backed view, an OpenGL view) would be above the views that follow it.
 - (void) orderSubWindows: (NSArray *) subwindows {
     NSUInteger count = [subwindows count];
+
+    free(_subWindowOrder);
+    _subWindowOrder = count != 0 ? malloc(count * sizeof(id)) : NULL;
+    _subWindowOrderCount = _subWindowOrder != NULL ? count : 0;
+    for (NSUInteger i = 0; i < _subWindowOrderCount; i++)
+        _subWindowOrder[i] = [subwindows objectAtIndex: i];
+    // What lies beneath a subwindow may have changed (see -[X11SubWindow createBackdropImage]).
+    for (id subwindow in subwindows)
+        [[NSNotificationCenter defaultCenter] postNotificationName: CGSubWindowBackdropDidChangeNotification
+                                                            object: subwindow];
+
     if (count < 2 || [self windowHandle] == None)
         return;
     // XRestackWindows takes the windows from the top to the bottom
@@ -1511,6 +1522,18 @@ static void X11WindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *ev
         handles[i] = (Window) [[subwindows objectAtIndex: count - 1 - i] nativeWindow];
     XRestackWindows([(X11Display *) [NSDisplay currentDisplay] display], handles, (int) count);
     free(handles);
+}
+
+- (NSArray *) orderedSubWindows {
+    return [NSArray arrayWithObjects: _subWindowOrder count: _subWindowOrderCount];
+}
+
+- (void) forgetSubWindow: (id) subwindow {
+    NSUInteger kept = 0;
+    for (NSUInteger i = 0; i < _subWindowOrderCount; i++)
+        if (_subWindowOrder[i] != subwindow)
+            _subWindowOrder[kept++] = _subWindowOrder[i];
+    _subWindowOrderCount = kept;
 }
 
 - (X11SubWindow *) createSubWindowWithFrame: (CGRect) frame {

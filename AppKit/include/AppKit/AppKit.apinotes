@@ -80,6 +80,8 @@ Typedefs:
   SwiftName: NSPasteboard.ReadingOptionKey
 - Name: NSPrintJobDispositionValue
   SwiftName: NSPrintInfo.JobDisposition
+- Name: NSPrintPanelJobStyleHint
+  SwiftName: NSPrintPanel.JobStyleHint
 - Name: NSSharingServiceName
   SwiftName: NSSharingService.Name
 - Name: NSSpeechPropertyKey
@@ -1721,8 +1723,14 @@ Globals:
   SwiftName: predicateFormat
 - Name: NSPrefixSpacesDocumentAttribute
   SwiftName: prefixSpaces
+- Name: NSPrintAllPresetsJobStyleHint
+  SwiftName: allPresets
 - Name: NSPrintCancelJob
   SwiftName: cancel
+- Name: NSPrintNoPresetsJobStyleHint
+  SwiftName: noPresets
+- Name: NSPrintPhotoJobStyleHint
+  SwiftName: photo
 - Name: NSPrintPreviewJob
   SwiftName: preview
 - Name: NSPrintSaveJob

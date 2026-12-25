@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 // Original - Christopher Lloyd <cjwl@objc.net>
 #import <AppKit/NSFont.h>
+#include "../CoreText/KTDefaultIgnorables.h"
 #import <AppKit/NSFontManager.h>
 #import <AppKit/NSMutableAttributedString.h>
 #import <AppKit/NSMutableParagraphStyle.h>
@@ -78,7 +79,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                         units = 2;
                     // No need to process blanks
                     if ([blankChars characterIsMember: charToTest] == NO &&
-                        [controlChars characterIsMember: charToTest] == NO) {
+                        [controlChars characterIsMember: charToTest] == NO &&
+                        !KTIsDefaultIgnorableCharacter(charToTest)) {
                         if (fontCharSet == nil) {
                             fontCharSet = [font coveredCharacterSet];
                         }

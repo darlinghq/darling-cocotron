@@ -1,5 +1,5 @@
 // Clean-room regression test & microbenchmark for incremental required-constraint solving
-// in AppKit/DarlingLayout.mm. No ARC.
+// in CoreAutoLayout/DarlingLayout.mm. No ARC.
 #import <AppKit/AppKit.h>
 #include <dlfcn.h>
 #include <math.h>

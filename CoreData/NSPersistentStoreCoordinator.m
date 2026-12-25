@@ -26,6 +26,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreData/NSManagedObjectModel.h>
 #import <CoreData/NSPersistentStoreCoordinator.h>
 #import <Foundation/NSRaise.h>
+#if __BLOCKS__
+#include <dispatch/dispatch.h>
+#endif
 
 NSString *const NSStoreTypeKey = @"NSStoreTypeKey";
 NSString *const NSStoreUUIDKey = @"NSStoreUUIDKey";
@@ -53,8 +56,9 @@ NSString *const NSReadOnlyPersistentStoreOption =
 NSString *const NSSQLiteManualVacuumOption = @"NSSQLiteManualVacuumOption";
 NSString *const NSSQLitePragmasOption = @"NSSQLitePragmasOption";
 NSString *const NSPersistentStoreTimeoutOption = @"NSPersistentStoreTimeoutOption";
-NSString *const NSStoreModelVersionHashesKey =
-        @"NSStoreModelVersionHashesKey";
+NSString *const NSStoreModelVersionHashesKey = @"NSStoreModelVersionHashes";
+NSString *const NSStoreModelVersionIdentifiersKey = @"NSStoreModelVersionIdentifiers";
+NSString *const NSPersistentStoreConnectionPoolMaxSizeKey = @"NSPersistentStoreConnectionPoolMaxSize";
 
 @implementation NSPersistentStoreCoordinator
 
@@ -81,8 +85,17 @@ static NSMutableDictionary *_storeTypes = nil;
     [_storeTypes setObject: storeClass forKey: storeType];
 }
 
+#if __BLOCKS__
+static char CoordinatorQueueKey;
+#endif
+
 - initWithManagedObjectModel: (NSManagedObjectModel *) model {
     _lock = [[NSLock alloc] init];
+#if __BLOCKS__
+    dispatch_queue_t queue = dispatch_queue_create("NSPersistentStoreCoordinator", DISPATCH_QUEUE_SERIAL);
+    dispatch_queue_set_specific(queue, &CoordinatorQueueKey, self, NULL);
+    _queue = queue;
+#endif
     _model = [model retain];
     [_model _setInUse];
     _stores = [[NSMutableArray alloc] init];
@@ -90,10 +103,33 @@ static NSMutableDictionary *_storeTypes = nil;
 }
 
 - (void) dealloc {
+#if __BLOCKS__
+    if (_queue)
+        dispatch_release((dispatch_queue_t) _queue);
+#endif
     [_lock release];
     [_model release];
     [_stores release];
+    [_name release];
     [super dealloc];
+}
+
+- (NSString *) name {
+    NSString *result;
+    @synchronized (self) {
+        result = [_name retain];
+    }
+    return [result autorelease];
+}
+
+- (void) setName: (NSString *) value {
+    NSString *copied = [value copy];
+    NSString *old;
+    @synchronized (self) {
+        old = _name;
+        _name = copied;
+    }
+    [old release];
 }
 
 - (NSManagedObjectModel *) managedObjectModel {
@@ -215,6 +251,30 @@ static NSMutableDictionary *_storeTypes = nil;
     return [store URL];
 }
 
+#if __BLOCKS__
+// Blocks run one at a time on the coordinator's own serial queue. As documented, performBlockAndWait: may be
+// called again from a block that is running on that queue: the inner block then runs at once.
+- (void) performBlock: (void (^)(void)) block {
+    dispatch_async((dispatch_queue_t) _queue, ^{
+        @autoreleasepool {
+            block();
+        }
+    });
+}
+
+- (void) performBlockAndWait: (void (^)(void)) block {
+    void (^work)(void) = ^{
+        @autoreleasepool {
+            block();
+        }
+    };
+    if (dispatch_get_specific(&CoordinatorQueueKey) == self)
+        work();
+    else
+        dispatch_sync((dispatch_queue_t) _queue, work);
+}
+#endif /* __BLOCKS__ */
+
 - (void) lock {
     [_lock lock];
 }
@@ -256,6 +316,36 @@ static NSMutableDictionary *_storeTypes = nil;
     Class check = [[self registeredStoreTypes] objectForKey: storeType];
 
     return [check metadataForPersistentStoreWithURL: url error: error];
+}
+
+// The forms with options (macOS 10.9) are the same as those without: no option changes how metadata is read or
+// written. A store type that is not registered fails with NSPersistentStoreInvalidTypeError.
+static Class storeClassOfType(NSString *storeType, NSError **error) {
+    Class storeClass = storeType ? [[NSPersistentStoreCoordinator registeredStoreTypes] objectForKey: storeType] : Nil;
+    if (storeClass == Nil && error != NULL)
+        *error = [NSError errorWithDomain: NSCocoaErrorDomain code: NSPersistentStoreInvalidTypeError userInfo: nil];
+    return storeClass;
+}
+
++ (NSDictionary *) metadataForPersistentStoreOfType: (NSString *) storeType
+                                                URL: (NSURL *) url
+                                            options: (NSDictionary *) options
+                                              error: (NSError **) error
+{
+    Class storeClass = storeClassOfType(storeType, error);
+    return [storeClass metadataForPersistentStoreWithURL: url error: error];
+}
+
++ (BOOL) setMetadata: (NSDictionary *) metadata
+        forPersistentStoreOfType: (NSString *) storeType
+                             URL: (NSURL *) url
+                         options: (NSDictionary *) options
+                           error: (NSError **) error
+{
+    Class storeClass = storeClassOfType(storeType, error);
+    if (storeClass == Nil)
+        return NO;
+    return [storeClass setMetadata: metadata forPersistentStoreWithURL: url error: error];
 }
 
 - (NSPersistentStore *) _persistentStoreWithIdentifier: (NSString *) identifier

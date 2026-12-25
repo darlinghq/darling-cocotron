@@ -357,6 +357,54 @@ bool CTFontDescriptorIsSystemUIFont(CTFontDescriptorRef descriptor)
     return [value isKindOfClass: [NSNumber class]] && [value boolValue];
 }
 
+// The family name of the font that the descriptor stands for, whatever family name it asks for; nil if there is none.
+static NSString *familyOfFont(KTFontDescriptor *descriptor)
+{
+    if ([descriptor fontData] != nil) {
+        CGDataProviderRef provider = CGDataProviderCreateWithCFData((CFDataRef) [descriptor fontData]);
+        O2FontRef font = provider == NULL ? NULL
+            : O2FontCreateWithDataProviderAndFaceIndex((O2DataProviderRef) provider, [descriptor faceIndex]);
+        CGDataProviderRelease(provider);
+        NSString *family = font == NULL ? nil : (NSString *) O2FontCopyFamilyName(font);
+        CGFontRelease((CGFontRef) font);
+        return [family autorelease];
+    }
+    NSString *name = stringAttribute([descriptor attributes], kCTFontNameAttribute);
+    NSString *family = stringAttribute([descriptor attributes], kCTFontFamilyNameAttribute);
+    if (name == nil)
+        name = stringAttribute([descriptor attributes], kCTFontPostScriptNameAttribute);
+    // a matched face still has the family of its font; no need to list the fonts again
+    if (KTFontDescriptorIsMatchedFace((CTFontDescriptorRef) descriptor))
+        return family;
+    // macOS does not find a font by a PostScript name alone that starts with a period.
+    NSArray *faces = family == nil && (name == nil || [name hasPrefix: @"."])
+            ? nil : [O2FontCopyInstalledFaces(family, name, nil, nil) autorelease];
+    if ([faces count] > 0)
+        return [[faces objectAtIndex: 0] objectForKey: @"family"];
+    // a family that every macOS has, such as .AppleSystemUIFont, keeps its own name when another one stands in for it
+    NSString *only = name == nil ? family : family == nil ? name : nil;
+    return [O2FontCopyInstalledFamilyForStandardFamily(only) autorelease] == nil ? nil : only;
+}
+
+// Not documented (SPI). Evidence: black-box observation (tier 2). macOS 15.8.3: of 1854 descriptors read from font files,
+// exactly the 1157 whose family name starts with a period are hidden, three of them with a PostScript name that does
+// not. The name of a font of the system with the family of another one gives no font, and
+// kCTFontPostScriptNameAttribute names the font as kCTFontNameAttribute does. macOS 26.7.3: the font decides, also for a
+// copy with another family name and for a descriptor that only names the font or its family; one that gives no font is
+// visible.
+// GUESS: a hidden font whose name starts with a period is found by that name together with its family.
+// Differences: the descriptor that CTFontCopyFontDescriptor gives for a font made from data is hidden on macOS; here it
+// has lost the data and is visible. A registered copy of a font, renamed to a hidden family, is hidden on macOS when it
+// is asked for by its name and the family it had before (other families were not tried); here it is visible. If a
+// hidden and a visible font have the same PostScript name, macOS 26.7.3 took the hidden, registered one; here it is the
+// first that fontconfig lists. Test: tests/coretext-font-descriptor-visible.m
+bool CTFontDescriptorIsVisible(CTFontDescriptorRef descriptor)
+{
+    if (descriptor == NULL || CTFontDescriptorIsSystemUIFont(descriptor))
+        return false;
+    return ![familyOfFont(descriptorObject(descriptor)) hasPrefix: @"."];
+}
+
 // GUESS (rung 6): no public header or documentation gives the signature of CTFontDescriptorCopyNameForSystemFontOfWeight, and
 // none is installed. The name says: copy the name of the system font for a weight. Cocotron has one system font whatever the
 // weight (CTFontCreateUIFontForLanguage and +[NSFont systemFontOfSize:] name it "San Francisco"; bold is a trait applied
@@ -719,6 +767,8 @@ static const KTTextStyleMetrics *textStyleMetrics(CFStringRef style)
         { &kCTUIFontTextStyleTallBody, 13, &kCTFontWeightRegular, 18, 17, &kCTFontWeightRegular, 24 },
         { &kCTUIFontTextStyleSubhead, 11, &kCTFontWeightRegular, 14, 15, &kCTFontWeightRegular, 20 },
         { &kCTUIFontTextStyleShortSubhead, 11, &kCTFontWeightRegular, 12, 15, &kCTFontWeightRegular, 18 },
+        // Callout: Human Interface Guidelines, typography specifications of macOS and iOS.
+        { &kCTUIFontTextStyleCallout, 12, &kCTFontWeightRegular, 15, 16, &kCTFontWeightRegular, 21 },
         { &kCTUIFontTextStyleFootnote, 10, &kCTFontWeightRegular, 13, 13, &kCTFontWeightRegular, 18 },
         { &kCTUIFontTextStyleShortFootnote, 10, &kCTFontWeightRegular, 11, 13, &kCTFontWeightRegular, 16 },
         { &kCTUIFontTextStyleCaption1, 10, &kCTFontWeightRegular, 13, 12, &kCTFontWeightRegular, 16 },

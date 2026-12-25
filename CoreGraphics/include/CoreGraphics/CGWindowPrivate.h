@@ -182,6 +182,9 @@ typedef enum {
 - (BOOL) platformWindowIgnoreModalMessages: (CGWindow *) window;
 
 - (BOOL) platformWindowSetCursorEvent: (CGWindow *) window;
+// The pointer is no longer over the window (it moved away, or the window was hidden, covered or moved from under
+// it): the tracking areas it was in are exited, whatever the last known position says.
+- (void) platformWindowPointerLeft: (CGWindow *) window;
 
 - (void) platformWindowDidInvalidateCGContext: (CGWindow *) window;
 

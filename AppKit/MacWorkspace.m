@@ -28,6 +28,7 @@
 #include <unistd.h>
 #include <pthread.h>
 #include <dlfcn.h>
+#include "darling-ustring.h"
 
 @interface NSRunningApplication (Launch)
 + (NSRunningApplication *) _applicationWithLaunchedProcess: (pid_t) pid;
@@ -1150,7 +1151,7 @@ static NSString *const RecycleUnderlyingErrorsKey = @"NSUnderlyingErrors";
             NSError *error = nil;
             if ([failures count] > 0) {
                 NSString *description = [NSString stringWithFormat:
-                    @"The file \u201C%@\u201D could not be moved to the trash.", [firstFailed lastPathComponent]];
+                    DARLING_USTR("The file \u201C%@\u201D could not be moved to the trash."), [firstFailed lastPathComponent]];
                 error = [NSError errorWithDomain: NSCocoaErrorDomain
                                             code: [[failures objectAtIndex: 0] code]
                                         userInfo: [NSDictionary dictionaryWithObjectsAndKeys:

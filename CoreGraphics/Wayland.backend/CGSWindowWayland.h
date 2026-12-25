@@ -103,6 +103,8 @@ typedef enum {
     CGPoint _subsurfaceGrab, _subsurfaceGrabOffset;
     // The offset in the parent's surface that was sent last.
     CGPoint _subsurfaceOffset;
+    // The place among the windows attached to the same one: above it when positive, below when negative.
+    double _subsurfaceOrder;
     // The window system's activation of the toplevel at the root of the tree, which subsurface windows share.
     BOOL _rootActivated;
     // A window of the Window Manager (not the UI layer's): the window it belongs to, and the strip above it that the
@@ -123,6 +125,7 @@ typedef enum {
     // The window a floating window is a child of (not retained, see -updateLevelParent).
     CGSWindowWayland *_levelParent;
     BOOL _shown; // ordered in and not ordered out since
+    BOOL _modalRaisePending; // -keepModalWindowsInFront has its work queued
     unsigned long _rawShownOrder; // a window of the Window Manager: when it was last ordered in, counting up
     CGSWindowWayland *_rawBelow; // while it is ordered in behind that window, not retained
     // While the window is being unmapped the configures that arrive include ones the compositor sent
@@ -240,6 +243,8 @@ typedef enum {
 // The order of the window among the process' windows (see the connection's -orderedToplevelWindowIDs): larger is further
 // in front. A window that was never ordered or activated is behind those that were, the older window in front.
 - (uint64_t) orderRank;
+// The window was clicked or activated: the program's modal windows go back in front of it.
+- (void) keepModalWindowsInFront;
 // Makes the window the first in the order of the process' windows.
 - (void) bumpOrder;
 // Whether the UI layer ordered the window in: shown, or held back from the compositor.
@@ -270,6 +275,12 @@ typedef enum {
 - (BOOL) continueSubsurfaceDragToPoint: (CGPoint) point onSurface: (struct wl_proxy *) surface;
 - (void) endSubsurfaceDrag;
 // The window whose title strip the surface is, for the pointer that is over it (nil when it is no title strip).
+- (CGFloat) titleStripHeight;
+- (CGSWindowWayland *) subsurfaceRoot;
+// Hit testing of the windows attached to this one, for the pointer (see CGSWindowWayland.m).
+- (void) commitSubsurfaceParent;
+- (CGPoint) offsetInSubsurfaceRoot;
+- (struct wl_proxy *) surfaceAtPoint: (CGPoint) point localPoint: (CGPoint *) local depth: (int) depth;
 - (BOOL) isTitleStripSurface: (struct wl_proxy *) surface;
 // The press or release of the left button on the title strip: the close box acts, the rest takes hold of the window.
 - (void) titleStripButtonPressed: (BOOL) pressed atPoint: (CGPoint) point;

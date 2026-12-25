@@ -25,7 +25,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 typedef NS_ENUM(NSUInteger, NSFetchRequestResultType) {
     NSManagedObjectResultType = 0x00,
     NSManagedObjectIDResultType = 0x01,
-    NSDictionaryResultType = 0x02
+    NSDictionaryResultType = 0x02,
+    NSCountResultType = 0x04
 };
 
 // Marks the classes a fetch can return; it is the bound of NSFetchRequest's type parameter.

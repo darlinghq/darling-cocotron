@@ -128,6 +128,7 @@
 -(BOOL) supportsTranslucentToplevels;
 
 -(void) processPendingEvents;
+-(void) _dispatchEvent:(XEvent*) event observer:(id) observer;
 // The main monitor's rectangle in root coordinates (device pixels).
 -(X11Frame) _primaryRoot;
 // A point in root coordinates (device pixels) in CoreGraphics' global space (points).

@@ -51,6 +51,7 @@ __attribute__((objc_root_class))
 - (BOOL) hidesOnDeactivate { return _hidesOnDeactivate; }
 - (BOOL) isKeyWindow { return NO; }
 - (id) platformWindow { return self; }
+- (id) _platformWindow { return self; }
 - (void) hideWindow { _mapped = NO; }
 - (void) showWindowForAppActivation: (NSRect) frame { _mapped = YES; }
 - (void) hideWindowForAppDeactivation: (NSRect) frame { _mapped = NO; }

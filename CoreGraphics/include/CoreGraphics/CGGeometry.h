@@ -57,6 +57,12 @@ static inline CGSize CGSizeMake(CGFloat x, CGFloat y) {
     return result;
 }
 
+/* CGVector itself is declared by CoreFoundation's CFCGTypes.h. */
+static inline CGVector CGVectorMake(CGFloat dx, CGFloat dy) {
+    CGVector result = {dx, dy};
+    return result;
+}
+
 COREGRAPHICS_EXPORT bool CGSizeEqualToSize(CGSize a, CGSize b);
 
 COREGRAPHICS_EXPORT CGFloat CGRectGetMinX(CGRect rect);

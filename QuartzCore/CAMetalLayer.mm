@@ -27,6 +27,8 @@
 #import <Metal/MTLDeviceInternal.h>
 #import <QuartzCore/CALayerContext.h>
 #import <CoreGraphics/CGColorSpace.h>
+#import <CoreGraphics/CGDirectDisplay.h>
+#import <QuartzCore/CABase.h>
 #import <Metal/stubs.h>
 
 #import <Metal/MTLDeviceInternal.h>
@@ -222,8 +224,14 @@ static const char kCAMetalLayerInternalKey = 0;
 	return nil;
 }
 
+// As for any layer, a delegate that implements -displayLayer: does the whole job of -display.
 - (void)display
 {
+	id delegate = [self delegate];
+	if ([delegate respondsToSelector:@selector(displayLayer:)]) {
+		[delegate displayLayer:self];
+		return;
+	}
 	if ([self class] != [CAMetalLayerInternal class]) {
 		[[self _metalInternal] display];
 	} else {
@@ -609,6 +617,17 @@ static BOOL forcesOpenGLPresentation(void) {
 
 #endif
 
+static CFTimeInterval displayFrameInterval(void) {
+	double rate = 0;
+	CGDisplayModeRef mode = CGDisplayCopyDisplayMode(CGMainDisplayID());
+
+	if (mode != NULL) {
+		rate = CGDisplayModeGetRefreshRate(mode);
+		CGDisplayModeRelease(mode);
+	}
+	return 1.0 / (rate > 0 && isfinite(rate) ? rate : 60.0);
+}
+
 @implementation CAMetalLayerInternal
 
 #if DARLING_METAL_ENABLED
@@ -917,6 +936,20 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 						[self releaseDisplayedDrawable];
 						[_drawableCondition lock];
 					}
+					continue;
+				}
+				if (!rendered && _queuedDrawableCount > 0) {
+					// This thread is inside a render pass of the layer's context, which takes no
+					// queued present until it returns: a delegate's -displayLayer: runs in one, and
+					// it may render more than one frame there. The frame being made now supersedes
+					// the oldest queued present, which is reported as dropped. That recycles its
+					// drawable instead of waiting for a pass that only this thread could run.
+					std::shared_ptr<CAMetalDrawableActual> superseded = _drawables[_queuedDrawables[0]];
+					--_queuedDrawableCount;
+					std::copy(_queuedDrawables.begin() + 1, _queuedDrawables.end(), _queuedDrawables.begin());
+					[_drawableCondition unlock];
+					superseded->didDrop();
+					[_drawableCondition lock];
 					continue;
 				}
 			}
@@ -1230,7 +1263,14 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	swapchain->setFramebufferSize(surface.pixelSize.width, surface.pixelSize.height);
 	swapchain->setImageCount(_maximumDrawableCount);
 	swapchain->setFramebufferOnly(_framebufferOnly);
-	swapchain->setDisplaySyncEnabled(_displaySyncEnabled);
+	// Where an in-order present can block for ever (see metalSurfacePresentsCanStall) the swapchain replaces the
+	// queued frame instead, and -nextDrawable keeps to the display's rate.
+	const BOOL stalls = [subwindow respondsToSelector: @selector(metalSurfacePresentsCanStall)] &&
+	                    [(id<CAMetalLayerSurfaceProvider>)subwindow metalSurfacePresentsCanStall];
+	swapchain->setDisplaySyncEnabled(stalls ? false : _displaySyncEnabled);
+	[_drawableCondition lock];
+	_swapchainFrameInterval = stalls && _displaySyncEnabled ? displayFrameInterval() : 0;
+	[_drawableCondition unlock];
 	// Also covers a metadata-only change on a swapchain that was not recreated here.
 	swapchain->setHdrMetadata(hdrMetadata);
 
@@ -1271,7 +1311,19 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	}
 	++_swapchainOutstanding;
 	NSUInteger drawableID = _nextSwapchainDrawableID++;
+
+	CFTimeInterval delay = 0;
+	if (_swapchainFrameInterval > 0) {
+		const CFTimeInterval now = CACurrentMediaTime();
+		const CFTimeInterval due = std::max(_swapchainNextFrameTime, now);
+		delay = due - now;
+		_swapchainNextFrameTime = due + _swapchainFrameInterval;
+	}
 	[_drawableCondition unlock];
+
+	if (delay > 0) {
+		[NSThread sleepForTimeInterval: delay];
+	}
 
 	std::shared_ptr<IndiumKit::Drawable> drawable;
 
@@ -1341,11 +1393,9 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 		overflowed->didDrop();
 	}
 
-	// we now need to schedule a render
-	//
-	// FIXME: once we fix up CALayer and make it more featureful, this needs to change to `self.needsDisplay = YES` or equivalently `[self setNeedsDisplay: YES]`
-	// right now, CALayer is missing all the needs-display logic (which is currently in NSView)
-	[self display];
+	// Get the presented drawable composited. Not through -display: presenting
+	// does not ask the delegate to display the layer again.
+	[self _startContextTimer];
 }
 
 // Reports the drawable shown by the last composited present as presented, which
@@ -1718,10 +1768,15 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 
 // A Metal layer's content is whatever the app last rendered through -nextDrawable,
 // so -drawInContext: has nothing to draw and rasterising it would only produce
-// a blank bitmap, which the contents path would then upload over _tex.
+// a blank bitmap, which the contents path would then upload over _tex. A delegate
+// that implements -displayLayer: is asked to display the layer, as for any layer.
 - (void)display
 {
-	[self _startContextTimer];
+	id delegate = [self delegate];
+	if ([delegate respondsToSelector:@selector(displayLayer:)])
+		[delegate displayLayer:self];
+	else
+		[self _startContextTimer];
 }
 
 //

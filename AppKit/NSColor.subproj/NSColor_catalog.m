@@ -18,6 +18,9 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSColor_CGColor.h>
+#import <Foundation/NSLock.h>
+#import <Foundation/NSNull.h>
+#include <pthread.h>
 #import <AppKit/NSColor_catalog.h>
 #import <AppKit/NSDisplay.h>
 #import <AppKit/NSGraphics.h>
@@ -32,6 +35,56 @@ void NSColorSetCatalogColor(NSColorListName catalogName, NSColorName colorName,
 NSColor *NSColorGetCatalogColor(NSColorListName catalogName,
                                 NSColorName colorName);
 void NSColorInitializeDynamicSystemColors(void);
+
+@interface NSColor_catalog ()
+- initWithCatalogName: (NSColorListName) catalogName
+            colorName: (NSColorName) colorName
+                color: (NSColor *) color;
+@end
+
+// QUIRK: the colors of the System catalog (+controlTextColor, +textColor, +windowBackgroundColor, ... and
+// +colorWithCatalogName:@"System" colorName:...) are shared instances that live as long as the process: every call
+// for a name answers the same object, and an application may keep one without retaining it, as it may keep the named
+// constant colors (NSColor.m). Not documented. Evidence: black-box observation (tier 2) on macOS 26.7.3 (x86_64)
+// and macOS 27.3 (arm64): tests/appkit-color-system-catalog-shared.m passes there, so each call for a name answers
+// the same object, the catalog lookup answers that object too, and objects kept without a retain stay usable after
+// the autorelease pools drain.
+// Test: tests/appkit-color-system-catalog-shared.m
+// A shared color stands for the catalog's entry: when the System color list replaces the color of a name, the next
+// call answers a new shared color, and the old one stays alive for whoever kept it.
+static NSMutableDictionary *systemCatalogColors;
+static NSMutableDictionary *systemCatalogSources;
+static NSMutableArray *retiredSystemCatalogColors;
+static NSLock *systemCatalogLock;
+static pthread_once_t systemCatalogOnce = PTHREAD_ONCE_INIT;
+
+static void systemCatalogSetUp(void) {
+    systemCatalogColors = [[NSMutableDictionary alloc] init];
+    systemCatalogSources = [[NSMutableDictionary alloc] init];
+    retiredSystemCatalogColors = [[NSMutableArray alloc] init];
+    systemCatalogLock = [[NSLock alloc] init];
+}
+
+// The shared System catalog color of the name, which stands for color. The display's colors are the same for a
+// name for the life of the process (the display makes a new object for each lookup); a color of the System color
+// list is the same entry while the list keeps that object.
+static NSColor *sharedSystemCatalogColor(NSColorName colorName, NSColor *color, BOOL fromDisplay) {
+    pthread_once(&systemCatalogOnce, systemCatalogSetUp);
+    [systemCatalogLock lock];
+    NSColor *shared = [systemCatalogColors objectForKey: colorName];
+    id source = fromDisplay ? (id) [NSNull null] : (id) color;
+    if (shared == nil || [systemCatalogSources objectForKey: colorName] != source) {
+        if (shared != nil)
+            [retiredSystemCatalogColors addObject: shared];
+        shared = [[NSColor_catalog alloc] initWithCatalogName: @"System" colorName: colorName color: color];
+        [systemCatalogColors setObject: shared forKey: colorName];
+        [systemCatalogSources setObject: source forKey: colorName];
+        [shared release];
+    }
+    [[shared retain] autorelease];
+    [systemCatalogLock unlock];
+    return shared;
+}
 
 @implementation NSColor_catalog
 
@@ -86,11 +139,15 @@ void NSColorInitializeDynamicSystemColors(void);
     // The display's own colors come first, then the ones registered through
     // +colorWithCatalogName:colorName:color:. A name in neither has no color.
     NSColor *color = [[NSDisplay currentDisplay] colorWithName: colorName];
+    BOOL fromDisplay = color != nil;
 
     if (color == nil)
         color = NSColorGetCatalogColor(catalogName, colorName);
     if (color == nil)
         return nil;
+
+    if ([catalogName isEqualToString: @"System"])
+        return sharedSystemCatalogColor(colorName, color, fromDisplay);
 
     return [[[self alloc] initWithCatalogName: catalogName
                                     colorName: colorName

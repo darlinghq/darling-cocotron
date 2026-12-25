@@ -48,8 +48,42 @@ CGPDFPageRef CGPDFDocumentGetPage(CGPDFDocumentRef self, size_t pageNumber) {
     return (CGPDFPageRef)[self pageAtNumber: pageNumber];
 }
 
+// The deprecated per-page accessors of the document. Observed on Mac OS X 10.14.4 (i386): a page the document does not
+// have (0 or past the last) has a null media box and a rotation angle of 0.
+CGRect CGPDFDocumentGetMediaBox(CGPDFDocumentRef self, int pageNumber) {
+    CGPDFPageRef page = pageNumber > 0 ? CGPDFDocumentGetPage(self, (size_t) pageNumber) : NULL;
+
+    return page ? CGPDFPageGetBoxRect(page, kCGPDFMediaBox) : CGRectNull;
+}
+
+int CGPDFDocumentGetRotationAngle(CGPDFDocumentRef self, int pageNumber) {
+    CGPDFPageRef page = pageNumber > 0 ? CGPDFDocumentGetPage(self, (size_t) pageNumber) : NULL;
+
+    return page ? CGPDFPageGetRotationAngle(page) : 0;
+}
+
 CGPDFDictionaryRef CGPDFDocumentGetInfo(CGPDFDocumentRef self) {
     return (CGPDFDictionaryRef)[(O2PDFDocument *)self infoDictionary];
+}
+
+// The catalog and the file identifier are what the trailer's Root and ID name, owned by the document.
+// Both are given for a locked document too.
+// QUIRK: NULL for an ID that is absent or not an array. An array is returned as it is: measured for an empty one
+// and for one or two strings, assumed for other contents.
+// Evidence: black-box observation through the public API on macOS 26.7.3 (tier 2).
+// Test: tests/coregraphics-pdf-catalog-and-id.c
+// GUESS: NULL for a NULL document and for a Root that is absent or not a dictionary (macOS 26.7.3 does not open
+// such a file).
+CGPDFDictionaryRef CGPDFDocumentGetCatalog(CGPDFDocumentRef document) {
+    return (CGPDFDictionaryRef)[(O2PDFDocument *)document catalog];
+}
+
+CGPDFArrayRef CGPDFDocumentGetID(CGPDFDocumentRef document) {
+    O2PDFArray *identifier;
+
+    if (![[[(O2PDFDocument *)document xref] trailer] getArrayForKey: "ID" value: &identifier])
+        return NULL;
+    return (CGPDFArrayRef)identifier;
 }
 
 // Reads the /Outlines tree of the catalog: NULL when the catalog has none (observed on macOS 26.7.3 and
@@ -116,10 +150,18 @@ bool CGPDFDocumentIsEncrypted(CGPDFDocumentRef self) {
     return [(O2PDFDocument *)self encryptDictionary] != nil;
 }
 
-// Onyx2D does not implement PDF decryption (there is no CGPDFDocumentUnlockWithPassword),
-// so an encrypted document can never be unlocked here: only an unencrypted one is.
+// Onyx2D does not implement PDF decryption, so an encrypted document can never be unlocked here: only
+// an unencrypted one is.
 bool CGPDFDocumentIsUnlocked(CGPDFDocumentRef self) {
     return !CGPDFDocumentIsEncrypted(self);
+}
+
+// No password unlocks an encrypted document, also a right one, so that the caller does not take the
+// still encrypted content for readable.
+// An unencrypted document is unlocked whatever the password, NULL included (macOS 26.7.3 agrees). A NULL
+// password on a locked document crashes there; here it is false. GUESS: false for a NULL document.
+bool CGPDFDocumentUnlockWithPassword(CGPDFDocumentRef document, const char *password) {
+    return document != NULL && CGPDFDocumentIsUnlocked(document);
 }
 
 bool CGPDFDocumentAllowsCopying(CGPDFDocumentRef self) {
