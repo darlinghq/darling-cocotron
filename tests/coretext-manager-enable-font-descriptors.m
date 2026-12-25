@@ -1,3 +1,4 @@
+// CFLAGS: -framework CoreText -framework Foundation -framework CoreGraphics
 /* CTFontManagerEnableFontDescriptors, as measured on macOS 26.7.3: disabling an installed font changes nothing
  * visible; a font registered for the process has no scope while disabled and its name finds the installed copy;
  * enabling restores it. Empty and NULL arrays return. */

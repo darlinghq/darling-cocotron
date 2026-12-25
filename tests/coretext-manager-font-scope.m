@@ -1,3 +1,4 @@
+// CFLAGS: -framework CoreText -framework Foundation
 /* CTFontManagerGetScopeForURL answers, as measured on macOS 26.7.3: none for a file that is not installed or
  * registered, the registration's scope while registered (also once the file is deleted), user for an installed
  * font. Registering with scope none fails with -50. */
