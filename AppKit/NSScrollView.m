@@ -406,10 +406,14 @@ static Class _rulerViewClass = nil;
         NS_EXTRA(NSScrollView, self)->_verticalPageScroll = 10.0;
         NS_EXTRA(NSScrollView, self)->_horizontalLineScroll = 10.0;
         NS_EXTRA(NSScrollView, self)->_verticalLineScroll = 10.0;
-        id scrollAmts = [keyed decodeObjectForKey: @"NSScrollAmts"];
-        if ([scrollAmts isKindOfClass: [NSData class]] &&
-            [scrollAmts length] == 4 * sizeof(NSSwappedFloat)) {
-            NSSwappedFloat *amts = (NSSwappedFloat *) [scrollAmts bytes];
+        // Four floats as bytes, stored inline in the archive (not an object).
+        NSUInteger amountsLength = 0;
+        const uint8_t *amountBytes =
+                [keyed decodeBytesForKey: @"NSScrollAmts"
+                          returnedLength: &amountsLength];
+        if (amountsLength == 4 * sizeof(NSSwappedFloat)) {
+            NSSwappedFloat amts[4];
+            memcpy(amts, amountBytes, sizeof(amts));
             NS_EXTRA(NSScrollView, self)->_horizontalPageScroll = NSSwapBigFloatToHost(amts[0]);
             NS_EXTRA(NSScrollView, self)->_verticalPageScroll = NSSwapBigFloatToHost(amts[1]);
             NS_EXTRA(NSScrollView, self)->_horizontalLineScroll = NSSwapBigFloatToHost(amts[2]);
