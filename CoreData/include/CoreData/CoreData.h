@@ -3,9 +3,12 @@
 #import <CoreData/NSAtomicStoreCacheNode.h>
 #import <CoreData/NSAttributeDescription.h>
 #import <CoreData/NSBatchDeleteRequest.h>
+#import <CoreData/NSBatchInsertRequest.h>
 #import <CoreData/NSBatchUpdateRequest.h>
 #import <CoreData/NSEntityDescription.h>
 #import <CoreData/NSEntityMapping.h>
+#import <CoreData/NSExpressionDescription.h>
+#import <CoreData/NSFetchIndexDescription.h>
 #import <CoreData/NSFetchRequest.h>
 #import <CoreData/NSFetchRequestExpression.h>
 #import <CoreData/NSFetchedPropertyDescription.h>

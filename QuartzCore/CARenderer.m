@@ -40,6 +40,7 @@
 @end
 
 NSString *const kCARendererColorSpace = @"kCARendererColorSpace";
+NSString *const kCARendererMetalCommandQueue = @"kCARendererMetalCommandQueue";
 
 // The order of the positions of sublayers (NSNumbers) by depth; the context is the depths. The array position is the
 // tie-break.
