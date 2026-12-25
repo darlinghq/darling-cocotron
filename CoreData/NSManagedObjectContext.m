@@ -313,6 +313,7 @@ static BOOL sameChanges(NSMapTable *before, NSMapTable *after) {
 
 @interface NSManagedObject (DarlingInsert)
 - (void) _wasInsertedInto: (NSManagedObjectContext *) context;
+- (void) _becomeNewAgain;
 @end
 
 @implementation NSManagedObjectContext
@@ -1455,7 +1456,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
 
 // The undo and redo of insertions and deletions (see -undo). Undoing an insertion forgets the
 // object as a rollback does for it, redoing it inserts the object again; undoing a deletion makes
-// the object a registered object again, redoing it deletes it. Each records the inverse with the
+// the object a registered object again (a saved deletion: inserts it again), redoing it deletes it. Each records the inverse with the
 // undo manager, which files it as the redo or the undo according to the manager's state. An
 // object that the context has meanwhile saved or lost is left alone.
 // Records an action with the undo manager. A manager that does not group by event and has no open group
@@ -1483,6 +1484,8 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     NSMapRemove(_objectIdToObject, [object objectID]);
     [_insertedObjects removeObject: object];
     [_updatedObjects removeObject: object];
+    // also a deletion that had no undo step: a save must not meet the object again
+    [_deletedObjects removeObject: object];
     [_pendingInserted removeObject: object];
     [_pendingUpdated removeObject: object];
     [object _setInserted: NO updated: NO deleted: NO];
@@ -1510,6 +1513,13 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
         }
         [object _setInserted: [_insertedObjects containsObject: object] updated: NO deleted: NO];
         [self _recomputeHasChanges];
+    } else if ([self objectRegisteredForID: [object objectID]] == nil) {
+        // The deletion was saved: the object is inserted again, with its values and, to keep what refers to it valid,
+        // the ID it had (macOS 26.7.3 reports it as inserted).
+        [object _becomeNewAgain];
+        [_undoManager disableUndoRegistration];
+        [self insertObject: object];
+        [_undoManager enableUndoRegistration];
     } else if ([self objectRegisteredForID: [object objectID]] != object)
         return;
     // else: an earlier step took the deletion back, this one still has to be redone
@@ -1990,6 +2000,9 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
                 if ([inserted containsObject:object] || [_updatedObjects containsObject:object]) [object _didCommit];
             }
             for (NSManagedObject *object in _deletedObjects) {
+                // undoing the deletion registers, and observes, the object again
+                for (NSString *key in [[[object entity] propertiesByName] allKeys])
+                    [object removeObserver: self forKeyPath: key];
                 NSMapRemove(_objectIdToObject, [object objectID]);
                 [_registeredObjects removeObject:object];
             }

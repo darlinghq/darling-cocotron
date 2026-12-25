@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 //
 // Undoing a delete over a SQLite store: before a save it restores what the delete rules cleared, leaves nothing
-// updated and reports the changes, also to a fetched results controller; after a save it points nothing at the deleted row, so later saves and a reopen work. Prints PASS when
+// updated and reports the changes, also to a fetched results controller; after a save it inserts the object again, and the next save stores it (macOS 26.7.3). Prints PASS when
 // everything holds; the exit code is the number of failed checks.
 
 #import <Foundation/Foundation.h>
@@ -106,10 +106,10 @@ int main(void) {
             [context deleteObject: owner];
             CHECK([context save: &error]);
             [undoManager undo];
-            CHECK(cascade || [item valueForKey: @"owner"] == nil);
+            CHECK([item valueForKey: @"owner"] == owner && ![item isDeleted]);
             CHECK([context save: &error]);
             NSManagedObjectContext *reopened = openStore(model, url);
-            CHECK(countOf(reopened, @"Owner") == 0 && countOf(reopened, @"Item") == (cascade ? 0 : 1));
+            CHECK(countOf(reopened, @"Owner") == 1 && countOf(reopened, @"Item") == 1);
             [[NSFileManager defaultManager] removeItemAtPath: path error: NULL];
         }
     }

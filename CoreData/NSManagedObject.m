@@ -505,6 +505,17 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
     }
 }
 
+// A saved deletion that is undone: the row is gone, so every value is to be written again.
+- (void)_becomeNewAgain {
+    NSDictionary *committed = [self _committedValues];
+
+    for (NSString *key in committed)
+        if ([_changedValues objectForKey:key] == nil)
+            [_changedValues setObject:[committed objectForKey:key] forKey:key];
+    [_committedValues release];
+    _committedValues = nil;
+}
+
 - (void)_discardPendingValues {
     [_changedValues removeAllObjects];
     _isInserted = _isUpdated = _isDeleted = NO;

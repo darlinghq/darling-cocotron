@@ -226,16 +226,37 @@ int main(void) {
         step(__LINE__, ^{ [context deleteObject: c]; [a setValue: [NSSet setWithObject: d] forKey: @"items"]; });
         step(__LINE__, ^{ Node *e = insert(@"e"); [c setValue: e forKey: @"owner"]; [e setValue: d forKey: @"pin"]; });
 
-        // after the object a step would point at was deleted and saved
+        // the undo of a saved deletion inserts the object again with every side, and a save stores all of it
+        openStore(NSNullifyDeleteRule);
+        // a one-way reference to the deleted object is not restored, unlike macOS
+        group(^{ [c setValue: nil forKey: @"pin"]; });
         saveAll();
+        NSString *saved = state();
         group(^{ [c setValue: b forKey: @"owner"]; });
         CHECK([context save: NULL]);
+        NSString *moved = state();
         group(^{ [context deleteObject: a]; });
         CHECK([context save: NULL]);
         undo();
+        CHECK([[context insertedObjects] containsObject: a] && [state() isEqual: moved]);
         undo();
-        CHECK([c valueForKey: @"owner"] == nil && [[b valueForKey: @"items"] count] == 0);
+        CHECK([state() isEqual: saved] && ![manager canUndo]);
         CHECK([context save: NULL]);
+        NSPersistentStoreCoordinator *again = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: model(NSNullifyDeleteRule)] autorelease];
+        CHECK([again addPersistentStoreWithType: NSSQLiteStoreType configuration: nil URL: url options: nil error: NULL] != nil);
+        NSManagedObjectContext *reader = queueContext();
+        [reader setPersistentStoreCoordinator: again];
+        NSFetchRequest *all = [NSFetchRequest fetchRequestWithEntityName: @"Node"];
+        [all setSortDescriptors: @[[NSSortDescriptor sortDescriptorWithKey: @"name" ascending: YES]]];
+        objects = [NSMutableArray arrayWithArray: [reader executeFetchRequest: all error: NULL]];
+        CHECK([objects count] == 4 && [state() isEqual: saved]);
+        objects = [NSMutableArray arrayWithObjects: a, b, c, d, nil];
+        // redo deletes it again
+        redo();
+        redo();
+        CHECK([a isDeleted] || [a managedObjectContext] == nil);
+        CHECK([context save: NULL]);
+        CHECK([context countForFetchRequest: [NSFetchRequest fetchRequestWithEntityName: @"Node"] error: NULL] == 3);
 
         // after a refresh that turned the objects back to their saved state (not measured on macOS)
         saveAll();
