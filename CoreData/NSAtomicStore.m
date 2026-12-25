@@ -123,6 +123,29 @@
 - (void) willRemoveCacheNodes: (NSSet *) cacheNodes {
 }
 
+// What the store has of one object, so that a failed save can put it back: nothing, or its node and the node's values.
+- (id) _stateOfObjectID: (NSManagedObjectID *) objectID {
+    NSAtomicStoreCacheNode *node = [self cacheNodeForObjectID: objectID];
+    if (node == nil || ![_cacheNodes containsObject: node])
+        return [NSArray array];
+    return [NSArray arrayWithObjects: node, [NSMutableDictionary dictionaryWithDictionary: [node propertyCache]], nil];
+}
+
+- (void) _restoreState: (id) state ofObjectID: (NSManagedObjectID *) objectID {
+    if ([state count] == 0) {
+        NSAtomicStoreCacheNode *node = [self cacheNodeForObjectID: objectID];
+        if (node != nil && [_cacheNodes containsObject: node]) {
+            [self willRemoveCacheNodes: [NSSet setWithObject: node]];
+            [_cacheNodes removeObject: node];
+        }
+        [_objectIDToCacheNode removeObjectForKey: objectID];
+        return;
+    }
+    NSAtomicStoreCacheNode *node = [state objectAtIndex: 0];
+    [node setPropertyCache: [state objectAtIndex: 1]];
+    [self addCacheNodes: [NSSet setWithObject: node]];
+}
+
 // The path component an object ID of this store has in its URI representation, and the way back.
 // Stores that number their objects with integers show them as p<N>.
 - (NSString *) _URIComponentForReferenceObject: (id) reference {

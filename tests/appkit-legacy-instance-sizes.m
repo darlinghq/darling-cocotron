@@ -81,6 +81,11 @@ static const struct {
     {"NSMatrix", 0xb0},
     {"NSSplitView", 0x54},
     {"NSTableColumn", 0x28},
+    {"NSStatusItem", 0x2c},
+    {"NSStatusBarButton", 0x60},
+    {"NSPathControlItem", 0x8},
+    {"NSWindowTabGroup", 0x8},
+    {"NSMediaLibraryBrowserController", 0x8},
 };
 
 // ivars kept at Apple's offsets (Mac OS X 10.14.4 i386 ivar_getOffset of the

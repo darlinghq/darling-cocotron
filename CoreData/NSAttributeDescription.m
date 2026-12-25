@@ -22,6 +22,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import "NSPropertyDescription-Private.h"
 
+// The bits of NSFlagsKey in compiled models.
+enum {
+    NSAttributeExternalStorageFlag = 4,
+    NSAttributePreservesValueFlag = 16,
+};
+
 @implementation NSAttributeDescription
 
 - init {
@@ -45,6 +51,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _defaultValue = [[coder decodeObjectForKey: @"NSDefaultValue"] retain];
     _valueTransformerName =
             [[coder decodeObjectForKey: @"NSValueTransformerName"] retain];
+    NSInteger flags = [coder decodeIntegerForKey: @"NSFlagsKey"];
+    _allowsExternalBinaryDataStorage = (flags & NSAttributeExternalStorageFlag) != 0;
+    _preservesValueInHistoryOnDeletion = (flags & NSAttributePreservesValueFlag) != 0;
+    _allowsCloudEncryption = [coder decodeBoolForKey: @"NSAllowsCloudEncryption"];
 
     return self;
 }
@@ -55,12 +65,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [coder encodeObject: _valueClassName forKey: @"NSAttributeValueClassName"];
     [coder encodeObject: _defaultValue forKey: @"NSDefaultValue"];
     [coder encodeObject: _valueTransformerName forKey: @"NSValueTransformerName"];
+    [coder encodeInteger: (_allowsExternalBinaryDataStorage ? NSAttributeExternalStorageFlag : 0)
+            | (_preservesValueInHistoryOnDeletion ? NSAttributePreservesValueFlag : 0) forKey: @"NSFlagsKey"];
+    if (_allowsCloudEncryption)
+        [coder encodeBool: YES forKey: @"NSAllowsCloudEncryption"];
 }
 
 - copyWithZone: (NSZone *) zone {
     NSAttributeDescription *copy = [super copyWithZone: zone];
     if (copy) {
         copy->_attributeType = _attributeType;
+        copy->_allowsExternalBinaryDataStorage = _allowsExternalBinaryDataStorage;
+        copy->_allowsCloudEncryption = _allowsCloudEncryption;
+        copy->_preservesValueInHistoryOnDeletion = _preservesValueInHistoryOnDeletion;
         copy->_valueClassName = [_valueClassName copyWithZone: zone];
         copy->_defaultValue =
                 [_defaultValue respondsToSelector: @selector(copyWithZone:)]
@@ -69,6 +86,24 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         copy->_valueTransformerName = [_valueTransformerName copyWithZone: zone];
     }
     return copy;
+}
+
+- (void)_takeValuesFrom:(NSPropertyDescription *)property {
+    [super _takeValuesFrom: property];
+    NSAttributeDescription *source = (NSAttributeDescription *) property;
+    _attributeType = source->_attributeType;
+    [source->_valueClassName retain];
+    [_valueClassName release];
+    _valueClassName = source->_valueClassName;
+    [source->_defaultValue retain];
+    [_defaultValue release];
+    _defaultValue = source->_defaultValue;
+    [source->_valueTransformerName retain];
+    [_valueTransformerName release];
+    _valueTransformerName = source->_valueTransformerName;
+    _allowsExternalBinaryDataStorage = source->_allowsExternalBinaryDataStorage;
+    _allowsCloudEncryption = source->_allowsCloudEncryption;
+    _preservesValueInHistoryOnDeletion = source->_preservesValueInHistoryOnDeletion;
 }
 
 - (void) dealloc {
@@ -127,6 +162,33 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     value = [value copy];
     [_valueClassName release];
     _valueClassName = value;
+}
+
+- (BOOL) allowsExternalBinaryDataStorage {
+    return _allowsExternalBinaryDataStorage;
+}
+
+- (void) setAllowsExternalBinaryDataStorage: (BOOL) value {
+    [self _checkMutable];
+    _allowsExternalBinaryDataStorage = value;
+}
+
+- (BOOL) allowsCloudEncryption {
+    return _allowsCloudEncryption;
+}
+
+- (void) setAllowsCloudEncryption: (BOOL) value {
+    [self _checkMutable];
+    _allowsCloudEncryption = value;
+}
+
+- (BOOL) preservesValueInHistoryOnDeletion {
+    return _preservesValueInHistoryOnDeletion;
+}
+
+- (void) setPreservesValueInHistoryOnDeletion: (BOOL) value {
+    [self _checkMutable];
+    _preservesValueInHistoryOnDeletion = value;
 }
 
 @end

@@ -13,11 +13,15 @@
 static int failures;
 #define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
 
-@interface Tracker : NSObject <NSFetchedResultsControllerDelegate>
+@interface Tracker : NSObject <NSFetchedResultsControllerDelegate> {
+    // i386 does not synthesize them by itself
+    int _willChange, _didChange, _inserts, _deletes, _updates;
+}
 @property (nonatomic) int willChange, didChange, inserts, deletes, updates;
 @end
 
 @implementation Tracker
+@synthesize willChange = _willChange, didChange = _didChange, inserts = _inserts, deletes = _deletes, updates = _updates;
 - (void)controllerWillChangeContent:(NSFetchedResultsController *)controller { self.willChange++; }
 - (void)controllerDidChangeContent:(NSFetchedResultsController *)controller { self.didChange++; }
 - (void)controller:(NSFetchedResultsController *)controller didChangeObject:(id)object atIndexPath:(NSIndexPath *)indexPath
