@@ -378,6 +378,7 @@ bool WaylandCheckOpcodes(void) {
             {&zwlr_layer_surface_v1_interface, false, WP_LAYER_SURFACE_SET_SIZE, "set_size"},
             {&zwlr_layer_surface_v1_interface, false, WP_LAYER_SURFACE_SET_ANCHOR, "set_anchor"},
             {&zwlr_layer_surface_v1_interface, false, WP_LAYER_SURFACE_SET_EXCLUSIVE_ZONE, "set_exclusive_zone"},
+            {&zwlr_layer_surface_v1_interface, false, WP_LAYER_SURFACE_SET_MARGIN, "set_margin"},
             {&zwlr_layer_surface_v1_interface, false, WP_LAYER_SURFACE_SET_KEYBOARD_INTERACTIVITY, "set_keyboard_interactivity"},
             {&zwlr_layer_surface_v1_interface, false, WP_LAYER_SURFACE_GET_POPUP, "get_popup"},
             {&zwlr_layer_surface_v1_interface, false, WP_LAYER_SURFACE_ACK_CONFIGURE, "ack_configure"},
