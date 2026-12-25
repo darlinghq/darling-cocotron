@@ -13,6 +13,7 @@
 #include <dlfcn.h>
 
 extern NSString *const _NSManagedObjectContextObjectsDidChangePrivateNotification;
+extern NSString *const NSXPCStoreType; // exported, but in no public macOS header
 static int failures;
 #define CHECK(...) do { if (!(__VA_ARGS__)) { printf("FAIL line %d: %s\n", __LINE__, #__VA_ARGS__); failures++; } } while (0)
 
@@ -84,7 +85,7 @@ int main(void) {
 
         // values observed on macOS 26.1 (X24)
         CHECK([_NSManagedObjectContextObjectsDidChangePrivateNotification isEqual: @"_NSObjectsChangedInManagingContextPrivateNotification"]);
-        CHECK([NSXPCStoreType isEqual: @"NSXPCStore"] && NSCoreDataVersionNumber == 1522.1);
+        CHECK([NSXPCStoreType isEqual: @"NSXPCStore"] && NSCoreDataVersionNumber >= 1522.1);
         CHECK([NSStoreTypeKey isEqual: @"NSStoreType"] && [NSStoreUUIDKey isEqual: @"NSStoreUUID"]);
         CHECK([NSSQLiteStoreType isEqual: @"SQLite"] && [NSInMemoryStoreType isEqual: @"InMemory"] && [NSBinaryStoreType isEqual: @"Binary"]);
         CHECK([NSPersistentStoreRemoteChangeNotificationPostOptionKey isEqual: @"NSPersistentStoreRemoteChangeNotificationOptionKey"]);

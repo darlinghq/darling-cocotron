@@ -4,6 +4,7 @@
 #include <unistd.h>
 
 @interface CustomMergePolicy : NSMergePolicy
+- (instancetype)init; // the SDK declares NSMergePolicy's own unavailable
 @end
 
 @implementation CustomMergePolicy
@@ -148,11 +149,6 @@ int main(void) {
             CHECK([created mergeType] == types[i]);
             [created release];
         }
-
-        NSMergePolicy *def = [[NSMergePolicy alloc] init];
-        CHECK(def != nil);
-        CHECK([def mergeType] == NSErrorMergePolicyType);
-        [def release];
 
         CustomMergePolicy *custom = [[CustomMergePolicy alloc] init];
         CHECK(custom != nil);
