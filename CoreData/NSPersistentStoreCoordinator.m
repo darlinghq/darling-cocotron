@@ -27,6 +27,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreData/NSPersistentStoreCoordinator.h>
 #import <Foundation/NSRaise.h>
 #include <errno.h>
+#include <limits.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,8 +38,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #include <dispatch/dispatch.h>
 #endif
 
-NSString *const NSStoreTypeKey = @"NSStoreTypeKey";
-NSString *const NSStoreUUIDKey = @"NSStoreUUIDKey";
+NSString *const NSStoreTypeKey = @"NSStoreType";
+NSString *const NSStoreUUIDKey = @"NSStoreUUID";
 
 NSString *const NSXMLStoreType = @"XML";
 NSString *const NSInMemoryStoreType = @"InMemory";
@@ -537,6 +538,64 @@ static Class storeClassOfType(NSString *storeType, NSError **error) {
     if (storeClass == Nil)
         return NO;
     return [storeClass setMetadata: metadata forPersistentStoreWithURL: url error: error];
+}
+
+static BOOL storeFailure(NSError **error, NSInteger code, NSString *message) {
+    if (error != NULL)
+        *error = [NSError errorWithDomain: NSCocoaErrorDomain code: code
+                                 userInfo: [NSDictionary dictionaryWithObject: message forKey: NSLocalizedDescriptionKey]];
+    return NO;
+}
+
+// Whether two paths lead to one file, however they are spelled.
+static BOOL sameFile(NSString *path, NSString *other) {
+    struct stat first, second;
+
+    return [path isEqualToString: other] ||
+           (stat([path fileSystemRepresentation], &first) == 0 && stat([other fileSystemRepresentation], &second) == 0 &&
+            first.st_dev == second.st_dev && first.st_ino == second.st_ino);
+}
+
+- (BOOL) destroyPersistentStoreAtURL: (NSURL *) url
+                            withType: (NSString *) storeType
+                             options: (NSDictionary *) options
+                               error: (NSError **) error
+{
+    if ([storeType isEqualToString: NSInMemoryStoreType])
+        return YES;
+    NSString *path = [url path];
+    if (![url isFileURL] || [path length] == 0)
+        return storeFailure(error, NSFileWriteInvalidFileNameError, @"A persistent store to destroy needs a file URL.");
+
+    // Through a symbolic link the store is the file it leads to, and SQLite keeps its other files beside that one.
+    char resolved[PATH_MAX];
+    NSString *real = realpath([path fileSystemRepresentation], resolved) != NULL ? [NSString stringWithUTF8String: resolved] : path;
+    NSArray *suffixes = [storeType isEqualToString: NSSQLiteStoreType]
+            ? [NSArray arrayWithObjects: @"", @"-journal", @"-wal", @"-shm", nil]
+            : [NSArray arrayWithObject: @""];
+    // None of the store types is directory based: a directory here is not the store's file.
+    for (NSString *suffix in suffixes) {
+        struct stat status;
+        if (stat([[real stringByAppendingString: suffix] fileSystemRepresentation], &status) == 0 && S_ISDIR(status.st_mode))
+            return storeFailure(error, NSFileWriteUnknownError,
+                    [NSString stringWithFormat: @"%@ is a directory, not the file of a %@ store.", path, storeType]);
+    }
+
+    for (NSPersistentStore *store in [[_stores copy] autorelease])
+        if ([[store URL] isFileURL] && sameFile([[store URL] path], path) && ![self removePersistentStore: store error: error])
+            return NO;
+
+    NSMutableArray *files = [NSMutableArray array];
+    for (NSString *suffix in suffixes)
+        [files addObject: [real stringByAppendingString: suffix]];
+    struct stat status;
+    if (lstat([path fileSystemRepresentation], &status) == 0 && S_ISLNK(status.st_mode))
+        [files addObject: path];
+    for (NSString *file in files)
+        if (unlink([file fileSystemRepresentation]) != 0 && errno != ENOENT)
+            return storeFailure(error, NSFileWriteUnknownError,
+                    [NSString stringWithFormat: @"Could not remove %@: %s.", file, strerror(errno)]);
+    return YES;
 }
 
 - (NSPersistentStore *) _persistentStoreWithIdentifier: (NSString *) identifier

@@ -2028,47 +2028,6 @@ static NSDictionary *modeWithFramebufferDepth(CGDirectDisplayID display, NSDicti
 
 static void presentFramebuffer(CFRunLoopTimerRef timer, void *info);
 
-static void releaseImageBytes(void *info, const void *data, size_t size) {
-    free((void *) data);
-}
-
-// The part of the backing (BGRA rows `width` pixels wide) in `rect`, as an image of its own, each pixel a square of scale by
-// scale pixels (nearest neighbour).
-static CGImageRef framebufferCreateImage(const uint8_t *backing, size_t width, CGRect rect, unsigned scale) {
-    size_t w = (size_t) rect.size.width, h = (size_t) rect.size.height, x = (size_t) rect.origin.x, y = (size_t) rect.origin.y;
-    size_t sw = w * scale, sh = h * scale;
-    uint8_t *bytes = malloc(sw * 4 * sh);
-    if (bytes == NULL)
-        return NULL;
-    for (size_t row = 0; row < h; row++) {
-        const uint32_t *from = (const uint32_t *) (backing + ((y + row) * width + x) * 4);
-        uint32_t *to = (uint32_t *) (bytes + row * scale * sw * 4);
-        if (scale == 1) {
-            memcpy(to, from, w * 4);
-            continue;
-        }
-        for (size_t col = 0; col < w; col++)
-            for (unsigned k = 0; k < scale; k++)
-                to[col * scale + k] = from[col];
-        for (unsigned k = 1; k < scale; k++)
-            memcpy(to + k * sw, to, sw * 4);
-    }
-    w = sw;
-    h = sh;
-    CGDataProviderRef provider = CGDataProviderCreateWithData(NULL, bytes, w * 4 * h, releaseImageBytes);
-    if (provider == NULL) {
-        free(bytes);
-        return NULL;
-    }
-    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    CGImageRef image = CGImageCreate(w, h, 8, 32, w * 4, space, kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst,
-                                     provider, NULL, false, kCGRenderingIntentDefault);
-    CGColorSpaceRelease(space);
-    CGDataProviderRelease(provider);
-    return image;
-}
-
-
 // With the lock held: a count that changes when the block was written into since it was last asked, whatever made the write
 // (the program, the layers above, a host library), so that one who compared the block need not compare it again while the
 // count is the same. 0 when the system cannot tell (memory_written of elfcalls.h), and the block has to be compared.
@@ -2787,27 +2746,35 @@ static BOOL presentFramebufferPass(CGDirectDisplayID display) {
     unsigned scale = 1;
     CGSWindow *screenWindow = copyScreenWindowScaled(NULL, NULL, &scale);
     if (screenWindow != nil) {
-        // The screen in a window (see _CGSDisplaySetScreenWindow) is one retained surface, so give the window a complete image.
-        // A window-system backend may not preserve pixels outside a partial update while the pointer is grabbed for tracking.
+        // The screen in a window (see _CGSDisplaySetScreenWindow) is one retained surface: only what changed is copied into the
+        // window's contents, and the window is presented as a whole, because a window-system backend may not preserve pixels
+        // outside a partial update while the pointer is grabbed for tracking.
         // The framebuffer's own window is not used.
         CGSWindow *own = entry->window;
         entry->window = nil;
         entry->windowShown = NO;
-        CGImageRef image = NULL;
-        if (bottom > top && right > left)
-            image = framebufferCreateImage(backing, width, CGRectMake(0, 0, width, height), scale);
+        NSMutableData *pixels = bottom > top && right > left ? [entry->backing retain] : nil;
         pthread_mutex_unlock(&gFramebufferLock);
         if (own != nil) {
             [own orderWindow: kCGSOrderOut relativeTo: nil];
             [own release];
         }
-        if (image != NULL) {
-            [screenWindow drawImage: image atPoint: CGPointZero];
-            CGImageRelease(image);
+        if (pixels != nil && [screenWindow drawPixels: [pixels bytes]
+                                                width: width
+                                               height: height
+                                                scale: scale
+                                              changed: CGRectMake(left, top, right - left, bottom - top)] != kCGErrorSuccess) {
+            // Not drawn: the next pass gives the window all of it
+            pthread_mutex_lock(&gFramebufferLock);
+            entry = framebufferEntry(display, NO);
+            if (entry != NULL)
+                entry->repaint = YES;
+            pthread_mutex_unlock(&gFramebufferLock);
         }
+        [pixels release];
         [screenWindow release];
         [pool release];
-        return image != NULL;
+        return pixels != nil;
     }
     CGSWindow *window = entry->window;
     // A 1-bit block that nothing was drawn in is a white screen, which is shown (a program that sets the 1-bit screen expects the

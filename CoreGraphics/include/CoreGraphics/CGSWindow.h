@@ -176,6 +176,8 @@ typedef struct {
 	// first row on top, as big as the window. Guarded by @synchronized(self).
 	CGContextRef _contents;
 	CGSize _contentsSize;
+	// The contents hold the picture of the last -drawPixels:width:height:scale:changed: and nothing else was drawn or resized since
+	BOOL _contentsHavePixels;
 	uint32_t _styleFlags;
 	CGWindowLevel _level;
 	CGSToplevelEventProc _toplevelEventProc;
@@ -453,6 +455,11 @@ typedef struct {
 // The image replaces (source copy, not blended with what is there) the part of the contents it
 // covers; origin is the top left corner in the window's coordinates, y down.
 -(CGError) drawImage:(CGImageRef) image atPoint:(CGPoint) origin;
+// Copies a picture of opaque pixels in the layout of the contents (BGRA in memory), rows `width` pixels wide with the top one first, to the
+// top left of the contents, each pixel a square of scale by scale pixels, without the drawing machinery that -drawImage:atPoint: goes
+// through. Only `changed` (in pixels of the picture) differs from what was drawn this way before and is copied, unless the contents are new;
+// the whole window is presented.
+-(CGError) drawPixels:(const uint32_t *) pixels width:(size_t) width height:(size_t) height scale:(unsigned) scale changed:(CGRect) changed;
 // A snapshot of the contents, or NULL while nothing was drawn. The caller releases it.
 -(CGImageRef) copyContentsImage;
 // The backends show the contents: called after the part of the contents in rect has changed, and by

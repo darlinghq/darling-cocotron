@@ -29,11 +29,46 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         NSInvalidAbstractInvocation();
         return nil;
     }
-    return [super init];
+    if ((self = [super init]) != nil)
+        _optional = YES;   // the documented default of isOptional
+    return self;
+}
+
+- (BOOL) _optionalWasSet {
+    return _optionalWasSet;
 }
 
 - (void)_setEntity:(NSEntityDescription *)entity {
     _entity = entity;
+}
+
+- (void)_takeValuesFrom:(NSPropertyDescription *)source {
+    if (source->_lineage == nil)
+        source->_lineage = [[NSObject alloc] init];
+    [source->_lineage retain];
+    [_lineage release];
+    _lineage = source->_lineage;
+    _optional = source->_optional;
+    _optionalWasSet = source->_optionalWasSet;
+    _transient = source->_transient;
+    _indexed = source->_indexed;
+    _indexedBySpotlight = source->_indexedBySpotlight;
+    _storedInExternalRecord = source->_storedInExternalRecord;
+    [source->_renamingIdentifier retain];
+    [_renamingIdentifier release];
+    _renamingIdentifier = source->_renamingIdentifier;
+    [source->_versionHashModifier retain];
+    [_versionHashModifier release];
+    _versionHashModifier = source->_versionHashModifier;
+    [source->_userInfo retain];
+    [_userInfo release];
+    _userInfo = source->_userInfo;
+    [source->_validationPredicates retain];
+    [_validationPredicates release];
+    _validationPredicates = source->_validationPredicates;
+    [source->_validationWarnings retain];
+    [_validationWarnings release];
+    _validationWarnings = source->_validationWarnings;
 }
 
 - (void)_checkMutable {
@@ -42,7 +77,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void)dealloc {
+    [_lineage release];
     [_propertyName release];
+    [_renamingIdentifier release];
+    [_versionHashModifier release];
     [_userInfo release];
     [_validationPredicates release];
     [_validationWarnings release];
@@ -58,7 +96,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _entity = [coder decodeObjectForKey: @"NSEntity"];
     _propertyName = [[coder decodeObjectForKey: @"NSPropertyName"] copy];
     _optional = [coder decodeBoolForKey: @"NSIsOptional"];
+    _optionalWasSet = YES;
     _transient = [coder decodeBoolForKey: @"NSIsTransient"];
+    // momc records the property's name here also where no renaming identifier was given
+    NSString *renaming = [coder decodeObjectForKey: @"NSRenamingIdentifier"];
+    if (![renaming isEqual: _propertyName])
+        _renamingIdentifier = [renaming copy];
+    _versionHashModifier = [[coder decodeObjectForKey: @"NSVersionHashModifier"] copy];
+    // macOS also makes a fetch index of an indexed property; here the flag alone records it
+    _indexed = [coder decodeBoolForKey: @"NSIsIndexed"];
+    _indexedBySpotlight = [coder decodeBoolForKey: @"NSIndexedBySpotlight"];
+    _storedInExternalRecord = [coder decodeBoolForKey: @"NSIsStoredInTruth"];
 
     return self;
 }
@@ -75,17 +123,30 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [coder encodeObject: _propertyName forKey: @"NSPropertyName"];
     [coder encodeBool: _optional forKey: @"NSIsOptional"];
     [coder encodeBool: _transient forKey: @"NSIsTransient"];
+    [coder encodeObject: [self renamingIdentifier] forKey: @"NSRenamingIdentifier"];
+    [coder encodeObject: _versionHashModifier forKey: @"NSVersionHashModifier"];
+    // as on macOS, absent when NO
+    if (_indexed)
+        [coder encodeBool: YES forKey: @"NSIsIndexed"];
+    if (_indexedBySpotlight)
+        [coder encodeBool: YES forKey: @"NSIndexedBySpotlight"];
+    if (_storedInExternalRecord)
+        [coder encodeBool: YES forKey: @"NSIsStoredInTruth"];
 }
 
 - (BOOL) isEqual: (id) object {
     if (![object isKindOfClass: [NSPropertyDescription class]])
         return NO;
     NSPropertyDescription *property = (NSPropertyDescription *) object;
-    if ((_entity == [property entity]) &&
-        [_propertyName isEqualToString: [property name]])
-        return YES;
-    else
+    if (![_propertyName isEqualToString: [property name]])
         return NO;
+    // As on macOS, the copy a sub-entity holds equals the property it was copied from. Neither entity is read: a
+    // property may outlive the entities.
+    return _entity == property->_entity || (_lineage != nil && _lineage == property->_lineage);
+}
+
+- (NSUInteger) hash {
+    return [_propertyName hash];
 }
 
 - (id) copyWithZone: (NSZone *) zone {
@@ -94,7 +155,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         copy->_entity = nil;
         copy->_propertyName = [_propertyName copyWithZone: zone];
         copy->_optional = _optional;
+        copy->_optionalWasSet = _optionalWasSet;
         copy->_transient = _transient;
+        copy->_renamingIdentifier = [_renamingIdentifier copyWithZone: zone];
+        copy->_versionHashModifier = [_versionHashModifier copyWithZone: zone];
+        copy->_indexed = _indexed;
+        copy->_indexedBySpotlight = _indexedBySpotlight;
+        copy->_storedInExternalRecord = _storedInExternalRecord;
         copy->_userInfo = [_userInfo copyWithZone: zone];
         copy->_validationPredicates = [_validationPredicates copyWithZone: zone];
         copy->_validationWarnings = [_validationWarnings copyWithZone: zone];
@@ -116,6 +183,56 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (BOOL) isTransient {
     return _transient;
+}
+
+// As on macOS, the own name where none was set, so it follows a rename.
+- (NSString *) renamingIdentifier {
+    return _renamingIdentifier ?: _propertyName;
+}
+
+- (NSString *) versionHashModifier {
+    return _versionHashModifier;
+}
+
+- (BOOL) isIndexed {
+    return _indexed;
+}
+
+- (BOOL) isIndexedBySpotlight {
+    return _indexedBySpotlight;
+}
+
+- (BOOL) isStoredInExternalRecord {
+    return _storedInExternalRecord;
+}
+
+- (void) setRenamingIdentifier: (NSString *) value {
+    [self _checkMutable];
+    value = [value copy];
+    [_renamingIdentifier release];
+    _renamingIdentifier = value;
+}
+
+- (void) setVersionHashModifier: (NSString *) value {
+    [self _checkMutable];
+    value = [value copy];
+    [_versionHashModifier release];
+    _versionHashModifier = value;
+}
+
+- (void) setIndexed: (BOOL) value {
+    [self _checkMutable];
+    _indexed = value;
+}
+
+- (void) setIndexedBySpotlight: (BOOL) value {
+    [self _checkMutable];
+    _indexedBySpotlight = value;
+}
+
+- (void) setStoredInExternalRecord: (BOOL) value {
+    [self _checkMutable];
+    _storedInExternalRecord = value;
 }
 
 // Observed on macOS 10.14.4 and 26.7.3 (black-box, tier 2): a new property has an empty user info
@@ -151,6 +268,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) setOptional: (BOOL) value {
     [self _checkMutable];
     _optional = value;
+    _optionalWasSet = YES;
 }
 
 - (void) setTransient: (BOOL) value {

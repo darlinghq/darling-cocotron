@@ -4,6 +4,7 @@
 @interface NSSQLitePersistentStore : NSAtomicStore {
     sqlite3 *_database;
     NSData *_modelDescription;
+    NSData *_oldModelDescription; // as written while a relationship was not optional by default
     NSArray *_selectedEntities;
     long long _revision;
     NSMutableDictionary *_lastNumbers; // entity name -> highest object number handed out

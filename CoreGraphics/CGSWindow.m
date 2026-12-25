@@ -507,12 +507,80 @@ static CGContextRef createContents(size_t width, size_t height) {
             CGContextRelease(_contents);
         }
         _contents = bigger;
+        _contentsHavePixels = NO;
         _contentsSize = CGSizeMake(width, height);
     }
 }
 
 - (CGSize) contentsSizeForWindowSize: (CGSize) size {
     return size;
+}
+
+// With the receiver locked: the contents, of the size given; what was drawn stays.
+- (BOOL) makeContentsOfWidth: (size_t) width height: (size_t) height {
+    if (_contents == NULL) {
+        _contents = createContents(width, height);
+        if (_contents == NULL)
+            return NO;
+        _contentsSize = CGSizeMake(width, height);
+    } else if (_contentsSize.width != width || _contentsSize.height != height) {
+        [self resizeContentsTo: CGSizeMake(width, height)];
+    }
+    return YES;
+}
+
+- (CGError) drawPixels: (const uint32_t *) pixels
+                 width: (size_t) width
+                height: (size_t) height
+                 scale: (unsigned) scale
+               changed: (CGRect) changed {
+    CGRect frame;
+    if (pixels == NULL || width < 1 || height < 1 || scale < 1)
+        return kCGErrorIllegalArgument;
+    if ([self getRect: &frame] != kCGSErrorSuccess)
+        return kCGErrorFailure;
+    CGSize size = [self contentsSizeForWindowSize: frame.size];
+    if (size.width < 1 || size.height < 1)
+        return kCGErrorFailure;
+
+    @synchronized(self) {
+        if (![self makeContentsOfWidth: (size_t) size.width height: (size_t) size.height])
+            return kCGErrorFailure;
+        uint32_t *data = CGBitmapContextGetData(_contents);
+        size_t rowPixels = CGBitmapContextGetBytesPerRow(_contents) / 4;
+        if (data == NULL)
+            return kCGErrorFailure;
+        // New contents (none before, or resized since) get all of the picture
+        CGRect whole = CGRectMake(0, 0, width, height);
+        CGRect part = _contentsHavePixels ? CGRectIntersection(whole, CGRectIntegral(changed)) : whole;
+        _contentsHavePixels = YES;
+        if (CGRectIsNull(part))
+            part = CGRectZero;
+        size_t x0 = (size_t) part.origin.x, x1 = x0 + (size_t) part.size.width;
+        size_t y0 = (size_t) part.origin.y, y1 = y0 + (size_t) part.size.height;
+        // Pixels that do not fit into the window are left out
+        size_t fitX = (size_t) _contentsSize.width / scale, fitY = (size_t) _contentsSize.height / scale;
+        if (x1 > fitX)
+            x1 = fitX;
+        if (y1 > fitY)
+            y1 = fitY;
+        for (size_t y = y0; x0 < x1 && y < y1; y++) {
+            const uint32_t *from = pixels + y * width;
+            uint32_t *to = data + y * scale * rowPixels;
+            if (scale == 1) {
+                memcpy(to + x0, from + x0, (x1 - x0) * 4);
+                continue;
+            }
+            uint32_t *at = to + x0 * scale;
+            for (size_t x = x0; x < x1; x++)
+                for (unsigned k = 0; k < scale; k++)
+                    *at++ = from[x];
+            for (unsigned k = 1; k < scale; k++)
+                memcpy(to + k * rowPixels + x0 * scale, to + x0 * scale, (x1 - x0) * scale * 4);
+        }
+    }
+    [self presentRect: CGRectMake(0, 0, _contentsSize.width, _contentsSize.height)];
+    return kCGSErrorSuccess;
 }
 
 - (CGError) drawImage: (CGImageRef) image atPoint: (CGPoint) origin {
@@ -529,14 +597,9 @@ static CGContextRef createContents(size_t width, size_t height) {
 
     CGRect dirty;
     @synchronized(self) {
-        if (_contents == NULL) {
-            _contents = createContents(width, height);
-            if (_contents == NULL)
-                return kCGErrorFailure;
-            _contentsSize = CGSizeMake(width, height);
-        } else if (_contentsSize.width != width || _contentsSize.height != height) {
-            [self resizeContentsTo: CGSizeMake(width, height)];
-        }
+        if (![self makeContentsOfWidth: width height: height])
+            return kCGErrorFailure;
+        _contentsHavePixels = NO;
 
         CGFloat imageWidth = CGImageGetWidth(image), imageHeight = CGImageGetHeight(image);
         // Rows count from the top of the window, the bitmap's from its bottom
