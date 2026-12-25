@@ -36,6 +36,11 @@ enum { DarlingVersionUnread = -2 };
 - (NSDictionary *) _snapshotForObjectID: (NSManagedObjectID *) objectID unread: (NSSet **) unread;
 - (id) _relatedIDsForKey: (NSString *) key ofObjectID: (NSManagedObjectID *) objectID;
 - (void) _markDeleted: (NSManagedObject *) object;
+- (void) _deleteGoneObject: (NSManagedObject *) object;
+- (BOOL) _isPendingObject: (NSManagedObject *) object;
+// a fetch is matching and sorting objects, which is no use of a fault
+- (BOOL) _isReadingInternally;
+- (BOOL) _isDeleting: (NSManagedObject *) object; // a deleteObject: under way has reached it
 - (void) _adoptChangesInserted: (NSSet *) inserted updated: (NSSet *) updated deleted: (NSSet *) deleted;
 - (NSArray *) _executeObjectFetchRequest: (NSFetchRequest *) fetchRequest error: (NSError **) error;
 @end

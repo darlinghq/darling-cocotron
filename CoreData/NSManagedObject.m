@@ -25,6 +25,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSManagedObjectSetEnumerator.h"
 #import <CoreData/NSAtomicStoreCacheNode.h>
 #import <CoreData/CoreDataErrors.h>
+#import <Foundation/NSException.h>
 #import <CoreData/NSAttributeDescription.h>
 #import <CoreData/NSManagedObject.h>
 #import <CoreData/NSManagedObjectModel.h>
@@ -209,6 +210,8 @@ struct _NSManagedObjectState {
     NSMutableDictionary *primitiveBefore; // what one of them held before its first primitive set
     BOOL asCreated;                        // the committed values are still the ones read when the object was made
     NSMutableSet *accessedRelationships;   // and these have been read again since
+    BOOL asking;                           // the context is being asked about the missing row
+    BOOL rowFoundGone;                     // emptied: no fetch lists it unless its store does
 };
 
 @implementation NSManagedObject
@@ -273,7 +276,7 @@ struct _NSManagedObjectState {
     _context = context;
     _committedValues = nil;
     _changedValues = [[NSMutableDictionary alloc] init];
-    _isFault = YES;
+    _isFault = ![objectID isTemporaryID]; // until the first use
     if (![objectID isTemporaryID]) {
         [self _readValuesAndVersion];
         // in a child context the values say themselves what of them is still to be read
@@ -319,6 +322,7 @@ struct _NSManagedObjectState {
 
 - (void) dealloc {
     _state->asCreated = NO; // the context may be gone
+    _isFault = NO;
     [self didTurnIntoFault];
 
     [_objectID release];
@@ -584,7 +588,11 @@ static BOOL sameAsStored(id changed, id stored) {
 
 // Read under the lock the store's saves write under: one on another queue rebuilds or changes the nodes meanwhile.
 - (NSDictionary *) _valuesInStore {
-    @synchronized ([_objectID persistentStore]) {
+    NSPersistentStore *store = [self _liveStore];
+
+    if (store == nil)
+        return [NSDictionary dictionary];
+    @synchronized (store) {
         return [self _valuesOfCacheNode: [_context _cacheNodeForObjectID: _objectID]];
     }
 }
@@ -592,7 +600,7 @@ static BOOL sameAsStored(id changed, id stored) {
 // As one: a save in between would leave old values with the new version, and what it changed would be lost.
 - (void) _readValuesAndVersion {
     // a child context asks its parent's queue for the values, which must not happen under the lock
-    @synchronized ([_context parentContext] == nil ? [_objectID persistentStore] : nil) {
+    @synchronized ([_context parentContext] == nil ? [self _liveStore] : nil) {
         [self _committedValues];
         [self _readStoreVersion];
     }
@@ -680,10 +688,152 @@ static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *
 
 // 0, what a store answers for an object it lost, is kept for an object that is to be written again.
 - (void) _readStoreVersion {
-    NSPersistentStore *store = [_objectID persistentStore];
+    NSPersistentStore *store = [self _liveStore];
 
     if ([store isKindOfClass: [NSAtomicStore class]])
         _storeVersion = [(NSAtomicStore *) store _versionForObjectID: _objectID] ?: -1;
+}
+
+- (BOOL) _isUnused {
+    return _isFault;
+}
+
+- (void) _setUnused: (BOOL) unused {
+    _isFault = unused;
+}
+
+// The store of the ID while the coordinator has it. Found by address first, as a removed store may be freed.
+- (NSPersistentStore *) _liveStore {
+    NSArray *stores = [[_context _coordinator] persistentStores];
+    NSPersistentStore *store = [_objectID persistentStore];
+
+    if (stores == nil || [stores indexOfObjectIdenticalTo: store] == NSNotFound)
+        return nil;
+    return [[store identifier] isEqual: [_objectID storeIdentifier]] ? store : nil;
+}
+
+// DarlingVersionUnread also for an ID no live store numbers.
+- (long long) _rowVersion {
+    NSPersistentStore *store = [self _liveStore];
+
+    return [store isKindOfClass: [NSAtomicStore class]] ? [(NSAtomicStore *) store _versionForObjectID: _objectID]
+            : DarlingVersionUnread;
+}
+
+// Held here unsaved, or by a parent: one that has used or changed the object has it.
+- (BOOL) _isHeldWithoutRow {
+    if ([_context _isPendingObject: self])
+        return YES;
+    for (NSManagedObjectContext *parent = [_context parentContext]; parent != nil; parent = [parent parentContext]) {
+        NSManagedObject *held = [parent objectRegisteredForID: _objectID];
+
+        if (held != nil && !held->_isFault && !held->_isDeleted && !held->_state->rowFoundGone)
+            return YES;
+    }
+    return NO;
+}
+
+- (BOOL) _isRowGone {
+    return [self _rowVersion] == 0 && ![self _isHeldWithoutRow];
+}
+
+// NO when the row is gone. As on macOS a fault is otherwise read at its first use: what a refresh read may be
+// behind the store by then.
+- (BOOL) _readCurrentRow {
+    long long version = [self _rowVersion];
+
+    if (version == 0)
+        return [self _isHeldWithoutRow];
+    if (version != DarlingVersionUnread && version != _storeVersion && _committedValues != nil
+            && [_context parentContext] == nil) {
+        [_committedValues release];
+        _committedValues = nil;
+        _state->asCreated = NO;
+        [self _readValuesAndVersion];
+    }
+    return YES;
+}
+
+- (void) _emptyAsGone {
+    [_committedValues release];
+    _committedValues = [[NSDictionary alloc] init]; // a removed cache node may still hold values
+    _state->asCreated = NO;
+    _state->rowFoundGone = YES;
+    _isFault = NO;
+}
+
+// The first use of a fault: only now is its row looked for. NO when it is gone and the context refuses to delete the
+// object; it then stays unused and the next use asks again.
+- (BOOL) _tryUse: (NSPropertyDescription *) property {
+    // what the app's method reads does not ask again, and a pending change is read without the row
+    if (_context == nil || _state->asking || [_context _isReadingInternally]
+            || (property != nil && [_changedValues objectForKey: [property name]] != nil))
+        return YES;
+    if ([self _readCurrentRow]) {
+        _isFault = NO;
+        return YES;
+    }
+    return [self _handleGone: property];
+}
+
+// The context is asked about a fault whose row is gone.
+- (BOOL) _handleGone: (NSPropertyDescription *) property {
+    BOOL handle = NO;
+
+    if (_state->asking)
+        return YES;
+    _state->asking = YES;
+    @try {
+        handle = [_context shouldHandleInaccessibleFault: self forObjectID: _objectID triggeredByProperty: property];
+    } @finally {
+        _state->asking = NO;
+    }
+    if (!handle)
+        return NO;
+    [self _emptyAsGone];
+    [_context _deleteGoneObject: self];
+    return YES;
+}
+
+- (void) _raiseInaccessible {
+    NSMutableDictionary *info = [NSMutableDictionary dictionaryWithObject: [NSArray arrayWithObject: self]
+                                                                  forKey: NSAffectedObjectsErrorKey];
+
+    // macOS 26.7.3 adds it for an SQLite store, and not in a child context
+    if ([_context parentContext] == nil && [[self _liveStore] isKindOfClass: [NSSQLitePersistentStore class]])
+        [info setObject: [NSError errorWithDomain: NSCocoaErrorDomain code: NSManagedObjectReferentialIntegrityError
+                                         userInfo: nil]
+                 forKey: NSUnderlyingErrorKey];
+    [[NSException exceptionWithName: @"NSObjectInaccessibleException"
+                             reason: [NSString stringWithFormat: @"CoreData could not fulfill a fault for '%@'", _objectID]
+                           userInfo: info] raise];
+}
+
+- (void) _use: (NSString *) key {
+    if (![self _tryUse: key != nil ? [[self entity] _propertyNamed: key] : nil])
+        [self _raiseInaccessible];
+}
+
+// A deletion never asks about the object itself: one that is gone is emptied and deleted.
+- (void) _useForDeletion {
+    if (_isFault && ![self _readCurrentRow])
+        [self _emptyAsGone];
+    _isFault = NO;
+}
+
+- (BOOL) _isRowFoundGone {
+    return _state->rowFoundGone;
+}
+
+// What an object the context no longer holds is left with (macOS 26.7.3): a fault without context or values.
+- (void) _detach {
+    [self _discardPendingValues];
+    [_committedValues release];
+    _committedValues = [[NSDictionary alloc] init];
+    _state->asCreated = NO;
+    _context = nil;
+    _isInserted = _isUpdated = _isDeleted = NO;
+    _isFault = YES;
 }
 
 - (NSDictionary *) committedValuesForKeys: (NSArray *) keys {
@@ -709,6 +859,8 @@ static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *
 
 - (void)_setInserted:(BOOL)inserted updated:(BOOL)updated deleted:(BOOL)deleted {
     _isInserted = inserted; _isUpdated = updated; _isDeleted = deleted;
+    if (inserted || updated)
+        _isFault = NO; // what the context changes is no fault
 }
 
 - (long long)_storeVersion { return _storeVersion; }
@@ -734,6 +886,10 @@ static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *
     if (discard)
         [self _dropEventValues];
     NSArray *keys = [[[self entity] propertiesByName] allKeys];
+    BOOL unused = _isFault;
+
+    _isFault = NO; // the notifications of a reload are no use of the object
+    _state->rowFoundGone = NO;
     for (NSString *key in keys) [self willChangeValueForKey:key];
     if (discard) {
         [_changedValues removeAllObjects];
@@ -744,6 +900,7 @@ static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *
     [self _forgetOpenPairs];
     [self _readValuesAndVersion];
     for (NSString *key in keys) [self didChangeValueForKey:key];
+    _isFault = unused;
 }
 
 // A value that an undo set back to the committed one is no change any more.
@@ -761,6 +918,7 @@ static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *
 
 // A saved deletion that is undone: the row is gone, so every value is to be written again.
 - (void)_becomeNewAgain {
+    _isFault = NO;
     for (NSString *key in [[self entity] relationshipsByName])
         [self _readRelationshipOnFirstUse: key];
     NSDictionary *committed = [self _committedValues];
@@ -809,6 +967,7 @@ static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *
     _committedValues = nil;
     _state->asCreated = NO;
     _isInserted = _isUpdated = NO; // first: an inserted object is not looked up
+    _state->rowFoundGone = NO;
     [self _readValuesAndVersion];
     _isFault = NO;
 }
@@ -890,12 +1049,17 @@ static NSUndoManager *openOwnUndoGroup(NSManagedObjectContext *context) {
 }
 
 // Makes the other side of relationship follow a change of this object's IDs.
-- (void) _changeInverseOf: (NSRelationshipDescription *) relationship from: (NSSet *) oldIDs to: (NSSet *) newIDs {
+// Returns an object of the other side that is gone and whose context refused it, for the caller to raise once the
+// rest of the change is made.
+- (NSManagedObject *) _changeInverseOf: (NSRelationshipDescription *) relationship from: (NSSet *) oldIDs
+                                    to: (NSSet *) newIDs {
     NSRelationshipDescription *inverse = [relationship inverseRelationship];
     NSString *propertyName = [relationship name];
 
+    NSManagedObject *refused = nil;
+
     if (inverse == nil)
-        return;
+        return nil;
     NSString *inverseName = [inverse name];
     // only the members that came or went: the others stay as they are and hear nothing
     NSMutableSet *changedIDs = [NSMutableSet setWithSet:oldIDs], *addedIDs = [NSMutableSet setWithSet:newIDs];
@@ -905,21 +1069,38 @@ static NSUndoManager *openOwnUndoGroup(NSManagedObjectContext *context) {
     for (NSManagedObjectID *targetID in changedIDs) {
         BOOL added = [newIDs containsObject:targetID];
         NSManagedObject *target = [_context objectWithID:targetID];
+        // a fault's side is compared as the store has it now, which is not yet a use of it
+        BOOL gone = target->_isFault && ![target _readCurrentRow];
+        // a deletion never asks about the other side: what is gone there stays as it is
+        if (gone && [_context _isDeleting: self])
+            continue;
         id oldInverse = [target _primitiveIDsForKey:inverseName];
         // An object whose side stays as it is is not touched: setting the same value changes this one only.
         if ([inverse isToMany] ? [oldInverse containsObject:[self objectID]] == added
                                : (oldInverse == [self objectID]) == added)
             continue;
+        if (gone) {
+            if (![target _handleGone: inverse]) {
+                refused = target;
+                continue;
+            }
+            oldInverse = [target _primitiveIDsForKey:inverseName];
+        }
+        target->_isFault = NO;
         if (added && ![inverse isToMany] && oldInverse && oldInverse != [self objectID]) {
             NSManagedObject *oldOwner = [_context objectWithID:oldInverse];
-            id oldOwnerValue = [oldOwner _primitiveIDsForKey:propertyName];
-            [oldOwner willChangeValueForKey:propertyName];
-            if ([relationship isToMany]) {
-                NSMutableSet *remaining = [NSMutableSet setWithSet:oldOwnerValue ?: [NSSet set]];
-                [remaining removeObject:targetID];
-                [oldOwner _setPrimitiveIDs:remaining forKey:propertyName];
-            } else [oldOwner _setPrimitiveIDs:nil forKey:propertyName];
-            [oldOwner didChangeValueForKey:propertyName];
+            if (oldOwner->_isFault && ![oldOwner _tryUse: relationship])
+                refused = oldOwner;
+            else {
+                id oldOwnerValue = [oldOwner _primitiveIDsForKey:propertyName];
+                [oldOwner willChangeValueForKey:propertyName];
+                if ([relationship isToMany]) {
+                    NSMutableSet *remaining = [NSMutableSet setWithSet:oldOwnerValue ?: [NSSet set]];
+                    [remaining removeObject:targetID];
+                    [oldOwner _setPrimitiveIDs:remaining forKey:propertyName];
+                } else [oldOwner _setPrimitiveIDs:nil forKey:propertyName];
+                [oldOwner didChangeValueForKey:propertyName];
+            }
         }
         [target willChangeValueForKey:inverseName];
         if ([inverse isToMany]) {
@@ -931,6 +1112,7 @@ static NSUndoManager *openOwnUndoGroup(NSManagedObjectContext *context) {
         }
         [target didChangeValueForKey:inverseName];
     }
+    return refused;
 }
 
 static NSSet *relatedIDs(id value) {
@@ -966,14 +1148,17 @@ static NSSet *relatedIDs(id value) {
     [_state->primitiveBefore removeAllObjects];
 }
 
-- (void) _applyPrimitiveCapture: (id) before forKey: (NSString *) key {
-    if (before != nil)
-        [self _changeInverseOf: [self _relationshipNamed: key]
-                          from: before
-                            to: relatedIDs([self _primitiveIDsForKey: key])];
+- (NSManagedObject *) _applyPrimitiveCapture: (id) before forKey: (NSString *) key {
+    if (before == nil)
+        return nil;
+    return [self _changeInverseOf: [self _relationshipNamed: key]
+                             from: before
+                               to: relatedIDs([self _primitiveIDsForKey: key])];
 }
 
 - (void) willChangeValueForKey: (NSString *) key {
+    if (_isFault)
+        [self _use: key];
     [self _relationshipWillChange: key];
     [super willChangeValueForKey: key];
 }
@@ -989,13 +1174,16 @@ static NSSet *relatedIDs(id value) {
     if (![[self class] contextShouldIgnoreUnmodeledPropertyChanges] && [[self entity] _propertyNamed: key] == nil)
         [_context _noteUnmodeledChange: self];
     [super didChangeValueForKey: key];
-    [self _applyPrimitiveCapture: before forKey: key];
+    NSManagedObject *refused = [self _applyPrimitiveCapture: before forKey: key];
     [ownGroup endUndoGrouping];
+    [refused _raiseInaccessible];
 }
 
 - (void) willChangeValueForKey: (NSString *) key
                withSetMutation: (NSKeyValueSetMutationKind) kind
                   usingObjects: (NSSet *) objects {
+    if (_isFault)
+        [self _use: key];
     [self _relationshipWillChange: key];
     [super willChangeValueForKey: key withSetMutation: kind usingObjects: objects];
 }
@@ -1009,8 +1197,9 @@ static NSSet *relatedIDs(id value) {
     if (![[self class] contextShouldIgnoreUnmodeledPropertyChanges] && [[self entity] _propertyNamed: key] == nil)
         [_context _noteUnmodeledChange: self];
     [super didChangeValueForKey: key withSetMutation: kind usingObjects: objects];
-    [self _applyPrimitiveCapture: before forKey: key];
+    NSManagedObject *refused = [self _applyPrimitiveCapture: before forKey: key];
     [ownGroup endUndoGrouping];
+    [refused _raiseInaccessible];
 }
 
 - valueForKey: (NSString *) key {
@@ -1028,6 +1217,9 @@ static NSSet *relatedIDs(id value) {
 
 - (void) _setValue: value forProperty: (NSPropertyDescription *) property {
     NSString *propertyName = [property name];
+
+    if (_isFault)
+        [self _use: propertyName];
 
     if ([property isKindOfClass: [NSAttributeDescription class]]) {
         [self willChangeValueForKey: propertyName];
@@ -1047,8 +1239,9 @@ static NSSet *relatedIDs(id value) {
         [self willChangeValueForKey:propertyName];
         [self _setPrimitiveIDs:([relationship isToMany] ? (id)newIDs : [newIDs anyObject]) forKey:propertyName];
         [self didChangeValueForKey:propertyName];
-        [self _changeInverseOf: relationship from: oldIDs to: newIDs];
+        NSManagedObject *refused = [self _changeInverseOf: relationship from: oldIDs to: newIDs];
         [ownGroup endUndoGrouping];
+        [refused _raiseInaccessible];
         return;
     }
 
@@ -1077,6 +1270,8 @@ static NSSet *relatedIDs(id value) {
 }
 
 - primitiveValueForKey: (NSString *) key {
+    if (_isFault)
+        [self _use: key];
     NSRelationshipDescription *relationship = [self _relationshipNamed: key];
 
     if ([relationship isToMany])
@@ -1108,8 +1303,8 @@ static NSSet *relatedIDs(id value) {
     if (parent != nil)
         value = [parent _relatedIDsForKey: key ofObjectID: _objectID];
     else
-        @synchronized ([_objectID persistentStore]) {
-            NSAtomicStoreCacheNode *node = [_context _cacheNodeForObjectID: _objectID];
+        @synchronized ([self _liveStore]) {
+            NSAtomicStoreCacheNode *node = [self _liveStore] != nil ? [_context _cacheNodeForObjectID: _objectID] : nil;
 
             // a deleted row leaves what was read
             if (node == nil)
@@ -1302,6 +1497,8 @@ static NSSet *relatedIDs(id value) {
 }
 
 - (void) willAccessValueForKey: (NSString *) key {
+    if (_isFault)
+        [self _use: key];
 }
 
 - (NSString *) description {
