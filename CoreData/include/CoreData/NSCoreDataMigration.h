@@ -46,8 +46,9 @@
     BOOL (^_didMigrateHandler)(NSStagedMigrationManager *, NSCustomMigrationStage *, NSError **);
 #endif
 }
-- (instancetype) initMigratingFromModel: (NSManagedObjectModelReference *) currentModel
-                                toModel: (NSManagedObjectModelReference *) nextModel;
+- (instancetype) initWithCurrentModelReference: (NSManagedObjectModelReference *) currentModel
+                            nextModelReference: (NSManagedObjectModelReference *) nextModel
+        NS_SWIFT_NAME(init(migratingFrom:to:));
 @property(nonatomic, readonly, retain) NSManagedObjectModelReference *currentModel;
 @property(nonatomic, readonly, retain) NSManagedObjectModelReference *nextModel;
 #if __BLOCKS__
