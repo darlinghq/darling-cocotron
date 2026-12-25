@@ -205,6 +205,7 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
 - (uint32_t) refreshForOutput: (struct wl_proxy *) output; // millihertz, 0 if unknown
 - (WaylandWindow *) popupParentForWindow: (WaylandWindow *) window;
 - (WaylandWindow *) popupParentForGenericPopup: (WaylandWindow *) window;
+- (NSArray *) genericPopupsOfParent: (WaylandWindow *) parent;
 - (NSArray *) levelParentCandidatesForWindow: (WaylandWindow *) window;
 - (uint32_t) popupGrabSerialForParent: (WaylandWindow *) parent;
 - (struct wl_proxy *) seat;

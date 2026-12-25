@@ -39,6 +39,13 @@ CGFontRef CGFontCreateWithFontName(CFStringRef name) {
     return (CGFontRef)O2FontCreateWithFontName((NSString *) name);
 }
 
+// Deprecated API: platformFontReference points at a legacy ATSFontRef. Darling has no ATS
+// font registry to resolve it against, so this reports failure with NULL; the SDK header marks the return __nullable.
+// Defined so clients that link it (cairo's quartz backend, reached via pango) can load.
+CGFontRef CGFontCreateWithPlatformFont(void *platformFontReference) {
+    return NULL;
+}
+
 CGFontRef CGFontRetain(CGFontRef self) {
     return (CGFontRef)O2FontRetain((O2FontRef)self);
 }
@@ -101,6 +108,27 @@ bool CGFontGetGlyphAdvances(CGFontRef self, const CGGlyph *glyphs, size_t count,
                             int *advances)
 {
     return O2FontGetGlyphAdvances((O2FontRef)self, glyphs, count, advances);
+}
+
+// The bounding box of each glyph, in glyph space units (as CGFontGetFontBBox gives those of the font). The
+// reference says false is returned if the boxes cannot be retrieved for any reason; a glyph that the font does not
+// have is such a reason. Every box is set, and an unavailable one is the empty rectangle.
+bool CGFontGetGlyphBBoxes(CGFontRef self, const CGGlyph *glyphs, size_t count, CGRect *bboxes) {
+    if (self == NULL || (count > 0 && (glyphs == NULL || bboxes == NULL)))
+        return false;
+
+    bool result = true;
+    size_t numberOfGlyphs = CGFontGetNumberOfGlyphs(self);
+    for (size_t i = 0; i < count; i++) {
+        if (glyphs[i] >= numberOfGlyphs) {
+            bboxes[i] = CGRectZero;
+            result = false;
+            continue;
+        }
+        O2Rect bounds = [(O2Font *) self boundingRectForGlyph: glyphs[i]];
+        bboxes[i] = CGRectMake(bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height);
+    }
+    return result;
 }
 
 CGGlyph CGFontGetGlyphWithGlyphName(CGFontRef self, CFStringRef name) {

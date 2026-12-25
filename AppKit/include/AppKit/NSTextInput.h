@@ -53,6 +53,9 @@ typedef NSString *NSTextInputSourceIdentifier;
 - (NSTextInputSourceIdentifier) selectedKeyboardInputSource;
 - (void) setSelectedKeyboardInputSource: (NSTextInputSourceIdentifier) inputSourceIdentifier;
 - (NSArray *) keyboardInputSources;
+// The locales of the input sources allowed while the context is active; nil, the default, allows all.
+// Stored only: the input source is the host's, and it is not switched or filtered by locale here.
+@property(copy) NSArray<NSString *> *allowedInputSourceLocales;
 
 @end
 

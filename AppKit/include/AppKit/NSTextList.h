@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/AppKitExport.h>
 #import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/NSObject.h>
+#import <Foundation/NSObjCRuntime.h>
 
 APPKIT_EXPORT NSString *const NSTextListMarkerDecimal;
 APPKIT_EXPORT NSString *const NSTextListMarkerDisc;
@@ -38,7 +39,8 @@ APPKIT_EXPORT NSString *const NSTextListMarkerUppercaseLatin;
 APPKIT_EXPORT NSString *const NSTextListMarkerLowercaseRoman;
 APPKIT_EXPORT NSString *const NSTextListMarkerUppercaseRoman;
 
-enum { NSTextListPrependEnclosingMarker = 0x01 };
+typedef NS_OPTIONS(NSUInteger, NSTextListOptions) { NSTextListPrependEnclosingMarker = 0x01 };
+typedef NSString *NSTextListMarkerFormat;
 
 #define _NS_SIDE_NSTextList 0, 1,
 #define _NS_HAS_EXTRA_IVARS_NSTextList 1

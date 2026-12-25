@@ -119,7 +119,6 @@
 	Cursor _appliedCursor;
 	BOOL _appliedUndefine;
 	Window _appliedUnderPointer;
-	BOOL _appliedUnderPointerBelongs;
 }
 
 -(instancetype) initWithConnectionID:(CGSConnectionID)connId;
@@ -129,6 +128,7 @@
 -(BOOL) supportsTranslucentToplevels;
 
 -(void) processPendingEvents;
+-(void) _dispatchEvent:(XEvent*) event observer:(id) observer;
 // The main monitor's rectangle in root coordinates (device pixels).
 -(X11Frame) _primaryRoot;
 // A point in root coordinates (device pixels) in CoreGraphics' global space (points).
@@ -148,6 +148,7 @@
 // selected cursor. Main thread.
 -(void) _applyCursor;
 -(NSArray<NSDictionary*>*) copyWindowDescriptions;
+-(void) _addWindowDescriptionsTo:(NSMutableArray<NSDictionary*>*) result;
 // The toplevel windows of the UI layer.
 -(NSArray<CGSWindowX11*>*) _toplevelWindows;
 // The toplevel window that has this X window, nil when none.

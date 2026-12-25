@@ -22,16 +22,41 @@
 // Used by NSView to link a constraint with the view that stores it. Not
 // installed.
 @interface NSLayoutConstraint (NSLayoutConstraintInternal)
+// A constraint whose public first item and attribute (what -firstItem and -firstAttribute answer, which may be
+// nil and NSLayoutAttributeNotAnAttribute) differ from the item and attribute the layout engine solves, such as a
+// private layout guide of the view that makes it. A nil solver item makes the public ones the solved ones.
+- (instancetype) _initWithItem: (id) item
+                     attribute: (NSLayoutAttribute) attribute
+                     relatedBy: (NSLayoutRelation) relation
+                        toItem: (id) secondItem
+                     attribute: (NSLayoutAttribute) secondAttribute
+                    multiplier: (CGFloat) multiplier
+                      constant: (CGFloat) constant
+                    solverItem: (id) solverItem
+               solverAttribute: (NSLayoutAttribute) solverAttribute;
+// The first item and attribute the layout engine solves and activation finds the owner from.
+- (id) _solverItem;
+- (NSLayoutAttribute) _solverAttribute;
 // Records the view as the constraint's owner and marks it active. A
 // constraint owned by another view is first removed from that view.
 - (void) _attachToOwner: (id) owner;
 // Clears the owner link and marks the constraint inactive when the owner is
-// the given view.
+// the given view. A view detaches the constraints it attached without listing
+// them in -constraints this way: -removeConstraint: ignores those. -setActive:NO
+// on such a constraint detaches it too, and -setActive:YES attaches it to that
+// view again, still unlisted.
 - (void) _detachFromOwner: (id) owner;
+// How much the constraint's error counts against the others of its priority when the layout
+// engine cannot meet them all, positive; 1 by default. A small weight (1e-3) breaks ties between
+// equally good layouts without moving one of weight 1. Not archived.
+- (double) _tierWeight;
+- (void) _setTierWeight: (double) weight;
 @end
 
 // Implemented by owners (NSView) that want to hear when an installed constraint's constant or
 // priority changes.
 @interface NSObject (NSLayoutConstraintOwner)
 - (void) _layoutConstraintDidChange: (NSLayoutConstraint *) constraint;
+// The constraints the owner lists; one it owns but does not list is held privately (NSView -_layoutEngineConstraints).
+- (NSArray *) constraints;
 @end

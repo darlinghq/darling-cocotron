@@ -38,6 +38,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import "NSCellUndoManager.h"
 #import <AppKit/NSTextView.h>
+#import <AppKit/NSTextView+Placeholder.h>
 #import <Foundation/NSLocale.h>
 #import <Foundation/NSNumberFormatter.h>
 
@@ -879,6 +880,55 @@ static void initImageCellState(NSCell *self, NSImage *image) {
     NS_EXTRA(NSCell, self)->_allowsMixedState = allow;
 }
 
+// QUIRK: a plain cell has only the state, enabled, editable, highlighted, bordered and mixed state attributes; the
+// others read as 0 and setting them does nothing. Not documented beyond the attribute names. Evidence: black-box
+// observation on Mac OS X 10.14.4 (tier 2): -cellAttribute: of a text and an image cell for attributes 0 to 16, before
+// and after the matching setters, and after -setCellAttribute:to: 1 for each attribute.
+// Test: tests/appkit-cell-attributes.m
+- (NSInteger) cellAttribute: (NSCellAttribute) attribute {
+    switch (attribute) {
+    case NSCellDisabled:
+        return ![self isEnabled];
+    case NSCellState:
+        return [self state];
+    case NSCellEditable:
+        return [self isEditable];
+    case NSCellHighlighted:
+        return [self isHighlighted];
+    case NSCellIsBordered:
+        return [self isBordered];
+    case NSCellAllowsMixedState:
+        return [self allowsMixedState];
+    default:
+        return 0;
+    }
+}
+
+- (void) setCellAttribute: (NSCellAttribute) attribute to: (NSInteger) value {
+    switch (attribute) {
+    case NSCellDisabled:
+        [self setEnabled: value == 0];
+        break;
+    case NSCellState:
+        [self setState: value];
+        break;
+    case NSCellEditable:
+        [self setEditable: value != 0];
+        break;
+    case NSCellHighlighted:
+        [self setHighlighted: value != 0];
+        break;
+    case NSCellIsBordered:
+        [self setBordered: value != 0];
+        break;
+    case NSCellAllowsMixedState:
+        [self setAllowsMixedState: value != 0];
+        break;
+    default:
+        break;
+    }
+}
+
 - (BOOL) allowsEditingTextAttributes {
     return NS_EXTRA(NSCell, self)->_allowsEditingTextAttributes;
 }
@@ -1381,6 +1431,9 @@ static BOOL bindingValueIsTrue(id value) {
     if ([self respondsToSelector: @selector(backgroundColor)])
         [editor setBackgroundColor: [self performSelector: @selector
                                             (backgroundColor)]];
+    // The field editor is shared: it starts without the placeholder of the field it edited before.
+    if ([editor isKindOfClass: [NSTextView class]])
+        [(NSTextView *) editor _setPlaceholderForEmptyText: nil];
 
     return editor;
 }

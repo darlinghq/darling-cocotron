@@ -21,6 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSCursor.h>
 #import <AppKit/NSAttributedString.h>
+#import <AppKit/NSColor.h>
 #import <AppKit/NSParagraphStyle.h>
 #import <AppKit/NSDragging.h>
 #import <AppKit/NSPasteboard.h>
@@ -636,7 +637,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     }
 
     NSPoint point = [self convertPoint: [event locationInWindow] fromView: nil];
-    NSRect editingFrame = [cell titleRectForBounds: [self bounds]];
+    NSRect editingFrame = [cell drawingRectForBounds: [self bounds]];
 
     // In case we get the mouse down because we hadn't an editor yet, propagate
     // the mouse event to the editor

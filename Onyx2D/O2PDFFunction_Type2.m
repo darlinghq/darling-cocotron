@@ -121,7 +121,7 @@ static void evaluate(void *info, const O2Float *input, O2Float *output) {
     NSMutableString *result = [NSMutableString string];
     int i;
 
-    [result appendFormat: @"<%@ %x:", [self class], self];
+    [result appendFormat: @"<%@ %p:", [self class], self];
     for (i = 0; i < _C0Count; i++)
         [result appendFormat: @"C0[%d]=%f,", i, _C0[i]];
     for (i = 0; i < _C1Count; i++)

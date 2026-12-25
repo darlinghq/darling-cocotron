@@ -2,6 +2,11 @@
 //
 // Private NSToolbar methods shared inside AppKit.
 #import <AppKit/NSToolbar.h>
+#import <AppKit/NSToolbarItem.h>
+
+@interface NSToolbarItem (NSToolbarItemPrivate)
+- (id) initWithCoder: (NSCoder *) coder;
+@end
 
 @interface NSToolbar (NSToolbarPrivate)
 

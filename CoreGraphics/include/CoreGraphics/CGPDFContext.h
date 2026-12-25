@@ -41,6 +41,7 @@ COREGRAPHICS_EXPORT const CFStringRef kCGPDFContextArtBox;
 COREGRAPHICS_EXPORT const CFStringRef kCGPDFContextSubject;
 COREGRAPHICS_EXPORT const CFStringRef kCGPDFContextCreatePDFA;
 COREGRAPHICS_EXPORT const CFStringRef kCGPDFContextOutputIntent;
+COREGRAPHICS_EXPORT const CFStringRef kCGPDFContextOutputIntents;
 COREGRAPHICS_EXPORT const CFStringRef kCGPDFXInfo;
 COREGRAPHICS_EXPORT const CFStringRef kCGPDFXOutputConditionIdentifier;
 COREGRAPHICS_EXPORT const CFStringRef kCGPDFXOutputIntentSubtype;

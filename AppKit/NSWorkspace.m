@@ -99,6 +99,9 @@ const NSNotificationName NSWorkspaceScreensDidWakeNotification =
         @"NSWorkspaceScreensDidWakeNotification";
 const NSNotificationName NSWorkspaceWillSleepNotification =
         @"NSWorkspaceWillSleepNotification";
+// Nothing posts this yet.
+const NSNotificationName NSWorkspaceWillLaunchApplicationNotification =
+        @"NSWorkspaceWillLaunchApplicationNotification";
 const NSNotificationName NSWorkspaceSessionDidBecomeActiveNotification =
         @"NSWorkspaceSessionDidBecomeActiveNotification";
 const NSNotificationName NSWorkspaceSessionDidResignActiveNotification =

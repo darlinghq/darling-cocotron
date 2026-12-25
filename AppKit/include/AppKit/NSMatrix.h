@@ -137,11 +137,15 @@ typedef NS_ENUM(NSUInteger, NSMatrixMode) {
           column: (NSInteger) column;
 
 - (void) addRow;
+- (void) addRowWithCells: (NSArray<NSCell *> *) cells;
 - (void) insertRow: (NSInteger) row;
 - (void) removeRow: (NSInteger) row;
 - (void) insertRow: (NSInteger) row withCells: (nullable NSArray<NSCell *> *) cells;
 
 - (void) addColumn;
+- (void) addColumnWithCells: (NSArray<NSCell *> *) cells;
+- (void) insertColumn: (NSInteger) column;
+- (void) insertColumn: (NSInteger) column withCells: (nullable NSArray<NSCell *> *) cells;
 - (void) removeColumn: (NSInteger) col;
 
 - (void) setToolTip: (nullable NSString *) tip forCell: (NSCell *) cell;

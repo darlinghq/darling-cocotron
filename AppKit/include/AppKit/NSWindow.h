@@ -417,7 +417,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         NSWindowToolbarStyle _toolbarStyle;
         BOOL _titlebarAppearsTransparent;
         BOOL _isMovable;
-        NSButton *_standardWindowButtons[3];
+        NSButton *_Nullable _standardWindowButtons[3];
 
         NSMutableArray *_titlebarAccessoryViewControllers;
         // Inverted so that the zero-filled extras give the documented defaults.
@@ -439,6 +439,12 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         NSUInteger _firstResponderChangeDepth;
         // Set by the private -_setIsPerformingRestoration:; NO by default.
         BOOL _isPerformingRestoration;
+        // While -makeFirstResponder: asks the old responder to resign: the responder it switches to. While it asks
+        // the new one to become first responder: the responder it switches from (SPI).
+        NSResponder *_responderAfterResigning;
+        NSResponder *_responderBeforeBecoming;
+        // The inverse of -_needsToResetDragMargins, which is YES by default (SPI).
+        BOOL _dragMarginsReset;
     NS_EXTRA_IVARS_END(NSWindow)
 }
 
@@ -861,11 +867,6 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
 - (void) window: (NSWindow *) window willEncodeRestorableState: (NSCoder *) state;
 - (void) window: (NSWindow *) window didDecodeRestorableState: (NSCoder *) state;
 
-- (null_unspecified CGSubWindow *) _createSubWindowWithFrame: (CGRect) frame;
-// Puts the native subwindows of the views (layer-backed views and OpenGL views) in the order of the views, as the
-// window system would draw the views.
-- (void) _restackSubWindows;
-
 @end
 
 @interface NSWindow (NSAccessibility) <NSAccessibility, NSAccessibilityElement>
@@ -934,7 +935,10 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
 @end
 
 @interface NSWindow (Darling)
+// Darling's platform window of the window. Darling's own frameworks call -_platformWindow instead, because an
+// application's subclass may define -platformWindow for a purpose of its own.
 - (null_unspecified CGWindow *) platformWindow;
+- (null_unspecified CGWindow *) _platformWindow;
 @end
 
 // Private AppKit compatibility used by older window subclasses.

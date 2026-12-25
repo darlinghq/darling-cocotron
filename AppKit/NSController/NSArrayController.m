@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSObservationProxy.h"
 #import "_NSControllerArray.h"
 #import <AppKit/NSArrayController.h>
+#import <AppKit/NSNibLoading.h>
 #import <AppKit/NSRaise.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSCoder.h>
@@ -1099,7 +1100,7 @@ static void collectExpressionKeyPaths(NSExpression *e, NSMutableArray *keyPaths)
 
 - (NSString *) description {
     return [NSString
-            stringWithFormat: @"<%@ %x> content: %@ arrangedObjects: %@",
+            stringWithFormat: @"<%@ %p> content: %@ arrangedObjects: %@",
                               [self class], self, _content, _arrangedObjects];
 }
 

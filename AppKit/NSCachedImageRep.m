@@ -62,7 +62,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                                             defer: NO];
 
     NSDictionary *entries = [NSDictionary dictionaryWithObject: @"Onyx" forKey: @"CGContext"];
-    [[window platformWindow] addEntriesToDeviceDictionary: entries];
+    [[window _platformWindow] addEntriesToDeviceDictionary: entries];
     [self initWithWindow: window rect: rect];
     [window release];
     return self;

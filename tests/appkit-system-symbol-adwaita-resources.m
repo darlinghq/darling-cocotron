@@ -20,11 +20,16 @@ static const struct {
     { "backward.frame", "media-skip-backward-symbolic" },
     { "calendar", "x-office-calendar-symbolic" },
     { "decrease.indent", "format-indent-less-symbolic" },
+    { "ellipsis.circle.fill", "view-more-horizontal-symbolic" },
     { "forward.frame", "media-skip-forward-symbolic" },
     { "increase.indent", "format-indent-more-symbolic" },
+    { "link.badge.plus", "insert-link-symbolic" },
+    { "person.crop.circle.fill", "avatar-default-symbolic" },
+    { "photo.on.rectangle", "image-x-generic-symbolic" },
     { "puzzlepiece.extension", "application-x-addon-symbolic" },
     { "rectangle.righthalf.filled", "sidebar-show-right-symbolic" },
     { "shuffle", "media-playlist-shuffle-symbolic" },
+    { "textformat.alt", "format-text-rich-symbolic" },
 };
 
 static int inkedPixels(NSImage *image) {

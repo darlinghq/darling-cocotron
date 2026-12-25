@@ -166,6 +166,12 @@ int main(void) {
     // Names Darling draws itself for an application that asks for them (not Apple's artwork). Each row lists the
     // points where the 32 x 32 bitmap has ink, then the points where it has none (the drawing is inset by three
     // pixels); coordinates are (x, y) from the top left.
+    // checklist, tablecells, tablecells.badge.ellipsis and waveform were observed to give a non-nil template image
+    // on macOS 26.1 (arm64), where an unknown name gives nil. Their points are taken from 16 x 16 alpha maps of those
+    // images (a map cell is 2 x 2 pixels of this bitmap): an ink point is one whose 5 x 5 block touches a cell with
+    // alpha above 100, a clear point one whose 3 x 3 block touches only clear cells. The clear points also keep one
+    // pixel from any ink of Darling's own drawing. The ellipsis dots are too small at this size for a clear point, so
+    // they are not tested.
     static const struct {
         const char *name;
         int inkCount, clearCount;
@@ -229,6 +235,10 @@ int main(void) {
         { "slider.horizontal.below.square.fill.and.square", 4, 5, { {8, 10}, {28, 10}, {10, 22}, {16, 22}, {24, 10}, {22, 10}, {16, 28}, {16, 26}, {25, 12} } },
         { "square.resize", 4, 5, { {16, 16}, {3, 16}, {20, 12}, {10, 20}, {8, 8}, {24, 24}, {7, 6}, {12, 12}, {24, 7} } },
         { "switch.2", 4, 6, { {3, 8}, {24, 8}, {6, 24}, {16, 13}, {10, 8}, {18, 24}, {16, 10}, {30, 30}, {7, 7}, {17, 6} } },
+        { "checklist", 3, 2, { {22, 8}, {22, 23}, {4, 24}, {22, 16}, {26, 28} } },
+        { "tablecells", 3, 2, { {16, 16}, {8, 12}, {3, 16}, {9, 16}, {22, 7} } },
+        { "waveform", 3, 2, { {13, 16}, {13, 5}, {21, 9}, {5, 5}, {17, 27} } },
+        { "tablecells.badge.ellipsis", 3, 3, { {3, 12}, {13, 8}, {23, 27}, {28, 4}, {8, 29}, {8, 21} } },
     };
     for (size_t i = 0; i < sizeof(shapes) / sizeof(shapes[0]); i++) {
         NSBitmapImageRep *rep = render([NSString stringWithUTF8String: shapes[i].name]);
@@ -292,6 +302,14 @@ int main(void) {
     CHECK(!sameBitmap(render(@"arrow.up.circle"), render(@"arrow.up.circle.dotted")));
     CHECK(!sameBitmap(render(@"arrow.down.circle"), render(@"arrow.down.circle.dotted")));
     CHECK(!sameBitmap(render(@"folder.fill"), render(@"folder")));
+    // A plain document is a blank page, a text document a page with lines; neither is the "new document" glyph
+    // (darlinghq/darling#3439: file rows drew doc.badge.plus's page with a plus).
+    CHECK(sameBitmap(render(@"doc"), render(@"document")));
+    CHECK(!sameBitmap(render(@"doc"), render(@"doc.badge.plus")));
+    CHECK(sameBitmap(render(@"doc.text"), render(@"text.document")));
+    CHECK(sameBitmap(render(@"doc.plaintext"), render(@"text.document")));
+    CHECK(sameBitmap(render(@"text.page"), render(@"text.document")));
+    CHECK(!sameBitmap(render(@"doc.text"), render(@"doc")));
     // The file manager icon has narrow gaps between its drawers: check single pixels there.
     NSBitmapImageRep *finder = render(@"finder");
     CHECK(finder != nil && clearAt(finder, 16, 7) && clearAt(finder, 16, 17) && clearAt(finder, 6, 12));
@@ -305,7 +323,7 @@ int main(void) {
         { "uiwindow.split.2x1", "rectangle.split.3x1" },
         { "arrow.uturn.backward", "arrow.counterclockwise" }, { "bold", "bold.italic.underline" },
         { "list.dash", "list" }, { "pause.fill", "pause" }, { "play.fill", "play" }, { "stop.fill", "stop" },
-        { "doc.badge.plus", "doc" }, { "line.3.horizontal.decrease.circle", "line.3.horizontal.decrease" },
+        { "doc.badge.plus", "text.append" }, { "line.3.horizontal.decrease.circle", "line.3.horizontal.decrease" },
         { "macwindow.badge.plus", NULL },
         { "magnifyingglass.circle", "magnifyingglass" },
         { "eye", "eyeglasses" }, { "arrow.up.forward.square", "arrow.up.right.square" },

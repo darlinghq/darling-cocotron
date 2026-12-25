@@ -28,7 +28,9 @@
  *-------------------------------------------------------------------*/
 
 #import <Foundation/NSData.h>
+#import <Onyx2D/O2BitmapContext.h>
 #import <Onyx2D/O2ColorSpace.h>
+#import <Onyx2D/O2Context.h>
 #import <Onyx2D/O2DataProvider.h>
 #import <Onyx2D/O2Exceptions.h>
 #import <Onyx2D/O2Image.h>
@@ -40,30 +42,64 @@
 
 ONYX2D_STATIC_INLINE const void *scanlineAtY(O2Image *self, int y);
 
-ONYX2D_STATIC O2argb8u *O2ImageRead_G1_to_argb8u(O2Image *self, NSInteger x, NSInteger y, O2argb8u *span) {
+ONYX2D_STATIC O2argb8u *O2ImageRead_G1_to_argb8u(O2Image *self, int x, int y, O2argb8u *span, int length) {
     // scanlineAtY loads the pixel bytes on first use
-    const uint8_t *src = (const uint8_t *)scanlineAtY(self, (int)y) + (x / 8);
-    for (NSInteger i = 0; i < (NSInteger)self->_width - x; ++i) {
+    const uint8_t *src = (const uint8_t *)scanlineAtY(self, y);
+    if (src == NULL)
+        return NULL;
+    // The data may hold fewer pixels a row than the width says
+    for (NSInteger i = 0; i < length && i < (NSInteger)self->_width - x &&
+                          (size_t)((x + i) / 8) < self->_bytesPerRow; ++i) {
         NSInteger bitIndex = (x + i) % 8;
-        uint8_t byte = src[(x + i) / 8 - (x / 8)];
+        uint8_t byte = src[(x + i) / 8];
         uint8_t val = (byte & (0x80 >> bitIndex)) ? 255 : 0;
         span[i].r = val;
         span[i].g = val;
         span[i].b = val;
         span[i].a = 255;
     }
-    return span;
+    return NULL;
 }
 
-ONYX2D_STATIC uint8_t *O2ImageRead_G1_to_A8(O2Image *self, NSInteger x, NSInteger y, uint8_t *alpha) {
+ONYX2D_STATIC uint8_t *O2ImageRead_G1_to_A8(O2Image *self, int x, int y, uint8_t *alpha, int length) {
     // scanlineAtY loads the pixel bytes on first use
-    const uint8_t *src = (const uint8_t *)scanlineAtY(self, (int)y) + (x / 8);
-    for (NSInteger i = 0; i < (NSInteger)self->_width - x; ++i) {
+    const uint8_t *src = (const uint8_t *)scanlineAtY(self, y);
+    if (src == NULL)
+        return NULL;
+    // The data may hold fewer pixels a row than the width says
+    for (NSInteger i = 0; i < length && i < (NSInteger)self->_width - x &&
+                          (size_t)((x + i) / 8) < self->_bytesPerRow; ++i) {
         NSInteger bitIndex = (x + i) % 8;
-        uint8_t byte = src[(x + i) / 8 - (x / 8)];
+        uint8_t byte = src[(x + i) / 8];
         alpha[i] = (byte & (0x80 >> bitIndex)) ? 255 : 0;
     }
-    return alpha;
+    return NULL;
+}
+
+// The 2- or 4-bit gray sample of a column, scaled to 0...255, or -1 past the pixels or the bytes of the row.
+ONYX2D_STATIC_INLINE int smallGrayAtColumn(O2Image *self, const uint8_t *row, NSInteger column) {
+    NSInteger bits = self->_bitsPerPixel;
+    size_t byte = column * bits / 8;
+    if (column >= (NSInteger) self->_width || byte >= self->_bytesPerRow)
+        return -1;
+    int max = (1 << bits) - 1;
+    return ((row[byte] >> (8 - bits - column * bits % 8)) & max) * (255 / max);
+}
+
+ONYX2D_STATIC O2argb8u *readSmallGray_argb8u(O2Image *self, int x, int y, O2argb8u *span, int length) {
+    const uint8_t *row = scanlineAtY(self, y);
+    int gray;
+    for (NSInteger i = 0; row != NULL && i < length && (gray = smallGrayAtColumn(self, row, x + i)) >= 0; i++)
+        span[i] = (O2argb8u) {.r = gray, .g = gray, .b = gray, .a = 255};
+    return NULL;
+}
+
+ONYX2D_STATIC uint8_t *readSmallGray_A8(O2Image *self, int x, int y, uint8_t *alpha, int length) {
+    const uint8_t *row = scanlineAtY(self, y);
+    int gray;
+    for (NSInteger i = 0; row != NULL && i < length && (gray = smallGrayAtColumn(self, row, x + i)) >= 0; i++)
+        alpha[i] = gray;
+    return NULL;
 }
 
 // Pixels of 16-bit (integer or half-float) and 32-bit float components in gray, RGB or CMYK, with an optional alpha
@@ -227,6 +263,14 @@ ONYX2D_STATIC BOOL initFunctionsForMonochrome(O2Image *self,
         if (bitsPerPixel == 1) {
             self->_read_a8u = O2ImageRead_G1_to_A8;
             self->_read_argb8u = O2ImageRead_G1_to_argb8u;
+            return YES;
+        }
+        break;
+    case 2:
+    case 4:
+        if (bitsPerPixel == bitsPerComponent) {
+            self->_read_a8u = readSmallGray_A8;
+            self->_read_argb8u = readSmallGray_argb8u;
             return YES;
         }
         break;
@@ -662,9 +706,69 @@ ONYX2D_STATIC BOOL initFunctionsForParameters(O2Image *self,
     _mask = image;
 }
 
+// The coverage that a mask given to CGImageCreateWithMask gives each pixel of an image of width by height pixels, as an 8-bit
+// DeviceGray image of that size (0 not painted, 255 painted), which is what the image paint applies (O2Paint_image). The mask is
+// stretched to the image. A sample S of an image mask (CGImageMaskCreate) paints where it decodes to 0 and masks where it decodes
+// to 1, while the sample S of a grayscale image that is the mask is the alpha that the image is painted with: 0 masks, 1 paints
+// (Quartz 2D Programming Guide, "Masking an Image with an Image"; observed so black-box on Mac OS X 10.14.4). Both come out as
+// one coverage by drawing the mask over black: an image mask paints white where it lets the image through, and a gray image is
+// its own coverage. NULL when it cannot be made.
+static O2Image *createCoverageOfMask(O2Image *mask, size_t width, size_t height) {
+    if (width == 0 || height == 0 || width > SIZE_MAX / 4 / height)
+        return nil;
+    size_t rowBytes = width * 4;
+    uint8_t *rgba = calloc(height, rowBytes);
+    if (rgba == NULL)
+        return nil;
+    O2ColorSpaceRef rgb = O2ColorSpaceCreateDeviceRGB();
+    O2ContextRef context = O2BitmapContextCreate(rgba, width, height, 8, rowBytes, rgb,
+                                                 kO2ImageAlphaPremultipliedLast | kO2BitmapByteOrder32Big);
+    O2ColorSpaceRelease(rgb);
+    if (context == NULL) {
+        free(rgba);
+        return nil;
+    }
+    O2Rect all = O2RectMake(0, 0, width, height);
+    O2ContextSetGrayFillColor(context, 0, 1);
+    O2ContextFillRect(context, all);
+    if (mask->_isMask)
+        O2ContextSetGrayFillColor(context, 1, 1);
+    // a mask made without interpolation keeps the edges of its samples when it is stretched
+    if (!mask->_interpolate)
+        O2ContextSetInterpolationQuality(context, kO2InterpolationNone);
+    O2ContextDrawImage(context, all, mask);
+    O2ContextRelease(context);
+
+    NSMutableData *gray = [NSMutableData dataWithLength: width * height];
+    uint8_t *out = [gray mutableBytes];
+    for (size_t y = 0; y < height; y++)
+        for (size_t x = 0; x < width; x++)
+            out[y * width + x] = rgba[y * rowBytes + x * 4];
+    free(rgba);
+
+    O2DataProviderRef provider = O2DataProviderCreateWithCFData((CFDataRef) gray);
+    O2ColorSpaceRef graySpace = O2ColorSpaceCreateDeviceGray();
+    O2Image *coverage = O2ImageCreate(width, height, 8, 8, width, graySpace, kO2ImageAlphaNone, provider, NULL, NO,
+                                      kO2RenderingIntentDefault);
+    O2ColorSpaceRelease(graySpace);
+    O2DataProviderRelease(provider);
+    return coverage;
+}
+
+// CGImageCreateWithMask: a copy of the image that is drawn through the mask (createCoverageOfMask). NULL for a mask that is NULL,
+// and for an image that is a mask itself or already has one, which the documentation of CGImageCreateWithMask excludes.
 - copyWithMask: (O2Image *) image {
-    O2UnimplementedMethod();
-    return nil;
+    if (image == nil || _isMask || _mask != nil)
+        return nil;
+    O2Image *coverage = createCoverageOfMask(image, _width, _height);
+    if (coverage == nil)
+        return nil;
+    O2Image *result = O2ImageCreate(_width, _height, _bitsPerComponent, _bitsPerPixel, _bytesPerRow, _colorSpace, _bitmapInfo,
+                                    _provider, _decode, _interpolate, _renderingIntent);
+    if (result != nil)
+        [result setMask: coverage];
+    O2ImageRelease(coverage);
+    return result;
 }
 
 - copyWithMaskingColors: (const O2Float *) components {
@@ -690,13 +794,13 @@ ONYX2D_STATIC_INLINE const void *directBytes(O2Image *self) {
 
 ONYX2D_STATIC_INLINE const void *scanlineAtY(O2Image *self, int y) {
     const void *bytes = directBytes(self);
-    int offset = self->_bytesPerRow * y;
-    int max = offset + self->_bytesPerRow;
 
-    if (max <= self->_directLength)
-        return bytes + offset;
+    // Counted in whole rows, so that no product can wrap.
+    if (y < 0 || self->_bytesPerRow == 0 ||
+        (size_t) y >= self->_directLength / self->_bytesPerRow)
+        return NULL;
 
-    return NULL;
+    return bytes + self->_bytesPerRow * (size_t) y;
 }
 
 - (NSData *) directData {
@@ -1517,7 +1621,8 @@ O2ImageReadTileSpanExtendEdge_largb8u_PRE(O2Image *self, int u, int v,
             span[i] = direct[0];
     }
 
-    int chunk = RI_MIN(length - i, self->_width - u);
+    // Signed: at or past the right edge there is nothing to copy
+    int chunk = RI_MIN(length - i, RI_MAX((NSInteger)self->_width - u, 0));
     direct = self->_read_argb8u(self, u, v, span + i, chunk);
     if (direct != NULL) {
         int k;
@@ -1551,7 +1656,8 @@ void O2ImageReadTileSpanExtendEdge__largb32f_PRE(O2Image *self, int u, int v,
             span[i] = direct[0];
     }
 
-    int chunk = RI_MIN(length - i, self->_width - u);
+    // Signed: at or past the right edge there is nothing to copy
+    int chunk = RI_MIN(length - i, RI_MAX((NSInteger)self->_width - u, 0));
     direct = O2Image_read_argb32f(self, u, v, span + i, chunk);
     if (direct != NULL) {
         int k;

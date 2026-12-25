@@ -25,6 +25,19 @@ CORETEXT_EXPORT bool CTFontShouldAntiAlias(CTFontRef font);
 // name. NULL gives false.
 CORETEXT_EXPORT bool CTFontDescriptorIsSystemUIFont(CTFontDescriptorRef descriptor);
 
+// Whether the font may be offered to the user: false when the font that the descriptor gives belongs to a family whose
+// name starts with a period, for a system UI font and for NULL.
+CORETEXT_EXPORT bool CTFontDescriptorIsVisible(CTFontDescriptorRef descriptor);
+
+// The name, by a key of CTFontCopyName(), of the font that the descriptor gives.
+CORETEXT_EXPORT CFStringRef CTFontDescriptorCopyName(CTFontDescriptorRef descriptor, CFStringRef nameKey);
+
+// The ascent of the font. macOS gives a larger value for a few fonts; see CTFont.m.
+CORETEXT_EXPORT CGFloat CTFontGetDefaultAscent(CTFontRef font);
+
+// The character that the font maps to a glyph; empty when there is none.
+CORETEXT_EXPORT CFStringRef CTFontCopyStringForGlyph(CTFontRef font, CGGlyph glyph);
+
 // Options of CTFontShapeGlyphs().
 typedef CF_OPTIONS(CFOptionFlags, CTFontShapeOptions) {
     kCTFontShapeWithKerning = (1 << 0),
