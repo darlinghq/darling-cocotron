@@ -22,6 +22,31 @@ static BOOL storeError(NSError **error, NSInteger code) {
     return NO;
 }
 
+// A stored decimal: exponent, length, sign, compactness and the mantissa, least significant digit first, each digit
+// big-endian. Not the bytes of the NSDecimal, whose bit fields and byte order differ between the architectures.
+#define STORED_DECIMAL_SIZE (4 + 2 * NSDecimalMaxSize)
+
+static NSData *dataFromDecimal(NSDecimal decimal) {
+    unsigned char bytes[STORED_DECIMAL_SIZE] = {(unsigned char) decimal._exponent, decimal._length,
+        decimal._isNegative, decimal._isCompact};
+    for (unsigned i = 0; i < decimal._length && i < NSDecimalMaxSize; i++) {
+        bytes[4 + 2 * i] = decimal._mantissa[i] >> 8;
+        bytes[5 + 2 * i] = decimal._mantissa[i];
+    }
+    return [NSData dataWithBytes:bytes length:sizeof(bytes)];
+}
+
+static NSDecimalNumber *decimalFromBytes(const unsigned char *bytes, int length) {
+    if (length != STORED_DECIMAL_SIZE || bytes[1] > NSDecimalMaxSize) return nil;
+    NSDecimal decimal = {0};
+    decimal._exponent = (signed char) bytes[0];
+    decimal._length = bytes[1];
+    decimal._isNegative = bytes[2] != 0;
+    decimal._isCompact = bytes[3] != 0;
+    for (unsigned i = 0; i < decimal._length; i++) decimal._mantissa[i] = bytes[4 + 2 * i] << 8 | bytes[5 + 2 * i];
+    return [NSDecimalNumber decimalNumberWithDecimal:decimal];
+}
+
 static NSString *columnString(sqlite3_stmt *statement, int column) {
     const void *bytes = sqlite3_column_blob(statement, column);
     int length = sqlite3_column_bytes(statement, column);
@@ -582,13 +607,9 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
             case NSDateAttributeType: value = [NSDate dateWithTimeIntervalSinceReferenceDate:sqlite3_column_double(statement, 4)]; break;
             case NSBinaryDataAttributeType: value = [NSData dataWithBytes:sqlite3_column_blob(statement, 5) length:sqlite3_column_bytes(statement, 5)]; break;
             case NSStringAttributeType: value = columnString(statement, 5); break;
-            case NSDecimalAttributeType: {
-                NSDecimal decimal;
-                if (sqlite3_column_bytes(statement, 5) != sizeof(decimal)) break;
-                memcpy(&decimal, sqlite3_column_blob(statement, 5), sizeof(decimal));
-                if (decimal._length <= NSDecimalMaxSize) value = [NSDecimalNumber decimalNumberWithDecimal:decimal];
+            case NSDecimalAttributeType:
+                value = decimalFromBytes(sqlite3_column_blob(statement, 5), sqlite3_column_bytes(statement, 5));
                 break;
-            }
             case NSURIAttributeType: value = [NSURL URLWithString:columnString(statement, 5)]; break;
             case NSTransformableAttributeType:
                 value = transformedFromData(attribute, [NSData dataWithBytes:sqlite3_column_blob(statement, 5) length:sqlite3_column_bytes(statement, 5)]);
@@ -754,8 +775,7 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
                 real = [value doubleValue];
                 if (!isfinite(real) || !(fabs([[NSDecimalNumber decimalNumberWithDecimal:decimal] doubleValue] - real) <= fabs(real) * 1e-12)) return NO;
             }
-            decimal._reserved = 0;
-            bytes = [NSData dataWithBytes:&decimal length:sizeof(decimal)]; break;
+            bytes = dataFromDecimal(decimal); break;
         }
         case NSURIAttributeType:
             if (![value isKindOfClass:[NSURL class]] || ![[value scheme] length]) return NO;

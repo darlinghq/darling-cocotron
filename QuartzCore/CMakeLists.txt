@@ -84,6 +84,7 @@ set(QuartzCore_sources
 	CAMetalLayer.mm
 	CAEAGLLayer.m
 	CAMetalDrawable.mm
+	CAMetalDisplayLink.mm
 	CAMetalZeroCopy.mm
 	CAMetalZeroCopyEGL.mm
 	CAMetalZeroCopySelfTest.mm

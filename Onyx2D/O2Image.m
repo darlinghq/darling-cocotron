@@ -27,6 +27,7 @@
  *
  *-------------------------------------------------------------------*/
 
+#include <limits.h>
 #import <Foundation/NSData.h>
 #import <Onyx2D/O2BitmapContext.h>
 #import <Onyx2D/O2ColorSpace.h>
@@ -1610,36 +1611,79 @@ ONYX2D_STATIC_INLINE void
 O2ImageReadTileSpanExtendEdge_largb8u_PRE(O2Image *self, int u, int v,
                                           O2argb8u *span, int length)
 {
-    int i;
-    O2argb8u *direct;
-    v = RI_INT_CLAMP(v, 0, self->_height - 1);
+    if (length <= 0 || self->_width == 0 || self->_height == 0)
+        return;
 
-    for (i = 0; u < 0 && i < length; u++, i++) {
-        direct = self->_read_argb8u(self, 0, v, span + i, 1);
+    int maxV = (self->_height < (size_t) INT_MAX ? (int) self->_height : INT_MAX) - 1;
+    int maxU = (self->_width < (size_t) INT_MAX ? (int) self->_width : INT_MAX) - 1;
+    v = RI_INT_CLAMP(v, 0, maxV);
 
+    if (scanlineAtY(self, v) == NULL) {
+        memset(span, 0, (size_t) length * sizeof(O2argb8u));
+        return;
+    }
+
+    int64_t u64 = u;
+    int64_t w64 = (int64_t) maxU + 1;
+    int i = 0;
+
+    if (u64 < 0) {
+        int64_t need = -u64;
+        int leftCount = (int) (need < (int64_t) length ? need : (int64_t) length);
+        O2argb8u px = {0, 0, 0, 0};
+        O2argb8u *direct = self->_read_argb8u(self, 0, v, &px, 1);
         if (direct != NULL)
-            span[i] = direct[0];
+            px = direct[0];
+        for (int k = 0; k < leftCount; k++)
+            span[k] = px;
+        i = leftCount;
+        u64 += leftCount;
     }
 
-    // Signed: at or past the right edge there is nothing to copy
-    int chunk = RI_MIN(length - i, RI_MAX((NSInteger)self->_width - u, 0));
-    direct = self->_read_argb8u(self, u, v, span + i, chunk);
-    if (direct != NULL) {
-        int k;
-
-        for (k = 0; k < chunk; k++)
-            span[i + k] = direct[k];
-    }
-
-    i += chunk;
-    u += chunk;
-
-    for (; i < length; i++) {
-        direct = self->_read_argb8u(self, self->_width - 1, v, span + i, 1);
-
+    if (i < length && u64 < w64) {
+        int64_t rem = (int64_t) (length - i);
+        int64_t avail = w64 - u64;
+        int chunk = (int) (rem < avail ? rem : avail);
+        O2argb8u *direct = self->_read_argb8u(self, (int) u64, v, span + i, chunk);
         if (direct != NULL)
-            span[i] = direct[0];
+            memmove(span + i, direct, (size_t) chunk * sizeof(O2argb8u));
+        i += chunk;
     }
+
+    if (i < length) {
+        O2argb8u px = {0, 0, 0, 0};
+        O2argb8u *direct = self->_read_argb8u(self, maxU, v, &px, 1);
+        if (direct != NULL)
+            px = direct[0];
+        for (; i < length; i++)
+            span[i] = px;
+    }
+}
+
+ONYX2D_STATIC_INLINE const O2argb8u *
+O2ImageReadRowSlice_largb8u_PRE(O2Image *self, int v, int uLo, int sliceLen,
+                                O2argb8u *buf)
+{
+    if (scanlineAtY(self, v) == NULL) {
+        if (buf != NULL) {
+            memset(buf, 0, (size_t) sliceLen * sizeof(O2argb8u));
+            return buf;
+        }
+        return NULL;
+    }
+    O2argb8u *direct = self->_read_argb8u(self, uLo, v, buf, sliceLen);
+    return (direct != NULL) ? direct : buf;
+}
+
+ONYX2D_STATIC_INLINE BOOL
+O2ImageIsDirectBGRA8888(O2Image *self)
+{
+#ifdef __LITTLE_ENDIAN__
+    return self->_read_argb8u == O2ImageRead_BGRA8888_to_argb8u;
+#else
+    (void) self;
+    return NO;
+#endif
 }
 
 void O2ImageReadTileSpanExtendEdge__largb32f_PRE(O2Image *self, int u, int v,
@@ -1815,6 +1859,9 @@ void O2ImageBicubic_largb32f_PRE(O2Image *self, int x, int y, O2argb32f *span,
 void O2ImageBilinear_largb8u_PRE(O2Image *self, int x, int y, O2argb8u *span,
                                  int length, O2AffineTransform surfaceToImage)
 {
+    if (length <= 0 || self->_width == 0 || self->_height == 0)
+        return;
+
     double du = (x + 0.5) * surfaceToImage.a + (y + 0.5) * surfaceToImage.c +
                 surfaceToImage.tx;
     double dv = (x + 0.5) * surfaceToImage.b + (y + 0.5) * surfaceToImage.d +
@@ -1831,6 +1878,106 @@ void O2ImageBilinear_largb8u_PRE(O2Image *self, int x, int y, O2argb8u *span,
 
     du *= COVERAGE_MULTIPLIER_FLOAT;
     dv *= COVERAGE_MULTIPLIER_FLOAT;
+
+    if (surfaceToImage.b == 0.0 && self->_width <= (size_t) (INT_MAX / 4) &&
+        self->_height <= (size_t) INT_MAX)
+    {
+        double duLast = du + (double) (length - 1) * a;
+        if (isfinite(du) && isfinite(dv) && isfinite(duLast) &&
+            fabs(dv) < 2.0e9 && fabs(du) < 2.0e9 && fabs(duLast) < 2.0e9)
+        {
+            int uvy = (int) dv;
+            int v = uvy >> 8;
+            uint32_t fv = (uint32_t) (uvy & 0xFF);
+            uint32_t oneMinusFv = inverseCoverage(fv);
+            int maxU = (int) self->_width - 1;
+            int maxV = (int) self->_height - 1;
+            int v0 = RI_INT_CLAMP(v, 0, maxV);
+            int v1 = RI_INT_CLAMP(v + 1, 0, maxV);
+            BOOL singleRow = (fv == 0 || v0 == v1);
+            int uStart = ((int) du) >> 8;
+            int uEnd = ((int) duLast) >> 8;
+            int uLo = RI_INT_CLAMP(RI_INT_MIN(uStart, uEnd) - 1, 0, maxU);
+            int uHi = RI_INT_CLAMP(RI_INT_MAX(uStart, uEnd) + 2, 0, maxU);
+            int sliceLen = uHi - uLo + 1;
+            enum { kStackRowCap = 512 };
+            BOOL isDirect = O2ImageIsDirectBGRA8888(self);
+
+            if (isDirect || sliceLen <= kStackRowCap ||
+                (int64_t) sliceLen <= (int64_t) length * 4)
+            {
+                O2argb8u stack0[kStackRowCap];
+                O2argb8u stack1[kStackRowCap];
+                O2argb8u *heapBuf = NULL;
+                O2argb8u *buf0 = NULL;
+                O2argb8u *buf1 = NULL;
+                BOOL ok = YES;
+
+                if (!isDirect) {
+                    if (sliceLen <= kStackRowCap) {
+                        buf0 = stack0;
+                        buf1 = stack1;
+                    } else {
+                        size_t rows = singleRow ? 1u : 2u;
+                        if ((size_t) sliceLen > SIZE_MAX / (rows * sizeof(O2argb8u))) {
+                            ok = NO;
+                        } else {
+                            heapBuf = malloc((size_t) sliceLen * rows * sizeof(O2argb8u));
+                            if (heapBuf == NULL) {
+                                ok = NO;
+                            } else {
+                                buf0 = heapBuf;
+                                buf1 = singleRow ? NULL : heapBuf + sliceLen;
+                            }
+                        }
+                    }
+                }
+
+                if (ok) {
+                    const O2argb8u *row0 =
+                            O2ImageReadRowSlice_largb8u_PRE(self, v0, uLo, sliceLen, buf0);
+                    const O2argb8u *row1 = singleRow
+                            ? row0
+                            : O2ImageReadRowSlice_largb8u_PRE(self, v1, uLo, sliceLen, buf1);
+
+                    if (row0 != NULL && row1 != NULL) {
+                        if (singleRow) {
+                            for (i = 0; i < length; i++) {
+                                int uvx = (int) du;
+                                int u = uvx >> 8;
+                                uint32_t fu = (uint32_t) (uvx & 0xFF);
+                                uint32_t oneMinusFu = inverseCoverage(fu);
+                                int i0 = RI_INT_CLAMP(u, uLo, uHi) - uLo;
+                                int i1 = RI_INT_CLAMP(u + 1, uLo, uHi) - uLo;
+                                span[i] = O2argb8uMultiplyByCoverageAdd(
+                                        row0[i0], oneMinusFu, row0[i1], fu);
+                                du += a;
+                            }
+                        } else {
+                            for (i = 0; i < length; i++) {
+                                int uvx = (int) du;
+                                int u = uvx >> 8;
+                                uint32_t fu = (uint32_t) (uvx & 0xFF);
+                                uint32_t oneMinusFu = inverseCoverage(fu);
+                                int i0 = RI_INT_CLAMP(u, uLo, uHi) - uLo;
+                                int i1 = RI_INT_CLAMP(u + 1, uLo, uHi) - uLo;
+                                O2argb8u c0 = O2argb8uMultiplyByCoverageAdd(
+                                        row0[i0], oneMinusFu, row0[i1], fu);
+                                O2argb8u c1 = O2argb8uMultiplyByCoverageAdd(
+                                        row1[i0], oneMinusFu, row1[i1], fu);
+                                span[i] = O2argb8uMultiplyByCoverageAdd(
+                                        c0, oneMinusFv, c1, fv);
+                                du += a;
+                            }
+                        }
+                        free(heapBuf);
+                        return;
+                    }
+                    free(heapBuf);
+                }
+            }
+        }
+    }
 
     for (i = 0; i < length; i++, x++) {
         int uvx = du;
@@ -1904,11 +2051,75 @@ void O2ImagePointSampling_largb8u_PRE(O2Image *self, int x, int y,
                                       O2argb8u *span, int length,
                                       O2AffineTransform surfaceToImage)
 {
+    if (length <= 0 || self->_width == 0 || self->_height == 0)
+        return;
+
     double du = (x + 0.5) * surfaceToImage.a + (y + 0.5) * surfaceToImage.c +
                 surfaceToImage.tx;
     double dv = (x + 0.5) * surfaceToImage.b + (y + 0.5) * surfaceToImage.d +
                 surfaceToImage.ty;
     int i;
+
+    if (surfaceToImage.b == 0.0 && self->_width <= (size_t) (INT_MAX / 4) &&
+        self->_height <= (size_t) INT_MAX)
+    {
+        double duLast = du + (double) (length - 1) * surfaceToImage.a;
+        double maxAbs = fabs(du) > fabs(duLast) ? fabs(du) : fabs(duLast);
+        if (isfinite(du) && isfinite(dv) && isfinite(duLast) &&
+            fabs(dv) < 2.0e9 && fabs(du) < 2.0e9 && fabs(duLast) < 2.0e9 &&
+            (sizeof(O2Float) == sizeof(double) || maxAbs < 16777216.0) &&
+            (double) length * maxAbs * 2.22e-16 < 1.0)
+        {
+            int maxU = (int) self->_width - 1;
+            int maxV = (int) self->_height - 1;
+            int v = RI_INT_CLAMP(RI_FLOOR_TO_INT((O2Float) dv), 0, maxV);
+            int uStart = RI_FLOOR_TO_INT((O2Float) du);
+            int uEnd = RI_FLOOR_TO_INT((O2Float) duLast);
+            int uLo = RI_INT_CLAMP(RI_INT_MIN(uStart, uEnd) - 2, 0, maxU);
+            int uHi = RI_INT_CLAMP(RI_INT_MAX(uStart, uEnd) + 2, 0, maxU);
+            int sliceLen = uHi - uLo + 1;
+            enum { kStackRowCap = 512 };
+            BOOL isDirect = O2ImageIsDirectBGRA8888(self);
+
+            if (isDirect || sliceLen <= kStackRowCap ||
+                (int64_t) sliceLen <= (int64_t) length * 4)
+            {
+                O2argb8u stack0[kStackRowCap];
+                O2argb8u *heapBuf = NULL;
+                O2argb8u *buf = NULL;
+                BOOL ok = YES;
+
+                if (!isDirect) {
+                    if (sliceLen <= kStackRowCap) {
+                        buf = stack0;
+                    } else if ((size_t) sliceLen > SIZE_MAX / sizeof(O2argb8u)) {
+                        ok = NO;
+                    } else {
+                        heapBuf = malloc((size_t) sliceLen * sizeof(O2argb8u));
+                        if (heapBuf == NULL)
+                            ok = NO;
+                        else
+                            buf = heapBuf;
+                    }
+                }
+
+                if (ok) {
+                    const O2argb8u *row =
+                            O2ImageReadRowSlice_largb8u_PRE(self, v, uLo, sliceLen, buf);
+                    if (row != NULL) {
+                        for (i = 0; i < length; i++) {
+                            int u = RI_FLOOR_TO_INT((O2Float) du);
+                            span[i] = row[RI_INT_CLAMP(u, uLo, uHi) - uLo];
+                            du += surfaceToImage.a;
+                        }
+                        free(heapBuf);
+                        return;
+                    }
+                    free(heapBuf);
+                }
+            }
+        }
+    }
 
     for (i = 0; i < length; i++, x++) {
         O2Point uv = O2PointMake(du, dv);
@@ -1949,6 +2160,10 @@ void O2ImageBilinearFloatTranslate_largb8u_PRE(O2Image *self, int x, int y,
                                                O2argb8u *span, int length,
                                                O2AffineTransform surfaceToImage)
 {
+    if (length <= 0 || self->_width == 0 || self->_height == 0 ||
+        length >= INT_MAX)
+        return;
+
     double du = (x + 0.5) * surfaceToImage.a + (y + 0.5) * surfaceToImage.c +
                 surfaceToImage.tx;
     double dv = (x + 0.5) * surfaceToImage.b + (y + 0.5) * surfaceToImage.d +
@@ -1968,20 +2183,91 @@ void O2ImageBilinearFloatTranslate_largb8u_PRE(O2Image *self, int x, int y,
     unsigned fv = coverageFromZeroToOne(uvy - (O2Float) v);
     unsigned oneMinusFv = inverseCoverage(fv);
 
-    O2argb8u line0[length + 1];
-    O2argb8u line1[length + 1];
+    if (self->_width <= (size_t) (INT_MAX / 4) && self->_height <= (size_t) INT_MAX &&
+        v < INT_MAX) {
+        int maxV = (int) self->_height - 1;
+        int v0 = RI_INT_CLAMP(v, 0, maxV);
+        int v1 = RI_INT_CLAMP(v + 1, 0, maxV);
+        BOOL singleRow = (fv == 0 || v0 == v1);
+        int lineLen = length + 1;
+        enum { kStackLineCap = 513 };
+        O2argb8u stack0[kStackLineCap];
+        O2argb8u stack1[kStackLineCap];
+        O2argb8u *heapBuf = NULL;
+        O2argb8u *buf0 = NULL;
+        O2argb8u *buf1 = NULL;
+        BOOL interior = (u >= 0 && (int64_t) u + (int64_t) length < (int64_t) self->_width);
+        BOOL isDirect = interior && O2ImageIsDirectBGRA8888(self);
+        BOOL ok = YES;
 
-    O2ImageReadTileSpanExtendEdge_largb8u_PRE(self, u, v + 0, line0,
-                                              length + 1);
-    O2ImageReadTileSpanExtendEdge_largb8u_PRE(self, u, v + 1, line1,
-                                              length + 1);
+        if (!isDirect) {
+            if (lineLen <= kStackLineCap) {
+                buf0 = stack0;
+                buf1 = stack1;
+            } else {
+                size_t rows = singleRow ? 1u : 2u;
+                if ((size_t) lineLen > SIZE_MAX / (rows * sizeof(O2argb8u))) {
+                    ok = NO;
+                } else {
+                    heapBuf = malloc((size_t) lineLen * rows * sizeof(O2argb8u));
+                    if (heapBuf == NULL) {
+                        ok = NO;
+                    } else {
+                        buf0 = heapBuf;
+                        buf1 = singleRow ? NULL : heapBuf + lineLen;
+                    }
+                }
+            }
+        }
+
+        if (ok) {
+            const O2argb8u *line0 = NULL;
+            const O2argb8u *line1 = NULL;
+
+            if (interior) {
+                line0 = O2ImageReadRowSlice_largb8u_PRE(self, v0, u, lineLen, buf0);
+                line1 = singleRow
+                        ? line0
+                        : O2ImageReadRowSlice_largb8u_PRE(self, v1, u, lineLen, buf1);
+            } else {
+                O2ImageReadTileSpanExtendEdge_largb8u_PRE(self, u, v0, buf0, lineLen);
+                line0 = buf0;
+                if (singleRow) {
+                    line1 = buf0;
+                } else {
+                    O2ImageReadTileSpanExtendEdge_largb8u_PRE(self, u, v1, buf1, lineLen);
+                    line1 = buf1;
+                }
+            }
+
+            if (line0 != NULL && line1 != NULL) {
+                if (singleRow) {
+                    for (i = 0; i < length; i++)
+                        span[i] = O2argb8uMultiplyByCoverageAdd(
+                                line0[i], oneMinusFu, line0[i + 1], fu);
+                } else {
+                    for (i = 0; i < length; i++) {
+                        O2argb8u c0 = O2argb8uMultiplyByCoverageAdd(
+                                line0[i], oneMinusFu, line0[i + 1], fu);
+                        O2argb8u c1 = O2argb8uMultiplyByCoverageAdd(
+                                line1[i], oneMinusFu, line1[i + 1], fu);
+                        span[i] = O2argb8uMultiplyByCoverageAdd(
+                                c0, oneMinusFv, c1, fv);
+                    }
+                }
+                free(heapBuf);
+                return;
+            }
+            free(heapBuf);
+        }
+    }
 
     for (i = 0; i < length; i++) {
-        O2argb8u c0 = O2argb8uMultiplyByCoverageAdd(line0[i], oneMinusFu,
-                                                    line0[i + 1], fu);
-        O2argb8u c1 = O2argb8uMultiplyByCoverageAdd(line1[i], oneMinusFu,
-                                                    line1[i + 1], fu);
-
+        O2argb8u l0[2], l1[2];
+        O2ImageReadTileSpanExtendEdge_largb8u_PRE(self, u + i, v + 0, l0, 2);
+        O2ImageReadTileSpanExtendEdge_largb8u_PRE(self, u + i, v + 1, l1, 2);
+        O2argb8u c0 = O2argb8uMultiplyByCoverageAdd(l0[0], oneMinusFu, l0[1], fu);
+        O2argb8u c1 = O2argb8uMultiplyByCoverageAdd(l1[0], oneMinusFu, l1[1], fu);
         span[i] = O2argb8uMultiplyByCoverageAdd(c0, oneMinusFv, c1, fv);
     }
 }

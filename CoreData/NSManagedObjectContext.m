@@ -355,7 +355,25 @@ static NSDictionary *batchDeleteRefusal(NSEntityDescription *entity, BOOL subent
     return nil;
 }
 
+struct _NSManagedObjectContextState {
+    NSUInteger eventGeneration;        // counts -processPendingChanges
+    NSUInteger reportedEvent;         // 1 + the event whose changes were reported last
+    NSMutableSet *deletedByMerge;      // of deletedObjects (and earlier ones): the deletion came from a merge
+    NSMutableArray *snapshotObjects;   // to be sent -awakeFromSnapshotEvents:
+    NSMutableSet *preparedForDeletion; // during -deleteObject:
+    BOOL bypassesSaveHooks, validatingSave; // a batch request's context; inside a save's validation
+};
+
 @implementation NSManagedObjectContext
+
++ (id) allocWithZone: (NSZone *) zone {
+    NSManagedObjectContext *instance = [super allocWithZone: zone];
+    if (instance != nil && (instance->_state = calloc(1, sizeof(*instance->_state))) == NULL) {
+        [instance release];
+        return nil;
+    }
+    return instance;
+}
 
 - init {
     return [self initWithConcurrencyType:NSConfinementConcurrencyType];
@@ -478,8 +496,8 @@ static void runBlockOfContext(NSManagedObjectContext *context, void (^block)(voi
     [_parentContext release];
     [_name release];
     [_pendingRefreshed release];
-    [_snapshotObjects release];
-    [_deletedByMerge release];
+    [_state->snapshotObjects release];
+    [_state->deletedByMerge release];
     [_undoManager removeAllActionsWithTarget: _undoTarget];
     [_undoManager release];
     [_undoTarget release];
@@ -496,6 +514,7 @@ static void runBlockOfContext(NSManagedObjectContext *context, void (^block)(voi
     [_queryGenerationToken release];
     [_lock release];
     NSFreeMapTable(_objectIdToObject);
+    free(_state);
     [super dealloc];
 }
 
@@ -590,7 +609,7 @@ static void runBlockOfContext(NSManagedObjectContext *context, void (^block)(voi
             NSManagedObject *object = held ?: [self objectWithID:objectID];
             if (held && stored && ![_insertedObjects containsObject:held]) {
                 // Only a deletion a merge told of is taken back. One of this context's own stays, and is of the new row.
-                if ([_deletedObjects containsObject:held] && [_deletedByMerge containsObject:held])
+                if ([_deletedObjects containsObject:held] && [_state->deletedByMerge containsObject:held])
                     [self _takeBackDeletionOf:held];
                 else
                     [held _mergeCommittedValues];
@@ -612,9 +631,9 @@ static void runBlockOfContext(NSManagedObjectContext *context, void (^block)(voi
             NSManagedObject *object = [self objectRegisteredForID:objectID];
             if (object && ![_deletedObjects containsObject:object]) {
                 [self _markDeleted:object];
-                if (_deletedByMerge == nil)
-                    _deletedByMerge = [[NSMutableSet alloc] init];
-                [_deletedByMerge addObject:object];
+                if (_state->deletedByMerge == nil)
+                    _state->deletedByMerge = [[NSMutableSet alloc] init];
+                [_state->deletedByMerge addObject:object];
             }
         }
     } @finally { _mergingChanges = NO; }
@@ -634,20 +653,20 @@ static void runBlockOfContext(NSManagedObjectContext *context, void (^block)(voi
 // -prepareForDeletion for objects another context deleted, before any of them changes. It runs as an ordinary change,
 // so that what it does to other objects is saved.
 - (void) _prepareDeletionsFromElsewhere: (NSArray *) objects {
-    BOOL outermost = _preparedForDeletion == nil;
+    BOOL outermost = _state->preparedForDeletion == nil;
     if (outermost)
-        _preparedForDeletion = [[NSMutableSet alloc] init];
+        _state->preparedForDeletion = [[NSMutableSet alloc] init];
     @try {
         for (NSManagedObject *object in objects) {
-            if (![_deletedObjects containsObject: object] && ![_preparedForDeletion containsObject: object]) {
-                [_preparedForDeletion addObject: object];
+            if (![_deletedObjects containsObject: object] && ![_state->preparedForDeletion containsObject: object]) {
+                [_state->preparedForDeletion addObject: object];
                 [object prepareForDeletion];
             }
         }
     } @finally {
         if (outermost) {
-            [_preparedForDeletion release];
-            _preparedForDeletion = nil;
+            [_state->preparedForDeletion release];
+            _state->preparedForDeletion = nil;
         }
     }
 }
@@ -1054,10 +1073,10 @@ static void takeSnapshot(void *argument) {
     [_pendingUpdated removeAllObjects];
     [_pendingDeleted removeAllObjects];
     [_pendingRefreshed removeAllObjects];
-    for (NSManagedObject *object in _snapshotObjects)
+    for (NSManagedObject *object in _state->snapshotObjects)
         [object _takeSnapshotEvents];
-    [_snapshotObjects removeAllObjects];
-    [_deletedByMerge removeAllObjects];
+    [_state->snapshotObjects removeAllObjects];
+    [_state->deletedByMerge removeAllObjects];
     _hasChanges = NO;
     [_undoManager removeAllActions];
 
@@ -1447,7 +1466,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     NSManagedObjectContext *context =
             [[[NSManagedObjectContext alloc] init] autorelease];
     [context setPersistentStoreCoordinator: [self _coordinator]];
-    context->_bypassesSaveHooks = YES; // documented: batch requests run no validation and send no willSave
+    context->_state->bypassesSaveHooks = YES; // documented: batch requests run no validation and send no willSave
 
     NSArray *objects;
     NSFetchRequest *fetch;
@@ -1578,7 +1597,9 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
 - (void) deleteObject: (NSManagedObject *) object {
     if ([object managedObjectContext] != self)
         [NSException raise:NSInvalidArgumentException format:@"The object belongs to another context."];
-    if ([_deletedObjects containsObject:object])
+    // An object the context no longer holds (its deletion was saved, or the context was reset) has nothing to delete
+    // (macOS 26.7.3).
+    if ([_deletedObjects containsObject:object] || NSMapGet(_objectIdToObject, [object objectID]) != object)
         return;
     // The delete rules, as documented: nullify clears the relationship (and so the inverse); cascade deletes the
     // destination objects too; deny and no action leave the relationship and its destination objects as they are
@@ -1586,9 +1607,9 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     BOOL ownGroup = [_undoManager groupingLevel] == 0 && ![_undoManager groupsByEvent];
     if (ownGroup)
         [_undoManager beginUndoGrouping];
-    BOOL outermost = _preparedForDeletion == nil;
+    BOOL outermost = _state->preparedForDeletion == nil;
     if (outermost)
-        _preparedForDeletion = [[NSMutableSet alloc] init];
+        _state->preparedForDeletion = [[NSMutableSet alloc] init];
     @try {
         [self _prepareDeletionOf: object];
         // -prepareForDeletion may have deleted it
@@ -1596,8 +1617,8 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
             [self _deleteObject: object];
     } @finally {
         if (outermost) {
-            [_preparedForDeletion release];
-            _preparedForDeletion = nil;
+            [_state->preparedForDeletion release];
+            _state->preparedForDeletion = nil;
         }
         if (ownGroup)
             [_undoManager endUndoGrouping];
@@ -1606,10 +1627,10 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
 
 // -prepareForDeletion for the object and everything a cascade reaches from it, while the relationships are intact
 - (void) _prepareDeletionOf: (NSManagedObject *) object {
-    if ([_deletedObjects containsObject: object] || [_preparedForDeletion containsObject: object])
+    if ([_deletedObjects containsObject: object] || [_state->preparedForDeletion containsObject: object])
         return;
-    [_preparedForDeletion addObject: object];
-    if (!_bypassesSaveHooks)
+    [_state->preparedForDeletion addObject: object];
+    if (!_state->bypassesSaveHooks)
         [object prepareForDeletion];
     for (NSRelationshipDescription *relationship in [[[object entity] relationshipsByName] allValues]) {
         if ([relationship deleteRule] != NSCascadeDeleteRule)
@@ -1805,7 +1826,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
 
 - (void) _markDeleted: (NSManagedObject *) object {
     [_deletedObjects addObject:object];
-    [_deletedByMerge removeObject:object];
+    [_state->deletedByMerge removeObject:object];
     [_pendingDeleted addObject:object];
     [_pendingUpdated removeObject:object];
     [object _setInserted:[_insertedObjects containsObject:object] updated:NO deleted:YES];
@@ -1908,32 +1929,32 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     if ([self _isReportingChanges]) {
         if (!pending)
             return;
-        _eventGeneration++;
+        _state->eventGeneration++;
     }
     if (!pending) {
-        _eventGeneration++;
+        _state->eventGeneration++;
         return;
     }
     NSDictionary *changes = _DarlingChangeNotificationInfo(_pendingInserted, _pendingUpdated, _pendingDeleted, _pendingRefreshed);
     [_pendingInserted removeAllObjects]; [_pendingUpdated removeAllObjects]; [_pendingDeleted removeAllObjects]; [_pendingRefreshed removeAllObjects];
-    NSUInteger reported = _eventGeneration + 1;
+    NSUInteger reported = _state->eventGeneration + 1;
 
-    _reportedEvent = reported;
+    _state->reportedEvent = reported;
     @try {
         [[NSNotificationCenter defaultCenter] postNotificationName:NSManagedObjectContextObjectsDidChangeNotification object:self userInfo:changes];
     } @finally {
         // After the notification, so that its observers still see what the event changed; unless one of them ended it.
-        if (_eventGeneration + 1 == reported)
-            _eventGeneration++;
+        if (_state->eventGeneration + 1 == reported)
+            _state->eventGeneration++;
     }
 }
 
 - (NSUInteger) _eventGeneration {
-    return _eventGeneration;
+    return _state->eventGeneration;
 }
 
 - (BOOL) _isReportingChanges {
-    return _reportedEvent == _eventGeneration + 1;
+    return _state->reportedEvent == _state->eventGeneration + 1;
 }
 
 - (void) _noteUnmodeledChange: (NSManagedObject *) object {
@@ -1948,17 +1969,17 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
 }
 
 - (void) _noteSnapshotEvents: (NSSnapshotEventType) flags of: (NSManagedObject *) object {
-    if (_snapshotObjects == nil)
-        _snapshotObjects = [[NSMutableArray alloc] init];
+    if (_state->snapshotObjects == nil)
+        _state->snapshotObjects = [[NSMutableArray alloc] init];
     if ([object _addSnapshotEvents: flags])
-        [_snapshotObjects addObject: object];
+        [_state->snapshotObjects addObject: object];
     [self _requestProcessPendingChanges];
 }
 
 - (void) _sendSnapshotEvents {
-    NSArray *objects = [_snapshotObjects autorelease];
+    NSArray *objects = [_state->snapshotObjects autorelease];
 
-    _snapshotObjects = nil;
+    _state->snapshotObjects = nil;
     for (NSManagedObject *object in objects)
         [object awakeFromSnapshotEvents: [object _takeSnapshotEvents]];
 }
@@ -2181,7 +2202,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     }
     [_insertedObjects removeAllObjects];
     [_updatedObjects removeAllObjects];
-    [_deletedByMerge minusSet:_deletedObjects];
+    [_state->deletedByMerge minusSet:_deletedObjects];
     [_deletedObjects removeAllObjects];
     _hasChanges = NO;
     [[NSNotificationCenter defaultCenter] postNotificationName: NSManagedObjectContextDidSaveNotification
@@ -2191,7 +2212,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
 }
 
 - (BOOL) _isValidatingSave {
-    return _validatingSave;
+    return _state->validatingSave;
 }
 
 // Every pending object with what a save would write of it.
@@ -2243,7 +2264,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     [updated minusSet: _insertedObjects];
     [updated minusSet: _deletedObjects];
     [deleted minusSet: _insertedObjects];
-    _validatingSave = YES;
+    _state->validatingSave = YES;
     @try {
         for (NSManagedObject *object in inserted) {
             NSError *failure = nil;
@@ -2270,7 +2291,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
             }
         }
     } @finally {
-        _validatingSave = NO;
+        _state->validatingSave = NO;
     }
     if (valid)
         return YES;
@@ -2355,7 +2376,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
 }
 
 - (BOOL) _prepareSave: (NSError **) error {
-    if (_bypassesSaveHooks)
+    if (_state->bypassesSaveHooks)
         return YES;
     // Validation comes first, then willSave (macOS 26.7.3).
     NSMapTable *validated = [self _pendingState];
@@ -2477,7 +2498,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
                 NSMapRemove(_objectIdToObject, [object objectID]);
                 [_registeredObjects removeObject:object];
             }
-            [_deletedByMerge minusSet:_deletedObjects];
+            [_state->deletedByMerge minusSet:_deletedObjects];
             [_insertedObjects removeAllObjects]; [_updatedObjects removeAllObjects]; [_deletedObjects removeAllObjects];
             _hasChanges = NO;
         }

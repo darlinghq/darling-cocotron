@@ -48,7 +48,7 @@
 }
 - (instancetype) initWithCurrentModelReference: (NSManagedObjectModelReference *) currentModel
                             nextModelReference: (NSManagedObjectModelReference *) nextModel
-        NS_SWIFT_NAME(init(migratingFrom:to:));
+        NS_REFINED_FOR_SWIFT;
 @property(nonatomic, readonly, retain) NSManagedObjectModelReference *currentModel;
 @property(nonatomic, readonly, retain) NSManagedObjectModelReference *nextModel;
 #if __BLOCKS__
