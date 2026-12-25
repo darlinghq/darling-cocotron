@@ -26,6 +26,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreData/NSManagedObjectModel.h>
 #import <CoreData/NSPersistentStoreCoordinator.h>
 #import <Foundation/NSRaise.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #if __BLOCKS__
 #include <dispatch/dispatch.h>
 #endif
@@ -191,7 +198,9 @@ static char CoordinatorQueueKey;
     if (![store load: error])
         return nil;
 
-    [_stores addObject: store];
+    @synchronized (self) {
+        [_stores addObject: store];
+    }
 
     return store;
 }
@@ -217,7 +226,9 @@ static char CoordinatorQueueKey;
                           object: self
                         userInfo: userInfo];
 
-    [_stores removeObjectIdenticalTo: store];
+    @synchronized (self) {
+        [_stores removeObjectIdenticalTo: store];
+    }
 
     return YES;
 }
@@ -230,6 +241,174 @@ static char CoordinatorQueueKey;
 {
     NSUnimplementedMethod();
     return nil;
+}
+
+static BOOL coordinatorError(NSError **error, NSInteger code) {
+    if (error != NULL)
+        *error = [NSError errorWithDomain: NSCocoaErrorDomain code: code userInfo: nil];
+    return NO;
+}
+
+static BOOL replaceFileStore(NSURL *destinationURL, NSURL *sourceURL, NSError **error) {
+    const char *srcPath = [[sourceURL path] fileSystemRepresentation];
+    const char *rawDstPath = [[destinationURL path] fileSystemRepresentation];
+    if (!srcPath || !rawDstPath)
+        return coordinatorError(error, NSPersistentStoreOperationError);
+
+    struct stat srcSt;
+    if (stat(srcPath, &srcSt) != 0 || !S_ISREG(srcSt.st_mode))
+        return coordinatorError(error, NSPersistentStoreOpenError);
+
+    char *resolvedDst = NULL;
+    const char *dstPath = rawDstPath;
+    struct stat lst;
+    if (lstat(rawDstPath, &lst) == 0 && S_ISLNK(lst.st_mode)) {
+        resolvedDst = realpath(rawDstPath, NULL);
+        if (!resolvedDst)
+            return coordinatorError(error, NSPersistentStoreOperationError);
+        dstPath = resolvedDst;
+    }
+
+    struct stat dstSt;
+    BOOL dstExists = (stat(dstPath, &dstSt) == 0);
+    if (dstExists && !S_ISREG(dstSt.st_mode)) {
+        free(resolvedDst);
+        return coordinatorError(error, NSPersistentStoreOperationError);
+    }
+    if (dstExists && srcSt.st_dev == dstSt.st_dev && srcSt.st_ino == dstSt.st_ino) {
+        free(resolvedDst);
+        return YES;
+    }
+
+    int srcFd = open(srcPath, O_RDONLY);
+    if (srcFd < 0) {
+        free(resolvedDst);
+        return coordinatorError(error, NSPersistentStoreOpenError);
+    }
+
+    size_t dstLen = strlen(dstPath);
+    size_t tmpCap = dstLen + sizeof(".rplXXXXXX");
+    char *tmpPath = (char *)malloc(tmpCap);
+    if (!tmpPath) {
+        close(srcFd);
+        free(resolvedDst);
+        return coordinatorError(error, NSPersistentStoreOperationError);
+    }
+    snprintf(tmpPath, tmpCap, "%s.rplXXXXXX", dstPath);
+
+    int dstFd = mkstemp(tmpPath);
+    if (dstFd < 0) {
+        free(tmpPath);
+        close(srcFd);
+        free(resolvedDst);
+        return coordinatorError(error, NSPersistentStoreOperationError);
+    }
+
+    char buf[16384];
+    BOOL ok = YES;
+    for (;;) {
+        ssize_t nread = read(srcFd, buf, sizeof(buf));
+        if (nread == 0) break;
+        if (nread < 0) {
+            if (errno == EINTR) continue;
+            ok = NO;
+            break;
+        }
+        ssize_t written = 0;
+        while (written < nread) {
+            ssize_t nw = write(dstFd, buf + written, (size_t)(nread - written));
+            if (nw < 0) {
+                if (errno == EINTR) continue;
+                ok = NO;
+                break;
+            }
+            written += nw;
+        }
+        if (!ok) break;
+    }
+
+    if (ok && fsync(dstFd) != 0) ok = NO;
+    if (close(dstFd) != 0) ok = NO;
+    close(srcFd);
+
+    if (ok && dstExists && chmod(tmpPath, dstSt.st_mode & 0777) != 0) ok = NO;
+
+    if (ok && rename(tmpPath, dstPath) == 0) {
+        free(tmpPath);
+        free(resolvedDst);
+        return YES;
+    }
+
+    unlink(tmpPath);
+    free(tmpPath);
+    free(resolvedDst);
+    return coordinatorError(error, NSPersistentStoreOperationError);
+}
+
+- (NSPersistentStore *) _attachedStoreAtFileURL: (NSURL *) fileURL {
+    const char *dstPath = [[fileURL path] fileSystemRepresentation];
+    struct stat dstSt;
+    BOOL haveDstStat = (dstPath != NULL && stat(dstPath, &dstSt) == 0);
+    NSPersistentStore *found = nil;
+    @synchronized (self) {
+        for (NSPersistentStore *check in _stores) {
+            NSURL *checkURL = [check URL];
+            if ([checkURL isEqual: fileURL]) {
+                found = [check retain];
+                break;
+            }
+            if (haveDstStat && [checkURL isFileURL]) {
+                const char *checkPath = [[checkURL path] fileSystemRepresentation];
+                struct stat checkSt;
+                if (checkPath != NULL && stat(checkPath, &checkSt) == 0 &&
+                    checkSt.st_dev == dstSt.st_dev && checkSt.st_ino == dstSt.st_ino) {
+                    found = [check retain];
+                    break;
+                }
+            }
+        }
+    }
+    return [found autorelease];
+}
+
+- (BOOL) replacePersistentStoreAtURL: (NSURL *) destinationURL
+                  destinationOptions: (NSDictionary *) destinationOptions
+          withPersistentStoreFromURL: (NSURL *) sourceURL
+                       sourceOptions: (NSDictionary *) sourceOptions
+                           storeType: (NSString *) storeType
+                               error: (NSError **) error
+{
+    Class storeClass = storeType ? [[[self class] registeredStoreTypes] objectForKey: storeType] : Nil;
+    if (storeClass == Nil)
+        return coordinatorError(error, NSPersistentStoreInvalidTypeError);
+    if ([storeType isEqual: NSInMemoryStoreType])
+        return coordinatorError(error, NSPersistentStoreOperationError);
+    if ([[destinationOptions objectForKey: NSReadOnlyPersistentStoreOption] boolValue])
+        return coordinatorError(error, NSPersistentStoreOperationError);
+    if (destinationURL == nil || sourceURL == nil ||
+        ![destinationURL isFileURL] || ![sourceURL isFileURL])
+        return coordinatorError(error, NSPersistentStoreOperationError);
+
+    NSPersistentStore *attached = [self _attachedStoreAtFileURL: destinationURL];
+    if (attached != nil) {
+        if (![[attached type] isEqual: storeType])
+            return coordinatorError(error, NSPersistentStoreTypeMismatchError);
+        if ([attached isKindOfClass: [NSSQLitePersistentStore class]])
+            return [(NSSQLitePersistentStore *)attached _replaceDatabaseFromURL: sourceURL
+                                                                 sourceOptions: sourceOptions
+                                                                         error: error];
+        return coordinatorError(error, NSPersistentStoreOperationError);
+    }
+
+    if ([storeClass isSubclassOfClass: [NSSQLitePersistentStore class]]) {
+        return [storeClass _replacePersistentStoreAtURL: destinationURL
+                                     destinationOptions: destinationOptions
+                             withPersistentStoreFromURL: sourceURL
+                                          sourceOptions: sourceOptions
+                                                  error: error];
+    }
+
+    return replaceFileStore(destinationURL, sourceURL, error);
 }
 
 - (NSArray *) persistentStores {
