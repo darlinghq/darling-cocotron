@@ -167,8 +167,14 @@
 
 @interface NSPersistentCloudKitContainer : NSPersistentContainer
 - (BOOL) initializeCloudKitSchemaWithOptions: (NSUInteger) options error: (NSError **) error;
-- (NSArray *) recordsForManagedObjectsWithIDs: (NSArray *) managedObjectIDs;
-- (NSManagedObjectID *) recordIDForManagedObjectWithID: (NSManagedObjectID *) managedObjectID;
+// CKRecord and CKRecordID stand behind the id: nothing here gives any out
+- (id) recordForManagedObjectID: (NSManagedObjectID *) managedObjectID;
+- (NSDictionary *) recordsForManagedObjectIDs: (NSArray *) managedObjectIDs;
+- (id) recordIDForManagedObjectID: (NSManagedObjectID *) managedObjectID;
+- (NSDictionary *) recordIDsForManagedObjectIDs: (NSArray *) managedObjectIDs;
+- (BOOL) canUpdateRecordForManagedObjectWithID: (NSManagedObjectID *) objectID;
+- (BOOL) canDeleteRecordForManagedObjectWithID: (NSManagedObjectID *) objectID;
+- (BOOL) canModifyManagedObjectsInStore: (NSPersistentStore *) store;
 @end
 
 @interface NSCoreDataCoreSpotlightDelegate : NSObject
