@@ -172,6 +172,16 @@ static id insert(NSString *name, NSManagedObjectContext *context) {
     return [NSEntityDescription insertNewObjectForEntityForName: name inManagedObjectContext: context];
 }
 
+// A parent's property changed after the sub-entity took its copy reaches the copy when the model comes into use.
+// GUESS: macOS may make the change show at once.
+static void checkInUse(void) {
+    NSManagedObjectModel *m = model(NO);
+    [[Parent attributesByName][@"tally"] setDefaultValue: @11];
+    NSManagedObjectContext *context = contextFor(m, NSInMemoryStoreType, nil);
+    CHECK([[[Grand attributesByName][@"tally"] defaultValue] isEqual: @11]);
+    CHECK([[insert(@"Child", context) valueForKey: @"tally"] intValue] == 11);
+}
+
 static void checkObjects(NSManagedObjectModel *m) {
     NSManagedObjectContext *context = contextFor(m, NSInMemoryStoreType, nil);
     for (NSString *name in @[@"Child", @"Grand", @"Parent", @"Loose"]) {
@@ -289,6 +299,7 @@ int main(void) {
         checkEntities(m);
         checkChanges();
         checkMerge();
+        checkInUse();
         checkObjects(m);
         checkEntities(m); // in use
         checkStore(NSSQLiteStoreType);
