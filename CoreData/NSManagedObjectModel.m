@@ -182,6 +182,11 @@ static NSMutableSet *LiveModels;
         }
     }
 
+    NSMutableSet *identifiers = [NSMutableSet set];
+    for (NSManagedObjectModel *merge in models)
+        [identifiers unionSet: [merge versionIdentifiers]];
+    [result setVersionIdentifiers: identifiers];
+
     for (NSManagedObjectModel *merge in models) {
         for (NSString *tplName in merge->_fetchRequestTemplates) {
             NSFetchRequest *req =
@@ -358,6 +363,20 @@ static NSString *soleModelNameInPackage(NSURL *url) {
 
 - (NSArray *) entities {
     return [_entities allValues];
+}
+
+- (NSSet *) versionIdentifiers {
+    return _versionIdentifiers != nil ? _versionIdentifiers : [NSSet set];
+}
+
+- (void) setVersionIdentifiers: (NSSet *) identifiers {
+    identifiers = [identifiers copy];
+    [_versionIdentifiers release];
+    _versionIdentifiers = identifiers;
+}
+
+- (NSDictionary *) fetchRequestTemplatesByName {
+    return [NSDictionary dictionaryWithDictionary: _fetchRequestTemplates];
 }
 
 - copyWithZone: (NSZone *) zone {

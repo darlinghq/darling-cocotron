@@ -44,9 +44,20 @@ static NSManagedObjectModel *makeModel(BOOL set) {
         [related setOrdered: YES];
     }
     [book setProperties: @[title, cover, related, back]];
+    if (set) {
+        [book setRenamingIdentifier: @"Volume"];
+        [book setUniquenessConstraints: @[@[@"title"]]];
+        [book setCompoundIndexes: @[@[@"title", @"cover"]]];
+    }
     [book setSubentities: @[novel]];
     NSManagedObjectModel *model = [[[NSManagedObjectModel alloc] init] autorelease];
     [model setEntities: @[book, novel]];
+    if (set) {
+        [model setVersionIdentifiers: [NSSet setWithObject: @"v1"]];
+        NSFetchRequest *request = [[[NSFetchRequest alloc] init] autorelease];
+        [request setEntity: book];
+        [model setFetchRequestTemplate: request forName: @"all"];
+    }
     return model;
 }
 
@@ -64,6 +75,12 @@ static void checkProperties(NSManagedObjectModel *model, const char *what) {
         CHECK([cover allowsExternalBinaryDataStorage] && ![title allowsExternalBinaryDataStorage]);
         CHECK([related isOrdered]);
     }
+    NSEntityDescription *book = [[model entitiesByName] objectForKey: @"Book"];
+    CHECK([[book renamingIdentifier] isEqual: @"Volume"]);
+    CHECK([[book uniquenessConstraints] count] == 1 && [[book compoundIndexes] count] == 1);
+    CHECK([[[[book uniquenessConstraints] firstObject] description] rangeOfString: @"title"].location != NSNotFound);
+    CHECK([[model versionIdentifiers] isEqual: [NSSet setWithObject: @"v1"]]);
+    CHECK([[[model fetchRequestTemplatesByName] allKeys] isEqual: @[@"all"]]);
     if (failures != before)
         printf("(in the %s model)\n", what);
 }
@@ -82,6 +99,9 @@ int main(void) {
         CHECK(![title allowsExternalBinaryDataStorage]);
         CHECK(![[[book relationshipsByName] objectForKey: @"related"] isOrdered]);
         CHECK([title versionHashModifier] == nil);
+        CHECK([[book uniquenessConstraints] count] == 0 && [[book compoundIndexes] count] == 0);
+        CHECK([[plain versionIdentifiers] count] == 0 && [[plain fetchRequestTemplatesByName] count] == 0);
+        printf("OPEN entity renamingIdentifier when none was set: %s\n", [[[book renamingIdentifier] description] UTF8String]);
         printf("OPEN renamingIdentifier when none was set: %s\n", [[[title renamingIdentifier] description] UTF8String]);
 
         NSManagedObjectModel *model = makeModel(YES);
@@ -90,7 +110,10 @@ int main(void) {
         NSManagedObjectModel *decoded = [NSKeyedUnarchiver unarchiveObjectWithData:
             [NSKeyedArchiver archivedDataWithRootObject: model]];
         checkProperties(decoded, "archived");
+        printf("OPEN uniqueness constraints as decoded: %s\n", [[[[[decoded entitiesByName] objectForKey: @"Book"]
+            uniquenessConstraints] description] UTF8String]);
         NSEntityDescription *copy = [[[[model entitiesByName] objectForKey: @"Book"] copy] autorelease];
+        CHECK([[copy renamingIdentifier] isEqual: @"Volume"]);
         CHECK([[[[copy attributesByName] objectForKey: @"title"] renamingIdentifier] isEqual: @"name"]);
 
         // the version hash: the renaming identifier does not count, the modifier does
@@ -102,6 +125,8 @@ int main(void) {
         [other setVersionHashModifier: @"2"];
         CHECK([[other versionHashModifier] isEqual: @"2"]);
         CHECK(![hashOf(modified) isEqual: hashOf(plain)]);
+        printf("OPEN entity hash with renaming, constraints and the other values set equals the plain one: %d\n",
+               [[[model entitiesByName] objectForKey: @"Book"].versionHash isEqual: [book versionHash]]);
         printf("OPEN version hash with the other values set equals the plain one: title %d, cover %d, related %d\n",
                [hashOf(model) isEqual: hashOf(plain)],
                [[[[[model entitiesByName] objectForKey: @"Book"] attributesByName] objectForKey: @"cover"].versionHash

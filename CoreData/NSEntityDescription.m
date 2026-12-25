@@ -44,6 +44,22 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) _setValue: (id) value forProperty: (NSPropertyDescription *) property;
 @end
 
+// Lists of properties with each description replaced by its name; nil stays nil.
+static NSArray *propertyNames(NSArray *lists) {
+    if (lists == nil)
+        return nil;
+    NSMutableArray *result = [NSMutableArray array];
+
+    for (NSArray *list in lists) {
+        NSMutableArray *names = [NSMutableArray array];
+
+        for (id property in list)
+            [names addObject: [property isKindOfClass: [NSPropertyDescription class]] ? [property name] : property];
+        [result addObject: names];
+    }
+    return result;
+}
+
 @implementation NSEntityDescription
 
 - init {
@@ -369,6 +385,45 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
         [subentity _inheritProperties];
 }
 
+- (NSString *) renamingIdentifier {
+    return _renamingIdentifier;
+}
+
+- (void) setRenamingIdentifier: (NSString *) value {
+    if (_hasBeenInstantiated)
+        [NSException raise:NSInvalidArgumentException format:@"The managed object model is in use."];
+
+    value = [value copy];
+    [_renamingIdentifier release];
+    _renamingIdentifier = value;
+}
+
+- (NSArray *) uniquenessConstraints {
+    return _uniquenessConstraints != nil ? _uniquenessConstraints : [NSArray array];
+}
+
+- (void) setUniquenessConstraints: (NSArray *) value {
+    if (_hasBeenInstantiated)
+        [NSException raise:NSInvalidArgumentException format:@"The managed object model is in use."];
+
+    value = [value copy];
+    [_uniquenessConstraints release];
+    _uniquenessConstraints = value;
+}
+
+- (NSArray *) compoundIndexes {
+    return _compoundIndexes != nil ? _compoundIndexes : [NSArray array];
+}
+
+- (void) setCompoundIndexes: (NSArray *) value {
+    if (_hasBeenInstantiated)
+        [NSException raise:NSInvalidArgumentException format:@"The managed object model is in use."];
+
+    value = [value copy];
+    [_compoundIndexes release];
+    _compoundIndexes = value;
+}
+
 - (NSArray *) indexes {
     // a decoded element names its property; bound here, when the whole model graph exists
     for (NSFetchIndexDescription *index in _indexes)
@@ -404,6 +459,13 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
     _isAbstract = [coder decodeBoolForKey: @"NSIsAbstract"];
 
     _indexes = [[coder decodeObjectForKey: @"NSFetchIndexDescriptions"] retain];
+    // momc records the entity's name here also where no renaming identifier was given
+    NSString *renaming = [coder decodeObjectForKey: @"NSRenamingIdentifier"];
+    if (![renaming isEqual: _name])
+        _renamingIdentifier = [renaming copy];
+    _compoundIndexes = [[coder decodeObjectForKey: @"NSCompoundIndexes"] retain];
+    // The key compiled models use for this is not known: this is Darling's own.
+    _uniquenessConstraints = [[coder decodeObjectForKey: @"DarlingUniquenessConstraints"] retain];
 
     _selectorPropertyMap = [[NSMutableDictionary alloc] init];
 
@@ -422,6 +484,9 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
     [_indexes release];
     [_userInfo release];
     [_versionHashModifier release];
+    [_renamingIdentifier release];
+    [_uniquenessConstraints release];
+    [_compoundIndexes release];
     [_selectorPropertyMap release];
     [super dealloc];
 }
@@ -441,6 +506,9 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
     [coder encodeObject: _versionHashModifier forKey: @"NSVersionHashModifier"];
     [coder encodeBool: _isAbstract forKey: @"NSIsAbstract"];
     [coder encodeObject: _indexes forKey: @"NSFetchIndexDescriptions"];
+    [coder encodeObject: _renamingIdentifier forKey: @"NSRenamingIdentifier"];
+    [coder encodeObject: propertyNames(_compoundIndexes) forKey: @"NSCompoundIndexes"];
+    [coder encodeObject: propertyNames(_uniquenessConstraints) forKey: @"DarlingUniquenessConstraints"];
 }
 
 - copyWithZone: (NSZone *) zone {
@@ -452,6 +520,10 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
     copy->_isAbstract = _isAbstract;
     copy->_userInfo = [_userInfo copyWithZone: zone];
     copy->_versionHashModifier = [_versionHashModifier copyWithZone: zone];
+    copy->_renamingIdentifier = [_renamingIdentifier copyWithZone: zone];
+    // by name: the copy must not refer to this entity's properties
+    copy->_uniquenessConstraints = [propertyNames(_uniquenessConstraints) retain];
+    copy->_compoundIndexes = [propertyNames(_compoundIndexes) retain];
     copy->_superentity = nil;
     copy->_model = nil;
     copy->_hasBeenInstantiated = NO;

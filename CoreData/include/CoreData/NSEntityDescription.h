@@ -33,6 +33,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSEntityDescription *_superentity;
     NSDictionary *_userInfo;
     id _versionHashModifier;
+    NSString *_renamingIdentifier;
+    NSArray *_uniquenessConstraints;
+    NSArray *_compoundIndexes;
     NSMutableDictionary *_selectorPropertyMap;
     BOOL _isAbstract;
     BOOL _hasBeenInstantiated;
@@ -62,6 +65,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSData *) versionHash;
 - (NSString *) versionHashModifier;
 - (void) setVersionHashModifier: (NSString *) modifier;
+- (NSString *) renamingIdentifier;
+- (void) setRenamingIdentifier: (NSString *) value;
+// Arrays of property names or descriptions. Recorded with the model; no store enforces or indexes them.
+- (NSArray *) uniquenessConstraints;
+- (void) setUniquenessConstraints: (NSArray *) value;
+- (NSArray *) compoundIndexes;
+- (void) setCompoundIndexes: (NSArray *) value;
 - (void) setName: (NSString *) value;
 - (void) setAbstract: (BOOL) value;
 - (void) setManagedObjectClassName: (NSString *) value;
