@@ -1,6 +1,11 @@
+#import <CoreData/NSFetchRequest.h>
 #import <CoreData/NSManagedObjectContext.h>
 
 @class NSAtomicStoreCacheNode, NSPersistentStoreCoordinator;
+
+@interface NSFetchRequest (DarlingRows)
+- (NSArray *) _dictionaryRowsForObjects: (NSArray *) objects;
+@end
 
 @interface NSManagedObjectContext (private)
 - (NSAtomicStoreCacheNode *) _cacheNodeForObjectID:
