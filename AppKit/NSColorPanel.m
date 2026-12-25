@@ -308,11 +308,33 @@ static const char accessoryViewKey;
 }
 
 - (void) attachColorList: (NSColorList *) colorList {
-    NSUnimplementedMethod();
+    NSUInteger i, count;
+
+    if (colorList == nil)
+        return;
+
+    count = [_colorPickers count];
+    for (i = 0; i < count; i++) {
+        id picker = [_colorPickers objectAtIndex: i];
+
+        if ([picker respondsToSelector: @selector(attachColorList:)])
+            [picker attachColorList: colorList];
+    }
 }
 
 - (void) detachColorList: (NSColorList *) colorList {
-    NSUnimplementedMethod();
+    NSUInteger i, count;
+
+    if (colorList == nil)
+        return;
+
+    count = [_colorPickers count];
+    for (i = 0; i < count; i++) {
+        id picker = [_colorPickers objectAtIndex: i];
+
+        if ([picker respondsToSelector: @selector(detachColorList:)])
+            [picker detachColorList: colorList];
+    }
 }
 
 - (void) _alphaChanged: sender {
