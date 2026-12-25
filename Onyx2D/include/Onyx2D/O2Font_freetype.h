@@ -2,6 +2,7 @@
 #import <Onyx2D/O2Font.h>
 #import <Onyx2D/O2MutablePath.h>
 #import <Foundation/NSDictionary.h>
+#import <Foundation/NSIndexSet.h>
 
 #ifdef FREETYPE_PRESENT
 
@@ -90,6 +91,11 @@ long O2FontFaceCountOfData(const void *bytes, size_t length);
 
 FT_Library O2FontSharedFreeTypeLibrary();
 FcConfig *O2FontSharedFontConfig();
+/* FcFontList, FcFontSort and FcFontMatch on the shared config, under the lock that guards its changes. The caller
+ * destroys the result. A caller that holds the NSFontFamily lock may call these; they take no AppKit lock. */
+FcFontSet *O2FontListFonts(FcPattern *pattern, FcObjectSet *objects);
+FcFontSet *O2FontSortFonts(FcPattern *pattern, FcBool trim, FcResult *result);
+FcPattern *O2FontMatchFont(FcPattern *pattern, FcResult *result);
 typedef enum {
     O2FontRegistrationSucceeded,
     O2FontRegistrationNotFound,
@@ -100,6 +106,10 @@ typedef enum {
 // Adds a font file (or a directory of them) at a guest path to the fonts that
 // names resolve to in this process.
 O2FontRegistrationResult O2FontRegisterFontFile(NSString *path);
+
+/* Removes files that O2FontRegisterFontFile added, given by any path to them; they need not exist any more.
+ * Returns the indexes of the paths that were not registered. */
+NSIndexSet *O2FontUnregisterFontFiles(NSArray *paths);
 
 /* Makes a font that was created from font data (O2FontCreateWithDataProvider) resolve by its PostScript
  * name and its full name, compared without regard to case, in O2FontCreateWithFontName for the rest of the

@@ -73,7 +73,7 @@ static void doneFace(FT_Face face) {
 // while the installed fonts do. Opening the face again read its file each time,
 // and the new font had none of the glyphs rendered before. A font can be shared
 // (a CTFont's graphics font is), as it locks its face around each use. Guarded
-// by the class lock; dropped when fonts are registered.
+// by the class lock; dropped when fonts are registered or unregistered.
 static NSMutableDictionary *installedFontByName = nil;
 // "file:face index" of a face that covers text, to its font
 static NSMutableDictionary *installedFontByFace = nil;
@@ -85,6 +85,10 @@ static NSMutableDictionary *coveringFontByQuery = nil;
 // texts, and each font kept holds an open face. A dictionary that is full is emptied before the next entry goes
 // in: the fonts it held stay valid for whoever retained them, and are made again when asked for.
 enum { O2FontKeptEntriesLimit = 256 };
+
+// Counts the changes of the registered fonts, guarded by the class lock. A lookup reads it before it starts and
+// keeps its answer only if no change has happened since.
+static NSUInteger fontGeneration = 0;
 
 // Keeps object for key in *dictionary, which the caller guards with the class lock.
 static void keepFont(NSMutableDictionary **dictionary, id object, id key) {
@@ -188,7 +192,9 @@ O2FontRef O2FontCreateWithFontName_platform(NSString *name) {
         return [[O2Font_freetype alloc] initWithFontName: name];
 
     O2Font_freetype *font;
+    NSUInteger generation;
     @synchronized([O2Font_freetype class]) {
+        generation = fontGeneration;
         font = [[installedFontByName objectForKey: name] retain];
     }
     if (font != nil)
@@ -202,7 +208,8 @@ O2FontRef O2FontCreateWithFontName_platform(NSString *name) {
             [font release];
             return [made retain];
         }
-        keepFont(&installedFontByName, font, name);
+        if (generation == fontGeneration)
+            keepFont(&installedFontByName, font, name);
     }
     return font;
 }
@@ -238,12 +245,18 @@ extern int __darling_vchroot_expand(const char *path, char *out)
 
 static const char hostRootInGuest[] = "/Volumes/SystemRoot";
 
+// __darling_vchroot_expand copies the path and its result through buffers of this size without a length check.
+enum { vchrootPathSize = 4096 };
+
 static NSString *hostPathFromGuestPath(NSString *path) {
-    char host[PATH_MAX];
+    char host[vchrootPathSize];
 
     if (path == nil || __darling_vchroot_expand == NULL)
         return path;
-    if (__darling_vchroot_expand([path fileSystemRepresentation], host) != 0)
+    const char *guest = [path fileSystemRepresentation];
+    if (strlen(guest) >= vchrootPathSize)
+        return path;
+    if (__darling_vchroot_expand(guest, host) != 0)
         return path;
     return [NSString stringWithUTF8String: host];
 }
@@ -357,6 +370,19 @@ static void addSystemFontDirectory(FcConfig *config) {
     FcConfigAppFontAddDir(config, (const FcChar8 *) [hostPath UTF8String]);
 }
 
+// The fonts the application's Info.plist names.
+static void addBundleFonts(FcConfig *config) {
+    id appFontsPath = [[NSBundle mainBundle]
+            objectForInfoDictionaryKey: @"ATSApplicationFontsPath"];
+    if ([appFontsPath isKindOfClass: [NSString class]]) {
+        addAppFont(config, appFontsPath);
+    } else if ([appFontsPath isKindOfClass: [NSArray class]]) {
+        for (NSString *path in appFontsPath) {
+            addAppFont(config, path);
+        }
+    }
+}
+
 static FcConfig *createFontConfig(void) {
     FcConfig *fontConfig;
 #ifdef DARLING
@@ -370,15 +396,7 @@ static FcConfig *createFontConfig(void) {
     fontConfig = FcInitLoadConfigAndFonts();
 #endif
 
-    id appFontsPath = [[NSBundle mainBundle]
-            objectForInfoDictionaryKey: @"ATSApplicationFontsPath"];
-    if ([appFontsPath isKindOfClass: [NSString class]]) {
-        addAppFont(fontConfig, appFontsPath);
-    } else if ([appFontsPath isKindOfClass: [NSArray class]]) {
-        for (NSString *path in appFontsPath) {
-            addAppFont(fontConfig, path);
-        }
-    }
+    addBundleFonts(fontConfig);
 
     return fontConfig;
 }
@@ -398,40 +416,117 @@ FcConfig *O2FontSharedFontConfig() {
     return sharedFontConfig;
 }
 
-// Answers of O2FontCopyInstalledFamilyForStandardFamily, dropped when fonts are registered.
+// Registration can change the application fonts of the shared config, so it is read only under the class lock.
+// The results hold their own references to the patterns and stay usable after the lock is dropped.
+FcFontSet *O2FontListFonts(FcPattern *pattern, FcObjectSet *objects) {
+    @synchronized([O2Font_freetype class]) {
+        return FcFontList(O2FontSharedFontConfig(), pattern, objects);
+    }
+}
+
+FcFontSet *O2FontSortFonts(FcPattern *pattern, FcBool trim, FcResult *result) {
+    @synchronized([O2Font_freetype class]) {
+        return FcFontSort(O2FontSharedFontConfig(), pattern, trim, NULL, result);
+    }
+}
+
+FcPattern *O2FontMatchFont(FcPattern *pattern, FcResult *result) {
+    @synchronized([O2Font_freetype class]) {
+        return FcFontMatch(O2FontSharedFontConfig(), pattern, result);
+    }
+}
+
+// Answers of O2FontCopyInstalledFamilyForStandardFamily, dropped when the registered fonts change.
 static NSMutableDictionary *standardFamilyCache = nil;
 // The font file and face index each name passed to -initWithFontName: resolved to, as an array of
-// the file name and an NSNumber. The fonts only change when fonts are registered, which drops it.
+// the file name and an NSNumber. Dropped when the registered fonts change.
 static NSMutableDictionary *fontFileCache = nil;
+// The slant and fixed-pitch flag read from each face's 'post' table.
+static NSMutableDictionary *postTraitsCache = nil;
+// The registered font files: the host path, which every spelling of a path shares, to the guest path.
+static NSMutableDictionary *registeredFontFiles = nil;
+
+// The caller holds the class lock.
+static void invalidateFontCaches(void) {
+    fontGeneration++;
+    [standardFamilyCache removeAllObjects];
+    [fontFileCache removeAllObjects];
+    [postTraitsCache removeAllObjects];
+    [installedFontByName removeAllObjects];
+    [installedFontByFace removeAllObjects];
+    [coveringFontByQuery removeAllObjects];
+}
+
+// Standardizing is lexical; the host path also follows the symlinks among the directories. Foundation raises for
+// very long paths, which then have no key.
+static NSString *fontFileKey(NSString *path) {
+    @try {
+        return hostPathFromGuestPath([path stringByStandardizingPath]);
+    } @catch (NSException *exception) {
+        return nil;
+    }
+}
 
 O2FontRegistrationResult O2FontRegisterFontFile(NSString *path) {
-    static NSMutableSet *registered = nil;
-
     if (path == nil || ![[NSFileManager defaultManager] fileExistsAtPath: path])
         return O2FontRegistrationNotFound;
     path = [path stringByStandardizingPath];
+    NSString *key = fontFileKey(path);
+    if (key == nil)
+        return O2FontRegistrationUnrecognized;
     @synchronized([O2Font_freetype class]) {
-        if (registered == nil)
-            registered = [[NSMutableSet alloc] init];
-        if ([registered containsObject: path])
+        if (registeredFontFiles == nil)
+            registeredFontFiles = [[NSMutableDictionary alloc] init];
+        if ([registeredFontFiles objectForKey: key] != nil)
             return O2FontRegistrationAlreadyRegistered;
         FcConfig *config = O2FontSharedFontConfig();
         if (config == NULL || !addFontFile(config, path))
             return O2FontRegistrationUnrecognized;
-        [registered addObject: path];
-        [standardFamilyCache removeAllObjects];
-        [fontFileCache removeAllObjects];
-        [installedFontByName removeAllObjects];
-        [installedFontByFace removeAllObjects];
-        [coveringFontByQuery removeAllObjects];
+        [registeredFontFiles setObject: path forKey: key];
+        invalidateFontCaches();
     }
     return O2FontRegistrationSucceeded;
+}
+
+// GUESS (MC02 pending): a path given twice is reported as not registered the second time.
+NSIndexSet *O2FontUnregisterFontFiles(NSArray *paths) {
+    NSMutableIndexSet *notRegistered = [NSMutableIndexSet indexSet];
+    // All keys first, before any font is forgotten.
+    NSMutableArray *keys = [NSMutableArray arrayWithCapacity: [paths count]];
+    for (NSString *path in paths)
+        [keys addObject: fontFileKey(path) ?: (id) [NSNull null]]; // no key: never registered
+    @synchronized([O2Font_freetype class]) {
+        BOOL removed = NO;
+        for (NSUInteger i = 0; i < [keys count]; i++) {
+            NSString *key = [keys objectAtIndex: i];
+            if ([registeredFontFiles objectForKey: key] == nil) {
+                [notRegistered addIndex: i];
+            } else {
+                [registeredFontFiles removeObjectForKey: key];
+                removed = YES;
+            }
+        }
+        if (removed) {
+            // fontconfig cannot remove one file: clear the application fonts and add the others again. A file
+            // that has since vanished is not added.
+            FcConfig *config = O2FontSharedFontConfig();
+            FcConfigAppFontClear(config);
+#ifdef DARLING
+            addSystemFontDirectory(config);
+#endif
+            addBundleFonts(config);
+            for (NSString *path in [registeredFontFiles objectEnumerator])
+                addFontFile(config, path);
+            invalidateFontCaches();
+        }
+    }
+    return notRegistered;
 }
 
 // Slant (kCTFontSlantTrait, -1 to 1, -angle/180 as observed on macOS) and fixed-pitch flag from a face's
 // 'post' table; the italic angle is counter-clockwise from vertical. The files are read once for each face.
 static void postTableTraitsOfFace(const char *hostFile, int faceIndex, double *outSlant, BOOL *outFixedPitch) {
-    static NSMutableDictionary *cache = nil;
+    NSUInteger generation;
     double slant = 0;
     BOOL fixedPitch = NO;
     if (hostFile == NULL) {
@@ -443,7 +538,8 @@ static void postTableTraitsOfFace(const char *hostFile, int faceIndex, double *o
     }
     NSString *key = [NSString stringWithFormat: @"%s#%d", hostFile, faceIndex];
     @synchronized([O2Font_freetype class]) {
-        NSArray *cached = [cache objectForKey: key];
+        generation = fontGeneration;
+        NSArray *cached = [postTraitsCache objectForKey: key];
         if (cached != nil) {
             if (outSlant != NULL)
                 *outSlant = [[cached objectAtIndex: 0] doubleValue];
@@ -469,13 +565,15 @@ static void postTableTraitsOfFace(const char *hostFile, int faceIndex, double *o
         slant = -1;
 
     @synchronized([O2Font_freetype class]) {
-        if (cache == nil)
-            cache = [[NSMutableDictionary alloc] init];
-        NSArray *pair = [NSArray arrayWithObjects:
-                         [NSNumber numberWithDouble: slant],
-                         [NSNumber numberWithBool: fixedPitch],
-                         nil];
-        [cache setObject: pair forKey: key];
+        if (generation == fontGeneration) {
+            if (postTraitsCache == nil)
+                postTraitsCache = [[NSMutableDictionary alloc] init];
+            NSArray *pair = [NSArray arrayWithObjects:
+                             [NSNumber numberWithDouble: slant],
+                             [NSNumber numberWithBool: fixedPitch],
+                             nil];
+            [postTraitsCache setObject: pair forKey: key];
+        }
     }
     if (outSlant != NULL)
         *outSlant = slant;
@@ -599,7 +697,7 @@ static NSArray *copyInstalledFaces(NSString *family, NSString *postScriptName, N
                                (const FcChar8 *) [values[i] UTF8String]);
     }
 
-    FcFontSet *fonts = FcFontList(O2FontSharedFontConfig(), pattern, objects);
+    FcFontSet *fonts = O2FontListFonts(pattern, objects);
     for (int i = 0; fonts != NULL && i < fonts->nfont; i++) {
         // fontconfig lists a variable font once for each of its named
         // instances and once more as the variable font itself, which has no
@@ -724,9 +822,11 @@ NSString *O2FontCopyInstalledFamilyForStandardFamily(NSString *family) {
     if (patternName == nil)
         return nil;
 
-    // Each answer is kept until fonts are registered; fontconfig lists are not cheap.
+    // Each answer is kept until the registered fonts change; fontconfig lists are not cheap.
     id cached;
+    NSUInteger generation;
     @synchronized([O2Font_freetype class]) {
+        generation = fontGeneration;
         cached = [[standardFamilyCache objectForKey: canonical] retain];
     }
     if (cached != nil) {
@@ -743,9 +843,11 @@ NSString *O2FontCopyInstalledFamilyForStandardFamily(NSString *family) {
     [installed release];
     if (isInstalled) {
         @synchronized([O2Font_freetype class]) {
-            if (standardFamilyCache == nil)
-                standardFamilyCache = [[NSMutableDictionary alloc] init];
-            [standardFamilyCache setObject: [NSNull null] forKey: canonical];
+            if (generation == fontGeneration) {
+                if (standardFamilyCache == nil)
+                    standardFamilyCache = [[NSMutableDictionary alloc] init];
+                [standardFamilyCache setObject: [NSNull null] forKey: canonical];
+            }
         }
         return nil;
     }
@@ -757,7 +859,7 @@ NSString *O2FontCopyInstalledFamilyForStandardFamily(NSString *family) {
         FcConfigSubstitute(config, pattern, FcMatchPattern);
         FcDefaultSubstitute(pattern);
         FcResult fcResult;
-        FcFontSet *set = FcFontSort(config, pattern, FcFalse, NULL, &fcResult);
+        FcFontSet *set = O2FontSortFonts(pattern, FcFalse, &fcResult);
         for (int i = 0; set != NULL && i < set->nfont && result == nil; i++) {
             FcBool scalable = FcTrue;
             FcPatternGetBool(set->fonts[i], FC_SCALABLE, 0, &scalable);
@@ -774,9 +876,11 @@ NSString *O2FontCopyInstalledFamilyForStandardFamily(NSString *family) {
     if (result == nil)
         return nil;
     @synchronized([O2Font_freetype class]) {
-        if (standardFamilyCache == nil)
-            standardFamilyCache = [[NSMutableDictionary alloc] init];
-        [standardFamilyCache setObject: result forKey: canonical];
+        if (generation == fontGeneration) {
+            if (standardFamilyCache == nil)
+                standardFamilyCache = [[NSMutableDictionary alloc] init];
+            [standardFamilyCache setObject: result forKey: canonical];
+        }
     }
     return [result retain];
 }
@@ -890,7 +994,7 @@ static BOOL O2FontFaceHasOutlines(FT_Face face, const uint32_t *codePoints,
 // The font of a face that covers text, opened from the file sourcePath at
 // sourceFaceIndex: the one made for it before, else one that takes face.
 static O2Font_freetype *copyCoveringFont(FT_Face face, NSString *sourcePath,
-                                         int sourceFaceIndex) {
+                                         int sourceFaceIndex, NSUInteger generation) {
     NSString *key = [NSString stringWithFormat: @"%@:%d", sourcePath, sourceFaceIndex];
     O2Font_freetype *font;
     @synchronized([O2Font_freetype class]) {
@@ -909,7 +1013,8 @@ static O2Font_freetype *copyCoveringFont(FT_Face face, NSString *sourcePath,
             [font release];
             return [made retain];
         }
-        keepFont(&installedFontByFace, font, key);
+        if (generation == fontGeneration)
+            keepFont(&installedFontByFace, font, key);
     }
     return font;
 }
@@ -983,7 +1088,9 @@ O2FontRef O2FontCreateWithCodePointCoverage(const uint32_t *codePoints,
     for (size_t index = 0; index < count; ++index)
         [query appendFormat: @"%x,", codePoints[index]];
     id found;
+    NSUInteger generation;
     @synchronized([O2Font_freetype class]) {
+        generation = fontGeneration;
         found = [[coveringFontByQuery objectForKey: query] retain];
     }
     if (found != nil) {
@@ -1006,7 +1113,7 @@ O2FontRef O2FontCreateWithCodePointCoverage(const uint32_t *codePoints,
     FcCharSet *required = NULL; // owned by the pattern
     FcPatternGetCharSet(pattern, FC_CHARSET, 0, &required);
     FcResult result;
-    FcFontSet *candidates = FcFontSort(config, pattern, FcFalse, NULL, &result);
+    FcFontSet *candidates = O2FontSortFonts(pattern, FcFalse, &result);
     if (candidates == NULL) {
         FcPatternDestroy(pattern);
         return nil;
@@ -1059,11 +1166,12 @@ O2FontRef O2FontCreateWithCodePointCoverage(const uint32_t *codePoints,
     FcPatternDestroy(pattern);
     O2Font_freetype *font = nil;
     if (face != NULL) {
-        font = copyCoveringFont(face, sourcePath, sourceFaceIndex);
+        font = copyCoveringFont(face, sourcePath, sourceFaceIndex, generation);
         [sourcePath release];
     }
     @synchronized([O2Font_freetype class]) {
-        keepFont(&coveringFontByQuery, font != nil ? (id) font : [NSNull null], query);
+        if (generation == fontGeneration)
+            keepFont(&coveringFontByQuery, font != nil ? (id) font : [NSNull null], query);
     }
     return font;
 }
@@ -1081,7 +1189,6 @@ O2FontRef O2FontCreateWithCodePointCoverage(const uint32_t *codePoints,
 + (NSString *) filenameForFace: (NSString *) name
                       property: (const char *) property
                      faceIndex: (int *) faceIndex {
-    FcConfig *config = O2FontSharedFontConfig();
     FcPattern *pattern = FcPatternCreate();
     FcObjectSet *objects = FcObjectSetCreate();
     NSString *result = nil;
@@ -1089,7 +1196,7 @@ O2FontRef O2FontCreateWithCodePointCoverage(const uint32_t *codePoints,
     if (pattern != NULL && objects != NULL && [name length] > 0 &&
         FcPatternAddString(pattern, property, (const FcChar8 *) [name UTF8String]) &&
         FcObjectSetAdd(objects, FC_FILE) && FcObjectSetAdd(objects, FC_INDEX)) {
-        FcFontSet *set = FcFontList(config, pattern, objects);
+        FcFontSet *set = O2FontListFonts(pattern, objects);
         for (int i = 0; set != NULL && i < set->nfont && result == nil; i++) {
             FcChar8 *filename = NULL;
             if (FcPatternGetString(set->fonts[i], FC_FILE, 0, &filename) != FcResultMatch)
@@ -1117,7 +1224,7 @@ O2FontRef O2FontCreateWithCodePointCoverage(const uint32_t *codePoints,
     FcDefaultSubstitute(pat);
 
     FcResult fcResult;
-    FcFontSet *set = FcFontSort(config, pat, FcFalse, NULL, &fcResult);
+    FcFontSet *set = O2FontSortFonts(pat, FcFalse, &fcResult);
     FcPatternDestroy(pat);
     if (set == NULL) {
         return nil;
@@ -1206,8 +1313,10 @@ static NSString *resolveFontFile(Class cls, NSString *name, int *faceIndex) {
     int faceIndex = 0;
     NSString *filename = nil;
     NSArray *cached = nil;
+    NSUInteger generation = 0;
     if (name != nil) {
         @synchronized([O2Font_freetype class]) {
+            generation = fontGeneration;
             cached = [[fontFileCache objectForKey: name] retain];
         }
     }
@@ -1219,9 +1328,11 @@ static NSString *resolveFontFile(Class cls, NSString *name, int *faceIndex) {
         filename = resolveFontFile([self class], name, &faceIndex);
         if (filename != nil && name != nil) {
             @synchronized([O2Font_freetype class]) {
-                if (fontFileCache == nil)
-                    fontFileCache = [[NSMutableDictionary alloc] init];
-                [fontFileCache setObject: [NSArray arrayWithObjects: filename, [NSNumber numberWithInt: faceIndex], nil] forKey: name];
+                if (generation == fontGeneration) {
+                    if (fontFileCache == nil)
+                        fontFileCache = [[NSMutableDictionary alloc] init];
+                    [fontFileCache setObject: [NSArray arrayWithObjects: filename, [NSNumber numberWithInt: faceIndex], nil] forKey: name];
+                }
             }
         }
     }
