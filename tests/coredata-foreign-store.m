@@ -143,6 +143,87 @@ static void storeWithHotJournal(void) {
     CHECK([items count] == 200 && [[[items lastObject] valueForKey:@"name"] length] == 1000);
 }
 
+static void put(NSURL *url, NSData *file, NSData *journal) {
+    CHECK([file writeToURL:url atomically:NO]);
+    CHECK([journal writeToFile:[[url path] stringByAppendingString:@"-journal"] atomically:NO]);
+}
+
+// The files a process killed during COMMIT leaves: the whole journal, and the database anywhere between its old and new
+// state. With synchronous=OFF the journal is valid as written, so it can be copied just before the commit.
+static void killedInCommit(NSURL *url, const char *change, BOOL ours) {
+    sqlite3 *writer = NULL;
+    CHECK(sqlite3_open([[url path] fileSystemRepresentation], &writer) == SQLITE_OK);
+    NSData *old = [NSData dataWithContentsOfURL:url];
+    run(writer, "PRAGMA synchronous=OFF; BEGIN");
+    run(writer, change);
+    NSData *journal = journalOf(url);
+    run(writer, "COMMIT");
+    sqlite3_close(writer);
+    NSData *new = [NSData dataWithContentsOfURL:url];
+    CHECK([journal length] > 0 && [new length] > [old length]);
+
+    NSURL *state = temporary([[url lastPathComponent] stringByAppendingString:@" killed"]);
+    NSUInteger page = 4096;
+    for (int variant = 0; variant < 8; variant++) {
+        NSMutableData *file = [NSMutableData dataWithData:new];
+        if (variant < 3)
+            // the new size in page 1, the end not yet written
+            [file setLength:[old length] + ([new length] - [old length]) * variant / 3];
+        else if (variant < 7)
+            // old and new pages: the first, every other one, or all but the first
+            for (NSUInteger at = 0; at < [old length]; at += page) {
+                BOOL kept = variant == 3 ? at > 0 : variant == 4 ? (at / page) % 2 == 0 : variant == 5 ? (at / page) % 2 == 1 : at == 0;
+                if (kept)
+                    [file replaceBytesInRange:NSMakeRange(at, page) withBytes:(const char *)[old bytes] + at];
+            }
+        put(state, file, journal);
+        if (!ours) {
+            CHECK(openStore(state) == NSPersistentStoreIncompatibleSchemaError);
+            CHECK([[NSData dataWithContentsOfURL:state] isEqual:file] && [journalOf(state) isEqual:journal]);
+            continue;
+        }
+        NSPersistentStoreCoordinator *coordinator = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:model()] autorelease];
+        CHECK([coordinator addPersistentStoreWithType:NSSQLiteStoreType configuration:nil URL:state options:nil error:NULL] != nil);
+        NSManagedObjectContext *context = [[[NSManagedObjectContext alloc] initWithConcurrencyType:NSMainQueueConcurrencyType] autorelease];
+        [context setPersistentStoreCoordinator:coordinator];
+        NSArray *items = [context executeFetchRequest:[NSFetchRequest fetchRequestWithEntityName:@"Item"] error:NULL];
+        CHECK([items count] == 200 && [[[items lastObject] valueForKey:@"name"] length] == 1000);
+    }
+}
+
+static void interruptedCommits(void) {
+    NSURL *url = temporary(@"commit ours");
+    NSPersistentStoreCoordinator *coordinator = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:model()] autorelease];
+    NSPersistentStore *store = [coordinator addPersistentStoreWithType:NSSQLiteStoreType configuration:nil URL:url options:nil error:NULL];
+    CHECK(store != nil);
+    NSManagedObjectContext *context = [[[NSManagedObjectContext alloc] initWithConcurrencyType:NSMainQueueConcurrencyType] autorelease];
+    [context setPersistentStoreCoordinator:coordinator];
+    for (int i = 0; i < 200; i++) {
+        NSManagedObject *item = [NSEntityDescription insertNewObjectForEntityForName:@"Item" inManagedObjectContext:context];
+        [item setValue:[@"" stringByPaddingToLength:1000 withString:@"a" startingAtIndex:0] forKey:@"name"];
+    }
+    CHECK([context save:NULL]);
+    CHECK([coordinator removePersistentStore:store error:NULL]);
+    killedInCommit(url, "UPDATE darling_metadata SET revision=revision+100; CREATE TABLE extra(b); "
+                        "UPDATE darling_values SET bytes_value=zeroblob(1000); INSERT INTO extra SELECT randomblob(3000) FROM darling_values",
+                   YES);
+
+    NSURL *other = temporary(@"commit foreign");
+    sqlite3 *writer = NULL;
+    CHECK(sqlite3_open([[other path] fileSystemRepresentation], &writer) == SQLITE_OK);
+    run(writer, "CREATE TABLE ZACCOUNT(ZDATA BLOB); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<50) "
+                "INSERT INTO ZACCOUNT SELECT zeroblob(1000) FROM n");
+    sqlite3_close(writer);
+    killedInCommit(other, "CREATE TABLE extra(b); UPDATE ZACCOUNT SET ZDATA=randomblob(1000); INSERT INTO extra SELECT randomblob(3000) FROM ZACCOUNT",
+                   NO);
+
+    // another process creating a store: nothing to say about whose it is yet
+    NSURL *empty = temporary(@"being created");
+    put(empty, [NSData data], [NSData dataWithBytes:"journal" length:7]);
+    CHECK(openStore(empty) == NSPersistentStoreOpenError);
+    CHECK([[NSData dataWithContentsOfURL:empty] length] == 0);
+}
+
 static void storeWithoutCounters(void) {
     NSURL *url = temporary(@"old");
     CHECK(openStore(url) == 0);
@@ -200,6 +281,7 @@ int main(void) {
             foreign(mode);
         foreignWithHotJournal();
         storeWithHotJournal();
+        interruptedCommits();
         storeWithoutCounters();
         backup();
         puts(failures == 0 ? "PASS_COREDATA_FOREIGN_STORE" : "FAIL");

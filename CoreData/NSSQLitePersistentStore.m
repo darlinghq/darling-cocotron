@@ -141,23 +141,30 @@ static id transformedFromData(NSAttributeDescription *attribute, NSData *data) {
     return transformerRunsReversed(name) ? [transformer transformedValue:data] : [transformer reverseTransformedValue:data];
 }
 
-// The format name in a file, read from the file by itself (immutable: no lock, log or journal is looked at, nothing is
-// written) or as other connections see it. SQLITE_ERROR: a database, but no store of ours.
-static int readStoreFormat(NSString *path, BOOL immutable) {
-    NSString *name = immutable ? [[[NSURL fileURLWithPath:path] absoluteString] stringByAppendingString:@"?immutable=1"] : path;
+static const char *immutableURI(const char *path) {
+    NSString *file = [NSString stringWithUTF8String:path];
+    return [[[[NSURL fileURLWithPath:file] absoluteString] stringByAppendingString:@"?immutable=1"] UTF8String];
+}
+
+static const char *recoveryTemplate(void) {
+    return [[NSTemporaryDirectory() stringByAppendingPathComponent:@"coredata-recover-XXXXXX"] fileSystemRepresentation];
+}
+
+// The format name in the file at name (a path, or a URI). SQLITE_ERROR: a database, but no store of ours.
+static int readStoreFormat(const char *name, int flags) {
     sqlite3 *database = NULL;
     sqlite3_stmt *statement = NULL;
-    int status = sqlite3_open_v2([name UTF8String], &database,
-                                 SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX | (immutable ? SQLITE_OPEN_URI : 0), NULL);
+    int status = sqlite3_open_v2(name, &database, flags | SQLITE_OPEN_FULLMUTEX, NULL);
     if (status == SQLITE_OK) {
         sqlite3_busy_timeout(database, 5000);
         status = sqlite3_prepare_v2(database, "SELECT format FROM darling_metadata", -1, &statement, NULL);
     }
     if (status == SQLITE_OK) {
         status = sqlite3_step(statement);
-        if (status == SQLITE_ROW)
-            status = [columnString(statement, 0) isEqual:@"DarlingCoreData"] ? SQLITE_OK : SQLITE_ERROR;
-        else if (status == SQLITE_DONE)
+        if (status == SQLITE_ROW) {
+            const char *format = (const char *)sqlite3_column_text(statement, 0);
+            status = format && strcmp(format, "DarlingCoreData") == 0 ? SQLITE_OK : SQLITE_ERROR;
+        } else if (status == SQLITE_DONE)
             status = SQLITE_ERROR;
     }
     sqlite3_finalize(statement);
@@ -165,18 +172,58 @@ static int readStoreFormat(NSString *path, BOOL immutable) {
     return status;
 }
 
-// SQLITE_OK for a store of ours, the only file that may be opened read-write: another program's journal or log would be
-// applied to it on open or close.
-static int storeFormatStatus(const char *fileSystemPath) {
-    NSString *path = [NSString stringWithUTF8String:fileSystemPath];
-    BOOL settled = access([[path stringByAppendingString:@"-wal"] fileSystemRepresentation], F_OK) != 0 &&
-        access([[path stringByAppendingString:@"-journal"] fileSystemRepresentation], F_OK) != 0;
-    // without either the file is the whole database, and reading it as immutable leaves no -wal or -shm behind
-    int status = readStoreFormat(path, settled);
-    // a hot journal or a lock stops an ordinary read-only look; the file by itself still names its owner
-    if (!settled && status != SQLITE_OK && status != SQLITE_ERROR)
-        status = readStoreFormat(path, YES);
+static BOOL copyFile(const char *from, const char *to) {
+    int source = open(from, O_RDONLY);
+    int copy = source < 0 ? -1 : open(to, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    char buffer[65536];
+    ssize_t length = -1;
+    while (copy >= 0 && (length = read(source, buffer, sizeof(buffer))) > 0 && write(copy, buffer, length) == length)
+        ;
+    if (source >= 0)
+        close(source);
+    return copy >= 0 && close(copy) == 0 && length == 0;
+}
+
+// The format after SQLite has rolled the journal back into a private copy; the original is only read.
+static int recoveredStoreFormat(const char *path, const char *journal) {
+    char directory[PATH_MAX], copy[PATH_MAX], copiedJournal[PATH_MAX];
+    if (snprintf(directory, sizeof(directory), "%s", recoveryTemplate()) >= (int)sizeof(directory) || !mkdtemp(directory))
+        return SQLITE_CANTOPEN;
+    snprintf(copy, sizeof(copy), "%s/store", directory);
+    snprintf(copiedJournal, sizeof(copiedJournal), "%s/store-journal", directory);
+    // the journal first: if another process recovers meanwhile, applying it to the recovered file changes nothing
+    int status = copyFile(journal, copiedJournal) && copyFile(path, copy) && access(journal, F_OK) == 0
+        ? readStoreFormat(copy, SQLITE_OPEN_READWRITE) : SQLITE_CANTOPEN;
+    unlink(copy);
+    unlink(copiedJournal);
+    rmdir(directory);
     return status;
+}
+
+// SQLITE_OK for a store of ours, the only file that may be opened read-write: another program's journal or log would be
+// applied to it on open or close. SQLITE_ERROR only when the file is surely not ours; apps delete a store for that.
+static int storeFormatStatus(const char *fileSystemPath) {
+    // SQLite names the journal and log after the file a link points to
+    char resolved[PATH_MAX], journal[PATH_MAX], log[PATH_MAX];
+    const char *path = realpath(fileSystemPath, resolved) ? resolved : fileSystemPath;
+    snprintf(journal, sizeof(journal), "%s-journal", path);
+    snprintf(log, sizeof(log), "%s-wal", path);
+    BOOL journaled = access(journal, F_OK) == 0;
+    // without either the file is the whole database, and reading it as immutable leaves no -wal or -shm behind
+    if (!journaled && access(log, F_OK) != 0)
+        return readStoreFormat(immutableURI(path), SQLITE_OPEN_READONLY | SQLITE_OPEN_URI);
+    struct stat file;
+    // a store another process is only now creating
+    if (journaled && stat(path, &file) == 0 && file.st_size == 0)
+        return SQLITE_BUSY;
+    int status = readStoreFormat(path, SQLITE_OPEN_READONLY);
+    if (status == SQLITE_OK || status == SQLITE_ERROR)
+        return status;
+    // a hot journal or a lock stops an ordinary look; the file by itself may still name its owner
+    if (readStoreFormat(immutableURI(path), SQLITE_OPEN_READONLY | SQLITE_OPEN_URI) == SQLITE_OK)
+        return SQLITE_OK;
+    // half written by an interrupted commit: only the recovered state tells
+    return journaled && status == SQLITE_READONLY ? recoveredStoreFormat(path, journal) : status;
 }
 
 @implementation NSSQLitePersistentStore
