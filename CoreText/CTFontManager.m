@@ -122,6 +122,30 @@ bool CTFontManagerRegisterFontsForURL(CFURLRef fontURL, CTFontManagerScope scope
     return false;
 }
 
+// The codes are those of macOS 26.7.3, except that macOS also answers NotRegistered for a scope other than that of the
+// registration (ignored here, as CTFontManagerRegisterFontsForURL does) and for a registered file that was deleted,
+// and another code for a NULL URL.
+bool CTFontManagerUnregisterFontsForURL(CFURLRef fontURL, CTFontManagerScope scope, CFErrorRef * error)
+{
+    NSURL *url = (NSURL *) fontURL;
+    NSString *path = [url isFileURL] ? [url path] : nil;
+
+    if (path != nil && [O2FontUnregisterFontFiles([NSArray arrayWithObject: path]) count] == 0) {
+        if (error != NULL)
+            *error = NULL;
+        return true;
+    }
+    if (error != NULL) {
+        NSDictionary *userInfo = url == nil ? nil
+            : [NSDictionary dictionaryWithObject: [NSArray arrayWithObject: url]
+                                          forKey: (NSString *) kCTFontManagerErrorFontURLsKey];
+        CFIndex code = url != nil && ![url isFileURL] ? kCTFontManagerErrorInvalidFontData : kCTFontManagerErrorNotRegistered;
+        *error = CFErrorCreate(kCFAllocatorDefault, kCTFontManagerErrorDomain, code,
+                               (CFDictionaryRef) userInfo);
+    }
+    return false;
+}
+
 #ifdef __BLOCKS__ // takes a Block: not in the ppc slice, as no PPC Mac had Blocks
 // The handler is called once, before the function returns, with every error and done set, as on
 // macOS 26.7.3 (tests/coretext-manager-register-font-urls.m). Without a URL to register, its one
