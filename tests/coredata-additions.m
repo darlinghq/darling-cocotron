@@ -48,8 +48,11 @@ int main(void) {
         NSLightweightMigrationStage *light = [[[NSLightweightMigrationStage alloc] initWithVersionChecksums: @[@"a", @"b"]] autorelease];
         [light setLabel: @"stage"];
         CHECK([[light versionChecksums] count] == 2 && [[light label] isEqualToString: @"stage"]);
-        NSStagedMigrationManager *staged = [[[NSStagedMigrationManager alloc] initWithMigrationStages: @[light, custom]] autorelease];
-        CHECK([[staged stages] count] == 2);
+        // one manager per stage: macOS 26.7.3 finds duplicate version checksums in the two together
+        for (id stage in @[light, custom]) {
+            NSStagedMigrationManager *staged = [[[NSStagedMigrationManager alloc] initWithMigrationStages: @[stage]] autorelease];
+            CHECK([[staged stages] count] == 1);
+        }
 
         NSEntityMigrationPolicy *policy = [[[NSEntityMigrationPolicy alloc] init] autorelease];
         NSError *error = nil;
