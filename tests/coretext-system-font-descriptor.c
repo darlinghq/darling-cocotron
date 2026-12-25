@@ -12,7 +12,7 @@
 typedef uint32_t CTFontDescriptorOptions;
 extern CTFontDescriptorRef CTFontDescriptorCreateWithAttributesAndOptions(CFDictionaryRef, CTFontDescriptorOptions);
 extern CTFontDescriptorRef CTFontDescriptorCreateWithTextStyleAndAttributes(CFStringRef, CFStringRef, CFDictionaryRef);
-extern const CFStringRef kCTUIFontTextStyleBody, kCTUIFontTextStyleTitle1, kCTFontContentSizeCategoryL;
+extern const CFStringRef kCTUIFontTextStyleBody, kCTUIFontTextStyleCallout, kCTUIFontTextStyleTitle1, kCTFontContentSizeCategoryL;
 extern const CGFloat kCTFontWeightBold;
 extern const CFStringRef kCTFontDescriptorTextStyleAttribute;
 extern const CFStringRef kCTFontUIFontDesignTrait, kCTFontUIFontDesignDefault, kCTFontUIFontDesignRounded,
@@ -176,7 +176,22 @@ static void testTextStyleWithAttributes(void) {
     CHECK(CTFontDescriptorCreateWithTextStyleAndAttributes(CFSTR("not a style"), kCTFontContentSizeCategoryL, NULL) == NULL);
 }
 
+// The callout style of the Human Interface Guidelines: 12 points on macOS.
+static void testCalloutStyle(void) {
+    CTFontDescriptorRef descriptor = CTFontDescriptorCreateWithTextStyleAndAttributes(
+            kCTUIFontTextStyleCallout, kCTFontContentSizeCategoryL, NULL);
+    CHECK(descriptor != NULL);
+    if (descriptor == NULL)
+        return;
+    CTFontRef font = CTFontCreateWithFontDescriptor(descriptor, 0, NULL);
+    CHECK(font != NULL && CTFontGetSize(font) == 12);
+    if (font != NULL)
+        CFRelease(font);
+    CFRelease(descriptor);
+}
+
 int main(void) {
+    testCalloutStyle();
     testNamelessDescriptorQuirk();
     testTextStyleWithAttributes();
     if (failures == 0)

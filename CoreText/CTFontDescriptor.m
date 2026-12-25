@@ -767,6 +767,8 @@ static const KTTextStyleMetrics *textStyleMetrics(CFStringRef style)
         { &kCTUIFontTextStyleTallBody, 13, &kCTFontWeightRegular, 18, 17, &kCTFontWeightRegular, 24 },
         { &kCTUIFontTextStyleSubhead, 11, &kCTFontWeightRegular, 14, 15, &kCTFontWeightRegular, 20 },
         { &kCTUIFontTextStyleShortSubhead, 11, &kCTFontWeightRegular, 12, 15, &kCTFontWeightRegular, 18 },
+        // Callout: Human Interface Guidelines, typography specifications of macOS and iOS.
+        { &kCTUIFontTextStyleCallout, 12, &kCTFontWeightRegular, 15, 16, &kCTFontWeightRegular, 21 },
         { &kCTUIFontTextStyleFootnote, 10, &kCTFontWeightRegular, 13, 13, &kCTFontWeightRegular, 18 },
         { &kCTUIFontTextStyleShortFootnote, 10, &kCTFontWeightRegular, 11, 13, &kCTFontWeightRegular, 16 },
         { &kCTUIFontTextStyleCaption1, 10, &kCTFontWeightRegular, 13, 12, &kCTFontWeightRegular, 16 },
