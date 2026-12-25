@@ -223,12 +223,16 @@ struct _NSManagedObjectState {
 }
 
 + (NSEntityDescription *)entity {
-    return [NSManagedObjectModel _entityForManagedClass:self];
+    return [NSManagedObjectModel _entityForManagedClass:self entityName:NULL];
 }
 
 + (NSFetchRequest *)fetchRequest {
-    NSFetchRequest *request = [[[NSFetchRequest alloc] init] autorelease];
-    [request setEntity:[self entity]];
+    NSString *name = nil;
+    NSEntityDescription *entity = [NSManagedObjectModel _entityForManagedClass:self entityName:&name];
+    // a name shared by several models is looked up in the model of the context that runs the request
+    NSFetchRequest *request = [NSFetchRequest fetchRequestWithEntityName:name];
+    if (entity)
+        [request setEntity:entity];
     return request;
 }
 
@@ -285,6 +289,10 @@ struct _NSManagedObjectState {
 - initWithEntity: (NSEntityDescription *) entity
         insertIntoManagedObjectContext: (NSManagedObjectContext *) context
 {
+    if (entity == nil)
+        [NSException raise: NSInvalidArgumentException
+                    format: @"An NSManagedObject of class '%@' must have a valid NSEntityDescription.", [self class]];
+
     NSManagedObjectID *objectID =
             [[[NSManagedObjectID alloc] initWithEntity: entity] autorelease];
 
