@@ -306,6 +306,10 @@ static BOOL sameChanges(NSMapTable *before, NSMapTable *after) {
     return YES;
 }
 
+@interface NSManagedObject (DarlingInsert)
+- (void) _wasInsertedInto: (NSManagedObjectContext *) context;
+@end
+
 @implementation NSManagedObjectContext
 
 - init {
@@ -1403,6 +1407,7 @@ static id fetchedPropertyValue(NSManagedObject *object, NSString *keyPath) {
     [self _registerObject:object];
     [self _registerUndoWithSelector: @selector(undoInsert:) object: object];
     [self _requestProcessPendingChanges];
+    [object _wasInsertedInto: self];
 }
 
 - (void) deleteObject: (NSManagedObject *) object {

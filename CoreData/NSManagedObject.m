@@ -281,6 +281,8 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
     [context insertObject: self];
     if (context != nil)
         [self awakeFromInsert];
+    else
+        _awaitsInsert = YES;
 
     return self;
 }
@@ -346,6 +348,14 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
 
 - (void) awakeFromFetch {
     NSUnimplementedMethod();
+}
+
+- (void) _wasInsertedInto: (NSManagedObjectContext *) context {
+    if (!_awaitsInsert)
+        return;
+    _awaitsInsert = NO;
+    _context = context;
+    [self awakeFromInsert];
 }
 
 - (void) awakeFromInsert {

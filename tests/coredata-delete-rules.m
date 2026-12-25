@@ -20,12 +20,14 @@ static int failures;
 
 static BOOL veto;
 static NSManagedObject *bystander; // changed by the validator of a Stamped object
+static int awakes;
 
 @interface Stamped : NSManagedObject
 @end
 @implementation Stamped
 - (void) awakeFromInsert {
     [super awakeFromInsert];
+    awakes++;
     [self setValue: @"awake" forKey: @"born"];
 }
 - (void) willSave {
@@ -170,7 +172,9 @@ int main(void) {
         // required values set in awakeFromInsert and willSave; a validator that changes another object
         context = makeContext(NSNullifyDeleteRule);
         bystander = seed(context, &items);
+        awakes = 0;
         NSManagedObject *stamp = [NSEntityDescription insertNewObjectForEntityForName: @"Stamped" inManagedObjectContext: context];
+        CHECK(awakes == 1);
         CHECK([[stamp valueForKey: @"born"] isEqual: @"awake"]);
         CHECK([context save: &error]);
         CHECK([[stamp valueForKey: @"saved"] isEqual: @"saving"]);
@@ -184,6 +188,18 @@ int main(void) {
         CHECK(![context save: &error] && [error code] == NSManagedObjectValidationError);
         veto = NO;
         CHECK([context save: &error]);
+
+        // an object made without a context is sent awakeFromInsert when it is inserted, once
+        context = makeContext(NSNullifyDeleteRule);
+        NSEntityDescription *stampedEntity = [[[[context persistentStoreCoordinator] managedObjectModel] entitiesByName]
+                objectForKey: @"Stamped"];
+        awakes = 0;
+        NSManagedObject *loose = [[[NSManagedObject alloc] initWithEntity: stampedEntity insertIntoManagedObjectContext: nil] autorelease];
+        CHECK(awakes == 0);
+        [context insertObject: loose];
+        CHECK(awakes == 1 && [loose managedObjectContext] == context && [[loose valueForKey: @"born"] isEqual: @"awake"]);
+        [context insertObject: loose];
+        CHECK(awakes == 1);
 
         // a batch delete is not stopped by a deny rule
         context = makeContext(NSDenyDeleteRule);
