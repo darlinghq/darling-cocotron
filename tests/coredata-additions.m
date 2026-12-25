@@ -41,15 +41,23 @@ int main(void) {
 
         NSManagedObjectModelReference *ref = [[[NSManagedObjectModelReference alloc] initWithModel: [[[NSManagedObjectModel alloc] init] autorelease]
                 versionChecksum: @"sum"] autorelease];
-        NSManagedObjectModelReference *next = [[[NSManagedObjectModelReference alloc] initWithModel: [[[NSManagedObjectModel alloc] init] autorelease]
+        // the two models differ, or macOS 26.7.3 finds duplicate version checksums
+        NSEntityDescription *added = [[[NSEntityDescription alloc] init] autorelease];
+        [added setName: @"Added"];
+        NSManagedObjectModel *nextModel = [[[NSManagedObjectModel alloc] init] autorelease];
+        [nextModel setEntities: @[added]];
+        NSManagedObjectModelReference *next = [[[NSManagedObjectModelReference alloc] initWithModel: nextModel
                 versionChecksum: @"next"] autorelease];
         NSCustomMigrationStage *custom = [[[NSCustomMigrationStage alloc] initWithCurrentModelReference: ref nextModelReference: next] autorelease];
         CHECK([custom currentModel] == ref && [custom nextModel] == next);
         NSLightweightMigrationStage *light = [[[NSLightweightMigrationStage alloc] initWithVersionChecksums: @[@"a", @"b"]] autorelease];
         [light setLabel: @"stage"];
         CHECK([[light versionChecksums] count] == 2 && [[light label] isEqualToString: @"stage"]);
-        NSStagedMigrationManager *staged = [[[NSStagedMigrationManager alloc] initWithMigrationStages: @[light, custom]] autorelease];
-        CHECK([[staged stages] count] == 2);
+        // one manager per stage: macOS 26.7.3 finds duplicate version checksums in the two together
+        for (id stage in @[light, custom]) {
+            NSStagedMigrationManager *staged = [[[NSStagedMigrationManager alloc] initWithMigrationStages: @[stage]] autorelease];
+            CHECK([[staged stages] count] == 1);
+        }
 
         NSEntityMigrationPolicy *policy = [[[NSEntityMigrationPolicy alloc] init] autorelease];
         NSError *error = nil;

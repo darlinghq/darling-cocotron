@@ -16,13 +16,22 @@
 
 typedef long NSInteger;
 typedef unsigned short O2Glyph;
+typedef uint16_t unichar;
+typedef signed char BOOL;
+#define YES 1
+#define NO 0
+typedef long FT_Fixed;
+typedef unsigned int FT_Encoding;
+#define FT_ENCODING_UNICODE 0x756e6963u
+typedef struct { FT_Encoding encoding; } FT_CharMapRec, *FT_CharMap;
 // Every mock FreeType call writes to the face, as FreeType may, so two unserialized calls are a data race.
 typedef struct { long horiBearingX, horiBearingY, width, height; } FT_Glyph_Metrics;
-typedef struct { struct { struct { long x, y; } advance; FT_Glyph_Metrics metrics; } slot, *glyph; long uses; } *FT_Face;
+typedef struct { struct { struct { long x, y; } advance; FT_Glyph_Metrics metrics; } slot, *glyph; FT_CharMap charmap; long uses; } *FT_Face;
 typedef int FT_Error;
 typedef unsigned int FT_UInt;
 typedef unsigned long FT_ULong;
 #define FT_Err_Out_Of_Memory 0x40
+#define FT_Err_Invalid_Face_Handle 0x23
 #define FT_LOAD_NO_SCALE 1
 #define FT_LOAD_NO_HINTING 2
 #define FT_LOAD_IGNORE_TRANSFORM 4
@@ -36,12 +45,31 @@ id class_createInstance(Class cls, size_t extraBytes);
 enum { GLYPHS = 200, THREADS = 4, REPETITIONS = 5 };
 
 static FT_Error nextError; // what the next load returns, once
+static int nextErrorSkip;  // how many calls succeed before nextError fires
+static int hasAdvanceOverride;
+static FT_Fixed mockAdvanceOverride;
 
 static FT_Error FT_Load_Glyph(FT_Face face, unsigned glyph, int flags) {
     FT_Error error = nextError;
     nextError = 0;
     usleep(20); // a slow face widens the window in which the table is incomplete
     face->glyph->advance.x = glyph + 1;
+    return error;
+}
+
+static FT_Error FT_Get_Advance(FT_Face face, FT_UInt glyph, int flags, FT_Fixed *padvance) {
+    FT_Error error = 0;
+    if (nextError != 0) {
+        if (nextErrorSkip > 0) {
+            nextErrorSkip--;
+        } else {
+            error = nextError;
+            nextError = 0;
+        }
+    }
+    usleep(20); // a slow face widens the window in which the table is incomplete
+    face->uses++;
+    *padvance = hasAdvanceOverride ? mockAdvanceOverride : (FT_Fixed) (glyph + 1);
     return error;
 }
 
@@ -139,35 +167,52 @@ static unsigned FT_Get_Char_Index(FT_Face face, unsigned code) { face->uses++; r
 static int FT_Get_Glyph_Name(FT_Face f, unsigned glyph, void *buffer, unsigned n) { f->uses++; memcpy(buffer, "A", 2); return 0; }
 
 __attribute__((objc_root_class))
-@interface Base { @public Class isa; }
+@interface Base {
+@public
+    Class isa;
+    NSInteger *_advances;
+    NSInteger _numberOfGlyphs;
+    FT_Face _face;
+}
+- (void) fetchAdvances;
+- (BOOL) getGlyphAdvances: (int *) advances
+                forGlyphs: (const O2Glyph *) glyphs
+                    count: (size_t) count;
 @end
 @implementation Base
 + (Class) class { return self; }
+- (void) fetchAdvances {}
 - (NSString *) copyPostScriptName { return nil; } - (NSString *) copyFullName { return nil; }
+#include BASE_GET_INC
 @end
 
-@interface Font : Base {
+@interface EagerFont : Base
+@end
+
+@implementation EagerFont
+#include FETCH_INC
+@end
+
+@interface Font : EagerFont {
 @public
-    NSInteger *_advances;
-    size_t _numberOfGlyphs;
-    FT_Face _face;
     NSCharacterSet *_coveredCharSet;
+    uint32_t *_lazyAdvances;
+    O2Glyph _asciiGlyphs[128];
+    int _asciiGlyphsReady;
+    BOOL _hasKerning;
 }
-- (void) fetchAdvances;
 @end
 
 @implementation Font
-#include FETCH_INC
 #include METHODS_INC
 @end
 
-typedef Font *O2FontRef;
-typedef signed char BOOL;
-#define YES 1
-#define NO 0
+typedef Base *O2FontRef;
 #include GET_INC
 
+static EagerFont *eagerFont;
 static Font *font;
+static Base *measuredFont;
 
 static void *measure(void *unused) {
     long wrong = 0;
@@ -176,7 +221,7 @@ static void *measure(void *unused) {
     for (int i = 0; i < GLYPHS; i++)
         glyphs[i] = i;
     for (int round = 0; round < 50; round++) {
-        O2FontGetGlyphAdvances(font, glyphs, GLYPHS, advances);
+        O2FontGetGlyphAdvances(measuredFont, glyphs, GLYPHS, advances);
         for (int i = 0; i < GLYPHS; i++)
             wrong += advances[i] != i + 1;
         usleep(100);
@@ -185,6 +230,17 @@ static void *measure(void *unused) {
 }
 
 static void call_fetchAdvances(void) { [font fetchAdvances]; }
+static void call_getGlyphAdvances(void) {
+    O2Glyph glyphs[4] = {0, 1, 2, 3};
+    int advances[4];
+    [font getGlyphAdvances: advances forGlyphs: glyphs count: 4];
+}
+static void call_getASCIIGlyphs(void) {
+    O2Glyph glyphs[4];
+    unichar chars[4] = {'A', 'B', 'C', 'D'};
+    [font getASCIIGlyphs: glyphs forCharacters: chars length: 4];
+}
+static void call_hasKerning(void) { (void) [font hasKerning]; }
 static void call_copyVariationAxes(void) { [font copyVariationAxes]; }
 static void call_copyPostScriptName(void) { [font copyPostScriptName]; }
 static void call_copyFullName(void) { [font copyFullName]; }
@@ -202,7 +258,8 @@ static void call_doneFace(void) { doneFace(NULL); }
 static void call_library(void) { O2FontSharedFreeTypeLibrary(); }
 static void (*const calls[])(void) = {
     call_library, // first, so that the threads create the library
-    call_fetchAdvances, call_copyVariationAxes, call_copyPostScriptName, call_copyFullName,
+    call_fetchAdvances, call_getGlyphAdvances, call_getASCIIGlyphs, call_hasKerning,
+    call_copyVariationAxes, call_copyPostScriptName, call_copyFullName,
     call_copyTableTags, call_copyTableForTag, call_glyphWithGlyphName,
     call_copyGlyphNameForGlyph, call_getGlyphs, call_boundingRectForGlyph,
     call_verticalAdvanceForGlyph, call_coveredCharacterSet,
@@ -217,14 +274,22 @@ static void *callAlone(void *index) {
     return NULL;
 }
 int main(void) {
+    static FT_CharMapRec unicodeCharmap = { FT_ENCODING_UNICODE };
     static __typeof__(*(FT_Face) 0) face;
     face.glyph = &face.slot;
+    face.charmap = &unicodeCharmap;
+
+    eagerFont = (EagerFont *) class_createInstance([EagerFont class], 0);
+    eagerFont->_numberOfGlyphs = GLYPHS;
+    eagerFont->_face = &face;
+
     font = (Font *) class_createInstance([Font class], 0);
     font->_numberOfGlyphs = GLYPHS;
     font->_face = &face;
 
     pthread_t threads[THREADS];
     long wrong = 0;
+    measuredFont = eagerFont;
     for (int i = 0; i < THREADS; i++) {
         pthread_create(&threads[i], NULL, measure, NULL);
         usleep(500);
@@ -235,10 +300,27 @@ int main(void) {
         wrong += (long) result;
     }
     int built = tables;
+
+    measuredFont = font;
+    for (int i = 0; i < THREADS; i++) {
+        pthread_create(&threads[i], NULL, measure, NULL);
+        usleep(500);
+    }
+    for (int i = 0; i < THREADS; i++) {
+        void *result;
+        pthread_join(threads[i], &result);
+        wrong += (long) result;
+    }
+    int lazyBuilt = font->_lazyAdvances != NULL;
+
     pthread_barrier_init(&start, NULL, THREADS);
     for (int repetition = 0; repetition < REPETITIONS; repetition++)
         for (long call = 0; call < (long) (sizeof calls / sizeof *calls); call++) {
+            free(font->_advances);
             font->_advances = NULL; // so that every repetition builds the table and the set again
+            free(font->_lazyAdvances);
+            font->_lazyAdvances = NULL;
+            font->_asciiGlyphsReady = 0;
             font->_coveredCharSet = NULL;
             for (int i = 0; i < THREADS; i++)
                 pthread_create(&threads[i], NULL, callAlone, (void *) call);
@@ -251,21 +333,94 @@ int main(void) {
             calls[call]();
     }
 
-    // Out of memory: nothing is kept and the next call gets the advances. Another error belongs to the glyph.
+    // Eager path out of memory: nothing is kept and the next call gets the advances. Another error belongs to the glyph.
     O2Glyph glyphs[2] = {0, 1};
     int advances[2] = {-1, -1};
-    font->_advances = NULL;
+    free(eagerFont->_advances);
+    eagerFont->_advances = NULL;
+    nextErrorSkip = 0;
     nextError = FT_Err_Out_Of_Memory;
-    BOOL failed = !O2FontGetGlyphAdvances(font, glyphs, 2, advances);
-    int retried = failed && advances[0] == 0 && advances[1] == 0 && font->_advances == NULL &&
-                  O2FontGetGlyphAdvances(font, glyphs, 2, advances) && advances[0] == 1 && advances[1] == 2;
-    font->_advances = NULL;
+    BOOL failed = !O2FontGetGlyphAdvances(eagerFont, glyphs, 2, advances);
+    int retried = failed && advances[0] == 0 && advances[1] == 0 && eagerFont->_advances == NULL &&
+                  O2FontGetGlyphAdvances(eagerFont, glyphs, 2, advances) && advances[0] == 1 && advances[1] == 2;
+    free(eagerFont->_advances);
+    eagerFont->_advances = NULL;
     nextError = 0x10; // an invalid glyph
-    int kept = O2FontGetGlyphAdvances(font, glyphs, 2, advances) && advances[0] == 0 && advances[1] == 2 &&
-               font->_advances != NULL;
+    int kept = O2FontGetGlyphAdvances(eagerFont, glyphs, 2, advances) && advances[0] == 0 && advances[1] == 2 &&
+               eagerFont->_advances != NULL;
 
-    int bad = wrong != 0 || built != 1 || !retried || !kept;
-    printf("%s: %ld wrong advances, %d tables allocated (want 1), out of memory retried %d, bad glyph kept %d\n",
-           bad ? "FAIL" : "PASS", wrong, built, retried, kept);
+    // Lazy path: OOM at i=0 zeroes output and retries.
+    free(font->_lazyAdvances);
+    font->_lazyAdvances = NULL;
+    advances[0] = -1;
+    advances[1] = -1;
+    nextErrorSkip = 0;
+    nextError = FT_Err_Out_Of_Memory;
+    int lazyOom0 = !O2FontGetGlyphAdvances(font, glyphs, 2, advances) &&
+                   advances[0] == 0 && advances[1] == 0 &&
+                   O2FontGetGlyphAdvances(font, glyphs, 2, advances) &&
+                   advances[0] == 1 && advances[1] == 2;
+
+    // Lazy path: OOM at i=1 zeroes the entire output array and retries.
+    free(font->_lazyAdvances);
+    font->_lazyAdvances = NULL;
+    advances[0] = -1;
+    advances[1] = -1;
+    nextErrorSkip = 1;
+    nextError = FT_Err_Out_Of_Memory;
+    int lazyOom1 = !O2FontGetGlyphAdvances(font, glyphs, 2, advances) &&
+                   advances[0] == 0 && advances[1] == 0 &&
+                   O2FontGetGlyphAdvances(font, glyphs, 2, advances) &&
+                   advances[0] == 1 && advances[1] == 2;
+
+    // Lazy path: non-OOM error caches 0 with the XOR sentinel (0x80000000u).
+    free(font->_lazyAdvances);
+    font->_lazyAdvances = NULL;
+    nextErrorSkip = 0;
+    nextError = 0x10;
+    int lazyBad = O2FontGetGlyphAdvances(font, glyphs, 2, advances) &&
+                  advances[0] == 0 && advances[1] == 2 &&
+                  font->_lazyAdvances != NULL &&
+                  font->_lazyAdvances[0] == 0x80000000u;
+
+    // Lazy path: negative advance is cached; INT32_MIN stays uncached and still returns INT32_MIN.
+    free(font->_lazyAdvances);
+    font->_lazyAdvances = NULL;
+    hasAdvanceOverride = 1;
+    mockAdvanceOverride = -42;
+    O2Glyph gNeg = 0;
+    int aNeg = 0;
+    int lazyNeg = O2FontGetGlyphAdvances(font, &gNeg, 1, &aNeg) && aNeg == -42 &&
+                  font->_lazyAdvances != NULL &&
+                  font->_lazyAdvances[0] == (((uint32_t) -42) ^ 0x80000000u);
+    mockAdvanceOverride = INT32_MIN;
+    O2Glyph gMin = 1;
+    int aMin = 0;
+    int lazyMin = O2FontGetGlyphAdvances(font, &gMin, 1, &aMin) && aMin == INT32_MIN &&
+                  font->_lazyAdvances != NULL &&
+                  font->_lazyAdvances[1] == 0;
+    hasAdvanceOverride = 0;
+    // Re-query gNeg with override cleared to prove -42 came from the cache, while gMin re-queries.
+    int lazyCacheCheck = O2FontGetGlyphAdvances(font, glyphs, 2, advances) &&
+                         advances[0] == -42 && advances[1] == 2;
+
+    // Non-Unicode charmap: getASCIIGlyphs: returns NO, sets -1, and getGlyphs: falls back properly.
+    static FT_CharMapRec nonUnicodeCharmap = { 0 };
+    face.charmap = &nonUnicodeCharmap;
+    font->_asciiGlyphsReady = 0;
+    unichar codeA = 'A';
+    O2Glyph outG = 0;
+    int nonUni = ![font getASCIIGlyphs: &outG forCharacters: &codeA length: 1] &&
+                 font->_asciiGlyphsReady == -1;
+    uint16_t code16 = 'B';
+    [font getGlyphs: &outG forCodePoints: &code16 length: 1];
+    nonUni = nonUni && outG == 'B';
+    face.charmap = &unicodeCharmap;
+
+    int bad = wrong != 0 || built != 1 || !lazyBuilt || !retried || !kept ||
+              !lazyOom0 || !lazyOom1 || !lazyBad || !lazyNeg || !lazyMin || !lazyCacheCheck || !nonUni;
+    printf("%s: %ld wrong, %d eager tables (want 1), lazy %d, eager oom %d bad %d, lazy oom0 %d oom1 %d bad %d neg %d min %d cache %d nonuni %d\n",
+           bad ? "FAIL" : "PASS", wrong, built, lazyBuilt, retried, kept,
+           lazyOom0, lazyOom1, lazyBad, lazyNeg, lazyMin, lazyCacheCheck, nonUni);
     return bad;
 }

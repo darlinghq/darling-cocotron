@@ -304,6 +304,24 @@ static BOOL sameChanges(NSMapTable *before, NSMapTable *after) {
 - (void) _wasInsertedInto: (NSManagedObjectContext *) context;
 @end
 
+// The userInfo of the refusal of a batch delete of entity: a deny rule of its own, inherited or, when they are
+// deleted with it, of a subentity. nil when there is none.
+static NSDictionary *batchDeleteRefusal(NSEntityDescription *entity, BOOL subentities) {
+    for (NSEntityDescription *each = entity; each != nil; each = [each superentity])
+        for (NSRelationshipDescription *relationship in [[each relationshipsByName] allValues])
+            if ([relationship deleteRule] == NSDenyDeleteRule)
+                return [NSDictionary dictionaryWithObjectsAndKeys: @"Delete rule is not supported for batch deletes",
+                        @"Reason", [NSString stringWithFormat: @"%@.%@", [entity name], [relationship name]],
+                        @"Relationship", nil];
+    for (NSEntityDescription *each in subentities ? [entity subentities] : nil) {
+        NSDictionary *refusal = batchDeleteRefusal(each, YES);
+
+        if (refusal != nil)
+            return refusal;
+    }
+    return nil;
+}
+
 @implementation NSManagedObjectContext
 
 - init {
@@ -1331,6 +1349,23 @@ static id fetchedPropertyValue(NSManagedObject *object, NSString *keyPath) {
         objects = [context executeFetchRequest: fetch error: error];
         if (objects == nil)
             return nil;
+    }
+
+    if (delete != nil) {
+        // macOS 26.7.3 refuses such a batch delete and deletes nothing
+        NSDictionary *refusal = nil;
+
+        if (fetch != nil)
+            refusal = batchDeleteRefusal([fetch _entityIfKnown] ?: [[[[self _coordinator] managedObjectModel] entitiesByName]
+                    objectForKey: [fetch entityName]], [fetch includesSubentities]);
+        for (NSManagedObjectID *objectID in [delete _objectIDs])
+            if (refusal == nil)
+                refusal = batchDeleteRefusal([objectID entity], NO);
+        if (refusal != nil) {
+            if (error != NULL)
+                *error = [NSError errorWithDomain: NSCocoaErrorDomain code: 134060 userInfo: refusal]; // NSCoreDataError
+            return nil;
+        }
     }
 
     NSMutableArray *objectIDs = [NSMutableArray array];
