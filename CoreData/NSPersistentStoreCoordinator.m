@@ -30,8 +30,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #include <dispatch/dispatch.h>
 #endif
 
-NSString *const NSStoreTypeKey = @"NSStoreTypeKey";
-NSString *const NSStoreUUIDKey = @"NSStoreUUIDKey";
+NSString *const NSStoreTypeKey = @"NSStoreType";
+NSString *const NSStoreUUIDKey = @"NSStoreUUID";
 
 NSString *const NSXMLStoreType = @"XML";
 NSString *const NSInMemoryStoreType = @"InMemory";
