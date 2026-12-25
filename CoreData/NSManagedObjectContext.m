@@ -1195,7 +1195,9 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     for (NSManagedObject *check in _registeredObjects) {
         NSEntityDescription *entity = [check entity];
 
-        if (fetchCovers(fetchRequest, requestedEntity, entity)) {
+        // A temporary ID alone is not membership: a refreshed insertion, or a read of a reference to an undone one,
+        // stays registered. Insertions are added below, the parent's by its fetch.
+        if (![[check objectID] isTemporaryID] && fetchCovers(fetchRequest, requestedEntity, entity)) {
             if (![_deletedObjects containsObject: check]) {
                 if ([affectedStores count] == 0 ||
                     [[check objectID] persistentStore] == nil ||
