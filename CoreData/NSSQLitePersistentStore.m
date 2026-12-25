@@ -21,6 +21,22 @@ static BOOL storeError(NSError **error, NSInteger code) {
     return NO;
 }
 
+// The text of a decimal, or nil where it does not read back as the same value: a mantissa of more digits than the
+// parser keeps, or a number beyond the range of a decimal.
+static NSString *decimalText(NSNumber *value) {
+    NSDecimal decimal = [value decimalValue];
+    if (NSDecimalIsNotANumber(&decimal)) return nil;
+    NSDecimalCompact(&decimal);
+    NSString *text = NSDecimalString(&decimal, nil);
+    NSDecimalNumber *read = [NSDecimalNumber decimalNumberWithString:text locale:nil];
+    NSDecimal parsed = [read decimalValue];
+    NSDecimalCompact(&parsed);
+    if (![NSDecimalString(&parsed, nil) isEqualToString:text]) return nil;
+    double real = [value doubleValue];
+    if (![value isKindOfClass:[NSDecimalNumber class]] && !(fabs([read doubleValue] - real) <= fabs(real) * 1e-12)) return nil;
+    return text;
+}
+
 static NSString *columnString(sqlite3_stmt *statement, int column) {
     const void *bytes = sqlite3_column_blob(statement, column);
     int length = sqlite3_column_bytes(statement, column);
@@ -509,7 +525,7 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
                 id defaultValue = [(NSAttributeDescription *)property defaultValue];
                 if ([defaultValue isKindOfClass:[NSURL class]]) defaultValue = [defaultValue absoluteString];
                 // A property list would hold a decimal as a double.
-                if (type == NSDecimalAttributeType) defaultValue = [defaultValue stringValue];
+                if (type == NSDecimalAttributeType && defaultValue) defaultValue = decimalText(defaultValue);
                 // The default of a transformable attribute need not be a property list: its transformer stands for it.
                 if (type == NSTransformableAttributeType) defaultValue = [(NSAttributeDescription *)property valueTransformerName];
                 [item addObject:defaultValue ?: [NSArray array]];
@@ -737,9 +753,7 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
         case NSDecimalAttributeType: {
             // As text: neither column type of a number holds all its digits.
             if (![value isKindOfClass:[NSNumber class]]) return NO;
-            NSDecimal decimal = [value decimalValue];
-            if (NSDecimalIsNotANumber(&decimal)) return NO;
-            bytes = [[value stringValue] dataUsingEncoding:NSUTF8StringEncoding]; break;
+            bytes = [decimalText(value) dataUsingEncoding:NSUTF8StringEncoding]; break;
         }
         case NSURIAttributeType:
             if (![value isKindOfClass:[NSURL class]] || ![[value scheme] length]) return NO;

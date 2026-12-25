@@ -72,10 +72,48 @@ static void checkStore(NSString *configuration, BOOL older) {
     [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
 }
 
+// Saves one object with `value` and reads it back; a value the store cannot hold fails the save with an error.
+static void checkValue(NSNumber *value, NSString *expected) {
+    NSURL *url = [NSURL fileURLWithPath: [NSTemporaryDirectory() stringByAppendingPathComponent:
+        [NSString stringWithFormat: @"cd-decimal-value-%d.sqlite", getpid()]]];
+    [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
+    NSManagedObjectContext *context = contextFor(model(YES), nil, url);
+    NSManagedObject *child = [NSEntityDescription insertNewObjectForEntityForName: @"Child" inManagedObjectContext: context];
+    [child setValue: value forKey: @"amount"];
+    NSError *error = nil;
+    if (expected == nil) {
+        CHECK(![context save: &error] && error != nil);
+    } else {
+        CHECK([context save: &error]);
+        context = contextFor(model(YES), nil, url);
+        NSFetchRequest *request = [NSFetchRequest fetchRequestWithEntityName: @"Child"];
+        id amount = [[[context executeFetchRequest: request error: &error] firstObject] valueForKey: @"amount"];
+        NSDecimal decimal = [amount decimalValue];
+        CHECK([NSDecimalString(&decimal, nil) isEqual: expected]);
+    }
+    [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
+}
+
+// 225000000000000000030000000000000000001, one digit more than the parser keeps
+static NSDecimalNumber *longMantissa(void) {
+    NSDecimalNumber *value = [NSDecimalNumber decimalNumberWithMantissa: 2250000000000000000ULL exponent: 1 isNegative: NO];
+    value = [value decimalNumberByAdding: [NSDecimalNumber decimalNumberWithMantissa: 3 exponent: 0 isNegative: NO]];
+    value = [value decimalNumberByMultiplyingByPowerOf10: 19];
+    return [value decimalNumberByAdding: [NSDecimalNumber one]];
+}
+
 int main(void) {
     @autoreleasepool {
         checkStore(nil, NO);
         checkStore(@"ChildOnly", YES);
+        NSString *wide = @"12345678901234567890123456789.012345678";
+        checkValue([NSDecimalNumber decimalNumberWithString: wide locale: nil], wide);
+        NSDecimal decimal = [longMantissa() decimalValue];
+        CHECK([NSDecimalString(&decimal, nil) isEqual: @"225000000000000000030000000000000000001"]);
+        checkValue(longMantissa(), nil);
+        checkValue([NSDecimalNumber maximumDecimalNumber], nil);
+        checkValue([NSNumber numberWithDouble: 1e200], nil);
+        checkValue([NSNumber numberWithDouble: 0.1], @"0.1");
     }
     if (!failures)
         printf("PASS\n");
