@@ -115,6 +115,21 @@ static NSManagedObject *seed(NSManagedObjectContext *context, NSArray **itemsOut
     return owner;
 }
 
+// Makes a context on a new SQLite store at url, seeded with an owner of two items, and batch deletes the owner.
+static id batchDeleteOwner(NSDeleteRule rule, NSURL *url, NSManagedObjectContext **context, NSError **error) {
+    NSArray *items;
+    NSPersistentStoreCoordinator *sqlite = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:
+            [[makeContext(rule) persistentStoreCoordinator] managedObjectModel]] autorelease];
+    [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
+    CHECK([sqlite addPersistentStoreWithType: NSSQLiteStoreType configuration: nil URL: url options: nil error: error] != nil);
+    *context = [[[NSManagedObjectContext alloc] init] autorelease];
+    [*context setPersistentStoreCoordinator: sqlite];
+    seed(*context, &items);
+    *error = nil;
+    return [*context executeRequest: [[[NSBatchDeleteRequest alloc] initWithFetchRequest:
+            [NSFetchRequest fetchRequestWithEntityName: @"Owner"]] autorelease] error: error];
+}
+
 // Prints the file the CoreData image was loaded from, to tell which build ran.
 static void printCoreDataImage(void) {
     Dl_info info;
@@ -241,26 +256,24 @@ int main(void) {
         [context undo];
         CHECK(awakes == 3 && [[again valueForKey: @"born"] isEqual: @"later"]);
 
-        // a batch delete is not stopped by a deny rule; it needs a SQLite store
+        // a batch delete of an entity with a deny rule is refused and deletes nothing; it needs a SQLite store
         NSURL *url = [NSURL fileURLWithPath: [NSTemporaryDirectory() stringByAppendingPathComponent:
                 [NSString stringWithFormat: @"cd-delete-rules-%d.sqlite", getpid()]]];
-        NSPersistentStoreCoordinator *sqlite = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:
-                [[makeContext(NSDenyDeleteRule) persistentStoreCoordinator] managedObjectModel]] autorelease];
-        CHECK([sqlite addPersistentStoreWithType: NSSQLiteStoreType configuration: nil URL: url options: nil error: &error] != nil);
-        context = [[[NSManagedObjectContext alloc] init] autorelease];
-        [context setPersistentStoreCoordinator: sqlite];
-        seed(context, &items);
-        NSBatchDeleteRequest *batch = [[[NSBatchDeleteRequest alloc] initWithFetchRequest:
-                [NSFetchRequest fetchRequestWithEntityName: @"Owner"]] autorelease];
-        error = nil;
-        id result = [context executeRequest: batch error: &error];
-        CHECK(result != nil);
-        if (result == nil)   // macOS 26.7.3 refuses it: why is to be seen
-            NSLog(@"batch delete: %@ %ld %@", [error domain], (long) [error code], [error userInfo]);
-        // counted in a new context: this one still has the owner it registered
-        NSManagedObjectContext *fresh = [[[NSManagedObjectContext alloc] init] autorelease];
-        [fresh setPersistentStoreCoordinator: [context persistentStoreCoordinator]];
-        CHECK(countOf(fresh, @"Owner") == 0);
+        CHECK(batchDeleteOwner(NSDenyDeleteRule, url, &context, &error) == nil);
+        CHECK([[error domain] isEqual: NSCocoaErrorDomain] && [error code] == 134060);
+        CHECK([[[error userInfo] objectForKey: @"Relationship"] isEqual: @"Owner.items"]);
+        CHECK(countOf(context, @"Owner") == 1 && countOf(context, @"Item") == 2);
+
+        // what the other rules make of it is not known yet on macOS: logged, not checked
+        for (NSNumber *rule in @[@(NSNullifyDeleteRule), @(NSCascadeDeleteRule), @(NSNoActionDeleteRule)]) {
+            id result = batchDeleteOwner([rule unsignedIntegerValue], url, &context, &error);
+            // counted in a new context: this one still has the owner it registered
+            NSManagedObjectContext *fresh = [[[NSManagedObjectContext alloc] init] autorelease];
+            [fresh setPersistentStoreCoordinator: [context persistentStoreCoordinator]];
+            NSLog(@"batch delete, rule %@: result %d, error %@ %ld %@, left %lu owners %lu items", rule, result != nil,
+                    [error domain], (long) [error code], [error userInfo], (unsigned long) countOf(fresh, @"Owner"),
+                    (unsigned long) countOf(fresh, @"Item"));
+        }
         [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
     }
     if (failures == 0) puts("PASS");

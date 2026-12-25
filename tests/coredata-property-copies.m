@@ -67,8 +67,7 @@ int main(void) {
         for (NSString *name in @[@"Parent", @"Child"])
             checkAttributes([decoded entitiesByName][name], derived, composite, YES);
 
-        // The sub-entity's copy of an element stays when the model comes into use, and takes the source's changes.
-        NSAttributeDescription *kept = [[(NSCompositeAttributeDescription *) [child propertiesByName][@"composite"] elements] firstObject];
+        // A sub-entity's copy of an element does not take later changes of the source (macOS 26.7.3).
         [element setDefaultValue: @"changed"];
         // a model in use is immutable: what is changed below is copied before
         NSCompositeAttributeDescription *spare = [[composite copy] autorelease];
@@ -81,19 +80,23 @@ int main(void) {
             [[NSProcessInfo processInfo] globallyUniqueString]]];
         CHECK([coordinator addPersistentStoreWithType: onDarling ? NSInMemoryStoreType : NSSQLiteStoreType configuration: nil
                                                   URL: url options: nil error: &error] != nil);
-        CHECK([[(NSCompositeAttributeDescription *) [child propertiesByName][@"composite"] elements] firstObject] == kept);
-        CHECK([[kept name] isEqual: @"element"] && [[kept defaultValue] isEqual: @"changed"]);
-        NSAttributeDescription *now = [[(NSCompositeAttributeDescription *) [child propertiesByName][@"composite"] elements] firstObject];
-        if (now != kept || ![[kept defaultValue] isEqual: @"changed"])   // what macOS does instead is to be seen
-            NSLog(@"element: same object %d, kept %@=%@, now %@=%@", now == kept, [kept name], [kept defaultValue],
-                  [now name], [now defaultValue]);
+        CHECK([[[[(NSCompositeAttributeDescription *) [child propertiesByName][@"composite"] elements] firstObject] defaultValue]
+            isEqual: @"inside"]);
+
+        // Elements of another class are refused.
+        NSString *refused = nil;
+        @try {
+            [spare setElements: (NSArray *) @[@"wrong"]];
+        } @catch (NSException *exception) {
+            refused = [exception name];
+        }
+        CHECK([refused isEqual: NSInvalidArgumentException]);
 
         // A decoded value of another class is left out.
-        [spare setElements: (NSArray *) @[@"wrong"]];
         [spareDerived setDerivationExpression: (NSExpression *) @"wrong"];
-        NSData *bad = [NSKeyedArchiver archivedDataWithRootObject: @[spare, spareDerived] requiringSecureCoding: NO error: NULL];
+        NSData *bad = [NSKeyedArchiver archivedDataWithRootObject: @[spareDerived] requiringSecureCoding: NO error: NULL];
         NSArray *read = [NSKeyedUnarchiver unarchiveObjectWithData: bad];
-        CHECK([read count] == 2 && [read[0] elements] == nil && [read[1] derivationExpression] == nil);
+        CHECK([read count] == 1 && [read[0] derivationExpression] == nil);
     }
     if (!failures)
         printf("PASS\n");
