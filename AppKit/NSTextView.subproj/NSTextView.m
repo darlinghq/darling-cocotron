@@ -1551,6 +1551,39 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
     [self _setAndScrollToRange: range upstream: (downstream == NO)];
 }
 
+/* The visual directions, for text that runs from left to right. */
+- (void) moveWordLeft: sender {
+    [self moveWordBackward: sender];
+}
+
+- (void) moveWordLeftAndModifySelection: sender {
+    [self moveWordBackwardAndModifySelection: sender];
+}
+
+- (void) moveWordRight: sender {
+    [self moveWordForward: sender];
+}
+
+- (void) moveWordRightAndModifySelection: sender {
+    [self moveWordForwardAndModifySelection: sender];
+}
+
+- (void) moveToLeftEndOfLine: sender {
+    [self moveToBeginningOfLine: sender];
+}
+
+- (void) moveToLeftEndOfLineAndModifySelection: sender {
+    [self moveToBeginningOfLineAndModifySelection: sender];
+}
+
+- (void) moveToRightEndOfLine: sender {
+    [self moveToEndOfLine: sender];
+}
+
+- (void) moveToRightEndOfLineAndModifySelection: sender {
+    [self moveToEndOfLineAndModifySelection: sender];
+}
+
 - (void) moveWordForward: sender {
     NSRange range = [self selectedRange];
 

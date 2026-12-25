@@ -1,7 +1,8 @@
 // CFLAGS: -framework Foundation -framework CoreData
 // SPDX-License-Identifier: MIT
 //
-// Adding an NSIncrementalStore subclass fails with NSFeatureUnsupportedError. Prints PASS when everything holds; the
+// Adding an NSIncrementalStore subclass fails with NSFeatureUnsupportedError (Darling refuses it; macOS passes on the
+// error of this one's loadMetadata:). Prints PASS when everything holds; the
 // exit code is the number of failed checks.
 
 #import <Foundation/Foundation.h>
@@ -14,6 +15,11 @@ static int failures;
 @interface EmptyStore : NSIncrementalStore
 @end
 @implementation EmptyStore
+- (BOOL) loadMetadata: (NSError **) error {
+    if (error != NULL)
+        *error = [NSError errorWithDomain: NSCocoaErrorDomain code: NSFeatureUnsupportedError userInfo: nil];
+    return NO;
+}
 @end
 
 int main(void) {

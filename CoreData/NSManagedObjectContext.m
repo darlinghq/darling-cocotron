@@ -295,13 +295,6 @@ static void adoptChildSave(void *argument) {
     [save->parent _adoptChangesInserted: save->inserted updated: save->updated deleted: save->deleted];
 }
 
-// A validateFor... that says NO without an error still counts: a generic validation error stands for it.
-static void addFailure(NSMutableArray *errors, NSManagedObject *object, NSError *failure) {
-    [errors addObject: failure != nil ? failure
-                                      : [NSError errorWithDomain: NSCocoaErrorDomain code: NSManagedObjectValidationError
-                                                        userInfo: [NSDictionary dictionaryWithObject: object forKey: NSValidationObjectErrorKey]]];
-}
-
 static BOOL sameChanges(NSMapTable *before, NSMapTable *after) {
     if ([before count] != [after count])
         return NO;
@@ -1900,12 +1893,14 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
 }
 
 // validateForInsert:, validateForUpdate: and validateForDelete: of what is inserted, updated and deleted. One failure
-// is the error, several are an NSValidationMultipleErrorsError that lists them under NSDetailedErrorsKey.
+// is the error, several are an NSValidationMultipleErrorsError that lists them under NSDetailedErrorsKey. A NO without
+// an error fails too and reports none (macOS 26.7.3).
 - (BOOL) _validateForSave: (NSError **) error {
     NSMutableSet *inserted = [NSMutableSet setWithSet: _insertedObjects];
     NSMutableSet *updated = [NSMutableSet setWithSet: _updatedObjects];
     NSMutableSet *deleted = [NSMutableSet setWithSet: _deletedObjects];
     NSMutableArray *errors = [NSMutableArray array];
+    BOOL valid = YES;
 
     // Copies: a validator may change other objects.
     [inserted minusSet: _deletedObjects];
@@ -1916,25 +1911,34 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     @try {
         for (NSManagedObject *object in inserted) {
             NSError *failure = nil;
-            if (![object validateForInsert: &failure])
-                addFailure(errors, object, failure);
+            if (![object validateForInsert: &failure]) {
+                valid = NO;
+                if (failure != nil)
+                    [errors addObject: failure];
+            }
         }
         for (NSManagedObject *object in updated) {
             NSError *failure = nil;
-            if (![object validateForUpdate: &failure])
-                addFailure(errors, object, failure);
+            if (![object validateForUpdate: &failure]) {
+                valid = NO;
+                if (failure != nil)
+                    [errors addObject: failure];
+            }
         }
         for (NSManagedObject *object in deleted) {
             NSError *failure = nil;
-            if (![object validateForDelete: &failure])
-                addFailure(errors, object, failure);
+            if (![object validateForDelete: &failure]) {
+                valid = NO;
+                if (failure != nil)
+                    [errors addObject: failure];
+            }
         }
     } @finally {
         _validatingSave = NO;
     }
-    if ([errors count] == 0)
+    if (valid)
         return YES;
-    if (error != NULL) {
+    if (error != NULL && [errors count] > 0) {
         if ([errors count] == 1)
             *error = [errors objectAtIndex: 0];
         else
@@ -1948,8 +1952,13 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
 - (BOOL) _prepareSave: (NSError **) error {
     if (_bypassesSaveHooks)
         return YES;
+    // Validation comes first, then willSave (macOS 26.7.3).
+    NSMapTable *validated = [self _pendingState];
+    if (![self _validateForSave: error])
+        return NO;
     [self _sendWillSave];
-    return [self _validateForSave: error];
+    // GUESS: what validators and willSave changed, inserted or deleted is validated before it is written.
+    return sameChanges(validated, [self _pendingState]) || [self _validateForSave: error];
 }
 
 - (BOOL)save:(NSError **)error {

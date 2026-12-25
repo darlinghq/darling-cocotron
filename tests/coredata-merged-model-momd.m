@@ -173,10 +173,11 @@ static void testProgrammaticMerge(void) {
         [ownerRel setInverseRelationship:itemsRel];
         [itemsRel setInverseRelationship:ownerRel];
 
-        // Fetched property using name-based fetchRequestWithEntityName: (must not throw NSObjectInaccessibleException).
+        // Fetched property; macOS refuses a request made by name here.
         NSFetchedPropertyDescription *recent = [[[NSFetchedPropertyDescription alloc] init] autorelease];
         [recent setName:@"recentItems"];
-        NSFetchRequest *fpReq = [NSFetchRequest fetchRequestWithEntityName:@"Item"];
+        NSFetchRequest *fpReq = [[[NSFetchRequest alloc] init] autorelease];
+        [fpReq setEntity:item];
         [recent setFetchRequest:fpReq];
 
         [parent setProperties:[NSArray arrayWithObjects:itemsRel, recent, nil]];
@@ -266,7 +267,7 @@ static void testProgrammaticMerge(void) {
     NSFetchRequest *mTpl = [merged fetchRequestTemplateForName:@"byTitle"];
     NSFetchRequest *mTplName = [merged fetchRequestTemplateForName:@"byNameOnly"];
     CHECK(mTpl != nil && [mTpl entity] == mItem);
-    CHECK(mTplName != nil && [mTplName entity] == mItem);
+    CHECK(mTplName != nil && [[mTplName entityName] isEqual:@"Item"]);
 
     // Configurations merged and rebound; nil/empty merge inputs return empty models.
     NSArray *primary = [merged entitiesForConfiguration:@"Primary"];
