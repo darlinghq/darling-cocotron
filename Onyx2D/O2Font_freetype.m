@@ -458,6 +458,12 @@ static void invalidateFontCaches(void) {
     [coveringFontByQuery removeAllObjects];
 }
 
+NSUInteger O2FontRegistryGeneration(void) {
+    @synchronized([O2Font_freetype class]) {
+        return fontGeneration;
+    }
+}
+
 // Standardizing is lexical; the host path also follows the symlinks among the directories. Foundation raises for
 // very long paths, which then have no key.
 static NSString *fontFileKey(NSString *path) {
