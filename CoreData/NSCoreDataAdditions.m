@@ -160,22 +160,29 @@
     [super dealloc];
 }
 // GUESS: the result types a fetch and a delete start with.
-+ (instancetype) _requestAfterDate: (NSDate *) date token: (NSPersistentHistoryToken *) token deletes: (BOOL) deletes {
++ (instancetype) _requestAfterDate: (NSDate *) date token: (NSPersistentHistoryToken *) token
+                        resultType: (NSPersistentHistoryResultType) resultType {
     NSPersistentHistoryChangeRequest *r = [[[self alloc] init] autorelease];
     r->_date = [date copy];
     r->_token = [token copy];
-    r->_deletes = deletes;
-    r->_resultType = deletes ? NSPersistentHistoryResultTypeStatusOnly : NSPersistentHistoryResultTypeTransactionsAndChanges;
+    r->_resultType = resultType;
     return r;
 }
-+ (instancetype) fetchHistoryAfterDate: (NSDate *) date { return [self _requestAfterDate: date token: nil deletes: NO]; }
-+ (instancetype) fetchHistoryAfterToken: (NSPersistentHistoryToken *) token { return [self _requestAfterDate: nil token: token deletes: NO]; }
++ (instancetype) fetchHistoryAfterDate: (NSDate *) date {
+    return [self _requestAfterDate: date token: nil resultType: NSPersistentHistoryResultTypeTransactionsAndChanges];
+}
++ (instancetype) fetchHistoryAfterToken: (NSPersistentHistoryToken *) token {
+    return [self _requestAfterDate: nil token: token resultType: NSPersistentHistoryResultTypeTransactionsAndChanges];
+}
 + (instancetype) fetchHistoryAfterTransaction: (NSPersistentHistoryTransaction *) transaction {
     return [self fetchHistoryAfterToken: [transaction token]];
 }
-+ (instancetype) deleteHistoryBeforeDate: (NSDate *) date { return [self _requestAfterDate: date token: nil deletes: YES]; }
-+ (instancetype) deleteHistoryBeforeToken: (NSPersistentHistoryToken *) token { return [self _requestAfterDate: nil token: token deletes: YES]; }
-- (BOOL) _isDeleteRequest { return _deletes; }
++ (instancetype) deleteHistoryBeforeDate: (NSDate *) date {
+    return [self _requestAfterDate: date token: nil resultType: NSPersistentHistoryResultTypeStatusOnly];
+}
++ (instancetype) deleteHistoryBeforeToken: (NSPersistentHistoryToken *) token {
+    return [self _requestAfterDate: nil token: token resultType: NSPersistentHistoryResultTypeStatusOnly];
+}
 - (NSPersistentHistoryToken *) token { return _token; }
 @end
 

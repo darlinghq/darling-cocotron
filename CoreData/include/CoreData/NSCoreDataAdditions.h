@@ -138,7 +138,6 @@ typedef NS_ENUM(NSInteger, NSPersistentHistoryResultType) {
     NSPersistentHistoryResultType _resultType;
     NSPersistentHistoryToken *_token;
     NSDate *_date;
-    BOOL _deletes;
 }
 + (instancetype) fetchHistoryAfterDate: (NSDate *) date;
 + (instancetype) fetchHistoryAfterToken: (NSPersistentHistoryToken *) token;
