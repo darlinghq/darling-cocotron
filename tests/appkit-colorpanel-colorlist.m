@@ -6,7 +6,7 @@
 #import <objc/runtime.h>
 #include <stdio.h>
 
-@interface NSColorPickerColorList : NSColorPicker
+@interface NSObject (TestColorPickerColorList)
 - (void) colorListPopUpClicked: (id) sender;
 - (NSInteger) browser: (NSBrowser *) sender numberOfRowsInColumn: (NSInteger) column;
 @end
@@ -34,7 +34,8 @@ int main(int argc, char **argv) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     NSColorPanel *panel;
     NSArray *pickers;
-    NSColorPickerColorList *picker = nil;
+    Class pickerClass;
+    id picker = nil;
     NSPopUpButton *popup;
     NSColorList *custom;
     NSColorList *replacement;
@@ -57,13 +58,16 @@ int main(int argc, char **argv) {
     panel = [NSColorPanel sharedColorPanel];
     CHECK(panel != nil);
 
+    pickerClass = NSClassFromString(@"NSColorPickerColorList");
+    CHECK(pickerClass != Nil);
+
     pickers = getIvarObj(panel, "_colorPickers");
     CHECK(pickers != nil);
     count = [pickers count];
     for (i = 0; i < count; i++) {
         id candidate = [pickers objectAtIndex: i];
 
-        if ([candidate isKindOfClass: [NSColorPickerColorList class]]) {
+        if (pickerClass != Nil && [candidate isKindOfClass: pickerClass]) {
             picker = candidate;
             break;
         }
