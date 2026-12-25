@@ -155,6 +155,12 @@ NS_EXTRA_SYNTHESIZE_COPY(NSTextFieldCell, allowedInputSourceLocales, _allowedInp
     return [self initTextCell: @""];
 }
 
+// Stored only: the field editor has no marked-text notification to gate.
+// Not archived (Apple's keyed archive has no key for it).
+- (void) setWantsNotificationForMarkedText: (BOOL) flag {
+    NS_EXTRA(NSTextFieldCell, self)->_wantsNotificationForMarkedText = flag;
+}
+
 - (void) dealloc {
     [_backgroundColor release];
     [_textColor release];
