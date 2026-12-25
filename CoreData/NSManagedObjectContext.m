@@ -204,6 +204,7 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
 - (void) _sendSnapshotEvents;
 - (void) _prepareDeletionOf: (NSManagedObject *) object;
 - (void) _deleteObject: (NSManagedObject *) object;
+- (void) _prepareDeletionsFromElsewhere: (NSArray *) objects;
 - (void) _redoInsertOfObject: (NSManagedObject *) object;
 - (void) _giveBack: (NSManagedObject *) object to: (NSManagedObject *) referrer forKey: (NSString *) key;
 - (void) _insertObject: (NSManagedObject *) object;
@@ -560,24 +561,13 @@ static NSDictionary *batchDeleteRefusal(NSEntityDescription *entity, BOOL subent
             [_pendingInserted addObject:object];
         }
     } @finally { _mergingChanges = NO; }
-    // All hooks first, while the relationships are intact, and as ordinary changes: what they do is to be saved.
-    BOOL outermost = _preparedForDeletion == nil;
-    if (outermost)
-        _preparedForDeletion = [[NSMutableSet alloc] init];
-    @try {
-        for (NSManagedObjectID *objectID in [identifiers objectForKey:NSDeletedObjectsKey]) {
-            NSManagedObject *object = [self objectRegisteredForID:objectID];
-            if (object && ![_deletedObjects containsObject:object] && ![_preparedForDeletion containsObject:object]) {
-                [_preparedForDeletion addObject:object];
-                [object prepareForDeletion];
-            }
-        }
-    } @finally {
-        if (outermost) {
-            [_preparedForDeletion release];
-            _preparedForDeletion = nil;
-        }
+    NSMutableArray *deleted = [NSMutableArray array];
+    for (NSManagedObjectID *objectID in [identifiers objectForKey:NSDeletedObjectsKey]) {
+        NSManagedObject *object = [self objectRegisteredForID:objectID];
+        if (object)
+            [deleted addObject:object];
     }
+    [self _prepareDeletionsFromElsewhere: deleted];
     // The save of a child reaches no store. One this context had deleted itself is still its own deletion.
     BOOL stored = [(NSManagedObjectContext *) [notification object] parentContext] == nil;
     if (stored && _mergedDeletions == nil)
@@ -594,6 +584,27 @@ static NSDictionary *batchDeleteRefusal(NSEntityDescription *entity, BOOL subent
         }
     } @finally { _mergingChanges = NO; }
     [self processPendingChanges];
+}
+
+// -prepareForDeletion for objects another context deleted, before any of them changes. It runs as an ordinary change,
+// so that what it does to other objects is saved.
+- (void) _prepareDeletionsFromElsewhere: (NSArray *) objects {
+    BOOL outermost = _preparedForDeletion == nil;
+    if (outermost)
+        _preparedForDeletion = [[NSMutableSet alloc] init];
+    @try {
+        for (NSManagedObject *object in objects) {
+            if (![_deletedObjects containsObject: object] && ![_preparedForDeletion containsObject: object]) {
+                [_preparedForDeletion addObject: object];
+                [object prepareForDeletion];
+            }
+        }
+    } @finally {
+        if (outermost) {
+            [_preparedForDeletion release];
+            _preparedForDeletion = nil;
+        }
+    }
 }
 
 // The coordinator the context works on: its own, or the one of the root of its parent chain.
@@ -2013,6 +2024,10 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     BOOL ownGroup = [_undoManager groupingLevel] == 0 && ![_undoManager groupsByEvent];
     if (ownGroup)
         [_undoManager beginUndoGrouping];
+    NSMutableArray *leaving = [NSMutableArray array];
+    for (NSManagedObject *child in deleted)
+        [leaving addObject: [self objectWithID: [child objectID]]];
+    [self _prepareDeletionsFromElsewhere: leaving];
     for (NSManagedObject *child in inserted) {
         NSManagedObject *object = [self objectRegisteredForID: [child objectID]];
 

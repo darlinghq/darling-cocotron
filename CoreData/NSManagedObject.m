@@ -455,7 +455,7 @@ static BOOL sameAsStored(id changed, id stored) {
     NSRelationshipDescription *relationship = [self _relationshipNamed: key];
 
     if (relationship == nil)
-        [NSException raise: NSInvalidArgumentException
+        [NSException raise: NSUndefinedKeyException
                     format: @"%@ has no relationship named %@.", [[self entity] name], key];
     id value = [self _primitiveIDsForKey: key];
 

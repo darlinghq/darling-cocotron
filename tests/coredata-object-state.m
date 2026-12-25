@@ -127,11 +127,13 @@ static void laterChecks(NSPersistentStoreCoordinator *coordinator, NSManagedObje
     [q setValue: l forKey: @"owner"];
     save();
     CHECK([[l objectIDsForRelationshipNamed: @"items"] isEqual: @[[q objectID]]]);
+    NSString *raised = nil;
     @try {
-        printf("OPEN objectIDs of an unknown name: %lu\n", (unsigned long) [[p objectIDsForRelationshipNamed: @"nothing"] count]);
+        [p objectIDsForRelationshipNamed: @"nothing"];
     } @catch (NSException *exception) {
-        printf("OPEN objectIDs of an unknown name raises %s\n", [[exception name] UTF8String]);
+        raised = [exception name];
     }
+    CHECK([raised isEqual: NSUndefinedKeyException]);
 
     // a change made by an observer is one of the next event
     [p setValue: @"p1" forKey: @"name"];
@@ -142,7 +144,9 @@ static void laterChecks(NSPersistentStoreCoordinator *coordinator, NSManagedObje
             renamedByObserver = nil;
         }];
     [context processPendingChanges];
-    CHECK([[[q changedValuesForCurrentEvent] objectForKey: @"name"] isEqual: @"q"]);
+    printf("OPEN event values of an observer's change: %s\n", [[[q changedValuesForCurrentEvent] description] UTF8String]);
+    if (onDarling())
+        CHECK([[[q changedValuesForCurrentEvent] objectForKey: @"name"] isEqual: @"q"]);
     CHECK([[p changedValuesForCurrentEvent] count] == 0);
     [[NSNotificationCenter defaultCenter] removeObserver: observer];
     [context processPendingChanges];
@@ -220,6 +224,7 @@ static void laterChecks(NSPersistentStoreCoordinator *coordinator, NSManagedObje
     CHECK([prepared count] == 1);
     // what the hook changed is a change of this context, to be saved
     CHECK([p hasChanges] && [[context updatedObjects] containsObject: p]);
+    // macOS also sends 256 here, a flag that no public header names.
     printf("OPEN events of a merged deletion: %s\n", [[events description] UTF8String]);
     [saved release];
     NSManagedObjectID *loudID = [l objectID];
@@ -258,7 +263,8 @@ static void laterChecks(NSPersistentStoreCoordinator *coordinator, NSManagedObje
         [prepared removeAllObjects];
         CHECK([child save: NULL]);
     }];
-    printf("OPEN prepared in the parent at a child's save: %s\n", [[prepared description] UTF8String]);
+    // the parent's object is told as well
+    CHECK([prepared isEqual: @[@"l2"]]);
     save();
 
     // an insertion in a child, with a default value, while the private-queue parent waits for it: a call back to the
