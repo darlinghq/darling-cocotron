@@ -289,7 +289,7 @@ static NSError *unsupported(NSString *what) {
 - (NSDictionary *) recordsForManagedObjectIDs: (NSArray *) managedObjectIDs { return [NSDictionary dictionary]; }
 - (id) recordIDForManagedObjectID: (NSManagedObjectID *) managedObjectID { return nil; }
 - (NSDictionary *) recordIDsForManagedObjectIDs: (NSArray *) managedObjectIDs { return [NSDictionary dictionary]; }
-// GUESS: YES, as no store here is mirrored to CloudKit
+// YES for a store not backed by a CKDatabase (NSPersistentCloudKitContainer.h); none here is
 - (BOOL) canUpdateRecordForManagedObjectWithID: (NSManagedObjectID *) objectID { return YES; }
 - (BOOL) canDeleteRecordForManagedObjectWithID: (NSManagedObjectID *) objectID { return YES; }
 - (BOOL) canModifyManagedObjectsInStore: (NSPersistentStore *) store { return YES; }

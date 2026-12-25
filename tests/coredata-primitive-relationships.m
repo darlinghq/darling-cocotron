@@ -50,8 +50,16 @@ static int failures;
 @property(nonatomic, retain) NSString *primitiveName;
 @property(nonatomic, retain) NSManagedObject *primitiveOwner;
 - (void) moveTo: (NSManagedObject *) owner;
+- (void) handOverTo: (NSManagedObject *) owner;
 @end
 @implementation Item
+// takes itself out of the old owner first, inside its own pair
+- (void) handOverTo: (NSManagedObject *) owner {
+    [self willChangeValueForKey: @"owner"];
+    [[[self valueForKey: @"owner"] mutableSetValueForKey: @"items"] removeObject: self];
+    [self setPrimitiveValue: owner forKey: @"owner"];
+    [self didChangeValueForKey: @"owner"];
+}
 @dynamic primitiveName, primitiveOwner;
 - (void) moveTo: (NSManagedObject *) owner {
     [self willChangeValueForKey: @"owner"];
@@ -165,6 +173,24 @@ static void checkPairs(NSURL *url) {
     did(x, @"owner");
     did(x, @"owner");
     CHECK(!holds(a, x) && holds(b, x));
+
+    // a set after the inner pair
+    [x setValue: a forKey: @"owner"];
+    will(x, @"owner");
+    will(x, @"owner");
+    did(x, @"owner");
+    [x setPrimitiveValue: b forKey: @"owner"];
+    did(x, @"owner");
+    CHECK(!holds(a, x) && holds(b, x));
+
+    // an accessor that leaves the old owner's items first: each side hears once
+    Counter *both = [[[Counter alloc] init] autorelease];
+    for (Owner *owner in @[b, c])
+        [owner addObserver: both forKeyPath: @"items" options: 0 context: NULL];
+    [x handOverTo: c];
+    CHECK(both->count == 2 && holds(c, x) && !holds(b, x));
+    for (Owner *owner in @[b, c])
+        [owner removeObserver: both forKeyPath: @"items"];
 
     // each side hears once, and one that keeps its members not at all
     [y setValue: a forKey: @"owner"];
