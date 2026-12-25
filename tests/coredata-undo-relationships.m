@@ -467,7 +467,11 @@ int main(void) {
                 [c setValue: @"later" forKey: @"name"];
                 [context processPendingChanges];
                 [manager enableUndoRegistration];
-                CHECK([context save: NULL]);
+                NSError *failed = nil;
+                if (![context save: &failed]) {
+                    printf("FAIL line %d (%s, edited %d): %s\n", __LINE__, [type UTF8String], edited, [[failed description] UTF8String]);
+                    failures++;
+                }
                 NSPersistentStoreCoordinator *again = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: model(NSNullifyDeleteRule)] autorelease];
                 CHECK([again addPersistentStoreWithType: type configuration: nil URL: file options: nil error: NULL] != nil);
                 NSManagedObjectContext *reader = queueContext();
