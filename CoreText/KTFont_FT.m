@@ -128,6 +128,8 @@ static BOOL KTUIFontSpecForType(CTFontUIFontType type, KTUIFontSpec *spec) {
                length: (NSUInteger) length
 {
     O2Font_freetype *o2Font = (O2Font_freetype *) _font;
+    if ([o2Font getASCIIGlyphs: glyphs forCharacters: characters length: length])
+        return;
     @synchronized(o2Font) {
         FT_Face face = [o2Font face];
 
@@ -178,6 +180,8 @@ static BOOL KTUIFontSpecForType(CTFontUIFontType type, KTUIFontSpec *spec) {
     if (first == 0 || second == 0 || _unitsPerEm == 0)
         return 0;
     O2Font_freetype *o2Font = (O2Font_freetype *) _font;
+    if (![o2Font hasKerning])
+        return 0;
     @synchronized(o2Font) {
         FT_Face face = [o2Font face];
         FT_Vector delta;

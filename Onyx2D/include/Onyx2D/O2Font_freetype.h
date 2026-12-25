@@ -43,6 +43,10 @@ typedef struct O2FreeTypeGlyphCache O2FreeTypeGlyphCache;
     // Tag (NSNumber, the four characters as a 32-bit integer) to value
     // (NSNumber) of the variation axes this font was explicitly set to.
     NSDictionary *_variation;
+    uint32_t *_lazyAdvances;
+    O2Glyph _asciiGlyphs[128];
+    int _asciiGlyphsReady;
+    BOOL _hasKerning;
 }
 
 - (instancetype) initWithFace: (FT_Face) face;
@@ -51,6 +55,10 @@ typedef struct O2FreeTypeGlyphCache O2FreeTypeGlyphCache;
                             faceIndex: (int) faceIndex;
 
 - (FT_Face) face;
+- (BOOL) hasKerning;
+- (BOOL) getASCIIGlyphs: (O2Glyph *) glyphs
+          forCharacters: (const unichar *) characters
+                 length: (NSUInteger) length;
 /* The outline of a glyph as a new owned path, in font units with the matrix applied to every point (NULL for
  * no transform), or NULL when the glyph has no outline. */
 - (O2MutablePathRef) createOutlinePathForGlyph: (O2Glyph) glyph
