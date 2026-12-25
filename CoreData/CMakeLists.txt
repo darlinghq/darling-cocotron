@@ -66,6 +66,7 @@ set(CoreData_sources
 # The sources that need the modern Objective-C runtime (automatic property synthesis, Blocks); the ppc slice leaves them out.
 set(CoreData_modern_sources
     NSCoreDataAdditions.m
+    NSCoreDataMigration.m
 )
 
 set_source_files_properties(${CoreData_sources} ${CoreData_modern_sources} LANGUAGE C)
