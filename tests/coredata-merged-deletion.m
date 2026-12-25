@@ -10,6 +10,12 @@
 static int failures;
 #define CHECK(...) do { if (!(__VA_ARGS__)) { printf("FAIL line %d: %s\n", __LINE__, #__VA_ARGS__); failures++; } } while (0)
 
+// Guards what macOS does otherwise: it drops a context's own change where Darling keeps it on purpose, keeps the
+// abandoned changes of a failed save, and so on.
+static BOOL onDarling(void) {
+    return [[NSFileManager defaultManager] fileExistsAtPath: @"/Volumes/SystemRoot"];
+}
+
 static NSManagedObjectModel *model(void) {
     NSAttributeDescription *name = [[[NSAttributeDescription alloc] init] autorelease];
     [name setName: @"name"];
@@ -275,7 +281,7 @@ static void reinserted(NSString *type, BOOL ownDeletion) {
     printf("OPEN %s deleted and undone elsewhere, own deletion %d: isDeleted %d, saves %d, rows %s, owner %s\n",
            [type UTF8String], ownDeletion, deleted, saved,
            [[[[rows valueForKey: @"name"] componentsJoinedByString: @","] description] UTF8String], [owned UTF8String]);
-    if ([[NSFileManager defaultManager] fileExistsAtPath: @"/Volumes/SystemRoot"]) {
+    if (onDarling()) {
         CHECK(deleted == !back);
         CHECK(saved);
         CHECK([[rows valueForKey: @"name"] isEqual: back ? (@[@"changed", @"gone"]) : (@[@"changed"])]);
@@ -294,7 +300,9 @@ static void failedSave(void) {
     NSManagedObjectContext *context = contextOn(coordinator);
     NSManagedObject *kept = insert(context, @"kept"), *doomed = insert(context, @"doomed");
     CHECK(save(context, "setup"));
-    CHECK([files removeItemAtURL: url error: NULL]);
+    NSURL *aside = [NSURL fileURLWithPath: [[url path] stringByAppendingString: @".aside"]];
+    [files removeItemAtURL: aside error: NULL];
+    CHECK([files moveItemAtURL: url toURL: aside error: NULL]);
     CHECK([files createDirectoryAtPath: [url path] withIntermediateDirectories: NO attributes: nil error: NULL]);
     insert(context, @"abandoned");
     CHECK(!save(context, NULL));
@@ -306,17 +314,17 @@ static void failedSave(void) {
     CHECK(!save(context, NULL));
     [context rollback];
     CHECK([files removeItemAtURL: url error: NULL]);
+    CHECK([files moveItemAtURL: aside toURL: url error: NULL]);
     NSFetchRequest *request = [NSFetchRequest fetchRequestWithEntityName: @"Note"];
     [request setSortDescriptors: @[[NSSortDescriptor sortDescriptorWithKey: @"name" ascending: YES]]];
     NSArray *held = [[contextOn(coordinator) executeFetchRequest: request error: NULL] valueForKey: @"name"];
     printf("OPEN after failed saves the store holds %s\n", [[held componentsJoinedByString: @","] UTF8String]);
     // macOS keeps the abandoned changes in the store and writes them with the next save
-    BOOL onDarling = [files fileExistsAtPath: @"/Volumes/SystemRoot"];
-    if (onDarling)
+    if (onDarling())
         CHECK([held isEqual: (@[@"doomed", @"kept"])]);
     insert(context, @"good");
     CHECK(save(context, "save after the failed ones"));
-    if (onDarling)
+    if (onDarling())
         CHECK([storedNames(coordinator, NSXMLStoreType, url) isEqual: (@[@"doomed", @"good", @"kept"])]);
     [files removeItemAtURL: url error: NULL];
 }
@@ -375,7 +383,10 @@ static void movedAway(NSString *type, BOOL toAnother) {
     saveAndMerge(first, second);
     CHECK(![theirs isDeleted]);
     CHECK([[theirs valueForKey: @"items"] count] == 0);
-    CHECK([theirChild valueForKey: @"owner"] == (toAnother ? theirOther : nil));
+    printf("OPEN %s own move to another %d: owner %s\n", [type UTF8String], toAnother,
+           [[[[theirChild valueForKey: @"owner"] valueForKey: @"name"] description] UTF8String]);
+    if (onDarling())
+        CHECK([theirChild valueForKey: @"owner"] == (toAnother ? theirOther : nil));
     CHECK(save(second, "save of a change made before a deletion that was undone"));
     NSPersistentStoreCoordinator *reading = coordinator;
     if (![type isEqual: NSInMemoryStoreType]) {
@@ -387,8 +398,13 @@ static void movedAway(NSString *type, BOOL toAnother) {
     NSArray *rows = [contextOn(reading) executeFetchRequest: request error: NULL];
     CHECK([[rows valueForKey: @"name"] isEqual: (@[@"child", @"gone", @"other"])]);
     if ([rows count] == 3) {
-        CHECK([[rows objectAtIndex: 0] valueForKey: @"owner"] == (toAnother ? [rows objectAtIndex: 2] : nil));
-        CHECK([[[rows objectAtIndex: 1] valueForKey: @"items"] count] == 0);
+        printf("OPEN %s own move to another %d, stored: owner %s, items of gone %lu\n", [type UTF8String], toAnother,
+               [[[[[rows objectAtIndex: 0] valueForKey: @"owner"] valueForKey: @"name"] description] UTF8String],
+               (unsigned long) [[[rows objectAtIndex: 1] valueForKey: @"items"] count]);
+        if (onDarling()) {
+            CHECK([[rows objectAtIndex: 0] valueForKey: @"owner"] == (toAnother ? [rows objectAtIndex: 2] : nil));
+            CHECK([[[rows objectAtIndex: 1] valueForKey: @"items"] count] == 0);
+        }
         CHECK([[[rows objectAtIndex: 2] valueForKey: @"items"] count] == (toAnother ? 1 : 0));
     }
     [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
@@ -416,9 +432,15 @@ static void lateMerge(NSString *type, BOOL changed) {
         CHECK(save(first, "change"));
     }
     [second mergeChangesFromContextDidSaveNotification: [queued autorelease]];
-    CHECK([seen isDeleted]);
+    BOOL deleted = [seen isDeleted];
     CHECK(save(second, "delete after a late merge"));
-    CHECK([storedNames(coordinator, type, url) count] == 0);
+    NSUInteger left = [storedNames(coordinator, type, url) count];
+    printf("OPEN %s delete before a late merge, changed %d: isDeleted %d, stored %lu\n", [type UTF8String], changed, deleted,
+           (unsigned long) left);
+    if (onDarling()) {
+        CHECK(deleted);
+        CHECK(left == 0);
+    }
     [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
 }
 
@@ -462,12 +484,15 @@ static void bothOrNeither(void) {
     named(context, @"Note", @"n1");
     NSManagedObject *entry = named(context, @"Log", @"l1");
     CHECK(save(context, "setup"));
-    CHECK([files removeItemAtURL: xml error: NULL]);
+    NSURL *aside = [NSURL fileURLWithPath: [[xml path] stringByAppendingString: @".aside"]];
+    [files removeItemAtURL: aside error: NULL];
+    CHECK([files moveItemAtURL: xml toURL: aside error: NULL]);
     CHECK([files createDirectoryAtPath: [xml path] withIntermediateDirectories: NO attributes: nil error: NULL]);
     named(context, @"Note", @"n2");
     named(context, @"Log", @"l2");
     CHECK(!save(context, NULL));
     CHECK([files removeItemAtURL: xml error: NULL]);
+    CHECK([files moveItemAtURL: aside toURL: xml error: NULL]);
     CHECK(save(context, "the same save again"));
     NSPersistentStoreCoordinator *reading = mixedStores(sqlite, xml);
     CHECK([namesOf(@"Note", reading) isEqual: (@[@"n1", @"n2"])]);
@@ -505,7 +530,7 @@ static void updateOfDeleted(NSString *type, BOOL overwrite) {
     printf("OPEN %s update of a deleted object, overwrite %d: saves %d, stored %lu\n", [type UTF8String], overwrite, saved,
            (unsigned long) [names count]);
     CHECK(!saved || [names isEqual: @[@"back"]]);
-    if ([[NSFileManager defaultManager] fileExistsAtPath: @"/Volumes/SystemRoot"])
+    if (onDarling())
         CHECK(saved == (overwrite && ![type isEqual: NSSQLiteStoreType]));
     [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
 }
