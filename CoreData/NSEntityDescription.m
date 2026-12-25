@@ -153,7 +153,11 @@ static BOOL isGeneratedManagedAccessor(IMP implementation) {
 
 - (void)_prepareAccessors {
     Class managedClass = NSClassFromString([self managedObjectClassName]);
-    if (!managedClass || ![managedClass isSubclassOfClass:[NSManagedObject class]])
+    // A class that is not there (a model compiled for Swift names its classes by module) gets plain
+    // NSManagedObjects, as -[NSManagedObject initWithObjectID:managedObjectContext:] makes them.
+    if (!managedClass)
+        managedClass = [NSManagedObject class];
+    if (![managedClass isSubclassOfClass:[NSManagedObject class]])
         [NSException raise:NSInvalidArgumentException format:@"The managed class must exist and inherit NSManagedObject."];
     @synchronized(managedClass) {
         for (NSPropertyDescription *property in [self properties]) {
