@@ -85,6 +85,7 @@ typedef NS_ENUM(NSUInteger, NSManagedObjectContextConcurrencyType) {
     NSMapTable *_objectIdToObject;
 
     BOOL _hasChanges;
+    BOOL _bypassesSaveHooks, _validatingSave; // a batch request's context; inside a save's validation
     BOOL _automaticallyMergesChangesFromParent, _mergingChanges;
 
     //

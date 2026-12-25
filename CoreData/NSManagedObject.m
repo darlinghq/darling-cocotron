@@ -191,6 +191,10 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
     return DarlingReportErrors(errors, error);
 }
 
+@interface NSManagedObjectContext (DarlingSave)
+- (BOOL) _isValidatingSave;
+@end
+
 @implementation NSManagedObject
 
 + (NSEntityDescription *)entity {
@@ -275,6 +279,8 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
     }
 
     [context insertObject: self];
+    if (context != nil)
+        [self awakeFromInsert];
 
     return self;
 }
@@ -343,7 +349,6 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
 }
 
 - (void) awakeFromInsert {
-    NSUnimplementedMethod();
 }
 
 - (NSDictionary *) changedValues {
@@ -697,16 +702,26 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
     NSMutableArray *errors = [NSMutableArray array];
 
     NSDictionary *relationships = [[self entity] relationshipsByName];
+    // A save has applied nullify and cascade already, so there only deny is left to check, and a destination that is
+    // being deleted as well does not count.
+    BOOL saving = [_context _isValidatingSave];
 
     for (NSString *name in [[relationships allKeys] sortedArrayUsingSelector: @selector(compare:)]) {
         NSRelationshipDescription *relationship = [relationships objectForKey: name];
 
-        if ([relationship deleteRule] == NSNoActionDeleteRule)
+        if ([relationship deleteRule] == NSNoActionDeleteRule || (saving && [relationship deleteRule] != NSDenyDeleteRule))
             continue;
 
         id value = [self primitiveValueForKey: [relationship name]];
         BOOL hasDestination = [relationship isToMany] ? [value count] > 0 : value != nil;
 
+        if (hasDestination && saving) {
+            id objects = [self valueForKey: name];
+            hasDestination = NO;
+            for (NSManagedObject *destination in [relationship isToMany] ? [objects allObjects] : [NSArray arrayWithObject: objects])
+                if (![destination isDeleted])
+                    hasDestination = YES;
+        }
         if (hasDestination) {
             [errors addObject: DarlingValidationError(NSValidationRelationshipDeniedDeleteError, self,
                                                       [relationship name], value)];

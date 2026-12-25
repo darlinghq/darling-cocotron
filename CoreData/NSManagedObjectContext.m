@@ -287,6 +287,22 @@ static void adoptChildSave(void *argument) {
     [save->parent _adoptChangesInserted: save->inserted updated: save->updated deleted: save->deleted];
 }
 
+// A validateFor... that says NO without an error still counts: a generic validation error stands for it.
+static void addFailure(NSMutableArray *errors, NSManagedObject *object, NSError *failure) {
+    [errors addObject: failure != nil ? failure
+                                      : [NSError errorWithDomain: NSCocoaErrorDomain code: NSManagedObjectValidationError
+                                                        userInfo: [NSDictionary dictionaryWithObject: object forKey: NSValidationObjectErrorKey]]];
+}
+
+static BOOL sameChanges(NSMapTable *before, NSMapTable *after) {
+    if ([before count] != [after count])
+        return NO;
+    for (id object in before)
+        if (![[before objectForKey: object] isEqual: [after objectForKey: object]])
+            return NO;
+    return YES;
+}
+
 @implementation NSManagedObjectContext
 
 - init {
@@ -1281,6 +1297,7 @@ static id fetchedPropertyValue(NSManagedObject *object, NSString *keyPath) {
     NSManagedObjectContext *context =
             [[[NSManagedObjectContext alloc] init] autorelease];
     [context setPersistentStoreCoordinator: [self _coordinator]];
+    context->_bypassesSaveHooks = YES; // documented: batch requests run no validation and send no willSave
 
     NSArray *objects;
     NSFetchRequest *fetch;
@@ -1704,6 +1721,11 @@ static id fetchedPropertyValue(NSManagedObject *object, NSString *keyPath) {
     for (NSManagedObject *child in deleted) {
         NSManagedObject *object = [self objectWithID: [child objectID]];
 
+        // The child's delete rules cleared relationships of the object; validation here has to see that.
+        NSDictionary *values = [child changedValues];
+
+        for (NSString *key in values)
+            [object setPrimitiveValue: [values objectForKey: key] forKey: key];
         if (![_deletedObjects containsObject: object])
             [self _markDeleted: object];
     }
@@ -1714,6 +1736,8 @@ static id fetchedPropertyValue(NSManagedObject *object, NSString *keyPath) {
 - (BOOL) _saveToParent: (NSError **) error {
     [[NSNotificationCenter defaultCenter] postNotificationName:NSManagedObjectContextWillSaveNotification object:self];
     [self processPendingChanges];
+    if (![self _prepareSave: error])
+        return NO;
 
     NSMutableSet *inserted = [NSMutableSet setWithSet: _insertedObjects];
     NSMutableSet *updated = [NSMutableSet setWithSet: _updatedObjects];
@@ -1754,11 +1778,103 @@ static id fetchedPropertyValue(NSManagedObject *object, NSString *keyPath) {
     return YES;
 }
 
+- (BOOL) _isValidatingSave {
+    return _validatingSave;
+}
+
+// Every pending object with what a save would write of it.
+- (NSMapTable *) _pendingState {
+    NSMapTable *state = [NSMapTable mapTableWithKeyOptions: NSPointerFunctionsObjectPointerPersonality
+                                              valueOptions: NSPointerFunctionsStrongMemory];
+    NSMutableSet *pending = [NSMutableSet setWithSet: _insertedObjects];
+
+    [pending unionSet: _updatedObjects];
+    [pending unionSet: _deletedObjects];
+    for (NSManagedObject *object in pending)
+        [state setObject: [NSArray arrayWithObjects: [NSNumber numberWithBool: [object isDeleted]],
+                                                     [NSDictionary dictionaryWithDictionary: [object changedValues]], nil]
+                  forKey: object];
+    return state;
+}
+
+// willSave goes to every pending object, again as long as it changes something. GUESS: at most 100 rounds, so a
+// willSave that sets a new value every time ends.
+- (void) _sendWillSave {
+    NSMapTable *state = [self _pendingState];
+
+    for (int round = 0; round < 100; round++) {
+        NSMutableArray *objects = [NSMutableArray array];
+        for (id object in state)
+            [objects addObject: object];
+        [objects makeObjectsPerformSelector: @selector(willSave)];
+        [self processPendingChanges];
+
+        NSMapTable *after = [self _pendingState];
+        if (sameChanges(state, after))
+            break;
+        state = after;
+    }
+}
+
+// validateForInsert:, validateForUpdate: and validateForDelete: of what is inserted, updated and deleted. One failure
+// is the error, several are an NSValidationMultipleErrorsError that lists them under NSDetailedErrorsKey.
+- (BOOL) _validateForSave: (NSError **) error {
+    NSMutableSet *inserted = [NSMutableSet setWithSet: _insertedObjects];
+    NSMutableSet *updated = [NSMutableSet setWithSet: _updatedObjects];
+    NSMutableSet *deleted = [NSMutableSet setWithSet: _deletedObjects];
+    NSMutableArray *errors = [NSMutableArray array];
+
+    // Copies: a validator may change other objects.
+    [inserted minusSet: _deletedObjects];
+    [updated minusSet: _insertedObjects];
+    [updated minusSet: _deletedObjects];
+    [deleted minusSet: _insertedObjects];
+    _validatingSave = YES;
+    @try {
+        for (NSManagedObject *object in inserted) {
+            NSError *failure = nil;
+            if (![object validateForInsert: &failure])
+                addFailure(errors, object, failure);
+        }
+        for (NSManagedObject *object in updated) {
+            NSError *failure = nil;
+            if (![object validateForUpdate: &failure])
+                addFailure(errors, object, failure);
+        }
+        for (NSManagedObject *object in deleted) {
+            NSError *failure = nil;
+            if (![object validateForDelete: &failure])
+                addFailure(errors, object, failure);
+        }
+    } @finally {
+        _validatingSave = NO;
+    }
+    if ([errors count] == 0)
+        return YES;
+    if (error != NULL) {
+        if ([errors count] == 1)
+            *error = [errors objectAtIndex: 0];
+        else
+            *error = [NSError errorWithDomain: NSCocoaErrorDomain code: NSValidationMultipleErrorsError
+                                     userInfo: [NSDictionary dictionaryWithObjectsAndKeys: errors, NSDetailedErrorsKey,
+                                                @"Multiple validation errors occurred.", NSLocalizedDescriptionKey, nil]];
+    }
+    return NO;
+}
+
+- (BOOL) _prepareSave: (NSError **) error {
+    if (_bypassesSaveHooks)
+        return YES;
+    [self _sendWillSave];
+    return [self _validateForSave: error];
+}
+
 - (BOOL)save:(NSError **)error {
     if (_parentContext != nil)
         return [self _saveToParent: error];
     [[NSNotificationCenter defaultCenter] postNotificationName:NSManagedObjectContextWillSaveNotification object:self];
     [self processPendingChanges];
+    if (![self _prepareSave: error]) return NO;
     NSMutableSet *inserted = [NSMutableSet setWithSet:_insertedObjects];
     [inserted minusSet:_deletedObjects];
     if (![self obtainPermanentIDsForObjects:[inserted allObjects] error:error]) return NO;
