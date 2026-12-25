@@ -490,7 +490,7 @@ static BOOL mergePolicyTypeForPolicy(id policy, NSMergePolicyType *outType) {
     for (NSAttributeDescription *attribute in [[[object entity] attributesByName] allValues]) {
         if ([attribute isTransient]) continue;
         NSString *key = [attribute name];
-        id value = !inserted && objectTrump && ![[object changedValues] objectForKey:key] ? [[self cacheNodeForObjectID:[object objectID]] valueForKey:key] : [object primitiveValueForKey:key];
+        id value = !inserted && objectTrump && ![[object _changedIDs] objectForKey:key] ? [[self cacheNodeForObjectID:[object objectID]] valueForKey:key] : [object primitiveValueForKey:key];
         if (!value && [attribute isOptional]) continue;
         statement = [self _prepare:"INSERT INTO darling_values VALUES(?,?,?,?,?,?)"];
         success = statement && bindString(statement, 1, reference) == SQLITE_OK && bindString(statement, 2, [attribute name]) == SQLITE_OK && [self _bindValue:value attribute:attribute statement:statement] && sqlite3_step(statement) == SQLITE_DONE;
@@ -499,8 +499,8 @@ static BOOL mergePolicyTypeForPolicy(id policy, NSMergePolicyType *outType) {
     }
     for (NSRelationshipDescription *relationship in [[[object entity] relationshipsByName] allValues]) {
         NSString *key = [relationship name];
-        id value = [object primitiveValueForKey:key];
-        if (!inserted && objectTrump && ![[object changedValues] objectForKey:key]) {
+        id value = [object _primitiveIDsForKey:key];
+        if (!inserted && objectTrump && ![[object _changedIDs] objectForKey:key]) {
             id cacheValue = [[self cacheNodeForObjectID:[object objectID]] valueForKey:key];
             if ([relationship isToMany]) {
                 NSMutableSet *ids = [NSMutableSet set];

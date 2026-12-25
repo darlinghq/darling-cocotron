@@ -10,3 +10,8 @@
 - initWithManagedObject: (NSManagedObject *) object key: (NSString *) key;
 
 @end
+
+// The set -primitiveValueForKey: gives for a to-many relationship: it is the stored value itself, so changing it keeps
+// no inverse and tells no observer.
+@interface NSManagedObjectPrimitiveSet : NSManagedObjectMutableSet
+@end
