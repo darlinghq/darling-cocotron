@@ -709,9 +709,10 @@ ONYX2D_STATIC BOOL initFunctionsForParameters(O2Image *self,
 // The coverage that a mask given to CGImageCreateWithMask gives each pixel of an image of width by height pixels, as an 8-bit
 // DeviceGray image of that size (0 not painted, 255 painted), which is what the image paint applies (O2Paint_image). The mask is
 // stretched to the image. A sample S of an image mask (CGImageMaskCreate) paints where it decodes to 0 and masks where it decodes
-// to 1, and a sample S of a grayscale image works as an inverse alpha, the image being painted with an alpha of 1 - S (Apple's
-// documentation of CGImageCreateWithMask). Both come out as one coverage by drawing the mask: an image mask paints white where
-// it lets the image through, and a gray image is drawn and then inverted. NULL when it cannot be made.
+// to 1, while the sample S of a grayscale image that is the mask is the alpha that the image is painted with: 0 masks, 1 paints
+// (Quartz 2D Programming Guide, "Masking an Image with an Image"; observed so black-box on Mac OS X 10.14.4). Both come out as
+// one coverage by drawing the mask over black: an image mask paints white where it lets the image through, and a gray image is
+// its own coverage. NULL when it cannot be made.
 static O2Image *createCoverageOfMask(O2Image *mask, size_t width, size_t height) {
     if (width == 0 || height == 0 || width > SIZE_MAX / 4 / height)
         return nil;
@@ -741,10 +742,8 @@ static O2Image *createCoverageOfMask(O2Image *mask, size_t width, size_t height)
     NSMutableData *gray = [NSMutableData dataWithLength: width * height];
     uint8_t *out = [gray mutableBytes];
     for (size_t y = 0; y < height; y++)
-        for (size_t x = 0; x < width; x++) {
-            uint8_t value = rgba[y * rowBytes + x * 4];
-            out[y * width + x] = mask->_isMask ? value : (uint8_t) (255 - value);
-        }
+        for (size_t x = 0; x < width; x++)
+            out[y * width + x] = rgba[y * rowBytes + x * 4];
     free(rgba);
 
     O2DataProviderRef provider = O2DataProviderCreateWithCFData((CFDataRef) gray);
