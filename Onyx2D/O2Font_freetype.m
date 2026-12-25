@@ -273,11 +273,11 @@ static void guestRootPrefixInit(void) {
     }
 }
 
-static NSString *guestPathFromHostPath(const char *path) {
-    static pthread_once_t once = PTHREAD_ONCE_INIT;
+static pthread_once_t guestRootPrefixOnce = PTHREAD_ONCE_INIT;
 
+static NSString *guestPathFromHostPath(const char *path) {
     // the guest root as the host sees it, looked up once (pthread_once: the ppc slice has no libdispatch)
-    pthread_once(&once, guestRootPrefixInit);
+    pthread_once(&guestRootPrefixOnce, guestRootPrefixInit);
 
     if (prefixLength == 0 || path[0] != '/')
         return [NSString stringWithUTF8String: path];
@@ -287,6 +287,15 @@ static NSString *guestPathFromHostPath(const char *path) {
                 path[prefixLength] ? path + prefixLength : "/"];
     return [NSString stringWithFormat: @"%s%s", hostRootInGuest, path];
 }
+
+// The inverse of guestPathFromHostPath: unlike hostPathFromGuestPath it keeps directory symlinks, as fontconfig does.
+static NSString *writtenHostPathFromGuestPath(NSString *path) {
+    pthread_once(&guestRootPrefixOnce, guestRootPrefixInit);
+
+    if ([path hasPrefix: [NSString stringWithFormat: @"%s/", hostRootInGuest]])
+        return [path substringFromIndex: strlen(hostRootInGuest)];
+    return [[NSString stringWithUTF8String: prefix] stringByAppendingString: path];
+}
 #else
 static NSString *hostPathFromGuestPath(NSString *path) {
     return path;
@@ -294,6 +303,10 @@ static NSString *hostPathFromGuestPath(NSString *path) {
 
 static NSString *guestPathFromHostPath(const char *path) {
     return [NSString stringWithUTF8String: path];
+}
+
+static NSString *writtenHostPathFromGuestPath(NSString *path) {
+    return path;
 }
 #endif
 
@@ -443,7 +456,8 @@ static NSMutableDictionary *standardFamilyCache = nil;
 static NSMutableDictionary *fontFileCache = nil;
 // The slant and fixed-pitch flag read from each face's 'post' table.
 static NSMutableDictionary *postTraitsCache = nil;
-// The registered font files: the host path, which every spelling of a path shares, to the guest path.
+// The registered font files: the host path, which every spelling of a path shares, to an array of the guest
+// path and an NSNumber of the scope.
 static NSMutableDictionary *registeredFontFiles = nil;
 
 // The caller holds the class lock.
@@ -467,7 +481,7 @@ static NSString *fontFileKey(NSString *path) {
     }
 }
 
-O2FontRegistrationResult O2FontRegisterFontFile(NSString *path) {
+O2FontRegistrationResult O2FontRegisterFontFile(NSString *path, int scope) {
     if (path == nil || ![[NSFileManager defaultManager] fileExistsAtPath: path])
         return O2FontRegistrationNotFound;
     path = [path stringByStandardizingPath];
@@ -482,7 +496,8 @@ O2FontRegistrationResult O2FontRegisterFontFile(NSString *path) {
         FcConfig *config = O2FontSharedFontConfig();
         if (config == NULL || !addFontFile(config, path))
             return O2FontRegistrationUnrecognized;
-        [registeredFontFiles setObject: path forKey: key];
+        [registeredFontFiles setObject: [NSArray arrayWithObjects: path, [NSNumber numberWithInt: scope], nil]
+                                forKey: key];
         invalidateFontCaches();
     }
     return O2FontRegistrationSucceeded;
@@ -515,12 +530,43 @@ NSIndexSet *O2FontUnregisterFontFiles(NSArray *paths) {
             addSystemFontDirectory(config);
 #endif
             addBundleFonts(config);
-            for (NSString *path in [registeredFontFiles objectEnumerator])
-                addFontFile(config, path);
+            for (NSArray *record in [registeredFontFiles objectEnumerator])
+                addFontFile(config, [record objectAtIndex: 0]);
             invalidateFontCaches();
         }
     }
     return notRegistered;
+}
+
+int O2FontScopeOfFontFile(NSString *path) {
+    NSString *key = fontFileKey(path);
+    if (key == nil)
+        return 0;
+    int scope = 0;
+    @synchronized([O2Font_freetype class]) {
+        NSArray *record = [registeredFontFiles objectForKey: key];
+        if (record != nil)
+            return [[record objectAtIndex: 1] intValue];
+
+        // fontconfig may know the file by the path as written or with its symlinks followed. Its sets are walked
+        // as FcFontList ignores letter case, also when it drops duplicates, and the file system does not.
+        const char *written = [writtenHostPathFromGuestPath(path) UTF8String];
+        const char *resolved = [key UTF8String];
+        FcConfig *config = O2FontSharedFontConfig();
+        const FcSetName sets[] = { FcSetSystem, FcSetApplication };
+        for (int i = 0; config != NULL && i < 2 && scope == 0; i++) {
+            FcFontSet *fonts = FcConfigGetFonts(config, sets[i]);
+            for (int j = 0; fonts != NULL && j < fonts->nfont; j++) {
+                FcChar8 *file = NULL;
+                if (FcPatternGetString(fonts->fonts[j], FC_FILE, 0, &file) == FcResultMatch &&
+                    (strcmp((const char *) file, written) == 0 || strcmp((const char *) file, resolved) == 0)) {
+                    scope = 2; // kCTFontManagerScopeUser: an installed font
+                    break;
+                }
+            }
+        }
+    }
+    return scope;
 }
 
 // Slant (kCTFontSlantTrait, -1 to 1, -angle/180 as observed on macOS) and fixed-pitch flag from a face's

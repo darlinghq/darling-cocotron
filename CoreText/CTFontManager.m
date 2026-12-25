@@ -86,14 +86,21 @@ CFArrayRef CTFontManagerCopyAvailableFontURLs(void)
     return (CFArrayRef) urls;
 }
 
-// The registration lasts for the process whatever the scope asked for.
+// The registration lasts for the process whatever the scope asked for; CTFontManagerGetScopeForURL reports the scope.
 bool CTFontManagerRegisterFontsForURL(CFURLRef fontURL, CTFontManagerScope scope, CFErrorRef * error)
 {
     NSURL *url = (NSURL *) fontURL;
     O2FontRegistrationResult result = O2FontRegistrationNotFound;
 
+    // Scope none is refused with paramErr, as on macOS 26.7.3. GUESS: the error domain.
+    if (scope == kCTFontManagerScopeNone) {
+        if (error != NULL)
+            *error = CFErrorCreate(kCFAllocatorDefault, (CFStringRef) NSOSStatusErrorDomain, -50, NULL);
+        return false;
+    }
+
     if (url != nil && [url isFileURL])
-        result = O2FontRegisterFontFile([url path]);
+        result = O2FontRegisterFontFile([url path], scope);
     if (result == O2FontRegistrationSucceeded) {
         if (error != NULL)
             *error = NULL;
@@ -348,18 +355,20 @@ bool CTFontManagerIsSupportedFont(CFURLRef fontURL)
     return [attributes fileSize] >= 4;
 }
 
-// Documented functions (macOS 10.6) that Font Book imports. Not probed or not reproducible without a registry of
-// the installed font files, so each prints its name and aborts instead of answering with an invented value.
+CTFontManagerScope CTFontManagerGetScopeForURL(CFURLRef fontURL)
+{
+    NSURL *url = (NSURL *) fontURL;
+    if (![url isFileURL])
+        return kCTFontManagerScopeNone;
+    return O2FontScopeOfFontFile([url path]);
+}
+
+// A documented function (macOS 10.6) that Font Book imports. Not implemented, so it prints its name and aborts
+// instead of doing something invented.
 static void notImplemented(const char *name)
 {
     fprintf(stderr, "CoreText: %s is not implemented\n", name);
     abort();
-}
-
-CTFontManagerScope CTFontManagerGetScopeForURL(CFURLRef fontURL)
-{
-    notImplemented(__func__);
-    return kCTFontManagerScopeNone;
 }
 
 void CTFontManagerEnableFontDescriptors(CFArrayRef descriptors, bool enable)

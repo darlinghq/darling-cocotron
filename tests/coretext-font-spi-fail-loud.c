@@ -9,15 +9,15 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-// Five CoreText functions that Font Book imports. Three are private and no permitted source documents their
-// arguments or results; two are documented but need a font registry that Cocotron lacks (or were not probed). Each
+// Four CoreText functions that Font Book imports. Three are private and no permitted source documents their
+// arguments or results; one is documented but not implemented. Each
 // is exported so that the import binds, and a call prints its name and aborts. Each call runs in a child process so
 // that the abort can be observed.
 static const char *names[] = {
     "CTFontDescriptorCopyDownloadableFontAttributesForRequests",
     "CTFontManagerCompareFontDescriptors2", "CTFontManagerValidateFonts",
-    // documented functions that need a font registry (or were not probed)
-    "CTFontManagerGetScopeForURL", "CTFontManagerEnableFontDescriptors",
+    // a documented function that is not implemented
+    "CTFontManagerEnableFontDescriptors",
 };
 
 static int check(const char *name) {
