@@ -452,6 +452,7 @@ static NSDictionary *batchDeleteRefusal(NSEntityDescription *entity, BOOL subent
     [_name release];
     [_pendingRefreshed release];
     [_snapshotObjects release];
+    [_mergedDeletions release];
     [_undoManager removeAllActionsWithTarget: _undoTarget];
     [_undoManager release];
     [_undoTarget release];
@@ -577,12 +578,19 @@ static NSDictionary *batchDeleteRefusal(NSEntityDescription *entity, BOOL subent
             _preparedForDeletion = nil;
         }
     }
+    // The save of a child reaches no store. One this context had deleted itself is still its own deletion.
+    BOOL stored = [(NSManagedObjectContext *) [notification object] parentContext] == nil;
+    if (stored && _mergedDeletions == nil)
+        _mergedDeletions = [[NSMutableSet alloc] init];
     _mergingChanges = YES;
     @try {
         for (NSManagedObjectID *objectID in [identifiers objectForKey:NSDeletedObjectsKey]) {
             NSManagedObject *object = [self objectRegisteredForID:objectID];
-            if (object && ![_deletedObjects containsObject:object])
+            if (object && ![_deletedObjects containsObject:object]) {
                 [self _markDeleted:object];
+                if (stored)
+                    [_mergedDeletions addObject:object];
+            }
         }
     } @finally { _mergingChanges = NO; }
     [self processPendingChanges];
@@ -993,6 +1001,7 @@ static void takeSnapshot(void *argument) {
     for (NSManagedObject *object in _snapshotObjects)
         [object _takeSnapshotEvents];
     [_snapshotObjects removeAllObjects];
+    [_mergedDeletions removeAllObjects];
     _hasChanges = NO;
     [_undoManager removeAllActions];
 
@@ -2325,6 +2334,12 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
                     if ([[object objectID] persistentStore] == store && ![inserted containsObject:object]) [storeUpdated addObject:object];
             if (![storeInserted count] && ![storeUpdated count] && ![storeDeleted count]) continue;
             if ([store isKindOfClass:[NSSQLitePersistentStore class]]) {
+                // SQLite has one row per object, which the merged save removed. An atomic store writes all it caches,
+                // and its deletion above is harmless when the node is gone.
+                for (NSManagedObject *object in _mergedDeletions) {
+                    [storeUpdated removeObject:object];
+                    [storeDeleted removeObject:object];
+                }
                 success = [(NSSQLitePersistentStore *)store _commitInserted:storeInserted updated:storeUpdated deleted:storeDeleted error:error];
             } else {
                 for (NSManagedObject *object in storeDeleted) {
@@ -2360,6 +2375,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
                 [_registeredObjects removeObject:object];
             }
             [_insertedObjects removeAllObjects]; [_updatedObjects removeAllObjects]; [_deletedObjects removeAllObjects];
+            [_mergedDeletions removeAllObjects];
             _hasChanges = NO;
         }
     } @finally { [_storeCoordinator unlock]; }
