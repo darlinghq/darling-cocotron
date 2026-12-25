@@ -110,6 +110,23 @@ static void removeObjectSet(id self, SEL selector, NSSet *values) {
     [set minusSet: values];
 }
 
+// primitive<Key> and setPrimitive<Key>:; the key is the property's name, which may or may not start in upper case.
+static NSString *primitiveKey(id self, NSString *upper) {
+    NSString *lower = [[[upper substringToIndex:1] lowercaseString] stringByAppendingString:[upper substringFromIndex:1]];
+    return [[[self entity] propertiesByName] objectForKey:lower] ? lower : upper;
+}
+
+static id getPrimitive(id self, SEL selector) {
+    NSString *upper = [NSStringFromSelector(selector) substringFromIndex:[@"primitive" length]];
+    return [self primitiveValueForKey:primitiveKey(self, upper)];
+}
+
+static void setPrimitive(id self, SEL selector, id value) {
+    NSString *name = NSStringFromSelector(selector);
+    NSRange upper = NSMakeRange([@"setPrimitive" length], [name length] - [@"setPrimitive:" length]);
+    [self setPrimitiveValue:value forKey:primitiveKey(self, [name substringWithRange:upper])];
+}
+
 id keyObjectForSelector(SEL selector) {
     return [NSNumber numberWithInteger: (NSInteger) selector];
 }
@@ -145,7 +162,7 @@ SCALAR_ACCESSORS(Double, double, doubleValue, numberWithDouble)
 static BOOL isGeneratedManagedAccessor(IMP implementation) {
     const IMP generated[] = {
         (IMP)getValue, (IMP)setValue, (IMP)addObject, (IMP)removeObject,
-        (IMP)addObjectSet, (IMP)removeObjectSet,
+        (IMP)addObjectSet, (IMP)removeObjectSet, (IMP)getPrimitive, (IMP)setPrimitive,
         (IMP)getChar, (IMP)setChar, (IMP)getBool, (IMP)setBool,
         (IMP)getShort, (IMP)setShort, (IMP)getInt, (IMP)setInt,
         (IMP)getLong, (IMP)setLong, (IMP)getLongLong, (IMP)setLongLong,
@@ -201,6 +218,12 @@ static BOOL isGeneratedManagedAccessor(IMP implementation) {
             NSString *getTypes = [NSString stringWithFormat:@"%s@:", encoding];
             NSString *setTypes = [NSString stringWithFormat:@"v@:%s", encoding];
             SEL selector;
+            // The primitive accessors are generated for objects; a scalar one would need its own conversions.
+            objc_property_t primitive = class_getProperty(managedClass, [[@"primitive" stringByAppendingString:upper] UTF8String]);
+            if (type == '@' && (!primitive || strncmp(property_getAttributes(primitive), "T@", 2) == 0)) {
+                appendMethodToList(managedClass, [@"primitive" stringByAppendingString:upper], (IMP)getPrimitive, "@@:", &selector);
+                appendMethodToList(managedClass, [NSString stringWithFormat:@"setPrimitive%@:", upper], (IMP)setPrimitive, "v@:@", &selector);
+            }
             appendMethodToList(managedClass, getter, get, [getTypes UTF8String], &selector);
             [_selectorPropertyMap setObject:property forKey:keyObjectForSelector(selector)];
             if (!readonly) {
