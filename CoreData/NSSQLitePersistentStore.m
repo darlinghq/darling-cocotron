@@ -859,8 +859,15 @@ static BOOL mergePolicyTypeForPolicy(id policy, NSMergePolicyType *outType) {
         for (NSManagedObject *object in deleted) {
             if ([inserted containsObject:object]) continue;
             statement = success ? [self _prepare:"DELETE FROM darling_objects WHERE identifier=? AND revision=?"] : NULL;
-            if (success) success = statement && bindString(statement, 1, rowKeyForObjectID([object objectID])) == SQLITE_OK && sqlite3_bind_int64(statement, 2, [object _storeVersion]) == SQLITE_OK && sqlite3_step(statement) == SQLITE_DONE && sqlite3_changes(_database) == 1;
+            if (success) success = statement && bindString(statement, 1, rowKeyForObjectID([object objectID])) == SQLITE_OK && sqlite3_bind_int64(statement, 2, [object _storeVersion]) == SQLITE_OK && sqlite3_step(statement) == SQLITE_DONE;
+            BOOL missed = success && sqlite3_changes(_database) != 1;
             sqlite3_finalize(statement);
+            // A row that is gone already is what was asked for; one with another revision is a conflict.
+            if (missed) {
+                statement = [self _prepare:"SELECT 1 FROM darling_objects WHERE identifier=?"];
+                success = statement && bindString(statement, 1, rowKeyForObjectID([object objectID])) == SQLITE_OK && sqlite3_step(statement) == SQLITE_DONE;
+                sqlite3_finalize(statement);
+            }
         }
         // Metadata set on the store since it was opened is saved with the objects.
         if (success) success = writeUserMetadata(_database, [self metadata]);
