@@ -722,18 +722,27 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
 
 - newReferenceObjectForManagedObject:(NSManagedObject *)object {
     NSString *name = [[object entity] name];
-    long long next = [[_lastNumbers objectForKey:name] longLongValue] + 1;
-    NSNumber *number = [NSNumber numberWithLongLong:next];
-    [_lastNumbers setObject:number forKey:name];
-    return [number retain];
+    // a commit of another queue reads the counters
+    @synchronized(self) {
+        long long next = [[_lastNumbers objectForKey:name] longLongValue] + 1;
+        NSNumber *number = [NSNumber numberWithLongLong:next];
+        [_lastNumbers setObject:number forKey:name];
+        return [number retain];
+    }
 }
 
 - (long long)_versionForObjectID:(NSManagedObjectID *)objectID {
     @synchronized(self) {
         sqlite3_stmt *statement = [self _prepare:"SELECT revision FROM darling_objects WHERE identifier=?"];
-        long long version = -1;
-        if (statement && bindString(statement, 1, rowKeyForObjectID(objectID)) == SQLITE_OK && sqlite3_step(statement) == SQLITE_ROW)
-            version = sqlite3_column_int64(statement, 0);
+        long long version = DarlingVersionUnread;
+        if (statement && bindString(statement, 1, rowKeyForObjectID(objectID)) == SQLITE_OK) {
+            int status = sqlite3_step(statement);
+            // only a read that succeeded can tell that there is no row
+            if (status == SQLITE_ROW)
+                version = sqlite3_column_int64(statement, 0);
+            else if (status == SQLITE_DONE)
+                version = 0;
+        }
         sqlite3_finalize(statement);
         return version;
     }
@@ -790,21 +799,14 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
     return bytes && [bytes length] <= INT_MAX && sqlite3_bind_blob(statement, 6, [bytes length] ? [bytes bytes] : "", (int)[bytes length], SQLITE_TRANSIENT) == SQLITE_OK;
 }
 
-static BOOL mergePolicyTypeForPolicy(id policy, NSMergePolicyType *outType) {
-    if (![policy isMemberOfClass:[NSMergePolicy class]]) return NO;
-    *outType = [(NSMergePolicy *)policy mergeType];
-    return YES;
-}
-
 - (BOOL)_writeObject:(NSManagedObject *)object inserted:(BOOL)inserted {
     NSString *reference = rowKeyForObjectID([object objectID]);
     sqlite3_stmt *statement = [self _prepare:inserted ? "INSERT INTO darling_objects VALUES(?,?,?)" : "SELECT entity,revision FROM darling_objects WHERE identifier=?"];
     BOOL success = statement && bindString(statement, 1, reference) == SQLITE_OK;
     if (inserted) success = success && bindString(statement, 2, [[object entity] name]) == SQLITE_OK && sqlite3_bind_int64(statement, 3, _revision + 1) == SQLITE_OK && sqlite3_step(statement) == SQLITE_DONE;
     else success = success && sqlite3_step(statement) == SQLITE_ROW && [columnString(statement, 0) isEqual:[[object entity] name]];
-    NSMergePolicyType policyType = NSErrorMergePolicyType;
-    BOOL objectTrump = !inserted && mergePolicyTypeForPolicy([[object managedObjectContext] mergePolicy], &policyType) && policyType == NSMergeByPropertyObjectTrumpMergePolicyType;
-    if (success && !inserted && !objectTrump && sqlite3_column_int64(statement, 1) != [object _storeVersion]) success = NO;
+    // The context has settled conflicts before; this catches a row written since.
+    if (success && !inserted && sqlite3_column_int64(statement, 1) != [object _storeVersion]) success = NO;
     sqlite3_finalize(statement);
     if (!success) return NO;
     if (!inserted) {
@@ -823,7 +825,7 @@ static BOOL mergePolicyTypeForPolicy(id policy, NSMergePolicyType *outType) {
     for (NSAttributeDescription *attribute in [[[object entity] attributesByName] allValues]) {
         if ([attribute isTransient]) continue;
         NSString *key = [attribute name];
-        id value = !inserted && objectTrump && ![[object _changedIDs] objectForKey:key] ? [[self cacheNodeForObjectID:[object objectID]] valueForKey:key] : [object primitiveValueForKey:key];
+        id value = [object primitiveValueForKey:key];
         if (!value && [attribute isOptional]) continue;
         statement = [self _prepare:"INSERT INTO darling_values VALUES(?,?,?,?,?,?)"];
         success = statement && bindString(statement, 1, reference) == SQLITE_OK && bindString(statement, 2, [attribute name]) == SQLITE_OK && [self _bindValue:value attribute:attribute statement:statement] && sqlite3_step(statement) == SQLITE_DONE;
@@ -833,14 +835,6 @@ static BOOL mergePolicyTypeForPolicy(id policy, NSMergePolicyType *outType) {
     for (NSRelationshipDescription *relationship in [[[object entity] relationshipsByName] allValues]) {
         NSString *key = [relationship name];
         id value = [object _primitiveIDsForKey:key];
-        if (!inserted && objectTrump && ![[object _changedIDs] objectForKey:key]) {
-            id cacheValue = [[self cacheNodeForObjectID:[object objectID]] valueForKey:key];
-            if ([relationship isToMany]) {
-                NSMutableSet *ids = [NSMutableSet set];
-                for (NSAtomicStoreCacheNode *node in cacheValue) [ids addObject:[node objectID]];
-                value = ids;
-            } else value = [cacheValue objectID];
-        }
         value = [[object managedObjectContext] _storableIDs:value];
         NSSet *targets = [relationship isToMany] ? value : (value ? [NSSet setWithObject:value] : [NSSet set]);
         for (NSManagedObjectID *target in targets) {
@@ -856,12 +850,6 @@ static BOOL mergePolicyTypeForPolicy(id policy, NSMergePolicyType *outType) {
 
 - (BOOL)_commitInserted:(NSSet *)inserted updated:(NSSet *)updated deleted:(NSSet *)deleted error:(NSError **)error {
     @synchronized(self) {
-        for (NSManagedObject *object in updated) {
-            NSMergePolicyType policyType = NSErrorMergePolicyType;
-            if (!mergePolicyTypeForPolicy([[object managedObjectContext] mergePolicy], &policyType) ||
-                (policyType != NSErrorMergePolicyType && policyType != NSMergeByPropertyObjectTrumpMergePolicyType))
-                return storeError(error, NSPersistentStoreOperationError);
-        }
         if (_isReadOnly || ![self _execute:"BEGIN IMMEDIATE"]) return storeError(error, NSPersistentStoreSaveError);
         sqlite3_stmt *statement = [self _prepare:"UPDATE darling_metadata SET revision=revision+1 WHERE revision=?"];
         BOOL success = statement && sqlite3_bind_int64(statement, 1, _revision) == SQLITE_OK && sqlite3_step(statement) == SQLITE_DONE && sqlite3_changes(_database) == 1;

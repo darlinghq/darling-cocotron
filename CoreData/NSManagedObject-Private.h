@@ -1,4 +1,7 @@
 #import <CoreData/NSManagedObject.h>
+#import <CoreData/NSMergePolicy.h>
+
+@class NSAtomicStoreCacheNode;
 
 @interface NSManagedObject (private)
 - initWithObjectID: (NSManagedObjectID *) objectID
@@ -12,6 +15,11 @@
 - (void)_dropChangedValuesEqualToCommitted;
 - (void)_discardPendingValues;
 - (NSDictionary *) _committedValues;
+- (NSDictionary *) _valuesOfCacheNode: (NSAtomicStoreCacheNode *) node;
+- (NSDictionary *) _valuesInStore;
+- (NSDictionary *) _snapshotOfValues: (NSDictionary *) values;
+- (NSDictionary *) _objectSnapshot;
+- (void) _resolveWithMergeType: (NSMergePolicyType) type storedValues: (NSDictionary *) stored version: (long long) version;
 // The values as kept: relationships as NSManagedObjectIDs or sets of them, nil as NSNull in _changedIDs. The public
 // methods take and give managed objects.
 - (NSDictionary *) _changedIDs;
@@ -21,6 +29,7 @@
 - (NSMutableArray *) _droppedReferences; // [referrer, key] pairs, kept from the save that deleted this object
 - (void) _setDroppedReferences: (NSMutableArray *) references;
 - (void) _dropCommittedValues; // they are read again when next needed; changes stay
+- (NSSet *) _unreadRelationships; // the ones whose committed value is not in use yet
 - (NSSnapshotEventType) _takeSnapshotEvents;
 // NO when flags were already waiting to be sent
 - (BOOL) _addSnapshotEvents: (NSSnapshotEventType) flags;

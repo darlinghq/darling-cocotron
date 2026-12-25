@@ -207,6 +207,8 @@ struct _NSManagedObjectState {
     BOOL awaitsInsert; // made without a context: each insertObject: sends awakeFromInsert (macOS 26.7.3)
     NSCountedSet *openPairs; // relationships between willChange and didChange, once per open pair
     NSMutableDictionary *primitiveBefore; // what one of them held before its first primitive set
+    BOOL asCreated;                        // the committed values are still the ones read when the object was made
+    NSMutableSet *accessedRelationships;   // and these have been read again since
 };
 
 @implementation NSManagedObject
@@ -272,9 +274,10 @@ struct _NSManagedObjectState {
     _changedValues = [[NSMutableDictionary alloc] init];
     _isFault = YES;
     if (![objectID isTemporaryID]) {
-        [self _committedValues];
-        if ([[objectID persistentStore] isKindOfClass:[NSSQLitePersistentStore class]])
-            _storeVersion = [(NSSQLitePersistentStore *)[objectID persistentStore] _versionForObjectID:objectID];
+        [self _readValuesAndVersion];
+        // in a child context the values say themselves what of them is still to be read
+        if ([context parentContext] == nil)
+            _state->asCreated = YES;
     }
     return self;
 }
@@ -314,6 +317,7 @@ struct _NSManagedObjectState {
 }
 
 - (void) dealloc {
+    _state->asCreated = NO; // the context may be gone
     [self didTurnIntoFault];
 
     [_objectID release];
@@ -321,6 +325,7 @@ struct _NSManagedObjectState {
     [_state->openPairs release];
     [_state->primitiveBefore release];
     [_state->droppedReferences release];
+    [_state->accessedRelationships release];
     [self _dropEventValues];
     [_committedValues release];
     free(_state);
@@ -541,7 +546,8 @@ static BOOL sameAsStored(id changed, id stored) {
         // A child context starts from the values its parent has for the object (including the
         // parent's unsaved changes); an object inserted in the child itself has none.
         if (_committedValues == nil && !_isInserted) {
-            NSDictionary *snapshot = [parent _snapshotForObjectID: [self objectID]];
+            NSSet *unread = nil;
+            NSDictionary *snapshot = [parent _snapshotForObjectID: [self objectID] unread: &unread];
 
             if (snapshot != nil) {
                 NSMutableDictionary *values = [[NSMutableDictionary alloc] init];
@@ -553,6 +559,15 @@ static BOOL sameAsStored(id changed, id stored) {
                                forKey: key];
                 }
                 _committedValues = values;
+                // what the parent has not read is not taken from it before it is used here
+                [_state->accessedRelationships release];
+                _state->accessedRelationships = [[NSMutableSet alloc] initWithArray: [[[self entity] relationshipsByName] allKeys]];
+                [_state->accessedRelationships minusSet: unread ?: [NSSet set]];
+                _state->asCreated = [unread count] > 0;
+                // a change held here needs the value it was made against
+                for (NSString *key in unread)
+                    if ([_changedValues objectForKey: key] != nil)
+                        [self _readRelationship: key];
             }
         }
         return _committedValues;
@@ -561,53 +576,119 @@ static BOOL sameAsStored(id changed, id stored) {
         return nil;
 
     if (_committedValues == nil) {
-        NSAtomicStoreCacheNode *node =
-                [_context _cacheNodeForObjectID: [self objectID]];
-        NSDictionary *propertyCache = [node propertyCache];
-        NSMutableDictionary *storedValues = [[NSMutableDictionary alloc] init];
-
-        NSArray *properties = [[self entity] properties];
-
-        for (NSPropertyDescription *property in properties) {
-            NSString *name = [property name];
-
-            if ([property isKindOfClass: [NSAttributeDescription class]]) {
-                id value = [propertyCache objectForKey: name];
-
-                if (value != nil) {
-                    [storedValues setObject: value forKey: name];
-                }
-            } else if ([property isKindOfClass: [NSRelationshipDescription
-                                                        class]]) {
-                NSRelationshipDescription *relationship =
-                        (NSRelationshipDescription *) property;
-                id indirectValue = [propertyCache objectForKey: name];
-
-                if (indirectValue != nil) {
-                    id value;
-
-                    if (![relationship isToMany])
-                        value = [indirectValue objectID];
-                    else {
-                        value = [NSMutableSet set];
-
-                        for (NSAtomicStoreCacheNode *relNode in indirectValue) {
-                            [value addObject: [relNode objectID]];
-                        }
-                    }
-
-                    [storedValues setObject: value forKey: name];
-                }
-            }
-        }
-
-        [_committedValues release];
-        _committedValues = storedValues;
+        _committedValues = [[self _valuesInStore] retain];
     }
     return _committedValues;
 }
 
+// Read under the lock the store's saves write under: one on another queue rebuilds or changes the nodes meanwhile.
+- (NSDictionary *) _valuesInStore {
+    @synchronized ([_objectID persistentStore]) {
+        return [self _valuesOfCacheNode: [_context _cacheNodeForObjectID: _objectID]];
+    }
+}
+
+// As one: a save in between would leave old values with the new version, and what it changed would be lost.
+- (void) _readValuesAndVersion {
+    // a child context asks its parent's queue for the values, which must not happen under the lock
+    @synchronized ([_context parentContext] == nil ? [_objectID persistentStore] : nil) {
+        [self _committedValues];
+        [self _readStoreVersion];
+    }
+}
+
+// What a cache node holds of one property, in the form of the committed values; nil for nothing.
+static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *property) {
+    id value = [[node propertyCache] objectForKey: [property name]];
+
+    if ([property isKindOfClass: [NSAttributeDescription class]] || value == nil)
+        return value;
+    if (![property isKindOfClass: [NSRelationshipDescription class]])
+        return nil;
+    if (![(NSRelationshipDescription *) property isToMany])
+        return [value objectID];
+    NSMutableSet *ids = [NSMutableSet set];
+
+    for (NSAtomicStoreCacheNode *related in value)
+        [ids addObject: [related objectID]];
+    return ids;
+}
+
+- (NSDictionary *) _valuesOfCacheNode: (NSAtomicStoreCacheNode *) node {
+    NSMutableDictionary *storedValues = [NSMutableDictionary dictionary];
+
+    for (NSPropertyDescription *property in [[self entity] properties]) {
+        id value = valueInCacheNode(node, property);
+
+        if (value != nil)
+            [storedValues setObject: value forKey: [property name]];
+    }
+    return storedValues;
+}
+
+// Every stored property, nil as NSNull: the form of the snapshots of a merge conflict.
+- (NSDictionary *) _snapshotOfValues: (NSDictionary *) values {
+    NSMutableDictionary *snapshot = [NSMutableDictionary dictionary];
+
+    for (NSPropertyDescription *property in [[self entity] properties]) {
+        if ([property isTransient] || !([property isKindOfClass: [NSAttributeDescription class]]
+                                        || [property isKindOfClass: [NSRelationshipDescription class]]))
+            continue;
+        id value = [values objectForKey: [property name]];
+
+        [snapshot setObject: (value ?: [NSNull null]) forKey: [property name]];
+    }
+    return snapshot;
+}
+
+// As on macOS, the values before this context's changes.
+- (NSDictionary *) _objectSnapshot {
+    return [self _snapshotOfValues: [self _committedValues]];
+}
+
+// Settles a conflict with the stored version: which of the values here stay pending changes against it.
+- (void) _resolveWithMergeType: (NSMergePolicyType) type storedValues: (NSDictionary *) stored version: (long long) version {
+    NSDictionary *committed = [self _committedValues];
+
+    for (NSString *key in [self _snapshotOfValues: nil]) {
+        id changed = [_changedValues objectForKey: key];
+        id original = [committed objectForKey: key];
+        BOOL relationship = [self _relationshipNamed: key] != nil;
+
+        // relationships nothing here changed stay the store's, unless the row is to be written anew
+        if (type == NSOverwriteMergePolicyType && changed == nil && (version == 0 || !relationship))
+            [_changedValues setObject: (original ?: [NSNull null]) forKey: key];
+        else if (type == NSMergeByPropertyStoreTrumpMergePolicyType && changed != nil) {
+            id theirs = [stored objectForKey: key];
+
+            if (theirs == [NSNull null])
+                theirs = nil;
+            if (!sameAsStored(theirs ?: (id) [NSNull null], original) && !sameAsStored(original ?: (id) [NSNull null], theirs))
+                [_changedValues removeObjectForKey: key];
+        }
+    }
+    if (version == 0) {
+        // the row is gone: what was overwritten above is all there is to write
+        [self _dropCommittedValues];
+        _storeVersion = 0;
+    } else {
+        [self _reloadCommittedValuesDiscardingChanges: NO];
+        _storeVersion = version;
+    }
+}
+
+// 0, what a store answers for an object it lost, is kept for an object that is to be written again.
+- (void) _readStoreVersion {
+    NSPersistentStore *store = [_objectID persistentStore];
+
+    if ([store isKindOfClass: [NSAtomicStore class]])
+        _storeVersion = [(NSAtomicStore *) store _versionForObjectID: _objectID] ?: -1;
+}
+
 - (NSDictionary *) committedValuesForKeys: (NSArray *) keys {
+    if ([_context parentContext] != nil)
+        for (NSString *key in keys ?: [[[self entity] relationshipsByName] allKeys])
+            [self _readRelationshipOnFirstUse: key];
     if (keys == nil)
         return [self _objectValues: [self _committedValues]];
     else {
@@ -658,10 +739,9 @@ static BOOL sameAsStored(id changed, id stored) {
         _isUpdated = _isDeleted = NO;
     }
     [_committedValues release]; _committedValues = nil;
+    _state->asCreated = NO;
     [self _forgetOpenPairs];
-    [self _committedValues];
-    if ([[_objectID persistentStore] isKindOfClass:[NSSQLitePersistentStore class]])
-        _storeVersion = [(NSSQLitePersistentStore *)[_objectID persistentStore] _versionForObjectID:_objectID];
+    [self _readValuesAndVersion];
     for (NSString *key in keys) [self didChangeValueForKey:key];
 }
 
@@ -680,6 +760,8 @@ static BOOL sameAsStored(id changed, id stored) {
 
 // A saved deletion that is undone: the row is gone, so every value is to be written again.
 - (void)_becomeNewAgain {
+    for (NSString *key in [[self entity] relationshipsByName])
+        [self _readRelationshipOnFirstUse: key];
     NSDictionary *committed = [self _committedValues];
 
     for (NSString *key in committed)
@@ -687,6 +769,7 @@ static BOOL sameAsStored(id changed, id stored) {
             [_changedValues setObject:[committed objectForKey:key] forKey:key];
     [_committedValues release];
     _committedValues = nil;
+    _state->asCreated = NO;
 }
 
 - (void)_discardPendingValues {
@@ -709,6 +792,7 @@ static BOOL sameAsStored(id changed, id stored) {
 - (void) _dropCommittedValues {
     [_committedValues release];
     _committedValues = nil;
+    _state->asCreated = NO;
 }
 
 - (BOOL) _wasSaved {
@@ -722,9 +806,8 @@ static BOOL sameAsStored(id changed, id stored) {
     [self _forgetOpenPairs];
     [_committedValues release];
     _committedValues = nil;
-    [self _committedValues];
-    if ([[_objectID persistentStore] isKindOfClass:[NSSQLitePersistentStore class]])
-        _storeVersion = [(NSSQLitePersistentStore *)[_objectID persistentStore] _versionForObjectID:_objectID];
+    _state->asCreated = NO;
+    [self _readValuesAndVersion];
     _isInserted = _isUpdated = NO;
     _isFault = NO;
     [self didSave];
@@ -992,7 +1075,54 @@ static NSSet *relatedIDs(id value) {
     return relationship != nil && result != nil ? [_context objectWithID: result] : result;
 }
 
+// A relationship is a fault until first used, as on macOS: what another context saved between the making of the object
+// and that use is seen. The row version stays the older one, so a save still finds the conflict.
+- (void) _readRelationshipOnFirstUse: (NSString *) key {
+    if ([_changedValues objectForKey: key] != nil || [self _relationshipNamed: key] == nil)
+        return;
+    [self _committedValues]; // in a child context this is what tells the unread relationships
+    if (_state->asCreated && ![_state->accessedRelationships containsObject: key])
+        [self _readRelationship: key];
+}
+
+// Takes the relationship from where the values of the object come from, the store or the parent context.
+- (void) _readRelationship: (NSString *) key {
+    if (_state->accessedRelationships == nil)
+        _state->accessedRelationships = [[NSMutableSet alloc] init];
+    [_state->accessedRelationships addObject: key];
+    NSManagedObjectContext *parent = [_context parentContext];
+    id value = nil;
+
+    if (parent != nil)
+        value = [parent _relatedIDsForKey: key ofObjectID: _objectID];
+    else
+        @synchronized ([_objectID persistentStore]) {
+            NSAtomicStoreCacheNode *node = [_context _cacheNodeForObjectID: _objectID];
+
+            // a deleted row leaves what was read
+            if (node == nil)
+                return;
+            value = valueInCacheNode(node, [self _relationshipNamed: key]);
+        }
+    NSMutableDictionary *values = [_committedValues mutableCopy];
+
+    [values setValue: value forKey: key];
+    [_committedValues autorelease];
+    _committedValues = values;
+}
+
+- (NSSet *) _unreadRelationships {
+    if (!_state->asCreated)
+        return nil;
+    NSMutableSet *unread = [NSMutableSet setWithArray: [[[self entity] relationshipsByName] allKeys]];
+
+    [unread minusSet: _state->accessedRelationships ?: [NSSet set]];
+    [unread minusSet: [NSSet setWithArray: [_changedValues allKeys]]];
+    return unread;
+}
+
 - (id) _primitiveIDsForKey: (NSString *) key {
+    [self _readRelationshipOnFirstUse: key];
     id result = [_changedValues objectForKey: key];
 
     if (result == nil)
