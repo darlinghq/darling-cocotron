@@ -463,23 +463,149 @@ static void VGPathTessellateIfNeededForTransform(VGPath *self,
 void VGPathFill(VGPath *self, O2AffineTransform pathToSurface,
                 O2Context_builtin *context)
 {
+    if (self == NULL || self->_path == NULL)
+        return;
 
-    VGPathTessellateIfNeededForTransform(self, pathToSurface);
+    if (self->_vertexCount > 0) {
+        O2Point p0 = O2PointMake(0, 0);
+        int i;
 
-    O2Point p0 = O2PointMake(0, 0);
-    int i;
+        for (i = 0; i < self->_vertexCount; i++) {
+            O2Point p1 = O2PointApplyAffineTransform(
+                    self->_vertices[i].userPosition, pathToSurface);
 
-    for (i = 0; i < self->_vertexCount; i++) {
-        O2Point p1 = O2PointApplyAffineTransform(
-                self->_vertices[i].userPosition, pathToSurface);
+            if (!(self->_vertices[i].flags & START_SEGMENT)) {
+                // in the middle of a segment
+                O2DContextAddEdge(context, p0, p1);
+            }
 
-        if (!(self->_vertices[i].flags & START_SEGMENT)) {
-            // in the middle of a segment
-            O2DContextAddEdge(context, p0, p1);
+            p0 = p1;
+        }
+        return;
+    }
+
+    // Stream directly to the rasterizer without allocating vertex/segment
+    // tables or computing tangents and path lengths that fill never reads.
+    unsigned numberOfElements = O2PathNumberOfElements(self->_path);
+    if (numberOfElements == 0)
+        return;
+
+    const unsigned char *elements = O2PathElements(self->_path);
+    const O2Point *points = O2PathPoints(self->_path);
+    size_t coordIndex = 0;
+    O2Point s = O2PointMake(0, 0);
+    O2Point o = s;
+    O2Point ts = O2PointApplyAffineTransform(s, pathToSurface);
+    O2Point to = ts;
+    BOOL subpathHasGeometry = NO;
+    O2PathElementType prevSegment = kO2PathElementMoveToPoint;
+    BOOL hasScale = NO;
+    O2Float scale = 0.0f;
+
+    for (unsigned i = 0; i < numberOfElements; i++) {
+        O2PathElementType segment = (O2PathElementType) elements[i];
+        int coords = O2PathElementTypeToNumCoordinates(segment);
+
+        switch (segment) {
+        case kO2PathElementCloseSubpath:
+            if (subpathHasGeometry && !Vector2IsEqual(o, s))
+                O2DContextAddEdge(context, to, ts);
+            o = s;
+            to = ts;
+            subpathHasGeometry = NO;
+            break;
+
+        case kO2PathElementMoveToPoint: {
+            O2Point c = points[coordIndex];
+            if (prevSegment != kO2PathElementMoveToPoint &&
+                prevSegment != kO2PathElementCloseSubpath &&
+                subpathHasGeometry && !Vector2IsEqual(o, s))
+                O2DContextAddEdge(context, to, ts);
+            s = c;
+            o = c;
+            ts = O2PointApplyAffineTransform(c, pathToSurface);
+            to = ts;
+            subpathHasGeometry = NO;
+            break;
         }
 
-        p0 = p1;
+        case kO2PathElementAddLineToPoint: {
+            O2Point c = points[coordIndex];
+            if (!Vector2IsEqual(o, c)) {
+                O2Point tc = O2PointApplyAffineTransform(c, pathToSurface);
+                O2DContextAddEdge(context, to, tc);
+                o = c;
+                to = tc;
+                subpathHasGeometry = YES;
+            }
+            break;
+        }
+
+        case kO2PathElementAddQuadCurveToPoint: {
+            O2Point c0 = points[coordIndex];
+            O2Point c1 = points[coordIndex + 1];
+            if (!(Vector2IsEqual(o, c0) && Vector2IsEqual(o, c1))) {
+                if (!hasScale) {
+                    scale = VGPathTransformScale(pathToSurface);
+                    hasScale = YES;
+                }
+                const int segments = VGPathQuadSegments(scale, o, c0, c1);
+                O2Point prevT = to;
+                for (int k = 1; k < segments; k++) {
+                    O2Point pn = VGPathEvalQuad(
+                            o, c0, c1, (O2Float) k / (O2Float) segments);
+                    O2Point nextT =
+                            O2PointApplyAffineTransform(pn, pathToSurface);
+                    O2DContextAddEdge(context, prevT, nextT);
+                    prevT = nextT;
+                }
+                O2Point endT = O2PointApplyAffineTransform(c1, pathToSurface);
+                O2DContextAddEdge(context, prevT, endT);
+                o = c1;
+                to = endT;
+                subpathHasGeometry = YES;
+            }
+            break;
+        }
+
+        case kO2PathElementAddCurveToPoint: {
+            O2Point c0 = points[coordIndex + 0];
+            O2Point c1 = points[coordIndex + 1];
+            O2Point c2 = points[coordIndex + 2];
+            if (!(Vector2IsEqual(o, c0) && Vector2IsEqual(o, c1) &&
+                  Vector2IsEqual(o, c2))) {
+                if (!hasScale) {
+                    scale = VGPathTransformScale(pathToSurface);
+                    hasScale = YES;
+                }
+                const int segments = VGPathCubicSegments(scale, o, c0, c1, c2);
+                O2Point prevT = to;
+                for (int k = 1; k < segments; k++) {
+                    O2Point pn = VGPathEvalCubic(
+                            o, c0, c1, c2, (O2Float) k / (O2Float) segments);
+                    O2Point nextT =
+                            O2PointApplyAffineTransform(pn, pathToSurface);
+                    O2DContextAddEdge(context, prevT, nextT);
+                    prevT = nextT;
+                }
+                O2Point endT = O2PointApplyAffineTransform(c2, pathToSurface);
+                O2DContextAddEdge(context, prevT, endT);
+                o = c2;
+                to = endT;
+                subpathHasGeometry = YES;
+            }
+            break;
+        }
+        }
+
+        prevSegment = segment;
+        coordIndex += (size_t) coords;
     }
+
+    if (prevSegment != kO2PathElementMoveToPoint &&
+        prevSegment != kO2PathElementCloseSubpath && subpathHasGeometry &&
+        !Vector2IsEqual(o, s))
+        O2DContextAddEdge(context, to, ts);
 }
 
 /* Smoothly interpolates between two StrokeVertices. Positions
