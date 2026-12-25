@@ -207,11 +207,11 @@ static id transformedFromData(NSAttributeDescription *attribute, NSData *data) {
     for (NSString *name in names) {
         NSEntityDescription *entity = [[model entitiesByName] objectForKey:name];
         NSMutableArray *properties = [NSMutableArray array], *oldProperties = [NSMutableArray array];
-        // Inherited properties are described with their own entity, so a store written before sub-entities had copies
-        // of them still opens: it has no values for them, and they read as nil.
+        // Inherited properties are checked like own ones, as the configuration may lack the parent, but described with
+        // their own entity only: a store written before sub-entities had copies of them still opens.
         NSDictionary *own = [entity _ownPropertiesByName];
-        for (NSString *key in [[own allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
-            NSPropertyDescription *property = [own objectForKey:key];
+        for (NSString *key in [[[entity propertiesByName] allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+            NSPropertyDescription *property = [[entity propertiesByName] objectForKey:key];
             NSMutableArray *item = [NSMutableArray arrayWithObjects:key, [NSNumber numberWithBool:[property isOptional]], [NSNumber numberWithBool:[property isTransient]], nil];
             if ([property isKindOfClass:[NSAttributeDescription class]]) {
                 NSAttributeType type = [(NSAttributeDescription *)property attributeType];
@@ -237,6 +237,7 @@ static id transformedFromData(NSAttributeDescription *attribute, NSData *data) {
                     return storeError(error, NSPersistentStoreIncompatibleSchemaError);
                 [item addObjectsFromArray:[NSArray arrayWithObjects: @"relationship", [[relationship destinationEntity] name], [inverse name] ?: @"", [NSNumber numberWithUnsignedInteger:[relationship maxCount]], nil]];
             } else return storeError(error, NSPersistentStoreIncompatibleSchemaError);
+            if (![own objectForKey:key]) continue;
             [properties addObject:item];
             if ([property isKindOfClass:[NSRelationshipDescription class]] && ![property _optionalWasSet]) {
                 NSMutableArray *oldItem = [NSMutableArray arrayWithArray:item];

@@ -293,6 +293,20 @@ static void checkOldStore(void) {
     [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
 }
 
+// The inherited relationship leads out of a configuration with the sub-entities only, which the store refuses as it
+// does for a relationship of their own. GUESS: what macOS does with such a configuration.
+static void checkConfiguration(void) {
+    NSManagedObjectModel *m = model(NO);
+    [m setEntities: @[Child, Grand] forConfiguration: @"ChildOnly"];
+    NSPersistentStoreCoordinator *coordinator = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: m] autorelease];
+    NSURL *url = temporaryStore();
+    NSError *error = nil;
+    CHECK([coordinator addPersistentStoreWithType: NSSQLiteStoreType configuration: @"ChildOnly" URL: url
+                                          options: nil error: &error] == nil);
+    CHECK([error code] == NSPersistentStoreIncompatibleSchemaError);
+    [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
+}
+
 int main(void) {
     @autoreleasepool {
         NSManagedObjectModel *m = model(NO);
@@ -305,6 +319,7 @@ int main(void) {
         checkStore(NSSQLiteStoreType);
         checkStore(NSXMLStoreType);
         checkOldStore();
+        checkConfiguration();
 
         NSData *data = [NSKeyedArchiver archivedDataWithRootObject: model(NO) requiringSecureCoding: NO error: NULL];
         NSManagedObjectModel *copy = [NSKeyedUnarchiver unarchiveObjectWithData: data];
