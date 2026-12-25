@@ -46,7 +46,8 @@ static int awakes;
         [self setValue: @"saving" forKey: @"saved"];
 }
 - (BOOL) validateForInsert: (NSError **) error {
-    [bystander setValue: @"seen" forKey: @"label"];
+    if (![[bystander valueForKey: @"label"] isEqual: @"seen"])   // setting the same value again is a change too
+        [bystander setValue: @"seen" forKey: @"label"];
     return [super validateForInsert: error];
 }
 - (BOOL) validateForDelete: (NSError **) error {
