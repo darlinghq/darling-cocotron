@@ -46,6 +46,7 @@ typedef NS_OPTIONS(NSUInteger, NSSnapshotEventType) {
     NSMutableArray *_droppedReferences;
     NSMutableDictionary *_eventValues; // what the persistent properties changed in this event held before
     NSUInteger _eventGeneration;       // the event _eventValues belongs to
+    NSMutableDictionary *_nextEventValues; // changes made while that event is being reported
     NSSnapshotEventType _snapshotEvents; // to be told by -awakeFromSnapshotEvents:
     BOOL _wasSaved;
     BOOL _awaitsInsert; // made without a context: each insertObject: sends awakeFromInsert (macOS 26.7.3)

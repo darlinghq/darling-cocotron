@@ -22,6 +22,7 @@
 - (void) _setDroppedReferences: (NSMutableArray *) references;
 - (void) _dropCommittedValues; // they are read again when next needed; changes stay
 - (NSSnapshotEventType) _takeSnapshotEvents;
-- (void) _addSnapshotEvents: (NSSnapshotEventType) flags;
+// NO when flags were already waiting to be sent
+- (BOOL) _addSnapshotEvents: (NSSnapshotEventType) flags;
 - (BOOL) _wasSaved; // by -save:, of this context or of a child
 @end

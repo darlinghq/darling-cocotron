@@ -268,6 +268,9 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
                   managedObjectContext: context]) == nil)
         return nil;
 
+    // before the defaults: an inserted object has no committed values to ask a parent context for
+    _isInserted = context != nil;
+
     NSDictionary *attributes = [entity attributesByName];
     NSEnumerator *state = [attributes keyEnumerator];
     NSString *key;
@@ -297,7 +300,7 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
     [_openPairs release];
     [_primitiveBefore release];
     [_droppedReferences release];
-    [_eventValues release];
+    [self _dropEventValues];
     [_committedValues release];
     [super dealloc];
 }
@@ -362,14 +365,20 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
 - (void) awakeFromSnapshotEvents: (NSSnapshotEventType) flags {
 }
 
-- (void) _addSnapshotEvents: (NSSnapshotEventType) flags {
+- (BOOL) _addSnapshotEvents: (NSSnapshotEventType) flags {
+    BOOL first = _snapshotEvents == 0;
+
     _snapshotEvents |= flags;
+    return first;
 }
 
 - (NSSnapshotEventType) _takeSnapshotEvents {
     NSSnapshotEventType flags = _snapshotEvents;
 
     _snapshotEvents = 0;
+    // the steps on the relationships of an object that comes or goes are no update of their own
+    if (flags & (NSSnapshotEventUndoInsertion | NSSnapshotEventUndoDeletion))
+        flags &= ~(NSSnapshotEventType) NSSnapshotEventUndoUpdate;
     return flags;
 }
 
@@ -404,10 +413,42 @@ static BOOL sameAsStored(id changed, id stored) {
     return NO;
 }
 
+// Drops the values of past events. What was changed while an event was reported is the next one's.
+- (void) _rollEventValues {
+    NSUInteger generation = [_context _eventGeneration];
+
+    if (_eventValues == nil || _eventGeneration == generation)
+        return;
+    [_eventValues release];
+    _eventValues = nil;
+    if (_eventGeneration + 1 == generation) {
+        _eventValues = _nextEventValues;
+        _eventGeneration = generation;
+    } else
+        [_nextEventValues release];
+    _nextEventValues = nil;
+}
+
+- (void) _dropEventValues {
+    [_eventValues release];
+    [_nextEventValues release];
+    _eventValues = _nextEventValues = nil;
+}
+
 - (NSDictionary *) changedValuesForCurrentEvent {
-    if (_eventValues == nil || _eventGeneration != [_context _eventGeneration])
-        return [NSDictionary dictionary];
-    return [self _objectValues: _eventValues];
+    NSMutableDictionary *changed = [NSMutableDictionary dictionary];
+
+    [self _rollEventValues];
+    for (NSString *key in _eventValues) {
+        id old = [_eventValues objectForKey: key];
+        id now = [self _primitiveIDsForKey: key];
+
+        if (now == nil)
+            now = [old isKindOfClass: [NSSet class]] ? (id) [NSSet set] : (id) [NSNull null];
+        if (!sameAsStored(now, old == [NSNull null] ? nil : old))
+            [changed setObject: old forKey: key];
+    }
+    return [self _objectValues: changed];
 }
 
 - (NSArray *) objectIDsForRelationshipNamed: (NSString *) key {
@@ -572,6 +613,7 @@ static BOOL sameAsStored(id changed, id stored) {
 - (void)_discardInsertedValues {
     NSArray *keys = [[[self entity] propertiesByName] allKeys];
     for (NSString *key in keys) [self willChangeValueForKey:key];
+    [self _dropEventValues];
     [_changedValues removeAllObjects];
     [self _forgetOpenPairs];
     _isInserted = _isUpdated = _isDeleted = NO;
@@ -585,8 +627,8 @@ static BOOL sameAsStored(id changed, id stored) {
 // Reloads the committed values from the store's cache, optionally dropping the object's own
 // changes (and its updated and deleted state) in the same observed step.
 - (void)_reloadCommittedValuesDiscardingChanges:(BOOL)discard {
-    [_eventValues release];
-    _eventValues = nil;
+    if (discard)
+        [self _dropEventValues];
     NSArray *keys = [[[self entity] propertiesByName] allKeys];
     for (NSString *key in keys) [self willChangeValueForKey:key];
     if (discard) {
@@ -626,8 +668,7 @@ static BOOL sameAsStored(id changed, id stored) {
 }
 
 - (void)_discardPendingValues {
-    [_eventValues release];
-    _eventValues = nil;
+    [self _dropEventValues];
     [_changedValues removeAllObjects];
     [self _forgetOpenPairs];
     _isInserted = _isUpdated = _isDeleted = NO;
@@ -653,8 +694,7 @@ static BOOL sameAsStored(id changed, id stored) {
 }
 
 - (void)_didCommit {
-    [_eventValues release];
-    _eventValues = nil;
+    [self _dropEventValues];
     _wasSaved = YES;
     [_changedValues removeAllObjects];
     [self _forgetOpenPairs];
@@ -970,18 +1010,27 @@ static NSSet *relatedIDs(id value) {
 }
 
 - (void) _setPrimitiveIDs: value forKey: (NSString *) key {
-    NSUInteger generation = [_context _eventGeneration];
     NSPropertyDescription *property = [[self entity] _propertyNamed: key];
 
-    if (_eventValues == nil || _eventGeneration != generation) {
-        [_eventValues release];
+    [self _rollEventValues];
+    if (_eventValues == nil) {
         _eventValues = [[NSMutableDictionary alloc] init];
-        _eventGeneration = generation;
+        _eventGeneration = [_context _eventGeneration];
     }
-    if (property != nil && ![property isTransient] && [_eventValues objectForKey: key] == nil) {
+    NSMutableDictionary *values = _eventValues;
+
+    if ([_context _isReportingChanges]) {
+        if (_nextEventValues == nil)
+            _nextEventValues = [[NSMutableDictionary alloc] init];
+        values = _nextEventValues;
+    }
+    if (property != nil && [values objectForKey: key] == nil) {
         id old = [[[self _primitiveIDsForKey: key] copy] autorelease];
 
-        [_eventValues setObject: old ?: [NSNull null] forKey: key];
+        if (old == nil && [property isKindOfClass: [NSRelationshipDescription class]]
+                && [(NSRelationshipDescription *) property isToMany])
+            old = [NSSet set];
+        [values setObject: old ?: [NSNull null] forKey: key];
     }
     [_changedValues setObject:(value ?: [NSNull null]) forKey:key];
 }

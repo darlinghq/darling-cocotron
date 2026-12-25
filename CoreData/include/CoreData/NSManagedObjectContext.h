@@ -86,6 +86,7 @@ typedef NS_ENUM(NSUInteger, NSManagedObjectContextConcurrencyType) {
 
     BOOL _hasChanges;
     NSUInteger _eventGeneration;        // counts -processPendingChanges
+    BOOL _isReportingChanges;
     NSMutableArray *_snapshotObjects;   // to be sent -awakeFromSnapshotEvents:
     NSMutableSet *_preparedForDeletion; // during -deleteObject:
     BOOL _bypassesSaveHooks, _validatingSave; // a batch request's context; inside a save's validation

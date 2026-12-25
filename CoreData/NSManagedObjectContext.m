@@ -272,7 +272,7 @@ static NSMutableSet *relatedObjects(id value) {
     [[object managedObjectContext] _undoInsertOfObject: object];
 }
 - (void) redoInsert: (NSManagedObject *) object {
-    [[object managedObjectContext] _noteSnapshotEvents: NSSnapshotEventUndoInsertion of: object];
+    [[object managedObjectContext] _noteSnapshotEvents: NSSnapshotEventUndoDeletion of: object];
     [[object managedObjectContext] _redoInsertOfObject: object];
 }
 - (void) undoDelete: (NSManagedObject *) object {
@@ -280,7 +280,7 @@ static NSMutableSet *relatedObjects(id value) {
     [[object managedObjectContext] _undoDeleteOfObject: object];
 }
 - (void) redoDelete: (NSManagedObject *) object {
-    [[object managedObjectContext] _noteSnapshotEvents: NSSnapshotEventUndoDeletion of: object];
+    [[object managedObjectContext] _noteSnapshotEvents: NSSnapshotEventUndoInsertion of: object];
     [[object managedObjectContext] _redoDeleteOfObject: object];
 }
 
@@ -557,6 +557,12 @@ static NSDictionary *batchDeleteRefusal(NSEntityDescription *entity, BOOL subent
         for (NSManagedObjectID *objectID in [identifiers objectForKey:NSInsertedObjectsKey]) {
             NSManagedObject *object = [self objectWithID:objectID];
             [_pendingInserted addObject:object];
+        }
+        // all of them first, while their relationships are intact
+        for (NSManagedObjectID *objectID in [identifiers objectForKey:NSDeletedObjectsKey]) {
+            NSManagedObject *object = [self objectRegisteredForID:objectID];
+            if (object && ![_deletedObjects containsObject:object])
+                [object prepareForDeletion];
         }
         for (NSManagedObjectID *objectID in [identifiers objectForKey:NSDeletedObjectsKey]) {
             NSManagedObject *object = [self objectRegisteredForID:objectID];
@@ -969,6 +975,8 @@ static void takeSnapshot(void *argument) {
     [_pendingUpdated removeAllObjects];
     [_pendingDeleted removeAllObjects];
     [_pendingRefreshed removeAllObjects];
+    for (NSManagedObject *object in _snapshotObjects)
+        [object _takeSnapshotEvents];
     [_snapshotObjects removeAllObjects];
     _hasChanges = NO;
     [_undoManager removeAllActions];
@@ -1514,9 +1522,9 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
             [_preparedForDeletion release];
             _preparedForDeletion = nil;
         }
+        if (ownGroup)
+            [_undoManager endUndoGrouping];
     }
-    if (ownGroup)
-        [_undoManager endUndoGrouping];
 }
 
 // -prepareForDeletion for the object and everything a cascade reaches from it, while the relationships are intact
@@ -1524,7 +1532,8 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     if ([_deletedObjects containsObject: object] || [_preparedForDeletion containsObject: object])
         return;
     [_preparedForDeletion addObject: object];
-    [object prepareForDeletion];
+    if (!_bypassesSaveHooks)
+        [object prepareForDeletion];
     for (NSRelationshipDescription *relationship in [[[object entity] relationshipsByName] allValues]) {
         if ([relationship deleteRule] != NSCascadeDeleteRule)
             continue;
@@ -1582,10 +1591,13 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
 - (void) _undoInsertOfObject: (NSManagedObject *) object {
     if (![_insertedObjects containsObject: object]) {
         if (NSMapGet(_objectIdToObject, [object objectID]) == object && ![_deletedObjects containsObject: object]
-                && [object _wasSaved])
+                && [object _wasSaved]) {
+            [object prepareForDeletion];
             [self _deleteSavedInsertion: object];
+        }
         return;
     }
+    [object prepareForDeletion];
     for (NSString *key in [[[object entity] propertiesByName] allKeys])
         [object removeObserver: self forKeyPath: key];
     [_registeredObjects removeObject: object];
@@ -1649,7 +1661,9 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
             [_pendingInserted addObject: object];
             [_pendingUpdated removeObject: object];
         }
-        [object _setInserted: [_insertedObjects containsObject: object] updated: NO deleted: NO];
+        [object _setInserted: [_insertedObjects containsObject: object]
+                     updated: ![_insertedObjects containsObject: object] && [_updatedObjects containsObject: object]
+                     deleted: NO];
         [self _recomputeHasChanges];
     } else {
         NSManagedObject *known = [self objectRegisteredForID: [object objectID]];
@@ -1812,7 +1826,14 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     if ([_pendingInserted count] || [_pendingUpdated count] || [_pendingDeleted count] || [_pendingRefreshed count]) {
         NSDictionary *changes = _DarlingChangeNotificationInfo(_pendingInserted, _pendingUpdated, _pendingDeleted, _pendingRefreshed);
         [_pendingInserted removeAllObjects]; [_pendingUpdated removeAllObjects]; [_pendingDeleted removeAllObjects]; [_pendingRefreshed removeAllObjects];
-        [[NSNotificationCenter defaultCenter] postNotificationName:NSManagedObjectContextObjectsDidChangeNotification object:self userInfo:changes];
+        BOOL reporting = _isReportingChanges;
+
+        _isReportingChanges = YES;
+        @try {
+            [[NSNotificationCenter defaultCenter] postNotificationName:NSManagedObjectContextObjectsDidChangeNotification object:self userInfo:changes];
+        } @finally {
+            _isReportingChanges = reporting;
+        }
     }
     // after the notification: its observers still see what the event changed
     _eventGeneration++;
@@ -1820,6 +1841,10 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
 
 - (NSUInteger) _eventGeneration {
     return _eventGeneration;
+}
+
+- (BOOL) _isReportingChanges {
+    return _isReportingChanges;
 }
 
 - (void) _noteUnmodeledChange: (NSManagedObject *) object {
@@ -1836,9 +1861,8 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
 - (void) _noteSnapshotEvents: (NSSnapshotEventType) flags of: (NSManagedObject *) object {
     if (_snapshotObjects == nil)
         _snapshotObjects = [[NSMutableArray alloc] init];
-    if ([_snapshotObjects indexOfObjectIdenticalTo: object] == NSNotFound)
+    if ([object _addSnapshotEvents: flags])
         [_snapshotObjects addObject: object];
-    [object _addSnapshotEvents: flags];
     [self _requestProcessPendingChanges];
 }
 
@@ -1980,10 +2004,11 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
             _hasChanges = YES;
             continue;
         }
+        // first: an inserted object's values are not asked of this context's parent
+        [object _setInserted: YES updated: NO deleted: NO];
         for (NSString *key in values)
             [object _setPrimitiveIDs: [values objectForKey: key] forKey: key];
         [_insertedObjects addObject: object];
-        [object _setInserted: YES updated: NO deleted: NO];
         _hasChanges = YES;
         [_pendingInserted addObject: object];
         if (NSMapGet(_objectIdToObject, [object objectID]) != object)

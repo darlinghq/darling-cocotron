@@ -4,6 +4,7 @@
 #import <Foundation/Foundation.h>
 #import <CoreData/CoreData.h>
 #include <stdio.h>
+#include <unistd.h>
 
 static int failures;
 #define CHECK(...) do { if (!(__VA_ARGS__)) { printf("FAIL line %d: %s\n", __LINE__, #__VA_ARGS__); failures++; } } while (0)
@@ -26,7 +27,8 @@ static NSMutableDictionary *events;
 }
 - (void) prepareForDeletion {
     [super prepareForDeletion];
-    NSString *name = [self valueForKey: @"name"];
+    // an insertion that is undone may have lost its values by now
+    NSString *name = [self valueForKey: @"name"] ?: @"gone";
     [prepared addObject: name];
     if ([self valueForKey: @"owner"] != nil || [[self valueForKey: @"items"] count] > 0)
         [intact addObject: name];
@@ -95,7 +97,122 @@ static NSUInteger flagsOf(NSString *name) {
     return [[events objectForKey: name] unsignedIntegerValue];
 }
 
+// what the observer of the next change notification renames
+static Node *renamedByObserver;
+
+static NSManagedObjectContext *contextOn(NSPersistentStoreCoordinator *coordinator, NSManagedObjectContextConcurrencyType type) {
+    NSManagedObjectContext *made = [[[NSManagedObjectContext alloc] initWithConcurrencyType: type] autorelease];
+    if (coordinator != nil)
+        [made setPersistentStoreCoordinator: coordinator];
+    return made;
+}
+
+static void laterChecks(NSPersistentStoreCoordinator *coordinator, NSManagedObjectModel *model) {
+    // a fresh main queue context, without an undo manager until one is needed
+    context = contextOn(coordinator, NSMainQueueConcurrencyType);
+    Node *p = insert(@"Node", @"p"), *q = insert(@"Node", @"q"), *l = insert(@"Loud", @"l2");
+    [q setValue: p forKey: @"owner"];
+    [q setValue: l forKey: @"owner"];
+    save();
+    CHECK([[l objectIDsForRelationshipNamed: @"items"] isEqual: @[[q objectID]]]);
+    @try {
+        printf("OPEN objectIDs of an unknown name: %lu\n", (unsigned long) [[p objectIDsForRelationshipNamed: @"nothing"] count]);
+    } @catch (NSException *exception) {
+        printf("OPEN objectIDs of an unknown name raises %s\n", [[exception name] UTF8String]);
+    }
+
+    // a change made by an observer is one of the next event
+    [p setValue: @"p1" forKey: @"name"];
+    renamedByObserver = q;
+    id observer = [[NSNotificationCenter defaultCenter] addObserverForName: NSManagedObjectContextObjectsDidChangeNotification
+        object: context queue: nil usingBlock: ^(NSNotification *note) {
+            [renamedByObserver setValue: @"q1" forKey: @"name"];
+            renamedByObserver = nil;
+        }];
+    [context processPendingChanges];
+    CHECK([[[q changedValuesForCurrentEvent] objectForKey: @"name"] isEqual: @"q"]);
+    CHECK([[p changedValuesForCurrentEvent] count] == 0);
+    [[NSNotificationCenter defaultCenter] removeObserver: observer];
+    [context processPendingChanges];
+
+    // a refresh that keeps the changes
+    [p setValue: @"p2" forKey: @"name"];
+    [context refreshObject: p mergeChanges: YES];
+    printf("OPEN event values after a refresh that keeps changes: %s\n", [[[p changedValuesForCurrentEvent] description] UTF8String]);
+    if ([[NSFileManager defaultManager] fileExistsAtPath: @"/Volumes/SystemRoot"])
+        CHECK([[[p changedValuesForCurrentEvent] objectForKey: @"name"] isEqual: @"p1"]);
+    save();
+
+    // the undo of a deletion keeps an earlier change
+    manager = [[[NSUndoManager alloc] init] autorelease];
+    [manager setGroupsByEvent: NO];
+    [context setUndoManager: manager];
+    begin(); [p setValue: @"p3" forKey: @"name"]; end();
+    begin(); [context deleteObject: p]; end();
+    [context undo];
+    [context processPendingChanges];
+    CHECK([p hasChanges] && [context hasChanges] && [[context updatedObjects] containsObject: p]);
+    [context setUndoManager: nil];
+    save();
+
+    // a merged deletion
+    NSManagedObjectContext *other = contextOn(coordinator, NSMainQueueConcurrencyType);
+    Node *theirs = (Node *) [other objectWithID: [q objectID]];
+    __block NSNotification *saved = nil;
+    observer = [[NSNotificationCenter defaultCenter] addObserverForName: NSManagedObjectContextDidSaveNotification
+        object: other queue: nil usingBlock: ^(NSNotification *note) { saved = [note retain]; }];
+    [other deleteObject: theirs];
+    CHECK([other save: NULL]);
+    [[NSNotificationCenter defaultCenter] removeObserver: observer];
+    CHECK([q valueForKey: @"name"] != nil);
+    [prepared removeAllObjects];
+    [events removeAllObjects];
+    [context mergeChangesFromContextDidSaveNotification: saved];
+    CHECK([prepared count] == 1);
+    printf("OPEN events of a merged deletion: %s\n", [[events description] UTF8String]);
+    [saved release];
+    NSManagedObjectID *loudID = [l objectID];
+    [context reset];
+    l = (Node *) [context objectWithID: loudID];
+
+    // a deletion that a child saves
+    NSManagedObjectContext *child = contextOn(nil, NSPrivateQueueConcurrencyType);
+    [child setParentContext: context];
+    __block Node *inChild = nil;
+    [child performBlockAndWait: ^{
+        inChild = (Node *) [child objectWithID: [l objectID]];
+        [child deleteObject: inChild];
+        [prepared removeAllObjects];
+        CHECK([child save: NULL]);
+    }];
+    printf("OPEN prepared in the parent at a child's save: %s\n", [[prepared description] UTF8String]);
+    save();
+
+    // an insertion in a child, with a default value, while the main queue waits for it (the alarm ends a deadlock)
+    child = contextOn(nil, NSPrivateQueueConcurrencyType);
+    [child setParentContext: context];
+    [child performBlockAndWait: ^{
+        Node *node = [NSEntityDescription insertNewObjectForEntityForName: @"Node" inManagedObjectContext: child];
+        CHECK([[node valueForKey: @"kind"] isEqual: @"plain"]);
+    }];
+
+    // a batch delete does not load the objects, so they are not told
+    NSURL *url = [NSURL fileURLWithPath: [NSTemporaryDirectory() stringByAppendingPathComponent:
+        [NSString stringWithFormat: @"cd-object-state-%d.sqlite", getpid()]]];
+    NSPersistentStoreCoordinator *stored = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: model] autorelease];
+    CHECK([stored addPersistentStoreWithType: NSSQLiteStoreType configuration: nil URL: url options: nil error: NULL] != nil);
+    context = contextOn(stored, NSMainQueueConcurrencyType);
+    insert(@"Node", @"batched");
+    save();
+    [prepared removeAllObjects];
+    NSBatchDeleteRequest *batch = [[[NSBatchDeleteRequest alloc] initWithFetchRequest: [NSFetchRequest fetchRequestWithEntityName: @"Node"]] autorelease];
+    CHECK([context executeRequest: batch error: NULL] != nil);
+    CHECK([prepared count] == 0);
+    [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
+}
+
 int main(void) {
+    alarm(30);
     @autoreleasepool {
         prepared = [NSMutableArray array];
         intact = [NSMutableArray array];
@@ -111,7 +228,9 @@ int main(void) {
             *items = relationship(@"items", node, YES, NSCascadeDeleteRule);
         [owner setInverseRelationship: items];
         [items setInverseRelationship: owner];
-        [node setProperties: @[attribute(@"name", NO), attribute(@"scratch", YES), owner, items]];
+        NSAttributeDescription *kind = attribute(@"kind", NO);
+        [kind setDefaultValue: @"plain"];
+        [node setProperties: @[attribute(@"name", NO), attribute(@"scratch", YES), kind, owner, items]];
         [node setSubentities: @[loud]];
         NSManagedObjectModel *model = [[[NSManagedObjectModel alloc] init] autorelease];
         [model setEntities: @[node, loud]];
@@ -134,6 +253,8 @@ int main(void) {
         CHECK([a hasChanges] && [a faultingState] == 0);
         printf("OPEN inserted: persistent %d, event values %s\n", [a hasPersistentChangedValues],
                [[[a changedValuesForCurrentEvent] description] UTF8String]);
+        CHECK([[[a changedValuesForCurrentEvent] objectForKey: @"name"] isEqual: [NSNull null]]);
+        CHECK([[[a changedValuesForCurrentEvent] objectForKey: @"items"] isEqual: [NSSet set]]);
         end();
         CHECK([[a changedValuesForCurrentEvent] count] == 0);
         save();
@@ -151,6 +272,8 @@ int main(void) {
         [b setValue: @"b2" forKey: @"name"];
         [b setValue: @"b3" forKey: @"name"];
         CHECK([b hasChanges] && [b hasPersistentChangedValues]);
+        CHECK([[a changedValuesForCurrentEvent] objectForKey: @"name"] == nil);
+        CHECK([[a changedValuesForCurrentEvent] objectForKey: @"scratch"] != nil);
         CHECK([[[b changedValuesForCurrentEvent] objectForKey: @"name"] isEqual: @"b"]);
         printf("OPEN event values of the transient change: %s\n", [[[a changedValuesForCurrentEvent] description] UTF8String]);
         end();
@@ -212,7 +335,7 @@ int main(void) {
         end();
         b = (Node *) [context objectRegisteredForID: [itemIDs firstObject]];
         CHECK([a isDeleted] && [a hasChanges] && [b isDeleted]);
-        CHECK([prepared isEqual: (@[@"a", @"b"])]);
+        CHECK([prepared isEqual: (@[@"a", @"b3"])]);
         printf("OPEN prepareForDeletion saw relationships of: %s\n", [[intact description] UTF8String]);
         CHECK([intact containsObject: @"a"]);
 
@@ -220,13 +343,14 @@ int main(void) {
         [context undo];
         [context processPendingChanges];
         CHECK(![a isDeleted]);
-        CHECK(flagsOf(@"a") & NSSnapshotEventUndoDeletion);
+        CHECK(flagsOf(@"a") == NSSnapshotEventUndoDeletion && flagsOf(@"b3") == NSSnapshotEventUndoDeletion);
         printf("OPEN undo of a deletion: %s\n", [[events description] UTF8String]);
 
         [events removeAllObjects];
         [prepared removeAllObjects];
         [context redo];
         [context processPendingChanges];
+        CHECK(flagsOf(@"a") == NSSnapshotEventUndoInsertion && flagsOf(@"b3") == NSSnapshotEventUndoInsertion);
         printf("OPEN redo of a deletion: %s, prepared %s\n", [[events description] UTF8String],
                [[prepared description] UTF8String]);
         save();
@@ -238,7 +362,14 @@ int main(void) {
         end();
         [context undo];
         [context processPendingChanges];
+        CHECK([prepared count] == 1);
         printf("OPEN undo of an insertion: %s, hasChanges %d\n", [[events description] UTF8String], [c hasChanges]);
+        [events removeAllObjects];
+        [context redo];
+        [context processPendingChanges];
+        printf("OPEN redo of an insertion: %s\n", [[events description] UTF8String]);
+        save();
+        laterChecks(coordinator, model);
     }
     printf(failures == 0 ? "PASS\n" : "FAIL\n");
     return failures != 0;
