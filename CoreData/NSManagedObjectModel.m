@@ -408,12 +408,15 @@ static NSString *soleModelNameInPackage(NSURL *url) {
 }
 
 - (void)_setInUse {
-    // a parent's property may have changed since the sub-entities took their copies
-    if (!_inUse)
-        [self _inheritProperties];
-    _inUse = YES;
-    for (NSEntityDescription *entity in [_entities allValues])
-        [entity _setInUse];
+    // Coordinators may be made for one model on several threads: none returns before the entities are complete.
+    @synchronized(self) {
+        // a parent's property may have changed since the sub-entities took their copies
+        if (!_inUse)
+            [self _inheritProperties];
+        _inUse = YES;
+        for (NSEntityDescription *entity in [_entities allValues])
+            [entity _setInUse];
+    }
 }
 
 - (void) setLocalizationDictionary: (NSDictionary *) dictionary {
