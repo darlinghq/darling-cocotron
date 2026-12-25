@@ -1,3 +1,4 @@
+// CFLAGS: -framework AppKit
 /*
  * Copyright (C) 2026 Lubos Dolezel
  *
