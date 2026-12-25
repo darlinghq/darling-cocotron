@@ -17,7 +17,7 @@ static int failures;
 - (void) doCommandBySelector: (SEL) selector { [commands addObject: NSStringFromSelector(selector)]; }
 @end
 
-static void check(LogView *view, unichar c, unsigned short code, NSEventModifierFlags flags, NSString *expected) {
+static void expectCommands(LogView *view, unichar c, unsigned short code, NSEventModifierFlags flags, NSString *expected) {
     if (c >= 0xF700)
         flags |= NSEventModifierFlagFunction;
     if (c >= 0xF700 && c <= 0xF703)
@@ -44,21 +44,21 @@ int main(void) {
         NSEventModifierFlags shift = NSEventModifierFlagShift, option = NSEventModifierFlagOption,
                              command = NSEventModifierFlagCommand, control = NSEventModifierFlagControl;
 
-        check(view, NSLeftArrowFunctionKey, 123, option, @"moveWordLeft:");
-        check(view, NSRightArrowFunctionKey, 124, option, @"moveWordRight:");
-        check(view, NSLeftArrowFunctionKey, 123, option | shift, @"moveWordLeftAndModifySelection:");
-        check(view, NSRightArrowFunctionKey, 124, command, @"moveToRightEndOfLine:");
-        check(view, NSLeftArrowFunctionKey, 123, command | shift, @"moveToLeftEndOfLineAndModifySelection:");
-        check(view, NSUpArrowFunctionKey, 126, option, @"moveBackward: moveToBeginningOfParagraph:");
-        check(view, NSDownArrowFunctionKey, 125, option, @"moveForward: moveToEndOfParagraph:");
-        check(view, NSUpArrowFunctionKey, 126, command, @"moveToBeginningOfDocument:");
-        check(view, NSDownArrowFunctionKey, 125, command | shift, @"moveToEndOfDocumentAndModifySelection:");
-        check(view, NSDeleteFunctionKey, 117, option, @"deleteWordForward:");
-        check(view, NSHomeFunctionKey, 115, 0, @"scrollToBeginningOfDocument:");
-        check(view, NSEndFunctionKey, 119, 0, @"scrollToEndOfDocument:");
-        check(view, NSEndFunctionKey, 119, shift, @"moveToEndOfDocumentAndModifySelection:");
-        check(view, NSPageUpFunctionKey, 116, 0, @"scrollPageUp:");
-        check(view, NSPageDownFunctionKey, 121, option, @"pageDown:");
+        expectCommands(view, NSLeftArrowFunctionKey, 123, option, @"moveWordLeft:");
+        expectCommands(view, NSRightArrowFunctionKey, 124, option, @"moveWordRight:");
+        expectCommands(view, NSLeftArrowFunctionKey, 123, option | shift, @"moveWordLeftAndModifySelection:");
+        expectCommands(view, NSRightArrowFunctionKey, 124, command, @"moveToRightEndOfLine:");
+        expectCommands(view, NSLeftArrowFunctionKey, 123, command | shift, @"moveToLeftEndOfLineAndModifySelection:");
+        expectCommands(view, NSUpArrowFunctionKey, 126, option, @"moveBackward: moveToBeginningOfParagraph:");
+        expectCommands(view, NSDownArrowFunctionKey, 125, option, @"moveForward: moveToEndOfParagraph:");
+        expectCommands(view, NSUpArrowFunctionKey, 126, command, @"moveToBeginningOfDocument:");
+        expectCommands(view, NSDownArrowFunctionKey, 125, command | shift, @"moveToEndOfDocumentAndModifySelection:");
+        expectCommands(view, NSDeleteFunctionKey, 117, option, @"deleteWordForward:");
+        expectCommands(view, NSHomeFunctionKey, 115, 0, @"scrollToBeginningOfDocument:");
+        expectCommands(view, NSEndFunctionKey, 119, 0, @"scrollToEndOfDocument:");
+        expectCommands(view, NSEndFunctionKey, 119, shift, @"moveToEndOfDocumentAndModifySelection:");
+        expectCommands(view, NSPageUpFunctionKey, 116, 0, @"scrollPageUp:");
+        expectCommands(view, NSPageDownFunctionKey, 121, option, @"pageDown:");
         /* The character a letter gives with Control held, and the letter itself, are both this key. */
         const struct { char letter; unsigned short code; NSString *expected; } emacs[] = {
             { 'b', 11, @"moveBackward:" }, { 'd', 2, @"deleteForward:" }, { 'e', 14, @"moveToEndOfParagraph:" },
@@ -66,7 +66,7 @@ int main(void) {
             { 'n', 45, @"moveDown:" }, { 'p', 35, @"moveUp:" }, { 't', 17, @"transpose:" },
         };
         for (size_t i = 0; i < sizeof(emacs) / sizeof(*emacs); i++)
-            check(view, emacs[i].letter, emacs[i].code, control, emacs[i].expected);
+            expectCommands(view, emacs[i].letter, emacs[i].code, control, emacs[i].expected);
 
         NSTextView *text = [[NSTextView alloc] initWithFrame: NSMakeRect(0, 0, 400, 100)];
         text.string = @"one two three";
