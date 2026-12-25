@@ -540,6 +540,14 @@ static NSString *nameOfProperty(id property) {
     _havingPredicate = value;
 }
 
+- (BOOL) shouldRefreshRefetchedObjects {
+    return _shouldRefreshRefetchedObjects;
+}
+
+- (void) setShouldRefreshRefetchedObjects: (BOOL) value {
+    _shouldRefreshRefetchedObjects = value;
+}
+
 - (NSUInteger) _countInContext: (NSManagedObjectContext *) _context {
     return [_context countForFetchRequest:self error:NULL];
 }

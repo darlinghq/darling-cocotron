@@ -218,6 +218,31 @@ static int checkStore(NSString *storeType, NSString *path) {
 
     END_PART
 
+    BEGIN_PART
+    // refetched objects keep their values unless asked for the store's
+    NSFetchRequest *bern = sales();
+    [bern setPredicate:[NSPredicate predicateWithFormat:@"city == 'Bern'"]];
+    CHECK(![bern shouldRefreshRefetchedObjects]);
+    NSManagedObject *mine = [[context executeFetchRequest:bern error:NULL] lastObject];
+    [mine valueForKey:@"amount"];
+    NSManagedObjectContext *other = [[[NSManagedObjectContext alloc] initWithConcurrencyType:NSMainQueueConcurrencyType] autorelease];
+    [other setPersistentStoreCoordinator:coordinator];
+    [[[other executeFetchRequest:bern error:NULL] lastObject] setValue:[NSNumber numberWithInt:7] forKey:@"amount"];
+    CHECK([other save:NULL]);
+    mine = [[context executeFetchRequest:bern error:NULL] lastObject];
+    CHECK([[mine valueForKey:@"amount"] intValue] == 100);
+    [bern setShouldRefreshRefetchedObjects:YES];
+    mine = [[context executeFetchRequest:bern error:NULL] lastObject];
+    printf("OPEN refetch with shouldRefreshRefetchedObjects: amount %d\n", [[mine valueForKey:@"amount"] intValue]);
+    if (onDarling())
+        CHECK([[mine valueForKey:@"amount"] intValue] == 7);
+    [mine setValue:@"Basel" forKey:@"city"];
+    [context executeFetchRequest:sales() error:NULL];
+    CHECK([[mine valueForKey:@"city"] isEqual:@"Basel"]);
+    [context rollback];
+
+    END_PART
+
     [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
     return 0;
 }

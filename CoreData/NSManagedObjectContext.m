@@ -1271,6 +1271,13 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
 
     NSMutableSet *resultSet = [NSMutableSet set];
 
+    // Before matching, so that the predicate sees what the store has now; pending changes stay.
+    if ([fetchRequest shouldRefreshRefetchedObjects])
+        for (NSManagedObject *object in [_registeredObjects allObjects])
+            if (![[object objectID] isTemporaryID] && ![_deletedObjects containsObject: object]
+                    && fetchCovers(fetchRequest, requestedEntity, [object entity]))
+                [self refreshObject: object mergeChanges: YES];
+
     for (NSManagedObject *check in _registeredObjects) {
         NSEntityDescription *entity = [check entity];
 

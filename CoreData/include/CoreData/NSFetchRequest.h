@@ -58,6 +58,7 @@ typedef NS_ENUM(NSUInteger, NSFetchRequestResultType) {
     NSArray *_relationshipKeyPathsForPrefetching;
     NSArray *_propertiesToGroupBy;
     NSPredicate *_havingPredicate;
+    BOOL _shouldRefreshRefetchedObjects;
 }
 
 + (instancetype) fetchRequestWithEntityName: (NSString *) entityName;
@@ -111,6 +112,9 @@ typedef NS_ENUM(NSUInteger, NSFetchRequestResultType) {
 - (void) setPropertiesToGroupBy: (NSArray *) value;
 - (NSPredicate *) havingPredicate;
 - (void) setHavingPredicate: (NSPredicate *) value;
+
+- (BOOL) shouldRefreshRefetchedObjects;
+- (void) setShouldRefreshRefetchedObjects: (BOOL) value;
 
 - (NSUInteger) _countInContext: (NSManagedObjectContext *) _context;
 
