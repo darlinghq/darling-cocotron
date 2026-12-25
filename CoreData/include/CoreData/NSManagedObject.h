@@ -34,6 +34,7 @@ COREDATA_EXPORT NSString *const NSValidationValueErrorKey;
     long long _storeVersion;
     NSManagedObjectContext *_context;
     BOOL _isInserted, _isUpdated, _isDeleted, _isFault;
+    NSMutableArray *_droppedReferences;
     BOOL _wasSaved;
     BOOL _awaitsInsert; // made without a context: each insertObject: sends awakeFromInsert (macOS 26.7.3)
     NSDictionary *_committedValues;

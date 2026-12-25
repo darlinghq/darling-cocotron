@@ -199,9 +199,9 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
 - (void) _registerUndoWithSelector: (SEL) selector object: (id) object;
 - (void) _undoInsertOfObject: (NSManagedObject *) object;
 - (void) _deleteSavedInsertion: (NSManagedObject *) object;
-- (void) _noteRestoredReferrer: (NSManagedObject *) object;
-- (void) _leaveOutGoneReferences;
+- (NSSet *) _referrersOfDeletedObjects;
 - (void) _redoInsertOfObject: (NSManagedObject *) object;
+- (void) _giveBack: (NSManagedObject *) object to: (NSManagedObject *) referrer forKey: (NSString *) key;
 - (void) _insertObject: (NSManagedObject *) object;
 - (void) _undoDeleteOfObject: (NSManagedObject *) object;
 - (void) _redoDeleteOfObject: (NSManagedObject *) object;
@@ -247,13 +247,10 @@ static NSMutableSet *relatedObjects(id value) {
         [ids addObject: current];
     for (NSManagedObject *target in added)
         [ids removeObject: [target objectID]];
+    // one still pending deletion comes back too: a later step of this undo may take its deletion back
     for (NSManagedObject *target in removed)
-        if ([context objectRegisteredForID: [target objectID]] == target) {
+        if ([context objectRegisteredForID: [target objectID]] == target)
             [ids addObject: [target objectID]];
-            // still pending deletion here: a later step of this undo may bring it back, else the save leaves it out
-            if ([[context deletedObjects] containsObject: target])
-                [context _noteRestoredReferrer: object];
-        }
     [object willChangeValueForKey: key];
     [object _setPrimitiveIDs: (toMany ? (id) ids : [ids anyObject]) forKey: key];
     [object didChangeValueForKey: key];
@@ -436,7 +433,6 @@ static NSDictionary *batchDeleteRefusal(NSEntityDescription *entity, BOOL subent
     [_parentContext release];
     [_name release];
     [_pendingRefreshed release];
-    [_restoredReferrers release];
     [_undoManager removeAllActionsWithTarget: _undoTarget];
     [_undoManager release];
     [_undoTarget release];
@@ -936,7 +932,6 @@ static void takeSnapshot(void *argument) {
 // registered. Not touched: the objects themselves, which the documentation tells the caller to
 // discard. Test: coredata-context-reset.
 - (void) reset {
-    [_restoredReferrers removeAllObjects];
     NSMutableArray *invalidated = [NSMutableArray array];
     for (NSManagedObject *object in [_registeredObjects allObjects]) {
         [invalidated addObject: [object objectID]];
@@ -964,7 +959,6 @@ static void takeSnapshot(void *argument) {
 }
 
 - (void)rollback {
-    [_restoredReferrers removeAllObjects];
     for (NSManagedObject *object in _registeredObjects) [object _discardPendingValues];
     for (NSManagedObject *object in _insertedObjects) {
         for (NSString *key in [[[object entity] propertiesByName] allKeys]) [object removeObserver:self forKeyPath:key];
@@ -1558,6 +1552,21 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     [self _registerUndoWithSelector: @selector(undoDelete:) object: object];
 }
 
+// referrer points to object again, unless it has got another one since; either way the save has to write it.
+- (void) _giveBack: (NSManagedObject *) object to: (NSManagedObject *) referrer forKey: (NSString *) key {
+    if ([self objectRegisteredForID: [referrer objectID]] != referrer)
+        return;
+    BOOL toMany = [[[[referrer entity] relationshipsByName] objectForKey: key] isToMany];
+    id current = [referrer _primitiveIDsForKey: key];
+
+    if (!toMany && current != nil && ![current isEqual: [object objectID]])
+        return;
+    [referrer willChangeValueForKey: key];
+    [referrer _setPrimitiveIDs: (toMany ? [(current ?: [NSSet set]) setByAddingObject: [object objectID]]
+            : (id) [object objectID]) forKey: key];
+    [referrer didChangeValueForKey: key];
+}
+
 - (void) _redoInsertOfObject: (NSManagedObject *) object {
     if ([_registeredObjects containsObject: object])
         return;
@@ -1595,6 +1604,9 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
             [object _becomeNewAgain];
             [_undoManager disableUndoRegistration];
             [self _insertObject: object];
+            for (NSArray *reference in [object _droppedReferences])
+                [self _giveBack: object to: [reference objectAtIndex: 0] forKey: [reference objectAtIndex: 1]];
+            [object _setDroppedReferences: nil];
             [_undoManager enableUndoRegistration];
         } else if (known != object)
             return;
@@ -1848,7 +1860,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
             object = [[[NSManagedObject alloc] initWithObjectID: [child objectID]
                                            managedObjectContext: self] autorelease];
 
-        NSDictionary *values = [child _changedIDs];
+        NSDictionary *values = [[child managedObjectContext] _storableChangesOf: child];
 
         // The child took back a deletion it had saved here: that takes the deletion back and inserts nothing, and the
         // context still has changes (macOS 26.7.3).
@@ -1879,8 +1891,11 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
         [self _requestProcessPendingChanges];
     }
     for (NSManagedObject *child in updated) {
+        // the inverse of a reference to an undone insertion changes it too: it has nothing to go into
+        if ([[child managedObjectContext] _storableIDs: [child objectID]] == nil)
+            continue;
         NSManagedObject *object = [self objectWithID: [child objectID]];
-        NSDictionary *values = [[[child _changedIDs] copy] autorelease];
+        NSDictionary *values = [[child managedObjectContext] _storableChangesOf: child];
 
         for (NSString *key in values) {
             [object willChangeValueForKey: key];
@@ -1892,7 +1907,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
         NSManagedObject *object = [self objectWithID: [child objectID]];
 
         // The child's delete rules cleared relationships of the object; validation here has to see that.
-        NSDictionary *values = [child _changedIDs];
+        NSDictionary *values = [[child managedObjectContext] _storableChangesOf: child];
 
         for (NSString *key in values) {
             [object willChangeValueForKey: key];
@@ -2050,54 +2065,76 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     return NO;
 }
 
-- (void) _noteRestoredReferrer: (NSManagedObject *) object {
-    if (_restoredReferrers == nil)
-        _restoredReferrers = [[NSMutableSet alloc] init];
-    [_restoredReferrers addObject: object];
+// What a save may write of value, an ID or a set of them: not of an object the save deletes, and a temporary ID only
+// of an inserted object (an undone insertion has no row). Memory keeps what it has.
+- (id) _storableIDs: (id) value {
+    if ([value isKindOfClass: [NSSet class]]) {
+        NSMutableSet *kept = [NSMutableSet set];
+
+        for (NSManagedObjectID *objectID in value)
+            if ([self _storableIDs: objectID] != nil)
+                [kept addObject: objectID];
+        return kept;
+    }
+    if (![value isKindOfClass: [NSManagedObjectID class]])
+        return value;
+    NSManagedObject *object = [self objectRegisteredForID: value];
+
+    if (object != nil && [_deletedObjects containsObject: object])
+        return nil;
+    if (![value isTemporaryID])
+        return value;
+    // a read may have registered an object under the ID, which is not an inserted one
+    for (NSManagedObjectContext *context = self; context != nil; context = context->_parentContext)
+        if ([[context objectRegisteredForID: value] isInserted])
+            return value;
+    return nil;
 }
 
-// What a save must not store: a reference that undo restored to an object the save deletes (macOS 26.7.3 stores it,
-// dangling), and one to an object whose insertion was undone, which has no row.
-- (void) _leaveOutGoneReferences {
-    NSMutableSet *writers = [NSMutableSet setWithSet: _updatedObjects], *deleted = [NSMutableSet set];
+// The changes of object as they go into the parent context.
+- (NSDictionary *) _storableChangesOf: (NSManagedObject *) object {
+    NSMutableDictionary *values = [NSMutableDictionary dictionaryWithDictionary: [object _changedIDs]];
 
+    for (NSString *key in [[[object entity] relationshipsByName] allKeys]) {
+        id value = [values objectForKey: key];
+
+        if (value != nil)
+            [values setObject: [self _storableIDs: value] ?: [NSNull null] forKey: key];
+    }
+    return values;
+}
+
+// The objects whose relationships point to an object this save deletes. The deleted objects keep what one-way
+// relationships lose by it, for an undo of the deletion to give back (macOS 26.7.3).
+- (NSSet *) _referrersOfDeletedObjects {
+    NSMutableSet *referrers = [NSMutableSet set];
+
+    if ([_deletedObjects count] == 0)
+        return referrers;
     for (NSManagedObject *object in _deletedObjects)
-        [deleted addObject: [object objectID]];
-    [writers unionSet: _insertedObjects];
-    if (_restoredReferrers != nil)
-        [writers unionSet: _restoredReferrers];
-    [writers minusSet: _deletedObjects];
-    for (NSManagedObject *object in writers) {
-        if ([self objectRegisteredForID: [object objectID]] != object)
+        [object _setDroppedReferences: [NSMutableArray array]];
+    for (NSManagedObject *object in [_registeredObjects allObjects]) {
+        if ([_deletedObjects containsObject: object])
             continue;
-        BOOL restored = [_restoredReferrers containsObject: object];
+        for (NSRelationshipDescription *relationship in [[[object entity] relationshipsByName] allValues]) {
+            id value = [object _primitiveIDsForKey: [relationship name]];
 
-        for (NSString *key in [[[object entity] relationshipsByName] allKeys]) {
-            id value = [object _primitiveIDsForKey: key];
-            BOOL toMany = [value isKindOfClass: [NSSet class]];
-            NSMutableSet *kept = [NSMutableSet set];
+            for (NSManagedObjectID *objectID in [value isKindOfClass: [NSSet class]] ? value
+                    : (value != nil ? [NSSet setWithObject: value] : nil)) {
+                NSManagedObject *target = [self objectRegisteredForID: objectID];
 
-            for (NSManagedObjectID *objectID in toMany ? value : (value != nil ? [NSSet setWithObject: value] : nil))
-                // a child may not have registered what its parent inserted
-                if (!(restored && [deleted containsObject: objectID]) && !(_parentContext == nil
-                        && [objectID isTemporaryID] && [self objectRegisteredForID: objectID] == nil))
-                    [kept addObject: objectID];
-            if ([kept count] == (toMany ? [value count] : value != nil))
-                continue;
-            // not observed: a save records no undo step
-            [object _setPrimitiveIDs: (toMany ? (id) kept : nil) forKey: key];
-            if (![_insertedObjects containsObject: object]) {
-                [_updatedObjects addObject: object];
-                [_pendingUpdated addObject: object];
-                [object _setInserted: NO updated: YES deleted: NO];
+                if (target == nil || ![_deletedObjects containsObject: target])
+                    continue;
+                [referrers addObject: object];
+                if ([relationship inverseRelationship] == nil)
+                    [[target _droppedReferences] addObject: [NSArray arrayWithObjects: object, [relationship name], nil]];
             }
         }
     }
-    [_restoredReferrers removeAllObjects];
+    return referrers;
 }
 
 - (BOOL) _prepareSave: (NSError **) error {
-    [self _leaveOutGoneReferences];
     if (_bypassesSaveHooks)
         return YES;
     // Validation comes first, then willSave (macOS 26.7.3).
@@ -2118,6 +2155,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     NSMutableSet *inserted = [NSMutableSet setWithSet:_insertedObjects];
     [inserted minusSet:_deletedObjects];
     if (![self obtainPermanentIDsForObjects:[inserted allObjects] error:error]) return NO;
+    NSSet *referrers = [self _referrersOfDeletedObjects];
     NSDictionary *changes = _DarlingChangeNotificationInfo(inserted, _updatedObjects, _deletedObjects, nil);
     BOOL success = YES;
     [_storeCoordinator lock];
@@ -2129,6 +2167,10 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
             for (NSManagedObject *object in _deletedObjects)
                 if ([[object objectID] persistentStore] == store && ![_insertedObjects containsObject:object])
                     [storeDeleted addObject:object];
+            // an atomic store keeps what it has of an object until that is written again
+            if (![store isKindOfClass:[NSSQLitePersistentStore class]])
+                for (NSManagedObject *object in referrers)
+                    if ([[object objectID] persistentStore] == store && ![inserted containsObject:object]) [storeUpdated addObject:object];
             if (![storeInserted count] && ![storeUpdated count] && ![storeDeleted count]) continue;
             if ([store isKindOfClass:[NSSQLitePersistentStore class]]) {
                 success = [(NSSQLitePersistentStore *)store _commitInserted:storeInserted updated:storeUpdated deleted:storeDeleted error:error];

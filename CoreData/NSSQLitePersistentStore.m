@@ -1,3 +1,4 @@
+#import "NSManagedObjectContext-Private.h"
 #import "NSSQLitePersistentStore.h"
 #import "NSManagedObjectID-Private.h"
 #import "NSManagedObject-Private.h"
@@ -820,6 +821,7 @@ static BOOL mergePolicyTypeForPolicy(id policy, NSMergePolicyType *outType) {
                 value = ids;
             } else value = [cacheValue objectID];
         }
+        value = [[object managedObjectContext] _storableIDs:value];
         NSSet *targets = [relationship isToMany] ? value : (value ? [NSSet setWithObject:value] : [NSSet set]);
         for (NSManagedObjectID *target in targets) {
             if ([target isTemporaryID] || [target persistentStore] != self || ![[target entity] _isKindOfEntity:[relationship destinationEntity]]) return NO;

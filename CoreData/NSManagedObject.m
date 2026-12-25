@@ -296,6 +296,7 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
     [_changedValues release];
     [_openPairs release];
     [_primitiveBefore release];
+    [_droppedReferences release];
     [_committedValues release];
     [super dealloc];
 }
@@ -559,6 +560,16 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
     [_changedValues removeAllObjects];
     [self _forgetOpenPairs];
     _isInserted = _isUpdated = _isDeleted = NO;
+}
+
+- (NSMutableArray *) _droppedReferences {
+    return _droppedReferences;
+}
+
+- (void) _setDroppedReferences: (NSMutableArray *) references {
+    [references retain];
+    [_droppedReferences release];
+    _droppedReferences = references;
 }
 
 - (BOOL) _wasSaved {

@@ -1,3 +1,4 @@
+#import "NSManagedObjectContext-Private.h"
 #import "NSXMLPersistentStore.h"
 #import "NSManagedObjectID-Private.h"
 #import "NSManagedObject-Private.h"
@@ -510,7 +511,8 @@
                                   (unsigned long)[relationshipDescription maxCount]];
         NSEntityDescription *destinationEntity =
                 [relationshipDescription destinationEntity];
-        id value = [managedObject _primitiveIDsForKey: relationshipName];
+        id value = [[managedObject managedObjectContext]
+                _storableIDs: [managedObject _primitiveIDsForKey: relationshipName]];
         NSSet *valueSet;
         NSMutableSet *cacheNodeSet = [NSMutableSet set];
 
