@@ -1,4 +1,5 @@
 #import <CoreData/NSManagedObject.h>
+#import <CoreData/NSMergePolicy.h>
 
 @class NSAtomicStoreCacheNode;
 
@@ -16,6 +17,9 @@
 - (NSDictionary *) _committedValues;
 - (NSDictionary *) _valuesOfCacheNode: (NSAtomicStoreCacheNode *) node;
 - (NSDictionary *) _valuesInStore;
+- (NSDictionary *) _snapshotOfValues: (NSDictionary *) values;
+- (NSDictionary *) _objectSnapshot;
+- (void) _resolveWithMergeType: (NSMergePolicyType) type storedValues: (NSDictionary *) stored version: (long long) version;
 // The values as kept: relationships as NSManagedObjectIDs or sets of them, nil as NSNull in _changedIDs. The public
 // methods take and give managed objects.
 - (NSDictionary *) _changedIDs;

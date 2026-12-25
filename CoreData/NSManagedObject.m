@@ -602,6 +602,57 @@ static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *
     return storedValues;
 }
 
+// Every stored property, nil as NSNull: the form of the snapshots of a merge conflict.
+- (NSDictionary *) _snapshotOfValues: (NSDictionary *) values {
+    NSMutableDictionary *snapshot = [NSMutableDictionary dictionary];
+
+    for (NSPropertyDescription *property in [[self entity] properties]) {
+        if ([property isTransient] || !([property isKindOfClass: [NSAttributeDescription class]]
+                                        || [property isKindOfClass: [NSRelationshipDescription class]]))
+            continue;
+        id value = [values objectForKey: [property name]];
+
+        [snapshot setObject: (value ?: [NSNull null]) forKey: [property name]];
+    }
+    return snapshot;
+}
+
+// As on macOS, the values before this context's changes.
+- (NSDictionary *) _objectSnapshot {
+    return [self _snapshotOfValues: [self _committedValues]];
+}
+
+// Settles a conflict with the stored version: which of the values here stay pending changes against it.
+- (void) _resolveWithMergeType: (NSMergePolicyType) type storedValues: (NSDictionary *) stored version: (long long) version {
+    NSDictionary *committed = [self _committedValues];
+
+    for (NSString *key in [self _snapshotOfValues: nil]) {
+        id changed = [_changedValues objectForKey: key];
+        id original = [committed objectForKey: key];
+        BOOL relationship = [self _relationshipNamed: key] != nil;
+
+        // relationships nothing here changed stay the store's, unless the row is to be written anew
+        if (type == NSOverwriteMergePolicyType && changed == nil && (version == 0 || !relationship))
+            [_changedValues setObject: (original ?: [NSNull null]) forKey: key];
+        else if (type == NSMergeByPropertyStoreTrumpMergePolicyType && changed != nil) {
+            id theirs = [stored objectForKey: key];
+
+            if (theirs == [NSNull null])
+                theirs = nil;
+            if (!sameAsStored(theirs ?: (id) [NSNull null], original) && !sameAsStored(original ?: (id) [NSNull null], theirs))
+                [_changedValues removeObjectForKey: key];
+        }
+    }
+    if (version == 0) {
+        // the row is gone: what was overwritten above is all there is to write
+        [self _dropCommittedValues];
+        _storeVersion = 0;
+    } else {
+        [self _reloadCommittedValuesDiscardingChanges: NO];
+        _storeVersion = version;
+    }
+}
+
 // 0, what a store answers for an object it lost, is kept for an object that is to be written again.
 - (void) _readStoreVersion {
     NSPersistentStore *store = [_objectID persistentStore];

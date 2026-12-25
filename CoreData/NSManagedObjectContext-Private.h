@@ -1,6 +1,7 @@
 #import <CoreData/NSAtomicStore.h>
 #import <CoreData/NSFetchRequest.h>
 #import <CoreData/NSManagedObjectContext.h>
+#import <CoreData/NSMergePolicy.h>
 
 @class NSAtomicStoreCacheNode, NSPersistentStoreCoordinator;
 
@@ -18,6 +19,7 @@ enum { DarlingVersionUnread = -2 };
 @interface NSManagedObjectContext (private)
 // the context whose performBlock: or performBlockAndWait: block this thread is running
 + (NSManagedObjectContext *) _contextOfCurrentBlock;
+- (void) _settleConflicts: (NSArray *) conflicts mergeType: (NSMergePolicyType) type;
 - (NSAtomicStoreCacheNode *) _cacheNodeForObjectID:
         (NSManagedObjectID *) objectID;
 - (void) _registerObject: (NSManagedObject *) object;
