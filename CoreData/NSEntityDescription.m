@@ -118,7 +118,7 @@ static void appendMethodToList(Class class, NSString *selectorName, IMP imp,
     SEL selector = NSSelectorFromString(selectorName);
 
     Method existing = class_getInstanceMethod(class, selector);
-    if (!existing || isGeneratedManagedAccessor(method_getImplementation(existing)))
+    if (imp != NULL && (!existing || isGeneratedManagedAccessor(method_getImplementation(existing))))
         class_addMethod(class, selector, imp, types);
 
     *selectorp = selector;
@@ -133,6 +133,11 @@ SCALAR_ACCESSORS(Short, short, shortValue, numberWithShort)
 SCALAR_ACCESSORS(Int, int, intValue, numberWithInt)
 SCALAR_ACCESSORS(Long, long, longValue, numberWithLong)
 SCALAR_ACCESSORS(LongLong, long long, longLongValue, numberWithLongLong)
+SCALAR_ACCESSORS(UnsignedChar, unsigned char, unsignedCharValue, numberWithUnsignedChar)
+SCALAR_ACCESSORS(UnsignedShort, unsigned short, unsignedShortValue, numberWithUnsignedShort)
+SCALAR_ACCESSORS(UnsignedInt, unsigned int, unsignedIntValue, numberWithUnsignedInt)
+SCALAR_ACCESSORS(UnsignedLong, unsigned long, unsignedLongValue, numberWithUnsignedLong)
+SCALAR_ACCESSORS(UnsignedLongLong, unsigned long long, unsignedLongLongValue, numberWithUnsignedLongLong)
 SCALAR_ACCESSORS(Float, float, floatValue, numberWithFloat)
 SCALAR_ACCESSORS(Double, double, doubleValue, numberWithDouble)
 #undef SCALAR_ACCESSORS
@@ -144,7 +149,10 @@ static BOOL isGeneratedManagedAccessor(IMP implementation) {
         (IMP)getChar, (IMP)setChar, (IMP)getBool, (IMP)setBool,
         (IMP)getShort, (IMP)setShort, (IMP)getInt, (IMP)setInt,
         (IMP)getLong, (IMP)setLong, (IMP)getLongLong, (IMP)setLongLong,
-        (IMP)getFloat, (IMP)setFloat, (IMP)getDouble, (IMP)setDouble
+        (IMP)getFloat, (IMP)setFloat, (IMP)getDouble, (IMP)setDouble,
+        (IMP)getUnsignedChar, (IMP)setUnsignedChar, (IMP)getUnsignedShort, (IMP)setUnsignedShort,
+        (IMP)getUnsignedInt, (IMP)setUnsignedInt, (IMP)getUnsignedLong, (IMP)setUnsignedLong,
+        (IMP)getUnsignedLongLong, (IMP)setUnsignedLongLong
     };
     for (NSUInteger index = 0; index < sizeof(generated) / sizeof(generated[0]); index++)
         if (implementation == generated[index]) return YES;
@@ -167,14 +175,15 @@ static BOOL isGeneratedManagedAccessor(IMP implementation) {
             if (declaration) {
                 NSString *attributes = [NSString stringWithUTF8String:property_getAttributes(declaration)];
                 for (NSString *attribute in [attributes componentsSeparatedByString:@","]) {
-                    if ([attribute hasPrefix:@"T"] && [attribute length] > 1) type = [attribute characterAtIndex:1];
+                    if ([attribute hasPrefix:@"T@?"]) type = '?'; // a block is not an object value to generate for
+                    else if ([attribute hasPrefix:@"T"] && [attribute length] > 1) type = [attribute characterAtIndex:1];
                     else if ([attribute hasPrefix:@"G"]) getter = [attribute substringFromIndex:1];
                     else if ([attribute hasPrefix:@"S"]) setter = [attribute substringFromIndex:1];
                     else if ([attribute isEqual:@"R"]) readonly = YES;
                 }
             }
             IMP get = NULL, set = NULL;
-            const char *encoding = NULL;
+            const char *encoding = "";
 #define ACCESSOR_CASE(CODE, SUFFIX, TYPE) case CODE: get = (IMP)get##SUFFIX; set = (IMP)set##SUFFIX; encoding = @encode(TYPE); break
             switch (type) {
                 case '@': get = (IMP)getValue; set = (IMP)setValue; encoding = @encode(id); break;
@@ -184,14 +193,23 @@ static BOOL isGeneratedManagedAccessor(IMP implementation) {
                 ACCESSOR_CASE('i', Int, int);
                 ACCESSOR_CASE('l', Long, long);
                 ACCESSOR_CASE('q', LongLong, long long);
+                ACCESSOR_CASE('C', UnsignedChar, unsigned char);
+                ACCESSOR_CASE('S', UnsignedShort, unsigned short);
+                ACCESSOR_CASE('I', UnsignedInt, unsigned int);
+                ACCESSOR_CASE('L', UnsignedLong, unsigned long);
+                ACCESSOR_CASE('Q', UnsignedLongLong, unsigned long long);
                 ACCESSOR_CASE('f', Float, float);
                 ACCESSOR_CASE('d', Double, double);
-                default: [NSException raise:NSInvalidArgumentException format:@"Unsupported managed property ABI."];
+                // A struct, pointer, class or block: accessors the class has are used as they are, and none is made up.
+                // GUESS: where it has none, only a call of the accessor fails and the rest of the entity works.
+                default: break;
             }
 #undef ACCESSOR_CASE
             NSString *getTypes = [NSString stringWithFormat:@"%s@:", encoding];
             NSString *setTypes = [NSString stringWithFormat:@"v@:%s", encoding];
             SEL selector;
+            // Key-value coding asks by the property's name, also when the accessors are named differently.
+            [_selectorPropertyMap setObject:property forKey:keyObjectForSelector(NSSelectorFromString(name))];
             appendMethodToList(managedClass, getter, get, [getTypes UTF8String], &selector);
             [_selectorPropertyMap setObject:property forKey:keyObjectForSelector(selector)];
             if (!readonly) {
