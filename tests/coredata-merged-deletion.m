@@ -117,12 +117,87 @@ static void run(NSString *type) {
     [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
 }
 
+// takes back the merged deletion of the object in one of the ways a context offers, then changes it: a save that says
+// it succeeded has stored the change (SQLite: what an atomic store does with a row it no longer has is another matter)
+static void takeBack(NSString *way) {
+    NSURL *url = [NSURL fileURLWithPath: [NSTemporaryDirectory() stringByAppendingPathComponent:
+        [NSString stringWithFormat: @"cd-taken-back-%d-%@", getpid(), way]]];
+    [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
+    NSPersistentStoreCoordinator *coordinator = coordinatorFor(NSSQLiteStoreType, url);
+    NSManagedObjectContext *first = contextOn(coordinator), *second = contextOn(coordinator);
+    NSManagedObject *gone = insert(first, @"gone");
+    CHECK(save(first, "setup"));
+    NSManagedObject *theirs = [second objectWithID: [gone objectID]];
+    CHECK([[theirs valueForKey: @"name"] isEqual: @"gone"]);
+    if ([way isEqual: @"undo"]) {
+        // a deletion of its own, refreshed away again, leaves its undo step behind
+        [second setUndoManager: [[[NSUndoManager alloc] init] autorelease]];
+        [second deleteObject: theirs];
+        [second processPendingChanges];
+        [second refreshObject: theirs mergeChanges: NO];
+        [second processPendingChanges];
+    }
+    [first deleteObject: gone];
+    saveAndMerge(first, second);
+    if ([way isEqual: @"rollback"])
+        [second rollback];
+    else if ([way isEqual: @"refresh"])
+        [second refreshObject: theirs mergeChanges: NO];
+    else
+        [second undo];
+    [second processPendingChanges];
+    [theirs setValue: @"back" forKey: @"name"];
+    BOOL saved = save(second, NULL);
+    NSArray *names = storedNames(coordinator, NSSQLiteStoreType, url);
+    printf("OPEN change after %s of a merged deletion saves: %d, stored %lu\n", [way UTF8String], saved,
+           (unsigned long) [names count]);
+    CHECK(!saved || [names isEqual: @[@"back"]]);
+    [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
+}
+
+// a deletion that a child saves, merged before the parent has stored it; and one the parent stored, merged by the child
+static void throughAChild(BOOL childDeletes) {
+    NSURL *url = [NSURL fileURLWithPath: [NSTemporaryDirectory() stringByAppendingPathComponent:
+        [NSString stringWithFormat: @"cd-child-deletion-%d-%d", getpid(), childDeletes]]];
+    [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
+    NSPersistentStoreCoordinator *coordinator = coordinatorFor(NSSQLiteStoreType, url);
+    NSManagedObjectContext *parent = contextOn(coordinator), *sibling = contextOn(coordinator);
+    NSManagedObjectContext *child = [[[NSManagedObjectContext alloc] initWithConcurrencyType: NSMainQueueConcurrencyType] autorelease];
+    [child setParentContext: parent];
+    NSManagedObject *gone = insert(parent, @"gone"), *kept = insert(parent, @"kept");
+    CHECK(save(parent, "setup"));
+    NSManagedObject *inChild = [child objectWithID: [gone objectID]];
+    CHECK([[inChild valueForKey: @"name"] isEqual: @"gone"]);
+    if (childDeletes) {
+        NSManagedObject *seen = [sibling objectWithID: [gone objectID]], *other = [sibling objectWithID: [kept objectID]];
+        CHECK([[seen valueForKey: @"name"] isEqual: @"gone"]);
+        [child deleteObject: inChild];
+        saveAndMerge(child, sibling);
+        saveAndMerge(parent, sibling);
+        [other setValue: @"changed" forKey: @"name"];
+        CHECK(save(sibling, "save after the merge of a child's and then its parent's save"));
+    } else {
+        [parent deleteObject: gone];
+        saveAndMerge(parent, child);
+        [[child objectWithID: [kept objectID]] setValue: @"changed" forKey: @"name"];
+        CHECK(save(child, "child's save after a merged deletion"));
+        CHECK(save(parent, "parent's save after its child's"));
+    }
+    CHECK([storedNames(coordinator, NSSQLiteStoreType, url) isEqual: @[@"changed"]]);
+    [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
+}
+
 int main(void) {
     @autoreleasepool {
         alarm(30);
         run(NSSQLiteStoreType);
         run(NSXMLStoreType);
         run(NSInMemoryStoreType);
+        takeBack(@"rollback");
+        takeBack(@"refresh");
+        takeBack(@"undo");
+        throughAChild(YES);
+        throughAChild(NO);
     }
     printf(failures == 0 ? "PASS\n" : "FAIL\n");
     return failures != 0;
