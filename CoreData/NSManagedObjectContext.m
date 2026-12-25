@@ -195,6 +195,7 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
 @end
 
 @interface NSManagedObjectContext (DarlingUndo)
+- (void) _registerUndoWithSelector: (SEL) selector object: (id) object;
 - (void) _undoInsertOfObject: (NSManagedObject *) object;
 - (void) _redoInsertOfObject: (NSManagedObject *) object;
 - (void) _undoDeleteOfObject: (NSManagedObject *) object;
@@ -202,14 +203,49 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
 - (void) _objectDidChangeThroughUndo: (NSManagedObject *) object;
 @end
 
+// The undo action that gives a relationship, which the deletion of an object cleared, the value it has now.
+static NSDictionary *relationshipChange(NSManagedObject *object, NSString *key, NSManagedObject *deleted) {
+    id value = [object valueForKey: key];
+
+    if ([[[[object entity] relationshipsByName] objectForKey: key] isToMany])
+        value = value != nil ? [NSSet setWithSet: value] : nil;
+    return [NSDictionary dictionaryWithObjectsAndKeys: object, @"object", key, @"key",
+                                                       value ?: (id) [NSNull null], @"value", deleted, @"deleted", nil];
+}
+
+// The objects a relationship value leads to.
+static void addDestinations(NSMutableSet *objects, id value) {
+    if ([value isKindOfClass: [NSSet class]])
+        [objects unionSet: value];
+    else if (value != nil)
+        [objects addObject: value];
+}
+
 @implementation DarlingContextUndoTarget
 
 - (void) undoChange: (NSDictionary *) change {
     id object = [change objectForKey: @"object"];
     id value = [change objectForKey: @"value"];
+    NSString *key = [change objectForKey: @"key"];
+    NSManagedObject *deleted = [change objectForKey: @"deleted"];
+    NSManagedObjectContext *context = [object managedObjectContext];
+    NSMutableSet *changed = [NSMutableSet setWithObject: object];
 
-    [object setValue: (value == [NSNull null] ? nil : value) forKey: [change objectForKey: @"key"]];
-    [[object managedObjectContext] _objectDidChangeThroughUndo: object];
+    if (value == [NSNull null])
+        value = nil;
+    if (deleted != nil) {
+        // The deletion was saved: its row is gone, so nothing may point at the object again.
+        if ([context objectRegisteredForID: [deleted objectID]] != deleted)
+            return;
+        // Restoring one side also sets the inverse, on objects that may then equal the saved state again.
+        addDestinations(changed, [object valueForKey: key]);
+        addDestinations(changed, value);
+        // A relationship is not observed like an attribute, so the inverse step is recorded here.
+        [context _registerUndoWithSelector: @selector(undoChange:) object: relationshipChange(object, key, deleted)];
+    }
+    [object setValue: value forKey: key];
+    for (NSManagedObject *each in changed)
+        [context _objectDidChangeThroughUndo: each];
 }
 
 - (void) undoInsert: (NSManagedObject *) object { [[object managedObjectContext] _undoInsertOfObject: object]; }
@@ -1356,8 +1392,10 @@ static id fetchedPropertyValue(NSManagedObject *object, NSString *keyPath) {
         return;
     // The delete rules, as documented: nullify clears the relationship (and so the inverse); cascade deletes the
     // destination objects too; deny and no action leave the relationship and its destination objects as they are
-    // (the documented refusal of a denied deletion belongs to validation when saving, which this context doesn't
-    // run yet).
+    // (a save refuses a denied deletion). One undo takes back all of it, also with a manager that has no open group.
+    BOOL ownGroup = [_undoManager groupingLevel] == 0 && ![_undoManager groupsByEvent];
+    if (ownGroup)
+        [_undoManager beginUndoGrouping];
     NSMutableArray *cascade = [NSMutableArray array];
     for (NSRelationshipDescription *relationship in [[[object entity] relationshipsByName] allValues]) {
         NSDeleteRule rule = [relationship deleteRule];
@@ -1368,12 +1406,16 @@ static id fetchedPropertyValue(NSManagedObject *object, NSString *keyPath) {
             if ([relationship isToMany]) [cascade addObjectsFromArray:[value allObjects]];
             else if (value) [cascade addObject:value];
         }
+        if ([relationship isToMany] ? [value count] > 0 : value != nil)
+            [self _registerUndoWithSelector: @selector(undoChange:) object: relationshipChange(object, [relationship name], object)];
         [object setValue:([relationship isToMany] ? (id)[NSSet set] : nil) forKey:[relationship name]];
     }
     [self _markDeleted:object];
     for (NSManagedObject *destination in cascade)
         [self deleteObject:destination];
     [self _registerUndoWithSelector: @selector(undoDelete:) object: object];
+    if (ownGroup)
+        [_undoManager endUndoGrouping];
 }
 
 // The undo and redo of insertions and deletions (see -undo). Undoing an insertion forgets the

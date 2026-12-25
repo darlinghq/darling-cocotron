@@ -484,7 +484,8 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
         id changed = [_changedValues objectForKey:key];
         id stored = [committed objectForKey:key];
 
-        if (changed == stored || (stored != nil && [changed isEqual:stored]) || (stored == nil && changed == [NSNull null]))
+        if (changed == stored || (stored != nil && [changed isEqual:stored]) || (stored == nil && changed == [NSNull null]) ||
+            (stored == nil && [changed isKindOfClass:[NSSet class]] && [changed count] == 0))
             [_changedValues removeObjectForKey:key];
     }
 }
