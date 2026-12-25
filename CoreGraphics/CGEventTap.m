@@ -1059,3 +1059,27 @@ CGError CGGetEventTapList(uint32_t maxNumberOfTaps, CGEventTapInformation *tapLi
 	pthread_mutex_unlock(&g_lock);
 	return kCGErrorSuccess;
 }
+
+// The answer to all four is no: posted events and taps stay inside this process (see the top of
+// this file), so a program cannot post to other programs or tap their input. There is no right the
+// user could give, hence no dialog either. AXIsProcessTrusted() answers no as well. The answer is
+// narrower than what listening can do: on X11 CGEventSourceKeyState() sees the whole keyboard.
+bool CGPreflightPostEventAccess(void)
+{
+	return false;
+}
+
+bool CGRequestPostEventAccess(void)
+{
+	return false;
+}
+
+bool CGPreflightListenEventAccess(void)
+{
+	return false;
+}
+
+bool CGRequestListenEventAccess(void)
+{
+	return false;
+}

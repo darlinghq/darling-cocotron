@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-or-later
 //
 // NSManagedObjectContext mergeChangesFromContextDidSaveNotification:, from the documented
 // contract (the public NSManagedObjectContext.h and the page

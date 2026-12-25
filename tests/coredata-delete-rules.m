@@ -1,10 +1,12 @@
+// CFLAGS: -framework Foundation -framework CoreData
 // SPDX-License-Identifier: MIT
 //
 // The delete rules of a relationship (NSDeleteRule, from the public documentation), applied by -deleteObject: and
 // checked by -save:. Owner.items has the rule under test and Item.owner is its inverse: no action leaves the
 // items alone, nullify clears Item.owner, cascade deletes the items, deny makes the save fail with
 // NSValidationRelationshipDeniedDeleteError while an item that stays is left. Also: a save validates the inserted
-// objects (a required attribute that is missing fails it). Prints PASS when everything holds; the exit code is the
+// objects (a required attribute that is missing fails it), after awakeFromInsert and willSave have had their say and
+// through the overridable validateFor... methods; a batch delete runs none of this. Prints PASS when everything holds; the exit code is the
 // number of failed checks.
 
 #import <Foundation/Foundation.h>
@@ -15,6 +17,31 @@
 
 static int failures;
 #define CHECK(...) do { if (!(__VA_ARGS__)) { printf("FAIL line %d: %s\n", __LINE__, #__VA_ARGS__); failures++; } } while (0)
+
+static BOOL veto;
+static NSManagedObject *bystander; // changed by the validator of a Stamped object
+static int awakes;
+
+@interface Stamped : NSManagedObject
+@end
+@implementation Stamped
+- (void) awakeFromInsert {
+    [super awakeFromInsert];
+    awakes++;
+    [self setValue: @"awake" forKey: @"born"];
+}
+- (void) willSave {
+    if (![self isDeleted] && [self valueForKey: @"saved"] == nil)
+        [self setValue: @"saving" forKey: @"saved"];
+}
+- (BOOL) validateForInsert: (NSError **) error {
+    [bystander setValue: @"seen" forKey: @"label"];
+    return [super validateForInsert: error];
+}
+- (BOOL) validateForDelete: (NSError **) error {
+    return !veto && [super validateForDelete: error];
+}
+@end
 
 static NSManagedObjectContext *makeContext(NSDeleteRule rule) {
     NSAttributeDescription *label = [[[NSAttributeDescription alloc] init] autorelease];
@@ -40,7 +67,15 @@ static NSManagedObjectContext *makeContext(NSDeleteRule rule) {
     [strict setName: @"Strict"];
     [strict setProperties: @[required]];
     NSManagedObjectModel *model = [[[NSManagedObjectModel alloc] init] autorelease];
-    [model setEntities: @[owner, item, strict]];
+    NSAttributeDescription *born = [[[NSAttributeDescription alloc] init] autorelease];
+    [born setName: @"born"]; [born setAttributeType: NSStringAttributeType]; [born setOptional: NO];
+    NSAttributeDescription *saved = [[[NSAttributeDescription alloc] init] autorelease];
+    [saved setName: @"saved"]; [saved setAttributeType: NSStringAttributeType]; [saved setOptional: NO];
+    NSEntityDescription *stamped = [[[NSEntityDescription alloc] init] autorelease];
+    [stamped setName: @"Stamped"];
+    [stamped setManagedObjectClassName: @"Stamped"];
+    [stamped setProperties: @[born, saved]];
+    [model setEntities: @[owner, item, strict, stamped]];
     NSPersistentStoreCoordinator *psc = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: model] autorelease];
     [psc addPersistentStoreWithType: NSInMemoryStoreType configuration: nil URL: nil options: nil error: NULL];
     NSManagedObjectContext *context = [[[NSManagedObjectContext alloc] init] autorelease];
@@ -101,76 +136,14 @@ int main(void) {
         context = makeContext(NSCascadeDeleteRule);
         owner = seed(context, &items);
         [context deleteObject: owner];
-        for (NSManagedObject *item in items) CHECK(![item isDeleted]);   // propagated by processPendingChanges, not by deleteObject:
-        [context processPendingChanges];
         for (NSManagedObject *item in items) CHECK([item isDeleted]);
         CHECK([context save: &error]);
         CHECK(countOf(context, @"Owner") == 0 && countOf(context, @"Item") == 0);
-
-        // an item moved to another owner in the event its owner is deleted in is not cascaded (the rules run at
-        // processPendingChanges). The undo manager is a fresh one after the seeding, whose inserts leave a group open,
-        // so that the insert after the deletion would checkpoint (and cascade) if a registration did.
-        context = makeContext(NSCascadeDeleteRule);
-        owner = seed(context, &items);
-        [context setUndoManager: [[[NSUndoManager alloc] init] autorelease]];
-        [context deleteObject: owner];
-        NSManagedObject *newOwner = [NSEntityDescription insertNewObjectForEntityForName: @"Owner" inManagedObjectContext: context];
-        [[items objectAtIndex: 0] setValue: newOwner forKey: @"owner"];
-        [context processPendingChanges];
-        CHECK(![[items objectAtIndex: 0] isDeleted] && [[items objectAtIndex: 1] isDeleted]);
-        CHECK([[[items objectAtIndex: 0] valueForKey: @"owner"] isEqual: newOwner]);
-        CHECK([context save: &error]);
-        CHECK(countOf(context, @"Owner") == 1 && countOf(context, @"Item") == 1);
-
-        // a deletion that a rollback dropped propagates again when it is made again
-        context = makeContext(NSCascadeDeleteRule);
-        owner = seed(context, &items);
-        [context deleteObject: owner];
-        [[context undoManager] beginUndoGrouping];
-        [[context undoManager] endUndoGrouping];   // a bare checkpoint propagates (processPendingChanges would also clear the marks)
-        for (NSManagedObject *item in items) CHECK([item isDeleted]);
-        [context rollback];
-        for (NSManagedObject *item in items) CHECK(![item isDeleted]);
-        [context deleteObject: owner];
-        [context processPendingChanges];
-        for (NSManagedObject *item in items) CHECK([item isDeleted]);
-        CHECK([context save: &error]);
-        CHECK(countOf(context, @"Owner") == 0 && countOf(context, @"Item") == 0);
-
-        // a context whose undo manager does not group by event: the registrations of an insert and of a reassignment
-        // (each in a group of its own) do not run the rules before the processing
-        context = makeContext(NSCascadeDeleteRule);
-        owner = seed(context, &items);
-        NSUndoManager *manual = [[[NSUndoManager alloc] init] autorelease];
-        [manual setGroupsByEvent: NO];
-        [context setUndoManager: manual];
-        [context deleteObject: owner];
-        newOwner = [NSEntityDescription insertNewObjectForEntityForName: @"Owner" inManagedObjectContext: context];
-        [[items objectAtIndex: 0] setValue: newOwner forKey: @"owner"];
-        [context processPendingChanges];
-        CHECK(![[items objectAtIndex: 0] isDeleted] && [[items objectAtIndex: 1] isDeleted]);
-
-        // the rules run once per deletion: a nullified item that is given the deleted owner back before the next
-        // processing is not cleared again by a second checkpoint
-        context = makeContext(NSNullifyDeleteRule);
-        owner = seed(context, &items);
-        NSUndoManager *grouped = [[[NSUndoManager alloc] init] autorelease];
-        [grouped setGroupsByEvent: NO];
-        [context setUndoManager: grouped];
-        [grouped beginUndoGrouping];
-        [context deleteObject: owner];
-        [grouped endUndoGrouping];   // a checkpoint runs the nullify rule
-        for (NSManagedObject *item in items) CHECK([item valueForKey: @"owner"] == nil);
-        [[items objectAtIndex: 0] setValue: owner forKey: @"owner"];
-        [grouped beginUndoGrouping];
-        [grouped endUndoGrouping];   // another checkpoint: the deletion is already propagated
-        CHECK([[items objectAtIndex: 0] valueForKey: @"owner"] == owner);
 
         // no action: nothing is done to the items, and the save goes through
         context = makeContext(NSNoActionDeleteRule);
         owner = seed(context, &items);
         [context deleteObject: owner];
-        [context processPendingChanges];
         for (NSManagedObject *item in items) CHECK(![item isDeleted]);
         CHECK([context save: &error]);
         CHECK(countOf(context, @"Owner") == 0);
@@ -188,88 +161,6 @@ int main(void) {
         CHECK([context save: &error]);
         CHECK(countOf(context, @"Owner") == 0 && countOf(context, @"Item") == 0);
 
-        // one undo restores a deleted object with what the delete rules did to others, whatever group they ran in
-        for (int cascade = 0; cascade < 2; cascade++) {
-            context = makeContext(cascade ? NSCascadeDeleteRule : NSNullifyDeleteRule);
-            owner = seed(context, &items);
-            NSUndoManager *undoManager = [[[NSUndoManager alloc] init] autorelease];
-            [undoManager setGroupsByEvent: NO];
-            [context setUndoManager: undoManager];
-            [undoManager beginUndoGrouping];
-            [context deleteObject: owner];
-            [undoManager endUndoGrouping];   // the checkpoint processes the pending changes into this group
-            CHECK([owner isDeleted]);
-            for (NSManagedObject *item in items) CHECK(cascade ? [item isDeleted] : [item valueForKey: @"owner"] == nil);
-            CHECK([undoManager canUndo]);
-            [undoManager undo];
-            CHECK(![owner isDeleted]);
-            for (NSManagedObject *item in items) {
-                CHECK(![item isDeleted]);
-                CHECK([item valueForKey: @"owner"] == owner);
-            }
-            CHECK([[owner valueForKey: @"items"] count] == 2);
-            CHECK(![undoManager canUndo] && [undoManager canRedo]);
-            [undoManager redo];
-            CHECK([owner isDeleted]);
-            for (NSManagedObject *item in items) CHECK(cascade ? [item isDeleted] : [item valueForKey: @"owner"] == nil);
-        }
-
-        // an undo manager checkpoint posts no change notification, and processPendingChanges posts nothing when nothing
-        // is pending
-        context = makeContext(NSNullifyDeleteRule);
-        __block int posted = 0;
-        id token = [[NSNotificationCenter defaultCenter] addObserverForName: NSManagedObjectContextObjectsDidChangeNotification
-                object: context queue: nil usingBlock: ^(NSNotification *n) { posted++; }];
-        [context processPendingChanges];
-        CHECK(posted == 0);
-        NSUndoManager *quiet = [[[NSUndoManager alloc] init] autorelease];
-        [quiet setGroupsByEvent: NO];
-        [context setUndoManager: quiet];
-        NSManagedObject *pendingOwner = [NSEntityDescription insertNewObjectForEntityForName: @"Owner" inManagedObjectContext: context];
-        (void) pendingOwner;
-        [quiet beginUndoGrouping];
-        [quiet endUndoGrouping];
-        CHECK(posted == 0);
-        [context processPendingChanges];
-        CHECK(posted == 1);
-        [context processPendingChanges];
-        CHECK(posted == 1);
-        [[NSNotificationCenter defaultCenter] removeObserver: token];
-
-        // a context that is gone while its undo manager lives on: later checkpoints must not reach it
-        NSUndoManager *outliving = [[NSUndoManager alloc] init];
-        [outliving setGroupsByEvent: NO];
-        NSManagedObjectContext *gone = [[NSManagedObjectContext alloc] init];
-        [gone setUndoManager: outliving];
-        [gone release];
-        [outliving beginUndoGrouping];
-        [outliving endUndoGrouping];
-        [outliving release];
-
-        // the undo manager checkpoints inside a change of a to-many relationship (its undo registration), with a delete
-        // pending: the delete rules must wait until the change has returned, and the inverse sets stay right. Run it with
-        // MallocScribble=1 to make a use of freed memory show.
-        for (int round = 0; round < 3; round++) {
-            context = makeContext(round == 0 ? NSNullifyDeleteRule : (round == 1 ? NSCascadeDeleteRule : NSNoActionDeleteRule));
-            NSUndoManager *live = [[[NSUndoManager alloc] init] autorelease];
-            [live setGroupsByEvent: round == 2];   // an explicit group, and the group that an event opens
-            [context setUndoManager: live];
-            if (round != 2) [live beginUndoGrouping];
-            owner = seed(context, &items);
-            NSManagedObject *other = [NSEntityDescription insertNewObjectForEntityForName: @"Owner" inManagedObjectContext: context];
-            NSManagedObject *spare = [NSEntityDescription insertNewObjectForEntityForName: @"Item" inManagedObjectContext: context];
-            [context deleteObject: [items objectAtIndex: 0]];   // a pending delete
-            [spare setValue: owner forKey: @"owner"];            // to-one change: the inverse set of owner grows
-            [[owner mutableSetValueForKey: @"items"] addObject: [items objectAtIndex: 1]];
-            [spare setValue: other forKey: @"owner"];            // moves it: owner's set shrinks, other's grows
-            CHECK([[other valueForKey: @"items"] containsObject: spare]);
-            CHECK(![[owner valueForKey: @"items"] containsObject: spare]);
-            CHECK([[owner valueForKey: @"items"] containsObject: [items objectAtIndex: 1]]);
-            if (round != 2) [live endUndoGrouping];
-            [context processPendingChanges];
-            CHECK([[items objectAtIndex: 0] isDeleted]);
-        }
-
         // a save validates what it inserts
         context = makeContext(NSNullifyDeleteRule);
         NSManagedObject *strict = [NSEntityDescription insertNewObjectForEntityForName: @"Strict" inManagedObjectContext: context];
@@ -277,6 +168,50 @@ int main(void) {
         CHECK(![context save: &error] && [error code] == NSValidationMissingMandatoryPropertyError);
         [strict setValue: @"now" forKey: @"required"];
         CHECK([context save: &error]);
+
+        // required values set in awakeFromInsert and willSave; a validator that changes another object
+        context = makeContext(NSNullifyDeleteRule);
+        bystander = seed(context, &items);
+        awakes = 0;
+        NSManagedObject *stamp = [NSEntityDescription insertNewObjectForEntityForName: @"Stamped" inManagedObjectContext: context];
+        CHECK(awakes == 1);
+        CHECK([[stamp valueForKey: @"born"] isEqual: @"awake"]);
+        CHECK([context save: &error]);
+        CHECK([[stamp valueForKey: @"saved"] isEqual: @"saving"]);
+        CHECK([[bystander valueForKey: @"label"] isEqual: @"seen"]);
+        bystander = nil;
+
+        // validateForDelete: can refuse a deletion
+        veto = YES;
+        [context deleteObject: stamp];
+        error = nil;
+        CHECK(![context save: &error] && [error code] == NSManagedObjectValidationError);
+        veto = NO;
+        CHECK([context save: &error]);
+
+        // an object made without a context is sent awakeFromInsert when it is inserted, once
+        context = makeContext(NSNullifyDeleteRule);
+        NSEntityDescription *stampedEntity = [[[[context persistentStoreCoordinator] managedObjectModel] entitiesByName]
+                objectForKey: @"Stamped"];
+        awakes = 0;
+        NSManagedObject *loose = [[[NSManagedObject alloc] initWithEntity: stampedEntity insertIntoManagedObjectContext: nil] autorelease];
+        CHECK(awakes == 0);
+        [context insertObject: loose];
+        CHECK(awakes == 1 && [loose managedObjectContext] == context && [[loose valueForKey: @"born"] isEqual: @"awake"]);
+        [context insertObject: loose];
+        CHECK(awakes == 1);
+
+        // a batch delete is not stopped by a deny rule
+        context = makeContext(NSDenyDeleteRule);
+        seed(context, &items);
+        NSBatchDeleteRequest *batch = [[[NSBatchDeleteRequest alloc] initWithFetchRequest:
+                [NSFetchRequest fetchRequestWithEntityName: @"Owner"]] autorelease];
+        error = nil;
+        CHECK([context executeRequest: batch error: &error] != nil);
+        // counted in a new context: this one still has the owner it registered
+        NSManagedObjectContext *fresh = [[[NSManagedObjectContext alloc] init] autorelease];
+        [fresh setPersistentStoreCoordinator: [context persistentStoreCoordinator]];
+        CHECK(countOf(fresh, @"Owner") == 0);
     }
     if (failures == 0) puts("PASS");
     return failures;

@@ -14,67 +14,65 @@
         NSExpression, NSProgress, NSStagedMigrationManager, NSMigrationStage, NSManagedObjectModelReference,
         NSAsynchronousFetchRequest, NSRelationshipDescription, NSPersistentStoreDescription, NSBundle;
 
-// MARK: expression and composite attribute descriptions
+// MARK: composite and derived attribute descriptions
 
-@interface NSExpressionDescription : NSPropertyDescription
-@property(nonatomic, copy) NSExpression *expression;
-@property(nonatomic) NSAttributeType expressionResultType;
-@end
-
-@interface NSCompositeAttributeDescription : NSAttributeDescription
+@interface NSCompositeAttributeDescription : NSAttributeDescription {
+    NSArray *_elements;
+}
 @property(nonatomic, copy) NSArray *elements;
 @end
 
-@interface NSDerivedAttributeDescription : NSAttributeDescription
+@interface NSDerivedAttributeDescription : NSAttributeDescription {
+    NSExpression *_derivationExpression;
+}
 @property(nonatomic, copy) NSExpression *derivationExpression;
 @end
 
 // MARK: requests and results
 
-@interface NSPersistentStoreAsynchronousResult : NSPersistentStoreResult
+@interface NSPersistentStoreAsynchronousResult : NSPersistentStoreResult {
+    NSManagedObjectContext *_managedObjectContext;
+    NSError *_operationError;
+    NSProgress *_progress;
+}
 @property(nonatomic, readonly, retain) NSManagedObjectContext *managedObjectContext;
 @property(nonatomic, readonly, copy) NSError *operationError;
 @property(nonatomic, readonly, retain) NSProgress *progress;
 - (void) cancel;
 @end
 
-@interface NSAsynchronousFetchResult : NSPersistentStoreAsynchronousResult
+@interface NSAsynchronousFetchResult : NSPersistentStoreAsynchronousResult {
+    NSAsynchronousFetchRequest *_fetchRequest;
+    NSArray *_finalResult;
+}
 @property(nonatomic, readonly, retain) NSAsynchronousFetchRequest *fetchRequest;
 @property(nonatomic, readonly, copy) NSArray *finalResult;
 @end
 
-@interface NSAsynchronousFetchRequest : NSPersistentStoreRequest
+@interface NSAsynchronousFetchRequest : NSPersistentStoreRequest {
+    NSFetchRequest *_fetchRequest;
+#if __BLOCKS__
+    void (^_completionBlock)(NSAsynchronousFetchResult *);
+#endif
+    NSInteger _estimatedResultCount;
+}
+#if __BLOCKS__
 - (instancetype) initWithFetchRequest: (NSFetchRequest *) request
                       completionBlock: (void (^)(NSAsynchronousFetchResult *)) blk;
+#endif
 @property(nonatomic, readonly, retain) NSFetchRequest *fetchRequest;
+#if __BLOCKS__
 @property(nonatomic, readonly, copy) void (^completionBlock)(NSAsynchronousFetchResult *);
+#endif
 @property(nonatomic) NSInteger estimatedResultCount;
 @end
 
-typedef NS_ENUM(NSUInteger, NSBatchInsertRequestResultType) {
-    NSBatchInsertRequestResultTypeStatusOnly = 0,
-    NSBatchInsertRequestResultTypeObjectIDs = 1,
-    NSBatchInsertRequestResultTypeCount = 2
-};
-
-@interface NSBatchInsertRequest : NSPersistentStoreRequest
-+ (instancetype) batchInsertRequestWithEntityName: (NSString *) entityName objects: (NSArray *) dictionaries;
-- (instancetype) initWithEntityName: (NSString *) entityName objects: (NSArray *) dictionaries;
-- (instancetype) initWithEntity: (NSEntityDescription *) entity objects: (NSArray *) dictionaries;
-@property(nonatomic, readonly, copy) NSString *entityName;
-@property(nonatomic, readonly, retain) NSEntityDescription *entity;
-@property(nonatomic, copy) NSArray *objectsToInsert;
-@property(nonatomic) NSBatchInsertRequestResultType resultType;
-@property(nonatomic, copy) BOOL (^dictionaryHandler)(NSMutableDictionary *);
-@property(nonatomic, copy) BOOL (^managedObjectHandler)(NSManagedObject *);
-@end
-
-@interface NSBatchInsertResult : NSPersistentStoreResult
-@property(nonatomic, readonly, retain) id result;
-@property(nonatomic, readonly) NSBatchInsertRequestResultType resultType;
-@end
-
-@interface NSSaveChangesRequest : NSPersistentStoreRequest
+@interface NSSaveChangesRequest : NSPersistentStoreRequest {
+    NSSet *_insertedObjects;
+    NSSet *_updatedObjects;
+    NSSet *_deletedObjects;
+    NSSet *_lockedObjects;
+}
 - (instancetype) initWithInsertedObjects: (NSSet *) insertedObjects
                           updatedObjects: (NSSet *) updatedObjects
                           deletedObjects: (NSSet *) deletedObjects
@@ -128,12 +126,19 @@ typedef NS_ENUM(NSInteger, NSPersistentHistoryResultType) {
     NSPersistentHistoryResultTypeTransactionsAndChanges = 5
 };
 
-@interface NSPersistentHistoryResult : NSPersistentStoreResult
+@interface NSPersistentHistoryResult : NSPersistentStoreResult {
+    id _result;
+    NSPersistentHistoryResultType _resultType;
+}
 @property(nonatomic, readonly, retain) id result;
 @property(nonatomic, readonly) NSPersistentHistoryResultType resultType;
 @end
 
-@interface NSPersistentHistoryChangeRequest : NSPersistentStoreRequest
+@interface NSPersistentHistoryChangeRequest : NSPersistentStoreRequest {
+    NSPersistentHistoryResultType _resultType;
+    NSPersistentHistoryToken *_token;
+    NSDate *_date;
+}
 + (instancetype) fetchHistoryAfterDate: (NSDate *) date;
 + (instancetype) fetchHistoryAfterToken: (NSPersistentHistoryToken *) token;
 + (instancetype) fetchHistoryAfterTransaction: (NSPersistentHistoryTransaction *) transaction;
@@ -143,13 +148,15 @@ typedef NS_ENUM(NSInteger, NSPersistentHistoryResultType) {
 @property(nonatomic, readonly, copy) NSPersistentHistoryToken *token;
 @end
 
-@interface NSQueryGenerationToken : NSObject <NSCopying, NSSecureCoding>
-+ (NSQueryGenerationToken *) currentQueryGenerationToken;
-@end
-
 // MARK: constraints
 
-@interface NSConstraintConflict : NSObject
+@interface NSConstraintConflict : NSObject {
+    NSArray *_constraint;
+    NSManagedObject *_databaseObject;
+    NSDictionary *_databaseSnapshot;
+    NSArray *_conflictingObjects;
+    NSArray *_conflictingSnapshots;
+}
 - (instancetype) initWithConstraint: (NSArray *) contraint databaseObject: (NSManagedObject *) databaseObject
                    databaseSnapshot: (NSDictionary *) databaseSnapshot conflictingObjects: (NSArray *) conflictingObjects
                  conflictingSnapshots: (NSArray *) conflictingSnapshots;
@@ -178,7 +185,6 @@ extern NSString *const NSPersistentStoreDidImportUbiquitousContentChangesNotific
 extern NSString *const NSPersistentStoreUbiquitousContainerIdentifierKey;
 extern NSString *const NSPersistentStoreUbiquitousContentNameKey;
 extern NSString *const NSPersistentStoreUbiquitousContentURLKey;
-extern NSString *const NSPersistentStoreConnectionPoolMaxSizeKey;
 extern NSString *const NSPersistentStoreStagedMigrationManagerOptionKey;
 extern NSString *const NSPersistentStoreServiceConfigurationOptionKey;
 extern NSString *const NSPersistentStoreMirroringDelegateOptionKey;
@@ -192,11 +198,9 @@ extern NSString *const NSPersistentHistoryAllowPartialHistoryMigration;
 extern NSString *const NSPersistentHistoryUseContextObjectsForDeletes;
 extern NSString *const NSAutomaticMigrationUseDocumentDestinationOption;
 extern NSString *const NSIgnorePersistentStoreVersioningOption;
-extern NSString *const NSStoreModelVersionIdentifiersKey;
 extern NSString *const NSEntityRenamingShouldRebaseKey;
 extern NSString *const NSSQLiteAnalyzeOption;
 extern NSString *const NSSQLitePersistWALOption;
-extern NSString *const NSSQLiteErrorDomain;
 extern NSString *const NSXPCStoreType;
 extern NSString *const NSManagedObjectContextWillSaveFromPersistentDocumentNotification;
 extern NSString *const NSManagedObjectContextDidSaveFromPersistentDocumentNotification;

@@ -209,6 +209,7 @@ static NSTabViewType NSTabViewTypeForPositionAndBorder(NSTabViewType current, NS
     }
     _controlSize = controlSize;
     [self setNeedsDisplay: YES];
+    [self invalidateIntrinsicContentSize]; // the alignment insets follow the type and size
 }
 
 - (NSSize) minimumSize {
@@ -310,6 +311,26 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
     return YES;
 }
 
+// QUIRK: the alignment rectangle is what the view draws, not its frame, so a tab view's frame is larger than the size its
+// constraints give (VLC 3.0 Open.xib: frame 576x278, height constraint 262). By type and control size (regular, small,
+// mini); large has none. Not affected by frame size, drawsBackground or tabViewBorderType. Mac probe P9, black-box on
+// macOS 26.1. Test: appkit-tabview-alignment-insets.
+- (NSEdgeInsets) alignmentRectInsets {
+    // top, left, bottom, right
+    static const CGFloat insets[5][3][4] = {
+        {{6, 7, 10, 7}, {3, 7, 10, 7}, {2, 7, 10, 7}}, // top tabs
+        {{4, 5, 10, 7}, {4, 3, 10, 7}, {4, 2, 10, 7}}, // left tabs
+        {{4, 7, 6, 7}, {4, 7, 5, 7}, {4, 7, 2, 7}},    // bottom tabs
+        {{4, 7, 10, 6}, {4, 7, 10, 5}, {4, 7, 10, 2}}, // right tabs
+        {{2, 4, 4, 4}, {2, 3, 4, 3}, {2, 3, 4, 3}},    // no tabs, bezel
+    };
+
+    if ((NSUInteger) _type >= 5 || (NSUInteger) _controlSize >= 3)
+        return NSEdgeInsetsMake(0, 0, 0, 0);
+    const CGFloat *i = insets[_type][_controlSize];
+    return NSEdgeInsetsMake(i[0], i[1], i[2], i[3]);
+}
+
 - (NSRect) contentRect {
     NSTabViewMargins m = NSTabViewContentMargins(_type, _controlSize);
     NSRect bounds = [self bounds];
@@ -382,12 +403,14 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
     _position = NSTabViewDefaultPosition(type);
     NS_EXTRA(NSTabView, self)->_borderType = NSTabViewDefaultBorderType(type);
     [self setNeedsDisplay: YES];
+    [self invalidateIntrinsicContentSize]; // the alignment insets follow the type and size
 }
 
 - (void) setTabPosition: (NSTabPosition) position {
     _position = position;
     _type = NSTabViewTypeForPositionAndBorder(_type, position, NS_EXTRA(NSTabView, self)->_borderType);
     [self setNeedsDisplay: YES];
+    [self invalidateIntrinsicContentSize]; // the alignment insets follow the type and size
 }
 
 - (void) setTabViewBorderType: (NSTabViewBorderType) borderType {
@@ -395,6 +418,7 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
     if (_position == NSTabPositionNone)
         _type = NSTabViewTypeForPositionAndBorder(_type, _position, borderType);
     [self setNeedsDisplay: YES];
+    [self invalidateIntrinsicContentSize]; // the alignment insets follow the type and size
 }
 
 - (void) setDrawsBackground: (BOOL) flag {

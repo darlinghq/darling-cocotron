@@ -53,10 +53,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSArray *) properties;
 - (NSArray *) subentities;
 - (NSDictionary *) userInfo;
-// The indexes of a compiled model, as NSFetchIndexDescriptions; they are recorded, not used by the stores.
+
+// The indexes of the entity, as NSFetchIndexDescriptions; they are recorded, the stores do not use them.
 - (NSArray *) indexes;
 - (void) setIndexes: (NSArray *) value;
 
+- (NSData *) versionHash;
+- (NSString *) versionHashModifier;
+- (void) setVersionHashModifier: (NSString *) modifier;
 - (void) setName: (NSString *) value;
 - (void) setAbstract: (BOOL) value;
 - (void) setManagedObjectClassName: (NSString *) value;

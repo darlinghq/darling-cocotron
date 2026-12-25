@@ -14,7 +14,10 @@
 
 // MARK: migration
 
-@interface NSManagedObjectModelReference : NSObject
+@interface NSManagedObjectModelReference : NSObject {
+    NSManagedObjectModel *_resolvedModel;
+    NSString *_versionChecksum;
+}
 - (instancetype) initWithModel: (NSManagedObjectModel *) model versionChecksum: (NSString *) versionChecksum;
 - (instancetype) initWithFileURL: (NSURL *) fileURL versionChecksum: (NSString *) versionChecksum;
 - (instancetype) initWithName: (NSString *) modelName inBundle: (NSBundle *) bundle versionChecksum: (NSString *) versionChecksum;
@@ -22,32 +25,58 @@
 @property(nonatomic, readonly, copy) NSString *versionChecksum;
 @end
 
-@interface NSMigrationStage : NSObject
+@interface NSMigrationStage : NSObject {
+    NSString *_label;
+}
 @property(nonatomic, copy) NSString *label;
 @end
 
-@interface NSLightweightMigrationStage : NSMigrationStage
+@interface NSLightweightMigrationStage : NSMigrationStage {
+    NSArray *_versionChecksums;
+}
 - (instancetype) initWithVersionChecksums: (NSArray *) versionChecksums NS_REFINED_FOR_SWIFT;
 @property(nonatomic, readonly, copy) NSArray *versionChecksums;
 @end
 
-@interface NSCustomMigrationStage : NSMigrationStage
+@interface NSCustomMigrationStage : NSMigrationStage {
+    NSManagedObjectModelReference *_currentModel;
+    NSManagedObjectModelReference *_nextModel;
+#if __BLOCKS__
+    BOOL (^_willMigrateHandler)(NSStagedMigrationManager *, NSCustomMigrationStage *, NSError **);
+    BOOL (^_didMigrateHandler)(NSStagedMigrationManager *, NSCustomMigrationStage *, NSError **);
+#endif
+}
 - (instancetype) initMigratingFromModel: (NSManagedObjectModelReference *) currentModel
                                 toModel: (NSManagedObjectModelReference *) nextModel;
 @property(nonatomic, readonly, retain) NSManagedObjectModelReference *currentModel;
 @property(nonatomic, readonly, retain) NSManagedObjectModelReference *nextModel;
+#if __BLOCKS__
 @property(nonatomic, copy) BOOL (^willMigrateHandler)(NSStagedMigrationManager *, NSCustomMigrationStage *, NSError **) NS_REFINED_FOR_SWIFT;
 @property(nonatomic, copy) BOOL (^didMigrateHandler)(NSStagedMigrationManager *, NSCustomMigrationStage *, NSError **) NS_REFINED_FOR_SWIFT;
+#endif
 @end
 
-@interface NSStagedMigrationManager : NSObject
+@interface NSStagedMigrationManager : NSObject {
+    NSArray *_stages;
+    NSPersistentContainer *_container;
+}
 - (instancetype) initWithMigrationStages: (NSArray *) stages NS_REFINED_FOR_SWIFT;
 @property(nonatomic, readonly, copy) NSArray *stages;
 @property(nonatomic, readonly, retain) NSPersistentContainer *container;
 @end
 
-@interface NSMigrationManager : NSObject
-- (instancetype) initWithSourceModel: (NSManagedObjectModel *) sourceModel destinationModel: (NSManagedObjectModel *) destinationModel;
+@interface NSMigrationManager : NSObject {
+    NSMappingModel *_mappingModel;
+    NSManagedObjectModel *_sourceModel;
+    NSManagedObjectModel *_destinationModel;
+    NSManagedObjectContext *_sourceContext;
+    NSManagedObjectContext *_destinationContext;
+    NSDictionary *_userInfo;
+    float _migrationProgress;
+    BOOL _usesStoreSpecificMigrationManager;
+}
+- (nonnull instancetype) initWithSourceModel: (nonnull NSManagedObjectModel *) sourceModel
+                             destinationModel: (nonnull NSManagedObjectModel *) destinationModel;
 - (BOOL) migrateStoreFromURL: (NSURL *) sourceURL type: (NSString *) sStoreType options: (NSDictionary *) sOptions
             withMappingModel: (NSMappingModel *) mappings toDestinationURL: (NSURL *) dURL
              destinationType: (NSString *) dStoreType destinationOptions: (NSDictionary *) dOptions error: (NSError **) error;
@@ -77,7 +106,11 @@
 
 // MARK: incremental stores (a subclass supplies the store; this class has none)
 
-@interface NSIncrementalStoreNode : NSObject
+@interface NSIncrementalStoreNode : NSObject {
+    NSManagedObjectID *_objectID;
+    uint64_t _version;
+    NSDictionary *_values;
+}
 - (instancetype) initWithObjectID: (NSManagedObjectID *) objectID withValues: (NSDictionary *) values version: (uint64_t) version;
 - (void) updateWithValues: (NSDictionary *) values version: (uint64_t) version;
 @property(nonatomic, readonly, retain) NSManagedObjectID *objectID;
@@ -99,7 +132,10 @@
 
 // MARK: CloudKit and Spotlight (no service behind them: they fail or answer nil)
 
-@interface NSPersistentCloudKitContainerOptions : NSObject
+@interface NSPersistentCloudKitContainerOptions : NSObject {
+    NSString *_containerIdentifier;
+    NSInteger _databaseScope;
+}
 - (instancetype) initWithContainerIdentifier: (NSString *) containerIdentifier;
 @property(nonatomic, readonly, copy) NSString *containerIdentifier;
 @property(nonatomic) NSInteger databaseScope;
@@ -120,7 +156,9 @@
 @property(nonatomic, readonly) NSInteger resultType;
 @end
 
-@interface NSPersistentCloudKitContainerEventRequest : NSPersistentStoreRequest
+@interface NSPersistentCloudKitContainerEventRequest : NSPersistentStoreRequest {
+    NSInteger _resultType;
+}
 + (instancetype) fetchEventsAfterDate: (NSDate *) date;
 + (instancetype) fetchEventsMatchingFetchRequest: (NSFetchRequest *) fetchRequest;
 @property(nonatomic) NSInteger resultType;

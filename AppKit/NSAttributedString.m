@@ -29,6 +29,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTextAttachment.h>
 #include <dispatch/dispatch.h>
 #include <pthread.h>
+#include "darling-ustring.h"
 
 // Exported by AppKit; UIFoundation defines the other attribute and document
 // keys.
@@ -88,7 +89,7 @@ static NSString *decodeEntity(NSString *name)
         return stringWithCodePoint(cp);
     }
     return [name isEqual: @"amp"] ? @"&" : [name isEqual: @"lt"] ? @"<" : [name isEqual: @"gt"] ? @">"
-        : [name isEqual: @"quot"] ? @"\"" : [name isEqual: @"apos"] ? @"'" : [name isEqual: @"nbsp"] ? @"\u00A0" : nil;
+        : [name isEqual: @"quot"] ? @"\"" : [name isEqual: @"apos"] ? @"'" : [name isEqual: @"nbsp"] ? DARLING_USTR("\u00A0") : nil;
 }
 
 static BOOL isASCIILetter(unichar c)
@@ -176,7 +177,7 @@ static void writeLineBreak(HTMLTextWriter *w)
 
 static void writeListMarker(HTMLTextWriter *w)
 {
-    NSString *marker = @"\t\u2022\t";
+    NSString *marker = DARLING_USTR("\t\u2022\t");
     if (w->lists > 0 && w->lists <= HTMLTextMaxListDepth && w->items[w->lists - 1] >= 0)
         marker = [NSString stringWithFormat: @"\t%ld.\t", ++w->items[w->lists - 1]];
     writeRaw(w, marker);
@@ -309,6 +310,21 @@ static NSString *HTMLToPlainText(NSString *html)
 
     return [[[self alloc] initWithString: string
                               attributes: attributes] autorelease];
+}
+
++ (NSAttributedString *) attributedStringWithAttachment: (NSTextAttachment *) attachment
+                                             attributes: (NSDictionary *) attributes
+{
+    unichar unicode = NSAttachmentCharacter;
+    NSString *string = [NSString stringWithCharacters: &unicode length: 1];
+    NSMutableDictionary *all = [NSMutableDictionary dictionaryWithDictionary: attributes];
+    [all setObject: attachment forKey: NSAttachmentAttributeName];
+
+    return [[[self alloc] initWithString: string attributes: all] autorelease];
+}
+
+- (BOOL) prefersRTFDInRange: (NSRange) range {
+    return [self containsAttachmentsInRange: range];
 }
 
 - initWithData: (NSData *) data
@@ -1070,6 +1086,34 @@ static BOOL paragraphContainsTextList(NSArray *lists, NSTextList *list) {
 + (NSArray *) readableTypesForPasteboard: (NSPasteboard *) pasteboard {
     return [NSArray arrayWithObjects: NSPasteboardTypeRTFD, NSPasteboardTypeRTF,
                                       NSPasteboardTypeString, nil];
+}
+
+@end
+
+@implementation NSMutableAttributedString (NSMutableAttributedString_AppKit)
+
+- (BOOL) readFromData: (NSData *) data
+              options: (NSDictionary *) options
+   documentAttributes: (NSDictionary **) attributes
+                error: (NSError **) error
+{
+    NSAttributedString *read = [[NSAttributedString alloc] initWithData: data
+                                                                options: options
+                                                     documentAttributes: attributes
+                                                                  error: error];
+    if (read == nil)
+        return NO;
+    [self setAttributedString: read];
+    [read release];
+    return YES;
+}
+
+- (BOOL) readFromFileURL: (NSURL *) url
+                 options: (NSDictionary *) options
+      documentAttributes: (NSDictionary **) attributes
+                   error: (NSError **) error
+{
+    return [self readFromURL: url options: options documentAttributes: attributes error: error];
 }
 
 @end

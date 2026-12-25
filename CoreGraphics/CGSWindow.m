@@ -18,6 +18,7 @@
 */
 #include <pthread.h>
 #import <CoreGraphics/CGSConnection.h>
+#import <CoreGraphics/CGSDrag.h>
 #import <CoreGraphics/CGSWindow.h>
 #include "CGSVirtualHID.h"
 #import <Foundation/NSRaise.h>
@@ -168,6 +169,10 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
 
 - (CGError) moveTo: (const CGPoint *) point {
     NSInvalidAbstractInvocation();
+}
+
+- (CGError) recordOrigin: (const CGPoint *) point {
+    return kCGErrorNotImplemented;
 }
 
 - (CGError) setRegion: (CGSRegionRef) region {
@@ -387,6 +392,10 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
     return kCGErrorNotImplemented;
 }
 
+- (CGError) setToplevelParentToWindowManagerWindow {
+    return kCGErrorNotImplemented;
+}
+
 - (CGSWindow *) toplevelParent {
     return nil;
 }
@@ -490,7 +499,8 @@ static CGContextRef createContents(size_t width, size_t height) {
             if (old != NULL) {
                 CGContextSetBlendMode(bigger, kCGBlendModeCopy);
                 // The origin of the bitmap is its bottom left corner: keep the top left
-                CGContextDrawImage(bigger, CGRectMake(0, height - CGImageGetHeight(old),
+                // size_t heights: as integers the difference wraps when the window shrinks
+                CGContextDrawImage(bigger, CGRectMake(0, (CGFloat) height - (CGFloat) CGImageGetHeight(old),
                         CGImageGetWidth(old), CGImageGetHeight(old)), old);
                 CGImageRelease(old);
             }
@@ -501,6 +511,10 @@ static CGContextRef createContents(size_t width, size_t height) {
     }
 }
 
+- (CGSize) contentsSizeForWindowSize: (CGSize) size {
+    return size;
+}
+
 - (CGError) drawImage: (CGImageRef) image atPoint: (CGPoint) origin {
     if (image == NULL)
         return kCGErrorIllegalArgument;
@@ -508,7 +522,8 @@ static CGContextRef createContents(size_t width, size_t height) {
     CGRect frame;
     if ([self getRect: &frame] != kCGSErrorSuccess)
         return kCGErrorFailure;
-    size_t width = (size_t) frame.size.width, height = (size_t) frame.size.height;
+    CGSize size = [self contentsSizeForWindowSize: frame.size];
+    size_t width = (size_t) size.width, height = (size_t) size.height;
     if (width < 1 || height < 1)
         return kCGErrorFailure;
 

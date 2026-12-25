@@ -12,6 +12,11 @@
 	"command,0x0076" = "paste:";				/* command-v */
 	"command,0x0061" = "selectAll:";				/* command-a */
 	"command,0x007a" = "undo:";				/* command-z */
+	/* The letter of a shifted key is the capital one. */
+	"command,shift,0x005a" = "redo:";			/* shift-command-z */
+	"command,shift,0x007a" = "redo:";
+	"control,shift,0x005a" = "redo:";
+	"control,shift,0x007a" = "redo:";
 
 	"0x0008" = "deleteBackward:";			/* (backspace? heh) */
 	"0x001B" = "cancelOperation:";			/* Escape */
@@ -31,43 +36,61 @@
 	"shift,keypad,0xF702" = "moveLeftAndModifySelection:";
 	"shift,keypad,0xF703" = "moveRightAndModifySelection:";
 
-	"command,keypad,0xF702" = "moveWordBackward:";
-	"command,keypad,0xF703" = "moveWordForward:";
-	"command,shift,keypad,0xF702" = "moveWordBackwardAndModifySelection:";
-	"command,shift,keypad,0xF703" = "moveWordForwardAndModifySelection:";
+	/* Arrows, deletion and paging send what macOS sends (observed on 26.7.3). */
+	"alt,keypad,0xF702" = "moveWordLeft:";
+	"alt,keypad,0xF703" = "moveWordRight:";
+	"shift,alt,keypad,0xF702" = "moveWordLeftAndModifySelection:";
+	"shift,alt,keypad,0xF703" = "moveWordRightAndModifySelection:";
+	"alt,keypad,0xF700" = ("moveBackward:", "moveToBeginningOfParagraph:");
+	"alt,keypad,0xF701" = ("moveForward:", "moveToEndOfParagraph:");
+	"shift,alt,keypad,0xF700" = "moveParagraphBackwardAndModifySelection:";
+	"shift,alt,keypad,0xF701" = "moveParagraphForwardAndModifySelection:";
 
-	"alt,keypad,0xF702" = "moveToBeginningOfLine:";
-	"alt,keypad,0xF703" = "moveToEndOfLine:";
-	"shift,alt,keypad,0xF702" = "moveToBeginningOfLineAndModifySelection:";
-	"shift,alt,keypad,0xF703" = "moveToEndOfLineAndModifySelection:";
+	"command,keypad,0xF702" = "moveToLeftEndOfLine:";
+	"command,keypad,0xF703" = "moveToRightEndOfLine:";
+	"command,shift,keypad,0xF702" = "moveToLeftEndOfLineAndModifySelection:";
+	"command,shift,keypad,0xF703" = "moveToRightEndOfLineAndModifySelection:";
+	"command,keypad,0xF700" = "moveToBeginningOfDocument:";
+	"command,keypad,0xF701" = "moveToEndOfDocument:";
+	"command,shift,keypad,0xF700" = "moveToBeginningOfDocumentAndModifySelection:";
+	"command,shift,keypad,0xF701" = "moveToEndOfDocumentAndModifySelection:";
 
 	/* i'm running out of keys on my keyboard! */
 	"keypad,0xF728" = "deleteForward:";			/* NSDeleteFunctionKey */
-	"command,keypad,0xF728" = "deleteWordForward:";
+	"shift,keypad,0xF728" = "deleteForward:";
+	"alt,keypad,0xF728" = "deleteWordForward:";
+	"shift,0x0008" = "deleteBackward:";
 	"alt,0x0008" = "deleteWordBackward:";			/* command + 0x0008 produces 0x007F */
-	"alt,shift,0x0008" = "deleteToBeginningOfLine:";
-	"alt,keypad,0xF728" = "deleteToEndOfLine:";
-	"command,0x0004" = "deleteToBeginningOfParagraph:";	/* control-d */
-	"command,shift,keypad,0xF728" = "deleteToEndOfParagraph:";
+	"alt,shift,0x0008" = "deleteWordBackward:";
+	"command,0x0008" = "deleteToBeginningOfLine:";
+	"command,shift,0x0008" = "deleteToBeginningOfLine:";
+	"command,0x007f" = "deleteToBeginningOfLine:";
+	"command,shift,0x007f" = "deleteToBeginningOfLine:";
 
-	"keypad,0xF729" = "moveToBeginningOfParagraph:";	/* NSHomeFunctionKey */
-	"shift,keypad,0xF729" = "moveParagraphBackwardAndModifySelection:";
-	"keypad,0xF72B" = "moveToEndOfParagraph:";			/* NSEndFunctionKey */
-	"shift,keypad,0xF72B" = "moveParagraphForwardAndModifySelection:";
+	"keypad,0xF729" = "scrollToBeginningOfDocument:";	/* NSHomeFunctionKey */
+	"shift,keypad,0xF729" = "moveToBeginningOfDocumentAndModifySelection:";
+	"keypad,0xF72B" = "scrollToEndOfDocument:";		/* NSEndFunctionKey */
+	"shift,keypad,0xF72B" = "moveToEndOfDocumentAndModifySelection:";
 
-	"keypad,0xF72C" = "pageUp:";			/* NSPageUpFunctionKey */
-	"keypad,0xF72D" = "pageDown:";			/* NSPageDownFunctionKey */
-	"command,keypad,0xF72C" = "scrollPageUp:";
-	"command,keypad,0xF72D" = "scrollPageDown:";
+	"keypad,0xF72C" = "scrollPageUp:";			/* NSPageUpFunctionKey */
+	"keypad,0xF72D" = "scrollPageDown:";			/* NSPageDownFunctionKey */
+	"alt,keypad,0xF72C" = "pageUp:";
+	"alt,keypad,0xF72D" = "pageDown:";
 	"shift,keypad,0xF72C" = "pageUpAndModifySelection:";
 	"shift,keypad,0xF72D" = "pageDownAndModifySelection:";
 
-	"command,keypad,0xF729" = "moveToBeginningOfDocument:";
-	"command,keypad,0xF72B" = "moveToEndOfDocument:";
-	"control,keypad,0xF729" = "scrollToBeginningOfDocument:";
-	"control,keypad,0xF72B" = "scrollToEndOfDocument:";
-	"command,shift,keypad,0xF729" = "moveToBeginningOfDocumentAndModifySelection:";
-	"command,shift,keypad,0xF72B" = "moveToEndOfDocumentAndModifySelection:";
+	/* Emacs keys.  Control with A, C, V, X and Z stays the editing shortcut
+	   above, for keyboards used to it. */
+	"control,0x0062" = "moveBackward:";			/* control-b */
+	"control,0x0064" = "deleteForward:";			/* control-d */
+	"control,0x0065" = "moveToEndOfParagraph:";		/* control-e */
+	"control,0x0066" = "moveForward:";			/* control-f */
+	"control,0x0068" = "deleteBackward:";			/* control-h */
+	"control,0x006b" = "deleteToEndOfParagraph:";		/* control-k */
+	"control,0x006c" = "centerSelectionInVisibleArea:";	/* control-l */
+	"control,0x006e" = "moveDown:";				/* control-n */
+	"control,0x0070" = "moveUp:";				/* control-p */
+	"control,0x0074" = "transpose:";			/* control-t */
 
 	/* QUIRK: Control-arrow line and page bindings; Control-Z has no binding (noop:), Control-Y is yank:.
 	   Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2), MC26.4 in the

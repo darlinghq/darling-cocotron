@@ -212,6 +212,10 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
     }
 }
 
+- (BOOL) showsGlyphsAtAdvances {
+    return YES;
+}
+
 - (void) showGlyphs: (const O2Glyph *) glyphs
            advances: (const O2Size *) advances
               count: (NSUInteger) count

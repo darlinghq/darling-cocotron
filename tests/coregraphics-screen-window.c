@@ -11,6 +11,8 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <CoreGraphics/CoreGraphicsPrivate.h>
 #include <CoreGraphics/CGSServerSPI.h>
+#include <objc/runtime.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,11 +23,34 @@ static void spin(double seconds) {
     CFRunLoopRunInMode(kCFRunLoopDefaultMode, seconds, false);
 }
 
+static IMP originalDrawImage;
+static size_t drawnWidth, drawnHeight;
+static CGPoint drawnOrigin;
+
+static CGError recordDrawImage(id window, SEL selector, CGImageRef image, CGPoint origin) {
+    drawnWidth = CGImageGetWidth(image);
+    drawnHeight = CGImageGetHeight(image);
+    drawnOrigin = origin;
+    return ((CGError (*)(id, SEL, CGImageRef, CGPoint)) originalDrawImage)(window, selector, image, origin);
+}
+
+// Whether offset is that of a 320x200 screen, with y up, at the middle of the window at.
+static int centredOffset(CGRect at, CGRect real, CGPoint offset) {
+    CGFloat x = floor(CGRectGetMidX(at) - 160), y = floor(CGRectGetMidY(at) - 100);
+    return offset.x == x - real.origin.x && offset.y == real.origin.y + real.size.height - (y + 200);
+}
+
 int main(void) {
     CGDirectDisplayID display = CGMainDisplayID();
     CGRect real = CGDisplayBounds(display);
     CGSConnectionID cid = CGSMainConnectionID();
     CHECK(1, real.size.width >= 320 && real.size.height >= 200);
+
+    // Record what framebuffer presentation gives the retained screen window. Every update is a complete image: a backend may
+    // lose pixels outside a partial update while the pointer is grabbed, but the classic screen is one retained surface.
+    Method drawImage = class_getInstanceMethod(objc_getClass("CGSWindow"), sel_registerName("drawImage:atPoint:"));
+    CHECK(30, drawImage != NULL);
+    originalDrawImage = method_setImplementation(drawImage, (IMP) recordDrawImage);
 
     CGRect frame = CGRectMake(40, 60, 320, 200);
     CGSRegionRef region = NULL;
@@ -79,6 +104,18 @@ int main(void) {
     CHECK(16, pixels[0] < 0x20 && pixels[1] < 0x20 && pixels[2] < 0x20);
     CHECK(17, pixels[4] > 0xE0 && pixels[5] > 0xE0 && pixels[6] > 0xE0);
 
+    drawnWidth = drawnHeight = 0;
+    base[5 * rowBytes + 5 * 4] ^= 0xFF;
+    spin(0.5);
+    CHECK(31, drawnWidth == 320 && drawnHeight == 200 && drawnOrigin.x == 0 && drawnOrigin.y == 0);
+
+    // the other windows of the process are placed from the middle of the window: the offset for frames with y up
+    CGPoint offset = CGPointZero;
+    CGRect at;
+    CHECK(32, CGSGetWindowBounds(cid, wid, &at) == kCGErrorSuccess);
+    CHECK(33, _CGSDisplayGetLogicalFrameOffset(display, &offset) == kCGErrorSuccess);
+    CHECK(34, centredOffset(at, real, offset));
+
     // the pointer: a point of the screen is the same point when it is read back
     if (CGWarpMouseCursorPosition(CGPointMake(15, 25)) == kCGErrorSuccess) {
         spin(0.3);
@@ -99,6 +136,10 @@ int main(void) {
     CHECK(24, _CGSDisplaySetScreenWindowScale(display, 2) == kCGErrorSuccess);
     CHECK(25, CGDisplayPixelsWide(display) == 320 && CGDisplayPixelsHigh(display) == 200);
     spin(0.5);
+    // the screen is then in the middle of the window, at its own size
+    CHECK(35, CGSGetWindowBounds(cid, wid, &at) == kCGErrorSuccess);
+    CHECK(36, _CGSDisplayGetLogicalFrameOffset(display, &offset) == kCGErrorSuccess);
+    CHECK(37, centredOffset(at, real, offset));
     shown = _CGSWindowCopyContents(cid, wid);
     CHECK(26, shown != NULL && CGImageGetWidth(shown) >= 640 && CGImageGetHeight(shown) >= 400);
     iw = CGImageGetWidth(shown);
@@ -128,6 +169,8 @@ int main(void) {
     // the displays of the window system come back
     CHECK(19, _CGSDisplaySetScreenWindow(display, cid, 0, CGSizeZero) == kCGErrorSuccess);
     CHECK(20, CGRectEqualToRect(CGDisplayBounds(display), real));
+    CHECK(38, _CGSDisplayGetLogicalFrameOffset(display, &offset) == kCGErrorNoneAvailable);
+    method_setImplementation(drawImage, originalDrawImage);
     CGSReleaseWindow(cid, wid);
     printf("PASS\n");
     return 0;

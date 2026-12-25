@@ -229,8 +229,12 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     if (!_surface && !_invalidated) {
         // The wl_surface is the window system window's; this window listens to what it says of the outputs.
         _surface = (struct wl_proxy *) [_cgsWindow nativeWindow];
-        if (_surface != NULL)
+        if (_surface != NULL) {
+            // Fails when the surface already has the dispatcher (CoreGraphics kept the surface because it could not make a
+            // new one, see -prepareSurfaceForRole:); the owner is set either way.
             WL.wl_proxy_add_dispatcher(_surface, ELFCALLS_STRIP(WaylandDispatch), (void *) (uintptr_t) WaylandObjectSurface, self);
+            WL.wl_proxy_set_user_data(_surface, self);
+        }
         // The window system window makes the fractional-scale and viewport objects of the surface, which it also shows the
         // backing through; asking for the preferred scale makes them.
         [_cgsWindow toplevelPreferredScale120];
@@ -426,6 +430,10 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     // The surface is the window system window's: it is destroyed with that window, or when it makes another (which also
     // ends its fractional-scale and viewport objects).
     [[_display renderManager] destroySurface: _surface];
+    // The wl_surface is CoreGraphics', and can outlive this window (it is destroyed with its window system
+    // window): events already queued for it (wl_surface.enter and .leave) must not reach a freed window.
+    if (_surface != NULL)
+        WL.wl_proxy_set_user_data(_surface, NULL);
     _surface = NULL;
     _surfaceCommitted = NO;
 }
@@ -750,6 +758,10 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     // configure of the role answers, so no older state is left to guard against.
     _appSizeUncommitted = NO;
     // What the window drew before it was mapped is shown with its first frame.
+    if (_context == nil) {
+        _backingNeedsOwnPresent = YES;
+        [self schedulePresentWithoutFlush];
+    }
     [self presentBacking];
     if (surfaceRenewed) {
         for (NSValue *value in _subwindows)
@@ -829,6 +841,16 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 // Unmapping an xdg surface requires a new configure sequence before it can be
 // shown again, so the role objects are destroyed and created again on show.
 - (BOOL) isPopupWaitingForParent { return _popupWaitingForParent; }
+
+// Hidden with its parent, which stays ordered in: shown again after the parent's next first configure
+// (-[WaylandDisplay mapPopupsWaitingForParent]).
+- (void) waitForParent {
+    if (_mapped || _invalidated)
+        return;
+    _shouldBeMapped = YES;
+    _popupWaitingForParent = YES;
+    [self syncHeldBack];
+}
 
 - (void) unmap {
     [self unmapUnsynced];
@@ -1223,6 +1245,10 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
             if ([_cgsWindow setToplevelParent: candidate->_cgsWindow] == kCGSErrorSuccess)
                 return;
         }
+        // The application's windows may all be the Window Manager's (a Carbon program that runs an Open panel): the panel
+        // is in front of them, as it is on macOS, so it belongs to one of them.
+        if ([_cgsWindow setToplevelParentToWindowManagerWindow] == kCGSErrorSuccess)
+            return;
     }
     [_cgsWindow setToplevelParent: nil];
 }
@@ -1440,9 +1466,15 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
         _fullyTransparent = transparent;
         if (transparent) {
             BOOL ordered = _shouldBeMapped;
+            // Child windows shown as its popups stay ordered in: they are hidden with it and shown
+            // again with it (a child window does not take its parent's alpha).
+            NSArray *children = ordered ? [_display genericPopupsOfParent: self] : nil;
             [self unmap];
             _shouldBeMapped = ordered;
             [self syncHeldBack];
+            for (WaylandWindow *child in children)
+                if ([[[child delegate] parentWindow] _platformWindow] == self)
+                    [child waitForParent];
         } else if (_shouldBeMapped)
             [self ensureMapped];
     }
@@ -1699,6 +1731,45 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     return [self createCGContextIfNeeded];
 }
 
+// A toplevel maps only once its surface has a buffer. A window whose content is an opaque OpenGL view is never flushed
+// (-[NSWindow flushWindow] skips it), and one drawing only through its own surfaces never asks for the context, so a
+// window that maps without a context, or loses it to a resize, draws and presents itself here, after the run loop pass
+// that mapped or resized it. Once the application flushes the window itself, -flushBuffer ends this.
+- (void) schedulePresentWithoutFlush {
+    [_display performAfterRunLoopPassTarget: self action: @selector(presentBackingWithoutFlush) object: nil other: nil];
+}
+
+- (void) presentBackingWithoutFlush {
+    // -[NSWindow display] draws nothing for a window that is not visible (an unmap can be pending while _mapped is set).
+    if (!_mapped || !_backingNeedsOwnPresent || _presentingOwnBacking || _flushDisabledDepth > 0 ||
+        ![_delegate isVisible])
+        return;
+    if (_context != nil && _presentedCurrentContext)
+        return;
+    if (_context == nil && [self createCGContextIfNeeded] == nil)
+        return;
+    _presentingOwnBacking = YES;
+    @try {
+        [_delegate display];
+        [self flushBackingBuffer];
+    } @finally {
+        _presentingOwnBacking = NO;
+    }
+}
+
+- (void) disableFlushWindow {
+    _flushDisabledDepth++;
+}
+
+// What -presentBackingWithoutFlush found the flush disabled for is done when the application allows flushing again.
+- (void) enableFlushWindow {
+    if (_flushDisabledDepth > 0)
+        _flushDisabledDepth--;
+    if (_flushDisabledDepth == 0 && _backingNeedsOwnPresent && !_presentingOwnBacking &&
+        (_context == nil || !_presentedCurrentContext))
+        [self schedulePresentWithoutFlush];
+}
+
 - (void) invalidateContextWithNewSize: (NSSize) size {
     if (!NSEqualSizes(_frame.size, size)) {
         _frame.size = size;
@@ -1708,6 +1779,8 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
         [self resetBackingTracking];
         [_cgsWindow discardPresentedBacking];
         [_delegate platformWindowDidInvalidateCGContext: self];
+        if (_mapped && _backingNeedsOwnPresent)
+            [self schedulePresentWithoutFlush];
     }
 }
 
@@ -1792,6 +1865,11 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
 }
 
 - (void) flushBuffer {
+    _backingNeedsOwnPresent = NO;
+    [self flushBackingBuffer];
+}
+
+- (void) flushBackingBuffer {
     if (_context == nil)
         return;
     [self drawDecorations];
@@ -2099,6 +2177,8 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         [self resetBackingTracking];
         [_cgsWindow discardPresentedBacking];
         [_delegate platformWindowDidInvalidateCGContext: self];
+        if (_mapped && _backingNeedsOwnPresent)
+            [self schedulePresentWithoutFlush];
         [self updateSizeLimits];
     }
     int32_t width, height;
@@ -2235,26 +2315,45 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         BOOL reportsActivation = activationChanged && activated;
         if (reportsActivation)
             _pendingActivationReports++;
-        [_display performAfterDispatchTarget: self
-                                      action: @selector(configureReportDeferred:)
-                                      object: [NSNumber numberWithUnsignedInteger: (firstConfigure ? 1 : 0) | (sized ? 2 : 0) |
-                                                      (moved ? 4 : 0) | (activationChanged ? 8 : 0) |
-                                                      (decorationChanged ? 16 : 0) | (reportsActivation ? 32 : 0) |
-                                                      (_pendingMaximized || _pendingFullscreen ? 128 : 0) |
-                                                      (activated ? 64 : 0)]
-                                       other: nil];
+        if (firstConfigure || sized)
+            _sizeSerial++;
+        // Not every caller is followed by a dispatch, and presenting may wait for this report: ask for a pass.
+        [_display performAfterRunLoopPassTarget: self
+                                         action: @selector(configureReportDeferred:sizeSerial:)
+                                         object: [NSNumber numberWithUnsignedInteger: (firstConfigure ? 1 : 0) | (sized ? 2 : 0) |
+                                                         (moved ? 4 : 0) | (activationChanged ? 8 : 0) |
+                                                         (decorationChanged ? 16 : 0) | (reportsActivation ? 32 : 0) |
+                                                         (_pendingMaximized || _pendingFullscreen ? 128 : 0) |
+                                                         (activated ? 64 : 0)]
+                                          other: [NSNumber numberWithUnsignedInteger: _sizeSerial]];
     }
 
-    // The window system window may show the backing again: the size the compositor chose is applied.
     if (restoring)
         _unmaximizedSize = NSZeroSize;
-    [_cgsWindow toplevelConfigureApplied];
+    [self showBackingIfSizeReported];
+}
+
+// The window system window may show the backing again. Not while the NSWindow still has to hear of a new size:
+// what it draws until then has the old layout.
+- (void) showBackingIfSizeReported {
+    if (_sizeSerial == _reportedSizeSerial)
+        [_cgsWindow toplevelConfigureApplied];
+}
+
+// The NSWindow has laid out and displayed the size of the report `flags`. A report left over from an earlier
+// mapping must not let the new surface present before its first configure.
+- (void) sizeReported: (NSUInteger) flags serial: (NSUInteger) serial {
+    if ((flags & 3) == 0)
+        return;
+    _reportedSizeSerial = MAX(_reportedSizeSerial, serial);
+    if (_configured)
+        [self showBackingIfSizeReported];
 }
 
 // What -applyConfigure tells the window and the delegate once the events are dispatched. `flags` holds the
 // conditions that were known there: first configure 1, sized 2, moved 4, activation changed 8, decoration changed 16,
 // reports activation 32, activated 64, forced size (maximized or fullscreen) 128.
-- (void) configureReportDeferred: (NSNumber *) flags {
+- (void) configureReportDeferred: (NSNumber *) flags sizeSerial: (NSNumber *) sizeSerial {
     NSUInteger mask = [flags unsignedIntegerValue];
     BOOL firstConfigure = (mask & 1) != 0, sized = (mask & 2) != 0, moved = (mask & 4) != 0;
     BOOL activationChanged = (mask & 8) != 0, decorationChanged = (mask & 16) != 0;
@@ -2262,24 +2361,32 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     if (reportsActivation && _pendingActivationReports > 0)
         _pendingActivationReports--;
     NSWindow *delegate = _delegate;
-    if (delegate == nil)
+    NSUInteger serial = [sizeSerial unsignedIntegerValue];
+    if (delegate == nil) {
+        [self sizeReported: mask serial: serial];
         return;
-    if (sized || moved) {
-        _reportForced = (mask & 128) != 0;
-        [delegate platformWindow: self
-                    frameChanged: _frame
-                         didSize: sized];
-        _reportForced = NO;
     }
-    if (firstConfigure || sized)
-        [delegate platformWindowExposed: self
-                                 inRect: NSMakeRect(0, 0,
-                                                    _frame.size.width,
-                                                    _frame.size.height)];
-    if (firstConfigure || sized || decorationChanged)
-        [delegate display];
-    else if (activationChanged)
-        [self flushBuffer];
+    // Release the hold even if a callback raises: nothing else would until the next new size.
+    @try {
+        if (sized || moved) {
+            _reportForced = (mask & 128) != 0;
+            [delegate platformWindow: self
+                        frameChanged: _frame
+                             didSize: sized];
+            _reportForced = NO;
+        }
+        if (firstConfigure || sized)
+            [delegate platformWindowExposed: self
+                                     inRect: NSMakeRect(0, 0,
+                                                        _frame.size.width,
+                                                        _frame.size.height)];
+        if (firstConfigure || sized || decorationChanged)
+            [delegate display];
+        else if (activationChanged)
+            [self flushBuffer];
+    } @finally {
+        [self sizeReported: mask serial: serial];
+    }
     if (activationChanged && activated) {
         [_display windowActivated: self];
         if ([delegate attachedSheet] != nil)
@@ -2294,7 +2401,7 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
 }
 
 // Whether the frame being reported is a size the compositor forces (xdg-shell: maximized and fullscreen sizes are
-// binding), as the configure it comes from had it; only true while -configureReportDeferred: or -sizeGivenBackDeferred reports it.
+// binding), as the configure it comes from had it; only true while -configureReportDeferred:sizeSerial: or -sizeGivenBackDeferred reports it.
 - (BOOL) frameSizeIsForced {
     return _reportForced;
 }

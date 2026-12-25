@@ -73,6 +73,8 @@ static char toggleFocusRingPathKey;
 - (NSColor *) _templateImageColor;
 - (void) _applyStockButtonMetricsToSize: (NSSize *) size titleWidth: (CGFloat) titleWidth;
 - (NSEdgeInsets) _toggleAlignmentInsets;
+- (NSButton *) _radioButton;
+- (void) _turnOffRadioSiblings;
 @end
 
 @implementation NSButtonCell
@@ -866,6 +868,80 @@ static const CGFloat kImageMargin = 2.;
     NS_EXTRA(NSButtonCell, self)->_showsStateBy = type;
 }
 
+// The highlight and state attributes are the bits of -highlightsBy and -showsStateBy (black-box observation on Mac OS X
+// 10.14.4, tier 2: they follow -setButtonType: for the eight button types, and setting one sets its bit). The image
+// attributes read the image position.
+// QUIRK: a button cell's NSCellIsBordered attribute is a flag of its own: it reads 0 for a new button cell, which is
+// bordered, setting it changes neither -isBordered nor the reverse. Not documented. Evidence: black-box observation on
+// Mac OS X 10.14.4 (tier 2): bordered and unbordered button cells, before and after -setBordered: and setting the attribute.
+// Test: tests/appkit-cell-attributes.m
+static int buttonAttributeMask(NSCellAttribute attribute, BOOL *highlight) {
+    *highlight = YES;
+    switch (attribute) {
+    case NSPushInCell:
+        return NSPushInCellMask;
+    case NSCellLightsByContents:
+        return NSContentsCellMask;
+    case NSCellLightsByGray:
+        return NSChangeGrayCellMask;
+    case NSCellLightsByBackground:
+        return NSChangeBackgroundCellMask;
+    default:
+        break;
+    }
+    *highlight = NO;
+    switch (attribute) {
+    case NSChangeGrayCell:
+        return NSChangeGrayCellMask;
+    case NSChangeBackgroundCell:
+        return NSChangeBackgroundCellMask;
+    case NSCellChangesContents:
+        return NSContentsCellMask;
+    default:
+        return 0;
+    }
+}
+
+- (NSInteger) cellAttribute: (NSCellAttribute) attribute {
+    BOOL highlight;
+    int mask = buttonAttributeMask(attribute, &highlight);
+    if (mask != 0)
+        return (((highlight ? [self highlightsBy] : [self showsStateBy]) & mask) != 0);
+
+    NSCellImagePosition position = [self imagePosition];
+    switch (attribute) {
+    case NSCellIsBordered:
+        return NS_EXTRA(NSButtonCell, self)->_borderedAttribute;
+    case NSCellHasOverlappingImage:
+        return position == NSImageOverlaps;
+    case NSCellHasImageHorizontal:
+        return position == NSImageLeft || position == NSImageRight;
+    case NSCellHasImageOnLeftOrBottom:
+        return position == NSImageLeft || position == NSImageBelow;
+    default:
+        return [super cellAttribute: attribute];
+    }
+}
+
+- (void) setCellAttribute: (NSCellAttribute) attribute to: (NSInteger) value {
+    BOOL highlight;
+    int mask = buttonAttributeMask(attribute, &highlight);
+    if (attribute == NSCellIsBordered) {
+        NS_EXTRA(NSButtonCell, self)->_borderedAttribute = value != 0;
+        return;
+    }
+    if (mask == 0) {
+        [super setCellAttribute: attribute to: value];
+        return;
+    }
+    int bits = highlight ? [self highlightsBy] : [self showsStateBy];
+    bits = value ? (bits | mask) : (bits & ~mask);
+    if (highlight)
+        [self setHighlightsBy: bits];
+    else
+        [self setShowsStateBy: bits];
+}
+
 - (void) setImageDimsWhenDisabled: (BOOL) flag {
     NS_EXTRA(NSButtonCell, self)->_imageDimsWhenDisabled = flag;
 }
@@ -895,6 +971,51 @@ static const CGFloat kImageMargin = 2.;
 
     if ([[self controlView] respondsToSelector: @selector(updateCell:)])
         [(NSControl *) [self controlView] updateCell: self];
+
+    [self _turnOffRadioSiblings];
+}
+
+// The radio button type with the stock radio image, drawn by an NSButton: a radio with a custom image, a push
+// button with the radio image (X63) and matrix or table cells are not radios here.
+- (NSButton *) _radioButton {
+    NSView *button = [self controlView];
+
+    if (!NS_EXTRA(NSButtonCell, self)->_isRadioType || ![[[self image] name] isEqualToString: @"NSRadioButton"] ||
+        ![button isKindOfClass: [NSButton class]] || [(NSButton *) button cell] != self)
+        return nil;
+    return (NSButton *) button;
+}
+
+// A radio button that is On stays On when clicked again (X63).
+- (NSControlStateValue) nextState {
+    if ([self state] == NSControlStateValueOn && [self _radioButton] != nil)
+        return NSControlStateValueOn;
+    return [super nextState];
+}
+
+// Radios with the same direct superview and non-NULL action form a group, whatever the targets (Apple's NSButton
+// docs, X62). Every state setter ends here; only On clears, so a sibling's -setState: Off cannot recurse.
+// The grouping came with macOS 10.8 and applies to programs built against the 10.8 SDK or later: macOS 10.14.4
+// groups the radios of a program built against the 10.8 or 10.14 SDK, by every setter and by -performClick:, and
+// leaves those of a program built against the 10.6 SDK alone (black-box observation of public API).
+- (void) _turnOffRadioSiblings {
+    NSButton *button = [self _radioButton];
+    SEL action = [button action];
+
+    if (action == NULL || [self state] != NSControlStateValueOn ||
+        !NSProgramLinkedOnOrAfterSDK(NS_SDK_VERSION_MACOSX_10_8))
+        return;
+    NSArray *siblings = [[[button superview] subviews] copy];
+    for (NSView *view in siblings) {
+        if (view == button || ![view isKindOfClass: [NSButton class]])
+            continue;
+        NSButton *sibling = (NSButton *) view;
+        NSButtonCell *cell = [sibling cell];
+        if (sel_isEqual([sibling action], action) && [cell isKindOfClass: [NSButtonCell class]] &&
+            [cell _radioButton] == sibling)
+            [sibling setState: NSControlStateValueOff];
+    }
+    [siblings release];
 }
 
 - (void) setBezelStyle: (NSBezelStyle) bezelStyle {
@@ -902,6 +1023,7 @@ static const CGFloat kImageMargin = 2.;
 }
 
 - (void) setButtonType: (NSButtonType) buttonType {
+    NS_EXTRA(NSButtonCell, self)->_isRadioType = buttonType == NSRadioButton;
     switch (buttonType) {
     // QUIRK: highlightsBy and showsStateBy per button type are 12 and 0 for momentary light, 14 and 0 for momentary
     // push in, 14 and 12 for push on push off (the others as before: momentary change 1 and 0, on off 12 and 12,

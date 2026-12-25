@@ -1,6 +1,6 @@
 /*
  * Copyright (C) 2026 Lubos Dolezel
- * SPDX-License-Identifier: MIT
+ * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
 #import <CoreData/CoreData.h>

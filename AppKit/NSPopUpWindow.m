@@ -83,6 +83,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     // The window was created with the control's size: the menu is never narrower than the control it drops from,
     // as pop-up buttons look on macOS.
     size.width = MAX(size.width, frame.size.width);
+    // The selected item is centred on the control; a pull-down has none and starts at its bottom edge.
+    if (!NSIsEmptyRect(selectedRect))
+        frame.origin.y += floor((frame.size.height - selectedRect.size.height) / 2);
     frame.size = size;
     frame.origin.y -=
             (size.height - selectedRect.origin.y) - selectedRect.size.height;

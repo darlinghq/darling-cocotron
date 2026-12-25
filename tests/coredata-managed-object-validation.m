@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-or-later
 //
 // NSManagedObject validation, from the documented contract:
 // https://developer.apple.com/documentation/coredata/nsmanagedobject/validatevalue(_:forkey:)

@@ -1,130 +1,70 @@
-// SPDX-License-Identifier: MIT
-#import <CoreData/NSFetchedResultsController.h>
-#import <CoreData/NSManagedObjectContext.h>
-#import <CoreData/NSEntityDescription.h>
-#import <CoreData/NSManagedObjectModel.h>
-#import <CoreData/NSPersistentStoreCoordinator.h>
-#import <Foundation/Foundation.h>
+// Copyright (C) 2026 Lubos Dolezel
 
-@interface _NSFetchedResultsSection : NSObject <NSFetchedResultsSectionInfo> {
+#import <CoreData/NSFetchedResultsController.h>
+#import <CoreData/NSFetchRequest.h>
+#import <CoreData/NSManagedObjectContext.h>
+
+// The results of a fetch, divided into sections by the value of sectionNameKeyPath. As documented, the fetch request's
+// first sort descriptor orders the objects by that key path, so a section is a run of consecutive objects with the
+// same value. There is no persistent section cache: the cache name is kept but unused.
+//
+// Change tracking runs while the delegate implements one of the change methods: when the context reports changes, the
+// fetch is repeated and the delegate is told: the objects deleted, inserted, moved and updated, then the sections
+// deleted and inserted. A move is an object that changed its section or lies outside a longest run of objects that
+// kept their order (the fewest moves that explain the new order).
+
+@interface NSFetchedResultsSection : NSObject <NSFetchedResultsSectionInfo> {
     NSString *_name;
     NSString *_indexTitle;
     NSMutableArray *_objects;
 }
 - (instancetype) initWithName: (NSString *) name indexTitle: (NSString *) indexTitle;
-- (NSMutableArray *) _mutableObjects;
+- (void) addObject: (id) object;
 @end
 
-@implementation _NSFetchedResultsSection
-@synthesize name = _name;
-@synthesize indexTitle = _indexTitle;
+@implementation NSFetchedResultsSection
+
 - (instancetype) initWithName: (NSString *) name indexTitle: (NSString *) indexTitle {
+    if (!(self = [super init]))
+        return nil;
     _name = [name copy];
     _indexTitle = [indexTitle copy];
-    _objects = [[NSMutableArray alloc] init];
+    _objects = [NSMutableArray new];
     return self;
 }
-- (NSMutableArray *) _mutableObjects { return _objects; }
-- (NSUInteger) numberOfObjects { return [_objects count]; }
-- (NSArray *) objects { return _objects; }
+
 - (void) dealloc {
-    [_name release]; [_indexTitle release]; [_objects release];
+    [_name release];
+    [_indexTitle release];
+    [_objects release];
     [super dealloc];
 }
+
+- (void) addObject: (id) object {
+    [_objects addObject: object];
+}
+
+- (NSString *) name {
+    return _name;
+}
+
+- (NSString *) indexTitle {
+    return _indexTitle;
+}
+
+- (NSUInteger) numberOfObjects {
+    return [_objects count];
+}
+
+- (NSArray *) objects {
+    return [[_objects copy] autorelease];
+}
+
 @end
 
-@implementation NSFetchedResultsController
-
-@synthesize fetchRequest = _fetchRequest;
-@synthesize managedObjectContext = _context;
-@synthesize sectionNameKeyPath = _sectionNameKeyPath;
-@synthesize cacheName = _cacheName;
-@synthesize delegate = _delegate;
-@synthesize fetchedObjects = _fetchedObjects;
-
-+ (void) deleteCacheWithName: (NSString *) name {
-    // no cache is kept
-}
-
-- (instancetype) initWithFetchRequest: (NSFetchRequest *) fetchRequest
-                 managedObjectContext: (NSManagedObjectContext *) context
-                   sectionNameKeyPath: (NSString *) sectionNameKeyPath
-                            cacheName: (NSString *) name {
-    if ((self = [super init]) == nil)
-        return nil;
-    if ([[fetchRequest sortDescriptors] count] == 0) {
-        [self release];
-        [NSException raise: NSInvalidArgumentException
-                    format: @"The fetch request of a fetched results controller needs a sort descriptor."];
-    }
-    _fetchRequest = [fetchRequest retain];
-    _context = [context retain];
-    _sectionNameKeyPath = [sectionNameKeyPath copy];
-    _cacheName = [name copy];
-    return self;
-}
-
-- (BOOL) _loadWithError: (NSError **) error {
-    NSArray *objects = [_context executeFetchRequest: _fetchRequest error: error];
-    if (objects == nil)
-        return NO;
-    [_fetchedObjects release];
-    _fetchedObjects = [objects retain];
-
-    NSMutableArray *sections = [NSMutableArray array];
-    _NSFetchedResultsSection *current = nil;
-    for (id object in objects) {
-        NSString *name = @"";
-        if (_sectionNameKeyPath != nil) {
-            id value = [object valueForKeyPath: _sectionNameKeyPath];
-            name = value ? [value description] : @"";
-        }
-        if (current == nil || ![[current name] isEqualToString: name]) {
-            current = [[[_NSFetchedResultsSection alloc] initWithName: name
-                                                        indexTitle: [self sectionIndexTitleForSectionName: name]] autorelease];
-            [sections addObject: current];
-        }
-        [[current _mutableObjects] addObject: object];
-    }
-    // without a section key path the objects are one section, even when there are none to show
-    if (_sectionNameKeyPath == nil && [sections count] == 0)
-        [sections addObject: [[[_NSFetchedResultsSection alloc] initWithName: @"" indexTitle: nil] autorelease]];
-    [_sections release];
-    _sections = [sections retain];
-    return YES;
-}
-
-- (BOOL) performFetch: (NSError **) error {
-    if (![self _loadWithError: error])
-        return NO;
-    if (!_observing) {
-        [[NSNotificationCenter defaultCenter] addObserver: self
-                                                 selector: @selector(_contextDidChange:)
-                                                     name: NSManagedObjectContextObjectsDidChangeNotification
-                                                   object: _context];
-        _observing = YES;
-    }
-    return YES;
-}
-
-- (NSEntityDescription *) _requestEntity {
-    // -entity raises for a request made with a name until a context has used it, so the name is looked up first
-    if ([_fetchRequest entityName] != nil)
-        return [[[[_context persistentStoreCoordinator] managedObjectModel] entitiesByName]
-                objectForKey: [_fetchRequest entityName]];
-    return [_fetchRequest entity];
-}
-
-static BOOL entityIsKindOf(NSEntityDescription *entity, NSEntityDescription *base) {
-    for (; entity != nil; entity = [entity superentity])
-        if (entity == base || [[entity name] isEqualToString: [base name]])
-            return YES;
-    return NO;
-}
-
-static NSIndexPath *pathOf(NSUInteger section, NSUInteger row) {
-    NSUInteger path[2] = { section, row };
-    return [NSIndexPath indexPathWithIndexes: path length: 2];
+static NSIndexPath *indexPath(NSUInteger section, NSUInteger row) {
+    NSUInteger indexes[2] = { section, row };
+    return [NSIndexPath indexPathWithIndexes: indexes length: 2];
 }
 
 // Maps the objects of the sections to their index paths by identity.
@@ -132,10 +72,10 @@ static NSMapTable *pathsOfSections(NSArray *sections) {
     NSMapTable *paths = [NSMapTable mapTableWithKeyOptions: NSPointerFunctionsObjectPointerPersonality
                                               valueOptions: NSPointerFunctionsStrongMemory];
     NSUInteger s = 0;
-    for (_NSFetchedResultsSection *section in sections) {
+    for (NSFetchedResultsSection *section in sections) {
         NSUInteger row = 0;
         for (id object in [section objects])
-            [paths setObject: pathOf(s, row++) forKey: object];
+            [paths setObject: indexPath(s, row++) forKey: object];
         s++;
     }
     return paths;
@@ -172,185 +112,257 @@ static NSIndexSet *longestIncreasingSubsequence(NSArray *values) {
     return result;
 }
 
-// Reacts only to changes to the request's entity or its subentities (a reset, which invalidates everything, always
-// counts) and tells the delegate what changed between the previous and the new result: willChange, then the objects
-// (delete, insert, move, update), then the sections, then didChange; nothing at all when nothing changed. A reset is
-// reported as a full reload: every old object and section deleted, every new one inserted. INFERRED: a move is
-// reported for the objects outside a longest increasing subsequence of the kept objects' old positions (the minimal
-// set), and for an object whose section changed; the order of the callbacks is the documented one.
-- (void) _contextDidChange: (NSNotification *) note {
-    NSEntityDescription *requested = [self _requestEntity];
-    NSMutableSet *updated = [NSMutableSet set];
-    BOOL relevant = NO;
-    BOOL reset = [[note userInfo] objectForKey: NSInvalidatedAllObjectsKey] != nil;
-    for (NSString *key in [NSArray arrayWithObjects: NSInsertedObjectsKey, NSUpdatedObjectsKey, NSDeletedObjectsKey,
-                                                      NSRefreshedObjectsKey, NSInvalidatedObjectsKey, nil])
-        for (id object in [[note userInfo] objectForKey: key]) {
-            if (requested != nil && !entityIsKindOf([object entity], requested))
-                continue;
-            relevant = YES;
-            if (key == NSUpdatedObjectsKey || key == NSRefreshedObjectsKey)
-                [updated addObject: object];
-        }
-    if (!relevant && !reset)
-        return;
+@implementation NSFetchedResultsController
 
-    NSArray *oldObjects = [[_fetchedObjects retain] autorelease];
-    NSArray *oldSections = [[_sections retain] autorelease];
-    if (![self _loadWithError: NULL])
-        return;
+@synthesize fetchRequest = _fetchRequest;
+@synthesize managedObjectContext = _managedObjectContext;
+@synthesize sectionNameKeyPath = _sectionNameKeyPath;
+@synthesize cacheName = _cacheName;
+@synthesize fetchedObjects = _fetchedObjects;
+@synthesize sections = _sections;
 
-    NSMutableArray *events = [NSMutableArray array];         // @[type, object, oldPath|NSNull, newPath|NSNull]
-    NSMutableArray *sectionEvents = [NSMutableArray array];  // @[type, section, index]
-    void (^event)(NSFetchedResultsChangeType, id, NSIndexPath *, NSIndexPath *) = ^(NSFetchedResultsChangeType type, id object, NSIndexPath *from, NSIndexPath *to) {
-        [events addObject: [NSArray arrayWithObjects: [NSNumber numberWithUnsignedInteger: type], object,
-                                from ?: (id) [NSNull null], to ?: (id) [NSNull null], nil]];
-    };
-    NSMapTable *oldPaths = pathsOfSections(oldSections), *newPaths = pathsOfSections(_sections);
-
-    if (reset) {
-        for (id object in oldObjects)
-            event(NSFetchedResultsChangeDelete, object, [oldPaths objectForKey: object], nil);
-        for (id object in _fetchedObjects)
-            event(NSFetchedResultsChangeInsert, object, nil, [newPaths objectForKey: object]);
-        if (_sectionNameKeyPath != nil) {
-            for (NSUInteger i = 0; i < [oldSections count]; i++)
-                [sectionEvents addObject: [NSArray arrayWithObjects: [NSNumber numberWithUnsignedInteger: NSFetchedResultsChangeDelete],
-                                           [oldSections objectAtIndex: i], [NSNumber numberWithUnsignedInteger: i], nil]];
-            for (NSUInteger i = 0; i < [_sections count]; i++)
-                [sectionEvents addObject: [NSArray arrayWithObjects: [NSNumber numberWithUnsignedInteger: NSFetchedResultsChangeInsert],
-                                           [_sections objectAtIndex: i], [NSNumber numberWithUnsignedInteger: i], nil]];
-        }
-    } else {
-        NSMapTable *oldIndex = [NSMapTable mapTableWithKeyOptions: NSPointerFunctionsObjectPointerPersonality
-                                                     valueOptions: NSPointerFunctionsStrongMemory];
-        NSUInteger i = 0;
-        for (id object in oldObjects)
-            [oldIndex setObject: [NSNumber numberWithUnsignedInteger: i++] forKey: object];
-        NSMapTable *newIndex = [NSMapTable mapTableWithKeyOptions: NSPointerFunctionsObjectPointerPersonality
-                                                     valueOptions: NSPointerFunctionsStrongMemory];
-        i = 0;
-        for (id object in _fetchedObjects)
-            [newIndex setObject: [NSNumber numberWithUnsignedInteger: i++] forKey: object];
-
-        for (id object in oldObjects)
-            if ([newIndex objectForKey: object] == nil)
-                event(NSFetchedResultsChangeDelete, object, [oldPaths objectForKey: object], nil);
-
-        // the kept objects in their new order, as their old positions: what is not in a longest increasing run moved
-        NSMutableArray *kept = [NSMutableArray array], *keptOldPositions = [NSMutableArray array];
-        for (id object in _fetchedObjects) {
-            NSNumber *old = [oldIndex objectForKey: object];
-            if (old != nil) {
-                [kept addObject: object];
-                [keptOldPositions addObject: old];
-            }
-        }
-        NSIndexSet *stays = longestIncreasingSubsequence(keptOldPositions);
-        NSMapTable *staying = [NSMapTable mapTableWithKeyOptions: NSPointerFunctionsObjectPointerPersonality
-                                                    valueOptions: NSPointerFunctionsStrongMemory];
-        [stays enumerateIndexesUsingBlock: ^(NSUInteger at, BOOL *stop) { [staying setObject: @YES forKey: [kept objectAtIndex: at]]; }];
-
-        for (id object in _fetchedObjects) {
-            NSIndexPath *from = [oldPaths objectForKey: object], *to = [newPaths objectForKey: object];
-            if (from == nil) {
-                event(NSFetchedResultsChangeInsert, object, nil, to);
-                continue;
-            }
-            BOOL sectionChanged = _sectionNameKeyPath != nil &&
-                    ![[[oldSections objectAtIndex: [from indexAtPosition: 0]] name]
-                            isEqualToString: [[_sections objectAtIndex: [to indexAtPosition: 0]] name]];
-            if (sectionChanged || [staying objectForKey: object] == nil)
-                event(NSFetchedResultsChangeMove, object, from, to);
-            else if ([updated containsObject: object])
-                event(NSFetchedResultsChangeUpdate, object, from, nil);
-        }
-
-        if (_sectionNameKeyPath != nil) {
-            NSArray *oldNames = [oldSections valueForKey: @"name"], *newNames = [_sections valueForKey: @"name"];
-            for (NSUInteger k = 0; k < [oldNames count]; k++)
-                if (![newNames containsObject: [oldNames objectAtIndex: k]])
-                    [sectionEvents addObject: [NSArray arrayWithObjects: [NSNumber numberWithUnsignedInteger: NSFetchedResultsChangeDelete],
-                                               [oldSections objectAtIndex: k], [NSNumber numberWithUnsignedInteger: k], nil]];
-            for (NSUInteger k = 0; k < [newNames count]; k++)
-                if (![oldNames containsObject: [newNames objectAtIndex: k]])
-                    [sectionEvents addObject: [NSArray arrayWithObjects: [NSNumber numberWithUnsignedInteger: NSFetchedResultsChangeInsert],
-                                               [_sections objectAtIndex: k], [NSNumber numberWithUnsignedInteger: k], nil]];
-        }
+- (instancetype) initWithFetchRequest: (NSFetchRequest *) fetchRequest
+                 managedObjectContext: (NSManagedObjectContext *) context
+                   sectionNameKeyPath: (NSString *) sectionNameKeyPath
+                            cacheName: (NSString *) name
+{
+    if (!(self = [super init]))
+        return nil;
+    if ([[fetchRequest sortDescriptors] count] == 0) {
+        [self release];
+        [NSException raise: NSInvalidArgumentException
+                    format: @"The fetch request of a fetched results controller needs a sort descriptor."];
     }
-    if ([events count] == 0 && [sectionEvents count] == 0)
-        return;
-
-    id<NSFetchedResultsControllerDelegate> delegate = _delegate;
-    if ([delegate respondsToSelector: @selector(controllerWillChangeContent:)])
-        [delegate controllerWillChangeContent: self];
-    if ([delegate respondsToSelector: @selector(controller:didChangeObject:atIndexPath:forChangeType:newIndexPath:)])
-        for (NSArray *e in events) {
-            id from = [e objectAtIndex: 2], to = [e objectAtIndex: 3];
-            [delegate controller: self didChangeObject: [e objectAtIndex: 1]
-                     atIndexPath: from == [NSNull null] ? nil : from
-                   forChangeType: [[e objectAtIndex: 0] unsignedIntegerValue]
-                    newIndexPath: to == [NSNull null] ? nil : to];
-        }
-    if ([delegate respondsToSelector: @selector(controller:didChangeSection:atIndex:forChangeType:)])
-        for (NSArray *e in sectionEvents)
-            [delegate controller: self didChangeSection: [e objectAtIndex: 1] atIndex: [[e objectAtIndex: 2] unsignedIntegerValue]
-                   forChangeType: [[e objectAtIndex: 0] unsignedIntegerValue]];
-    if ([delegate respondsToSelector: @selector(controllerDidChangeContent:)])
-        [delegate controllerDidChangeContent: self];
+    _fetchRequest = [fetchRequest retain];
+    _managedObjectContext = [context retain];
+    _sectionNameKeyPath = [sectionNameKeyPath copy];
+    _cacheName = [name copy];
+    return self;
 }
 
-- (NSArray *) sections { return _sections; }
+- (void) dealloc {
+    [self stopObserving];
+    [_fetchRequest release];
+    [_managedObjectContext release];
+    [_sectionNameKeyPath release];
+    [_cacheName release];
+    [_fetchedObjects release];
+    [_sections release];
+    [super dealloc];
+}
+
++ (void) deleteCacheWithName: (NSString *) name {
+}
+
+- (id<NSFetchedResultsControllerDelegate>) delegate {
+    return _delegate;
+}
+
+- (BOOL) delegateTracksChanges {
+    return [_delegate respondsToSelector: @selector(controllerWillChangeContent:)]
+        || [_delegate respondsToSelector: @selector(controllerDidChangeContent:)]
+        || [_delegate respondsToSelector: @selector(controller:didChangeObject:atIndexPath:forChangeType:newIndexPath:)]
+        || [_delegate respondsToSelector: @selector(controller:didChangeSection:atIndex:forChangeType:)];
+}
+
+- (void) stopObserving {
+    if (_observing) {
+        [[NSNotificationCenter defaultCenter] removeObserver: self
+            name: NSManagedObjectContextObjectsDidChangeNotification object: _managedObjectContext];
+        _observing = NO;
+    }
+}
+
+- (void) updateObserving {
+    BOOL want = _fetchedObjects != nil && [self delegateTracksChanges];
+    if (want && !_observing) {
+        [[NSNotificationCenter defaultCenter] addObserver: self selector: @selector(contextDidChange:)
+            name: NSManagedObjectContextObjectsDidChangeNotification object: _managedObjectContext];
+        _observing = YES;
+    } else if (!want)
+        [self stopObserving];
+}
+
+- (void) setDelegate: (id<NSFetchedResultsControllerDelegate>) delegate {
+    _delegate = delegate;
+    [self updateObserving];
+}
 
 - (NSString *) sectionIndexTitleForSectionName: (NSString *) sectionName {
+    if ([sectionName length] == 0)
+        return @"";
+    return [[sectionName substringToIndex: [sectionName rangeOfComposedCharacterSequenceAtIndex: 0].length] uppercaseString];
+}
+
+- (NSString *) indexTitleForSectionName: (NSString *) name {
     if ([_delegate respondsToSelector: @selector(controller:sectionIndexTitleForSectionName:)])
-        return [_delegate controller: self sectionIndexTitleForSectionName: sectionName];
-    return [sectionName length] ? [[sectionName substringToIndex: 1] uppercaseString] : nil;
+        return [_delegate controller: self sectionIndexTitleForSectionName: name];
+    return [self sectionIndexTitleForSectionName: name];
 }
 
-- (NSArray *) sectionIndexTitles {
-    NSMutableArray *titles = [NSMutableArray array];
-    for (_NSFetchedResultsSection *section in _sections)
-        if ([section indexTitle] != nil)
-            [titles addObject: [section indexTitle]];
-    return titles;
-}
-
-- (NSInteger) sectionForSectionIndexTitle: (NSString *) title atIndex: (NSInteger) sectionIndex {
-    NSUInteger i = 0;
-    for (_NSFetchedResultsSection *section in _sections) {
-        if ([[section indexTitle] isEqualToString: title])
-            return i;
-        i++;
+- (NSArray *) sectionsForObjects: (NSArray *) objects {
+    NSMutableArray *sections = [NSMutableArray array];
+    NSFetchedResultsSection *current = nil;
+    for (id object in objects) {
+        NSString *name = @"";
+        if (_sectionNameKeyPath) {
+            id value = [object valueForKeyPath: _sectionNameKeyPath];
+            name = value ? [value description] : @"";
+        }
+        if (current == nil || ![[current name] isEqualToString: name]) {
+            current = [[[NSFetchedResultsSection alloc] initWithName: name indexTitle: [self indexTitleForSectionName: name]] autorelease];
+            [sections addObject: current];
+        }
+        [current addObject: object];
     }
-    return sectionIndex;
+    // Without a section key path there is one section, even when it is empty.
+    if (!_sectionNameKeyPath && [sections count] == 0)
+        [sections addObject: [[[NSFetchedResultsSection alloc] initWithName: @"" indexTitle: @""] autorelease]];
+    return sections;
 }
 
-- objectAtIndexPath: (NSIndexPath *) indexPath {
-    if ([indexPath length] != 2)
-        [NSException raise: NSRangeException format: @"An index path of a fetched object has a section and a row."];
-    return [[[_sections objectAtIndex: [indexPath indexAtPosition: 0]] objects] objectAtIndex: [indexPath indexAtPosition: 1]];
+- (BOOL) performFetch: (NSError **) error {
+    NSArray *objects = [_managedObjectContext executeFetchRequest: _fetchRequest error: error];
+    if (objects == nil)
+        return NO;
+    [_fetchedObjects release];
+    _fetchedObjects = [objects copy];
+    [_sections release];
+    _sections = [[self sectionsForObjects: _fetchedObjects] copy];
+    [self updateObserving];
+    return YES;
+}
+
+- (id) objectAtIndexPath: (NSIndexPath *) path {
+    NSUInteger section = [path indexAtPosition: 0], row = [path indexAtPosition: 1];
+    if (section >= [_sections count] || row >= [[_sections objectAtIndex: section] numberOfObjects])
+        [NSException raise: NSRangeException format: @"no object at index %lu in section at index %lu",
+            (unsigned long) row, (unsigned long) section];
+    return [[[_sections objectAtIndex: section] objects] objectAtIndex: row];
 }
 
 - (NSIndexPath *) indexPathForObject: (id) object {
-    NSUInteger s = 0;
-    for (_NSFetchedResultsSection *section in _sections) {
-        NSUInteger row = [[section objects] indexOfObjectIdenticalTo: object];
-        if (row != NSNotFound) {
-            NSUInteger path[2] = { s, row };
-            return [NSIndexPath indexPathWithIndexes: path length: 2];
-        }
-        s++;
+    NSUInteger sectionIndex = 0;
+    for (NSFetchedResultsSection *section in _sections) {
+        NSUInteger row = [[section objects] indexOfObject: object];
+        if (row != NSNotFound)
+            return indexPath(sectionIndex, row);
+        sectionIndex++;
     }
     return nil;
 }
 
-- (void) dealloc {
-    if (_observing)
-        [[NSNotificationCenter defaultCenter] removeObserver: self];
-    [_fetchRequest release]; [_context release]; [_sectionNameKeyPath release]; [_cacheName release];
-    [_fetchedObjects release]; [_sections release];
-    [super dealloc];
+- (NSArray *) sectionIndexTitles {
+    NSMutableArray *titles = [NSMutableArray array];
+    for (NSFetchedResultsSection *section in _sections) {
+        NSString *title = [section indexTitle];
+        if ([title length] && ![titles containsObject: title])
+            [titles addObject: title];
+    }
+    return titles;
+}
+
+- (NSInteger) sectionForSectionIndexTitle: (NSString *) title atIndex: (NSInteger) sectionIndex {
+    NSInteger index = 0;
+    for (NSFetchedResultsSection *section in _sections) {
+        if ([[section indexTitle] isEqualToString: title])
+            return index;
+        index++;
+    }
+    return NSNotFound;
+}
+
+- (void) reportObjectChangesFromSections: (NSArray *) oldSections objects: (NSArray *) oldObjects updated: (NSSet *) updated {
+    id<NSFetchedResultsControllerDelegate> delegate = _delegate;
+    NSMapTable *oldPaths = pathsOfSections(oldSections), *newPaths = pathsOfSections(_sections);
+    NSMapTable *oldIndex = [NSMapTable mapTableWithKeyOptions: NSPointerFunctionsObjectPointerPersonality
+                                                 valueOptions: NSPointerFunctionsStrongMemory];
+    NSUInteger position = 0;
+    for (id object in oldObjects) {
+        [oldIndex setObject: [NSNumber numberWithUnsignedInteger: position++] forKey: object];
+        if ([newPaths objectForKey: object] == nil)
+            [delegate controller: self didChangeObject: object atIndexPath: [oldPaths objectForKey: object]
+                forChangeType: NSFetchedResultsChangeDelete newIndexPath: nil];
+    }
+
+    // the kept objects in their new order, as their old positions
+    NSMutableArray *kept = [NSMutableArray array], *keptOldPositions = [NSMutableArray array];
+    for (id object in _fetchedObjects) {
+        NSNumber *old = [oldIndex objectForKey: object];
+        if (old != nil) {
+            [kept addObject: object];
+            [keptOldPositions addObject: old];
+        }
+    }
+    NSHashTable *staying = [NSHashTable hashTableWithOptions: NSPointerFunctionsObjectPointerPersonality];
+    NSIndexSet *stays = longestIncreasingSubsequence(keptOldPositions);
+    for (NSUInteger at = [stays firstIndex]; at != NSNotFound; at = [stays indexGreaterThanIndex: at])
+        [staying addObject: [kept objectAtIndex: at]];
+
+    for (id object in _fetchedObjects) {
+        NSIndexPath *from = [oldPaths objectForKey: object], *to = [newPaths objectForKey: object];
+        if (from == nil) {
+            [delegate controller: self didChangeObject: object atIndexPath: nil
+                forChangeType: NSFetchedResultsChangeInsert newIndexPath: to];
+            continue;
+        }
+        BOOL sectionChanged = _sectionNameKeyPath != nil &&
+                ![[[oldSections objectAtIndex: [from indexAtPosition: 0]] name]
+                        isEqualToString: [[_sections objectAtIndex: [to indexAtPosition: 0]] name]];
+        if (sectionChanged || ![staying containsObject: object])
+            [delegate controller: self didChangeObject: object atIndexPath: from
+                forChangeType: NSFetchedResultsChangeMove newIndexPath: to];
+        else if ([updated containsObject: object])
+            [delegate controller: self didChangeObject: object atIndexPath: from
+                forChangeType: NSFetchedResultsChangeUpdate newIndexPath: nil];
+    }
+}
+
+- (void) reportSectionChangesFromSections: (NSArray *) oldSections {
+    NSArray *oldNames = [oldSections valueForKey: @"name"], *newNames = [_sections valueForKey: @"name"];
+    for (NSUInteger index = 0; index < [oldNames count]; index++)
+        if (![newNames containsObject: [oldNames objectAtIndex: index]])
+            [_delegate controller: self didChangeSection: [oldSections objectAtIndex: index] atIndex: index
+                forChangeType: NSFetchedResultsChangeDelete];
+    for (NSUInteger index = 0; index < [newNames count]; index++)
+        if (![oldNames containsObject: [newNames objectAtIndex: index]])
+            [_delegate controller: self didChangeSection: [_sections objectAtIndex: index] atIndex: index
+                forChangeType: NSFetchedResultsChangeInsert];
+}
+
+- (void) contextDidChange: (NSNotification *) note {
+    NSArray *oldObjects = [[_fetchedObjects retain] autorelease];
+    NSArray *oldSections = [[_sections retain] autorelease];
+    if (![self performFetch: NULL])
+        return;
+
+    id<NSFetchedResultsControllerDelegate> delegate = _delegate;
+    NSSet *updated = [[note userInfo] objectForKey: NSUpdatedObjectsKey];
+    // by identity: after -reset the fetched objects are new instances that are -isEqual: to the old ones
+    BOOL changed = [oldObjects count] != [_fetchedObjects count];
+    for (NSUInteger index = 0; !changed && index < [_fetchedObjects count]; index++)
+        changed = [oldObjects objectAtIndex: index] != [_fetchedObjects objectAtIndex: index];
+    if (!changed) {
+        for (id object in updated) {
+            if ([_fetchedObjects indexOfObjectIdenticalTo: object] != NSNotFound) {
+                changed = YES;
+                break;
+            }
+        }
+    }
+    if (!changed)
+        return;
+
+    if ([delegate respondsToSelector: @selector(controllerWillChangeContent:)])
+        [delegate controllerWillChangeContent: self];
+
+    if ([delegate respondsToSelector: @selector(controller:didChangeObject:atIndexPath:forChangeType:newIndexPath:)])
+        [self reportObjectChangesFromSections: oldSections objects: oldObjects updated: updated];
+    if (_sectionNameKeyPath != nil && [delegate respondsToSelector: @selector(controller:didChangeSection:atIndex:forChangeType:)])
+        [self reportSectionChangesFromSections: oldSections];
+
+    if ([delegate respondsToSelector: @selector(controllerDidChangeContent:)])
+        [delegate controllerDidChangeContent: self];
 }
 
 @end

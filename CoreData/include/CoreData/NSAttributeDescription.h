@@ -48,5 +48,8 @@ typedef enum {
 
 - (void) setAttributeType: (NSAttributeType) value;
 - (void) setDefaultValue: (id) value;
+- (NSString *) valueTransformerName;
+- (void) setValueTransformerName: (NSString *) value;
+- (void) setAttributeValueClassName: (NSString *) value;
 
 @end

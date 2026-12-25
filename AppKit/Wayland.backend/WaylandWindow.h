@@ -131,6 +131,8 @@ typedef enum {
     // Activations in the compositor's configure events of this window whose report to the NSWindow is still queued
     // on the display (see -awaitsActivation).
     NSUInteger _pendingActivationReports;
+    // Size configures applied and reported to the NSWindow; presenting is held while they differ.
+    NSUInteger _sizeSerial, _reportedSizeSerial;
     // The activation is being reported to the NSWindow; its -becomeKeyWindow asks -makeKey, which is no new request.
     BOOL _reportingActivation;
     BOOL _configured;
@@ -156,6 +158,9 @@ typedef enum {
     BOOL _pendingDamageFull;         // entire backing needs present (new context, decorations, untracked draw)
     BOOL _decorationsDirty;          // client-side decorations need redrawing before present
     BOOL _presentedCurrentContext;   // current _context has been handed to _cgsWindow at least once
+    BOOL _backingNeedsOwnPresent;    // mapped without a context: nothing flushes the window (see -presentBackingWithoutFlush)
+    BOOL _presentingOwnBacking;
+    NSInteger _flushDisabledDepth;   // -disableFlushWindow calls not yet answered by -enableFlushWindow
 }
 
 - (instancetype) initWithDelegate: (NSWindow *) delegate;
@@ -195,6 +200,8 @@ typedef enum {
 - (BOOL) isPopup;
 - (struct wl_proxy *) layerSurface;
 - (BOOL) isPopupWaitingForParent;
+// Shown again as a popup of its parent once the parent is shown again (the parent was hidden, this window was not).
+- (void) waitForParent;
 - (void) ensureMapped;
 // A tool tip window: placed as an ungrabbed popup next to the pointer.
 - (BOOL) isTooltip;

@@ -20,20 +20,27 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSDisplay.h>
 
-@class CGWindow;
+@class CGWindow, CGSubWindow;
 #import <Onyx2D/O2Context.h>
 
 // style flag for private windows (that NSApp doesn't have to know about)
 #define NSAppKitPrivateWindow 0x8000000
 
-@class NSTrackingArea;
+@class NSCursor, NSTrackingArea;
 
 @interface NSWindow (NSWindow_private)
 // The window system's edge of a window with a shadow that the window system does not frame (a borderless window with
 // -hasShadow, such as a menu window): drawn by the platform window over the outermost pixels of its backing every time
 // it flushes. size is the window's size in points and scale its backing scale, which gives the line its width.
 - (void) _drawShadowEdgeIntoContext: (O2ContextRef) context size: (CGSize) size scale: (CGFloat) scale;
-- (CGWindow *) platformWindow;
+// The window's platform window, created on first use. AppKit and its backends reach it only through this method:
+// -platformWindow is not part of Apple's API, so an application's NSWindow subclass may define a method of that
+// name for a purpose of its own. Test: tests/appkit-window-subclass-platform-window.m
+- (CGWindow *) _platformWindow;
+- (CGSubWindow *) _createSubWindowWithFrame: (CGRect) frame;
+// Puts the native subwindows of the views (layer-backed views and OpenGL views) in the order of the views, as the
+// window system would draw the views.
+- (void) _restackSubWindows;
 // Whether a window with this style mask shows nothing of a title bar of its
 // own; the window system then gives it no frame either.
 - (BOOL) _hasInvisibleTitlebarForStyleMask: (NSUInteger) styleMask;
@@ -118,6 +125,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) dirtyRect: (NSRect) rect;
 // The restoration class that -encodeRestorableStateWithCoder: recorded in state, or Nil.
 + (Class) _restorationClassFromState: (NSCoder *) state;
+// Sent by SwiftUI's FocusBridge while it moves focus during NSHostingView layout (GUESS: names a first-responder change); Darling has nothing to announce.
++ (void) _postActiveFirstResponderChanged;
 @end
 
 // Sent by NSWindow to a platform window that implements it when one of the size limits changed.
@@ -133,6 +142,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @interface NSApplication (NSApplication_private)
 // Posts NSApplicationDidChangeOcclusionStateNotification when -occlusionState changed.
 - (void) _updateOcclusionState;
+// Remembers the cursor a cursor rectangle set, for -_cursorRectCursor.
+- (void) _setCursorRectCursor: (NSCursor *) cursor;
 @end
 
 // Used by the persistent window state restoration in NSStateRestoration.m.

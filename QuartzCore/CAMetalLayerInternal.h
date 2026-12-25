@@ -53,6 +53,8 @@ namespace IndiumKit {
 	std::array<std::shared_ptr<CAMetalDrawableActual>, 3> _drawables;
 	std::array<NSUInteger, 3> _queuedDrawables;
 	NSUInteger _queuedDrawableCount;
+	// how many queued presents the render passes have taken, under _drawableCondition
+	NSUInteger _takenPresentCount;
 	uint8_t _usableDrawablesBitmap;
 	NSCondition* _drawableCondition;
 	// YES while the main thread waits for a drawable in -nextDrawable; guarded by _drawableCondition.
@@ -83,6 +85,10 @@ namespace IndiumKit {
 	// the colorspace and extended dynamic range setting the swapchain was last given
 	uint8_t _swapchainColorSpace; // an IndiumKit::ColorSpace
 	BOOL _swapchainExtendedDynamicRange;
+	// The time between drawables where the swapchain itself does not wait for the display, else 0, and the time
+	// from which the next may be handed out. Guarded by _drawableCondition.
+	CFTimeInterval _swapchainFrameInterval;
+	CFTimeInterval _swapchainNextFrameTime;
 	id<CAMetalLayerSurfaceProvider> _surfaceProvider;
 	CANativeSurface _nativeSurface;
 	CGRect _surfaceFrame;

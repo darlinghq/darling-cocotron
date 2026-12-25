@@ -49,27 +49,29 @@ const CGSize CGSizeZero = {0, 0};
 // Is this value the same as Apple CG?
 const CGRect CGRectInfinite = {{0, 0}, {INFINITY, INFINITY}};
 
+/* CGRectIntersection: the rectangles are standardized, and the result is CGRectNull when either is null or they have no point in common.
+   QUIRK: rectangles that only touch, and an empty rectangle on or inside the other one, intersect in an empty rectangle at the
+   touching edge or the point, which is not the null rectangle (the documentation says the null rectangle only for rectangles that
+   do not intersect). Evidence: black-box observation on macOS 10.14.4 i386 and x86_64 and on macOS 26.7.3 x86_64 (tier 2).
+   Test: test_quirk_rect_intersection_touching in tests/src/coregraphics_rect_intersection.c */
 CGRect CGRectIntersection(CGRect rect0, CGRect rect1) {
-    CGRect result;
+    if (CGRectIsNull(rect0) || CGRectIsNull(rect1))
+        return CGRectNull;
+    rect0 = CGRectStandardize(rect0);
+    rect1 = CGRectStandardize(rect1);
 
-    if (CGRectGetMaxX(rect0) <= CGRectGetMinX(rect1) ||
-        CGRectGetMinX(rect0) >= CGRectGetMaxX(rect1) ||
-        CGRectGetMaxY(rect0) <= CGRectGetMinY(rect1) ||
-        CGRectGetMinY(rect0) >= CGRectGetMaxY(rect1))
-        return CGRectZero;
+    CGFloat minX = MAX(CGRectGetMinX(rect0), CGRectGetMinX(rect1));
+    CGFloat minY = MAX(CGRectGetMinY(rect0), CGRectGetMinY(rect1));
+    CGFloat maxX = MIN(CGRectGetMaxX(rect0), CGRectGetMaxX(rect1));
+    CGFloat maxY = MIN(CGRectGetMaxY(rect0), CGRectGetMaxY(rect1));
 
-    result.origin.x = MAX(CGRectGetMinX(rect0), CGRectGetMinX(rect1));
-    result.origin.y = MAX(CGRectGetMinY(rect0), CGRectGetMinY(rect1));
-    result.size.width =
-            MIN(CGRectGetMaxX(rect0), CGRectGetMaxX(rect1)) - result.origin.x;
-    result.size.height =
-            MIN(CGRectGetMaxY(rect0), CGRectGetMaxY(rect1)) - result.origin.y;
-
-    return result;
+    if (maxX < minX || maxY < minY)
+        return CGRectNull;
+    return CGRectMake(minX, minY, maxX - minX, maxY - minY);
 }
 
 CGRect CGRectIntegral(CGRect rect) {
-    if (!CGRectIsEmpty(rect)) {
+    if (!CGRectIsNull(rect) && (rect.size.width != 0 || rect.size.height != 0)) {
         CGFloat maxX = ceil(CGRectGetMaxX(rect));
         CGFloat maxY = ceil(CGRectGetMaxY(rect));
         rect.origin.x = floor(rect.origin.x);
@@ -124,14 +126,14 @@ bool CGPointMakeWithDictionaryRepresentation(CFDictionaryRef dict,
     CFNumberRef num;
 
     num = (CFNumberRef) CFDictionaryGetValue(dict, CFSTR("X"));
-    if (CFGetTypeID(num) != CFNumberGetTypeID())
+    if (!num || CFGetTypeID(num) != CFNumberGetTypeID())
         return NO;
 
     if (!CFNumberGetValue(num, kCFNumberCGFloatType, &point->x))
         return NO;
 
     num = (CFNumberRef) CFDictionaryGetValue(dict, CFSTR("Y"));
-    if (CFGetTypeID(num) != CFNumberGetTypeID())
+    if (!num || CFGetTypeID(num) != CFNumberGetTypeID())
         return NO;
 
     if (!CFNumberGetValue(num, kCFNumberCGFloatType, &point->y))
@@ -166,14 +168,14 @@ bool CGSizeMakeWithDictionaryRepresentation(CFDictionaryRef dict, CGSize *size)
     CFNumberRef num;
 
     num = (CFNumberRef) CFDictionaryGetValue(dict, CFSTR("Width"));
-    if (CFGetTypeID(num) != CFNumberGetTypeID())
+    if (!num || CFGetTypeID(num) != CFNumberGetTypeID())
         return NO;
 
     if (!CFNumberGetValue(num, kCFNumberCGFloatType, &size->width))
         return NO;
 
     num = (CFNumberRef) CFDictionaryGetValue(dict, CFSTR("Height"));
-    if (CFGetTypeID(num) != CFNumberGetTypeID())
+    if (!num || CFGetTypeID(num) != CFNumberGetTypeID())
         return NO;
 
     if (!CFNumberGetValue(num, kCFNumberCGFloatType, &size->height))
@@ -284,7 +286,8 @@ CGRect CGRectOffset(CGRect rect, CGFloat dx, CGFloat dy) {
 }
 
 bool CGRectIsEmpty(CGRect rect) {
-    return ((rect.size.width == 0) && (rect.size.height == 0)) ? TRUE : FALSE;
+    // the null rectangle, or one without area
+    return CGRectIsNull(rect) || rect.size.width == 0 || rect.size.height == 0;
 }
 
 bool CGRectIntersectsRect(CGRect a, CGRect b) {

@@ -22,6 +22,12 @@ static void expect(BOOL condition, NSString *message)
 - (NSEdgeInsets)alignmentRectInsets { return NSEdgeInsetsMake(1, 2, 3, 4); }
 @end
 
+@interface InsetParentView : NSView
+@end
+@implementation InsetParentView
+- (BOOL)isFlipped { return YES; }
+@end
+
 @interface CountingView : NSView {
     BOOL _updates;
     NSInteger _draws, _layerUpdates;
@@ -51,11 +57,19 @@ int main(void)
 
         InsetView *view = [[InsetView alloc] initWithFrame:NSZeroRect];
         NSRect alignment = NSMakeRect(10, 20, 30, 40);
+        // macOS 26.1 black-box probe P12: no superview maps as unflipped (bottom inset), also after removeFromSuperview.
         expect(NSEqualRects([view frameForAlignmentRect:alignment], NSMakeRect(8, 17, 36, 44)),
                @"unflipped: the bottom inset lies at the origin");
-        view.flippedView = YES;
+        // macOS 26.1 probe P10: the inset at the origin follows the superview's flippedness, not the view's.
+        NSView *flippedParent = [[InsetParentView alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)];
+        [flippedParent addSubview:view];
         expect(NSEqualRects([view frameForAlignmentRect:alignment], NSMakeRect(8, 19, 36, 44)),
-               @"flipped: the top inset lies at the origin");
+               @"flipped superview: the top inset lies at the origin");
+        view.flippedView = YES;
+        [view removeFromSuperview];
+        // macOS 26.1 black-box probe P12: no superview maps as unflipped (bottom inset), also after removeFromSuperview.
+        expect(NSEqualRects([view frameForAlignmentRect:alignment], NSMakeRect(8, 17, 36, 44)),
+               @"the view's own flippedness is ignored");
         expect(NSEqualRects([view alignmentRectForFrame:[view frameForAlignmentRect:alignment]], alignment),
                @"the two conversions are inverses");
 

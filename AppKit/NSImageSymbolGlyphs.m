@@ -699,6 +699,58 @@ static void drawBoltHorizontal(NSRect box, CGFloat line) {
     [polyline(box, line, bolt, 6, YES) fill];
 }
 
+// A path that fills a disc in circle; shapes appended to it are cut out of the disc (even odd rule).
+static NSBezierPath *discPath(NSRect circle) {
+    NSBezierPath *path = [NSBezierPath bezierPath];
+    [path setWindingRule: NSEvenOddWindingRule];
+    [path appendBezierPathWithOvalInRect: circle];
+    return path;
+}
+
+// A box outline cut into columns and rows by lines.
+static void strokeGrid(NSRect rect, CGFloat line, int columns, int rows) {
+    strokeBox(rect, line);
+    for (int i = 1; i < columns; i++)
+        strokeLine(rect, line, (CGFloat) i / columns, 0, (CGFloat) i / columns, 1);
+    for (int i = 1; i < rows; i++)
+        strokeLine(rect, line, 0, (CGFloat) i / rows, 1, (CGFloat) i / rows);
+}
+
+// A check mark over an empty box, each with a line beside it.
+static void drawChecklist(NSRect box, CGFloat line) {
+    static const CGFloat check[3][2] = {{0.03, 0.8}, {0.14, 0.68}, {0.3, 0.92}};
+    [polyline(box, line, check, 3, NO) stroke];
+    strokeBox(part(box, 0, 0.06, 0.3, 0.36), line);
+    strokeLine(box, line, 0.5, 0.79, 0.92, 0.79);
+    strokeLine(box, line, 0.5, 0.21, 0.92, 0.21);
+}
+
+// A filled disc with three clear dots in a row, in circle.
+static void fillDiscDots(NSRect circle) {
+    NSBezierPath *path = discPath(circle);
+    for (int i = 0; i < 3; i++) {
+        CGFloat x = 0.25 + 0.25 * i;
+        [path appendBezierPathWithOvalInRect: part(circle, x - 0.09, 0.41, x + 0.09, 0.59)];
+    }
+    [path fill];
+}
+
+// A grid of two columns and three rows.
+static void drawTableCells(NSRect box, CGFloat line) { strokeGrid(box, line, 2, 3); }
+
+// The grid with its lower right corner behind a filled disc that has three dots cut out of it.
+static void drawTableCellsEllipsis(NSRect box, CGFloat line) {
+    strokeGrid(part(box, 0, 0.16, 0.8, 1), line, 2, 3);
+    fillDiscDots(part(box, 0.58, 0, 1, 0.42));
+}
+
+// Six upright bars of different lengths, centred on the middle line: a sound wave.
+static void drawWaveform(NSRect box, CGFloat line) {
+    static const CGFloat bars[6][2] = {{0.096, 0.14}, {0.25, 0.34}, {0.4, 0.46}, {0.56, 0.22}, {0.71, 0.38}, {0.87, 0.2}};
+    for (int i = 0; i < 6; i++)
+        strokeLine(box, line, bars[i][0], 0.5 - bars[i][1], bars[i][0], 0.5 + bars[i][1]);
+}
+
 static void drawCircleRectDashed(NSRect box, CGFloat line) {
     CGFloat dash[] = { line * 1.5, line * 1.5 };
     NSRect rect = part(box, 0.18, 0.10, 0.95, 0.76);
@@ -820,11 +872,14 @@ static const struct {
     { "car", drawCar },
     { "character.textbox", drawCharacterTextbox },
     { "chart.bar", drawBarChart },
+    { "checklist", drawChecklist },
     { "checkmark.diamond", drawCheckDiamond },
     { "checkmark.seal", drawCheckSeal },
     { "circle.rectangle.dashed", drawCircleRectDashed },
     { "creditcard", drawCreditCard },
     { "curlybraces", drawCurlyBraces },
+    { "doc.plaintext", drawPageText },
+    { "doc.text", drawPageText },
     { "doc.text.magnifyingglass", drawDocMagnifier },
     { "document.viewfinder.fill", drawDocViewfinderFill },
     { "eject.fill", drawEjectFill },
@@ -875,12 +930,16 @@ static const struct {
     { "stethoscope", drawStethoscope },
     { "switch.2", drawSwitches },
     { "tabbar.top.rectangle", drawTabbar },
+    { "tablecells", drawTableCells },
+    { "tablecells.badge.ellipsis", drawTableCellsEllipsis },
     { "text.document", drawPageText },
     { "text.line.magnify", drawDocMagnifier },
+    { "text.page", drawPageText },
     { "text.square.filled", drawTextSquareFilled },
     { "textformat.size.larger", drawSizeLarger },
     { "textformat.size.smaller", drawSizeSmaller },
     { "tray", drawTray },
+    { "waveform", drawWaveform },
     { "xmark.circle.fill", drawXmarkCircleFill },
     { "xmark.diamond", drawXDiamond },
     { "xmark.seal", drawXSeal },
@@ -942,18 +1001,17 @@ static const struct {
     { "clock", "preferences-system-time-symbolic" },
     { "decrease.indent", "format-indent-less-symbolic" },
     { "delete.left", "edit-clear-symbolic" },
-    { "doc", "document-new-symbolic" },
+    { "doc", "text-x-generic-symbolic" },
     { "doc.badge.gearshape", "preferences-system-symbolic" },
     { "doc.badge.gearshape.fill", "preferences-system-symbolic" },
     { "doc.badge.plus", "document-new-symbolic" },
     { "doc.on.doc", "edit-copy-symbolic" },
-    { "doc.plaintext", "document-new-symbolic" },
-    { "doc.text", "document-new-symbolic" },
     { "document", "text-x-generic-symbolic" },
     { "document.on.clipboard", "edit-paste-symbolic" },
     { "document.on.document", "edit-copy-symbolic" },
     { "ellipsis", "view-more-horizontal-symbolic" },
     { "ellipsis.circle", "view-more-horizontal-symbolic" },
+    { "ellipsis.circle.fill", "view-more-horizontal-symbolic" },
     { "ellipsis.rectangle", "view-more-horizontal-symbolic" },
     { "ellipsis.rectangle.fill", "view-more-horizontal-symbolic" },
     { "envelope", "mail-unread-symbolic" },
@@ -977,6 +1035,7 @@ static const struct {
     { "italic", "format-text-italic-symbolic" },
     { "line.3.horizontal", "view-list-symbolic" },
     { "link", "insert-link-symbolic" },
+    { "link.badge.plus", "insert-link-symbolic" },
     { "list", "view-list-symbolic" },
     { "list.bullet", "view-list-bullet-symbolic" },
     { "list.bullet.indent", "view-list-bullet-symbolic" },
@@ -997,8 +1056,10 @@ static const struct {
     { "pause.fill", "media-playback-pause-symbolic" },
     { "pencil", "document-edit-symbolic" },
     { "person.2", "avatar-default-symbolic" },
+    { "person.crop.circle.fill", "avatar-default-symbolic" },
     { "person.wave.2", "avatar-default-symbolic" },
     { "photo", "image-x-generic-symbolic" },
+    { "photo.on.rectangle", "image-x-generic-symbolic" },
     { "pin", "view-pin-symbolic" },
     { "play", "media-playback-start-symbolic" },
     { "play.fill", "media-playback-start-symbolic" },
@@ -1044,10 +1105,10 @@ static const struct {
     { "text.alignleft", "format-justify-left-symbolic" },
     { "text.append", "document-new-symbolic" },
     { "text.book.closed", "user-bookmarks-symbolic" },
-    { "text.page", "document-new-symbolic" },
     { "text.quote", "format-text-rich-symbolic" },
     { "text.replace", "document-edit-symbolic" },
     { "textformat", "format-text-rich-symbolic" },
+    { "textformat.alt", "format-text-rich-symbolic" },
     { "textformat.size", "format-text-rich-symbolic" },
     { "trash", "user-trash-symbolic" },
     { "trash.fill", "user-trash-symbolic" },

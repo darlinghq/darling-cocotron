@@ -210,6 +210,18 @@ static BOOL isInsertableText(NSString *text) {
     return [NSArray arrayWithObject: @"com.apple.keylayout.US"];
 }
 
+// Kept as an associated value, like the composition selection below: the instance variable layout is fixed.
+static char allowedInputSourceLocalesKey;
+
+- (NSArray *) allowedInputSourceLocales {
+    return objc_getAssociatedObject(self, &allowedInputSourceLocalesKey);
+}
+
+- (void) setAllowedInputSourceLocales: (NSArray *) locales {
+    objc_setAssociatedObject(self, &allowedInputSourceLocalesKey, locales,
+                             OBJC_ASSOCIATION_COPY);
+}
+
 @end
 
 @implementation NSTextInputContext (BackendInputMethod)

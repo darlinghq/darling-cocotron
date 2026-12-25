@@ -1,3 +1,4 @@
+// CFLAGS: -framework Foundation -framework CoreData
 // SPDX-License-Identifier: MIT
 //
 // Opening a compiled model package whose VersionInfo.plist has no NSManagedObjectModel_CurrentVersionName,

@@ -191,9 +191,8 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
     return DarlingReportErrors(errors, error);
 }
 
-@interface NSManagedObjectContext (DarlingMutation)
-- (void) _beginMutation;
-- (void) _endMutation;
+@interface NSManagedObjectContext (DarlingSave)
+- (BOOL) _isValidatingSave;
 @end
 
 @implementation NSManagedObject
@@ -234,9 +233,9 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
     Class class = NSClassFromString(className);
 
     if (class == Nil) {
-        NSLog(@"CoreData: warning: Unable to load class named '%@' for entity '%@'.  "
-              @"Class not found, using default NSManagedObject instead.",
-              className, [entity name]);
+        NSLog(@"Unable to find class %@ specified by entity %@ in the runtime, "
+              @"using NSManagedObject,objectID=%@",
+              className, [entity name], objectID);
 
         class = [NSManagedObject class];
     }
@@ -280,6 +279,10 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
     }
 
     [context insertObject: self];
+    if (context != nil)
+        [self awakeFromInsert];
+    else
+        _awaitsInsert = YES;
 
     return self;
 }
@@ -347,8 +350,15 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
     NSUnimplementedMethod();
 }
 
+- (void) _wasInsertedInto: (NSManagedObjectContext *) context {
+    if (!_awaitsInsert)
+        return;
+    _awaitsInsert = NO;
+    _context = context;
+    [self awakeFromInsert];
+}
+
 - (void) awakeFromInsert {
-    NSUnimplementedMethod();
 }
 
 - (NSDictionary *) changedValues {
@@ -489,7 +499,8 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
         id changed = [_changedValues objectForKey:key];
         id stored = [committed objectForKey:key];
 
-        if (changed == stored || (stored != nil && [changed isEqual:stored]) || (stored == nil && changed == [NSNull null]))
+        if (changed == stored || (stored != nil && [changed isEqual:stored]) || (stored == nil && changed == [NSNull null]) ||
+            (stored == nil && [changed isKindOfClass:[NSSet class]] && [changed count] == 0))
             [_changedValues removeObjectForKey:key];
     }
 }
@@ -568,18 +579,7 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
     return [super valueForKey: key];
 }
 
-// A change of a value can make the undo manager checkpoint (it registers an undo action); the context ignores a
-// checkpoint that the change itself causes.
 - (void) setValue: value forKey: (NSString *) key {
-    [_context _beginMutation];
-    @try {
-        [self _setValue: value forKey: key];
-    } @finally {
-        [_context _endMutation];
-    }
-}
-
-- (void) _setValue: value forKey: (NSString *) key {
     NSPropertyDescription *property =
             [[self entity] _propertyForSelector: NSSelectorFromString(key)];
     NSString *propertyName = [property name];
@@ -595,7 +595,7 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
         NSMutableSet *newIDs = [NSMutableSet set];
         NSSet *newObjects = [relationship isToMany] ? value : (value ? [NSSet setWithObject:value] : [NSSet set]);
         for (NSManagedObject *target in newObjects) {
-            if (![target isKindOfClass:[NSManagedObject class]] || [target managedObjectContext] != _context || [target entity] != [relationship destinationEntity])
+            if (![target isKindOfClass:[NSManagedObject class]] || [target managedObjectContext] != _context || ![[target entity] _isKindOfEntity:[relationship destinationEntity]])
                 [NSException raise:NSInvalidArgumentException format:@"A relationship requires objects in this context with the declared entity."];
             [newIDs addObject:[target objectID]];
         }
@@ -653,8 +653,7 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
     if (result == nil)
         result = [[self _committedValues] objectForKey: key];
 
-    // Retained and autoreleased as an accessor returning an object must: a nested change may replace the stored value.
-    return result == [NSNull null] ? nil : [[result retain] autorelease];
+    return result == [NSNull null] ? nil : result;
 }
 
 - (void) setPrimitiveValue: value forKey: (NSString *) key {
@@ -713,16 +712,26 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
     NSMutableArray *errors = [NSMutableArray array];
 
     NSDictionary *relationships = [[self entity] relationshipsByName];
+    // A save has applied nullify and cascade already, so there only deny is left to check, and a destination that is
+    // being deleted as well does not count.
+    BOOL saving = [_context _isValidatingSave];
 
     for (NSString *name in [[relationships allKeys] sortedArrayUsingSelector: @selector(compare:)]) {
         NSRelationshipDescription *relationship = [relationships objectForKey: name];
 
-        if ([relationship deleteRule] == NSNoActionDeleteRule)
+        if ([relationship deleteRule] == NSNoActionDeleteRule || (saving && [relationship deleteRule] != NSDenyDeleteRule))
             continue;
 
         id value = [self primitiveValueForKey: [relationship name]];
         BOOL hasDestination = [relationship isToMany] ? [value count] > 0 : value != nil;
 
+        if (hasDestination && saving) {
+            id objects = [self valueForKey: name];
+            hasDestination = NO;
+            for (NSManagedObject *destination in [relationship isToMany] ? [objects allObjects] : [NSArray arrayWithObject: objects])
+                if (![destination isDeleted])
+                    hasDestination = YES;
+        }
         if (hasDestination) {
             [errors addObject: DarlingValidationError(NSValidationRelationshipDeniedDeleteError, self,
                                                       [relationship name], value)];
@@ -731,25 +740,6 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
         }
     }
     return DarlingReportErrors(errors, error);
-}
-
-// What a save checks of a deleted object: a deny rule fails while the relationship still has a destination that is
-// not itself deleted (the nullify and cascade rules were applied when the object was deleted).
-- (NSError *) _deniedDeleteFailure {
-    NSDictionary *relationships = [[self entity] relationshipsByName];
-
-    for (NSString *name in [[relationships allKeys] sortedArrayUsingSelector: @selector(compare:)]) {
-        NSRelationshipDescription *relationship = [relationships objectForKey: name];
-
-        if ([relationship deleteRule] != NSDenyDeleteRule)
-            continue;
-        id value = [self valueForKey: [relationship name]];   // objects; the primitive values hold object ids
-        NSArray *destinations = [relationship isToMany] ? [value allObjects] : (value != nil ? [NSArray arrayWithObject: value] : nil);
-        for (NSManagedObject *destination in destinations)
-            if (![destination isDeleted])
-                return DarlingValidationError(NSValidationRelationshipDeniedDeleteError, self, [relationship name], value);
-    }
-    return nil;
 }
 
 + (BOOL) automaticallyNotifiesObserversForKey: (NSString *) key {
@@ -780,7 +770,7 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
     [values addEntriesFromDictionary: _changedValues];
 
     return [NSString
-            stringWithFormat: @"<%@ %x:objectID=%@ entity name=%@, values=%@>",
+            stringWithFormat: @"<%@ %p:objectID=%@ entity name=%@, values=%@>",
                               [self class], self, _objectID, [self entity],
                               values];
 }

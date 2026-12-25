@@ -34,6 +34,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return self;
 }
 
+- (BOOL) _optionalWasSet {
+    return _optionalWasSet;
+}
+
 - (void)_setEntity:(NSEntityDescription *)entity {
     _entity = entity;
 }
@@ -59,8 +63,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
     _entity = [coder decodeObjectForKey: @"NSEntity"];
     _propertyName = [[coder decodeObjectForKey: @"NSPropertyName"] copy];
-    // momc writes the key only for an optional property
     _optional = [coder decodeBoolForKey: @"NSIsOptional"];
+    _optionalWasSet = YES;
     _transient = [coder decodeBoolForKey: @"NSIsTransient"];
 
     return self;
@@ -97,6 +101,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         copy->_entity = nil;
         copy->_propertyName = [_propertyName copyWithZone: zone];
         copy->_optional = _optional;
+        copy->_optionalWasSet = _optionalWasSet;
         copy->_transient = _transient;
         copy->_userInfo = [_userInfo copyWithZone: zone];
         copy->_validationPredicates = [_validationPredicates copyWithZone: zone];
@@ -154,6 +159,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) setOptional: (BOOL) value {
     [self _checkMutable];
     _optional = value;
+    _optionalWasSet = YES;
 }
 
 - (void) setTransient: (BOOL) value {

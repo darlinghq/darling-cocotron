@@ -85,10 +85,94 @@
 
 @end
 
+// The system spacing between two items, observed as 8 points (systemSpacing anchor constraints of a
+// Mac Catalyst process on macOS 27.3).
+static const CGFloat systemSpacing = 8;
+
+/* The distance between two anchors of one axis, as a dimension: constraining it
+ * to a constant relates the other anchor to this one. */
+@interface _NSLayoutOffsetDimension : NSLayoutDimension {
+    NSLayoutAnchor *_from, *_to;
+}
+- (instancetype) initFromAnchor: (NSLayoutAnchor *) from toAnchor: (NSLayoutAnchor *) to;
+@end
+
+@implementation _NSLayoutOffsetDimension
+
+- (instancetype) initFromAnchor: (NSLayoutAnchor *) from toAnchor: (NSLayoutAnchor *) to {
+    if ((self = [super initWithItem: [from item] attribute: [from attribute]])) {
+        _from = [from retain];
+        _to = [to retain];
+    }
+    return self;
+}
+
+- (void) dealloc {
+    [_from release];
+    [_to release];
+    [super dealloc];
+}
+
+- (NSLayoutConstraint *) _constraintWithRelation: (NSLayoutRelation) relation constant: (CGFloat) c {
+    return [NSLayoutConstraint constraintWithItem: [_to item]
+                                        attribute: [_to attribute]
+                                        relatedBy: relation
+                                           toItem: [_from item]
+                                        attribute: [_from attribute]
+                                       multiplier: 1
+                                         constant: c];
+}
+
+/* Relating a distance to another anchor needs more than the two items of one constraint. */
+- (NSLayoutConstraint *) _constraintWithRelation: (NSLayoutRelation) relation
+                                          anchor: (NSLayoutAnchor *) anchor
+                                      multiplier: (CGFloat) multiplier
+                                        constant: (CGFloat) c
+{
+    [NSException raise: NSInvalidArgumentException format: @"%@: offset dimensions take constants only", self];
+    return nil;
+}
+
+@end
+
 @implementation NSLayoutXAxisAnchor
+
+- (NSLayoutDimension *) anchorWithOffsetToAnchor: (NSLayoutXAxisAnchor *) otherAnchor {
+    return [[[_NSLayoutOffsetDimension alloc] initFromAnchor: self toAnchor: otherAnchor] autorelease];
+}
+
+- (NSLayoutConstraint *) constraintEqualToSystemSpacingAfterAnchor: (NSLayoutXAxisAnchor *) anchor multiplier: (CGFloat) m {
+    return [self _constraintWithRelation: NSLayoutRelationEqual anchor: anchor multiplier: 1 constant: systemSpacing * m];
+}
+
+- (NSLayoutConstraint *) constraintGreaterThanOrEqualToSystemSpacingAfterAnchor: (NSLayoutXAxisAnchor *) anchor multiplier: (CGFloat) m {
+    return [self _constraintWithRelation: NSLayoutRelationGreaterThanOrEqual anchor: anchor multiplier: 1 constant: systemSpacing * m];
+}
+
+- (NSLayoutConstraint *) constraintLessThanOrEqualToSystemSpacingAfterAnchor: (NSLayoutXAxisAnchor *) anchor multiplier: (CGFloat) m {
+    return [self _constraintWithRelation: NSLayoutRelationLessThanOrEqual anchor: anchor multiplier: 1 constant: systemSpacing * m];
+}
+
 @end
 
 @implementation NSLayoutYAxisAnchor
+
+- (NSLayoutDimension *) anchorWithOffsetToAnchor: (NSLayoutYAxisAnchor *) otherAnchor {
+    return [[[_NSLayoutOffsetDimension alloc] initFromAnchor: self toAnchor: otherAnchor] autorelease];
+}
+
+- (NSLayoutConstraint *) constraintEqualToSystemSpacingBelowAnchor: (NSLayoutYAxisAnchor *) anchor multiplier: (CGFloat) m {
+    return [self _constraintWithRelation: NSLayoutRelationEqual anchor: anchor multiplier: 1 constant: systemSpacing * m];
+}
+
+- (NSLayoutConstraint *) constraintGreaterThanOrEqualToSystemSpacingBelowAnchor: (NSLayoutYAxisAnchor *) anchor multiplier: (CGFloat) m {
+    return [self _constraintWithRelation: NSLayoutRelationGreaterThanOrEqual anchor: anchor multiplier: 1 constant: systemSpacing * m];
+}
+
+- (NSLayoutConstraint *) constraintLessThanOrEqualToSystemSpacingBelowAnchor: (NSLayoutYAxisAnchor *) anchor multiplier: (CGFloat) m {
+    return [self _constraintWithRelation: NSLayoutRelationLessThanOrEqual anchor: anchor multiplier: 1 constant: systemSpacing * m];
+}
+
 @end
 
 @implementation NSLayoutDimension

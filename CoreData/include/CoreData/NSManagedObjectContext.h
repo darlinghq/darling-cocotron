@@ -55,6 +55,12 @@ typedef NS_ENUM(NSUInteger, NSManagedObjectContextConcurrencyType) {
     NSMainQueueConcurrencyType = 2
 };
 
+// A generation of the store contents a context can be pinned to. Darling's stores have no generations: there is
+// only the current one, and a context always reads the latest contents.
+@interface NSQueryGenerationToken : NSObject <NSCopying, NSSecureCoding>
++ (NSQueryGenerationToken *) currentQueryGenerationToken;
+@end
+
 @interface NSManagedObjectContext : NSObject <NSLocking> {
     NSLock *_lock;
     NSManagedObjectContextConcurrencyType _concurrencyType;
@@ -73,18 +79,22 @@ typedef NS_ENUM(NSUInteger, NSManagedObjectContextConcurrencyType) {
     NSMutableSet *_updatedObjects;
     NSMutableSet *_deletedObjects;
     NSMutableSet *_pendingInserted, *_pendingUpdated, *_pendingDeleted, *_pendingRefreshed;
-    NSMutableSet *_propagatedDeletes;   // the pending deletions whose delete rules have run
     NSManagedObjectContext *_parentContext;
     NSString *_name;
 
     NSMapTable *_objectIdToObject;
 
     BOOL _hasChanges;
-    BOOL _automaticallyMergesChangesFromParent, _mergingChanges, _propagatingDeletes;
-    NSInteger _mutationDepth;
+    BOOL _bypassesSaveHooks, _validatingSave; // a batch request's context; inside a save's validation
+    BOOL _automaticallyMergesChangesFromParent, _mergingChanges;
 
     //
     BOOL _requestedProcessPendingChanges;
+
+    NSMutableDictionary *_userInfo;
+    NSString *_transactionAuthor;
+    NSQueryGenerationToken *_queryGenerationToken;
+    BOOL _shouldDeleteInaccessibleFaults;
 }
 
 - (instancetype)initWithConcurrencyType:(NSManagedObjectContextConcurrencyType)type;
@@ -104,6 +114,19 @@ typedef NS_ENUM(NSUInteger, NSManagedObjectContextConcurrencyType) {
 // The context that saves of this context are pushed to; nil for a context that works on a coordinator.
 @property(nullable, nonatomic, retain) NSManagedObjectContext *parentContext;
 @property(nullable, nonatomic, copy) NSString *name;
+// A dictionary for the application's own use.
+@property(nonatomic, readonly, retain) NSMutableDictionary *userInfo;
+// Recorded with the changes of a save in the persistent history; there is no persistent history yet.
+@property(nullable, copy) NSString *transactionAuthor;
+@property(nonatomic) BOOL shouldDeleteInaccessibleFaults;
+// The query generation the context reads from: nil when the context is not pinned.
+@property(nullable, nonatomic, readonly, retain) NSQueryGenerationToken *queryGenerationToken;
+- (BOOL) setQueryGenerationFromToken: (NSQueryGenerationToken *) generation error: (NSError **) error;
+
+- (void) refreshAllObjects;
+- (id) existingObjectWithID: (NSManagedObjectID *) objectID error: (NSError **) error;
++ (void) mergeChangesFromRemoteContextSave: (NSDictionary *) changeNotificationData
+                              intoContexts: (NSArray *) contexts;
 
 - (void) setPersistentStoreCoordinator: (NSPersistentStoreCoordinator *) value;
 - (void) setUndoManager: (NSUndoManager *) value;

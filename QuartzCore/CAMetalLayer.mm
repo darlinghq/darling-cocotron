@@ -27,6 +27,8 @@
 #import <Metal/MTLDeviceInternal.h>
 #import <QuartzCore/CALayerContext.h>
 #import <CoreGraphics/CGColorSpace.h>
+#import <CoreGraphics/CGDirectDisplay.h>
+#import <QuartzCore/CABase.h>
 #import <Metal/stubs.h>
 
 #import <Metal/MTLDeviceInternal.h>
@@ -35,11 +37,14 @@
 
 #if DARLING_METAL_ENABLED
 #include <indium-kit/layer.hpp>
+#import <dispatch/dispatch.h>
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <mutex>
 #include <time.h>
+#include <unordered_map>
 #include "CAMetalLogLimiter.h"
 
 #import "CALayerInternal.h"
@@ -219,8 +224,14 @@ static const char kCAMetalLayerInternalKey = 0;
 	return nil;
 }
 
+// As for any layer, a delegate that implements -displayLayer: does the whole job of -display.
 - (void)display
 {
+	id delegate = [self delegate];
+	if ([delegate respondsToSelector:@selector(displayLayer:)]) {
+		[delegate displayLayer:self];
+		return;
+	}
 	if ([self class] != [CAMetalLayerInternal class]) {
 		[[self _metalInternal] display];
 	} else {
@@ -376,6 +387,101 @@ MTL_UNSUPPORTED_CLASS
 
 #if DARLING_METAL_ENABLED
 
+namespace {
+
+struct DeferredProviderSurfaceCall {
+	id<CAMetalLayerSurfaceProvider> provider;
+	CANativeSurface surface;
+	bool destroy;
+};
+
+void dispatchMainProvider(id<CAMetalLayerSurfaceProvider> provider, CANativeSurface surface, bool destroy) {
+	if (provider == nil) {
+		return;
+	}
+	if ([NSThread isMainThread]) {
+		if (destroy) {
+			[provider destroyMetalSurface: surface];
+		} else {
+			[provider detachMetalSurface: surface];
+		}
+		[provider release];
+	} else {
+		auto* ctx = new DeferredProviderSurfaceCall { provider, surface, destroy };
+		dispatch_async_f(dispatch_get_main_queue(), ctx, [](void* raw) {
+			NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+			auto* c = static_cast<DeferredProviderSurfaceCall*>(raw);
+			if (c->destroy) {
+				[c->provider destroyMetalSurface: c->surface];
+			} else {
+				[c->provider detachMetalSurface: c->surface];
+			}
+			[c->provider release];
+			delete c;
+			[pool release];
+		});
+	}
+}
+
+std::mutex& swapchainMutexMapLock() {
+	static auto* m = new std::mutex;
+	return *m;
+}
+
+std::unordered_map<const void*, std::shared_ptr<std::recursive_mutex>>& swapchainMutexMap() {
+	static auto* map = new std::unordered_map<const void*, std::shared_ptr<std::recursive_mutex>>;
+	return *map;
+}
+
+std::shared_ptr<std::recursive_mutex> swapchainTransitionMutex(const void* layer) {
+	std::lock_guard<std::mutex> guard(swapchainMutexMapLock());
+	auto& slot = swapchainMutexMap()[layer];
+	if (!slot) {
+		slot = std::make_shared<std::recursive_mutex>();
+	}
+	return slot;
+}
+
+void eraseSwapchainTransitionMutex(const void* layer) {
+	std::lock_guard<std::mutex> guard(swapchainMutexMapLock());
+	swapchainMutexMap().erase(layer);
+}
+
+struct CAMetalNativeSurfaceOwner {
+	id<CAMetalLayerSurfaceProvider> provider;
+	CANativeSurface surface;
+	std::atomic<bool> armed { true };
+
+	CAMetalNativeSurfaceOwner(id<CAMetalLayerSurfaceProvider> p, CANativeSurface s)
+		: provider([p retain]), surface(s)
+	{}
+
+	CAMetalNativeSurfaceOwner(const CAMetalNativeSurfaceOwner&) = delete;
+	CAMetalNativeSurfaceOwner& operator=(const CAMetalNativeSurfaceOwner&) = delete;
+
+	void releaseSurface() {
+		if (!armed.exchange(false, std::memory_order_acq_rel)) {
+			return;
+		}
+		id<CAMetalLayerSurfaceProvider> p = provider;
+		provider = nil;
+		dispatchMainProvider(p, surface, true);
+	}
+
+	~CAMetalNativeSurfaceOwner() {
+		releaseSurface();
+	}
+};
+
+struct ObjCReleaseGuard {
+	id obj;
+	~ObjCReleaseGuard() {
+		[obj release];
+	}
+};
+
+} // namespace
+
 static Indium::PixelFormat indiumPixelFormat(MTLPixelFormat pixelFormat) {
 	switch (pixelFormat) {
 		case MTLPixelFormatBGRA8Unorm:      return Indium::PixelFormat::BGRA8Unorm;
@@ -511,6 +617,17 @@ static BOOL forcesOpenGLPresentation(void) {
 
 #endif
 
+static CFTimeInterval displayFrameInterval(void) {
+	double rate = 0;
+	CGDisplayModeRef mode = CGDisplayCopyDisplayMode(CGMainDisplayID());
+
+	if (mode != NULL) {
+		rate = CGDisplayModeGetRefreshRate(mode);
+		CGDisplayModeRelease(mode);
+	}
+	return 1.0 / (rate > 0 && isfinite(rate) ? rate : 60.0);
+}
+
 @implementation CAMetalLayerInternal
 
 #if DARLING_METAL_ENABLED
@@ -558,6 +675,7 @@ static BOOL forcesOpenGLPresentation(void) {
 - (void)dealloc
 {
 	[self tearDownSwapchain];
+	eraseSwapchainTransitionMutex(self);
 	[_device release];
 	if (_colorspace) {
 		CGColorSpaceRelease(_colorspace);
@@ -800,11 +918,14 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 			CALayerContext* context = [NS_EXTRA(CALayer, self)->_context retain];
 			if (context != nil) {
 				NSUInteger queuedBefore = _queuedDrawableCount;
+				NSUInteger takenBefore = _takenPresentCount;
 				[_drawableCondition unlock];
 				BOOL rendered = [context renderPendingPresents];
 				[_drawableCondition lock];
 				[context release];
-				if (rendered && _queuedDrawableCount < queuedBefore) {
+				// Presents queued while the pass ran must neither hide that it took one nor be slept through: the
+				// wait below is not woken for them.
+				if (rendered && (_takenPresentCount != takenBefore || _queuedDrawableCount > queuedBefore)) {
 					if (_usableDrawablesBitmap == 0) {
 						// The pass above made the drawable it took the layer's displayed one, and
 						// that one is only recycled when another present replaces it. This thread
@@ -815,6 +936,20 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 						[self releaseDisplayedDrawable];
 						[_drawableCondition lock];
 					}
+					continue;
+				}
+				if (!rendered && _queuedDrawableCount > 0) {
+					// This thread is inside a render pass of the layer's context, which takes no
+					// queued present until it returns: a delegate's -displayLayer: runs in one, and
+					// it may render more than one frame there. The frame being made now supersedes
+					// the oldest queued present, which is reported as dropped. That recycles its
+					// drawable instead of waiting for a pass that only this thread could run.
+					std::shared_ptr<CAMetalDrawableActual> superseded = _drawables[_queuedDrawables[0]];
+					--_queuedDrawableCount;
+					std::copy(_queuedDrawables.begin() + 1, _queuedDrawables.end(), _queuedDrawables.begin());
+					[_drawableCondition unlock];
+					superseded->didDrop();
+					[_drawableCondition lock];
 					continue;
 				}
 			}
@@ -889,26 +1024,40 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	}
 }
 
-// Drops the swapchain and the native surface it presented to.
+// Drops the swapchain and detaches the native surface it presented to; actual
+// native surface destruction is deferred until VkSwapchainKHR and VkSurfaceKHR
+// have both been destroyed.
 - (void)tearDownSwapchain
 {
+	auto scMutex = swapchainTransitionMutex(self);
+	std::unique_lock<std::recursive_mutex> scLock(*scMutex);
+
 	std::shared_ptr<IndiumKit::Layer> swapchain;
 	id<CAMetalLayerSurfaceProvider> provider = nil;
+	CANativeSurface detachedSurface = {};
 
 	@synchronized(self) {
 		swapchain = std::move(_swapchainLayer);
 		_swapchainLayer = nullptr;
 		provider = _surfaceProvider;
 		_surfaceProvider = nil;
+		detachedSurface = _nativeSurface;
 		_nativeSurface = (CANativeSurface) {};
 	}
 
-	// the swapchain goes before the window it presents to
-	swapchain.reset();
+	// Detach from the layer mapping before dropping our swapchain reference so an
+	// immediate replacement surface for this layer gets a fresh native surface, while
+	// CAMetalNativeSurfaceOwner destroys the detached native surface after VkSurfaceKHR.
 	if (provider) {
-		[provider destroyMetalSurfaceForLayer: self];
-		[provider release];
+		if ([NSThread isMainThread]) {
+			[provider detachMetalSurfaceForLayer: self];
+			[provider release];
+		} else {
+			[provider clearMetalSurfaceLayer: self];
+			dispatchMainProvider(provider, detachedSurface, false);
+		}
 	}
+	swapchain.reset();
 
 	[_drawableCondition lock];
 	_swapchainOutstanding = 0;
@@ -919,11 +1068,20 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 // Moves the native surface to where the layer is now, when that changed.
 - (void)syncSurfaceFrame
 {
-	id<CAMetalLayerSurfaceProvider> provider;
+	if (![NSThread isMainThread]) {
+		return;
+	}
+
+	auto scMutex = swapchainTransitionMutex(self);
+	std::unique_lock<std::recursive_mutex> scLock(*scMutex);
+
+	std::shared_ptr<IndiumKit::Layer> swapchain;
+	id<CAMetalLayerSurfaceProvider> provider = nil;
 	CGRect frame = [self frameInContext];
 
 	@synchronized(self) {
-		if (!_swapchainLayer || CGRectEqualToRect(frame, _surfaceFrame)) {
+		swapchain = _swapchainLayer;
+		if (!swapchain || CGRectEqualToRect(frame, _surfaceFrame)) {
 			return;
 		}
 		provider = [_surfaceProvider retain];
@@ -931,14 +1089,16 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 
 	CANativeSurface surface = {};
 	BOOL updated = [provider updateMetalSurface: &surface forLayer: self frame: frame];
-	[provider release];
 
 	if (updated) {
 		@synchronized(self) {
-			_surfaceFrame = frame;
-			_nativeSurface = surface;
+			if (_swapchainLayer == swapchain && _surfaceProvider == provider) {
+				_surfaceFrame = frame;
+				_nativeSurface = surface;
+			}
 		}
 	}
+	[provider release];
 }
 
 // Sets up, keeps in step with the layer's properties, or drops the swapchain, and says whether the layer
@@ -948,6 +1108,25 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 // of that surface (a swapchain cannot give any other size).
 - (BOOL)updateSwapchain
 {
+	auto scMutex = swapchainTransitionMutex(self);
+	std::unique_lock<std::recursive_mutex> scLock(*scMutex);
+
+	// Window-system surface providers (X11/Wayland) and CALayer::_context require main-thread
+	// access. If settings changed off the main thread, tear down safely and let the next
+	// main-thread render pass set the swapchain up again.
+	if (![NSThread isMainThread]) {
+		std::shared_ptr<IndiumKit::Layer> swapchain;
+		@synchronized(self) {
+			swapchain = _swapchainLayer;
+		}
+		if (swapchain) {
+			swapchain.reset();
+			[self tearDownSwapchain];
+		}
+		_attemptedSubwindow = nil;
+		return NO;
+	}
+
 	CALayerContext* context = NS_EXTRA(CALayer, self)->_context;
 	id subwindow = [context subwindow];
 	BOOL possible = !forcesOpenGLPresentation() && _planeAllowed && _device != nil && context != nil &&
@@ -967,8 +1146,9 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	id<CAMetalLayerSurfaceProvider> provider = nil;
 	@synchronized(self) {
 		swapchain = _swapchainLayer;
-		provider = _surfaceProvider;
+		provider = [_surfaceProvider retain];
 	}
+	ObjCReleaseGuard providerGuard { provider };
 
 	// a different window or device than the swapchain was made for starts over
 	if (swapchain && (!possible || subwindow != provider)) {
@@ -1020,6 +1200,7 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 			return NO;
 		}
 
+		auto surfaceOwner = std::make_shared<CAMetalNativeSurfaceOwner>(subwindow, surface);
 		VkSurfaceKHR vulkanSurface = VK_NULL_HANDLE;
 		auto device = ((MTLDeviceInternal*)_device).device;
 
@@ -1035,7 +1216,9 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 		}
 
 		if (vulkanSurface != VK_NULL_HANDLE) {
-			swapchain = IndiumKit::Layer::make(vulkanSurface, device, surface.pixelSize.width, surface.pixelSize.height);
+			swapchain = IndiumKit::Layer::make(vulkanSurface, device, surface.pixelSize.width, surface.pixelSize.height, [surfaceOwner]() {
+				surfaceOwner->releaseSurface();
+			});
 			if (!swapchain) {
 				// the layer takes the surface only when it succeeds
 				IndiumKit::destroySurface(vulkanSurface);
@@ -1058,10 +1241,10 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 
 		if (!swapchain) {
 			// this device cannot present to this window system, or not in this format: do not try again
-			// until the window or the device changes
+			// until the window or the device changes; surfaceOwner destroys the native surface once
+			// vulkanSurface (and any failing swapchain) is already gone.
 			_refusedSubwindow = subwindow;
 			_refusedDevice = _device;
-			[subwindow destroyMetalSurfaceForLayer: self];
 			return NO;
 		}
 
@@ -1069,18 +1252,33 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 			_swapchainLayer = swapchain;
 			_surfaceProvider = [subwindow retain];
 		}
+		if (surface.kind == CANativeSurfaceKindXlib) {
+			// A full-window layer context may have borrowed the parent's
+			// GL drawable earlier this frame. Give it another render to
+			// select the subwindow's drawable below the native Metal child.
+			[context startTimerIfNeeded];
+		}
 	}
 
 	swapchain->setFramebufferSize(surface.pixelSize.width, surface.pixelSize.height);
 	swapchain->setImageCount(_maximumDrawableCount);
 	swapchain->setFramebufferOnly(_framebufferOnly);
-	swapchain->setDisplaySyncEnabled(_displaySyncEnabled);
+	// Where an in-order present can block for ever (see metalSurfacePresentsCanStall) the swapchain replaces the
+	// queued frame instead, and -nextDrawable keeps to the display's rate.
+	const BOOL stalls = [subwindow respondsToSelector: @selector(metalSurfacePresentsCanStall)] &&
+	                    [(id<CAMetalLayerSurfaceProvider>)subwindow metalSurfacePresentsCanStall];
+	swapchain->setDisplaySyncEnabled(stalls ? false : _displaySyncEnabled);
+	[_drawableCondition lock];
+	_swapchainFrameInterval = stalls && _displaySyncEnabled ? displayFrameInterval() : 0;
+	[_drawableCondition unlock];
 	// Also covers a metadata-only change on a swapchain that was not recreated here.
 	swapchain->setHdrMetadata(hdrMetadata);
 
 	@synchronized(self) {
-		_surfaceFrame = frame;
-		_nativeSurface = surface;
+		if (_swapchainLayer == swapchain) {
+			_surfaceFrame = frame;
+			_nativeSurface = surface;
+		}
 	}
 
 	return YES;
@@ -1113,7 +1311,19 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	}
 	++_swapchainOutstanding;
 	NSUInteger drawableID = _nextSwapchainDrawableID++;
+
+	CFTimeInterval delay = 0;
+	if (_swapchainFrameInterval > 0) {
+		const CFTimeInterval now = CACurrentMediaTime();
+		const CFTimeInterval due = std::max(_swapchainNextFrameTime, now);
+		delay = due - now;
+		_swapchainNextFrameTime = due + _swapchainFrameInterval;
+	}
 	[_drawableCondition unlock];
+
+	if (delay > 0) {
+		[NSThread sleepForTimeInterval: delay];
+	}
 
 	std::shared_ptr<IndiumKit::Drawable> drawable;
 
@@ -1183,11 +1393,9 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 		overflowed->didDrop();
 	}
 
-	// we now need to schedule a render
-	//
-	// FIXME: once we fix up CALayer and make it more featureful, this needs to change to `self.needsDisplay = YES` or equivalently `[self setNeedsDisplay: YES]`
-	// right now, CALayer is missing all the needs-display logic (which is currently in NSView)
-	[self display];
+	// Get the presented drawable composited. Not through -display: presenting
+	// does not ask the delegate to display the layer again.
+	[self _startContextTimer];
 }
 
 // Reports the drawable shown by the last composited present as presented, which
@@ -1326,7 +1534,13 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	[_drawableCondition lock];
 	BOOL queued = _queuedDrawableCount > 0;
 	[_drawableCondition unlock];
-	return queued;
+	if (queued) {
+		return YES;
+	}
+	// the drawable composited by the last pass is reported as presented by the next one, so there has to be one
+	@synchronized(self) {
+		return _lastPresentedDrawable != nullptr;
+	}
 }
 
 - (void)prepareRender
@@ -1378,6 +1592,7 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	if (_queuedDrawableCount > 0) {
 		drawable = _drawables[_queuedDrawables[0]];
 		--_queuedDrawableCount;
+		++_takenPresentCount;
 		std::copy(_queuedDrawables.begin() + 1, _queuedDrawables.end(), _queuedDrawables.begin());
 	}
 	[_drawableCondition unlock];
@@ -1553,10 +1768,15 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 
 // A Metal layer's content is whatever the app last rendered through -nextDrawable,
 // so -drawInContext: has nothing to draw and rasterising it would only produce
-// a blank bitmap, which the contents path would then upload over _tex.
+// a blank bitmap, which the contents path would then upload over _tex. A delegate
+// that implements -displayLayer: is asked to display the layer, as for any layer.
 - (void)display
 {
-	[self _startContextTimer];
+	id delegate = [self delegate];
+	if ([delegate respondsToSelector:@selector(displayLayer:)])
+		[delegate displayLayer:self];
+	else
+		[self _startContextTimer];
 }
 
 //

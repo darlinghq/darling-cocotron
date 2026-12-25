@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: MIT
-// Constants of macOS CoreData that Darling lacked. INFERRED: the string values are the names of the constants (the
-// documented notification and key constants have their own name as the value on macOS); the numbers are placeholders
-// marked below. The names are the census of the cache clients (libfix/census/bylib/CoreData.txt).
+// GUESS: a string constant not marked as observed has its own name as its value.
 #import <CoreData/NSCoreDataAdditions.h>
 
 NSString *const NSAutomaticMigrationUseDocumentDestinationOption = @"NSAutomaticMigrationUseDocumentDestinationOption";
-const NSUInteger _NSBackgroundThreadConfinementConcurrencyType = 3; // INFERRED value: the three public concurrency types are 0, 1 and 2
+const NSUInteger _NSBackgroundThreadConfinementConcurrencyType = 3; // GUESS: the three public concurrency types are 0, 1 and 2
 NSString *const NSCKRecordIDAttributeName = @"NSCKRecordIDAttributeName";
 NSString *const NSCKRecordSystemFieldsAttributeName = @"NSCKRecordSystemFieldsAttributeName";
 NSString *const NSCloudKitMirroringDelegateDidResetSyncNotificationName = @"NSCloudKitMirroringDelegateDidResetSyncNotificationName";
@@ -26,7 +24,6 @@ NSString *const NSPersistentHistoryTrackingEntitiesToExclude = @"NSPersistentHis
 NSString *const NSPersistentHistoryTrackingEntitiesToInclude = @"NSPersistentHistoryTrackingEntitiesToInclude";
 NSString *const NSPersistentHistoryTrackingKey = @"NSPersistentHistoryTrackingKey";
 NSString *const NSPersistentHistoryUseContextObjectsForDeletes = @"NSPersistentHistoryUseContextObjectsForDeletes";
-NSString *const NSPersistentStoreConnectionPoolMaxSizeKey = @"NSPersistentStoreConnectionPoolMaxSizeKey";
 NSString *const NSPersistentStoreCoordinatorResourceBundlesForMigration = @"NSPersistentStoreCoordinatorResourceBundlesForMigration";
 NSString *const NSPersistentStoreCoordinatorStoresWillChangeNotification = @"NSPersistentStoreCoordinatorStoresWillChangeNotification";
 NSString *const NSPersistentStoreCoordinatorWillRemoveStoreNotification = @"NSPersistentStoreCoordinatorWillRemoveStoreNotification";
@@ -50,10 +47,8 @@ NSString *const NSPersistentStoreUnlinkDestroyOption = @"NSPersistentStoreUnlink
 NSString *const NSPersistentStoreURLKey = @"NSPersistentStoreURLKey";
 NSString *const NSRemotePersistentStoreDidChangeNotification = @"NSRemotePersistentStoreDidChangeNotification";
 NSString *const NSSQLiteAnalyzeOption = @"NSSQLiteAnalyzeOption";
-NSString *const NSSQLiteErrorDomain = @"NSSQLiteErrorDomain";
 NSString *const NSSQLitePersistWALOption = @"NSSQLitePersistWALOption";
 NSString *const NSSQLiteSEEKeychainItemOption = @"NSSQLiteSEEKeychainItemOption";
-NSString *const NSStoreModelVersionIdentifiersKey = @"NSStoreModelVersionIdentifiersKey";
 NSString *const _NSTriggerModifiedObjectIDsKey = @"_NSTriggerModifiedObjectIDsKey";
 NSString *const _NSTriggerModifiedObjectsKey = @"_NSTriggerModifiedObjectsKey";
 NSString *const NSXPCStoreAnonymousListenerKey = @"NSXPCStoreAnonymousListenerKey";

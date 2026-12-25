@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-or-later
 //
 // NSManagedObjectContext undo and redo, from the documented contract:
 // https://developer.apple.com/documentation/coredata/nsmanagedobjectcontext/undo()

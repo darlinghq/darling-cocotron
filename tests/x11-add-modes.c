@@ -7,6 +7,8 @@
  * modes a client created when that client disconnects, so the modes exist only while this runs.
  * Xvfb has only the mode its -screen option names, and xrandr --newmode / --addmode cannot keep
  * a mode beyond its own invocation.
+ * With X11_ADD_MODES_START=WIDTHxHEIGHT (one of the sizes given) the output is also switched to that
+ * mode, so a test can start small and switch to a larger size (xrandr is not needed).
  * Used by coregraphics-display-mode-switch.sh. */
 #include <X11/Xlib.h>
 #include <X11/extensions/Xrandr.h>
@@ -23,6 +25,8 @@ int main(int argc, char **argv) {
     XRRScreenResources *resources = XRRGetScreenResources(display, root);
     if (!resources || resources->noutput < 1)
         return 2;
+    const char *start = getenv("X11_ADD_MODES_START");
+    RRMode startMode = None;
     for (int i = 1; i < argc; i++) {
         unsigned width, height;
         if (sscanf(argv[i], "%ux%u", &width, &height) != 2)
@@ -46,6 +50,16 @@ int main(int argc, char **argv) {
         if (mode == None)
             return 1;
         XRRAddOutputMode(display, resources->outputs[0], mode);
+        if (start != NULL && strcmp(start, argv[i]) == 0)
+            startMode = mode;
+    }
+    if (start != NULL) {
+        XRROutputInfo *output = XRRGetOutputInfo(display, resources, resources->outputs[0]);
+        if (startMode == None || !output || !output->crtc ||
+            XRRSetCrtcConfig(display, resources, output->crtc, CurrentTime, 0, 0, startMode, RR_Rotate_0,
+                             resources->outputs, 1) != RRSetConfigSuccess)
+            return 1;
+        XRRFreeOutputInfo(output);
     }
     XSync(display, False);
     XRRFreeScreenResources(resources);

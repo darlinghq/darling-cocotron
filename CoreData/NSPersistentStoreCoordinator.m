@@ -26,8 +26,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreData/NSManagedObjectModel.h>
 #import <CoreData/NSPersistentStoreCoordinator.h>
 #import <Foundation/NSRaise.h>
-#include <stdio.h>
+#include <errno.h>
+#include <limits.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
+#if __BLOCKS__
+#include <dispatch/dispatch.h>
+#endif
 
 NSString *const NSStoreTypeKey = @"NSStoreType";
 NSString *const NSStoreUUIDKey = @"NSStoreUUID";
@@ -55,8 +62,9 @@ NSString *const NSReadOnlyPersistentStoreOption =
 NSString *const NSSQLiteManualVacuumOption = @"NSSQLiteManualVacuumOption";
 NSString *const NSSQLitePragmasOption = @"NSSQLitePragmasOption";
 NSString *const NSPersistentStoreTimeoutOption = @"NSPersistentStoreTimeoutOption";
-NSString *const NSStoreModelVersionHashesKey =
-        @"NSStoreModelVersionHashesKey";
+NSString *const NSStoreModelVersionHashesKey = @"NSStoreModelVersionHashes";
+NSString *const NSStoreModelVersionIdentifiersKey = @"NSStoreModelVersionIdentifiers";
+NSString *const NSPersistentStoreConnectionPoolMaxSizeKey = @"NSPersistentStoreConnectionPoolMaxSize";
 
 @implementation NSPersistentStoreCoordinator
 
@@ -83,8 +91,17 @@ static NSMutableDictionary *_storeTypes = nil;
     [_storeTypes setObject: storeClass forKey: storeType];
 }
 
+#if __BLOCKS__
+static char CoordinatorQueueKey;
+#endif
+
 - initWithManagedObjectModel: (NSManagedObjectModel *) model {
     _lock = [[NSLock alloc] init];
+#if __BLOCKS__
+    dispatch_queue_t queue = dispatch_queue_create("NSPersistentStoreCoordinator", DISPATCH_QUEUE_SERIAL);
+    dispatch_queue_set_specific(queue, &CoordinatorQueueKey, self, NULL);
+    _queue = queue;
+#endif
     _model = [model retain];
     [_model _setInUse];
     _stores = [[NSMutableArray alloc] init];
@@ -92,10 +109,33 @@ static NSMutableDictionary *_storeTypes = nil;
 }
 
 - (void) dealloc {
+#if __BLOCKS__
+    if (_queue)
+        dispatch_release((dispatch_queue_t) _queue);
+#endif
     [_lock release];
     [_model release];
     [_stores release];
+    [_name release];
     [super dealloc];
+}
+
+- (NSString *) name {
+    NSString *result;
+    @synchronized (self) {
+        result = [_name retain];
+    }
+    return [result autorelease];
+}
+
+- (void) setName: (NSString *) value {
+    NSString *copied = [value copy];
+    NSString *old;
+    @synchronized (self) {
+        old = _name;
+        _name = copied;
+    }
+    [old release];
 }
 
 - (NSManagedObjectModel *) managedObjectModel {
@@ -115,8 +155,7 @@ static NSMutableDictionary *_storeTypes = nil;
             NSDictionary *metadata =
                     [class metadataForPersistentStoreWithURL: storeURL
                                                        error: nil];
-            // Read only: metadata written by earlier Darling builds used the constants' names as the keys.
-            if ((storeType = [metadata objectForKey: NSStoreTypeKey] ?: [metadata objectForKey: @"NSStoreTypeKey"]) != nil)
+            if ((storeType = [metadata objectForKey: NSStoreTypeKey]) != nil)
                 break;
         }
     }
@@ -218,6 +257,30 @@ static NSMutableDictionary *_storeTypes = nil;
     return [store URL];
 }
 
+#if __BLOCKS__
+// Blocks run one at a time on the coordinator's own serial queue. As documented, performBlockAndWait: may be
+// called again from a block that is running on that queue: the inner block then runs at once.
+- (void) performBlock: (void (^)(void)) block {
+    dispatch_async((dispatch_queue_t) _queue, ^{
+        @autoreleasepool {
+            block();
+        }
+    });
+}
+
+- (void) performBlockAndWait: (void (^)(void)) block {
+    void (^work)(void) = ^{
+        @autoreleasepool {
+            block();
+        }
+    };
+    if (dispatch_get_specific(&CoordinatorQueueKey) == self)
+        work();
+    else
+        dispatch_sync((dispatch_queue_t) _queue, work);
+}
+#endif /* __BLOCKS__ */
+
 - (void) lock {
     [_lock lock];
 }
@@ -261,10 +324,34 @@ static NSMutableDictionary *_storeTypes = nil;
     return [check metadataForPersistentStoreWithURL: url error: error];
 }
 
-static NSArray *storeFileSuffixes(NSString *storeType) {
-    if ([storeType isEqualToString: NSSQLiteStoreType])
-        return [NSArray arrayWithObjects: @"", @"-wal", @"-shm", nil];
-    return [NSArray arrayWithObject: @""];
+// The forms with options (macOS 10.9) are the same as those without: no option changes how metadata is read or
+// written. A store type that is not registered fails with NSPersistentStoreInvalidTypeError.
+static Class storeClassOfType(NSString *storeType, NSError **error) {
+    Class storeClass = storeType ? [[NSPersistentStoreCoordinator registeredStoreTypes] objectForKey: storeType] : Nil;
+    if (storeClass == Nil && error != NULL)
+        *error = [NSError errorWithDomain: NSCocoaErrorDomain code: NSPersistentStoreInvalidTypeError userInfo: nil];
+    return storeClass;
+}
+
++ (NSDictionary *) metadataForPersistentStoreOfType: (NSString *) storeType
+                                                URL: (NSURL *) url
+                                            options: (NSDictionary *) options
+                                              error: (NSError **) error
+{
+    Class storeClass = storeClassOfType(storeType, error);
+    return [storeClass metadataForPersistentStoreWithURL: url error: error];
+}
+
++ (BOOL) setMetadata: (NSDictionary *) metadata
+        forPersistentStoreOfType: (NSString *) storeType
+                             URL: (NSURL *) url
+                         options: (NSDictionary *) options
+                           error: (NSError **) error
+{
+    Class storeClass = storeClassOfType(storeType, error);
+    if (storeClass == Nil)
+        return NO;
+    return [storeClass setMetadata: metadata forPersistentStoreWithURL: url error: error];
 }
 
 static BOOL storeFailure(NSError **error, NSInteger code, NSString *message) {
@@ -274,15 +361,13 @@ static BOOL storeFailure(NSError **error, NSInteger code, NSString *message) {
     return NO;
 }
 
-static NSString *canonicalStorePath(NSURL *url) {
-    return [[[url path] stringByStandardizingPath] stringByResolvingSymlinksInPath];
-}
+// Whether two paths lead to one file, however they are spelled.
+static BOOL sameFile(NSString *path, NSString *other) {
+    struct stat first, second;
 
-// None of the store types here is directory-based, so a directory at a store's path is not the store's file and is
-// never removed or copied.
-static BOOL isDirectoryAtPath(NSString *path) {
-    BOOL isDirectory = NO;
-    return [[NSFileManager defaultManager] fileExistsAtPath: path isDirectory: &isDirectory] && isDirectory;
+    return [path isEqualToString: other] ||
+           (stat([path fileSystemRepresentation], &first) == 0 && stat([other fileSystemRepresentation], &second) == 0 &&
+            first.st_dev == second.st_dev && first.st_ino == second.st_ino);
 }
 
 - (BOOL) destroyPersistentStoreAtURL: (NSURL *) url
@@ -292,82 +377,39 @@ static BOOL isDirectoryAtPath(NSString *path) {
 {
     if ([storeType isEqualToString: NSInMemoryStoreType])
         return YES;
-    NSFileManager *fm = [NSFileManager defaultManager];
-    NSArray *suffixes = storeFileSuffixes(storeType);
-    for (NSString *suffix in suffixes)
-        if (isDirectoryAtPath([[url path] stringByAppendingString: suffix]))
-            return storeFailure(error, NSFileWriteUnknownError,
-                    [NSString stringWithFormat: @"%@ is a directory, not the file of a %@ store.", [url path], storeType]);
+    NSString *path = [url path];
+    if (![url isFileURL] || [path length] == 0)
+        return storeFailure(error, NSFileWriteInvalidFileNameError, @"A persistent store to destroy needs a file URL.");
 
-    NSPersistentStore *added = [self persistentStoreForURL: url];
-    if (added != nil && ![self removePersistentStore: added error: error])
-        return NO;
+    // Through a symbolic link the store is the file it leads to, and SQLite keeps its other files beside that one.
+    char resolved[PATH_MAX];
+    NSString *real = realpath([path fileSystemRepresentation], resolved) != NULL ? [NSString stringWithUTF8String: resolved] : path;
+    NSArray *suffixes = [storeType isEqualToString: NSSQLiteStoreType]
+            ? [NSArray arrayWithObjects: @"", @"-journal", @"-wal", @"-shm", nil]
+            : [NSArray arrayWithObject: @""];
+    // None of the store types is directory based: a directory here is not the store's file.
     for (NSString *suffix in suffixes) {
-        NSString *path = [[url path] stringByAppendingString: suffix];
-        if ([fm fileExistsAtPath: path] && ![fm removeItemAtPath: path error: error])
+        struct stat status;
+        if (stat([[real stringByAppendingString: suffix] fileSystemRepresentation], &status) == 0 && S_ISDIR(status.st_mode))
+            return storeFailure(error, NSFileWriteUnknownError,
+                    [NSString stringWithFormat: @"%@ is a directory, not the file of a %@ store.", path, storeType]);
+    }
+
+    for (NSPersistentStore *store in [[_stores copy] autorelease])
+        if ([[store URL] isFileURL] && sameFile([[store URL] path], path) && ![self removePersistentStore: store error: error])
             return NO;
-    }
-    return YES;
-}
 
-- (BOOL) replacePersistentStoreAtURL: (NSURL *) destinationURL
-                  destinationOptions: (NSDictionary *) destinationOptions
-          withPersistentStoreFromURL: (NSURL *) sourceURL
-                       sourceOptions: (NSDictionary *) sourceOptions
-                           storeType: (NSString *) storeType
-                               error: (NSError **) error
-{
-    if ([canonicalStorePath(destinationURL) isEqualToString: canonicalStorePath(sourceURL)])
-        return storeFailure(error, NSFileWriteInvalidFileNameError,
-                @"The source and the destination of a persistent store replacement are the same file.");
-    NSFileManager *fm = [NSFileManager defaultManager];
-    NSArray *suffixes = storeFileSuffixes(storeType);
+    NSMutableArray *files = [NSMutableArray array];
     for (NSString *suffix in suffixes)
-        if (isDirectoryAtPath([[sourceURL path] stringByAppendingString: suffix]))
+        [files addObject: [real stringByAppendingString: suffix]];
+    struct stat status;
+    if (lstat([path fileSystemRepresentation], &status) == 0 && S_ISLNK(status.st_mode))
+        [files addObject: path];
+    for (NSString *file in files)
+        if (unlink([file fileSystemRepresentation]) != 0 && errno != ENOENT)
             return storeFailure(error, NSFileWriteUnknownError,
-                    [NSString stringWithFormat: @"%@ is a directory, not the file of a %@ store.", [sourceURL path], storeType]);
-    // The main file of the source must exist; nothing is touched before that is known.
-    if (![fm fileExistsAtPath: [sourceURL path]])
-        return storeFailure(error, NSFileReadNoSuchFileError,
-                [NSString stringWithFormat: @"The source store %@ does not exist.", [sourceURL path]]);
-    // Copy to temporary names beside the destination first, so that a failed copy leaves the destination as it was; the
-    // old destination goes (with the -wal and -shm the source lacks) and the copies are renamed into place only once
-    // every copy has been made. A plain file copy is chosen over sqlite3_backup: the store here is only a file (or
-    // three), whatever its type. The source must not be open in a coordinator (a precondition, as on macOS).
-    NSString *destination = [destinationURL path];
-    NSString *tempBase = [[destination stringByDeletingLastPathComponent]
-            stringByAppendingPathComponent: [NSString stringWithFormat: @".replace-%d-%@", (int) getpid(), [destination lastPathComponent]]];
-    NSMutableArray *copied = [NSMutableArray array];
-    BOOL ok = YES;
-    // copyItemAtPath: does not follow a symbolic link, so the link would be copied instead of the store; the -wal and
-    // -shm are beside the link's target, so the main path is resolved once
-    NSString *source = [[sourceURL path] stringByResolvingSymlinksInPath];
-    for (NSString *suffix in suffixes) {
-        NSString *from = [source stringByAppendingString: suffix];
-        if (![fm fileExistsAtPath: from])
-            continue;
-        NSString *temp = [tempBase stringByAppendingString: suffix];
-        [fm removeItemAtPath: temp error: NULL];
-        if (!(ok = [fm copyItemAtPath: from toPath: temp error: error]))
-            break;
-        [copied addObject: suffix];
-    }
-    if (ok)
-        ok = [self destroyPersistentStoreAtURL: destinationURL withType: storeType options: destinationOptions error: error];
-    if (ok) {
-        // the -wal and -shm first and the main file last: a crash in between never leaves a new main file with an old log
-        for (NSString *suffix in [copied reverseObjectEnumerator]) {
-            if (!(ok = rename([[tempBase stringByAppendingString: suffix] fileSystemRepresentation],
-                              [[destination stringByAppendingString: suffix] fileSystemRepresentation]) == 0)) {
-                storeFailure(error, NSFileWriteUnknownError,
-                        [NSString stringWithFormat: @"Could not move the copy of the store into place at %@.", destination]);
-                break;
-            }
-        }
-    }
-    for (NSString *suffix in copied)
-        [fm removeItemAtPath: [tempBase stringByAppendingString: suffix] error: NULL];
-    return ok;
+                    [NSString stringWithFormat: @"Could not remove %@: %s.", file, strerror(errno)]);
+    return YES;
 }
 
 - (NSPersistentStore *) _persistentStoreWithIdentifier: (NSString *) identifier

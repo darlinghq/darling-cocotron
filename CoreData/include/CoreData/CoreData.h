@@ -3,17 +3,17 @@
 #import <CoreData/NSAtomicStoreCacheNode.h>
 #import <CoreData/NSAttributeDescription.h>
 #import <CoreData/NSBatchDeleteRequest.h>
+#import <CoreData/NSBatchInsertRequest.h>
+#import <CoreData/NSBatchUpdateRequest.h>
 #import <CoreData/NSCoreDataAdditions.h>
 #import <CoreData/NSCoreDataMigration.h>
-#import <CoreData/NSBatchUpdateRequest.h>
 #import <CoreData/NSEntityDescription.h>
 #import <CoreData/NSEntityMapping.h>
+#import <CoreData/NSExpressionDescription.h>
 #import <CoreData/NSFetchIndexDescription.h>
-#import <CoreData/NSFetchIndexElementDescription.h>
 #import <CoreData/NSFetchRequest.h>
 #import <CoreData/NSFetchRequestExpression.h>
 #import <CoreData/NSFetchedPropertyDescription.h>
-#import <CoreData/NSFetchedResultsController.h>
 #import <CoreData/NSManagedObject.h>
 #import <CoreData/NSManagedObjectContext.h>
 #import <CoreData/NSManagedObjectID.h>
@@ -29,3 +29,4 @@
 #import <CoreData/NSRelationshipDescription.h>
 #import <CoreData/NSPersistentStoreDescription.h>
 #import <CoreData/NSPersistentContainer.h>
+#import <CoreData/NSFetchedResultsController.h>

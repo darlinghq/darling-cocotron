@@ -192,6 +192,12 @@ static XIC createInputContext(XIM xim, Window window, XIMCallback callbacks[4], 
 #endif
 }
 
+@interface CGSX11InputContext ()
+-(void) preeditReplaceCharactersFrom:(int) first length:(int) length withText:(NSString*) text caret:(int) caret;
+-(void) preeditMoveCaretTo:(int) position direction:(XIMCaretDirection) direction;
+-(void) preeditDone;
+@end
+
 // The composition is held as the code points the input method sent: its draw callback replaces a range of
 // characters, counted in characters, not UTF-16 units.
 
@@ -243,12 +249,6 @@ static void preeditCaretCallback(XIC ic, XPointer clientData, XPointer callData)
 	if (caret != NULL)
 		[(CGSX11InputContext*) clientData preeditMoveCaretTo: caret->position direction: caret->direction];
 }
-
-@interface CGSX11InputContext ()
--(void) preeditReplaceCharactersFrom:(int) first length:(int) length withText:(NSString*) text caret:(int) caret;
--(void) preeditMoveCaretTo:(int) position direction:(XIMCaretDirection) direction;
--(void) preeditDone;
-@end
 
 @implementation CGSX11InputContext
 

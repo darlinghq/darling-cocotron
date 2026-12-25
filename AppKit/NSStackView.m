@@ -104,6 +104,7 @@ static const CGFloat DefaultSpacing = 8;
 - (void) _updateAttachment;
 - (void) _forgetView: (NSView *) view;
 - (BOOL) _constraintArrangementIsActive;
+- (void) _updateConstraintsForSubtreeOnce;
 - (BOOL) _updateDroppedViews;
 - (NSRect) _frameAlignedToPixels: (NSRect) frame;
 @end
@@ -1299,11 +1300,12 @@ static const char constraintModeKey;
 }
 
 // Arranged views of a constraint-arranged stack view are placed by constraints,
-// so their autoresizing translation is turned off; it is turned back on for
-// the views this stack view changed when it returns to frame arrangement.
+// so their autoresizing translation is turned off, detached ones included (X43
+// p09-out:15, macOS 26.1: a hidden, detached arranged view reads NO); it is turned
+// back on for the views this stack view changed when it returns to frame arrangement.
 - (void) _applyArrangementMode: (BOOL) active {
     for (NSStackViewEntry *entry in _entries) {
-        if (active && !entry->detached && [entry->view translatesAutoresizingMaskIntoConstraints]) {
+        if (active && [entry->view translatesAutoresizingMaskIntoConstraints]) {
             [entry->view setTranslatesAutoresizingMaskIntoConstraints: NO];
             entry->tamicSetByStack = YES;
         } else if (!active && entry->tamicSetByStack) {
@@ -1314,8 +1316,28 @@ static const char constraintModeKey;
     objc_setAssociatedObject(self, &constraintModeKey, active ? [NSNumber numberWithBool: YES] : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
-// The constraints of an arranged view can change without telling the stack view.
+// The walk can change what the mode was decided on: an arranged view can make its first constraints in its own
+// update (an NSGridView does; on macOS it is then arranged by constraints, X43 p09-out:4: tamic=0), and this stack
+// view's update can turn off a nested stack view's autoresizing translation after that one was updated. Once more
+// then, so the change takes effect in this pass rather than the next.
 - (void) updateConstraintsForSubtreeIfNeeded {
+    NSMutableArray *translating = [NSMutableArray array];
+
+    for (NSStackViewEntry *entry in _entries)
+        if ([entry->view translatesAutoresizingMaskIntoConstraints])
+            [translating addObject: entry->view];
+    [self _updateConstraintsForSubtreeOnce];
+
+    BOOL again = [self _constraintArrangementIsActive] != (objc_getAssociatedObject(self, &constraintModeKey) != nil);
+
+    for (NSView *view in translating)
+        again = again || ![view translatesAutoresizingMaskIntoConstraints];
+    if (again)
+        [self _updateConstraintsForSubtreeOnce];
+}
+
+// The constraints of an arranged view can change without telling the stack view.
+- (void) _updateConstraintsForSubtreeOnce {
     BOOL active = [self _constraintArrangementIsActive];
     BOOL was = objc_getAssociatedObject(self, &constraintModeKey) != nil;
 

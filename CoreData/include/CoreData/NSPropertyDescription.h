@@ -25,6 +25,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSString *_propertyName;
     BOOL _optional;
     BOOL _transient;
+    BOOL _optionalWasSet; // by -setOptional: or an archive
     NSDictionary *_userInfo;
     NSArray *_validationPredicates;
     NSArray *_validationWarnings;
@@ -39,6 +40,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSArray *) validationPredicates;
 - (NSArray *) validationWarnings;
 
+- (NSData *) versionHash;
 - (void) setName: (NSString *) value;
 - (void) setOptional: (BOOL) value;
 - (void) setTransient: (BOOL) value;

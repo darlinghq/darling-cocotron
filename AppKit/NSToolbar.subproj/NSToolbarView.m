@@ -36,6 +36,20 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 NSString *const _NSToolbarItemDragType = @"NSToolbarItemDragType";
 NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPboardType";
+static const CGFloat kToolbarItemSpacing = 8.0;
+
+static CGFloat toolbarGapWidth(const BOOL *visible, const BOOL *isFlexible, NSUInteger count) {
+    CGFloat gaps = 0;
+    BOOL prevNonFlexible = NO;
+    for (NSUInteger i = 0; i < count; i++) {
+        if (!visible[i])
+            continue;
+        if (prevNonFlexible && !isFlexible[i])
+            gaps += kToolbarItemSpacing;
+        prevNonFlexible = !isFlexible[i];
+    }
+    return gaps;
+}
 
 @interface NSToolbar (Private)
 - (NSArray *) _itemsWithIdentifiers: (NSArray *) identifiers;
@@ -51,6 +65,7 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
 - (NSSize) constrainedSize;
 - (void) _setItemViewFrame: (NSRect) rect;
 - (CGFloat) _expandWidth: (CGFloat) try;
+- (NSView *) _contentView;
 - (NSView *) _enclosingView;
 - (void) drawInRect: (NSRect) rect;
 @end
@@ -155,21 +170,32 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
     CGFloat give[count], take[count];
     CGFloat leftWidth = 0, spanWidth = 0, leftGive = 0, rightGive = 0, leftTake = 0, rightTake = 0;
     NSUInteger leftSpaces = 0, rightSpaces = 0;
+    BOOL prevNonFlexible = NO;
 
     for (NSUInteger i = 0; i < count; i++) {
         give[i] = take[i] = 0;
         if (!visible[i])
             continue;
+        BOOL hasGapBefore = prevNonFlexible && !isFlexible[i];
+        prevNonFlexible = !isFlexible[i];
         if (isFlexible[i])
             give[i] = take[i] = frames[i].size.width;
         else
             give[i] = MAX(0, frames[i].size.width - [[items objectAtIndex: i] constrainedSize].width);
         if ((NSInteger) i < first) {
+            if (hasGapBefore)
+                leftWidth += kToolbarItemSpacing;
             leftWidth += frames[i].size.width;
             leftGive += give[i];
             leftTake += take[i];
             leftSpaces += isFlexible[i];
         } else if ((NSInteger) i <= last) {
+            if ((NSInteger) i == first) {
+                if (hasGapBefore)
+                    leftWidth += kToolbarItemSpacing;
+            } else if (hasGapBefore) {
+                spanWidth += kToolbarItemSpacing;
+            }
             spanWidth += frames[i].size.width;
         } else {
             rightGive += give[i];
@@ -293,6 +319,7 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
     }
 
     // Consume available space based on priority.
+    CGFloat gapWidth = 0;
     for (NSUInteger k = 0; k < count; k++) {
         NSUInteger i = order[k];
         NSToolbarItem *item = [items objectAtIndex: i];
@@ -305,13 +332,18 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
         if (totalVisibleNonSpace + 1 < totalNonSpace)
             availableWidth -= overflowSize.width;
 
-        if (frames[i].size.width < availableWidth) {
+        visible[i] = YES;
+        CGFloat newGaps = toolbarGapWidth(visible, isFlexible, count);
+        CGFloat needed = frames[i].size.width + (newGaps - gapWidth);
+        if (needed < availableWidth) {
             [_visibleItems addObject: item];
-            visible[i] = YES;
             totalVisible++;
-            consumedWidth += frames[i].size.width;
+            gapWidth = newGaps;
+            consumedWidth += needed;
             if (notSpace[i])
                 totalVisibleNonSpace++;
+        } else {
+            visible[i] = NO;
         }
     }
 
@@ -325,6 +357,12 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
     // Distribute leftover.
     NSInteger totalConsumers = totalVisible;
     BOOL useFlexible = NO;
+    CGFloat maxWidths[count];
+    BOOL hasMaxWidth[count];
+    for (NSUInteger i = 0; i < count; i++) {
+        maxWidths[i] = 0;
+        hasMaxWidth[i] = NO;
+    }
 
     while (consumedWidth < desiredWidth && totalConsumers > 0) {
         CGFloat availablePerItem =
@@ -338,7 +376,16 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
             if (visible[i] && (!isFlexible[i] || useFlexible)) {
                 NSToolbarItem *item = [items objectAtIndex: i];
                 CGFloat attempt = frames[i].size.width + availablePerItem;
-                CGFloat final = [item _expandWidth: attempt];
+                CGFloat final;
+                if ([item view] != nil || [item _contentView] != nil) {
+                    if (!hasMaxWidth[i]) {
+                        maxWidths[i] = [item maxSize].width;
+                        hasMaxWidth[i] = YES;
+                    }
+                    final = MIN(attempt, maxWidths[i]);
+                } else {
+                    final = [item _expandWidth: attempt];
+                }
                 CGFloat consumed = final - frames[i].size.width;
 
                 if (consumed >= 1) {
@@ -366,6 +413,7 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
 
     CGFloat x = leftMargin;
     CGFloat barHeight = setFrame ? resultHeight : NSHeight([self bounds]);
+    BOOL prevVisibleNonFlexible = NO;
     NSView *previousView = nil;
 
     for (NSUInteger i = 0; i < count; i++) {
@@ -373,6 +421,9 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
         if (!visible[i]) {
             [[item _enclosingView] removeFromSuperview];
         } else {
+            if (prevVisibleNonFlexible && !isFlexible[i])
+                x += kToolbarItemSpacing;
+            prevVisibleNonFlexible = !isFlexible[i];
             frames[i].origin.x = x;
             // Items lower than the toolbar are centred vertically in it, like their views.
             frames[i].origin.y = floor((barHeight - frames[i].size.height) / 2);

@@ -195,6 +195,13 @@ NSString *const NSUserActivityDocumentURLKey = @"NSUserActivityDocumentURL";
     return nil;
 }
 
+// SPI: asks a responder to post notifications for the events it handles. WebKit's WebView sends it to its window
+// when it moves into one. Every responder (application, window, view) responds to it and the call returns
+// without raising (black-box observation, macOS 26.7.3; tests/appkit-responder-event-notifications.m).
+// Darling posts no such notifications, so the request has no effect.
+- (void) _setShouldPostEventNotifications: (BOOL) flag {
+}
+
 - (void) noResponderFor: (SEL) action {
     if (sel_isEqual(action, @selector(keyDown:)))
         NSBeep();

@@ -3,6 +3,7 @@
 #import "X11Window.h"
 #import <AppKit/NSWindow.h>
 #import <X11/extensions/shape.h>
+#import <CoreGraphics/CoreGraphics.h>
 
 // The window system limit of a window's size and position is 16 bits; this is well inside it
 // for any realistic scale. A frame outside it, or not a number, is not a frame.
@@ -70,14 +71,143 @@ static BOOL validSubWindowFrame(CGRect frame) {
                           object: self];
 }
 
-// The parent's drawn pixels beneath the subwindow; a child window is a plain
-// opaque X window, so the layer tree blends against these itself.
+// The subwindow's frame in its parent's device pixels, from the top-left corner.
+- (CGRect) deviceFrame {
+    return NSRectToCGRect([_parent deviceRect: _drawableFrame]);
+}
+
+// The part of the frame that shows (see -setClipRect:), in the same pixels; CGRectNull when none does.
+- (CGRect) shownDeviceFrame {
+    if (!_mapped)
+        return CGRectNull;
+    CGRect shown = CGRectIsInfinite(_clipRect) ? _frame : CGRectIntersection(_frame, _clipRect);
+    if (CGRectIsNull(shown) || CGRectIsEmpty(shown))
+        return CGRectNull;
+    return NSRectToCGRect([_parent deviceRect: [self convertFrame: shown]]);
+}
+
+// The other subwindows of the parent that are drawn below this one (above when above is set), lowest first.
+- (NSArray *) siblingsAbove: (BOOL) above {
+    NSMutableArray *result = [NSMutableArray array];
+    BOOL passed = NO;
+    for (id other in [_parent orderedSubWindows]) {
+        if (other == self)
+            passed = YES;
+        else if (passed == above && [other isKindOfClass: [X11SubWindow class]])
+            [result addObject: other];
+    }
+    return result;
+}
+
+static BOOL rectsOverlap(CGRect a, CGRect b) {
+    CGRect overlap = CGRectIntersection(a, b);
+    return !CGRectIsNull(overlap) && !CGRectIsEmpty(overlap);
+}
+
+// The pixels beneath the subwindow. A child window is a plain opaque X window, which the server neither blends with
+// its parent nor with the other child windows beneath it, so the layer tree blends against these itself: the parent's
+// drawn pixels, with what the subwindows below this one show over them (an application's controls in front of a
+// layer-backed view, for one). A subwindow below that has not drawn the part it is asked for yet is asked to draw.
 - (CGImageRef) createBackdropImage {
-    return (CGImageRef) [_parent createBackingImageInDeviceRect: [_parent deviceRect: _drawableFrame]];
+    CGRect mine = [self deviceFrame];
+    CGImageRef backing = (CGImageRef) [_parent createBackingImageInDeviceRect: NSRectFromCGRect(mine)];
+    NSMutableArray *below = [NSMutableArray array];
+    for (X11SubWindow *other in [self siblingsAbove: NO])
+        if (rectsOverlap(mine, [other shownDeviceFrame]))
+            [below addObject: other];
+    if ([below count] == 0)
+        return backing;
+
+    size_t width = (size_t) mine.size.width, height = (size_t) mine.size.height;
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = width && height ? CGBitmapContextCreate(NULL, width, height, 8, 0, space,
+                                                                   (CGBitmapInfo) kCGImageAlphaPremultipliedLast)
+                                           : NULL;
+    if (context == NULL) {
+        CGColorSpaceRelease(space);
+        return backing;
+    }
+    // Rectangles below are in device pixels from the parent's top-left corner; the context's origin is at the bottom
+    // left of the subwindow.
+#define CONTEXT_RECT(r) CGRectMake(CGRectGetMinX(r) - CGRectGetMinX(mine), \
+                                   CGRectGetMaxY(mine) - CGRectGetMaxY(r), (r).size.width, (r).size.height)
+    CGContextSetBlendMode(context, kCGBlendModeCopy);
+    if (backing != NULL) {
+        // The backing image is cut to the parent's bounds, which start at the top-left corner.
+        CGRect placed = CGRectMake(fmax(CGRectGetMinX(mine), 0), fmax(CGRectGetMinY(mine), 0),
+                                   CGImageGetWidth(backing), CGImageGetHeight(backing));
+        CGContextDrawImage(context, CONTEXT_RECT(placed), backing);
+        CGImageRelease(backing);
+    }
+    for (X11SubWindow *other in below) {
+        CGRect overlap = CGRectIntersection(mine, [other shownDeviceFrame]);
+        CGRect otherFrame = [other deviceFrame];
+        NSData *pixels = other->_backdropPixels;
+        CGRect drawn = CGRectOffset(other->_backdropPixelsRect, CGRectGetMinX(otherFrame), CGRectGetMinY(otherFrame));
+        if (pixels == nil || !CGRectContainsRect(drawn, overlap))
+            [[NSNotificationCenter defaultCenter] postNotificationName: CGSubWindowBackdropDidChangeNotification
+                                                                object: other];
+        if (pixels == nil)
+            continue;
+        CGDataProviderRef provider = CGDataProviderCreateWithCFData((CFDataRef) pixels);
+        CGImageRef image = CGImageCreate((size_t) drawn.size.width, (size_t) drawn.size.height, 8, 32,
+                                         other->_backdropBytesPerRow, space, (CGBitmapInfo) kCGImageAlphaNoneSkipLast, provider,
+                                         NULL, false, kCGRenderingIntentDefault);
+        CGDataProviderRelease(provider);
+        if (image == NULL)
+            continue;
+        CGContextSaveGState(context);
+        CGContextClipToRect(context, CONTEXT_RECT(overlap));
+        CGContextDrawImage(context, CONTEXT_RECT(drawn), image);
+        CGContextRestoreGState(context);
+        CGImageRelease(image);
+    }
+#undef CONTEXT_RECT
+    CGImageRef result = CGBitmapContextCreateImage(context);
+    CGContextRelease(context);
+    CGColorSpaceRelease(space);
+    return result;
+}
+
+// The part of the drawable that the subwindows above this one cover.
+- (CGRect) backdropCaptureRect {
+    CGRect mine = [self deviceFrame];
+    CGRect wanted = CGRectNull;
+    if (!_mapped)
+        return CGRectNull;
+    for (X11SubWindow *other in [self siblingsAbove: YES]) {
+        CGRect overlap = CGRectIntersection(mine, [other shownDeviceFrame]);
+        if (!CGRectIsNull(overlap) && !CGRectIsEmpty(overlap))
+            wanted = CGRectUnion(wanted, overlap);
+    }
+    if (CGRectIsNull(wanted))
+        return CGRectNull;
+    CGSize size = [self drawablePixelSize];
+    wanted = CGRectIntegral(CGRectOffset(wanted, -CGRectGetMinX(mine), -CGRectGetMinY(mine)));
+    return CGRectIntersection(wanted, CGRectMake(0, 0, size.width, size.height));
+}
+
+// The subwindows above that cover what changed draw again over the new pixels.
+- (void) setBackdropPixels: (const void *) pixels bytesPerRow: (size_t) bytesPerRow inRect: (CGRect) rect {
+    NSData *data = [NSData dataWithBytes: pixels length: bytesPerRow * (size_t) rect.size.height];
+    if (CGRectEqualToRect(rect, _backdropPixelsRect) && [data isEqualToData: _backdropPixels])
+        return;
+    [_backdropPixels release];
+    _backdropPixels = [data retain];
+    _backdropBytesPerRow = bytesPerRow;
+    _backdropPixelsRect = rect;
+
+    CGRect mine = [self deviceFrame];
+    CGRect changed = CGRectOffset(rect, CGRectGetMinX(mine), CGRectGetMinY(mine));
+    for (X11SubWindow *other in [self siblingsAbove: YES])
+        if (rectsOverlap(changed, [other shownDeviceFrame]))
+            [[NSNotificationCenter defaultCenter] postNotificationName: CGSubWindowBackdropDidChangeNotification
+                                                                object: other];
 }
 
 - (void) dealloc {
     // the child windows go with this one
+    [_ownedMetalWindows release];
     [_metalWindows release];
     [[NSNotificationCenter defaultCenter] removeObserver: self];
     if (_usingParentDrawable)
@@ -86,6 +216,8 @@ static BOOL validSubWindowFrame(CGRect frame) {
     // Destroying this one again is a BadWindow error, and the id may be reused.
     if ([_parent windowHandle] != None)
         XDestroyWindow(_display, _window);
+    [_backdropPixels release];
+    [_parent forgetSubWindow: self];
     [_parent release];
     [super dealloc];
 }
@@ -113,9 +245,13 @@ static BOOL validSubWindowFrame(CGRect frame) {
 // it cannot do for a child window. Any other subwindow keeps its own drawable.
 - (void *) sharedCGLWindow {
     CGSize parentSize = [_parent frame].size;
+    BOOL hasMetalWindows = NO;
+    @synchronized(self) {
+        hasMetalWindows = [_metalWindows count] > 0;
+    }
     // A Metal layer's window is a child of this one, which has to stay mapped for it to show.
     BOOL coversParent =
-            _allowsParentDrawable && _visible && [_metalWindows count] == 0 &&
+            _allowsParentDrawable && _visible && !hasMetalWindows &&
             !([_parent styleMask] & NSWindowStyleMaskTitled) &&
             CGRectEqualToRect(_drawableFrame,
                               CGRectMake(0, 0, parentSize.width, parentSize.height));
@@ -133,9 +269,10 @@ static BOOL validSubWindowFrame(CGRect frame) {
     return surface;
 }
 
-// The subwindow is shown while it is visible and draws into its own drawable.
+// A native Metal child needs this ancestor mapped even while the layer
+// context is still drawing into the parent's GL drawable.
 - (void) updateMapping {
-    BOOL mapped = _visible && !_usingParentDrawable;
+    BOOL mapped = _visible && (!_usingParentDrawable || [_metalWindows count] != 0);
     if (mapped == _mapped)
         return;
     _mapped = mapped;
@@ -260,23 +397,38 @@ static BOOL validSubWindowFrame(CGRect frame) {
 - (BOOL) createMetalSurface: (CANativeSurface *) surface
                    forLayer: (CAMetalLayer *) layer
                       frame: (CGRect) frame {
-    if (_metalWindows == nil)
-        _metalWindows = [[NSMapTable mapTableWithWeakToStrongObjects] retain];
-    if ([_metalWindows objectForKey: layer] != nil)
+    NSNumber *existing = nil;
+    @synchronized(self) {
+        if (_metalWindows == nil)
+            _metalWindows = [[NSMapTable mapTableWithWeakToStrongObjects] retain];
+        if (_ownedMetalWindows == nil)
+            _ownedMetalWindows = [[NSMutableSet alloc] init];
+        existing = [_metalWindows objectForKey: layer];
+    }
+    if (existing != nil)
         return [self updateMetalSurface: surface forLayer: layer frame: frame];
+    if ([_parent windowHandle] == None || !validSubWindowFrame(frame))
+        return NO;
 
     O2Rect device = [self metalDeviceRectForFrame: frame];
     Window window = XCreateSimpleWindow(_display, _window, device.origin.x, device.origin.y,
                                         device.size.width, device.size.height, 0, 0, 0);
     if (window == None)
         return NO;
+    NSNumber *handle = [NSNumber numberWithUnsignedLong: window];
+    @synchronized(self) {
+        [_metalWindows setObject: handle forKey: layer];
+        [_ownedMetalWindows addObject: handle];
+    }
+    [self updateMapping];
+
     // the layer's frames cover every pixel
     XSetWindowBackgroundPixmap(_display, window, None);
     XMapWindow(_display, window);
-    // the Vulkan surface is made for a window the server knows
+    // the Vulkan surface is made only after the server knows the window
+    // and its ancestor's updated mapping.
     XSync(_display, False);
 
-    [_metalWindows setObject: [NSNumber numberWithUnsignedLong: window] forKey: layer];
     [self describeMetalWindow: window device: device surface: surface];
     return YES;
 }
@@ -284,11 +436,17 @@ static BOOL validSubWindowFrame(CGRect frame) {
 - (BOOL) updateMetalSurface: (CANativeSurface *) surface
                    forLayer: (CAMetalLayer *) layer
                       frame: (CGRect) frame {
-    NSNumber *handle = [_metalWindows objectForKey: layer];
-    if (handle == nil)
+    NSNumber *handle = nil;
+    @synchronized(self) {
+        handle = [[_metalWindows objectForKey: layer] retain];
+    }
+    if (handle == nil || [_parent windowHandle] == None || !validSubWindowFrame(frame)) {
+        [handle release];
         return NO;
+    }
 
     Window window = [handle unsignedLongValue];
+    [handle release];
     O2Rect device = [self metalDeviceRectForFrame: frame];
     XMoveResizeWindow(_display, window, device.origin.x, device.origin.y,
                       device.size.width, device.size.height);
@@ -296,12 +454,57 @@ static BOOL validSubWindowFrame(CGRect frame) {
     return YES;
 }
 
-- (void) destroyMetalSurfaceForLayer: (CAMetalLayer *) layer {
-    NSNumber *handle = [_metalWindows objectForKey: layer];
-    if (handle == nil)
+- (void) clearMetalSurfaceLayer: (CAMetalLayer *) layer {
+    @synchronized(self) {
+        [_metalWindows removeObjectForKey: layer];
+    }
+}
+
+- (void) releaseMetalWindow: (CANativeSurface) surface destroyWindow: (BOOL) destroyWindow {
+    if (surface.kind != CANativeSurfaceKindXlib || surface.window == None)
         return;
-    XDestroyWindow(_display, [handle unsignedLongValue]);
-    [_metalWindows removeObjectForKey: layer];
+    NSNumber *handle = [NSNumber numberWithUnsignedLong: surface.window];
+    @synchronized(self) {
+        if (![_ownedMetalWindows containsObject: handle])
+            return;
+        if (destroyWindow)
+            [_ownedMetalWindows removeObject: handle];
+        if ([_metalWindows count] > 0) {
+            for (CAMetalLayer *layer in [[_metalWindows keyEnumerator] allObjects]) {
+                if ([[_metalWindows objectForKey: layer] unsignedLongValue] == surface.window)
+                    [_metalWindows removeObjectForKey: layer];
+            }
+        }
+    }
+    if ([_parent windowHandle] != None) {
+        if (destroyWindow)
+            XDestroyWindow(_display, surface.window);
+        else
+            XUnmapWindow(_display, surface.window);
+        [self updateMapping];
+        XFlush(_display);
+    }
+}
+
+- (void) detachMetalSurface: (CANativeSurface) surface {
+    [self releaseMetalWindow: surface destroyWindow: NO];
+}
+
+- (void) detachMetalSurfaceForLayer: (CAMetalLayer *) layer {
+    CANativeSurface surface = {};
+    @synchronized(self) {
+        NSNumber *handle = [_metalWindows objectForKey: layer];
+        if (handle == nil)
+            return;
+        surface.kind = CANativeSurfaceKindXlib;
+        surface.display = _display;
+        surface.window = [handle unsignedLongValue];
+    }
+    [self releaseMetalWindow: surface destroyWindow: NO];
+}
+
+- (void) destroyMetalSurface: (CANativeSurface) surface {
+    [self releaseMetalWindow: surface destroyWindow: YES];
 }
 
 @end

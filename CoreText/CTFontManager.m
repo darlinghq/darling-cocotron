@@ -55,6 +55,37 @@ CFArrayRef CTFontManagerCopyAvailableFontFamilyNames(void)
     return (CFArrayRef) [sorted copy];
 }
 
+// One file URL per installed face, the face named by a "#postscript-name=" fragment (the form macOS 10.14.4 returns,
+// observed through this function). Fonts registered from data (CTFontManagerRegisterGraphicsFont) have no file and are
+// not listed.
+CFArrayRef CTFontManagerCopyAvailableFontURLs(void)
+{
+    NSArray *faces = O2FontCopyInstalledFaces(nil, nil, nil, nil);
+    NSMutableArray *urls = [[NSMutableArray alloc] init];
+    NSMutableSet *seen = [NSMutableSet set];
+    // PostScript names are printable ASCII; everything but the URI unreserved characters is escaped.
+    NSCharacterSet *unreserved = [NSCharacterSet characterSetWithCharactersInString:
+            @"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"];
+    for (NSDictionary *face in faces) {
+        NSString *path = [face objectForKey: @"path"];
+        NSString *name = [face objectForKey: @"postScriptName"];
+        if (path == nil)
+            continue;
+        NSString *string = [[NSURL fileURLWithPath: path] absoluteString];
+        if (name != nil) {
+            string = [string stringByAppendingFormat: @"#postscript-name=%@",
+                    [name stringByAddingPercentEncodingWithAllowedCharacters: unreserved]];
+        }
+        NSURL *url = [NSURL URLWithString: string];
+        if (url != nil && ![seen containsObject: url]) {
+            [seen addObject: url];
+            [urls addObject: url];
+        }
+    }
+    [faces release];
+    return (CFArrayRef) urls;
+}
+
 // The registration lasts for the process whatever the scope asked for.
 bool CTFontManagerRegisterFontsForURL(CFURLRef fontURL, CTFontManagerScope scope, CFErrorRef * error)
 {
@@ -102,6 +133,35 @@ void CTFontManagerRegisterFontURLs(CFArrayRef fontURLs, CTFontManagerScope scope
             [errors addObject: (id) error];
             CFRelease(error);
         }
+    }
+    if (registrationHandler != NULL)
+        registrationHandler((CFArrayRef) errors, true);
+}
+
+// The handler is called once, before the function returns, with one error for each URL that was not registered and
+// done set. The scope is ignored, as registrations are for the process whatever it was.
+// GUESS (MC02 pending): a NULL or empty array gives no errors, a URL that is not a file URL is not registered, and the
+// handler is called only once.
+void CTFontManagerUnregisterFontURLs(CFArrayRef fontURLs, CTFontManagerScope scope,
+                                     bool (^registrationHandler)(CFArrayRef errors, bool done))
+{
+    NSMutableArray *paths = [NSMutableArray array];
+    for (NSURL *url in (NSArray *) fontURLs) {
+        if ([url isFileURL] && [url path] != nil)
+            [paths addObject: [url path]];
+    }
+    NSIndexSet *notRegistered = O2FontUnregisterFontFiles(paths);
+
+    NSMutableArray *errors = [NSMutableArray array];
+    NSUInteger pathIndex = 0;
+    for (NSURL *url in (NSArray *) fontURLs) {
+        if ([url isFileURL] && [url path] != nil && ![notRegistered containsIndex: pathIndex++])
+            continue;
+        NSDictionary *userInfo = [NSDictionary dictionaryWithObject: [NSArray arrayWithObject: url]
+                                                             forKey: (NSString *) kCTFontManagerErrorFontURLsKey];
+        [errors addObject: [NSError errorWithDomain: (NSString *) kCTFontManagerErrorDomain
+                                               code: kCTFontManagerErrorNotRegistered
+                                           userInfo: userInfo]];
     }
     if (registrationHandler != NULL)
         registrationHandler((CFArrayRef) errors, true);

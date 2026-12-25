@@ -21,6 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSBezierPath.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSDatePickerCell.h>
+#import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSGraphicsStyle.h>
 #import <AppKit/NSParagraphStyle.h>
 #import <AppKit/NSStringDrawing.h>

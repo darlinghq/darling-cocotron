@@ -1,6 +1,6 @@
 /*
  * Copyright (C) 2026 Lubos Dolezel
- * SPDX-License-Identifier: MIT
+ * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * Run without arguments for a round trip, or run with "write <path>" on one
  * platform and "read <path>" on another to check the archive format.

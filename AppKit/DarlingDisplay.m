@@ -277,7 +277,7 @@ static NSColor *dynamicMenuColor(NSColorName name, NSColor *light, NSColor *dark
     FcObjectSet *props = FcObjectSetCreate();
     FcObjectSetAdd(props, FC_FAMILY);
 
-    FcFontSet *set = FcFontList(O2FontSharedFontConfig(), pat, props);
+    FcFontSet *set = O2FontListFonts(pat, props);
     NSMutableSet *ret = [NSMutableSet set];
 
     for (int i = 0; i < set->nfont; i++) {
@@ -310,7 +310,7 @@ static NSString *matchedFamily(FcConfig *config, NSString *family) {
     FcDefaultSubstitute(pat);
 
     FcResult result;
-    FcPattern *match = FcFontMatch(config, pat, &result);
+    FcPattern *match = O2FontMatchFont(pat, &result);
     FcPatternDestroy(pat);
     if (match == NULL)
         return nil;
@@ -396,7 +396,7 @@ static int compareFontPatterns(const void *a, const void *b) {
     FcObjectSetAdd(props, FC_WIDTH);
     FcObjectSetAdd(props, FC_WEIGHT);
 
-    FcFontSet *set = FcFontList(O2FontSharedFontConfig(), pat, props);
+    FcFontSet *set = O2FontListFonts(pat, props);
     NSMutableArray *ret = [NSMutableArray array];
     qsort(set->fonts, set->nfont, sizeof(FcPattern *), compareFontPatterns);
 

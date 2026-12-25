@@ -45,14 +45,34 @@
 #import "../../CoreGraphics/X11.backend/X11WindowOwner.h"
 #import "../../CoreGraphics/X11.backend/CGSWindowX11.h"
 #import <CoreGraphics/CGSServerSPI.h>
+#import <CoreGraphics/CoreGraphicsPrivate.h>
 #import "X11FullscreenPolicy.h"
-#import "X11PointerMotion.h"
 #import "X11SubWindow.h"
 #import "X11Window.h"
 #import "X11AppMenu.h"
 #import <X11/Xatom.h>
 #import <X11/Xutil.h>
 #include <math.h>
+
+// A process with a logical screen (a screen smaller than the real one, centred on it) sees that screen as its own, so AppKit's
+// frames are on it, while the windows stay windows of the window system, in the window system's space. These move a frame from
+// one to the other; without a logical screen the two are the same.
+static NSRect offsetFrame(NSRect frame, CGFloat direction) {
+    CGPoint offset;
+    if (_CGSDisplayGetLogicalFrameOffset(CGMainDisplayID(), &offset) == kCGErrorSuccess) {
+        frame.origin.x += direction * offset.x;
+        frame.origin.y += direction * offset.y;
+    }
+    return frame;
+}
+
+static CGRect windowSystemFrame(NSRect frame) {
+    return NSRectToCGRect(offsetFrame(frame, 1));
+}
+
+static NSRect appKitFrame(CGRect frame) {
+    return offsetFrame(NSRectFromCGRect(frame), -1);
+}
 
 // Set once EGL could not create an alpha surface for the alpha visual; later
 // windows are then created opaque straight away.
@@ -230,7 +250,7 @@ static NSArray<NSData *> *windowIconImages(X11Display *display) {
     // the visual has to change before the window is first shown. _frame is in root points, -frame in
     // Cocoa's global space, which is what CoreGraphics takes.
     CGSToplevelAttributes attributes = {
-        .frame = _cgsWindow == nil ? NSRectToCGRect([delegate frame]) : NSRectToCGRect([self frame]),
+        .frame = windowSystemFrame(_cgsWindow == nil ? [delegate frame] : [self frame]),
         .unmanaged = unmanaged,
     };
     for (;;) {
@@ -348,7 +368,7 @@ static NSArray<NSData *> *windowIconImages(X11Display *display) {
     if (isTransient) {
         NSWindow *candidates[3] = {[delegate parentWindow], [NSApp mainWindow], [NSApp keyWindow]};
         for (int i = 0; i < 3 && parent == nil; i++) {
-            X11Window *platform = (X11Window *) [candidates[i] platformWindow];
+            X11Window *platform = (X11Window *) [candidates[i] _platformWindow];
             if (![platform isKindOfClass: [X11Window class]] || platform == self || platform->_window == 0)
                 continue;
             const void *ancestors[16];
@@ -392,6 +412,7 @@ static NSArray<NSData *> *windowIconImages(X11Display *display) {
 
 - (void) dealloc {
     [self invalidate];
+    free(_subWindowOrder);
     [_deviceDictionary release];
     [super dealloc];
 }
@@ -463,7 +484,7 @@ static NSArray<NSData *> *windowIconImages(X11Display *display) {
     BOOL coversMonitor = NO;
     // The monitor test is a server round trip; skip it when it cannot change the answer.
     if (!_overrideRedirect && !styleFullScreen && !titled) {
-        coversMonitor = [_cgsWindow toplevelFrameCoversDisplay: NSRectToCGRect(frame)];
+        coversMonitor = [_cgsWindow toplevelFrameCoversDisplay: windowSystemFrame(frame)];
     }
     return X11FullscreenWanted(_overrideRedirect, styleFullScreen, titled,
                                coversMonitor);
@@ -814,11 +835,11 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
                 StructureNotifyMask | EnterWindowMask | LeaveWindowMask |
                 ButtonPressMask | ButtonReleaseMask | ButtonMotionMask |
                 VisibilityChangeMask | FocusChangeMask | PropertyChangeMask |
-                SubstructureRedirectMask;
+                SubstructureRedirectMask |
+                // Tracking areas and cursor rects follow the pointer whether
+                // or not the window accepts mouse-moved events.
+                PointerMotionMask;
 
-    mask |= X11PointerMotionEventMask(
-            [_delegate acceptsMouseMovedEvents],
-            [(X11Display *) [NSDisplay currentDisplay] cursorAwaitsPointerMotion]);
     XSelectInput(_display, _window, mask);
     // Touch screens and pinch gestures are CoreGraphics': it selects them and posts them as CGEvents.
     _CGSNativeConnectionSelectTouchInput(_window);
@@ -1013,7 +1034,7 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
     _frame = frame;
     if (sizeChanged)
         [self updateSizeHints: _styleMask widenedToFrame: YES];
-    [_cgsWindow setToplevelFrame: NSRectToCGRect(cocoaFrame)];
+    [_cgsWindow setToplevelFrame: windowSystemFrame(cocoaFrame)];
     // The context compares the size with the one in _frame, which is the new one by now: a size change has to rebuild it.
     [self invalidateContextWithNewSize: frame.size forceRebuild: sizeChanged];
     if (fullscreen && ![_cgsWindow toplevelFullscreenRequested])
@@ -1338,7 +1359,7 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
 // monitors).
 - (O2Rect) frame {
     CGRect frame = [_cgsWindow toplevelFrame];
-    return CGRectIsNull(frame) ? _frame : NSRectFromCGRect(frame);
+    return CGRectIsNull(frame) ? _frame : appKitFrame(frame);
 }
 
 NSString *const X11WindowBackingDidFlushNotification = @"X11WindowBackingDidFlush";
@@ -1370,7 +1391,7 @@ static void X11WindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *ev
     case kCGSToplevelEventFrameChanged: {
         // A pure move is reported too, and every pixel of a drag: the delegate is told whether the size changed
         // (resizing the background view, resetting the cursor rects and saving the frame is not for a move).
-        O2Rect frame = NSRectFromCGRect(event->rect);
+        O2Rect frame = appKitFrame(event->rect);
         [self invalidateContextWithNewSize: frame.size];
         _frame = frame;
         [_delegate platformWindow: self frameChanged: [self frame] didSize: event->resized];
@@ -1480,6 +1501,17 @@ static void X11WindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *ev
 // its subwindow late (a layer-backed view, an OpenGL view) would be above the views that follow it.
 - (void) orderSubWindows: (NSArray *) subwindows {
     NSUInteger count = [subwindows count];
+
+    free(_subWindowOrder);
+    _subWindowOrder = count != 0 ? malloc(count * sizeof(id)) : NULL;
+    _subWindowOrderCount = _subWindowOrder != NULL ? count : 0;
+    for (NSUInteger i = 0; i < _subWindowOrderCount; i++)
+        _subWindowOrder[i] = [subwindows objectAtIndex: i];
+    // What lies beneath a subwindow may have changed (see -[X11SubWindow createBackdropImage]).
+    for (id subwindow in subwindows)
+        [[NSNotificationCenter defaultCenter] postNotificationName: CGSubWindowBackdropDidChangeNotification
+                                                            object: subwindow];
+
     if (count < 2 || [self windowHandle] == None)
         return;
     // XRestackWindows takes the windows from the top to the bottom
@@ -1490,6 +1522,18 @@ static void X11WindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *ev
         handles[i] = (Window) [[subwindows objectAtIndex: count - 1 - i] nativeWindow];
     XRestackWindows([(X11Display *) [NSDisplay currentDisplay] display], handles, (int) count);
     free(handles);
+}
+
+- (NSArray *) orderedSubWindows {
+    return [NSArray arrayWithObjects: _subWindowOrder count: _subWindowOrderCount];
+}
+
+- (void) forgetSubWindow: (id) subwindow {
+    NSUInteger kept = 0;
+    for (NSUInteger i = 0; i < _subWindowOrderCount; i++)
+        if (_subWindowOrder[i] != subwindow)
+            _subWindowOrder[kept++] = _subWindowOrder[i];
+    _subWindowOrderCount = kept;
 }
 
 - (X11SubWindow *) createSubWindowWithFrame: (CGRect) frame {

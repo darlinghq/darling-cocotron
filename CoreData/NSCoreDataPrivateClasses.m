@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Classes macOS CoreData has and Darling lacked that have no public header: the CloudKit mirroring, XPC store and
 // SQLite statistics machinery and some private helpers. They exist so that code naming them links and loads; they hold
-// no behaviour, and what asks them for work gets nil, 0 or NO. The superclasses are INFERRED from the class names.
+// no behaviour, and what asks them for work gets nil, 0 or NO. GUESS: the superclasses, from the class names.
 #import <CoreData/CoreData.h>
 #import <CoreData/NSCoreDataAdditions.h>
+#import <CoreData/NSCoreDataMigration.h>
 
 @interface NSCloudKitMirroringRequest : NSPersistentStoreRequest
 @end
