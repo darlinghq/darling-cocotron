@@ -265,6 +265,7 @@ struct _NSManagedObjectState {
         class = [NSManagedObject class];
     }
 
+    free(_state);
     [super dealloc];
     self = [class allocWithZone: NULL];
 
@@ -807,10 +808,21 @@ static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *
     [_committedValues release];
     _committedValues = nil;
     _state->asCreated = NO;
+    _isInserted = _isUpdated = NO; // first: an inserted object is not looked up
     [self _readValuesAndVersion];
-    _isInserted = _isUpdated = NO;
     _isFault = NO;
-    [self didSave];
+}
+
+// An inserted object still says so in its -didSave, as on macOS 26.7.3.
+- (void) _sendDidSaveInserted: (BOOL) inserted {
+    if (inserted)
+        _isInserted = YES;
+    @try {
+        [self didSave];
+    } @finally {
+        if (inserted)
+            _isInserted = NO;
+    }
 }
 
 - (void) didSave {

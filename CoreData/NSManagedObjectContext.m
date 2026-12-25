@@ -2584,6 +2584,19 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
         [_undoManager endUndoGrouping];
 }
 
+// Once the save is complete and the coordinator unlocked: an app may change objects or save again in -didSave.
+- (void) _sendDidSave: (NSDictionary *) changes {
+    if (_state->bypassesSaveHooks)
+        return;
+    NSSet *inserted = [changes objectForKey: NSInsertedObjectsKey], *deleted = [changes objectForKey: NSDeletedObjectsKey];
+    NSMutableSet *saved = [NSMutableSet setWithSet: [changes objectForKey: NSUpdatedObjectsKey] ?: [NSSet set]];
+
+    [saved unionSet: inserted ?: [NSSet set]];
+    [saved unionSet: deleted ?: [NSSet set]];
+    for (NSManagedObject *object in saved)
+        [object _sendDidSaveInserted: [inserted containsObject: object]];
+}
+
 // The save of a child context: the changes move into the parent context.
 - (BOOL) _saveToParent: (NSError **) error {
     [[NSNotificationCenter defaultCenter] postNotificationName:NSManagedObjectContextWillSaveNotification object:self];
@@ -2625,9 +2638,12 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     [_state->deletedByMerge minusSet:_deletedObjects];
     [_deletedObjects removeAllObjects];
     _hasChanges = NO;
+    NSDictionary *changes = _DarlingChangeNotificationInfo(inserted, updated, pushedDeletes, nil);
+
+    [self _sendDidSave: changes];
     [[NSNotificationCenter defaultCenter] postNotificationName: NSManagedObjectContextDidSaveNotification
                                                         object: self
-                                                      userInfo: _DarlingChangeNotificationInfo(inserted, updated, deleted, nil)];
+                                                      userInfo: changes];
     return YES;
 }
 
@@ -2996,7 +3012,10 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
         [inserted minusSet:_deletedObjects];
         if (![self obtainPermanentIDsForObjects:[inserted allObjects] error:error]) return NO;
         NSSet *referrers = [self _referrersOfDeletedObjects];
-        changes = _DarlingChangeNotificationInfo(inserted, _updatedObjects, _deletedObjects, nil);
+        // as on macOS 26.7.3, nobody hears of an object that was inserted and deleted again
+        NSMutableSet *deleted = [NSMutableSet setWithSet:_deletedObjects];
+        [deleted minusSet:_insertedObjects];
+        changes = _DarlingChangeNotificationInfo(inserted, _updatedObjects, deleted, nil);
         if (conflicts == nil)
             success = NO;
         else if ([conflicts count] > 0) {
@@ -3099,6 +3118,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
         }
     } @finally { [_storeCoordinator unlock]; }
     if (!success) return NO;
+    [self _sendDidSave:changes];
     [[NSNotificationCenter defaultCenter] postNotificationName:NSManagedObjectContextDidSaveNotification object:self userInfo:changes];
     return YES;
 }

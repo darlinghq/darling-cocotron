@@ -8,6 +8,7 @@
         managedObjectContext: (NSManagedObjectContext *) context;
 - (void)_setInserted:(BOOL)inserted updated:(BOOL)updated deleted:(BOOL)deleted;
 - (void)_didCommit;
+- (void) _sendDidSaveInserted: (BOOL) inserted;
 - (long long)_storeVersion;
 - (void)_mergeCommittedValues;
 - (void)_reloadCommittedValuesDiscardingChanges:(BOOL)discard;
