@@ -540,7 +540,6 @@ set(AppKit_sources
 	NSPressGestureRecognizer.m
 	NSGridView.m
 	NSHaptics.m
-	NSDataAsset.m
 	NSSwitch.m
 	NSBackgroundExtensionView.m
 	NSStepperTouchBarItem.m
