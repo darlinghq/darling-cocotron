@@ -43,18 +43,12 @@ typedef NS_OPTIONS(NSUInteger, NSSnapshotEventType) {
     long long _storeVersion;
     NSManagedObjectContext *_context;
     BOOL _isInserted, _isUpdated, _isDeleted, _isFault;
-    NSMutableArray *_droppedReferences;
-    NSMutableDictionary *_eventValues; // what the persistent properties changed in this event held before
-    NSUInteger _eventGeneration;       // the event _eventValues belongs to
-    NSMutableDictionary *_nextEventValues; // changes made while that event is being reported
-    NSSnapshotEventType _snapshotEvents; // to be told by -awakeFromSnapshotEvents:
-    BOOL _wasSaved;
-    BOOL _awaitsInsert; // made without a context: each insertObject: sends awakeFromInsert (macOS 26.7.3)
     NSDictionary *_committedValues;
     NSMutableDictionary *_changedValues;
-    NSCountedSet *_openPairs; // relationships between willChange and didChange, once per open pair
-    NSMutableDictionary *_primitiveBefore; // what one of them held before its first primitive set
     void *_observationInfo;
+    // The state of its own. An i386 or ppc subclass is compiled with the size of Apple's class, so the instance must
+    // not grow beyond it.
+    struct _NSManagedObjectState *_state;
 }
 
 + (NSEntityDescription *)entity;
