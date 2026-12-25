@@ -61,6 +61,15 @@ int main(void) {
         CHECK(decoded != nil);
         for (NSString *name in @[@"Parent", @"Child"])
             checkAttributes([decoded entitiesByName][name], derived, composite, YES);
+
+        // The sub-entity's copy of an element stays when the model comes into use, and takes the source's changes.
+        NSAttributeDescription *kept = [[(NSCompositeAttributeDescription *) [child propertiesByName][@"composite"] elements] firstObject];
+        [element setDefaultValue: @"changed"];
+        NSPersistentStoreCoordinator *coordinator = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: model] autorelease];
+        NSError *error = nil;
+        CHECK([coordinator addPersistentStoreWithType: NSInMemoryStoreType configuration: nil URL: nil options: nil error: &error] != nil);
+        CHECK([[(NSCompositeAttributeDescription *) [child propertiesByName][@"composite"] elements] firstObject] == kept);
+        CHECK([[kept name] isEqual: @"element"] && [[kept defaultValue] isEqual: @"changed"]);
     }
     if (!failures)
         printf("PASS\n");

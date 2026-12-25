@@ -7,19 +7,29 @@
 // GUESS: the archive keys; macOS's are not documented.
 @implementation NSCompositeAttributeDescription
 @synthesize elements = _elements;
-- (void) _copyElements: (NSArray *) elements {
-    NSArray *copy = elements != nil ? [[NSArray alloc] initWithArray: elements copyItems: YES] : nil;
-    [_elements release];
-    _elements = copy;
-}
 - (id) copyWithZone: (NSZone *) zone {
     NSCompositeAttributeDescription *copy = [super copyWithZone: zone];
-    [copy _copyElements: _elements];
+    if (_elements != nil)
+        copy->_elements = [[NSArray alloc] initWithArray: _elements copyItems: YES];
     return copy;
 }
 - (void)_takeValuesFrom:(NSPropertyDescription *)property {
     [super _takeValuesFrom: property];
-    [self _copyElements: [(NSCompositeAttributeDescription *) property elements]];
+    // As with the sub-entity's properties, an existing copy is updated in place: a caller may point at it.
+    NSArray *sources = [(NSCompositeAttributeDescription *) property elements];
+    NSMutableArray *elements = sources != nil ? [NSMutableArray array] : nil;
+    for (NSAttributeDescription *source in sources) {
+        NSAttributeDescription *mine = nil;
+        for (NSAttributeDescription *element in _elements)
+            if ([[element name] isEqual: [source name]] && [element isMemberOfClass: [source class]])
+                mine = element;
+        if (mine == nil)
+            mine = [[source copy] autorelease];
+        [mine _takeValuesFrom: source];
+        [elements addObject: mine];
+    }
+    [_elements autorelease];
+    _elements = [elements copy];
 }
 - initWithCoder: (NSCoder *) coder {
     if ((self = [super initWithCoder: coder]) != nil)
