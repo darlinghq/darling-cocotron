@@ -111,12 +111,16 @@ O2FontRegistrationResult O2FontRegisterFontFile(NSString *path, int scope);
  * are ignored. */
 void O2FontSetFontFilesEnabled(NSArray *paths, BOOL enabled);
 
+/* The guest paths of the disabled files that have a face of this PostScript name, in any letter case, also of
+ * files that no longer exist. The caller owns the array. */
+NSArray *O2FontCopyDisabledFontFilesNamed(NSString *postScriptName);
+
 /* The CTFontManagerScope value of the file at a guest path: that of its registration while enabled (it need
  * not exist any more), else 2 (user) for an installed font file, else 0 (none). */
 int O2FontScopeOfFontFile(NSString *path);
 
 /* Removes files that O2FontRegisterFontFile added, given by any path to them; they need not exist any more.
- * Returns the indexes of the paths that were not registered. */
+ * Returns the indexes of the paths that were not registered; a disabled file counts as one and stays. */
 NSIndexSet *O2FontUnregisterFontFiles(NSArray *paths);
 
 /* Makes a font that was created from font data (O2FontCreateWithDataProvider) resolve by its PostScript

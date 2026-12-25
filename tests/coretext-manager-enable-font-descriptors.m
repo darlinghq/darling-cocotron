@@ -1,13 +1,18 @@
 // CFLAGS: -framework CoreText -framework Foundation -framework CoreGraphics
 /* CTFontManagerEnableFontDescriptors, as measured on macOS 26.7.3: disabling an installed font changes nothing
  * visible; a font registered for the process has no scope while disabled and its name finds the installed copy;
- * enabling restores it. Empty and NULL arrays return. */
+ * enabling restores it. Empty and NULL arrays return. As measured on macOS 15.8.3: a descriptor with a name alone
+ * disables and enables the registered file of that name, and a disabled file cannot be unregistered. The name is
+ * taken in any letter case, as fontconfig does. */
 #import <Foundation/Foundation.h>
 #import <CoreText/CoreText.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
+
+// Exported, but in no public header.
+extern const CFStringRef kCTFontPostScriptNameAttribute;
 
 static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
@@ -102,6 +107,12 @@ int main(void)
 
         enable(nil, false);
         enable(@[], false);
+        // Neither a URL nor a name that is a string.
+        CTFontDescriptorRef sizeOnly = CTFontDescriptorCreateWithAttributes(
+                (CFDictionaryRef) @{(id) kCTFontSizeAttribute: @12, (id) kCTFontNameAttribute: @1});
+        enable(@[(id) sizeOnly], false);
+        enable(@[(id) sizeOnly], true);
+        CFRelease(sizeOnly);
 
         NSArray *descriptors = descriptorsOf(installed);
         CHECK([descriptors count] > 0);
@@ -123,10 +134,8 @@ int main(void)
         CTFontDescriptorRef data = CTFontManagerCreateFontDescriptorFromData(
                 (CFDataRef) [NSData dataWithContentsOfURL: font]);
         CHECK(data != NULL);
-        if (data != NULL) {
+        if (data != NULL)
             enable(@[(id) data], false);
-            CFRelease(data);
-        }
         CHECK(scopeOf(font) == kCTFontManagerScopeProcess);
 
         // Two descriptors of the one file in one call.
@@ -134,6 +143,12 @@ int main(void)
         enable(twice, false);
         CHECK(scopeOf(font) == kCTFontManagerScopeNone);
         CHECK(facesOfFile(name) == 0);
+        // Nor does it enable the file of its name.
+        if (data != NULL) {
+            enable(@[(id) data], true);
+            CFRelease(data);
+        }
+        CHECK(scopeOf(font) == kCTFontManagerScopeNone);
         CTFontRef byName = CTFontCreateWithName((CFStringRef) postScriptName, 12, NULL);
         CHECK(byName != NULL);
         if (byName != NULL) {
@@ -144,6 +159,14 @@ int main(void)
         CHECK(scopeOf(font) == kCTFontManagerScopeProcess);
         CHECK(facesOfFile(name) == faces);
 
+        // The name the file shares with the installed one reaches the registered file.
+        CTFontDescriptorRef shared = CTFontDescriptorCreateWithNameAndSize((CFStringRef) postScriptName, 12);
+        enable(@[(id) shared], false);
+        CHECK(scopeOf(font) == kCTFontManagerScopeNone);
+        CHECK(scopeOf(installed) == kCTFontManagerScopeUser);
+        enable(@[(id) shared], true);
+        CHECK(scopeOf(font) == kCTFontManagerScopeProcess);
+
         // A copy under a PostScript name no other font has, so that the name can only find this file.
         NSString *unique = [[NSString stringWithFormat: @"Q%d", getpid()]
                 stringByPaddingToLength: [postScriptName length] withString: @"Q" startingAtIndex: 0];
@@ -153,27 +176,35 @@ int main(void)
         CHECK(renameFont(renamed, postScriptName, unique));
         CHECK(CTFontManagerRegisterFontsForURL((CFURLRef) renamed, kCTFontManagerScopeProcess, NULL));
 
-        // A descriptor with a name alone names no file.
-        CTFontDescriptorRef nameOnly = CTFontDescriptorCreateWithNameAndSize((CFStringRef) unique, 12);
-        NSURL *found = [(NSURL *) CTFontDescriptorCopyAttribute(nameOnly, kCTFontURLAttribute) autorelease];
-        CHECK([[found path] isEqualToString: [renamed path]]);
-        enable(@[(id) nameOnly], false);
+        // The PostScript name attribute does as well as the name attribute.
+        CTFontDescriptorRef psOnly = CTFontDescriptorCreateWithAttributes(
+                (CFDictionaryRef) @{(id) kCTFontPostScriptNameAttribute: unique});
+        enable(@[(id) psOnly], false);
+        CHECK(scopeOf(renamed) == kCTFontManagerScopeNone);
+        enable(@[(id) psOnly], true);
         CHECK(scopeOf(renamed) == kCTFontManagerScopeProcess);
+        CFRelease(psOnly);
 
+        CTFontDescriptorRef nameOnly = CTFontDescriptorCreateWithNameAndSize(
+                (CFStringRef) [unique lowercaseString], 12);
         // Disabling forgets what the name resolved to. The first font is kept, so its address is not reused.
         CGFontRef before = copyGraphicsFontByName(unique);
         CHECK(before != NULL);
-        enable(descriptorsOf(renamed), false);
+        enable(@[(id) nameOnly], false);
+        CHECK(scopeOf(renamed) == kCTFontManagerScopeNone);
         CGFontRef after = copyGraphicsFontByName(unique);
         CHECK(after != before);
-        found = [(NSURL *) CTFontDescriptorCopyAttribute(nameOnly, kCTFontURLAttribute) autorelease];
-        CHECK(![[found path] isEqualToString: [renamed path]]);
         CGFontRelease(before);
         CGFontRelease(after);
+        // Enabling by the name leaves a disabled file of another name alone.
+        enable(descriptors, false);
+        enable(@[(id) nameOnly], true);
+        CHECK(scopeOf(renamed) == kCTFontManagerScopeProcess);
+        CHECK(scopeOf(font) == kCTFontManagerScopeNone);
+        enable(descriptors, true);
         CFRelease(nameOnly);
 
         // Enabling an enabled file changes nothing, so what the name resolved to is kept.
-        enable(descriptorsOf(renamed), true);
         before = copyGraphicsFontByName(unique);
         enable(descriptorsOf(renamed), true);
         after = copyGraphicsFontByName(unique);
@@ -187,26 +218,41 @@ int main(void)
         CHECK(scopeOf(font) == kCTFontManagerScopeSession);
         CHECK(facesOfFile(name) == faces);
 
-        // A file that vanished while disabled answers again once enabled.
+        // A file that vanished while disabled is still enabled by its name, also after being disabled once more.
         NSURL *away = [NSURL fileURLWithPath: [directory stringByAppendingPathComponent: @"away"]];
         enable(descriptors, false);
         CHECK([files moveItemAtURL: font toURL: away error: NULL]);
         CHECK(scopeOf(font) == kCTFontManagerScopeNone);
-        enable(descriptors, true);
+        enable(@[(id) shared], true);
+        CHECK(scopeOf(font) == kCTFontManagerScopeSession);
+        enable(descriptors, false);
+        enable(@[(id) shared], true);
         CHECK(scopeOf(font) == kCTFontManagerScopeSession);
         CHECK([files moveItemAtURL: away toURL: font error: NULL]);
+        CFRelease(shared);
 
-        // A disabled file can be unregistered, after which enabling does nothing.
+        // A descriptor with a URL stands for that file alone, not for others of its name.
+        NSURL *sameName = [NSURL fileURLWithPath: [directory stringByAppendingPathComponent:
+                [NSString stringWithFormat: @"enable-%d-copy.%@", getpid(), [[installed path] pathExtension]]]];
+        CHECK([files copyItemAtURL: font toURL: sameName error: NULL]);
+        CHECK(CTFontManagerRegisterFontsForURL((CFURLRef) sameName, kCTFontManagerScopeProcess, NULL));
+        enable(descriptorsOf(sameName), false);
         enable(descriptors, false);
-        __block BOOL unregistered = NO;
+        enable(descriptors, true);
+        CHECK(scopeOf(sameName) == kCTFontManagerScopeNone);
+
+        // A disabled file does not count as registered: unregistering it fails, and it stays to be enabled.
+        enable(descriptors, false);
+        __block CFIndex code = 0;
         CTFontManagerUnregisterFontURLs((CFArrayRef) @[font], kCTFontManagerScopeProcess, ^bool(CFArrayRef errors, bool done) {
-            unregistered = CFArrayGetCount(errors) == 0;
+            if (CFArrayGetCount(errors) == 1)
+                code = CFErrorGetCode((CFErrorRef) CFArrayGetValueAtIndex(errors, 0));
             return true;
         });
-        CHECK(unregistered);
+        CHECK(code == kCTFontManagerErrorNotRegistered);
         enable(descriptors, true);
-        CHECK(scopeOf(font) == kCTFontManagerScopeNone);
-        CHECK(facesOfFile(name) == 0);
+        CHECK(scopeOf(font) == kCTFontManagerScopeSession);
+        CHECK(facesOfFile(name) == faces);
 
         CHECK([files removeItemAtPath: directory error: NULL]);
     }

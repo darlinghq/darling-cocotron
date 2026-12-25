@@ -2,6 +2,7 @@
 #import "KTFontDescriptor.h"
 #import "KTFontSuitcase.h"
 #import <Foundation/Foundation.h>
+#import "CTFontSPI.h"
 #import <Onyx2D/O2Font_freetype.h>
 #include <errno.h>
 #include <pthread.h>
@@ -92,7 +93,7 @@ bool CTFontManagerRegisterFontsForURL(CFURLRef fontURL, CTFontManagerScope scope
     NSURL *url = (NSURL *) fontURL;
     O2FontRegistrationResult result = O2FontRegistrationNotFound;
 
-    // Scope none is refused with paramErr, as on macOS 26.7.3. GUESS: the error domain.
+    // Scope none is refused with paramErr, as on macOS 26.7.3 and 15.8.3.
     if (scope == kCTFontManagerScopeNone) {
         if (error != NULL)
             *error = CFErrorCreate(kCFAllocatorDefault, (CFStringRef) NSOSStatusErrorDomain, -50, NULL);
@@ -368,9 +369,29 @@ void CTFontManagerEnableFontDescriptors(CFArrayRef descriptors, bool enable)
 {
     NSMutableArray *paths = [NSMutableArray array];
     for (id descriptor in (NSArray *) descriptors) {
-        // Only a URL the descriptor carries: one looked up by name need not be the same file when enabling again.
         NSDictionary *attributes = (NSDictionary *) CTFontDescriptorCopyAttributes((CTFontDescriptorRef) descriptor);
         id url = [attributes objectForKey: (NSString *) kCTFontURLAttribute];
+        id name = [attributes objectForKey: (NSString *) kCTFontNameAttribute];
+        if (![name isKindOfClass: [NSString class]])
+            name = [attributes objectForKey: (NSString *) kCTFontPostScriptNameAttribute];
+        // Without a URL or font data, a descriptor stands for every file of its PostScript name.
+        if (url == nil && [name isKindOfClass: [NSString class]]
+                && KTFontDescriptorGetFontData((CTFontDescriptorRef) descriptor) == NULL) {
+            if (enable) {
+                // A disabled file is not among the installed faces.
+                NSArray *disabled = O2FontCopyDisabledFontFilesNamed(name);
+                [paths addObjectsFromArray: disabled];
+                [disabled release];
+            } else {
+                NSArray *faces = O2FontCopyInstalledFaces(nil, name, nil, nil);
+                for (NSDictionary *face in faces) {
+                    NSString *path = [face objectForKey: @"path"];
+                    if (path != nil)
+                        [paths addObject: path];
+                }
+                [faces release];
+            }
+        }
         if ([url isKindOfClass: [NSURL class]] && [url isFileURL] && [url path] != nil)
             [paths addObject: [url path]];
         [attributes release];
