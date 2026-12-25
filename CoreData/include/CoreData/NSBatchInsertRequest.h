@@ -44,6 +44,10 @@ typedef NS_ENUM(NSUInteger, NSBatchInsertRequestResultType) {
 - (instancetype) initWithEntityName: (NSString *) entityName objects: (NSArray *) objects;
 - (instancetype) initWithEntity: (NSEntityDescription *) entity objects: (NSArray *) objects;
 #if __BLOCKS__
++ (instancetype) batchInsertRequestWithEntityName: (NSString *) entityName
+                                dictionaryHandler: (BOOL (^)(NSMutableDictionary *)) handler;
++ (instancetype) batchInsertRequestWithEntityName: (NSString *) entityName
+                             managedObjectHandler: (BOOL (^)(NSManagedObject *)) handler;
 - (instancetype) initWithEntityName: (NSString *) entityName
                   dictionaryHandler: (BOOL (^)(NSMutableDictionary *)) handler;
 - (instancetype) initWithEntity: (NSEntityDescription *) entity

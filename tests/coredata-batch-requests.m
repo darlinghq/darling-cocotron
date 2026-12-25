@@ -20,6 +20,12 @@ int main(void)
               NSBatchUpdateRequestType == 6 && NSBatchDeleteRequestType == 7);
         CHECK(NSStatusOnlyResultType == 0 && NSUpdatedObjectIDsResultType == 1 && NSUpdatedObjectsCountResultType == 2);
         CHECK(NSBatchDeleteResultTypeStatusOnly == 0 && NSBatchDeleteResultTypeObjectIDs == 1 && NSBatchDeleteResultTypeCount == 2);
+        NSBatchInsertRequest *filled = [NSBatchInsertRequest batchInsertRequestWithEntityName: @"Item"
+                dictionaryHandler: ^BOOL(NSMutableDictionary *row) { return YES; }];
+        NSBatchInsertRequest *made = [NSBatchInsertRequest batchInsertRequestWithEntityName: @"Item"
+                managedObjectHandler: ^BOOL(NSManagedObject *object) { return YES; }];
+        CHECK([[filled entityName] isEqual: @"Item"] && [filled dictionaryHandler] != nil && [filled managedObjectHandler] == nil);
+        CHECK([[made entityName] isEqual: @"Item"] && [made managedObjectHandler] != nil && [made dictionaryHandler] == nil);
 
         // NSFetchRequest created with an entity name
         NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:@"Item"];

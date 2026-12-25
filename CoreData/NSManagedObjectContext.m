@@ -744,6 +744,7 @@ static NSSet *merged(NSSet *ids, NSSet *on, NSSet *off, BOOL toMany) {
 @end
 
 struct _NSManagedObjectContextState {
+    NSUInteger internalReads; // fetches matching and sorting
     NSUInteger eventGeneration;        // counts -processPendingChanges
     NSUInteger reportedEvent;         // 1 + the event whose changes were reported last
     NSMutableSet *deletedByMerge;      // of deletedObjects (and earlier ones): the deletion came from a merge
@@ -1048,6 +1049,7 @@ static void runBlockOfContext(NSManagedObjectContext *context, void (^block)(voi
         for (NSManagedObject *object in objects) {
             if (![_deletedObjects containsObject: object] && ![_state->preparedForDeletion containsObject: object]) {
                 [_state->preparedForDeletion addObject: object];
+                [object _setUnused: NO];
                 [object prepareForDeletion];
             }
         }
@@ -1137,6 +1139,25 @@ static void callInPool(void *argument) {
     _shouldDeleteInaccessibleFaults = value;
 }
 
+- (BOOL) shouldHandleInaccessibleFault: (NSManagedObject *) fault
+                           forObjectID: (NSManagedObjectID *) objectID
+                   triggeredByProperty: (NSPropertyDescription *) property {
+    return _shouldDeleteInaccessibleFaults;
+}
+
+- (void) _deleteGoneObject: (NSManagedObject *) object {
+    [self _markDeleted: object];
+    [self _registerUndoWithSelector: @selector(undoDelete:) object: object];
+}
+
+- (BOOL) _isDeleting: (NSManagedObject *) object {
+    return [_state->preparedForDeletion containsObject: object];
+}
+
+- (BOOL) _isReadingInternally {
+    return _state->internalReads > 0;
+}
+
 - (NSQueryGenerationToken *) queryGenerationToken {
     return _queryGenerationToken;
 }
@@ -1160,7 +1181,8 @@ static void callInPool(void *argument) {
 // NSManagedObjectReferentialIntegrityError, as does a temporary ID of an object this context does not have.
 - (id) existingObjectWithID: (NSManagedObjectID *) objectID error: (NSError **) error {
     NSManagedObject *object = [self objectRegisteredForID: objectID];
-    if (object != nil && ![_deletedObjects containsObject: object])
+    if (object != nil && !([object _isUnused] && [object _isRowGone])
+            && (![_deletedObjects containsObject: object] || [object _isRowFoundGone]))
         return object;
     if (object == nil && ![objectID isTemporaryID]) {
         if (_parentContext != nil && [_parentContext objectRegisteredForID: objectID] != nil)
@@ -1297,6 +1319,7 @@ static void takeRelated(void *argument) {
 
                 for (NSString *key in properties)
                     [check removeObserver: self forKeyPath: key];
+                [check _detach];
 
                 [_registeredObjects removeObject: check];
                 [_insertedObjects removeObject: check];
@@ -1478,6 +1501,7 @@ static void takeRelated(void *argument) {
         [object _forgetOpenPairs];
         for (NSString *key in [[[object entity] propertiesByName] allKeys])
             [object removeObserver: self forKeyPath: key];
+        [object _detach];
     }
     [_registeredObjects removeAllObjects];
     NSResetMapTable(_objectIdToObject);
@@ -1734,24 +1758,8 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
                     && fetchCovers(fetchRequest, requestedEntity, [object entity]))
                 [self refreshObject: object mergeChanges: YES];
 
-    for (NSManagedObject *check in _registeredObjects) {
-        NSEntityDescription *entity = [check entity];
-
-        // A temporary ID alone is not membership: a refreshed insertion, or a read of a reference to an undone one,
-        // stays registered. Insertions are added below, the parent's by its fetch.
-        if (![[check objectID] isTemporaryID] && fetchCovers(fetchRequest, requestedEntity, entity)) {
-            if (![_deletedObjects containsObject: check]) {
-                if ([affectedStores count] == 0 ||
-                    [[check objectID] persistentStore] == nil ||
-                    [affectedStores containsObject: [[check objectID]
-                                                            persistentStore]]) {
-                    [resultSet addObject: check];
-                }
-            }
-        }
-    }
-
-    for (NSManagedObject *check in _insertedObjects) {
+    // Pending changes only: the store and the parent, asked below, have the rest.
+    for (NSManagedObject *check in [_updatedObjects setByAddingObjectsFromSet: _insertedObjects]) {
         NSEntityDescription *entity = [check entity];
 
         if (fetchCovers(fetchRequest, requestedEntity, entity)) {
@@ -1815,27 +1823,32 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     NSMutableArray *result =
             [NSMutableArray arrayWithArray: [resultSet allObjects]];
 
-    NSPredicate *p = [fetchRequest predicate];
+    _state->internalReads++;
+    @try {
+        NSPredicate *p = [fetchRequest predicate];
 
-    if (p != nil) {
-        BOOL sqlNulls = [affectedStores count] > 0;
+        if (p != nil) {
+            BOOL sqlNulls = [affectedStores count] > 0;
 
-        for (NSPersistentStore *store in affectedStores) {
-            if (![store isKindOfClass: [NSSQLitePersistentStore class]])
-                sqlNulls = NO;
+            for (NSPersistentStore *store in affectedStores) {
+                if (![store isKindOfClass: [NSSQLitePersistentStore class]])
+                    sqlNulls = NO;
+            }
+            p = [self _predicateByResolvingObjectIDs: p];
+
+            NSMutableArray *matching = [NSMutableArray array];
+
+            for (NSManagedObject *object in result) {
+                if (_DarlingPredicateMatches(p, object, sqlNulls) == DarlingPredicateTrue)
+                    [matching addObject: object];
+            }
+            result = matching;
         }
-        p = [self _predicateByResolvingObjectIDs: p];
 
-        NSMutableArray *matching = [NSMutableArray array];
-
-        for (NSManagedObject *object in result) {
-            if (_DarlingPredicateMatches(p, object, sqlNulls) == DarlingPredicateTrue)
-                [matching addObject: object];
-        }
-        result = matching;
+        [result sortUsingDescriptors: [fetchRequest sortDescriptors]];
+    } @finally {
+        _state->internalReads--;
     }
-
-    [result sortUsingDescriptors: [fetchRequest sortDescriptors]];
 
     NSUInteger fetchOffset = [fetchRequest fetchOffset];
     if (fetchOffset > 0)
@@ -2050,6 +2063,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     if ([_deletedObjects containsObject: object] || [_state->preparedForDeletion containsObject: object])
         return;
     [_state->preparedForDeletion addObject: object];
+    [object _useForDeletion];
     if (!_state->bypassesSaveHooks)
         [object prepareForDeletion];
     for (NSRelationshipDescription *relationship in [[[object entity] relationshipsByName] allValues]) {
@@ -2158,6 +2172,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
 
     if (!toMany && current != nil && ![current isEqual: [object objectID]])
         return;
+    [referrer _setUnused: NO];
     [referrer willChangeValueForKey: key];
     [referrer _setPrimitiveIDs: (toMany ? [(current ?: [NSSet set]) setByAddingObject: [object objectID]]
             : (id) [object objectID]) forKey: key];
@@ -2193,6 +2208,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
                 && ![_deletedObjects containsObject: known] && [[known _changedIDs] count] == 0) {
             for (NSString *key in [[[known entity] propertiesByName] allKeys])
                 [known removeObserver: self forKeyPath: key];
+            [known _detach]; // before its owners release it
             [_registeredObjects removeObject: known];
             NSMapRemove(_objectIdToObject, [known objectID]);
             known = nil;
@@ -2306,6 +2322,8 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
             [_pendingInserted removeObject: object];
         } else {
             [object _reloadCommittedValuesDiscardingChanges: !flag];
+            if ([[object _changedIDs] count] == 0 && ![[object objectID] isTemporaryID])
+                [object _setUnused: YES];
         }
     } @finally {
         _mergingChanges = wasMerging;
@@ -2557,6 +2575,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
         NSManagedObject *object = [self objectWithID: [child objectID]];
         NSDictionary *values = [[child managedObjectContext] _storableChangesOf: child];
 
+        [object _setUnused: NO];
         for (NSString *key in values) {
             [object willChangeValueForKey: key];
             [object _setPrimitiveIDs: [values objectForKey: key] forKey: key];
@@ -2569,6 +2588,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
         // The child's delete rules cleared relationships of the object; validation here has to see that.
         NSDictionary *values = [[child managedObjectContext] _storableChangesOf: child];
 
+        [object _setUnused: NO];
         for (NSString *key in values) {
             [object willChangeValueForKey: key];
             [object _setPrimitiveIDs: [values objectForKey: key] forKey: key];
@@ -2632,6 +2652,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
             [object removeObserver: self forKeyPath: key];
         NSMapRemove(_objectIdToObject, [object objectID]);
         [_registeredObjects removeObject: object];
+        if ([object _isRowFoundGone]) [object _detach];
     }
     [_insertedObjects removeAllObjects];
     [_updatedObjects removeAllObjects];
@@ -2878,6 +2899,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
 }
 
 - (void) _setMergedIDs: (id) value forKey: (NSString *) key of: (NSManagedObject *) object {
+    [object _setUnused: NO];
     [object willChangeValueForKey: key];
     [object _setPrimitiveIDs: value forKey: key];
     [object didChangeValueForKey: key];
@@ -3051,7 +3073,10 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
             // an atomic store keeps what it has of an object until that is written again
             if (![store isKindOfClass:[NSSQLitePersistentStore class]])
                 for (NSManagedObject *object in referrers)
-                    if ([[object objectID] persistentStore] == store && ![inserted containsObject:object]) [storeUpdated addObject:object];
+                    if ([[object objectID] persistentStore] == store && ![inserted containsObject:object]) {
+                        [object _setUnused: NO]; // it is written: no fault any more
+                        [storeUpdated addObject:object];
+                    }
             for (NSManagedObject *object in rewritten)
                 if ([[object objectID] persistentStore] == store) {
                     [storeUpdated removeObject:object];
@@ -3111,6 +3136,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
                     [object removeObserver: self forKeyPath: key];
                 NSMapRemove(_objectIdToObject, [object objectID]);
                 [_registeredObjects removeObject:object];
+                if ([object _isRowFoundGone]) [object _detach];
             }
             [_state->deletedByMerge minusSet:_deletedObjects];
             [_insertedObjects removeAllObjects]; [_updatedObjects removeAllObjects]; [_deletedObjects removeAllObjects];

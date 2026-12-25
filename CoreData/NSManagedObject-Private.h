@@ -35,4 +35,10 @@
 // NO when flags were already waiting to be sent
 - (BOOL) _addSnapshotEvents: (NSSnapshotEventType) flags;
 - (BOOL) _wasSaved; // by -save:, of this context or of a child
+- (BOOL) _isUnused; // a fault: not used since it was made from the store or refreshed
+- (void) _setUnused: (BOOL) unused;
+- (BOOL) _isRowGone;
+- (void) _useForDeletion;
+- (BOOL) _isRowFoundGone;
+- (void) _detach; // no longer held by any context
 @end
