@@ -108,8 +108,8 @@ typedef enum {
 O2FontRegistrationResult O2FontRegisterFontFile(NSString *path, int scope);
 
 /* Disables or enables registered files: a disabled one is not among the fonts. Paths that were not registered
- * are ignored. */
-void O2FontSetFontFilesEnabled(NSArray *paths, BOOL enabled);
+ * are ignored. Returns the guest paths of the files whose state changed. */
+NSArray *O2FontSetFontFilesEnabled(NSArray *paths, BOOL enabled);
 
 /* The guest paths of the disabled files that have a face of this PostScript name, in any letter case, also of
  * files that no longer exist. The caller owns the array. */

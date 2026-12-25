@@ -568,15 +568,15 @@ NSIndexSet *O2FontUnregisterFontFiles(NSArray *paths) {
     return notRegistered;
 }
 
-void O2FontSetFontFilesEnabled(NSArray *paths, BOOL enabled) {
+NSArray *O2FontSetFontFilesEnabled(NSArray *paths, BOOL enabled) {
     NSMutableSet *keys = [NSMutableSet setWithCapacity: [paths count]];
     for (NSString *path in paths) {
         NSString *key = fontFileKey(path);
         if (key != nil)
             [keys addObject: key];
     }
+    NSMutableArray *changed = [NSMutableArray array];
     @synchronized([O2Font_freetype class]) {
-        BOOL changed = NO;
         for (NSString *key in keys) {
             NSMutableArray *record = [registeredFontFiles objectForKey: key];
             // Only a real change: a file added twice is in the application fonts twice.
@@ -587,14 +587,15 @@ void O2FontSetFontFilesEnabled(NSArray *paths, BOOL enabled) {
                 addFontFile(O2FontSharedFontConfig(), [record objectAtIndex: 0]);
             else // before the rebuild drops the file
                 addAppFontNames([record objectAtIndex: 3], key);
-            changed = YES;
+            [changed addObject: [record objectAtIndex: 0]];
         }
-        if (changed) {
+        if ([changed count] > 0) {
             if (!enabled)
                 rebuildAppFonts();
             invalidateFontCaches();
         }
     }
+    return changed;
 }
 
 NSArray *O2FontCopyDisabledFontFilesNamed(NSString *postScriptName) {

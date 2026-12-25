@@ -10,6 +10,22 @@
 const CFStringRef kCTFontManagerErrorDomain = CFSTR("com.apple.CoreText.CTFontManagerErrorDomain");
 const CFStringRef kCTFontManagerErrorFontURLsKey = CFSTR("CTFontManagerErrorFontURLs");
 const CFStringRef kCTFontManagerRegisteredFontsChangedNotification = CFSTR("CTFontManagerFontChangedNotification");
+extern const CFStringRef kCTFontManagerAvailableFontURLsAddedKey;
+extern const CFStringRef kCTFontManagerAvailableFontURLsRemovedKey;
+
+// Queued, so that it arrives on the main thread only after the call has returned, as on macOS 15.8.3.
+static void postFontsChanged(CFStringRef key, NSArray *urls)
+{
+    if ([urls count] == 0)
+        return;
+    NSNotification *notification = [NSNotification
+            notificationWithName: (NSString *) kCTFontManagerRegisteredFontsChangedNotification
+                          object: nil
+                        userInfo: [NSDictionary dictionaryWithObject: urls forKey: (NSString *) key]];
+    [[NSNotificationCenter defaultCenter] performSelectorOnMainThread: @selector(postNotification:)
+                                                           withObject: notification
+                                                        waitUntilDone: NO];
+}
 
 // The registration lasts for the process. A font that was not made from font data (CGFontCreateWithDataProvider)
 // has no data to register: kCTFontManagerErrorInvalidFontData. UNVERIFIED against macOS: the code for that case.
@@ -88,7 +104,7 @@ CFArrayRef CTFontManagerCopyAvailableFontURLs(void)
 }
 
 // The registration lasts for the process whatever the scope asked for; CTFontManagerGetScopeForURL reports the scope.
-bool CTFontManagerRegisterFontsForURL(CFURLRef fontURL, CTFontManagerScope scope, CFErrorRef * error)
+static bool registerFontsForURL(CFURLRef fontURL, CTFontManagerScope scope, CFErrorRef *error)
 {
     NSURL *url = (NSURL *) fontURL;
     O2FontRegistrationResult result = O2FontRegistrationNotFound;
@@ -122,6 +138,14 @@ bool CTFontManagerRegisterFontsForURL(CFURLRef fontURL, CTFontManagerScope scope
     return false;
 }
 
+bool CTFontManagerRegisterFontsForURL(CFURLRef fontURL, CTFontManagerScope scope, CFErrorRef * error)
+{
+    if (!registerFontsForURL(fontURL, scope, error))
+        return false;
+    postFontsChanged(kCTFontManagerAvailableFontURLsAddedKey, [NSArray arrayWithObject: (NSURL *) fontURL]);
+    return true;
+}
+
 // The codes are those of macOS 26.7.3, except that macOS also answers NotRegistered for a scope other than that of the
 // registration (ignored here, as CTFontManagerRegisterFontsForURL does) and for a registered file that was deleted,
 // and another code for a NULL URL.
@@ -133,6 +157,7 @@ bool CTFontManagerUnregisterFontsForURL(CFURLRef fontURL, CTFontManagerScope sco
     if (path != nil && [O2FontUnregisterFontFiles([NSArray arrayWithObject: path]) count] == 0) {
         if (error != NULL)
             *error = NULL;
+        postFontsChanged(kCTFontManagerAvailableFontURLsRemovedKey, [NSArray arrayWithObject: url]);
         return true;
     }
     if (error != NULL) {
@@ -155,19 +180,24 @@ void CTFontManagerRegisterFontURLs(CFArrayRef fontURLs, CTFontManagerScope scope
                                    bool (^registrationHandler)(CFArrayRef errors, bool done))
 {
     NSMutableArray *errors = [NSMutableArray array];
+    NSMutableArray *added = [NSMutableArray array];
     CFIndex count = fontURLs != NULL ? CFArrayGetCount(fontURLs) : 0;
     if (count == 0)
         [errors addObject: [NSError errorWithDomain: NSPOSIXErrorDomain code: EINVAL userInfo: nil]];
     for (CFIndex i = 0; i < count; i++) {
         CFErrorRef error = NULL;
-        if (!CTFontManagerRegisterFontsForURL((CFURLRef) CFArrayGetValueAtIndex(fontURLs, i), scope, &error)
-                && error != NULL) {
+        CFURLRef url = (CFURLRef) CFArrayGetValueAtIndex(fontURLs, i);
+        if (registerFontsForURL(url, scope, &error)) {
+            [added addObject: (id) url];
+        } else if (error != NULL) {
             [errors addObject: (id) error];
             CFRelease(error);
         }
     }
     if (registrationHandler != NULL)
         registrationHandler((CFArrayRef) errors, true);
+    // After the handler, which may run the run loop.
+    postFontsChanged(kCTFontManagerAvailableFontURLsAddedKey, added);
 }
 
 // The handler is called once, before the function returns, with one error for each URL that was not registered and
@@ -185,10 +215,13 @@ void CTFontManagerUnregisterFontURLs(CFArrayRef fontURLs, CTFontManagerScope sco
     NSIndexSet *notRegistered = O2FontUnregisterFontFiles(paths);
 
     NSMutableArray *errors = [NSMutableArray array];
+    NSMutableArray *removed = [NSMutableArray array];
     NSUInteger pathIndex = 0;
     for (NSURL *url in (NSArray *) fontURLs) {
-        if ([url isFileURL] && [url path] != nil && ![notRegistered containsIndex: pathIndex++])
+        if ([url isFileURL] && [url path] != nil && ![notRegistered containsIndex: pathIndex++]) {
+            [removed addObject: url];
             continue;
+        }
         NSDictionary *userInfo = [NSDictionary dictionaryWithObject: [NSArray arrayWithObject: url]
                                                              forKey: (NSString *) kCTFontManagerErrorFontURLsKey];
         [errors addObject: [NSError errorWithDomain: (NSString *) kCTFontManagerErrorDomain
@@ -197,6 +230,7 @@ void CTFontManagerUnregisterFontURLs(CFArrayRef fontURLs, CTFontManagerScope sco
     }
     if (registrationHandler != NULL)
         registrationHandler((CFArrayRef) errors, true);
+    postFontsChanged(kCTFontManagerAvailableFontURLsRemovedKey, removed);
 }
 #endif
 
@@ -209,6 +243,7 @@ void CTFontManagerRegisterFontDescriptors(CFArrayRef fontDescriptors, CTFontMana
                                           bool (^registrationHandler)(CFArrayRef errors, bool done))
 {
     NSMutableArray *errors = [NSMutableArray array];
+    NSMutableArray *added = [NSMutableArray array];
     CFIndex count = fontDescriptors != NULL ? CFArrayGetCount(fontDescriptors) : 0;
     for (CFIndex i = 0; i < count; i++) {
         CTFontDescriptorRef descriptor = (CTFontDescriptorRef) CFArrayGetValueAtIndex(fontDescriptors, i);
@@ -230,7 +265,9 @@ void CTFontManagerRegisterFontDescriptors(CFArrayRef fontDescriptors, CTFontMana
             CFTypeRef url = CTFontDescriptorCopyAttribute(descriptor, kCTFontURLAttribute);
             if (url != NULL) {
                 if ([(id) url isKindOfClass: [NSURL class]])
-                    registered = CTFontManagerRegisterFontsForURL((CFURLRef) url, scope, &error);
+                    registered = registerFontsForURL((CFURLRef) url, scope, &error);
+                if (registered)
+                    [added addObject: (id) url];
                 CFRelease(url);
             }
         }
@@ -244,6 +281,7 @@ void CTFontManagerRegisterFontDescriptors(CFArrayRef fontDescriptors, CTFontMana
     }
     if (registrationHandler != NULL)
         registrationHandler((CFArrayRef) errors, true);
+    postFontsChanged(kCTFontManagerAvailableFontURLsAddedKey, added);
 }
 #endif
 
@@ -420,7 +458,11 @@ void CTFontManagerEnableFontDescriptors(CFArrayRef descriptors, bool enable)
             [paths addObject: [url path]];
         [attributes release];
     }
-    O2FontSetFontFilesEnabled(paths, enable);
+    NSMutableArray *urls = [NSMutableArray array];
+    for (NSString *path in O2FontSetFontFilesEnabled(paths, enable))
+        [urls addObject: [NSURL fileURLWithPath: path]];
+    postFontsChanged(enable ? kCTFontManagerAvailableFontURLsAddedKey : kCTFontManagerAvailableFontURLsRemovedKey,
+                     urls);
 }
 
 // GUESS (rung 6): no public header or documentation gives the signature of CTFontManagerEnableSystemVisibleFonts, and the name
