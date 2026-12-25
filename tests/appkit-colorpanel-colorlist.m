@@ -1,3 +1,4 @@
+// CFLAGS: -fno-objc-arc -framework Foundation -framework AppKit -lobjc
 // Regression test for -[NSColorPanel attachColorList:] and -detachColorList:
 // forwarding to NSColorPickerColorList, including custom in-memory color lists,
 // duplicate/nil handling, detaching all lists, re-attaching, and same-title replacement.
