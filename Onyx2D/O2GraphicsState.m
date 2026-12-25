@@ -63,6 +63,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _style = NULL;
     _shouldAntialiasFonts = YES;
     _focusRingColor = nil;
+    _edrTargetHeadroom = 1.0f;
     return self;
 }
 

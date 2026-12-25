@@ -953,7 +953,6 @@ extern CGSize CGContextGetPatternPhase(CGContextRef context);
 extern bool CGContextGetAlphaIsShape(CGContextRef context);
 extern void *CGContextGetSoftMask(CGContextRef context);
 extern void CGContextSetSoftMask(CGContextRef context, void *softMask);
-extern float CGContextGetEDRTargetHeadroom(CGContextRef context);
 extern void *CGContextGetContentToneMappingInfo(CGContextRef context);
 extern CGColorSpaceRef CGContextGetFillColorSpace(CGContextRef context);
 extern CGColorSpaceRef CGContextGetStrokeColorSpace(CGContextRef context);
