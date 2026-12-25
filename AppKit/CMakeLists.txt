@@ -777,6 +777,8 @@ add_separated_framework(AppKit
 		UniformTypeIdentifiers
 		HIToolbox
 		compression
+		# asset catalogs (Assets.car) are read by CoreUI's CUICatalog
+		CoreUI
 		UIFoundation
 		dbus
 		DiskArbitration
