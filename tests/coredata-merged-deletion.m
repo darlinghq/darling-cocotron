@@ -317,6 +317,48 @@ static void failedSave(void) {
     [files removeItemAtURL: url error: NULL];
 }
 
+// this context moves the child away from the object (to another one, or to none) and has not saved that when the
+// object is deleted and undone elsewhere: its change wins on both sides
+static void movedAway(NSString *type, BOOL toAnother) {
+    NSURL *url = [NSURL fileURLWithPath: [NSTemporaryDirectory() stringByAppendingPathComponent:
+        [NSString stringWithFormat: @"cd-moved-away-%d-%@-%d", getpid(), type, toAnother]]];
+    [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
+    NSPersistentStoreCoordinator *coordinator = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: familyModel()] autorelease];
+    CHECK([coordinator addPersistentStoreWithType: type configuration: nil URL: url options: nil error: NULL] != nil);
+    NSManagedObjectContext *first = contextOn(coordinator), *second = contextOn(coordinator);
+    NSManagedObject *gone = insert(first, @"gone"), *child = insert(first, @"child"), *other = insert(first, @"other");
+    [child setValue: gone forKey: @"owner"];
+    CHECK(save(first, "setup"));
+    NSManagedObject *theirs = [second objectWithID: [gone objectID]], *theirChild = [second objectWithID: [child objectID]],
+        *theirOther = [second objectWithID: [other objectID]];
+    CHECK([[theirs valueForKey: @"items"] count] == 1);
+    [theirChild setValue: toAnother ? theirOther : nil forKey: @"owner"];
+    [first setUndoManager: [[[NSUndoManager alloc] init] autorelease]];
+    [first deleteObject: gone];
+    saveAndMerge(first, second);
+    [first undo];
+    saveAndMerge(first, second);
+    CHECK(![theirs isDeleted]);
+    CHECK([[theirs valueForKey: @"items"] count] == 0);
+    CHECK([theirChild valueForKey: @"owner"] == (toAnother ? theirOther : nil));
+    CHECK(save(second, "save of a change made before a deletion that was undone"));
+    NSPersistentStoreCoordinator *reading = coordinator;
+    if (![type isEqual: NSInMemoryStoreType]) {
+        reading = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: familyModel()] autorelease];
+        CHECK([reading addPersistentStoreWithType: type configuration: nil URL: url options: nil error: NULL] != nil);
+    }
+    NSFetchRequest *request = [NSFetchRequest fetchRequestWithEntityName: @"Note"];
+    [request setSortDescriptors: @[[NSSortDescriptor sortDescriptorWithKey: @"name" ascending: YES]]];
+    NSArray *rows = [contextOn(reading) executeFetchRequest: request error: NULL];
+    CHECK([[rows valueForKey: @"name"] isEqual: (@[@"child", @"gone", @"other"])]);
+    if ([rows count] == 3) {
+        CHECK([[rows objectAtIndex: 0] valueForKey: @"owner"] == (toAnother ? [rows objectAtIndex: 2] : nil));
+        CHECK([[[rows objectAtIndex: 1] valueForKey: @"items"] count] == 0);
+        CHECK([[[rows objectAtIndex: 2] valueForKey: @"items"] count] == (toAnother ? 1 : 0));
+    }
+    [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
+}
+
 // the other context's insertion is merged only after this one has read the object and deleted it: the deletion stays
 static void lateMerge(NSString *type) {
     NSURL *url = [NSURL fileURLWithPath: [NSTemporaryDirectory() stringByAppendingPathComponent:
@@ -386,6 +428,8 @@ int main(void) {
             reinserted(type, NO);
             reinserted(type, YES);
             lateMerge(type);
+            movedAway(type, YES);
+            movedAway(type, NO);
         }
     }
     printf(failures == 0 ? "PASS\n" : "FAIL\n");

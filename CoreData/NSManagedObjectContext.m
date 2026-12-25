@@ -602,15 +602,20 @@ static NSDictionary *batchDeleteRefusal(NSEntityDescription *entity, BOOL subent
     [self processPendingChanges];
 }
 
-// The pending deletion goes, with the object's own changes and what the deletion did to the other side of its
-// relationships. Runs while merging: none of this is a change of this context.
+// The pending deletion goes. Runs while merging: none of this is a change of this context. What this context changed
+// itself stays on top of the new row; a deletion of its own goes with its changes, also on the other side of the
+// object's relationships.
 - (void) _takeBackDeletionOf: (NSManagedObject *) object {
+    BOOL own = ![_deletedByMerge containsObject: object];
     [_deletedObjects removeObject: object];
-    [_updatedObjects removeObject: object];
     [_pendingDeleted removeObject: object];
-    [_pendingUpdated removeObject: object];
-    [object _reloadCommittedValuesDiscardingChanges: YES];
-    for (NSRelationshipDescription *relationship in [[[object entity] relationshipsByName] allValues]) {
+    if (own) {
+        [_updatedObjects removeObject: object];
+        [_pendingUpdated removeObject: object];
+    }
+    [object _reloadCommittedValuesDiscardingChanges: own];
+    [object _setInserted: NO updated: [_updatedObjects containsObject: object] deleted: NO];
+    for (NSRelationshipDescription *relationship in own ? [[[object entity] relationshipsByName] allValues] : nil) {
         NSString *inverse = [[relationship inverseRelationship] name];
         id value = [object _primitiveIDsForKey: [relationship name]];
 
