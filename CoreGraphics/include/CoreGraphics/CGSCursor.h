@@ -82,6 +82,10 @@ COREGRAPHICS_EXPORT void CGSCursorRelease(CGSCursorRef cursor);
 
 // The cursor the process shows over its windows from now on; NULL selects the default one (the arrow). Any thread.
 COREGRAPHICS_EXPORT CGError CGSCursorSetCurrent(CGSCursorRef cursor);
+// A number that changes whenever the process selects another cursor, so a caller can tell whether the cursor is
+// still the one it last saw. Selecting the current cursor again leaves it unchanged (as observed on macOS 26.7.3).
+// Unlike on macOS, changes made by other processes do not count.
+COREGRAPHICS_EXPORT int CGSCurrentCursorSeed(void);
 
 #ifdef __cplusplus
 }
