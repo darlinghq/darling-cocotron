@@ -168,3 +168,42 @@ typedef NS_ENUM(NSInteger, NSPersistentHistoryResultType) {
 @property(nonatomic, readonly, copy) NSArray *conflictingObjects;
 @property(nonatomic, readonly, copy) NSArray *conflictingSnapshots;
 @end
+
+// MARK: constants
+
+extern double NSCoreDataVersionNumber;
+extern NSString *const NSPersistentStoreURLKey;
+extern NSString *const NSPersistentStoreForceDestroyOption;
+extern NSString *const NSPersistentStoreUnlinkDestroyOption;
+extern NSString *const NSPersistentStoreFileProtectionKey;
+extern NSString *const NSPersistentStoreModelVersionChecksumKey;
+extern NSString *const NSPersistentStoreRemoteChangeNotificationOptionKey;
+extern NSString *const NSPersistentStoreRemoteChangeNotificationPostOptionKey;
+extern NSString *const NSPersistentStoreRemoteChangeNotification;
+extern NSString *const NSPersistentStoreCoordinatorStoresWillChangeNotification;
+extern NSString *const NSPersistentStoreCoordinatorWillRemoveStoreNotification;
+extern NSString *const NSPersistentStoreDidImportUbiquitousContentChangesNotification;
+extern NSString *const NSPersistentStoreUbiquitousContainerIdentifierKey;
+extern NSString *const NSPersistentStoreUbiquitousContentNameKey;
+extern NSString *const NSPersistentStoreUbiquitousContentURLKey;
+extern NSString *const NSPersistentStoreStagedMigrationManagerOptionKey;
+extern NSString *const NSPersistentStoreServiceConfigurationOptionKey;
+extern NSString *const NSPersistentStoreMirroringDelegateOptionKey;
+extern NSString *const NSPersistentStoreMirroringOptionsKey;
+extern NSString *const NSPersistentStoreTrackIndexUseOptionKey;
+extern NSString *const NSPersistentHistoryTrackingKey;
+extern NSString *const NSPersistentHistoryTokenKey;
+extern NSString *const NSPersistentHistoryTrackingEntitiesToExclude;
+extern NSString *const NSPersistentHistoryTrackingEntitiesToInclude;
+extern NSString *const NSPersistentHistoryAllowPartialHistoryMigration;
+extern NSString *const NSPersistentHistoryUseContextObjectsForDeletes;
+extern NSString *const NSAutomaticMigrationUseDocumentDestinationOption;
+extern NSString *const NSIgnorePersistentStoreVersioningOption;
+extern NSString *const NSEntityRenamingShouldRebaseKey;
+extern NSString *const NSSQLiteAnalyzeOption;
+extern NSString *const NSSQLitePersistWALOption;
+extern NSString *const NSXPCStoreType;
+extern NSString *const NSManagedObjectContextWillSaveFromPersistentDocumentNotification;
+extern NSString *const NSManagedObjectContextDidSaveFromPersistentDocumentNotification;
+extern NSString *const NSPersistentCloudKitContainerEventChangedNotification;
+extern NSString *const NSPersistentCloudKitContainerEventUserInfoKey;
