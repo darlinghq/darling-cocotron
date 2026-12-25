@@ -165,6 +165,11 @@ static bool separatorTakesOwnRunWithoutGlyph(UniChar character)
 
 #define KT_RUN_STACK_CAP 128
 
+static inline bool isPrintableASCII(UniChar c)
+{
+    return c >= 0x20 && c < 0x7F;
+}
+
 static CFDictionaryRef createRunWithGlyphs(CFAttributedStringRef attributedString,
                                            CFDictionaryRef attributes,
                                            CTFontRef font,
@@ -184,6 +189,28 @@ static CFDictionaryRef createRunWithGlyphs(CFAttributedStringRef attributedStrin
         count > SIZE_MAX / sizeof(CFIndex))
         return NULL;
 
+    bool allPrintableASCII = true;
+    bool needsBlank = false;
+    bool hasDeleted = false;
+    bool hasZeroAdvance = false;
+    for (size_t index = 0; index < count; ++index) {
+        UniChar c = characters[index];
+        if (!isPrintableASCII(c)) {
+            allPrintableASCII = false;
+            if (isLineSeparator(c)) {
+                needsBlank = true;
+                if (!separatorTakesSpaceAdvance(c))
+                    hasZeroAdvance = true;
+            } else if (KTIsZeroWidthBlankCharacter(c)) {
+                needsBlank = true;
+                hasZeroAdvance = true;
+            } else if (KTIsDeletedCharacter(c)) {
+                hasDeleted = true;
+                hasZeroAdvance = true;
+            }
+        }
+    }
+
     CGGlyph stackGlyphs[KT_RUN_STACK_CAP];
     CGPoint stackPositions[KT_RUN_STACK_CAP];
     CGSize stackAdvances[KT_RUN_STACK_CAP];
@@ -193,94 +220,140 @@ static CFDictionaryRef createRunWithGlyphs(CFAttributedStringRef attributedStrin
     CGSize *heapAdvances = NULL;
     CFIndex *heapIndices = NULL;
 
-    CGGlyph *glyphs = stackGlyphs;
     CGPoint *positions = stackPositions;
     CGSize *advances = stackAdvances;
     CFIndex *indices = stackIndices;
     if (count > KT_RUN_STACK_CAP) {
-        heapGlyphs = malloc(count * sizeof(*heapGlyphs));
         heapPositions = malloc(count * sizeof(*heapPositions));
         heapAdvances = malloc(count * sizeof(*heapAdvances));
         heapIndices = malloc(count * sizeof(*heapIndices));
-        if (heapGlyphs == NULL || heapPositions == NULL ||
-            heapAdvances == NULL || heapIndices == NULL) {
-            free(heapGlyphs);
+        if (heapPositions == NULL || heapAdvances == NULL || heapIndices == NULL) {
             free(heapPositions);
             free(heapAdvances);
             free(heapIndices);
             return NULL;
         }
-        glyphs = heapGlyphs;
         positions = heapPositions;
         advances = heapAdvances;
         indices = heapIndices;
     }
 
-    memcpy(glyphs, preGlyphs, count * sizeof(*glyphs));
-    // A separator is drawn as the space glyph (blank, not the missing glyph box), with the space's advance or none.
-    UniChar space = ' ';
-    CGGlyph blank = 0;
-    CTFontGetGlyphsForCharacters(font, &space, &blank, 1);
-    for (size_t index = 0; index < count; ++index) {
-        if (isLineSeparator(characters[index]) || KTIsZeroWidthBlankCharacter(characters[index]))
-            glyphs[index] = blank;
-        else if (KTIsDeletedCharacter(characters[index]))
-            glyphs[index] = KT_DELETED_GLYPH;
+    CGGlyph *glyphs = NULL;
+    const CGGlyph *activeGlyphs = preGlyphs;
+    if (needsBlank || hasDeleted) {
+        if (count > KT_RUN_STACK_CAP) {
+            heapGlyphs = malloc(count * sizeof(*heapGlyphs));
+            if (heapGlyphs == NULL) {
+                free(heapPositions);
+                free(heapAdvances);
+                free(heapIndices);
+                return NULL;
+            }
+            glyphs = heapGlyphs;
+        } else {
+            glyphs = stackGlyphs;
+        }
+        memcpy(glyphs, preGlyphs, count * sizeof(*glyphs));
+        CGGlyph blank = 0;
+        if (needsBlank) {
+            // A separator or zero-width blank is drawn as the space glyph (blank, not the missing glyph box).
+            UniChar space = ' ';
+            CTFontGetGlyphsForCharacters(font, &space, &blank, 1);
+        }
+        for (size_t index = 0; index < count; ++index) {
+            if (isLineSeparator(characters[index]) || KTIsZeroWidthBlankCharacter(characters[index]))
+                glyphs[index] = blank;
+            else if (KTIsDeletedCharacter(characters[index]))
+                glyphs[index] = KT_DELETED_GLYPH;
+        }
+        activeGlyphs = glyphs;
     }
-    CTFontGetAdvancesForGlyphs(font, kCTFontOrientationDefault, glyphs,
-                               advances, range.length);
-    for (size_t index = 0; index < count; ++index)
-        if ((isLineSeparator(characters[index]) && !separatorTakesSpaceAdvance(characters[index])) ||
-            KTIsDefaultIgnorableCharacter(characters[index]))
-            advances[index] = CGSizeZero;
 
-    CFStringRef string = CFAttributedStringGetString(attributedString);
+    CTFontGetAdvancesForGlyphs(font, kCTFontOrientationDefault, activeGlyphs,
+                               advances, range.length);
+    if (hasZeroAdvance) {
+        for (size_t index = 0; index < count; ++index)
+            if ((isLineSeparator(characters[index]) && !separatorTakesSpaceAdvance(characters[index])) ||
+                KTIsDefaultIgnorableCharacter(characters[index]))
+                advances[index] = CGSizeZero;
+    }
+
     // Pair kerning applies unless the run carries an explicit kerning value (0 switches it off).
     bool pairKerning = CFDictionaryGetValue(attributes, kCTKernAttributeName) == NULL;
     CFIndex previousBase = -1;
     CGFloat runWidth = 0;
-    for (CFIndex index = 0; index < range.length; ++index) {
-        CFIndex characterIndex = range.location + index;
-        CFRange cluster = CFStringGetRangeOfComposedCharactersAtIndex(
-                string, characterIndex);
-        // U+034F joins the letters around it into one composed sequence, but CoreText still sets the letter after it
-        // beside the one before (tests/coretext-default-ignorables.m).
-        bool joined = index > 0 && characters[index - 1] == 0x034F &&
-                !CFCharacterSetIsCharacterMember(CFCharacterSetGetPredefined(kCFCharacterSetNonBase), characters[index]);
-        if (!joined && cluster.location >= range.location &&
-            cluster.location < characterIndex) {
-            CFIndex baseIndex = cluster.location - range.location;
-            positions[index] = positions[baseIndex];
-            advances[index] = CGSizeZero;
-            indices[index] = cluster.location;
-        } else {
-            bool separator = isLineSeparator(characters[index]);
-            bool ignorable = KTIsDefaultIgnorableCharacter(characters[index]);
-            if (pairKerning && previousBase >= 0 && !separator && !ignorable) {
-                CGFloat kerning = KTFontGetPairKerning(font, glyphs[previousBase], glyphs[index]);
+    if (allPrintableASCII) {
+        for (CFIndex index = 0; index < range.length; ++index) {
+            if (pairKerning && previousBase >= 0) {
+                CGFloat kerning = KTFontGetPairKerning(font, activeGlyphs[previousBase], activeGlyphs[index]);
                 advances[previousBase].width += kerning;
                 runWidth += kerning;
             }
             positions[index] = CGPointMake(*linePosition + runWidth, 0);
-            indices[index] = characterIndex;
+            indices[index] = range.location + index;
             runWidth += advances[index].width;
-            // Pairs kern across an ignorable character as if it were not there.
-            if (!ignorable)
-                previousBase = separator ? -1 : index;
+            previousBase = index;
+        }
+    } else {
+        CFStringRef string = CFAttributedStringGetString(attributedString);
+        bool prefixPrintableASCII = true;
+        for (CFIndex index = 0; index < range.length; ++index) {
+            UniChar c = characters[index];
+            CFIndex characterIndex = range.location + index;
+            bool isCombiningContinuation = false;
+            CFIndex baseLocation = characterIndex;
+            if (!isPrintableASCII(c))
+                prefixPrintableASCII = false;
+            if (index > 0 && !prefixPrintableASCII) {
+                CFRange cluster = CFStringGetRangeOfComposedCharactersAtIndex(
+                        string, characterIndex);
+                // U+034F joins the letters around it into one composed sequence, but CoreText still sets the letter after it
+                // beside the one before (tests/coretext-default-ignorables.m).
+                bool joined = characters[index - 1] == 0x034F &&
+                        !CFCharacterSetIsCharacterMember(CFCharacterSetGetPredefined(kCFCharacterSetNonBase), c);
+                if (!joined && cluster.location >= range.location &&
+                    cluster.location < characterIndex) {
+                    isCombiningContinuation = true;
+                    baseLocation = cluster.location;
+                }
+            }
+            if (isCombiningContinuation) {
+                CFIndex baseIndex = baseLocation - range.location;
+                positions[index] = positions[baseIndex];
+                advances[index] = CGSizeZero;
+                indices[index] = baseLocation;
+            } else {
+                bool separator = isLineSeparator(c);
+                bool ignorable = KTIsDefaultIgnorableCharacter(c);
+                if (pairKerning && previousBase >= 0 && !separator && !ignorable) {
+                    CGFloat kerning = KTFontGetPairKerning(font, activeGlyphs[previousBase], activeGlyphs[index]);
+                    advances[previousBase].width += kerning;
+                    runWidth += kerning;
+                }
+                positions[index] = CGPointMake(*linePosition + runWidth, 0);
+                indices[index] = characterIndex;
+                runWidth += advances[index].width;
+                // Pairs kern across an ignorable character as if it were not there.
+                if (!ignorable)
+                    previousBase = separator ? -1 : index;
+            }
         }
     }
     *linePosition += runWidth;
 
     // Deleted characters leave no glyph, except one that starts the run.
-    size_t glyphCount = 0;
-    for (size_t index = 0; index < count; ++index) {
-        if (glyphCount > 0 && KTIsDeletedCharacter(characters[index]))
-            continue;
-        glyphs[glyphCount] = glyphs[index];
-        positions[glyphCount] = positions[index];
-        advances[glyphCount] = advances[index];
-        indices[glyphCount] = indices[index];
-        ++glyphCount;
+    size_t glyphCount = count;
+    if (hasDeleted) {
+        glyphCount = 0;
+        for (size_t index = 0; index < count; ++index) {
+            if (glyphCount > 0 && KTIsDeletedCharacter(characters[index]))
+                continue;
+            glyphs[glyphCount] = glyphs[index];
+            positions[glyphCount] = positions[index];
+            advances[glyphCount] = advances[index];
+            indices[glyphCount] = indices[index];
+            ++glyphCount;
+        }
     }
 
     CFMutableDictionaryRef run = CFDictionaryCreateMutable(
@@ -293,8 +366,8 @@ static CFDictionaryRef createRunWithGlyphs(CFAttributedStringRef attributedStrin
     CFRelease(runAttributes);
 
     CFDataRef data = CFDataCreate(kCFAllocatorDefault,
-                                  (const UInt8 *)glyphs,
-                                  glyphCount * sizeof(*glyphs));
+                                  (const UInt8 *)activeGlyphs,
+                                  glyphCount * sizeof(*activeGlyphs));
     CFDictionarySetValue(run, KTRunGlyphsKey, data);
     CFRelease(data);
     data = CFDataCreate(kCFAllocatorDefault, (const UInt8 *)positions,
