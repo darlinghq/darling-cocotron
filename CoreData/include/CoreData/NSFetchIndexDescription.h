@@ -19,33 +19,12 @@
 
 #import <Foundation/NSObject.h>
 #import <Foundation/NSObjCRuntime.h>
+#import <CoreData/NSFetchIndexElementDescription.h>
 
-@class NSArray, NSEntityDescription, NSPredicate, NSPropertyDescription, NSString;
-
-typedef NS_ENUM(NSUInteger, NSFetchIndexElementType) {
-    NSFetchIndexElementTypeBinary = 0,
-    NSFetchIndexElementTypeRTree = 1,
-};
-
-// One property (or expression) of a fetch index.
-@interface NSFetchIndexElementDescription : NSObject <NSCopying> {
-    NSPropertyDescription *_property;
-    NSFetchIndexElementType _collationType;
-    BOOL _ascending;
-}
-
-- (instancetype) initWithProperty: (NSPropertyDescription *) property
-                    collationType: (NSFetchIndexElementType) collationType;
-
-@property(nonatomic, readonly, retain) NSPropertyDescription *property;
-@property(nonatomic, readonly) NSString *propertyName;
-@property(nonatomic) NSFetchIndexElementType collationType;
-@property(nonatomic, getter=isAscending) BOOL ascending;
-
-@end
+@class NSArray, NSEntityDescription, NSPredicate, NSString;
 
 // An index of an entity, which speeds up fetches in stores that support it.
-@interface NSFetchIndexDescription : NSObject <NSCopying> {
+@interface NSFetchIndexDescription : NSObject <NSCoding, NSCopying> {
     NSString *_name;
     NSArray *_elements;
     NSPredicate *_partialIndexPredicate;

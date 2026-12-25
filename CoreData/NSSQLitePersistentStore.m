@@ -1,3 +1,4 @@
+#import "NSManagedObjectContext-Private.h"
 #import "NSSQLitePersistentStore.h"
 #import "NSManagedObjectID-Private.h"
 #import "NSManagedObject-Private.h"
@@ -19,6 +20,31 @@
 static BOOL storeError(NSError **error, NSInteger code) {
     if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:code userInfo:nil];
     return NO;
+}
+
+// A stored decimal: exponent, length, sign, compactness and the mantissa, least significant digit first, each digit
+// big-endian. Not the bytes of the NSDecimal, whose bit fields and byte order differ between the architectures.
+#define STORED_DECIMAL_SIZE (4 + 2 * NSDecimalMaxSize)
+
+static NSData *dataFromDecimal(NSDecimal decimal) {
+    unsigned char bytes[STORED_DECIMAL_SIZE] = {(unsigned char) decimal._exponent, decimal._length,
+        decimal._isNegative, decimal._isCompact};
+    for (unsigned i = 0; i < decimal._length && i < NSDecimalMaxSize; i++) {
+        bytes[4 + 2 * i] = decimal._mantissa[i] >> 8;
+        bytes[5 + 2 * i] = decimal._mantissa[i];
+    }
+    return [NSData dataWithBytes:bytes length:sizeof(bytes)];
+}
+
+static NSDecimalNumber *decimalFromBytes(const unsigned char *bytes, int length) {
+    if (length != STORED_DECIMAL_SIZE || bytes[1] > NSDecimalMaxSize) return nil;
+    NSDecimal decimal = {0};
+    decimal._exponent = (signed char) bytes[0];
+    decimal._length = bytes[1];
+    decimal._isNegative = bytes[2] != 0;
+    decimal._isCompact = bytes[3] != 0;
+    for (unsigned i = 0; i < decimal._length; i++) decimal._mantissa[i] = bytes[4 + 2 * i] << 8 | bytes[5 + 2 * i];
+    return [NSDecimalNumber decimalNumberWithDecimal:decimal];
 }
 
 static NSString *columnString(sqlite3_stmt *statement, int column) {
@@ -140,6 +166,10 @@ static id transformedFromData(NSAttributeDescription *attribute, NSData *data) {
     NSValueTransformer *transformer = [NSValueTransformer valueTransformerForName:name ?: NSKeyedUnarchiveFromDataTransformerName];
     return transformerRunsReversed(name) ? [transformer transformedValue:data] : [transformer reverseTransformedValue:data];
 }
+
+@interface NSPropertyDescription (DarlingOptionalDefault)
+- (BOOL) _optionalWasSet;
+@end
 
 @implementation NSSQLitePersistentStore
 
@@ -453,6 +483,7 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
 - (void)dealloc {
     sqlite3_close(_database);
     [_modelDescription release];
+    [_oldModelDescription release];
     [_selectedEntities release];
     [_lastNumbers release];
     [super dealloc];
@@ -476,26 +507,38 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
     NSArray *entities = [model entitiesForConfiguration:[self configurationName]];
     if (!entities || ![entities count]) return storeError(error, NSPersistentStoreIncompatibleSchemaError);
     _selectedEntities = [entities copy];
-    NSMutableArray *description = [NSMutableArray array];
+    NSMutableArray *description = [NSMutableArray array], *oldDescription = [NSMutableArray array];
     NSArray *names = [[[NSDictionary dictionaryWithObjects:entities forKeys:[entities valueForKey:@"name"]] allKeys] sortedArrayUsingSelector:@selector(compare:)];
+    struct stat metadata;
+    BOOL existing = [[self URL] isFileURL] && stat([[[self URL] path] fileSystemRepresentation], &metadata) == 0;
     for (NSString *name in names) {
         NSEntityDescription *entity = [[model entitiesByName] objectForKey:name];
-        NSMutableArray *properties = [NSMutableArray array];
-        for (NSString *key in [[[entity propertiesByName] allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
-            NSPropertyDescription *property = [[entity propertiesByName] objectForKey:key];
+        NSMutableArray *properties = [NSMutableArray array], *oldProperties = [NSMutableArray array];
+        // Inherited properties are described with their own entity only, so a store written before sub-entities had
+        // copies of them still opens. A new store also checks them, as the configuration may lack the parent. An
+        // existing one is not refused for them: saving an object fails if it sets what the store cannot hold.
+        NSDictionary *own = [entity _ownPropertiesByName];
+        NSDictionary *checked = existing ? own : [entity propertiesByName];
+        for (NSString *key in [[checked allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+            NSPropertyDescription *property = [checked objectForKey:key];
             NSMutableArray *item = [NSMutableArray arrayWithObjects:key, [NSNumber numberWithBool:[property isOptional]], [NSNumber numberWithBool:[property isTransient]], nil];
             if ([property isKindOfClass:[NSAttributeDescription class]]) {
                 NSAttributeType type = [(NSAttributeDescription *)property attributeType];
                 switch (type) {
                     case NSStringAttributeType: case NSInteger16AttributeType: case NSInteger32AttributeType: case NSInteger64AttributeType:
                     case NSBooleanAttributeType: case NSFloatAttributeType: case NSDoubleAttributeType: case NSDateAttributeType:
-                    case NSBinaryDataAttributeType: case NSURIAttributeType: case NSTransformableAttributeType: break;
+                    case NSBinaryDataAttributeType: case NSURIAttributeType: case NSTransformableAttributeType: case NSDecimalAttributeType: break;
                     default: return storeError(error, NSPersistentStoreIncompatibleSchemaError);
                 }
                 [item addObject:@"attribute"];
                 [item addObject:[NSNumber numberWithUnsignedInteger:type]];
                 id defaultValue = [(NSAttributeDescription *)property defaultValue];
                 if ([defaultValue isKindOfClass:[NSURL class]]) defaultValue = [defaultValue absoluteString];
+                // A property list would hold a decimal as a double.
+                if (type == NSDecimalAttributeType && defaultValue) {
+                    NSDecimal decimal = [defaultValue decimalValue];
+                    defaultValue = NSDecimalString(&decimal, nil);
+                }
                 // The default of a transformable attribute need not be a property list: its transformer stands for it.
                 if (type == NSTransformableAttributeType) defaultValue = [(NSAttributeDescription *)property valueTransformerName];
                 [item addObject:defaultValue ?: [NSArray array]];
@@ -508,12 +551,21 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
                     return storeError(error, NSPersistentStoreIncompatibleSchemaError);
                 [item addObjectsFromArray:[NSArray arrayWithObjects: @"relationship", [[relationship destinationEntity] name], [inverse name] ?: @"", [NSNumber numberWithUnsignedInteger:[relationship maxCount]], nil]];
             } else return storeError(error, NSPersistentStoreIncompatibleSchemaError);
+            if (![own objectForKey:key]) continue;
             [properties addObject:item];
+            if ([property isKindOfClass:[NSRelationshipDescription class]] && ![property _optionalWasSet]) {
+                NSMutableArray *oldItem = [NSMutableArray arrayWithArray:item];
+                [oldItem replaceObjectAtIndex:1 withObject:[NSNumber numberWithBool:NO]];
+                [oldProperties addObject:oldItem];
+            } else
+                [oldProperties addObject:item];
         }
         [description addObject:[NSArray arrayWithObjects: name, [entity managedObjectClassName], properties, nil]];
+        [oldDescription addObject:[NSArray arrayWithObjects: name, [entity managedObjectClassName], oldProperties, nil]];
     }
     _modelDescription = [[NSPropertyListSerialization dataWithPropertyList:description format:NSPropertyListBinaryFormat_v1_0 options:0 error:error] retain];
-    return _modelDescription != nil;
+    _oldModelDescription = [[NSPropertyListSerialization dataWithPropertyList:oldDescription format:NSPropertyListBinaryFormat_v1_0 options:0 error:error] retain];
+    return _modelDescription != nil && _oldModelDescription != nil;
 }
 
 - (NSDictionary *)_readNodes:(NSError **)error {
@@ -555,6 +607,9 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
             case NSDateAttributeType: value = [NSDate dateWithTimeIntervalSinceReferenceDate:sqlite3_column_double(statement, 4)]; break;
             case NSBinaryDataAttributeType: value = [NSData dataWithBytes:sqlite3_column_blob(statement, 5) length:sqlite3_column_bytes(statement, 5)]; break;
             case NSStringAttributeType: value = columnString(statement, 5); break;
+            case NSDecimalAttributeType:
+                value = decimalFromBytes(sqlite3_column_blob(statement, 5), sqlite3_column_bytes(statement, 5));
+                break;
             case NSURIAttributeType: value = [NSURL URLWithString:columnString(statement, 5)]; break;
             case NSTransformableAttributeType:
                 value = transformedFromData(attribute, [NSData dataWithBytes:sqlite3_column_blob(statement, 5) length:sqlite3_column_bytes(statement, 5)]);
@@ -657,7 +712,7 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
     NSString *uuid = valid ? [[columnString(statement, 2) copy] autorelease] : nil;
     NSData *description = valid ? [NSData dataWithBytes:sqlite3_column_blob(statement, 3) length:sqlite3_column_bytes(statement, 3)] : nil;
     _revision = valid ? sqlite3_column_int64(statement, 4) : 0;
-    valid = valid && [uuid length] && [description isEqual:_modelDescription] && sqlite3_step(statement) == SQLITE_DONE;
+    valid = valid && [uuid length] && ([description isEqual:_modelDescription] || [description isEqual:_oldModelDescription]) && sqlite3_step(statement) == SQLITE_DONE;
     sqlite3_finalize(statement);
     if (!valid) return storeError(error, NSPersistentStoreIncompatibleSchemaError);
     [self setIdentifier:uuid];
@@ -710,6 +765,18 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
         case NSStringAttributeType:
             if (![value isKindOfClass:[NSString class]]) return NO;
             bytes = [value dataUsingEncoding:NSUTF8StringEncoding]; break;
+        case NSDecimalAttributeType: {
+            // The NSDecimal itself: neither column type of a number holds all its digits.
+            if (![value isKindOfClass:[NSNumber class]]) return NO;
+            NSDecimal decimal = [value decimalValue];
+            if (NSDecimalIsNotANumber(&decimal)) return NO;
+            // -decimalValue of a plain number cuts what is beyond the range of a decimal.
+            if (![value isKindOfClass:[NSDecimalNumber class]]) {
+                real = [value doubleValue];
+                if (!isfinite(real) || !(fabs([[NSDecimalNumber decimalNumberWithDecimal:decimal] doubleValue] - real) <= fabs(real) * 1e-12)) return NO;
+            }
+            bytes = dataFromDecimal(decimal); break;
+        }
         case NSURIAttributeType:
             if (![value isKindOfClass:[NSURL class]] || ![[value scheme] length]) return NO;
             bytes = [[value absoluteString] dataUsingEncoding:NSUTF8StringEncoding]; break;
@@ -759,7 +826,7 @@ static BOOL objectWinsConflicts(id policy) {
     for (NSAttributeDescription *attribute in [[[object entity] attributesByName] allValues]) {
         if ([attribute isTransient]) continue;
         NSString *key = [attribute name];
-        id value = !inserted && objectTrump && ![[object changedValues] objectForKey:key] ? [[self cacheNodeForObjectID:[object objectID]] valueForKey:key] : [object primitiveValueForKey:key];
+        id value = !inserted && objectTrump && ![[object _changedIDs] objectForKey:key] ? [[self cacheNodeForObjectID:[object objectID]] valueForKey:key] : [object primitiveValueForKey:key];
         if (!value && [attribute isOptional]) continue;
         statement = [self _prepare:"INSERT INTO darling_values VALUES(?,?,?,?,?,?)"];
         success = statement && bindString(statement, 1, reference) == SQLITE_OK && bindString(statement, 2, [attribute name]) == SQLITE_OK && [self _bindValue:value attribute:attribute statement:statement] && sqlite3_step(statement) == SQLITE_DONE;
@@ -768,8 +835,8 @@ static BOOL objectWinsConflicts(id policy) {
     }
     for (NSRelationshipDescription *relationship in [[[object entity] relationshipsByName] allValues]) {
         NSString *key = [relationship name];
-        id value = [object primitiveValueForKey:key];
-        if (!inserted && objectTrump && ![[object changedValues] objectForKey:key]) {
+        id value = [object _primitiveIDsForKey:key];
+        if (!inserted && objectTrump && ![[object _changedIDs] objectForKey:key]) {
             id cacheValue = [[self cacheNodeForObjectID:[object objectID]] valueForKey:key];
             if ([relationship isToMany]) {
                 NSMutableSet *ids = [NSMutableSet set];
@@ -777,6 +844,7 @@ static BOOL objectWinsConflicts(id policy) {
                 value = ids;
             } else value = [cacheValue objectID];
         }
+        value = [[object managedObjectContext] _storableIDs:value];
         NSSet *targets = [relationship isToMany] ? value : (value ? [NSSet setWithObject:value] : [NSSet set]);
         for (NSManagedObjectID *target in targets) {
             if ([target isTemporaryID] || [target persistentStore] != self || ![[target entity] _isKindOfEntity:[relationship destinationEntity]]) return NO;
@@ -808,8 +876,15 @@ static BOOL objectWinsConflicts(id policy) {
         for (NSManagedObject *object in deleted) {
             if ([inserted containsObject:object]) continue;
             statement = success ? [self _prepare:"DELETE FROM darling_objects WHERE identifier=? AND revision=?"] : NULL;
-            if (success) success = statement && bindString(statement, 1, rowKeyForObjectID([object objectID])) == SQLITE_OK && sqlite3_bind_int64(statement, 2, [object _storeVersion]) == SQLITE_OK && sqlite3_step(statement) == SQLITE_DONE && sqlite3_changes(_database) == 1;
+            if (success) success = statement && bindString(statement, 1, rowKeyForObjectID([object objectID])) == SQLITE_OK && sqlite3_bind_int64(statement, 2, [object _storeVersion]) == SQLITE_OK && sqlite3_step(statement) == SQLITE_DONE;
+            BOOL missed = success && sqlite3_changes(_database) != 1;
             sqlite3_finalize(statement);
+            // A row that is gone already is what was asked for; one with another revision is a conflict.
+            if (missed) {
+                statement = [self _prepare:"SELECT 1 FROM darling_objects WHERE identifier=?"];
+                success = statement && bindString(statement, 1, rowKeyForObjectID([object objectID])) == SQLITE_OK && sqlite3_step(statement) == SQLITE_DONE;
+                sqlite3_finalize(statement);
+            }
         }
         // Metadata set on the store since it was opened is saved with the objects.
         if (success) success = writeUserMetadata(_database, [self metadata]);
