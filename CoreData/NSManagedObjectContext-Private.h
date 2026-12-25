@@ -1,8 +1,15 @@
+#import <CoreData/NSFetchRequest.h>
 #import <CoreData/NSManagedObjectContext.h>
 
 @class NSAtomicStoreCacheNode, NSPersistentStoreCoordinator;
 
+@interface NSFetchRequest (DarlingRows)
+- (NSArray *) _dictionaryRowsForObjects: (NSArray *) objects;
+@end
+
 @interface NSManagedObjectContext (private)
+// the context whose performBlock: or performBlockAndWait: block this thread is running
++ (NSManagedObjectContext *) _contextOfCurrentBlock;
 - (NSAtomicStoreCacheNode *) _cacheNodeForObjectID:
         (NSManagedObjectID *) objectID;
 - (void) _registerObject: (NSManagedObject *) object;

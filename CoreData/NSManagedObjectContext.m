@@ -33,6 +33,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreData/NSEntityDescription.h>
 #import <CoreData/NSBatchDeleteRequest.h>
 #import <CoreData/NSBatchUpdateRequest.h>
+#import <CoreData/NSExpressionDescription.h>
 #import <CoreData/NSFetchRequest.h>
 #import <CoreData/NSPersistentStoreRequest.h>
 #import "NSBatchRequests-Private.h"
@@ -436,12 +437,34 @@ struct _NSManagedObjectContextState {
 }
 
 #if __BLOCKS__
+// Per thread: a block of a main queue context has no queue of its own to find the context by.
+static NSString *const CurrentContextKey = @"DarlingCoreDataCurrentContext";
+
+static void runBlockOfContext(NSManagedObjectContext *context, void (^block)(void)) {
+    NSMutableDictionary *thread = [[NSThread currentThread] threadDictionary];
+    id previous = [[[thread objectForKey: CurrentContextKey] retain] autorelease];
+
+    [thread setObject: context forKey: CurrentContextKey];
+    @try {
+        block();
+    } @finally {
+        if (previous != nil)
+            [thread setObject: previous forKey: CurrentContextKey];
+        else
+            [thread removeObjectForKey: CurrentContextKey];
+    }
+}
+
++ (NSManagedObjectContext *) _contextOfCurrentBlock {
+    return [[[NSThread currentThread] threadDictionary] objectForKey: CurrentContextKey];
+}
+
 - (void)performBlock:(void (^)(void))block {
     if (!_contextQueue)
         [NSException raise:NSInvalidArgumentException format:@"A queue-based context is required"];
     dispatch_async(_contextQueue, ^{
         @autoreleasepool {
-            block();
+            runBlockOfContext(self, block);
             [self processPendingChanges];
         }
     });
@@ -452,7 +475,7 @@ struct _NSManagedObjectContextState {
         [NSException raise:NSInvalidArgumentException format:@"A queue-based context is required"];
     void (^work)(void) = ^{
         @autoreleasepool {
-            block();
+            runBlockOfContext(self, block);
             [self processPendingChanges];
         }
     };
@@ -1185,37 +1208,40 @@ static void takeSnapshot(void *argument) {
     return predicate;
 }
 
-// The value of one entry of propertiesToFetch for a dictionary result: an attribute's value, or the object ID of a
-// to-one relationship's destination.
-static id fetchedPropertyValue(NSManagedObject *object, NSString *keyPath) {
-    id value = [object valueForKeyPath: keyPath];
-    return [value isKindOfClass: [NSManagedObject class]] ? [(NSManagedObject *) value objectID] : value;
-}
-
 - (NSArray *) executeFetchRequest: (NSFetchRequest *) fetchRequest
                             error: (NSError **) error
 {
     NSFetchRequestResultType resultType = [fetchRequest resultType];
+    if ([[fetchRequest propertiesToGroupBy] count]
+            && (resultType != NSDictionaryResultType || ![[fetchRequest propertiesToFetch] count]))
+        [NSException raise: NSInvalidArgumentException
+                    format: @"A grouped fetch takes dictionary results and the grouped or aggregated propertiesToFetch"];
     if (resultType == NSManagedObjectResultType)
         return [self _executeObjectFetchRequest: fetchRequest error: error];
     if (resultType != NSManagedObjectIDResultType && resultType != NSDictionaryResultType && resultType != NSCountResultType) {
         if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSPersistentStoreOperationError userInfo:nil];
         return nil;
     }
-
     // The other result types are made from the managed objects the request matches.
     NSFetchRequest *objectRequest = [[fetchRequest copy] autorelease];
     [objectRequest setResultType: NSManagedObjectResultType];
     NSManagedObjectContext *source = self;
     BOOL distinct = resultType == NSDictionaryResultType && [fetchRequest returnsDistinctResults];
+    // Offset and limit count rows, and distinct, grouped and aggregate rows are not the objects.
+    BOOL windowed = NO;
     if (resultType == NSDictionaryResultType) {
+        windowed = distinct || [[fetchRequest propertiesToGroupBy] count] > 0;
+        for (id property in [fetchRequest propertiesToFetch])
+            windowed = windowed || [property isKindOfClass: [NSExpressionDescription class]];
         // As documented, dictionary results show the persistent store as it is, without the context's pending
         // changes; and the offset and limit count distinct results.
         if ([self _coordinator] != nil) {
             source = [[[NSManagedObjectContext alloc] init] autorelease];
             [source setPersistentStoreCoordinator: [self _coordinator]];
+            // that context has no pending changes to leave out
+            [objectRequest setIncludesPendingChanges: YES];
         }
-        if (distinct) {
+        if (windowed) {
             [objectRequest setFetchOffset: 0];
             [objectRequest setFetchLimit: 0];
         }
@@ -1229,41 +1255,23 @@ static id fetchedPropertyValue(NSManagedObject *object, NSString *keyPath) {
     if (resultType == NSManagedObjectIDResultType)
         return [objects valueForKey: @"objectID"];
 
-    NSEntityDescription *entity = [objects count] ? [[objects objectAtIndex: 0] entity] : nil;
-    NSMutableArray *keyPaths = [NSMutableArray array];
-    NSArray *properties = [fetchRequest propertiesToFetch];
-    if (properties == nil)
-        // Without propertiesToFetch every attribute is fetched.
-        properties = entity ? [[entity attributesByName] allKeys] : [NSArray array];
-    for (id property in properties) {
-        if ([property isKindOfClass: [NSPropertyDescription class]])
-            [keyPaths addObject: [(NSPropertyDescription *) property name]];
-        else if ([property isKindOfClass: [NSString class]])
-            [keyPaths addObject: property];
-        else {
-            if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSPersistentStoreOperationError userInfo:nil];
-            return nil;
-        }
+    NSArray *rows = [fetchRequest _dictionaryRowsForObjects: objects];
+    if (rows == nil) {
+        if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSPersistentStoreOperationError userInfo:nil];
+        return nil;
     }
-
-    NSMutableArray *result = [NSMutableArray arrayWithCapacity: [objects count]];
-    NSMutableSet *seen = distinct ? [NSMutableSet set] : nil;
-    for (NSManagedObject *object in objects) {
-        NSMutableDictionary *row = [NSMutableDictionary dictionaryWithCapacity: [keyPaths count]];
-        for (NSString *keyPath in keyPaths) {
-            id value = fetchedPropertyValue(object, keyPath);
-            // A nil value leaves its key out.
-            if (value != nil && value != [NSNull null])
-                [row setObject: value forKey: keyPath];
-        }
-        if (seen != nil) {
+    NSMutableArray *result = [NSMutableArray arrayWithArray: rows];
+    if (distinct) {
+        NSMutableSet *seen = [NSMutableSet set];
+        [result removeAllObjects];
+        for (NSDictionary *row in rows) {
             if ([seen containsObject: row])
                 continue;
             [seen addObject: row];
+            [result addObject: row];
         }
-        [result addObject: row];
     }
-    if (distinct) {
+    if (windowed) {
         NSUInteger offset = [fetchRequest fetchOffset], limit = [fetchRequest fetchLimit];
         [result removeObjectsInRange: NSMakeRange(0, MIN(offset, [result count]))];
         if (limit > 0 && [result count] > limit)
@@ -1303,6 +1311,13 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
         affectedStores = [[self _coordinator] persistentStores];
 
     NSMutableSet *resultSet = [NSMutableSet set];
+
+    // Before matching, so that the predicate sees what the store has now; pending changes stay.
+    if ([fetchRequest shouldRefreshRefetchedObjects])
+        for (NSManagedObject *object in [_registeredObjects allObjects])
+            if (![[object objectID] isTemporaryID] && ![_deletedObjects containsObject: object]
+                    && fetchCovers(fetchRequest, requestedEntity, [object entity]))
+                [self refreshObject: object mergeChanges: YES];
 
     for (NSManagedObject *check in _registeredObjects) {
         NSEntityDescription *entity = [check entity];
@@ -1417,7 +1432,12 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
 - (NSUInteger) countForFetchRequest: (NSFetchRequest *) request
                               error: (NSError **) error
 {
-    NSArray *result = [self _executeObjectFetchRequest:request error:error];
+    if ([[request propertiesToGroupBy] count])
+        [NSException raise: NSInvalidArgumentException format: @"A grouped fetch takes dictionary results, not a count"];
+    // dictionary results can be aggregated or distinct rows, which are not the objects
+    NSArray *result = [request resultType] == NSDictionaryResultType
+            ? [self executeFetchRequest:request error:error]
+            : [self _executeObjectFetchRequest:request error:error];
     return result ? [result count] : NSNotFound;
 }
 
