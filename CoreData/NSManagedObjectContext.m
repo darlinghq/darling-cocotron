@@ -622,6 +622,32 @@ static BOOL writtenSince(NSArray *conflicts, NSDictionary *handed) {
         }
 }
 
+// The edges of the changes at an end this context would not write by itself: its outdated set shows no change.
+- (void) followChanges {
+    NSMapTable *changes[2] = {_added, _removed};
+
+    for (int i = 0; i < 2; i++)
+        for (NSManagedObjectID *from in changes[i]) {
+            if ([from isTemporaryID] || [_context _isPendingObject: [_context objectRegisteredForID: from]]
+                    || [self isDead: from])
+                continue;
+            NSDictionary *byKey = [changes[i] objectForKey: from];
+
+            for (NSString *key in byKey) {
+                NSRelationshipDescription *relationship = [[[from entity] relationshipsByName] objectForKey: key];
+
+                for (NSManagedObjectID *to in [byKey objectForKey: key]) {
+                    if (i == 1)
+                        addEdge(_off, from, relationship, to);
+                    else if (![self isDead: to]) {
+                        addEdge(_on, from, relationship, to);
+                        [self letGo: from by: relationship to: to];
+                    }
+                }
+            }
+        }
+}
+
 // An object this context has not changed may be behind the store. What a reload changes in its relationships is read
 // again at the other end too, so that both ends have the same age.
 - (void) catchUp: (NSManagedObject *) first {
@@ -2882,6 +2908,28 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     }
 }
 
+// Writes every edge the save changes at both of its ends.
+- (void) _followChanges {
+    BOOL wasMerging = _mergingChanges;
+    DarlingRelationshipMerge *merge = [[DarlingRelationshipMerge alloc]
+            initWithContext: self type: NSErrorMergePolicyType]; // the type decides nothing here
+    NSMutableSet *pending = [NSMutableSet setWithSet: _updatedObjects];
+
+    [pending unionSet: _insertedObjects];
+    [pending unionSet: _deletedObjects];
+    _mergingChanges = YES;
+    @try {
+        [merge collectChangesOf: pending];
+        [merge followChanges];
+        [merge apply];
+    } @finally {
+        _mergingChanges = wasMerging;
+        [merge release];
+    }
+    if ([_pendingUpdated count] > 0)
+        [self processPendingChanges];
+}
+
 // Hands the conflicts to the merge policy, which may be a subclass of the app's, before anything is written.
 - (BOOL) _resolveSaveConflicts: (NSError **) error handed: (NSMutableDictionary *) handed {
     [_storeCoordinator lock];
@@ -2912,6 +2960,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     // A row written between the resolution and the check under the lock is resolved again, three times at most.
     for (int attempt = 1; ; attempt++) {
         if (![self _resolveSaveConflicts: error handed: handed]) return NO;
+        [self _followChanges];
         [_storeCoordinator lock];
         // Looked for before any store is written: what the policy left unsettled fails the save.
         conflicts = [self _saveConflicts: error];
