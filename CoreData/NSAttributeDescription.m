@@ -22,6 +22,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import "NSPropertyDescription-Private.h"
 
+// The bits of NSFlagsKey in compiled models that are known; the others are kept as they were read.
+enum {
+    NSAttributeExternalStorageFlag = 4,
+    NSAttributePreservesValueFlag = 16,
+};
+
 @implementation NSAttributeDescription
 
 - init {
@@ -45,10 +51,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _defaultValue = [[coder decodeObjectForKey: @"NSDefaultValue"] retain];
     _valueTransformerName =
             [[coder decodeObjectForKey: @"NSValueTransformerName"] retain];
-    // The keys compiled models use for these are not known: these are Darling's own.
-    _allowsExternalBinaryDataStorage = [coder decodeBoolForKey: @"DarlingAllowsExternalBinaryDataStorage"];
-    _allowsCloudEncryption = [coder decodeBoolForKey: @"DarlingAllowsCloudEncryption"];
-    _preservesValueInHistoryOnDeletion = [coder decodeBoolForKey: @"DarlingPreservesValueInHistoryOnDeletion"];
+    _flags = [coder decodeIntegerForKey: @"NSFlagsKey"];
+    _allowsCloudEncryption = [coder decodeBoolForKey: @"NSAllowsCloudEncryption"];
 
     return self;
 }
@@ -59,18 +63,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [coder encodeObject: _valueClassName forKey: @"NSAttributeValueClassName"];
     [coder encodeObject: _defaultValue forKey: @"NSDefaultValue"];
     [coder encodeObject: _valueTransformerName forKey: @"NSValueTransformerName"];
-    [coder encodeBool: _allowsExternalBinaryDataStorage forKey: @"DarlingAllowsExternalBinaryDataStorage"];
-    [coder encodeBool: _allowsCloudEncryption forKey: @"DarlingAllowsCloudEncryption"];
-    [coder encodeBool: _preservesValueInHistoryOnDeletion forKey: @"DarlingPreservesValueInHistoryOnDeletion"];
+    [coder encodeInteger: _flags forKey: @"NSFlagsKey"];
+    if (_allowsCloudEncryption)
+        [coder encodeBool: YES forKey: @"NSAllowsCloudEncryption"];
 }
 
 - copyWithZone: (NSZone *) zone {
     NSAttributeDescription *copy = [super copyWithZone: zone];
     if (copy) {
         copy->_attributeType = _attributeType;
-        copy->_allowsExternalBinaryDataStorage = _allowsExternalBinaryDataStorage;
+        copy->_flags = _flags;
         copy->_allowsCloudEncryption = _allowsCloudEncryption;
-        copy->_preservesValueInHistoryOnDeletion = _preservesValueInHistoryOnDeletion;
         copy->_valueClassName = [_valueClassName copyWithZone: zone];
         copy->_defaultValue =
                 [_defaultValue respondsToSelector: @selector(copyWithZone:)]
@@ -94,9 +97,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [source->_valueTransformerName retain];
     [_valueTransformerName release];
     _valueTransformerName = source->_valueTransformerName;
-    _allowsExternalBinaryDataStorage = ((NSAttributeDescription *) property)->_allowsExternalBinaryDataStorage;
-    _allowsCloudEncryption = ((NSAttributeDescription *) property)->_allowsCloudEncryption;
-    _preservesValueInHistoryOnDeletion = ((NSAttributeDescription *) property)->_preservesValueInHistoryOnDeletion;
+    _flags = source->_flags;
+    _allowsCloudEncryption = source->_allowsCloudEncryption;
 }
 
 - (void) dealloc {
@@ -158,12 +160,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (BOOL) allowsExternalBinaryDataStorage {
-    return _allowsExternalBinaryDataStorage;
+    return (_flags & NSAttributeExternalStorageFlag) != 0;
 }
 
 - (void) setAllowsExternalBinaryDataStorage: (BOOL) value {
     [self _checkMutable];
-    _allowsExternalBinaryDataStorage = value;
+    _flags = value ? _flags | NSAttributeExternalStorageFlag : _flags & ~NSAttributeExternalStorageFlag;
 }
 
 - (BOOL) allowsCloudEncryption {
@@ -176,12 +178,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (BOOL) preservesValueInHistoryOnDeletion {
-    return _preservesValueInHistoryOnDeletion;
+    return (_flags & NSAttributePreservesValueFlag) != 0;
 }
 
 - (void) setPreservesValueInHistoryOnDeletion: (BOOL) value {
     [self _checkMutable];
-    _preservesValueInHistoryOnDeletion = value;
+    _flags = value ? _flags | NSAttributePreservesValueFlag : _flags & ~NSAttributePreservesValueFlag;
 }
 
 @end

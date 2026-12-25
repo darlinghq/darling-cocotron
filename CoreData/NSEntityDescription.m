@@ -398,8 +398,9 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
     _renamingIdentifier = value;
 }
 
+// Both setters take names or descriptions; as the header says, this returns names and compoundIndexes descriptions.
 - (NSArray *) uniquenessConstraints {
-    return _uniquenessConstraints != nil ? _uniquenessConstraints : [NSArray array];
+    return propertyNames(_uniquenessConstraints) ?: [NSArray array];
 }
 
 - (void) setUniquenessConstraints: (NSArray *) value {
@@ -412,7 +413,17 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
 }
 
 - (NSArray *) compoundIndexes {
-    return _compoundIndexes != nil ? _compoundIndexes : [NSArray array];
+    NSMutableArray *result = [NSMutableArray array];
+
+    for (NSArray *list in _compoundIndexes) {
+        NSMutableArray *properties = [NSMutableArray array];
+
+        // a name of no property of this entity stays a name
+        for (id item in list)
+            [properties addObject: ([item isKindOfClass: [NSString class]] ? [self _propertyNamed: item] : nil) ?: item];
+        [result addObject: properties];
+    }
+    return result;
 }
 
 - (void) setCompoundIndexes: (NSArray *) value {
@@ -464,8 +475,7 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
     if (![renaming isEqual: _name])
         _renamingIdentifier = [renaming copy];
     _compoundIndexes = [[coder decodeObjectForKey: @"NSCompoundIndexes"] retain];
-    // The key compiled models use for this is not known: this is Darling's own.
-    _uniquenessConstraints = [[coder decodeObjectForKey: @"DarlingUniquenessConstraints"] retain];
+    _uniquenessConstraints = [[coder decodeObjectForKey: @"NSUniqueTuples"] retain];
 
     _selectorPropertyMap = [[NSMutableDictionary alloc] init];
 
@@ -508,7 +518,8 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
     [coder encodeObject: _indexes forKey: @"NSFetchIndexDescriptions"];
     [coder encodeObject: _renamingIdentifier forKey: @"NSRenamingIdentifier"];
     [coder encodeObject: propertyNames(_compoundIndexes) forKey: @"NSCompoundIndexes"];
-    [coder encodeObject: propertyNames(_uniquenessConstraints) forKey: @"DarlingUniquenessConstraints"];
+    if ([_uniquenessConstraints count] > 0)
+        [coder encodeObject: propertyNames(_uniquenessConstraints) forKey: @"NSUniqueTuples"];
 }
 
 - copyWithZone: (NSZone *) zone {

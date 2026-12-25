@@ -70,15 +70,26 @@ static void checkProperties(NSManagedObjectModel *model, const char *what) {
         NSAttributeDescription *cover = [[entity attributesByName] objectForKey: @"cover"];
         NSRelationshipDescription *related = [[entity relationshipsByName] objectForKey: @"related"];
         CHECK([[title renamingIdentifier] isEqual: @"name"]);
-        CHECK([title isIndexed] && [title isIndexedBySpotlight] && [title isStoredInExternalRecord]);
+        printf("%s %s title: indexed %d, indexedBySpotlight %d, storedInExternalRecord %d\n", what, [name UTF8String],
+               [title isIndexed], [title isIndexedBySpotlight], [title isStoredInExternalRecord]);
+        CHECK([title isIndexed]);
+        CHECK([title isIndexedBySpotlight]);
+        CHECK([title isStoredInExternalRecord]);
         CHECK([title preservesValueInHistoryOnDeletion] && [title allowsCloudEncryption]);
         CHECK([cover allowsExternalBinaryDataStorage] && ![title allowsExternalBinaryDataStorage]);
         CHECK([related isOrdered]);
     }
     NSEntityDescription *book = [[model entitiesByName] objectForKey: @"Book"];
     CHECK([[book renamingIdentifier] isEqual: @"Volume"]);
-    CHECK([[book uniquenessConstraints] count] == 1 && [[book compoundIndexes] count] == 1);
-    CHECK([[[[book uniquenessConstraints] firstObject] description] rangeOfString: @"title"].location != NSNotFound);
+    printf("%s uniquenessConstraints %lu: %s\n", what, (unsigned long) [[book uniquenessConstraints] count],
+           [[[book uniquenessConstraints] description] UTF8String]);
+    printf("%s compoundIndexes %lu: %s\n", what, (unsigned long) [[book compoundIndexes] count],
+           [[[book compoundIndexes] description] UTF8String]);
+    CHECK([[book uniquenessConstraints] count] == 1);
+    CHECK([[book compoundIndexes] count] == 1);
+    CHECK([[book uniquenessConstraints] isEqual: @[@[@"title"]]]);
+    for (id property in [[book compoundIndexes] firstObject])
+        CHECK([property isKindOfClass: [NSPropertyDescription class]]);
     CHECK([[model versionIdentifiers] isEqual: [NSSet setWithObject: @"v1"]]);
     CHECK([[[model fetchRequestTemplatesByName] allKeys] isEqual: @[@"all"]]);
     if (failures != before)
@@ -87,6 +98,71 @@ static void checkProperties(NSManagedObjectModel *model, const char *what) {
 
 static NSData *hashOf(NSManagedObjectModel *model) {
     return [[[[[model entitiesByName] objectForKey: @"Book"] attributesByName] objectForKey: @"title"] versionHash];
+}
+
+// the archive of a model as a property list, to look at the keys its objects have
+static NSMutableDictionary *plistOf(NSManagedObjectModel *model) {
+    return [NSPropertyListSerialization propertyListWithData: [NSKeyedArchiver archivedDataWithRootObject: model]
+        options: NSPropertyListMutableContainers format: NULL error: NULL];
+}
+
+static NSArray *objectsWithKey(NSDictionary *plist, NSString *key) {
+    NSMutableArray *found = [NSMutableArray array];
+    for (id object in [plist objectForKey: @"$objects"])
+        if ([object isKindOfClass: [NSDictionary class]] && [object objectForKey: key] != nil)
+            [found addObject: object];
+    return found;
+}
+
+static void checkArchiveKeys(void) {
+    for (NSString *key in @[@"NSIsOrdered", @"NSIndexedBySpotlight", @"NSIsStoredInTruth", @"NSAllowsCloudEncryption",
+                            @"NSIsIndexed", @"NSUniqueTuples"]) {
+        BOOL set = [objectsWithKey(plistOf(makeModel(YES)), key) count] > 0;
+        BOOL plain = [objectsWithKey(plistOf(makeModel(NO)), key) count] > 0;
+        printf("OPEN archive key %s: set %d, unset %d\n", [key UTF8String], set, plain);
+        CHECK(set && !plain);
+    }
+    // bits of NSFlagsKey with no public meaning come through decoding, copying and archiving
+    NSMutableDictionary *plist = plistOf(makeModel(NO));
+    for (NSMutableDictionary *object in objectsWithKey(plist, @"NSFlagsKey"))
+        [object setObject: @64 forKey: @"NSFlagsKey"];
+    NSManagedObjectModel *decoded = [NSKeyedUnarchiver unarchiveObjectWithData: [NSPropertyListSerialization
+        dataWithPropertyList: plist format: NSPropertyListBinaryFormat_v1_0 options: 0 error: NULL]];
+    NSManagedObjectModel *copy = [NSManagedObjectModel modelByMergingModels: @[decoded]];
+    NSArray *flagged = objectsWithKey(plistOf(copy), @"NSFlagsKey");
+    CHECK([flagged count] > 0);
+    for (NSDictionary *object in flagged) {
+        printf("OPEN unknown flag bit kept: NSFlagsKey %d\n", [[object objectForKey: @"NSFlagsKey"] intValue]);
+        if ([[NSFileManager defaultManager] fileExistsAtPath: @"/Volumes/SystemRoot"])
+            CHECK([[object objectForKey: @"NSFlagsKey"] intValue] == 64);
+    }
+}
+
+// each setting alone: whether it changes the version hash of its property and of the entity
+static void printHashChanges(void) {
+    for (NSString *setting in @[@"indexed", @"indexedBySpotlight", @"storedInExternalRecord",
+            @"allowsExternalBinaryDataStorage", @"allowsCloudEncryption", @"preservesValueInHistoryOnDeletion", @"ordered",
+            @"renamingIdentifier", @"uniquenessConstraints", @"compoundIndexes"]) {
+        NSManagedObjectModel *model = makeModel(NO);
+        NSEntityDescription *book = [[model entitiesByName] objectForKey: @"Book"],
+            *plain = [[makeModel(NO) entitiesByName] objectForKey: @"Book"];
+        NSString *name = [setting isEqual: @"allowsExternalBinaryDataStorage"] ? @"cover"
+            : [setting isEqual: @"ordered"] ? @"related" : @"title";
+        id property = [[book propertiesByName] objectForKey: name];
+        if ([setting isEqual: @"uniquenessConstraints"])
+            [book setUniquenessConstraints: @[@[@"title"]]];
+        else if ([setting isEqual: @"compoundIndexes"])
+            [book setCompoundIndexes: @[@[@"title", @"cover"]]];
+        else if ([setting isEqual: @"renamingIdentifier"])
+            [property setRenamingIdentifier: @"name"];
+        else
+            [property setValue: @YES forKey: setting];
+        printf("OPEN version hash changed by %s: property %d, entity %d\n", [setting UTF8String],
+               ![[property versionHash] isEqual: [[[plain propertiesByName] objectForKey: name] versionHash]],
+               ![[book versionHash] isEqual: [plain versionHash]]);
+        if ([setting isEqual: @"uniquenessConstraints"])
+            CHECK(![[book versionHash] isEqual: [plain versionHash]]);
+    }
 }
 
 int main(void) {
@@ -115,6 +191,9 @@ int main(void) {
         NSEntityDescription *copy = [[[[model entitiesByName] objectForKey: @"Book"] copy] autorelease];
         CHECK([[copy renamingIdentifier] isEqual: @"Volume"]);
         CHECK([[[[copy attributesByName] objectForKey: @"title"] renamingIdentifier] isEqual: @"name"]);
+
+        checkArchiveKeys();
+        printHashChanges();
 
         // the version hash: the renaming identifier does not count, the modifier does
         NSManagedObjectModel *renamed = makeModel(NO), *modified = makeModel(NO);

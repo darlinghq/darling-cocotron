@@ -50,8 +50,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             [[coder decodeObjectForKey: @"_NSDestinationEntityName"] copy];
     _inverseRelationshipName =
             [[coder decodeObjectForKey: @"_NSInverseRelationshipName"] copy];
-    // The key compiled models use for this is not known: this is Darling's own.
-    _ordered = [coder decodeBoolForKey: @"DarlingIsOrdered"];
+    _ordered = [coder decodeBoolForKey: @"NSIsOrdered"];
 
     return self;
 }
@@ -71,7 +70,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [coder encodeInt: _minCount forKey: @"NSMinCount"];
     [coder encodeObject: _destinationEntityName forKey: @"_NSDestinationEntityName"];
     [coder encodeObject: _inverseRelationshipName forKey: @"_NSInverseRelationshipName"];
-    [coder encodeBool: _ordered forKey: @"DarlingIsOrdered"];
+    if (_ordered)
+        [coder encodeBool: YES forKey: @"NSIsOrdered"];
 }
 
 - (id) copyWithZone: (NSZone *) zone {

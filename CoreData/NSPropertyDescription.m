@@ -103,10 +103,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     if (![renaming isEqual: _propertyName])
         _renamingIdentifier = [renaming copy];
     _versionHashModifier = [[coder decodeObjectForKey: @"NSVersionHashModifier"] copy];
-    // The keys compiled models use for these three are not known: these are Darling's own.
-    _indexed = [coder decodeBoolForKey: @"DarlingIsIndexed"];
-    _indexedBySpotlight = [coder decodeBoolForKey: @"DarlingIsIndexedBySpotlight"];
-    _storedInExternalRecord = [coder decodeBoolForKey: @"DarlingIsStoredInExternalRecord"];
+    // macOS also makes a fetch index of an indexed property; here the flag alone records it
+    _indexed = [coder decodeBoolForKey: @"NSIsIndexed"];
+    _indexedBySpotlight = [coder decodeBoolForKey: @"NSIndexedBySpotlight"];
+    _storedInExternalRecord = [coder decodeBoolForKey: @"NSIsStoredInTruth"];
 
     return self;
 }
@@ -125,9 +125,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [coder encodeBool: _transient forKey: @"NSIsTransient"];
     [coder encodeObject: _renamingIdentifier forKey: @"NSRenamingIdentifier"];
     [coder encodeObject: _versionHashModifier forKey: @"NSVersionHashModifier"];
-    [coder encodeBool: _indexed forKey: @"DarlingIsIndexed"];
-    [coder encodeBool: _indexedBySpotlight forKey: @"DarlingIsIndexedBySpotlight"];
-    [coder encodeBool: _storedInExternalRecord forKey: @"DarlingIsStoredInExternalRecord"];
+    // as on macOS, absent when NO
+    if (_indexed)
+        [coder encodeBool: YES forKey: @"NSIsIndexed"];
+    if (_indexedBySpotlight)
+        [coder encodeBool: YES forKey: @"NSIndexedBySpotlight"];
+    if (_storedInExternalRecord)
+        [coder encodeBool: YES forKey: @"NSIsStoredInTruth"];
 }
 
 - (BOOL) isEqual: (id) object {

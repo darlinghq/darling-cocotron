@@ -68,8 +68,11 @@ static NSData *digest(id propertyList) {
     NSDictionary *byName = [self _ownPropertiesByName];
     for (NSString *name in [[byName allKeys] sortedArrayUsingSelector: @selector(compare:)])
         [properties addObject: [[byName objectForKey: name] versionHash]];
-    NSArray *parts = [NSArray arrayWithObjects: [self name] ?: @"", [NSNumber numberWithBool: [self isAbstract]],
+    NSMutableArray *parts = [NSMutableArray arrayWithObjects: [self name] ?: @"", [NSNumber numberWithBool: [self isAbstract]],
         [[self superentity] name] ?: @"", properties, _versionHashModifier ?: @"", nil];
+    // only when there are some, as above
+    if ([[self uniquenessConstraints] count] > 0)
+        [parts addObject: [self uniquenessConstraints]];
     return digest(parts);
 }
 

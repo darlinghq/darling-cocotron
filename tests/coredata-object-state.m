@@ -189,7 +189,8 @@ static void laterChecks(NSPersistentStoreCoordinator *coordinator, NSManagedObje
     [context processPendingChanges];
     CHECK([p hasChanges] && [context hasChanges] && [[context updatedObjects] containsObject: p]);
 
-    // an insertion deleted without an undo step is told once
+    // an insertion deleted without an undo step is told once; saved first, so that a rollback below loses nothing
+    save();
     [prepared removeAllObjects];
     begin();
     Node *unrecorded = insert(@"Node", @"unrecorded");
@@ -205,7 +206,14 @@ static void laterChecks(NSPersistentStoreCoordinator *coordinator, NSManagedObje
     if (onDarling())
         CHECK([prepared count] == 1);
     [context setUndoManager: nil];
-    save();
+    // macOS 26.7.3 cannot save what the undo leaves of an insertion deleted like this (134030): that is dropped there
+    NSError *leftover = nil;
+    if (![context save: &leftover]) {
+        printf("OPEN save after it: %s\n", [[leftover description] UTF8String]);
+        if (onDarling())
+            CHECK(leftover == nil);
+        [context rollback];
+    }
 
     // a merged deletion
     NSManagedObjectContext *other = contextOn(coordinator, NSMainQueueConcurrencyType);
@@ -248,6 +256,7 @@ static void laterChecks(NSPersistentStoreCoordinator *coordinator, NSManagedObje
     deletingWith = m;
     deletedWithIt = n;
     [context mergeChangesFromContextDidSaveNotification: saved];
+    printf("OPEN prepared for two merged deletions: %s\n", [[prepared description] UTF8String]);
     CHECK([prepared count] == 2);
     [saved release];
     context = contextOn(coordinator, NSMainQueueConcurrencyType);
