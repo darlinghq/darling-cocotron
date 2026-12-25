@@ -3,7 +3,9 @@
  * font. Registering with scope none fails with -50. */
 #import <Foundation/Foundation.h>
 #import <CoreText/CoreText.h>
+#include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <unistd.h>
 
 static int failures;
@@ -44,7 +46,13 @@ int main(void)
             return 1;
         }
 
-        NSString *directory = [NSTemporaryDirectory() stringByAppendingPathComponent:
+        // Without symlinks, so that only the ones made here are followed.
+        char temporary[PATH_MAX];
+        if (realpath([NSTemporaryDirectory() fileSystemRepresentation], temporary) == NULL) {
+            printf("FAIL: coretext-manager-font-scope: no temporary directory\n");
+            return 1;
+        }
+        NSString *directory = [[NSString stringWithUTF8String: temporary] stringByAppendingPathComponent:
                 [NSString stringWithFormat: @"font-scope-%d", getpid()]];
         NSString *linked = [directory stringByAppendingPathComponent: @"linked"];
         CHECK([files createDirectoryAtPath: linked withIntermediateDirectories: YES attributes: nil error: NULL]);

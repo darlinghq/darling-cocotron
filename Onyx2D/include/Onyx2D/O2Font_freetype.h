@@ -107,8 +107,12 @@ typedef enum {
 // names resolve to in this process. scope is the CTFontManagerScope value that O2FontScopeOfFontFile reports.
 O2FontRegistrationResult O2FontRegisterFontFile(NSString *path, int scope);
 
-/* The CTFontManagerScope value of the file at a guest path: that of its registration (it need not exist any
- * more), else 2 (user) for an installed font file, else 0 (none). */
+/* Disables or enables registered files: a disabled one is not among the fonts. Paths that were not registered
+ * are ignored. */
+void O2FontSetFontFilesEnabled(NSArray *paths, BOOL enabled);
+
+/* The CTFontManagerScope value of the file at a guest path: that of its registration while enabled (it need
+ * not exist any more), else 2 (user) for an installed font file, else 0 (none). */
 int O2FontScopeOfFontFile(NSString *path);
 
 /* Removes files that O2FontRegisterFontFile added, given by any path to them; they need not exist any more.

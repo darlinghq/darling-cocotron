@@ -363,17 +363,19 @@ CTFontManagerScope CTFontManagerGetScopeForURL(CFURLRef fontURL)
     return O2FontScopeOfFontFile([url path]);
 }
 
-// A documented function (macOS 10.6) that Font Book imports. Not implemented, so it prints its name and aborts
-// instead of doing something invented.
-static void notImplemented(const char *name)
-{
-    fprintf(stderr, "CoreText: %s is not implemented\n", name);
-    abort();
-}
-
+// Only files registered for the process change: disabling an installed font does nothing visible on macOS 26.7.3.
 void CTFontManagerEnableFontDescriptors(CFArrayRef descriptors, bool enable)
 {
-    notImplemented(__func__);
+    NSMutableArray *paths = [NSMutableArray array];
+    for (id descriptor in (NSArray *) descriptors) {
+        // Only a URL the descriptor carries: one looked up by name need not be the same file when enabling again.
+        NSDictionary *attributes = (NSDictionary *) CTFontDescriptorCopyAttributes((CTFontDescriptorRef) descriptor);
+        id url = [attributes objectForKey: (NSString *) kCTFontURLAttribute];
+        if ([url isKindOfClass: [NSURL class]] && [url isFileURL] && [url path] != nil)
+            [paths addObject: [url path]];
+        [attributes release];
+    }
+    O2FontSetFontFilesEnabled(paths, enable);
 }
 
 // GUESS (rung 6): no public header or documentation gives the signature of CTFontManagerEnableSystemVisibleFonts, and the name

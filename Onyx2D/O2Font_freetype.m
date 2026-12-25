@@ -457,7 +457,7 @@ static NSMutableDictionary *fontFileCache = nil;
 // The slant and fixed-pitch flag read from each face's 'post' table.
 static NSMutableDictionary *postTraitsCache = nil;
 // The registered font files: the host path, which every spelling of a path shares, to an array of the guest
-// path and an NSNumber of the scope.
+// path, an NSNumber of the scope and an NSNumber that says whether the file is disabled.
 static NSMutableDictionary *registeredFontFiles = nil;
 
 // The caller holds the class lock.
@@ -481,6 +481,21 @@ static NSString *fontFileKey(NSString *path) {
     }
 }
 
+// fontconfig cannot remove one file: clear the application fonts and add the enabled ones again. A file that has
+// since vanished is not added. The caller holds the class lock.
+static void rebuildAppFonts(void) {
+    FcConfig *config = O2FontSharedFontConfig();
+    FcConfigAppFontClear(config);
+#ifdef DARLING
+    addSystemFontDirectory(config);
+#endif
+    addBundleFonts(config);
+    for (NSArray *record in [registeredFontFiles objectEnumerator]) {
+        if (![[record objectAtIndex: 2] boolValue])
+            addFontFile(config, [record objectAtIndex: 0]);
+    }
+}
+
 O2FontRegistrationResult O2FontRegisterFontFile(NSString *path, int scope) {
     if (path == nil || ![[NSFileManager defaultManager] fileExistsAtPath: path])
         return O2FontRegistrationNotFound;
@@ -491,12 +506,14 @@ O2FontRegistrationResult O2FontRegisterFontFile(NSString *path, int scope) {
     @synchronized([O2Font_freetype class]) {
         if (registeredFontFiles == nil)
             registeredFontFiles = [[NSMutableDictionary alloc] init];
-        if ([registeredFontFiles objectForKey: key] != nil)
+        NSArray *record = [registeredFontFiles objectForKey: key];
+        if (record != nil && ![[record objectAtIndex: 2] boolValue])
             return O2FontRegistrationAlreadyRegistered;
         FcConfig *config = O2FontSharedFontConfig();
         if (config == NULL || !addFontFile(config, path))
             return O2FontRegistrationUnrecognized;
-        [registeredFontFiles setObject: [NSArray arrayWithObjects: path, [NSNumber numberWithInt: scope], nil]
+        [registeredFontFiles setObject: [NSMutableArray arrayWithObjects: path, [NSNumber numberWithInt: scope],
+                                                        [NSNumber numberWithBool: NO], nil]
                                 forKey: key];
         invalidateFontCaches();
     }
@@ -522,20 +539,38 @@ NSIndexSet *O2FontUnregisterFontFiles(NSArray *paths) {
             }
         }
         if (removed) {
-            // fontconfig cannot remove one file: clear the application fonts and add the others again. A file
-            // that has since vanished is not added.
-            FcConfig *config = O2FontSharedFontConfig();
-            FcConfigAppFontClear(config);
-#ifdef DARLING
-            addSystemFontDirectory(config);
-#endif
-            addBundleFonts(config);
-            for (NSArray *record in [registeredFontFiles objectEnumerator])
-                addFontFile(config, [record objectAtIndex: 0]);
+            rebuildAppFonts();
             invalidateFontCaches();
         }
     }
     return notRegistered;
+}
+
+void O2FontSetFontFilesEnabled(NSArray *paths, BOOL enabled) {
+    NSMutableSet *keys = [NSMutableSet setWithCapacity: [paths count]];
+    for (NSString *path in paths) {
+        NSString *key = fontFileKey(path);
+        if (key != nil)
+            [keys addObject: key];
+    }
+    @synchronized([O2Font_freetype class]) {
+        BOOL changed = NO;
+        for (NSString *key in keys) {
+            NSMutableArray *record = [registeredFontFiles objectForKey: key];
+            // Only a real change: a file added twice is in the application fonts twice.
+            if (record == nil || [[record objectAtIndex: 2] boolValue] != enabled)
+                continue;
+            [record replaceObjectAtIndex: 2 withObject: [NSNumber numberWithBool: !enabled]];
+            if (enabled)
+                addFontFile(O2FontSharedFontConfig(), [record objectAtIndex: 0]);
+            changed = YES;
+        }
+        if (changed) {
+            if (!enabled)
+                rebuildAppFonts();
+            invalidateFontCaches();
+        }
+    }
 }
 
 int O2FontScopeOfFontFile(NSString *path) {
@@ -545,7 +580,7 @@ int O2FontScopeOfFontFile(NSString *path) {
     int scope = 0;
     @synchronized([O2Font_freetype class]) {
         NSArray *record = [registeredFontFiles objectForKey: key];
-        if (record != nil)
+        if (record != nil && ![[record objectAtIndex: 2] boolValue])
             return [[record objectAtIndex: 1] intValue];
 
         // fontconfig may know the file by the path as written or with its symlinks followed. Its sets are walked
@@ -559,7 +594,8 @@ int O2FontScopeOfFontFile(NSString *path) {
             for (int j = 0; fonts != NULL && j < fonts->nfont; j++) {
                 FcChar8 *file = NULL;
                 if (FcPatternGetString(fonts->fonts[j], FC_FILE, 0, &file) == FcResultMatch &&
-                    (strcmp((const char *) file, written) == 0 || strcmp((const char *) file, resolved) == 0)) {
+                    ((written != NULL && strcmp((const char *) file, written) == 0) ||
+                     strcmp((const char *) file, resolved) == 0)) {
                     scope = 2; // kCTFontManagerScopeUser: an installed font
                     break;
                 }
