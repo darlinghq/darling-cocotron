@@ -192,7 +192,10 @@ int main(void) {
                 [NSFetchRequest fetchRequestWithEntityName: @"Owner"]] autorelease];
         error = nil;
         CHECK([context executeRequest: batch error: &error] != nil);
-        CHECK(countOf(context, @"Owner") == 0);
+        // counted in a new context: this one still has the owner it registered
+        NSManagedObjectContext *fresh = [[[NSManagedObjectContext alloc] init] autorelease];
+        [fresh setPersistentStoreCoordinator: [context persistentStoreCoordinator]];
+        CHECK(countOf(fresh, @"Owner") == 0);
     }
     if (failures == 0) puts("PASS");
     return failures;
