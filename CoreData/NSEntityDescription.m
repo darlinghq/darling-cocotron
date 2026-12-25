@@ -385,8 +385,9 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
         [subentity _inheritProperties];
 }
 
+// As on macOS, the own name where none was set, so it follows a rename.
 - (NSString *) renamingIdentifier {
-    return _renamingIdentifier;
+    return _renamingIdentifier ?: _name;
 }
 
 - (void) setRenamingIdentifier: (NSString *) value {
@@ -516,7 +517,7 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
     [coder encodeObject: _versionHashModifier forKey: @"NSVersionHashModifier"];
     [coder encodeBool: _isAbstract forKey: @"NSIsAbstract"];
     [coder encodeObject: _indexes forKey: @"NSFetchIndexDescriptions"];
-    [coder encodeObject: _renamingIdentifier forKey: @"NSRenamingIdentifier"];
+    [coder encodeObject: [self renamingIdentifier] forKey: @"NSRenamingIdentifier"];
     [coder encodeObject: propertyNames(_compoundIndexes) forKey: @"NSCompoundIndexes"];
     if ([_uniquenessConstraints count] > 0)
         [coder encodeObject: propertyNames(_uniquenessConstraints) forKey: @"NSUniqueTuples"];

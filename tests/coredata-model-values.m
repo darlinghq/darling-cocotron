@@ -165,6 +165,20 @@ static void printHashChanges(void) {
     }
 }
 
+// without a renaming identifier of its own, it is the name, also in an archive and after a rename
+static void checkRenaming(void) {
+    NSData *archive = [NSKeyedArchiver archivedDataWithRootObject: makeModel(NO)];
+    for (NSManagedObjectModel *model in @[makeModel(NO), [NSKeyedUnarchiver unarchiveObjectWithData: archive]]) {
+        NSEntityDescription *book = [[model entitiesByName] objectForKey: @"Book"];
+        NSAttributeDescription *title = [[book attributesByName] objectForKey: @"title"];
+        CHECK([[book renamingIdentifier] isEqual: @"Book"]);
+        CHECK([[title renamingIdentifier] isEqual: @"title"]);
+        [title setName: @"heading"];
+        CHECK([[title renamingIdentifier] isEqual: @"heading"]);
+    }
+    CHECK([objectsWithKey(plistOf(makeModel(NO)), @"NSRenamingIdentifier") count] > 0);
+}
+
 int main(void) {
     @autoreleasepool {
         NSManagedObjectModel *plain = makeModel(NO);
@@ -177,8 +191,9 @@ int main(void) {
         CHECK([title versionHashModifier] == nil);
         CHECK([[book uniquenessConstraints] count] == 0 && [[book compoundIndexes] count] == 0);
         CHECK([[plain versionIdentifiers] count] == 0 && [[plain fetchRequestTemplatesByName] count] == 0);
-        printf("OPEN entity renamingIdentifier when none was set: %s\n", [[[book renamingIdentifier] description] UTF8String]);
-        printf("OPEN renamingIdentifier when none was set: %s\n", [[[title renamingIdentifier] description] UTF8String]);
+        CHECK([[book renamingIdentifier] isEqual: @"Book"]);
+        CHECK([[title renamingIdentifier] isEqual: @"title"]);
+        checkRenaming();
 
         NSManagedObjectModel *model = makeModel(YES);
         checkProperties(model, "built");

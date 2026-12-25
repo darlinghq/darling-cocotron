@@ -123,7 +123,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [coder encodeObject: _propertyName forKey: @"NSPropertyName"];
     [coder encodeBool: _optional forKey: @"NSIsOptional"];
     [coder encodeBool: _transient forKey: @"NSIsTransient"];
-    [coder encodeObject: _renamingIdentifier forKey: @"NSRenamingIdentifier"];
+    [coder encodeObject: [self renamingIdentifier] forKey: @"NSRenamingIdentifier"];
     [coder encodeObject: _versionHashModifier forKey: @"NSVersionHashModifier"];
     // as on macOS, absent when NO
     if (_indexed)
@@ -185,8 +185,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return _transient;
 }
 
+// As on macOS, the own name where none was set, so it follows a rename.
 - (NSString *) renamingIdentifier {
-    return _renamingIdentifier;
+    return _renamingIdentifier ?: _propertyName;
 }
 
 - (NSString *) versionHashModifier {
