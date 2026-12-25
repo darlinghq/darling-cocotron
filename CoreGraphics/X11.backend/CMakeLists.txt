@@ -52,3 +52,8 @@ if (XKBCOMMON_FOUND)
 	)
 	target_compile_definitions(X11_cgbackend PRIVATE CGS_HAVE_KEY_COMPOSE=1)
 endif ()
+
+# The ppc slice is built and merged from the directory above (darling_ppc_merge()); the link here ends with the merge too
+if (DARLING_PPC AND COMMAND darling_ppc_merge_after_link)
+	darling_ppc_merge_after_link(X11_cgbackend X11_cgbackend)
+endif ()
