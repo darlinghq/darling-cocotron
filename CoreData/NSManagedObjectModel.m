@@ -42,6 +42,12 @@ static NSMutableSet *LiveModels;
 
 @implementation NSManagedObjectModel
 
+- (void)_inheritProperties {
+    for (NSEntityDescription *entity in [_entities allValues])
+        if ([entity superentity] == nil)
+            [entity _inheritProperties];
+}
+
 - (void)_registerLiveModel {
     @synchronized([NSManagedObjectModel class]) {
         if (!LiveModels) LiveModels = [NSMutableSet new];
@@ -115,12 +121,18 @@ static NSMutableSet *LiveModels;
             if ([mappedSubs count] > 0)
                 [dst setSubentities: mappedSubs];
         }
+    }
+
+    // Wired only when every entity has its sub-entities, and through own properties only, whatever the order of the
+    // entities: the copies the sub-entities hold are brought up to date at the end.
+    for (NSUInteger i = 0; i < [sourceEntities count]; i++) {
+        NSEntityDescription *src = [sourceEntities objectAtIndex: i];
+        NSEntityDescription *dst = [entities objectAtIndex: i];
 
         NSDictionary *srcRels = [src relationshipsByName];
-        NSDictionary *dstRels = [dst relationshipsByName];
         for (NSString *relName in srcRels) {
             NSRelationshipDescription *srcRel = [srcRels objectForKey: relName];
-            NSRelationshipDescription *dstRel = [dstRels objectForKey: relName];
+            NSRelationshipDescription *dstRel = [[dst _ownPropertiesByName] objectForKey: relName];
             NSString *destName = [[srcRel destinationEntity] name];
             if (![destName length])
                 destName = [srcRel _destinationEntityName];
@@ -130,7 +142,7 @@ static NSMutableSet *LiveModels;
                 [dstRel setDestinationEntity: mappedDest];
         }
 
-        for (NSPropertyDescription *prop in [dst properties]) {
+        for (NSPropertyDescription *prop in [[dst _ownPropertiesByName] allValues]) {
             if ([prop isKindOfClass: [NSFetchedPropertyDescription class]]) {
                 NSFetchedPropertyDescription *fetched =
                         (NSFetchedPropertyDescription *) prop;
@@ -161,7 +173,8 @@ static NSMutableSet *LiveModels;
                 for (NSEntityDescription *e = mappedDest;
                      e != nil && mappedInv == nil;
                      e = [e superentity]) {
-                    mappedInv = [[e relationshipsByName] objectForKey: invName];
+                    // the declaring entity's property, not a sub-entity's copy of it
+                    mappedInv = [[e _ownPropertiesByName] objectForKey: invName];
                 }
                 if (mappedInv != nil)
                     [dstRel setInverseRelationship: mappedInv];
@@ -195,6 +208,9 @@ static NSMutableSet *LiveModels;
             [result setEntities: mergedCfg forConfiguration: cfg];
         }
     }
+
+    // the relationships were wired after the sub-entities took their copies
+    [result _inheritProperties];
 
     return result;
 }
@@ -269,6 +285,8 @@ static NSMutableSet *LiveModels;
         if ([members isKindOfClass: [NSSet class]])
             [_configurations setObject: [members allObjects] forKey: name];
     }
+    // not in -[NSEntityDescription initWithCoder:]: entities refer to each other and are complete only now
+    [self _inheritProperties];
     [self _registerLiveModel];
     return self;
 }
@@ -390,9 +408,15 @@ static NSString *soleModelNameInPackage(NSURL *url) {
 }
 
 - (void)_setInUse {
-    _inUse = YES;
-    for (NSEntityDescription *entity in [_entities allValues])
-        [entity _setInUse];
+    // Coordinators may be made for one model on several threads: none returns before the entities are complete.
+    @synchronized(self) {
+        // a parent's property may have changed since the sub-entities took their copies
+        if (!_inUse)
+            [self _inheritProperties];
+        _inUse = YES;
+        for (NSEntityDescription *entity in [_entities allValues])
+            [entity _setInUse];
+    }
 }
 
 - (void) setLocalizationDictionary: (NSDictionary *) dictionary {

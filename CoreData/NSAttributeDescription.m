@@ -71,6 +71,21 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return copy;
 }
 
+- (void)_takeValuesFrom:(NSPropertyDescription *)property {
+    [super _takeValuesFrom: property];
+    NSAttributeDescription *source = (NSAttributeDescription *) property;
+    _attributeType = source->_attributeType;
+    [source->_valueClassName retain];
+    [_valueClassName release];
+    _valueClassName = source->_valueClassName;
+    [source->_defaultValue retain];
+    [_defaultValue release];
+    _defaultValue = source->_defaultValue;
+    [source->_valueTransformerName retain];
+    [_valueTransformerName release];
+    _valueTransformerName = source->_valueTransformerName;
+}
+
 - (void) dealloc {
     [_valueClassName release];
     [_defaultValue release];

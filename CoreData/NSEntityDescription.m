@@ -66,8 +66,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (void)_renameProperty:(NSPropertyDescription *)property from:(NSString *)oldName to:(NSString *)newName {
     NSPropertyDescription *existing = [_properties objectForKey:newName];
-    if (existing && existing != property)
-        [NSException raise:NSInvalidArgumentException format:@"Property names must be unique within an entity."];
+    if (existing && existing != property) {
+        if (![_inheritedNames containsObject:newName])
+            [NSException raise:NSInvalidArgumentException format:@"Property names must be unique within an entity."];
+        [existing _setEntity:nil];
+        [_inheritedNames removeObject:newName];
+    }
+    if (oldName)
+        [_inheritedNames removeObject:oldName];
     [_properties setObject:property forKey:newName];
     if (oldName && ![oldName isEqual:newName])
         [_properties removeObjectForKey:oldName];
@@ -291,6 +297,43 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
     }
 }
 
+- (NSDictionary *) _ownPropertiesByName {
+    NSMutableDictionary *own = [NSMutableDictionary dictionaryWithDictionary: _properties];
+    [own removeObjectsForKeys: [_inheritedNames allObjects]];
+    return own;
+}
+
+// An existing copy is updated in place: an inverse relationship or a caller may point at it.
+- (void) _inheritProperties {
+    NSDictionary *inherited = _superentity != nil ? _superentity->_properties : nil;
+    if (_inheritedNames == nil)
+        _inheritedNames = [[NSMutableSet alloc] init];
+    for (NSString *name in [_inheritedNames allObjects]) {
+        if ([inherited objectForKey: name] == nil) {
+            [[_properties objectForKey: name] _setEntity: nil];
+            [_properties removeObjectForKey: name];
+            [_inheritedNames removeObject: name];
+        }
+    }
+    for (NSString *name in inherited) {
+        NSPropertyDescription *source = [inherited objectForKey: name];
+        NSPropertyDescription *mine = [_properties objectForKey: name];
+        // A property of the same name that this entity declares itself takes the place of the inherited one.
+        // GUESS: which of the two macOS keeps; it lists the name once and raises nothing.
+        if (mine != nil && ![_inheritedNames containsObject: name])
+            continue;
+        if (![mine isMemberOfClass: [source class]]) {
+            mine = [[source copy] autorelease];
+            [mine _setEntity: self];
+            [_properties setObject: mine forKey: name];
+            [_inheritedNames addObject: name];
+        }
+        [mine _takeValuesFrom: source];
+    }
+    for (NSEntityDescription *subentity in [_subentities allValues])
+        [subentity _inheritProperties];
+}
+
 - (NSArray *) indexes {
     // a decoded element names its property; bound here, when the whole model graph exists
     for (NSFetchIndexDescription *index in _indexes)
@@ -338,6 +381,7 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
     [_name release];
     [_className release];
     [_properties release];
+    [_inheritedNames release];
     [_subentities release];
     [_subentityOrder release];
     [_indexes release];
@@ -354,7 +398,8 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
     [coder encodeObject: _className forKey: @"NSClassNameForEntity"];
     [coder encodeObject: _name forKey: @"NSEntityName"];
     [coder encodeConditionalObject: _model forKey: @"NSManagedObjectModel"];
-    [coder encodeObject: _properties forKey: @"NSProperties"];
+    // Own properties only, as compiled models have them; the model inherits the rest after decoding.
+    [coder encodeObject: [self _ownPropertiesByName] forKey: @"NSProperties"];
     [coder encodeObject: _subentities forKey: @"NSSubentities"];
     [coder encodeConditionalObject: _superentity forKey: @"NSSuperentity"];
     [coder encodeObject: _userInfo forKey: @"NSUserInfo"];
@@ -375,9 +420,10 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
     copy->_superentity = nil;
     copy->_model = nil;
     copy->_hasBeenInstantiated = NO;
-    for (NSString *key in _properties) {
+    NSDictionary *own = [self _ownPropertiesByName];
+    for (NSString *key in own) {
         NSPropertyDescription *propCopy =
-                [[_properties objectForKey: key] copyWithZone: zone];
+                [[own objectForKey: key] copyWithZone: zone];
         if (propCopy != nil) {
             [propCopy _setEntity: copy];
             [copy->_properties setObject: propCopy forKey: key];
@@ -551,6 +597,14 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
             [NSException raise:NSInvalidArgumentException format:@"Invalid or duplicate entity property."];
         [properties setObject:property forKey:[property name]];
     }
+    // An inherited copy handed back stays inherited; the others are carried over unless the new list has the name.
+    for (NSString *name in [_inheritedNames allObjects]) {
+        NSPropertyDescription *mine = [_properties objectForKey:name];
+        if ([properties objectForKey:name] == nil)
+            [properties setObject:mine forKey:name];
+        else if ([properties objectForKey:name] != mine)
+            [_inheritedNames removeObject:name];
+    }
     for (NSPropertyDescription *property in [_properties allValues])
         if ([properties objectForKey:[property name]] != property)
             [property _setEntity:nil];
@@ -558,6 +612,7 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
         [property _setEntity:self];
     [_properties release];
     _properties = [properties retain];
+    [self _inheritProperties];
 }
 
 - (void) setSubentities: (NSArray *) value {
@@ -592,14 +647,17 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
         [order addObject:entity];
     }
     for (NSEntityDescription *entity in [_subentities allValues])
-        if ([subentities objectForKey:[entity name]] != entity)
+        if ([subentities objectForKey:[entity name]] != entity) {
             entity->_superentity = nil;
+            [entity _inheritProperties];
+        }
     for (NSEntityDescription *entity in order)
         entity->_superentity = self;
     [_subentities release];
     _subentities = [subentities retain];
     [_subentityOrder release];
     _subentityOrder = [order retain];
+    [self _inheritProperties];
 }
 
 - (void) setUserInfo: (NSDictionary *) value {

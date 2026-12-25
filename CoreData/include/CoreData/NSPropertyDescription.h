@@ -22,6 +22,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @interface NSPropertyDescription : NSObject <NSCoding, NSCopying> {
     NSEntityDescription *_entity;
+    id _lineage; // the same object in a property and in the copies sub-entities hold of it
     NSString *_propertyName;
     BOOL _optional;
     BOOL _transient;

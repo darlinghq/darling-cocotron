@@ -483,11 +483,18 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
     _selectedEntities = [entities copy];
     NSMutableArray *description = [NSMutableArray array], *oldDescription = [NSMutableArray array];
     NSArray *names = [[[NSDictionary dictionaryWithObjects:entities forKeys:[entities valueForKey:@"name"]] allKeys] sortedArrayUsingSelector:@selector(compare:)];
+    struct stat metadata;
+    BOOL existing = [[self URL] isFileURL] && stat([[[self URL] path] fileSystemRepresentation], &metadata) == 0;
     for (NSString *name in names) {
         NSEntityDescription *entity = [[model entitiesByName] objectForKey:name];
         NSMutableArray *properties = [NSMutableArray array], *oldProperties = [NSMutableArray array];
-        for (NSString *key in [[[entity propertiesByName] allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
-            NSPropertyDescription *property = [[entity propertiesByName] objectForKey:key];
+        // Inherited properties are described with their own entity only, so a store written before sub-entities had
+        // copies of them still opens. A new store also checks them, as the configuration may lack the parent. An
+        // existing one is not refused for them: saving an object fails if it sets what the store cannot hold.
+        NSDictionary *own = [entity _ownPropertiesByName];
+        NSDictionary *checked = existing ? own : [entity propertiesByName];
+        for (NSString *key in [[checked allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+            NSPropertyDescription *property = [checked objectForKey:key];
             NSMutableArray *item = [NSMutableArray arrayWithObjects:key, [NSNumber numberWithBool:[property isOptional]], [NSNumber numberWithBool:[property isTransient]], nil];
             if ([property isKindOfClass:[NSAttributeDescription class]]) {
                 NSAttributeType type = [(NSAttributeDescription *)property attributeType];
@@ -513,6 +520,7 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
                     return storeError(error, NSPersistentStoreIncompatibleSchemaError);
                 [item addObjectsFromArray:[NSArray arrayWithObjects: @"relationship", [[relationship destinationEntity] name], [inverse name] ?: @"", [NSNumber numberWithUnsignedInteger:[relationship maxCount]], nil]];
             } else return storeError(error, NSPersistentStoreIncompatibleSchemaError);
+            if (![own objectForKey:key]) continue;
             [properties addObject:item];
             if ([property isKindOfClass:[NSRelationshipDescription class]] && ![property _optionalWasSet]) {
                 NSMutableArray *oldItem = [NSMutableArray arrayWithArray:item];
