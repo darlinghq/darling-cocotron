@@ -23,6 +23,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSCoder.h>
 #import <Foundation/NSRaise.h>
 #import <Foundation/NSString.h>
+#import <Foundation/NSLegacyIvarAccess.h>
 
 /* Keyed flags observed in macOS 26.7.3 archives of ordinary fetch requests. */
 enum {
@@ -75,8 +76,8 @@ enum {
 
     _predicate = [[coder decodeObjectForKey: @"NSPredicate"] retain];
     _sortDescriptors = [[coder decodeObjectForKey: @"NSSortDescriptors"] copy];
-    _propertiesToFetch = [[coder decodeObjectForKey: @"NSValuesToFetch"] copy];
-    _relationshipKeyPathsForPrefetching =
+    NS_EXTRA(NSFetchRequest, self)->_propertiesToFetch = [[coder decodeObjectForKey: @"NSValuesToFetch"] copy];
+    NS_EXTRA(NSFetchRequest, self)->_relationshipKeyPathsForPrefetching =
             [[coder decodeObjectForKey: @"NSRelationshipKeyPathsForPrefetching"] copy];
 
     _fetchLimit = [coder decodeIntegerForKey: @"NSFetchLimit"];
@@ -103,8 +104,8 @@ enum {
     [coder encodeObject: (_entity ? (id) _entity : _entityName) forKey: @"NSEntity"];
     [coder encodeObject: _predicate forKey: @"NSPredicate"];
     [coder encodeObject: _sortDescriptors forKey: @"NSSortDescriptors"];
-    [coder encodeObject: _propertiesToFetch forKey: @"NSValuesToFetch"];
-    [coder encodeObject: _relationshipKeyPathsForPrefetching forKey: @"NSRelationshipKeyPathsForPrefetching"];
+    [coder encodeObject: NS_EXTRA(NSFetchRequest, self)->_propertiesToFetch forKey: @"NSValuesToFetch"];
+    [coder encodeObject: NS_EXTRA(NSFetchRequest, self)->_relationshipKeyPathsForPrefetching forKey: @"NSRelationshipKeyPathsForPrefetching"];
 
     [coder encodeInteger: _fetchLimit forKey: @"NSFetchLimit"];
     [coder encodeInteger: _fetchBatchSize forKey: @"NSBatchSize"];
@@ -122,15 +123,16 @@ enum {
 
 - copyWithZone: (NSZone *) zone {
     NSFetchRequest *result = NSCopyObject(self, 0, zone);
+    NS_EXTRA_COPY(NSFetchRequest, result, self);
 
     result->_entityName = [_entityName copy];
     result->_entity = [_entity retain];
     result->_predicate = [_predicate copy];
     result->_sortDescriptors = [_sortDescriptors copy];
     result->_affectedStores = [_affectedStores copy];
-    result->_propertiesToFetch = [_propertiesToFetch copy];
-    result->_relationshipKeyPathsForPrefetching =
-            [_relationshipKeyPathsForPrefetching copy];
+    NS_EXTRA(NSFetchRequest, result)->_propertiesToFetch = [NS_EXTRA(NSFetchRequest, self)->_propertiesToFetch copy];
+    NS_EXTRA(NSFetchRequest, result)->_relationshipKeyPathsForPrefetching =
+            [NS_EXTRA(NSFetchRequest, self)->_relationshipKeyPathsForPrefetching copy];
 
     return result;
 }
@@ -140,8 +142,9 @@ enum {
     [_entity release];
     [_predicate release];
     [_sortDescriptors release];
-    [_propertiesToFetch release];
-    [_relationshipKeyPathsForPrefetching release];
+    [NS_EXTRA(NSFetchRequest, self)->_propertiesToFetch release];
+    [NS_EXTRA(NSFetchRequest, self)->_relationshipKeyPathsForPrefetching release];
+    NS_EXTRA_FREE(NSFetchRequest, self);
     [super dealloc];
 }
 
@@ -211,11 +214,11 @@ enum {
 }
 
 - (NSArray *) propertiesToFetch {
-    return _propertiesToFetch;
+    return NS_EXTRA(NSFetchRequest, self)->_propertiesToFetch;
 }
 
 - (NSArray *) relationshipKeyPathsForPrefetching {
-    return _relationshipKeyPathsForPrefetching;
+    return NS_EXTRA(NSFetchRequest, self)->_relationshipKeyPathsForPrefetching;
 }
 
 - (void) setResultType: (NSFetchRequestResultType) type {
@@ -274,14 +277,14 @@ enum {
 
 - (void) setPropertiesToFetch: (NSArray *) value {
     value = [value copy];
-    [_propertiesToFetch release];
-    _propertiesToFetch = value;
+    [NS_EXTRA(NSFetchRequest, self)->_propertiesToFetch release];
+    NS_EXTRA(NSFetchRequest, self)->_propertiesToFetch = value;
 }
 
 - (void) setRelationshipKeyPathsForPrefetching: (NSArray *) value {
     value = [value copy];
-    [_relationshipKeyPathsForPrefetching release];
-    _relationshipKeyPathsForPrefetching = value;
+    [NS_EXTRA(NSFetchRequest, self)->_relationshipKeyPathsForPrefetching release];
+    NS_EXTRA(NSFetchRequest, self)->_relationshipKeyPathsForPrefetching = value;
 }
 
 - (NSUInteger) _countInContext: (NSManagedObjectContext *) _context {
