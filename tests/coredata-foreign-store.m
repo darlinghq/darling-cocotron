@@ -79,6 +79,70 @@ static void foreign(int mode) {
     sqlite3_close(other);
 }
 
+// Copies of a database and its journal taken while a transaction has pages in the file: a journal left by a crash.
+static NSURL *interrupted(NSURL *url, sqlite3 *writer, const char *change) {
+    NSURL *copy = temporary([[url lastPathComponent] stringByAppendingString:@" hot"]);
+    run(writer, "PRAGMA cache_size=1; BEGIN");
+    run(writer, change);
+    CHECK(beside(url, @"-journal"));
+    CHECK([[NSFileManager defaultManager] copyItemAtURL:url toURL:copy error:NULL]);
+    CHECK([[NSFileManager defaultManager] copyItemAtPath:[[url path] stringByAppendingString:@"-journal"]
+            toPath:[[copy path] stringByAppendingString:@"-journal"] error:NULL]);
+    run(writer, "ROLLBACK");
+    return copy;
+}
+
+static NSData *journalOf(NSURL *url) {
+    return [NSData dataWithContentsOfFile:[[url path] stringByAppendingString:@"-journal"]];
+}
+
+static void foreignWithHotJournal(void) {
+    NSURL *url = temporary(@"written");
+    sqlite3 *other = NULL;
+    CHECK(sqlite3_open([[url path] fileSystemRepresentation], &other) == SQLITE_OK);
+    run(other, "CREATE TABLE ZACCOUNT(ZDATA BLOB); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<200) "
+               "INSERT INTO ZACCOUNT SELECT zeroblob(1000) FROM n");
+    NSURL *hot = interrupted(url, other, "UPDATE ZACCOUNT SET ZDATA=randomblob(1000)");
+    sqlite3_close(other);
+    NSData *before = [NSData dataWithContentsOfURL:hot], *journal = journalOf(hot);
+
+    CHECK(openStore(hot) == NSPersistentStoreIncompatibleSchemaError);
+    CHECK(![NSPersistentStoreCoordinator setMetadata:[NSDictionary dictionaryWithObject:@"v" forKey:@"k"]
+                             forPersistentStoreOfType:NSSQLiteStoreType URL:hot options:nil error:NULL]);
+    CHECK([NSPersistentStoreCoordinator metadataForPersistentStoreOfType:NSSQLiteStoreType URL:hot options:nil error:NULL] == nil);
+    NSPersistentStoreCoordinator *coordinator = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:model()] autorelease];
+    CHECK(![coordinator replacePersistentStoreAtURL:temporary(@"from hot") destinationOptions:nil withPersistentStoreFromURL:hot
+                                      sourceOptions:nil storeType:NSSQLiteStoreType error:NULL]);
+    CHECK([[NSData dataWithContentsOfURL:hot] isEqual:before] && [journalOf(hot) isEqual:journal]);
+}
+
+static void storeWithHotJournal(void) {
+    NSURL *url = temporary(@"crashed");
+    NSPersistentStoreCoordinator *coordinator = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:model()] autorelease];
+    NSPersistentStore *store = [coordinator addPersistentStoreWithType:NSSQLiteStoreType configuration:nil URL:url options:nil error:NULL];
+    CHECK(store != nil);
+    NSManagedObjectContext *context = [[[NSManagedObjectContext alloc] initWithConcurrencyType:NSMainQueueConcurrencyType] autorelease];
+    [context setPersistentStoreCoordinator:coordinator];
+    for (int i = 0; i < 200; i++) {
+        NSManagedObject *item = [NSEntityDescription insertNewObjectForEntityForName:@"Item" inManagedObjectContext:context];
+        [item setValue:[@"" stringByPaddingToLength:1000 withString:@"a" startingAtIndex:0] forKey:@"name"];
+    }
+    CHECK([context save:NULL]);
+    CHECK([coordinator removePersistentStore:store error:NULL]);
+
+    sqlite3 *writer = NULL;
+    CHECK(sqlite3_open([[url path] fileSystemRepresentation], &writer) == SQLITE_OK);
+    NSURL *hot = interrupted(url, writer, "UPDATE darling_metadata SET revision=revision+100; DELETE FROM darling_values");
+    sqlite3_close(writer);
+
+    coordinator = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:model()] autorelease];
+    CHECK([coordinator addPersistentStoreWithType:NSSQLiteStoreType configuration:nil URL:hot options:nil error:NULL] != nil);
+    context = [[[NSManagedObjectContext alloc] initWithConcurrencyType:NSMainQueueConcurrencyType] autorelease];
+    [context setPersistentStoreCoordinator:coordinator];
+    NSArray *items = [context executeFetchRequest:[NSFetchRequest fetchRequestWithEntityName:@"Item"] error:NULL];
+    CHECK([items count] == 200 && [[[items lastObject] valueForKey:@"name"] length] == 1000);
+}
+
 static void storeWithoutCounters(void) {
     NSURL *url = temporary(@"old");
     CHECK(openStore(url) == 0);
@@ -134,6 +198,8 @@ int main(void) {
         setvbuf(stdout, NULL, _IONBF, 0);
         for (int mode = 0; mode < 3; mode++)
             foreign(mode);
+        foreignWithHotJournal();
+        storeWithHotJournal();
         storeWithoutCounters();
         backup();
         puts(failures == 0 ? "PASS_COREDATA_FOREIGN_STORE" : "FAIL");

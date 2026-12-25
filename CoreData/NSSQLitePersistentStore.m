@@ -141,27 +141,42 @@ static id transformedFromData(NSAttributeDescription *attribute, NSData *data) {
     return transformerRunsReversed(name) ? [transformer transformedValue:data] : [transformer reverseTransformedValue:data];
 }
 
-// Opens an existing file for reading. With no log or journal beside it the file is the whole database, and reading
-// it as immutable leaves no -wal or -shm behind.
-static int openForReading(const char *path, sqlite3 **database) {
-    NSString *file = [NSString stringWithUTF8String:path];
-    BOOL settled = access([[file stringByAppendingString:@"-wal"] fileSystemRepresentation], F_OK) != 0 &&
-        access([[file stringByAppendingString:@"-journal"] fileSystemRepresentation], F_OK) != 0;
-    NSString *name = settled ? [[[NSURL fileURLWithPath:file] absoluteString] stringByAppendingString:@"?immutable=1"] : file;
-    return sqlite3_open_v2([name UTF8String], database,
-                           SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX | (settled ? SQLITE_OPEN_URI : 0), NULL);
-}
-
-// Another program's database, told without a read-write connection: closing one may move its log into the file.
-static BOOL isForeignDatabase(const char *path) {
+// The format name in a file, read from the file by itself (immutable: no lock, log or journal is looked at, nothing is
+// written) or as other connections see it. SQLITE_ERROR: a database, but no store of ours.
+static int readStoreFormat(NSString *path, BOOL immutable) {
+    NSString *name = immutable ? [[[NSURL fileURLWithPath:path] absoluteString] stringByAppendingString:@"?immutable=1"] : path;
     sqlite3 *database = NULL;
     sqlite3_stmt *statement = NULL;
-    BOOL foreign = openForReading(path, &database) == SQLITE_OK &&
-        sqlite3_busy_timeout(database, 5000) == SQLITE_OK &&
-        sqlite3_prepare_v2(database, "SELECT format FROM darling_metadata", -1, &statement, NULL) == SQLITE_ERROR;
+    int status = sqlite3_open_v2([name UTF8String], &database,
+                                 SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX | (immutable ? SQLITE_OPEN_URI : 0), NULL);
+    if (status == SQLITE_OK) {
+        sqlite3_busy_timeout(database, 5000);
+        status = sqlite3_prepare_v2(database, "SELECT format FROM darling_metadata", -1, &statement, NULL);
+    }
+    if (status == SQLITE_OK) {
+        status = sqlite3_step(statement);
+        if (status == SQLITE_ROW)
+            status = [columnString(statement, 0) isEqual:@"DarlingCoreData"] ? SQLITE_OK : SQLITE_ERROR;
+        else if (status == SQLITE_DONE)
+            status = SQLITE_ERROR;
+    }
     sqlite3_finalize(statement);
     sqlite3_close(database);
-    return foreign;
+    return status;
+}
+
+// SQLITE_OK for a store of ours, the only file that may be opened read-write: another program's journal or log would be
+// applied to it on open or close.
+static int storeFormatStatus(const char *fileSystemPath) {
+    NSString *path = [NSString stringWithUTF8String:fileSystemPath];
+    BOOL settled = access([[path stringByAppendingString:@"-wal"] fileSystemRepresentation], F_OK) != 0 &&
+        access([[path stringByAppendingString:@"-journal"] fileSystemRepresentation], F_OK) != 0;
+    // without either the file is the whole database, and reading it as immutable leaves no -wal or -shm behind
+    int status = readStoreFormat(path, settled);
+    // a hot journal or a lock stops an ordinary read-only look; the file by itself still names its owner
+    if (!settled && status != SQLITE_OK && status != SQLITE_ERROR)
+        status = readStoreFormat(path, YES);
+    return status;
 }
 
 @implementation NSSQLitePersistentStore
@@ -171,7 +186,8 @@ static BOOL isForeignDatabase(const char *path) {
     sqlite3_stmt *statement = NULL;
     NSDictionary *metadata = nil;
     NSString *uuid = nil;
-    if ([url isFileURL] && openForReading([[url path] fileSystemRepresentation], &database) == SQLITE_OK &&
+    if ([url isFileURL] && storeFormatStatus([[url path] fileSystemRepresentation]) == SQLITE_OK &&
+        sqlite3_open_v2([[url path] fileSystemRepresentation], &database, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, NULL) == SQLITE_OK &&
         sqlite3_prepare_v2(database, "SELECT format,version,uuid FROM darling_metadata", -1, &statement, NULL) == SQLITE_OK && sqlite3_step(statement) == SQLITE_ROW &&
         [columnString(statement, 0) isEqual:@"DarlingCoreData"] && sqlite3_column_int(statement, 1) == 1 && [columnString(statement, 2) length])
         uuid = columnString(statement, 2);
@@ -186,7 +202,7 @@ static BOOL isForeignDatabase(const char *path) {
 + (BOOL)setMetadata:(NSDictionary *)metadata forPersistentStoreWithURL:(NSURL *)url error:(NSError **)error {
     sqlite3 *database = NULL;
     sqlite3_stmt *statement = NULL;
-    if ([url isFileURL] && isForeignDatabase([[url path] fileSystemRepresentation]))
+    if ([url isFileURL] && storeFormatStatus([[url path] fileSystemRepresentation]) != SQLITE_OK)
         return storeError(error, NSPersistentStoreOperationError);
     BOOL success = [url isFileURL] && sqlite3_open_v2([[url path] fileSystemRepresentation], &database, SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, NULL) == SQLITE_OK &&
         sqlite3_busy_timeout(database, 5000) == SQLITE_OK &&
@@ -202,7 +218,7 @@ static BOOL isForeignDatabase(const char *path) {
 
 static BOOL openAndValidateSQLiteSource(const char *srcPath, sqlite3 **outDb, NSError **error) {
     sqlite3 *db = NULL;
-    if (openForReading(srcPath, &db) != SQLITE_OK) {
+    if (sqlite3_open_v2(srcPath, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, NULL) != SQLITE_OK) {
         if (db) sqlite3_close(db);
         return storeError(error, NSPersistentStoreOpenError);
     }
@@ -641,8 +657,11 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
         return NO;
     }
     if (exists && !S_ISREG(metadata.st_mode)) return storeError(error, NSPersistentStoreOpenError);
-    if (exists && isForeignDatabase([path fileSystemRepresentation]))
-        return storeError(error, NSPersistentStoreIncompatibleSchemaError);
+    if (exists) {
+        int status = storeFormatStatus([path fileSystemRepresentation]);
+        if (status != SQLITE_OK)
+            return storeError(error, status == SQLITE_ERROR ? NSPersistentStoreIncompatibleSchemaError : NSPersistentStoreOpenError);
+    }
     int flags = (_isReadOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE) | SQLITE_OPEN_FULLMUTEX;
     if (sqlite3_open_v2([path fileSystemRepresentation], &_database, flags, NULL) != SQLITE_OK) return storeError(error, NSPersistentStoreOpenError);
     if (![self _execute:"PRAGMA foreign_keys=ON"]) return storeError(error, NSPersistentStoreOpenError);
