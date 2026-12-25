@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <CoreFoundation/CFBase.h>
 #import <Foundation/Foundation.h>
+#import <Foundation/NSLegacyIvarLayout.h>
 #import <AppKit/NSButton.h>
 NS_ASSUME_NONNULL_BEGIN
 
@@ -31,32 +32,37 @@ typedef NS_OPTIONS(NSUInteger, NSStatusItemBehavior) {
 @class NSStatusBar, NSStatusItem, NSStatusItemNotifier, NSImage, NSAttributedString, NSMenu, NSView, NSWindow, NSStatusBarButton;
 
 @interface NSStatusBarButton : NSButton {
+    NS_EXTRA_IVARS_BEGIN(NSStatusBarButton)
     BOOL _appearsDisabled;
     // The item the button belongs to, which shows what the button shows
     // outside the application. Not retained: the item owns the button.
     NSStatusItem *_statusItem;
+    NS_EXTRA_IVARS_END(NSStatusBarButton)
 }
 @property(nonatomic) BOOL appearsDisabled;
 @end
 
 @interface NSStatusItem : NSObject {
     SEL _doubleAction;
-    // View-Based Item Vars
     NSView *_view;
-    // Modern status item vars
     NSStatusItemBehavior _behavior;
     NSStatusBarButton *_button;
     NSString *_autosaveName;
     NSString *_defaultAutosaveName;
     BOOL _visible;
-    // Other Vars
     BOOL _highlightMode;
     CGFloat _length;
     NSMenu *_menu;
+    NS_EXTRA_SLOT_FOR_SUBCLASS(NSStatusItem)
+    NS_EXTRA_IVARS_BEGIN(NSStatusItem)
+    // View-Based Item Vars
+    // Modern status item vars
+    // Other Vars
     NSInteger _actionMask;
     // Shows the item in the desktop's system tray (NSStatusItemNotifier), nil
     // without a session bus or once the item is removed.
     NSStatusItemNotifier *_notifier;
+    NS_EXTRA_IVARS_END_IN_SUPER(NSStatusItem)
 }
 - (NSStatusBar *) statusBar;
 
