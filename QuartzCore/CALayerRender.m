@@ -21,6 +21,7 @@
  * receiver's own coordinates.  Animations, filters, masks and 3D transforms
  * are left out.
  */
+#import "CALayerInternal.h"
 #import <QuartzCore/CALayer.h>
 #import <math.h>
 
@@ -114,6 +115,11 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect bounds,
             CGSizeMake(CGImageGetWidth(image) / scale,
                        CGImageGetHeight(image) / scale),
             [self contentsAreFlipped]);
+    // A layer that draws outside or inside its bounds (a shape layer's path) made
+    // its contents for that extent, so they go there, as in CARenderer.
+    CGRect extent = [self _contentsExtent];
+    if (!CGRectIsEmpty(extent) && !CGRectEqualToRect(extent, [self bounds]))
+        rect = extent;
     CGAffineTransform ctm = CGContextGetCTM(context);
     CGContextSaveGState(context);
     if (ctm.a * ctm.d - ctm.b * ctm.c < 0) {
