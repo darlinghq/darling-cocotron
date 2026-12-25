@@ -23,6 +23,29 @@ static int failures;
 }
 @end
 
+// counts the notifications of the keys it observes, and may act on the first one
+@interface Counter : NSObject {
+@public
+    int count;
+    void (^first)(void);
+}
+@end
+@implementation Counter
+- (void) observeValueForKeyPath: (NSString *) keyPath ofObject: (id) object change: (NSDictionary *) change context: (void *) context {
+    if (count++ == 0 && first != NULL)
+        first();
+}
+@end
+
+// a scalar property whose primitive is an object, and an attribute named like the primitive of another
+@interface Odd : NSManagedObject
+@property(nonatomic) float length;
+@property(nonatomic, retain) NSNumber *primitiveLength;
+@end
+@implementation Odd
+@dynamic length, primitiveLength;
+@end
+
 @interface Item : NSManagedObject
 @property(nonatomic, retain) NSString *primitiveName;
 @property(nonatomic, retain) NSManagedObject *primitiveOwner;
@@ -62,8 +85,27 @@ static NSManagedObjectModel *model(void) {
     [back setInverseRelationship: items];
     [owner setProperties: @[ownerName, items]];
     [item setProperties: @[itemName, back]];
+    NSEntityDescription *special = [[[NSEntityDescription alloc] init] autorelease];
+    NSEntityDescription *odd = [[[NSEntityDescription alloc] init] autorelease];
+    [special setName: @"Special"];
+    [special setManagedObjectClassName: @"Item"];
+    [item setSubentities: @[special]];
+    NSAttributeDescription *length = [[[NSAttributeDescription alloc] init] autorelease];
+    NSAttributeDescription *tag = [[[NSAttributeDescription alloc] init] autorelease];
+    NSAttributeDescription *primitiveTag = [[[NSAttributeDescription alloc] init] autorelease];
+    [length setName: @"length"];
+    [length setAttributeType: NSFloatAttributeType];
+    [tag setName: @"tag"];
+    [tag setAttributeType: NSStringAttributeType];
+    [primitiveTag setName: @"primitiveTag"];
+    [primitiveTag setAttributeType: NSStringAttributeType];
+    [odd setName: @"Odd"];
+    [odd setManagedObjectClassName: @"Odd"];
+    // Darling only: what macOS makes of an attribute named like a primitive accessor was not looked at
+    [odd setProperties: [[NSFileManager defaultManager] fileExistsAtPath: @"/Volumes/SystemRoot"]
+        ? @[length, tag, primitiveTag] : @[length]];
     NSManagedObjectModel *m = [[[NSManagedObjectModel alloc] init] autorelease];
-    [m setEntities: @[owner, item]];
+    [m setEntities: @[owner, item, special, odd]];
     return m;
 }
 
@@ -89,6 +131,81 @@ static BOOL refused(NSManagedObject *object, id value) {
         return [[e name] isEqual: NSInvalidArgumentException];
     }
     return NO;
+}
+
+static void will(NSManagedObject *object, NSString *key) { [object willChangeValueForKey: key]; }
+static void did(NSManagedObject *object, NSString *key) { [object didChangeValueForKey: key]; }
+
+static BOOL holds(NSManagedObject *owner, NSManagedObject *item) {
+    return [[owner valueForKey: @"items"] containsObject: item];
+}
+
+static void checkPairs(NSURL *url) {
+    NSManagedObjectContext *context = contextOn(url);
+    Owner *a = named(context, @"Owner", @"a"), *b = named(context, @"Owner", @"b"), *c = named(context, @"Owner", @"c");
+    Item *x = named(context, @"Item", @"x"), *y = named(context, @"Item", @"y");
+
+    // nil in a pair, to-one and to-many
+    [x setValue: a forKey: @"owner"];
+    will(x, @"owner");
+    [x setPrimitiveValue: nil forKey: @"owner"];
+    did(x, @"owner");
+    CHECK(!holds(a, x));
+    [y setValue: a forKey: @"owner"];
+    will(a, @"items");
+    [a setPrimitiveValue: nil forKey: @"items"];
+    did(a, @"items");
+    CHECK([y valueForKey: @"owner"] == nil);
+
+    // a pair inside a pair
+    [x setValue: a forKey: @"owner"];
+    will(x, @"owner");
+    [x setPrimitiveValue: b forKey: @"owner"];
+    will(x, @"owner");
+    did(x, @"owner");
+    did(x, @"owner");
+    CHECK(!holds(a, x) && holds(b, x));
+
+    // each side hears once, and one that keeps its members not at all
+    [y setValue: a forKey: @"owner"];
+    Counter *counter = [[[Counter alloc] init] autorelease];
+    for (Owner *owner in @[a, b, c])
+        [owner addObserver: counter forKeyPath: @"items" options: 0 context: NULL];
+    [x moveTo: a];
+    CHECK(counter->count == 2);
+    [a setValue: [NSSet setWithObjects: x, y, nil] forKey: @"items"];
+    CHECK(counter->count == 3);
+    for (Owner *owner in @[a, b, c])
+        [owner removeObserver: counter forKeyPath: @"items"];
+
+    // an observer that changes the relationship again
+    Counter *mover = [[[Counter alloc] init] autorelease];
+    mover->first = ^{ [x setValue: c forKey: @"owner"]; };
+    [x addObserver: mover forKeyPath: @"owner" options: 0 context: NULL];
+    [x moveTo: b];
+    [x removeObserver: mover forKeyPath: @"owner"];
+    CHECK([x valueForKey: @"owner"] == c && holds(c, x) && !holds(a, x) && !holds(b, x));
+
+    // a relationship of the superentity
+    Item *special = named(context, @"Special", @"s");
+    [special moveTo: b];
+    CHECK([special primitiveValueForKey: @"owner"] == b && holds(b, special));
+
+    Odd *odd = [NSEntityDescription insertNewObjectForEntityForName: @"Odd" inManagedObjectContext: context];
+    odd.length = 2;
+    CHECK([odd.primitiveLength floatValue] == 2);
+    if ([[NSFileManager defaultManager] fileExistsAtPath: @"/Volumes/SystemRoot"]) {
+        [odd setValue: @"own" forKey: @"primitiveTag"];
+        CHECK([[odd performSelector: @selector(primitiveTag)] isEqual: @"own"]);
+    }
+
+    // no object without a context gives out an ID
+    NSEntityDescription *entity = [[[[context persistentStoreCoordinator] managedObjectModel] entitiesByName] objectForKey: @"Item"];
+    NSEntityDescription *owners = [[[[context persistentStoreCoordinator] managedObjectModel] entitiesByName] objectForKey: @"Owner"];
+    Item *loose = [[[Item alloc] initWithEntity: entity insertIntoManagedObjectContext: nil] autorelease];
+    Owner *keeper = [[[Owner alloc] initWithEntity: owners insertIntoManagedObjectContext: nil] autorelease];
+    [loose setValue: keeper forKey: @"owner"];
+    CHECK(![[[loose changedValues] objectForKey: @"owner"] isKindOfClass: [NSManagedObjectID class]]);
 }
 
 int main(void) {
@@ -140,7 +257,9 @@ int main(void) {
         x.primitiveName = @"renamed";
         CHECK([[x valueForKey: @"name"] isEqual: @"renamed"]);
         x.primitiveName = @"x";
+        [x willChangeValueForKey: @"owner"];
         x.primitiveOwner = a;
+        [x didChangeValueForKey: @"owner"];
 
         // a new object's primitive value is saved for its own side
         Item *n = named(context, @"Item", @"n");
@@ -168,6 +287,10 @@ int main(void) {
             CHECK([[[second valueForKey: @"owner"] valueForKey: @"name"] isEqual: @"b"]);
             CHECK([[[[second valueForKey: @"owner"] primitiveValueForKey: @"items"] anyObject] isEqual: second]);
         }
+        NSURL *pairs = [NSURL fileURLWithPath: [[url path] stringByAppendingString: @"-pairs"]];
+        [[NSFileManager defaultManager] removeItemAtURL: pairs error: NULL];
+        checkPairs(pairs);
+        [[NSFileManager defaultManager] removeItemAtURL: pairs error: NULL];
         [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
     }
     if (failures == 0) puts("PASS");

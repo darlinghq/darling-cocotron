@@ -9,6 +9,8 @@
 // the class has written, or nil to use the stored value.
 - (NSString *) _classGetterKeyForProperty: (NSPropertyDescription *) property ofClass: (Class) managedClass;
 - (NSString *) _classSetterKeyForProperty: (NSPropertyDescription *) property ofClass: (Class) managedClass;
+// The property of that name of the entity or a superentity, without building a dictionary.
+- (NSPropertyDescription *) _propertyNamed: (NSString *) name;
 - (void)_setManagedObjectModel:(NSManagedObjectModel *)model;
 - (void)_setInUse;
 - (void)_renameProperty:(NSPropertyDescription *)property from:(NSString *)oldName to:(NSString *)newName;

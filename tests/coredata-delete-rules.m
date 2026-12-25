@@ -242,7 +242,10 @@ int main(void) {
         NSBatchDeleteRequest *batch = [[[NSBatchDeleteRequest alloc] initWithFetchRequest:
                 [NSFetchRequest fetchRequestWithEntityName: @"Owner"]] autorelease];
         error = nil;
-        CHECK([context executeRequest: batch error: &error] != nil);
+        id result = [context executeRequest: batch error: &error];
+        CHECK(result != nil);
+        if (result == nil)   // macOS 26.7.3 refuses it: why is to be seen
+            NSLog(@"batch delete: %@ %ld %@", [error domain], (long) [error code], [error userInfo]);
         // counted in a new context: this one still has the owner it registered
         NSManagedObjectContext *fresh = [[[NSManagedObjectContext alloc] init] autorelease];
         [fresh setPersistentStoreCoordinator: [context persistentStoreCoordinator]];
