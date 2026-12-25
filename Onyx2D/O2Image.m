@@ -28,7 +28,9 @@
  *-------------------------------------------------------------------*/
 
 #import <Foundation/NSData.h>
+#import <Onyx2D/O2BitmapContext.h>
 #import <Onyx2D/O2ColorSpace.h>
+#import <Onyx2D/O2Context.h>
 #import <Onyx2D/O2DataProvider.h>
 #import <Onyx2D/O2Exceptions.h>
 #import <Onyx2D/O2Image.h>
@@ -704,9 +706,70 @@ ONYX2D_STATIC BOOL initFunctionsForParameters(O2Image *self,
     _mask = image;
 }
 
+// The coverage that a mask given to CGImageCreateWithMask gives each pixel of an image of width by height pixels, as an 8-bit
+// DeviceGray image of that size (0 not painted, 255 painted), which is what the image paint applies (O2Paint_image). The mask is
+// stretched to the image. A sample S of an image mask (CGImageMaskCreate) paints where it decodes to 0 and masks where it decodes
+// to 1, and a sample S of a grayscale image works as an inverse alpha, the image being painted with an alpha of 1 - S (Apple's
+// documentation of CGImageCreateWithMask). Both come out as one coverage by drawing the mask: an image mask paints white where
+// it lets the image through, and a gray image is drawn and then inverted. NULL when it cannot be made.
+static O2Image *createCoverageOfMask(O2Image *mask, size_t width, size_t height) {
+    if (width == 0 || height == 0 || width > SIZE_MAX / 4 / height)
+        return nil;
+    size_t rowBytes = width * 4;
+    uint8_t *rgba = calloc(height, rowBytes);
+    if (rgba == NULL)
+        return nil;
+    O2ColorSpaceRef rgb = O2ColorSpaceCreateDeviceRGB();
+    O2ContextRef context = O2BitmapContextCreate(rgba, width, height, 8, rowBytes, rgb,
+                                                 kO2ImageAlphaPremultipliedLast | kO2BitmapByteOrder32Big);
+    O2ColorSpaceRelease(rgb);
+    if (context == NULL) {
+        free(rgba);
+        return nil;
+    }
+    O2Rect all = O2RectMake(0, 0, width, height);
+    O2ContextSetGrayFillColor(context, 0, 1);
+    O2ContextFillRect(context, all);
+    if (mask->_isMask)
+        O2ContextSetGrayFillColor(context, 1, 1);
+    // a mask made without interpolation keeps the edges of its samples when it is stretched
+    if (!mask->_interpolate)
+        O2ContextSetInterpolationQuality(context, kO2InterpolationNone);
+    O2ContextDrawImage(context, all, mask);
+    O2ContextRelease(context);
+
+    NSMutableData *gray = [NSMutableData dataWithLength: width * height];
+    uint8_t *out = [gray mutableBytes];
+    for (size_t y = 0; y < height; y++)
+        for (size_t x = 0; x < width; x++) {
+            uint8_t value = rgba[y * rowBytes + x * 4];
+            out[y * width + x] = mask->_isMask ? value : (uint8_t) (255 - value);
+        }
+    free(rgba);
+
+    O2DataProviderRef provider = O2DataProviderCreateWithCFData((CFDataRef) gray);
+    O2ColorSpaceRef graySpace = O2ColorSpaceCreateDeviceGray();
+    O2Image *coverage = O2ImageCreate(width, height, 8, 8, width, graySpace, kO2ImageAlphaNone, provider, NULL, NO,
+                                      kO2RenderingIntentDefault);
+    O2ColorSpaceRelease(graySpace);
+    O2DataProviderRelease(provider);
+    return coverage;
+}
+
+// CGImageCreateWithMask: a copy of the image that is drawn through the mask (createCoverageOfMask). NULL for a mask that is NULL,
+// and for an image that is a mask itself or already has one, which the documentation of CGImageCreateWithMask excludes.
 - copyWithMask: (O2Image *) image {
-    O2UnimplementedMethod();
-    return nil;
+    if (image == nil || _isMask || _mask != nil)
+        return nil;
+    O2Image *coverage = createCoverageOfMask(image, _width, _height);
+    if (coverage == nil)
+        return nil;
+    O2Image *result = O2ImageCreate(_width, _height, _bitsPerComponent, _bitsPerPixel, _bytesPerRow, _colorSpace, _bitmapInfo,
+                                    _provider, _decode, _interpolate, _renderingIntent);
+    if (result != nil)
+        [result setMask: coverage];
+    O2ImageRelease(coverage);
+    return result;
 }
 
 - copyWithMaskingColors: (const O2Float *) components {
