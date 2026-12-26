@@ -115,7 +115,11 @@ public:
 		if( subject.type() == Symbol::Invalid )
 		{
 			if( !addWithArtificialVariable( *rowptr ) )
+			{
+				// The artificial phase pivoted away from the optimum, and the solver stays in use.
+				optimize( *m_objective );
 				throw UnsatisfiableConstraint( constraint );
+			}
 		}
 		else
 		{

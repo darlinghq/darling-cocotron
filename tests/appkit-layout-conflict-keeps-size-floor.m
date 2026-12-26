@@ -1,7 +1,8 @@
 // CFLAGS: -framework Foundation -framework AppKit
 // When required constraints conflict, Auto Layout gives up one of those in conflict and keeps the rest, so a view
 // pinned 60 from each side of a 100 wide superview still has no negative width. macOS 26.7.3 passes too. Which
-// edge is given up is not asserted; the frames are printed.
+// edge is given up is not asserted; the frames are printed. In the last case, a root view in
+// conflict with itself, macOS gives 50 and Darling 100.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
@@ -71,6 +72,16 @@ int main(void)
         checkPinned(c, 70, "second of two");
         follow(b, "follower of the first");
         follow(c, "follower of the second");
+
+        // A root 100 wide told to be 50 and at least 80: one is given up and the other holds, so a subview that
+        // fills it is 50 wide, or keeps the root's 100.
+        NSView *root = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 100, 50)] autorelease];
+        NSView *fill = pin(root, 0);
+        [NSLayoutConstraint activateConstraints: @[[root.widthAnchor constraintGreaterThanOrEqualToConstant: 80],
+            [root.widthAnchor constraintEqualToConstant: 50]]];
+        [root layoutSubtreeIfNeeded];
+        printf("root in conflict: %s\n", [NSStringFromRect(fill.frame) UTF8String]);
+        expect(fill.frame.size.width == 100 || fill.frame.size.width == 50, "the root's kept constraint and size hold");
     }
     if (failures == 0) {
         printf("ALL PASSED\n");
