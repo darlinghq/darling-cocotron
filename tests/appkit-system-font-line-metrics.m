@@ -198,8 +198,8 @@ int main(void) {
                 CFRelease(font);
         }
 
-        // The user font is the face that draws the system font, under its own name. It has that face's line metrics,
-        // which its graphics font reports, and the same advances.
+        // The user font is a face under its own name: the host's default one. It has that face's line metrics, which its
+        // graphics font reports, and the advances of the system font where the same face draws that.
         NSFont *system = [NSFont systemFontOfSize: 100];
         NSFont *face = [NSFont userFontOfSize: 100];
         CHECK(face != nil && ![[face fontName] hasPrefix: @"."], "no user font under its own name: %s",
@@ -213,7 +213,10 @@ int main(void) {
         CGFontRelease(graphics);
         NSDictionary *a = @{ NSFontAttributeName : system };
         NSDictionary *b = @{ NSFontAttributeName : face };
-        CHECK(onMac || NEAR([@"Application" sizeWithAttributes: a].width, [@"Application" sizeWithAttributes: b].width),
+        // The system font that Darling installs is no host face, so the user font's advances are its own.
+        BOOL installed = [[system familyName] isEqualToString: @".AppleSystemUIFont"];
+        CHECK(onMac || installed ||
+                      NEAR([@"Application" sizeWithAttributes: a].width, [@"Application" sizeWithAttributes: b].width),
               "the advances differ from the face's");
         if (NEAR([face ascender], [system ascender]) && NEAR([face descender], [system descender]))
             fprintf(stderr, "SKIP own metrics: the host's face has the system font's metrics\n");
