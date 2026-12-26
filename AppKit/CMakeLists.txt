@@ -179,6 +179,7 @@ set(AppKit_sources
 	nib.subproj/NSIBHelpConnector.m
 
 	NSTextFieldCell.m
+	NSFocusStack.m
 	NSFormCell.m
 	NSStepperCell.m
 	NSDatePicker.m
@@ -279,7 +280,6 @@ set(AppKit_sources
 	NSTextView.subproj/NSLayoutManager+AppKit.m
 	NSTextView.subproj/NSTextViewSharedData.m
 	NSTextView.subproj/NSTextKit2.m
-	NSTextSelection.m
 	NSTextView.subproj/NSSubTextStorage.m
 	NSTextView.subproj/NSArray+NSRangeSearch.m
 	NSTextView.subproj/NSRulerMarker+NSTextExtensions.m
@@ -541,7 +541,6 @@ set(AppKit_sources
 	NSPressGestureRecognizer.m
 	NSGridView.m
 	NSHaptics.m
-	NSDataAsset.m
 	NSSwitch.m
 	NSBackgroundExtensionView.m
 	NSStepperTouchBarItem.m
@@ -691,6 +690,10 @@ set(AppKit_resources
 	SystemSymbols/media-skip-forward-symbolic.svg SystemSymbols/media-skip-forward-symbolic.svg
 	SystemSymbols/go-top-symbolic.svg SystemSymbols/go-top-symbolic.svg
 	SystemSymbols/go-last-symbolic.svg SystemSymbols/go-last-symbolic.svg
+	SystemSymbols/camera-photo-symbolic.svg SystemSymbols/camera-photo-symbolic.svg
+	SystemSymbols/go-home-symbolic.svg SystemSymbols/go-home-symbolic.svg
+	SystemSymbols/object-rotate-left-symbolic.svg SystemSymbols/object-rotate-left-symbolic.svg
+	SystemSymbols/object-rotate-right-symbolic.svg SystemSymbols/object-rotate-right-symbolic.svg
 	SystemSymbols/COPYING.Adwaita SystemSymbols/COPYING.Adwaita
 
 	SystemSymbols/LICENSE.Tabler SystemSymbols/LICENSE.Tabler
@@ -778,6 +781,8 @@ add_separated_framework(AppKit
 		UniformTypeIdentifiers
 		HIToolbox
 		compression
+		# asset catalogs (Assets.car) are read by CoreUI's CUICatalog
+		CoreUI
 		UIFoundation
 		dbus
 		DiskArbitration
@@ -847,10 +852,6 @@ if (DARLING_PPC)
 	# what the copy writes; a source used from where it is must not be among them, or `ninja -t clean` deletes it
 	set(appkit_ppc_byproducts "")
 	foreach (source IN LISTS AppKit_sources)
-		# TextKit 2, which UIFoundation's ppc slice leaves out
-		if (source STREQUAL "NSTextSelection.m")
-			continue ()
-		endif ()
 		if (source MATCHES "\\.cpp$")
 			# plain C++, which the copy leaves out
 			list(APPEND appkit_ppc_sources "${CMAKE_CURRENT_SOURCE_DIR}/${source}")

@@ -71,8 +71,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return _dictionary;
 }
 
-BOOL O2PDFGetPageObjectForKey(O2PDFPage *page, const char *key,
-                              O2PDFObject **object)
+// Looks for key on the page, then on its ancestors. With integerOnly, entries of
+// another type are passed over.
+static BOOL findPageObject(O2PDFPage *page, const char *key, BOOL integerOnly,
+                           O2PDFObject **object)
 {
     O2PDFDictionary *dictionary = [page dictionary];
     CFMutableSetRef visited = NULL;
@@ -80,7 +82,9 @@ BOOL O2PDFGetPageObjectForKey(O2PDFPage *page, const char *key,
 
     while (dictionary != nil) {
         O2PDFObject *value;
-        if ([dictionary getObjectForKey: key value: &value]) {
+        O2PDFInteger integer;
+        if ([dictionary getObjectForKey: key value: &value] &&
+            (!integerOnly || [value checkForType: kO2PDFObjectTypeInteger value: &integer])) {
             *object = value;
             found = YES;
             break;
@@ -100,6 +104,12 @@ BOOL O2PDFGetPageObjectForKey(O2PDFPage *page, const char *key,
     if (visited != NULL)
         CFRelease(visited);
     return found;
+}
+
+BOOL O2PDFGetPageObjectForKey(O2PDFPage *page, const char *key,
+                              O2PDFObject **object)
+{
+    return findPageObject(page, key, NO, object);
 }
 
 static NSData *ICCProfileFromArray(O2PDFArray *array, O2PDFInteger *components) {
@@ -332,13 +342,18 @@ BOOL O2PDFGetPageArrayForKey(O2PDFPage *page, const char *key,
     return YES;
 }
 
+// QUIRK: /Rotate is returned as written (45, -45, 450), although the PDF
+// specification allows only multiples of 90. It is the first integer on the page
+// or its ancestors; an entry of another type, a real number included, is passed
+// over, and an integer outside the range of int reads as 0 without looking
+// further. Evidence: black-box observation of CGPDFPageGetRotationAngle on Mac OS
+// X 10.14.4 and macOS 26.7.3 (tier 2). Test: tests/coregraphics-pdf-page-rotation.m.
 - (int) rotationAngle {
     O2PDFObject *object;
-    if (!O2PDFGetPageObjectForKey(self, "Rotate", &object)) return 0;
     O2PDFInteger rotation;
-    if (![object checkForType:kO2PDFObjectTypeInteger value:&rotation] ||
-        rotation < INT_MIN || rotation > INT_MAX || rotation % 90 != 0)
-        [NSException raise:NSInvalidArgumentException format:@"Invalid PDF page rotation"];
+    if (!findPageObject(self, "Rotate", YES, &object)) return 0;
+    [object checkForType: kO2PDFObjectTypeInteger value: &rotation];
+    if (rotation < INT_MIN || rotation > INT_MAX) return 0;
     return (int)rotation;
 }
 
@@ -353,11 +368,13 @@ O2AffineTransform O2PDFPageGetDrawingTransform(O2PDFPageRef self, O2PDFBox box,
         pageBox.size.width <= 0 || pageBox.size.height <= 0)
         return O2AffineTransformIdentity;
 
-    // macOS uses the unrotated box if the requested angle is not a quarter turn.
-    int turns = 0;
-    if (clockwiseDegrees % 90 == 0) {
-        turns = ([self rotationAngle] / 90 % 4 + clockwiseDegrees / 90 % 4 + 8) % 4;
-    }
+    // QUIRK: the page's rotation and the requested one are added, and the
+    // unrotated box is used if the sum is not a multiple of 90 (a page at 45
+    // turns by a quarter when 45 is requested, and not at all when 90 is).
+    // Evidence: black-box observation on macOS 26.7.3 (tier 2).
+    // Test: tests/coregraphics-pdf-page-rotation.m.
+    int angle = ([self rotationAngle] % 360 + clockwiseDegrees % 360) % 360;
+    int turns = angle % 90 == 0 ? (angle / 90 + 4) % 4 : 0;
 
     O2Float sourceWidth = turns % 2 ? pageBox.size.height : pageBox.size.width;
     O2Float sourceHeight = turns % 2 ? pageBox.size.width : pageBox.size.height;

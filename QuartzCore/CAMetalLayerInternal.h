@@ -85,6 +85,10 @@ namespace IndiumKit {
 	// the colorspace and extended dynamic range setting the swapchain was last given
 	uint8_t _swapchainColorSpace; // an IndiumKit::ColorSpace
 	BOOL _swapchainExtendedDynamicRange;
+	// The time between drawables where the swapchain itself does not wait for the display, else 0, and the time
+	// from which the next may be handed out. Guarded by _drawableCondition.
+	CFTimeInterval _swapchainFrameInterval;
+	CFTimeInterval _swapchainNextFrameTime;
 	id<CAMetalLayerSurfaceProvider> _surfaceProvider;
 	CANativeSurface _nativeSurface;
 	CGRect _surfaceFrame;

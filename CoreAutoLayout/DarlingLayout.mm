@@ -69,7 +69,8 @@ namespace {
 // What a pass read from a view besides its frame and constraints, each only if the pass used it. A view whose
 // intrinsic size was invalidated has the solver give the same result when it still answers the same.
 struct ViewReads {
-    bool intrinsic = false, insets = false, firstBaseline = false, lastBaseline = false;
+    bool intrinsic = false, insets = false, margins = false, firstBaseline = false, lastBaseline = false;
+    NSEdgeInsets layoutMargins = NSEdgeInsetsMake(0, 0, 0, 0);
     NSSize intrinsicSize = NSZeroSize;
     NSEdgeInsets alignmentInsets = NSEdgeInsetsMake(0, 0, 0, 0);
     CGFloat firstBaselineOffset = 0, lastBaselineOffset = 0;
@@ -311,6 +312,12 @@ private:
                 now.bottom != read.alignmentInsets.bottom || now.right != read.alignmentInsets.right)
                 return false;
         }
+        if (read.margins) {
+            NSEdgeInsets now = [view _layoutMargins];
+            if (now.top != read.layoutMargins.top || now.left != read.layoutMargins.left ||
+                now.bottom != read.layoutMargins.bottom || now.right != read.layoutMargins.right)
+                return false;
+        }
         if (read.firstBaseline && [view _layoutFirstBaselineOffsetFromTop] != read.firstBaselineOffset)
             return false;
         if (read.lastBaseline && [view _layoutLastBaselineOffsetFromBottom] != read.lastBaselineOffset)
@@ -390,6 +397,13 @@ private:
         return rect;
     }
 
+    // The item an attribute of an item stands for in a constraint with another one.
+    static id standIn(id item, NSInteger attr, id other) {
+        if (![item respondsToSelector:@selector(_layoutItemForAttribute:inConstraintWithItem:)])
+            return item;
+        return [(LayoutView)item _layoutItemForAttribute:attr inConstraintWithItem:other];
+    }
+
     // The edges and sizes layout constraints refer to are those of the view's
     // alignment rectangle: the frame less the alignment insets. Leading and trailing are the right and
     // left edges when `rtl`.
@@ -405,6 +419,26 @@ private:
                 attr = rtl ? NSLayoutAttributeRight : NSLayoutAttributeLeft;
             else
                 attr = rtl ? NSLayoutAttributeLeft : NSLayoutAttributeRight;
+        }
+        if (attr >= DarlingLayoutAttributeLeftMargin && attr <= DarlingLayoutAttributeCenterYWithinMargins) {
+            if (attr == DarlingLayoutAttributeLeadingMargin || attr == DarlingLayoutAttributeTrailingMargin)
+                attr = ([view _layoutIsRightToLeft] == (attr == DarlingLayoutAttributeLeadingMargin))
+                        ? DarlingLayoutAttributeRightMargin : DarlingLayoutAttributeLeftMargin;
+            // A guide has no margins: its margin attributes are its edges.
+            NSEdgeInsets margins = NSEdgeInsetsMake(0, 0, 0, 0);
+            if (!isGuide && [view respondsToSelector:@selector(_layoutMargins)]) {
+                margins = [view _layoutMargins];
+                g.reads.margins = true;
+                g.reads.layoutMargins = margins;
+            }
+            switch (attr) {
+            case DarlingLayoutAttributeLeftMargin: return g.x + margins.left;
+            case DarlingLayoutAttributeRightMargin: return g.x + g.width - margins.right;
+            case DarlingLayoutAttributeTopMargin: return g.y + margins.top;
+            case DarlingLayoutAttributeBottomMargin: return g.y + g.height - margins.bottom;
+            case DarlingLayoutAttributeCenterXWithinMargins: return g.x + (g.width + margins.left - margins.right) * 0.5;
+            default: return g.y + (g.height + margins.top - margins.bottom) * 0.5;
+            }
         }
         NSEdgeInsets insets = isGuide ? NSEdgeInsetsMake(0, 0, 0, 0) : [view alignmentRectInsets];
         if (!isGuide) {
@@ -840,10 +874,13 @@ private:
             // The holding view's direction resolves both sides, so a right-to-left grid view mirrors its left-to-right
             // content (X67 item 4) while its superview's constraints on it stay left to right (x67-out:29).
             bool rtl = [holder.at(constraint) _layoutIsRightToLeft];
+            id first = [constraint _solverItem], second = [constraint secondItem];
             NSLayoutAttribute solverAttribute = [constraint _solverAttribute];
-            kiwi::Expression expression = attribute([constraint _solverItem], solverAttribute, rtl);
-            if ([constraint secondItem])
-                expression = expression - attribute([constraint secondItem], [constraint secondAttribute], rtl) * [constraint multiplier];
+            kiwi::Expression expression = attribute(standIn(first, solverAttribute, second),
+                                                    solverAttribute, rtl);
+            if (second)
+                expression = expression - attribute(standIn(second, [constraint secondAttribute], first),
+                                                    [constraint secondAttribute], rtl) * [constraint multiplier];
             // Right to left, leading and trailing are measured leftwards: leading == other.trailing + 5 is 5 to its left,
             // and trailing >= other.trailing is at or left of it.
             if (rtl && (solverAttribute == NSLayoutAttributeLeading || solverAttribute == NSLayoutAttributeTrailing))

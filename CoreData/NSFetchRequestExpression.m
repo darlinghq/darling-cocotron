@@ -18,17 +18,94 @@
 */
 
 #import <CoreData/NSFetchRequestExpression.h>
+#import <CoreData/NSFetchRequest.h>
+#import <CoreData/NSManagedObjectContext.h>
+#import <Foundation/NSArray.h>
+#import <Foundation/NSCoder.h>
+#import <Foundation/NSException.h>
+#import <Foundation/NSString.h>
+#import <Foundation/NSValue.h>
 
 @implementation NSFetchRequestExpression
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
-{
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+@synthesize requestExpression = _requestExpression;
+@synthesize contextExpression = _contextExpression;
+@synthesize countOnlyRequest = _countOnlyRequest;
+
++ (NSExpression *) expressionForFetch: (NSExpression *) fetch context: (NSExpression *) context countOnly: (BOOL) countOnly {
+    NSFetchRequestExpression *expression = [[self alloc] initWithExpressionType: NSFetchRequestExpressionType];
+
+    expression->_requestExpression = [fetch retain];
+    expression->_contextExpression = [context retain];
+    expression->_countOnlyRequest = countOnly;
+    return [expression autorelease];
 }
 
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
+- (void) dealloc {
+    [_requestExpression release];
+    [_contextExpression release];
+    [super dealloc];
+}
+
+- (id) expressionValueWithObject: (id) object context: (NSMutableDictionary *) bindings {
+    id request = [_requestExpression expressionValueWithObject: object context: bindings];
+    id context = [_contextExpression expressionValueWithObject: object context: bindings];
+
+    if (request == nil || context == nil)
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"NSFetchRequestExpression could not evaluate its request or context."];
+    if (![request isKindOfClass: [NSFetchRequest class]])
+        [NSException raise: NSInvalidArgumentException
+                    format: @"executeFetchRequest:error: %@ is not a valid NSFetchRequest.", request];
+    if (!_countOnlyRequest)
+        return [context executeFetchRequest: request error: NULL];
+    NSUInteger count = [context countForFetchRequest: request error: NULL];
+
+    return count == NSNotFound ? nil : [NSNumber numberWithUnsignedInteger: count];
+}
+
+- (NSString *) predicateFormat {
+    return [NSString stringWithFormat: @"FETCH(%@, %@, %@)", _requestExpression, _contextExpression,
+                                       _countOnlyRequest ? @"YES" : @"NO"];
+}
+
+- (BOOL) isEqual: (id) other {
+    if (![other isKindOfClass: [NSFetchRequestExpression class]])
+        return NO;
+    NSFetchRequestExpression *expression = other;
+
+    return _countOnlyRequest == expression->_countOnlyRequest
+            && [_requestExpression isEqual: expression->_requestExpression]
+            && [_contextExpression isEqual: expression->_contextExpression];
+}
+
+- (NSUInteger) hash {
+    return [_requestExpression hash] ^ [_contextExpression hash] ^ _countOnlyRequest;
+}
+
+// immutable
+- (id) copyWithZone: (NSZone *) zone {
+    return [self retain];
+}
+
++ (BOOL) supportsSecureCoding {
+    return YES;
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [super encodeWithCoder: coder];
+    [coder encodeObject: _requestExpression forKey: @"DarlingRequestExpression"];
+    [coder encodeObject: _contextExpression forKey: @"DarlingContextExpression"];
+    [coder encodeBool: _countOnlyRequest forKey: @"DarlingCountOnly"];
+}
+
+- (id) initWithCoder: (NSCoder *) coder {
+    if ((self = [super initWithCoder: coder]) != nil) {
+        _requestExpression = [[coder decodeObjectOfClass: [NSExpression class] forKey: @"DarlingRequestExpression"] retain];
+        _contextExpression = [[coder decodeObjectOfClass: [NSExpression class] forKey: @"DarlingContextExpression"] retain];
+        _countOnlyRequest = [coder decodeBoolForKey: @"DarlingCountOnly"];
+    }
+    return self;
 }
 
 @end

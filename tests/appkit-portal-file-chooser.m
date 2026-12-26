@@ -6,7 +6,7 @@
 // appkit-portal-file-chooser/ starts a private session bus with a fake portal and checks what the portal
 // was asked and what this program got. Darling only.
 //
-//   appkit-portal-file-chooser MODE [SETTING]
+//   appkit-portal-file-chooser MODE [SETTING [ANSWER]]
 //
 // Modes: open (modal, several files), single (modal, one file), folder (modal, folders only), save (modal,
 // type with an extension), sheet (begin a sheet on a window), begin (modeless with a completion handler),
@@ -14,7 +14,8 @@
 // a text field, which the portal cannot show: built-in panel), choices (an open panel whose accessory view is a
 // pop-up button with its label and a check box: the portal gets them as choices and the controls get the answers,
 // printed as "CONTROLS ..."), choices-save (a save panel whose pop-up's action changes the allowed file type),
-// delegate (a filtering delegate: built-in panel),
+// delegate (a filtering delegate: built-in panel), save-replace (modal save; a replace question is answered with
+// the button titled ANSWER and printed as "QUESTION"),
 // plain (no portal is asked for: the built-in panel).
 //
 // SETTING says where the DesktopFileChooser preference is set, in this process only (the values are removed
@@ -104,6 +105,31 @@ static NSArray *pathsOf(NSSavePanel *panel) {
     return [panel URL] != nil ? @[ [[panel URL] path] ] : @[];
 }
 
+// Presses the named button of an alert that runs modally.
+@interface Answerer : NSObject
+@end
+
+@implementation Answerer
+static BOOL press(NSView *view, NSString *title) {
+    if ([view isKindOfClass: [NSButton class]] && [[(NSButton *) view title] isEqualToString: title]) {
+        [(NSButton *) view performClick: nil];
+        return YES;
+    }
+    for (NSView *subview in [view subviews]) {
+        if (press(subview, title))
+            return YES;
+    }
+    return NO;
+}
+
++ (void) answer: (NSTimer *) timer {
+    if (press([[NSApp modalWindow] contentView], [timer userInfo])) {
+        printf("QUESTION\n");
+        [timer invalidate];
+    }
+}
+@end
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         if (argc < 2)
@@ -122,7 +148,12 @@ int main(int argc, char **argv) {
 
         NSSavePanel *panel = nil;
         Accessory *accessory = nil;
-        if (!strcmp(mode, "save") || !strcmp(mode, "choices-save")) {
+        if (!strcmp(mode, "save-replace") && argc > 3)
+            [[NSRunLoop currentRunLoop]
+                    addTimer: [NSTimer timerWithTimeInterval: 0.5 target: [Answerer class] selector: @selector(answer:)
+                                                    userInfo: [NSString stringWithUTF8String: argv[3]] repeats: YES]
+                     forMode: NSModalPanelRunLoopMode];
+        if (!strcmp(mode, "save") || !strcmp(mode, "choices-save") || !strcmp(mode, "save-replace")) {
             panel = [NSSavePanel savePanel];
             [panel setNameFieldStringValue: @"Report"];
             [panel setAllowedFileTypes: @[ @"txt" ]];

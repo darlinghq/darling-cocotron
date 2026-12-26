@@ -113,6 +113,7 @@ typedef NS_ENUM(NSInteger, NSWorkspaceAuthorizationType) {
 @property(readonly) BOOL accessibilityDisplayShouldReduceTransparency;
 @property(readonly) BOOL accessibilityDisplayShouldInvertColors;
 @property(readonly) BOOL accessibilityDisplayShouldReduceMotion;
+@property(readonly) BOOL accessibilityDisplayShouldShowToolbarButtonShapes;
 @property(readonly, getter=isVoiceOverEnabled) BOOL voiceOverEnabled;
 @property(readonly, getter=isSwitchControlEnabled) BOOL switchControlEnabled;
 
@@ -294,6 +295,7 @@ typedef NS_ENUM(NSInteger, NSWorkspaceAuthorizationType) {
                                                      error: (NSError **) error;
 - (NSArray<NSURL *> *) URLsForApplicationsToOpenURL: (NSURL *) url;
 - (NSArray<NSURL *> *) URLsForApplicationsWithBundleIdentifier: (NSString *) bundleIdentifier;
+- (nullable NSURL *) URLForApplicationToOpenContentType: (UTType *) contentType API_AVAILABLE(macos(12.0));
 - (NSImage *) iconForContentType: (UTType *) contentType;
 #if __BLOCKS__
 - (void) setDefaultApplicationAtURL: (NSURL *) applicationURL

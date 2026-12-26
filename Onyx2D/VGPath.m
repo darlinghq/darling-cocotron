@@ -28,6 +28,8 @@
 
 #import <Onyx2D/VGPath.h>
 #import <Onyx2D/VGmath.h>
+#include <limits.h>
+#include <stdint.h>
 
 static inline void RI_SWAP(O2Float *a, O2Float *b) {
     O2Float tmp = *a;
@@ -322,19 +324,20 @@ static O2Point circularLerp(O2Point t0, O2Point t1, O2Float ratio) {
     self->m_userMaxx = 0.0f;
     self->m_userMaxy = 0.0f;
     self->_vertexCount = 0;
-    self->_vertexCapacity = 2;
-    self->_vertices =
-            NSZoneMalloc(NULL, self->_vertexCapacity * sizeof(Vertex));
-    self->_segmentToVertexCapacity = 2;
-    self->_segmentToVertex = NSZoneMalloc(NULL, self->_segmentToVertexCapacity *
-                                                        sizeof(VertexIndex));
+    self->_vertexCapacity = 0;
+    self->_vertices = NULL;
+    self->_segmentToVertexCapacity = 0;
+    self->_segmentToVertex = NULL;
+    self->_tessellationScale = 0.0f;
     return self;
 }
 
 - (void) dealloc {
     [_path release];
-    NSZoneFree(NULL, self->_vertices);
-    NSZoneFree(NULL, self->_segmentToVertex);
+    if (self->_vertices != NULL)
+        NSZoneFree(NULL, self->_vertices);
+    if (self->_segmentToVertex != NULL)
+        NSZoneFree(NULL, self->_segmentToVertex);
     [super dealloc];
 }
 
@@ -383,11 +386,9 @@ static O2Float VGPathTransformScale(O2AffineTransform m) {
 // a curve of degree d stays within d(d-1)/8 * M / n^2 of the chords, where M is
 // the largest length of a second difference of its control points (Wang's
 // formula); degreeFactor is d(d-1)/8.
-static int VGPathCurveSegments(VGPath *self, O2Float degreeFactor,
-                               O2Float secondDifference)
+static int VGPathCurveSegmentsForScale(O2Float scale, O2Float degreeFactor,
+                                       O2Float secondDifference)
 {
-    O2Float scale = self->_tessellationScale;
-
     // Without the transform the size on the surface is not known.
     if (!(scale > 0))
         return VG_CURVE_MAX_SEGMENTS;
@@ -400,6 +401,48 @@ static int VGPathCurveSegments(VGPath *self, O2Float degreeFactor,
         return VG_CURVE_MAX_SEGMENTS;
 
     return MAX(1, (int) ceil(n));
+}
+
+static inline int VGPathQuadSegments(O2Float scale, O2Point p0, O2Point p1,
+                                     O2Point p2)
+{
+    O2Point d = Vector2Add(Vector2Subtract(p0, Vector2MultiplyByFloat(p1, 2)),
+                           p2);
+    return VGPathCurveSegmentsForScale(scale, (O2Float) 1 / 4,
+                                       sqrt(Vector2Dot(d, d)));
+}
+
+static inline int VGPathCubicSegments(O2Float scale, O2Point p0, O2Point p1,
+                                      O2Point p2, O2Point p3)
+{
+    O2Point d1 = Vector2Add(
+            Vector2Subtract(p0, Vector2MultiplyByFloat(p1, 2)), p2);
+    O2Point d2 = Vector2Add(
+            Vector2Subtract(p1, Vector2MultiplyByFloat(p2, 2)), p3);
+    return VGPathCurveSegmentsForScale(
+            scale, (O2Float) 3 / 4,
+            sqrt(MAX(Vector2Dot(d1, d1), Vector2Dot(d2, d2))));
+}
+
+static inline O2Point VGPathEvalQuad(O2Point p0, O2Point p1, O2Point p2,
+                                     O2Float t)
+{
+    O2Float u = 1.0f - t;
+    return Vector2Add(
+            Vector2Add(Vector2MultiplyByFloat(p0, u * u),
+                       Vector2MultiplyByFloat(p1, 2.0f * t * u)),
+            Vector2MultiplyByFloat(p2, t * t));
+}
+
+static inline O2Point VGPathEvalCubic(O2Point p0, O2Point p1, O2Point p2,
+                                      O2Point p3, O2Float t)
+{
+    O2Float u = 1.0f - t;
+    return Vector2Add(
+            Vector2Add(Vector2Add(Vector2MultiplyByFloat(p0, u * u * u),
+                                  Vector2MultiplyByFloat(p1, 3.0f * t * u * u)),
+                       Vector2MultiplyByFloat(p2, 3.0f * t * t * u)),
+            Vector2MultiplyByFloat(p3, t * t * t));
 }
 
 // Tessellates the path, if it is not yet, into as many segments as its curves
@@ -420,23 +463,149 @@ static void VGPathTessellateIfNeededForTransform(VGPath *self,
 void VGPathFill(VGPath *self, O2AffineTransform pathToSurface,
                 O2Context_builtin *context)
 {
+    if (self == NULL || self->_path == NULL)
+        return;
 
-    VGPathTessellateIfNeededForTransform(self, pathToSurface);
+    if (self->_vertexCount > 0) {
+        O2Point p0 = O2PointMake(0, 0);
+        int i;
 
-    O2Point p0 = O2PointMake(0, 0);
-    int i;
+        for (i = 0; i < self->_vertexCount; i++) {
+            O2Point p1 = O2PointApplyAffineTransform(
+                    self->_vertices[i].userPosition, pathToSurface);
 
-    for (i = 0; i < self->_vertexCount; i++) {
-        O2Point p1 = O2PointApplyAffineTransform(
-                self->_vertices[i].userPosition, pathToSurface);
+            if (!(self->_vertices[i].flags & START_SEGMENT)) {
+                // in the middle of a segment
+                O2DContextAddEdge(context, p0, p1);
+            }
 
-        if (!(self->_vertices[i].flags & START_SEGMENT)) {
-            // in the middle of a segment
-            O2DContextAddEdge(context, p0, p1);
+            p0 = p1;
+        }
+        return;
+    }
+
+    // Stream directly to the rasterizer without allocating vertex/segment
+    // tables or computing tangents and path lengths that fill never reads.
+    unsigned numberOfElements = O2PathNumberOfElements(self->_path);
+    if (numberOfElements == 0)
+        return;
+
+    const unsigned char *elements = O2PathElements(self->_path);
+    const O2Point *points = O2PathPoints(self->_path);
+    size_t coordIndex = 0;
+    O2Point s = O2PointMake(0, 0);
+    O2Point o = s;
+    O2Point ts = O2PointApplyAffineTransform(s, pathToSurface);
+    O2Point to = ts;
+    BOOL subpathHasGeometry = NO;
+    O2PathElementType prevSegment = kO2PathElementMoveToPoint;
+    BOOL hasScale = NO;
+    O2Float scale = 0.0f;
+
+    for (unsigned i = 0; i < numberOfElements; i++) {
+        O2PathElementType segment = (O2PathElementType) elements[i];
+        int coords = O2PathElementTypeToNumCoordinates(segment);
+
+        switch (segment) {
+        case kO2PathElementCloseSubpath:
+            if (subpathHasGeometry && !Vector2IsEqual(o, s))
+                O2DContextAddEdge(context, to, ts);
+            o = s;
+            to = ts;
+            subpathHasGeometry = NO;
+            break;
+
+        case kO2PathElementMoveToPoint: {
+            O2Point c = points[coordIndex];
+            if (prevSegment != kO2PathElementMoveToPoint &&
+                prevSegment != kO2PathElementCloseSubpath &&
+                subpathHasGeometry && !Vector2IsEqual(o, s))
+                O2DContextAddEdge(context, to, ts);
+            s = c;
+            o = c;
+            ts = O2PointApplyAffineTransform(c, pathToSurface);
+            to = ts;
+            subpathHasGeometry = NO;
+            break;
         }
 
-        p0 = p1;
+        case kO2PathElementAddLineToPoint: {
+            O2Point c = points[coordIndex];
+            if (!Vector2IsEqual(o, c)) {
+                O2Point tc = O2PointApplyAffineTransform(c, pathToSurface);
+                O2DContextAddEdge(context, to, tc);
+                o = c;
+                to = tc;
+                subpathHasGeometry = YES;
+            }
+            break;
+        }
+
+        case kO2PathElementAddQuadCurveToPoint: {
+            O2Point c0 = points[coordIndex];
+            O2Point c1 = points[coordIndex + 1];
+            if (!(Vector2IsEqual(o, c0) && Vector2IsEqual(o, c1))) {
+                if (!hasScale) {
+                    scale = VGPathTransformScale(pathToSurface);
+                    hasScale = YES;
+                }
+                const int segments = VGPathQuadSegments(scale, o, c0, c1);
+                O2Point prevT = to;
+                for (int k = 1; k < segments; k++) {
+                    O2Point pn = VGPathEvalQuad(
+                            o, c0, c1, (O2Float) k / (O2Float) segments);
+                    O2Point nextT =
+                            O2PointApplyAffineTransform(pn, pathToSurface);
+                    O2DContextAddEdge(context, prevT, nextT);
+                    prevT = nextT;
+                }
+                O2Point endT = O2PointApplyAffineTransform(c1, pathToSurface);
+                O2DContextAddEdge(context, prevT, endT);
+                o = c1;
+                to = endT;
+                subpathHasGeometry = YES;
+            }
+            break;
+        }
+
+        case kO2PathElementAddCurveToPoint: {
+            O2Point c0 = points[coordIndex + 0];
+            O2Point c1 = points[coordIndex + 1];
+            O2Point c2 = points[coordIndex + 2];
+            if (!(Vector2IsEqual(o, c0) && Vector2IsEqual(o, c1) &&
+                  Vector2IsEqual(o, c2))) {
+                if (!hasScale) {
+                    scale = VGPathTransformScale(pathToSurface);
+                    hasScale = YES;
+                }
+                const int segments = VGPathCubicSegments(scale, o, c0, c1, c2);
+                O2Point prevT = to;
+                for (int k = 1; k < segments; k++) {
+                    O2Point pn = VGPathEvalCubic(
+                            o, c0, c1, c2, (O2Float) k / (O2Float) segments);
+                    O2Point nextT =
+                            O2PointApplyAffineTransform(pn, pathToSurface);
+                    O2DContextAddEdge(context, prevT, nextT);
+                    prevT = nextT;
+                }
+                O2Point endT = O2PointApplyAffineTransform(c2, pathToSurface);
+                O2DContextAddEdge(context, prevT, endT);
+                o = c2;
+                to = endT;
+                subpathHasGeometry = YES;
+            }
+            break;
+        }
+        }
+
+        prevSegment = segment;
+        coordIndex += (size_t) coords;
     }
+
+    if (prevSegment != kO2PathElementMoveToPoint &&
+        prevSegment != kO2PathElementCloseSubpath && subpathHasGeometry &&
+        !Vector2IsEqual(o, s))
+        O2DContextAddEdge(context, to, ts);
 }
 
 /* Smoothly interpolates between two StrokeVertices. Positions
@@ -1298,13 +1467,18 @@ void VGPathGetPointAlong(VGPath *self, int startIndex, int numSegments,
     RI_ASSERT(startIndex + numSegments >= 0 &&
               startIndex + numSegments <= self->_numberOfElements);
 
+    if (!self->_vertexCount || self->_segmentToVertex == NULL) {
+        *p = O2PointMake(0, 0);
+        *t = O2PointMake(1, 0);
+        return;
+    }
+
     int startVertex = self->_segmentToVertex[startIndex].start;
     int endVertex = self->_segmentToVertex[startIndex + numSegments - 1].end;
 
-    if (!self->_vertexCount ||
-        (startVertex == -1 &&
-         endVertex == -1)) { // no vertices in the tessellated path. The path is
-                             // empty or consists only of zero-length segments.
+    if (startVertex == -1 &&
+        endVertex == -1) { // no vertices in the tessellated path. The path is
+                           // empty or consists only of zero-length segments.
         *p = O2PointMake(0, 0);
         *t = O2PointMake(1, 0);
         return;
@@ -1388,11 +1562,11 @@ O2Float VGPathGetLength(VGPath *self, int startIndex, int numSegments) {
     RI_ASSERT(startIndex + numSegments >= 0 &&
               startIndex + numSegments <= self->_numberOfElements);
 
+    if (!self->_vertexCount || self->_segmentToVertex == NULL)
+        return 0.0f;
+
     int startVertex = self->_segmentToVertex[startIndex].start;
     int endVertex = self->_segmentToVertex[startIndex + numSegments - 1].end;
-
-    if (!self->_vertexCount)
-        return 0.0f;
 
     O2Float startPathLength = 0.0f;
     if (startVertex >= 0) {
@@ -1458,8 +1632,8 @@ void VGPathGetPathTransformedBounds(VGPath *self,
 
 // Adds a vertex to a tessellated path.
 
-void VGPathAddVertex(VGPath *self, O2Point p, O2Point t, double pathLength,
-                     unsigned int flags)
+static BOOL VGPathAddVertex(VGPath *self, O2Point p, O2Point t,
+                            double pathLength, unsigned int flags)
 {
     RI_ASSERT(!Vector2IsZero(t));
 
@@ -1471,9 +1645,22 @@ void VGPathAddVertex(VGPath *self, O2Point p, O2Point t, double pathLength,
     v.flags = flags;
 
     if (self->_vertexCount + 1 > self->_vertexCapacity) {
-        self->_vertexCapacity *= 2;
-        self->_vertices = (Vertex *) NSZoneRealloc(
-                NULL, self->_vertices, self->_vertexCapacity * sizeof(Vertex));
+        int newCap;
+        if (self->_vertexCapacity <= 0) {
+            newCap = 16;
+        } else if (self->_vertexCapacity > INT_MAX / 2) {
+            return NO;
+        } else {
+            newCap = self->_vertexCapacity * 2;
+        }
+        if ((size_t) newCap > SIZE_MAX / sizeof(Vertex))
+            return NO;
+        Vertex *newVertices = (Vertex *) NSZoneRealloc(
+                NULL, self->_vertices, (size_t) newCap * sizeof(Vertex));
+        if (newVertices == NULL)
+            return NO;
+        self->_vertices = newVertices;
+        self->_vertexCapacity = newCap;
     }
     self->_vertices[self->_vertexCount++] = v;
 
@@ -1481,12 +1668,14 @@ void VGPathAddVertex(VGPath *self, O2Point p, O2Point t, double pathLength,
     self->m_userMiny = RI_MIN(self->m_userMiny, v.userPosition.y);
     self->m_userMaxx = RI_MAX(self->m_userMaxx, v.userPosition.x);
     self->m_userMaxy = RI_MAX(self->m_userMaxy, v.userPosition.y);
+    return YES;
 }
 
 // Adds an edge to a tessellated path.
 
-void VGPathAddEdge(VGPath *self, O2Point p0, O2Point p1, O2Point t0, O2Point t1,
-                   unsigned int startFlags, unsigned int endFlags)
+static BOOL VGPathAddEdge(VGPath *self, O2Point p0, O2Point p1, O2Point t0,
+                          O2Point t1, unsigned int startFlags,
+                          unsigned int endFlags)
 {
     double pathLength = 0.0f;
 
@@ -1497,11 +1686,12 @@ void VGPathAddEdge(VGPath *self, O2Point p0, O2Point p1, O2Point t0, O2Point t1,
         if (self->_vertexCount > 0)
             pathLength = self->_vertices[self->_vertexCount - 1].pathLength;
 
-        VGPathAddVertex(self, p0, t0, pathLength, startFlags);
+        if (!VGPathAddVertex(self, p0, t0, pathLength, startFlags))
+            return NO;
     }
 
     // other than implicit close paths (caused by a MOVE_TO) add to path length
-    if (!(endFlags & IMPLICIT_CLOSE_SUBPATH)) {
+    if (!(endFlags & IMPLICIT_CLOSE_SUBPATH) && self->_vertexCount > 0) {
         // NOTE: with extremely large coordinates the floating point path length
         // is infinite
         O2Float l = Vector2Length(Vector2Subtract(p1, p0));
@@ -1510,27 +1700,28 @@ void VGPathAddEdge(VGPath *self, O2Point p0, O2Point p1, O2Point t0, O2Point t1,
             pathLength = RI_FLOAT_MAX;
     }
 
-    VGPathAddVertex(self, p1, t1, pathLength, endFlags);
+    return VGPathAddVertex(self, p1, t1, pathLength, endFlags);
 }
 
 // Tessellates a close-path segment.
 
-void VGPathAddEndPath(VGPath *self, O2Point p0, O2Point p1,
-                      BOOL subpathHasGeometry, unsigned int flags)
+static BOOL VGPathAddEndPath(VGPath *self, O2Point p0, O2Point p1,
+                             BOOL subpathHasGeometry, unsigned int flags)
 {
     if (!subpathHasGeometry) { // single vertex
         O2Point t = O2PointMake(1.0f, 0.0f);
-        VGPathAddEdge(self, p0, p1, t, t, START_SEGMENT | START_SUBPATH,
-                      END_SEGMENT | END_SUBPATH);
-        VGPathAddEdge(self, p0, p1, Vector2Negate(t), Vector2Negate(t),
-                      IMPLICIT_CLOSE_SUBPATH | START_SEGMENT,
-                      IMPLICIT_CLOSE_SUBPATH | END_SEGMENT);
-        return;
+        if (!VGPathAddEdge(self, p0, p1, t, t, START_SEGMENT | START_SUBPATH,
+                           END_SEGMENT | END_SUBPATH))
+            return NO;
+        return VGPathAddEdge(self, p0, p1, Vector2Negate(t), Vector2Negate(t),
+                             IMPLICIT_CLOSE_SUBPATH | START_SEGMENT,
+                             IMPLICIT_CLOSE_SUBPATH | END_SEGMENT);
     }
     // the subpath contains segment commands that have generated geometry
 
     // add a close path segment to the start point of the subpath
-    RI_ASSERT(self->_vertexCount > 0);
+    if (self->_vertexCount <= 0)
+        return NO;
     self->_vertices[self->_vertexCount - 1].flags |= END_SUBPATH;
 
     O2Point t = Vector2Normalize(Vector2Subtract(p1, p0));
@@ -1541,14 +1732,14 @@ void VGPathAddEndPath(VGPath *self, O2Point p0, O2Point p1,
                                   // that proper join will be generated
     RI_ASSERT(!Vector2IsZero(t));
 
-    VGPathAddEdge(self, p0, p1, t, t, flags | START_SEGMENT,
-                  flags | END_SEGMENT);
+    return VGPathAddEdge(self, p0, p1, t, t, flags | START_SEGMENT,
+                         flags | END_SEGMENT);
 }
 
 // Tessellates a line-to segment.
 
-BOOL VGPathAddLineTo(VGPath *self, O2Point p0, O2Point p1,
-                     BOOL subpathHasGeometry)
+static BOOL VGPathAddLineTo(VGPath *self, O2Point p0, O2Point p1,
+                            BOOL subpathHasGeometry, BOOL *outOOM)
 {
     if (Vector2IsEqual(p0, p1))
         return NO; // discard zero-length segments
@@ -1560,20 +1751,23 @@ BOOL VGPathAddLineTo(VGPath *self, O2Point p0, O2Point p1,
     unsigned int startFlags = START_SEGMENT;
     if (!subpathHasGeometry)
         startFlags |= START_SUBPATH;
-    VGPathAddEdge(self, p0, p1, t, t, startFlags, END_SEGMENT);
+    if (!VGPathAddEdge(self, p0, p1, t, t, startFlags, END_SEGMENT)) {
+        *outOOM = YES;
+        return NO;
+    }
     return YES;
 }
 
 // Tessellates a quad-to segment.
 
 /*
- Given a quadratic BŽzier curve with control points (x0, y0), (x1, y1), and (x2,
- y2), an identical cubic BŽzier curve may be formed using the control points
+ Given a quadratic BÂŽzier curve with control points (x0, y0), (x1, y1), and (x2,
+ y2), an identical cubic BÂŽzier curve may be formed using the control points
  (x0, y0), (x0 + 2*x1, y0 + 2*y1)/3, (x2 + 2*x1, y2 + 2*y1)/3, (x2, y2)
   */
 
-BOOL VGPathAddQuadTo(VGPath *self, O2Point p0, O2Point p1, O2Point p2,
-                     BOOL subpathHasGeometry)
+static BOOL VGPathAddQuadTo(VGPath *self, O2Point p0, O2Point p1, O2Point p2,
+                            BOOL subpathHasGeometry, BOOL *outOOM)
 {
     if (Vector2IsEqual(p0, p1) && Vector2IsEqual(p0, p2)) {
         RI_ASSERT(Vector2IsEqual(p1, p2));
@@ -1595,21 +1789,15 @@ BOOL VGPathAddQuadTo(VGPath *self, O2Point p0, O2Point p1, O2Point p2,
     if (!subpathHasGeometry)
         startFlags |= START_SUBPATH;
 
-    O2Point d = Vector2Add(Vector2Subtract(p0, Vector2MultiplyByFloat(p1, 2)),
-                           p2);
     const int segments =
-            VGPathCurveSegments(self, (O2Float) 1 / 4, sqrt(Vector2Dot(d, d)));
+            VGPathQuadSegments(self->_tessellationScale, p0, p1, p2);
     O2Point pp = p0;
     O2Point tp = incomingTangent;
     unsigned int prevFlags = startFlags;
     int i;
     for (i = 1; i < segments; i++) {
         O2Float t = (O2Float) i / (O2Float) segments;
-        O2Float u = 1.0f - t;
-        O2Point pn =
-                Vector2Add(Vector2Add(Vector2MultiplyByFloat(p0, u * u),
-                                      Vector2MultiplyByFloat(p1, 2.0f * t * u)),
-                           Vector2MultiplyByFloat(p2, t * t));
+        O2Point pn = VGPathEvalQuad(p0, p1, p2, t);
         O2Point tn = Vector2Add(
                 Vector2Add(Vector2MultiplyByFloat(p0, (-1.0f + t)),
                            Vector2MultiplyByFloat(p1, (1.0f - 2.0f * t))),
@@ -1618,13 +1806,20 @@ BOOL VGPathAddQuadTo(VGPath *self, O2Point p0, O2Point p1, O2Point p2,
         if (Vector2IsZero(tn))
             tn = tp;
 
-        VGPathAddEdge(self, pp, pn, tp, tn, prevFlags, 0);
+        if (!VGPathAddEdge(self, pp, pn, tp, tn, prevFlags, 0)) {
+            *outOOM = YES;
+            return NO;
+        }
 
         pp = pn;
         tp = tn;
         prevFlags = 0;
     }
-    VGPathAddEdge(self, pp, p2, tp, outgoingTangent, prevFlags, END_SEGMENT);
+    if (!VGPathAddEdge(self, pp, p2, tp, outgoingTangent, prevFlags,
+                       END_SEGMENT)) {
+        *outOOM = YES;
+        return NO;
+    }
     return YES;
 }
 
@@ -1669,8 +1864,8 @@ static void bezier(VGPath *self,double x1,double y1,double x2, double y2,double 
 }
 #endif
 
-BOOL VGPathAddCubicTo(VGPath *self, O2Point p0, O2Point p1, O2Point p2,
-                      O2Point p3, BOOL subpathHasGeometry)
+static BOOL VGPathAddCubicTo(VGPath *self, O2Point p0, O2Point p1, O2Point p2,
+                             O2Point p3, BOOL subpathHasGeometry, BOOL *outOOM)
 {
     if (Vector2IsEqual(p0, p1) && Vector2IsEqual(p0, p2) &&
         Vector2IsEqual(p0, p3)) {
@@ -1709,26 +1904,15 @@ BOOL VGPathAddCubicTo(VGPath *self, O2Point p0, O2Point p1, O2Point p2,
     bezier(self,p0.x,p0.y,p1.x,p1.y,p2.x,p2.y,p3.x,p3.y,&prevFlags,&pp,&tp);
 	VGPathAddEdge(self,pp, p3, tp, outgoingTangent, prevFlags, END_SEGMENT);
 #else
-    O2Point d1 = Vector2Add(
-            Vector2Subtract(p0, Vector2MultiplyByFloat(p1, 2)), p2);
-    O2Point d2 = Vector2Add(
-            Vector2Subtract(p1, Vector2MultiplyByFloat(p2, 2)), p3);
-    const int segments = VGPathCurveSegments(
-            self, (O2Float) 3 / 4,
-            sqrt(MAX(Vector2Dot(d1, d1), Vector2Dot(d2, d2))));
+    const int segments =
+            VGPathCubicSegments(self->_tessellationScale, p0, p1, p2, p3);
     O2Point pp = p0;
     O2Point tp = incomingTangent;
     unsigned int prevFlags = startFlags;
     int i;
     for (i = 1; i < segments; i++) {
         O2Float t = (O2Float) i / (O2Float) segments;
-        O2Float u = 1.0f - t;
-        O2Point pn = Vector2Add(
-                Vector2Add(Vector2Add(Vector2MultiplyByFloat(p0, u * u * u),
-                                      Vector2MultiplyByFloat(p1,
-                                                             3.0f * t * u * u)),
-                           Vector2MultiplyByFloat(p2, 3.0f * t * t * u)),
-                Vector2MultiplyByFloat(p3, t * t * t));
+        O2Point pn = VGPathEvalCubic(p0, p1, p2, p3, t);
         O2Point tn = Vector2Add(
                 Vector2Add(
                         Vector2Add(Vector2MultiplyByFloat(
@@ -1741,13 +1925,20 @@ BOOL VGPathAddCubicTo(VGPath *self, O2Point p0, O2Point p1, O2Point p2,
         if (Vector2IsZero(tn))
             tn = tp;
 
-        VGPathAddEdge(self, pp, pn, tp, tn, prevFlags, 0);
+        if (!VGPathAddEdge(self, pp, pn, tp, tn, prevFlags, 0)) {
+            *outOOM = YES;
+            return NO;
+        }
 
         pp = pn;
         tp = tn;
         prevFlags = 0;
     }
-    VGPathAddEdge(self, pp, p3, tp, outgoingTangent, prevFlags, END_SEGMENT);
+    if (!VGPathAddEdge(self, pp, p3, tp, outgoingTangent, prevFlags,
+                       END_SEGMENT)) {
+        *outOOM = YES;
+        return NO;
+    }
 #endif
     return YES;
 }
@@ -1762,7 +1953,7 @@ BOOL VGPathAddCubicTo(VGPath *self, O2Point p0, O2Point p1, O2Point p2,
                 implicit and explicit close subpath segments. */
 
 void VGPathTessellateIfNeeded(VGPath *self) {
-    if (self->_vertexCount > 0)
+    if (self == NULL || self->_path == NULL || self->_vertexCount > 0)
         return; // already tessellated
 
     self->m_userMinx = RI_FLOAT_MAX;
@@ -1770,11 +1961,32 @@ void VGPathTessellateIfNeeded(VGPath *self) {
     self->m_userMaxx = -RI_FLOAT_MAX;
     self->m_userMaxy = -RI_FLOAT_MAX; {
         unsigned numberOfElements = O2PathNumberOfElements(self->_path);
-        if (self->_segmentToVertexCapacity < numberOfElements) {
-            self->_segmentToVertexCapacity = numberOfElements;
-            self->_segmentToVertex = NSZoneRealloc(
+        if (numberOfElements == 0 || numberOfElements > (unsigned) INT_MAX)
+            return;
+        if (self->_segmentToVertexCapacity < (int) numberOfElements) {
+            if ((size_t) numberOfElements > SIZE_MAX / sizeof(VertexIndex))
+                return;
+            VertexIndex *newSegs = NSZoneRealloc(
                     NULL, self->_segmentToVertex,
-                    self->_segmentToVertexCapacity * sizeof(VertexIndex));
+                    (size_t) numberOfElements * sizeof(VertexIndex));
+            if (newSegs == NULL)
+                return;
+            self->_segmentToVertex = newSegs;
+            self->_segmentToVertexCapacity = (int) numberOfElements;
+        }
+        int initialCap = (numberOfElements > 8 &&
+                          numberOfElements <= (unsigned) (INT_MAX / 2))
+                ? (int) (numberOfElements * 2)
+                : 16;
+        if (self->_vertexCapacity < initialCap) {
+            if ((size_t) initialCap > SIZE_MAX / sizeof(Vertex))
+                return;
+            Vertex *newVerts = (Vertex *) NSZoneRealloc(
+                    NULL, self->_vertices, (size_t) initialCap * sizeof(Vertex));
+            if (newVerts == NULL)
+                return;
+            self->_vertices = newVerts;
+            self->_vertexCapacity = initialCap;
         }
 
         int coordIndex = 0;
@@ -1793,6 +2005,7 @@ void VGPathTessellateIfNeeded(VGPath *self) {
         o = O2PointMake(0, 0);
         p = O2PointMake(0, 0);
         BOOL subpathHasGeometry = NO;
+        BOOL oom = NO;
         O2PathElementType prevSegment = kO2PathElementMoveToPoint;
         int i;
         const unsigned char *elements = O2PathElements(self->_path);
@@ -1806,7 +2019,9 @@ void VGPathTessellateIfNeeded(VGPath *self) {
             switch (segment) {
             case kO2PathElementCloseSubpath: {
                 RI_ASSERT(coords == 0);
-                VGPathAddEndPath(self, o, s, subpathHasGeometry, CLOSE_SUBPATH);
+                if (!VGPathAddEndPath(self, o, s, subpathHasGeometry,
+                                      CLOSE_SUBPATH))
+                    oom = YES;
                 p = s;
                 o = s;
                 subpathHasGeometry = NO;
@@ -1817,9 +2032,11 @@ void VGPathTessellateIfNeeded(VGPath *self) {
                 RI_ASSERT(coords == 1);
                 O2Point c = points[coordIndex];
                 if (prevSegment != kO2PathElementMoveToPoint &&
-                    prevSegment != kO2PathElementCloseSubpath)
-                    VGPathAddEndPath(self, o, s, subpathHasGeometry,
-                                     IMPLICIT_CLOSE_SUBPATH);
+                    prevSegment != kO2PathElementCloseSubpath) {
+                    if (!VGPathAddEndPath(self, o, s, subpathHasGeometry,
+                                          IMPLICIT_CLOSE_SUBPATH))
+                        oom = YES;
+                }
                 s = c;
                 p = c;
                 o = c;
@@ -1830,7 +2047,7 @@ void VGPathTessellateIfNeeded(VGPath *self) {
             case kO2PathElementAddLineToPoint: {
                 RI_ASSERT(coords == 1);
                 O2Point c = points[coordIndex];
-                if (VGPathAddLineTo(self, o, c, subpathHasGeometry))
+                if (VGPathAddLineTo(self, o, c, subpathHasGeometry, &oom))
                     subpathHasGeometry = YES;
                 p = c;
                 o = c;
@@ -1841,7 +2058,7 @@ void VGPathTessellateIfNeeded(VGPath *self) {
                 RI_ASSERT(coords == 2);
                 O2Point c0 = points[coordIndex];
                 O2Point c1 = points[coordIndex + 1];
-                if (VGPathAddQuadTo(self, o, c0, c1, subpathHasGeometry))
+                if (VGPathAddQuadTo(self, o, c0, c1, subpathHasGeometry, &oom))
                     subpathHasGeometry = YES;
                 p = c0;
                 o = c1;
@@ -1853,12 +2070,18 @@ void VGPathTessellateIfNeeded(VGPath *self) {
                 O2Point c0 = points[coordIndex + 0];
                 O2Point c1 = points[coordIndex + 1];
                 O2Point c2 = points[coordIndex + 2];
-                if (VGPathAddCubicTo(self, o, c0, c1, c2, subpathHasGeometry))
+                if (VGPathAddCubicTo(self, o, c0, c1, c2, subpathHasGeometry,
+                                     &oom))
                     subpathHasGeometry = YES;
                 p = c1;
                 o = c2;
                 break;
             }
+            }
+
+            if (oom) {
+                self->_vertexCount = 0;
+                return;
             }
 
             if (self->_vertexCount >
@@ -1879,9 +2102,13 @@ void VGPathTessellateIfNeeded(VGPath *self) {
         // and included in path bounds. The geometry won't be included in the
         // pointAlongPath query.
         if (prevSegment != kO2PathElementMoveToPoint &&
-            prevSegment != kO2PathElementCloseSubpath)
-            VGPathAddEndPath(self, o, s, subpathHasGeometry,
-                             IMPLICIT_CLOSE_SUBPATH);
+            prevSegment != kO2PathElementCloseSubpath) {
+            if (!VGPathAddEndPath(self, o, s, subpathHasGeometry,
+                                  IMPLICIT_CLOSE_SUBPATH)) {
+                self->_vertexCount = 0;
+                return;
+            }
+        }
 
 #if 0  // DEBUG \
        // check that the flags are correct

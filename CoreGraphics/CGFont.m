@@ -131,6 +131,56 @@ bool CGFontGetGlyphBBoxes(CGFontRef self, const CGGlyph *glyphs, size_t count, C
     return result;
 }
 
+static O2Font_freetype *variableFont(CGFontRef font);
+
+// Private: not declared in Apple's public headers, so not in the CGFont Reference.
+//
+// QUIRK: CGFontGetGlyphsForUnichars(font, characters, glyphs, count) gives the glyph of each UTF-16 code unit of
+// characters, and writes exactly count glyphs (no more, and none past them). It gives 0 where the font has no glyph
+// for the character; a surrogate is a code unit of its own, so a character beyond the Basic Multilingual Plane gets
+// 0 for both halves. With a NULL font every glyph is set to 0. It returns nothing. The glyphs are those that
+// CTFontGetGlyphsForCharacters gives. Undocumented. Evidence: black-box observation on macOS 15.8.3 (Intel) with
+// Helvetica, Menlo and Times New Roman by a contributor (tier 2), reported on
+// https://github.com/darlinghq/darling-cocotron/pull/2063; macOS 26 and Apple silicon were not measured. The
+// Cairo Quartz font backend looks the function up by name and will not make a font without it.
+// Test: coregraphics-font-private-glyph-calls.c
+void CGFontGetGlyphsForUnichars(CGFontRef self, const UniChar *characters, CGGlyph *glyphs, size_t count) {
+    if (glyphs == NULL)
+        return;
+    for (size_t i = 0; i < count; i++)
+        glyphs[i] = 0;
+    O2Font_freetype *font = variableFont(self);
+    if (font == nil || characters == NULL)
+        return;
+    // The const is cast away only because the font's lookup method takes a non-const pointer; it only reads.
+    [font getGlyphs: glyphs forCodePoints: (uint16_t *) characters length: (NSInteger) count];
+}
+
+// QUIRK: CGFontGetGlyphPath(font, textTransform, unknown, glyph) gives the outline of a glyph as a new path that the
+// caller owns (retain count 1), the em square being one unit long, with textTransform applied after that (NULL
+// for the identity). A glyph without an outline (a space) and a glyph number that the font does not have (65535)
+// give an empty path, not NULL; a NULL font gives NULL. The int argument: only 0 was observed to work, 1, 2 and -1
+// crashed with all three fonts; what it means is not known, and it is ignored here. Undocumented. Evidence:
+// black-box observation on macOS 15.8.3 (Intel) with Helvetica, Menlo and Times New Roman by a contributor
+// (tier 2), reported on https://github.com/darlinghq/darling-cocotron/pull/2063; macOS 26 and Apple silicon were
+// not measured. The Cairo Quartz font backend looks the function up by name.
+// Test: coregraphics-font-private-glyph-calls.c
+CGPathRef CGFontGetGlyphPath(CGFontRef self, const CGAffineTransform *textTransform, int unknown, CGGlyph glyph) {
+    O2Font_freetype *font = variableFont(self);
+    int unitsPerEm = self != NULL ? CGFontGetUnitsPerEm(self) : 0;
+    if (font == nil || unitsPerEm <= 0)
+        return NULL;
+
+    CGPathRef path = NULL;
+    if (glyph < CGFontGetNumberOfGlyphs(self)) {
+        CGAffineTransform matrix = CGAffineTransformMakeScale(1.0 / unitsPerEm, 1.0 / unitsPerEm);
+        if (textTransform != NULL)
+            matrix = CGAffineTransformConcat(matrix, *textTransform);
+        path = (CGPathRef) [font createOutlinePathForGlyph: glyph transform: (const O2AffineTransform *) &matrix];
+    }
+    return path != NULL ? path : (CGPathRef) CGPathCreateMutable();
+}
+
 CGGlyph CGFontGetGlyphWithGlyphName(CGFontRef self, CFStringRef name) {
     return O2FontGetGlyphWithGlyphName((O2FontRef)self, name);
 }

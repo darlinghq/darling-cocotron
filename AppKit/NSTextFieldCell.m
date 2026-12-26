@@ -155,6 +155,12 @@ NS_EXTRA_SYNTHESIZE_COPY(NSTextFieldCell, allowedInputSourceLocales, _allowedInp
     return [self initTextCell: @""];
 }
 
+// Stored only: the field editor has no marked-text notification to gate.
+// Not archived (Apple's keyed archive has no key for it).
+- (void) setWantsNotificationForMarkedText: (BOOL) flag {
+    NS_EXTRA(NSTextFieldCell, self)->_wantsNotificationForMarkedText = flag;
+}
+
 - (void) dealloc {
     [_backgroundColor release];
     [_textColor release];
@@ -245,13 +251,24 @@ NS_EXTRA_SYNTHESIZE_COPY(NSTextFieldCell, allowedInputSourceLocales, _allowedInp
 }
 
 // titleRectForBounds is not used for generating the value rect in a text field
+//
+// QUIRK: the interior of a square bezel starts 2 points in from the frame and is 4 points narrower and
+// 5 lower than it (4 lower with the 9 point font of the mini size), so that a field of its natural height
+// (21, 19 and 15 points at the regular, small and mini sizes) holds a whole line; inside a line border it
+// is 1 point in on each side. Not documented. Evidence: black-box observation of -drawingRectForBounds:
+// on macOS 10.14.4 (tier 2) for fonts of 8 to 24 points in frames 10 to 34 points high. Only a 13 point
+// font in a frame 21 points high gives one point more there. macOS 26 has other values.
+// Test: appkit-textfield-cell-interior.m
 - (NSRect) _valueRectForBounds: (NSRect) rect {
     if ([self isBezeled]) {
 
         switch ([self bezelStyle]) {
         default:
         case NSTextFieldSquareBezel:
-            rect = NSInsetRect(rect, 3, 3);
+            rect.origin.x += 2;
+            rect.origin.y += 2;
+            rect.size.width -= 4;
+            rect.size.height -= [[self font] pointSize] == 9 ? 4 : 5;
             break;
 
         case NSTextFieldRoundedBezel:;
@@ -260,7 +277,7 @@ NS_EXTRA_SYNTHESIZE_COPY(NSTextFieldCell, allowedInputSourceLocales, _allowedInp
             break;
         }
     } else if ([self isBordered])
-        rect = NSInsetRect(rect, 2, 2);
+        rect = NSInsetRect(rect, 1, 1);
     else
         rect = NSInsetRect(rect, 2, 0);
 
@@ -609,7 +626,8 @@ static BOOL drawsOpaqueBackground(NSTextFieldCell *cell) {
 }
 
 - (void) drawWithFrame: (NSRect) frame inView: (NSView *) control {
-    NSRect backRect = [self _valueRectForBounds: frame];
+    // What the background fills inside the border.
+    NSRect backRect = frame;
 
     _controlView = control;
 
@@ -618,7 +636,7 @@ static BOOL drawsOpaqueBackground(NSTextFieldCell *cell) {
         default:
         case NSTextFieldSquareBezel:
             [self _drawSquareBezelInRect: frame inView: control];
-            backRect = NSInsetRect(backRect, -1, -1);
+            backRect = NSInsetRect(frame, 2, 2);
             break;
 
         case NSTextFieldRoundedBezel:
@@ -636,7 +654,9 @@ static BOOL drawsOpaqueBackground(NSTextFieldCell *cell) {
             [[control graphicsStyle] drawTextFieldBorderInRect: frame
                                                 bezeledNotLine: NO
                                                        enabled: [self isEnabled]];
-            backRect = NSInsetRect(backRect, -1, -1);
+            backRect = NSInsetRect(frame, 1, 1);
+        } else {
+            backRect = [self _valueRectForBounds: frame];
         }
     }
 

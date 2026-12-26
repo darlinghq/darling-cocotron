@@ -780,9 +780,12 @@ NSAppearance *_NSMenuDrawingAppearance(NSMenu *menu) {
 }
 
 - (void) setTitle: (NSString *) title {
+    if (title == _title || [title isEqualToString: _title])
+        return;
     title = [title copy];
     [_title release];
     _title = title;
+    [[NSNotificationCenter defaultCenter] postNotificationName: _NSMenuDidChangeTitleNotification object: self];
 }
 
 - (void) setAutoenablesItems: (BOOL) flag {
@@ -1209,6 +1212,7 @@ static NSMenuItem *shownItemOfGroup(NSArray *group, NSEventModifierFlags flags) 
 NSString *const _NSMenuDidCloseNotification = @"NSMenuDidCloseNotification";
 NSString *const _NSMenuItemSelectedNotification = @"NSMenuItemSelectedNotification";
 NSString *const _NSMenuWillOpenNotification = @"NSMenuWillOpenNotification";
+NSString *const _NSMenuDidChangeTitleNotification = @"_NSMenuDidChangeTitleNotification";
 NSString *const NSRecentDocumentsMenuName = @"NSRecentDocumentsMenu";
 NSString *const NSRevertDocumentMenuName = @"NSRevertDocumentMenuName";
 NSString *const NSServicesMenuName = @"NSServicesMenu";

@@ -19,6 +19,7 @@
 
 #import "CGDisplayGeometry.h"
 #import "CGDisplayReconfiguration.h"
+#include "CGDisplayUUID.h"
 #import <CoreGraphics/CGSConnection.h>
 #import <CoreGraphics/CGSDisplaySPI.h>
 #import <CoreGraphics/CGSPointerController.h>
@@ -31,6 +32,7 @@
 #import <IOKit/graphics/IOGraphicsTypes.h>
 #include <dlfcn.h>
 #include <elfcalls.h>
+#include <limits.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -179,6 +181,7 @@ static NSArray<CGSScreen *> *activeScreens(BOOL *connected) {
     [screen setBounds: CGRectMake(0, 0, size.width, size.height)];
     [screen setBackingScale: 1];
     [screen setName: [real name]];
+    [screen setConnectorName: [real connectorName]];
     [screen setColorInfo: [real colorInfo]];
     [screen setEdid: [real edid]];
     [screen setModes: [NSArray arrayWithObject: mode]];
@@ -356,11 +359,32 @@ CGError _CGSDisplayGetLogicalOrigin(CGDirectDisplayID display, CGPoint *origin) 
     return kCGErrorSuccess;
 }
 
+// The place of a screen of the given size at the middle of the screen window's content, in the window system's global
+// space, or NO when there is no screen window. The other windows of the process stay windows of the window system, which
+// the process places in the screen's coordinates; this is where its screen is for them: what it centres on its screen is
+// centred on the screen window, and at scale 1 the screen's coordinates are those of the window's content.
+static BOOL copyScreenWindowPlace(CGDirectDisplayID *display, CGSize *size, CGPoint *where) {
+    CGDirectDisplayID screen;
+    CGSize screenSize;
+    CGSWindow *window = copyScreenWindow(&screen, &screenSize);
+    CGRect frame;
+    BOOL known = window != nil && [window getRect: &frame] == kCGSErrorSuccess;
+    [window release];
+    if (!known)
+        return NO;
+    *display = screen;
+    *size = screenSize;
+    *where = CGPointMake(floor(CGRectGetMidX(frame) - screenSize.width / 2), floor(CGRectGetMidY(frame) - screenSize.height / 2));
+    return YES;
+}
+
 CGError _CGSDisplayGetLogicalFrameOffset(CGDirectDisplayID display, CGPoint *offset) {
     CGDirectDisplayID logical;
     CGSize size;
     CGPoint where;
-    if (!copyLogicalScreen(&logical, &size, &where) || logical != display)
+    if (!copyScreenWindowPlace(&logical, &size, &where) && !copyLogicalScreen(&logical, &size, &where))
+        return kCGErrorNoneAvailable;
+    if (logical != display)
         return kCGErrorNoneAvailable;
     BOOL connected;
     NSArray<CGSScreen *> *screens = windowSystemScreens(&connected);
@@ -847,16 +871,84 @@ CFDictionaryRef _CGSDisplayCopyColorInfo(CGDirectDisplayID display) {
     return (CFDictionaryRef) [[screen colorInfo] retain];
 }
 
-static NSData *edidForDisplay(CGDirectDisplayID displayId) {
-    CGSScreen *screen = screenForDisplayID(activeScreens(NULL), displayId);
-    if (!screen)
-        return nil;
-
+static NSData *screenEDID(CGSScreen *screen) {
     NSData *edid = [screen edid];
     if (edid && [edid length] >= 16)
         return edid;
 
     return nil;
+}
+
+static NSData *edidForDisplay(CGDirectDisplayID displayId) {
+    return screenEDID(screenForDisplayID(activeScreens(NULL), displayId));
+}
+
+// The numbers of an EDID block (VESA E-EDID): the manufacturer ID is big-endian, the product code and the serial
+// number are little-endian.
+static uint32_t edidSerialNumber(NSData *edid) {
+    return CFSwapInt32LittleToHost(*(const uint32_t *) ((const uint8_t *) [edid bytes] + 12));
+}
+
+static uint32_t edidModelNumber(NSData *edid) {
+    return CFSwapInt16LittleToHost(*(const uint16_t *) ((const uint8_t *) [edid bytes] + 10));
+}
+
+static uint32_t edidVendorNumber(NSData *edid) {
+    return CFSwapInt16BigToHost(*(const uint16_t *) ((const uint8_t *) [edid bytes] + 8));
+}
+
+// The UUIDs are those of the window system's displays: a screen window or logical screen stands on one of them and
+// keeps its ID, and every monitor stays one to tell apart from.
+static NSData *displayUUIDBytes(NSArray<CGSScreen *> *screens, NSUInteger index) {
+    NSUInteger count = [screens count];
+    NSMutableData *storage = [NSMutableData dataWithLength: count * sizeof(CGDisplayIdentity)];
+    CGDisplayIdentity *identities = [storage mutableBytes];
+
+    for (NSUInteger i = 0; i < count; i++) {
+        CGSScreen *screen = [screens objectAtIndex: i];
+        NSData *edid = screenEDID(screen);
+        identities[i].hasEDID = edid != nil;
+        if (edid != nil) {
+            identities[i].vendor = edidVendorNumber(edid);
+            identities[i].model = edidModelNumber(edid);
+            identities[i].serial = edidSerialNumber(edid);
+        }
+        identities[i].connector = [[screen connectorName] UTF8String];
+        identities[i].unit = CGDisplayUnitNumber([screen displayID]);
+    }
+
+    uint8_t bytes[16];
+    CGDisplayIdentityUUIDBytes(identities, count, index, bytes);
+    return [NSData dataWithBytes: bytes length: sizeof bytes];
+}
+
+static CFUUIDRef createUUID(NSData *data) {
+    CFUUIDBytes bytes;
+    memcpy(&bytes, [data bytes], sizeof bytes);
+    return CFUUIDCreateFromUUIDBytes(kCFAllocatorDefault, bytes);
+}
+
+CFUUIDRef _CGSDisplayCopyUUID(CGDirectDisplayID display) {
+    NSArray<CGSScreen *> *screens = windowSystemScreens(NULL);
+
+    for (NSUInteger i = 0; i < [screens count]; i++) {
+        if ([[screens objectAtIndex: i] displayID] == display)
+            return createUUID(displayUUIDBytes(screens, i));
+    }
+    return NULL;
+}
+
+CGDirectDisplayID _CGSDisplayForUUID(CFUUIDRef uuid) {
+    if (uuid == NULL)
+        return kCGNullDirectDisplay;
+    CFUUIDBytes wanted = CFUUIDGetUUIDBytes(uuid);
+    NSArray<CGSScreen *> *screens = windowSystemScreens(NULL);
+
+    for (NSUInteger i = 0; i < [screens count]; i++) {
+        if (memcmp([displayUUIDBytes(screens, i) bytes], &wanted, sizeof wanted) == 0)
+            return [[screens objectAtIndex: i] displayID];
+    }
+    return kCGNullDirectDisplay;
 }
 
 // EDID 1.x, first 18-byte descriptor at offset 54. Returns the image size in mm
@@ -912,7 +1004,7 @@ uint32_t CGDisplaySerialNumber(CGDirectDisplayID displayId) {
     if (!edid)
         return displayId;
 
-    return CFSwapInt32LittleToHost(*(uint32_t *) (&[edid bytes][12]));
+    return edidSerialNumber(edid);
 }
 
 uint32_t CGDisplayModelNumber(CGDirectDisplayID displayId) {
@@ -920,7 +1012,7 @@ uint32_t CGDisplayModelNumber(CGDirectDisplayID displayId) {
     if (!edid)
         return kDisplayProductIDGeneric;
 
-    return CFSwapInt16LittleToHost(*(uint16_t *) (&[edid bytes][10]));
+    return edidModelNumber(edid);
 }
 
 uint32_t CGDisplayVendorNumber(CGDirectDisplayID displayId) {
@@ -928,7 +1020,7 @@ uint32_t CGDisplayVendorNumber(CGDirectDisplayID displayId) {
     if (!edid)
         return kDisplayVendorIDUnknown;
 
-    return CFSwapInt16BigToHost(*(uint16_t *) (&[edid bytes][8]));
+    return edidVendorNumber(edid);
 }
 
 io_service_t CGDisplayIOServicePort(CGDirectDisplayID displayID) {
@@ -2007,47 +2099,6 @@ static NSDictionary *modeWithFramebufferDepth(CGDirectDisplayID display, NSDicti
 
 static void presentFramebuffer(CFRunLoopTimerRef timer, void *info);
 
-static void releaseImageBytes(void *info, const void *data, size_t size) {
-    free((void *) data);
-}
-
-// The part of the backing (BGRA rows `width` pixels wide) in `rect`, as an image of its own, each pixel a square of scale by
-// scale pixels (nearest neighbour).
-static CGImageRef framebufferCreateImage(const uint8_t *backing, size_t width, CGRect rect, unsigned scale) {
-    size_t w = (size_t) rect.size.width, h = (size_t) rect.size.height, x = (size_t) rect.origin.x, y = (size_t) rect.origin.y;
-    size_t sw = w * scale, sh = h * scale;
-    uint8_t *bytes = malloc(sw * 4 * sh);
-    if (bytes == NULL)
-        return NULL;
-    for (size_t row = 0; row < h; row++) {
-        const uint32_t *from = (const uint32_t *) (backing + ((y + row) * width + x) * 4);
-        uint32_t *to = (uint32_t *) (bytes + row * scale * sw * 4);
-        if (scale == 1) {
-            memcpy(to, from, w * 4);
-            continue;
-        }
-        for (size_t col = 0; col < w; col++)
-            for (unsigned k = 0; k < scale; k++)
-                to[col * scale + k] = from[col];
-        for (unsigned k = 1; k < scale; k++)
-            memcpy(to + k * sw, to, sw * 4);
-    }
-    w = sw;
-    h = sh;
-    CGDataProviderRef provider = CGDataProviderCreateWithData(NULL, bytes, w * 4 * h, releaseImageBytes);
-    if (provider == NULL) {
-        free(bytes);
-        return NULL;
-    }
-    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    CGImageRef image = CGImageCreate(w, h, 8, 32, w * 4, space, kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst,
-                                     provider, NULL, false, kCGRenderingIntentDefault);
-    CGColorSpaceRelease(space);
-    CGDataProviderRelease(provider);
-    return image;
-}
-
-
 // With the lock held: a count that changes when the block was written into since it was last asked, whatever made the write
 // (the program, the layers above, a host library), so that one who compared the block need not compare it again while the
 // count is the same. 0 when the system cannot tell (memory_written of elfcalls.h), and the block has to be compared.
@@ -2766,27 +2817,35 @@ static BOOL presentFramebufferPass(CGDirectDisplayID display) {
     unsigned scale = 1;
     CGSWindow *screenWindow = copyScreenWindowScaled(NULL, NULL, &scale);
     if (screenWindow != nil) {
-        // The screen in a window (see _CGSDisplaySetScreenWindow) is one retained surface, so give the window a complete image.
-        // A window-system backend may not preserve pixels outside a partial update while the pointer is grabbed for tracking.
+        // The screen in a window (see _CGSDisplaySetScreenWindow) is one retained surface: only what changed is copied into the
+        // window's contents, and the window is presented as a whole, because a window-system backend may not preserve pixels
+        // outside a partial update while the pointer is grabbed for tracking.
         // The framebuffer's own window is not used.
         CGSWindow *own = entry->window;
         entry->window = nil;
         entry->windowShown = NO;
-        CGImageRef image = NULL;
-        if (bottom > top && right > left)
-            image = framebufferCreateImage(backing, width, CGRectMake(0, 0, width, height), scale);
+        NSMutableData *pixels = bottom > top && right > left ? [entry->backing retain] : nil;
         pthread_mutex_unlock(&gFramebufferLock);
         if (own != nil) {
             [own orderWindow: kCGSOrderOut relativeTo: nil];
             [own release];
         }
-        if (image != NULL) {
-            [screenWindow drawImage: image atPoint: CGPointZero];
-            CGImageRelease(image);
+        if (pixels != nil && [screenWindow drawPixels: [pixels bytes]
+                                                width: width
+                                               height: height
+                                                scale: scale
+                                              changed: CGRectMake(left, top, right - left, bottom - top)] != kCGErrorSuccess) {
+            // Not drawn: the next pass gives the window all of it
+            pthread_mutex_lock(&gFramebufferLock);
+            entry = framebufferEntry(display, NO);
+            if (entry != NULL)
+                entry->repaint = YES;
+            pthread_mutex_unlock(&gFramebufferLock);
         }
+        [pixels release];
         [screenWindow release];
         [pool release];
-        return image != NULL;
+        return pixels != nil;
     }
     CGSWindow *window = entry->window;
     // A 1-bit block that nothing was drawn in is a white screen, which is shown (a program that sets the 1-bit screen expects the
@@ -3129,6 +3188,21 @@ CGError CGSGetCurrentDisplayMode(CGDirectDisplayID display, int *mode) {
     if (current < 0)
         return kCGErrorIllegalArgument;
     *mode = (int) current;
+    return kCGErrorSuccess;
+}
+
+// Count of backend display modes for `display`, matching the 0..count-1 index range
+// accepted by CGSGetCurrentDisplayMode and CGSGetDisplayModeDescriptionOfLength.
+// GUESS: an unknown display returns kCGErrorIllegalArgument (matching CGSGetCurrentDisplayMode).
+// Test: tests/coregraphics-cgs-display-modes-count.c
+CGError CGSGetNumberOfDisplayModes(CGDirectDisplayID display, int *count) {
+    CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
+
+    if (screen == nil || count == NULL)
+        return kCGErrorIllegalArgument;
+    NSArray *modes = [screen modes];
+    NSUInteger n = [modes count];
+    *count = (n > (NSUInteger) INT_MAX) ? INT_MAX : (int) n;
     return kCGErrorSuccess;
 }
 

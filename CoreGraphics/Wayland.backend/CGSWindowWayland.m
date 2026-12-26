@@ -27,6 +27,7 @@
 #import "WaylandToplevelRequests.h"
 
 #import <CoreGraphics/CGSSurface.h>
+#import <CoreGraphics/CoreGraphicsPrivate.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSNumber.h>
 #import <Foundation/NSProcessInfo.h>
@@ -288,7 +289,9 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
 }
 
 // The menu bar: a strip along the top of the output as wide as the output and as high as the window,
-// which other windows keep clear of.
+// which other windows keep clear of. The bar of a logical screen (_CGSDisplaySetLogicalSize), which is a part in the
+// middle of the output, is instead along the top of that part and as wide as it, and keeps nothing clear: the
+// compositor centres the program's windows on the whole output, as the screen is.
 - (void) createLayerRole {
     int32_t height = MAX(1, (int32_t) ceil(_frame.size.height));
     union wl_argument args[5] = {{.o = NULL}, {.o = (struct wl_object *) _surface}, {.o = NULL},
@@ -302,11 +305,21 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
     if (_layerSurface == NULL)
         return;
     _role = CGSWaylandRoleLayer;
-    union wl_argument anchor[1] = {{.u = WP_LAYER_ANCHOR_TOP | WP_LAYER_ANCHOR_LEFT | WP_LAYER_ANCHOR_RIGHT}};
+    CGPoint origin = CGPointZero;
+    BOOL logical = _CGSDisplayGetLogicalOrigin(CGMainDisplayID(), &origin) == kCGErrorSuccess;
+    union wl_argument anchor[1] = {{.u = logical ? WP_LAYER_ANCHOR_TOP
+                                                 : (WP_LAYER_ANCHOR_TOP | WP_LAYER_ANCHOR_LEFT | WP_LAYER_ANCHOR_RIGHT)}};
     WaylandMarshal(_layerSurface, WP_LAYER_SURFACE_SET_ANCHOR, NULL, 0, anchor);
-    union wl_argument size[2] = {{.u = 0}, {.u = (uint32_t) height}};
+    int32_t width = logical ? MAX(1, (int32_t) ceil(_frame.size.width)) : 0;
+    union wl_argument size[2] = {{.u = (uint32_t) width}, {.u = (uint32_t) height}};
     WaylandMarshal(_layerSurface, WP_LAYER_SURFACE_SET_SIZE, NULL, 0, size);
-    union wl_argument zone[1] = {{.i = height}};
+    if (logical) {
+        // top, right, bottom, left
+        union wl_argument margin[4] = {{.i = (int32_t) origin.y}, {.i = 0}, {.i = 0}, {.i = 0}};
+        WaylandMarshal(_layerSurface, WP_LAYER_SURFACE_SET_MARGIN, NULL, 0, margin);
+    }
+    // (-1: not moved by the zones that other surfaces keep clear)
+    union wl_argument zone[1] = {{.i = logical ? -1 : height}};
     WaylandMarshal(_layerSurface, WP_LAYER_SURFACE_SET_EXCLUSIVE_ZONE, NULL, 0, zone);
     // The bar takes no keyboard focus (the protocol default): the menus it opens are tracked with the
     // application's own input.
@@ -447,6 +460,7 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
     destroyProxy(&_popup, WP_POPUP_DESTROY);
     destroyProxy(&_layerSurface, WP_LAYER_SURFACE_DESTROY);
     destroyProxy(&_xdgSurface, WP_XDG_SURFACE_DESTROY);
+    _activated = NO;
     _geometrySet = NO;
     [_popupParent release];
     _popupParent = nil;
@@ -471,6 +485,14 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
     }
     if (parent != nil && parent->_toplevel == NULL)
         parent = nil;
+    // Two windows can be named as each other's owner. A window that is its own ancestor is a protocol error, which
+    // ends the connection: the relation that stands is kept, and this window gets no parent.
+    int depth = 0;
+    for (CGSWindowWayland *up = parent; up != nil && depth < 16; up = up->_levelParent, depth++)
+        if (up == self) {
+            parent = nil;
+            break;
+        }
     if (parent == _levelParent)
         return;
     _levelParent = parent;
@@ -653,6 +675,21 @@ static const CGFloat kTitleStripHeight = 22;
     return owner;
 }
 
+// The conditions of -rawOwner, for a window that need not be shown yet. A window with a GL surface keeps the role it has.
+- (BOOL) canAttachToOwnerWindow: (CGSWindow *) window {
+    if (![window isKindOfClass: [CGSWindowWayland class]] || window == self)
+        return NO;
+    CGSWindowWayland *owner = (CGSWindowWayland *) window;
+    if (_ui || owner->_ui || _level >= kCGMainMenuWindowLevel || owner->_level >= kCGMainMenuWindowLevel || _displayOverlay ||
+        owner->_displayOverlay)
+        return NO;
+    if (_waylandConnection->_subcompositor == NULL || _waylandConnection->_plasmaShell != NULL)
+        return NO;
+    if (_surfaceObject != nil || [_surfaces count] > 0)
+        return NO;
+    return CGRectContainsRect(owner->_frame, [self rawSurfaceRect]);
+}
+
 - (CGRect) rawSurfaceRect {
     if (![self rawWantsTitleStrip])
         return _frame;
@@ -708,6 +745,7 @@ static const CGFloat kTitleStripHeight = 22;
     [self attachedToRoot];
     [self commitSubsurfaceParent];
     [self updateTitleStrip];
+    [self noteSubsurfaceCreated];
 }
 
 - (void) destroyTitleStrip {
@@ -843,6 +881,10 @@ static const CGFloat kTitleStripHeight = 22;
     [_waylandConnection flush];
 }
 
+- (CGFloat) titleStripHeight {
+    return kTitleStripHeight;
+}
+
 - (BOOL) isTitleStripSurface: (struct wl_proxy *) surface {
     return surface != NULL && surface == _titleSurface;
 }
@@ -900,6 +942,7 @@ static const CGFloat kTitleStripHeight = 22;
     [self attachedToRoot];
     [self commitSubsurfaceParent];
     [_waylandConnection flush];
+    [self noteSubsurfaceCreated];
 }
 
 // A new wl_surface for a window whose role changes kind. What was made for the old one goes with it. Refused (NO) for a
@@ -1021,6 +1064,7 @@ static const CGFloat kTitleStripHeight = 22;
     WaylandMarshal(_subsurface, WP_SUBSURFACE_SET_POSITION, NULL, 0, position);
     [self attachedToRoot];
     [self commitSubsurfaceParent];
+    [self noteSubsurfaceCreated];
 }
 
 // The owner's commit is what applies a subsurface's position and stacking.
@@ -1064,6 +1108,7 @@ static const CGFloat kTitleStripHeight = 22;
     WaylandMarshal(_subsurface, WP_SUBSURFACE_SET_POSITION, NULL, 0, position);
     [self commitSubsurfaceParent];
     [_waylandConnection flush];
+    [_waylandConnection pointerTargetsChanged];
 }
 
 // The windows attached to this one follow a change of where its surface starts.
@@ -1089,6 +1134,15 @@ static const CGFloat kTitleStripHeight = 22;
     CGSWindowWayland *root = _subsurfaceParent;
     while (root != nil && root->_role == CGSWaylandRoleSubsurface)
         root = root->_subsurfaceParent;
+    // The compositor may leave the pointer on the surface of a window that goes: the pointer is then where it was in
+    // the tree.
+    if (root != nil) {
+        CGPoint offset = [self offsetInSubsurfaceRoot];
+        [_waylandConnection pointerSurface: _surface detachedFrom: root->_surface offset: offset];
+        if (_titleSurface != NULL)
+            [_waylandConnection pointerSurface: _titleSurface detachedFrom: root->_surface
+                                        offset: CGPointMake(offset.x, offset.y - kTitleStripHeight)];
+    }
     BOOL hadKeys = root != nil && root->_keySubsurface == self;
     if (hadKeys)
         root->_keySubsurface = nil;
@@ -1098,6 +1152,7 @@ static const CGFloat kTitleStripHeight = 22;
     destroyProxy(&_subsurface, WP_SUBSURFACE_DESTROY);
     [_subsurfaceParent release];
     _subsurfaceParent = nil;
+    [_waylandConnection pointerTargetsChanged];
     if (hadKeys)
         [root restoreRootActivation];
 }
@@ -1111,10 +1166,111 @@ static const CGFloat kTitleStripHeight = 22;
                    (sibling->_role == CGSWaylandRoleSubsurface && sibling->_subsurfaceParent == _subsurfaceParent);
     if (!related)
         return;
+    [self noteSubsurfaceOrderNextTo: sibling above: above];
     union wl_argument args[1] = {{.o = (struct wl_object *) sibling->_surface}};
     WaylandMarshal(_subsurface, above ? WP_SUBSURFACE_PLACE_ABOVE : WP_SUBSURFACE_PLACE_BELOW, NULL, 0, args);
     [self commitSubsurfaceParent];
     [_waylandConnection flush];
+    [_waylandConnection pointerTargetsChanged];
+}
+
+#pragma mark Hit testing of the surface tree
+
+// A compositor gives the pointer to another surface only when the pointer moves. A window attached to its owner that is
+// shown, moved or restacked under a pointer that stays still is not told, and the press goes to the surface that had the
+// pointer before. The process knows its own tree of surfaces, so it finds the surface under the pointer itself.
+
+// The windows attached to this one, the front one first. Those with a positive order are above this window.
+- (NSArray *) subsurfaceChildrenFrontFirst {
+    NSArray *windows = [_waylandConnection copyAllWindows];
+    NSMutableArray *children = [NSMutableArray array];
+    for (CGSWindowWayland *window in windows)
+        if ([window isKindOfClass: [CGSWindowWayland class]] && window->_role == CGSWaylandRoleSubsurface &&
+            window->_subsurfaceParent == self) {
+            NSUInteger index = 0;
+            while (index < [children count] &&
+                   ((CGSWindowWayland *) [children objectAtIndex: index])->_subsurfaceOrder > window->_subsurfaceOrder)
+                index++;
+            [children insertObject: window atIndex: index];
+        }
+    [windows release];
+    return children;
+}
+
+// A new subsurface is put above its parent and all of the parent's other subsurfaces.
+- (void) noteSubsurfaceCreated {
+    double top = 0;
+    for (CGSWindowWayland *sibling in [_subsurfaceParent subsurfaceChildrenFrontFirst])
+        if (sibling != self && sibling->_subsurfaceOrder > top)
+            top = sibling->_subsurfaceOrder;
+    _subsurfaceOrder = top + 1;
+    [_waylandConnection pointerTargetsChanged];
+}
+
+- (void) noteSubsurfaceOrderNextTo: (CGSWindowWayland *) sibling above: (BOOL) above {
+    // Next to the parent: below all that is above it, or above all that is below it.
+    double mark = sibling == _subsurfaceParent ? 0 : sibling->_subsurfaceOrder;
+    double next = above ? mark + 2 : mark - 2;
+    for (CGSWindowWayland *other in [_subsurfaceParent subsurfaceChildrenFrontFirst]) {
+        double order = other->_subsurfaceOrder;
+        if (other != self && (above ? order > mark && order < next : order < mark && order > next))
+            next = order;
+    }
+    _subsurfaceOrder = (mark + next) / 2;
+}
+
+// Where this window's surface is in the surface of the toplevel at the root of its tree.
+- (CGPoint) offsetInSubsurfaceRoot {
+    CGPoint offset = CGPointZero;
+    int depth = 0;
+    for (CGSWindowWayland *window = self;
+         window->_role == CGSWaylandRoleSubsurface && window->_subsurfaceParent != nil && depth < 16;
+         window = window->_subsurfaceParent, depth++) {
+        offset.x += window->_subsurfaceOffset.x;
+        offset.y += window->_subsurfaceOffset.y;
+    }
+    return offset;
+}
+
+- (BOOL) takesPointerAtPoint: (CGPoint) point {
+    if (!_shown || (_ui ? !_uiConfigured || _uiIgnoresMouse : (_styleFlags & kCGSWindowStyleIgnoresMouse) != 0))
+        return NO;
+    // A surface with no content is not shown, so it takes no input.
+    if (_ui && _uiCommittedSize.width < 1 && _surfaceObject == nil)
+        return NO;
+    CGSize size = _ui ? [self uiSurfaceRect].size : _frame.size;
+    return point.x >= 0 && point.y >= 0 && point.x < size.width && point.y < size.height;
+}
+
+// The surface of this window's tree at the point of this window's surface, and the point in that surface; NULL when the
+// point is on none of them.
+- (struct wl_proxy *) surfaceAtPoint: (CGPoint) point localPoint: (CGPoint *) local depth: (int) depth {
+    if (depth > 16)
+        return NULL;
+    NSArray *children = [self subsurfaceChildrenFrontFirst];
+    for (int above = 1; above >= 0; above--) {
+        for (CGSWindowWayland *child in children) {
+            if (!child->_shown || (child->_subsurfaceOrder > 0) != (above != 0))
+                continue;
+            CGPoint inChild = CGPointMake(point.x - child->_subsurfaceOffset.x, point.y - child->_subsurfaceOffset.y);
+            struct wl_proxy *found = [child surfaceAtPoint: inChild localPoint: local depth: depth + 1];
+            if (found != NULL)
+                return found;
+        }
+        if (above == 0)
+            break;
+        // The title strip lies above the window's top edge (see -updateTitleStrip).
+        if (_titleSurface != NULL && _shown && point.x >= 0 && point.x < _frame.size.width &&
+            point.y >= -kTitleStripHeight && point.y < 0) {
+            *local = CGPointMake(point.x, point.y + kTitleStripHeight);
+            return _titleSurface;
+        }
+        if ([self takesPointerAtPoint: point]) {
+            *local = point;
+            return _surface;
+        }
+    }
+    return NULL;
 }
 
 // Unless the client says otherwise, the geometry of a toplevel is the bounding box of its surface and the surfaces attached
@@ -2109,6 +2265,7 @@ static const CGFloat kTitleStripHeight = 22;
     // shown (the client chooses the size) with a frame it draws itself.
     if (_role == CGSWaylandRoleSubsurface) {
         _uiConfigured = YES;
+        [_waylandConnection pointerTargetsChanged];
         [self postSubsurfaceConfigureActivated: NO];
     }
     return kCGSErrorSuccess;
@@ -2263,6 +2420,7 @@ static const CGFloat kTitleStripHeight = 22;
     }
     _uiSawDecorationConfigure = NO;
     _uiConfigured = YES;
+    [_waylandConnection pointerTargetsChanged];
     // The UI layer applies what the configure says before the backing is shown again (see -toplevelConfigureApplied).
     _uiConfigureUnapplied = YES;
     _lastConfigure = event.configure;
@@ -2674,10 +2832,17 @@ static const CGFloat kTitleStripHeight = 22;
     return _surface;
 }
 
+// Whether a surface of this window is a subsurface of its wl_surface
+- (BOOL) takesSubsurfaces {
+    if (_waylandConnection->_subcompositor == NULL)
+        return NO;
+    return _role == CGSWaylandRoleToplevel || (_ui && _role == CGSWaylandRoleNone);
+}
+
 - (CGSSurface *) createSurface {
     // The surfaces of a toplevel window are subsurfaces (any number); the surface of any other window is the
     // window's own, and there is one
-    BOOL sub = _role == CGSWaylandRoleToplevel && _waylandConnection->_subcompositor != NULL;
+    BOOL sub = [self takesSubsurfaces];
     if (!sub && _surfaceObject != nil) {
         NSLog(@"CoreGraphics Wayland backend: window %d already has a surface; "
               @"more than one surface per window needs subsurfaces, which a toplevel window has",
@@ -2685,9 +2850,11 @@ static const CGFloat kTitleStripHeight = 22;
         return nil;
     }
 
-    if (![self ensureRole])
+    // A window of the UI layer that was not shown yet has no role. It can be given a drawable already: the subsurface is
+    // of its wl_surface, which keeps it when the role is made, and is seen once the window is shown.
+    if (![self ensureRole] && !(_ui && [self takesSubsurfaces]))
         return nil;
-    sub = _role == CGSWaylandRoleToplevel && _waylandConnection->_subcompositor != NULL;
+    sub = [self takesSubsurfaces];
     CGSSurfaceID surfaceID = _nextSurfaceId++;
     CGSSurfaceWayland *surface =
             [[CGSSurfaceWayland alloc] initWithWindow: self surfaceID: surfaceID];
@@ -2742,6 +2909,7 @@ static const CGFloat kTitleStripHeight = 22;
         [_waylandConnection inputMethodWindowUnmapped: self];
         [_waylandConnection surfaceUnmapped: _surface];
         _shown = NO;
+        _activated = NO;
         // The pointer lock held for an overlay that goes away is made on a window again.
         if (_displayOverlay)
             [_waylandConnection pointerLockTargetMayHaveChanged];

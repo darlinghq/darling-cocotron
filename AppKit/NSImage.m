@@ -26,6 +26,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSEPSImageRep.h>
 #import <AppKit/NSGraphicsContextFunctions.h>
 #import <AppKit/NSImage.h>
+#import "NSImage-Private.h"
 #import <AppKit/NSScreen.h>
 #import <AppKit/NSWorkspace.h>
 #import "NSCoder+AppKit.h"
@@ -33,6 +34,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSApplication.h>
 #import "NSImageDrawingCache.h"
 #import "NSAssetCatalog.h"
+#import <objc/runtime.h>
 #import "NSImage+TemplateDrawing.h"
 #import <AppKit/NSLinkedOnOrAfter.h>
 #import <AppKit/NSImageRep.h>
@@ -343,6 +345,9 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
 @end
 
 @interface NSImage ()
+- (BOOL) _hasAppearanceVariants;
+- (NSArray *) _representationsForCurrentAppearance;
+- (BOOL) _hasResolutionVariantsOnly;
 + (NSImage *) _drawnTemplateNamed: (NSString *) name;
 - (NSDictionary *) _scaleHint: (CGFloat) scale;
 - (BOOL) _focusBitmapHasNoAlphaForOldPrograms;
@@ -731,6 +736,14 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
     NSImage *image = [[[self alloc] initWithSize: size] autorelease];
     [image addRepresentation: rep];
     return image;
+}
+
+// Private selector, seen missing as a runtime exception in Darling (Terminal). Black-box observation, macOS 26.7.3: the
+// type encoding is @40@0:8{CGSize=dd}16@?32; the image has one NSCustomImageRep, runs the handler when drawn, not before, and not
+// flipped. Test: tests/appkit-nsimage-nowin-selectors.m
++ (instancetype) imageWithSize: (NSSize) size
+                   drawHandler: (BOOL (^)(NSRect)) handler {
+    return [self imageWithSize: size flipped: NO drawingHandler: handler];
 }
 #endif /* __BLOCKS__ */
 
@@ -1210,10 +1223,11 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
 }
 
 - (NSImageRep *) _bestUncachedRepresentationForDevice: (NSDictionary *) device {
-    int i, count = [NS_EXTRA(NSImage, self)->_representations count];
+    NSArray *representations = [self _representationsForCurrentAppearance];
+    int i, count = [representations count];
 
     for (i = 0; i < count; i++) {
-        NSImageRep *check = [NS_EXTRA(NSImage, self)->_representations objectAtIndex: i];
+        NSImageRep *check = [representations objectAtIndex: i];
 
         if (![check isKindOfClass: [NSCachedImageRep class]]) {
             return check;
@@ -1228,6 +1242,13 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
                 (NSDictionary *) device
                                                       size: (NSSize) size
 {
+    // A catalog image with appearance variants: the variant, and of it the scale, that suits the destination.
+    // Likewise for representations that differ only in resolution, where the points do not tell them apart.
+    if ([self _hasAppearanceVariants] || [self _hasResolutionVariantsOnly])
+        return [self bestRepresentationForRect: NSMakeRect(0, 0, ABS(size.width), ABS(size.height))
+                                       context: nil
+                                         hints: nil];
+
     int i, count = [NS_EXTRA(NSImage, self)->_representations count];
     NSImageRep *best = nil;
 
@@ -1292,6 +1313,9 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
     if ([device objectForKey: NSDeviceIsScreen] != nil) {
         NSImageRep *uncached =
                 [self _bestUncachedRepresentationForDevice: device];
+        // A cache would keep the variant of the appearance it was made in.
+        if ([self _hasAppearanceVariants])
+            return uncached;
         NSImageCacheMode caching = NS_EXTRA(NSImage, self)->_cacheMode;
 
         if (caching == NSImageCacheDefault) {
@@ -1358,7 +1382,7 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
         return NS_EXTRA(NSImage, self)->_cacheIsValid ? cached : uncached;
     }
 
-    return [NS_EXTRA(NSImage, self)->_representations lastObject];
+    return [[self _representationsForCurrentAppearance] lastObject];
 }
 
 #pragma mark Representation selection for a destination
@@ -1385,15 +1409,64 @@ static BOOL isVectorRep(NSImageRep *rep) {
     return [rep pixelsWide] <= 0 || [rep pixelsHigh] <= 0;
 }
 
+// An image of an asset catalog with variants for the dark appearance holds the representations of both, each
+// marked with the appearance it is for. It draws the ones of the appearance it is drawn in, so the same image
+// follows the view it is in (observed on macOS 26.7.3, test tests/appkit-asset-catalog-appearance.m), while
+// -representations lists all of them.
+static const char catalogAppearanceKey;
+
+static BOOL appearanceIsDark(NSAppearance *appearance) {
+    NSArray *names = [NSArray arrayWithObjects: NSAppearanceNameAqua, NSAppearanceNameDarkAqua, nil];
+    return [[appearance bestMatchFromAppearancesWithNames: names] isEqualToString: NSAppearanceNameDarkAqua];
+}
+
+- (BOOL) _hasAppearanceVariants {
+    for (NSImageRep *rep in NS_EXTRA(NSImage, self)->_representations)
+        if (objc_getAssociatedObject(rep, &catalogAppearanceKey) != nil)
+            return YES;
+    return NO;
+}
+
+// Whether there are several bitmaps of one point size and different numbers of pixels, and nothing else to draw.
+- (BOOL) _hasResolutionVariantsOnly {
+    NSArray *representations = [self _drawableRepresentations];
+    if ([representations count] < 2)
+        return NO;
+    NSImageRep *first = [representations objectAtIndex: 0];
+    BOOL differ = NO;
+    for (NSImageRep *rep in representations) {
+        if (![rep isKindOfClass: [NSBitmapImageRep class]] || !NSEqualSizes([rep size], [first size]))
+            return NO;
+        differ = differ || [rep pixelsWide] != [first pixelsWide];
+    }
+    return differ;
+}
+
+// The representations without the ones that are for another appearance than the current one.
+- (NSArray *) _representationsForCurrentAppearance {
+    NSArray *representations = NS_EXTRA(NSImage, self)->_representations;
+    if (![self _hasAppearanceVariants])
+        return representations;
+    BOOL dark = appearanceIsDark([NSAppearance currentDrawingAppearance]);
+    NSMutableArray *result = [NSMutableArray array];
+    for (NSImageRep *rep in representations) {
+        NSNumber *variant = objc_getAssociatedObject(rep, &catalogAppearanceKey);
+        if (variant == nil || [variant boolValue] == dark)
+            [result addObject: rep];
+    }
+    return result;
+}
+
 // The drawable representations (cached ones only when nothing else exists).
 - (NSArray *) _drawableRepresentations {
     NSMutableArray *result = [NSMutableArray array];
-    for (NSImageRep *rep in NS_EXTRA(NSImage, self)->_representations) {
+    NSArray *representations = [self _representationsForCurrentAppearance];
+    for (NSImageRep *rep in representations) {
         if (![rep isKindOfClass: [NSCachedImageRep class]])
             [result addObject: rep];
     }
     if ([result count] == 0)
-        [result addObjectsFromArray: NS_EXTRA(NSImage, self)->_representations];
+        [result addObjectsFromArray: representations];
     return result;
 }
 
@@ -2689,6 +2762,15 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
                       configuration: merged];
 }
 
+// Private selector, seen missing as a runtime exception in Darling (Dictionary). Its argument is not an NSImageSymbolConfiguration: given one, a symbol image
+// raises on macOS. Black-box observation, macOS 26.7.3: the type encoding is @24@0:8@16, and with nil or a dictionary a
+// plain image and a symbol image return themselves.
+// GUESS: they also do with a dictionary that would select another representation.
+// Test: tests/appkit-nsimage-nowin-selectors.m
+- (NSImage *) _imageWithConfiguration: (id) configuration {
+    return self;
+}
+
 - (NSImageSymbolConfiguration *) symbolConfiguration {
     return NS_EXTRA(NSImage, self)->_symbolConfiguration;
 }
@@ -3043,3 +3125,12 @@ NSString *const NSImageHintSymbolNamedColorOverrides = @"NSImageHintSymbolNamedC
 NSString *const NSImageNameDropDownIndicatorTemplate = @"NSDropDownIndicatorTemplate";
 NSString *const NSImageNameSecurity = @"NSSecurity";
 NSString *const NSImageNameTouchBarCloseTemplate = @"NSTouchBarCloseTemplate";
+
+@implementation NSImageRep (NSAssetCatalogAppearance)
+
+- (void) _setCatalogDarkAppearance: (BOOL) dark {
+    objc_setAssociatedObject(self, &catalogAppearanceKey, [NSNumber numberWithBool: dark],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+@end

@@ -84,7 +84,7 @@ enum { kSurfaceSetOpaqueRegion = 4, kRegionAdd = 1 };
 
     struct wl_proxy *drawn = _waylandWindow->_surface;
     CGSConnectionWayland *connection = _waylandWindow->_waylandConnection;
-    if ([_waylandWindow role] == CGSWaylandRoleToplevel && connection->_subcompositor != NULL) {
+    if ([_waylandWindow takesSubsurfaces]) {
         // The window's wl_surface keeps the window's contents; GL gets a subsurface of it.
         union wl_argument surfaceArgs[2] = {{.o = NULL}};
         _ownSurface = [connection createObject: connection->_compositor

@@ -36,6 +36,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) _startObservingView;
 - (void) _stopObservingView;
 - (void) _applyPendingViewportReset;
+- (void) _restoreCurrentContext: (NSOpenGLContext *) current;
 - (void) _updateSubwindowOpacity;
 @end
 
@@ -65,7 +66,8 @@ static NSMutableArray *_viewContexts;
 static pthread_once_t _registerViewContextOnce = PTHREAD_ONCE_INIT;
 
 static void _registerViewContextInit(void) {
-    _viewContexts = [[NSMutableArray alloc] init];
+    void *array = [[NSMutableArray alloc] init];
+    __atomic_store_n((void **) &_viewContexts, array, __ATOMIC_RELEASE);
 }
 
 static void _registerViewContext(NSOpenGLContext *context, BOOL attached) {
@@ -87,25 +89,36 @@ static void _registerViewContext(NSOpenGLContext *context, BOOL attached) {
     }
 }
 
+// Returns the contexts attached to views of window. The weak references are
+// loaded under _viewContexts and filtered outside the lock so overridden
+// -view or -window implementations cannot invert locks.
++ (NSArray *) _contextsAttachedToWindow: (NSWindow *) window {
+    NSMutableArray *viewContexts = (NSMutableArray *) __atomic_load_n((void **) &_viewContexts, __ATOMIC_ACQUIRE);
+    if (viewContexts == nil || window == nil)
+        return nil;
+    NSMutableArray *all = [NSMutableArray array];
+    @synchronized(viewContexts) {
+        for (_NSOpenGLViewContextEntry *entry in viewContexts) {
+            NSOpenGLContext *context = objc_loadWeak(&entry->_context);
+            if (context != nil)
+                [all addObject: context];
+        }
+    }
+    NSMutableArray *attached = [NSMutableArray array];
+    for (NSOpenGLContext *context in all) {
+        if ([[context view] window] == window)
+            [attached addObject: context];
+    }
+    return attached;
+}
+
 // Sends -update to each context attached to a view of the window. It goes
 // through normal dispatch, so a subclass that overrides -update sees the call.
 // The contexts are retained through their weak references, which fail for one
 // that is being deallocated.
 + (void) _updateContextsAttachedToWindow: (NSWindow *) window {
-    if (_viewContexts == nil)
-        return;
-    NSMutableArray *contexts = [NSMutableArray array];
-    @synchronized(_viewContexts) {
-        for (_NSOpenGLViewContextEntry *entry in _viewContexts) {
-            NSOpenGLContext *context = objc_loadWeak(&entry->_context);
-            if (context != nil)
-                [contexts addObject: context];
-        }
-    }
-    for (NSOpenGLContext *context in contexts) {
-        if ([[context view] window] == window)
-            [context update];
-    }
+    for (NSOpenGLContext *context in [self _contextsAttachedToWindow: window])
+        [context update];
 }
 
 static inline NSOpenGLContext *_currentContext() {
@@ -187,8 +200,9 @@ static inline void _clearCurrentContext() {
     }
     if (NS_EXTRA(NSOpenGLContext, self)->_surfaceID != 0)
         _CGSRemoveWindowSurface(NS_EXTRA(NSOpenGLContext, self)->_surfaceID);
+    objc_storeWeak((id *) &NS_EXTRA(NSOpenGLContext, self)->_subwindowWindow, nil);
     [NS_EXTRA(NSOpenGLContext, self)->_subwindow release];
-    NS_EXTRA(NSOpenGLContext, self)->_view = nil;
+    objc_storeWeak((id *) &NS_EXTRA(NSOpenGLContext, self)->_view, nil);
 
     CGLReleaseContext(_glContext);
     NS_EXTRA_FREE(NSOpenGLContext, self);
@@ -196,7 +210,7 @@ static inline void _clearCurrentContext() {
 }
 
 - (NSView *) view {
-    return NS_EXTRA(NSOpenGLContext, self)->_view;
+    return objc_loadWeak((id *) &NS_EXTRA(NSOpenGLContext, self)->_view);
 }
 
 - (NSOpenGLPixelBuffer *) pixelBuffer {
@@ -259,6 +273,14 @@ static void _swapNotification(CFNotificationCenterRef center, void *observer, CF
     return NS_EXTRA(NSOpenGLContext, self)->_subwindow;
 }
 
+- (CGSubWindow *) _presentationSubwindowForWindow: (NSWindow *) window {
+    if (window == nil || NS_EXTRA(NSOpenGLContext, self)->_subwindow == nil)
+        return nil;
+    if (objc_loadWeak((id *) &NS_EXTRA(NSOpenGLContext, self)->_subwindowWindow) != window)
+        return nil;
+    return NS_EXTRA(NSOpenGLContext, self)->_subwindow;
+}
+
 - (void) _startObservingPresentation {
     CGSubWindow *subwindow = NS_EXTRA(NSOpenGLContext, self)->_subwindow;
     if (NS_EXTRA(NSOpenGLContext, self)->_presentObserved || subwindow == nil ||
@@ -303,30 +325,31 @@ static void _swapNotification(CFNotificationCenterRef center, void *observer, CF
 }
 
 - (void) _updateViewParametersAttaching: (BOOL) attach {
-    if (NS_EXTRA(NSOpenGLContext, self)->_view == nil || [NS_EXTRA(NSOpenGLContext, self)->_view window] == nil) return;
-    NSRect rect = [NS_EXTRA(NSOpenGLContext, self)->_view bounds];
+    NSView *view = [self view];
+    NSWindow *window = [view window];
+    if (view == nil || window == nil) return;
+    NSRect rect = [view convertRect: [view bounds] toView: nil];
 
-    if ([NS_EXTRA(NSOpenGLContext, self)->_view window] != nil)
-        rect = [NS_EXTRA(NSOpenGLContext, self)->_view convertRect: rect toView: nil];
     if (NS_EXTRA(NSOpenGLContext, self)->_subwindow == nil) {
-        NS_EXTRA(NSOpenGLContext, self)->_subwindow = [[[NS_EXTRA(NSOpenGLContext, self)->_view window] _createSubWindowWithFrame: rect] retain];
+        NS_EXTRA(NSOpenGLContext, self)->_subwindow = [[window _createSubWindowWithFrame: rect] retain];
+        objc_storeWeak((id *) &NS_EXTRA(NSOpenGLContext, self)->_subwindowWindow, window);
         [self _updateSubwindowOpacity];
         NS_EXTRA(NSOpenGLContext, self)->_cglWindow = CGLGetWindowForContext(_glContext, [NS_EXTRA(NSOpenGLContext, self)->_subwindow nativeWindow]);
         // Record the drawable as a surface of the view's window, so that CGLGetSurface() and
         // the window server calls (CGSGetSurfaceBounds()) can find it.
         NS_EXTRA(NSOpenGLContext, self)->_surfaceID = _CGSAddWindowSurface(
-            (CGSWindowID) [[NS_EXTRA(NSOpenGLContext, self)->_view window] windowNumber],
+            (CGSWindowID) [window windowNumber],
             [NS_EXTRA(NSOpenGLContext, self)->_subwindow nativeWindow], rect.size);
         [self _startObservingPresentation];
         if (attach)
             [self _attachDrawable];
-        [[NS_EXTRA(NSOpenGLContext, self)->_view window] _restackSubWindows];
+        [window _restackSubWindows];
     } else {
         [NS_EXTRA(NSOpenGLContext, self)->_subwindow setFrame: rect];
         _CGSSetWindowSurfaceSize(NS_EXTRA(NSOpenGLContext, self)->_surfaceID, rect.size);
     }
 
-    if ([NS_EXTRA(NSOpenGLContext, self)->_view isHidden]) {
+    if ([view isHidden]) {
         [NS_EXTRA(NSOpenGLContext, self)->_subwindow hide];
     } else {
         [NS_EXTRA(NSOpenGLContext, self)->_subwindow show];
@@ -343,44 +366,49 @@ static void _swapNotification(CFNotificationCenterRef center, void *observer, CF
 // thread at a time here and the main thread has to get to its run loop to
 // hand its context over (see CGLSetCurrentContext).
 - (void) _viewFrameDidChange: (NSNotification *) note {
+    NSView *view = [self view];
+    if (view == nil)
+        return;
     [[NSNotificationQueue defaultQueue]
             enqueueNotification: [NSNotification notificationWithName: NSViewGlobalFrameDidChangeNotification
-                                                               object: NS_EXTRA(NSOpenGLContext, self)->_view]
+                                                               object: view]
                    postingStyle: NSPostWhenIdle
                    coalesceMask: NSNotificationCoalescingOnName | NSNotificationCoalescingOnSender
                        forModes: nil];
 }
 
 - (void) _startObservingView {
-    if (NS_EXTRA(NSOpenGLContext, self)->_view != nil)
+    NSView *view = [self view];
+    if (view != nil)
         [[NSNotificationCenter defaultCenter] addObserver: self
                                                  selector: @selector(_viewFrameDidChange:)
                                                      name: NSViewFrameDidChangeNotification
-                                                   object: NS_EXTRA(NSOpenGLContext, self)->_view];
+                                                   object: view];
 }
 
 - (void) _stopObservingView {
-    if (NS_EXTRA(NSOpenGLContext, self)->_view != nil)
-        [[NSNotificationCenter defaultCenter] removeObserver: self
-                                                        name: NSViewFrameDidChangeNotification
-                                                      object: NS_EXTRA(NSOpenGLContext, self)->_view];
+    [[NSNotificationCenter defaultCenter] removeObserver: self
+                                                    name: NSViewFrameDidChangeNotification
+                                                  object: nil];
 }
 
 - (void) setView: (NSView *) view {
-    if (NS_EXTRA(NSOpenGLContext, self)->_view == view)
+    if ([self view] == view)
         return;
 
     // Detach before native-window destruction; EGL can defer destroying a
     // drawable that remains current. Keep self alive across the thread release.
     [self retain];
-    if (CGLGetCurrentContext() == _glContext) {
+    const BOOL wasCurrent = CGLGetCurrentContext() == _glContext;
+    NSOpenGLContext *current = _currentContext();
+    if (wasCurrent) {
         if (CGLSetCurrentContext(NULL) != kCGLNoError) { [self release]; return; }
-        if (_currentContext() == self) _setCurrentContext(nil);
+        if (current == self) _setCurrentContext(nil);
     }
     NS_EXTRA(NSOpenGLContext, self)->_hasPrepared = NO;
     NS_EXTRA(NSOpenGLContext, self)->_drawableAttachmentSucceeded = NO;
     [self _stopObservingView];
-    NS_EXTRA(NSOpenGLContext, self)->_view = view;
+    objc_storeWeak((id *) &NS_EXTRA(NSOpenGLContext, self)->_view, view);
     [self _startObservingView];
     _registerViewContext(self, view != nil);
 
@@ -393,11 +421,33 @@ static void _swapNotification(CFNotificationCenterRef center, void *observer, CF
         _CGSRemoveWindowSurface(NS_EXTRA(NSOpenGLContext, self)->_surfaceID);
         NS_EXTRA(NSOpenGLContext, self)->_surfaceID = 0;
     }
+    objc_storeWeak((id *) &NS_EXTRA(NSOpenGLContext, self)->_subwindowWindow, nil);
     [NS_EXTRA(NSOpenGLContext, self)->_subwindow release];
     NS_EXTRA(NSOpenGLContext, self)->_subwindow = nil;
 
     [self updateViewParameters];
+    // Only the drawable changes: a context that was current on this thread stays current.
+    if (wasCurrent)
+        [self _restoreCurrentContext: current];
     [self release];
+}
+
+- (void) _restoreCurrentContext: (NSOpenGLContext *) current {
+    CGSubWindow *subwindow = NS_EXTRA(NSOpenGLContext, self)->_subwindow;
+    CGLWindowRef window = NS_EXTRA(NSOpenGLContext, self)->_cglWindow;
+    // This thread cannot take the drawable of a backend that renders on the main thread only.
+    if ([subwindow respondsToSelector: @selector(requiresMainThreadPresentation)] &&
+        [subwindow requiresMainThreadPresentation] && ![NSThread isMainThread])
+        return;
+    if (window != NULL)
+        CGLContextMakeCurrentAndAttachToWindow(_glContext, window);
+    else
+        CGLSetCurrentContext(_glContext);
+    if (CGLGetCurrentContext() != _glContext)
+        return;
+    _setCurrentContext(current);
+    if (window != NULL)
+        [self _applyPendingViewportReset];
 }
 
 - (void) makeCurrentContext {
@@ -406,7 +456,7 @@ static void _swapNotification(CFNotificationCenterRef center, void *observer, CF
 
     // Viewless contexts have no window geometry to update. In particular,
     // background resource uploads must not wait for a main-thread run loop.
-    if (NS_EXTRA(NSOpenGLContext, self)->_subwindow == nil && NS_EXTRA(NSOpenGLContext, self)->_view != nil) {
+    if (NS_EXTRA(NSOpenGLContext, self)->_subwindow == nil && [self view] != nil) {
         if ([NSThread isMainThread]) {
             [self _updateViewParametersForMakeCurrent];
         } else {
@@ -446,8 +496,9 @@ static void _swapNotification(CFNotificationCenterRef center, void *observer, CF
 
         // NSOpenGLContext will call prepareOpenGL on any view, not just
         // NSOpenGLView
-        if ([NS_EXTRA(NSOpenGLContext, self)->_view respondsToSelector: @selector(prepareOpenGL)])
-            [NS_EXTRA(NSOpenGLContext, self)->_view performSelector: @selector(prepareOpenGL)];
+        NSView *view = [self view];
+        if ([view respondsToSelector: @selector(prepareOpenGL)])
+            [view performSelector: @selector(prepareOpenGL)];
     }
 }
 
@@ -469,7 +520,7 @@ static void _swapNotification(CFNotificationCenterRef center, void *observer, CF
 }
 
 - (void) setFullScreen {
-    if (NS_EXTRA(NSOpenGLContext, self)->_view != nil)
+    if ([self view] != nil)
         NSLog(@"NSOpenGLContext has view, full-screen not allowed");
 
     NSUnimplementedMethod();
@@ -528,7 +579,7 @@ static void _swapNotification(CFNotificationCenterRef center, void *observer, CF
 // calling thread to change it; a context another thread holds gets the reset
 // when a thread next makes it current.
 - (void) _resetViewportToDrawable {
-    NSView *view = NS_EXTRA(NSOpenGLContext, self)->_view;
+    NSView *view = [self view];
     if (view == nil || ![view wantsBestResolutionOpenGLSurface]) return;
     __atomic_store_n(&NS_EXTRA(NSOpenGLContext, self)->_viewportResetPending, 1, __ATOMIC_RELEASE);
     if (CGLGetCurrentContext() == _glContext)

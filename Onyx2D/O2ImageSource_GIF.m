@@ -21,6 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2DataProvider.h>
 #import <Onyx2D/O2Image.h>
 #import <Onyx2D/O2ImageSource_GIF.h>
+#include <elfcalls.h>
 
 static int readCallback(GifFileType *ft, GifByteType *buf, int count) {
     NSInputStream *stream = (NSInputStream *) ft->UserData;
@@ -52,7 +53,7 @@ static int readCallback(GifFileType *ft, GifByteType *buf, int count) {
     [super initWithDataProvider: provider options: options];
 
     NSInputStream *stream = [_provider inputStream];
-    if ((_gif = DGifOpen(stream, readCallback, NULL)) == NULL) {
+    if ((_gif = DGifOpen(stream, ELFCALLS_STRIP(readCallback), NULL)) == NULL) {
         [self dealloc];
         return nil;
     }

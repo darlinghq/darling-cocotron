@@ -29,11 +29,16 @@ CORETEXT_EXPORT CTFontManagerScope CTFontManagerGetScopeForURL(CFURLRef fontURL)
 CORETEXT_EXPORT void CTFontManagerEnableFontDescriptors(CFArrayRef descriptors, bool enable);
 
 CORETEXT_EXPORT bool CTFontManagerRegisterFontsForURL(CFURLRef fontURL, CTFontManagerScope scope, CFErrorRef * error);
+CORETEXT_EXPORT bool CTFontManagerUnregisterFontsForURL(CFURLRef fontURL, CTFontManagerScope scope, CFErrorRef * error);
 #ifdef __BLOCKS__
 // Registers the fonts of the files, then calls the handler with the errors of
 // the files that failed. It returns whether to go on; done is true on the last call.
 CORETEXT_EXPORT void CTFontManagerRegisterFontURLs(CFArrayRef fontURLs, CTFontManagerScope scope, bool enabled,
                                                    bool (^registrationHandler)(CFArrayRef errors, bool done));
+// Unregisters the fonts of the files, then calls the handler with the errors of the files that were not
+// registered, and done set.
+CORETEXT_EXPORT void CTFontManagerUnregisterFontURLs(CFArrayRef fontURLs, CTFontManagerScope scope,
+                                                     bool (^registrationHandler)(CFArrayRef errors, bool done));
 #endif
 
 // Not in Apple's public headers: exported because applications import it.

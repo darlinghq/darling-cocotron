@@ -61,10 +61,10 @@
 - (NSAtomicStoreCacheNode *) cacheNodeForObjectID:
         (NSManagedObjectID *) objectID
 {
-    NSAtomicStoreCacheNode *result =
-            [_objectIDToCacheNode objectForKey: objectID];
-
-    return result;
+    // kept alive for the caller: a save on another queue may replace it
+    @synchronized (self) {
+        return [[[_objectIDToCacheNode objectForKey: objectID] retain] autorelease];
+    }
 }
 
 - (NSAtomicStoreCacheNode *) newCacheNodeForManagedObject:
@@ -77,6 +77,7 @@
 - (NSManagedObjectID *) objectIDForEntity: (NSEntityDescription *) entity
                           referenceObject: referenceObject
 {
+    @synchronized (self) {
     NSMutableDictionary *refTable =
             [_objectIDTable objectForKey: [entity name]];
 
@@ -99,9 +100,11 @@
     }
 
     return result;
+    }
 }
 
 - (void) _uniqueObjectID: (NSManagedObjectID *) objectID {
+    @synchronized (self) {
     NSEntityDescription *entity = [objectID entity];
     NSMutableDictionary *refTable =
             [_objectIDTable objectForKey: [entity name]];
@@ -114,6 +117,7 @@
     id referenceObject = [objectID referenceObject];
 
     [refTable setObject: objectID forKey: referenceObject];
+    }
 }
 
 - referenceObjectForObjectID: (NSManagedObjectID *) objectID {
@@ -121,6 +125,39 @@
 }
 
 - (void) willRemoveCacheNodes: (NSSet *) cacheNodes {
+}
+
+// Atomic stores keep no versions: only whether the object is still there.
+- (long long) _versionForObjectID: (NSManagedObjectID *) objectID {
+    @synchronized (self) {
+        NSAtomicStoreCacheNode *node = [self cacheNodeForObjectID: objectID];
+
+        // a removed node can still be found by its ID, but is no longer one of the store's
+        return node != nil && [_cacheNodes containsObject: node] ? 1 : 0;
+    }
+}
+
+// What the store has of one object, so that a failed save can put it back: nothing, or its node and the node's values.
+- (id) _stateOfObjectID: (NSManagedObjectID *) objectID {
+    NSAtomicStoreCacheNode *node = [self cacheNodeForObjectID: objectID];
+    if (node == nil || ![_cacheNodes containsObject: node])
+        return [NSArray array];
+    return [NSArray arrayWithObjects: node, [NSMutableDictionary dictionaryWithDictionary: [node propertyCache]], nil];
+}
+
+- (void) _restoreState: (id) state ofObjectID: (NSManagedObjectID *) objectID {
+    if ([state count] == 0) {
+        NSAtomicStoreCacheNode *node = [self cacheNodeForObjectID: objectID];
+        if (node != nil && [_cacheNodes containsObject: node]) {
+            [self willRemoveCacheNodes: [NSSet setWithObject: node]];
+            [_cacheNodes removeObject: node];
+        }
+        [_objectIDToCacheNode removeObjectForKey: objectID];
+        return;
+    }
+    NSAtomicStoreCacheNode *node = [state objectAtIndex: 0];
+    [node setPropertyCache: [state objectAtIndex: 1]];
+    [self addCacheNodes: [NSSet setWithObject: node]];
 }
 
 // The path component an object ID of this store has in its URI representation, and the way back.

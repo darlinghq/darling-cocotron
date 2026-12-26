@@ -28,6 +28,7 @@
 #import "X11InputShape.h"
 #import "X11Image.h"
 #import "X11InvisibleWindow.h"
+#import "X11AlphaShape.h"
 #import "X11Fullscreen.h"
 #import "X11WindowManager.h"
 
@@ -43,28 +44,32 @@
 #import <GL/glx.h>
 #endif
 #include <math.h>
+#include <elfcalls.h>
 
 static BOOL X11HasWindowManager(Display* display);
 
-// Arguments after the eighth go on the stack. The Apple arm64 convention this code is compiled with packs two 4-byte
-// ones into one 8-byte slot, while the Linux AAPCS64 gives each its own slot. On an arm64 Linux host this code calls the
-// host's Xlib directly, which then reads the last argument of XCreateImage() (bytes_per_line) and of XPutImage()
-// (height) from the wrong word, so there these two calls declare their last two arguments as long, which lie the same
-// in both. Everywhere else the real prototypes are used: on x86_64 and i386, and for arm64 code that mldr runs on an
-// x86_64 host, whose host-library bridge reads the arguments by the Apple convention.
-#if defined(__arm64__) && defined(DARLING_HOST_XLIB_AAPCS64)
+// Arguments after the eighth go on the stack. XCreateImage() and XPutImage() have two 4-byte ones there. The Apple arm64
+// convention packs both into one 8-byte slot, while the Linux AAPCS64 gives each its own slot and ignores its upper half.
+// On an arm64 Linux host this code calls the host's Xlib directly, which reads them the Linux way; on an x86_64 host,
+// mldr's host-library bridge reads them the Apple way. The same binaries run on both (the packages with the Mach-O code
+// are built once for all hosts), so pass a first slot with both values and a second one with the last value: that is
+// right for either reader.
+#ifdef __arm64__
+#define STACK_INTS(first, last) \
+	((uint64_t) (uint32_t) (first) | (uint64_t) (uint32_t) (last) << 32), ((uint64_t) (uint32_t) (last))
+
 static XImage* createImage(Display* display, Visual* visual, unsigned depth, char* data, unsigned width,
 	unsigned height, size_t rowBytes)
 {
-	typedef XImage* (*Call)(Display*, Visual*, unsigned, int, int, char*, unsigned, unsigned, long, long);
-	return ((Call) XCreateImage)(display, visual, depth, ZPixmap, 0, data, width, height, 32, (long) rowBytes);
+	typedef XImage* (*Call)(Display*, Visual*, unsigned, int, int, char*, unsigned, unsigned, uint64_t, uint64_t);
+	return ((Call) XCreateImage)(display, visual, depth, ZPixmap, 0, data, width, height, STACK_INTS(32, rowBytes));
 }
 
 static void putImage(Display* display, Window window, GC gc, XImage* image, CGRect part)
 {
-	typedef int (*Call)(Display*, Drawable, GC, XImage*, int, int, int, int, unsigned long, unsigned long);
+	typedef int (*Call)(Display*, Drawable, GC, XImage*, int, int, int, int, uint64_t, uint64_t);
 	((Call) XPutImage)(display, window, gc, image, (int) part.origin.x, (int) part.origin.y, (int) part.origin.x,
-		(int) part.origin.y, (unsigned long) part.size.width, (unsigned long) part.size.height);
+		(int) part.origin.y, STACK_INTS(part.size.width, part.size.height));
 }
 #else
 static XImage* createImage(Display* display, Visual* visual, unsigned depth, char* data, unsigned width,
@@ -244,6 +249,8 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 	}
 
 	[_title release];
+	[_contentsOutline release];
+	[_contentsShape release];
 	[_menuService release];
 	[_menuPath release];
 
@@ -632,6 +639,7 @@ static void presentContents(const void* bytes, size_t rowBytes, CGSize size, voi
 	image->byte_order = LSBFirst;
 	image->bitmap_bit_order = LSBFirst;
 	putImage(_display, _window, _gc, image, part);
+	[self _shapeToplevelToContents: (const uint8_t*) bytes rowBytes: rowBytes size: CGSizeMake(width, height)];
 	// The pixels are the caller's
 	image->data = NULL;
 	X11DestroyImage(image);
@@ -640,47 +648,97 @@ static void presentContents(const void* bytes, size_t rowBytes, CGSize size, voi
 }
 
 // Without a compositor an X11 window cannot be translucent: the window takes the outline of what
-// has any alpha, so a transparent window does not block what is below where it draws nothing.
+// has any alpha, so a transparent window does not block what is below where it draws nothing
+// (see X11AlphaShape.h). Most presents leave the outline as it was; the server hears only of a change.
 -(void) _shapeWindowToAlpha:(const uint8_t*) bytes rowBytes:(size_t) rowBytes size:(CGSize) size
 {
-	int width = (int) size.width, height = (int) size.height;
-	size_t capacity = 64, count = 0;
-	XRectangle* rects = malloc(capacity * sizeof(XRectangle));
+	size_t count = 0;
+	XRectangle* rects = X11AlphaOutlineCreate(bytes, rowBytes, (int) size.width, (int) size.height, &count);
 	if (rects == NULL)
 		return;
+	[_contentsOutline release];
+	_contentsOutline = [[NSData alloc] initWithBytesNoCopy: rects length: count * sizeof(XRectangle) freeWhenDone: YES];
+	[self _applyContentsShape];
+}
 
-	for (int y = 0; y < height; y++)
+// The outline of the window's own pixels, and what its child windows show (the drawables of layer-backed and OpenGL
+// views): those are not among the window's pixels, and a parent's shape cuts its children off.
+// Test: tests/appkit-layer-backed-translucent-window-x11.sh
+-(void) _applyContentsShape
+{
+	NSMutableData* shape = [NSMutableData dataWithData: _contentsOutline];
+	Window root, parent, *children = NULL;
+	unsigned int childCount = 0;
+	if (XQueryTree(_display, _window, &root, &parent, &children, &childCount))
 	{
-		const uint8_t* row = bytes + (size_t) y * rowBytes;
-		int x = 0;
-		while (x < width)
+		for (unsigned int i = 0; i < childCount; i++)
 		{
-			while (x < width && row[x * 4 + 3] == 0)
-				x++;
-			int start = x;
-			while (x < width && row[x * 4 + 3] != 0)
-				x++;
-			if (x > start)
+			XWindowAttributes attributes;
+			if (!XGetWindowAttributes(_display, children[i], &attributes) || attributes.map_state == IsUnmapped)
+				continue;
+			int rectCount = 0, ordering;
+			XRectangle* rects = XShapeGetRectangles(_display, children[i], ShapeBounding, &rectCount, &ordering);
+			for (int j = 0; rects != NULL && j < rectCount; j++)
 			{
-				if (count == capacity)
-				{
-					XRectangle* grown = realloc(rects, capacity * 2 * sizeof(XRectangle));
-					if (grown == NULL)
-					{
-						free(rects);
-						return;
-					}
-					rects = grown;
-					capacity *= 2;
-				}
-				rects[count++] = (XRectangle) { (short) start, (short) y, (unsigned short) (x - start), 1 };
+				XRectangle rect = rects[j];
+				rect.x += attributes.x;
+				rect.y += attributes.y;
+				[shape appendBytes: &rect length: sizeof(rect)];
 			}
+			if (rects != NULL)
+				XFree(rects);
 		}
+		if (children != NULL)
+			XFree(children);
 	}
 
-	XShapeCombineRectangles(_display, _window, ShapeBounding, 0, 0, rects, (int) count, ShapeSet, YXBanded);
-	_contentsShaped = YES;
-	free(rects);
+	if (!_contentsShaped || ![shape isEqualToData: _contentsShape])
+	{
+		XShapeCombineRectangles(_display, _window, ShapeBounding, 0, 0, (XRectangle*) [shape bytes],
+			(int) ([shape length] / sizeof(XRectangle)), ShapeSet, Unsorted);
+		_contentsShaped = YES;
+		[_contentsShape release];
+		_contentsShape = [shape copy];
+	}
+}
+
+-(void) childWindowsDidChange
+{
+	if (_window == None || !_contentsShaped || _contentsOutline == nil || _shapeEmpty)
+		return;
+	[self _applyContentsShape];
+	XFlush(_display);
+}
+
+// The window's shape no longer follows its contents: it is the whole rectangle again.
+-(void) _unshapeWindowFromAlpha
+{
+	if (!_contentsShaped)
+		return;
+	XShapeCombineMask(_display, _window, ShapeBounding, 0, 0, None, ShapeSet);
+	_contentsShaped = NO;
+	[_contentsOutline release];
+	_contentsOutline = nil;
+}
+
+// A toplevel window that is not opaque shows what is below it where its pixels are transparent. Without a
+// compositing manager it takes the outline of its pixels instead (as a window of the CGS layer does, see
+// -_presentContents:rowBytes:size:rect:); with one, the alpha channel does that and the window keeps its whole
+// rectangle and its corners. A window made invisible by an empty shape keeps that.
+// Test: tests/x11-alpha-shape.sh (the outline), tests/appkit-translucent-window-x11.sh and
+// tests/appkit-translucent-window-wayland.sh (what shows through a transparent window on both backends).
+-(void) _shapeToplevelToContents:(const uint8_t*) bytes rowBytes:(size_t) rowBytes size:(CGSize) size
+{
+	if (_shapeEmpty)
+		return;
+	if (!_contentsOpaque && !X11CompositorRunning(_display, DefaultScreen(_display)))
+		[self _shapeWindowToAlpha: bytes rowBytes: rowBytes size: size];
+	else if (_contentsShaped)
+	{
+		[self _unshapeWindowFromAlpha];
+		_roundedShapeSet = NO;
+		[self _applyCornerShape];
+	}
 }
 
 -(void) windowSystemDidExpose:(const XExposeEvent*) event
@@ -712,20 +770,67 @@ static void presentContents(const void* bytes, size_t rowBytes, CGSize size, voi
 	[self postToplevelEvent: &report];
 }
 
+// Whether the manager lists the atom in _NET_SUPPORTED on the root window (EWMH).
+static BOOL X11ManagerSupports(Display* display, const char* name)
+{
+	Atom wanted = XInternAtom(display, name, False);
+	Atom type;
+	int format;
+	unsigned long count, after;
+	unsigned char* data = NULL;
+	BOOL found = NO;
+	if (XGetWindowProperty(display, DefaultRootWindow(display), XInternAtom(display, "_NET_SUPPORTED", False), 0, 4096, False,
+						   XA_ATOM, &type, &format, &count, &after, &data) == Success &&
+		data != NULL && type == XA_ATOM && format == 32)
+	{
+		Atom* atoms = (Atom*) data;
+		for (unsigned long i = 0; i < count && !found; i++)
+			found = atoms[i] == wanted;
+	}
+	if (data != NULL)
+		XFree(data);
+	return found;
+}
+
 // The window can be destroyed while its configure event is handled.
 static XErrorHandler g_previousErrorHandler;
 static int ignoreBadWindow(Display* display, XErrorEvent* errorEvent)
 {
 	if (errorEvent->error_code == BadWindow || g_previousErrorHandler == NULL)
 		return 0;
-	return g_previousErrorHandler(display, errorEvent);
+	return ((XErrorHandler) ELFCALLS_SIGN(g_previousErrorHandler))(display, errorEvent);
 }
 
--(void) windowSystemDidConfigure
+// A window manager that does not answer keeps reports back no longer than this.
+static const CFTimeInterval placementAnswerTimeout = 1;
+
+// A configure of a toplevel window is out of date while its latest frame is on the way: the event was made before the
+// server saw the request, or the window manager, which carries the requests out when it gets to them, has not answered
+// them all. Reporting the old geometry would give the program back a frame it has replaced, and a program that sizes
+// its window to what it is told would ask for that one again.
+-(BOOL) _isOutdatedConfigure:(unsigned long) serial
+{
+	if (serial < _placeSerial)
+		return YES;
+	if (_placementsUnanswered > 0 && CFAbsoluteTimeGetCurrent() - _placedAt > placementAnswerTimeout)
+		_placementsUnanswered = 0;
+	return _placementsUnanswered > 0;
+}
+
+-(void) windowSystemDidSetFrameExtents:(unsigned long) serial
+{
+	if (_placementsUnanswered == 0 || serial < _unansweredSerial || --_placementsUnanswered > 0)
+		return;
+	// Whatever the manager made of the requests is the window's frame now.
+	[self _toplevelDidConfigure];
+}
+
+-(void) windowSystemDidConfigure:(unsigned long) serial
 {
 	if (_toplevel)
 	{
-		[self _toplevelDidConfigure];
+		if (![self _isOutdatedConfigure: serial])
+			[self _toplevelDidConfigure];
 		return;
 	}
 
@@ -941,11 +1046,8 @@ static int ignoreBadWindow(Display* display, XErrorEvent* errorEvent)
 		XSetWMHints(_display, _window, &wmHints);
 	}
 
-	if ((changed & kCGSWindowStyleTransparent) && !(styleFlags & kCGSWindowStyleTransparent) && _contentsShaped)
-	{
-		XShapeCombineMask(_display, _window, ShapeBounding, 0, 0, None, ShapeSet);
-		_contentsShaped = NO;
-	}
+	if ((changed & kCGSWindowStyleTransparent) && !(styleFlags & kCGSWindowStyleTransparent))
+		[self _unshapeWindowFromAlpha];
 
 	XFlush(_display);
 	return kCGSErrorSuccess;
@@ -1152,6 +1254,9 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	_opaqueRegionSize = CGSizeZero;
 	_roundedShapeSet = NO;
 	_shapeEmpty = NO;
+	_contentsShaped = NO;
+	[_contentsOutline release];
+	_contentsOutline = nil;
 	_ignoresMouse = NO;
 	[self _applyApplicationMenu];
 	_skipsTaskList = NO;
@@ -1161,6 +1266,8 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	_miniaturizedKnown = NO;
 	_occluded = NO;
 	_configureKnown = NO;
+	_placeSerial = 0;
+	_placementsUnanswered = 0;
 	[self _refreshToplevelShapes];
 	// A window that takes drops is a target on its new X window as well.
 	if (_dragDestination != nil)
@@ -1230,12 +1337,34 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	return kCGSErrorSuccess;
 }
 
+// Asks the manager of a window it manages for the frame extents (EWMH _NET_REQUEST_FRAME_EXTENTS). It takes its events
+// in order, so the property it sets in answer follows what it did with the requests made before.
+-(void) _requestPlacementAnswer
+{
+	if (_toplevelUnmanaged || !_toplevelShown || !X11WindowManagerIsRunning(_display) ||
+		!X11ManagerSupports(_display, "_NET_REQUEST_FRAME_EXTENTS"))
+		return;
+
+	XEvent message = {0};
+	message.xclient.type = ClientMessage;
+	message.xclient.window = _window;
+	message.xclient.message_type = XInternAtom(_display, "_NET_REQUEST_FRAME_EXTENTS", False);
+	message.xclient.format = 32;
+	unsigned long serial = XNextRequest(_display);
+	XSendEvent(_display, DefaultRootWindow(_display), False, SubstructureRedirectMask | SubstructureNotifyMask, &message);
+	if (_placementsUnanswered++ == 0)
+		_unansweredSerial = serial;
+	_placedAt = CFAbsoluteTimeGetCurrent();
+}
+
 // Puts the window on its frame (kept in points, so at the current scale), and what depends on its size with it.
 -(void) _placeToplevel
 {
 	CGRect device = [self _deviceRectForRootPoints: _toplevelRoot];
+	_placeSerial = XNextRequest(_display);
 	XMoveResizeWindow(_display, _window, (int) device.origin.x, (int) device.origin.y,
 		(unsigned) device.size.width, (unsigned) device.size.height);
+	[self _requestPlacementAnswer];
 	[self _refreshToplevelShapes];
 	XFlush(_display);
 }
@@ -1326,7 +1455,7 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	if (_window == None)
 		return;
 
-	g_previousErrorHandler = XSetErrorHandler(ignoreBadWindow);
+	g_previousErrorHandler = XSetErrorHandler(ELFCALLS_STRIP(ignoreBadWindow));
 	Window root, child;
 	int x, y, rootX = 0, rootY = 0;
 	unsigned int width, height, border, depth;
@@ -1765,10 +1894,10 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 }
 
 // The bounding shape follows the window's size and whether it has rounded corners; a window that has an
-// empty shape keeps it.
+// empty shape keeps it, and one shaped to its contents keeps that outline (its corners are in it).
 -(void) _applyCornerShape
 {
-	if (_window == None || _shapeEmpty || (_cornerRadius <= 0 && !_roundedShapeSet))
+	if (_window == None || _shapeEmpty || _contentsShaped || (_cornerRadius <= 0 && !_roundedShapeSet))
 		return;
 	CGSize device = [self _toplevelDeviceSize];
 	if (X11WindowSetRoundedCorners(_display, _window, (int) device.width, (int) device.height,
@@ -1809,6 +1938,10 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	if (!X11WindowSetBoundingEmpty(_display, _window, empty))
 		return kCGErrorFailure;
 	_shapeEmpty = empty;
+	// That replaced an outline of the contents; the next present makes it again.
+	_contentsShaped = NO;
+	[_contentsOutline release];
+	_contentsOutline = nil;
 	if (!empty)
 		[self _applyCornerShape];
 	return kCGSErrorSuccess;
@@ -1954,28 +2087,6 @@ static BOOL X11HasWindowManager(Display* display)
 	return found;
 }
 
-// Whether the manager lists the atom in _NET_SUPPORTED on the root window (EWMH).
-static BOOL X11ManagerSupports(Display* display, const char* name)
-{
-	Atom wanted = XInternAtom(display, name, False);
-	Atom type;
-	int format;
-	unsigned long count, after;
-	unsigned char* data = NULL;
-	BOOL found = NO;
-	if (XGetWindowProperty(display, DefaultRootWindow(display), XInternAtom(display, "_NET_SUPPORTED", False), 0, 4096, False,
-						   XA_ATOM, &type, &format, &count, &after, &data) == Success &&
-		data != NULL && type == XA_ATOM && format == 32)
-	{
-		Atom* atoms = (Atom*) data;
-		for (unsigned long i = 0; i < count && !found; i++)
-			found = atoms[i] == wanted;
-	}
-	if (data != NULL)
-		XFree(data);
-	return found;
-}
-
 // EWMH _NET_WM_MOVERESIZE. The pointer grab the press gave this client is released first, as EWMH asks, so that the
 // button's release goes to the window manager.
 -(CGError) beginToplevelMoveByWindowSystem
@@ -2079,9 +2190,15 @@ static BOOL X11ManagerSupports(Display* display, const char* name)
 
 	CGSWindow* parent = hints->transientFor;
 	if (parent != nil && [parent isKindOfClass: [CGSWindowX11 class]] && ((CGSWindowX11*) parent)->_window != None)
-		XSetTransientForHint(_display, _window, ((CGSWindowX11*) parent)->_window);
+	{
+		_transientForWindow = ((CGSWindowX11*) parent)->_window;
+		XSetTransientForHint(_display, _window, _transientForWindow);
+	}
 	else
+	{
+		_transientForWindow = None;
 		XDeleteProperty(_display, _window, XA_WM_TRANSIENT_FOR);
+	}
 
 	XWMHints wmHints = {0};
 	wmHints.flags = InputHint;

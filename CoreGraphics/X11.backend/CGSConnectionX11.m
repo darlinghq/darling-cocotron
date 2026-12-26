@@ -40,6 +40,7 @@
 #endif
 #include <poll.h>
 #include <pthread.h>
+#include <elfcalls.h>
 #import <X11/Xutil.h>
 #import "X11Xrandr.h"
 #import <X11/XKBlib.h>
@@ -123,7 +124,10 @@ static int ignoreBadWindowWhileOrdering(Display* display, XErrorEvent* errorEven
 {
 	if (errorEvent->error_code == BadWindow)
 		return 0;
-	return previousOrderingErrorHandler != NULL ? previousOrderingErrorHandler(display, errorEvent) : 0;
+	if (previousOrderingErrorHandler == NULL)
+		return 0;
+	// libX11 returned it as a plain address, which arm64e has to sign before calling it.
+	return ((XErrorHandler) ELFCALLS_SIGN(previousOrderingErrorHandler))(display, errorEvent);
 }
 
 // Runs requests about a window that can be destroyed at any moment. A request that has no reply (XSelectInput) is
@@ -134,9 +138,9 @@ static void withBadWindowIgnored(Display* display, BOOL requestsWithoutReply, vo
 {
 	if (requestsWithoutReply)
 		XSync(display, False);
-	XErrorHandler previousHandler = XSetErrorHandler(ignoreBadWindowWhileOrdering);
+	XErrorHandler previousHandler = XSetErrorHandler(ELFCALLS_STRIP(ignoreBadWindowWhileOrdering));
 	XErrorHandler outerOrderingErrorHandler = previousOrderingErrorHandler;
-	if (previousHandler != ignoreBadWindowWhileOrdering)
+	if (previousHandler != (XErrorHandler) ELFCALLS_STRIP(ignoreBadWindowWhileOrdering))
 		previousOrderingErrorHandler = previousHandler;
 	@try
 	{
@@ -248,7 +252,7 @@ static void beforeWaitingCallback(CFRunLoopObserverRef observer, CFRunLoopActivi
 	if (NSDebugEnabled)
 		XSynchronize(_display, True);
 
-	XSetErrorHandler(errorHandler);
+	XSetErrorHandler(ELFCALLS_STRIP(errorHandler));
 	// The windows are judged for being covered once, when the first batch of events has been read.
 	_occlusionDirty = YES;
 
@@ -922,7 +926,7 @@ static void queryWindowList(void* context)
 			[window windowSystemDidExpose: &event->xexpose];
 			break;
 		case ConfigureNotify:
-			[window windowSystemDidConfigure];
+			[window windowSystemDidConfigure: event->xconfigure.serial];
 			break;
 		case FocusIn:
 			if (!toplevel && event->xfocus.mode != NotifyGrab && event->xfocus.mode != NotifyUngrab &&
@@ -1295,6 +1299,11 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 				// The manager hid, restored or fullscreened the window, whoever asked.
 				[[self _toplevelForNativeWindow: event->xproperty.window] windowSystemStateChanged];
 			}
+			else if (event->xproperty.atom == XInternAtom(_display, "_NET_FRAME_EXTENTS", False))
+			{
+				[[self _toplevelForNativeWindow: event->xproperty.window]
+					windowSystemDidSetFrameExtents: event->xproperty.serial];
+			}
 			break;
 		case MapNotify:
 			// The manager has framed and stacked the window by now.
@@ -1426,7 +1435,7 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 	NSMutableDictionary<NSNumber*, CGSWindowX11*>* byTopLevel = [NSMutableDictionary dictionary];
 	Window root = DefaultRootWindow(_display);
 
-	XErrorHandler previousHandler = XSetErrorHandler(ignoreBadWindowWhileOrdering);
+	XErrorHandler previousHandler = XSetErrorHandler(ELFCALLS_STRIP(ignoreBadWindowWhileOrdering));
 	previousOrderingErrorHandler = previousHandler;
 	@try
 	{
@@ -1480,7 +1489,7 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 	if (![anchor takesPartInLevelStacking])
 		return;
 
-	XErrorHandler previousHandler = XSetErrorHandler(ignoreBadWindowWhileOrdering);
+	XErrorHandler previousHandler = XSetErrorHandler(ELFCALLS_STRIP(ignoreBadWindowWhileOrdering));
 	previousOrderingErrorHandler = previousHandler;
 	@try
 	{
@@ -1515,6 +1524,16 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 			Window managedTop = anchorUnmanaged ? otherTop : anchorTop;
 			if (unmanagedTop == None || managedTop == None)
 				continue;
+			// A window that belongs to another one (a child window, a pop-up of a window) stays in front of it,
+			// whatever their levels, as a window manager keeps a managed transient window in front of its
+			// parent: a managed window ordered in front, or framed and raised by the window manager, takes the
+			// unmanaged windows transient for it along.
+			if (unmanaged->_transientForWindow != None && unmanaged->_transientForWindow == managed->_window)
+			{
+				if (!anchorUnmanaged)
+					X11StackAboveIfBelow(_display, unmanagedTop, managedTop);
+				continue;
+			}
 			if (X11UnmanagedBelowManaged(anchorUnmanaged, [unmanaged stackingLevel], [managed stackingLevel]))
 				X11StackBelowIfAbove(_display, unmanagedTop, managedTop);
 			else if (!anchorUnmanaged && X11UnmanagedAboveManaged([unmanaged stackingLevel], [managed stackingLevel]))
@@ -1911,9 +1930,6 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 -(void) processPendingEvents
 {
 	id observer = [CGSConnection nativeObserver];
-	SEL eventSelector = @selector(nativeConnectionEvent:);
-	BOOL observesEvents = [observer respondsToSelector: eventSelector];
-
 	BOOL wasProcessing = _processingEvents;
 	_processingEvents = YES;
 	while (XPending(_display) > 0)
@@ -1922,14 +1938,7 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 
 		if (XNextEvent(_display, &event) != Success)
 			continue;
-		if ([self processXEvent: &event])
-			continue;
-		// An input method's reply (Xlib: every event goes through XFilterEvent()); key events are filtered by
-		// the keyboard, where the input method's decision is used.
-		if (event.type != KeyPress && event.type != KeyRelease && XFilterEvent(&event, None))
-			continue;
-		if (observesEvents)
-			[observer nativeConnectionEvent: &event];
+		[self _dispatchEvent: &event observer: observer];
 	}
 
 	if (_layoutChanged)
@@ -1954,16 +1963,57 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 	_processingEvents = wasProcessing;
 }
 
+// What a state query takes from the queue: the events that change the state of the keys, the buttons and the pointer.
+static Bool isInputEvent(Display* display, XEvent* event, XPointer argument)
+{
+	int xkbEventBase = *(int*) argument;
+	switch (event->type)
+	{
+		case KeyPress:
+		case KeyRelease:
+		case ButtonPress:
+		case ButtonRelease:
+		case MotionNotify:
+		case MappingNotify:
+		case GenericEvent:
+			return True;
+		default:
+			return event->type == xkbEventBase;
+	}
+}
+
+// Hands one event to whoever it is for: the ones that are this connection's own (hot keys, keymap, display layout) are
+// handled here, the others by the observer, which is AppKit's X11 backend for the windows it creates on this display.
+-(void) _dispatchEvent:(XEvent*) event observer:(id) observer
+{
+	if ([self processXEvent: event])
+		return;
+	// An input method's reply (Xlib: every event goes through XFilterEvent()); key events are filtered by
+	// the keyboard, where the input method's decision is used.
+	if (event->type != KeyPress && event->type != KeyRelease && XFilterEvent(event, None))
+		return;
+	if ([observer respondsToSelector: @selector(nativeConnectionEvent:)])
+		[observer nativeConnectionEvent: event];
+}
+
 // The state of the keys and buttons the process has heard of is what its events have told it (the posted events decide
 // first, see CGEventSourceKeyState), and the events are taken by the run loop. A program that polls the state in a loop of
 // its own and never turns the run loop (a wait for a key to be released) would see a press and never the release; the
-// events the server has sent so far are taken when the state is asked for, on the main thread and not from inside the
-// handling of events.
+// input events the server has sent so far are taken when the state is asked for, on the main thread and not from inside
+// the handling of events. Only those: the rest (expose, configure, focus and the like) calls into the layer above, which
+// a program in the middle of anything, drawing a window for one, must not run into. They stay in the queue, in order,
+// for the run loop.
+// Test: tests/appkit-first-frame.m
 -(void) refreshHardwareState
 {
 	if (_processingEvents || !pthread_main_np())
 		return;
-	[self processPendingEvents];
+	id observer = [CGSConnection nativeObserver];
+	XEvent event;
+	_processingEvents = YES;
+	while (XCheckIfEvent(_display, &event, ELFCALLS_STRIP(isInputEvent), (XPointer) &_xkbEventBase))
+		[self _dispatchEvent: &event observer: observer];
+	_processingEvents = NO;
 	// The server sends key releases to the window with the keyboard focus only: a key let go while another
 	// program had the focus is still down for the events the process has seen. The keyboard map is the truth.
 	uint8_t down[32] = { 0 };
@@ -2098,6 +2148,8 @@ static NSDictionary* modeInfoToDictionary(const XRRModeInfo* mi, int depth, CGFl
 		XRROutputInfo* output = XRRGetOutputInfo(_display, resources, monitors[i].output);
 		if (output != NULL)
 		{
+			cgScreen.connectorName = [[[NSString alloc] initWithBytes: output->name
+				length: (NSUInteger) output->nameLen encoding: NSUTF8StringEncoding] autorelease];
 			RRMode currentID = None;
 			XRRCrtcInfo* crtc = output->crtc != None ? XRRGetCrtcInfo(_display, resources, output->crtc) : NULL;
 			if (crtc != NULL)
@@ -2284,7 +2336,7 @@ static void crtcBoundingBox(Display* display, XRRScreenResources* resources, RRC
 		XSync(_display, False);
 		XEvent event;
 		int base = _xrrEventBase;
-		while (XCheckIfEvent(_display, &event, isRandRLayoutEvent, (XPointer) &base))
+		while (XCheckIfEvent(_display, &event, ELFCALLS_STRIP(isRandRLayoutEvent), (XPointer) &base))
 			X11RandRHandleLayoutChange(&event, _xrrEventBase);
 		[self invalidateScreens];
 	}

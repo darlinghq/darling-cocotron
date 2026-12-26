@@ -26,3 +26,19 @@ CGDisplayErr CGSGetOnlineDisplayList(uint32_t maxDisplays, CGDirectDisplayID *di
 {
     return CGGetOnlineDisplayList(maxDisplays, displays, outDisplayCount);
 }
+
+// The CGS spelling of CGDisplayCopyColorSpace(): the colour space comes back through the second argument, retained,
+// and the function returns kCGErrorSuccess.
+//
+// QUIRK: any display id succeeds, one that names no display included (observed with 0 and with a connection id
+// in the display position). Not documented. Evidence: black-box observation on macOS 15.8.4, arm64 and x86_64
+// (tier 2); the argument roles come from which argument the call wrote through. A NULL output pointer made the
+// original crash; it is not observed to return, so it fails with kCGErrorIllegalArgument here.
+// Test: tests/coregraphics-cgs-copy-display-color-space.c
+CGError CGSCopyDisplayColorSpace(CGDirectDisplayID display, CGColorSpaceRef *outColorSpace)
+{
+    if (outColorSpace == NULL)
+        return kCGErrorIllegalArgument;
+    *outColorSpace = CGDisplayCopyColorSpace(display);
+    return *outColorSpace != NULL ? kCGErrorSuccess : kCGErrorFailure;
+}

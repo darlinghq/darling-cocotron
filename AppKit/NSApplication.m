@@ -59,6 +59,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreGraphics/CGWindowPrivate.h>
 #import <CoreGraphics/CGSConnection.h>
 #import "NSEventQueue.h"
+#import "NSPopover-Private.h"
 #import <Foundation/NSAppleEventManager.h>
 #import "private-include/AppKit/NSEventTime.h"
 #import <Foundation/NSAppleEventDescriptor.h>
@@ -1252,20 +1253,18 @@ static void invalidateSystemAppearance(void) {
         return;
     NSArray *windows = [[self windows] copy];
 
-    [self willChangeValueForKey: @"effectiveAppearance"];
-    for (NSWindow *window in windows) {
-        if ([window appearance] == nil)
-            [window willChangeValueForKey: @"effectiveAppearance"];
-    }
+    // The application's own effectiveAppearance observers are told through the dependency on appearance
+    // (+keyPathsForValuesAffectingEffectiveAppearance), so it is not announced a second time here.
+    // Windows that have an appearance of their own report it too (macOS 10.14.4 and 26.7.3 did for a window on screen).
+    for (NSWindow *window in windows)
+        [window willChangeValueForKey: @"effectiveAppearance"];
     appearance = [appearance retain];
     [_appearance release];
     _appearance = appearance;
-    [self didChangeValueForKey: @"effectiveAppearance"];
     for (NSWindow *window in windows) {
-        if ([window appearance] == nil) {
-            [window didChangeValueForKey: @"effectiveAppearance"];
+        [window didChangeValueForKey: @"effectiveAppearance"];
+        if ([window appearance] == nil)
             _propagateAppearanceChangeToView([window contentView]);
-        }
     }
     [windows release];
 }
@@ -2326,6 +2325,16 @@ static BOOL terminateAfterLastWindowClosedSetting(void) {
         return;
     }
 
+    switch ([event type]) {
+    case NSLeftMouseDown:
+    case NSRightMouseDown:
+    case NSOtherMouseDown:
+        [NSPopover _closeForMouseDown: event];
+        break;
+    default:
+        break;
+    }
+
     if ([event type] == NSKeyDown) {
         unsigned modifierFlags = [event modifierFlags];
 
@@ -2797,6 +2806,18 @@ static BOOL activationInProgress;
 }
 
 - (BOOL) _isRunningModal {
+    return [NS_EXTRA(NSApplication, self)->_modalStack count] > 0;
+}
+
+// QUIRK: -[NSApplication _isRunningAppModal] is a private BOOL method with no arguments. It is NO outside a modal
+// session and YES from beginModalSessionForWindow: until endModalSession: (also after stopModal and while a nested
+// session has ended but the outer one is still open, and inside runModalForWindow:). Unlike _isRunningModal it is
+// NO when a sheet is attached and no modal session is running; with a sheet and a session it is YES. So it asks
+// about modal sessions only, and the stack of sessions is tested here directly rather than through _isRunningModal,
+// whose answer is not the same question. Undocumented. Evidence: black-box observation on macOS 15.8.3 (Intel) by
+// a contributor (tier 2), reported on https://github.com/darlinghq/darling-cocotron/pull/2064; macOS 26 and Apple
+// silicon were not measured. Test: tests/appkit-application-is-running-app-modal.m
+- (BOOL) _isRunningAppModal {
     return [NS_EXTRA(NSApplication, self)->_modalStack count] > 0;
 }
 

@@ -112,6 +112,19 @@ int main(void) {
         CHECK(clearAround(ruler, 4, 4));
     }
 
+    // A filled square with the sign of the Command key left out: the middle of the sign is part of the square.
+    NSBitmapImageRep *command = render(@"command.square.fill");
+    CHECK(command != nil);
+    if (command != nil) {
+        CHECK(inkAround(command, 16, 16));
+        CHECK(inkAround(command, 16, 4) && inkAround(command, 4, 16) && inkAround(command, 28, 16) && inkAround(command, 16, 28));
+        int clear = 0;
+        for (int y = 6; y < 26; y++)
+            for (int x = 6; x < 26; x++)
+                clear += clearAt(command, x, y);
+        CHECK(clear >= 16);
+    }
+
     // terminal and apple.terminal are drawn with Adwaita's utilities-terminal-symbolic, which fills the bitmap: a frame
     // with a prompt chevron and a cursor bar inside.
     NSBitmapImageRep *terminal = render(@"terminal");

@@ -758,23 +758,27 @@ static const CGEventFlags kHotKeyModifierMask =
     if (WL.wl_display_dispatch_pending(_wlDisplay) < 0)
         [self connectionFailed];
     _dispatching = NO;
-    [self runAfterDispatchBlocks];
+    // What runs from here is allowed to raise; the hardware state must still be read afterwards.
+    @try {
+        [self runAfterDispatchBlocks];
 
-    // What the framework with the windows lives on the same connection: every listener of every
-    // object on it has run, so the observer sends what it queued meanwhile. A change of the displays
-    // is reported once the objects of both have seen it (a client's wl_output objects all get their
-    // events from the same read).
-    id observer = [CGSConnection nativeObserver];
-    if (_layoutChangedForObserver) {
-        _layoutChangedForObserver = NO;
-        if ([observer respondsToSelector: @selector(nativeConnectionDisplayLayoutChanged)])
-            [observer nativeConnectionDisplayLayoutChanged];
+        // What the framework with the windows lives on the same connection: every listener of every
+        // object on it has run, so the observer sends what it queued meanwhile. A change of the displays
+        // is reported once the objects of both have seen it (a client's wl_output objects all get their
+        // events from the same read).
+        id observer = [CGSConnection nativeObserver];
+        if (_layoutChangedForObserver) {
+            _layoutChangedForObserver = NO;
+            if ([observer respondsToSelector: @selector(nativeConnectionDisplayLayoutChanged)])
+                [observer nativeConnectionDisplayLayoutChanged];
+        }
+        if ([observer respondsToSelector: @selector(nativeConnectionDidProcessEvents)])
+            [observer nativeConnectionDidProcessEvents];
+
+        WL.wl_display_flush(_wlDisplay);
+    } @finally {
+        _refreshingInput = NO;
     }
-    if ([observer respondsToSelector: @selector(nativeConnectionDidProcessEvents)])
-        [observer nativeConnectionDidProcessEvents];
-
-    WL.wl_display_flush(_wlDisplay);
-    _refreshingInput = NO;
 }
 
 // The state of the keys, the buttons and the pointer is what the compositor has told the process, which the process only
@@ -886,8 +890,10 @@ static const CGEventFlags kHotKeyModifierMask =
         return;
     NSArray *blocks = [_afterDispatch copy];
     [_afterDispatch removeAllObjects];
+    NSUInteger next = 0, count = [blocks count];
     @try {
-        for (id entry in blocks) {
+        while (next < count) {
+            id entry = [blocks objectAtIndex: next++];
 #if __BLOCKS__
             if (![entry isKindOfClass: [CGSWaylandDeferredCall class]]) {
                 ((void (^)(void)) entry)();
@@ -897,6 +903,11 @@ static const CGEventFlags kHotKeyModifierMask =
             [(CGSWaylandDeferredCall *) entry run];
         }
     } @finally {
+        // After a call that raised, the ones behind it still have to run: a window's configure may be among them.
+        if (next < count)
+            [_afterDispatch replaceObjectsInRange: NSMakeRange(0, 0)
+                             withObjectsFromArray: blocks
+                                            range: NSMakeRange(next, count - next)];
         [blocks release];
         if ([_afterDispatch count] > 0)
             [self scheduleAfterDispatchRun];
@@ -1714,6 +1725,28 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
 
 #pragma mark - Keyboard
 
+- (BOOL) hasKeyboard {
+    return _keyboard != NULL;
+}
+
+- (BOOL) hasActivatedToplevel {
+    @synchronized (_windows) {
+        for (NSNumber *key in _windows) {
+            CGSWindow *window = [_windows objectForKey: key];
+            if (![window isKindOfClass: [CGSWindowWayland class]])
+                continue;
+            CGSWindowWayland *wlWindow = (CGSWindowWayland *) window;
+            CGSWaylandRole role = [wlWindow role];
+            if ([wlWindow isShown] &&
+                ((role == CGSWaylandRoleToplevel &&
+                  ([wlWindow toplevelHoldsKeyboardFocus] || [wlWindow isActivated])) ||
+                 (role == CGSWaylandRoleSubsurface && [wlWindow toplevelHoldsKeyboardFocus])))
+                return YES;
+        }
+    }
+    return NO;
+}
+
 - (void) seatCapabilities: (uint32_t) capabilities {
     [(CGSWaylandPointer *) _pointerDecoder seatCapabilities: capabilities seat: _seat];
     [(CGSWaylandTouch *) _touchDecoder seatCapabilities: capabilities seat: _seat];
@@ -1727,7 +1760,13 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
                                 object: self];
     } else if (!(capabilities & WP_SEAT_CAPABILITY_KEYBOARD)) {
         // Also with no wl_keyboard object: the decoder may still hold state (a pending modifier key).
+        BOOL hadKeyboard = _keyboard != NULL;
         [self releaseKeyboard];
+        // Virtual keyboards (or unplugged devices) can send wl_keyboard.leave before wl_seat drops the capability.
+        if (hadKeyboard &&
+            [(CGSWaylandKeyboard *) _keyboardDecoder consumeRecentLeaveResign] &&
+            [self hasActivatedToplevel])
+            _CGSNativeFocusReport(YES);
     }
     [self updateInputTimestamps];
 }
@@ -2170,6 +2209,53 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
     return found;
 }
 
+// The window of a surface, and where the surface's origin is in the window's surface.
+- (CGSWindowWayland *) windowOfPointerSurface: (struct wl_proxy *) surface origin: (CGPoint *) origin {
+    *origin = CGPointZero;
+    CGSWindowWayland *window = [self toplevelForSurface: surface];
+    if (window == nil) {
+        window = [self titleStripWindowForSurface: surface];
+        if (window != nil)
+            origin->y = -[window titleStripHeight];
+    }
+    return window;
+}
+
+- (struct wl_proxy *) pointerTargetForSurface: (struct wl_proxy *) surface point: (CGPoint) point local: (CGPoint *) local {
+    CGPoint origin;
+    CGSWindowWayland *window = [self windowOfPointerSurface: surface origin: &origin];
+    *local = point;
+    if (window == nil)
+        return surface;
+    CGPoint offset = [window offsetInSubsurfaceRoot];
+    CGPoint inRoot = CGPointMake(point.x + origin.x + offset.x, point.y + origin.y + offset.y);
+    CGPoint found;
+    struct wl_proxy *target = [[window subsurfaceRoot] surfaceAtPoint: inRoot localPoint: &found depth: 0];
+    if (target == NULL || target == surface)
+        return surface;
+    *local = found;
+    return target;
+}
+
+- (CGPoint) convertPoint: (CGPoint) point fromSurface: (struct wl_proxy *) from toSurface: (struct wl_proxy *) to {
+    CGPoint fromOrigin, toOrigin;
+    CGSWindowWayland *source = [self windowOfPointerSurface: from origin: &fromOrigin];
+    CGSWindowWayland *destination = [self windowOfPointerSurface: to origin: &toOrigin];
+    if (from == to || source == nil || destination == nil)
+        return point;
+    CGPoint a = [source offsetInSubsurfaceRoot], b = [destination offsetInSubsurfaceRoot];
+    return CGPointMake(point.x + fromOrigin.x + a.x - toOrigin.x - b.x, point.y + fromOrigin.y + a.y - toOrigin.y - b.y);
+}
+
+- (void) pointerSurface: (struct wl_proxy *) surface detachedFrom: (struct wl_proxy *) root offset: (CGPoint) offset {
+    [(CGSWaylandPointer *) _pointerDecoder surface: surface detachedFrom: root offset: offset];
+}
+
+- (void) pointerTargetsChanged {
+    [(CGSWaylandPointer *) _pointerDecoder performSelectorOnMainThread: @selector(retargetAfterChange) withObject: nil
+                                                         waitUntilDone: NO];
+}
+
 - (struct wl_proxy *) keyboardTargetSurfaceForFocus: (struct wl_proxy *) focus {
     return [[self toplevelForSurface: focus] keyboardTargetSurfaceForFocus: focus] ?: focus;
 }
@@ -2462,6 +2548,7 @@ static NSDictionary *modeDictionary(int32_t width, int32_t height, double refres
         screen.backingScale = scale;
         NSString *outputName = [output->_outputDescription length] > 0 ? output->_outputDescription : output->_outputName;
         screen.name = [outputName length] > 0 ? outputName : nil;
+        screen.connectorName = [output->_outputName length] > 0 ? output->_outputName : nil;
         screen.colorInfo = [(WaylandColorManager *) _color infoForOutput: output->_proxy];
 
         // The output-management heads list every mode the output can be set to; wl_output lists only what the

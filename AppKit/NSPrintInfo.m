@@ -393,13 +393,23 @@ static const char pmObjectsKey;
                      [self scalingFactor]];
 }
 
+// Where a job is saved: the URL, else the path of the older attribute (the order of macOS 26.7.3 when both are set).
+- (NSURL *) _savingURL {
+    NSURL *url = [_attributes objectForKey: NSPrintJobSavingURL];
+    NSString *path = [_attributes objectForKey: NSPrintSavePath];
+
+    if ([url isFileURL])
+        return url;
+    return path != nil ? [NSURL fileURLWithPath: path] : nil;
+}
+
 - (NSString *) _settingsSignature {
     NSDictionary *d = _attributes;
 
     return [NSString stringWithFormat: @"%@ %@ %@ %@ %@ %@ %@", [d objectForKey: NSPrintCopies],
                      [d objectForKey: NSPrintAllPages], [d objectForKey: NSPrintFirstPage],
                      [d objectForKey: NSPrintLastPage], [d objectForKey: NSPrintMustCollate],
-                     [d objectForKey: NSPrintJobDisposition], [d objectForKey: NSPrintSavePath]];
+                     [d objectForKey: NSPrintJobDisposition], [self _savingURL]];
 }
 
 // The paper that the size names in the list of the printer, else a paper of that size
@@ -472,11 +482,9 @@ static PMPaper paperOfSize(PMPrintSession session, NSSize size, NSString *name) 
     }
     if ([_attributes objectForKey: NSPrintMustCollate] != nil)
         PMSetCollate(objects->printSettings, [[_attributes objectForKey: NSPrintMustCollate] boolValue]);
-    NSString *path = [_attributes objectForKey: NSPrintSavePath];
+    NSURL *url = [self _savingURL];
 
-    if ([[self jobDisposition] isEqualToString: NSPrintSaveJob] && path != nil) {
-        NSURL *url = [NSURL fileURLWithPath: path];
-
+    if ([[self jobDisposition] isEqualToString: NSPrintSaveJob] && url != nil) {
         PMSessionSetDestination(objects->session, objects->printSettings, kPMDestinationFile, kPMDocumentFormatPDF,
                                 (CFURLRef) url);
     } else {
@@ -571,6 +579,7 @@ static PMPaper paperOfSize(PMPrintSession session, NSSize size, NSString *name) 
         PMSessionCopyDestinationLocation(objects->session, objects->printSettings, &url);
         [_attributes setObject: NSPrintSaveJob forKey: NSPrintJobDisposition];
         if (url != NULL) {
+            [_attributes setObject: (NSURL *) url forKey: NSPrintJobSavingURL];
             [_attributes setObject: [(NSURL *) url path] forKey: NSPrintSavePath];
             CFRelease(url);
         }

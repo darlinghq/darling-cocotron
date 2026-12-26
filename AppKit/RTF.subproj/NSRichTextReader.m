@@ -25,6 +25,7 @@
 #import <AppKit/NSDisplay.h>
 #import <AppKit/NSRichTextReader.h>
 #import <AppKit/NSTextAttachment.h>
+#include "darling-ustring.h"
 
 enum {
     STATE_SKIPLAST,
@@ -423,7 +424,10 @@ static inline void flushPreviousString(NSRichTextReader *self) {
         // default font and size (dropping bold and italic), and underline,
         // strikethrough and the text color are removed. Paragraph attributes
         // are left alone.
-        [_currentAttributes setObject: [NSFont systemFontOfSize: 0]
+        // Cocoa's default font for rich text is Helvetica 12, not the
+        // system font.
+        [_currentAttributes setObject: [NSFont fontWithName: @"Helvetica"
+                                                       size: 12]
                                forKey: NSFontAttributeName];
         [_currentAttributes removeObjectForKey: NSUnderlineStyleAttributeName];
         [_currentAttributes removeObjectForKey: NSUnderlineColorAttributeName];
@@ -651,6 +655,18 @@ static inline void flushPreviousString(NSRichTextReader *self) {
     _range = save;
 }
 
+// Takes the byte that _range covers as text, in the code page of the document.
+- (void) appendTextByteAtPosition: (NSUInteger) position {
+    if (_bufferIn == nil)
+        _bufferIn = [[NSMutableData alloc] init];
+    if (_unicodeFallbackCount > 0)
+        _unicodeFallbackCount--;
+    else if (!NSLocationInRange(position, _attachmentTail))
+        [_bufferIn appendBytes: _bytes + _range.location length: 1];
+    _range.location++;
+    _range.length = 0;
+}
+
 - (void) tokenize {
     for (; NSMaxRange(_range) < _length;) {
         NSUInteger position = NSMaxRange(_range);
@@ -693,26 +709,18 @@ static inline void flushPreviousString(NSRichTextReader *self) {
                  * control word" */
                 flushPreviousString(self);
                 _state = STATE_SKIPLAST;
-            } else if (code == ';') {
+            } else if (code == ';' && ([self activeFontInfo] || [self activeColorInfo])) {
                 if ([self activeFontInfo]) {
                     [self flushFontName];
                     [self flushFontInfo];
                     [self createFontInfo];
-                } else if ([self activeColorInfo]) {
+                } else {
                     [self flushColorInfo];
                     [self createColorInfo];
                 }
                 _state = STATE_SKIPLAST;
             } else {
-                if (_bufferIn == nil) {
-                    _bufferIn = [[NSMutableData alloc] init];
-                }
-                if (_unicodeFallbackCount > 0)
-                    _unicodeFallbackCount--;
-                else if (!NSLocationInRange(position, _attachmentTail))
-                    [_bufferIn appendBytes: _bytes + _range.location length: 1];
-                _range.location++;
-                _range.length = 0;
+                [self appendTextByteAtPosition: position];
             }
             break;
 
@@ -729,19 +737,11 @@ static inline void flushPreviousString(NSRichTextReader *self) {
                 flushPreviousString(self);
                 _state = STATE_SKIPLAST;
                 break;
+            } else if (code == '\\' || code == '{' || code == '}') {
+                [self appendTextByteAtPosition: position];
+                _state = STATE_SCANNING;
+                break;
             } else if (code == '-') {
-                flushPreviousString(self);
-                _state = STATE_SKIPLAST;
-                break;
-            } else if (code == '\\') {
-                flushPreviousString(self);
-                _state = STATE_SKIPLAST;
-                break;
-            } else if (code == '_') {
-                flushPreviousString(self);
-                _state = STATE_SKIPLAST;
-                break;
-            } else if (code == '{') {
                 flushPreviousString(self);
                 _state = STATE_SKIPLAST;
                 break;
@@ -749,13 +749,13 @@ static inline void flushPreviousString(NSRichTextReader *self) {
                 flushPreviousString(self);
                 _state = STATE_SKIPLAST;
                 break;
-            } else if (code == '}') {
+            } else if (code == '_' || code == '~') {
                 flushPreviousString(self);
                 _state = STATE_SKIPLAST;
-                break;
-            } else if (code == '~') {
-                flushPreviousString(self);
-                _state = STATE_SKIPLAST;
+                if (_unicodeFallbackCount > 0)
+                    _unicodeFallbackCount--; // but macOS keeps the symbol
+                if ([self currentDestination] == DESTINATION_STRING && !NSLocationInRange(position, _attachmentTail))
+                    [self appendStringWithCurrentAttributes: code == '_' ? DARLING_USTR("\u2011") : DARLING_USTR("\u00a0")]; // no-break hyphen, space
                 break;
             } else if (code == '\r' || code == '\n') {
                 /* "A carriage return (character value 13) or linefeed

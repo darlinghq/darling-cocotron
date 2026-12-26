@@ -501,6 +501,8 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 - (void) completeSubwindowsAfterParentCommit: (NSArray *) pendingUnsets {
     for (WaylandSubWindow *child in pendingUnsets)
         [child completeAfterParentCommit: YES];
+    for (NSValue *value in _subwindows)
+        [(WaylandSubWindow *) [value pointerValue] parentSurfaceCommitted];
 }
 - (id) willCommitParentSurface {
     return [self preparePendingSubwindowsFlushingStackIfNeeded: YES];
@@ -841,6 +843,16 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 // Unmapping an xdg surface requires a new configure sequence before it can be
 // shown again, so the role objects are destroyed and created again on show.
 - (BOOL) isPopupWaitingForParent { return _popupWaitingForParent; }
+
+// Hidden with its parent, which stays ordered in: shown again after the parent's next first configure
+// (-[WaylandDisplay mapPopupsWaitingForParent]).
+- (void) waitForParent {
+    if (_mapped || _invalidated)
+        return;
+    _shouldBeMapped = YES;
+    _popupWaitingForParent = YES;
+    [self syncHeldBack];
+}
 
 - (void) unmap {
     [self unmapUnsynced];
@@ -1456,9 +1468,15 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
         _fullyTransparent = transparent;
         if (transparent) {
             BOOL ordered = _shouldBeMapped;
+            // Child windows shown as its popups stay ordered in: they are hidden with it and shown
+            // again with it (a child window does not take its parent's alpha).
+            NSArray *children = ordered ? [_display genericPopupsOfParent: self] : nil;
             [self unmap];
             _shouldBeMapped = ordered;
             [self syncHeldBack];
+            for (WaylandWindow *child in children)
+                if ([[[child delegate] parentWindow] _platformWindow] == self)
+                    [child waitForParent];
         } else if (_shouldBeMapped)
             [self ensureMapped];
     }
@@ -2412,6 +2430,11 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
                       order: 0
                       modes: [NSArray arrayWithObjects: NSDefaultRunLoopMode, NSModalPanelRunLoopMode,
                                                         NSEventTrackingRunLoopMode, nil]];
+}
+
+// The window of the window system, for -[NSWindow windowRef]
+- (CGSWindow *) cgsWindow {
+    return _cgsWindow;
 }
 
 @end

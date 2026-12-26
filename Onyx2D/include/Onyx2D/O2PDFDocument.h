@@ -30,6 +30,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - initWithDataProvider: (O2DataProvider *) provider;
 - initWithURL: (NSURL *) url;
 
+- (O2PDFString *) version;
 - (O2PDFxref *) xref;
 
 - (O2PDFDictionary *) catalog;

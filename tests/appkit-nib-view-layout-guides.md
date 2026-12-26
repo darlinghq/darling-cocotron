@@ -4,7 +4,7 @@
 archives a layout guide under `NSViewLayoutGuides` (its identifier `GuideIdentifier` under `NSLayoutGuideIdentifier`),
 a 10x10 subview, and constraints that place the guide at x 20, width 40, full height, and centre the subview on it.
 Build `appkit-nib-view-layout-guides.m` as a standalone Objective-C executable linked with AppKit and Foundation using
-the Darling SDK, copy the nib into the prefix, and run `appkit-nib-view-layout-guides DIR` in a Darling guest. It needs
+the Darling SDK, and run `appkit-nib-view-layout-guides DIR` in a Darling guest (`tests/fixtures/nib-view-layout-guides` holds the nib the script writes). It needs
 no display connection.
 
 The expected result is `nib view layout guides checks=8 failures=0`. The pre-fix library ignores

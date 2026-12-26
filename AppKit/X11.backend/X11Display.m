@@ -60,6 +60,7 @@
 #import <X11/keysym.h>
 #import <fcntl.h>
 #import <fontconfig/fontconfig.h>
+#include <elfcalls.h>
 #import <stddef.h>
 
 void NSColorSetCatalogColor(NSColorListName catalogName, NSColorName colorName, NSColor *color);
@@ -86,7 +87,7 @@ static int errorHandler(Display *display, XErrorEvent *errorEvent) {
             return nil;
         }
 
-        XSetErrorHandler(errorHandler);
+        XSetErrorHandler(ELFCALLS_STRIP(errorHandler));
         CGLRegisterNativeDisplay(_display);
 
         _windowsByID = [NSMutableDictionary new];
@@ -550,26 +551,30 @@ static int errorHandler(Display *display, XErrorEvent *errorEvent) {
     }
 
     case EnterNotify:
-        if (!_CGSNativeConnectionRelativeMouseState(NULL, NULL))
-            [window setLastKnownCursorPosition:
-                            [window logicalPoint: NSMakePoint(
-                                                          ev->xcrossing.x,
+        // The pointer is over the window now, either because it moved there or because the window stack changed
+        // under a pointer that stayed still (a window shown, or the one above hidden, moved or lowered): the
+        // server sends the crossing for both, and no motion for the latter. A grab (NotifyGrab) moves no pointer.
+        if (window == nil || _CGSNativeConnectionRelativeMouseState(NULL, NULL) || !ev->xcrossing.same_screen ||
+            ev->xcrossing.mode == NotifyGrab)
+            break;
+        [window setLastKnownCursorPosition:
+                        [window logicalPoint: NSMakePoint(ev->xcrossing.x,
                                                           ev->xcrossing.y)]];
+        [delegate platformWindowSetCursorEvent: window];
         break;
 
     case LeaveNotify:
         // The pointer left the window (X11Crossing.h says which crossings mean that), and the event carries where it
-        // was. The window re-evaluates its tracking areas at that position, as it does for a motion, and sends the
-        // exits for the areas the position is outside. A leave that comes with the pointer still inside the window's
-        // rectangle (another window mapped over it) finds the areas still containing it and sends nothing. A pointer
-        // on another screen has no usable position here.
+        // was, which may still be inside the window's rectangle (the window was hidden, or another one is over it
+        // now). The window sends the exits for the areas the pointer was in. A pointer on another screen has no
+        // usable position here.
         if (window == nil || _CGSNativeConnectionRelativeMouseState(NULL, NULL) || !ev->xcrossing.same_screen ||
             !X11LeaveNotifyMeansPointerLeft(ev->xcrossing.mode, ev->xcrossing.detail))
             break;
         [window setLastKnownCursorPosition:
                         [window logicalPoint: NSMakePoint(ev->xcrossing.x,
                                                           ev->xcrossing.y)]];
-        [delegate platformWindowSetCursorEvent: window];
+        [delegate platformWindowPointerLeft: window];
         break;
 
     case FocusIn:

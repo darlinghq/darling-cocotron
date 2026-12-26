@@ -66,11 +66,33 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _font = [[[self class] menuFont] retain];
     _selectedItemIndex = NSNotFound;
     [self sizeToFit];
+    [self observeMenu];
 
     return self;
 }
 
+// The strip has the titles of the menu's items, so it is drawn again when one is added, removed or changed. A menu
+// bar title is the title of the item's submenu, which changes with no item notification.
+- (void) observeMenu {
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    NSNotificationName names[] = {NSMenuDidAddItemNotification, NSMenuDidRemoveItemNotification,
+                                  NSMenuDidChangeItemNotification, _NSMenuDidChangeTitleNotification};
+
+    for (NSUInteger i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        [center removeObserver: self name: names[i] object: nil];
+        [center addObserver: self selector: @selector(menuContentsChanged:) name: names[i] object: nil];
+    }
+}
+
+- (void) menuContentsChanged: (NSNotification *) note {
+    NSMenu *changed = [note object];
+
+    if (changed == [self menu] || [changed supermenu] == [self menu])
+        [self setNeedsDisplay: YES];
+}
+
 - (void) dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver: self];
     // [_menu release]; NSView does this for us
     [_font release];
     [_applicationName release];
@@ -92,6 +114,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) setMenu: (NSMenu *) menu {
     [super setMenu: menu];
     [self sizeToFit];
+    [self setNeedsDisplay: YES];
 }
 
 // The menu bar names the first menu after the application and draws it in
@@ -338,11 +361,18 @@ static void drawSunkenBorder(NSRect rect) {
 
 // A press on the strip where no menu title is drags a window that is movable by
 // its background. Anything else tracks the menu as usual.
+//
+// A press that reaches a strip that is not on the screen any more (the event waited in the queue while the bar was
+// ordered out) starts nothing: the menu it would open has no strip to open from, and its place, computed from the
+// strip's frame in screen coordinates, is not where the window that would then be its parent is.
 - (void) mouseDown: (NSEvent *) event {
     NSWindow *window = [self window];
+    if (window == nil || ![window isVisible])
+        return;
+
     NSPoint point = [self convertPoint: [event locationInWindow] fromView: nil];
 
-    if (window != nil && [window isMovableByWindowBackground] && [self itemIndexAtPoint: point] == NSNotFound) {
+    if ([window isMovableByWindowBackground] && [self itemIndexAtPoint: point] == NSNotFound) {
         [window performWindowDragWithEvent: event];
         return;
     }

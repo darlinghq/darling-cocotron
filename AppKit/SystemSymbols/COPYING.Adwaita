@@ -11,6 +11,7 @@ http://creativecommons.org/licenses/by-sa/3.0/
 Files (the icon name is the file name without ".svg"):
   avatar-default-symbolic.svg
   bookmark-new-symbolic.svg
+  camera-photo-symbolic.svg
   changes-allow-symbolic.svg
   chat-message-new-symbolic.svg
   checkbox-checked-symbolic.svg
@@ -36,6 +37,7 @@ Files (the icon name is the file name without ".svg"):
   format-text-rich-symbolic.svg
   format-text-underline-symbolic.svg
   go-down-symbolic.svg
+  go-home-symbolic.svg
   go-next-symbolic.svg
   go-previous-symbolic.svg
   go-up-symbolic.svg
@@ -52,6 +54,8 @@ Files (the icon name is the file name without ".svg"):
   media-record-symbolic.svg
   network-wireless-signal-excellent-symbolic.svg
   network-workgroup-symbolic.svg
+  object-rotate-left-symbolic.svg
+  object-rotate-right-symbolic.svg
   package-x-generic-symbolic.svg
   preferences-other-symbolic.svg
   preferences-system-symbolic.svg

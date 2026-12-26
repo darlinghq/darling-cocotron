@@ -307,6 +307,9 @@ COREGRAPHICS_EXPORT void CGContextSetLineDash(CGContextRef context,
 COREGRAPHICS_EXPORT void
 CGContextSetRenderingIntent(CGContextRef context,
                             CGColorRenderingIntent renderingIntent);
+COREGRAPHICS_EXPORT bool CGContextSetEDRTargetHeadroom(CGContextRef context,
+                                                       float headroom);
+COREGRAPHICS_EXPORT float CGContextGetEDRTargetHeadroom(CGContextRef context);
 COREGRAPHICS_EXPORT void CGContextSetBlendMode(CGContextRef context,
                                                CGBlendMode blendMode);
 

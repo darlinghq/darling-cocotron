@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSFont.h>
+#include "../CoreText/KTDefaultIgnorables.h"
 #import <AppKit/NSFontDescriptor.h>
 #import <AppKit/NSFontFamily.h>
 #import <AppKit/NSFontTypeface.h>
@@ -27,6 +28,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <ApplicationServices/ApplicationServices.h>
 #import <Foundation/NSByteOrder.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import <objc/runtime.h>
 
 #import <Onyx2D/O2Font.h>
 #import <CoreText/KTFont.h>
@@ -130,9 +132,13 @@ const CGFloat *NSFontIdentityMatrix = identityFontMatrix;
 static NSNibFontNameTranslator *_nibFontTranslator = nil;
 #endif
 
+// The cache of fonts made by name. It does not keep its fonts alive: each entry
+// is a zeroing weak reference, which the runtime clears as the font dies, so a
+// lookup never returns a dying font. The entries are allocated one by one because
+// a weak reference must not be moved.
 static NSUInteger _fontCacheCapacity = 0;
 static NSUInteger _fontCacheSize = 0;
-static NSFont **_fontCache = NULL;
+static id **_fontCache = NULL;
 
 static NSLock *_cacheLock = nil;
 
@@ -140,8 +146,7 @@ static NSLock *_cacheLock = nil;
     if (self == [NSFont class]) {
         _fontCacheCapacity = 4;
         _fontCacheSize = 0;
-        _fontCache = NSZoneMalloc([self zone],
-                                  sizeof(NSFont *) * _fontCacheCapacity);
+        _fontCache = malloc(sizeof(id *) * _fontCacheCapacity);
 #ifndef DARLING
         _nibFontTranslator = [[NSNibFontNameTranslator alloc] init];
 #endif
@@ -149,29 +154,19 @@ static NSLock *_cacheLock = nil;
     }
 }
 
-+ (NSUInteger) _cacheIndexOfFontWithName: (NSString *) name
-                                    size: (CGFloat) size
-{
-    NSUInteger i;
-
-    for (i = 0; i < _fontCacheSize; i++) {
-        NSFont *check = _fontCache[i];
-
-        if (check != nil && [[check fontName] isEqualToString: name] &&
-            [check pointSize] == size)
-            return i;
-    }
-
-    return NSNotFound;
-}
-
 + (NSFont *) cachedFontWithName: (NSString *) name size: (CGFloat) size {
-
     NSFont *font = nil;
     [_cacheLock lock];
-    NSUInteger i = [self _cacheIndexOfFontWithName: name size: size];
+    for (NSUInteger i = 0; i < _fontCacheSize; i++) {
+        // Retained and autoreleased, or nil.
+        NSFont *check = objc_loadWeak(_fontCache[i]);
 
-    font = (i == NSNotFound) ? (NSFont *) nil : _fontCache[i];
+        if (check != nil && [[check fontName] isEqualToString: name] &&
+            [check pointSize] == size) {
+            font = check;
+            break;
+        }
+    }
     [_cacheLock unlock];
     return font;
 }
@@ -185,8 +180,8 @@ static NSLock *_cacheLock = nil;
 
     [_cacheLock lock];
     for (i = 0; i < _fontCacheSize; i++) {
-        if (_fontCache[i] == nil) {
-            _fontCache[i] = font;
+        if (objc_loadWeak(_fontCache[i]) == nil) {
+            objc_storeWeak(_fontCache[i], font);
             [_cacheLock unlock];
             return;
         }
@@ -194,21 +189,11 @@ static NSLock *_cacheLock = nil;
 
     if (_fontCacheSize >= _fontCacheCapacity) {
         _fontCacheCapacity *= 2;
-        _fontCache = NSZoneRealloc([self zone], _fontCache,
-                                   sizeof(NSFont *) * _fontCacheCapacity);
+        _fontCache = realloc(_fontCache, sizeof(id *) * _fontCacheCapacity);
     }
-    _fontCache[_fontCacheSize++] = font;
-    [_cacheLock unlock];
-}
-
-+ (void) removeFontFromCache: (NSFont *) font {
-    [_cacheLock lock];
-    NSUInteger i = [self _cacheIndexOfFontWithName: [font fontName]
-                                              size: [font pointSize]];
-
-    // Screen fonts share the name and size of the cached font without being it.
-    if (i != NSNotFound && _fontCache[i] == font)
-        _fontCache[i] = nil;
+    id *entry = calloc(1, sizeof(id));
+    objc_storeWeak(entry, font);
+    _fontCache[_fontCacheSize++] = entry;
     [_cacheLock unlock];
 }
 
@@ -659,8 +644,6 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
 }
 
 - (void) dealloc {
-    [[self class] removeFontFromCache: self];
-
     [_name release];
     if (NS_EXTRA_ALLOCATED(NSFont, self)) {
         CGFontRelease(NS_EXTRA(NSFont, self)->_cgFont);
@@ -1237,7 +1220,7 @@ static const CGFloat NSFontDefaultScreenIntegerAdvancementsLimit = 16;
         unichar check = characters[i];
 
         if (check < ' ' || (check >= 0x7F && check <= 0x9F) ||
-            check == 0x200B || check == 0x2028 || check == 0x2029)
+            check == 0x2028 || check == 0x2029 || KTIsDefaultIgnorableCharacter(check))
             glyphs[i] = NSControlGlyph;
         else
             glyphs[i] = cgGlyphs[i];

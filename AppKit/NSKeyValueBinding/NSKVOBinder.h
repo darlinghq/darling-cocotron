@@ -22,4 +22,5 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     BOOL _isObserving;
     NSUInteger _sourceSuspendDepth;
 }
+- (void) writeDestinationToSourceAfterChangeInPlace: (BOOL) inPlace;
 @end

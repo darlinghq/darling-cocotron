@@ -539,8 +539,10 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     NSArray *blocks = [_afterDispatch copy];
     [_afterDispatch removeAllObjects];
     _pendingCursorMotionWindow = nil;
+    NSUInteger next = 0, count = [blocks count];
     @try {
-        for (id entry in blocks) {
+        while (next < count) {
+            id entry = [blocks objectAtIndex: next++];
 #if __BLOCKS__
             if (![entry isKindOfClass: [WaylandDeferredCall class]]) {
                 ((void (^)(void)) entry)();
@@ -550,6 +552,11 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
             [(WaylandDeferredCall *) entry run];
         }
     } @finally {
+        // After a call that raised, the ones behind it still have to run: a window's configure may be among them.
+        if (next < count)
+            [_afterDispatch replaceObjectsInRange: NSMakeRange(0, 0)
+                             withObjectsFromArray: blocks
+                                            range: NSMakeRange(next, count - next)];
         [blocks release];
         if ([_afterDispatch count] > 0)
             [self scheduleAfterDispatchRun];
@@ -1109,7 +1116,7 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     WaylandWindow *window = _pointerWindow;
     if (window != nil && !_CGSNativeConnectionPointerLocked() &&
         !(_pressedButtons == 0 && [window isDecorationPoint: _pointerSurfacePoint])) {
-        [self performAfterDispatchTarget: self action: @selector(setCursorEventDeferred:) object: window other: nil];
+        [self performAfterRunLoopPassTarget: self action: @selector(setCursorEventDeferred:) object: window other: nil];
     }
 }
 
@@ -1125,7 +1132,7 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     _pressedButtons = 0;
     [self consumeDragPress];
     if (left != nil && !_CGSNativeConnectionPointerLocked())
-        [self performAfterDispatchTarget: self action: @selector(pointerLeftWindow:) object: left other: nil];
+        [self performAfterRunLoopPassTarget: self action: @selector(pointerLeftWindow:) object: left other: nil];
     _pointerWindow = nil;
     _pendingCursorMotionWindow = nil;
     _pointerEnterSerial = 0;
@@ -1590,9 +1597,15 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
 
 // The window a pop-up window of the application (see DarlingWindowPresentation.h) is shown as a
 // popup of: the window it is attached to as a child window, else the application's main window,
-// else its key window. It must be mapped (a popup of a window that is not shown is a protocol
-// error); the caller waits for its first configure.
+// else its key window. A popup of a window that is not shown is a protocol error, so the caller
+// waits for the parent's first configure. A child window belongs to its parent alone: while the
+// parent is not on screen (not mapped yet, or fully transparent) the child waits for it instead of
+// being shown at its offset from another window (on macOS a child window is shown whatever its
+// parent's alpha). The other candidates must be mapped.
 - (WaylandWindow *) popupParentForGenericPopup: (WaylandWindow *) window {
+    id attachedTo = [[[window delegate] parentWindow] _platformWindow];
+    if ([attachedTo isKindOfClass: [WaylandWindow class]] && attachedTo != window)
+        return attachedTo;
     NSWindow *candidates[3] = {[[window delegate] parentWindow], [NSApp mainWindow], [NSApp keyWindow]};
     for (int i = 0; i < 3; i++) {
         id platform = [candidates[i] _platformWindow];
@@ -1627,6 +1640,17 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
     // Never use a stale serial for a programmatically opened popup.
     return _inputWindow == parent && _inputEvent != nil && [NSApp currentEvent] == _inputEvent
             ? _inputSerial : 0;
+}
+
+// The pop-up windows of the application (not menus or tool tips) that are mapped as popups of `parent`.
+- (NSArray *) genericPopupsOfParent: (WaylandWindow *) parent {
+    NSMutableArray *result = [NSMutableArray array];
+    for (CFIndex i = 0; i < CFArrayGetCount(_windows); i++) {
+        WaylandWindow *window = (WaylandWindow *) CFArrayGetValueAtIndex(_windows, i);
+        if ([window popupParent] == parent && [window isGenericPopup])
+            [result addObject: window];
+    }
+    return result;
 }
 
 - (void) unmapPopupsForParent: (WaylandWindow *) parent {
@@ -1786,6 +1810,9 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
     [self performAfterDispatchTarget: self action: @selector(pointerLockTargetChangedDeferred) object: nil other: nil];
     if (_dragPressWindow == window) [self consumeDragPress];
     if (_pointerWindow == window) {
+        // The pointer is over no part of a window that is gone, and the compositor's leave for it, if one comes, no
+        // longer names it: its tracking areas are exited here.
+        [self performAfterRunLoopPassTarget: self action: @selector(pointerLeftWindow:) object: window other: nil];
         _pointerWindow = nil;
         _pointerEnterSerial = 0;
         _pressedButtons = 0;

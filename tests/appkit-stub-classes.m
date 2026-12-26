@@ -1,9 +1,13 @@
+// CFLAGS: -framework AppKit
 // Stub classes that applications bind by name: the class exists with the
 // guessed superclass, an instance can be made, an unimplemented instance
 // message is logged once per class and ignored, and an unimplemented class
 // message still raises.
 #import <AppKit/AppKit.h>
+#include <dlfcn.h>
 #include <fcntl.h>
+#include <objc/runtime.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -91,6 +95,21 @@ static void checkStub(NSString *name, Class superclass)
     [object release];
 }
 
+static void checkIvar(NSString *className, const char *ivarName)
+{
+    Class cls = NSClassFromString(className);
+    expect(cls != Nil, [className stringByAppendingString:@" exists for ivar check"]);
+    Ivar ivar = class_getInstanceVariable(cls, ivarName);
+    expect(ivar != NULL, [className stringByAppendingFormat:@".%s ivar exists", ivarName]);
+#if __OBJC2__
+    NSString *sym = [NSString stringWithFormat:@"OBJC_IVAR_$_%@.%s", className, ivarName];
+    void *addr = dlsym(RTLD_DEFAULT, [sym UTF8String]);
+    expect(addr != NULL, [sym stringByAppendingString:@" symbol is exported"]);
+    expect(*(const int32_t *)addr == ivar_getOffset(ivar),
+           [sym stringByAppendingString:@" matches ivar_getOffset"]);
+#endif
+}
+
 int main(void)
 {
     @autoreleasepool
@@ -98,11 +117,26 @@ int main(void)
         checkStub(@"NSSeparatorToolbarItem", [NSToolbarItem class]);
         checkStub(@"NSGlassView", [NSView class]);
         checkStub(@"NSPreferences", [NSObject class]);
+        checkStub(@"NSPreferencesModule", [NSObject class]);
+        checkStub(@"NSGlassContainerView", [NSView class]);
+        checkStub(@"_NS1DVelocityFilter", [NSObject class]);
+#if __OBJC2__
+        checkStub(@"NSSharingServiceItemProvider", [NSItemProvider class]);
+#endif
+        checkStub(@"NSInspectorBar", [NSObject class]);
+        checkStub(@"__NSInspectorBarItemController", [NSObject class]);
+        checkStub(@"NSImageTextFieldCell", [NSTextFieldCell class]);
+        checkStub(@"_NSTextFormattingViewController", [NSViewController class]);
+        checkStub(@"_NSTextFormattingViewControllerComponentGroup", [NSObject class]);
+        checkStub(@"_NSTextFormattingViewControllerConfiguration", [NSObject class]);
         checkStub(@"NSEmojiImageAsset", [NSObject class]);
         checkStub(@"NSEmojiImageStrike", [NSObject class]);
         checkStub(@"_NSCloudSharingParticipantDetails", [NSObject class]);
         checkStubSignatures(@"NSGlassView");
         checkStubSignatures(@"NSPreferences");
+        checkIvar(@"NSPreferences", "_currentModule");
+        checkIvar(@"NSPreferences", "_preferencesPanel");
+        checkIvar(@"NSPreferencesModule", "_preferencesView");
         NSLog(@"PASS: stub classes");
     }
     return 0;

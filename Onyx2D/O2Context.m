@@ -734,6 +734,19 @@ void O2ContextClipToMask(O2ContextRef self, O2Rect rect, O2ImageRef image) {
     [self clipToState: O2GStateClipState(gState)];
 }
 
+void O2ContextSetSoftMask(O2ContextRef self, O2ImageRef image, O2Rect rect,
+                          O2AffineTransform transform)
+{
+    if (self == nil)
+        return;
+
+    O2GState *gState = O2ContextCurrentGState(self);
+
+    O2GStateSetSoftMask(gState, image, rect, transform);
+
+    [self clipToState: O2GStateClipState(gState)];
+}
+
 void O2ContextClipToRect(O2ContextRef self, O2Rect rect) {
     if (self == nil)
         return;
@@ -1458,6 +1471,10 @@ void O2ContextShowGlyphsAtPoint(O2ContextRef self, O2Float x, O2Float y,
 {
     O2ContextSetTextPosition(self, x, y);
     O2ContextShowGlyphs(self, glyphs, count);
+}
+
+- (BOOL) showsGlyphsAtAdvances {
+    return NO;
 }
 
 - (void) showGlyphs: (const O2Glyph *) glyphs

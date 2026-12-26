@@ -81,6 +81,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #include <pthread.h>
 #import <AppKit/NSPrivateConstants.h>
 
+// The Window Manager of HIToolbox, for -windowRef
+extern void *_HIWindowCreateForeign(CGSWindowID wid, const Rect *content);
+extern void _HIWindowSetForeignContent(void *window, const Rect *content);
+extern void _HIWindowDisposeForeign(void *window);
+
 const NSNotificationName NSWindowDidBecomeKeyNotification =
         @"NSWindowDidBecomeKeyNotification";
 const NSNotificationName NSWindowDidResignKeyNotification =
@@ -176,6 +181,10 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
 
     return 0;
 }
+
+@interface CGWindow (cgsWindow)
+- (CGSWindow *) cgsWindow;
+@end
 
 @interface CGWindow (private)
 - (void) dirtyRect: (CGRect) rect;
@@ -345,14 +354,17 @@ static BOOL hostsFieldEditor(NSView *view) {
 + (void) _updateContextsAttachedToWindow: (NSWindow *) window;
 @end
 
-#if __BLOCKS__
 @interface NSView (NativeSubWindows)
 - (CGSubWindow *) _layerContextSubWindow;
 @end
 
 @interface NSOpenGLContext (NativeSubWindows)
++ (NSArray *) _contextsAttachedToWindow: (NSWindow *) window;
 - (CGSubWindow *) _presentationSubwindow;
+- (CGSubWindow *) _presentationSubwindowForWindow: (NSWindow *) window;
 @end
+
+#if __BLOCKS__
 
 @interface NSView (NSWindowDisplayPass)
 - (void) _displayIfNeededUntilSettled;
@@ -606,6 +618,7 @@ static void runPendingSourcesDuringDrag(NSTimeInterval budget) {
 @implementation NSWindow
 
 static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen);
+static NSRect constrainTopEdgeToScreen(NSRect rect, NSScreen *screen, BOOL resizable);
 
 static id loadWeakRetained(id *location) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
@@ -1328,6 +1341,10 @@ static NSArray *onScreenWindowDescriptions(void) {
     [NS_EXTRA(NSWindow, self)->_trackingAreas release];
     [NS_EXTRA(NSWindow, self)->_mouseDownViews release];
     [_autosaveFrameName release];
+    if (NS_EXTRA(NSWindow, self)->_windowRef != NULL) {
+        _HIWindowDisposeForeign(NS_EXTRA(NSWindow, self)->_windowRef);
+        NS_EXTRA(NSWindow, self)->_windowRef = NULL;
+    }
     [_platformWindow invalidate];
     [_platformWindow release];
     _platformWindow = nil;
@@ -1440,9 +1457,39 @@ static NSArray *onScreenWindowDescriptions(void) {
     ];
 }
 
+// The content rectangle as the Window Manager counts it: global coordinates with the origin at the top left of the
+// main screen
+- (Rect) _carbonContentRect {
+    NSRect content = [self contentRectForFrameRect: _frame];
+    NSArray *screens = [NSScreen screens];
+    CGFloat top = [screens count] > 0 ? NSMaxY([[screens objectAtIndex: 0] frame]) : 0;
+    Rect rect = {(short) (top - NSMaxY(content)), (short) NSMinX(content),
+                 (short) (top - NSMinY(content)), (short) NSMaxX(content)};
+    return rect;
+}
+
+// A WindowRef is for 32-bit programs: the Window Manager is not available to 64-bit applications (Carbon 64-Bit Guide),
+// and macOS 26.7.3 answers NULL to a 64-bit program here (observed with a titled window that was on screen).
 - (void *) windowRef {
-    NSUnimplementedMethod();
+#ifdef __LP64__
     return NULL;
+#else
+    Rect content = [self _carbonContentRect];
+
+    if (NS_EXTRA(NSWindow, self)->_windowRef == NULL) {
+        id platform = [self _platformWindow];
+        if (![platform respondsToSelector: @selector(cgsWindow)])
+            return NULL;
+        CGSWindow *window = [platform cgsWindow];
+        if (window == nil)
+            return NULL;
+        NS_EXTRA(NSWindow, self)->_windowRef =
+                _HIWindowCreateForeign(window.windowId, &content);
+    } else {
+        _HIWindowSetForeignContent(NS_EXTRA(NSWindow, self)->_windowRef, &content);
+    }
+    return NS_EXTRA(NSWindow, self)->_windowRef;
+#endif
 }
 
 // Views are drawn on the main thread one after another whatever this says,
@@ -1861,6 +1908,12 @@ static NSArray *onScreenWindowDescriptions(void) {
           display: (BOOL) display
           animate: (BOOL) animate
 {
+    // A frame set on a window that is on screen goes through -constrainFrameRect:toScreen: (black-box observation on
+    // macOS 26.7.3: -setFrame:display:, -setFrame:display:animate: and -setFrameOrigin: of a shown window send it, a
+    // hidden window's do not; see the QUIRK there). The window system decides the frame of a window in full screen.
+    if ([self isVisible] && !(NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskFullScreen)) {
+        newFrame = [self constrainFrameRect: newFrame toScreen: [self _screenForFrame: newFrame]];
+    }
     BOOL didSize = !NSEqualSizes(newFrame.size, _frame.size);
     BOOL didMove = !NSEqualPoints(newFrame.origin, _frame.origin);
     NSSize moved = NSMakeSize(newFrame.origin.x - _frame.origin.x, newFrame.origin.y - _frame.origin.y);
@@ -1871,6 +1924,8 @@ static NSArray *onScreenWindowDescriptions(void) {
 
     [_backgroundView setFrameSize: _frame.size];
     [_platformWindow setFrame: _frame];
+    if (NS_EXTRA(NSWindow, self)->_windowRef != NULL)
+        [self windowRef];
 
     if (didSize) {
         // The views were resized before the platform window, which places the native windows of root layers
@@ -2145,6 +2200,11 @@ static NSArray *onScreenWindowDescriptions(void) {
     [_contentView release];
 
     _contentView = view;
+
+    // The window places its content view by frame, whatever the view asked for before (macOS 10.14.4 and 26.7.3 report
+    // YES after -setContentView:); a view that is to be constraint based again is switched back by the program.
+    // Test: tests/appkit-window-content-view-translates.m
+    [_contentView setTranslatesAutoresizingMaskIntoConstraints: YES];
 
     [_backgroundView addSubview: _contentView];
 }
@@ -2487,16 +2547,28 @@ static NSArray *onScreenWindowDescriptions(void) {
     }
 }
 
+// The height the menu strip adds to the frame while it is shown inside the window.
+// A frame saved as a string leaves it out, as there is no strip on macOS: the
+// strip is added again when it appears, so counting it in a saved frame would
+// make the window grow each time the frame is restored.
+- (CGFloat) _menuStripHeight {
+    NSView *menuView = NS_EXTRA(NSWindow, self)->_menuView;
+    return (menuView != nil && ![menuView isHidden]) ? [menuView frame].size.height : 0;
+}
+
 - (void) setFrameFromString: (NSString *) value {
     NSRect rect = NSRectFromString(value);
 
     if (!NSIsEmptyRect(rect)) {
+        rect.size.height += [self _menuStripHeight];
         [self setFrame: rect display: YES];
     }
 }
 
 - (NSString *) stringWithSavedFrame {
-    return NSStringFromRect([self frame]);
+    NSRect frame = [self frame];
+    frame.size.height -= [self _menuStripHeight];
+    return NSStringFromRect(frame);
 }
 
 - (NSEventModifierFlags) resizeFlags {
@@ -2753,6 +2825,21 @@ static NSArray *onScreenWindowDescriptions(void) {
 - (void) _setForceActiveControls: (BOOL) flag {
 }
 
+// SPI WKWebView sends to its window when it is resized: AppKit may keep showing a snapshot of the window until the
+// returned block (void (^)(void), declared as id for compilers without blocks) is called. Darling takes no
+// snapshots, so there is no block. macOS 26.7.3 returns nil too for a window that is not in a live resize, shown or
+// not (tests/appkit-window-resize-snapshot-hold.m).
+- (id) _holdResizeSnapshotWithReason: (NSString *) reason {
+    return nil;
+}
+
+// SPI WKWebView reads after the editor state changes, to update the window's inspector bar (the text formatting bar
+// some editors show) when it is visible. A window has none unless one is set up, and Darling never sets one up:
+// macOS 26.7.3 answers nil for a new window too.
+- (id) inspectorBar {
+    return nil;
+}
+
 - (BOOL) isMainWindow {
     return ([NSApp mainWindow] == self) ? YES : NO;
 }
@@ -2986,11 +3073,57 @@ static NSArray *onScreenWindowDescriptions(void) {
 // Borderless windows are left where they are; titled ones are kept inside
 // the visible frame of the screen. A window taller than the visible frame
 // keeps its top edge (and with it the title bar) on the screen.
+// QUIRK: for a window that is on screen only the top edge is constrained: a frame whose top is above the visible
+// frame of the screen is moved down to it, and a resizable window taller than the visible frame is fitted into it;
+// a frame left of, right of or below the visible frame is returned unchanged. A window that is ordered in has all
+// four edges moved into the visible frame. Documented for the top edge only. Evidence: black-box observation on
+// macOS 26.7.3 x86_64 (tier 2) of the frames an NSWindow subclass's -constrainFrameRect:toScreen: override gets
+// from super, for a titled window that is shown and then moved, and for one ordered in.
+// Test: tests/appkit-window-constrain-shown.m (shown window QUIRK).
 - (NSRect) constrainFrameRect: (NSRect) rect toScreen: (NSScreen *) screen {
     if (!(NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskTitled)) {
         return rect;
     }
+    if ([self isVisible]) {
+        return constrainTopEdgeToScreen(rect, screen, (NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskResizable) != 0);
+    }
     return constrainRectToScreen(rect, screen);
+}
+
+// The top edge part of -constrainFrameRect:toScreen: for a window that is on screen.
+static NSRect constrainTopEdgeToScreen(NSRect rect, NSScreen *screen, BOOL resizable) {
+    if (!screen) {
+        return rect;
+    }
+    NSRect visRect = [screen visibleFrame];
+
+    if (NSMaxY(rect) > NSMaxY(visRect)) {
+        rect.origin.y = NSMaxY(visRect) - rect.size.height;
+    }
+    // Shortened from the bottom: the top edge stays where it is.
+    if (resizable && rect.size.height > visRect.size.height) {
+        rect.origin.y += rect.size.height - visRect.size.height;
+        rect.size.height = visRect.size.height;
+    }
+    return rect;
+}
+
+// The screen whose -constrainFrameRect:toScreen: a frame set on a shown window gets: the one the frame covers most,
+// else the window's screen.
+- (NSScreen *) _screenForFrame: (NSRect) frame {
+    NSScreen *best = nil;
+    CGFloat bestArea = 0;
+    for (NSScreen *screen in [NSScreen screens]) {
+        NSRect common = NSIntersectionRect(frame, [screen frame]);
+        CGFloat area = common.size.width * common.size.height;
+        if (area > bestArea) {
+            best = screen;
+            bestArea = area;
+        }
+    }
+    if (best == nil)
+        best = [self screen];
+    return best != nil ? best : [NSScreen mainScreen];
 }
 
 // Run when a window that was not on screen is ordered in: the frame may have
@@ -4480,6 +4613,16 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
             break;
         }
         [self _makeKeyForMouseDownInView: view];
+        // A press with Control asks the view under the pointer for its context
+        // menu; where there is one, the menu is shown and the view gets no
+        // -mouseDown:.
+        if (([event modifierFlags] & NSEventModifierFlagControl) != 0) {
+            NSMenu *menu = [view menuForEvent: event];
+            if (menu != nil) {
+                [NSMenu popUpContextMenu: menu withEvent: event forView: view];
+                break;
+            }
+        }
         if ([view acceptsFirstResponder]) {
             if ([view needsPanelToBecomeKey]) {
                 [self makeFirstResponder: view];
@@ -5970,6 +6113,8 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
         [self saveFrameUsingName: _autosaveFrameName];
         [self postNotificationName: NSWindowDidMoveNotification];
     }
+    if (NS_EXTRA(NSWindow, self)->_windowRef != NULL)
+        [self windowRef];
 }
 
 - (void) platformWindowExitMove: (CGWindow *) window {
@@ -6072,6 +6217,14 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 }
 
 - (BOOL) platformWindowSetCursorEvent: (CGWindow *) window {
+    return [self _updateTrackingAreasWithPointerOverWindow: YES];
+}
+
+- (void) platformWindowPointerLeft: (CGWindow *) window {
+    [self _updateTrackingAreasWithPointerOverWindow: NO];
+}
+
+- (BOOL) _updateTrackingAreasWithPointerOverWindow: (BOOL) pointerOverWindow {
     NSMutableArray *exited = [NSMutableArray array];
     NSMutableArray *entered = [NSMutableArray array];
     NSMutableArray *moved = [NSMutableArray array];
@@ -6090,7 +6243,8 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 
     for (NSTrackingArea *area in NS_EXTRA(NSWindow, self)->_trackingAreas) {
         BOOL mouseWasInside = [area _mouseInside];
-        BOOL mouseIsInside = NSPointInRect(mousePoint, [area _rectInWindow]);
+        BOOL mouseIsInside = pointerOverWindow &&
+                             NSPointInRect(mousePoint, [area _rectInWindow]);
         id owner = [area owner];
 
         if ([area _isToolTip]) {
@@ -6267,7 +6421,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 
     [self _updateToolTipForAreas: toolTipAreas atPoint: mousePoint];
 
-    if (!cursorIsSet) {
+    if (!cursorIsSet && pointerOverWindow) {
         NSPoint check = [_contentView convertPoint: mousePoint fromView: nil];
 
         // We set the cursor to the current cursor if it is inside the content
@@ -6353,18 +6507,22 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 }
 
 // The native subwindows of the views in the tree below view, in the order the views are drawn: the lowest first.
-static void collectSubWindows(NSView *view, NSMutableArray *subwindows) {
+static void collectSubWindows(NSView *view, NSWindow *window, NSArray *glContexts, NSMutableArray *subwindows) {
     // A layer-backed OpenGL view has both: its own layer is drawn behind the surface of its context.
     CGSubWindow *subwindow = [view _layerContextSubWindow];
     if (subwindow != nil)
         [subwindows addObject: subwindow];
-    if ([view respondsToSelector: @selector(openGLContext)]) {
-        subwindow = [[(NSOpenGLView *) view openGLContext] _presentationSubwindow];
-        if (subwindow != nil)
-            [subwindows addObject: subwindow];
+    // Match attached contexts directly instead of calling -openGLContext on views,
+    // which misses plain NSViews and lazily creates a context on an unused NSOpenGLView.
+    for (NSOpenGLContext *context in glContexts) {
+        if ([context view] != view)
+            continue;
+        CGSubWindow *glSubwindow = [context _presentationSubwindowForWindow: window];
+        if (glSubwindow != nil && [subwindows indexOfObjectIdenticalTo: glSubwindow] == NSNotFound)
+            [subwindows addObject: glSubwindow];
     }
     for (NSView *child in [view subviews])
-        collectSubWindows(child, subwindows);
+        collectSubWindows(child, window, glContexts, subwindows);
 }
 
 - (void) _restackSubWindows {
@@ -6373,7 +6531,8 @@ static void collectSubWindows(NSView *view, NSMutableArray *subwindows) {
 
     if (root == nil)
         return;
-    collectSubWindows(root, subwindows);
+    NSArray *glContexts = [NSOpenGLContext _contextsAttachedToWindow: self];
+    collectSubWindows(root, self, glContexts, subwindows);
     [[self _platformWindow] orderSubWindows: subwindows];
 }
 

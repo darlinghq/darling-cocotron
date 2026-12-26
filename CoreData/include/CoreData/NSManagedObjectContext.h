@@ -24,7 +24,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <dispatch/dispatch.h>
 
 @class NSSet, NSMutableSet, NSNotification, NSUndoManager, NSMapTable;
-@class NSManagedObject, NSManagedObjectID, NSFetchRequest, NSPersistentStore,
+@class NSManagedObject, NSManagedObjectID, NSFetchRequest, NSPersistentStore, NSPropertyDescription,
         NSPersistentStoreCoordinator, NSPersistentStoreRequest;
 
 COREDATA_EXPORT NSString *const NSManagedObjectContextObjectsDidChangeNotification;
@@ -55,6 +55,12 @@ typedef NS_ENUM(NSUInteger, NSManagedObjectContextConcurrencyType) {
     NSMainQueueConcurrencyType = 2
 };
 
+// A generation of the store contents a context can be pinned to. Darling's stores have no generations: there is
+// only the current one, and a context always reads the latest contents.
+@interface NSQueryGenerationToken : NSObject <NSCopying, NSSecureCoding>
++ (NSQueryGenerationToken *) currentQueryGenerationToken;
+@end
+
 @interface NSManagedObjectContext : NSObject <NSLocking> {
     NSLock *_lock;
     NSManagedObjectContextConcurrencyType _concurrencyType;
@@ -83,6 +89,14 @@ typedef NS_ENUM(NSUInteger, NSManagedObjectContextConcurrencyType) {
 
     //
     BOOL _requestedProcessPendingChanges;
+
+    NSMutableDictionary *_userInfo;
+    NSString *_transactionAuthor;
+    NSQueryGenerationToken *_queryGenerationToken;
+    BOOL _shouldDeleteInaccessibleFaults;
+    // The state of its own. An i386 or ppc subclass is compiled with the size of Apple's class, so the instance must
+    // not grow beyond it.
+    struct _NSManagedObjectContextState *_state;
 }
 
 - (instancetype)initWithConcurrencyType:(NSManagedObjectContextConcurrencyType)type;
@@ -102,6 +116,24 @@ typedef NS_ENUM(NSUInteger, NSManagedObjectContextConcurrencyType) {
 // The context that saves of this context are pushed to; nil for a context that works on a coordinator.
 @property(nullable, nonatomic, retain) NSManagedObjectContext *parentContext;
 @property(nullable, nonatomic, copy) NSString *name;
+// A dictionary for the application's own use.
+@property(nonatomic, readonly, retain) NSMutableDictionary *userInfo;
+// Recorded with the changes of a save in the persistent history; there is no persistent history yet.
+@property(nullable, copy) NSString *transactionAuthor;
+@property(nonatomic) BOOL shouldDeleteInaccessibleFaults;
+// Asked when a fault whose row is gone is first used: YES deletes the object and empties it, NO makes the use
+// raise NSObjectInaccessibleException. The base class returns shouldDeleteInaccessibleFaults.
+- (BOOL) shouldHandleInaccessibleFault: (NSManagedObject *) fault
+                           forObjectID: (NSManagedObjectID *) objectID
+                   triggeredByProperty: (nullable NSPropertyDescription *) property;
+// The query generation the context reads from: nil when the context is not pinned.
+@property(nullable, nonatomic, readonly, retain) NSQueryGenerationToken *queryGenerationToken;
+- (BOOL) setQueryGenerationFromToken: (NSQueryGenerationToken *) generation error: (NSError **) error;
+
+- (void) refreshAllObjects;
+- (id) existingObjectWithID: (NSManagedObjectID *) objectID error: (NSError **) error;
++ (void) mergeChangesFromRemoteContextSave: (NSDictionary *) changeNotificationData
+                              intoContexts: (NSArray *) contexts;
 
 - (void) setPersistentStoreCoordinator: (NSPersistentStoreCoordinator *) value;
 - (void) setUndoManager: (NSUndoManager *) value;

@@ -35,6 +35,7 @@ COREGRAPHICS_EXPORT CGSConnectionID CGSMainConnectionID(void);
 // Pointer location in global display coordinates, origin at the top left.
 COREGRAPHICS_EXPORT CGPoint CGSCurrentInputPointerPosition(void);
 COREGRAPHICS_EXPORT CGError CGSSetWindowAlpha(CGSConnectionID, CGSWindowID, float alpha);
+COREGRAPHICS_EXPORT CGError CGSSetWindowBackgroundBlurRadius(CGSConnectionID, CGSWindowID, int radius);
 
 // Properties of a connection, set and read by the connection that owns them. A property that was
 // never set reads as NULL; setting NULL removes it.

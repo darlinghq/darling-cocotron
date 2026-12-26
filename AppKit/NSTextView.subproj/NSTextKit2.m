@@ -102,7 +102,10 @@ static const char textKit2AttachmentViewsKey; // NSMutableArray of attachment su
 
 @interface NSTextView (NSTextKit2Hooks)
 - (void) _setTextStorage: (NSTextStorage *) storage; // NSTextView.m
+- (NSLayoutManager *) _backingLayoutManager;       // NSTextView.m
+- (BOOL) _usesTextKit2;
 - (BOOL) _usesClientTextKit2Stack;
+- (BOOL) _replaceClientTextKit2TextStorage: (NSTextStorage *) textStorage;
 - (BOOL) _adoptClientTextKit2StackOfContainer: (NSTextContainer *) container;
 - (void) _leaveClientTextKit2Stack;
 - (void) _removeTrackedTextKit2AttachmentViews;
@@ -134,7 +137,7 @@ static const char textKit2AttachmentViewsKey; // NSMutableArray of attachment su
         if (![layoutManager respondsToSelector: @selector(_adoptLayoutManager:textContainer:)])
             return;
         contentStorage = [[[NSTextContentStorage alloc] init] autorelease];
-        [layoutManager _adoptLayoutManager: [self layoutManager] textContainer: [self textContainer]];
+        [layoutManager _adoptLayoutManager: [self _backingLayoutManager] textContainer: [self textContainer]];
         [contentStorage setTextStorage: [self textStorage]];
         [contentStorage addTextLayoutManager: layoutManager];
         objc_setAssociatedObject(self, &textContentStorageKey, contentStorage, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -142,7 +145,7 @@ static const char textKit2AttachmentViewsKey; // NSMutableArray of attachment su
         return;
     }
     if ([layoutManager textContainer] != [self textContainer])
-        [layoutManager _adoptLayoutManager: [self layoutManager] textContainer: [self textContainer]];
+        [layoutManager _adoptLayoutManager: [self _backingLayoutManager] textContainer: [self textContainer]];
     if ([contentStorage textStorage] != [self textStorage])
         [contentStorage setTextStorage: [self textStorage]];
 #endif /* __BLOCKS__ */
@@ -182,6 +185,14 @@ static const char textKit2AttachmentViewsKey; // NSMutableArray of attachment su
 // Test: tests/appkit-textview-client-textkit2-stack.m
 - (BOOL) _usesClientTextKit2Stack {
     return objc_getAssociatedObject(self, &textKit2ClientStackKey) != nil;
+}
+
+- (BOOL) _usesTextKit2 {
+#if !__BLOCKS__
+    return NO;
+#else
+    return [self _usesClientTextKit2Stack] || objc_getAssociatedObject(self, &textKit2RequestedKey) != nil;
+#endif /* __BLOCKS__ */
 }
 
 // YES, and the view is in client stack mode, when the container has a client-built layout manager. The view's own factory
@@ -227,6 +238,17 @@ static const char textKit2AttachmentViewsKey; // NSMutableArray of attachment su
 - (void) _retainClientTextKit2Storage: (NSTextStorage *) storage {
     if ([self _usesClientTextKit2Stack])
         objc_setAssociatedObject(self, &textKit2ClientStorageKey, storage, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+- (BOOL) _replaceClientTextKit2TextStorage: (NSTextStorage *) textStorage {
+    if (![self _usesClientTextKit2Stack])
+        return NO;
+    if (textStorage == nil)
+        [NSException raise: NSInvalidArgumentException format: @"-[NSTextView replaceTextStorage:]: nil textStorage"];
+    NSTextContentStorage *contentStorage = [self textContentStorage];
+    if (contentStorage != nil)
+        [contentStorage setTextStorage: textStorage];
+    return YES;
 }
 
 // For -layoutManager when the container answers none: the one the client's layout manager makes for the container, so that

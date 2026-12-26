@@ -176,6 +176,8 @@ typedef struct {
 	// first row on top, as big as the window. Guarded by @synchronized(self).
 	CGContextRef _contents;
 	CGSize _contentsSize;
+	// The contents hold the picture of the last -drawPixels:width:height:scale:changed: and nothing else was drawn or resized since
+	BOOL _contentsHavePixels;
 	uint32_t _styleFlags;
 	CGWindowLevel _level;
 	CGSToplevelEventProc _toplevelEventProc;
@@ -453,6 +455,11 @@ typedef struct {
 // The image replaces (source copy, not blended with what is there) the part of the contents it
 // covers; origin is the top left corner in the window's coordinates, y down.
 -(CGError) drawImage:(CGImageRef) image atPoint:(CGPoint) origin;
+// Copies a picture of opaque pixels in the layout of the contents (BGRA in memory), rows `width` pixels wide with the top one first, to the
+// top left of the contents, each pixel a square of scale by scale pixels, without the drawing machinery that -drawImage:atPoint: goes
+// through. Only `changed` (in pixels of the picture) differs from what was drawn this way before and is copied, unless the contents are new;
+// the whole window is presented.
+-(CGError) drawPixels:(const uint32_t *) pixels width:(size_t) width height:(size_t) height scale:(unsigned) scale changed:(CGRect) changed;
 // A snapshot of the contents, or NULL while nothing was drawn. The caller releases it.
 -(CGImageRef) copyContentsImage;
 // The backends show the contents: called after the part of the contents in rect has changed, and by
@@ -502,6 +509,9 @@ typedef struct {
 // that gives a client no way to place windows may show the window attached to its owner (see CGSToplevelHints.owned).
 // The default window system ignores it.
 -(CGError) setOwnerWindow:(CGSWindowID) owner;
+// Whether the window would be shown attached to that window, at its exact place, if that one were shown and owned it. NO by
+// default: the window system places windows itself, or ignores the owner.
+-(BOOL) canAttachToOwnerWindow:(CGSWindow*) owner;
 @property (readonly) uint32_t styleFlags;
 // The window's level (see CGWindowLevel.h), 0 until set. A window system that stacks windows by
 // role rather than by number (Wayland) reads from it what the window is: a menu bar, a menu, a
