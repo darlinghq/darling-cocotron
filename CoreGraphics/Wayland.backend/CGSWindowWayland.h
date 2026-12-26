@@ -304,6 +304,8 @@ typedef enum {
 
 // The role the window has, CGSWaylandRoleNone before it is first used.
 - (CGSWaylandRole) role;
+// Whether a surface made for the window (-createSurface) is a subsurface of its wl_surface
+- (BOOL) takesSubsurfaces;
 - (BOOL) isShown;
 - (BOOL) isActivated;
 // Whether the window is a display overlay (see -becomeDisplayOverlay:). Its input is the process' own but

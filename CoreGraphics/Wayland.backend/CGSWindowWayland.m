@@ -2816,10 +2816,17 @@ static const CGFloat kTitleStripHeight = 22;
     return _surface;
 }
 
+// Whether a surface of this window is a subsurface of its wl_surface
+- (BOOL) takesSubsurfaces {
+    if (_waylandConnection->_subcompositor == NULL)
+        return NO;
+    return _role == CGSWaylandRoleToplevel || (_ui && _role == CGSWaylandRoleNone);
+}
+
 - (CGSSurface *) createSurface {
     // The surfaces of a toplevel window are subsurfaces (any number); the surface of any other window is the
     // window's own, and there is one
-    BOOL sub = _role == CGSWaylandRoleToplevel && _waylandConnection->_subcompositor != NULL;
+    BOOL sub = [self takesSubsurfaces];
     if (!sub && _surfaceObject != nil) {
         NSLog(@"CoreGraphics Wayland backend: window %d already has a surface; "
               @"more than one surface per window needs subsurfaces, which a toplevel window has",
@@ -2827,9 +2834,11 @@ static const CGFloat kTitleStripHeight = 22;
         return nil;
     }
 
-    if (![self ensureRole])
+    // A window of the UI layer that was not shown yet has no role. It can be given a drawable already: the subsurface is
+    // of its wl_surface, which keeps it when the role is made, and is seen once the window is shown.
+    if (![self ensureRole] && !(_ui && [self takesSubsurfaces]))
         return nil;
-    sub = _role == CGSWaylandRoleToplevel && _waylandConnection->_subcompositor != NULL;
+    sub = [self takesSubsurfaces];
     CGSSurfaceID surfaceID = _nextSurfaceId++;
     CGSSurfaceWayland *surface =
             [[CGSSurfaceWayland alloc] initWithWindow: self surfaceID: surfaceID];
