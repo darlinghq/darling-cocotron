@@ -151,7 +151,14 @@ static CTFontRef createFont(CGFontRef graphicsFont, CGFloat size) {
     // A size of 0 or less means the default size of 12 points; NaN is kept.
     if (size <= 0)
         size = 12;
-    return (CTFontRef) [[KTFont alloc] initWithFont: graphicsFont size: size];
+    // The bundled system font is drawn differently at different sizes (its optical size axis).
+    O2Font_freetype *sized = nil;
+    if ([(id) graphicsFont isKindOfClass: [O2Font_freetype class]])
+        sized = [(O2Font_freetype *) graphicsFont copyForPointSize: size];
+    CTFontRef result = (CTFontRef) [[KTFont alloc] initWithFont: sized != nil ? (CGFontRef) sized : graphicsFont
+                                                           size: size];
+    [sized release];
+    return result;
 }
 
 // Set on the fonts made for the system UI font types; see CTFontDescriptorIsSystemUIFont().

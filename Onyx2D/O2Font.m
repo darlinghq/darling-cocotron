@@ -479,10 +479,6 @@ CFStringRef O2FontCopyStyleName(O2FontRef self) {
     return (CFStringRef)[self copyStyleName];
 }
 
-int O2FontGetFaceDescent(O2FontRef self) {
-    return [self faceDescent];
-}
-
 BOOL O2FontUsesSystemLineMetrics(O2FontRef self) {
     return self != nil && self->_systemLineMetrics;
 }
@@ -4919,10 +4915,6 @@ uint16_t O2FontUnicodeForGlyphName(CFStringRef name) {
 
     NSLog(@"%s %d unable to map glyph name %@", __FILE__, __LINE__, name);
     return 0;
-}
-
-- (int) faceDescent {
-    return _descent;
 }
 
 @end

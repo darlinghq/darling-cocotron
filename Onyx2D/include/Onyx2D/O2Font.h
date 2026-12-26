@@ -82,7 +82,6 @@ typedef enum {
 - initWithFontName: (NSString *) name;
 - initWithDataProvider: (O2DataProviderRef) provider;
 
-- (int) faceDescent;
 - (NSString *) copyPostScriptName;
 - (NSString *) copyFaceName;
 - (NSString *) copyFamilyName;
@@ -143,10 +142,6 @@ enum {
     O2FontSystemDescent = 432,
 };
 
-/* How far below the baseline the face itself reaches, in font units and negative, whatever metrics the font
- * reports. */
-int O2FontGetFaceDescent(O2FontRef self);
-
 /* Whether the font stands in for Apple's system font and has its line metrics. */
 BOOL O2FontUsesSystemLineMetrics(O2FontRef self);
 
@@ -158,6 +153,8 @@ NSString *O2FontSystemNameForFace(NSString *postScriptName);
 
 /* The PostScript name of the face in a name that O2FontSystemNameForFace() built; any other name unchanged. */
 NSString *O2FontFaceNameOfName(NSString *name);
+// Ends the name of the system font face whose digits all have one width.
+extern NSString *const O2FontTabularDigitsSuffix;
 
 /* The PostScript name of the face that draws the font. For a font that stands in for the system font it differs
  * from the font's PostScript name, which is a system name. The caller owns the string. */

@@ -180,8 +180,10 @@ static NSUInteger listedGeneration = 0;
     NSArray *families = [self fontFamilies];
     int i, count = [families count];
 
+    // A family whose name starts with a period, such as the system font's, is not listed.
     for (i = 0; i < count; i++)
-        [result addObject: [[families objectAtIndex: i] name]];
+        if (![[[families objectAtIndex: i] name] hasPrefix: @"."])
+            [result addObject: [[families objectAtIndex: i] name]];
 
     [result sortUsingSelector: @selector(compare:)];
 

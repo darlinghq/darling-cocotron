@@ -817,6 +817,81 @@ static BOOL faceSupportsLanguages(FcPattern *pattern, NSArray *languages) {
     return YES;
 }
 
+// The system font is Inter, installed with Darling: variable fonts with a weight and an optical size axis, whose named
+// instances are the faces. They are not in the fontconfig configuration, so they are in no list of fonts. When the files
+// are missing, the system font is fontconfig's default sans serif face.
+#define SYSTEM_FONT_DIRECTORY "/usr/share/darling/fonts/Inter/"
+#define SYSTEM_FONT_FAMILY @".AppleSystemUIFont"
+
+// The faces, described as copyInstalledFaces() describes a face, with its FreeType face index in addition.
+static NSArray *systemFaces(void) {
+    static NSArray *faces = nil;
+    static const char *const files[] = {SYSTEM_FONT_DIRECTORY "InterVariable.ttf",
+                                        SYSTEM_FONT_DIRECTORY "InterVariable-Italic.ttf"};
+    // The named instances of each file, in the file's order.
+    static const int weights[] = {FC_WEIGHT_THIN,     FC_WEIGHT_EXTRALIGHT, FC_WEIGHT_LIGHT,
+                                  FC_WEIGHT_REGULAR,  FC_WEIGHT_MEDIUM,     FC_WEIGHT_SEMIBOLD,
+                                  FC_WEIGHT_BOLD,     FC_WEIGHT_EXTRABOLD,  FC_WEIGHT_BLACK};
+    @synchronized([O2Font_freetype class]) {
+        if (faces != nil)
+            return faces;
+        NSMutableArray *found = [[NSMutableArray alloc] init];
+        for (size_t f = 0; f < sizeof(files) / sizeof(files[0]); f++) {
+            struct stat info;
+            if (stat(files[f], &info) != 0)
+                continue;
+            NSString *path = [NSString stringWithUTF8String: files[f]];
+            const char *hostPath = [hostPathFromGuestPath(path) fileSystemRepresentation];
+            for (int i = 0; i < (int) (sizeof(weights) / sizeof(weights[0])); i++) {
+                FT_Long index = (FT_Long) (i + 1) << 16;
+                FT_Face face;
+                if (newFace(hostPath, index, &face) != 0)
+                    break;
+                const char *postScriptName = FT_Get_Postscript_Name(face);
+                if (postScriptName != NULL && face->style_name != NULL) {
+                    TT_Postscript *post = FT_Get_Sfnt_Table(face, FT_SFNT_POST);
+                    double slant = post != NULL ? -(post->italicAngle / 65536.0) / 180.0 : 0;
+                    int fcSlant = (face->style_flags & FT_STYLE_FLAG_ITALIC) ? FC_SLANT_ITALIC : FC_SLANT_ROMAN;
+                    NSString *style = [NSString stringWithUTF8String: face->style_name];
+                    [found addObject: [NSDictionary dictionaryWithObjectsAndKeys:
+                            SYSTEM_FONT_FAMILY, @"family",
+                            [NSString stringWithUTF8String: postScriptName], @"postScriptName",
+                            style, @"style",
+                            [NSString stringWithFormat: @"System Font %@", style], @"fullName",
+                            path, @"path",
+                            [NSNumber numberWithUnsignedInt:
+                                    symbolicTraitsOfFace(fcSlant, weights[i], FC_WIDTH_NORMAL, NO)], @"symbolicTraits",
+                            [NSNumber numberWithDouble: normalizedWeightOfFace(weights[i])], @"weight",
+                            [NSNumber numberWithDouble: normalizedWidthOfFace(FC_WIDTH_NORMAL)], @"width",
+                            [NSNumber numberWithDouble: slant], @"slant",
+                            [NSNumber numberWithLong: index], @"faceIndex",
+                            nil]];
+                }
+                doneFace(face);
+            }
+        }
+        faces = found;
+        return faces;
+    }
+}
+
+static BOOL isSystemFontFamily(NSString *family) {
+    return family != nil && ([family caseInsensitiveCompare: SYSTEM_FONT_FAMILY] == NSOrderedSame ||
+                             [family caseInsensitiveCompare: @"San Francisco"] == NSOrderedSame);
+}
+
+// Adds the system font's faces that have the wanted names; a nil name matches every face.
+static void addSystemFaces(NSMutableArray *result, NSString *postScriptName, NSString *style, NSString *fullName) {
+    NSArray *faces = systemFaces();
+    for (NSUInteger i = 0; i < [faces count]; i++) {
+        NSDictionary *face = [faces objectAtIndex: i];
+        if ((postScriptName == nil || [[face objectForKey: @"postScriptName"] isEqualToString: postScriptName]) &&
+            (style == nil || [[face objectForKey: @"style"] isEqualToString: style]) &&
+            (fullName == nil || [[face objectForKey: @"fullName"] isEqualToString: fullName]))
+            [result addObject: face];
+    }
+}
+
 // The faces O2FontCopyInstalledFaces lists, narrowed to those that support every one of the given
 // languages (BCP 47 tags) when it is not nil.
 static NSArray *copyInstalledFaces(NSString *family, NSString *postScriptName, NSString *style,
@@ -831,6 +906,10 @@ static NSArray *copyInstalledFaces(NSString *family, NSString *postScriptName, N
     const int filterCount = count - 1; // all but the file, which is not a query property
 
     NSMutableArray *result = [[NSMutableArray alloc] init];
+    if (languages == nil && isSystemFontFamily(family) && [systemFaces() count] > 0) {
+        addSystemFaces(result, postScriptName, style, fullName);
+        return result;
+    }
     FcPattern *pattern = FcPatternCreate();
     // Not the variadic FcObjectSetBuild(): fontconfig is a native library,
     // and Darwin and Linux pass variadic arguments differently on arm64.
@@ -912,6 +991,10 @@ static NSArray *copyInstalledFaces(NSString *family, NSString *postScriptName, N
     if (fonts != NULL)
         FcFontSetDestroy(fonts);
 
+    // A face of the system font asked for by its name, which no installed font has.
+    if ([result count] == 0 && languages == nil && family == nil && postScriptName != nil)
+        addSystemFaces(result, postScriptName, style, fullName);
+
 out:
     if (objects != NULL)
         FcObjectSetDestroy(objects);
@@ -977,6 +1060,8 @@ NSString *O2FontCopyInstalledFamilyForStandardFamily(NSString *family) {
     NSString *patternName = standardFamilyPattern(family, &canonical);
     if (patternName == nil)
         return nil;
+    if (isSystemFontFamily(family) && [systemFaces() count] > 0)
+        return [SYSTEM_FONT_FAMILY retain];
 
     // Each answer is kept until the registered fonts change; fontconfig lists are not cheap.
     id cached;
@@ -1450,8 +1535,16 @@ BOOL O2FontIsSystemName(NSString *name) {
            [base isEqualToString: @".AppleSystemUIFontBold"];
 }
 
+// Marks the face of the system font whose digits all have one width.
+NSString *const O2FontTabularDigitsSuffix = @"+tnum";
+
 NSString *O2FontFaceNameOfName(NSString *name) {
-    return [name hasPrefix: systemFacePrefix] ? [name substringFromIndex: [systemFacePrefix length]] : name;
+    if (![name hasPrefix: systemFacePrefix])
+        return name;
+    name = [name substringFromIndex: [systemFacePrefix length]];
+    return [name hasSuffix: O2FontTabularDigitsSuffix]
+            ? [name substringToIndex: [name length] - [O2FontTabularDigitsSuffix length]]
+            : name;
 }
 
 static BOOL nameGivesFace(NSString *name, NSString *postScriptName) {
@@ -1480,15 +1573,68 @@ NSString *O2FontFaceNameForSystemName(NSString *name) {
     return face != nil ? face : name;
 }
 
+static NSDictionary *systemFaceNamed(NSString *postScriptName) {
+    NSMutableArray *found = [NSMutableArray array];
+    addSystemFaces(found, postScriptName, nil, nil);
+    return [found count] > 0 ? [found objectAtIndex: 0] : nil;
+}
+
+static NSDictionary *systemFaceOfStyle(NSString *style) {
+    NSArray *faces = systemFaces();
+    for (NSUInteger i = 0; i < [faces count]; i++) {
+        NSDictionary *face = [faces objectAtIndex: i];
+        NSString *own = [[face objectForKey: @"style"] stringByReplacingOccurrencesOfString: @" " withString: @""];
+        if ([own caseInsensitiveCompare: style] == NSOrderedSame)
+            return face;
+    }
+    return nil;
+}
+
+// The face of the bundled system font that a name of the system font asks for, or nil.
+static NSDictionary *systemFaceForSystemName(NSString *name) {
+    NSRange colon = [name rangeOfString: @":"];
+    NSString *base = colon.location != NSNotFound ? [name substringToIndex: colon.location] : name;
+    if ([base caseInsensitiveCompare: @".AppleSystemUIFontMonospaced"] == NSOrderedSame)
+        return nil;
+    if ([name hasPrefix: systemFacePrefix])
+        return systemFaceNamed(O2FontFaceNameOfName(name));
+
+    NSString *style = @"Regular";
+    if ([base isEqualToString: @".AppleSystemUIFontBold"] ||
+        (colon.location != NSNotFound &&
+         [[name substringFromIndex: colon.location] caseInsensitiveCompare: @":bold"] == NSOrderedSame)) {
+        style = @"Bold";
+    } else if ([base hasPrefix: @".SFNS"] || [base hasPrefix: @".LucidaGrandeUI"]) {
+        // The names of earlier releases end in the weight, as ".SFNSText-Bold" does.
+        NSRange dash = [base rangeOfString: @"-" options: NSBackwardsSearch];
+        if (dash.location != NSNotFound && systemFaceOfStyle([base substringFromIndex: dash.location + 1]) != nil)
+            style = [base substringFromIndex: dash.location + 1];
+    }
+    return systemFaceOfStyle(style);
+}
+
+static NSString *fileOfSystemFace(NSDictionary *face, int *faceIndex) {
+    *faceIndex = [[face objectForKey: @"faceIndex"] intValue];
+    return hostPathFromGuestPath([face objectForKey: @"path"]);
+}
+
 // The installed face for a font name: by its PostScript name, else by its full name, else
 // fontconfig's closest match.
 static NSString *resolveFontFile(Class cls, NSString *name, int *faceIndex) {
     if (name == nil)
         return [cls filenameForPattern: @"" faceIndex: faceIndex];
+    // The system font is the bundled one, whatever fonts the host has.
+    if (O2FontIsSystemName(name)) {
+        NSDictionary *face = systemFaceForSystemName(name);
+        if (face != nil)
+            return fileOfSystemFace(face, faceIndex);
+    }
     name = O2FontFaceNameOfName(name);
     NSString *filename = [cls filenameForPostScriptName: name faceIndex: faceIndex];
     if (filename == nil)
         filename = [cls filenameForFullName: name faceIndex: faceIndex];
+    if (filename == nil && systemFaceNamed(name) != nil)
+        return fileOfSystemFace(systemFaceNamed(name), faceIndex);
     if (filename == nil) {
         // The families macOS ships resolve as O2FontCopyInstalledFamilyForStandardFamily does,
         // keeping any fontconfig property suffix (such as ":bold").
@@ -1560,9 +1706,52 @@ static NSString *resolveFontFile(Class cls, NSString *name, int *faceIndex) {
     _sourcePath = [filename copy];
     _sourceFaceIndex = faceIndex;
     self = [self initWithFace: face];
-    if (O2FontIsSystemName(name))
+    NSArray *bundled = systemFaces();
+    for (NSUInteger i = 0; i < [bundled count]; i++) {
+        int index = 0;
+        NSString *path = fileOfSystemFace([bundled objectAtIndex: i], &index);
+        if (index == faceIndex && [path isEqualToString: filename]) {
+            _systemFaceName = [[[bundled objectAtIndex: i] objectForKey: @"postScriptName"] copy];
+            _opticalSize = 14;
+            _tabularDigits = [name hasSuffix: O2FontTabularDigitsSuffix];
+            break;
+        }
+    }
+    if (_systemFaceName != nil || O2FontIsSystemName(name))
         [self useSystemLineMetrics];
     return self;
+}
+
+- (O2Font_freetype *) copyForPointSize: (CGFloat) size {
+    if (_systemFaceName == nil || _explicitOpticalSize || size != size)
+        return nil;
+    // The optical size axis of the bundled font, 14 to 32.
+    double opticalSize = size < 14 ? 14 : (size > 32 ? 32 : size);
+    if (opticalSize == _opticalSize)
+        return nil;
+
+    // A font with no other setting than its size is kept: opening a face is not cheap.
+    static NSMutableDictionary *sized = nil;
+    NSNumber *opticalTag = [NSNumber numberWithUnsignedInt: FT_MAKE_TAG('o', 'p', 's', 'z')];
+    BOOL keep = _variation == nil || ([_variation count] == 1 && [_variation objectForKey: opticalTag] != nil);
+    NSString *key = [NSString stringWithFormat: @"%@ %d %g", _systemFaceName, _tabularDigits, opticalSize];
+    @synchronized([O2Font_freetype class]) {
+        if (keep && [sized objectForKey: key] != nil)
+            return [[sized objectForKey: key] retain];
+        O2Font_freetype *result = [self
+                copyWithVariation: [NSDictionary dictionaryWithObject: [NSNumber numberWithDouble: opticalSize]
+                                                               forKey: opticalTag]];
+        if (result == nil)
+            return nil;
+        result->_opticalSize = opticalSize;
+        result->_explicitOpticalSize = NO;
+        if (keep) {
+            if (sized == nil)
+                sized = [[NSMutableDictionary alloc] init];
+            [sized setObject: result forKey: key];
+        }
+        return result;
+    }
 }
 
 // The glyphs, advances and bounding box stay those of the face; only the line metrics are the system font's.
@@ -1660,6 +1849,8 @@ static NSString *resolveFontFile(Class cls, NSString *name, int *faceIndex) {
     [_faceData release];
     [_sourcePath release];
     [_variation release];
+    [_systemFaceName release];
+    [_systemFaceName release];
     glyphCacheFree(_glyphCache);
     _glyphCache = NULL;
     [_macRomanEncoding release];
@@ -1793,11 +1984,16 @@ static NSString *variationAxisName(FT_Face face, FT_UInt nameID) {
     }
 
     FT_Fixed *coordinates = calloc([axes count], sizeof(FT_Fixed));
+    // An axis with no setting keeps the value of the face, which for a named instance is not the axis default.
+    @synchronized(self) {
+        if (FT_Get_Var_Design_Coordinates(_face, (FT_UInt) [axes count], coordinates) != 0)
+            memset(coordinates, 0, [axes count] * sizeof(FT_Fixed));
+    }
     for (NSUInteger i = 0; i < [axes count]; i++) {
         NSDictionary *axis = [axes objectAtIndex: i];
         NSNumber *value = [settings objectForKey: [axis objectForKey: @"tag"]];
         if (value == nil)
-            value = [axis objectForKey: @"default"];
+            continue;
         double number = [value doubleValue];
         double minimum = [[axis objectForKey: @"minimum"] doubleValue];
         double maximum = [[axis objectForKey: @"maximum"] doubleValue];
@@ -1819,6 +2015,11 @@ static NSString *variationAxisName(FT_Face face, FT_UInt nameID) {
     result->_sourcePath = [_sourcePath copy];
     result->_sourceFaceIndex = _sourceFaceIndex;
     result->_variation = settings;
+    result->_systemFaceName = [_systemFaceName copy];
+    result->_opticalSize = _opticalSize;
+    result->_tabularDigits = _tabularDigits;
+    result->_explicitOpticalSize = _explicitOpticalSize ||
+            [variation objectForKey: [NSNumber numberWithUnsignedInt: FT_MAKE_TAG('o', 'p', 's', 'z')]] != nil;
     if (_systemLineMetrics) {
         result->_name = [_name copy];
         [result useSystemLineMetrics];
@@ -1844,21 +2045,25 @@ static NSString *variationAxisName(FT_Face face, FT_UInt nameID) {
     return result;
 }
 
-- (int) faceDescent {
-    return _face->descender != 0 ? _face->descender : _descent;
-}
-
 // The name of a stand-in of the system font gives the system font again; its face's name would not.
 - (NSString *) copyPostScriptName {
     NSString *face = [self copyFaceName];
     if (!_systemLineMetrics)
         return face;
+    if (_tabularDigits) {
+        NSString *name = [[NSString alloc] initWithFormat: @"%@%@%@", systemFacePrefix, face, O2FontTabularDigitsSuffix];
+        [face release];
+        return name;
+    }
     NSString *system = [O2FontSystemNameForFace(face) copy];
     [face release];
     return system;
 }
 
 - (NSString *) copyFaceName {
+    // The bundled system font keeps the name of its face whatever its optical size.
+    if (_systemFaceName != nil)
+        return [_systemFaceName copy];
     @synchronized(self) {
         const char *name = FT_Get_Postscript_Name(_face);
         if (name == NULL)
@@ -1868,6 +2073,8 @@ static NSString *variationAxisName(FT_Face face, FT_UInt nameID) {
 }
 
 - (NSString *) copyFamilyName {
+    if (_systemFaceName != nil)
+        return [SYSTEM_FONT_FAMILY copy];
     if (_face->family_name == NULL)
         return [super copyFamilyName];
     return [[NSString alloc] initWithUTF8String: _face->family_name];
@@ -1882,6 +2089,8 @@ static NSString *variationAxisName(FT_Face face, FT_UInt nameID) {
 // The full font name of the name table when the font was created with its own PostScript name
 // or has no created name (made from data), else the name the font was created with.
 - (NSString *) copyFullName {
+    if (_systemFaceName != nil)
+        return [[NSString alloc] initWithFormat: @"System Font %s", _face->style_name];
     @synchronized(self) {
         NSString *name = [super copyFullName];
         if (name != nil) {
@@ -2094,7 +2303,7 @@ FT_Face O2FontFreeTypeFace(O2Font_freetype *self) {
                     return NO;
                 }
                 for (FT_ULong c = 0; c < 128; c++) {
-                    FT_UInt g = FT_Get_Char_Index(_face, c);
+                    FT_UInt g = [self glyphForCodePoint: c];
                     _asciiGlyphs[c] = g <= UINT16_MAX ? (O2Glyph) g : 0;
                 }
                 ready = 1;
@@ -2267,6 +2476,19 @@ FT_Face O2FontFreeTypeFace(O2Font_freetype *self) {
     }
 }
 
+// The font's layout applies no feature substitutions, so the tabular figures of the system font are taken by their
+// glyph names.
+- (FT_UInt) glyphForCodePoint: (FT_ULong) code {
+    static const char *const tabular[] = {"zero.tf", "one.tf", "two.tf",   "three.tf", "four.tf",
+                                          "five.tf", "six.tf", "seven.tf", "eight.tf", "nine.tf"};
+    if (_tabularDigits && code >= '0' && code <= '9') {
+        FT_UInt glyph = FT_Get_Name_Index(_face, (FT_String *) tabular[code - '0']);
+        if (glyph != 0)
+            return glyph;
+    }
+    return FT_Get_Char_Index(_face, code);
+}
+
 - (void) getGlyphs: (O2Glyph *) glyphs
         forCodePoints: (uint16_t *) codes
                length: (NSInteger) length
@@ -2281,7 +2503,7 @@ FT_Face O2FontFreeTypeFace(O2Font_freetype *self) {
             return;
         }
         for (NSInteger i = 0; i < length; i++) {
-            FT_UInt g = FT_Get_Char_Index(_face, codes[i]);
+            FT_UInt g = [self glyphForCodePoint: codes[i]];
             glyphs[i] = g <= UINT16_MAX ? (O2Glyph) g : 0;
         }
     }
