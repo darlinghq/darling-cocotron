@@ -138,6 +138,8 @@ const NSNotificationName NSToolbarChangeAppearanceNotification =
     [_selectableItems release];
     [_identifiedItems release];
     _window = nil;
+    // The view can outlive the toolbar, until a pool drains: it must not go on using it.
+    [_view setToolbar: nil];
     [_view release];
     _palette = nil;
     if (NS_EXTRA_ALLOCATED(NSToolbar, self)) {

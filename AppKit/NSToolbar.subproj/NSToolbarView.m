@@ -105,15 +105,15 @@ static NSSplitView *sidebarSplitView(NSViewController *controller) {
     _minYMargin = 2.0;
     _visibleItems = [[NSMutableArray alloc] init];
     [self registerForDraggedTypes: [NSArray arrayWithObject: NSToolbarItemIdentifierPboardType]];
-    [[NSNotificationCenter defaultCenter] addObserver: self
-                                             selector: @selector(_splitViewDidResize:)
-                                                 name: NSSplitViewDidResizeSubviewsNotification
-                                               object: nil];
     return self;
 }
 
 // A tracking separator follows its divider.
 - (void) _splitViewDidResize: (NSNotification *) notification {
+    [self _layoutForTrackingSeparators];
+}
+
+- (void) _layoutForTrackingSeparators {
     // Not the toolbar's items: asking for those can load them, which is not for the middle of a resize.
     for (NSToolbarItem *item in _visibleItems) {
         if ([item isKindOfClass: [NSTrackingSeparatorToolbarItem class]]) {
@@ -158,6 +158,15 @@ static NSSplitView *sidebarSplitView(NSViewController *controller) {
 
 - (void) setToolbar: (NSToolbar *) toolbar {
     _toolbar = toolbar;
+
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+
+    [center removeObserver: self name: NSSplitViewDidResizeSubviewsNotification object: nil];
+    if (_toolbar != nil)
+        [center addObserver: self
+                   selector: @selector(_splitViewDidResize:)
+                       name: NSSplitViewDidResizeSubviewsNotification
+                     object: nil];
 }
 
 - (NSArray *) visibleItems {
@@ -319,6 +328,9 @@ static NSSplitView *sidebarSplitView(NSViewController *controller) {
 - (void) layoutViewsWithWidth: (CGFloat) desiredWidth
                      setFrame: (BOOL) setFrame
 {
+    if (_toolbar == nil)
+        return;
+
     NSArray *items = [_toolbar items];
     NSUInteger count = [items count];
     NSRect frames[count];
@@ -459,7 +471,11 @@ static NSSplitView *sidebarSplitView(NSViewController *controller) {
     }
 
     // Distribute leftover.
-    NSInteger totalConsumers = totalVisible - (separator == NSNotFound ? 0 : (NSInteger) separator);
+    NSInteger growing = 0;
+    for (NSUInteger i = 0; i < count; i++)
+        growing += visible[i] && (separator == NSNotFound || i > separator) &&
+                   ![[items objectAtIndex: i] isKindOfClass: [NSTrackingSeparatorToolbarItem class]];
+    NSInteger totalConsumers = growing;
     BOOL useFlexible = NO;
     CGFloat maxWidths[count];
     BOOL hasMaxWidth[count];
@@ -503,11 +519,13 @@ static NSSplitView *sidebarSplitView(NSViewController *controller) {
         }
         if (totalConsumers == 0 && !useFlexible) {
             useFlexible = YES;
-            totalConsumers = totalVisible;
+            totalConsumers = growing;
         }
     }
 
-    [self _centerItemsWithFrames: frames isFlexible: isFlexible visible: visible
+    // Centring would move width across a tracking separator and take it off its divider.
+    if (separator == NSNotFound)
+        [self _centerItemsWithFrames: frames isFlexible: isFlexible visible: visible
                            count: count width: desiredWidth leftMargin: leftMargin];
 
     if (setFrame) {
