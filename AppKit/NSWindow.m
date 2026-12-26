@@ -218,6 +218,10 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
 - (void) _passKeyToFrontmostWindow;
 @end
 
+@interface NSWindow (NSWindowTabMerging)
+- (NSArray *) _windowsForMerging;
+@end
+
 @interface NSApplication (private)
 - (void) _setMainWindow: (NSWindow *) window;
 - (void) _setKeyWindow: (NSWindow *) window;
@@ -6660,6 +6664,20 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     if ([item action] == @selector(toggleToolbarShown:))
         return _toolbar != nil;
 
+    // Which tab commands are enabled, and the two titles: black-box, macOS 15.8.3.
+    NSWindowTabGroup *group = NS_EXTRA(NSWindow, self)->_tabGroup;
+
+    if ([item action] == @selector(toggleTabBar:)) {
+        // Any other title is the application's own and is kept.
+        if ([[item title] isEqual: @"Show Tab Bar"] || [[item title] isEqual: @"Hide Tab Bar"])
+            [item setTitle: [group isTabBarVisible] ? @"Hide Tab Bar" : @"Show Tab Bar"];
+        return [self tabbingMode] != NSWindowTabbingModeDisallowed && [group _windowCount] < 2;
+    }
+    if ([item action] == @selector(moveTabToNewWindow:) || [item action] == @selector(toggleTabOverview:))
+        return [group _windowCount] > 1;
+    if ([item action] == @selector(mergeAllWindows:))
+        return [[self _windowsForMerging] count] > 0;
+
     return YES;
 }
 
@@ -7203,12 +7221,10 @@ static inline NSRect scaleWindowRect(NSRect rect, CGFloat scale) {
 
 // Measured on macOS 15.8.3 (T7): the open windows with the receiver's tabbing
 // identifier that allow tabbing are merged, whatever the receiver's own mode.
-// The receiver's tabs come first and its selection stays; a receiver without
-// tabs comes after the frontmost window, which is selected. Miniaturized
-// windows were not measured.
-- (void) mergeAllWindows: (id) sender {
+// Miniaturized windows were not measured.
+- (NSArray *) _windowsForMerging {
     if (![NSWindow allowsAutomaticWindowTabbing])
-        return;
+        return [NSArray array];
 
     NSString *identifier = [self tabbingIdentifier];
     NSArray *own = [NS_EXTRA(NSWindow, self)->_tabGroup windows];
@@ -7220,9 +7236,18 @@ static inline NSRect scaleWindowRect(NSRect rect, CGFloat scale) {
             [[window tabbingIdentifier] isEqual: identifier] && [window _isOpenForMerging])
             [others addObject: window];
     }
+    return others;
+}
+
+// The receiver's tabs come first and its selection stays; a receiver without
+// tabs comes after the frontmost window, which is selected (macOS 15.8.3, T7).
+- (void) mergeAllWindows: (id) sender {
+    NSArray *others = [self _windowsForMerging];
+
     if ([others count] == 0)
         return;
 
+    NSArray *own = [NS_EXTRA(NSWindow, self)->_tabGroup windows];
     NSWindow *front = nil;
 
     if ([own count] < 2) {
@@ -7247,8 +7272,15 @@ static inline NSRect scaleWindowRect(NSRect rect, CGFloat scale) {
     }
 }
 
+// With two or more tabs the bar stays.
 - (void) toggleTabBar: (id) sender {
-    // No tab bar to show or hide.
+    if ([self tabbingMode] == NSWindowTabbingModeDisallowed)
+        return;
+
+    NSWindowTabGroup *group = [self _tabGroupCreatingIfNeeded];
+
+    if ([group _windowCount] == 1)
+        [group _toggleShownAlone];
 }
 
 - (void) toggleTabOverview: (id) sender {

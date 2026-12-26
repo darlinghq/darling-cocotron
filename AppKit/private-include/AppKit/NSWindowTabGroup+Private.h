@@ -32,6 +32,9 @@
 
 - (NSUInteger) _windowCount;
 
+// Shows or hides the bar of a group of one window.
+- (void) _toggleShownAlone;
+
 // Gives every member the tab bar the group now calls for, and redraws it.
 - (void) _layoutTabBars;
 // For a title change, which may come from a member's -dealloc: retains no window.

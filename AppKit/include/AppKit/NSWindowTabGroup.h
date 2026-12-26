@@ -26,7 +26,8 @@ NS_ASSUME_NONNULL_BEGIN
 // The windows shown as tabs of one window (macOS 10.13): an ordered list and
 // the selected one. windows and selectedWindow are key-value observing
 // compliant. Only the selected window of a shown group is on screen. With two or
-// more windows each of them has a tab bar, and tabBarVisible is YES.
+// more windows each of them has a tab bar, and tabBarVisible is YES; a window
+// alone has one while -toggleTabBar: has it shown.
 @interface NSWindowTabGroup : NSObject {
     NS_EXTRA_IVARS_BEGIN(NSWindowTabGroup)
     // Neither is retained: every member window holds its group.
@@ -34,6 +35,7 @@ NS_ASSUME_NONNULL_BEGIN
     NSWindow *_selectedWindow;
     NSWindowTabbingIdentifier _identifier;
     BOOL _overviewVisible;
+    BOOL _shownAlone;
     NS_EXTRA_IVARS_END(NSWindowTabGroup)
 }
 

@@ -127,8 +127,16 @@
 
 // YES while the group holds two or more windows. Evidence: black-box
 // observation on macOS 26.1 (tier 2), tabs-04-group-api-out.txt:10 and :103.
+// Also for a window alone whose bar was toggled on (macOS 15.8.3).
 - (BOOL) isTabBarVisible {
-    return [self _windowCount] > 1;
+    NSUInteger count = [self _windowCount];
+
+    return count > 1 || (count == 1 && NS_EXTRA(NSWindowTabGroup, self)->_shownAlone);
+}
+
+- (void) _toggleShownAlone {
+    NS_EXTRA(NSWindowTabGroup, self)->_shownAlone = !NS_EXTRA(NSWindowTabGroup, self)->_shownAlone;
+    [self _layoutTabBars];
 }
 
 - (NSWindow *) selectedWindow {
@@ -213,6 +221,9 @@
     if (moves)
         [NS_EXTRA(NSWindowTabGroup, self)->_windows removeObjectAtIndex: current];
     [NS_EXTRA(NSWindowTabGroup, self)->_windows insertObject: window atIndex: index];
+    // A new tab ends what was toggled: back at one window the bar is gone.
+    if (!moves)
+        NS_EXTRA(NSWindowTabGroup, self)->_shownAlone = NO;
 
     NSWindow *previous = [[NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow retain] autorelease];
     NSWindow *selected = previous;

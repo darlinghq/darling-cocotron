@@ -343,6 +343,83 @@ static void checkRemovalDuringLayout(void)
            "a window removed while the bars are laid out leaves neither window with one");
 }
 
+// The items are validated as a menu about to be shown does it: "1" for enabled.
+static BOOL enabledStates(NSWindow *window, NSString *expected)
+{
+    SEL actions[] = { @selector(toggleTabBar:), @selector(moveTabToNewWindow:), @selector(toggleTabOverview:),
+                      @selector(mergeAllWindows:) };
+    NSMenu *menu = [[[NSMenu alloc] initWithTitle:@"View"] autorelease];
+    for (int i = 0; i < 4; i++)
+        [[menu addItemWithTitle:@"" action:actions[i] keyEquivalent:@""] setTarget:window];
+    [menu update];
+    NSMutableString *states = [NSMutableString string];
+    for (NSMenuItem *item in [menu itemArray])
+        [states appendString:[item isEnabled] ? @"1" : @"0"];
+    return [states isEqual:expected];
+}
+
+// The title of a toggleTabBar: item after validation.
+static NSString *toggleTitle(NSWindow *window, NSString *title)
+{
+    NSMenu *menu = [[[NSMenu alloc] initWithTitle:@"View"] autorelease];
+    NSMenuItem *item = [menu addItemWithTitle:title action:@selector(toggleTabBar:) keyEquivalent:@""];
+    [item setTarget:window];
+    [menu update];
+    return [item title];
+}
+
+static void checkToggle(void)
+{
+    // Only these windows are open, so that there is nothing else to merge.
+    for (NSWindow *window in [NSArray arrayWithArray:[NSApp windows]])
+        [window close];
+    NSWindow *a = makeWindow(@"A", 0), *b = makeWindow(@"B", 0);
+    // Before any window is shown, so that there is nothing to merge.
+    NSWindow *d = makeWindow(@"D", 0);
+    [d setTabbingMode:NSWindowTabbingModeDisallowed];
+    CGFloat disallowed = contentHeight(d);
+    expect(enabledStates(d, @"0000"), "a window that disallows tabbing cannot toggle a tab bar");
+    [d toggleTabBar:nil];
+    expect(![[d tabGroup] isTabBarVisible] && contentHeight(d) == disallowed && barOf(d) == nil,
+           "and gets no bar");
+
+    [a makeKeyAndOrderFront:nil];
+    NSRect frame = [a frame];
+    CGFloat height = contentHeight(a);
+
+    expect(enabledStates(a, @"1000"), "a lone window can only show its tab bar");
+    [a toggleTabBar:nil];
+    // The label of a bar with one tab was not measured.
+    expect([[a tabGroup] isTabBarVisible] && NSEqualRects([a frame], frame) && barOnContent(a, height - bar) &&
+               (!onDarling() || [[barOf(a) accessibilityLabel] isEqual:@"Tab bar, 1 tabs."]),
+           "toggleTabBar: shows the bar of a lone window in the same frame");
+    expect(enabledStates(a, @"1000"), "and can hide it again");
+    expect([toggleTitle(a, @"Show Tab Bar") isEqual:@"Hide Tab Bar"] && [toggleTitle(a, @"Tabs") isEqual:@"Tabs"],
+           "the standard title turns to Hide Tab Bar, another title is kept");
+    [a toggleTabBar:nil];
+    expect(![[a tabGroup] isTabBarVisible] && contentHeight(a) == height && barOf(a) == nil, "toggleTabBar: hides it");
+    expect([toggleTitle(a, @"Hide Tab Bar") isEqual:@"Show Tab Bar"], "the title turns back with the bar hidden");
+
+    [b makeKeyAndOrderFront:nil];
+    expect(enabledStates(a, @"1001"), "another window can be merged");
+    [a toggleTabBar:nil];
+    [a addTabbedWindow:b ordered:NSWindowAbove];
+    [a toggleTabBar:nil];
+    expect([[a tabGroup] isTabBarVisible] && barOnContent([[a tabGroup] selectedWindow], height - bar),
+           "with two tabs toggleTabBar: does nothing");
+    expect(enabledStates(a, @"0110"), "with two tabs the bar stays and a tab can be moved out");
+    [[a tabGroup] removeWindow:b];
+    expect(![[a tabGroup] isTabBarVisible] && contentHeight(a) == height, "back at one window a toggled bar is gone");
+    [b close];
+
+    [a toggleTabBar:nil];
+    NSWindowTabGroup *left = [a tabGroup];
+    NSWindow *c = makeWindow(@"C", 0);
+    [c addTabbedWindow:a ordered:NSWindowAbove];
+    if (onDarling())
+        expect(![left isTabBarVisible], "a group left empty shows no bar");
+}
+
 int main(void)
 {
     // A test that hangs still says where.
@@ -359,6 +436,7 @@ int main(void)
         checkToolbar();
         checkDrawing();
         checkRemovalDuringLayout();
+        checkToggle();
     }
     printf("%s\n", failures ? "FAIL" : "PASS");
     return failures ? 1 : 0;
