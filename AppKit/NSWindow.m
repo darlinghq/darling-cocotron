@@ -209,6 +209,7 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
 - (NSRect) _restoredFrameFromSavedFrame: (NSRect) saved;
 - (void) _sizeLimitsChanged;
 - (CGFloat) _tabBarContentInset;
+- (void) _forgetTabBarPointer;
 - (void) _updateMenuViewForFullScreen;
 - (BOOL) _participatesInTabbing;
 - (void) _titlebarVisibilityChanged;
@@ -2470,6 +2471,12 @@ static NSArray *onScreenWindowDescriptions(void) {
         [(NSThemeFrame *) _backgroundView _redrawTabStrip];
 }
 
+// A window off the screen is not told that the pointer left.
+- (void) _forgetTabBarPointer {
+    if ([_backgroundView isKindOfClass: [NSThemeFrame class]])
+        [(NSThemeFrame *) _backgroundView _forgetTabStripPointer];
+}
+
 - (BOOL) _isUnselectedTab {
     NSWindowTabGroup *group = NS_EXTRA(NSWindow, self)->_tabGroup;
 
@@ -2480,6 +2487,7 @@ static NSArray *onScreenWindowDescriptions(void) {
     // A tab never shown has nothing to take off the screen.
     if (NS_EXTRA(NSWindow, self)->_isVisible)
         [_platformWindow hideWindow];
+    [self _forgetTabBarPointer];
     [self _updateOcclusionState];
 }
 
@@ -4477,6 +4485,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         break;
 
     case NSWindowOut:
+        [self _forgetTabBarPointer];
         // Note: _isClosed is deliberately NOT reset here because -[NSWindow close]
         // calls -[self orderOut: nil] with _isClosed = YES already set.
         // Resetting here would immediately defeat double-close protection.

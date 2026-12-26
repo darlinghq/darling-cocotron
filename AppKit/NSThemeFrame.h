@@ -43,6 +43,7 @@ typedef enum {
 // it; YES when it was added or removed, so the other views need tiling.
 - (BOOL) _updateTabStrip;
 - (void) _redrawTabStrip;
+- (void) _forgetTabStripPointer;
 // The room above the tab bar that is left to the standard buttons.
 - (CGFloat) _tabStripTopInset;
 

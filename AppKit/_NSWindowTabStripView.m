@@ -24,17 +24,32 @@
 #import <AppKit/NSFont.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSGraphicsStyle.h>
+#import <AppKit/NSImage.h>
 #import <AppKit/NSMutableParagraphStyle.h>
 #import <AppKit/NSParagraphStyle.h>
 #import <AppKit/NSStringDrawing.h>
+#import <AppKit/NSTrackingArea.h>
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSWindowTab.h>
 #import <AppKit/NSWindowTabGroup+Private.h>
+#import "NSImage+TemplateDrawing.h"
 #import "NSStringDrawer.h"
 #import <AppKit/_NSWindowTabStripView.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSString.h>
+
+// macOS 15.8.3: the close button is square, this far from the tab's leading edge.
+static const CGFloat closeSize = 16, closeMargin = 5;
+
+static NSRect closeRect(NSRect tab) {
+    return NSMakeRect(NSMinX(tab) + closeMargin, floor(NSMidY(tab) - closeSize / 2), closeSize, closeSize);
+}
+
+// A closable window's tab has the button when it fits, with the margin on both sides.
+static BOOL hasCloseButton(NSWindow *window, NSRect tab) {
+    return ([window styleMask] & NSWindowStyleMaskClosable) != 0 && NSWidth(tab) >= closeSize + 2 * closeMargin;
+}
 
 @implementation _NSWindowTabStripView
 
@@ -69,6 +84,7 @@
     NSArray *windows = [self _windows];
     NSUInteger count = [windows count];
     NSWindow *selected = [[[self window] _tabGroupIfMade] selectedWindow];
+    NSWindow *hovered = [self _hoveredWindow];
     NSGraphicsStyle *style = [self graphicsStyle];
     NSMutableParagraphStyle *paragraph = [[[NSMutableParagraphStyle alloc] init] autorelease];
 
@@ -90,46 +106,111 @@
                                      NSCompositingOperationSourceOver);
         }
 
+        NSColor *color = window == selected ? [NSColor controlTextColor] : [NSColor secondaryLabelColor];
         NSString *title = [[window tab] title];
         NSDictionary *attributes = [NSDictionary dictionaryWithObjectsAndKeys:
                 [NSFont systemFontOfSize: [NSFont smallSystemFontSize]], NSFontAttributeName,
-                window == selected ? [NSColor controlTextColor] : [NSColor secondaryLabelColor],
-                NSForegroundColorAttributeName, paragraph, NSParagraphStyleAttributeName, nil];
+                color, NSForegroundColorAttributeName, paragraph, NSParagraphStyleAttributeName, nil];
         NSAttributedString *label = [[[NSAttributedString alloc] initWithString: title
                                                                      attributes: attributes] autorelease];
         CGFloat height = [label size].height;
-        CGFloat width = NSWidth(tab) - 16;
+        // The title stays centred and clear of the close button.
+        CGFloat inset = hasCloseButton(window, tab) ? closeSize + 2 * closeMargin : 8;
+        CGFloat width = NSWidth(tab) - 2 * inset;
 
         // -drawInRect: does not truncate here.
         if (width > 0)
-            [label _clipAndDrawInRect: NSMakeRect(NSMinX(tab) + 8, floor(NSMidY(tab) - height / 2), width, height)
+            [label _clipAndDrawInRect: NSMakeRect(NSMinX(tab) + inset, floor(NSMidY(tab) - height / 2), width, height)
                         lineBreakMode: NSLineBreakByTruncatingTail];
+        if (window == hovered && hasCloseButton(window, tab))
+            [[NSImage imageNamed: NSImageNameStopProgressTemplate] _drawTemplateInRect: NSInsetRect(closeRect(tab), 4, 4)
+                                                                                color: color
+                                                                             fraction: 1];
     }
 }
 
-// The group's window under the event, nil outside every tab.
-- (NSWindow *) _windowForEvent: (NSEvent *) event {
-    NSPoint point = [self convertPoint: [event locationInWindow] fromView: nil];
+// The group's window whose tab has the point, nil outside every tab.
+- (NSWindow *) _windowAtPoint: (NSPoint) point tab: (NSRect *) tab {
     NSArray *windows = [self _windows];
     NSUInteger count = [windows count];
 
     for (NSUInteger i = 0; i < count; i++) {
-        if (NSMouseInRect(point, [self _rectForTabAtIndex: i count: count], [self isFlipped]))
+        NSRect rect = [self _rectForTabAtIndex: i count: count];
+
+        if (NSMouseInRect(point, rect, [self isFlipped])) {
+            if (tab != NULL)
+                *tab = rect;
             return [windows objectAtIndex: i];
+        }
     }
     return nil;
+}
+
+// The window whose close button has the point.
+- (NSWindow *) _windowToCloseAtPoint: (NSPoint) point {
+    NSRect tab = NSZeroRect;
+    NSWindow *window = [self _windowAtPoint: point tab: &tab];
+
+    return hasCloseButton(window, tab) && NSMouseInRect(point, closeRect(tab), [self isFlipped]) ? window : nil;
+}
+
+- (NSWindow *) _hoveredWindow {
+    if (!_pointerInside)
+        return nil;
+    return [self _windowAtPoint: [self convertPoint: _pointer fromView: nil] tab: NULL];
+}
+
+- (void) _setPointer: (NSPoint) point inside: (BOOL) inside {
+    NSWindow *before = [self _hoveredWindow];
+
+    _pointer = point;
+    _pointerInside = inside;
+    if ([self _hoveredWindow] != before)
+        [self setNeedsDisplay: YES];
+}
+
+// Retains no window: a member ordered out from its -dealloc gets here.
+- (void) _forgetPointer {
+    if (_pointerInside)
+        [self setNeedsDisplay: YES];
+    _pointerInside = NO;
+}
+
+- (void) mouseEntered: (NSEvent *) event {
+    [self _setPointer: [event locationInWindow] inside: YES];
+}
+
+- (void) mouseMoved: (NSEvent *) event {
+    [self _setPointer: [event locationInWindow] inside: YES];
+}
+
+- (void) mouseExited: (NSEvent *) event {
+    [self _forgetPointer];
+}
+
+// One area over whatever shows of the bar. It retains its owner, so it goes when the bar leaves its window.
+- (void) viewWillMoveToWindow: (NSWindow *) window {
+    if (window == nil) {
+        for (NSTrackingArea *area in [self trackingAreas])
+            [self removeTrackingArea: area];
+    } else if ([[self trackingAreas] count] == 0) {
+        NSTrackingArea *area = [[NSTrackingArea alloc]
+                initWithRect: NSZeroRect
+                     options: NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved | NSTrackingActiveAlways |
+                              NSTrackingInVisibleRect
+                       owner: self
+                    userInfo: nil];
+
+        [self addTrackingArea: area];
+        [area release];
+    }
 }
 
 - (BOOL) acceptsFirstMouse: (NSEvent *) event {
     return YES;
 }
 
-// As on macOS the press selects, wherever the button is let go.
-- (void) mouseDown: (NSEvent *) event {
-    NSWindow *target = [self _windowForEvent: event];
-    if (target == nil)
-        return;
-
+- (void) _selectWindow: (NSWindow *) target {
     // Selecting hides this window and runs application code, which may close any of these.
     [[self retain] autorelease];
     NSWindow *window = [[[self window] retain] autorelease];
@@ -139,6 +220,40 @@
     [group setSelectedWindow: target];
     if (wasKey && target != window && [group selectedWindow] == target)
         [target makeKeyAndOrderFront: nil];
+}
+
+// As on macOS the press selects, wherever the button is let go. The close button waits for the release.
+- (void) mouseDown: (NSEvent *) event {
+    NSPoint point = [self convertPoint: [event locationInWindow] fromView: nil];
+    NSWindow *target = [self _windowAtPoint: point tab: NULL];
+
+    // Only a button that shows can be pressed.
+    _pressedClose = target == [self _hoveredWindow] ? [self _windowToCloseAtPoint: point] : nil;
+    if (target != nil && _pressedClose == nil)
+        [self _selectWindow: target];
+}
+
+- (void) mouseUp: (NSEvent *) event {
+    NSPoint point = [self convertPoint: [event locationInWindow] fromView: nil];
+    NSWindow *target = [self _windowToCloseAtPoint: point];
+    NSWindow *pressed = _pressedClose;
+
+    _pressedClose = nil;
+    if (target == nil || target != pressed)
+        return;
+
+    // Closing runs application code, which may remove this bar and close any of these.
+    [[self retain] autorelease];
+    [[target retain] autorelease];
+
+    [target performClose: self];
+    // Darling's choice, macOS was not measured: a tab that stays to ask a question in a sheet is selected.
+    if ([target attachedSheet] == nil || ![[self _windows] containsObject: target])
+        return;
+    [self _selectWindow: target];
+    // It was placed on the hidden window, which takes the frame of the shown one only now.
+    [target _setSheetOriginAndFront];
+    [[target attachedSheet] makeKeyWindow];
 }
 
 @end

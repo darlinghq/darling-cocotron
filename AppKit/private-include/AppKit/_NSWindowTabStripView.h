@@ -19,8 +19,18 @@
 
 #import <AppKit/NSView.h>
 
+@class NSWindow;
+
 // The tab bar of one window: the tabs of its group, the selected one lighter.
+// The tab under the pointer has a close button.
 // The group is read from the window each time, so none is held here.
-@interface _NSWindowTabStripView : NSView
+@interface _NSWindowTabStripView : NSView {
+    // Only compared with a member of the group, never messaged.
+    NSWindow *_pressedClose;
+    // The point, not the tab under it, so that it stays right as tabs and the bar move.
+    NSPoint _pointer;
+    BOOL _pointerInside;
+}
 - (void) _tabsDidChange;
+- (void) _forgetPointer;
 @end

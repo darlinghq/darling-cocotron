@@ -102,6 +102,19 @@ static void click(NSWindow *window, NSPoint down, NSPoint up)
     settle();
 }
 
+static void cross(NSWindow *window, NSEventType type, NSPoint point)
+{
+    [window sendEvent:[NSEvent enterExitEventWithType:type
+                                             location:point
+                                        modifierFlags:0
+                                            timestamp:0
+                                         windowNumber:[window windowNumber]
+                                              context:nil
+                                          eventNumber:0
+                                       trackingNumber:0
+                                             userData:NULL]];
+}
+
 static void checkGeometry(void)
 {
     NSWindow *a = makeWindow(@"A", 0), *b = makeWindow(@"B", 0), *c = makeWindow(@"C", 0);
@@ -420,6 +433,173 @@ static void checkToggle(void)
         expect(![left isTabBarVisible], "a group left empty shows no bar");
 }
 
+@interface Asked : NSObject <NSWindowDelegate> {
+@public
+    int count;
+    BOOL refuses;
+    NSWindow *sheet;
+}
+@end
+@implementation Asked
+- (BOOL)windowShouldClose:(NSWindow *)window
+{
+    count++;
+    if (sheet != nil) {
+        [window beginSheet:sheet completionHandler:^(NSModalResponse response) {}];
+        return NO;
+    }
+    return !refuses;
+}
+@end
+
+// The middle of the close button of a tab: 16 wide, 5 from the tab's leading edge.
+static NSPoint closeMiddle(NSWindow *window, int index, int tabs)
+{
+    NSRect frame = barFrame(window);
+    return NSMakePoint(NSMinX(frame) + floor(NSWidth(frame) * index / tabs) + 13, NSMidY(frame));
+}
+
+// Whether that button's area looks the same in the bar now as in an earlier render.
+static BOOL sameButton(NSWindow *window, NSBitmapImageRep *earlier, int index, int tabs)
+{
+    NSView *view = barOf(window);
+    NSBitmapImageRep *now = render(view);
+    CGFloat scale = [now pixelsWide] / NSWidth([view bounds]);
+    CGFloat left = floor(NSWidth([view bounds]) * index / tabs) + 5;
+    for (NSInteger x = left * scale; x < (left + 16) * scale; x++) {
+        for (NSInteger y = 6 * scale; y < 22 * scale; y++) {
+            if (![[now colorAtX:x y:y] isEqual:[earlier colorAtX:x y:y]])
+                return NO;
+        }
+    }
+    return YES;
+}
+
+// The window system tells of a new key window in an event.
+static BOOL becomesKey(NSWindow *window)
+{
+    NSDate *end = [NSDate dateWithTimeIntervalSinceNow:2];
+    NSEvent *event;
+    while (![window isKeyWindow] &&
+           (event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:end inMode:NSDefaultRunLoopMode dequeue:YES]) != nil)
+        [NSApp sendEvent:event];
+    return [window isKeyWindow];
+}
+
+static void checkClose(void)
+{
+    NSWindow *a = makeWindow(@"A", 0), *b = makeWindow(@"B", 0), *c = makeWindow(@"C", 0);
+    Asked *asked = [[[Asked alloc] init] autorelease];
+    [a makeKeyAndOrderFront:nil];
+    [a addTabbedWindow:b ordered:NSWindowAbove];
+    [a addTabbedWindow:c ordered:NSWindowAbove];
+    NSArray *tabs = [[a tabGroup] windows];
+    NSWindow *first = [tabs objectAtIndex:0], *second = [tabs objectAtIndex:1];
+    for (NSWindow *window in tabs)
+        [window setDelegate:asked];
+    [[a tabGroup] setSelectedWindow:first];
+
+    settle();
+    NSBitmapImageRep *blank = render(barOf(first));
+    [second setTitle:[@"" stringByPaddingToLength:200 withString:@"long title " startingAtIndex:0]];
+    settle();
+    expect(sameButton(first, blank, 1, 3), "a long title leaves the close button's area free");
+    // Sent events do not show the button on macOS, so the rest is checked here only.
+    if (!onDarling())
+        return;
+    click(first, closeMiddle(first, 1, 3), closeMiddle(first, 1, 3));
+    expect([[a tabGroup] selectedWindow] == second && asked->count == 0, "a button that does not show closes nothing");
+    [[a tabGroup] setSelectedWindow:first];
+    blank = render(barOf(first));
+    [barOf(first) setNeedsDisplay:NO];
+    [first sendEvent:mouseEvent(first, NSEventTypeMouseMoved, closeMiddle(first, 1, 3))];
+    expect([barOf(first) needsDisplay] && !sameButton(first, blank, 1, 3) && sameButton(first, blank, 0, 3),
+           "the tab under the pointer, and only it, shows a close button");
+    cross(first, NSEventTypeMouseExited, closeMiddle(first, 1, 3));
+    expect(sameButton(first, blank, 1, 3), "which goes as the pointer leaves");
+    cross(first, NSEventTypeMouseEntered, closeMiddle(first, 1, 3));
+    expect(!sameButton(first, blank, 1, 3), "and shows as it enters");
+
+    click(first, closeMiddle(first, 1, 3), tabMiddle(first, 1));
+    expect([[a tabGroup] selectedWindow] == first && asked->count == 0, "a press that leaves the button does nothing");
+    asked->refuses = YES;
+    click(first, closeMiddle(first, 1, 3), closeMiddle(first, 1, 3));
+    expect(asked->count == 1 && [[[a tabGroup] windows] count] == 3, "windowShouldClose: can keep the tab");
+    asked->refuses = NO;
+    // Without a window manager nothing gets the keyboard back from the sheets above, and the application is inactive.
+    [NSApp activateIgnoringOtherApps:YES];
+    [first makeKeyAndOrderFront:nil];
+    expect(becomesKey(first), "the shown tab has the keys");
+    NSWindow *sheet = makeWindow(@"Sheet", 0);
+    [sheet setTabbingMode:NSWindowTabbingModeDisallowed];
+    asked->sheet = sheet;
+    [first setFrameOrigin:NSMakePoint(NSMinX([first frame]) + 120, NSMinY([first frame]))];
+    [first sendEvent:mouseEvent(first, NSEventTypeMouseMoved, closeMiddle(first, 1, 3))];
+    click(first, closeMiddle(first, 1, 3), closeMiddle(first, 1, 3));
+    expect([[a tabGroup] selectedWindow] == second, "a tab that asks in a sheet is shown");
+    expect(fabs(NSMidX([sheet frame]) - NSMidX([second frame])) <= 1, "with the sheet on it, though the window moved");
+    expect(becomesKey(sheet), "and the sheet takes the keys");
+    [second endSheet:sheet];
+    asked->sheet = nil;
+    [[a tabGroup] setSelectedWindow:first];
+    [first sendEvent:mouseEvent(first, NSEventTypeMouseMoved, closeMiddle(first, 1, 3))];
+    click(first, closeMiddle(first, 1, 3), closeMiddle(first, 1, 3));
+    expect(asked->count == 3 && [[[a tabGroup] windows] count] == 2 && [[a tabGroup] selectedWindow] == first,
+           "the button closes its tab's window and keeps the selection");
+    // The pointer has not moved and is now in the first of two tabs.
+    NSBitmapImageRep *followed = render(barOf(first));
+    cross(first, NSEventTypeMouseExited, closeMiddle(first, 0, 2));
+    expect(!sameButton(first, followed, 0, 2), "the button follows to the tab now under the pointer");
+
+    blank = render(barOf(first));
+    [first sendEvent:mouseEvent(first, NSEventTypeMouseMoved, closeMiddle(first, 0, 2))];
+    [first setContentSize:NSMakeSize(600, 300)];
+    expect(sameButton(first, blank, 0, 2), "a bar that moves from under the pointer shows no button");
+    [first setContentSize:NSMakeSize(600, 172)];
+    [first sendEvent:mouseEvent(first, NSEventTypeMouseMoved, closeMiddle(first, 0, 2))];
+    NSWindow *other = [[[a tabGroup] windows] objectAtIndex:1];
+    [[a tabGroup] setSelectedWindow:other];
+    [[a tabGroup] setSelectedWindow:first];
+    expect(sameButton(first, blank, 0, 2), "a tab that was hidden has forgotten the pointer");
+
+    NSView *old = [[barOf(first) retain] autorelease];
+    expect([[old trackingAreas] count] == 1 && ([[[old trackingAreas] lastObject] options] & NSTrackingMouseMoved),
+           "the bar watches the pointer");
+    [first sendEvent:mouseEvent(first, NSEventTypeMouseMoved, closeMiddle(first, 0, 2))];
+    click(first, closeMiddle(first, 0, 2), closeMiddle(first, 0, 2));
+    expect(![first isVisible] && [other isVisible] && barOf(other) == nil && [[old trackingAreas] count] == 0,
+           "closing the bar's own window shows the other tab, without a bar");
+
+    [other toggleTabBar:nil];
+    blank = render(barOf(other));
+    [other sendEvent:mouseEvent(other, NSEventTypeMouseMoved, closeMiddle(other, 0, 1))];
+    [other orderOut:nil];
+    [other makeKeyAndOrderFront:nil];
+    expect(sameButton(other, blank, 0, 1), "a window ordered out has forgotten the pointer");
+
+    NSWindow *d = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 300, 200)
+                                              styleMask:NSWindowStyleMaskTitled
+                                                backing:NSBackingStoreBuffered
+                                                  defer:NO];
+    [d toggleTabBar:nil];
+    [d makeKeyAndOrderFront:nil];
+    blank = render(barOf(d));
+    [d sendEvent:mouseEvent(d, NSEventTypeMouseMoved, closeMiddle(d, 0, 1))];
+    expect(sameButton(d, blank, 0, 1), "a window without a close button has none on its tab");
+
+    // Twelve tabs in 300 points are 25 wide each.
+    NSWindow *e = makeWindow(@"E", 0);
+    [e setContentSize:NSMakeSize(300, 200)];
+    [e makeKeyAndOrderFront:nil];
+    for (int i = 0; i < 11; i++)
+        [e addTabbedWindow:makeWindow(@"N", 0) ordered:NSWindowAbove];
+    blank = render(barOf(e));
+    [e sendEvent:mouseEvent(e, NSEventTypeMouseMoved, closeMiddle(e, 0, 12))];
+    BOOL unshown = sameButton(e, blank, 0, 12);
+    click(e, closeMiddle(e, 0, 12), closeMiddle(e, 0, 12));
+    expect(unshown && [[[e tabGroup] windows] count] == 12, "a tab too narrow for the button has none");
+}
+
 int main(void)
 {
     // A test that hangs still says where.
@@ -437,6 +617,7 @@ int main(void)
         checkDrawing();
         checkRemovalDuringLayout();
         checkToggle();
+        checkClose();
     }
     printf("%s\n", failures ? "FAIL" : "PASS");
     return failures ? 1 : 0;

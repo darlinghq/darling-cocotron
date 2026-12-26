@@ -76,6 +76,9 @@
 - (void) _layoutTabBar;
 - (void) _redrawTabBar;
 
+// Places the attached sheet on the window and orders it front.
+- (void) _setSheetOriginAndFront;
+
 // Whether another tab of the window's group is the selected one.
 - (BOOL) _isUnselectedTab;
 

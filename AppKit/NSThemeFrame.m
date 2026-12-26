@@ -240,6 +240,10 @@ static const CGFloat NSThemeFrameTitlebarHeight = 22;
     [[self _tabStrip] setNeedsDisplay: YES];
 }
 
+- (void) _forgetTabStripPointer {
+    [(_NSWindowTabStripView *) [self _tabStrip] _forgetPointer];
+}
+
 // Only a full-size content view under a title bar that is not drawn leaves the
 // buttons in this view's own top area, and a toolbar there is already below them.
 - (CGFloat) _tabStripTopInset {
