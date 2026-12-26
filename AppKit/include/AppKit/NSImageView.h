@@ -29,6 +29,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // (AppKitIvarLayout.h), never a new ivar.
 NS_ASSUME_NONNULL_BEGIN
 
+typedef NS_ENUM(NSInteger, NSImageDynamicRange) {
+    NSImageDynamicRangeUnspecified = -1,
+    NSImageDynamicRangeStandard = 0,
+    NSImageDynamicRangeConstrainedHigh = 1,
+    NSImageDynamicRangeHigh = 2,
+} API_AVAILABLE(macos(14.0));
+
 @interface NSImageView : NSControl {
     NS_LEGACY_IVAR_PAD(_NSImageViewReserved1, 4)
     id _target;
@@ -49,6 +56,11 @@ NS_ASSUME_NONNULL_BEGIN
 // Kept, not applied when drawing.
 @property NSInteger symbolScale;
 @property(nullable, copy) NSFont *symbolFont;
+
+// The preference is kept; images are drawn in the standard range.
+@property NSImageDynamicRange preferredImageDynamicRange API_AVAILABLE(macos(14.0));
+@property(readonly) NSImageDynamicRange imageDynamicRange API_AVAILABLE(macos(14.0));
+@property(class) NSImageDynamicRange defaultPreferredImageDynamicRange API_AVAILABLE(macos(14.0));
 
 @end
 
