@@ -34,6 +34,7 @@
 #import <AppKit/NSScreen.h>
 #import <AppKit/NSWindow.h>
 #import "../NSWindow-Private.h"
+#import "../private-include/AppKit/NSWindowTabGroup+Private.h"
 #import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSBezierPath.h>
@@ -620,6 +621,10 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
         return NO;
     NSWindow *window = _delegate;
     if ([window isSheet] || window == [NSApp modalWindow])
+        return NO;
+    // A tab shown in place of another adds no window to the screen. Unmapping the
+    // old one while this one stays unmapped would take the whole group off it.
+    if ([window _takesPlaceOfShownTab])
         return NO;
     return YES;
 }

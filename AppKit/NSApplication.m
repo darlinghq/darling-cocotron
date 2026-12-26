@@ -48,6 +48,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSStoryboard-Private.h>
 #import <AppKit/NSToolTipWindow.h>
 #import <AppKit/NSSystemInfoPanel.h>
+#import <AppKit/NSWindowTabGroup+Private.h>
 #import <AppKit/NSWindow-Private.h>
 #import <AppKit/NSWindowController.h>
 #import <AppKit/NSWorkspace.h>
@@ -1523,7 +1524,7 @@ static BOOL windowCountsInOrderedWindows(NSWindow *window) {
 
     for (NSWindow *window in [self orderedWindows]) {
         if ([window isVisible] && ![window isMiniaturized] &&
-            [window canBecomeKeyWindow])
+            ![window _isUnselectedTab] && [window canBecomeKeyWindow])
             [candidates addObject: window];
     }
 
@@ -2768,7 +2769,7 @@ static BOOL activationInProgress;
     if (![window isVisible]) {
         window = nil;
         for (NSWindow *check in [self orderedWindows]) {
-            if ([check isVisible] && [check canBecomeKeyWindow]) {
+            if ([check isVisible] && ![check _isUnselectedTab] && [check canBecomeKeyWindow]) {
                 window = check;
                 break;
             }
@@ -3233,7 +3234,8 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
     for (i = 0; i < count; ++i) {
         id target = [[windowsItems objectAtIndex: i] target];
 
-        if ([target isKindOfClass: [NSWindow class]])
+        // Ordering a tab front would select it.
+        if ([target isKindOfClass: [NSWindow class]] && ![target _isUnselectedTab])
             [visibleWindows addObject: target];
     }
 

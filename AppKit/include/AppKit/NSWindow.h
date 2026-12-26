@@ -431,8 +431,12 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         NSSelectionDirection _keyViewSelectionDirection;
         // The occlusion state last reported, so a change is notified once.
         NSWindowOcclusionState _occlusionState;
-        // Made on first use, once the window takes part in tabbing.
+        // Made on first use, once the window takes part in tabbing or gets a tab.
         NSWindowTabGroup *_tabGroup;
+        // Set for the length of -dealloc, which makes no tab group.
+        BOOL _isDeallocating;
+        // Set while the window takes the screen place of another tab.
+        BOOL _isReplacingTab;
         // Views that told the window where their scrolled content is (SPI).
         NSMutableSet *_separatorTrackingAdapters;
         // Set by the private -_setFullScreenPresentationOptions:; zero by default.
@@ -589,9 +593,11 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
 @property(nullable, nonatomic, retain) NSButtonCell *defaultButtonCell;
 @property(nullable, nonatomic, readonly) NSWindow *attachedSheet;
 @property(nullable, nonatomic, readonly) NSWindow *sheetParent;
+// The tabs of the window's group, nil while the window is the only one.
 @property(nullable, nonatomic, readonly) NSArray<NSWindow *> *tabbedWindows;
 // The window's tab group (macOS 10.13): nil unless the window allows tabbing
-// and has a tabbing identifier of its own or prefers tabs.
+// and has a tabbing identifier of its own or prefers tabs, or has been added to
+// a group. Observable.
 @property(nullable, nonatomic, readonly) NSWindowTabGroup *tabGroup;
 
 @property(nullable, nonatomic, weak) __kindof NSWindowController *windowController;
@@ -630,7 +636,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
 @property(nonatomic) BOOL canBecomeVisibleWithoutLogin;
 @property(nonatomic) NSWindowCollectionBehavior collectionBehavior;
 
-/* Window tabbing is not implemented, so the value is stored and ignored. */
+/* Stored; windows join a tab group through -addTabbedWindow:ordered:, not by their mode. */
 @property(nonatomic) NSWindowTabbingMode tabbingMode;
 @property(copy) NSWindowTabbingIdentifier tabbingIdentifier;
 
@@ -915,11 +921,14 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
 // The frame cascading starts from: the window's frame.
 @property(readonly) NSRect cascadingReferenceFrame;
 
-// Window tabbing is not implemented, so every window is the only tab of its
-// own tab group and these have no effect.
+// Window tabbing keeps the tabs of a group as an ordered list of windows
+// (-tabGroup), of which the selected one is on screen. No tab bar is drawn, so
+// -toggleTabBar: does nothing.
+- (void) addTabbedWindow: (NSWindow *) window ordered: (NSWindowOrderingMode) ordered;
 - (void) selectNextTab: (nullable id) sender;
 - (void) selectPreviousTab: (nullable id) sender;
 - (void) moveTabToNewWindow: (nullable id) sender;
+- (void) mergeAllWindows: (nullable id) sender;
 - (void) toggleTabBar: (nullable id) sender;
 - (void) toggleTabOverview: (nullable id) sender;
 

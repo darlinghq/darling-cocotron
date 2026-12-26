@@ -21,11 +21,62 @@
 
 @interface NSWindowTabGroup (Private)
 
-// A group for one window, named by the window's tabbing identifier. The
-// window owns the group; the group does not retain the window.
+// A group for one window, named by the window's tabbing identifier. Windows
+// retain their group; the group does not retain its windows.
 - (instancetype) _initWithWindow: (NSWindow *) window;
 
-// Called by the window as it goes away.
-- (void) _windowWillDeallocate;
+// Called by the window as it goes away: it leaves the group. When it was the
+// selected tab on screen, the next one takes its place there.
+- (void) _windowWillDeallocate: (NSWindow *) window;
+
+- (NSUInteger) _windowCount;
+
+// Takes the window out and shows the next tab if it was the selected one. With
+// leaves, it gets a group of its own.
+- (void) _removeWindowFromList: (NSWindow *) window givingItAGroup: (BOOL) leaves;
+
+// Only the selected tab of a shown group is on screen; -isVisible of the others
+// is left as it was. previous is the tab selected before the change, if any.
+// With restack, the selected tab takes previous's place in the window order.
+- (void) _showSelectedWindowInPlaceOf: (NSWindow *) previous restack: (BOOL) restack;
+
+// Selects another tab of the group, notifying as -setSelectedWindow: does.
+- (void) _selectWindow: (NSWindow *) window restack: (BOOL) restack;
+
+@end
+
+@interface NSWindow (NSWindowTabGroupPrivate)
+
+// Makes the group the window's own, retaining it and releasing the old one.
+// Only the group calls this, as the window joins or leaves it.
+- (void) _setTabGroup: (NSWindowTabGroup *) group;
+
+// The group the window holds now, nil when none was made yet (-tabGroup makes one).
+- (NSWindowTabGroup *) _tabGroupIfMade;
+
+// Whether another tab of the window's group is the selected one.
+- (BOOL) _isUnselectedTab;
+
+// Takes the window off the screen without ordering it out.
+- (void) _hideTab;
+
+// Puts a visible window that is off the screen back on it.
+- (void) _unhideTab;
+
+// Shows this newly selected tab where previous was.
+- (void) _showAsTabInPlaceOf: (NSWindow *) previous restack: (BOOL) restack;
+
+// Becomes key or main if other, a tab leaving the screen, is.
+- (void) _takeKeyAndMainFrom: (NSWindow *) other;
+
+// Puts the window at the place in the window order of the window numbered
+// number, which mapped says is on the screen and about to leave it.
+- (void) _takeScreenPlaceOfWindowNumber: (NSInteger) number mapped: (BOOL) mapped;
+
+// Whether the platform window is on the screen.
+- (BOOL) _isMapped;
+
+// Whether showing the window only swaps one tab of its group for another.
+- (BOOL) _takesPlaceOfShownTab;
 
 @end
