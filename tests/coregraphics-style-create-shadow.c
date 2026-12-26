@@ -18,6 +18,7 @@ typedef struct { unsigned int a; CGFloat b, azimuth, c, height, radius, d; } Sha
 extern struct CGStyle *CGStyleCreateShadow(const Shadow *shadow);
 extern const void *CGStyleGetData(struct CGStyle *style);
 extern int CGStyleGetType(struct CGStyle *style);
+extern CGColorRef CGStyleGetColor(struct CGStyle *style);
 extern bool CGStyleEqualToStyle(struct CGStyle *a, struct CGStyle *b);
 extern void CGStyleRelease(struct CGStyle *style);
 extern void CGContextSetStyle(CGContextRef context, struct CGStyle *style);
@@ -105,6 +106,11 @@ int main(void) {
     const Shadow *data = CGStyleGetData(style);
     if (data->a != 0 || data->b != 30 || data->azimuth != 90 || data->c != 0.25 || data->height != 4 || data->radius != 3 || data->d != 0.5) {
         printf("FAIL the description changed\n");
+        failures++;
+    }
+    // The colour has the ambient light in it, but not the opacity.
+    if (fabs(CGColorGetAlpha(CGStyleGetColor(style)) - 0.75) > 0.001) {
+        printf("FAIL the colour has the alpha %g\n", (double) CGColorGetAlpha(CGStyleGetColor(style)));
         failures++;
     }
     CGStyleRelease(style);
