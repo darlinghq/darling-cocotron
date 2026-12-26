@@ -191,32 +191,22 @@ bool CGPDFDocumentIsEncrypted(CGPDFDocumentRef self) {
     return [(O2PDFDocument *)self encryptDictionary] != nil;
 }
 
-// Onyx2D does not implement PDF decryption, so an encrypted document can never be unlocked here: only
-// an unencrypted one is.
 bool CGPDFDocumentIsUnlocked(CGPDFDocumentRef self) {
-    return !CGPDFDocumentIsEncrypted(self);
+    return [(O2PDFDocument *)self isUnlocked];
 }
 
-// No password unlocks an encrypted document, also a right one, so that the caller does not take the
-// still encrypted content for readable.
-// An unencrypted document is unlocked whatever the password, NULL included (macOS 26.7.3 agrees). A NULL
-// password on a locked document crashes there; here it is false. GUESS: false for a NULL document.
+// An unencrypted document is unlocked whatever the password, NULL included (macOS 26.7.3 agrees). A wrong
+// password locks an encrypted document again, also one that was unlocked (black-box observation on macOS 26.7.3
+// and 10.14.4). A NULL password crashes there on a locked document; here it is false. GUESS: false for a NULL
+// document.
 bool CGPDFDocumentUnlockWithPassword(CGPDFDocumentRef document, const char *password) {
-    return document != NULL && CGPDFDocumentIsUnlocked(document);
+    return document != NULL && [(O2PDFDocument *)document unlockWithPassword: password];
 }
 
 bool CGPDFDocumentAllowsCopying(CGPDFDocumentRef self) {
-    O2PDFDictionary *trailer = [[(O2PDFDocument *)self xref] trailer];
-    if (!trailer)
-        return false;
-    O2PDFObject *encryption = nil;
-    if (![trailer getObjectForKey:"Encrypt" value:&encryption])
-        return true;
-    return [encryption objectType] == kO2PDFObjectTypeNull;
+    return [(O2PDFDocument *)self allowsCopying];
 }
 
-// Onyx2D does not implement PDF decryption, so printing follows the same
-// trailer /Encrypt check as CGPDFDocumentAllowsCopying.
 bool CGPDFDocumentAllowsPrinting(CGPDFDocumentRef self) {
-    return CGPDFDocumentAllowsCopying(self);
+    return [(O2PDFDocument *)self allowsPrinting];
 }
