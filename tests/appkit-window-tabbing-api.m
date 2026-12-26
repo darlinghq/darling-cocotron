@@ -227,10 +227,14 @@ int main(void)
             [dying tabGroup];
             [dying release];
         }
-        // The application lets go of a released window between events.
-        @autoreleasepool {
-            [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate date] inMode:NSDefaultRunLoopMode dequeue:YES];
+        // The application lets go of a released window between events, once the
+        // window's delayed updates, which retain it, have run.
+        for (int pass = 0; pass < 10 && !teardownAsked; pass++) {
+            @autoreleasepool {
+                [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate dateWithTimeIntervalSinceNow:0.05] inMode:NSDefaultRunLoopMode dequeue:YES];
+            }
         }
+        expect(teardownAsked, "a released window is deallocated within a few events");
         expect(teardownAsked && teardownGroup == nil, "guess: -tabGroup is nil while the window is deallocated");
 
         // Showing and selecting tabs (macOS 15.8.3, T6).
