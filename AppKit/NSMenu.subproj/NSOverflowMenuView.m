@@ -28,11 +28,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return [self initWithMenu: menu];
 }
 
-- (NSArray *) itemArray {
+// The menus from the first one whose title does not fit in the bar. Drawing, hit testing and the keyboard all take
+// their items from here, so the rows shown are the rows that respond.
+- (NSArray *) visibleItemArray {
     NSArray *items = [super visibleItemArray];
-    NSRange range = NSMakeRange(_overflowIndex, [items count] - _overflowIndex);
+    NSUInteger first = MIN(_overflowIndex, [items count]);
 
-    return [items subarrayWithRange: range];
+    return [items subarrayWithRange: NSMakeRange(first, [items count] - first)];
 }
 
 @end
