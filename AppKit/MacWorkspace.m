@@ -1695,6 +1695,12 @@ static NSError *errorForDefaultApplication(NSURL *applicationURL, NSString **bun
     return nil;
 }
 
+- (NSURL *) URLForApplicationToOpenContentType: (UTType *) contentType {
+    if (contentType == nil)
+        return nil;
+    return [(NSURL *) LSCopyDefaultApplicationURLForContentType((CFStringRef) [contentType identifier], kLSRolesAll, NULL) autorelease];
+}
+
 - (NSURL *) URLForApplicationWithBundleIdentifier: (NSString *) bundleIdentifier
 {
     CFURLRef url;
