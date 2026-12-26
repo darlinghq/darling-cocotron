@@ -5776,7 +5776,20 @@ static CGFloat inheritedSafeAreaInset(CGFloat parentInset, CGFloat distanceInsid
         rect.origin.y += insets.bottom;
     }
     rect.size.height -= insets.top + insets.bottom;
+    // Insets wider than the view leave nothing, halfway between the crossed edges (macOS 26.7.3).
+    if (rect.size.width < 0) {
+        rect.origin.x += rect.size.width / 2;
+        rect.size.width = 0;
+    }
+    if (rect.size.height < 0) {
+        rect.origin.y += rect.size.height / 2;
+        rect.size.height = 0;
+    }
     return rect;
+}
+
+- (BOOL) _isSafeAreaGuide: (NSLayoutGuide *) guide {
+    return guide == NS_EXTRA(NSView, self)->_safeAreaGuide;
 }
 
 - (NSLayoutGuide *) safeAreaLayoutGuide {
@@ -5792,16 +5805,21 @@ static CGFloat inheritedSafeAreaInset(CGFloat parentInset, CGFloat distanceInsid
             NS_EXTRA(NSView, self)->_safeAreaConstraints = [[NSArray alloc] initWithObjects:
                 [[guide leftAnchor] constraintEqualToAnchor: [self leftAnchor] constant: insets.left],
                 [[guide topAnchor] constraintEqualToAnchor: [self topAnchor] constant: insets.top],
-                [[guide rightAnchor] constraintEqualToAnchor: [self rightAnchor] constant: -insets.right],
-                [[guide bottomAnchor] constraintEqualToAnchor: [self bottomAnchor] constant: -insets.bottom],
+                [[self rightAnchor] constraintEqualToAnchor: [guide rightAnchor] constant: insets.right],
+                [[self bottomAnchor] constraintEqualToAnchor: [guide bottomAnchor] constant: insets.bottom],
                 nil];
             [NSLayoutConstraint activateConstraints: NS_EXTRA(NSView, self)->_safeAreaConstraints];
         }
     }
     // Without constraints no layout places the guide; its frame is relative to the view's origin.
     if (NS_EXTRA(NSView, self)->_safeAreaConstraints == nil) {
-        NSRect bounds = [self bounds];
-        [(id <DarlingLayoutGuideItem>) guide _layoutSetFrame: NSOffsetRect([self safeAreaRect], -bounds.origin.x, -bounds.origin.y)];
+        // As the constraints do: inside the alignment rect, and negative when the insets are wider than it.
+        NSEdgeInsets align = [self alignmentRectInsets], safe = [self safeAreaInsets];
+        NSSize size = [self bounds].size;
+        [(id <DarlingLayoutGuideItem>) guide _layoutSetFrame: NSMakeRect(align.left + safe.left,
+                [self isFlipped] ? align.top + safe.top : align.bottom + safe.bottom,
+                size.width - align.left - align.right - safe.left - safe.right,
+                size.height - align.top - align.bottom - safe.top - safe.bottom)];
     }
     return guide;
 }
@@ -5812,7 +5830,7 @@ static CGFloat inheritedSafeAreaInset(CGFloat parentInset, CGFloat distanceInsid
     NSArray *constraints = NS_EXTRA(NSView, self)->_safeAreaConstraints;
     if (constraints != nil) {
         NSEdgeInsets insets = [self safeAreaInsets];
-        CGFloat constants[] = {insets.left, insets.top, -insets.right, -insets.bottom};
+        CGFloat constants[] = {insets.left, insets.top, insets.right, insets.bottom};
         for (NSUInteger i = 0; i < 4; i++) {
             NSLayoutConstraint *constraint = [constraints objectAtIndex: i];
             if ([constraint constant] != constants[i]) {

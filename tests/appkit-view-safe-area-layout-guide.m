@@ -92,6 +92,90 @@ static void run(Class cls)
     [v release];
 }
 
+@interface GuideAlignedView : NSView
+@end
+@implementation GuideAlignedView
+- (NSEdgeInsets) alignmentRectInsets { return NSEdgeInsetsMake(3, 5, 7, 11); }
+@end
+
+static NSView *pinToSafeArea(NSView *host)
+{
+    NSView *s = [[[NSView alloc] initWithFrame: NSZeroRect] autorelease];
+    s.translatesAutoresizingMaskIntoConstraints = NO;
+    [host addSubview: s];
+    NSLayoutGuide *g = host.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints: @[[s.topAnchor constraintEqualToAnchor: g.topAnchor],
+        [s.leftAnchor constraintEqualToAnchor: g.leftAnchor], [s.bottomAnchor constraintEqualToAnchor: g.bottomAnchor],
+        [s.rightAnchor constraintEqualToAnchor: g.rightAnchor]]];
+    return s;
+}
+
+static void expectViewFirst(NSView *v)
+{
+    int found = 0;
+    for (NSLayoutConstraint *c in v.constraints)
+        if (c.firstItem == v && c.secondItem == v.safeAreaLayoutGuide && c.constant > 0 &&
+            (c.firstAttribute == NSLayoutAttributeBottom || c.firstAttribute == NSLayoutAttributeRight))
+            found++;
+    expect(found == 2, "bottom and right are view-first with positive constants (%d of 2)", found);
+}
+
+// Zero size, insets wider than the view and alignment rects.
+static void runSizes(void)
+{
+    NSView *z = [[[NSView alloc] initWithFrame: NSZeroRect] autorelease];
+    z.additionalSafeAreaInsets = NSEdgeInsetsMake(10, 20, 30, 40);
+    NSLayoutGuide *g = z.safeAreaLayoutGuide;
+    [z layoutSubtreeIfNeeded];
+    expectRect(g.frame, NSMakeRect(20, 30, -60, -40), "NSView", "guide of a zero view");
+    expectRect(z.safeAreaRect, NSMakeRect(-10, 10, 0, 0), "NSView", "safe area rect of a zero view");
+
+    NSView *w = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 200, 80)] autorelease];
+    w.additionalSafeAreaInsets = NSEdgeInsetsMake(0, 60, 0, 160);
+    expectRect(w.safeAreaRect, NSMakeRect(50, 0, 0, 80), "NSView", "safe area rect with insets wider than the view");
+    pinToSafeArea(w);
+    [w layoutSubtreeIfNeeded];
+    expectRect(w.safeAreaLayoutGuide.frame, NSMakeRect(60, 0, 0, 80), "NSView", "pinned guide wider insets");
+
+    NSView *pz = [[[NSView alloc] initWithFrame: NSZeroRect] autorelease];
+    pz.additionalSafeAreaInsets = NSEdgeInsetsMake(10, 20, 30, 40);
+    NSView *ps = pinToSafeArea(pz);
+    [pz layoutSubtreeIfNeeded];
+    expectRect(pz.safeAreaLayoutGuide.frame, NSMakeRect(20, 30, 0, 0), "NSView", "pinned guide of a zero view");
+    expectRect(ps.frame, NSMakeRect(20, 30, 0, 0), "NSView", "pinned subview of a zero view");
+    expectViewFirst(pz);
+
+    NSView *p = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 300, 200)] autorelease];
+    NSView *f = [[[NSView alloc] initWithFrame: NSZeroRect] autorelease];
+    f.translatesAutoresizingMaskIntoConstraints = NO;
+    [p addSubview: f];
+    [NSLayoutConstraint activateConstraints: @[[f.leftAnchor constraintEqualToAnchor: p.leftAnchor],
+        [f.topAnchor constraintEqualToAnchor: p.topAnchor]]];
+    f.additionalSafeAreaInsets = NSEdgeInsetsMake(10, 20, 30, 40);
+    g = f.safeAreaLayoutGuide;
+    NSSize size = f.fittingSize;
+    expect(NSEqualSizes(size, NSZeroSize), "fitting size of a floating view: %s", [NSStringFromSize(size) UTF8String]);
+    [p layoutSubtreeIfNeeded];
+    expectRect(f.frame, NSMakeRect(0, 200, 0, 0), "NSView", "floating view");
+    expectRect(g.frame, NSMakeRect(20, 30, -60, -40), "NSView", "floating guide");
+    NSView *s = pinToSafeArea(f);
+    [p layoutSubtreeIfNeeded];
+    expectRect(f.frame, NSMakeRect(0, 160, 60, 40), "NSView", "floating view with a pinned subview");
+    expectRect(g.frame, NSMakeRect(20, 30, 0, 0), "NSView", "its guide");
+    expectRect(s.frame, NSMakeRect(20, 30, 0, 0), "NSView", "its subview");
+
+    NSView *a = [[[GuideAlignedView alloc] initWithFrame: NSMakeRect(20, 30, 100, 60)] autorelease];
+    [p addSubview: a];
+    g = a.safeAreaLayoutGuide;
+    [p layoutSubtreeIfNeeded];
+    expectRect(g.frame, NSMakeRect(5, 7, 84, 50), "aligned", "guide without insets");
+    expectRect(a.safeAreaRect, NSMakeRect(0, 0, 100, 60), "aligned", "safe area rect without insets");
+    a.additionalSafeAreaInsets = NSEdgeInsetsMake(10, 20, 15, 25);
+    [p layoutSubtreeIfNeeded];
+    expectRect(g.frame, NSMakeRect(25, 22, 39, 25), "aligned", "guide with insets");
+    expectRect(a.safeAreaRect, NSMakeRect(20, 15, 55, 35), "aligned", "safe area rect with insets");
+}
+
 static void runOpenQuestions(void)
 {
     NSView *f = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 100, 100)] autorelease];
@@ -149,6 +233,7 @@ int main(void)
     expect(deallocated == 2, "flipped views with a guide are deallocated (%d of 2)", deallocated);
     @autoreleasepool {
         runOpenQuestions();
+        runSizes();
     }
     if (failures == 0) {
         printf("ALL PASSED\n");

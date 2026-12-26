@@ -87,4 +87,7 @@ enum {
 - (id) owningView;
 // The solved rectangle, in the owning view's coordinates.
 - (void) _layoutSetFrame: (NSRect) frame;
+@optional
+// NO lets the solver give the guide a negative size; without the method its size is at least zero.
+- (BOOL) _layoutHasSizeFloor;
 @end
