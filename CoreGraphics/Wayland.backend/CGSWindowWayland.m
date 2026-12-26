@@ -666,6 +666,21 @@ static const CGFloat kTitleStripHeight = 22;
     return owner;
 }
 
+// The conditions of -rawOwner, for a window that need not be shown yet. A window with a GL surface keeps the role it has.
+- (BOOL) canAttachToOwnerWindow: (CGSWindow *) window {
+    if (![window isKindOfClass: [CGSWindowWayland class]] || window == self)
+        return NO;
+    CGSWindowWayland *owner = (CGSWindowWayland *) window;
+    if (_ui || owner->_ui || _level >= kCGMainMenuWindowLevel || owner->_level >= kCGMainMenuWindowLevel || _displayOverlay ||
+        owner->_displayOverlay)
+        return NO;
+    if (_waylandConnection->_subcompositor == NULL || _waylandConnection->_plasmaShell != NULL)
+        return NO;
+    if (_surfaceObject != nil || [_surfaces count] > 0)
+        return NO;
+    return CGRectContainsRect(owner->_frame, [self rawSurfaceRect]);
+}
+
 - (CGRect) rawSurfaceRect {
     if (![self rawWantsTitleStrip])
         return _frame;

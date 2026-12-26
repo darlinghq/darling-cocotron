@@ -509,6 +509,9 @@ typedef struct {
 // that gives a client no way to place windows may show the window attached to its owner (see CGSToplevelHints.owned).
 // The default window system ignores it.
 -(CGError) setOwnerWindow:(CGSWindowID) owner;
+// Whether the window would be shown attached to that window, at its exact place, if that one were shown and owned it. NO by
+// default: the window system places windows itself, or ignores the owner.
+-(BOOL) canAttachToOwnerWindow:(CGSWindow*) owner;
 @property (readonly) uint32_t styleFlags;
 // The window's level (see CGWindowLevel.h), 0 until set. A window system that stacks windows by
 // role rather than by number (Wayland) reads from it what the window is: a menu bar, a menu, a
