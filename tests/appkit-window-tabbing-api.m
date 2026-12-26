@@ -12,6 +12,7 @@
  * is not called: macOS raises, then aborts on the next tabbedWindows read (T2:36-45). mergeAllWindows:, moveTabToNewWindow:
  * and ordering effects need shown windows and are not probed headless (T6-T9).
  */
+// CFLAGS: -framework Foundation -framework AppKit
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
@@ -34,6 +35,29 @@ static NSWindow *makeWindow(NSString *identifier)
     [window setTabbingIdentifier:identifier];
     return window;
 }
+
+// Asks its window for the tab group while the window releases it.
+@interface TeardownController : NSViewController {
+@public
+    NSWindow *_owner; // not retained
+}
+@end
+
+static BOOL teardownAsked;
+static id teardownGroup;
+
+@implementation TeardownController
+- (void)loadView
+{
+    [self setView:[[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)] autorelease]];
+}
+- (void)dealloc
+{
+    teardownGroup = [_owner tabGroup];
+    teardownAsked = YES;
+    [super dealloc];
+}
+@end
 
 @interface SelectionObserver : NSObject
 @property NSUInteger changes;
@@ -150,6 +174,22 @@ int main(void)
         NSWindow *solo = makeWindow(@"Solo");
         [solo selectNextTab:nil];
         expect([[solo tabGroup] selectedWindow] == solo, "a window alone stays selected (T5:46-49)");
+
+        // guess: a window on its way out has no tab group, and asking makes none.
+        @autoreleasepool {
+            NSWindow *dying = makeWindow(@"Dying");
+            TeardownController *controller = [[TeardownController alloc] init];
+            controller->_owner = dying;
+            [dying setContentViewController:controller];
+            [controller release];
+            [dying tabGroup];
+            [dying release];
+        }
+        // The application lets go of a released window between events.
+        @autoreleasepool {
+            [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate date] inMode:NSDefaultRunLoopMode dequeue:YES];
+        }
+        expect(teardownAsked && teardownGroup == nil, "guess: -tabGroup is nil while the window is deallocated");
 
 #if 0 /* A2: not covered by the probes yet (ordering, moveTabToNewWindow:, mergeAllWindows:, the overview and the bar flag) */
         // Ordering a tab front selects it.

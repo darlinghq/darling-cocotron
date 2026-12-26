@@ -432,6 +432,8 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         NSWindowOcclusionState _occlusionState;
         // Made on first use, once the window takes part in tabbing or gets a tab.
         NSWindowTabGroup *_tabGroup;
+        // Set for the length of -dealloc, which makes no tab group.
+        BOOL _isDeallocating;
         // Views that told the window where their scrolled content is (SPI).
         NSMutableSet *_separatorTrackingAdapters;
         // Set by the private -_setFullScreenPresentationOptions:; zero by default.

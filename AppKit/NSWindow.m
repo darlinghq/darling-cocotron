@@ -1290,11 +1290,16 @@ static NSArray *onScreenWindowDescriptions(void) {
 
 - (void) dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver: self];
+    // The tab group goes first: what is released below runs application code,
+    // which must not reach the freed group or have a new one made.
+    NSWindowTabGroup *tabGroup = NS_EXTRA(NSWindow, self)->_tabGroup;
+    NS_EXTRA(NSWindow, self)->_isDeallocating = YES;
+    [tabGroup _windowWillDeallocate: self];
+    NS_EXTRA(NSWindow, self)->_tabGroup = nil;
+    [tabGroup release];
     for (NSUInteger i = 0; i < 3; i++)
         [NS_EXTRA(NSWindow, self)->_standardWindowButtons[i] release];
     [NS_EXTRA(NSWindow, self)->_animations release];
-    [NS_EXTRA(NSWindow, self)->_tabGroup _windowWillDeallocate: self];
-    [NS_EXTRA(NSWindow, self)->_tabGroup release];
     [NS_EXTRA(NSWindow, self)->_separatorTrackingAdapters release];
     [NS_EXTRA(NSWindow, self)->_tabbingIdentifier release];
     [NS_EXTRA(NSWindow, self)->_sessionToplevelName release];
@@ -2332,7 +2337,7 @@ static NSArray *onScreenWindowDescriptions(void) {
 - (NSWindowTabGroup *) _tabGroupCreatingIfNeeded {
     NSWindowTabGroup *group = NS_EXTRA(NSWindow, self)->_tabGroup;
 
-    if (group == nil) {
+    if (group == nil && !NS_EXTRA(NSWindow, self)->_isDeallocating) {
         group = [[NSWindowTabGroup alloc] _initWithWindow: self];
         if ([self _participatesInTabbing]) {
             // The value -tabGroup returns does not change, so this is no change

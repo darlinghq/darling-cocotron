@@ -10,6 +10,7 @@
  * and insertWindow:nil. Uses only the public API, so the program builds and
  * runs on macOS too.
  */
+// CFLAGS: -framework Foundation -framework AppKit
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
