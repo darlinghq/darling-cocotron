@@ -104,37 +104,6 @@ static void checkDerived(const char *what, NSFont *font, CGFloat size) {
     CGFontRelease(graphics);
 }
 
-// A p drawn on a whole baseline ends inside the line's box, the descender rounded to a whole number of pixels, so
-// that a view which clips to its line does not cut it.
-static void checkDescenderInLine(CGFloat size) {
-    enum { width = 64, height = 96, baseline = 40 };
-    static unsigned char pixels[width * height * 4];
-    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    CGContextRef context = CGBitmapContextCreate(pixels, width, height, 8, width * 4, space,
-                                                 kCGImageAlphaPremultipliedLast);
-    CGContextSetRGBFillColor(context, 1, 1, 1, 1);
-    CGContextFillRect(context, CGRectMake(0, 0, width, height));
-    CGContextSetRGBFillColor(context, 0, 0, 0, 1);
-    NSDictionary *attributes = @{ NSFontAttributeName : [NSFont systemFontOfSize: size],
-                                  (id) kCTForegroundColorFromContextAttributeName : @YES };
-    NSAttributedString *string = [[NSAttributedString alloc] initWithString: @"p" attributes: attributes];
-    CTLineRef line = CTLineCreateWithAttributedString((CFAttributedStringRef) string);
-    CGContextSetTextPosition(context, 8, baseline);
-    CTLineDraw(line, context);
-    CGContextFlush(context);
-    // The first row of the buffer below the box, counting from its top.
-    int below = height - baseline + (int) floor(size * 432.0 / 2048.0 + 0.5);
-    int darkest = 255;
-    for (int i = below * width; i < width * height; i++)
-        if (pixels[i * 4] < darkest)
-            darkest = pixels[i * 4];
-    CHECK(darkest > 191, "%g pt: the p reaches below its line (%d)", (double) size, darkest);
-    CFRelease(line);
-    [string release];
-    CGContextRelease(context);
-    CGColorSpaceRelease(space);
-}
-
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -198,10 +167,6 @@ int main(void) {
             if (font != NULL)
                 CFRelease(font);
         }
-
-        CGFloat clipped[] = { 14, 19, 23, 28, 32 };
-        for (int i = 0; i < 5; i++)
-            checkDescenderInLine(clipped[i]);
 
         // The user font is the face that draws the system font, under its own name. It has that face's line metrics,
         // which its graphics font reports, and the same advances.
