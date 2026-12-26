@@ -71,6 +71,15 @@ int main(void)
 	NSTextFieldCell *cell = [[[NSTextFieldCell alloc] initTextCell: @"a"] autorelease];
 	CHECK([[[cell font] familyName] isEqualToString: [[NSFont systemFontOfSize: 13] familyName]]);
 	CHECK([[cell font] pointSize] == 13);
+	// Fixing attributes leaves an attachment in the system font, whatever characters that has.
+	NSTextAttachment *attachment = [[[NSTextAttachment alloc] init] autorelease];
+	NSMutableAttributedString *attached = [[[NSMutableAttributedString alloc]
+	        initWithAttributedString: [NSAttributedString attributedStringWithAttachment: attachment]] autorelease];
+	[attached addAttribute: NSFontAttributeName value: [NSFont systemFontOfSize: 20] range: NSMakeRange(0, 1)];
+	[attached fixAttributesInRange: NSMakeRange(0, 1)];
+	CHECK([[[attached attribute: NSFontAttributeName atIndex: 0 effectiveRange: NULL] fontName]
+	        isEqualToString: [[NSFont systemFontOfSize: 20] fontName]]);
+
 	// Nor is a face of the system font listed under another family's name.
 	for (NSString *family in [[NSFontManager sharedFontManager] availableFontFamilies]) {
 		CHECK(![family hasPrefix: @"."]);
