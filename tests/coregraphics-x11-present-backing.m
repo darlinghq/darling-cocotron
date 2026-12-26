@@ -10,11 +10,15 @@
 // eight arguments; a backing presented with garbage in the last of them used to crash the process.
 // The X side is checked by coregraphics-x11-present-backing.sh, which reads the window's pixels: the program prints
 // WINDOW <id> and READY after it presented, and waits for the file go in the directory it is given.
-// Usage: coregraphics-x11-present-backing <directory>
+// The pixels are opaque: without a compositing manager the window is cut to those with any alpha.
+// Without an argument the program reads the pixels itself instead.
+// Usage: coregraphics-x11-present-backing [<directory>]
+// CFLAGS: -framework Foundation -framework CoreGraphics
 // Build: clang -framework Foundation -framework CoreGraphics coregraphics-x11-present-backing.m (no ARC)
 #import <Foundation/Foundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <dlfcn.h>
+#include <objc/runtime.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -39,9 +43,42 @@ typedef struct {
 
 enum { Width = 64, Height = 48, Pad = 8 };
 
+// The start of Xlib's XImage
+typedef struct {
+    int width, height, xoffset, format;
+    char *data;
+} Image;
+
+// The window's pixel as the X server has it, or -1. All arguments of these calls are passed in registers.
+static long serverPixel(unsigned long window, int x, int y) {
+    static void *display;
+    void *xlib = dlopen("/usr/lib/native/libX11.dylib", RTLD_NOW);
+    void *(*openDisplay)(const char *) = dlsym(xlib, "XOpenDisplay");
+    Image *(*getImage)(void *, unsigned long, int, int, unsigned, unsigned, unsigned long, int) =
+            dlsym(xlib, "XGetImage");
+    if (display == NULL && openDisplay != NULL)
+        display = openDisplay(NULL);
+    if (display == NULL || getImage == NULL)
+        return -1;
+    Image *image = getImage(display, window, x, y, 1, 1, ~0ul, 2 /* ZPixmap */);
+    return image != NULL ? (long) (*(uint32_t *) image->data & 0xffffff) : -1;
+}
+
+static int checkPixels(unsigned long window) {
+    const int points[][2] = {{0, 0}, {63, 0}, {0, 23}, {63, 23}, {0, 24}, {63, 24}, {0, 47}, {63, 47}};
+    int failures = 0;
+    for (size_t i = 0; i < sizeof(points) / sizeof(points[0]); i++) {
+        int x = points[i][0], y = points[i][1];
+        long pixel = serverPixel(window, x, y), expected = y < Height / 2 ? 0xff0000 : 0x0000ff;
+        printf("%s: pixel %d,%d is %06lX\n", pixel == expected ? "PASS" : "FAIL", x, y, pixel);
+        failures += pixel != expected;
+    }
+    return failures;
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
-        if (argc != 2)
+        if (argc > 2)
             return 2;
         id<ToplevelWindow> (*newToplevel)(const ToplevelAttributes *) = dlsym(RTLD_DEFAULT, "_CGSNewToplevelWindow");
         if (!newToplevel) {
@@ -62,7 +99,7 @@ int main(int argc, char **argv) {
         uint32_t *pixels = [backing mutableBytes];
         for (int y = 0; y < Height; y++)
             for (int x = 0; x < Width + Pad; x++)
-                pixels[y * (Width + Pad) + x] = x >= Width ? 0x0000ff00 : (y < Height / 2 ? 0x00ff0000 : 0x000000ff);
+                pixels[y * (Width + Pad) + x] = x >= Width ? 0xff00ff00 : (y < Height / 2 ? 0xffff0000 : 0xff0000ff);
         BOOL shown = [window presentBackingBytes: [backing bytes]
                                            width: Width
                                           height: Height
@@ -71,6 +108,14 @@ int main(int argc, char **argv) {
                                           opaque: YES
                                            owner: backing];
         printf("%s: the backing is presented\n", shown ? "PASS" : "FAIL");
+        if (argc == 1) {
+            if (strstr(object_getClassName(window), "X11") == NULL) {
+                printf("SKIP: not an X11 window\n");
+                return 0;
+            }
+            usleep(300000);
+            return checkPixels((unsigned long) [window nativeWindow]) != 0 || !shown;
+        }
         printf("WINDOW %lu\n", (unsigned long) [window nativeWindow]);
         printf("READY\n");
         fflush(stdout);
