@@ -96,8 +96,9 @@
 }
 
 // The documentation of the remove methods of NSSplitViewItem names this as the other way to remove an accessory.
-// GUESS: that is all it does here, the accessory is not a child of another view controller, although the note suggests
-// that it is one on macOS. A child of a split view controller would become a split view item.
+// GUESS: that is all it does here. The note suggests that on macOS the accessory is a child of another view controller;
+// whether and of which one it is made a child here is not decided. The split view controller would turn it into a split
+// view item; the item's own view controller could be the parent.
 - (void) removeFromParentViewController {
     [[self retain] autorelease];
     [_splitViewItem _removeAccessory: self];

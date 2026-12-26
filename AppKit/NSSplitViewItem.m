@@ -494,7 +494,7 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
     BOOL changed = NO;
 
     for (int top = 0; top < 2; top++)
-        for (NSSplitViewItemAccessoryViewController *accessory in [self _listAtTop: top])
+        for (NSSplitViewItemAccessoryViewController *accessory in [self _accessoriesAtTop: top]) // measuring runs app code
             changed |= [accessory _measure];
     return changed;
 }
