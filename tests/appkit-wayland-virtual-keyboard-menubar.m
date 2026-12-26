@@ -2,8 +2,8 @@
 //
 // When a virtual keyboard attaches to a keyboardless Wayland seat (headless sway + wtype), delivers a key,
 // and exits (wl_keyboard.leave followed by wl_seat.capabilities dropping keyboard), an application whose
-// toplevel window remains activated must stay active, frontmost, menu bar owner, and keep its NSMenuBarWindow
-// visible past NSMenuBarController's hide delay (0.5 s).
+// toplevel window remains activated must stay active, frontmost, menu bar owner, and keep its menu bar
+// shown past the hide delay (0.5 s); the script checks the bar through the compositor's workspace area.
 // Provenance: Wayland protocol (wl_seat.capabilities, wl_keyboard.leave) and xdg-shell activated state.
 // Driven by tests/appkit-wayland-virtual-keyboard-menubar.sh.
 #import <AppKit/AppKit.h>
@@ -13,17 +13,6 @@
 
 static int failures;
 static BOOL sawKey;
-
-static BOOL hasVisibleMenuBarWindow(void) {
-    Class barClass = NSClassFromString(@"NSMenuBarWindow");
-    if (barClass == Nil)
-        return NO;
-    for (NSWindow *window in [NSApp windows]) {
-        if ([window isKindOfClass: barClass] && [window isVisible])
-            return YES;
-    }
-    return NO;
-}
 
 static void checkOwnership(const char *when) {
     NSWorkspace *workspace = [NSWorkspace sharedWorkspace];
@@ -39,10 +28,6 @@ static void checkOwnership(const char *when) {
     if ([[workspace menuBarOwningApplication] processIdentifier] != me) {
         failures++;
         printf("FAIL: not menuBarOwningApplication (%s)\n", when);
-    }
-    if (!hasVisibleMenuBarWindow()) {
-        failures++;
-        printf("FAIL: NSMenuBarWindow not visible (%s)\n", when);
     }
     fflush(stdout);
 }
@@ -82,7 +67,7 @@ static void checkOwnership(const char *when) {
     (void) timer;
     checkOwnership("after virtual keyboard exit");
     if (failures == 0)
-        puts("PASS: kept active, frontmost, menu bar owner, and visible NSMenuBarWindow");
+        puts("PASS: kept active, frontmost, and menu bar owner");
     fflush(stdout);
     exit(failures != 0);
 }
@@ -104,8 +89,7 @@ static void checkOwnership(const char *when) {
     pid_t me = getpid();
     BOOL ready = [NSApp isActive] &&
                  [[workspace frontmostApplication] processIdentifier] == me &&
-                 [[workspace menuBarOwningApplication] processIdentifier] == me &&
-                 hasVisibleMenuBarWindow();
+                 [[workspace menuBarOwningApplication] processIdentifier] == me;
     failures = saved;
     if (!ready) {
         NSTimer *retry = [NSTimer timerWithTimeInterval: 0.5
