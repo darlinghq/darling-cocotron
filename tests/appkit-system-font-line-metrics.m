@@ -6,11 +6,12 @@
 // two releases agree), and UIFont in a Mac Catalyst process on macOS 26.7.3. A font asked for by its own name
 // keeps the metrics of its face, and the glyph advances of the system font are those of its face.
 //
-// Not every release offers everything checked here; on a Mac those checks are skipped (in Darling all of them run):
-// making a system font again from its PostScript name works on 10.14.4 and not on 27.3 (not observed between
-// them); the title bar font and UI font type 15 have a leading on 26.7.3 and 27.3; the monospaced system font is
-// from 10.15; the bold trait of the system font's descriptor gives another family on 10.14.4; and only a stand-in
-// has the advances of another font. Where releases differ about line metrics, the older behaviour is followed.
+// Not every release offers everything checked here; on a Mac those checks are skipped (in Darling all of them run).
+// The test passes on 10.14.4 and 26.7.3 and 27.3. Making a system font again from its PostScript name works on
+// 10.14.4 and not on 26.7.3 or 27.3 (not observed between them); the title bar font and UI font type 15 have a
+// leading on 26.7.3 and 27.3; the monospaced system font is from 10.15; the bold trait of the system font's
+// descriptor gives another family on 10.14.4; and only a stand-in has the advances of another font. Where releases
+// differ about line metrics, the older behaviour is followed.
 #import <AppKit/AppKit.h>
 #import <CoreText/CoreText.h>
 #include <math.h>
