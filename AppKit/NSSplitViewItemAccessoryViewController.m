@@ -51,9 +51,20 @@
     return _accessoryHeight;
 }
 
+- (void) _setAccessoryParent: (NSViewController *) parent {
+    if ([self parentViewController] == parent)
+        return;
+    [[self retain] autorelease];
+    [[self parentViewController] _dropAccessory: self];
+    [parent _adoptAccessory: self];
+}
+
+// Recorded on macOS 26.7.3 (https://github.com/cristim/darling/actions/runs/51998759136): the parent view controller of
+// an accessory is the item's view controller.
 - (void) _attachToItem: (NSSplitViewItem *) item {
     NSView *view = [self view];
 
+    [self _setAccessoryParent: [item viewController]];
     _splitViewItem = item;
     _viewTranslatedMask = [view translatesAutoresizingMaskIntoConstraints];
     _viewSize = [view frame].size;
@@ -80,6 +91,7 @@
     NSView *view = [(NSSplitViewItemHostView *) _containerView hostedView];
 
     _splitViewItem = nil;
+    [self _setAccessoryParent: nil];
     [(NSSplitViewItemHostView *) _containerView setAccessory: nil];
     [(NSSplitViewItemHostView *) _containerView hostView: nil];
     [view setTranslatesAutoresizingMaskIntoConstraints: _viewTranslatedMask];
@@ -90,13 +102,12 @@
 }
 
 // The documentation of the remove methods of NSSplitViewItem names this as the other way to remove an accessory.
-// GUESS: that is all it does here. The note suggests that on macOS the accessory is a child of another view controller;
-// whether and of which one it is made a child here is not decided. The split view controller would turn it into a split
-// view item; the item's own view controller could be the parent.
 - (void) removeFromParentViewController {
     [[self retain] autorelease];
-    [_splitViewItem _removeAccessory: self];
-    [super removeFromParentViewController];
+    if (_splitViewItem != nil)
+        [_splitViewItem _removeAccessory: self];
+    else
+        [super removeFromParentViewController];
 }
 
 - (void) dealloc {

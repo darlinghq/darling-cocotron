@@ -30,6 +30,12 @@
 - (void) tile; // places the item's accessories and gives its view the rest
 @end
 
+// NSViewController.m
+@interface NSViewController (SplitViewAccessoryParent)
+- (void) _adoptAccessory: (NSViewController *) child;
+- (void) _dropAccessory: (NSViewController *) child;
+@end
+
 API_AVAILABLE(macos(26.0))
 @interface NSSplitViewItem (Accessories)
 - (NSArray *) _accessoriesAtTop: (BOOL) top;
@@ -47,4 +53,5 @@ API_AVAILABLE(macos(26.0))
 - (NSView *) _containerView;
 - (CGFloat) _accessoryHeight;
 - (BOOL) _measure; // YES when the height changed
+- (void) _setAccessoryParent: (NSViewController *) parent; // nil for none
 @end

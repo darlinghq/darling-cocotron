@@ -179,8 +179,12 @@ static const CGFloat accessoryMargin = 9;
 - (void) tile {
     NSRect bounds = [self bounds];
     CGFloat top = 0, bottom = 0;
+    NSMutableArray *shown = [NSMutableArray array];
 
     for (NSSplitViewItemAccessoryViewController *accessory in [_item _accessoriesAtTop: YES]) {
+        if ([shown indexOfObjectIdenticalTo: accessory] != NSNotFound)
+            continue;
+        [shown addObject: accessory];
         CGFloat height = [accessory isHidden] ? 0 : [accessory _accessoryHeight];
         CGFloat margin = [accessory isHidden] ? 0 : accessoryMargin;
 
@@ -190,6 +194,9 @@ static const CGFloat accessoryMargin = 9;
         top += margin;
     }
     for (NSSplitViewItemAccessoryViewController *accessory in [[_item _accessoriesAtTop: NO] reverseObjectEnumerator]) {
+        if ([shown indexOfObjectIdenticalTo: accessory] != NSNotFound)
+            continue;
+        [shown addObject: accessory];
         CGFloat height = [accessory isHidden] ? 0 : [accessory _accessoryHeight];
         CGFloat margin = [accessory isHidden] ? 0 : accessoryMargin;
 
@@ -481,6 +488,9 @@ static const CGFloat accessoryMargin = 9;
 
 - (void) setViewController: (NSViewController *) viewController {
     viewController = [viewController retain];
+    for (int top = 0; top < 2; top++)
+        for (id accessory in [self _listAtTop: top])
+            [accessory _setAccessoryParent: viewController];
     [NS_EXTRA(NSSplitViewItem, self)->_viewController release];
     NS_EXTRA(NSSplitViewItem, self)->_viewController = viewController;
     // The wrapper belongs to the view controller's view: a new view controller gets a new wrapper
@@ -534,16 +544,24 @@ static const CGFloat accessoryMargin = 9;
     NS_EXTRA(NSSplitViewItem, self)->_bottomAccessories = nil;
 }
 
-// GUESS: an accessory is shown in one place; one that is already attached moves. An index out of range raises
-// NSRangeException and nil NSInvalidArgumentException, as for an array.
+// Entries of the list that are not this accessory: the indexes it can be moved to.
+static NSInteger othersIn(NSArray *list, id accessory) {
+    NSInteger count = 0;
+
+    for (id each in list)
+        count += each != accessory;
+    return count;
+}
+
+// An index out of range raises NSRangeException (recorded on macOS 26.7.3, run 51998759136). GUESS: an accessory that is
+// already attached moves, and nil raises NSInvalidArgumentException, as for an array.
 - (void) _insertAccessory: (NSSplitViewItemAccessoryViewController *) accessory atIndex: (NSInteger) index top: (BOOL) top {
     NSMutableArray *list = [self _listAtTop: top];
 
     if (accessory == nil)
         [NSException raise: NSInvalidArgumentException format: @"-[%@ %@] nil accessory", [self class],
                             NSStringFromSelector(_cmd)];
-    NSInteger count = [list count] - ([list indexOfObjectIdenticalTo: accessory] != NSNotFound);
-    if (index < 0 || index > count)
+    if (index < 0 || index > othersIn(list, accessory))
         [NSException raise: NSRangeException format: @"accessory index %ld out of bounds", (long) index];
 
     [[accessory retain] autorelease];
@@ -559,25 +577,42 @@ static const CGFloat accessoryMargin = 9;
 
     if (index < 0 || index >= (NSInteger) [list count])
         [NSException raise: NSRangeException format: @"accessory index %ld out of bounds", (long) index];
-    [self _removeAccessory: [list objectAtIndex: index]];
+    id accessory = [list objectAtIndex: index];
+
+    // Another entry keeps a controller that is listed twice attached.
+    if (othersIn(list, accessory) + 1 < (NSInteger) [list count]) {
+        [list removeObjectAtIndex: index];
+        [self _tileAccessories];
+    } else {
+        [self _removeAccessory: accessory];
+    }
 }
 
 - (void) _setAccessories: (NSArray *) accessories top: (BOOL) top {
     NSMutableArray *wanted = [NSMutableArray array];
 
-    // What can raise comes first, so that the old list survives it. GUESS: a controller listed twice is taken once.
+    // What can raise comes first, so that the old list survives it. A controller listed twice stays in the list twice
+    // (recorded on macOS 26.7.3, run 51998759136); its one view is shown once. GUESS: the exception for another class.
     for (NSSplitViewItemAccessoryViewController *accessory in accessories) {
         if (![accessory isKindOfClass: [NSSplitViewItemAccessoryViewController class]])
             [NSException raise: NSInvalidArgumentException format: @"-[%@ %@] %@ is not an accessory", [self class],
                                 NSStringFromSelector(_cmd), accessory];
         [accessory view];
-        if ([wanted indexOfObjectIdenticalTo: accessory] == NSNotFound)
-            [wanted addObject: accessory];
+        [wanted addObject: accessory];
     }
     while ([[self _listAtTop: top] count] > 0)
         [self _removeAccessory: [[self _listAtTop: top] lastObject]];
-    for (NSSplitViewItemAccessoryViewController *accessory in wanted)
-        [self _insertAccessory: accessory atIndex: [[self _listAtTop: top] count] top: top];
+    NSMutableArray *list = [self _listAtTop: top];
+    for (NSSplitViewItemAccessoryViewController *accessory in wanted) {
+        if ([list indexOfObjectIdenticalTo: accessory] != NSNotFound) {
+            [list addObject: accessory];
+            continue;
+        }
+        [[accessory _splitViewItem] _removeAccessory: accessory];
+        [list addObject: accessory];
+        [accessory _attachToItem: self];
+    }
+    [self _tileAccessories];
 }
 
 - (NSArray *) topAlignedAccessoryViewControllers {
@@ -591,7 +626,7 @@ static const CGFloat accessoryMargin = 9;
 - (void) addTopAlignedAccessoryViewController: (NSSplitViewItemAccessoryViewController *) accessory {
     NSArray *list = [self _listAtTop: YES];
 
-    [self _insertAccessory: accessory atIndex: [list count] - ([list indexOfObjectIdenticalTo: accessory] != NSNotFound) top: YES];
+    [self _insertAccessory: accessory atIndex: othersIn(list, accessory) top: YES];
 }
 
 - (void) insertTopAlignedAccessoryViewController: (NSSplitViewItemAccessoryViewController *) accessory
@@ -614,7 +649,7 @@ static const CGFloat accessoryMargin = 9;
 - (void) addBottomAlignedAccessoryViewController: (NSSplitViewItemAccessoryViewController *) accessory {
     NSArray *list = [self _listAtTop: NO];
 
-    [self _insertAccessory: accessory atIndex: [list count] - ([list indexOfObjectIdenticalTo: accessory] != NSNotFound) top: NO];
+    [self _insertAccessory: accessory atIndex: othersIn(list, accessory) top: NO];
 }
 
 - (void) insertBottomAlignedAccessoryViewController: (NSSplitViewItemAccessoryViewController *) accessory
