@@ -2593,6 +2593,32 @@ static BOOL responderChainContains(id start, id obj) {
     return [self _searchForAction: action window: window sender: nil];
 }
 
+// QUIRK: the application, then its delegate, then the rest of the application's responder chain. Not documented.
+// Evidence: black-box observation on macOS 26.7.3 (tier 2). Test: tests/appkit-target-for-action.m
+- _searchApplicationForAction: (SEL) action sender: sender {
+    id match = targetOrSupplemental(self, action, sender);
+    if (match != nil)
+        return match;
+
+    match = directTarget([self delegate], action);
+    if (match != nil)
+        return match;
+
+    match = [self _searchForAction: action responder: [self nextResponder] sender: sender];
+    if (match != nil)
+        return match;
+
+    // The documents are reached through their windows' controllers; the document controller's current
+    // document is not asked on its own (black-box observation on macOS 26.7.3 and 10.14.4, x86_64, with a current
+    // document that has no window; test: tests/appkit-target-for-action.m).
+    return directTarget([NSDocumentController sharedDocumentController], action);
+}
+
+- _targetForAction: (SEL) action startingInWindow: (NSWindow *) window {
+    id match = [self _searchForAction: action window: window];
+    return match != nil ? match : [self _searchApplicationForAction: action sender: nil];
+}
+
 - targetForAction: (SEL) action {
     return [self targetForAction: action to: nil from: nil];
 }
@@ -2620,28 +2646,7 @@ static BOOL responderChainContains(id start, id obj) {
             return match;
     }
 
-    // QUIRK: the application, then its delegate, then the rest of the application's responder chain. Not documented.
-    // Evidence: black-box observation on macOS 26.7.3 (tier 2). Test: tests/appkit-target-for-action.m
-    match = targetOrSupplemental(self, action, sender);
-    if (match != nil)
-        return match;
-
-    match = directTarget([self delegate], action);
-    if (match != nil)
-        return match;
-
-    match = [self _searchForAction: action responder: [self nextResponder] sender: sender];
-    if (match != nil)
-        return match;
-
-    // The documents are reached through their windows' controllers above; the document controller's current
-    // document is not asked on its own (black-box observation on macOS 26.7.3 and 10.14.4, x86_64, with a current
-    // document that has no window; test: tests/appkit-target-for-action.m).
-    match = directTarget([NSDocumentController sharedDocumentController], action);
-    if (match != nil)
-        return match;
-
-    return nil;
+    return [self _searchApplicationForAction: action sender: sender];
 }
 
 - (BOOL) sendAction: (SEL) action to: target from: sender {

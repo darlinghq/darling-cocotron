@@ -22,11 +22,14 @@
 @class NSWindow;
 
 // The tab bar of one window: the tabs of its group, the selected one lighter.
-// The tab under the pointer has a close button.
+// The tab under the pointer has a close button. A plus button follows the tabs when a new tab can be made.
 // The group is read from the window each time, so none is held here.
 @interface _NSWindowTabStripView : NSView {
     // Only compared with a member of the group, never messaged.
     NSWindow *_pressedClose;
+    // Decided before drawing, not in it: it runs application code and moves the tabs.
+    BOOL _showsPlus;
+    BOOL _pressedPlus;
     // The point, not the tab under it, so that it stays right as tabs and the bar move.
     NSPoint _pointer;
     BOOL _pointerInside;

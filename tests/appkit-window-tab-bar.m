@@ -600,6 +600,104 @@ static void checkClose(void)
     expect(unshown && [[[e tabGroup] windows] count] == 12, "a tab too narrow for the button has none");
 }
 
+@interface Maker : NSObject <NSWindowDelegate, NSApplicationDelegate> {
+@public
+    int count;
+    id sender;
+}
+@end
+@implementation Maker
+- (void)newWindowForTab:(id)from
+{
+    count++;
+    sender = from;
+}
+@end
+
+// The plus button is 28 wide, at the end of the bar, which is as wide as the window. On macOS it is no part of
+// the element that holds the tabs.
+static NSPoint plusMiddle(NSWindow *window)
+{
+    return NSMakePoint(NSWidth([window frame]) - 14, NSMidY(barFrame(window)));
+}
+
+static void checkPlus(void)
+{
+    Maker *maker = [[[Maker alloc] init] autorelease];
+    NSWindow *a = makeWindow(@"A", 0), *b = makeWindow(@"B", 0);
+    [a makeKeyAndOrderFront:nil];
+    [a addTabbedWindow:b ordered:NSWindowAbove];
+    NSWindow *first = [[[a tabGroup] windows] objectAtIndex:0], *last = [[[a tabGroup] windows] objectAtIndex:1];
+    [[a tabGroup] setSelectedWindow:first];
+    settle();
+    [first display];
+    click(first, plusMiddle(first), plusMiddle(first));
+    expect([[a tabGroup] selectedWindow] == last, "without newWindowForTab: the last tab reaches the end of the bar");
+
+    [first close];
+    [last close];
+    // The delegate comes first: macOS did not look again for one set later.
+    a = makeWindow(@"A", 0), b = makeWindow(@"B", 0);
+    [a setDelegate:maker];
+    [a makeKeyAndOrderFront:nil];
+    [a addTabbedWindow:b ordered:NSWindowAbove];
+    first = a, last = b;
+    [[a tabGroup] setSelectedWindow:first];
+    settle();
+    [first display];
+    click(first, plusMiddle(first), plusMiddle(first));
+    expect(maker->count == 1 && maker->sender == first && [[a tabGroup] selectedWindow] == first,
+           "the plus button sends newWindowForTab: to the window's delegate, from the window");
+    if (onDarling()) {
+        // Darling's choice, not measured on macOS.
+        click(first, plusMiddle(first), tabMiddle(first, 0));
+        expect(maker->count == 1 && [[a tabGroup] selectedWindow] == first, "a press that leaves it does nothing");
+        // 28 and a bit from the end: still the last tab.
+        NSPoint edge = plusMiddle(first);
+        edge.x -= 16;
+        click(first, edge, edge);
+        expect(maker->count == 1 && [[a tabGroup] selectedWindow] == last, "the tabs end where the button starts");
+    }
+    // Each bar asks from its own window, whichever window is key.
+    [[a tabGroup] setSelectedWindow:first];
+    NSWindow *other = makeWindow(@"Other", 0);
+    [other makeKeyAndOrderFront:nil];
+    [other toggleTabBar:nil];
+    settle();
+    [first display];
+    [other display];
+    int before = maker->count;
+    click(other, plusMiddle(other), plusMiddle(other));
+    expect(maker->count == before, "another window's delegate makes no tabs for a window");
+    click(first, plusMiddle(first), plusMiddle(first));
+    expect(maker->count == before + 1 && maker->sender == first, "and makes its own while another window is key");
+    if (onDarling()) {
+        // macOS did not show the button for a delegate set this late.
+        [other setDelegate:maker];
+        [barOf(other) setNeedsDisplay:YES];
+        [other displayIfNeeded];
+        click(other, plusMiddle(other), plusMiddle(other));
+        expect(maker->count == before + 2 && maker->sender == other, "a later delegate is seen as the bar draws");
+        [other setDelegate:nil];
+    }
+    before = maker->count;
+    [other close];
+    [first setDelegate:nil];
+    [first close];
+    [last close];
+
+    [NSApp setDelegate:maker];
+    NSWindow *c = makeWindow(@"C", 0);
+    [c makeKeyAndOrderFront:nil];
+    [c toggleTabBar:nil];
+    settle();
+    [c display];
+    click(c, plusMiddle(c), plusMiddle(c));
+    expect(maker->count == before + 1 && maker->sender == c, "the application's delegate can make tabs, also for a lone window");
+    [NSApp setDelegate:nil];
+    [c close];
+}
+
 int main(void)
 {
     // A test that hangs still says where.
@@ -618,6 +716,7 @@ int main(void)
         checkRemovalDuringLayout();
         checkToggle();
         checkClose();
+        checkPlus();
     }
     printf("%s\n", failures ? "FAIL" : "PASS");
     return failures ? 1 : 0;

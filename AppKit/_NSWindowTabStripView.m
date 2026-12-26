@@ -18,6 +18,7 @@
 */
 
 #import <AppKit/NSAccessibility.h>
+#import <AppKit/NSApplication.h>
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSEvent.h>
@@ -51,6 +52,14 @@ static BOOL hasCloseButton(NSWindow *window, NSRect tab) {
     return ([window styleMask] & NSWindowStyleMaskClosable) != 0 && NSWidth(tab) >= closeSize + 2 * closeMargin;
 }
 
+@interface NSApplication (NewTabTarget)
+- (id) _targetForAction: (SEL) action startingInWindow: (NSWindow *) window;
+@end
+
+@interface NSObject (NewTab)
+- (void) newWindowForTab: (id) sender;
+@end
+
 @implementation _NSWindowTabStripView
 
 - (instancetype) initWithFrame: (NSRect) frame {
@@ -65,19 +74,50 @@ static BOOL hasCloseButton(NSWindow *window, NSRect tab) {
     return [[[self window] _tabGroupIfMade] windows];
 }
 
+- (void) _updatePlus {
+    // The lookup asks application code, which may remove this bar.
+    [[self retain] autorelease];
+    BOOL shows = [self _newTabTarget] != nil;
+
+    if (shows != _showsPlus) {
+        _showsPlus = shows;
+        [self setNeedsDisplay: YES];
+    }
+}
+
+// The button is also decided here: -[NSWindow display] draws without sending -viewWillDraw.
 - (void) _tabsDidChange {
+    [self _updatePlus];
     [self setAccessibilityLabel: [NSString stringWithFormat: @"Tab bar, %lu tabs.",
                                                             (unsigned long) [[self _windows] count]]];
     [self setNeedsDisplay: YES];
 }
 
+// macOS 15.8.3: square, at the trailing end of the bar, when newWindowForTab: has a target from this window on.
+- (id) _newTabTarget {
+    return [NSApp _targetForAction: @selector(newWindowForTab:) startingInWindow: [self window]];
+}
+
+- (NSRect) _plusRect {
+    NSRect bounds = [self bounds];
+    CGFloat width = _showsPlus ? MIN(NSHeight(bounds), NSWidth(bounds)) : 0;
+
+    return NSMakeRect(NSMaxX(bounds) - width, NSMinY(bounds), width, NSHeight(bounds));
+}
+
 // Equal widths. Both edges are floored, so neighbouring tabs share one.
 - (NSRect) _rectForTabAtIndex: (NSUInteger) index count: (NSUInteger) count {
     NSRect bounds = [self bounds];
-    CGFloat left = floor(NSWidth(bounds) * index / count);
-    CGFloat right = floor(NSWidth(bounds) * (index + 1) / count);
+    CGFloat width = NSWidth(bounds) - NSWidth([self _plusRect]);
+    CGFloat left = floor(width * index / count);
+    CGFloat right = floor(width * (index + 1) / count);
 
     return NSMakeRect(NSMinX(bounds) + left, NSMinY(bounds), right - left, NSHeight(bounds));
+}
+
+- (void) viewWillDraw {
+    [self _updatePlus];
+    [super viewWillDraw];
 }
 
 - (void) drawRect: (NSRect) rect {
@@ -127,6 +167,10 @@ static BOOL hasCloseButton(NSWindow *window, NSRect tab) {
                                                                                 color: color
                                                                              fraction: 1];
     }
+    if (_showsPlus)
+        [[NSImage imageNamed: NSImageNameAddTemplate] _drawTemplateInRect: NSInsetRect([self _plusRect], 5, 6)
+                                                                    color: [NSColor secondaryLabelColor]
+                                                                 fraction: 1];
 }
 
 // The group's window whose tab has the point, nil outside every tab.
@@ -229,6 +273,7 @@ static BOOL hasCloseButton(NSWindow *window, NSRect tab) {
 
     // Only a button that shows can be pressed.
     _pressedClose = target == [self _hoveredWindow] ? [self _windowToCloseAtPoint: point] : nil;
+    _pressedPlus = NSMouseInRect(point, [self _plusRect], [self isFlipped]);
     if (target != nil && _pressedClose == nil)
         [self _selectWindow: target];
 }
@@ -237,8 +282,17 @@ static BOOL hasCloseButton(NSWindow *window, NSRect tab) {
     NSPoint point = [self convertPoint: [event locationInWindow] fromView: nil];
     NSWindow *target = [self _windowToCloseAtPoint: point];
     NSWindow *pressed = _pressedClose;
+    BOOL makesTab = _pressedPlus && NSMouseInRect(point, [self _plusRect], [self isFlipped]);
 
     _pressedClose = nil;
+    _pressedPlus = NO;
+    // Darling's choice, macOS was not measured: the button fires on the release, inside it.
+    if (makesTab) {
+        // Application code may remove this bar.
+        [[self retain] autorelease];
+        [[self _newTabTarget] newWindowForTab: [self window]];
+        return;
+    }
     if (target == nil || target != pressed)
         return;
 
