@@ -77,7 +77,7 @@ static const NSModalResponse NSAlertThirdButtonReturn = 1002;
                        otherButton: (nullable NSString *) otherTitle
          informativeTextWithFormat: (NSString *) format, ...;
 
-- (null_unspecified id) delegate;
+@property (null_unspecified) id delegate;
 @property(nonatomic) NSAlertStyle alertStyle;
 @property(null_resettable, nonatomic, retain) NSImage *icon;
 @property(nonatomic, copy) NSString *messageText;
@@ -90,7 +90,6 @@ static const NSModalResponse NSAlertThirdButtonReturn = 1002;
 @property(nullable, nonatomic, readonly) NSButton *suppressionButton;
 @property (readonly, strong, null_unspecified) NSWindow *window;
 
-- (void) setDelegate: (null_unspecified id) delegate;
 
 - (NSButton *) addButtonWithTitle: (NSString *) title;
 

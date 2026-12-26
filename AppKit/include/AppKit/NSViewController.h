@@ -45,8 +45,8 @@ typedef NS_OPTIONS(NSUInteger, NSViewControllerTransitionOptions) {
 
 - (instancetype) initWithNibName: (null_unspecified NSString *) name bundle: (nullable NSBundle *) bundle;
 
-- (null_unspecified NSString *) nibName;
-- (nullable NSBundle *) nibBundle;
+@property (null_unspecified, readonly, copy) NSString *nibName;
+@property (nullable, readonly) NSBundle *nibBundle;
 
 @property (retain, null_resettable) NSView *view;
 @property(copy) NSArray<__kindof NSViewController *> *childViewControllers;
@@ -64,9 +64,8 @@ typedef NS_OPTIONS(NSUInteger, NSViewControllerTransitionOptions) {
 // Stored for the controller's presenter; NSZeroSize until set.
 @property NSSize preferredContentSize;
 @property(nullable, nonatomic, copy) NSString *title;
-- (nullable id) representedObject;
+@property (nullable, retain) id representedObject;
 
-- (void) setRepresentedObject: (nullable id) object;
 
 
 

@@ -97,28 +97,27 @@ typedef NS_ENUM(NSUInteger, NSSaveOperationType) {
 
 
 + (BOOL) autosavesInPlace;
-- (BOOL) hasUnautosavedChanges;
+@property (readonly) BOOL hasUnautosavedChanges;
 - (void) scheduleAutosaving;
-- (NSString *) autosavingFileType;
+@property (readonly, copy) NSString *autosavingFileType;
 
 - (void) setLastComponentOfFileName: (NSString *) name;
 
-- (NSString *) windowNibName;
+@property (readonly, copy) NSString *windowNibName;
 - (void) setWindow: (NSWindow *) window;
 - (void) windowControllerDidLoadNib: (NSWindowController *) controller;
 - (void) windowControllerWillLoadNib: (NSWindowController *) controller;
 
 - (void) showWindows;
 - (void) makeWindowControllers;
-- (NSArray *) windowControllers;
+@property (readonly, copy) NSArray *windowControllers;
 - (void) addWindowController: (NSWindowController *) controller;
 - (void) removeWindowController: (NSWindowController *) controller;
 
-- (NSString *) displayName;
-- (void) setDisplayName: (NSString *) displayNameOrNil;
-- (NSWindow *) windowForSheet;
+@property (copy) NSString *displayName;
+@property (readonly) NSWindow *windowForSheet;
 
-- (BOOL) isDocumentEdited;
+@property (readonly, getter=isDocumentEdited) BOOL documentEdited;
 @property(nonatomic, getter=isDraft) BOOL draft;
 - (void) updateChangeCount: (NSDocumentChangeType) changeType;
 - (id) changeCountTokenForSaveOperation: (NSSaveOperationType) saveOperation;
@@ -160,7 +159,7 @@ typedef NS_ENUM(NSUInteger, NSSaveOperationType) {
                           originalContentsURL: (NSURL *) contentsURL
                                         error: (NSError **) error;
 
-- (BOOL) keepBackupFile;
+@property (readonly) BOOL keepBackupFile;
 
 - (void) autosaveDocumentWithDelegate: delegate
                   didAutosaveSelector: (SEL) selector
@@ -181,10 +180,10 @@ typedef NS_ENUM(NSUInteger, NSSaveOperationType) {
 // there is none.
 - (NSString *) fileNameExtensionForType: (NSString *) typeName
                           saveOperation: (NSSaveOperationType) saveOperation;
-- (BOOL) shouldRunSavePanelWithAccessoryView;
+@property (readonly) BOOL shouldRunSavePanelWithAccessoryView;
 - (BOOL) prepareSavePanel: (NSSavePanel *) panel;
-- (BOOL) fileNameExtensionWasHiddenInLastRunSavePanel;
-- (NSString *) fileTypeFromLastRunSavePanel;
+@property (readonly) BOOL fileNameExtensionWasHiddenInLastRunSavePanel;
+@property (readonly, copy) NSString *fileTypeFromLastRunSavePanel;
 - (void) runModalSavePanelForSaveOperation: (NSSaveOperationType) operation
                                   delegate: delegate
                            didSaveSelector: (SEL) selector
@@ -355,7 +354,7 @@ completionHandler: (void (^)(NSError *errorOrNil)) completionHandler;
 
 @interface NSDocument (NSDocumentViewingAndSaveType)
 // Always NO: there are no document versions to view.
-- (BOOL) isInViewingMode;
+@property (readonly, getter=isInViewingMode) BOOL inViewingMode;
 // Private AppKit action of the save panel's file format pop-up. Does nothing:
 // Cocotron's save panel has no such pop-up.
 - (void) changeSaveType: (id) sender;

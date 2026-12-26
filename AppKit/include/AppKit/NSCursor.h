@@ -98,11 +98,11 @@ typedef NS_OPTIONS(NSUInteger, NSCursorFrameResizeDirections) {
                     hotSpot: (NSPoint) hotSpot;
 - (instancetype) initWithImage: (null_unspecified NSImage *) image hotSpot: (NSPoint) hotSpot;
 
-- (null_unspecified NSImage *) image;
-- (NSPoint) hotSpot;
+@property (null_unspecified, readonly) NSImage *image;
+@property (readonly) NSPoint hotSpot;
 
-- (BOOL) isSetOnMouseEntered;
-- (BOOL) isSetOnMouseExited;
+@property (readonly, getter=isSetOnMouseEntered) BOOL setOnMouseEntered;
+@property (readonly, getter=isSetOnMouseExited) BOOL setOnMouseExited;
 
 - (void) setOnMouseEntered: (BOOL) value;
 - (void) setOnMouseExited: (BOOL) value;

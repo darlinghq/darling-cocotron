@@ -33,10 +33,10 @@ NS_ASSUME_NONNULL_BEGIN
 }
 + (NSStatusBar *) systemStatusBar;
 
-- (BOOL) isVertical;
+@property (readonly, getter=isVertical) BOOL vertical;
 - (void) removeStatusItem: (NSStatusItem *) item;
 - (NSStatusItem *) statusItemWithLength: (CGFloat) length;
-- (CGFloat) thickness;
+@property (readonly) CGFloat thickness;
 @end
 
 NS_ASSUME_NONNULL_END

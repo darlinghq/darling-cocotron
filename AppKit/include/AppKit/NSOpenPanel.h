@@ -32,7 +32,7 @@ NS_ASSUME_NONNULL_BEGIN
 + (NSOpenPanel *) openPanel;
 
 - (NSArray *) filenames;
-- (NSArray<NSURL *> *) URLs;
+@property (readonly, copy) NSArray<NSURL *> *URLs;
 
 - (NSInteger) runModalForDirectory: (nullable NSString *) directory
                               file: (nullable NSString *) file

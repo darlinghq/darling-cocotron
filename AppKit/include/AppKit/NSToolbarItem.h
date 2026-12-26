@@ -95,8 +95,8 @@ APPKIT_EXPORT NSToolbarItemIdentifier NSToolbarToggleInspectorItemIdentifier;
 
 - (instancetype) initWithItemIdentifier: (NSToolbarItemIdentifier) identifier;
 
-- (NSToolbarItemIdentifier) itemIdentifier;
-- (nullable NSToolbar *) toolbar;
+@property (readonly, copy) NSToolbarItemIdentifier itemIdentifier;
+@property (nullable, readonly) NSToolbar *toolbar;
 
 @property(nonatomic, copy) NSString *label;
 @property(nonatomic, copy) NSString *paletteLabel;
@@ -109,11 +109,11 @@ APPKIT_EXPORT NSToolbarItemIdentifier NSToolbarToggleInspectorItemIdentifier;
 // Whether the item has a bordered style; the default is NO. A custom view that has a bordered property gets
 // the value too.
 @property(nonatomic, getter=isBordered) BOOL bordered API_AVAILABLE(macos(10.15));
-- (BOOL) allowsDuplicatesInToolbar;
+@property (readonly) BOOL allowsDuplicatesInToolbar;
 
 
 @property(null_unspecified, nonatomic, retain) NSImage *image;
-- (nullable id) target;
+@property (nullable) id target;
 @property(nonatomic) SEL action;
 @property(nonatomic) NSInteger tag;
 @property(nonatomic, getter=isEnabled) BOOL enabled;
@@ -126,7 +126,6 @@ APPKIT_EXPORT NSToolbarItemIdentifier NSToolbarToggleInspectorItemIdentifier;
 @property(nullable, nonatomic, copy) NSColor *backgroundTintColor API_AVAILABLE(macos(26.0));
 @property(nonatomic) NSToolbarItemStyle style API_AVAILABLE(macos(15.0));
 
-- (void) setTarget: (nullable id) target;
 
 - (void) validate;
 

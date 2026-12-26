@@ -334,9 +334,9 @@ typedef NSString *NSAboutPanelOptionKey NS_TYPED_ENUM;
 // is told, on a later pass of the main run loop, that it failed.
 - (void) registerForRemoteNotifications;
 - (void) unregisterForRemoteNotifications;
-- (BOOL) isRegisteredForRemoteNotifications;
+@property (readonly, getter=isRegisteredForRemoteNotifications) BOOL registeredForRemoteNotifications;
 - (void) registerForRemoteNotificationTypes: (NSRemoteNotificationType) types;
-- (NSRemoteNotificationType) enabledRemoteNotificationTypes;
+@property (readonly) NSRemoteNotificationType enabledRemoteNotificationTypes;
 
 - (void) hide: (nullable id) sender;
 - (void) hideOtherApplications: (nullable id) sender;
@@ -352,8 +352,7 @@ typedef NSString *NSAboutPanelOptionKey NS_TYPED_ENUM;
 - (void) arrangeInFront: (nullable id) sender;
 
 @property(nullable, nonatomic, retain) NSMenu *servicesMenu;
-- (nullable id) servicesProvider;
-- (void) setServicesProvider: (nullable id) provider;
+@property (nullable, retain) id servicesProvider;
 - (void) registerServicesMenuSendTypes: (NSArray *) sendTypes
                            returnTypes: (NSArray *) returnTypes;
 - (nullable id) validRequestorForSendType: (null_unspecified NSString *) sendType

@@ -169,15 +169,15 @@ typedef NS_ENUM(NSInteger, NSImageRepLoadStatus) {
 
 - (int) incrementalLoadFromData: (NSData *) data complete: (BOOL) complete;
 
-- (int) bitsPerPixel;
-- (int) samplesPerPixel;
-- (int) bytesPerRow;
-- (BOOL) isPlanar;
-- (int) numberOfPlanes;
-- (int) bytesPerPlane;
+@property (readonly) int bitsPerPixel;
+@property (readonly) int samplesPerPixel;
+@property (readonly) int bytesPerRow;
+@property (readonly, getter=isPlanar) BOOL planar;
+@property (readonly) int numberOfPlanes;
+@property (readonly) int bytesPerPlane;
 
-- (NSBitmapFormat) bitmapFormat;
-- (nullable unsigned char *) bitmapData;
+@property (readonly) NSBitmapFormat bitmapFormat;
+@property (nullable, readonly) unsigned char *bitmapData;
 
 - (void) getBitmapDataPlanes: (unsigned char *_Nullable *_Nonnull) planes;
 
@@ -204,11 +204,11 @@ typedef NS_ENUM(NSInteger, NSImageRepLoadStatus) {
 - (nullable NSData *) representationUsingType: (NSBitmapImageFileType) type
                           properties: (NSDictionary<NSBitmapImageRepPropertyKey, id> *) properties;
 
-- (nullable NSData *) TIFFRepresentation;
+@property (nullable, readonly, copy) NSData *TIFFRepresentation;
 - (nullable NSData *) TIFFRepresentationUsingCompression: (NSTIFFCompression) compression
                                          factor: (float) factor;
 
-- (nullable CGImageRef) CGImage;
+@property (nullable, readonly) CGImageRef CGImage;
 
 @property(nullable, readonly, strong) NSColorSpace *colorSpace;
 

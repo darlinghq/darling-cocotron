@@ -43,23 +43,20 @@ typedef NS_ENUM(NSUInteger, NSTabState) {
 }
 
 + (instancetype) tabViewItemWithViewController: (NSViewController *) viewController;
-- (NSViewController *) viewController;
-- (void) setViewController: (NSViewController *) viewController;
+@property (retain) NSViewController *viewController;
 
 - initWithIdentifier: identifier;
 
 - identifier;
 - (void) setIdentifier: (id) identifier;
-- (NSString *) label;
+@property (copy) NSString *label;
 - view;
-- (NSColor *) color;
-- (NSTabView *) tabView;
-- (NSTabState) tabState;
+@property (copy) NSColor *color;
+@property (readonly) NSTabView *tabView;
+@property (readonly) NSTabState tabState;
 - initialFirstResponder;
 
-- (void) setLabel: (NSString *) label;
 - (void) setView: (NSView *) view;
-- (void) setColor: (NSColor *) color;
 - (void) setInitialFirstResponder: responder;
 
 - (void) drawLabel: (BOOL) truncateLabel inRect: (NSRect) rect;

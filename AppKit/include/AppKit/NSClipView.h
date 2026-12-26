@@ -46,20 +46,15 @@ NS_ASSUME_NONNULL_BEGIN
 @property BOOL automaticallyAdjustsContentInsets;
 @property NSEdgeInsets contentInsets;
 
-- (BOOL) drawsBackground;
-- (BOOL) copiesOnScroll;
-- (NSColor *) backgroundColor;
-- (nullable NSCursor *) documentCursor;
-- (null_unspecified id) documentView;
+@property BOOL drawsBackground;
+@property BOOL copiesOnScroll;
+@property (copy) NSColor *backgroundColor;
+@property (nullable, retain) NSCursor *documentCursor;
+@property (null_unspecified, retain) id documentView;
 
-- (void) setDrawsBackground: (BOOL) value;
-- (void) setCopiesOnScroll: (BOOL) value;
-- (void) setBackgroundColor: (NSColor *) color;
-- (void) setDocumentCursor: (nullable NSCursor *) value;
-- (void) setDocumentView: (nullable __kindof NSView *) view;
 
-- (NSRect) documentRect;
-- (NSRect) documentVisibleRect;
+@property (readonly) NSRect documentRect;
+@property (readonly) NSRect documentVisibleRect;
 
 - (NSPoint) constrainScrollPoint: (NSPoint) point;
 - (NSRect) constrainBoundsRect: (NSRect) proposedBounds;

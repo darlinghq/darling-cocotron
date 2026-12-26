@@ -93,10 +93,10 @@ typedef NS_OPTIONS(NSUInteger, NSCollectionViewScrollPosition) {
     NS_LEGACY_IVAR_PAD(_NSCollectionViewReserved, 57)
 }
 
-- (NSArray *) content;
+@property (copy) NSArray *content;
 - (NSCollectionViewItem *) itemPrototype;
 
-- (BOOL) isSelectable;
+@property (getter=isSelectable) BOOL selectable;
 
 - (NSSize) minItemSize;
 - (NSSize) maxItemSize;
@@ -104,30 +104,25 @@ typedef NS_OPTIONS(NSUInteger, NSCollectionViewScrollPosition) {
 - (NSUInteger) maxNumberOfRows;
 - (NSUInteger) maxNumberOfColumns;
 
-- (NSArray *) backgroundColors;
-- (BOOL) allowsMultipleSelection;
-- (NSIndexSet *) selectionIndexes;
+@property (copy) NSArray *backgroundColors;
+@property BOOL allowsMultipleSelection;
+@property (copy) NSIndexSet *selectionIndexes;
 
-- (void) setContent: (NSArray *) value;
 - (void) setItemPrototype: (NSCollectionViewItem *) value;
-- (void) setSelectable: (BOOL) value;
 
 - (void) setMinItemSize: (NSSize) value;
 - (void) setMaxItemSize: (NSSize) value;
 - (void) setMaxNumberOfRows: (NSUInteger) value;
 - (void) setMaxNumberOfColumns: (NSUInteger) value;
 
-- (void) setBackgroundColors: (NSArray *) value;
-- (void) setAllowsMultipleSelection: (BOOL) value;
-- (void) setSelectionIndexes: (NSIndexSet *) value;
 
-- (BOOL) isFirstResponder;
+@property (readonly, getter=isFirstResponder) BOOL firstResponder;
 - (NSCollectionViewItem *) newItemForRepresentedObject: object;
 
 @property(assign) id<NSCollectionViewDataSource> dataSource;
 @property(assign) id<NSCollectionViewDelegate> delegate;
 - (void)reloadData;
-- (NSInteger)numberOfSections;
+@property (readonly) NSInteger numberOfSections;
 - (NSInteger)numberOfItemsInSection:(NSInteger)section;
 - (NSCollectionViewItem *)itemAtIndexPath:(NSIndexPath *)path;
 @property(retain) NSCollectionViewLayout *collectionViewLayout;

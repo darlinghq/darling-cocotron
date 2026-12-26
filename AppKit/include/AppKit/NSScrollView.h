@@ -132,11 +132,11 @@ typedef NS_ENUM(NSInteger, NSScrollViewFindBarPosition) {
 + (void) setRulerViewClass: (nullable Class) aClass;
 + (Class) rulerViewClass;
 
-- (NSSize) contentSize;
+@property (readonly) NSSize contentSize;
 
-- (null_unspecified id) documentView;
+@property (null_unspecified, retain) id documentView;
 @property(nonatomic, retain) NSClipView *contentView;
-- (NSRect) documentVisibleRect;
+@property (readonly) NSRect documentVisibleRect;
 
 @property(nonatomic) BOOL drawsBackground;
 @property(nonatomic, retain) NSColor *backgroundColor;
@@ -159,10 +159,8 @@ typedef NS_ENUM(NSInteger, NSScrollViewFindBarPosition) {
 @property(nonatomic) BOOL scrollsDynamically;
 @property(nonatomic) BOOL autohidesScrollers;
 
-- (NSScrollElasticity) horizontalScrollElasticity;
-- (NSScrollElasticity) verticalScrollElasticity;
-- (void) setHorizontalScrollElasticity: (NSScrollElasticity) elasticity;
-- (void) setVerticalScrollElasticity: (NSScrollElasticity) elasticity;
+@property NSScrollElasticity horizontalScrollElasticity;
+@property NSScrollElasticity verticalScrollElasticity;
 
 @property(nullable, nonatomic, retain) NSCursor *documentCursor;
 @property(nonatomic) CGFloat magnification;
@@ -173,11 +171,8 @@ typedef NS_ENUM(NSInteger, NSScrollViewFindBarPosition) {
 - (void) setMagnification: (CGFloat) magnification centeredAtPoint: (NSPoint) point;
 - (void) magnifyToFitRect: (NSRect) rect;
 
-- (void) setDocumentView: (nullable __kindof NSView *) view;
-- (NSScrollerKnobStyle) scrollerKnobStyle;
-- (void) setScrollerKnobStyle: (NSScrollerKnobStyle) knobStyle;
-- (NSScrollerStyle) scrollerStyle;
-- (void) setScrollerStyle: (NSScrollerStyle) scrollerStyle;
+@property NSScrollerKnobStyle scrollerKnobStyle;
+@property NSScrollerStyle scrollerStyle;
 
 // Not in Apple's public documentation (GUESS, rung 6, NEEDS-REAL-MAC): the name comes
 // from the runtime log of Dictionary.app's nib, which sends -setAllowedPocketEdges: to

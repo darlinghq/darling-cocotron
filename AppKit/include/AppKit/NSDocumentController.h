@@ -38,26 +38,25 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - init;
 
-- (NSString *) defaultType;
-- (NSArray *) documentClassNames;
-- (NSTimeInterval) autosavingDelay;
+@property (readonly) NSString *defaultType;
+@property (readonly, copy) NSArray *documentClassNames;
+@property NSTimeInterval autosavingDelay;
 
 - (NSString *) displayNameForType: (NSString *) type;
 - (Class) documentClassForType: (NSString *) type;
 - (NSArray *) fileExtensionsFromType: (NSString *) type;
 - (NSString *) typeFromFileExtension: (NSString *) extension;
 
-- (void) setAutosavingDelay: (NSTimeInterval) value;
 
-- (NSArray *) documents;
+@property (readonly, copy) NSArray *documents;
 - (void) addDocument: (NSDocument *) document;
 - (void) removeDocument: (NSDocument *) document;
 - documentForURL: (NSURL *) url;
 - (id) documentForFileName: (NSString *) fileName;
 
 - currentDocument;
-- (NSString *) currentDirectory;
-- (BOOL) hasEditedDocuments;
+@property (readonly, copy) NSString *currentDirectory;
+@property (readonly) BOOL hasEditedDocuments;
 - documentForWindow: (NSWindow *) window;
 
 - (NSString *) typeForContentsOfURL: (NSURL *) url error: (NSError **) error;
@@ -124,9 +123,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
       completionHandler: (void (^)(NSInteger result)) completionHandler;
 #endif /* __BLOCKS__ */
 
-- (NSArray *) recentDocumentURLs;
+@property (readonly, copy) NSArray *recentDocumentURLs;
 - (NSArray *) _recentDocumentURLsForKey: (NSString *) key;
-- (unsigned) maximumRecentDocumentCount;
+@property (readonly) unsigned maximumRecentDocumentCount;
 - (void) noteNewRecentDocumentURL: (NSURL *) url;
 - (void) _noteNewRecentDocumentURL: (NSURL *) url forKey: (NSString *) key;
 - (void) noteNewRecentDocument: (NSDocument *) document;

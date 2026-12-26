@@ -82,10 +82,10 @@ typedef NS_OPTIONS(NSUInteger, NSTrackingAreaOptions) {
               owner: (nullable id) owner
            userInfo: (nullable NSDictionary<id, id> *) userInfo;
 
-- (NSRect) rect;
-- (NSTrackingAreaOptions) options;
-- (nullable id) owner;
-- (nullable NSDictionary<id, id> *) userInfo;
+@property (readonly) NSRect rect;
+@property (readonly) NSTrackingAreaOptions options;
+@property (nullable, readonly) id owner;
+@property (nullable, readonly, copy) NSDictionary<id, id> *userInfo;
 
 // undocumented
 - (null_unspecified id) _initWithRect: (NSRect) rect

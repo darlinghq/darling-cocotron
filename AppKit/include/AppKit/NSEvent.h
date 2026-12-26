@@ -506,7 +506,7 @@ typedef NS_OPTIONS(NSUInteger, NSEventSwipeTrackingOptions) {
 @property(nonatomic, getter=isDirectionInvertedFromDevice, readonly) BOOL directionInvertedFromDevice;
 + (BOOL) isSwipeTrackingFromScrollEventsEnabled;
 
-- (nullable CGEventRef) CGEvent;
+@property (nullable, readonly) CGEventRef CGEvent;
 + (nullable NSEvent *) eventWithCGEvent: (CGEventRef) cgEvent;
 @property(readonly) const void *_Nullable eventRef;
 + (nullable NSEvent *) eventWithEventRef: (const void *) eventRef;
@@ -529,7 +529,7 @@ typedef NS_OPTIONS(NSUInteger, NSEventSwipeTrackingOptions) {
 @property(getter=isARepeat, readonly) BOOL ARepeat;
 @property(nonatomic, getter=isARepeat, readonly) BOOL aRepeat;
 @property(readonly) NSInteger buttonNumber;
-- (NSInteger) buttonNumber;
+@property (readonly) NSInteger buttonNumber;
 
 @end
 

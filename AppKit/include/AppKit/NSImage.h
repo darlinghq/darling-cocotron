@@ -148,10 +148,9 @@ typedef NS_ENUM(NSUInteger, NSImageLoadStatus) {
 @property(nonatomic, getter=isCachedSeparately) BOOL cachedSeparately;
 @property(nonatomic) BOOL cacheDepthMatchesImageDepth;
 @property(nonatomic, getter=isDataRetained) BOOL dataRetained;
-- (null_unspecified id) delegate;
+@property (null_unspecified) id delegate;
 
 - (BOOL) setName: (null_unspecified NSString *) value;
-- (void) setDelegate: (null_unspecified id) delegate;
 
 @property(nonatomic, getter=isValid, readonly) BOOL valid;
 
@@ -182,7 +181,7 @@ typedef NS_ENUM(NSUInteger, NSImageLoadStatus) {
 - (void) recache;
 - (void) cancelIncrementalLoad;
 
-- (nullable NSData *) TIFFRepresentation;
+@property (nullable, readonly) NSData *TIFFRepresentation;
 - (nullable NSData *) TIFFRepresentationUsingCompression: (NSTIFFCompression) compression
                                          factor: (float) factor;
 

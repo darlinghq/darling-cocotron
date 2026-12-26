@@ -123,7 +123,7 @@ typedef NS_ENUM(NSInteger, NSTextMovement) {
 - (nullable instancetype) initWithCoder: (NSCoder *) coder;
 - (instancetype) initWithFrame: (NSRect) frameRect;
 
-- (null_unspecified id) delegate;
+@property (null_unspecified) id delegate;
 @property(nonatomic, copy) NSString *string;
 - (nullable NSData *) RTFFromRange: (NSRange) range;
 - (nullable NSData *) RTFDFromRange: (NSRange) range;
@@ -150,7 +150,6 @@ typedef NS_ENUM(NSInteger, NSTextMovement) {
 
 @property(nonatomic) NSRange selectedRange;
 
-- (void) setDelegate: (null_unspecified id) delegate;
 
 - (void) replaceCharactersInRange: (NSRange) range
                        withString: (NSString *) string;

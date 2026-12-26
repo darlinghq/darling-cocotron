@@ -107,15 +107,14 @@ typedef NS_OPTIONS(NSInteger, NSControlCharacterAction) {
 @property(nullable, nonatomic, retain) NSTextStorage *textStorage;
 @property(nonatomic, retain) NSGlyphGenerator *glyphGenerator;
 @property(null_unspecified, nonatomic, retain) NSTypesetter *typesetter;
-- (null_unspecified id) delegate;
-- (nullable NSArray<NSTextContainer *> *) textContainers;
+@property (null_unspecified) id delegate;
+@property (nullable, readonly) NSArray<NSTextContainer *> *textContainers;
 
 - (nullable NSTextView *) firstTextView;
 - (nullable NSTextView *) textViewForBeginningOfSelection;
 - (BOOL) layoutManagerOwnsFirstResponderInWindow: (NSWindow *) window;
 
 - (void) replaceTextStorage: (null_unspecified NSTextStorage *) textStorage;
-- (void) setDelegate: (null_unspecified id) delegate;
 
 @property(nonatomic) BOOL usesScreenFonts;
 
@@ -140,7 +139,7 @@ typedef NS_OPTIONS(NSInteger, NSControlCharacterAction) {
 - (void) setDrawsOutsideLineFragment: (BOOL) drawsOutside
                      forGlyphAtIndex: (NSUInteger) glyphIndex;
 
-- (NSUInteger) numberOfGlyphs;
+@property (readonly) NSUInteger numberOfGlyphs;
 - (NSUInteger) getGlyphs: (nullable NSGlyph *) glyphs range: (NSRange) glyphRange;
 
 - (NSUInteger) getGlyphsInRange: (NSRange) range
@@ -173,9 +172,9 @@ typedef NS_OPTIONS(NSInteger, NSControlCharacterAction) {
                                                         BOOL *stop)) block;
 #endif /* __BLOCKS__ */
 - (NSRect) usedRectForTextContainer: (null_unspecified NSTextContainer *) container;
-- (NSRect) extraLineFragmentRect;
-- (NSRect) extraLineFragmentUsedRect;
-- (null_unspecified NSTextContainer *) extraLineFragmentTextContainer;
+@property (readonly) NSRect extraLineFragmentRect;
+@property (readonly) NSRect extraLineFragmentUsedRect;
+@property (null_unspecified, readonly) NSTextContainer *extraLineFragmentTextContainer;
 
 @property(nonatomic) BOOL allowsNonContiguousLayout;
 

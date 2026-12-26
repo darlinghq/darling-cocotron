@@ -85,11 +85,10 @@ typedef NS_ENUM(NSInteger, NSImageLayoutDirection) {
 @property(nonatomic) int pixelsWide;
 @property(nonatomic) int pixelsHigh;
 @property(nonatomic, getter=isOpaque) BOOL opaque;
-- (BOOL) hasAlpha;
+@property (getter=hasAlpha) BOOL alpha;
 @property(null_unspecified, nonatomic, copy) NSString *colorSpaceName;
 @property(nonatomic) NSInteger bitsPerSample;
 
-- (void) setAlpha: (BOOL) value;
 
 - (BOOL) draw;
 - (BOOL) drawAtPoint: (NSPoint) point;

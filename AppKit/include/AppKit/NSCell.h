@@ -216,7 +216,7 @@ APPKIT_EXPORT NSNotificationName NSControlTintDidChangeNotification;
 @property(nonatomic) NSCellType type;
 @property NSControlStateValue state;
 
-- (nullable id) target;
+@property (nullable) id target;
 @property(nullable, nonatomic) SEL action;
 @property(nonatomic) NSInteger tag;
 @property(nonatomic) NSInteger entryType;
@@ -242,8 +242,8 @@ APPKIT_EXPORT NSNotificationName NSControlTintDidChangeNotification;
 @property(nonatomic) BOOL refusesFirstResponder;
 @property(nonatomic, getter=isHighlighted) BOOL highlighted;
 
-- (BOOL) hasValidObjectValue;
-- (nullable id) objectValue;
+@property (readonly) BOOL hasValidObjectValue;
+@property (nullable, copy) id objectValue;
 @property(nonatomic, copy) NSString *stringValue;
 @property(nonatomic) int intValue;
 @property(nonatomic) float floatValue;
@@ -266,22 +266,20 @@ APPKIT_EXPORT NSNotificationName NSControlTintDidChangeNotification;
 @property(nonatomic) NSBackgroundStyle backgroundStyle;
 
 // The background style the cell draws its interior for (read-only).
-- (NSBackgroundStyle) interiorBackgroundStyle;
+@property (readonly) NSBackgroundStyle interiorBackgroundStyle;
 
 
-- (NSControlStateValue) nextState;
+@property (readonly) NSControlStateValue nextState;
 - (void) setNextState;
 @property(nonatomic) BOOL allowsMixedState;
 @property(nonatomic) BOOL allowsEditingTextAttributes;
 
-- (void) setTarget: (nullable id) target;
 
 
 - (void) setFloatingPointFormat: (BOOL) fpp
                            left: (NSUInteger) left
                           right: (NSUInteger) right;
 
-- (void) setObjectValue: (null_unspecified id<NSCopying>) value;
 
 - (void) takeObjectValueFrom: (nullable id) sender;
 - (void) takeStringValueFrom: (nullable id) sender;
@@ -290,7 +288,7 @@ APPKIT_EXPORT NSNotificationName NSControlTintDidChangeNotification;
 - (void) takeDoubleValueFrom: (nullable id) sender;
 - (void) takeIntegerValueFrom: (nullable id) sender;
 
-- (NSSize) cellSize;
+@property (readonly) NSSize cellSize;
 - (NSSize) cellSizeForBounds: (NSRect) rect;
 
 - (NSRect) imageRectForBounds: (NSRect) rect;

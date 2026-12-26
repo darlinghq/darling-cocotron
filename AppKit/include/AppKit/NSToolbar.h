@@ -95,15 +95,15 @@ typedef NSString *NSToolbarIdentifier NS_SWIFT_BRIDGED_TYPEDEF;
 
 - (instancetype) initWithIdentifier: (NSToolbarIdentifier) identifier;
 
-- (NSToolbarIdentifier) identifier;
+@property (readonly, copy) NSToolbarIdentifier identifier;
 @property(nullable, nonatomic, assign) id<NSToolbarDelegate> delegate;
 @property(nonatomic, getter=isVisible) BOOL visible;
 @property(nonatomic) NSToolbarSizeMode sizeMode;
 @property(nonatomic) NSToolbarDisplayMode displayMode;
 @property(nonatomic) BOOL showsBaselineSeparator;
-- (NSArray<__kindof NSToolbarItem *> *) items;
-- (nullable NSArray<__kindof NSToolbarItem *> *) visibleItems;
-- (NSDictionary<NSString *, id> *) configurationDictionary;
+@property (readonly, copy) NSArray<__kindof NSToolbarItem *> *items;
+@property (nullable, readonly, copy) NSArray<__kindof NSToolbarItem *> *visibleItems;
+@property (readonly, copy) NSDictionary<NSString *, id> *configurationDictionary;
 @property(nonatomic) BOOL autosavesConfiguration;
 @property(nonatomic) BOOL allowsUserCustomization;
 // Whether the user may change the display mode at run time; the default is YES for a program built
@@ -125,7 +125,7 @@ typedef NSString *NSToolbarIdentifier NS_SWIFT_BRIDGED_TYPEDEF;
 
 - (void) validateVisibleItems;
 
-- (BOOL) customizationPaletteIsRunning;
+@property (readonly) BOOL customizationPaletteIsRunning;
 - (void) runCustomizationPalette: (nullable id) sender;
 
 @end

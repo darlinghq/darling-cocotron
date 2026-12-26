@@ -13,16 +13,13 @@
     NS_LEGACY_IVAR_PAD(_NSDockTileReserved, 32)
 }
 
-- (NSSize) size;
+@property (readonly) NSSize size;
 - owner;
 
-- (NSString *) badgeLabel;
-- (NSView *) contentView;
-- (BOOL) showsApplicationBadge;
+@property (copy) NSString *badgeLabel;
+@property (retain) NSView *contentView;
+@property BOOL showsApplicationBadge;
 
-- (void) setBadgeLabel: (NSString *) value;
-- (void) setContentView: (NSView *) view;
-- (void) setShowsApplicationBadge: (BOOL) value;
 
 - (void) display;
 

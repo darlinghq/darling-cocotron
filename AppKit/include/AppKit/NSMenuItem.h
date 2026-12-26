@@ -83,7 +83,7 @@ NS_ASSUME_NONNULL_BEGIN
                         action: (nullable SEL) action
                  keyEquivalent: (NSString *) keyEquivalent;
 
-- (nullable NSMenu *) menu;
+@property (nullable, readonly) NSMenu *menu;
 // The item whose submenu holds this item, nil for an item of a top-level menu.
 @property(nullable, readonly, nonatomic) NSMenuItem *parentItem;
 @property(nonatomic, copy) NSString *title;
@@ -103,7 +103,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nullable, nonatomic, retain) NSImage *offStateImage;
 @property(null_resettable, nonatomic, retain) NSImage *mixedStateImage;
 
-- (nullable id) representedObject;
+@property (nullable, retain) id representedObject;
 
 @property(nonatomic, readonly) BOOL hasSubmenu;
 @property(nullable, nonatomic, retain) NSMenu *submenu;
@@ -114,7 +114,6 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, getter=isHidden) BOOL hidden;
 
 - (void) setTitleWithMnemonic: (NSString *) mnemonic;
-- (void) setRepresentedObject: (nullable id) object;
 
 - (null_unspecified NSString *) _keyEquivalentDescription;
 

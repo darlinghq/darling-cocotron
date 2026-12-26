@@ -58,7 +58,7 @@ typedef NS_OPTIONS(NSUInteger, NSTableColumnResizingOptions) {
 @property(copy) NSString *title;
 
 @property(nullable, nonatomic, retain) NSTableView *tableView;
-- (NSString *) title;
+@property (copy) NSString *title;
 @property(null_unspecified, nonatomic, retain) id headerCell;
 @property(nonatomic, retain) id dataCell;
 @property(nullable, nonatomic, copy) NSString *headerToolTip;
@@ -71,7 +71,6 @@ typedef NS_OPTIONS(NSUInteger, NSTableColumnResizingOptions) {
 @property(nonatomic, getter=isEditable) BOOL editable;
 @property(nonatomic) NSUInteger resizingMask;
 
-- (void) setTitle: (NSString *) title;
 
 // Resizes the column to the width of its header cell. A maximum width below that is raised to it and a
 // minimum width above that is lowered to it. A change of the width marks the table view as needing display.

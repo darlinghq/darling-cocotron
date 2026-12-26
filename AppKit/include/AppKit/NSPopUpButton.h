@@ -47,12 +47,12 @@ APPKIT_EXPORT NSString *const NSPopUpButtonWillPopUpNotification;
 @property(nonatomic) BOOL autoenablesItems;
 @property(nonatomic) NSRectEdge preferredEdge;
 
-- (NSArray<NSMenuItem *> *) itemArray;
-- (NSInteger) numberOfItems;
+@property (readonly, copy) NSArray<NSMenuItem *> *itemArray;
+@property (readonly) NSInteger numberOfItems;
 
 - (nullable NSMenuItem *) itemAtIndex: (NSInteger) index;
 - (nullable NSMenuItem *) itemWithTitle: (NSString *) title;
-- (nullable NSMenuItem *) lastItem;
+@property (nullable, readonly) NSMenuItem *lastItem;
 
 - (NSInteger) indexOfItem: (NSMenuItem *) item;
 - (NSInteger) indexOfItemWithTitle: (NSString *) title;
@@ -60,9 +60,9 @@ APPKIT_EXPORT NSString *const NSPopUpButtonWillPopUpNotification;
 - (NSInteger) indexOfItemWithRepresentedObject: (nullable id) object;
 - (NSInteger) indexOfItemWithTarget: (nullable id) target andAction: (nullable SEL) action;
 
-- (nullable NSMenuItem *) selectedItem;
-- (nullable NSString *) titleOfSelectedItem;
-- (NSInteger) indexOfSelectedItem;
+@property (nullable, readonly) NSMenuItem *selectedItem;
+@property (nullable, readonly, copy) NSString *titleOfSelectedItem;
+@property (readonly) NSInteger indexOfSelectedItem;
 
 
 - (void) addItemWithTitle: (NSString *) title;
@@ -80,7 +80,7 @@ APPKIT_EXPORT NSString *const NSPopUpButtonWillPopUpNotification;
 - (BOOL) selectItemWithTag: (NSInteger) tag;
 
 - (NSString *) itemTitleAtIndex: (NSInteger) index;
-- (NSArray<NSString *> *) itemTitles;
+@property (readonly, copy) NSArray<NSString *> *itemTitles;
 
 - (void) synchronizeTitleAndSelectedItem;
 

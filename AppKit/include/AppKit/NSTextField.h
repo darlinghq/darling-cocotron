@@ -48,15 +48,13 @@ NS_ASSUME_NONNULL_BEGIN
 @property BOOL allowsWritingTools;
 @property BOOL allowsWritingToolsAffordance;
 
-- (null_unspecified id) delegate;
-- (void) setDelegate: (null_unspecified id) delegate;
+@property (null_unspecified) id delegate;
 
 @property(nullable, nonatomic, retain) NSColor *backgroundColor;
 @property(nullable, nonatomic, retain) NSColor *textColor;
 @property(nonatomic) BOOL drawsBackground;
 
-- (NSTextFieldBezelStyle) bezelStyle;
-- (void) setBezelStyle: (NSTextFieldBezelStyle) style;
+@property NSTextFieldBezelStyle bezelStyle;
 
 @property(nonatomic) BOOL allowsEditingTextAttributes;
 

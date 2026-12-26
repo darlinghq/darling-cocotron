@@ -77,16 +77,14 @@ typedef NS_OPTIONS(NSUInteger, NSFontCollectionOptions) {
 + (void) setFontManagerFactory: (nullable Class) value;
 + (void) setFontPanelFactory: (nullable Class) value;
 
-- (nullable id) delegate;
-- (nullable id) target;
+@property (nullable) id delegate;
+@property (nullable) id target;
 @property(nonatomic) SEL action;
 
-- (void) setDelegate: (nullable id) delegate;
-- (void) setTarget: (nullable id) target;
 
-- (NSFontAction) currentFontAction;
+@property (readonly) NSFontAction currentFontAction;
 
-- (NSArray *) collectionNames;
+@property (readonly, copy) NSArray *collectionNames;
 - (BOOL) addCollection: (NSString *) name options: (int) options;
 - (void) addFontDescriptors: (NSArray *) descriptors
                toCollection: (NSString *) name;
@@ -94,8 +92,8 @@ typedef NS_OPTIONS(NSUInteger, NSFontCollectionOptions) {
 
 - (nullable NSArray *) fontDescriptorsInCollection: (NSString *) name;
 
-- (NSArray<NSString *> *) availableFonts;
-- (NSArray<NSString *> *) availableFontFamilies;
+@property (readonly, copy) NSArray<NSString *> *availableFonts;
+@property (readonly, copy) NSArray<NSString *> *availableFontFamilies;
 - (nullable NSArray<NSArray *> *) availableMembersOfFontFamily: (NSString *) name;
 - (nullable NSArray *) availableFontNamesMatchingFontDescriptor:
         (NSFontDescriptor *) descriptor;
@@ -124,10 +122,9 @@ typedef NS_OPTIONS(NSUInteger, NSFontCollectionOptions) {
 
 - (BOOL) sendAction;
 
-- (BOOL) isEnabled;
-- (void) setEnabled: (BOOL) flag;
-- (BOOL) isMultiple;
-- (nullable NSFont *) selectedFont;
+@property (getter=isEnabled) BOOL enabled;
+@property (readonly, getter=isMultiple) BOOL multiple;
+@property (nullable, readonly) NSFont *selectedFont;
 
 - (void) setSelectedFont: (NSFont *) font isMultiple: (BOOL) isMultiple;
 // Uses the NSFontAttributeName font; other attributes are ignored.

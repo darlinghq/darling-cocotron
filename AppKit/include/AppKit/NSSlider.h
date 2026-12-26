@@ -38,7 +38,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 
 
-- (NSInteger) isVertical;
+@property (readonly, getter=isVertical) NSInteger vertical;
 - (void) setVertical: (BOOL) vertical API_AVAILABLE(macos(10.12));
 
 - (NSInteger) indexOfTickMarkAtPoint: (NSPoint) point;

@@ -66,7 +66,7 @@ typedef NS_ENUM(NSInteger, NSSplitViewDividerStyle) {
 
 - (void) adjustSubviews;
 
-- (CGFloat) dividerThickness;
+@property (readonly) CGFloat dividerThickness;
 @property(readonly, copy) NSColor *dividerColor;
 - (void) drawDividerInRect: (NSRect) rect;
 

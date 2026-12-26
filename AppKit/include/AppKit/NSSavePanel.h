@@ -84,7 +84,7 @@ enum {
 
 + (NSSavePanel *) savePanel;
 
-- (nullable NSURL *) URL;
+@property (nullable, readonly, copy) NSURL *URL;
 - (NSString *) filename;
 
 #if __BLOCKS__
@@ -126,10 +126,8 @@ enum {
 @property(null_resettable, nonatomic, copy) NSString *nameFieldLabel;
 @property(nonatomic) BOOL showsTagField;
 @property(nullable, nonatomic, copy) NSArray<NSString *> *tagNames;
-- (void) setExtensionHidden: (BOOL) flag;
-- (BOOL) isExtensionHidden;
-- (void) setCanSelectHiddenExtension: (BOOL) flag;
-- (BOOL) canSelectHiddenExtension;
+@property (getter=isExtensionHidden) BOOL extensionHidden;
+@property BOOL canSelectHiddenExtension;
 
 - (void) cancelOperation: (nullable id) sender;
 #if __BLOCKS__

@@ -34,7 +34,7 @@ APPKIT_EXPORT NSString *const NSComboBoxWillPopUpNotification;
     NS_LEGACY_IVAR_PAD(_NSComboBoxReserved1, 4)
 }
 
-- (null_unspecified id) dataSource;
+@property (null_unspecified) id dataSource;
 @property(nonatomic) BOOL usesDataSource;
 @property(nonatomic, getter=isButtonBordered) BOOL buttonBordered;
 @property(nonatomic) CGFloat itemHeight;
@@ -43,10 +43,9 @@ APPKIT_EXPORT NSString *const NSComboBoxWillPopUpNotification;
 @property(nonatomic) BOOL completes;
 @property(nonatomic) NSInteger numberOfVisibleItems;
 
-- (void) setDataSource: (null_unspecified id) value;
 
-- (NSInteger) numberOfItems;
-- (NSArray *) objectValues;
+@property (readonly) NSInteger numberOfItems;
+@property (readonly, copy) NSArray *objectValues;
 - (id) itemObjectValueAtIndex: (NSInteger) index;
 - (NSInteger) indexOfItemWithObjectValue: (id) object;
 - (void) addItemWithObjectValue: (id) object;
@@ -56,8 +55,8 @@ APPKIT_EXPORT NSString *const NSComboBoxWillPopUpNotification;
 - (void) removeItemWithObjectValue: (id) value;
 - (void) insertItemWithObjectValue: (id) value atIndex: (NSInteger) index;
 
-- (NSInteger) indexOfSelectedItem;
-- (nullable id) objectValueOfSelectedItem;
+@property (readonly) NSInteger indexOfSelectedItem;
+@property (nullable, readonly) id objectValueOfSelectedItem;
 - (void) selectItemAtIndex: (NSInteger) index;
 - (void) selectItemWithObjectValue: (nullable id) value;
 - (void) deselectItemAtIndex: (NSInteger) index;

@@ -63,17 +63,16 @@ typedef NS_ENUM(NSUInteger, NSBoxType) {
 @property(nonatomic) NSBorderType borderType;
 @property(nonatomic, copy) NSString *title;
 @property(nonatomic, retain) NSFont *titleFont;
-- (null_unspecified id) contentView;
+@property (null_unspecified, retain) id contentView;
 @property(nonatomic) NSSize contentViewMargins;
 @property(nonatomic) NSTitlePosition titlePosition;
 @property(nonatomic, getter=isTransparent) BOOL transparent;
 
-- (void) setContentView: (nullable __kindof NSView *) view;
 - (void) setTitleWithMnemonic: (null_unspecified NSString *) value;
 
-- (NSRect) titleRect;
-- (NSRect) borderRect;
-- (id) titleCell;
+@property (readonly) NSRect titleRect;
+@property (readonly) NSRect borderRect;
+@property (readonly) id titleCell;
 
 - (void) setFrameFromContentFrame: (NSRect) content;
 - (void) sizeToFit;

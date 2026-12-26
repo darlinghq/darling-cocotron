@@ -106,7 +106,7 @@ typedef NS_ENUM(NSInteger, NSWorkspaceAuthorizationType) {
 
 @property (class, readonly, retain, nonnull) NSWorkspace *sharedWorkspace;
 
-- (NSNotificationCenter *) notificationCenter;
+@property (readonly) NSNotificationCenter *notificationCenter;
 
 @property(readonly) BOOL accessibilityDisplayShouldDifferentiateWithoutColor;
 @property(readonly) BOOL accessibilityDisplayShouldIncreaseContrast;

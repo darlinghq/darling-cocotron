@@ -49,14 +49,13 @@ APPKIT_EXPORT NSString *const NSTextStorageDidProcessEditingNotification;
     NS_EXTRA_IVARS_END(NSTextStorage)
 }
 
-- (null_unspecified id) delegate;
-- (null_unspecified NSArray *) layoutManagers;
+@property (null_unspecified) id delegate;
+@property (null_unspecified, readonly, copy) NSArray *layoutManagers;
 
-- (NSInteger) changeInLength;
-- (NSTextStorageEditActions) editedMask;
-- (NSRange) editedRange;
+@property (readonly) NSInteger changeInLength;
+@property (readonly) NSTextStorageEditActions editedMask;
+@property (readonly) NSRange editedRange;
 
-- (void) setDelegate: (null_unspecified id) delegate;
 - (void) addLayoutManager: (null_unspecified NSLayoutManager *) layoutManager;
 - (void) removeLayoutManager: (null_unspecified NSLayoutManager *) layoutManager;
 

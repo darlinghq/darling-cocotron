@@ -57,8 +57,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @property (class, readonly, strong, nonnull) NSAnimationContext *currentContext NS_SWIFT_NAME(current);
 
-- (void) setDuration: (NSTimeInterval) duration;
-- (NSTimeInterval) duration;
+@property NSTimeInterval duration;
 
 // Called once the group's changes are over; a group applies its changes at once, so that is when it ends.
 #if __BLOCKS__

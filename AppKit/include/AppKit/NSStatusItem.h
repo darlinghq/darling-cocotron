@@ -64,11 +64,11 @@ typedef NS_OPTIONS(NSUInteger, NSStatusItemBehavior) {
     NSStatusItemNotifier *_notifier;
     NS_EXTRA_IVARS_END_IN_SUPER(NSStatusItem)
 }
-- (NSStatusBar *) statusBar;
+@property (readonly) NSStatusBar *statusBar;
 
 @property(nonatomic) NSStatusItemBehavior behavior;
 
-- (nullable NSStatusBarButton *) button;
+@property (nullable, readonly) NSStatusBarButton *button;
 
 @property(null_unspecified, nonatomic, copy) NSString *autosaveName;
 

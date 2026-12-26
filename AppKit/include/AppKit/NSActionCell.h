@@ -32,13 +32,10 @@ NS_ASSUME_NONNULL_BEGIN
     NSView *_controlView;
 }
 
-- (nullable id) target;
-- (nullable SEL) action;
-- (NSInteger) tag;
+@property (nullable) id target;
+@property (nullable) SEL action;
+@property NSInteger tag;
 
-- (void) setTarget: (nullable id) target;
-- (void) setAction: (nullable SEL) action;
-- (void) setTag: (NSInteger) tag;
 
 @end
 

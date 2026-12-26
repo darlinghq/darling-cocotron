@@ -339,7 +339,7 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
                replacementString: (nullable NSString *) replacementString;
 - (void) didChangeText;
 
-- (BOOL) shouldDrawInsertionPoint;
+@property (readonly) BOOL shouldDrawInsertionPoint;
 - (void) drawInsertionPointInRect: (NSRect) rect
                             color: (NSColor *) color
                          turnedOn: (BOOL) turnedOn;

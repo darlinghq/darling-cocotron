@@ -50,15 +50,13 @@ typedef NS_ENUM(NSInteger, NSColorWellStyle) {
     NS_SIDE_IVARS_END(NSColorWell)
 }
 
-- (NSColor *) color;
-- (BOOL) isBordered;
-- (BOOL) isActive;
+@property (copy) NSColor *color;
+@property (getter=isBordered) BOOL bordered;
+@property (readonly, getter=isActive) BOOL active;
 
 // Which of the styles the well uses; stored only. Starts as NSColorWellStyleDefault.
 @property NSColorWellStyle colorWellStyle API_AVAILABLE(macos(13.0));
 
-- (void) setColor: (NSColor *) color;
-- (void) setBordered: (BOOL) flag;
 
 - (void) activate: (BOOL) exclusive;
 - (void) deactivate;

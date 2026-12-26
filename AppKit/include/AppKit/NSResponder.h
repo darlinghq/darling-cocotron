@@ -56,7 +56,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (nullable id) supplementalTargetForAction: (SEL) action sender: (nullable id) sender;
 - (void) noResponderFor: (SEL) action;
 
-- (BOOL) acceptsFirstResponder;
+@property (readonly) BOOL acceptsFirstResponder;
 - (BOOL) becomeFirstResponder;
 - (BOOL) resignFirstResponder;
 

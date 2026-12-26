@@ -54,7 +54,7 @@ typedef NS_ENUM(NSInteger, NSColorSpaceModel) {
 - initWithCGColorSpace: (CGColorSpaceRef) cgColorSpace;
 - (nullable instancetype) initWithICCProfileData: (NSData *) iccData;
 
-- (CGColorSpaceRef) CGColorSpace;
+@property (readonly) CGColorSpaceRef CGColorSpace;
 
 @property(nullable, readonly, copy) NSString *localizedName;
 @property(readonly) NSColorSpaceModel colorSpaceModel;

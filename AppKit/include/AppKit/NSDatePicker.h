@@ -37,7 +37,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, getter=isBezeled) BOOL bezeled;
 @property(nonatomic, getter=isBordered) BOOL bordered;
 
-- (null_unspecified id) delegate;
+@property (null_unspecified) id delegate;
 
 @property(nonatomic) NSDatePickerElementFlags datePickerElements;
 @property(nonatomic) NSDatePickerMode datePickerMode;
@@ -60,7 +60,6 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, retain) NSColor *textColor;
 
 
-- (void) setDelegate: (null_unspecified id) delegate;
 
 
 

@@ -49,13 +49,13 @@ APPKIT_EXPORT const NSPasteboardType NSSoundPboardType;
 - (id) initWithContentsOfURL: (NSURL *) url byReference: (BOOL) byReference;
 - (id) initWithData: (NSData *) data;
 - (BOOL) setName: (NSSoundName) name;
-- (NSSoundName) name;
+@property (readonly, copy) NSSoundName name;
 
 - (BOOL) play;
 - (BOOL) pause;
 - (BOOL) resume;
 - (BOOL) stop;
-- (BOOL) isPlaying;
+@property (readonly, getter=isPlaying) BOOL playing;
 
 // Seconds
 @property(readonly) NSTimeInterval duration;

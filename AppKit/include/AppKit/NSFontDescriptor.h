@@ -151,13 +151,13 @@ typedef NSString *NSFontTextStyleOptionKey NS_TYPED_ENUM;
 + (nonnull NSFontDescriptor *) preferredFontDescriptorForTextStyle: (nonnull NSFontTextStyle) style
                                                            options: (nonnull NSDictionary<NSFontTextStyleOptionKey, id> *) options;
 
-- (NSDictionary *) fontAttributes;
+@property (readonly, copy) NSDictionary *fontAttributes;
 
 - (nullable id) objectForKey: (NSFontDescriptorAttributeName) attributeKey;
 
-- (CGFloat) pointSize;
-- (NSAffineTransform *) matrix;
-- (NSFontSymbolicTraits) symbolicTraits;
+@property (readonly) CGFloat pointSize;
+@property (readonly, copy) NSAffineTransform *matrix;
+@property (readonly) NSFontSymbolicTraits symbolicTraits;
 
 - (NSFontDescriptor *) fontDescriptorByAddingAttributes:
         (NSDictionary *) attributes;

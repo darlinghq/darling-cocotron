@@ -95,24 +95,20 @@ typedef NS_ENUM(NSInteger, NSScrollerKnobStyle) {
 
 - (NSControlTint) controlTint;
 - (void) setControlTint: (NSControlTint) tint;
-- (CGFloat) knobProportion;
-- (void) setKnobProportion: (CGFloat) proportion;
+@property CGFloat knobProportion;
 - (NSScrollArrowPosition) arrowsPosition;
-- (NSControlSize) controlSize;
-- (NSScrollerStyle) scrollerStyle;
-- (NSScrollerKnobStyle) knobStyle;
+@property NSControlSize controlSize;
+@property NSScrollerStyle scrollerStyle;
+@property NSScrollerKnobStyle knobStyle;
 + (NSScrollerStyle) preferredScrollerStyle;
 
 - (void) setFloatValue: (float) zeroToOneValue
         knobProportion: (CGFloat) zeroToOneKnob;
 - (void) setArrowsPosition: (NSScrollArrowPosition) position;
-- (void) setControlSize: (NSControlSize) value;
-- (void) setScrollerStyle: (NSScrollerStyle) style;
-- (void) setKnobStyle: (NSScrollerKnobStyle) style;
 
 - (NSRect) rectForPart: (NSScrollerPart) part;
 - (void) checkSpaceForParts;
-- (NSUsableScrollerParts) usableParts;
+@property (readonly) NSUsableScrollerParts usableParts;
 
 - (void) highlight: (BOOL) flag;
 
@@ -121,7 +117,7 @@ typedef NS_ENUM(NSInteger, NSScrollerKnobStyle) {
 - (void) drawArrow: (NSScrollerArrow) arrow highlight: (BOOL) flag;
 - (void) drawKnob;
 
-- (NSScrollerPart) hitPart;
+@property (readonly) NSScrollerPart hitPart;
 - (NSScrollerPart) testPart: (NSPoint) point;
 - (void) trackKnob: (NSEvent *) event;
 - (void) trackScrollButtons: (NSEvent *) event;

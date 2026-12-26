@@ -76,7 +76,7 @@ typedef NS_ENUM(NSUInteger, NSLineMovementDirection) {
 - (void) replaceLayoutManager: (NSLayoutManager *) layoutManager;
 
 
-- (BOOL) isSimpleRectangularTextContainer;
+@property (readonly, getter=isSimpleRectangularTextContainer) BOOL simpleRectangularTextContainer;
 
 - (BOOL) containsPoint: (NSPoint) point;
 
