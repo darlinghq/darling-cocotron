@@ -1,6 +1,6 @@
 /*
- * The tab bar of a window tab group: where it is and what it takes from
- * the window. Expected values are from macOS 15.8 (black-box),
+ * The tab bar of a window tab group: where it is, what it takes from the window
+ * and what a click in it does. Expected values are from macOS 15.8 (black-box),
  * relative to the lone window's frames: title bar heights differ.
  */
 // CFLAGS: -framework Foundation -framework AppKit
@@ -54,6 +54,26 @@ static NSRect barFrame(NSWindow *window)
     return view == nil ? NSZeroRect : [view convertRect:[view bounds] toView:nil];
 }
 
+static NSPoint tabMiddle(NSWindow *window, int index)
+{
+    NSRect frame = barFrame(window);
+    return NSMakePoint(NSMinX(frame) + NSWidth(frame) * (index + 0.5) / 3, NSMidY(frame));
+}
+
+static void click(NSWindow *window, NSPoint down, NSPoint up)
+{
+    for (int i = 0; i < 2; i++)
+        [window sendEvent:[NSEvent mouseEventWithType:i ? NSEventTypeLeftMouseUp : NSEventTypeLeftMouseDown
+                                             location:i ? up : down
+                                        modifierFlags:0
+                                            timestamp:0
+                                         windowNumber:[window windowNumber]
+                                              context:nil
+                                          eventNumber:0
+                                           clickCount:1
+                                             pressure:i ? 0 : 1]];
+}
+
 static void checkGeometry(void)
 {
     NSWindow *a = makeWindow(@"A", 0), *b = makeWindow(@"B", 0), *c = makeWindow(@"C", 0);
@@ -83,11 +103,35 @@ static void checkGeometry(void)
            "a group back to one window has no bar");
 }
 
+static void checkClicks(void)
+{
+    NSWindow *a = makeWindow(@"A", 0), *b = makeWindow(@"B", 0), *c = makeWindow(@"C", 0);
+    [a makeKeyAndOrderFront:nil];
+    [a addTabbedWindow:b ordered:NSWindowAbove];
+    [a addTabbedWindow:c ordered:NSWindowAbove];
+    [[a tabGroup] setSelectedWindow:a];
+    // The order of the tabs is not assumed.
+    NSArray *tabs = [[a tabGroup] windows];
+    NSRect frame = [a frame];
+
+    click(a, tabMiddle(a, 1), tabMiddle(a, 2));
+    NSWindow *second = [tabs objectAtIndex:1];
+    expect([[a tabGroup] selectedWindow] == second && [second isVisible],
+           "a press selects its tab, also when released over another one");
+    expect(NSEqualRects([second frame], frame), "a click in the bar does not move the window");
+    click(second, tabMiddle(second, 2), tabMiddle(second, 2));
+    expect([[a tabGroup] selectedWindow] == [tabs objectAtIndex:2], "and so does a click in the newly shown bar");
+}
+
 int main(void)
 {
     @autoreleasepool {
         [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+        [NSApp finishLaunching];
+        [NSApp activateIgnoringOtherApps:YES];
         checkGeometry();
+        checkClicks();
     }
     printf("%s\n", failures ? "FAIL" : "PASS");
     return failures ? 1 : 0;

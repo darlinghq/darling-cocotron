@@ -20,6 +20,7 @@
 #import <AppKit/NSAccessibility.h>
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSColor.h>
+#import <AppKit/NSEvent.h>
 #import <AppKit/NSFont.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSGraphicsStyle.h>
@@ -104,6 +105,40 @@
             [label _clipAndDrawInRect: NSMakeRect(NSMinX(tab) + 8, floor(NSMidY(tab) - height / 2), width, height)
                         lineBreakMode: NSLineBreakByTruncatingTail];
     }
+}
+
+// The group's window under the event, nil outside every tab.
+- (NSWindow *) _windowForEvent: (NSEvent *) event {
+    NSPoint point = [self convertPoint: [event locationInWindow] fromView: nil];
+    NSArray *windows = [self _windows];
+    NSUInteger count = [windows count];
+
+    for (NSUInteger i = 0; i < count; i++) {
+        if (NSMouseInRect(point, [self _rectForTabAtIndex: i count: count], [self isFlipped]))
+            return [windows objectAtIndex: i];
+    }
+    return nil;
+}
+
+- (BOOL) acceptsFirstMouse: (NSEvent *) event {
+    return YES;
+}
+
+// As on macOS the press selects, wherever the button is let go.
+- (void) mouseDown: (NSEvent *) event {
+    NSWindow *target = [self _windowForEvent: event];
+    if (target == nil)
+        return;
+
+    // Selecting hides this window and runs application code, which may close any of these.
+    [[self retain] autorelease];
+    NSWindow *window = [[[self window] retain] autorelease];
+    NSWindowTabGroup *group = [[[window _tabGroupIfMade] retain] autorelease];
+    BOOL wasKey = [window isKeyWindow];
+
+    [group setSelectedWindow: target];
+    if (wasKey && target != window && [group selectedWindow] == target)
+        [target makeKeyAndOrderFront: nil];
 }
 
 @end

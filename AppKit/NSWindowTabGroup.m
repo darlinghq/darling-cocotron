@@ -242,6 +242,9 @@
         [NSException raise: NSInternalInconsistencyException
                     format: @"-[NSWindowTabGroup removeWindow:]: the window is not in the group"];
 
+    // Laying the window out runs application code, which may release it.
+    [[window retain] autorelease];
+
     BOOL wasSelected = (NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow == window);
 
     [self _removeWindowFromList: window givingItAGroup: YES];
