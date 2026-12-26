@@ -53,8 +53,22 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
     return [self initTextCell: string pullsDown: NO];
 }
 
+// Writes the keys -initWithCoder: reads; as on macOS, a flag that is off and the first edge are left out.
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    [super encodeWithCoder: coder];
+
+    [coder encodeObject: _menu forKey: @"NSMenu"];
+    [coder encodeObject: [self selectedItem] forKey: @"NSMenuItem"];
+    [coder encodeInt: (int) _selectedIndex forKey: @"NSSelectedIndex"];
+    [coder encodeInt: (int) NS_EXTRA(NSPopUpButtonCell, self)->_arrowPosition forKey: @"NSArrowPosition"];
+    if (NS_EXTRA(NSPopUpButtonCell, self)->_preferredEdge != 0)
+        [coder encodeInt: (int) NS_EXTRA(NSPopUpButtonCell, self)->_preferredEdge forKey: @"NSPreferredEdge"];
+    if (NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown)
+        [coder encodeBool: YES forKey: @"NSPullDown"];
+    if (NS_EXTRA(NSPopUpButtonCell, self)->_usesItemFromMenu)
+        [coder encodeBool: YES forKey: @"NSUsesItemFromMenu"];
+    if (NS_EXTRA(NSPopUpButtonCell, self)->_altersStateOfSelectedItem)
+        [coder encodeBool: YES forKey: @"NSAltersState"];
 }
 
 // An item of a pop-up's menu that has no action of its own, or the pop-up
@@ -379,7 +393,7 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
 }
 
 - (void) setPreferredEdge: (NSRectEdge) edge {
-    edge = NS_EXTRA(NSPopUpButtonCell, self)->_preferredEdge;
+    NS_EXTRA(NSPopUpButtonCell, self)->_preferredEdge = edge;
 }
 
 // Appends an item for the title without looking for an earlier item of the

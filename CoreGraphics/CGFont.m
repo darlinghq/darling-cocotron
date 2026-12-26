@@ -193,6 +193,13 @@ CFDataRef CGFontCopyTableForTag(CGFontRef self, uint32_t tag) {
     return (CFDataRef) O2FontCopyTableForTag((O2FontRef)self, tag);
 }
 
+// The object that libFontParser's functions take for this font. The caller does not own it. On macOS it is a separate
+// object; here it is the CGFont itself, which is all that Darling's libFontParser needs. Probed on macOS 26.7.3: the
+// same pointer on every call, NULL for a NULL font. Font Book passes it to FPFontGetProtectionInfo.
+void *CGFontGetParserFont(CGFontRef self) {
+    return self;
+}
+
 CGFontRef _Nullable CGFontCreateWithDataProvider(CGDataProviderRef _Nullable provider)
 {
     if (provider == NULL)

@@ -272,6 +272,7 @@ extern CGError CGSGetCurrentCursorLocation(CGSConnectionID connection, CGPoint *
 extern uint32_t CGSInputButtonState(int button);
 
 /* Private font calls that applications look up by name (the Cairo Quartz font backend does). */
+extern void *CGFontGetParserFont(CGFontRef font);
 extern void CGFontGetGlyphsForUnichars(CGFontRef font, const UniChar *characters, CGGlyph *glyphs, size_t count);
 extern CGPathRef CGFontGetGlyphPath(CGFontRef font, const CGAffineTransform *textTransform, int unknown, CGGlyph glyph);
 // Count of backend display modes matching CGSGetCurrentDisplayMode/CGSGetDisplayModeDescriptionOfLength.
