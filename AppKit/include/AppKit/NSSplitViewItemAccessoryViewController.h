@@ -21,6 +21,11 @@
 
 API_AVAILABLE(macos(26.0))
 @interface NSSplitViewItemAccessoryViewController : NSViewController {
+    NSView *_containerView; // holds the view while a split view item shows it
+    id _splitViewItem;      // not retained: the item retains this controller
+    CGFloat _accessoryHeight;
+    NSSize _viewSize;       // of the view before it was attached
+    BOOL _viewTranslatedMask;
     BOOL _hidden;
     BOOL _automaticallyAppliesContentInsets;
 }
