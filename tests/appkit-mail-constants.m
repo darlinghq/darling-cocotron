@@ -1,5 +1,5 @@
-// AppKit constants that Mail and Shortcuts import: each comes from AppKit and has the value measured on
-// macOS 26.7.3. No window server needed.
+// AppKit constants that Mail and Shortcuts import: each has the value measured on macOS 26.7.3 and comes
+// from AppKit, or on macOS also from UIFoundation, which AppKit re-exports. No window server needed.
 // Build: clang appkit-mail-constants.m -framework AppKit -framework Foundation
 #import <AppKit/AppKit.h>
 #include <dlfcn.h>
@@ -30,7 +30,8 @@ int main(void) {
         NSString **found = dlsym(RTLD_DEFAULT, strings[i].name);
         Dl_info info = {0};
         const char *file = found && dladdr(found, &info) && strrchr(info.dli_fname, '/') ? strrchr(info.dli_fname, '/') + 1 : "";
-        if (found == NULL || strcmp([*found UTF8String], strings[i].value) != 0 || strcmp(file, "AppKit") != 0) {
+        if (found == NULL || strcmp([*found UTF8String], strings[i].value) != 0 ||
+            (strcmp(file, "AppKit") != 0 && strcmp(file, "UIFoundation") != 0)) {
             printf("FAIL %s is %s in %s\n", strings[i].name, found ? [*found UTF8String] : "missing", file);
             failures++;
         }
