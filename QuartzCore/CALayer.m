@@ -1510,6 +1510,18 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     return [self masksToBounds] || NS_EXTRA(CALayer, self)->_isOwnSurface;
 }
 
+- (CGFloat) _renderedCornerRadius {
+    // The corners of a sheet's window on macOS 26.7.3, measured from a picture
+    // of the window of our own Mac Catalyst program: a continuous curve that
+    // cuts off as much as a circle of this radius, in screen points.
+    static const CGFloat windowCornerRadius = 27;
+    CGFloat radius = [self cornerRadius];
+
+    if (radius <= 0 && NS_EXTRA(CALayer, self)->_isOwnSurface)
+        return windowCornerRadius;
+    return radius;
+}
+
 - (CALayer *) mask {
     return NS_EXTRA(CALayer, self)->_mask;
 }

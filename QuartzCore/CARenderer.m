@@ -2788,7 +2788,7 @@ static NSArray *sublayersBackToFront(CALayer *layer, CFTimeInterval currentTime)
     BOOL isTransformLayer = [layer isKindOfClass: [CATransformLayer class]];
     BOOL masks = [layer _clipsContents] && !isTransformLayer;
     CGFloat cornerRadius = interpolateFloatInLayerKey(layer, @"cornerRadius", hasAnims,
-                                                      layer.cornerRadius, currentTime);
+                                                      [layer _renderedCornerRadius], currentTime);
     CARendererClip saved = *clip;
     CARendererOffscreen offscreen;
     BOOL rounded = NO;

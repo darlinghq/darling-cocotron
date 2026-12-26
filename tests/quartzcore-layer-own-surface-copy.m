@@ -2,7 +2,8 @@
 //
 // A layer that stands for a window of its own (-_setOwnSurface:, which UIKit
 // sets on sheets) keeps its contents inside its bounds also in the copies
-// that are drawn in its place during animations.
+// that are drawn in its place during animations, and has a window's rounded
+// corners unless it sets a corner radius of its own.
 //
 // clang -o quartzcore-layer-own-surface-copy quartzcore-layer-own-surface-copy.m
 //       -framework QuartzCore -framework CoreGraphics -framework Foundation
@@ -22,6 +23,19 @@ static int outsideAlpha(CALayer *layer) {
     CGContextRef context = CGBitmapContextCreate(pixel, 1, 1, 8, 4, space,
                                                  (CGBitmapInfo) kCGImageAlphaPremultipliedLast);
     CGContextTranslateCTM(context, -5, -25);
+    [layer renderInContext: context];
+    CGContextRelease(context);
+    CGColorSpaceRelease(space);
+    return pixel[3];
+}
+
+// Alpha two points inside the bottom left corner of the layer.
+static int cornerAlpha(CALayer *layer) {
+    uint8_t pixel[4] = {0};
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(pixel, 1, 1, 8, 4, space,
+                                                 (CGBitmapInfo) kCGImageAlphaPremultipliedLast);
+    CGContextTranslateCTM(context, -2, -2);
     [layer renderInContext: context];
     CGContextRelease(context);
     CGColorSpaceRelease(space);
@@ -52,6 +66,17 @@ int main(void) {
         CALayer *presented = [layer presentationLayer];
         [presented addSublayer: child];
         CHECK(presented != nil && outsideAlpha(presented) == 0);
+
+        CALayer *sheet = [CALayer layer];
+        sheet.bounds = CGRectMake(0, 0, 100, 100);
+        CGColorRef blue = CGColorCreateGenericRGB(0, 0, 1, 1);
+        sheet.backgroundColor = blue;
+        CGColorRelease(blue);
+        CHECK(cornerAlpha(sheet) == 255);
+        [sheet _setOwnSurface: YES];
+        CHECK(cornerAlpha(sheet) == 0 && sheet.cornerRadius == 0);
+        sheet.cornerRadius = 4;
+        CHECK(cornerAlpha(sheet) == 255);
     }
     printf("failures %d\n", failures);
     return failures != 0;
