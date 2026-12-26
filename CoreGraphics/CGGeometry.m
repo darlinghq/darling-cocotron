@@ -292,16 +292,23 @@ bool CGRectIsEmpty(CGRect rect) {
     return CGRectIsNull(rect) || rect.size.width == 0 || rect.size.height == 0;
 }
 
+/* CGRectIntersectsRect: the rectangles are standardized, and the null rectangle intersects nothing.
+   QUIRK: an edge that ends where the other one starts is not shared, so rectangles that only touch do not intersect, although
+   CGRectIntersection gives an empty rectangle there. An empty rectangle intersects one that it is inside of, or whose minimum
+   edge it is on. A coordinate that is not a number keeps nothing apart. Evidence: black-box observation on macOS 26.7.3
+   x86_64 (tier 2).
+   Test: tests/coregraphics-rect-intersects.c */
+static bool spansAreApart(CGFloat minA, CGFloat maxA, CGFloat minB, CGFloat maxB) {
+    return minA != minB && (minA >= maxB || minB >= maxA);
+}
+
 bool CGRectIntersectsRect(CGRect a, CGRect b) {
-    if (b.origin.x > a.origin.x + a.size.width)
+    if (CGRectIsNull(a) || CGRectIsNull(b))
         return false;
-    if (b.origin.y > a.origin.y + a.size.height)
-        return false;
-    if (a.origin.x > b.origin.x + b.size.width)
-        return false;
-    if (a.origin.y > b.origin.y + b.size.height)
-        return false;
-    return true;
+    a = CGRectStandardize(a);
+    b = CGRectStandardize(b);
+    return !spansAreApart(CGRectGetMinX(a), CGRectGetMaxX(a), CGRectGetMinX(b), CGRectGetMaxX(b)) &&
+           !spansAreApart(CGRectGetMinY(a), CGRectGetMaxY(a), CGRectGetMinY(b), CGRectGetMaxY(b));
 }
 
 bool CGRectEqualToRect(CGRect a, CGRect b) {
