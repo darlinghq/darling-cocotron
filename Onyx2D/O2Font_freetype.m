@@ -1420,11 +1420,61 @@ O2FontRef O2FontCreateWithCodePointCoverage(const uint32_t *codePoints,
     return [self initWithFace: face];
 }
 
+// A face of the system font's family other than the regular and the bold one is named by this prefix and its
+// PostScript name ('/' cannot be part of a PostScript name), so that the name gives the same font again.
+static NSString *const systemFacePrefix = @".AppleSystemUIFont/";
+
+BOOL O2FontIsSystemName(NSString *name) {
+    if ([name hasPrefix: systemFacePrefix])
+        return YES;
+    // A fontconfig property suffix (such as ":bold") does not change what is asked for.
+    NSRange colon = [name rangeOfString: @":"];
+    NSString *base = colon.location != NSNotFound ? [name substringToIndex: colon.location] : name;
+    // The names of the system font of earlier and later releases, as archives and nib files hold them.
+    if ([base hasPrefix: @".SFNS"] || [base hasPrefix: @".LucidaGrandeUI"])
+        return YES;
+    return [base caseInsensitiveCompare: @"San Francisco"] == NSOrderedSame ||
+           [base caseInsensitiveCompare: @".AppleSystemUIFont"] == NSOrderedSame ||
+           [base caseInsensitiveCompare: @".AppleSystemUIFontMonospaced"] == NSOrderedSame ||
+           [base isEqualToString: @".AppleSystemUIFontBold"];
+}
+
+NSString *O2FontFaceNameOfName(NSString *name) {
+    return [name hasPrefix: systemFacePrefix] ? [name substringFromIndex: [systemFacePrefix length]] : name;
+}
+
+static BOOL nameGivesFace(NSString *name, NSString *postScriptName) {
+    O2FontRef font = O2FontCreateWithFontName(name);
+    NSString *face = [(NSString *) O2FontCopyFaceName(font) autorelease];
+    O2FontRelease(font);
+    return [face isEqualToString: postScriptName];
+}
+
+NSString *O2FontSystemNameForFace(NSString *postScriptName) {
+    if (postScriptName == nil || O2FontIsSystemName(postScriptName))
+        return postScriptName;
+    if (nameGivesFace(@"San Francisco", postScriptName))
+        return @"San Francisco";
+    if (nameGivesFace(@".AppleSystemUIFontBold", postScriptName))
+        return @".AppleSystemUIFontBold";
+    return [systemFacePrefix stringByAppendingString: postScriptName];
+}
+
+NSString *O2FontFaceNameForSystemName(NSString *name) {
+    if (!O2FontIsSystemName(name))
+        return name;
+    O2FontRef font = O2FontCreateWithFontName(name);
+    NSString *face = [(NSString *) O2FontCopyFaceName(font) autorelease];
+    O2FontRelease(font);
+    return face != nil ? face : name;
+}
+
 // The installed face for a font name: by its PostScript name, else by its full name, else
 // fontconfig's closest match.
 static NSString *resolveFontFile(Class cls, NSString *name, int *faceIndex) {
     if (name == nil)
         return [cls filenameForPattern: @"" faceIndex: faceIndex];
+    name = O2FontFaceNameOfName(name);
     NSString *filename = [cls filenameForPostScriptName: name faceIndex: faceIndex];
     if (filename == nil)
         filename = [cls filenameForFullName: name faceIndex: faceIndex];
@@ -1498,7 +1548,18 @@ static NSString *resolveFontFile(Class cls, NSString *name, int *faceIndex) {
 
     _sourcePath = [filename copy];
     _sourceFaceIndex = faceIndex;
-    return [self initWithFace: face];
+    self = [self initWithFace: face];
+    if (O2FontIsSystemName(name))
+        [self useSystemLineMetrics];
+    return self;
+}
+
+// The glyphs, advances and bounding box stay those of the face; only the line metrics are the system font's.
+- (void) useSystemLineMetrics {
+    _systemLineMetrics = YES;
+    _ascent = lround((double) O2FontSystemAscent * _unitsPerEm / O2FontSystemEm);
+    _descent = -lround((double) O2FontSystemDescent * _unitsPerEm / O2FontSystemEm);
+    _leading = 0;
 }
 
 - (instancetype) initWithFace: (FT_Face) face {
@@ -1747,6 +1808,10 @@ static NSString *variationAxisName(FT_Face face, FT_UInt nameID) {
     result->_sourcePath = [_sourcePath copy];
     result->_sourceFaceIndex = _sourceFaceIndex;
     result->_variation = settings;
+    if (_systemLineMetrics) {
+        result->_name = [_name copy];
+        [result useSystemLineMetrics];
+    }
     return result;
 }
 
@@ -1768,11 +1833,21 @@ static NSString *variationAxisName(FT_Face face, FT_UInt nameID) {
     return result;
 }
 
+// The name of a stand-in of the system font gives the system font again; its face's name would not.
 - (NSString *) copyPostScriptName {
+    NSString *face = [self copyFaceName];
+    if (!_systemLineMetrics)
+        return face;
+    NSString *system = [O2FontSystemNameForFace(face) copy];
+    [face release];
+    return system;
+}
+
+- (NSString *) copyFaceName {
     @synchronized(self) {
         const char *name = FT_Get_Postscript_Name(_face);
         if (name == NULL)
-            return [super copyPostScriptName];
+            return [_name copy];
         return [[NSString alloc] initWithUTF8String: name];
     }
 }

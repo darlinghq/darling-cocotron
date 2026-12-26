@@ -22,6 +22,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSFontTypeface.h>
 #import <AppKit/NSGraphicsContext.h>
 #import <CoreText/CoreText.h>
+#import <Onyx2D/O2Font.h>
 #import <Onyx2D/O2Font_freetype.h>
 
 @interface NSFontFamily ()
@@ -325,6 +326,8 @@ static NSUInteger listedGeneration = 0;
     if (name == nil)
         return nil;
 
+    name = O2FontFaceNameOfName(name);
+
     NSArray *familyAndStyle = [self _familyAndStyleForFontName: name];
 
     // The family the font system resolves the name to is almost always the
@@ -417,6 +420,7 @@ static NSUInteger listedGeneration = 0;
 }
 
 - (NSFontTypeface *) typefaceWithName: (NSString *) name {
+    name = O2FontFaceNameOfName(name);
     NSFontTypeface *typeface = [self _typefaceWithExactName: name];
 
     if (typeface != nil)

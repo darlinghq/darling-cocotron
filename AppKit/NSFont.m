@@ -352,9 +352,8 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
     return [self systemFontOfSize: size];
 }
 
-+ (NSFont *) monospacedSystemFontOfSize: (CGFloat) size
++ (NSFont *) _monospacedFaceOfSize: (CGFloat) size
                                  weight: (NSFontWeight) weight {
-    size = sizeOrDefault(size, [self systemFontSize]);
     NSFont *font = [self userFixedPitchFontOfSize: size];
     if (font == nil || fabs(weight - NSFontWeightRegular) < 1e-6)
         return font;
@@ -368,6 +367,18 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
         font = [[NSFontManager sharedFontManager] convertFont: font
                                                   toHaveTrait: NSBoldFontMask];
     return font;
+}
+
+// The fixed pitch face of the wanted weight as a stand-in of the system's monospaced font.
++ (NSFont *) monospacedSystemFontOfSize: (CGFloat) size
+                                 weight: (NSFontWeight) weight {
+    size = sizeOrDefault(size, [self systemFontSize]);
+    NSFont *face = [self _monospacedFaceOfSize: size weight: weight];
+    CGFontRef graphicsFont = CTFontCopyGraphicsFont((CTFontRef) face, NULL);
+    NSString *faceName = [(NSString *) O2FontCopyFaceName((O2FontRef) graphicsFont) autorelease];
+    CGFontRelease(graphicsFont);
+    NSFont *system = faceName != nil ? [NSFont fontWithName: O2FontSystemNameForFace(faceName) size: size] : nil;
+    return system != nil ? system : face;
 }
 
 + (NSFont *) monospacedDigitSystemFontOfSize: (CGFloat) size
@@ -427,9 +438,11 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
 }
 
 + (NSFont *) userFontOfSize: (CGFloat) size {
-    return [NSFont fontWithName: [O2Font postscriptNameForDisplayName:
-                                                 @"San Francisco"]
-                           size: sizeOrDefault(size, 12.0)];
+    // The user font is not the system font: it is the face under its own name, with its own line metrics.
+    O2FontRef sansSerif = O2FontCreateWithFontName(@"San Francisco");
+    NSString *face = [(NSString *) O2FontCopyFaceName(sansSerif) autorelease];
+    O2FontRelease(sansSerif);
+    return [NSFont fontWithName: face != nil ? face : @"San Francisco" size: sizeOrDefault(size, 12.0)];
 }
 
 // QUIRK: the fixed pitch user font defaults to 10 points on 10.14 (11 on macOS

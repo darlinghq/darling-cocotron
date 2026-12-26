@@ -287,7 +287,8 @@ static id installedFaceAttribute(KTFontDescriptor *descriptor, CFStringRef attri
         name = stringAttribute([descriptor attributes], kCTFontPostScriptNameAttribute);
     if (name == nil)
         return nil;
-    NSArray *faces = O2FontCopyInstalledFaces(nil, name, nil, nil);
+    // A system font is described by the face that draws it.
+    NSArray *faces = O2FontCopyInstalledFaces(nil, O2FontFaceNameForSystemName(name), nil, nil);
     id value = nil;
     if ([faces count] > 0)
         value = [[faces objectAtIndex: 0] objectForKey: [NSString stringWithUTF8String: faceKey]];
