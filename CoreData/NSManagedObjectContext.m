@@ -1739,7 +1739,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     if (!requestedEntity) requestedEntity = [[[[self _coordinator] managedObjectModel] entitiesByName] objectForKey:[fetchRequest entityName]];
     BOOL supported = requestedEntity && [[[[self _coordinator] managedObjectModel] entities] containsObject:requestedEntity] &&
         // As documented, propertiesToFetch and returnsDistinctResults apply to dictionary results only, and prefetching
-        // relationships only saves faulting later: for managed objects all three leave the result as it is.
+        // relationships only saves faulting later: for managed objects all three leave the objects as they are.
         [fetchRequest includesPendingChanges];
     for (NSSortDescriptor *descriptor in [fetchRequest sortDescriptors]) {
         NSAttributeDescription *attribute = [[requestedEntity attributesByName] objectForKey:[descriptor key]];
@@ -1868,6 +1868,10 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
         [result removeObjectsInRange: NSMakeRange(fetchLimit, [result count] - fetchLimit)];
     }
 
+    // the sets named here are no faults, as on macOS; later steps of a key path are left to their first use
+    for (NSString *path in [fetchRequest relationshipKeyPathsForPrefetching])
+        [result makeObjectsPerformSelector: @selector(_usedIDsForKey:)
+                                withObject: [[path componentsSeparatedByString: @"."] objectAtIndex: 0]];
     return result;
 }
 

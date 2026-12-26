@@ -52,17 +52,17 @@
 @implementation NSManagedObjectPrimitiveSet
 
 - (NSUInteger) count {
-    return [[_object _primitiveIDsForKey: _key] count];
+    return [[_object _usedIDsForKey: _key] count];
 }
 
 - member: object {
-    NSSet *ids = [_object _primitiveIDsForKey: _key];
+    NSSet *ids = [_object _usedIDsForKey: _key];
 
     return [object isKindOfClass: [NSManagedObject class]] && [ids containsObject: [object objectID]] ? object : nil;
 }
 
 - (NSEnumerator *) objectEnumerator {
-    NSSet *ids = [[[_object _primitiveIDsForKey: _key] copy] autorelease] ?: [NSSet set];
+    NSSet *ids = [[[_object _usedIDsForKey: _key] copy] autorelease] ?: [NSSet set];
 
     return [[[NSManagedObjectSetEnumerator alloc] initWithManagedObjectContext: [_object managedObjectContext]
                                                               objectEnumerator: [ids objectEnumerator]] autorelease];
