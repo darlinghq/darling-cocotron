@@ -36,6 +36,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @property BOOL wrapsForTruncationMode;
 @property NSInteger numberOfLineFragments;
 @property BOOL hasTruncatedRanges;
+@property BOOL wantsBaselineOffset;
+@property CGFloat firstBaselineOffset;
+@property CGFloat baselineOffset;
 @end
 
 // The drawing and measuring entry points all funnel into the helpers below.
@@ -231,6 +234,8 @@ typedef struct {
     NSSize size;
     NSUInteger lines;
     BOOL truncated;
+    // Distances from the top of the text to the baselines of its first and last line.
+    CGFloat firstBaseline, lastBaseline;
 } TextLayout;
 
 // Lays the text out in the size with the line limit and truncation described at the top. *drawn
@@ -242,7 +247,7 @@ static TextLayout layoutText(NSAttributedString *text, NSSize size, NSStringDraw
     NSLineBreakMode mode = lineBreakModeOf(text);
     BOOL truncatingMode = isTruncatingMode(mode);
     NSSize limit = limitedSize(size);
-    TextLayout layout = {NSZeroSize, 0, NO};
+    TextLayout layout = {NSZeroSize, 0, NO, 0, 0};
 
     if ((options & NSStringDrawingUsesLineFragmentOrigin) == 0) {
         // One line that is cut off at the width, or ends in an ellipsis there.
@@ -255,7 +260,9 @@ static TextLayout layoutText(NSAttributedString *text, NSSize size, NSStringDraw
                                 maximumNumberOfLines: 0
                                        lastLineRange: NULL
                                        hasHiddenText: NULL
-                                       numberOfLines: &lines];
+                                       numberOfLines: &lines
+                                       firstBaseline: &layout.firstBaseline
+                                        lastBaseline: &layout.lastBaseline];
         layout.lines = lines;
         return layout;
     }
@@ -274,7 +281,9 @@ static TextLayout layoutText(NSAttributedString *text, NSSize size, NSStringDraw
                                 maximumNumberOfLines: 0
                                        lastLineRange: NULL
                                        hasHiddenText: NULL
-                                       numberOfLines: &lines];
+                                       numberOfLines: &lines
+                                       firstBaseline: &layout.firstBaseline
+                                        lastBaseline: &layout.lastBaseline];
     } else {
         // The truncating modes wrap here, and only the last line is truncated below. A context that
         // wraps for truncation makes the lines of the clipping mode wrap as well.
@@ -287,7 +296,9 @@ static TextLayout layoutText(NSAttributedString *text, NSSize size, NSStringDraw
                                 maximumNumberOfLines: maximumLines
                                        lastLineRange: &last
                                        hasHiddenText: &hidden
-                                       numberOfLines: &lines];
+                                       numberOfLines: &lines
+                                       firstBaseline: &layout.firstBaseline
+                                        lastBaseline: &layout.lastBaseline];
         if (hidden && (truncatingMode || (options & NSStringDrawingTruncatesLastVisibleLine) != 0)) {
             string = endedAtLine(string, last, limit.width, truncatingMode ? mode : NSLineBreakByTruncatingTail);
             layout.size = [drawer sizeOfAttributedString: string
@@ -295,7 +306,9 @@ static TextLayout layoutText(NSAttributedString *text, NSSize size, NSStringDraw
                                     maximumNumberOfLines: maximumLines
                                            lastLineRange: NULL
                                            hasHiddenText: NULL
-                                           numberOfLines: &lines];
+                                           numberOfLines: &lines
+                                           firstBaseline: &layout.firstBaseline
+                                            lastBaseline: &layout.lastBaseline];
             layout.truncated = YES;
         }
         *drawn = string;
@@ -349,6 +362,9 @@ static void report(NSStringDrawingContext *context, NSRect bounds, TextLayout la
     [context setTotalBounds: bounds];
     [context setNumberOfLineFragments: (NSInteger) layout.lines];
     [context setHasTruncatedRanges: layout.truncated];
+    BOOL baselines = [context wantsBaselineOffset];
+    [context setFirstBaselineOffset: baselines ? layout.firstBaseline : 0];
+    [context setBaselineOffset: baselines ? layout.lastBaseline : 0];
 }
 
 static NSRect boundingRect(NSAttributedString *text, NSSize size, NSStringDrawingOptions options,
