@@ -26,10 +26,6 @@ extern uint32_t dyld_get_program_sdk_version(void);
     [_fileTypes release];
     _fileTypes = [types copy];
 }
-- (void)dealloc {
-    [_fileTypes release];
-    [super dealloc];
-}
 - (NSString *)typeForContentsOfURL:(NSURL *)url error:(NSError **)error {
     return @"Plain";
 }
