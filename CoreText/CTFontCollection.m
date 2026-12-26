@@ -130,9 +130,9 @@ static CFArrayRef createMatches(KTFontCollection *object, NSDictionary *options)
         CFRelease(all);
     }
 
-    // Several queries can match the same face. With
+    // A face that several queries match is reported for each of them. With
     // kCTFontCollectionRemoveDuplicatesOption, faces with the same
-    // PostScript name are also reported once.
+    // PostScript name are reported once.
     BOOL removeDuplicates =
             optionIsSet(options, kCTFontCollectionRemoveDuplicatesOption);
     NSMutableArray *matches = [NSMutableArray array];
@@ -150,7 +150,7 @@ static CFArrayRef createMatches(KTFontCollection *object, NSDictionary *options)
                 if (name != NULL)
                     key = [(id) name autorelease];
             }
-            if ([seen containsObject: key])
+            if (removeDuplicates && [seen containsObject: key])
                 continue;
             [seen addObject: key];
             [matches addObject: match];
