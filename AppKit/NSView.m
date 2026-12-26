@@ -5233,17 +5233,31 @@ static NSRect scaleRect(NSRect rect, CGFloat scale) {
                       rect.size.width * scale, rect.size.height * scale);
 }
 
+// QUIRK: the backing store's y axis always points up, so between a flipped view
+// and its backing y changes sign, both ways, and a view returns every converted
+// rectangle (hence also size) with a non-negative width and height, which
+// NSWindow does not. Not documented; observed on macOS 10.14.4 and 26.7.3.
+// Test: appkit_view_backing_flipped
+NSRect _NSViewBackingRect(NSView *view, NSRect rect) {
+    rect.origin.x = MIN(rect.origin.x, rect.origin.x + rect.size.width);
+    rect.origin.y = MIN(rect.origin.y, rect.origin.y + rect.size.height);
+    rect.size.width = fabs(rect.size.width);
+    rect.size.height = fabs(rect.size.height);
+    if ([view isFlipped]) rect.origin.y = -(rect.origin.y + rect.size.height);
+    return rect;
+}
+
 static CGFloat backingScaleFactor(NSView *view) {
     NSWindow *window = [view window];
     return window != nil ? [window backingScaleFactor] : 1.0;
 }
 
 - (NSRect) convertRectToBacking: (NSRect) rect {
-    return scaleRect(rect, backingScaleFactor(self));
+    return _NSViewBackingRect(self, scaleRect(rect, backingScaleFactor(self)));
 }
 
 - (NSRect) convertRectFromBacking: (NSRect) rect {
-    return scaleRect(rect, 1.0 / backingScaleFactor(self));
+    return _NSViewBackingRect(self, scaleRect(rect, 1.0 / backingScaleFactor(self)));
 }
 
 - (NSPoint) convertPointToBacking: (NSPoint) point {

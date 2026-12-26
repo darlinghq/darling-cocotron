@@ -200,6 +200,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NS_EXTRA(NSOpenGLView, self)->_lastDrawablePixelSize = NSZeroSize;
 }
 
+extern NSRect _NSViewBackingRect(NSView *view, NSRect rect);
+
 // Backing coordinates belong to this GL drawable, whose preferred scale can
 // differ from its parent surface. Map full bounds to the exact allocation.
 - (BOOL) _drawableSize: (NSSize *) pixels logicalSize: (NSSize *) logical {
@@ -216,14 +218,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     if (![self _drawableSize: &pixels logicalSize: &logical]) return [super convertRectToBacking: rect];
     // Divide first so full bounds map exactly to integral allocation dimensions
     // (71 * (124 / 71) can otherwise become 123.999..., then truncate to 123).
-    return NSMakeRect(rect.origin.x / logical.width * pixels.width, rect.origin.y / logical.height * pixels.height,
-        rect.size.width / logical.width * pixels.width, rect.size.height / logical.height * pixels.height);
+    return _NSViewBackingRect(self, NSMakeRect(rect.origin.x / logical.width * pixels.width, rect.origin.y / logical.height * pixels.height,
+        rect.size.width / logical.width * pixels.width, rect.size.height / logical.height * pixels.height));
 }
 - (NSRect) convertRectFromBacking: (NSRect) rect {
     NSSize pixels, logical;
     if (![self _drawableSize: &pixels logicalSize: &logical]) return [super convertRectFromBacking: rect];
-    return NSMakeRect(rect.origin.x / pixels.width * logical.width, rect.origin.y / pixels.height * logical.height,
-        rect.size.width / pixels.width * logical.width, rect.size.height / pixels.height * logical.height);
+    return _NSViewBackingRect(self, NSMakeRect(rect.origin.x / pixels.width * logical.width, rect.origin.y / pixels.height * logical.height,
+        rect.size.width / pixels.width * logical.width, rect.size.height / pixels.height * logical.height));
 }
 
 // -setFrame: goes through both of these.
