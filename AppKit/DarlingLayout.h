@@ -25,3 +25,10 @@
 static inline void DarlingLayoutInputsChangedInWindow(NSWindow *window) {
     DarlingLayoutInputsChangedInTree([window contentView]);
 }
+
+// Apple's CoreAutoLayout (NSISEngine) calls nsli_layoutEngine on layout items, so only items that answer it may be constrained.
+static inline BOOL DarlingLayoutCanConstrain(id guide, id host) {
+    return NSClassFromString(@"NSISEngine") == Nil ||
+           ([guide respondsToSelector: @selector(nsli_layoutEngine)] &&
+            [host respondsToSelector: @selector(nsli_layoutEngine)]);
+}

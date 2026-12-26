@@ -7071,11 +7071,7 @@ static char windowContentLayoutGuideKey;
         [host addLayoutGuide: state->_guide];
         objc_storeWeak(&state->_weakHost, host);
         [state->_guide setFrame: [host bounds]];
-        // Apple's CoreAutoLayout in split-cache mode (NSISEngine) calls nsli_layoutEngine on layout items;
-        // only activate constraints when Cocotron's CoreAutoLayout (or nsli_layoutEngine) is present.
-        if (NSClassFromString(@"NSISEngine") == Nil ||
-            ([state->_guide respondsToSelector: @selector(nsli_layoutEngine)] &&
-             [host respondsToSelector: @selector(nsli_layoutEngine)])) {
+        if (DarlingLayoutCanConstrain(state->_guide, host)) {
             state->_constraints = [[NSArray arrayWithObjects:
                 [[state->_guide leadingAnchor] constraintEqualToAnchor: [host leadingAnchor]],
                 [[state->_guide trailingAnchor] constraintEqualToAnchor: [host trailingAnchor]],
