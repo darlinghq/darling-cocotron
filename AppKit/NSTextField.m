@@ -82,6 +82,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) dealloc {
     // A weak slot has to be unregistered before the memory holding it goes.
     objc_storeWeak(&_delegate, nil);
+    [NS_EXTRA(NSTextField, self)->_contentType release];
     NS_EXTRA_FREE(NSTextField, self);
     [super dealloc];
 }
@@ -244,20 +245,23 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
            NSProgramLinkedOnOrAfterSDK(NS_SDK_VERSION_MACOSX_10_11);
 }
 
-- (NSSize) _intrinsicContentSizeForLayout {
+- (NSSize) _intrinsicContentSizeForLayoutWidth: (CGFloat) width {
     NSSize size = [self intrinsicContentSize];
 
-    if (![self _wrapsAtLayoutWidth] || size.height == NSViewNoIntrinsicMetric)
-        return size;
-
-    CGFloat width = [self frame].size.width;
-    NS_EXTRA(NSTextField, self)->_layoutWidth = width;
-    if (width <= 0)
+    if (width <= 0 || ![self _wrapsAtLayoutWidth] || size.height == NSViewNoIntrinsicMetric)
         return size;
 
     NSSize wrapped = [[self cell] cellSizeForBounds: NSMakeRect(0, 0, width, NSStringDrawerLargeDimension)];
     size.height = wrapped.height;
     return size;
+}
+
+- (NSSize) _intrinsicContentSizeForLayout {
+    CGFloat width = [self frame].size.width;
+
+    if ([self _wrapsAtLayoutWidth])
+        NS_EXTRA(NSTextField, self)->_layoutWidth = width;
+    return [self _intrinsicContentSizeForLayoutWidth: width];
 }
 
 // The wrapped height depends on the width the solver produced, so a new width asks for another pass.
@@ -311,6 +315,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (void) setAllowsWritingToolsAffordance: (BOOL) value {
     NS_EXTRA(NSTextField, self)->_writingToolsAffordance = value;
+}
+
+- (NSTextContentType) contentType {
+    return NS_EXTRA(NSTextField, self)->_contentType;
+}
+
+- (void) setContentType: (NSTextContentType) value {
+    NSString *copy = [value copy];
+    [NS_EXTRA(NSTextField, self)->_contentType release];
+    NS_EXTRA(NSTextField, self)->_contentType = copy;
 }
 
 // Stored only: field editing offers no completions yet.

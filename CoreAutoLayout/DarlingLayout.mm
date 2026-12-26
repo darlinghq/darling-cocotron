@@ -163,19 +163,36 @@ public:
 
     // The root's size when it is pulled towards target at the given priority instead of being
     // held at its bounds. No view is changed. Returns false when the subtree has no constraints
-    // and onlyWithConstraints is set.
+    // and onlyWithConstraints is set. A frame's width may be from an arrangement of an older text, so text wraps
+    // at widths solved here: those of this target or, with wrapAtRootSize, of the root kept near its own size.
+    // With wrapAtFrameWidths it wraps at the frames' widths, as the layout pass does.
     bool fit(LayoutView view, NSSize target, double priority, bool onlyWithConstraints, NSSize *result,
-             double verticalPriority = 0) {
-        Pass pass(*this, view);
-        if (onlyWithConstraints && [constraints count] == 0) { pass.done = true; return false; }
-        this->target = target;
-        targetPriority = priority;
-        verticalTargetPriority = verticalPriority > 0 ? verticalPriority : priority;
-        solve();
-        Geometry &g = geometry.at(root);
-        *result = NSMakeSize(g.width.value(), g.height.value());
-        pass.done = true;
-        return true;
+             double verticalPriority = 0, bool wrapAtRootSize = false, bool wrapAtFrameWidths = false) {
+        atFrameWidths = wrapAtFrameWidths;
+        wrapWidths.clear();
+        NSSize own = [view bounds].size;
+        bool atRootSize = wrapAtRootSize && own.width > 0, settled = atFrameWidths;
+        // Unwrapped first, then again while the widths change what is wrapped, at most as often as layout passes.
+        for (int solves = 1;; ++solves) {
+            Pass pass(*this, view);
+            if (onlyWithConstraints && [constraints count] == 0) { pass.done = true; return false; }
+            atRootSize = atRootSize && hasWrappingViews();
+            this->target = atRootSize ? own : target;
+            targetPriority = atRootSize ? (double)NSLayoutPriorityWindowSizeStayPut : priority;
+            verticalTargetPriority = atRootSize || verticalPriority <= 0 ? targetPriority : verticalPriority;
+            solve();
+            pass.done = true;
+            if (!settled && wrapAtSolvedWidths() && solves < 10)
+                continue;
+            if (atRootSize) {
+                atRootSize = false;
+                settled = true;
+                continue;
+            }
+            Geometry &g = geometry.at(root);
+            *result = NSMakeSize(g.width.value(), g.height.value());
+            return true;
+        }
     }
 
     const DarlingLayoutSolveCounts &solveCounts() const { return counts; }
@@ -207,6 +224,9 @@ public:
 
 private:
     Mode mode;
+    // The widths a fit wraps text at, for the views it solved narrower than their text.
+    std::map<id, CGFloat> wrapWidths;
+    bool atFrameWidths = false;
     kiwi::Solver solver;
     // The views and layout guides of the subtree, each a rectangle in the solver's coordinates.
     std::map<id, Geometry> geometry;
@@ -264,6 +284,34 @@ private:
             engine.busy = false;
         }
     };
+
+    bool hasWrappingViews() const {
+        for (LayoutView view : traversal)
+            if ([view respondsToSelector:@selector(_intrinsicContentSizeForLayoutWidth:)] && [view _wrapsAtLayoutWidth])
+                return true;
+        return false;
+    }
+
+    // Returns whether the solved widths wrap any view's text to another height than the pass used.
+    bool wrapAtSolvedWidths() {
+        bool changed = false;
+        for (LayoutView view : traversal) {
+            Geometry &g = geometry.at(view);
+            if (!g.reads.intrinsic || ![view respondsToSelector:@selector(_intrinsicContentSizeForLayoutWidth:)])
+                continue;
+            double width = g.width.value(), natural = g.reads.intrinsicSize.width;
+            NSEdgeInsets insets = g.reads.alignmentInsets;
+            // The epsilon is the solver's rounding error; any less than the natural width may wrap. 0 is unwrapped.
+            bool narrower = natural == noIntrinsicMetric || width - insets.left - insets.right < natural - 1e-6;
+            CGFloat wrap = narrower ? width : 0;
+            CGFloat &used = wrapWidths[view];
+            if (wrap != used && [view _intrinsicContentSizeForLayoutWidth:wrap].height !=
+                                        [view _intrinsicContentSizeForLayoutWidth:used].height)
+                changed = true;
+            used = wrap;
+        }
+        return changed;
+    }
 
     void begin(LayoutView view) {
         intrinsicSizesKnown = false;
@@ -487,6 +535,15 @@ private:
         NSEdgeInsets insets = [view alignmentRectInsets];
         g.reads.intrinsic = true;
         g.reads.intrinsicSize = size;
+        // What was read stays the frame's answer, which decides when to solve again; a fit solves with its own.
+        if (mode == FitMode && !atFrameWidths && [view respondsToSelector:@selector(_intrinsicContentSizeForLayoutWidth:)]) {
+            auto found = wrapWidths.find(view);
+            CGFloat wrap = found == wrapWidths.end() ? 0 : found->second;
+            // A frame that holds the natural width answered the unwrapped size already.
+            if (wrap > 0 || size.width == noIntrinsicMetric ||
+                    [view frame].size.width - insets.left - insets.right < size.width)
+                size = [view _intrinsicContentSizeForLayoutWidth:wrap];
+        }
         for (int axis = 0; axis < 2; ++axis) {
             g.reads.hugging[axis] = [view _layoutHuggingPriorityForAxis:axis];
             g.reads.compression[axis] = [view _layoutCompressionPriorityForAxis:axis];
@@ -1245,8 +1302,11 @@ NSSize DarlingLayoutFittingSize(id root) {
     Engine *engine = engineFor(root, Engine::FitMode, &temporary);
     NSSize result = NSZeroSize;
     std::string message;
+    // Without a window there is no size to settle widths at: macOS 26.7.3 wraps at the width the last layout gave.
+    LayoutView view = (LayoutView)root;
+    bool inWindow = [view respondsToSelector:@selector(window)] && [view window] != nil;
     if (!DarlingLayoutUnlessException([&] {
-            engine->fit(root, NSZeroSize, NSLayoutPriorityFittingSizeCompression, false, &result);
+            engine->fit(root, NSZeroSize, NSLayoutPriorityFittingSizeCompression, false, &result, 0, inWindow, !inWindow);
         }, &message)) {
         NSLog(@"Unable to simultaneously satisfy constraints: %s", message.c_str());
         result = NSZeroSize;

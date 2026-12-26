@@ -2816,7 +2816,11 @@ O2FreeTypeCachedGlyph *O2FontFreeTypeRasterizeGlyphLocked(
     FT_Vector delta = { (FT_Pos)(subpixelIndex * 64 / subpixelSteps), 0 };
     FT_Set_Transform(self->_face, &ftMatrix, &delta);
 
-    FT_Int32 loadFlags = O2FONT_GLYPH_LOAD_FLAGS |
+    // A one-bit glyph is hinted for one bit. Unhinted, a stroke thinner than a
+    // pixel that falls between pixel centres is not drawn, such as the crossbar
+    // of a small "t", which macOS draws
+    FT_Int32 loadFlags = (antialiased ? O2FONT_GLYPH_LOAD_FLAGS
+                                      : FT_LOAD_TARGET_MONO) |
                          (FT_IS_SCALABLE(self->_face) ? FT_LOAD_NO_BITMAP : 0);
     FT_Error error = FT_Load_Glyph(self->_face, glyph, loadFlags);
     if (error == 0 && smoothing > 0 &&

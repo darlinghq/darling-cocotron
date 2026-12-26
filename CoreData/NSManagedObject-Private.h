@@ -25,6 +25,7 @@
 // methods take and give managed objects.
 - (NSDictionary *) _changedIDs;
 - (id) _primitiveIDsForKey: (NSString *) key;
+- (id) _usedIDsForKey: (NSString *) key; // as above, and its to-many set is no fault any more
 - (void) _setPrimitiveIDs: (id) value forKey: (NSString *) key;
 - (void) _forgetOpenPairs;
 - (NSMutableArray *) _droppedReferences; // [referrer, key] pairs, kept from the save that deleted this object
