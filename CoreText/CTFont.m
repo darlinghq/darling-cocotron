@@ -218,6 +218,8 @@ const CFStringRef kCTFontLicenseNameKey = CFSTR("CTFontLicenseNameName");
 const CFStringRef kCTFontLicenseURLNameKey = CFSTR("CTFontLicenseURLName");
 const CFStringRef kCTFontSampleTextNameKey = CFSTR("CTFontSampleTextName");
 const CFStringRef kCTFontPostScriptCIDNameKey = CFSTR("CTFontPostScriptCIDName");
+// Not documented. Value printed on macOS 26.7.3, where Helvetica has no such name. Test: tests/coretext-quartzcore-names.m
+const CFStringRef kCTFontMarketingNameKey = CFSTR("CTFontMarketingName");
 
 const CFStringRef kCTFontVariationAxisIdentifierKey = CFSTR("NSCTVariationAxisIdentifier");
 const CFStringRef kCTFontVariationAxisMinimumValueKey = CFSTR("NSCTVariationAxisMinimumValue");
