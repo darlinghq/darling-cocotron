@@ -2463,6 +2463,7 @@ static int setWindowDepth;
 
         [_window _forgetPendingCursorRectsForView: self];
         _window = window;
+        [NS_EXTRA(NSView, self)->_viewController _updatePreferredSizeConstraints];
 
         if (NS_EXTRA(NSView, self)->_layerContext && _window == nil) {
             [self _removeLayerFromSuperlayer];
