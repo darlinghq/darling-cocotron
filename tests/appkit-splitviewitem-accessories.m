@@ -2,7 +2,8 @@
 //
 // The accessory views of an NSSplitViewItem (macOS 26): the lists and their methods, and where Darling puts the views. The
 // placement is Darling's own (accessories take their height from the item's view); it has not been run on macOS, where the
-// view extends under its accessories, so the frame checks are not expected to hold there.
+// view is taken to extend under its accessories, so the frame checks are not expected to hold there. That a controller
+// listed twice is taken once, and the names of the exceptions, are guesses too.
 // Build: clang -fobjc-arc -framework AppKit appkit-splitviewitem-accessories.m
 #import <AppKit/AppKit.h>
 #include <stdio.h>
@@ -176,6 +177,19 @@ int main(void) {
         [[svc view] layoutSubtreeIfNeeded];
         CHECK([[constrained view] isDescendantOf: [newContent superview]]);
         CHECK(placed(newContent, [newContent superview], 0, NSHeight([[newContent superview] bounds]) - 15));
+
+        // Collapsed and expanded, next to another item.
+        NSView *barWrapper = [newContent superview];
+        [svc addSplitViewItem: other];
+        [[svc view] layoutSubtreeIfNeeded];
+        [item setCollapsed: YES];
+        [[svc view] layoutSubtreeIfNeeded];
+        CHECK([barWrapper isHidden]);
+        [item setCollapsed: NO];
+        [[svc view] layoutSubtreeIfNeeded];
+        CHECK(![barWrapper isHidden] && NSHeight([barWrapper bounds]) > 15);
+        CHECK(placed([constrained view], barWrapper, NSHeight([barWrapper bounds]) - 15, 15));
+        CHECK(placed(newContent, barWrapper, 0, NSHeight([barWrapper bounds]) - 15));
     }
     if (failures)
         return 1;
