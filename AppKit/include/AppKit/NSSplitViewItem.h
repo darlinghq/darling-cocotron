@@ -98,7 +98,7 @@ APPKIT_EXPORT const CGFloat NSSplitViewItemUnspecifiedDimension;
 @property BOOL automaticallyAdjustsSafeAreaInsets;
 
 // Accessory views above and below the item's view (macOS 26). Here they take their height from the item and the item's
-// view gets the rest. GUESS: macOS is taken to let the view extend under them and give it safe area insets instead.
+// view gets the rest. macOS 26.7.3 lets the view extend under them and gives it safe area insets instead.
 @property(nonatomic, copy) NSArray<NSSplitViewItemAccessoryViewController *> *topAlignedAccessoryViewControllers API_AVAILABLE(macos(26.0));
 @property(nonatomic, copy) NSArray<NSSplitViewItemAccessoryViewController *> *bottomAlignedAccessoryViewControllers API_AVAILABLE(macos(26.0));
 - (void) addTopAlignedAccessoryViewController: (NSSplitViewItemAccessoryViewController *) viewController API_AVAILABLE(macos(26.0));

@@ -64,18 +64,12 @@
     [self _measure];
 }
 
-// GUESS: a view with constraints (or laid out by them, or without a frame) is as high as its fitting size; any other, and
-// one whose fitting size is 0, as high as the frame it came with.
+// Recorded on macOS 26.7.3 (https://github.com/cristim/darling/actions/runs/51998759136): the height comes from
+// constraints only. A view that has just a frame gets 0, and later content and changed constants are followed.
 - (BOOL) _measure {
     NSView *view = [(NSSplitViewItemHostView *) _containerView hostedView];
-    CGFloat height = _viewSize.height;
+    CGFloat height = [view fittingSize].height;
 
-    if (view != nil && (!_viewTranslatedMask || [[view constraints] count] > 0 || height <= 0)) {
-        CGFloat fitting = [view fittingSize].height;
-
-        if (fitting > 0)
-            height = fitting;
-    }
     if (height == _accessoryHeight)
         return NO;
     _accessoryHeight = height;

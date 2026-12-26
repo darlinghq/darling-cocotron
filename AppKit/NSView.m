@@ -5522,6 +5522,7 @@ static CGFloat backingScaleFactor(NSView *view) {
     [constraint _attachToOwner: self];
     [self setNeedsUpdateConstraints: YES];
     [self _noteItemsOfConstraint: constraint];
+    [self _subtreeConstraintsDidChange];
 }
 
 - (void) addConstraints: (NSArray *) constraints {
@@ -5538,11 +5539,19 @@ static CGFloat backingScaleFactor(NSView *view) {
     [constraint _detachFromOwner: self];
     [self setNeedsUpdateConstraints: YES];
     [self _noteItemsOfConstraint: constraint];
+    [self _subtreeConstraintsDidChange];
 }
 
 // Sent by an installed constraint whose constant or priority changed.
 - (void) _layoutConstraintDidChange: (NSLayoutConstraint *) constraint {
     layoutInputsChanged(self);
+    [self _subtreeConstraintsDidChange];
+}
+
+// Sent up the superviews when a constraint held by a view is added, removed or changed, for a view that sizes itself
+// by what is in it (a split view accessory).
+- (void) _subtreeConstraintsDidChange {
+    [[self superview] _subtreeConstraintsDidChange];
 }
 
 - (void) removeConstraints: (NSArray *) constraints {

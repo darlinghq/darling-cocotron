@@ -99,19 +99,24 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
         [self removeConstraint: _bottomPin];
 }
 
-// Sent up from a view in an accessory whose intrinsic size changed: the accessory may need another height.
+// Something in an accessory that its height depends on changed: it is measured in the next constraint update, not in
+// the middle of the change.
 - (void) _subviewIntrinsicContentSizeDidChange: (NSView *) subview {
     [super _subviewIntrinsicContentSizeDidChange: subview];
+    if (_accessory != nil)
+        [self setNeedsUpdateConstraints: YES];
+}
 
-    NSSplitViewItem *item = [_accessory _splitViewItem];
+- (void) _subtreeConstraintsDidChange {
+    [super _subtreeConstraintsDidChange];
+    if (_accessory != nil)
+        [self setNeedsUpdateConstraints: YES];
+}
 
-    // measuring may update constraints, which may invalidate sizes again
-    if (item == nil || _measuring)
-        return;
-    _measuring = YES;
+- (void) updateConstraints {
     if ([_accessory _measure])
-        [item _tileAccessories];
-    _measuring = NO;
+        [[_accessory _splitViewItem] _tileAccessories];
+    [super updateConstraints];
 }
 
 - (void) _forgetContent {
@@ -163,25 +168,35 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
         [self addSubview: container];
 }
 
-// The top accessories stack down from the top edge and the bottom ones end at the bottom edge, both in array order from
-// top to bottom (GUESS). The view of the item gets what is left, through its pins and its frame.
+// Recorded on macOS 26.7.3 (https://github.com/cristim/darling/actions/runs/51998759136): there are 9 points above and
+// below each bar, also one of height 0, and both lists run from top to bottom. What the points come from is not known.
+static const CGFloat accessoryMargin = 9;
+
+// The top accessories stack down from the top edge and the bottom ones end at the bottom edge. macOS keeps the item's
+// view at its full size and gives it these amounts as safe area insets. Darling deliberately gives it what is left
+// instead: NSScrollView does not follow safe area insets here, so content would disappear behind the bars.
+// GUESS: a hidden accessory takes no points at all.
 - (void) tile {
     NSRect bounds = [self bounds];
     CGFloat top = 0, bottom = 0;
 
     for (NSSplitViewItemAccessoryViewController *accessory in [_item _accessoriesAtTop: YES]) {
         CGFloat height = [accessory isHidden] ? 0 : [accessory _accessoryHeight];
+        CGFloat margin = [accessory isHidden] ? 0 : accessoryMargin;
 
-        top += height;
+        top += margin + height;
         [self _place: accessory at: NSMakeRect(NSMinX(bounds), NSMaxY(bounds) - top, NSWidth(bounds), height)
                 mask: NSViewWidthSizable | NSViewMinYMargin];
+        top += margin;
     }
     for (NSSplitViewItemAccessoryViewController *accessory in [[_item _accessoriesAtTop: NO] reverseObjectEnumerator]) {
         CGFloat height = [accessory isHidden] ? 0 : [accessory _accessoryHeight];
+        CGFloat margin = [accessory isHidden] ? 0 : accessoryMargin;
 
+        bottom += margin;
         [self _place: accessory at: NSMakeRect(NSMinX(bounds), NSMinY(bounds) + bottom, NSWidth(bounds), height)
                 mask: NSViewWidthSizable | NSViewMaxYMargin];
-        bottom += height;
+        bottom += height + margin;
     }
     if ([_topPin constant] != top)
         [_topPin setConstant: top];

@@ -9,6 +9,7 @@
 // NSView.m
 @interface NSView (NSSplitViewItemAccessorySizing)
 - (void) _subviewIntrinsicContentSizeDidChange: (NSView *) subview;
+- (void) _subtreeConstraintsDidChange;
 @end
 
 // The wrapper of one view: the view is pinned to its four edges, and follows its frame.
@@ -19,7 +20,6 @@
     NSLayoutConstraint *_bottomPin;
     id _accessory; // the accessory view controller, not retained; nil for the wrapper of an item's view
     BOOL _bottomReleased;
-    BOOL _measuring;
 }
 - (void) setAccessory: (id) accessory;
 // NO lets go of the bottom edge, so that a view with a required height fits a wrapper of height 0.
