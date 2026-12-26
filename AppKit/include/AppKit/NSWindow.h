@@ -33,7 +33,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 NS_ASSUME_NONNULL_BEGIN
 
-@class NSWindowTabGroup;
+@class NSWindowTab, NSWindowTabGroup;
 @class CADisplayLink, NSView, NSEvent, NSColor, NSColorSpace, NSCursor, NSImage, NSScreen,
         NSText, NSTextView, CGWindow, NSPasteboard, NSSheetContext,
         NSTitlebarAccessoryViewController,
@@ -436,6 +436,8 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         BOOL _isDeallocating;
         // Set while the window takes the screen place of another tab.
         BOOL _isReplacingTab;
+        // Made on first use.
+        NSWindowTab *_tab;
         // Views that told the window where their scrolled content is (SPI).
         NSMutableSet *_separatorTrackingAdapters;
         // Set by the private -_setFullScreenPresentationOptions:; zero by default.
@@ -598,6 +600,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
 // and has a tabbing identifier of its own or prefers tabs, or has been added to
 // a group. Observable.
 @property(nullable, nonatomic, readonly) NSWindowTabGroup *tabGroup;
+@property(nonatomic, readonly, strong) NSWindowTab *tab;
 
 @property(nullable, nonatomic, weak) __kindof NSWindowController *windowController;
 - (null_unspecified NSArray *) drawers;

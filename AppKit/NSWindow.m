@@ -1298,6 +1298,10 @@ static NSArray *onScreenWindowDescriptions(void) {
     [tabGroup _windowWillDeallocate: self];
     NS_EXTRA(NSWindow, self)->_tabGroup = nil;
     [tabGroup release];
+    NSWindowTab *tab = NS_EXTRA(NSWindow, self)->_tab;
+    NS_EXTRA(NSWindow, self)->_tab = nil;
+    [tab _windowWillDeallocate];
+    [tab release];
     for (NSUInteger i = 0; i < 3; i++)
         [NS_EXTRA(NSWindow, self)->_standardWindowButtons[i] release];
     [NS_EXTRA(NSWindow, self)->_animations release];
@@ -2497,9 +2501,10 @@ static NSArray *onScreenWindowDescriptions(void) {
            mode == NSWindowTabbingModePreferred;
 }
 
-- (id) tab {
-    // A window without a tab group has no tab object.
-    return nil;
+- (NSWindowTab *) tab {
+    if (NS_EXTRA(NSWindow, self)->_tab == nil && !NS_EXTRA(NSWindow, self)->_isDeallocating)
+        NS_EXTRA(NSWindow, self)->_tab = [[NSWindowTab alloc] _initWithWindow: self];
+    return NS_EXTRA(NSWindow, self)->_tab;
 }
 
 - (void) setBottomCornerRounded: (BOOL) rounded {

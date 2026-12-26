@@ -17,6 +17,7 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#import <AppKit/NSWindowTab.h>
 #import <AppKit/NSWindowTabGroup.h>
 
 @interface NSWindowTabGroup (Private)
@@ -43,6 +44,12 @@
 // Selects another tab of the group, notifying as -setSelectedWindow: does.
 - (void) _selectWindow: (NSWindow *) window restack: (BOOL) restack;
 
+@end
+
+@interface NSWindowTab (Private)
+// The window owns its tab, which does not retain it.
+- (instancetype) _initWithWindow: (NSWindow *) window;
+- (void) _windowWillDeallocate;
 @end
 
 @interface NSWindow (NSWindowTabGroupPrivate)
