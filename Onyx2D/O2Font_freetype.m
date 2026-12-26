@@ -847,15 +847,17 @@ static NSArray *systemFaces(void) {
                 FT_Face face;
                 if (newFace(hostPath, index, &face) != 0)
                     break;
-                const char *postScriptName = FT_Get_Postscript_Name(face);
-                if (postScriptName != NULL && face->style_name != NULL) {
+                if (face->style_name != NULL) {
                     TT_Postscript *post = FT_Get_Sfnt_Table(face, FT_SFNT_POST);
                     double slant = post != NULL ? -(post->italicAngle / 65536.0) / 180.0 : 0;
                     int fcSlant = (face->style_flags & FT_STYLE_FLAG_ITALIC) ? FC_SLANT_ITALIC : FC_SLANT_ROMAN;
                     NSString *style = [NSString stringWithUTF8String: face->style_name];
+                    // A name of the system font, as ".SFNS-Medium": nothing finds the face by the font's own name.
+                    NSString *postScriptName = [@".SFNS-" stringByAppendingString:
+                            [style stringByReplacingOccurrencesOfString: @" " withString: @""]];
                     [found addObject: [NSDictionary dictionaryWithObjectsAndKeys:
                             SYSTEM_FONT_FAMILY, @"family",
-                            [NSString stringWithUTF8String: postScriptName], @"postScriptName",
+                            postScriptName, @"postScriptName",
                             style, @"style",
                             [NSString stringWithFormat: @"System Font %@", style], @"fullName",
                             path, @"path",
@@ -1604,6 +1606,8 @@ static NSDictionary *systemFaceForSystemName(NSString *name) {
         (colon.location != NSNotFound &&
          [[name substringFromIndex: colon.location] caseInsensitiveCompare: @":bold"] == NSOrderedSame)) {
         style = @"Bold";
+    } else if (systemFaceNamed(base) != nil) {
+        return systemFaceNamed(base);
     } else if ([base hasPrefix: @".SFNS"] || [base hasPrefix: @".LucidaGrandeUI"]) {
         // The names of earlier releases end in the weight, as ".SFNSText-Bold" does.
         NSRange dash = [base rangeOfString: @"-" options: NSBackwardsSearch];
@@ -1633,8 +1637,6 @@ static NSString *resolveFontFile(Class cls, NSString *name, int *faceIndex) {
     NSString *filename = [cls filenameForPostScriptName: name faceIndex: faceIndex];
     if (filename == nil)
         filename = [cls filenameForFullName: name faceIndex: faceIndex];
-    if (filename == nil && systemFaceNamed(name) != nil)
-        return fileOfSystemFace(systemFaceNamed(name), faceIndex);
     if (filename == nil) {
         // The families macOS ships resolve as O2FontCopyInstalledFamilyForStandardFamily does,
         // keeping any fontconfig property suffix (such as ":bold").
