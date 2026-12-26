@@ -483,3 +483,68 @@ CFArrayRef CTFontDescriptorCopyDownloadableFontAttributesForRequests(CFArrayRef 
 {
     return NULL;
 }
+
+// Evidence: black-box observation on macOS 26.7.3 (tier 2) with 28 names, in English: the order of a dictionary, with
+// numbers by value and without regard to case. GUESS: other languages use their own order. Test: tests/coretext-font-compare.m
+CFComparisonResult CTFontManagerCompareFontFamilyNames(const void *family1, const void *family2, void *context)
+{
+    return CFStringCompare(family1, family2, kCFCompareCaseInsensitive | kCFCompareNumerically | kCFCompareLocalized);
+}
+
+typedef struct {
+    NSString *family, *style;
+    double width, weight, slant;
+} FaceOrder;
+
+// A descriptor that only names a font has no family, style or traits here, unlike on macOS; those of the font count then.
+static FaceOrder orderOfFace(CTFontDescriptorRef descriptor)
+{
+    NSString *family = [(NSString *) CTFontDescriptorCopyAttribute(descriptor, kCTFontFamilyNameAttribute) autorelease];
+    NSString *style = [(NSString *) CTFontDescriptorCopyAttribute(descriptor, kCTFontStyleNameAttribute) autorelease];
+    NSDictionary *traits = [(NSDictionary *) CTFontDescriptorCopyAttribute(descriptor, kCTFontTraitsAttribute) autorelease];
+    if (descriptor != NULL && (family == nil || style == nil || traits == nil)) {
+        CTFontRef font = CTFontCreateWithFontDescriptor(descriptor, 0, NULL);
+        if (font != NULL) {
+            family = [(NSString *) CTFontCopyFamilyName(font) autorelease];
+            style = [(NSString *) CTFontCopyName(font, kCTFontStyleNameKey) autorelease];
+            traits = [(NSDictionary *) CTFontCopyTraits(font) autorelease];
+            CFRelease(font);
+        }
+    }
+    return (FaceOrder){family, style, [[traits objectForKey: (NSString *) kCTFontWidthTrait] doubleValue],
+                       [[traits objectForKey: (NSString *) kCTFontWeightTrait] doubleValue],
+                       [[traits objectForKey: (NSString *) kCTFontSlantTrait] doubleValue]};
+}
+
+// A missing name is before all others.
+static CFComparisonResult compareNames(NSString *name1, NSString *name2)
+{
+    if (name1 == nil || name2 == nil)
+        return (name1 != nil) - (name2 != nil);
+    return CTFontManagerCompareFontFamilyNames(name1, name2, NULL);
+}
+
+// Not documented (SPI). Evidence: black-box observation on macOS 26.7.3 (tier 2) with the pairs that 528 faces form within
+// their families: by family name, then faces of normal width before others, light before bold, upright before slanted, and
+// by style name, "Regular" first. macOS puts an expanded face before a condensed one and also the other way round; here the
+// expanded one is first. A descriptor of a font that does not exist is equal to any other on macOS. GUESS: descriptors
+// without a family come first, then those without a style. Test: tests/coretext-font-compare.m
+CFComparisonResult CTFontManagerCompareFontDescriptors2(CTFontDescriptorRef descriptor1, CTFontDescriptorRef descriptor2, void *context)
+{
+    FaceOrder face1 = orderOfFace(descriptor1), face2 = orderOfFace(descriptor2);
+    CFComparisonResult families = compareNames(face1.family, face2.family);
+    if (families != kCFCompareEqualTo)
+        return families;
+    double difference = (face1.width != 0) - (face2.width != 0);
+    if (difference == 0)
+        difference = face2.width - face1.width;
+    if (difference == 0)
+        difference = face1.weight - face2.weight;
+    if (difference == 0)
+        difference = face1.slant - face2.slant;
+    if (difference == 0 && face1.style != nil && face2.style != nil)
+        difference = [face2.style isEqual: @"Regular"] - [face1.style isEqual: @"Regular"];
+    if (difference == 0)
+        return compareNames(face1.style, face2.style);
+    return difference < 0 ? kCFCompareLessThan : kCFCompareGreaterThan;
+}

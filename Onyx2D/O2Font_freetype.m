@@ -775,7 +775,9 @@ static double normalizedWeightOfFace(int weight) {
     if (weight <= points[0].fontconfig)
         return points[0].normalized;
     for (int i = 1; i < count; i++) {
-        if (weight <= points[i].fontconfig) {
+        if (weight == points[i].fontconfig) // exactly the weight that the font itself has
+            return points[i].normalized;
+        if (weight < points[i].fontconfig) {
             double span = points[i].fontconfig - points[i - 1].fontconfig;
             return points[i - 1].normalized +
                    (points[i].normalized - points[i - 1].normalized) *
