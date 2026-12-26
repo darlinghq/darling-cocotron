@@ -5,10 +5,17 @@
 // 10.14.4 and 26.7.3 (all sizes from 6 to 36 pt, 48, 64, 100 and 1000 pt, several weights, the UI font types; the
 // two releases agree), and UIFont in a Mac Catalyst process on macOS 26.7.3. A font asked for by its own name
 // keeps the metrics of its face, and the glyph advances of the system font are those of its face.
+//
+// Not every release offers everything checked here; on a Mac those checks are skipped (in Darling all of them run):
+// making a system font again from its PostScript name works on 10.14.4 and not on 27.3 (not observed between
+// them); the title bar font and UI font type 15 have a leading on 26.7.3 and 27.3; the monospaced system font is
+// from 10.15; the bold trait of the system font's descriptor gives another family on 10.14.4; and only a stand-in
+// has the advances of another font. Where releases differ about line metrics, the older behaviour is followed.
 #import <AppKit/AppKit.h>
 #import <CoreText/CoreText.h>
 #include <math.h>
 #include <stdio.h>
+#include <unistd.h>
 
 static int failures;
 
@@ -22,6 +29,10 @@ static int failures;
 } while (0)
 
 #define NEAR(a, b) (fabs((double) (a) - (double) (b)) < 0.01)
+
+// Whether this is a Mac, and whether its release still makes a system font from its PostScript name, or gives the
+// title bar font a leading.
+static BOOL onMac, noSystemNames, titleBarHasLeading, noBoldDescriptor;
 
 static void checkSystem(const char *what, NSFont *font, CGFloat size) {
     CHECK(font != nil, "%s %g: no font", what, (double) size);
@@ -58,17 +69,20 @@ static void checkDerived(const char *what, NSFont *font, CGFloat size) {
     checkSystem(what, font, size);
     if (font == nil)
         return;
-    checkSystem("by its name", [NSFont fontWithName: [font fontName] size: size], size);
+    if (!noSystemNames || ![[font fontName] hasPrefix: @".SF"])
+        checkSystem("by its name", [NSFont fontWithName: [font fontName] size: size], size);
     checkSystem("other size", [font fontWithSize: size + 3], size + 3);
     checkSystem("by its descriptor", [NSFont fontWithDescriptor: [font fontDescriptor] size: size + 1], size + 1);
 
     CTFontRef copy = CTFontCreateCopyWithAttributes((CTFontRef) font, size + 2, NULL, NULL);
     checkCoreText("copy", copy, size + 2);
-    CFStringRef name = CTFontCopyPostScriptName(copy);
-    CTFontRef named = CTFontCreateWithName(name, size, NULL);
-    checkCoreText("by PostScript name", named, size);
-    CFRelease(name);
-    CFRelease(named);
+    if (!noSystemNames) {
+        CFStringRef name = CTFontCopyPostScriptName(copy);
+        CTFontRef named = CTFontCreateWithName(name, size, NULL);
+        checkCoreText("by PostScript name", named, size);
+        CFRelease(name);
+        CFRelease(named);
+    }
     CTFontDescriptorRef descriptor = CTFontCopyFontDescriptor(copy);
     CTFontRef described = CTFontCreateWithFontDescriptor(descriptor, size, NULL);
     checkCoreText("by descriptor", described, size);
@@ -124,6 +138,11 @@ int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         NSFontManager *manager = [NSFontManager sharedFontManager];
+        onMac = access("/Volumes/SystemRoot", F_OK) != 0;
+        NSOperatingSystemVersion release = [[NSProcessInfo processInfo] operatingSystemVersion];
+        noSystemNames = onMac && (release.majorVersion > 10 || release.minorVersion > 14);
+        titleBarHasLeading = onMac && release.majorVersion >= 26;
+        noBoldDescriptor = onMac && release.majorVersion == 10 && release.minorVersion <= 14;
         CGFloat sizes[] = { 9, 11, 13, 17, 36 };
         for (int i = 0; i < 5; i++) {
             CGFloat size = sizes[i];
@@ -134,14 +153,19 @@ int main(void) {
             checkDerived("black", [NSFont systemFontOfSize: size weight: NSFontWeightBlack], size);
             checkDerived("monospaced digit",
                          [NSFont monospacedDigitSystemFontOfSize: size weight: NSFontWeightRegular], size);
-            checkDerived("monospaced", [NSFont monospacedSystemFontOfSize: size weight: NSFontWeightRegular], size);
-            checkDerived("monospaced bold", [NSFont monospacedSystemFontOfSize: size weight: NSFontWeightBold], size);
+            if ([NSFont respondsToSelector: @selector(monospacedSystemFontOfSize:weight:)]) {
+                checkDerived("monospaced", [NSFont monospacedSystemFontOfSize: size weight: NSFontWeightRegular],
+                             size);
+                checkDerived("monospaced bold", [NSFont monospacedSystemFontOfSize: size weight: NSFontWeightBold],
+                             size);
+            }
             checkDerived("menu", [NSFont menuFontOfSize: size], size);
             checkDerived("menu bar", [NSFont menuBarFontOfSize: size], size);
             checkDerived("message", [NSFont messageFontOfSize: size], size);
             checkDerived("label", [NSFont labelFontOfSize: size], size);
             checkDerived("control content", [NSFont controlContentFontOfSize: size], size);
-            checkDerived("title bar", [NSFont titleBarFontOfSize: size], size);
+            if (!titleBarHasLeading)
+                checkDerived("title bar", [NSFont titleBarFontOfSize: size], size);
             checkDerived("tool tip", [NSFont toolTipsFontOfSize: size], size);
             checkDerived("palette", [NSFont paletteFontOfSize: size], size);
             checkDerived(".AppleSystemUIFont", [NSFont fontWithName: @".AppleSystemUIFont" size: size], size);
@@ -153,7 +177,8 @@ int main(void) {
             checkDerived("unbolded", unbold, size);
             NSFontDescriptor *bold = [[[NSFont systemFontOfSize: size] fontDescriptor]
                     fontDescriptorWithSymbolicTraits: NSFontBoldTrait];
-            checkDerived("bold trait of the descriptor", [NSFont fontWithDescriptor: bold size: size], size);
+            if (!noBoldDescriptor)
+                checkDerived("bold trait of the descriptor", [NSFont fontWithDescriptor: bold size: size], size);
             CTFontRef traits = CTFontCreateCopyWithSymbolicTraits((CTFontRef) [NSFont systemFontOfSize: size], size,
                                                                   NULL, kCTFontTraitBold, kCTFontTraitBold);
             if (traits != NULL) {
@@ -163,6 +188,8 @@ int main(void) {
         }
         // The UI font types other than the user's two.
         for (CTFontUIFontType type = kCTFontUIFontSystem; type <= kCTFontUIFontControlContent; type++) {
+            if (titleBarHasLeading && type == 15)
+                continue;
             CTFontRef font = CTFontCreateUIFontForLanguage(type, 13, NULL);
             CHECK(font != NULL && fabs(CTFontGetAscent(font) - 13 * 1980.0 / 2048.0) < 0.01 &&
                   fabs(CTFontGetDescent(font) - 13 * 432.0 / 2048.0) < 0.01 && CTFontGetLeading(font) == 0,
@@ -190,7 +217,7 @@ int main(void) {
         CGFontRelease(graphics);
         NSDictionary *a = @{ NSFontAttributeName : system };
         NSDictionary *b = @{ NSFontAttributeName : face };
-        CHECK(NEAR([@"Application" sizeWithAttributes: a].width, [@"Application" sizeWithAttributes: b].width),
+        CHECK(onMac || NEAR([@"Application" sizeWithAttributes: a].width, [@"Application" sizeWithAttributes: b].width),
               "the advances differ from the face's");
         if (NEAR([face ascender], [system ascender]) && NEAR([face descender], [system descender]))
             fprintf(stderr, "SKIP own metrics: the host's face has the system font's metrics\n");
