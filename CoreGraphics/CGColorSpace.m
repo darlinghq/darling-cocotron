@@ -567,3 +567,19 @@ CFStringRef CGColorSpaceCopyICCProfileDescription(CGColorSpaceRef space) {
     return description;
 }
 
+
+// Not public. GUESS: whether an ICC profile can describe colours of the space, which the gray, RGB, CMYK and Lab models
+// allow and indexed and pattern spaces do not.
+bool CGColorSpaceIsICCCompatible(CGColorSpaceRef space) {
+    if (space == NULL)
+        return false;
+    switch (CGColorSpaceGetModel(space)) {
+    case kCGColorSpaceModelMonochrome:
+    case kCGColorSpaceModelRGB:
+    case kCGColorSpaceModelCMYK:
+    case kCGColorSpaceModelLab:
+        return true;
+    default:
+        return false;
+    }
+}

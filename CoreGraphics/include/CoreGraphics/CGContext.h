@@ -307,6 +307,8 @@ COREGRAPHICS_EXPORT void CGContextSetLineDash(CGContextRef context,
 COREGRAPHICS_EXPORT void
 CGContextSetRenderingIntent(CGContextRef context,
                             CGColorRenderingIntent renderingIntent);
+// Not public; does nothing
+COREGRAPHICS_EXPORT void CGContextSetLineWidthThreshold(CGContextRef context, CGFloat threshold);
 COREGRAPHICS_EXPORT bool CGContextSetEDRTargetHeadroom(CGContextRef context,
                                                        float headroom);
 COREGRAPHICS_EXPORT float CGContextGetEDRTargetHeadroom(CGContextRef context);

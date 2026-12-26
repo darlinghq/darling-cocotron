@@ -143,6 +143,17 @@ CGStyleRef CGStyleCreateFocusRingWithColor(const CGFocusRingStyle *focusRing, CG
     return style;
 }
 
+// Not public. GUESS: CGStyleCreateFocusRingWithColor() with the colour of the description's tint.
+CGStyleRef CGStyleCreateFocusRing(const CGFocusRingStyle *focusRing) {
+    if (focusRing == NULL)
+        return NULL;
+    CGColorRef color = focusRing->tint == kCGFocusRingTintGraphite ? CGColorCreateGenericRGB(0.55, 0.57, 0.60, 1)
+                                                                   : CGColorCreateGenericRGB(0.40, 0.62, 0.90, 1);
+    CGStyleRef style = CGStyleCreateFocusRingWithColor(focusRing, color);
+    CGColorRelease(color);
+    return style;
+}
+
 CGStyleRef CGStyleCreateGaussianBlur(const CGGaussianBlurStyle *blur) {
     if (blur == NULL)
         return NULL;

@@ -39,6 +39,7 @@ COREGRAPHICS_EXPORT const CFStringRef kCGPDFContextBleedBox;
 COREGRAPHICS_EXPORT const CFStringRef kCGPDFContextTrimBox;
 COREGRAPHICS_EXPORT const CFStringRef kCGPDFContextArtBox;
 COREGRAPHICS_EXPORT const CFStringRef kCGPDFContextSubject;
+COREGRAPHICS_EXPORT const CFStringRef kCGPDFContextAccessPermissions;
 COREGRAPHICS_EXPORT const CFStringRef kCGPDFContextCreatePDFA;
 COREGRAPHICS_EXPORT const CFStringRef kCGPDFContextOutputIntent;
 COREGRAPHICS_EXPORT const CFStringRef kCGPDFContextOutputIntents;

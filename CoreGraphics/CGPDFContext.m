@@ -51,6 +51,8 @@ const CFStringRef kCGPDFContextArtBox = CFSTR("ArtBox");
 // subject (like the keywords) is dropped because only the title, author and creator reach the file, and the
 // PDF/A and PDF/X keys have no effect. Neither do the two PDF/X names below, nor the OutputIntents key, although the
 // header says the intents are written to the document's catalog.
+// Documented as a CGPDFAccessPermissions number. The context does not apply it. GUESS: the value follows its siblings'.
+const CFStringRef kCGPDFContextAccessPermissions = CFSTR("kCGPDFContextAccessPermissions");
 const CFStringRef kCGPDFContextSubject = CFSTR("kCGPDFContextSubject");
 const CFStringRef kCGPDFContextCreatePDFA = CFSTR("CGPDFContextCreatePDFA");
 const CFStringRef kCGPDFContextOutputIntent = CFSTR("kCGPDFContextOutputIntent");
