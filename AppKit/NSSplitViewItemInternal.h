@@ -6,13 +6,24 @@
 #import <AppKit/NSSplitViewItemAccessoryViewController.h>
 #import <AppKit/NSView.h>
 
+// NSView.m
+@interface NSView (NSSplitViewItemAccessorySizing)
+- (void) _subviewIntrinsicContentSizeDidChange: (NSView *) subview;
+@end
+
 // The wrapper of one view: the view is pinned to its four edges, and follows its frame.
 @interface NSSplitViewItemHostView : NSView {
     NSSplitViewItem *_item;
     NSView *_content;
     NSLayoutConstraint *_topPin;
     NSLayoutConstraint *_bottomPin;
+    id _accessory; // the accessory view controller, not retained; nil for the wrapper of an item's view
+    BOOL _bottomReleased;
+    BOOL _measuring;
 }
+- (void) setAccessory: (id) accessory;
+// NO lets go of the bottom edge, so that a view with a required height fits a wrapper of height 0.
+- (void) setBottomPinned: (BOOL) pinned;
 - (void) setItem: (NSSplitViewItem *) item; // not retained
 - (void) hostView: (NSView *) view;
 - (NSView *) hostedView;
@@ -25,6 +36,7 @@ API_AVAILABLE(macos(26.0))
 - (void) _removeAccessory: (NSSplitViewItemAccessoryViewController *) accessory;
 - (void) _tileAccessories;
 - (void) _releaseAccessories;
+- (BOOL) _measureAccessories; // YES when the height of one changed
 @end
 
 API_AVAILABLE(macos(26.0))
@@ -34,4 +46,5 @@ API_AVAILABLE(macos(26.0))
 - (NSSplitViewItem *) _splitViewItem;
 - (NSView *) _containerView;
 - (CGFloat) _accessoryHeight;
+- (BOOL) _measure; // YES when the height changed
 @end

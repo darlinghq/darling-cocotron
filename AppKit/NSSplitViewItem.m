@@ -85,12 +85,42 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
     return [_content superview] == self ? _content : nil;
 }
 
+- (void) setAccessory: (id) accessory {
+    _accessory = accessory;
+}
+
+- (void) setBottomPinned: (BOOL) pinned {
+    if (_bottomPin == nil || pinned != _bottomReleased)
+        return;
+    _bottomReleased = !pinned;
+    if (pinned)
+        [self addConstraint: _bottomPin];
+    else
+        [self removeConstraint: _bottomPin];
+}
+
+// Sent up from a view in an accessory whose intrinsic size changed: the accessory may need another height.
+- (void) _subviewIntrinsicContentSizeDidChange: (NSView *) subview {
+    [super _subviewIntrinsicContentSizeDidChange: subview];
+
+    NSSplitViewItem *item = [_accessory _splitViewItem];
+
+    // measuring may update constraints, which may invalidate sizes again
+    if (item == nil || _measuring)
+        return;
+    _measuring = YES;
+    if ([_accessory _measure])
+        [item _tileAccessories];
+    _measuring = NO;
+}
+
 - (void) _forgetContent {
     [_content release];
     [_topPin release];
     [_bottomPin release];
     _content = nil;
     _topPin = _bottomPin = nil;
+    _bottomReleased = NO;
 }
 
 - (void) hostView: (NSView *) view {
@@ -124,7 +154,11 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
 
     [container setAutoresizingMask: mask];
     [container setHidden: [accessory isHidden]];
+    if ([accessory isHidden])
+        [(NSSplitViewItemHostView *) container setBottomPinned: NO];
     [container setFrame: frame];
+    if (![accessory isHidden])
+        [(NSSplitViewItemHostView *) container setBottomPinned: YES];
     if ([container superview] != self)
         [self addSubview: container];
 }
@@ -153,8 +187,14 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
         [_topPin setConstant: top];
     if ([_bottomPin constant] != -bottom)
         [_bottomPin setConstant: -bottom];
-    [[self hostedView] setFrame: NSMakeRect(NSMinX(bounds), NSMinY(bounds) + bottom, NSWidth(bounds),
-                                            MAX(0, NSHeight(bounds) - top - bottom))];
+    CGFloat height = MAX(0, NSHeight(bounds) - top - bottom);
+
+    // A view that lost its bottom pin keeps its height, at the top.
+    if (_bottomReleased) {
+        height = NSHeight([[self hostedView] frame]);
+        bottom = NSHeight(bounds) - height;
+    }
+    [[self hostedView] setFrame: NSMakeRect(NSMinX(bounds), NSMinY(bounds) + bottom, NSWidth(bounds), height)];
 }
 
 // A frame-based layout of the split view sets the frame of the wrapper without a layout pass: the views in it follow.
@@ -435,7 +475,9 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
     NS_EXTRA(NSSplitViewItem, self)->_hostView = nil;
 }
 
+// Not part of -tile: measuring a constraint based view is not for the middle of a layout pass.
 - (void) _tileAccessories {
+    [self _measureAccessories];
     [(NSSplitViewItemHostView *) NS_EXTRA(NSSplitViewItem, self)->_hostView tile];
 }
 
@@ -446,6 +488,15 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
     if (*list == nil)
         *list = [[NSMutableArray alloc] init];
     return *list;
+}
+
+- (BOOL) _measureAccessories {
+    BOOL changed = NO;
+
+    for (int top = 0; top < 2; top++)
+        for (NSSplitViewItemAccessoryViewController *accessory in [self _listAtTop: top])
+            changed |= [accessory _measure];
+    return changed;
 }
 
 - (NSArray *) _accessoriesAtTop: (BOOL) top {
@@ -481,6 +532,7 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
         [NSException raise: NSRangeException format: @"accessory index %ld out of bounds", (long) index];
 
     [[accessory retain] autorelease];
+    [accessory view]; // loading may raise: before the accessory leaves where it is
     [[accessory _splitViewItem] _removeAccessory: accessory];
     [list insertObject: accessory atIndex: index];
     [accessory _attachToItem: self];
@@ -496,10 +548,20 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
 }
 
 - (void) _setAccessories: (NSArray *) accessories top: (BOOL) top {
-    accessories = [[accessories copy] autorelease];
+    NSMutableArray *wanted = [NSMutableArray array];
+
+    // What can raise comes first, so that the old list survives it. GUESS: a controller listed twice is taken once.
+    for (NSSplitViewItemAccessoryViewController *accessory in accessories) {
+        if (![accessory isKindOfClass: [NSSplitViewItemAccessoryViewController class]])
+            [NSException raise: NSInvalidArgumentException format: @"-[%@ %@] %@ is not an accessory", [self class],
+                                NSStringFromSelector(_cmd), accessory];
+        [accessory view];
+        if ([wanted indexOfObjectIdenticalTo: accessory] == NSNotFound)
+            [wanted addObject: accessory];
+    }
     while ([[self _listAtTop: top] count] > 0)
         [self _removeAccessory: [[self _listAtTop: top] lastObject]];
-    for (NSSplitViewItemAccessoryViewController *accessory in accessories)
+    for (NSSplitViewItemAccessoryViewController *accessory in wanted)
         [self _insertAccessory: accessory atIndex: [[self _listAtTop: top] count] top: top];
 }
 

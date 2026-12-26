@@ -51,33 +51,53 @@
     return _accessoryHeight;
 }
 
-// GUESS: the height is the fitting height of a view laid out by constraints, else the height of its frame, read when it
-// is attached; a later change of it is not followed.
 - (void) _attachToItem: (NSSplitViewItem *) item {
     NSView *view = [self view];
 
     _splitViewItem = item;
     _viewTranslatedMask = [view translatesAutoresizingMaskIntoConstraints];
-    _accessoryHeight = _viewTranslatedMask ? 0 : [view fittingSize].height;
-    if (_accessoryHeight <= 0)
-        _accessoryHeight = NSHeight([view frame]);
-    _containerView = [[NSSplitViewItemHostView alloc]
-            initWithFrame: NSMakeRect(0, 0, NSWidth([view frame]), _accessoryHeight)];
+    _viewSize = [view frame].size;
+    _accessoryHeight = 0;
+    _containerView = [[NSSplitViewItemHostView alloc] initWithFrame: NSMakeRect(0, 0, _viewSize.width, _viewSize.height)];
     [(NSSplitViewItemHostView *) _containerView hostView: view];
+    [(NSSplitViewItemHostView *) _containerView setAccessory: self];
+    [self _measure];
+}
+
+// GUESS: a view with constraints (or laid out by them, or without a frame) is as high as its fitting size; any other, and
+// one whose fitting size is 0, as high as the frame it came with.
+- (BOOL) _measure {
+    NSView *view = [(NSSplitViewItemHostView *) _containerView hostedView];
+    CGFloat height = _viewSize.height;
+
+    if (view != nil && (!_viewTranslatedMask || [[view constraints] count] > 0 || height <= 0)) {
+        CGFloat fitting = [view fittingSize].height;
+
+        if (fitting > 0)
+            height = fitting;
+    }
+    if (height == _accessoryHeight)
+        return NO;
+    _accessoryHeight = height;
+    return YES;
 }
 
 - (void) _detach {
     NSView *view = [(NSSplitViewItemHostView *) _containerView hostedView];
 
     _splitViewItem = nil;
+    [(NSSplitViewItemHostView *) _containerView setAccessory: nil];
     [(NSSplitViewItemHostView *) _containerView hostView: nil];
     [view setTranslatesAutoresizingMaskIntoConstraints: _viewTranslatedMask];
+    [view setFrameSize: _viewSize];
     [_containerView removeFromSuperview];
     [_containerView release];
     _containerView = nil;
 }
 
 // The documentation of the remove methods of NSSplitViewItem names this as the other way to remove an accessory.
+// GUESS: that is all it does here, the accessory is not a child of another view controller, although the note suggests
+// that it is one on macOS. A child of a split view controller would become a split view item.
 - (void) removeFromParentViewController {
     [[self retain] autorelease];
     [_splitViewItem _removeAccessory: self];
