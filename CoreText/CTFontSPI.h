@@ -269,6 +269,8 @@ CORETEXT_EXPORT CFStringRef CTCopySampleStringForLanguage(CFStringRef language, 
 CORETEXT_EXPORT CFStringRef CTFontCopySampleStringWithLanguages(CTFontRef font, int kind, CFArrayRef languages, CFStringRef *actualLanguage);
 CORETEXT_EXPORT CFArrayRef CTFontCopySampleLettersWithLanguages(CTFontRef font, int kind, CFArrayRef languages);
 CORETEXT_EXPORT CFArrayRef CTFontDescriptorCopyDownloadableFontAttributesForRequests(CFArrayRef requests);
+// nameID: the ID in the font's name table (1 family, 2 style, 4 full name, ...)
+CORETEXT_EXPORT CFStringRef CTFontCopyLocalizedNameByIDWithLanguages(CTFontRef font, CFIndex nameID, CFArrayRef languages, CFStringRef *actualLanguage);
 CORETEXT_EXPORT CFStringRef CTFontCopyTallestTextStyleLanguageForString(CFStringRef string);
 CORETEXT_EXPORT bool CTFontGetLanguageAwareOutsets(CTFontRef font, CGFloat *left, CGFloat *top, CGFloat *right, CGFloat *bottom);
 CORETEXT_EXPORT bool CTFontGetClippingMetrics(CTFontRef font, CGFloat *ascent, CGFloat *descent);

@@ -39,7 +39,6 @@ set(CoreText_sources
 	KTFont_FT.m
 	constants.c
 	CTFontSampleString.m
-	CTFontNameSPI.c
 	CTNotImplemented.c
 	CTUnimplemented.c
 )
