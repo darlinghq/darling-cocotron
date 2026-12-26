@@ -337,7 +337,7 @@ int main(void) {
             {makeImageWithSpace(2, 2, 32, 128, 32, rgb, kCGBitmapFloatComponents | kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Little, floatPx, sizeof(floatPx)), 2, 2, "float components"},
             {makeImageWithSpace(2, 2, 4, 16, 4, rgb, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big, u16Px, sizeof(u16Px)), 2, 2, "4bpc/16bpp RGB4444"},
             {makeImageWithSpace(2, 2, 8, 8, 2, gray, kCGImageAlphaNone, grayPx, sizeof(grayPx)), 2, 2, "8bpp gray"},
-            {makeImageWithSpace(2, 2, 8, 32, 8, cmyk, kCGBitmapByteOrder32Big | kCGImageAlphaNoneSkipLast, cmykPx, sizeof(cmykPx)), 2, 2, "32bpp CMYK"},
+            {makeImageWithSpace(2, 2, 8, 32, 8, cmyk, kCGBitmapByteOrder32Big | kCGImageAlphaNone, cmykPx, sizeof(cmykPx)), 2, 2, "32bpp CMYK"},
             {makeImageWithSpace(2, 2, 8, 32, 8, rgb, kCGBitmapByteOrder16Little | kCGImageAlphaPremultipliedLast, badFmtPx, sizeof(badFmtPx)), 2, 2, "16Little byteOrder on 32bpp"},
             {makeImageWithSpace(2, 2, 8, 32, 8, rgb, kCGImagePixelFormatRGB101010 | kCGImageAlphaPremultipliedLast, badFmtPx, sizeof(badFmtPx)), 2, 2, "non-packed pixel format"},
         };

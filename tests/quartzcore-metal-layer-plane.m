@@ -21,6 +21,9 @@
  * Needs a display (X11 or Wayland) and a Metal device (any Vulkan driver, e.g.
  * lavapipe). Prints SKIP and exits 0 without a device.
  */
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
 #import <AppKit/AppKit.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
@@ -68,6 +71,59 @@ static BOOL presentRed(CAMetalLayer *layer)
 	return YES;
 }
 
+// Whether the compositor takes no GPU buffers (no zwp_linux_dmabuf_v1 global, as a headless sway with a software
+// renderer): some Vulkan drivers cannot present to it at all, and then no layer gets a plane.
+static BOOL compositorLacksDMABuf(void)
+{
+	const char *runtime = getenv("XDG_RUNTIME_DIR"), *name = getenv("WAYLAND_DISPLAY");
+	const char *backend = getenv("DARLING_APPKIT_BACKEND");
+	if (name == NULL || (backend != NULL ? strcmp(backend, "wayland") != 0 : getenv("DISPLAY") != NULL))
+		return NO;
+	struct sockaddr_un address = { .sun_family = AF_UNIX };
+	const char *directory = name[0] == '/' ? "" : runtime != NULL ? runtime : "";
+	// Host paths, from inside the guest.
+	snprintf(address.sun_path, sizeof(address.sun_path), "/Volumes/SystemRoot%s%s%s",
+	         directory, name[0] == '/' ? "" : "/", name);
+	int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+	if (connect(fd, (struct sockaddr *) &address, sizeof(address)) != 0) {
+		close(fd);
+		return NO;
+	}
+	// wl_display.get_registry(2), then wl_display.sync(3), whose callback ends the list of globals.
+	uint32_t requests[6] = { 1, 12 << 16 | 1, 2, 1, 12 << 16 | 0, 3 };
+	BOOL done = NO, found = NO;
+	char buffer[16384];
+	size_t filled = 0;
+	if (write(fd, requests, sizeof(requests)) != sizeof(requests))
+		done = found = YES;
+	while (!done) {
+		ssize_t count = read(fd, buffer + filled, sizeof(buffer) - filled);
+		if (count <= 0) {
+			found = YES;
+			break;
+		}
+		filled += (size_t) count;
+		size_t offset = 0;
+		while (filled - offset >= 8) {
+			uint32_t header[2];
+			memcpy(header, buffer + offset, 8);
+			size_t size = header[1] >> 16;
+			if (size < 8 || size > filled - offset)
+				break;
+			if (header[0] == 3)
+				done = YES;
+			// wl_registry.global: name, interface string (length, bytes), version.
+			if (header[0] == 2 && (header[1] & 0xffff) == 0 && size > 16 &&
+			    strncmp(buffer + offset + 16, "zwp_linux_dmabuf_v1", size - 16) == 0)
+				found = YES;
+			offset += size;
+		}
+		memmove(buffer, buffer + offset, filled -= offset);
+	}
+	close(fd);
+	return !found;
+}
+
 static BOOL onPlane(CAMetalLayer *layer)
 {
 	SEL sel = @selector(presentsThroughSwapchain);
@@ -93,6 +149,11 @@ static void step(const char *name, CAMetalLayer *layer, BOOL covered, BOOL force
 
 	BOOL plane = onPlane(layer);
 	BOOL expected = !covered && !forcedGL;
+	// The first step shows whether this driver presents to this compositor at all.
+	if (expected && !plane && strcmp(name, "uncovered") == 0 && compositorLacksDMABuf()) {
+		printf("SKIP: the Vulkan driver does not present to a compositor without linux-dmabuf\n");
+		exit(0);
+	}
 	printf("%s %s: path %s (expected %s)\n", plane == expected ? "PASS" : "FAIL", name,
 	       plane ? "plane" : "composited", expected ? "plane" : "composited");
 	if (plane != expected)
