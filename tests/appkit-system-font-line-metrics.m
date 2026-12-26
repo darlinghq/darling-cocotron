@@ -105,7 +105,7 @@ static void checkDerived(const char *what, NSFont *font, CGFloat size) {
 }
 
 // QUIRK: one line of a string in the system font, or of a text cell, is round(ascender) high plus the descender
-// rounded up up to 21 points and to the nearest point above (macOS 27.3; up to 16 points on 10.14.4, so the sizes
+// rounded up up to 21 points and to the nearest point above (macOS 26.7.3 and 27.3; up to 16 points on 10.14.4, so the sizes
 // between are only checked on newer releases). NSLayoutManager's line height rounds both to the nearest point.
 static void test_quirk_string_line_height(BOOL newer) {
     NSLayoutManager *manager = [[[NSLayoutManager alloc] init] autorelease];

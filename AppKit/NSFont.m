@@ -1123,7 +1123,7 @@ static const CGFloat NSFontDefaultScreenIntegerAdvancementsLimit = 16;
 // QUIRK: up to 21 points the descent is rounded up, above that to the nearest point, like the ascent. So one line of
 // the system font is 14 points high at 11 points, where -defaultLineHeightForFont: is 13. Not documented. Evidence:
 // black-box observation of -[NSString sizeWithAttributes:], boundingRect, -[NSTextFieldCell cellSize] and UILabel on
-// macOS 27.3, 4 to 50 points in 0.25 point steps (tier 2). On macOS 10.14.4 the same was seen up to 16 points, and
+// macOS 26.7.3 and 27.3, 4 to 50 points in 0.25 point steps (tier 2). On macOS 10.14.4 the same was seen up to 16 points, and
 // rounding to the nearest point from 16.25; the two differ at 16.25 to 16.5 and 19 to 21 points. It was seen with the
 // system font only: Times and Menlo round to the nearest point at every size.
 // Test: appkit-system-font-line-metrics.m (test_quirk_string_line_height)
