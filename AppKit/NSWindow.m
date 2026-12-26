@@ -3674,6 +3674,22 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     return NS_EXTRA(NSWindow, self)->_viewsNeedDisplay;
 }
 
+- (void) _scheduleDisplayAllWindowsIfNeeded {
+    // Be sure we don't accumulate unneeded perform operations.
+    NSRunLoop *runLoop = [NSRunLoop currentRunLoop];
+    [runLoop cancelPerformSelector: @selector(_displayAllWindowsIfNeeded)
+                            target: NSApp
+                          argument: nil];
+    [runLoop performSelector: @selector(_displayAllWindowsIfNeeded)
+                      target: NSApp
+                    argument: nil
+                       order: 0
+                       modes: [NSArray arrayWithObjects:
+                           NSDefaultRunLoopMode, NSModalPanelRunLoopMode,
+                           NSEventTrackingRunLoopMode, nil
+                       ]];
+}
+
 - (void) setViewsNeedDisplay: (BOOL) viewsNeedDisplay {
     if (viewsNeedDisplay && !NS_EXTRA(NSWindow, self)->_inDisplayCycle)
         NS_EXTRA(NSWindow, self)->_requestedOutsideCycle = YES;
@@ -3693,19 +3709,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     // performOnMainThread, so we do the callout here too. There is probably a
     // better way to do this.
 
-    // Be sure we don't accumulate unneeded perform operations.
-    NSRunLoop *runLoop = [NSRunLoop currentRunLoop];
-    [runLoop cancelPerformSelector: @selector(_displayAllWindowsIfNeeded)
-                            target: NSApp
-                          argument: nil];
-    [runLoop performSelector: @selector(_displayAllWindowsIfNeeded)
-                      target: NSApp
-                    argument: nil
-                       order: 0
-                       modes: [NSArray arrayWithObjects:
-                           NSDefaultRunLoopMode, NSModalPanelRunLoopMode,
-                           NSEventTrackingRunLoopMode, nil
-                       ]];
+    [self _scheduleDisplayAllWindowsIfNeeded];
     NS_EXTRA(NSWindow, self)->_viewsNeedDisplay = viewsNeedDisplay;
 }
 
@@ -3828,10 +3832,11 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 }
 
 // A display cycle of the window: the constraints and the layout of a window on screen are brought up to date before
-// it draws, so the views it draws have their frames. Ordering a window in draws it at once, and with the same cycle:
-// a view whose needsLayout was set before then is laid out without another event or display request.
+// it draws, so the views it draws have their frames. Ordering a window in schedules a display cycle on the run loop,
+// as on macOS 26.7.3 (does not draw or lay out synchronously inside -orderWindow:relativeTo:).
 // Goes through -layoutIfNeeded so overrides and swizzles run in the cycle, as on macOS 26.1 (Mac probe X39).
-// Tests: tests/appkit-collection-view-scroll-position-none.m, tests/appkit-window-layout-if-needed.m
+// Tests: tests/appkit-collection-view-scroll-position-none.m, tests/appkit-window-layout-if-needed.m,
+//        tests/appkit-window-order-deferred-display.m
 - (void) _layoutAndDisplayIfNeeded {
     // Runs for a window that asked for a cycle (NSApplication calls this for every window at each wakeup); an app's own
     // setViewsNeedDisplay:NO means no cycle, layout included. The flag is cleared before the cycle so a request made during
@@ -4283,12 +4288,11 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         appearance = [self _willChangeViewAppearanceForVisible: YES];
         NS_EXTRA(NSWindow, self)->_isVisible = YES;
         [[self _platformWindow] placeAboveWindow: relativeTo];
-        /* In some instances when a COMMAND is issued from a menu item to bring
-           a window front, the window is not displayed right (black,
-           incomplete). This may be the right place to do this, maybe not,
-           further investigation is required.
-        */
-        [self _layoutAndDisplayIfNeeded];
+        if ([self viewsNeedDisplay]) {
+            if (!NS_EXTRA(NSWindow, self)->_inDisplayCycle)
+                NS_EXTRA(NSWindow, self)->_requestedOutsideCycle = YES;
+            [self _scheduleDisplayAllWindowsIfNeeded];
+        }
         // This is here since it would seem that doing this any earlier will not
         // work.
         if (![self isKindOfClass: [NSPanel class]] &&
@@ -4310,12 +4314,11 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         appearance = [self _willChangeViewAppearanceForVisible: YES];
         NS_EXTRA(NSWindow, self)->_isVisible = YES;
         [[self _platformWindow] placeBelowWindow: relativeTo];
-        /* In some instances when a COMMAND is issued from a menu item to bring
-           a window front, the window is not displayed right (black,
-           incomplete). This may be the right place to do this, maybe not,
-           further investigation is required.
-        */
-        [self _layoutAndDisplayIfNeeded];
+        if ([self viewsNeedDisplay]) {
+            if (!NS_EXTRA(NSWindow, self)->_inDisplayCycle)
+                NS_EXTRA(NSWindow, self)->_requestedOutsideCycle = YES;
+            [self _scheduleDisplayAllWindowsIfNeeded];
+        }
         // This is here since it would seem that doing this any earlier will not
         // work.
         if (![self isKindOfClass: [NSPanel class]] &&
