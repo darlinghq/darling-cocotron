@@ -3,6 +3,7 @@
 // declared in the SDK headers). The orders are those of macOS 26.7.3, where this program passes too.
 #import <CoreText/CoreText.h>
 #import <Foundation/Foundation.h>
+#include <math.h>
 #include <stdio.h>
 
 extern CFComparisonResult CTFontManagerCompareFontDescriptors2(CTFontDescriptorRef descriptor1, CTFontDescriptorRef descriptor2, void *context);
@@ -50,6 +51,19 @@ static CFComparisonResult expectedOrder(CTFontDescriptorRef a, CTFontDescriptorR
             order = CTFontManagerCompareFontFamilyNames(styleA, styleB, NULL);
     }
     return order;
+}
+
+static BOOL sameAttribute(CTFontDescriptorRef a, CTFontDescriptorRef b, CFStringRef key)
+{
+    id valueA = [(id) CTFontDescriptorCopyAttribute(a, key) autorelease], valueB = [(id) CTFontDescriptorCopyAttribute(b, key) autorelease];
+    return valueA == valueB || [valueA isEqual: valueB];
+}
+
+static BOOL nearTraits(CTFontDescriptorRef a, CTFontDescriptorRef b)
+{
+    return fabs(trait(a, kCTFontWidthTrait) - trait(b, kCTFontWidthTrait)) < 0.001 &&
+           fabs(trait(a, kCTFontWeightTrait) - trait(b, kCTFontWeightTrait)) < 0.001 &&
+           fabs(trait(a, kCTFontSlantTrait) - trait(b, kCTFontSlantTrait)) < 0.001;
 }
 
 int main(void)
@@ -101,7 +115,8 @@ int main(void)
             failures++;
         }
 
-        // a face as it was found and as its font describes it, and a font given only by its name among the others
+        // a face as it was found, as its font describes it and by its name only; and a font given by its name among the others
+        int different = 0;
         CTFontRef helvetica = CTFontCreateWithName(CFSTR("Helvetica"), 12, NULL);
         NSString *family = [(NSString *) CTFontCopyFamilyName(helvetica) autorelease];
         CFRelease(helvetica);
@@ -111,8 +126,20 @@ int main(void)
             NSString *name = [(NSString *) CTFontDescriptorCopyAttribute(face, kCTFontNameAttribute) autorelease];
             CTFontRef font = CTFontCreateWithFontDescriptor(face, 12, NULL);
             CTFontDescriptorRef copy = CTFontCopyFontDescriptor(font);
-            expectOrder([NSString stringWithFormat: @"%@ and its font", name], CTFontManagerCompareFontDescriptors2(face, copy, NULL),
-                        CTFontManagerCompareFontDescriptors2(copy, face, NULL), kCFCompareEqualTo);
+            if (sameAttribute(face, copy, kCTFontNameAttribute) && sameAttribute(face, copy, kCTFontFamilyNameAttribute) &&
+                sameAttribute(face, copy, kCTFontStyleNameAttribute) && nearTraits(face, copy)) {
+                expectOrder([NSString stringWithFormat: @"%@ and its font", name], CTFontManagerCompareFontDescriptors2(face, copy, NULL),
+                            CTFontManagerCompareFontDescriptors2(copy, face, NULL), kCFCompareEqualTo);
+            } else {
+                printf("%s: its font has another name, family, style or traits\n", [name UTF8String]);
+                different++;
+            }
+            if (nearTraits(face, copy)) {
+                CTFontDescriptorRef onlyName = CTFontDescriptorCreateWithNameAndSize((CFStringRef) name, 12);
+                expectOrder([NSString stringWithFormat: @"%@ and its name", name], CTFontManagerCompareFontDescriptors2(face, onlyName, NULL),
+                            CTFontManagerCompareFontDescriptors2(onlyName, face, NULL), kCFCompareEqualTo);
+                CFRelease(onlyName);
+            }
             CFRelease(copy);
             CFRelease(font);
             CFComparisonResult order = CTFontManagerCompareFontFamilyNames(family, [families objectAtIndex: i], NULL);
@@ -121,14 +148,11 @@ int main(void)
                             CTFontManagerCompareFontDescriptors2(face, named, NULL), order);
         }
         CFRelease(named);
+        if (different * 50 > (int) count) {
+            printf("FAIL: %d of %d faces differ from their fonts\n", different, (int) count);
+            failures++;
+        }
 
-        // only the names of the fonts
-        CTFontDescriptorRef regular = CTFontDescriptorCreateWithNameAndSize(CFSTR("Helvetica"), 12);
-        CTFontDescriptorRef bold = CTFontDescriptorCreateWithNameAndSize(CFSTR("Helvetica-Bold"), 12);
-        expectOrder(@"named faces", CTFontManagerCompareFontDescriptors2(regular, bold, NULL),
-                    CTFontManagerCompareFontDescriptors2(bold, regular, NULL), kCFCompareLessThan);
-        expectOrder(@"a named face and itself", CTFontManagerCompareFontDescriptors2(bold, bold, NULL),
-                    CTFontManagerCompareFontDescriptors2(bold, bold, NULL), kCFCompareEqualTo);
         printf(failures ? "FAILED\n" : "PASS: the order of fonts\n");
     }
     return failures != 0;

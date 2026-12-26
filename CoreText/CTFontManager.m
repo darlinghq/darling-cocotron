@@ -496,7 +496,7 @@ typedef struct {
     double width, weight, slant;
 } FaceOrder;
 
-// A descriptor that only names a font has no family, style or traits here, unlike on macOS; those of the font count then.
+// A descriptor that only names a font can lack family, style and traits here, unlike on macOS; those of the font fill in.
 static FaceOrder orderOfFace(CTFontDescriptorRef descriptor)
 {
     NSString *family = [(NSString *) CTFontDescriptorCopyAttribute(descriptor, kCTFontFamilyNameAttribute) autorelease];
@@ -505,9 +505,12 @@ static FaceOrder orderOfFace(CTFontDescriptorRef descriptor)
     if (descriptor != NULL && (family == nil || style == nil || traits == nil)) {
         CTFontRef font = CTFontCreateWithFontDescriptor(descriptor, 0, NULL);
         if (font != NULL) {
-            family = [(NSString *) CTFontCopyFamilyName(font) autorelease];
-            style = [(NSString *) CTFontCopyName(font, kCTFontStyleNameKey) autorelease];
-            traits = [(NSDictionary *) CTFontCopyTraits(font) autorelease];
+            if (family == nil)
+                family = [(NSString *) CTFontCopyFamilyName(font) autorelease];
+            if (style == nil)
+                style = [(NSString *) CTFontCopyName(font, kCTFontStyleNameKey) autorelease];
+            if (traits == nil)
+                traits = [(NSDictionary *) CTFontCopyTraits(font) autorelease];
             CFRelease(font);
         }
     }

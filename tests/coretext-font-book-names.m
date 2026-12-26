@@ -54,7 +54,8 @@ static CTFontRef createFont(const struct Name *names, int count)
     NSMutableData *header = [NSMutableData data], *body = [NSMutableData data];
     int tables = (int) [tags count], power = 1, shift = 0;
     while (power * 2 <= tables) { power *= 2; shift++; }
-    append(header, 0x00010000, 4);
+    BOOL compact = [(NSData *) CTFontCopyTable(source, kCTFontTableCFF, kCTFontTableOptionNoOptions) autorelease] != nil;
+    append(header, compact ? 'OTTO' : 0x00010000, 4);
     append(header, tables, 2);
     append(header, power * 16, 2);
     append(header, shift, 2);
