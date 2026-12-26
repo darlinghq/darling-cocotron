@@ -40,13 +40,43 @@ typedef struct {
 - (BOOL) isActive { return YES; }
 @end
 
-// x and y in pixels from the top left corner of the render; the gray is that of the unpremultiplied colour
+// x and y in points from the top left corner of the 160x22 render; averages the backing-pixel block covering [x, x+1) x [y, y+1).
 static Px px(NSBitmapImageRep *rep, int x, int y) {
-    NSColor *c = [[rep colorAtX: x y: y] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+    NSInteger pw = [rep pixelsWide], ph = [rep pixelsHigh];
+    if (pw <= 0 || ph <= 0) {
+        Px empty = { -1, -1 };
+        return empty;
+    }
+    double sx = (double) pw / 160.0, sy = (double) ph / 22.0;
+    NSInteger x0 = (NSInteger) floor(x * sx), x1 = (NSInteger) floor((x + 1) * sx);
+    NSInteger y0 = (NSInteger) floor(y * sy), y1 = (NSInteger) floor((y + 1) * sy);
+    if (x0 < 0) x0 = 0;
+    if (x0 >= pw) x0 = pw - 1;
+    if (x1 <= x0) x1 = x0 + 1;
+    if (x1 > pw) x1 = pw;
+    if (y0 < 0) y0 = 0;
+    if (y0 >= ph) y0 = ph - 1;
+    if (y1 <= y0) y1 = y0 + 1;
+    if (y1 > ph) y1 = ph;
+    double gray = 0, alpha = 0;
+    NSInteger n = 0;
+    for (NSInteger py = y0; py < y1; py++) {
+        for (NSInteger pxx = x0; pxx < x1; pxx++) {
+            NSColor *c = [[rep colorAtX: pxx y: py] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+            if (c == nil)
+                continue;
+            gray += [c redComponent];
+            alpha += [c alphaComponent];
+            n++;
+        }
+    }
+    if (n == 0) {
+        Px empty = { -1, -1 };
+        return empty;
+    }
     Px p;
-
-    p.gray = (int) lround([c redComponent] * 255);
-    p.alpha = (int) lround([c alphaComponent] * 255);
+    p.gray = (int) lround((gray / n) * 255);
+    p.alpha = (int) lround((alpha / n) * 255);
     return p;
 }
 

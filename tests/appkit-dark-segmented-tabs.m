@@ -45,17 +45,56 @@ static int failures, checks;
 
 static NSWindow *aquaActive, *darkActive, *darkInactive;
 
-static double luma(NSBitmapImageRep *rep, int x, int y) {
-    NSColor *c = [[rep colorAtX: x y: y] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+static void samplePoint(NSBitmapImageRep *rep, int x, int y, double *rOut, double *gOut, double *bOut) {
+    NSSize sz = [rep size];
+    NSInteger pw = [rep pixelsWide], ph = [rep pixelsHigh];
+    if (pw <= 0 || ph <= 0) {
+        *rOut = *gOut = *bOut = 0;
+        return;
+    }
+    double sx = sz.width > 0 ? (double) pw / sz.width : 1.0;
+    double sy = sz.height > 0 ? (double) ph / sz.height : 1.0;
+    NSInteger x0 = (NSInteger) floor(x * sx), x1 = (NSInteger) floor((x + 1) * sx);
+    NSInteger y0 = (NSInteger) floor(y * sy), y1 = (NSInteger) floor((y + 1) * sy);
+    if (x0 < 0) x0 = 0;
+    if (x0 >= pw) x0 = pw - 1;
+    if (x1 <= x0) x1 = x0 + 1;
+    if (x1 > pw) x1 = pw;
+    if (y0 < 0) y0 = 0;
+    if (y0 >= ph) y0 = ph - 1;
+    if (y1 <= y0) y1 = y0 + 1;
+    if (y1 > ph) y1 = ph;
+    double r = 0, g = 0, b = 0;
+    NSInteger n = 0;
+    for (NSInteger py = y0; py < y1; py++) {
+        for (NSInteger px = x0; px < x1; px++) {
+            NSColor *c = [[rep colorAtX: px y: py] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+            if (c == nil)
+                continue;
+            r += [c redComponent];
+            g += [c greenComponent];
+            b += [c blueComponent];
+            n++;
+        }
+    }
+    if (n == 0) {
+        *rOut = *gOut = *bOut = 0;
+        return;
+    }
+    *rOut = r / n;
+    *gOut = g / n;
+    *bOut = b / n;
+}
 
-    return 0.299 * [c redComponent] + 0.587 * [c greenComponent] + 0.114 * [c blueComponent];
+static double luma(NSBitmapImageRep *rep, int x, int y) {
+    double r, g, b;
+    samplePoint(rep, x, y, &r, &g, &b);
+    return 0.299 * r + 0.587 * g + 0.114 * b;
 }
 
 static void rgb(NSBitmapImageRep *rep, int x, int y, double *r, double *b) {
-    NSColor *c = [[rep colorAtX: x y: y] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
-
-    *r = [c redComponent];
-    *b = [c blueComponent];
+    double g;
+    samplePoint(rep, x, y, r, &g, b);
 }
 
 // renders view over the backdrop; the view sits at (8, 8) of a 16 point larger backdrop
@@ -70,6 +109,7 @@ static NSBitmapImageRep *render(NSWindow *window, NSView *view) {
     [[window contentView] addSubview: box];
     [box displayIfNeeded];
     NSBitmapImageRep *rep = [box bitmapImageRepForCachingDisplayInRect: [box bounds]];
+    [rep setSize: [box bounds].size];
     [box cacheDisplayInRect: [box bounds] toBitmapImageRep: rep];
     [view removeFromSuperview];
     return rep;
