@@ -47,6 +47,8 @@ typedef struct O2FreeTypeGlyphCache O2FreeTypeGlyphCache;
     O2Glyph _asciiGlyphs[128];
     int _asciiGlyphsReady;
     BOOL _hasKerning;
+    // How far up, in ems, the glyphs of a stand-in of the system font are drawn; negative until asked for.
+    O2Float _glyphRaise;
 }
 
 - (instancetype) initWithFace: (FT_Face) face;

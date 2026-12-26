@@ -1566,6 +1566,7 @@ static NSString *resolveFontFile(Class cls, NSString *name, int *faceIndex) {
     _face = face;
     _platformType = O2FontPlatformTypeFreeType;
     _glyphCache = NULL;
+    _glyphRaise = -1;
 
     int i, numberOfCharMaps = face->num_charmaps;
     BOOL hasUnicode = FALSE;
@@ -2514,6 +2515,29 @@ static BOOL glyphCacheInsert(O2FreeTypeGlyphCache **cachePtr,
     }
 }
 
+/* A line of the system font ends 432/2048 em below the baseline, and a face that stands in for it keeps its own
+ * glyphs, whose descenders may reach further: a view that clips to its line, as UILabel does, then cuts the ends
+ * off g, p and y. The drawn glyphs of such a face are raised by what its p reaches below the line (0.03 em for
+ * Noto Sans, nothing for DejaVu Sans). Only the pixels move: advances, outlines and the metrics reported for the
+ * font stay as they are. Returns ems. */
+static O2Float o2FreeTypeGlyphRaiseLocked(O2Font_freetype *self) {
+    if (self->_glyphRaise < 0) {
+        self->_glyphRaise = 0;
+        FT_Face face = self->_face;
+        FT_UInt p = FT_Get_Char_Index(face, 'p');
+        if (O2FontUsesSystemLineMetrics(self) && FT_IS_SCALABLE(face) && p != 0 &&
+            FT_Load_Glyph(face, p, FT_LOAD_NO_SCALE) == 0) {
+            O2Float depth = (O2Float)(face->glyph->metrics.height - face->glyph->metrics.horiBearingY)
+                    / face->units_per_EM;
+            O2Float room = (O2Float) O2FontSystemDescent / O2FontSystemEm;
+            if (depth > room) {
+                self->_glyphRaise = depth - room;
+            }
+        }
+    }
+    return self->_glyphRaise;
+}
+
 NSUInteger O2FreeTypeSubpixelSteps(BOOL quantized) {
     // A quantized position is one of four offsets, as on macOS.
     return quantized ? 4 : 16;
@@ -2561,6 +2585,9 @@ O2FreeTypeCachedGlyph *O2FontFreeTypeRasterizeGlyphLocked(
         }
     }
 
+    // Before the size is set: finding it loads a glyph.
+    O2Float raise = o2FreeTypeGlyphRaiseLocked(self);
+
     if (FT_Set_Char_Size(self->_face, 0, (long) size64, 72.0, 72.0) != 0) {
         return nil;
     }
@@ -2571,6 +2598,12 @@ O2FreeTypeCachedGlyph *O2FontFreeTypeRasterizeGlyphLocked(
     };
     // The pen's fractional x as a 26.6 offset applied to the outline.
     FT_Vector delta = { (FT_Pos)(subpixelIndex * 64 / subpixelSteps), 0 };
+    if (raise > 0) {
+        // Up in the glyph's own space, whichever way the matrix turns it.
+        FT_Pos up = (FT_Pos) lround(raise * size64);
+        delta.x += FT_MulFix(up, ftMatrix.xy);
+        delta.y += FT_MulFix(up, ftMatrix.yy);
+    }
     FT_Set_Transform(self->_face, &ftMatrix, &delta);
 
     FT_Int32 loadFlags = O2FONT_GLYPH_LOAD_FLAGS |
