@@ -67,6 +67,18 @@ NS_EXTRA_SYNTHESIZE_RETAIN(NSMenuItem, badge, _badge, NSMenuItemBadge *, badge, 
     return nil;
 }
 
+// Private AppKit class method (encoding @16@0:8 on 64-bit). Exact returned item
+// and submenu properties await Mac probe X77; matches NSMenu.m's empty
+// standardImportFromDeviceMenuWithOptions: submenu.
++ (NSMenuItem *) standardImportFromDeviceMenuItem {
+    NSMenuItem *item = [[[self alloc] initWithTitle: @""
+                                             action: NULL
+                                      keyEquivalent: @""] autorelease];
+    [item setIdentifier: NSMenuItemImportFromDeviceIdentifier];
+    [item setSubmenu: [[[NSMenu alloc] initWithTitle: @""] autorelease]];
+    return item;
+}
+
 + (NSMenuItem *) separatorItem {
     NSMenuItem *item = [[self alloc] initWithTitle: @""
                                             action: NULL
