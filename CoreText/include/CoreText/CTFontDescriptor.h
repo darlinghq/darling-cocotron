@@ -25,6 +25,7 @@ CORETEXT_EXPORT const CFStringRef kCTFontOrientationAttribute;
 CORETEXT_EXPORT const CFStringRef kCTFontEnabledAttribute;
 CORETEXT_EXPORT const CFStringRef kCTFontFormatAttribute;
 CORETEXT_EXPORT const CFStringRef kCTFontRegistrationScopeAttribute;
+// CFNumber, a CTFontPriority
 CORETEXT_EXPORT const CFStringRef kCTFontPriorityAttribute;
 // Whether the font can be downloaded, and whether it has been
 CORETEXT_EXPORT const CFStringRef kCTFontDownloadableAttribute;
@@ -41,6 +42,17 @@ CORETEXT_EXPORT const CFStringRef kCTFontDescriptorMatchingTotalDownloadedSize;
 CF_IMPLICIT_BRIDGING_ENABLED
 
 typedef const struct CF_BRIDGED_TYPE(id) __CTFontDescriptor *CTFontDescriptorRef;
+
+// Where a font comes from: of fonts with the same name, the one with the higher priority is preferred.
+typedef uint32_t CTFontPriority;
+enum {
+  kCTFontPrioritySystem = 10000,
+  kCTFontPriorityNetwork = 20000,
+  kCTFontPriorityComputer = 30000,
+  kCTFontPriorityUser = 40000,
+  kCTFontPriorityDynamic = 50000,
+  kCTFontPriorityProcess = 60000,
+};
 
 typedef enum CTFontOrientation : uint32_t {
   kCTFontOrientationDefault = 0,
