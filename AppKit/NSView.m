@@ -603,8 +603,13 @@ typedef struct __VFlags {
     }
 }
 
+// The view a constraint item is, or belongs to.
+static id viewOfLayoutItem(id item) {
+    return [item isKindOfClass: [NSLayoutGuide class]] ? [(NSLayoutGuide *) item owningView] : item;
+}
+
 - (BOOL) _isDetachedLayoutItem: (id) item {
-    NSView *view = [item isKindOfClass: [NSLayoutGuide class]] ? [(NSLayoutGuide *) item owningView] : item;
+    NSView *view = viewOfLayoutItem(item);
 
     if (![view isKindOfClass: [NSView class]])
         return NO;
@@ -3022,7 +3027,7 @@ static char inputContextKey;
 
     for (NSView *ancestor = _superview; ancestor != nil; ancestor = [ancestor superview]) {
         for (NSLayoutConstraint *constraint in [ancestor constraints]) {
-            NSView *first = [constraint firstItem], *second = [constraint secondItem];
+            NSView *first = viewOfLayoutItem([constraint firstItem]), *second = viewOfLayoutItem([constraint secondItem]);
             if (([first isKindOfClass:[NSView class]] && [first isDescendantOf:self]) ||
                 ([second isKindOfClass:[NSView class]] && [second isDescendantOf:self]))
                 [constraint setActive:NO];
