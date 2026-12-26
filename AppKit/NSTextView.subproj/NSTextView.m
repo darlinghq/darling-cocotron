@@ -24,6 +24,7 @@
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSClipView.h>
 #import <AppKit/NSColor.h>
+#import <AppKit/NSSearchField.h>
 #import <AppKit/NSControl.h>
 #import <AppKit/NSController.h>
 #import <AppKit/NSCursor.h>
@@ -1421,10 +1422,11 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
     [self setSelectedRange: NSMakeRange(0, [[self string] length])];
 }
 
-- (void) _textDidEndWithMovement: (NSInteger) movement {
+// YES when editing ended (the delegate may refuse).
+- (BOOL) _textDidEndWithMovement: (NSInteger) movement {
     if ([NS_EXTRA(NSTextView, self)->_delegate respondsToSelector: @selector(textShouldEndEditing:)]) {
         if ([NS_EXTRA(NSTextView, self)->_delegate textShouldEndEditing: self] == NO) {
-            return;
+            return NO;
         }
     }
     [NS_EXTRA(NSTextView, self)->_insertionPointTimer invalidate];
@@ -1445,6 +1447,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
     [[NSNotificationCenter defaultCenter] postNotification: note];
 
     NS_EXTRA(NSTextView, self)->_didSendTextDidEndNotification = NO;
+    return YES;
 }
 
 - (void) insertTab: sender {
@@ -1482,7 +1485,23 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 
 - (void) insertNewline: sender {
     if (NS_EXTRA(NSTextView, self)->_isFieldEditor) {
-        [self _textDidEndWithMovement: NSReturnTextMovement];
+        // The field takes Return first (its action, validation, end-editing notification); once editing has
+        // ended, Return is also the window's default button. UNVERIFIED on a Mac: that the field's action runs
+        // before the default button (a Mac probe is filed). The action may close the window or end a sheet,
+        // which already answered Return, so the button is not clicked then.
+        // Only a field editor serving an NSTextField (not NSSearchField) hands Return to the default button;
+        // cell editing in NSTableView, NSMatrix and NSForm keeps the old behaviour (a Mac probe is filed).
+        id editedControl = [self delegate];
+        BOOL forwardsToDefault = [editedControl isKindOfClass: [NSTextField class]] &&
+                                 ![editedControl isKindOfClass: [NSSearchField class]];
+        NSWindow *window = [[self window] retain];
+        BOOL wasVisible = [window isVisible];
+        if ([self _textDidEndWithMovement: NSReturnTextMovement]) {
+            NSButtonCell *defaultCell = [window defaultButtonCell];
+            if (forwardsToDefault && defaultCell != nil && [defaultCell isEnabled] && (!wasVisible || [window isVisible]))
+                [window insertNewline: sender];
+        }
+        [window release];
         return;
     }
 
