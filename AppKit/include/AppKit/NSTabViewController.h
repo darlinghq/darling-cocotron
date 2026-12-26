@@ -24,6 +24,7 @@
 #import <AppKit/NSTabView.h>
 
 @class NSTabViewItem;
+@class NSSegmentedControl;
 
 typedef NS_ENUM(NSInteger, NSTabViewControllerTabStyle) {
     NSTabViewControllerTabStyleSegmentedControlOnTop = 0,
@@ -40,6 +41,7 @@ typedef NS_ENUM(NSInteger, NSTabViewControllerTabStyle) {
         NSTabViewControllerTabStyle _tabStyle;
         NSViewControllerTransitionOptions _transitionOptions;
         NSInteger _flags;
+        NSSegmentedControl *_segmentedControl;
     NS_EXTRA_IVARS_END(NSTabViewController)
 }
 

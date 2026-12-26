@@ -187,6 +187,10 @@ static NSTabViewType NSTabViewTypeForPositionAndBorder(NSTabViewType current, NS
 }
 
 - (void) dealloc {
+    // An item must not keep pointing at a freed tab view (its setLabel: and setView: message it).
+    for (NSTabViewItem *item in _items)
+        if ([item tabView] == self)
+            [item setTabView: nil];
     [_items release];
     _selectedItem = nil;
     [_font release];
@@ -515,7 +519,11 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
         }
     }
 
+    [item retain];
     [_items removeObject: item];
+    if ([item tabView] == self)
+        [item setTabView: nil];
+    [item release];
 
     if ([_delegate respondsToSelector: @selector
                    (tabViewDidChangeNumberOfTabViewItems:)])
@@ -563,6 +571,13 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
         }
         [self setNeedsDisplay: YES];
     }
+}
+
+// A tab's label changed: redraw, and tell a delegate that keeps a copy of the labels (NSTabViewController's segments).
+- (void) _itemLabelDidChange: (NSTabViewItem *) item {
+    if ([_delegate respondsToSelector: @selector(_tabViewItemLabelDidChange:)])
+        [_delegate performSelector: @selector(_tabViewItemLabelDidChange:) withObject: item];
+    [self setNeedsDisplay: YES];
 }
 
 // delegate methods go here
