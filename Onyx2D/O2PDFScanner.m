@@ -617,13 +617,10 @@ BOOL O2PDFScanObject(const char *bytes, unsigned length, O2PDFInteger position,
                 *lastPosition = position + 1;
                 return YES;
             } else {
+                // A hex string, which may be empty or start with white space.
                 byteBuffer = O2PDFByteBufferCreate();
-                if (O2PDFByteBufferAppendHighNibble(byteBuffer, code))
-                    state = STATE_HEX_STRING_NIBBLE2;
-                else
-                    return debugError(bytes, length, position,
-                                      @"Invalid hex character code=0x%02X",
-                                      code);
+                state = STATE_HEX_STRING_NIBBLE1;
+                position--;
             }
             break;
 

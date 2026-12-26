@@ -149,7 +149,8 @@ static void checkStreamLength(int length)
 	NSRange start = [text rangeOfString:@"startxref" options:NSBackwardsSearch];
 	NSRange metadata = [text rangeOfString:@"/Metadata "];
 	int number = [[text substringFromIndex:NSMaxRange(metadata)] intValue];
-	long previous = [[text substringFromIndex:NSMaxRange(start)] integerValue];
+	long previous = [[[text substringFromIndex:NSMaxRange(start)]
+		stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] integerValue];
 	NSString *dictionary = [text substringWithRange:NSMakeRange(trailer.location, start.location - trailer.location)];
 	NSRange open = [dictionary rangeOfString:@"<<"];
 	dictionary = [dictionary stringByReplacingCharactersInRange:open
