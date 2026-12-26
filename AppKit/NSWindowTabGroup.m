@@ -17,6 +17,7 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#import <AppKit/NSWindow-Private.h>
 #import <AppKit/NSWindowTabGroup.h>
 #import <AppKit/NSWindowTabGroup+Private.h>
 #import <CoreFoundation/CFArray.h>
@@ -98,6 +99,8 @@
         if (window != NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow && [self _hasWindow: window])
             [window _hideTab];
     }
+    // After the others, as macOS 15.8.3 reports the tab leaving first.
+    [NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow _updateOcclusionState];
 }
 
 // There is no tab overview to show; the value is kept for callers to read.
@@ -253,6 +256,7 @@
     if (wasSelected && next != nil && [window isVisible]) {
         [next setFrame: [window frame] display: YES];
         [next _takeScreenPlaceOfWindowNumber: [window windowNumber] mapped: [window _isMapped]];
+        [next _updateOcclusionState];
     }
 }
 

@@ -438,6 +438,8 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         BOOL _isReplacingTab;
         // Made on first use.
         NSWindowTab *_tab;
+        // Set while -close takes a selected tab out, which counts as occluded from then on.
+        BOOL _isClosingTab;
         // Views that told the window where their scrolled content is (SPI).
         NSMutableSet *_separatorTrackingAdapters;
         // Set by the private -_setFullScreenPresentationOptions:; zero by default.
