@@ -2,9 +2,12 @@
 //
 // The accessory views of an NSSplitViewItem (macOS 26). The first part expects only what follows from the values recorded
 // on macOS 26.7.3 (https://github.com/cristim/darling/actions/runs/51998759136) and should pass there too.
+// The second part is Darling's own: guesses, and the item's view being made smaller where macOS gives it safe area insets.
+// It runs only in Darling.
 // Build: clang -fobjc-arc -fobjc-exceptions -framework AppKit appkit-splitviewitem-accessories.m
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include <unistd.h>
 
 static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
@@ -141,11 +144,118 @@ static void recorded(void) {
     CHECK(f.item.topAlignedAccessoryViewControllers.count == 2);
 }
 
+// A view with a height of its own, as a label has one.
+@interface IntrinsicView : NSView {
+@public
+    CGFloat height;
+}
+@end
+@implementation IntrinsicView
+- (NSSize) intrinsicContentSize {
+    return NSMakeSize(NSViewNoIntrinsicMetric, height);
+}
+@end
+
+static void darlingOnly(void) {
+    Fixture *f = [[Fixture alloc] init];
+    NSView *content = f.pane.view;
+    NSSplitViewItemAccessoryViewController *bar = frameBar(30);
+    fill(bar.view, 40);
+    [f.item addTopAlignedAccessoryViewController: bar];
+    [f settle];
+    CHECK([f view: content isAt: 0 height: 342]);
+    CHECK(content.safeAreaInsets.top == 0);
+
+    bar.hidden = YES;
+    [f settle];
+    CHECK(bar.view.window == f.window);
+    CHECK([f view: content isAt: 0 height: 400]);
+    bar.hidden = NO;
+    [f settle];
+    CHECK([f view: bar.view isAt: 351 height: 40]);
+
+    [bar removeFromParentViewController];
+    [f settle];
+    CHECK(f.item.topAlignedAccessoryViewControllers.count == 0);
+    CHECK(bar.parentViewController == nil);
+    CHECK(bar.view.window == nil);
+    CHECK(NSHeight(bar.view.frame) == 30);
+    CHECK([f view: content isAt: 0 height: 400]);
+
+    // Listed twice, shown once, and attached while one entry is left.
+    f.item.bottomAlignedAccessoryViewControllers = @[bar, bar];
+    [f settle];
+    CHECK([f view: f.pane.view isAt: 58 height: 342]);
+    [f.item removeBottomAlignedAccessoryViewControllerAtIndex: 0];
+    [f settle];
+    CHECK([f view: bar.view isAt: 9 height: 40]);
+    CHECK(bar.parentViewController == f.pane);
+
+    CHECK(raises(NSInvalidArgumentException, ^{ f.item.bottomAlignedAccessoryViewControllers = (id) @[frameBar(1), @"no"]; }));
+    CHECK(([f.item.bottomAlignedAccessoryViewControllers isEqual: @[bar]]));
+
+    // To another item and back.
+    Fixture *other = [[Fixture alloc] init];
+    [other.item addTopAlignedAccessoryViewController: bar];
+    CHECK(f.item.bottomAlignedAccessoryViewControllers.count == 0);
+    CHECK(bar.parentViewController == other.pane);
+    CHECK(f.pane.childViewControllers.count == 0);
+    [f.item addTopAlignedAccessoryViewController: bar];
+
+    // A view with an intrinsic size.
+    IntrinsicView *label = [[IntrinsicView alloc] initWithFrame: NSZeroRect];
+    label->height = 25;
+    NSSplitViewItemAccessoryViewController *labelled = frameBar(0);
+    labelled.view = label;
+    f.item.topAlignedAccessoryViewControllers = @[labelled];
+    [f settle];
+    CHECK([f view: label isAt: 366 height: 25]);
+    label->height = 15;
+    [label invalidateIntrinsicContentSize];
+    [f settle];
+    CHECK([f view: label isAt: 376 height: 15]);
+
+    // The bars follow the item to the view of another view controller.
+    NSViewController *newPane = [[NSViewController alloc] init];
+    newPane.view = [[NSView alloc] initWithFrame: NSMakeRect(0, 0, 400, 400)];
+    [f.split removeSplitViewItem: f.item];
+    f.item.viewController = newPane;
+    [f.split addSplitViewItem: f.item];
+    [f settle];
+    CHECK(labelled.parentViewController == newPane);
+    CHECK([f view: label isAt: 376 height: 15]);
+
+    // Collapsed and expanded, next to another item.
+    NSViewController *side = [[NSViewController alloc] init];
+    side.view = [[NSView alloc] initWithFrame: NSMakeRect(0, 0, 100, 100)];
+    [f.split addSplitViewItem: [NSSplitViewItem splitViewItemWithViewController: side]];
+    f.item.collapsed = YES;
+    [f settle];
+    CHECK([newPane.view isHiddenOrHasHiddenAncestor]);
+    f.item.collapsed = NO;
+    [f settle];
+    CHECK(![newPane.view isHiddenOrHasHiddenAncestor]);
+    CHECK([f view: label isAt: 376 height: 15]);
+
+    // An item whose view controller is a split view controller: the bar is its child, not one more item.
+    NSSplitViewController *inner = [[NSSplitViewController alloc] init];
+    inner.view.frame = NSMakeRect(0, 0, 400, 400);
+    NSSplitViewItem *outer = [NSSplitViewItem splitViewItemWithViewController: inner];
+    NSSplitViewItemAccessoryViewController *nested = frameBar(10);
+    [outer addTopAlignedAccessoryViewController: nested];
+    CHECK(nested.parentViewController == inner);
+    CHECK(inner.splitViewItems.count == 0);
+    [outer removeTopAlignedAccessoryViewControllerAtIndex: 0];
+    CHECK(nested.parentViewController == nil);
+}
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy: NSApplicationActivationPolicyAccessory];
         recorded();
+        if (access("/Volumes/SystemRoot", F_OK) == 0) // only there in Darling
+            darlingOnly();
     }
     if (failures)
         return 1;
