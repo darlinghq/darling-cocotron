@@ -52,7 +52,8 @@ static int image_reexports(const char *image_suffix, const char *reexported)
 int main(void)
 {
 	int failures = 0;
-	void *cg = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_LAZY);
+	/* RTLD_FIRST limits dlsym to this image and what it re-exports, so a symbol found through it proves the re-export. */
+	void *cg = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_LAZY | RTLD_FIRST);
 	if (!cg) {
 		printf("FAIL: dlopen CoreGraphics: %s\n", dlerror());
 		return 1;
@@ -71,6 +72,14 @@ int main(void)
 	const char *sym = "$sSo12CGContextRefa12CoreGraphicsE7addLine2toySo7CGPointV_tF";
 	if (!dlsym(cg, sym)) {
 		printf("FAIL: %s not found through CoreGraphics: %s\n", sym, dlerror());
+		failures++;
+	}
+	/* CGColor.components, the getter the shared cache's SwiftUICore binds to. Through the RTLD_FIRST handle this dlsym
+	 * fails without the LC_REEXPORT_DYLIB, which is the slot where the cache's own copy stays bound and reads a Darling
+	 * CGColor as an Apple one. */
+	const char *getter = "$sSo10CGColorRefa12CoreGraphicsE10componentsSayAC7CGFloatVGSgvg";
+	if (!dlsym(cg, getter)) {
+		printf("FAIL: %s not found through CoreGraphics: %s\n", getter, dlerror());
 		failures++;
 	}
 #endif

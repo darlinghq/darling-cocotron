@@ -52,7 +52,8 @@ static int image_reexports(const char *image_suffix, const char *reexported)
 int main(void)
 {
 	int failures = 0;
-	void *ak = dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", RTLD_LAZY);
+	/* RTLD_FIRST limits dlsym to this image and what it re-exports, so a symbol found through it proves the re-export. */
+	void *ak = dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", RTLD_LAZY | RTLD_FIRST);
 	if (!ak) {
 		printf("FAIL: dlopen AppKit: %s\n", dlerror());
 		return 1;
@@ -72,6 +73,14 @@ int main(void)
 	const char *sym = "$s6AppKit17NSApplicationMainys5Int32VAD_SpySpys4Int8VGSgGtF";
 	if (!dlsym(ak, sym)) {
 		printf("FAIL: %s not found through AppKit: %s\n", sym, dlerror());
+		failures++;
+	}
+	/* The NSLayoutPriority conformance descriptor, which Xcode built with the macOS 14 SDK binds to AppKit.
+	 * Through the RTLD_FIRST handle this dlsym fails without the LC_REEXPORT_DYLIB (a slot where the overlay is
+	 * installed but AppKit does not re-export it). */
+	const char *conf = "$sSo16NSLayoutPrioritya6AppKit01_cdD23NumericRawRepresentableACMc";
+	if (!dlsym(ak, conf)) {
+		printf("FAIL: %s not found through AppKit: %s\n", conf, dlerror());
 		failures++;
 	}
 #endif
