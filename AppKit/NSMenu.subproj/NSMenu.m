@@ -1216,4 +1216,5 @@ NSString *const _NSMenuDidChangeTitleNotification = @"_NSMenuDidChangeTitleNotif
 NSString *const NSRecentDocumentsMenuName = @"NSRecentDocumentsMenu";
 NSString *const NSRevertDocumentMenuName = @"NSRevertDocumentMenuName";
 NSString *const NSServicesMenuName = @"NSServicesMenu";
+NSString *const NSWindowsMenuName = @"NSWindowsMenu";
 NSString *const NSShareDocumentMenuName = @"NSShareDocumentMenu";

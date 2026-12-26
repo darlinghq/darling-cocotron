@@ -22,6 +22,7 @@
 #import <AppKit/NSView.h>
 #import <AppKit/NSViewController.h>
 #import "NSStubForwarding-Private.h"
+#import <AppKit/NSPrivateConstants.h>
 
 // Classes that are not in Apple's public headers and that stock applications
 // import by name. The names come from demand analysis only (rung 5) and every
@@ -146,3 +147,10 @@ NS_STUB_FORWARDING
 @implementation NSToolbarItemBadge
 NS_STUB_FORWARDING
 @end
+
+// Measured on macOS 26.7.3.
+NSString *const NSExtensionPointUIServices = @"com.apple.ui-services";
+NSString *const _NSTextFormattingViewControllerFontAttributesComponentKey = @"_NSTextFormattingViewControllerFontAttributesComponent";
+NSString *const _NSTextFormattingViewControllerFontSizeComponentKey = @"_NSTextFormattingViewControllerFontSizeComponent";
+NSString *const _NSTextFormattingViewControllerTextAlignmentComponentKey = @"_NSTextFormattingViewControllerTextAlignmentComponent";
+NSString *const _NSTextFormattingViewControllerTextBackgroundColorComponentKey = @"_NSTextFormattingViewControllerTextBackgroundComponent";
