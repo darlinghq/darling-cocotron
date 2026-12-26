@@ -100,6 +100,7 @@ NSString *const NSTouchBarItemIdentifierTextFormat =
 // NSTextKit2.m: a view on a TextKit 2 stack that a client built (its container has a text layout manager).
 - (BOOL) _usesTextKit2;
 - (BOOL) _usesClientTextKit2Stack;
+- (void) _leaveMovedClientTextKit2Stack;
 - (BOOL) _replaceClientTextKit2TextStorage: (NSTextStorage *) textStorage;
 - (void) _retainClientTextKit2Storage: (NSTextStorage *) storage;
 - (NSTextStorage *) _textStorageOfContainer: (NSTextContainer *) container;
@@ -403,6 +404,8 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
         NS_EXTRA(NSTextView, self)->_defaultParagraphStyle =
                 [[NSParagraphStyle defaultParagraphStyle] copy];
     }
+    // After the storage is taken: every move of a container to another layout manager ends here.
+    [self _leaveMovedClientTextKit2Stack];
 }
 
 - (void) replaceTextStorage: (NSTextStorage *) textStorage {
@@ -700,11 +703,12 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 // Avoids sending the public -layoutManager selector to self on TextKit 2
 // views, where subclasses may treat -layoutManager as a TextKit 1 fallback.
 - (NSLayoutManager *) _backingLayoutManager {
+    // Before asking the container: a TextKit 2 client's container may forbid -layoutManager.
+    if ([self _usesClientTextKit2Stack])
+        return [self _clientTextKit2LayoutManager];
     NSLayoutManager *containerLM = [NS_EXTRA(NSTextView, self)->_textContainer layoutManager];
     if (containerLM != nil)
         return containerLM;
-    if ([self _usesClientTextKit2Stack])
-        return [self _clientTextKit2LayoutManager];
     if ([self _usesTextKit2])
         return nil;
     return [self layoutManager];
@@ -767,7 +771,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
             [NS_EXTRA(NSTextView, self)->_textStorage release];
             NS_EXTRA(NSTextView, self)->_ownsTextStorage = NO;
         }
-        NS_EXTRA(NSTextView, self)->_textStorage = [[NS_EXTRA(NSTextView, self)->_textContainer layoutManager] textStorage];
+        NS_EXTRA(NSTextView, self)->_textStorage = [self _textStorageOfContainer: NS_EXTRA(NSTextView, self)->_textContainer];
         [self _updateTextKit2ObjectsForReplacedContainer];
     }
 }
