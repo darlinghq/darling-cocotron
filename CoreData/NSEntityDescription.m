@@ -28,6 +28,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSKeyedUnarchiver.h>
 #import <Foundation/NSRaise.h>
 #import <ctype.h>
+#import <pthread.h>
 #import "NSEntityDescription-Private.h"
 #import "NSPropertyDescription-Private.h"
 #import "NSManagedObjectModel-Private.h"
@@ -60,7 +61,19 @@ static NSArray *propertyNames(NSArray *lists) {
     return result;
 }
 
+// Guards the selector maps: a lookup goes on to the superentities, whose maps another thread may be filling.
+static pthread_rwlock_t selectorMapLock = PTHREAD_RWLOCK_INITIALIZER;
+id keyObjectForSelector(SEL selector);
+
 @implementation NSEntityDescription
+
+// Replacing an entry releases its old key, so this never runs beside a lookup.
+- (void) _mapSelector: (SEL) selector toProperty: (NSPropertyDescription *) property {
+    id keyObject = keyObjectForSelector(selector);
+    pthread_rwlock_wrlock(&selectorMapLock);
+    [_selectorPropertyMap setObject: property forKey: keyObject];
+    pthread_rwlock_unlock(&selectorMapLock);
+}
 
 - init {
     self = [super init];
@@ -90,6 +103,7 @@ static NSArray *propertyNames(NSArray *lists) {
     }
     if (oldName)
         [_inheritedNames removeObject:oldName];
+    _preparedClass = Nil;
     [_properties setObject:property forKey:newName];
     if (oldName && ![oldName isEqual:newName])
         [_properties removeObjectForKey:oldName];
@@ -275,6 +289,9 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
     if (![managedClass isSubclassOfClass:[NSManagedObject class]])
         [NSException raise:NSInvalidArgumentException format:@"The managed class must exist and inherit NSManagedObject."];
     @synchronized(managedClass) {
+        // Every new object asks; other threads are using the accessors by then.
+        if (_preparedClass == managedClass)
+            return;
         for (NSPropertyDescription *property in [self properties]) {
             NSString *name = [property name];
             NSString *upper = [[[name substringToIndex:1] uppercaseString] stringByAppendingString:[name substringFromIndex:1]];
@@ -309,7 +326,7 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
 #undef ACCESSOR_CASE
             NSString *getTypes = [NSString stringWithFormat:@"%s@:", encoding];
             NSString *setTypes = [NSString stringWithFormat:@"v@:%s", encoding];
-            // Said at the first preparation only, before the property is recorded: every new object prepares again.
+            // Said at the first preparation only, before the property is recorded.
             if (get == NULL && [_selectorPropertyMap objectForKey:keyObjectForSelector(NSSelectorFromString(getter))] == nil) {
                 NSString *missing = !class_getInstanceMethod(managedClass, NSSelectorFromString(getter)) ? getter
                         : (!readonly && !class_getInstanceMethod(managedClass, NSSelectorFromString(setter)) ? setter : nil);
@@ -331,20 +348,21 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
                     class_addMethod(managedClass, primitiveSetter, (IMP)setPrimitive, "v@:@");
             }
             appendMethodToList(managedClass, getter, get, [getTypes UTF8String], &selector);
-            [_selectorPropertyMap setObject:property forKey:keyObjectForSelector(selector)];
+            [self _mapSelector:selector toProperty:property];
             if (!readonly) {
                 appendMethodToList(managedClass, setter, set, [setTypes UTF8String], &selector);
-                [_selectorPropertyMap setObject:property forKey:keyObjectForSelector(selector)];
+                [self _mapSelector:selector toProperty:property];
             }
             if ([property isKindOfClass:[NSRelationshipDescription class]] && [(NSRelationshipDescription *)property isToMany]) {
                 NSArray *selectors = [NSArray arrayWithObjects: [NSString stringWithFormat:@"add%@Object:", upper], [NSString stringWithFormat:@"remove%@Object:", upper], [NSString stringWithFormat:@"add%@:", upper], [NSString stringWithFormat:@"remove%@:", upper], nil];
                 IMP implementations[] = {(IMP)addObject, (IMP)removeObject, (IMP)addObjectSet, (IMP)removeObjectSet};
                 for (NSUInteger index = 0; index < [selectors count]; index++) {
                     appendMethodToList(managedClass, [selectors objectAtIndex:index], implementations[index], "v@:@", &selector);
-                    [_selectorPropertyMap setObject:property forKey:keyObjectForSelector(selector)];
+                    [self _mapSelector:selector toProperty:property];
                 }
             }
         }
+        _preparedClass = managedClass;
     }
 }
 
@@ -357,6 +375,7 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
 // An existing copy is updated in place: an inverse relationship or a caller may point at it.
 - (void) _inheritProperties {
     NSDictionary *inherited = _superentity != nil ? _superentity->_properties : nil;
+    _preparedClass = Nil;
     if (_inheritedNames == nil)
         _inheritedNames = [[NSMutableSet alloc] init];
     for (NSString *name in [_inheritedNames allObjects]) {
@@ -578,14 +597,13 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
     id keyObject = keyObjectForSelector(selector);
     NSEntityDescription *entity;
 
-    for (entity = self; entity; entity = [entity superentity]) {
-        NSPropertyDescription *result =
-                [entity->_selectorPropertyMap objectForKey: keyObject];
+    NSPropertyDescription *result = nil;
 
-        if (result)
-            return result;
-    }
-    return nil;
+    pthread_rwlock_rdlock(&selectorMapLock);
+    for (entity = self; entity && !result; entity = [entity superentity])
+        result = [entity->_selectorPropertyMap objectForKey: keyObject];
+    pthread_rwlock_unlock(&selectorMapLock);
+    return result;
 }
 
 - (NSPropertyDescription *) _propertyNamed: (NSString *) name {

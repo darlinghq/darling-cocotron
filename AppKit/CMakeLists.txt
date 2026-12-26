@@ -689,6 +689,10 @@ set(AppKit_resources
 	SystemSymbols/media-skip-forward-symbolic.svg SystemSymbols/media-skip-forward-symbolic.svg
 	SystemSymbols/go-top-symbolic.svg SystemSymbols/go-top-symbolic.svg
 	SystemSymbols/go-last-symbolic.svg SystemSymbols/go-last-symbolic.svg
+	SystemSymbols/camera-photo-symbolic.svg SystemSymbols/camera-photo-symbolic.svg
+	SystemSymbols/go-home-symbolic.svg SystemSymbols/go-home-symbolic.svg
+	SystemSymbols/object-rotate-left-symbolic.svg SystemSymbols/object-rotate-left-symbolic.svg
+	SystemSymbols/object-rotate-right-symbolic.svg SystemSymbols/object-rotate-right-symbolic.svg
 	SystemSymbols/COPYING.Adwaita SystemSymbols/COPYING.Adwaita
 
 	SystemSymbols/LICENSE.Tabler SystemSymbols/LICENSE.Tabler
