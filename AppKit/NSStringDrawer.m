@@ -337,21 +337,35 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
     NSMutableArray *lines = [NSMutableArray array];
     CGFloat height = 0;
     NSUInteger index = 0;
+    CGFloat lineTop = 0, lineLeft = 0;
     while (index < glyphs.length) {
         NSRange lineGlyphs;
         NSRect fragment = [_layoutManager lineFragmentRectForGlyphAtIndex: index
                                                            effectiveRange: &lineGlyphs];
+        NSRect used = [_layoutManager lineFragmentUsedRectForGlyphAtIndex: index
+                                                           effectiveRange: NULL];
+        NSRange chars = [_layoutManager characterRangeForGlyphRange: lineGlyphs
+                                                   actualGlyphRange: NULL];
+        // A line with several runs, around an attachment say, has a fragment
+        // for each, side by side.
+        if ([lines count] > 0 && NSMinY(fragment) == lineTop) {
+            NSRange whole = NSUnionRange([[lines objectAtIndex: [lines count] - 2] rangeValue], chars);
+            [lines replaceObjectAtIndex: [lines count] - 2 withObject: [NSValue valueWithRange: whole]];
+            [lines replaceObjectAtIndex: [lines count] - 1
+                             withObject: [NSNumber numberWithDouble: NSMaxX(used) - lineLeft]];
+            height = MAX(height, NSMaxY(fragment));
+            index = NSMaxRange(lineGlyphs);
+            continue;
+        }
         if ([lines count] > 0 && NSMaxY(fragment) > maxSize.height + 0.01)
             break;
         // Each line adds two entries to the array.
         if (maximumNumberOfLines > 0 && [lines count] / 2 >= maximumNumberOfLines)
             break;
-        NSRect used = [_layoutManager lineFragmentUsedRectForGlyphAtIndex: index
-                                                           effectiveRange: NULL];
-        NSRange chars = [_layoutManager characterRangeForGlyphRange: lineGlyphs
-                                                   actualGlyphRange: NULL];
         [lines addObject: [NSValue valueWithRange: chars]];
         [lines addObject: [NSNumber numberWithDouble: used.size.width]];
+        lineTop = NSMinY(fragment);
+        lineLeft = NSMinX(used);
         height = NSMaxY(fragment);
         index = NSMaxRange(lineGlyphs);
     }
