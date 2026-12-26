@@ -39,7 +39,8 @@
 	NSString* _title;
 	GC _gc;                  // for putting the contents on the window; created when first needed
 	BOOL _contentsShaped;    // the window's shape follows the alpha of its contents
-	NSData* _contentsOutline; // the XRectangles of that shape
+	NSData* _contentsOutline; // the XRectangles of the contents' outline
+	NSData* _contentsShape;   // what was last set: the outline and the child windows
 	BOOL _displayOverlay;    // -becomeDisplayOverlay: made this window the cover of a display
 	// A new size that -setRegion: asked for and that the server does not show yet: the window manager carries out the request
 	// for a managed window when it gets to it
@@ -154,6 +155,8 @@
 					connection:(CGSConnection*) connection
 					  windowID:(CGSWindowID) windowID;
 
+// Child windows were mapped, moved, reshaped or destroyed: what they cover is part of a shaped window's outline.
+-(void) childWindowsDidChange;
 @end
 
 #endif

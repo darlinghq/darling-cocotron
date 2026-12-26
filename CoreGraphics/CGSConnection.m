@@ -27,6 +27,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <math.h>
+#import <CoreGraphics/CGSCursor.h>
 #import <CoreGraphics/CGSConnection.h>
 #import <CoreGraphics/CoreGraphicsPrivate.h>
 #import <CoreGraphics/CGSWindow.h>
@@ -310,6 +311,14 @@ extern void _CGSPostHotKeyEvent(CGSConnectionID connection, int uid, BOOL presse
 		[self cursorHiddenStateChanged: NO];
 }
 
+// Counts the changes of the selected cursor, for CGSCurrentCursorSeed().
+static atomic_int g_cursorSeed = 1;
+
+int CGSCurrentCursorSeed(void)
+{
+	return atomic_load(&g_cursorSeed);
+}
+
 -(void) setCursor:(CGSCursor*)cursor
 {
 	@synchronized (self)
@@ -319,6 +328,7 @@ extern void _CGSPostHotKeyEvent(CGSConnectionID connection, int uid, BOOL presse
 			[cursor retain];
 			[_cursor release];
 			_cursor = cursor;
+			atomic_fetch_add(&g_cursorSeed, 1);
 		}
 	}
 	[self cursorChanged];

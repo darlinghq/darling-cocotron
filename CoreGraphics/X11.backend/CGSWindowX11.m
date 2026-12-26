@@ -246,6 +246,7 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 
 	[_title release];
 	[_contentsOutline release];
+	[_contentsShape release];
 	[_menuService release];
 	[_menuPath release];
 
@@ -651,15 +652,58 @@ static void presentContents(const void* bytes, size_t rowBytes, CGSize size, voi
 	XRectangle* rects = X11AlphaOutlineCreate(bytes, rowBytes, (int) size.width, (int) size.height, &count);
 	if (rects == NULL)
 		return;
-	NSData* outline = [[NSData alloc] initWithBytesNoCopy: rects length: count * sizeof(XRectangle) freeWhenDone: YES];
-	if (!_contentsShaped || ![outline isEqualToData: _contentsOutline])
+	[_contentsOutline release];
+	_contentsOutline = [[NSData alloc] initWithBytesNoCopy: rects length: count * sizeof(XRectangle) freeWhenDone: YES];
+	[self _applyContentsShape];
+}
+
+// The outline of the window's own pixels, and what its child windows show (the drawables of layer-backed and OpenGL
+// views): those are not among the window's pixels, and a parent's shape cuts its children off.
+// Test: tests/appkit-layer-backed-translucent-window-x11.sh
+-(void) _applyContentsShape
+{
+	NSMutableData* shape = [NSMutableData dataWithData: _contentsOutline];
+	Window root, parent, *children = NULL;
+	unsigned int childCount = 0;
+	if (XQueryTree(_display, _window, &root, &parent, &children, &childCount))
 	{
-		XShapeCombineRectangles(_display, _window, ShapeBounding, 0, 0, rects, (int) count, ShapeSet, YXBanded);
-		_contentsShaped = YES;
-		[_contentsOutline release];
-		_contentsOutline = [outline retain];
+		for (unsigned int i = 0; i < childCount; i++)
+		{
+			XWindowAttributes attributes;
+			if (!XGetWindowAttributes(_display, children[i], &attributes) || attributes.map_state == IsUnmapped)
+				continue;
+			int rectCount = 0, ordering;
+			XRectangle* rects = XShapeGetRectangles(_display, children[i], ShapeBounding, &rectCount, &ordering);
+			for (int j = 0; rects != NULL && j < rectCount; j++)
+			{
+				XRectangle rect = rects[j];
+				rect.x += attributes.x;
+				rect.y += attributes.y;
+				[shape appendBytes: &rect length: sizeof(rect)];
+			}
+			if (rects != NULL)
+				XFree(rects);
+		}
+		if (children != NULL)
+			XFree(children);
 	}
-	[outline release];
+
+	if (!_contentsShaped || ![shape isEqualToData: _contentsShape])
+	{
+		XShapeCombineRectangles(_display, _window, ShapeBounding, 0, 0, (XRectangle*) [shape bytes],
+			(int) ([shape length] / sizeof(XRectangle)), ShapeSet, Unsorted);
+		_contentsShaped = YES;
+		[_contentsShape release];
+		_contentsShape = [shape copy];
+	}
+}
+
+-(void) childWindowsDidChange
+{
+	if (_window == None || !_contentsShaped || _contentsOutline == nil || _shapeEmpty)
+		return;
+	[self _applyContentsShape];
+	XFlush(_display);
 }
 
 // The window's shape no longer follows its contents: it is the whole rectangle again.

@@ -58,9 +58,19 @@ CFTypeID O2ImageDestinationGetTypeID(void) {
     return 0;
 }
 
+// The types that have an encoder here (fileTypeForUTI also knows JPEG 2000, which
+// has none). macOS lists more; the documented answer is never NULL.
+// Test: tests/src/imageio_destination_types.c
 CFArrayRef O2ImageDestinationCopyTypeIdentifiers(void) {
-    O2UnimplementedFunction();
-    return NULL;
+    const void *types[] = {
+        CFSTR("public.png"), CFSTR("public.tiff"), CFSTR("com.microsoft.bmp"),
+        CFSTR("com.compuserve.gif"),
+#ifdef LIBJPEG_PRESENT
+        CFSTR("public.jpeg"),
+#endif
+    };
+    return CFArrayCreate(NULL, types, sizeof(types) / sizeof(types[0]),
+                         &kCFTypeArrayCallBacks);
 }
 
 O2ImageDestinationRef O2ImageDestinationCreateWithData(CFMutableDataRef data,
