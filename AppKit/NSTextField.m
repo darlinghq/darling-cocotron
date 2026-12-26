@@ -246,14 +246,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (NSSize) _intrinsicContentSizeForLayout {
+    CGFloat width = [self frame].size.width;
+
+    if ([self _wrapsAtLayoutWidth])
+        NS_EXTRA(NSTextField, self)->_layoutWidth = width;
+    return [self _intrinsicContentSizeForLayoutWidth: width];
+}
+
+- (NSSize) _intrinsicContentSizeForLayoutWidth: (CGFloat) width {
     NSSize size = [self intrinsicContentSize];
 
-    if (![self _wrapsAtLayoutWidth] || size.height == NSViewNoIntrinsicMetric)
-        return size;
-
-    CGFloat width = [self frame].size.width;
-    NS_EXTRA(NSTextField, self)->_layoutWidth = width;
-    if (width <= 0)
+    if (width <= 0 || ![self _wrapsAtLayoutWidth] || size.height == NSViewNoIntrinsicMetric)
         return size;
 
     NSSize wrapped = [[self cell] cellSizeForBounds: NSMakeRect(0, 0, width, NSStringDrawerLargeDimension)];
