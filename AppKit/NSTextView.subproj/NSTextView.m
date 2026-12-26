@@ -5541,7 +5541,6 @@ enum {
     NS_EXTRA(NSTextView, self)->_mathExpressionCompletionType = type;
 }
 
-// Stored only: there is no Touch Bar.
 - (NSTextContentType) contentType {
     return NS_EXTRA(NSTextView, self)->_contentType;
 }
@@ -5552,6 +5551,7 @@ enum {
     NS_EXTRA(NSTextView, self)->_contentType = copy;
 }
 
+// Stored only: there is no Touch Bar.
 - (BOOL) isAutomaticTextCompletionEnabled {
     return !NS_EXTRA(NSTextView, self)->_automaticTextCompletionDisabled;
 }

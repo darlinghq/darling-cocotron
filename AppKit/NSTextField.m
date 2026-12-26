@@ -314,7 +314,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NS_EXTRA(NSTextField, self)->_writingToolsAffordance = value;
 }
 
-// Stored only: field editing offers no completions yet.
 - (NSTextContentType) contentType {
     return NS_EXTRA(NSTextField, self)->_contentType;
 }
@@ -325,6 +324,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NS_EXTRA(NSTextField, self)->_contentType = copy;
 }
 
+// Stored only: field editing offers no completions yet.
 - (BOOL) isAutomaticTextCompletionEnabled {
     return NS_EXTRA(NSTextField, self)->_automaticTextCompletionEnabled;
 }
