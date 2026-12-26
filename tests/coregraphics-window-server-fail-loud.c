@@ -33,7 +33,7 @@ int main(void) {
         "CGSSessionCopyAllSessionProperties", "CGWindowContextCreate",
         "CGWindowContextCreateImage", "CGColorSpaceCreateWithColorSyncProfile", "CGColorSpaceCreateWithID",
         "CGSGetOnScreenWindowCount", "CGSGetOnScreenWindowList",
-        "CGImageWriteToFile", "CGSDisplayStatusQuery", "CGSCopyDisplayInfoDictionary", "CGSCopyDisplayUUID",
+        "CGImageWriteToFile", "CGSCopyDisplayInfoDictionary", "CGSCopyDisplayUUID",
         "CGSGetDisplayModeDescriptionsOfLength", "CGSSecondsSinceLastInputEvent",
         "CGDisplayVisualBell", "CGSGetPerformanceData", "CGSGetWindowTags",
         "CGSSetWindowTags",
