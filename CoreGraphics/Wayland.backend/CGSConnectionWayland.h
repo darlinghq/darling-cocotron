@@ -267,6 +267,10 @@ typedef enum {
 
 // The seat, NULL until the compositor has described it.
 - (struct wl_proxy *) seat;
+// Whether the seat currently exposes a wl_keyboard.
+- (BOOL) hasKeyboard;
+// Whether a shown toplevel window of this connection is currently activated by the compositor.
+- (BOOL) hasActivatedToplevel;
 // The pointer gestures global, NULL when the compositor offers none.
 - (struct wl_proxy *) pointerGestures;
 // Creates or drops the input timestamp objects to match the seat's devices.

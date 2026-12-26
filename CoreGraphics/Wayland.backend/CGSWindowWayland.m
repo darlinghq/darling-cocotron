@@ -460,6 +460,7 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
     destroyProxy(&_popup, WP_POPUP_DESTROY);
     destroyProxy(&_layerSurface, WP_LAYER_SURFACE_DESTROY);
     destroyProxy(&_xdgSurface, WP_XDG_SURFACE_DESTROY);
+    _activated = NO;
     _geometrySet = NO;
     [_popupParent release];
     _popupParent = nil;
@@ -2908,6 +2909,7 @@ static const CGFloat kTitleStripHeight = 22;
         [_waylandConnection inputMethodWindowUnmapped: self];
         [_waylandConnection surfaceUnmapped: _surface];
         _shown = NO;
+        _activated = NO;
         // The pointer lock held for an overlay that goes away is made on a window again.
         if (_displayOverlay)
             [_waylandConnection pointerLockTargetMayHaveChanged];
