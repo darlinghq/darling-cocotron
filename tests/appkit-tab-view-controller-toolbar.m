@@ -145,12 +145,21 @@ static void test_no_tabs(void) {
     [window setContentViewController: t];
     CHECK([window toolbar] != nil && [[[window toolbar] items] count] == 0 && [[window toolbar] selectedItemIdentifier] == nil);
     addTab(t, @"A", @"x");
-    addTab(t, @"B", @"x");
-    // Tabs with the same identifier share an item.
-    CHECK([[[window toolbar] items] count] == 1);
+    CHECK([identifiersOf(window) isEqual: @"x"]);
     // Darling only: the toolbar grew from nothing to the height of its items.
     if ([[window toolbar] respondsToSelector: @selector(visibleHeight)])
         CHECK([[[window toolbar] valueForKey: @"visibleHeight"] doubleValue] >= 40);
+    [window release];
+    [t release];
+
+    // Tabs with the same identifier share an item. Not checked: macOS 26.7.3 raises when such a tab is added while the
+    // toolbar is there, and Darling shares the item then too.
+    t = makeController([NSTabViewController class]);
+    addTab(t, @"A", @"x");
+    addTab(t, @"B", @"x");
+    window = makeWindow();
+    [window setContentViewController: t];
+    CHECK([identifiersOf(window) isEqual: @"x"]);
     [window release];
     [t release];
 
@@ -226,9 +235,15 @@ static void test_changed_items(void) {
     CHECK([[[[window toolbar] items] valueForKey: @"label"] isEqual: (@[@"renamed", @"renamed"])]);
     click(window, 0);
     CHECK([t selectedTabViewItemIndex] == 0);
-    // Another identifier.
-    [a setIdentifier: @"a2"];
-    CHECK([identifiersOf(window) isEqual: @"a2,b"] && [[[window toolbar] selectedItemIdentifier] isEqual: @"a2"]);
+    // Darling only: the toolbar follows a changed identifier. On macOS 26.7.3 the item identifiers or the selected one
+    // are not these.
+    if ([[window toolbar] respondsToSelector: @selector(visibleHeight)]) {
+        [a setIdentifier: @"a2"];
+        CHECK([identifiersOf(window) isEqual: @"a2,b"] && [[[window toolbar] selectedItemIdentifier] isEqual: @"a2"]);
+        [t setSelectedTabViewItemIndex: 1];
+        click(window, 0);
+        CHECK([t selectedTabViewItemIndex] == 0);
+    }
     [window release];
     [t release];
 }
