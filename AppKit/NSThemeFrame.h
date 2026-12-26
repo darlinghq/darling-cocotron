@@ -39,5 +39,11 @@ typedef enum {
 - (void) _updateStandardWindowButtons;
 // Private: rebuilds the window's mouse tracking after a change of the window (see the QUIRK in NSThemeFrame.m).
 - (void) _updateMouseTracking;
+// Adds or removes the tab bar as the window's -_tabBarHeight says and redraws
+// it; YES when it was added or removed, so the other views need tiling.
+- (BOOL) _updateTabStrip;
+- (void) _redrawTabStrip;
+// The room above the tab bar that is left to the standard buttons.
+- (CGFloat) _tabStripTopInset;
 
 @end

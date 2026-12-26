@@ -32,6 +32,11 @@
 
 - (NSUInteger) _windowCount;
 
+// Gives every member the tab bar the group now calls for, and redraws it.
+- (void) _layoutTabBars;
+// For a title change, which may come from a member's -dealloc: retains no window.
+- (void) _redrawTabBars;
+
 // Takes the window out and shows the next tab if it was the selected one. With
 // leaves, it gets a group of its own.
 - (void) _removeWindowFromList: (NSWindow *) window givingItAGroup: (BOOL) leaves;
@@ -60,6 +65,13 @@
 
 // The group the window holds now, nil when none was made yet (-tabGroup makes one).
 - (NSWindowTabGroup *) _tabGroupIfMade;
+
+// What the tab bar takes from the window: zero when its group shows none.
+- (CGFloat) _tabBarHeight;
+
+// Adds, redraws or removes the window's tab bar.
+- (void) _layoutTabBar;
+- (void) _redrawTabBar;
 
 // Whether another tab of the window's group is the selected one.
 - (BOOL) _isUnselectedTab;

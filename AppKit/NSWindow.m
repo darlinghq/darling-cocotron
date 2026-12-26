@@ -208,6 +208,7 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
 - (void) _updateMenuViewForInvisibleTitlebar;
 - (NSRect) _restoredFrameFromSavedFrame: (NSRect) saved;
 - (void) _sizeLimitsChanged;
+- (CGFloat) _tabBarContentInset;
 - (void) _updateMenuViewForFullScreen;
 - (BOOL) _participatesInTabbing;
 - (void) _titlebarVisibilityChanged;
@@ -691,6 +692,7 @@ static NSRect contentRectInFrame(NSWindow *window, NSRect frameRect) {
     if ([toolbar _view] != nil && ![[toolbar _view] isHidden]) {
         result.size.height -= [[toolbar _view] frame].size.height;
     }
+    result.size.height -= [window _tabBarContentInset];
 
     return result;
 }
@@ -2103,6 +2105,8 @@ static NSArray *onScreenWindowDescriptions(void) {
 
     if ([self _isApplicationWindow])
         [NSApp changeWindowsItem: self title: title filename: NO];
+    // Every tab of the group shows this title.
+    [NS_EXTRA(NSWindow, self)->_tabGroup _redrawTabBars];
 }
 
 - (void) setTitleWithRepresentedFilename: (NSString *) filename {
@@ -2222,7 +2226,7 @@ static NSArray *onScreenWindowDescriptions(void) {
     NSRect backgroundBounds = [self _backgroundView].bounds;
     NSPoint toolbarOrigin;
     toolbarOrigin.x = backgroundBounds.origin.x;
-    toolbarOrigin.y = NSMaxY([[self contentView] frame]) - contentHeightDelta;
+    toolbarOrigin.y = NSMaxY([[self contentView] frame]) + [self _tabBarContentInset] - contentHeightDelta;
     [toolbarView setFrameOrigin: toolbarOrigin];
 
     [[self contentView] setAutoresizingMask: NSViewNotSizable];
@@ -2430,6 +2434,36 @@ static NSArray *onScreenWindowDescriptions(void) {
 
 - (NSWindowTabGroup *) _tabGroupIfMade {
     return NS_EXTRA(NSWindow, self)->_tabGroup;
+}
+
+- (CGFloat) _tabBarHeight {
+    if (![_backgroundView isKindOfClass: [NSThemeFrame class]])
+        return 0;
+    return [NS_EXTRA(NSWindow, self)->_tabGroup isTabBarVisible] ? 28 : 0;
+}
+
+// What the tab bar takes from the content; a full-size content view keeps it all.
+- (CGFloat) _tabBarContentInset {
+    if (NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskFullSizeContentView)
+        return 0;
+    return [self _tabBarHeight];
+}
+
+- (void) _layoutTabBar {
+    if (NS_EXTRA(NSWindow, self)->_isDeallocating || ![_backgroundView isKindOfClass: [NSThemeFrame class]] ||
+        ![(NSThemeFrame *) _backgroundView _updateTabStrip])
+        return;
+    [_backgroundView resizeSubviewsWithOldSize: [_backgroundView frame].size];
+    [_backgroundView _updateLayerContextFrames];
+    [_backgroundView setNeedsDisplay: YES];
+    [self resetCursorRects];
+    // The frame's size limits include the bar.
+    [self _sizeLimitsChanged];
+}
+
+- (void) _redrawTabBar {
+    if ([_backgroundView isKindOfClass: [NSThemeFrame class]])
+        [(NSThemeFrame *) _backgroundView _redrawTabStrip];
 }
 
 - (BOOL) _isUnselectedTab {
@@ -3102,6 +3136,9 @@ static NSArray *onScreenWindowDescriptions(void) {
     [self _updatePlatformTitlebarKindForStyleMask: NS_EXTRA(NSWindow, self)->_styleMask];
     if ([_backgroundView isKindOfClass: [NSThemeFrame class]])
         [(NSThemeFrame *) _backgroundView _updateStandardWindowButtons];
+    // Where a tab bar goes depends on it too.
+    if ([self _tabBarHeight] > 0)
+        [_backgroundView resizeSubviewsWithOldSize: [_backgroundView frame].size];
 }
 
 - (BOOL) titlebarAppearsTransparent {
@@ -3161,6 +3198,7 @@ static NSArray *onScreenWindowDescriptions(void) {
     if ([_toolbar _view] != nil && ![[_toolbar _view] isHidden]) {
         result.size.height += [[_toolbar _view] frame].size.height;
     }
+    result.size.height += [self _tabBarContentInset];
 
     return result;
 }
@@ -6861,6 +6899,9 @@ static void collectSubWindows(NSView *view, NSWindow *window, NSArray *glContext
     } else {
         result = [self contentRectForFrameRect: frame];
     }
+    // The other branch has this from -contentRectForFrameRect:.
+    if ((NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskFullSizeContentView) && [self _tabBarHeight] > 0)
+        result.size.height -= [(NSThemeFrame *) _backgroundView _tabStripTopInset] + [self _tabBarHeight];
     result.origin.x -= frame.origin.x;
     result.origin.y -= frame.origin.y;
     return result;
