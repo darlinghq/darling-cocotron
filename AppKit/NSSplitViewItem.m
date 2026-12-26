@@ -17,6 +17,10 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+// AppKit is built for an older minimum than the macOS 26 of the accessory class, which it declares itself.
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
+
+#import "NSSplitViewItemInternal.h"
 #import <AppKit/NSSplitView.h>
 #import <AppKit/NSSplitViewItem.h>
 #import <AppKit/NSView.h>
@@ -62,14 +66,6 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
 - (void) _hostViewDidSetHidden: (BOOL) hidden;
 @end
 
-@interface NSSplitViewItemHostView : NSView {
-    NSSplitViewItem *_item;
-}
-- (void) setItem: (NSSplitViewItem *) item;
-- (void) hostView: (NSView *) view;
-- (NSView *) hostedView;
-@end
-
 @implementation NSSplitViewItemHostView
 
 // Not retained: the item owns its wrapper.
@@ -86,7 +82,15 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
 }
 
 - (NSView *) hostedView {
-    return [[self subviews] firstObject];
+    return [_content superview] == self ? _content : nil;
+}
+
+- (void) _forgetContent {
+    [_content release];
+    [_topPin release];
+    [_bottomPin release];
+    _content = nil;
+    _topPin = _bottomPin = nil;
 }
 
 - (void) hostView: (NSView *) view {
@@ -95,27 +99,72 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
     if (current == view)
         return;
     [current removeFromSuperview];
+    [self _forgetContent];
     if (view == nil)
         return;
     [view removeFromSuperview];
     [self addSubview: view];
     [view setFrame: [self bounds]];
     [view setTranslatesAutoresizingMaskIntoConstraints: NO];
+    _content = [view retain];
+    _topPin = [[NSLayoutConstraint constraintWithItem: view attribute: NSLayoutAttributeTop relatedBy: NSLayoutRelationEqual
+                                               toItem: self attribute: NSLayoutAttributeTop multiplier: 1 constant: 0] retain];
+    _bottomPin = [[NSLayoutConstraint constraintWithItem: view attribute: NSLayoutAttributeBottom relatedBy: NSLayoutRelationEqual
+                                                  toItem: self attribute: NSLayoutAttributeBottom multiplier: 1 constant: 0] retain];
     [self addConstraints: [NSArray arrayWithObjects:
         [NSLayoutConstraint constraintWithItem: view attribute: NSLayoutAttributeLeading relatedBy: NSLayoutRelationEqual
                                         toItem: self attribute: NSLayoutAttributeLeading multiplier: 1 constant: 0],
         [NSLayoutConstraint constraintWithItem: view attribute: NSLayoutAttributeTrailing relatedBy: NSLayoutRelationEqual
                                         toItem: self attribute: NSLayoutAttributeTrailing multiplier: 1 constant: 0],
-        [NSLayoutConstraint constraintWithItem: view attribute: NSLayoutAttributeTop relatedBy: NSLayoutRelationEqual
-                                        toItem: self attribute: NSLayoutAttributeTop multiplier: 1 constant: 0],
-        [NSLayoutConstraint constraintWithItem: view attribute: NSLayoutAttributeBottom relatedBy: NSLayoutRelationEqual
-                                        toItem: self attribute: NSLayoutAttributeBottom multiplier: 1 constant: 0],
-        nil]];
+        _topPin, _bottomPin, nil]];
 }
 
-// A frame-based layout of the split view sets the frame of the wrapper without a layout pass: the hosted view follows.
+- (void) _place: (NSSplitViewItemAccessoryViewController *) accessory at: (NSRect) frame mask: (NSUInteger) mask {
+    NSView *container = [accessory _containerView];
+
+    [container setAutoresizingMask: mask];
+    [container setHidden: [accessory isHidden]];
+    [container setFrame: frame];
+    if ([container superview] != self)
+        [self addSubview: container];
+}
+
+// The top accessories stack down from the top edge and the bottom ones end at the bottom edge, both in array order from
+// top to bottom (GUESS). The view of the item gets what is left, through its pins and its frame.
+- (void) tile {
+    NSRect bounds = [self bounds];
+    CGFloat top = 0, bottom = 0;
+
+    for (NSSplitViewItemAccessoryViewController *accessory in [_item _accessoriesAtTop: YES]) {
+        CGFloat height = [accessory isHidden] ? 0 : [accessory _accessoryHeight];
+
+        top += height;
+        [self _place: accessory at: NSMakeRect(NSMinX(bounds), NSMaxY(bounds) - top, NSWidth(bounds), height)
+                mask: NSViewWidthSizable | NSViewMinYMargin];
+    }
+    for (NSSplitViewItemAccessoryViewController *accessory in [[_item _accessoriesAtTop: NO] reverseObjectEnumerator]) {
+        CGFloat height = [accessory isHidden] ? 0 : [accessory _accessoryHeight];
+
+        [self _place: accessory at: NSMakeRect(NSMinX(bounds), NSMinY(bounds) + bottom, NSWidth(bounds), height)
+                mask: NSViewWidthSizable | NSViewMaxYMargin];
+        bottom += height;
+    }
+    if ([_topPin constant] != top)
+        [_topPin setConstant: top];
+    if ([_bottomPin constant] != -bottom)
+        [_bottomPin setConstant: -bottom];
+    [[self hostedView] setFrame: NSMakeRect(NSMinX(bounds), NSMinY(bounds) + bottom, NSWidth(bounds),
+                                            MAX(0, NSHeight(bounds) - top - bottom))];
+}
+
+// A frame-based layout of the split view sets the frame of the wrapper without a layout pass: the views in it follow.
 - (void) resizeSubviewsWithOldSize: (NSSize) oldSize {
-    [[self hostedView] setFrame: [self bounds]];
+    [self tile];
+}
+
+- (void) dealloc {
+    [self _forgetContent];
+    [super dealloc];
 }
 
 @end
@@ -139,6 +188,7 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
         NS_EXTRA(NSSplitViewItem, self)->_hostView = host;
     }
     [(NSSplitViewItemHostView *) NS_EXTRA(NSSplitViewItem, self)->_hostView hostView: view];
+    [self _tileAccessories];
     return NS_EXTRA(NSSplitViewItem, self)->_hostView;
 }
 
@@ -362,6 +412,7 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
 }
 
 - (void) dealloc {
+    [self _releaseAccessories];
     [(NSSplitViewItemHostView *) NS_EXTRA(NSSplitViewItem, self)->_hostView setItem: nil];
     [NS_EXTRA(NSSplitViewItem, self)->_hostView release];
     [NS_EXTRA(NSSplitViewItem, self)->_viewController release];
@@ -382,6 +433,120 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
     [(NSSplitViewItemHostView *) NS_EXTRA(NSSplitViewItem, self)->_hostView setItem: nil];
     [NS_EXTRA(NSSplitViewItem, self)->_hostView release];
     NS_EXTRA(NSSplitViewItem, self)->_hostView = nil;
+}
+
+- (void) _tileAccessories {
+    [(NSSplitViewItemHostView *) NS_EXTRA(NSSplitViewItem, self)->_hostView tile];
+}
+
+- (NSMutableArray *) _listAtTop: (BOOL) top {
+    NSMutableArray **list = top ? &NS_EXTRA(NSSplitViewItem, self)->_topAccessories
+                                : &NS_EXTRA(NSSplitViewItem, self)->_bottomAccessories;
+
+    if (*list == nil)
+        *list = [[NSMutableArray alloc] init];
+    return *list;
+}
+
+- (NSArray *) _accessoriesAtTop: (BOOL) top {
+    return [NSArray arrayWithArray: [self _listAtTop: top]];
+}
+
+- (void) _removeAccessory: (NSSplitViewItemAccessoryViewController *) accessory {
+    [accessory _detach];
+    [[self _listAtTop: YES] removeObjectIdenticalTo: accessory];
+    [[self _listAtTop: NO] removeObjectIdenticalTo: accessory];
+    [self _tileAccessories];
+}
+
+- (void) _releaseAccessories {
+    for (int top = 0; top < 2; top++) {
+        [[self _listAtTop: top] makeObjectsPerformSelector: @selector(_detach)];
+        [[self _listAtTop: top] release];
+    }
+    NS_EXTRA(NSSplitViewItem, self)->_topAccessories = nil;
+    NS_EXTRA(NSSplitViewItem, self)->_bottomAccessories = nil;
+}
+
+// GUESS: an accessory is shown in one place; one that is already attached moves. An index out of range raises
+// NSRangeException and nil NSInvalidArgumentException, as for an array.
+- (void) _insertAccessory: (NSSplitViewItemAccessoryViewController *) accessory atIndex: (NSInteger) index top: (BOOL) top {
+    NSMutableArray *list = [self _listAtTop: top];
+
+    if (accessory == nil)
+        [NSException raise: NSInvalidArgumentException format: @"-[%@ %@] nil accessory", [self class],
+                            NSStringFromSelector(_cmd)];
+    NSInteger count = [list count] - ([list indexOfObjectIdenticalTo: accessory] != NSNotFound);
+    if (index < 0 || index > count)
+        [NSException raise: NSRangeException format: @"accessory index %ld out of bounds", (long) index];
+
+    [[accessory retain] autorelease];
+    [[accessory _splitViewItem] _removeAccessory: accessory];
+    [list insertObject: accessory atIndex: index];
+    [accessory _attachToItem: self];
+    [self _tileAccessories];
+}
+
+- (void) _removeAccessoryAtIndex: (NSInteger) index top: (BOOL) top {
+    NSMutableArray *list = [self _listAtTop: top];
+
+    if (index < 0 || index >= (NSInteger) [list count])
+        [NSException raise: NSRangeException format: @"accessory index %ld out of bounds", (long) index];
+    [self _removeAccessory: [list objectAtIndex: index]];
+}
+
+- (void) _setAccessories: (NSArray *) accessories top: (BOOL) top {
+    accessories = [[accessories copy] autorelease];
+    while ([[self _listAtTop: top] count] > 0)
+        [self _removeAccessory: [[self _listAtTop: top] lastObject]];
+    for (NSSplitViewItemAccessoryViewController *accessory in accessories)
+        [self _insertAccessory: accessory atIndex: [[self _listAtTop: top] count] top: top];
+}
+
+- (NSArray *) topAlignedAccessoryViewControllers {
+    return [self _accessoriesAtTop: YES];
+}
+
+- (void) setTopAlignedAccessoryViewControllers: (NSArray *) accessories {
+    [self _setAccessories: accessories top: YES];
+}
+
+- (void) addTopAlignedAccessoryViewController: (NSSplitViewItemAccessoryViewController *) accessory {
+    NSArray *list = [self _listAtTop: YES];
+
+    [self _insertAccessory: accessory atIndex: [list count] - ([list indexOfObjectIdenticalTo: accessory] != NSNotFound) top: YES];
+}
+
+- (void) insertTopAlignedAccessoryViewController: (NSSplitViewItemAccessoryViewController *) accessory
+                                         atIndex: (NSInteger) index {
+    [self _insertAccessory: accessory atIndex: index top: YES];
+}
+
+- (void) removeTopAlignedAccessoryViewControllerAtIndex: (NSInteger) index {
+    [self _removeAccessoryAtIndex: index top: YES];
+}
+
+- (NSArray *) bottomAlignedAccessoryViewControllers {
+    return [self _accessoriesAtTop: NO];
+}
+
+- (void) setBottomAlignedAccessoryViewControllers: (NSArray *) accessories {
+    [self _setAccessories: accessories top: NO];
+}
+
+- (void) addBottomAlignedAccessoryViewController: (NSSplitViewItemAccessoryViewController *) accessory {
+    NSArray *list = [self _listAtTop: NO];
+
+    [self _insertAccessory: accessory atIndex: [list count] - ([list indexOfObjectIdenticalTo: accessory] != NSNotFound) top: NO];
+}
+
+- (void) insertBottomAlignedAccessoryViewController: (NSSplitViewItemAccessoryViewController *) accessory
+                                            atIndex: (NSInteger) index {
+    [self _insertAccessory: accessory atIndex: index top: NO];
+}
+
+- (void) removeBottomAlignedAccessoryViewControllerAtIndex: (NSInteger) index {
+    [self _removeAccessoryAtIndex: index top: NO];
 }
 
 - (instancetype) animator {
