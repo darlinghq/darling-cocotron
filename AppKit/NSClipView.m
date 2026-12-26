@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSClipView.h>
+#import <QuartzCore/CALayer.h>
 #import <math.h>
 #import "NSCoder+AppKit.h"
 #import <AppKit/NSColor.h>
@@ -409,6 +410,13 @@ static BOOL hasOverlappingSiblingAbove(NSView *view) {
     NSColor *resolved = [(id)_backgroundColor _resolvedColor];
     return resolved != nil && [resolved type] != NSColorTypePattern &&
            [resolved alphaComponent] >= 1.;
+}
+
+// A clip view's layer clips its sublayers: the document is drawn by layers too, when the views are layer-backed.
+- (CALayer *) makeBackingLayer {
+    CALayer *layer = [super makeBackingLayer];
+    layer.masksToBounds = YES;
+    return layer;
 }
 
 - (BOOL) isFlipped {

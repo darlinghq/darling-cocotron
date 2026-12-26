@@ -1556,12 +1556,6 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
     frame = [self verticalRulerFrame];
     [NS_EXTRA(NSScrollView, self)->_verticalRuler setFrame: frame];
 
-    frame = [_clipView bounds];
-    if (![self hasVerticalScroller])
-        frame.origin.y = 0;
-    if (![self hasHorizontalScroller])
-        frame.origin.x = 0;
-    [_clipView setBoundsOrigin: frame.origin];
     [self _updateFloatingSubviewContainers];
 
     [self reflectScrolledClipView: _clipView];
