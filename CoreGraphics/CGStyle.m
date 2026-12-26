@@ -134,6 +134,36 @@ CGStyleRef CGStyleCreateShadow2(CGSize offset, CGFloat radius, CGColorRef color)
     return style;
 }
 
+// Private (Calendar, Contacts). A shadow as a light casts it: b is the altitude of the light in degrees, azimuth its
+// direction, height that of the object, c the ambient light and d the opacity. Measured on macOS 26.7.3: the offset
+// is height / tan(b), the alpha (1 - c) * d, a comes back as 0, c is limited to 0..1 and height, radius and d to 0
+// and more. A light at or below the horizon casts no shadow, and none is seen of one overhead.
+CGStyleRef CGStyleCreateShadow(const CGShadowStyle *shadow) {
+    if (shadow == NULL)
+        return NULL;
+
+    CGFloat ambient = fmin(fmax(shadow->c, 0), 1), opacity = fmax(shadow->d, 0), height = fmax(shadow->height, 0);
+    CGFloat altitude = fmin(shadow->b, 90) * M_PI / 180, azimuth = shadow->azimuth * M_PI / 180;
+    CGFloat length = altitude > 0 ? height / tan(altitude) : 0;
+    CGFloat components[] = {0, 0, 0, altitude > 0 ? (1 - ambient) * fmin(opacity, 1) : 0};
+
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGColorRef color = CGColorCreate(space, components);
+    CGStyleRef style = createStyle(kCGStyleShadow, color);
+    CGColorRelease(color);
+    CGColorSpaceRelease(space);
+    if (style == NULL)
+        return NULL;
+    style->offset = CGSizeMake(-length * cos(azimuth), -length * sin(azimuth));
+    style->data.shadow.b = shadow->b;
+    style->data.shadow.azimuth = shadow->azimuth;
+    style->data.shadow.c = ambient;
+    style->data.shadow.height = height;
+    style->data.shadow.radius = fmax(shadow->radius, 0);
+    style->data.shadow.d = opacity;
+    return style;
+}
+
 CGStyleRef CGStyleCreateFocusRingWithColor(const CGFocusRingStyle *focusRing, CGColorRef color) {
     if (focusRing == NULL || color == NULL)
         return NULL;
