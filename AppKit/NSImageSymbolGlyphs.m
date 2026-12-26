@@ -835,6 +835,49 @@ static void drawStethoscope(NSRect box, CGFloat line) {
     strokeOval(part(box, 0.70, 0.42, 0.94, 0.66), line);
 }
 
+// The sign of the Command key, a square with a loop at each corner, cut out of a filled rounded square.
+static void drawCommandSquareFill(NSRect box, CGFloat line) {
+    CGFloat side = MIN(NSWidth(box), NSHeight(box));
+    NSRect square = NSMakeRect(NSMidX(box) - side / 2, NSMidY(box) - side / 2, side, side);
+    // From the centre, as fractions of the side: the line of the inner square, the radius of a loop, half a line width.
+    const CGFloat a = 0.085, r = 0.105, w = 0.0275;
+    NSPoint centre = at(square, 0.5, 0.5);
+    NSBezierPath *path = [NSBezierPath bezierPath];
+    [path setWindingRule: NSEvenOddWindingRule];
+    [path appendBezierPathWithRoundedRect: square xRadius: side / 5 yRadius: side / 5];
+    for (int i = -1; i <= 1; i += 2) {
+        CGFloat half = (a + i * w) * side;
+        [path appendBezierPathWithRect: NSMakeRect(centre.x - half, centre.y - half, 2 * half, 2 * half)];
+    }
+    // The parts of the loop outside of the inner square, turned by 90 degrees for each corner.
+    for (int corner = 0; corner < 4; corner++) {
+        static const int cosines[4] = {1, 0, -1, 0}, sines[4] = {0, 1, 0, -1};
+        CGFloat c = cosines[corner] * side, s = sines[corner] * side, turn = corner * 90;
+#define TURNED(across, up) \
+    NSMakePoint(centre.x + (across) * c - (up) * s, centre.y + (across) * s + (up) * c)
+        NSPoint middle = TURNED(a + r, a + r);
+        [path moveToPoint: TURNED(a - w, a + w)];
+        [path lineToPoint: TURNED(a - w, a + r)];
+        [path appendBezierPathWithArcWithCenter: middle
+                                         radius: (r + w) * side
+                                     startAngle: turn + 180
+                                       endAngle: turn - 90
+                                      clockwise: YES];
+        [path lineToPoint: TURNED(a + w, a - w)];
+        [path lineToPoint: TURNED(a + w, a + w)];
+        [path lineToPoint: TURNED(a + r, a + w)];
+        [path appendBezierPathWithArcWithCenter: middle
+                                         radius: (r - w) * side
+                                     startAngle: turn - 90
+                                       endAngle: turn + 180
+                                      clockwise: NO];
+        [path lineToPoint: TURNED(a + w, a + w)];
+        [path closePath];
+#undef TURNED
+    }
+    [path fill];
+}
+
 static void drawTextSquareFilled(NSRect box, CGFloat line) {
     (void)line;
     NSRect sq = squareOf(box);
@@ -876,6 +919,7 @@ static const struct {
     { "checkmark.diamond", drawCheckDiamond },
     { "checkmark.seal", drawCheckSeal },
     { "circle.rectangle.dashed", drawCircleRectDashed },
+    { "command.square.fill", drawCommandSquareFill },
     { "creditcard", drawCreditCard },
     { "curlybraces", drawCurlyBraces },
     { "doc.plaintext", drawPageText },
@@ -987,6 +1031,8 @@ static const struct {
     { "bookmark.fill", "user-bookmarks-symbolic" },
     { "bubble.left.and.bubble.right", "chat-message-new-symbolic" },
     { "calendar", "x-office-calendar-symbolic" },
+    { "camera", "camera-photo-symbolic" },
+    { "camera.on.rectangle", "camera-photo-symbolic" },
     { "checkmark", "checkbox-checked-symbolic" },
     { "checkmark.circle", "checkbox-checked-symbolic" },
     { "checkmark.square", "checkbox-checked-symbolic" },
@@ -1028,6 +1074,7 @@ static const struct {
     { "gearshape", "preferences-system-symbolic" },
     { "gearshape.2", "preferences-system-symbolic" },
     { "gearshape.fill", "preferences-system-symbolic" },
+    { "house", "go-home-symbolic" },
     { "increase.indent", "format-indent-more-symbolic" },
     { "info", "dialog-information-symbolic" },
     { "info.circle", "dialog-information-symbolic" },
@@ -1079,6 +1126,8 @@ static const struct {
     { "rectangle.righthalf.filled", "sidebar-show-right-symbolic" },
     { "rectangle.split.2x1", "view-dual-symbolic" },
     { "rectangle.split.3x1", "view-dual-symbolic" },
+    { "rotate.left", "object-rotate-left-symbolic" },
+    { "rotate.right", "object-rotate-right-symbolic" },
     { "share", "document-send-symbolic" },
     { "shippingbox", "package-x-generic-symbolic" },
     { "shuffle", "media-playlist-shuffle-symbolic" },
