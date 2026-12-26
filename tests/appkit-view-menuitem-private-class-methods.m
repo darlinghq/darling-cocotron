@@ -9,6 +9,9 @@
 // - +[NSMenuItem _systemImageNameForAction:tag:] exists, and answers nil instead of raising for an
 //   unrecognized selector, for NULL and for an unknown action (as macOS), and for a standard action
 //   (macOS answers a system image name there; Darling draws no menu images).
+// - +[NSMenuItem standardImportFromDeviceMenuItem] exists (encoding @16@0:8 on 64-bit, @8@0:4 on
+//   32-bit), returns fresh NSMenuItem instances with NSMenuItemImportFromDeviceIdentifier and an
+//   empty NSMenu submenu (exact Mac properties await probe X77).
 // Prints PASS, or FAIL lines on stderr and exit status 1.
 // No ARC.
 // Build: clang -framework Cocoa appkit-view-menuitem-private-class-methods.m
@@ -16,6 +19,7 @@
 #import <objc/message.h>
 #import <objc/runtime.h>
 #include <stdio.h>
+#include <string.h>
 
 static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
@@ -36,6 +40,24 @@ int main(void)
 			CHECK(none == nil);
 			id name = ((id (*)(id, SEL, SEL, NSInteger)) objc_msgSend)([NSMenuItem class], image, @selector(copy:), tag);
 			CHECK(name == nil);
+		}
+
+		SEL importSel = sel_registerName("standardImportFromDeviceMenuItem");
+		Method importMethod = class_getClassMethod([NSMenuItem class], importSel);
+		CHECK(importMethod != NULL);
+		if (importMethod != NULL) {
+#if __LP64__
+			CHECK(strcmp(method_getTypeEncoding(importMethod), "@16@0:8") == 0);
+#else
+			CHECK(strcmp(method_getTypeEncoding(importMethod), "@8@0:4") == 0);
+#endif
+			NSMenuItem *item1 = ((id (*)(id, SEL)) objc_msgSend)([NSMenuItem class], importSel);
+			NSMenuItem *item2 = ((id (*)(id, SEL)) objc_msgSend)([NSMenuItem class], importSel);
+			CHECK(item1 != nil && [item1 isKindOfClass:[NSMenuItem class]]);
+			CHECK(item2 != nil && item2 != item1);
+			CHECK([[item1 identifier] isEqualToString:NSMenuItemImportFromDeviceIdentifier]);
+			CHECK([item1 submenu] != nil && [[item1 submenu] isKindOfClass:[NSMenu class]]);
+			CHECK([[item1 submenu] numberOfItems] == 0);
 		}
 	}
 	if (failures) {
