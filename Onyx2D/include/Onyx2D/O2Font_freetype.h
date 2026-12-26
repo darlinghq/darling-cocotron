@@ -129,6 +129,10 @@ NSArray *O2FontCopyDisabledFontFilesNamed(NSString *postScriptName);
  * not exist any more), else 2 (user) for an installed font file, else 0 (none). */
 int O2FontScopeOfFontFile(NSString *path);
 
+/* The scope that the file at a guest path is registered with, 0 (none) if it is not registered or is disabled:
+ * unlike O2FontScopeOfFontFile it tells a file registered for the user from an installed one. */
+int O2FontRegistrationScopeOfFontFile(NSString *path);
+
 /* Removes files that O2FontRegisterFontFile added, given by any path to them; they need not exist any more.
  * Returns the indexes of the paths that were not registered; a disabled file counts as one and stays. */
 NSIndexSet *O2FontUnregisterFontFiles(NSArray *paths);

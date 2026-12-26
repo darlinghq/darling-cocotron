@@ -1,5 +1,6 @@
 #import <CoreText/CTFontDescriptor.h>
 #import <CoreText/CTFont.h>
+#import <CoreText/CTFontManager.h>
 #import "KTFontDescriptor.h"
 #import "CTFontSPI.h"
 #import <Foundation/Foundation.h>
@@ -322,6 +323,40 @@ static id attributeOrAlias(NSDictionary *attributes, CFStringRef attribute)
     return value;
 }
 
+static NSString *familyOfFont(KTFontDescriptor *descriptor);
+
+// The value of kCTFontPriorityAttribute: where the font that the descriptor stands for comes from; nil if there is none.
+// Evidence: black-box observation on macOS 26.7.3 (tier 2). A descriptor made from font data or read from a file has the
+// process priority, registered or not; a font registered for the process has it too, one registered for the user or the
+// session the dynamic one; the fonts that come with the system have the system priority; a name that no font has gives
+// NULL. The number is a kCFNumberSInt64Type, and CTFontDescriptorCopyAttributes leaves the attribute out.
+// macOS also gives fonts in /Library/Fonts and ~/Library/Fonts the computer and user priorities; no font of these
+// directories is installed here. All fonts of the host count as fonts of the system.
+// Not probed: the fonts that an application's Info.plist names, a descriptor kept after its file was unregistered or
+// disabled, and one that has only the URL of an unregistered file. All give the system priority here.
+// Difference: a descriptor that only names a font registered for the user or the session has the dynamic priority here;
+// macOS gave the process one, in the process that registered the font.
+// Test: tests/coretext-font-priority.m
+static NSNumber *priorityOfFont(KTFontDescriptor *descriptor)
+{
+    if ([descriptor fontData] != nil)
+        return [NSNumber numberWithLongLong: kCTFontPriorityProcess];
+    id url = [[descriptor attributes] objectForKey: (NSString *) kCTFontURLAttribute];
+    if (url == nil) {
+        NSArray *matches = [(NSArray *) CTFontDescriptorCreateMatchingFontDescriptors((CTFontDescriptorRef) descriptor, NULL) autorelease];
+        if ([matches count] > 0)
+            url = [[descriptorObject((CTFontDescriptorRef) [matches objectAtIndex: 0]) attributes]
+                    objectForKey: (NSString *) kCTFontURLAttribute];
+        // the system font, or the name of a font that every macOS has and another one stands in for
+        else if (!CTFontDescriptorIsSystemUIFont((CTFontDescriptorRef) descriptor) && familyOfFont(descriptor) == nil)
+            return nil;
+    }
+    int scope = [url isKindOfClass: [NSURL class]] ? O2FontRegistrationScopeOfFontFile([url path]) : 0;
+    if (scope == kCTFontManagerScopeProcess)
+        return [NSNumber numberWithLongLong: kCTFontPriorityProcess];
+    return [NSNumber numberWithLongLong: scope == kCTFontManagerScopeNone ? kCTFontPrioritySystem : kCTFontPriorityDynamic];
+}
+
 CFTypeRef CTFontDescriptorCopyAttribute(CTFontDescriptorRef descriptor, CFStringRef attribute)
 {
     if (descriptor == NULL || attribute == NULL)
@@ -341,6 +376,8 @@ CFTypeRef CTFontDescriptorCopyAttribute(CTFontDescriptorRef descriptor, CFString
     // Test: tests/coretext-manager-register-font-urls.m (the quirk checks).
     if (value == nil && (CFEqual(attribute, kCTFontDownloadableAttribute) || CFEqual(attribute, kCTFontDownloadedAttribute)))
         value = [NSNumber numberWithInt: 0];
+    if (value == nil && CFEqual(attribute, kCTFontPriorityAttribute))
+        value = priorityOfFont(object);
     return (CFTypeRef) [value retain];
 }
 
