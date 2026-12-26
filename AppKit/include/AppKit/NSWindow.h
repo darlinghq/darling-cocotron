@@ -434,6 +434,8 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         NSWindowTabGroup *_tabGroup;
         // Set for the length of -dealloc, which makes no tab group.
         BOOL _isDeallocating;
+        // Set while the window takes the screen place of another tab.
+        BOOL _isReplacingTab;
         // Views that told the window where their scrolled content is (SPI).
         NSMutableSet *_separatorTrackingAdapters;
         // Set by the private -_setFullScreenPresentationOptions:; zero by default.
@@ -919,8 +921,8 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
 @property(readonly) NSRect cascadingReferenceFrame;
 
 // Window tabbing keeps the tabs of a group as an ordered list of windows
-// (-tabGroup). No tab bar is drawn and no window is hidden, so -toggleTabBar:
-// does nothing.
+// (-tabGroup), of which the selected one is on screen. No tab bar is drawn, so
+// -toggleTabBar: does nothing.
 - (void) addTabbedWindow: (NSWindow *) window ordered: (NSWindowOrderingMode) ordered;
 - (void) selectNextTab: (nullable id) sender;
 - (void) selectPreviousTab: (nullable id) sender;

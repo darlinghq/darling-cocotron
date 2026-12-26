@@ -72,6 +72,34 @@
     return NS_EXTRA(NSWindowTabGroup, self)->_overviewVisible;
 }
 
+- (NSUInteger) _windowCount {
+    return [NS_EXTRA(NSWindowTabGroup, self)->_windows count];
+}
+
+- (void) _showSelectedWindowInPlaceOf: (NSWindow *) previous restack: (BOOL) restack {
+    NSWindow *selected = [[NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow retain] autorelease];
+
+    [[self retain] autorelease];
+    [[previous retain] autorelease];
+    // A group none of whose tabs was on screen stays that way.
+    if (selected != previous && [previous isVisible])
+        [selected _showAsTabInPlaceOf: previous restack: restack];
+    // A group that was empty: the window it takes may have been a hidden tab.
+    if (previous == nil && [selected isVisible])
+        [selected _unhideTab];
+    // That ran application code, which may have selected yet another tab.
+    if (![NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow isVisible])
+        return;
+    for (NSWindow *window in [self windows]) {
+        if (window == NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow)
+            continue;
+        // A key window added as a tab that is not selected hands this on.
+        [NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow _takeKeyAndMainFrom: window];
+        if (window != NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow)
+            [window _hideTab];
+    }
+}
+
 // There is no tab overview to show; the value is kept for callers to read.
 - (void) setOverviewVisible: (BOOL) visible {
     NS_EXTRA(NSWindowTabGroup, self)->_overviewVisible = visible;
@@ -79,8 +107,8 @@
 
 // Deliberate divergence from macOS: there it is YES while the group holds two
 // or more windows (evidence: black-box observation on macOS 26.1 (tier 2),
-// tabs-04-group-api-out.txt:10 and :103 for the NO case). Darling shows no tab
-// bar yet (slice 2), so it stays NO and every window of a group stays on screen.
+// tabs-04-group-api-out.txt:10 and :103 for the NO case). Darling draws no tab
+// bar yet, so it stays NO.
 - (BOOL) isTabBarVisible {
     return NO;
 }
@@ -104,11 +132,18 @@
         [NSException raise: NSInternalInconsistencyException
                     format: @"-[NSWindowTabGroup setSelectedWindow:]: the window is not in the group"];
 
+    [self _selectWindow: window restack: YES];
+}
+
+- (void) _selectWindow: (NSWindow *) window restack: (BOOL) restack {
+    NSWindow *previous = [[NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow retain] autorelease];
+
     [self willChangeValueForKey: @"selectedWindow"];
     [self willChangeValueForKey: @"selectedWindow"];
     NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow = window;
     [self didChangeValueForKey: @"selectedWindow"];
     [self didChangeValueForKey: @"selectedWindow"];
+    [self _showSelectedWindowInPlaceOf: previous restack: restack];
 }
 
 // A member goes to the end (tabs-04-group-api-out.txt:23-28).
@@ -160,7 +195,8 @@
         [NS_EXTRA(NSWindowTabGroup, self)->_windows removeObjectAtIndex: current];
     [NS_EXTRA(NSWindowTabGroup, self)->_windows insertObject: window atIndex: index];
 
-    NSWindow *selected = NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow;
+    NSWindow *previous = [[NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow retain] autorelease];
+    NSWindow *selected = previous;
 
     if (NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow == nil)
         selected = window;
@@ -169,6 +205,11 @@
     NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow = selected;
     [window _setTabGroup: self];
     [self didChangeValueForKey: @"windows"];
+    // All tabs share one frame. Measured on macOS 15.8.3 for a tab added through
+    // -addTabbedWindow:ordered:, which takes the receiver's.
+    if (!moves && [self _hasWindow: window] && window != NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow)
+        [window setFrame: [NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow frame] display: YES];
+    [self _showSelectedWindowInPlaceOf: previous restack: YES];
 }
 
 // Evidence: black-box observation on macOS 26.1 (tier 2), tabs-04-group-api-out.txt.

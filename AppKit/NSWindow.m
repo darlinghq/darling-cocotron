@@ -590,6 +590,7 @@ static void runPendingSourcesDuringDrag(NSTimeInterval budget) {
 - (BOOL) awaitsActivation;
 - (BOOL) isFullyTransparent;
 - (void) presentationChanged;
+- (BOOL) isMapped;
 @end
 
 @protocol NSScrollViewSeparatorTrackingAdapter
@@ -2427,6 +2428,66 @@ static NSArray *onScreenWindowDescriptions(void) {
     return NS_EXTRA(NSWindow, self)->_tabGroup;
 }
 
+- (BOOL) _isUnselectedTab {
+    NSWindowTabGroup *group = NS_EXTRA(NSWindow, self)->_tabGroup;
+
+    return [group _windowCount] > 1 && [group selectedWindow] != self;
+}
+
+- (void) _hideTab {
+    // A tab never shown has nothing to take off the screen.
+    if (NS_EXTRA(NSWindow, self)->_isVisible)
+        [_platformWindow hideWindow];
+}
+
+- (void) _unhideTab {
+    [_platformWindow showWindowWithoutActivation];
+}
+
+// That a tab that was key or main hands this on is a guess.
+- (void) _takeKeyAndMainFrom: (NSWindow *) other {
+    BOOL wasMain = [other isMainWindow];
+
+    if ([other isKeyWindow] && [self canBecomeKeyWindow])
+        [self becomeKeyWindow];
+    if (wasMain && [self canBecomeMainWindow])
+        [self becomeMainWindow];
+}
+
+- (BOOL) _isMapped {
+    id<NSWindowPlatformWindowQueries> platform = (id) _platformWindow;
+
+    return [platform respondsToSelector: @selector(isMapped)] && [platform isMapped];
+}
+
+- (BOOL) _takesPlaceOfShownTab {
+    if (NS_EXTRA(NSWindow, self)->_isReplacingTab)
+        return YES;
+    for (NSWindow *window in [NS_EXTRA(NSWindow, self)->_tabGroup windows]) {
+        if (window != self && [window _isMapped])
+            return YES;
+    }
+    return NO;
+}
+
+- (void) _takeScreenPlaceOfWindowNumber: (NSInteger) number mapped: (BOOL) mapped {
+    NS_EXTRA(NSWindow, self)->_isReplacingTab = mapped;
+    if ([self isVisible])
+        [[self _platformWindow] placeAboveWindow: number];
+    else
+        [self orderWindow: NSWindowAbove relativeTo: number];
+    NS_EXTRA(NSWindow, self)->_isReplacingTab = NO;
+}
+
+- (void) _showAsTabInPlaceOf: (NSWindow *) previous restack: (BOOL) restack {
+    [self setFrame: [previous frame] display: YES];
+    if (restack)
+        [self _takeScreenPlaceOfWindowNumber: [previous windowNumber]
+                                      mapped: [previous _isMapped]];
+    if (![self _isUnselectedTab])
+        [self _takeKeyAndMainFrom: previous];
+}
+
 - (BOOL) _participatesInTabbing {
     NSWindowTabbingMode mode = NS_EXTRA(NSWindow, self)->_tabbingMode;
 
@@ -3348,7 +3409,8 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 
 - (void) makeKeyWindow {
     // An application that is not active does not take the input focus by making a window key.
-    if ([NSApp _mayTakeInputFocus])
+    // Some window systems map a window to focus it, which a hidden tab must not be.
+    if ([NSApp _mayTakeInputFocus] && ![self _isUnselectedTab])
         [[self _platformWindow] makeKey];
 
     if (NS_EXTRA(NSWindow, self)->_hasBeenOnScreen) {
@@ -4274,6 +4336,10 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     BOOL wasVisible = NS_EXTRA(NSWindow, self)->_isVisible;
     NSArray *appearance = nil;
 
+    // Ordering back a tab that is not the selected one changes nothing.
+    if (place == NSWindowBelow && [self _isUnselectedTab])
+        return;
+
     // The move notifications are sent under unknown conditions around
     // orderFront: in the Apple AppKit, we do them all the time here until it's
     // figured out. I suspect it is a side effect of off-screen windows being at
@@ -4367,8 +4433,18 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     }
 
     // Ordering a tab front makes it the selected one.
-    if (place == NSWindowAbove && [NS_EXTRA(NSWindow, self)->_tabGroup selectedWindow] != self)
-        [NS_EXTRA(NSWindow, self)->_tabGroup setSelectedWindow: self];
+    if (place == NSWindowAbove) {
+        NSWindowTabGroup *group = NS_EXTRA(NSWindow, self)->_tabGroup;
+
+        // The tab is already where the caller ordered it, and the group
+        // comes to it rather than the other way round.
+        if ([group _windowCount] > 1) {
+            if ([group selectedWindow] == self)
+                [group _showSelectedWindowInPlaceOf: self restack: NO];
+            else
+                [group _selectWindow: self restack: NO];
+        }
+    }
 
     [self _updateOcclusionState];
     [NSViewController _didPerformAppearanceTransitions: appearance];
@@ -4379,7 +4455,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 // window that can become key the key window; without one, none is key.
 - (void) _passKeyToFrontmostWindow {
     for (NSWindow *window in [NSApp orderedWindows]) {
-        if (window != self && [window isVisible] &&
+        if (window != self && [window isVisible] && ![window _isUnselectedTab] &&
             [window canBecomeKeyWindow]) {
             [window becomeKeyWindow];
             return;
@@ -5532,7 +5608,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 }
 
 - (void) _showForActivation {
-    if ([self _isHiddenForDeactivation])
+    if ([self _isHiddenForDeactivation] && ![self _isUnselectedTab])
         [[self _platformWindow] showWindowForAppActivation: _frame];
     NS_EXTRA(NSWindow, self)->_hiddenForDeactivate = NO;
 }

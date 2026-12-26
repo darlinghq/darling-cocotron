@@ -29,6 +29,16 @@
 // change to the window system.
 - (void) _windowWillDeallocate: (NSWindow *) window;
 
+- (NSUInteger) _windowCount;
+
+// Only the selected tab of a shown group is on screen; -isVisible of the others
+// is left as it was. previous is the tab selected before the change, if any.
+// With restack, the selected tab takes previous's place in the window order.
+- (void) _showSelectedWindowInPlaceOf: (NSWindow *) previous restack: (BOOL) restack;
+
+// Selects another tab of the group, notifying as -setSelectedWindow: does.
+- (void) _selectWindow: (NSWindow *) window restack: (BOOL) restack;
+
 @end
 
 @interface NSWindow (NSWindowTabGroupPrivate)
@@ -39,5 +49,30 @@
 
 // The group the window holds now, nil when none was made yet (-tabGroup makes one).
 - (NSWindowTabGroup *) _tabGroupIfMade;
+
+// Whether another tab of the window's group is the selected one.
+- (BOOL) _isUnselectedTab;
+
+// Takes the window off the screen without ordering it out.
+- (void) _hideTab;
+
+// Puts a visible window that is off the screen back on it.
+- (void) _unhideTab;
+
+// Shows this newly selected tab where previous was.
+- (void) _showAsTabInPlaceOf: (NSWindow *) previous restack: (BOOL) restack;
+
+// Becomes key or main if other, a tab leaving the screen, is.
+- (void) _takeKeyAndMainFrom: (NSWindow *) other;
+
+// Puts the window at the place in the window order of the window numbered
+// number, which mapped says is on the screen and about to leave it.
+- (void) _takeScreenPlaceOfWindowNumber: (NSInteger) number mapped: (BOOL) mapped;
+
+// Whether the platform window is on the screen.
+- (BOOL) _isMapped;
+
+// Whether showing the window only swaps one tab of its group for another.
+- (BOOL) _takesPlaceOfShownTab;
 
 @end

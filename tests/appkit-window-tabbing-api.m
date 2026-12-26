@@ -18,6 +18,28 @@
 
 static int failures;
 
+// Handles events for a moment, so that the window system catches up.
+static void spin(void)
+{
+    NSDate *end = [NSDate dateWithTimeIntervalSinceNow:0.7];
+    while ([end timeIntervalSinceNow] > 0) {
+        NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:end inMode:NSDefaultRunLoopMode dequeue:YES];
+        if (event != nil)
+            [NSApp sendEvent:event];
+    }
+}
+
+// Place among the windows on screen, front first; NSNotFound when not on screen.
+static NSUInteger place(NSWindow *window)
+{
+    return [[NSWindow windowNumbersWithOptions:0] indexOfObject:@([window windowNumber])];
+}
+
+static BOOL onScreen(NSWindow *window)
+{
+    return place(window) != NSNotFound;
+}
+
 static void expect(BOOL ok, const char *what)
 {
     printf("%s %s\n", ok ? "PASS" : "FAIL", what);
@@ -191,14 +213,71 @@ int main(void)
         }
         expect(teardownAsked && teardownGroup == nil, "guess: -tabGroup is nil while the window is deallocated");
 
-#if 0 /* A2: not covered by the probes yet (ordering, moveTabToNewWindow:, mergeAllWindows:, the overview and the bar flag) */
-        // Ordering a tab front selects it.
-        NSWindow *p = makeWindow(@"Order"), *q = makeWindow(@"Order");
-        [p addTabbedWindow:q ordered:NSWindowAbove];
+        // Showing and selecting tabs (macOS 15.8.3, T6).
+        NSWindow *p = makeWindow(@"Order"), *q = makeWindow(@"Order"), *s = makeWindow(@"Order");
+        [q setFrame:NSMakeRect(160, 140, 320, 240) display:NO];
         [p orderFront:nil];
+        [p addTabbedWindow:q ordered:NSWindowAbove];
+        [p addTabbedWindow:s ordered:NSWindowAbove];
+        expect([p isVisible] && ![q isVisible] && ![s isVisible] && [[p tabGroup] selectedWindow] == p,
+               "an added tab is neither selected nor visible");
+        expect(NSEqualRects([q frame], [p frame]), "an added tab takes the receiver's frame");
+        [p setFrameOrigin:NSMakePoint(130, 120)];
+        [[p tabGroup] setSelectedWindow:q];
+        expect([q isVisible] && NSEqualRects([q frame], [p frame]), "setSelectedWindow: shows the tab, in the same frame");
+        expect([p isVisible], "a tab that was selected once stays visible");
+        [s orderFront:nil];
+        expect([[p tabGroup] selectedWindow] == s && [s isVisible], "orderFront: on a tab selects it");
         [q makeKeyAndOrderFront:nil];
-        expect([[p tabGroup] selectedWindow] == q, "makeKeyAndOrderFront: on an added tab selects it");
+        expect([[p tabGroup] selectedWindow] == q, "makeKeyAndOrderFront: on a tab selects it");
+        [p orderBack:nil];
+        expect([[p tabGroup] selectedWindow] == q && [p isVisible], "orderBack: of an unselected tab changes nothing");
+        NSWindow *t = makeWindow(@"Order"), *u = makeWindow(@"Order");
+        [t addTabbedWindow:u ordered:NSWindowAbove];
+        [u orderFront:nil];
+        expect([u isVisible] && ![t isVisible] && [[t tabGroup] selectedWindow] == u,
+               "orderFront: on a hidden group shows only that tab");
 
+        // What is on screen. guess: the order of the windows, key status and the
+        // emptied group were not measured.
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+        [NSApp finishLaunching];
+        [NSApp activateIgnoringOtherApps:YES];
+        NSWindow *h = makeWindow(@"Screen"), *i = makeWindow(@"Screen"), *j = makeWindow(@"Screen"),
+                 *over = makeWindow(@"Over");
+        [h orderFront:nil];
+        [h addTabbedWindow:i ordered:NSWindowAbove];
+        [h addTabbedWindow:j ordered:NSWindowAbove];
+        [over orderFront:nil];
+        spin();
+        [i orderFront:nil];
+        spin();
+        expect(onScreen(i) && !onScreen(h), "only the selected tab of a group is on screen");
+        expect(place(i) < place(over), "guess: orderFront: of a tab brings the group to the front");
+        [over orderFront:nil];
+        spin();
+        [[h tabGroup] setSelectedWindow:j];
+        spin();
+        expect(onScreen(j) && !onScreen(i) && place(over) < place(j),
+               "guess: selecting a tab never shown keeps the group's place in the window order");
+
+        NSWindow *keyed = makeWindow(@"Screen");
+        [keyed makeKeyAndOrderFront:nil];
+        spin();
+        [keyed becomeKeyWindow];
+        [j addTabbedWindow:keyed ordered:NSWindowAbove];
+        spin();
+        expect([j isKeyWindow] && !onScreen(keyed), "guess: the key window added as a tab hands key status to the selected one");
+
+        NSWindowTabGroup *emptied = [makeWindow(@"Screen") tabGroup];
+        CFRetain((__bridge CFTypeRef)emptied);
+        [emptied removeWindow:[[emptied windows] objectAtIndex:0]];
+        [emptied addWindow:h];
+        spin();
+        expect(onScreen(h), "guess: a hidden tab added to an emptied group comes on screen");
+        CFRelease((__bridge CFTypeRef)emptied);
+
+#if 0 /* A2: moveTabToNewWindow:, mergeAllWindows:, the overview and the bar flag */
         // Moving a tab out.
         [group setSelectedWindow:c];
         [c moveTabToNewWindow:nil];
