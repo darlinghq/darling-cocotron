@@ -58,6 +58,16 @@
 }
 
 #if __BLOCKS__
++ (instancetype) batchInsertRequestWithEntityName: (NSString *) entityName
+                                dictionaryHandler: (BOOL (^)(NSMutableDictionary *)) handler {
+    return [[[self alloc] initWithEntityName: entityName dictionaryHandler: handler] autorelease];
+}
+
++ (instancetype) batchInsertRequestWithEntityName: (NSString *) entityName
+                             managedObjectHandler: (BOOL (^)(NSManagedObject *)) handler {
+    return [[[self alloc] initWithEntityName: entityName managedObjectHandler: handler] autorelease];
+}
+
 - (instancetype) initWithEntityName: (NSString *) entityName
                   dictionaryHandler: (BOOL (^)(NSMutableDictionary *)) handler {
     if ((self = [self _initWithEntityName: entityName entity: nil]) != nil)

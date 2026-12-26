@@ -269,6 +269,9 @@ extern CGError CGSGetDisplayModeDescriptionOfLength(CGDirectDisplayID display, i
 extern CGError CGSGetCurrentCursorLocation(CGSConnectionID connection, CGPoint *location);
 extern uint32_t CGSInputButtonState(int button);
 
+// Count of backend display modes matching CGSGetCurrentDisplayMode/CGSGetDisplayModeDescriptionOfLength.
+extern CGError CGSGetNumberOfDisplayModes(CGDirectDisplayID display, int *count);
+
 /* Whether font smoothing is disabled for the current user. */
 extern bool CGFontRenderingGetFontSmoothingDisabled(void);
 
@@ -295,6 +298,10 @@ extern CFDataRef _CGSDisplayCopyEDID(CGDirectDisplayID display);
 // The name the window system gives the display's output (a description or a connector name), or NULL; the
 // caller releases it.
 extern CFStringRef _CGSDisplayCopyOutputName(CGDirectDisplayID display);
+// The display's UUID (the caller releases it), the same in every process, or NULL for no display; and the display of
+// such a UUID, or 0. ColorSync gives them to programs (CGDisplayCreateUUIDFromDisplayID).
+extern CFUUIDRef _CGSDisplayCopyUUID(CGDirectDisplayID display);
+extern CGDirectDisplayID _CGSDisplayForUUID(CFUUIDRef uuid);
 // Keys of the dictionary a display's color description uses. Values are CFNumbers. Luminances use
 // the color-management protocol's units (minimum luminance is scaled by 10000); absent keys mean
 // the compositor did not report them.
@@ -953,7 +960,6 @@ extern CGSize CGContextGetPatternPhase(CGContextRef context);
 extern bool CGContextGetAlphaIsShape(CGContextRef context);
 extern void *CGContextGetSoftMask(CGContextRef context);
 extern void CGContextSetSoftMask(CGContextRef context, void *softMask);
-extern float CGContextGetEDRTargetHeadroom(CGContextRef context);
 extern void *CGContextGetContentToneMappingInfo(CGContextRef context);
 extern CGColorSpaceRef CGContextGetFillColorSpace(CGContextRef context);
 extern CGColorSpaceRef CGContextGetStrokeColorSpace(CGContextRef context);

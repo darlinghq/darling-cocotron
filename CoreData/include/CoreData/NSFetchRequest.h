@@ -58,6 +58,9 @@ typedef NS_ENUM(NSUInteger, NSFetchRequestResultType) {
     NS_EXTRA_IVARS_BEGIN(NSFetchRequest)
     NSArray *_propertiesToFetch;
     NSArray *_relationshipKeyPathsForPrefetching;
+    NSArray *_propertiesToGroupBy;
+    NSPredicate *_havingPredicate;
+    BOOL _shouldRefreshRefetchedObjects;
     NS_EXTRA_IVARS_END(NSFetchRequest)
 }
 
@@ -106,6 +109,18 @@ typedef NS_ENUM(NSUInteger, NSFetchRequestResultType) {
 - (void) setPropertiesToFetch: (NSArray *) value;
 
 - (void) setRelationshipKeyPathsForPrefetching: (NSArray *) value;
+
+// Both apply to dictionary results.
+- (NSArray *) propertiesToGroupBy;
+- (void) setPropertiesToGroupBy: (NSArray *) value;
+- (NSPredicate *) havingPredicate;
+- (void) setHavingPredicate: (NSPredicate *) value;
+
+- (BOOL) shouldRefreshRefetchedObjects;
+- (void) setShouldRefreshRefetchedObjects: (BOOL) value;
+
+// Fetches with the context whose performBlock: or performBlockAndWait: block is running.
+- (NSArray<ResultType> *) execute: (NSError **) error;
 
 - (NSUInteger) _countInContext: (NSManagedObjectContext *) _context;
 
