@@ -280,6 +280,7 @@ static void test_popover(void) {
         CHECK(NSMinY(frame) >= NSMaxY(anchor) && NSMinY(frame) < NSMaxY(anchor) + 20); // macOS draws an arrow there
     }
     [popover setContentSize: NSMakeSize(150, 90)];
+    [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 1]];
     CHECK(NSEqualSizes([popover contentSize], NSMakeSize(320, 180)));
     [popover close];
     done(window);
