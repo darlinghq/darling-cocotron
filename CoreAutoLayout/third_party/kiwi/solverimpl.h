@@ -665,7 +665,8 @@ private:
 		if( findRow( art ) != nullptr )
 		{
 			std::unique_ptr<Row> rowptr( takeRow( art ) );
-			if( rowptr->cells().empty() )
+			// Dropping the row on failure removes the rejected constraint; pivoting it back would go on enforcing it.
+			if( !success || rowptr->cells().empty() )
 				return success;
 			Symbol entering( anyPivotableSymbol( *rowptr ) );
 			if( entering.type() == Symbol::Invalid )
