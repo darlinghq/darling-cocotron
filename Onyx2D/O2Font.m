@@ -545,7 +545,7 @@ size_t O2FontGetNumberOfGlyphs(O2FontRef self) {
         if (glyph < _numberOfGlyphs)
             advances[i] = table[glyph];
         else {
-            NSLog(@"unknown glyph %d", glyph);
+            // Glyphs the font does not have, 0xFFFF among them, take no room.
             advances[i] = 0;
         }
     }

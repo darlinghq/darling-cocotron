@@ -1609,7 +1609,16 @@ static void roundedRectOutline(CGRect r, CGFloat radius, BOOL continuous,
                      matrix: (const GLdouble *) matrix
                       frame: (CARendererFrameState *) frame
 {
-    if (width <= 0 || !setPremultipliedColor(color, opacity))
+    if (width <= 0)
+        return;
+    /* A border narrower than a pixel would miss the pixel centres along some
+     * of the edges: draw it a pixel wide and as faint as it covers. */
+    CGFloat scale = hypot(matrix[0], matrix[1]);
+    if (scale > 0 && width * scale < 1) {
+        opacity *= width * scale;
+        width = 1 / scale;
+    }
+    if (!setPremultipliedColor(color, opacity))
         return;
 
     ensureModelviewLoaded(frame, matrix);
