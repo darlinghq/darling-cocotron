@@ -127,6 +127,15 @@ int main(void) {
     [we release];
     [wf release];
 
+    // Case F: a snapshot right after ordering in sees laid out views.
+    OrderProbeView *vg = nil;
+    NSWindow *wg = makeWindow(@"G", NO, NO, &vg);
+    [wg makeKeyAndOrderFront:nil];
+    [vg cacheDisplayInRect:[vg bounds] toBitmapImageRep:[vg bitmapImageRepForCachingDisplayInRect:[vg bounds]]];
+    CHECK("F: cacheDisplayInRect lays out and draws", vg.layoutCalls >= 1 && vg.drawCalls >= 1);
+    [wg close];
+    [wg release];
+
     [wa close];
     [wb close];
     [wc close];
