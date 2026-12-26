@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Foundation/NSString.h>
 #import <Onyx2D/O2PDFArray.h>
+#import <Onyx2D/O2PDFSecurity.h>
 #import <Onyx2D/O2PDFContext.h>
 #import <Onyx2D/O2PDFObject_Boolean.h>
 #import <Onyx2D/O2PDFObject_Integer.h>
@@ -242,6 +243,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     for (i = 0; i < _count; i++)
         [encoder encodePDFObject: _objects[i]];
     [encoder appendString: @"]\n"];
+}
+
+- (void) decryptWithSecurity: (O2PDFSecurity *) security
+                objectNumber: (O2PDFInteger) number
+                  generation: (O2PDFInteger) generation
+{
+    for (NSUInteger i = 0; i < _count; i++)
+        [_objects[i] decryptWithSecurity: security objectNumber: number generation: generation];
 }
 
 @end

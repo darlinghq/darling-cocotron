@@ -86,6 +86,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #include <mach-o/dyld_priv.h>
 #import "NSGestureRecognizer-Private.h"
 #import "DarlingLayout.h"
+#import "DarlingLayoutItem.h"
 #import "NSGraphics-Private.h"
 #import <AppKit/NSPrivateConstants.h>
 
@@ -132,6 +133,8 @@ static CGFloat backingScaleFactor(NSView *view);
 - (void) _removeLayerBackedViewsFromTree;
 - (void) _layerBackSubviewsOverLayerBackedSiblings;
 - (void) _didChangeHiddenStateOfSubview: (NSView *) subview;
+- (BOOL) _updateSafeAreaConstants;
+- (void) _updateSafeAreaConstantsBelow;
 @end
 
 @implementation _NSDisplayLinkTarget
@@ -603,8 +606,13 @@ typedef struct __VFlags {
     }
 }
 
+// The view a constraint item is, or belongs to.
+static id viewOfLayoutItem(id item) {
+    return [item isKindOfClass: [NSLayoutGuide class]] ? [(NSLayoutGuide *) item owningView] : item;
+}
+
 - (BOOL) _isDetachedLayoutItem: (id) item {
-    NSView *view = [item isKindOfClass: [NSLayoutGuide class]] ? [(NSLayoutGuide *) item owningView] : item;
+    NSView *view = viewOfLayoutItem(item);
 
     if (![view isKindOfClass: [NSView class]])
         return NO;
@@ -936,6 +944,10 @@ typedef struct __VFlags {
     [NS_EXTRA(NSView, self)->_constraints makeObjectsPerformSelector: @selector(_detachFromOwner:) withObject: self];
     [NS_EXTRA(NSView, self)->_constraints release];
     [NS_EXTRA(NSView, self)->_pendingDecodedConstraints release];
+    // The application may keep the guide longer than the view.
+    [NS_EXTRA(NSView, self)->_safeAreaGuide setOwningView: nil];
+    [NS_EXTRA(NSView, self)->_safeAreaGuide release];
+    [NS_EXTRA(NSView, self)->_safeAreaConstraints release];
 
     if (NS_EXTRA(NSView, self)->_invalidRects != NULL)
         NSZoneFree(NULL, NS_EXTRA(NSView, self)->_invalidRects);
@@ -965,6 +977,11 @@ typedef struct __VFlags {
 
     NS_EXTRA_FREE(NSView, self);
     [super dealloc];
+}
+
+static void noteSafeAreaGuideInSubtree(NSView *view) {
+    for (; view != nil && !NS_EXTRA(NSView, view)->_hasSafeAreaGuideInSubtree; view = [view superview])
+        NS_EXTRA(NSView, view)->_hasSafeAreaGuideInSubtree = YES;
 }
 
 static void invalidateTransform(NSView *self) {
@@ -2344,6 +2361,9 @@ static void postFrameChange(NSView *self) {
         _bounds = bounds;
         invalidateTransform(self);
         configureLayerGeometry(self);
+        // A scroll dirties no layout unless it changes what a guide below inherits: changed constants do that.
+        if (NS_EXTRA(NSView, self)->_hasSafeAreaGuideInSubtree)
+            [self _updateSafeAreaConstantsBelow];
         // The native windows of the root layers below this view are placed in window coordinates, so
         // they move with its contents when it scrolls.
         // Test: tests/appkit-clipview-scroll-moves-layer-backed-document.m
@@ -2450,6 +2470,9 @@ static int setWindowDepth;
 }
 
 - (void) _setSuperview: superview {
+    // Before the return: a decoded view already has its superview here.
+    if (NS_EXTRA(NSView, self)->_hasSafeAreaGuideInSubtree)
+        noteSafeAreaGuideInSubtree(superview);
     if (_superview == superview)
         return;
     // The window the view leaves and the one it joins both change.
@@ -3022,7 +3045,7 @@ static char inputContextKey;
 
     for (NSView *ancestor = _superview; ancestor != nil; ancestor = [ancestor superview]) {
         for (NSLayoutConstraint *constraint in [ancestor constraints]) {
-            NSView *first = [constraint firstItem], *second = [constraint secondItem];
+            NSView *first = viewOfLayoutItem([constraint firstItem]), *second = viewOfLayoutItem([constraint secondItem]);
             if (([first isKindOfClass:[NSView class]] && [first isDescendantOf:self]) ||
                 ([second isKindOfClass:[NSView class]] && [second isDescendantOf:self]))
                 [constraint setActive:NO];
@@ -5534,6 +5557,10 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
 
 - (void) removeLayoutGuide: (NSLayoutGuide *) guide {
     if (guide == nil) return;
+    // QUIRK: macOS 26.7.3 raises and keeps the guide. Test: tests/appkit-view-safe-area-layout-guide.m
+    if (guide == NS_EXTRA(NSView, self)->_safeAreaGuide)
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"The safe area layout guide of %@ cannot be removed", self];
     NSMutableArray *guides = installedViewLayoutGuides(self, NO);
     if ([guides containsObject: guide]) {
         [guides removeObject: guide];
@@ -5690,7 +5717,12 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
 }
 
 - (void) setAdditionalSafeAreaInsets: (NSEdgeInsets) insets {
+    NSEdgeInsets old = [self additionalSafeAreaInsets];
+    if (old.top == insets.top && old.left == insets.left && old.bottom == insets.bottom && old.right == insets.right)
+        return;
     NS_EXTRA(NSView, self)->_additionalSafeAreaInsets = insets;
+    // The next pass refreshes the constants of the guides here and below.
+    layoutInputsChanged(self);
 }
 
 // The part of this view that the superview's safe area leaves out, as insets from the visual edges of the view.
@@ -5744,7 +5776,82 @@ static CGFloat inheritedSafeAreaInset(CGFloat parentInset, CGFloat distanceInsid
         rect.origin.y += insets.bottom;
     }
     rect.size.height -= insets.top + insets.bottom;
+    // Insets wider than the view leave nothing, halfway between the crossed edges (macOS 26.7.3).
+    if (rect.size.width < 0) {
+        rect.origin.x += rect.size.width / 2;
+        rect.size.width = 0;
+    }
+    if (rect.size.height < 0) {
+        rect.origin.y += rect.size.height / 2;
+        rect.size.height = 0;
+    }
     return rect;
+}
+
+- (BOOL) _isSafeAreaGuide: (NSLayoutGuide *) guide {
+    return guide == NS_EXTRA(NSView, self)->_safeAreaGuide;
+}
+
+- (NSLayoutGuide *) safeAreaLayoutGuide {
+    NSLayoutGuide *guide = NS_EXTRA(NSView, self)->_safeAreaGuide;
+    if (guide == nil) {
+        guide = [[NSLayoutGuide alloc] init];
+        [guide setIdentifier: @"NSViewSafeAreaLayoutGuide"];
+        NS_EXTRA(NSView, self)->_safeAreaGuide = guide;
+        [self addLayoutGuide: guide];
+        noteSafeAreaGuideInSubtree(self);
+        if (DarlingLayoutCanConstrain(guide, self)) {
+            NSEdgeInsets insets = [self safeAreaInsets];
+            NS_EXTRA(NSView, self)->_safeAreaConstraints = [[NSArray alloc] initWithObjects:
+                [[guide leftAnchor] constraintEqualToAnchor: [self leftAnchor] constant: insets.left],
+                [[guide topAnchor] constraintEqualToAnchor: [self topAnchor] constant: insets.top],
+                [[self rightAnchor] constraintEqualToAnchor: [guide rightAnchor] constant: insets.right],
+                [[self bottomAnchor] constraintEqualToAnchor: [guide bottomAnchor] constant: insets.bottom],
+                nil];
+            [NSLayoutConstraint activateConstraints: NS_EXTRA(NSView, self)->_safeAreaConstraints];
+        }
+    }
+    // Without constraints no layout places the guide; its frame is relative to the view's origin.
+    if (NS_EXTRA(NSView, self)->_safeAreaConstraints == nil) {
+        // As the constraints do: inside the alignment rect, and negative when the insets are wider than it.
+        NSEdgeInsets align = [self alignmentRectInsets], safe = [self safeAreaInsets];
+        NSSize size = [self bounds].size;
+        [(id <DarlingLayoutGuideItem>) guide _layoutSetFrame: NSMakeRect(align.left + safe.left,
+                [self isFlipped] ? align.top + safe.top : align.bottom + safe.bottom,
+                size.width - align.left - align.right - safe.left - safe.right,
+                size.height - align.top - align.bottom - safe.top - safe.bottom)];
+    }
+    return guide;
+}
+
+// Inherited insets follow superview geometry, so no view is told when its own change; the callers compare.
+- (BOOL) _updateSafeAreaConstants {
+    BOOL changed = NO;
+    NSArray *constraints = NS_EXTRA(NSView, self)->_safeAreaConstraints;
+    if (constraints != nil) {
+        NSEdgeInsets insets = [self safeAreaInsets];
+        CGFloat constants[] = {insets.left, insets.top, insets.right, insets.bottom};
+        for (NSUInteger i = 0; i < 4; i++) {
+            NSLayoutConstraint *constraint = [constraints objectAtIndex: i];
+            if ([constraint constant] != constants[i]) {
+                [constraint setConstant: constants[i]];
+                changed = YES;
+            }
+        }
+    }
+    return changed;
+}
+
+// Visits only the branches that have held a guide.
+- (void) _updateSafeAreaConstantsBelow {
+    NSArray *children = [_subviews copy];
+    for (NSView *child in children) {
+        if (NS_EXTRA(NSView, child)->_hasSafeAreaGuideInSubtree) {
+            [child _updateSafeAreaConstants];
+            [child _updateSafeAreaConstantsBelow];
+        }
+    }
+    [children release];
 }
 
 @end
@@ -5823,6 +5930,8 @@ static CGFloat inheritedSafeAreaInset(CGFloat parentInset, CGFloat distanceInsid
             updatingViews = entry.outer;
         }
     }
+    // Here, so that fitting and the window fit read current constants too.
+    [self _updateSafeAreaConstants];
 }
 
 - (void) layout {
@@ -5857,7 +5966,8 @@ static CGFloat inheritedSafeAreaInset(CGFloat parentInset, CGFloat distanceInsid
 // the update before that pass ran with this size, so it would only start the pass again (a host whose -layout
 // invalidates its intrinsic size and whose -updateConstraints asks for a layout is one such loop).
 - (BOOL) _subtreeNeedsUpdateConstraintsAfterPassAt: (uint64_t) passStart inPassOver: (NSView *) root {
-    BOOL needs = NO;
+    // The pass may have moved views, which changes what they inherit.
+    BOOL needs = [self _updateSafeAreaConstants];
     // The check below calls into the application, which may change the subviews.
     NSArray *children = [_subviews copy];
     @try {

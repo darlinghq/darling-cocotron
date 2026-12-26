@@ -115,7 +115,11 @@ public:
 		if( subject.type() == Symbol::Invalid )
 		{
 			if( !addWithArtificialVariable( *rowptr ) )
+			{
+				// The artificial phase pivoted away from the optimum, and the solver stays in use.
+				optimize( *m_objective );
 				throw UnsatisfiableConstraint( constraint );
+			}
 		}
 		else
 		{
@@ -665,7 +669,8 @@ private:
 		if( findRow( art ) != nullptr )
 		{
 			std::unique_ptr<Row> rowptr( takeRow( art ) );
-			if( rowptr->cells().empty() )
+			// Dropping the row on failure removes the rejected constraint; pivoting it back would go on enforcing it.
+			if( !success || rowptr->cells().empty() )
 				return success;
 			Symbol entering( anyPivotableSymbol( *rowptr ) );
 			if( entering.type() == Symbol::Invalid )
@@ -887,13 +892,15 @@ private:
 
 	/* Compute the leaving row symbol for a marker variable.
 
-	1) The row with a restricted basic variable and a negative coefficient
+	1) The row of a redundant equality's dummy, which is zero.
+
+	2) The row with a restricted basic variable and a negative coefficient
 	   for the marker with the smallest ratio of -constant / coefficient.
 
-	2) The row with a restricted basic variable and the smallest ratio
+	3) The row with a restricted basic variable and the smallest ratio
 	   of constant / coefficient.
 
-	3) The last unrestricted row which contains the marker.
+	4) The last unrestricted row which contains the marker.
 
 	Returns an Invalid symbol if the marker does not exist in any row.
 
@@ -917,6 +924,9 @@ private:
 			if( c == 0.0 )
 				continue;
 			Symbol::Type rtype = static_cast<Symbol::Type>( m_rowTypeById[ rowIdx ] );
+			// A redundant equality's row is zero and must leave first, or another pivot makes its dummy nonzero.
+			if( rtype == Symbol::Dummy )
+				return Symbol( rtype, rowId );
 			if( rtype == Symbol::External )
 			{
 				if( third.type() == Symbol::Invalid || rowId > third.id() )

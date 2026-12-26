@@ -878,6 +878,17 @@ static void drawCommandSquareFill(NSRect box, CGFloat line) {
     [path fill];
 }
 
+// A filled rounded rectangle with the top edges of two more behind it.
+static void drawSquareStackFill(NSRect box, CGFloat line) {
+    [[NSBezierPath bezierPathWithRoundedRect: part(box, 0.05, 0.0, 0.95, 0.66) xRadius: line * 1.5 yRadius: line * 1.5] fill];
+    NSBezierPath *edges = strokePath(line);
+    [edges moveToPoint: at(box, 0.16, 0.82)];
+    [edges lineToPoint: at(box, 0.84, 0.82)];
+    [edges moveToPoint: at(box, 0.27, 0.98)];
+    [edges lineToPoint: at(box, 0.73, 0.98)];
+    [edges stroke];
+}
+
 static void drawTextSquareFilled(NSRect box, CGFloat line) {
     (void)line;
     NSRect sq = squareOf(box);
@@ -971,6 +982,7 @@ static const struct {
     { "square.dashed", drawSquareDashed },
     { "square.resize", drawSquareResize },
     { "square.stack.3d.down.right", drawOverlapPlain },
+    { "square.stack.fill", drawSquareStackFill },
     { "stethoscope", drawStethoscope },
     { "switch.2", drawSwitches },
     { "tabbar.top.rectangle", drawTabbar },
@@ -1074,6 +1086,7 @@ static const struct {
     { "gearshape", "preferences-system-symbolic" },
     { "gearshape.2", "preferences-system-symbolic" },
     { "gearshape.fill", "preferences-system-symbolic" },
+    { "headphones", "audio-headphones-symbolic" },
     { "house", "go-home-symbolic" },
     { "increase.indent", "format-indent-more-symbolic" },
     { "info", "dialog-information-symbolic" },
