@@ -94,7 +94,8 @@
             continue;
         // A key window added as a tab that is not selected hands this on.
         [NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow _takeKeyAndMainFrom: window];
-        if (window != NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow)
+        // That may run application code, which may have moved the window elsewhere.
+        if (window != NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow && [self _hasWindow: window])
             [window _hideTab];
     }
 }
@@ -245,10 +246,11 @@
     if (wasSelected)
         NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow = [self _neighbourOfWindowAtIndex: index];
     [NS_EXTRA(NSWindowTabGroup, self)->_windows removeObjectAtIndex: index];
-    // A visible tab released without being closed leaves its place to the next.
-    if (wasSelected && [window isVisible]) {
-        NSWindow *next = [[NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow retain] autorelease];
+    NSWindow *next = [[NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow retain] autorelease];
 
+    // A visible tab released without being closed leaves its place to the next.
+    // Without a next one nothing is asked of the half destroyed window.
+    if (wasSelected && next != nil && [window isVisible]) {
         [next setFrame: [window frame] display: YES];
         [next _takeScreenPlaceOfWindowNumber: [window windowNumber] mapped: [window _isMapped]];
     }
