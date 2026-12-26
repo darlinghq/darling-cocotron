@@ -28,16 +28,25 @@ static void encodeWork(id<MTLCommandBuffer> commands, int fills)
 	[blit endEncoding];
 }
 
+static CFTimeInterval timeWork(id<MTLCommandQueue> queue, int fills)
+{
+	id<MTLCommandBuffer> commands = [queue commandBuffer];
+	encodeWork(commands, fills);
+	CFTimeInterval start = CACurrentMediaTime();
+	[commands commit];
+	[commands waitUntilCompleted];
+	return CACurrentMediaTime() - start;
+}
+
 // The number of fills that take the GPU at least 100 ms, or 0 if it is too fast for that.
+// The first commands can be slow for other reasons, so the time has to repeat.
 static int slowWork(id<MTLCommandQueue> queue)
 {
 	for (int fills = 1; fills <= 8192; fills *= 2) @autoreleasepool {
-		id<MTLCommandBuffer> commands = [queue commandBuffer];
-		encodeWork(commands, fills);
-		CFTimeInterval start = CACurrentMediaTime();
-		[commands commit];
-		[commands waitUntilCompleted];
-		if (CACurrentMediaTime() - start >= 0.1)
+		int slow = 0;
+		while (slow < 3 && timeWork(queue, fills) >= 0.1)
+			slow++;
+		if (slow == 3)
 			return fills;
 	}
 	return 0;
@@ -47,7 +56,9 @@ static void renderFrames(CAMetalLayer *layer, id<MTLCommandQueue> queue, int fil
 {
 	const int count = layer.maximumDrawableCount;
 	__block atomic_int unfinished = 0;
+	const CFTimeInterval begin = CACurrentMediaTime();
 	int most = 0;
+	BOOL gotNil = NO;
 	id<MTLCommandBuffer> last = nil;
 
 	for (int i = 0; i < 12; i++) @autoreleasepool {
@@ -57,6 +68,7 @@ static void renderFrames(CAMetalLayer *layer, id<MTLCommandQueue> queue, int fil
 		if (drawable == nil) {
 			printf("FAIL: %d drawables, %d fills, frame %d: nil after %d ms\n", count, fills, i, waited);
 			failures++;
+			gotNil = YES;
 			break;
 		}
 		most = MAX(most, atomic_load(&unfinished));
@@ -80,11 +92,14 @@ static void renderFrames(CAMetalLayer *layer, id<MTLCommandQueue> queue, int fil
 	}
 	[last waitUntilCompleted];
 	[last release];
+	// 12 frames of at least 100 ms
+	if (fills && !gotNil && CACurrentMediaTime() - begin < 0.6)
+		printf("note: the GPU work was too short, so this did not test a slow GPU\n");
 	// A drawable comes back when its frame is finished, so there are never more unfinished frames than drawables.
 	const BOOL ahead = fills && most > count;
 	if (ahead)
 		failures++;
-	printf("%s: %d drawables, %d fills: at most %d unfinished frames\n", ahead ? "FAIL" : "ok", count, fills, most);
+	printf("%s: %d drawables, %d fills: at most %d unfinished frames\n", ahead || gotNil ? "FAIL" : "ok", count, fills, most);
 	while (atomic_load(&unfinished) > 0)
 		usleep(1000);
 }
