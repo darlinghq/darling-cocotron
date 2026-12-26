@@ -437,8 +437,11 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSPopUpButton, sizingBehavior, _sizingBehavior, NSInt
     return [_cell titleOfSelectedItem];
 }
 
+// -1 without a selection (macOS 26.7.3, black-box observation)
 - (NSInteger) selectedTag {
-    return [_cell tag];
+    NSMenuItem *item = [self selectedItem];
+
+    return item != nil ? [item tag] : -1;
 }
 
 - (NSInteger) indexOfSelectedItem {
