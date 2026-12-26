@@ -387,6 +387,15 @@ static int untitled_document_number = 0;
                                         withObject: self];
 }
 
+// Private: in Preview 26, Preview's own code sends it, from a main queue block
+// during launch, to an object that did not respond. GUESS: the object is an
+// NSDocument, the message is a notice that the windows were shown, there is
+// nothing to do for it in Darling, and -showWindows does not send it (if an app
+// sends it itself, an override would run twice).
+// Test: tests/appkit-document-windows-did-show.m
+- (void) _windowsDidShow {
+}
+
 - (void) makeWindowControllers {
     NSString *nibName = [self windowNibName];
 
