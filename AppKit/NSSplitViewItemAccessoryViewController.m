@@ -38,4 +38,14 @@
     return self;
 }
 
+// Private AppKit property (v24@0:8Q16 / Q16@0:8 on 64-bit); stored only.
+// Default value (currently 0) awaits measurement on Apple AppKit.
+- (NSUInteger) _barBackgroundRequirement {
+    return _barBackgroundRequirement;
+}
+
+- (void) _setBarBackgroundRequirement: (NSUInteger) requirement {
+    _barBackgroundRequirement = requirement;
+}
+
 @end
