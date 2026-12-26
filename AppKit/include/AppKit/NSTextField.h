@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSControl.h>
+#import <AppKit/NSTextContent.h>
 #import <AppKit/NSTextFieldCell.h>
 
 // Legacy ObjC ABI (i386): instance size must stay 0x64, Apple's; the ivars
@@ -26,7 +27,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // struct, never as an ivar.
 NS_ASSUME_NONNULL_BEGIN
 
-@interface NSTextField : NSControl {
+@interface NSTextField : NSControl <NSTextContent> {
     id _delegate;
     NS_EXTRA_IVARS_BEGIN(NSTextField)
         SEL _errorAction;
@@ -37,6 +38,7 @@ NS_ASSUME_NONNULL_BEGIN
         BOOL _writingToolsAffordance;   // allowsWritingToolsAffordance is NO by default
         BOOL _suppressesEditorFlush; // -validateEditing does nothing: the cell is being set while the editor is kept
         BOOL _allowsDefaultTighteningForTruncation;
+        NSString *_contentType;
     NS_EXTRA_IVARS_END(NSTextField)
 }
 

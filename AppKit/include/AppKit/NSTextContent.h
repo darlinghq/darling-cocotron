@@ -64,3 +64,9 @@ APPKIT_EXPORT NSTextContentType const NSTextContentTypeStreetAddressLine2;
 APPKIT_EXPORT NSTextContentType const NSTextContentTypeSublocality;
 APPKIT_EXPORT NSTextContentType const NSTextContentTypeTelephoneNumber;
 APPKIT_EXPORT NSTextContentType const NSTextContentTypeURL;
+
+// A view that takes text says what it expects (macOS 11). Stored only: there is
+// no AutoFill to offer suggestions.
+@protocol NSTextContent
+@property(nullable, copy) NSTextContentType contentType;
+@end
