@@ -98,6 +98,7 @@ bool CGPDFArrayGetStream(CGPDFArrayRef array, size_t index, CGPDFStreamRef *valu
     return found;
 }
 
+#ifdef __BLOCKS__
 void CGPDFArrayApplyBlock(CGPDFArrayRef array, CGPDFArrayApplierBlock block, void *info) {
     if (block == NULL)
         return;
@@ -108,3 +109,4 @@ void CGPDFArrayApplyBlock(CGPDFArrayRef array, CGPDFArrayApplierBlock block, voi
             return;
     }
 }
+#endif
