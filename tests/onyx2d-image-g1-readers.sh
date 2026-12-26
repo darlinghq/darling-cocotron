@@ -6,7 +6,7 @@ tests=$(dirname "$0")
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 
-for start in 'const void \*scanlineAtY(' 'O2argb8u \*O2ImageRead_G1_to_argb8u(' \
+for start in 'const void \*scanlineAtY(' 'const uint8_t \*scanlineOrBlank(' 'O2argb8u \*O2ImageRead_G1_to_argb8u(' \
     'uint8_t \*O2ImageRead_G1_to_A8('; do
     sed -n "/^ONYX2D_STATIC[A-Z_]* $start.*{\$/,/^}\$/p" "$tests/../Onyx2D/O2Image.m"
 done >"$out/g1_readers.inc"

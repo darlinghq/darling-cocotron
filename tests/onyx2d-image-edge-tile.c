@@ -34,6 +34,8 @@ struct O2Image {
     size_t _bytesPerRow;
     size_t _directLength;
     O2argb8u *(*_read_argb8u)(O2Image *, int, int, O2argb8u *, int);
+    size_t _bitsPerPixel;
+    int _isMask;
 };
 
 static const void *directBytes(O2Image *self) {
@@ -103,8 +105,8 @@ int main(void) {
             pixels1[y * (WIDTH / 8) + x / 8] |= (gray1(x, y) & 1) << (7 - x % 8);
         }
 
-    O2Image image8 = {WIDTH, HEIGHT, pixels8, WIDTH, WIDTH * HEIGHT, O2ImageRead_G8_to_argb8u};
-    O2Image image1 = {WIDTH, HEIGHT, pixels1, WIDTH / 8, HEIGHT * (WIDTH / 8), O2ImageRead_G1_to_argb8u};
+    O2Image image8 = {WIDTH, HEIGHT, pixels8, WIDTH, WIDTH * HEIGHT, O2ImageRead_G8_to_argb8u, 8};
+    O2Image image1 = {WIDTH, HEIGHT, pixels1, WIDTH / 8, HEIGHT * (WIDTH / 8), O2ImageRead_G1_to_argb8u, 1};
 
     // Below zero, inside, at the width, just past it and far past it.
     static const int starts[] = {-1000, -SPAN, -3, -1,        0,         5,         WIDTH - 2,
