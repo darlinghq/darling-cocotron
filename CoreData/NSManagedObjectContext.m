@@ -236,6 +236,9 @@ static NSMutableSet *relatedObjects(id value) {
     [[object managedObjectContext] _noteSnapshotEvents: NSSnapshotEventUndoUpdate of: object];
     [object setValue: (value == [NSNull null] ? nil : value) forKey: [change objectForKey: @"key"]];
     [[object managedObjectContext] _objectDidChangeThroughUndo: object];
+    // reported also when it equals the saved state again, as macOS 26.7.3 sends objectWillChange
+    if ([[object managedObjectContext] objectRegisteredForID: [object objectID]] == object)
+        [[object managedObjectContext] _reportUpdatedByUndo: [NSSet setWithObject: object]];
 }
 
 // Undo and redo take back what one side of a relationship gained and lost, so what it got since by other means stays
@@ -1550,8 +1553,12 @@ static void takeRelated(void *argument) {
     [_pendingInserted removeAllObjects]; [_pendingUpdated removeAllObjects]; [_pendingDeleted removeAllObjects];
     _hasChanges = NO;
     [_undoManager removeAllActionsWithTarget: _undoTarget];
-    for (NSManagedObject *object in changed)
+    for (NSManagedObject *object in changed) {
         [object awakeFromSnapshotEvents: NSSnapshotEventRollback];
+        // no change notification is posted here, and macOS 26.7.3 sends objectWillChange
+        if ([object respondsToSelector: @selector(_darlingSendObjectWillChange)])
+            [object _darlingSendObjectWillChange];
+    }
 }
 
 - (NSAtomicStoreCacheNode *) _cacheNodeForObjectID:
