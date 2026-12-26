@@ -484,6 +484,14 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
     }
     if (parent != nil && parent->_toplevel == NULL)
         parent = nil;
+    // Two windows can be named as each other's owner. A window that is its own ancestor is a protocol error, which
+    // ends the connection: the relation that stands is kept, and this window gets no parent.
+    int depth = 0;
+    for (CGSWindowWayland *up = parent; up != nil && depth < 16; up = up->_levelParent, depth++)
+        if (up == self) {
+            parent = nil;
+            break;
+        }
     if (parent == _levelParent)
         return;
     _levelParent = parent;
