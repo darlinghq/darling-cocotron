@@ -968,6 +968,22 @@ static const CGFloat NSFontDefaultScreenIntegerAdvancementsLimit = 16;
     if (substitute == NULL)
         return nil;
 
+    // CoreText answers with a font even where none has the characters.
+    NSString *wanted = [string substringWithRange: range];
+    unichar *characters = malloc(range.length * sizeof(*characters));
+    CGGlyph *glyphs = malloc(range.length * sizeof(*glyphs));
+    bool covered = false;
+    if (characters != NULL && glyphs != NULL) {
+        [wanted getCharacters: characters];
+        covered = CTFontGetGlyphsForCharacters(substitute, characters, glyphs, range.length);
+    }
+    free(characters);
+    free(glyphs);
+    if (!covered) {
+        CFRelease(substitute);
+        return nil;
+    }
+
     NSFont *result = nil;
     if (substitute == base || CFEqual(substitute, base)) {
         result = font;
