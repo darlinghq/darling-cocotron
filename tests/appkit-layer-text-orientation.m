@@ -3,7 +3,7 @@
 // Text drawn with -[NSString drawInRect:withAttributes:] in a view has to appear upright on screen whatever the view
 // is: flipped or not, layer-backed or not, in a flipped or non-flipped superview, with a layer-backed superview or
 // with the view layer-backed alone under the window's content view. Each view draws "T" (heavy bar on top), so
-// upright text has far more ink in the top third than in the bottom third. The result is read from what is shown:
+// upright text has far more ink in the top third of the rows it inks than in the bottom third. The result is read from what is shown:
 // the window as composited (CGWindowListCreateImage) when the system can capture it, else the layer's contents
 // image for a layer-backed view, else the view rendered through -cacheDisplayInRect:. Every source that is available
 // is printed; the exit status follows the first of them in that order. Build without ARC.
@@ -128,15 +128,32 @@ static NSClipView *gClip;
 }
 @end
 
-// Ink in the top and bottom thirds of a w x h, 8-bit RGBA, top row first buffer.
+static BOOL isInk(const uint8_t *p) {
+    return p[3] > 0 && (p[0] + p[1] + p[2]) / 3 < 128;
+}
+
+// Ink in the top and bottom thirds of the rows that have any, in a rectangle of an 8-bit RGBA, top row first buffer.
+// Thirds of the ink and not of the rectangle: how far down a line of text sits in its rectangle depends on the
+// metrics of the font, and says nothing about which way up it is.
 static void countInkRect(const uint8_t *px, size_t stride, size_t x0, size_t y0, size_t w, size_t h, long *top, long *bottom) {
+    size_t first = h, last = 0;
     *top = *bottom = 0;
     for (size_t y = 0; y < h; y++) {
         for (size_t x = 0; x < w; x++) {
-            const uint8_t *p = px + (y0 + y) * stride + (x0 + x) * 4;
-            if (p[3] > 0 && (p[0] + p[1] + p[2]) / 3 < 128) {
-                if (y < h / 3) (*top)++;
-                else if (y >= h - h / 3) (*bottom)++;
+            if (isInk(px + (y0 + y) * stride + (x0 + x) * 4)) {
+                if (first == h) first = y;
+                last = y;
+                break;
+            }
+        }
+    }
+    if (first == h) return;
+    size_t rows = last - first + 1;
+    for (size_t y = first; y <= last; y++) {
+        for (size_t x = 0; x < w; x++) {
+            if (isInk(px + (y0 + y) * stride + (x0 + x) * 4)) {
+                if (y - first < rows / 3) (*top)++;
+                else if (last - y < rows / 3) (*bottom)++;
             }
         }
     }
