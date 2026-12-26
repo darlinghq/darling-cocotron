@@ -125,7 +125,10 @@ int main(void) {
 
         // A vertical split view without a split view controller.
         Delegate *plain = [[Delegate alloc] init];
-        NSWindow *third = makeWindow(plain);
+        NSWindow *third = nil;
+        @autoreleasepool { // nothing may keep this toolbar beyond the window
+            third = makeWindow(plain);
+        }
         NSSplitView *bare = [[NSSplitView alloc] initWithFrame: NSMakeRect(0, 0, 600, 300)];
         bare.vertical = YES;
         [bare addSubview: [[NSView alloc] initWithFrame: NSMakeRect(0, 0, 200, 300)]];
