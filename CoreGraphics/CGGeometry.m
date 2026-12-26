@@ -46,8 +46,10 @@ const CGRect CGRectZero = {{0, 0}, {0, 0}};
 const CGRect CGRectNull = {{INFINITY, INFINITY}, {0, 0}};
 const CGPoint CGPointZero = {0, 0};
 const CGSize CGSizeZero = {0, 0};
-// Is this value the same as Apple CG?
-const CGRect CGRectInfinite = {{0, 0}, {INFINITY, INFINITY}};
+// Centred on the origin and as wide as CGFloat goes, so that intersections, unions and containment work on it like on
+// any other rectangle. Values as macOS 10.14.4 and 27 report them (black-box observation).
+// Test: tests/coregraphics-rect-infinite.m
+const CGRect CGRectInfinite = {{-CGFLOAT_MAX / 2, -CGFLOAT_MAX / 2}, {CGFLOAT_MAX, CGFLOAT_MAX}};
 
 /* CGRectIntersection: the rectangles are standardized, and the result is CGRectNull when either is null or they have no point in common.
    QUIRK: rectangles that only touch, and an empty rectangle on or inside the other one, intersect in an empty rectangle at the
@@ -307,9 +309,9 @@ bool CGRectEqualToRect(CGRect a, CGRect b) {
            CGSizeEqualToSize(a.size, b.size);
 }
 
+// Only CGRectInfinite itself: a rectangle with an infinite side is not it (black-box observation on macOS 27).
 bool CGRectIsInfinite(CGRect rect) {
-    return (isinf(rect.origin.x) || isinf(rect.origin.y) ||
-            isinf(rect.size.width) || isinf(rect.size.height));
+    return CGRectEqualToRect(rect, CGRectInfinite);
 }
 
 bool CGRectIsNull(CGRect rect) {

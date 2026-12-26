@@ -129,7 +129,8 @@ CGAffineTransform CGAffineTransformTranslate(CGAffineTransform xform,
 // contains them, since a rotation or skew does not keep the rectangle
 // axis-aligned.
 CGRect CGRectApplyAffineTransform(CGRect rect, CGAffineTransform t) {
-    if (CGRectIsNull(rect))
+    // The infinite rectangle stays what it is: scaling its corners would overflow.
+    if (CGRectIsNull(rect) || CGRectIsInfinite(rect))
         return rect;
 
     CGFloat minX = 0, minY = 0, maxX = 0, maxY = 0;

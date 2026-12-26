@@ -20,6 +20,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSString.h>
 #import <Onyx2D/O2PDFContext.h>
 #import <Onyx2D/O2PDFString.h>
+#import <Onyx2D/O2PDFSecurity.h>
 #import <string.h>
 
 @implementation O2PDFString
@@ -113,6 +114,29 @@ const unsigned char *O2PDFStringGetBytePtr(O2PDFStringRef string) {
     strncpy(s, (const char *) _bytes, _length);
     s[_length] = '\0';
     return [NSString stringWithFormat: @"<%@ %s>", [self class], s];
+}
+
+- (void) decryptWithSecurity: (O2PDFSecurity *) security
+                objectNumber: (O2PDFInteger) number
+                  generation: (O2PDFInteger) generation
+{
+    if ([security stringMethod] == kO2PDFCryptIdentity)
+        return;
+
+    NSData *plain = [security decryptData: [NSData dataWithBytes: _bytes length: _length]
+                                   method: [security stringMethod]
+                             objectNumber: number
+                               generation: generation];
+    unsigned char *bytes = NSZoneMalloc(NULL, [plain length]);
+
+    if ([plain length])
+        memcpy(bytes, [plain bytes], [plain length]);
+    // The old bytes may point into the file's data.
+    if (!_noCopyNoFree)
+        NSZoneFree(NULL, _bytes);
+    _bytes = bytes;
+    _length = [plain length];
+    _noCopyNoFree = NO;
 }
 
 @end

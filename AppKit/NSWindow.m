@@ -2547,16 +2547,28 @@ static NSArray *onScreenWindowDescriptions(void) {
     }
 }
 
+// The height the menu strip adds to the frame while it is shown inside the window.
+// A frame saved as a string leaves it out, as there is no strip on macOS: the
+// strip is added again when it appears, so counting it in a saved frame would
+// make the window grow each time the frame is restored.
+- (CGFloat) _menuStripHeight {
+    NSView *menuView = NS_EXTRA(NSWindow, self)->_menuView;
+    return (menuView != nil && ![menuView isHidden]) ? [menuView frame].size.height : 0;
+}
+
 - (void) setFrameFromString: (NSString *) value {
     NSRect rect = NSRectFromString(value);
 
     if (!NSIsEmptyRect(rect)) {
+        rect.size.height += [self _menuStripHeight];
         [self setFrame: rect display: YES];
     }
 }
 
 - (NSString *) stringWithSavedFrame {
-    return NSStringFromRect([self frame]);
+    NSRect frame = [self frame];
+    frame.size.height -= [self _menuStripHeight];
+    return NSStringFromRect(frame);
 }
 
 - (NSEventModifierFlags) resizeFlags {
@@ -4601,6 +4613,16 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
             break;
         }
         [self _makeKeyForMouseDownInView: view];
+        // A press with Control asks the view under the pointer for its context
+        // menu; where there is one, the menu is shown and the view gets no
+        // -mouseDown:.
+        if (([event modifierFlags] & NSEventModifierFlagControl) != 0) {
+            NSMenu *menu = [view menuForEvent: event];
+            if (menu != nil) {
+                [NSMenu popUpContextMenu: menu withEvent: event forView: view];
+                break;
+            }
+        }
         if ([view acceptsFirstResponder]) {
             if ([view needsPanelToBecomeKey]) {
                 [self makeFirstResponder: view];
