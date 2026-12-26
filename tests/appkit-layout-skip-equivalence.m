@@ -125,10 +125,10 @@ static NSString *snapshot(NSWindow *window)
     return out;
 }
 
-static unsigned long seed = 12345;
+static unsigned long long seed = 12345;
 static int rnd(int n)
 {
-    seed = seed * 6364136223846793005UL + 1442695040888963407UL;
+    seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
     return (int) ((seed >> 33) % (unsigned) n);
 }
 
