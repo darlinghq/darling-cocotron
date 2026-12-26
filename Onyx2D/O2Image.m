@@ -848,7 +848,30 @@ O2ImageRef O2ImageMaskCreate(size_t width, size_t height,
                              size_t bytesPerRow, O2DataProviderRef dataProvider,
                              const O2Float *decode, BOOL shouldInterpolate)
 {
-    return [[O2Image alloc] initMaskWithWidth: width
+    // QUIRK: an 8-bit mask with 16 or 32 bits per pixel takes the first byte of each pixel and is from then on an
+    // 8-bit, tightly packed mask (bits per pixel 8, bytes per row the width). Not documented. Evidence: black-box
+    // observation on macOS 26.7.3 (tier 2). Test: coregraphics-image-mask-wide-pixels.
+    O2DataProviderRef packedProvider = NULL;
+    size_t stride = bitsPerPixel / 8;
+    if (bitsPerComponent == 8 && (bitsPerPixel == 16 || bitsPerPixel == 32) && width > 0 && height > 0 &&
+        width <= bytesPerRow / stride && height <= SIZE_MAX / bytesPerRow) {
+        NSData *data = (NSData *) O2DataProviderCopyData(dataProvider);
+        if ([data length] >= (height - 1) * bytesPerRow + width * stride) {
+            NSMutableData *packed = [NSMutableData dataWithLength: width * height];
+            const uint8_t *source = [data bytes];
+            uint8_t *destination = [packed mutableBytes];
+            for (size_t y = 0; y < height; y++)
+                for (size_t x = 0; x < width; x++)
+                    destination[y * width + x] = source[y * bytesPerRow + x * stride];
+            packedProvider = O2DataProviderCreateWithCFData((CFDataRef) packed);
+            dataProvider = packedProvider;
+            bitsPerPixel = 8;
+            bytesPerRow = width;
+        }
+        [data release];
+    }
+
+    O2Image *mask = [[O2Image alloc] initMaskWithWidth: width
                                        height: height
                              bitsPerComponent: bitsPerComponent
                                  bitsPerPixel: bitsPerPixel
@@ -856,6 +879,8 @@ O2ImageRef O2ImageMaskCreate(size_t width, size_t height,
                                      provider: dataProvider
                                        decode: decode
                                   interpolate: shouldInterpolate];
+    O2DataProviderRelease(packedProvider);
+    return mask;
 }
 
 O2ImageRef O2ImageCreateCopy(O2ImageRef self) {
