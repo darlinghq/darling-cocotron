@@ -17,6 +17,7 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#import <AppKit/NSItemBadge.h>
 #import <AppKit/NSTextFieldCell.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSViewController.h>
@@ -126,5 +127,22 @@ NS_STUB_FORWARDING
 @interface _NSCloudSharingParticipantDetails : NSObject
 @end
 @implementation _NSCloudSharingParticipantDetails
+NS_STUB_FORWARDING
+@end
+
+// Observed on macOS 26 (in6-probe9-20261226, p-appkit-pref):
+// NSPopoverAnimationController -> NSObject (instanceSize=80, ivars omitted, NSSecureCoding=0, NSCopying=0).
+@interface NSPopoverAnimationController : NSObject
+@end
+@implementation NSPopoverAnimationController
+NS_STUB_FORWARDING
+@end
+
+// Observed on macOS 26 (in6-probe9-20261226, p-appkit-pref):
+// NSToolbarItemBadge -> NSItemBadge -> NSObject (instanceSize=56, ivars omitted, NSSecureCoding=0, NSCopying=0;
+// Darling's existing NSItemBadge conforms to NSCopying).
+@interface NSToolbarItemBadge : NSItemBadge
+@end
+@implementation NSToolbarItemBadge
 NS_STUB_FORWARDING
 @end
