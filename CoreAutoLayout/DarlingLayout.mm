@@ -859,18 +859,9 @@ private:
             if (!std::isfinite(priority) || priority <= 0 || priority > NSLayoutPriorityRequired)
                 [NSException raise:NSInvalidArgumentException format:@"Invalid layout priority: %@", constraint];
             double strength = priority == NSLayoutPriorityRequired ? kiwi::strength::required : priority;
-            kiwi::Expression expression;
-            // One constraint the engine cannot express must not stop the rest of the window.
-            @try {
-                expression = attribute([constraint _solverItem], [constraint _solverAttribute]);
-                if ([constraint secondItem])
-                    expression = expression - attribute([constraint secondItem], [constraint secondAttribute]) * [constraint multiplier];
-            } @catch (NSException *exception) {
-                if (![[exception name] isEqualToString:NSInvalidArgumentException])
-                    @throw;
-                NSLog(@"Ignoring constraint %@: %@", constraint, [exception reason]);
-                continue;
-            }
+            kiwi::Expression expression = attribute([constraint _solverItem], [constraint _solverAttribute]);
+            if ([constraint secondItem])
+                expression = expression - attribute([constraint secondItem], [constraint secondAttribute]) * [constraint multiplier];
             expression = expression - [constraint constant];
             switch ([constraint relation]) {
             case NSLayoutRelationEqual: add((expression == 0.0) | strength, constraint); break;
