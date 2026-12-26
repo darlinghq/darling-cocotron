@@ -1,3 +1,4 @@
+// CFLAGS: -fno-objc-arc -framework Foundation -framework AppKit -lobjc
 // Regression test for -[NSDocumentController _autosaveDirectoryURLCreateIfNecessary:].
 // Verifies selector availability, ABI encoding, base and subclass dispatch,
 // absent-directory create:NO / create:YES behavior, trailing slash, and
