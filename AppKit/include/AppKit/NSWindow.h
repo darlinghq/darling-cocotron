@@ -341,11 +341,12 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         BOOL _isActive;
         BOOL _viewsNeedDisplay;
         // Display cycles in a row that ended with a new request made during them; zeroed by a clean cycle and by a cycle
-        // that follows a request made outside any cycle. At the cap the cycle's requests are no-ops, so an always-dirty view
-        // stops costing cycles.
+        // that follows a request made outside any cycle. At the cap the cycle's requests are deferred by one frame, so an
+        // always-dirty view costs one cycle per frame.
         NSUInteger _chainedDisplayCycles;
         BOOL _inDisplayCycle;
         BOOL _requestedOutsideCycle;
+        BOOL _requestedInCycle;
         BOOL _flushNeeded;
         BOOL _isFlushWindowDisabled;
         BOOL _isAutodisplay;
