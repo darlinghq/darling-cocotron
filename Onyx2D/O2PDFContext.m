@@ -234,7 +234,7 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
 
     for (i = 0; i < length; i++)
         if (bytes[i] < ' ' || bytes[i] >= 127 || bytes[i] == '(' ||
-            bytes[i] == ')') {
+            bytes[i] == ')' || bytes[i] == '\\') {
             hex = YES;
             break;
         }
@@ -940,8 +940,8 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
 // the named destinations, as the name tree of the catalog's Names dictionary,
 // whose keys must be in byte order
 static NSInteger O2PDFDestinationNameOrder(id a, id b, void *context) {
-    NSData *x = [(NSString *)a dataUsingEncoding: NSUTF8StringEncoding];
-    NSData *y = [(NSString *)b dataUsingEncoding: NSUTF8StringEncoding];
+    O2PDFString *x = [O2PDFString pdfObjectWithString: a];
+    O2PDFString *y = [O2PDFString pdfObjectWithString: b];
     int order = memcmp([x bytes], [y bytes], MIN([x length], [y length]));
     if (order == 0)
         return [x length] < [y length] ? NSOrderedAscending : ([x length] > [y length] ? NSOrderedDescending : NSOrderedSame);
