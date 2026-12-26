@@ -53,6 +53,9 @@ enum {
 /* The insets from the view's edges that the margin attributes refer to. UIView
  * answers its layoutMargins; a view without the method has none. */
 - (NSEdgeInsets) _layoutMargins;
+/* The item an attribute of this view stands for in a constraint with another item, if not the view itself: the
+ * edges of a UIScrollView are those of its content for the views it scrolls. It must be a guide the view lists. */
+- (id) _layoutItemForAttribute: (NSInteger) attribute inConstraintWithItem: (id) other;
 @required
 - (NSRect) convertRect: (NSRect) rect toView: (id) view;
 
