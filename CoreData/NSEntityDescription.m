@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSEntityDescription-Private.h"
 #import <CoreData/NSAttributeDescription.h>
 #import <CoreData/NSFetchIndexDescription.h>
+#import <CoreData/NSFetchedPropertyDescription.h>
 #import <CoreData/NSManagedObject.h>
 #import <CoreData/NSManagedObjectContext.h>
 #import <CoreData/NSManagedObjectModel.h>
@@ -292,11 +293,16 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
         // Every new object asks; other threads are using the accessors by then.
         if (_preparedClass == managedClass)
             return;
+        // set<Key>: is always the setter of that key, whichever property names it with setter=.
+        NSMutableSet *plainSetters = [NSMutableSet set];
+        for (NSPropertyDescription *property in [self properties])
+            [plainSetters addObject:defaultSetter([property name])];
         for (NSPropertyDescription *property in [self properties]) {
             NSString *name = [property name];
             NSString *upper = [[[name substringToIndex:1] uppercaseString] stringByAppendingString:[name substringFromIndex:1]];
             NSString *getter = name;
-            NSString *setter = defaultSetter(name);
+            NSString *plainSetter = defaultSetter(name);
+            NSString *setter = plainSetter;
             BOOL readonly = NO;
             NSString *typeEncoding = nil;
             declaredAccessors(managedClass, name, &getter, &setter, &readonly, &typeEncoding);
@@ -349,9 +355,15 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
             }
             appendMethodToList(managedClass, getter, get, [getTypes UTF8String], &selector);
             [self _mapSelector:selector toProperty:property];
-            if (!readonly) {
-                appendMethodToList(managedClass, setter, set, [setTypes UTF8String], &selector);
+            // As on macOS, also for a property the class declares readonly or with another setter name, and never for a
+            // fetched property.
+            if (![property isKindOfClass:[NSFetchedPropertyDescription class]]) {
+                appendMethodToList(managedClass, plainSetter, set, [setTypes UTF8String], &selector);
                 [self _mapSelector:selector toProperty:property];
+                if (![plainSetters containsObject:setter]) {
+                    appendMethodToList(managedClass, setter, set, [setTypes UTF8String], &selector);
+                    [self _mapSelector:selector toProperty:property];
+                }
             }
             if ([property isKindOfClass:[NSRelationshipDescription class]] && [(NSRelationshipDescription *)property isToMany]) {
                 NSArray *selectors = [NSArray arrayWithObjects: [NSString stringWithFormat:@"add%@Object:", upper], [NSString stringWithFormat:@"remove%@Object:", upper], [NSString stringWithFormat:@"add%@:", upper], [NSString stringWithFormat:@"remove%@:", upper], nil];
