@@ -1698,6 +1698,10 @@ static void drawViewTreeInContext(NSView *view, CGContextRef port, NSRect rect) 
     if (port == NULL)
         return;
 
+    // The views may not have been laid out yet, e.g. right after their window was ordered in; macOS 26.7.3 lays
+    // them out before drawing into the bitmap.
+    [self layoutSubtreeIfNeeded];
+
     CGFloat scaleX = (CGFloat) [imageRep pixelsWide] / NSWidth(rect);
     CGFloat scaleY = (CGFloat) [imageRep pixelsHigh] / NSHeight(rect);
 
