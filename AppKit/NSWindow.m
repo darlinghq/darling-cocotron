@@ -1468,7 +1468,12 @@ static NSArray *onScreenWindowDescriptions(void) {
     return rect;
 }
 
+// A WindowRef is for 32-bit programs: the Window Manager is not available to 64-bit applications (Carbon 64-Bit Guide),
+// and macOS 26.7.3 answers NULL to a 64-bit program here (observed with a titled window that was on screen).
 - (void *) windowRef {
+#ifdef __LP64__
+    return NULL;
+#else
     Rect content = [self _carbonContentRect];
 
     if (NS_EXTRA(NSWindow, self)->_windowRef == NULL) {
@@ -1484,6 +1489,7 @@ static NSArray *onScreenWindowDescriptions(void) {
         _HIWindowSetForeignContent(NS_EXTRA(NSWindow, self)->_windowRef, &content);
     }
     return NS_EXTRA(NSWindow, self)->_windowRef;
+#endif
 }
 
 // Views are drawn on the main thread one after another whatever this says,
