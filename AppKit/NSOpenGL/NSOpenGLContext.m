@@ -36,6 +36,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) _startObservingView;
 - (void) _stopObservingView;
 - (void) _applyPendingViewportReset;
+- (void) _restoreCurrentContext: (NSOpenGLContext *) current;
 - (void) _updateSubwindowOpacity;
 @end
 
@@ -398,9 +399,11 @@ static void _swapNotification(CFNotificationCenterRef center, void *observer, CF
     // Detach before native-window destruction; EGL can defer destroying a
     // drawable that remains current. Keep self alive across the thread release.
     [self retain];
-    if (CGLGetCurrentContext() == _glContext) {
+    const BOOL wasCurrent = CGLGetCurrentContext() == _glContext;
+    NSOpenGLContext *current = _currentContext();
+    if (wasCurrent) {
         if (CGLSetCurrentContext(NULL) != kCGLNoError) { [self release]; return; }
-        if (_currentContext() == self) _setCurrentContext(nil);
+        if (current == self) _setCurrentContext(nil);
     }
     NS_EXTRA(NSOpenGLContext, self)->_hasPrepared = NO;
     NS_EXTRA(NSOpenGLContext, self)->_drawableAttachmentSucceeded = NO;
@@ -423,7 +426,28 @@ static void _swapNotification(CFNotificationCenterRef center, void *observer, CF
     NS_EXTRA(NSOpenGLContext, self)->_subwindow = nil;
 
     [self updateViewParameters];
+    // Only the drawable changes: a context that was current on this thread stays current.
+    if (wasCurrent)
+        [self _restoreCurrentContext: current];
     [self release];
+}
+
+- (void) _restoreCurrentContext: (NSOpenGLContext *) current {
+    CGSubWindow *subwindow = NS_EXTRA(NSOpenGLContext, self)->_subwindow;
+    CGLWindowRef window = NS_EXTRA(NSOpenGLContext, self)->_cglWindow;
+    // This thread cannot take the drawable of a backend that renders on the main thread only.
+    if ([subwindow respondsToSelector: @selector(requiresMainThreadPresentation)] &&
+        [subwindow requiresMainThreadPresentation] && ![NSThread isMainThread])
+        return;
+    if (window != NULL)
+        CGLContextMakeCurrentAndAttachToWindow(_glContext, window);
+    else
+        CGLSetCurrentContext(_glContext);
+    if (CGLGetCurrentContext() != _glContext)
+        return;
+    _setCurrentContext(current);
+    if (window != NULL)
+        [self _applyPendingViewportReset];
 }
 
 - (void) makeCurrentContext {
