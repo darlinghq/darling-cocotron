@@ -237,6 +237,9 @@ private:
     std::vector<int> subtreeEnd;
     std::vector<LayoutGuide > guides;
     std::set<id> seen;
+    // The view holding each constraint (-constraints or -_layoutEngineConstraints): its direction resolves the
+    // constraint's leading and trailing (X67 x67-out:29).
+    std::map<id, LayoutView> holder;
     NSMutableArray *constraints = nil;
     struct Item { Key key; kiwi::Constraint constraint; NSLayoutConstraint *source; };
     std::vector<Item> required;
@@ -286,7 +289,7 @@ private:
         [constraints release];
         constraints = nil;
         root = nil;
-        traversal.clear(); subtreeEnd.clear(); guides.clear(); seen.clear();
+        traversal.clear(); subtreeEnd.clear(); guides.clear(); seen.clear(); holder.clear();
         required.clear(); rootSize.clear(); optional.clear();
     }
 
@@ -376,8 +379,10 @@ private:
         size_t myIndex = traversal.size();
         traversal.push_back(view);
         subtreeEnd.push_back(0);
-        [constraints addObjectsFromArray:[view constraints]];
-        [constraints addObjectsFromArray:[view _layoutEngineConstraints]];
+        for (NSArray *held : { (NSArray *)[view constraints], [view _layoutEngineConstraints] }) {
+            for (NSUInteger i = 0; i < [held count]; i++) holder[[held objectAtIndex:i]] = view;
+            [constraints addObjectsFromArray:held];
+        }
         collectGuides([view layoutGuides]);
         collectGuides([view _layoutEngineGuides]);
         NSArray *children = [view subviews];
@@ -400,8 +405,9 @@ private:
     }
 
     // The edges and sizes layout constraints refer to are those of the view's
-    // alignment rectangle: the frame less the alignment insets.
-    kiwi::Expression attribute(id item, NSInteger attr) {
+    // alignment rectangle: the frame less the alignment insets. Leading and trailing are the right and
+    // left edges when `rtl`.
+    kiwi::Expression attribute(id item, NSInteger attr, bool rtl) {
         auto found = geometry.find(item);
         if (found == geometry.end() || !seen.count(item))
             [NSException raise:NSInvalidArgumentException format:@"Layout item is outside the view tree: %@", item];
@@ -409,7 +415,6 @@ private:
         bool isGuide = g.isGuide;
         LayoutView view = isGuide ? (LayoutView)[(LayoutGuide)item owningView] : (LayoutView)item;
         if (attr == NSLayoutAttributeLeading || attr == NSLayoutAttributeTrailing) {
-            bool rtl = [view _layoutIsRightToLeft];
             if (attr == NSLayoutAttributeLeading)
                 attr = rtl ? NSLayoutAttributeRight : NSLayoutAttributeLeft;
             else
@@ -866,12 +871,20 @@ private:
             if (!std::isfinite(priority) || priority <= 0 || priority > NSLayoutPriorityRequired)
                 [NSException raise:NSInvalidArgumentException format:@"Invalid layout priority: %@", constraint];
             double strength = priority == NSLayoutPriorityRequired ? kiwi::strength::required : priority;
+            // The holding view's direction resolves both sides, so a right-to-left grid view mirrors its left-to-right
+            // content (X67 item 4) while its superview's constraints on it stay left to right (x67-out:29).
+            bool rtl = [holder.at(constraint) _layoutIsRightToLeft];
             id first = [constraint _solverItem], second = [constraint secondItem];
-            kiwi::Expression expression = attribute(standIn(first, [constraint _solverAttribute], second),
-                                                    [constraint _solverAttribute]);
+            NSLayoutAttribute solverAttribute = [constraint _solverAttribute];
+            kiwi::Expression expression = attribute(standIn(first, solverAttribute, second),
+                                                    solverAttribute, rtl);
             if (second)
                 expression = expression - attribute(standIn(second, [constraint secondAttribute], first),
-                                                    [constraint secondAttribute]) * [constraint multiplier];
+                                                    [constraint secondAttribute], rtl) * [constraint multiplier];
+            // Right to left, leading and trailing are measured leftwards: leading == other.trailing + 5 is 5 to its left,
+            // and trailing >= other.trailing is at or left of it.
+            if (rtl && (solverAttribute == NSLayoutAttributeLeading || solverAttribute == NSLayoutAttributeTrailing))
+                expression = -expression;
             expression = expression - [constraint constant];
             switch ([constraint relation]) {
             case NSLayoutRelationEqual: add((expression == 0.0) | strength, constraint); break;
