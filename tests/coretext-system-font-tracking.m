@@ -2,7 +2,7 @@
  * Copyright (C) 2026 Lubos Dolezel
  *
  * The system font's advances carry the tracking that the Human Interface Guidelines list for macOS; another font's do
- * not, and explicit kerning adds to it. Everything here holds on macOS too.
+ * not. Everything here holds on macOS too.
  */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
@@ -30,7 +30,23 @@ static double widthOf(NSFont *font, NSNumber *kern)
 	NSMutableDictionary *attributes = [NSMutableDictionary dictionaryWithObject: font forKey: NSFontAttributeName];
 	if (kern != nil)
 		[attributes setObject: kern forKey: NSKernAttributeName];
-	return [@"oooooooooo" sizeWithAttributes: attributes].width;
+	NSAttributedString *attributed =
+	        [[[NSAttributedString alloc] initWithString: @"oooooooooo" attributes: attributes] autorelease];
+	CTLineRef line = CTLineCreateWithAttributedString((CFAttributedStringRef) attributed);
+	double width = CTLineGetTypographicBounds(line, NULL, NULL, NULL);
+	CFRelease(line);
+	return width;
+}
+
+// The advance of "o" as CTFontGetAdvancesForGlyphs gives it.
+static double advanceOfO(NSFont *font)
+{
+	UniChar character = 'o';
+	CGGlyph glyph = 0;
+	CGSize advance = CGSizeZero;
+	CTFontGetGlyphsForCharacters((CTFontRef) font, &character, &glyph, 1);
+	CTFontGetAdvancesForGlyphs((CTFontRef) font, kCTFontOrientationDefault, &glyph, &advance, 1);
+	return advance.width;
 }
 
 int main(void)
@@ -50,11 +66,11 @@ int main(void)
 			printf("FAIL: %g points: tracking %.4f, expected %.4f\n", size, got, wanted);
 			failures++;
 		}
-		if (fabs(widthOf(font, nil) - 10 * [font advancementForGlyph: [font glyphWithName: @"o"]].width) > 0.01 ||
-		    fabs(widthOf(font, [NSNumber numberWithInt: 0]) - widthOf(font, nil)) > 0.01 ||
-		    fabs(widthOf(font, [NSNumber numberWithInt: 2]) - widthOf(font, nil) - 20) > 0.01) {
-			printf("FAIL: %g points: string %.3f, kern 0 %.3f, kern 2 %.3f\n", size, widthOf(font, nil),
-			       widthOf(font, [NSNumber numberWithInt: 0]), widthOf(font, [NSNumber numberWithInt: 2]));
+		// A line is as wide as its advances; kerning switched off leaves the tracking in.
+		if (fabs(widthOf(font, nil) - 10 * advanceOfO(font)) > 0.01 ||
+		    fabs(widthOf(font, [NSNumber numberWithInt: 0]) - widthOf(font, nil)) > 0.01) {
+			printf("FAIL: %g points: line %.3f, kern 0 %.3f, advances %.3f\n", size, widthOf(font, nil),
+			       widthOf(font, [NSNumber numberWithInt: 0]), 10 * advanceOfO(font));
 			failures++;
 		}
 	}

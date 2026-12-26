@@ -19,7 +19,14 @@ static int failures;
 
 static CGFloat widthOf(NSString *string, NSFont *font)
 {
-	return [string sizeWithAttributes: [NSDictionary dictionaryWithObject: font forKey: NSFontAttributeName]].width;
+	// The line's width: a string's size may round each advance at small sizes.
+	NSAttributedString *attributed = [[[NSAttributedString alloc]
+	        initWithString: string
+	            attributes: [NSDictionary dictionaryWithObject: font forKey: NSFontAttributeName]] autorelease];
+	CTLineRef line = CTLineCreateWithAttributedString((CFAttributedStringRef) attributed);
+	CGFloat width = CTLineGetTypographicBounds(line, NULL, NULL, NULL);
+	CFRelease(line);
+	return width;
 }
 
 int main(void)

@@ -29,7 +29,8 @@ int main(void)
         expect([family length] > 0, @"the family name is never nil or empty");
         // The family is an installed family the name resolves to, else the name itself, never the first word of the name.
         NSArray *families = [[NSFontManager sharedFontManager] availableFontFamilies];
-        expect([family isEqualToString:name] || [families containsObject:family],
+        // The system font's family starts with a period and is in no list, as on macOS.
+        expect([family isEqualToString:name] || [families containsObject:family] || [family hasPrefix:@"."],
                [NSString stringWithFormat:@"family of an unlisted name is the name or an installed family (got %@, name %@)", family, name]);
         expect([name rangeOfString:@" "].location == NSNotFound || ![family isEqualToString:[[name componentsSeparatedByString:@" "] firstObject]] || [families containsObject:family],
                @"the family is not invented from the first word of the name");

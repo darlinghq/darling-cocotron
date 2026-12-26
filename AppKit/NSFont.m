@@ -446,7 +446,8 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
 
 + (NSFont *) userFontOfSize: (CGFloat) size {
     // The user font is not the system font: it is the face under its own name, with its own line metrics.
-    O2FontRef sansSerif = O2FontCreateWithFontName(@"San Francisco");
+    // The host's default face, which is not the system font Darling installs.
+    O2FontRef sansSerif = O2FontCreateWithFontName(@"sans-serif");
     NSString *face = [(NSString *) O2FontCopyFaceName(sansSerif) autorelease];
     O2FontRelease(sansSerif);
     return [NSFont fontWithName: face != nil ? face : @"San Francisco" size: sizeOrDefault(size, 12.0)];
