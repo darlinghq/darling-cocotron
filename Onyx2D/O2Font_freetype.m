@@ -972,6 +972,35 @@ static NSString *standardFamilyPattern(NSString *name, NSString **canonicalName)
     return nil;
 }
 
+// The same for the PostScript name of a face of such a family, as "TimesNewRomanPS-BoldMT": the family's pattern with the
+// style that follows the hyphen. Nil for any other name.
+static NSString *standardFacePattern(NSString *name) {
+    NSArray *parts = [[name uppercaseString] componentsSeparatedByString: @"-"];
+    NSString *base = [parts objectAtIndex: 0], *style = [parts count] > 1 ? [parts objectAtIndex: 1] : @"";
+    if ([base hasPrefix: @"."])
+        return nil;
+    if ([base hasSuffix: @"MT"])
+        base = [base substringToIndex: [base length] - 2];
+    if ([base hasSuffix: @"PS"])
+        base = [base substringToIndex: [base length] - 2];
+    for (size_t i = 0; i < sizeof(standardFamilies) / sizeof(standardFamilies[0]); i++) {
+        NSString *family = [NSString stringWithUTF8String: standardFamilies[i].family];
+        if ([[family stringByReplacingOccurrencesOfString: @" " withString: @""] caseInsensitiveCompare: base] != NSOrderedSame)
+            continue;
+        static const char *const styles[][2] = {
+            { "BOLD", ":bold" },     { "BLACK", ":black" },    { "MEDIUM", ":medium" },
+            { "LIGHT", ":light" },   { "ITALIC", ":italic" },  { "OBLIQUE", ":italic" },
+        };
+        NSString *pattern = standardFamilyPattern(family, NULL);
+        for (size_t k = 0; k < sizeof(styles) / sizeof(styles[0]); k++) {
+            if ([style rangeOfString: [NSString stringWithUTF8String: styles[k][0]]].location != NSNotFound)
+                pattern = [pattern stringByAppendingFormat: @"%s", styles[k][1]];
+        }
+        return pattern;
+    }
+    return nil;
+}
+
 NSString *O2FontCopyInstalledFamilyForStandardFamily(NSString *family) {
     NSString *canonical = nil;
     NSString *patternName = standardFamilyPattern(family, &canonical);
@@ -1446,6 +1475,8 @@ static NSString *resolveFontFile(Class cls, NSString *name, int *faceIndex) {
         NSString *baseName = colon.location != NSNotFound ? [name substringToIndex: colon.location] : name;
         NSString *suffix = colon.location != NSNotFound ? [name substringFromIndex: colon.location] : @"";
         NSString *standard = standardFamilyPattern(baseName, NULL);
+        if (standard == nil)
+            standard = standardFacePattern(baseName);
         // QUIRK: the name ".AppleSystemUIFontBold" (exactly, case-sensitive) resolves to the bold face of the family of the
         // ".AppleSystemUIFont" table entry, and the font keeps that name. Not documented. Evidence: black-box observation
         // on macOS 26.7.3 and 10.14.4 (x86_64 and i386): the name gives a bold font named ".AppleSystemUIFontBold" that
