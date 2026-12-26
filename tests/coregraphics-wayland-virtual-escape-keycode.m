@@ -57,10 +57,12 @@ union test_wl_argument {
 - (void) pointerLockTargetMayHaveChanged;
 - (void) inputPressedWithSerial: (uint32_t) serial;
 - (NSArray *) activeHotKeyUIDsForKeyCode: (unsigned short) keyCode flags: (uint64_t) flags;
+- (void *) keyboardTargetSurfaceForFocus: (void *) focus;
 @end
 
 @implementation StubWaylandConnection
 - (void) flushPendingPointerEvents {}
+- (void *) keyboardTargetSurfaceForFocus: (void *) focus { return focus; }
 - (void) pointerLockTargetMayHaveChanged {}
 - (void) inputPressedWithSerial: (uint32_t) serial { (void) serial; }
 - (NSArray *) activeHotKeyUIDsForKeyCode: (unsigned short) keyCode flags: (uint64_t) flags {
