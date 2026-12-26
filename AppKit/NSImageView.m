@@ -240,4 +240,32 @@ static char imageViewSymbolFontKey;
     [self setNeedsDisplay: YES];
 }
 
+static char imageViewDynamicRangeKey;
+static NSImageDynamicRange defaultImageDynamicRange = NSImageDynamicRangeConstrainedHigh;
+
+// Defaults observed on macOS 26.7.3: new views prefer the constrained high range, and the preference is not archived.
++ (NSImageDynamicRange) defaultPreferredImageDynamicRange {
+    return defaultImageDynamicRange;
+}
+
++ (void) setDefaultPreferredImageDynamicRange: (NSImageDynamicRange) range {
+    defaultImageDynamicRange = range;
+}
+
+- (NSImageDynamicRange) preferredImageDynamicRange {
+    NSNumber *range = objc_getAssociatedObject(self, &imageViewDynamicRangeKey);
+
+    return range != nil ? [range integerValue] : defaultImageDynamicRange;
+}
+
+- (void) setPreferredImageDynamicRange: (NSImageDynamicRange) range {
+    objc_setAssociatedObject(self, &imageViewDynamicRangeKey, [NSNumber numberWithInteger: range],
+                             OBJC_ASSOCIATION_RETAIN);
+}
+
+// Only the standard range is drawn here
+- (NSImageDynamicRange) imageDynamicRange {
+    return NSImageDynamicRangeStandard;
+}
+
 @end
