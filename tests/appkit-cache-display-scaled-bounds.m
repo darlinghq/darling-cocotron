@@ -154,12 +154,14 @@ int main(void) {
         CHECK(!isRed(bitmap, 90, 65));
     }
 
-    // The ring of bounds shown twice as large reaches twice as far; at their size or smaller the area stays.
-    CHECK(NSEqualRects(ringArea(20), NSMakeRect(12, 12, 56, 56)));
-    CHECK(NSEqualRects(ringArea(40), NSMakeRect(16, 16, 48, 48)));
-    CHECK(NSEqualRects(ringArea(80), NSMakeRect(16, 16, 48, 48)));
-    if (onDarling())
+    if (onDarling()) {
+        // The ring of bounds shown twice as large reaches twice as far; at their size or smaller the area stays.
+        // The reach of 4 points is Darling's own.
+        CHECK(NSEqualRects(ringArea(20), NSMakeRect(12, 12, 56, 56)));
+        CHECK(NSEqualRects(ringArea(40), NSMakeRect(16, 16, 48, 48)));
+        CHECK(NSEqualRects(ringArea(80), NSMakeRect(16, 16, 48, 48)));
         checkFocusRing();
+    }
 
     if (failures == 0)
         printf("PASS appkit-cache-display-scaled-bounds\n");
