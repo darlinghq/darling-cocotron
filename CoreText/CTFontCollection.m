@@ -2,6 +2,7 @@
 #import <CoreText/CTFontDescriptor.h>
 #import <Foundation/Foundation.h>
 #import <Onyx2D/O2Font_freetype.h>
+#include <math.h>
 
 const CFStringRef kCTFontCollectionRemoveDuplicatesOption =
         CFSTR("NSCTFontCollectionRemoveDuplicatesOption");
@@ -303,4 +304,62 @@ CFArrayRef CTFontCollectionCreateMatchingFontDescriptorsSortedWithCallback(
     NSArray *sorted = [(NSArray *) matches sortedArrayUsingFunction: compareWithSortCallback context: &callback];
     CFRelease(matches);
     return (CFArrayRef) [sorted copy];
+}
+
+// The order of macOS: by family; in a family the normal width, the regular weight and the upright face come first,
+// and the other weights follow from light to heavy.
+static NSComparisonResult compareForStandardSort(id first, id second)
+{
+    id faces[] = { first, second };
+    NSString *families[2];
+    double keys[2][4];
+
+    for (int i = 0; i < 2; i++) {
+        CTFontDescriptorRef face = (CTFontDescriptorRef) faces[i];
+        NSDictionary *traits = [(NSDictionary *) CTFontDescriptorCopyAttribute(face, kCTFontTraitsAttribute) autorelease];
+        double weight = [[traits objectForKey: (NSString *) kCTFontWeightTrait] doubleValue];
+        families[i] = [(NSString *) CTFontDescriptorCopyAttribute(face, kCTFontFamilyNameAttribute) autorelease];
+        keys[i][0] = fabs([[traits objectForKey: (NSString *) kCTFontWidthTrait] doubleValue]);
+        keys[i][1] = weight != 0;
+        keys[i][2] = weight;
+        keys[i][3] = (CTFontDescriptorGetSymbolicTraits(face) & kCTFontTraitItalic) != 0;
+    }
+    NSComparisonResult order = [families[0] ? families[0] : @"" caseInsensitiveCompare: families[1] ? families[1] : @""];
+    for (int i = 0; order == NSOrderedSame && i < 4; i++)
+        if (keys[0][i] != keys[1][i])
+            order = keys[0][i] < keys[1][i] ? NSOrderedAscending : NSOrderedDescending;
+    return order;
+}
+
+CFArrayRef CTFontCollectionCopyFontAttribute(CTFontCollectionRef collection, CFStringRef attributeName,
+                                             CTFontCollectionCopyOptions options)
+{
+    if (collection == NULL)
+        return NULL;
+    NSArray *matches = [(NSArray *) CTFontCollectionCreateMatchingFontDescriptors(collection) autorelease];
+    BOOL unique = (options & kCTFontCollectionCopyUnique) != 0;
+    // As on macOS, the size of a query is not an attribute of the fonts in the collection.
+    BOOL isSize = attributeName != NULL && CFEqual(attributeName, kCTFontSizeAttribute);
+    NSMutableArray *values = [[NSMutableArray alloc] init];
+    NSMutableSet *seen = [NSMutableSet set];
+
+    if (options & kCTFontCollectionCopyStandardSort)
+        matches = [matches sortedArrayWithOptions: NSSortStable usingComparator: ^NSComparisonResult(id a, id b) {
+            return compareForStandardSort(a, b);
+        }];
+    for (id match in matches) {
+        id value = isSize ? nil : [(id) CTFontDescriptorCopyAttribute((CTFontDescriptorRef) match, attributeName) autorelease];
+        if (value == nil) {
+            // Any option drops the missing values.
+            if (options == kCTFontCollectionCopyDefaultOptions)
+                [values addObject: [NSNull null]];
+            continue;
+        }
+        if (unique && [seen containsObject: value])
+            continue;
+        if (unique)
+            [seen addObject: value];
+        [values addObject: value];
+    }
+    return (CFArrayRef) values;
 }
