@@ -727,6 +727,15 @@ static NSString *const NSWindowRestorationClassKey = @"NSWindowRestorationClass"
         [delegate window: self willEncodeRestorableState: coder];
 }
 
+// Private: Preview 26 sends it to its window from a delayed perform after launch.
+// GUESS from the name: an object, then a key, for the window's saved state.
+// Accepted, no effect: a window's state is held nowhere between saves; it is
+// written when saving calls -encodeRestorableStateWithCoder:. A call from inside
+// that method would lose its object too; nothing shows that this happens.
+// Test: tests/appkit-window-restorable-state-encoding.m
+- (void) _encodeObjectIntoRestorableState: (id) object forKey: (NSString *) key {
+}
+
 - (void) restoreStateWithCoder: (NSCoder *) coder {
     [super restoreStateWithCoder: coder];
     if ([coder containsValueForKey: NSWindowRestorationFrameKey]) {
