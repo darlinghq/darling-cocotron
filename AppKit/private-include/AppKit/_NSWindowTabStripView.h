@@ -30,10 +30,13 @@
     // Decided before drawing, not in it: it runs application code and moves the tabs.
     BOOL _showsPlus;
     BOOL _pressedPlus;
+    // By the rectangle of the tab.
+    NSDictionary *_toolTips;
     // The point, not the tab under it, so that it stays right as tabs and the bar move.
     NSPoint _pointer;
     BOOL _pointerInside;
 }
 - (void) _tabsDidChange;
+- (void) _titlesDidChange;
 - (void) _forgetPointer;
 @end

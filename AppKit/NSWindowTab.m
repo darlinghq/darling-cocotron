@@ -66,6 +66,7 @@
     toolTip = [toolTip copy];
     [NS_EXTRA(NSWindowTab, self)->_toolTip release];
     NS_EXTRA(NSWindowTab, self)->_toolTip = toolTip;
+    [[NS_EXTRA(NSWindowTab, self)->_window _tabGroupIfMade] _redrawTabBars];
 }
 
 - (NSAttributedString *) attributedTitle {
@@ -76,6 +77,7 @@
     title = [title copy];
     [NS_EXTRA(NSWindowTab, self)->_attributedTitle release];
     NS_EXTRA(NSWindowTab, self)->_attributedTitle = title;
+    [[NS_EXTRA(NSWindowTab, self)->_window _tabGroupIfMade] _redrawTabBars];
 }
 
 - (NSView *) accessoryView {

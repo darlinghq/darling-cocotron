@@ -237,7 +237,7 @@ static const CGFloat NSThemeFrameTitlebarHeight = 22;
 }
 
 - (void) _redrawTabStrip {
-    [[self _tabStrip] setNeedsDisplay: YES];
+    [(_NSWindowTabStripView *) [self _tabStrip] _titlesDidChange];
 }
 
 - (void) _forgetTabStripPointer {

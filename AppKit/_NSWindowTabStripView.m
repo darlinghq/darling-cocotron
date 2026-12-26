@@ -39,6 +39,7 @@
 #import <Foundation/NSArray.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSString.h>
+#import <Foundation/NSValue.h>
 
 // macOS 15.8.3: the close button is square, this far from the tab's leading edge.
 static const CGFloat closeSize = 16, closeMargin = 5;
@@ -50,6 +51,21 @@ static NSRect closeRect(NSRect tab) {
 // A closable window's tab has the button when it fits, with the margin on both sides.
 static BOOL hasCloseButton(NSWindow *window, NSRect tab) {
     return ([window styleMask] & NSWindowStyleMaskClosable) != 0 && NSWidth(tab) >= closeSize + 2 * closeMargin;
+}
+
+// macOS 15.8.3: a third of the colour's own alpha.
+static void fadeColors(NSMutableAttributedString *title) {
+    NSRange run;
+
+    for (NSUInteger i = 0; i < [title length]; i = NSMaxRange(run)) {
+        NSColor *color = [title attribute: NSForegroundColorAttributeName atIndex: i effectiveRange: &run];
+
+        if (color == nil)
+            color = [NSColor controlTextColor];
+        [title addAttribute: NSForegroundColorAttributeName
+                      value: [color colorWithAlphaComponent: [color alphaComponent] * 0.33] ?: color
+                      range: run];
+    }
 }
 
 @interface NSApplication (NewTabTarget)
@@ -74,6 +90,44 @@ static BOOL hasCloseButton(NSWindow *window, NSRect tab) {
     return [[[self window] _tabGroupIfMade] windows];
 }
 
+- (void) dealloc {
+    [_toolTips release];
+    [super dealloc];
+}
+
+- (void) _updateToolTips {
+    // The list retains the windows, and one of them may be changing its title in its -dealloc.
+    @autoreleasepool {
+        NSArray *windows = [self _windows];
+        NSUInteger count = [windows count];
+        NSMutableDictionary *toolTips = [NSMutableDictionary dictionary];
+
+        for (NSUInteger i = 0; i < count; i++) {
+            NSString *toolTip = [[[windows objectAtIndex: i] tab] toolTip];
+            if ([toolTip length] > 0)
+                [toolTips setObject: toolTip forKey: [NSValue valueWithRect: [self _rectForTabAtIndex: i count: count]]];
+        }
+        // Setting them again would dismiss the one that shows.
+        if ([toolTips isEqual: _toolTips])
+            return;
+        [_toolTips release];
+        _toolTips = [toolTips copy];
+        [self removeAllToolTips];
+        for (NSValue *tab in _toolTips)
+            [self addToolTipRect: [tab rectValue] owner: [_toolTips objectForKey: tab] userData: NULL];
+    }
+}
+
+- (void) _titlesDidChange {
+    [self _updateToolTips];
+    [self setNeedsDisplay: YES];
+}
+
+- (void) setFrameSize: (NSSize) size {
+    [super setFrameSize: size];
+    [self _updateToolTips];
+}
+
 - (void) _updatePlus {
     // The lookup asks application code, which may remove this bar.
     [[self retain] autorelease];
@@ -81,6 +135,7 @@ static BOOL hasCloseButton(NSWindow *window, NSRect tab) {
 
     if (shows != _showsPlus) {
         _showsPlus = shows;
+        [self _updateToolTips];
         [self setNeedsDisplay: YES];
     }
 }
@@ -88,6 +143,7 @@ static BOOL hasCloseButton(NSWindow *window, NSRect tab) {
 // The button is also decided here: -[NSWindow display] draws without sending -viewWillDraw.
 - (void) _tabsDidChange {
     [self _updatePlus];
+    [self _updateToolTips];
     [self setAccessibilityLabel: [NSString stringWithFormat: @"Tab bar, %lu tabs.",
                                                             (unsigned long) [[self _windows] count]]];
     [self setNeedsDisplay: YES];
@@ -147,12 +203,18 @@ static BOOL hasCloseButton(NSWindow *window, NSRect tab) {
         }
 
         NSColor *color = window == selected ? [NSColor controlTextColor] : [NSColor secondaryLabelColor];
-        NSString *title = [[window tab] title];
         NSDictionary *attributes = [NSDictionary dictionaryWithObjectsAndKeys:
                 [NSFont systemFontOfSize: [NSFont smallSystemFontSize]], NSFontAttributeName,
-                color, NSForegroundColorAttributeName, paragraph, NSParagraphStyleAttributeName, nil];
-        NSAttributedString *label = [[[NSAttributedString alloc] initWithString: title
-                                                                     attributes: attributes] autorelease];
+                color, NSForegroundColorAttributeName, nil];
+        // An attributed title keeps its own font and colours, paler while the tab is not selected.
+        NSAttributedString *own = [[window tab] attributedTitle];
+        NSMutableAttributedString *label = own != nil
+                ? [[own mutableCopy] autorelease]
+                : [[[NSMutableAttributedString alloc] initWithString: [[window tab] title]
+                                                          attributes: attributes] autorelease];
+        if (own != nil && window != selected)
+            fadeColors(label);
+        [label addAttribute: NSParagraphStyleAttributeName value: paragraph range: NSMakeRange(0, [label length])];
         CGFloat height = [label size].height;
         // The title stays centred and clear of the close button.
         CGFloat inset = hasCloseButton(window, tab) ? closeSize + 2 * closeMargin : 8;
@@ -237,6 +299,8 @@ static BOOL hasCloseButton(NSWindow *window, NSRect tab) {
     if (window == nil) {
         for (NSTrackingArea *area in [self trackingAreas])
             [self removeTrackingArea: area];
+        [_toolTips release];
+        _toolTips = nil;
     } else if ([[self trackingAreas] count] == 0) {
         NSTrackingArea *area = [[NSTrackingArea alloc]
                 initWithRect: NSZeroRect

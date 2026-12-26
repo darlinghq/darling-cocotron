@@ -333,6 +333,73 @@ static void checkDrawing(void)
     expect([other needsDisplay], "a changed selection is redrawn");
 }
 
+// The tool tips of the tabs, in no order.
+static void collectToolTips(NSView *view, NSMutableArray *tips)
+{
+    if (onDarling()) {
+        for (NSTrackingArea *area in [view trackingAreas])
+            if ([[area owner] isKindOfClass:[NSString class]])
+                [tips addObject:[area owner]];
+        return;
+    }
+    if ([[view accessibilityRole] isEqual:NSAccessibilityRadioButtonRole] && [view toolTip] != nil)
+        [tips addObject:[view toolTip]];
+    for (NSView *subview in [view subviews])
+        collectToolTips(subview, tips);
+}
+
+static BOOL hasToolTips(NSWindow *window, NSString *one, NSString *two)
+{
+    NSMutableArray *tips = [NSMutableArray array];
+    collectToolTips(barOf(window), tips);
+    return [tips count] == 2 && [tips containsObject:one] && [tips containsObject:two];
+}
+
+// Pixels in the left or right half of the bar that are at least this much more red than blue.
+static int redPixels(NSWindow *window, int half, CGFloat much)
+{
+    NSBitmapImageRep *rep = render(barOf(window));
+    NSInteger width = [rep pixelsWide] / 2;
+    int red = 0;
+    for (NSInteger x = half * width; x < (half + 1) * width; x++) {
+        for (NSInteger y = 0; y < [rep pixelsHigh]; y++) {
+            NSColor *color = [[rep colorAtX:x y:y] colorUsingColorSpace:[NSColorSpace deviceRGBColorSpace]];
+            red += [color redComponent] > [color blueComponent] + much;
+        }
+    }
+    return red;
+}
+
+static void checkOwnLook(void)
+{
+    NSWindow *a = makeWindow(@"A", 0), *b = makeWindow(@"B", 0);
+    [a makeKeyAndOrderFront:nil];
+    [a addTabbedWindow:b ordered:NSWindowAbove];
+    [[a tabGroup] setSelectedWindow:a];
+    int half = [[[a tabGroup] windows] objectAtIndex:1] == b;
+    settle();
+    expect(hasToolTips(a, @"A", @"B") && redPixels(a, half, 0.1) == 0, "a tab's tool tip is its title");
+    [[b tab] setToolTip:@"own tip"];
+    NSDictionary *look = [NSDictionary dictionaryWithObjectsAndKeys:[NSColor redColor], NSForegroundColorAttributeName,
+                                                                    [NSFont systemFontOfSize:12], NSFontAttributeName, nil];
+    [[b tab] setAttributedTitle:[[[NSAttributedString alloc] initWithString:@"RED" attributes:look] autorelease]];
+    settle();
+    expect(hasToolTips(a, @"A", @"own tip"), "or its own");
+    expect(redPixels(a, half, 0.15) > 0 && redPixels(a, half, 0.6) == 0 && redPixels(a, !half, 0.1) == 0,
+           "an attributed title is drawn in its own colour, in its tab, pale while that is not selected");
+    [[a tabGroup] setSelectedWindow:b];
+    settle();
+    expect(redPixels(b, half, 0.6) > 0, "and in full once it is");
+    [[a tabGroup] setSelectedWindow:a];
+    if (onDarling()) {
+        [a setContentSize:NSMakeSize(400, 172)];
+        CGFloat covered = 0;
+        for (NSTrackingArea *area in [barOf(a) trackingAreas])
+            covered += [[area owner] isKindOfClass:[NSString class]] ? NSWidth([area rect]) : 0;
+        expect(covered == 400, "the tool tips follow the width of the tabs");
+    }
+}
+
 static void checkRemovalDuringLayout(void)
 {
     NSWindow *a = makeWindow(@"A", 0), *b = makeWindow(@"B", 0);
@@ -563,8 +630,10 @@ static void checkClose(void)
     expect(sameButton(first, blank, 0, 2), "a tab that was hidden has forgotten the pointer");
 
     NSView *old = [[barOf(first) retain] autorelease];
-    expect([[old trackingAreas] count] == 1 && ([[[old trackingAreas] lastObject] options] & NSTrackingMouseMoved),
-           "the bar watches the pointer");
+    int watching = 0;
+    for (NSTrackingArea *area in [old trackingAreas])
+        watching += ([area options] & NSTrackingMouseMoved) != 0;
+    expect(watching == 1, "the bar watches the pointer");
     [first sendEvent:mouseEvent(first, NSEventTypeMouseMoved, closeMiddle(first, 0, 2))];
     click(first, closeMiddle(first, 0, 2), closeMiddle(first, 0, 2));
     expect(![first isVisible] && [other isVisible] && barOf(other) == nil && [[old trackingAreas] count] == 0,
@@ -713,6 +782,7 @@ int main(void)
         checkFullSize();
         checkToolbar();
         checkDrawing();
+        checkOwnLook();
         checkRemovalDuringLayout();
         checkToggle();
         checkClose();
