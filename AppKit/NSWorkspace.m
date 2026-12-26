@@ -17,6 +17,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <AppKit/NSColor.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSWorkspace.h>
 #import <AppKit/NSWorkspace+Private.h>
@@ -129,6 +130,28 @@ static void sharedWorkspaceInit(void) {
     // one workspace for the process, whichever thread asks first
     pthread_once(&sharedWorkspaceOnce, sharedWorkspaceInit);
     return sharedWorkspaceInstance;
+}
+
+// The Finder's labels, at the index of their label number: no label, then gray, green, purple, blue, yellow, red and
+// orange (the names and colors of macOS 26.7.3, black-box observation).
+- (NSArray<NSString *> *) fileLabels {
+    return [NSArray arrayWithObjects: @"None", @"Gray", @"Green", @"Purple", @"Blue", @"Yellow", @"Red", @"Orange", nil];
+}
+
+- (NSArray<NSColor *> *) fileLabelColors {
+    static const CGFloat components[8][3] = {
+        {0, 0, 0},                      {0.65626, 0.65626, 0.65626},  {0.699229, 0.83595, 0.265629},
+        {0.746105, 0.546883, 0.843763}, {0.339849, 0.628916, 0.996109}, {0.933608, 0.851575, 0.265629},
+        {0.980484, 0.382818, 0.347662}, {0.960952, 0.660166, 0.25391},
+    };
+    NSMutableArray *colors = [NSMutableArray arrayWithCapacity: 8];
+
+    for (int i = 0; i < 8; i++)
+        [colors addObject: [NSColor colorWithCalibratedRed: components[i][0]
+                                                     green: components[i][1]
+                                                      blue: components[i][2]
+                                                     alpha: 1.0]];
+    return colors;
 }
 
 // The front application and the menu bar owning application, as last seen by this process, and
