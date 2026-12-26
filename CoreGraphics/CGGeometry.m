@@ -73,6 +73,7 @@ CGRect CGRectIntersection(CGRect rect0, CGRect rect1) {
 }
 
 CGRect CGRectIntegral(CGRect rect) {
+    rect = CGRectStandardize(rect);
     if (!CGRectIsNull(rect) && (rect.size.width != 0 || rect.size.height != 0)) {
         CGFloat maxX = ceil(CGRectGetMaxX(rect));
         CGFloat maxY = ceil(CGRectGetMaxY(rect));
@@ -226,38 +227,39 @@ bool CGSizeEqualToSize(CGSize a, CGSize b) {
     return a.width == b.width && a.height == b.height;
 }
 
+// The edges, the middle and the size are those of the standardized rectangle.
 CGFloat CGRectGetMinX(CGRect rect) {
-    return rect.origin.x;
+    return CGRectStandardize(rect).origin.x;
 }
 
 CGFloat CGRectGetMaxX(CGRect rect) {
+    rect = CGRectStandardize(rect);
     return rect.origin.x + rect.size.width;
 }
 
 CGFloat CGRectGetMidX(CGRect rect) {
-    return CGRectGetMinX(rect) +
-           ((CGRectGetMaxX(rect) - CGRectGetMinX(rect)) / 2.f);
+    return CGRectGetMinX(rect) + CGRectGetWidth(rect) / 2;
 }
 
 CGFloat CGRectGetMinY(CGRect rect) {
-    return rect.origin.y;
+    return CGRectStandardize(rect).origin.y;
 }
 
 CGFloat CGRectGetMaxY(CGRect rect) {
+    rect = CGRectStandardize(rect);
     return rect.origin.y + rect.size.height;
 }
 
 CGFloat CGRectGetMidY(CGRect rect) {
-    return CGRectGetMinY(rect) +
-           ((CGRectGetMaxY(rect) - CGRectGetMinY(rect)) / 2.f);
+    return CGRectGetMinY(rect) + CGRectGetHeight(rect) / 2;
 }
 
 CGFloat CGRectGetWidth(CGRect rect) {
-    return rect.size.width;
+    return fabs(rect.size.width);
 }
 
 CGFloat CGRectGetHeight(CGRect rect) {
-    return rect.size.height;
+    return fabs(rect.size.height);
 }
 
 bool CGRectContainsPoint(CGRect rect, CGPoint point) {
@@ -305,8 +307,6 @@ static bool spansAreApart(CGFloat minA, CGFloat maxA, CGFloat minB, CGFloat maxB
 bool CGRectIntersectsRect(CGRect a, CGRect b) {
     if (CGRectIsNull(a) || CGRectIsNull(b))
         return false;
-    a = CGRectStandardize(a);
-    b = CGRectStandardize(b);
     return !spansAreApart(CGRectGetMinX(a), CGRectGetMaxX(a), CGRectGetMinX(b), CGRectGetMaxX(b)) &&
            !spansAreApart(CGRectGetMinY(a), CGRectGetMaxY(a), CGRectGetMinY(b), CGRectGetMaxY(b));
 }
