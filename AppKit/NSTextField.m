@@ -82,6 +82,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) dealloc {
     // A weak slot has to be unregistered before the memory holding it goes.
     objc_storeWeak(&_delegate, nil);
+    [NS_EXTRA(NSTextField, self)->_contentType release];
     NS_EXTRA_FREE(NSTextField, self);
     [super dealloc];
 }
@@ -311,6 +312,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (void) setAllowsWritingToolsAffordance: (BOOL) value {
     NS_EXTRA(NSTextField, self)->_writingToolsAffordance = value;
+}
+
+- (NSTextContentType) contentType {
+    return NS_EXTRA(NSTextField, self)->_contentType;
+}
+
+- (void) setContentType: (NSTextContentType) value {
+    NSString *copy = [value copy];
+    [NS_EXTRA(NSTextField, self)->_contentType release];
+    NS_EXTRA(NSTextField, self)->_contentType = copy;
 }
 
 // Stored only: field editing offers no completions yet.

@@ -600,6 +600,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 }
 
 - (void) dealloc {
+    [NS_EXTRA(NSTextView, self)->_contentType release];
     if (NS_EXTRA(NSTextView, self)->_delegate) {
         // Be sure to remove our delegate as an observer before we die
         [self setDelegate: nil];
@@ -5538,6 +5539,16 @@ enum {
 
 - (void) setMathExpressionCompletionType: (NSInteger) type {
     NS_EXTRA(NSTextView, self)->_mathExpressionCompletionType = type;
+}
+
+- (NSTextContentType) contentType {
+    return NS_EXTRA(NSTextView, self)->_contentType;
+}
+
+- (void) setContentType: (NSTextContentType) value {
+    NSString *copy = [value copy];
+    [NS_EXTRA(NSTextView, self)->_contentType release];
+    NS_EXTRA(NSTextView, self)->_contentType = copy;
 }
 
 // Stored only: there is no Touch Bar.
