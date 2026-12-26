@@ -392,6 +392,13 @@ private:
         return rect;
     }
 
+    // The item an attribute of an item stands for in a constraint with another one.
+    static id standIn(id item, NSInteger attr, id other) {
+        if (![item respondsToSelector:@selector(_layoutItemForAttribute:inConstraintWithItem:)])
+            return item;
+        return [(LayoutView)item _layoutItemForAttribute:attr inConstraintWithItem:other];
+    }
+
     // The edges and sizes layout constraints refer to are those of the view's
     // alignment rectangle: the frame less the alignment insets.
     kiwi::Expression attribute(id item, NSInteger attr) {
@@ -859,9 +866,12 @@ private:
             if (!std::isfinite(priority) || priority <= 0 || priority > NSLayoutPriorityRequired)
                 [NSException raise:NSInvalidArgumentException format:@"Invalid layout priority: %@", constraint];
             double strength = priority == NSLayoutPriorityRequired ? kiwi::strength::required : priority;
-            kiwi::Expression expression = attribute([constraint _solverItem], [constraint _solverAttribute]);
-            if ([constraint secondItem])
-                expression = expression - attribute([constraint secondItem], [constraint secondAttribute]) * [constraint multiplier];
+            id first = [constraint _solverItem], second = [constraint secondItem];
+            kiwi::Expression expression = attribute(standIn(first, [constraint _solverAttribute], second),
+                                                    [constraint _solverAttribute]);
+            if (second)
+                expression = expression - attribute(standIn(second, [constraint secondAttribute], first),
+                                                    [constraint secondAttribute]) * [constraint multiplier];
             expression = expression - [constraint constant];
             switch ([constraint relation]) {
             case NSLayoutRelationEqual: add((expression == 0.0) | strength, constraint); break;
