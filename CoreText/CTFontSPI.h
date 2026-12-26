@@ -267,6 +267,8 @@ CORETEXT_EXPORT CFCharacterSetRef CTFontCopySystemUIFontExcessiveLineHeightChara
 // kind: 0 a sample of several lines, 1 a few characters, 2 one character
 CORETEXT_EXPORT CFStringRef CTCopySampleStringForLanguage(CFStringRef language, int kind);
 CORETEXT_EXPORT CFStringRef CTFontCopySampleStringWithLanguages(CTFontRef font, int kind, CFArrayRef languages, CFStringRef *actualLanguage);
+CORETEXT_EXPORT CFArrayRef CTFontCopySampleLettersWithLanguages(CTFontRef font, int kind, CFArrayRef languages);
+CORETEXT_EXPORT CFArrayRef CTFontDescriptorCopyDownloadableFontAttributesForRequests(CFArrayRef requests);
 CORETEXT_EXPORT CFStringRef CTFontCopyTallestTextStyleLanguageForString(CFStringRef string);
 CORETEXT_EXPORT bool CTFontGetLanguageAwareOutsets(CTFontRef font, CGFloat *left, CGFloat *top, CGFloat *right, CGFloat *bottom);
 CORETEXT_EXPORT bool CTFontGetClippingMetrics(CTFontRef font, CGFloat *ascent, CGFloat *descent);

@@ -9,11 +9,10 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-// Three private CoreText functions that Font Book imports: no permitted source documents their arguments or
+// Two private CoreText functions that Font Book imports: no permitted source documents their arguments or
 // results. Each is exported so that the import binds, and a call prints its name and aborts. Each call runs in a
 // child process so that the abort can be observed.
 static const char *names[] = {
-    "CTFontDescriptorCopyDownloadableFontAttributesForRequests",
     "CTFontManagerCompareFontDescriptors2", "CTFontManagerValidateFonts",
 };
 

@@ -474,3 +474,12 @@ bool CTFontManagerEnableSystemVisibleFonts(void)
 {
     return false;
 }
+
+// Not documented (SPI). Darling has no fonts to download, so no request (an array of descriptor attributes) has any.
+// Evidence: black-box observation on macOS 26.7.3 (tier 2): NULL for an installed font and for no requests. For a font that
+// macOS can download the answer was not seen: the call waits for the network.
+// Test: tests/coretext-font-book-names.m
+CFArrayRef CTFontDescriptorCopyDownloadableFontAttributesForRequests(CFArrayRef requests)
+{
+    return NULL;
+}
