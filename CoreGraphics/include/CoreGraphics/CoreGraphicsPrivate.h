@@ -918,6 +918,9 @@ extern int32_t CGColorSpaceGetType(CGColorSpaceRef space);
 // (CFEqual), or spaces of one model with the same ICC data. False when only one
 // of them is NULL.
 extern bool CGColorSpaceEqualToColorSpace(CGColorSpaceRef space1, CGColorSpaceRef space2);
+// The same, for the standard-range forms of the two spaces: sRGB equals extended
+// sRGB, but not linear sRGB. Two NULL spaces are equal.
+extern bool CGColorSpaceEqualToColorSpaceIgnoringRange(CGColorSpaceRef space1, CGColorSpaceRef space2);
 // The description ('desc' tag) of the space's ICC profile, or NULL when it has
 // no profile or the profile has no readable description.
 extern CFStringRef CGColorSpaceCopyICCProfileDescription(CGColorSpaceRef space);
