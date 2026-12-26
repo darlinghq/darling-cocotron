@@ -16,6 +16,8 @@
 */
 
 #include <CoreGraphics/CGSDisplaySPI.h>
+#include <stdio.h>
+#include <stdlib.h>
 
 CGDirectDisplayID CGSMainDisplayID(void)
 {
@@ -41,4 +43,27 @@ CGError CGSCopyDisplayColorSpace(CGDirectDisplayID display, CGColorSpaceRef *out
         return kCGErrorIllegalArgument;
     *outColorSpace = CGDisplayCopyColorSpace(display);
     return *outColorSpace != NULL ? kCGErrorSuccess : kCGErrorFailure;
+}
+
+// The result is the answer itself, not an error code. Measured on macOS 26.7.3 with one built-in unmirrored
+// display, for both queries here: 0 for the main display, display 0 is answered like the main display, and an
+// unknown display gives -1. No display at all: -1 is a guess, not measured.
+// Test: tests/coregraphics-cgs-display-spi.m
+CGError CGSDisplayStatusQuery(CGDirectDisplayID display, CGSDisplayQuery query)
+{
+    // 7 is what Preview asks. Its meaning is not published.
+    if (query != 7 && query != CGSDisplayQueryMirrorStatus) {
+        fprintf(stderr, "CoreGraphics: CGSDisplayStatusQuery: query %d is not implemented\n", (int) query);
+        abort();
+    }
+    if (display == kCGNullDirectDisplay)
+        display = CGMainDisplayID();
+    if (!CGDisplayIsOnline(display))
+        return (CGError) -1;
+    // The 1 for a mirrored display is a reading of the published name, not measured, and cannot happen while
+    // CGDisplayMirrorsDisplay() is a stub.
+    if (query == CGSDisplayQueryMirrorStatus)
+        return (CGError) (CGDisplayIsInMirrorSet(display) ? 1 : 0);
+    // Query 7: the value measured on that one Mac.
+    return (CGError) 0;
 }

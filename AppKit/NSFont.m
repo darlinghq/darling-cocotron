@@ -1097,6 +1097,15 @@ static const CGFloat NSFontDefaultScreenIntegerAdvancementsLimit = 16;
     return floor(CTFontGetAscent(font) + 0.5) + floor(CTFontGetDescent(font) + 0.5) + floor(CTFontGetLeading(font) + 0.5);
 }
 
+// Not declared by AppKit's headers; OpenSwiftUI sends it to fonts, CoreText's included. The line height without the leading.
+// -defaultLineHeightForFont does not use it: an application's category may replace it with one that asks a layout manager.
+// Evidence: black-box observation on macOS 26.7.3 (tier 2) of five fonts at five sizes.
+// Test: tests/appkit-font-line-height.m
+- (CGFloat) lineHeight {
+    CTFontRef font = NS_EXTRA(NSFont, self)->_ctFont;
+    return floor(CTFontGetAscent(font) + 0.5) + floor(CTFontGetDescent(font) + 0.5);
+}
+
 - (BOOL) isFixedPitch {
     // A font that declares itself fixed-pitch is, even if it has glyphs,
     // such as combining marks, with other advances.

@@ -34,4 +34,10 @@ COREGRAPHICS_EXPORT CGError CGSAcceleratorForDisplayNumber(CGDirectDisplayID dis
                                                          io_service_t *accelerator,
                                                          uint32_t *framebufferIndex);
 
+// From CGSInternal's CGSDisplays.h, which publishes this one query.
+typedef enum {
+    CGSDisplayQueryMirrorStatus = 9,
+} CGSDisplayQuery;
+COREGRAPHICS_EXPORT CGError CGSDisplayStatusQuery(CGDirectDisplayID display, CGSDisplayQuery query);
+
 #endif

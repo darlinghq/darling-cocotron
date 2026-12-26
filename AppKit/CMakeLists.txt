@@ -659,6 +659,7 @@ set(AppKit_resources
 	SystemSymbols/network-workgroup-symbolic.svg SystemSymbols/network-workgroup-symbolic.svg
 	SystemSymbols/window-new-symbolic.svg SystemSymbols/window-new-symbolic.svg
 	SystemSymbols/format-text-rich-symbolic.svg SystemSymbols/format-text-rich-symbolic.svg
+	SystemSymbols/audio-headphones-symbolic.svg SystemSymbols/audio-headphones-symbolic.svg
 	SystemSymbols/avatar-default-symbolic.svg SystemSymbols/avatar-default-symbolic.svg
 	SystemSymbols/edit-clear-symbolic.svg SystemSymbols/edit-clear-symbolic.svg
 	SystemSymbols/format-text-bold-symbolic.svg SystemSymbols/format-text-bold-symbolic.svg

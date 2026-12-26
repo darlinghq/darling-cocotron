@@ -125,6 +125,15 @@ int main(void) {
         CHECK(clear >= 16);
     }
 
+    // A filled rectangle below two lines, with clear corners at the top.
+    NSBitmapImageRep *stack = render(@"square.stack.fill");
+    CHECK(stack != nil);
+    if (stack != nil) {
+        CHECK(inkAround(stack, 16, 20) && inkAround(stack, 8, 20) && inkAround(stack, 24, 20) && inkAround(stack, 16, 27));
+        CHECK(inkAround(stack, 16, 4) && inkAround(stack, 16, 8));
+        CHECK(clearAt(stack, 16, 10) && clearAround(stack, 3, 3) && clearAround(stack, 28, 3));
+    }
+
     // terminal and apple.terminal are drawn with Adwaita's utilities-terminal-symbolic, which fills the bitmap: a frame
     // with a prompt chevron and a cursor bar inside.
     NSBitmapImageRep *terminal = render(@"terminal");

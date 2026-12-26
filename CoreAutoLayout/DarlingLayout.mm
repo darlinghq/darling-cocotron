@@ -852,13 +852,31 @@ private:
                 intrinsic(view, g);
             }
         }
+        std::set<id> floorless;
         for (LayoutGuide guide : guides) {
             Geometry &g = geometry.at(guide);
             generatedOwner = guide;
             generatedOrdinal = 0;
-            add(g.width >= 0.0); add(g.height >= 0.0);
+            if (![guide respondsToSelector:@selector(_layoutHasSizeFloor)] || [(LayoutGuide)guide _layoutHasSizeFloor]) {
+                add(g.width >= 0.0); add(g.height >= 0.0);
+            } else
+                floorless.insert(guide);
         }
         generatedOwner = nil;
+        // Of conflicting required constraints the later one breaks, so the edges of a floorless guide go last, in the
+        // order that keeps what macOS 26.7.3 keeps: bottom over top, left over right.
+        if (!floorless.empty())
+            for (NSLayoutAttribute edge : {NSLayoutAttributeBottom, NSLayoutAttributeLeft, NSLayoutAttributeTop, NSLayoutAttributeRight})
+                for (NSUInteger i = 0, end = [constraints count]; i < end; i++) {
+                    NSLayoutConstraint *constraint = [constraints objectAtIndex:i];
+                    id first = [constraint firstItem], second = [constraint secondItem];
+                    id guide = floorless.count(first) ? first : second, other = guide == first ? second : first;
+                    if ([constraint firstAttribute] != edge || !floorless.count(guide) || other != [(LayoutGuide)guide owningView])
+                        continue;
+                    [constraints addObject:constraint];
+                    [constraints removeObjectAtIndex:i--];
+                    --end;
+                }
         for (NSUInteger i = 0; i < [constraints count]; i++) {
             NSLayoutConstraint *constraint = [constraints objectAtIndex:i];
             if (![constraint isActive]) continue;

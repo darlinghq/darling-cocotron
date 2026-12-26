@@ -42,6 +42,11 @@ static NSSystemInfoPanel *_sharedInfoPanel = nil;
     return _sharedInfoPanel;
 }
 
+- (void) dealloc {
+    [_optionsDictionary release];
+    [super dealloc];
+}
+
 - (void) awakeFromNib {
     [self _resetInfoPanel];
 }
@@ -102,6 +107,8 @@ static NSSystemInfoPanel *_sharedInfoPanel = nil;
 }
 
 - (IBAction) showInfoPanel: (id) sender {
+    [_optionsDictionary release];
+    _optionsDictionary = nil;
     [self _resetInfoPanel];
     [infoPanel makeKeyAndOrderFront: sender];
 }
@@ -110,6 +117,11 @@ static NSSystemInfoPanel *_sharedInfoPanel = nil;
         [self showInfoPanel: sender];
         return;
     }
+
+    NSMutableDictionary *optionsCopy = [options mutableCopy];
+    [_optionsDictionary release];
+    _optionsDictionary = optionsCopy;
+    options = optionsCopy;
 
     [self _resetInfoPanel];
 
