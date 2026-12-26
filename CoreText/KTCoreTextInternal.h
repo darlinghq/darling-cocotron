@@ -4,6 +4,11 @@
 #import <CoreText/CTStringAttributes.h>
 #import "CTLineSPI.h"
 
+@class NSString;
+
+// The code of a language or locale identifier without region and script, except "zh-Hans" and "zh-Hant".
+NSString *CTLanguageCode(NSString *language);
+
 CTLineRef KTCoreTextCreateLineWithRange(CFAttributedStringRef string, CFRange range);
 void KTCoreTextFinalizeObject(CFTypeRef object);
 CFTypeRef KTCoreTextCreateObject(CFTypeID type, CFDictionaryRef storage);
