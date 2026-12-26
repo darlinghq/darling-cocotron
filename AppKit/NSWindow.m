@@ -6022,6 +6022,9 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
         // "adjustment"....
         origin.y++;
     }
+    // macOS 15.8 centres the sheet in the window; hanging it below the tab bar,
+    // as below the toolbar, is Darling's own choice.
+    origin.y -= [self _tabBarHeight];
 
     [sheet setFrameOrigin: origin];
 }

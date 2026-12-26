@@ -342,8 +342,11 @@ static NSRect standardButtonFrame(NSWindowButton kind, NSRect bounds) {
         return;
     // A content view set later must not cover the tab bar.
     NSView *tabStrip = [self _tabStrip];
-    if (tabStrip != nil && subview != tabStrip)
+    if (tabStrip != nil && subview != tabStrip) {
         [self addSubview: tabStrip positioned: NSWindowAbove relativeTo: nil];
+        // So does its native window, which it has over layer-backed content.
+        [[self window] _restackSubWindows];
+    }
     for (NSView *view in [[_subviews copy] autorelease])
         if ([view isKindOfClass: buttonClass])
             [self addSubview: view positioned: NSWindowAbove relativeTo: nil];
