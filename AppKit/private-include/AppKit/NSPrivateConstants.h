@@ -96,7 +96,6 @@ APPKIT_EXPORT NSString *const NSRecentDocumentsMenuName;
 APPKIT_EXPORT NSString *const NSRevertDocumentMenuName;
 APPKIT_EXPORT NSString *const NSServicesMenuName;
 APPKIT_EXPORT NSString *const NSShareDocumentMenuName;
-APPKIT_EXPORT NSString *const NSExtensionPointUIServices;
 APPKIT_EXPORT NSString *const NSReaderDelegateDocumentOption;
 APPKIT_EXPORT NSString *const NSSharingServiceMailExportFileKey;
 APPKIT_EXPORT NSString *const NSSharingServiceMailExportFileObjectsKey;

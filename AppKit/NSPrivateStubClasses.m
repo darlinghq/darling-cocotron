@@ -149,7 +149,6 @@ NS_STUB_FORWARDING
 @end
 
 // Measured on macOS 26.7.3.
-NSString *const NSExtensionPointUIServices = @"com.apple.ui-services";
 NSString *const _NSTextFormattingViewControllerFontAttributesComponentKey = @"_NSTextFormattingViewControllerFontAttributesComponent";
 NSString *const _NSTextFormattingViewControllerFontSizeComponentKey = @"_NSTextFormattingViewControllerFontSizeComponent";
 NSString *const _NSTextFormattingViewControllerTextAlignmentComponentKey = @"_NSTextFormattingViewControllerTextAlignmentComponent";
