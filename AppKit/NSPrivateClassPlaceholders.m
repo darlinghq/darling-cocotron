@@ -28,6 +28,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // to an instance an application made itself raises "unrecognized selector" instead of pretending to work. NSCGImageRep, the third name
 // of this kind, has behaviour and is in NSCGImageRep.m.
 
+#import <AppKit/NSButton.h>
 #import <AppKit/NSImageRep.h>
 #import <AppKit/NSTableView.h>
 #import <AppKit/NSTextView.h>
@@ -177,4 +178,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) setShouldInsetForAnchor: (BOOL) shouldInsetForAnchor {
 }
 
+@end
+
+// Electron/Chromium weak-links _OBJC_CLASS_$__NSThemeWidget from AppKit.
+// Observed via black-box runtime probe (07r / in6-probe2-20261226 / p-themewidget) on macOS 26.1 arm64:
+// _NSThemeWidget -> NSButton -> NSControl -> NSView -> NSResponder -> NSObject.
+// Darling's own window buttons remain NSStandardWindowButton (: NSButton), so nothing here creates
+// instances and no private methods are added (unrecognized selectors fail loud).
+// Test: tests/appkit-theme-widget-placeholder.m
+@interface _NSThemeWidget : NSButton
+@end
+
+@implementation _NSThemeWidget
 @end
