@@ -50,6 +50,7 @@ typedef struct O2FreeTypeGlyphCache O2FreeTypeGlyphCache;
 }
 
 - (instancetype) initWithFace: (FT_Face) face;
+- (void) useSystemLineMetrics;
 - (instancetype) initWithDataProvider: (O2DataProviderRef) provider;
 - (instancetype) initWithDataProvider: (O2DataProviderRef) provider
                             faceIndex: (int) faceIndex;

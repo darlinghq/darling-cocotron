@@ -30,9 +30,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSNibLoading.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/UIFontUnwrap.h>
+#import <Onyx2D/O2Font.h>
 #import <Onyx2D/O2Font_freetype.h>
 #import <AppKit/AKThreadShared.h>
 #import <AppKit/NSPrivateConstants.h>
+
+// The name of another face of a font's family: the system font stays the system font.
+static NSString *faceNameFor(NSFont *font, NSString *faceName) {
+    return O2FontIsSystemName([font fontName]) ? O2FontSystemNameForFace(faceName) : faceName;
+}
 
 @implementation NSFontManager
 
@@ -612,7 +618,7 @@ static const char NSFontManagerEnabledKey;
     newface = [family typefaceWithTraits: traits];
 
     if (newface != nil) {
-        return [NSFont fontWithName: [newface name] size: [font pointSize]];
+        return [NSFont fontWithName: faceNameFor(font, [newface name]) size: [font pointSize]];
     }
     NSLog(@"%s failed, %@ %d", sel_getName(_cmd), [font fontName], addTraits);
     return font;
@@ -637,7 +643,7 @@ static const char NSFontManagerEnabledKey;
     newface = [family typefaceWithTraits: traits];
 
     if (newface != nil) {
-        return [NSFont fontWithName: [newface name] size: [font pointSize]];
+        return [NSFont fontWithName: faceNameFor(font, [newface name]) size: [font pointSize]];
     }
     NSLog(@"%s failed, %@ %d", sel_getName(_cmd), [font fontName], trait);
     return font;

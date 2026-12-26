@@ -55,6 +55,7 @@ typedef enum {
     NSInteger _ascent;
     NSInteger _descent;
     NSInteger _leading;
+    BOOL _systemLineMetrics;
     NSInteger _capHeight;
     NSInteger _xHeight;
     O2Float _italicAngle;
@@ -82,6 +83,7 @@ typedef enum {
 - initWithDataProvider: (O2DataProviderRef) provider;
 
 - (NSString *) copyPostScriptName;
+- (NSString *) copyFaceName;
 - (NSString *) copyFamilyName;
 - (NSString *) copyStyleName;
 - (NSString *) copyFullName;
@@ -125,6 +127,39 @@ int O2FontGetXHeight(O2FontRef self);
 O2Float O2FontGetItalicAngle(O2FontRef self);
 O2Float O2FontGetStemV(O2FontRef self);
 O2Rect O2FontGetFontBBox(O2FontRef self);
+
+/* The line metrics of Apple's system font, in units of an em of 2048 (there is no line gap). A font that stands
+ * in for the system font reports these instead of the ones of the host's face, whose glyphs it keeps.
+ *
+ * QUIRK: the values of the system font's ascender and descender are not documented. Evidence: black-box
+ * observation through NSFont, CTFont, CGFont and UIFont on macOS 10.14.4 and 26.7.3 (tier 2), the same at every
+ * size from 6 to 1000 points and every weight. macOS 26 gives the title bar font a small leading that 10.14
+ * does not; the older behaviour, no leading, is followed.
+ * Test: tests/appkit-system-font-line-metrics.m */
+enum {
+    O2FontSystemEm = 2048,
+    O2FontSystemAscent = 1980,
+    O2FontSystemDescent = 432,
+};
+
+/* Whether the font stands in for Apple's system font and has its line metrics. */
+BOOL O2FontUsesSystemLineMetrics(O2FontRef self);
+
+/* Whether a font name asks for a stand-in of Apple's system font. */
+BOOL O2FontIsSystemName(NSString *name);
+
+/* The name under which the installed face with this PostScript name is a stand-in of the system font. */
+NSString *O2FontSystemNameForFace(NSString *postScriptName);
+
+/* The PostScript name of the face in a name that O2FontSystemNameForFace() built; any other name unchanged. */
+NSString *O2FontFaceNameOfName(NSString *name);
+
+/* The PostScript name of the face that draws the font. For a font that stands in for the system font it differs
+ * from the font's PostScript name, which is a system name. The caller owns the string. */
+CFStringRef O2FontCopyFaceName(O2FontRef self);
+
+/* The PostScript name of the face that a name of a system font stands for; any other name unchanged. */
+NSString *O2FontFaceNameForSystemName(NSString *name);
 
 NSCharacterSet *O2FontGetCoveredCharacterSet(O2FontRef self);
 

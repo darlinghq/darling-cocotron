@@ -90,7 +90,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                       box.size.width * scale, box.size.height * scale);
 }
 
+// The system font's ratios are applied to the size directly: whole units of the face's em would round them.
 - (CGFloat) ascender {
+    if (O2FontUsesSystemLineMetrics((O2FontRef) _font))
+        return _size * O2FontSystemAscent / O2FontSystemEm;
+
     CGFloat ascent = CGFontGetAscent(_font);
 
     return (ascent / _unitsPerEm) * _size;
@@ -98,6 +102,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 // CT descenter is the opposite of the CG one on Cocoa
 - (CGFloat) descender {
+    if (O2FontUsesSystemLineMetrics((O2FontRef) _font))
+        return _size * O2FontSystemDescent / O2FontSystemEm;
+
     CGFloat descent = CGFontGetDescent(_font);
     return -(descent / _unitsPerEm) * _size;
 }
