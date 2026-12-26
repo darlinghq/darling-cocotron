@@ -71,8 +71,12 @@ int main(void)
 	NSTextFieldCell *cell = [[[NSTextFieldCell alloc] initTextCell: @"a"] autorelease];
 	CHECK([[[cell font] familyName] isEqualToString: [[NSFont systemFontOfSize: 13] familyName]]);
 	CHECK([[cell font] pointSize] == 13);
-	for (NSString *family in [[NSFontManager sharedFontManager] availableFontFamilies])
+	// Nor is a face of the system font listed under another family's name.
+	for (NSString *family in [[NSFontManager sharedFontManager] availableFontFamilies]) {
 		CHECK(![family hasPrefix: @"."]);
+		for (NSArray *member in [[NSFontManager sharedFontManager] availableMembersOfFontFamily: family])
+			CHECK(![[member objectAtIndex: 0] hasPrefix: @"."]);
+	}
 
 	[pool drain];
 	printf("%s\n", failures == 0 ? "PASS" : "FAILED");

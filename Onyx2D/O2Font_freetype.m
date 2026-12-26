@@ -1129,7 +1129,8 @@ NSString *O2FontCopyInstalledFamilyForStandardFamily(NSString *family) {
 }
 
 // The names of the families macOS ships (Times, Helvetica, ...) that have no installed family of that
-// name but an installed stand-in, as -availableMembersOfFontFamily: resolves them.
+// name but an installed stand-in, as -availableMembersOfFontFamily: resolves them. A name of the system font is left
+// out, as its family is not listed.
 NSArray *O2FontCopyStandardFamilyNamesWithStandIn(void) {
     NSMutableArray *names = [[NSMutableArray alloc] init];
     for (size_t i = 0; i < sizeof(standardFamilies) / sizeof(standardFamilies[0]); i++) {
@@ -1137,7 +1138,7 @@ NSArray *O2FontCopyStandardFamilyNamesWithStandIn(void) {
             continue;
         NSString *candidate = [NSString stringWithUTF8String: standardFamilies[i].family];
         NSString *installed = O2FontCopyInstalledFamilyForStandardFamily(candidate);
-        if (installed != nil)
+        if (installed != nil && ![installed hasPrefix: @"."])
             [names addObject: candidate];
         [installed release];
     }
