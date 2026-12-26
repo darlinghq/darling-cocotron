@@ -761,7 +761,7 @@ static NSString *const NSWindowRestorationClassKey = @"NSWindowRestorationClass"
 - (void) enableSnapshotRestoration {
 }
 
-static BOOL _allowsAutomaticWindowTabbing;
+static BOOL _allowsAutomaticWindowTabbing = YES;
 
 + (NSWindowDepth) defaultDepthLimit {
     return 0;
@@ -7094,21 +7094,59 @@ static inline NSRect scaleWindowRect(NSRect rect, CGFloat scale) {
     [group removeWindow: self];
 }
 
-// GUESS: only shown windows that allow tabbing and share the receiver's tabbing
-// identifier are merged; a hidden window is not "open".
+// A window is open when it, or another tab of its group, is shown. guess: that
+// a never shown tab counts was not measured.
+- (BOOL) _isOpenForMerging {
+    for (NSWindow *window in [NS_EXTRA(NSWindow, self)->_tabGroup windows]) {
+        if ([window isVisible])
+            return YES;
+    }
+    return [self isVisible];
+}
+
+// Measured on macOS 15.8.3 (T7): the open windows with the receiver's tabbing
+// identifier that allow tabbing are merged, whatever the receiver's own mode.
+// The receiver's tabs come first and its selection stays; a receiver without
+// tabs comes after the frontmost window, which is selected. Miniaturized
+// windows were not measured.
 - (void) mergeAllWindows: (id) sender {
-    if ([self tabbingMode] == NSWindowTabbingModeDisallowed)
+    if (![NSWindow allowsAutomaticWindowTabbing])
         return;
 
-    NSWindowTabGroup *group = [self _tabGroupCreatingIfNeeded];
     NSString *identifier = [self tabbingIdentifier];
+    NSArray *own = [NS_EXTRA(NSWindow, self)->_tabGroup windows];
+    NSMutableArray *others = [NSMutableArray array];
 
     for (NSWindow *window in [NSArray arrayWithArray: [NSApp windows]]) {
-        if (window == self || ![window isVisible] || [window tabbingMode] == NSWindowTabbingModeDisallowed ||
-            ![[window tabbingIdentifier] isEqual: identifier] ||
-            [[group windows] indexOfObjectIdenticalTo: window] != NSNotFound)
-            continue;
+        if (window != self && [own indexOfObjectIdenticalTo: window] == NSNotFound &&
+            [window tabbingMode] != NSWindowTabbingModeDisallowed &&
+            [[window tabbingIdentifier] isEqual: identifier] && [window _isOpenForMerging])
+            [others addObject: window];
+    }
+    if ([others count] == 0)
+        return;
+
+    NSWindow *front = nil;
+
+    if ([own count] < 2) {
+        for (NSWindow *window in [NSApp orderedWindows]) {
+            if (window == self || [others indexOfObjectIdenticalTo: window] != NSNotFound) {
+                front = window;
+                break;
+            }
+        }
+    }
+
+    NSWindowTabGroup *group = [self _tabGroupCreatingIfNeeded];
+
+    for (NSWindow *window in others)
         [group addWindow: window];
+    // Adding ran application code, which may have taken the window away again.
+    if (front != nil && front != self && [[group windows] indexOfObjectIdenticalTo: front] != NSNotFound) {
+        [group insertWindow: front atIndex: 0];
+        [group setSelectedWindow: front];
+        // Selecting took it to the receiver's place in the window order.
+        [front orderFront: nil];
     }
 }
 

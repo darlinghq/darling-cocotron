@@ -353,6 +353,37 @@ int main(void)
         expect([taken tabGroup] == [host tabGroup] && !onScreen(taken),
                "guess: a removed window that an observer makes an unselected tab elsewhere stays off screen");
 
+        // Merging (macOS 15.8.3, T7).
+        expect([NSWindow allowsAutomaticWindowTabbing], "guess: automatic window tabbing is allowed by default");
+        NSWindow *r = makeWindow(@"Merge"), *s1 = makeWindow(@"Merge"), *hidden = makeWindow(@"Merge"),
+                 *different = makeWindow(@"Different"), *refuses = makeWindow(@"Merge"), *s2 = makeWindow(@"Merge"),
+                 *s3 = makeWindow(@"Merge");
+        [refuses setTabbingMode:NSWindowTabbingModeDisallowed];
+        [s2 addTabbedWindow:s3 ordered:NSWindowAbove];
+        for (NSWindow *window in @[ r, different, refuses, s2, s1 ])
+            [window orderFront:nil];
+        spin();
+        [NSWindow setAllowsAutomaticWindowTabbing:NO];
+        [r mergeAllWindows:nil];
+        expect([r tabbedWindows] == nil, "mergeAllWindows: does nothing when automatic tabbing is not allowed");
+        [NSWindow setAllowsAutomaticWindowTabbing:YES];
+        [r mergeAllWindows:nil];
+        expect([[r tabbedWindows] isEqualToArray:(@[ s1, r, s2, s3 ])] && [[r tabGroup] selectedWindow] == s1,
+               "guess: a lone receiver comes after the frontmost window, which is selected, and a never shown tab of a shown group joins");
+        spin();
+        expect(place(s1) < place(different), "guess: the merged group is where the frontmost window was");
+        expect(![[r tabbedWindows] containsObject:hidden] && ![[r tabbedWindows] containsObject:different] &&
+                   ![[r tabbedWindows] containsObject:refuses],
+               "hidden windows, other identifiers and windows that disallow tabbing are left");
+        NSWindow *first = makeWindow(@"Again"), *second = makeWindow(@"Again"), *third = makeWindow(@"Again");
+        [first setTabbingMode:NSWindowTabbingModeDisallowed];
+        [first addTabbedWindow:second ordered:NSWindowAbove];
+        [first orderFront:nil];
+        [third orderFront:nil];
+        [first mergeAllWindows:nil];
+        expect([[first tabbedWindows] isEqualToArray:(@[ first, second, third ])] && [[first tabGroup] selectedWindow] == first,
+               "a receiver with tabs keeps them first and selected, even if it disallows tabbing");
+
 #if 0 /* A2: moveTabToNewWindow:, mergeAllWindows:, the overview and the bar flag */
         // Moving a tab out.
         [group setSelectedWindow:c];
