@@ -568,8 +568,8 @@ CFStringRef CGColorSpaceCopyICCProfileDescription(CGColorSpaceRef space) {
 }
 
 
-// Not public. GUESS: whether an ICC profile can describe colours of the space, which the gray, RGB, CMYK and Lab models
-// allow and indexed and pattern spaces do not.
+// Not public. GUESS: whether an ICC profile can describe colours of the space, which the gray, RGB, CMYK, Lab and XYZ
+// models allow and indexed and pattern spaces do not.
 bool CGColorSpaceIsICCCompatible(CGColorSpaceRef space) {
     if (space == NULL)
         return false;
@@ -578,6 +578,7 @@ bool CGColorSpaceIsICCCompatible(CGColorSpaceRef space) {
     case kCGColorSpaceModelRGB:
     case kCGColorSpaceModelCMYK:
     case kCGColorSpaceModelLab:
+    case kCGColorSpaceModelXYZ:
         return true;
     default:
         return false;

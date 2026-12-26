@@ -722,7 +722,7 @@ bool CGContextGetAlphaIsShape(CGContextRef context) { return CGGStateGetAlphaIsS
 void *CGContextGetSoftMask(CGContextRef context) { return CGGStateGetSoftMask(CGContextGetGState(context)); }
 void CGContextSetSoftMask(CGContextRef context, void *softMask) { (void) context; (void) softMask; }
 float CGContextGetEDRTargetHeadroom(CGContextRef context) { return CGGStateGetEDRTargetHeadroom(CGContextGetGState(context)); }
-// Not public. What the threshold changes is not known: it is ignored.
+// Not public. GUESS: the argument types, from the name. What the threshold changes is not known: it is ignored.
 void CGContextSetLineWidthThreshold(CGContextRef context, CGFloat threshold) {
 }
 

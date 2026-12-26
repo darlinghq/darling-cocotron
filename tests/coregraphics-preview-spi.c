@@ -17,6 +17,26 @@ static int failures;
         }                                                                      \
     } while (0)
 
+// Whether a PDF context is made with these access permissions, or with a string where the number belongs.
+static bool makesPDF(int permissions, bool text) {
+    CFNumberRef number = CFNumberCreate(NULL, kCFNumberIntType, &permissions);
+    const void *key = kCGPDFContextAccessPermissions;
+    const void *value = text ? (const void *) CFSTR("all") : (const void *) number;
+    CFDictionaryRef info = CFDictionaryCreate(NULL, &key, &value, 1, &kCFTypeDictionaryKeyCallBacks,
+                                              &kCFTypeDictionaryValueCallBacks);
+    CFMutableDataRef data = CFDataCreateMutable(NULL, 0);
+    CGDataConsumerRef consumer = CGDataConsumerCreateWithCFData(data);
+    CGContextRef context = CGPDFContextCreate(consumer, NULL, info);
+    bool made = context != NULL;
+
+    CGContextRelease(context);
+    CGDataConsumerRelease(consumer);
+    CFRelease(data);
+    CFRelease(info);
+    CFRelease(number);
+    return made;
+}
+
 int main(void) {
     CHECK(CGSSetDisplayAcceleratorBoost() == kCGErrorSuccess);
 
@@ -47,7 +67,11 @@ int main(void) {
     CGStyleRelease(style);
     CHECK(CGStyleCreateFocusRing(NULL) == NULL);
 
-    CHECK(CFEqual(kCGPDFContextAccessPermissions, CFSTR("kCGPDFContextAccessPermissions")));
+    // A restricted PDF cannot be written, so it is refused; with every permission it is made.
+    CHECK(!makesPDF(0, false));
+    CHECK(!makesPDF(0xfe, false));
+    CHECK(!makesPDF(0, true));
+    CHECK(makesPDF(0xff, false));
 
     CGColorSpaceRelease(rgb);
     CGColorSpaceRelease(gray);

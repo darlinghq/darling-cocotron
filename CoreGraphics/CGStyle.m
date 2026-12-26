@@ -143,7 +143,8 @@ CGStyleRef CGStyleCreateFocusRingWithColor(const CGFocusRingStyle *focusRing, CG
     return style;
 }
 
-// Not public. GUESS: CGStyleCreateFocusRingWithColor() with the colour of the description's tint.
+// Not public. GUESS: CGStyleCreateFocusRingWithColor() with a colour for the description's tint, and the two colours. The
+// description's layout is the one WebKit declares (see CGStylePrivate.h).
 CGStyleRef CGStyleCreateFocusRing(const CGFocusRingStyle *focusRing) {
     if (focusRing == NULL)
         return NULL;
