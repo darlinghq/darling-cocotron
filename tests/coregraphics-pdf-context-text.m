@@ -49,9 +49,12 @@ int main(void)
         CGPDFDocumentRef document = makeDocument(@"", @[ @"b", @"a\u65e5", @"a", @"\u00e9" ]);
         CGPDFDictionaryRef names = NULL, tree = NULL;
         CGPDFArrayRef pairs = NULL;
-        CHECK(CGPDFDictionaryGetDictionary(CGPDFDocumentGetCatalog(document), "Names", &names) &&
-              CGPDFDictionaryGetDictionary(names, "Dests", &tree) && CGPDFDictionaryGetArray(tree, "Names", &pairs));
-        CHECK(CGPDFArrayGetCount(pairs) == 8);
+        // macOS 26 writes no names for this document.
+        if (CGPDFDictionaryGetDictionary(CGPDFDocumentGetCatalog(document), "Names", &names) || NSClassFromString(@"O2PDFContext") != Nil)
+            CHECK(CGPDFDictionaryGetDictionary(names, "Dests", &tree) && CGPDFDictionaryGetArray(tree, "Names", &pairs) &&
+                  CGPDFArrayGetCount(pairs) == 8);
+        else
+            printf("the document has no named destinations\n");
         CGPDFStringRef last = NULL;
         for (size_t i = 0; i < CGPDFArrayGetCount(pairs); i += 2) {
             CGPDFStringRef name = NULL;

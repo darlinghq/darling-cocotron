@@ -985,7 +985,7 @@ static NSInteger O2PDFDestinationNameOrder(id a, id b, void *context) {
 }
 
 // The file has what macOS 26 writes: every mark is a /P with a number that is unique in the document, an element
-// has its children or, without any, its mark as /K, and there is no /ParentTree.
+// has its children or, without any, its mark as /K and its page as /Pg, and there is no /ParentTree.
 - (void) beginTag: (const char *) type textEntries: (NSDictionary *) entries {
     if (_page == nil)
         return;
@@ -999,7 +999,6 @@ static NSInteger O2PDFDestinationNameOrder(id a, id b, void *context) {
     [element setNameForKey: "Type" value: "StructElem"];
     [element setNameForKey: "S" value: type];
     [element setObjectForKey: "P" value: [self referenceForObject: parent]];
-    [element setObjectForKey: "Pg" value: [self referenceForObject: _page]];
     [element setIntegerForKey: "K" value: ++_markCount];
     for (NSString *key in entries)
         [element setObjectForKey: [key UTF8String]
@@ -1016,6 +1015,12 @@ static NSInteger O2PDFDestinationNameOrder(id a, id b, void *context) {
 - (void) endTag {
     if ([_openTags count] == 0)
         return;
+
+    O2PDFDictionary *element = [_openTags lastObject];
+    O2PDFInteger mark;
+
+    if ([element getIntegerForKey: "K" value: &mark])
+        [element setObjectForKey: "Pg" value: [self referenceForObject: _page]];
     [_openTags removeLastObject];
     [self contentWithString: @"EMC "];
 }

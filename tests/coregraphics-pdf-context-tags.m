@@ -45,9 +45,12 @@ static NSString *describe(CGPDFDictionaryRef element)
     NSMutableArray *parts = [NSMutableArray array];
     CGPDFArrayApplyBlock(children, ^bool(size_t index, CGPDFObjectRef value, void *info) {
         CGPDFDictionaryRef child = NULL, parent = NULL, page = NULL;
+        CGPDFInteger pageMark;
         CHECK(info == element && index == [parts count]);
         CHECK(CGPDFObjectGetValue(value, kCGPDFObjectTypeDictionary, &child));
-        CHECK(CGPDFDictionaryGetDictionary(child, "P", &parent) && CGPDFDictionaryGetDictionary(child, "Pg", &page));
+        CHECK(CGPDFDictionaryGetDictionary(child, "P", &parent));
+        // Only an element with a mark has a page.
+        CHECK(CGPDFDictionaryGetDictionary(child, "Pg", &page) == CGPDFDictionaryGetInteger(child, "K", &pageMark));
         [parts addObject: describe(child)];
         return true;
     }, (void *) element);
@@ -193,12 +196,12 @@ int main(void)
         CGPDFDocumentRelease(document);
 
         const struct { CGPDFTagType type; const char *name; } names[] = {
-            {CGPDFTagTypeDocument, "Document"}, {CGPDFTagTypeSection, "Sect"}, {CGPDFTagTypePrivate, "Private"},
-            {CGPDFTagTypeParagraph, "P"}, {CGPDFTagTypeHeader6, "H6"}, {CGPDFTagTypeListBody, "LBody"},
-            {CGPDFTagTypeTableRow, "TR"}, {CGPDFTagTypeTableHeaderCell, "TH"}, {CGPDFTagTypeTableDataCell, "TD"},
-            {CGPDFTagTypeTableHeader, "THead"}, {CGPDFTagTypeTableFooter, "TFoot"}, {CGPDFTagTypeBibliography, "BibEntry"},
-            {CGPDFTagTypeAnnotation, "Annot"}, {CGPDFTagTypeRubyPunctuation, "RP"}, {CGPDFTagTypeWarichuPunctiation, "WP"},
-            {CGPDFTagTypeForm, "Form"}, {CGPDFTagTypeObject, "OBJR"},
+            {CGPDFTagTypeDocument, "/Document"}, {CGPDFTagTypeSection, "/Sect"}, {CGPDFTagTypePrivate, "/Private"},
+            {CGPDFTagTypeParagraph, "/P"}, {CGPDFTagTypeHeader6, "/H6"}, {CGPDFTagTypeListBody, "/LBody"},
+            {CGPDFTagTypeTableRow, "/TR"}, {CGPDFTagTypeTableHeaderCell, "/TH"}, {CGPDFTagTypeTableDataCell, "/TD"},
+            {CGPDFTagTypeTableHeader, "/THead"}, {CGPDFTagTypeTableFooter, "/TFoot"}, {CGPDFTagTypeBibliography, "/BibEntry"},
+            {CGPDFTagTypeAnnotation, "/Annot"}, {CGPDFTagTypeRubyPunctuation, "/RP"}, {CGPDFTagTypeWarichuPunctiation, "/WP"},
+            {CGPDFTagTypeForm, "/Form"}, {CGPDFTagTypeObject, "/OBJR"},
         };
         for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
             const char *name = CGPDFTagTypeGetName(names[i].type);
