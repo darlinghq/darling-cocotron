@@ -575,10 +575,9 @@ static CTFontRef copyFontMatchingDescriptorTraits(CTFontRef base, CTFontDescript
             compared |= kCTFontTraitBold;
             targetWeight = 0;
         }
-        if (symbolic & (kCTFontTraitCondensed | kCTFontTraitExpanded)) {
-            compared |= (kCTFontTraitCondensed | kCTFontTraitExpanded);
-            wanted |= (symbolic & (kCTFontTraitCondensed | kCTFontTraitExpanded));
-        }
+        // Symbolic traits without condensed or expanded ask for the normal width.
+        compared |= (kCTFontTraitCondensed | kCTFontTraitExpanded);
+        wanted |= (symbolic & (kCTFontTraitCondensed | kCTFontTraitExpanded));
         if (symbolic & kCTFontTraitMonoSpace)
             wantMono = YES;
     } else {
