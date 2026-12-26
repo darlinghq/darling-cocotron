@@ -23,6 +23,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSDocument.h>
 #import <AppKit/NSDocumentController.h>
+#import <AppKit/NSLinkedOnOrAfter.h>
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSOpenPanel.h>
@@ -846,15 +847,17 @@ static BOOL DocumentControllerOverrides(NSDocumentController *controller, SEL se
 
 // https://developer.apple.com/documentation/appkit/nsdocumentcontroller/opendocument(withcontentsof:display:completionhandler:)
 // For 10.6 compatibility, delegates to -openDocumentWithContentsOfURL:display:error: only when a subclass
-// overrides that method or -openDocumentWithContentsOfFile:display: without overriding this method.
+// overrides that method or -openDocumentWithContentsOfFile:display: without overriding this method, and only
+// for programs linked against an SDK older than 10.7 (GUESS from the 10.6 wording in Apple's documentation).
+// Test: tests/appkit-document-controller-async-open-skips-sync-variant.m, both sides.
 - (void) openDocumentWithContentsOfURL: (NSURL *) url
                                display: (BOOL) display
                      completionHandler: (void (^)(NSDocument *document, BOOL documentWasAlreadyOpen, NSError *error)) completionHandler
 {
     BOOL wasAlreadyOpen = url != nil && [self documentForURL: url] != nil;
-    BOOL legacyOverridden =
+    BOOL legacyOverridden = !NSProgramLinkedOnOrAfterSDK(NS_SDK_VERSION_MACOSX_10_7) && (
             DocumentControllerOverrides(self, @selector(openDocumentWithContentsOfURL:display:error:)) ||
-            DocumentControllerOverrides(self, @selector(openDocumentWithContentsOfFile:display:));
+            DocumentControllerOverrides(self, @selector(openDocumentWithContentsOfFile:display:)));
     BOOL thisOverridden = DocumentControllerOverrides(self, _cmd);
     NSError *error = nil;
     NSDocument *document;
