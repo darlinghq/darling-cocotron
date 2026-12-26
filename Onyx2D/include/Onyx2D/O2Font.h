@@ -84,6 +84,7 @@ typedef enum {
 
 - (NSString *) copyPostScriptName;
 - (NSString *) copyFaceName;
+- (BOOL) isBundledSystemFont;
 - (NSString *) copyFamilyName;
 - (NSString *) copyStyleName;
 - (NSString *) copyFullName;
@@ -141,6 +142,9 @@ enum {
     O2FontSystemAscent = 1980,
     O2FontSystemDescent = 432,
 };
+
+/* Whether the font is the system font that Darling installs. */
+BOOL O2FontIsBundledSystemFont(O2FontRef self);
 
 /* Whether the font stands in for Apple's system font and has its line metrics. */
 BOOL O2FontUsesSystemLineMetrics(O2FontRef self);

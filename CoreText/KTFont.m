@@ -21,6 +21,34 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2Exceptions.h>
 #import <Onyx2D/O2Font.h>
 
+// The tracking of the system font in hundredths of a point by point size, as the Human Interface Guidelines list it for
+// macOS: https://developer.apple.com/design/human-interface-guidelines/typography#macOS-tracking-values
+// Sizes between two listed ones are interpolated, and below the first the tracking scales with the size, both as
+// black-box observation of CTFontGetAdvancesForGlyphs on macOS 27.3 shows. Test: tests/coretext-system-font-tracking.m
+static CGFloat systemTracking(CGFloat size) {
+    static const struct {
+        short size, tracking;
+    } table[] = {
+        {6, 24}, {7, 23}, {8, 21}, {9, 17}, {10, 12}, {11, 6}, {12, 0}, {13, -8},
+        {14, -15}, {15, -23}, {16, -31}, {17, -43}, {18, -44}, {19, -45}, {20, -45}, {21, -36},
+        {22, -26}, {23, -10}, {24, 7}, {25, 15}, {26, 22}, {27, 29}, {28, 38}, {29, 40},
+        {30, 40}, {31, 39}, {32, 41}, {33, 40}, {34, 40}, {35, 38}, {36, 37}, {37, 36},
+        {38, 37}, {39, 38}, {40, 37}, {41, 36}, {42, 37}, {43, 38}, {44, 37}, {45, 35},
+        {46, 36}, {47, 37}, {48, 35}, {49, 33}, {50, 34}, {51, 35}, {52, 33}, {53, 31},
+        {54, 32}, {56, 30}, {58, 28}, {60, 26}, {62, 24}, {64, 22}, {66, 19}, {68, 17},
+        {70, 14}, {72, 14}, {76, 7}, {80, 0},
+    };
+    const int count = sizeof(table) / sizeof(table[0]);
+    if (size <= table[0].size)
+        return table[0].tracking / 100.0 * size / table[0].size;
+    for (int i = 1; i < count; i++)
+        if (size <= table[i].size)
+            return (table[i - 1].tracking + (size - table[i - 1].size) * (table[i].tracking - table[i - 1].tracking) /
+                                                    (table[i].size - table[i - 1].size)) /
+                    100.0;
+    return 0;
+}
+
 @implementation KTFont
 
 - initWithFont: (CGFontRef) font size: (CGFloat) size {
@@ -189,9 +217,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     int advances[count];
 
     CGFontGetGlyphAdvances(_font, glyphs, count, advances);
+    // The system font's advances carry its tracking; the glyph advances of the CGFont do not.
+    CGFloat tracking = O2FontIsBundledSystemFont((O2FontRef) _font) ? systemTracking(_size) : 0;
     for (int i = 0; i < count; i++) {
         advancements[i].width =
-                ((CGFloat) advances[i] / (CGFloat) _unitsPerEm) * _size;
+                ((CGFloat) advances[i] / (CGFloat) _unitsPerEm) * _size + (advances[i] != 0 ? tracking : 0);
         advancements[i].height = 0;
     }
 }

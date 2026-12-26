@@ -2062,6 +2062,10 @@ static NSString *variationAxisName(FT_Face face, FT_UInt nameID) {
     return system;
 }
 
+- (BOOL) isBundledSystemFont {
+    return _systemFaceName != nil;
+}
+
 - (NSString *) copyFaceName {
     // The bundled system font keeps the name of its face whatever its optical size.
     if (_systemFaceName != nil)
