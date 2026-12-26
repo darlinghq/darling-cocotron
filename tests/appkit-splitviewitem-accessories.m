@@ -1,49 +1,76 @@
 // Copyright (C) 2026 Darling Developers
 //
-// The accessory views of an NSSplitViewItem (macOS 26): the lists and their methods, and where Darling puts the views. The
-// placement is Darling's own (accessories take their height from the item's view); it has not been run on macOS, where the
-// view is taken to extend under its accessories, so the frame checks are not expected to hold there. That a controller
-// listed twice is taken once, and the names of the exceptions, are guesses too.
-// Build: clang -fobjc-arc -framework AppKit appkit-splitviewitem-accessories.m
+// The accessory views of an NSSplitViewItem (macOS 26). The first part expects only what follows from the values recorded
+// on macOS 26.7.3 (https://github.com/cristim/darling/actions/runs/51998759136) and should pass there too.
+// Build: clang -fobjc-arc -fobjc-exceptions -framework AppKit appkit-splitviewitem-accessories.m
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
 static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
 
-static NSSplitViewItemAccessoryViewController *accessory(CGFloat height) {
-    NSSplitViewItemAccessoryViewController *controller = [[NSSplitViewItemAccessoryViewController alloc] init];
-    [controller setView: [[NSView alloc] initWithFrame: NSMakeRect(0, 0, 50, height)]];
-    return controller;
-}
-
-// A view with a height of its own, as a label has one.
-@interface IntrinsicView : NSView {
-@public
-    CGFloat height;
-}
-@end
-@implementation IntrinsicView
-- (NSSize) intrinsicContentSize {
-    return NSMakeSize(NSViewNoIntrinsicMetric, height);
-}
+// An item in a split view controller, in a window with a content size of 400 x 400.
+@interface Fixture : NSObject
+@property NSWindow *window;
+@property NSSplitViewController *split;
+@property NSViewController *pane;
+@property NSSplitViewItem *item;
+- (void) settle;
+- (BOOL) view: (NSView *) view isAt: (CGFloat) y height: (CGFloat) height; // in the split view controller's view
+- (BOOL) usableAt: (CGFloat) y height: (CGFloat) height; // the safe area of the item's view, there too
 @end
 
-// Fills the superview with the view.
-static void fill(NSView *view, NSView *superview) {
-    [view setTranslatesAutoresizingMaskIntoConstraints: NO];
-    [superview addSubview: view];
+@implementation Fixture
+- (instancetype) init {
+    self = [super init];
+    _pane = [[NSViewController alloc] init];
+    _pane.view = [[NSView alloc] initWithFrame: NSMakeRect(0, 0, 400, 400)];
+    _item = [NSSplitViewItem splitViewItemWithViewController: _pane];
+    _split = [[NSSplitViewController alloc] init];
+    [_split addSplitViewItem: _item];
+    _window = [[NSWindow alloc] initWithContentRect: NSMakeRect(100, 100, 400, 400) styleMask: NSWindowStyleMaskTitled
+                                            backing: NSBackingStoreBuffered defer: NO];
+    _window.releasedWhenClosed = NO;
+    _window.contentViewController = _split;
+    [_window setContentSize: NSMakeSize(400, 400)];
+    [_window orderFront: nil];
+    [self settle];
+    return self;
+}
+- (void) settle {
+    [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.1]];
+    [_window.contentView layoutSubtreeIfNeeded];
+}
+- (BOOL) view: (NSView *) view isAt: (CGFloat) y height: (CGFloat) height {
+    NSRect frame = [view convertRect: view.bounds toView: _split.view];
+    return view.window == _window && NSMinY(frame) == y && NSHeight(frame) == height;
+}
+- (BOOL) usableAt: (CGFloat) y height: (CGFloat) height {
+    NSRect frame = [_pane.view convertRect: _pane.view.safeAreaRect toView: _split.view];
+    return NSMinY(frame) == y && NSHeight(frame) == height;
+}
+@end
+
+// A bar with a view that has only a frame.
+static NSSplitViewItemAccessoryViewController *frameBar(CGFloat height) {
+    NSSplitViewItemAccessoryViewController *bar = [[NSSplitViewItemAccessoryViewController alloc] init];
+    bar.view = [[NSView alloc] initWithFrame: NSMakeRect(0, 0, 400, height)];
+    return bar;
+}
+
+// Fills the view with a child of a constrained height and returns that constraint.
+static NSLayoutConstraint *fill(NSView *view, CGFloat height) {
+    NSView *child = [[NSView alloc] initWithFrame: NSZeroRect];
+    child.translatesAutoresizingMaskIntoConstraints = NO;
+    [view addSubview: child];
+    NSLayoutConstraint *constraint = [child.heightAnchor constraintEqualToConstant: height];
     [NSLayoutConstraint activateConstraints: @[
-        [[view leadingAnchor] constraintEqualToAnchor: [superview leadingAnchor]],
-        [[view trailingAnchor] constraintEqualToAnchor: [superview trailingAnchor]],
-        [[view topAnchor] constraintEqualToAnchor: [superview topAnchor]],
-        [[view bottomAnchor] constraintEqualToAnchor: [superview bottomAnchor]]]];
-}
-
-// The frame of a view in the coordinates of the wrapper of the item's view.
-static BOOL placed(NSView *view, NSView *wrapper, CGFloat y, CGFloat height) {
-    NSRect frame = [view convertRect: [view bounds] toView: wrapper];
-    return NSMinY(frame) == y && NSHeight(frame) == height && NSWidth(frame) == NSWidth([wrapper bounds]) && NSMinX(frame) == 0;
+        constraint,
+        [child.leadingAnchor constraintEqualToAnchor: view.leadingAnchor],
+        [child.trailingAnchor constraintEqualToAnchor: view.trailingAnchor],
+        [child.topAnchor constraintEqualToAnchor: view.topAnchor],
+        [child.bottomAnchor constraintEqualToAnchor: view.bottomAnchor]]];
+    return constraint;
 }
 
 static BOOL raises(NSString *name, void (^block)(void)) {
@@ -55,141 +82,70 @@ static BOOL raises(NSString *name, void (^block)(void)) {
     return NO;
 }
 
+static void recorded(void) {
+    // The height comes from constraints, whether or not the view translates its autoresizing mask.
+    for (int translates = 0; translates < 2; translates++) {
+        Fixture *f = [[Fixture alloc] init];
+        NSSplitViewItemAccessoryViewController *bar = frameBar(0);
+        bar.view.translatesAutoresizingMaskIntoConstraints = translates;
+        fill(bar.view, 40);
+        [f.item addTopAlignedAccessoryViewController: bar];
+        [f settle];
+        CHECK([f view: bar.view isAt: 351 height: 40]);
+    }
+
+    Fixture *f = [[Fixture alloc] init];
+    NSSplitViewItemAccessoryViewController *bar = frameBar(30);
+    [f.item addTopAlignedAccessoryViewController: bar];
+    [f settle];
+    CHECK([f view: bar.view isAt: 391 height: 0]);
+    [bar.view setFrameSize: NSMakeSize(bar.view.frame.size.width, 50)];
+    [f settle];
+    CHECK([f view: bar.view isAt: 391 height: 0]);
+
+    // Content added later, then a changed constant.
+    NSLayoutConstraint *height = fill(bar.view, 20);
+    [f settle];
+    CHECK([f view: bar.view isAt: 371 height: 20]);
+    height.constant = 55;
+    [f settle];
+    CHECK([f view: bar.view isAt: 336 height: 55]);
+
+    // Both lists run from top to bottom.
+    f = [[Fixture alloc] init];
+    NSSplitViewItemAccessoryViewController *a = frameBar(20), *b = frameBar(30), *c = frameBar(20), *d = frameBar(30);
+    [f.item addTopAlignedAccessoryViewController: a];
+    [f.item addTopAlignedAccessoryViewController: b];
+    [f.item addBottomAlignedAccessoryViewController: c];
+    [f.item addBottomAlignedAccessoryViewController: d];
+    [f settle];
+    CHECK([f view: a.view isAt: 391 height: 0]);
+    CHECK([f view: b.view isAt: 373 height: 0]);
+    CHECK([f view: c.view isAt: 27 height: 0]);
+    CHECK([f view: d.view isAt: 9 height: 0]);
+    CHECK(raises(NSRangeException, ^{ [f.item removeTopAlignedAccessoryViewControllerAtIndex: 2]; }));
+    CHECK(raises(NSRangeException, ^{ [f.item insertBottomAlignedAccessoryViewController: frameBar(5) atIndex: 3]; }));
+
+    // One bar on each side: what is left of the item's view, and the parent of an accessory.
+    f = [[Fixture alloc] init];
+    bar = frameBar(30);
+    [f.item addTopAlignedAccessoryViewController: bar];
+    [f.item addBottomAlignedAccessoryViewController: frameBar(20)];
+    [f settle];
+    CHECK([f usableAt: 18 height: 364]);
+    CHECK(bar.parentViewController == f.pane);
+
+    f = [[Fixture alloc] init];
+    bar = frameBar(30);
+    f.item.topAlignedAccessoryViewControllers = @[bar, bar];
+    CHECK(f.item.topAlignedAccessoryViewControllers.count == 2);
+}
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
-        NSSplitViewController *svc = [[NSSplitViewController alloc] init];
-        NSViewController *pane = [[NSViewController alloc] init];
-        NSView *content = [[NSView alloc] initWithFrame: NSMakeRect(0, 0, 100, 100)];
-        [pane setView: content];
-        NSSplitViewItem *item = [NSSplitViewItem splitViewItemWithViewController: pane];
-        CHECK([[item topAlignedAccessoryViewControllers] count] == 0 && [[item bottomAlignedAccessoryViewControllers] count] == 0);
-
-        // Added before the item has a wrapper.
-        NSSplitViewItemAccessoryViewController *bottom = accessory(30), *top = accessory(20), *second = accessory(10);
-        [item addBottomAlignedAccessoryViewController: bottom];
-        [svc addSplitViewItem: item];
-        NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(0, 0, 400, 300) styleMask: NSTitledWindowMask
-                                                        backing: NSBackingStoreBuffered defer: YES];
-        [window setContentView: [svc view]];
-        [[svc view] setFrameSize: NSMakeSize(400, 300)];
-        [[svc view] layoutSubtreeIfNeeded];
-        NSView *wrapper = [content superview];
-        CHECK(NSHeight([wrapper bounds]) == 300);
-        CHECK(placed([bottom view], wrapper, 0, 30));
-        CHECK(placed(content, wrapper, 30, 270));
-
-        [item addTopAlignedAccessoryViewController: top];
-        [item insertTopAlignedAccessoryViewController: second atIndex: 0];
-        CHECK(([[item topAlignedAccessoryViewControllers] isEqual: @[second, top]]));
-        [[svc view] layoutSubtreeIfNeeded];
-        CHECK(placed([second view], wrapper, 290, 10));
-        CHECK(placed([top view], wrapper, 270, 20));
-        CHECK(placed(content, wrapper, 30, 240));
-
-        [[svc view] setFrameSize: NSMakeSize(500, 400)];
-        [[svc view] layoutSubtreeIfNeeded];
-        CHECK(NSWidth([wrapper bounds]) == 500);
-        CHECK(placed([second view], wrapper, 390, 10));
-        CHECK(placed([bottom view], wrapper, 0, 30));
-        CHECK(placed(content, wrapper, 30, 340));
-
-        [top setHidden: YES];
-        [[svc view] layoutSubtreeIfNeeded];
-        CHECK([[top view] window] == window && [[top view] isDescendantOf: wrapper]);
-        CHECK(placed(content, wrapper, 30, 360));
-        [top setHidden: NO];
-        [[svc view] layoutSubtreeIfNeeded];
-        CHECK(placed(content, wrapper, 30, 340));
-
-        CHECK(raises(NSRangeException, ^{ [item removeTopAlignedAccessoryViewControllerAtIndex: 2]; }));
-        CHECK(raises(NSRangeException, ^{ [item insertBottomAlignedAccessoryViewController: accessory(5) atIndex: 2]; }));
-        [item removeTopAlignedAccessoryViewControllerAtIndex: 0];
-        CHECK(([[item topAlignedAccessoryViewControllers] isEqual: @[top]]) && [[second view] superview] == nil);
-        [bottom removeFromParentViewController];
-        CHECK([[item bottomAlignedAccessoryViewControllers] count] == 0 && [[bottom view] superview] == nil);
-        CHECK(NSHeight([[bottom view] frame]) == 30);
-        [[svc view] layoutSubtreeIfNeeded];
-        CHECK(placed(content, wrapper, 0, 380));
-
-        [item setTopAlignedAccessoryViewControllers: @[]];
-        [[svc view] layoutSubtreeIfNeeded];
-        CHECK(placed(content, wrapper, 0, 400));
-
-        // Two at the bottom: the list runs from top to bottom.
-        item.bottomAlignedAccessoryViewControllers = @[bottom, second];
-        [[svc view] layoutSubtreeIfNeeded];
-        CHECK(placed([second view], wrapper, 0, 10) && placed([bottom view], wrapper, 10, 30));
-        CHECK(placed(content, wrapper, 40, 360));
-
-        // A list with a controller twice takes it once; a list that raises leaves the old one.
-        item.bottomAlignedAccessoryViewControllers = @[second, second];
-        CHECK(([[item bottomAlignedAccessoryViewControllers] isEqual: @[second]]));
-        CHECK(raises(NSInvalidArgumentException, ^{ item.bottomAlignedAccessoryViewControllers = (id) @[bottom, @"no"]; }));
-        CHECK(([[item bottomAlignedAccessoryViewControllers] isEqual: @[second]]));
-
-        // To another item.
-        NSViewController *otherPane = [[NSViewController alloc] init];
-        [otherPane setView: [[NSView alloc] initWithFrame: NSMakeRect(0, 0, 100, 100)]];
-        NSSplitViewItem *other = [NSSplitViewItem splitViewItemWithViewController: otherPane];
-        [other addTopAlignedAccessoryViewController: second];
-        CHECK([[item bottomAlignedAccessoryViewControllers] count] == 0 && [[second view] isDescendantOf: wrapper] == NO);
-        CHECK(([[other topAlignedAccessoryViewControllers] isEqual: @[second]]));
-        [[svc view] layoutSubtreeIfNeeded];
-        CHECK(placed(content, wrapper, 0, 400));
-
-        // Constrained content and no frame, added before there is content; then its height changes; then hidden.
-        NSSplitViewItemAccessoryViewController *late = accessory(0);
-        [item addTopAlignedAccessoryViewController: late];
-        IntrinsicView *label = [[IntrinsicView alloc] initWithFrame: NSZeroRect];
-        label->height = 40;
-        fill(label, [late view]);
-        [label invalidateIntrinsicContentSize];
-        [[svc view] layoutSubtreeIfNeeded];
-        CHECK(placed([late view], wrapper, 360, 40) && placed(content, wrapper, 0, 360));
-        label->height = 25;
-        [label invalidateIntrinsicContentSize];
-        [[svc view] layoutSubtreeIfNeeded];
-        CHECK(placed(content, wrapper, 0, 375));
-        [late setHidden: YES];
-        [[svc view] layoutSubtreeIfNeeded];
-        CHECK(placed(content, wrapper, 0, 400) && NSHeight([[late view] frame]) == 25);
-        [late setHidden: NO];
-        [[svc view] layoutSubtreeIfNeeded];
-        CHECK(placed([late view], wrapper, 375, 25) && placed(content, wrapper, 0, 375));
-
-        // The same content there from the start, in a view without a frame.
-        NSSplitViewItemAccessoryViewController *constrained = accessory(0);
-        IntrinsicView *inner = [[IntrinsicView alloc] initWithFrame: NSZeroRect];
-        inner->height = 15;
-        fill(inner, [constrained view]);
-        item.topAlignedAccessoryViewControllers = @[constrained];
-        [[svc view] layoutSubtreeIfNeeded];
-        CHECK(placed([constrained view], wrapper, 385, 15));
-
-        // The accessories follow the item to the view of another view controller.
-        NSViewController *newPane = [[NSViewController alloc] init];
-        NSView *newContent = [[NSView alloc] initWithFrame: NSMakeRect(0, 0, 100, 100)];
-        [newPane setView: newContent];
-        [svc removeSplitViewItem: item];
-        [item setViewController: newPane];
-        [svc addSplitViewItem: item];
-        [[svc view] layoutSubtreeIfNeeded];
-        CHECK([[constrained view] isDescendantOf: [newContent superview]]);
-        CHECK(placed(newContent, [newContent superview], 0, NSHeight([[newContent superview] bounds]) - 15));
-
-        // Collapsed and expanded, next to another item.
-        NSView *barWrapper = [newContent superview];
-        [svc addSplitViewItem: other];
-        [[svc view] layoutSubtreeIfNeeded];
-        [item setCollapsed: YES];
-        [[svc view] layoutSubtreeIfNeeded];
-        CHECK([barWrapper isHidden]);
-        [item setCollapsed: NO];
-        [[svc view] layoutSubtreeIfNeeded];
-        CHECK(![barWrapper isHidden] && NSHeight([barWrapper bounds]) > 15);
-        CHECK(placed([constrained view], barWrapper, NSHeight([barWrapper bounds]) - 15, 15));
-        CHECK(placed(newContent, barWrapper, 0, NSHeight([barWrapper bounds]) - 15));
+        [NSApp setActivationPolicy: NSApplicationActivationPolicyAccessory];
+        recorded();
     }
     if (failures)
         return 1;
