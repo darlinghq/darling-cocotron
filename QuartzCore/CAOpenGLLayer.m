@@ -127,6 +127,8 @@ static IOSurfaceRef createFrameSurface(GLsizei width, GLsizei height) {
         [NSNumber numberWithLong: width], (NSString *) kIOSurfaceWidth,
         [NSNumber numberWithLong: height], (NSString *) kIOSurfaceHeight,
         [NSNumber numberWithInt: 4], (NSString *) kIOSurfaceBytesPerElement,
+        // Rows of a length every GPU draws into, as in CAContext.
+        [NSNumber numberWithLong: (width * 4 + 255) & ~255L], (NSString *) kIOSurfaceBytesPerRow,
         [NSNumber numberWithUnsignedInt: (uint32_t) 'BGRA'], (NSString *) kIOSurfacePixelFormat,
         nil];
     return IOSurfaceCreate((CFDictionaryRef) properties);
