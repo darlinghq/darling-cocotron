@@ -28,6 +28,7 @@
 @interface NSWindowTabGroup ()
 - (void) _removeWindowFromList: (NSWindow *) window givingItAGroup: (BOOL) leaves;
 - (NSWindow *) _neighbourOfWindowAtIndex: (NSUInteger) index;
+- (BOOL) _hasWindow: (NSWindow *) window;
 @end
 
 @implementation NSWindowTabGroup
@@ -133,15 +134,21 @@
         [NSException raise: NSInternalInconsistencyException
                     format: @"-[NSWindowTabGroup insertWindow:atIndex:]: index %ld out of range", (long) index];
 
+    if ([NS_EXTRA(NSWindowTabGroup, self)->_windows indexOfObjectIdenticalTo: window] == NSNotFound)
+        [[window _tabGroupIfMade] _removeWindowFromList: window givingItAGroup: NO];
+
+    [self willChangeValueForKey: @"windows"];
+    // Observers of either group may have changed both meanwhile. One that gave
+    // the window to another group wins, so that it is never in two lists.
+    if ([window _tabGroupIfMade] != self && [[window _tabGroupIfMade] _hasWindow: window]) {
+        [self didChangeValueForKey: @"windows"];
+        return;
+    }
+
     NSUInteger current = [NS_EXTRA(NSWindowTabGroup, self)->_windows indexOfObjectIdenticalTo: window];
 
-    if (current == NSNotFound) {
-        [[window _tabGroupIfMade] _removeWindowFromList: window givingItAGroup: NO];
-        // The old group's observers may have changed this group meanwhile.
-        current = [NS_EXTRA(NSWindowTabGroup, self)->_windows indexOfObjectIdenticalTo: window];
-        if ((NSUInteger) index > [NS_EXTRA(NSWindowTabGroup, self)->_windows count])
-            index = [NS_EXTRA(NSWindowTabGroup, self)->_windows count];
-    }
+    if ((NSUInteger) index > [NS_EXTRA(NSWindowTabGroup, self)->_windows count])
+        index = [NS_EXTRA(NSWindowTabGroup, self)->_windows count];
 
     BOOL moves = (current != NSNotFound);
     NSUInteger selectedIndex = [NS_EXTRA(NSWindowTabGroup, self)->_windows indexOfObjectIdenticalTo: NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow];
@@ -149,7 +156,6 @@
     if (moves && (NSUInteger) index > [NS_EXTRA(NSWindowTabGroup, self)->_windows count] - 1)
         index = [NS_EXTRA(NSWindowTabGroup, self)->_windows count] - 1;
 
-    [self willChangeValueForKey: @"windows"];
     if (moves)
         [NS_EXTRA(NSWindowTabGroup, self)->_windows removeObjectAtIndex: current];
     [NS_EXTRA(NSWindowTabGroup, self)->_windows insertObject: window atIndex: index];
@@ -193,6 +199,10 @@
     if (NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow == window)
         NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow = [self _neighbourOfWindowAtIndex: index];
     [NS_EXTRA(NSWindowTabGroup, self)->_windows removeObjectAtIndex: index];
+}
+
+- (BOOL) _hasWindow: (NSWindow *) window {
+    return [NS_EXTRA(NSWindowTabGroup, self)->_windows indexOfObjectIdenticalTo: window] != NSNotFound;
 }
 
 // Removing the selected window selects the one that takes its index, else the

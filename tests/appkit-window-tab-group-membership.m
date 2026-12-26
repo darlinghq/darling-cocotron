@@ -61,6 +61,24 @@ static NSWindow *makeWindow(NSString *title)
 }
 @end
 
+// Gives the window to another group as soon as the observed one changes.
+@interface Thief : NSObject {
+@public
+    NSWindow *_window; // not retained
+    NSWindowTabGroup *_target;
+}
+@end
+
+@implementation Thief
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context
+{
+    NSWindow *window = _window;
+    _window = nil;
+    if (window != nil)
+        [_target addWindow:window];
+}
+@end
+
 static NSString *names(NSArray *windows)
 {
     NSMutableArray *titles = [NSMutableArray array];
@@ -241,6 +259,18 @@ int main(void)
         [g addWindow:h];
         expect(state(g, @"FIH", f) && state(hg, @"J", j),
                "taking the selected window selects the other in its old group (T4:134-135)");
+        // guess: an observer of the old group that moves the window elsewhere wins.
+        NSWindow *k = makeWindow(@"K"), *l = makeWindow(@"L"), *m = makeWindow(@"M"), *n = makeWindow(@"N");
+        NSWindowTabGroup *kg = [k tabGroup], *mg = [m tabGroup], *ng = [n tabGroup];
+        [kg addWindow:l];
+        Thief *thief = [[Thief alloc] init];
+        thief->_window = l;
+        thief->_target = ng;
+        [kg addObserver:thief forKeyPath:@"windows" options:0 context:NULL];
+        [mg addWindow:l];
+        [kg removeObserver:thief forKeyPath:@"windows"];
+        expect(state(kg, @"K", k) && state(ng, @"NL", n) && state(mg, @"M", m) && [l tabGroup] == ng,
+               "guess: a window an observer moves during an add ends in one group only");
         CFRelease((__bridge CFTypeRef)g);
     }
     printf("%s\n", failures ? "FAIL" : "PASS");
