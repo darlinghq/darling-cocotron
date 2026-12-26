@@ -5,7 +5,7 @@
 // same and of another width, control values, invalidated sizes, hidden views, spacing, a font, a button title). After
 // every change and its display cycles the frames of all views must be those of a window built from scratch from the
 // same state and the same size (a window does not shrink by itself), which does not depend on what was skipped on the
-// way. With a path argument the frames after every
+// way. Zero mismatches is Darling's own requirement: macOS 26.7.3 has 5 of 120. With a path argument the frames after every
 // change are also written there, so that two builds of AppKit can be compared with diff.
 //
 // Build: clang -fobjc-arc -framework AppKit appkit-layout-skip-equivalence.m
@@ -144,7 +144,7 @@ int main(int argc, char **argv)
         Rig live = build(&state, YES, NSMakeSize(300, 100));
         spin(0.4);
 
-        int mismatches = 0;
+        int mismatches = 0, grown = 0;
         for (int step = 0; step < 120; step++) {
             int op = rnd(12);
             switch (op) {
@@ -178,10 +178,16 @@ int main(int argc, char **argv)
             NSString *got = snapshot(live.window);
             if (trace) fprintf(trace, "step %d op %d\n%s", step, op, [got UTF8String]);
 
+            // nothing here needs more height, so the window keeps the 100 points it was made with (macOS 26.7.3)
+            if ([[live.window contentView] bounds].size.height != 100)
+                grown++;
+
             // a window does not shrink by itself, so the fresh one starts at the size the live one has
             Rig fresh = build(&state, YES, [[live.window contentView] bounds].size);
             spin(0.15);
             NSString *want = snapshot(fresh.window);
+            if ([[fresh.window contentView] bounds].size.height != 100)
+                grown++;
             if (![got isEqualToString:want]) {
                 mismatches++;
                 if (mismatches <= 3)
@@ -193,6 +199,7 @@ int main(int argc, char **argv)
         }
         fprintf(stderr, "mismatches against a fresh window: %d of 120\n", mismatches);
         CHECK(mismatches == 0);
+        CHECK(grown == 0);
         if (trace) fclose(trace);
         [live.window orderOut:nil];
     }
