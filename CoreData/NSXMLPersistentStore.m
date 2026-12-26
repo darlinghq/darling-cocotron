@@ -290,6 +290,12 @@
             objectValue = [NSNumber numberWithBool: [stringValue intValue]];
             break;
 
+        case NSUUIDAttributeType:
+            objectValue = [[[NSUUID alloc] initWithUUIDString: stringValue] autorelease];
+            if (objectValue == nil && [stringValue length] > 0)
+                NSLog(@"Malformed UUID \"%@\" for attribute %@", stringValue, name);
+            break;
+
         case NSDateAttributeType:
             objectValue = nil;
             // we don't want to use NSCalendarDate
@@ -479,6 +485,11 @@
         case NSBooleanAttributeType:
             type = @"bool";
             stringValue = [value description];
+            break;
+
+        case NSUUIDAttributeType:
+            type = @"UUID";
+            stringValue = [value UUIDString];
             break;
 
         case NSDateAttributeType:
