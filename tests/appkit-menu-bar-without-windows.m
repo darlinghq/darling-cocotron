@@ -114,6 +114,26 @@ int main(int argc, char **argv) {
         spin(1.0);
         CHECK(barShown(), "menu bar not back after the presentation options were reset");
 
+        // 4. The bar comes while a panel is key and stays when the panel goes.
+        [NSApp setPresentationOptions: NSApplicationPresentationHideMenuBar | NSApplicationPresentationHideDock];
+        spin(1.0);
+        NSPanel *panel = [[NSPanel alloc] initWithContentRect: NSMakeRect(300, 300, 200, 100)
+                                                    styleMask: NSWindowStyleMaskTitled
+                                                      backing: NSBackingStoreBuffered
+                                                        defer: NO];
+        [panel setReleasedWhenClosed: NO];
+        [panel makeKeyAndOrderFront: nil];
+        spin(1.0);
+        [NSApp setPresentationOptions: NSApplicationPresentationDefault];
+        spin(1.0);
+        [panel close];
+        spin(1.0);
+        CHECK(barShown(), "menu bar gone with the panel");
+        if (isWayland)
+            // -isVisible does not tell whether the compositor still has the bar.
+            CHECK([[[findBar() valueForKey: @"_platformWindow"] valueForKey: @"_mapped"] boolValue],
+                  "menu bar unmapped with the panel");
+
     }
     printf(failures ? "FAIL\n" : "PASS\n");
     return failures != 0;

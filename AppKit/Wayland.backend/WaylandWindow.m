@@ -682,7 +682,8 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     // popup of the window it belongs to, so that the compositor places it where AppKit put it,
     // keeps it out of the task bar and does not give it the keyboard focus. Without a window to
     // belong to it stays an ordinary window.
-    BOOL genericPopup = !tooltip && !menu && [self wantsPopupRole];
+    // The menu bar as a layer surface belongs to no window: as a popup of the key window it would go away with it.
+    BOOL genericPopup = !tooltip && !menu && ![self wantsLayerSurface] && [self wantsPopupRole];
     WaylandWindow *parent = tooltip ? tooltipParent : menu ? [_display popupParentForWindow: self]
                           : genericPopup ? [_display popupParentForGenericPopup: self] : nil;
     _genericPopup = genericPopup && parent != nil;
