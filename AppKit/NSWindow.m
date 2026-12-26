@@ -7091,7 +7091,24 @@ static inline NSRect scaleWindowRect(NSRect rect, CGFloat scale) {
 
     if ([[group windows] count] < 2)
         return;
-    [group removeWindow: self];
+
+    BOOL wasKey = [self isKeyWindow];
+
+    [[self retain] autorelease];
+    [group _removeWindowFromList: self givingItAGroup: YES];
+
+    // macOS 15.8.3 showed the window near the top left of the screen (T6). The
+    // exact place, and that a key window stays key, are guesses.
+    NSScreen *screen = [self screen];
+
+    if (screen == nil)
+        screen = [NSScreen mainScreen];
+    if (screen != nil)
+        [self setFrameTopLeftPoint: NSMakePoint(NSMinX([screen visibleFrame]), NSMaxY([screen visibleFrame]))];
+    if (wasKey)
+        [self makeKeyAndOrderFront: nil];
+    else
+        [self orderFront: nil];
 }
 
 // A window is open when it, or another tab of its group, is shown. guess: that

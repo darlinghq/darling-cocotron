@@ -7,10 +7,9 @@
  * program builds and runs on macOS too. No tab bar is drawn here. Evidence:
  * black-box observation on macOS 26.1 (tier 2); each case names the probe output
  * line it pins (T1 = tabs-01-baseline-out.txt, T2 = tabs-02-add-out.txt, T3 = tabs-03-twice-out.txt, T5 =
- * tabs-05-select-out.txt). Cases the probes do not cover are in the
- * block marked A2 at the end, for the NSWindow API work. addTabbedWindow:nil
- * is not called: macOS raises, then aborts on the next tabbedWindows read (T2:36-45). mergeAllWindows:, moveTabToNewWindow:
- * and ordering effects need shown windows and are not probed headless (T6-T9).
+ * tabs-05-select-out.txt), or the case of the macOS 15.8.3 probes (T6-T8).
+ * addTabbedWindow:nil is not called: macOS raises, then aborts on the next
+ * tabbedWindows read (T2:36-45).
  */
 // CFLAGS: -framework Foundation -framework AppKit
 #import <AppKit/AppKit.h>
@@ -384,43 +383,26 @@ int main(void)
         expect([[first tabbedWindows] isEqualToArray:(@[ first, second, third ])] && [[first tabGroup] selectedWindow] == first,
                "a receiver with tabs keeps them first and selected, even if it disallows tabbing");
 
-#if 0 /* A2: moveTabToNewWindow:, mergeAllWindows:, the overview and the bar flag */
-        // Moving a tab out.
-        [group setSelectedWindow:c];
-        [c moveTabToNewWindow:nil];
-        expect([[a tabbedWindows] isEqualToArray:(@[ a, b ])], "moveTabToNewWindow: takes the window out of the group");
-        expect([c tabbedWindows] == nil && [c tabGroup] != group, "the moved window has a tab group of its own");
-        expect([group selectedWindow] == b, "the group selects the neighbour of the moved tab");
-        [c moveTabToNewWindow:nil];
-        expect([c tabbedWindows] == nil, "a window alone stays alone");
+        // Moving a tab to a window of its own (macOS 15.8.3, T6).
+        NSWindow *w1 = makeWindow(@"Move"), *w2 = makeWindow(@"Move"), *w3 = makeWindow(@"Move");
+        [w1 orderFront:nil];
+        [w1 addTabbedWindow:w2 ordered:NSWindowAbove];
+        [w1 addTabbedWindow:w3 ordered:NSWindowAbove];
+        NSRect shared = [w1 frame];
+        [w2 moveTabToNewWindow:nil];
+        expect([w2 isVisible] && [w2 tabbedWindows] == nil && !NSEqualRects([w2 frame], shared) &&
+                   [[w1 tabGroup] selectedWindow] == w1,
+               "moveTabToNewWindow: shows the window elsewhere, in a group of its own");
+        [w1 moveTabToNewWindow:nil];
+        expect([[w3 tabGroup] selectedWindow] == w3 && [w3 isVisible] && [w1 isVisible] && [w3 tabbedWindows] == nil,
+               "of the selected tab, the next one is shown");
 
-        // Merging: shown windows with the same tabbing identifier that allow tabbing.
-        NSWindow *d = makeWindow(@"Documents"), *other = makeWindow(@"Other"), *off = makeWindow(@"Documents");
-        NSWindow *notShown = makeWindow(@"Documents");
-        [off setTabbingMode:NSWindowTabbingModeDisallowed];
-        [a orderFront:nil];
-        for (NSWindow *window in @[ c, d, other, off ])
-            [window orderFront:nil];
-        [a mergeAllWindows:nil];
-        NSArray *merged = [a tabbedWindows];
-        expect([merged containsObject:a] && [merged containsObject:b] && [merged containsObject:c] && [merged containsObject:d],
-               "mergeAllWindows: merges the shown windows with the same tabbing identifier");
-        expect(![merged containsObject:other], "mergeAllWindows: leaves windows with another tabbing identifier");
-        expect(![merged containsObject:off], "guess: mergeAllWindows: leaves windows that disallow tabbing");
-        expect(![merged containsObject:notShown], "guess: mergeAllWindows: leaves windows that are not shown");
-        expect([[merged objectAtIndex:0] isEqual:a] && [[merged objectAtIndex:1] isEqual:b],
-               "the receiver's tabs keep their order, merged windows come after");
-        expect([[a tabGroup] selectedWindow] == a, "merging keeps the receiver's selected tab");
-
-        // The overview has no UI, the flag flips.
+        // The overview has no UI, the flag flips (T8).
         expect(![group isOverviewVisible], "the tab overview starts hidden");
         [a toggleTabOverview:nil];
         expect([[a tabGroup] isOverviewVisible], "toggleTabOverview: shows the overview");
         [a toggleTabOverview:nil];
         expect(![[a tabGroup] isOverviewVisible], "toggleTabOverview: hides it again");
-        [a toggleTabBar:nil];
-        expect(![[a tabGroup] isTabBarVisible], "no tab bar is drawn, toggleTabBar: leaves it hidden");
-#endif /* A2 */
     }
     printf("%s\n", failures ? "FAIL" : "PASS");
     return failures ? 1 : 0;
