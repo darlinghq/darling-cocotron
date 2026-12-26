@@ -179,6 +179,7 @@ set(AppKit_sources
 	nib.subproj/NSIBHelpConnector.m
 
 	NSTextFieldCell.m
+	NSFocusStack.m
 	NSFormCell.m
 	NSStepperCell.m
 	NSDatePicker.m
