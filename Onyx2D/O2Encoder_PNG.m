@@ -18,6 +18,7 @@ void O2PNGEncoderDealloc(O2PNGEncoderRef self) {
 }
 
 #ifdef LIBPNG_PRESENT
+#include <elfcalls.h>
 #include <png.h>
 #include <setjmp.h>
 #include <zlib.h>
@@ -87,10 +88,11 @@ void O2PNGEncoderWriteImage(O2PNGEncoderRef self, O2ImageRef image,
         goto fail;
 
     // libpng errors come back here. Nothing assigned after this is read on that path.
-    if (setjmp(png_jmpbuf(png_ptr)))
+    // png_jmpbuf() spelled out: libpng calls the longjmp it is given.
+    if (setjmp(*png_set_longjmp_fn(png_ptr, ELFCALLS_STRIP(longjmp), sizeof(jmp_buf))))
         goto fail;
 
-    png_set_error_fn(png_ptr, NULL, O2PNGEncoderError, NULL);
+    png_set_error_fn(png_ptr, NULL, ELFCALLS_STRIP(O2PNGEncoderError), NULL);
 
     // Default options for png compression are quite slow.
     // These settings speed it up a lot without sacrificing a lot of disk space
@@ -99,7 +101,7 @@ void O2PNGEncoderWriteImage(O2PNGEncoderRef self, O2ImageRef image,
             png_ptr,
             3); // range is 0 (NONE) to 9 (BEST) - 3 is a reasonable compromise
 
-    png_set_write_fn(png_ptr, self, o2png_write_data, NULL);
+    png_set_write_fn(png_ptr, self, ELFCALLS_STRIP(o2png_write_data), NULL);
     png_set_IHDR(png_ptr, info_ptr, width, height, 8,
                  hasAlpha ? PNG_COLOR_TYPE_RGB_ALPHA : PNG_COLOR_TYPE_RGB,
                  PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_BASE,

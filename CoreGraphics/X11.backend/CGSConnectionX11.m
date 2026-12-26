@@ -40,6 +40,7 @@
 #endif
 #include <poll.h>
 #include <pthread.h>
+#include <elfcalls.h>
 #import <X11/Xutil.h>
 #import "X11Xrandr.h"
 #import <X11/XKBlib.h>
@@ -123,7 +124,10 @@ static int ignoreBadWindowWhileOrdering(Display* display, XErrorEvent* errorEven
 {
 	if (errorEvent->error_code == BadWindow)
 		return 0;
-	return previousOrderingErrorHandler != NULL ? previousOrderingErrorHandler(display, errorEvent) : 0;
+	if (previousOrderingErrorHandler == NULL)
+		return 0;
+	// libX11 returned it as a plain address, which arm64e has to sign before calling it.
+	return ((XErrorHandler) ELFCALLS_SIGN(previousOrderingErrorHandler))(display, errorEvent);
 }
 
 // Runs requests about a window that can be destroyed at any moment. A request that has no reply (XSelectInput) is
@@ -134,9 +138,9 @@ static void withBadWindowIgnored(Display* display, BOOL requestsWithoutReply, vo
 {
 	if (requestsWithoutReply)
 		XSync(display, False);
-	XErrorHandler previousHandler = XSetErrorHandler(ignoreBadWindowWhileOrdering);
+	XErrorHandler previousHandler = XSetErrorHandler(ELFCALLS_STRIP(ignoreBadWindowWhileOrdering));
 	XErrorHandler outerOrderingErrorHandler = previousOrderingErrorHandler;
-	if (previousHandler != ignoreBadWindowWhileOrdering)
+	if (previousHandler != (XErrorHandler) ELFCALLS_STRIP(ignoreBadWindowWhileOrdering))
 		previousOrderingErrorHandler = previousHandler;
 	@try
 	{
@@ -248,7 +252,7 @@ static void beforeWaitingCallback(CFRunLoopObserverRef observer, CFRunLoopActivi
 	if (NSDebugEnabled)
 		XSynchronize(_display, True);
 
-	XSetErrorHandler(errorHandler);
+	XSetErrorHandler(ELFCALLS_STRIP(errorHandler));
 	// The windows are judged for being covered once, when the first batch of events has been read.
 	_occlusionDirty = YES;
 
@@ -1431,7 +1435,7 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 	NSMutableDictionary<NSNumber*, CGSWindowX11*>* byTopLevel = [NSMutableDictionary dictionary];
 	Window root = DefaultRootWindow(_display);
 
-	XErrorHandler previousHandler = XSetErrorHandler(ignoreBadWindowWhileOrdering);
+	XErrorHandler previousHandler = XSetErrorHandler(ELFCALLS_STRIP(ignoreBadWindowWhileOrdering));
 	previousOrderingErrorHandler = previousHandler;
 	@try
 	{
@@ -1485,7 +1489,7 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 	if (![anchor takesPartInLevelStacking])
 		return;
 
-	XErrorHandler previousHandler = XSetErrorHandler(ignoreBadWindowWhileOrdering);
+	XErrorHandler previousHandler = XSetErrorHandler(ELFCALLS_STRIP(ignoreBadWindowWhileOrdering));
 	previousOrderingErrorHandler = previousHandler;
 	@try
 	{
@@ -2007,7 +2011,7 @@ static Bool isInputEvent(Display* display, XEvent* event, XPointer argument)
 	id observer = [CGSConnection nativeObserver];
 	XEvent event;
 	_processingEvents = YES;
-	while (XCheckIfEvent(_display, &event, isInputEvent, (XPointer) &_xkbEventBase))
+	while (XCheckIfEvent(_display, &event, ELFCALLS_STRIP(isInputEvent), (XPointer) &_xkbEventBase))
 		[self _dispatchEvent: &event observer: observer];
 	_processingEvents = NO;
 	// The server sends key releases to the window with the keyboard focus only: a key let go while another
@@ -2332,7 +2336,7 @@ static void crtcBoundingBox(Display* display, XRRScreenResources* resources, RRC
 		XSync(_display, False);
 		XEvent event;
 		int base = _xrrEventBase;
-		while (XCheckIfEvent(_display, &event, isRandRLayoutEvent, (XPointer) &base))
+		while (XCheckIfEvent(_display, &event, ELFCALLS_STRIP(isRandRLayoutEvent), (XPointer) &base))
 			X11RandRHandleLayoutChange(&event, _xrrEventBase);
 		[self invalidateScreens];
 	}

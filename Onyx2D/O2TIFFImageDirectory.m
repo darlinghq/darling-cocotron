@@ -26,9 +26,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2Defines_libtiff.h>
 
 #if LIBTIFF_PRESENT
-#ifdef DARLING
 #include <elfcalls.h>
-#endif
 // libtiff is a host (ELF) library and branches to the client procs it is
 // given without authenticating them, so under arm64e they must be passed
 // as plain addresses. The macro comes from elfcalls.h; the fallback keeps

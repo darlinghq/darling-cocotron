@@ -4,6 +4,7 @@
 
 #ifdef LIBJPEG_PRESENT
 
+#include <elfcalls.h>
 #import <jpeglib.h>
 #include <limits.h>
 #include <setjmp.h>
@@ -23,7 +24,8 @@ static void o2error_exit(j_common_ptr cinfo) {
     o2jpg_error_mgr *o2err = (o2jpg_error_mgr *) cinfo->err;
 
     // Doesn't hurt to display what went wrong
-    (*cinfo->err->output_message)(cinfo);
+    // The host's function, stored by jpeg_std_error(): signed to be called.
+    ELFCALL(cinfo->err, output_message)(cinfo);
 
     // Jump to our error handling code
     longjmp(o2err->jmp, 1);
@@ -40,7 +42,7 @@ BOOL O2JPEGGetDimensions(CFDataRef data, size_t *width, size_t *height) {
         return NO;
     o2jpg_error_mgr jerr;
     cinfo->err = jpeg_std_error(&jerr.err);
-    jerr.err.error_exit = o2error_exit;
+    jerr.err.error_exit = ELFCALLS_STRIP(o2error_exit);
     if (setjmp(jerr.jmp)) {
         jpeg_destroy_decompress(cinfo);
         free(cinfo);
@@ -86,7 +88,7 @@ static unsigned char *stbi_jpeg_load_from_memory(const uint8_t const *buffer,
     cinfo.err = jpeg_std_error(&jerr.err);
     // Use our own exit routine - we don't want to exit the app when something
     // goes wrong
-    jerr.err.error_exit = o2error_exit;
+    jerr.err.error_exit = ELFCALLS_STRIP(o2error_exit);
     // We need to use setjmp since the error exit method must no return
     // Modified after setjmp and read after longjmp, so it must live in memory
     unsigned char *volatile outputImage = NULL;

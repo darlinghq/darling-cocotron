@@ -44,6 +44,7 @@
 #import <GL/glx.h>
 #endif
 #include <math.h>
+#include <elfcalls.h>
 
 static BOOL X11HasWindowManager(Display* display);
 
@@ -794,7 +795,7 @@ static int ignoreBadWindow(Display* display, XErrorEvent* errorEvent)
 {
 	if (errorEvent->error_code == BadWindow || g_previousErrorHandler == NULL)
 		return 0;
-	return g_previousErrorHandler(display, errorEvent);
+	return ((XErrorHandler) ELFCALLS_SIGN(g_previousErrorHandler))(display, errorEvent);
 }
 
 // A window manager that does not answer keeps reports back no longer than this.
@@ -1451,7 +1452,7 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	if (_window == None)
 		return;
 
-	g_previousErrorHandler = XSetErrorHandler(ignoreBadWindow);
+	g_previousErrorHandler = XSetErrorHandler(ELFCALLS_STRIP(ignoreBadWindow));
 	Window root, child;
 	int x, y, rootX = 0, rootY = 0;
 	unsigned int width, height, border, depth;

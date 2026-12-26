@@ -15,6 +15,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <pthread.h>
+#include <elfcalls.h>
 #import FT_TRUETYPE_TABLES_H
 #import FT_OUTLINE_H
 #import FT_ADVANCES_H
@@ -1867,7 +1868,8 @@ static int outlineCubicTo(const FT_Vector *control1, const FT_Vector *control2, 
             return NULL;
 
         O2FontOutlineBuilder builder = {O2PathCreateMutable(), matrix, NO};
-        const FT_Outline_Funcs funcs = {outlineMoveTo, outlineLineTo, outlineConicTo, outlineCubicTo, 0, 0};
+        const FT_Outline_Funcs funcs = {ELFCALLS_STRIP(outlineMoveTo), ELFCALLS_STRIP(outlineLineTo),
+                                        ELFCALLS_STRIP(outlineConicTo), ELFCALLS_STRIP(outlineCubicTo), 0, 0};
 
         if (FT_Outline_Decompose(&_face->glyph->outline, &funcs, &builder) != 0) {
             O2PathRelease(builder.path);
