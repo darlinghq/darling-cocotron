@@ -245,14 +245,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
            NSProgramLinkedOnOrAfterSDK(NS_SDK_VERSION_MACOSX_10_11);
 }
 
-- (NSSize) _intrinsicContentSizeForLayout {
-    CGFloat width = [self frame].size.width;
-
-    if ([self _wrapsAtLayoutWidth])
-        NS_EXTRA(NSTextField, self)->_layoutWidth = width;
-    return [self _intrinsicContentSizeForLayoutWidth: width];
-}
-
 - (NSSize) _intrinsicContentSizeForLayoutWidth: (CGFloat) width {
     NSSize size = [self intrinsicContentSize];
 
@@ -262,6 +254,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSSize wrapped = [[self cell] cellSizeForBounds: NSMakeRect(0, 0, width, NSStringDrawerLargeDimension)];
     size.height = wrapped.height;
     return size;
+}
+
+- (NSSize) _intrinsicContentSizeForLayout {
+    CGFloat width = [self frame].size.width;
+
+    if ([self _wrapsAtLayoutWidth])
+        NS_EXTRA(NSTextField, self)->_layoutWidth = width;
+    return [self _intrinsicContentSizeForLayoutWidth: width];
 }
 
 // The wrapped height depends on the width the solver produced, so a new width asks for another pass.
