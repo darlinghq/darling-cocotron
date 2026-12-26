@@ -392,14 +392,15 @@ private:
         return rect;
     }
 
-    // The edges and sizes layout constraints refer to are those of the view's
-    // alignment rectangle: the frame less the alignment insets.
+    // The item an attribute of an item stands for in a constraint with another one.
     static id standIn(id item, NSInteger attr, id other) {
         if (![item respondsToSelector:@selector(_layoutItemForAttribute:inConstraintWithItem:)])
             return item;
         return [(LayoutView)item _layoutItemForAttribute:attr inConstraintWithItem:other];
     }
 
+    // The edges and sizes layout constraints refer to are those of the view's
+    // alignment rectangle: the frame less the alignment insets.
     kiwi::Expression attribute(id item, NSInteger attr) {
         auto found = geometry.find(item);
         if (found == geometry.end() || !seen.count(item))
