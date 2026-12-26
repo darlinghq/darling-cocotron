@@ -67,6 +67,10 @@ int main(void)
 	}
 
 	CHECK([[[NSFont systemFontOfSize: 13] familyName] hasPrefix: @"."]);
+	// A cell with text starts with the system font; a text view does not have to.
+	NSTextFieldCell *cell = [[[NSTextFieldCell alloc] initTextCell: @"a"] autorelease];
+	CHECK([[[cell font] familyName] isEqualToString: [[NSFont systemFontOfSize: 13] familyName]]);
+	CHECK([[cell font] pointSize] == 13);
 	for (NSString *family in [[NSFontManager sharedFontManager] availableFontFamilies])
 		CHECK(![family hasPrefix: @"."]);
 
