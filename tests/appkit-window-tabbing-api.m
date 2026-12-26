@@ -397,6 +397,27 @@ int main(void)
         expect([[w3 tabGroup] selectedWindow] == w3 && [w3 isVisible] && [w1 isVisible] && [w3 tabbedWindows] == nil,
                "of the selected tab, the next one is shown");
 
+        // guess: arranging the windows in front keeps each group's selected tab.
+        // The command walks the Windows menu, which lists windows that have a title.
+        NSMenu *mainMenu = [[NSMenu alloc] initWithTitle:@""], *windowsMenu = [[NSMenu alloc] initWithTitle:@"Window"];
+        NSMenuItem *windowsItem = [mainMenu addItemWithTitle:@"Window" action:NULL keyEquivalent:@""];
+        [windowsItem setSubmenu:windowsMenu];
+        [NSApp setMainMenu:mainMenu];
+        [NSApp setWindowsMenu:windowsMenu];
+        NSWindow *f1 = makeWindow(@"Front"), *f2 = makeWindow(@"Front");
+        [f1 setTitle:@"F1"];
+        [f2 setTitle:@"F2"];
+        [f1 orderFront:nil];
+        [f1 addTabbedWindow:f2 ordered:NSWindowAbove];
+        [f2 orderFront:nil];
+        [f1 orderFront:nil];
+        expect([windowsMenu indexOfItemWithTarget:f1 andAction:@selector(makeKeyAndOrderFront:)] >= 0 &&
+                   [windowsMenu indexOfItemWithTarget:f2 andAction:@selector(makeKeyAndOrderFront:)] >
+                       [windowsMenu indexOfItemWithTarget:f1 andAction:@selector(makeKeyAndOrderFront:)],
+               "both tabs are in the Windows menu, the unselected one last");
+        [NSApp arrangeInFront:nil];
+        expect([[f1 tabGroup] selectedWindow] == f1, "guess: arrangeInFront: does not change the selected tab");
+
         // The overview has no UI, the flag flips (T8).
         expect(![group isOverviewVisible], "the tab overview starts hidden");
         [a toggleTabOverview:nil];
