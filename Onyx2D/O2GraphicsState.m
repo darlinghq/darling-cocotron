@@ -63,6 +63,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _style = NULL;
     _shouldAntialiasFonts = YES;
     _focusRingColor = nil;
+    _edrTargetHeadroom = 1.0f;
     return self;
 }
 
@@ -331,6 +332,12 @@ void O2GStateAddClipToMask(O2GState *self, O2Image *image, O2Rect rect) {
     [self->_clipState addMask: image
                        inRect: rect
                     transform: self->_deviceSpaceTransform];
+}
+
+void O2GStateSetSoftMask(O2GState *self, O2Image *image, O2Rect rect,
+                         O2AffineTransform transform)
+{
+    [self->_clipState setSoftMask: image inRect: rect transform: transform];
 }
 
 O2ColorRef O2GStateStrokeColor(O2GState *self) {

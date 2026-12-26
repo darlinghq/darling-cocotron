@@ -27,6 +27,7 @@
 #import "WaylandToplevelRequests.h"
 
 #import <CoreGraphics/CGSSurface.h>
+#import <CoreGraphics/CoreGraphicsPrivate.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSNumber.h>
 #import <Foundation/NSProcessInfo.h>
@@ -288,7 +289,9 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
 }
 
 // The menu bar: a strip along the top of the output as wide as the output and as high as the window,
-// which other windows keep clear of.
+// which other windows keep clear of. The bar of a logical screen (_CGSDisplaySetLogicalSize), which is a part in the
+// middle of the output, is instead along the top of that part and as wide as it, and keeps nothing clear: the
+// compositor centres the program's windows on the whole output, as the screen is.
 - (void) createLayerRole {
     int32_t height = MAX(1, (int32_t) ceil(_frame.size.height));
     union wl_argument args[5] = {{.o = NULL}, {.o = (struct wl_object *) _surface}, {.o = NULL},
@@ -302,11 +305,21 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
     if (_layerSurface == NULL)
         return;
     _role = CGSWaylandRoleLayer;
-    union wl_argument anchor[1] = {{.u = WP_LAYER_ANCHOR_TOP | WP_LAYER_ANCHOR_LEFT | WP_LAYER_ANCHOR_RIGHT}};
+    CGPoint origin = CGPointZero;
+    BOOL logical = _CGSDisplayGetLogicalOrigin(CGMainDisplayID(), &origin) == kCGErrorSuccess;
+    union wl_argument anchor[1] = {{.u = logical ? WP_LAYER_ANCHOR_TOP
+                                                 : (WP_LAYER_ANCHOR_TOP | WP_LAYER_ANCHOR_LEFT | WP_LAYER_ANCHOR_RIGHT)}};
     WaylandMarshal(_layerSurface, WP_LAYER_SURFACE_SET_ANCHOR, NULL, 0, anchor);
-    union wl_argument size[2] = {{.u = 0}, {.u = (uint32_t) height}};
+    int32_t width = logical ? MAX(1, (int32_t) ceil(_frame.size.width)) : 0;
+    union wl_argument size[2] = {{.u = (uint32_t) width}, {.u = (uint32_t) height}};
     WaylandMarshal(_layerSurface, WP_LAYER_SURFACE_SET_SIZE, NULL, 0, size);
-    union wl_argument zone[1] = {{.i = height}};
+    if (logical) {
+        // top, right, bottom, left
+        union wl_argument margin[4] = {{.i = (int32_t) origin.y}, {.i = 0}, {.i = 0}, {.i = 0}};
+        WaylandMarshal(_layerSurface, WP_LAYER_SURFACE_SET_MARGIN, NULL, 0, margin);
+    }
+    // (-1: not moved by the zones that other surfaces keep clear)
+    union wl_argument zone[1] = {{.i = logical ? -1 : height}};
     WaylandMarshal(_layerSurface, WP_LAYER_SURFACE_SET_EXCLUSIVE_ZONE, NULL, 0, zone);
     // The bar takes no keyboard focus (the protocol default): the menus it opens are tracked with the
     // application's own input.

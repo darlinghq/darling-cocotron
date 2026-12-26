@@ -19,6 +19,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSEntityDescription-Private.h"
 #import "NSSQLitePersistentStore.h"
 #import <CoreData/NSMergePolicy.h>
+#import <CoreData/NSMergeConflict.h>
+#import "NSMergePolicy-Private.h"
 #import <Foundation/NSComparisonPredicate.h>
 #import <Foundation/NSCompoundPredicate.h>
 #import <Foundation/NSExpression.h>
@@ -33,6 +35,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreData/NSEntityDescription.h>
 #import <CoreData/NSBatchDeleteRequest.h>
 #import <CoreData/NSBatchUpdateRequest.h>
+#import <CoreData/NSExpressionDescription.h>
 #import <CoreData/NSFetchRequest.h>
 #import <CoreData/NSPersistentStoreRequest.h>
 #import "NSBatchRequests-Private.h"
@@ -354,7 +357,403 @@ static NSDictionary *batchDeleteRefusal(NSEntityDescription *entity, BOOL subent
     return nil;
 }
 
+// A relationship value as kept, as a set; a set is the one kept, not a copy.
+static NSSet *idSet(id value) {
+    if (value == nil || value == [NSNull null])
+        return [NSSet set];
+    return [value isKindOfClass: [NSSet class]] ? value : [NSSet setWithObject: value];
+}
+
+static NSMutableSet *edgesFrom(NSMapTable *edges, NSManagedObjectID *objectID, NSString *key) {
+    NSMutableDictionary *byKey = [edges objectForKey: objectID];
+    NSMutableSet *ids = [byKey objectForKey: key];
+
+    if (ids == nil) {
+        if (byKey == nil) {
+            byKey = [NSMutableDictionary dictionary];
+            [edges setObject: byKey forKey: objectID];
+        }
+        ids = [NSMutableSet set];
+        [byKey setObject: ids forKey: key];
+    }
+    return ids;
+}
+
+static void addEdge(NSMapTable *edges, NSManagedObjectID *from, NSRelationshipDescription *relationship,
+                    NSManagedObjectID *to) {
+    [edgesFrom(edges, from, [relationship name]) addObject: to];
+    if ([relationship inverseRelationship] != nil)
+        [edgesFrom(edges, to, [[relationship inverseRelationship] name]) addObject: from];
+}
+
+// Whether one of the conflicts is about a row that the merge policy, handed the versions by object ID, was not asked about.
+static BOOL writtenSince(NSArray *conflicts, NSDictionary *handed) {
+    for (NSMergeConflict *conflict in conflicts) {
+        NSNumber *version = [handed objectForKey: [[conflict sourceObject] objectID]];
+
+        if (version == nil || [version unsignedIntegerValue] != [conflict newVersionNumber])
+            return YES;
+    }
+    return NO;
+}
+
+@interface NSManagedObjectContext (DarlingMerging)
+- (BOOL) _isLost: (NSManagedObjectID *) objectID;
+- (BOOL) _isPendingObject: (NSManagedObject *) object;
+- (void) _setMergedIDs: (id) value forKey: (NSString *) key of: (NSManagedObject *) object;
+@end
+
+// The relationships of conflicting objects, edge by edge: what the store has, plus what this context added, minus what
+// it removed, at either end. The policy decides only a to-one value that both contexts changed.
+@interface DarlingRelationshipMerge : NSObject {
+    NSManagedObjectContext *_context;
+    NSMergePolicyType _type;
+    BOOL _objectWins;
+    NSMutableSet *_conflicting;
+    NSMutableSet *_gone, *_restored, *_caughtUp;
+    NSMapTable *_rows;               // stored values by object ID
+    NSMapTable *_dead;
+    NSMapTable *_added, *_removed;   // by this context
+    NSMapTable *_on, *_off;          // decided
+}
+@end
+
+@implementation DarlingRelationshipMerge
+
+- (instancetype) initWithContext: (NSManagedObjectContext *) context type: (NSMergePolicyType) type {
+    if ((self = [super init]) != nil) {
+        _context = context;
+        _type = type;
+        _objectWins = type == NSMergeByPropertyObjectTrumpMergePolicyType || type == NSOverwriteMergePolicyType;
+        _conflicting = [[NSMutableSet alloc] init];
+        _gone = [[NSMutableSet alloc] init];
+        _restored = [[NSMutableSet alloc] init];
+        _caughtUp = [[NSMutableSet alloc] init];
+        _rows = [[NSMapTable strongToStrongObjectsMapTable] retain];
+        _dead = [[NSMapTable strongToStrongObjectsMapTable] retain];
+        _added = [[NSMapTable strongToStrongObjectsMapTable] retain];
+        _removed = [[NSMapTable strongToStrongObjectsMapTable] retain];
+        _on = [[NSMapTable strongToStrongObjectsMapTable] retain];
+        _off = [[NSMapTable strongToStrongObjectsMapTable] retain];
+    }
+    return self;
+}
+
+- (void) dealloc {
+    [_conflicting release];
+    [_gone release];
+    [_restored release];
+    [_caughtUp release];
+    [_rows release];
+    [_dead release];
+    [_added release];
+    [_removed release];
+    [_on release];
+    [_off release];
+    [super dealloc];
+}
+
+- (void) addConflicting: (NSManagedObject *) object stored: (NSDictionary *) stored gone: (BOOL) gone
+               restored: (BOOL) restored {
+    [_conflicting addObject: object];
+    [_rows setObject: stored ?: [NSDictionary dictionary] forKey: [object objectID]];
+    if (gone)
+        [_gone addObject: [object objectID]];
+    if (restored)
+        [_restored addObject: [object objectID]];
+}
+
+// A deletion that was taken back took its removals with it.
+- (void) collectChangesOf: (NSSet *) objects {
+    for (NSManagedObject *object in objects) {
+        NSDictionary *changed = [object _changedIDs];
+        NSDictionary *relationships = [[object entity] relationshipsByName];
+
+        for (NSString *key in relationships) {
+            id value = [changed objectForKey: key];
+
+            if (value == nil)
+                continue;
+            NSRelationshipDescription *relationship = [relationships objectForKey: key];
+            NSSet *read = idSet([[object _committedValues] objectForKey: key]);
+            NSMutableSet *added = [NSMutableSet setWithSet: idSet(value)];
+            NSMutableSet *removed = [NSMutableSet setWithSet: read];
+
+            [added minusSet: read];
+            [removed minusSet: idSet(value)];
+            for (NSManagedObjectID *otherID in added)
+                addEdge(_added, [object objectID], relationship, otherID);
+            for (NSManagedObjectID *otherID in removed)
+                if (![_restored containsObject: [object objectID]] && ![_restored containsObject: otherID])
+                    addEdge(_removed, [object objectID], relationship, otherID);
+        }
+    }
+}
+
+- (BOOL) isDead: (NSManagedObjectID *) objectID {
+    NSNumber *dead = [_dead objectForKey: objectID];
+
+    if (dead == nil) {
+        NSManagedObject *object = [_context objectRegisteredForID: objectID];
+
+        dead = [NSNumber numberWithBool: [_gone containsObject: objectID]
+                || ([object isDeleted] && ![_restored containsObject: objectID])
+                || (![_conflicting containsObject: object] && [_context _isLost: objectID])];
+        [_dead setObject: dead forKey: objectID];
+    }
+    return [dead boolValue];
+}
+
+- (NSSet *) stored: (NSManagedObjectID *) objectID key: (NSString *) key {
+    NSDictionary *row = [_rows objectForKey: objectID];
+
+    if (row == nil) {
+        row = [objectID isTemporaryID] ? [NSDictionary dictionary]
+                : [[_context objectWithID: objectID] _valuesInStore];
+        [_rows setObject: row forKey: objectID];
+    }
+    return idSet([row objectForKey: key]);
+}
+
+- (NSSet *) read: (NSManagedObjectID *) objectID key: (NSString *) key {
+    NSManagedObject *object = [_context objectWithID: objectID];
+
+    [object _primitiveIDsForKey: key]; // a relationship not used yet is read now
+    return idSet([[object _committedValues] objectForKey: key]);
+}
+
+// Adding what one end already listed changes nothing there, and macOS 26.7.3 then keeps what the store has now, except
+// for a many-to-many relationship outside rollback, and under overwrite.
+- (BOOL) isRepeated: (NSManagedObjectID *) from by: (NSRelationshipDescription *) relationship to: (NSManagedObjectID *) to {
+    NSRelationshipDescription *inverse = [relationship inverseRelationship];
+
+    if (_type == NSOverwriteMergePolicyType || [[self stored: from key: [relationship name]] containsObject: to]
+            || ([relationship isToMany] && [inverse isToMany] && _type != NSRollbackMergePolicyType))
+        return NO;
+    return [[self read: from key: [relationship name]] containsObject: to]
+            || (inverse != nil && [[self read: to key: [inverse name]] containsObject: from]);
+}
+
+- (BOOL) holds: (NSManagedObjectID *) from by: (NSRelationshipDescription *) relationship to: (NSManagedObjectID *) to {
+    if ([self isDead: from] || [self isDead: to])
+        return NO;
+    NSRelationshipDescription *inverse = [relationship inverseRelationship];
+    // the to-one ends of the edge
+    NSManagedObjectID *ends[2] = {[relationship isToMany] ? nil : from, inverse != nil && ![inverse isToMany] ? to : nil};
+    NSManagedObjectID *partners[2] = {to, from};
+    NSRelationshipDescription *sides[2] = {relationship, inverse};
+    BOOL added = [[[_added objectForKey: from] objectForKey: [relationship name]] containsObject: to];
+
+    if (added && [self isRepeated: from by: relationship to: to])
+        return NO;
+    if (!added && ([[[_removed objectForKey: from] objectForKey: [relationship name]] containsObject: to]
+                   || ![[self stored: from key: [relationship name]] containsObject: to]))
+        return NO;
+    for (int i = 0; i < 2; i++) {
+        if (ends[i] == nil)
+            continue;
+        NSString *key = [sides[i] name];
+
+        if (added) {
+            NSSet *stored = [self stored: ends[i] key: key], *read = [self read: ends[i] key: key];
+
+            // both changed the value only if it differs from what was read here too, not just at the other end
+            if (!_objectWins && ![stored containsObject: partners[i]] && ![stored isEqual: read]
+                    && ![idSet([[_context objectWithID: ends[i]] _primitiveIDsForKey: key]) isEqual: read])
+                return NO;
+            continue;
+        }
+        // a stored edge: this context may have moved the to-one end, or cleared it
+        NSSet *own = [[_added objectForKey: ends[i]] objectForKey: key];
+
+        if ([own count] > 0) {
+            if ([self holds: ends[i] by: sides[i] to: [own anyObject]])
+                return NO;
+        } else if (_objectWins) {
+            NSSet *read = [self read: ends[i] key: key];
+
+            if ([read count] > 0 && [read isSubsetOfSet: [[_removed objectForKey: ends[i]] objectForKey: key] ?: [NSSet set]])
+                return NO;
+        }
+    }
+    return YES;
+}
+
+- (void) decide: (NSManagedObjectID *) from by: (NSRelationshipDescription *) relationship to: (NSManagedObjectID *) to {
+    if (![self holds: from by: relationship to: to]) {
+        addEdge(_off, from, relationship, to);
+        return;
+    }
+    addEdge(_on, from, relationship, to);
+    [self letGo: from by: relationship to: to];
+}
+
+// a to-one end lets go of what else it has, here or in the store
+- (void) letGo: (NSManagedObjectID *) from by: (NSRelationshipDescription *) relationship to: (NSManagedObjectID *) to {
+    NSRelationshipDescription *inverse = [relationship inverseRelationship];
+    for (int i = 0; i < 2; i++) {
+        NSRelationshipDescription *side = i == 0 ? relationship : inverse;
+        NSManagedObjectID *end = i == 0 ? from : to, *partner = i == 0 ? to : from;
+
+        if (side == nil || [side isToMany])
+            continue;
+        NSMutableSet *others = [NSMutableSet setWithSet: [self stored: end key: [side name]]];
+
+        [others unionSet: idSet([[_context objectWithID: end] _primitiveIDsForKey: [side name]])];
+        [others removeObject: partner];
+        for (NSManagedObjectID *otherID in others)
+            addEdge(_off, end, side, otherID);
+    }
+}
+
+- (void) decide {
+    for (NSManagedObject *object in _conflicting)
+        for (NSRelationshipDescription *relationship in [[[object entity] relationshipsByName] allValues]) {
+            NSString *key = [relationship name];
+            NSMutableSet *others = [NSMutableSet setWithSet: [self read: [object objectID] key: key]];
+
+            [others unionSet: idSet([object _primitiveIDsForKey: key])];
+            [others unionSet: [self stored: [object objectID] key: key]];
+            for (NSManagedObjectID *otherID in others) {
+                NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+
+                [self decide: [object objectID] by: relationship to: otherID];
+                [pool drain];
+            }
+        }
+}
+
+// The edges of the changes at an end this context would not write by itself: its outdated set shows no change.
+- (void) followChanges {
+    NSMapTable *changes[2] = {_added, _removed};
+
+    for (int i = 0; i < 2; i++)
+        for (NSManagedObjectID *from in changes[i]) {
+            if ([from isTemporaryID] || [_context _isPendingObject: [_context objectRegisteredForID: from]]
+                    || [self isDead: from])
+                continue;
+            NSDictionary *byKey = [changes[i] objectForKey: from];
+
+            for (NSString *key in byKey) {
+                NSRelationshipDescription *relationship = [[[from entity] relationshipsByName] objectForKey: key];
+
+                for (NSManagedObjectID *to in [byKey objectForKey: key]) {
+                    if (i == 1)
+                        addEdge(_off, from, relationship, to);
+                    else if (![self isDead: to]) {
+                        addEdge(_on, from, relationship, to);
+                        [self letGo: from by: relationship to: to];
+                    }
+                }
+            }
+        }
+}
+
+// An object this context has not changed may be behind the store. What a reload changes in its relationships is read
+// again at the other end too, so that both ends have the same age.
+- (void) catchUp: (NSManagedObject *) first {
+    NSMutableArray *queue = [NSMutableArray arrayWithObject: first];
+
+    while ([queue count] > 0) {
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+        {
+            NSManagedObject *object = [[[queue lastObject] retain] autorelease];
+
+            [queue removeLastObject];
+            if ([_caughtUp containsObject: [object objectID]] || [_context _isPendingObject: object]
+                    || [_context _isLost: [object objectID]]) {
+                [pool drain];
+                continue;
+            }
+            [_caughtUp addObject: [object objectID]];
+            NSDictionary *before = [[[object _committedValues] retain] autorelease];
+
+            [object _mergeCommittedValues];
+            for (NSString *key in [[object entity] relationshipsByName]) {
+                NSSet *had = idSet([before objectForKey: key]);
+                NSSet *has = idSet([[object _committedValues] objectForKey: key]);
+                NSMutableSet *changed = [NSMutableSet setWithSet: had];
+                NSMutableSet *came = [NSMutableSet setWithSet: has];
+
+                [changed minusSet: has];
+                [came minusSet: had];
+                [changed unionSet: came];
+                for (NSManagedObjectID *otherID in changed) {
+                    NSManagedObject *other = [_context objectRegisteredForID: otherID];
+
+                    if (other != nil)
+                        [queue addObject: other];
+                }
+            }
+        }
+        [pool drain];
+    }
+}
+
+static NSSet *merged(NSSet *ids, NSSet *on, NSSet *off, BOOL toMany) {
+    if (!toMany && [on count] > 0)
+        return on;
+    NSMutableSet *result = [NSMutableSet setWithSet: ids];
+
+    if (off != nil)
+        [result minusSet: off];
+    if (on != nil)
+        [result unionSet: on];
+    return result;
+}
+
+- (void) apply: (NSString *) key of: (NSManagedObject *) object {
+    BOOL toMany = [[[[object entity] relationshipsByName] objectForKey: key] isToMany];
+    NSSet *on = [[_on objectForKey: [object objectID]] objectForKey: key];
+    NSSet *off = [[_off objectForKey: [object objectID]] objectForKey: key];
+    NSSet *current = idSet([object _primitiveIDsForKey: key]);
+
+    if ([merged(current, on, off, toMany) isEqual: current]) {
+        // what is not written must already be so in the store
+        NSSet *stored = [self stored: [object objectID] key: key];
+
+        if ([_context _isPendingObject: object] || [merged(stored, on, off, toMany) isEqual: stored])
+            return;
+    }
+    [self catchUp: object];
+    current = idSet([object _primitiveIDsForKey: key]);
+    NSSet *result = merged(current, on, off, toMany);
+
+    if (![result isEqual: current])
+        [_context _setMergedIDs: (toMany ? (id) [[result mutableCopy] autorelease] : [result anyObject])
+                         forKey: key of: object];
+}
+
+- (void) apply {
+    NSMutableSet *objectIDs = [NSMutableSet set];
+
+    for (NSManagedObjectID *objectID in _on)
+        [objectIDs addObject: objectID];
+    for (NSManagedObjectID *objectID in _off)
+        [objectIDs addObject: objectID];
+    for (NSManagedObjectID *objectID in objectIDs) {
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+        {
+            // what is deleted keeps its values
+            if ([self isDead: objectID]) {
+                [pool drain];
+                continue;
+            }
+            NSManagedObject *object = [_context objectWithID: objectID];
+            NSMutableSet *keys = [NSMutableSet setWithArray: [[_on objectForKey: objectID] allKeys] ?: [NSArray array]];
+
+            [keys addObjectsFromArray: [[_off objectForKey: objectID] allKeys] ?: [NSArray array]];
+            for (NSString *key in keys)
+                [self apply: key of: object];
+        }
+        [pool drain];
+    }
+}
+
+@end
+
 struct _NSManagedObjectContextState {
+    NSUInteger internalReads; // fetches matching and sorting
     NSUInteger eventGeneration;        // counts -processPendingChanges
     NSUInteger reportedEvent;         // 1 + the event whose changes were reported last
     NSMutableSet *deletedByMerge;      // of deletedObjects (and earlier ones): the deletion came from a merge
@@ -436,12 +835,34 @@ struct _NSManagedObjectContextState {
 }
 
 #if __BLOCKS__
+// Per thread: a block of a main queue context has no queue of its own to find the context by.
+static NSString *const CurrentContextKey = @"DarlingCoreDataCurrentContext";
+
+static void runBlockOfContext(NSManagedObjectContext *context, void (^block)(void)) {
+    NSMutableDictionary *thread = [[NSThread currentThread] threadDictionary];
+    id previous = [[[thread objectForKey: CurrentContextKey] retain] autorelease];
+
+    [thread setObject: context forKey: CurrentContextKey];
+    @try {
+        block();
+    } @finally {
+        if (previous != nil)
+            [thread setObject: previous forKey: CurrentContextKey];
+        else
+            [thread removeObjectForKey: CurrentContextKey];
+    }
+}
+
++ (NSManagedObjectContext *) _contextOfCurrentBlock {
+    return [[[NSThread currentThread] threadDictionary] objectForKey: CurrentContextKey];
+}
+
 - (void)performBlock:(void (^)(void))block {
     if (!_contextQueue)
         [NSException raise:NSInvalidArgumentException format:@"A queue-based context is required"];
     dispatch_async(_contextQueue, ^{
         @autoreleasepool {
-            block();
+            runBlockOfContext(self, block);
             [self processPendingChanges];
         }
     });
@@ -452,7 +873,7 @@ struct _NSManagedObjectContextState {
         [NSException raise:NSInvalidArgumentException format:@"A queue-based context is required"];
     void (^work)(void) = ^{
         @autoreleasepool {
-            block();
+            runBlockOfContext(self, block);
             [self processPendingChanges];
         }
     };
@@ -637,6 +1058,7 @@ struct _NSManagedObjectContextState {
         for (NSManagedObject *object in objects) {
             if (![_deletedObjects containsObject: object] && ![_state->preparedForDeletion containsObject: object]) {
                 [_state->preparedForDeletion addObject: object];
+                [object _setUnused: NO];
                 [object prepareForDeletion];
             }
         }
@@ -726,6 +1148,25 @@ static void callInPool(void *argument) {
     _shouldDeleteInaccessibleFaults = value;
 }
 
+- (BOOL) shouldHandleInaccessibleFault: (NSManagedObject *) fault
+                           forObjectID: (NSManagedObjectID *) objectID
+                   triggeredByProperty: (NSPropertyDescription *) property {
+    return _shouldDeleteInaccessibleFaults;
+}
+
+- (void) _deleteGoneObject: (NSManagedObject *) object {
+    [self _markDeleted: object];
+    [self _registerUndoWithSelector: @selector(undoDelete:) object: object];
+}
+
+- (BOOL) _isDeleting: (NSManagedObject *) object {
+    return [_state->preparedForDeletion containsObject: object];
+}
+
+- (BOOL) _isReadingInternally {
+    return _state->internalReads > 0;
+}
+
 - (NSQueryGenerationToken *) queryGenerationToken {
     return _queryGenerationToken;
 }
@@ -749,7 +1190,8 @@ static void callInPool(void *argument) {
 // NSManagedObjectReferentialIntegrityError, as does a temporary ID of an object this context does not have.
 - (id) existingObjectWithID: (NSManagedObjectID *) objectID error: (NSError **) error {
     NSManagedObject *object = [self objectRegisteredForID: objectID];
-    if (object != nil && ![_deletedObjects containsObject: object])
+    if (object != nil && !([object _isUnused] && [object _isRowGone])
+            && (![_deletedObjects containsObject: object] || [object _isRowFoundGone]))
         return object;
     if (object == nil && ![objectID isTemporaryID]) {
         if (_parentContext != nil && [_parentContext objectRegisteredForID: objectID] != nil)
@@ -807,6 +1249,7 @@ struct SnapshotRequest {
     NSManagedObjectContext *context;
     NSManagedObjectID *objectID;
     NSDictionary *result; // retained
+    NSSet *unread; // retained
 };
 
 static void takeSnapshot(void *argument) {
@@ -821,7 +1264,9 @@ static void takeSnapshot(void *argument) {
         if (object != nil) {
             NSMutableDictionary *values = [NSMutableDictionary dictionaryWithDictionary: [object _committedValues]];
             NSDictionary *changed = [object _changedIDs];
+            NSSet *unread = [object _unreadRelationships];
 
+            [values removeObjectsForKeys: [unread allObjects] ?: [NSArray array]];
             for (NSString *key in changed) {
                 id value = [changed objectForKey: key];
 
@@ -831,14 +1276,38 @@ static void takeSnapshot(void *argument) {
                     [values setObject: value forKey: key];
             }
             request->result = [values retain];
+            request->unread = [unread retain];
         }
     }
 }
 
-- (NSDictionary *) _snapshotForObjectID: (NSManagedObjectID *) objectID {
-    struct SnapshotRequest request = { self, objectID, nil };
+- (NSDictionary *) _snapshotForObjectID: (NSManagedObjectID *) objectID unread: (NSSet **) unread {
+    struct SnapshotRequest request = { self, objectID, nil, nil };
 
     [self _performSync: takeSnapshot context: &request];
+    *unread = [request.unread autorelease];
+    return [request.result autorelease];
+}
+
+struct RelatedRequest {
+    NSManagedObjectContext *context;
+    NSManagedObjectID *objectID;
+    NSString *key;
+    id result; // retained
+};
+
+static void takeRelated(void *argument) {
+    struct RelatedRequest *request = argument;
+    id value = [[request->context objectWithID: request->objectID] _primitiveIDsForKey: request->key];
+
+    request->result = [value copy];
+}
+
+// The relationship as this context has it, which from then on is in use here.
+- (id) _relatedIDsForKey: (NSString *) key ofObjectID: (NSManagedObjectID *) objectID {
+    struct RelatedRequest request = { self, objectID, key, nil };
+
+    [self _performSync: takeRelated context: &request];
     return [request.result autorelease];
 }
 
@@ -859,6 +1328,7 @@ static void takeSnapshot(void *argument) {
 
                 for (NSString *key in properties)
                     [check removeObserver: self forKeyPath: key];
+                [check _detach];
 
                 [_registeredObjects removeObject: check];
                 [_insertedObjects removeObject: check];
@@ -1040,6 +1510,7 @@ static void takeSnapshot(void *argument) {
         [object _forgetOpenPairs];
         for (NSString *key in [[[object entity] propertiesByName] allKeys])
             [object removeObserver: self forKeyPath: key];
+        [object _detach];
     }
     [_registeredObjects removeAllObjects];
     NSResetMapTable(_objectIdToObject);
@@ -1185,37 +1656,40 @@ static void takeSnapshot(void *argument) {
     return predicate;
 }
 
-// The value of one entry of propertiesToFetch for a dictionary result: an attribute's value, or the object ID of a
-// to-one relationship's destination.
-static id fetchedPropertyValue(NSManagedObject *object, NSString *keyPath) {
-    id value = [object valueForKeyPath: keyPath];
-    return [value isKindOfClass: [NSManagedObject class]] ? [(NSManagedObject *) value objectID] : value;
-}
-
 - (NSArray *) executeFetchRequest: (NSFetchRequest *) fetchRequest
                             error: (NSError **) error
 {
     NSFetchRequestResultType resultType = [fetchRequest resultType];
+    if ([[fetchRequest propertiesToGroupBy] count]
+            && (resultType != NSDictionaryResultType || ![[fetchRequest propertiesToFetch] count]))
+        [NSException raise: NSInvalidArgumentException
+                    format: @"A grouped fetch takes dictionary results and the grouped or aggregated propertiesToFetch"];
     if (resultType == NSManagedObjectResultType)
         return [self _executeObjectFetchRequest: fetchRequest error: error];
     if (resultType != NSManagedObjectIDResultType && resultType != NSDictionaryResultType && resultType != NSCountResultType) {
         if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSPersistentStoreOperationError userInfo:nil];
         return nil;
     }
-
     // The other result types are made from the managed objects the request matches.
     NSFetchRequest *objectRequest = [[fetchRequest copy] autorelease];
     [objectRequest setResultType: NSManagedObjectResultType];
     NSManagedObjectContext *source = self;
     BOOL distinct = resultType == NSDictionaryResultType && [fetchRequest returnsDistinctResults];
+    // Offset and limit count rows, and distinct, grouped and aggregate rows are not the objects.
+    BOOL windowed = NO;
     if (resultType == NSDictionaryResultType) {
+        windowed = distinct || [[fetchRequest propertiesToGroupBy] count] > 0;
+        for (id property in [fetchRequest propertiesToFetch])
+            windowed = windowed || [property isKindOfClass: [NSExpressionDescription class]];
         // As documented, dictionary results show the persistent store as it is, without the context's pending
         // changes; and the offset and limit count distinct results.
         if ([self _coordinator] != nil) {
             source = [[[NSManagedObjectContext alloc] init] autorelease];
             [source setPersistentStoreCoordinator: [self _coordinator]];
+            // that context has no pending changes to leave out
+            [objectRequest setIncludesPendingChanges: YES];
         }
-        if (distinct) {
+        if (windowed) {
             [objectRequest setFetchOffset: 0];
             [objectRequest setFetchLimit: 0];
         }
@@ -1229,41 +1703,23 @@ static id fetchedPropertyValue(NSManagedObject *object, NSString *keyPath) {
     if (resultType == NSManagedObjectIDResultType)
         return [objects valueForKey: @"objectID"];
 
-    NSEntityDescription *entity = [objects count] ? [[objects objectAtIndex: 0] entity] : nil;
-    NSMutableArray *keyPaths = [NSMutableArray array];
-    NSArray *properties = [fetchRequest propertiesToFetch];
-    if (properties == nil)
-        // Without propertiesToFetch every attribute is fetched.
-        properties = entity ? [[entity attributesByName] allKeys] : [NSArray array];
-    for (id property in properties) {
-        if ([property isKindOfClass: [NSPropertyDescription class]])
-            [keyPaths addObject: [(NSPropertyDescription *) property name]];
-        else if ([property isKindOfClass: [NSString class]])
-            [keyPaths addObject: property];
-        else {
-            if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSPersistentStoreOperationError userInfo:nil];
-            return nil;
-        }
+    NSArray *rows = [fetchRequest _dictionaryRowsForObjects: objects];
+    if (rows == nil) {
+        if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSPersistentStoreOperationError userInfo:nil];
+        return nil;
     }
-
-    NSMutableArray *result = [NSMutableArray arrayWithCapacity: [objects count]];
-    NSMutableSet *seen = distinct ? [NSMutableSet set] : nil;
-    for (NSManagedObject *object in objects) {
-        NSMutableDictionary *row = [NSMutableDictionary dictionaryWithCapacity: [keyPaths count]];
-        for (NSString *keyPath in keyPaths) {
-            id value = fetchedPropertyValue(object, keyPath);
-            // A nil value leaves its key out.
-            if (value != nil && value != [NSNull null])
-                [row setObject: value forKey: keyPath];
-        }
-        if (seen != nil) {
+    NSMutableArray *result = [NSMutableArray arrayWithArray: rows];
+    if (distinct) {
+        NSMutableSet *seen = [NSMutableSet set];
+        [result removeAllObjects];
+        for (NSDictionary *row in rows) {
             if ([seen containsObject: row])
                 continue;
             [seen addObject: row];
+            [result addObject: row];
         }
-        [result addObject: row];
     }
-    if (distinct) {
+    if (windowed) {
         NSUInteger offset = [fetchRequest fetchOffset], limit = [fetchRequest fetchLimit];
         [result removeObjectsInRange: NSMakeRange(0, MIN(offset, [result count]))];
         if (limit > 0 && [result count] > limit)
@@ -1304,24 +1760,15 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
 
     NSMutableSet *resultSet = [NSMutableSet set];
 
-    for (NSManagedObject *check in _registeredObjects) {
-        NSEntityDescription *entity = [check entity];
+    // Before matching, so that the predicate sees what the store has now; pending changes stay.
+    if ([fetchRequest shouldRefreshRefetchedObjects])
+        for (NSManagedObject *object in [_registeredObjects allObjects])
+            if (![[object objectID] isTemporaryID] && ![_deletedObjects containsObject: object]
+                    && fetchCovers(fetchRequest, requestedEntity, [object entity]))
+                [self refreshObject: object mergeChanges: YES];
 
-        // A temporary ID alone is not membership: a refreshed insertion, or a read of a reference to an undone one,
-        // stays registered. Insertions are added below, the parent's by its fetch.
-        if (![[check objectID] isTemporaryID] && fetchCovers(fetchRequest, requestedEntity, entity)) {
-            if (![_deletedObjects containsObject: check]) {
-                if ([affectedStores count] == 0 ||
-                    [[check objectID] persistentStore] == nil ||
-                    [affectedStores containsObject: [[check objectID]
-                                                            persistentStore]]) {
-                    [resultSet addObject: check];
-                }
-            }
-        }
-    }
-
-    for (NSManagedObject *check in _insertedObjects) {
+    // Pending changes only: the store and the parent, asked below, have the rest.
+    for (NSManagedObject *check in [_updatedObjects setByAddingObjectsFromSet: _insertedObjects]) {
         NSEntityDescription *entity = [check entity];
 
         if (fetchCovers(fetchRequest, requestedEntity, entity)) {
@@ -1361,7 +1808,12 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     }
 
     for (NSAtomicStore *store in (_parentContext != nil ? [NSArray array] : affectedStores)) {
-        NSSet *nodes = [store cacheNodes];
+        NSArray *nodes;
+
+        // a copy: a save of another queue changes the set
+        @synchronized (store) {
+            nodes = [[store cacheNodes] allObjects];
+        }
 
         for (NSAtomicStoreCacheNode *node in nodes) {
             NSManagedObjectID *checkID = [node objectID];
@@ -1380,27 +1832,32 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     NSMutableArray *result =
             [NSMutableArray arrayWithArray: [resultSet allObjects]];
 
-    NSPredicate *p = [fetchRequest predicate];
+    _state->internalReads++;
+    @try {
+        NSPredicate *p = [fetchRequest predicate];
 
-    if (p != nil) {
-        BOOL sqlNulls = [affectedStores count] > 0;
+        if (p != nil) {
+            BOOL sqlNulls = [affectedStores count] > 0;
 
-        for (NSPersistentStore *store in affectedStores) {
-            if (![store isKindOfClass: [NSSQLitePersistentStore class]])
-                sqlNulls = NO;
+            for (NSPersistentStore *store in affectedStores) {
+                if (![store isKindOfClass: [NSSQLitePersistentStore class]])
+                    sqlNulls = NO;
+            }
+            p = [self _predicateByResolvingObjectIDs: p];
+
+            NSMutableArray *matching = [NSMutableArray array];
+
+            for (NSManagedObject *object in result) {
+                if (_DarlingPredicateMatches(p, object, sqlNulls) == DarlingPredicateTrue)
+                    [matching addObject: object];
+            }
+            result = matching;
         }
-        p = [self _predicateByResolvingObjectIDs: p];
 
-        NSMutableArray *matching = [NSMutableArray array];
-
-        for (NSManagedObject *object in result) {
-            if (_DarlingPredicateMatches(p, object, sqlNulls) == DarlingPredicateTrue)
-                [matching addObject: object];
-        }
-        result = matching;
+        [result sortUsingDescriptors: [fetchRequest sortDescriptors]];
+    } @finally {
+        _state->internalReads--;
     }
-
-    [result sortUsingDescriptors: [fetchRequest sortDescriptors]];
 
     NSUInteger fetchOffset = [fetchRequest fetchOffset];
     if (fetchOffset > 0)
@@ -1417,7 +1874,12 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
 - (NSUInteger) countForFetchRequest: (NSFetchRequest *) request
                               error: (NSError **) error
 {
-    NSArray *result = [self _executeObjectFetchRequest:request error:error];
+    if ([[request propertiesToGroupBy] count])
+        [NSException raise: NSInvalidArgumentException format: @"A grouped fetch takes dictionary results, not a count"];
+    // dictionary results can be aggregated or distinct rows, which are not the objects
+    NSArray *result = [request resultType] == NSDictionaryResultType
+            ? [self executeFetchRequest:request error:error]
+            : [self _executeObjectFetchRequest:request error:error];
     return result ? [result count] : NSNotFound;
 }
 
@@ -1610,6 +2072,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     if ([_deletedObjects containsObject: object] || [_state->preparedForDeletion containsObject: object])
         return;
     [_state->preparedForDeletion addObject: object];
+    [object _useForDeletion];
     if (!_state->bypassesSaveHooks)
         [object prepareForDeletion];
     for (NSRelationshipDescription *relationship in [[[object entity] relationshipsByName] allValues]) {
@@ -1718,6 +2181,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
 
     if (!toMany && current != nil && ![current isEqual: [object objectID]])
         return;
+    [referrer _setUnused: NO];
     [referrer willChangeValueForKey: key];
     [referrer _setPrimitiveIDs: (toMany ? [(current ?: [NSSet set]) setByAddingObject: [object objectID]]
             : (id) [object objectID]) forKey: key];
@@ -1753,6 +2217,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
                 && ![_deletedObjects containsObject: known] && [[known _changedIDs] count] == 0) {
             for (NSString *key in [[[known entity] propertiesByName] allKeys])
                 [known removeObserver: self forKeyPath: key];
+            [known _detach]; // before its owners release it
             [_registeredObjects removeObject: known];
             NSMapRemove(_objectIdToObject, [known objectID]);
             known = nil;
@@ -1866,6 +2331,8 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
             [_pendingInserted removeObject: object];
         } else {
             [object _reloadCommittedValuesDiscardingChanges: !flag];
+            if ([[object _changedIDs] count] == 0 && ![[object objectID] isTemporaryID])
+                [object _setUnused: YES];
         }
     } @finally {
         _mergingChanges = wasMerging;
@@ -2117,6 +2584,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
         NSManagedObject *object = [self objectWithID: [child objectID]];
         NSDictionary *values = [[child managedObjectContext] _storableChangesOf: child];
 
+        [object _setUnused: NO];
         for (NSString *key in values) {
             [object willChangeValueForKey: key];
             [object _setPrimitiveIDs: [values objectForKey: key] forKey: key];
@@ -2129,6 +2597,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
         // The child's delete rules cleared relationships of the object; validation here has to see that.
         NSDictionary *values = [[child managedObjectContext] _storableChangesOf: child];
 
+        [object _setUnused: NO];
         for (NSString *key in values) {
             [object willChangeValueForKey: key];
             [object _setPrimitiveIDs: [values objectForKey: key] forKey: key];
@@ -2142,6 +2611,19 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     [self processPendingChanges];
     if (ownGroup)
         [_undoManager endUndoGrouping];
+}
+
+// Once the save is complete and the coordinator unlocked: an app may change objects or save again in -didSave.
+- (void) _sendDidSave: (NSDictionary *) changes {
+    if (_state->bypassesSaveHooks)
+        return;
+    NSSet *inserted = [changes objectForKey: NSInsertedObjectsKey], *deleted = [changes objectForKey: NSDeletedObjectsKey];
+    NSMutableSet *saved = [NSMutableSet setWithSet: [changes objectForKey: NSUpdatedObjectsKey] ?: [NSSet set]];
+
+    [saved unionSet: inserted ?: [NSSet set]];
+    [saved unionSet: deleted ?: [NSSet set]];
+    for (NSManagedObject *object in saved)
+        [object _sendDidSaveInserted: [inserted containsObject: object]];
 }
 
 // The save of a child context: the changes move into the parent context.
@@ -2179,15 +2661,19 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
             [object removeObserver: self forKeyPath: key];
         NSMapRemove(_objectIdToObject, [object objectID]);
         [_registeredObjects removeObject: object];
+        if ([object _isRowFoundGone]) [object _detach];
     }
     [_insertedObjects removeAllObjects];
     [_updatedObjects removeAllObjects];
     [_state->deletedByMerge minusSet:_deletedObjects];
     [_deletedObjects removeAllObjects];
     _hasChanges = NO;
+    NSDictionary *changes = _DarlingChangeNotificationInfo(inserted, updated, pushedDeletes, nil);
+
+    [self _sendDidSave: changes];
     [[NSNotificationCenter defaultCenter] postNotificationName: NSManagedObjectContextDidSaveNotification
                                                         object: self
-                                                      userInfo: _DarlingChangeNotificationInfo(inserted, updated, deleted, nil)];
+                                                      userInfo: changes];
     return YES;
 }
 
@@ -2367,39 +2853,215 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     return sameChanges(validated, [self _pendingState]) || [self _validateForSave: error];
 }
 
+// The changes and deletions whose stored object is no longer the one they were made from. The caller holds the
+// coordinator's lock. Nil, with the error, when a store cannot be read.
+- (NSArray *) _saveConflicts: (NSError **) error {
+    NSMutableArray *conflicts = [NSMutableArray array];
+    NSMutableSet *changed = [NSMutableSet setWithSet: _updatedObjects];
+
+    [changed unionSet: _deletedObjects];
+    [changed minusSet: _insertedObjects];
+    for (NSManagedObject *object in changed) {
+        NSAtomicStore *store = (NSAtomicStore *) [[object objectID] persistentStore];
+
+        if (![store isKindOfClass: [NSAtomicStore class]])
+            continue;
+        long long version = [store _versionForObjectID: [object objectID]];
+        long long known = [object _storeVersion];
+
+        // taken for a deleted row, a failed read would have a policy drop the changes
+        if (version == DarlingVersionUnread || known == DarlingVersionUnread) {
+            if (error != NULL)
+                *error = [NSError errorWithDomain: NSCocoaErrorDomain code: NSPersistentStoreSaveError userInfo: nil];
+            return nil;
+        }
+        // a row that is gone already is what a deletion asks for
+        if (version == known || (version == 0 && [_deletedObjects containsObject: object])
+                || (version != 0 && ![store isKindOfClass: [NSSQLitePersistentStore class]]))
+            continue;
+        NSDictionary *row = version == 0 ? [NSDictionary dictionary]
+                : [object _snapshotOfValues: [object _valuesInStore]];
+        NSMergeConflict *conflict = [[NSMergeConflict alloc] initWithSource: object newVersion: (NSUInteger) version
+                oldVersion: (NSUInteger) MAX(known, 0) cachedSnapshot: row persistedSnapshot: nil];
+
+        [conflicts addObject: conflict];
+        [conflict release];
+    }
+    return conflicts;
+}
+
+// Neither in its store nor about to be written to it.
+- (BOOL) _isLost: (NSManagedObjectID *) objectID {
+    NSAtomicStore *store = (NSAtomicStore *) [objectID persistentStore];
+
+    if ([objectID isTemporaryID] || ![store isKindOfClass: [NSAtomicStore class]] || [store _versionForObjectID: objectID] != 0)
+        return NO;
+    NSManagedObject *object = [self objectRegisteredForID: objectID];
+
+    return ![_insertedObjects containsObject: object]
+            && !([_updatedObjects containsObject: object] && [object _storeVersion] == 0);
+}
+
+- (BOOL) _isPendingObject: (NSManagedObject *) object {
+    return [_updatedObjects containsObject: object] || [_insertedObjects containsObject: object]
+            || [_deletedObjects containsObject: object];
+}
+
+- (void) _setMergedIDs: (id) value forKey: (NSString *) key of: (NSManagedObject *) object {
+    [object _setUnused: NO];
+    [object willChangeValueForKey: key];
+    [object _setPrimitiveIDs: value forKey: key];
+    [object didChangeValueForKey: key];
+    if (![_insertedObjects containsObject: object]) {
+        [_updatedObjects addObject: object];
+        [_pendingUpdated addObject: object];
+        [object _setInserted: NO updated: YES deleted: NO];
+        _hasChanges = YES;
+        [self _requestProcessPendingChanges];
+    }
+}
+
+// Settles the conflicts of this context's objects as the merge type says. Merging: none of it is a change of this
+// context or a step to undo.
+- (void) _settleConflicts: (NSArray *) conflicts mergeType: (NSMergePolicyType) type {
+    BOOL wasMerging = _mergingChanges;
+    DarlingRelationshipMerge *merge = [[DarlingRelationshipMerge alloc]
+            initWithContext: self type: type];
+
+    _mergingChanges = YES;
+    @try {
+        NSMutableArray *ours = [NSMutableArray array];
+
+        for (NSMergeConflict *conflict in conflicts) {
+            NSManagedObject *object = [conflict sourceObject];
+
+            if ([object managedObjectContext] != self)
+                continue;
+            NSUInteger version = [conflict newVersionNumber];
+            // only the overwrite policy writes a deleted row again
+            BOOL discarded = version == 0 && type != NSOverwriteMergePolicyType;
+            BOOL restored = type == NSRollbackMergePolicyType && !discarded && [_deletedObjects containsObject: object];
+            // a row that is written again has what was read
+            NSDictionary *stored = version == 0 ? [object _committedValues]
+                    : [conflict persistedSnapshot] ?: [conflict cachedSnapshot];
+
+            [merge addConflicting: object stored: stored gone: discarded restored: restored];
+            [ours addObject: conflict];
+        }
+        NSMutableSet *pending = [NSMutableSet setWithSet: _updatedObjects];
+
+        [pending unionSet: _insertedObjects];
+        [pending unionSet: _deletedObjects];
+        // everything is decided before the first value changes
+        [merge collectChangesOf: pending];
+        [merge decide];
+
+        for (NSMergeConflict *conflict in ours) {
+            NSManagedObject *object = [conflict sourceObject];
+            NSUInteger version = [conflict newVersionNumber];
+
+            if (type == NSRollbackMergePolicyType || (version == 0 && type != NSOverwriteMergePolicyType))
+                [self refreshObject: object mergeChanges: NO];
+            else
+                // a deletion has no values to merge: it goes ahead against the version found
+                [object _resolveWithMergeType: ([_deletedObjects containsObject: object]
+                                                        ? NSMergeByPropertyObjectTrumpMergePolicyType : type)
+                                 storedValues: [conflict persistedSnapshot] ?: [conflict cachedSnapshot]
+                                      version: (long long) version];
+        }
+        [merge apply];
+    } @finally {
+        _mergingChanges = wasMerging;
+        [merge release];
+    }
+}
+
+// Writes every edge the save changes at both of its ends.
+- (void) _followChanges {
+    BOOL wasMerging = _mergingChanges;
+    DarlingRelationshipMerge *merge = [[DarlingRelationshipMerge alloc]
+            initWithContext: self type: NSErrorMergePolicyType]; // the type decides nothing here
+    NSMutableSet *pending = [NSMutableSet setWithSet: _updatedObjects];
+
+    [pending unionSet: _insertedObjects];
+    [pending unionSet: _deletedObjects];
+    _mergingChanges = YES;
+    @try {
+        [merge collectChangesOf: pending];
+        [merge followChanges];
+        [merge apply];
+    } @finally {
+        _mergingChanges = wasMerging;
+        [merge release];
+    }
+    if ([_pendingUpdated count] > 0)
+        [self processPendingChanges];
+}
+
+// Hands the conflicts to the merge policy, which may be a subclass of the app's, before anything is written.
+- (BOOL) _resolveSaveConflicts: (NSError **) error handed: (NSMutableDictionary *) handed {
+    [_storeCoordinator lock];
+    NSArray *conflicts = [self _saveConflicts: error];
+    [_storeCoordinator unlock];
+
+    if (conflicts == nil)
+        return NO;
+    for (NSMergeConflict *conflict in conflicts)
+        [handed setObject: [NSNumber numberWithUnsignedInteger: [conflict newVersionNumber]]
+                   forKey: [[conflict sourceObject] objectID]];
+    if ([conflicts count] == 0 || ![_mergePolicy respondsToSelector: @selector(resolveConflicts:error:)])
+        return YES;
+    if (![_mergePolicy resolveConflicts: conflicts error: error])
+        return NO;
+    [self processPendingChanges];
+    return YES;
+}
+
 - (BOOL)save:(NSError **)error {
     if (_parentContext != nil)
         return [self _saveToParent: error];
     [[NSNotificationCenter defaultCenter] postNotificationName:NSManagedObjectContextWillSaveNotification object:self];
     [self processPendingChanges];
     if (![self _prepareSave: error]) return NO;
-    NSMutableSet *inserted = [NSMutableSet setWithSet:_insertedObjects];
-    [inserted minusSet:_deletedObjects];
-    if (![self obtainPermanentIDsForObjects:[inserted allObjects] error:error]) return NO;
-    NSSet *referrers = [self _referrersOfDeletedObjects];
-    NSDictionary *changes = _DarlingChangeNotificationInfo(inserted, _updatedObjects, _deletedObjects, nil);
+    NSMutableDictionary *handed = [NSMutableDictionary dictionary];
+    NSArray *conflicts = nil;
+    // A row written between the resolution and the check under the lock is resolved again, three times at most.
+    for (int attempt = 1; ; attempt++) {
+        if (![self _resolveSaveConflicts: error handed: handed]) return NO;
+        [self _followChanges];
+        [_storeCoordinator lock];
+        // Looked for before any store is written: what the policy left unsettled fails the save.
+        conflicts = [self _saveConflicts: error];
+        if (attempt == 3 || !writtenSince(conflicts, handed))
+            break;
+        [_storeCoordinator unlock];
+    }
+    NSDictionary *changes = nil;
     BOOL success = YES;
-    [_storeCoordinator lock];
     @try {
-        // An update of an object whose row is gone is a conflict, as SQLite finds by itself; the overwrite policy writes
-        // the object again. Looked for before any store is written.
+        NSMutableSet *inserted = [NSMutableSet setWithSet:_insertedObjects];
+        [inserted minusSet:_deletedObjects];
+        if (![self obtainPermanentIDsForObjects:[inserted allObjects] error:error]) return NO;
+        NSSet *referrers = [self _referrersOfDeletedObjects];
+        // as on macOS 26.7.3, nobody hears of an object that was inserted and deleted again
+        NSMutableSet *deleted = [NSMutableSet setWithSet:_deletedObjects];
+        [deleted minusSet:_insertedObjects];
+        changes = _DarlingChangeNotificationInfo(inserted, _updatedObjects, deleted, nil);
+        if (conflicts == nil)
+            success = NO;
+        else if ([conflicts count] > 0) {
+            if (error != NULL)
+                *error = _DarlingMergeError(NSManagedObjectMergeError, conflicts);
+            success = NO;
+        }
+        // settled conflicts with a lost object leave it to be written again
         NSMutableSet *rewritten = [NSMutableSet set];
         for (NSManagedObject *object in _updatedObjects) {
             NSAtomicStore *store = (NSAtomicStore *) [[object objectID] persistentStore];
-            if ([store isKindOfClass:[NSSQLitePersistentStore class]] || [inserted containsObject:object]
-                    || [_deletedObjects containsObject:object])
-                continue;
-            NSAtomicStoreCacheNode *node = [store cacheNodeForObjectID:[object objectID]];
-            // a removed node can still be found by its ID, but is no longer one of the store's
-            if (node != nil && [[store cacheNodes] containsObject:node])
-                continue;
-            if ([_mergePolicy isMemberOfClass:[NSMergePolicy class]] && [(NSMergePolicy *) _mergePolicy mergeType] == NSOverwriteMergePolicyType)
+
+            if ([store isKindOfClass:[NSAtomicStore class]] && ![inserted containsObject:object]
+                    && ![_deletedObjects containsObject:object] && [store _versionForObjectID:[object objectID]] == 0)
                 [rewritten addObject:object];
-            else {
-                if (error != NULL)
-                    *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSPersistentStoreSaveError userInfo:nil];
-                success = NO;
-            }
         }
         // what the atomic stores had of the objects written, to put back if the save fails, and the stores that wrote
         NSMutableArray *journal = [NSMutableArray array], *written = [NSMutableArray array];
@@ -2420,7 +3082,10 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
             // an atomic store keeps what it has of an object until that is written again
             if (![store isKindOfClass:[NSSQLitePersistentStore class]])
                 for (NSManagedObject *object in referrers)
-                    if ([[object objectID] persistentStore] == store && ![inserted containsObject:object]) [storeUpdated addObject:object];
+                    if ([[object objectID] persistentStore] == store && ![inserted containsObject:object]) {
+                        [object _setUnused: NO]; // it is written: no fault any more
+                        [storeUpdated addObject:object];
+                    }
             for (NSManagedObject *object in rewritten)
                 if ([[object objectID] persistentStore] == store) {
                     [storeUpdated removeObject:object];
@@ -2429,7 +3094,8 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
             if (![storeInserted count] && ![storeUpdated count] && ![storeDeleted count]) continue;
             if ([store isKindOfClass:[NSSQLitePersistentStore class]]) {
                 success = [(NSSQLitePersistentStore *)store _commitInserted:storeInserted updated:storeUpdated deleted:storeDeleted error:error];
-            } else {
+            } else @synchronized(store) {
+                // readers on other queues wait while the nodes change
                 NSMutableSet *touched = [NSMutableSet setWithSet:storeInserted];
                 [touched unionSet:storeUpdated];
                 [touched unionSet:storeDeleted];
@@ -2459,7 +3125,9 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
         }
         if (!success) {
             for (NSArray *entry in [journal reverseObjectEnumerator])
-                [[entry objectAtIndex:0] _restoreState:[entry objectAtIndex:2] ofObjectID:[entry objectAtIndex:1]];
+                @synchronized([entry objectAtIndex:0]) {
+                    [[entry objectAtIndex:0] _restoreState:[entry objectAtIndex:2] ofObjectID:[entry objectAtIndex:1]];
+                }
             // a store that wrote before another one refused writes what it had again
             for (NSAtomicStore *store in written)
                 [store save:NULL];
@@ -2477,6 +3145,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
                     [object removeObserver: self forKeyPath: key];
                 NSMapRemove(_objectIdToObject, [object objectID]);
                 [_registeredObjects removeObject:object];
+                if ([object _isRowFoundGone]) [object _detach];
             }
             [_state->deletedByMerge minusSet:_deletedObjects];
             [_insertedObjects removeAllObjects]; [_updatedObjects removeAllObjects]; [_deletedObjects removeAllObjects];
@@ -2484,6 +3153,7 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
         }
     } @finally { [_storeCoordinator unlock]; }
     if (!success) return NO;
+    [self _sendDidSave:changes];
     [[NSNotificationCenter defaultCenter] postNotificationName:NSManagedObjectContextDidSaveNotification object:self userInfo:changes];
     return YES;
 }
