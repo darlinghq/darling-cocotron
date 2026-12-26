@@ -133,9 +133,12 @@ static CGFloat backingScaleFactor(NSView *view);
 - (void) _removeLayerBackedViewsFromTree;
 - (void) _layerBackSubviewsOverLayerBackedSiblings;
 - (void) _didChangeHiddenStateOfSubview: (NSView *) subview;
+- (void) _installSafeAreaGuide: (NSLayoutGuide *) guide;
 - (BOOL) _updateSafeAreaConstants;
 - (void) _updateSafeAreaConstantsBelow;
 @end
+
+static void invalidateTransform(NSView *self);
 
 @implementation _NSDisplayLinkTarget
 - (instancetype)initWithOwner:(id)owner target:(id)target selector:(SEL)selector {
@@ -518,6 +521,14 @@ typedef struct __VFlags {
         }
         if (archivedConstraints != nil)
             [coder encodeObject: archivedConstraints forKey: @"NSViewConstraints"];
+        // The window adds its content layout guide again by itself.
+        NSMutableArray *archivedGuides = [NSMutableArray array];
+        for (NSLayoutGuide *guide in [self layoutGuides]) {
+            if (![[guide identifier] isEqual: @"NSWindowContentLayoutGuide"])
+                [archivedGuides addObject: guide];
+        }
+        if ([archivedGuides count] != 0)
+            [coder encodeObject: archivedGuides forKey: @"NSViewLayoutGuides"];
         NSSize hugging = NSMakeSize([self contentHuggingPriorityForOrientation: NSLayoutConstraintOrientationHorizontal],
                                     [self contentHuggingPriorityForOrientation: NSLayoutConstraintOrientationVertical]);
         if (hugging.width != [self _defaultContentHuggingPriorityForOrientation: NSLayoutConstraintOrientationHorizontal] ||
@@ -559,8 +570,15 @@ typedef struct __VFlags {
     // The layout guides a nib archives under a view (NSViewLayoutGuides, as macOS 26.1 archives them) belong to it.
     // A guide left without an owning view still takes part in the constraints that name it, and the layout raises.
     // Test: tests/appkit-nib-view-layout-guides.m
-    for (NSLayoutGuide *guide in [coder decodeObjectForKey: @"NSViewLayoutGuides"])
-        [self addLayoutGuide: guide];
+    // macOS 26.7.3 adopts an archived guide with this identifier as the safe area guide (and raises for an unlocked one,
+    // which is adopted here). The archive stores none of its constraints. Test: tests/appkit-nib-safe-area-guide.m
+    for (NSLayoutGuide *guide in [coder decodeObjectForKey: @"NSViewLayoutGuides"]) {
+        if (NS_EXTRA(NSView, self)->_safeAreaGuide == nil &&
+            [[guide identifier] isEqual: @"NSViewSafeAreaLayoutGuide"])
+            [self _installSafeAreaGuide: guide];
+        else
+            [self addLayoutGuide: guide];
+    }
 
     // The items of the constraints are this view and its subviews, which are decoded by now, and the
     // views a stack view detached while it was decoded. A detached view is not in the view hierarchy,
@@ -694,6 +712,8 @@ static id viewOfLayoutItem(id item) {
 
         _window = [keyed decodeObjectForKey: @"NSWindow"];
         _superview = [keyed decodeObjectForKey: @"NSSuperview"];
+        // -_setSuperview: will not see a change, and a safe area guide may have cached transforms of a partial chain.
+        invalidateTransform(self);
         [self setNextKeyView: [keyed decodeObjectForKey: @"NSNextKeyView"]];
 
         if ([keyed containsValueForKey: @"NSViewShadow"])
@@ -5256,17 +5276,31 @@ static NSRect scaleRect(NSRect rect, CGFloat scale) {
                       rect.size.width * scale, rect.size.height * scale);
 }
 
+// QUIRK: the backing store's y axis always points up, so between a flipped view
+// and its backing y changes sign, both ways, and a view returns every converted
+// rectangle (hence also size) with a non-negative width and height, which
+// NSWindow does not. Not documented; observed on macOS 10.14.4 and 26.7.3.
+// Test: appkit_view_backing_flipped
+NSRect _NSViewBackingRect(NSView *view, NSRect rect) {
+    rect.origin.x = MIN(rect.origin.x, rect.origin.x + rect.size.width);
+    rect.origin.y = MIN(rect.origin.y, rect.origin.y + rect.size.height);
+    rect.size.width = fabs(rect.size.width);
+    rect.size.height = fabs(rect.size.height);
+    if ([view isFlipped]) rect.origin.y = -(rect.origin.y + rect.size.height);
+    return rect;
+}
+
 static CGFloat backingScaleFactor(NSView *view) {
     NSWindow *window = [view window];
     return window != nil ? [window backingScaleFactor] : 1.0;
 }
 
 - (NSRect) convertRectToBacking: (NSRect) rect {
-    return scaleRect(rect, backingScaleFactor(self));
+    return _NSViewBackingRect(self, scaleRect(rect, backingScaleFactor(self)));
 }
 
 - (NSRect) convertRectFromBacking: (NSRect) rect {
-    return scaleRect(rect, 1.0 / backingScaleFactor(self));
+    return _NSViewBackingRect(self, scaleRect(rect, 1.0 / backingScaleFactor(self)));
 }
 
 - (NSPoint) convertPointToBacking: (NSPoint) point {
@@ -5792,24 +5826,28 @@ static CGFloat inheritedSafeAreaInset(CGFloat parentInset, CGFloat distanceInsid
     return guide == NS_EXTRA(NSView, self)->_safeAreaGuide;
 }
 
+- (void) _installSafeAreaGuide: (NSLayoutGuide *) guide {
+    NS_EXTRA(NSView, self)->_safeAreaGuide = [guide retain];
+    [self addLayoutGuide: guide];
+    noteSafeAreaGuideInSubtree(self);
+    if (DarlingLayoutCanConstrain(guide, self)) {
+        NSEdgeInsets insets = [self safeAreaInsets];
+        NS_EXTRA(NSView, self)->_safeAreaConstraints = [[NSArray alloc] initWithObjects:
+            [[guide leftAnchor] constraintEqualToAnchor: [self leftAnchor] constant: insets.left],
+            [[guide topAnchor] constraintEqualToAnchor: [self topAnchor] constant: insets.top],
+            [[self rightAnchor] constraintEqualToAnchor: [guide rightAnchor] constant: insets.right],
+            [[self bottomAnchor] constraintEqualToAnchor: [guide bottomAnchor] constant: insets.bottom],
+            nil];
+        [NSLayoutConstraint activateConstraints: NS_EXTRA(NSView, self)->_safeAreaConstraints];
+    }
+}
+
 - (NSLayoutGuide *) safeAreaLayoutGuide {
     NSLayoutGuide *guide = NS_EXTRA(NSView, self)->_safeAreaGuide;
     if (guide == nil) {
-        guide = [[NSLayoutGuide alloc] init];
+        guide = [[[NSLayoutGuide alloc] init] autorelease];
         [guide setIdentifier: @"NSViewSafeAreaLayoutGuide"];
-        NS_EXTRA(NSView, self)->_safeAreaGuide = guide;
-        [self addLayoutGuide: guide];
-        noteSafeAreaGuideInSubtree(self);
-        if (DarlingLayoutCanConstrain(guide, self)) {
-            NSEdgeInsets insets = [self safeAreaInsets];
-            NS_EXTRA(NSView, self)->_safeAreaConstraints = [[NSArray alloc] initWithObjects:
-                [[guide leftAnchor] constraintEqualToAnchor: [self leftAnchor] constant: insets.left],
-                [[guide topAnchor] constraintEqualToAnchor: [self topAnchor] constant: insets.top],
-                [[self rightAnchor] constraintEqualToAnchor: [guide rightAnchor] constant: insets.right],
-                [[self bottomAnchor] constraintEqualToAnchor: [guide bottomAnchor] constant: insets.bottom],
-                nil];
-            [NSLayoutConstraint activateConstraints: NS_EXTRA(NSView, self)->_safeAreaConstraints];
-        }
+        [self _installSafeAreaGuide: guide];
     }
     // Without constraints no layout places the guide; its frame is relative to the view's origin.
     if (NS_EXTRA(NSView, self)->_safeAreaConstraints == nil) {

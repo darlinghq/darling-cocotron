@@ -24,8 +24,8 @@ enum {
     EventMiniaturized = 12,
     EventDeminiaturized = 13,
     EventFullscreenChanged = 14,
-    EventParentLost = 21,
-    EventFullscreenSettled = 22,
+    EventParentLost = 22,
+    EventFullscreenSettled = 23,
 };
 typedef struct {
     int width, height, popupX, popupY;
@@ -197,8 +197,8 @@ int main(int argc, char **argv) {
         ids = orderedIDs();
         CHECK([ids count] == 3 && indexOf(ids, d) == NSNotFound, "a window that is not held back any more is not");
 
-        // The order follows the activation and the requests to come to the front. The compositor decides how its windows
-        // stack, so ordering behind a window, or relative to one, cannot be asked for.
+        // The order follows the activation and the requests to come to the front or next to another window. The compositor
+        // decides how its toplevels stack, so ordering behind all windows cannot be asked for.
         [a orderToplevelAbove:nil];
         ids = orderedIDs();
         CHECK(indexOf(ids, a) == 0, "a window ordered to the front is the first");
@@ -206,7 +206,9 @@ int main(int argc, char **argv) {
         ids = orderedIDs();
         CHECK(indexOf(ids, b) == 0 && indexOf(ids, a) == 1, "the window ordered to the front last comes first");
         CHECK([c orderToplevelBelow:nil] != kCGErrorSuccess, "ordering to the back cannot be asked for");
-        CHECK([c orderToplevelAbove:a] != kCGErrorSuccess, "ordering relative to another window cannot be asked for");
+        CHECK([c orderToplevelAbove:a] == kCGErrorSuccess, "a window is ordered in front of another one");
+        ids = orderedIDs();
+        CHECK(indexOf(ids, c) < indexOf(ids, a), "it then comes before that one");
         CHECK([c setToplevelLevel:3] == kCGErrorSuccess && [c setToplevelStacksByLevel:YES] == kCGErrorSuccess,
               "the level is taken");
         CHECK([listedIDs() isEqualToArray:orderedIDs()] ||

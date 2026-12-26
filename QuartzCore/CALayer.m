@@ -2308,15 +2308,18 @@ static CFTimeInterval layerTimeFromAbsolute(CALayer *layer, CFTimeInterval time)
     [self _setContext: nil];
 }
 
+// macOS 26.7.3 calls -setNeedsDisplayInRect: with CGRectInfinite here and never the other way round (black box).
+// Qt's Metal layer overrides both methods in the same direction, so the reverse never returns.
+// Test: tests/quartzcore-layer-setneedsdisplay-dispatch.m
 - (void) setNeedsDisplay {
+    [self setNeedsDisplayInRect: CGRectInfinite];
+}
+
+- (void) setNeedsDisplayInRect: (CGRect) rect {
     NS_EXTRA(CALayer, self)->_needsDisplay = YES;
     // Get a frame rendered: the context's timer renders, presents, and stops
     // again once no animations are running.
     [self _startContextTimer];
-}
-
-- (void) setNeedsDisplayInRect: (CGRect) rect {
-    [self setNeedsDisplay];
 }
 
 static inline void updateHasAnimationsLocked(CALayer *self) {

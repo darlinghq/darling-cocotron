@@ -212,6 +212,7 @@ struct _NSManagedObjectState {
     NSMutableSet *accessedRelationships;   // and these have been read again since
     BOOL asking;                           // the context is being asked about the missing row
     BOOL rowFoundGone;                     // emptied: no fetch lists it unless its store does
+    NSMutableSet *unfiredSets;             // to-many keys whose set was given out but not used
 };
 
 @implementation NSManagedObject
@@ -339,6 +340,7 @@ struct _NSManagedObjectState {
     [_state->primitiveBefore release];
     [_state->droppedReferences release];
     [_state->accessedRelationships release];
+    [_state->unfiredSets release];
     [self _dropEventValues];
     [_committedValues release];
     free(_state);
@@ -390,9 +392,42 @@ struct _NSManagedObjectState {
     return _isFault;
 }
 
+// As on macOS 26.7.3: a fault answers YES for any key but a prefetched to-many, and a to-one stays a fault until its
+// destination is used.
 - (BOOL) hasFaultForRelationshipNamed: (NSString *) key {
-    NSUnimplementedMethod();
-    return NO;
+    if (key != nil && _isFault
+            && !([[self _relationshipNamed: key] isToMany] && [_state->accessedRelationships containsObject: key]
+                 && ![_state->unfiredSets containsObject: key]))
+        return YES;
+    NSPropertyDescription *property = key != nil ? [[self entity] _propertyNamed: key] : nil;
+
+    if (property == nil) {
+        [self valueForUndefinedKey: key];
+        return NO;
+    }
+    NSRelationshipDescription *relationship = [self _relationshipNamed: key];
+
+    if (relationship == nil)
+        return NO;
+    if ([[self _unreadRelationships] containsObject: key])
+        return YES;
+    if ([relationship isToMany])
+        return [_state->unfiredSets containsObject: key];
+
+    NSManagedObjectID *objectID = [self _primitiveIDsForKey: key];
+
+    if (objectID == nil)
+        return NO;
+    NSManagedObject *destination = [_context objectRegisteredForID: objectID];
+
+    return _context != nil && (destination == nil || [destination isFault]);
+}
+
+- (id) _usedIDsForKey: (NSString *) key {
+    id ids = [self _primitiveIDsForKey: key];
+
+    [_state->unfiredSets removeObject: key];
+    return ids;
 }
 
 - (void) awakeFromFetch {
@@ -708,6 +743,10 @@ static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *
 
 - (void) _setUnused: (BOOL) unused {
     _isFault = unused;
+    if (unused) { // its relationships are faults again
+        [_state->accessedRelationships removeAllObjects];
+        _state->asCreated = YES;
+    }
 }
 
 // The store of the ID while the coordinator has it. Found by address first, as a removed store may be freed.
@@ -839,6 +878,7 @@ static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *
     [_committedValues release];
     _committedValues = [[NSDictionary alloc] init];
     _state->asCreated = NO;
+    [_state->accessedRelationships removeAllObjects];
     _context = nil;
     _isInserted = _isUpdated = _isDeleted = NO;
     _isFault = YES;
@@ -1032,7 +1072,9 @@ static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *
             if ([relationship isToMany])
                 result = [[[NSManagedObjectSet alloc]
                         initWithManagedObjectContext: _context
-                                                 set: result] autorelease];
+                                                 set: result
+                                             unfired: _state->unfiredSets
+                                                 key: propertyName] autorelease];
             else
                 result = [_context objectWithID: result];
         }
@@ -1305,6 +1347,11 @@ static NSSet *relatedIDs(id value) {
     if (_state->accessedRelationships == nil)
         _state->accessedRelationships = [[NSMutableSet alloc] init];
     [_state->accessedRelationships addObject: key];
+    if ([[self _relationshipNamed: key] isToMany]) {
+        if (_state->unfiredSets == nil)
+            _state->unfiredSets = [[NSMutableSet alloc] init];
+        [_state->unfiredSets addObject: key]; // reading the IDs is no use of the set
+    }
     NSManagedObjectContext *parent = [_context parentContext];
     id value = nil;
 
@@ -1401,6 +1448,7 @@ static NSSet *relatedIDs(id value) {
             old = [NSSet set];
         [values setObject: old ?: [NSNull null] forKey: key];
     }
+    [_state->unfiredSets removeObject: key];
     [_changedValues setObject:(value ?: [NSNull null]) forKey:key];
 }
 
