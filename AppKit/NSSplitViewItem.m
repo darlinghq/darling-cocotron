@@ -169,7 +169,8 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
 }
 
 // Recorded on macOS 26.7.3 (https://github.com/cristim/darling/actions/runs/51998759136): there are 9 points above and
-// below each bar, also one of height 0, and both lists run from top to bottom. What the points come from is not known.
+// below each bar of height 0, 9 above a top bar of 40 too, and both lists run from top to bottom. GUESS: 9 below a
+// taller bar, and around a taller bottom bar, inferred from these. What the points come from is not known.
 static const CGFloat accessoryMargin = 9;
 
 // The top accessories stack down from the top edge and the bottom ones end at the bottom edge. macOS keeps the item's

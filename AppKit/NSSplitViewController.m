@@ -322,12 +322,21 @@ static const char applyingLimitsKey;
 - (void) insertChildViewController: (NSViewController *) child
                            atIndex: (NSInteger) index
 {
+    // As the view controller of a split view item with accessories, this controller has those as children too, after
+    // its own items.
+    if (index > (NSInteger) [_splitViewItems count] && index <= (NSInteger) [[self childViewControllers] count])
+        index = [_splitViewItems count];
     [self insertSplitViewItem:
                   [NSSplitViewItem splitViewItemWithViewController: child]
                       atIndex: index];
 }
 
 - (void) removeChildViewControllerAtIndex: (NSInteger) index {
+    // An accessory removes itself from its split view item.
+    if (index >= (NSInteger) [_splitViewItems count] && index < (NSInteger) [[self childViewControllers] count]) {
+        [[[self childViewControllers] objectAtIndex: index] removeFromParentViewController];
+        return;
+    }
     [self removeSplitViewItem: [_splitViewItems objectAtIndex: index]];
 }
 

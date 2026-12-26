@@ -95,6 +95,7 @@
     [(NSSplitViewItemHostView *) _containerView setAccessory: nil];
     [(NSSplitViewItemHostView *) _containerView hostView: nil];
     [view setTranslatesAutoresizingMaskIntoConstraints: _viewTranslatedMask];
+    // Darling's own: on macOS 26.7.3 the view did not have its old height right after the removal (run 51998759136).
     [view setFrameSize: _viewSize];
     [_containerView removeFromSuperview];
     [_containerView release];

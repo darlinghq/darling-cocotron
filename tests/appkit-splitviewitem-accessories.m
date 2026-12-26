@@ -106,7 +106,12 @@ static void recorded(void) {
     [f settle];
     CHECK([f view: bar.view isAt: 391 height: 0]);
 
-    // Content added later, then a changed constant.
+    // Content added later, then a changed constant, in a bar that starts empty.
+    f = [[Fixture alloc] init];
+    bar = frameBar(0);
+    [f.item addTopAlignedAccessoryViewController: bar];
+    [f settle];
+    CHECK([f view: bar.view isAt: 391 height: 0]);
     NSLayoutConstraint *height = fill(bar.view, 20);
     [f settle];
     CHECK([f view: bar.view isAt: 371 height: 20]);
@@ -245,7 +250,32 @@ static void darlingOnly(void) {
     [outer addTopAlignedAccessoryViewController: nested];
     CHECK(nested.parentViewController == inner);
     CHECK(inner.splitViewItems.count == 0);
-    [outer removeTopAlignedAccessoryViewControllerAtIndex: 0];
+
+    // Its children are its items and then the bar: adding one more item, and removing the bar as a child.
+    NSViewController *(^controller)(void) = ^{
+        NSViewController *made = [[NSViewController alloc] init];
+        made.view = [[NSView alloc] initWithFrame: NSMakeRect(0, 0, 100, 100)];
+        return made;
+    };
+    NSViewController *first = controller(), *second = controller();
+    [inner addChildViewController: first];
+    [inner addChildViewController: second];
+    CHECK(inner.splitViewItems.count == 2);
+    CHECK(([inner.childViewControllers isEqual: @[first, second, nested]]));
+    CHECK(([outer.topAlignedAccessoryViewControllers isEqual: @[nested]]));
+    [inner removeChildViewControllerAtIndex: 2];
+    CHECK(inner.splitViewItems.count == 2);
+    CHECK(outer.topAlignedAccessoryViewControllers.count == 0);
+    CHECK(nested.parentViewController == nil);
+
+    // Replacing the children takes the bar along.
+    [outer addTopAlignedAccessoryViewController: nested];
+    NSViewController *third = controller();
+    inner.childViewControllers = @[third];
+    CHECK(inner.splitViewItems.count == 1);
+    CHECK(inner.splitViewItems.firstObject.viewController == third);
+    CHECK(([inner.childViewControllers isEqual: @[third]]));
+    CHECK(outer.topAlignedAccessoryViewControllers.count == 0);
     CHECK(nested.parentViewController == nil);
 }
 
