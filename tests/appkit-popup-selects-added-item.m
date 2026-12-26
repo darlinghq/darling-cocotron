@@ -18,6 +18,23 @@ static BOOL selected(NSPopUpButtonCell *cell, NSInteger index, NSString *title) 
            [[cell title] isEqualToString: title];
 }
 
+#define UID(n) @"<dict><key>CF$UID</key><integer>" #n @"</integer></dict>"
+#define CLASS(name) @"<dict><key>$classname</key><string>" name @"</string><key>$classes</key><array><string>" name \
+        @"</string><string>NSObject</string></array></dict>"
+
+// A keyed archive of a pop-up button cell with an empty menu, as a nib holds it (NSPopUpButtonCell cannot be encoded here)
+static NSString *const emptyCellArchive =
+    @"<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict>"
+    @"<key>$archiver</key><string>NSKeyedArchiver</string><key>$version</key><integer>100000</integer>"
+    @"<key>$top</key><dict><key>root</key>" UID(1) @"</dict><key>$objects</key><array><string>$null</string>"
+    @"<dict><key>$class</key>" UID(2) @"<key>NSMenu</key>" UID(3) @"<key>NSUsesItemFromMenu</key><true/><key>NSAltersState</key><true/></dict>"
+    CLASS(@"NSPopUpButtonCell")
+    @"<dict><key>$class</key>" UID(4) @"<key>NSMenuItems</key>" UID(5) @"</dict>"
+    CLASS(@"NSMenu")
+    @"<dict><key>$class</key>" UID(6) @"<key>NS.objects</key><array/></dict>"
+    CLASS(@"NSMutableArray")
+    @"</array></dict></plist>";
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -33,10 +50,8 @@ int main(void) {
         [[cell menu] insertItemWithTitle: @"Z" action: NULL keyEquivalent: @"" atIndex: 0];
         CHECK(selected(cell, 1, @"A"), "the selection follows its item");
 
-        NSData *data = [NSKeyedArchiver archivedDataWithRootObject:
-                [[[NSPopUpButtonCell alloc] initTextCell: @"" pullsDown: NO] autorelease]];
-        cell = [NSKeyedUnarchiver unarchiveObjectWithData: data];
-        CHECK([cell indexOfSelectedItem] == -1, "a decoded cell without items");
+        cell = [NSKeyedUnarchiver unarchiveObjectWithData: [emptyCellArchive dataUsingEncoding: NSUTF8StringEncoding]];
+        CHECK([cell menu] != nil && [cell indexOfSelectedItem] == -1, "a decoded cell without items");
         add(cell, @"D");
         CHECK(selected(cell, 0, @"D"), "an item added to a decoded cell");
 
