@@ -1547,4 +1547,9 @@ static void X11WindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *ev
                                                  frame: frame] autorelease];
 }
 
+// The window of the window system, for -[NSWindow windowRef]
+- (CGSWindow *) cgsWindow {
+    return _cgsWindow;
+}
+
 @end

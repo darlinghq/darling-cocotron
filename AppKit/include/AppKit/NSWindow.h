@@ -393,6 +393,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         // The window-system session name of this window, used when a window is recreated
         // from saved state before its native window exists.
         NSString *_sessionToplevelName;
+        void *_windowRef; // the Carbon WindowRef of -windowRef, made when first asked for
         BOOL _restoringSessionToplevel;
         NSWindowTabbingMode _tabbingMode;
         NSWindowCollectionBehavior _collectionBehavior;

@@ -2432,4 +2432,9 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
                                                         NSEventTrackingRunLoopMode, nil]];
 }
 
+// The window of the window system, for -[NSWindow windowRef]
+- (CGSWindow *) cgsWindow {
+    return _cgsWindow;
+}
+
 @end

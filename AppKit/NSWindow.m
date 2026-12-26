@@ -81,6 +81,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #include <pthread.h>
 #import <AppKit/NSPrivateConstants.h>
 
+// The Window Manager of HIToolbox, for -windowRef
+extern void *_HIWindowCreateForeign(CGSWindowID wid, const Rect *content);
+extern void _HIWindowSetForeignContent(void *window, const Rect *content);
+extern void _HIWindowDisposeForeign(void *window);
+
 const NSNotificationName NSWindowDidBecomeKeyNotification =
         @"NSWindowDidBecomeKeyNotification";
 const NSNotificationName NSWindowDidResignKeyNotification =
@@ -176,6 +181,10 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
 
     return 0;
 }
+
+@interface CGWindow (cgsWindow)
+- (CGSWindow *) cgsWindow;
+@end
 
 @interface CGWindow (private)
 - (void) dirtyRect: (CGRect) rect;
@@ -1332,6 +1341,10 @@ static NSArray *onScreenWindowDescriptions(void) {
     [NS_EXTRA(NSWindow, self)->_trackingAreas release];
     [NS_EXTRA(NSWindow, self)->_mouseDownViews release];
     [_autosaveFrameName release];
+    if (NS_EXTRA(NSWindow, self)->_windowRef != NULL) {
+        _HIWindowDisposeForeign(NS_EXTRA(NSWindow, self)->_windowRef);
+        NS_EXTRA(NSWindow, self)->_windowRef = NULL;
+    }
     [_platformWindow invalidate];
     [_platformWindow release];
     _platformWindow = nil;
@@ -1444,9 +1457,33 @@ static NSArray *onScreenWindowDescriptions(void) {
     ];
 }
 
+// The content rectangle as the Window Manager counts it: global coordinates with the origin at the top left of the
+// main screen
+- (Rect) _carbonContentRect {
+    NSRect content = [self contentRectForFrameRect: _frame];
+    NSArray *screens = [NSScreen screens];
+    CGFloat top = [screens count] > 0 ? NSMaxY([[screens objectAtIndex: 0] frame]) : 0;
+    Rect rect = {(short) (top - NSMaxY(content)), (short) NSMinX(content),
+                 (short) (top - NSMinY(content)), (short) NSMaxX(content)};
+    return rect;
+}
+
 - (void *) windowRef {
-    NSUnimplementedMethod();
-    return NULL;
+    Rect content = [self _carbonContentRect];
+
+    if (NS_EXTRA(NSWindow, self)->_windowRef == NULL) {
+        id platform = [self _platformWindow];
+        if (![platform respondsToSelector: @selector(cgsWindow)])
+            return NULL;
+        CGSWindow *window = [platform cgsWindow];
+        if (window == nil)
+            return NULL;
+        NS_EXTRA(NSWindow, self)->_windowRef =
+                _HIWindowCreateForeign(window.windowId, &content);
+    } else {
+        _HIWindowSetForeignContent(NS_EXTRA(NSWindow, self)->_windowRef, &content);
+    }
+    return NS_EXTRA(NSWindow, self)->_windowRef;
 }
 
 // Views are drawn on the main thread one after another whatever this says,
@@ -1881,6 +1918,8 @@ static NSArray *onScreenWindowDescriptions(void) {
 
     [_backgroundView setFrameSize: _frame.size];
     [_platformWindow setFrame: _frame];
+    if (NS_EXTRA(NSWindow, self)->_windowRef != NULL)
+        [self windowRef];
 
     if (didSize) {
         // The views were resized before the platform window, which places the native windows of root layers
@@ -6046,6 +6085,8 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
         [self saveFrameUsingName: _autosaveFrameName];
         [self postNotificationName: NSWindowDidMoveNotification];
     }
+    if (NS_EXTRA(NSWindow, self)->_windowRef != NULL)
+        [self windowRef];
 }
 
 - (void) platformWindowExitMove: (CGWindow *) window {
