@@ -72,6 +72,7 @@ int main(void) {
     CHECK(!makesPDF(0xfe, false));
     CHECK(!makesPDF(0, true));
     CHECK(makesPDF(0xff, false));
+    CHECK(makesPDF(-1, false)); // a wider mask than the documented bits
 
     CGColorSpaceRelease(rgb);
     CGColorSpaceRelease(gray);
