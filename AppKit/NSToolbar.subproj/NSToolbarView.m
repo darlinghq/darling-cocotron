@@ -73,6 +73,19 @@ static NSSplitView *sidebarSplitView(NSViewController *controller) {
     return nil;
 }
 
+// The first vertical split view below a view.
+static NSSplitView *verticalSplitView(NSView *view) {
+    if ([view isKindOfClass: [NSSplitView class]] && [(NSSplitView *) view isVertical])
+        return (NSSplitView *) view;
+    for (NSView *subview in [view subviews]) {
+        NSSplitView *splitView = verticalSplitView(subview);
+
+        if (splitView != nil)
+            return splitView;
+    }
+    return nil;
+}
+
 @interface NSToolbar (Private)
 - (NSArray *) _itemsWithIdentifiers: (NSArray *) identifiers;
 - (NSArray *) _allowedToolbarItems;
@@ -128,8 +141,12 @@ static NSSplitView *sidebarSplitView(NSViewController *controller) {
     NSSplitView *splitView = [item splitView];
 
     if (splitView == nil &&
-        [[item itemIdentifier] isEqualToString: NSToolbarSidebarTrackingSeparatorItemIdentifier])
+        [[item itemIdentifier] isEqualToString: NSToolbarSidebarTrackingSeparatorItemIdentifier]) {
         splitView = sidebarSplitView([[self window] contentViewController]);
+        // GUESS: without a sidebar item, the first vertical split view of the window is the one with the sidebar.
+        if (splitView == nil)
+            splitView = verticalSplitView([[self window] contentView]);
+    }
 
     NSInteger index = [item dividerIndex];
 
