@@ -167,6 +167,91 @@ static id transformedFromData(NSAttributeDescription *attribute, NSData *data) {
     return transformerRunsReversed(name) ? [transformer transformedValue:data] : [transformer reverseTransformedValue:data];
 }
 
+static const char *immutableURI(const char *path) {
+    NSString *file = [NSString stringWithUTF8String:path];
+    return [[[[NSURL fileURLWithPath:file] absoluteString] stringByAppendingString:@"?immutable=1"] UTF8String];
+}
+
+static const char *recoveryTemplate(void) {
+    return [[NSTemporaryDirectory() stringByAppendingPathComponent:@"coredata-recover-XXXXXX"] fileSystemRepresentation];
+}
+
+// The format name in the file at name (a path, or a URI). SQLITE_ERROR: a database, but no store of ours.
+static int readStoreFormat(const char *name, int flags) {
+    sqlite3 *database = NULL;
+    sqlite3_stmt *statement = NULL;
+    int status = sqlite3_open_v2(name, &database, flags | SQLITE_OPEN_FULLMUTEX, NULL);
+    if (status == SQLITE_OK) {
+        sqlite3_busy_timeout(database, 5000);
+        status = sqlite3_prepare_v2(database, "SELECT format FROM darling_metadata", -1, &statement, NULL);
+    }
+    if (status == SQLITE_OK) {
+        status = sqlite3_step(statement);
+        if (status == SQLITE_ROW) {
+            const char *format = (const char *)sqlite3_column_text(statement, 0);
+            status = format && strcmp(format, "DarlingCoreData") == 0 ? SQLITE_OK : SQLITE_ERROR;
+        } else if (status == SQLITE_DONE)
+            status = SQLITE_ERROR;
+    }
+    sqlite3_finalize(statement);
+    sqlite3_close(database);
+    return status;
+}
+
+static BOOL copyFile(const char *from, const char *to) {
+    int source = open(from, O_RDONLY);
+    int copy = source < 0 ? -1 : open(to, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    char buffer[65536];
+    ssize_t length = -1;
+    while (copy >= 0 && (length = read(source, buffer, sizeof(buffer))) > 0 && write(copy, buffer, length) == length)
+        ;
+    if (source >= 0)
+        close(source);
+    return copy >= 0 && close(copy) == 0 && length == 0;
+}
+
+// The format after SQLite has rolled the journal back into a private copy; the original is only read.
+static int recoveredStoreFormat(const char *path, const char *journal) {
+    char directory[PATH_MAX], copy[PATH_MAX], copiedJournal[PATH_MAX];
+    if (snprintf(directory, sizeof(directory), "%s", recoveryTemplate()) >= (int)sizeof(directory) || !mkdtemp(directory))
+        return SQLITE_CANTOPEN;
+    snprintf(copy, sizeof(copy), "%s/store", directory);
+    snprintf(copiedJournal, sizeof(copiedJournal), "%s/store-journal", directory);
+    // the journal first: if another process recovers meanwhile, applying it to the recovered file changes nothing
+    int status = copyFile(journal, copiedJournal) && copyFile(path, copy) && access(journal, F_OK) == 0
+        ? readStoreFormat(copy, SQLITE_OPEN_READWRITE) : SQLITE_CANTOPEN;
+    unlink(copy);
+    unlink(copiedJournal);
+    rmdir(directory);
+    return status;
+}
+
+// SQLITE_OK for a store of ours, the only file that may be opened read-write: another program's journal or log would be
+// applied to it on open or close. SQLITE_ERROR only when the file is surely not ours; apps delete a store for that.
+static int storeFormatStatus(const char *fileSystemPath) {
+    // SQLite names the journal and log after the file a link points to
+    char resolved[PATH_MAX], journal[PATH_MAX], log[PATH_MAX];
+    const char *path = realpath(fileSystemPath, resolved) ? resolved : fileSystemPath;
+    snprintf(journal, sizeof(journal), "%s-journal", path);
+    snprintf(log, sizeof(log), "%s-wal", path);
+    BOOL journaled = access(journal, F_OK) == 0;
+    // without either the file is the whole database, and reading it as immutable leaves no -wal or -shm behind
+    if (!journaled && access(log, F_OK) != 0)
+        return readStoreFormat(immutableURI(path), SQLITE_OPEN_READONLY | SQLITE_OPEN_URI);
+    struct stat file;
+    // a store another process is only now creating
+    if (journaled && stat(path, &file) == 0 && file.st_size == 0)
+        return SQLITE_BUSY;
+    int status = readStoreFormat(path, SQLITE_OPEN_READONLY);
+    if (status == SQLITE_OK || status == SQLITE_ERROR)
+        return status;
+    // a hot journal or a lock stops an ordinary look; the file by itself may still name its owner
+    if (readStoreFormat(immutableURI(path), SQLITE_OPEN_READONLY | SQLITE_OPEN_URI) == SQLITE_OK)
+        return SQLITE_OK;
+    // half written by an interrupted commit: only the recovered state tells
+    return journaled && status == SQLITE_READONLY ? recoveredStoreFormat(path, journal) : status;
+}
+
 @interface NSPropertyDescription (DarlingOptionalDefault)
 - (BOOL) _optionalWasSet;
 @end
@@ -178,7 +263,8 @@ static id transformedFromData(NSAttributeDescription *attribute, NSData *data) {
     sqlite3_stmt *statement = NULL;
     NSDictionary *metadata = nil;
     NSString *uuid = nil;
-    if ([url isFileURL] && sqlite3_open_v2([[url path] fileSystemRepresentation], &database, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, NULL) == SQLITE_OK &&
+    if ([url isFileURL] && storeFormatStatus([[url path] fileSystemRepresentation]) == SQLITE_OK &&
+        sqlite3_open_v2([[url path] fileSystemRepresentation], &database, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, NULL) == SQLITE_OK &&
         sqlite3_prepare_v2(database, "SELECT format,version,uuid FROM darling_metadata", -1, &statement, NULL) == SQLITE_OK && sqlite3_step(statement) == SQLITE_ROW &&
         [columnString(statement, 0) isEqual:@"DarlingCoreData"] && sqlite3_column_int(statement, 1) == 1 && [columnString(statement, 2) length])
         uuid = columnString(statement, 2);
@@ -193,6 +279,8 @@ static id transformedFromData(NSAttributeDescription *attribute, NSData *data) {
 + (BOOL)setMetadata:(NSDictionary *)metadata forPersistentStoreWithURL:(NSURL *)url error:(NSError **)error {
     sqlite3 *database = NULL;
     sqlite3_stmt *statement = NULL;
+    if ([url isFileURL] && storeFormatStatus([[url path] fileSystemRepresentation]) != SQLITE_OK)
+        return storeError(error, NSPersistentStoreOperationError);
     BOOL success = [url isFileURL] && sqlite3_open_v2([[url path] fileSystemRepresentation], &database, SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, NULL) == SQLITE_OK &&
         sqlite3_busy_timeout(database, 5000) == SQLITE_OK &&
         sqlite3_exec(database, "BEGIN IMMEDIATE", NULL, NULL, NULL) == SQLITE_OK &&
@@ -671,20 +759,16 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
         return NO;
     }
     if (exists && !S_ISREG(metadata.st_mode)) return storeError(error, NSPersistentStoreOpenError);
+    if (exists) {
+        int status = storeFormatStatus([path fileSystemRepresentation]);
+        if (status != SQLITE_OK)
+            return storeError(error, status == SQLITE_ERROR ? NSPersistentStoreIncompatibleSchemaError : NSPersistentStoreOpenError);
+    }
     int flags = (_isReadOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE) | SQLITE_OPEN_FULLMUTEX;
     if (sqlite3_open_v2([path fileSystemRepresentation], &_database, flags, NULL) != SQLITE_OK) return storeError(error, NSPersistentStoreOpenError);
     if (![self _execute:"PRAGMA foreign_keys=ON"]) return storeError(error, NSPersistentStoreOpenError);
     [_lastNumbers release];
     _lastNumbers = [[NSMutableDictionary alloc] init];
-    if (exists && !_isReadOnly && ![self _execute:"CREATE TABLE IF NOT EXISTS darling_counters(entity TEXT PRIMARY KEY,last INTEGER NOT NULL)"])
-        return storeError(error, NSPersistentStoreOpenError);
-    // Numbers of deleted objects are not handed out again, so the highest number ever used is kept.
-    sqlite3_stmt *counters = exists ? [self _prepare:"SELECT entity,last FROM darling_counters"] : NULL;
-    while (counters && sqlite3_step(counters) == SQLITE_ROW) {
-        NSString *entityName = columnString(counters, 0);
-        if (entityName) [_lastNumbers setObject:[NSNumber numberWithLongLong:sqlite3_column_int64(counters, 1)] forKey:entityName];
-    }
-    sqlite3_finalize(counters);
     if (!exists) {
         if (![self _execute:"BEGIN IMMEDIATE"] ||
             ![self _execute:"CREATE TABLE darling_metadata(format TEXT NOT NULL,version INTEGER NOT NULL,uuid TEXT NOT NULL,model BLOB NOT NULL,revision INTEGER NOT NULL); CREATE TABLE darling_objects(identifier TEXT PRIMARY KEY,entity TEXT NOT NULL,revision INTEGER NOT NULL); CREATE TABLE darling_values(object TEXT NOT NULL REFERENCES darling_objects(identifier) ON DELETE CASCADE,key TEXT NOT NULL,kind INTEGER NOT NULL,integer_value INTEGER,real_value REAL,bytes_value BLOB,PRIMARY KEY(object,key)); CREATE TABLE darling_edges(source TEXT NOT NULL REFERENCES darling_objects(identifier) ON DELETE CASCADE,key TEXT NOT NULL,target TEXT NOT NULL REFERENCES darling_objects(identifier) ON DELETE CASCADE,PRIMARY KEY(source,key,target)); CREATE TABLE darling_counters(entity TEXT PRIMARY KEY,last INTEGER NOT NULL)"]) {
@@ -707,7 +791,9 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
         if (!nodes || ![self _execute:"COMMIT"]) { [self _execute:"ROLLBACK"]; return storeError(error, NSPersistentStoreOpenError); }
     }
     sqlite3_stmt *statement = [self _prepare:"SELECT format,version,uuid,model,revision FROM darling_metadata"];
-    if (!statement) return storeError(error, NSPersistentStoreIncompatibleSchemaError);
+    // a file that is no database at all cannot be opened
+    if (!statement) return storeError(error, sqlite3_errcode(_database) == SQLITE_ERROR
+                                                     ? NSPersistentStoreIncompatibleSchemaError : NSPersistentStoreOpenError);
     BOOL valid = sqlite3_step(statement) == SQLITE_ROW && [columnString(statement, 0) isEqual:@"DarlingCoreData"] && sqlite3_column_int(statement, 1) == 1;
     NSString *uuid = valid ? [[columnString(statement, 2) copy] autorelease] : nil;
     NSData *description = valid ? [NSData dataWithBytes:sqlite3_column_blob(statement, 3) length:sqlite3_column_bytes(statement, 3)] : nil;
@@ -715,6 +801,16 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
     valid = valid && [uuid length] && ([description isEqual:_modelDescription] || [description isEqual:_oldModelDescription]) && sqlite3_step(statement) == SQLITE_DONE;
     sqlite3_finalize(statement);
     if (!valid) return storeError(error, NSPersistentStoreIncompatibleSchemaError);
+    // only now is the file known to be a store of this model, and may be written
+    if (!_isReadOnly && ![self _execute:"CREATE TABLE IF NOT EXISTS darling_counters(entity TEXT PRIMARY KEY,last INTEGER NOT NULL)"])
+        return storeError(error, NSPersistentStoreOpenError);
+    // Numbers of deleted objects are not handed out again, so the highest number ever used is kept.
+    sqlite3_stmt *counters = [self _prepare:"SELECT entity,last FROM darling_counters"];
+    while (counters && sqlite3_step(counters) == SQLITE_ROW) {
+        NSString *entityName = columnString(counters, 0);
+        if (entityName) [_lastNumbers setObject:[NSNumber numberWithLongLong:sqlite3_column_int64(counters, 1)] forKey:entityName];
+    }
+    sqlite3_finalize(counters);
     [self setIdentifier:uuid];
     [self setMetadata:storeMetadata(_database, uuid)];
     return [self _readCache:error];
@@ -722,18 +818,27 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
 
 - newReferenceObjectForManagedObject:(NSManagedObject *)object {
     NSString *name = [[object entity] name];
-    long long next = [[_lastNumbers objectForKey:name] longLongValue] + 1;
-    NSNumber *number = [NSNumber numberWithLongLong:next];
-    [_lastNumbers setObject:number forKey:name];
-    return [number retain];
+    // a commit of another queue reads the counters
+    @synchronized(self) {
+        long long next = [[_lastNumbers objectForKey:name] longLongValue] + 1;
+        NSNumber *number = [NSNumber numberWithLongLong:next];
+        [_lastNumbers setObject:number forKey:name];
+        return [number retain];
+    }
 }
 
 - (long long)_versionForObjectID:(NSManagedObjectID *)objectID {
     @synchronized(self) {
         sqlite3_stmt *statement = [self _prepare:"SELECT revision FROM darling_objects WHERE identifier=?"];
-        long long version = -1;
-        if (statement && bindString(statement, 1, rowKeyForObjectID(objectID)) == SQLITE_OK && sqlite3_step(statement) == SQLITE_ROW)
-            version = sqlite3_column_int64(statement, 0);
+        long long version = DarlingVersionUnread;
+        if (statement && bindString(statement, 1, rowKeyForObjectID(objectID)) == SQLITE_OK) {
+            int status = sqlite3_step(statement);
+            // only a read that succeeded can tell that there is no row
+            if (status == SQLITE_ROW)
+                version = sqlite3_column_int64(statement, 0);
+            else if (status == SQLITE_DONE)
+                version = 0;
+        }
         sqlite3_finalize(statement);
         return version;
     }
@@ -790,21 +895,14 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
     return bytes && [bytes length] <= INT_MAX && sqlite3_bind_blob(statement, 6, [bytes length] ? [bytes bytes] : "", (int)[bytes length], SQLITE_TRANSIENT) == SQLITE_OK;
 }
 
-static BOOL mergePolicyTypeForPolicy(id policy, NSMergePolicyType *outType) {
-    if (![policy isMemberOfClass:[NSMergePolicy class]]) return NO;
-    *outType = [(NSMergePolicy *)policy mergeType];
-    return YES;
-}
-
 - (BOOL)_writeObject:(NSManagedObject *)object inserted:(BOOL)inserted {
     NSString *reference = rowKeyForObjectID([object objectID]);
     sqlite3_stmt *statement = [self _prepare:inserted ? "INSERT INTO darling_objects VALUES(?,?,?)" : "SELECT entity,revision FROM darling_objects WHERE identifier=?"];
     BOOL success = statement && bindString(statement, 1, reference) == SQLITE_OK;
     if (inserted) success = success && bindString(statement, 2, [[object entity] name]) == SQLITE_OK && sqlite3_bind_int64(statement, 3, _revision + 1) == SQLITE_OK && sqlite3_step(statement) == SQLITE_DONE;
     else success = success && sqlite3_step(statement) == SQLITE_ROW && [columnString(statement, 0) isEqual:[[object entity] name]];
-    NSMergePolicyType policyType = NSErrorMergePolicyType;
-    BOOL objectTrump = !inserted && mergePolicyTypeForPolicy([[object managedObjectContext] mergePolicy], &policyType) && policyType == NSMergeByPropertyObjectTrumpMergePolicyType;
-    if (success && !inserted && !objectTrump && sqlite3_column_int64(statement, 1) != [object _storeVersion]) success = NO;
+    // The context has settled conflicts before; this catches a row written since.
+    if (success && !inserted && sqlite3_column_int64(statement, 1) != [object _storeVersion]) success = NO;
     sqlite3_finalize(statement);
     if (!success) return NO;
     if (!inserted) {
@@ -823,7 +921,7 @@ static BOOL mergePolicyTypeForPolicy(id policy, NSMergePolicyType *outType) {
     for (NSAttributeDescription *attribute in [[[object entity] attributesByName] allValues]) {
         if ([attribute isTransient]) continue;
         NSString *key = [attribute name];
-        id value = !inserted && objectTrump && ![[object _changedIDs] objectForKey:key] ? [[self cacheNodeForObjectID:[object objectID]] valueForKey:key] : [object primitiveValueForKey:key];
+        id value = [object primitiveValueForKey:key];
         if (!value && [attribute isOptional]) continue;
         statement = [self _prepare:"INSERT INTO darling_values VALUES(?,?,?,?,?,?)"];
         success = statement && bindString(statement, 1, reference) == SQLITE_OK && bindString(statement, 2, [attribute name]) == SQLITE_OK && [self _bindValue:value attribute:attribute statement:statement] && sqlite3_step(statement) == SQLITE_DONE;
@@ -833,14 +931,6 @@ static BOOL mergePolicyTypeForPolicy(id policy, NSMergePolicyType *outType) {
     for (NSRelationshipDescription *relationship in [[[object entity] relationshipsByName] allValues]) {
         NSString *key = [relationship name];
         id value = [object _primitiveIDsForKey:key];
-        if (!inserted && objectTrump && ![[object _changedIDs] objectForKey:key]) {
-            id cacheValue = [[self cacheNodeForObjectID:[object objectID]] valueForKey:key];
-            if ([relationship isToMany]) {
-                NSMutableSet *ids = [NSMutableSet set];
-                for (NSAtomicStoreCacheNode *node in cacheValue) [ids addObject:[node objectID]];
-                value = ids;
-            } else value = [cacheValue objectID];
-        }
         value = [[object managedObjectContext] _storableIDs:value];
         NSSet *targets = [relationship isToMany] ? value : (value ? [NSSet setWithObject:value] : [NSSet set]);
         for (NSManagedObjectID *target in targets) {
@@ -856,12 +946,6 @@ static BOOL mergePolicyTypeForPolicy(id policy, NSMergePolicyType *outType) {
 
 - (BOOL)_commitInserted:(NSSet *)inserted updated:(NSSet *)updated deleted:(NSSet *)deleted error:(NSError **)error {
     @synchronized(self) {
-        for (NSManagedObject *object in updated) {
-            NSMergePolicyType policyType = NSErrorMergePolicyType;
-            if (!mergePolicyTypeForPolicy([[object managedObjectContext] mergePolicy], &policyType) ||
-                (policyType != NSErrorMergePolicyType && policyType != NSMergeByPropertyObjectTrumpMergePolicyType))
-                return storeError(error, NSPersistentStoreOperationError);
-        }
         if (_isReadOnly || ![self _execute:"BEGIN IMMEDIATE"]) return storeError(error, NSPersistentStoreSaveError);
         sqlite3_stmt *statement = [self _prepare:"UPDATE darling_metadata SET revision=revision+1 WHERE revision=?"];
         BOOL success = statement && sqlite3_bind_int64(statement, 1, _revision) == SQLITE_OK && sqlite3_step(statement) == SQLITE_DONE && sqlite3_changes(_database) == 1;

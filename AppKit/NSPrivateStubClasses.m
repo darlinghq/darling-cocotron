@@ -17,7 +17,9 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#import <AppKit/NSTextFieldCell.h>
 #import <AppKit/NSView.h>
+#import <AppKit/NSViewController.h>
 #import "NSStubForwarding-Private.h"
 
 // Classes that are not in Apple's public headers and that stock applications
@@ -32,9 +34,80 @@
 NS_STUB_FORWARDING
 @end
 
-@interface NSPreferences : NSObject
+// Exported ivars on NSPreferences (Contacts) and NSPreferencesModule (Photos)
+// come from demand analysis (rung 5); ivar types are GUESS (id).
+@interface NSPreferences : NSObject {
+@public
+    id _currentModule;
+    id _preferencesPanel;
+}
 @end
 @implementation NSPreferences
+NS_STUB_FORWARDING
+@end
+
+@interface NSPreferencesModule : NSObject {
+@public
+    id _preferencesView;
+}
+@end
+@implementation NSPreferencesModule
+NS_STUB_FORWARDING
+@end
+
+@interface NSGlassContainerView : NSView
+@end
+@implementation NSGlassContainerView
+NS_STUB_FORWARDING
+@end
+
+@interface _NS1DVelocityFilter : NSObject
+@end
+@implementation _NS1DVelocityFilter
+NS_STUB_FORWARDING
+@end
+
+#if __OBJC2__
+@interface NSSharingServiceItemProvider : NSItemProvider
+@end
+@implementation NSSharingServiceItemProvider
+NS_STUB_FORWARDING
+@end
+#endif
+
+@interface NSInspectorBar : NSObject
+@end
+@implementation NSInspectorBar
+NS_STUB_FORWARDING
+@end
+
+@interface __NSInspectorBarItemController : NSObject
+@end
+@implementation __NSInspectorBarItemController
+NS_STUB_FORWARDING
+@end
+
+@interface NSImageTextFieldCell : NSTextFieldCell
+@end
+@implementation NSImageTextFieldCell
+NS_STUB_FORWARDING
+@end
+
+@interface _NSTextFormattingViewController : NSViewController
+@end
+@implementation _NSTextFormattingViewController
+NS_STUB_FORWARDING
+@end
+
+@interface _NSTextFormattingViewControllerComponentGroup : NSObject
+@end
+@implementation _NSTextFormattingViewControllerComponentGroup
+NS_STUB_FORWARDING
+@end
+
+@interface _NSTextFormattingViewControllerConfiguration : NSObject
+@end
+@implementation _NSTextFormattingViewControllerConfiguration
 NS_STUB_FORWARDING
 @end
 

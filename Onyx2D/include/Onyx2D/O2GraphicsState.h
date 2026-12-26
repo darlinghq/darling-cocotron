@@ -89,6 +89,8 @@ extern "C" {
     O2ColorRef _focusRingColor;
     O2Float _focusRingRadius;
     int _focusRingOrdering;
+    // Target EDR headroom for HDR rendering (0 = unknown, >= 1 = ratio; default 1).
+    float _edrTargetHeadroom;
 }
 
 - initWithDeviceTransform: (O2AffineTransform) deviceTransform;
@@ -119,6 +121,8 @@ void O2GStateResetClip(O2GState *self);
 void O2GStateAddClipToPath(O2GState *self, O2Path *path);
 void O2GStateAddEvenOddClipToPath(O2GState *self, O2Path *path);
 void O2GStateAddClipToMask(O2GState *self, O2Image *image, O2Rect rect);
+void O2GStateSetSoftMask(O2GState *self, O2Image *image, O2Rect rect,
+                         O2AffineTransform transform);
 
 O2ColorRef O2GStateStrokeColor(O2GState *self);
 O2ColorRef O2GStateFillColor(O2GState *self);

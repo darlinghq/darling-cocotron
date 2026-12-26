@@ -40,6 +40,7 @@
 #import <Onyx2D/O2MutablePath.h>
 #import <Onyx2D/O2PDFContext.h>
 #import <Onyx2D/O2Surface.h>
+#include <math.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -648,7 +649,7 @@ bool CGGStateGetStrokeAdjust(CGGStateRef gstate) {
 }
 
 float CGGStateGetEDRTargetHeadroom(CGGStateRef gstate) {
-    return gstate != NULL ? 1.0f : 0.0f;
+    return gstate != NULL ? ((O2GState *) gstate)->_edrTargetHeadroom : 0.0f;
 }
 
 void *CGGStateGetContentToneMappingInfo(CGGStateRef gstate) {
@@ -721,6 +722,22 @@ bool CGContextGetAlphaIsShape(CGContextRef context) { return CGGStateGetAlphaIsS
 void *CGContextGetSoftMask(CGContextRef context) { return CGGStateGetSoftMask(CGContextGetGState(context)); }
 void CGContextSetSoftMask(CGContextRef context, void *softMask) { (void) context; (void) softMask; }
 float CGContextGetEDRTargetHeadroom(CGContextRef context) { return CGGStateGetEDRTargetHeadroom(CGContextGetGState(context)); }
+// Public CoreGraphics API (macOS 15.0+): matches the CGContext.h formula
+// (headroom < 0.0f) ? 0.0f : (headroom > 0.0f && headroom < 1.0f) ? 1.0f : headroom.
+// GUESS: NaN and +INFINITY behavior is unprobed on macOS; rejected as false without
+// modifying the current gstate.
+// Test: tests/coregraphics-edr-target-headroom.c
+bool CGContextSetEDRTargetHeadroom(CGContextRef context, float headroom) {
+    CGGStateRef gs = CGContextGetGState(context);
+    if (gs == NULL || isnan(headroom) || headroom == INFINITY)
+        return false;
+    if (headroom < 0.0f)
+        headroom = 0.0f;
+    else if (headroom > 0.0f && headroom < 1.0f)
+        headroom = 1.0f;
+    ((O2GState *) gs)->_edrTargetHeadroom = headroom;
+    return true;
+}
 void *CGContextGetContentToneMappingInfo(CGContextRef context) { return CGGStateGetContentToneMappingInfo(CGContextGetGState(context)); }
 
 CGColorSpaceRef CGContextGetFillColorSpace(CGContextRef context) {

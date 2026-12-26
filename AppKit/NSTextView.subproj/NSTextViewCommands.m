@@ -52,6 +52,7 @@
 typedef id (*_NSTextViewAttributeChange)(id old, NSFont *font, void *context);
 
 @interface NSTextView ()
+- (NSLayoutManager *) _backingLayoutManager;
 - (void) _changeCharacterAttribute: (NSString *) key with: (_NSTextViewAttributeChange) change context: (void *) context;
 - (void) _addAttributes: (NSDictionary *) attributes range: (NSRange) range;
 - (void) _addAttribute: (NSString *) key value: (id) value range: (NSRange) range;
@@ -1272,7 +1273,7 @@ static BOOL _NSTextViewSpaceWantedBefore(unichar c) {
     if (glyph == NSNotFound)
         return point.y < 0 ? 0 : length;
 
-    NSUInteger index = [[self layoutManager] characterIndexForGlyphAtIndex: glyph];
+    NSUInteger index = [[self _backingLayoutManager] characterIndexForGlyphAtIndex: glyph];
     if (fraction >= 0.5)
         index++;
     return MIN(index, length);

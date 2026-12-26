@@ -55,22 +55,22 @@ static NSMutableSet *LiveModels;
     }
 }
 
-+ (NSEntityDescription *)_entityForManagedClass:(Class)managedClass {
++ (NSEntityDescription *)_entityForManagedClass:(Class)managedClass entityName:(NSString **)entityName {
+    NSMutableArray *matches = [NSMutableArray array];
     @synchronized(self) {
-        NSEntityDescription *match = nil;
-        for (NSValue *reference in LiveModels) {
-            NSManagedObjectModel *model = [reference nonretainedObjectValue];
-            for (NSEntityDescription *entity in [model entities]) {
-                if (NSClassFromString([entity managedObjectClassName]) == managedClass) {
-                    if (match && match != entity)
-                        [NSException raise:NSInvalidArgumentException format:@"Multiple live entities represent this managed class."];
-                    match = entity;
-                }
-            }
-        }
-        if (!match) [NSException raise:NSInvalidArgumentException format:@"No live entity represents this managed class."];
-        return [[match retain] autorelease];
+        for (NSValue *reference in LiveModels)
+            for (NSEntityDescription *entity in [[reference nonretainedObjectValue] entities])
+                if (NSClassFromString([entity managedObjectClassName]) == managedClass)
+                    [matches addObject:entity];
     }
+    NSSet *names = [NSSet setWithArray:[matches valueForKey:@"name"]];
+    if (entityName)
+        *entityName = [names count] == 1 ? [names anyObject] : @"";
+    if ([matches count] == 1)
+        return [matches lastObject];
+    NSLog(@"CoreData: error: +[%@ entity] %@", managedClass, [matches count] == 0
+          ? @"no model in use has an entity of this class" : @"several entities of models in use have this class");
+    return nil;
 }
 
 - (void)dealloc {
@@ -260,7 +260,6 @@ static NSMutableSet *LiveModels;
     _entities = [[NSMutableDictionary alloc] init];
     _fetchRequestTemplates = [[NSMutableDictionary alloc] init];
     _configurations = [[NSMutableDictionary alloc] init];
-    [self _registerLiveModel];
     return self;
 }
 
@@ -292,7 +291,6 @@ static NSMutableSet *LiveModels;
     }
     // not in -[NSEntityDescription initWithCoder:]: entities refer to each other and are complete only now
     [self _inheritProperties];
-    [self _registerLiveModel];
     return self;
 }
 
@@ -435,6 +433,7 @@ static NSString *soleModelNameInPackage(NSURL *url) {
         _inUse = YES;
         for (NSEntityDescription *entity in [_entities allValues])
             [entity _setInUse];
+        [self _registerLiveModel];
     }
 }
 

@@ -17,11 +17,16 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSApplication.h>
+#import <AppKit/NSController.h>
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSObject+BindingSupport.h>
 #import <AppKit/NSPopUpButton.h>
 #import <AppKit/NSPopUpButtonCell.h>
-#import "NSKeyValueBinding/NSBinder.h"
+#import <Foundation/NSKeyValueObserving.h>
+#import <Foundation/NSNull.h>
+#import <Foundation/NSOrderedSet.h>
+#import <Foundation/NSSet.h>
+#import "NSKeyValueBinding/NSKVOBinder.h"
 
 NSString *const NSPopUpButtonWillPopUpNotification =
         @"NSPopUpButtonWillPopUpNotification";
@@ -29,6 +34,273 @@ NSString *const NSPopUpButtonWillPopUpNotification =
 @interface NSPopUpButtonCell (BindingItems)
 - (NSMenuItem *) _appendItemWithTitle: (NSString *) title;
 @end
+
+static void *NSPopUpContentBinderCollectionContext = &NSPopUpContentBinderCollectionContext;
+static void *NSPopUpContentBinderElementContext = &NSPopUpContentBinderElementContext;
+
+static NSArray *popUpElementsOfCollection(id value) {
+    if ([value isKindOfClass: [NSArray class]])
+        return value;
+    if ([value isKindOfClass: [NSSet class]])
+        return [value allObjects];
+    if ([value isKindOfClass: [NSOrderedSet class]])
+        return [value array];
+    return nil;
+}
+
+// Collection-aware binder for NSPopUpButton/NSPopUpButtonCell content* bindings.
+// Foundation raises NSInvalidArgumentException when addObserver:forKeyPath: traverses
+// an NSArray directly (observed on macOS 26.1, P20 Part B b2). Split the key path at
+// the collection boundary, observe the collection path on the destination, and
+// observe the remaining path on a retained snapshot of the current elements.
+@interface _NSPopUpContentBinder : _NSKVOBinder {
+    NSString *_observedCollectionKeyPath;
+    NSString *_observedElementKeyPath;
+    NSMutableArray *_observedElements;
+}
+@end
+
+@implementation _NSPopUpContentBinder
+
+- (void) _resolveCollectionKeyPath: (NSString **) outCollectionPath
+                    elementKeyPath: (NSString **) outElementPath
+                          elements: (NSArray **) outElements
+{
+    *outCollectionPath = nil;
+    *outElementPath = nil;
+    *outElements = nil;
+
+    if (_destination == nil || [_keyPath length] == 0)
+        return;
+
+    NSArray *destElements = popUpElementsOfCollection(_destination);
+    if (destElements != nil) {
+        if (![_keyPath isEqualToString: @"self"] && ![_keyPath hasPrefix: @"@"]) {
+            *outElementPath = _keyPath;
+            *outElements = destElements;
+        }
+        return;
+    }
+
+    NSArray *components = [_keyPath componentsSeparatedByString: @"."];
+    NSUInteger count = [components count];
+    id current = _destination;
+
+    for (NSUInteger i = 0; i < count; i++) {
+        NSString *part = [components objectAtIndex: i];
+
+        if ([part hasPrefix: @"@"]) {
+            if (i > 0)
+                *outCollectionPath = [[components subarrayWithRange: NSMakeRange(0, i)]
+                        componentsJoinedByString: @"."];
+            return;
+        }
+        if (i == count - 1) {
+            *outCollectionPath = _keyPath;
+            return;
+        }
+
+        id next = nil;
+        @try {
+            next = [current valueForKey: part];
+        } @catch (id ex) {
+            next = nil;
+        }
+
+        if (next == nil || next == [NSNull null] || next == NSMultipleValuesMarker ||
+            next == NSNoSelectionMarker || next == NSNotApplicableMarker) {
+            *outCollectionPath = [[components subarrayWithRange: NSMakeRange(0, i + 1)]
+                    componentsJoinedByString: @"."];
+            return;
+        }
+
+        NSArray *elems = popUpElementsOfCollection(next);
+        if (elems != nil) {
+            *outCollectionPath = [[components subarrayWithRange: NSMakeRange(0, i + 1)]
+                    componentsJoinedByString: @"."];
+            NSString *rest = [[components subarrayWithRange: NSMakeRange(i + 1, count - i - 1)]
+                    componentsJoinedByString: @"."];
+            if ([rest length] > 0 && ![rest isEqualToString: @"self"] && ![rest hasPrefix: @"@"]) {
+                *outElementPath = rest;
+                *outElements = elems;
+            }
+            return;
+        }
+
+        current = next;
+    }
+}
+
+- (void) _stopObservingElements {
+    NSMutableArray *elements = _observedElements;
+    NSString *elementKeyPath = _observedElementKeyPath;
+    _observedElements = nil;
+    _observedElementKeyPath = nil;
+
+    if (elements != nil && elementKeyPath != nil) {
+        for (NSUInteger i = [elements count]; i > 0; i--) {
+            id elem = [elements objectAtIndex: i - 1];
+            @try {
+                [elem removeObserver: self
+                          forKeyPath: elementKeyPath
+                             context: NSPopUpContentBinderElementContext];
+            } @catch (id ex) {
+                NSLog(@"%@", ex);
+            }
+        }
+    }
+    [elements release];
+    [elementKeyPath release];
+}
+
+- (void) _startObservingElements: (NSArray *) elements keyPath: (NSString *) elementKeyPath {
+    [self _stopObservingElements];
+    if ([elements count] == 0 || [elementKeyPath length] == 0)
+        return;
+
+    _observedElements = [[NSMutableArray alloc] initWithCapacity: [elements count]];
+    _observedElementKeyPath = [elementKeyPath copy];
+    for (id elem in elements) {
+        if (popUpElementsOfCollection(elem) != nil)
+            continue;
+        @try {
+            [elem addObserver: self
+                   forKeyPath: _observedElementKeyPath
+                      options: 0
+                      context: NSPopUpContentBinderElementContext];
+            [_observedElements addObject: elem];
+        } @catch (id ex) {
+            NSLog(@"%@", ex);
+        }
+    }
+    if ([_observedElements count] == 0) {
+        [_observedElements release];
+        _observedElements = nil;
+        [_observedElementKeyPath release];
+        _observedElementKeyPath = nil;
+    }
+}
+
+- (void) startObservingChanges {
+    if (_isObserving)
+        return;
+
+    NSString *collectionPath = nil;
+    NSString *elementPath = nil;
+    NSArray *elements = nil;
+    [self _resolveCollectionKeyPath: &collectionPath
+                     elementKeyPath: &elementPath
+                           elements: &elements];
+
+    _isObserving = YES;
+    if (collectionPath != nil) {
+        @try {
+            [_destination addObserver: self
+                           forKeyPath: collectionPath
+                              options: 0
+                              context: NSPopUpContentBinderCollectionContext];
+            _observedCollectionKeyPath = [collectionPath copy];
+        } @catch (id ex) {
+            NSLog(@"%@", ex);
+        }
+    }
+    [self _startObservingElements: elements keyPath: elementPath];
+}
+
+- (void) stopObservingChanges {
+    if (!_isObserving)
+        return;
+
+    _isObserving = NO;
+    [self _stopObservingElements];
+    if (_observedCollectionKeyPath != nil) {
+        @try {
+            [_destination removeObserver: self
+                              forKeyPath: _observedCollectionKeyPath
+                                 context: NSPopUpContentBinderCollectionContext];
+        } @catch (id ex) {
+            NSLog(@"%@", ex);
+        }
+        [_observedCollectionKeyPath release];
+        _observedCollectionKeyPath = nil;
+    }
+}
+
+- (void) observeValueForKeyPath: (NSString *) kp
+                       ofObject: (id) object
+                         change: (NSDictionary *) change
+                        context: (void *) context
+{
+    if (context == NSPopUpContentBinderCollectionContext) {
+        if (!_isObserving)
+            return;
+
+        NSNumber *kind = [change objectForKey: NSKeyValueChangeKindKey];
+        BOOL inPlace = (kind != nil && [kind unsignedIntegerValue] != NSKeyValueChangeSetting);
+
+        NSString *newCollectionPath = nil;
+        NSString *newElementPath = nil;
+        NSArray *newElements = nil;
+        [self _resolveCollectionKeyPath: &newCollectionPath
+                         elementKeyPath: &newElementPath
+                               elements: &newElements];
+
+        [self _stopObservingElements];
+        if (newCollectionPath != nil && ![newCollectionPath isEqualToString: _observedCollectionKeyPath]) {
+            NSString *oldCollectionPath = _observedCollectionKeyPath;
+            BOOL added = NO;
+            @try {
+                [_destination addObserver: self
+                               forKeyPath: newCollectionPath
+                                  options: 0
+                                  context: NSPopUpContentBinderCollectionContext];
+                added = YES;
+            } @catch (id ex) {
+                NSLog(@"%@", ex);
+            }
+            if (added) {
+                _observedCollectionKeyPath = [newCollectionPath copy];
+                if (oldCollectionPath != nil) {
+                    @try {
+                        [_destination removeObserver: self
+                                          forKeyPath: oldCollectionPath
+                                             context: NSPopUpContentBinderCollectionContext];
+                    } @catch (id ex) {
+                        NSLog(@"%@", ex);
+                    }
+                    [oldCollectionPath release];
+                }
+            }
+        }
+        [self _startObservingElements: newElements keyPath: newElementPath];
+        [self writeDestinationToSourceAfterChangeInPlace: inPlace];
+    } else if (context == NSPopUpContentBinderElementContext) {
+        if (!_isObserving)
+            return;
+        [self writeDestinationToSourceAfterChangeInPlace: YES];
+    } else {
+        [super observeValueForKeyPath: kp
+                             ofObject: object
+                               change: change
+                              context: context];
+    }
+}
+
+- (void) dealloc {
+    [self stopObservingChanges];
+    [_observedCollectionKeyPath release];
+    [_observedElementKeyPath release];
+    [_observedElements release];
+    [super dealloc];
+}
+
+@end
+
+static BOOL popUpIsContentBinding(id binding) {
+    return [binding isEqualToString: NSContentBinding] ||
+           [binding isEqualToString: NSContentValuesBinding] ||
+           [binding isEqualToString: NSContentObjectsBinding];
+}
 
 static NSString *const NSPopUpButtonBindingObservationContext =
         @"NSPopUpButtonBindingObservationContext";
@@ -368,6 +640,12 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSPopUpButton, sizingBehavior, _sizingBehavior, NSInt
 
 @implementation NSPopUpButton (BindingSupport)
 
++ (Class) _binderClassForBinding: (id) binding {
+    if (popUpIsContentBinding(binding))
+        return [_NSPopUpContentBinder class];
+    return [super _binderClassForBinding: binding];
+}
+
 // The binder of a popup binding, wherever it is held: a nib binds the popup bindings on the button's cell (a
 // DVTPopUpButtonCell in Xcode's case) and the cell hands them on to the button's own item and selection code.
 // QUIRK: the popup bindings can be made on the NSPopUpButtonCell: the binding is held by the cell (the button's
@@ -392,10 +670,9 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSPopUpButton, sizingBehavior, _sizingBehavior, NSInt
 static NSArray *popUpBindingArray(id value) {
     if (value == nil)
         return [NSArray array];
-    if ([value isKindOfClass: [NSArray class]])
-        return value;
-    if ([value isKindOfClass: [NSSet class]])
-        return [value allObjects];
+    NSArray *elements = popUpElementsOfCollection(value);
+    if (elements != nil)
+        return elements;
     return [NSArray arrayWithObject: value];
 }
 
@@ -834,6 +1111,12 @@ static BOOL itemsStandForIndexes(NSPopUpButton *button) {
 // put into a pop-up button (no control view yet) is not re-synced by a later -setCell:.
 // Test: appkit-popup-button-cell-bindings
 @implementation NSPopUpButtonCell (BindingSupport)
+
++ (Class) _binderClassForBinding: (id) binding {
+    if (popUpIsContentBinding(binding))
+        return [_NSPopUpContentBinder class];
+    return [super _binderClassForBinding: binding];
+}
 
 static NSArray *popUpCellBindings(void) {
     static NSArray *names;

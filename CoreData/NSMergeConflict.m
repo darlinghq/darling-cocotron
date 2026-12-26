@@ -18,18 +18,40 @@
 */
 
 #import <CoreData/NSMergeConflict.h>
-#import <Foundation/NSInvocation.h>
-#import <Foundation/NSMethodSignature.h>
+#import "NSManagedObject-Private.h"
 
 @implementation NSMergeConflict
 
-- (NSMethodSignature *) methodSignatureForSelector: (SEL) aSelector {
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+@synthesize sourceObject = _sourceObject;
+@synthesize objectSnapshot = _objectSnapshot;
+@synthesize cachedSnapshot = _cachedSnapshot;
+@synthesize persistedSnapshot = _persistedSnapshot;
+@synthesize newVersionNumber = _newVersionNumber;
+@synthesize oldVersionNumber = _oldVersionNumber;
+
+- (instancetype)initWithSource:(NSManagedObject *)source
+                    newVersion:(NSUInteger)newVersion
+                    oldVersion:(NSUInteger)oldVersion
+                cachedSnapshot:(NSDictionary *)cachedSnapshot
+             persistedSnapshot:(NSDictionary *)persistedSnapshot
+{
+    if ((self = [super init])) {
+        _sourceObject = [source retain];
+        _objectSnapshot = [[source _objectSnapshot] retain];
+        _cachedSnapshot = [cachedSnapshot copy];
+        _persistedSnapshot = [persistedSnapshot copy];
+        _newVersionNumber = newVersion;
+        _oldVersionNumber = oldVersion;
+    }
+    return self;
 }
 
-- (void) forwardInvocation: (NSInvocation *) anInvocation {
-    NSLog(@"Stub called: %@ in %@",
-          NSStringFromSelector([anInvocation selector]), [self class]);
+- (void)dealloc {
+    [_sourceObject release];
+    [_objectSnapshot release];
+    [_cachedSnapshot release];
+    [_persistedSnapshot release];
+    [super dealloc];
 }
 
 @end

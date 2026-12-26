@@ -2509,6 +2509,7 @@ static NSDictionary *modeDictionary(int32_t width, int32_t height, double refres
         screen.backingScale = scale;
         NSString *outputName = [output->_outputDescription length] > 0 ? output->_outputDescription : output->_outputName;
         screen.name = [outputName length] > 0 ? outputName : nil;
+        screen.connectorName = [output->_outputName length] > 0 ? output->_outputName : nil;
         screen.colorInfo = [(WaylandColorManager *) _color infoForOutput: output->_proxy];
 
         // The output-management heads list every mode the output can be set to; wl_output lists only what the

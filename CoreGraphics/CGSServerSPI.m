@@ -91,6 +91,16 @@ CGError CGSSetWindowAlpha(CGSConnectionID connection, CGSWindowID windowID,
     return error;
 }
 
+// Window toolkits set this to blur what is behind a translucent window. Neither backend can ask the window system
+// for that, so the radius is accepted for a window that exists and the window is shown without the blur.
+CGError CGSSetWindowBackgroundBlurRadius(CGSConnectionID connection, CGSWindowID windowID, int radius)
+{
+    if ([_CGSConnectionForID(connection) windowForId: windowID] == nil &&
+        [CGWindow windowWithWindowNumber: windowID] == nil)
+        return kCGErrorIllegalArgument;
+    return kCGErrorSuccess;
+}
+
 #pragma mark - Connection properties
 
 static pthread_mutex_t connectionPropertiesLock = PTHREAD_MUTEX_INITIALIZER;

@@ -7,4 +7,5 @@
 - (O2PDFObject *) encodeReferenceWithContext: (O2PDFContext *) context;
 + (O2Function *) createFunctionWithDictionary: (O2PDFDictionary *) dictionary;
 + (O2Function *) createFunctionWithStream: (O2PDFStream *) stream;
++ (O2Function *) createFunctionWithObject: (O2PDFObject *) object;
 @end

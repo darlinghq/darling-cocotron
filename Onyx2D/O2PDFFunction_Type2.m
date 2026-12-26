@@ -30,14 +30,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 static void evaluate(void *info, const O2Float *input, O2Float *output) {
     O2PDFFunction_Type2 *self = info;
     O2Float x = input[0];
-    int i;
+    size_t count = self->_C0Count;
+    size_t rangePairs = self->_rangeCount / 2;
+    size_t i;
+
+    if (rangePairs < count)
+        count = rangePairs;
 
     if (self->_N == 1.0) {
-        for (i = 0; i < self->_C0Count; i++) {
+        for (i = 0; i < count; i++) {
             output[i] = self->_C0[i] + x * (self->_C1[i] - self->_C0[i]);
         }
     } else {
-        for (i = 0; i < self->_C0Count; i++) {
+        for (i = 0; i < count; i++) {
             output[i] = self->_C0[i] +
                         pow(x, self->_N) * (self->_C1[i] - self->_C0[i]);
         }

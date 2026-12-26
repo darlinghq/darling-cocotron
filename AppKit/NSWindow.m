@@ -345,14 +345,17 @@ static BOOL hostsFieldEditor(NSView *view) {
 + (void) _updateContextsAttachedToWindow: (NSWindow *) window;
 @end
 
-#if __BLOCKS__
 @interface NSView (NativeSubWindows)
 - (CGSubWindow *) _layerContextSubWindow;
 @end
 
 @interface NSOpenGLContext (NativeSubWindows)
++ (NSArray *) _contextsAttachedToWindow: (NSWindow *) window;
 - (CGSubWindow *) _presentationSubwindow;
+- (CGSubWindow *) _presentationSubwindowForWindow: (NSWindow *) window;
 @end
+
+#if __BLOCKS__
 
 @interface NSView (NSWindowDisplayPass)
 - (void) _displayIfNeededUntilSettled;
@@ -6435,18 +6438,22 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 }
 
 // The native subwindows of the views in the tree below view, in the order the views are drawn: the lowest first.
-static void collectSubWindows(NSView *view, NSMutableArray *subwindows) {
+static void collectSubWindows(NSView *view, NSWindow *window, NSArray *glContexts, NSMutableArray *subwindows) {
     // A layer-backed OpenGL view has both: its own layer is drawn behind the surface of its context.
     CGSubWindow *subwindow = [view _layerContextSubWindow];
     if (subwindow != nil)
         [subwindows addObject: subwindow];
-    if ([view respondsToSelector: @selector(openGLContext)]) {
-        subwindow = [[(NSOpenGLView *) view openGLContext] _presentationSubwindow];
-        if (subwindow != nil)
-            [subwindows addObject: subwindow];
+    // Match attached contexts directly instead of calling -openGLContext on views,
+    // which misses plain NSViews and lazily creates a context on an unused NSOpenGLView.
+    for (NSOpenGLContext *context in glContexts) {
+        if ([context view] != view)
+            continue;
+        CGSubWindow *glSubwindow = [context _presentationSubwindowForWindow: window];
+        if (glSubwindow != nil && [subwindows indexOfObjectIdenticalTo: glSubwindow] == NSNotFound)
+            [subwindows addObject: glSubwindow];
     }
     for (NSView *child in [view subviews])
-        collectSubWindows(child, subwindows);
+        collectSubWindows(child, window, glContexts, subwindows);
 }
 
 - (void) _restackSubWindows {
@@ -6455,7 +6462,8 @@ static void collectSubWindows(NSView *view, NSMutableArray *subwindows) {
 
     if (root == nil)
         return;
-    collectSubWindows(root, subwindows);
+    NSArray *glContexts = [NSOpenGLContext _contextsAttachedToWindow: self];
+    collectSubWindows(root, self, glContexts, subwindows);
     [[self _platformWindow] orderSubWindows: subwindows];
 }
 
