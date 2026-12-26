@@ -3070,6 +3070,23 @@ static NSArray *onScreenWindowDescriptions(void) {
     return contentRectInFrame(self, frameRect);
 }
 
+// The window style as the scripting properties of a window report it (macOS 26.7.3, black-box observation)
+- (BOOL) isResizable {
+    return ([self styleMask] & NSWindowStyleMaskResizable) != 0;
+}
+
+- (BOOL) isMiniaturizable {
+    return ([self styleMask] & NSWindowStyleMaskMiniaturizable) != 0;
+}
+
+- (BOOL) hasCloseBox {
+    return ([self styleMask] & NSWindowStyleMaskClosable) != 0;
+}
+
+- (BOOL) hasTitleBar {
+    return ([self styleMask] & NSWindowStyleMaskTitled) != 0;
+}
+
 // Borderless windows are left where they are; titled ones are kept inside
 // the visible frame of the screen. A window taller than the visible frame
 // keeps its top edge (and with it the title bar) on the screen.
