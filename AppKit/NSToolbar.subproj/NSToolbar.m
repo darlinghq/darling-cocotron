@@ -23,6 +23,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSParagraphStyle.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSThemeFrame.h>
+#import <AppKit/NSTrackingSeparatorToolbarItem.h>
 #import <AppKit/NSToolbar.h>
 #import <AppKit/NSToolbar-Private.h>
 #import <AppKit/NSToolbarCustomizationPalette.h>
@@ -264,6 +265,8 @@ static BOOL isStandardItemIdentifier(NSString *identifier) {
         return YES;
     if ([identifier isEqualToString: NSToolbarShowFontsItemIdentifier])
         return YES;
+    if ([identifier isEqualToString: NSToolbarSidebarTrackingSeparatorItemIdentifier])
+        return YES;
     if ([identifier isEqualToString: NSToolbarSpaceItemIdentifier])
         return YES;
 
@@ -298,6 +301,14 @@ static BOOL isDuplicateStandardItemIdentifier(NSString *identifier) {
         newItem = [_delegate toolbar: self
                itemForItemIdentifier: identifier
            willBeInsertedIntoToolbar: intoToolbar];
+    } else if (item == nil && [identifier isEqualToString: NSToolbarSidebarTrackingSeparatorItemIdentifier]) {
+        // With no split view named, the toolbar view takes the window's sidebar.
+        newItem = [NSTrackingSeparatorToolbarItem trackingSeparatorToolbarItemWithIdentifier: identifier
+                                                                                  splitView: nil
+                                                                               dividerIndex: 0];
+        [newItem setMinSize: NSMakeSize(1, 1)];
+        [newItem setMaxSize: NSMakeSize(1, 1)];
+        [newItem setEnabled: NO];
     } else if (item != nil) {
         newItem = [item view] == nil ? [[item copy] autorelease] : item;
     } else if (_delegate == nil || standardItem) {

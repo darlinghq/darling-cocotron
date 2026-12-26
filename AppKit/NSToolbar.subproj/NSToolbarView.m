@@ -26,12 +26,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSMenuView.h>
 #import <AppKit/NSMenuWindow.h>
 #import <AppKit/NSParagraphStyle.h>
+#import <AppKit/NSSplitView.h>
+#import <AppKit/NSSplitViewController.h>
+#import <AppKit/NSSplitViewItem.h>
 #import <AppKit/NSStringDrawing.h>
 #import <AppKit/NSText.h>
 #import <AppKit/NSToolbar.h>
 #import <AppKit/NSToolbarCustomizationView.h>
 #import <AppKit/NSToolbarItem.h>
 #import <AppKit/NSToolbarView.h>
+#import <AppKit/NSTrackingSeparatorToolbarItem.h>
 #import <AppKit/NSWindow.h>
 
 NSString *const _NSToolbarItemDragType = @"NSToolbarItemDragType";
@@ -49,6 +53,24 @@ static CGFloat toolbarGapWidth(const BOOL *visible, const BOOL *isFlexible, NSUI
         prevNonFlexible = !isFlexible[i];
     }
     return gaps;
+}
+
+// The split view of the first sidebar in the controllers below this one. GUESS: that is the sidebar divider that the
+// standard sidebar tracking separator follows.
+static NSSplitView *sidebarSplitView(NSViewController *controller) {
+    if ([controller isKindOfClass: [NSSplitViewController class]]) {
+        NSSplitViewItem *first = [[(NSSplitViewController *) controller splitViewItems] firstObject];
+
+        if ([first behavior] == NSSplitViewItemBehaviorSidebar)
+            return [(NSSplitViewController *) controller splitView];
+    }
+    for (NSViewController *child in [controller childViewControllers]) {
+        NSSplitView *splitView = sidebarSplitView(child);
+
+        if (splitView != nil)
+            return splitView;
+    }
+    return nil;
 }
 
 @interface NSToolbar (Private)
@@ -83,7 +105,44 @@ static CGFloat toolbarGapWidth(const BOOL *visible, const BOOL *isFlexible, NSUI
     _minYMargin = 2.0;
     _visibleItems = [[NSMutableArray alloc] init];
     [self registerForDraggedTypes: [NSArray arrayWithObject: NSToolbarItemIdentifierPboardType]];
+    [[NSNotificationCenter defaultCenter] addObserver: self
+                                             selector: @selector(_splitViewDidResize:)
+                                                 name: NSSplitViewDidResizeSubviewsNotification
+                                               object: nil];
     return self;
+}
+
+// A tracking separator follows its divider.
+- (void) _splitViewDidResize: (NSNotification *) notification {
+    // Not the toolbar's items: asking for those can load them, which is not for the middle of a resize.
+    for (NSToolbarItem *item in _visibleItems) {
+        if ([item isKindOfClass: [NSTrackingSeparatorToolbarItem class]]) {
+            [self layoutViews];
+            return;
+        }
+    }
+}
+
+// Where in this view the divider of the separator is; NO when it is not beside this toolbar.
+- (BOOL) _getDividerPosition: (CGFloat *) x ofSeparator: (NSTrackingSeparatorToolbarItem *) item {
+    NSSplitView *splitView = [item splitView];
+
+    if (splitView == nil &&
+        [[item itemIdentifier] isEqualToString: NSToolbarSidebarTrackingSeparatorItemIdentifier])
+        splitView = sidebarSplitView([[self window] contentViewController]);
+
+    NSInteger index = [item dividerIndex];
+
+    if (splitView == nil || ![splitView isVertical] || [splitView window] != [self window] || index < 0 ||
+        index + 1 >= (NSInteger) [[splitView arrangedSubviews] count])
+        return NO;
+
+    NSView *pane = [[splitView arrangedSubviews] objectAtIndex: index];
+
+    if ([pane isHidden])
+        return NO;
+    *x = NSMaxX([self convertRect: [pane frame] fromView: splitView]);
+    return YES;
 }
 
 - (void) dealloc {
@@ -294,7 +353,8 @@ static CGFloat toolbarGapWidth(const BOOL *visible, const BOOL *isFlexible, NSUI
         if ([identifier
                     isEqualToString: NSToolbarFlexibleSpaceItemIdentifier]) {
             isFlexible[i] = YES;
-        } else if (![identifier
+        } else if (![item isKindOfClass: [NSTrackingSeparatorToolbarItem class]] &&
+                   ![identifier
                            isEqualToString: NSToolbarSeparatorItemIdentifier] &&
                    ![identifier
                            isEqualToString: NSToolbarSpaceItemIdentifier]) {
@@ -354,8 +414,52 @@ static CGFloat toolbarGapWidth(const BOOL *visible, const BOOL *isFlexible, NSUI
         _overflow = NO;
     }
 
+    // The items before the first tracking separator keep their sizes and end at its divider: flexible spaces among
+    // them take the room up to it, else the separator does. The rest of the width goes to the items after it.
+    NSUInteger separator = NSNotFound;
+    CGFloat divider = 0;
+    for (NSUInteger i = 0; i < count && separator == NSNotFound; i++) {
+        NSToolbarItem *item = [items objectAtIndex: i];
+
+        if (visible[i] && [item isKindOfClass: [NSTrackingSeparatorToolbarItem class]] &&
+            [self _getDividerPosition: &divider ofSeparator: (NSTrackingSeparatorToolbarItem *) item])
+            separator = i;
+    }
+    if (separator != NSNotFound) {
+        CGFloat before = leftMargin;
+        NSUInteger flexible = 0;
+        BOOL previous = NO;
+
+        for (NSUInteger i = 0; i <= separator; i++) {
+            if (!visible[i])
+                continue;
+            if (previous && !isFlexible[i])
+                before += kToolbarItemSpacing;
+            previous = !isFlexible[i];
+            if (i < separator) {
+                before += frames[i].size.width;
+                flexible += isFlexible[i];
+            }
+        }
+        CGFloat gap = floor(MIN(divider - before, desiredWidth - consumedWidth));
+        if (gap > 0) {
+            consumedWidth += gap;
+            if (flexible == 0)
+                frames[separator].size.width += gap;
+            for (NSUInteger i = 0; i < separator && flexible > 0; i++) {
+                if (visible[i] && isFlexible[i]) {
+                    CGFloat share = floor(gap / flexible);
+
+                    frames[i].size.width += share;
+                    gap -= share;
+                    flexible--;
+                }
+            }
+        }
+    }
+
     // Distribute leftover.
-    NSInteger totalConsumers = totalVisible;
+    NSInteger totalConsumers = totalVisible - (separator == NSNotFound ? 0 : (NSInteger) separator);
     BOOL useFlexible = NO;
     CGFloat maxWidths[count];
     BOOL hasMaxWidth[count];
@@ -373,7 +477,9 @@ static CGFloat toolbarGapWidth(const BOOL *visible, const BOOL *isFlexible, NSUI
 
         totalConsumers = 0;
         for (NSUInteger i = 0; i < count && consumedWidth < desiredWidth; i++) {
-            if (visible[i] && (!isFlexible[i] || useFlexible)) {
+            if (visible[i] && (separator == NSNotFound || i > separator) &&
+                ![[items objectAtIndex: i] isKindOfClass: [NSTrackingSeparatorToolbarItem class]] &&
+                (!isFlexible[i] || useFlexible)) {
                 NSToolbarItem *item = [items objectAtIndex: i];
                 CGFloat attempt = frames[i].size.width + availablePerItem;
                 CGFloat final;
@@ -621,6 +727,8 @@ static CGFloat toolbarGapWidth(const BOOL *visible, const BOOL *isFlexible, NSUI
             [identifier isEqualToString: NSToolbarSpaceItemIdentifier]) {
             continue;
         }
+        if ([item isKindOfClass: [NSTrackingSeparatorToolbarItem class]])
+            continue;
 
         if ([[item _enclosingView] superview] == nil) {
             [menu addItem: [item menuFormRepresentation]];
