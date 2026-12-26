@@ -26,6 +26,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSEPSImageRep.h>
 #import <AppKit/NSGraphicsContextFunctions.h>
 #import <AppKit/NSImage.h>
+#import "NSImage-Private.h"
 #import <AppKit/NSScreen.h>
 #import <AppKit/NSWorkspace.h>
 #import "NSCoder+AppKit.h"
@@ -737,9 +738,9 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
     return image;
 }
 
-// Private AppKit spelling observed in a runtime exception (Terminal).
-// Verified by clean-room guest probe ProbeAppKitSel (b52-safari-trace):
-// encoding @40@0:8{CGSize=dd}16@?32, isFlipped=0, single NSCustomImageRep, lazy.
+// Private selector, seen missing as a runtime exception in Darling (Terminal). Black-box observation, macOS 26.7.3: the
+// type encoding is @40@0:8{CGSize=dd}16@?32; the image has one NSCustomImageRep, runs the handler when drawn, not before, and not
+// flipped. Test: tests/appkit-nsimage-nowin-selectors.m
 + (instancetype) imageWithSize: (NSSize) size
                    drawHandler: (BOOL (^)(NSRect)) handler {
     return [self imageWithSize: size flipped: NO drawingHandler: handler];
@@ -2761,20 +2762,13 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
                       configuration: merged];
 }
 
-// Private AppKit spelling observed in a runtime exception (Dictionary).
-// Verified by clean-room guest probe ProbeAppKitSel (b52-safari-trace):
-// encoding @24@0:8@16; on a plain image with nil or symbol configuration it returns self.
+// Private selector, seen missing as a runtime exception in Darling (Dictionary). Its argument is not an NSImageSymbolConfiguration: given one, a symbol image
+// raises on macOS. Black-box observation, macOS 26.7.3: the type encoding is @24@0:8@16, and with nil or a dictionary a
+// plain image and a symbol image return themselves.
+// GUESS: they also do with a dictionary that would select another representation.
 // Test: tests/appkit-nsimage-nowin-selectors.m
-- (NSImage *) _imageWithConfiguration:
-        (NSImageSymbolConfiguration *) configuration
-{
-    if (configuration != nil &&
-        ![configuration isKindOfClass: [NSImageSymbolConfiguration class]])
-        return self;
-    if (NS_EXTRA(NSImage, self)->_catalogSymbolSource == nil &&
-        NS_EXTRA(NSImage, self)->_symbolConfiguration == nil)
-        return self;
-    return [self imageWithSymbolConfiguration: configuration];
+- (NSImage *) _imageWithConfiguration: (id) configuration {
+    return self;
 }
 
 - (NSImageSymbolConfiguration *) symbolConfiguration {

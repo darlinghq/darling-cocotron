@@ -8,7 +8,7 @@
 
 @interface NSImage (NoWinSelectors)
 + (instancetype) imageWithSize: (NSSize) size drawHandler: (BOOL (^)(NSRect destinationRect)) handler;
-- (nullable NSImage *) _imageWithConfiguration: (nullable NSImageSymbolConfiguration *) configuration;
+- (nullable NSImage *) _imageWithConfiguration: (nullable id) configuration;
 @end
 
 static int failures;
@@ -17,26 +17,17 @@ static int failures;
 int main(void) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
 
+    // As observed on macOS 26.7.3: with nil or a dictionary, plain and symbol images return themselves.
     NSImage *plain = [[[NSImage alloc] initWithSize: NSMakeSize(16, 16)] autorelease];
     CHECK([plain respondsToSelector: @selector(_imageWithConfiguration:)]);
     if ([plain respondsToSelector: @selector(_imageWithConfiguration:)]) {
-        NSImageSymbolConfiguration *pt20 =
-            [NSImageSymbolConfiguration configurationWithPointSize: 20 weight: NSFontWeightRegular];
-        NSImage *plainOut = [plain _imageWithConfiguration: pt20];
-        CHECK(plainOut == plain);
-        CHECK(NSEqualSizes([plainOut size], NSMakeSize(16, 16)));
         CHECK([plain _imageWithConfiguration: nil] == plain);
-        CHECK([plain _imageWithConfiguration: (id)@"unexpected"] == plain);
+        CHECK([plain _imageWithConfiguration: [NSDictionary dictionary]] == plain);
 
         NSImage *sym = [NSImage imageWithSystemSymbolName: @"globe" accessibilityDescription: nil];
         CHECK(sym != nil);
-        if (sym != nil) {
-            NSImage *symOut = [sym _imageWithConfiguration: pt20];
-            CHECK(symOut != nil && symOut != sym);
-            CHECK([symOut symbolConfiguration] != nil);
-            CHECK([sym _imageWithConfiguration: nil] != nil);
-            CHECK([sym _imageWithConfiguration: (id)@"unexpected"] == sym);
-        }
+        CHECK([sym _imageWithConfiguration: nil] == sym);
+        CHECK([sym _imageWithConfiguration: [NSDictionary dictionary]] == sym);
     }
 
     CHECK([NSImage respondsToSelector: @selector(imageWithSize:drawHandler:)]);
