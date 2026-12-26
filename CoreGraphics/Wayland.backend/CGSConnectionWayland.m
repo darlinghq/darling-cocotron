@@ -1714,6 +1714,28 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
 
 #pragma mark - Keyboard
 
+- (BOOL) hasKeyboard {
+    return _keyboard != NULL;
+}
+
+- (BOOL) hasActivatedToplevel {
+    @synchronized (_windows) {
+        for (NSNumber *key in _windows) {
+            CGSWindow *window = [_windows objectForKey: key];
+            if (![window isKindOfClass: [CGSWindowWayland class]])
+                continue;
+            CGSWindowWayland *wlWindow = (CGSWindowWayland *) window;
+            CGSWaylandRole role = [wlWindow role];
+            if ([wlWindow isShown] &&
+                ((role == CGSWaylandRoleToplevel &&
+                  ([wlWindow toplevelHoldsKeyboardFocus] || [wlWindow isActivated])) ||
+                 (role == CGSWaylandRoleSubsurface && [wlWindow toplevelHoldsKeyboardFocus])))
+                return YES;
+        }
+    }
+    return NO;
+}
+
 - (void) seatCapabilities: (uint32_t) capabilities {
     [(CGSWaylandPointer *) _pointerDecoder seatCapabilities: capabilities seat: _seat];
     [(CGSWaylandTouch *) _touchDecoder seatCapabilities: capabilities seat: _seat];
@@ -1727,7 +1749,13 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
                                 object: self];
     } else if (!(capabilities & WP_SEAT_CAPABILITY_KEYBOARD)) {
         // Also with no wl_keyboard object: the decoder may still hold state (a pending modifier key).
+        BOOL hadKeyboard = _keyboard != NULL;
         [self releaseKeyboard];
+        // Virtual keyboards (or unplugged devices) can send wl_keyboard.leave before wl_seat drops the capability.
+        if (hadKeyboard &&
+            [(CGSWaylandKeyboard *) _keyboardDecoder consumeRecentLeaveResign] &&
+            [self hasActivatedToplevel])
+            _CGSNativeFocusReport(YES);
     }
     [self updateInputTimestamps];
 }
