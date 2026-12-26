@@ -3690,6 +3690,15 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
                        ]];
 }
 
+// Leaves what has to be drawn to the next pass of the run loop.
+- (void) _displayInNextRunLoopPassIfNeeded {
+    if (![self viewsNeedDisplay])
+        return;
+    if (!NS_EXTRA(NSWindow, self)->_inDisplayCycle)
+        NS_EXTRA(NSWindow, self)->_requestedOutsideCycle = YES;
+    [self _scheduleDisplayAllWindowsIfNeeded];
+}
+
 - (void) setViewsNeedDisplay: (BOOL) viewsNeedDisplay {
     if (viewsNeedDisplay && !NS_EXTRA(NSWindow, self)->_inDisplayCycle)
         NS_EXTRA(NSWindow, self)->_requestedOutsideCycle = YES;
@@ -4288,11 +4297,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         appearance = [self _willChangeViewAppearanceForVisible: YES];
         NS_EXTRA(NSWindow, self)->_isVisible = YES;
         [[self _platformWindow] placeAboveWindow: relativeTo];
-        if ([self viewsNeedDisplay]) {
-            if (!NS_EXTRA(NSWindow, self)->_inDisplayCycle)
-                NS_EXTRA(NSWindow, self)->_requestedOutsideCycle = YES;
-            [self _scheduleDisplayAllWindowsIfNeeded];
-        }
+        [self _displayInNextRunLoopPassIfNeeded];
         // This is here since it would seem that doing this any earlier will not
         // work.
         if (![self isKindOfClass: [NSPanel class]] &&
@@ -4314,11 +4319,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         appearance = [self _willChangeViewAppearanceForVisible: YES];
         NS_EXTRA(NSWindow, self)->_isVisible = YES;
         [[self _platformWindow] placeBelowWindow: relativeTo];
-        if ([self viewsNeedDisplay]) {
-            if (!NS_EXTRA(NSWindow, self)->_inDisplayCycle)
-                NS_EXTRA(NSWindow, self)->_requestedOutsideCycle = YES;
-            [self _scheduleDisplayAllWindowsIfNeeded];
-        }
+        [self _displayInNextRunLoopPassIfNeeded];
         // This is here since it would seem that doing this any earlier will not
         // work.
         if (![self isKindOfClass: [NSPanel class]] &&
@@ -5982,8 +5983,9 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     }
 
     [NS_EXTRA(NSWindow, self)->_menuView setNeedsDisplay: YES];
+    // -makeKeyWindow gets here before it returns, so this does not draw either.
     if (displayIfNeeded) {
-        [self displayIfNeeded];
+        [self _displayInNextRunLoopPassIfNeeded];
     }
 
     [NSApp _windowDidBecomeActive: self];
@@ -6004,7 +6006,8 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     NS_EXTRA(NSWindow, self)->_isActive = NO;
 
     [NS_EXTRA(NSWindow, self)->_menuView setNeedsDisplay: YES];
-    [self displayIfNeeded];
+    // Also reached from -makeKeyWindow of another window, for a window that may not have been drawn yet.
+    [self _displayInNextRunLoopPassIfNeeded];
 
     if (checkForAppDeactivation)
         [NSApp performSelector: @selector(_checkForAppActivation)];

@@ -112,6 +112,21 @@ int main(void) {
     CHECK("D: run loop spin runs re-order-in layout/draw",
           va.layoutCalls > l0 && va.drawCalls > d0 && ![wa viewsNeedDisplay]);
 
+    // Case E: making another window key does not draw the one that loses the key status either.
+    OrderProbeView *ve = nil, *vf = nil;
+    NSWindow *we = makeWindow(@"E", NO, NO, &ve);
+    NSWindow *wf = makeWindow(@"F", NO, NO, &vf);
+    [we makeKeyAndOrderFront:nil];
+    [wf makeKeyAndOrderFront:nil];
+    CHECK("E: a second makeKeyAndOrderFront draws neither window",
+          ve.layoutCalls == 0 && ve.drawCalls == 0 && vf.layoutCalls == 0 && vf.drawCalls == 0);
+    spin(0.2);
+    CHECK("E: run loop spin draws both", ve.drawCalls >= 1 && vf.drawCalls >= 1);
+    [we close];
+    [wf close];
+    [we release];
+    [wf release];
+
     [wa close];
     [wb close];
     [wc close];
