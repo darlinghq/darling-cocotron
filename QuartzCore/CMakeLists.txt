@@ -194,6 +194,7 @@ if (DARLING_PPC)
 		COMPATIBILITY_VERSION ${DYLIB_COMPAT_VERSION}
 		CURRENT_VERSION ${DYLIB_CURRENT_VERSION}
 		LIBRARIES system CoreFoundation objc Foundation Onyx2D OpenGL CoreGraphics CoreText ImageIO
+		REEXPORT CoreImage
 		STATIC_LIBGCC)
 	add_dependencies(QuartzCore_ppc quartzcore_ppc_mirror_target coretext_ppc_mirror_target
 		coregraphics_ppc_mirror_target onyx2d_ppc_mirror_target cf_ppc_mirror foundation_ppc_mirror_target)
