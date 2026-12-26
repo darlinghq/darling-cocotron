@@ -176,11 +176,11 @@ typedef NS_ENUM(NSInteger, NSWorkspaceAuthorizationType) {
 
 - (BOOL) unmountAndEjectDeviceAtPath: (NSString *) path;
 - (BOOL) unmountAndEjectDeviceAtURL: (NSURL *) url error: (NSError **) error;
-#if __BLOCKS__
 // The names and colors of the Finder's labels, indexed by label number
 @property(readonly, copy) NSArray<NSString *> *fileLabels;
 @property(readonly, copy) NSArray<NSColor *> *fileLabelColors;
 
+#if __BLOCKS__
 - (void) recycleURLs: (NSArray<NSURL *> *) URLs
    completionHandler: (void (^)(NSDictionary<NSURL *, NSURL *> *newURLs, NSError *error)) handler;
 #endif /* __BLOCKS__ */
