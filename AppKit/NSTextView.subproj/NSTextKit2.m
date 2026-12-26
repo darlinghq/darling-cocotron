@@ -27,6 +27,7 @@
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSGraphicsContext.h>
+#import <AppKit/NSLayoutManager.h>
 #import <AppKit/NSTextContentManager.h>
 #import <AppKit/NSTextContainer.h>
 #import <AppKit/NSTextLayoutManager.h>
@@ -99,6 +100,19 @@ static const char textKit2ClientStorageKey; // the view's retained text storage 
 #if __BLOCKS__
 static const char textKit2AttachmentViewsKey; // NSMutableArray of attachment subviews added by TextKit 2 sync
 #endif /* __BLOCKS__ */
+
+// NSTextContainer's own -layoutManager: a client's override may forbid the call.
+static NSLayoutManager *containerLayoutManager(NSTextContainer *container) {
+    SEL selector = @selector(layoutManager);
+    return ((NSLayoutManager * (*) (id, SEL))[NSTextContainer instanceMethodForSelector: selector])(container, selector);
+}
+
+// YES when the client put the container in a layout manager of its own, which takes it out of TextKit 2 (macOS 26.7.3).
+static BOOL containerWasMoved(NSTextContainer *container, NSTextLayoutManager *textLayoutManager) {
+    NSLayoutManager *held = containerLayoutManager(container);
+    return held != nil && [textLayoutManager respondsToSelector: @selector(_textKit1LayoutManager)] &&
+           held != [textLayoutManager _textKit1LayoutManager];
+}
 
 @interface NSTextView (NSTextKit2Hooks)
 - (void) _setTextStorage: (NSTextStorage *) storage; // NSTextView.m
@@ -206,6 +220,8 @@ static const char textKit2AttachmentViewsKey; // NSMutableArray of attachment su
     NSTextLayoutManager *layoutManager = [container textLayoutManager];
     if (layoutManager == nil)
         return NO;
+    if (containerWasMoved(container, layoutManager))
+        return NO;
     if (objc_getAssociatedObject(self, &textLayoutManagerKey) != layoutManager)
         [self _removeTrackedTextKit2AttachmentViews];
     objc_setAssociatedObject(self, &textKit2RequestedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -216,12 +232,26 @@ static const char textKit2AttachmentViewsKey; // NSMutableArray of attachment su
 #endif /* __BLOCKS__ */
 }
 
-// For -initWithFrame:textContainer: in place of the container's layout manager's storage, which is nil for a container that
-// answers no layout manager (as the one Apple Notes makes).
+// For -initWithFrame:textContainer: and -setTextContainer:, the container's text storage. A TextKit 2 client's container may
+// answer no layout manager (as the one Apple Notes makes), so its content storage is asked first.
 - (NSTextStorage *) _textStorageOfContainer: (NSTextContainer *) container {
     if ([self _adoptClientTextKit2StackOfContainer: container])
         return [[self textContentStorage] textStorage];
     return [[container layoutManager] textStorage];
+}
+
+- (void) _leaveMovedClientTextKit2Stack {
+    if (![self _usesClientTextKit2Stack])
+        return;
+    NSTextLayoutManager *textLayoutManager = objc_getAssociatedObject(self, &textLayoutManagerKey);
+    if (!containerWasMoved([self textContainer], textLayoutManager))
+        return;
+    // -addTextContainer: leaves it listed in the client's manager too, which would hand the view its storage again.
+    NSLayoutManager *clients = [textLayoutManager _textKit1LayoutManager];
+    NSUInteger index = [[clients textContainers] indexOfObjectIdenticalTo: [self textContainer]];
+    if (index != NSNotFound)
+        [clients removeTextContainerAtIndex: index];
+    [self _leaveClientTextKit2Stack];
 }
 
 - (void) _leaveClientTextKit2Stack {

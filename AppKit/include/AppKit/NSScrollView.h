@@ -94,6 +94,7 @@ typedef NS_ENUM(NSInteger, NSScrollViewFindBarPosition) {
         NSView *_findBarView;
         BOOL _findBarVisible;
         NSScrollViewFindBarPosition _findBarPosition;
+        BOOL _allowsContentUnderLegacyScrollers;
     NS_EXTRA_IVARS_END(NSScrollView)
 }
 

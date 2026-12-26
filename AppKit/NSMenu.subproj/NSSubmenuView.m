@@ -181,6 +181,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _selectedItemIndex = NSNotFound;
 
     frame.size = [self sizeForMenuItems: [self visibleItemArray]];
+    if ([menu minimumWidth] > frame.size.width)
+        frame.size.width = [menu minimumWidth];
     [self setFrame: frame];
 
     return self;

@@ -38,6 +38,9 @@ NSString *const kCAAnimationPaced = @"paced";
 NSString *const kCAAnimationCubic = @"cubic";
 NSString *const kCAAnimationCubicPaced = @"cubicPaced";
 
+// Not documented. Value printed on macOS 26.7.3. Test: tests/coretext-quartzcore-names.m
+NSString *const kCAAnimationRelative = @"relative";
+
 NSString *const kCAAnimationRotateAuto = @"auto";
 NSString *const kCAAnimationRotateAutoReverse = @"autoReverse";
 

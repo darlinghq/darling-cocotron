@@ -329,7 +329,9 @@ __attribute__((visibility("hidden")))
                    maximumNumberOfLines: maximumNumberOfLines
                           lastLineRange: lastLine
                           hasHiddenText: hasHiddenText
-                          numberOfLines: NULL];
+                          numberOfLines: NULL
+                          firstBaseline: NULL
+                           lastBaseline: NULL];
 }
 
 - (NSSize) sizeOfAttributedString: (NSAttributedString *) astring
@@ -338,6 +340,8 @@ __attribute__((visibility("hidden")))
                     lastLineRange: (NSRange *) lastLine
                     hasHiddenText: (BOOL *) hasHiddenText
                     numberOfLines: (NSUInteger *) numberOfLines
+                    firstBaseline: (CGFloat *) firstBaseline
+                     lastBaseline: (CGFloat *) lastBaseline
 {
     if (lastLine != NULL)
         *lastLine = NSMakeRange(0, 0);
@@ -345,6 +349,10 @@ __attribute__((visibility("hidden")))
         *hasHiddenText = NO;
     if (numberOfLines != NULL)
         *numberOfLines = 0;
+    if (firstBaseline != NULL)
+        *firstBaseline = 0;
+    if (lastBaseline != NULL)
+        *lastBaseline = 0;
     if ([astring length] == 0)
         return NSZeroSize;
 
@@ -387,6 +395,11 @@ __attribute__((visibility("hidden")))
         lineTop = NSMinY(fragment);
         lineLeft = NSMinX(used);
         height = NSMaxY(fragment);
+        CGFloat baseline = [_layoutManager locationForGlyphAtIndex: index].y;
+        if (firstBaseline != NULL && [lines count] == 2)
+            *firstBaseline = baseline;
+        if (lastBaseline != NULL)
+            *lastBaseline = baseline;
         index = NSMaxRange(lineGlyphs);
     }
 

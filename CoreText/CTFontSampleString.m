@@ -1,6 +1,7 @@
-// Sample texts for fonts and languages. Neither function is documented (SPI).
+// Sample texts for fonts and languages. None of these functions is documented (SPI).
 #import <CoreText/CTFont.h>
 #import "CTFontSPI.h"
+#import "KTCoreTextInternal.h"
 #import <Foundation/Foundation.h>
 
 #define DIGITS "\n1234567890"
@@ -99,16 +100,22 @@ static CFStringRef copyText(const struct SampleText *sample, int kind)
     return (CFStringRef) [text copy];
 }
 
-static const struct SampleText *sampleForLanguage(NSString *language)
+NSString *CTLanguageCode(NSString *language)
 {
     language = [language stringByReplacingOccurrencesOfString: @"_" withString: @"-"];
     NSString *code = [[language componentsSeparatedByString: @"-"] objectAtIndex: 0];
     if ([code caseInsensitiveCompare: @"zh"] == NSOrderedSame) {
         BOOL simplified = [language rangeOfString: @"-Hans" options: NSCaseInsensitiveSearch].location != NSNotFound, traditional = NO;
-        for (NSString *mark in [NSArray arrayWithObjects: @"-Hant", @"-TW", @"-HK", nil])
+        for (NSString *mark in [NSArray arrayWithObjects: @"-Hant", @"-TW", @"-HK", @"-MO", nil])
             traditional |= [language rangeOfString: mark options: NSCaseInsensitiveSearch].location != NSNotFound;
         code = traditional && !simplified ? @"zh-Hant" : @"zh-Hans";
     }
+    return code;
+}
+
+static const struct SampleText *sampleForLanguage(NSString *language)
+{
+    NSString *code = CTLanguageCode(language);
     for (size_t i = 0; i < COUNT(samples); i++) {
         if ([code caseInsensitiveCompare: samples[i].language] == NSOrderedSame)
             return &samples[i];
@@ -219,4 +226,24 @@ CFStringRef CTFontCopySampleStringWithLanguages(CTFontRef font, int kind, CFArra
     if (characters != NULL)
         CFRelease(characters);
     return (CFStringRef) [text copy];
+}
+
+// Evidence: black-box observation on macOS 26.7.3 (tier 2): the sample of CTFontCopySampleStringWithLanguages, as an array
+// of lines that are arrays of characters. GUESS: a letter with its combining marks is one character. Test: tests/coretext-font-book-names.m
+CFArrayRef CTFontCopySampleLettersWithLanguages(CTFontRef font, int kind, CFArrayRef languages)
+{
+    NSString *text = [(NSString *) CTFontCopySampleStringWithLanguages(font, kind, languages, NULL) autorelease];
+    if (text == nil)
+        return NULL;
+    NSMutableArray *lines = [[NSMutableArray alloc] init];
+    for (NSString *line in [text componentsSeparatedByString: @"\n"]) {
+        NSMutableArray *letters = [NSMutableArray array];
+        for (NSUInteger i = 0; i < [line length];) {
+            NSRange range = [line rangeOfComposedCharacterSequenceAtIndex: i];
+            [letters addObject: [line substringWithRange: range]];
+            i = NSMaxRange(range);
+        }
+        [lines addObject: letters];
+    }
+    return (CFArrayRef) lines;
 }

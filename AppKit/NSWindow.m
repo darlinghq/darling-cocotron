@@ -195,6 +195,10 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
 - (void) setFrame: (NSRect) frame;
 @end
 
+@interface NSView (NSToolbarTrackingSeparators)
+- (void) _layoutForTrackingSeparators; // NSToolbarView
+@end
+
 @interface NSToolbar (NSToolbar_privateForWindow)
 - (void) _setWindow: (NSWindow *) window;
 - (NSView *) _view;
@@ -721,6 +725,15 @@ static NSString *const NSWindowRestorationClassKey = @"NSWindowRestorationClass"
     id<NSWindowDelegate> delegate = [self delegate];
     if ([delegate respondsToSelector: @selector(window:willEncodeRestorableState:)])
         [delegate window: self willEncodeRestorableState: coder];
+}
+
+// Private: Preview 26 sends it to its window from a delayed perform after launch.
+// GUESS from the name: an object, then a key, for the window's saved state.
+// Accepted, no effect: a window's state is held nowhere between saves; it is
+// written when saving calls -encodeRestorableStateWithCoder:. A call from inside
+// that method would lose its object too; nothing shows that this happens.
+// Test: tests/appkit-window-restorable-state-encoding.m
+- (void) _encodeObjectIntoRestorableState: (id) object forKey: (NSString *) key {
 }
 
 - (void) restoreStateWithCoder: (NSCoder *) coder {
@@ -2207,6 +2220,8 @@ static NSArray *onScreenWindowDescriptions(void) {
     [_contentView setTranslatesAutoresizingMaskIntoConstraints: YES];
 
     [_backgroundView addSubview: _contentView];
+    // A split view that arrives after the toolbar may not report a resize.
+    [(NSView *) [_toolbar _view] _layoutForTrackingSeparators];
 }
 
 - (void) setInitialFirstResponder: (NSView *) view {

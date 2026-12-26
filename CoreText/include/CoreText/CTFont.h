@@ -56,6 +56,7 @@ CORETEXT_EXPORT const CFStringRef kCTFontLicenseNameKey;
 CORETEXT_EXPORT const CFStringRef kCTFontLicenseURLNameKey;
 CORETEXT_EXPORT const CFStringRef kCTFontSampleTextNameKey;
 CORETEXT_EXPORT const CFStringRef kCTFontPostScriptCIDNameKey;
+CORETEXT_EXPORT const CFStringRef kCTFontMarketingNameKey;
 
 CORETEXT_EXPORT const CFStringRef kCTFontVariationAxisIdentifierKey;
 CORETEXT_EXPORT const CFStringRef kCTFontVariationAxisMinimumValueKey;
