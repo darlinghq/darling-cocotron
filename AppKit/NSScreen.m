@@ -200,6 +200,8 @@ static NSString *monitorNameFromEDID(NSData *edid) {
 - initWithFrame: (NSRect) frame visibleFrame: (NSRect) visibleFrame {
     NS_EXTRA(NSScreen, self)->_frame = frame;
     NS_EXTRA(NSScreen, self)->_visibleFrame = visibleFrame;
+    // Windows on every screen are drawn in 8-bit RGB, which is what the screen reports as its depth.
+    NS_EXTRA(NSScreen, self)->_depth = NSWindowDepthTwentyfourBitRGB;
     return self;
 }
 
@@ -411,15 +413,17 @@ static NSString *monitorNameFromEDID(NSData *edid) {
     // AppKit clients use this documented string key to obtain the same display
     // ID used by CoreGraphics and assigned by the window-system backend.
     // The other keys describe the screen as a drawing device: its size in
-    // points, 72 dpi per backing scale unit, and 8-bit RGB.
+    // points, 72 dpi per backing scale unit, and the color space and bits per
+    // sample of its depth.
     CGFloat dpi = 72.0 * [self backingScaleFactor];
+    NSWindowDepth depth = [self depth];
     return [NSDictionary dictionaryWithObjectsAndKeys:
         [NSNumber numberWithUnsignedInt: [self cgDirectDisplayID]], @"NSScreenNumber",
         [NSValue valueWithSize: NS_EXTRA(NSScreen, self)->_frame.size], NSDeviceSize,
         [NSValue valueWithSize: NSMakeSize(dpi, dpi)], NSDeviceResolution,
         @"YES", NSDeviceIsScreen,
-        NSCalibratedRGBColorSpace, NSDeviceColorSpaceName,
-        [NSNumber numberWithInt: 8], NSDeviceBitsPerSample,
+        NSColorSpaceFromDepth(depth), NSDeviceColorSpaceName,
+        [NSNumber numberWithInteger: NSBitsPerSampleFromDepth(depth)], NSDeviceBitsPerSample,
     nil];
 }
 

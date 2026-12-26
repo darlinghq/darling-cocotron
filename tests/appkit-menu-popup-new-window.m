@@ -13,6 +13,9 @@
 // application being activated, when a window ordered in at that moment had not been given the focus yet:
 // the application resigned, which posted the event that ends menu tracking, and the next pop-up found it
 // at once. The failure is timing dependent, so the closing rounds are repeated.
+// Anything else that takes the activation while the test runs (another program on the same display, or one that
+// an earlier, timed-out run left behind in the guest) ends the menu tracking too, as on macOS. The test counts
+// the resignations so that a failure tells the two apart.
 // Build: clang -framework AppKit appkit-menu-popup-new-window.m (no ARC)
 // Run: with DARLING_APPKIT_BACKEND=x11 or wayland and a display; the exit status is the number of failures.
 #import <AppKit/AppKit.h>
@@ -21,6 +24,7 @@
 #include <stdlib.h>
 
 static int failures;
+static int resignations;
 #define CHECK(c, ...) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s ", __LINE__, #c); fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); failures++; } } while (0)
 
 static NSMenuWindow *openMenuWindow(void) {
@@ -52,6 +56,7 @@ static void round_(int number, BOOL closeWindow, NSWindow **keep) {
 
     __block BOOL timerFired = NO, menuUpAtTimer = NO;
     NSTimeInterval start = [NSDate timeIntervalSinceReferenceDate];
+    int resignedBefore = resignations;
     NSTimer *timer = [NSTimer timerWithTimeInterval: 0.3 repeats: NO block: ^(NSTimer *t) {
         timerFired = YES;
         menuUpAtTimer = openMenuWindow() != nil;
@@ -62,6 +67,9 @@ static void round_(int number, BOOL closeWindow, NSWindow **keep) {
     BOOL chosen = [menu popUpMenuPositioningItem: nil atLocation: NSMakePoint(50, 50) inView: [window contentView]];
     NSTimeInterval elapsed = [NSDate timeIntervalSinceReferenceDate] - start;
 
+    if (resignations != resignedBefore)
+        fprintf(stderr, "NOTE round %d: the application resigned active during the pop-up; is another program using this display?\n",
+                number);
     CHECK(timerFired, "round %d: the pop-up returned before the cancel timer fired (after %.0f ms)", number, elapsed * 1000);
     CHECK(menuUpAtTimer, "round %d: no menu window was visible when the timer fired", number);
     CHECK(!chosen, "round %d: the pop-up returned YES", number);
@@ -83,6 +91,8 @@ int main(void) {
     int i;
 
     [NSApplication sharedApplication];
+    [[NSNotificationCenter defaultCenter] addObserverForName: NSApplicationDidResignActiveNotification object: nil
+                                                       queue: nil usingBlock: ^(NSNotification *note) { resignations++; }];
     for (i = 0; i < 4; i++)
         round_(i, NO, &kept);
     for (i = 4; i < 12; i++)

@@ -43,6 +43,7 @@
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSRichTextReader.h>
 #import <AppKit/NSRichTextWriter.h>
+#import <AppKit/UIFontUnwrap.h>
 #import <AppKit/NSRulerMarker.h>
 #import <AppKit/NSRulerView.h>
 #import <AppKit/NSScrollView.h>
@@ -57,6 +58,7 @@
 #import <Foundation/NSKeyedArchiver.h>
 
 #import "NSRulerMarker+NSTextExtensions.h"
+#import <AppKit/NSTextView+Placeholder.h>
 #import "NSUndoTextOperation.h"
 #import "NSKillRing-Private.h"
 #import <AppKit/NSPrivateConstants.h>
@@ -96,10 +98,13 @@ NSString *const NSTouchBarItemIdentifierTextFormat =
 - (void) _updateTypingAttributes;
 - (void) _updateTextKit2ObjectsForReplacedContainer; // NSTextKit2.m
 // NSTextKit2.m: a view on a TextKit 2 stack that a client built (its container has a text layout manager).
+- (BOOL) _usesTextKit2;
 - (BOOL) _usesClientTextKit2Stack;
+- (BOOL) _replaceClientTextKit2TextStorage: (NSTextStorage *) textStorage;
 - (void) _retainClientTextKit2Storage: (NSTextStorage *) storage;
 - (NSTextStorage *) _textStorageOfContainer: (NSTextContainer *) container;
 - (NSLayoutManager *) _clientTextKit2LayoutManager;
+- (NSLayoutManager *) _backingLayoutManager;
 - (void) _setDefaultSettings;
 - (void) _applyTypedTextSubstitutionsForRange: (NSRange) typed;
 - (void) _pasteRestrictedToTypes: (NSArray *) types;
@@ -401,7 +406,9 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 }
 
 - (void) replaceTextStorage: (NSTextStorage *) textStorage {
-    NSLayoutManager *layoutManager = [self layoutManager];
+    if ([self _replaceClientTextKit2TextStorage: textStorage])
+        return;
+    NSLayoutManager *layoutManager = [self _backingLayoutManager];
     if (layoutManager)
         [layoutManager replaceTextStorage: textStorage];
     else
@@ -608,6 +615,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
     [NS_EXTRA(NSTextView, self)->_font release];
     [NS_EXTRA(NSTextView, self)->_textColor release];
     [NS_EXTRA(NSTextView, self)->_insertionPointColor release];
+    [NS_EXTRA(NSTextView, self)->_placeholderForEmptyText release];
     [NS_EXTRA(NSTextView, self)->_insertionPointTimer invalidate];
     [NS_EXTRA(NSTextView, self)->_insertionPointTimer release];
     [NS_EXTRA(NSTextView, self)->_selectedRanges release];
@@ -685,6 +693,20 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 
 - (NSLayoutManager *) layoutManager {
     return [NS_EXTRA(NSTextView, self)->_textContainer layoutManager] ?: [self _clientTextKit2LayoutManager];
+}
+
+// Internal layout-manager lookup for NSTextView's own implementation.
+// Avoids sending the public -layoutManager selector to self on TextKit 2
+// views, where subclasses may treat -layoutManager as a TextKit 1 fallback.
+- (NSLayoutManager *) _backingLayoutManager {
+    NSLayoutManager *containerLM = [NS_EXTRA(NSTextView, self)->_textContainer layoutManager];
+    if (containerLM != nil)
+        return containerLM;
+    if ([self _usesClientTextKit2Stack])
+        return [self _clientTextKit2LayoutManager];
+    if ([self _usesTextKit2])
+        return nil;
+    return [self layoutManager];
 }
 
 - (NSTextStorage *) textStorage {
@@ -945,7 +967,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
     }
 
     if (!NS_EXTRA(NSTextView, self)->_isContinuousSpellCheckingEnabled)
-        [[self layoutManager]
+        [[self _backingLayoutManager]
                 removeTemporaryAttribute: NSSpellingStateAttributeName
                        forCharacterRange: NSMakeRange(0,
                                                       [[self string] length])];
@@ -1149,6 +1171,9 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 }
 
 - (void) didChangeText {
+    // The placeholder comes and goes with the whole text, so all of it is drawn again.
+    if (NS_EXTRA(NSTextView, self)->_placeholderForEmptyText != nil)
+        [self setNeedsDisplay: YES];
     [[NSNotificationCenter defaultCenter]
             postNotificationName: NSTextDidChangeNotification
                           object: self];
@@ -1183,12 +1208,6 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
     rect.origin.y = roundf(rect.origin.y);
     CGContextClipToRect(context, rect);
 
-    NSLayoutManager *layoutManager = [self layoutManager];
-    NSPoint origin = [self textContainerOrigin];
-
-    NSRange glyphRange;
-    NSRect glyphRect = rect;
-
     [NS_EXTRA(NSTextView, self)->_backgroundColor setFill];
     NSRectFill(rect);
 
@@ -1200,11 +1219,16 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
         return;
     }
 
+    NSLayoutManager *layoutManager = [self _backingLayoutManager];
+    NSPoint origin = [self textContainerOrigin];
+
+    NSRange glyphRange;
+    NSRect glyphRect = rect;
     glyphRect.origin.x -= NS_EXTRA(NSTextView, self)->_textContainerInset.width;
     glyphRect.origin.y -= NS_EXTRA(NSTextView, self)->_textContainerInset.height;
 
     if (NSIntersectsRect(glyphRect,
-                         [[self layoutManager] extraLineFragmentRect])) {
+                         [layoutManager extraLineFragmentRect])) {
         // The extra line fragment has no glyph of its own: redraw the last
         // glyph, if the text has any.
         NSUInteger glyphCount = [layoutManager numberOfGlyphs];
@@ -1235,22 +1259,22 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 
     if (range.length == 0) {
         if (range.location >= [NS_EXTRA(NSTextView, self)->_textStorage length]) {
-            [[self layoutManager] ensureLayoutForTextContainer: NS_EXTRA(NSTextView, self)->_textContainer];
-            result = [[self layoutManager] extraLineFragmentUsedRect];
+            [[self _backingLayoutManager] ensureLayoutForTextContainer: NS_EXTRA(NSTextView, self)->_textContainer];
+            result = [[self _backingLayoutManager] extraLineFragmentUsedRect];
             if (NSIsEmptyRect(result) && [NS_EXTRA(NSTextView, self)->_textStorage length]) {
                 NSUInteger rectCount = 0;
                 // Get the last used fragment rect
                 range = NSMakeRange([NS_EXTRA(NSTextView, self)->_textStorage length] - 1, 1);
-                range = [[self layoutManager]
+                range = [[self _backingLayoutManager]
                         glyphRangeForCharacterRange: range
                                actualCharacterRange: NULL];
-                result = [[self layoutManager]
+                result = [[self _backingLayoutManager]
                         lineFragmentUsedRectForGlyphAtIndex: range.location
                                              effectiveRange: NULL];
 
                 // Check the direction for that location
                 uint8_t level;
-                [[self layoutManager] getGlyphsInRange: range
+                [[self _backingLayoutManager] getGlyphsInRange: range
                                                 glyphs: NULL
                                       characterIndexes: NULL
                                      glyphInscriptions: NULL
@@ -1260,7 +1284,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
                 // glyphs themselves start at the fragment location.
                 if (level & 1) {
                     // Right to Left fragment
-                    result.origin.x = [[self layoutManager]
+                    result.origin.x = [[self _backingLayoutManager]
                             locationForGlyphAtIndex: range.location].x;
                 } else {
                     // Left to right fragment
@@ -1271,7 +1295,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
             result.size.width = 1;
         } else {
             NSUInteger rectCount = 0;
-            NSRect *rectArray = [[self layoutManager]
+            NSRect *rectArray = [[self _backingLayoutManager]
                       rectArrayForCharacterRange: range
                     withinSelectedCharacterRange: range
                                  inTextContainer: [self textContainer]
@@ -1281,13 +1305,13 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
         result.size.width = 1;
     } else {
         if (range.location >= [NS_EXTRA(NSTextView, self)->_textStorage length]) {
-            result = [[self layoutManager] extraLineFragmentRect];
+            result = [[self _backingLayoutManager] extraLineFragmentRect];
         } else {
             NSRange glyphRange =
-                    [[self layoutManager] glyphRangeForCharacterRange: range
+                    [[self _backingLayoutManager] glyphRangeForCharacterRange: range
                                                  actualCharacterRange: NULL];
 
-            result = [[self layoutManager]
+            result = [[self _backingLayoutManager]
                     boundingRectForGlyphRange: glyphRange
                               inTextContainer: [self textContainer]];
         }
@@ -1361,7 +1385,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
         }
 
         NSArray *markers =
-                [[self layoutManager] rulerMarkersForTextView: self
+                [[self _backingLayoutManager] rulerMarkersForTextView: self
                                                paragraphStyle: style
                                                         ruler: ruler];
         [ruler setMarkers: markers];
@@ -1545,6 +1569,39 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
     [self _setAndScrollToRange: range upstream: (downstream == NO)];
 }
 
+/* The visual directions, for text that runs from left to right. */
+- (void) moveWordLeft: sender {
+    [self moveWordBackward: sender];
+}
+
+- (void) moveWordLeftAndModifySelection: sender {
+    [self moveWordBackwardAndModifySelection: sender];
+}
+
+- (void) moveWordRight: sender {
+    [self moveWordForward: sender];
+}
+
+- (void) moveWordRightAndModifySelection: sender {
+    [self moveWordForwardAndModifySelection: sender];
+}
+
+- (void) moveToLeftEndOfLine: sender {
+    [self moveToBeginningOfLine: sender];
+}
+
+- (void) moveToLeftEndOfLineAndModifySelection: sender {
+    [self moveToBeginningOfLineAndModifySelection: sender];
+}
+
+- (void) moveToRightEndOfLine: sender {
+    [self moveToEndOfLine: sender];
+}
+
+- (void) moveToRightEndOfLineAndModifySelection: sender {
+    [self moveToEndOfLineAndModifySelection: sender];
+}
+
 - (void) moveWordForward: sender {
     NSRange range = [self selectedRange];
 
@@ -1604,14 +1661,14 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
     range.location = NSMaxRange(range);
     range.length = 0;
     if (range.location < length) {
-        NSRange line = [[self layoutManager]
+        NSRange line = [[self _backingLayoutManager]
                 _softLineRangeForCharacterAtIndex: range.location];
         NSUInteger max = NSMaxRange(line);
 
         if (max >= length)
             range.location = length;
         else {
-            NSRange nextLine = [[self layoutManager]
+            NSRange nextLine = [[self _backingLayoutManager]
                     _softLineRangeForCharacterAtIndex: max + 1];
             NSUInteger offset = range.location - line.location;
 
@@ -1634,13 +1691,13 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 
     if (delta < length) {
         NSRange line =
-                [[self layoutManager] _softLineRangeForCharacterAtIndex: delta];
+                [[self _backingLayoutManager] _softLineRangeForCharacterAtIndex: delta];
         NSUInteger max = NSMaxRange(line);
 
         if (max >= length)
             delta = length;
         else {
-            NSRange nextLine = [[self layoutManager]
+            NSRange nextLine = [[self _backingLayoutManager]
                     _softLineRangeForCharacterAtIndex: max + 1];
             NSUInteger offset = delta - line.location;
 
@@ -1686,11 +1743,11 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
     range.length = 0;
 
     if (range.location <= length) {
-        NSRange line = [[self layoutManager]
+        NSRange line = [[self _backingLayoutManager]
                 _softLineRangeForCharacterAtIndex: range.location];
 
         if (line.location > 0) {
-            NSRange prevLine = [[self layoutManager]
+            NSRange prevLine = [[self _backingLayoutManager]
                     _softLineRangeForCharacterAtIndex: line.location - 1];
             NSUInteger offset = range.location - line.location;
 
@@ -1717,10 +1774,10 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 
     if (delta <= length) {
         NSRange line =
-                [[self layoutManager] _softLineRangeForCharacterAtIndex: delta];
+                [[self _backingLayoutManager] _softLineRangeForCharacterAtIndex: delta];
 
         if (line.location > 0) {
-            NSRange prevLine = [[self layoutManager]
+            NSRange prevLine = [[self _backingLayoutManager]
                     _softLineRangeForCharacterAtIndex: line.location - 1];
             NSUInteger offset = delta - line.location;
 
@@ -1767,7 +1824,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
                 [string paragraphRangeForRange: NSMakeRange(location, 1)];
         // Check the direction for that location
         uint8_t level;
-        [[self layoutManager]
+        [[self _backingLayoutManager]
                  getGlyphsInRange: NSMakeRange(paragraphRange.location, 1)
                            glyphs: NULL
                  characterIndexes: NULL
@@ -2034,7 +2091,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 
 - (void) deleteToBeginningOfLine: sender {
     NSRange range = [self selectedRange];
-    NSRange lineRange = [[self layoutManager]
+    NSRange lineRange = [[self _backingLayoutManager]
             _softLineRangeForCharacterAtIndex: NSMaxRange(range)];
     NSUInteger delta = range.location - lineRange.location;
 
@@ -2053,7 +2110,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     // the line break itself when nothing else is left.
     if (range.length == 0) {
         NSString *string = [NS_EXTRA(NSTextView, self)->_textStorage string];
-        NSRange lineRange = [[self layoutManager]
+        NSRange lineRange = [[self _backingLayoutManager]
                 _softLineRangeForCharacterAtIndex: range.location];
         NSUInteger end = NSMaxRange(lineRange);
 
@@ -2157,7 +2214,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 }
 
 - (void) moveToBeginningOfLine: sender {
-    NSLayoutManager *layoutManager = [self layoutManager];
+    NSLayoutManager *layoutManager = [self _backingLayoutManager];
     NSRange range = [layoutManager
             _softLineRangeForCharacterAtIndex: [self selectedRange].location];
 
@@ -2176,7 +2233,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     } else
         index = NSMaxRange(selectedRange);
 
-    lineRange = [[self layoutManager] _softLineRangeForCharacterAtIndex: index];
+    lineRange = [[self _backingLayoutManager] _softLineRangeForCharacterAtIndex: index];
 
     if (upstream) {
         NSUInteger delta = selectedRange.location - lineRange.location;
@@ -2196,7 +2253,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 }
 
 - (void) moveToEndOfLine: sender {
-    NSLayoutManager *layoutManager = [self layoutManager];
+    NSLayoutManager *layoutManager = [self _backingLayoutManager];
     NSRange range = [layoutManager
             _softLineRangeForCharacterAtIndex: [self selectedRange].location];
 
@@ -2215,7 +2272,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     } else
         index = selectedRange.location;
 
-    lineRange = [[self layoutManager] _softLineRangeForCharacterAtIndex: index];
+    lineRange = [[self _backingLayoutManager] _softLineRangeForCharacterAtIndex: index];
 
     if (downstream) {
         NSUInteger delta = NSMaxRange(lineRange) - NSMaxRange(selectedRange);
@@ -2341,7 +2398,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     point.x -= NS_EXTRA(NSTextView, self)->_textContainerInset.width;
     point.y -= NS_EXTRA(NSTextView, self)->_textContainerInset.height;
 
-    return [[self layoutManager] glyphIndexForPoint: point
+    return [[self _backingLayoutManager] glyphIndexForPoint: point
                                     inTextContainer: NS_EXTRA(NSTextView, self)->_textContainer
                      fractionOfDistanceThroughGlyph: fraction];
 }
@@ -2740,7 +2797,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     NSRange selectedRange = [self selectedRange];
     if (selectedRange.length == 0) {
         // Use the font from the typing attributes
-        NSFont *font = [NS_EXTRA(NSTextView, self)->_typingAttributes objectForKey: NSFontAttributeName];
+        NSFont *font = _NSFontUnwrappingUIFont([NS_EXTRA(NSTextView, self)->_typingAttributes objectForKey: NSFontAttributeName]);
         if (font) {
             [[NSFontManager sharedFontManager] setSelectedFont: font
                                                     isMultiple: NO];
@@ -2751,21 +2808,21 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         // (underline, colour, ...) are not another font, and a run without a
         // font attribute uses the view's font.
         NSTextStorage *storage = NS_EXTRA(NSTextView, self)->_textStorage;
-        NSFont *defaultFont = [self font] ?: [NSFont userFontOfSize: 0];
+        NSFont *defaultFont = _NSFontUnwrappingUIFont([self font]) ?: [NSFont userFontOfSize: 0];
         NSRange effectiveRange = NSMakeRange(0, 0);
-        NSFont *font = [storage attribute: NSFontAttributeName
-                                  atIndex: selectedRange.location
-                    longestEffectiveRange: &effectiveRange
-                                  inRange: selectedRange];
+        NSFont *font = _NSFontUnwrappingUIFont([storage attribute: NSFontAttributeName
+                                                          atIndex: selectedRange.location
+                                            longestEffectiveRange: &effectiveRange
+                                                          inRange: selectedRange]);
         if (font == nil)
             font = defaultFont;
         BOOL isMultiple = NO;
         NSUInteger position = NSMaxRange(effectiveRange);
         while (isMultiple == NO && position < NSMaxRange(selectedRange)) {
-            NSFont *other = [storage attribute: NSFontAttributeName
-                                       atIndex: position
-                         longestEffectiveRange: &effectiveRange
-                                       inRange: selectedRange];
+            NSFont *other = _NSFontUnwrappingUIFont([storage attribute: NSFontAttributeName
+                                                               atIndex: position
+                                                 longestEffectiveRange: &effectiveRange
+                                                               inRange: selectedRange]);
             if (other == nil)
                 other = defaultFont;
             if (other != font && [other isEqual: font] == NO)
@@ -2881,7 +2938,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 
         NSUndoSetAttributes *undoSetAttributes = [[[NSUndoSetAttributes alloc]
                 initWithAffectedRange: range
-                        layoutManager: self.layoutManager
+                        layoutManager: [self _backingLayoutManager]
                           undoManager: self.undoManager] autorelease];
         [[self.undoManager prepareWithInvocationTarget: undoSetAttributes]
                 undoRedo: self.textStorage];
@@ -2965,7 +3022,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
             if (NS_EXTRA(NSTextView, self)->_undoTyping == nil) {
                 NS_EXTRA(NSTextView, self)->_undoTyping = [[NSUndoTyping alloc]
                         initWithAffectedRange: range
-                                layoutManager: self.layoutManager
+                                layoutManager: [self _backingLayoutManager]
                                   undoManager: self.undoManager
                              replacementRange: NSMakeRange(range.location,
                                                            [string length])];
@@ -2977,7 +3034,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 
             NSUndoReplaceCharacters *replace = [[[NSUndoReplaceCharacters alloc]
                     initWithAffectedRange: range
-                            layoutManager: self.layoutManager
+                            layoutManager: [self _backingLayoutManager]
                               undoManager: self.undoManager
                          replacementRange: NSMakeRange(range.location,
                                                        [string length])]
@@ -3281,9 +3338,9 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 
     [self _configureTextContainerSize];
 
-    usedRect = [[self layoutManager]
+    usedRect = [[self _backingLayoutManager]
             usedRectForTextContainer: [self textContainer]];
-    extraRect = [[self layoutManager] extraLineFragmentUsedRect];
+    extraRect = [[self _backingLayoutManager] extraLineFragmentUsedRect];
     if (!NSEqualRects(extraRect, NSZeroRect)) {
         extraRect.size.width = NSMaxX(usedRect) - NSMinX(extraRect);
         usedRect = NSUnionRect(usedRect, extraRect);
@@ -3338,7 +3395,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     }
 
     if (![self isRichText]) {
-        NSFont *oldFont = [self font] ?: [NSFont userFontOfSize: 0];
+        NSFont *oldFont = _NSFontUnwrappingUIFont([self font]) ?: [NSFont userFontOfSize: 0];
         NSFont *font = [sender convertFont: oldFont];
         if (font != nil && ![font isEqual: oldFont]) {
             if (range.length == 0) {
@@ -3351,7 +3408,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         return;
     }
 
-    NSFont *defaultFont = [self font] ?: [NSFont userFontOfSize: 0];
+    NSFont *defaultFont = _NSFontUnwrappingUIFont([self font]) ?: [NSFont userFontOfSize: 0];
 
     // A caret has no text to change: only the typing attributes below.
     if (range.length > 0) {
@@ -3368,7 +3425,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
                                   atIndex: location
                     longestEffectiveRange: &runRange
                                   inRange: range];
-            NSFont *oldFont = value ?: defaultFont;
+            NSFont *oldFont = _NSFontUnwrappingUIFont(value) ?: defaultFont;
             NSFont *font = [sender convertFont: oldFont];
             if (font != nil && ![font isEqual: oldFont]) {
                 [changes addObject: [NSArray arrayWithObjects: [NSValue valueWithRange: runRange], font, nil]];
@@ -3396,7 +3453,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         }
     }
 
-    NSFont *typingFont = [[self typingAttributes] objectForKey: NSFontAttributeName] ?: defaultFont;
+    NSFont *typingFont = _NSFontUnwrappingUIFont([[self typingAttributes] objectForKey: NSFontAttributeName]) ?: defaultFont;
     if (typingFont) {
         NSFont *font = [sender convertFont: typingFont];
         if (font != nil && ![font isEqual: typingFont]) {
@@ -3690,7 +3747,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     NS_EXTRA(NSTextView, self)->_markedRange = NSMakeRange(NSNotFound, 0);
     if (range.length > 0) {
         for (NSString *key in [NS_EXTRA(NSTextView, self)->_markedTextAttributes allKeys])
-            [[self layoutManager] removeTemporaryAttribute: key forCharacterRange: range];
+            [[self _backingLayoutManager] removeTemporaryAttribute: key forCharacterRange: range];
     }
 }
 
@@ -3750,7 +3807,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         NS_EXTRA(NSTextView, self)->_markedRange = markedRange;
         NSDictionary *attributes = NS_EXTRA(NSTextView, self)->_markedTextAttributes;
         if (attributes != nil)
-            [[self layoutManager] addTemporaryAttributes: attributes
+            [[self _backingLayoutManager] addTemporaryAttributes: attributes
                                        forCharacterRange: markedRange];
     }
 
@@ -3816,7 +3873,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 - (NSRect) firstRectForCharacterRange: (NSRange) range actualRange: (NSRangePointer) actualRange {
     if (actualRange != NULL)
         *actualRange = range;
-    NSLayoutManager *layoutManager = [self layoutManager];
+    NSLayoutManager *layoutManager = [self _backingLayoutManager];
     if (layoutManager && [NS_EXTRA(NSTextView, self)->_textStorage length] > 0) {
         NSRange glyphRange = [layoutManager glyphRangeForCharacterRange: range actualCharacterRange: actualRange];
         if (glyphRange.location != NSNotFound) {
@@ -3873,19 +3930,46 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     [super doCommandBySelector: selector];
 }
 
-- (void) drawRect: (NSRect) rect {
-    NSLayoutManager *layoutManager = [self layoutManager];
-    NSPoint origin = [self textContainerOrigin];
-    NSRect glyphRect = rect;
-    glyphRect.origin.x -= NS_EXTRA(NSTextView, self)->_textContainerInset.width;
-    glyphRect.origin.y -= NS_EXTRA(NSTextView, self)->_textContainerInset.height;
-    NSRange gRange = [layoutManager glyphRangeForBoundingRect: glyphRect
-                                     inTextContainer: [self textContainer]];
-    if (gRange.location == NSNotFound)
-        gRange = [layoutManager glyphRangeForTextContainer: [self textContainer]];
+- (NSAttributedString *) _placeholderForEmptyText {
+    return NS_EXTRA(NSTextView, self)->_placeholderForEmptyText;
+}
 
+- (void) _setPlaceholderForEmptyText: (NSAttributedString *) placeholder {
+    if (placeholder == NS_EXTRA(NSTextView, self)->_placeholderForEmptyText)
+        return;
+    [NS_EXTRA(NSTextView, self)->_placeholderForEmptyText release];
+    NS_EXTRA(NSTextView, self)->_placeholderForEmptyText = [placeholder copy];
+    if ([[self textStorage] length] == 0)
+        [self setNeedsDisplay: YES];
+}
+
+// Draws the placeholder where the first line of text starts, while there is no text.
+- (void) _drawPlaceholderForEmptyText {
+    NSAttributedString *placeholder = NS_EXTRA(NSTextView, self)->_placeholderForEmptyText;
+    if ([placeholder length] == 0 || [[self textStorage] length] > 0)
+        return;
+    NSPoint origin = [self textContainerOrigin];
+    CGFloat padding = [[self textContainer] lineFragmentPadding];
+    NSRect bounds = [self bounds];
+    NSRect textRect = NSMakeRect(origin.x + padding, origin.y,
+                                 MAX(0, NSMaxX(bounds) - origin.x - 2 * padding),
+                                 MAX(0, NSMaxY(bounds) - origin.y));
+    [placeholder drawWithRect: textRect options: NSStringDrawingUsesLineFragmentOrigin];
+}
+
+- (void) drawRect: (NSRect) rect {
     [self drawViewBackgroundInRect: rect];
+    [self _drawPlaceholderForEmptyText];
     if (![self _drawTextWithTextLayoutManagerInRect: rect usingViewport: YES]) {
+        NSLayoutManager *layoutManager = [self _backingLayoutManager];
+        NSPoint origin = [self textContainerOrigin];
+        NSRect glyphRect = rect;
+        glyphRect.origin.x -= NS_EXTRA(NSTextView, self)->_textContainerInset.width;
+        glyphRect.origin.y -= NS_EXTRA(NSTextView, self)->_textContainerInset.height;
+        NSRange gRange = [layoutManager glyphRangeForBoundingRect: glyphRect
+                                         inTextContainer: [self textContainer]];
+        if (gRange.location == NSNotFound)
+            gRange = [layoutManager glyphRangeForTextContainer: [self textContainer]];
         [layoutManager drawBackgroundForGlyphRange: gRange atPoint: origin];
         [layoutManager drawGlyphsForGlyphRange: gRange atPoint: origin];
     }
@@ -4070,7 +4154,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 // link attribute, else NSNotFound.
 - (NSUInteger) _linkedCharacterIndexAtPoint: (NSPoint) point {
     NSTextStorage *storage = NS_EXTRA(NSTextView, self)->_textStorage;
-    NSLayoutManager *layoutManager = [self layoutManager];
+    NSLayoutManager *layoutManager = [self _backingLayoutManager];
     if ([storage length] == 0 || layoutManager == nil)
         return NSNotFound;
 
@@ -4253,7 +4337,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 }
 
 - (NSArray *) rectsForCharacterRange: (NSRange) range {
-    NSLayoutManager *layoutManager = [self layoutManager];
+    NSLayoutManager *layoutManager = [self _backingLayoutManager];
     NSTextContainer *container = NS_EXTRA(NSTextView, self)->_textContainer;
     NSPoint origin = [self textContainerOrigin];
     NSMutableArray *rects = [NSMutableArray array];
@@ -4396,7 +4480,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     point.x -= origin.x;
     point.y -= origin.y;
 
-    NSLayoutManager *manager = [self layoutManager];
+    NSLayoutManager *manager = [self _backingLayoutManager];
     NSTextContainer *container = [self textContainer];
     CGFloat fraction = 0;
     NSUInteger glyph = [manager glyphIndexForPoint: point
@@ -4488,8 +4572,10 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     return result;
 }
 
+// The attributedString binding sets the text through this: a nil value (no null placeholder) shows no text, as on
+// macOS, and a controller marker shows the empty placeholder.
 - (void) setAttributedString: (NSAttributedString *) attrString {
-    if (!NSIsControllerMarker(attrString)) {
+    if (attrString != nil && !NSIsControllerMarker(attrString)) {
         [NS_EXTRA(NSTextView, self)->_textStorage setAttributedString: attrString];
     } else {
         [NS_EXTRA(NSTextView, self)->_textStorage
@@ -4563,7 +4649,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
                      forRange: invalidatedRange];
     invalidatedRange = NSMakeRange(start, end - start);
     if (invalidatedRange.length > 0) {
-        [[self layoutManager]
+        [[self _backingLayoutManager]
                 removeTemporaryAttribute: NSSpellingStateAttributeName
                        forCharacterRange: invalidatedRange];
     }
@@ -4887,7 +4973,7 @@ enum {
         value = [delegate textView: self
                 shouldSetSpellingState: value
                                  range: characterRange];
-    [[self layoutManager]
+    [[self _backingLayoutManager]
             addTemporaryAttribute: NSSpellingStateAttributeName
                             value: [NSNumber numberWithLong: value]
                 forCharacterRange: characterRange];
@@ -5475,7 +5561,8 @@ enum {
     NS_EXTRA(NSTextView, self)->_allowsCharacterPickerDisabled = !value;
 }
 
-// Stored only: input sources are not switched per text view.
+// Stored only: input sources are not switched per text view. The view's input context is given the same
+// locales, as on macOS; setting them on the context leaves the view's alone.
 - (NSArray *) allowedInputSourceLocales {
     return NS_EXTRA(NSTextView, self)->_allowedInputSourceLocales;
 }
@@ -5484,6 +5571,7 @@ enum {
     NSArray *copy = [locales copy];
     [NS_EXTRA(NSTextView, self)->_allowedInputSourceLocales release];
     NS_EXTRA(NSTextView, self)->_allowedInputSourceLocales = copy;
+    [[self inputContext] setAllowedInputSourceLocales: copy];
 }
 
 // Stored only: the find bar is not shown; find actions use the find panel.

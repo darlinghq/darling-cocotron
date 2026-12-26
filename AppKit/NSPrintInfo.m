@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSPrintInfo.h>
+#import <AppKit/NSPDFInfo.h>
 #import <AppKit/NSPrinter.h>
 #import <AppKit/AKThreadShared.h>
 #import <ApplicationServices/ApplicationServices.h>
@@ -117,6 +118,13 @@ static const char pmObjectsKey;
     // holds the factor too, as on macOS 26.7.3.
     if ([_attributes objectForKey: NSPrintScalingFactor] == nil)
         [_attributes setObject: [NSNumber numberWithDouble: 1.0] forKey: NSPrintScalingFactor];
+    // The page selection is there too; an operation's print info has these values on macOS 26.7.3
+    if ([_attributes objectForKey: NSPrintAllPages] == nil)
+        [_attributes setObject: [NSNumber numberWithBool: YES] forKey: NSPrintAllPages];
+    if ([_attributes objectForKey: NSPrintFirstPage] == nil)
+        [_attributes setObject: [NSNumber numberWithInt: 1] forKey: NSPrintFirstPage];
+    if ([_attributes objectForKey: NSPrintLastPage] == nil)
+        [_attributes setObject: [NSNumber numberWithInt: INT_MAX] forKey: NSPrintLastPage];
     return self;
 }
 
@@ -124,7 +132,6 @@ static const char pmObjectsKey;
     NSDictionary *defaults = [NSDictionary
             dictionaryWithObjectsAndKeys:
                     [NSNumber numberWithInt: 1], NSPrintCopies,
-                    [NSNumber numberWithBool: YES], NSPrintAllPages,
                     @"US Letter", NSPrintPaperName,
                     [NSValue valueWithSize: NSMakeSize(612, 792)],
                     NSPrintPaperSize, [NSNumber numberWithFloat: 36],
@@ -337,6 +344,28 @@ static const char pmObjectsKey;
     // do nothing ?
 }
 
+// The documentation says "all the settings and attributes". GUESS: attributes are merged into the dictionary
+// first, so that the named settings win; a file URL also makes this a job saved to it. No key takes the tag names.
+- (void) takeSettingsFromPDFInfo: (NSPDFInfo *) pdfInfo {
+    NSURL *url = [pdfInfo URL];
+
+    [_attributes addEntriesFromDictionary: [pdfInfo attributes]];
+    [self setPaperSize: [pdfInfo paperSize]];
+    [self setOrientation: (NSPrintingOrientation) [pdfInfo orientation]];
+    [_attributes setObject: [NSNumber numberWithBool: [pdfInfo isFileExtensionHidden]]
+                    forKey: NSPrintJobSavingFileNameExtensionHidden];
+    if (url == nil)
+        return;
+    [_attributes setObject: url forKey: NSPrintJobSavingURL];
+
+    // what printing in this tree reads
+    NSString *path = [url isFileURL] ? [url path] : nil;
+    if (path != nil) {
+        [_attributes setObject: path forKey: NSPrintSavePath];
+        [self setJobDisposition: NSPrintSaveJob];
+    }
+}
+
 
 - (_NSPrintInfoPMObjects *) _pmObjects {
     _NSPrintInfoPMObjects *objects = objc_getAssociatedObject(self, &pmObjectsKey);
@@ -364,13 +393,23 @@ static const char pmObjectsKey;
                      [self scalingFactor]];
 }
 
+// Where a job is saved: the URL, else the path of the older attribute (the order of macOS 26.7.3 when both are set).
+- (NSURL *) _savingURL {
+    NSURL *url = [_attributes objectForKey: NSPrintJobSavingURL];
+    NSString *path = [_attributes objectForKey: NSPrintSavePath];
+
+    if ([url isFileURL])
+        return url;
+    return path != nil ? [NSURL fileURLWithPath: path] : nil;
+}
+
 - (NSString *) _settingsSignature {
     NSDictionary *d = _attributes;
 
     return [NSString stringWithFormat: @"%@ %@ %@ %@ %@ %@ %@", [d objectForKey: NSPrintCopies],
                      [d objectForKey: NSPrintAllPages], [d objectForKey: NSPrintFirstPage],
                      [d objectForKey: NSPrintLastPage], [d objectForKey: NSPrintMustCollate],
-                     [d objectForKey: NSPrintJobDisposition], [d objectForKey: NSPrintSavePath]];
+                     [d objectForKey: NSPrintJobDisposition], [self _savingURL]];
 }
 
 // The paper that the size names in the list of the printer, else a paper of that size
@@ -443,11 +482,9 @@ static PMPaper paperOfSize(PMPrintSession session, NSSize size, NSString *name) 
     }
     if ([_attributes objectForKey: NSPrintMustCollate] != nil)
         PMSetCollate(objects->printSettings, [[_attributes objectForKey: NSPrintMustCollate] boolValue]);
-    NSString *path = [_attributes objectForKey: NSPrintSavePath];
+    NSURL *url = [self _savingURL];
 
-    if ([[self jobDisposition] isEqualToString: NSPrintSaveJob] && path != nil) {
-        NSURL *url = [NSURL fileURLWithPath: path];
-
+    if ([[self jobDisposition] isEqualToString: NSPrintSaveJob] && url != nil) {
         PMSessionSetDestination(objects->session, objects->printSettings, kPMDestinationFile, kPMDocumentFormatPDF,
                                 (CFURLRef) url);
     } else {
@@ -542,6 +579,7 @@ static PMPaper paperOfSize(PMPrintSession session, NSSize size, NSString *name) 
         PMSessionCopyDestinationLocation(objects->session, objects->printSettings, &url);
         [_attributes setObject: NSPrintSaveJob forKey: NSPrintJobDisposition];
         if (url != NULL) {
+            [_attributes setObject: (NSURL *) url forKey: NSPrintJobSavingURL];
             [_attributes setObject: [(NSURL *) url path] forKey: NSPrintSavePath];
             CFRelease(url);
         }

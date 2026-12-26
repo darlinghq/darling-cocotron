@@ -55,4 +55,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) setFetchRequestTemplate: (NSFetchRequest *) fetchRequest
                          forName: (NSString *) name;
 
+- (NSDictionary *) entityVersionHashesByName;
+- (NSSet *) versionIdentifiers;
+- (void) setVersionIdentifiers: (NSSet *) identifiers;
+- (NSDictionary *) fetchRequestTemplatesByName;
+- (BOOL) isConfiguration: (NSString *) configuration compatibleWithStoreMetadata: (NSDictionary *) metadata;
+
 @end

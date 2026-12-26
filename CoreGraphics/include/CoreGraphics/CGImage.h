@@ -25,8 +25,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreGraphics/CGGeometry.h>
 #import <CoreGraphics/CoreGraphicsExport.h>
 
-#define kCGBitmapAlphaInfoMask 0x1F
-
 typedef CF_ENUM(uint32_t, CGImageAlphaInfo) {
     kCGImageAlphaNone,
     kCGImageAlphaPremultipliedLast,
@@ -38,32 +36,6 @@ typedef CF_ENUM(uint32_t, CGImageAlphaInfo) {
     // Prefix stripping alone would name this case .only; Apple's Swift spelling is .alphaOnly.
     kCGImageAlphaOnly CF_SWIFT_NAME(alphaOnly),
 };
-
-enum {
-    kCGBitmapFloatComponents = 0x100,
-};
-
-#define kCGBitmapByteOrderMask 0x7000
-
-enum {
-    kCGBitmapByteOrderDefault = 0,
-    kCGBitmapByteOrder16Little = 0x1000,
-    kCGBitmapByteOrder32Little = 0x2000,
-    kCGBitmapByteOrder16Big = 0x3000,
-    kCGBitmapByteOrder32Big = 0x4000,
-
-#ifdef __BIG_ENDIAN__
-    kCGBitmapByteOrder16Host = kCGBitmapByteOrder16Big,
-    kCGBitmapByteOrder32Host = kCGBitmapByteOrder32Big,
-#endif
-
-#ifdef __LITTLE_ENDIAN__
-    kCGBitmapByteOrder16Host = kCGBitmapByteOrder16Little,
-    kCGBitmapByteOrder32Host = kCGBitmapByteOrder32Little,
-#endif
-};
-
-typedef unsigned CGBitmapInfo;
 
 // the byte order and pixel format parts of a CGBitmapInfo (macOS 10.12, 10.14)
 typedef CF_ENUM(uint32_t, CGImageByteOrderInfo) {
@@ -82,6 +54,29 @@ typedef CF_ENUM(uint32_t, CGImageByteOrderInfo) {
 #define kCGImageByteOrder16Host kCGImageByteOrder16Little
 #define kCGImageByteOrder32Host kCGImageByteOrder32Little
 #endif
+
+// The bitmap layout of an image: the alpha, floating-point and byte-order parts of its pixel format. Imported
+// into Swift as the CGBitmapInfo option set.
+typedef CF_OPTIONS(uint32_t, CGBitmapInfo) {
+    kCGBitmapAlphaInfoMask = 0x1F,
+    kCGBitmapFloatInfoMask = 0xF00,
+    kCGBitmapFloatComponents = (1 << 8),
+    kCGBitmapByteOrderMask = kCGImageByteOrderMask,
+    kCGBitmapByteOrderDefault = kCGImageByteOrderDefault,
+    kCGBitmapByteOrder16Little = kCGImageByteOrder16Little,
+    kCGBitmapByteOrder32Little = kCGImageByteOrder32Little,
+    kCGBitmapByteOrder16Big = kCGImageByteOrder16Big,
+    kCGBitmapByteOrder32Big = kCGImageByteOrder32Big,
+};
+
+#ifdef __BIG_ENDIAN__
+#define kCGBitmapByteOrder16Host kCGBitmapByteOrder16Big
+#define kCGBitmapByteOrder32Host kCGBitmapByteOrder32Big
+#else
+#define kCGBitmapByteOrder16Host kCGBitmapByteOrder16Little
+#define kCGBitmapByteOrder32Host kCGBitmapByteOrder32Little
+#endif
+
 
 typedef CF_ENUM(uint32_t, CGImagePixelFormatInfo) {
     kCGImagePixelFormatMask = 0xF0000,

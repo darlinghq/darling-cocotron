@@ -49,7 +49,6 @@ int main(void)
         const CGFloat *out = CGColorGetComponents(roundTrip);
         for (unsigned i = 0; i < 4; ++i)
             expect(closeEnough(out[i], in[i]), @"component or alpha changed in round trip");
-        CGColorRelease(roundTrip);
 
         NSLog(@"PASS");
     }

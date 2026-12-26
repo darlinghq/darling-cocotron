@@ -11,11 +11,14 @@
 // On a window system where the program cannot stack its windows (Wayland: the compositor decides), the order
 // the program keeps of its windows is what -[NSApplication orderedWindows] and +[NSWindow windowNumbersWithOptions:]
 // report, so the same checks hold there.
+// Another program that takes the activation while the test runs (on the same display, or one that an earlier,
+// timed-out run left behind in the guest) disturbs the order; a failure then says so.
 // Prints PASS/FAIL lines, then ALL PASSED or FAILED n.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
 static int failures;
+static int resignations;
 #define CHECK(cond, ...) do { if (cond) printf("PASS "); else { printf("FAIL "); failures++; } printf(__VA_ARGS__); printf("\n"); } while (0)
 
 static void spin(NSTimeInterval seconds) {
@@ -51,6 +54,8 @@ static NSInteger numberIndexOf(NSWindow *w) {
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
+        [[NSNotificationCenter defaultCenter] addObserverForName: NSApplicationDidResignActiveNotification object: nil
+                                                           queue: nil usingBlock: ^(NSNotification *note) { resignations++; }];
         [NSApp finishLaunching];
         NSWindow *a = makeWindow(@"order-a", 100);
         NSWindow *b = makeWindow(@"order-b", 350);
@@ -79,6 +84,8 @@ int main(void) {
         [b close];
         [c close];
     }
+    if (failures && resignations)
+        printf("NOTE the application resigned active %d time(s); is another program using this display?\n", resignations);
     printf(failures ? "FAILED %d\n" : "ALL PASSED\n", failures);
     return failures != 0;
 }

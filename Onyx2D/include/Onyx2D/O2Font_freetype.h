@@ -1,6 +1,8 @@
 #import <Onyx2D/O2Defines_FreeType.h>
 #import <Onyx2D/O2Font.h>
+#import <Onyx2D/O2MutablePath.h>
 #import <Foundation/NSDictionary.h>
+#import <Foundation/NSIndexSet.h>
 
 #ifdef FREETYPE_PRESENT
 
@@ -41,6 +43,10 @@ typedef struct O2FreeTypeGlyphCache O2FreeTypeGlyphCache;
     // Tag (NSNumber, the four characters as a 32-bit integer) to value
     // (NSNumber) of the variation axes this font was explicitly set to.
     NSDictionary *_variation;
+    uint32_t *_lazyAdvances;
+    O2Glyph _asciiGlyphs[128];
+    int _asciiGlyphsReady;
+    BOOL _hasKerning;
 }
 
 - (instancetype) initWithFace: (FT_Face) face;
@@ -49,6 +55,14 @@ typedef struct O2FreeTypeGlyphCache O2FreeTypeGlyphCache;
                             faceIndex: (int) faceIndex;
 
 - (FT_Face) face;
+- (BOOL) hasKerning;
+- (BOOL) getASCIIGlyphs: (O2Glyph *) glyphs
+          forCharacters: (const unichar *) characters
+                 length: (NSUInteger) length;
+/* The outline of a glyph as a new owned path, in font units with the matrix applied to every point (NULL for
+ * no transform), or NULL when the glyph has no outline. */
+- (O2MutablePathRef) createOutlinePathForGlyph: (O2Glyph) glyph
+                                     transform: (const O2AffineTransform *) matrix;
 
 /* A new owned font that opens the same font data as this one (a font made from a data provider) for
  * its own face, or NULL for a font that was opened from a file by name. */
@@ -85,6 +99,11 @@ long O2FontFaceCountOfData(const void *bytes, size_t length);
 
 FT_Library O2FontSharedFreeTypeLibrary();
 FcConfig *O2FontSharedFontConfig();
+/* FcFontList, FcFontSort and FcFontMatch on the shared config, under the lock that guards its changes. The caller
+ * destroys the result. A caller that holds the NSFontFamily lock may call these; they take no AppKit lock. */
+FcFontSet *O2FontListFonts(FcPattern *pattern, FcObjectSet *objects);
+FcFontSet *O2FontSortFonts(FcPattern *pattern, FcBool trim, FcResult *result);
+FcPattern *O2FontMatchFont(FcPattern *pattern, FcResult *result);
 typedef enum {
     O2FontRegistrationSucceeded,
     O2FontRegistrationNotFound,
@@ -93,8 +112,27 @@ typedef enum {
 } O2FontRegistrationResult;
 
 // Adds a font file (or a directory of them) at a guest path to the fonts that
-// names resolve to in this process.
-O2FontRegistrationResult O2FontRegisterFontFile(NSString *path);
+// names resolve to in this process. scope is the CTFontManagerScope value that O2FontScopeOfFontFile reports.
+O2FontRegistrationResult O2FontRegisterFontFile(NSString *path, int scope);
+
+/* Disables or enables registered files: a disabled one is not among the fonts. Paths that were not registered
+ * are ignored. Returns the guest paths of the files whose state changed. */
+NSArray *O2FontSetFontFilesEnabled(NSArray *paths, BOOL enabled);
+
+/* The guest paths of the disabled files that have a face of this PostScript name, in any letter case, also of
+ * files that no longer exist. The caller owns the array. */
+NSArray *O2FontCopyDisabledFontFilesNamed(NSString *postScriptName);
+
+/* The CTFontManagerScope value of the file at a guest path: that of its registration while enabled (it need
+ * not exist any more), else 2 (user) for an installed font file, else 0 (none). */
+int O2FontScopeOfFontFile(NSString *path);
+
+/* Removes files that O2FontRegisterFontFile added, given by any path to them; they need not exist any more.
+ * Returns the indexes of the paths that were not registered; a disabled file counts as one and stays. */
+NSIndexSet *O2FontUnregisterFontFiles(NSArray *paths);
+
+/* A number that changes whenever the registered font files change. */
+NSUInteger O2FontRegistryGeneration(void);
 
 /* Makes a font that was created from font data (O2FontCreateWithDataProvider) resolve by its PostScript
  * name and its full name, compared without regard to case, in O2FontCreateWithFontName for the rest of the

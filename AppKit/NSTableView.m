@@ -21,6 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSKeyValueBinding/NSKVOBinder.h"
 #import "NSKeyValueBinding/NSMultipleValueBinder.h"
 #import <AppKit/AppKit.h>
+#import <AppKit/NSColor_dynamic.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSTableCornerView.h>
 #import <AppKit/NSTableCellView.h>
@@ -236,7 +237,25 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
         NS_EXTRA(NSTableView, self)->_allowsMultipleSelection = (flags & 0x08000000) ? YES : NO;
         NS_EXTRA(NSTableView, self)->_allowsEmptySelection = (flags & 0x10000000) ? YES : NO;
         NS_EXTRA(NSTableView, self)->_allowsColumnSelection = (flags & 0x04000000) ? YES : NO;
+        // Interface Builder archives the spacing as two floats; the documented default is {3, 2}.
         _intercellSpacing = NSMakeSize(3.0, 2.0);
+        if ([keyed containsValueForKey: @"NSIntercellSpacingWidth"])
+            _intercellSpacing.width = [keyed decodeFloatForKey: @"NSIntercellSpacingWidth"];
+        if ([keyed containsValueForKey: @"NSIntercellSpacingHeight"])
+            _intercellSpacing.height = [keyed decodeFloatForKey: @"NSIntercellSpacingHeight"];
+        NS_EXTRA(NSTableView, self)->_selectionHighlightStyle = NSTableViewSelectionHighlightStyleRegular;
+        if ([keyed containsValueForKey: @"NSTableViewSelectionHighlightStyle"])
+            NS_EXTRA(NSTableView, self)->_selectionHighlightStyle = (NSTableViewSelectionHighlightStyle) [keyed
+                    decodeIntegerForKey: @"NSTableViewSelectionHighlightStyle"];
+        // An archive without the key predates row size styles: its rows keep NSRowHeight (Custom),
+        // not the Default style's metrics.
+        if ([keyed containsValueForKey: @"NSTableViewRowSizeStyle"]) {
+            NS_EXTRA(NSTableView, self)->_rowSizeStyle =
+                    (NSTableViewRowSizeStyle) [keyed decodeIntegerForKey: @"NSTableViewRowSizeStyle"];
+            // The nib's NSRowHeight keeps governing the rows; the style's metrics apply once
+            // the style or the table style is set at run time.
+            NS_EXTRA(NSTableView, self)->_styledRowHeight = _standardRowHeight;
+        }
         NS_EXTRA(NSTableView, self)->_selectedRowIndexes = [[NSIndexSet alloc] init];
         NS_EXTRA(NSTableView, self)->_selectedColumns = [[NSMutableArray alloc] init];
         NS_EXTRA(NSTableView, self)->_registeredNibs = [[NSMutableDictionary alloc] init];
@@ -1646,11 +1665,15 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     }
 }
 
+// As a user action it changes nothing where multiple selection is not allowed,
+// and it asks the delegate.
 - (void) selectAll: sender {
-    [self selectRowIndexes: [NSIndexSet
-                                    indexSetWithIndexesInRange:
-                                            NSMakeRange(0, [self numberOfRows])]
-            byExtendingSelection: NO];
+    if (![self allowsMultipleSelection] || ![self delegateSelectionShouldChange])
+        return;
+    [self _userSelectRowIndexes: [NSIndexSet
+                                         indexSetWithIndexesInRange:
+                                                 NSMakeRange(0, [self numberOfRows])]
+           byExtendingSelection: NO];
 }
 
 - (void) deselectAll: sender {
@@ -2731,17 +2754,14 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
         return result != nil ? result : [NSIndexSet indexSet];
     }
 
-    if ([_delegate respondsToSelector: @selector(tableView:shouldSelectRow:)]) {
-        NSMutableIndexSet *allowed = [[proposed mutableCopy] autorelease];
+    // NSOutlineView overrides delegateShouldSelectRow: to ask about the item
+    NSMutableIndexSet *allowed = [[proposed mutableCopy] autorelease];
 
-        for (NSUInteger row = [proposed firstIndex]; row != NSNotFound; row = [proposed indexGreaterThanIndex: row]) {
-            if (![_delegate tableView: self shouldSelectRow: row])
-                [allowed removeIndex: row];
-        }
-        return allowed;
+    for (NSUInteger row = [proposed firstIndex]; row != NSNotFound; row = [proposed indexGreaterThanIndex: row]) {
+        if (![self delegateShouldSelectRow: row])
+            [allowed removeIndex: row];
     }
-
-    return proposed;
+    return allowed;
 }
 
 - (BOOL) _userSelectRowIndexes: (NSIndexSet *) indexes byExtendingSelection: (BOOL) extend {
@@ -3371,7 +3391,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 }
 
 - (NSString *) description {
-    return [NSString stringWithFormat: @"<%@ %0x08lx tableColumns: %@>",
+    return [NSString stringWithFormat: @"<%@ %p tableColumns: %@>",
                                        [self class], self, _tableColumns];
 }
 

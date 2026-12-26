@@ -44,10 +44,11 @@ static void evaluate(void *info, const O2Float *input, O2Float *output) {
     encode[0] = self->_encode[i * 2];
     encode[1] = self->_encode[i * 2 + 1];
 
-    x -= bounds[0];
-    x = (bounds[1] - bounds[0]) / x;
-    x = (encode[1] - encode[0]) / x;
-    x += encode[0];
+    O2Float boundSpan = bounds[1] - bounds[0];
+    if (boundSpan != 0 && isfinite(boundSpan))
+        x = encode[0] + (x - bounds[0]) * (encode[1] - encode[0]) / boundSpan;
+    else
+        x = encode[0];
 
     O2FunctionEvaluate(self->_functions[i], x, output);
 }
@@ -79,6 +80,11 @@ static void evaluate(void *info, const O2Float *input, O2Float *output) {
         return nil;
     }
     if (![encode getNumbers: &_encode count: &_encodeCount]) {
+        [self dealloc];
+        return nil;
+    }
+    if (_domainCount != 2 || _boundsCount != _functionCount - 1 ||
+        _encodeCount != _functionCount * 2) {
         [self dealloc];
         return nil;
     }

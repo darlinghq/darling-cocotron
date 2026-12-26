@@ -27,6 +27,9 @@
 // application's (see the NSAppearanceCustomization documentation).
 NSAppearance *_NSMenuDrawingAppearance(NSMenu *menu);
 
+// Posted by a menu when -setTitle: changes its title, for the menu bar, which shows the title of an item's submenu.
+extern NSString *const _NSMenuDidChangeTitleNotification;
+
 @interface NSMenu (Private)
 
 // Asks for padding at one edge of the menu. Menus have no edge padding

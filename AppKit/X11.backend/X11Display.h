@@ -63,11 +63,6 @@
 // The AppKit modifier flags for an X modifier state (the core protocol's state mask).
 - (NSEventModifierFlags) modifierFlagsForState: (unsigned int) state;
 
-// YES while a cursor hidden until the pointer moves waits for that motion. The server only reports
-// a motion to a window that selected PointerMotionMask, which a window does for mouse-moved events,
-// so every window selects it while this is YES.
-- (BOOL) cursorAwaitsPointerMotion;
-
 // Re-reads the backing scale and, when it changed, resizes the windows to the
 // new scale and notifies them.
 - (void) reevaluateBackingScale;

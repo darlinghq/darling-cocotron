@@ -28,6 +28,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2Context.h>
 #import <Onyx2D/O2GraphicsState.h>
 #import <Onyx2D/O2MutablePath.h>
+#include <math.h>
 
 CGContextRef CGContextRetain(CGContextRef context) {
     return (CGContextRef)O2ContextRetain((O2ContextRef)context);
@@ -647,6 +648,26 @@ void CGContextDrawPDFPage(CGContextRef context, CGPDFPageRef page) {
     O2ContextDrawPDFPage((O2ContextRef)context, (O2PDFPageRef)page);
 }
 
+// The media box of the page is mapped onto the rectangle, each axis scaled on its own; the page's rotation is not applied
+// (observed on Mac OS X 10.14.4, i386). A page the document does not have draws nothing.
+void CGContextDrawPDFDocument(CGContextRef context, CGRect rect, CGPDFDocumentRef document, int pageNumber) {
+    CGPDFPageRef page = pageNumber > 0 ? CGPDFDocumentGetPage(document, (size_t) pageNumber) : NULL;
+
+    if (!page)
+        return;
+
+    CGRect box = CGPDFPageGetBoxRect(page, kCGPDFMediaBox);
+
+    if (box.size.width <= 0 || box.size.height <= 0)
+        return;
+    CGContextSaveGState(context);
+    CGContextTranslateCTM(context, rect.origin.x, rect.origin.y);
+    CGContextScaleCTM(context, rect.size.width / box.size.width, rect.size.height / box.size.height);
+    CGContextTranslateCTM(context, -box.origin.x, -box.origin.y);
+    CGContextDrawPDFPage(context, page);
+    CGContextRestoreGState(context);
+}
+
 // Onyx2D draws a page's content stream only, not the appearance of its
 // annotations, so there is no annotation to ask the callback about.
 void CGContextDrawPDFPageWithAnnotations(CGContextRef context, CGPDFPageRef page, CGPDFAnnotationDrawCallbackType callback) {
@@ -708,10 +729,31 @@ uint32_t CGContextGetFontSmoothingStyle(CGContextRef context) {
 // Private. Calendar imports it. The prototype, void (CGContextRef, CGColorRef), is the one Mozilla's
 // gfx/2d/CGTextDrawing.h:21 (gecko-dev revision 137940f2af78) calls through dlsym; its use there: the color is the
 // background that font smoothing assumes the text is drawn on. A real Mac returns for a color and for a NULL color
-// (macOS 26.1, probe 11 section 5, darling_probe11.txt lines 68-70). The call is accepted and has no effect: Onyx2D
-// has no subpixel text antialiasing that would use the color, and no public getter can observe it. Not observed,
-// GUESS: a NULL context is tolerated (other CoreGraphics context functions crash on one).
+// (macOS 26.1, probe 11 section 5, darling_probe11.txt lines 68-70). The color is stored on the graphics state and
+// reported by CGContextGetFontSmoothingBackgroundColor; Onyx2D has no subpixel text antialiasing that would use it.
+// Not observed, GUESS: a NULL context is tolerated (other CoreGraphics context functions crash on one).
 void CGContextSetFontSmoothingBackgroundColor(CGContextRef context, CGColorRef color) {
+    O2ContextSetFontSmoothingBackgroundColor((O2ContextRef) context, (O2ColorRef) color);
+}
+
+// Private. Observed on macOS (probe X80): NULL by default, the very color that was set (same pointer), NULL after a NULL
+// set, NULL for a NULL context. The getter that pairs with CGContextSetFontSmoothingBackgroundColor above:
+// returns the color last set on the context's current graphics state (a borrowed reference), NULL when none was
+// set. Whether the color follows CGContextSaveGState was not probed; GUESS: it does, as the sibling smoothing style.
+// Test: coregraphics-font-rendering-style-roundtrip
+CGColorRef CGContextGetFontSmoothingBackgroundColor(CGContextRef context) {
+    return (CGColorRef) O2ContextGetFontSmoothingBackgroundColor((O2ContextRef) context);
+}
+
+// Private. The font rendering style of the current graphics state; Onyx2D does not draw differently for it. Observed on
+// macOS (probe X80): a new context reads 0x3f, a set of 0..5 reads back 0x30 or 0x30|value (see O2GraphicsState.m), a
+// NULL context reads 0. Test: coregraphics-font-rendering-style-roundtrip
+void CGContextSetFontRenderingStyle(CGContextRef context, uint32_t style) {
+    O2ContextSetFontRenderingStyle((O2ContextRef) context, style);
+}
+
+uint32_t CGContextGetFontRenderingStyle(CGContextRef context) {
+    return O2ContextGetFontRenderingStyle((O2ContextRef) context);
 }
 
 void CGContextSetAllowsFontSubpixelQuantization(
@@ -838,9 +880,62 @@ void CGContextDrawRadialGradient(CGContextRef c,
     CGShadingRelease(shading);
 }
 
+// Documented contract: the image is scaled to the rectangle and repeated, on a grid through the rectangle's origin
+// in user space, until it fills the clip.
 void CGContextDrawTiledImage(CGContextRef c, CGRect rect, CGImageRef image)
 {
-    printf("STUB %s\n", __PRETTY_FUNCTION__);
+    // Enough for tiles of 2x2 pixels on a 3840x2160 surface (2 million); it only bounds the time of absurd input.
+    const double maxTiles = 1 << 22;
+
+    if (c == NULL || image == NULL)
+        return;
+    rect = CGRectStandardize(rect);
+    CGRect clip = CGContextGetClipBoundingBox(c);
+    double width = rect.size.width, height = rect.size.height;
+    // An empty clip is CGRectNull, whose size is zero.
+    if (!(width > 0 && height > 0 && clip.size.width > 0 && clip.size.height > 0))
+        return;
+
+    // Keeps the edges off the sample points, where the last bit of a coordinate decides which side a sample is
+    // on: a shift of the grid far below a pixel.
+    rect.origin.x -= width * 1.7e-9;
+    rect.origin.y -= height * 1.3e-9;
+
+    double first, bottom, columns, rows;
+    for (;;) {
+        first = floor((CGRectGetMinX(clip) - rect.origin.x) / width);
+        bottom = floor((CGRectGetMinY(clip) - rect.origin.y) / height);
+        columns = ceil((CGRectGetMaxX(clip) - rect.origin.x) / width) - first;
+        rows = ceil((CGRectGetMaxY(clip) - rect.origin.y) / height) - bottom;
+        if (columns * rows <= maxTiles)
+            break;
+        // Too many tiles to draw one by one: draw larger ones, on a grid through the same origin.
+        if (columns >= rows)
+            width *= 2;
+        else
+            height *= 2;
+        if (!isfinite(width) || !isfinite(height)) // non-finite input
+            return;
+    }
+
+    CGContextSaveGState(c);
+    // With one sample a pixel, at the same place in every pixel, each pixel belongs to exactly one of two tiles
+    // that share an edge. Antialiased edges would leave seams, and painting every touched pixel paints some twice.
+    O2ContextSetAntialiasingQuality((O2ContextRef) c, 1);
+    O2ContextSetRepeatedImage((O2ContextRef) c, (O2ImageRef) image);
+    for (long row = 0; row < (long) rows; row++) {
+        // A PDF context makes objects for every tile: each row releases its own.
+        // Not @autoreleasepool: the PowerPC slice is built with GCC, which lacks it.
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+        for (long column = 0; column < (long) columns; column++) {
+            CGRect tile = CGRectMake(rect.origin.x + (first + column) * width,
+                                     rect.origin.y + (bottom + row) * height, width, height);
+            CGContextDrawImage(c, tile, image);
+        }
+        [pool release];
+    }
+    O2ContextSetRepeatedImage((O2ContextRef) c, NULL);
+    CGContextRestoreGState(c);
 }
 
 void CGContextShowGlyphsAtPositions(CGContextRef c,
@@ -858,9 +953,29 @@ void CGContextShowGlyphsAtPositions(CGContextRef c,
     // they were.
     CGAffineTransform matrix = CGContextGetTextMatrix(c);
     CGPoint saved = CGContextGetTextPosition(c);
-    for (size_t i = 0; i < count; i++) {
-        CGPoint origin = CGPointApplyAffineTransform(positions[i], matrix);
-        CGContextShowGlyphsAtPoint(c, origin.x, origin.y, glyphs + i, 1);
+    if (![(O2Context *) c showsGlyphsAtAdvances]) {
+        for (size_t i = 0; i < count; i++) {
+            CGPoint origin = CGPointApplyAffineTransform(positions[i], matrix);
+            CGContextShowGlyphsAtPoint(c, origin.x, origin.y, glyphs + i, 1);
+        }
+        CGContextSetTextMatrix(c, matrix);
+        CGContextSetTextPosition(c, saved.x, saved.y);
+        return;
+    }
+    // The glyphs are drawn as one run, each advancing to the next one's position: showing a run has a cost of its
+    // own (the paint, the preferences that shape the glyphs) that is large next to the drawing of one glyph.
+    enum { kChunk = 128 };
+    CGSize advances[kChunk];
+    for (size_t first = 0; first < count; first += kChunk) {
+        size_t length = count - first < kChunk ? count - first : kChunk;
+        for (size_t i = 0; i < length; i++) {
+            size_t next = first + i + 1 < count ? first + i + 1 : first + i;
+            advances[i] = CGSizeMake(positions[next].x - positions[first + i].x,
+                                     positions[next].y - positions[first + i].y);
+        }
+        CGPoint origin = CGPointApplyAffineTransform(positions[first], matrix);
+        CGContextSetTextPosition(c, origin.x, origin.y);
+        CGContextShowGlyphsWithAdvances(c, glyphs + first, advances, length);
     }
     CGContextSetTextMatrix(c, matrix);
     CGContextSetTextPosition(c, saved.x, saved.y);

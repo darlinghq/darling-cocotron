@@ -34,6 +34,9 @@ CA_EXPORT CATransform3D CATransform3DInvert(CATransform3D t);
 
 CA_EXPORT bool CATransform3DIsIdentity(CATransform3D t);
 
+// True when only the 2D elements differ from the identity.
+CA_EXPORT bool CATransform3DIsAffine(CATransform3D t);
+
 CA_EXPORT bool CATransform3DEqualToTransform(CATransform3D a, CATransform3D b);
 
 // The three below apply the named operation before t.

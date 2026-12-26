@@ -284,7 +284,7 @@ static BOOL WindowIsSaved(NSWindow *window) {
         // native, so asking for it cannot create a window here.
         NSString *windowSession = [window _sessionToplevelName];
         if ([windowSession length] == 0) {
-            CGWindow *platformWindow = [window platformWindow];
+            CGWindow *platformWindow = [window _platformWindow];
             if ([platformWindow respondsToSelector: @selector(ensureSessionToplevelName)])
                 windowSession = [platformWindow ensureSessionToplevelName];
             if ([windowSession length] > 0)

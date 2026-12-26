@@ -22,6 +22,12 @@ NSString *const CGSubWindowBackdropDidChangeNotification = @"CGSubWindowBackdrop
 }
 
 - (CGImageRef) createBackdropImage { return NULL; }
+- (CGRect) backdropCaptureRect { return CGRectNull; }
+- (void) setBackdropPixels: (const void *) pixels bytesPerRow: (size_t) bytesPerRow inRect: (CGRect) rect {
+    (void) pixels;
+    (void) bytesPerRow;
+    (void) rect;
+}
 - (CGFloat) backingScaleFactor { return 1.0; }
 - (CGSize) drawablePixelSize { return CGSizeZero; }
 - (void) flush {}

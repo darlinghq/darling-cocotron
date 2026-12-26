@@ -101,17 +101,25 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
     O2TIFFImageDirectory *directory = [entries objectAtIndex: index];
 
-    int width = [directory imageWidth];
-    int height = [directory imageLength];
-    int bitsPerPixel = 32;
-    int bytesPerRow = (bitsPerPixel / (sizeof(char) * 8)) * width;
+    int imageWidth = [directory imageWidth];
+    int imageLength = [directory imageLength];
+
+    if (imageWidth <= 0 || imageLength <= 0 || (size_t) imageWidth > SIZE_MAX / 4 / (size_t) imageLength) {
+        NSLog(@"Unusable TIFF dimensions %dx%d for provider %@", imageWidth, imageLength, _provider);
+        return nil;
+    }
+
+    size_t width = imageWidth;
+    size_t height = imageLength;
+    size_t bitsPerPixel = 32;
+    size_t bytesPerRow = width * 4;
 
     unsigned char *bytes;
     NSData *bitmap;
 
     bytes = NSZoneMalloc([self zone], bytesPerRow * height);
     if (bytes == NULL) {
-        NSLog(@"Can't allocate %d bytes for %dx%d bitmap for provider %@",
+        NSLog(@"Can't allocate %zu bytes for %zux%zu bitmap for provider %@",
               bytesPerRow * height, width, height, _provider);
         return nil;
     }
@@ -130,7 +138,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         unsigned char *opaqueBytes = NSZoneMalloc([self zone], opaqueRow * height);
 
         if (opaqueBytes != NULL) {
-            int x, y;
+            size_t x, y;
 
             for (y = 0; y < height; y++)
                 for (x = 0; x < width; x++)
@@ -148,7 +156,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     if (opaqueSamples == 0) {
         // clamp premultiplied data, this should probably be moved into the O2Image
         // init
-        int i;
+        size_t i;
         for (i = 0; i < bytesPerRow * height; i += 4) {
             bytes[i] = MIN(bytes[i], bytes[i + 3]);
             bytes[i + 1] = MIN(bytes[i + 1], bytes[i + 3]);

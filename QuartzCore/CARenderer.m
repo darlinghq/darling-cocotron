@@ -12,10 +12,14 @@
 #import <QuartzCore/CAMediaTimingFunction.h>
 #import <QuartzCore/CARenderer.h>
 #import <QuartzCore/CATransformLayer.h>
+#import <QuartzCore/CAAnimationGroup.h>
 #import <QuartzCore/CASpringAnimation.h>
+#import <QuartzCore/CATransition.h>
 #import "CALayerInternal.h"
 #import "CAAnimationInternal.h"
 
+#import <objc/runtime.h>
+#include <float.h>
 #include <limits.h>
 #include <math.h>
 #include <stdint.h>
@@ -24,6 +28,7 @@
 
 @interface CALayer (PrivateMultiplyColor)
 - (CGColorRef) contentsMultiplyColor;
+- (NSString *) contentsSwizzle;
 @end
 
 @interface CASpringAnimation (Private)
@@ -35,6 +40,7 @@
 @end
 
 NSString *const kCARendererColorSpace = @"kCARendererColorSpace";
+NSString *const kCARendererMetalCommandQueue = @"kCARendererMetalCommandQueue";
 
 // The order of the positions of sublayers (NSNumbers) by depth; the context is the depths. The array position is the
 // tie-break.
@@ -59,7 +65,16 @@ void CATexImage2DCGImage(CGImageRef image);
                                 hints: (NSDictionary *) hints;
 @end
 
+static IMP defaultDrawLayerContentsIMP = NULL;
+static IMP defaultDrawLayerContentsFlippedIMP = NULL;
+
 @implementation CARenderer
+
++ (void) initialize {
+    if (self == [CARenderer class])
+        defaultDrawLayerContentsIMP = [CALayer instanceMethodForSelector: @selector(_drawLayerContents:opacity:)];
+        defaultDrawLayerContentsFlippedIMP = [CALayer instanceMethodForSelector: @selector(_drawLayerContents:opacity:flipped:)];
+}
 
 - (CGRect) bounds {
     return NS_EXTRA(CARenderer, self)->_bounds;
@@ -73,6 +88,10 @@ NS_EXTRA_SYNTHESIZE_RETAIN(CARenderer, layer, _rootLayer, CALayer *, layer, setL
 
 - (void) _setClearsToTransparent: (BOOL) value {
     NS_EXTRA(CARenderer, self)->_clearsToTransparent = value;
+}
+
+- (void) _setCompositesOnly: (BOOL) value {
+    NS_EXTRA(CARenderer, self)->_compositesOnly = value;
 }
 
 - (void) _setBackdropImage: (CGImageRef) image {
@@ -142,60 +161,80 @@ NS_EXTRA_SYNTHESIZE_RETAIN(CARenderer, layer, _rootLayer, CALayer *, layer, setL
                                      options: options] autorelease];
 }
 
-static void startAnimationsInLayer(CALayer *layer, CFTimeInterval currentTime) {
+// A layer's animations run on the layer's own time, which its speed, beginTime
+// and timeOffset derive from its superlayer's (CAMediaTiming).
+// The time the superlayer of a layer is at, the absolute time when there is none.
+static CFTimeInterval timeOfSuperlayer(CALayer *layer, CFTimeInterval time) {
+    CALayer *superlayer = layer.superlayer;
+
+    return superlayer != nil ? [superlayer convertTime: time fromLayer: nil] : time;
+}
+
+static void startAnimationsInLayer(CALayer *layer, CFTimeInterval parentTime) {
     if (layer == nil)
         return;
 
-    NSArray *keys = [layer animationKeys];
+    CFTimeInterval currentTime = [layer _localTimeForParentTime: parentTime];
 
-    for (NSString *key in keys) {
-        CAAnimation *check = [[[layer animationForKey: key] retain] autorelease];
-        if (check == nil)
-            continue;
+    if ([layer _hasAnyAnimations]) {
+        NSArray *keys = [layer animationKeys];
 
-        if ([check beginTime] == 0.0)
-            [check setBeginTime: currentTime];
+        for (NSString *key in keys) {
+            CAAnimation *check = [[[layer animationForKey: key] retain] autorelease];
+            if (check == nil)
+                continue;
 
-        if (currentTime < [check beginTime])
-            continue;
+            // beginTime 0 stands for "not started"; a paused layer can be at
+            // local time 0, so the start is nudged off it.
+            if ([check beginTime] == 0.0)
+                [check setBeginTime: currentTime != 0 ? currentTime : DBL_MIN];
 
-        float speed = [check speed];
-        CFTimeInterval effectiveDuration = INFINITY;
-        if (speed > 0.0f) {
-            CFTimeInterval repeatDuration = [check repeatDuration];
-            if (repeatDuration > 0.0) {
-                if (isfinite(repeatDuration))
-                    effectiveDuration = repeatDuration / (CFTimeInterval) speed;
-            } else {
-                CFTimeInterval duration = [check duration];
-                if (isfinite(duration) && duration >= 0.0) {
-                    CFTimeInterval cycle = [check autoreverses] ? (duration * 2.0) : duration;
-                    float repeatCount = [check repeatCount];
-                    CFTimeInterval total = (repeatCount > 0.0f) ? (cycle * (CFTimeInterval) repeatCount) : cycle;
-                    if (isfinite(total))
-                        effectiveDuration = total / (CFTimeInterval) speed;
+            if (currentTime < [check beginTime])
+                continue;
+
+            float speed = [check speed];
+            CFTimeInterval effectiveDuration = INFINITY;
+            if (speed > 0.0f) {
+                CFTimeInterval repeatDuration = [check repeatDuration];
+                if (repeatDuration > 0.0) {
+                    if (isfinite(repeatDuration))
+                        effectiveDuration = repeatDuration / (CFTimeInterval) speed;
+                } else {
+                    CFTimeInterval duration = [check duration];
+                    if (isfinite(duration) && duration >= 0.0) {
+                        CFTimeInterval cycle = [check autoreverses] ? (duration * 2.0) : duration;
+                        float repeatCount = [check repeatCount];
+                        CFTimeInterval total = (repeatCount > 0.0f) ? (cycle * (CFTimeInterval) repeatCount) : cycle;
+                        if (isfinite(total))
+                            effectiveDuration = MAX(total - [check timeOffset], 0) / (CFTimeInterval) speed;
+                    }
                 }
             }
-        }
 
-        [layer _stepAnimationForKey: key
-                        currentTime: currentTime
-                  effectiveDuration: effectiveDuration];
+            [layer _stepAnimationForKey: key
+                            currentTime: currentTime
+                      effectiveDuration: effectiveDuration];
+        }
     }
 
     CALayer *mask = [layer mask];
     if (mask != nil && mask != layer)
         startAnimationsInLayer(mask, currentTime);
 
-    NSArray *sublayers = [[layer.sublayers copy] autorelease];
-    for (CALayer *child in sublayers)
-        startAnimationsInLayer(child, currentTime);
+    NSArray *layerSublayers = layer.sublayers;
+    if ([layerSublayers count] > 0) {
+        NSArray *sublayers = [[layerSublayers copy] autorelease];
+        for (CALayer *child in sublayers)
+            startAnimationsInLayer(child, currentTime);
+    }
 }
 
 - (void) beginFrameAtTime: (CFTimeInterval) currentTime
                 timeStamp: (CVTimeStamp *) timeStamp
 {
-    startAnimationsInLayer(NS_EXTRA(CARenderer, self)->_rootLayer, currentTime);
+    CALayer *root = NS_EXTRA(CARenderer, self)->_rootLayer;
+
+    startAnimationsInLayer(root, timeOfSuperlayer(root, currentTime));
 }
 
 static CGFloat applyMediaTimingFunction(CAMediaTimingFunction *function,
@@ -204,25 +243,70 @@ static CGFloat applyMediaTimingFunction(CAMediaTimingFunction *function,
     return [function _solveForInput: t];
 }
 
-static CGFloat mediaTimingScale(CAAnimation *animation,
-                                CFTimeInterval currentTime)
+// An animation as the renderer applies it: with the time it is asked about, the
+// time it began and how long a cycle of it lasts. These are the animation's own,
+// except for the members of a group, whose clock is the group's.
+typedef struct {
+    CAAnimation *animation;
+    NSString *key;
+    CFTimeInterval begin;
+    CFTimeInterval time;
+    CFTimeInterval duration;
+} CARendererAnimation;
+
+// The position of the animation within its duration at the given time, in seconds,
+// by the CAMediaTiming rules: the local time is (time - beginTime) * speed +
+// timeOffset, a cycle is the duration (twice it with autoreverses) and the
+// animation holds its end state after the active duration. beginTime is set by
+// the first animation frame; a render before that (e.g. from a view display)
+// shows the start value, unless the animation is paused at a time offset.
+static CFTimeInterval animationElapsed(const CARendererAnimation *entry)
 {
-    CFTimeInterval begin = [animation beginTime];
-    CFTimeInterval duration = [animation duration];
-    // beginTime is set by the first animation frame; a render before that
-    // (e.g. from a view display) shows the start value. Clamp so a late render
-    // can't extrapolate far past the end value.
-    if (begin <= 0)
+    CAAnimation *animation = entry->animation;
+    CFTimeInterval duration = entry->duration;
+    float speed = [animation speed];
+
+    if (speed != 0 && entry->begin == 0)
         return 0;
     if (duration <= 0)
-        return 1;
+        return 0;
 
-    CFTimeInterval delta = currentTime - begin;
+    CFTimeInterval local = [animation timeOffset];
+    if (speed != 0)
+        local += (entry->time - entry->begin) * speed;
+    if (local < 0)
+        local = 0;
+
+    BOOL reverses = [animation autoreverses];
+    CFTimeInterval cycle = reverses ? duration * 2 : duration;
+    float repeatCount = [animation repeatCount];
+    CFTimeInterval total = [animation repeatDuration];
+    if (!(total > 0))
+        total = cycle * (repeatCount > 0 ? repeatCount : 1);
+
+    if (local >= total) {
+        local = fmod(total, cycle);
+        if (local == 0)
+            local = cycle;
+    } else {
+        local = fmod(local, cycle);
+    }
+    return local > duration ? cycle - local : local;
+}
+
+static CGFloat mediaTimingScale(const CARendererAnimation *entry)
+{
+    CAAnimation *animation = entry->animation;
+    CFTimeInterval duration = entry->duration;
+
+    if (duration <= 0)
+        return entry->begin == 0 && [animation speed] != 0 ? 0 : 1;
+
+    CFTimeInterval elapsed = animationElapsed(entry);
     if ([animation isKindOfClass: [CASpringAnimation class]])
-        return [(CASpringAnimation *) animation
-                _springProgressAtTime: MIN(MAX(delta, 0.0), duration)];
+        return [(CASpringAnimation *) animation _springProgressAtTime: elapsed];
 
-    double zeroToOne = MIN(MAX(delta / duration, 0.0), 1.0);
+    double zeroToOne = MIN(MAX(elapsed / duration, 0.0), 1.0);
     CAMediaTimingFunction *function = [animation timingFunction];
 
     if (function == nil)
@@ -230,6 +314,115 @@ static CGFloat mediaTimingScale(CAAnimation *animation,
                 functionWithName: kCAMediaTimingFunctionDefault];
 
     return applyMediaTimingFunction(function, zeroToOne);
+}
+
+enum { kMaxRendererAnimations = 64, kMaxGroupDepth = 4 };
+
+// Adds the members of a group to the list. A member runs on the group's local
+// time: its beginTime is measured from the group's start, and it shows nothing
+// outside its own active time unless its fillMode says so.
+// GUESS: a member without a duration lasts as long as the group, and the group's
+// timing function (linear when it has none) warps the time the members see.
+static NSUInteger addGroupMembers(CAAnimationGroup *group,
+                                  const CARendererAnimation *parent,
+                                  CARendererAnimation *list, NSUInteger count,
+                                  int depth)
+{
+    CFTimeInterval elapsed = animationElapsed(parent);
+
+    if (parent->duration > 0 && [group timingFunction] != nil)
+        elapsed = parent->duration * applyMediaTimingFunction(
+                [group timingFunction],
+                MIN(MAX(elapsed / parent->duration, 0.0), 1.0));
+
+    for (CAAnimation *member in [group animations]) {
+        CFTimeInterval begin = [member beginTime];
+        CFTimeInterval duration = [member duration];
+        NSString *fill = [member fillMode];
+
+        if (!(duration > 0))
+            duration = parent->duration;
+
+        CFTimeInterval cycle = [member autoreverses] ? duration * 2 : duration;
+        CFTimeInterval total = [member repeatDuration];
+        float speed = [member speed];
+
+        if (!(total > 0))
+            total = cycle * ([member repeatCount] > 0 ? [member repeatCount] : 1);
+        if (elapsed < begin &&
+            !([fill isEqualToString: kCAFillModeBackwards] ||
+              [fill isEqualToString: kCAFillModeBoth]))
+            continue;
+        if (speed > 0 && (elapsed - begin) * speed + [member timeOffset] > total &&
+            !([fill isEqualToString: kCAFillModeForwards] ||
+              [fill isEqualToString: kCAFillModeBoth]))
+            continue;
+
+        // Shifted by one so that a member starting with the group is not
+        // taken for one that has not begun.
+        CARendererAnimation entry = {member, nil, begin + 1, elapsed + 1, duration};
+
+        if ([member isKindOfClass: [CAAnimationGroup class]]) {
+            if (depth < kMaxGroupDepth)
+                count = addGroupMembers((CAAnimationGroup *) member, &entry,
+                                        list, count, depth + 1);
+        } else if (count < kMaxRendererAnimations) {
+            list[count++] = entry;
+        }
+    }
+    return count;
+}
+
+// The layer's animations at its local time, groups replaced by their members.
+static NSUInteger rendererAnimations(CALayer *layer, CFTimeInterval time,
+                                     CARendererAnimation *list)
+{
+    NSUInteger count = 0;
+
+    for (NSString *key in [layer animationKeys]) {
+        CAAnimation *animation = [layer animationForKey: key];
+
+        if (animation == nil)
+            continue;
+
+        CARendererAnimation entry = {animation, key, [animation beginTime], time,
+                                     [animation duration]};
+
+        if ([animation isKindOfClass: [CAAnimationGroup class]])
+            count = addGroupMembers((CAAnimationGroup *) animation, &entry,
+                                    list, count, 0);
+        else if (count < kMaxRendererAnimations)
+            list[count++] = entry;
+    }
+    return count;
+}
+
+// The animation that drives a property: the one added under the property's name,
+// else one whose keyPath is the property (an explicit animation may be added
+// under any key).
+static BOOL animationForProperty(CALayer *layer, NSString *property,
+                                 CFTimeInterval time, CARendererAnimation *result)
+{
+    CARendererAnimation list[kMaxRendererAnimations];
+    NSUInteger count = rendererAnimations(layer, time, list);
+    BOOL found = NO;
+
+    for (NSUInteger i = 0; i < count; i++) {
+        CAAnimation *candidate = list[i].animation;
+        NSString *keyPath = [candidate isKindOfClass: [CAPropertyAnimation class]]
+                ? [(CAPropertyAnimation *) candidate keyPath] : nil;
+
+        if ([list[i].key isEqualToString: property] &&
+            (keyPath == nil || [keyPath isEqualToString: property])) {
+            *result = list[i];
+            return YES;
+        }
+        if (!found && [keyPath isEqualToString: property]) {
+            *result = list[i];
+            found = YES;
+        }
+    }
+    return found;
 }
 
 // Copies the first `knots` key times into times when they are usable: every one a
@@ -264,14 +457,21 @@ static NSUInteger spanAtProgress(const double *times, NSUInteger spans,
     return index;
 }
 
+typedef struct {
+    id before, from, to, after;
+    double fraction;
+    BOOL cubic;
+    double shape[2][3]; // tension, continuity and bias at from and to
+} CARendererSpan;
+
 enum { StackKnots = 32 };
 
 // The two values a keyframe animation is between at the given time and how far
-// through that span it is. Linear, discrete and (for values with a distance)
-// paced modes are covered. NO, so that the caller leaves the layer at its model
-// value, for what is not: a path (the docs say values are then ignored), cubic
-// modes, fewer than two values (an animation of one value shows nothing), and a
-// paced animation of values without a distance.
+// through that span it is; for the cubic modes also their neighbours and the
+// shape parameters of the spline. NO, so that the caller leaves the layer at its
+// model value, for what is not covered: a path (the docs say values are then
+// ignored), fewer than two values (an animation of one value shows nothing), and
+// a paced animation of values without a distance.
 //
 // QUIRK: the documentation says little about key times that do not fit the values.
 // Black-box observation of macOS 26.7.3 (tier 2): the key times are used as long as
@@ -287,11 +487,10 @@ enum { StackKnots = 32 };
 //
 // GUESS: a paced animation ignores timingFunctions (the header says it ignores
 // keyTimes and timingFunctions) but still gets the animation's own timingFunction.
-static BOOL keyframeSpan(CAKeyframeAnimation *animation,
-                         CFTimeInterval currentTime,
-                         double (*distance)(id, id), id *from, id *to,
-                         double *fraction)
+static BOOL keyframeSpan(const CARendererAnimation *entry,
+                         double (*distance)(id, id), CARendererSpan *span)
 {
+    CAKeyframeAnimation *animation = (CAKeyframeAnimation *) entry->animation;
     if ([animation path] != NULL)
         return NO;
 
@@ -299,21 +498,23 @@ static BOOL keyframeSpan(CAKeyframeAnimation *animation,
     NSUInteger count = [values count];
     NSString *mode = [animation calculationMode];
     BOOL discrete = [mode isEqualToString: kCAAnimationDiscrete];
-    BOOL paced = [mode isEqualToString: kCAAnimationPaced];
+    BOOL paced = [mode isEqualToString: kCAAnimationPaced] ||
+                 [mode isEqualToString: kCAAnimationCubicPaced];
+    BOOL cubic = [mode isEqualToString: kCAAnimationCubic] ||
+                 [mode isEqualToString: kCAAnimationCubicPaced];
 
-    if (count < 2 || (!discrete && !paced &&
+    if (count < 2 || (!discrete && !paced && !cubic &&
                       ![mode isEqualToString: kCAAnimationLinear]))
         return NO;
     if (paced && distance == NULL)
         return NO;
 
-    CFTimeInterval begin = [animation beginTime];
-    CFTimeInterval duration = [animation duration];
+    CFTimeInterval duration = entry->duration;
     double progress = 0;
     // As for the basic animations, nothing has started before beginTime is set.
-    if (begin > 0)
+    if (entry->begin != 0 || [animation speed] == 0)
         progress = duration > 0
-                ? MIN(MAX((currentTime - begin) / duration, 0.0), 1.0)
+                ? MIN(MAX(animationElapsed(entry) / duration, 0.0), 1.0)
                 : 1;
     // The animation's own timing function comes first, then the one of the span.
     if ([animation timingFunction] != nil)
@@ -353,32 +554,105 @@ static BOOL keyframeSpan(CAKeyframeAnimation *animation,
         }
     }
 
+    NSUInteger before = 0, from = 0, to = 0, after = 0;
+
+    memset(span, 0, sizeof(*span));
     if (discrete) {
         // the value of a span holds from its key time until the next
-        *from = *to = [values objectAtIndex: spanAtProgress(times, knots - 1, progress)];
-        *fraction = 0;
+        before = from = to = after = spanAtProgress(times, knots - 1, progress);
     } else if (progress <= times[0]) {
-        *from = *to = [values objectAtIndex: 0];
-        *fraction = 0;
+        before = from = to = after = 0;
     } else if (progress >= times[knots - 1]) {
-        *from = *to = [values objectAtIndex: knots - 1];
-        *fraction = 0;
+        before = from = to = after = knots - 1;
     } else {
-        NSUInteger index = spanAtProgress(times, knots - 1, progress);
-        double start = times[index], end = times[index + 1];
+        from = spanAtProgress(times, knots - 1, progress);
+        to = from + 1;
+        before = from > 0 ? from - 1 : from;
+        after = to + 1 < knots ? to + 1 : to;
+
+        double start = times[from], end = times[to];
         double local = end > start ? (progress - start) / (end - start) : 1;
         NSArray *functions = paced ? nil : [animation timingFunctions];
 
-        if (index < [functions count])
-            local = applyMediaTimingFunction([functions objectAtIndex: index],
+        if (from < [functions count])
+            local = applyMediaTimingFunction([functions objectAtIndex: from],
                                              local);
-        *from = [values objectAtIndex: index];
-        *to = [values objectAtIndex: index + 1];
-        *fraction = local;
+        span->fraction = local;
+        span->cubic = cubic;
+    }
+    span->before = [values objectAtIndex: before];
+    span->from = [values objectAtIndex: from];
+    span->to = [values objectAtIndex: to];
+    span->after = [values objectAtIndex: after];
+
+    if (cubic) {
+        // tensionValues, continuityValues and biasValues hold a value per
+        // keyframe; what is missing is 0.
+        NSArray *shape[3] = {[animation tensionValues],
+                             [animation continuityValues],
+                             [animation biasValues]};
+
+        for (int i = 0; i < 3; i++) {
+            if (from < [shape[i] count])
+                span->shape[0][i] = [[shape[i] objectAtIndex: from] doubleValue];
+            if (to < [shape[i] count])
+                span->shape[1][i] = [[shape[i] objectAtIndex: to] doubleValue];
+        }
     }
     if (times != stackTimes)
         free(times);
     return YES;
+}
+
+// A component of the value of a span, given that component of the four values:
+// linear, or for the cubic modes a Kochanek-Bartels spline (which with all
+// parameters 0 is a Catmull-Rom spline).
+// GUESS: the tangents take no account of uneven key times, and an end keyframe
+// stands in for its missing neighbour.
+static double spanValue(const CARendererSpan *span, double p0, double p1,
+                        double p2, double p3)
+{
+    double f = span->fraction;
+
+    if (!span->cubic)
+        return p1 + (p2 - p1) * f;
+
+    const double *a = span->shape[0], *b = span->shape[1];
+    double m1 = (1 - a[0]) * ((1 + a[2]) * (1 + a[1]) * (p1 - p0) +
+                              (1 - a[2]) * (1 - a[1]) * (p2 - p1)) / 2;
+    double m2 = (1 - b[0]) * ((1 + b[2]) * (1 - b[1]) * (p2 - p1) +
+                              (1 - b[2]) * (1 + b[1]) * (p3 - p2)) / 2;
+    double f2 = f * f, f3 = f2 * f;
+
+    return (2 * f3 - 3 * f2 + 1) * p1 + (f3 - 2 * f2 + f) * m1 +
+           (-2 * f3 + 3 * f2) * p2 + (f3 - f2) * m2;
+}
+
+static double spanFloat(const CARendererSpan *span)
+{
+    return spanValue(span, [span->before doubleValue], [span->from doubleValue],
+                     [span->to doubleValue], [span->after doubleValue]);
+}
+
+static CGPoint spanPoint(const CARendererSpan *span)
+{
+    CGPoint a = [span->before pointValue], b = [span->from pointValue];
+    CGPoint c = [span->to pointValue], d = [span->after pointValue];
+
+    return CGPointMake(spanValue(span, a.x, b.x, c.x, d.x),
+                       spanValue(span, a.y, b.y, c.y, d.y));
+}
+
+static CGRect spanRect(const CARendererSpan *span)
+{
+    CGRect a = [span->before rectValue], b = [span->from rectValue];
+    CGRect c = [span->to rectValue], d = [span->after rectValue];
+
+    return CGRectMake(
+            spanValue(span, a.origin.x, b.origin.x, c.origin.x, d.origin.x),
+            spanValue(span, a.origin.y, b.origin.y, c.origin.y, d.origin.y),
+            spanValue(span, a.size.width, b.size.width, c.size.width, d.size.width),
+            spanValue(span, a.size.height, b.size.height, c.size.height, d.size.height));
 }
 
 static double floatDistance(id a, id b) {
@@ -391,12 +665,19 @@ static double pointDistance(id a, id b) {
 }
 
 static CGFloat interpolateFloatInLayerKey(CALayer *layer, NSString *key,
+                                          BOOL hasAnimations,
+                                          CGFloat defaultValue,
                                           CFTimeInterval currentTime)
 {
-    CAAnimation *animation = [layer animationForKey: key];
+    if (!hasAnimations)
+        return defaultValue;
 
-    if (animation == nil)
-        return [[layer valueForKey: key] floatValue];
+    CARendererAnimation entry;
+
+    if (!animationForProperty(layer, key, currentTime, &entry))
+        return defaultValue;
+
+    CAAnimation *animation = entry.animation;
 
     if ([animation isKindOfClass: [CABasicAnimation class]]) {
         CABasicAnimation *basic = (CABasicAnimation *) animation;
@@ -404,14 +685,11 @@ static CGFloat interpolateFloatInLayerKey(CALayer *layer, NSString *key,
         id fromValue = [basic fromValue];
         id toValue = [basic toValue];
 
-        if (toValue == nil)
-            toValue = [layer valueForKey: key];
-
         CGFloat fromFloat = [fromValue floatValue];
-        CGFloat toFloat = [toValue floatValue];
+        CGFloat toFloat = toValue != nil ? [toValue floatValue] : defaultValue;
 
         CGFloat resultFloat;
-        double timingScale = mediaTimingScale(animation, currentTime);
+        double timingScale = mediaTimingScale(&entry);
 
         resultFloat = fromFloat + (toFloat - fromFloat) * timingScale;
 
@@ -419,27 +697,31 @@ static CGFloat interpolateFloatInLayerKey(CALayer *layer, NSString *key,
     }
 
     if ([animation isKindOfClass: [CAKeyframeAnimation class]]) {
-        id from, to;
-        double fraction;
+        CARendererSpan span;
 
-        if (keyframeSpan((CAKeyframeAnimation *) animation, currentTime,
-                         floatDistance, &from, &to, &fraction))
-            return [from floatValue] +
-                   ([to floatValue] - [from floatValue]) * fraction;
+        if (keyframeSpan(&entry, floatDistance, &span))
+            return spanFloat(&span);
         // a keyframe animation this renderer does not interpolate
-        return [[layer valueForKey: key] floatValue];
+        return defaultValue;
     }
 
     return 0;
 }
 
 static CGPoint interpolatePointInLayerKey(CALayer *layer, NSString *key,
+                                          BOOL hasAnimations,
+                                          CGPoint defaultValue,
                                           CFTimeInterval currentTime)
 {
-    CAAnimation *animation = [layer animationForKey: key];
+    if (!hasAnimations)
+        return defaultValue;
 
-    if (animation == nil)
-        return [[layer valueForKey: key] pointValue];
+    CARendererAnimation entry;
+
+    if (!animationForProperty(layer, key, currentTime, &entry))
+        return defaultValue;
+
+    CAAnimation *animation = entry.animation;
 
     if ([animation isKindOfClass: [CABasicAnimation class]]) {
         CABasicAnimation *basic = (CABasicAnimation *) animation;
@@ -447,14 +729,11 @@ static CGPoint interpolatePointInLayerKey(CALayer *layer, NSString *key,
         id fromValue = [basic fromValue];
         id toValue = [basic toValue];
 
-        if (toValue == nil)
-            toValue = [layer valueForKey: key];
-
         CGPoint fromPoint = [fromValue pointValue];
-        CGPoint toPoint = [toValue pointValue];
+        CGPoint toPoint = toValue != nil ? [toValue pointValue] : defaultValue;
 
         CGPoint resultPoint;
-        double timingScale = mediaTimingScale(animation, currentTime);
+        double timingScale = mediaTimingScale(&entry);
 
         resultPoint.x = fromPoint.x + (toPoint.x - fromPoint.x) * timingScale;
         resultPoint.y = fromPoint.y + (toPoint.y - fromPoint.y) * timingScale;
@@ -463,30 +742,31 @@ static CGPoint interpolatePointInLayerKey(CALayer *layer, NSString *key,
     }
 
     if ([animation isKindOfClass: [CAKeyframeAnimation class]]) {
-        id from, to;
-        double fraction;
+        CARendererSpan span;
 
-        if (keyframeSpan((CAKeyframeAnimation *) animation, currentTime,
-                         pointDistance, &from, &to, &fraction)) {
-            CGPoint a = [from pointValue], b = [to pointValue];
-            return CGPointMake(a.x + (b.x - a.x) * fraction,
-                               a.y + (b.y - a.y) * fraction);
-        }
+        if (keyframeSpan(&entry, pointDistance, &span))
+            return spanPoint(&span);
         // a keyframe animation this renderer does not interpolate
-        return [[layer valueForKey: key] pointValue];
+        return defaultValue;
     }
 
     return CGPointMake(0, 0);
 }
 
 static CGRect interpolateRectInLayerKey(CALayer *layer, NSString *key,
+                                        BOOL hasAnimations,
+                                        CGRect defaultValue,
                                         CFTimeInterval currentTime)
 {
-    CAAnimation *animation = [layer animationForKey: key];
+    if (!hasAnimations)
+        return defaultValue;
 
-    if (animation == nil) {
-        return [[layer valueForKey: key] rectValue];
-    }
+    CARendererAnimation entry;
+
+    if (!animationForProperty(layer, key, currentTime, &entry))
+        return defaultValue;
+
+    CAAnimation *animation = entry.animation;
 
     if ([animation isKindOfClass: [CABasicAnimation class]]) {
         CABasicAnimation *basic = (CABasicAnimation *) animation;
@@ -494,13 +774,10 @@ static CGRect interpolateRectInLayerKey(CALayer *layer, NSString *key,
         id fromValue = [basic fromValue];
         id toValue = [basic toValue];
 
-        if (toValue == nil)
-            toValue = [layer valueForKey: key];
-
         CGRect fromRect = [fromValue rectValue];
-        CGRect toRect = [toValue rectValue];
+        CGRect toRect = toValue != nil ? [toValue rectValue] : defaultValue;
 
-        double timingScale = mediaTimingScale(animation, currentTime);
+        double timingScale = mediaTimingScale(&entry);
 
         CGRect resultRect;
 
@@ -521,22 +798,293 @@ static CGRect interpolateRectInLayerKey(CALayer *layer, NSString *key,
     }
 
     if ([animation isKindOfClass: [CAKeyframeAnimation class]]) {
-        id from, to;
-        double fraction;
+        CARendererSpan span;
 
-        if (keyframeSpan((CAKeyframeAnimation *) animation, currentTime, NULL,
-                         &from, &to, &fraction)) {
-            CGRect a = [from rectValue], b = [to rectValue];
-            return CGRectMake(a.origin.x + (b.origin.x - a.origin.x) * fraction,
-                              a.origin.y + (b.origin.y - a.origin.y) * fraction,
-                              a.size.width + (b.size.width - a.size.width) * fraction,
-                              a.size.height + (b.size.height - a.size.height) * fraction);
-        }
+        if (keyframeSpan(&entry, NULL, &span))
+            return spanRect(&span);
         // a keyframe animation this renderer does not interpolate
-        return [[layer valueForKey: key] rectValue];
+        return defaultValue;
     }
 
     return CGRectMake(0, 0, 0, 0);
+}
+
+// The RGBA components of a grey or RGB colour.
+static BOOL rgbaComponents(CGColorRef color, CGFloat *rgba)
+{
+    if (color == NULL)
+        return NO;
+
+    size_t count = CGColorGetNumberOfComponents(color);
+    const CGFloat *c = CGColorGetComponents(color);
+    CGColorSpaceModel model = CGColorSpaceGetModel(CGColorGetColorSpace(color));
+
+    if (model == kCGColorSpaceModelRGB && count >= 3) {
+        rgba[0] = c[0]; rgba[1] = c[1]; rgba[2] = c[2];
+        rgba[3] = count > 3 ? c[3] : 1;
+    } else if (model == kCGColorSpaceModelMonochrome && count >= 2) {
+        rgba[0] = rgba[1] = rgba[2] = c[0];
+        rgba[3] = c[1];
+    } else {
+        return NO;
+    }
+    return YES;
+}
+
+// Colours between from and to, in the device RGB space. A missing end is the
+// other one, fully transparent. The result is autoreleased or one of the ends.
+static CGColorRef blendColors(CGColorRef from, CGColorRef to, CGFloat fraction)
+{
+    CGFloat a[4], b[4], r[4];
+    BOOL haveFrom = rgbaComponents(from, a);
+    BOOL haveTo = rgbaComponents(to, b);
+
+    if (!haveFrom && !haveTo)
+        return to;
+    if (!haveFrom) {
+        memcpy(a, b, sizeof(a));
+        a[3] = 0;
+    }
+    if (!haveTo) {
+        memcpy(b, a, sizeof(b));
+        b[3] = 0;
+    }
+    for (int i = 0; i < 4; i++)
+        r[i] = a[i] + (b[i] - a[i]) * fraction;
+
+    CGColorRef color = CGColorCreateGenericRGB(r[0], r[1], r[2], r[3]);
+    return (CGColorRef) [(id) color autorelease];
+}
+
+static CGColorRef blendSpanColors(const CARendererSpan *span)
+{
+    CGFloat c[4][4], r[4];
+
+    if (!span->cubic ||
+        !rgbaComponents((CGColorRef) span->before, c[0]) ||
+        !rgbaComponents((CGColorRef) span->from, c[1]) ||
+        !rgbaComponents((CGColorRef) span->to, c[2]) ||
+        !rgbaComponents((CGColorRef) span->after, c[3]))
+        return blendColors((CGColorRef) span->from, (CGColorRef) span->to,
+                           span->fraction);
+
+    for (int i = 0; i < 4; i++)
+        r[i] = MIN(MAX(spanValue(span, c[0][i], c[1][i], c[2][i], c[3][i]), 0.0), 1.0);
+
+    CGColorRef color = CGColorCreateGenericRGB(r[0], r[1], r[2], r[3]);
+    return (CGColorRef) [(id) color autorelease];
+}
+
+static CGColorRef interpolateColorInLayerKey(CALayer *layer, NSString *key,
+                                             BOOL hasAnimations,
+                                             CGColorRef defaultValue,
+                                             CFTimeInterval currentTime)
+{
+    if (!hasAnimations)
+        return defaultValue;
+
+    CARendererAnimation entry;
+
+    if (!animationForProperty(layer, key, currentTime, &entry))
+        return defaultValue;
+
+    CAAnimation *animation = entry.animation;
+
+    if ([animation isKindOfClass: [CABasicAnimation class]]) {
+        CABasicAnimation *basic = (CABasicAnimation *) animation;
+        CGColorRef to = (CGColorRef) [basic toValue];
+
+        return blendColors((CGColorRef) [basic fromValue],
+                           to != NULL ? to : defaultValue,
+                           mediaTimingScale(&entry));
+    }
+    if ([animation isKindOfClass: [CAKeyframeAnimation class]]) {
+        CARendererSpan span;
+
+        if (keyframeSpan(&entry, NULL, &span))
+            return blendSpanColors(&span);
+    }
+    return defaultValue;
+}
+
+// Transforms between from and to. Affine transforms of the plane are taken apart
+// into translation, rotation, scale and shear, so that a rotation turns instead
+// of collapsing the layer half way; others are blended element by element.
+static CATransform3D blendTransforms(CATransform3D from, CATransform3D to,
+                                     CGFloat fraction)
+{
+    if (CATransform3DIsAffine(from) && CATransform3DIsAffine(to)) {
+        CGAffineTransform ends[2] = {CATransform3DGetAffineTransform(from),
+                                     CATransform3DGetAffineTransform(to)};
+        CGFloat sx[2], sy[2], angle[2], shear[2];
+        BOOL regular = YES;
+
+        for (int i = 0; i < 2; i++) {
+            CGAffineTransform t = ends[i];
+            CGFloat determinant = t.a * t.d - t.b * t.c;
+
+            sx[i] = hypot(t.a, t.b);
+            if (sx[i] < 1e-9 || fabs(determinant) < 1e-9) {
+                regular = NO;
+                break;
+            }
+            angle[i] = atan2(t.b, t.a);
+            sy[i] = determinant / sx[i];
+            shear[i] = (t.a * t.c + t.b * t.d) / determinant;
+        }
+        if (regular) {
+            CGFloat turn = remainder(angle[1] - angle[0], 2 * M_PI);
+            CGFloat x = sx[0] + (sx[1] - sx[0]) * fraction;
+            CGFloat y = sy[0] + (sy[1] - sy[0]) * fraction;
+            CGFloat r = angle[0] + turn * fraction;
+            CGFloat m = shear[0] + (shear[1] - shear[0]) * fraction;
+            CGAffineTransform t;
+
+            t.a = x * cos(r);
+            t.b = x * sin(r);
+            t.c = y * (m * cos(r) - sin(r));
+            t.d = y * (m * sin(r) + cos(r));
+            t.tx = ends[0].tx + (ends[1].tx - ends[0].tx) * fraction;
+            t.ty = ends[0].ty + (ends[1].ty - ends[0].ty) * fraction;
+            return CATransform3DMakeAffineTransform(t);
+        }
+    }
+
+    CATransform3D result;
+    const CGFloat *a = &from.m11, *b = &to.m11;
+    CGFloat *r = &result.m11;
+
+    for (int i = 0; i < 16; i++)
+        r[i] = a[i] + (b[i] - a[i]) * fraction;
+    return result;
+}
+
+// The transform with the animations of "transform" and then of its key paths
+// (transform.rotation.z, transform.scale.x and so on) applied.
+static CATransform3D interpolateTransformInLayerKey(CALayer *layer, NSString *key,
+                                                    BOOL hasAnimations,
+                                                    CATransform3D defaultValue,
+                                                    CFTimeInterval currentTime)
+{
+    if (!hasAnimations)
+        return defaultValue;
+
+    CATransform3D result = defaultValue;
+    CARendererAnimation entry;
+    CAAnimation *animation =
+            animationForProperty(layer, key, currentTime, &entry) ? entry.animation : nil;
+
+    if ([animation isKindOfClass: [CABasicAnimation class]]) {
+        CABasicAnimation *basic = (CABasicAnimation *) animation;
+        id from = [basic fromValue], to = [basic toValue];
+
+        result = blendTransforms(
+                from != nil ? [from CATransform3DValue] : defaultValue,
+                to != nil ? [to CATransform3DValue] : defaultValue,
+                mediaTimingScale(&entry));
+    } else if ([animation isKindOfClass: [CAKeyframeAnimation class]]) {
+        CARendererSpan span;
+
+        // GUESS: the cubic modes go straight from one transform to the next.
+        if (keyframeSpan(&entry, NULL, &span))
+            result = blendTransforms([span.from CATransform3DValue],
+                                     [span.to CATransform3DValue], span.fraction);
+    }
+
+    NSString *prefix = [key stringByAppendingString: @"."];
+    CARendererAnimation list[kMaxRendererAnimations];
+    NSUInteger count = rendererAnimations(layer, currentTime, list);
+
+    for (NSUInteger i = 0; i < count; i++) {
+        CAAnimation *part = list[i].animation;
+        if (![part isKindOfClass: [CAPropertyAnimation class]])
+            continue;
+        NSString *path = [(CAPropertyAnimation *) part keyPath];
+        if (![path hasPrefix: prefix])
+            continue;
+
+        NSString *component = [path substringFromIndex: [prefix length]];
+        CGFloat model = 0;
+        if (!CALayerTransformComponent(component, &result, &model, NO))
+            continue;
+
+        CGFloat value = model;
+        if ([part isKindOfClass: [CABasicAnimation class]]) {
+            id from = [(CABasicAnimation *) part fromValue];
+            id to = [(CABasicAnimation *) part toValue];
+            CGFloat a = from != nil ? [from doubleValue] : model;
+            CGFloat b = to != nil ? [to doubleValue] : model;
+
+            value = a + (b - a) * mediaTimingScale(&list[i]);
+        } else if ([part isKindOfClass: [CAKeyframeAnimation class]]) {
+            CARendererSpan span;
+
+            if (keyframeSpan(&list[i], floatDistance, &span))
+                value = spanFloat(&span);
+        }
+        CALayerTransformComponent(component, &result, &value, YES);
+    }
+    return result;
+}
+
+void _CALayerApplyAnimations(CALayer *model, CALayer *presentation,
+                             CFTimeInterval time)
+{
+    if (![model _hasAnyAnimations])
+        return;
+
+    [presentation setAnchorPoint: interpolatePointInLayerKey(
+            model, @"anchorPoint", YES, model.anchorPoint, time)];
+    [presentation setPosition: interpolatePointInLayerKey(
+            model, @"position", YES, model.position, time)];
+    [presentation setBounds: interpolateRectInLayerKey(
+            model, @"bounds", YES, model.bounds, time)];
+    [presentation setTransform: interpolateTransformInLayerKey(
+            model, @"transform", YES, model.transform, time)];
+    [presentation setOpacity: interpolateFloatInLayerKey(
+            model, @"opacity", YES, model.opacity, time)];
+    [presentation setZPosition: interpolateFloatInLayerKey(
+            model, @"zPosition", YES, model.zPosition, time)];
+    [presentation setCornerRadius: interpolateFloatInLayerKey(
+            model, @"cornerRadius", YES, model.cornerRadius, time)];
+    [presentation setBorderWidth: interpolateFloatInLayerKey(
+            model, @"borderWidth", YES, model.borderWidth, time)];
+    [presentation setBackgroundColor: interpolateColorInLayerKey(
+            model, @"backgroundColor", YES, model.backgroundColor, time)];
+    [presentation setBorderColor: interpolateColorInLayerKey(
+            model, @"borderColor", YES, model.borderColor, time)];
+}
+
+typedef struct {
+    CALayer *snapshot;
+    NSString *type;
+    NSString *subtype;
+    CGFloat progress;
+} CARendererTransition;
+
+// The transition running on a layer at its local time, if it has a snapshot of
+// the state it started from.
+static BOOL currentTransition(CALayer *layer, CFTimeInterval time,
+                              CARendererTransition *result)
+{
+    if (![layer _hasAnyAnimations])
+        return NO;
+
+    CATransition *animation = nil;
+    CALayer *snapshot = [layer _transitionSnapshot: &animation];
+
+    if (snapshot == nil)
+        return NO;
+
+    CARendererAnimation entry = {animation, nil, [animation beginTime], time,
+                                 [animation duration]};
+    CGFloat start = [animation startProgress], end = [animation endProgress];
+
+    result->snapshot = snapshot;
+    result->type = [animation type];
+    result->subtype = [animation subtype];
+    result->progress = start + (end - start) * mediaTimingScale(&entry);
+    return YES;
 }
 
 static GLint interpolationFromName(NSString *name) {
@@ -552,31 +1100,82 @@ static GLint interpolationFromName(NSString *name) {
         return GL_LINEAR;
 }
 
-static void applyLayerTransform(CATransform3D t) {
-    // CATransform3D uses row vectors. OpenGL consumes column-major storage,
-    // so this field order represents the same point transformation there.
-    const GLfloat matrix[16] = {
+// Column-major 4x4 matrix helpers mirroring OpenGL modelview state on the CPU
+// so clean/empty layers issue zero glGetDoublev or redundant glLoadMatrixd calls.
+typedef struct {
+    GLdouble projection[16];
+    GLint viewport[4];
+    GLdouble loadedModelview[16];
+    BOOL modelviewValid;
+} CARendererFrameState;
+
+static void mat4Identity(GLdouble *m) {
+    memset(m, 0, 16 * sizeof(GLdouble));
+    m[0] = m[5] = m[10] = m[15] = 1.0;
+}
+
+static void mat4Translate(GLdouble *m, GLdouble tx, GLdouble ty, GLdouble tz) {
+    if (tx == 0.0 && ty == 0.0 && tz == 0.0)
+        return;
+    for (int r = 0; r < 4; r++)
+        m[12 + r] += m[r] * tx + m[4 + r] * ty + m[8 + r] * tz;
+}
+
+static void mat4ScaleYFlip(GLdouble *m) {
+    for (int r = 0; r < 4; r++)
+        m[4 + r] = -m[4 + r];
+}
+
+static void mat4Multiply(GLdouble *out, const GLdouble *a, const GLdouble *b) {
+    GLdouble tmp[16];
+    for (int c = 0; c < 4; c++) {
+        for (int r = 0; r < 4; r++) {
+            tmp[c * 4 + r] =
+                    a[r] * b[c * 4] +
+                    a[4 + r] * b[c * 4 + 1] +
+                    a[8 + r] * b[c * 4 + 2] +
+                    a[12 + r] * b[c * 4 + 3];
+        }
+    }
+    memcpy(out, tmp, sizeof(tmp));
+}
+
+static void mat4MultiplyCATransform3D(GLdouble *m, CATransform3D t) {
+    if (CATransform3DIsIdentity(t))
+        return;
+    const GLdouble b[16] = {
         t.m11, t.m12, t.m13, t.m14,
         t.m21, t.m22, t.m23, t.m24,
         t.m31, t.m32, t.m33, t.m34,
         t.m41, t.m42, t.m43, t.m44,
     };
-    glMultMatrixf(matrix);
+    mat4Multiply(m, m, b);
 }
 
 // Applies a layer's sublayer transform about its anchor point. The matrix has
 // the layer's bounds corner at the origin, so the anchor point is at
 // anchorPoint * size.
-static void applySublayerTransform(CATransform3D t, CGPoint anchorPoint,
-                                   CGRect bounds)
+static void mat4ApplySublayerTransform(GLdouble *m, CATransform3D t,
+                                      CGPoint anchorPoint, CGRect bounds)
 {
     if (CATransform3DIsIdentity(t))
         return;
-    CGFloat ax = bounds.size.width * anchorPoint.x;
-    CGFloat ay = bounds.size.height * anchorPoint.y;
-    glTranslatef(ax, ay, 0);
-    applyLayerTransform(t);
-    glTranslatef(-ax, -ay, 0);
+    GLdouble ax = bounds.size.width * anchorPoint.x;
+    GLdouble ay = bounds.size.height * anchorPoint.y;
+    mat4Translate(m, ax, ay, 0.0);
+    mat4MultiplyCATransform3D(m, t);
+    mat4Translate(m, -ax, -ay, 0.0);
+}
+
+static inline void ensureModelviewLoaded(CARendererFrameState *frame,
+                                         const GLdouble *m)
+{
+    if (!frame->modelviewValid ||
+        memcmp(frame->loadedModelview, m, 16 * sizeof(GLdouble)) != 0) {
+        glLoadMatrixd(m);
+        memcpy(frame->loadedModelview, m, 16 * sizeof(GLdouble));
+        frame->modelviewValid = YES;
+    }
 }
 
 // Uploads client pixels into the bound GL_TEXTURE_2D object while isolating
@@ -963,19 +1562,37 @@ static void roundedRectOutline(CGRect r, CGFloat radius, BOOL continuous,
 }
 
 - (void) _drawBackgroundOfLayer: (CALayer *) layer
+                          color: (CGColorRef) color
+                   cornerRadius: (CGFloat) radius
                          bounds: (CGRect) bounds
                         opacity: (CGFloat) opacity
+                         matrix: (const GLdouble *) matrix
+                          frame: (CARendererFrameState *) frame
 {
-    if (!setPremultipliedColor(layer.backgroundColor, opacity))
+    if (!setPremultipliedColor(color, opacity))
         return;
+
+    ensureModelviewLoaded(frame, matrix);
+
+    CACornerMask corners = layer.maskedCorners;
+    if (radius <= 0 || corners == 0) {
+        const GLfloat quad[4 * 2] = {
+            0, 0,
+            bounds.size.width, 0,
+            0, bounds.size.height,
+            bounds.size.width, bounds.size.height,
+        };
+        glVertexPointer(2, GL_FLOAT, 0, quad);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        return;
+    }
 
     GLfloat fan[2 * (kRoundedRectPoints + 2)];
     CGRect rect = CGRectMake(0, 0, bounds.size.width, bounds.size.height);
 
     fan[0] = CGRectGetMidX(rect);
     fan[1] = CGRectGetMidY(rect);
-    roundedRectOutline(rect, layer.cornerRadius, hasContinuousCorners(layer),
-                       layer.maskedCorners, fan + 2);
+    roundedRectOutline(rect, radius, hasContinuousCorners(layer), corners, fan + 2);
     fan[2 * (kRoundedRectPoints + 1)] = fan[2];
     fan[2 * (kRoundedRectPoints + 1) + 1] = fan[3];
 
@@ -984,26 +1601,57 @@ static void roundedRectOutline(CGRect r, CGFloat radius, BOOL continuous,
 }
 
 - (void) _drawBorderOfLayer: (CALayer *) layer
+                      width: (CGFloat) width
+                      color: (CGColorRef) color
+               cornerRadius: (CGFloat) radius
                      bounds: (CGRect) bounds
                     opacity: (CGFloat) opacity
+                     matrix: (const GLdouble *) matrix
+                      frame: (CARendererFrameState *) frame
 {
-    CGFloat width = layer.borderWidth;
-
-    if (width <= 0 || !setPremultipliedColor(layer.borderColor, opacity))
+    if (width <= 0)
         return;
+    /* A border narrower than a pixel would miss the pixel centres along some
+     * of the edges: draw it a pixel wide and as faint as it covers. */
+    CGFloat scale = hypot(matrix[0], matrix[1]);
+    if (scale > 0 && width * scale < 1) {
+        opacity *= width * scale;
+        width = 1 / scale;
+    }
+    if (!setPremultipliedColor(color, opacity))
+        return;
+
+    ensureModelviewLoaded(frame, matrix);
 
     CGRect outerRect = CGRectMake(0, 0, bounds.size.width, bounds.size.height);
     CGRect innerRect = CGRectInset(outerRect, width, width);
     if (innerRect.size.width < 0 || innerRect.size.height < 0)
         innerRect = CGRectMake(CGRectGetMidX(outerRect), CGRectGetMidY(outerRect), 0, 0);
 
+    CACornerMask corners = layer.maskedCorners;
+    if (radius <= 0 || corners == 0) {
+        GLfloat ox0 = CGRectGetMinX(outerRect), ox1 = CGRectGetMaxX(outerRect);
+        GLfloat oy0 = CGRectGetMinY(outerRect), oy1 = CGRectGetMaxY(outerRect);
+        GLfloat ix0 = CGRectGetMinX(innerRect), ix1 = CGRectGetMaxX(innerRect);
+        GLfloat iy0 = CGRectGetMinY(innerRect), iy1 = CGRectGetMaxY(innerRect);
+        const GLfloat strip[10 * 2] = {
+            ox0, oy0, ix0, iy0,
+            ox1, oy0, ix1, iy0,
+            ox1, oy1, ix1, iy1,
+            ox0, oy1, ix0, iy1,
+            ox0, oy0, ix0, iy0,
+        };
+        glVertexPointer(2, GL_FLOAT, 0, strip);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 10);
+        return;
+    }
+
     GLfloat outer[2 * kRoundedRectPoints], inner[2 * kRoundedRectPoints];
     GLfloat strip[2 * 2 * (kRoundedRectPoints + 1)];
 
-    roundedRectOutline(outerRect, layer.cornerRadius, hasContinuousCorners(layer),
-                       layer.maskedCorners, outer);
-    roundedRectOutline(innerRect, MAX(0, layer.cornerRadius - width),
-                       hasContinuousCorners(layer), layer.maskedCorners, inner);
+    roundedRectOutline(outerRect, radius, hasContinuousCorners(layer), corners, outer);
+    roundedRectOutline(innerRect, MAX(0, radius - width),
+                       hasContinuousCorners(layer), corners, inner);
 
     for (int i = 0; i <= kRoundedRectPoints; i++) {
         int j = i % kRoundedRectPoints;
@@ -1108,6 +1756,9 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect rect, CGSize size
                        bounds: (CGRect) bounds
                       opacity: (CGFloat) opacity
                       flipped: (BOOL) flipped
+                hasAnimations: (BOOL) hasAnimations
+                       matrix: (const GLdouble *) matrix
+                        frame: (CARendererFrameState *) frame
                        atTime: (CFTimeInterval) currentTime
 {
     CGRect rect = CGRectMake(0, 0, bounds.size.width, bounds.size.height);
@@ -1196,7 +1847,8 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect rect, CGSize size
     // contents. Its y = 0 is the image edge at the layer's bounds origin:
     // the bottom of the image, or its top when the layer's coordinate space
     // is flipped on screen. The image itself stays upright.
-    CGRect part = interpolateRectInLayerKey(layer, @"contentsRect", currentTime);
+    CGRect part = interpolateRectInLayerKey(layer, @"contentsRect", hasAnimations,
+                                            layer.contentsRect, currentTime);
 
 #ifndef __ppc__
     size_t pixelsWide = surface != NULL ? IOSurfaceGetWidth(surface)
@@ -1217,7 +1869,8 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect rect, CGSize size
     // by contentsScale), the edges stretch along their length and the centre in
     // both directions to fill what is left of rect. Corners that don't fit shrink
     // in proportion. The default, the unit rectangle, stretches everything.
-    CGRect center = interpolateRectInLayerKey(layer, @"contentsCenter", currentTime);
+    CGRect center = interpolateRectInLayerKey(layer, @"contentsCenter", hasAnimations,
+                                              layer.contentsCenter, currentTime);
     center = CGRectIntersection(CGRectStandardize(center), CGRectMake(0, 0, 1, 1));
     if (CGRectIsNull(center))
         center = CGRectMake(0, 0, 1, 1);
@@ -1289,8 +1942,27 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect rect, CGSize size
         drawContents = setPremultipliedColor(multiplyColor, opacity);
     else
         glColor4f(opacity, opacity, opacity, opacity);
-    if (drawContents)
+    // A contentsSwizzle of "AAAA" reads every channel from the contents'
+    // alpha, so the premultiplied colour above is scaled by coverage alone:
+    // the contents are a mask filled with contentsMultiplyColor.
+    if ([@"AAAA" isEqualToString: [layer contentsSwizzle]]) {
+        glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
+        glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_MODULATE);
+        glTexEnvi(GL_TEXTURE_ENV, GL_SOURCE0_RGB, GL_PRIMARY_COLOR);
+        glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND0_RGB, GL_SRC_COLOR);
+        glTexEnvi(GL_TEXTURE_ENV, GL_SOURCE1_RGB, GL_TEXTURE);
+        glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND1_RGB, GL_SRC_ALPHA);
+        glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA, GL_MODULATE);
+        glTexEnvi(GL_TEXTURE_ENV, GL_SOURCE0_ALPHA, GL_PRIMARY_COLOR);
+        glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND0_ALPHA, GL_SRC_ALPHA);
+        glTexEnvi(GL_TEXTURE_ENV, GL_SOURCE1_ALPHA, GL_TEXTURE);
+        glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND1_ALPHA, GL_SRC_ALPHA);
+    }
+    if (drawContents) {
+        ensureModelviewLoaded(frame, matrix);
         glDrawArrays(GL_TRIANGLES, 0, count);
+    }
+    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 
     glDisableClientState(GL_TEXTURE_COORD_ARRAY);
     glDisable(GL_TEXTURE_2D);
@@ -1324,64 +1996,114 @@ static BOOL windowPoint(const GLdouble *m, const GLdouble *p, const GLint *viewp
     return YES;
 }
 
+static inline GLint clampToGLint(GLdouble v) {
+    GLdouble rounded = floor(v + 0.5);
+    if (!(rounded > (GLdouble) INT_MIN))
+        return INT_MIN;
+    if (!(rounded < (GLdouble) INT_MAX))
+        return INT_MAX;
+    return (GLint) rounded;
+}
+
 static void intersectScissor(CARendererClip *clip, GLdouble minX, GLdouble minY,
                              GLdouble maxX, GLdouble maxY)
 {
-    GLint x0 = (GLint) floor(minX + 0.5), y0 = (GLint) floor(minY + 0.5);
-    GLint x1 = (GLint) floor(maxX + 0.5), y1 = (GLint) floor(maxY + 0.5);
+    GLint x0 = clampToGLint(minX), y0 = clampToGLint(minY);
+    GLint x1 = clampToGLint(maxX), y1 = clampToGLint(maxY);
     if (clip->scissor) {
-        x0 = MAX(x0, clip->box[0]);
-        y0 = MAX(y0, clip->box[1]);
-        x1 = MIN(x1, clip->box[0] + clip->box[2]);
-        y1 = MIN(y1, clip->box[1] + clip->box[3]);
+        int64_t bx1 = (int64_t) clip->box[0] + clip->box[2];
+        int64_t by1 = (int64_t) clip->box[1] + clip->box[3];
+        if (clip->box[0] > x0)
+            x0 = clip->box[0];
+        if (clip->box[1] > y0)
+            y0 = clip->box[1];
+        if (bx1 < x1)
+            x1 = bx1 < INT_MIN ? INT_MIN : (GLint) bx1;
+        if (by1 < y1)
+            y1 = by1 < INT_MIN ? INT_MIN : (GLint) by1;
     }
+    int64_t w = (int64_t) x1 - x0;
+    int64_t h = (int64_t) y1 - y0;
     clip->scissor = YES;
     clip->box[0] = x0;
     clip->box[1] = y0;
-    clip->box[2] = MAX(x1 - x0, 0);
-    clip->box[3] = MAX(y1 - y0, 0);
+    clip->box[2] = w <= 0 ? 0 : (w > INT_MAX ? INT_MAX : (GLint) w);
+    clip->box[3] = h <= 0 ? 0 : (h > INT_MAX ? INT_MAX : (GLint) h);
     glEnable(GL_SCISSOR_TEST);
     glScissor(clip->box[0], clip->box[1], clip->box[2], clip->box[3]);
 }
 
-// Clips to (0, 0, width, height) of the current modelview coordinates.
-static void pushBoundsClip(CARendererClip *clip, CGFloat width, CGFloat height)
+// Computes the screen-space bounds and axis alignment of (0, 0, width, height)
+// under `m`, and returns whether all four corners lie in front of the viewer.
+static BOOL computeBoundsWindowBox(const GLdouble *m, const CARendererFrameState *frame,
+                                   CGFloat width, CGFloat height,
+                                   GLdouble outMinMax[4], BOOL *outAligned)
 {
-    GLdouble m[16], p[16];
-    GLint viewport[4];
-    glGetDoublev(GL_MODELVIEW_MATRIX, m);
-    glGetDoublev(GL_PROJECTION_MATRIX, p);
-    glGetIntegerv(GL_VIEWPORT, viewport);
-
     GLdouble corners[4][2];
-    BOOL inFront = windowPoint(m, p, viewport, 0, 0, corners[0]) &&
-                   windowPoint(m, p, viewport, width, 0, corners[1]) &&
-                   windowPoint(m, p, viewport, 0, height, corners[2]) &&
-                   windowPoint(m, p, viewport, width, height, corners[3]);
+    BOOL inFront = windowPoint(m, frame->projection, frame->viewport, 0, 0, corners[0]) &&
+                   windowPoint(m, frame->projection, frame->viewport, width, 0, corners[1]) &&
+                   windowPoint(m, frame->projection, frame->viewport, 0, height, corners[2]) &&
+                   windowPoint(m, frame->projection, frame->viewport, width, height, corners[3]);
+    if (!inFront)
+        return NO;
 
-    if (inFront) {
-        GLdouble minX = INFINITY, minY = INFINITY, maxX = -INFINITY, maxY = -INFINITY;
-        for (int i = 0; i < 4; i++) {
-            minX = MIN(minX, corners[i][0]);
-            maxX = MAX(maxX, corners[i][0]);
-            minY = MIN(minY, corners[i][1]);
-            maxY = MAX(maxY, corners[i][1]);
-        }
+    GLdouble minX = INFINITY, minY = INFINITY, maxX = -INFINITY, maxY = -INFINITY;
+    for (int i = 0; i < 4; i++) {
+        minX = MIN(minX, corners[i][0]);
+        maxX = MAX(maxX, corners[i][0]);
+        minY = MIN(minY, corners[i][1]);
+        maxY = MAX(maxY, corners[i][1]);
+    }
+    outMinMax[0] = minX;
+    outMinMax[1] = minY;
+    outMinMax[2] = maxX;
+    outMinMax[3] = maxY;
+    if (outAligned != NULL) {
         // The edges from corner 0 run along the window's axes (in either
         // order) and the far corner closes the rectangle.
         const GLdouble e = 1.0 / 64;
         GLdouble ux = corners[1][0] - corners[0][0], uy = corners[1][1] - corners[0][1];
         GLdouble vx = corners[2][0] - corners[0][0], vy = corners[2][1] - corners[0][1];
-        BOOL aligned = ((fabs(uy) < e && fabs(vx) < e) || (fabs(ux) < e && fabs(vy) < e)) &&
-                       fabs(corners[3][0] - (corners[0][0] + ux + vx)) < e &&
-                       fabs(corners[3][1] - (corners[0][1] + uy + vy)) < e;
-        intersectScissor(clip, minX, minY, maxX, maxY);
-        if (aligned)
+        *outAligned = ((fabs(uy) < e && fabs(vx) < e) || (fabs(ux) < e && fabs(vy) < e)) &&
+                      fabs(corners[3][0] - (corners[0][0] + ux + vx)) < e &&
+                      fabs(corners[3][1] - (corners[0][1] + uy + vy)) < e;
+    }
+    return YES;
+}
+
+static BOOL windowBoxIntersectsClip(const GLdouble minMax[4],
+                                    const CARendererClip *clip,
+                                    const GLint viewport[4])
+{
+    GLint x0 = clampToGLint(minMax[0]), y0 = clampToGLint(minMax[1]);
+    GLint x1 = clampToGLint(minMax[2]), y1 = clampToGLint(minMax[3]);
+    GLint cx0 = viewport[0], cy0 = viewport[1];
+    GLint cx1 = viewport[0] + viewport[2], cy1 = viewport[1] + viewport[3];
+    if (clip->scissor) {
+        cx0 = MAX(cx0, clip->box[0]);
+        cy0 = MAX(cy0, clip->box[1]);
+        cx1 = MIN(cx1, clip->box[0] + clip->box[2]);
+        cy1 = MIN(cy1, clip->box[1] + clip->box[3]);
+    }
+    return MIN(x1, cx1) > MAX(x0, cx0) && MIN(y1, cy1) > MAX(y0, cy0);
+}
+
+// Clips to (0, 0, width, height) of `m`.
+static void pushBoundsClip(CARendererClip *clip, CARendererFrameState *frame,
+                           const GLdouble *m, CGFloat width, CGFloat height,
+                           BOOL precomputedInFront, const GLdouble *precomputedMinMax,
+                           BOOL precomputedAligned)
+{
+    if (precomputedInFront) {
+        intersectScissor(clip, precomputedMinMax[0], precomputedMinMax[1],
+                         precomputedMinMax[2], precomputedMinMax[3]);
+        if (precomputedAligned)
             return;
     }
 
     if (clip->planes + 4 > clip->maxPlanes)
         return;
+    ensureModelviewLoaded(frame, m);
     // ax + by + d >= 0 is kept; the planes are given in the current
     // modelview coordinates.
     const GLdouble equations[4][4] = {
@@ -1492,15 +2214,12 @@ typedef struct {
     GLint width, height;
 } CARendererOffscreen;
 
-// Window pixels per unit of the current modelview coordinates.
-static CGFloat pixelsPerUnit(void) {
-    GLdouble m[16], p[16], a[2], b[2], c[2];
-    GLint viewport[4];
-    glGetDoublev(GL_MODELVIEW_MATRIX, m);
-    glGetDoublev(GL_PROJECTION_MATRIX, p);
-    glGetIntegerv(GL_VIEWPORT, viewport);
-    if (!windowPoint(m, p, viewport, 0, 0, a) || !windowPoint(m, p, viewport, 1, 0, b) ||
-        !windowPoint(m, p, viewport, 0, 1, c))
+// Window pixels per unit of the given modelview coordinates.
+static CGFloat pixelsPerUnit(const GLdouble *m, const CARendererFrameState *frame) {
+    GLdouble a[2], b[2], c[2];
+    if (!windowPoint(m, frame->projection, frame->viewport, 0, 0, a) ||
+        !windowPoint(m, frame->projection, frame->viewport, 1, 0, b) ||
+        !windowPoint(m, frame->projection, frame->viewport, 0, 1, c))
         return 1;
     return (hypot(b[0] - a[0], b[1] - a[1]) + hypot(c[0] - a[0], c[1] - a[1])) / 2;
 }
@@ -1567,10 +2286,15 @@ static CGFloat pixelsPerUnit(void) {
 // part inside the rounded rectangle.
 - (void) _endOffscreen: (CARendererOffscreen *) pass
                  layer: (CALayer *) layer
+          cornerRadius: (CGFloat) cornerRadius
                   size: (CGSize) size
+                matrix: (const GLdouble *) matrix
+                 frame: (CARendererFrameState *) frame
 {
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, pass->drawFramebuffer);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, pass->readFramebuffer);
+
+    ensureModelviewLoaded(frame, matrix);
 
     BOOL continuous = hasContinuousCorners(layer);
     CACornerMask corners = layer.maskedCorners;
@@ -1588,10 +2312,10 @@ static CGFloat pixelsPerUnit(void) {
                 1.0f / pass->height);
     glUniform2f(glGetUniformLocation(program, "layerSize"), size.width, size.height);
     glUniform1f(glGetUniformLocation(program, "extent"),
-                cornerExtent(layer.cornerRadius, size, continuous));
+                cornerExtent(cornerRadius, size, continuous));
     glUniform1f(glGetUniformLocation(program, "exponent"),
                 continuous ? kContinuousCornerExponent : 2);
-    glUniform1f(glGetUniformLocation(program, "pixelsPerUnit"), pixelsPerUnit());
+    glUniform1f(glGetUniformLocation(program, "pixelsPerUnit"), pixelsPerUnit(matrix, frame));
     glUniform4f(glGetUniformLocation(program, "rounded"),
                 (corners & kCALayerMinXMinYCorner) != 0, (corners & kCALayerMaxXMinYCorner) != 0,
                 (corners & kCALayerMinXMaxYCorner) != 0, (corners & kCALayerMaxXMaxYCorner) != 0);
@@ -1711,7 +2435,9 @@ static void configureBackdropTexture(GLuint texture) {
 - (void) _blurBackdropOfLayer: (CALayer *) layer
                          bounds: (CGRect) bounds
                         opacity: (CGFloat) opacity
-                           clip: (const CARendererClip *) clip {
+                           clip: (const CARendererClip *) clip
+                         matrix: (const GLdouble *) matrix
+                          frame: (CARendererFrameState *) frame {
     CGFloat radius = backdropBlurRadius(layer);
     if (!(radius > 0) || !isfinite(radius) || clip->planes != 0 ||
         layer.mask != nil || layer.cornerRadius > 0)
@@ -1725,11 +2451,13 @@ static void configureBackdropTexture(GLuint texture) {
         return;
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &readFramebuffer);
     glGetIntegerv(GL_VIEWPORT, viewport);
+    // backdropRectangle() reads the GL modelview matrix, which drawing loads lazily.
+    ensureModelviewLoaded(frame, matrix);
     CGRect target = backdropRectangle(bounds.size, viewport, clip);
     if (CGRectIsEmpty(target))
         return;
 
-    CGFloat sigma = radius * pixelsPerUnit();
+    CGFloat sigma = radius * pixelsPerUnit(matrix, frame);
     if (!(sigma > 0) || !isfinite(sigma))
         return;
     // Bound the cost of the full-resolution passes for oversized radii.
@@ -1832,7 +2560,8 @@ restore:
 // The depth of a sublayer as used for ordering siblings. A NaN counts as 0, the default
 // zPosition, so every layer has a comparable depth.
 static CGFloat siblingDepth(CALayer *child, CFTimeInterval currentTime) {
-    CGFloat depth = interpolateFloatInLayerKey(child, @"zPosition", currentTime);
+    CGFloat depth = interpolateFloatInLayerKey(child, @"zPosition", [child _hasAnyAnimations],
+                                               child.zPosition, currentTime);
 
     return isnan(depth) ? 0 : depth;
 }
@@ -1844,6 +2573,10 @@ static CGFloat siblingDepth(CALayer *child, CFTimeInterval currentTime) {
 static NSArray *sublayersBackToFront(CALayer *layer, CFTimeInterval currentTime) {
     NSArray *sublayers = layer.sublayers;
     NSUInteger count = [sublayers count];
+    if (count == 0)
+        return nil;
+    if (count == 1)
+        return sublayers;
     BOOL inOrder = YES;
     CGFloat previous = 0;
 
@@ -1880,42 +2613,173 @@ static NSArray *sublayersBackToFront(CALayer *layer, CFTimeInterval currentTime)
 // sublayers in ascending zPosition order (array order among equals), then its
 // border. Opacity multiplies down the tree.
 // parentFlipped says whether the parent's coordinate space is y-flipped on screen.
+// currentTime is the superlayer's time.
 - (void) _renderLayer: (CALayer *) layer
           currentTime: (CFTimeInterval) currentTime
         parentOpacity: (CGFloat) parentOpacity
         parentFlipped: (BOOL) parentFlipped
+         parentMatrix: (const GLdouble *) parentMatrix
+                frame: (CARendererFrameState *) frame
                  clip: (CARendererClip *) clip
 {
     if (layer.hidden)
         return;
 
+    CARendererTransition transition;
+    CFTimeInterval parentTime = currentTime;
+
+    currentTime = [layer _localTimeForParentTime: parentTime];
+    if (currentTransition(layer, currentTime, &transition)) {
+        [self _renderTransition: &transition
+                        ofLayer: layer
+                     parentTime: parentTime
+                  parentOpacity: parentOpacity
+                  parentFlipped: parentFlipped
+                   parentMatrix: parentMatrix
+                          frame: frame
+                           clip: clip];
+        return;
+    }
+    [self _renderLayerNow: layer
+              currentTime: currentTime
+            parentOpacity: parentOpacity
+            parentFlipped: parentFlipped
+             parentMatrix: parentMatrix
+                    frame: frame
+                     clip: clip];
+}
+
+// Draws the two states of a layer in a transition: the one it had when the
+// transition was added and the one it has now.
+- (void) _renderTransition: (const CARendererTransition *) transition
+                   ofLayer: (CALayer *) layer
+                parentTime: (CFTimeInterval) parentTime
+             parentOpacity: (CGFloat) parentOpacity
+             parentFlipped: (BOOL) parentFlipped
+              parentMatrix: (const GLdouble *) parentMatrix
+                     frame: (CARendererFrameState *) frame
+                      clip: (CARendererClip *) clip
+{
+    CFTimeInterval currentTime = [layer _localTimeForParentTime: parentTime];
+    CGFloat p = transition->progress;
+    CGRect bounds = layer.bounds;
+    CGPoint position = layer.position, anchorPoint = layer.anchorPoint;
+    NSString *type = transition->type, *subtype = transition->subtype;
+    // The direction the incoming content comes from, in the superlayer's
+    // coordinates. GUESS: the subtypes name the sides as seen on screen.
+    CGFloat up = parentFlipped ? -1 : 1;
+    CGSize from = CGSizeMake(bounds.size.width, 0);
+
+    if ([subtype isEqualToString: kCATransitionFromLeft])
+        from = CGSizeMake(-bounds.size.width, 0);
+    else if ([subtype isEqualToString: kCATransitionFromTop])
+        from = CGSizeMake(0, up * bounds.size.height);
+    else if ([subtype isEqualToString: kCATransitionFromBottom])
+        from = CGSizeMake(0, -up * bounds.size.height);
+
+    CGSize in = CGSizeZero, out = CGSizeZero;
+    BOOL oldOnTop = NO, moves = YES;
+    CGFloat oldOpacity = 1;
+
+    if ([type isEqualToString: kCATransitionPush]) {
+        in = CGSizeMake(from.width * (1 - p), from.height * (1 - p));
+        out = CGSizeMake(-from.width * p, -from.height * p);
+    } else if ([type isEqualToString: kCATransitionMoveIn]) {
+        in = CGSizeMake(from.width * (1 - p), from.height * (1 - p));
+    } else if ([type isEqualToString: kCATransitionReveal]) {
+        out = CGSizeMake(-from.width * p, -from.height * p);
+        oldOnTop = YES;
+    } else {
+        // fade, also for the types that are not known
+        oldOnTop = YES;
+        oldOpacity = 1 - p;
+        moves = NO;
+    }
+
+    CARendererClip saved = *clip;
+
+    if (moves && bounds.size.width > 0 && bounds.size.height > 0) {
+        GLdouble box[16];
+        GLdouble minMax[4];
+        BOOL aligned = NO;
+
+        memcpy(box, parentMatrix, sizeof(box));
+        mat4Translate(box, position.x, position.y, 0.0);
+        mat4MultiplyCATransform3D(box, layer.transform);
+        mat4Translate(box, -bounds.size.width * anchorPoint.x,
+                      -bounds.size.height * anchorPoint.y, 0.0);
+
+        BOOL inFront = computeBoundsWindowBox(box, frame, bounds.size.width,
+                                              bounds.size.height, minMax, &aligned);
+        pushBoundsClip(clip, frame, box, bounds.size.width, bounds.size.height,
+                       inFront, minMax, aligned);
+    } else {
+        moves = NO;
+    }
+
+    for (int pass = 0; pass < 2; pass++) {
+        BOOL old = (pass == 1) == oldOnTop;
+        CGSize offset = old ? out : in;
+        GLdouble matrix[16];
+
+        memcpy(matrix, parentMatrix, sizeof(matrix));
+        mat4Translate(matrix, offset.width, offset.height, 0.0);
+        [self _renderLayerNow: old ? transition->snapshot : layer
+                  currentTime: currentTime
+                parentOpacity: old ? parentOpacity * oldOpacity : parentOpacity
+                parentFlipped: parentFlipped
+                 parentMatrix: matrix
+                        frame: frame
+                         clip: clip];
+    }
+
+    if (moves)
+        popClip(clip, &saved);
+}
+
+- (void) _renderLayerNow: (CALayer *) layer
+             currentTime: (CFTimeInterval) currentTime
+           parentOpacity: (CGFloat) parentOpacity
+           parentFlipped: (BOOL) parentFlipped
+            parentMatrix: (const GLdouble *) parentMatrix
+                   frame: (CARendererFrameState *) frame
+                    clip: (CARendererClip *) clip
+{
+    if (layer.hidden)
+        return;
+
+    BOOL hasAnims = [layer _hasAnyAnimations];
     CGPoint anchorPoint =
-            interpolatePointInLayerKey(layer, @"anchorPoint", currentTime);
+            interpolatePointInLayerKey(layer, @"anchorPoint", hasAnims,
+                                       layer.anchorPoint, currentTime);
     CGPoint position =
-            interpolatePointInLayerKey(layer, @"position", currentTime);
-    CGRect bounds = interpolateRectInLayerKey(layer, @"bounds", currentTime);
+            interpolatePointInLayerKey(layer, @"position", hasAnims,
+                                       layer.position, currentTime);
+    CGRect bounds =
+            interpolateRectInLayerKey(layer, @"bounds", hasAnims,
+                                      layer.bounds, currentTime);
     CGFloat opacity =
-            interpolateFloatInLayerKey(layer, @"opacity", currentTime) *
+            interpolateFloatInLayerKey(layer, @"opacity", hasAnims,
+                                       layer.opacity, currentTime) *
             parentOpacity;
 
     if (opacity <= 0)
         return;
 
-    // Saved by value: the GL matrix stack is 32 deep (Mesa) and two pushes per level overflow it in deep layer trees; an ignored
-    // push still gets its pop, which loses the flips of the ancestors.
-    GLdouble layerMatrix[16];
-    glGetDoublev(GL_MODELVIEW_MATRIX, layerMatrix);
+    GLdouble localMatrix[16];
+    memcpy(localMatrix, parentMatrix, sizeof(localMatrix));
     // Position is the anchor in parent coordinates. Apply the layer transform
     // around it, then move local geometry so its anchor is at the origin.
-    glTranslatef(position.x, position.y, 0);
-    applyLayerTransform(layer.transform);
-    glTranslatef(-bounds.size.width * anchorPoint.x,
-                 -bounds.size.height * anchorPoint.y, 0);
+    mat4Translate(localMatrix, position.x, position.y, 0.0);
+    mat4MultiplyCATransform3D(localMatrix, interpolateTransformInLayerKey(
+            layer, @"transform", hasAnims, layer.transform, currentTime));
+    mat4Translate(localMatrix, -bounds.size.width * anchorPoint.x,
+                  -bounds.size.height * anchorPoint.y, 0.0);
 
     BOOL flipped = parentFlipped;
     if (layer.geometryFlipped) {
-        glTranslatef(0, bounds.size.height, 0);
-        glScalef(1, -1, 1);
+        mat4Translate(localMatrix, 0.0, bounds.size.height, 0.0);
+        mat4ScaleYFlip(localMatrix);
         flipped = !flipped;
     }
 
@@ -1923,64 +2787,100 @@ static NSArray *sublayersBackToFront(CALayer *layer, CFTimeInterval currentTime)
     // transform layer renders only its sublayers and does not mask.
     BOOL isTransformLayer = [layer isKindOfClass: [CATransformLayer class]];
     BOOL masks = layer.masksToBounds && !isTransformLayer;
+    CGFloat cornerRadius = interpolateFloatInLayerKey(layer, @"cornerRadius", hasAnims,
+                                                      layer.cornerRadius, currentTime);
     CARendererClip saved = *clip;
     CARendererOffscreen offscreen;
     BOOL rounded = NO;
     if (masks) {
-        if (!(bounds.size.width > 0 && bounds.size.height > 0)) {
-            glLoadMatrixd(layerMatrix);
+        if (!(bounds.size.width > 0 && bounds.size.height > 0))
             return;
-        }
+        GLdouble maskMinMax[4];
+        BOOL maskAligned = NO;
+        BOOL inFront = computeBoundsWindowBox(localMatrix, frame,
+                                              bounds.size.width, bounds.size.height,
+                                              maskMinMax, &maskAligned);
+        if (inFront && !windowBoxIntersectsClip(maskMinMax, clip, frame->viewport))
+            return;
         // A rounded clip is drawn through a texture (see -_endOffscreen:...).
-        if (layer.cornerRadius > 0 && layer.maskedCorners != 0)
+        if (cornerRadius > 0 && layer.maskedCorners != 0)
             rounded = [self _beginOffscreen: &offscreen];
-        pushBoundsClip(clip, bounds.size.width, bounds.size.height);
+        pushBoundsClip(clip, frame, localMatrix, bounds.size.width, bounds.size.height,
+                       inFront, maskMinMax, maskAligned);
     }
 
     if (!isTransformLayer) {
         if ([layer isKindOfClass: [CABackdropLayer class]])
-            [self _blurBackdropOfLayer: layer bounds: bounds opacity: opacity clip: clip];
-        [self _drawBackgroundOfLayer: layer bounds: bounds opacity: opacity];
+            [self _blurBackdropOfLayer: layer bounds: bounds opacity: opacity clip: clip
+                                matrix: localMatrix frame: frame];
+        CGColorRef background = interpolateColorInLayerKey(
+                layer, @"backgroundColor", hasAnims, layer.backgroundColor, currentTime);
+        if (background != NULL)
+            [self _drawBackgroundOfLayer: layer color: background cornerRadius: cornerRadius
+                                  bounds: bounds opacity: opacity
+                                  matrix: localMatrix frame: frame];
 
         // A layer that draws its own content (CAMetalLayer draws the texture the GPU
         // filled in) opts out of the contents path, which would otherwise upload
         // into the same texture it just drew from.
-        if (![layer _drawLayerContents: bounds opacity: opacity flipped: flipped])
+        BOOL drewCustomContents = NO;
+        if ([layer methodForSelector: @selector(_drawLayerContents:opacity:)] != defaultDrawLayerContentsIMP ||
+            [layer methodForSelector: @selector(_drawLayerContents:opacity:flipped:)] != defaultDrawLayerContentsFlippedIMP) {
+            ensureModelviewLoaded(frame, localMatrix);
+            drewCustomContents = [layer _drawLayerContents: bounds opacity: opacity flipped: flipped];
+            frame->modelviewValid = NO;
+        }
+        if (!drewCustomContents)
             [self _drawContentsOfLayer: layer
                                 bounds: bounds
                                opacity: opacity
                                flipped: flipped
+                         hasAnimations: hasAnims
+                                matrix: localMatrix
+                                 frame: frame
                                 atTime: currentTime];
     }
 
-    // A child is positioned in this layer's coordinate system, whose origin is
-    // bounds.origin, so it belongs that much further left and down than the matrix above
-    // puts it. Only the recursion is offset: this layer's own contents already have the
-    // origin removed from their image, so translating them too would double-count it.
-    // The sublayer transform applies about the anchor point, in the layer's own
-    // (possibly flipped) coordinates.
-    GLdouble sublayerMatrix[16];
-    glGetDoublev(GL_MODELVIEW_MATRIX, sublayerMatrix);
-    applySublayerTransform(layer.sublayerTransform, anchorPoint, bounds);
-    glTranslatef(-bounds.origin.x, -bounds.origin.y, 0);
-    for (CALayer *child in sublayersBackToFront(layer, currentTime))
-        [self _renderLayer: child
-                currentTime: currentTime
-              parentOpacity: opacity
-              parentFlipped: flipped
-                       clip: clip];
-    glLoadMatrixd(sublayerMatrix);
+    NSArray *children = sublayersBackToFront(layer, currentTime);
+    if (children != nil) {
+        // A child is positioned in this layer's coordinate system, whose origin is
+        // bounds.origin, so it belongs that much further left and down than the matrix above
+        // puts it. Only the recursion is offset: this layer's own contents already have the
+        // origin removed from their image, so translating them too would double-count it.
+        // The sublayer transform applies about the anchor point, in the layer's own
+        // (possibly flipped) coordinates.
+        GLdouble sublayerMatrix[16];
+        memcpy(sublayerMatrix, localMatrix, sizeof(sublayerMatrix));
+        mat4ApplySublayerTransform(sublayerMatrix, layer.sublayerTransform, anchorPoint, bounds);
+        mat4Translate(sublayerMatrix, -bounds.origin.x, -bounds.origin.y, 0.0);
+        for (CALayer *child in children)
+            [self _renderLayer: child
+                    currentTime: currentTime
+                  parentOpacity: opacity
+                  parentFlipped: flipped
+                   parentMatrix: sublayerMatrix
+                          frame: frame
+                           clip: clip];
+    }
 
     if (masks)
         popClip(clip, &saved);
     if (rounded)
-        [self _endOffscreen: &offscreen layer: layer size: bounds.size];
+        [self _endOffscreen: &offscreen layer: layer cornerRadius: cornerRadius size: bounds.size
+                     matrix: localMatrix frame: frame];
 
     // The border covers the sublayers.
-    if (!isTransformLayer)
-        [self _drawBorderOfLayer: layer bounds: bounds opacity: opacity];
+    if (!isTransformLayer) {
+        CGFloat borderWidth = interpolateFloatInLayerKey(layer, @"borderWidth", hasAnims,
+                                                         layer.borderWidth, currentTime);
+        CGColorRef borderColor = interpolateColorInLayerKey(layer, @"borderColor", hasAnims,
+                                                            layer.borderColor, currentTime);
 
-    glLoadMatrixd(layerMatrix);
+        if (borderWidth > 0 && borderColor != NULL)
+            [self _drawBorderOfLayer: layer width: borderWidth color: borderColor
+                        cornerRadius: cornerRadius bounds: bounds opacity: opacity
+                              matrix: localMatrix frame: frame];
+    }
 }
 
 // Maps a point of the layer's own coordinates (bounds origin removed, as its
@@ -2046,13 +2946,19 @@ static CGRect unionOfRects(CGRect a, CGRect b) {
 static CGRect drawnExtentOfLayer(CALayer *layer, CATransform3D superlayerToRoot,
                                  CFTimeInterval currentTime, CGRect *frame)
 {
+    BOOL hasAnims = [layer _hasAnyAnimations];
     CGPoint anchorPoint =
-            interpolatePointInLayerKey(layer, @"anchorPoint", currentTime);
+            interpolatePointInLayerKey(layer, @"anchorPoint", hasAnims,
+                                       layer.anchorPoint, currentTime);
     CGPoint position =
-            interpolatePointInLayerKey(layer, @"position", currentTime);
-    CGRect bounds = interpolateRectInLayerKey(layer, @"bounds", currentTime);
+            interpolatePointInLayerKey(layer, @"position", hasAnims,
+                                       layer.position, currentTime);
+    CGRect bounds = interpolateRectInLayerKey(layer, @"bounds", hasAnims,
+                                              layer.bounds, currentTime);
     CATransform3D toRoot = CATransform3DConcat(
-            layerToSuperlayer(position, anchorPoint, bounds, layer.transform,
+            layerToSuperlayer(position, anchorPoint, bounds,
+                              interpolateTransformInLayerKey(layer, @"transform", hasAnims,
+                                                             layer.transform, currentTime),
                               layer.geometryFlipped),
             superlayerToRoot);
     CGRect ownRect = CGRectMake(0, 0, bounds.size.width, bounds.size.height);
@@ -2062,7 +2968,8 @@ static CGRect drawnExtentOfLayer(CALayer *layer, CATransform3D superlayerToRoot,
         *frame = ownFrame;
 
     if (layer.hidden ||
-        interpolateFloatInLayerKey(layer, @"opacity", currentTime) <= 0)
+        interpolateFloatInLayerKey(layer, @"opacity", hasAnims,
+                                   layer.opacity, currentTime) <= 0)
         return CGRectNull;
 
     // A layer of zero area draws nothing itself, and a transform layer draws
@@ -2124,11 +3031,17 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
     if (layer.hidden)
         return;
 
-    CGPoint anchorPoint = interpolatePointInLayerKey(layer, @"anchorPoint", currentTime);
-    CGPoint position = interpolatePointInLayerKey(layer, @"position", currentTime);
-    CGRect bounds = interpolateRectInLayerKey(layer, @"bounds", currentTime);
+    currentTime = [layer _localTimeForParentTime: currentTime];
+
+    BOOL hasAnims = [layer _hasAnyAnimations];
+    CGPoint anchorPoint = interpolatePointInLayerKey(layer, @"anchorPoint", hasAnims, layer.anchorPoint, currentTime);
+    CGPoint position = interpolatePointInLayerKey(layer, @"position", hasAnims, layer.position, currentTime);
+    CGRect bounds = interpolateRectInLayerKey(layer, @"bounds", hasAnims, layer.bounds, currentTime);
     CATransform3D toRoot = CATransform3DConcat(
-            layerToSuperlayer(position, anchorPoint, bounds, layer.transform, layer.geometryFlipped),
+            layerToSuperlayer(position, anchorPoint, bounds,
+                              interpolateTransformInLayerKey(layer, @"transform", hasAnims,
+                                                             layer.transform, currentTime),
+                              layer.geometryFlipped),
             superlayerToRoot);
 
     // A layer that can draw far beyond its bounds (a shape layer) is told which part of it
@@ -2147,30 +3060,37 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
     [layer _setVisibleRectHint: visible];
     [layer displayIfNeeded];
 
-    // Sublayers are positioned relative to the bounds origin, and the sublayer transform
-    // applies about the anchor point, as in -_renderLayer:.
-    CATransform3D sublayers = CATransform3DMakeTranslation(-bounds.origin.x, -bounds.origin.y, 0);
-    CATransform3D sublayerTransform = layer.sublayerTransform;
-    if (!CATransform3DIsIdentity(sublayerTransform)) {
-        CGFloat ax = bounds.size.width * anchorPoint.x;
-        CGFloat ay = bounds.size.height * anchorPoint.y;
-        sublayers = CATransform3DConcat(sublayers, CATransform3DMakeTranslation(-ax, -ay, 0));
-        sublayers = CATransform3DConcat(sublayers, sublayerTransform);
-        sublayers = CATransform3DConcat(sublayers, CATransform3DMakeTranslation(ax, ay, 0));
-    }
-    CATransform3D sublayersToRoot = CATransform3DConcat(sublayers, toRoot);
+    NSArray *layerSublayers = layer.sublayers;
+    if ([layerSublayers count] > 0) {
+        // Sublayers are positioned relative to the bounds origin, and the sublayer transform
+        // applies about the anchor point, as in -_renderLayer:.
+        CATransform3D sublayers = CATransform3DMakeTranslation(-bounds.origin.x, -bounds.origin.y, 0);
+        CATransform3D sublayerTransform = layer.sublayerTransform;
+        if (!CATransform3DIsIdentity(sublayerTransform)) {
+            CGFloat ax = bounds.size.width * anchorPoint.x;
+            CGFloat ay = bounds.size.height * anchorPoint.y;
+            sublayers = CATransform3DConcat(sublayers, CATransform3DMakeTranslation(-ax, -ay, 0));
+            sublayers = CATransform3DConcat(sublayers, sublayerTransform);
+            sublayers = CATransform3DConcat(sublayers, CATransform3DMakeTranslation(ax, ay, 0));
+        }
+        CATransform3D sublayersToRoot = CATransform3DConcat(sublayers, toRoot);
 
-    // Copied: drawing code may add or remove sublayers.
-    NSArray *sublayerList = [layer.sublayers copy];
-    for (CALayer *child in sublayerList)
-        displayLayerTreeIfNeeded(child, sublayersToRoot, frame, currentTime);
-    [sublayerList release];
+        // Copied: drawing code may add or remove sublayers.
+        NSArray *sublayerList = [layerSublayers copy];
+        for (CALayer *child in sublayerList)
+            displayLayerTreeIfNeeded(child, sublayersToRoot, frame, currentTime);
+        [sublayerList release];
+    }
 }
 
 - (void) render {
-    [NS_EXTRA(CARenderer, self)->_rootLayer layoutIfNeeded];
-    displayLayerTreeIfNeeded(NS_EXTRA(CARenderer, self)->_rootLayer, CATransform3DIdentity,
-                             NS_EXTRA(CARenderer, self)->_bounds, CACurrentMediaTime());
+    if (!NS_EXTRA(CARenderer, self)->_compositesOnly) {
+        [NS_EXTRA(CARenderer, self)->_rootLayer layoutIfNeeded];
+        displayLayerTreeIfNeeded(NS_EXTRA(CARenderer, self)->_rootLayer, CATransform3DIdentity,
+                                 NS_EXTRA(CARenderer, self)->_bounds,
+                                 timeOfSuperlayer(NS_EXTRA(CARenderer, self)->_rootLayer,
+                                                  CACurrentMediaTime()));
+    }
 
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
@@ -2203,12 +3123,26 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
     memcpy(clip.box, callerBox, sizeof(callerBox));
     glGetIntegerv(GL_MAX_CLIP_PLANES, &clip.maxPlanes);
 
+    CARendererFrameState frameState;
+    glGetDoublev(GL_PROJECTION_MATRIX, frameState.projection);
+    glGetIntegerv(GL_VIEWPORT, frameState.viewport);
+    mat4Identity(frameState.loadedModelview);
+    frameState.modelviewValid = YES;
+
+    GLdouble rootMatrix[16];
+    mat4Identity(rootMatrix);
+
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &NS_EXTRA(CARenderer, self)->_backdropDestination);
     [self _renderLayer: NS_EXTRA(CARenderer, self)->_rootLayer
-            currentTime: CACurrentMediaTime()
+            currentTime: timeOfSuperlayer(NS_EXTRA(CARenderer, self)->_rootLayer,
+                                          CACurrentMediaTime())
           parentOpacity: 1.0
           parentFlipped: [NS_EXTRA(CARenderer, self)->_rootLayer.superlayer contentsAreFlipped]
+           parentMatrix: rootMatrix
+                  frame: &frameState
                    clip: &clip];
+
+    glLoadIdentity();
 
     if (callerScissor)
         glScissor(callerBox[0], callerBox[1], callerBox[2], callerBox[3]);

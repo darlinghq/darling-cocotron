@@ -29,6 +29,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2Geometry.h>
 #import <Onyx2D/O2MutablePath.h>
 #import <Onyx2D/O2Surface.h>
+#include <math.h>
 
 @implementation O2GState
 
@@ -56,11 +57,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     // on macOS 26.7.3 for a bitmap context).
     _shouldSmoothFonts = YES;
     _fontSmoothingStyle = 0x30;
+    _fontRenderingStyle = 0x3f;
     _alpha = 1.;
     _baseCTM = O2AffineTransformIdentity;
     _style = NULL;
     _shouldAntialiasFonts = YES;
     _focusRingColor = nil;
+    _edrTargetHeadroom = 1.0f;
     return self;
 }
 
@@ -98,6 +101,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     if (_style != NULL)
         CFRelease(_style);
     O2ColorRelease(_focusRingColor);
+    O2ColorRelease(_fontSmoothingBackgroundColor);
     NSDeallocateObject(self);
     return;
     [super dealloc];
@@ -131,6 +135,7 @@ O2GState *O2GStateCopyWithZone(O2GState *self, NSZone *zone) {
     if (self->_style != NULL)
         CFRetain(self->_style);
     O2ColorRetain(self->_focusRingColor);
+    O2ColorRetain(self->_fontSmoothingBackgroundColor);
 
     return copy;
 }
@@ -256,14 +261,37 @@ O2AffineTransform O2GStateUserSpaceTransform(O2GState *self) {
             size, O2AffineTransformInvert(_deviceSpaceTransform));
 }
 
+// The smallest rectangle that holds the rectangle once each of its corners is put through the transform: a rectangle that the
+// transform rotates or skews is no rectangle any more, so the box around it is what CGContextConvertRectToDeviceSpace and
+// CGContextConvertRectToUserSpace give (as CGRectApplyAffineTransform does). A null rectangle (an origin at infinity) stays null.
+static O2Rect boundsOfTransformedRect(O2Rect rect, O2AffineTransform transform) {
+    if (isinf(rect.origin.x) || isinf(rect.origin.y))
+        return rect;
+    O2Float minX = O2RectGetMinX(rect), minY = O2RectGetMinY(rect);
+    O2Float maxX = O2RectGetMaxX(rect), maxY = O2RectGetMaxY(rect);
+    O2Point corners[4] = {
+        O2PointApplyAffineTransform(O2PointMake(minX, minY), transform),
+        O2PointApplyAffineTransform(O2PointMake(maxX, minY), transform),
+        O2PointApplyAffineTransform(O2PointMake(maxX, maxY), transform),
+        O2PointApplyAffineTransform(O2PointMake(minX, maxY), transform),
+    };
+    O2Float x0 = corners[0].x, x1 = x0, y0 = corners[0].y, y1 = y0;
+
+    for (int i = 1; i < 4; i++) {
+        x0 = MIN(x0, corners[i].x);
+        x1 = MAX(x1, corners[i].x);
+        y0 = MIN(y0, corners[i].y);
+        y1 = MAX(y1, corners[i].y);
+    }
+    return O2RectMake(x0, y0, x1 - x0, y1 - y0);
+}
+
 - (O2Rect) convertRectToDeviceSpace: (O2Rect) rect {
-    O2UnimplementedMethod();
-    return O2RectZero;
+    return boundsOfTransformedRect(rect, _deviceSpaceTransform);
 }
 
 - (O2Rect) convertRectToUserSpace: (O2Rect) rect {
-    O2UnimplementedMethod();
-    return O2RectZero;
+    return boundsOfTransformedRect(rect, O2AffineTransformInvert(_deviceSpaceTransform));
 }
 
 void O2GStateSetDeviceSpaceCTM(O2GState *self, O2AffineTransform transform) {
@@ -304,6 +332,12 @@ void O2GStateAddClipToMask(O2GState *self, O2Image *image, O2Rect rect) {
     [self->_clipState addMask: image
                        inRect: rect
                     transform: self->_deviceSpaceTransform];
+}
+
+void O2GStateSetSoftMask(O2GState *self, O2Image *image, O2Rect rect,
+                         O2AffineTransform transform)
+{
+    [self->_clipState setSoftMask: image inRect: rect transform: transform];
 }
 
 O2ColorRef O2GStateStrokeColor(O2GState *self) {
@@ -490,6 +524,26 @@ void O2GStateSetTextHorizontalScaling(O2GState *self, O2Float value) {
 
 - (void) setFontSmoothingStyle: (uint32_t) style {
     _fontSmoothingStyle = style;
+}
+
+- (uint32_t) fontRenderingStyle {
+    return _fontRenderingStyle;
+}
+
+// Observed on macOS (probe X80): after a set of 0..5 the style reads 0x30 for an even value and 0x30|value for an odd one.
+// The other values were not probed; GUESS: the same rule.
+- (void) setFontRenderingStyle: (uint32_t) style {
+    _fontRenderingStyle = (style & 1) ? (0x30 | style) : 0x30;
+}
+
+- (O2ColorRef) fontSmoothingBackgroundColor {
+    return _fontSmoothingBackgroundColor;
+}
+
+- (void) setFontSmoothingBackgroundColor: (O2ColorRef) color {
+    O2ColorRetain(color);
+    O2ColorRelease(_fontSmoothingBackgroundColor);
+    _fontSmoothingBackgroundColor = color;
 }
 
 void O2GStateSetLineWidth(O2GState *self, O2Float width) {

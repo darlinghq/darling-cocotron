@@ -37,5 +37,7 @@ typedef enum {
 // them), and takes them out again when it does. When the window manager shows the title bar, the buttons
 // are kept in a hidden title bar view, so that they have a superview as on macOS.
 - (void) _updateStandardWindowButtons;
+// Private: rebuilds the window's mouse tracking after a change of the window (see the QUIRK in NSThemeFrame.m).
+- (void) _updateMouseTracking;
 
 @end

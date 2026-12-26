@@ -115,6 +115,9 @@ extern CGError CGSNewWindow(CGSConnectionID conn, CFIndex flags, float, float, c
 extern CGError CGSReleaseWindow(CGSConnectionID cid, CGSWindowID wid);
 
 extern CGError CGSSetWindowShape(CGSConnectionID cid, CGSWindowID wid, float x_offset, float y_offset, const CGSRegionRef shape);
+// Darling SPI. Where the window system does not let a program move a window (Wayland), records the origin the
+// window reports from now on, without moving it. kCGErrorNotImplemented where the window can be moved.
+extern CGError _CGSWindowRecordOrigin(CGSConnectionID cid, CGSWindowID wid, const CGPoint *origin);
 extern OSStatus CGSOrderWindow(CGSConnectionID cid, CGSWindowID wid, CGSWindowOrderingMode place, CGSWindowID relativeToWindow);
 extern CGError CGSMoveWindow(CGSConnectionID cid, CGSWindowID wid, const CGPoint *window_pos);
 // The pixels and the events of a CGS window, for a process that has no UI framework of its own above
@@ -180,8 +183,12 @@ extern CGError CGSSetWindowCaptureExcludeShape(CGSConnectionID cid, CGSWindowID 
 extern CGError CGSSetWindowTransformAtPlacement(CGSConnectionID cid, CGSWindowID wid, int32_t placement, int32_t reserved, CGAffineTransform transform);
 extern CGError CGSGetWindowTransformAtPlacement(CGSConnectionID cid, CGSWindowID wid, int32_t placement, void *reserved, CGAffineTransform *outTransform);
 
-// Private; accepted and not applied, see CGContext.m.
+// Private; the color is stored on the graphics state and read back by CGContextGetFontSmoothingBackgroundColor, but not
+// applied (Onyx2D has no subpixel text antialiasing), see CGContext.m.
 extern void CGContextSetFontSmoothingBackgroundColor(CGContextRef context, CGColorRef color);
+extern CGColorRef CGContextGetFontSmoothingBackgroundColor(CGContextRef context);
+extern void CGContextSetFontRenderingStyle(CGContextRef context, uint32_t style);
+extern uint32_t CGContextGetFontRenderingStyle(CGContextRef context);
 
 // Queried window server state; 0 means the server is running normally.
 extern int CGSServerOperationState(int state);
@@ -255,8 +262,21 @@ typedef void(*CGSNotifyProcPtr)(CGSNotificationType type, void* data, unsigned l
 extern CGError CGSRegisterNotifyProc(CGSNotifyProcPtr proc, CGSNotificationType notificationType, void* client);
 extern CGError CGSRemoveNotifyProc(CGSNotifyProcPtr proc, CGSNotificationType notificationType);
 
+// Window server display, cursor and button calls (probe X81).
+extern CGError CGSGetCurrentDisplayMode(CGDirectDisplayID display, int *mode);
+extern CGError CGSGetDisplayBounds(CGDirectDisplayID display, CGRect *bounds);
+extern CGError CGSGetDisplayModeDescriptionOfLength(CGDirectDisplayID display, int modeNumber, void *buffer, int length);
+extern CGError CGSGetCurrentCursorLocation(CGSConnectionID connection, CGPoint *location);
+extern uint32_t CGSInputButtonState(int button);
+
+// Count of backend display modes matching CGSGetCurrentDisplayMode/CGSGetDisplayModeDescriptionOfLength.
+extern CGError CGSGetNumberOfDisplayModes(CGDirectDisplayID display, int *count);
+
 /* Whether font smoothing is disabled for the current user. */
 extern bool CGFontRenderingGetFontSmoothingDisabled(void);
+
+/* Zero on macOS (probe X54). */
+extern const CGFloat CGFontQuantumZero;
 
 // Context state getters and font smoothing style (a graphics state value)
 extern bool CGContextGetAllowsAntialiasing(CGContextRef context);
@@ -278,6 +298,10 @@ extern CFDataRef _CGSDisplayCopyEDID(CGDirectDisplayID display);
 // The name the window system gives the display's output (a description or a connector name), or NULL; the
 // caller releases it.
 extern CFStringRef _CGSDisplayCopyOutputName(CGDirectDisplayID display);
+// The display's UUID (the caller releases it), the same in every process, or NULL for no display; and the display of
+// such a UUID, or 0. ColorSync gives them to programs (CGDisplayCreateUUIDFromDisplayID).
+extern CFUUIDRef _CGSDisplayCopyUUID(CGDirectDisplayID display);
+extern CGDirectDisplayID _CGSDisplayForUUID(CFUUIDRef uuid);
 // Keys of the dictionary a display's color description uses. Values are CFNumbers. Luminances use
 // the color-management protocol's units (minimum luminance is scaled by 10000); absent keys mean
 // the compositor did not report them.
@@ -541,7 +565,7 @@ COREGRAPHICS_EXPORT CGError _CGSDisplayCollectFramebufferDamage(CGDirectDisplayI
 
 // Makes a window of the process (wid of the connection cid, which the caller made and shows) the main display for this process,
 // as the one screen a program of the classic Mac OS owned: the active displays are that display alone, of `size` points at (0, 0)
-// of the global space, with one mode of that size; its framebuffer block (CGDisplayBaseAddress, whatever SDK the program has) is
+// of the global space, with one mode of that size (at 32 and, while the framebuffer is live, at 16 bits a pixel); its framebuffer block (CGDisplayBaseAddress, whatever SDK the program has) is
 // that size and is shown in the window; and the pointer is in that space (the location of the window system's pointer events,
 // that of CGEventCreate(NULL), the point of CGWarpMouseCursorPosition): the top left of the window's content is (0, 0). A size as
 // large as the display makes the window fullscreen. wid 0 gives the displays of the window system back.
@@ -574,6 +598,12 @@ COREGRAPHICS_EXPORT CGError _CGSDisplaySetLogicalSize(CGDirectDisplayID display,
 // The top left of the logical screen of the display (above) in the window system's global space; kCGErrorNoneAvailable when the
 // display has none.
 COREGRAPHICS_EXPORT CGError _CGSDisplayGetLogicalOrigin(CGDirectDisplayID display, CGPoint *origin);
+// The same place for a layer that gives its windows frames with y up (-[CGSWindow setToplevelFrame:], AppKit's frames): the
+// bottom left of the logical screen from the bottom left of the real display, to add to a frame on the logical screen to
+// have it in the window system's space. With a screen window (_CGSDisplaySetScreenWindow) it is the same for a screen at the
+// middle of that window, where the other windows of the process are placed. kCGErrorNoneAvailable, with offset left alone,
+// when the display has neither.
+COREGRAPHICS_EXPORT CGError _CGSDisplayGetLogicalFrameOffset(CGDirectDisplayID display, CGPoint *offset);
 
 // The state of the keys for all the key codes at once, for the frameworks that report the keyboard to programs that
 // poll it (Carbon GetKeys()): bit n of the 256 bit map, counted from the lowest bit of the first byte, is set
@@ -930,7 +960,6 @@ extern CGSize CGContextGetPatternPhase(CGContextRef context);
 extern bool CGContextGetAlphaIsShape(CGContextRef context);
 extern void *CGContextGetSoftMask(CGContextRef context);
 extern void CGContextSetSoftMask(CGContextRef context, void *softMask);
-extern float CGContextGetEDRTargetHeadroom(CGContextRef context);
 extern void *CGContextGetContentToneMappingInfo(CGContextRef context);
 extern CGColorSpaceRef CGContextGetFillColorSpace(CGContextRef context);
 extern CGColorSpaceRef CGContextGetStrokeColorSpace(CGContextRef context);

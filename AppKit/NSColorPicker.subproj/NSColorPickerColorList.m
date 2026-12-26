@@ -38,28 +38,136 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     while ((colorList = [colorListsEnumerator nextObject]) != nil)
         [self attachColorList: colorList];
 
-    [self colorListPopUpClicked: colorListPopUp];
+    if (_pickedColorList == nil)
+        [self colorListPopUpClicked: colorListPopUp];
 
     return self;
 }
 
+- (void) dealloc {
+    [_pickedColorList release];
+    [super dealloc];
+}
+
 - (void) attachColorList: (NSColorList *) colorList {
-    [colorListPopUp addItemWithTitle: [colorList name]];
+    NSArray *items;
+    NSUInteger i, count;
+    NSString *title;
+    NSMenuItem *existing;
+    BOOL replacedSelected;
+
+    if (colorList == nil)
+        return;
+
+    items = [colorListPopUp itemArray];
+    count = [items count];
+    for (i = 0; i < count; i++) {
+        if ([[items objectAtIndex: i] representedObject] == colorList)
+            return;
+    }
+
+    title = [colorList name];
+    if (title == nil)
+        title = @"";
+
+    existing = [title length] > 0 ? [colorListPopUp itemWithTitle: title] : nil;
+    if (existing != nil) {
+        replacedSelected = ([existing representedObject] == _pickedColorList ||
+                [colorListPopUp selectedItem] == existing);
+        [existing setRepresentedObject: colorList];
+    } else {
+        replacedSelected = NO;
+        [colorListPopUp addItemWithTitle: title];
+        [[colorListPopUp lastItem] setRepresentedObject: colorList];
+    }
+
+    if ((_pickedColorList == nil && [colorListPopUp numberOfItems] > 0) ||
+            replacedSelected)
+        [self colorListPopUpClicked: colorListPopUp];
+}
+
+- (void) detachColorList: (NSColorList *) colorList {
+    NSArray *items;
+    NSUInteger i, count;
+    NSInteger matchIdx = -1;
+    BOOL wasSelected;
+    NSMenuItem *prevItem;
+
+    if (colorList == nil)
+        return;
+
+    items = [colorListPopUp itemArray];
+    count = [items count];
+    for (i = 0; i < count; i++) {
+        if ([[items objectAtIndex: i] representedObject] == colorList) {
+            matchIdx = (NSInteger) i;
+            break;
+        }
+    }
+    if (matchIdx < 0) {
+        NSString *name = [colorList name];
+
+        if ([name length] > 0) {
+            for (i = 0; i < count; i++) {
+                if ([[[items objectAtIndex: i] title] isEqualToString: name]) {
+                    matchIdx = (NSInteger) i;
+                    break;
+                }
+            }
+        }
+    }
+    if (matchIdx < 0)
+        return;
+
+    prevItem = [colorListPopUp selectedItem];
+    wasSelected = (_pickedColorList == colorList) ||
+            ([colorListPopUp indexOfSelectedItem] == matchIdx);
+    [colorListPopUp removeItemAtIndex: matchIdx];
+    if (wasSelected) {
+        NSInteger remaining = [colorListPopUp numberOfItems];
+
+        if (remaining > 0) {
+            if ([colorListPopUp indexOfSelectedItem] < 0) {
+                NSInteger nextIdx = (matchIdx < remaining) ? matchIdx : remaining - 1;
+
+                [colorListPopUp selectItemAtIndex: nextIdx];
+            }
+            [self colorListPopUpClicked: colorListPopUp];
+        } else {
+            [_pickedColorList release];
+            _pickedColorList = nil;
+            [colorBrowser reloadColumn: 0];
+        }
+    } else if (prevItem != nil) {
+        [colorListPopUp selectItem: prevItem];
+    }
 }
 
 - (void) colorListPopUpClicked: (id) sender {
-    [_pickedColorList release];
-    _pickedColorList = [[NSColorList
-            colorListNamed: [[sender itemAtIndex: [sender indexOfSelectedItem]]
-                                    title]] retain];
+    NSInteger idx = [sender indexOfSelectedItem];
+    NSMenuItem *item = (idx >= 0 && idx < [sender numberOfItems])
+            ? [sender itemAtIndex: idx]
+            : nil;
+    NSColorList *selected = [item representedObject];
+
+    if (selected == nil && item != nil)
+        selected = [NSColorList colorListNamed: [item title]];
+
+    if (selected != _pickedColorList) {
+        [selected retain];
+        [_pickedColorList release];
+        _pickedColorList = selected;
+    }
 
     [colorBrowser reloadColumn: 0];
 }
 
 - (void) colorListBrowserClicked: (id) sender {
-    [[NSColorPanel sharedColorPanel]
-            setColor: [_pickedColorList colorWithKey: [[sender selectedCell]
-                                                              stringValue]]];
+    NSString *key = [[sender selectedCell] stringValue];
+    NSColor *color = (key != nil) ? [_pickedColorList colorWithKey: key] : nil;
+
+    if (color != nil)
+        [[NSColorPanel sharedColorPanel] setColor: color];
 }
 
 - (NSInteger) browser: (NSBrowser *) sender

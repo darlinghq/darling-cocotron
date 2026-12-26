@@ -29,12 +29,16 @@ const CFStringRef kCTForegroundColorAttributeName = CFSTR("CTForegroundColor");
 const CFStringRef kCTParagraphStyleAttributeName = CFSTR("NSParagraphStyle");
 const CFStringRef kCTGlyphInfoAttributeName = CFSTR("NSGlyphInfo");
 const CFStringRef kCTKernAttributeName = CFSTR("CTKernAttributeName");
+// The string of AppKit's NSBaselineOffsetAttributeName, read from the exported constant on macOS 10.14.4.
+const CFStringRef kCTBaselineOffsetAttributeName = CFSTR("NSBaselineOffset");
 // Values printed from the constants of macOS's own CoreText; names from the public SDK headers.
 const CFStringRef kCTBackgroundColorAttributeName = CFSTR("CTBackgroundColor");
 const CFStringRef kCTUnderlineColorAttributeName = CFSTR("CTUnderlineColor");
 // the string values of the next two are those of macOS 10.14.4 and 26.7.3 (printed from the constants)
 const CFStringRef kCTLanguageAttributeName = CFSTR("NSLanguage");
 const CFStringRef kCTTypesetterOptionForcedEmbeddingLevel = CFSTR("CTTypesetterOptionForcedEmbeddingLevel");
+// Accepted and without effect: the typesetter reads no option.
+const CFStringRef kCTTypesetterOptionAllowUnboundedLayout = CFSTR("CTTypesetterOptionAllowUnboundedLayout");
 // The same attribute as AppKit's NSVerticalGlyphFormAttributeName (so documented), whose string,
 // "CTVerticalForms", was read on macOS 26.7.3 and 10.14 (see appkit-attribute-name-constants.m).
 const CFStringRef kCTVerticalFormsAttributeName = CFSTR("CTVerticalForms");
@@ -56,6 +60,11 @@ const CFStringRef kCTFontOpenTypeFeatureValue = CFSTR("CTFeatureOpenTypeValue");
 // Not declared in the public SDK headers, but exported by macOS's CoreText (as an NSString attribute name) and bound by
 // applications. The string was read from the exported constant on macOS 26.7.3 (black-box observation; absent on macOS 10.14).
 const CFStringRef NSTextEncapsulationAttributeName = CFSTR("NSTextEncapsulation");
+
+// Keys of the font matching progress dictionary. Downloading is not implemented, so nothing is reported under them.
+const CFStringRef kCTFontDescriptorMatchingError = CFSTR("CTFontDescriptorMatchingError");
+const CFStringRef kCTFontDescriptorMatchingTotalAssetSize = CFSTR("CTFontDescriptorMatchingTotalAssetSize");
+const CFStringRef kCTFontDescriptorMatchingTotalDownloadedSize = CFSTR("CTFontDescriptorMatchingTotalDownloadedSize");
 
 // Constants exported by macOS's CoreText but not declared in the SDK headers (CTFontSPI.h and
 // CTLineSPI.h declare them), and kCTFontOpticalSizeAttribute, which CTFontDescriptor.h declares.
@@ -114,6 +123,15 @@ const CFStringRef kCTFontPaletteAttribute = CFSTR("CTFontPaletteAttribute");
 const CFStringRef kCTFontPaletteColorsAttribute = CFSTR("CTFontPaletteColorsAttribute");
 const CFStringRef kCTFrameMaximumNumberOfLinesAttributeName = CFSTR("CTFrameMaximumNumberOfLines");
 
+// The names of CTFrame.h and kCTSuperscriptAttributeName, printed from the constants of macOS 26.7.3. Frames do not use
+// these attributes yet. The superscript does not change a line there: bounds and glyphs are the same for -2 to 2.
+const CFStringRef kCTFrameProgressionAttributeName = CFSTR("CTFrameProgression");
+const CFStringRef kCTFramePathFillRuleAttributeName = CFSTR("CTFramePathFillRule");
+const CFStringRef kCTFramePathWidthAttributeName = CFSTR("CTFramePathWidth");
+const CFStringRef kCTFrameClippingPathsAttributeName = CFSTR("CTFrameClippingPaths");
+const CFStringRef kCTFramePathClippingPathAttributeName = CFSTR("CTFramePathClippingPath");
+const CFStringRef kCTSuperscriptAttributeName = CFSTR("CTSuperscript");
+
 const CGFloat kCTFontWeightUltraLight = -0.8f;
 const CGFloat kCTFontWeightThin = -0.6f;
 const CGFloat kCTFontWeightLight = -0.4f;
@@ -123,6 +141,19 @@ const CGFloat kCTFontWeightSemibold = 0.3f;
 const CGFloat kCTFontWeightBold = 0.4f;
 const CGFloat kCTFontWeightHeavy = 0.56f;
 const CGFloat kCTFontWeightBlack = 0.62f;
+
+// Private data symbol that Xcode imports: a table of doubles. Probe X82 read, from the start of it on macOS 26.1: the
+// nine weights from kCTFontWeightUltraLight to kCTFontWeightBlack, 0, -0.2, then -0.8 -0.6 -0.4 0.23 0.3 0.56 0.62
+// 0.4 0, then 0.707107 (read as 0.707107 with %g; GUESS: 1/sqrt(2)) and two zeros. How long the table is and what the
+// rows mean is not known: GUESS, it ends with the two zeros read (macOS 26.7.3 holds other values, 14 and 21, there, so
+// the last two entries are not pinned by the test). The weights are the float constants widened, as
+// above, and -0.2 is a double (bit patterns in X82). GUESS for the rows from index 11 on: X82's %g output cannot tell a
+// float widened to a double from a double, so the float suffixes there are inferred from the named weights.
+const double kCTFontDefaultWeights[23] = {
+    -0.8f, -0.6f, -0.4f, 0, 0.23f, 0.3f, 0.4f, 0.56f, 0.62f, 0,
+    -0.2, -0.8f, -0.6f, -0.4f, 0.23f, 0.3f, 0.56f, 0.62f, 0.4f, 0,
+    0.70710678118654752, 0, 0,
+};
 
 const CGFloat kCTFontWidthUltraCompressed = -0.5;
 const CGFloat kCTFontWidthExtraCompressed = -0.4;
@@ -169,3 +200,6 @@ const CFStringRef kCTFontContentSizeCategoryAccessibilityL = CFSTR("UICTContentS
 const CFStringRef kCTFontContentSizeCategoryAccessibilityXL = CFSTR("UICTContentSizeCategoryAccessibilityXL");
 const CFStringRef kCTFontContentSizeCategoryAccessibilityXXL = CFSTR("UICTContentSizeCategoryAccessibilityXXL");
 const CFStringRef kCTFontContentSizeCategoryAccessibilityXXXL = CFSTR("UICTContentSizeCategoryAccessibilityXXXL");
+
+// The key for the progress of a font download. Nothing is downloaded here, so no progress is reported under it.
+const CFStringRef kCTFontDescriptorMatchingPercentage = CFSTR("CTFontDescriptorMatchingPercentage");

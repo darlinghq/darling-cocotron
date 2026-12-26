@@ -412,6 +412,8 @@ APPKIT_EXPORT __kindof NSApplication *NSApp;
                         showPrintPanels: (BOOL) showPrintPanels;
 - (NSError *) application: (NSApplication *) application
          willPresentError: (NSError *) error;
+- (void) application: (NSApplication *) application
+        didFailToRegisterForRemoteNotificationsWithError: (NSError *) error;
 - (void) applicationDidBecomeActive: (NSNotification *) aNotification;
 - (void) applicationDidChangeScreenParameters: (NSNotification *) aNotification;
 - (void) applicationDidFinishLaunching: (NSNotification *) aNotification;

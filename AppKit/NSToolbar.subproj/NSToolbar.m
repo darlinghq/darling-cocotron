@@ -270,33 +270,48 @@ static BOOL isStandardItemIdentifier(NSString *identifier) {
     return NO;
 }
 
+static BOOL isDuplicateStandardItemIdentifier(NSString *identifier) {
+    return [identifier isEqualToString: NSToolbarSpaceItemIdentifier] ||
+           [identifier isEqualToString: NSToolbarFlexibleSpaceItemIdentifier] ||
+           [identifier isEqualToString: NSToolbarSeparatorItemIdentifier];
+}
+
 - (NSToolbarItem *) _itemForItemIdentifier: (NSString *) identifier
                  willBeInsertedIntoToolbar: (BOOL) intoToolbar
 {
-    NSToolbarItem *item = [_identifiedItems objectForKey: identifier];
-
-    if (item == nil) {
-        // The delegate does not get
-        // toolbar:itemForItemIdentifier:willBeInsertedIntoToolbar: for the
-        // standard items
-        BOOL standardItem = isStandardItemIdentifier(identifier);
-
-        if (_delegate == nil || standardItem)
-            item = [[[[self toolbarItemClass] alloc]
-                    initWithItemIdentifier: identifier] autorelease];
-        else {
-            item = [_delegate toolbar: self
-                        itemForItemIdentifier: identifier
-                    willBeInsertedIntoToolbar: intoToolbar];
-        }
-
-        if (item != nil) {
-            [_identifiedItems setObject: item forKey: identifier];
-            [item _setToolbar: self];
-        }
+    if (isDuplicateStandardItemIdentifier(identifier)) {
+        NSToolbarItem *item = [[[[self toolbarItemClass] alloc]
+                initWithItemIdentifier: identifier] autorelease];
+        [item _setToolbar: self];
+        return item;
     }
 
-    return item;
+    NSToolbarItem *item = [_identifiedItems objectForKey: identifier];
+    if (item != nil && ![item allowsDuplicatesInToolbar])
+        return item;
+
+    BOOL standardItem = isStandardItemIdentifier(identifier);
+    NSToolbarItem *newItem = nil;
+
+    if (_delegate != nil && !standardItem &&
+        [_delegate respondsToSelector: @selector(toolbar:itemForItemIdentifier:willBeInsertedIntoToolbar:)]) {
+        newItem = [_delegate toolbar: self
+               itemForItemIdentifier: identifier
+           willBeInsertedIntoToolbar: intoToolbar];
+    } else if (item != nil) {
+        newItem = [item view] == nil ? [[item copy] autorelease] : item;
+    } else if (_delegate == nil || standardItem) {
+        newItem = [[[[self toolbarItemClass] alloc]
+                initWithItemIdentifier: identifier] autorelease];
+    }
+
+    if (newItem != nil) {
+        if (item == nil && (_delegate == nil || ![newItem allowsDuplicatesInToolbar]))
+            [_identifiedItems setObject: newItem forKey: identifier];
+        [newItem _setToolbar: self];
+    }
+
+    return newItem;
 }
 
 - (NSArray *) _itemsWithIdentifiers: (NSArray *) identifiers {
@@ -620,6 +635,16 @@ static BOOL isStandardItemIdentifier(NSString *identifier) {
     NS_EXTRA(NSToolbar, self)->_preferredPrincipalItemWidthRatio = ratio;
 }
 
+// Private and undocumented. GUESS from the name: the least width kept for the window title when it is on one line with
+// the toolbar items. The CGFloat type and the default of 0 are guesses too. Only stored: the layout does not use it.
+- (CGFloat) minimumInlineWindowTitleWidth {
+    return NS_EXTRA(NSToolbar, self)->_minimumInlineWindowTitleWidth;
+}
+
+- (void) setMinimumInlineWindowTitleWidth: (CGFloat) width {
+    NS_EXTRA(NSToolbar, self)->_minimumInlineWindowTitleWidth = width;
+}
+
 - (NSToolbarItemIdentifier) centeredItemIdentifier {
     return NS_EXTRA(NSToolbar, self)->_centeredItemIdentifier;
 }
@@ -686,17 +711,14 @@ static BOOL isStandardItemIdentifier(NSString *identifier) {
     }
 }
 
+- (BOOL) _isSelectableItemIdentifier: (NSString *) identifier {
+    return [_delegate respondsToSelector: @selector(toolbarSelectableItemIdentifiers:)] &&
+            [[_delegate toolbarSelectableItemIdentifiers: self] containsObject: identifier];
+}
+
 - (void) didSelectToolbarItem: (NSString *) identifier {
-    // Cocoa says the selectedItemIdentifier is updated only if the item is in
-    // the selectableItems
-    if ([_delegate respondsToSelector: @selector
-                   (toolbarSelectableItemIdentifiers:)]) {
-        NSArray *selectableIdentifiers =
-                [_delegate toolbarSelectableItemIdentifiers: self];
-        if ([selectableIdentifiers containsObject: identifier]) {
-            [self setSelectedItemIdentifier: identifier];
-        }
-    }
+    if ([self _isSelectableItemIdentifier: identifier])
+        [self setSelectedItemIdentifier: identifier];
 }
 
 - (BOOL) customizationPaletteIsRunning {

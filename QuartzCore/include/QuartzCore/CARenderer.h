@@ -5,6 +5,7 @@
 #import <QuartzCore/CABase.h>
 
 CA_EXPORT NSString *const kCARendererColorSpace;
+CA_EXPORT NSString *const kCARendererMetalCommandQueue;
 
 @class CALayer, O2Surface;
 
@@ -21,6 +22,7 @@ CA_EXPORT NSString *const kCARendererColorSpace;
         unsigned int _backdropBlurProgram;
         BOOL _backdropBlurUnavailable;
         int _backdropDestination;
+        BOOL _compositesOnly;
     NS_EXTRA_IVARS_END(CARenderer)
 }
 

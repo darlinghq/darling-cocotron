@@ -28,10 +28,14 @@ set(CoreData_sources
     NSAtomicStore.m
     NSAttributeDescription.m
     NSBatchDeleteRequest.m
+    NSBatchInsertRequest.m
+    NSExpressionDescription.m
+    NSFetchIndexDescription.m
     NSBatchUpdateRequest.m
     NSEntityDescription.m
     NSEntityMapping.m
     NSFetchedPropertyDescription.m
+    NSFetchedResultsController.m
     NSFetchRequest.m
     NSFetchRequestExpression.m
     NSInMemoryPersistentStore.m
@@ -55,9 +59,19 @@ set(CoreData_sources
     NSXMLPersistentStore.m
     NSMergeConflict.m
     NSMergePolicy.m
+    NSPersistenceUtilities.m
+    NSVersionHashes.m
 )
 
-set_source_files_properties(${CoreData_sources} LANGUAGE C)
+# The sources that need the modern Objective-C runtime (automatic property synthesis, Blocks); the ppc slice leaves them out.
+set(CoreData_modern_sources
+    NSCoreDataAdditions.m
+    NSCoreDataConstants.m
+    NSCoreDataMigration.m
+    NSCoreDataPrivateClasses.m
+)
+
+set_source_files_properties(${CoreData_sources} ${CoreData_modern_sources} LANGUAGE C)
 
 set(DYLIB_COMPAT_VERSION "1.0.0")
 set(DYLIB_CURRENT_VERSION "752.0.0")
@@ -74,6 +88,7 @@ add_framework(CoreData
 	CURRENT_VERSION
 	SOURCES
 		${CoreData_sources}
+		${CoreData_modern_sources}
 	VERSION ${FRAMEWORK_VERSION}
 	DEPENDENCIES
 		objc

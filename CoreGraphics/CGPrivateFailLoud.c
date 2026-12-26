@@ -16,6 +16,7 @@
 */
 
 #include <CoreGraphics/CoreGraphicsExport.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -30,6 +31,8 @@
 
 CG_FAIL_LOUD(CGBitmapContextCreateWithDictionary)  // ColorSync Utility
 CG_FAIL_LOUD(CGSCopySpaces)                        // QuickTime Player
+CG_FAIL_LOUD(CGPSContextCreate)                    // ColorSync Utility
+CG_FAIL_LOUD(CGPSConverterConvertFromURLToURL)     // ColorSync Utility
 
 // The window server (CGS) calls QuickTime Player, TV and ColorSync Utility import.
 CG_FAIL_LOUD(CGSRemoveConnectionNotifyProc)
@@ -71,3 +74,25 @@ CG_FAIL_LOUD(CGPDFDocumentCopyOutputIntents)
 CG_FAIL_LOUD(CGSDisableUpdateToken)                // Calendar
 CG_FAIL_LOUD(CGSReenableUpdateToken)               // Calendar
 CG_FAIL_LOUD(CGFontGetParserFont)                  // Font Book
+
+// Private font-rasterizer functions that Xcode imports. No permitted source documents their arguments or results
+// (probe X80 could only guess them), so a call aborts instead of answering with an invented value.
+CG_FAIL_LOUD(CGFontGetGlyphIdentifiers)            // Xcode (Ganache)
+CG_FAIL_LOUD(CGGlyphBuilderCreate)
+CG_FAIL_LOUD(CGGlyphBuilderLockBitmaps)
+CG_FAIL_LOUD(CGGlyphBuilderUnlockBitmaps)
+CG_FAIL_LOUD(CGGlyphBuilderRelease)
+CG_FAIL_LOUD(CGFontRenderingGetCustomAntialiasingStyle)
+
+// Private CGS/CPS functions imported by Terminal at launch.
+CG_FAIL_LOUD(CGSSetSecureEventInput)
+CG_FAIL_LOUD(CGSSetWindowBackgroundBlurRadiusWithOpacityHint)
+CG_FAIL_LOUD(CPSStealKeyFocus)
+CG_FAIL_LOUD(CPSReleaseKeyFocus)
+
+// Private. Probe X80: for the styles 0 to 4 on a font it returned the 64-bit value 0x100000001, which reads as two
+// 32-bit values, 1 and 1. GUESS: any other style, and a NULL font, give the same.
+typedef struct { uint32_t x, y; } CGFontQuantizationLevel;
+COREGRAPHICS_EXPORT CGFontQuantizationLevel CGFontGetQuantizationLevelWithStyle(void *font, uint32_t style) {
+    return (CGFontQuantizationLevel) { 1, 1 };
+}

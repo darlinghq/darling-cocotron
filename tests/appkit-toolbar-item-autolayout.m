@@ -11,6 +11,9 @@
 // flexible width expansion (maxSize.width > intrinsic.width); (8) @1000 view size beats @997 item
 // target size without conflict; (9) _sizeFollowsView (no explicit min/max) + invalidateIntrinsicContentSize;
 // (10) setView: replacement/nil and item removal/re-insertion; (11) window resize.
+// Needs a screen at least 1600 points wide, else exits with 77 (skipped): a narrower screen gives a narrower window
+// (seen on macOS 26.7.3 with a 1280 point screen, and from Wayland compositors), where the toolbar has to squeeze items
+// and the checks below do not apply.
 // Build (no ARC): clang -framework AppKit appkit-toolbar-item-autolayout.m
 #import <AppKit/AppKit.h>
 #include <math.h>
@@ -286,6 +289,10 @@ int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     @autoreleasepool {
         [NSApplication sharedApplication];
+        if (NSWidth([[NSScreen mainScreen] frame]) < 1600) {
+            printf("SKIP: the screen is narrower than 1600 points\n");
+            return 77;
+        }
         NSWindow *win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1600, 400)
                                                     styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable)
                                                       backing:NSBackingStoreBuffered

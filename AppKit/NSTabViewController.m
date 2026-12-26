@@ -36,74 +36,77 @@ enum { TabFlagNoPropagation = 1 };
 - (instancetype) initWithNibName: (NSString *) name bundle: (NSBundle *) bundle {
     if ((self = [super initWithNibName: name bundle: bundle]) == nil)
         return nil;
-    _tabStyle = NSTabViewControllerTabStyleSegmentedControlOnTop;
-    _transitionOptions = NSViewControllerTransitionAllowUserInteraction;
-    _tabViewItems = [[NSMutableArray alloc] init];
+    NS_EXTRA(NSTabViewController, self)->_tabStyle = NSTabViewControllerTabStyleSegmentedControlOnTop;
+    NS_EXTRA(NSTabViewController, self)->_transitionOptions = NSViewControllerTransitionAllowUserInteraction;
+    NS_EXTRA(NSTabViewController, self)->_tabViewItems = [[NSMutableArray alloc] init];
     return self;
 }
 
 - (void) dealloc {
-    if ([_tabView delegate] == self)
-        [_tabView setDelegate: nil];
-    [_tabView release];
-    [_tabViewItems release];
+    if (NS_EXTRA_ALLOCATED(NSTabViewController, self)) {
+        if ([NS_EXTRA(NSTabViewController, self)->_tabView delegate] == self)
+            [NS_EXTRA(NSTabViewController, self)->_tabView setDelegate: nil];
+        [NS_EXTRA(NSTabViewController, self)->_tabView release];
+        [NS_EXTRA(NSTabViewController, self)->_tabViewItems release];
+    }
+    NS_EXTRA_FREE(NSTabViewController, self);
     [super dealloc];
 }
 
 - (NSTabViewControllerTabStyle) tabStyle {
-    return _tabStyle;
+    return NS_EXTRA(NSTabViewController, self)->_tabStyle;
 }
 
 - (void) setTabStyle: (NSTabViewControllerTabStyle) style {
-    _tabStyle = style;
+    NS_EXTRA(NSTabViewController, self)->_tabStyle = style;
 }
 
 - (NSViewControllerTransitionOptions) transitionOptions {
-    return _transitionOptions;
+    return NS_EXTRA(NSTabViewController, self)->_transitionOptions;
 }
 
 - (void) setTransitionOptions: (NSViewControllerTransitionOptions) options {
-    _transitionOptions = options;
+    NS_EXTRA(NSTabViewController, self)->_transitionOptions = options;
 }
 
 - (BOOL) canPropagateSelectedChildViewControllerTitle {
-    return !(_flags & TabFlagNoPropagation);
+    return !(NS_EXTRA(NSTabViewController, self)->_flags & TabFlagNoPropagation);
 }
 
 - (void) setCanPropagateSelectedChildViewControllerTitle: (BOOL) propagate {
     if (propagate)
-        _flags &= ~TabFlagNoPropagation;
+        NS_EXTRA(NSTabViewController, self)->_flags &= ~TabFlagNoPropagation;
     else
-        _flags |= TabFlagNoPropagation;
+        NS_EXTRA(NSTabViewController, self)->_flags |= TabFlagNoPropagation;
 }
 
 - (NSTabView *) tabView {
-    if (_tabView == nil) {
-        _tabView = [[NSTabView alloc] initWithFrame: NSMakeRect(0, 0, 100, 100)];
-        [_tabView setTabViewType: NSNoTabsNoBorder];
-        [_tabView setDelegate: self];
+    if (NS_EXTRA(NSTabViewController, self)->_tabView == nil) {
+        NS_EXTRA(NSTabViewController, self)->_tabView = [[NSTabView alloc] initWithFrame: NSMakeRect(0, 0, 100, 100)];
+        [NS_EXTRA(NSTabViewController, self)->_tabView setTabViewType: NSNoTabsNoBorder];
+        [NS_EXTRA(NSTabViewController, self)->_tabView setDelegate: self];
     }
-    return _tabView;
+    return NS_EXTRA(NSTabViewController, self)->_tabView;
 }
 
 - (void) setTabView: (NSTabView *) tabView {
-    if (tabView == _tabView)
+    if (tabView == NS_EXTRA(NSTabViewController, self)->_tabView)
         return;
-    if ([_tabView delegate] == self)
-        [_tabView setDelegate: nil];
-    NSTabView *previous = _tabView;
-    _tabView = [tabView retain];
-    [_tabView setDelegate: self];
+    if ([NS_EXTRA(NSTabViewController, self)->_tabView delegate] == self)
+        [NS_EXTRA(NSTabViewController, self)->_tabView setDelegate: nil];
+    NSTabView *previous = NS_EXTRA(NSTabViewController, self)->_tabView;
+    NS_EXTRA(NSTabViewController, self)->_tabView = [tabView retain];
+    [NS_EXTRA(NSTabViewController, self)->_tabView setDelegate: self];
     [previous release];
     // The items the controller has go into the new tab view.
-    for (NSTabViewItem *item in _tabViewItems)
-        if ([_tabView indexOfTabViewItem: item] == NSNotFound)
-            [_tabView addTabViewItem: item];
+    for (NSTabViewItem *item in NS_EXTRA(NSTabViewController, self)->_tabViewItems)
+        if ([NS_EXTRA(NSTabViewController, self)->_tabView indexOfTabViewItem: item] == NSNotFound)
+            [NS_EXTRA(NSTabViewController, self)->_tabView addTabViewItem: item];
     if ([self isViewLoaded]) {
         [[self view] setSubviews: [NSArray array]];
-        [_tabView setFrame: [[self view] bounds]];
-        [_tabView setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
-        [[self view] addSubview: _tabView];
+        [NS_EXTRA(NSTabViewController, self)->_tabView setFrame: [[self view] bounds]];
+        [NS_EXTRA(NSTabViewController, self)->_tabView setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
+        [[self view] addSubview: NS_EXTRA(NSTabViewController, self)->_tabView];
     }
 }
 
@@ -118,11 +121,11 @@ enum { TabFlagNoPropagation = 1 };
 }
 
 - (NSArray *) tabViewItems {
-    return [[_tabViewItems copy] autorelease];
+    return [[NS_EXTRA(NSTabViewController, self)->_tabViewItems copy] autorelease];
 }
 
 - (void) setTabViewItems: (NSArray *) items {
-    NSArray *current = [_tabViewItems copy];
+    NSArray *current = [NS_EXTRA(NSTabViewController, self)->_tabViewItems copy];
 
     for (NSTabViewItem *item in current)
         [self removeTabViewItem: item];
@@ -132,29 +135,29 @@ enum { TabFlagNoPropagation = 1 };
 }
 
 - (void) addTabViewItem: (NSTabViewItem *) item {
-    [self insertTabViewItem: item atIndex: [_tabViewItems count]];
+    [self insertTabViewItem: item atIndex: [NS_EXTRA(NSTabViewController, self)->_tabViewItems count]];
 }
 
 - (void) insertTabViewItem: (NSTabViewItem *) item atIndex: (NSInteger) index {
     if (item == nil)
         return;
-    if (index < 0 || index > (NSInteger) [_tabViewItems count])
+    if (index < 0 || index > (NSInteger) [NS_EXTRA(NSTabViewController, self)->_tabViewItems count])
         [NSException raise: NSRangeException
                     format: @"-[NSTabViewController insertTabViewItem:atIndex:]: index %ld is out of range",
                             (long) index];
-    [_tabViewItems insertObject: item atIndex: index];
+    [NS_EXTRA(NSTabViewController, self)->_tabViewItems insertObject: item atIndex: index];
     if ([item viewController] != nil)
         [self insertChildViewController: [item viewController] atIndex: index];
     [[self tabView] insertTabViewItem: item atIndex: index];
 }
 
 - (void) removeTabViewItem: (NSTabViewItem *) item {
-    NSUInteger index = [_tabViewItems indexOfObjectIdenticalTo: item];
+    NSUInteger index = [NS_EXTRA(NSTabViewController, self)->_tabViewItems indexOfObjectIdenticalTo: item];
 
     if (index == NSNotFound)
         return;
     [item retain];
-    [_tabViewItems removeObjectAtIndex: index];
+    [NS_EXTRA(NSTabViewController, self)->_tabViewItems removeObjectAtIndex: index];
     if ([item viewController] != nil && [[item viewController] parentViewController] == self)
         [[item viewController] removeFromParentViewController];
     [[self tabView] removeTabViewItem: item];
@@ -162,7 +165,7 @@ enum { TabFlagNoPropagation = 1 };
 }
 
 - (NSTabViewItem *) tabViewItemForViewController: (NSViewController *) viewController {
-    for (NSTabViewItem *item in _tabViewItems)
+    for (NSTabViewItem *item in NS_EXTRA(NSTabViewController, self)->_tabViewItems)
         if ([item viewController] == viewController)
             return item;
     return nil;
@@ -171,11 +174,11 @@ enum { TabFlagNoPropagation = 1 };
 - (NSInteger) selectedTabViewItemIndex {
     NSTabViewItem *selected = [[self tabView] selectedTabViewItem];
 
-    return selected != nil ? [_tabView indexOfTabViewItem: selected] : -1;
+    return selected != nil ? [NS_EXTRA(NSTabViewController, self)->_tabView indexOfTabViewItem: selected] : -1;
 }
 
 - (void) setSelectedTabViewItemIndex: (NSInteger) index {
-    if (index >= 0 && index < (NSInteger) [_tabViewItems count])
+    if (index >= 0 && index < (NSInteger) [NS_EXTRA(NSTabViewController, self)->_tabViewItems count])
         [[self tabView] selectTabViewItemAtIndex: index];
 }
 

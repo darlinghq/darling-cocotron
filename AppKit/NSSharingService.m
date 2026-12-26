@@ -18,6 +18,16 @@ NSSharingServiceName const NSSharingServiceNamePostOnLinkedIn = @"com.apple.shar
 NSSharingServiceName const NSSharingServiceNameSendViaAirDrop = @"com.apple.share.AirDrop.send";
 NSSharingServiceName const NSSharingServiceNameCloudSharing = @"com.apple.share.CloudSharing";
 
+// Values observed on macOS 26.7.3. No service exists behind these names.
+NSSharingServiceName const NSSharingServiceNamePostImageOnFlickr = @"com.apple.share.Video.upload-image-Flickr";
+NSSharingServiceName const NSSharingServiceNamePostVideoOnTudou = @"com.apple.share.Video.upload-Tudou";
+NSSharingServiceName const NSSharingServiceNamePostVideoOnVimeo = @"com.apple.share.Video.upload-Vimeo";
+NSSharingServiceName const NSSharingServiceNamePostVideoOnYouku = @"com.apple.share.Video.upload-Youku";
+NSSharingServiceName const NSSharingServiceNameUseAsDesktopPicture = @"com.apple.share.System.set-desktop-image";
+NSSharingServiceName const NSSharingServiceNameUseAsFacebookProfileImage = @"com.apple.share.Facebook.set-profile-image";
+NSSharingServiceName const NSSharingServiceNameUseAsLinkedInProfileImage = @"com.apple.share.LinkedIn.set-profile-image";
+NSSharingServiceName const NSSharingServiceNameUseAsTwitterProfileImage = @"com.apple.share.Twitter.set-profile-image";
+
 // Not declared in a public header.
 APPKIT_EXPORT NSSharingServiceName const NSSharingServiceNameUseAsAccountPicture;
 APPKIT_EXPORT NSString *const NSSharingServiceParametersDefaultRecipientsKey;

@@ -25,7 +25,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // that import only <Cocoa/Cocoa.h> use gettimeofday() and struct timeval.
 #include <sys/time.h>
 
-@class NSDictionary, NSMutableDictionary, NSPrinter;
+@class NSDictionary, NSMutableDictionary, NSPDFInfo, NSPrinter;
 
 typedef enum NSPrintingPaginationMode : int {
     NSPrintingPaginationModeAutomatic,
@@ -154,6 +154,8 @@ typedef NS_ENUM(NSInteger, NSPaperOrientation) {
 - (void) updateFromPMPrintSettings;
 
 - (void) setUpPrintOperationDefaultValues;
+
+- (void) takeSettingsFromPDFInfo: (NSPDFInfo *) pdfInfo;
 
 @end
 

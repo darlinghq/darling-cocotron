@@ -88,6 +88,9 @@ typedef NS_ENUM(NSInteger, NSScrollViewFindBarPosition) {
         NSView *_verticalFloatingContainer;
         NSEdgeInsets _scrollerInsets;
         BOOL _autoforwardsScrollWheelEvents;
+        BOOL _usesTransientOverlayScrollers;
+        BOOL _overlayScrollersAreFlashing;
+        NSPoint _lastFlashedScrollOrigin;
         NSView *_findBarView;
         BOOL _findBarVisible;
         NSScrollViewFindBarPosition _findBarPosition;
@@ -96,6 +99,7 @@ typedef NS_ENUM(NSInteger, NSScrollViewFindBarPosition) {
 
 @property NSScrollerKnobStyle scrollerKnobStyle;
 @property NSScrollerStyle scrollerStyle;
+- (void) flashScrollers;
 @property NSScrollElasticity horizontalScrollElasticity;
 @property NSScrollElasticity verticalScrollElasticity;
 @property BOOL automaticallyAdjustsContentInsets;

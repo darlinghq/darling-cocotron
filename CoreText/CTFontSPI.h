@@ -25,6 +25,19 @@ CORETEXT_EXPORT bool CTFontShouldAntiAlias(CTFontRef font);
 // name. NULL gives false.
 CORETEXT_EXPORT bool CTFontDescriptorIsSystemUIFont(CTFontDescriptorRef descriptor);
 
+// Whether the font may be offered to the user: false when the font that the descriptor gives belongs to a family whose
+// name starts with a period, for a system UI font and for NULL.
+CORETEXT_EXPORT bool CTFontDescriptorIsVisible(CTFontDescriptorRef descriptor);
+
+// The name, by a key of CTFontCopyName(), of the font that the descriptor gives.
+CORETEXT_EXPORT CFStringRef CTFontDescriptorCopyName(CTFontDescriptorRef descriptor, CFStringRef nameKey);
+
+// The ascent of the font. macOS gives a larger value for a few fonts; see CTFont.m.
+CORETEXT_EXPORT CGFloat CTFontGetDefaultAscent(CTFontRef font);
+
+// The character that the font maps to a glyph; empty when there is none.
+CORETEXT_EXPORT CFStringRef CTFontCopyStringForGlyph(CTFontRef font, CGGlyph glyph);
+
 // Options of CTFontShapeGlyphs().
 typedef CF_OPTIONS(CFOptionFlags, CTFontShapeOptions) {
     kCTFontShapeWithKerning = (1 << 0),
@@ -110,6 +123,9 @@ CORETEXT_EXPORT const CFStringRef kCTUIFontTextStyleTallBody;
 
 // Content size categories.
 CORETEXT_EXPORT const CFStringRef kCTFontContentSizeCategoryL;
+
+// A table of weights, read by Xcode (see constants.c).
+CORETEXT_EXPORT const double kCTFontDefaultWeights[23];
 
 // Weights (the scale of kCTFontWeightTrait).
 CORETEXT_EXPORT const CGFloat kCTFontWeightUltraLight;
@@ -224,6 +240,11 @@ CORETEXT_EXPORT CFBitVectorRef CTFontCopyGlyphCoverageForFeature(CTFontRef font,
 // scale; 0 when the glyph has none.
 CORETEXT_EXPORT CGFloat CTFontGetSbixImageSizeForGlyphAndContentsScale(CTFontRef font, const CGGlyph glyph,
                                                                        CGFloat contentsScale);
+
+// The image of a glyph as a CGImage, for the font's bitmap (sbix, color) glyphs. Darling draws no bitmap glyphs, so
+// there is no image: NULL. macOS also returned NULL for a plain outline glyph, for an invalid glyph and for a NULL font
+// (probe X58). The dictionary holds options that no caller of Darling's has been seen to pass.
+CORETEXT_EXPORT CGImageRef CTFontCopyImageForGlyph(CTFontRef font, CGGlyph glyph, CFDictionaryRef options);
 
 // The weight that text of a weight is drawn in when the Bold Text
 // accessibility setting is on.

@@ -333,6 +333,15 @@ typedef enum {
 - (struct wl_proxy *) outputProxyForDisplayRect: (CGRect) rect;
 // A point of the displays' global space (as CGDisplayBounds() reports it) in the compositor's logical layout.
 - (CGPoint) compositorPointForDisplayPoint: (CGPoint) point;
+// The surface under a point of a surface the compositor gave the pointer: the surface itself, unless a window attached
+// to it (or to the window that holds it) covers the point now. Sets `local` to the point in the surface returned.
+- (struct wl_proxy *) pointerTargetForSurface: (struct wl_proxy *) surface point: (CGPoint) point local: (CGPoint *) local;
+// The same point of one surface of a tree of attached windows in another surface of it.
+- (CGPoint) convertPoint: (CGPoint) point fromSurface: (struct wl_proxy *) from toSurface: (struct wl_proxy *) to;
+// A surface at `offset` in `root`'s surface is no longer attached there.
+- (void) pointerSurface: (struct wl_proxy *) surface detachedFrom: (struct wl_proxy *) root offset: (CGPoint) offset;
+// Windows were attached, moved, restacked or removed: the surface under a still pointer may be another one.
+- (void) pointerTargetsChanged;
 // The window attached to its owner whose title bar the pointer holds, which the pointer's motion moves (nil for none).
 - (void) setSubsurfaceDragWindow: (CGSWindowWayland *) window;
 - (BOOL) subsurfaceDragMotionToPoint: (CGPoint) point onSurface: (struct wl_proxy *) surface;

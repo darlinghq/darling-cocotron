@@ -83,6 +83,11 @@ static const CGFloat sidebarTextCellInset = 2;
 @end
 
 @implementation _NSSavePanelSidebarTableView
+// As on macOS the sidebar takes no keys: what is typed goes to the file list, not to a place to go to.
+- (BOOL) acceptsFirstResponder {
+    return NO;
+}
+
 - (void) drawHighlightedSelectionForColumn: (NSInteger) column
                                        row: (NSInteger) row
                                     inRect: (NSRect) rect
@@ -102,6 +107,9 @@ static const CGFloat sidebarTextCellInset = 2;
     NSUInteger flags = [event modifierFlags] & (NSCommandKeyMask | NSControlKeyMask | NSAlternateKeyMask);
     _NSSavePanelNavigation *navigation =
             [_NSSavePanelNavigation navigationForPanel: (NSSavePanel *) [self window]];
+    // the panel's Command keys (Command-Up and so on) come before the list's own use of the arrows
+    if ((flags & NSCommandKeyMask) != 0 && [navigation handleKeyEquivalent: event])
+        return;
     if (navigation != nil && flags == 0 && [characters length] == 1 &&
         ([characters isEqual: @"/"] || [characters isEqual: @"~"])) {
         [navigation showGoToFolderWithText: characters];
@@ -346,6 +354,7 @@ static NSTextField *makeLabel(NSString *text, NSRect frame) {
     }
     [_list setColumnAutoresizingStyle: NSTableViewFirstColumnOnlyAutoresizingStyle];
     [_list setIndentationPerLevel: 0];
+    [_list setAllowsTypeSelect: YES];
     [_list setDataSource: _source];
     [_list setDelegate: self];
     [_list setTarget: self];
@@ -812,6 +821,9 @@ static CGFloat accessoryAreaBottom(void) {
     if ([_panel respondsToSelector: @selector(allowsMultipleSelection)])
         [_list setAllowsMultipleSelection:
                        [(id) _panel allowsMultipleSelection]];
+    // a panel without a name field starts with the file list
+    if (_nameField == nil)
+        [_panel makeFirstResponder: _list];
     [self reloadList];
     [self _notifyDirectoryChange];
 }
@@ -911,6 +923,11 @@ static CGFloat accessoryAreaBottom(void) {
             initWithFrame: NSMakeRect(margin, height - 64, width - 2 * margin, 24)]
             autorelease];
     [_goToField setStringValue: text];
+    // Return ends editing in the field and sends its action. The sheet is not the
+    // key window's default button while the field editor has the keys, so confirm
+    // from the field itself, as macOS does.
+    [_goToField setTarget: self];
+    [_goToField setAction: @selector(_goToFolderConfirmed:)];
     [content addSubview: _goToField];
     _goToMessage = makeLabel(@"", NSMakeRect(margin, height - 86,
                                              width - 2 * margin, 18));
@@ -988,9 +1005,9 @@ static CGFloat accessoryAreaBottom(void) {
         NSBeep();
         return;
     }
-    // a file: show the folder holding it
+    // a file, or a package the panel shows as a file: show the folder holding it
     NSString *selectName = nil;
-    if (!isDirectory) {
+    if (!isDirectory || [_panel _packageAtURL: [NSURL fileURLWithPath: path isDirectory: YES]]) {
         selectName = [path lastPathComponent];
         path = [path stringByDeletingLastPathComponent];
     }
@@ -1086,7 +1103,10 @@ static CGFloat accessoryAreaBottom(void) {
 {
     if (tableView == _sidebar)
         return [[_places objectAtIndex: row] objectForKey: @"title"];
-    return [[column identifier] isEqual: @"name"] ? [[(NSOutlineView *) tableView itemAtRow: row] lastPathComponent] : nil;
+    return [[column identifier] isEqual: @"name"]
+            ? [[[(NSOutlineView *) tableView itemAtRow: row] lastPathComponent]
+                      stringByReplacingOccurrencesOfString: @":" withString: @"/"]
+            : nil;
 }
 
 - (void) tableViewSelectionDidChange: (NSNotification *) notification {

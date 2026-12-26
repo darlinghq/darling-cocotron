@@ -23,6 +23,7 @@
 #import <Foundation/NSArray.h>
 #import <Foundation/NSException.h>
 #import <Foundation/NSString.h>
+#import <Foundation/NSLegacyIvarAccess.h>
 
 @interface NSWindowTabGroup ()
 - (void) _removeWindowFromList: (NSWindow *) window givingItAGroup: (BOOL) leaves;
@@ -43,35 +44,36 @@
     if ((self = [super init]) != nil) {
         // Not retaining: every window holds its group, so retaining the
         // windows here would keep them alive forever.
-        _windows = (NSMutableArray *) CFArrayCreateMutable(NULL, 0, NULL);
-        [_windows addObject: window];
-        _selectedWindow = window;
-        _identifier = [[window tabbingIdentifier] copy];
+        NS_EXTRA(NSWindowTabGroup, self)->_windows = (NSMutableArray *) CFArrayCreateMutable(NULL, 0, NULL);
+        [NS_EXTRA(NSWindowTabGroup, self)->_windows addObject: window];
+        NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow = window;
+        NS_EXTRA(NSWindowTabGroup, self)->_identifier = [[window tabbingIdentifier] copy];
     }
     return self;
 }
 
 - (void) dealloc {
-    [_windows release];
-    [_identifier release];
+    [NS_EXTRA(NSWindowTabGroup, self)->_windows release];
+    [NS_EXTRA(NSWindowTabGroup, self)->_identifier release];
+    NS_EXTRA_FREE(NSWindowTabGroup, self);
     [super dealloc];
 }
 
 - (NSWindowTabbingIdentifier) identifier {
-    return _identifier;
+    return NS_EXTRA(NSWindowTabGroup, self)->_identifier;
 }
 
 - (NSArray<NSWindow *> *) windows {
-    return [NSArray arrayWithArray: _windows];
+    return [NSArray arrayWithArray: NS_EXTRA(NSWindowTabGroup, self)->_windows];
 }
 
 - (BOOL) isOverviewVisible {
-    return _overviewVisible;
+    return NS_EXTRA(NSWindowTabGroup, self)->_overviewVisible;
 }
 
 // There is no tab overview to show; the value is kept for callers to read.
 - (void) setOverviewVisible: (BOOL) visible {
-    _overviewVisible = visible;
+    NS_EXTRA(NSWindowTabGroup, self)->_overviewVisible = visible;
 }
 
 // Deliberate divergence from macOS: there it is YES while the group holds two
@@ -83,7 +85,7 @@
 }
 
 - (NSWindow *) selectedWindow {
-    return _selectedWindow;
+    return NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow;
 }
 
 // Evidence: black-box observation on macOS 26.1 (tier 2), tabs-04-group-api-out.txt.
@@ -92,25 +94,25 @@
 // once (:52, :305-306); a window outside the group raises (:286). Divergence:
 // macOS sends the prior notification before it raises (:285); this raises first.
 - (void) setSelectedWindow: (NSWindow *) window {
-    if (window == nil || window == _selectedWindow) {
+    if (window == nil || window == NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow) {
         [self willChangeValueForKey: @"selectedWindow"];
         [self didChangeValueForKey: @"selectedWindow"];
         return;
     }
-    if ([_windows indexOfObjectIdenticalTo: window] == NSNotFound)
+    if ([NS_EXTRA(NSWindowTabGroup, self)->_windows indexOfObjectIdenticalTo: window] == NSNotFound)
         [NSException raise: NSInternalInconsistencyException
                     format: @"-[NSWindowTabGroup setSelectedWindow:]: the window is not in the group"];
 
     [self willChangeValueForKey: @"selectedWindow"];
     [self willChangeValueForKey: @"selectedWindow"];
-    _selectedWindow = window;
+    NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow = window;
     [self didChangeValueForKey: @"selectedWindow"];
     [self didChangeValueForKey: @"selectedWindow"];
 }
 
 // A member goes to the end (tabs-04-group-api-out.txt:23-28).
 - (void) addWindow: (NSWindow *) window {
-    [self insertWindow: window atIndex: [_windows count]];
+    [self insertWindow: window atIndex: [NS_EXTRA(NSWindowTabGroup, self)->_windows count]];
 }
 
 // Evidence: black-box observation on macOS 26.1 (tier 2), tabs-04-group-api-out.txt
@@ -127,38 +129,38 @@
 - (void) insertWindow: (NSWindow *) window atIndex: (NSInteger) index {
     if (window == nil)
         [NSException raise: NSInvalidArgumentException format: @"-[NSWindowTabGroup insertWindow:atIndex:]: nil window"];
-    if (index < 0 || (NSUInteger) index > [_windows count])
+    if (index < 0 || (NSUInteger) index > [NS_EXTRA(NSWindowTabGroup, self)->_windows count])
         [NSException raise: NSInternalInconsistencyException
                     format: @"-[NSWindowTabGroup insertWindow:atIndex:]: index %ld out of range", (long) index];
 
-    NSUInteger current = [_windows indexOfObjectIdenticalTo: window];
+    NSUInteger current = [NS_EXTRA(NSWindowTabGroup, self)->_windows indexOfObjectIdenticalTo: window];
 
     if (current == NSNotFound) {
         [[window _tabGroupIfMade] _removeWindowFromList: window givingItAGroup: NO];
         // The old group's observers may have changed this group meanwhile.
-        current = [_windows indexOfObjectIdenticalTo: window];
-        if ((NSUInteger) index > [_windows count])
-            index = [_windows count];
+        current = [NS_EXTRA(NSWindowTabGroup, self)->_windows indexOfObjectIdenticalTo: window];
+        if ((NSUInteger) index > [NS_EXTRA(NSWindowTabGroup, self)->_windows count])
+            index = [NS_EXTRA(NSWindowTabGroup, self)->_windows count];
     }
 
     BOOL moves = (current != NSNotFound);
-    NSUInteger selectedIndex = [_windows indexOfObjectIdenticalTo: _selectedWindow];
+    NSUInteger selectedIndex = [NS_EXTRA(NSWindowTabGroup, self)->_windows indexOfObjectIdenticalTo: NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow];
 
-    if (moves && (NSUInteger) index > [_windows count] - 1)
-        index = [_windows count] - 1;
+    if (moves && (NSUInteger) index > [NS_EXTRA(NSWindowTabGroup, self)->_windows count] - 1)
+        index = [NS_EXTRA(NSWindowTabGroup, self)->_windows count] - 1;
 
     [self willChangeValueForKey: @"windows"];
     if (moves)
-        [_windows removeObjectAtIndex: current];
-    [_windows insertObject: window atIndex: index];
+        [NS_EXTRA(NSWindowTabGroup, self)->_windows removeObjectAtIndex: current];
+    [NS_EXTRA(NSWindowTabGroup, self)->_windows insertObject: window atIndex: index];
 
-    NSWindow *selected = _selectedWindow;
+    NSWindow *selected = NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow;
 
-    if (_selectedWindow == nil)
+    if (NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow == nil)
         selected = window;
     else if (moves)
-        selected = [_windows objectAtIndex: selectedIndex];
-    _selectedWindow = selected;
+        selected = [NS_EXTRA(NSWindowTabGroup, self)->_windows objectAtIndex: selectedIndex];
+    NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow = selected;
     [window _setTabGroup: self];
     [self didChangeValueForKey: @"windows"];
 }
@@ -169,7 +171,7 @@
 - (void) removeWindow: (NSWindow *) window {
     if (window == nil)
         return;
-    if ([_windows indexOfObjectIdenticalTo: window] == NSNotFound)
+    if ([NS_EXTRA(NSWindowTabGroup, self)->_windows indexOfObjectIdenticalTo: window] == NSNotFound)
         [NSException raise: NSInternalInconsistencyException
                     format: @"-[NSWindowTabGroup removeWindow:]: the window is not in the group"];
 
@@ -184,24 +186,24 @@
 // Known gap: observers of windows and selectedWindow are not told. Closing a
 // window, which notifies, is the supported way to leave a group.
 - (void) _windowWillDeallocate: (NSWindow *) window {
-    NSUInteger index = [_windows indexOfObjectIdenticalTo: window];
+    NSUInteger index = [NS_EXTRA(NSWindowTabGroup, self)->_windows indexOfObjectIdenticalTo: window];
 
     if (index == NSNotFound)
         return;
-    if (_selectedWindow == window)
-        _selectedWindow = [self _neighbourOfWindowAtIndex: index];
-    [_windows removeObjectAtIndex: index];
+    if (NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow == window)
+        NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow = [self _neighbourOfWindowAtIndex: index];
+    [NS_EXTRA(NSWindowTabGroup, self)->_windows removeObjectAtIndex: index];
 }
 
 // Removing the selected window selects the one that takes its index, else the
 // last: [A,B,D,C,E] without D selects C, without E selects C, [A,B,C] without A
 // selects B (tabs-04-group-api-out.txt:65-97).
 - (NSWindow *) _neighbourOfWindowAtIndex: (NSUInteger) index {
-    NSUInteger count = [_windows count];
+    NSUInteger count = [NS_EXTRA(NSWindowTabGroup, self)->_windows count];
 
     if (count < 2)
         return nil;
-    return [_windows objectAtIndex: index + 1 < count ? index + 1 : index - 1];
+    return [NS_EXTRA(NSWindowTabGroup, self)->_windows objectAtIndex: index + 1 < count ? index + 1 : index - 1];
 }
 
 // Takes the window out of the list. The notifications nest as on macOS: windows,
@@ -209,12 +211,12 @@
 // A window that leaves for good gets a group of its own. macOS makes that group
 // on first use (:104-114, the tabGroup change reads nil); Darling makes it here.
 - (void) _removeWindowFromList: (NSWindow *) window givingItAGroup: (BOOL) leaves {
-    NSUInteger index = [_windows indexOfObjectIdenticalTo: window];
+    NSUInteger index = [NS_EXTRA(NSWindowTabGroup, self)->_windows indexOfObjectIdenticalTo: window];
 
     if (index == NSNotFound)
         return;
 
-    BOOL wasSelected = (_selectedWindow == window);
+    BOOL wasSelected = (NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow == window);
     NSWindow *neighbour = wasSelected ? [self _neighbourOfWindowAtIndex: index] : nil;
 
     // Removing the last window leaves no selection and sends no selectedWindow
@@ -224,9 +226,9 @@
     [self willChangeValueForKey: @"windows"];
     if (notifies)
         [self willChangeValueForKey: @"selectedWindow"];
-    [_windows removeObjectAtIndex: index];
+    [NS_EXTRA(NSWindowTabGroup, self)->_windows removeObjectAtIndex: index];
     if (wasSelected)
-        _selectedWindow = neighbour;
+        NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow = neighbour;
     if (notifies)
         [self didChangeValueForKey: @"selectedWindow"];
     if (leaves) {

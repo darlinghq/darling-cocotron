@@ -44,12 +44,20 @@ COREDATA_EXPORT NSString *const NSReadOnlyPersistentStoreOption;
 COREDATA_EXPORT NSString *const NSSQLiteManualVacuumOption;
 COREDATA_EXPORT NSString *const NSSQLitePragmasOption;
 COREDATA_EXPORT NSString *const NSPersistentStoreTimeoutOption;
+COREDATA_EXPORT NSString *const NSPersistentStoreConnectionPoolMaxSizeKey;
+COREDATA_EXPORT NSString *const NSStoreModelVersionHashesKey;
+COREDATA_EXPORT NSString *const NSStoreModelVersionIdentifiersKey;
 
 @interface NSPersistentStoreCoordinator : NSObject <NSLocking> {
     NSLock *_lock;
     NSManagedObjectModel *_model;
     NSMutableArray *_stores;
+    // The coordinator's queue (a dispatch_queue_t where blocks are available).
+    void *_queue;
+    NSString *_name;
 }
+
+@property(nullable, copy) NSString *name;
 
 + (NSDictionary *) registeredStoreTypes;
 + (void) registerStoreClass: (Class) storeClass
@@ -74,6 +82,12 @@ COREDATA_EXPORT NSString *const NSPersistentStoreTimeoutOption;
                                        options: (NSDictionary *) options
                                       withType: (NSString *) storeType
                                          error: (NSError **) error;
+- (BOOL) replacePersistentStoreAtURL: (NSURL *) destinationURL
+                  destinationOptions: (NSDictionary *) destinationOptions
+          withPersistentStoreFromURL: (NSURL *) sourceURL
+                       sourceOptions: (NSDictionary *) sourceOptions
+                           storeType: (NSString *) storeType
+                               error: (NSError **) error;
 - (NSArray *) persistentStores;
 - (NSPersistentStore *) persistentStoreForURL: (NSURL *) URL;
 - (NSURL *) URLForPersistentStore: (NSPersistentStore *) store;
@@ -94,5 +108,25 @@ COREDATA_EXPORT NSString *const NSPersistentStoreTimeoutOption;
 + (NSDictionary *) metadataForPersistentStoreOfType: (NSString *) storeType
                                                 URL: (NSURL *) url
                                               error: (NSError **) error;
++ (NSDictionary *) metadataForPersistentStoreOfType: (NSString *) storeType
+                                                URL: (NSURL *) url
+                                            options: (NSDictionary *) options
+                                              error: (NSError **) error;
++ (BOOL) setMetadata: (NSDictionary *) metadata
+        forPersistentStoreOfType: (NSString *) storeType
+                             URL: (NSURL *) url
+                         options: (NSDictionary *) options
+                           error: (NSError **) error;
+
+// Removes the store's file, through a symbolic link if the URL is one, with SQLite's -journal, -wal and -shm.
+- (BOOL) destroyPersistentStoreAtURL: (NSURL *) url
+                            withType: (NSString *) storeType
+                             options: (NSDictionary *) options
+                               error: (NSError **) error;
+
+#if __BLOCKS__
+- (void) performBlock: (void (^)(void)) block;
+- (void) performBlockAndWait: (void (^)(void)) block;
+#endif
 
 @end

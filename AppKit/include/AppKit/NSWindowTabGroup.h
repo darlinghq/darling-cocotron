@@ -18,6 +18,7 @@
 */
 
 #import <Foundation/NSObject.h>
+#import <Foundation/NSLegacyIvarLayout.h>
 #import <AppKit/NSWindow.h>
 
 NS_ASSUME_NONNULL_BEGIN
@@ -27,11 +28,13 @@ NS_ASSUME_NONNULL_BEGIN
 // compliant. No tab bar is drawn and no window is hidden, so tabBarVisible is
 // always NO (macOS: YES with two or more windows).
 @interface NSWindowTabGroup : NSObject {
+    NS_EXTRA_IVARS_BEGIN(NSWindowTabGroup)
     // Neither is retained: every member window holds its group.
     NSMutableArray<NSWindow *> *_windows;
     NSWindow *_selectedWindow;
     NSWindowTabbingIdentifier _identifier;
     BOOL _overviewVisible;
+    NS_EXTRA_IVARS_END(NSWindowTabGroup)
 }
 
 @property(readonly, copy) NSWindowTabbingIdentifier identifier;

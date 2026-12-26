@@ -14,10 +14,6 @@ static void failLoud(const char *name)
 
 #define FAIL_LOUD(name) CORETEXT_EXPORT void name(void) { failLoud(#name); }
 
-FAIL_LOUD(CTFontCopyStringForGlyph)
 FAIL_LOUD(CTFontDescriptorCopyDownloadableFontAttributesForRequests)
-FAIL_LOUD(CTFontDescriptorCopyName)
-FAIL_LOUD(CTFontDescriptorIsVisible)
-FAIL_LOUD(CTFontGetDefaultAscent)
 FAIL_LOUD(CTFontManagerCompareFontDescriptors2)
 FAIL_LOUD(CTFontManagerValidateFonts)
