@@ -12,10 +12,20 @@
 
 static int downs, opened;
 
-@interface ClickView : NSView <NSMenuDelegate>
-@property BOOL hasMenu;
+// The accessors are written out: the i386 runtime has no synthesized properties.
+@interface ClickView : NSView <NSMenuDelegate> {
+    BOOL _hasMenu;
+}
+- (BOOL) hasMenu;
+- (void) setHasMenu: (BOOL) flag;
 @end
 @implementation ClickView
+- (BOOL) hasMenu {
+    return _hasMenu;
+}
+- (void) setHasMenu: (BOOL) flag {
+    _hasMenu = flag;
+}
 - (BOOL) acceptsFirstMouse: (NSEvent *) event {
     return YES;
 }
