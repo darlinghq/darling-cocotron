@@ -195,6 +195,10 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
 - (void) setFrame: (NSRect) frame;
 @end
 
+@interface NSView (NSToolbarTrackingSeparators)
+- (void) _layoutForTrackingSeparators; // NSToolbarView
+@end
+
 @interface NSToolbar (NSToolbar_privateForWindow)
 - (void) _setWindow: (NSWindow *) window;
 - (NSView *) _view;
@@ -2207,6 +2211,8 @@ static NSArray *onScreenWindowDescriptions(void) {
     [_contentView setTranslatesAutoresizingMaskIntoConstraints: YES];
 
     [_backgroundView addSubview: _contentView];
+    // A split view that arrives after the toolbar may not report a resize.
+    [(NSView *) [_toolbar _view] _layoutForTrackingSeparators];
 }
 
 - (void) setInitialFirstResponder: (NSView *) view {
