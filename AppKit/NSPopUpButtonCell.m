@@ -70,9 +70,22 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
     }
 }
 
+// A pop-up without a selection selects its first item when its menu is given one, and keeps its selected item when
+// one is inserted before it; a pull-down has no such selection. Black-box observation of NSPopUpButtonCell on macOS
+// 26.7.3. Test: appkit-popup-selects-added-item.
 - (void) _menuDidAddItem: (NSNotification *) note {
-    NSNumber *index = [[note userInfo] objectForKey: @"NSMenuItemIndex"];
-    [self _adoptItem: [_menu itemAtIndex: [index integerValue]]];
+    NSInteger index = [[[note userInfo] objectForKey: @"NSMenuItemIndex"] integerValue];
+    [self _adoptItem: [_menu itemAtIndex: index]];
+
+    if (NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown)
+        return;
+    if (_selectedIndex < 0) {
+        _selectedIndex = 0;
+        [self _setStateOfItemAtIndex: 0 to: NSControlStateValueOn];
+        [self synchronizeTitleAndSelectedItem];
+    } else if (index <= _selectedIndex && [_menu numberOfItems] > _selectedIndex + 1) {
+        _selectedIndex++;
+    }
 }
 
 // Takes over the items the menu has now and the ones it is given later.
@@ -100,7 +113,8 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
         NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown = [coder decodeBoolForKey: @"NSPullDown"];
         _menu = [[coder decodeObjectForKey: @"NSMenu"] retain];
         [self _adoptMenu];
-        _selectedIndex = [coder decodeIntForKey: @"NSSelectedIndex"];
+        // The key is left out for index 0, also by a pop-up that has no items and so no selection.
+        _selectedIndex = [_menu numberOfItems] > 0 ? [coder decodeIntForKey: @"NSSelectedIndex"] : -1;
         NS_EXTRA(NSPopUpButtonCell, self)->_arrowPosition = [coder decodeIntForKey: @"NSArrowPosition"];
         NS_EXTRA(NSPopUpButtonCell, self)->_preferredEdge = [coder decodeIntForKey: @"NSPreferredEdge"];
         NS_EXTRA(NSPopUpButtonCell, self)->_usesItemFromMenu = [coder decodeBoolForKey: @"NSUsesItemFromMenu"];
