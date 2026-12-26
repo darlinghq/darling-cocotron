@@ -227,7 +227,8 @@ static BOOL copyString(O2PDFDictionary *dictionary, const char *key, unsigned ch
             goto unsupported;
     } else
         goto unsupported;
-    if (_keyLength < 5 || _keyLength > 32)
+    // 40 to 128 bits before version 5.
+    if (version != 5 && (_keyLength < 5 || _keyLength > 16))
         goto unsupported;
 
     if (version == 5) {

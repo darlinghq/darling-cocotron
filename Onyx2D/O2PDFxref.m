@@ -123,6 +123,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         O2PDFObject *result = NSMapGet(_entryToObject, lookup);
 
         if (result == nil) {
+            // What is found if reading the object leads back to it.
+            NSMapInsert(_entryToObject, lookup, [O2PDFObject_const pdfObjectWithNull]);
+
             if ([lookup objectStream] >= 0)
                 result = [self objectNumber: number
                              inObjectStream: [lookup objectStream]];
@@ -132,6 +135,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             else if (_security != nil && number != _encryptObjectNumber)
                 // What an object stream holds is decrypted with the stream, so only objects of the file are.
                 [result decryptWithSecurity: _security objectNumber: number generation: generation];
+            // An object that only refers to another one stands for that one.
+            if ([result objectTypeNoParsing] == O2PDFObjectType_R)
+                result = [result realObject];
             if (result == nil)
                 result = [O2PDFObject_const pdfObjectWithNull];
 
