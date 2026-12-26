@@ -736,6 +736,14 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
     [image addRepresentation: rep];
     return image;
 }
+
+// Private AppKit spelling observed in a runtime exception (Terminal).
+// Verified by clean-room guest probe ProbeAppKitSel (b52-safari-trace):
+// encoding @40@0:8{CGSize=dd}16@?32, isFlipped=0, single NSCustomImageRep, lazy.
++ (instancetype) imageWithSize: (NSSize) size
+                   drawHandler: (BOOL (^)(NSRect)) handler {
+    return [self imageWithSize: size flipped: NO drawingHandler: handler];
+}
 #endif /* __BLOCKS__ */
 
 // QUIRK: Xcode's DVTIcon creates menu images with this private initializer (darlinghq/darling#1733). The
@@ -2751,6 +2759,22 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
             _systemSymbolImageNamed: NS_EXTRA(NSImage, self)->_symbolName
                         description: NS_EXTRA(NSImage, self)->_accessibilityDescription
                       configuration: merged];
+}
+
+// Private AppKit spelling observed in a runtime exception (Dictionary).
+// Verified by clean-room guest probe ProbeAppKitSel (b52-safari-trace):
+// encoding @24@0:8@16; on a plain image with nil or symbol configuration it returns self.
+// Test: tests/appkit-nsimage-nowin-selectors.m
+- (NSImage *) _imageWithConfiguration:
+        (NSImageSymbolConfiguration *) configuration
+{
+    if (configuration != nil &&
+        ![configuration isKindOfClass: [NSImageSymbolConfiguration class]])
+        return self;
+    if (NS_EXTRA(NSImage, self)->_catalogSymbolSource == nil &&
+        NS_EXTRA(NSImage, self)->_symbolConfiguration == nil)
+        return self;
+    return [self imageWithSymbolConfiguration: configuration];
 }
 
 - (NSImageSymbolConfiguration *) symbolConfiguration {

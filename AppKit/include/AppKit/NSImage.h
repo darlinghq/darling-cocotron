@@ -114,6 +114,8 @@ typedef NS_ENUM(NSUInteger, NSImageLoadStatus) {
 + (instancetype) imageWithSize: (NSSize) size
                        flipped: (BOOL) flipped
                 drawingHandler: (BOOL (^)(NSRect destinationRect)) handler;
++ (instancetype) imageWithSize: (NSSize) size
+                   drawHandler: (BOOL (^)(NSRect destinationRect)) handler;
 #endif /* __BLOCKS__ */
 - (nullable instancetype) initWithData: (NSData *) data;
 - (nullable instancetype) initWithContentsOfFile: (NSString *) path;
@@ -249,6 +251,9 @@ typedef NS_ENUM(NSUInteger, NSImageLoadStatus) {
                              variableValue: (double) value;
 - (nullable NSImage *) imageWithSymbolConfiguration:
         (NSImageSymbolConfiguration *) configuration;
+// Private AppKit spelling observed in a runtime exception (Dictionary).
+- (nullable NSImage *) _imageWithConfiguration:
+        (nullable NSImageSymbolConfiguration *) configuration;
 @property(nonatomic, readonly) NSImageSymbolConfiguration *symbolConfiguration;
 // Private AppKit spelling of imageWithSystemSymbolName:accessibilityDescription:.
 + (null_unspecified instancetype) _imageWithSystemSymbolName: (null_unspecified NSString *) name;
