@@ -3,6 +3,7 @@
 // Build: clang -fobjc-arc -framework AppKit appkit-toolbar-sidebar-separator.m
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include <unistd.h>
 
 static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
@@ -138,17 +139,21 @@ int main(void) {
         settle(third);
         checkAt(third, bare, plain);
 
-        // A replaced toolbar dies while its view is still around: the view lets go of it and follows no more.
-        NSView *oldView = plain.buttons[@"after"];
-        while (oldView != nil && ![oldView respondsToSelector: @selector(toolbar)])
-            oldView = oldView.superview.superview == nil ? nil : oldView.superview;
-        @autoreleasepool {
-            NSToolbar *replacement = [[NSToolbar alloc] initWithIdentifier: @"replacement"];
-            third.toolbar = replacement;
-        }
-        if (oldView != nil) { // Darling's toolbar view has a toolbar of its own to ask
-            void *(*toolbarOf)(id, SEL) = (void *(*)(id, SEL)) [oldView methodForSelector: @selector(toolbar)];
-            CHECK(toolbarOf(oldView, @selector(toolbar)) == NULL);
+        // Darling only, as it walks to the toolbar's view and asks it for its toolbar: on a Mac those are Apple's private
+        // views. A replaced toolbar dies while its view is still around: the view lets go of it and follows no more.
+        if (access("/Volumes/SystemRoot", F_OK) == 0) { // only there in Darling
+            NSView *oldView = plain.buttons[@"after"];
+            while (oldView != nil && ![oldView respondsToSelector: @selector(toolbar)])
+                oldView = oldView.superview.superview == nil ? nil : oldView.superview;
+            CHECK(oldView != nil);
+            @autoreleasepool {
+                NSToolbar *replacement = [[NSToolbar alloc] initWithIdentifier: @"replacement"];
+                third.toolbar = replacement;
+            }
+            if (oldView != nil) {
+                void *(*toolbarOf)(id, SEL) = (void *(*)(id, SEL)) [oldView methodForSelector: @selector(toolbar)];
+                CHECK(toolbarOf(oldView, @selector(toolbar)) == NULL);
+            }
         }
         [bare setPosition: 250 ofDividerAtIndex: 0];
         settle(third);

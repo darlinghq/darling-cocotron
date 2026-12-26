@@ -75,6 +75,8 @@ static NSSplitView *sidebarSplitView(NSViewController *controller) {
 
 // The first vertical split view below a view.
 static NSSplitView *verticalSplitView(NSView *view) {
+    if ([view isHidden]) // in a tab that is not shown, for one
+        return nil;
     if ([view isKindOfClass: [NSSplitView class]] && [(NSSplitView *) view isVertical])
         return (NSSplitView *) view;
     for (NSView *subview in [view subviews]) {
@@ -123,6 +125,9 @@ static NSSplitView *verticalSplitView(NSView *view) {
 
 // A tracking separator follows its divider.
 - (void) _splitViewDidResize: (NSNotification *) notification {
+    // A split view that gets its window later is laid out for by -[NSWindow setContentView:] and by its later resizes.
+    if ([(NSView *) [notification object] window] != [self window])
+        return;
     [self _layoutForTrackingSeparators];
 }
 
