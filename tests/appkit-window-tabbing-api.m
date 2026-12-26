@@ -23,9 +23,12 @@ static void spin(void)
 {
     NSDate *end = [NSDate dateWithTimeIntervalSinceNow:0.7];
     while ([end timeIntervalSinceNow] > 0) {
-        NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:end inMode:NSDefaultRunLoopMode dequeue:YES];
-        if (event != nil)
-            [NSApp sendEvent:event];
+        // Nothing autoreleased here may keep a released window alive.
+        @autoreleasepool {
+            NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:end inMode:NSDefaultRunLoopMode dequeue:YES];
+            if (event != nil)
+                [NSApp sendEvent:event];
+        }
     }
 }
 
@@ -39,6 +42,24 @@ static BOOL onScreen(NSWindow *window)
 {
     return place(window) != NSNotFound;
 }
+
+// Adds moved to target as soon as the observed group changes.
+@interface Mover : NSObject {
+@public
+    NSWindow *_moved; // not retained
+    NSWindowTabGroup *_target;
+}
+@end
+
+@implementation Mover
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context
+{
+    NSWindow *moved = _moved;
+    _moved = nil;
+    if (moved != nil)
+        [_target addWindow:moved];
+}
+@end
 
 static void expect(BOOL ok, const char *what)
 {
@@ -276,6 +297,61 @@ int main(void)
         spin();
         expect(onScreen(h), "guess: a hidden tab added to an emptied group comes on screen");
         CFRelease((__bridge CFTypeRef)emptied);
+
+        // Leaving a group (macOS 15.8.3, T6). l holds four shown tabs in the order l, m, n, o.
+        NSWindow *l = makeWindow(@"Leave"), *m = makeWindow(@"Leave"), *n = makeWindow(@"Leave"), *o = makeWindow(@"Leave");
+        [l orderFront:nil];
+        [l addTabbedWindow:o ordered:NSWindowAbove];
+        [l addTabbedWindow:n ordered:NSWindowAbove];
+        [l addTabbedWindow:m ordered:NSWindowAbove];
+        [[l tabGroup] setSelectedWindow:m];
+        [m orderOut:nil];
+        expect(![m isVisible] && [[l tabGroup] selectedWindow] == n && [n isVisible] && [m tabbedWindows] == nil,
+               "orderOut: of the selected tab takes it out and shows the next one");
+        [m orderFront:nil];
+        expect([m isVisible] && [m tabbedWindows] == nil && [[l tabbedWindows] count] == 3,
+               "ordering it front again does not bring it back");
+        [[l tabGroup] setSelectedWindow:o];
+        [o close];
+        expect([[l tabGroup] selectedWindow] == n && [n isVisible],
+               "closing the selected last tab shows the one before it");
+        [[l tabGroup] removeWindow:n];
+        expect([[l tabGroup] selectedWindow] == l && [l isVisible] && [n isVisible] && [l tabbedWindows] == nil,
+               "after removeWindow: of the selected tab the next is shown and the removed one stays shown");
+        NSWindow *v = makeWindow(@"Leave");
+        [l addTabbedWindow:v ordered:NSWindowAbove];
+        [v orderOut:nil];
+        expect([[l tabGroup] selectedWindow] == l && [l tabbedWindows] == nil, "an unselected tab just leaves");
+
+        // guess: a selected tab released without being closed, and an observer that
+        // moves a window as it is removed, were not measured.
+        NSWindow *stays = makeWindow(@"Dropped");
+        @autoreleasepool {
+            NSWindow *dropped = makeWindow(@"Dropped");
+            [dropped orderFront:nil];
+            [dropped addTabbedWindow:stays ordered:NSWindowAbove];
+            spin();
+            [dropped release];
+        }
+        spin();
+        expect([stays tabbedWindows] == nil && onScreen(stays), "guess: the tab left by a released window comes on screen");
+
+        NSWindow *giver = makeWindow(@"Taken"), *taken = makeWindow(@"Taken"), *host = makeWindow(@"Host");
+        [giver orderFront:nil];
+        [giver addTabbedWindow:taken ordered:NSWindowAbove];
+        [taken orderFront:nil];
+        [giver orderFront:nil];
+        [host orderFront:nil];
+        NSWindowTabGroup *from = [giver tabGroup];
+        Mover *mover = [[Mover alloc] init];
+        mover->_moved = taken;
+        mover->_target = [host tabGroup];
+        [from addObserver:mover forKeyPath:@"windows" options:0 context:NULL];
+        [from removeWindow:taken];
+        [from removeObserver:mover forKeyPath:@"windows"];
+        spin();
+        expect([taken tabGroup] == [host tabGroup] && !onScreen(taken),
+               "guess: a removed window that an observer makes an unselected tab elsewhere stays off screen");
 
 #if 0 /* A2: moveTabToNewWindow:, mergeAllWindows:, the overview and the bar flag */
         // Moving a tab out.

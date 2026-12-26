@@ -26,7 +26,6 @@
 #import <Foundation/NSLegacyIvarAccess.h>
 
 @interface NSWindowTabGroup ()
-- (void) _removeWindowFromList: (NSWindow *) window givingItAGroup: (BOOL) leaves;
 - (NSWindow *) _neighbourOfWindowAtIndex: (NSUInteger) index;
 - (BOOL) _hasWindow: (NSWindow *) window;
 @end
@@ -222,14 +221,18 @@
         [NSException raise: NSInternalInconsistencyException
                     format: @"-[NSWindowTabGroup removeWindow:]: the window is not in the group"];
 
-    // The window's reference to this group is its last one in some cases.
-    [[self retain] autorelease];
+    BOOL wasSelected = (NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow == window);
+
     [self _removeWindowFromList: window givingItAGroup: YES];
+    // A tab that was visible but off the screen comes back, as a window alone.
+    // An observer may have made it a tab of another group that is not selected.
+    if (!wasSelected && [window isVisible] && ![window _isUnselectedTab])
+        [window _unhideTab];
 }
 
 // The window is being destroyed: it leaves without key-value observing
-// notifications (an observer asking for the old value would retain it) and
-// without touching the window system, and is never passed to anything that retains it.
+// notifications (an observer asking for the old value would retain it) and is
+// never passed to anything that retains it.
 // Known gap: observers of windows and selectedWindow are not told. Closing a
 // window, which notifies, is the supported way to leave a group.
 - (void) _windowWillDeallocate: (NSWindow *) window {
@@ -237,9 +240,18 @@
 
     if (index == NSNotFound)
         return;
-    if (NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow == window)
+    BOOL wasSelected = (NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow == window);
+
+    if (wasSelected)
         NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow = [self _neighbourOfWindowAtIndex: index];
     [NS_EXTRA(NSWindowTabGroup, self)->_windows removeObjectAtIndex: index];
+    // A visible tab released without being closed leaves its place to the next.
+    if (wasSelected && [window isVisible]) {
+        NSWindow *next = [[NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow retain] autorelease];
+
+        [next setFrame: [window frame] display: YES];
+        [next _takeScreenPlaceOfWindowNumber: [window windowNumber] mapped: [window _isMapped]];
+    }
 }
 
 - (BOOL) _hasWindow: (NSWindow *) window {
@@ -267,6 +279,9 @@
     if (index == NSNotFound)
         return;
 
+    // The window's reference to this group is its last one in some cases.
+    [[self retain] autorelease];
+
     BOOL wasSelected = (NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow == window);
     NSWindow *neighbour = wasSelected ? [self _neighbourOfWindowAtIndex: index] : nil;
 
@@ -277,6 +292,16 @@
     [self willChangeValueForKey: @"windows"];
     if (notifies)
         [self willChangeValueForKey: @"selectedWindow"];
+    // Observers heard of the change first and may have made it themselves.
+    index = [NS_EXTRA(NSWindowTabGroup, self)->_windows indexOfObjectIdenticalTo: window];
+    if (index == NSNotFound) {
+        if (notifies)
+            [self didChangeValueForKey: @"selectedWindow"];
+        [self didChangeValueForKey: @"windows"];
+        return;
+    }
+    wasSelected = (NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow == window);
+    neighbour = wasSelected ? [self _neighbourOfWindowAtIndex: index] : nil;
     [NS_EXTRA(NSWindowTabGroup, self)->_windows removeObjectAtIndex: index];
     if (wasSelected)
         NS_EXTRA(NSWindowTabGroup, self)->_selectedWindow = neighbour;
@@ -289,6 +314,8 @@
         [own release];
     }
     [self didChangeValueForKey: @"windows"];
+    if (wasSelected)
+        [self _showSelectedWindowInPlaceOf: window restack: YES];
 }
 
 @end

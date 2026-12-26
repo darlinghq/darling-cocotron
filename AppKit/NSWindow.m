@@ -4292,7 +4292,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     */
     // Closing a tab takes it out of its group.
     if ([self tabbedWindows] != nil)
-        [[self tabGroup] removeWindow: self];
+        [[self tabGroup] _removeWindowFromList: self givingItAGroup: YES];
     [self orderOut: nil];
 
     [NS_EXTRA(NSWindow, self)->_childWindows makeObjectsPerformSelector: @selector(_parentWindowDidClose:)
@@ -4413,6 +4413,10 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
             [[self retain] autorelease];
             [NS_EXTRA(NSWindow, self)->_parentWindow _detachChildWindow: self];
         }
+        // Ordering a tab out takes it out of its group for good, after the
+        // next tab is shown (macOS 15.8.3, T6).
+        if ([NS_EXTRA(NSWindow, self)->_tabGroup _windowCount] > 1)
+            [NS_EXTRA(NSWindow, self)->_tabGroup _removeWindowFromList: self givingItAGroup: YES];
         [self _willOrderOnScreen: NO];
         appearance = [self _willChangeViewAppearanceForVisible: NO];
         NS_EXTRA(NSWindow, self)->_isVisible = NO;

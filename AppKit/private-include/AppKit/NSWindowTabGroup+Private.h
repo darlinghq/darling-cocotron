@@ -25,11 +25,15 @@
 // retain their group; the group does not retain its windows.
 - (instancetype) _initWithWindow: (NSWindow *) window;
 
-// Called by the window as it goes away: it leaves the group without any
-// change to the window system.
+// Called by the window as it goes away: it leaves the group. When it was the
+// selected tab on screen, the next one takes its place there.
 - (void) _windowWillDeallocate: (NSWindow *) window;
 
 - (NSUInteger) _windowCount;
+
+// Takes the window out and shows the next tab if it was the selected one. With
+// leaves, it gets a group of its own.
+- (void) _removeWindowFromList: (NSWindow *) window givingItAGroup: (BOOL) leaves;
 
 // Only the selected tab of a shown group is on screen; -isVisible of the others
 // is left as it was. previous is the tab selected before the change, if any.
