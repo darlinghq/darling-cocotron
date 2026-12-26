@@ -142,6 +142,8 @@ extern CGError _CGSWindowSetStyle(CGSConnectionID cid, CGSWindowID wid, uint32_t
 // Names the window that owns the window (0 for none; see -[CGSWindow setOwnerWindow:]). Takes effect when the window is next
 // ordered in, or at once for a window that is shown and can be attached to the new owner.
 extern CGError _CGSWindowSetOwner(CGSConnectionID cid, CGSWindowID wid, CGSWindowID owner);
+// Whether the window would be attached to the other one if that one were shown and owned it (see -[CGSWindow canAttachToOwnerWindow:])
+extern bool _CGSWindowCanAttach(CGSConnectionID cid, CGSWindowID wid, CGSWindowID owner);
 
 // What the window system tells about the windows, on the thread that runs the main run loop.
 // kCGSWindowEventBounds: the window's content rectangle in global coordinates (y down) changed.

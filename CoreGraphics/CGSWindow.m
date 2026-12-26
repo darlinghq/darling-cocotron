@@ -429,6 +429,10 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
     return kCGErrorNotImplemented;
 }
 
+- (BOOL) canAttachToOwnerWindow: (CGSWindow *) owner {
+    return NO;
+}
+
 @synthesize level = _level;
 
 - (CGError) setLevel: (CGWindowLevel) level {
@@ -1078,6 +1082,14 @@ CGError _CGSWindowSetOwner(CGSConnectionID cid, CGSWindowID wid, CGSWindowID own
     CGError error = [window setOwnerWindow: owner];
     [window release];
     return error;
+}
+
+bool _CGSWindowCanAttach(CGSConnectionID cid, CGSWindowID wid, CGSWindowID owner)
+{
+    CGSConnection *connection = _CGSConnectionForID(cid);
+    CGSWindow *window = [connection windowForId: wid], *ownerWindow = [connection windowForId: owner];
+
+    return window != nil && ownerWindow != nil && [window canAttachToOwnerWindow: ownerWindow];
 }
 
 CGError CGSSetWindowLevel(CGSConnectionID cid, CGSWindowID wid, CGWindowLevel level)
