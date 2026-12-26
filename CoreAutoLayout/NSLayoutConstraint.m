@@ -20,6 +20,7 @@
 #import <AppKit/NSLayoutConstraint.h>
 #import <AppKit/NSLayoutAnchor.h>
 #import "NSLayoutConstraintInternal.h"
+#import "DarlingLayoutItem.h"
 #import <Foundation/NSArray.h>
 #import <Foundation/NSCoder.h>
 #import <Foundation/NSData.h>
@@ -354,6 +355,15 @@ static void constraintDidChange(id owner, NSLayoutConstraint *self)
         return;
     }
 
+    // QUIRK: an unknown attribute raises at activation, not when the constraint is
+    // made, with NSInternalInconsistencyException. Not documented. Evidence:
+    // black-box observation on macOS 26.7.3 (tier 2). Test: uikit_layout_margins.m
+    NSLayoutAttribute attributes[] = {[self firstAttribute], [self secondAttribute]};
+    for (int i = 0; i < 2; i++)
+        if (attributes[i] < NSLayoutAttributeNotAnAttribute || attributes[i] > DarlingLayoutAttributeCenterYWithinMargins)
+            [NSException raise:NSInternalInconsistencyException
+                        format:@"Unknown layout attribute %ld: %@", (long)attributes[i], self];
+
     id owner = [self _solverItem];
     if (NS_EXTRA(NSLayoutConstraint, self)->_secondItem != nil) {
         while (owner != nil && !_NSLayoutItemIsWithin(NS_EXTRA(NSLayoutConstraint, self)->_secondItem, owner))
@@ -430,6 +440,7 @@ typedef struct {
     CGFloat constant;
     id view;
     NSLayoutPriority priority;
+    BOOL standard; // a bare "-"
 } VFLPredicate;
 
 static void vflFail(VFLParser *p, NSString *reason) {
@@ -549,6 +560,7 @@ static BOOL vflConnection(VFLParser *p, BOOL afterEdge, NSMutableData *out) {
     if (c == '[' || c == '|' || c == 0) {
         pred.constant = (afterEdge || c == '|') ? VFLStandardSuperviewSpacing
                                                 : VFLStandardSiblingSpacing;
+        pred.standard = YES;
         [out appendBytes: &pred length: sizeof(pred)];
         return YES;
     }
@@ -586,6 +598,31 @@ static void vflAddSpacing(NSMutableArray *result, NSData *predicates, BOOL rever
         else
             vflAdd(result, later, laterAttribute, &preds[i], earlier, earlierAttribute);
     }
+}
+
+// The standard space to a superview that has layout margins (a UIView) is its
+// margin: the constraint takes the superview's margin attribute and no constant,
+// as observed on macOS 26.7.3.
+static void vflAddSuperviewSpacing(NSMutableArray *result, NSData *predicates, BOOL reversed,
+                                   id later, NSLayoutAttribute laterAttribute,
+                                   id earlier, NSLayoutAttribute earlierAttribute, id superview)
+{
+    const VFLPredicate *preds = [predicates bytes];
+    if ([predicates length] != sizeof(VFLPredicate) || !preds->standard ||
+        ![superview respondsToSelector:@selector(_layoutMargins)]) {
+        vflAddSpacing(result, predicates, reversed, later, laterAttribute, earlier, earlierAttribute);
+        return;
+    }
+    // The margin attributes follow Left ... Trailing in the same order.
+    NSLayoutAttribute toMargin = DarlingLayoutAttributeLeftMargin - NSLayoutAttributeLeft;
+    if (later == superview)
+        laterAttribute += toMargin;
+    else
+        earlierAttribute += toMargin;
+    VFLPredicate flush = *preds;
+    flush.constant = 0;
+    vflAddSpacing(result, [NSData dataWithBytes:&flush length:sizeof(flush)], reversed, later,
+                  laterAttribute, earlier, earlierAttribute);
 }
 
 @implementation NSLayoutConstraint (NSVisualFormat)
@@ -648,7 +685,7 @@ static void vflAddSpacing(NSMutableArray *result, NSData *predicates, BOOL rever
             id superview = [view superview];
             if (superview == nil)
                 vflFail(&p, @"'|' needs a view with a superview");
-            vflAddSpacing(result, connection, reversed, view, leading, superview, leading);
+            vflAddSuperviewSpacing(result, connection, reversed, view, leading, superview, leading, superview);
         }
         [orderedViews addObject: view];
 
@@ -672,7 +709,7 @@ static void vflAddSpacing(NSMutableArray *result, NSData *predicates, BOOL rever
             if (superview == nil)
                 vflFail(&p, @"'|' needs a view with a superview");
             p.position++;
-            vflAddSpacing(result, connection, reversed, superview, trailing, view, trailing);
+            vflAddSuperviewSpacing(result, connection, reversed, superview, trailing, view, trailing, superview);
         } else if (spaced) {
             vflFail(&p, @"expected a view or '|' after a connection");
         }

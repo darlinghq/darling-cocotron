@@ -25,6 +25,18 @@
 
 @class NSLayoutConstraint;
 
+/* The margin attributes, which UIKit's NSLayoutAttribute has and AppKit's does not. */
+enum {
+    DarlingLayoutAttributeLeftMargin = 13,
+    DarlingLayoutAttributeRightMargin,
+    DarlingLayoutAttributeTopMargin,
+    DarlingLayoutAttributeBottomMargin,
+    DarlingLayoutAttributeLeadingMargin,
+    DarlingLayoutAttributeTrailingMargin,
+    DarlingLayoutAttributeCenterXWithinMargins,
+    DarlingLayoutAttributeCenterYWithinMargins,
+};
+
 @protocol DarlingLayoutView <NSObject>
 // Public in both AppKit and UIKit, with the same meaning.
 - (NSArray *) constraints;
@@ -37,6 +49,11 @@
 - (BOOL) translatesAutoresizingMaskIntoConstraints;
 - (NSUInteger) autoresizingMask;
 - (NSEdgeInsets) alignmentRectInsets;
+@optional
+/* The insets from the view's edges that the margin attributes refer to. UIView
+ * answers its layoutMargins; a view without the method has none. */
+- (NSEdgeInsets) _layoutMargins;
+@required
 - (NSRect) convertRect: (NSRect) rect toView: (id) view;
 
 // Where AppKit and UIKit differ.

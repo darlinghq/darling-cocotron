@@ -69,7 +69,8 @@ namespace {
 // What a pass read from a view besides its frame and constraints, each only if the pass used it. A view whose
 // intrinsic size was invalidated has the solver give the same result when it still answers the same.
 struct ViewReads {
-    bool intrinsic = false, insets = false, firstBaseline = false, lastBaseline = false;
+    bool intrinsic = false, insets = false, margins = false, firstBaseline = false, lastBaseline = false;
+    NSEdgeInsets layoutMargins = NSEdgeInsetsMake(0, 0, 0, 0);
     NSSize intrinsicSize = NSZeroSize;
     NSEdgeInsets alignmentInsets = NSEdgeInsetsMake(0, 0, 0, 0);
     CGFloat firstBaselineOffset = 0, lastBaselineOffset = 0;
@@ -308,6 +309,12 @@ private:
                 now.bottom != read.alignmentInsets.bottom || now.right != read.alignmentInsets.right)
                 return false;
         }
+        if (read.margins) {
+            NSEdgeInsets now = [view _layoutMargins];
+            if (now.top != read.layoutMargins.top || now.left != read.layoutMargins.left ||
+                now.bottom != read.layoutMargins.bottom || now.right != read.layoutMargins.right)
+                return false;
+        }
         if (read.firstBaseline && [view _layoutFirstBaselineOffsetFromTop] != read.firstBaselineOffset)
             return false;
         if (read.lastBaseline && [view _layoutLastBaselineOffsetFromBottom] != read.lastBaselineOffset)
@@ -400,6 +407,26 @@ private:
                 attr = rtl ? NSLayoutAttributeRight : NSLayoutAttributeLeft;
             else
                 attr = rtl ? NSLayoutAttributeLeft : NSLayoutAttributeRight;
+        }
+        if (attr >= DarlingLayoutAttributeLeftMargin && attr <= DarlingLayoutAttributeCenterYWithinMargins) {
+            if (attr == DarlingLayoutAttributeLeadingMargin || attr == DarlingLayoutAttributeTrailingMargin)
+                attr = ([view _layoutIsRightToLeft] == (attr == DarlingLayoutAttributeLeadingMargin))
+                        ? DarlingLayoutAttributeRightMargin : DarlingLayoutAttributeLeftMargin;
+            // A guide has no margins: its margin attributes are its edges.
+            NSEdgeInsets margins = NSEdgeInsetsMake(0, 0, 0, 0);
+            if (!isGuide && [view respondsToSelector:@selector(_layoutMargins)]) {
+                margins = [view _layoutMargins];
+                g.reads.margins = true;
+                g.reads.layoutMargins = margins;
+            }
+            switch (attr) {
+            case DarlingLayoutAttributeLeftMargin: return g.x + margins.left;
+            case DarlingLayoutAttributeRightMargin: return g.x + g.width - margins.right;
+            case DarlingLayoutAttributeTopMargin: return g.y + margins.top;
+            case DarlingLayoutAttributeBottomMargin: return g.y + g.height - margins.bottom;
+            case DarlingLayoutAttributeCenterXWithinMargins: return g.x + (g.width + margins.left - margins.right) * 0.5;
+            default: return g.y + (g.height + margins.top - margins.bottom) * 0.5;
+            }
         }
         NSEdgeInsets insets = isGuide ? NSEdgeInsetsMake(0, 0, 0, 0) : [view alignmentRectInsets];
         if (!isGuide) {
