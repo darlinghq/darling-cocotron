@@ -16,7 +16,6 @@ static void notImplemented(const char *name)
 
 #define NOT_IMPLEMENTED(name) void name(void) { notImplemented(#name); }
 
-NOT_IMPLEMENTED(CTCopySampleStringForLanguage)
 NOT_IMPLEMENTED(CTEnumerateKnownUrduSequencesInString)
 NOT_IMPLEMENTED(CTFontCollectionCopyAttributes)
 NOT_IMPLEMENTED(CTFontCollectionCreateWithFilterCallback)
@@ -28,7 +27,6 @@ NOT_IMPLEMENTED(CTFontCopyOTFontFeatureTable)
 NOT_IMPLEMENTED(CTFontCopyOTName)
 NOT_IMPLEMENTED(CTFontCopyPhysicalFont)
 NOT_IMPLEMENTED(CTFontCopyQuickdrawInstances)
-NOT_IMPLEMENTED(CTFontCopySampleStringWithLanguages)
 NOT_IMPLEMENTED(CTFontCopyVariationAxesInternal)
 NOT_IMPLEMENTED(CTFontCreateCopyForKnownUrduSequences)
 NOT_IMPLEMENTED(CTFontCreateEmojiFontForFont)

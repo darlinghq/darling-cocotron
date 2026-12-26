@@ -636,6 +636,17 @@ NSArray *O2FontCopyDisabledFontFilesNamed(NSString *postScriptName) {
     return paths;
 }
 
+int O2FontRegistrationScopeOfFontFile(NSString *path) {
+    @synchronized([O2Font_freetype class]) {
+        // Most processes register no font; the key needs the file system.
+        if ([registeredFontFiles count] == 0)
+            return 0;
+        NSString *key = fontFileKey(path);
+        NSArray *record = key == nil ? nil : [registeredFontFiles objectForKey: key];
+        return record == nil || [[record objectAtIndex: 2] boolValue] ? 0 : [[record objectAtIndex: 1] intValue];
+    }
+}
+
 int O2FontScopeOfFontFile(NSString *path) {
     NSString *key = fontFileKey(path);
     if (key == nil)

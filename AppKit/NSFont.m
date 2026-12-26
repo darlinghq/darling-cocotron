@@ -383,9 +383,16 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
 
 + (NSFont *) monospacedDigitSystemFontOfSize: (CGFloat) size
                                       weight: (NSFontWeight) weight {
-    // No tabular-figures variant available; the proportional system font is
-    // the closest faithful stand-in.
-    return [self systemFontOfSize: size weight: weight];
+    NSFont *font = [self systemFontOfSize: size weight: weight];
+    // The system font's digits are proportional; the face with digits of one width has a name of its own. Any other
+    // stand-in of the system font is answered as it is.
+    CGFontRef graphicsFont = CTFontCopyGraphicsFont((CTFontRef) font, NULL);
+    NSString *faceName = [(NSString *) O2FontCopyFaceName((O2FontRef) graphicsFont) autorelease];
+    CGFontRelease(graphicsFont);
+    NSFont *tabular = faceName == nil ? nil : [NSFont
+            fontWithName: [NSString stringWithFormat: @".AppleSystemUIFont/%@%@", faceName, O2FontTabularDigitsSuffix]
+                    size: [font pointSize]];
+    return tabular != nil ? tabular : font;
 }
 
 + (NSFont *) preferredFontForTextStyle: (NSFontTextStyle) style
@@ -619,6 +626,9 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
     if (NS_EXTRA(NSFont, self)->_cgFont) {
         NS_EXTRA(NSFont, self)->_ctFont = CTFontCreateWithGraphicsFont(
                 NS_EXTRA(NSFont, self)->_cgFont, _pointSize, ctMatrix, NULL);
+        // The system font's CTFont may draw with another graphics font, one for its size.
+        CGFontRelease(NS_EXTRA(NSFont, self)->_cgFont);
+        NS_EXTRA(NSFont, self)->_cgFont = CTFontCopyGraphicsFont(NS_EXTRA(NSFont, self)->_ctFont, NULL);
         if (cached)
             [[self class] addFontToCache: self];
         O2FontLog(@"name: %@ _cgFont: %@ _ctFont: %@", name, NS_EXTRA(NSFont, self)->_cgFont,
@@ -1136,19 +1146,13 @@ static const CGFloat NSFontDefaultScreenIntegerAdvancementsLimit = 16;
             ([self pointSize] <= 21 ? ceil(descent) : floor(descent + 0.5));
 }
 
-// How many points below the descender of a system font the face that stands in for it draws: 0 for a face that
-// matches, and for any other font. Text views and labels let this much show below the lines' box.
-- (CGFloat) _systemDescentOvershoot {
-    if (![self _isSystemStandIn])
-        return 0;
-    CGFontRef graphicsFont = CTFontCopyGraphicsFont(NS_EXTRA(NSFont, self)->_ctFont, NULL);
-    CGFloat reaches = -(CGFloat) O2FontGetFaceDescent((O2FontRef) graphicsFont) /
-            O2FontGetUnitsPerEm((O2FontRef) graphicsFont);
-    CGFontRelease(graphicsFont);
-    CGFloat reported = (CGFloat) O2FontSystemDescent / O2FontSystemEm;
-    if (reaches <= reported + 1.0 / O2FontSystemEm)
-        return 0;
-    return ceil([self pointSize] * reaches) - floor([self pointSize] * reported);
+// Not declared by AppKit's headers; OpenSwiftUI sends it to fonts, CoreText's included. The line height without the leading.
+// -defaultLineHeightForFont does not use it: an application's category may replace it with one that asks a layout manager.
+// Evidence: black-box observation on macOS 26.7.3 (tier 2) of five fonts at five sizes.
+// Test: tests/appkit-font-line-height.m
+- (CGFloat) lineHeight {
+    CTFontRef font = NS_EXTRA(NSFont, self)->_ctFont;
+    return floor(CTFontGetAscent(font) + 0.5) + floor(CTFontGetDescent(font) + 0.5);
 }
 
 - (BOOL) isFixedPitch {
