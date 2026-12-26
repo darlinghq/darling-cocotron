@@ -179,7 +179,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         return NO;
 
     CGSize pageSize = CGPDFPageGetBoxRect(page, kCGPDFMediaBox).size;
-    if (CGPDFPageGetRotationAngle(page) % 180 != 0)
+    // A /Rotate that is not a multiple of 90 leaves the size as it is.
+    int halfTurnRest = CGPDFPageGetRotationAngle(page) % 180;
+    if (halfTurnRest == 90 || halfTurnRest == -90)
         pageSize = CGSizeMake(pageSize.height, pageSize.width);
     if (pageSize.width <= 0 || pageSize.height <= 0)
         return NO;
