@@ -73,7 +73,6 @@ CG_FAIL_LOUD(CGEventSetWindowLocation)
 CG_FAIL_LOUD(CGPDFDocumentCopyOutputIntents)
 CG_FAIL_LOUD(CGSDisableUpdateToken)                // Calendar
 CG_FAIL_LOUD(CGSReenableUpdateToken)               // Calendar
-CG_FAIL_LOUD(CGFontGetParserFont)                  // Font Book
 
 // Private font-rasterizer functions that Xcode imports. No permitted source documents their arguments or results
 // (probe X80 could only guess them), so a call aborts instead of answering with an invented value.
