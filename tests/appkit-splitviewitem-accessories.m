@@ -13,7 +13,13 @@ static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
 
 // An item in a split view controller, in a window with a content size of 400 x 400.
-@interface Fixture : NSObject
+// the 32-bit runtime needs the instance variables declared
+@interface Fixture : NSObject {
+    NSWindow *_window;
+    NSSplitViewController *_split;
+    NSViewController *_pane;
+    NSSplitViewItem *_item;
+}
 @property NSWindow *window;
 @property NSSplitViewController *split;
 @property NSViewController *pane;
@@ -24,6 +30,7 @@ static int failures;
 @end
 
 @implementation Fixture
+@synthesize window = _window, split = _split, pane = _pane, item = _item;
 - (instancetype) init {
     self = [super init];
     _pane = [[NSViewController alloc] init];
