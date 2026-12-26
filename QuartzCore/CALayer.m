@@ -1497,6 +1497,17 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     [self _startContextTimer];
 }
 
+- (void) _setOwnSurface: (BOOL) value {
+    if (NS_EXTRA(CALayer, self)->_isOwnSurface == value)
+        return;
+    NS_EXTRA(CALayer, self)->_isOwnSurface = value;
+    [self _startContextTimer];
+}
+
+- (BOOL) _clipsContents {
+    return [self masksToBounds] || NS_EXTRA(CALayer, self)->_isOwnSurface;
+}
+
 - (CALayer *) mask {
     return NS_EXTRA(CALayer, self)->_mask;
 }

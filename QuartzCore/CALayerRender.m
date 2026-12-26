@@ -179,7 +179,7 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect bounds,
     }
 
     CGContextSaveGState(context);
-    if ([self masksToBounds]) {
+    if ([self _clipsContents]) {
         CGContextBeginPath(context);
         addRoundedRect(context, bounds, radius, corners);
         CGContextClip(context);
