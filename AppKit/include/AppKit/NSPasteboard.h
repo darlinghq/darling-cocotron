@@ -69,6 +69,10 @@ APPKIT_EXPORT const NSPasteboardType NSPasteboardURLReadingFileURLsOnlyKey;
 
 APPKIT_EXPORT const NSPasteboardName NSDragPboard;
 APPKIT_EXPORT const NSPasteboardName NSFindPboard;
+// the dictionary of search options that goes with the find string, and its keys
+APPKIT_EXPORT const NSPasteboardType NSFindPanelSearchOptionsPboardType;
+APPKIT_EXPORT const NSPasteboardType NSFindPanelCaseInsensitiveSearch;
+APPKIT_EXPORT const NSPasteboardType NSFindPanelSubstringMatch;
 APPKIT_EXPORT const NSPasteboardName NSFontPboard;
 APPKIT_EXPORT const NSPasteboardName NSGeneralPboard;
 APPKIT_EXPORT const NSPasteboardName NSRulerPboard;

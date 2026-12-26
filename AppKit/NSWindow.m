@@ -4601,6 +4601,16 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
             break;
         }
         [self _makeKeyForMouseDownInView: view];
+        // A press with Control asks the view under the pointer for its context
+        // menu; where there is one, the menu is shown and the view gets no
+        // -mouseDown:.
+        if (([event modifierFlags] & NSEventModifierFlagControl) != 0) {
+            NSMenu *menu = [view menuForEvent: event];
+            if (menu != nil) {
+                [NSMenu popUpContextMenu: menu withEvent: event forView: view];
+                break;
+            }
+        }
         if ([view acceptsFirstResponder]) {
             if ([view needsPanelToBecomeKey]) {
                 [self makeFirstResponder: view];

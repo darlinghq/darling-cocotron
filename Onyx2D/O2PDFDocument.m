@@ -31,11 +31,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @implementation O2PDFDocument
 
 - initWithData: (NSData *) data {
-    if (!O2PDFScanVersion([data bytes], [data length], &_version)) {
+    O2PDFString *version = nil;
+    if (!O2PDFScanVersion([data bytes], [data length], &version)) {
         [self dealloc];
         return nil;
     }
-    [_version retain];
+    _version = [version retain];
 
     if (!O2PDFParse_xref(data, &_xref)) {
         [self dealloc];
@@ -55,8 +56,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) dealloc {
+    [_version release];
     [_xref release];
     [super dealloc];
+}
+
+- (O2PDFString *) version {
+    return _version;
 }
 
 - (O2PDFxref *) xref {

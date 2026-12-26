@@ -1492,6 +1492,28 @@ static BOOL actionIsDocumentController(SEL selector) {
 + (void) _setUsingModernDocuments: (BOOL) flag {
 }
 
+// Private AppKit instance method called by macOS apps (for example Preview)
+// to locate the user's Autosave Information directory.
+- (NSURL *) _autosaveDirectoryURLCreateIfNecessary: (BOOL) createIfNecessary {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSURL *url = [fm URLForDirectory: NSAutosavedInformationDirectory
+                            inDomain: NSUserDomainMask
+                   appropriateForURL: nil
+                              create: createIfNecessary
+                               error: NULL];
+    NSString *path = [url path];
+    if (path == nil || [path length] == 0) {
+        return nil;
+    }
+    if (createIfNecessary) {
+        BOOL isDir = NO;
+        if (![fm fileExistsAtPath: path isDirectory: &isDir] || !isDir) {
+            return nil;
+        }
+    }
+    return [NSURL fileURLWithPath: path isDirectory: YES];
+}
+
 + (BOOL) shouldCreateUI {
     return YES;
 }
