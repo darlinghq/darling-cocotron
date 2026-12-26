@@ -23,6 +23,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2PDFxref.h>
 #import <Onyx2D/O2PDFString.h>
 #import <objc/runtime.h>
+#include <string.h>
 
 CGPDFDocumentRef CGPDFDocumentRetain(CGPDFDocumentRef self) {
     return (CGPDFDocumentRef)[self retain];
@@ -38,6 +39,46 @@ CGPDFDocumentRef CGPDFDocumentCreateWithProvider(CGDataProviderRef provider) {
 
 CGPDFDocumentRef CGPDFDocumentCreateWithURL(CFURLRef url) {
     return (CGPDFDocumentRef)[[O2PDFDocument alloc] initWithURL: (NSURL*)url];
+}
+
+static bool parsePDFVersionBytes(const unsigned char *bytes, size_t len, int *majorOut, int *minorOut) {
+    if (bytes == NULL || len != 3 || bytes[1] != '.')
+        return false;
+    if (bytes[0] < '0' || bytes[0] > '9' || bytes[2] < '0' || bytes[2] > '9')
+        return false;
+    *majorOut = bytes[0] - '0';
+    *minorOut = bytes[2] - '0';
+    return true;
+}
+
+void CGPDFDocumentGetVersion(CGPDFDocumentRef self, int *majorVersion, int *minorVersion) {
+    int major = 0;
+    int minor = 0;
+
+    if (self != NULL) {
+        O2PDFString *headerVersion = [(O2PDFDocument *)self version];
+        if (headerVersion != NULL) {
+            parsePDFVersionBytes([headerVersion bytes], [headerVersion length], &major, &minor);
+        }
+
+        // ISO 32000-1 7.5.2, 7.7.2: catalog /Version overrides the header only when newer.
+        const char *catalogVersion = NULL;
+        if ([[(O2PDFDocument *)self catalog] getNameForKey: "Version" value: &catalogVersion] &&
+            catalogVersion != NULL) {
+            int cMaj = 0;
+            int cMin = 0;
+            if (parsePDFVersionBytes((const unsigned char *)catalogVersion, strlen(catalogVersion), &cMaj, &cMin) &&
+                (cMaj > major || (cMaj == major && cMin > minor))) {
+                major = cMaj;
+                minor = cMin;
+            }
+        }
+    }
+
+    if (majorVersion != NULL)
+        *majorVersion = major;
+    if (minorVersion != NULL)
+        *minorVersion = minor;
 }
 
 size_t CGPDFDocumentGetNumberOfPages(CGPDFDocumentRef self) {
@@ -172,4 +213,10 @@ bool CGPDFDocumentAllowsCopying(CGPDFDocumentRef self) {
     if (![trailer getObjectForKey:"Encrypt" value:&encryption])
         return true;
     return [encryption objectType] == kO2PDFObjectTypeNull;
+}
+
+// Onyx2D does not implement PDF decryption, so printing follows the same
+// trailer /Encrypt check as CGPDFDocumentAllowsCopying.
+bool CGPDFDocumentAllowsPrinting(CGPDFDocumentRef self) {
+    return CGPDFDocumentAllowsCopying(self);
 }
