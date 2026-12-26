@@ -935,6 +935,7 @@ static char CALayerModelLayerKey;
     [copy setBorderColor: [self borderColor]];
     [copy setBackgroundColor: [self backgroundColor]];
     [copy setMasksToBounds: [self masksToBounds]];
+    NS_EXTRA(CALayer, copy)->_isOwnSurface = NS_EXTRA(CALayer, self)->_isOwnSurface;
     [copy setContents: [self contents]];
     [copy setContentsScale: [self contentsScale]];
     [copy setContentsGravity: [self contentsGravity]];
@@ -1012,6 +1013,7 @@ static char CALayerModelLayerKey;
     [copy setBorderColor: [self borderColor]];
     [copy setBackgroundColor: [self backgroundColor]];
     [copy setMasksToBounds: [self masksToBounds]];
+    NS_EXTRA(CALayer, copy)->_isOwnSurface = NS_EXTRA(CALayer, self)->_isOwnSurface;
     [copy setContents: [self contents]];
     _CALayerApplyAnimations(self, copy,
                             [self convertTime: CACurrentMediaTime() fromLayer: nil]);
@@ -1495,6 +1497,17 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
         return;
     NS_EXTRA(CALayer, self)->_masksToBounds = value;
     [self _startContextTimer];
+}
+
+- (void) _setOwnSurface: (BOOL) value {
+    if (NS_EXTRA(CALayer, self)->_isOwnSurface == value)
+        return;
+    NS_EXTRA(CALayer, self)->_isOwnSurface = value;
+    [self _startContextTimer];
+}
+
+- (BOOL) _clipsContents {
+    return [self masksToBounds] || NS_EXTRA(CALayer, self)->_isOwnSurface;
 }
 
 - (CALayer *) mask {

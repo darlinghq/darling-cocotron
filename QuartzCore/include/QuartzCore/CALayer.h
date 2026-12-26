@@ -140,6 +140,7 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
         CGFloat _borderWidth;
         CGFloat _cornerRadius;
         BOOL _masksToBounds;
+        BOOL _isOwnSurface;
         CALayer *_mask;
         NSArray *_filters;
         id _compositingFilter;
