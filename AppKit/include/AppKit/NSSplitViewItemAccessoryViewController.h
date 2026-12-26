@@ -23,6 +23,7 @@ API_AVAILABLE(macos(26.0))
 @interface NSSplitViewItemAccessoryViewController : NSViewController {
     BOOL _hidden;
     BOOL _automaticallyAppliesContentInsets;
+    NSUInteger _barBackgroundRequirement;
 }
 
 @property(getter=isHidden) BOOL hidden;
