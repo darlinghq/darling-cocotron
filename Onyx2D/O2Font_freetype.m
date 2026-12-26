@@ -1833,6 +1833,10 @@ static NSString *variationAxisName(FT_Face face, FT_UInt nameID) {
     return result;
 }
 
+- (int) faceDescent {
+    return _face->descender != 0 ? _face->descender : _descent;
+}
+
 // The name of a stand-in of the system font gives the system font again; its face's name would not.
 - (NSString *) copyPostScriptName {
     NSString *face = [self copyFaceName];

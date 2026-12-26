@@ -82,6 +82,7 @@ typedef enum {
 - initWithFontName: (NSString *) name;
 - initWithDataProvider: (O2DataProviderRef) provider;
 
+- (int) faceDescent;
 - (NSString *) copyPostScriptName;
 - (NSString *) copyFaceName;
 - (NSString *) copyFamilyName;
@@ -141,6 +142,10 @@ enum {
     O2FontSystemAscent = 1980,
     O2FontSystemDescent = 432,
 };
+
+/* How far below the baseline the face itself reaches, in font units and negative, whatever metrics the font
+ * reports. */
+int O2FontGetFaceDescent(O2FontRef self);
 
 /* Whether the font stands in for Apple's system font and has its line metrics. */
 BOOL O2FontUsesSystemLineMetrics(O2FontRef self);

@@ -1136,6 +1136,21 @@ static const CGFloat NSFontDefaultScreenIntegerAdvancementsLimit = 16;
             ([self pointSize] <= 21 ? ceil(descent) : floor(descent + 0.5));
 }
 
+// How many points below the descender of a system font the face that stands in for it draws: 0 for a face that
+// matches, and for any other font. Text views and labels let this much show below the lines' box.
+- (CGFloat) _systemDescentOvershoot {
+    if (![self _isSystemStandIn])
+        return 0;
+    CGFontRef graphicsFont = CTFontCopyGraphicsFont(NS_EXTRA(NSFont, self)->_ctFont, NULL);
+    CGFloat reaches = -(CGFloat) O2FontGetFaceDescent((O2FontRef) graphicsFont) /
+            O2FontGetUnitsPerEm((O2FontRef) graphicsFont);
+    CGFontRelease(graphicsFont);
+    CGFloat reported = (CGFloat) O2FontSystemDescent / O2FontSystemEm;
+    if (reaches <= reported + 1.0 / O2FontSystemEm)
+        return 0;
+    return ceil([self pointSize] * reaches) - floor([self pointSize] * reported);
+}
+
 - (BOOL) isFixedPitch {
     // A font that declares itself fixed-pitch is, even if it has glyphs,
     // such as combining marks, with other advances.
