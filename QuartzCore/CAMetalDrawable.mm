@@ -316,6 +316,39 @@ CAMetalDrawableTexture::CAMetalDrawableTexture(CGSize size, Indium::PixelFormat 
 	build();
 };
 
+// The host-visible buffer that the CPU upload reads: the internal image copied tightly packed.
+void CAMetalDrawableTexture::createReadbackBuffer() {
+	VkBufferCreateInfo info {};
+	info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+	info.size = static_cast<VkDeviceSize>(_size.width) * static_cast<VkDeviceSize>(_size.height) * 4;
+	info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+	info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+	if (DynamicVK::vkCreateBuffer(_device->device(), &info, nullptr, &_readbackBuffer) != VK_SUCCESS) {
+		destroyVulkanObjects();
+		throw std::runtime_error("Failed to create a drawable's readback buffer");
+	}
+
+	VkMemoryRequirements reqs {};
+	DynamicVK::vkGetBufferMemoryRequirements(_device->device(), _readbackBuffer, &reqs);
+	// Shared memory is host-visible and coherent
+	size_t targetIndex = findImageMemory(reqs, _device, Indium::StorageMode::Shared);
+	if (targetIndex == SIZE_MAX) {
+		destroyVulkanObjects();
+		throw std::runtime_error("No suitable memory region found for a drawable's readback buffer");
+	}
+
+	VkMemoryAllocateInfo allocInfo {};
+	allocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+	allocInfo.allocationSize = reqs.size;
+	allocInfo.memoryTypeIndex = targetIndex;
+	if (DynamicVK::vkAllocateMemory(_device->device(), &allocInfo, nullptr, &_readbackMemory) != VK_SUCCESS
+		|| DynamicVK::vkBindBufferMemory(_device->device(), _readbackBuffer, _readbackMemory, 0) != VK_SUCCESS
+		|| DynamicVK::vkMapMemory(_device->device(), _readbackMemory, 0, VK_WHOLE_SIZE, 0, &_mappedReadback) != VK_SUCCESS) {
+		destroyVulkanObjects();
+		throw std::runtime_error("Failed to allocate the memory of a drawable's readback buffer");
+	}
+};
+
 void CAMetalDrawableTexture::build() {
 	//
 	// create the images
@@ -350,7 +383,7 @@ void CAMetalDrawableTexture::build() {
 		abort();
 	}
 
-	// now create the internal image (with exportable memory, or linear host-visible for CPU readback)
+	// now create the internal image (with exportable memory, or in device memory for the CPU readback's copy)
 	imgInfo.format = VK_FORMAT_R8G8B8A8_UNORM;
 	if ((Indium::pixelFormatIsExtendedRange(_pixelFormat) && Indium::ExtendedRange::isSRGB(_pixelFormat)) || _linearLight) {
 		// The values of the sRGB variants of the extended-range formats are linear, and so are those of a layer whose
@@ -360,7 +393,7 @@ void CAMetalDrawableTexture::build() {
 		imgInfo.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 	}
 
-	const bool linearTiling = _usesCPUUpload || (!_usesDMABuf && glAcceptsLinearTiling());
+	const bool linearTiling = !_usesCPUUpload && !_usesDMABuf && glAcceptsLinearTiling();
 	imgInfo.tiling = linearTiling ? VK_IMAGE_TILING_LINEAR : VK_IMAGE_TILING_OPTIMAL;
 
 	VkExternalMemoryImageCreateInfo extMemInfo {};
@@ -369,30 +402,13 @@ void CAMetalDrawableTexture::build() {
 		// the image comes from Indium's exportable allocation instead (below); its usage is what the blit and GL need
 		imgInfo.usage = CAMetalZeroCopyImageUsage;
 	} else if (_usesCPUUpload) {
-		imgInfo.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+		// blitted into, then copied to the readback buffer: not every driver can blit into a linearly tiled image
+		imgInfo.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 		imgInfo.pNext = nullptr;
 	} else {
 		extMemInfo.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO;
 		extMemInfo.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
 		imgInfo.pNext = &extMemInfo;
-	}
-
-	if (_usesCPUUpload) {
-		// The linear image is the destination of a blit (see precommit()), which a driver need not allow for a
-		// linearly tiled format, and linear images may be limited to smaller extents than optimal ones.
-		VkFormatProperties formatProperties {};
-		DynamicVK::vkGetPhysicalDeviceFormatProperties(_device->physicalDevice(), imgInfo.format, &formatProperties);
-		if (!(formatProperties.linearTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT)) {
-			destroyVulkanObjects();
-			throw std::runtime_error("The device cannot blit into a linearly tiled image, which a drawable needs when OpenGL runs on another GPU");
-		}
-
-		VkImageFormatProperties imageProperties {};
-		if (DynamicVK::vkGetPhysicalDeviceImageFormatProperties(_device->physicalDevice(), imgInfo.format, imgInfo.imageType, imgInfo.tiling, imgInfo.usage, 0, &imageProperties) != VK_SUCCESS ||
-			imgInfo.extent.width > imageProperties.maxExtent.width || imgInfo.extent.height > imageProperties.maxExtent.height) {
-			destroyVulkanObjects();
-			throw std::runtime_error("The device cannot hold a linearly tiled image of the size of a drawable, which a drawable needs when OpenGL runs on another GPU");
-		}
 	}
 
 	if (_usesDMABuf) {
@@ -465,9 +481,8 @@ void CAMetalDrawableTexture::build() {
 	if (!_usesDMABuf) {
 	DynamicVK::vkGetImageMemoryRequirements(_device->device(), _internalImage, &reqs);
 
-	// Only the GPU touches the internal image in the FD-sharing path;
-	// in the CPU-readback path it is host-visible so GL can upload from it.
-	targetIndex = findImageMemory(reqs, _device, _usesCPUUpload ? Indium::StorageMode::Shared : Indium::StorageMode::Private);
+	// Only the GPU touches the internal image.
+	targetIndex = findImageMemory(reqs, _device, Indium::StorageMode::Private);
 
 	if (targetIndex == SIZE_MAX) {
 		destroyVulkanObjects();
@@ -502,19 +517,7 @@ void CAMetalDrawableTexture::build() {
 	DynamicVK::vkBindImageMemory(_device->device(), _internalImage, _internalMemory, 0);
 
 	if (_usesCPUUpload) {
-		VkImageSubresource subres {};
-		subres.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-		subres.mipLevel = 0;
-		subres.arrayLayer = 0;
-		VkSubresourceLayout layout {};
-		DynamicVK::vkGetImageSubresourceLayout(_device->device(), _internalImage, &subres, &layout);
-		_internalOffset = layout.offset;
-		_internalRowPitch = layout.rowPitch;
-
-		if (DynamicVK::vkMapMemory(_device->device(), _internalMemory, 0, reqs.size, 0, &_mappedInternal) != VK_SUCCESS) {
-			destroyVulkanObjects();
-			throw std::runtime_error("Failed to map the memory of a drawable's internal image");
-		}
+		createReadbackBuffer();
 	}
 	}
 
@@ -734,6 +737,12 @@ void CAMetalDrawableTexture::destroyVulkanObjects() {
 		DynamicVK::vkDestroyImage(_device->device(), _internalImage, nullptr);
 		DynamicVK::vkFreeMemory(_device->device(), _internalMemory, nullptr);
 	}
+	DynamicVK::vkDestroyBuffer(_device->device(), _readbackBuffer, nullptr);
+	// freeing the memory unmaps it
+	DynamicVK::vkFreeMemory(_device->device(), _readbackMemory, nullptr);
+	_readbackBuffer = VK_NULL_HANDLE;
+	_readbackMemory = VK_NULL_HANDLE;
+	_mappedReadback = nullptr;
 	_imageView = VK_NULL_HANDLE;
 	_image = VK_NULL_HANDLE;
 	_memory = VK_NULL_HANDLE;
@@ -750,14 +759,13 @@ bool CAMetalDrawableTexture::usesCPUUpload() const {
 };
 
 void CAMetalDrawableTexture::uploadToGL(GLuint texture) {
-	if (!_usesCPUUpload || !_mappedInternal || texture == 0) {
+	if (!_usesCPUUpload || !_mappedReadback || texture == 0) {
 		return;
 	}
 
-	// The upload reads client memory, so no pixel unpack buffer may be bound, and the rows start at the first pixel
-	// of the first row of the mapped image; the state of whoever uses the context is put back afterwards.
+	// The upload reads client memory, so no pixel unpack buffer may be bound; the state of whoever uses the context is put back afterwards.
 	static const GLenum unpackState[] = { GL_UNPACK_ROW_LENGTH, GL_UNPACK_ALIGNMENT, GL_UNPACK_SKIP_PIXELS, GL_UNPACK_SKIP_ROWS };
-	const GLint unpackValues[] = { static_cast<GLint>(_internalRowPitch / 4), 1, 0, 0 };
+	const GLint unpackValues[] = { 0, 1, 0, 0 };
 	GLint previousState[sizeof(unpackState) / sizeof(*unpackState)];
 	GLint previousBuffer = 0;
 	CAMetalDrawableGLClearErrors();
@@ -770,7 +778,7 @@ void CAMetalDrawableTexture::uploadToGL(GLuint texture) {
 	glTextureSubImage2D(texture, 0, 0, 0,
 		static_cast<GLsizei>(_size.width), static_cast<GLsizei>(_size.height),
 		GL_RGBA, GL_UNSIGNED_BYTE,
-		static_cast<const uint8_t*>(_mappedInternal) + _internalOffset);
+		_mappedReadback);
 	for (size_t i = 0; i < sizeof(unpackState) / sizeof(*unpackState); ++i) {
 		glPixelStorei(unpackState[i], previousState[i]);
 	}
@@ -941,7 +949,18 @@ void CAMetalDrawableTexture::precommit(std::shared_ptr<Indium::PrivateCommandBuf
 	DynamicVK::vkCmdPipelineBarrier(cmdbuf->commandBuffer(), VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, sizeof(barriers) / sizeof(*barriers), barriers);
 
 	if (_usesCPUUpload) {
-		// The CPU reads the mapped image once the rendering has completed: make the blit's writes available to the host.
+		// the internal image is in the general layout now
+		VkBufferImageCopy copy {};
+		copy.imageSubresource = region.dstSubresource;
+		copy.imageExtent = { static_cast<uint32_t>(width()), static_cast<uint32_t>(height()), 1 };
+		VkMemoryBarrier imageBarrier {};
+		imageBarrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+		imageBarrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+		imageBarrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+		DynamicVK::vkCmdPipelineBarrier(cmdbuf->commandBuffer(), VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &imageBarrier, 0, nullptr, 0, nullptr);
+		DynamicVK::vkCmdCopyImageToBuffer(cmdbuf->commandBuffer(), _internalImage, VK_IMAGE_LAYOUT_GENERAL, _readbackBuffer, 1, &copy);
+
+		// The CPU reads the mapped buffer once the rendering has completed: make the copy's writes available to the host.
 		VkMemoryBarrier hostBarrier {};
 		hostBarrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
 		hostBarrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;

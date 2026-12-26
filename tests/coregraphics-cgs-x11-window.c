@@ -82,6 +82,10 @@ int main(void) {
     if (CGSGetWindowProperty(cid, wid, CFSTR("NoSuchProperty"), &other) != kCGErrorNotImplemented)
         return 43;
 
+    // The alpha call takes the id of a CGS window.
+    if (CGSSetWindowAlpha(cid, wid, 0.5f) != kCGErrorSuccess || CGSSetWindowAlpha(cid, wid, 1.0f) != kCGErrorSuccess)
+        return 45;
+
     // A surface is a child drawable of the window of its own.
     CGSSurfaceID sid = 0;
     if (CGSAddSurface(cid, wid, &sid) != kCGErrorSuccess || sid == 0)
@@ -110,6 +114,8 @@ int main(void) {
     // Released: the id names nothing.
     if (CGSOrderWindow(cid, wid, OrderIn, 0) == kCGErrorSuccess)
         return 71;
+    if (CGSSetWindowAlpha(cid, wid, 0.5f) != kCGErrorIllegalArgument)
+        return 72;
     CGSRegionRelease(region);
     return 0;
 }

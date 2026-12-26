@@ -76,8 +76,8 @@ typedef enum {
     kO2BlendModeLighten,
     kO2BlendModeColorDodge,
     kO2BlendModeColorBurn,
-    kO2BlendModeHardLight,
     kO2BlendModeSoftLight,
+    kO2BlendModeHardLight,
     kO2BlendModeDifference,
     kO2BlendModeExclusion,
     // nonseperable
@@ -182,6 +182,8 @@ O2ColorRef O2ContextFillColor(O2ContextRef self);
 - (void) showGlyphs: (const O2Glyph *) glyphs
            advances: (const O2Size *) advances
               count: (NSUInteger) count;
+// Whether the context puts each glyph of a run where the advances given with it say.
+- (BOOL) showsGlyphsAtAdvances;
 
 - (void) drawShading: (O2Shading *) shading;
 - (void) drawImage: (O2Image *) image inRect: (O2Rect) rect;
@@ -196,6 +198,11 @@ O2ColorRef O2ContextFillColor(O2ContextRef self);
 - (void) close;
 
 - (O2Size) size;
+// The bounds of the context in device space, of zero size if it has none.
+- (O2Rect) deviceBounds;
+// The image about to be drawn many times on one page, or NULL when done. Only a context that stores what it
+// draws cares.
+- (void) setRepeatedImage: (O2Image *) image;
 - (O2ContextRef) createCompatibleContextWithSize: (O2Size) size
                                           unused: (NSDictionary *) unused;
 
@@ -288,6 +295,8 @@ void O2ContextRotateCTM(O2ContextRef self, O2Float radians);
 void O2ContextClip(O2ContextRef self);
 void O2ContextEOClip(O2ContextRef self);
 void O2ContextClipToMask(O2ContextRef self, O2Rect rect, O2ImageRef image);
+void O2ContextSetSoftMask(O2ContextRef self, O2ImageRef image, O2Rect rect,
+                          O2AffineTransform transform);
 void O2ContextClipToRect(O2ContextRef self, O2Rect rect);
 void O2ContextClipToRects(O2ContextRef self, const O2Rect *rects,
                           NSUInteger count);
@@ -375,6 +384,9 @@ void O2ContextSetShadowWithColor(O2ContextRef self, O2Size offset, O2Float blur,
 void O2ContextSetShadow(O2ContextRef self, O2Size offset, O2Float blur);
 
 void O2ContextSetShouldAntialias(O2ContextRef self, BOOL yesOrNo);
+// Samples a pixel along its height; 1 paints a pixel whose one sample the shape holds, with no partial coverage.
+void O2ContextSetAntialiasingQuality(O2ContextRef self, int quality);
+void O2ContextSetRepeatedImage(O2ContextRef self, O2ImageRef image);
 BOOL O2ContextGetShouldAntialias(O2ContextRef self);
 // Stored in the graphics state; glyph rendering does not depend on it.
 void O2ContextSetShouldAntialiasFonts(O2ContextRef self, BOOL yesOrNo);

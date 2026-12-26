@@ -49,5 +49,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include <CoreGraphics/CGEvent.h>
 #include <CoreGraphics/CGEventSource.h>
 #include <CoreGraphics/CGPDFContext.h>
+#include <CoreGraphics/CGSession.h>
 
 #endif /* COREGRAPHICS_H */

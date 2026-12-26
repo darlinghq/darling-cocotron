@@ -66,11 +66,14 @@ typedef NS_ENUM(NSInteger, NSRectAlignment) {
 + (instancetype) absoluteDimension: (CGFloat) absoluteDimension;
 // A point value, an estimate: the actual size is known when the content is rendered.
 + (instancetype) estimatedDimension: (CGFloat) estimatedDimension;
+// An estimate; the items of a group are all given the largest of their sizes.
++ (instancetype) uniformAcrossSiblingsWithEstimate: (CGFloat) estimatedDimension;
 
 @property(readonly) BOOL isFractionalWidth;
 @property(readonly) BOOL isFractionalHeight;
 @property(readonly) BOOL isAbsolute;
 @property(readonly) BOOL isEstimated;
+@property(readonly) BOOL isUniformAcrossSiblings;
 @property(readonly) CGFloat dimension;
 
 @end
@@ -242,6 +245,7 @@ typedef NSArray<NSCollectionLayoutGroupCustomItem *> * (^NSCollectionLayoutGroup
 @private
     NSArray *_subitems;
     NSInteger _count;
+    BOOL _repeating;
     BOOL _vertical;
     NSCollectionLayoutSpacing *_interItemSpacing;
 #if __BLOCKS__
@@ -253,6 +257,13 @@ typedef NSArray<NSCollectionLayoutGroupCustomItem *> * (^NSCollectionLayoutGroup
 
 + (instancetype) horizontalGroupWithLayoutSize: (NSCollectionLayoutSize *) layoutSize
                                        subitem: (NSCollectionLayoutItem *) subitem
+                                         count: (NSInteger) count;
+// count instances of the subitem, each with its own size.
++ (instancetype) horizontalGroupWithLayoutSize: (NSCollectionLayoutSize *) layoutSize
+                                repeatingSubitem: (NSCollectionLayoutItem *) subitem
+                                           count: (NSInteger) count;
++ (instancetype) verticalGroupWithLayoutSize: (NSCollectionLayoutSize *) layoutSize
+                              repeatingSubitem: (NSCollectionLayoutItem *) subitem
                                          count: (NSInteger) count;
 + (instancetype) horizontalGroupWithLayoutSize: (NSCollectionLayoutSize *) layoutSize
                                       subitems: (NSArray<NSCollectionLayoutItem *> *) subitems;

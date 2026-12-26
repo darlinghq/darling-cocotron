@@ -34,13 +34,46 @@ static NSBitmapImageRep *snap(NSView *view) {
     return rep;
 }
 
-// c = {red, green, blue, alpha} of a pixel, x and y from the top left corner
+// c = {red, green, blue, alpha} of a 100x20 point cell, averaging the backing-pixel block covering [x, x+1) x [y, y+1)
 static void rgba(NSBitmapImageRep *rep, int x, int y, int *c) {
-    NSColor *color = [[rep colorAtX: x y: y] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
-    c[0] = lround([color redComponent] * 255);
-    c[1] = lround([color greenComponent] * 255);
-    c[2] = lround([color blueComponent] * 255);
-    c[3] = lround([color alphaComponent] * 255);
+    NSInteger pw = [rep pixelsWide], ph = [rep pixelsHigh];
+    if (pw <= 0 || ph <= 0) {
+        c[0] = c[1] = c[2] = c[3] = -1;
+        return;
+    }
+    double sx = (double) pw / 100.0, sy = (double) ph / 20.0;
+    NSInteger x0 = (NSInteger) floor(x * sx), x1 = (NSInteger) floor((x + 1) * sx);
+    NSInteger y0 = (NSInteger) floor(y * sy), y1 = (NSInteger) floor((y + 1) * sy);
+    if (x0 < 0) x0 = 0;
+    if (x0 >= pw) x0 = pw - 1;
+    if (x1 <= x0) x1 = x0 + 1;
+    if (x1 > pw) x1 = pw;
+    if (y0 < 0) y0 = 0;
+    if (y0 >= ph) y0 = ph - 1;
+    if (y1 <= y0) y1 = y0 + 1;
+    if (y1 > ph) y1 = ph;
+    double r = 0, g = 0, b = 0, a = 0;
+    NSInteger n = 0;
+    for (NSInteger py = y0; py < y1; py++) {
+        for (NSInteger px = x0; px < x1; px++) {
+            NSColor *color = [[rep colorAtX: px y: py] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+            if (color == nil)
+                continue;
+            r += [color redComponent];
+            g += [color greenComponent];
+            b += [color blueComponent];
+            a += [color alphaComponent];
+            n++;
+        }
+    }
+    if (n == 0) {
+        c[0] = c[1] = c[2] = c[3] = -1;
+        return;
+    }
+    c[0] = lround((r / n) * 255);
+    c[1] = lround((g / n) * 255);
+    c[2] = lround((b / n) * 255);
+    c[3] = lround((a / n) * 255);
 }
 
 static int alphaAt(NSBitmapImageRep *rep, int x, int y) {

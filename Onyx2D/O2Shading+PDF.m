@@ -57,7 +57,7 @@ O2Shading *axialShading(O2PDFDictionary *dictionary, O2ColorSpaceRef colorSpace)
     O2PDFArray *coordsArray;
     O2PDFArray *domainArray;
     O2Float domain[2] = {0, 1};
-    O2PDFDictionary *fnDictionary;
+    O2PDFObject *fnObject;
     O2PDFArray *extendArray;
     O2Point start;
     O2Point end;
@@ -102,12 +102,11 @@ O2Shading *axialShading(O2PDFDictionary *dictionary, O2ColorSpaceRef colorSpace)
         }
     }
 
-    if (![dictionary getDictionaryForKey: "Function" value: &fnDictionary]) {
+    if (![dictionary getObjectForKey: "Function" value: &fnObject]) {
         NSLog(@"No Function entry in axial shader");
         return NULL;
     }
-    if ((function = [O2Function createFunctionWithDictionary: fnDictionary]) ==
-        NULL)
+    if ((function = [O2Function createFunctionWithObject: fnObject]) == NULL)
         return NULL;
 
     if ([dictionary getArrayForKey: "Extend" value: &extendArray]) {
@@ -136,7 +135,7 @@ O2Shading *radialShading(O2PDFDictionary *dictionary,
     O2PDFArray *coordsArray;
     O2PDFArray *domainArray;
     O2Float domain[2] = {0, 1};
-    O2PDFDictionary *fnDictionary;
+    O2PDFObject *fnObject;
     O2PDFArray *extendArray;
     O2Point start;
     O2PDFReal startRadius;
@@ -191,12 +190,11 @@ O2Shading *radialShading(O2PDFDictionary *dictionary,
         }
     }
 
-    if (![dictionary getDictionaryForKey: "Function" value: &fnDictionary]) {
+    if (![dictionary getObjectForKey: "Function" value: &fnObject]) {
         NSLog(@"No Function entry in radial shader");
         return NULL;
     }
-    if ((function = [O2Function createFunctionWithDictionary: fnDictionary]) ==
-        NULL)
+    if ((function = [O2Function createFunctionWithObject: fnObject]) == NULL)
         return NULL;
 
     if ([dictionary getArrayForKey: "Extend" value: &extendArray]) {

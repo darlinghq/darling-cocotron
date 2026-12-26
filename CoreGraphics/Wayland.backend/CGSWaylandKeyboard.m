@@ -159,16 +159,16 @@ static unsigned short carbonKeyCodeForKeycode(CGSWaylandKeymap *keymap, uint32_t
     return keyCode;
 }
 
+@interface CGSWaylandKeyboard ()
+- (void) repeatKey;
+- (void) reportFocusLostIfNoKeyboardFocus;
+@end
+
 static void repeatTimerCallback(CFRunLoopTimerRef timer, void *info) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     [(CGSWaylandKeyboard *) info repeatKey];
     [pool drain];
 }
-
-@interface CGSWaylandKeyboard ()
-- (void) repeatKey;
-- (void) reportFocusLostIfNoKeyboardFocus;
-@end
 
 @implementation CGSWaylandKeyboard
 

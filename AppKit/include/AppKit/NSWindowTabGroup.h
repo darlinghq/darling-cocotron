@@ -18,6 +18,7 @@
 */
 
 #import <Foundation/NSObject.h>
+#import <Foundation/NSLegacyIvarLayout.h>
 #import <AppKit/NSWindow.h>
 
 NS_ASSUME_NONNULL_BEGIN
@@ -26,9 +27,11 @@ NS_ASSUME_NONNULL_BEGIN
 // implemented, so a group holds only the window it belongs to, its tab bar is
 // never visible, and adding or removing windows has no effect.
 @interface NSWindowTabGroup : NSObject {
+    NS_EXTRA_IVARS_BEGIN(NSWindowTabGroup)
     NSWindow *_window;
     NSWindowTabbingIdentifier _identifier;
     BOOL _overviewVisible;
+    NS_EXTRA_IVARS_END(NSWindowTabGroup)
 }
 
 @property(readonly, copy) NSWindowTabbingIdentifier identifier;

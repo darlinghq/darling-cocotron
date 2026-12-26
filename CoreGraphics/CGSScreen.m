@@ -29,6 +29,7 @@
 @synthesize nativeFrame = _nativeFrame;
 @synthesize hasNativeFrame = _hasNativeFrame;
 @synthesize name = _name;
+@synthesize connectorName = _connectorName;
 @synthesize colorInfo = _colorInfo;
 
 -(void) dealloc
@@ -36,6 +37,7 @@
 	[_edid release];
 	[_modes release];
 	[_name release];
+	[_connectorName release];
 	[_colorInfo release];
 	[super dealloc];
 }

@@ -28,6 +28,7 @@ struct wl_egl_window;
 @interface WaylandSubWindow : CGSubWindow <CAMetalLayerSurfaceProvider> {
     WaylandWindow *_parent;
     struct wl_proxy *_surface, *_subsurface, *_viewport, *_fractionalScale;
+    BOOL _synchronized; // the subsurface is in synchronized mode
     uint32_t _preferredScale120;
     BOOL _scaleUpdatePending, _needsScaleRedraw, _scaleRedrawRequested;
     struct wl_egl_window *_eglWindow;
@@ -43,10 +44,14 @@ struct wl_egl_window;
     NSHashTable *_edrLayers;
     // The surfaces Metal layers present to, by layer (not retained): WaylandMetalSurface objects.
     NSMapTable *_metalSurfaces;
+    // All live WaylandMetalSurface objects created by this subwindow, including detached ones
+    // still awaiting deferred destruction after swapchain/VkSurfaceKHR teardown.
+    NSMutableArray *_ownedMetalSurfaces;
 }
 - (id) initWithParentWindow: (WaylandWindow *) parent frame: (CGRect) frame;
 - (void) updateGeometry;
 - (BOOL) flushPendingBeforeParentCommitNeedTrailingUnset: (BOOL *) needsTrailingUnset;
+- (void) parentSurfaceCommitted;
 - (void) completeAfterParentCommit: (BOOL) needsTrailingUnset;
 - (void) setOpaque: (BOOL) opaque;
 - (void) preferredScaleChanged: (uint32_t) scale120;

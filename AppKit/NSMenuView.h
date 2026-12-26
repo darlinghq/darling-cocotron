@@ -20,6 +20,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/AppKit.h>
 #import <AppKit/AppKitIvarLayout.h>
 
+@class _NSMenuTrackingSession;
+
 // Legacy ObjC ABI (i386): instance size must stay 0x9c, Apple's; an
 // application's subclass is laid out right after it. New state goes to a
 // side structure, never to a larger ivar block.
@@ -33,11 +35,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSUInteger) selectedItemIndex;
 - (void) setSelectedItemIndex: (NSUInteger) itemIndex;
 
+- (NSArray *) itemArray;
 - (NSArray *) visibleItemArray;
 - (NSMenuItem *) itemAtSelectedIndex;
 
 - (NSMenuView *) viewAtSelectedIndexPositionOnScreen: (NSScreen *) screen;
 
 - (NSMenuItem *) trackForEvent: (NSEvent *) event;
+- (NSMenuItem *) _trackForEvent: (NSEvent *) event session: (_NSMenuTrackingSession *) session;
 
 @end

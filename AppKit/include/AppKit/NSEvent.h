@@ -357,7 +357,7 @@ typedef NS_OPTIONS(NSUInteger, NSEventSwipeTrackingOptions) {
 // Legacy ObjC ABI (i386): instance size must stay 0x3c, Apple's; an
 // application's subclass is laid out right after it. New state goes to a
 // side structure, never to a larger ivar block.
-@interface NSEvent : NSObject {
+@interface NSEvent : NSObject <NSCopying> {
     NSEventType _type;
     NSPoint _locationInWindow;
     NSEventModifierFlags _modifierFlags;

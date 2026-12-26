@@ -29,6 +29,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSNibLoading.h>
 #import <AppKit/NSRaise.h>
+#import <AppKit/UIFontUnwrap.h>
 #import <Onyx2D/O2Font_freetype.h>
 #import <AppKit/AKThreadShared.h>
 #import <AppKit/NSPrivateConstants.h>
@@ -124,7 +125,8 @@ static Class _fontPanelFactory;
 
     for (i = 0; i < count; i++) {
         NSString *familyName = [families objectAtIndex: i];
-        NSFontFamily *family = [NSFontFamily fontFamilyWithName: familyName];
+        NSFontFamily *family =
+                [NSFontFamily installedFontFamilyWithName: familyName];
         NSArray *typefaces = [family typefaces];
         int t, tcount = [typefaces count];
 
@@ -165,14 +167,9 @@ static Class _fontPanelFactory;
 
         for (i = 0; i < count; i++) {
             NSString *familyName = [families objectAtIndex: i];
-            NSFontFamily *family =
-                    [NSFontFamily fontFamilyWithName: familyName];
-            NSArray *typefaces = [family typefaces];
-            int t, tcount = [typefaces count];
-
-            for (t = 0; t < tcount; t++) {
-                NSFontTypeface *typeface = [typefaces objectAtIndex: t];
-                NSString *name = [typeface name];
+            for (NSArray *member in
+                 [self availableMembersOfFontFamily: familyName]) {
+                NSString *name = [member objectAtIndex: 0];
 
                 if ([_delegate fontManager: self willIncludeFont: name]) {
                     [result addObject: familyName];
@@ -191,15 +188,17 @@ static Class _fontPanelFactory;
         return result;
     // -fontFamilyWithName: pretends to have any family, which would list the
     // fallback font's faces for a name that is not installed.
-    if (![[NSFontFamily allFontFamilyNames] containsObject: familyName]) {
+    NSFontFamily *family =
+            [NSFontFamily installedFontFamilyWithName: familyName];
+    if (family == nil) {
         // The families every macOS provides (Times, Helvetica, ...) have members
         // when an installed family stands in for them.
         NSString *installed = O2FontCopyInstalledFamilyForStandardFamily(familyName);
         if (installed == nil)
             return result;
         familyName = [installed autorelease];
+        family = [NSFontFamily installedFontFamilyWithName: familyName];
     }
-    NSFontFamily *family = [NSFontFamily fontFamilyWithName: familyName];
     NSArray *typefaces = [family typefaces];
     int i, count = [typefaces count];
 
@@ -252,7 +251,8 @@ static Class _fontPanelFactory;
         return result;
 
     for (NSString *familyName in [NSFontFamily allFontFamilyNames]) {
-        NSFontFamily *family = [NSFontFamily fontFamilyWithName: familyName];
+        NSFontFamily *family =
+                [NSFontFamily installedFontFamilyWithName: familyName];
 
         for (NSFontTypeface *typeface in [family typefaces])
             if (([typeface traits] & traits) == traits)
@@ -483,7 +483,7 @@ static const char NSFontManagerEnabledKey;
 }
 
 - (void) setSelectedAttributes: (NSDictionary *) attributes isMultiple: (BOOL) flag {
-    NSFont *font = [attributes objectForKey: NSFontAttributeName];
+    NSFont *font = _NSFontUnwrappingUIFont([attributes objectForKey: NSFontAttributeName]);
     if (font != nil)
         [self setSelectedFont: font isMultiple: flag];
 }

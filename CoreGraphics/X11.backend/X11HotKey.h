@@ -26,7 +26,8 @@
 // modifier combination, another client's attempt fails with BadAccess. The
 // grab is also made for every combination of the lock modifiers (Caps Lock
 // and Num Lock), because X11 matches the modifier state exactly and a hot
-// key must work whatever the locks are.
+// key must work whatever the locks are. Which state bits stand for Option,
+// Command and Num Lock is the server's modifier mapping (X11ModifierMap.h).
 
 #ifndef X11HOTKEY_H
 #define X11HOTKEY_H
@@ -34,12 +35,13 @@
 #include <pthread.h>
 #include <stdbool.h>
 #include <X11/Xlib.h>
+#include "X11ModifierMap.h"
 
 enum
 {
-	// The modifiers that take part in matching a hot key. Caps Lock (LockMask)
-	// and Num Lock (Mod2Mask on the usual keymaps) never do.
-	X11HotKeyRelevantMask = ShiftMask | ControlMask | Mod1Mask | Mod4Mask,
+	// The modifiers that take part in matching a hot key. Caps Lock and Num
+	// Lock never do.
+	X11HotKeyRelevantModifiers = X11ModifierShift | X11ModifierControl | X11ModifierOption | X11ModifierCommand,
 };
 
 typedef enum
@@ -49,20 +51,54 @@ typedef enum
 	X11HotKeyGrabFailed,    // some other X error
 } X11HotKeyGrabResult;
 
-// The modifier mask of a hot key. The Command key is Mod4 (Super) and Option is
-// Mod1 (Alt), as everywhere in the X11 backends.
+// The modifiers of a hot key, as X11ModifierMap.h names them
 static inline unsigned X11HotKeyModifiers(bool shift, bool control, bool option, bool command)
 {
-	return (shift ? ShiftMask : 0) | (control ? ControlMask : 0) | (option ? Mod1Mask : 0) | (command ? Mod4Mask : 0);
+	return (shift ? X11ModifierShift : 0) | (control ? X11ModifierControl : 0) | (option ? X11ModifierOption : 0)
+		| (command ? X11ModifierCommand : 0);
 }
 
 // Whether a key event's state selects the hot key with the given modifiers
-static inline bool X11HotKeyMatches(unsigned eventState, unsigned hotKeyModifiers)
+static inline bool X11HotKeyMatches(const X11ModifierMap* map, unsigned eventState, unsigned modifiers)
 {
-	return (eventState & X11HotKeyRelevantMask) == hotKeyModifiers;
+	return (X11ModifiersForState(map, eventState) & X11HotKeyRelevantModifiers) == modifiers;
 }
 
-static const unsigned x11HotKeyLockVariants[4] = { 0, LockMask, Mod2Mask, LockMask | Mod2Mask };
+// The state bits a hot key with the given modifiers is grabbed with: every
+// combination of the bits that stand for exactly those modifiers. Only bits that
+// a key drives count: with no key for one of the modifiers there is no
+// combination, and the hot key is not grabbed at all.
+static inline int X11HotKeyGrabMasks(const X11ModifierMap* map, unsigned modifiers, unsigned char masks[256])
+{
+	unsigned driven = 0, relevant = 0;
+	for (int code = 0; code < 256; code++)
+		driven |= map->keyMask[code];
+	for (int bit = 0; bit < 8; bit++)
+	{
+		if (map->meaning[bit] & X11HotKeyRelevantModifiers)
+			relevant |= driven & (1u << bit);
+	}
+	int count = 0;
+	for (unsigned mask = 0; mask < 256; mask++)
+	{
+		if ((mask & ~relevant) == 0 && X11HotKeyMatches(map, mask, modifiers))
+			masks[count++] = (unsigned char) mask;
+	}
+	return count;
+}
+
+// The state bits of Caps Lock and Num Lock
+static inline unsigned X11HotKeyLockMask(const X11ModifierMap* map)
+{
+	unsigned locks = 0;
+	for (int bit = 0; bit < 8; bit++)
+	{
+		if ((map->meaning[bit] & (X11ModifierCapsLock | X11ModifierNumLock))
+				&& !(map->meaning[bit] & X11HotKeyRelevantModifiers))
+			locks |= 1u << bit;
+	}
+	return locks;
+}
 
 // Xlib reports a failed request later and process-wide, so the grab swaps in
 // an error handler for the duration of a synchronised request.
@@ -82,9 +118,10 @@ static int X11HotKeyErrorHandler(Display* display, XErrorEvent* event)
 	return x11HotKeyPreviousHandler ? x11HotKeyPreviousHandler(display, event) : 0;
 }
 
-// Grabs keycode with modifiers (and its lock variants) on the root window.
-// Either every variant is grabbed or none is.
-static inline X11HotKeyGrabResult X11HotKeyGrab(Display* display, int keycode, unsigned modifiers)
+// Grabs keycode with the state bits `mask`, and with every combination of the
+// bits of `locks` added, on the root window. Either every variant is grabbed or
+// none is.
+static inline X11HotKeyGrabResult X11HotKeyGrab(Display* display, int keycode, unsigned mask, unsigned locks)
 {
 	Window root = DefaultRootWindow(display);
 	X11HotKeyGrabResult result = X11HotKeyGrabbed;
@@ -94,16 +131,19 @@ static inline X11HotKeyGrabResult X11HotKeyGrab(Display* display, int keycode, u
 	x11HotKeyErrorCode = 0;
 	x11HotKeyPreviousHandler = XSetErrorHandler(X11HotKeyErrorHandler);
 
-	for (int i = 0; i < 4; i++)
-		XGrabKey(display, keycode, modifiers | x11HotKeyLockVariants[i], root, False, GrabModeAsync, GrabModeAsync);
+	unsigned variant = 0;
+	do
+		XGrabKey(display, keycode, mask | variant, root, False, GrabModeAsync, GrabModeAsync);
+	while ((variant = (variant - locks) & locks) != 0); // the next subset of the lock bits
 	XSync(display, False);
 
 	if (x11HotKeyErrorCode != 0)
 	{
 		result = x11HotKeyErrorCode == BadAccess ? X11HotKeyGrabBusy : X11HotKeyGrabFailed;
 		// The variants that were granted
-		for (int i = 0; i < 4; i++)
-			XUngrabKey(display, keycode, modifiers | x11HotKeyLockVariants[i], root);
+		do
+			XUngrabKey(display, keycode, mask | variant, root);
+		while ((variant = (variant - locks) & locks) != 0);
 		XSync(display, False);
 	}
 
@@ -113,12 +153,14 @@ static inline X11HotKeyGrabResult X11HotKeyGrab(Display* display, int keycode, u
 	return result;
 }
 
-static inline void X11HotKeyUngrab(Display* display, int keycode, unsigned modifiers)
+static inline void X11HotKeyUngrab(Display* display, int keycode, unsigned mask, unsigned locks)
 {
 	Window root = DefaultRootWindow(display);
 
-	for (int i = 0; i < 4; i++)
-		XUngrabKey(display, keycode, modifiers | x11HotKeyLockVariants[i], root);
+	unsigned variant = 0;
+	do
+		XUngrabKey(display, keycode, mask | variant, root);
+	while ((variant = (variant - locks) & locks) != 0);
 	XFlush(display);
 }
 

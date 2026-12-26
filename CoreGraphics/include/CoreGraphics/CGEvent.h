@@ -141,6 +141,13 @@ extern CGError CGGetEventTapList(uint32_t maxNumberOfTaps,
     CGEventTapInformation * _Nullable tapList,
     uint32_t * _Nullable eventTapCount);
 
+// Whether the process may post events to, or listen to the events of, the whole session. The
+// Request functions ask the user for that right where the system can.
+extern bool CGPreflightPostEventAccess(void);
+extern bool CGRequestPostEventAccess(void);
+extern bool CGPreflightListenEventAccess(void);
+extern bool CGRequestListenEventAccess(void);
+
 __END_DECLS
 
 #endif

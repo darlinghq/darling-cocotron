@@ -76,41 +76,30 @@
 }
 
 - (void) appendStringFromRange: (NSRange) range {
-    unichar buffer[range.length];
-    unsigned char *ansi;
-    int i, ansiLength = 0;
+    unichar characters[256];
+    char rtf[256 * 8 + 1]; // the longest is "\\u65535?", and sprintf ends it with a zero
 
-    [_string getCharacters: buffer range: range];
-    for (i = 0; i < range.length; i++) {
-        if (buffer[i] == '\n' || buffer[i] == '\\')
-            ansiLength += 2;
-        else if (buffer[i] > 127)
-            ansiLength += 9; // unicode is encoded as '\uXXXXXX?'
-    }
+    while (range.length > 0) {
+        NSUInteger count = MIN(range.length, sizeof(characters) / sizeof(characters[0]));
+        size_t length = 0;
 
-    ansi = alloca(sizeof(unsigned char) * ansiLength);
-    ansiLength = 0;
-    for (i = 0; i < range.length; i++) {
-        unichar code = buffer[i];
+        [_string getCharacters: characters range: NSMakeRange(range.location, count)];
+        for (NSUInteger i = 0; i < count; i++) {
+            unichar code = characters[i];
 
-        if (code == '\n') {
-            ansi[ansiLength++] = '\\';
-            ansi[ansiLength++] = '\n';
-        } else if (code == '\\') {
-            ansi[ansiLength++] = '\\';
-            ansi[ansiLength++] = '\\';
-        } else if (code > 127) {
-            // "= \u<code>?" where "?" is a substitution char for readers not
-            // supporting
-
-            int len = sprintf((char *) ansi + ansiLength, "\\u%d?", code);
-            ansiLength += len;
-        } else {
-            ansi[ansiLength++] = code;
+            if (code > 127) {
+                // "?" is for readers that do not know \u
+                length += sprintf(rtf + length, "\\u%d?", code);
+                continue;
+            }
+            if (code == '\n' || code == '\\' || code == '{' || code == '}')
+                rtf[length++] = '\\';
+            rtf[length++] = code;
         }
+        [_data appendBytes: rtf length: length];
+        range.location += count;
+        range.length -= count;
     }
-
-    [_data appendBytes: ansi length: ansiLength];
 }
 
 // The name the attachment's file got in the RTFD directory, or nil when it

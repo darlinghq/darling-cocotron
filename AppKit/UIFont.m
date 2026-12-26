@@ -1,4 +1,5 @@
 #import <AppKit/UIFont.h>
+#import <AppKit/UIFontUnwrap.h>
 #import <AppKit/NSFontManager.h>
 
 @implementation UIFontDescriptor
@@ -9,6 +10,10 @@
 }
 
 @end
+
+NSFont *_NSFontUnwrappingUIFont(id value) {
+    return [value isKindOfClass: [UIFont class]] ? [value _wrappedFont] : value;
+}
 
 @implementation UIFont
 

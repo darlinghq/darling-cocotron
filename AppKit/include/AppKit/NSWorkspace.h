@@ -66,6 +66,7 @@ APPKIT_EXPORT NSString *const NSWorkspaceDidTerminateApplicationNotification;
 APPKIT_EXPORT const NSNotificationName NSWorkspaceScreensDidSleepNotification;
 APPKIT_EXPORT const NSNotificationName NSWorkspaceScreensDidWakeNotification;
 APPKIT_EXPORT const NSNotificationName NSWorkspaceWillSleepNotification;
+APPKIT_EXPORT const NSNotificationName NSWorkspaceWillLaunchApplicationNotification;
 APPKIT_EXPORT const NSNotificationName NSWorkspaceSessionDidBecomeActiveNotification;
 APPKIT_EXPORT NSNotificationName const NSWorkspaceDidActivateApplicationNotification;
 APPKIT_EXPORT const NSNotificationName NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification;
@@ -112,6 +113,7 @@ typedef NS_ENUM(NSInteger, NSWorkspaceAuthorizationType) {
 @property(readonly) BOOL accessibilityDisplayShouldReduceTransparency;
 @property(readonly) BOOL accessibilityDisplayShouldInvertColors;
 @property(readonly) BOOL accessibilityDisplayShouldReduceMotion;
+@property(readonly) BOOL accessibilityDisplayShouldShowToolbarButtonShapes;
 @property(readonly, getter=isVoiceOverEnabled) BOOL voiceOverEnabled;
 @property(readonly, getter=isSwitchControlEnabled) BOOL switchControlEnabled;
 

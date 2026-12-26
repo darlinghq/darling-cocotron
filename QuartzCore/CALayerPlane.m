@@ -19,6 +19,7 @@
 
 
 #include <pthread.h>
+#import "CALayerInternal.h"
 #import "CALayerPlane.h"
 #import <QuartzCore/CATransform3D.h>
 #import <QuartzCore/CATransformLayer.h>
@@ -96,7 +97,7 @@ static BOOL subtreeDrawsInRect(CALayer *layer, CALayer *root, CGRect rect) {
     if (draws && CGRectIntersectsRect(frame, rect))
         return YES;
 
-    if ([layer masksToBounds]) {
+    if ([layer _clipsContents]) {
         rect = CGRectIntersection(rect, frame);
         if (CGRectIsEmpty(rect))
             return NO;
@@ -142,7 +143,7 @@ BOOL CALayerCanPresentOnOwnPlane(CALayer *layer, CALayer *root) {
 
         // Clipped by the parent's bounds: only a clip that leaves the whole
         // layer visible keeps it on its plane.
-        if ([parent masksToBounds] || parent == root) {
+        if ([parent _clipsContents] || parent == root) {
             CGRect parentFrame = CALayerPlaneFrameInRoot(parent, root);
             if (!CGRectContainsRect(parentFrame, frame))
                 return NO;

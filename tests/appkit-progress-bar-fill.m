@@ -36,9 +36,36 @@ static int blueColumns(int width, double min, double max, double value) {
     [p cacheDisplayInRect: [p bounds] toBitmapImageRep: rep];
     [p removeFromSuperview];
     int blue = 0;
+    NSInteger pw = [rep pixelsWide], ph = [rep pixelsHigh];
+    if (pw <= 0 || ph <= 0)
+        return 0;
+    double sx = width > 0 ? (double) pw / (double) width : 1.0;
+    double sy = (double) ph / 14.0;
+    NSInteger y0 = (NSInteger) floor(6 * sy), y1 = (NSInteger) floor(7 * sy);
+    if (y0 < 0) y0 = 0;
+    if (y0 >= ph) y0 = ph - 1;
+    if (y1 <= y0) y1 = y0 + 1;
+    if (y1 > ph) y1 = ph;
     for (int x = 0; x < width; x++) {
-        NSColor *c = [[rep colorAtX: x y: 6] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
-        if ([c blueComponent] * 255 > 150 && [c redComponent] < 0.5 && [c alphaComponent] > 0.9)
+        NSInteger x0 = (NSInteger) floor(x * sx), x1 = (NSInteger) floor((x + 1) * sx);
+        if (x0 < 0) x0 = 0;
+        if (x0 >= pw) x0 = pw - 1;
+        if (x1 <= x0) x1 = x0 + 1;
+        if (x1 > pw) x1 = pw;
+        double r = 0, b = 0, a = 0;
+        NSInteger n = 0;
+        for (NSInteger py = y0; py < y1; py++) {
+            for (NSInteger px = x0; px < x1; px++) {
+                NSColor *c = [[rep colorAtX: px y: py] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+                if (c == nil)
+                    continue;
+                r += [c redComponent];
+                b += [c blueComponent];
+                a += [c alphaComponent];
+                n++;
+            }
+        }
+        if (n > 0 && (b / n) * 255 > 150 && (r / n) < 0.5 && (a / n) > 0.9)
             blue++;
     }
     return blue;

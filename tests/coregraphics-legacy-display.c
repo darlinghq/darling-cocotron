@@ -15,6 +15,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+// (CoreGraphics SPI) a count that changes when the framebuffer was written into, 0 when the system cannot tell
+extern uint64_t _CGSDisplayFramebufferWrites(CGDirectDisplayID display);
+
 #define CHECK(n, cond) do { if (!(cond)) { printf("FAIL check %d: %s\n", n, #cond); return n; } } while (0)
 
 static long number(CFDictionaryRef dict, CFStringRef key, int *found) {
@@ -119,6 +122,15 @@ int main(void) {
         CHECK(31, CGDisplayAddressForPosition(display, 3, 2) == bytes + 2 * (size_t) bytesPerRow + 3 * (bpp / 8));
         CHECK(32, CGDisplayAddressForPosition(display, -1, 0) == NULL && CGDisplayAddressForPosition(display, 0, -1) == NULL);
         CHECK(33, CGDisplayAddressForPosition(display, 0, 0) == base);
+
+        // The count of writes into the block changes with a write, and only then. The presenter and the other users of the
+        // count do not change it. 0 throughout where the system cannot tell.
+        uint64_t writes = _CGSDisplayFramebufferWrites(display);
+        CHECK(60, _CGSDisplayFramebufferWrites(display) == writes);
+        bytes[0] ^= 1;
+        CHECK(61, writes == 0 || _CGSDisplayFramebufferWrites(display) != writes);
+        writes = _CGSDisplayFramebufferWrites(display);
+        CHECK(62, _CGSDisplayFramebufferWrites(display) == writes);
     }
 
     // The beam position is 0 and no palette can be set.

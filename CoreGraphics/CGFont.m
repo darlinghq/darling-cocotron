@@ -39,6 +39,13 @@ CGFontRef CGFontCreateWithFontName(CFStringRef name) {
     return (CGFontRef)O2FontCreateWithFontName((NSString *) name);
 }
 
+// Deprecated API: platformFontReference points at a legacy ATSFontRef. Darling has no ATS
+// font registry to resolve it against, so this reports failure with NULL; the SDK header marks the return __nullable.
+// Defined so clients that link it (cairo's quartz backend, reached via pango) can load.
+CGFontRef CGFontCreateWithPlatformFont(void *platformFontReference) {
+    return NULL;
+}
+
 CGFontRef CGFontRetain(CGFontRef self) {
     return (CGFontRef)O2FontRetain((O2FontRef)self);
 }

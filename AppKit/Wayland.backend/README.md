@@ -64,6 +64,8 @@ chooses by the globals the compositor advertises, never by the application:
     application's request for a place is not honoured. A floating window shown before any document window is a toplevel
     until a document window is shown.
   - When a classic program's first window is closed, the next one takes its place and the others follow it.
+  - When a classic program shows a window that the first one lies fully inside of, that window takes the place of the first one, which
+    is attached to it, below it: a program that covers the screen with a backdrop and then with a larger window has both in place.
 - A compositor that offers a zone protocol (`ext-zones`, still experimental as `xx-zones`) could place every window; the
   backend does not use it yet.
 
@@ -117,9 +119,10 @@ hasMainMenuForStyleMask:]`) draw the menu in a strip of their own. A compositor 
 gets a menu bar surface along the top of the screen (an `NSMenuBarWindow`, see `NSMenuBarController`), shown only
 while the application is active, has a main menu and no visible window carries the strip: an application with
 only borderless or utility windows, or none. An xdg-shell client alone cannot place such a surface, so there the
-strips are all there is. The bar follows the application's activation: it goes away after a moment when another
-client takes the keyboard focus. Closing the last window does not end the activation, because nothing shows
-whether another client has the focus then.
+strips are all there is, and a titled window keeps its strip also under a full-size content view or an invisible
+title bar. The bar follows the application's activation: it goes away after a moment when another client takes the
+keyboard focus. Closing the last window does not end the activation, because nothing shows whether another client has
+the focus then.
 
 The `DarlingMenuBarStyle` preference (application domain, NSGlobalDomain or `org.darlinghq.AppKit`) changes the
 choice: `window` always uses the strips (the global menu is not used), `screen` never uses them while the menu

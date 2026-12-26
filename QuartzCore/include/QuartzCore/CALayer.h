@@ -140,6 +140,7 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
         CGFloat _borderWidth;
         CGFloat _cornerRadius;
         BOOL _masksToBounds;
+        BOOL _isOwnSurface;
         CALayer *_mask;
         NSArray *_filters;
         id _compositingFilter;
@@ -196,6 +197,11 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
 }
 
 + (instancetype) layer;
+
+// A copy with the values the running animations give now, and the layer a
+// presentation copy was made from (the receiver for a model layer).
+- (instancetype) presentationLayer;
+- (instancetype) modelLayer;
 
 @property(copy) NSString *name;
 @property(readonly) CALayer *superlayer;
@@ -347,6 +353,10 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
 + (id) defaultValueForKey: (NSString *) key;
 + (BOOL) needsDisplayForKey: (NSString *) key;
 
+@end
+
+@interface CALayer (CALayerRender)
+- (void) renderInContext: (CGContextRef) context;
 @end
 
 // NSNull in an actions dictionary disables the action for its key.

@@ -71,7 +71,7 @@ CGRect CGRectIntersection(CGRect rect0, CGRect rect1) {
 }
 
 CGRect CGRectIntegral(CGRect rect) {
-    if (!CGRectIsEmpty(rect)) {
+    if (!CGRectIsNull(rect) && (rect.size.width != 0 || rect.size.height != 0)) {
         CGFloat maxX = ceil(CGRectGetMaxX(rect));
         CGFloat maxY = ceil(CGRectGetMaxY(rect));
         rect.origin.x = floor(rect.origin.x);
@@ -126,14 +126,14 @@ bool CGPointMakeWithDictionaryRepresentation(CFDictionaryRef dict,
     CFNumberRef num;
 
     num = (CFNumberRef) CFDictionaryGetValue(dict, CFSTR("X"));
-    if (CFGetTypeID(num) != CFNumberGetTypeID())
+    if (!num || CFGetTypeID(num) != CFNumberGetTypeID())
         return NO;
 
     if (!CFNumberGetValue(num, kCFNumberCGFloatType, &point->x))
         return NO;
 
     num = (CFNumberRef) CFDictionaryGetValue(dict, CFSTR("Y"));
-    if (CFGetTypeID(num) != CFNumberGetTypeID())
+    if (!num || CFGetTypeID(num) != CFNumberGetTypeID())
         return NO;
 
     if (!CFNumberGetValue(num, kCFNumberCGFloatType, &point->y))
@@ -168,14 +168,14 @@ bool CGSizeMakeWithDictionaryRepresentation(CFDictionaryRef dict, CGSize *size)
     CFNumberRef num;
 
     num = (CFNumberRef) CFDictionaryGetValue(dict, CFSTR("Width"));
-    if (CFGetTypeID(num) != CFNumberGetTypeID())
+    if (!num || CFGetTypeID(num) != CFNumberGetTypeID())
         return NO;
 
     if (!CFNumberGetValue(num, kCFNumberCGFloatType, &size->width))
         return NO;
 
     num = (CFNumberRef) CFDictionaryGetValue(dict, CFSTR("Height"));
-    if (CFGetTypeID(num) != CFNumberGetTypeID())
+    if (!num || CFGetTypeID(num) != CFNumberGetTypeID())
         return NO;
 
     if (!CFNumberGetValue(num, kCFNumberCGFloatType, &size->height))
@@ -286,7 +286,8 @@ CGRect CGRectOffset(CGRect rect, CGFloat dx, CGFloat dy) {
 }
 
 bool CGRectIsEmpty(CGRect rect) {
-    return ((rect.size.width == 0) && (rect.size.height == 0)) ? TRUE : FALSE;
+    // the null rectangle, or one without area
+    return CGRectIsNull(rect) || rect.size.width == 0 || rect.size.height == 0;
 }
 
 bool CGRectIntersectsRect(CGRect a, CGRect b) {
