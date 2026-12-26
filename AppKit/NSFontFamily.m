@@ -251,6 +251,12 @@ static NSUInteger listedGeneration = 0;
     for (NSString *familyName in initialFamilyNames) {
         [self addFontFamilyWithName: familyName]->_installed = YES;
     }
+    // The system font's family is in no list of names, but its faces are converted into each other like any other
+    // family's.
+    NSArray *systemFaces = O2FontCopyInstalledFaces(@".AppleSystemUIFont", nil, nil, nil);
+    if ([systemFaces count] > 0)
+        [self addFontFamilyWithName: @".AppleSystemUIFont"]->_installed = YES;
+    [systemFaces release];
 }
 
 + (NSFontFamily *) fontFamilyWithName: (NSString *) name {

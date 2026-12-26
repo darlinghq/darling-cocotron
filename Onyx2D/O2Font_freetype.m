@@ -2095,8 +2095,6 @@ static NSString *variationAxisName(FT_Face face, FT_UInt nameID) {
 // The full font name of the name table when the font was created with its own PostScript name
 // or has no created name (made from data), else the name the font was created with.
 - (NSString *) copyFullName {
-    if (_systemFaceName != nil)
-        return [[NSString alloc] initWithFormat: @"System Font %s", _face->style_name];
     @synchronized(self) {
         NSString *name = [super copyFullName];
         if (name != nil) {

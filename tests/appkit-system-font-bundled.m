@@ -33,6 +33,8 @@ int main(void)
 		NSFont *bold = [NSFont boldSystemFontOfSize: size];
 
 		CHECK([regular pointSize] == size);
+		CHECK([regular ascender] == [medium ascender]);
+		CHECK([regular ascender] == [bold ascender]);
 		CHECK(widthOf(text, medium) > widthOf(text, regular));
 		CHECK(widthOf(text, bold) > widthOf(text, medium));
 		CHECK(([[NSFontManager sharedFontManager] traitsOfFont: bold] & NSBoldFontMask) != 0);
