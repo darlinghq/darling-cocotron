@@ -42,6 +42,7 @@ typedef NS_ENUM(NSInteger, NSTabViewControllerTabStyle) {
         NSViewControllerTransitionOptions _transitionOptions;
         NSInteger _flags;
         NSSegmentedControl *_segmentedControl;
+        NSView *_container;
     NS_EXTRA_IVARS_END(NSTabViewController)
 }
 

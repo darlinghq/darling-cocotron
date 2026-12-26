@@ -1,7 +1,8 @@
 // Copyright (C) 2026 Lubos Dolezel
 //
-// A window that shows the view of an NSTabViewController keeps the toolbar it has, and the segmented control styles
-// leave a window without a toolbar alone. The toolbar style does not give the window a toolbar of its tabs yet.
+// The segmented control styles of an NSTabViewController leave the window's toolbar alone, whether it has one or not.
+// Not checked, because Darling does not do it yet: on macOS 26.7.3 the toolbar style gives the window the controller's
+// toolbar and replaces one it had.
 // Needs a window server (run under a compositor), unlike appkit-tab-view-controller.
 #import <AppKit/AppKit.h>
 #import <AppKit/NSTabViewController.h>
@@ -44,6 +45,8 @@ int main(void) {
         [t addTabViewItem: ib];
         [t setSelectedTabViewItemIndex: 1];
 
+        // Until the view is loaded, macOS keeps the tab view without items and selecting one through it raises.
+        [t view];
         // A selection made through the tab view reaches title observers once.
         TitleCounter *counter = [[TitleCounter alloc] init];
         [t addObserver: counter forKeyPath: @"title" options: 0 context: NULL];
@@ -66,7 +69,6 @@ int main(void) {
         CHECK([window2 toolbar] == nil);
 
         NSTabViewController *other = [[NSTabViewController alloc] init];
-        [other setTabStyle: NSTabViewControllerTabStyleToolbar];
         NSWindow *window3 = newWindow();
         NSToolbar *mine = [[NSToolbar alloc] initWithIdentifier: @"mine"];
         [window3 setToolbar: mine];

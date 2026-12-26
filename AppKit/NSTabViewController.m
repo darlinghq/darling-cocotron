@@ -19,8 +19,8 @@
 
 // NSTabViewController: a view controller that shows its child view controllers as the tabs of an NSTabView. The two
 // segmented control styles put a segmented control above or below the tab view in the controller's view; a tab view
-// that the program provides keeps showing its own tabs. Known gaps: the toolbar style gives no toolbar yet, and a
-// tab's label that changes after the control was laid out is not copied to its segment until the control is next updated.
+// that the program provides keeps showing its own tabs. Known gap: the toolbar style gives no toolbar yet (on macOS
+// 26.7.3 the window gets the controller's toolbar, also when it had another one).
 // The values observed on macOS 26.7.3 (tier 2) and pinned by tests/appkit-tabviewcontroller.m: the default tab style
 // is the segmented control on top, the default transition options are NSViewControllerTransitionAllowUserInteraction,
 // the title propagation is on, the tab view that the controller makes for itself has no tabs and no border, the
@@ -61,11 +61,23 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
     return self;
 }
 
+// macOS 26.7.3 decodes a controller that was archived in code with no items, the unspecified style and the default
+// options. The style and the items of a storyboard are not read yet.
+- (instancetype) initWithCoder: (NSCoder *) coder {
+    if ((self = [super initWithCoder: coder]) == nil)
+        return nil;
+    EX->_tabStyle = NSTabViewControllerTabStyleUnspecified;
+    EX->_transitionOptions = NSViewControllerTransitionAllowUserInteraction;
+    EX->_tabViewItems = [[NSMutableArray alloc] init];
+    return self;
+}
+
 - (void) dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver: self];
     if (NS_EXTRA_ALLOCATED(NSTabViewController, self)) {
         [EX->_segmentedControl setTarget: nil];
         [EX->_segmentedControl release];
+        [EX->_container release];
         if ([EX->_tabView delegate] == self)
             [EX->_tabView setDelegate: nil];
         [EX->_tabView release];
@@ -93,8 +105,7 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
 }
 
 // The tab view's will/didSelect delegate callbacks post this change, so the setter must not post it a second time.
-// Not covered: NSTabView clears the selection without a callback when the last remaining item is removed, and inserting
-// or removing an item before the selection shifts the index; neither posts a change yet.
+// Inserting and removing items post it when they shift the index or remove the last item.
 + (BOOL) automaticallyNotifiesObserversForKey: (NSString *) key {
     if ([key isEqualToString: @"selectedTabViewItemIndex"])
         return NO;
@@ -173,23 +184,27 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
                                              selector: @selector(_containerFrameChanged:)
                                                  name: NSViewFrameDidChangeNotification
                                                object: container];
+    [EX->_container release];
+    EX->_container = [container retain];
+    [container addSubview: [self tabView]];
     [self setView: container];
     [self _updateContainer];
 }
 
 // Relayout on a frame change is Darling's choice; macOS 26.1 laid out only on a layout pass (tabsvc-16-segmented-out.txt:5).
-// Gap: the observer stays on the view loadView made; a view the program later sets with -setView: is not observed.
 - (void) _containerFrameChanged: (NSNotification *) note {
     [self _updateContainer];
 }
 
 // The segmented control of a style that has one: present even with no items (tabsvc-16-segmented-out.txt:4-5), absent
 // in the toolbar and unspecified styles (tabsvc-16-segmented-out.txt:67).
+// Only the view that -loadView made is laid out. When the program's view is the tab view or holds it, the tab view keeps
+// its place and its frame, and there is no segmented control (macOS 26.7.3).
 - (void) _updateContainer {
-    if (![self isViewLoaded])
-        return;
-    NSView *container = [self view];
+    NSView *container = EX->_container;
     NSTabView *tabView = [self tabView];
+    if (container == nil || [tabView superview] != container)
+        return;
     NSTabViewControllerTabStyle style = EX->_tabStyle;
     BOOL onTop = style == NSTabViewControllerTabStyleSegmentedControlOnTop;
     BOOL wantControl = onTop || style == NSTabViewControllerTabStyleSegmentedControlOnBottom;
@@ -208,8 +223,6 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
         [control release];
         control = EX->_segmentedControl = nil;
     }
-    if ([tabView superview] != container)
-        [container addSubview: tabView];
     [tabView setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
     if (control != nil && [control superview] != container)
         [container addSubview: control];
@@ -305,8 +318,18 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
     } @finally {
         EX->_flags &= ~TabFlagInsertingItem;
     }
+    [self _insertItem: item atIndex: index];
+}
+
+- (void) _insertItem: (NSTabViewItem *) item atIndex: (NSInteger) index {
+    BOOL shifts = [self selectedTabViewItemIndex] >= index;
+
+    if (shifts)
+        [self willChangeValueForKey: @"selectedTabViewItemIndex"];
     [EX->_tabViewItems insertObject: item atIndex: index];
     [[self tabView] insertTabViewItem: item atIndex: index];
+    if (shifts)
+        [self didChangeValueForKey: @"selectedTabViewItemIndex"];
 }
 
 // Items and children are one list (every item has a view controller, and a controller has one item), so an item's
@@ -324,9 +347,7 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
     if ([child parentViewController] == self)
         return;
     [super insertChildViewController: child atIndex: index];
-    NSTabViewItem *item = [NSTabViewItem tabViewItemWithViewController: child];
-    [EX->_tabViewItems insertObject: item atIndex: index];
-    [[self tabView] insertTabViewItem: item atIndex: index];
+    [self _insertItem: [NSTabViewItem tabViewItemWithViewController: child] atIndex: index];
 }
 
 - (void) removeChildViewControllerAtIndex: (NSInteger) index {
@@ -334,18 +355,30 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
                              @"index < [[self childViewControllers] count] && index >= 0");
     NSTabViewItem *item = [[self tabViewItemForViewController: [[self childViewControllers] objectAtIndex: index]] retain];
 
-    // macOS 26.1, view not loaded (probe tabsvc-13:37-40): removing the selected first of several items selects the
-    // last one, where the tab view would select the second. Every other removal follows the tab view's rule, previous
-    // else next, which fits the loaded data points (t2c-out.txt:4 and :6, tests/appkit-tab-view-controller.m test_remove)
-    // and tabsvc-11:94-97.
-    if (item != nil && item == [EX->_tabView selectedTabViewItem] && index == 0 && [EX->_tabViewItems count] > 1 &&
-        ![self isViewLoaded])
-        [EX->_tabView selectTabViewItem: [EX->_tabViewItems lastObject]];
+    // The next selection comes first, while the item is still there (macOS 26.7.3: observers see the neighbour selected
+    // among the old items, then its index among the new ones). It is the previous item, else the next one; the last one
+    // when the first of several goes and the view is not loaded (macOS 26.1, probe tabsvc-13:37-40).
+    NSUInteger count = [EX->_tabViewItems count];
+    if (item != nil && item == [self _selectedItem] && count > 1) {
+        NSUInteger next = index > 0 ? index - 1 : [self isViewLoaded] ? 1 : count - 1;
+        [EX->_tabView selectTabViewItem: [EX->_tabViewItems objectAtIndex: next]];
+        // The selection runs the program's code, which can move or remove the item.
+        index = [[self childViewControllers] indexOfObjectIdenticalTo: [item viewController]];
+        if (index == NSNotFound) {
+            [item release];
+            return;
+        }
+    }
+    BOOL changes = item != nil && [self selectedTabViewItemIndex] >= index;
+    if (changes)
+        [self willChangeValueForKey: @"selectedTabViewItemIndex"];
     [super removeChildViewControllerAtIndex: index];
     if (item != nil) {
         [EX->_tabViewItems removeObjectIdenticalTo: item];
         [[self tabView] removeTabViewItem: item];
     }
+    if (changes)
+        [self didChangeValueForKey: @"selectedTabViewItemIndex"];
     [item release];
 }
 
@@ -369,7 +402,7 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
     [self tabView];
     NSTabViewItem *selected = [self _selectedItem];
 
-    return selected != nil ? [EX->_tabView indexOfTabViewItem: selected] : -1;
+    return selected != nil ? (NSInteger) [EX->_tabViewItems indexOfObjectIdenticalTo: selected] : -1;
 }
 
 - (void) setSelectedTabViewItemIndex: (NSInteger) index {

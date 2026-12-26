@@ -487,11 +487,12 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
             }
         }
 
-        if (newIndex == NSNotFound) {
-            [[_selectedItem view] removeFromSuperview];
-            _selectedItem = nil;
-        } else {
+        if (newIndex != NSNotFound)
             [self selectTabViewItemAtIndex: newIndex];
+        // No other item, or the delegate refused it: macOS 26.7.3 then has no selected item.
+        if (_selectedItem == item) {
+            [[item view] removeFromSuperview];
+            _selectedItem = nil;
         }
     }
 

@@ -616,6 +616,153 @@ static void test_tab_view_replacement(void) {
     CHECK([other numberOfTabViewItems] == 1 && [[[other tabViewItemAtIndex: 0] label] isEqual: @"Own1"]);
 }
 
+// The rest was observed on macOS 26.7.3.
+@interface RefusingTabViewController : NSTabViewController { @public BOOL refuses; }
+@end
+@implementation RefusingTabViewController
+- (BOOL) tabView: (NSTabView *) tabView shouldSelectTabViewItem: (NSTabViewItem *) item {
+    return refuses ? NO : [super tabView: tabView shouldSelectTabViewItem: item];
+}
+@end
+
+// The controller lays out only a view it made itself.
+static void test_own_view(void) {
+    NSTabViewController *t = [[NSTabViewController alloc] init];
+    [t setView: [t tabView]];
+    [t addTabViewItem: [NSTabViewItem tabViewItemWithViewController: makeChild(@"A")]];
+    [t addTabViewItem: [NSTabViewItem tabViewItemWithViewController: makeChild(@"B")]];
+    [t setTabStyle: NSTabViewControllerTabStyleSegmentedControlOnBottom];
+    [t setSelectedTabViewItemIndex: 1];
+    CHECK([t view] == [t tabView] && [[t tabView] superview] == nil);
+    CHECK([t selectedTabViewItemIndex] == 1 && [[[t tabView] subviews] count] == 1);
+    [t release];
+
+    t = [[NSTabViewController alloc] init];
+    NSView *view = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 400, 300)] autorelease];
+    NSView *inner = [[[NSView alloc] initWithFrame: NSMakeRect(10, 10, 200, 200)] autorelease];
+    [view addSubview: inner];
+    [[t tabView] setFrame: NSMakeRect(5, 5, 100, 100)];
+    [inner addSubview: [t tabView]];
+    [t setView: view];
+    [t addTabViewItem: [NSTabViewItem tabViewItemWithViewController: makeChild(@"A")]];
+    CHECK([[t tabView] superview] == inner && NSEqualRects([[t tabView] frame], NSMakeRect(5, 5, 100, 100)));
+    CHECK([[view subviews] count] == 1);
+    [t release];
+}
+
+// A subclass that puts the view of -loadView into a larger one keeps the layout and the segmented control (not compared with macOS yet).
+@interface WrappingTabViewController : NSTabViewController
+@end
+@implementation WrappingTabViewController
+- (void) loadView {
+    [super loadView];
+    NSView *outer = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 600, 600)] autorelease];
+    [outer addSubview: [self view]];
+    [self setView: outer];
+}
+@end
+
+static void test_wrapped_view(void) {
+    NSTabViewController *t = [[WrappingTabViewController alloc] init];
+    [t view];
+    [t addTabViewItem: [NSTabViewItem tabViewItemWithViewController: makeChild(@"A")]];
+    [t addTabViewItem: [NSTabViewItem tabViewItemWithViewController: makeChild(@"B")]];
+    NSView *inner = [[t tabView] superview];
+    CHECK(inner != [t view] && [inner superview] == [t view]);
+    NSSegmentedControl *control = nil;
+    for (NSView *view in [inner subviews])
+        if ([view isKindOfClass: [NSSegmentedControl class]])
+            control = (NSSegmentedControl *) view;
+    CHECK(control != nil && [control segmentCount] == 2);
+    [t release];
+
+    // Setting the same view again changes nothing.
+    t = [[NSTabViewController alloc] init];
+    [t setView: [t view]];
+    [t addTabViewItem: [NSTabViewItem tabViewItemWithViewController: makeChild(@"A")]];
+    CHECK(segmentedControlOf(t) != nil && [segmentedControlOf(t) segmentCount] == 1);
+    [t release];
+}
+
+// The selected item goes and the delegate refuses every other one: nothing is selected, and a later selection works.
+// The selected index is not checked: macOS keeps 0 there, Darling says -1.
+static void test_refused_after_removal(void) {
+    RefusingTabViewController *t = [[RefusingTabViewController alloc] init];
+    [t view];
+    [t addTabViewItem: [NSTabViewItem tabViewItemWithViewController: makeChild(@"A")]];
+    [t addTabViewItem: [NSTabViewItem tabViewItemWithViewController: makeChild(@"B")]];
+    [t addTabViewItem: [NSTabViewItem tabViewItemWithViewController: makeChild(@"D")]];
+    t->refuses = YES;
+    [t removeTabViewItem: [[t tabViewItems] objectAtIndex: 0]];
+    CHECK([[t tabViewItems] count] == 2 && [[t tabView] selectedTabViewItem] == nil);
+    [t setTabStyle: NSTabViewControllerTabStyleSegmentedControlOnBottom];
+    t->refuses = NO;
+    [t setSelectedTabViewItemIndex: 1];
+    CHECK([t selectedTabViewItemIndex] == 1 && [[[[t tabView] selectedTabViewItem] label] isEqual: @"D"]);
+    [t release];
+}
+
+@interface IndexObserver : NSObject { @public NSMutableString *seen; }
+@end
+@implementation IndexObserver
+- (void) observeValueForKeyPath: (NSString *) keyPath ofObject: (id) object change: (NSDictionary *) change context: (void *) context {
+    [seen appendFormat: @"%ld/%lu ", (long) [object selectedTabViewItemIndex], (unsigned long) [[object tabViewItems] count]];
+}
+@end
+
+// Observers of the selected index see it with the items it belongs to (index/number of items).
+static void test_index_observers(void) {
+    NSTabViewController *t = [[NSTabViewController alloc] init];
+    IndexObserver *o = [[IndexObserver alloc] init];
+    o->seen = [NSMutableString string];
+    [t view];
+    [t addTabViewItem: [NSTabViewItem tabViewItemWithViewController: makeChild(@"A")]];
+    [t addTabViewItem: [NSTabViewItem tabViewItemWithViewController: makeChild(@"B")]];
+    [t addTabViewItem: [NSTabViewItem tabViewItemWithViewController: makeChild(@"D")]];
+    [t addObserver: o forKeyPath: @"selectedTabViewItemIndex" options: 0 context: NULL];
+    [t removeTabViewItem: [[t tabViewItems] objectAtIndex: 0]];
+    CHECKV([o->seen isEqual: @"1/3 0/2 "], "%s", [o->seen UTF8String]);
+    [t setSelectedTabViewItemIndex: 1];
+    [o->seen setString: @""];
+    [t removeTabViewItem: [[t tabViewItems] objectAtIndex: 0]];
+    CHECKV([o->seen isEqual: @"0/1 "], "%s", [o->seen UTF8String]);
+    [o->seen setString: @""];
+    [t insertTabViewItem: [NSTabViewItem tabViewItemWithViewController: makeChild(@"E")] atIndex: 0];
+    CHECKV([o->seen isEqual: @"1/2 "], "%s", [o->seen UTF8String]);
+    [o->seen setString: @""];
+    [t removeTabViewItem: [[t tabViewItems] objectAtIndex: 1]];
+    [t removeTabViewItem: [[t tabViewItems] objectAtIndex: 0]];
+    CHECKV([o->seen isEqual: @"0/2 -1/0 "], "%s", [o->seen UTF8String]);
+    [t addChildViewController: makeChild(@"A")];
+    [o->seen setString: @""];
+    [t insertChildViewController: makeChild(@"B") atIndex: 0];
+    CHECKV([o->seen isEqual: @"1/2 "], "%s", [o->seen UTF8String]);
+    [o->seen setString: @""];
+    [t removeChildViewControllerAtIndex: 0];
+    CHECKV([o->seen isEqual: @"0/1 "], "%s", [o->seen UTF8String]);
+    [t removeObserver: o forKeyPath: @"selectedTabViewItemIndex"];
+    [o release];
+    [t release];
+}
+
+// A controller made by a decoder takes and removes items.
+static void test_decoded(void) {
+    NSData *data = [NSKeyedArchiver archivedDataWithRootObject: @"none"];
+    NSKeyedUnarchiver *coder = [[NSKeyedUnarchiver alloc] initForReadingWithData: data];
+    NSTabViewController *t = [[NSTabViewController alloc] initWithCoder: coder];
+    CHECK([t tabStyle] == NSTabViewControllerTabStyleUnspecified && [t transitionOptions] == 4096);
+    CHECK([[t tabViewItems] count] == 0 && [t selectedTabViewItemIndex] == -1);
+    [t addTabViewItem: [NSTabViewItem tabViewItemWithViewController: makeChild(@"A")]];
+    [t addTabViewItem: [NSTabViewItem tabViewItemWithViewController: makeChild(@"B")]];
+    [t view];
+    [t setSelectedTabViewItemIndex: 1];
+    [t removeTabViewItem: [[t tabViewItems] objectAtIndex: 0]];
+    CHECK([[t tabViewItems] count] == 1 && [[t tabView] numberOfTabViewItems] == 1 && [t selectedTabViewItemIndex] == 0);
+    [t release];
+    [coder finishDecoding];
+    [coder release];
+}
+
 // macOS 26.1, tabsvc-15-tabview-out.txt:41-46: the options are stored as given, whatever the value, and tab style
 // changes leave them alone. That a transition runs on selecting a tab was not probed.
 static void test_transition_options(void) {
@@ -661,6 +808,11 @@ int main(void) {
 #endif
         test_tab_view_replacement();
         test_transition_options();
+        test_own_view();
+        test_wrapped_view();
+        test_refused_after_removal();
+        test_index_observers();
+        test_decoded();
         test_title_propagation();
         if (failures) { fprintf(stderr, "%d failure(s)\n", failures); return 1; }
         printf("PASS\n");
