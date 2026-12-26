@@ -65,6 +65,26 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
 - (void) drawAtPoint: (NSPoint) point;
 @end
 
+// The layout manager that strings are measured and drawn with as a whole. Its lines of the system font are a little
+// taller than the lines of a text view at some sizes; see -[NSFont _systemStringLineHeight].
+@interface NSFont (NSStringDrawerLineHeight)
+- (CGFloat) _systemStringLineHeight;
+@end
+
+__attribute__((visibility("hidden")))
+@interface NSStringDrawerLayoutManager : NSLayoutManager
+@end
+
+@implementation NSStringDrawerLayoutManager
+
+// NSTypesetter and NSLayoutManager ask for the height of a line of a font here.
+- (CGFloat) _lineHeightForFont: (NSFont *) font {
+    CGFloat height = [font _systemStringLineHeight];
+    return height > 0 ? height : [font defaultLineHeightForFont];
+}
+
+@end
+
 @implementation NSStringDrawer
 
 + (NSStringDrawer *) sharedStringDrawer {
@@ -75,7 +95,7 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
     self = [super init];
     if (self != nil) {
         _textStorage = [NSTextStorage new];
-        _layoutManager = [NSLayoutManager new];
+        _layoutManager = [NSStringDrawerLayoutManager new];
         _textContainer = [[NSTextContainer alloc] init];
         [_textContainer setLineFragmentPadding: 0];
 
@@ -700,7 +720,7 @@ __attribute__((visibility("hidden"))) NSAttributedString *NSStringDrawerEllipsiz
 
 - (void) _setUpWithMaxSize: (NSSize) size {
     _textStorage = [NSTextStorage new];
-    _layoutManager = [NSLayoutManager new];
+    _layoutManager = [NSStringDrawerLayoutManager new];
     _textContainer = [[NSTextContainer alloc] init];
     [_textContainer setLineFragmentPadding: 0];
 

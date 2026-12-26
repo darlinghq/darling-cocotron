@@ -104,6 +104,35 @@ static void checkDerived(const char *what, NSFont *font, CGFloat size) {
     CGFontRelease(graphics);
 }
 
+// QUIRK: one line of a string in the system font, or of a text cell, is round(ascender) high plus the descender
+// rounded up up to 21 points and to the nearest point above (macOS 27.3; up to 16 points on 10.14.4, so the sizes
+// between are only checked on newer releases). NSLayoutManager's line height rounds both to the nearest point.
+static void test_quirk_string_line_height(BOOL newer) {
+    NSLayoutManager *manager = [[[NSLayoutManager alloc] init] autorelease];
+    for (int quarter = 16; quarter <= 200; quarter++) {
+        CGFloat size = quarter / 4.0;
+        if (!newer && size > 16 && size <= 21)
+            continue;
+        CGFloat ascender = size * 1980.0 / 2048.0;
+        CGFloat descender = size * 432.0 / 2048.0;
+        CGFloat height = floor(ascender + 0.5) + (size <= 21 ? ceil(descender) : floor(descender + 0.5));
+        NSFont *font = [NSFont systemFontOfSize: size];
+        NSDictionary *attributes = @{ NSFontAttributeName : font };
+        CGFloat one = [@"Hpg" sizeWithAttributes: attributes].height;
+        CGFloat two = [@"Hpg\nHpg" sizeWithAttributes: attributes].height;
+        CGFloat bounding = [@"Hpg" boundingRectWithSize: NSMakeSize(10000, 10000)
+                                                options: NSStringDrawingUsesLineFragmentOrigin
+                                             attributes: attributes].size.height;
+        NSTextFieldCell *cell = [[[NSTextFieldCell alloc] initTextCell: @"Hpg"] autorelease];
+        [cell setFont: font];
+        CHECK(NEAR(one, height) && NEAR(two, 2 * height) && NEAR(bounding, height) &&
+              NEAR([cell cellSize].height, height), "%g: string %g %g %g cell %g, expected %g", (double) size,
+              (double) one, (double) two, (double) bounding, (double) [cell cellSize].height, (double) height);
+        CHECK(NEAR([manager defaultLineHeightForFont: font], floor(ascender + 0.5) + floor(descender + 0.5)),
+              "%g: layout manager line height %g", (double) size, (double) [manager defaultLineHeightForFont: font]);
+    }
+}
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -113,6 +142,7 @@ int main(void) {
         noSystemNames = onMac && (release.majorVersion > 10 || release.minorVersion > 14);
         titleBarHasLeading = onMac && release.majorVersion >= 26;
         noBoldDescriptor = onMac && release.majorVersion == 10 && release.minorVersion <= 14;
+        test_quirk_string_line_height(!onMac || release.majorVersion >= 26);
         CGFloat sizes[] = { 9, 11, 13, 17, 36 };
         for (int i = 0; i < 5; i++) {
             CGFloat size = sizes[i];
