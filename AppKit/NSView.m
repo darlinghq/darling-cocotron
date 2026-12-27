@@ -1603,6 +1603,21 @@ static BOOL anySubviewShowsFocusRing(NSView *view) {
     return NO;
 }
 
+// Takes a port in a view's coordinates to those of its subview, with the steps of concatViewTransform: frame origin,
+// flip, the scale of bounds whose size differs from the frame's, bounds origin.
+static void concatChildTransform(CGContextRef port, NSView *child, NSView *view) {
+    NSRect frame = [child frame], bounds = [child bounds];
+
+    CGContextTranslateCTM(port, frame.origin.x, frame.origin.y);
+    if ([child isFlipped] != [view isFlipped]) {
+        CGContextTranslateCTM(port, 0, frame.size.height);
+        CGContextScaleCTM(port, 1, -1);
+    }
+    CGContextScaleCTM(port, NSWidth(bounds) == 0 ? 1 : NSWidth(frame) / NSWidth(bounds),
+                      NSHeight(bounds) == 0 ? 1 : NSHeight(frame) / NSHeight(bounds));
+    CGContextTranslateCTM(port, -bounds.origin.x, -bounds.origin.y);
+}
+
 // Draws the focus rings of the subviews that have one, outside the shape of their mask. A ring reaches outside the
 // view that owns it, so it is drawn by the superview, over the subviews, in its coordinates and clip; the port's
 // clip is the rectangle being drawn, so a ring is painted again only together with the pixels under it.
@@ -1611,18 +1626,12 @@ static void drawSubviewFocusRings(NSView *view, CGContextRef port) {
         if (!viewShowsFocusRing(child))
             continue;
 
-        NSRect frame = [child frame];
         NSGraphicsContext *context = [NSGraphicsContext graphicsContextWithGraphicsPort: port flipped: [child isFlipped]];
 
         [NSGraphicsContext saveGraphicsState];
         [NSGraphicsContext setCurrentContext: context];
         CGContextSaveGState(port);
-        CGContextTranslateCTM(port, frame.origin.x, frame.origin.y);
-        if ([child isFlipped] != [view isFlipped]) {
-            CGContextTranslateCTM(port, 0, frame.size.height);
-            CGContextScaleCTM(port, 1, -1);
-        }
-        CGContextTranslateCTM(port, -[child bounds].origin.x, -[child bounds].origin.y);
+        concatChildTransform(port, child, view);
         [context _setFocusRingPlacement: (NSInteger) NSFocusRingOnly + 1 outerOnly: YES];
         NSBezierPath *shape = [child _focusRingShape];
 
@@ -1661,15 +1670,8 @@ static void drawViewTreeInContext(NSView *view, CGContextRef port, NSRect rect) 
         if (NSIsEmptyRect(childRect))
             continue;
 
-        NSRect frame = [child frame];
-
         CGContextSaveGState(port);
-        CGContextTranslateCTM(port, frame.origin.x, frame.origin.y);
-        if ([child isFlipped] != [view isFlipped]) {
-            CGContextTranslateCTM(port, 0, frame.size.height);
-            CGContextScaleCTM(port, 1, -1);
-        }
-        CGContextTranslateCTM(port, -[child bounds].origin.x, -[child bounds].origin.y);
+        concatChildTransform(port, child, view);
         drawViewTreeInContext(child, port, childRect);
         CGContextRestoreGState(port);
     }
@@ -4021,13 +4023,14 @@ static NSView *displayRootView(NSView *view) {
 }
 
 // The ring is drawn by the superview, around the mask, so the area to redraw is the rectangle in the superview
-// widened by the reach of the ring.
+// widened by the reach of the ring. The ring of bounds scaled up reaches as much farther.
 - (void) setKeyboardFocusRingNeedsDisplayInRect: (NSRect) rect {
     NSView *superview = [self superview];
 
     if (superview == nil)
         return;
-    [superview setNeedsDisplayInRect: NSInsetRect([self convertRect: rect toView: superview], -4, -4)];
+    [superview setNeedsDisplayInRect: NSUnionRect(NSInsetRect([self convertRect: rect toView: superview], -4, -4),
+                                                 [self convertRect: NSInsetRect(rect, -4, -4) toView: superview])];
 }
 
 - (NSBezierPath *) _focusRingShape {
@@ -5526,6 +5529,7 @@ static CGFloat backingScaleFactor(NSView *view) {
     [constraint _attachToOwner: self];
     [self setNeedsUpdateConstraints: YES];
     [self _noteItemsOfConstraint: constraint];
+    [self _subtreeConstraintsDidChange];
 }
 
 - (void) addConstraints: (NSArray *) constraints {
@@ -5542,11 +5546,19 @@ static CGFloat backingScaleFactor(NSView *view) {
     [constraint _detachFromOwner: self];
     [self setNeedsUpdateConstraints: YES];
     [self _noteItemsOfConstraint: constraint];
+    [self _subtreeConstraintsDidChange];
 }
 
 // Sent by an installed constraint whose constant or priority changed.
 - (void) _layoutConstraintDidChange: (NSLayoutConstraint *) constraint {
     layoutInputsChanged(self);
+    [self _subtreeConstraintsDidChange];
+}
+
+// Sent up the superviews when a constraint held by a view is added, removed or changed, for a view that sizes itself
+// by what is in it (a split view accessory).
+- (void) _subtreeConstraintsDidChange {
+    [[self superview] _subtreeConstraintsDidChange];
 }
 
 - (void) removeConstraints: (NSArray *) constraints {

@@ -34,6 +34,8 @@ const CFStringRef kCTFontPriorityAttribute = CFSTR("NSCTFontPriorityAttribute");
 const CFStringRef kCTFontDownloadableAttribute = CFSTR("NSCTFontDownloadableAttribute");
 const CFStringRef kCTFontDownloadedAttribute = CFSTR("NSCTFontDownloadedAttribute");
 const CFStringRef kCTFontDescriptorLanguageAttribute = CFSTR("CTFontDescriptorLanguageAttribute");
+// Not documented. Value printed on macOS 26.7.3. Without effect: Darling downloads no fonts.
+const CFStringRef kCTFontAllowCellularDownloadAttribute = CFSTR("CTFontAllowCellularDownloadAttribute");
 __attribute__((visibility("hidden")))
 const CFStringRef KTFontSystemUIAttribute = CFSTR("KTFontSystemUIAttribute");
 __attribute__((visibility("hidden")))

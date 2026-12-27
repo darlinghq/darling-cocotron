@@ -20,6 +20,7 @@ CORETEXT_EXPORT bool CTFontManagerUnregisterGraphicsFont(CGFontRef font, CFError
 
 CORETEXT_EXPORT CFArrayRef CTFontManagerCopyAvailableFontFamilyNames(void);
 CORETEXT_EXPORT CFArrayRef CTFontManagerCopyAvailableFontURLs(void);
+CORETEXT_EXPORT CFComparisonResult CTFontManagerCompareFontFamilyNames(const void *family1, const void *family2, void *context);
 
 CORETEXT_EXPORT CTFontDescriptorRef CTFontManagerCreateFontDescriptorFromData(CFDataRef data);
 CORETEXT_EXPORT CFArrayRef CTFontManagerCreateFontDescriptorsFromData(CFDataRef data);

@@ -309,7 +309,9 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
                    maximumNumberOfLines: maximumNumberOfLines
                           lastLineRange: lastLine
                           hasHiddenText: hasHiddenText
-                          numberOfLines: NULL];
+                          numberOfLines: NULL
+                          firstBaseline: NULL
+                           lastBaseline: NULL];
 }
 
 - (NSSize) sizeOfAttributedString: (NSAttributedString *) astring
@@ -318,6 +320,8 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
                     lastLineRange: (NSRange *) lastLine
                     hasHiddenText: (BOOL *) hasHiddenText
                     numberOfLines: (NSUInteger *) numberOfLines
+                    firstBaseline: (CGFloat *) firstBaseline
+                     lastBaseline: (CGFloat *) lastBaseline
 {
     if (lastLine != NULL)
         *lastLine = NSMakeRange(0, 0);
@@ -325,6 +329,10 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
         *hasHiddenText = NO;
     if (numberOfLines != NULL)
         *numberOfLines = 0;
+    if (firstBaseline != NULL)
+        *firstBaseline = 0;
+    if (lastBaseline != NULL)
+        *lastBaseline = 0;
     if ([astring length] == 0)
         return NSZeroSize;
 
@@ -367,6 +375,11 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
         lineTop = NSMinY(fragment);
         lineLeft = NSMinX(used);
         height = NSMaxY(fragment);
+        CGFloat baseline = [_layoutManager locationForGlyphAtIndex: index].y;
+        if (firstBaseline != NULL && [lines count] == 2)
+            *firstBaseline = baseline;
+        if (lastBaseline != NULL)
+            *lastBaseline = baseline;
         index = NSMaxRange(lineGlyphs);
     }
 

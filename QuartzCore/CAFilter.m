@@ -34,6 +34,7 @@ NSString *const kCAFilterLuminanceCurveMap = @"luminanceCurveMap";
 NSString *const kCAFilterLuminanceToAlpha = @"luminanceToAlpha";
 NSString *const kCAFilterMultiplyBlendMode = @"multiplyBlendMode";
 NSString *const kCAFilterMultiplyColor = @"multiplyColor";
+NSString *const kCAFilterPageCurl = @"pageCurl";
 NSString *const kCAFilterVariableBlur = @"variableBlur";
 NSString *const kCAFilterVibrantColorMatrix = @"vibrantColorMatrix";
 

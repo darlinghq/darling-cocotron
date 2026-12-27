@@ -36,6 +36,7 @@
 #import <AppKit/NSPasteboard.h>
 #import <AppKit/NSScrollView.h>
 #import <AppKit/NSTextContainer.h>
+#import <AppKit/NSTextLayoutManager.h>
 #import <AppKit/NSTextStorage.h>
 #import <AppKit/NSTextView.h>
 #import <AppKit/NSWindow.h>
@@ -53,6 +54,7 @@ typedef id (*_NSTextViewAttributeChange)(id old, NSFont *font, void *context);
 
 @interface NSTextView ()
 - (NSLayoutManager *) _backingLayoutManager;
+- (BOOL) _usesClientTextKit2Stack; // NSTextKit2.m
 - (void) _changeCharacterAttribute: (NSString *) key with: (_NSTextViewAttributeChange) change context: (void *) context;
 - (void) _addAttributes: (NSDictionary *) attributes range: (NSRange) range;
 - (void) _addAttribute: (NSString *) key value: (id) value range: (NSRange) range;
@@ -1204,7 +1206,13 @@ static BOOL _NSTextViewSpaceWantedBefore(unichar c) {
     [[self retain] autorelease];
     [[old retain] autorelease];
 
-    NSLayoutManager *layoutManager = [old layoutManager];
+    // A TextKit 2 client's view keeps its text layout manager and gives it the new container (macOS 26.7.3), so the old
+    // container, which may forbid -layoutManager, is not asked.
+    NSLayoutManager *layoutManager = nil;
+    if ([self _usesClientTextKit2Stack])
+        [[self textLayoutManager] setTextContainer: newContainer];
+    else
+        layoutManager = [old layoutManager];
     NSTextStorage *storage = NS_EXTRA(NSTextView, self)->_textStorage;
     BOOL ownsStorage = NS_EXTRA(NSTextView, self)->_ownsTextStorage;
     // setTextContainer: lets go of the storage the view owns; hold it across

@@ -6,6 +6,7 @@
 #import <Foundation/NSRaise.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSURL.h>
+#import <Foundation/NSValue.h>
 
 @implementation NSManagedObjectID
 
@@ -67,6 +68,21 @@
 
     return [[[NSURL alloc] initWithScheme: @"x-coredata" host: host
                                      path: path] autorelease];
+}
+
+// for sort descriptors on objectID: temporary IDs first as on macOS, then p2 before p10
+- (NSComparisonResult) compare: (NSManagedObjectID *) other {
+    if (_isTemporaryID != [other isTemporaryID])
+        return _isTemporaryID ? NSOrderedAscending : NSOrderedDescending;
+    NSComparisonResult result = [(_storeIdentifier ?: @"") compare: ([other storeIdentifier] ?: @"")];
+    if (result == NSOrderedSame)
+        result = [([_entity name] ?: @"") compare: ([[other entity] name] ?: @"")];
+    if (result != NSOrderedSame)
+        return result;
+    id reference = [other referenceObject];
+    if ([_referenceObject isKindOfClass: [NSNumber class]] && [reference isKindOfClass: [NSNumber class]])
+        return [_referenceObject compare: reference];
+    return [([_referenceObject description] ?: @"") compare: ([reference description] ?: @"") options: NSNumericSearch];
 }
 
 - (NSPersistentStore *) persistentStore {

@@ -157,6 +157,7 @@ static const NSMenuProperties NSMenuAllProperties =
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSMenu, showsStateColumn, _showsStateColumn, BOOL, showsStateColumn, setShowsStateColumn:)
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSMenu, allowsContextMenuPlugIns, _allowsContextMenuPlugIns, BOOL, allowsContextMenuPlugIns, setAllowsContextMenuPlugIns:)
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSMenu, automaticallyInsertsWritingToolsItems, _automaticallyInsertsWritingToolsItems, BOOL, automaticallyInsertsWritingToolsItems, setAutomaticallyInsertsWritingToolsItems:)
+NS_EXTRA_SYNTHESIZE_ASSIGN(NSMenu, minimumWidth, _minimumWidth, CGFloat, minimumWidth, setMinimumWidth:)
 
 - (NSFont *) font {
     NSFont *font = NS_EXTRA(NSMenu, self)->_font;
@@ -490,6 +491,8 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
     [coder encodeBool: !NS_EXTRA(NSMenu, self)->_autoenablesItems forKey: @"NSNoAutoenable"];
     if (NS_EXTRA(NSMenu, self)->_identifier != nil)
         [coder encodeObject: NS_EXTRA(NSMenu, self)->_identifier forKey: @"NSMenuIdentifier"];
+    if (NS_EXTRA(NSMenu, self)->_minimumWidth != 0)
+        [coder encodeDouble: NS_EXTRA(NSMenu, self)->_minimumWidth forKey: @"NSMenuMinimumWidth"];
 }
 
 - (void) setMenuChangedMessagesEnabled: (BOOL) flag {
@@ -514,6 +517,7 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
         // The identifier applications look their menus up by (nibs and archives
         // store it under this key on macOS).
         NS_EXTRA(NSMenu, self)->_identifier = [[keyed decodeObjectForKey: @"NSMenuIdentifier"] copy];
+        NS_EXTRA(NSMenu, self)->_minimumWidth = [keyed decodeDoubleForKey: @"NSMenuMinimumWidth"];
     } else {
         // One layout for every class version, as recorded from Mac archives: a flag word
         // (bit 31: no automatic enabling of items, bit 29: no state column), the title,
@@ -598,6 +602,9 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
     // black-box observation on macOS 26.7.3 (tier 2). Test: appkit-menu-font-properties
     // (test_quirk_menu_copy_font).
     NS_EXTRA(NSMenu, copy)->_font = nil;
+    // QUIRK: a copy has no minimum width. Not documented. Evidence: black-box observation on macOS 26.7.3
+    // (tier 2). Test: appkit-menu-minimum-width (test_quirk_menu_copy_minimum_width).
+    NS_EXTRA(NSMenu, copy)->_minimumWidth = 0;
     // QUIRK: a copy of a submenu has no supermenu. Not documented. Evidence: black-box observation on macOS
     // 26.7.3 (tier 2): the supermenu of a copy of a submenu, and of a copy of a menu with a supermenu, was nil.
     // Test: appkit-menu-appearance (test_copy_of_a_hierarchy)
@@ -1216,4 +1223,5 @@ NSString *const _NSMenuDidChangeTitleNotification = @"_NSMenuDidChangeTitleNotif
 NSString *const NSRecentDocumentsMenuName = @"NSRecentDocumentsMenu";
 NSString *const NSRevertDocumentMenuName = @"NSRevertDocumentMenuName";
 NSString *const NSServicesMenuName = @"NSServicesMenu";
+NSString *const NSWindowsMenuName = @"NSWindowsMenu";
 NSString *const NSShareDocumentMenuName = @"NSShareDocumentMenu";

@@ -36,6 +36,7 @@ CA_EXPORT NSString *const kCAFilterLuminanceCurveMap;
 CA_EXPORT NSString *const kCAFilterLuminanceToAlpha;
 CA_EXPORT NSString *const kCAFilterMultiplyBlendMode;
 CA_EXPORT NSString *const kCAFilterMultiplyColor;
+CA_EXPORT NSString *const kCAFilterPageCurl;
 CA_EXPORT NSString *const kCAFilterVariableBlur;
 CA_EXPORT NSString *const kCAFilterVibrantColorMatrix;
 

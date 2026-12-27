@@ -707,6 +707,18 @@ static NSBezierPath *discPath(NSRect circle) {
     return path;
 }
 
+// A head and shoulders in a circle outline.
+static void drawPersonCircle(NSRect box, CGFloat line) {
+    NSRect sq = squareOf(box);
+    strokeOval(sq, line);
+    [[NSBezierPath bezierPathWithOvalInRect: part(sq, 0.34, 0.49, 0.66, 0.81)] fill];
+    NSBezierPath *shoulders = [NSBezierPath bezierPath];
+    [shoulders appendBezierPathWithArcWithCenter: at(sq, 0.5, 0.5) radius: NSWidth(sq) / 2 startAngle: 218 endAngle: 322];
+    [shoulders curveToPoint: at(sq, 0.106, 0.192) controlPoint1: at(sq, 0.78, 0.4) controlPoint2: at(sq, 0.22, 0.4)];
+    [shoulders closePath];
+    [shoulders fill];
+}
+
 // A box outline cut into columns and rows by lines.
 static void strokeGrid(NSRect rect, CGFloat line, int columns, int rows) {
     strokeBox(rect, line);
@@ -723,6 +735,16 @@ static void drawChecklist(NSRect box, CGFloat line) {
     strokeBox(part(box, 0, 0.06, 0.3, 0.36), line);
     strokeLine(box, line, 0.5, 0.79, 0.92, 0.79);
     strokeLine(box, line, 0.5, 0.21, 0.92, 0.21);
+}
+
+// Three lines, each after a filled triangle that points at it.
+static void drawListTriangle(NSRect box, CGFloat line) {
+    for (int i = 0; i < 3; i++) {
+        CGFloat y = 0.14 + 0.36 * i;
+        const CGFloat triangle[3][2] = {{0, y + 0.12}, {0, y - 0.12}, {0.2, y}};
+        [polyline(box, line, triangle, 3, YES) fill];
+        strokeLine(box, line, 0.38, y, 1, y);
+    }
 }
 
 // A filled disc with three clear dots in a row, in circle.
@@ -951,6 +973,7 @@ static const struct {
     { "inset.filled.righthalf.rectangle", drawPanelRight },
     { "ipad.landscape.and.iphone", drawIpadAndIphone },
     { "laptopcomputer", drawLaptop },
+    { "list.triangle", drawListTriangle },
     { "location", drawLocation },
     { "macbook.and.vision.pro", drawLaptopHeadset },
     { "macwindow", drawMacWindow },
@@ -961,6 +984,7 @@ static const struct {
     { "number", drawNumber },
     { "paintbrush", drawBrush },
     { "paintbrush.pointed", drawBrush },
+    { "person.crop.circle", drawPersonCircle },
     { "playpause", drawPlayPause },
     { "plus.rectangle.on.rectangle", drawOverlapPlus },
     { "plus.square", drawPlusSquare },

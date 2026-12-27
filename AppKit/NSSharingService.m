@@ -418,3 +418,13 @@ NSString *const NSSharingServiceParametersMenuItemIsAlternateKey = @"NSSharingSe
 NSString *const NSSharingServiceParametersMenuItemKeyEquivalentKey = @"NSSharingServiceParametersMenuItemKeyEquivalentKey";
 NSString *const NSSharingServiceParametersMenuItemKeyEquivalentModifierMaskKey = @"NSSharingServiceParametersMenuItemKeyEquivalentModifierMaskKey";
 NSString *const NSSharingServiceParametersRecipientsKey = @"NSSharingServiceParametersRecipientsKey";
+// Measured on macOS 26.7.3.
+NSString *const NSSharingServiceMailExportFileKey = @"file";
+NSString *const NSSharingServiceMailExportFileObjectsKey = @"fileObjects";
+NSString *const NSSharingServiceMailExportFilesKey = @"files";
+NSString *const NSSharingServiceMailExportImageObjectsKey = @"imageObjects";
+NSString *const NSSharingServiceMailExportImagesKey = @"images";
+NSString *const NSSharingServiceMailExportTextKey = @"text";
+NSString *const NSSharingServiceMailExportTextObjectKey = @"textObject";
+NSString *const NSSharingServiceMailExportURLObjectKey = @"URLObject";
+NSString *const NSSharingServiceMailExportWebArchiveObjectKey = @"webArchiveObject";

@@ -31,6 +31,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #define __linux__
 #endif
 #import FT_MULTIPLE_MASTERS_H
+#import FT_SFNT_NAMES_H
+#import FT_TRUETYPE_IDS_H
 #ifdef DARLING
 #undef __linux__
 #endif
@@ -216,6 +218,8 @@ const CFStringRef kCTFontLicenseNameKey = CFSTR("CTFontLicenseNameName");
 const CFStringRef kCTFontLicenseURLNameKey = CFSTR("CTFontLicenseURLName");
 const CFStringRef kCTFontSampleTextNameKey = CFSTR("CTFontSampleTextName");
 const CFStringRef kCTFontPostScriptCIDNameKey = CFSTR("CTFontPostScriptCIDName");
+// Not documented. Value printed on macOS 26.7.3, where Helvetica has no such name. Test: tests/coretext-quartzcore-names.m
+const CFStringRef kCTFontMarketingNameKey = CFSTR("CTFontMarketingName");
 
 const CFStringRef kCTFontVariationAxisIdentifierKey = CFSTR("NSCTVariationAxisIdentifier");
 const CFStringRef kCTFontVariationAxisMinimumValueKey = CFSTR("NSCTVariationAxisMinimumValue");
@@ -1615,6 +1619,91 @@ CFStringRef CTFontCopyLocalizedName(CTFontRef font, CFStringRef nameKey,
     if (actualLanguage) *actualLanguage = NULL;
     if (!font || !nameKey) return NULL;
     return CTFontCopyName(font, nameKey);
+}
+
+// The names with an ID in the font's name table, in its order, each as an array of the language (CTLanguageCode) and the name.
+// *fallback is the English name for Windows, else the first English one, else the first of all.
+static NSArray *namesWithLanguages(CTFontRef font, CFIndex nameID, NSArray **fallback)
+{
+    NSMutableArray *names = [NSMutableArray array];
+    int fallbackRank = 0;
+    O2Font_freetype *freeType = copyFreeTypeFont(font);
+    @synchronized(freeType) {
+        FT_Face face = [freeType face];
+        FT_UInt count = face != NULL ? FT_Get_Sfnt_Name_Count(face) : 0;
+        for (FT_UInt i = 0; i < count; i++) {
+            FT_SfntName entry;
+            if (FT_Get_Sfnt_Name(face, i, &entry) != 0 || entry.name_id != nameID || entry.string_len == 0 ||
+                entry.language_id >= 0x8000 ||
+                (entry.platform_id != TT_PLATFORM_MICROSOFT && entry.platform_id != TT_PLATFORM_MACINTOSH))
+                continue;
+            BOOL windows = entry.platform_id == TT_PLATFORM_MICROSOFT;
+            // Macintosh encoding IDs are script codes, as the CFStringEncodings of these scripts
+            CFStringRef locale = windows
+                    ? CFLocaleCreateLocaleIdentifierFromWindowsLocaleCode(NULL, entry.language_id)
+                    : CFLocaleCreateCanonicalLocaleIdentifierFromScriptManagerCodes(NULL, entry.language_id, -1);
+            CFStringRef name = CFStringCreateWithBytes(NULL, entry.string, entry.string_len,
+                    windows ? kCFStringEncodingUTF16BE : (CFStringEncoding) entry.encoding_id, false);
+            NSString *language = locale != NULL ? CTLanguageCode((NSString *) locale) : nil;
+            if ([language length] > 0 && name != NULL) {
+                NSArray *item = [NSArray arrayWithObjects: language, (NSString *) name, nil];
+                [names addObject: item];
+                int rank = ![language isEqualToString: @"en"] ? 1 : windows ? 3 : 2;
+                if (rank > fallbackRank) {
+                    fallbackRank = rank;
+                    *fallback = item;
+                }
+            }
+            if (locale != NULL)
+                CFRelease(locale);
+            if (name != NULL)
+                CFRelease(name);
+        }
+    }
+    [freeType release];
+    return names;
+}
+
+// Not documented (SPI). Evidence: black-box observation on macOS 26.7.3 (tier 2) with five fonts of the system and two made
+// for it: the first name in the first of the languages that the font has it in, *actualLanguage being that language without
+// its region; Chinese in the other script counts, as "zh". Else the English name for Windows, with "en-US". An empty list
+// stands for "en"; NULL without a list and for an ID that the font has no name for. A font without an English name gives its
+// first one and leaves *actualLanguage alone. GUESS: the caller owns *actualLanguage.
+// Differences: macOS translates common style names ("Regular") itself, and for some fonts it gives "en" as *actualLanguage or
+// leaves it alone where this gives "en-US". Test: tests/coretext-font-book-names.m
+CFStringRef CTFontCopyLocalizedNameByIDWithLanguages(CTFontRef font, CFIndex nameID, CFArrayRef languages,
+                                                     CFStringRef *actualLanguage)
+{
+    if (font == NULL || languages == NULL)
+        return NULL;
+    NSArray *found = nil;
+    NSArray *names = namesWithLanguages(font, nameID, &found);
+    if (found == nil)
+        return NULL;
+    NSString *language = [[found objectAtIndex: 0] isEqualToString: @"en"] ? @"en-US" : nil;
+    NSArray *wanted = [(NSArray *) languages count] > 0 ? (NSArray *) languages : [NSArray arrayWithObject: @"en"];
+    for (NSString *candidate in wanted) {
+        if (![candidate isKindOfClass: [NSString class]])
+            continue;
+        NSString *code = CTLanguageCode(candidate);
+        NSArray *match = nil;
+        for (NSArray *item in names) {
+            if ([[item objectAtIndex: 0] isEqualToString: code]) {
+                match = item;
+                break;
+            }
+            if (match == nil && [code hasPrefix: @"zh-"] && [[item objectAtIndex: 0] hasPrefix: @"zh-"])
+                match = item;
+        }
+        if (match != nil) {
+            found = match;
+            language = [[match objectAtIndex: 0] isEqualToString: code] ? code : @"zh";
+            break;
+        }
+    }
+    if (actualLanguage != NULL && language != nil)
+        *actualLanguage = (CFStringRef) [language copy];
+    return (CFStringRef) [[found objectAtIndex: 1] copy];
 }
 
 // Not documented (SPI). Evidence: black-box observation on macOS 15.8.3 and 26.7.3 (tier 2): the character the font maps

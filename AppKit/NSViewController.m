@@ -259,6 +259,20 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
     [NS_EXTRA(NSViewController, self)->_childViewControllers removeObjectAtIndex: index];
 }
 
+// A split view accessory is a child of the item's view controller. These leave out the overridable methods: a split or
+// tab view controller would turn the child into an item of its own.
+- (void) _adoptAccessory: (NSViewController *) child {
+    if (NS_EXTRA(NSViewController, self)->_childViewControllers == nil)
+        NS_EXTRA(NSViewController, self)->_childViewControllers = [[NSMutableArray alloc] init];
+    [NS_EXTRA(NSViewController, self)->_childViewControllers addObject: child];
+    NS_EXTRA(NSViewController, child)->_parentViewController = self;
+}
+
+- (void) _dropAccessory: (NSViewController *) child {
+    NS_EXTRA(NSViewController, child)->_parentViewController = nil;
+    [NS_EXTRA(NSViewController, self)->_childViewControllers removeObjectIdenticalTo: child];
+}
+
 - (void) removeFromParentViewController {
     NSViewController *parent = NS_EXTRA(NSViewController, self)->_parentViewController;
     if (parent == nil)

@@ -22,6 +22,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSFont.h>
 #import <AppKit/NSParagraphStyle.h>
 #import <AppKit/NSPasteboard.h>
+#import <AppKit/NSPrivateConstants.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSRichTextReader.h>
 #import <AppKit/NSRichTextWriter.h>
@@ -1117,3 +1118,6 @@ static BOOL paragraphContainsTextList(NSArray *lists, NSTextList *list) {
 }
 
 @end
+
+// Measured on macOS 26.7.3.
+NSString *const NSReaderDelegateDocumentOption = @"ReaderDelegate";
