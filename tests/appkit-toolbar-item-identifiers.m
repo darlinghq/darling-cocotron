@@ -181,11 +181,10 @@ static void runAutosave(Delegate *delegate) {
     window.releasedWhenClosed = NO;
     window.toolbar = toolbar;
     toolbar.autosavesConfiguration = YES;
-    NSString *domain = NSBundle.mainBundle.bundleIdentifier ?: NSProcessInfo.processInfo.processName;
-    NSSet *old = [NSSet setWithArray: [[defaults persistentDomainForName: domain] allKeys]];
+    NSSet *old = [NSSet setWithArray: defaults.dictionaryRepresentation.allKeys];
     toolbar.itemIdentifiers = @[ @"c", @"a" ];
     BOOL saved = NO;
-    NSDictionary *all = [defaults persistentDomainForName: domain];
+    NSDictionary *all = defaults.dictionaryRepresentation;
     for (NSString *key in all) {
         id value = all[key];
         if (![old containsObject: key] && [value isKindOfClass: [NSDictionary class]] &&
