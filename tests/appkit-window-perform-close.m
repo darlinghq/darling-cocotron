@@ -1,7 +1,8 @@
 // Copyright (C) 2026 Lubos Dolezel
 //
 // -performClose: closes a window as its close button does. A window without one stays open
-// (https://developer.apple.com/documentation/appkit/nswindow/performclose(_:)). Prints PASS.
+// (https://developer.apple.com/documentation/appkit/nswindow/performclose(_:)). A disabled button counts as none, a
+// hidden one does not. The menu item is enabled when the window would close. Prints PASS.
 // Build: clang -framework AppKit appkit-window-perform-close.m (no ARC)
 #import <AppKit/AppKit.h>
 #include <stdio.h>
@@ -29,6 +30,12 @@ static NSWindow *makeWindow(Class kind, NSWindowStyleMask style, Delegate *deleg
     return window;
 }
 
+static BOOL menuItemIsEnabled(NSWindow *window) {
+    NSMenuItem *item = [[[NSMenuItem alloc] initWithTitle: @"Close" action: @selector(performClose:)
+                                           keyEquivalent: @""] autorelease];
+    return [(id) window validateMenuItem: item];
+}
+
 static void discard(NSWindow *window) {
     [window setDelegate: nil];
     [window close];
@@ -39,6 +46,7 @@ static void test(Class kind) {
     NSWindowStyleMask closable = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable;
     Delegate *delegate = [[[Delegate alloc] init] autorelease];
     NSWindow *window = makeWindow(kind, closable, delegate);
+    CHECK(menuItemIsEnabled(window));
     delegate->refuses = YES;
     [window performClose: nil];
     CHECK(delegate->asked == 1 && delegate->closed == 0 && [window isVisible]);
@@ -47,12 +55,14 @@ static void test(Class kind) {
     CHECK(delegate->asked == 2 && delegate->closed == 1 && ![window isVisible]);
     discard(window);
 
-    NSWindowStyleMask without[] = {NSWindowStyleMaskTitled, NSWindowStyleMaskBorderless, NSWindowStyleMaskTitled | NSWindowStyleMaskResizable};
-    for (int i = 0; i < 3; i++) {
+    NSWindowStyleMask without[] = {NSWindowStyleMaskTitled, NSWindowStyleMaskBorderless, NSWindowStyleMaskClosable,
+                                   NSWindowStyleMaskTitled | NSWindowStyleMaskResizable};
+    for (int i = 0; i < 4; i++) {
         delegate = [[[Delegate alloc] init] autorelease];
         window = makeWindow(kind, without[i], delegate);
+        CHECK(!menuItemIsEnabled(window));
         [window performClose: nil];
-        CHECK(delegate->closed == 0 && [window isVisible]);
+        CHECK(delegate->asked == 0 && delegate->closed == 0 && [window isVisible]);
         discard(window);
     }
 
@@ -60,9 +70,33 @@ static void test(Class kind) {
     delegate = [[[Delegate alloc] init] autorelease];
     window = makeWindow(kind, closable, delegate);
     [window setStyleMask: NSWindowStyleMaskTitled];
+    CHECK(!menuItemIsEnabled(window));
     [window performClose: nil];
     CHECK(delegate->closed == 0 && [window isVisible]);
     [window setStyleMask: closable];
+    [window performClose: nil];
+    CHECK(delegate->closed == 1 && ![window isVisible]);
+    discard(window);
+
+    // Also when the window has a disabled close button before.
+    delegate = [[[Delegate alloc] init] autorelease];
+    window = makeWindow(kind, NSWindowStyleMaskTitled | NSWindowStyleMaskResizable, delegate);
+    CHECK(![[window standardWindowButton: NSWindowCloseButton] isEnabled]);
+    [window setStyleMask: closable | NSWindowStyleMaskResizable];
+    CHECK([[window standardWindowButton: NSWindowCloseButton] isEnabled]);
+    [window performClose: nil];
+    CHECK(delegate->closed == 1 && ![window isVisible]);
+    discard(window);
+
+    delegate = [[[Delegate alloc] init] autorelease];
+    window = makeWindow(kind, closable, delegate);
+    [[window standardWindowButton: NSWindowCloseButton] setEnabled: NO];
+    CHECK(!menuItemIsEnabled(window));
+    [window performClose: nil];
+    CHECK(delegate->asked == 0 && [window isVisible]);
+    [[window standardWindowButton: NSWindowCloseButton] setEnabled: YES];
+    [[window standardWindowButton: NSWindowCloseButton] setHidden: YES];
+    CHECK(menuItemIsEnabled(window));
     [window performClose: nil];
     CHECK(delegate->closed == 1 && ![window isVisible]);
     discard(window);
