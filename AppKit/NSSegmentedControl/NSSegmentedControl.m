@@ -85,25 +85,21 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return YES;
 }
 
-// The new control of the two constructors: one segment per item, tagged with its index, at its size to fit. Observed
-// on macOS 10.14.4 and 27.3. Test: tests/appkit-segmented-control-constructors.m
+// The new control of the two constructors: one segment per item, tagged with its index. The caller fills the segments
+// and sizes the control to fit them. Observed on macOS 10.14.4 and 27.3.
+// Test: tests/appkit-segmented-control-constructors.m
 + (instancetype) _controlWithSegmentCount: (NSInteger) count
                              trackingMode: (NSSegmentSwitchTracking) trackingMode
                                    target: (id) target
-                                   action: (SEL) action
-                                  segment: (void (^)(NSSegmentedControl *control, NSInteger segment)) configure {
+                                   action: (SEL) action {
     NSSegmentedControl *control = [[[self alloc] initWithFrame: NSZeroRect] autorelease];
 
     [control setSegmentCount: count];
     [control setTrackingMode: trackingMode];
     [control setTarget: target];
     [control setAction: action];
-    for (NSInteger i = 0; i < count; i++) {
+    for (NSInteger i = 0; i < count; i++)
         [control setTag: i forSegment: i];
-        configure(control, i);
-    }
-    if (count > 0)
-        [control sizeToFit];
     return control;
 }
 
@@ -111,28 +107,38 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                                trackingMode: (NSSegmentSwitchTracking) trackingMode
                                      target: (id) target
                                      action: (SEL) action {
-    return [self _controlWithSegmentCount: [labels count]
-                             trackingMode: trackingMode
-                                   target: target
-                                   action: action
-                                  segment: ^(NSSegmentedControl *control, NSInteger i) {
+    NSInteger count = [labels count];
+    NSSegmentedControl *control = [self _controlWithSegmentCount: count
+                                                    trackingMode: trackingMode
+                                                          target: target
+                                                          action: action];
+
+    for (NSInteger i = 0; i < count; i++) {
         [control setLabel: [[[labels objectAtIndex: i] copy] autorelease] forSegment: i];
         [control setImageScaling: NSImageScaleNone forSegment: i];
-    }];
+    }
+    if (count > 0)
+        [control sizeToFit];
+    return control;
 }
 
 + (instancetype) segmentedControlWithImages: (NSArray *) images
                                trackingMode: (NSSegmentSwitchTracking) trackingMode
                                      target: (id) target
                                      action: (SEL) action {
-    return [self _controlWithSegmentCount: [images count]
-                             trackingMode: trackingMode
-                                   target: target
-                                   action: action
-                                  segment: ^(NSSegmentedControl *control, NSInteger i) {
+    NSInteger count = [images count];
+    NSSegmentedControl *control = [self _controlWithSegmentCount: count
+                                                    trackingMode: trackingMode
+                                                          target: target
+                                                          action: action];
+
+    for (NSInteger i = 0; i < count; i++) {
         [control setImage: [images objectAtIndex: i] forSegment: i];
         [control setImageScaling: NSImageScaleProportionallyDown forSegment: i];
-    }];
+    }
+    if (count > 0)
+        [control sizeToFit];
+    return control;
 }
 
 // An NSArchiver archive of a segmented control has four more ints after the control part (unused).
