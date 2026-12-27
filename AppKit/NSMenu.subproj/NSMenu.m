@@ -299,35 +299,56 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
                        atLocation: (NSPoint) location
                            inView: (NSView *) view
 {
-    NSInteger itemIndex = item == nil ? -1 : [self indexOfItem: item];
-
-    if (item != nil && itemIndex < 0)
+    if (item != nil && [self indexOfItem: item] < 0)
         return NO;
+
+    if (view != nil)
+        location = [[view window] convertBaseToScreen: [view convertPoint: location toView: nil]];
+
+    NSMenuItem *chosen = [self _trackPositioningItem: item atScreenPoint: location cellHeight: 0 inView: view];
+
+    if (chosen == nil)
+        return NO;
+
+    NSMenu *owner = [chosen menu] != nil ? [chosen menu] : self;
+    NSInteger index = [owner indexOfItem: chosen];
+
+    if (index >= 0)
+        [owner performActionForItemAtIndex: index];
+    else
+        [NSApp sendAction: [chosen action] to: [chosen target] from: chosen];
+    return YES;
+}
+
+// See NSMenu+Private.h.
+- (NSMenuItem *) _trackPositioningItem: (NSMenuItem *) item
+                         atScreenPoint: (NSPoint) screenPoint
+                            cellHeight: (CGFloat) cellHeight
+                                inView: (NSView *) view
+{
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
 
     // As on macOS: the begin notification, then -menuNeedsUpdate:, then
     // -menuWillOpen:, all before the menu is shown; -menuDidClose: and the end
-    // notification come from the tracking that follows.
+    // notification come from the tracking that follows. The menu of a pop-up
+    // cell is updated before the begin notification, see -[NSPopUpButtonCell
+    // trackMouse:inRect:ofView:untilMouseUp:].
     id session = _NSMenuTrackingBegin(self);
 
     // From before the first validation until the menu window has closed.
     setPresentingView(self, view);
-    [[NSNotificationCenter defaultCenter]
-            postNotificationName: NSMenuDidBeginTrackingNotification
-                          object: self];
-    [self _updateWithoutSubmenus];
+    if (cellHeight > 0)
+        [self _updateWithoutSubmenus];
+    [center postNotificationName: NSMenuDidBeginTrackingNotification object: self];
+    if (cellHeight <= 0)
+        [self _updateWithoutSubmenus];
     if ([self numberOfItems] == 0) {
         setPresentingView(self, nil);
         _NSMenuTrackingEnd(session);
         [[NSNotificationCenter defaultCenter]
                 postNotificationName: NSMenuDidEndTrackingNotification
                               object: self];
-        return NO;
-    }
-
-    NSPoint screenPoint = location;
-    if (view != nil) {
-        screenPoint = [view convertPoint: location toView: nil];
-        screenPoint = [[view window] convertBaseToScreen: screenPoint];
+        return nil;
     }
 
     NSMenuWindow *menuWindow = [[NSMenuWindow alloc] initWithMenu: self];
@@ -336,14 +357,18 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
     // Where the anchor (the item's top left, or the menu's) is in the window,
     // measured from the window's top left corner.
     NSPoint anchor = NSZeroPoint;
-    // The menu view counts the items it shows.
-    if (itemIndex >= 0)
-        itemIndex = [[menuView itemArray] indexOfObjectIdenticalTo: item];
-    if (itemIndex >= 0 && itemIndex != NSNotFound) {
-        NSRect itemRect = [(NSSubmenuView *) menuView rectForItemAtIndex: itemIndex];
+    // The menu view counts the items it shows. A pop-up cell without a selected item has the first one over it.
+    NSUInteger itemIndex = item == nil ? NSNotFound : [[menuView itemArray] indexOfObjectIdenticalTo: item];
+    NSUInteger anchorIndex = itemIndex == NSNotFound && cellHeight > 0 ? 0 : itemIndex;
+    if (anchorIndex < [[menuView itemArray] count]) {
+        NSRect itemRect = [(NSSubmenuView *) menuView rectForItemAtIndex: anchorIndex];
         NSPoint topLeft = [menuView convertPoint: itemRect.origin toView: nil];
 
         anchor = NSMakePoint(topLeft.x, size.height - topLeft.y);
+        if (cellHeight > 0) {
+            anchor.x = 0;
+            anchor.y -= floor((cellHeight - itemRect.size.height) / 2);
+        }
     }
     NSRect frame = NSMakeRect(screenPoint.x - anchor.x, screenPoint.y + anchor.y - size.height, size.width, size.height);
 
@@ -361,11 +386,13 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
         [[NSNotificationCenter defaultCenter]
                 postNotificationName: NSMenuDidEndTrackingNotification
                               object: self];
-        return NO;
+        return nil;
     }
 
     [menuWindow setReleasedWhenClosed: YES];
     [menuWindow setFrame: frame display: NO];
+    if (cellHeight > 0 && itemIndex != NSNotFound)
+        [menuView setSelectedItemIndex: itemIndex];
     [menuWindow orderFront: nil];
 
     // Tracking starts from the event that made the menu appear when that was a
@@ -398,18 +425,7 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
 
     [menuWindow close];
     setPresentingView(self, nil);
-
-    if (chosen == nil)
-        return NO;
-
-    NSMenu *owner = [chosen menu] != nil ? [chosen menu] : self;
-    NSInteger index = [owner indexOfItem: chosen];
-
-    if (index >= 0)
-        [owner performActionForItemAtIndex: index];
-    else
-        [NSApp sendAction: [chosen action] to: [chosen target] from: chosen];
-    return YES;
+    return chosen;
 }
 
 - (NSView *) _presentingView {
