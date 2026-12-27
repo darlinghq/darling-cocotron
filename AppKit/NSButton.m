@@ -523,6 +523,9 @@ static char bezelColorKey;
 }
 
 - (void) performClick: sender {
+    if (![self isEnabled])
+        return;
+
     [[self retain] autorelease];
     [self highlight: YES];
 
