@@ -60,11 +60,18 @@ namespace IndiumKit {
 	// YES while the main thread waits for a drawable in -nextDrawable; guarded by _drawableCondition.
 	BOOL _mainThreadWaitingForDrawable;
 	std::shared_ptr<CAMetalDrawableActual> _lastPresentedDrawable;
+	// The last frame presented while the layer was in no window, and the serial queue that reports such frames as
+	// dropped; guarded by _drawableCondition.
+	std::shared_ptr<CAMetalDrawableActual> _frameWithoutWindow;
+	dispatch_queue_t _dropQueue;
 
 	GLuint _tex;
 	// Whether _tex holds a frame: a texture that was just made reads as magenta on some drivers (Asahi, Mesa), and is
 	// not drawn until a drawable was copied into it.
 	BOOL _texWritten;
+	// The layer came into its window with a frame that was presented before. Its own plane would be empty until the
+	// next present, so such a layer is composited until its drawables change size or it leaves the window.
+	BOOL _showsFrameFromBefore;
 
 	// Whether the drawables share their images with GL as DMA-BUFs (CAMetalZeroCopy.h): when the path is turned off, the
 	// next render pass makes them again for the CPU path.

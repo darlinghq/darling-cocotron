@@ -252,6 +252,9 @@ int main(void)
 		spin(0.5);
 
 		step("uncovered", layer, NO, forcedGL, YES);
+		// this takes the layer out of its window for a moment
+		[root.layer insertSublayer: layer below: sibling.layer];
+		step("reordered", layer, NO, forcedGL, YES);
 		[sibling setFrameOrigin: NSMakePoint(100, 60)];
 		step("covered", layer, YES, forcedGL, YES);
 		[sibling setFrameOrigin: NSMakePoint(180, 60)];
