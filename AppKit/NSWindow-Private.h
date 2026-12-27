@@ -69,6 +69,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // -_closeOnBehalfOfUser) at this moment.
 - (BOOL) _isClosingByUser;
 - (void) _closeOnBehalfOfUser;
+// What -performClose: and -_close: do
+- (void) _askToCloseByUser;
+- (void) _close: (id) sender;
 - (void) _setVisible: (BOOL) visible;
 // Whether the window is shown and not miniaturized, which is when the views
 // in it count as appeared for their view controllers.

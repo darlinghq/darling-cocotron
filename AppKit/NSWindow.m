@@ -2640,7 +2640,7 @@ static NSArray *onScreenWindowDescriptions(void) {
         // A window's own buttons act on it (on Mac OS X 10.14.4 and macOS 26.7.3
         // their target is the window).
         [button setTarget: self];
-        [button setAction: value == NSWindowCloseButton         ? @selector(performClose:)
+        [button setAction: value == NSWindowCloseButton         ? @selector(_close:)
                           : value == NSWindowMiniaturizeButton ? @selector(miniaturize:)
                                                                : @selector(zoom:)];
         NS_EXTRA(NSWindow, self)->_standardWindowButtons[value] = button;
@@ -5149,6 +5149,19 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 }
 
 - (void) performClose: (id) sender {
+    [self _askToCloseByUser];
+}
+
+// QUIRK: -_close: is the action of a window's own close button, also sent by applications that draw their own close
+// widget. It asks the delegate and closes like -performClose:, but does not go through -performClose: and needs no
+// closable style. Evidence: black-box observation on macOS 26.7.3 (tier 2): the close button's action, and sending the
+// selector to a panel with and without the closable style and to a subclass overriding -performClose:.
+// Test: appkit-window-close-widget-action.m
+- (void) _close: (id) sender {
+    [self _askToCloseByUser];
+}
+
+- (void) _askToCloseByUser {
     id<NSWindowDelegate> delegate = [self delegate];
     if ([delegate respondsToSelector: @selector(windowShouldClose:)]) {
         if (![delegate windowShouldClose: self]) {
