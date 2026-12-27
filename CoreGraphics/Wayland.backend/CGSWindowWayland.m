@@ -99,6 +99,7 @@ static uint64_t sOrderCounter;
         // would give it the focus); it is on screen as far as the window list goes, as on macOS.
         .onScreen = [self isOrderedIn],
         .yUp = _ui,
+        .sharing = _sharingType,
     };
     return listing;
 }
@@ -107,6 +108,11 @@ static uint64_t sOrderCounter;
 - (void) listingChanged {
     CGSWindowListing listing = [self listing];
     [self shareListing: &listing];
+}
+
+- (void) setSharingType: (CGWindowSharingType) type {
+    [super setSharingType: type];
+    [self listingChanged];
 }
 
 - (void) colorManagerAvailable {

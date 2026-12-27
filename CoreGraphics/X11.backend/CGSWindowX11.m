@@ -1231,6 +1231,9 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	// know whose window this is.
 	X11WindowOwnerPublish(_display, window);
 	X11WindowOwnerPublishWindowID(_display, window, (unsigned) [self windowId]);
+	// A window without the property has the initial state.
+	if (_sharingType != kCGWindowSharingReadOnly)
+		X11WindowOwnerPublishSharing(_display, window, _sharingType);
 
 	// Until the first frame, a translucent window shows its background: make that transparent rather than
 	// black.
@@ -1437,6 +1440,16 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	XFree(hints);
 	XFlush(_display);
 	return kCGSErrorSuccess;
+}
+
+-(void) setSharingType:(CGWindowSharingType) type
+{
+	[super setSharingType: type];
+	if (_window != None)
+	{
+		X11WindowOwnerPublishSharing(_display, _window, type);
+		XFlush(_display);
+	}
 }
 
 // The window's opacity through the EWMH _NET_WM_WINDOW_OPACITY property (a CARDINAL where 0xffffffff is fully
