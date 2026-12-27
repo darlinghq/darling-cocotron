@@ -22,6 +22,7 @@
 #import <AppKit/NSSplitViewItem.h>
 #import <objc/runtime.h>
 #include <float.h>
+#import "NSStubForwarding-Private.h"
 
 // Value observed on macOS 26.1 (black-box probe of the public constants): -FLT_MAX stored as a double.
 const CGFloat NSSplitViewControllerAutomaticDimension = -FLT_MAX;
@@ -395,14 +396,6 @@ static NSString *const splitViewEdgeIdentifiers[4] = {
         [[self splitView] adjustSubviews];
 }
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
-{
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
-}
-
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
-}
+NS_STUB_FORWARDING
 
 @end
