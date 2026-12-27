@@ -246,6 +246,43 @@ static void testUnfocused(void) {
     [view removeFromSuperview];
 }
 
+@interface ClearingDelegate : Delegate
+@end
+@implementation ClearingDelegate
+- (void) textDidBeginEditing: (NSNotification *) note { [[note object] setString: @""]; }
+@end
+
+static void testChangesOnTheWay(void) {
+    // A view that cannot be edited has nothing to cut.
+    NSPasteboard *general = [NSPasteboard generalPasteboard];
+    [general declareTypes: [NSArray arrayWithObject: NSPasteboardTypeString] owner: nil];
+    [general setString: @"P" forType: NSPasteboardTypeString];
+    Delegate *delegate = [[[Delegate alloc] init] autorelease];
+    NSTextView *view = makeView(@"one two", YES, NSMakeRange(0, 3), delegate);
+    [view setEditable: NO];
+    [messages setString: @""];
+    [view cut: nil];
+    expect(view, "cut in a view that cannot be edited", @"", @"one two");
+    if (![[general stringForType: NSPasteboardTypeString] isEqual: @"P"]) {
+        printf("FAIL cut in a view that cannot be edited: copied\n");
+        failures++;
+    }
+    [view setDelegate: nil];
+    [view removeFromSuperview];
+
+    // The text can get shorter when editing begins.
+    delegate = [[[ClearingDelegate alloc] init] autorelease];
+    view = makeView(@"one two", YES, NSMakeRange(7, 0), delegate);
+    [view setMarkedText: @"x" selectedRange: NSMakeRange(1, 0) replacementRange: NSMakeRange(NSNotFound, 0)];
+    if (![[view string] isEqual: @"x"]) {
+        printf("FAIL composition after the text was removed: length %d\n", (int) [[view string] length]);
+        failures++;
+    }
+    [view unmarkText];
+    [view setDelegate: nil];
+    [view removeFromSuperview];
+}
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -256,6 +293,7 @@ int main(void) {
         test([[[NSTextView alloc] initWithFrame: NSMakeRect(10, 10, 150, 80)] autorelease], [[[ChangeDelegate alloc] init] autorelease], @"change? ");
         testCommands();
         testUnfocused();
+        testChangesOnTheWay();
         printf("%s\n", failures ? "FAIL" : "PASS");
     }
     return failures != 0;

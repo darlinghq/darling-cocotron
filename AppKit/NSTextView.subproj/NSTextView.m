@@ -127,9 +127,6 @@ NSString *const NSTouchBarItemIdentifierTextFormat =
                         withString: (id) string
             allowsTypingCoalescing: (BOOL) allowsTypingCoalescing;
 
-- (BOOL) _delegateChangeTextInRange: (NSRange) range
-                  replacementString: (NSString *) string;
-
 - (NSArray *) _delegateChangeSelectionFromRanges: (NSArray *) from
                                         toRanges: (NSArray *) to;
 
@@ -1476,7 +1473,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 }
 
 - (void) cut: sender {
-    if ([self selectedRange].length > 0) {
+    if ([self isEditable] && [self selectedRange].length > 0) {
         // QUIRK: the selection is copied even if the delegate refuses the change. Evidence and test: see -_beginEditing.
         [self writeSelectionToPasteboard: [NSPasteboard generalPasteboard]
                                    types: [self writablePasteboardTypes]];
@@ -3931,6 +3928,9 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         return;
     if (![self _commandShouldChangeTextInRange: target replacementString: plain])
         return;
+    // Whoever was asked or told that editing begins can have changed the text.
+    target.location = MIN(target.location, [storage length]);
+    target.length = MIN(target.length, [storage length] - target.location);
 
     [self _registerUndoForRange: target newLength: [plain length] typing: YES marked: hadMarked];
 
@@ -4712,14 +4712,6 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     }
 
     return YES;
-}
-
-- (BOOL) _delegateChangeTextInRange: (NSRange) range
-                  replacementString: (NSString *) string
-{
-    NSArray *ranges = [NSArray arrayWithObject: [NSValue valueWithRange: range]];
-    NSArray *strings = string != nil ? [NSArray arrayWithObject: string] : nil;
-    return [self _delegateChangeTextInRanges: ranges replacementStrings: strings];
 }
 
 - (NSArray *) _delegateChangeSelectionFromRanges: (NSArray *) from
