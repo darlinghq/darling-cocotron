@@ -38,9 +38,10 @@
 //
 // An event posted with CGEventPost() at the HID or session location goes, after the taps, to the window
 // system where it takes input from programs (-[CGSConnection postEventToWindowSystem:], X11 with XTEST);
-// the window system then delivers it, to this process too. Everything else is delivered in this process
-// only: there is no event router between processes, so an event posted to another process is dropped, and
-// the taps of other processes never see an event.
+// the window system then delivers it, to this process too. An event posted to another process
+// (CGEventPostToPid()) is sent to it and goes through the taps of that process there (CGEventPort.m).
+// Everything else is delivered in this process only: there is no event router between processes, so the
+// taps of other processes never see an event.
 
 #include "CGEventObjC.h"
 #include <CoreGraphics/CGEventSource.h>
@@ -865,9 +866,8 @@ CFMachPortRef CGEventTapCreateForPid(pid_t pid, CGEventTapPlacement place,
 	return mp;
 }
 
-// The process a process serial number names, as far as this layer knows: the one of the calling
-// process (kCurrentProcess, or its Unix process ID as the low word). Process serial numbers of
-// other processes are not resolved here.
+// The process a process serial number names: the calling one (kCurrentProcess), or the one whose Unix
+// process ID is the low word, as the Process Manager makes them. 0 when it names none.
 static pid_t pidOfSerialNumber(const void* psn)
 {
 	const uint32_t* words = (const uint32_t*) psn;
@@ -877,9 +877,9 @@ static pid_t pidOfSerialNumber(const void* psn)
 		return 0;
 	high = words[0];
 	low = words[1];
-	if (high == 0 && (low == 2 /* kCurrentProcess */ || low == (uint32_t) getpid()))
-		return getpid();
-	return 0;
+	if (high != 0 || low < 2 /* kNoProcess, kSystemProcess */ || low > INT32_MAX)
+		return 0;
+	return low == 2 /* kCurrentProcess */ ? getpid() : (pid_t) low;
 }
 
 CFMachPortRef CGEventTapCreateForPSN(void *processSerialNumber, CGEventTapPlacement place,
@@ -952,14 +952,18 @@ static void postToPipeline(CGEventRef event, CGEventTapLocation location, pid_t 
 	// process are.
 	if (pid != 0)
 		firstGroup = kCGAnnotatedSessionEventTap;
-	// Nothing is delivered to another process.
-	if (pid != 0 && pid != getpid())
-		return;
 
 	CGEvent* e = copy ? (CGEvent*) CGEventCreateCopy(event) : (CGEvent*) CFRetain(event);
 
 	if (e->_timestamp == 0)
 		e->_timestamp = nowNs();
+
+	if (pid != 0 && pid != getpid())
+	{
+		_CGEventSendToProcess((CGEventRef) e, pid);
+		CFRelease(e);
+		return;
+	}
 
 	_CGEventStateRecordEvent((CGEventRef) e);
 
@@ -1028,7 +1032,7 @@ void CGEventPostToPSN(void *processSerialNumber, CGEventRef event)
 		return;
 	if (pid == 0)
 	{
-		// A process this layer cannot name is not this process: the event goes nowhere.
+		// It names no process: the event goes nowhere.
 		return;
 	}
 
