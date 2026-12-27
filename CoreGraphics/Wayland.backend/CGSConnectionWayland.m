@@ -978,6 +978,13 @@ static void activationMessageReceived(CFMachPortRef port, void *message, CFIndex
 #endif
 
 - (void) activationRequested {
+    // The compositor reports the changes of the keyboard focus. When this process has it already, none will come: another
+    // process became the front process without it. This posts the request again, for the windows.
+    pid_t front = 0;
+    if (_CGSNativeConnectionKeyboardFocus() != NULL &&
+        (_CGSGetFrontProcess(&front) != kCGErrorSuccess || front != getpid()) &&
+        _CGSRequestFrontApplication(getpid(), kCGSRequestFrontProcessFrontWindowOnly) == kCGErrorSuccess)
+        return;
     [super activationRequested];
     if (_activation == NULL || _activationToken != NULL)
         return;
