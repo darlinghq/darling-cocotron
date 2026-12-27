@@ -7,6 +7,7 @@
 #import <OpenGL/gl.h>
 #import <OpenGL/glext.h>
 #import <QuartzCore/CAAnimation.h>
+#import "CAPathSegments.h"
 #import "CABackdropLayer.h"
 #import "CAFilter.h"
 #import <QuartzCore/CAMediaTimingFunction.h>
@@ -737,140 +738,41 @@ static double pointDistance(id a, id b)
     return hypot(q[0] - p[0], q[1] - p[1]);
 }
 
-// The segments of a path as cubic curves: four points each
-typedef struct {
-    CGPoint (*curves)[4];
-    NSUInteger count, capacity;
-    CGPoint start, current;
-    BOOL failed;
-} CARendererPath;
-
-static CGPoint pointBetween(CGPoint a, CGPoint b, double fraction)
-{
-    return CGPointMake(a.x + (b.x - a.x) * fraction, a.y + (b.y - a.y) * fraction);
-}
-
-static void addPathElement(void *info, const CGPathElement *element)
-{
-    CARendererPath *path = info;
-    const CGPoint *p = element->points;
-    CGPoint from = path->current, one, two, to;
-
-    switch (element->type) {
-    case kCGPathElementMoveToPoint:
-        path->start = path->current = p[0];
-        return;
-    case kCGPathElementAddCurveToPoint:
-        one = p[0];
-        two = p[1];
-        to = p[2];
-        break;
-    case kCGPathElementAddQuadCurveToPoint:
-        to = p[1];
-        one = pointBetween(from, p[0], 2 / 3.0);
-        two = pointBetween(to, p[0], 2 / 3.0);
-        break;
-    default: // a line, or back to the start, which counts even if the path is there already
-        to = element->type == kCGPathElementCloseSubpath ? path->start : p[0];
-        one = pointBetween(from, to, 1 / 3.0);
-        two = pointBetween(from, to, 2 / 3.0);
-        break;
-    }
-    if (path->count == path->capacity) {
-        NSUInteger capacity = path->capacity * 2 + 8;
-        void *curves = realloc(path->curves, capacity * sizeof(path->curves[0]));
-
-        if (curves == NULL) {
-            path->failed = YES;
-            return;
-        }
-        path->curves = curves;
-        path->capacity = capacity;
-    }
-    CGPoint *curve = path->curves[path->count++];
-    curve[0] = from;
-    curve[1] = one;
-    curve[2] = two;
-    curve[3] = path->current = to;
-}
-
-static CGPoint curvePoint(const CGPoint *p, double t)
-{
-    double u = 1 - t, a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t;
-
-    return CGPointMake(a * p[0].x + b * p[1].x + c * p[2].x + d * p[3].x,
-                       a * p[0].y + b * p[1].y + c * p[2].y + d * p[3].y);
-}
-
-// The length of a curve, or, given a t, up to `limit`: *t becomes the parameter there.
-static double curveLength(const CGPoint *p, double limit, double *t)
-{
-    enum { Steps = 128 };
-    CGPoint last = p[0];
-    double length = 0;
-
-    for (int i = 1; i <= Steps; i++) {
-        CGPoint next = curvePoint(p, (double) i / Steps);
-        double step = hypot(next.x - last.x, next.y - last.y);
-
-        if (t != NULL && length + step >= limit) {
-            *t = (i - 1 + (step > 0 ? (limit - length) / step : 0)) / Steps;
-            return limit;
-        }
-        length += step;
-        last = next;
-    }
-    if (t != NULL)
-        *t = 1;
-    return length;
-}
-
-static double curveAngle(const CGPoint *p, double t)
-{
-    double u = 1 - t, a = u * u, b = 2 * u * t, c = t * t;
-    double x = a * (p[1].x - p[0].x) + b * (p[2].x - p[1].x) + c * (p[3].x - p[2].x);
-    double y = a * (p[1].y - p[0].y) + b * (p[2].y - p[1].y) + c * (p[3].y - p[2].y);
-
-    // QUIRK (observed on macOS 26.7.3): 0 where a control point on an end leaves no direction
-    return hypot(x, y) < 1e-9 ? 0 : atan2(y, x);
-}
-
 // Where an animation along a path is and which way it goes there, and the ends of the path.
 // Every segment takes as long as the others, or as long as its length if the animation is paced.
 static BOOL pathPlace(const CARendererAnimation *entry, CGPoint *point, double *angle,
                       CGPoint *first, CGPoint *last)
 {
     CAKeyframeAnimation *animation = (CAKeyframeAnimation *) entry->animation;
-    CARendererPath path = {0};
     CARendererKeyframe place;
+    NSUInteger count;
+    CAPathSegment *segments = CAPathCopySegments([animation path], &count);
     double *lengths = NULL;
-    BOOL found = NO;
 
-    CGPathApply([animation path], &path, addPathElement);
-    if (path.count > 0 && !path.failed) {
-        BOOL discrete = [[animation calculationMode] isEqualToString: kCAAnimationDiscrete];
-
-        if (isPaced(animation) && (lengths = malloc(path.count * sizeof(double))) != NULL) {
-            for (NSUInteger i = 0; i < path.count; i++)
-                lengths[i] = curveLength(path.curves[i], 0, NULL);
-        }
-        // A discrete animation stays at the start of every segment
-        found = keyframePlace(entry, discrete ? path.count : path.count + 1, lengths, &place);
+    if (segments == NULL)
+        return NO;
+    if (isPaced(animation) && (lengths = malloc(count * sizeof(double))) != NULL) {
+        for (NSUInteger i = 0; i < count; i++)
+            lengths[i] = CAPathSegmentLength(&segments[i], 0, NULL);
     }
+
+    // A discrete animation stays at the start of every segment
+    BOOL discrete = [[animation calculationMode] isEqualToString: kCAAnimationDiscrete];
+    BOOL found = keyframePlace(entry, discrete ? count : count + 1, lengths, &place);
     if (found) {
-        BOOL atEnd = place.from >= path.count;
-        const CGPoint *curve = path.curves[atEnd ? path.count - 1 : place.from];
+        BOOL atEnd = place.from >= count;
+        const CAPathSegment *segment = &segments[atEnd ? count - 1 : place.from];
         double t = atEnd ? 1 : place.fraction;
 
         if (lengths != NULL && !place.holds)
-            curveLength(curve, lengths[place.from] * place.fraction, &t);
-        *point = curvePoint(curve, t);
-        *angle = curveAngle(curve, t);
-        *first = path.curves[0][0];
-        *last = path.curves[path.count - 1][3];
+            CAPathSegmentLength(segment, lengths[place.from] * place.fraction, &t);
+        *point = CAPathSegmentPoint(segment, t);
+        *angle = CAPathSegmentAngle(segment, t);
+        *first = segments[0].points[0];
+        *last = segments[count - 1].points[3];
     }
     free(lengths);
-    free(path.curves);
+    free(segments);
     return found;
 }
 
