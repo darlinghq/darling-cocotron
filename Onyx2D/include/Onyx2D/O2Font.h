@@ -143,6 +143,10 @@ enum {
     O2FontSystemDescent = 432,
 };
 
+/* The kCTFontWeightTrait that macOS gives a font file whose OS/2 usWeightClass is this. Not the NSFontWeight
+ * constants, which are the weights of the system font. */
+double O2FontWeightTraitForWeightClass(double weightClass);
+
 /* Whether the font is the system font that Darling installs. */
 BOOL O2FontIsBundledSystemFont(O2FontRef self);
 

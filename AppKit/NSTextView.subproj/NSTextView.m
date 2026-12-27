@@ -136,6 +136,8 @@ NSString *const NSTouchBarItemIdentifierTextFormat =
 - (void) _continuousSpellCheckWithInvalidatedRange: (NSRange) range;
 - (void) _continuousSpellCheck;
 - (void) _registerAttributesUndoForRange: (NSRange) range;
+- (BOOL) _commandShouldChangeTextInRange: (NSRange) range replacementString: (NSString *) string;
+- (BOOL) _commandShouldChangeTextInRanges: (NSArray *) ranges replacementStrings: (NSArray *) strings;
 - (void) _changeAlignment: (NSTextAlignment) alignment range: (NSRange) range;
 @end
 
@@ -1046,7 +1048,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
     // The delegate can end the completion, which releases its strings.
     [[string retain] autorelease];
 
-    if (![self shouldChangeTextInRange: range replacementString: string]) {
+    if (![self _commandShouldChangeTextInRange: range replacementString: string]) {
         [self endUserCompletion];
         return;
     }
@@ -1138,7 +1140,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
         return NSMakeRange(NSNotFound, 0);
 
     if (NS_EXTRA(NSTextView, self)->_isRichText)
-        return [[NS_EXTRA(NSTextView, self)->_textStorage string] lineRangeForRange: [self selectedRange]];
+        return [[NS_EXTRA(NSTextView, self)->_textStorage string] paragraphRangeForRange: [self selectedRange]];
     else
         return NSMakeRange(0, [[NS_EXTRA(NSTextView, self)->_textStorage string] length]);
 }
@@ -1146,11 +1148,8 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 - (BOOL) shouldChangeTextInRange: (NSRange) changeInRange
                replacementString: (NSString *) replacementString
 {
-    if (![self isEditable])
-        return NO;
-
-    return [self _delegateChangeTextInRange: changeInRange
-                          replacementString: replacementString];
+    return [self shouldChangeTextInRanges: [NSArray arrayWithObject: [NSValue valueWithRange: changeInRange]]
+                       replacementStrings: replacementString != nil ? [NSArray arrayWithObject: replacementString] : nil];
 }
 
 // The ranges are nil when the matching single-range method gives
@@ -1176,14 +1175,75 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
     return [NSArray arrayWithObject: [NSValue valueWithRange: range]];
 }
 
-- (BOOL) shouldChangeTextInRanges: (NSArray *) affectedRanges
-               replacementStrings: (NSArray *) replacementStrings
-{
-    if (![self isEditable])
+// An application asks before it changes the text storage, and this is where the change gets its undo: the ranges are recorded as they
+// are now, to be put back in place of the replacement strings, or their attributes without strings (observed on macOS 26).
+// Test: tests/appkit-textview-should-change-undo.m
+- (BOOL) shouldChangeTextInRanges: (NSArray *) ranges replacementStrings: (NSArray *) strings {
+    BOOL records = !NS_EXTRA(NSTextView, self)->_commandRecordsUndo;
+    NS_EXTRA(NSTextView, self)->_commandRecordsUndo = NO;
+    if (![self isEditable] || ![self _delegateChangeTextInRanges: ranges replacementStrings: strings])
         return NO;
+    if (!records || !NS_EXTRA(NSTextView, self)->_allowsUndo || [self undoManager] == nil)
+        return YES;
 
-    return [self _delegateChangeTextInRanges: affectedRanges
-                          replacementStrings: replacementStrings];
+    NSUInteger length = [[self textStorage] length];
+    // Undo goes from the last range to the first, so a range is where the replacements recorded before it have moved it.
+    NSInteger total = 0;
+    NSUInteger highest = 0;
+    for (NSUInteger i = 0; i < [ranges count]; i++) {
+        NSRange range = [[ranges objectAtIndex: i] rangeValue];
+        if (range.location > length || range.length > length - range.location)
+            continue;
+        if (strings == nil) {
+            [self _registerAttributesUndoForRange: range];
+            continue;
+        }
+        NSUInteger newLength = [[strings objectAtIndex: i] length];
+        NSInteger shift = total;
+        if (range.location < highest) {
+            // Not in ascending order: only the replacements below the range move it.
+            shift = 0;
+            for (NSUInteger j = 0; j < i; j++) {
+                NSRange before = [[ranges objectAtIndex: j] rangeValue];
+                if (before.location < range.location)
+                    shift += (NSInteger) [[strings objectAtIndex: j] length] - (NSInteger) before.length;
+            }
+        }
+        highest = MAX(highest, range.location);
+        NSRange moved = NSMakeRange(range.location + shift, range.length);
+        [self breakUndoCoalescing];
+        NSUndoReplaceCharacters *replace = [[[NSUndoReplaceCharacters alloc]
+                initWithAffectedRange: range
+                        layoutManager: [self _backingLayoutManager]
+                          undoManager: [self undoManager]
+                     replacementRange: NSMakeRange(moved.location, newLength)] autorelease];
+        [replace setAffectedRange: moved];
+        [[[self undoManager] prepareWithInvocationTarget: replace] undoRedo: [self textStorage]];
+        total += (NSInteger) newLength - (NSInteger) range.length;
+    }
+    return YES;
+}
+
+// For commands that record their undo themselves, or that need none (marked text). They ask through the public methods, which applications override.
+- (BOOL) _commandShouldChangeTextInRange: (NSRange) range replacementString: (NSString *) string {
+    // An override can run another command before it calls super.
+    BOOL outer = NS_EXTRA(NSTextView, self)->_commandRecordsUndo;
+    NS_EXTRA(NSTextView, self)->_commandRecordsUndo = YES;
+    @try {
+        return [self shouldChangeTextInRange: range replacementString: string];
+    } @finally {
+        NS_EXTRA(NSTextView, self)->_commandRecordsUndo = outer;
+    }
+}
+
+- (BOOL) _commandShouldChangeTextInRanges: (NSArray *) ranges replacementStrings: (NSArray *) strings {
+    BOOL outer = NS_EXTRA(NSTextView, self)->_commandRecordsUndo;
+    NS_EXTRA(NSTextView, self)->_commandRecordsUndo = YES;
+    @try {
+        return [self shouldChangeTextInRanges: ranges replacementStrings: strings];
+    } @finally {
+        NS_EXTRA(NSTextView, self)->_commandRecordsUndo = outer;
+    }
 }
 
 - (void) didChangeText {
@@ -1429,6 +1489,16 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
         [self _replaceCharactersInRange: [self selectedRange] withString: @""];
         [self didChangeText];
     }
+}
+
+// NSText's version replaces the text as an application does, without undo.
+- (void) delete: sender {
+    NSRange range = [self selectedRange];
+    if (![self isEditable] || range.length == 0 || ![self _commandShouldChangeTextInRange: range replacementString: @""])
+        return;
+
+    [self _replaceCharactersInRange: range withString: @""];
+    [self didChangeText];
 }
 
 - (void) copy: sender {
@@ -2590,7 +2660,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     NSRange both = NSMakeRange(previousWord, nextWord + 1 - previousWord);
     NSString *swapped = [NSString stringWithFormat: @"%@%@%@", b, space, a];
 
-    if (![self shouldChangeTextInRange: both replacementString: swapped])
+    if (![self _commandShouldChangeTextInRange: both replacementString: swapped])
         return;
     [self _replaceCharactersInRange: both withString: swapped useTypingAttributes: NO];
     [self didChangeText];
@@ -3428,7 +3498,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
             if (range.length == 0) {
                 [self _registerAttributesUndoForRange: all];
                 [self setFont: font];
-            } else if ([self shouldChangeTextInRange: range replacementString: nil]) {
+            } else if ([self _commandShouldChangeTextInRange: range replacementString: nil]) {
                 [self _registerAttributesUndoForRange: all];
                 [self setFont: font];
                 [self didChangeText];
@@ -3441,7 +3511,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 
     // A caret has no text to change: only the typing attributes below.
     if (range.length > 0) {
-        if (![self shouldChangeTextInRange: range replacementString: nil]) {
+        if (![self _commandShouldChangeTextInRange: range replacementString: nil]) {
             return;
         }
 
@@ -3538,7 +3608,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
                                                                      atIndex: range.location
                                                               effectiveRange: NULL] integerValue] != 0;
 
-        if (![self shouldChangeTextInRange: range replacementString: nil]) {
+        if (![self _commandShouldChangeTextInRange: range replacementString: nil]) {
             return;
         }
         if (startsUnderlined) {
@@ -3689,8 +3759,8 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     if (range.location == NSNotFound || range.location > [NS_EXTRA(NSTextView, self)->_textStorage length])
         range = NSMakeRange([NS_EXTRA(NSTextView, self)->_textStorage length], 0);
 
-    if ([self shouldChangeTextInRange: range
-                    replacementString: replacementString] == NO) {
+    if ([self _commandShouldChangeTextInRange: range
+                            replacementString: replacementString] == NO) {
         return;
     }
     [self _replaceCharactersInRange: range
@@ -3728,7 +3798,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 
     NSString *replacementString = [object isKindOfClass: [NSAttributedString class]]
             ? [object string] : object;
-    if (![self shouldChangeTextInRange: replacementRange
+    if (![self _commandShouldChangeTextInRange: replacementRange
                     replacementString: replacementString])
         return;
 
@@ -3818,7 +3888,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 
     if ([plain length] == 0 && !hadMarked)
         return;
-    if (![self shouldChangeTextInRange: target replacementString: plain])
+    if (![self _commandShouldChangeTextInRange: target replacementString: plain])
         return;
 
     NS_EXTRA(NSTextView, self)->_updatingMarkedText = YES;
@@ -4476,7 +4546,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     if (fraction >= 0.5)
         location++;
 
-    if (![self shouldChangeTextInRange: NSMakeRange(location, 0) replacementString: string])
+    if (![self _commandShouldChangeTextInRange: NSMakeRange(location, 0) replacementString: string])
         return NO;
     [self _replaceCharactersInRange: NSMakeRange(location, 0)
                          withString: string];

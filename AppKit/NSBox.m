@@ -32,6 +32,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTextFieldCell.h>
 #import <Foundation/NSKeyedArchiver.h>
 
+@interface NSView (NSArchivedSubviews)
+- (void) _adoptArchivedSubviews: (NSArray *) views;
+@end
+
+@interface NSBox ()
+- (void) _takeContentView: (NSView *) view;
+- (void) _tileContentView;
+@end
+
 @implementation NSBox
 
 // The custom box properties, which a box keeps whatever its type. The defaults are those of
@@ -53,6 +62,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [coder encodeInt: NS_EXTRA(NSBox, self)->_titlePosition forKey: @"NSBox titlePosition"];
     [coder encodeSize: _contentViewMargins forKey: @"NSBox contentViewMargins"];
     [coder encodeObject: _titleCell forKey: @"NSBox titleCell"];
+    [coder encodeObject: [self contentView] forKey: @"NSContentView"];
 }
 
 - initWithCoder: (NSCoder *) coder {
@@ -70,9 +80,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         // NO
         NS_EXTRA(NSBox, self)->_isTransparent = [keyed decodeBoolForKey: @"NSFullyTransparent"];
 
-        [[_subviews lastObject]
-                setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
-        [[_subviews lastObject] setAutoresizesSubviews: YES];
+        // an archive without the key gives a box without a content view (macOS 10.14.4)
+        [self _takeContentView: [keyed decodeObjectForKey: @"NSContentView"]];
+        [[self contentView] setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
+        [[self contentView] setAutoresizesSubviews: YES];
 
         for (NSString *key in [NSArray arrayWithObjects: @"NSBorderWidth2", @"NSCornerRadius2", @"NSBorderColor2", @"NSFillColor2", nil]) {
             id value = [keyed decodeObjectForKey: key];
@@ -113,6 +124,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         }
 
         // The content view is already a subview from NSView decoding.
+        [self _takeContentView: contentView];
         [contentView release];
 
         // The first flag byte holds the border type in its low two bits and, from version
@@ -150,7 +162,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     contentview = [[NSView alloc]
             initWithFrame: NSMakeRect(8, 8, MAX(0, NSWidth(frame) - 16), MAX(0, NSHeight(frame) - 23))];
     [contentview setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
-    [self addSubview: contentview];
+    [super addSubview: contentview];
+    NS_EXTRA(NSBox, self)->_contentView = contentview;
     [contentview release];
     [self setAutoresizesSubviews: YES];
     return self;
@@ -180,7 +193,111 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - contentView {
-    return [[self subviews] lastObject];
+    return NS_EXTRA(NSBox, self)->_contentView;
+}
+
+- (void) _takeContentView: (NSView *) view {
+    if (view != nil && [_subviews indexOfObjectIdenticalTo: view] != NSNotFound)
+        NS_EXTRA(NSBox, self)->_contentView = view;
+}
+
+// QUIRK: a view added to a box goes into its content view, and nowhere when the box has none. Removing the content
+// view from the box leaves it without one. Evidence: black-box observation on macOS 10.14.4 and 26.7.3 (tier 2).
+// Test: tests/appkit-box-content-view.m
+- (void) addSubview: (NSView *) view {
+    NSView *content = [self contentView];
+
+    if (NS_EXTRA(NSBox, self)->_isSettingSubviews)
+        [super addSubview: view];
+    else if (view != content)
+        [content addSubview: view];
+}
+
+- (void) addSubview: (NSView *) view positioned: (NSWindowOrderingMode) ordering relativeTo: (NSView *) relativeTo {
+    NSView *content = [self contentView];
+
+    if (view != content)
+        [content addSubview: view positioned: ordering relativeTo: relativeTo];
+}
+
+// -setSubviews: replaces the views of the box itself
+- (void) setSubviews: (NSArray *) views {
+    NS_EXTRA(NSBox, self)->_isSettingSubviews = YES;
+    [super setSubviews: views];
+    NS_EXTRA(NSBox, self)->_isSettingSubviews = NO;
+}
+
+- (void) willRemoveSubview: (NSView *) view {
+    [super willRemoveSubview: view];
+    if (view == NS_EXTRA(NSBox, self)->_contentView)
+        NS_EXTRA(NSBox, self)->_contentView = nil;
+}
+
+// the views a nib puts into a custom view of this class belong to the content view too
+- (void) _adoptArchivedSubviews: (NSArray *) views {
+    [(NSView *) [self contentView] _adoptArchivedSubviews: views];
+}
+
+// QUIRK: the content view of a box gets the area inside the margins, the border and the title, also when the box
+// does not autoresize its subviews. A bordered primary or secondary box adds 3 points on every side (the inset of
+// the drawn box) and a custom one its border width. A title above the top or below the bottom adds 15 points to the
+// margin there; the other title positions have a fixed inset in place of it. A separator and an old style box keep
+// their content as it is. Evidence: black-box observation on macOS 10.14.4 (tier 2) with the default title font;
+// macOS 26.7.3 tiles the content the same way with smaller insets.
+// Test: tests/appkit-box-content-tiling.m
+- (void) _tileContentView {
+    NSView *content = [self contentView];
+    NSBoxType type = [self boxType];
+    BOOL bordered = [self borderType] != NSNoBorder;
+
+    if (content == nil || type == NSBoxSeparator || type == NSBoxOldStyle)
+        return;
+
+    CGFloat border = 0;
+    if (bordered)
+        border = type == NSBoxCustom ? [self borderWidth] : 3;
+    CGFloat side = _contentViewMargins.width + border;
+    CGFloat bottom = _contentViewMargins.height + border;
+    CGFloat top = bottom;
+
+    if (type != NSBoxCustom) {
+        switch ([self titlePosition]) {
+        case NSAboveTop:
+            top += 15;
+            break;
+        case NSAtTop:
+            top = 15;
+            break;
+        case NSBelowTop:
+            top = 16 + border;
+            break;
+        case NSAboveBottom:
+            bottom = 16 + border;
+            break;
+        case NSAtBottom:
+            bottom = 15;
+            break;
+        case NSBelowBottom:
+            bottom += 15;
+            break;
+        default:
+            break;
+        }
+    }
+
+    NSSize size = [self bounds].size;
+    [content setFrame: NSMakeRect(side, bottom, MAX(size.width - 2 * side, 0), MAX(size.height - bottom - top, 0))];
+}
+
+- (void) setFrameSize: (NSSize) size {
+    [super setFrameSize: size];
+    [self _tileContentView];
+}
+
+// macOS 26.7.3 moves the content view when the box is laid out
+- (void) layout {
+    [super layout];
+    [self _tileContentView];
 }
 
 - (NSSize) contentViewMargins {
@@ -197,6 +314,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (void) setBoxType: (NSBoxType) value {
     NS_EXTRA(NSBox, self)->_boxType = value;
+    [self _tileContentView];
     [self setNeedsDisplay: YES];
 }
 
@@ -220,23 +338,27 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSView *old = [self contentView];
     NSRect contentFrame = (old != nil && !NSIsEmptyRect([old frame])) ? [old frame] : [self bounds];
     [view retain];
-    [[self subviews]
-            makeObjectsPerformSelector: @selector(removeFromSuperview)];
+    [old removeFromSuperview];
+    NS_EXTRA(NSBox, self)->_contentView = nil;
     if (view != nil) {
         [view setFrame: contentFrame];
         [view setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
-        [self addSubview: view];
+        [super addSubview: view];
+        NS_EXTRA(NSBox, self)->_contentView = view;
+        [self _tileContentView];
     }
     [view release];
 }
 
 - (void) setContentViewMargins: (NSSize) value {
     _contentViewMargins = value;
+    [self _tileContentView];
     [self setNeedsDisplay: YES];
 }
 
 - (void) setTitlePosition: (NSTitlePosition) value {
     NS_EXTRA(NSBox, self)->_titlePosition = value;
+    [self _tileContentView];
     [self setNeedsDisplay: YES];
 }
 
@@ -276,56 +398,96 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #define TEXTGAP 4
 
+// QUIRK: only primary, secondary and old style boxes have a title. Its rect is as wide as the text with 4 points on
+// each side, at most as wide as the box, and starts 7 points plus the width of the border from the left. The values are
+// those of macOS 10.14.4 (black-box observation, tier 2), which differ in newer versions.
+// Test: tests/appkit-box-title-geometry.m
 - (NSRect) titleRect {
-    // Obtain the size the title cell prefers
-    NSSize size = [_titleCell cellSize];
+    NSBoxType type = [self boxType];
+    NSTitlePosition position = [self titlePosition];
+
+    if (position == NSNoTitle || type == NSBoxCustom || type == NSBoxSeparator)
+        return NSZeroRect;
+
     NSRect bounds = [self bounds];
-    NSRect result = NSZeroRect;
+    CGFloat border = 0;
+    if (type == NSBoxOldStyle) {
+        switch ([self borderType]) {
+        case NSLineBorder:
+            border = 1;
+            break;
+        case NSBezelBorder:
+            border = 3;
+            break;
+        case NSGrooveBorder:
+            border = 2;
+            break;
+        default:
+            break;
+        }
+    } else if ([self borderType] != NSNoBorder) {
+        border = 3;
+    }
 
-    result.origin.x = 10 + TEXTGAP;
-    result.size.height = ceil(size.height);
+    NSRect result;
+    result.origin.x = 7 + border;
+    result.origin.y = 0;
+    result.size.width = MIN([[self _attributedTitle] size].width + 2 * TEXTGAP, NSWidth(bounds));
+    result.size.height = MIN(ceil([_titleCell cellSize].height), NSHeight(bounds));
 
-    // result.size.width=ceil(size.width); // // NSTextField cell must be bugged
-    // we get too low values for the width here
-    result.size.width = bounds.size.width -
-                        result.origin.x; // use the whole width until the text
-                                         // field cell size is fixed
-
-    switch (NS_EXTRA(NSBox, self)->_titlePosition) {
-
-    case NSNoTitle:
-        break;
-
+    switch (position) {
     case NSAboveTop:
-        result.origin.y = bounds.size.height - result.size.height;
-        break;
-
     case NSAtTop:
-        result.origin.y = bounds.size.height - result.size.height;
+        result.origin.y = NSHeight(bounds) - result.size.height;
         break;
-
     case NSBelowTop:
-        result.origin.y = bounds.size.height - (result.size.height + TEXTGAP);
+        result.origin.y = MAX(NSHeight(bounds) - result.size.height - TEXTGAP, 0);
         break;
-
     case NSAboveBottom:
-        result.origin.y = TEXTGAP;
+        result.origin.y = MIN(TEXTGAP, NSHeight(bounds) - result.size.height);
         break;
-
-    case NSAtBottom:
-        break;
-
-    case NSBelowBottom:
-        result.origin.y = 0;
+    default:
         break;
     }
 
     return result;
 }
 
+// QUIRK: the rect of the border gives way to a title above the top or below the bottom by 4/3 of the size of the title
+// font, and to a title on the top or bottom edge by half the height of the title. macOS 10.14.4 (black-box observation,
+// tier 2, title fonts of 9, 11 and 24 points) reports this although it draws the aqua box of a title above the top or
+// below the bottom at full height. Test: tests/appkit-box-title-geometry.m
 - (NSRect) borderRect {
-    NSUnimplementedMethod();
-    return NSMakeRect(0, 0, 0, 0);
+    NSRect result = [self bounds];
+    NSBoxType type = [self boxType];
+
+    if (type == NSBoxCustom || type == NSBoxSeparator)
+        return result;
+
+    CGFloat outside = round([[self titleFont] pointSize] * 4 / 3);
+    CGFloat onEdge = floor(ceil([_titleCell cellSize].height) / 2); // also where the box cuts the title rect short
+    CGFloat top = 0, bottom = 0;
+
+    switch ([self titlePosition]) {
+    case NSAboveTop:
+        top = outside;
+        break;
+    case NSAtTop:
+        top = onEdge;
+        break;
+    case NSAtBottom:
+        bottom = onEdge;
+        break;
+    case NSBelowBottom:
+        bottom = outside;
+        break;
+    default:
+        break;
+    }
+
+    result.origin.y += bottom;
+    result.size.height = MAX(NSHeight(result) - top - bottom, 0);
+    return result;
 }
 
 - titleCell {
@@ -511,7 +673,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     titleRect.size.width+=TEXTGAP*2;
     NSRectFill(titleRect);
 #endif
-        titleRect.origin.x += TEXTGAP;
+        // the cell keeps 2 points of its own before the text, which starts 4 points into the title rect
+        titleRect.origin.x += TEXTGAP / 2;
+        titleRect.size.width += TEXTGAP;
 
         // Ask the cell to draw itself now
         // TODO: Should we be doing some sort of clipping setup here?

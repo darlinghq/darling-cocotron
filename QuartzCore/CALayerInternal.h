@@ -34,6 +34,19 @@
 __attribute__((visibility("hidden")))
 CGRect CALayerContentsRectForGravity(NSString *gravity, CGRect rect, CGSize size);
 
+#ifndef __ppc__ // no IOSurface on ppc (Mac OS X 10.6 API)
+#import <IOSurface/IOSurface.h>
+#import <IOSurface/IOSurfacePriv.h>
+
+// Whether the surface holds something that was not there when its seed was `seed`. A GPU API
+// that keeps a copy of the surface (a Metal texture without DMA-BUF) does not move the seed when
+// it renders: the pixels reach the surface's memory, and the seed changes, at the next lock.
+// Until then IOSurface knows the rendering as pending.
+static inline BOOL CASurfaceChangedSince(IOSurfaceRef surface, uint32_t seed) {
+    return IOSurfaceGetSeed(surface) != seed || _IOSurfaceHasPendingGPUWrite(surface);
+}
+#endif /* __ppc__ */
+
 @interface CALayer (Internal)
 // The layer stands for a window of its own (UIKit's sheets): nothing in it
 // shows outside its bounds, whatever masksToBounds says.
@@ -113,6 +126,16 @@ void _CALayerApplyAnimations(CALayer *model, CALayer *presentation, CFTimeInterv
 // Reads (set NO) or writes a member of a transform named as in the key paths
 // transform.rotation.z or transform.scale.x (CALayer.m).
 BOOL CALayerTransformComponent(NSString *component, CATransform3D *transform, CGFloat *value, BOOL set);
+
+// Key paths of a layer or an emitter cell that go through an array to the element with a name, such as
+// emitterCells.<name>.birthRate. Return NO if the path does not lead through an array.
+__attribute__((visibility("hidden"))) BOOL CALayerGetNamedElementPath(id object, NSString *path, id *value);
+__attribute__((visibility("hidden"))) BOOL CALayerSetNamedElementPath(id object, NSString *path, id value);
+
+// The part of a rect that a key path like contentsRect.size.width addresses after its first component.
+// They return nil and NO if there is no such part.
+__attribute__((visibility("hidden"))) id CALayerGetRectComponent(CGRect rect, NSString *component);
+__attribute__((visibility("hidden"))) BOOL CALayerSetRectComponent(CGRect *rect, NSString *component, id value);
 
 @interface CARenderer (Internal)
 // Clear to transparent rather than opaque black before drawing, for frames

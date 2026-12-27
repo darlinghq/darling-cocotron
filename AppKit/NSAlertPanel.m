@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSAlertPanel.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSButton.h>
+#import <AppKit/NSWindow-Private.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSImageView.h>
 #import <AppKit/NSStringDrawer.h>
@@ -137,6 +138,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
     [self setTitle: title];
     [self setLevel: NSModalPanelWindowLevel];
+    [self _setNormalLevelWhileInactive];
 
     viewFrame.origin.y = BOTTOM_MARGIN;
     viewFrame.origin.x =

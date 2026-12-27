@@ -23,8 +23,10 @@
 
 #include <stdint.h>
 #include <CoreGraphics/CGError.h>
+#include <CoreGraphics/CGEventTypes.h>
 #include <CoreGraphics/CGGeometry.h>
 #include <CoreFoundation/CFArray.h>
+#include <mach/port.h>
 #include <stdbool.h>
 #include <CoreGraphics/CoreGraphicsExport.h>
 
@@ -47,6 +49,20 @@ typedef void (*CGSNotifyConnectionProcPtr)(uint32_t type, void *data, uint32_t d
 COREGRAPHICS_EXPORT CGError CGSRegisterConnectionNotifyProc(CGSConnectionID cid, CGSNotifyConnectionProcPtr proc, uint32_t type, void *arg);
 COREGRAPHICS_EXPORT CGError CGSPackagesEnableConnectionOcclusionNotifications(CGSConnectionID cid, bool enable, bool *outCurrentVisibilityState);
 COREGRAPHICS_EXPORT CGError CGSPackagesEnableConnectionWindowModificationNotifications(CGSConnectionID cid, bool enable, bool *outConnectionIsCurrentlyIdle);
+
+// The events of a connection, for a program that reads them itself instead of through an event loop. Only the main
+// connection has them here (kCGErrorNotImplemented for another one), and it shares them with the event loop of the process.
+//
+// QUIRK: neither function is documented. Declared as in Chromium (ui/display/mac/ca_display_link_mac.mm, BSD licence,
+// https://chromium-review.googlesource.com/c/chromium/src/+/8289748), which also describes the message and the ownership of the
+// event. The rest is black-box observation on macOS 26.7.3 (arm64). Test: tests/coregraphics-cgs-event-port.m
+// - CGSGetEventPort: the port that gets a message, a header alone, when there are events to read; the reader then calls
+//   CGEventCreateNextEvent until it returns NULL. The task has the receive and a send right, the queue limit is 1, and every
+//   call gives the same port, which stays the connection's. kCGErrorFailure, with *port left alone, for an unknown connection.
+// - CGEventCreateNextEvent: the oldest event, which the caller releases; NULL when there is none, or for an unknown connection.
+// Input reaches the port while the main run loop runs, which is what reads the window system's connection.
+COREGRAPHICS_EXPORT CGError CGSGetEventPort(CGSConnectionID cid, mach_port_t *port);
+COREGRAPHICS_EXPORT CGEventRef CGEventCreateNextEvent(CGSConnectionID cid);
 
 // Images of the windows' contents, one per window, or NULL when they cannot be captured.
 COREGRAPHICS_EXPORT CFArrayRef CGSHWCaptureWindowList(CGSConnectionID cid, CGSWindowID *windowList, uint32_t windowCount, uint32_t options);

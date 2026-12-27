@@ -340,6 +340,42 @@ static BOOL SetIcnsResourceFork(NSString *path, NSArray *elements) {
     return NO;
 }
 
+static CFDataRef (*CopyClassicIconData)(const char *);
+static pthread_once_t CopyClassicIconOnce = PTHREAD_ONCE_INIT;
+
+static void CopyClassicIconLookup(void) {
+    CopyClassicIconData = (CFDataRef (*)(const char *)) dlsym(RTLD_DEFAULT, "_LSCopyClassicIconData");
+}
+
+// The icon that a file of the classic Mac OS brings in its resource fork, as Icon Services draws it; nil if it has
+// none. Looked up at run time for the same reason as -_LSCopyIconURLForContentType below.
+static NSImage *ClassicIconForPath(NSString *path) {
+    pthread_once(&CopyClassicIconOnce, CopyClassicIconLookup);
+    if (CopyClassicIconData == NULL)
+        return nil;
+
+    CFDataRef classic = CopyClassicIconData([path fileSystemRepresentation]);
+    if (classic == NULL)
+        return nil;
+
+    // The bitmaps of the classic system are turned into images by Icon Services; a family of every size it can give
+    // has them as a PNG image too
+    IconRef icon = NULL;
+    IconFamilyHandle family = NULL;
+    NSImage *image = nil;
+    if (GetIconRefFromIconFamilyPtr((const IconFamilyResource *) CFDataGetBytePtr(classic), CFDataGetLength(classic),
+                &icon) == noErr &&
+            IconRefToIconFamily(icon, kSelectorAllAvailableData, &family) == noErr) {
+        image = ImageFromIcnsData([NSData dataWithBytes: *family length: GetHandleSize((Handle) family)]);
+        [image setSize: NSMakeSize(32, 32)];
+        DisposeHandle((Handle) family);
+    }
+    if (icon != NULL)
+        ReleaseIconRef(icon);
+    CFRelease(classic);
+    return image;
+}
+
 @implementation NSWorkspace (macos)
 
 + allocWithZone: (NSZone *) zone {
@@ -393,8 +429,14 @@ static NSImage *VolumeIconForPath(NSString *path) {
         [WorkspaceIconCache() setObject: custom forKey: path];
         return custom;
     }
-    if (!isDirectory)
+    if (!isDirectory) {
+        NSImage *classic = ClassicIconForPath(path);
+        if (classic != nil) {
+            [WorkspaceIconCache() setObject: classic forKey: path];
+            return classic;
+        }
         return [self _iconByTypeForPath: path isDirectory: NO];
+    }
 
     NSImage *volumeIcon = VolumeIconForPath(path);
     if (volumeIcon != nil)
@@ -1317,11 +1359,6 @@ static BOOL eject_request_wait(struct eject_request *request) {
 
 - (NSArray *) launchedApplications {
     // TODO: call _LSCopyRunningApplicationArray()
-    NSUnimplementedMethod();
-    return [NSArray array];
-}
-
-- (NSArray *) runningApplications {
     NSUnimplementedMethod();
     return [NSArray array];
 }

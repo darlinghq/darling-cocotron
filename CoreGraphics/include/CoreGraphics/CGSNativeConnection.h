@@ -150,6 +150,8 @@ extern void _CGSProcessNativeConnectionEvents(void);
 // The window system's object with the keyboard focus (the wl_surface on Wayland), NULL when none of the
 // process' objects has it or the window system does not say (X11).
 extern void *_CGSNativeConnectionKeyboardFocus(void);
+// Whether the compositor lists another client's toplevel as the activated one. NO where it has no such list.
+extern BOOL _CGSNativeConnectionAnotherClientIsActivated(void);
 // The modifier flags in effect, with the device-dependent bits of the keys held down (CGEventFlags bits).
 extern uint64_t _CGSNativeConnectionModifierFlags(void);
 // A window system object the process created has been destroyed: the keyboard focus on it ends.

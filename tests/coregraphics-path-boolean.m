@@ -481,7 +481,21 @@ static void flattening(void) {
     flat = CGPathCreateCopyByNormalizing(open, false);
     CHECK(fabs(area(flat) - 2.0 / 3 * 20 * 10) < 0.01 * 2.0 / 3 * 20 * 10);
     CGPathRelease(flat); CGPathRelease(open);
-    CHECK(CGPathCreateCopyByFlattening(circle, 0) == NULL && CGPathCreateCopyByFlattening(circle, -1) == NULL);
+    // Thresholds that are no distance (observed on macOS 26.7.3): the sign does not matter, 0 is as fine as possible, and
+    // an infinite one or NaN leaves one segment per curve.
+    const CGFloat thresholds[] = { 0.05, -0.05, INFINITY, -INFINITY, NAN };
+    int lines[5];
+    for (int i = 0; i < 5; i++) {
+        flat = CGPathCreateCopyByFlattening(circle, thresholds[i]);
+        CHECK(flat != NULL);
+        lines[i] = elementsOf(flat).lines;
+        CGPathRelease(flat);
+    }
+    CHECK(lines[0] > 8 && lines[1] == lines[0]);
+    CHECK(lines[2] == 4 && lines[3] == 4 && lines[4] == 4);
+    flat = CGPathCreateCopyByFlattening(circle, 0);
+    CHECK(flat != NULL && elementsOf(flat).lines > 4 * 1000);
+    CGPathRelease(flat);
     CHECK(CGPathCreateCopyByFlattening(NULL, 1) == NULL);
     CGPathRelease(circle);
 }

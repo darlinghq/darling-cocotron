@@ -249,6 +249,35 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
     return YES;
 }
 
+// Draws the colour bitmap of a glyph at the text position; NO when it has none. Observed on macOS 26 (black-box,
+// Apple Color Emoji): it is drawn in every text drawing mode, with the alpha and blend mode of the context; of the fill
+// colour only a zero alpha matters, which hides it.
+- (BOOL) showColorGlyph: (O2Glyph) glyph {
+    O2GState *gState = O2ContextCurrentGState(self);
+    O2Font_freetype *font = (O2Font_freetype *) gState->_font;
+    O2AffineTransform Trm = O2ContextGetTextRenderingMatrix(self);
+    O2Float pixelsPerEm = O2GStatePointSize(gState) * sqrt((Trm.b * Trm.b) + (Trm.d * Trm.d));
+
+    if (!(pixelsPerEm > 0 && isfinite(pixelsPerEm)))
+        return NO;
+    O2FreeTypeColorGlyph *picture = [font copyColorGlyph: glyph pixelsPerEm: pixelsPerEm];
+    if (picture == nil)
+        return NO;
+
+    if (O2ColorGetAlpha(gState->_fillColor) > 0) {
+        O2Float unit = O2GStatePointSize(gState) / O2FontGetUnitsPerEm(font);
+
+        O2ContextSaveGState(self);
+        O2ContextConcatCTM(self, _textMatrix);
+        O2ContextScaleCTM(self, unit, unit);
+        O2ContextSetInterpolationQuality(self, kO2InterpolationLow);
+        [self drawImage: picture->image inRect: picture->rect];
+        O2ContextRestoreGState(self);
+    }
+    [picture release];
+    return YES;
+}
+
 - (void) showGlyphs: (const O2Glyph *) glyphs
            advances: (const O2Size *) advances
               count: (NSUInteger) count
@@ -265,6 +294,28 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
         return;
     }
 
+    if (![(O2Font_freetype *) O2ContextCurrentGState(self)->_font hasColorBitmaps]) {
+        [self showMaskGlyphs: glyphs advances: advances count: count];
+        return;
+    }
+    for (NSUInteger i = 0; i < count; i++) {
+        O2Size advance;
+        if (advances != NULL)
+            advance = advances[i];
+        else
+            O2ContextGetDefaultAdvances(self, glyphs + i, &advance, 1);
+        if ([self showColorGlyph: glyphs[i]])
+            O2ContextConcatAdvancesToTextMatrix(self, &advance, 1);
+        else
+            [self showMaskGlyphs: glyphs + i advances: &advance count: 1];
+    }
+}
+
+// Glyphs in the fill colour, from their coverage. A NULL advances stands for those of the font.
+- (void) showMaskGlyphs: (const O2Glyph *) glyphs
+               advances: (const O2Size *) advances
+                  count: (NSUInteger) count
+{
     enum { STACK_ADVANCES = 64 };
     O2Size stackAdvances[STACK_ADVANCES];
     O2Size *heapAdvances = NULL;

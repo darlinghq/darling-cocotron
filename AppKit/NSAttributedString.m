@@ -570,12 +570,12 @@ static NSString *HTMLToPlainText(NSString *html)
     NSUInteger location = range.location, end = NSMaxRange(range);
     if (range.length > 0 && location >= length)
         [NSException raise: NSRangeException
-                    format: @"-[NSAttributedString containsAttachmentsInRange:]: range {%lu, %lu} out of bounds; string length %lu",
+                    format: @"{%lu, %lu} is not inside this attributed string of %lu characters",
                             (unsigned long) range.location, (unsigned long) range.length, (unsigned long) length];
     while (location < end) {
         if (location >= length)
             [NSException raise: NSRangeException
-                        format: @"-[NSAttributedString containsAttachmentsInRange:]: range {%lu, %lu} out of bounds; string length %lu",
+                        format: @"{%lu, %lu} is not inside this attributed string of %lu characters",
                                 (unsigned long) range.location, (unsigned long) range.length, (unsigned long) length];
         NSRange effectiveRange;
         if ([self attribute: NSAttachmentAttributeName
@@ -716,7 +716,7 @@ static NSSet *fontAttributeKeys(void) {
     // The attribute lookup below does not check the index itself.
     if (location >= [self length])
         [NSException raise: NSRangeException
-                    format: @"-[NSAttributedString URLAtIndex:effectiveRange:]: Range or index out of bounds"];
+                    format: @"The index is not inside the attributed string"];
     id link = [self attribute: NSLinkAttributeName
                       atIndex: location
         longestEffectiveRange: &range
