@@ -766,4 +766,14 @@ static void* g_nativeObserver;
 	return NULL;
 }
 
+-(BOOL) canPostEvents
+{
+	return NO;
+}
+
+-(BOOL) postEventToWindowSystem:(CGEventRef)event
+{
+	return NO;
+}
+
 @end

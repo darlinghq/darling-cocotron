@@ -78,6 +78,11 @@
 // picture when asked; the caller releases it. NULL when the window system does not let a client read the screen,
 // which is the default.
 -(CGImageRef) newImageOfScreenRect:(CGRect)rect showsCursor:(BOOL)showsCursor;
+// Whether events this process posts can reach other programs.
+-(BOOL) canPostEvents;
+// Gives a posted keyboard, mouse or scroll event to the window system, which delivers it to whatever is under the
+// pointer or has the keyboard, this process included. NO: it cannot, the event stays in the process.
+-(BOOL) postEventToWindowSystem:(CGEventRef)event;
 // The ids of the shown toplevel windows, front to back (see _CGSOrderedToplevelWindowIDs()). The default knows of none.
 -(NSArray<NSNumber*>*) orderedToplevelWindowIDs;
 

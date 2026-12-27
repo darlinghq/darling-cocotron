@@ -633,6 +633,14 @@ extern uint32_t CGEventGetEventRecordSize(CGEventRef event);
 // _CGSEventStreamPost() is for the window system: it enters the event at the first tap, as an
 // event of the hardware, and retains it until it has been delivered.
 extern void _CGSEventStreamPost(CGEventRef event);
+// For a window system backend that gave a posted event to the window system (-postEventToWindowSystem:): around the
+// decoding of what comes back of it. The first event of the same kind that the backend then posts is the posted one
+// returning: it has been through the event taps and goes straight to the stream, with the poster's fields. With a
+// NULL event (a key the backend pressed on its own) nothing reaches the stream.
+extern void _CGSEventStreamBeginEcho(CGEventRef posted, CGEventType type);
+extern void _CGSEventStreamEndEcho(void);
+// Whether the string of a keyboard event was set by a client, not derived from its key code.
+extern bool _CGSEventHasSetString(CGEventRef event);
 // For the window system: the keys it knows to be down now, as a bitmap of 256 bits (bit n of the map, from the lowest
 // bit of the first byte, is the key code n). A key that _CGSEventStreamPost() reported as pressed and that is not in the
 // map has been released without the process hearing of it (the keyboard focus was elsewhere), and goes up in the
