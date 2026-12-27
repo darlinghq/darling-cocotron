@@ -84,12 +84,12 @@
     return NS_EXTRA(NSWindowTab, self)->_accessoryView;
 }
 
-// macOS also puts the view into its tab bar, which Darling's does not do yet.
 - (void) setAccessoryView: (NSView *) view {
     [view setTranslatesAutoresizingMaskIntoConstraints: NO];
     [view retain];
     [NS_EXTRA(NSWindowTab, self)->_accessoryView release];
     NS_EXTRA(NSWindowTab, self)->_accessoryView = view;
+    [[NS_EXTRA(NSWindowTab, self)->_window _tabGroupIfMade] _redrawTabBars];
 }
 
 @end

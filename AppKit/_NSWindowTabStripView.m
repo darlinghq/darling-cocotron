@@ -76,6 +76,14 @@ static void fadeColors(NSMutableAttributedString *title) {
 - (void) newWindowForTab: (id) sender;
 @end
 
+// macOS 15.8.3: centred in height, this far from the trailing edge of the tab.
+static const CGFloat accessoryMargin = 4;
+
+static NSSize accessorySize(NSView *view) {
+    NSSize size = [view fittingSize], own = [view frame].size;
+    return NSMakeSize(size.width > 0 ? size.width : own.width, size.height > 0 ? size.height : own.height);
+}
+
 @implementation _NSWindowTabStripView
 
 - (instancetype) initWithFrame: (NSRect) frame {
@@ -119,13 +127,56 @@ static void fadeColors(NSMutableAttributedString *title) {
 }
 
 - (void) _titlesDidChange {
-    [self _updateToolTips];
+    [self _layOutTabs];
     [self setNeedsDisplay: YES];
+}
+
+// The views of all tabs are in the bar that shows, that of the selected window.
+- (void) _updateAccessories {
+    NSWindow *window = [self window];
+    if ([[window _tabGroupIfMade] selectedWindow] != window)
+        return;
+    @autoreleasepool {
+        NSArray *windows = [self _windows];
+        NSUInteger count = [windows count];
+        NSMutableArray *views = [NSMutableArray array];
+
+        for (NSUInteger i = 0; i < count; i++) {
+            NSView *view = [[[windows objectAtIndex: i] tab] accessoryView];
+            NSRect tab = [self _rectForTabAtIndex: i count: count];
+            NSSize size = view != nil ? accessorySize(view) : NSZeroSize;
+
+            // Darling's choice, macOS was not measured: none when it would cover the close button.
+            if (view == nil || NSWidth(tab) < size.width + accessoryMargin + closeSize + 2 * closeMargin)
+                continue;
+            [views addObject: view];
+            if ([view superview] != self)
+                [self addSubview: view];
+            // The view's own code has removed this bar.
+            if ([self window] != window) {
+                [view removeFromSuperview];
+                return;
+            }
+            [view setFrame: NSMakeRect(floor(NSMaxX(tab) - accessoryMargin - size.width),
+                                       floor(NSMidY(tab) - size.height / 2), size.width, size.height)];
+        }
+        for (NSView *view in [[[self subviews] copy] autorelease]) {
+            if ([view superview] == self && [views indexOfObjectIdenticalTo: view] == NSNotFound)
+                [view removeFromSuperview];
+        }
+    }
+}
+
+- (void) _layOutTabs {
+    // Moving an accessory view runs application code, which may remove this bar.
+    [[self retain] autorelease];
+    [self _updateToolTips];
+    [self _updateAccessories];
 }
 
 - (void) setFrameSize: (NSSize) size {
     [super setFrameSize: size];
-    [self _updateToolTips];
+    [self _layOutTabs];
 }
 
 - (void) _updatePlus {
@@ -135,7 +186,7 @@ static void fadeColors(NSMutableAttributedString *title) {
 
     if (shows != _showsPlus) {
         _showsPlus = shows;
-        [self _updateToolTips];
+        [self _layOutTabs];
         [self setNeedsDisplay: YES];
     }
 }
@@ -143,7 +194,7 @@ static void fadeColors(NSMutableAttributedString *title) {
 // The button is also decided here: -[NSWindow display] draws without sending -viewWillDraw.
 - (void) _tabsDidChange {
     [self _updatePlus];
-    [self _updateToolTips];
+    [self _layOutTabs];
     [self setAccessibilityLabel: [NSString stringWithFormat: @"Tab bar, %lu tabs.",
                                                             (unsigned long) [[self _windows] count]]];
     [self setNeedsDisplay: YES];
@@ -216,8 +267,11 @@ static void fadeColors(NSMutableAttributedString *title) {
             fadeColors(label);
         [label addAttribute: NSParagraphStyleAttributeName value: paragraph range: NSMakeRange(0, [label length])];
         CGFloat height = [label size].height;
-        // The title stays centred and clear of the close button.
+        // The title stays centred and clear of the close button and the accessory view.
         CGFloat inset = hasCloseButton(window, tab) ? closeSize + 2 * closeMargin : 8;
+        NSView *accessory = [[window tab] accessoryView];
+        if (accessory != nil && [accessory superview] == self)
+            inset = MAX(inset, NSWidth([accessory frame]) + 2 * accessoryMargin);
         CGFloat width = NSWidth(tab) - 2 * inset;
 
         // -drawInRect: does not truncate here.

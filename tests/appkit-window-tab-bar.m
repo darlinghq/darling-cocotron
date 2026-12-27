@@ -355,19 +355,24 @@ static BOOL hasToolTips(NSWindow *window, NSString *one, NSString *two)
     return [tips count] == 2 && [tips containsObject:one] && [tips containsObject:two];
 }
 
-// Pixels in the left or right half of the bar that are at least this much more red than blue.
-static int redPixels(NSWindow *window, int half, CGFloat much)
+// Pixels between two fractions of the width of the bar that are at least this much more red than blue.
+static int redBetween(NSWindow *window, CGFloat from, CGFloat to, CGFloat much)
 {
     NSBitmapImageRep *rep = render(barOf(window));
-    NSInteger width = [rep pixelsWide] / 2;
     int red = 0;
-    for (NSInteger x = half * width; x < (half + 1) * width; x++) {
+    for (NSInteger x = from * [rep pixelsWide]; x < (NSInteger) (to * [rep pixelsWide]); x++) {
         for (NSInteger y = 0; y < [rep pixelsHigh]; y++) {
             NSColor *color = [[rep colorAtX:x y:y] colorUsingColorSpace:[NSColorSpace deviceRGBColorSpace]];
             red += [color redComponent] > [color blueComponent] + much;
         }
     }
     return red;
+}
+
+// In the left or right half.
+static int redPixels(NSWindow *window, int half, CGFloat much)
+{
+    return redBetween(window, half / 2.0, (half + 1) / 2.0, much);
 }
 
 static void checkOwnLook(void)
@@ -397,6 +402,93 @@ static void checkOwnLook(void)
         for (NSTrackingArea *area in [barOf(a) trackingAreas])
             covered += [[area owner] isKindOfClass:[NSString class]] ? NSWidth([area rect]) : 0;
         expect(covered == 400, "the tool tips follow the width of the tabs");
+    }
+}
+
+// Takes the other window out of the group when it comes into a bar.
+@interface LeavingView : NSView {
+  @public
+    NSWindow *leaves;
+}
+@end
+@implementation LeavingView
+- (void)viewDidMoveToWindow
+{
+    NSWindow *window = leaves;
+    leaves = nil;
+    if ([self window] != nil)
+        [[window tabGroup] removeWindow:window];
+}
+@end
+
+static NSView *makeAccessory(Class class, CGFloat width)
+{
+    NSView *view = [[[class alloc] initWithFrame:NSMakeRect(0, 0, width, 14)] autorelease];
+    [[[view widthAnchor] constraintEqualToConstant:width] setActive:YES];
+    [[[view heightAnchor] constraintEqualToConstant:14] setActive:YES];
+    return view;
+}
+
+// Whether the view is in the bar of the window, at the trailing end of a tab that ends at this x.
+static BOOL accessoryIn(NSView *view, NSWindow *window, CGFloat end)
+{
+    NSRect rect = [view convertRect:[view bounds] toView:nil], frame = barFrame(window);
+    return [view window] == window && fabs(NSMaxX(rect) - (end - 4)) <= 1 && NSWidth(rect) == 30 && NSHeight(rect) == 14 &&
+           NSMidY(rect) == NSMidY(frame);
+}
+
+static void checkAccessory(void)
+{
+    NSWindow *a = makeWindow(@"A", 0), *b = makeWindow(@"B", 0);
+    [a makeKeyAndOrderFront:nil];
+    [a addTabbedWindow:b ordered:NSWindowAbove];
+    [[a tabGroup] setSelectedWindow:a];
+    settle();
+    NSView *one = makeAccessory([NSView class], 30), *two = makeAccessory([NSView class], 30);
+    [[a tab] setAccessoryView:one];
+    [[b tab] setAccessoryView:two];
+    settle();
+    [a layoutIfNeeded];
+    expect(accessoryIn(one, a, 300) && accessoryIn(two, a, 600), "the bar that shows has the accessory views of all tabs");
+    [[a tabGroup] setSelectedWindow:b];
+    settle();
+    [b layoutIfNeeded];
+    expect(accessoryIn(one, b, 300) && accessoryIn(two, b, 600), "they move to the bar of the next selected window");
+    [[b tab] setAccessoryView:nil];
+    settle();
+    expect([two window] == nil && accessoryIn(one, b, 300), "a view taken from its tab leaves the bar");
+    if (onDarling()) {
+        [b setContentSize:NSMakeSize(400, 172)];
+        expect(accessoryIn(one, b, 200), "a view follows the end of its tab");
+        [b setContentSize:NSMakeSize(100, 172)];
+        expect([one window] == nil, "and is not in a tab without room for it");
+        [b setContentSize:NSMakeSize(600, 172)];
+        expect(accessoryIn(one, b, 300), "until there is room again");
+    }
+    NSDictionary *look = [NSDictionary dictionaryWithObjectsAndKeys:[NSColor redColor], NSForegroundColorAttributeName,
+                                                                    [NSFont systemFontOfSize:12], NSFontAttributeName, nil];
+    NSString *title = [@"" stringByPaddingToLength:80 withString:@"RED " startingAtIndex:0];
+    [[b tab] setAttributedTitle:[[[NSAttributedString alloc] initWithString:title attributes:look] autorelease]];
+    settle();
+    expect(redBetween(b, 0.8, 1, 0.4) > 0, "a long title fills its tab");
+    [[b tab] setAccessoryView:makeAccessory([NSView class], 120)];
+    settle();
+    [b layoutIfNeeded];
+    expect(redBetween(b, 0.5, 0.79, 0.4) > 0 && redBetween(b, 0.8, 1, 0.1) == 0, "and makes room for the accessory view");
+    [[a tabGroup] removeWindow:a];
+    settle();
+    expect([one window] == nil, "the view of a window without a bar is in none");
+    if (onDarling()) {
+        NSWindow *c = makeWindow(@"C", 0), *d = makeWindow(@"D", 0);
+        [c makeKeyAndOrderFront:nil];
+        [c addTabbedWindow:d ordered:NSWindowAbove];
+        [[c tabGroup] setSelectedWindow:c];
+        LeavingView *view = (LeavingView *)makeAccessory([LeavingView class], 30);
+        view->leaves = d;
+        @autoreleasepool {
+            [[c tab] setAccessoryView:view];
+        }
+        expect(view->leaves == nil && [view window] == nil && barOf(c) == nil, "a view may remove the bar it comes into");
     }
 }
 
@@ -783,6 +875,7 @@ int main(void)
         checkToolbar();
         checkDrawing();
         checkOwnLook();
+        checkAccessory();
         checkRemovalDuringLayout();
         checkToggle();
         checkClose();

@@ -114,6 +114,7 @@
 }
 
 - (void) _redrawTabBars {
+    [[self retain] autorelease];
     CFArrayRef windows = (CFArrayRef) NS_EXTRA(NSWindowTabGroup, self)->_windows;
 
     for (CFIndex i = 0; i < CFArrayGetCount(windows); i++)
