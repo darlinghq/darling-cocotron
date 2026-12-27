@@ -1457,6 +1457,8 @@ static CTFontSymbolicTraits fontTraits(CTFontRef font, CGFloat *weight,
     if (freeType != nil) {
         @synchronized(freeType) {
             FT_Face face = [freeType face];
+            if (face != NULL && FT_HAS_COLOR(face))
+                traits |= kCTFontTraitColorGlyphs;
             if (face != NULL && FT_HAS_MULTIPLE_MASTERS(face)) {
                 BOOL hasWghtAxis = NO;
                 FT_MM_Var *master = NULL;
@@ -2351,10 +2353,18 @@ bool CTFontGetVerticalGlyphsForCharacters(CTFontRef font, const UniChar characte
 
 CFBitVectorRef CTFontCopyColorGlyphCoverage(CTFontRef font)
 {
-    // Darling draws no colour glyphs (sbix, COLR, SVG or bitmap colour
-    // tables) and never reports kCTFontTraitColorGlyphs, so no glyph has a
-    // colour form.
-    return NULL;
+    // The glyphs that Darling draws in colour: those with a colour bitmap, not layered outlines (COLR) or SVG.
+    // As on macOS a font without the colour trait gives NULL.
+    O2Font_freetype *freeType = copyFreeTypeFont(font);
+    CFIndex count = [freeType hasColorBitmaps] ? CTFontGetGlyphCount(font) : 0;
+    CFMutableBitVectorRef coverage = count > 0 ? CFBitVectorCreateMutable(kCFAllocatorDefault, count) : NULL;
+    if (coverage != NULL) {
+        CFBitVectorSetCount(coverage, count);
+        for (CFIndex glyph = 0; glyph < count; glyph++)
+            CFBitVectorSetBitAtIndex(coverage, glyph, [freeType hasColorBitmapForGlyph: (O2Glyph) glyph]);
+    }
+    [freeType release];
+    return coverage;
 }
 
 CFBitVectorRef CTFontCopyGlyphCoverageForFeature(CTFontRef font, CFDictionaryRef feature)
@@ -2377,14 +2387,14 @@ CFBitVectorRef CTFontCopyGlyphCoverageForFeature(CTFontRef font, CFDictionaryRef
 CGFloat CTFontGetSbixImageSizeForGlyphAndContentsScale(CTFontRef font, const CGGlyph glyph,
                                                        CGFloat contentsScale)
 {
-    // Darling does not draw sbix images, so for its layout no glyph has one.
+    // GUESS: Darling draws sbix images, but what macOS returns here has not been measured.
     return 0;
 }
 
 CGImageRef CTFontCopyImageForGlyph(CTFontRef font, CGGlyph glyph, CFDictionaryRef options)
 {
     // Test: tests/coretext-copy-image-for-glyph.c
-    // macOS returned NULL for an outline glyph (probe X58), and Darling draws no bitmap glyphs.
+    // macOS returned NULL for an outline glyph (probe X58), and for a colour bitmap it has not been measured.
     return NULL;
 }
 

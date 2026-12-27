@@ -1020,6 +1020,15 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
         return;
     }
     [(CGSWindowWayland *) _cgsWindow takeKeyboardAsSubsurfaceWindow: NO];
+    // Within the active application the key window is the application's choice: it changes at once, and key events go
+    // to it from whichever surface has the keyboard. The compositor is asked to activate the surface, which it may refuse.
+    if (_mapped && !_fullyTransparent && [NSApp isActive] && !_CGSNativeConnectionAnotherClientIsActivated()) {
+        if (!_activated)
+            [_cgsWindow requestToplevelKeyboardFocus];
+        [_display windowActivated: self];
+        [self reportActivationDisplayingIfNeeded: NO];
+        return;
+    }
     // Without the compositor's focus a window that is shown waits for it. A window that already has
     // it (it was ordered in and focused without becoming key) or that is never shown, so never gets
     // it, is reported as activated now.

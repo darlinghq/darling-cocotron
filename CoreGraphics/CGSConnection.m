@@ -761,4 +761,9 @@ static void* g_nativeObserver;
 	return kCGSErrorSuccess;
 }
 
+-(CGImageRef) newImageOfScreenRect:(CGRect)rect showsCursor:(BOOL)showsCursor
+{
+	return NULL;
+}
+
 @end

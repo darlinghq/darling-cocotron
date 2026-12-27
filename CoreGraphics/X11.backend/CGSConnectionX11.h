@@ -33,6 +33,7 @@
 @class CGSX11Pointer;
 @class CGSX11Drag;
 @class CGSX11InputMethod;
+struct CGSX11ScreenReader;
 
 @interface CGSConnectionX11 : CGSConnection <CGSCursorNativeOwner> {
 @public
@@ -75,6 +76,10 @@
 	CGSX11Drag* _dragSupport;
 	// The connection's input method (see CGSX11InputMethod.h), made when the first window uses it.
 	CGSX11InputMethod* _inputMethodSupport;
+
+	// Reads the screen for captures, made on the first one (see CGSX11ScreenImage.h). Guarded by @synchronized(self).
+	struct CGSX11ScreenReader* _screenReader;
+	BOOL _screenReaderTried;
 
 	// The windows of the menus that are shown (see -[CGSWindow setToplevelHoldsInputForMenu:]), oldest first (not retained
 	// beyond the window's own call to -menuWindowHidden:).
