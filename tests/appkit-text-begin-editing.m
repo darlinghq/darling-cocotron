@@ -253,7 +253,7 @@ static void testUnfocused(void) {
 @end
 
 static void testChangesOnTheWay(void) {
-    // A view that cannot be edited has nothing to cut.
+    // Cutting in a view that cannot be edited copies, and asks nothing.
     NSPasteboard *general = [NSPasteboard generalPasteboard];
     [general declareTypes: [NSArray arrayWithObject: NSPasteboardTypeString] owner: nil];
     [general setString: @"P" forType: NSPasteboardTypeString];
@@ -263,8 +263,8 @@ static void testChangesOnTheWay(void) {
     [messages setString: @""];
     [view cut: nil];
     expect(view, "cut in a view that cannot be edited", @"", @"one two");
-    if (![[general stringForType: NSPasteboardTypeString] isEqual: @"P"]) {
-        printf("FAIL cut in a view that cannot be edited: copied\n");
+    if (![[general stringForType: NSPasteboardTypeString] isEqual: @"one"]) {
+        printf("FAIL cut in a view that cannot be edited: not copied\n");
         failures++;
     }
     [view setDelegate: nil];
