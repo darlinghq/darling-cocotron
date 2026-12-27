@@ -200,13 +200,6 @@ static char CALayerTransitionKey;
     [NS_EXTRA(CALayer, self)->_mask _setContext: context];
 }
 
-// A layer is changed from whatever thread the app uses, but its _context is not retained: the
-// context clears it while it is torn down, on the main thread. Another thread that read the
-// pointer and then messaged it could reach a context that is being freed, and a perform it
-// posted would retain one that is already beyond saving and run on the main thread later.
-// So only the main thread messages the context. Another thread asks the layer, which its
-// caller keeps alive and which the perform retains, to do it there; it looks at the pointer
-// only to skip the hop for a layer that has no context.
 unsigned long CALayerChangeStamp(CALayer *layer) {
     return __atomic_load_n(&NS_EXTRA(CALayer, layer)->_changeStamp, __ATOMIC_RELAXED);
 }
@@ -217,6 +210,13 @@ static void markChanged(CALayer *self) {
                      __ATOMIC_RELAXED);
 }
 
+// A layer is changed from whatever thread the app uses, but its _context is not retained: the
+// context clears it while it is torn down, on the main thread. Another thread that read the
+// pointer and then messaged it could reach a context that is being freed, and a perform it
+// posted would retain one that is already beyond saving and run on the main thread later.
+// So only the main thread messages the context. Another thread asks the layer, which its
+// caller keeps alive and which the perform retains, to do it there; it looks at the pointer
+// only to skip the hop for a layer that has no context.
 - (void) _startContextTimer {
     markChanged(self);
     if (![NSThread isMainThread]) {
@@ -328,6 +328,7 @@ static void markChanged(CALayer *self) {
 
 - (void) setAnchorPoint: (CGPoint) value {
     NS_EXTRA(CALayer, self)->_anchorPoint = value;
+    markChanged(self);
 }
 
 - (CGPoint) position {
@@ -373,6 +374,7 @@ static void markChanged(CALayer *self) {
     }
 
     NS_EXTRA(CALayer, self)->_position = value;
+    markChanged(self);
 }
 
 - (CGRect) bounds {
@@ -396,6 +398,7 @@ static void markChanged(CALayer *self) {
     CGRect oldBounds = NS_EXTRA(CALayer, self)->_bounds;
     BOOL sizeChanged = !CGSizeEqualToSize(oldBounds.size, value.size);
     NS_EXTRA(CALayer, self)->_bounds = value;
+    markChanged(self);
     // QUIRK: a change of the bounds (an origin-only one included) marks the layer as
     // needing layout when needsLayoutOnGeometryChange is YES (the default), and
     // not when it is NO, a size change included. Position, anchorPoint,
@@ -598,6 +601,7 @@ static BOOL CALayerTransformIsAffine(CATransform3D t) {
     }
 
     NS_EXTRA(CALayer, self)->_opacity = value;
+    markChanged(self);
 }
 
 - (BOOL) isOpaque {
@@ -618,6 +622,7 @@ static BOOL CALayerTransformIsAffine(CATransform3D t) {
 
 - (void) setOpaque: (BOOL) value {
     NS_EXTRA(CALayer, self)->_opaque = value;
+    markChanged(self);
 }
 
 // Setting a property to the value it already has changes nothing on screen,
@@ -1789,6 +1794,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     value = [value copy];
     [NS_EXTRA(CALayer, self)->_backgroundFilters release];
     NS_EXTRA(CALayer, self)->_backgroundFilters = value;
+    markChanged(self);
 }
 
 - (BOOL) isDoubleSided {
@@ -2203,6 +2209,7 @@ static CFTimeInterval layerTimeFromAbsolute(CALayer *layer, CFTimeInterval time)
 
 - (void) setBeginTime: (CFTimeInterval) value {
     NS_EXTRA(CALayer, self)->_beginTime = value;
+    markChanged(self);
 }
 
 - (CFTimeInterval) duration {
@@ -2219,6 +2226,7 @@ static CFTimeInterval layerTimeFromAbsolute(CALayer *layer, CFTimeInterval time)
 
 - (void) setTimeOffset: (CFTimeInterval) value {
     NS_EXTRA(CALayer, self)->_timeOffset = value;
+    markChanged(self);
 }
 
 - (CFTimeInterval) repeatDuration {
@@ -2235,6 +2243,7 @@ static CFTimeInterval layerTimeFromAbsolute(CALayer *layer, CFTimeInterval time)
 
 - (void) setSpeed: (float) value {
     NS_EXTRA(CALayer, self)->_speed = value;
+    markChanged(self);
 }
 
 - (float) repeatCount {
@@ -2508,6 +2517,7 @@ static inline void updateHasAnimationsLocked(CALayer *self) {
         [NS_EXTRA(CALayer, self)->_animations removeAllObjects];
         updateHasAnimationsLocked(self);
     }
+    markChanged(self);
     [self _discardTransitionSnapshot];
     for (_CALayerAnimationEntry *entry in allEntries)
         [entry notifyDidStopFinished: NO];
@@ -2526,6 +2536,7 @@ static inline void updateHasAnimationsLocked(CALayer *self) {
         [NS_EXTRA(CALayer, self)->_animations removeObjectForKey: key];
         updateHasAnimationsLocked(self);
     }
+    markChanged(self);
     CATransition *running = nil;
     [self _transitionSnapshot: &running];
     if (entry != nil) {

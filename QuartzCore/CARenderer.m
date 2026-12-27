@@ -17,6 +17,7 @@
 #import <QuartzCore/CATransition.h>
 #import "CALayerInternal.h"
 #import "CAAnimationInternal.h"
+#import <QuartzCore/CALayerHost.h>
 
 #import <objc/runtime.h>
 #include <float.h>
@@ -243,9 +244,9 @@ static void startAnimationsInLayer(CALayer *layer, CFTimeInterval parentTime) {
 {
     CALayer *root = NS_EXTRA(CARenderer, self)->_rootLayer;
 
+    startAnimationsInLayer(root, timeOfSuperlayer(root, currentTime));
     NS_EXTRA(CARenderer, self)->_frameTime = currentTime;
     NS_EXTRA(CARenderer, self)->_inFrame = YES;
-    startAnimationsInLayer(root, timeOfSuperlayer(root, currentTime));
 
     NS_EXTRA(CARenderer, self)->_updateBounds = CGRectNull;
     NS_EXTRA(CARenderer, self)->_updateComputed = NO;
@@ -254,7 +255,6 @@ static void startAnimationsInLayer(CALayer *layer, CFTimeInterval parentTime) {
         [self _computeUpdateBounds];
 }
 
-// The time -render draws the layers at: the one the frame began with, or now outside a frame.
 - (CFTimeInterval) _renderTime {
     return NS_EXTRA(CARenderer, self)->_inFrame ? NS_EXTRA(CARenderer, self)->_frameTime : CACurrentMediaTime();
 }
@@ -3002,6 +3002,7 @@ static CFTimeInterval nextChangeOfTree(CALayer *layer, CFTimeInterval parentTime
     CFTimeInterval localTime = [layer _localTimeForParentTime: parentTime];
     double rate = parentRate * layer.speed;
     CFTimeInterval next = nextChangeOfLayer(layer, localTime, rate, frameTime);
+    // Masks are not drawn, but their animations start and end with the frames
     CALayer *mask = layer.mask;
     if (mask != nil && mask != layer)
         next = MIN(next, nextChangeOfTree(mask, localTime, rate, frameTime));
@@ -3017,13 +3018,6 @@ static double rateOfSuperlayer(CALayer *layer) {
     return rate;
 }
 
-static unsigned long latestStampInTree(CALayer *layer) {
-    unsigned long stamp = CALayerChangeStamp(layer);
-    for (CALayer *child in layer.sublayers)
-        stamp = MAX(stamp, latestStampInTree(child));
-    return stamp;
-}
-
 // Whether a layer other than its sublayers can show at all.
 static BOOL drawsAnythingItself(CALayer *layer) {
     CGColorRef background = layer.backgroundColor;
@@ -3032,17 +3026,23 @@ static BOOL drawsAnythingItself(CALayer *layer) {
            [layer.backgroundFilters count] > 0;
 }
 
+// Whether what the layer draws can lie anywhere: contents that are not fitted into the bounds, the frame
+// of another context, the old and the new state of a transition, or a corner behind the viewer.
+static BOOL drawsAnywhere(CALayer *layer, CATransform3D toRoot, CFTimeInterval localTime) {
+    CARendererTransition transition;
+    NSString *gravity = layer.contentsGravity;
+    return toRoot.m14 != 0 || toRoot.m24 != 0 || currentTransition(layer, localTime, &transition) ||
+           [layer isKindOfClass: [CALayerHost class]] ||
+           (layer.contents != nil && ![layer _clipsContents] && ![gravity isEqualToString: kCAGravityResize] &&
+            ![gravity isEqualToString: kCAGravityResizeAspect]);
+}
+
 // Records the state of a layer and adds what it showed and shows to the update when it changed.
 // A change of a layer (its opacity, its transform) is one of its sublayers too.
 static void compareLayer(const CARendererComparison *comparison, CALayer *layer, CGRect extent,
-                         CFTimeInterval localTime, double rate) {
+                         unsigned long stamp, CFTimeInterval localTime, double rate) {
     CFTimeInterval now = comparison->frameTime;
-    CARendererLayerState state = {extent, CALayerChangeStamp(layer), nextChangeOfLayer(layer, localTime, rate, now) <= now};
-    CALayer *mask = layer.mask;
-    if (mask != nil && mask != layer) {
-        state.stamp = MAX(state.stamp, latestStampInTree(mask));
-        state.animating |= nextChangeOfTree(mask, localTime, rate, now) <= now;
-    }
+    CARendererLayerState state = {extent, stamp, nextChangeOfLayer(layer, localTime, rate, now) <= now};
 
     if (backdropBlurRadius(layer) > 0)
         *comparison->backdrops = unionOfRects(*comparison->backdrops, extent);
@@ -3073,6 +3073,8 @@ static CGRect drawnExtentOfLayer(CALayer *layer, CATransform3D superlayerToRoot,
                                  CFTimeInterval parentTime, CGRect *frame,
                                  const CARendererComparison *comparison)
 {
+    // Before the geometry, so that a change made meanwhile on another thread counts next time
+    unsigned long stamp = CALayerChangeStamp(layer);
     CFTimeInterval currentTime = [layer _localTimeForParentTime: parentTime];
     BOOL hasAnims = [layer _hasAnyAnimations];
     CGPoint anchorPoint =
@@ -3095,15 +3097,18 @@ static CGRect drawnExtentOfLayer(CALayer *layer, CATransform3D superlayerToRoot,
     if (frame != NULL)
         *frame = ownFrame;
 
-    if (layer.hidden ||
-        interpolateFloatInLayerKey(layer, @"opacity", hasAnims,
-                                   layer.opacity, currentTime) <= 0)
+    if (layer.hidden)
+        return CGRectNull;
+    BOOL anywhere = comparison != NULL && drawsAnywhere(layer, toRoot, currentTime);
+    // A transition to an opacity of 0 still shows the old state
+    if (!anywhere && interpolateFloatInLayerKey(layer, @"opacity", hasAnims,
+                                                layer.opacity, currentTime) <= 0)
         return CGRectNull;
 
     // A layer of zero area draws nothing itself, and a transform layer draws
     // only its sublayers.
-    BOOL drawsItself = bounds.size.width > 0 && bounds.size.height > 0 &&
-                       ![layer isKindOfClass: [CATransformLayer class]];
+    BOOL isTransformLayer = [layer isKindOfClass: [CATransformLayer class]];
+    BOOL drawsItself = bounds.size.width > 0 && bounds.size.height > 0 && !isTransformLayer;
     if (comparison != NULL && !drawsAnythingItself(layer))
         drawsItself = NO;
     CGRect extent = drawsItself ? ownFrame : CGRectNull;
@@ -3118,16 +3123,16 @@ static CGRect drawnExtentOfLayer(CALayer *layer, CATransform3D superlayerToRoot,
     }
 
     // The sublayers of a masking layer show only inside its bounds.
-    BOOL clips = [layer _clipsContents];
+    BOOL clips = [layer _clipsContents] && !isTransformLayer;
     if (clips && comparison == NULL)
         return extent;
 
     CARendererComparison inside;
     if (comparison != NULL) {
-        extent = visiblePart(extent, comparison->clip);
+        extent = anywhere ? comparison->clip : visiblePart(extent, comparison->clip);
         inside = *comparison;
         inside.rate *= layer.speed;
-        if (clips)
+        if (clips && !anywhere)
             inside.clip = visiblePart(ownFrame, comparison->clip);
     }
 
@@ -3148,7 +3153,7 @@ static CGRect drawnExtentOfLayer(CALayer *layer, CATransform3D superlayerToRoot,
                                                          currentTime, NULL,
                                                          comparison != NULL ? &inside : NULL));
     if (comparison != NULL)
-        compareLayer(comparison, layer, extent, currentTime, inside.rate);
+        compareLayer(comparison, layer, extent, stamp, currentTime, inside.rate);
     return extent;
 }
 
@@ -3234,36 +3239,45 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
                              timeOfSuperlayer(root, [self _renderTime]));
 }
 
-// Compares the layers with those of the last frame that was compared.
-- (void) _computeUpdateBounds {
+// What changed in the layers since the last comparison. The first one, and one of an earlier time,
+// for which ended animations would have to run again, give all of the bounds.
+- (CGRect) _compareLayers {
     CALayer *root = NS_EXTRA(CARenderer, self)->_rootLayer;
     CFTimeInterval time = NS_EXTRA(CARenderer, self)->_frameTime;
+    CFDictionaryRef previous = NS_EXTRA(CARenderer, self)->_layerStates;
+    CFMutableDictionaryRef current = CFDictionaryCreateMutable(NULL, 0, NULL, &kCFTypeDictionaryValueCallBacks);
+    CGRect update = CGRectNull, backdrops = CGRectNull;
+    BOOL comparable = previous != NULL && time >= NS_EXTRA(CARenderer, self)->_comparedTime;
+    CARendererComparison comparison = {previous, current, &update, &backdrops, time, CGRectInfinite,
+                                       rateOfSuperlayer(root)};
 
+    if (root != nil)
+        drawnExtentOfLayer(root, CATransform3DIdentity, timeOfSuperlayer(root, time), NULL, &comparison);
+    if (previous != NULL)
+        CFDictionaryApplyFunction(previous, addLayerThatWentAway, &comparison);
+    if (!CGRectIsNull(update))
+        update = unionOfRects(update, backdrops);
+    if (!comparable && (root != nil || previous != NULL))
+        update = CGRectInfinite;
+
+    NS_EXTRA(CARenderer, self)->_comparedTime = time;
+    [self _setLayerStates: current];
+    return update;
+}
+
+- (void) _computeUpdateBounds {
+    CGRect changed = CGRectNull;
+
+    if (NS_EXTRA(CARenderer, self)->_tracksUpdates)
+        changed = NS_EXTRA(CARenderer, self)->_changedSinceCompared;
+    NS_EXTRA(CARenderer, self)->_changedSinceCompared = CGRectNull;
     NS_EXTRA(CARenderer, self)->_tracksUpdates = YES;
     NS_EXTRA(CARenderer, self)->_updateComputed = YES;
-    if (root == nil)
-        return;
 
     // Now, so that what the layers draw for themselves counts for this frame
     [self _layOutAndDisplayLayers];
-
-    CFDictionaryRef previous = NS_EXTRA(CARenderer, self)->_layerStates;
-    CFMutableDictionaryRef current = CFDictionaryCreateMutable(NULL, 0, NULL, &kCFTypeDictionaryValueCallBacks);
-    CGRect update = CGRectNull, backdrops = CGRectNull, bounds = NS_EXTRA(CARenderer, self)->_bounds;
-    CARendererComparison comparison = {previous, current, &update, &backdrops, time, CGRectInfinite,
-                                       rateOfSuperlayer(root)};
-    drawnExtentOfLayer(root, CATransform3DIdentity, timeOfSuperlayer(root, time), NULL, &comparison);
-
-    if (previous == NULL) {
-        update = bounds;
-    } else {
-        CFDictionaryApplyFunction(previous, addLayerThatWentAway, &comparison);
-        if (!CGRectIsNull(update))
-            update = unionOfRects(update, backdrops);
-        update = visiblePart(update, bounds);
-    }
-    [self _setLayerStates: current];
-    [self addUpdateRect: update];
+    changed = unionOfRects(changed, [self _compareLayers]);
+    [self addUpdateRect: visiblePart(changed, NS_EXTRA(CARenderer, self)->_bounds)];
 }
 
 - (CGRect) updateBounds {
@@ -3291,6 +3305,11 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
 - (void) render {
     if (!NS_EXTRA(CARenderer, self)->_compositesOnly)
         [self _layOutAndDisplayLayers];
+    // A layer changed since the update region was computed is drawn as it is now, and is in the
+    // region of the next frame
+    if (NS_EXTRA(CARenderer, self)->_inFrame && NS_EXTRA(CARenderer, self)->_updateComputed)
+        NS_EXTRA(CARenderer, self)->_changedSinceCompared =
+                unionOfRects(NS_EXTRA(CARenderer, self)->_changedSinceCompared, [self _compareLayers]);
 
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();

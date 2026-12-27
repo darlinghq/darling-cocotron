@@ -133,6 +133,8 @@ BOOL CALayerTransformComponent(NSString *component, CATransform3D *transform, CG
 // While set, -render draws the tree as it is: it neither lays out the layers nor has them
 // display, so no delegate or layer subclass code runs in the pass.
 - (void) _setCompositesOnly: (BOOL) value;
+// The time -render draws the layers at: the one the frame began with, or now outside a frame.
+- (CFTimeInterval) _renderTime;
 // The area -render draws the tree into at the given time, in the coordinates
 // of the root layer's superlayer (where its position is), or CGRectNull when
 // it draws nothing: the frames of the visible layers, with their transforms,

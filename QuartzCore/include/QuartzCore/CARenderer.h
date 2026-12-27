@@ -30,6 +30,8 @@ CA_EXPORT NSString *const kCARendererClearsDestination;
         BOOL _tracksUpdates;
         BOOL _updateComputed;
         CGRect _updateBounds;
+        CGRect _changedSinceCompared;
+        CFTimeInterval _comparedTime;
         CFDictionaryRef _layerStates;
     NS_EXTRA_IVARS_END(CARenderer)
 }

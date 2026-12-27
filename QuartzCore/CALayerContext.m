@@ -542,9 +542,11 @@ static BOOL layerTreeNeedsAnotherFrame(CALayer *layer) {
     _renderRequested = NO;
     [_renderer beginFrameAtTime: CACurrentMediaTime() timeStamp: NULL];
 
-    [self render];
-
-    [_renderer endFrame];
+    @try {
+        [self render];
+    } @finally {
+        [_renderer endFrame];
+    }
 
     // Animation frames aren't part of a view display pass, so present them here.
     [self flush];
