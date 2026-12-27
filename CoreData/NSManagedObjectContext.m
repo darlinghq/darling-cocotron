@@ -365,7 +365,7 @@ static NSDictionary *batchDeleteRefusal(NSEntityDescription *entity, BOOL subent
     for (NSEntityDescription *each = entity; each != nil; each = [each superentity])
         for (NSRelationshipDescription *relationship in [[each relationshipsByName] allValues])
             if ([relationship deleteRule] == NSDenyDeleteRule)
-                return [NSDictionary dictionaryWithObjectsAndKeys: @"Delete rule is not supported for batch deletes",
+                return [NSDictionary dictionaryWithObjectsAndKeys: @"A batch delete cannot honor this deny rule",
                         @"Reason", [NSString stringWithFormat: @"%@.%@", [entity name], [relationship name]],
                         @"Relationship", nil];
     for (NSEntityDescription *each in subentities ? [entity subentities] : nil) {
