@@ -2039,6 +2039,14 @@ CFArrayRef CTFontCopyVariationAxes(CTFontRef font)
     return (CFArrayRef) result;
 }
 
+// On macOS 26.7.3 the axes equal those of CTFontCopyVariationAxes(), except that the names are not localized (preferred
+// language German: "Weight" here, "Gewichte" there). CTFontCopyVariationAxes() does not localize them in Darling.
+// Test: tests/coretext-font-variation-axes-internal.m
+CFArrayRef CTFontCopyVariationAxesInternal(CTFontRef font)
+{
+    return CTFontCopyVariationAxes(font);
+}
+
 CFDictionaryRef CTFontCopyVariation(CTFontRef font)
 {
     O2Font_freetype *freeType = copyFreeTypeFont(font);
