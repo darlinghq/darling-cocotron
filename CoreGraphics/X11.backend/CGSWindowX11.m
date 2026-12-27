@@ -1773,6 +1773,10 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 
 -(void) windowSystemDidMap
 {
+	// xfwm4 copies the input region of a window onto its frame only when the region changes while it manages the window.
+	// One that was set before would leave a frame that takes the clicks, so it is set again.
+	if (_ignoresMouse)
+		X11WindowSetIgnoresMouseEvents(_display, _window, YES);
 	// The window manager has stacked the frame by now.
 	[self restackToplevelForLevels];
 	if (_wantsInputFocus)
