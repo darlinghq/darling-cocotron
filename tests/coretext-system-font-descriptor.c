@@ -83,7 +83,8 @@ static void testNamelessDescriptorQuirk(void) {
     CTFontRef helvetica = CTFontCreateWithName(CFSTR("Helvetica"), 12, NULL);
     CTFontRef system = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, 12, NULL);
     CTFontRef emphasized = CTFontCreateUIFontForLanguage(kCTFontUIFontEmphasizedSystem, 12, NULL);
-    CTFontRef fixed = CTFontCreateWithName(CFSTR("monospace"), 12, NULL);
+    /* the system's monospaced font, which has the system font's line metrics, not the user's fixed pitch font */
+    CTFontRef fixed = CTFontCreateWithName(CFSTR(".AppleSystemUIFontMonospaced"), 12, NULL);
     CTFontRef serif = CTFontCreateWithName(CFSTR("serif"), 12, NULL);
     CHECK(helvetica != NULL && system != NULL && emphasized != NULL && fixed != NULL && serif != NULL);
 

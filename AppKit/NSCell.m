@@ -345,7 +345,7 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSCell, controlTint, _controlTint, NSControlTint, con
         [self setFormatter: [keyed decodeObjectForKey: @"NSFormatter"]];
 
         if (NS_EXTRA(NSCell, self)->_font == nil)
-            NS_EXTRA(NSCell, self)->_font = [[NSFont userFontOfSize: [NSFont systemFontSizeForControlSize: NS_EXTRA(NSCell, self)->_controlSize]] retain];
+            NS_EXTRA(NSCell, self)->_font = [[NSFont systemFontOfSize: [NSFont systemFontSizeForControlSize: NS_EXTRA(NSCell, self)->_controlSize]] retain];
     } else {
         NSInteger version = [coder versionForClassName: @"NSCell"];
         if (version < 55)
@@ -397,7 +397,7 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSCell, controlTint, _controlTint, NSControlTint, con
         [self setRepresentedObject: o3];
 
         if (NS_EXTRA(NSCell, self)->_font == nil)
-            NS_EXTRA(NSCell, self)->_font = [[NSFont userFontOfSize: [NSFont systemFontSizeForControlSize: NS_EXTRA(NSCell, self)->_controlSize]] retain];
+            NS_EXTRA(NSCell, self)->_font = [[NSFont systemFontOfSize: [NSFont systemFontSizeForControlSize: NS_EXTRA(NSCell, self)->_controlSize]] retain];
     }
     return self;
 }
@@ -434,7 +434,7 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSCell, controlTint, _controlTint, NSControlTint, con
 - initTextCell: (NSString *) string {
     NS_EXTRA(NSCell, self)->_focusRingType = [[self class] defaultFocusRingType];
     NS_EXTRA(NSCell, self)->_state = NSControlStateValueOff;
-    NS_EXTRA(NSCell, self)->_font = [[NSFont userFontOfSize: 0] retain];
+    NS_EXTRA(NSCell, self)->_font = [[NSFont systemFontOfSize: 0] retain];
     NS_EXTRA(NSCell, self)->_objectValue = [string copy];
     NS_EXTRA(NSCell, self)->_image = nil;
     NS_EXTRA(NSCell, self)->_cellType = NSTextCellType;
