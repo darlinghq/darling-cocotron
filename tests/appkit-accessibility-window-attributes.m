@@ -47,6 +47,10 @@ static NSWindow *makeWindow(NSWindowStyleMask style) {
     return [[NSWindow alloc] initWithContentRect:NSMakeRect(120, 130, 320, 200) styleMask:style backing:NSBackingStoreBuffered defer:YES];
 }
 
+@interface NSObject (CompositorMinimizes)
+- (BOOL)compositorMinimizes;
+@end
+
 static void spin(BOOL (^done)(void)) {
     for (int i = 0; i < 40 && !done(); i++)
         [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
@@ -267,14 +271,24 @@ static void testShown(void) {
     CHECK(NSEqualPoints([window frame].origin, NSMakePoint(200, 210)), "moved to %s", [NSStringFromRect([window frame]) UTF8String]);
     VALUE(window, @"AXPosition", [NSValue valueWithPoint:NSMakePoint(200, 210)]);
 
-    set(window, @"AXMinimized", @YES);
-    spin(^{ return [window isMiniaturized]; });
-    CHECK([window isMiniaturized], "the window was not miniaturized");
-    VALUE(window, @"AXMinimized", @YES);
-    CHECK([value(NSApp, @"AXWindows") containsObject:window], "a miniaturized window is not listed");
-    set(window, @"AXMinimized", @NO);
-    spin(^{ return (BOOL)![window isMiniaturized]; });
-    VALUE(window, @"AXMinimized", @NO);
+    // On Wayland a window can be minimized once the compositor has said that it minimizes windows, which it does some time
+    // after the window is shown; some compositors never do.
+    id platform = [window performSelector:@selector(_platformWindow)];
+    BOOL wayland = [platform respondsToSelector:@selector(compositorMinimizes)];
+    if (wayland)
+        spin(^{ return (BOOL)[platform compositorMinimizes]; });
+    if (wayland && ![platform compositorMinimizes]) {
+        printf("SKIP minimizing: the compositor does not minimize windows\n");
+    } else {
+        set(window, @"AXMinimized", @YES);
+        spin(^{ return [window isMiniaturized]; });
+        CHECK([window isMiniaturized], "the window was not miniaturized");
+        VALUE(window, @"AXMinimized", @YES);
+        CHECK([value(NSApp, @"AXWindows") containsObject:window], "a miniaturized window is not listed");
+        set(window, @"AXMinimized", @NO);
+        spin(^{ return (BOOL)![window isMiniaturized]; });
+        VALUE(window, @"AXMinimized", @NO);
+    }
 
     set(NSApp, @"AXHidden", @YES);
     CHECK([NSApp isHidden], "the application was not hidden");
