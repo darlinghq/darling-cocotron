@@ -125,6 +125,7 @@ typedef enum {
     // created for a surface that has no role and configuration yet, and as a toplevel the
     // compositor would place and size it.
     BOOL _popupWaitingForParent;
+    BOOL _popupDismissed;
     BOOL _genericPopup; // an xdg_popup for a pop-up window that is not a menu or tool tip (see DarlingWindowPresentation.h)
     // -makeKey was called and the activation it asks for has not arrived yet.
     BOOL _keyRequested;
@@ -202,6 +203,7 @@ typedef enum {
 - (BOOL) isPopupWaitingForParent;
 // Shown again as a popup of its parent once the parent is shown again (the parent was hidden, this window was not).
 - (void) waitForParent;
+- (void) allowDismissedPopup;
 - (void) ensureMapped;
 // A tool tip window: placed as an ungrabbed popup next to the pointer.
 - (BOOL) isTooltip;

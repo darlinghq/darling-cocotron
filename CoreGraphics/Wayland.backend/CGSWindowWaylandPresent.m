@@ -542,6 +542,10 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
     _uiBackingPending = NO;
     _uiBackingDamage = CGRectNull;
     [_waylandConnection flush];
+    if (first) {
+        CGSToplevelEvent event = {.kind = kCGSToplevelEventContentsShown, .rect = CGRectNull};
+        [self postToplevelEvent: &event];
+    }
 }
 
 @end
