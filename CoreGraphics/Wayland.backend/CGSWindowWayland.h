@@ -340,6 +340,9 @@ typedef enum {
 - (struct wl_proxy *) xdgSurfaceProxy;
 - (struct wl_proxy *) toplevelProxy;
 - (struct wl_proxy *) popupProxy;
+// Whether the compositor was given contents of the window since it was shown (the UI layer's backing, or a surface that is
+// drawn by other means, whose frames are not seen here).
+- (BOOL) hasContentsOnSurface;
 - (struct wl_proxy *) layerSurfaceProxy;
 // The pop-up grab: the serial of the input event that entitles the pop-up to a grab, set before the window is shown (0:
 // no grab).

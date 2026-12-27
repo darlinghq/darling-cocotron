@@ -222,6 +222,7 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
 - (BOOL) fullscreenScreenFrameForSize: (NSSize) size entered: (NSSet *) entered frame: (NSRect *) frame;
 - (void) unmapPopupsForParent: (WaylandWindow *) parent;
 - (void) mapPopupsWaitingForParent;
+- (void) mapDismissedPopups;
 - (void) cancelPopupMenus;
 
 // Runs a block after libwayland has returned from dispatching events. Event

@@ -1672,8 +1672,8 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
         [window unmap];
 }
 
-// Menus that were ordered in before their parent's first configure are mapped now that a window
-// has been configured (each decides again which window it belongs to).
+// Popups that were ordered in before their parent had contents are mapped now that a window was configured or
+// showed its first frame (each decides again which window it belongs to, and may go on waiting).
 - (void) mapPopupsWaitingForParent {
     NSMutableArray *waiting = [NSMutableArray array];
     for (CFIndex i = 0; i < CFArrayGetCount(_windows); i++) {
@@ -1683,6 +1683,12 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
     }
     for (WaylandWindow *window in waiting)
         [window ensureMapped];
+}
+
+- (void) mapDismissedPopups {
+    for (CFIndex i = 0; i < CFArrayGetCount(_windows); i++)
+        [(WaylandWindow *) CFArrayGetValueAtIndex(_windows, i) allowDismissedPopup];
+    [self mapPopupsWaitingForParent];
 }
 
 - (void) cancelPopupMenus {

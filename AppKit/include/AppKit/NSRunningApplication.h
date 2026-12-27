@@ -21,7 +21,7 @@
 #import <AppKit/AppKitIvarLayout.h>
 #include <sys/types.h>
 
-@class NSString, NSURL, NSImage, NSDate;
+@class NSBundle, NSString, NSURL, NSImage, NSDate;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -38,7 +38,8 @@ typedef NS_OPTIONS(NSUInteger, NSApplicationActivationOptions) {
 
 @interface NSRunningApplication : NSObject {
     pid_t _processIdentifier;
-    NS_LEGACY_IVAR_PAD(_NSRunningApplicationReserved, 72)
+    NSBundle *_bundle;
+    NS_LEGACY_IVAR_PAD(_NSRunningApplicationReserved, 68)
 }
 
 + (NSArray<NSRunningApplication *> *) runningApplicationsWithBundleIdentifier: (NSString *) bundleIdentifier;

@@ -1232,11 +1232,15 @@ static const CGFloat kTitleStripHeight = 22;
     return offset;
 }
 
+- (BOOL) hasContentsOnSurface {
+    return _uiCommittedSize.width >= 1 || _surfaceObject != nil;
+}
+
 - (BOOL) takesPointerAtPoint: (CGPoint) point {
     if (!_shown || (_ui ? !_uiConfigured || _uiIgnoresMouse : (_styleFlags & kCGSWindowStyleIgnoresMouse) != 0))
         return NO;
     // A surface with no content is not shown, so it takes no input.
-    if (_ui && _uiCommittedSize.width < 1 && _surfaceObject == nil)
+    if (_ui && ![self hasContentsOnSurface])
         return NO;
     CGSize size = _ui ? [self uiSurfaceRect].size : _frame.size;
     return point.x >= 0 && point.y >= 0 && point.x < size.width && point.y < size.height;
