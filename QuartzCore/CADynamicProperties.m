@@ -398,4 +398,114 @@ static BOOL hasOurSetter(Class class, CADynamicProperty *property) {
     return YES;
 }
 
+static BOOL canArchive(id value) {
+    if ([value isKindOfClass: [NSDictionary class]] && !canArchive([value allValues]))
+        return NO;
+    if ([value isKindOfClass: [NSArray class]] || [value isKindOfClass: [NSSet class]] ||
+        [value isKindOfClass: [NSDictionary class]]) {
+        for (id element in value) {
+            if (!canArchive(element))
+                return NO;
+        }
+    }
+    return [value conformsToProtocol: @protocol(NSSecureCoding)];
+}
+
+- (void) _encodeDynamicProperties: (CAArchiveWriter *) writer {
+    NSDictionary *values = [[_CALayerValues(self, NO) copy] autorelease];
+
+    for (NSString *key in values) {
+        CADynamicProperty *property = propertyNamed(object_getClass(self), key);
+        id value = [values objectForKey: key];
+
+        // An object that is not retained is not archived either. macOS 26.7.3 puts NSNull in the place of one
+        // that has no secure coding; here the property is then not set.
+        if (property == nil || value == nilValue() || [value isKindOfClass: [CADynamicReference class]])
+            continue;
+        const char *type = property->type;
+        if (strncmp(type, "^{CGColor=", 10) == 0)
+            [writer encodeColor: (CGColorRef) value forKey: key];
+        else if (strncmp(type, "^{CGPath=", 9) == 0)
+            [writer encodePath: (CGPathRef) value forKey: key];
+        else if (strncmp(type, "^{CGImage=", 10) == 0)
+            [writer encodeContents: value forKey: key];
+        else if (isSameType(type, @encode(CGPoint)))
+            [writer encodePoint: unboxCGPoint(value) forKey: key];
+        else if (isSameType(type, @encode(CGSize)))
+            [writer encodeSize: unboxCGSize(value) forKey: key];
+        else if (isSameType(type, @encode(CGRect)))
+            [writer encodeRect: unboxCGRect(value) forKey: key];
+        else if (isSameType(type, @encode(CATransform3D)))
+            [writer encodeTransform: unboxCATransform3D(value) forKey: key];
+        else if (isSameType(type, @encode(CGAffineTransform)))
+            [writer encodeTransform: CATransform3DMakeAffineTransform(unboxCGAffineTransform(value)) forKey: key];
+        else if (canArchive(value))
+            [writer encodeObject: value forKey: key];
+    }
+}
+
+// The class an object property is declared with, and those of property lists
+static NSSet *classesOfProperty(CADynamicProperty *property) {
+    NSMutableSet *classes = [NSMutableSet setWithObjects: [NSNumber class], [NSString class], [NSArray class],
+                                                          [NSDictionary class], [NSData class], [NSDate class], nil];
+    NSArray *parts = [[NSString stringWithUTF8String: property->type] componentsSeparatedByString: @"\""];
+    // @"Name<Protocol>"
+    NSString *name = [parts count] > 1 ? [parts objectAtIndex: 1] : @"";
+    Class class = NSClassFromString([[name componentsSeparatedByString: @"<"] objectAtIndex: 0]);
+
+    if (class != Nil)
+        [classes addObject: class];
+    return classes;
+}
+
+static id copyDecodedValue(CAArchiveReader *reader, CADynamicProperty *property) {
+    NSString *key = property->name;
+    const char *type = property->type;
+    CGPoint point;
+    CGSize size;
+    CGRect rect;
+    CATransform3D transform;
+
+    if (strncmp(type, "^{CGColor=", 10) == 0)
+        return (id) [reader copyColorForKey: key];
+    if (strncmp(type, "^{CGPath=", 9) == 0)
+        return (id) [reader copyPathForKey: key];
+    if (type[0] == '^')
+        return [reader copyContentsForKey: key];
+    if (isSameType(type, @encode(CGPoint)))
+        return [reader decodePoint: &point forKey: key]
+                       ? [[NSValue alloc] initWithBytes: &point objCType: @encode(CGPoint)] : nil;
+    if (isSameType(type, @encode(CGSize)))
+        return [reader decodeSize: &size forKey: key]
+                       ? [[NSValue alloc] initWithBytes: &size objCType: @encode(CGSize)] : nil;
+    if (isSameType(type, @encode(CGRect)))
+        return [reader decodeRect: &rect forKey: key]
+                       ? [[NSValue alloc] initWithBytes: &rect objCType: @encode(CGRect)] : nil;
+    if (isSameType(type, @encode(CATransform3D)))
+        return [reader decodeTransform: &transform forKey: key]
+                       ? [[NSValue alloc] initWithBytes: &transform objCType: @encode(CATransform3D)] : nil;
+    if (isSameType(type, @encode(CGAffineTransform))) {
+        if (![reader decodeTransform: &transform forKey: key])
+            return nil;
+        CGAffineTransform affine = CATransform3DGetAffineTransform(transform);
+        return [[NSValue alloc] initWithBytes: &affine objCType: @encode(CGAffineTransform)];
+    }
+    return [[reader decodeObjectOfClasses: classesOfProperty(property) forKey: key] retain];
+}
+
+- (void) _decodeDynamicProperties: (CAArchiveReader *) reader {
+    for (Class class = object_getClass(self); class != Nil && class != [CALayer class];
+         class = class_getSuperclass(class)) {
+        for (NSString *key in dynamicPropertiesOfClass(class)) {
+            if (![key hasPrefix: @"."] || ![reader containsKey: [key substringFromIndex: 1]])
+                continue;
+            CADynamicProperty *property = propertyNamed(object_getClass(self), [key substringFromIndex: 1]);
+            id value = property != nil ? copyDecodedValue(reader, property) : nil;
+            if (value != nil)
+                [_CALayerValues(self, YES) setObject: value forKey: property->name];
+            [value release];
+        }
+    }
+}
+
 @end

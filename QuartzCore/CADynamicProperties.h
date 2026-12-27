@@ -21,6 +21,7 @@
 // accessors and keeps their values with those of the keys it has no property for ("Key-Value
 // Coding Extensions" in the Core Animation Programming Guide).
 
+#import "CAKeyedCoding.h"
 #import <QuartzCore/CALayer.h>
 
 @interface CALayer (CADynamicProperties)
@@ -31,4 +32,6 @@
 // Key-value coding for what NSObject cannot do: YES if the key was one of those
 - (BOOL) _getDynamicValue: (id *) value forKey: (NSString *) key;
 - (BOOL) _setDynamicValue: (id) value forKey: (NSString *) key;
+- (void) _encodeDynamicProperties: (CAArchiveWriter *) writer;
+- (void) _decodeDynamicProperties: (CAArchiveReader *) reader;
 @end

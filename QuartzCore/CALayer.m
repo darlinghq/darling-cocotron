@@ -1189,6 +1189,7 @@ static BOOL isOpaqueBlack(CGColorRef color) {
         [w encodeObject: NS_EXTRA(CALayer, self)->_actions forKey: @"actions"];
     if (NS_EXTRA(CALayer, self)->_style != nil)
         [w encodeObject: NS_EXTRA(CALayer, self)->_style forKey: @"style"];
+    [self _encodeDynamicProperties: w];
 }
 
 - initWithCoder: (NSCoder *) coder {
@@ -1371,6 +1372,7 @@ static BOOL isOpaqueBlack(CGColorRef color) {
     array = [r decodeArrayForKey: @"sublayers"];
     if (array != nil)
         [self setSublayers: array];
+    [self _decodeDynamicProperties: r];
 }
 
 - (void) dealloc {
