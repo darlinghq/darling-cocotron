@@ -62,7 +62,7 @@ static void expect(const char *name, const char *when, NSTextView *view, NSStrin
 	}
 }
 
-static void check(const char *name, NSString *edited, NSString *undone, void (^edit)(NSTextView *, NSTextStorage *))
+static void checkUndo(const char *name, NSString *edited, NSString *undone, void (^edit)(NSTextView *, NSTextStorage *))
 {
 	NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(0, 0, 400, 300) styleMask: NSTitledWindowMask
 	                                                 backing: NSBackingStoreBuffered defer: NO];
@@ -112,32 +112,32 @@ int main(void)
 		NSRange const bc = NSMakeRange(1, 2);
 		NSNumber *const one = [NSNumber numberWithInt: 1];
 
-		check("text storage", after, before, ^(NSTextView *v, NSTextStorage *t) {
+		checkUndo("text storage", after, before, ^(NSTextView *v, NSTextStorage *t) {
 			[v shouldChangeTextInRange: bc replacementString: @"XYZ"];
 			[t replaceCharactersInRange: bc withString: @"XYZ"];
 			[v didChangeText];
 		});
-		check("the view's method", after, before, ^(NSTextView *v, NSTextStorage *t) {
+		checkUndo("the view's method", after, before, ^(NSTextView *v, NSTextStorage *t) {
 			[v shouldChangeTextInRange: bc replacementString: @"XYZ"];
 			[v replaceCharactersInRange: bc withString: @"XYZ"];
 			[v didChangeText];
 		});
-		check("without asking", after, after, ^(NSTextView *v, NSTextStorage *t) {
+		checkUndo("without asking", after, after, ^(NSTextView *v, NSTextStorage *t) {
 			[t replaceCharactersInRange: bc withString: @"XYZ"];
 			[v didChangeText];
 		});
-		check("attributes", @"ab_c_defgh", before, ^(NSTextView *v, NSTextStorage *t) {
+		checkUndo("attributes", @"ab_c_defgh", before, ^(NSTextView *v, NSTextStorage *t) {
 			[v shouldChangeTextInRange: bc replacementString: nil];
 			[t addAttribute: NSUnderlineStyleAttributeName value: one range: bc];
 			[v didChangeText];
 		});
-		check("two ranges", @"aXYZdegh", before, ^(NSTextView *v, NSTextStorage *t) {
+		checkUndo("two ranges", @"aXYZdegh", before, ^(NSTextView *v, NSTextStorage *t) {
 			[v shouldChangeTextInRanges: twoRanges() replacementStrings: [NSArray arrayWithObjects: @"XYZ", @"", nil]];
 			[t replaceCharactersInRange: NSMakeRange(5, 1) withString: @""];
 			[t replaceCharactersInRange: bc withString: @"XYZ"];
 			[v didChangeText];
 		});
-		check("two ranges, the last one first", @"aXYZdegh", before, ^(NSTextView *v, NSTextStorage *t) {
+		checkUndo("two ranges, the last one first", @"aXYZdegh", before, ^(NSTextView *v, NSTextStorage *t) {
 			// For a delegate that is asked about one range, macOS joins the ranges, which raises in this order.
 			[v setDelegate: nil];
 			[v shouldChangeTextInRanges: [[twoRanges() reverseObjectEnumerator] allObjects]
@@ -146,13 +146,13 @@ int main(void)
 			[t replaceCharactersInRange: bc withString: @"XYZ"];
 			[v didChangeText];
 		});
-		check("attributes of two ranges", @"ab_c_def_gh", before, ^(NSTextView *v, NSTextStorage *t) {
+		checkUndo("attributes of two ranges", @"ab_c_def_gh", before, ^(NSTextView *v, NSTextStorage *t) {
 			[v shouldChangeTextInRanges: twoRanges() replacementStrings: nil];
 			for (NSValue *range in twoRanges())
 				[t addAttribute: NSUnderlineStyleAttributeName value: one range: [range rangeValue]];
 			[v didChangeText];
 		});
-		check("two changes", @"aXYZdXYZgh", before, ^(NSTextView *v, NSTextStorage *t) {
+		checkUndo("two changes", @"aXYZdXYZgh", before, ^(NSTextView *v, NSTextStorage *t) {
 			for (int i = 0; i < 2; i++) {
 				NSRange range = NSMakeRange(1 + 4 * i, 2);
 				[v shouldChangeTextInRange: range replacementString: @"XYZ"];
@@ -160,13 +160,13 @@ int main(void)
 				[v didChangeText];
 			}
 		});
-		check("undo not allowed", after, after, ^(NSTextView *v, NSTextStorage *t) {
+		checkUndo("undo not allowed", after, after, ^(NSTextView *v, NSTextStorage *t) {
 			[v setAllowsUndo: NO];
 			[v shouldChangeTextInRange: bc replacementString: @"XYZ"];
 			[t replaceCharactersInRange: bc withString: @"XYZ"];
 		});
 		allowed = NO;
-		check("refused", after, after, ^(NSTextView *v, NSTextStorage *t) {
+		checkUndo("refused", after, after, ^(NSTextView *v, NSTextStorage *t) {
 			if ([v shouldChangeTextInRange: bc replacementString: @"XYZ"])
 				failures++;
 			[t replaceCharactersInRange: bc withString: @"XYZ"];
@@ -174,11 +174,11 @@ int main(void)
 		allowed = YES;
 
 		// Commands. A second record of one would take more away on undo. Backspace does not ask through the public methods here yet.
-		check("insertText:replacementRange:", after, before, ^(NSTextView *v, NSTextStorage *t) { [v insertText: @"XYZ" replacementRange: bc]; });
-		check("Backspace", @"adefgh", before, ^(NSTextView *v, NSTextStorage *t) { [v deleteBackward: nil]; });
-		check("delete:", @"adefgh", before, ^(NSTextView *v, NSTextStorage *t) { [v delete: nil]; });
-		check("insertText:", after, before, ^(NSTextView *v, NSTextStorage *t) { [v insertText: @"XYZ"]; });
-		check("paste:", after, before, ^(NSTextView *v, NSTextStorage *t) {
+		checkUndo("insertText:replacementRange:", after, before, ^(NSTextView *v, NSTextStorage *t) { [v insertText: @"XYZ" replacementRange: bc]; });
+		checkUndo("Backspace", @"adefgh", before, ^(NSTextView *v, NSTextStorage *t) { [v deleteBackward: nil]; });
+		checkUndo("delete:", @"adefgh", before, ^(NSTextView *v, NSTextStorage *t) { [v delete: nil]; });
+		checkUndo("insertText:", after, before, ^(NSTextView *v, NSTextStorage *t) { [v insertText: @"XYZ"]; });
+		checkUndo("paste:", after, before, ^(NSTextView *v, NSTextStorage *t) {
 			NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
 			[pasteboard declareTypes: [NSArray arrayWithObject: NSStringPboardType] owner: nil];
 			[pasteboard setString: @"XYZ" forType: NSStringPboardType];
@@ -186,18 +186,18 @@ int main(void)
 		});
 		// What the find bar does to replace all matches.
 		if ([NSTextView instancesRespondToSelector: @selector(shouldReplaceCharactersInRanges:withStrings:)])
-			check("find bar", @"aXYZdeXYZgh", before, ^(NSTextView *v, NSTextStorage *t) {
+			checkUndo("find bar", @"aXYZdeXYZgh", before, ^(NSTextView *v, NSTextStorage *t) {
 				id<NSTextFinderClient> client = (id<NSTextFinderClient>) v;
 				[client shouldReplaceCharactersInRanges: twoRanges() withStrings: [NSArray arrayWithObjects: @"XYZ", @"XYZ", nil]];
 				for (NSValue *range in [twoRanges() reverseObjectEnumerator])
 					[client replaceCharactersInRange: [range rangeValue] withString: @"XYZ"];
 				[client didReplaceCharacters];
 			});
-		check("underline:", @"ab_c_defgh", before, ^(NSTextView *v, NSTextStorage *t) { [v underline: nil]; });
-		check("performValidatedReplacementInRange:withAttributedString:", after, before, ^(NSTextView *v, NSTextStorage *t) {
+		checkUndo("underline:", @"ab_c_defgh", before, ^(NSTextView *v, NSTextStorage *t) { [v underline: nil]; });
+		checkUndo("performValidatedReplacementInRange:withAttributedString:", after, before, ^(NSTextView *v, NSTextStorage *t) {
 			[v performValidatedReplacementInRange: bc withAttributedString: [[[NSAttributedString alloc] initWithString: @"XYZ"] autorelease]];
 		});
-		check("rich text from a pasteboard", after, before, ^(NSTextView *v, NSTextStorage *t) {
+		checkUndo("rich text from a pasteboard", after, before, ^(NSTextView *v, NSTextStorage *t) {
 			NSPasteboard *pasteboard = [NSPasteboard pasteboardWithUniqueName];
 			NSAttributedString *text = [[[NSAttributedString alloc] initWithString: @"XYZ"] autorelease];
 			[pasteboard declareTypes: [NSArray arrayWithObject: NSRTFPboardType] owner: nil];
@@ -207,7 +207,7 @@ int main(void)
 		});
 
 		// Undo of attributes whose text is gone raises on macOS. In any case the text stays as it is.
-		check("attributes of text that is gone", @"ab", @"ab", ^(NSTextView *v, NSTextStorage *t) {
+		checkUndo("attributes of text that is gone", @"ab", @"ab", ^(NSTextView *v, NSTextStorage *t) {
 			[v shouldChangeTextInRange: NSMakeRange(1, 7) replacementString: nil];
 			[v setString: @"ab"];
 		});

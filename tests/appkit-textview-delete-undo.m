@@ -26,7 +26,7 @@ static BOOL allowed;
 }
 @end
 
-static void check(const char *name, NSRange selection, BOOL allow, BOOL editable, NSString *expected, int asks, int changes)
+static void checkUndo(const char *name, NSRange selection, BOOL allow, BOOL editable, NSString *expected, int asks, int changes)
 {
 	NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(0, 0, 400, 300) styleMask: NSTitledWindowMask
 	                                                 backing: NSBackingStoreBuffered defer: NO];
@@ -66,11 +66,11 @@ int main(void)
 	setvbuf(stdout, NULL, _IONBF, 0);
 	@autoreleasepool {
 		[NSApplication sharedApplication];
-		check("selection", NSMakeRange(1, 3), YES, YES, @"aef", 1, 1);
-		check("everything", NSMakeRange(0, 6), YES, YES, @"", 1, 1);
-		check("no selection", NSMakeRange(3, 0), YES, YES, @"abcdef", 0, 0);
-		check("refused", NSMakeRange(1, 3), NO, YES, @"abcdef", 1, 0);
-		check("not editable", NSMakeRange(1, 3), YES, NO, @"abcdef", 0, 0);
+		checkUndo("selection", NSMakeRange(1, 3), YES, YES, @"aef", 1, 1);
+		checkUndo("everything", NSMakeRange(0, 6), YES, YES, @"", 1, 1);
+		checkUndo("no selection", NSMakeRange(3, 0), YES, YES, @"abcdef", 0, 0);
+		checkUndo("refused", NSMakeRange(1, 3), NO, YES, @"abcdef", 1, 0);
+		checkUndo("not editable", NSMakeRange(1, 3), YES, NO, @"abcdef", 0, 0);
 	}
 	printf("%s\n", failures == 0 ? "PASS" : "FAILED");
 	return failures != 0;
