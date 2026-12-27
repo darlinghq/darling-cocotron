@@ -302,7 +302,9 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     if (!validFrameOrEmpty(frame)) return;
     _frame = frame; [self updateGeometry];
     // They are placed from the parent's height and this frame, and a layer that got its new frame first does not ask again.
-    [self placeMetalSurfaces];
+    // Not in -updateGeometry: placing them commits the parent, which a configure that is being applied is not ready for.
+    for (WaylandMetalSurface *metal in [self metalSurfaces])
+        [self placeMetalSurface: metal frame: metal->frame];
 }
 - (void) setClipRect: (CGRect) clip {
     if (CGRectEqualToRect(clip, _clipRect)) return;
@@ -629,20 +631,16 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
 - (void) attachMetalSubsurfaces {
     if ([_parent isInvalidated])
         return;
-    for (WaylandMetalSurface *metal in [self metalSurfaces])
+    for (WaylandMetalSurface *metal in [self metalSurfaces]) {
         [self attachSubsurfaceOfMetalSurface: metal];
-    [self placeMetalSurfaces];
+        [self placeMetalSurface: metal frame: metal->frame];
+    }
 }
 
 - (NSArray *) metalSurfaces {
     @synchronized(self) {
         return [[_metalSurfaces objectEnumerator] allObjects];
     }
-}
-
-- (void) placeMetalSurfaces {
-    for (WaylandMetalSurface *metal in [self metalSurfaces])
-        [self placeMetalSurface: metal frame: metal->frame];
 }
 
 // The layers' order in the layer tree: the one that is earlier among its siblings, or the
