@@ -87,8 +87,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) cancelOperation: (id) sender {
     if ([self _clickCancelButton])
         return;
-    if (([self styleMask] & NSClosableWindowMask) && [[self standardWindowButton: NSWindowCloseButton] isEnabled])
+    if (!([self styleMask] & NSClosableWindowMask) || ![[self standardWindowButton: NSWindowCloseButton] isEnabled])
+        return;
+    if ([NSApp modalWindow] != self)
         [self performClose: sender];
+    else if ([self _allowsCloseByUser])
+        [self _closeOnBehalfOfUser]; // -performClose: aborts the modal session, which goes on here
 }
 
 @end

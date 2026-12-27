@@ -5221,17 +5221,23 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     [self _askToCloseByUser];
 }
 
-- (void) _askToCloseByUser {
+- (BOOL) _allowsCloseByUser {
     id<NSWindowDelegate> delegate = [self delegate];
     if ([delegate respondsToSelector: @selector(windowShouldClose:)]) {
         if (![delegate windowShouldClose: self]) {
-            return;
+            return NO;
         }
     } else if ([self respondsToSelector: @selector(windowShouldClose:)]) {
         if (![(id<NSWindowDelegate>) self windowShouldClose: self]) {
-            return;
+            return NO;
         }
     }
+    return YES;
+}
+
+- (void) _askToCloseByUser {
+    if (![self _allowsCloseByUser])
+        return;
 
     NSWindowController *wc = [self windowController];
     NSDocument *document = [wc document];

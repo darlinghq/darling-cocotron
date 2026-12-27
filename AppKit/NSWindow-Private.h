@@ -74,6 +74,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) _closeOnBehalfOfUser;
 // Clicks the button that has the Escape key. Returns NO when there is none.
 - (BOOL) _clickCancelButton;
+- (BOOL) _allowsCloseByUser; // asks the delegate
 // What -performClose: and -_close: do
 - (void) _askToCloseByUser;
 - (void) _close: (id) sender;
