@@ -197,6 +197,27 @@ static NSSet *arrayElementClasses(void) {
 }
 @end
 
+@implementation LKNSDictionaryCodingProxy
++ (BOOL) supportsSecureCoding { return YES; }
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [coder encodeObject: dict forKey: @"dict"];
+}
+- (instancetype) initWithCoder: (NSCoder *) coder {
+    self = [super init];
+    if (self != nil) {
+        NSSet *classes = [NSSet setWithObjects: [NSDictionary class], [NSMutableDictionary class], [NSString class],
+                                                [NSNumber class], [NSValue class], [NSData class], [NSArray class],
+                                                [NSNull class], nil];
+        dict = [[coder decodeObjectOfClasses: classes forKey: @"dict"] retain];
+    }
+    return self;
+}
+- (void) dealloc {
+    [dict release];
+    [super dealloc];
+}
+@end
+
 // One path element: LKCGPathType is the CGPathElementType; the points follow
 // as LKCGPathPoint<n>_x and _y.
 @interface CACGPathCodingSegment : NSObject <NSSecureCoding> {
