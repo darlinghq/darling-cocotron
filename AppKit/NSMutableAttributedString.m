@@ -25,6 +25,28 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSMutableParagraphStyle.h>
 #import <CoreText/CoreText.h>
 
+// Whether a composed character sequence needs another font. A variation selector the font has no glyph for (U+FE0E, U+FE0F)
+// does: it can ask for the emoji font.
+#define LONGEST_SEQUENCE 64
+static BOOL fontLacksGlyphForSequence(NSFont *font, NSString *sequence) {
+    NSUInteger length = [sequence length];
+    unichar chars[LONGEST_SEQUENCE];
+    CGGlyph glyphs[LONGEST_SEQUENCE];
+    if (length > LONGEST_SEQUENCE)
+        return NO;
+    [sequence getCharacters: chars range: NSMakeRange(0, length)];
+    if (CTFontGetGlyphsForCharacters((CTFontRef) font, chars, glyphs, length))
+        return NO;
+    for (NSUInteger i = 0; i < length; i++) {
+        BOOL lowSurrogate = i > 0 && CFStringIsSurrogateLowCharacter(chars[i]) &&
+                CFStringIsSurrogateHighCharacter(chars[i - 1]);
+        BOOL selector = chars[i] == 0xFE0E || chars[i] == 0xFE0F;
+        if (glyphs[i] == 0 && !lowSurrogate && (selector || !KTIsDefaultIgnorableCharacter(chars[i])))
+            return YES;
+    }
+    return NO;
+}
+
 @implementation NSMutableAttributedString (NSMutableAttributedString_AppKit)
 
 // The font that displays the text in the range of the characters when the
@@ -42,8 +64,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return substitute;
 }
 
+// A composed character sequence gets one font for all of it, also when the range ends inside it, as observed on macOS 26
+// (black-box). Test: tests/appkit-fix-font-sequences.m
 - (void) fixFontAttributeInRange: (NSRange) range {
     NSString *string = [self string];
+    // A range beyond the text raises in the loop below.
+    if (range.length > 0 && range.location < [string length] && range.length <= [string length] - range.location)
+        range = [string rangeOfComposedCharacterSequencesForRange: range];
     unsigned location = range.location;
     unsigned limit = NSMaxRange(range);
 
@@ -52,8 +79,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSCharacterSet *blankChars =
             [NSCharacterSet whitespaceAndNewlineCharacterSet];
     NSCharacterSet *controlChars = [NSCharacterSet controlCharacterSet];
+    NSUInteger sequenceEnd = 0; // finding a sequence takes time in proportion to its length: once each
     while (location < limit) {
         NSRange effectiveRange;
+        NSUInteger fixed = location;
         NSFont *font = [self attribute: NSFontAttributeName
                                atIndex: location
                         effectiveRange: &effectiveRange];
@@ -73,6 +102,27 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                 for (int i = 0; i < testRange.length; ++i) {
                     unichar charToTest = chars[i];
                     NSUInteger units = 1;
+                    NSUInteger position = i + testRange.location;
+                    // Characters below U+0300 do not combine with each other.
+                    BOOL plain = charToTest < 0x0300 && i + 1 < testRange.length && chars[i + 1] < 0x0300;
+                    NSRange sequence = NSMakeRange(position, 1);
+                    if (!plain && position >= sequenceEnd && ![blankChars characterIsMember: charToTest] &&
+                        ![controlChars characterIsMember: charToTest]) {
+                        sequence = [string rangeOfComposedCharacterSequenceAtIndex: position];
+                        sequenceEnd = NSMaxRange(sequence);
+                    }
+                    if (sequence.location == position && sequence.length > 1) {
+                        NSString *text = [string substringWithRange: sequence];
+                        NSFont *substitute = fontLacksGlyphForSequence(font, text)
+                                ? [self _substituteFontForText: text userFont: font] : nil;
+                        if (substitute != nil) {
+                            if (![substitute isEqual: font] || NSMaxRange(sequence) > NSMaxRange(effectiveRange))
+                                [self addAttribute: NSFontAttributeName value: substitute range: sequence];
+                            fixed = NSMaxRange(sequence);
+                            i += sequence.length - 1;
+                            continue;
+                        }
+                    }
                     // A surrogate pair is one character.
                     if (charToTest >= 0xD800 && charToTest <= 0xDBFF && i + 1 < testRange.length &&
                         chars[i + 1] >= 0xDC00 && chars[i + 1] <= 0xDFFF)
@@ -104,7 +154,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                 free(chars);
             }
         }
-        location = NSMaxRange(effectiveRange);
+        location = MAX(NSMaxRange(effectiveRange), fixed);
     }
 }
 
