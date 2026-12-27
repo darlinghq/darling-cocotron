@@ -109,6 +109,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NS_EXTRA(NSGraphicsContext, self)->_deviceDescription =
             [[NSDictionary dictionaryWithObject: [NSNumber numberWithBool: YES]
                                          forKey: NSDeviceIsScreen] copy];
+    NS_EXTRA(NSGraphicsContext, self)->_shouldAntialias = YES;
+    NS_EXTRA(NSGraphicsContext, self)->_compOperation = NSCompositeSourceOver;
     return self;
 }
 
