@@ -203,10 +203,79 @@ static void mapPointerLocation(CGEventRef event)
 	}
 }
 
+// The posted event that is coming back from the window system on this thread (see CoreGraphicsPrivate.h).
+static __thread struct {
+	CGEventRef posted;
+	CGEventType type;
+	bool active, delivered;
+} g_echo;
+
+// Events of one class are the same input: a pointer movement comes back as moved or dragged by the buttons the
+// window system sees, and a modifier key as a flags changed event.
+static int echoClass(CGEventType type)
+{
+	switch (type) {
+		case kCGEventMouseMoved: case kCGEventLeftMouseDragged: case kCGEventRightMouseDragged: case kCGEventOtherMouseDragged:
+			return kCGEventMouseMoved;
+		default:
+			return type;
+	}
+}
+
+void _CGSEventStreamBeginEcho(CGEventRef posted, CGEventType type)
+{
+	g_echo.posted = posted;
+	g_echo.type = type;
+	g_echo.active = true;
+	g_echo.delivered = false;
+}
+
+void _CGSEventStreamEndEcho(void)
+{
+	g_echo.active = false;
+	g_echo.posted = NULL;
+}
+
+// Whether the event is the posted one returning, and if so puts it into the stream.
+static bool takeEcho(CGEventRef event)
+{
+	if (!g_echo.active || echoClass(CGEventGetType(event)) != echoClass(g_echo.type))
+		return false;
+	if (g_echo.posted == NULL || g_echo.delivered)
+		return true;
+	g_echo.delivered = true;
+
+	// What the window system says of the event (window, location, click count) stays; what the poster said
+	// and the window system does not carry is put back.
+	static const CGEventField fields[] = {
+		kCGEventSourceUserData, kCGEventSourceStateID, kCGEventSourceUnixProcessID, kCGMouseEventClickState,
+	};
+	for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); i++) {
+		int64_t value = CGEventGetIntegerValueField(g_echo.posted, fields[i]);
+		if (value != 0)
+			CGEventSetIntegerValueField(event, fields[i], value);
+	}
+	if (CGEventGetType(event) == kCGEventScrollWheel) {
+		// One wheel step of several that make up the posted event: it carries the whole movement.
+		for (size_t i = 0; i < sizeof(kScrollDeltaFields) / sizeof(kScrollDeltaFields[0]); i++)
+			((CGEvent*) event)->_fields[kScrollDeltaFields[i]] = ((CGEvent*) g_echo.posted)->_fields[kScrollDeltaFields[i]];
+	}
+	if (_CGSEventHasSetString(g_echo.posted)) {
+		UniChar string[32];
+		UniCharCount length = 0;
+		CGEventKeyboardGetUnicodeString(g_echo.posted, 32, &length, string);
+		CGEventKeyboardSetUnicodeString(event, length, string);
+	}
+	_CGEventStreamEnqueue(event);
+	return true;
+}
+
 void _CGSEventStreamPost(CGEventRef event)
 {
 	if (event) {
 		mapPointerLocation(event);
+		if (takeEcho(event))
+			return;
 		// What the keyboard and pointer of the machine would have delivered
 		_CGSVirtualHIDPost(event);
 		_CGEventStateBeginWindowSystemPost();

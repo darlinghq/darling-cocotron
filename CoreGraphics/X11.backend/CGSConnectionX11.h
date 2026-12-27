@@ -33,6 +33,7 @@
 @class CGSX11Pointer;
 @class CGSX11Drag;
 @class CGSX11InputMethod;
+@class CGSX11EventInjector;
 struct CGSX11ScreenReader;
 
 @interface CGSConnectionX11 : CGSConnection <CGSCursorNativeOwner> {
@@ -80,6 +81,10 @@ struct CGSX11ScreenReader;
 	// Reads the screen for captures, made on the first one (see CGSX11ScreenImage.h). Guarded by @synchronized(self).
 	struct CGSX11ScreenReader* _screenReader;
 	BOOL _screenReaderTried;
+
+	// Gives posted events to the server (see CGSX11EventInjector.h), made on first use.
+	CGSX11EventInjector* _injector;
+	BOOL _injectorTried;
 
 	// The windows of the menus that are shown (see -[CGSWindow setToplevelHoldsInputForMenu:]), oldest first (not retained
 	// beyond the window's own call to -menuWindowHidden:).
@@ -164,6 +169,10 @@ struct CGSX11ScreenReader;
 // mapped or given another level (see X11LevelStacking.h): an unmanaged window is above the frames the window
 // manager restacks around it, so the unmanaged windows are moved, never the managed ones.
 -(void) _restackToplevelWindowsForLevelsAround:(CGSWindowX11*)anchor;
+
+// Whether the pointer, or the keyboard focus, is in a window of this process.
+-(BOOL) _pointerIsOverOwnWindow;
+-(BOOL) _keyboardFocusIsOwnWindow;
 
 +(BOOL) isAvailable;
 // The pointer of the process' connection, nil without one. Not retained for the caller (a test of the pointer's

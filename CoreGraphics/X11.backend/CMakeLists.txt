@@ -20,6 +20,7 @@ add_backend(X11
 		CGSWindowX11.m
 		CGSSurfaceX11.m
 		CGSX11ScreenImage.m
+		CGSX11EventInjector.m
 		${X11_BACKEND_KEY_COMPOSE}
 	INFO_PLIST
 		Info.plist

@@ -28,6 +28,7 @@
 #import <CoreGraphics/CGSScreen.h>
 #import <CoreGraphics/CGSNativeConnection.h>
 #include "CarbonKeys.h"
+#import "CGSX11EventInjector.h"
 #import "../DarlingUnicodeKeyLayout.h"
 #import "../DarlingUnicodeKeyLayoutCompose.h"
 #import <CoreGraphics/CGSKeySymToUnicodePrivate.h>
@@ -391,6 +392,7 @@ static void beforeWaitingCallback(CFRunLoopObserverRef observer, CFRunLoopActivi
 -(void) dealloc
 {
 	CGSX11ScreenReaderDestroy(_screenReader);
+	[_injector release];
 	pthread_mutex_lock(&g_processConnectionLock);
 	if (g_processConnection == self)
 		g_processConnection = nil;
@@ -1996,7 +1998,81 @@ static Bool isInputEvent(Display* display, XEvent* event, XPointer argument)
 
 // Hands one event to whoever it is for: the ones that are this connection's own (hot keys, keymap, display layout) are
 // handled here, the others by the observer, which is AppKit's X11 backend for the windows it creates on this display.
+-(CGSX11EventInjector*) _eventInjector
+{
+	@synchronized(self)
+	{
+		if (!_injectorTried)
+		{
+			_injectorTried = YES;
+			_injector = [[CGSX11EventInjector alloc] initWithConnection: self];
+		}
+		return _injector;
+	}
+}
+
+-(BOOL) canPostEvents
+{
+	return [self _eventInjector] != nil;
+}
+
+-(BOOL) postEventToWindowSystem:(CGEventRef)event
+{
+	return [[self _eventInjector] postEvent: event];
+}
+
+-(BOOL) _pointerIsOverOwnWindow
+{
+	Window found;
+	int x, y;
+	CGPoint root;
+	unsigned int state;
+
+	return [_pointer windowUnderPointer: &found x: &x y: &y root: &root state: &state];
+}
+
+-(BOOL) _keyboardFocusIsOwnWindow
+{
+	Window focus = None;
+	int revert;
+
+	XGetInputFocus(_display, &focus, &revert);
+	// Without a focus window (no window manager), keys go to the window under the pointer.
+	if (focus == PointerRoot)
+		return [self _pointerIsOverOwnWindow];
+	for (int depth = 0; depth < 32 && focus > PointerRoot; depth++)
+	{
+		if ([self _cgsWindowForNativeWindow: focus] != nil)
+			return YES;
+		Window root, parent = None, *children = NULL;
+		unsigned int count;
+		if (!XQueryTree(_display, focus, &root, &parent, &children, &count))
+			break;
+		if (children != NULL)
+			XFree(children);
+		focus = parent == root ? None : parent;
+	}
+	return NO;
+}
+
 -(void) _dispatchEvent:(XEvent*) event observer:(id) observer
+{
+	CGEventRef posted = NULL;
+	CGEventType type;
+
+	if ([_injector takeEchoOfEvent: event posted: &posted type: &type])
+	{
+		_CGSEventStreamBeginEcho(posted, type);
+		[self _dispatchXEvent: event observer: observer];
+		_CGSEventStreamEndEcho();
+		if (posted != NULL)
+			CFRelease(posted);
+		return;
+	}
+	[self _dispatchXEvent: event observer: observer];
+}
+
+-(void) _dispatchXEvent:(XEvent*) event observer:(id) observer
 {
 	if ([self processXEvent: event])
 		return;
