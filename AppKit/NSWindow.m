@@ -556,6 +556,12 @@ static void runPendingSourcesDuringDrag(NSTimeInterval budget) {
     _kind = kind;
 }
 
+- (NSAccessibilitySubrole) _accessibilityDefaultSubrole {
+    return _kind == NSWindowCloseButton         ? NSAccessibilityCloseButtonSubrole
+           : _kind == NSWindowMiniaturizeButton ? NSAccessibilityMinimizeButtonSubrole
+                                                : NSAccessibilityZoomButtonSubrole;
+}
+
 - (void) drawWithFrame: (NSRect) frame inView: (NSView *) view {
     NSColor *fill;
     if (![self isEnabled])
