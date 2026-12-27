@@ -7,8 +7,8 @@
 
 #define EXPECT(cond, msg) do { if (!(cond)) { printf("FAIL: %s\n", msg); return 1; } } while (0)
 
-// Two private window-server functions are exported so that clients bind; nothing public documents their
-// results, so a call aborts instead of returning an invented value.
+// A private window-server function is exported so that clients bind; nothing public documents its
+// result, so a call aborts instead of returning an invented value.
 static int aborts(const char *name) {
     void (*function)(void) = (void (*)(void)) dlsym(RTLD_DEFAULT, name);
     if (function == NULL) return -1;
@@ -25,7 +25,6 @@ static int aborts(const char *name) {
 
 int main(void) {
     EXPECT(aborts("CGSEventIsAppUnresponsive") == 1, "CGSEventIsAppUnresponsive is exported and aborts");
-    EXPECT(aborts("CGSSessionCopyCurrentSessionProperties") == 1, "CGSSessionCopyCurrentSessionProperties is exported and aborts");
-    printf("PASS: private CGS functions fail loudly\n");
+    printf("PASS: private CGS function fails loudly\n");
     return 0;
 }

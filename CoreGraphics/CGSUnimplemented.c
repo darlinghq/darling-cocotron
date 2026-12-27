@@ -11,4 +11,3 @@
     }
 
 CGS_FAIL_LOUD(CGSEventIsAppUnresponsive)
-CGS_FAIL_LOUD(CGSSessionCopyCurrentSessionProperties)
