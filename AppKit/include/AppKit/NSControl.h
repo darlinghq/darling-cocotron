@@ -79,6 +79,7 @@ typedef NS_ENUM(NSInteger, NSTintProminence) {
 @property (nullable, retain) NSFont *font;
 @property(null_unspecified, nonatomic, retain) NSImage *image;
 @property(nonatomic) NSTextAlignment alignment;
+@property(nonatomic) NSWritingDirection baseWritingDirection;
 @property(nonatomic, getter=isEnabled) BOOL enabled;
 @property(getter=isHighlighted) BOOL highlighted;
 @property(nonatomic, getter=isEditable) BOOL editable;

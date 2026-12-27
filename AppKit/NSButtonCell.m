@@ -665,6 +665,7 @@ static const CGFloat kImageMargin = 2.;
 
     [paraStyle setLineBreakMode: NS_EXTRA(NSCell, self)->_lineBreakMode];
     [paraStyle setAlignment: NS_EXTRA(NSCell, self)->_textAlignment];
+    [paraStyle setBaseWritingDirection: NS_EXTRA(NSCell, self)->_writingDirection];
     [attributes setObject: paraStyle forKey: NSParagraphStyleAttributeName];
 
     if ([self isEnabled])
@@ -708,6 +709,7 @@ static const CGFloat kImageMargin = 2.;
 
     [paraStyle setLineBreakMode: NS_EXTRA(NSCell, self)->_lineBreakMode];
     [paraStyle setAlignment: NS_EXTRA(NSCell, self)->_textAlignment];
+    [paraStyle setBaseWritingDirection: NS_EXTRA(NSCell, self)->_writingDirection];
     [attributes setObject: paraStyle forKey: NSParagraphStyleAttributeName];
 
     if ([self isEnabled])
