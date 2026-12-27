@@ -5,6 +5,7 @@
 #import <AppKit/NSErrors.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSWindow.h>
+#include <dlfcn.h>
 #include <pthread.h>
 #import <AppKit/NSPrivateConstants.h>
 #import "NSAccessibilityStorage.h"
@@ -815,6 +816,13 @@ static BOOL accessibilitySelectorAllowed(id element, SEL selector) {
     return YES;
 }
 
+// Whether a method comes from AppKit and not from a subclass elsewhere
+static BOOL isOwnMethod(id element, SEL selector) {
+    Dl_info method, own;
+    return dladdr((void *) [element methodForSelector: selector], &method) && dladdr((void *) isOwnMethod, &own) &&
+           method.dli_fbase == own.dli_fbase;
+}
+
 typedef struct {
     NSString *const *name;
     const char *selector;
@@ -912,6 +920,9 @@ BOOL NSAccessibilityEntryPointIsAttributeSettable(id element, NSAccessibilityAtt
             return YES;
     }
     SEL setter = _NSAccessibilityModernSetterForAttribute(attribute);
+    // The windows, cells and the application know which of their attributes AppKit's own setters act on
+    if ([element respondsToSelector: @selector(_accessibilityCanSetAttribute:)] && setter != NULL && isOwnMethod(element, setter))
+        return NO;
     if (setter != NULL && [element respondsToSelector: setter] &&
         accessibilitySelectorAllowed(element, setter))
         return YES;

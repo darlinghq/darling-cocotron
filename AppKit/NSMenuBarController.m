@@ -38,8 +38,14 @@
 
 @implementation NSMenuBarWindow
 
+// The menu bar is on the first screen, wherever the key window is: +[NSScreen mainScreen] is the screen of the key
+// window.
+static NSRect menuBarScreenFrame(void) {
+    return [[[NSScreen screens] firstObject] frame];
+}
+
 - (instancetype) initWithMenu: (NSMenu *) menu applicationName: (NSString *) name {
-    NSRect screen = [[NSScreen mainScreen] frame];
+    NSRect screen = menuBarScreenFrame();
     NSRect frame = NSMakeRect(NSMinX(screen), NSMaxY(screen), NSWidth(screen),
                               [NSMainMenuView menuHeight]);
 
@@ -91,7 +97,7 @@
 }
 
 - (void) placeAtTopOfScreen {
-    NSRect screen = [[NSScreen mainScreen] frame];
+    NSRect screen = menuBarScreenFrame();
     CGFloat height = [NSMainMenuView menuHeight];
 
     NSRect frame = NSMakeRect(NSMinX(screen), NSMaxY(screen) - height,
@@ -108,6 +114,9 @@ static void ownershipNotified(void *controller);
 #endif
 
 @implementation NSMenuBarController
+
+// The controller that has the main menu. A display also makes controllers without one, to look for a global menu.
+static NSMenuBarController *mainMenuController;
 
 static NSString *applicationName(void) {
     NSBundle *bundle = [NSBundle mainBundle];
@@ -156,6 +165,10 @@ static NSString *applicationName(void) {
                    name: NSApplicationDidResignActiveNotification
                  object: nil];
     [center addObserver: self
+               selector: @selector(screensChanged:)
+                   name: NSApplicationDidChangeScreenParametersNotification
+                 object: nil];
+    [center addObserver: self
                selector: @selector(menuStructureChanged:)
                    name: NSMenuDidAddItemNotification
                  object: nil];
@@ -178,6 +191,8 @@ static NSString *applicationName(void) {
         _NSCancelNotifyObservation(_ownerToken);
 #endif
     }
+    if (mainMenuController == self)
+        mainMenuController = nil;
     _delegate = nil;
     [self cancelHide];
     [self stopRedrawingBar];
@@ -194,6 +209,7 @@ static NSString *applicationName(void) {
 
     [_menu release];
     _menu = [menu retain];
+    mainMenuController = self;
     [_bar setMainMenu: _menu];
     [self update];
 }
@@ -217,6 +233,12 @@ static NSString *applicationName(void) {
 
 - (void) applicationActivationChanged: (NSNotification *) notification {
     [self refreshOwnership];
+    [self update];
+}
+
+// The first screen may be another one now, or have another size. The window system may also have taken the bar away
+// with the screen it was on, in which case this shows it again.
+- (void) screensChanged: (NSNotification *) notification {
     [self update];
 }
 
@@ -282,6 +304,11 @@ static const NSTimeInterval barHideDelay = 0.5;
            ![_delegate menuBarControllerDesktopShowsMenu: self] &&
            !visibleWindowCarriesMenuStrip() && !menuBarHiddenByApplication() &&
            !_CGSMenuBarWindowShownByOthers(self);
+}
+
++ (BOOL) menuBarCoversScreen {
+    // The second question is about the bar of a Carbon application's Menu Manager.
+    return [mainMenuController barWantedWhileActive] || _CGSMenuBarWindowShownByOthers(NULL);
 }
 
 - (void) cancelHide {

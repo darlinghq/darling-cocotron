@@ -113,8 +113,18 @@ int main(void) {
         [item setViewController:cb];
         CHECK([item initialFirstResponder] == nil || [item initialFirstResponder] == b);
         CHECK([item view] == b && cb.loads == 1);
+        // QUIRK: nil for the controller of an item that has one raises, on macOS 10.14.4 and 26.7.3 (black-box
+        // observation); the item is left without a controller. An item that has none takes nil silently. Darling also drops
+        // the initial first responder, which was in the retired view.
+        NSString *exceptionName = nil;
+        @try {
+            [item setViewController:nil];
+        } @catch (NSException *exception) {
+            exceptionName = [exception name];
+        }
+        CHECK([exceptionName isEqualToString:NSInvalidArgumentException]);
+        CHECK([item viewController] == nil && [item initialFirstResponder] == nil);
         [item setViewController:nil];
-        CHECK([item view] == nil && [item initialFirstResponder] == nil);
 
         // The controller replaces itself while its view loads.
         LoadController *swapper = [LoadController new];

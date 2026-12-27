@@ -451,10 +451,20 @@ static NSMutableDictionary *_namedColorLists = nil;
 
 - (void) insertColor: (NSColor *) color
                  key: (NSString *) key
-             atIndex: (unsigned) index
+             atIndex: (NSUInteger) index
 {
+    NSUInteger previous = [_keys indexOfObject: key];
+
     [_colors insertObject: color atIndex: index];
     [_keys insertObject: key atIndex: index];
+
+    // A key that is in the list already moves to the index.
+    if (previous != NSNotFound) {
+        if (index <= previous)
+            previous++;
+        [_colors removeObjectAtIndex: previous];
+        [_keys removeObjectAtIndex: previous];
+    }
 
     [[NSNotificationCenter defaultCenter]
             postNotificationName: NSColorListDidChangeNotification

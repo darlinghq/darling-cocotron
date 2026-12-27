@@ -39,6 +39,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSPrintOperation.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSScrollView.h>
+#import <AppKit/NSShadow.h>
 #import <AppKit/NSText.h>
 #import <AppKit/NSTrackingArea.h>
 #import <AppKit/NSAnimatorProxy.h>
@@ -148,11 +149,18 @@ static void invalidateTransform(NSView *self);
     // test: appkit-window-display-link).
     _owner = [[NSHashTable weakObjectsHashTable] retain];
     [_owner addObject:owner];
+    if ([owner isKindOfClass:[NSScreen class]])
+        _screen = [owner retain];
     _target = [target retain];
     _selector = selector;
     return self;
 }
 - (void)frame:(CADisplayLink *)link {
+    if (_screen != nil) {
+        if (_target != nil && _selector != NULL && [_target respondsToSelector:_selector])
+            ((void (*)(id, SEL, id))objc_msgSend)(_target, _selector, link);
+        return;
+    }
     id owner = [_owner anyObject];
     BOOL isView = [owner isKindOfClass:[NSView class]];
     NSWindow *window = isView ? [owner window] : owner;
@@ -164,6 +172,8 @@ static void invalidateTransform(NSView *self);
 // The refresh rate of the screen the owner's window is on (the main screen
 // while it has none), in Hz.
 - (double)refreshRate {
+    if (_screen != nil)
+        return 1.0 / [_screen minimumRefreshInterval];
     // The provider runs while the link is scheduled, possibly right before the
     // caller drops its last reference to the owner. Keep the autoreleased owner
     // from outliving that release.
@@ -190,6 +200,7 @@ static void invalidateTransform(NSView *self);
 }
 - (void)dealloc {
     [_owner release];
+    [_screen release];
     [_target release];
     [super dealloc];
 }
@@ -339,6 +350,14 @@ NS_EXTRA_SYNTHESIZE_RETAIN(NSView, appearance, _appearance, NSAppearance *, appe
 - (void) setWantsBestResolutionOpenGLSurface: (BOOL) value {
     NS_EXTRA(NSView, self)->_wantsBestResolutionOpenGLSurface = value;
     NS_EXTRA(NSView, self)->_wantsBestResolutionOpenGLSurfaceSet = YES;
+}
+
+- (BOOL) wantsExtendedDynamicRangeOpenGLSurface {
+    return NS_EXTRA(NSView, self)->_wantsExtendedDynamicRangeOpenGLSurface;
+}
+
+- (void) setWantsExtendedDynamicRangeOpenGLSurface: (BOOL) value {
+    NS_EXTRA(NSView, self)->_wantsExtendedDynamicRangeOpenGLSurface = value;
 }
 
 static void configureLayerMask(NSView *self);
@@ -504,6 +523,8 @@ typedef struct __VFlags {
         [coder encodeObject: NS_EXTRA(NSView, self)->_contentFilters forKey: @"NSViewContentFilters"];
         [coder encodeBool: NS_EXTRA(NSView, self)->_wantsBestResolutionOpenGLSurface
                    forKey: @"NSViewWantsBestResolutionOpenGLSurface"];
+        [coder encodeBool: NS_EXTRA(NSView, self)->_wantsExtendedDynamicRangeOpenGLSurface
+                   forKey: @"NSViewWantsExtendedDynamicRangeOpenGLSurface"];
 
         // Auto Layout state, under the keys nibs use: a flag for views laid out by constraints,
         // the constraints that were set up in Interface Builder (the others are rebuilt by code),
@@ -651,6 +672,9 @@ static id viewOfLayoutItem(id item) {
                 decodeBoolForKey: @"NSViewWantsBestResolutionOpenGLSurface"];
         NS_EXTRA(NSView, self)->_wantsBestResolutionOpenGLSurfaceSet = YES;
     }
+    if ([keyed containsValueForKey: @"NSViewWantsExtendedDynamicRangeOpenGLSurface"])
+        NS_EXTRA(NSView, self)->_wantsExtendedDynamicRangeOpenGLSurface = [keyed
+                decodeBoolForKey: @"NSViewWantsExtendedDynamicRangeOpenGLSurface"];
 
     if ([keyed containsValueForKey: @"NSNextKeyView"])
         [self setNextKeyView: [keyed decodeObjectForKey: @"NSNextKeyView"]];
@@ -1209,6 +1233,22 @@ static void configureLayerMask(NSView *self) {
     [self->_layer setMask: [mask layer]];
 }
 
+// Gives the layer the shadow of the view, or none. The offset is used as it is in a flipped view too.
+// Observed on macOS 26.7.3, like when this is done (tier 2). Test: tests/appkit-view-shadow.m
+static void configureLayerShadow(NSView *self) {
+    NSShadow *shadow = NS_EXTRA(NSView, self)->_shadow;
+
+    [CATransaction begin];
+    [CATransaction setDisableActions: YES];
+    [self->_layer setShadowOpacity: shadow != nil ? 1 : 0];
+    if (shadow != nil) {
+        [self->_layer setShadowRadius: [shadow shadowBlurRadius]];
+        [self->_layer setShadowOffset: [shadow shadowOffset]];
+        [self->_layer setShadowColor: [[shadow shadowColor] CGColor]];
+    }
+    [CATransaction commit];
+}
+
 static inline void configureLayerGeometry(NSView *self) {
     CALayer *layer = self->_layer;
 
@@ -1550,22 +1590,23 @@ static inline void buildTransformsIfNeeded(NSView *self) {
 
     if (scale < 1)
         scale = 1;
-    rect = NSIntersectionRect(rect, [self bounds]);
     NSInteger width = (NSInteger) ceil(NSWidth(rect) * scale);
     NSInteger height = (NSInteger) ceil(NSHeight(rect) * scale);
 
     if (width <= 0 || height <= 0)
         return nil;
-    return [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes: NULL
-                                                    pixelsWide: width
-                                                    pixelsHigh: height
-                                                 bitsPerSample: 8
-                                               samplesPerPixel: 4
-                                                      hasAlpha: YES
-                                                      isPlanar: NO
-                                                colorSpaceName: NSDeviceRGBColorSpace
-                                                   bytesPerRow: 0
-                                                  bitsPerPixel: 0] autorelease];
+    NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes: NULL
+                                                                     pixelsWide: width
+                                                                     pixelsHigh: height
+                                                                  bitsPerSample: 8
+                                                                samplesPerPixel: 4
+                                                                       hasAlpha: YES
+                                                                       isPlanar: NO
+                                                                 colorSpaceName: NSDeviceRGBColorSpace
+                                                                    bytesPerRow: 0
+                                                                   bitsPerPixel: 0] autorelease];
+    [rep setSize: NSMakeSize(width / scale, height / scale)];
+    return rep;
 }
 
 // The view that a first responder stands for in focus ring drawing: the view itself, or the control that a field
@@ -1694,11 +1735,13 @@ static void drawViewTreeInContext(NSView *view, CGContextRef port, NSRect rect) 
 // Renders the view hierarchy with the view's own drawing methods. Layer
 // content, and anything that draws through the window's graphics context
 // instead of the current one, is not captured.
+// The lower left corner of the rectangle goes to that of the bitmap, a point of the view to a point of the bitmap's
+// size. The bitmap keeps what the view does not paint (macOS 26.7.3; appkit-bitmap-size-in-points.m).
 - (void) cacheDisplayInRect: (NSRect) rect
            toBitmapImageRep: (NSBitmapImageRep *) imageRep
 {
-    rect = NSIntersectionRect(rect, [self bounds]);
-    if (imageRep == nil || NSIsEmptyRect(rect))
+    NSRect visible = NSIntersectionRect(rect, [self bounds]);
+    if (imageRep == nil || NSIsEmptyRect(visible))
         return;
 
     NSGraphicsContext *bitmapContext = [NSGraphicsContext graphicsContextWithBitmapImageRep: imageRep];
@@ -1711,18 +1754,13 @@ static void drawViewTreeInContext(NSView *view, CGContextRef port, NSRect rect) 
     // them out before drawing into the bitmap.
     [self layoutSubtreeIfNeeded];
 
-    CGFloat scaleX = (CGFloat) [imageRep pixelsWide] / NSWidth(rect);
-    CGFloat scaleY = (CGFloat) [imageRep pixelsHigh] / NSHeight(rect);
-
     CGContextSaveGState(port);
-    CGContextClearRect(port, CGRectMake(0, 0, [imageRep pixelsWide], [imageRep pixelsHigh]));
-    CGContextScaleCTM(port, scaleX, scaleY);
     if ([self isFlipped]) {
         CGContextTranslateCTM(port, 0, NSHeight(rect));
         CGContextScaleCTM(port, 1, -1);
     }
     CGContextTranslateCTM(port, -rect.origin.x, -rect.origin.y);
-    drawViewTreeInContext(self, port, rect);
+    drawViewTreeInContext(self, port, visible);
     CGContextRestoreGState(port);
 }
 
@@ -3085,10 +3123,15 @@ static char inputContextKey;
 
     for (NSView *ancestor = _superview; ancestor != nil; ancestor = [ancestor superview]) {
         for (NSLayoutConstraint *constraint in [ancestor constraints]) {
-            NSView *first = viewOfLayoutItem([constraint firstItem]), *second = viewOfLayoutItem([constraint secondItem]);
-            if (([first isKindOfClass:[NSView class]] && [first isDescendantOf:self]) ||
-                ([second isKindOfClass:[NSView class]] && [second isDescendantOf:self]))
-                [constraint setActive:NO];
+            id items[4];
+            NSUInteger count = [constraint _getItems: items];
+            for (NSUInteger i = 0; i < count; i++) {
+                NSView *view = viewOfLayoutItem(items[i]);
+                if ([view isKindOfClass:[NSView class]] && [view isDescendantOf:self]) {
+                    [constraint setActive:NO];
+                    break;
+                }
+            }
         }
     }
 
@@ -3623,6 +3666,8 @@ static inline void clearOwnedBackingLayerDelegate(NSView *self) {
         [_layer setOpacity: NS_EXTRA(NSView, self)->_alphaValue];
         configureLayerGeometry(self);
         configureLayerMask(self);
+        if (NS_EXTRA(NSView, self)->_shadow != nil)
+            configureLayerShadow(self);
     }
 
     [self _addLayerToSuperlayer];
@@ -3813,9 +3858,13 @@ static inline void clearOwnedBackingLayerDelegate(NSView *self) {
 }
 
 - (void) setShadow: (NSShadow *) shadow {
+    // A shadow that was set on the layer itself stays when the view had none.
+    BOOL changes = shadow != nil || NS_EXTRA(NSView, self)->_shadow != nil;
     shadow = [shadow copy];
     [NS_EXTRA(NSView, self)->_shadow release];
     NS_EXTRA(NSView, self)->_shadow = shadow;
+    if (changes)
+        configureLayerShadow(self);
 }
 
 - (BOOL) needsDisplay {
@@ -5526,12 +5575,12 @@ static CGFloat backingScaleFactor(NSView *view) {
 
 // Tells the views a constraint names, other than the one that stores it, that they are named or no longer named.
 - (void) _noteItemsOfConstraint: (NSLayoutConstraint *) constraint {
-    id first = [constraint firstItem], second = [constraint secondItem];
+    id items[4];
+    NSUInteger count = [constraint _getItems: items];
 
-    if (first != self && [first isKindOfClass: [NSView class]])
-        [first _constraintNamingDidChange];
-    if (second != self && second != first && [second isKindOfClass: [NSView class]])
-        [second _constraintNamingDidChange];
+    for (NSUInteger i = 0; i < count; i++)
+        if (items[i] != self && [items[i] isKindOfClass: [NSView class]])
+            [items[i] _constraintNamingDidChange];
 }
 
 - (void) addConstraint: (NSLayoutConstraint *) constraint {
@@ -6253,8 +6302,8 @@ static id anchorForView(NSView *view, Class anchorClass, NSLayoutAttribute attri
 // The view whose layer masks this view's layer: the layer shows only where the mask view's layer has content. The mask
 // view is not a subview. A mask view that is in a view hierarchy is taken out of it first (its layer is the mask, so it
 // would lose its own place in the layer tree): macOS 26.7.3 accepts such a view the same way (the old superview no longer has
-// it among its subviews), and does not raise. The compositor does not apply layer masks yet (see CALayer.h), so the mask is
-// only handed to the layer. macOS also makes the view the mask view's superview and gives it the window; this does not.
+// it among its subviews), and does not raise. macOS also makes the view the mask view's superview and gives it the window;
+// this does not.
 // Test: appkit-view-frame-transform.
 - (NSView *) maskView {
     return NS_EXTRA(NSView, self)->_maskView;

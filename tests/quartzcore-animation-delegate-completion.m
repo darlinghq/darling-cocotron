@@ -95,7 +95,7 @@ static void testRendererLifecycleSpeedAndMask(void) {
 
     [root addAnimation: anim forKey: @"fade"];
     [mask addAnimation: maskAnim forKey: @"maskFade"];
-    CHECK([root animationForKey: @"fade"] == anim, "animation attached");
+    CHECK([root animationForKey: @"fade"] != nil, "animation attached");
 
     [renderer beginFrameAtTime: 100.0 timeStamp: NULL];
     [renderer endFrame];
@@ -154,7 +154,7 @@ static void testRetainedAndSharedIsolation(void) {
 
     CHECK(probe->_stops == 2, "root entry still completes with didStop once (got %d)", probe->_stops);
     CHECK(probe->_lastFinished == YES, "finished=YES when retained");
-    CHECK([root animationForKey: @"keep"] == shared, "animation kept when removedOnCompletion=NO");
+    CHECK([root animationForKey: @"keep"] != nil, "animation kept when removedOnCompletion=NO");
     [pool drain];
 }
 

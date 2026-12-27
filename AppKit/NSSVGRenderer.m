@@ -559,8 +559,8 @@ static void applySVGStateAttributes(_NSSVGState *state, NSDictionary *attrs) {
             _contextActive = YES;
 
             NSAffineTransform *xf = [NSAffineTransform transform];
-            [xf translateXBy: 0 yBy: pxH];
-            [xf scaleXBy: (CGFloat) pxW / vbW yBy: -(CGFloat) pxH / vbH];
+            [xf translateXBy: 0 yBy: _pointSize.height];
+            [xf scaleXBy: _pointSize.width / vbW yBy: -_pointSize.height / vbH];
             [xf translateXBy: -vbX yBy: -vbY];
             [xf concat];
             applySVGStateAttributes([_stateStack lastObject], attrs);

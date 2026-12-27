@@ -2,6 +2,7 @@
 #import <QuartzCore/LegacyIvarLayout.h>
 #import <QuartzCore/CAAction.h>
 #import <QuartzCore/CABase.h>
+#import <QuartzCore/CAFrameRateRange.h>
 #import <QuartzCore/CAMediaTiming.h>
 #import <CoreGraphics/CGPath.h>
 
@@ -43,6 +44,7 @@ CA_EXPORT NSString *const kCAAnimationRotateAutoReverse;
         float _speed;
         CFTimeInterval _timeOffset;
         NSMutableDictionary *_undefinedKeyValues;
+        CAFrameRateRange _preferredFrameRateRange;
     NS_EXTRA_IVARS_END(CAAnimation)
 }
 
@@ -55,6 +57,9 @@ CA_EXPORT NSString *const kCAAnimationRotateAutoReverse;
 @property(getter=isRemovedOnCompletion) BOOL removedOnCompletion;
 
 @property(retain) CAMediaTimingFunction *timingFunction;
+
+// A preference: animations are drawn at the rate the display is drawn at, whatever the range.
+@property CAFrameRateRange preferredFrameRateRange API_AVAILABLE(macos(12.0));
 
 @end
 

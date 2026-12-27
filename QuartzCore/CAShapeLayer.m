@@ -20,6 +20,7 @@
 #import <QuartzCore/CAShapeLayer.h>
 #import "CAKeyedCoding.h"
 #import "CALayerInternal.h"
+#import "CAPathSegments.h"
 
 NSString *const kCAFillRuleNonZero = @"non-zero";
 NSString *const kCAFillRuleEvenOdd = @"even-odd";
@@ -368,10 +369,10 @@ static CGFloat strokeWidthOf(CGFloat lineWidth) {
             CGContextFillPath(context);
     }
 
-    // Trimming to strokeStart/strokeEnd isn't implemented, but an empty range
-    // (e.g. the 0/0 start of a "draw the outline" animation) strokes nothing.
+    CGFloat start = MAX(NS_EXTRA(CAShapeLayer, self)->_strokeStart, 0);
+    CGFloat end = MIN(NS_EXTRA(CAShapeLayer, self)->_strokeEnd, 1);
     if (NS_EXTRA(CAShapeLayer, self)->_strokeColor != NULL && strokeWidthOf(NS_EXTRA(CAShapeLayer, self)->_lineWidth) > 0 &&
-        MIN(NS_EXTRA(CAShapeLayer, self)->_strokeEnd, 1) > MAX(NS_EXTRA(CAShapeLayer, self)->_strokeStart, 0)) {
+        end > start) {
         CGLineCap cap = kCGLineCapButt;
         if ([NS_EXTRA(CAShapeLayer, self)->_lineCap isEqualToString: kCALineCapRound])
             cap = kCGLineCapRound;
@@ -384,7 +385,14 @@ static CGFloat strokeWidthOf(CGFloat lineWidth) {
         else if ([NS_EXTRA(CAShapeLayer, self)->_lineJoin isEqualToString: kCALineJoinBevel])
             join = kCGLineJoinBevel;
 
-        CGContextAddPath(context, NS_EXTRA(CAShapeLayer, self)->_path);
+        if (start > 0 || end < 1) {
+            CGPathRef range = CAPathCreateRange(NS_EXTRA(CAShapeLayer, self)->_path, start, end);
+            if (range != NULL)
+                CGContextAddPath(context, range);
+            CGPathRelease(range);
+        } else {
+            CGContextAddPath(context, NS_EXTRA(CAShapeLayer, self)->_path);
+        }
         CGContextSetStrokeColorWithColor(context, NS_EXTRA(CAShapeLayer, self)->_strokeColor);
         CGContextSetLineWidth(context, strokeWidthOf(NS_EXTRA(CAShapeLayer, self)->_lineWidth));
         CGContextSetMiterLimit(context, NS_EXTRA(CAShapeLayer, self)->_miterLimit);

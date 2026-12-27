@@ -169,6 +169,7 @@ APPKIT_EXPORT NSDefinitionPresentationType const NSDefinitionPresentationTypeDic
         NSLayoutPriority _horizontalContentHuggingPriority;
         BOOL _wantsBestResolutionOpenGLSurface;
         BOOL _wantsBestResolutionOpenGLSurfaceSet;
+        BOOL _wantsExtendedDynamicRangeOpenGLSurface;
         NSLayoutPriority _verticalContentHuggingPriority;
         NSLayoutPriority _horizontalContentCompressionResistancePriority;
         NSLayoutPriority _verticalContentCompressionResistancePriority;
@@ -598,6 +599,9 @@ APPKIT_EXPORT NSDefinitionPresentationType const NSDefinitionPresentationTypeDic
 
 // Stored and archived; the X11 backend has no high-resolution surfaces.
 @property BOOL wantsBestResolutionOpenGLSurface;
+// Lets the OpenGL context of the view show components above 1.0, where the window backend can.
+// A change takes effect at the next -[NSOpenGLContext update].
+@property BOOL wantsExtendedDynamicRangeOpenGLSurface;
 
 - (void) showDefinitionForAttributedString: (nullable NSAttributedString *) string
                                    atPoint: (NSPoint) origin;

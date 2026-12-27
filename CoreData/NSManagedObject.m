@@ -302,7 +302,7 @@ struct _NSManagedObjectState {
 {
     if (entity == nil)
         [NSException raise: NSInvalidArgumentException
-                    format: @"An NSManagedObject of class '%@' must have a valid NSEntityDescription.", [self class]];
+                    format: @"No entity was given to initialize an object of class '%@'.", [self class]];
 
     NSManagedObjectID *objectID =
             [[[NSManagedObjectID alloc] initWithEntity: entity] autorelease];
@@ -859,7 +859,7 @@ static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *
                                          userInfo: nil]
                  forKey: NSUnderlyingErrorKey];
     [[NSException exceptionWithName: @"NSObjectInaccessibleException"
-                             reason: [NSString stringWithFormat: @"CoreData could not fulfill a fault for '%@'", _objectID]
+                             reason: [NSString stringWithFormat: @"No stored data is left to load the object '%@' from", _objectID]
                            userInfo: info] raise];
 }
 
@@ -1327,6 +1327,15 @@ static NSSet *relatedIDs(id value) {
         [self _use: propertyName];
 
     if ([property isKindOfClass: [NSAttributeDescription class]]) {
+        // macOS refuses another class here for every attribute type; only UUID is checked so far
+        if ([(NSAttributeDescription *) property attributeType] == NSUUIDAttributeType) {
+            if (value == [NSNull null])
+                value = nil;
+            if (value != nil && ![value isKindOfClass: [NSUUID class]])
+                [NSException raise: NSInvalidArgumentException
+                            format: @"the attribute %@ takes an NSUUID, not the %@ %@",
+                                    propertyName, [value class], value];
+        }
         [self willChangeValueForKey: propertyName];
         [self setPrimitiveValue: value forKey: propertyName];
         [self didChangeValueForKey: propertyName];
@@ -1475,7 +1484,7 @@ static NSSet *relatedIDs(id value) {
 - (NSManagedObjectID *) _IDOfRelated: (id) object by: (NSRelationshipDescription *) relationship {
     if (![object isKindOfClass: [NSManagedObject class]] || [object managedObjectContext] != _context)
         [NSException raise: NSInvalidArgumentException
-                    format: @"Illegal attempt to establish a relationship '%@' between objects in different contexts",
+                    format: @"Relationship '%@' only takes managed objects of its owner's context",
                             [relationship name]];
     if (![[object entity] _isKindOfEntity: [relationship destinationEntity]])
         [NSException raise: NSInvalidArgumentException

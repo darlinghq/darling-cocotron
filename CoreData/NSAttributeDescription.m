@@ -119,6 +119,8 @@ enum {
 }
 
 - (NSString *) attributeValueClassName {
+    if (_valueClassName == nil && _attributeType == NSUUIDAttributeType)
+        return @"NSUUID";
     return _valueClassName;
 }
 
