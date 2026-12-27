@@ -19,6 +19,7 @@
 
 #import "CADynamicProperties.h"
 #import "CALayerInternal.h"
+#import <objc/message.h>
 #import <objc/runtime.h>
 #include <stdlib.h>
 #include <string.h>
@@ -356,8 +357,45 @@ static BOOL hasOurSetter(Class class, CADynamicProperty *property) {
     return (property == nil || !hasOurSetter(self, property)) && [super automaticallyNotifiesObserversForKey: key];
 }
 
+- (void) setNilValueForKey: (NSString *) key {
+    CADynamicProperty *property = propertyNamed(object_getClass(self), key);
+
+    if (property != nil && !property->isObject)
+        [self setValue: zeroForType(property->type) forKey: key];
+    else
+        [super setNilValueForKey: key];
+}
+
 - (BOOL) _hasDynamicPropertyForKey: (NSString *) key {
     return propertyNamed(object_getClass(self), key) != nil;
+}
+
+- (const char *) _structTypeOfDynamicPropertyForKey: (NSString *) key {
+    CADynamicProperty *property = propertyNamed(object_getClass(self), key);
+
+    return property != nil && property->type[0] == '{' ? property->type : NULL;
+}
+
+- (BOOL) _getDynamicValue: (id *) value forKey: (NSString *) key {
+    CADynamicProperty *property = propertyNamed(object_getClass(self), key);
+
+    if (property == nil || property->type[0] != '^')
+        return NO;
+    *value = ((id(*)(id, SEL)) objc_msgSend)(self, property->getter);
+    return YES;
+}
+
+- (BOOL) _setDynamicValue: (id) value forKey: (NSString *) key {
+    CADynamicProperty *property = propertyNamed(object_getClass(self), key);
+
+    if (property == nil)
+        return NO;
+    if (property->setter == NULL) // read-only: macOS 26.7.3 ignores it
+        return YES;
+    if (property->type[0] != '^')
+        return NO;
+    ((void (*)(id, SEL, id)) objc_msgSend)(self, property->setter, value);
+    return YES;
 }
 
 @end

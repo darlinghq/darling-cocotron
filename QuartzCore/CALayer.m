@@ -2555,7 +2555,15 @@ static inline void updateHasAnimationsLocked(CALayer *self) {
     return [_CALayerValues(self, NO) objectForKey: key];
 }
 
+- (void) setValue: (id) value forKey: (NSString *) key {
+    if (![self _setDynamicValue: value forKey: key])
+        [super setValue: value forKey: key];
+}
+
 - valueForKey: (NSString *) key {
+    id dynamicValue;
+    if ([self _getDynamicValue: &dynamicValue forKey: key])
+        return dynamicValue;
     if ([key isEqualToString: @"bounds"])
         return [NSValue valueWithRect: NS_EXTRA(CALayer, self)->_bounds];
     if ([key isEqualToString: @"frame"])
@@ -2588,7 +2596,14 @@ typedef enum {
     CALayerStructTransform,
 } CALayerStructKind;
 
-static CALayerStructKind CALayerStructKindOfKey(NSString *key) {
+static CALayerStructKind CALayerStructKindOfKey(CALayer *layer, NSString *key) {
+    const char *type = [layer _structTypeOfDynamicPropertyForKey: key];
+    if (type != NULL)
+        return strstr(type, "Rect=") != NULL            ? CALayerStructRect
+               : strstr(type, "Point=") != NULL         ? CALayerStructPoint
+               : strstr(type, "Size=") != NULL          ? CALayerStructSize
+               : strstr(type, "CATransform3D=") != NULL ? CALayerStructTransform
+                                                        : CALayerStructNone;
     if ([key isEqualToString: @"bounds"] || [key isEqualToString: @"frame"] ||
         [key isEqualToString: @"contentsRect"])
         return CALayerStructRect;
@@ -2601,14 +2616,14 @@ static CALayerStructKind CALayerStructKindOfKey(NSString *key) {
     return CALayerStructNone;
 }
 
-static BOOL CALayerSplitKeyPath(NSString *path, NSString **head, NSString **tail) {
+static BOOL CALayerSplitKeyPath(CALayer *layer, NSString *path, NSString **head, NSString **tail) {
     NSRange dot = [path rangeOfString: @"."];
 
     if (dot.location == NSNotFound)
         return NO;
     *head = [path substringToIndex: dot.location];
     *tail = [path substringFromIndex: dot.location + 1];
-    return CALayerStructKindOfKey(*head) != CALayerStructNone;
+    return CALayerStructKindOfKey(layer, *head) != CALayerStructNone;
 }
 
 // A key path through an array property goes to the first element with the name that comes next, as in
@@ -2663,6 +2678,23 @@ static CGFloat *CALayerStructMember(CALayerStructKind kind, NSString *tail, CGRe
     return NULL;
 }
 
+static void CALayerGetStruct(NSValue *value, CALayerStructKind kind, CGRect *rect, CGPoint *point, CGSize *size) {
+    if (kind == CALayerStructRect)
+        *rect = NSRectToCGRect([value rectValue]);
+    else if (kind == CALayerStructPoint)
+        *point = NSPointToCGPoint([value pointValue]);
+    else
+        *size = NSSizeToCGSize([value sizeValue]);
+}
+
+static NSValue *CALayerStructValue(CALayerStructKind kind, CGRect *rect, CGPoint *point, CGSize *size) {
+    if (kind == CALayerStructRect)
+        return [NSValue valueWithRect: NSRectFromCGRect(*rect)];
+    if (kind == CALayerStructPoint)
+        return [NSValue valueWithPoint: NSPointFromCGPoint(*point)];
+    return [NSValue valueWithSize: NSSizeFromCGSize(*size)];
+}
+
 // The rotation or scale entries of a transform that a key path like
 // transform.rotation.z or transform.scale.x addresses.
 BOOL CALayerTransformComponent(NSString *tail, CATransform3D *t, CGFloat *value, BOOL set) {
@@ -2699,7 +2731,7 @@ BOOL CALayerTransformComponent(NSString *tail, CATransform3D *t, CGFloat *value,
 - valueForKeyPath: (NSString *) path {
     NSString *head, *tail;
 
-    if (!CALayerSplitKeyPath(path, &head, &tail)) {
+    if (!CALayerSplitKeyPath(self, path, &head, &tail)) {
         NSUInteger index;
         NSArray *array = CALayerSplitNamedElementPath(self, path, &index, &tail);
 
@@ -2711,11 +2743,13 @@ BOOL CALayerTransformComponent(NSString *tail, CATransform3D *t, CGFloat *value,
         return tail != nil ? [element valueForKeyPath: tail] : element;
     }
 
-    CALayerStructKind kind = CALayerStructKindOfKey(head);
+    CALayerStructKind kind = CALayerStructKindOfKey(self, head);
     CGFloat v;
 
     if (kind == CALayerStructTransform) {
-        CATransform3D t = [head isEqualToString: @"transform"] ? [self transform] : [self sublayerTransform];
+        CATransform3D t = [head isEqualToString: @"transform"]           ? [self transform]
+                          : [head isEqualToString: @"sublayerTransform"] ? [self sublayerTransform]
+                                                                         : [[self valueForKey: head] CATransform3DValue];
 
         if ([tail isEqualToString: @"translation"])
             return [NSValue valueWithSize: NSMakeSize(t.m41, t.m42)];
@@ -2734,6 +2768,8 @@ BOOL CALayerTransformComponent(NSString *tail, CATransform3D *t, CGFloat *value,
         point = [head isEqualToString: @"position"] ? [self position] : [self anchorPoint];
     else
         size = [self shadowOffset];
+    if ([self _hasDynamicPropertyForKey: head])
+        CALayerGetStruct([self valueForKey: head], kind, &rect, &point, &size);
 
     if (kind == CALayerStructRect && [tail isEqualToString: @"origin"])
         return [NSValue valueWithPoint: NSMakePoint(rect.origin.x, rect.origin.y)];
@@ -2750,7 +2786,7 @@ BOOL CALayerTransformComponent(NSString *tail, CATransform3D *t, CGFloat *value,
 - (void) setValue: (id) value forKeyPath: (NSString *) path {
     NSString *head, *tail;
 
-    if (!CALayerSplitKeyPath(path, &head, &tail)) {
+    if (!CALayerSplitKeyPath(self, path, &head, &tail)) {
         NSUInteger index;
         NSArray *array = CALayerSplitNamedElementPath(self, path, &index, &tail);
 
@@ -2767,11 +2803,14 @@ BOOL CALayerTransformComponent(NSString *tail, CATransform3D *t, CGFloat *value,
         return;
     }
 
-    CALayerStructKind kind = CALayerStructKindOfKey(head);
+    CALayerStructKind kind = CALayerStructKindOfKey(self, head);
 
     if (kind == CALayerStructTransform) {
         BOOL sublayer = [head isEqualToString: @"sublayerTransform"];
-        CATransform3D t = sublayer ? [self sublayerTransform] : [self transform];
+        BOOL own = sublayer || [head isEqualToString: @"transform"];
+        CATransform3D t = sublayer ? [self sublayerTransform]
+                          : own    ? [self transform]
+                                   : [[self valueForKey: head] CATransform3DValue];
         CGFloat v = [value doubleValue];
 
         if ([tail isEqualToString: @"translation"]) {
@@ -2783,7 +2822,9 @@ BOOL CALayerTransformComponent(NSString *tail, CATransform3D *t, CGFloat *value,
             [super setValue: value forKeyPath: path];
             return;
         }
-        if (sublayer)
+        if (!own)
+            [self setValue: [NSValue valueWithCATransform3D: t] forKey: head];
+        else if (sublayer)
             [self setSublayerTransform: t];
         else
             [self setTransform: t];
@@ -2801,6 +2842,9 @@ BOOL CALayerTransformComponent(NSString *tail, CATransform3D *t, CGFloat *value,
         point = isPosition ? [self position] : [self anchorPoint];
     else
         size = [self shadowOffset];
+    BOOL dynamic = [self _hasDynamicPropertyForKey: head];
+    if (dynamic)
+        CALayerGetStruct([self valueForKey: head], kind, &rect, &point, &size);
 
     if (kind == CALayerStructRect && [tail isEqualToString: @"origin"])
         { NSPoint o = [value pointValue]; rect.origin = CGPointMake(o.x, o.y); }
@@ -2816,7 +2860,9 @@ BOOL CALayerTransformComponent(NSString *tail, CATransform3D *t, CGFloat *value,
         *member = [value doubleValue];
     }
 
-    if ([head isEqualToString: @"bounds"])
+    if (dynamic)
+        [self setValue: CALayerStructValue(kind, &rect, &point, &size) forKey: head];
+    else if ([head isEqualToString: @"bounds"])
         [self setBounds: rect];
     else if ([head isEqualToString: @"frame"])
         [self setFrame: rect];
