@@ -52,3 +52,7 @@ present-retry-armed	CGSMacOSPresent.c	    if (retry->armed)\n        return CGS_
 present-retry-exhausted	CGSMacOSPresent.c	        retry->done = 0;\n        return CGS_RETRY_EXHAUSTED;	        return CGS_RETRY_EXHAUSTED;
 present-retry-success-reset	CGSMacOSPresent.c	    retry->armed = 0;\n    retry->done = 0;\n    return was_armed;	    retry->armed = 0;\n    return was_armed;
 present-retry-fired	CGSMacOSPresent.c	    retry->armed = 0;\n}\n\nint cgs_retry_succeeded	}\n\nint cgs_retry_succeeded
+host-loss-provider-gone	CGSMacOSHost.c	status == DH_E_DISCONNECTED || status == DH_E_PROVIDER_GONE;	status == DH_E_DISCONNECTED;
+host-connect-flags	CGSMacOSHost.c	host->api.connect(DH_API_VERSION, 0,	host->api.connect(DH_API_VERSION, DH_OFFSCREEN,
+host-load-present	CGSMacOSHost.c	        {"dh_present", offsetof(cgs_host_api, present)},\n	        {"dh_screen_info", offsetof(cgs_host_api, screen_info)},\n
+host-drain-stops	CGSMacOSHost.c	if (status != DH_OK || fn(&event, context))	if (status != DH_OK || 1)
