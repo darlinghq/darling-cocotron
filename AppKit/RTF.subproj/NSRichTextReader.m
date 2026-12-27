@@ -340,15 +340,10 @@ static inline void flushPreviousString(NSRichTextReader *self) {
     _currentFontInfo = nil;
 }
 
+// A component that the table does not give is 0.
 - (void) createColorInfo {
     [_currentColorInfo release];
-    _currentColorInfo = [[NSMutableDictionary
-            dictionaryWithObjectsAndKeys: [NSNumber numberWithFloat: 0.],
-                                          @"red",
-                                          [NSNumber numberWithFloat: 0.],
-                                          @"green",
-                                          [NSNumber numberWithFloat: 0.],
-                                          @"blue", nil] retain];
+    _currentColorInfo = [[NSMutableDictionary alloc] init];
 }
 
 - (void) flushColorInfo {
