@@ -122,10 +122,20 @@ const O2Point *O2PathPoints(O2PathRef self) {
 }
 
 O2Point O2PathGetCurrentPoint(O2PathRef self) {
-    // this is wrong w/ closepath last
-    return (self->_numberOfPoints == 0)
-                   ? O2PointZero
-                   : self->_points[self->_numberOfPoints - 1];
+    if (self->_numberOfPoints == 0)
+        return O2PointZero;
+    if (self->_elements[self->_numberOfElements - 1] != kO2PathElementCloseSubpath)
+        return self->_points[self->_numberOfPoints - 1];
+
+    // a closed subpath ends where it started
+    static const size_t pointCounts[] = {1, 1, 2, 3, 0};
+    size_t start = 0, next = 0;
+    for (size_t i = 0; i < self->_numberOfElements; i++) {
+        if (self->_elements[i] == kO2PathElementMoveToPoint)
+            start = next;
+        next += pointCounts[self->_elements[i]];
+    }
+    return self->_points[start];
 }
 
 BOOL O2PathEqualToPath(O2PathRef self, O2PathRef other) {
@@ -359,6 +369,10 @@ BOOL O2PathContainsPoint(O2PathRef self, const O2AffineTransform *xform,
     if (O2PathIsEmpty(self)) {
         return NO;
     }
+
+    // the transform takes the point to the space of the path
+    if (xform != NULL)
+        point = O2PointApplyAffineTransform(point, *xform);
 
     // Some quick test first
     if (O2RectContainsPoint(O2PathGetBoundingBox(self), point) == NO) {
