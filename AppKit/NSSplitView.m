@@ -1241,12 +1241,19 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
     return [self isVertical] ? NSMinX(rect) : NSMinY(rect);
 }
 
+// QUIRK: a divider that does not exist has the possible positions -1, and setting its position does nothing: the delegate
+// is not asked and no notification is posted. Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2).
+// Test: tests/appkit-split-view-missing-divider.m
+- (BOOL) _hasDividerAtIndex: (NSInteger) index {
+    return index >= 0 && index < (NSInteger) [[self _arrangedList] count] - 1;
+}
+
 // The divider can move until the subview before it is empty (minimum) or the
 // subview after it is, leaving only the divider (maximum), within the room the
 // two have between them (a collapsed one has none); a delegate may narrow that.
 - (CGFloat) minPossiblePositionOfDividerAtIndex: (int) index {
-    NSAssert(index >= 0 && index < (NSInteger) [[self _arrangedList] count] - 1,
-             @"divider index out of range");
+    if (![self _hasDividerAtIndex: index])
+        return -1;
 
     CGFloat start, length0, length1;
     [self _getRoomStart: &start length0: &length0 length1: &length1 aroundDividerAtIndex: index];
@@ -1268,8 +1275,8 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
 }
 
 - (CGFloat) maxPossiblePositionOfDividerAtIndex: (int) index {
-    NSAssert(index >= 0 && index < (NSInteger) [[self _arrangedList] count] - 1,
-             @"divider index out of range");
+    if (![self _hasDividerAtIndex: index])
+        return -1;
 
     CGFloat start, length0, length1;
     [self _getRoomStart: &start length0: &length0 length1: &length1 aroundDividerAtIndex: index];
@@ -1333,9 +1340,9 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
      ofDividerAtIndex: (int) index
      recordingLengths: (BOOL) recordLengths
 {
+    if (![self _hasDividerAtIndex: index])
+        return;
     [self setNeedsUpdateConstraints: YES];
-    NSAssert(index >= 0 && index < [[self _arrangedList] count] - 1,
-             @"divider index out of range");
 
     NSView *subview0 = [[self _arrangedList] objectAtIndex: index];
     NSView *subview1 = [[self _arrangedList] objectAtIndex: index + 1];
