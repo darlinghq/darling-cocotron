@@ -22,6 +22,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSFontTypeface.h>
 #import <AppKit/NSGraphicsContext.h>
 #import <CoreText/CoreText.h>
+#import <Onyx2D/O2Font.h>
 #import <Onyx2D/O2Font_freetype.h>
 
 @interface NSFontFamily ()
@@ -179,8 +180,10 @@ static NSUInteger listedGeneration = 0;
     NSArray *families = [self fontFamilies];
     int i, count = [families count];
 
+    // A family whose name starts with a period, such as the system font's, is not listed.
     for (i = 0; i < count; i++)
-        [result addObject: [[families objectAtIndex: i] name]];
+        if (![[[families objectAtIndex: i] name] hasPrefix: @"."])
+            [result addObject: [[families objectAtIndex: i] name]];
 
     [result sortUsingSelector: @selector(compare:)];
 
@@ -248,6 +251,12 @@ static NSUInteger listedGeneration = 0;
     for (NSString *familyName in initialFamilyNames) {
         [self addFontFamilyWithName: familyName]->_installed = YES;
     }
+    // The system font's family is in no list of names, but its faces are converted into each other like any other
+    // family's.
+    NSArray *systemFaces = O2FontCopyInstalledFaces(@".AppleSystemUIFont", nil, nil, nil);
+    if ([systemFaces count] > 0)
+        [self addFontFamilyWithName: @".AppleSystemUIFont"]->_installed = YES;
+    [systemFaces release];
 }
 
 + (NSFontFamily *) fontFamilyWithName: (NSString *) name {
@@ -324,6 +333,8 @@ static NSUInteger listedGeneration = 0;
 + (NSFontFamily *) fontFamilyWithTypefaceName: (NSString *) name {
     if (name == nil)
         return nil;
+
+    name = O2FontFaceNameOfName(name);
 
     NSArray *familyAndStyle = [self _familyAndStyleForFontName: name];
 
@@ -417,6 +428,7 @@ static NSUInteger listedGeneration = 0;
 }
 
 - (NSFontTypeface *) typefaceWithName: (NSString *) name {
+    name = O2FontFaceNameOfName(name);
     NSFontTypeface *typeface = [self _typefaceWithExactName: name];
 
     if (typeface != nil)

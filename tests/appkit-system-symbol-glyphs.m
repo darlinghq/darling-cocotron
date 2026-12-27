@@ -134,6 +134,27 @@ int main(void) {
         CHECK(clearAt(stack, 16, 10) && clearAround(stack, 3, 3) && clearAround(stack, 28, 3));
     }
 
+    for (NSString *name in @[ @"list.triangle", @"person.crop.circle" ])
+        CHECK([[NSImage imageWithSystemSymbolName: name accessibilityDescription: nil] isTemplate]);
+
+    // Three lines, each with a triangle before it.
+    NSBitmapImageRep *list = render(@"list.triangle");
+    CHECK(list != nil);
+    if (list != nil) {
+        for (int y = 7; y <= 25; y += 9)
+            CHECK(inkAround(list, 5, y) && inkAround(list, 22, y) && clearAt(list, 10, y));
+        CHECK(clearAt(list, 5, 11) && clearAround(list, 22, 11) && clearAt(list, 5, 20) && clearAround(list, 22, 21));
+    }
+
+    // A head and shoulders in a circle, with room between them.
+    NSBitmapImageRep *person = render(@"person.crop.circle");
+    CHECK(person != nil);
+    if (person != nil) {
+        CHECK(inkAround(person, 16, 4) && inkAround(person, 4, 16) && inkAround(person, 28, 16) && inkAround(person, 16, 28));
+        CHECK(!clearAt(person, 16, 13) && !clearAt(person, 16, 24) && clearAt(person, 16, 18));
+        CHECK(clearAround(person, 8, 11) && clearAround(person, 24, 11) && clearAround(person, 3, 3) && clearAround(person, 28, 28));
+    }
+
     // terminal and apple.terminal are drawn with Adwaita's utilities-terminal-symbolic, which fills the bitmap: a frame
     // with a prompt chevron and a cursor bar inside.
     NSBitmapImageRep *terminal = render(@"terminal");

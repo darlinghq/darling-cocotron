@@ -61,14 +61,25 @@ typedef struct O2FreeTypeGlyphCache O2FreeTypeGlyphCache;
     NSMutableDictionary *_colorGlyphs;
     // Of _face, which frees it: the size that colour bitmaps are selected in.
     FT_Size _colorSize;
+    // A face of the bundled system font: its PostScript name, nil for any other font.
+    NSString *_systemFaceName;
+    double _opticalSize;
+    BOOL _explicitOpticalSize;
+    BOOL _tabularDigits;
 }
 
 - (instancetype) initWithFace: (FT_Face) face;
+- (void) useSystemLineMetrics;
 - (instancetype) initWithDataProvider: (O2DataProviderRef) provider;
 - (instancetype) initWithDataProvider: (O2DataProviderRef) provider
                             faceIndex: (int) faceIndex;
 
 - (FT_Face) face;
+/* The glyph of a character, the tabular figure for a digit where the font asks for digits of one width. */
+- (FT_UInt) glyphForCodePoint: (FT_ULong) code;
+/* An owned font of the bundled system font with the optical size of this point size, or nil when this font is not of
+ * it, has that optical size already or was given one explicitly. */
+- (O2Font_freetype *) copyForPointSize: (CGFloat) size;
 /* The glyph of each UTF-16 code unit (a character of the Basic Multilingual Plane): 0 when the font has none. */
 - (void) getGlyphs: (O2Glyph *) glyphs forCodePoints: (uint16_t *) codes length: (NSInteger) length;
 - (BOOL) hasKerning;

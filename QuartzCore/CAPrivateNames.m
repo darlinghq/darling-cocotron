@@ -63,3 +63,17 @@ __attribute__((visibility("default"))) CALayer *CALayerGetSuperlayer(CALayer *la
 __attribute__((visibility("default"))) id CALayerGetDelegate(CALayer *layer) {
     return [layer delegate];
 }
+
+// Private, imported by Journal: the sizes of the four corners. Observed on macOS 26.7.3: only equal numbers count as
+// equal, without a tolerance, and NaN never does. Test: tests/quartzcore-corner-radii-equal.m
+typedef struct {
+    CGSize corners[4];
+} CACornerRadii;
+
+__attribute__((visibility("default"))) BOOL CACornerRadiiEqualToRadii(CACornerRadii a, CACornerRadii b) {
+    for (int i = 0; i < 4; i++) {
+        if (!CGSizeEqualToSize(a.corners[i], b.corners[i]))
+            return NO;
+    }
+    return YES;
+}

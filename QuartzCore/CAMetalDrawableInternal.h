@@ -92,8 +92,8 @@ public:
 	void uploadToGL(GLuint texture);
 
 	// Blocks until all GPU work submitted so far that uses this texture has completed.
-	// Returns false if the wait failed.
-	bool waitForRendering();
+	// Returns false if the wait failed or took longer than the timeout (nanoseconds).
+	bool waitForRendering(uint64_t timeout = UINT64_MAX);
 
 	virtual VkImageView imageView() override;
 	virtual VkImage image() override;
