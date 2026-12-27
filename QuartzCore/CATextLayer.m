@@ -17,6 +17,7 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#import "CARetire.h"
 #import <QuartzCore/CATextLayer.h>
 #import <CoreText/CTFont.h>
 #import "CAKeyedCoding.h"
@@ -39,9 +40,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
         return;
     if (value)
         CGColorRetain(value);
-    if (*slot)
-        CGColorRelease(*slot);
-    *slot = value;
+    CAReplaceCFObject((const void **) slot, value);
 }
 
 // -fontName of an NSFont, declared here to avoid importing AppKit.
@@ -272,8 +271,7 @@ static BOOL drawTruncatedLine(CGContextRef context, CTFontRef font,
 
 - (void) setString: (id) string {
     string = [string copy];
-    [NS_EXTRA(CATextLayer, self)->_string release];
-    NS_EXTRA(CATextLayer, self)->_string = string;
+    CAReplaceObject((id *) &NS_EXTRA(CATextLayer, self)->_string, string);
     [self setNeedsDisplay];
 }
 
@@ -284,9 +282,7 @@ static BOOL drawTruncatedLine(CGContextRef context, CTFontRef font,
 - (void) setFont: (CFTypeRef) font {
     if (font)
         CFRetain(font);
-    if (NS_EXTRA(CATextLayer, self)->_font)
-        CFRelease(NS_EXTRA(CATextLayer, self)->_font);
-    NS_EXTRA(CATextLayer, self)->_font = font;
+    CAReplaceCFObject((const void **) &NS_EXTRA(CATextLayer, self)->_font, font);
     [self setNeedsDisplay];
 }
 
@@ -323,8 +319,7 @@ static BOOL drawTruncatedLine(CGContextRef context, CTFontRef font,
 
 - (void) setAlignmentMode: (NSString *) mode {
     mode = [mode copy];
-    [NS_EXTRA(CATextLayer, self)->_alignmentMode release];
-    NS_EXTRA(CATextLayer, self)->_alignmentMode = mode;
+    CAReplaceObject((id *) &NS_EXTRA(CATextLayer, self)->_alignmentMode, mode);
     [self setNeedsDisplay];
 }
 
@@ -334,8 +329,7 @@ static BOOL drawTruncatedLine(CGContextRef context, CTFontRef font,
 
 - (void) setTruncationMode: (NSString *) mode {
     mode = [mode copy];
-    [NS_EXTRA(CATextLayer, self)->_truncationMode release];
-    NS_EXTRA(CATextLayer, self)->_truncationMode = mode;
+    CAReplaceObject((id *) &NS_EXTRA(CATextLayer, self)->_truncationMode, mode);
     [self setNeedsDisplay];
 }
 
@@ -392,15 +386,22 @@ static BOOL drawTruncatedLine(CGContextRef context, CTFontRef font,
 - (void) drawInContext: (CGContextRef) context {
     [super drawInContext: context];
 
+    // Read once: another thread may set these while we draw.
+    id string = NS_EXTRA(CATextLayer, self)->_string;
+    CFTypeRef layerFont = NS_EXTRA(CATextLayer, self)->_font;
+    CGColorRef foregroundColor = NS_EXTRA(CATextLayer, self)->_foregroundColor;
+    NSString *alignmentMode = NS_EXTRA(CATextLayer, self)->_alignmentMode;
+    NSString *truncationMode = NS_EXTRA(CATextLayer, self)->_truncationMode;
+
     NSString *text = nil;
-    if ([NS_EXTRA(CATextLayer, self)->_string isKindOfClass: [NSAttributedString class]])
-        text = [NS_EXTRA(CATextLayer, self)->_string string];
-    else if ([NS_EXTRA(CATextLayer, self)->_string isKindOfClass: [NSString class]])
-        text = NS_EXTRA(CATextLayer, self)->_string;
-    if ([text length] == 0 || NS_EXTRA(CATextLayer, self)->_fontSize <= 0 || NS_EXTRA(CATextLayer, self)->_foregroundColor == NULL)
+    if ([string isKindOfClass: [NSAttributedString class]])
+        text = [string string];
+    else if ([string isKindOfClass: [NSString class]])
+        text = string;
+    if ([text length] == 0 || NS_EXTRA(CATextLayer, self)->_fontSize <= 0 || foregroundColor == NULL)
         return;
 
-    CGFontRef graphicsFont = createGraphicsFont(NS_EXTRA(CATextLayer, self)->_font);
+    CGFontRef graphicsFont = createGraphicsFont(layerFont);
     if (graphicsFont == NULL)
         return;
     CTFontRef font =
@@ -416,7 +417,7 @@ static BOOL drawTruncatedLine(CGContextRef context, CTFontRef font,
     CGFloat lineHeight = ceil(ascent + descent + CTFontGetLeading(font));
 
     CGContextSaveGState(context);
-    CGContextSetFillColorWithColor(context, NS_EXTRA(CATextLayer, self)->_foregroundColor);
+    CGContextSetFillColorWithColor(context, foregroundColor);
     CGContextSetFont(context, graphicsFont);
     CGContextSetFontSize(context, NS_EXTRA(CATextLayer, self)->_fontSize);
     CGContextSetTextMatrix(context, CGAffineTransformIdentity);
@@ -435,9 +436,9 @@ static BOOL drawTruncatedLine(CGContextRef context, CTFontRef font,
         // A line too wide for an unwrapped layer is cut per truncationMode.
         CTLineTruncationType truncation;
         if (!NS_EXTRA(CATextLayer, self)->_wrapped && width > bounds.size.width &&
-            truncationTypeForMode(NS_EXTRA(CATextLayer, self)->_truncationMode, &truncation) &&
+            truncationTypeForMode(truncationMode, &truncation) &&
             drawTruncatedLine(context, font, line, truncation,
-                              NS_EXTRA(CATextLayer, self)->_alignmentMode, bounds, baseline)) {
+                              alignmentMode, bounds, baseline)) {
             free(glyphs);
             free(advances);
             baseline -= lineHeight;
@@ -445,9 +446,9 @@ static BOOL drawTruncatedLine(CGContextRef context, CTFontRef font,
         }
 
         CGFloat x = CGRectGetMinX(bounds);
-        if ([NS_EXTRA(CATextLayer, self)->_alignmentMode isEqualToString: kCAAlignmentRight])
+        if ([alignmentMode isEqualToString: kCAAlignmentRight])
             x = CGRectGetMaxX(bounds) - width;
-        else if ([NS_EXTRA(CATextLayer, self)->_alignmentMode isEqualToString: kCAAlignmentCenter])
+        else if ([alignmentMode isEqualToString: kCAAlignmentCenter])
             x = CGRectGetMinX(bounds) + (bounds.size.width - width) / 2;
 
         if ([line length] > 0) {
