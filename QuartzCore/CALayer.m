@@ -11,6 +11,7 @@
 #import <QuartzCore/CATransaction.h>
 #import <IOSurface/IOSurface.h>
 #import <Onyx2D/O2Image.h>
+#import "CADynamicProperties.h"
 #import "CAKeyedCoding.h"
 #import <QuartzCore/CATransactionPrivate.h>
 #import "CALayerInternal.h"
@@ -2933,6 +2934,9 @@ static void makeLayerDefaults(void) {
     // behaves the same.
     // Test: quartzcore-implicit-actions (standalone and window-hosted cases).
     if (NS_EXTRA(CALayer, self)->_context == nil)
+        return nil;
+    // Nor does a dynamic property of a subclass have one (observed on macOS 26.7.3).
+    if ([self _hasDynamicPropertyForKey: key])
         return nil;
 
     CABasicAnimation *basic = [CABasicAnimation animationWithKeyPath: key];

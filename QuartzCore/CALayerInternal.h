@@ -52,6 +52,8 @@ CGRect CALayerContentsRectForGravity(NSString *gravity, CGRect rect, CGSize size
 - (void) _setContext: (CALayerContext *) context;
 // Asks the layer's context for a frame; safe to call from any thread.
 - (void) _startContextTimer;
+// Asks for the action of a property that is about to change, and runs it.
+- (void) _requestImplicitActionForKey: (NSString *) key;
 - (NSNumber *) _textureId;
 - (void) _setTextureId: (NSNumber *) value;
 // The contents object last uploaded to the layer's texture.
