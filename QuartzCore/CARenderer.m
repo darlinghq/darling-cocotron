@@ -284,6 +284,7 @@ static BOOL shadowLayerStateMatches(CALayer *layer, NSData *state) {
 - (void) _setSpareShadowTexture: (GLuint) texture width: (GLint) width height: (GLint) height {
     [self _deleteShadowTexture: NS_EXTRA(CARenderer, self)->_shadowSpare];
     NS_EXTRA(CARenderer, self)->_shadowSpare = texture;
+    NS_EXTRA(CARenderer, self)->_shadowScratchFrame = NS_EXTRA(CARenderer, self)->_shadowCacheFrame;
     NS_EXTRA(CARenderer, self)->_shadowSpareSize[0] = width;
     NS_EXTRA(CARenderer, self)->_shadowSpareSize[1] = height;
 }
@@ -4144,6 +4145,7 @@ static BOOL texImage2DShadowPath(CGPathRef path, CGPoint boundsOrigin, const CAR
             glGenFramebuffers(1, &NS_EXTRA(CARenderer, self)->_shadowFramebuffer);
         framebuffer = NS_EXTRA(CARenderer, self)->_shadowFramebuffer;
         NS_EXTRA(CARenderer, self)->_makingShadow = YES;
+        NS_EXTRA(CARenderer, self)->_shadowScratchFrame = NS_EXTRA(CARenderer, self)->_shadowCacheFrame;
     }
     glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
     configureBackdropTexture(texture);
@@ -4567,6 +4569,12 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
         if (NS_EXTRA(CARenderer, self)->_shadowCacheFrame - entry->_lastFrame >
             (entry->_shape != nil ? kShadowShapeUnusedFrames : kShadowCacheUnusedFrames))
             [self _removeShadowCacheEntryAtIndex: i - 1];
+    }
+    // What making shadows reuses goes too once none has been made for as long.
+    if (NS_EXTRA(CARenderer, self)->_shadowCacheFrame - NS_EXTRA(CARenderer, self)->_shadowScratchFrame >
+        kShadowCacheUnusedFrames) {
+        [self _deleteShadowScratch];
+        [self _releaseShadowCacheContextIfUnused];
     }
 
     glLoadIdentity();

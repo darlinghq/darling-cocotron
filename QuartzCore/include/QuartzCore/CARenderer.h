@@ -38,6 +38,7 @@ CA_EXPORT NSString *const kCARendererClearsDestination;
         unsigned int _shadowSpare;
         int _shadowSpareSize[2];
         BOOL _makingShadow;
+        uint64_t _shadowScratchFrame;
     NS_EXTRA_IVARS_END(CARenderer)
 }
 

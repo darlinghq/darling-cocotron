@@ -72,6 +72,54 @@ static void compare(Scene a, Scene b, const char *name, double radius, int step)
     }
 }
 
+static int liveTextures(void) {
+    int count = 0;
+    for (GLuint name = 1; name < 4096; name++)
+        count += glIsTexture(name) == GL_TRUE;
+    return count;
+}
+
+static void expectTextures(int most, const char *what) {
+    int count = liveTextures();
+    if (count > most) {
+        printf("FAIL %s: %d textures, at most %d expected\n", what, count, most);
+        failures++;
+    }
+}
+
+// What the renderer keeps for shadows stays small while they change and goes when they do.
+static void checkTexturesKept(void) {
+    const int before = liveTextures();
+    @autoreleasepool {
+        Scene own = makeScene(YES), plain = makeScene(NO);
+        for (int i = 0; i < 100; i++) {
+            [own.layer setBounds: CGRectMake(0, 0, 60 + i, 50)];
+            [own.layer setShadowRadius: 3 + i % 17];
+            draw(own, shared);
+        }
+        // one for each of the two layers, and three that making them reuses
+        expectTextures(before + 5, "a shadow changing every frame");
+        for (int i = 0; i < 100; i++) {
+            [plain.layer setBounds: CGRectMake(0, 0, 50, 40)];
+            [plain.layer setShadowRadius: 1 + i * 0.25];
+            draw(plain, shared);
+        }
+        // shared textures stay a few frames
+        expectTextures(before + 5 + 10, "a shared shadow changing every frame");
+        for (Scene *scene = &own; scene != NULL; scene = scene == &own ? &plain : NULL) {
+            [scene->layer setShadowOpacity: 0];
+            [scene->twin removeFromSuperlayer];
+            for (int i = 0; i < 70; i++)
+                draw(*scene, shared);
+        }
+        expectTextures(before, "no shadow left");
+        [own.layer setShadowOpacity: 1];
+        draw(own, shared);
+        [own.renderer setLayer: nil];
+        expectTextures(before, "the layer tree taken away");
+    }
+}
+
 int main(void) {
     @autoreleasepool {
         CGLPixelFormatAttribute attributes[] = {0};
@@ -94,6 +142,8 @@ int main(void) {
         glOrtho(0, SIZE, 0, SIZE, -1, 1);
         glMatrixMode(GL_MODELVIEW);
         [CATransaction setDisableActions: YES];
+
+        checkTexturesKept();
 
         const double radii[] = {0, 0.5, 3, 5, 8, 10, 20, 40};
         const CGSize sizes[] = {{60, 40}, {220, 200}, {211.3, 187.7}, {230, 36}, {33, 215}, {180, 180}};
