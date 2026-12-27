@@ -93,6 +93,7 @@ NSString *const NSOutlineViewShowHideButtonKey =
 @interface NSTableView (NSOutlineViewBindings)
 - (void) _setSelectedRowIndexes: (NSIndexSet *) value;
 - (void) _setSelectedRowIndexes: (NSIndexSet *) value announce: (BOOL) announce;
+- (void) _setLastSelectedRow: (NSInteger) row;
 - (void) _establishBindingsWithDestinationIfUnbound: (id) destination;
 - (void) _boundValuesChanged;
 @end
@@ -575,6 +576,7 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
     // Expanding only adds rows, so every selected item keeps a row; the selection follows the items to their new rows.
     NSIndexSet *selectedRows = [self selectedRowIndexes];
     NSArray *selectedItems = [selectedRows count] > 0 ? [self _itemsAtRows: selectedRows] : nil;
+    id lastItem = [selectedRows count] > 0 ? [self itemAtRow: [self selectedRow]] : nil;
 
     if ([self _delayResizeButExpandItem: item expandChildren: expandChildren]) {
         NS_EXTRA(NSOutlineView, self)->_itemsExpandedOrCollapsed = YES;
@@ -588,6 +590,7 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
                 if (row >= 0)
                     [rows addIndex: row];
             }
+            [self _setLastSelectedRow: [self rowForItem: lastItem]];
             if (![rows isEqualToIndexSet: selectedRows])
                 [self _setSelectedRowIndexes: rows announce: NO]; // the same items: no change to post (macOS 26.7.3, 10.14.4)
         }
@@ -642,6 +645,7 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
                 lastRow++;
         NSMutableIndexSet *selection = itemRow >= 0 ? [self _selectionAfterCollapsingRow: itemRow subtreeEnd: lastRow] : nil;
         NSIndexSet *previousSelection = [self selectedRowIndexes];
+        NSInteger lastSelectedRow = [self selectedRow];
         BOOL announceSelectionChange = selection != nil && [selection count] < [previousSelection count];
         if (selection != nil && [selection count] == 0 && ![self allowsEmptySelection] && [previousSelection count] > 0 && itemRow >= 0)
             [selection addIndex: (NSUInteger) itemRow];
@@ -653,8 +657,15 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
         // Set before the row count is noted: that announces nothing more, as no index is out of range any more. A change
         // is announced only when selected rows went away; rows that only moved keep the same items selected (macOS 26.7.3
         // and Mac OS X 10.14.4 post no selection change then).
-        if (selection != nil && ![selection isEqualToIndexSet: previousSelection])
+        if (selection != nil && ![selection isEqualToIndexSet: previousSelection]) {
+            if (lastSelectedRow > lastRow)
+                [self _setLastSelectedRow: lastSelectedRow - (lastRow - itemRow)];
+            else if (lastSelectedRow > itemRow)
+                // QUIRK: the row is gone, and the first selected row is the last selected one. Not documented. Evidence: black-box
+                // observation on macOS 26.7.3 (tier 2). Test: tests/appkit-table-selected-row.m
+                [self _setLastSelectedRow: [selection count] > 0 ? (NSInteger) [selection firstIndex] : -1];
             [self _setSelectedRowIndexes: selection announce: announceSelectionChange];
+        }
         NS_EXTRA(NSOutlineView, self)->_itemsExpandedOrCollapsed = YES;
         [self noteNumberOfRowsChanged];
 
