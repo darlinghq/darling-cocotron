@@ -103,6 +103,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         return nil;
     }
 
+    // One unit is a point of the bitmap's size, not a pixel (macOS 26.7.3; appkit-bitmap-size-in-points.m).
+    NSSize size = [imageRep size];
+    if (size.width > 0 && size.height > 0)
+        CGContextScaleCTM(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort,
+                          [imageRep pixelsWide] / size.width, [imageRep pixelsHigh] / size.height);
+
     NS_EXTRA(NSGraphicsContext, self)->_focusStack = [NSMutableArray new];
     NS_EXTRA(NSGraphicsContext, self)->_isDrawingToScreen = YES;
     NS_EXTRA(NSGraphicsContext, self)->_isFlipped = NO;
