@@ -34,6 +34,7 @@
 // Where the window system lets the screen be read (see CGDirectDisplay.m), a stream reads it at its frame
 // interval. Elsewhere its frames come from a ScreenCast portal through PipeWire.
 extern CGImageRef CGSCopyFilteredScreenImage(CGRect rect, bool showsCursor, CFDictionaryRef filter, bool again);
+extern CGRect CGSDesktopRect(CGRect rect);
 
 const CFStringRef _kCGSDisplayStreamWindow = CFSTR("_kCGSDisplayStreamWindow");
 const CFStringRef _kCGSDisplayStreamExcludedProcesses = CFSTR("_kCGSDisplayStreamExcludedProcesses");
@@ -592,6 +593,7 @@ static IOSurfaceRef createSurface(size_t width, size_t height, uint32_t pixelFor
         struct darling_screen_capture_callbacks callbacks;
         int result;
         if (CGRectIsEmpty(bounds)) return kCGErrorIllegalArgument;
+        bounds = CGSDesktopRect(bounds);
         memset(&callbacks, 0, sizeof(callbacks));
         callbacks.frame = receivePipeWireFrame;
         callbacks.error = receivePipeWireError;

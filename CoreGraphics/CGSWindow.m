@@ -829,6 +829,7 @@ static void darlingCGWindowCaptureError(int error, void *userData)
 #endif
 
 extern CGImageRef CGSCopyScreenImage(CGRect rect, bool showsCursor);
+extern CGRect CGSDesktopRect(CGRect rect);
 
 // The screen under `bounds` as 32 bit little endian premultiplied ARGB, width x height pixels, NULL when
 // the screen cannot be read. The caller frees it.
@@ -868,6 +869,7 @@ static uint8_t *darlingCopyScreenPixels(CGRect bounds, uint32_t width, uint32_t 
     state.stride = stride;
     state.bytes = NULL;
 
+    bounds = CGSDesktopRect(bounds);
     if (darling_screen_capture_open((int32_t) bounds.origin.x, (int32_t) bounds.origin.y,
             width, height, 0, darling_screen_capture_supports_hdr() ? 1 : 0,
             &callbacks, &state, &stream) == 0) {
