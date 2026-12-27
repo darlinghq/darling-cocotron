@@ -3441,13 +3441,14 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     // panel that has the keyboard while another application stays active.
     if (nonactivating || [NSApp _mayTakeInputFocus])
         [[self _platformWindow] makeKey];
-    [self _establishFirstResponder];
+    [self _establishFirstResponderOnce];
     // Such a panel is key when this returns; the window system reports the focus later.
     if (nonactivating && [self isVisible] && ![self isKeyWindow] && [self canBecomeKeyWindow])
         [self _takeKeyStatus];
 }
 
-- (void) _establishFirstResponder {
+// The first time the window is made key, the view it starts with gets the focus.
+- (void) _establishFirstResponderOnce {
     if (NS_EXTRA(NSWindow, self)->_hasBeenOnScreen) {
         return;
     }
