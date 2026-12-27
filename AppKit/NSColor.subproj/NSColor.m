@@ -798,7 +798,7 @@ static NSColor *dynamicColor(NSColorName name, NSColor *(*function)(NSAppearance
 // The accent the user chose, from -1 to 6. Any other number stands for the default, as on macOS 26.7.3, where the old
 // Graphite setting (AppleAquaColorVariant 6) counts when there is no AppleAccentColor.
 // Test: tests/appkit-default-accent-color.m
-static NSInteger accentCodeFromDefaults(void) {
+NSInteger _NSAccentCodeFromDefaults(void) {
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     id accent = [defaults objectForKey: @"AppleAccentColor"];
     if (accent != nil)
@@ -807,12 +807,12 @@ static NSInteger accentCodeFromDefaults(void) {
 }
 
 static NSColor *accentColorFromDefaults(NSAppearance *appearance, id unused) {
-    return [NSColor _accentColorForCode: accentCodeFromDefaults() dark: isDarkAppearance(appearance)];
+    return [NSColor _accentColorForCode: _NSAccentCodeFromDefaults() dark: isDarkAppearance(appearance)];
 }
 
 // Private, imported by Freeform. Blue chosen by the user is not the default.
 BOOL NSColorControlAccentIsDefaultColor(void) {
-    NSInteger code = accentCodeFromDefaults();
+    NSInteger code = _NSAccentCodeFromDefaults();
     return code < -1 || code > 6;
 }
 
@@ -849,7 +849,7 @@ static const AccentSelectionColors *accentSelectionTable(void) {
 
 // The row the AppleAccentColor setting selects (keyboard focus indicator).
 static const AccentSelectionColors *accentSelectionColors(void) {
-    NSInteger code = accentCodeFromDefaults();
+    NSInteger code = _NSAccentCodeFromDefaults();
     if (code < -1 || code > 6)
         code = 4;
     return &accentSelectionTable()[code + 1];
