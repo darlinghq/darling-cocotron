@@ -5254,6 +5254,11 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 }
 
 - (void) performClose: (id) sender {
+    // Documented: without a close button, the window only beeps.
+    if (!([self styleMask] & NSWindowStyleMaskClosable)) {
+        NSBeep();
+        return;
+    }
     [self _askToCloseByUser];
 }
 
