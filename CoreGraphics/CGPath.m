@@ -86,8 +86,12 @@ bool CGPathIsRect(CGPathRef self, CGRect *rect) {
     bool verticalFirst = p[0].x == p[1].x && p[1].y == p[2].y && p[2].x == p[3].x && p[3].y == p[0].y;
     if (!horizontalFirst && !verticalFirst)
         return false;
-    if (rect != NULL)
-        *rect = CGRectMake(MIN(p[0].x, p[2].x), MIN(p[0].y, p[2].y), fabs(p[2].x - p[0].x), fabs(p[2].y - p[0].y));
+    if (rect != NULL) {
+        // equal edges can be infinite (CGRectNull), and their difference is not a number
+        CGFloat width = p[0].x == p[2].x ? 0 : fabs(p[2].x - p[0].x);
+        CGFloat height = p[0].y == p[2].y ? 0 : fabs(p[2].y - p[0].y);
+        *rect = CGRectMake(MIN(p[0].x, p[2].x), MIN(p[0].y, p[2].y), width, height);
+    }
     return true;
 }
 

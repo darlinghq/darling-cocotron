@@ -2,7 +2,9 @@
 // Which paths CGPathIsRect() takes for a rectangle, and the rectangle that it reports. Observed on macOS 26.7.3.
 // Usage: coregraphics-path-is-rect
 #include <CoreGraphics/CoreGraphics.h>
+#include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 static int failures;
 
@@ -18,8 +20,10 @@ static CGPathRef make(const char *text) {
             CGPathCloseSubpath(path);
             continue;
         }
-        if (sscanf(text, "%lf,%lf%n", &x, &y, &used) != 2)
-            break;
+        if (sscanf(text, "%lf,%lf%n", &x, &y, &used) != 2) {
+            printf("FAIL cannot read %s\n", text);
+            exit(1);
+        }
         text += used;
         if (kind == 'M')
             CGPathMoveToPoint(path, NULL, x, y);
@@ -48,7 +52,7 @@ int main(void) {
     static const char *yes[] = {
         "M1,2 L11,2 L11,22 L1,22 Z",      "M1,2 L1,22 L11,22 L11,2 Z", "M11,22 L1,22 L1,2 L11,2 Z",
         "M11,2 L1,2 L1,22 L11,22 Z",      "M1,22 L11,22 L11,2 L1,2 Z", "M1,2 L11,2 L11,22 L1,22 L1,2 Z",
-        "M5,5 M1,2 L11,2 L11,22 L1,22 Z",
+        "M5,5 M1,2 L11,2 L11,22 L1,22 Z", "M1,2 L11,2 L11,22 L1,22 Z Z",
     };
     static const char *no[] = {
         "M1,2 L11,2 L11,22 L1,22",           "M1,2 L11,2 L11,22 L1,22 L1,2",
@@ -66,6 +70,9 @@ int main(void) {
     expect(CGPathCreateWithRect(frame, NULL), true, frame, "CGPathCreateWithRect");
     expect(CGPathCreateWithRect(CGRectMake(11, 22, -10, -20), NULL), true, frame, "the same with a negative size");
     expect(CGPathCreateWithRect(CGRectMake(1, 2, 10, 0), NULL), true, CGRectMake(1, 2, 10, 0), "no height");
+    CGMutablePathRef null = CGPathCreateMutable();
+    CGPathAddRect(null, NULL, CGRectNull);
+    expect(null, true, CGRectMake(INFINITY, INFINITY, 0, 0), "CGRectNull");
     printf("%s, %d failures\n", failures ? "FAIL" : "PASS", failures);
     return failures != 0;
 }

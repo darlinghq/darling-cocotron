@@ -300,7 +300,9 @@ void O2PathAddQuadCurveToPoint(O2MutablePathRef self,
 }
 
 void O2PathCloseSubpath(O2MutablePathRef self) {
-    if (self->_numberOfElements == 0)
+    // Closing a closed subpath again adds nothing. Observed on macOS 26.7.3. Test: tests/coregraphics-path-is-rect.c
+    if (self->_numberOfElements == 0 ||
+        self->_elements[self->_numberOfElements - 1] == kO2PathElementCloseSubpath)
         return;
     appendClose(self);
 }
