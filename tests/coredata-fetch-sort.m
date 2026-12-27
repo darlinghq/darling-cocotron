@@ -1,10 +1,10 @@
 // CFLAGS: -fobjc-arc -framework Foundation -framework CoreData
 /*
  * Sort descriptors of a fetch: key paths through to-one relationships, the string selectors, and
- * what an SQLite store refuses but an in-memory store sorts. Public API only; expectations are
- * from a macOS 26.7.3 run, except "error 134070" (Darling cannot sort by that; macOS sorts or raises)
- * and these, which are inferred: testReverse: on num, the block on bogus, a refused second
- * descriptor, the single object. An optional argument names the directory for the store files.
+ * what an SQLite store refuses but an in-memory store sorts. Public API only. Run against macOS 26.7.3,
+ * this test differs only where it expects "error 134070" (Darling cannot sort by that; macOS sorts or
+ * raises), and it stops at the in-memory count ordered by self, which raises there.
+ * An optional argument names the directory for the store files.
  */
 #import <Foundation/Foundation.h>
 #import <CoreData/CoreData.h>
