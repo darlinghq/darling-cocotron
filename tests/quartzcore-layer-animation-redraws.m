@@ -55,7 +55,7 @@ static double lastScale;
 }
 @end
 
-// Its string is not in the presentation copy, so this must not go blank.
+// The copy that draws it has its string.
 @interface Counter : CATextLayer
 @property (nonatomic) CGFloat progress;
 @end
