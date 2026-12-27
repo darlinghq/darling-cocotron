@@ -7,6 +7,11 @@
 #import <OpenGL/gl.h>
 #import <OpenGL/glext.h>
 #import <QuartzCore/CAAnimation.h>
+#import <QuartzCore/CAGradientLayer.h>
+#import <QuartzCore/CAScrollLayer.h>
+#import <QuartzCore/CAShapeLayer.h>
+#import <QuartzCore/CATextLayer.h>
+#import <QuartzCore/CATiledLayer.h>
 #import "CAPathSegments.h"
 #import "CABackdropLayer.h"
 #import "CAFilter.h"
@@ -71,12 +76,177 @@ void CATexImage2DCGImage(CGImageRef image);
 static IMP defaultDrawLayerContentsIMP = NULL;
 static IMP defaultDrawLayerContentsFlippedIMP = NULL;
 
+@interface CARendererShadowCacheEntry : NSObject {
+@public
+    uint32_t _identity;
+    GLuint _texture;
+    NSUInteger _bytes;
+    uint64_t _lastUse;
+    uint64_t _lastFrame;
+    NSData *_state;
+    CGPathRef _path;
+    CGFloat _radius;
+    BOOL _parentFlipped;
+    CGPoint _boundsOrigin;
+    CGFloat _scale[2];
+    CGFloat _sigma[2];
+    GLint _origin[2];
+    GLint _size[2];
+    GLint _level;
+}
+@end
+
+@implementation CARendererShadowCacheEntry
+
+- (void) dealloc {
+    [_state release];
+    if (_path != NULL)
+        CGPathRelease(_path);
+    [super dealloc];
+}
+
+@end
+
+typedef struct {
+    uint32_t identity;
+    uint32_t generation;
+} CARendererShadowLayerState;
+
+static BOOL shadowCacheSupportsLayerClass(Class cls) {
+    return cls == [CALayer class] || cls == [CAGradientLayer class] ||
+           cls == [CAScrollLayer class] || cls == [CAShapeLayer class] ||
+           cls == [CATextLayer class] || cls == [CATiledLayer class] ||
+           cls == [CATransformLayer class];
+}
+
+static BOOL shadowCacheSupportsLayer(CALayer *layer) {
+    return shadowCacheSupportsLayerClass([layer class]) || [layer _canCacheRendererShadow];
+}
+
+static BOOL shadowLayerCanBeCached(CALayer *layer) {
+    if (!shadowCacheSupportsLayer(layer) || [layer _hasAnyAnimations] ||
+        [layer _shadowIdentity] == 0)
+        return NO;
+    if ([[layer filters] count] != 0 || [[layer backgroundFilters] count] != 0 ||
+        [layer compositingFilter] != nil)
+        return NO;
+
+    id contents = [layer contents];
+    return contents == nil || CFGetTypeID((CFTypeRef) contents) == CGImageGetTypeID();
+}
+
+// Appends an exact, ordered description of every layer that the silhouette pass can draw.
+// Classes with live or externally mutable contents are regenerated conservatively.
+static BOOL appendShadowLayerState(CALayer *layer, BOOL root, NSMutableData *state) {
+    if (layer == nil)
+        return YES;
+    if (!shadowLayerCanBeCached(layer))
+        return NO;
+
+    CARendererShadowLayerState item;
+    item.identity = [layer _shadowIdentity];
+    item.generation = root ? [layer _shadowRootGeneration] : [layer _shadowGeneration];
+    if (item.generation == 0)
+        return NO;
+    [state appendBytes: &item length: sizeof(item)];
+
+    if (!appendShadowLayerState([layer mask], NO, state))
+        return NO;
+    for (CALayer *child in [layer sublayers]) {
+        if (!appendShadowLayerState(child, NO, state))
+            return NO;
+    }
+    return YES;
+}
+
+static BOOL compareShadowLayerState(CALayer *layer, BOOL root,
+                                    const CARendererShadowLayerState *items,
+                                    NSUInteger count, NSUInteger *index) {
+    if (layer == nil)
+        return YES;
+    if (!shadowLayerCanBeCached(layer))
+        return NO;
+
+    uint32_t generation = root ? [layer _shadowRootGeneration] : [layer _shadowGeneration];
+    if (*index >= count || generation == 0 || items[*index].identity != [layer _shadowIdentity] ||
+        items[*index].generation != generation)
+        return NO;
+    (*index)++;
+
+    if (!compareShadowLayerState([layer mask], NO, items, count, index))
+        return NO;
+    for (CALayer *child in [layer sublayers]) {
+        if (!compareShadowLayerState(child, NO, items, count, index))
+            return NO;
+    }
+    return YES;
+}
+
+static BOOL shadowLayerStateMatches(CALayer *layer, NSData *state) {
+    NSUInteger count = [state length] / sizeof(CARendererShadowLayerState);
+    NSUInteger index = 0;
+
+    return compareShadowLayerState(layer, YES, [state bytes], count, &index) && index == count;
+}
+
 @implementation CARenderer
 
 + (void) initialize {
     if (self == [CARenderer class])
         defaultDrawLayerContentsIMP = [CALayer instanceMethodForSelector: @selector(_drawLayerContents:opacity:)];
         defaultDrawLayerContentsFlippedIMP = [CALayer instanceMethodForSelector: @selector(_drawLayerContents:opacity:flipped:)];
+}
+
+- (void) _deleteShadowTexture: (GLuint) texture {
+    if (texture == 0)
+        return;
+    CGLContextObj previous = CGLGetCurrentContext();
+    CGLContextObj context = (CGLContextObj) NS_EXTRA(CARenderer, self)->_shadowCacheContext;
+
+    if (context == NULL)
+        return;
+    if (previous != context)
+        CGLSetCurrentContext(context);
+    glDeleteTextures(1, &texture);
+    if (previous != context)
+        CGLSetCurrentContext(previous);
+}
+
+- (BOOL) _retainShadowCacheContext {
+    if (NS_EXTRA(CARenderer, self)->_shadowCacheContext != NULL)
+        return YES;
+    CGLContextObj context = (CGLContextObj) NS_EXTRA(CARenderer, self)->_cglContext;
+    if (context == NULL)
+        return NO;
+    NS_EXTRA(CARenderer, self)->_shadowCacheContext = CGLRetainContext(context);
+    return NS_EXTRA(CARenderer, self)->_shadowCacheContext != NULL;
+}
+
+- (void) _releaseShadowCacheContextIfUnused {
+    if ([NS_EXTRA(CARenderer, self)->_shadowCache count] != 0)
+        return;
+    CGLContextObj context = (CGLContextObj) NS_EXTRA(CARenderer, self)->_shadowCacheContext;
+    NS_EXTRA(CARenderer, self)->_shadowCacheContext = NULL;
+    if (context != NULL)
+        CGLReleaseContext(context);
+}
+
+- (void) _removeShadowCacheEntryAtIndex: (NSUInteger) index {
+    CARendererShadowCacheEntry *entry =
+            [NS_EXTRA(CARenderer, self)->_shadowCache objectAtIndex: index];
+
+    [self _deleteShadowTexture: entry->_texture];
+    NS_EXTRA(CARenderer, self)->_shadowCacheBytes -= entry->_bytes;
+    [NS_EXTRA(CARenderer, self)->_shadowCache removeObjectAtIndex: index];
+    [self _releaseShadowCacheContextIfUnused];
+}
+
+- (void) _clearShadowCache {
+    NSMutableArray *cache = NS_EXTRA(CARenderer, self)->_shadowCache;
+
+    while ([cache count] != 0)
+        [self _removeShadowCacheEntryAtIndex: [cache count] - 1];
+    [self _releaseShadowCacheContextIfUnused];
 }
 
 - (CGRect) bounds {
@@ -87,7 +257,18 @@ static IMP defaultDrawLayerContentsFlippedIMP = NULL;
     NS_EXTRA(CARenderer, self)->_bounds = value;
 }
 
-NS_EXTRA_SYNTHESIZE_RETAIN(CARenderer, layer, _rootLayer, CALayer *, layer, setLayer:)
+- (CALayer *) layer {
+    return NS_EXTRA(CARenderer, self)->_rootLayer;
+}
+
+- (void) setLayer: (CALayer *) layer {
+    if (layer == NS_EXTRA(CARenderer, self)->_rootLayer)
+        return;
+    [self _clearShadowCache];
+    [layer retain];
+    [NS_EXTRA(CARenderer, self)->_rootLayer release];
+    NS_EXTRA(CARenderer, self)->_rootLayer = layer;
+}
 
 - (void) _setClearsToTransparent: (BOOL) value {
     NS_EXTRA(CARenderer, self)->_clearsToTransparent = value;
@@ -105,7 +286,9 @@ NS_EXTRA_SYNTHESIZE_RETAIN(CARenderer, layer, _rootLayer, CALayer *, layer, setL
 }
 
 - (void) dealloc {
-    // The texture goes with the GL context, which may not be current here.
+    [self _clearShadowCache];
+    [NS_EXTRA(CARenderer, self)->_shadowCache release];
+    // The backdrop texture goes with the GL context, which may not be current here.
     CGImageRelease(NS_EXTRA(CARenderer, self)->_backdropImage);
     // The layer property is retain, so the renderer owns one reference.
     [NS_EXTRA(CARenderer, self)->_rootLayer release];
@@ -149,11 +332,21 @@ NS_EXTRA_SYNTHESIZE_RETAIN(CARenderer, layer, _rootLayer, CALayer *, layer, setL
 }
 
 - initWithCGLContext: (void *) cglContext options: (NSDictionary *) options {
+    if (NS_EXTRA(CARenderer, self)->_shadowCache != nil) {
+        [self _clearShadowCache];
+        [NS_EXTRA(CARenderer, self)->_shadowCache release];
+        [NS_EXTRA(CARenderer, self)->_rootLayer release];
+    }
     NS_EXTRA(CARenderer, self)->_cglContext = cglContext;
     NS_EXTRA(CARenderer, self)->_backdropBlurProgram = 0;
     NS_EXTRA(CARenderer, self)->_backdropBlurUnavailable = NO;
     NS_EXTRA(CARenderer, self)->_bounds = CGRectZero;
     NS_EXTRA(CARenderer, self)->_rootLayer = nil;
+    NS_EXTRA(CARenderer, self)->_shadowCache = [[NSMutableArray alloc] init];
+    NS_EXTRA(CARenderer, self)->_shadowCacheBytes = 0;
+    NS_EXTRA(CARenderer, self)->_shadowCacheUse = 0;
+    NS_EXTRA(CARenderer, self)->_shadowCacheFrame = 0;
+    NS_EXTRA(CARenderer, self)->_shadowCacheContext = NULL;
     return self;
 }
 
@@ -3465,6 +3658,29 @@ typedef struct {
     GLint level;        // a texel is 1 << level pixels wide and high
 } CARendererShadowRaster;
 
+static BOOL shadowRasterMatchesEntry(const CARendererShadowRaster *raster,
+                                     CARendererShadowCacheEntry *entry) {
+    return raster->scale[0] == entry->_scale[0] && raster->scale[1] == entry->_scale[1] &&
+           raster->sigma[0] == entry->_sigma[0] && raster->sigma[1] == entry->_sigma[1] &&
+           raster->origin[0] == entry->_origin[0] && raster->origin[1] == entry->_origin[1] &&
+           raster->size[0] == entry->_size[0] && raster->size[1] == entry->_size[1] &&
+           raster->level == entry->_level;
+}
+
+static NSUInteger shadowTextureBytes(const CARendererShadowRaster *raster) {
+    uint64_t pixels = (uint64_t) raster->size[0] * (uint64_t) raster->size[1];
+    uint64_t bytes = pixels > UINT64_MAX / 16 ? UINT64_MAX : pixels * 16 / 3;
+
+    return bytes > NSUIntegerMax ? NSUIntegerMax : (NSUInteger) bytes;
+}
+
+static BOOL shadowPathsEqual(CGPathRef a, CGPathRef b) {
+    return a == b || (a != NULL && b != NULL && CGPathEqualToPath(a, b));
+}
+
+static const NSUInteger kShadowCacheLimit = 64 * 1024 * 1024;
+static const uint64_t kShadowCacheUnusedFrames = 60;
+
 // A strong blur is made from a halved silhouette: it leaves no detail that needs more than this.
 static const CGFloat kShadowMaximumSigma = 8;
 
@@ -3662,6 +3878,114 @@ static BOOL texImage2DShadowPath(CGPathRef path, CGPoint boundsOrigin, const CAR
     return made;
 }
 
+- (CARendererShadowCacheEntry *) _findShadow: (const CARendererShadow *) shadow
+                                       layer: (CALayer *) layer
+                                      bounds: (CGRect) bounds
+                               parentFlipped: (BOOL) parentFlipped
+                                      raster: (const CARendererShadowRaster *) raster
+{
+    uint32_t identity = [layer _shadowIdentity];
+    NSMutableArray *cache = NS_EXTRA(CARenderer, self)->_shadowCache;
+
+    if (identity == 0)
+        return nil;
+    for (NSUInteger i = 0; i < [cache count]; i++) {
+        CARendererShadowCacheEntry *entry = [cache objectAtIndex: i];
+        if (entry->_identity != identity)
+            continue;
+        // A shadow with a path depends on nothing in the layer tree.
+        if (shadowPathsEqual(entry->_path, shadow->path) &&
+            (shadow->path != NULL || shadowLayerStateMatches(layer, entry->_state)) && entry->_radius == shadow->radius &&
+            entry->_parentFlipped == parentFlipped &&
+            CGPointEqualToPoint(entry->_boundsOrigin, bounds.origin) &&
+            shadowRasterMatchesEntry(raster, entry)) {
+            entry->_lastUse = ++NS_EXTRA(CARenderer, self)->_shadowCacheUse;
+            entry->_lastFrame = NS_EXTRA(CARenderer, self)->_shadowCacheFrame;
+            return entry;
+        }
+        [self _removeShadowCacheEntryAtIndex: i];
+        return nil;
+    }
+    return nil;
+}
+
+- (NSMutableData *) _newShadowStateForLayer: (CALayer *) layer
+                                shadowHasPath: (BOOL) shadowHasPath
+{
+    NSMutableData *state = [[NSMutableData alloc] init];
+
+    if (!shadowHasPath && !appendShadowLayerState(layer, YES, state)) {
+        [state release];
+        return nil;
+    }
+    return state;
+}
+
+- (BOOL) _makeShadowTexture: (GLuint *) texture
+                     shadow: (const CARendererShadow *) shadow
+                      layer: (CALayer *) layer
+                     bounds: (CGRect) bounds
+              parentFlipped: (BOOL) parentFlipped
+                     atTime: (CFTimeInterval) currentTime
+                     raster: (const CARendererShadowRaster *) raster
+                      frame: (CARendererFrameState *) frame
+                       clip: (const CARendererClip *) clip
+{
+    glGenTextures(1, texture);
+    return [self _makeShadow: shadow ofLayer: layer bounds: bounds parentFlipped: parentFlipped
+                       atTime: currentTime raster: raster texture: *texture frame: frame clip: clip];
+}
+
+- (CARendererShadowCacheEntry *) _keepShadowTexture: (GLuint) texture
+                                                state: (NSMutableData *) state
+                                               shadow: (const CARendererShadow *) shadow
+                                                layer: (CALayer *) layer
+                                               bounds: (CGRect) bounds
+                                        parentFlipped: (BOOL) parentFlipped
+                                               raster: (const CARendererShadowRaster *) raster
+{
+    NSUInteger bytes = shadowTextureBytes(raster);
+    NSMutableArray *cache = NS_EXTRA(CARenderer, self)->_shadowCache;
+
+    if (state == nil || bytes > kShadowCacheLimit)
+        return nil;
+    while (NS_EXTRA(CARenderer, self)->_shadowCacheBytes > kShadowCacheLimit - bytes) {
+        NSUInteger oldest = 0;
+        for (NSUInteger i = 1; i < [cache count]; i++) {
+            CARendererShadowCacheEntry *a = [cache objectAtIndex: i];
+            CARendererShadowCacheEntry *b = [cache objectAtIndex: oldest];
+            if (a->_lastUse < b->_lastUse)
+                oldest = i;
+        }
+        [self _removeShadowCacheEntryAtIndex: oldest];
+    }
+    if (![self _retainShadowCacheContext])
+        return nil;
+
+    CARendererShadowCacheEntry *entry = [[CARendererShadowCacheEntry alloc] init];
+    entry->_identity = [layer _shadowIdentity];
+    entry->_texture = texture;
+    entry->_bytes = bytes;
+    entry->_state = [state retain];
+    entry->_path = shadow->path != NULL ? CGPathCreateCopy(shadow->path) : NULL;
+    entry->_radius = shadow->radius;
+    entry->_parentFlipped = parentFlipped;
+    entry->_boundsOrigin = bounds.origin;
+    for (int i = 0; i < 2; i++) {
+        entry->_scale[i] = raster->scale[i];
+        entry->_sigma[i] = raster->sigma[i];
+        entry->_origin[i] = raster->origin[i];
+        entry->_size[i] = raster->size[i];
+    }
+    entry->_level = raster->level;
+    entry->_lastUse = ++NS_EXTRA(CARenderer, self)->_shadowCacheUse;
+    entry->_lastFrame = NS_EXTRA(CARenderer, self)->_shadowCacheFrame;
+    [cache addObject: entry];
+    [entry release];
+    NS_EXTRA(CARenderer, self)->_shadowCacheBytes += bytes;
+    return [cache lastObject];
+}
+
 // Draws the shadow of a layer; the layer itself is drawn over it.
 - (void) _drawShadow: (const CARendererShadow *) shadow
              ofLayer: (CALayer *) layer
@@ -3693,10 +4017,32 @@ static BOOL texImage2DShadowPath(CGPathRef path, CGPoint boundsOrigin, const CAR
         !shadowRaster(shadow, silhouette, scale, frame, &raster))
         return;
 
-    GLuint texture;
-    glGenTextures(1, &texture);
-    if ([self _makeShadow: shadow ofLayer: layer bounds: bounds parentFlipped: parentFlipped
-                   atTime: currentTime raster: &raster texture: texture frame: frame clip: clip] &&
+    CARendererShadowCacheEntry *entry =
+            [self _findShadow: shadow layer: layer bounds: bounds
+                parentFlipped: parentFlipped raster: &raster];
+    GLuint texture = entry != nil ? entry->_texture : 0;
+    BOOL made = entry != nil;
+    if (entry != nil) {
+        // Match the matrix/program state left by -_makeShadow: so cache hits and
+        // misses are indistinguishable to the rest of the traversal.
+        glUseProgram(0);
+        glMatrixMode(GL_PROJECTION);
+        glLoadMatrixd(frame->projection);
+        glMatrixMode(GL_MODELVIEW);
+        frame->modelviewValid = NO;
+    } else {
+        NSMutableData *state = [self _newShadowStateForLayer: layer
+                                              shadowHasPath: shadow->path != NULL];
+        made = [self _makeShadowTexture: &texture shadow: shadow layer: layer bounds: bounds
+                          parentFlipped: parentFlipped atTime: currentTime raster: &raster
+                                   frame: frame clip: clip];
+        if (made)
+            entry = [self _keepShadowTexture: texture state: state shadow: shadow layer: layer
+                                      bounds: bounds parentFlipped: parentFlipped raster: &raster];
+        [state release];
+    }
+
+    if (made &&
         setPremultipliedColor(shadow->color, MIN(shadow->opacity, 1) * opacity)) {
         ensureModelviewLoaded(frame, matrix);
         glEnable(GL_TEXTURE_2D);
@@ -3711,7 +4057,9 @@ static BOOL texImage2DShadowPath(CGPathRef path, CGPoint boundsOrigin, const CAR
         glDisableClientState(GL_TEXTURE_COORD_ARRAY);
         glDisable(GL_TEXTURE_2D);
     }
-    glDeleteTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    if (entry == nil)
+        glDeleteTextures(1, &texture);
 }
 
 - (CGRect) _drawnExtentOfLayerTree: (CALayer *) layer
@@ -3800,6 +4148,8 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
                                                   CACurrentMediaTime()));
     }
 
+    NS_EXTRA(CARenderer, self)->_shadowCacheFrame++;
+
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
 
@@ -3850,6 +4200,14 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
            parentMatrix: rootMatrix
                   frame: &frameState
                    clip: &clip];
+
+    NSMutableArray *shadowCache = NS_EXTRA(CARenderer, self)->_shadowCache;
+    for (NSUInteger i = [shadowCache count]; i > 0; i--) {
+        CARendererShadowCacheEntry *entry = [shadowCache objectAtIndex: i - 1];
+        if (NS_EXTRA(CARenderer, self)->_shadowCacheFrame - entry->_lastFrame >
+            kShadowCacheUnusedFrames)
+            [self _removeShadowCacheEntryAtIndex: i - 1];
+    }
 
     glLoadIdentity();
 

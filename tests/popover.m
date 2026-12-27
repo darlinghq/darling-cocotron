@@ -63,7 +63,7 @@ int main(int argc, char **argv) {
         } @catch (NSException *exception) {
             raised = [exception name];
         }
-        expect([raised isEqual: NSInternalInconsistencyException], "a view outside a window raises");
+        expect([raised isEqual: NSInvalidArgumentException], "a view outside a window raises");
 
         NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(300, 300, 400, 300)
                                                        styleMask: NSWindowStyleMaskTitled

@@ -251,32 +251,35 @@ static void O2RasterizerFreeEdgesFrom(O2Context_builtin *self, int start) {
             O2AffineTransformInvert(gState->_userSpaceTransform),
             gState->_deviceSpaceTransform);
     O2ContextSaveGState(self);
-    // A group is laid over what is there: copying it would clear everything the group left transparent.
-    if (O2ContextCurrentGState(self)->_blendMode == kO2BlendModeCopy)
-        O2GStateSetBlendMode(O2ContextCurrentGState(self), kO2BlendModeNormal);
-    O2GStateSetUserSpaceCTM(O2ContextCurrentGState(self),
-                            O2AffineTransformIdentity);
-    O2GStateSetDeviceSpaceCTM(O2ContextCurrentGState(self), base);
+    @try {
+        // A group is laid over what is there: copying it would clear everything the group left transparent.
+        if (O2ContextCurrentGState(self)->_blendMode == kO2BlendModeCopy)
+            O2GStateSetBlendMode(O2ContextCurrentGState(self), kO2BlendModeNormal);
+        O2GStateSetUserSpaceCTM(O2ContextCurrentGState(self),
+                                O2AffineTransformIdentity);
+        O2GStateSetDeviceSpaceCTM(O2ContextCurrentGState(self), base);
 
-    if (O2ContextCurrentGState(self)->_shadowKernel) {
-        O2Surface *shadow =
-                [self createSurfaceWithWidth: O2ImageGetWidth(_surface)
-                                      height: O2ImageGetHeight(_surface)];
+        if (O2ContextCurrentGState(self)->_shadowKernel) {
+            O2Surface *shadow =
+                    [self createSurfaceWithWidth: O2ImageGetWidth(_surface)
+                                          height: O2ImageGetHeight(_surface)];
 
-        O2SurfaceGaussianBlur(shadow, O2LayerGetSurface(layer),
-                              O2ContextCurrentGState(self)->_shadowKernel,
-                              O2ContextCurrentGState(self)->_shadowColor);
-        O2Size shadowOffset = O2ContextCurrentGState(self)->_shadowOffset;
-        // the shadow itself and the group are painted without a shadow of their own
-        [O2ContextCurrentGState(self) setShadowOffset: O2SizeZero blur: 0. color: nil];
-        O2ContextDrawImage(self, O2RectMake(shadowOffset.width, shadowOffset.height, size.width, size.height), shadow);
-        [shadow release];
+            O2SurfaceGaussianBlur(shadow, O2LayerGetSurface(layer),
+                                  O2ContextCurrentGState(self)->_shadowKernel,
+                                  O2ContextCurrentGState(self)->_shadowColor);
+            O2Size shadowOffset = O2ContextCurrentGState(self)->_shadowOffset;
+            // the shadow itself and the group are painted without a shadow of their own
+            [O2ContextCurrentGState(self) setShadowOffset: O2SizeZero blur: 0. color: nil];
+            O2ContextDrawImage(self, O2RectMake(shadowOffset.width, shadowOffset.height, size.width, size.height), shadow);
+            [shadow release];
+        }
+
+        O2ContextDrawLayerInRect(self, O2RectMake(0, 0, size.width, size.height),
+                                 layer);
+    } @finally {
+        O2ContextRestoreGState(self);
+        O2LayerRelease(layer);
     }
-
-    O2ContextDrawLayerInRect(self, O2RectMake(0, 0, size.width, size.height),
-                             layer);
-    O2ContextRestoreGState(self);
-    O2LayerRelease(layer);
 }
 
 void O2ContextDeviceClipReset_builtin(O2Context_builtin *self) {

@@ -68,8 +68,7 @@ typedef id (*_NSTextViewAttributeChange)(id old, NSFont *font, void *context);
 - (void) _makeBaseWritingDirection: (NSWritingDirection) direction;
 - (void) _makeTextWritingDirection: (NSWritingDirection) direction;
 - (void) _updateTypingAttributes;
-- (NSUInteger) glyphIndexForPoint: (NSPoint) point
-        fractionOfDistanceThroughGlyph: (CGFloat *) fraction;
+- (NSUInteger) _insertionIndexForPoint: (NSPoint) point;
 - (void) _pasteRestrictedToTypes: (NSArray *) types;
 - (void) _applyTypedTextSubstitutionsForRange: (NSRange) typed;
 - (void) _replaceCharactersInRange: (NSRange) range
@@ -1282,19 +1281,13 @@ static BOOL _NSTextViewSpaceWantedBefore(unichar c) {
 // below it (and to the right of the last line).
 // Test: appkit-textview-editing-api.m
 - (NSUInteger) characterIndexForInsertionAtPoint: (NSPoint) point {
-    NSTextStorage *storage = [self textStorage];
-    NSUInteger length = [storage length];
+    NSUInteger length = [[self textStorage] length];
     if (length == 0)
         return 0;
 
-    CGFloat fraction = 0;
-    NSUInteger glyph = [self glyphIndexForPoint: point fractionOfDistanceThroughGlyph: &fraction];
-    if (glyph == NSNotFound)
+    NSUInteger index = [self _insertionIndexForPoint: point];
+    if (index == NSNotFound)
         return point.y < 0 ? 0 : length;
-
-    NSUInteger index = [[self _backingLayoutManager] characterIndexForGlyphAtIndex: glyph];
-    if (fraction >= 0.5)
-        index++;
     return MIN(index, length);
 }
 
