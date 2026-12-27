@@ -1,0 +1,16 @@
+# name	file	search	replace (one line each)
+geom-px-floor	CGSMacOSGeom.c	double px = ceil(	double px = floor(
+geom-frame-y	CGSMacOSGeom.c	d->y = (int32_t) lround(main_max_y - frame.y - frame.h);	d->y = (int32_t) lround(main_max_y - frame.y);
+geom-global-no-scale	CGSMacOSGeom.c	double local_x = px * 100.0 / scale_pct,	double local_x = px * 1.0,
+geom-global-origin-y	CGSMacOSGeom.c	*gy = (main_max_y - frame.y - frame.h) + local_y;	*gy = (main_max_y - frame.y) + local_y;
+geom-max-top-scale	CGSMacOSGeom.c	CGS_SCALE_PCT_MAX / 100.0	2.0
+geom-max-below-px	CGSMacOSGeom.c	return max < px ? px : max;	return max;
+geom-dirty-margin	CGSMacOSGeom.c	floor(dirty.x * k + EPSILON) - 1	floor(dirty.x * k + EPSILON)
+geom-dirty-no-flip	CGSMacOSGeom.c	double top = backing_h - (dirty.y + dirty.h) * k, bottom = backing_h - dirty.y * k;	double top = dirty.y * k, bottom = (dirty.y + dirty.h) * k;
+geom-damage-finite	CGSMacOSGeom.c	if (!isfinite(damage.x) ||	if (0 && !isfinite(damage.x) ||
+geom-damage-no-clip	CGSMacOSGeom.c	    if (x1 > bw)\n        x1 = bw;	    if (x1 > bw + 100)\n        x1 = bw;
+geom-utf8-boundary	CGSMacOSGeom.c	& 0xC0) == 0x80	& 0xC0) == 0x81
+geom-scale120-round	CGSMacOSGeom.c	* 100 + 60) / 120	* 100) / 120
+geom-backing-scale-floor	CGSMacOSGeom.c	(scale_pct + 99) / 100	scale_pct / 100
+geom-scale-valid-max	CGSMacOSGeom.c	scale_pct <= CGS_SCALE_PCT_MAX	scale_pct < CGS_SCALE_PCT_MAX
+geom-union	CGSMacOSGeom.c	int32_t x0 = a.x < b.x ? a.x : b.x,	int32_t x0 = a.x,
