@@ -150,6 +150,7 @@ static int FT_Get_MM_Var(FT_Face face, FT_MM_Var **master) { face->uses++; retur
 static void FT_Get_Var_Axis_Flags(FT_MM_Var *master, unsigned axis, unsigned *flags) {}
 static void FT_Done_MM_Var(void *library, FT_MM_Var *master) {}
 static NSString *variationAxisName(FT_Face face, unsigned name) { face->uses++; return nil; }
+typedef char FT_String;
 static const char *FT_Get_Postscript_Name(FT_Face face) { face->uses++; return "A"; }
 static int FT_Sfnt_Table_Info(FT_Face face, unsigned index, FT_ULong *tag, FT_ULong *length) {
     face->uses++;
@@ -173,7 +174,10 @@ __attribute__((objc_root_class))
     NSInteger *_advances;
     NSInteger _numberOfGlyphs;
     FT_Face _face;
+    NSString *_name, *_systemFaceName;
+    BOOL _tabularDigits;
 }
+- (FT_UInt) glyphForCodePoint: (FT_ULong) code;
 - (void) fetchAdvances;
 - (BOOL) getGlyphAdvances: (int *) advances
                 forGlyphs: (const O2Glyph *) glyphs
@@ -182,7 +186,7 @@ __attribute__((objc_root_class))
 @implementation Base
 + (Class) class { return self; }
 - (void) fetchAdvances {}
-- (NSString *) copyPostScriptName { return nil; } - (NSString *) copyFullName { return nil; }
+- (NSString *) copyFaceName { return nil; } - (NSString *) copyFullName { return nil; }
 #include BASE_GET_INC
 @end
 
@@ -242,7 +246,7 @@ static void call_getASCIIGlyphs(void) {
 }
 static void call_hasKerning(void) { (void) [font hasKerning]; }
 static void call_copyVariationAxes(void) { [font copyVariationAxes]; }
-static void call_copyPostScriptName(void) { [font copyPostScriptName]; }
+static void call_copyFaceName(void) { [font copyFaceName]; }
 static void call_copyFullName(void) { [font copyFullName]; }
 static void call_copyTableTags(void) { [font copyTableTags]; }
 static void call_copyTableForTag(void) { [font copyTableForTag: 1234]; }
@@ -259,7 +263,7 @@ static void call_library(void) { O2FontSharedFreeTypeLibrary(); }
 static void (*const calls[])(void) = {
     call_library, // first, so that the threads create the library
     call_fetchAdvances, call_getGlyphAdvances, call_getASCIIGlyphs, call_hasKerning,
-    call_copyVariationAxes, call_copyPostScriptName, call_copyFullName,
+    call_copyVariationAxes, call_copyFaceName, call_copyFullName,
     call_copyTableTags, call_copyTableForTag, call_glyphWithGlyphName,
     call_copyGlyphNameForGlyph, call_getGlyphs, call_boundingRectForGlyph,
     call_verticalAdvanceForGlyph, call_coveredCharacterSet,
