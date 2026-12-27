@@ -38,6 +38,12 @@ extern const CFStringRef KTRunLeadingKey;
 // The pair kerning adjustment in points between two glyphs of a font, to be added to the advance of the first.
 CGFloat KTFontGetPairKerning(CTFontRef font, CGGlyph first, CGGlyph second);
 
+// The glyphs of a composed character sequence (a flag, a keycap, joined emoji) in a font with colour bitmaps: one when
+// the font has a picture for the whole sequence. There must be room for count glyphs. Returns how many there are, 0 for
+// a font without colour bitmaps.
+__attribute__((visibility("hidden")))
+CFIndex KTFontGetPictureGlyphs(CTFontRef font, const UniChar *characters, CFIndex count, CGGlyph *glyphs);
+
 CFIndex KTCoreTextDictionaryGetIndex(CFDictionaryRef dictionary,
                                     CFStringRef key);
 CGFloat KTCoreTextDictionaryGetFloat(CFDictionaryRef dictionary,

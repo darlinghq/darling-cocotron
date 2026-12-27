@@ -1,9 +1,9 @@
 /* Copyright (C) 2026 Lubos Dolezel */
-/* The font CTFontCreateForString substitutes for text the current font lacks
- * must be one whose glyphs can be drawn: this renderer draws outlines only, so
- * a colour bitmap font (such as an emoji font), which fontconfig can rank best
- * for a symbol it covers, is passed over for the next font that has the code
- * points as outlines. A colour font whose glyphs do have outlines is still
+/* The font CTFontCreateForString substitutes for a symbol that is text by
+ * default has outlines: a colour bitmap font (such as an emoji font), which
+ * fontconfig can rank best for a symbol it covers, is passed over for the next
+ * font that has the code points as outlines, unless U+FE0F asks for the emoji.
+ * A colour font whose glyphs do have outlines is still
  * used. Text no font covers has no substitute. Reporting the coverage of a
  * colour font is unchanged: CTFontCopyCharacterSet and
  * CTFontGetGlyphsForCharacters still list its code points.
@@ -84,6 +84,13 @@ int main(void) {
         CHECK(CTFontGetSize(substitute) == 16);
         CFRelease(substitute);
     }
+
+    // Followed by the variation selector for emoji it is taken from the colour bitmap font.
+    UniChar emojiGear[2] = { 0x2699, 0xFE0F };
+    substitute = substituteFor(base, emojiGear, 2);
+    CHECK(familyIs(substitute, "DarlingFallbackBitmap"));
+    if (substitute != NULL)
+        CFRelease(substitute);
 
     // A colour font that has outlines for its glyphs is a usable substitute.
     UniChar hammer = 0x2692;

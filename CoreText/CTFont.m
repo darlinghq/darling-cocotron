@@ -38,6 +38,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #endif
 #import <objc/runtime.h>
 #include <strings.h>
+#include <unicode/uchar.h>
 #import "KTFontDescriptor.h"
 
 // CTFontRef and NSFont are toll-free bridged. AppKit's NSFont wraps a
@@ -1081,6 +1082,17 @@ static bool fontCoversText(CTFontRef font, const UniChar *characters, CFIndex co
     if (glyphs == NULL)
         return false;
     bool covers = CTFontGetGlyphsForCharacters(font, characters, glyphs, count);
+    if (!covers) {
+        // A font needs no glyph for a variation selector. U+FE0F still asks for another font unless this one has emoji.
+        bool color = (CTFontGetSymbolicTraits(font) & kCTFontTraitColorGlyphs) != 0;
+        covers = true;
+        for (CFIndex i = 0; i < count && covers; i++) {
+            bool lowSurrogate = i > 0 && characters[i] >= 0xDC00 && characters[i] <= 0xDFFF &&
+                    characters[i - 1] >= 0xD800 && characters[i - 1] <= 0xDBFF;
+            bool selector = i > 0 && (characters[i] == 0xFE0E || (color && characters[i] == 0xFE0F));
+            covers = glyphs[i] != 0 || lowSurrogate || selector;
+        }
+    }
     free(glyphs);
     return covers;
 }
@@ -1135,6 +1147,30 @@ static const char *substituteLanguage(const uint32_t *codePoints, size_t count, 
     if (han && !isCJKLanguage(language))
         return "zh-Hans";
     return language;
+}
+
+// Takes the variation selectors for text (U+FE0E) and emoji (U+FE0F) style out of code points to look for a font for, as
+// a font need not have a glyph for them. Returns whether the emoji font is wanted. Observed on macOS 26 (black-box,
+// CTFontCreateForString for each code point): it is for U+FE0F, for characters that are emoji by default, and from
+// U+1F300 on also for those that are text by default. U+FE0E does not keep a character out of it that no other font has.
+// Test: tests/coretext-emoji-fallback.m
+static BOOL takeEmojiStyle(uint32_t *codePoints, size_t *count)
+{
+    BOOL emoji = NO, text = NO;
+    size_t kept = 0;
+
+    for (size_t i = 0; i < *count; i++) {
+        uint32_t c = codePoints[i];
+        if (i > 0 && (c == 0xFE0E || c == 0xFE0F)) {
+            text = text || c == 0xFE0E;
+            emoji = emoji || c == 0xFE0F;
+            continue;
+        }
+        emoji = emoji || c >= 0x1F300 || u_hasBinaryProperty(c, UCHAR_EMOJI_PRESENTATION);
+        codePoints[kept++] = c;
+    }
+    *count = kept;
+    return emoji && !text;
 }
 
 CTFontRef CTFontCreateForStringWithLanguage(CTFontRef currentFont, CFStringRef string,
@@ -1203,8 +1239,10 @@ CTFontRef CTFontCreateForStringWithLanguage(CTFontRef currentFont, CFStringRef s
     const char *languageName = NULL;
     if (language != NULL && CFGetTypeID(language) == CFStringGetTypeID())
         languageName = [(NSString *) language UTF8String];
+    BOOL preferColor = takeEmojiStyle(codePoints, &count);
     O2FontRef substitute = O2FontCreateWithCodePointCoverage(codePoints, count, baseFace,
-                                                              substituteLanguage(codePoints, count, languageName));
+                                                              substituteLanguage(codePoints, count, languageName),
+                                                              preferColor);
     CGFontRelease(graphicsFont);
     if (substitute != nil) {
         result = createFont((CGFontRef) substitute, CTFontGetSize(currentFont));
@@ -1514,7 +1552,7 @@ CFArrayRef CTFontCopyDefaultCascadeListForLanguages(CTFontRef font, CFArrayRef l
         for (size_t i = 0; i < sizeof(scripts) / sizeof(*scripts); i++) {
             uint32_t codePoint = scripts[i];
             O2FontRef substitute = O2FontCreateWithCodePointCoverage(
-                    &codePoint, 1, baseFace, substituteLanguage(&codePoint, 1, languageName));
+                    &codePoint, 1, baseFace, substituteLanguage(&codePoint, 1, languageName), NO);
             if (substitute == nil)
                 continue;
             CTFontRef candidate = createFont((CGFontRef) substitute, CTFontGetSize(font));
@@ -2262,6 +2300,138 @@ bool CTFontGetVerticalGlyphsForCharacters(CTFontRef font, const UniChar characte
     return CTFontGetGlyphsForCharacters(font, characters, glyphs, count);
 }
 
+typedef struct {
+    const UInt8 *bytes;
+    CFIndex length;
+    int reads; // how many are left, as the overlapping parts of a broken table can take hours
+} LayoutTable;
+
+// 0 beyond the end and when no reads are left.
+static unsigned int layoutUInt16(LayoutTable *table, CFIndex offset)
+{
+    if (offset < 0 || offset > table->length - 2 || table->reads <= 0)
+        return 0;
+    table->reads--;
+    return readUInt16(table->bytes + offset);
+}
+
+static int layoutCoverageIndex(LayoutTable *table, CFIndex coverage, CGGlyph glyph)
+{
+    unsigned int format = layoutUInt16(table, coverage), count = layoutUInt16(table, coverage + 2);
+    for (unsigned int i = 0; i < count; i++) {
+        CFIndex range = coverage + 4 + 6 * (CFIndex) i;
+        if (format == 1 && layoutUInt16(table, coverage + 4 + 2 * (CFIndex) i) == glyph)
+            return (int) i;
+        if (format == 2 && layoutUInt16(table, range) <= glyph && glyph <= layoutUInt16(table, range + 2))
+            return (int) (layoutUInt16(table, range + 4) + glyph - layoutUInt16(table, range));
+    }
+    return -1;
+}
+
+// Replaces the first sequence that starts at glyphs[0] and has a ligature in a subtable of an OpenType 'GSUB' lookup;
+// returns the new count.
+static CFIndex substituteLigature(LayoutTable *table, CFIndex lookup, CGGlyph *glyphs, CFIndex count)
+{
+    enum { LIGATURE = 4, EXTENSION = 7 };
+    unsigned int subtableCount = layoutUInt16(table, lookup + 4);
+
+    for (unsigned int i = 0; i < subtableCount; i++) {
+        unsigned int type = layoutUInt16(table, lookup);
+        CFIndex subtable = lookup + layoutUInt16(table, lookup + 6 + 2 * (CFIndex) i);
+        if (type == EXTENSION) {
+            uint32_t offset = (uint32_t) layoutUInt16(table, subtable + 4) << 16 | layoutUInt16(table, subtable + 6);
+            type = layoutUInt16(table, subtable + 2);
+            if (offset >= (uint32_t) table->length)
+                continue;
+            subtable += offset;
+        }
+        if (type != LIGATURE || layoutUInt16(table, subtable) != 1)
+            continue;
+        int covered = layoutCoverageIndex(table, subtable + layoutUInt16(table, subtable + 2), glyphs[0]);
+        if (covered < 0 || covered >= (int) layoutUInt16(table, subtable + 4))
+            continue;
+        CFIndex set = subtable + layoutUInt16(table, subtable + 6 + 2 * (CFIndex) covered);
+        unsigned int ligatureCount = layoutUInt16(table, set);
+        for (unsigned int j = 0; j < ligatureCount; j++) {
+            CFIndex ligature = set + layoutUInt16(table, set + 2 + 2 * (CFIndex) j);
+            CFIndex parts = layoutUInt16(table, ligature + 2), matching = 1;
+            if (parts < 1 || parts > count)
+                continue;
+            while (matching < parts && layoutUInt16(table, ligature + 2 + 2 * matching) == glyphs[matching])
+                matching++;
+            if (matching < parts)
+                continue;
+            glyphs[0] = (CGGlyph) layoutUInt16(table, ligature);
+            memmove(glyphs + 1, glyphs + parts, (size_t) (count - parts) * sizeof(*glyphs));
+            return count - parts + 1;
+        }
+    }
+    return count;
+}
+
+// Applies the ligatures of the 'ccmp' feature, with which emoji fonts of the OpenType kind compose sequences.
+static CFIndex composeGlyphs(CTFontRef font, CGGlyph *glyphs, CFIndex count)
+{
+    CFDataRef data = CTFontCopyTable(font, kCTFontTableGSUB, kCTFontTableOptionNoOptions);
+    if (data == NULL)
+        return count;
+    LayoutTable table = { CFDataGetBytePtr(data), CFDataGetLength(data), 1000000 };
+    CFIndex features = layoutUInt16(&table, 6), lookups = layoutUInt16(&table, 8);
+    unsigned int featureCount = layoutUInt16(&table, features);
+
+    for (unsigned int i = 0; i < featureCount; i++) {
+        CFIndex record = features + 2 + 6 * (CFIndex) i;
+        if (layoutUInt16(&table, record) != ('c' << 8 | 'c') || layoutUInt16(&table, record + 2) != ('m' << 8 | 'p'))
+            continue;
+        CFIndex feature = features + layoutUInt16(&table, record + 4);
+        unsigned int lookupCount = layoutUInt16(&table, lookups), usedCount = layoutUInt16(&table, feature + 2);
+        // Lookups apply in the order of the table, not of the feature.
+        for (unsigned int index = 0; index < lookupCount && table.reads > 0; index++) {
+            unsigned int used = 0;
+            while (used < usedCount && layoutUInt16(&table, feature + 4 + 2 * (CFIndex) used) != index)
+                used++;
+            if (used == usedCount)
+                continue;
+            CFIndex lookup = lookups + layoutUInt16(&table, lookups + 2 + 2 * (CFIndex) index);
+            for (CFIndex position = 0; position < count; position++)
+                count = position + substituteLigature(&table, lookup, glyphs + position, count - position);
+        }
+        break; // the feature is listed again for each script
+    }
+    CFRelease(data);
+    return count;
+}
+
+CFIndex KTFontGetPictureGlyphs(CTFontRef font, const UniChar *characters, CFIndex count, CGGlyph *glyphs)
+{
+    O2Font_freetype *freeType = copyFreeTypeFont(font);
+    BOOL pictures = [freeType hasColorBitmaps];
+    [freeType release];
+    if (!pictures)
+        return 0;
+
+    CTFontGetGlyphsForCharacters(font, characters, glyphs, count);
+    CFIndex kept = 0;
+    for (CFIndex i = 0; i < count; i++) {
+        bool lowSurrogate = i > 0 && characters[i] >= 0xDC00 && characters[i] <= 0xDFFF;
+        bool selector = characters[i] == 0xFE0E || characters[i] == 0xFE0F;
+        if (!lowSurrogate && !(selector && glyphs[i] == 0))
+            glyphs[kept++] = glyphs[i];
+    }
+    if (kept > 1)
+        kept = composeGlyphs(font, glyphs, kept);
+
+    // A joiner that joined nothing is not seen.
+    UniChar joiner = 0x200D;
+    CGGlyph joinerGlyph = 0;
+    CTFontGetGlyphsForCharacters(font, &joiner, &joinerGlyph, 1);
+    CFIndex shown = 0;
+    for (CFIndex i = 0; i < kept; i++)
+        if (joinerGlyph == 0 || glyphs[i] != joinerGlyph)
+            glyphs[shown++] = glyphs[i];
+    return shown;
+}
+
 CFBitVectorRef CTFontCopyColorGlyphCoverage(CTFontRef font)
 {
     // The glyphs that Darling draws in colour: those with a colour bitmap, not layered outlines (COLR) or SVG.
@@ -2282,7 +2452,7 @@ CFBitVectorRef CTFontCopyGlyphCoverageForFeature(CTFontRef font, CFDictionaryRef
 {
     if (ktFont(font) == nil || feature == NULL)
         return NULL;
-    // Darling's layout applies no feature substitutions (GSUB, morx), so a
+    // Darling's layout applies no feature that is asked for by name (GSUB, morx), so a
     // feature changes no glyph: the coverage is empty. It is a bit vector
     // over all glyphs of the font, as callers read it without a NULL check.
     CFIndex count = CTFontGetGlyphCount(font);

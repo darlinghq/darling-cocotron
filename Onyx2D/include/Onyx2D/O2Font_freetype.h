@@ -196,10 +196,11 @@ NSArray *O2FontCopyStandardFamilyNamesWithStandIn(void);
 
 // Returns an owned font covering all supplied Unicode scalar values, or nil. The language (a
 // BCP 47 tag such as "zh-Hant-TW", or NULL) is passed on to fontconfig, whose configuration
-// decides which faces suit it.
+// decides which faces suit it. A font with outlines for the text is taken before one with colour bitmaps, or
+// after it if preferColor is set.
 O2FontRef O2FontCreateWithCodePointCoverage(const uint32_t *codePoints,
                                            size_t count, FT_Face baseFace,
-                                           const char *language);
+                                           const char *language, BOOL preferColor);
 
 /* How a glyph is rendered. The fractional part of the pen position is
  * rendered into the bitmap as one of O2FreeTypeSubpixelSteps(quantized)

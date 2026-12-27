@@ -528,8 +528,11 @@ static CFDictionaryRef createClusterRun(
         }
     }
 
-    CFIndex glyphCount = 0;
-    for (CFIndex index = 0; index < characterCount; ++index) {
+    CFIndex glyphCount = KTFontGetPictureGlyphs(selectedFont, characters, characterCount, glyphs);
+    bool pictures = glyphCount > 0;
+    for (CFIndex index = 0; index < glyphCount; ++index)
+        indices[index] = sourceRange.location;
+    for (CFIndex index = 0; !pictures && index < characterCount; ++index) {
         bool ignorable = KTIsDefaultIgnorableCharacter(characters[index]);
         if (ignorable && glyphCount > 0)
             continue;
@@ -546,10 +549,11 @@ static CFDictionaryRef createClusterRun(
                                glyphs, advances, glyphCount);
     CGFloat runWidth = 0;
     for (CFIndex index = 0; index < glyphCount; ++index) {
-        positions[index] = CGPointMake(*linePosition, 0);
+        // Pictures without one for the whole sequence stand side by side, not on top of each other as marks do.
+        positions[index] = CGPointMake(*linePosition + (pictures ? runWidth : 0), 0);
         if (glyphs[index] == KT_DELETED_GLYPH)
             advances[index] = CGSizeZero;
-        if (index == 0)
+        if (index == 0 || pictures)
             runWidth += advances[index].width;
         else
             advances[index] = CGSizeZero;
