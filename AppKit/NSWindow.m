@@ -233,6 +233,8 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
 @interface NSApplication (private)
 - (void) _setMainWindow: (NSWindow *) window;
 - (void) _setKeyWindow: (NSWindow *) window;
+- (NSWindow *) _windowWithKeyStatus;
+- (NSWindow *) _windowWithMainStatus;
 @end
 
 @interface _NSKeyViewPosition : NSObject {
@@ -2831,8 +2833,12 @@ static NSArray *onScreenWindowDescriptions(void) {
     return NSWindowOcclusionStateVisible;
 }
 
+// QUIRK: -isKeyWindow and -isMainWindow do not ask -[NSApplication keyWindow] and -mainWindow, so a subclass of
+// NSApplication that overrides those to name another window does not change the answer. Not documented. Evidence:
+// black-box observation on macOS 26.7.3 (tier 2).
+// Test: tests/appkit-window-key-status-overridden-application.m
 - (BOOL) isKeyWindow {
-    return ([NSApp keyWindow] == self) ? YES : NO;
+    return ([NSApp _windowWithKeyStatus] == self) ? YES : NO;
 }
 
 // SPI: whether the window is drawn as the key window. WebKit's WebView asks it to decide whether its page is
@@ -2907,7 +2913,7 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 - (BOOL) isMainWindow {
-    return ([NSApp mainWindow] == self) ? YES : NO;
+    return ([NSApp _windowWithMainStatus] == self) ? YES : NO;
 }
 
 - (BOOL) isMiniaturized {
