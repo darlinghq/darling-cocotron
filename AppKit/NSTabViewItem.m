@@ -60,6 +60,10 @@ NSString *_NSTruncatedStringWithAttributesInRect(NSString *string,
     // on macOS 26.7.3 (tier 2). Test: tests/appkit-tabviewcontroller.m
     if ([viewController title] != nil)
         [item setLabel: [viewController title]];
+    // macOS 26.1 (tabsvc-13-children-out.txt:50): a plain NSViewController without a title gives 'NSViewController'.
+    // A subclass was not probed and keeps the empty label.
+    else if ([viewController class] == [NSViewController class])
+        [item setLabel: @"NSViewController"];
     return item;
 }
 
@@ -191,6 +195,7 @@ NSString *_NSTruncatedStringWithAttributesInRect(NSString *string,
     label = [label copy];
     [_label release];
     _label = label;
+    [_tabView _itemLabelDidChange: self];
 }
 
 - (void) setView: (NSView *) view {

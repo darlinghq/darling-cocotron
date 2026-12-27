@@ -116,6 +116,7 @@ typedef NS_ENUM(NSUInteger, NSTabViewBorderType) {
 - (void) takeSelectedTabViewItemFromSender: (nullable id) sender;
 
 - (void) _itemViewDidChange: (null_unspecified NSTabViewItem *) item;
+- (void) _itemLabelDidChange: (null_unspecified NSTabViewItem *) item;
 
 @end
 
