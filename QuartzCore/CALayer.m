@@ -3169,6 +3169,10 @@ static void makeLayerDefaults(void) {
     return NO;
 }
 
+- (BOOL) _roundsOwnContent {
+    return NO;
+}
+
 - (BOOL) _drawLayerContents: (CGRect) bounds opacity: (CGFloat) opacity {
     return NO;
 }
