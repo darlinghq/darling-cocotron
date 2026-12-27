@@ -666,10 +666,15 @@ O2PathRef O2PathCreateCopyByStrokingPath(O2PathRef self,
             }
             BOOL closed = end < elementCount && elements[end] == kO2PathElementCloseSubpath;
             if (degenerate) {
-                // Match FreeType outer-contour winding for nonzero fills.
-                if (cap == 1 && (closed || endPoint > pointIndex))
-                    O2PathAddEllipseInRect(path, transform,
-                        O2RectMake(current.x - radius, current.y + radius, width, -width));
+                // Match FreeType outer-contour winding for nonzero fills: a
+                // circle mirrored at its center runs the other way round.
+                if (cap == 1 && (closed || endPoint > pointIndex)) {
+                    O2AffineTransform mirror = O2AffineTransformMake(1, 0, 0, -1, 0, 2 * current.y);
+                    if (transform != NULL)
+                        mirror = O2AffineTransformConcat(mirror, *transform);
+                    O2PathAddEllipseInRect(path, &mirror,
+                        O2RectMake(current.x - radius, current.y - radius, width, width));
+                }
                 pointIndex = endPoint;
             } else {
                 FT_Vector start = {llround((current.x - origin.x) * scale),
