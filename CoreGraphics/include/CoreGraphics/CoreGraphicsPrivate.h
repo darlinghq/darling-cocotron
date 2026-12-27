@@ -299,6 +299,9 @@ extern double _CGSDisplayBackingScaleFactor(CGDirectDisplayID display);
 // framework that talks to the window system itself. false (and *frame untouched) when the display does not exist
 // or the window system has no such coordinates (Wayland).
 extern bool _CGSDisplayNativeFrame(CGDirectDisplayID display, CGRect *frame);
+// The part of the display that the desktop's own panels leave free, in the global space of CGDisplayBounds(). The menu bar of
+// this system is not taken off. The whole bounds when the window system does not tell.
+extern CGRect _CGSDisplayFreeArea(CGDirectDisplayID display);
 // The EDID the display's output carries, or NULL; the caller releases it.
 extern CFDataRef _CGSDisplayCopyEDID(CGDirectDisplayID display);
 // The name the window system gives the display's output (a description or a connector name), or NULL; the

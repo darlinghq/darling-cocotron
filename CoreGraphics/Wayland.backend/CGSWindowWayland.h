@@ -132,6 +132,8 @@ typedef enum {
     // before it saw the unmapping, and acknowledging those is a protocol error: only the last one, the
     // answer to the empty commit, is acknowledged, when the unmapping is over.
     BOOL _unmapping;
+    // The layer surface is a menu bar that keeps its space free.
+    BOOL _reservesSpace;
     // The toplevel was unmapped by ordering it out; the compositor forgets its title, size limits and parent then.
     BOOL _unmappedToplevel;
     BOOL _hasPendingConfigure;

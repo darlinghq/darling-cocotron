@@ -24,6 +24,7 @@
 #import "CGSWaylandCursor.h"
 #import "CGSWaylandTouch.h"
 #import "CGSWaylandForeignToplevels.h"
+#import "CGSWaylandFreeArea.h"
 #import "CGSWaylandInputMethod.h"
 #import "CGSWaylandTablet.h"
 #import "CGSWaylandKeymap.h"
@@ -85,6 +86,8 @@ typedef struct {
     NSMutableArray *_pendingModes;
     // wl_output version 4: the connector name and the human readable description, published at done.
     NSString *_outputName, *_pendingName, *_outputDescription, *_pendingDescription;
+    // What the desktop's panels leave free; nil where the compositor has no layer shell.
+    CGSWaylandFreeArea *_freeArea;
 }
 @end
 
@@ -96,6 +99,8 @@ typedef struct {
     [_pendingDescription release];
     [_modes release];
     [_pendingModes release];
+    [_freeArea stop];
+    [_freeArea release];
     [super dealloc];
 }
 @end
@@ -228,6 +233,9 @@ static int CGSWaylandDispatchEvent(const void *kind, void *proxy, uint32_t opcod
                                                               kind: objectKind
                                                              proxy: (struct wl_proxy *) proxy
                                                          arguments: args];
+                break;
+            case CGSWaylandObjectFreeArea:
+                [(CGSWaylandFreeArea *) object handleEvent: opcode proxy: (struct wl_proxy *) proxy arguments: args];
                 break;
             case CGSWaylandObjectDataDevice:
             case CGSWaylandObjectDataOffer:
@@ -1559,6 +1567,8 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
         [output->_modes release];
         output->_modes = [output->_pendingModes copy];
     }
+    if (output->_freeArea == nil && _layerShell != NULL)
+        output->_freeArea = [[CGSWaylandFreeArea alloc] initWithConnection: self output: output->_proxy];
     [self outputsChanged];
 }
 
@@ -2557,6 +2567,8 @@ static NSDictionary *modeDictionary(int32_t width, int32_t height, double refres
         screen.displayID = (CGDirectDisplayID) ([screens count] + 1);
         screen.bounds = bounds;
         screen.backingScale = scale;
+        if (output->_freeArea != nil)
+            screen.freeArea = [output->_freeArea areaInBounds: bounds withMenuBars: output == first];
         NSString *outputName = [output->_outputDescription length] > 0 ? output->_outputDescription : output->_outputName;
         screen.name = [outputName length] > 0 ? outputName : nil;
         screen.connectorName = [output->_outputName length] > 0 ? output->_outputName : nil;

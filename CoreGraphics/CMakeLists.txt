@@ -281,6 +281,7 @@ set(CG_WAYLAND_BACKEND_SOURCES
 	CGSConnectionWayland.m
 	CGSWaylandKeyboard.m
 	CGSWaylandForeignToplevels.m
+	CGSWaylandFreeArea.m
 	CGSWaylandPointer.m
 	CGSWaylandCursor.m
 	CGSWaylandClipboard.m

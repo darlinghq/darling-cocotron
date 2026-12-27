@@ -616,6 +616,11 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     [self outputsDidChange];
 }
 
+// What the panels leave free of an output that changed is known a moment after the change itself, which was announced already.
+- (void) nativeConnectionDisplayFreeAreaKnown {
+    [self _postScreenParametersChanged];
+}
+
 // The preferred description of one of our surfaces changed. CoreGraphics gave us the feedback
 // proxy; the window that owns it reads the description through the same color manager.
 - (void) nativeConnectionSurfaceColorPreferenceChanged: (void *) feedback {
