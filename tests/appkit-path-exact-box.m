@@ -73,8 +73,8 @@ int main(void) {
         CGPathRelease(p);
 
         p = CGPathCreateMutable();
-        BOOL null = CGRectIsNull(CGPathGetPathBoundingBox(p));
-        printf("%s CGPath: empty\n", null ? "ok  " : "FAIL");
+        BOOL null = CGRectIsNull(CGPathGetPathBoundingBox(p)) && CGRectIsNull(CGPathGetPathBoundingBox(NULL));
+        printf("%s CGPath: empty and NULL\n", null ? "ok  " : "FAIL");
         failures += !null;
         CGPathMoveToPoint(p, NULL, 3, 4);
         CGPathAddCurveToPoint(p, NULL, 3, 44, 13, 44, 13, 4);

@@ -501,7 +501,7 @@ static void addCurve(double p0, double p1, double p2, double p3, double *low, do
 }
 
 O2Rect O2PathGetPathBoundingBox(O2PathRef self) {
-    if (self->_numberOfPoints == 0)
+    if (self == NULL || self->_numberOfPoints == 0)
         return O2RectMake(INFINITY, INFINITY, 0, 0); // the null rectangle
 
     const O2Point *p = self->_points;
