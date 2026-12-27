@@ -49,6 +49,7 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
 }
 
 - (void) dealloc {
+    [self withdrawListing];
     CGContextRelease(_contents);
     [_surfaces release];
     [_dragDestination release];
@@ -157,6 +158,7 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
 }
 
 - (void) invalidate {
+    [self withdrawListing];
     [self setToplevelEventProc: NULL info: NULL];
     [_connection _windowInvalidated: _windowId];
 }

@@ -62,6 +62,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSWindowTabGroup+Private.h>
 #import "DarlingLayout.h"
+#import "NSControl-Private.h"
 #import "NSDelegateNotifications.h"
 #import "NSDisplayLinkInternal.h"
 #import "DarlingWindowPresentation.h"
@@ -233,6 +234,8 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
 @interface NSApplication (private)
 - (void) _setMainWindow: (NSWindow *) window;
 - (void) _setKeyWindow: (NSWindow *) window;
+- (NSWindow *) _windowWithKeyStatus;
+- (NSWindow *) _windowWithMainStatus;
 @end
 
 @interface _NSKeyViewPosition : NSObject {
@@ -554,6 +557,12 @@ static void runPendingSourcesDuringDrag(NSTimeInterval budget) {
 
 - (void) setKind: (NSWindowButton) kind {
     _kind = kind;
+}
+
+- (NSAccessibilitySubrole) _accessibilityDefaultSubrole {
+    return _kind == NSWindowCloseButton         ? NSAccessibilityCloseButtonSubrole
+           : _kind == NSWindowMiniaturizeButton ? NSAccessibilityMinimizeButtonSubrole
+                                                : NSAccessibilityZoomButtonSubrole;
 }
 
 - (void) drawWithFrame: (NSRect) frame inView: (NSView *) view {
@@ -1191,18 +1200,23 @@ static NSArray *onScreenWindowDescriptions(void) {
     // view with -setContentView:, but sends neither -frameRectForContentRect:
     // nor -contentRectForFrameRect: to the instance. A subclass override of
     // those two methods therefore does not run before the subclass's own
-    // initializer has. The frame is moved onto the screen here, without
-    // sending -constrainFrameRect:toScreen: either; ordering the window in
-    // later does not move it again. Not documented. Evidence: black-box
+    // initializer has. Not documented. Evidence: black-box
     // observation on macOS 27.0.1 arm64 (tier 2) of an NSWindow subclass
     // that records the overrides called during
     // -initWithContentRect:styleMask:backing:defer:, for titled and
-    // borderless windows, deferred or not, and of the frame of a window
-    // created partly off screen, after init and after -orderFront:.
+    // borderless windows, deferred or not.
     // Test: appkit_window_init_overrides.m (window init QUIRK).
     _frame = [[self class] frameRectForContentRect: contentRect
                                          styleMask: styleMask];
-    _frame = constrainRectToScreen(_frame, [NSScreen mainScreen]);
+    // QUIRK: a titled window of which nothing would lie in the visible frame of the main screen, one meant for another
+    // screen as well, is moved onto the main screen, without -constrainFrameRect:toScreen:. Any other window is
+    // where the caller asked, also outside all screens. Not documented. Evidence: black-box observation on macOS
+    // 26.7.3 arm64 with two screens (tier 2) of windows that are never shown. Not followed: macOS chooses another place
+    // on the main screen, and moves up a frame that starts below the visible frame, by the height of the Dock there.
+    // Test: tests/appkit-window-init-frame.m (test_quirk_titled_window_moved_to_main_screen)
+    if ((styleMask & NSWindowStyleMaskTitled) && !NS_EXTRA(NSWindow, self)->_isPlacedOnGivenScreen &&
+        !NSIntersectsRect(_frame, [[NSScreen mainScreen] visibleFrame]))
+        _frame = constrainRectToScreen(_frame, [NSScreen mainScreen]);
     NS_EXTRA(NSWindow, self)->_savedFrame = _frame;
 
     _level = NSNormalWindowLevel;
@@ -1274,11 +1288,20 @@ static NSArray *onScreenWindowDescriptions(void) {
                                defer: (BOOL) defer
                               screen: (NSScreen *) screen
 {
-    // FIX, relocate contentRect
-    return [self initWithContentRect: contentRect
+    // The content rectangle is relative to the origin of the screen, for no screen to that of the global space. The
+    // designated initializer gets it as it is, and -setFrameOrigin: moves the window to the screen (what overrides of
+    // the two are sent on macOS 26.7.3, black-box observation). The designated initializer does not move a titled window
+    // onto the main screen then: it would compare a relative rectangle with that screen, as macOS does.
+    NS_EXTRA(NSWindow, self)->_isPlacedOnGivenScreen = screen != nil;
+    self = [self initWithContentRect: contentRect
                            styleMask: styleMask
                              backing: backing
                                defer: defer];
+    if (screen != nil) {
+        NSPoint origin = [self frame].origin, screenOrigin = [screen frame].origin;
+        [self setFrameOrigin: NSMakePoint(origin.x + screenOrigin.x, origin.y + screenOrigin.y)];
+    }
+    return self;
 }
 
 + defaultAnimationForKey: (NSString *) key {
@@ -2831,8 +2854,12 @@ static NSArray *onScreenWindowDescriptions(void) {
     return NSWindowOcclusionStateVisible;
 }
 
+// QUIRK: -isKeyWindow and -isMainWindow do not ask -[NSApplication keyWindow] and -mainWindow, so a subclass of
+// NSApplication that overrides those to name another window does not change the answer. Not documented. Evidence:
+// black-box observation on macOS 26.7.3 (tier 2).
+// Test: tests/appkit-window-key-status-overridden-application.m
 - (BOOL) isKeyWindow {
-    return ([NSApp keyWindow] == self) ? YES : NO;
+    return ([NSApp _windowWithKeyStatus] == self) ? YES : NO;
 }
 
 // SPI: whether the window is drawn as the key window. WebKit's WebView asks it to decide whether its page is
@@ -2907,7 +2934,7 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 - (BOOL) isMainWindow {
-    return ([NSApp mainWindow] == self) ? YES : NO;
+    return ([NSApp _windowWithMainStatus] == self) ? YES : NO;
 }
 
 - (BOOL) isMiniaturized {
@@ -3838,7 +3865,18 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     if (clearAfterFit)
         [self setViewsNeedDisplay: NO];
     [self layoutIfNeeded];
+    if (NS_EXTRA(NSWindow, self)->_platformSizeWaitsForLayout) {
+        NS_EXTRA(NSWindow, self)->_platformSizeWaitsForLayout = NO;
+        if ([self _hasNoContentSize] && [_platformWindow respondsToSelector: @selector(frame)])
+            [self platformWindow: _platformWindow frameChanged: [_platformWindow frame] didSize: YES];
+    }
     return [self isVisible] && ![self isMiniaturized];
+}
+
+- (BOOL) _hasNoContentSize {
+    NSSize size = [self contentRectForFrameRect: _frame].size;
+
+    return size.width <= 0 || size.height <= 0;
 }
 
 - (void) _displayViews {
@@ -4727,12 +4765,15 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 
         // Event goes to view, not first responder.
         [self _setMouseDownView: view forButton: 0];
+        _NSControlTrackingBegin(view, event);
         [view mouseDown: event];
+        _NSControlTrackingFinish();
         break;
     }
 
     case NSLeftMouseUp:
         [[self _takeMouseDownViewForButton: 0] mouseUp: event];
+        _NSControlTrackingFinish();
         break;
 
     case NSRightMouseDown: {
@@ -4797,6 +4838,10 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         break;
 
     case NSKeyDown:
+        // Escape goes to a view that has it as its key equivalent before the first responder interprets it as
+        // -cancelOperation: (documented there).
+        if ([[event charactersIgnoringModifiers] isEqualToString: @"\x1b"] && [self performKeyEquivalent: event])
+            break;
         [[self _currentFirstResponder] keyDown: event];
         break;
 
@@ -6164,6 +6209,17 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
            frameChanged: (NSRect) frame
                 didSize: (BOOL) didSize
 {
+    // No window of a window system is without a size, and a window manager makes a small one larger. A window that has
+    // no size yet may get it from its content in the display cycle that ordering it in has asked for; it takes the
+    // window system's only if that does not happen.
+    // Test: tests/appkit-window-size-from-first-layout.m
+    if ([self viewsNeedDisplay] && ![self isMiniaturized] && [self _hasNoContentSize]) {
+        NS_EXTRA(NSWindow, self)->_platformSizeWaitsForLayout = YES;
+        frame.origin.y = NSMaxY(frame) - NSHeight(_frame);
+        frame.size = _frame.size;
+        didSize = NO;
+    }
+
     // Don't allow the platform window changes to violate our window size limits
     // (if we have them). Windows (for example) likes to make the platform
     // window very small so it fits in the task bar...
@@ -6572,19 +6628,20 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     return NS_EXTRA(NSWindow, self)->_undoManager;
 }
 
+// The first responder, or a responder after it, gives the undo manager.
 - (void) undo: (id) sender {
-    [[self undoManager] undo];
+    [[[self firstResponder] undoManager] undo];
 }
 
 - (void) redo: (id) sender {
-    [[self undoManager] redo];
+    [[[self firstResponder] undoManager] redo];
 }
 
 - (BOOL) validateMenuItem: (NSMenuItem *) item {
     if ([item action] == @selector(undo:))
-        return [[self undoManager] canUndo];
+        return [[[self firstResponder] undoManager] canUndo];
     if ([item action] == @selector(redo:))
-        return [[self undoManager] canRedo];
+        return [[[self firstResponder] undoManager] canRedo];
     if ([item action] == @selector(toggleToolbarShown:))
         return _toolbar != nil;
 

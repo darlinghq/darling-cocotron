@@ -162,8 +162,28 @@
 }
 
 - (void) dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver: self];
     [_attributedString release];
     [super dealloc];
+}
+
+// Whatever is recorded for undo after the event of this action opens a group of its own.
+- (void) registerUndoInTextStorage: (NSTextStorage *) textStorage {
+    [[_undoManager prepareWithInvocationTarget: self] undoRedo: textStorage];
+    [[NSNotificationCenter defaultCenter] addObserver: self
+                                             selector: @selector(undoGroupOpened:)
+                                                 name: NSUndoManagerDidOpenUndoGroupNotification
+                                               object: _undoManager];
+}
+
+- (void) undoGroupOpened: (NSNotification *) notification {
+    _undoGroupOpened = YES;
+    [[NSNotificationCenter defaultCenter] removeObserver: self];
+}
+
+// NO when the undo manager got another action since, or dropped its actions.
+- (BOOL) isLatestUndoAction {
+    return !_undoGroupOpened && [_undoManager canUndo];
 }
 
 - (BOOL) coalesceAffectedRange: (NSRange) affectedRange
@@ -178,10 +198,13 @@
     // the affected & replacement range location matches
     if ((selectedRange.length == 0) &&
         (selectedRange.location == NSMaxRange(_replacementRange)) &&
+        (NSMaxRange(affectedRange) == NSMaxRange(_replacementRange)) &&
         (affectedRange.location == replacementRange.location)) {
         if (replacementRange.length > 0) {
-            // Extending the replacement range - new text is just added
-            _replacementRange.length += replacementRange.length;
+            // New text is added, or takes the place of the end of what was typed (marked text, an accent).
+            if (affectedRange.length > _replacementRange.length)
+                return NO;
+            _replacementRange.length += replacementRange.length - affectedRange.length;
             return YES;
         } else {
             // First try to shorten the replacement range (we're deleting some

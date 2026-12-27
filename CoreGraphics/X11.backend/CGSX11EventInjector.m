@@ -29,9 +29,6 @@ static Bool (*g_query)(Display *, int *, int *, int *, int *);
 
 // The number of points a wheel step scrolls, and that a line of a line-based scroll event stands for.
 #define kPointsPerStep 10
-// How long an echo is waited for.
-#define kEchoNanoseconds 2000000000ull
-#define kMaxExpected 128
 // Keycodes without symbols used to type characters that are on no key.
 #define kSpareKeys 24
 // A borrowed keycode gets its symbols back this long after it was last typed with. Programs look a key up in the
@@ -39,21 +36,22 @@ static Bool (*g_query)(Display *, int *, int *, int *, int *);
 #define kSpareIdleNanoseconds 2000000000ull
 #define kExitGraceNanoseconds 300000000ull
 
-typedef struct {
-	int type;            // the X event type, 0 for a free slot
-	unsigned int detail; // the keycode or button
-	int x, y;            // where, for a motion
-	CGEventRef posted;   // retained, NULL for the second and further events of one posted event
+// An event the server was asked for, which is to come back to a window of this process (an echo).
+typedef struct Expected {
+	struct Expected *next;
+	unsigned long serial; // of the request that makes the event
+	int type;             // the X event type
+	unsigned int detail;  // the keycode or button
+	int x, y;             // where, for a motion
+	CGEventRef posted;    // retained, NULL for the second and further events of one posted event
 	CGEventType eventType;
-	uint64_t until;
 } Expected;
 
 // What the process holds down on the server, so that it can be let go when the process ends.
 static uint8_t g_heldKeys[32];
 static uint32_t g_heldButtons;
 static pthread_mutex_t g_mutex = PTHREAD_MUTEX_INITIALIZER;
-static Expected g_expected[kMaxExpected];
-static int g_nextExpected;
+static Expected *g_expected; // oldest first
 static KeyCode g_spare[kSpareKeys];
 static KeySym g_spareSymbol[kSpareKeys];
 static int g_spareCount, g_spareNext;
@@ -161,13 +159,16 @@ static void restoreServer(void) {
 }
 
 // Called with g_mutex held.
-static void expect(int type, unsigned int detail, int x, int y, CGEventRef posted, CGEventType eventType) {
-	Expected *slot = &g_expected[g_nextExpected];
-	g_nextExpected = (g_nextExpected + 1) % kMaxExpected;
-	if (slot->posted != NULL)
-		CFRelease(slot->posted);
-	*slot = (Expected){ type, detail, x, y, posted != NULL ? (CGEventRef) CFRetain(posted) : NULL, eventType,
-		now() + kEchoNanoseconds };
+static void expect(unsigned long serial, int type, unsigned int detail, int x, int y, CGEventRef posted, CGEventType eventType) {
+	Expected *expected = malloc(sizeof(Expected)), **end = &g_expected;
+	*expected = (Expected){ NULL, serial, type, detail, x, y, posted != NULL ? (CGEventRef) CFRetain(posted) : NULL, eventType };
+	while (*end != NULL)
+		end = &(*end)->next;
+	*end = expected;
+}
+
+static BOOL isKey(int type) {
+	return type == KeyPress || type == KeyRelease;
 }
 
 @implementation CGSX11EventInjector
@@ -206,7 +207,7 @@ static void expect(int type, unsigned int detail, int x, int y, CGEventRef poste
 	if (code == 0 || code > 255)
 		return;
 	if (echo)
-		expect(down ? KeyPress : KeyRelease, code, 0, 0, posted, type);
+		expect(NextRequest(display), down ? KeyPress : KeyRelease, code, 0, 0, posted, type);
 	g_fakeKey(display, code, down, 0);
 	if (down)
 		g_heldKeys[code / 8] |= 1 << (code % 8);
@@ -342,7 +343,7 @@ static KeySym symbolOfCharacter(uint32_t character) {
 	release.xkey.root = DefaultRootWindow(display);
 	release.xkey.keycode = code;
 	release.xkey.same_screen = True;
-	expect(KeyRelease, code, 0, 0, event, kCGEventKeyUp);
+	expect(NextRequest(display), KeyRelease, code, 0, 0, event, kCGEventKeyUp);
 	XSendEvent(display, release.xkey.window, True, KeyReleaseMask, &release);
 }
 
@@ -429,12 +430,13 @@ static KeySym symbolOfCharacter(uint32_t character) {
 	if (!always && XQueryPointer(display, DefaultRootWindow(display), &root, &child, &rootX, &rootY, &winX, &winY, &mask) &&
 		rootX == x && rootY == y)
 		return;
+	unsigned long serial = NextRequest(display);
 	g_fakeMotion(display, -1, x, y, 0);
 	XSync(display, False);
 	// Ours when the pointer is now in a window of this process, or a button pressed in one still holds it. The
 	// thread that reads the event waits for g_mutex, which we hold, so it is not too late to say what to expect.
 	if ([_connection _pointerIsOverOwnWindow] || g_heldButtons != 0)
-		expect(MotionNotify, 0, x, y, posted, type);
+		expect(serial, MotionNotify, 0, x, y, posted, type);
 }
 
 - (void) postMouseEvent: (CGEventRef) event {
@@ -468,7 +470,7 @@ static KeySym symbolOfCharacter(uint32_t character) {
 	unsigned int pressed[4];
 	int count = [self pressModifiers: CGEventGetFlags(event) pressed: pressed echo: [_connection _keyboardFocusIsOwnWindow]];
 	if (echo)
-		expect(down ? ButtonPress : ButtonRelease, detail, 0, 0, event, type);
+		expect(NextRequest(display), down ? ButtonPress : ButtonRelease, detail, 0, 0, event, type);
 	g_fakeButton(display, detail, down, 0);
 	if (down)
 		g_heldButtons |= 1u << detail;
@@ -498,7 +500,7 @@ static KeySym symbolOfCharacter(uint32_t character) {
 		unsigned int detail = axis == 0 ? (steps > 0 ? 4 : 5) : (steps > 0 ? 6 : 7);
 		for (int64_t i = 0; i < llabs(steps) && i < 100; i++) {
 			if (echo)
-				expect(ButtonPress, detail, 0, 0, posted, kCGEventScrollWheel);
+				expect(NextRequest(display), ButtonPress, detail, 0, 0, posted, kCGEventScrollWheel);
 			posted = NULL;
 			g_fakeButton(display, detail, True, 0);
 			g_fakeButton(display, detail, False, 0);
@@ -534,32 +536,53 @@ static KeySym symbolOfCharacter(uint32_t character) {
 	return taken;
 }
 
+// An event carries the serial of the last request the server had processed when it was sent, so the echo of a request
+// never has a lower one. It can have a higher one: a window manager that holds the pointer back while it looks at a click
+// lets the events go later. The events of the keyboard, and those of the pointer, stay in order though: once one that was
+// made after a request is here, no echo that comes before it is still on its way.
 - (BOOL) takeEchoOfEvent: (XEvent *) event posted: (CGEventRef *) posted type: (CGEventType *) type {
 	unsigned int detail = 0;
 	switch (event->type) {
 		case KeyPress: case KeyRelease: detail = event->xkey.keycode; break;
-		case ButtonPress: case ButtonRelease: detail = event->xbutton.button; break;
+		case ButtonRelease:
+			// The wheel has no echo of its release.
+			if (event->xbutton.button >= 4 && event->xbutton.button <= 7)
+				return NO;
+			// fall through
+		case ButtonPress: detail = event->xbutton.button; break;
 		case MotionNotify: break;
 		default: return NO;
 	}
-	BOOL found = NO;
-	uint64_t time = now();
 
 	pthread_mutex_lock(&g_mutex);
-	// Oldest first.
-	for (int i = 0; i < kMaxExpected && !found; i++) {
-		Expected *slot = &g_expected[(g_nextExpected + i) % kMaxExpected];
-		if (slot->type != event->type || slot->until < time || slot->detail != detail ||
-			(event->type == MotionNotify && (slot->x != event->xmotion.x_root || slot->y != event->xmotion.y_root)))
+	Expected *found = g_expected;
+	while (found != NULL && (found->type != event->type || (long) (event->xany.serial - found->serial) < 0 ||
+			found->detail != detail ||
+			(event->type == MotionNotify && (found->x != event->xmotion.x_root || found->y != event->xmotion.y_root))))
+		found = found->next;
+
+	for (Expected **link = &g_expected, *expected; (expected = *link) != NULL;) {
+		if (expected == found) {
+			*link = expected->next;
+			break;
+		}
+		if (isKey(expected->type) != isKey(event->type) || (long) (event->xany.serial - expected->serial) <= 0) {
+			link = &expected->next;
 			continue;
-		*posted = slot->posted;
-		*type = slot->eventType;
-		slot->posted = NULL;
-		slot->type = 0;
-		found = YES;
+		}
+		*link = expected->next;
+		if (expected->posted != NULL)
+			CFRelease(expected->posted);
+		free(expected);
 	}
 	pthread_mutex_unlock(&g_mutex);
-	return found;
+
+	if (found == NULL)
+		return NO;
+	*posted = found->posted;
+	*type = found->eventType;
+	free(found);
+	return YES;
 }
 
 @end

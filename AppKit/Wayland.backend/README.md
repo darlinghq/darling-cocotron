@@ -114,9 +114,9 @@ the session bus with the [`com.canonical.dbusmenu`](https://github.com/AyatanaIn
 Global Menu applet or the application menu button of the title bars), so the name is the sign that the menu will
 be seen.
 
-Otherwise the windows that can carry it (titled, not panels or sheets, see `+[NSWindow
+Otherwise the windows that can carry it (by default only the main window; titled, not panels or sheets, see `+[NSWindow
 hasMainMenuForStyleMask:]`) draw the menu in a strip of their own. A compositor with `zwlr_layer_shell_v1` also
-gets a menu bar surface along the top of the screen (an `NSMenuBarWindow`, see `NSMenuBarController`), shown only
+gets a menu bar surface along the top of the first screen (an `NSMenuBarWindow`, see `NSMenuBarController`), shown only
 while the application is active, has a main menu and no visible window carries the strip: an application with
 only borderless or utility windows, or none. An xdg-shell client alone cannot place such a surface, so there the
 strips are all there is, and a titled window keeps its strip also under a full-size content view or an invisible
@@ -125,9 +125,12 @@ keyboard focus. Closing the last window does not end the activation, because not
 the focus then.
 
 The `DarlingMenuBarStyle` preference (application domain, NSGlobalDomain or `org.darlinghq.AppKit`) changes the
-choice: `window` always uses the strips (the global menu is not used), `screen` never uses them while the menu
-can be shown outside the windows (global menu, or the menu bar surface), and `auto`, the default, is as
-described above. The older boolean `DarlingInWindowMenuBar` means `window` when `DarlingMenuBarStyle` is not set.
+choice: `window` puts a strip in each window that can carry one and `main` only in the main window, both also when
+there is a global menu; `screen` uses no strips while the menu can be shown outside the windows (global menu, or the
+menu bar surface); `auto`, the default, is as described above: the global menu, or else the strip in the main window.
+Whichever the style, a window with a full-size content view carries no strip where the menu bar surface can be shown,
+and the surface is shown while no visible window carries a strip. The older boolean `DarlingInWindowMenuBar` means
+`window` when `DarlingMenuBarStyle` is not set.
 The choice is made once, before the first window frame is computed.
 The setting is read by CoreGraphics (`_CGSMenuBarStyle()`, `_CGSMenuBarUsesWindows()`), which the Menu Manager of
 HIToolbox asks as well: the menu bar of a Carbon application follows the same rule (strips in its document windows, the

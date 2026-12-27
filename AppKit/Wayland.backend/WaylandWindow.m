@@ -215,6 +215,17 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     // An alpha value set before the platform window existed.
     if (_delegate != nil)
         [self setAlphaValue: [_delegate alphaValue]];
+    if ([_delegate ignoresMouseEvents] != _ignoresMouse) {
+        [self updateIgnoresMouse];
+        if (_surfaceCommitted)
+            [self commitSurface];
+    }
+}
+
+// The pointer goes to what is below a window that ignores the mouse. A tool tip leaves it with its parent.
+- (void) updateIgnoresMouse {
+    _ignoresMouse = [_delegate ignoresMouseEvents];
+    [_cgsWindow setToplevelIgnoresMouseEvents: _ignoresMouse || (_popup != NULL && [self isTooltip])];
 }
 
 - (struct wl_proxy *) surface {
@@ -2037,10 +2048,8 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         [self updateToplevelIcon];
         // The session request has to precede the initial commit on the surface.
         [self joinSessionBeforeCommit];
-    } else if (_popup != NULL && ([self isTooltip] || (_genericPopup && [_delegate ignoresMouseEvents]))) {
-        // No grab, and an empty input region: the pointer keeps its focus on the parent while a tool tip is shown beside it.
-        [_cgsWindow setToplevelIgnoresMouseEvents: YES];
     }
+    [self updateIgnoresMouse];
     // The multiplier is double-buffered, so it has to be set before the surface's first commit.
     [self updateAlphaModifier];
 }

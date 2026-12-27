@@ -379,6 +379,11 @@ static void displaysReconfigured(CGDirectDisplayID display, CGDisplayChangeSumma
 }
 
 // Whether the pointer functions of CoreGraphics reach this display (see CGSPointerController.h).
+// Whether the window system keeps a pop-up window on the screen by itself. Where it does not, AppKit places its menus.
+- (BOOL) _keepsPopUpsOnScreen {
+    return NO;
+}
+
 - (BOOL) usesPointerController {
     return YES;
 }
