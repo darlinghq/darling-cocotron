@@ -187,6 +187,8 @@ int main(void) {
         fade.values = @[@0.0, @1.0];
         run(fade, 0.5, @"opacity");
         CHECK(!lit(4, 4), "linear opacity at 0.5 is not opaque");
+        square.opacity = 0; // so that only the animation can light it
+        fade.fillMode = kCAFillModeForwards;
         run(fade, 1.0, @"opacity");
         CHECK(lit(4, 4), "linear opacity at the end is opaque");
 
