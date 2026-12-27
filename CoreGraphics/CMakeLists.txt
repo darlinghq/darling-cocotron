@@ -162,7 +162,6 @@ set(CoreGraphics_sources
 	DarlingFileURIList.m
 	CGSSpaceSPI.c
 	CGBitmapContextSPI.c
-	CGSUnimplemented.c
 	CGEvent.m
 	CGEventKeyboardCharacters.m
 	CGEventSource.m

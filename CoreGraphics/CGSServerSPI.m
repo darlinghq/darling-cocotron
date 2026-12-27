@@ -177,3 +177,15 @@ CGError CGSPackagesEnableConnectionWindowModificationNotifications(CGSConnection
         *outConnectionIsCurrentlyIdle = true;
     return kCGErrorSuccess;
 }
+
+// Measured on macOS 26 (cristim/darling Actions run 52128090670), read as bool: false for the calling program, another
+// application, one with a blocked main thread (whether events reached it was not checked), and unknown processes. True was
+// never seen. NULL crashed there. Stub: an application that hangs is not noticed.
+bool CGSEventIsAppUnresponsive(CGSConnectionID cid, const void *processSerialNumber)
+{
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSLog(@"STUB: CGSEventIsAppUnresponsive always answers no");
+    });
+    return false;
+}
