@@ -6622,19 +6622,20 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     return NS_EXTRA(NSWindow, self)->_undoManager;
 }
 
+// The first responder, or a responder after it, gives the undo manager.
 - (void) undo: (id) sender {
-    [[self undoManager] undo];
+    [[[self firstResponder] undoManager] undo];
 }
 
 - (void) redo: (id) sender {
-    [[self undoManager] redo];
+    [[[self firstResponder] undoManager] redo];
 }
 
 - (BOOL) validateMenuItem: (NSMenuItem *) item {
     if ([item action] == @selector(undo:))
-        return [[self undoManager] canUndo];
+        return [[[self firstResponder] undoManager] canUndo];
     if ([item action] == @selector(redo:))
-        return [[self undoManager] canRedo];
+        return [[[self firstResponder] undoManager] canRedo];
     if ([item action] == @selector(toggleToolbarShown:))
         return _toolbar != nil;
 
