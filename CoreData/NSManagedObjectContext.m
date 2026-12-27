@@ -904,14 +904,30 @@ static void runBlockOfContext(NSManagedObjectContext *context, void (^block)(voi
 }
 #endif /* __BLOCKS__ */
 
+// As on macOS 26.7.3 a context that has fetched or saved is still there after its last owner lets go, so that
+// the objects of a temporary context can be read; macOS keeps it until the run loop turns, this until the pool drains.
+- (void) _outliveCaller {
+    [[self retain] autorelease];
+}
+
+// Objects may outlive the context. Their pointer to it is weak, so those it dropped earlier need nothing here; those it
+// still holds lose their values and its observer.
+- (void) _detachObjectsForDealloc {
+    for (NSManagedObject *object in _registeredObjects) {
+        for (NSString *key in [[[object entity] propertiesByName] allKeys])
+            [object removeObserver: self forKeyPath: key];
+        [object _detachFromGoneContext: self];
+    }
+}
+
 - (void) dealloc {
+    // first: releasing anything below may release objects, whose -didTurnIntoFault can ask for the context
+    [self _detachObjectsForDealloc];
 #if __BLOCKS__
     if (_contextQueue)
         dispatch_release(_contextQueue);
 #endif /* __BLOCKS__ */
     [[NSNotificationCenter defaultCenter] removeObserver:self];
-    [_storeCoordinator release];
-    [_parentContext release];
     [_name release];
     [_pendingRefreshed release];
     [_state->snapshotObjects release];
@@ -932,6 +948,9 @@ static void runBlockOfContext(NSManagedObjectContext *context, void (^block)(voi
     [_queryGenerationToken release];
     [_lock release];
     NSFreeMapTable(_objectIdToObject);
+    // last: an object released above may still ask its values of them
+    [_storeCoordinator release];
+    [_parentContext release];
     free(_state);
     [super dealloc];
 }
@@ -1683,6 +1702,7 @@ static void takeRelated(void *argument) {
 - (NSArray *) executeFetchRequest: (NSFetchRequest *) fetchRequest
                             error: (NSError **) error
 {
+    [self _outliveCaller];
     NSFetchRequestResultType resultType = [fetchRequest resultType];
     if ([[fetchRequest propertiesToGroupBy] count]
             && (resultType != NSDictionaryResultType || ![[fetchRequest propertiesToFetch] count]))
@@ -3140,6 +3160,7 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
 }
 
 - (BOOL)save:(NSError **)error {
+    [self _outliveCaller];
     if (_parentContext != nil)
         return [self _saveToParent: error];
     [[NSNotificationCenter defaultCenter] postNotificationName:NSManagedObjectContextWillSaveNotification object:self];
