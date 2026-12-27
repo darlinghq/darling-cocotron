@@ -3427,10 +3427,14 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     NSSize containerSize = [[self textContainer] containerSize];
     NSSize insetSize = [self _textContainerSizeForViewSize: [self bounds].size];
 
-    if ([self isHorizontallyResizable] == NO)
+    // The container follows the view only in the directions in which it tracks it, whether or not the view resizes to
+    // its text (black-box observation on macOS 26; test: appkit-textview-untracked-container). That of a field editor
+    // tracks nothing: the cells here rely on the view to size it.
+    BOOL fieldEditor = [self isFieldEditor];
+    if (fieldEditor ? ![self isHorizontallyResizable] : [[self textContainer] widthTracksTextView])
         containerSize.width = insetSize.width;
 
-    if ([self isVerticallyResizable] == NO)
+    if (fieldEditor ? ![self isVerticallyResizable] : [[self textContainer] heightTracksTextView])
         containerSize.height = insetSize.height;
 
     [[self textContainer] setContainerSize: containerSize];
