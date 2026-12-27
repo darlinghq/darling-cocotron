@@ -3028,6 +3028,12 @@ CGColorSpaceRef CGDisplayCopyColorSpace(CGDirectDisplayID display) {
     return CGColorSpaceCreateDeviceRGB();
 }
 
+// The screen under `rect` as the window system gives it, NULL where it does not: a ScreenCast portal is then asked.
+CGImageRef CGSCopyScreenImage(CGRect rect, bool showsCursor) {
+    CGSConnection *connection = _CGSConnectionForID(CGSMainConnectionID());
+    return [connection newImageOfScreenRect: rect showsCursor: showsCursor];
+}
+
 #if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
 // One captured frame, converted into the caller's pixels by the stream's frame callback.
 typedef struct {
@@ -3058,9 +3064,14 @@ static void CGDisplayImageGrabFrame(const struct darling_screen_capture_frame *f
 #endif
 
 CGImageRef CGDisplayCreateImageForRect(CGDirectDisplayID display, CGRect rect) {
-#if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
     CGRect bounds = CGDisplayBounds(display);
     CGRect captureRect = CGRectIntersection(rect, bounds);
+    if (CGRectIsNull(captureRect) || CGRectIsEmpty(captureRect))
+        return NULL;
+    CGImageRef screen = CGSCopyScreenImage(captureRect, false);
+    if (screen != NULL)
+        return screen;
+#if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
     struct darling_screen_capture_stream *stream = NULL;
     CGDisplayImageGrab grab;
     CGColorSpaceRef space = NULL;
@@ -3068,8 +3079,6 @@ CGImageRef CGDisplayCreateImageForRect(CGDirectDisplayID display, CGRect rect) {
     CGImageRef image = NULL;
     int result;
 
-    if (CGRectIsNull(captureRect) || CGRectIsEmpty(captureRect))
-        return NULL;
     memset(&grab, 0, sizeof(grab));
     grab.width = (size_t) captureRect.size.width;
     grab.height = (size_t) captureRect.size.height;
