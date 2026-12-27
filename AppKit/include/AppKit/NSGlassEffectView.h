@@ -37,6 +37,7 @@ APPKIT_EXPORT
     CGFloat _cornerRadius;
     NSColor *_tintColor;
     NSGlassEffectViewStyle _style;
+    NSInteger _adaptiveAppearance;
 }
 
 @property(nullable, nonatomic, strong) __kindof NSView *contentView;

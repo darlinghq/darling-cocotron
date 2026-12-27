@@ -1141,7 +1141,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
         return NSMakeRange(NSNotFound, 0);
 
     if (NS_EXTRA(NSTextView, self)->_isRichText)
-        return [[NS_EXTRA(NSTextView, self)->_textStorage string] lineRangeForRange: [self selectedRange]];
+        return [[NS_EXTRA(NSTextView, self)->_textStorage string] paragraphRangeForRange: [self selectedRange]];
     else
         return NSMakeRange(0, [[NS_EXTRA(NSTextView, self)->_textStorage string] length]);
 }

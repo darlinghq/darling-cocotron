@@ -313,10 +313,15 @@ void NSFrameRectWithWidth(NSRect rect, CGFloat width) {
 void NSFrameRectWithWidthUsingOperation(NSRect rect, CGFloat width,
                                         NSCompositingOperation operation)
 {
+    if (NSIsEmptyRect(rect))
+        return;
+
     CGContextRef context = NSCurrentGraphicsPort();
     CGContextSaveGState(context);
     CGContextSetBlendMode(context, _NSBlendModeForCompositingOperation(operation));
     CGRect edge[4];
+    // a negative width would wind the other way and cancel the sides
+    CGFloat between = MAX(rect.size.width - width * 2, 0);
     // left
     edge[0].origin.x = rect.origin.x;
     edge[0].origin.y = rect.origin.y;
@@ -330,12 +335,12 @@ void NSFrameRectWithWidthUsingOperation(NSRect rect, CGFloat width,
     // bottom
     edge[2].origin.x = rect.origin.x + width;
     edge[2].origin.y = rect.origin.y;
-    edge[2].size.width = rect.size.width - width * 2;
+    edge[2].size.width = between;
     edge[2].size.height = width;
     // top
     edge[3].origin.x = rect.origin.x + width;
     edge[3].origin.y = NSMaxY(rect) - width;
-    edge[3].size.width = rect.size.width - width * 2;
+    edge[3].size.width = between;
     edge[3].size.height = width;
 
     CGContextFillRects(NSCurrentGraphicsPort(), edge, 4);
@@ -343,7 +348,7 @@ void NSFrameRectWithWidthUsingOperation(NSRect rect, CGFloat width,
 }
 
 void NSFrameRect(NSRect rect) {
-    CGContextStrokeRectWithWidth(NSCurrentGraphicsPort(), rect, 1);
+    NSFrameRectWithWidth(rect, 1);
 }
 
 void NSDottedFrameRect(NSRect rect) {
@@ -927,6 +932,9 @@ static void focusRingStroke(CGContextRef context, CGPathRef path, CGFloat width,
 }
 
 static void focusRingBand(CGContextRef context, CGPathRef path, BOOL outside, BOOL inside) {
+    if (CGPathIsEmpty(path))
+        return;
+
     // a rectangle around the shape, for the clip that leaves out the inside of the shape
     CGRect clipBounds = CGRectInset(CGPathGetBoundingBox(path), -8, -8);
 

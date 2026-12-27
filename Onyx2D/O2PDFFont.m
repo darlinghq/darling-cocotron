@@ -281,10 +281,6 @@ static inline O2TextEncoding textEncodingWithName(const char *name) {
     return self;
 }
 
-- (O2PDFObjectType) objectType {
-    return O2PDFObjectTypeCached;
-}
-
 - (O2Encoding *) encoding {
     return _encoding;
 }

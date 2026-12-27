@@ -1,5 +1,7 @@
 #import <objc/message.h>
 #import <AppKit/NSAnimationContext.h>
+#import <AppKit/NSLayoutAnchor.h>
+#import <AppKit/NSLayoutConstraint.h>
 #import <AppKit/NSNib.h>
 #import <AppKit/NSNibLoading.h>
 #import <AppKit/NSRaise.h>
@@ -87,6 +89,7 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
 - (void) dealloc {
     unlinkView(self, _view);
     if (NS_EXTRA_ALLOCATED(NSViewController, self)) {
+        [self _removePreferredSizeConstraints];
         [NS_EXTRA(NSViewController, self)->_externalObjectsTableForViewLoading release];
         [NS_EXTRA(NSViewController, self)->_identifier release];
         for (NSViewController *child in NS_EXTRA(NSViewController, self)->_childViewControllers)
@@ -94,6 +97,7 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
         [NS_EXTRA(NSViewController, self)->_childViewControllers release];
         [NS_EXTRA(NSViewController, self)->_storyboard release];
         [NS_EXTRA(NSViewController, self)->_segueTemplates release];
+        [NS_EXTRA(NSViewController, self)->_presentedViewControllers release];
         [NS_EXTRA(NSViewController, self)->_editors release];
         [NS_EXTRA(NSViewController, self)->_autounbinder release];
     }
@@ -108,6 +112,39 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
 
 - (void) setPreferredContentSize: (NSSize) size {
     NS_EXTRA(NSViewController, self)->_preferredContentSize = size;
+    [self _updatePreferredSizeConstraints];
+}
+
+- (void) _removePreferredSizeConstraints {
+    [NSLayoutConstraint deactivateConstraints: NS_EXTRA(NSViewController, self)->_preferredSizeConstraints];
+    [NS_EXTRA(NSViewController, self)->_preferredSizeConstraints release];
+    NS_EXTRA(NSViewController, self)->_preferredSizeConstraints = nil;
+}
+
+// Observed on macOS 26.7.3 (tier 2, black-box probe of the public API): in a window, the view gets a width and a height constraint just
+// above the priority with which a window keeps its size, so the window fits itself to them and content that needs more
+// room still gets it. A size without a width or a height changes nothing: the last full one stays in force.
+// Test: tests/appkit-view-controller-preferred-size.m
+- (void) _updatePreferredSizeConstraints {
+    // Without a window the size is not asked for: while a nib is loaded, a subclass may not be ready to answer.
+    if ([_view window] == nil)
+        return;
+    NSSize size = [self preferredContentSize];
+    if (size.width <= 0 || size.height <= 0)
+        return;
+    NSArray *constraints = NS_EXTRA(NSViewController, self)->_preferredSizeConstraints;
+    if (constraints != nil) {
+        [[constraints objectAtIndex: 0] setConstant: size.width];
+        [[constraints objectAtIndex: 1] setConstant: size.height];
+        [NSLayoutConstraint activateConstraints: constraints]; // the program may have removed them
+        return;
+    }
+    constraints = [NSArray arrayWithObjects: [[_view widthAnchor] constraintEqualToConstant: size.width],
+                                             [[_view heightAnchor] constraintEqualToConstant: size.height], nil];
+    for (NSLayoutConstraint *constraint in constraints)
+        [constraint setPriority: NSLayoutPriorityWindowSizeStayPut + 1];
+    [NSLayoutConstraint activateConstraints: constraints];
+    NS_EXTRA(NSViewController, self)->_preferredSizeConstraints = [constraints retain];
 }
 
 - (NSString *) nibName {
@@ -191,6 +228,8 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
 - (void) setView: (NSView *) value {
     value = [value retain];
     unlinkView(self, _view);
+    if (value != _view)
+        [self _removePreferredSizeConstraints];
     [_view release];
     _view = value;
     if (_view != nil) {
@@ -206,6 +245,7 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
             [_view setNextResponder: self];
         }
     }
+    [self _updatePreferredSizeConstraints];
 }
 
 - (NSArray *) childViewControllers {
@@ -236,7 +276,7 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
     if (child == nil || index < 0 ||
         index > (NSInteger) [NS_EXTRA(NSViewController, self)->_childViewControllers count])
         [NSException raise: NSInvalidArgumentException
-                    format: @"-[%@ %@] invalid child %@ or index %ld",
+                    format: @"-[%@ %@]: %@ cannot become child view controller %ld",
                             [self class], NSStringFromSelector(_cmd), child,
                             (long) index];
 
@@ -253,7 +293,7 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
 - (void) removeChildViewControllerAtIndex: (NSInteger) index {
     if (index < 0 || index >= (NSInteger) [NS_EXTRA(NSViewController, self)->_childViewControllers count])
         [NSException raise: NSRangeException
-                    format: @"-[%@ %@] index %ld out of bounds", [self class],
+                    format: @"-[%@ %@]: there is no child view controller %ld", [self class],
                             NSStringFromSelector(_cmd), (long) index];
 
     NSViewController *child = [NS_EXTRA(NSViewController, self)->_childViewControllers objectAtIndex: index];
@@ -410,11 +450,11 @@ static NSArray *transitionsStillInEffect(NSArray *transitions) {
     // darling-cocotron#1735 for macOS 26.7.3 and 10.14.4). Test: tests/viewcontroller-default-nib.m
     if (path == nil && !named)
         [NSException raise: NSInternalInconsistencyException
-                    format: @"-[%@ loadView] could not load the \"(null)\" nib.", [self class]];
+                    format: @"%@ was made without a nib name, and no nib has the name of its class", [self class]];
     // An explicit nibName with no such nib raises too (probe P16 case E, macOS 26.1).
     if (path == nil)
         [NSException raise: NSInternalInconsistencyException
-                    format: @"-[NSNib _initWithNibNamed:bundle:options:] could not load the nib '%@' in bundle %@.",
+                    format: @"There is no nib called %@ in %@",
                             name, bundle];
 
     NSMutableDictionary *nameTable = [NSMutableDictionary dictionaryWithObject: self forKey: NSNibOwner];

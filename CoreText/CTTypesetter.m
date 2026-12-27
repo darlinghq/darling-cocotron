@@ -23,6 +23,10 @@
     UBreakIterator *_charBreakIter;
     uint64_t _lineBreakGen;
     uint64_t _charBreakGen;
+    // For the lines: whether they need the bidirectional algorithm (-1 before the first), and its last paragraph.
+    int _needsBidi;
+    KTBidiParagraph _bidiParagraph;
+    pthread_mutex_t _bidiLock;
 }
 @end
 
@@ -35,6 +39,8 @@
     if (_lineBreakIter) ubrk_close(_lineBreakIter);
     if (_charBreakIter) ubrk_close(_charBreakIter);
     free(_characters);
+    KTCoreTextClearBidiParagraph(&_bidiParagraph);
+    pthread_mutex_destroy(&_bidiLock);
     if (_string) CFRelease(_string);
     if (_options) CFRelease(_options);
     [super dealloc];
@@ -48,6 +54,8 @@ CTTypesetterRef CTTypesetterCreateWithAttributedString(CFAttributedStringRef str
 CTTypesetterRef CTTypesetterCreateWithAttributedStringAndOptions(CFAttributedStringRef string, CFDictionaryRef options) {
     _CTTypesetter *ts = [[_CTTypesetter alloc] init];
     if (!ts) return NULL;
+    ts->_needsBidi = -1;
+    pthread_mutex_init(&ts->_bidiLock, NULL);
     if (string) {
         ts->_string = CFAttributedStringCreateCopy(kCFAllocatorDefault, string);
         if (!ts->_string) {
@@ -114,7 +122,17 @@ CTLineRef CTTypesetterCreateLine(CTTypesetterRef typesetter, CFRange stringRange
         return NULL;
     if (stringRange.length == 0)
         stringRange.length = totalLen - stringRange.location;
-    return KTCoreTextCreateLineWithRange(ts->_string, stringRange);
+    pthread_mutex_lock(&ts->_bidiLock);
+    if (ts->_needsBidi < 0)
+        ts->_needsBidi = KTCoreTextStringNeedsBidi(ts->_string);
+    int needsBidi = ts->_needsBidi;
+    if (!needsBidi) {
+        pthread_mutex_unlock(&ts->_bidiLock);
+        return KTCoreTextCreateLine(ts->_string, stringRange, false, NULL);
+    }
+    CTLineRef line = KTCoreTextCreateLine(ts->_string, stringRange, true, &ts->_bidiParagraph);
+    pthread_mutex_unlock(&ts->_bidiLock);
+    return line;
 }
 
 CTLineRef CTTypesetterCreateLineWithOffset(CTTypesetterRef typesetter, CFRange stringRange, double offset) {

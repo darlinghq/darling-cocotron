@@ -57,6 +57,30 @@ static const CGFloat kDefaultDamping = 10;
     return self;
 }
 
+- (instancetype) initWithPerceptualDuration: (CFTimeInterval) perceptualDuration bounce: (CGFloat) bounce {
+    self = [self init];
+    if (self != nil) {
+        double w0 = 2 * M_PI / perceptualDuration;
+        // The damping ratio that the bounce getter turns back into bounce.
+        double zeta = bounce < 0 ? 1 / (1 + bounce) : 1 - bounce;
+
+        [self setStiffness: w0 * w0];
+        [self setDamping: 2 * zeta * w0];
+        [self setDuration: [self settlingDuration]];
+    }
+    return self;
+}
+
+- (CFTimeInterval) perceptualDuration {
+    return 2 * M_PI * sqrt(NS_EXTRA(CASpringAnimation, self)->_mass / NS_EXTRA(CASpringAnimation, self)->_stiffness);
+}
+
+- (CGFloat) bounce {
+    double zeta = NS_EXTRA(CASpringAnimation, self)->_damping /
+        (2 * sqrt(NS_EXTRA(CASpringAnimation, self)->_mass * NS_EXTRA(CASpringAnimation, self)->_stiffness));
+    return zeta > 1 ? 1 / zeta - 1 : 1 - zeta;
+}
+
 - (CGFloat) mass {
     return NS_EXTRA(CASpringAnimation, self)->_mass;
 }

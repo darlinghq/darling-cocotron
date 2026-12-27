@@ -67,6 +67,12 @@ const NSFontWeight NSFontWeightBold = 0.4f;
 const NSFontWeight NSFontWeightMedium = 0.23f;
 const NSFontWeight NSFontWeightRegular = 0;
 
+// The widths too.
+const NSFontWidth NSFontWidthCompressed = -0.3f;
+const NSFontWidth NSFontWidthCondensed = -0.2f;
+const NSFontWidth NSFontWidthStandard = 0;
+const NSFontWidth NSFontWidthExpanded = 0.2f;
+
 NSFontDescriptorSystemDesign const NSFontDescriptorSystemDesignDefault = @"NSCTFontUIFontDesignDefault";
 NSFontDescriptorSystemDesign const NSFontDescriptorSystemDesignSerif = @"NSCTFontUIFontDesignSerif";
 NSFontDescriptorSystemDesign const NSFontDescriptorSystemDesignMonospaced = @"NSCTFontUIFontDesignMonospaced";

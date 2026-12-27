@@ -720,7 +720,7 @@ static NSSplitView *verticalSplitView(NSView *view) {
         [image setCachedSeparately: YES];
         [image lockFocus];
         [item drawInRect: [self bounds]];
-        [[NSColor blackColor] setStroke];
+        [[NSColor blackColor] setFill];
         NSFrameRect(frame);
         [image unlockFocus];
 

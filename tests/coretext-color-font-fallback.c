@@ -4,7 +4,7 @@
  * a colour bitmap font (such as an emoji font), which fontconfig can rank best
  * for a symbol it covers, is passed over for the next font that has the code
  * points as outlines. A colour font whose glyphs do have outlines is still
- * used. Text no font covers has no substitute. Reporting the coverage of a
+ * used. Text no font covers leaves the current font. Reporting the coverage of a
  * colour font is unchanged: CTFontCopyCharacterSet and
  * CTFontGetGlyphsForCharacters still list its code points.
  *
@@ -95,15 +95,16 @@ int main(void) {
         CFRelease(substitute);
     }
 
-    // Text that no single font covers, and a code point no font has, have no substitute.
+    // Text that no single font covers gets the font of its first character that the current font
+    // lacks; a code point no font has leaves the current font.
     UniChar both[2] = { 0x2699, 0x2692 };
     substitute = substituteFor(base, both, 2);
-    CHECK(substitute == NULL);
+    CHECK(familyIs(substitute, "DarlingFallbackOutline"));
     if (substitute != NULL)
         CFRelease(substitute);
     UniChar surrogates[2] = { 0xDBFF, 0xDFFF }; // U+10FFFF
     substitute = substituteFor(base, surrogates, 2);
-    CHECK(substitute == NULL);
+    CHECK(substitute == base);
     if (substitute != NULL)
         CFRelease(substitute);
 

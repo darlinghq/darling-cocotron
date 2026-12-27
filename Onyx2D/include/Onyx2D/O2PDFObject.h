@@ -50,9 +50,6 @@ typedef enum {
     O2PDFObjectTypeMark_proc_open,
     O2PDFObjectTypeMark_proc_close,
     kO2PDFObjectTypeBlock,
-
-    //
-    O2PDFObjectTypeCached,
 } O2PDFObjectType;
 
 @interface O2PDFObject : NSObject

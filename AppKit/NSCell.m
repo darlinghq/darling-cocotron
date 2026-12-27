@@ -448,6 +448,7 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSCell, controlTint, _controlTint, NSControlTint, con
     NS_EXTRA(NSCell, self)->_lineBreakMode = NSLineBreakByWordWrapping;
     NS_EXTRA(NSCell, self)->_hasValidObjectValue = YES;
     NS_EXTRA(NSCell, self)->_fallbackSemanticContext = 1;
+    NS_EXTRA(NSCell, self)->_writingDirection = NSWritingDirectionNatural;
     return self;
 }
 
@@ -470,6 +471,7 @@ static void initImageCellState(NSCell *self, NSImage *image) {
     NS_EXTRA(NSCell, self)->_lineBreakMode = NSLineBreakByWordWrapping;
     NS_EXTRA(NSCell, self)->_hasValidObjectValue = YES;
     NS_EXTRA(NSCell, self)->_fallbackSemanticContext = 1;
+    NS_EXTRA(NSCell, self)->_writingDirection = NSWritingDirectionNatural;
 }
 
 - initImageCell: (NSImage *) image {
@@ -803,6 +805,7 @@ static void initImageCellState(NSCell *self, NSImage *image) {
 
         [paraStyle setLineBreakMode: NS_EXTRA(NSCell, self)->_lineBreakMode];
         [paraStyle setAlignment: NS_EXTRA(NSCell, self)->_textAlignment];
+        [paraStyle setBaseWritingDirection: NS_EXTRA(NSCell, self)->_writingDirection];
         [attributes setObject: paraStyle forKey: NSParagraphStyleAttributeName];
 
         return [[[NSAttributedString alloc] initWithString: [self stringValue]

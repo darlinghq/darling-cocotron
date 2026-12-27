@@ -1926,7 +1926,7 @@ static CGFloat repScale(NSImageRep *rep, NSSize imageSize) {
        other cases which are not right here.
      */
 
-    NSSize size = [self size];
+    NSSize size = NSIsEmptyRect(source) ? [self size] : source.size;
     NSRect rect = NSMakeRect(point.x, point.y, size.width, size.height);
 
     NSGraphicsContext *graphicsContext = [NSGraphicsContext currentContext];
@@ -1957,7 +1957,7 @@ static CGFloat repScale(NSImageRep *rep, NSSize imageSize) {
     [self compositeToPoint: point
                   fromRect: NSZeroRect
                  operation: operation
-                  fraction: 1.0];
+                  fraction: fraction];
 }
 
 - (void) dissolveToPoint: (NSPoint) point fraction: (CGFloat) fraction {
@@ -1968,7 +1968,8 @@ static CGFloat repScale(NSImageRep *rep, NSSize imageSize) {
                 fromRect: (NSRect) rect
                 fraction: (CGFloat) fraction
 {
-    [self drawAtPoint: point fromRect: rect operation: NSCompositeSourceOver fraction: fraction];
+    // macOS places it as compositeToPoint: does, above the point and upright in a flipped view
+    [self compositeToPoint: point fromRect: rect operation: NSCompositeSourceOver fraction: fraction];
 }
 
 - (void) drawAtPoint: (NSPoint) point
@@ -1976,7 +1977,7 @@ static CGFloat repScale(NSImageRep *rep, NSSize imageSize) {
            operation: (NSCompositingOperation) operation
             fraction: (CGFloat) fraction
 {
-    NSSize size = [self size];
+    NSSize size = NSIsEmptyRect(source) ? [self size] : source.size;
 
     [self drawInRect: NSMakeRect(point.x, point.y, size.width, size.height)
              fromRect: source
@@ -1987,12 +1988,15 @@ static CGFloat repScale(NSImageRep *rep, NSSize imageSize) {
 /* NSImage.h declares -[NSImage drawInRect:] but nothing implemented it: only the
  * fromRect:operation:fraction: variants below existed, so calling it raised
  * "unrecognized selector". Any app drawing an image the ordinary way hit that. An empty
- * source rect is how the variant below spells "the whole image". */
+ * source rect is how the variant below spells "the whole image". Unlike that
+ * variant, macOS draws this one upright in a flipped view. */
 - (void) drawInRect: (NSRect) rect {
     [self drawInRect: rect
             fromRect: NSZeroRect
            operation: NSCompositeSourceOver
-            fraction: 1.0];
+            fraction: 1.0
+      respectFlipped: YES
+               hints: nil];
 }
 
 // Bounds on the pre-scaled representations kept per image. The count bounds

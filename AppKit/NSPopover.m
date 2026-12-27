@@ -38,7 +38,6 @@ static CFMutableDictionaryRef closingPopovers;
 
 @synthesize behavior = _behavior;
 @synthesize animates = _animates;
-@synthesize contentSize = _contentSize;
 @synthesize contentViewController = _contentViewController;
 @synthesize positioningRect = _positioningRect;
 
@@ -63,6 +62,23 @@ static CFMutableDictionaryRef closingPopovers;
     return self;
 }
 
+// The size the content view controller prefers, if it has a full one, or else NSZeroSize.
+- (NSSize) _preferredSize {
+    NSSize size = [_contentViewController preferredContentSize];
+    return size.width > 0 && size.height > 0 ? size : NSZeroSize;
+}
+
+// Observed on macOS 26.7.3 (tier 2, black-box probe): while the popover is shown, the size its controller prefers wins.
+// Test: tests/appkit-view-controller-preferred-size.m
+- (NSSize) contentSize {
+    NSSize preferred = [self isShown] ? [self _preferredSize] : NSZeroSize;
+    return NSEqualSizes(preferred, NSZeroSize) ? _contentSize : preferred;
+}
+
+- (void) setContentSize: (NSSize) size {
+    _contentSize = size;
+}
+
 - (id<NSPopoverDelegate>) delegate {
     return _delegate;
 }
@@ -84,6 +100,7 @@ static CFMutableDictionaryRef closingPopovers;
     if (closingPopovers != NULL)
         CFDictionaryRemoveValue(closingPopovers, self);
     [self setDelegate: nil];
+    [[NSNotificationCenter defaultCenter] removeObserver: self];
     [_panel orderOut: nil];
     [_panel release];
     [_appearance release];
@@ -133,6 +150,30 @@ static CFMutableDictionaryRef closingPopovers;
     [[NSNotificationCenter defaultCenter] postNotificationName: name object: self];
 }
 
+- (NSRect) _frameForSize: (NSSize) size {
+    NSPoint origin;
+    switch (_anchorEdge) {
+    case NSMinXEdge:
+        origin = NSMakePoint(NSMinX(_anchor) - size.width, NSMidY(_anchor) - size.height / 2);
+        break;
+    case NSMaxXEdge:
+        origin = NSMakePoint(NSMaxX(_anchor), NSMidY(_anchor) - size.height / 2);
+        break;
+    case NSMinYEdge:
+        origin = NSMakePoint(NSMidX(_anchor) - size.width / 2, NSMinY(_anchor) - size.height);
+        break;
+    default:
+        origin = NSMakePoint(NSMidX(_anchor) - size.width / 2, NSMaxY(_anchor));
+        break;
+    }
+    return NSMakeRect(origin.x, origin.y, size.width, size.height);
+}
+
+// The content asked for another size: the popover stays next to what it is shown for.
+- (void) _panelDidResize: (NSNotification *) notification {
+    [_panel setFrameOrigin: [self _frameForSize: [_panel frame].size].origin];
+}
+
 - (void) showRelativeToRect: (NSRect) positioningRect
                      ofView: (NSView *) positioningView
               preferredEdge: (NSRectEdge) preferredEdge
@@ -146,7 +187,9 @@ static CFMutableDictionaryRef closingPopovers;
                     format: @"NSPopover %@ has no content view controller", self];
 
     NSView *content = [_contentViewController view];
-    NSSize size = NSEqualSizes(_contentSize, NSZeroSize) ? [content frame].size : _contentSize;
+    NSSize size = [self _preferredSize];
+    if (NSEqualSizes(size, NSZeroSize))
+        size = NSEqualSizes(_contentSize, NSZeroSize) ? [content frame].size : _contentSize;
     if (NSIsEmptyRect(positioningRect))
         positioningRect = [positioningView bounds];
     _positioningRect = positioningRect;
@@ -155,21 +198,8 @@ static CFMutableDictionaryRef closingPopovers;
     if ([positioningView isFlipped] && (preferredEdge == NSMinYEdge || preferredEdge == NSMaxYEdge))
         preferredEdge = preferredEdge == NSMinYEdge ? NSMaxYEdge : NSMinYEdge;
     NSRect anchor = [window convertRectToScreen: [positioningView convertRect: positioningRect toView: nil]];
-    NSPoint origin;
-    switch (preferredEdge) {
-    case NSMinXEdge:
-        origin = NSMakePoint(NSMinX(anchor) - size.width, NSMidY(anchor) - size.height / 2);
-        break;
-    case NSMaxXEdge:
-        origin = NSMakePoint(NSMaxX(anchor), NSMidY(anchor) - size.height / 2);
-        break;
-    case NSMinYEdge:
-        origin = NSMakePoint(NSMidX(anchor) - size.width / 2, NSMinY(anchor) - size.height);
-        break;
-    default:
-        origin = NSMakePoint(NSMidX(anchor) - size.width / 2, NSMaxY(anchor));
-        break;
-    }
+    _anchor = anchor;
+    _anchorEdge = preferredEdge;
 
     if (_panel == nil) {
         _panel = [[NSPanel alloc] initWithContentRect: NSMakeRect(0, 0, size.width, size.height)
@@ -178,10 +208,14 @@ static CFMutableDictionaryRef closingPopovers;
                                                 defer: NO];
         [_panel setReleasedWhenClosed: NO];
         [_panel setLevel: NSPopUpMenuWindowLevel];
+        [[NSNotificationCenter defaultCenter] addObserver: self
+                                                 selector: @selector(_panelDidResize:)
+                                                     name: NSWindowDidResizeNotification
+                                                   object: _panel];
     }
     [_panel setAppearance: [self effectiveAppearance]];
     [_panel setContentView: content];
-    [_panel setFrame: NSMakeRect(origin.x, origin.y, size.width, size.height) display: NO];
+    [_panel setFrame: [self _frameForSize: size] display: NO];
 
     if (closingPopovers == NULL)
         closingPopovers = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, NULL, NULL);

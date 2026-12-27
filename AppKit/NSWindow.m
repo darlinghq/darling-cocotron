@@ -556,6 +556,12 @@ static void runPendingSourcesDuringDrag(NSTimeInterval budget) {
     _kind = kind;
 }
 
+- (NSAccessibilitySubrole) _accessibilityDefaultSubrole {
+    return _kind == NSWindowCloseButton         ? NSAccessibilityCloseButtonSubrole
+           : _kind == NSWindowMiniaturizeButton ? NSAccessibilityMinimizeButtonSubrole
+                                                : NSAccessibilityZoomButtonSubrole;
+}
+
 - (void) drawWithFrame: (NSRect) frame inView: (NSView *) view {
     NSColor *fill;
     if (![self isEnabled])
@@ -1191,18 +1197,23 @@ static NSArray *onScreenWindowDescriptions(void) {
     // view with -setContentView:, but sends neither -frameRectForContentRect:
     // nor -contentRectForFrameRect: to the instance. A subclass override of
     // those two methods therefore does not run before the subclass's own
-    // initializer has. The frame is moved onto the screen here, without
-    // sending -constrainFrameRect:toScreen: either; ordering the window in
-    // later does not move it again. Not documented. Evidence: black-box
+    // initializer has. Not documented. Evidence: black-box
     // observation on macOS 27.0.1 arm64 (tier 2) of an NSWindow subclass
     // that records the overrides called during
     // -initWithContentRect:styleMask:backing:defer:, for titled and
-    // borderless windows, deferred or not, and of the frame of a window
-    // created partly off screen, after init and after -orderFront:.
+    // borderless windows, deferred or not.
     // Test: appkit_window_init_overrides.m (window init QUIRK).
     _frame = [[self class] frameRectForContentRect: contentRect
                                          styleMask: styleMask];
-    _frame = constrainRectToScreen(_frame, [NSScreen mainScreen]);
+    // QUIRK: a titled window of which nothing would lie in the visible frame of the main screen, one meant for another
+    // screen as well, is moved onto the main screen, without -constrainFrameRect:toScreen:. Any other window is
+    // where the caller asked, also outside all screens. Not documented. Evidence: black-box observation on macOS
+    // 26.7.3 arm64 with two screens (tier 2) of windows that are never shown. Not followed: macOS chooses another place
+    // on the main screen, and moves up a frame that starts below the visible frame, by the height of the Dock there.
+    // Test: tests/appkit-window-init-frame.m (test_quirk_titled_window_moved_to_main_screen)
+    if ((styleMask & NSWindowStyleMaskTitled) && !NS_EXTRA(NSWindow, self)->_isPlacedOnGivenScreen &&
+        !NSIntersectsRect(_frame, [[NSScreen mainScreen] visibleFrame]))
+        _frame = constrainRectToScreen(_frame, [NSScreen mainScreen]);
     NS_EXTRA(NSWindow, self)->_savedFrame = _frame;
 
     _level = NSNormalWindowLevel;
@@ -1274,11 +1285,20 @@ static NSArray *onScreenWindowDescriptions(void) {
                                defer: (BOOL) defer
                               screen: (NSScreen *) screen
 {
-    // FIX, relocate contentRect
-    return [self initWithContentRect: contentRect
+    // The content rectangle is relative to the origin of the screen, for no screen to that of the global space. The
+    // designated initializer gets it as it is, and -setFrameOrigin: moves the window to the screen (what overrides of
+    // the two are sent on macOS 26.7.3, black-box observation). The designated initializer does not move a titled window
+    // onto the main screen then: it would compare a relative rectangle with that screen, as macOS does.
+    NS_EXTRA(NSWindow, self)->_isPlacedOnGivenScreen = screen != nil;
+    self = [self initWithContentRect: contentRect
                            styleMask: styleMask
                              backing: backing
                                defer: defer];
+    if (screen != nil) {
+        NSPoint origin = [self frame].origin, screenOrigin = [screen frame].origin;
+        [self setFrameOrigin: NSMakePoint(origin.x + screenOrigin.x, origin.y + screenOrigin.y)];
+    }
+    return self;
 }
 
 + defaultAnimationForKey: (NSString *) key {
@@ -1312,6 +1332,7 @@ static NSArray *onScreenWindowDescriptions(void) {
 
 - (void) dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver: self];
+    [self _unbindTitleFromContentViewController];
     for (NSUInteger i = 0; i < 3; i++)
         [NS_EXTRA(NSWindow, self)->_standardWindowButtons[i] release];
     [NS_EXTRA(NSWindow, self)->_animations release];
@@ -1395,6 +1416,8 @@ static NSArray *onScreenWindowDescriptions(void) {
         return;
     _platformWindow = [[NSDisplay currentDisplay] newWindowWithDelegate: self];
     [self _updatePlatformTitlebarKindForStyleMask: NS_EXTRA(NSWindow, self)->_styleMask];
+    NS_EXTRA(NSWindow, self)->_levelIsLowered = NO;
+    [self _updateLevelForActivation];
 
     // A window recreated from saved state can have its session name before the native window
     // exists. The session request must precede the first surface commit.
@@ -2175,9 +2198,20 @@ static NSArray *onScreenWindowDescriptions(void) {
     [window setContentViewController: controller];
     // Observed on macOS 26.1: the window comes up where -center would put it.
     [window center];
-    if ([controller title] != nil)
-        [window setTitle: [controller title]];
+    // Observed on macOS 26.7.3: the title is a binding, and a controller without one gives "Untitled".
+    [window bind: NSTitleBinding
+            toObject: controller
+         withKeyPath: @"title"
+             options: [NSDictionary dictionaryWithObject: @"Untitled" forKey: NSNullPlaceholderBindingOption]];
     return window;
+}
+
+// The binding +windowWithContentViewController: made ends with the controller; the window keeps the title.
+- (void) _unbindTitleFromContentViewController {
+    NSViewController *controller = NS_EXTRA(NSWindow, self)->_contentViewController;
+
+    if (controller != nil && [[self infoForBinding: NSTitleBinding] objectForKey: NSObservedObjectKey] == controller)
+        [self unbind: NSTitleBinding];
 }
 
 - (NSViewController *) contentViewController {
@@ -2185,6 +2219,8 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 - (void) setContentViewController: (NSViewController *) controller {
+    if (controller != NS_EXTRA(NSWindow, self)->_contentViewController)
+        [self _unbindTitleFromContentViewController];
     [controller retain];
     [NS_EXTRA(NSWindow, self)->_contentViewController release];
     NS_EXTRA(NSWindow, self)->_contentViewController = controller;
@@ -2204,6 +2240,10 @@ static NSArray *onScreenWindowDescriptions(void) {
 
 - (void) setContentView: (NSView *) view {
     view = [view retain];
+    // Another view ends the content view controller and its title binding (macOS 26.7.3).
+    NSViewController *controller = NS_EXTRA(NSWindow, self)->_contentViewController;
+    if (controller != nil && (![controller isViewLoaded] || view != [controller view]))
+        [self setContentViewController: nil];
     // The initializer installs the first content view with its frame set.
     if (_contentView != nil)
         [view setFrame: [_contentView frame]];
@@ -2437,7 +2477,24 @@ static NSArray *onScreenWindowDescriptions(void) {
 
 - (void) setLevel: (NSInteger) value {
     _level = value;
-    [_platformWindow setLevel: _level];
+    NS_EXTRA(NSWindow, self)->_levelIsLowered = NS_EXTRA(NSWindow, self)->_normalLevelWhileInactive && ![NSApp isActive];
+    [_platformWindow setLevel: NS_EXTRA(NSWindow, self)->_levelIsLowered ? NSNormalWindowLevel : _level];
+}
+
+- (void) _setNormalLevelWhileInactive {
+    NS_EXTRA(NSWindow, self)->_normalLevelWhileInactive = YES;
+    [self _updateLevelForActivation];
+}
+
+// The level of the window stays what it is; the window system is told the normal one for an alert of an application
+// that is not active.
+- (void) _updateLevelForActivation {
+    BOOL lower = NS_EXTRA(NSWindow, self)->_normalLevelWhileInactive && ![NSApp isActive];
+
+    if (lower != NS_EXTRA(NSWindow, self)->_levelIsLowered) {
+        NS_EXTRA(NSWindow, self)->_levelIsLowered = lower;
+        [_platformWindow setLevel: lower ? NSNormalWindowLevel : _level];
+    }
 }
 
 - (void) setOpaque: (BOOL) value {
@@ -3833,9 +3890,12 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
    resizing at NSLayoutPriorityWindowSizeStayPut, so constraints of a higher priority (including
    required ones) win, even over the minimum and maximum content sizes. The top left corner stays
    where it is. Nothing is done when no layout input changed since the last fit, nor when all that changed
-   is an intrinsic size that was invalidated and is the same when read again. */
+   is an intrinsic size that was invalidated and is the same when read again.
+   A full screen window keeps the size of the screen (macOS shows a smaller window there; with X11 it would leave full
+   screen), and a window whose size the window system refused to change is not asked for the same change again. */
 - (void) _fitContentSizeToConstraints {
-    if (_contentView == nil || [self isMiniaturized])
+    if (_contentView == nil || [self isMiniaturized] ||
+        (NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskFullScreen))
         return;
     if (DarlingLayoutLastGeneration(_contentView, DarlingLayoutKindWindowFit) == DarlingLayoutGeneration())
         return;
@@ -3855,11 +3915,17 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     size.width = round(size.width);
     size.height = round(size.height);
 
-    if (size.width < 0 || size.height < 0 || NSEqualSizes(size, content.size)) {
+    BOOL repeated = NSEqualSizes(size, NS_EXTRA(NSWindow, self)->_fitSize) &&
+                    NSEqualSizes(content.size, NS_EXTRA(NSWindow, self)->_fitFromSize);
+    if ((repeated && NS_EXTRA(NSWindow, self)->_fitRefusals >= 2) || size.width < 0 || size.height < 0 || NSEqualSizes(size, content.size)) {
         DarlingLayoutSetLastGeneration(_contentView, DarlingLayoutKindWindowFit, generation);
         return;
     }
 
+    if (!repeated)
+        NS_EXTRA(NSWindow, self)->_fitRefusals = 0;
+    NS_EXTRA(NSWindow, self)->_fitSize = size;
+    NS_EXTRA(NSWindow, self)->_fitFromSize = content.size;
     content.size = size;
     NSRect frame = [self frameRectForContentRect: content];
     frame.origin.y = NSMaxY(_frame) - NSHeight(frame);
@@ -4751,6 +4817,10 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         break;
 
     case NSKeyDown:
+        // Escape goes to a view that has it as its key equivalent before the first responder interprets it as
+        // -cancelOperation: (documented there).
+        if ([[event charactersIgnoringModifiers] isEqualToString: @"\x1b"] && [self performKeyEquivalent: event])
+            break;
         [[self _currentFirstResponder] keyDown: event];
         break;
 
@@ -6146,6 +6216,13 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     NSSize moved = NSZeroSize;
     if (![self isMiniaturized]) {
         moved = NSMakeSize(frame.origin.x - _frame.origin.x, frame.origin.y - _frame.origin.y);
+        // Once may be a late report or the end of a drag; twice in a row the window system insists.
+        NSSize now = [self contentRectForFrameRect: frame].size;
+        if (didSize && NSEqualSizes([self contentRectForFrameRect: _frame].size, NS_EXTRA(NSWindow, self)->_fitSize) &&
+            NSEqualSizes(now, NS_EXTRA(NSWindow, self)->_fitFromSize))
+            NS_EXTRA(NSWindow, self)->_fitRefusals++;
+        else if (didSize || NSEqualSizes(now, NS_EXTRA(NSWindow, self)->_fitSize))
+            NS_EXTRA(NSWindow, self)->_fitRefusals = 0;
         _frame = frame;
     }
 
@@ -6585,6 +6662,19 @@ static void collectSubWindows(NSView *view, NSWindow *window, NSArray *glContext
     NSArray *glContexts = [NSOpenGLContext _contextsAttachedToWindow: self];
     collectSubWindows(root, self, glContexts, subwindows);
     [[self _platformWindow] orderSubWindows: subwindows];
+    if ([subwindows count] != 0 && [_backgroundView isKindOfClass: [NSThemeFrame class]])
+        [(NSThemeFrame *) _backgroundView _layerBackStandardWindowButtons];
+}
+
+// For buttons that are shown after the views which cover them got their native windows.
+- (void) _layerBackStandardWindowButtonsIfCovered {
+    NSView *root = [self _backgroundView];
+    if (root == nil)
+        return;
+    NSMutableArray *subwindows = [NSMutableArray array];
+    collectSubWindows(root, self, [NSOpenGLContext _contextsAttachedToWindow: self], subwindows);
+    if ([subwindows count] != 0 && [root isKindOfClass: [NSThemeFrame class]])
+        [(NSThemeFrame *) root _layerBackStandardWindowButtons];
 }
 
 - (CGSubWindow *) _createSubWindowWithFrame: (CGRect) frame {

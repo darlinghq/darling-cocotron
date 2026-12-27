@@ -1035,6 +1035,7 @@ static BOOL copyBitsPixel(O2Float value, long *pixel) {
                 initWithShading: shading
                 deviceTransform: gState->_deviceSpaceTransform];
 
+    [(O2Paint_ramp *) paint setAlpha: gState->_alpha];
     O2ContextSetupPaintAndBlendMode(self, paint, gState->_blendMode);
     O2PaintRelease(paint);
 
@@ -2764,6 +2765,12 @@ void O2ContextSetupPaintAndBlendMode(O2Context_builtin *self, O2PaintRef paint,
         self->_blend_argb8u_PRE = O2BlendSpanPlusLighter_8888;
         self->_blend_argb32f_PRE = O2BlendSpanPlusLighter_ffff;
         break;
+    }
+
+    // A surface with more than 8 bits a component is painted in floats, which keeps them
+    if (O2ImageGetBitsPerComponent(self->_surface) == 16) {
+        self->_blend_argb8u_PRE = NULL;
+        self->_writeCoverage_argb8u_PRE = NULL;
     }
 
     if (self->_writeCoverage_argb8u_PRE != NULL) {

@@ -29,6 +29,8 @@ typedef NS_ENUM(NSInteger, NSBezierPathElement) {
     NSBezierPathElementLineTo,
     NSBezierPathElementCurveTo,
     NSBezierPathElementClosePath,
+    NSBezierPathElementCubicCurveTo = NSBezierPathElementCurveTo,
+    NSBezierPathElementQuadraticCurveTo = 4,
 };
 
 // Names used before the modern spellings; plain constants, so Swift does not see them.
@@ -132,12 +134,15 @@ enum {
 @property(nonatomic) NSLineJoinStyle lineJoinStyle;
 
 - (void) getLineDash: (nullable CGFloat *) dashes
-               count: (null_unspecified int *) count
+               count: (null_unspecified NSInteger *) count
                phase: (nullable CGFloat *) phase;
 
 @property(nonatomic) BOOL cachesBezierPath;
 
 - (int) elementCount;
+// The path as a CGPath; setting it replaces the elements
+@property CGPathRef CGPath;
+
 - (NSBezierPathElement) elementAtIndex: (int) index;
 - (NSBezierPathElement) elementAtIndex: (int) index
                       associatedPoints: (null_unspecified NSPoint *) points;
@@ -157,6 +162,8 @@ enum {
 - (void) curveToPoint: (NSPoint) point
         controlPoint1: (NSPoint) cp1
         controlPoint2: (NSPoint) cp2;
+- (void) curveToPoint: (NSPoint) point controlPoint: (NSPoint) controlPoint;
+- (void) relativeCurveToPoint: (NSPoint) point controlPoint: (NSPoint) controlPoint;
 - (void) closePath;
 - (void) relativeMoveToPoint: (NSPoint) point;
 - (void) relativeLineToPoint: (NSPoint) point;

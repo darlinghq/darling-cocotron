@@ -40,7 +40,7 @@ struct wl_egl_window;
     int _flushPending; // a flush hop to the main thread is queued (atomic)
     // Color-management objects for this subwindow's EGL surface.
     struct wl_proxy *_colorSurface, *_representationSurface, *_surfaceFeedback;
-    // OpenGL layers that asked for EDR content, by layer (not retained).
+    // OpenGL layers and contexts that asked for EDR content (not retained).
     NSHashTable *_edrLayers;
     // The surfaces Metal layers present to, by layer (not retained): WaylandMetalSurface objects.
     NSMapTable *_metalSurfaces;

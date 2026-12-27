@@ -19,6 +19,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Onyx2D/O2PDFObject.h>
 
+#import <Foundation/NSRange.h>
+
 @class NSData, NSMutableData;
 @class O2PDFDictionary, O2PDFxref;
 
@@ -44,7 +46,7 @@ typedef enum {
 
 - initWithDictionary: (O2PDFDictionary *) dictionary
                 xref: (O2PDFxref *) xref
-            position: (O2PDFInteger) position;
+               range: (NSRange) range;
 
 - (O2PDFxref *) xref;
 - (O2PDFDictionary *) dictionary;

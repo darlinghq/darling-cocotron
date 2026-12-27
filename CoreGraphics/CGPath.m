@@ -41,6 +41,8 @@ bool CGPathEqualToPath(CGPathRef self, CGPathRef other) {
 }
 
 CGRect CGPathGetBoundingBox(CGPathRef self) {
+    if (self == NULL || CGPathIsEmpty(self))
+        return CGRectNull;
     return O2PathGetBoundingBox((O2PathRef)self);
 }
 
@@ -381,7 +383,7 @@ CGPathRef CGPathCreateWithRoundedRect(CGRect rect, CGFloat cornerWidth,
 }
 
 CGRect CGPathGetPathBoundingBox(CGPathRef path) {
-    return O2PathGetBoundingBox((O2PathRef)path);
+    return O2PathGetPathBoundingBox((O2PathRef)path);
 }
 
 CGPathRef CGPathCreateCopyByTransformingPath(CGPathRef path,
@@ -651,8 +653,11 @@ CGPathRef CGPathCreateCopyOfLineByIntersectingPath(CGPathRef path, CGPathRef mas
 CGPathRef CGPathCreateCopyByFlattening(CGPathRef path, CGFloat flatteningThreshold) {
     CGClipShape shape = { NULL, 0 };
     CGPathRef out = NULL;
-    if (path != NULL && flatteningThreshold > 0 && isfinite(flatteningThreshold) &&
-        flattenPath(path, flatteningThreshold, &shape))
+    // QUIRK: every threshold gives a path. A negative one counts as its magnitude, 0 gives the most segments a curve can
+    // have, and an infinite one or NaN a single segment per curve. Not documented. Evidence: black-box observation on
+    // macOS 26.7.3 (tier 2). Test: flattening() in tests/coregraphics-path-boolean.m
+    double tolerance = isnan(flatteningThreshold) ? INFINITY : fabs(flatteningThreshold);
+    if (path != NULL && flattenPath(path, tolerance, &shape))
         out = pathFromShape(&shape);
     CGClipShapeFree(&shape);
     return out;

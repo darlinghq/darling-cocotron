@@ -20,12 +20,16 @@
 #undef O2ImageIntegerTranslate_largb8u_PRE
 
 #define O2ImageReadTileSpanExtendEdge_largb8u_PRE base_extend_edge
+#define O2ImageReadRowSlice_largb8u_PRE base_read_row_slice
+#define O2ImageIsDirectBGRA8888 base_is_direct_bgra
 #define O2ImageBilinear_largb8u_PRE base_bilinear
 #define O2ImagePointSampling_largb8u_PRE base_point
 #define O2ImageBilinearFloatTranslate_largb8u_PRE base_float_translate
 #define O2ImageIntegerTranslate_largb8u_PRE base_int_translate
 #include BASE_INC
 #undef O2ImageReadTileSpanExtendEdge_largb8u_PRE
+#undef O2ImageReadRowSlice_largb8u_PRE
+#undef O2ImageIsDirectBGRA8888
 #undef O2ImageBilinear_largb8u_PRE
 #undef O2ImagePointSampling_largb8u_PRE
 #undef O2ImageBilinearFloatTranslate_largb8u_PRE

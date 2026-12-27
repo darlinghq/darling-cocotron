@@ -21,6 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2PDFArray.h>
 #import <Onyx2D/O2PDFCharWidths.h>
 #import <Onyx2D/O2PDFContentStream.h>
+#import <Onyx2D/O2PDFDocument.h>
 #import <Onyx2D/O2PDFDictionary.h>
 #import <Onyx2D/O2PDFFont.h>
 #import <Onyx2D/O2PDFFunction_Type2.h>
@@ -1437,29 +1438,15 @@ void O2PDF_render_Tf(O2PDFScanner *scanner, void *info) {
         return;
     }
 
-    if ([resource objectType] == O2PDFObjectTypeCached)
-        pdfFont = (O2PDFFont *) resource;
-    else {
+    if (![resource checkForType: kO2PDFObjectTypeDictionary
+                          value: &dictionary]) {
+        O2PDFError(__FILE__, __LINE__, @"Font resource is not a dictionary");
+        return;
+    }
 
-        if (![resource checkForType: kO2PDFObjectTypeDictionary
-                              value: &dictionary]) {
-            O2PDFError(__FILE__, __LINE__,
-                       @"Font resource is not a dictionary");
-            return;
-        }
-
-        if ((pdfFont = [O2PDFFont createWithPDFDictionary: dictionary]) ==
-            nil) {
-            O2PDFError(__FILE__, __LINE__, @"Unable to create font object");
-            return;
-        }
-
-        [content replaceResource: dictionary
-                     forCategory: "Font"
-                            name: name
-                      withObject: pdfFont];
-
-        [pdfFont release];
+    if ((pdfFont = [[content document] fontForDictionary: dictionary]) == nil) {
+        O2PDFError(__FILE__, __LINE__, @"Unable to create font object");
+        return;
     }
 
     establishFontInContext(context, pdfFont, scale);
@@ -1627,7 +1614,9 @@ void O2PDF_render_v(O2PDFScanner *scanner, void *info) {
     if (!O2PDFScannerPopNumber(scanner, &x2))
         return;
 
-    O2ContextAddQuadCurveToPoint(context, x2, y2, x3, y3);
+    // the first control point is the current point (ISO 32000-1, table 59)
+    O2Point current = O2ContextGetPathCurrentPoint(context);
+    O2ContextAddCurveToPoint(context, current.x, current.y, x2, y2, x3, y3);
 }
 
 // setlinewidth, Set line width

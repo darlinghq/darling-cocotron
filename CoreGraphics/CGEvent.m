@@ -617,6 +617,12 @@ void CGEventKeyboardGetUnicodeString(CGEventRef event, UniCharCount maxStringLen
 		*actualStringLength = length;
 }
 
+bool _CGSEventHasSetString(CGEventRef event)
+{
+	CGEvent* e = (CGEvent*) event;
+	return e != nil && e->_unicodeLength > 0 && !e->_unicodeDerived;
+}
+
 void CGEventKeyboardSetUnicodeString(CGEventRef event, UniCharCount stringLength, const UniChar *unicodeString)
 {
 	if (!event)

@@ -615,13 +615,15 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
                 switch (type) {
                     case NSStringAttributeType: case NSInteger16AttributeType: case NSInteger32AttributeType: case NSInteger64AttributeType:
                     case NSBooleanAttributeType: case NSFloatAttributeType: case NSDoubleAttributeType: case NSDateAttributeType:
-                    case NSBinaryDataAttributeType: case NSURIAttributeType: case NSTransformableAttributeType: case NSDecimalAttributeType: break;
+                    case NSBinaryDataAttributeType: case NSURIAttributeType: case NSTransformableAttributeType: case NSDecimalAttributeType:
+                    case NSUUIDAttributeType: break;
                     default: return storeError(error, NSPersistentStoreIncompatibleSchemaError);
                 }
                 [item addObject:@"attribute"];
                 [item addObject:[NSNumber numberWithUnsignedInteger:type]];
                 id defaultValue = [(NSAttributeDescription *)property defaultValue];
                 if ([defaultValue isKindOfClass:[NSURL class]]) defaultValue = [defaultValue absoluteString];
+                if ([defaultValue isKindOfClass:[NSUUID class]]) defaultValue = [defaultValue UUIDString];
                 // A property list would hold a decimal as a double.
                 if (type == NSDecimalAttributeType && defaultValue) {
                     NSDecimal decimal = [defaultValue decimalValue];
@@ -699,6 +701,12 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
                 value = decimalFromBytes(sqlite3_column_blob(statement, 5), sqlite3_column_bytes(statement, 5));
                 break;
             case NSURIAttributeType: value = [NSURL URLWithString:columnString(statement, 5)]; break;
+            case NSUUIDAttributeType: {
+                const unsigned char *uuid = sqlite3_column_blob(statement, 5);
+                if (sqlite3_column_bytes(statement, 5) == sizeof(uuid_t))
+                    value = [[[NSUUID alloc] initWithUUIDBytes:uuid] autorelease];
+                break;
+            }
             case NSTransformableAttributeType:
                 value = transformedFromData(attribute, [NSData dataWithBytes:sqlite3_column_blob(statement, 5) length:sqlite3_column_bytes(statement, 5)]);
                 break;
@@ -885,6 +893,12 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
         case NSURIAttributeType:
             if (![value isKindOfClass:[NSURL class]] || ![[value scheme] length]) return NO;
             bytes = [[value absoluteString] dataUsingEncoding:NSUTF8StringEncoding]; break;
+        case NSUUIDAttributeType: {
+            if (![value isKindOfClass:[NSUUID class]]) return NO;
+            uuid_t uuid;
+            [value getUUIDBytes:uuid];
+            bytes = [NSData dataWithBytes:uuid length:sizeof(uuid)]; break;
+        }
         case NSBinaryDataAttributeType:
             if (![value isKindOfClass:[NSData class]]) return NO;
             bytes = value; break;
