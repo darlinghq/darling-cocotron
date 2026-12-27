@@ -29,6 +29,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2zlib.h>
 #import <string.h>
 
+// A 12-bit LZW code, which takes at least 9 bits, stands for less than 4096 bytes. The fixed
+// limit keeps a small stream from asking for any amount of memory.
+static unsigned O2PDFLZWLimit(NSData *data) {
+    return (unsigned) MIN((uint64_t) [data length] * 3641, (uint64_t) 1 << 28);
+}
+
 // Undoes the Predictor of FlateDecode (PDF 7.4.4.4): 2 is TIFF
 // predictor 2, 10-15 the PNG predictors, each row starting with its filter
 // type (None, Sub, Up, Average, Paeth), applied byte-wise with the bytes per
@@ -44,10 +50,14 @@ static NSData *O2PDFUndoPredictor(NSData *data, O2PDFDictionary *parameters,
         bitsPerComponent = 8;
     if (![parameters getIntegerForKey: "Columns" value: &columns])
         columns = 1;
-    if (colors < 1 || bitsPerComponent < 1 || columns < 1)
-        return data;
+    // A row of no bytes, or of more than can be counted, would never be passed.
+    O2PDFInteger pixelBits, rowBits;
+    if (colors < 1 || bitsPerComponent < 1 || columns < 1 ||
+        __builtin_mul_overflow(colors, bitsPerComponent, &pixelBits) ||
+        __builtin_mul_overflow(pixelBits, columns, &rowBits))
+        return nil;
 
-    size_t bytesPerRow = ((colors * bitsPerComponent) * columns + 7) / 8;
+    size_t bytesPerRow = ((size_t) rowBits + 7) / 8;
     size_t bpp = (colors * bitsPerComponent + 7) / 8;
     const uint8_t *in = [data bytes];
     size_t length = [data length];
@@ -238,7 +248,7 @@ static NSData *O2PDFDecodeRunLength(NSData *data) {
 + (NSData *) LZWDecode_data: (NSData *) data
                  parameters: (O2PDFDictionary *) parameters
 {
-    return LZWDecodeWithExpectedResultLength(data, [data length] * 10);
+    return LZWDecodeWithExpectedResultLength(data, O2PDFLZWLimit(data));
 }
 
 + (NSData *) decodeWithName: (const char *) name
@@ -255,7 +265,7 @@ static NSData *O2PDFDecodeRunLength(NSData *data) {
     else if ((strcmp(name, "DCTDecode") == 0) || (strcmp(name, "DCT") == 0)) {
         return O2DCTDecode(data, pBytesPerRow);
     } else if ((strcmp(name, "LZWDecode") == 0) || (strcmp(name, "LZW") == 0)) {
-        data = LZWDecodeWithExpectedResultLength(data, [data length] * 10);
+        data = LZWDecodeWithExpectedResultLength(data, O2PDFLZWLimit(data));
     } else if (strcmp(name, "ASCIIHexDecode") == 0) {
         return O2PDFDecodeASCIIHex(data);
     } else if (strcmp(name, "ASCII85Decode") == 0) {
