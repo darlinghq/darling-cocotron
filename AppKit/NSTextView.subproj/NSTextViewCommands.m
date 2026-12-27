@@ -61,6 +61,7 @@ typedef id (*_NSTextViewAttributeChange)(id old, NSFont *font, void *context);
 - (void) _removeAttribute: (NSString *) key range: (NSRange) range;
 - (void) _registerAttributesUndoForRange: (NSRange) range;
 - (void) _setAlignment: (NSTextAlignment) alignment range: (NSRange) range;
+- (void) _changeAlignment: (NSTextAlignment) alignment range: (NSRange) range;
 - (void) _setTypingBaseWritingDirection: (NSWritingDirection) direction;
 - (void) _makeBaseWritingDirection: (NSWritingDirection) direction;
 - (void) _makeTextWritingDirection: (NSWritingDirection) direction;
@@ -282,8 +283,10 @@ static id _NSTextViewToggleOutline(id old, NSFont *font, void *context) {
     if (color == nil)
         return;
     [self _changeCharacterAttribute: NSForegroundColorAttributeName with: _NSTextViewChangeToValue context: color];
-    if (![self isRichText] && [self isEditable])
+    if (![self isRichText] && [self isEditable]) {
+        [self _registerAttributesUndoForRange: NSMakeRange(0, [[self textStorage] length])];
         [self setTextColor: color];
+    }
 }
 
 // Lets a font manager rewrite the attributes of each run (the Font panel's
@@ -1299,6 +1302,12 @@ static BOOL _NSTextViewSpaceWantedBefore(unichar c) {
 // Alignment of the paragraphs the range touches (an insertion point inside the
 // range changes the typing attributes too).
 - (void) setAlignment: (NSTextAlignment) alignment range: (NSRange) range {
+    NS_EXTRA(NSTextView, self)->_programmaticChange++;
+    [self _changeAlignment: alignment range: range];
+    NS_EXTRA(NSTextView, self)->_programmaticChange--;
+}
+
+- (void) _changeAlignment: (NSTextAlignment) alignment range: (NSRange) range {
     NSTextStorage *storage = [self textStorage];
     if (NSMaxRange(range) > [storage length])
         [NSException raise: NSRangeException

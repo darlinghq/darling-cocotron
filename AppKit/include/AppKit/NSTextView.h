@@ -141,6 +141,8 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
         BOOL _usesFontPanel;
         BOOL _usesFindBar;
         BOOL _allowsUndo;
+        // Set while a method changes the text for the application, which records no undo
+        int _programmaticChange;
 
         NSMutableArray *_selectedRanges;
         NSArray *_initialRanges; // selected ranges at the start of a selection
