@@ -35,7 +35,23 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
     _style = NSGlassEffectViewStyleRegular;
     _cornerRadius = 8.0;
+    _adaptiveAppearance = 2;
     return self;
+}
+
+// QUIRK: private, but programs set it. The value is only kept: Darling draws no
+// glass, so it changes nothing here. It starts at 2. What the values mean is not
+// known. Evidence: black-box observation on macOS 26.7.3 (tier 2), where only
+// 0, 1 and 2 are accepted and any other value ends the program.
+// Test: tests/appkit-glass-adaptive-appearance.m
+- (NSInteger) _adaptiveAppearance
+{
+    return _adaptiveAppearance;
+}
+
+- (void) set_adaptiveAppearance: (NSInteger) value
+{
+    _adaptiveAppearance = value;
 }
 
 - (void) setContentView: (NSView *) view
