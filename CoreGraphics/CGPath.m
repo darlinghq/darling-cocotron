@@ -41,6 +41,8 @@ bool CGPathEqualToPath(CGPathRef self, CGPathRef other) {
 }
 
 CGRect CGPathGetBoundingBox(CGPathRef self) {
+    if (self == NULL || CGPathIsEmpty(self))
+        return CGRectNull;
     return O2PathGetBoundingBox((O2PathRef)self);
 }
 
