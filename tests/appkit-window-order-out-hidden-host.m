@@ -18,6 +18,7 @@ typedef enum { NSWindowOut } NSWindowOrderingMode;
 #define NS_EXTRA(cls, obj) (obj)
 #define nil ((id) 0)
 #define NSWindow Mock
+#define NSPopover Mock
 #define NSViewController Mock
 #define NSThemeFrame Mock
 #define NSSheetContext Mock
@@ -62,6 +63,7 @@ __attribute__((objc_root_class))
 - (id) _willChangeViewAppearanceForVisible: (BOOL) flag { return nil; }
 - (void) _dismissToolTipOfWindow {}
 - (void) _windowWasOrderedOut: (id) window {}
++ (void) _windowWasOrderedOut: (id) window {} // the popovers shown from it
 - (void) removeWindowsItem: (id) window {}
 - (void) _passKeyToFrontmostWindow {}
 - (void) _updateOcclusionState {}
