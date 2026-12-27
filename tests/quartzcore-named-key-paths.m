@@ -81,6 +81,32 @@ int main(void) {
         CHECK(mask.position.y == 3 && [[layer valueForKeyPath: @"mask.name"] isEqual: @"m"]);
         [layer setValue: @4 forKeyPath: @"bounds.size.width"];
         CHECK(layer.bounds.size.width == 4);
+
+        // Each rect goes through its own property.
+        CALayer *rects = [CALayer layer];
+        rects.bounds = CGRectMake(1, 2, 30, 40);
+        rects.position = CGPointMake(115, 220);
+        CHECK([[rects valueForKeyPath: @"frame.origin.x"] isEqual: @100]);
+        CHECK([[rects valueForKeyPath: @"frame.origin"] isEqual: [NSValue valueWithPoint: NSMakePoint(100, 200)]]);
+        CHECK([[rects valueForKeyPath: @"bounds.origin.y"] isEqual: @2]);
+        CHECK([[rects valueForKeyPath: @"bounds.size"] isEqual: [NSValue valueWithSize: NSMakeSize(30, 40)]]);
+        CHECK([[rects valueForKeyPath: @"contentsRect.size.height"] isEqual: @1]);
+        [rects setValue: @10 forKeyPath: @"frame.origin.x"];
+        CHECK(rects.position.x == 25 && rects.position.y == 220);
+        [rects setValue: @0.5 forKeyPath: @"contentsRect.origin.y"];
+        CHECK(CGRectEqualToRect(rects.contentsRect, CGRectMake(0, 0.5, 1, 1)));
+        BOOL readRaised = NO, setRaised = NO;
+        @try {
+            [rects valueForKeyPath: @"bounds.other"];
+        } @catch (NSException *exception) {
+            readRaised = [[exception name] isEqualToString: NSUndefinedKeyException];
+        }
+        @try {
+            [rects setValue: @1 forKeyPath: @"bounds.other"];
+        } @catch (NSException *exception) {
+            setRaised = [[exception name] isEqualToString: NSUndefinedKeyException];
+        }
+        CHECK(readRaised && setRaised);
     }
     printf(failures ? "FAIL: %d checks\n" : "PASS\n", failures);
     return failures != 0;

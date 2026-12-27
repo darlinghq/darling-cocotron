@@ -373,6 +373,9 @@ CGError _CGSActivateProcess(pid_t pid, uint32_t options);
 // and system daemons, are not applications of the window system.
 Boolean _CGSProcessHasConnection(pid_t pid);
 #define kCGSProcessConnectionNotificationPrefix "org.darlinghq.process-connection."
+// The libnotify name that is posted whenever a process has connected to the window system, once
+// _CGSProcessHasConnection() is true for it.
+#define kCGSProcessConnectionsNotificationName "org.darlinghq.process-connections"
 // The Darling process that has the input focus: the process that most recently reported (through
 // _CGSSetFrontProcess) or was requested (through _CGSRequestFrontProcess) to be the front process,
 // as long as it has not resigned since, shared by all Darling processes. When no process is

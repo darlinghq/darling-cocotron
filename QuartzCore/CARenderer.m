@@ -1792,7 +1792,7 @@ CGRect CALayerContentsRectForGravity(NSString *gravity, CGRect rect, CGSize size
     BOOL upload = texture == 0 || glIsTexture(texture) == GL_FALSE ||
                   [layer _textureContents] != contents;
 #ifndef __ppc__
-    if (surface != NULL && IOSurfaceGetSeed(surface) != [layer _textureSeed])
+    if (surface != NULL && !upload && CASurfaceChangedSince(surface, [layer _textureSeed]))
         upload = YES;
 #endif /* __ppc__ */
 

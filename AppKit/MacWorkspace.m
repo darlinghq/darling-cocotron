@@ -1321,11 +1321,6 @@ static BOOL eject_request_wait(struct eject_request *request) {
     return [NSArray array];
 }
 
-- (NSArray *) runningApplications {
-    NSUnimplementedMethod();
-    return [NSArray array];
-}
-
 - (BOOL) launchApplication: (NSString *) application {
     return [self _openFile: nil
             withApplication: application
