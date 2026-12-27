@@ -2509,6 +2509,19 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     [self scrollPoint: rect.origin];
 }
 
+// Where a click or a drop at the point puts the caret: before or after the character there, never inside it. NSNotFound without one.
+- (NSUInteger) _insertionIndexForPoint: (NSPoint) point {
+    CGFloat fraction = 0;
+    NSUInteger index = [self glyphIndexForPoint: point fractionOfDistanceThroughGlyph: &fraction];
+    NSString *string = [self string];
+
+    if (index == NSNotFound || index >= [string length])
+        return index;
+    // Only the first glyph of an emoji or an accented letter has a width; a hit on another one is a hit at its end.
+    NSRange character = [string rangeOfComposedCharacterSequenceAtIndex: index];
+    return fraction >= 0.5 || index > character.location ? NSMaxRange(character) : character.location;
+}
+
 - (NSUInteger) glyphIndexForPoint: (NSPoint) point
         fractionOfDistanceThroughGlyph: (CGFloat *) fraction
 {
@@ -4194,14 +4207,10 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         }
     }
 
-    firstRange.location = [self glyphIndexForPoint: point
-                    fractionOfDistanceThroughGlyph: &fraction];
+    firstRange.location = [self _insertionIndexForPoint: point];
     firstRange.length = 0;
     if (firstRange.location == NSNotFound)
         return;
-
-    if (fraction >= 0.5)
-        firstRange.location++;
 
     if (firstRange.location < [NS_EXTRA(NSTextView, self)->_textStorage length])
         firstRange = NSTextViewKeepProposedIfNotFound(
@@ -4269,15 +4278,11 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         //  if(!NSMouseInRect(point,[self visibleRect],[self isFlipped]))
         [[self superview] autoscroll: lastDrag];
 
-        lastRange.location = [self glyphIndexForPoint: point
-                       fractionOfDistanceThroughGlyph: &fraction];
+        lastRange.location = [self _insertionIndexForPoint: point];
         lastRange.length = 0;
 
         if (lastRange.location == NSNotFound)
             continue;
-
-        if (fraction >= 0.5)
-            lastRange.location++;
 
         if (lastRange.location < [NS_EXTRA(NSTextView, self)->_textStorage length])
             lastRange = NSTextViewKeepProposedIfNotFound(
@@ -4563,15 +4568,10 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 
     NSPoint point = [self convertPoint: [sender draggingLocation]
                               fromView: nil];
-    CGFloat fraction = 0;
-    NSUInteger location = [self glyphIndexForPoint: point
-                    fractionOfDistanceThroughGlyph: &fraction];
+    NSUInteger location = [self _insertionIndexForPoint: point];
 
     if (location == NSNotFound)
         return NO;
-
-    if (fraction >= 0.5)
-        location++;
 
     [NS_EXTRA(NSTextView, self)->_selectedRanges removeAllObjects];
     [NS_EXTRA(NSTextView, self)->_selectedRanges
@@ -4600,15 +4600,10 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
                               fromView: nil];
     NSString *string =
             [[sender draggingPasteboard] stringForType: NSStringPboardType];
-    CGFloat fraction = 0;
-    NSUInteger location = [self glyphIndexForPoint: point
-                    fractionOfDistanceThroughGlyph: &fraction];
+    NSUInteger location = [self _insertionIndexForPoint: point];
 
     if (location == NSNotFound || string == nil)
         return NO;
-
-    if (fraction >= 0.5)
-        location++;
 
     // As on macOS, a refused drop counts as done, and the dropped text is selected.
     if (![self _commandShouldChangeTextInRange: NSMakeRange(location, 0) replacementString: string])
