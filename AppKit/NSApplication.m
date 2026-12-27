@@ -692,6 +692,8 @@ static BOOL initialEventHandled = NO;
 static BOOL launchComplete = NO;
 static BOOL finishLaunchingDeferred = NO;
 static BOOL argumentDocumentsOpened = NO;
+static BOOL reopeningDelayed = NO;
+static BOOL untitledFilePending = NO;
 // Documents and URLs that arrive during launch after the initial event; opened when launching is done.
 static NSMutableArray *pendingOpenFiles = nil;
 static NSMutableArray *pendingOpenURLs = nil;
@@ -1976,6 +1978,11 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
 // Opens a new untitled document the way a launch without documents does, if the delegate or the
 // document controller wants one.
 - (void) _openUntitledFileIfNeeded {
+    if (reopeningDelayed) {
+        untitledFilePending = YES;
+        return;
+    }
+
     BOOL needsUntitled = YES;
     NSDocumentController *controller = nil;
     if ([self _declaresDocumentTypes])
@@ -2002,6 +2009,21 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
         [controller _updateRecentDocumentsMenu];
         [controller newDocument: self];
     }
+}
+
+// Private, Mail sends both: its first window waits until it has its accounts.
+// GUESS: only the untitled file waits. The restored windows do not.
+- (void) _delayReopening {
+    reopeningDelayed = YES;
+}
+
+- (void) _continueReopening {
+    BOOL pending = untitledFilePending;
+
+    reopeningDelayed = NO;
+    untitledFilePending = NO;
+    if (pending)
+        [self _openUntitledFileIfNeeded];
 }
 
 // Handles the launch's initial event and completes launching: the application is told it
