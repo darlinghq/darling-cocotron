@@ -1412,6 +1412,16 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
     }
 }
 
+// NSText's version replaces the text as an application does, without undo.
+- (void) delete: sender {
+    NSRange range = [self selectedRange];
+    if (![self isEditable] || range.length == 0 || ![self _delegateChangeTextInRange: range replacementString: @""])
+        return;
+
+    [self _replaceCharactersInRange: range withString: @""];
+    [self didChangeText];
+}
+
 - (void) copy: sender {
     if ([self selectedRange].length > 0) {
         [self writeSelectionToPasteboard: [NSPasteboard generalPasteboard]
