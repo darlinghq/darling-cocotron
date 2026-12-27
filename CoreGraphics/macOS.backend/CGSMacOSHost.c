@@ -118,3 +118,74 @@ int32_t cgs_host_drain(cgs_host *host, uint32_t channel, cgs_event_fn fn, void *
             return status;
     }
 }
+
+cgs_hwin *cgs_hwin_create(cgs_host *host, const dh_window_desc *desc, int32_t *status) {
+    if (cgs_host_lost(host)) {
+        *status = DH_E_DISCONNECTED;
+        return NULL;
+    }
+    uint32_t handle = 0;
+    *status = cgs_host_note(host, host->api.window_create(host->conn, desc, &handle));
+    if (*status != DH_OK)
+        return NULL;
+    cgs_hwin *win = calloc(1, sizeof *win);
+    if (win == NULL) {
+        host->api.window_destroy(host->conn, handle);
+        *status = DH_E_LIMIT;
+        return NULL;
+    }
+    win->host = host;
+    win->handle = handle;
+    win->max_w = desc->max_w;
+    win->max_h = desc->max_h;
+    pthread_mutex_init(&win->lock, NULL);
+    pthread_mutex_lock(&host->table);
+    win->next = host->windows;
+    host->windows = win;
+    pthread_mutex_unlock(&host->table);
+    return win;
+}
+
+int32_t cgs_hwin_set(cgs_hwin *win, uint32_t what, const dh_window_desc *d, const void *utf8, uint32_t bytes) {
+    cgs_host *host = win->host;
+    if (atomic_load(&win->dead))
+        return DH_E_HANDLE;
+    if (cgs_host_lost(host))
+        return DH_E_DISCONNECTED;
+    return cgs_host_note(host, host->api.window_set(host->conn, win->handle, what, d, utf8, bytes));
+}
+
+static void drop_backing(cgs_hwin *win) {
+    void *owner = win->backing.owner;
+    memset(&win->backing, 0, sizeof win->backing);
+    if (owner != NULL)
+        win->host->release(owner);
+}
+
+void cgs_hwin_destroy(cgs_hwin *win) {
+    cgs_host *host = win->host;
+    pthread_mutex_lock(&host->table);
+    if (atomic_exchange(&win->dead, 1)) {
+        pthread_mutex_unlock(&host->table);
+        return;
+    }
+    for (cgs_hwin **link = &host->windows; *link != NULL; link = &(*link)->next) {
+        if (*link == win) {
+            *link = win->next;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&host->table);
+    if (!cgs_host_lost(host))
+        cgs_host_note(host, host->api.window_destroy(host->conn, win->handle));
+    // A present in flight holds the lock and drops the owner itself, once its call has returned.
+    if (pthread_mutex_trylock(&win->lock) == 0) {
+        drop_backing(win);
+        pthread_mutex_unlock(&win->lock);
+    }
+}
+
+void cgs_hwin_free(cgs_hwin *win) {
+    pthread_mutex_destroy(&win->lock);
+    free(win);
+}

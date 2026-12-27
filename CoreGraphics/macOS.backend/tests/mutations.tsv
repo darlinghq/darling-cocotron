@@ -56,3 +56,7 @@ host-loss-provider-gone	CGSMacOSHost.c	status == DH_E_DISCONNECTED || status == 
 host-connect-flags	CGSMacOSHost.c	host->api.connect(DH_API_VERSION, 0,	host->api.connect(DH_API_VERSION, DH_OFFSCREEN,
 host-load-present	CGSMacOSHost.c	        {"dh_present", offsetof(cgs_host_api, present)},\n	        {"dh_screen_info", offsetof(cgs_host_api, screen_info)},\n
 host-drain-stops	CGSMacOSHost.c	if (status != DH_OK || fn(&event, context))	if (status != DH_OK || 1)
+host-destroy-once	CGSMacOSHost.c	if (atomic_exchange(&win->dead, 1)) {	if (atomic_exchange(&win->dead, 0)) {
+host-set-lost	CGSMacOSHost.c	    if (cgs_host_lost(host))\n        return DH_E_DISCONNECTED;\n    return cgs_host_note(host, host->api.window_set	    return cgs_host_note(host, host->api.window_set
+host-create-lost	CGSMacOSHost.c	    if (cgs_host_lost(host)) {\n        *status = DH_E_DISCONNECTED;\n        return NULL;\n    }\n    uint32_t handle	    uint32_t handle
+host-destroy-call	CGSMacOSHost.c	    if (!cgs_host_lost(host))\n        cgs_host_note(host, host->api.window_destroy(host->conn, win->handle));\n	

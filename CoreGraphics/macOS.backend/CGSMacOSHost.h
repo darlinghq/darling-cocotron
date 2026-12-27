@@ -85,4 +85,23 @@ int32_t cgs_host_doorbell(cgs_host *host, uint32_t channel, uint32_t *port);
 typedef int (*cgs_event_fn)(const dh_event *event, void *context);
 int32_t cgs_host_drain(cgs_host *host, uint32_t channel, cgs_event_fn fn, void *context);
 
+typedef struct cgs_hwin {
+    cgs_host *host;
+    uint32_t handle, max_w, max_h;
+    pthread_mutex_t lock; // the backing, its owner, the retry and dh_present
+    cgs_backing backing;  // what the host has, or last was given
+    cgs_retry retry;
+    atomic_int dead;      // destroyed by us; written under host->table
+    struct cgs_hwin *next; // host->table
+} cgs_hwin;
+
+// dh_window_create. NULL with *status.
+cgs_hwin *cgs_hwin_create(cgs_host *host, const dh_window_desc *desc, int32_t *status);
+// dh_window_set; a window we destroyed answers DH_E_HANDLE without a call. d may be NULL for SHOW, HIDE and TITLE.
+int32_t cgs_hwin_set(cgs_hwin *win, uint32_t what, const dh_window_desc *d, const void *utf8, uint32_t bytes);
+// Marks the window dead, calls dh_window_destroy with no lock held, and drops the backing owner unless a present is
+// in flight; that present drops it when its call returns. Never waits for a present.
+void cgs_hwin_destroy(cgs_hwin *win);
+void cgs_hwin_free(cgs_hwin *win);
+
 #endif
