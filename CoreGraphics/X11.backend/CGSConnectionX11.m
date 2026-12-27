@@ -436,6 +436,7 @@ static void beforeWaitingCallback(CFRunLoopObserverRef observer, CFRunLoopActivi
 	[_keyboard release];
 	[_dragSupport release];
 
+	[_frontStale release];
 	[super dealloc];
 }
 
@@ -1482,6 +1483,101 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 		previousOrderingErrorHandler = NULL;
 	}
 	return result;
+}
+
+struct TopClientQuery {
+	CGSConnectionX11* connection;
+	Display* display;
+	int level;
+	Window found;
+};
+
+// Whether another program's window is one that the window manager keeps above ordinary ones (EWMH)
+static BOOL keptAbove(Display* display, Window window)
+{
+	const char* properties[2] = {"_NET_WM_STATE", "_NET_WM_WINDOW_TYPE"};
+	Atom above = XInternAtom(display, "_NET_WM_STATE_ABOVE", False);
+	Atom dock = XInternAtom(display, "_NET_WM_WINDOW_TYPE_DOCK", False);
+	BOOL result = NO;
+
+	for (int i = 0; i < 2 && !result; i++)
+	{
+		Atom type;
+		int format;
+		unsigned long count, remaining;
+		unsigned char* data = NULL;
+
+		if (XGetWindowProperty(display, window, XInternAtom(display, properties[i], False), 0, 32, False, XA_ATOM, &type,
+				&format, &count, &remaining, &data) == Success && data != NULL && type == XA_ATOM && format == 32)
+		{
+			for (unsigned long j = 0; j < count; j++)
+				result = result || ((Atom*) data)[j] == above || ((Atom*) data)[j] == dock;
+		}
+		if (data != NULL)
+			XFree(data);
+	}
+	return result;
+}
+
+static void findTopClient(void* context)
+{
+	struct TopClientQuery* query = context;
+
+	for (NSNumber* number in [rootWindowList(query->display, "_NET_CLIENT_LIST_STACKING") reverseObjectEnumerator])
+	{
+		Window client = [number unsignedLongValue];
+		XWindowAttributes attributes;
+
+		if (!XGetWindowAttributes(query->display, client, &attributes) ||
+			attributes.map_state != IsViewable)
+			continue;
+
+		CGSWindowX11* own = [query->connection _cgsWindowForNativeWindow: client];
+
+		if (own != nil ? [own stackingLevel] > query->level : keptAbove(query->display, client))
+			continue;
+		query->found = client;
+		return;
+	}
+}
+
+-(Window) _topClientForLevel:(int) level
+{
+	struct TopClientQuery query = {self, _display, level, None};
+
+	withBadWindowIgnored(_display, NO, findTopClient, &query);
+	return query.found;
+}
+
+-(Window) _frontToplevelForLevel:(int) level
+{
+	Window top = [self _topClientForLevel: level];
+	CGSWindowX11* front = [self _cgsWindowForNativeWindow: _frontToplevel];
+
+	// A window manager acts on a request within milliseconds; after a tenth of a second its list says where the windows are,
+	// whatever became of the request (a tiling manager, or one that ignores it)
+	if (top != None && front != nil && front->_toplevelShown && [front stackingLevel] <= level &&
+		[[NSProcessInfo processInfo] systemUptime] - _frontTime < 0.1 &&
+		[_frontStale containsObject: [NSNumber numberWithUnsignedLong: top]])
+		return _frontToplevel;
+	[_frontStale removeAllObjects];
+	return top;
+}
+
+-(void) _noteFrontToplevel:(Window) window level:(int) level
+{
+	Window top = [self _topClientForLevel: level];
+
+	if (_frontStale == nil)
+		_frontStale = [[NSMutableArray alloc] init];
+	else if ([[NSProcessInfo processInfo] systemUptime] - _frontTime >= 0.1)
+		[_frontStale removeAllObjects];
+	if (top != None)
+		[_frontStale addObject: [NSNumber numberWithUnsignedLong: top]];
+	if (_frontToplevel != None)
+		[_frontStale addObject: [NSNumber numberWithUnsignedLong: _frontToplevel]];
+	_frontToplevel = window;
+	_frontTime = [[NSProcessInfo processInfo] systemUptime];
 }
 
 // Called from the window code after it made its own request, and again when the window manager has framed and
