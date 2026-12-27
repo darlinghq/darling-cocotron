@@ -8,6 +8,7 @@
 #import <Foundation/NSObject.h>
 #include <stdint.h>
 
+// A frame drains its own autorelease pool before it ends: a reference it still held afterwards could be the last one.
 // Frames may nest and may overlap between threads. Pass the result to CAFrameEnd.
 uint64_t CAFrameBegin(void);
 void CAFrameEnd(uint64_t frame);

@@ -1,5 +1,6 @@
 #include <pthread.h>
 #import "CARetire.h"
+#import <Foundation/NSAutoreleasePool.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSException.h>
 #import <objc/runtime.h>
@@ -2106,7 +2107,9 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     // what drawing reads stays alive while other threads set new values
     const uint64_t frame = CAFrameBegin();
     @try {
+        NSAutoreleasePool *pool = [NSAutoreleasePool new];
         [self drawInContext: context];
+        [pool drain];
     } @finally {
         CAFrameEnd(frame);
     }

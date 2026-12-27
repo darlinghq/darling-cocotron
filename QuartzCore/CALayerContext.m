@@ -1,4 +1,5 @@
 #import "CARetire.h"
+#import <Foundation/NSAutoreleasePool.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSString.h>
 #import <QuartzCore/CALayer.h>
@@ -475,7 +476,9 @@ static BOOL drawableSizes(CGSubWindow *subwindow, CGSize size, GLint *width,
 - (void) render {
     const uint64_t frame = CAFrameBegin();
     @try {
+        NSAutoreleasePool *pool = [NSAutoreleasePool new];
         [self _renderFrame];
+        [pool drain];
     } @finally {
         CAFrameEnd(frame);
     }
@@ -542,7 +545,9 @@ static BOOL layerTreeNeedsAnotherFrame(CALayer *layer) {
 - (void) timer: (NSTimer *) timer {
     const uint64_t frame = CAFrameBegin();
     @try {
+        NSAutoreleasePool *pool = [NSAutoreleasePool new];
         [self _timerFired];
+        [pool drain];
     } @finally {
         CAFrameEnd(frame);
     }
