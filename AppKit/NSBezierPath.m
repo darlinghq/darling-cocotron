@@ -284,7 +284,10 @@ static void appendSegment(NSMutableData *data, uint8_t type, NSPoint point) {
 // flatness and dash count, followed, when the count is not 0, by the dash phase
 // and then the dash lengths as single floats. A curve is three groups: control
 // point 1, control point 2, end point. Not documented.
-// That a quadratic curve is two groups is inferred from the keyed form.
+// A quadratic curve (type 4) is two groups: control point, end point.
+// Evidence for that: archives written by NSArchiver and NSKeyedArchiver on
+// macOS 26.7.3 for a move, a quadratic curve, a line and a close path (tier 2);
+// test: tests/appkit-bezier-path-quadratic.m.
 // Evidence: archive written by NSArchiver on macOS 27 for a path with a curve,
 // a close, two subpaths and a dash pattern (tier 2, MC13.7 and its fixture
 // bezierpath.typedstream); the phase-before-lengths order is confirmed by

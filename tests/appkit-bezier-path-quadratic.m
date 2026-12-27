@@ -94,6 +94,20 @@ int main(void) {
         r = [NSKeyedUnarchiver unarchivedObjectOfClass:[NSBezierPath class] fromData:data error:NULL];
         expect(r.elementCount == b.elementCount && isCurve(r, 2, 16, 12, 22, 0) &&
                    [r elementAtIndex:1] == NSBezierPathElementCurveTo, "archived");
+
+        // QUIRK: the NSArchiver form of a quadratic curve. These bytes were written on macOS 26.7.3 for a move to (1, 2),
+        // a quadratic curve over (3, 9) to (5, 6), a line to (7, 8) and a close path.
+        static const unsigned char typedstream[] = {
+            0x04, 0x0b, 's', 't', 'r', 'e', 'a', 'm', 't', 'y', 'p', 'e', 'd', 0x81, 0xe8, 0x03, 0x84, 0x01, '@', 0x84, 0x84,
+            0x84, 0x0c, 'N', 'S', 'B', 'e', 'z', 'i', 'e', 'r', 'P', 'a', 't', 'h', 0x81, 0x0c, 0x02, 0x84, 0x84, 0x08, 'N',
+            'S', 'O', 'b', 'j', 'e', 'c', 't', 0x00, 0x85, 0x84, 0x01, 'i', 0x06, 0x84, 0x03, 'c', 'f', 'f', 0x00, 0x01, 0x02,
+            0x96, 0x04, 0x03, 0x09, 0x96, 0x04, 0x05, 0x06, 0x96, 0x01, 0x07, 0x08, 0x96, 0x03, 0x01, 0x02, 0x96, 0x00, 0x01,
+            0x02, 0x84, 0x07, 'i', 'i', 'i', 'f', 'f', 'f', 'i', 0x00, 0x00, 0x00, 0x01, 0x0a, 0x83, 0x9a, 0x99, 0x19, 0x3f,
+            0x00, 0x86};
+        r = [NSUnarchiver unarchiveObjectWithData:[NSData dataWithBytes:typedstream length:sizeof(typedstream)]];
+        expect(r.elementCount == 5 && isCurve(r, 1, 3, 9, 5, 6) && [r elementAtIndex:2] == NSBezierPathElementLineTo &&
+                   [r elementAtIndex:3] == NSBezierPathElementClosePath, "an NSArchiver archive of macOS is read");
+
         r = [b copy];
         expect(isCurve(r, 2, 16, 12, 22, 0), "copied");
         [r release];
