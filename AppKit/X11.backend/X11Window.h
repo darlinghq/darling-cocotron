@@ -69,6 +69,7 @@ extern NSString *const X11WindowBackingDidFlushNotification;
     BOOL _hasAlpha;   // created with the 32-bit visual and an alpha surface
     BOOL _wasMapped;  // the visual is settled when the window is first mapped
     BOOL _hasShadow;
+    BOOL _acceptsKeyboardInput; // what the window manager was told last (see -updateWindowManagerHints)
     BOOL _keyRequested; // the application asked for this window to become key and the focus has not answered yet
     CGFloat _appliedAlpha; // the window's alpha value as last applied to the X window
     BOOL _alphaIsZero; // _appliedAlpha is 0
@@ -148,6 +149,8 @@ extern NSString *const X11WindowBackingDidFlushNotification;
 
 - (BOOL) isFullyTransparent;
 - (BOOL) takeKeyRequest;
+// The focus went to another window.
+- (void) focusLost;
 - (BOOL) isMenuOrPopup;
 
 // What the window system said about the window (see CGSToplevelEvent), passed on to the delegate.
