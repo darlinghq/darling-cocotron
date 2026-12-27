@@ -2485,6 +2485,9 @@ static inline void updateHasAnimationsLocked(CALayer *self) {
     NSMutableDictionary *animations = NS_EXTRA(CALayer, self)->_animations;
     BOOL has = animations != nil && [animations count] > 0;
     __atomic_store_n(&NS_EXTRA(CALayer, self)->_hasAnimations, has, __ATOMIC_RELEASE);
+    // A shadow that a frame makes now may show an animation that has gone.
+    if (!has)
+        [self _markShadowChanged];
 }
 
 static void removeAnimationLocked(CALayer *self, NSString *key) {
