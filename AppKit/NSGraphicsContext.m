@@ -209,16 +209,17 @@ NSMutableArray *NSCurrentFocusStack() {
 + (void) saveGraphicsState {
     NSGraphicsContext *current = _currentContext();
 
-    if (current != nil) {
-        [_contextStack() addObject: current];
-        [current saveGraphicsState];
-    }
+    // Having no context is a state too: the matching restore goes back to none.
+    [_contextStack() addObject: current != nil ? (id) current : [NSNull null]];
+    [current saveGraphicsState];
 }
 
 + (void) restoreGraphicsState {
-    NSGraphicsContext *current = [_contextStack() lastObject];
+    id saved = [_contextStack() lastObject];
 
-    if (current != nil) {
+    if (saved != nil) {
+        NSGraphicsContext *current = saved != [NSNull null] ? saved : nil;
+
         [self setCurrentContext: current];
         [_contextStack() removeLastObject];
         [current restoreGraphicsState];
