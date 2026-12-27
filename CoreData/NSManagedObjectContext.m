@@ -296,13 +296,29 @@ static NSMutableSet *relatedObjects(id value) {
 
 @end
 
+@interface NSManagedObjectContext (DarlingUnsaved)
+- (void) _addUnsavedIDsTo: (NSMutableSet *) ids;
+@end
+
 // What a child context asks of its parent, on the parent's queue.
 struct ParentFetch {
     NSManagedObjectContext *parent;
     NSFetchRequest *request;
     NSArray *ids; // retained; nil when the fetch failed
     NSError *error; // retained
+    NSMutableSet *unsaved; // gets the IDs of what the parents have unsaved
 };
+
+struct UnsavedIDs {
+    NSManagedObjectContext *context;
+    NSMutableSet *ids;
+};
+
+static void addUnsavedIDs(void *argument) {
+    struct UnsavedIDs *unsaved = argument;
+
+    [unsaved->context _addUnsavedIDsTo: unsaved->ids];
+}
 
 static void fetchInParent(void *argument) {
     struct ParentFetch *fetch = argument;
@@ -314,6 +330,7 @@ static void fetchInParent(void *argument) {
         [ids addObject: [object objectID]];
     fetch->ids = found != nil ? [ids retain] : nil;
     fetch->error = [error retain];
+    [fetch->parent _addUnsavedIDsTo: fetch->unsaved];
 }
 
 struct ChildSave {
@@ -1857,11 +1874,17 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
         }
     }
 
+    NSMutableSet *unsaved = [NSMutableSet set]; // matched in memory, also over SQLite
+
+    for (NSSet *objects in [NSArray arrayWithObjects: _insertedObjects, _updatedObjects, nil])
+        for (NSManagedObject *object in objects)
+            [unsaved addObject: [object objectID]];
+
     if (_parentContext != nil) {
         // The parent's objects (with its unsaved changes) are what this context sees besides
         // its own changes.
         NSFetchRequest *parentFetch = [[[NSFetchRequest alloc] init] autorelease];
-        struct ParentFetch fetch = { _parentContext, parentFetch, nil, nil };
+        struct ParentFetch fetch = { _parentContext, parentFetch, nil, nil, unsaved };
 
         [parentFetch setEntity: requestedEntity];
         [parentFetch setIncludesSubentities: [fetchRequest includesSubentities]];
@@ -1922,7 +1945,9 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
             NSMutableArray *matching = [NSMutableArray array];
 
             for (NSManagedObject *object in result) {
-                if (_DarlingPredicateMatches(p, object, sqlNulls) == DarlingPredicateTrue)
+                // macOS 26 evaluates what is unsaved in memory, also over SQLite
+                if (_DarlingPredicateMatches(p, object, sqlNulls && ![unsaved containsObject: [object objectID]])
+                        == DarlingPredicateTrue)
                     [matching addObject: object];
             }
             result = matching;
@@ -2991,6 +3016,17 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
 - (BOOL) _isPendingObject: (NSManagedObject *) object {
     return [_updatedObjects containsObject: object] || [_insertedObjects containsObject: object]
             || [_deletedObjects containsObject: object];
+}
+
+// The IDs of what this context and its parents have inserted or changed and no store has. To be sent on this
+// context's queue.
+- (void) _addUnsavedIDsTo: (NSMutableSet *) ids {
+    for (NSSet *objects in [NSArray arrayWithObjects: _insertedObjects, _updatedObjects, nil])
+        for (NSManagedObject *object in objects)
+            [ids addObject: [object objectID]];
+    struct UnsavedIDs parent = { _parentContext, ids };
+
+    [_parentContext _performSync: addUnsavedIDs context: &parent];
 }
 
 - (void) _setMergedIDs: (id) value forKey: (NSString *) key of: (NSManagedObject *) object {
