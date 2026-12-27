@@ -10,6 +10,7 @@ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} \
 find_package(Freetype REQUIRED)
 
 include_directories(
+	${CMAKE_SOURCE_DIR}/src/external/harfbuzz/src
 	${CMAKE_CURRENT_SOURCE_DIR}
 	${FREETYPE_INCLUDE_DIRS}
 )
@@ -35,6 +36,7 @@ set(CoreText_sources
 	CTRun.m
 	CTRunDelegate.c
 	CTTypesetter.m
+	KTShaper.m
 	KTFont.m
 	KTFont_FT.m
 	constants.c
@@ -71,6 +73,8 @@ add_separated_framework(CoreText
 		Onyx2D
 		# native
 		FreeType
+		# static, its symbols stay inside CoreText
+		harfbuzz_darling
 )
 
 # On macOS the CoreText Swift code (AttributedString.AdaptiveImageGlyph and the CTAdaptiveImageGlyph conversions) is
@@ -150,9 +154,11 @@ if (DARLING_PPC)
 		INSTALL_NAME /System/Library/Frameworks/CoreText.framework/Versions/A/CoreText
 		COMPATIBILITY_VERSION ${DYLIB_COMPAT_VERSION}
 		CURRENT_VERSION ${DYLIB_CURRENT_VERSION}
+		LINK_OPTIONS "$<TARGET_PROPERTY:harfbuzz_darling_ppc,PPC_FILE>"
 		LIBRARIES system CoreFoundation objc Foundation icucore CoreGraphics Onyx2D FreeType
 		STATIC_LIBGCC)
 	add_dependencies(CoreText_ppc coretext_ppc_mirror_target coregraphics_ppc_mirror_target onyx2d_ppc_mirror_target
-		cf_ppc_mirror foundation_ppc_mirror_target appkit_headers_ppc_mirror_target quartzcore_ppc_mirror_target)
+		cf_ppc_mirror foundation_ppc_mirror_target appkit_headers_ppc_mirror_target quartzcore_ppc_mirror_target
+		harfbuzz_darling_ppc)
 	darling_ppc_merge(CoreText CoreText)
 endif ()

@@ -171,7 +171,7 @@ int main(void) {
         run(move, 0.25, @"position");
         CHECK(lit(4, 4) && !lit(44, 4), "last key time 0.2: the last value after it");
 
-        // With a path set the values are ignored: the layer stays at its model value (x = 0).
+        // With a path set the values are ignored: a quarter of the way along it is x = 10.
         CGMutablePathRef path = CGPathCreateMutable();
         CGPathMoveToPoint(path, NULL, 0, 0);
         CGPathAddLineToPoint(path, NULL, 40, 0);
@@ -179,7 +179,7 @@ int main(void) {
         move.path = path;
         CGPathRelease(path);
         run(move, 0.25, @"position");
-        CHECK(lit(4, 4) && !lit(24, 4), "path set: values ignored, model value");
+        CHECK(lit(14, 4) && !lit(4, 4) && !lit(24, 4), "path set: values ignored, square at x = 10");
         move.path = NULL;
 
         // Linear opacity between 0 and 1 reaches full white only at the end.
@@ -187,6 +187,8 @@ int main(void) {
         fade.values = @[@0.0, @1.0];
         run(fade, 0.5, @"opacity");
         CHECK(!lit(4, 4), "linear opacity at 0.5 is not opaque");
+        square.opacity = 0; // so that only the animation can light it
+        fade.fillMode = kCAFillModeForwards;
         run(fade, 1.0, @"opacity");
         CHECK(lit(4, 4), "linear opacity at the end is opaque");
 

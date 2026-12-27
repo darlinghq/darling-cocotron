@@ -112,7 +112,7 @@ static const struct { char base, shifted; } g_usKeys[51] = {
 	[49] = {' ', ' '}, [50] = {'`', '~'},
 };
 
-static uint32_t usKeysym(void* context, int key, unsigned layer)
+static uint32_t legacyUSKeysym(void* context, int key, unsigned layer)
 {
 	if (key >= 51 || g_usKeys[key].base == 0 || (layer & DarlingKeyLayerOption))
 		return 0;
@@ -122,6 +122,52 @@ static uint32_t usKeysym(void* context, int key, unsigned layer)
 		shifted = !shifted;
 	// The keysym of an ASCII character is its code.
 	return (uint32_t) (shifted ? g_usKeys[key].shifted : g_usKeys[key].base);
+}
+
+// QUIRK: the US layout used by charactersByApplyingModifiers: has the observed layout output for
+// its Option dead keys and fixed keys, Caps+Shift keeps a letter uppercase, and Command selects the
+// non-Shift, non-Caps layer. Evidence: black-box observation on macOS 26.7.3 (tier 2).
+// Test: testObservedResults.
+static uint32_t usLayoutKeysym(void* context, int key, unsigned layer)
+{
+	if (layer & DarlingKeyLayerOption)
+	{
+		if (layer & (DarlingKeyLayerShift | DarlingKeyLayerCaps))
+			return 0;
+		switch (key)
+		{
+			case 0: return 0x00E5; // Option+A
+			case 14: return 0xFE51; // Option+E, dead acute
+			case 32: return 0xFE57; // Option+U, dead diaeresis
+			default: return 0;
+		}
+	}
+
+	if (key < 51 && g_usKeys[key].base != 0)
+	{
+		BOOL letter = g_usKeys[key].base >= 'a' && g_usKeys[key].base <= 'z';
+		BOOL shifted = (layer & DarlingKeyLayerShift) != 0;
+		if ((layer & DarlingKeyLayerCaps) && letter)
+			shifted = YES;
+		return (uint32_t) (shifted ? g_usKeys[key].shifted : g_usKeys[key].base);
+	}
+
+	switch (key)
+	{
+		case 36: return 0x0D; // Return
+		case 48: return 0x09; // Tab
+		case 51: return 0x08; // Delete
+		case 53: return 0x1B; // Escape
+		case 76: return 0x03; // Keypad Enter
+		case 115: return 0x01; // Home
+		case 117: return 0x7F; // Forward Delete
+		case 122: return 0x10; // F1
+		case 123: return 0x1C; // Left
+		case 124: return 0x1D; // Right
+		case 125: return 0x1F; // Down
+		case 126: return 0x1E; // Up
+		default: return 0;
+	}
 }
 
 static uint32_t usCodepoint(void* context, uint32_t keysym)
@@ -134,12 +180,28 @@ static uint32_t noComposition(void* context, uint32_t base, uint32_t combining)
 	return 0;
 }
 
+static UCKeyboardLayout* g_legacyUSLayout;
+static uint32_t g_legacyUSLayoutLength;
 static UCKeyboardLayout* g_usLayout;
 static uint32_t g_usLayoutLength;
 
+static void createLegacyUSLayout(void)
+{
+	DarlingKeyLayoutSource source = { NULL, legacyUSKeysym, usCodepoint, noComposition, 0 };
+	g_legacyUSLayout = DarlingCreateUnicodeKeyLayout(&source, &g_legacyUSLayoutLength);
+}
+
+static UCKeyboardLayout* legacyUSLayout(uint32_t* length)
+{
+	static pthread_once_t once = PTHREAD_ONCE_INIT;
+	pthread_once(&once, createLegacyUSLayout);
+	*length = g_legacyUSLayoutLength;
+	return g_legacyUSLayout;
+}
+
 static void createUSLayout(void)
 {
-	DarlingKeyLayoutSource source = { NULL, usKeysym, usCodepoint, noComposition };
+	DarlingKeyLayoutSource source = { NULL, usLayoutKeysym, usCodepoint, noComposition, 1 };
 	g_usLayout = DarlingCreateUnicodeKeyLayout(&source, &g_usLayoutLength);
 }
 
@@ -231,7 +293,8 @@ static uint32_t carbonModifierState(CGEventFlags flags)
 	return state;
 }
 
-static size_t currentLayoutCharacters(CGKeyCode key, uint32_t modifierState, UniChar* out, size_t max)
+static size_t currentLayoutCharacters(CGKeyCode key, uint32_t modifierState, BOOL noDeadKeys,
+		UniChar* out, size_t max)
 {
 	size_t count = 0;
 	CFDictionaryRef info = _CGSCopyCurrentKeyboardLayoutInfo();
@@ -246,7 +309,9 @@ static size_t currentLayoutCharacters(CGKeyCode key, uint32_t modifierState, Uni
 			if (copy)
 			{
 				memcpy(copy, CFDataGetBytePtr(data), length);
-				count = layoutCharacters(copy, (uint32_t) length, key, modifierState, out, max);
+				count = noDeadKeys ? DarlingUnicodeKeyLayoutNoDeadKeys(copy, (uint32_t) length, key,
+						modifierState, out, max) :
+						layoutCharacters(copy, (uint32_t) length, key, modifierState, out, max);
 				free(copy);
 			}
 		}
@@ -255,8 +320,22 @@ static size_t currentLayoutCharacters(CGKeyCode key, uint32_t modifierState, Uni
 	}
 
 	uint32_t usLength;
-	UCKeyboardLayout* us = usLayout(&usLength);
-	return us ? layoutCharacters(us, usLength, key, modifierState, out, max) : 0;
+	UCKeyboardLayout* us = noDeadKeys ? usLayout(&usLength) : legacyUSLayout(&usLength);
+	if (us == NULL)
+		return 0;
+	return noDeadKeys ? DarlingUnicodeKeyLayoutNoDeadKeys(us, usLength, key, modifierState, out, max) :
+			layoutCharacters(us, usLength, key, modifierState, out, max);
+}
+
+size_t _CGKeyLayoutCharacters(CGKeyCode key, CGEventFlags flags, UniChar* out, size_t max)
+{
+	if (key >= 128 || out == NULL || max == 0)
+		return 0;
+
+	// QUIRK: this is the current layout's key-down result with dead keys disabled, not NSEvent's
+	// characters presentation. Evidence: black-box observation of charactersByApplyingModifiers:
+	// on macOS 26.7.3 (tier 2). Test: testObservedResults.
+	return currentLayoutCharacters(key, carbonModifierState(flags), YES, out, max);
 }
 
 size_t _CGKeyCharacters(CGKeyCode key, CGEventFlags flags, CGKeyCharactersKind kind, UniChar* out, size_t max)
@@ -305,5 +384,5 @@ size_t _CGKeyCharacters(CGKeyCode key, CGEventFlags flags, CGKeyCharactersKind k
 			state = carbonModifierState(flags) & 2u;
 			break;
 	}
-	return currentLayoutCharacters(key, state, out, max);
+	return currentLayoutCharacters(key, state, NO, out, max);
 }

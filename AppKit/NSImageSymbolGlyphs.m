@@ -11,6 +11,7 @@
 #import <AppKit/NSBezierPath.h>
 #import <AppKit/NSBitmapImageRep.h>
 #import <AppKit/NSColor.h>
+#import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSImage.h>
 #import <Foundation/NSBundle.h>
 #import <Foundation/NSData.h>
@@ -921,10 +922,56 @@ static void drawTextSquareFilled(NSRect box, CGFloat line) {
     [path fill];
 }
 
+// The tip of a pencil inside the circle that crops it.
+static void drawPencilTipCircle(NSRect box, CGFloat line) {
+    static const CGFloat barrel[5][2] = {{0.32, 0.04}, {0.32, 0.45}, {0.5, 0.8}, {0.68, 0.45}, {0.68, 0.04}};
+    static const CGFloat lead[3][2] = {{0.5, 0.8}, {0.4, 0.62}, {0.6, 0.62}};
+    NSRect sq = squareOf(box);
+    strokeOval(sq, line);
+    [polyline(sq, line, barrel, 5, NO) stroke];
+    [polyline(sq, line, lead, 3, YES) fill];
+    strokeLine(sq, line, 0.32, 0.45, 0.68, 0.45);
+}
+
+// A form field with three dots in it, and a pencil over its upper right corner.
+static void drawFieldPencil(NSRect box, CGFloat line) {
+    static const CGFloat field[5][2] = {{0.5, 0.72}, {0, 0.72}, {0, 0.1}, {0.84, 0.1}, {0.84, 0.42}};
+    static const CGFloat pencil[5][2] = {{0.46, 0.45}, {0.52, 0.64}, {0.86, 0.98}, {1, 0.84}, {0.66, 0.5}};
+    [polyline(box, line, field, 5, NO) stroke];
+    [polyline(box, line, pencil, 5, YES) fill];
+    for (int i = 0; i < 3; i++)
+        [[NSBezierPath bezierPathWithOvalInRect: part(box, 0.13 + 0.2 * i, 0.24, 0.25 + 0.2 * i, 0.36)] fill];
+}
+
+// A magnifying glass with the digit 1 in its lens, as heavy as the Adwaita glasses it sits beside (actual size).
+static void drawOneMagnifier(NSRect box, CGFloat line) {
+    static const CGFloat one[3][2] = {{0.28, 0.67}, {0.41, 0.78}, {0.41, 0.44}};
+    NSRect sq = squareOf(box);
+    strokeOval(part(sq, 0, 0.22, 0.78, 1), 2 * line);
+    strokeLine(sq, 2 * line, 0.69, 0.31, 0.97, 0.03);
+    [polyline(sq, line, one, 3, NO) stroke];
+}
+
+// A circle and a rectangle that overlap, both hatched with diagonal lines (redaction).
+static void drawHatchedShapes(NSRect box, CGFloat line) {
+    NSBezierPath *shapes[2] = { [NSBezierPath bezierPathWithOvalInRect: part(box, 0, 0.36, 0.64, 1)],
+                                [NSBezierPath bezierPathWithRect: part(box, 0.34, 0, 1, 0.66)] };
+    for (int i = 0; i < 2; i++) {
+        [NSGraphicsContext saveGraphicsState];
+        [shapes[i] addClip];
+        for (int k = -3; k <= 3; k++)
+            strokeLine(box, line, 0, 0.3 * k, 1, 1 + 0.3 * k);
+        [NSGraphicsContext restoreGraphicsState];
+        [shapes[i] setLineWidth: line];
+        [shapes[i] stroke];
+    }
+}
+
 static const struct {
     const char *name;
     GlyphDrawer draw;
 } glyphs[] = {
+    { "1.magnifyingglass", drawOneMagnifier },
     { "align.horizontal.left", drawAlignHorizontalLeft },
     { "appearance", drawAppearance },
     { "applewatch", drawWatch },
@@ -952,6 +999,7 @@ static const struct {
     { "checkmark.diamond", drawCheckDiamond },
     { "checkmark.seal", drawCheckSeal },
     { "circle.rectangle.dashed", drawCircleRectDashed },
+    { "circle.rectangle.filled.pattern.diagonalline", drawHatchedShapes },
     { "command.square.fill", drawCommandSquareFill },
     { "creditcard", drawCreditCard },
     { "curlybraces", drawCurlyBraces },
@@ -984,6 +1032,7 @@ static const struct {
     { "number", drawNumber },
     { "paintbrush", drawBrush },
     { "paintbrush.pointed", drawBrush },
+    { "pencil.tip.crop.circle", drawPencilTipCircle },
     { "person.crop.circle", drawPersonCircle },
     { "playpause", drawPlayPause },
     { "plus.rectangle.on.rectangle", drawOverlapPlus },
@@ -992,6 +1041,7 @@ static const struct {
     { "radar", drawRadar },
     { "rectangle", drawRectangle },
     { "rectangle.2.swap", drawRectTwoSwap },
+    { "rectangle.and.pencil.and.ellipsis", drawFieldPencil },
     { "rectangle.compress.vertical", drawVerticalCompress },
     { "rectangle.expand.vertical", drawVerticalExpand },
     { "rectangle.grid.1x2", drawRectangleRows },

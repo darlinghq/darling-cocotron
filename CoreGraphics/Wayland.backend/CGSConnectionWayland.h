@@ -97,6 +97,7 @@ typedef enum {
     CGSWaylandObjectFractionalScale, // the fractional-scale object of a UI layer window's surface
     CGSWaylandObjectFrameCallback,   // the frame callback of a UI layer window's presented frame
     CGSWaylandObjectPresentBuffer,   // one of the two buffers a UI layer window presents with
+    CGSWaylandObjectFreeArea,        // the layer surfaces and the pop-ups of a CGSWaylandFreeArea
 } CGSWaylandObjectKind;
 
 // Displays: the connection describes them from wl_output, xdg-output (the compositor's logical

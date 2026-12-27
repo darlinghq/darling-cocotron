@@ -261,11 +261,11 @@ static CGFloat systemTracking(CGFloat size) {
     return name == nil ? 0 : CTFontGetGlyphWithName((CTFontRef) self, (CFStringRef) name);
 }
 
-- (BOOL) glyphIsEncoded: (NSUInteger) glyph {
+- (BOOL) glyphIsEncoded: (uint32_t) glyph {
     return glyph < [self numberOfGlyphs];
 }
 
-- (CGSize) advancementForGlyph: (NSUInteger) glyph {
+- (CGSize) advancementForGlyph: (uint32_t) glyph {
     CGGlyph cgGlyph = (CGGlyph) glyph;
     CGSize advance = CGSizeZero;
     [self getAdvancements: &advance forGlyphs: &cgGlyph count: 1];

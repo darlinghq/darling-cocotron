@@ -24,7 +24,7 @@
 // Displacements below this fraction of the fromValue-to-toValue distance
 // count as at rest for settlingDuration.
 static const double kRestThreshold = 0.001;
-static const double kSettlingStep = 1.0 / 240;
+static const double kSettlingStep = 0.1;
 
 static const CGFloat kDefaultMass = 1;
 static const CGFloat kDefaultStiffness = 100;
@@ -55,6 +55,30 @@ static const CGFloat kDefaultDamping = 10;
     if (self != nil)
         [self _setSpringDefaults];
     return self;
+}
+
+- (instancetype) initWithPerceptualDuration: (CFTimeInterval) perceptualDuration bounce: (CGFloat) bounce {
+    self = [self init];
+    if (self != nil) {
+        double w0 = 2 * M_PI / perceptualDuration;
+        // The damping ratio that the bounce getter turns back into bounce.
+        double zeta = bounce < 0 ? 1 / (1 + bounce) : 1 - bounce;
+
+        [self setStiffness: w0 * w0];
+        [self setDamping: 2 * zeta * w0];
+        [self setDuration: [self settlingDuration]];
+    }
+    return self;
+}
+
+- (CFTimeInterval) perceptualDuration {
+    return 2 * M_PI * sqrt(NS_EXTRA(CASpringAnimation, self)->_mass / NS_EXTRA(CASpringAnimation, self)->_stiffness);
+}
+
+- (CGFloat) bounce {
+    double zeta = NS_EXTRA(CASpringAnimation, self)->_damping /
+        (2 * sqrt(NS_EXTRA(CASpringAnimation, self)->_mass * NS_EXTRA(CASpringAnimation, self)->_stiffness));
+    return zeta > 1 ? 1 / zeta - 1 : 1 - zeta;
 }
 
 - (CGFloat) mass {
@@ -129,18 +153,22 @@ static double displacement(const Spring *s, double t) {
     return s->c1 * exp(s->r1 * t) + s->c2 * exp(s->r2 * t);
 }
 
-// A time after which |displacement| stays below the rest threshold, from a
-// decaying bound on its magnitude.
-static double restBound(const Spring *s) {
+// A time after which |displacement| stays below the rest threshold.
+static double restTime(const Spring *s) {
+    // From the sum of the amplitudes of the sine and the cosine, or of the two exponentials.
     if (s->zeta < 1)
-        return log(sqrt(1 + s->b * s->b) / kRestThreshold) / (s->zeta * s->w0);
+        return log((1 + fabs(s->b)) / kRestThreshold) / (s->zeta * s->w0);
     if (s->zeta > 1)
         return fmax(0, log((fabs(s->c1) + fabs(s->c2)) / kRestThreshold) / -s->r1);
-    // (1 + |b| t) e^(-w0 t) decreases after its peak.
-    double t = fmax(0, 1 / s->w0 - 1 / fmax(fabs(s->b), 1e-12));
-    while ((1 + fabs(s->b) * t) * exp(-s->w0 * t) >= kRestThreshold)
-        t += kSettlingStep;
-    return t;
+    // t is where (1 + |b| t) e^(-w0 t), which |displacement| does not exceed, falls to the threshold. Newton's method
+    // on the logarithm of that comes down to it from above after the first step.
+    double b = fabs(s->b), t = -log(kRestThreshold) / s->w0;
+    for (int i = 0; i < 3; i++)
+        t -= (s->w0 * t - log((1 + b * t) / kRestThreshold)) / (s->w0 - b / (1 + b * t));
+    double steps = fmax(1, ceil(t / kSettlingStep));
+    while (steps > 1 && fabs(displacement(s, (steps - 1) * kSettlingStep)) < kRestThreshold)
+        steps--;
+    return steps * kSettlingStep;
 }
 
 // Fraction of the way from fromValue to toValue, t seconds after the start.
@@ -149,21 +177,30 @@ static double restBound(const Spring *s) {
     return 1 + displacement(&s, t);
 }
 
-// An undamped spring never comes to rest; it reports the largest float.
+// An undamped spring, or one with an infinite mass or stiffness, never comes to rest; it reports the largest float.
 // QUIRK: macOS reports FLT_MAX rather than infinity for it. Not documented.
 // Evidence: black-box observation on macOS 26.7.3 (tier 2), vd-upstream
 // mac-probes/v315-caspring-validation.m.
 // Test: tests/quartzcore-spring-animation.m (quirk_undamped_settling_duration)
+// QUIRK: below critical damping the estimate adds the amplitudes of the motion's sine and cosine, which gives a little
+// more than the time the motion needs; at critical damping it is the first multiple of 0.1 s after which the spring
+// stays at rest. Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2) of 462 springs.
+// Test: tests/quartzcore-spring-settling-duration.m
 - (CFTimeInterval) settlingDuration {
     if (NS_EXTRA(CASpringAnimation, self)->_damping == 0)
         return FLT_MAX;
     Spring s = makeSpring(NS_EXTRA(CASpringAnimation, self)->_mass, NS_EXTRA(CASpringAnimation, self)->_stiffness, NS_EXTRA(CASpringAnimation, self)->_damping, NS_EXTRA(CASpringAnimation, self)->_initialVelocity);
-    double bound = restBound(&s), lastMoving = 0;
-    for (double t = 0; t <= bound; t += kSettlingStep) {
-        if (fabs(displacement(&s, t)) >= kRestThreshold)
-            lastMoving = t;
-    }
-    return lastMoving + kSettlingStep;
+    return fmin(restTime(&s), FLT_MAX); // also instead of NaN
+}
+
+- copyWithZone: (NSZone *) zone {
+    CASpringAnimation *copy = [super copyWithZone: zone];
+
+    [copy setMass: [self mass]];
+    [copy setStiffness: [self stiffness]];
+    [copy setDamping: [self damping]];
+    [copy setInitialVelocity: [self initialVelocity]];
+    return copy;
 }
 
 @end

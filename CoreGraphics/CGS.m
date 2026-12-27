@@ -283,6 +283,16 @@ CGError _CGSActivateProcess(pid_t pid, uint32_t options)
 	// process has no window of its own kind there, as a Wayland client has none on an X server
 	// that Xwayland provides) is asked of the process itself.
 	_CGSLoadBackendOnce();
+
+	// The processes report the changes of the input focus. When the focus is in a window of the process already, none
+	// will come: another process became the front process without it (one that has no window for the focus). The request
+	// ends here again, with the process as the front one.
+	pid_t focused = 0, front = 0;
+	if (g_backendClass != nil && [g_backendClass copyFrontProcessID: &focused] == kCGErrorSuccess && focused == pid &&
+		_CGSGetFrontProcess(&front) == kCGErrorSuccess && front != pid &&
+		_CGSRequestFrontApplication(pid, options) == kCGErrorSuccess)
+		return kCGErrorSuccess;
+
 	if (g_backendClass != nil &&
 		[g_backendClass activateWindowsOfProcess: pid options: options] == kCGErrorSuccess)
 		return kCGErrorSuccess;
@@ -1064,6 +1074,52 @@ BOOL _CGSMenuBarWindowShownByOthers(const void* owner)
 
 		return count > 1 || (count == 1 && ![g_menuBarWindowOwners containsObject: [NSValue valueWithPointer: owner]]);
 	}
+}
+
+// The two processes whose menu bar window reserved space on the screen last: a libnotify name holds their pids, and each has
+// marked itself for as long as it does.
+#define kCGSProcessMenuBarWindowPrefix "org.darlinghq.process-menubar-window."
+static int g_menuBarWindowToken = -1;
+
+static void registerMenuBarWindowToken(void)
+{
+	if (notify_register_check("org.darlinghq.menubar-window", &g_menuBarWindowToken) != NOTIFY_STATUS_OK)
+		g_menuBarWindowToken = -1;
+}
+
+static uint64_t menuBarWindowProcesses(void)
+{
+	static pthread_once_t once = PTHREAD_ONCE_INIT;
+	uint64_t pids = 0;
+
+	pthread_once(&once, registerMenuBarWindowToken);
+	notify_get_state(g_menuBarWindowToken, &pids);
+	return pids;
+}
+
+void _CGSMenuBarWindowReservesSpace(BOOL reserves)
+{
+	@synchronized([CGSConnection class])
+	{
+		static int windows, token = -1;
+		static pid_t token_pid;
+
+		windows += reserves ? 1 : -1;
+		if (windows != (reserves ? 1 : 0))
+			return;
+		setProcessFlag(kCGSProcessMenuBarWindowPrefix, &token, &token_pid, getpid(), reserves);
+		uint64_t pids = menuBarWindowProcesses();
+		if (reserves && (pid_t) pids != getpid())
+			notify_set_state(g_menuBarWindowToken, pids << 32 | (uint32_t) getpid());
+	}
+}
+
+unsigned _CGSMenuBarWindowCount(void)
+{
+	uint64_t pids = menuBarWindowProcesses();
+
+	return ((pid_t) pids != 0 && processFlag(kCGSProcessMenuBarWindowPrefix, (pid_t) pids)) +
+		(pids >> 32 != 0 && processFlag(kCGSProcessMenuBarWindowPrefix, (pid_t) (pids >> 32)));
 }
 
 static NSMutableSet* g_menuStripOwners;

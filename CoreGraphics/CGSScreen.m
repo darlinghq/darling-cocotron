@@ -28,6 +28,7 @@
 @synthesize backingScale = _backingScale;
 @synthesize nativeFrame = _nativeFrame;
 @synthesize hasNativeFrame = _hasNativeFrame;
+@synthesize freeArea = _freeArea;
 @synthesize name = _name;
 @synthesize connectorName = _connectorName;
 @synthesize colorInfo = _colorInfo;

@@ -17,6 +17,7 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 #import "CGSConnectionX11.h"
+#import "X11FreeArea.h"
 #import "CGSX11ScreenImage.h"
 #import "CGSWindowX11.h"
 #import "X11DockSupport.h"
@@ -26,11 +27,13 @@
 #import "CGSX11Drag.h"
 #import <CoreGraphics/CGSKeyboardLayout.h>
 #import <CoreGraphics/CGSScreen.h>
+#import <CoreGraphics/CGSServerSPI.h>
 #import <CoreGraphics/CGSNativeConnection.h>
 #include "CarbonKeys.h"
 #import "CGSX11EventInjector.h"
 #import "../DarlingUnicodeKeyLayout.h"
 #import "../DarlingUnicodeKeyLayoutCompose.h"
+#include "../CGSMainThread.h"
 #import <CoreGraphics/CGSKeySymToUnicodePrivate.h>
 #import <CoreGraphics/CGSCursorPrivate.h>
 #import <Foundation/NSDebug.h>
@@ -250,6 +253,7 @@ static void beforeWaitingCallback(CFRunLoopObserverRef observer, CFRunLoopActivi
 		return nil;
 	}
 	self = [super initWithConnectionID: connId];
+	pthread_mutex_init(&_watchLock, NULL);
 
 	if (NSDebugEnabled)
 		XSynchronize(_display, True);
@@ -391,6 +395,8 @@ static void beforeWaitingCallback(CFRunLoopObserverRef observer, CFRunLoopActivi
 
 -(void) dealloc
 {
+	[self _closeWatch];
+	pthread_mutex_destroy(&_watchLock);
 	CGSX11ScreenReaderDestroy(_screenReader);
 	[_injector release];
 	pthread_mutex_lock(&g_processConnectionLock);
@@ -768,10 +774,24 @@ static void queryWindowList(void* context)
 	return query.descriptions;
 }
 
+// A window of a Darling process is listed under its CGS window id, which is the number its owner gives the
+// window (the UI layer's window number too): the owner published it on the window. A window that does not
+// say (one of the UI layer's that is not a CGS window, or of another program) has the id of its X window.
+-(NSInteger) _numberOfWindow:(Window)client own:(BOOL)own display:(Display*)display
+{
+	CGSWindowX11* toplevel = own ? [self _cgsWindowForNativeWindow: client] : nil;
+	NSInteger number = toplevel != nil ? (NSInteger) toplevel.windowId : (NSInteger) X11WindowOwnerWindowID(display, client);
+	if (number == 0 && own)
+		number = [CGWindow windowNumberForPlatformWindowID: client];
+	return number != 0 ? number : (NSInteger) client;
+}
+
 -(void) _addWindowDescriptionsTo:(NSMutableArray<NSDictionary*>*) result
 {
 	Window root = DefaultRootWindow(_display), rootReturn, parentReturn, *children = NULL;
 	unsigned int count = 0;
+	Atom sharingAtom = XInternAtom(_display, X11_WINDOW_SHARING_ATOM, True);
+	BOOL mayRecord = CGPreflightScreenCaptureAccess();
 
 	if (!XQueryTree(_display, root, &rootReturn, &parentReturn, &children, &count))
 		return;
@@ -804,15 +824,7 @@ static void queryWindowList(void* context)
 		CFDictionaryRef boundsDictionary = CGRectCreateDictionaryRepresentation(bounds);
 		BOOL own = owner == self_pid;
 
-		// A window of a Darling process is listed under its CGS window id, which is the number its owner gives the
-		// window (the UI layer's window number too): the owner published it on the window. A window that does not
-		// say (one of the UI layer's that is not a CGS window, or of another program) has the id of its X window.
-		CGSWindowX11* toplevel = own ? [self _cgsWindowForNativeWindow: client] : nil;
-		NSInteger number = toplevel != nil ? (NSInteger) toplevel.windowId : (NSInteger) X11WindowOwnerWindowID(_display, client);
-		if (number == 0 && own)
-			number = [CGWindow windowNumberForPlatformWindowID: client];
-		if (number == 0)
-			number = (NSInteger) client;
+		NSInteger number = [self _numberOfWindow: client own: own display: _display];
 
 		NSMutableDictionary* description = [NSMutableDictionary dictionary];
 		[description setObject: [NSNumber numberWithInteger: number] forKey: (NSString*) kCGWindowNumber];
@@ -822,8 +834,10 @@ static void queryWindowList(void* context)
 		[description setObject: [NSNumber numberWithDouble: windowOpacity(_display, client)] forKey: (NSString*) kCGWindowAlpha];
 		[description setObject: [NSNumber numberWithBool: attributes.map_state == IsViewable] forKey: (NSString*) kCGWindowIsOnscreen];
 		[description setObject: [NSNumber numberWithInt: kCGBackingStoreBuffered] forKey: (NSString*) kCGWindowStoreType];
-		// Capturing windows is not supported, so no window can be read.
-		[description setObject: [NSNumber numberWithInt: kCGWindowSharingNone] forKey: (NSString*) kCGWindowSharingState];
+		// Since macOS 10.15 only an application that may record the screen is given the state of other processes' windows
+		// (WWDC 2019, session 701). To the others no window is one they can read.
+		[description setObject: [NSNumber numberWithInt: own || mayRecord ? X11WindowOwnerSharing(_display, client, sharingAtom)
+				: kCGWindowSharingNone] forKey: (NSString*) kCGWindowSharingState];
 		[description setObject: [NSNumber numberWithLongLong: (long long) attributes.width * attributes.height * 4]
 			forKey: (NSString*) kCGWindowMemoryUsage];
 		if (boundsDictionary != NULL)
@@ -842,9 +856,8 @@ static void queryWindowList(void* context)
 		}
 
 		// Since macOS 10.15, the titles of other processes' windows are only
-		// given to applications allowed to record the screen, which no
-		// application is here.
-		if (own)
+		// given to applications allowed to record the screen.
+		if (own || CGPreflightScreenCaptureAccess())
 		{
 			NSString* title = copyWindowTitle(_display, client);
 			if (title != nil)
@@ -857,6 +870,322 @@ static void queryWindowList(void* context)
 
 	if (children != NULL)
 		XFree(children);
+}
+
+#pragma mark - Window notifications
+
+// A window the process asked to hear about, as it was when it was last looked at.
+struct X11WatchedWindow {
+	CGSWindowID number;
+	Window client;
+	Window frame; // the child of the root window it is in, or is: what the window manager moves and stacks
+	X11Frame place, framePlace; // in root coordinates
+	BOOL viewable;
+	BOOL changed, restacked, destroyed; // what the events said since
+};
+
+static void lookAtWatchedWindow(Display* display, struct X11WatchedWindow* window)
+{
+	XWindowAttributes attributes;
+	Window ignored;
+	int x, y;
+
+	if (!XGetWindowAttributes(display, window->client, &attributes) ||
+		!XTranslateCoordinates(display, window->client, DefaultRootWindow(display), 0, 0, &x, &y, &ignored))
+		return;
+	window->place = (X11Frame){x, y, attributes.width, attributes.height};
+	window->viewable = attributes.map_state == IsViewable;
+}
+
+struct WatchQuery {
+	CGSConnectionX11* connection;
+	struct X11WatchedWindow* windows;
+	int count;
+	NSMutableArray<NSNumber*>* notifications; // the type and, in the low half, the window
+};
+
+static void findWatchedWindows(void* context)
+{
+	struct WatchQuery* query = (struct WatchQuery*) context;
+	[query->connection _findWatchedWindows: query->windows count: query->count];
+}
+
+static void readWatchEvents(void* context)
+{
+	struct WatchQuery* query = (struct WatchQuery*) context;
+	[query->connection _readWatchEventsInto: query->notifications];
+}
+
+-(void) _findWatchedWindows:(struct X11WatchedWindow*)windows count:(int)count
+{
+	Display* display = _watchDisplay;
+	Window root = DefaultRootWindow(display), rootReturn, parentReturn, *children = NULL;
+	unsigned int childCount = 0;
+	Atom wmState = XInternAtom(display, "WM_STATE", True);
+	Atom netWmPid = XInternAtom(display, "_NET_WM_PID", True);
+
+	if (!XQueryTree(display, root, &rootReturn, &parentReturn, &children, &childCount))
+		return;
+	for (unsigned int i = 0; i < childCount; i++)
+	{
+		Window client = clientWindow(display, children[i], wmState, netWmPid, 2);
+		pid_t owner = client != None ? X11WindowOwnerPID(display, client) : 0;
+		if (owner <= 0)
+			continue;
+		NSInteger number = [self _numberOfWindow: client own: owner == getpid() display: display];
+		for (int j = 0; j < count; j++)
+		{
+			struct X11WatchedWindow* window = &windows[j];
+			XWindowAttributes frame;
+			if (window->client != None || window->number != number)
+				continue;
+			// The events first, so that no change after the look is missed.
+			XSelectInput(display, client, StructureNotifyMask);
+			if (!XGetWindowAttributes(display, children[i], &frame))
+				continue;
+			window->client = client;
+			window->frame = children[i];
+			window->framePlace = (X11Frame){frame.x, frame.y, frame.width, frame.height};
+			lookAtWatchedWindow(display, window);
+		}
+	}
+	if (children != NULL)
+		XFree(children);
+}
+
+static void addNotification(NSMutableArray<NSNumber*>* notifications, uint32_t type, const struct X11WatchedWindow* window)
+{
+	[notifications addObject: [NSNumber numberWithUnsignedLongLong: (uint64_t) type << 32 | window->number]];
+}
+
+// The child of the root window that a window is in.
+static Window childOfRoot(Display* display, Window window)
+{
+	Window root, parent, *children;
+	unsigned int count;
+
+	while (XQueryTree(display, window, &root, &parent, &children, &count))
+	{
+		if (children != NULL)
+			XFree(children);
+		if (parent == root || parent == None)
+			break;
+		window = parent;
+	}
+	return window;
+}
+
+static BOOL sameFrame(X11Frame a, X11Frame b)
+{
+	return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
+}
+
+// The events that are there; what they change is looked at once, after them.
+-(void) _readWatchEventsInto:(NSMutableArray<NSNumber*>*)notifications
+{
+	Display* display = _watchDisplay;
+	Window root = DefaultRootWindow(display);
+
+	for (int batch = XPending(display); batch > 0; batch--)
+	{
+		XEvent event;
+		XNextEvent(display, &event);
+		for (int i = 0; i < _watchedWindowCount; i++)
+		{
+			struct X11WatchedWindow* window = &_watchedWindows[i];
+			switch (event.type)
+			{
+				case ConfigureNotify:
+					if (event.xconfigure.event != root)
+						window->changed |= event.xconfigure.window == window->client;
+					else if (event.xconfigure.window == window->frame)
+					{
+						X11Frame place = {event.xconfigure.x, event.xconfigure.y, event.xconfigure.width, event.xconfigure.height};
+						// The server only tells of a change, so one of another kind is the place in the stack.
+						if (sameFrame(place, window->framePlace))
+							window->restacked = YES;
+						window->framePlace = place;
+						window->changed = YES;
+					}
+					break;
+				case MapNotify:
+				case UnmapNotify:
+					// The window is the same field in both.
+					window->changed |= event.xmap.window == window->client || event.xmap.window == window->frame;
+					break;
+				case ReparentNotify:
+					// A window manager took the window into a frame, or gave it back.
+					if (event.xreparent.event == window->client)
+					{
+						window->frame = childOfRoot(display, window->client);
+						window->changed = YES;
+					}
+					break;
+				case DestroyNotify:
+					window->destroyed |= event.xdestroywindow.window == window->client;
+					break;
+			}
+		}
+	}
+
+	int left = 0;
+	for (int i = 0; i < _watchedWindowCount; i++)
+	{
+		struct X11WatchedWindow window = _watchedWindows[i];
+		X11Frame place = window.place;
+		BOOL viewable = window.viewable;
+
+		if (window.destroyed)
+		{
+			addNotification(notifications, kCGSWindowClosed, &window);
+			continue;
+		}
+		if (window.changed)
+			lookAtWatchedWindow(display, &window);
+		if (window.place.x != place.x || window.place.y != place.y)
+			addNotification(notifications, kCGSWindowMoved, &window);
+		if (window.place.width != place.width || window.place.height != place.height)
+			addNotification(notifications, kCGSWindowResized, &window);
+		if (window.viewable != viewable)
+			addNotification(notifications, window.viewable ? kCGSWindowOrderedIn : kCGSWindowOrderedOut, &window);
+		if (window.restacked && window.viewable)
+			addNotification(notifications, kCGSWindowReordered, &window);
+		window.changed = window.restacked = NO;
+		_watchedWindows[left++] = window;
+	}
+	_watchedWindowCount = left;
+}
+
+-(void) _closeWatch
+{
+	if (_watchDisplay != NULL)
+	{
+		CFRunLoopSourceInvalidate(_watchSource);
+		CFRelease(_watchSource);
+		CFSocketInvalidate(_watchSocket);
+		CFRelease(_watchSocket);
+		XCloseDisplay(_watchDisplay);
+		_watchDisplay = NULL;
+	}
+	free(_watchedWindows);
+	_watchedWindows = NULL;
+	_watchedWindowCount = 0;
+}
+
+static void watchSocketCallback(CFSocketRef s, CFSocketCallBackType type, CFDataRef address, const void* data, void* info)
+{
+	[(CGSConnectionX11*) info _postWatchNotifications];
+}
+
+static void postWatchNotifications(void* context)
+{
+	CGSConnectionX11* self = (CGSConnectionX11*) context;
+	[self _postWatchNotifications];
+	[self release];
+}
+
+// Main thread.
+-(void) _postWatchNotifications
+{
+	NSMutableArray<NSNumber*>* notifications = [[NSMutableArray alloc] init];
+	BOOL more = NO;
+
+	pthread_mutex_lock(&_watchLock);
+	if (_watchDisplay != NULL)
+	{
+		struct WatchQuery query = { .connection = self, .notifications = notifications };
+		withBadWindowIgnored(_watchDisplay, NO, readWatchEvents, &query);
+		// What a look at a window left in Xlib's queue does not make the connection readable.
+		more = XEventsQueued(_watchDisplay, QueuedAlready) > 0;
+	}
+	pthread_mutex_unlock(&_watchLock);
+
+	if (more)
+		_CGSPerformOnMainThread(postWatchNotifications, [self retain]);
+	for (NSNumber* notification in notifications)
+	{
+		uint64_t value = [notification unsignedLongLongValue];
+		[self postNotification: (uint32_t) (value >> 32) forWindow: (CGSWindowID) value];
+	}
+	[notifications release];
+}
+
+-(CGError) watchWindows:(const CGSWindowID*)windows count:(int)count
+{
+	CGError result = kCGErrorSuccess;
+
+	pthread_mutex_lock(&_watchLock);
+	if (count == 0)
+	{
+		[self _closeWatch];
+		pthread_mutex_unlock(&_watchLock);
+		return kCGErrorSuccess;
+	}
+
+	struct X11WatchedWindow* watched = calloc(count, sizeof(*watched));
+	if (watched != NULL && _watchDisplay == NULL)
+		[self _openWatch];
+	if (watched == NULL || _watchDisplay == NULL)
+	{
+		free(watched);
+		pthread_mutex_unlock(&_watchLock);
+		return kCGErrorCannotComplete;
+	}
+
+	int asked = 0;
+	for (int i = 0; i < count; i++)
+	{
+		BOOL repeated = NO;
+		for (int j = 0; j < asked && !repeated; j++)
+			repeated = watched[j].number == windows[i];
+		if (repeated)
+			continue;
+		watched[asked].number = windows[i];
+		// A window that is watched already keeps what is known of it: a change since then is still to be told.
+		for (int j = 0; j < _watchedWindowCount; j++)
+			if (_watchedWindows[j].number == windows[i])
+				watched[asked] = _watchedWindows[j];
+		asked++;
+	}
+	struct WatchQuery query = { .connection = self, .windows = watched, .count = asked };
+	withBadWindowIgnored(_watchDisplay, YES, findWatchedWindows, &query);
+
+	// The windows that exist
+	int found = 0;
+	for (int i = 0; i < asked; i++)
+		if (watched[i].client != None)
+			watched[found++] = watched[i];
+	free(_watchedWindows);
+	_watchedWindows = watched;
+	_watchedWindowCount = found;
+	if (found == 0)
+	{
+		[self _closeWatch];
+		result = kCGErrorIllegalArgument;
+	}
+	pthread_mutex_unlock(&_watchLock);
+
+	// Events that came while the windows were looked up are in Xlib's queue.
+	if (found > 0)
+		_CGSPerformOnMainThread(postWatchNotifications, [self retain]);
+	return result;
+}
+
+// A connection of its own: the windows of this process have their event masks on the other one.
+-(void) _openWatch
+{
+	CFSocketContext context = { .info = self };
+
+	_watchDisplay = XOpenDisplay(DisplayString(_display));
+	if (_watchDisplay == NULL)
+		return;
+	XSelectInput(_watchDisplay, DefaultRootWindow(_watchDisplay), SubstructureNotifyMask);
+	_watchSocket = CFSocketCreateWithNative(kCFAllocatorDefault, ConnectionNumber(_watchDisplay), kCFSocketReadCallBack,
+		watchSocketCallback, &context);
+	// XCloseDisplay() closes it.
+	CFSocketSetSocketFlags(_watchSocket, CFSocketGetSocketFlags(_watchSocket) & ~kCFSocketCloseOnInvalidate);
+	_watchSource = CFSocketCreateRunLoopSource(kCFAllocatorDefault, _watchSocket, 0);
+	CFRunLoopAddSource(CFRunLoopGetMain(), _watchSource, kCFRunLoopCommonModes);
 }
 
 +(CGSX11Pointer*) _processPointer
@@ -2048,6 +2377,15 @@ static void findTopClient(void* context)
 			break;
 	}
 
+	if (_panelsChanged)
+	{
+		_panelsChanged = NO;
+		NSArray<CGSScreen*>* screens = [self createScreens];
+		if ([self _updateFreeAreasOfScreens: screens])
+			[self invalidateScreens];
+		[screens release];
+	}
+
 	if (_layoutChanged)
 	{
 		_layoutChanged = NO;
@@ -2168,8 +2506,25 @@ static Bool isInputEvent(Display* display, XEvent* event, XPointer argument)
 	[self _dispatchXEvent: event observer: observer];
 }
 
+// A panel that comes, goes or changes is a change of the client list of the root window, of the work area, or
+// of a strut.
+-(void) _notePanelsEvent:(XEvent*) event
+{
+	if (event->type != PropertyNotify)
+		return;
+	Atom atom = event->xproperty.atom;
+	if (atom == XInternAtom(_display, "_NET_WM_STRUT", False) ||
+		atom == XInternAtom(_display, "_NET_WM_STRUT_PARTIAL", False) ||
+		(event->xproperty.window == DefaultRootWindow(_display) &&
+			(atom == XInternAtom(_display, "_NET_CLIENT_LIST", False) ||
+				atom == XInternAtom(_display, "_NET_WORKAREA", False) ||
+				atom == XInternAtom(_display, "_NET_CURRENT_DESKTOP", False))))
+		_panelsChanged = YES;
+}
+
 -(void) _dispatchXEvent:(XEvent*) event observer:(id) observer
 {
+	[self _notePanelsEvent: event];
 	if ([self processXEvent: event])
 		return;
 	// An input method's reply (Xlib: every event goes through XFilterEvent()); key events are filtered by
@@ -2281,7 +2636,7 @@ static NSDictionary* modeInfoToDictionary(const XRRModeInfo* mi, int depth, CGFl
 // The active outputs, the main one first (X11Monitors.h picks it), each described in CoreGraphics' global
 // space. A display's CGDirectDisplayID stays tied to its RandR output (index + 1), whatever its place in the
 // array: the mode functions address the output by that index.
--(NSArray<CGSScreen*>*) buildScreens
+-(NSArray<CGSScreen*>*) _buildMonitorScreens
 {
 	CGFloat scale = backingScaleFactor();
 	int count = 0, primary = -1;
@@ -2378,6 +2733,67 @@ static NSDictionary* modeInfoToDictionary(const XRRModeInfo* mi, int depth, CGFl
 	free(order);
 	free(monitors);
 	return [screens count] > 0 ? [[screens copy] autorelease] : [self _rootScreenWithScale: scale];
+}
+
+struct PanelsQuery
+{
+	Display* display;
+	X11Panels panels;
+};
+
+static void readPanels(void* context)
+{
+	struct PanelsQuery* query = context;
+	X11PanelsRead(query->display, &query->panels);
+}
+
+// A panel that changes its strut says so on its own window.
+static void watchPanels(void* context)
+{
+	struct PanelsQuery* query = context;
+	for (int i = 0; i < query->panels.count; i++)
+	{
+		XWindowAttributes attributes;
+		if (XGetWindowAttributes(query->display, query->panels.struts[i].window, &attributes))
+			XSelectInput(query->display, query->panels.struts[i].window,
+				attributes.your_event_mask | PropertyChangeMask);
+	}
+}
+
+// What the panels leave free of each screen, in the space of its bounds; YES when that changed.
+-(BOOL) _updateFreeAreasOfScreens:(NSArray<CGSScreen*>*)screens
+{
+	struct PanelsQuery query = {_display};
+	BOOL changed = NO;
+
+	withBadWindowIgnored(_display, NO, readPanels, &query);
+	withBadWindowIgnored(_display, YES, watchPanels, &query);
+
+	for (CGSScreen* screen in screens)
+	{
+		CGRect native = screen.nativeFrame, bounds = screen.bounds;
+		CGFloat scale = screen.backingScale;
+		X11Area monitor = {(long) native.origin.x, (long) native.origin.y, (long) native.size.width,
+			(long) native.size.height};
+		X11Area free = X11PanelsFreeArea(&query.panels, monitor);
+		CGRect area = CGRectMake(bounds.origin.x + (free.x - monitor.x) / scale,
+			bounds.origin.y + (free.y - monitor.y) / scale, free.width / scale, free.height / scale);
+
+		CGRect before = CGRectIsEmpty(screen.freeArea) ? bounds : screen.freeArea;
+		if (!CGRectEqualToRect(area, before))
+			changed = YES;
+		screen.freeArea = area;
+	}
+	free(query.panels.struts);
+	return changed;
+}
+
+-(NSArray<CGSScreen*>*) buildScreens
+{
+	NSArray<CGSScreen*>* screens = [self _buildMonitorScreens];
+
+	[self _updateFreeAreasOfScreens: screens];
+	return screens;
 }
 
 static Bool isRandRLayoutEvent(Display* display, XEvent* event, XPointer arg)

@@ -665,6 +665,7 @@ static const CGFloat kImageMargin = 2.;
 
     [paraStyle setLineBreakMode: NS_EXTRA(NSCell, self)->_lineBreakMode];
     [paraStyle setAlignment: NS_EXTRA(NSCell, self)->_textAlignment];
+    [paraStyle setBaseWritingDirection: NS_EXTRA(NSCell, self)->_writingDirection];
     [attributes setObject: paraStyle forKey: NSParagraphStyleAttributeName];
 
     if ([self isEnabled])
@@ -708,6 +709,7 @@ static const CGFloat kImageMargin = 2.;
 
     [paraStyle setLineBreakMode: NS_EXTRA(NSCell, self)->_lineBreakMode];
     [paraStyle setAlignment: NS_EXTRA(NSCell, self)->_textAlignment];
+    [paraStyle setBaseWritingDirection: NS_EXTRA(NSCell, self)->_writingDirection];
     [attributes setObject: paraStyle forKey: NSParagraphStyleAttributeName];
 
     if ([self isEnabled])
@@ -768,21 +770,11 @@ static const CGFloat kImageMargin = 2.;
     return NS_EXTRA(NSButtonCell, self)->_imageScaling;
 }
 
+// No button fills its bounds with opaque pixels (rounded bezels, translucent disabled ones), and macOS answers NO
+// for every bezel style. An opaque view is redrawn alone, over what it drew before.
+// Test: tests/appkit-button-redraws-background.m
 - (BOOL) isOpaque {
-    if (NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSDisclosureBezelStyle)
-        return NO;
-    if (NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSTexturedSquareBezelStyle)
-        return NO;
-    if (NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSTexturedRoundedBezelStyle)
-        return NO;
-    if (NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSShadowlessSquareBezelStyle)
-        return NO;
-    if (NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSRecessedBezelStyle)
-        return NO;
-    if (NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSBezelStyleHelpButton)
-        return NO;
-
-    return ![self isTransparent] && [self isBordered];
+    return NO;
 }
 
 - (NSFont *) keyEquivalentFont {

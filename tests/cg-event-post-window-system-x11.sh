@@ -76,6 +76,7 @@ xmodmap -pke | diff "$work/keymap" - || fail "the keyboard mapping was not resto
 kill $xev_pid; xev_pid=
 
 guest "$@" own
+guest "$@" late
 
 [ $failed = 0 ] && echo "ALL PASSED" || echo FAILED
 exit $failed

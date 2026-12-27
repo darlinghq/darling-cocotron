@@ -285,6 +285,9 @@ static const char applyingLimitsKey;
                     format: @"-[%@ %@] invalid item %@ or index %ld",
                             [self class], NSStringFromSelector(_cmd), item,
                             (long) index];
+    // As for a child that is added again, which includes another item for the same controller.
+    if ([self splitViewItemForViewController: viewController] != nil)
+        return;
 
     [item retain];
     // Detach from a previous parent first, which may shift our own indices.

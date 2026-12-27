@@ -105,6 +105,8 @@ typedef NS_OPTIONS(NSUInteger, NSLayoutFormatOptions) {
     NSInteger _solverAttribute;
     id _privateOwner;
     double _tierWeight;
+    NSLayoutAnchor *_firstDistance;
+    NSLayoutAnchor *_secondDistance;
     NS_EXTRA_IVARS_END(NSLayoutConstraint)
 }
 
