@@ -1015,6 +1015,8 @@ static char CALayerModelLayerKey;
     [copy setMasksToBounds: [self masksToBounds]];
     NS_EXTRA(CALayer, copy)->_isOwnSurface = NS_EXTRA(CALayer, self)->_isOwnSurface;
     [copy setContents: [self contents]];
+    [copy setContentsRect: [self contentsRect]];
+    [copy setContentsCenter: [self contentsCenter]];
     _CALayerApplyAnimations(self, copy,
                             [self convertTime: CACurrentMediaTime() fromLayer: nil]);
 
@@ -1368,6 +1370,7 @@ static BOOL isOpaqueBlack(CGColorRef color) {
         [entry invalidateHolds];
     [allEntries release];
     [NS_EXTRA(CALayer, self)->_animations release];
+    [NS_EXTRA(CALayer, self)->_animationKeys release];
     [NS_EXTRA(CALayer, self)->_minificationFilter release];
     [NS_EXTRA(CALayer, self)->_magnificationFilter release];
     [NS_EXTRA(CALayer, self)->_contentsFormat release];
@@ -2328,6 +2331,11 @@ static inline void updateHasAnimationsLocked(CALayer *self) {
     __atomic_store_n(&NS_EXTRA(CALayer, self)->_hasAnimations, has, __ATOMIC_RELEASE);
 }
 
+static void removeAnimationLocked(CALayer *self, NSString *key) {
+    [NS_EXTRA(CALayer, self)->_animations removeObjectForKey: key];
+    [NS_EXTRA(CALayer, self)->_animationKeys removeObject: key];
+}
+
 - (BOOL) _hasAnyAnimations {
     return __atomic_load_n(&NS_EXTRA(CALayer, self)->_hasAnimations, __ATOMIC_ACQUIRE);
 }
@@ -2387,7 +2395,7 @@ static inline void updateHasAnimationsLocked(CALayer *self) {
             currentTime > [entry->_animation beginTime] + effectiveDuration) {
             if ([entry->_animation isRemovedOnCompletion]) {
                 [entries removeObjectForKey: key];
-                [NS_EXTRA(CALayer, self)->_animations removeObjectForKey: key];
+                removeAnimationLocked(self, key);
                 updateHasAnimationsLocked(self);
             }
             shouldStop = YES;
@@ -2427,7 +2435,7 @@ static inline void updateHasAnimationsLocked(CALayer *self) {
         replaced = [[entries objectForKey: normalizedKey] retain];
         if (replaced != nil) {
             [entries removeObjectForKey: normalizedKey];
-            [NS_EXTRA(CALayer, self)->_animations removeObjectForKey: normalizedKey];
+            removeAnimationLocked(self, normalizedKey);
         }
     }
     if (replaced != nil) {
@@ -2441,12 +2449,15 @@ static inline void updateHasAnimationsLocked(CALayer *self) {
         reentrant = [[entries objectForKey: normalizedKey] retain];
         if (reentrant != nil) {
             [entries removeObjectForKey: normalizedKey];
-            [NS_EXTRA(CALayer, self)->_animations removeObjectForKey: normalizedKey];
+            removeAnimationLocked(self, normalizedKey);
         }
         [entries setObject: entry forKey: normalizedKey];
-        if (NS_EXTRA(CALayer, self)->_animations == nil)
+        if (NS_EXTRA(CALayer, self)->_animations == nil) {
             NS_EXTRA(CALayer, self)->_animations = [[NSMutableDictionary alloc] init];
+            NS_EXTRA(CALayer, self)->_animationKeys = [[NSMutableArray alloc] init];
+        }
         [NS_EXTRA(CALayer, self)->_animations setObject: animation forKey: normalizedKey];
+        [NS_EXTRA(CALayer, self)->_animationKeys addObject: normalizedKey];
         updateHasAnimationsLocked(self);
         if (NS_EXTRA(CALayer, self)->_context != nil) {
             NSArray *holds = [CATransaction _holdsForAnimation];
@@ -2479,6 +2490,7 @@ static inline void updateHasAnimationsLocked(CALayer *self) {
         allEntries = [[entries allValues] copy];
         [entries removeAllObjects];
         [NS_EXTRA(CALayer, self)->_animations removeAllObjects];
+        [NS_EXTRA(CALayer, self)->_animationKeys removeAllObjects];
         updateHasAnimationsLocked(self);
     }
     [self _discardTransitionSnapshot];
@@ -2496,7 +2508,7 @@ static inline void updateHasAnimationsLocked(CALayer *self) {
         entry = [[entries objectForKey: key] retain];
         if (entry != nil)
             [entries removeObjectForKey: key];
-        [NS_EXTRA(CALayer, self)->_animations removeObjectForKey: key];
+        removeAnimationLocked(self, key);
         updateHasAnimationsLocked(self);
     }
     CATransition *running = nil;
@@ -2507,11 +2519,12 @@ static inline void updateHasAnimationsLocked(CALayer *self) {
     }
 }
 
+// In the order the animations apply in: the one added last comes last.
 - (NSArray *) animationKeys {
     if (![self _hasAnyAnimations])
         return [NSArray array];
     @synchronized(self) {
-        return [NS_EXTRA(CALayer, self)->_animations allKeys] ?: [NSArray array];
+        return [NSArray arrayWithArray: NS_EXTRA(CALayer, self)->_animationKeys];
     }
 }
 
