@@ -454,6 +454,8 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         BOOL _dragMarginsReset;
         NSSize _aspectRatio;
         NSSize _contentAspectRatio;
+        // The window is made with -initWithContentRect:styleMask:backing:defer:screen: and a screen.
+        BOOL _isPlacedOnGivenScreen;
     NS_EXTRA_IVARS_END(NSWindow)
 }
 
