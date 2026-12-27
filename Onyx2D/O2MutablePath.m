@@ -477,9 +477,23 @@ void O2PathAddArcToPoint(O2MutablePathRef self, const O2AffineTransform *matrix,
     if (self->_numberOfPoints == 0)
         return;
 
-    O2Point start = self->_points[self->_numberOfPoints - 1];
+    O2Point start = O2PathGetCurrentPoint(self);
     O2Point mid = O2PointMake(tx1, ty1);
     O2Point end = O2PointMake(tx2, ty2);
+
+    if (matrix != NULL) {
+        // If a matrix is specified, either the start point needs to be
+        // transformed, or the arc needs to be transformed. Since we really want
+        // the result curve  transformed to get non-uniform scale/skew results
+        // to come out correctly, we just back-transform the start point. But
+        // the assumption here is that the start point was transformed using the
+        // same matrix as is being passed in, otherwise we have to track the
+        // last point and the matrix that goes with it which doesn't seem tidy.
+        // Further testing required for this case.
+
+        start = O2PointApplyAffineTransform(start,
+                                            O2AffineTransformInvert(*matrix));
+    }
 
     // QUIRK: when no arc can be drawn (a radius of zero, the first tangent point equal to the current point or to
     // the second one, or all three points on one line) the result is a straight line to the first tangent point. Not
@@ -495,20 +509,6 @@ void O2PathAddArcToPoint(O2MutablePathRef self, const O2AffineTransform *matrix,
             appendLineTo(self, matrix, tx1, ty1);
             return;
         }
-    }
-
-    if (matrix != NULL) {
-        // If a matrix is specified, either the start point needs to be
-        // transformed, or the arc needs to be transformed. Since we really want
-        // the result curve  transformed to get non-uniform scale/skew results
-        // to come out correctly, we just back-transform the start point. But
-        // the assumption here is that the start point was transformed using the
-        // same matrix as is being passed in, otherwise we have to track the
-        // last point and the matrix that goes with it which doesn't seem tidy.
-        // Further testing required for this case.
-
-        start = O2PointApplyAffineTransform(start,
-                                            O2AffineTransformInvert(*matrix));
     }
 
     double x1 = start.x - mid.x;
