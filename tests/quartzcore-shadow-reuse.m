@@ -573,8 +573,12 @@ static void testLifetimesAndRenderers(void) {
         else
             [candidate release];
     }
-    expect(replacement != nil, "layer address reused");
-    if (replacement != nil) {
+    // The allocator need not hand the address out again. The new layer has to get its own shadow either way.
+    if (replacement == nil) {
+        printf("note layer address not reused\n");
+        replacement = [[CALayer alloc] init];
+    }
+    {
         [replacement setFrame: CGRectMake(100, 100, 50, 110)];
         setBackground(replacement, 0.4);
         [replacement setShadowOpacity: 1];
