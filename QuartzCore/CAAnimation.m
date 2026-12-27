@@ -120,6 +120,7 @@ NSString *const kCAAnimationRotateAutoReverse = @"autoReverse";
     [copy setRepeatDuration: NS_EXTRA(CAAnimation, self)->_repeatDuration];
     [copy setSpeed: NS_EXTRA(CAAnimation, self)->_speed];
     [copy setTimeOffset: NS_EXTRA(CAAnimation, self)->_timeOffset];
+    [copy setPreferredFrameRateRange: NS_EXTRA(CAAnimation, self)->_preferredFrameRateRange];
     [NS_EXTRA(CAAnimation, copy)->_undefinedKeyValues release];
     NS_EXTRA(CAAnimation, copy)->_undefinedKeyValues = [NS_EXTRA(CAAnimation, self)->_undefinedKeyValues mutableCopy];
     return copy;
