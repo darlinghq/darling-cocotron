@@ -1484,6 +1484,91 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 
 // Called from the window code after it made its own request, and again when the window manager has framed and
 // mapped a window (ReparentNotify, MapNotify), because it stacks a new frame by itself.
+struct TopClientQuery {
+	CGSConnectionX11* connection;
+	Display* display;
+	int level;
+	BOOL ownOnly;
+	Window excluded;
+	Window found;
+};
+
+// Whether another program's window is one that the window manager keeps above ordinary ones (EWMH)
+static BOOL keptAbove(Display* display, Window window)
+{
+	const char* properties[2] = {"_NET_WM_STATE", "_NET_WM_WINDOW_TYPE"};
+	Atom above = XInternAtom(display, "_NET_WM_STATE_ABOVE", False);
+	Atom dock = XInternAtom(display, "_NET_WM_WINDOW_TYPE_DOCK", False);
+	BOOL result = NO;
+
+	for (int i = 0; i < 2 && !result; i++)
+	{
+		Atom type;
+		int format;
+		unsigned long count, remaining;
+		unsigned char* data = NULL;
+
+		if (XGetWindowProperty(display, window, XInternAtom(display, properties[i], False), 0, 32, False, XA_ATOM, &type,
+				&format, &count, &remaining, &data) == Success && data != NULL && type == XA_ATOM && format == 32)
+		{
+			for (unsigned long j = 0; j < count; j++)
+				result = result || ((Atom*) data)[j] == above || ((Atom*) data)[j] == dock;
+		}
+		if (data != NULL)
+			XFree(data);
+	}
+	return result;
+}
+
+static void findTopClient(void* context)
+{
+	struct TopClientQuery* query = context;
+
+	for (NSNumber* number in [rootWindowList(query->display, "_NET_CLIENT_LIST_STACKING") reverseObjectEnumerator])
+	{
+		Window client = [number unsignedLongValue];
+		XWindowAttributes attributes;
+
+		if (client == query->excluded || !XGetWindowAttributes(query->display, client, &attributes) ||
+			attributes.map_state != IsViewable)
+			continue;
+
+		CGSWindowX11* own = [query->connection _cgsWindowForNativeWindow: client];
+
+		if (own != nil ? [own stackingLevel] > query->level : query->ownOnly || keptAbove(query->display, client))
+			continue;
+		query->found = client;
+		return;
+	}
+}
+
+-(Window) _topClientForLevel:(int) level ownOnly:(BOOL) ownOnly excluding:(Window) excluded
+{
+	struct TopClientQuery query = {self, _display, level, ownOnly, excluded, None};
+
+	withBadWindowIgnored(_display, NO, findTopClient, &query);
+	return query.found;
+}
+
+-(void) _noteRaisedToplevel:(Window) window level:(int) level
+{
+	_raisedToplevel = window;
+	_raisedToplevelLevel = level;
+}
+
+-(void) _waitForRaisedToplevel
+{
+	// A window manager that does not put it on top (another window it keeps in front) costs the whole wait once
+	for (int i = 0; _raisedToplevel != None && i < 100; i++)
+	{
+		XSync(_display, False);
+		if ([self _topClientForLevel: _raisedToplevelLevel ownOnly: NO excluding: None] == _raisedToplevel)
+			break;
+		usleep(2000);
+	}
+	_raisedToplevel = None;
+}
+
 -(void) _restackToplevelWindowsForLevelsAround:(CGSWindowX11*) anchor
 {
 	if (![anchor takesPartInLevelStacking])

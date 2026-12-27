@@ -376,7 +376,10 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 			}
 			return kCGSErrorSuccess;
 		case kCGSOrderIn:
+			[self _applyToplevelLevelState];
 			XMapWindow(_display, _window);
+			if (_toplevel && !_toplevelUnmanaged)
+				[_x11Connection _noteRaisedToplevel: _window level: _toplevelLevel];
 			[self _keepDesktopWindowBelow];
 			_toplevelShown = YES;
 			[self _cgsWindowShownChanged: YES];
@@ -1543,7 +1546,22 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	if (level == _toplevelLevel)
 		return kCGSErrorSuccess;
 	_toplevelLevel = level;
+	[self _applyToplevelLevelState];
 	return [self restackToplevelForLevels];
+}
+
+// A window manager keeps a window of a level above the normal one (a floating panel) in front of ordinary windows only
+// when told so (EWMH _NET_WM_STATE_ABOVE). It drops the state of a withdrawn window, so this is said again at each map.
+-(void) _applyToplevelLevelState
+{
+	if (!_toplevel || _toplevelUnmanaged || !_toplevelStacksByLevel || _window == None)
+		return;
+
+	BOOL above = _toplevelLevel > kCGNormalWindowLevel;
+
+	if (above || _toplevelAbove)
+		[self _setNetWmState: XInternAtom(_display, "_NET_WM_STATE_ABOVE", False) on: above];
+	_toplevelAbove = above;
 }
 
 -(CGError) setToplevelStacksByLevel:(BOOL) stacks
@@ -1587,21 +1605,41 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	return kCGSErrorSuccess;
 }
 
-// The process's other managed window that has the focus and that this one can be ordered above, or nil. Some window
-// managers (xfwm4 among them) focus a window that is raised, but none that is ordered above a sibling: with such a
-// window of the process focused, going above it brings this one to the front and leaves the focus where it is.
--(CGSWindowX11*) _focusedWindowOfProcess
+-(void) _stackAboveClient:(Window) client
 {
-	Window focused;
-	int revert;
+	XWindowChanges changes = {.sibling = client, .stack_mode = Above};
 
-	if (_toplevelUnmanaged || !isViewable(_display, _window))
-		return nil;
-	XGetInputFocus(_display, &focused, &revert);
+	XReconfigureWMWindow(_display, _window, DefaultScreen(_display), CWSibling | CWStackMode, &changes);
+}
 
-	CGSWindowX11* window = (CGSWindowX11*) [_x11Connection _cgsWindowForNativeWindow: focused];
+// Some window managers (xfwm4 among them) focus a window that is raised, but none that is ordered above a sibling. So
+// this window goes above the topmost one of its level, which brings it to the front and leaves the focus where it is.
+-(void) _orderInFrontOfTopWindow
+{
+	[_x11Connection _waitForRaisedToplevel];
 
-	return window != nil && window != self && !window->_toplevelUnmanaged ? window : nil;
+	Window top = [_x11Connection _topClientForLevel: _toplevelLevel ownOnly: NO excluding: None];
+
+	if (top == _window)
+		return;
+	if (top == None)
+	{
+		XRaiseWindow(_display, _window);
+		return;
+	}
+	[self _stackAboveClient: top];
+	// The window manager restacks later, and the next window ordered in front has to go above this one
+	for (int i = 0; i < 100; i++)
+	{
+		XSync(_display, False);
+		if ([_x11Connection _topClientForLevel: _toplevelLevel ownOnly: NO excluding: None] == _window)
+			return;
+		usleep(2000);
+	}
+	// It does not take another program's window as the sibling: in front of the process's own, at least
+	top = [_x11Connection _topClientForLevel: _toplevelLevel ownOnly: YES excluding: _window];
+	if (top != None)
+		[self _stackAboveClient: top];
 }
 
 -(CGError) orderToplevelAbove:(CGSWindow*) sibling
@@ -1609,9 +1647,9 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	if (!_toplevel)
 		return kCGErrorIllegalArgument;
 	// Ordering a window in front does not give it the focus
-	if (sibling == nil)
-		sibling = [self _focusedWindowOfProcess];
-	if (sibling == nil)
+	if (sibling == nil && !_toplevelUnmanaged && isViewable(_display, _window))
+		[self _orderInFrontOfTopWindow];
+	else if (sibling == nil)
 		XRaiseWindow(_display, _window);
 	else if ([self _stackRelativeTo: sibling mode: Above] != kCGSErrorSuccess)
 		return kCGErrorIllegalArgument;
@@ -1682,6 +1720,8 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	if (!_toplevel)
 		return kCGErrorIllegalArgument;
 	XRaiseWindow(_display, _window);
+	if (!_toplevelUnmanaged)
+		[_x11Connection _noteRaisedToplevel: _window level: _toplevelLevel];
 	[self restackToplevelForLevels];
 	[self _requestInputFocus];
 	return kCGSErrorSuccess;

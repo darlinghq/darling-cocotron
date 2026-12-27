@@ -37,6 +37,8 @@
 @interface CGSConnectionX11 : CGSConnection <CGSCursorNativeOwner> {
 @public
 	// The X11 display, which the CGS windows and surfaces of this connection draw on.
+	Window _raisedToplevel; // see -_noteRaisedToplevel:level:
+	int _raisedToplevelLevel;
 	Display *_display;
 
 @protected
@@ -159,6 +161,13 @@
 // mapped or given another level (see X11LevelStacking.h): an unmanaged window is above the frames the window
 // manager restacks around it, so the unmanaged windows are moved, never the managed ones.
 -(void) _restackToplevelWindowsForLevelsAround:(CGSWindowX11*)anchor;
+// The topmost shown window in the window manager's stacking list that a window of the level goes in front of: one of
+// the process at that level or below, or (unless ownOnly) another program's that is not kept above. None without one.
+-(Window) _topClientForLevel:(int)level ownOnly:(BOOL)ownOnly excluding:(Window)excluded;
+// The process asked for this toplevel to be on top (it was mapped or raised); the window manager does that later.
+-(void) _noteRaisedToplevel:(Window)window level:(int)level;
+// Waits, briefly, until the window manager has put the last such toplevel on top
+-(void) _waitForRaisedToplevel;
 
 +(BOOL) isAvailable;
 // The pointer of the process' connection, nil without one. Not retained for the caller (a test of the pointer's
