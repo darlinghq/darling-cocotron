@@ -123,6 +123,8 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
         BOOL _allowsGroupOpacity;
         CGPathRef _shadowPath;
         BOOL _needsLayout;
+        // Only used inside -setSublayers: of the superlayer.
+        BOOL _sublayerMark;
         NSString *_preferredDynamicRange;
         NSString *_toneMapMode;
         CGFloat _contentsHeadroom;
