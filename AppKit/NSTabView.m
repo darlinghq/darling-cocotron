@@ -25,6 +25,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSPopUpButton.h> // for indexOfSelectedItem definition
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSTabView.h>
+#import <AppKit/NSTabViewController.h>
 #import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSTabViewItem.h>
 #import <AppKit/NSWindow.h>
@@ -35,6 +36,11 @@ id _NSTabViewFloatingCell = nil;
 @interface NSTabViewItem (NSTabViewItem_private)
 - (void) setTabView: (NSTabView *) tabView;
 - (void) setTabState: (NSTabState) tabState;
+@end
+
+@interface NSTabViewController (NSTabViewPrivate)
+- (void) _tabViewDidMoveToWindow;
+- (void) _tabViewItem: (NSTabViewItem *) item didChange: (NSString *) key;
 @end
 
 // QUIRK: a tab view holds a tab position and a border type, and its tab view type follows them.
@@ -373,6 +379,8 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
 
 - (void) setDelegate: delegate {
     _delegate = delegate;
+    // Remembered, because the delegate is not retained: any other one can be gone when the tab view leaves its window.
+    NS_EXTRA(NSTabView, self)->_delegateIsController = [delegate isKindOfClass: [NSTabViewController class]];
 }
 
 - (void) setFont: (NSFont *) font {
@@ -550,10 +558,17 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
     }
 }
 
-// A tab's label changed: redraw, and tell a delegate that keeps a copy of the labels (NSTabViewController's segments).
-- (void) _itemLabelDidChange: (NSTabViewItem *) item {
-    if ([_delegate respondsToSelector: @selector(_tabViewItemLabelDidChange:)])
-        [_delegate performSelector: @selector(_tabViewItemLabelDidChange:) withObject: item];
+// Tells a delegate that gives the window something of its own (the toolbar of an NSTabViewController).
+- (void) viewDidMoveToWindow {
+    [super viewDidMoveToWindow];
+    if (NS_EXTRA(NSTabView, self)->_delegateIsController)
+        [_delegate _tabViewDidMoveToWindow];
+}
+
+// A tab's identifier, label, image or tool tip changed: redraw, and tell a delegate that keeps a copy of them (NSTabViewController).
+- (void) _item: (NSTabViewItem *) item didChange: (NSString *) key {
+    if (NS_EXTRA(NSTabView, self)->_delegateIsController)
+        [_delegate _tabViewItem: item didChange: key];
     [self setNeedsDisplay: YES];
 }
 
