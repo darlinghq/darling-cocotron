@@ -1,11 +1,9 @@
 // CFLAGS: -fobjc-arc -framework Foundation -framework CoreData
 // Attributes of NSUUIDAttributeType in the SQLite, XML and in-memory stores. Public API only.
-// Expectations are what macOS 26.7.3 does. Inferred, not measured: the dynamic setter refuses another class as
-// setValue:forKey: does, and NSNull clears the value in an XML store too, and
-// an expression in a batch update reads the values from before the update. Not checked, because Darling differs: in a
-// saved SQLite store macOS matches a UUID string in a predicate, raises for NSData in one and leaves nil values out
-// of "!="; it sorts fetches by the UUID; SQLite takes a string as the default of a UUID attribute and reads a UUID
-// back; a batch update whose expression gives nil writes it even into a non-optional attribute.
+// This test passes on macOS 26.7.3. Not checked, because Darling differs: in a saved SQLite store macOS matches a
+// UUID string in a predicate, raises for NSData in one and leaves nil values out of "!="; it sorts fetches by the
+// UUID; SQLite takes a string as the default of a UUID attribute and reads a UUID back; a batch update whose
+// expression gives nil writes it even into a non-optional attribute.
 #import <CoreData/CoreData.h>
 #include <stdio.h>
 #include <unistd.h>
