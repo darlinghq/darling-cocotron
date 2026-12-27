@@ -1196,6 +1196,7 @@ static NSArray *onScreenWindowDescriptions(void) {
     NS_EXTRA(NSWindow, self)->_isMovable = YES;
     NS_EXTRA(NSWindow, self)->_isOpaque = YES;
     NS_EXTRA(NSWindow, self)->_alphaValue = 1.0;
+    NS_EXTRA(NSWindow, self)->_sharingType = NSWindowSharingReadOnly;
     NS_EXTRA(NSWindow, self)->_backingType = backing;
     NS_EXTRA(NSWindow, self)->_isDeferred = defer;
 
@@ -1422,6 +1423,8 @@ static NSArray *onScreenWindowDescriptions(void) {
     if (_platformWindow != nil)
         return;
     _platformWindow = [[NSDisplay currentDisplay] newWindowWithDelegate: self];
+    if (NS_EXTRA(NSWindow, self)->_sharingType != NSWindowSharingReadOnly) // what a new CGSWindow has
+        [[_platformWindow cgsWindow] setSharingType: (CGWindowSharingType) NS_EXTRA(NSWindow, self)->_sharingType];
     [self _updatePlatformTitlebarKindForStyleMask: NS_EXTRA(NSWindow, self)->_styleMask];
     NS_EXTRA(NSWindow, self)->_levelIsLowered = NO;
     [self _updateLevelForActivation];
@@ -2829,12 +2832,13 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 - (NSWindowSharingType) sharingType {
-    NSUnimplementedMethod();
-    return 0;
+    return NS_EXTRA(NSWindow, self)->_sharingType;
 }
 
 - (void) setSharingType: (NSWindowSharingType) type {
-    NSUnimplementedMethod();
+    NSParameterAssert(type <= NSWindowSharingReadWrite);
+    NS_EXTRA(NSWindow, self)->_sharingType = type;
+    [[_platformWindow cgsWindow] setSharingType: (CGWindowSharingType) type];
 }
 
 - (BOOL) isDocumentEdited {

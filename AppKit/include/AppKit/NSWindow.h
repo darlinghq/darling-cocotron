@@ -363,6 +363,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         BOOL _ignoresMouseEvents;
         BOOL _isMovableByWindowBackground;
         NSWindowAnimationBehavior _animationBehavior;
+        NSWindowSharingType _sharingType;
         BOOL _allowsToolTipsWhenApplicationIsInactive;
         BOOL _defaultButtonCellKeyEquivalentDisabled;
         BOOL _autorecalculatesKeyViewLoop;

@@ -789,6 +789,8 @@ static void queryWindowList(void* context)
 {
 	Window root = DefaultRootWindow(_display), rootReturn, parentReturn, *children = NULL;
 	unsigned int count = 0;
+	Atom sharingAtom = XInternAtom(_display, X11_WINDOW_SHARING_ATOM, True);
+	BOOL mayRecord = CGPreflightScreenCaptureAccess();
 
 	if (!XQueryTree(_display, root, &rootReturn, &parentReturn, &children, &count))
 		return;
@@ -831,8 +833,10 @@ static void queryWindowList(void* context)
 		[description setObject: [NSNumber numberWithDouble: windowOpacity(_display, client)] forKey: (NSString*) kCGWindowAlpha];
 		[description setObject: [NSNumber numberWithBool: attributes.map_state == IsViewable] forKey: (NSString*) kCGWindowIsOnscreen];
 		[description setObject: [NSNumber numberWithInt: kCGBackingStoreBuffered] forKey: (NSString*) kCGWindowStoreType];
-		// Capturing windows is not supported, so no window can be read.
-		[description setObject: [NSNumber numberWithInt: kCGWindowSharingNone] forKey: (NSString*) kCGWindowSharingState];
+		// Since macOS 10.15 only an application that may record the screen is given the state of other processes' windows
+		// (WWDC 2019, session 701). To the others no window is one they can read.
+		[description setObject: [NSNumber numberWithInt: own || mayRecord ? X11WindowOwnerSharing(_display, client, sharingAtom)
+				: kCGWindowSharingNone] forKey: (NSString*) kCGWindowSharingState];
 		[description setObject: [NSNumber numberWithLongLong: (long long) attributes.width * attributes.height * 4]
 			forKey: (NSString*) kCGWindowMemoryUsage];
 		if (boundsDictionary != NULL)
