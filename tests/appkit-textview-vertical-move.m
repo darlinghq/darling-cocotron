@@ -14,7 +14,7 @@ static void setText(NSString *string) {
     [view setFont: [NSFont fontWithName: @"Helvetica" size: 20]];
 }
 
-static void check(const char *what, SEL command, NSUInteger location, NSUInteger length) {
+static void expect(const char *what, SEL command, NSUInteger location, NSUInteger length) {
     [view doCommandBySelector: command];
     NSRange range = [view selectedRange];
     if (range.location != location || range.length != length) {
@@ -48,71 +48,71 @@ int main(void) {
         // Ten narrow letters are as wide as three wide ones.
         setText(@"iiiiiiiiii\nWWWW\niiiiiiiiii");
         [view setSelectedRange: NSMakeRange(8, 0)];
-        check("wide letters", down, 13, 0);
-        check("narrow letters", down, 24, 0);
-        check("down on the last line", down, 27 - 1, 0);
-        check("up again", up, 13, 0);
-        check("the first line", up, 8, 0);
-        check("up on the first line", up, 0, 0);
+        expect("wide letters", down, 13, 0);
+        expect("narrow letters", down, 24, 0);
+        expect("down on the last line", down, 27 - 1, 0);
+        expect("up again", up, 13, 0);
+        expect("the first line", up, 8, 0);
+        expect("up on the first line", up, 0, 0);
 
         setText(@"WWWWWW\ni\nWWWWWW");
         [view setSelectedRange: NSMakeRange(5, 0)];
-        check("a short line", down, 8, 0);
-        check("past a short line", down, 14, 0);
+        expect("a short line", down, 8, 0);
+        expect("past a short line", down, 14, 0);
         [view setSelectedRange: NSMakeRange(8, 0)];
-        check("a new start", down, 9, 0);
+        expect("a new start", down, 9, 0);
         [view setSelectedRange: NSMakeRange(5, 0)];
-        check("a short line", down, 8, 0);
-        check("right", right, 9, 0);
-        check("up after right", up, 7, 0);
+        expect("a short line", down, 8, 0);
+        expect("right", right, 9, 0);
+        expect("up after right", up, 7, 0);
 
         setText(@"WWWWWW\n\nWWWWWW\n");
         [view setSelectedRange: NSMakeRange(4, 0)];
-        check("an empty line", down, 7, 0);
-        check("past an empty line", down, 12, 0);
-        check("the empty last line", down, 15, 0);
-        check("down at the end", down, 15, 0);
-        check("up from the end", up, 12, 0);
-        check("up to the empty line", up, 7, 0);
-        check("up to the first line", up, 4, 0);
+        expect("an empty line", down, 7, 0);
+        expect("past an empty line", down, 12, 0);
+        expect("the empty last line", down, 15, 0);
+        expect("down at the end", down, 15, 0);
+        expect("up from the end", up, 12, 0);
+        expect("up to the empty line", up, 7, 0);
+        expect("up to the first line", up, 4, 0);
 
         // Selections: one end stays.
         setText(@"WWWWWW\nWWWWWW\nWWWWWW\nWWWWWW");
         [view setSelectedRange: NSMakeRange(10, 0)];
-        check("extend down", extendDown, 10, 7);
-        check("extend down twice", extendDown, 10, 14);
-        check("extend down on the last line", extendDown, 10, 17);
-        check("shrink up", extendUp, 10, 7);
-        check("shrink to nothing", extendUp, 10, 0);
-        check("extend up", extendUp, 3, 7);
-        check("extend up on the first line", extendUp, 0, 10);
+        expect("extend down", extendDown, 10, 7);
+        expect("extend down twice", extendDown, 10, 14);
+        expect("extend down on the last line", extendDown, 10, 17);
+        expect("shrink up", extendUp, 10, 7);
+        expect("shrink to nothing", extendUp, 10, 0);
+        expect("extend up", extendUp, 3, 7);
+        expect("extend up on the first line", extendUp, 0, 10);
         [view setSelectedRange: NSMakeRange(8, 3)];
-        check("down from a selection", down, 15, 0);
+        expect("down from a selection", down, 15, 0);
         [view setSelectedRange: NSMakeRange(8, 3)];
-        check("up from a selection", up, 1, 0);
+        expect("up from a selection", up, 1, 0);
 
         // Wrapped lines of five characters.
         [view setFrameSize: NSMakeSize(100, 300)];
         setText(@"WWWW WWWW WWWW WWWW");
         [view setSelectedRange: NSMakeRange(2, 0)];
-        check("a wrapped line", down, 7, 0);
-        check("the next wrapped line", down, 12, 0);
-        check("back", up, 7, 0);
+        expect("a wrapped line", down, 7, 0);
+        expect("the next wrapped line", down, 12, 0);
+        expect("back", up, 7, 0);
         [view setSelectedRange: NSMakeRange(4, 0)];
-        check("the end of a wrapped line", down, 9, 0);
+        expect("the end of a wrapped line", down, 9, 0);
         [view setFrameSize: NSMakeSize(400, 300)];
 
         // Tabs, also in the last line.
         setText(@"ab\n\tcd\nef\n\t\tgh");
         [view setSelectedRange: NSMakeRange(0, 0)];
-        check("before a tab", down, 3, 0);
-        check("after a tab line", down, 7, 0);
-        check("before two tabs", down, 10, 0);
+        expect("before a tab", down, 3, 0);
+        expect("after a tab line", down, 7, 0);
+        expect("before two tabs", down, 10, 0);
         [view setSelectedRange: NSMakeRange(6, 0)];
-        check("from the end of a tab line", down, 9, 0);
-        check("past two tabs", down, 12, 0);
-        check("up from two tabs", up, 9, 0);
-        check("up to the tab line", up, 6, 0);
+        expect("from the end of a tab line", down, 9, 0);
+        expect("past two tabs", down, 12, 0);
+        expect("up from two tabs", up, 9, 0);
+        expect("up to the tab line", up, 6, 0);
 
         // Hebrew runs from the right, and its first letter is above the first one of the next line. macOS goes one letter further
         // except from the end of the line; the letter below is right too.
@@ -133,8 +133,8 @@ int main(void) {
         [[view textContainer] setContainerSize: NSMakeSize(1e7, 1e7)];
         setText([NSString stringWithFormat: @"WWWW\n%@\nWWWW", longLine]);
         [view setSelectedRange: NSMakeRange(3, 0)];
-        check("into a long line", down, 8, 0);
-        check("out of a long line", down, 20009, 0);
+        expect("into a long line", down, 8, 0);
+        expect("out of a long line", down, 20009, 0);
         [[view textContainer] setContainerSize: NSMakeSize(400, 1e7)];
         [[view textContainer] setWidthTracksTextView: YES];
 
