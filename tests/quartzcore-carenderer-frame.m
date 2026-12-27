@@ -1,5 +1,5 @@
 // Copyright (C) 2026 Lubos Dolezel
-// CFLAGS: -fno-objc-arc -framework Foundation -framework AppKit -framework QuartzCore -framework OpenGL -framework CoreGraphics
+// CFLAGS: -fno-objc-arc -framework Foundation -framework AppKit -framework QuartzCore -framework OpenGL -framework CoreGraphics -DGL_GLEXT_PROTOTYPES
 //
 // The frames of CARenderer: -render draws the time the frame began with, -updateBounds is what changed since the
 // previous frame, -nextFrameTime when something changes next. Passes on macOS 26. Draws into an offscreen framebuffer,
