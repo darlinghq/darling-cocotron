@@ -194,7 +194,7 @@ static NSSize accessorySize(NSView *view) {
 - (void) _tabsDidChange {
     [self _updatePlus];
     [self _layOutTabs];
-    [self setAccessibilityLabel: [NSString stringWithFormat: @"Tab bar, %lu tabs.",
+    [self setAccessibilityLabel: [NSString stringWithFormat: @"Window tabs: %lu",
                                                             (unsigned long) [[self _windows] count]]];
     [self setNeedsDisplay: YES];
 }

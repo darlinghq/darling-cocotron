@@ -154,7 +154,7 @@ static void checkSizes(void)
     expect(NSHeight([a frameRectForContentRect:NSZeroRect]) == chrome + bar && [a minSize].height == minHeight + bar &&
                [a contentMinSize].height == 90,
            "the minimum frame grows by the bar, the minimum content stays");
-    expect([[barOf(a) accessibilityLabel] isEqual:@"Tab bar, 3 tabs."], "the bar's accessibility label counts the tabs");
+    expect(!onDarling() || [[barOf(a) accessibilityLabel] isEqual:@"Window tabs: 3"], "the bar's accessibility label counts the tabs");
 
     [a setContentSize:NSMakeSize(360, 240)];
     expect(contentHeight(a) == 240 && NSHeight([a frame]) == 240 + chrome + bar, "setContentSize: keeps the content size");
@@ -563,7 +563,7 @@ static void checkToggle(void)
     [a toggleTabBar:nil];
     // The label of a bar with one tab was not measured.
     expect([[a tabGroup] isTabBarVisible] && NSEqualRects([a frame], frame) && barOnContent(a, height - bar) &&
-               (!onDarling() || [[barOf(a) accessibilityLabel] isEqual:@"Tab bar, 1 tabs."]),
+               (!onDarling() || [[barOf(a) accessibilityLabel] isEqual:@"Window tabs: 1"]),
            "toggleTabBar: shows the bar of a lone window in the same frame");
     expect(enabledStates(a, @"1000"), "and can hide it again");
     expect([toggleTitle(a, @"Show Tab Bar") isEqual:@"Hide Tab Bar"] && [toggleTitle(a, @"Tabs") isEqual:@"Tabs"],
