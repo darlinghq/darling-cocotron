@@ -2594,6 +2594,41 @@ static BOOL CALayerSplitKeyPath(NSString *path, NSString **head, NSString **tail
     return CALayerStructKindOfKey(*head) != CALayerStructNone;
 }
 
+// A key path through an array property goes to the first element with the name that comes next, as in
+// sublayers.<name>.opacity or emitterCells.<name>.birthRate; plain key-value coding would go to every
+// element. The index is NSNotFound when no element has the name, and rest is nil when the path ends at
+// the element. Returns nil if the path does not lead through an array.
+// QUIRK: an element without a name property ends the search. Observed on macOS 26.7.3.
+// Test: tests/quartzcore-named-key-paths.m.
+static NSArray *CALayerSplitNamedElementPath(CALayer *layer, NSString *path, NSUInteger *index, NSString **rest) {
+    NSRange dot = [path rangeOfString: @"."];
+
+    if (dot.location == NSNotFound)
+        return nil;
+    NSArray *array = [layer valueForKey: [path substringToIndex: dot.location]];
+    if (![array isKindOfClass: [NSArray class]])
+        return nil;
+
+    NSString *name = [path substringFromIndex: dot.location + 1];
+    dot = [name rangeOfString: @"."];
+    *rest = dot.location != NSNotFound ? [name substringFromIndex: dot.location + 1] : nil;
+    if (dot.location != NSNotFound)
+        name = [name substringToIndex: dot.location];
+
+    *index = NSNotFound;
+    NSUInteger i = 0;
+    for (id object in array) {
+        if (![object respondsToSelector: @selector(name)])
+            break;
+        if ([[object name] isEqual: name]) {
+            *index = i;
+            break;
+        }
+        i++;
+    }
+    return array;
+}
+
 // The member of a rect, point or size addressed by the tail, or NULL.
 static CGFloat *CALayerStructMember(CALayerStructKind kind, NSString *tail, CGRect *rect, CGPoint *point, CGSize *size) {
     if (kind == CALayerStructRect) {
@@ -2647,8 +2682,17 @@ BOOL CALayerTransformComponent(NSString *tail, CATransform3D *t, CGFloat *value,
 - valueForKeyPath: (NSString *) path {
     NSString *head, *tail;
 
-    if (!CALayerSplitKeyPath(path, &head, &tail))
-        return [super valueForKeyPath: path];
+    if (!CALayerSplitKeyPath(path, &head, &tail)) {
+        NSUInteger index;
+        NSArray *array = CALayerSplitNamedElementPath(self, path, &index, &tail);
+
+        if (array == nil)
+            return [super valueForKeyPath: path];
+        if (index == NSNotFound)
+            return nil;
+        id element = [array objectAtIndex: index];
+        return tail != nil ? [element valueForKeyPath: tail] : element;
+    }
 
     CALayerStructKind kind = CALayerStructKindOfKey(head);
     CGFloat v;
@@ -2690,7 +2734,19 @@ BOOL CALayerTransformComponent(NSString *tail, CATransform3D *t, CGFloat *value,
     NSString *head, *tail;
 
     if (!CALayerSplitKeyPath(path, &head, &tail)) {
-        [super setValue: value forKeyPath: path];
+        NSUInteger index;
+        NSArray *array = CALayerSplitNamedElementPath(self, path, &index, &tail);
+
+        if (array == nil) {
+            [super setValue: value forKeyPath: path];
+        } else if (index != NSNotFound && tail != nil) {
+            [[array objectAtIndex: index] setValue: value forKeyPath: tail];
+        } else if (index != NSNotFound) {
+            // A path that ends at the element replaces it.
+            NSMutableArray *changed = [NSMutableArray arrayWithArray: array];
+            [changed replaceObjectAtIndex: index withObject: value];
+            [self setValue: changed forKey: [path substringToIndex: [path rangeOfString: @"."].location]];
+        }
         return;
     }
 
