@@ -445,8 +445,8 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
                   fallbackName: @"San Francisco"];
 }
 
-// The font a user default names, at the asked size or else at the size the second default gives or the usual one; a
-// name that is not set or not installed leaves the usual font.
+// The font a user default names, at the asked size or else at the size the second default gives or the usual one. The
+// usual font serves when the name is not set, or -fontWithName:size: has no font for it.
 static NSFont *userFontFromDefaults(CGFloat size, NSString *nameKey, NSString *sizeKey, NSString *usualName,
                                     CGFloat usualSize) {
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
@@ -458,8 +458,7 @@ static NSFont *userFontFromDefaults(CGFloat size, NSString *nameKey, NSString *s
 }
 
 // QUIRK: the user font is Helvetica, 12 points unless a size is asked for, and the user defaults NSFont and NSFontSize
-// replace the face and that size; NSFixedPitchFont and NSFixedPitchFontSize do the same for the fixed pitch font. A
-// name of no installed font is ignored. The documentation gives neither the face nor the keys' effect. Evidence:
+// replace the face and that size; NSFixedPitchFont and NSFixedPitchFontSize do the same for the fixed pitch font. The documentation gives neither the face nor the keys' effect. Evidence:
 // black-box observation on macOS 10.14.4 and 27.3 of the two methods and of a new rich NSTextView's typing font
 // (tier 2). Test: appkit-user-font.m
 + (NSFont *) userFontOfSize: (CGFloat) size {
@@ -473,8 +472,6 @@ static NSFont *userFontFromDefaults(CGFloat size, NSString *nameKey, NSString *s
 + (NSFont *) userFixedPitchFontOfSize: (CGFloat) size {
     BOOL menlo = NSProgramLinkedOnOrAfterSDK(NS_SDK_VERSION_MACOSX_10_8);
     NSString *name = menlo ? @"Menlo-Regular" : @"Monaco";
-    if ([NSFont fontWithName: name size: 10] == nil)
-        name = [O2Font postscriptNameForDisplayName: @"Courier New"];
     return userFontFromDefaults(size, @"NSFixedPitchFont", @"NSFixedPitchFontSize", name, menlo ? 11.0 : 10.0);
 }
 

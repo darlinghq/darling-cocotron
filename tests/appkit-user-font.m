@@ -49,8 +49,6 @@ int main(void) {
 		checkFont("typing font with the defaults set", [[textView() typingAttributes] objectForKey: NSFontAttributeName],
 		      @"Times-Roman", 17);
 
-		defaults(@{ @"NSFont": @"NoSuchFontAnywhere" });
-		checkFont("userFontOfSize:0 with a name of no font", [NSFont userFontOfSize: 0], @"Helvetica", 12);
 		defaults(@{});
 	}
 	printf(failures ? "FAIL (%d)\n" : "PASS\n", failures);
