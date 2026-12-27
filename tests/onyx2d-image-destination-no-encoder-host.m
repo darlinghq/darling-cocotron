@@ -123,6 +123,10 @@ typedef Consumer *O2DataConsumerRef;
 @end
 typedef O2ImageDestination *O2ImageDestinationRef, *CGImageDestinationRef;
 
+#define CFSTR(string) ((CFStringRef) @string)
+// Only the list of types asks for an array; nothing here reads it.
+#define CFArrayCreate(allocator, values, count, callbacks) ((CFArrayRef) NULL)
+
 static Consumer *lastConsumer;
 
 static O2DataConsumerRef O2DataConsumerCreateWithCFData(CFMutableDataRef data) {
@@ -195,11 +199,6 @@ static void pngEncoderDealloc(void *encoder) {
 #define O2GIFEncoderWriteImage(encoder, image, properties) writeImage(encoder)
 #define O2JPGEncoderWriteImage(encoder, image, properties) writeImage(encoder)
 #define O2PNGEncoderWriteImage(encoder, image, properties) writeImage(((O2PNGEncoderRef) (encoder))->_consumer)
-
-// for O2ImageDestinationCopyTypeIdentifiers, which is not tested here
-#define CFSTR(string) ((const void *) @string)
-static const int kCFTypeArrayCallBacks;
-static CFArrayRef CFArrayCreate(void *allocator, const void **values, long count, const void *callbacks) { return NULL; }
 
 // Declared by O2ImageDestination.h, and called above its definition.
 O2ImageDestinationRef O2ImageDestinationCreateWithDataConsumer(O2DataConsumerRef consumer, CFStringRef type,
