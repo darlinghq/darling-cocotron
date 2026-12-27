@@ -1642,6 +1642,10 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
     }
 }
 
+- (BOOL) anotherClientIsActivated {
+    return [(CGSWaylandForeignToplevels *) _foreignToplevels listsActivatedToplevel] && ![self hasActivatedToplevel];
+}
+
 - (void) foreignToplevelActivated {
 #if __BLOCKS__
     [self performAfterDispatch: ^{

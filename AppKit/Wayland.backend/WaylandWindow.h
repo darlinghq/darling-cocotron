@@ -213,6 +213,8 @@ typedef enum {
 - (WaylandWindow *) popupParent;
 - (void) updateLevelParent;
 - (uint32_t) popupGrabSerial;
+// Whether the window is shown as a layer surface, as the menu bar is.
+- (BOOL) wantsLayerSurface;
 - (struct wl_proxy *) xdgSurface;
 - (void) unmap;
 // Tells the compositor where the application's main menu is (KDE's appmenu

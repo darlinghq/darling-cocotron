@@ -2135,10 +2135,12 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         for (WaylandWindow *child in children)
             if ([[[child delegate] parentWindow] _platformWindow] == self)
                 [child waitForParent];
-    } else if ([tooltip boolValue] || _genericPopup)
+    } else if ([tooltip boolValue] || _genericPopup) {
         [self unmap];
-    else
+    } else {
         [_display cancelPopupMenus];
+        [_display menuGrabEndedByCompositor];
+    }
 }
 
 - (void) occlusionChangedDeferred {
@@ -2420,7 +2422,7 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
             [[delegate attachedSheet] makeKeyAndOrderFront: delegate];
         else
             [self reportActivationDisplayingIfNeeded: YES];
-    } else if (activationChanged) {
+    } else if (activationChanged && ![_display applicationKeepsFocusOfWindow: self]) {
         [delegate platformWindowDeactivated: self
                     checkForAppDeactivation: NO];
         [_display applicationFocusMayHaveLeft];
