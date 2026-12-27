@@ -5289,17 +5289,23 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     [self _askToCloseByUser];
 }
 
-- (void) _askToCloseByUser {
+- (BOOL) _allowsCloseByUser {
     id<NSWindowDelegate> delegate = [self delegate];
     if ([delegate respondsToSelector: @selector(windowShouldClose:)]) {
         if (![delegate windowShouldClose: self]) {
-            return;
+            return NO;
         }
     } else if ([self respondsToSelector: @selector(windowShouldClose:)]) {
         if (![(id<NSWindowDelegate>) self windowShouldClose: self]) {
-            return;
+            return NO;
         }
     }
+    return YES;
+}
+
+- (void) _askToCloseByUser {
+    if (![self _allowsCloseByUser])
+        return;
 
     NSWindowController *wc = [self windowController];
     NSDocument *document = [wc document];
@@ -5663,7 +5669,32 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 // window reaches a delegate that implements the action, never the window's next responder, and a direct call or
 // tryToPerform: of the action reaches neither. Black-box observation on macOS 26.7.3 and 10.14.4 (tier 2).
 // Test: tests/appkit-responder-cancel-operation.m
+// QUIRK: it clicks the button that has the Escape key as its key equivalent, so Escape also cancels a dialog while a text field has
+// the focus. Undocumented; black-box observation on macOS 26.7.3 (tier 2). Test: tests/appkit-modal-escape.m
 - (void) cancelOperation: (id) sender {
+    [self _clickCancelButton];
+}
+
+- (BOOL) _clickCancelButton {
+    // The button can send -cancelOperation: itself.
+    if (NS_EXTRA(NSWindow, self)->_cancelsWithButton)
+        return YES;
+    [[self retain] autorelease];
+    NS_EXTRA(NSWindow, self)->_cancelsWithButton = YES;
+    @try {
+        return [self performKeyEquivalent: [NSEvent keyEventWithType: NSKeyDown
+                                                     location: NSZeroPoint
+                                                modifierFlags: 0
+                                                    timestamp: [NSDate timeIntervalSinceReferenceDate]
+                                                 windowNumber: [self windowNumber]
+                                                      context: nil
+                                                   characters: @"\e"
+                                  charactersIgnoringModifiers: @"\e"
+                                                    isARepeat: NO
+                                                      keyCode: 53]];
+    } @finally {
+        NS_EXTRA(NSWindow, self)->_cancelsWithButton = NO;
+    }
 }
 
 - (void) insertTab: (id) sender {

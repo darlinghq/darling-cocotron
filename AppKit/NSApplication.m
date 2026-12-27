@@ -2933,12 +2933,8 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
 
         NSWindow *window = [event window];
 
-        // In theory this could get weird, but all we want is the ESC-cancel
-        // keybinding, afaik NSApp doesn't respond to any other
-        // doCommandBySelectors...
-        if ([event type] == NSKeyDown && window == [session modalWindow])
-            [self interpretKeyEvents: [NSArray arrayWithObject: event]];
-
+        // QUIRK: the Escape key does not end the session; it goes to the window like any other key, where a button can have it as
+        // its key equivalent. Undocumented; black-box observation on macOS 26.7.3 (tier 2). Test: tests/appkit-modal-escape.m
         if (isModalWindowOrItsSheet(window, [session modalWindow]) || [window worksWhenModal])
             [self sendEvent: event];
         else if ([event type] == NSLeftMouseDown)

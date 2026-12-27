@@ -126,8 +126,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
     self = [self initWithContentRect: contentRect
                            styleMask: sheet ? NSDocModalWindowMask
-                                            : NSTitledWindowMask |
-                                                      NSClosableWindowMask
+                                            : NSTitledWindowMask
                              backing: NSBackingStoreBuffered
                                defer: NO];
 
@@ -206,6 +205,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [_messageText setEditable: NO];
     [[self contentView] addSubview: _messageText];
 
+    // QUIRK: as in NSAlert, the button titled "Cancel" has the Escape key. Undocumented for these panels; black-box observation on
+    // macOS 26.7.3 (tier 2). Test: tests/appkit-modal-escape.m
+    for (NSView *view in [[self contentView] subviews]) {
+        if ([view isKindOfClass: [NSButton class]] && [[(NSButton *) view title] isEqualToString: @"Cancel"])
+            [(NSButton *) view setKeyEquivalent: @"\e"];
+    }
     return self;
 }
 
