@@ -69,6 +69,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) _scheduleKeyViewLoopRecalculation;
 - (void) _flushKeyViewLoop;
 - (BOOL) _awaitsPlatformActivation;
+- (NSResponder *) _currentFirstResponder;
 - (BOOL) _isHiddenForDeactivation;
 // For an alert's window, see -_updateLevelForActivation
 - (void) _setNormalLevelWhileInactive;
