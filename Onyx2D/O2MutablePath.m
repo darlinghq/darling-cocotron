@@ -23,22 +23,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <math.h>
 
 // ellipse to 4 spline bezier, http://www.tinaja.com/glib/ellipse4.pdf
+// The points start at (x + xrad, y) and run towards increasing y, as macOS 26.7.3 has them (black-box observation).
+// Test: tests/coregraphics-ellipse-points.c
 void O2MutablePathEllipseToBezier(O2Point *cp, O2Float x, O2Float y,
                                   O2Float xrad, O2Float yrad)
 {
-    O2Float magic = 0.551784;
+    O2Float magic = 0.5522847498; // 4/3 * (sqrt(2) - 1)
     O2Float xmag = xrad * magic;
     O2Float ymag = yrad * magic;
     size_t i = 0;
 
-    cp[i++] = O2PointMake(-xrad, 0);
-
-    cp[i++] = O2PointMake(-xrad, -ymag);
-    cp[i++] = O2PointMake(-xmag, -yrad);
-    cp[i++] = O2PointMake(0, -yrad);
-
-    cp[i++] = O2PointMake(xmag, -yrad);
-    cp[i++] = O2PointMake(xrad, -ymag);
     cp[i++] = O2PointMake(xrad, 0);
 
     cp[i++] = O2PointMake(xrad, ymag);
@@ -48,6 +42,14 @@ void O2MutablePathEllipseToBezier(O2Point *cp, O2Float x, O2Float y,
     cp[i++] = O2PointMake(-xmag, yrad);
     cp[i++] = O2PointMake(-xrad, ymag);
     cp[i++] = O2PointMake(-xrad, 0);
+
+    cp[i++] = O2PointMake(-xrad, -ymag);
+    cp[i++] = O2PointMake(-xmag, -yrad);
+    cp[i++] = O2PointMake(0, -yrad);
+
+    cp[i++] = O2PointMake(xmag, -yrad);
+    cp[i++] = O2PointMake(xrad, -ymag);
+    cp[i++] = O2PointMake(xrad, 0);
 
     for (i = 0; i < 13; i++) {
         cp[i].x += x;
