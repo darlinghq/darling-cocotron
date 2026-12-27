@@ -2766,6 +2766,12 @@ void O2ContextSetupPaintAndBlendMode(O2Context_builtin *self, O2PaintRef paint,
         break;
     }
 
+    // A surface with more than 8 bits a component is painted in floats, which keeps them
+    if (O2ImageGetBitsPerComponent(self->_surface) == 16) {
+        self->_blend_argb8u_PRE = NULL;
+        self->_writeCoverage_argb8u_PRE = NULL;
+    }
+
     if (self->_writeCoverage_argb8u_PRE != NULL) {
         self->_blendFunction = NULL;
         self->_writeCoverageFunction = self->_writeCoverage_argb8u_PRE;
