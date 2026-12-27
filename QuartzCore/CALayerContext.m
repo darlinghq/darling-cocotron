@@ -1,3 +1,4 @@
+#import "CARetire.h"
 #import <Foundation/NSArray.h>
 #import <Foundation/NSString.h>
 #import <QuartzCore/CALayer.h>
@@ -443,17 +444,20 @@ static BOOL drawableSizes(CGSubWindow *subwindow, CGSize size, GLint *width,
         glOrtho(CGRectGetMinX(rect), CGRectGetMaxX(rect),
                 CGRectGetMinY(rect), CGRectGetMaxY(rect), -1, 1);
 
-    GLsizei i = 0;
-    NSUInteger deleteCount = [_deleteTextureIds count];
-    GLuint deleteIds[deleteCount];
+    NSArray *deleted;
+    @synchronized(_deleteTextureIds) {
+        deleted = [[_deleteTextureIds copy] autorelease];
+        [_deleteTextureIds removeAllObjects];
+    }
+    NSUInteger deleteCount = [deleted count];
+    if (deleteCount > 0) {
+        GLuint deleteIds[deleteCount];
+        GLsizei i = 0;
 
-    for (NSNumber *number in _deleteTextureIds)
-        deleteIds[i++] = [number unsignedIntValue];
-
-    if (i > 0)
+        for (NSNumber *number in deleted)
+            deleteIds[i++] = [number unsignedIntValue];
         glDeleteTextures(i, deleteIds);
-
-    [_deleteTextureIds removeAllObjects];
+    }
 
     [self prepareMetalLayersInLayerTree: layer];
 
@@ -469,6 +473,15 @@ static BOOL drawableSizes(CGSubWindow *subwindow, CGSize size, GLint *width,
 }
 
 - (void) render {
+    const uint64_t frame = CAFrameBegin();
+    @try {
+        [self _renderFrame];
+    } @finally {
+        CAFrameEnd(frame);
+    }
+}
+
+- (void) _renderFrame {
     [self updateDrawable];
     // Without a window surface, attaching would leave the context without a
     // drawable and the tree would be drawn into nothing.
@@ -525,7 +538,17 @@ static BOOL layerTreeNeedsAnotherFrame(CALayer *layer) {
     return YES;
 }
 
+// The walks over the tree here read it like a frame does.
 - (void) timer: (NSTimer *) timer {
+    const uint64_t frame = CAFrameBegin();
+    @try {
+        [self _timerFired];
+    } @finally {
+        CAFrameEnd(frame);
+    }
+}
+
+- (void) _timerFired {
     // Nothing is drawn or presented for a hidden context; showing it again
     // starts the timer.
     if (_hidden) {
@@ -587,8 +610,12 @@ static BOOL layerTreeNeedsAnotherFrame(CALayer *layer) {
 }
 
 - (void) deleteTextureId: (NSNumber *) textureId {
-    if (textureId != nil)
+    if (textureId == nil)
+        return;
+    // also called by a thread that takes a layer out of the tree
+    @synchronized(_deleteTextureIds) {
         [_deleteTextureIds addObject: textureId];
+    }
 }
 
 // The swap interval the Metal layers in a tree ask for: 1 if any of them has
