@@ -183,6 +183,7 @@ atomic_uint* _CGSSharedState(void)
 	return NO;
 }
 
+extern void _CGSPostWindowNotification(CGSConnectionID connection, uint32_t type, CGSWindowID window);
 extern void _CGSPostHotKeyEvent(CGSConnectionID connection, int uid, BOOL pressed, CGEventFlags flags, CGPoint location, uint64_t time);
 
 -(void) setHotKeyWithUID:(int)uid keyCode:(CGKeyCode)keyCode flags:(CGEventFlags)flags exclusion:(int)exclusion
@@ -664,6 +665,16 @@ static CGDisplayChangeSummaryFlags changeFlags(CGSScreen* before, CGSScreen* aft
 -(NSArray<NSNumber*>*) orderedToplevelWindowIDs
 {
 	return [NSArray array];
+}
+
+-(CGError) watchWindows:(const CGSWindowID*)windows count:(int)count
+{
+	return kCGErrorNotImplemented;
+}
+
+-(void) postNotification:(uint32_t)type forWindow:(CGSWindowID)window
+{
+	_CGSPostWindowNotification(_connectionId, type, window);
 }
 
 -(void*) nativeDisplay

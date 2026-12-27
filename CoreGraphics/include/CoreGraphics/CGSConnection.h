@@ -86,6 +86,12 @@
 // The ids of the shown toplevel windows, front to back (see _CGSOrderedToplevelWindowIDs()). The default knows of none.
 -(NSArray<NSNumber*>*) orderedToplevelWindowIDs;
 
+// The windows, of any process, whose changes the backend posts from now on, instead of the ones named before (see
+// CGSRequestNotificationsForWindows() in CGSServerSPI.h). The default is kCGErrorNotImplemented.
+-(CGError) watchWindows:(const CGSWindowID*)windows count:(int)count;
+// For backends: calls the procs of the connection for a notification of a window. Main thread.
+-(void) postNotification:(uint32_t)type forWindow:(CGSWindowID)window;
+
 // Activates the windows of another process directly through the display server (see
 // _CGSActivateProcess() for the options). Returns kCGErrorSuccess when a request was sent and
 // kCGErrorNoneAvailable when the process has no window that can be activated this way. The
