@@ -22,9 +22,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSColorSpace.h>
 #import <AppKit/NSDisplay.h>
 #import <AppKit/NSGraphics.h>
+#import <AppKit/NSMainMenuView.h>
 #import <AppKit/NSScreen.h>
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSWindow-Private.h>
+#import "private-include/AppKit/NSMenuBarController.h"
 #import <CoreGraphics/CoreGraphicsPrivate.h>
 #include <math.h>
 
@@ -240,8 +242,14 @@ static NSString *monitorNameFromEDID(NSData *edid) {
     return NS_EXTRA(NSScreen, self)->_frame;
 }
 
+// The visible frame leaves out the menu bar, which is on the first screen. That screen's frame has the origin of the
+// global space.
 - (NSRect) visibleFrame {
-    return NS_EXTRA(NSScreen, self)->_visibleFrame;
+    NSRect visible = NS_EXTRA(NSScreen, self)->_visibleFrame;
+
+    if (NSEqualPoints(NS_EXTRA(NSScreen, self)->_frame.origin, NSZeroPoint) && [NSMenuBarController menuBarCoversScreen])
+        visible.size.height -= [NSMainMenuView menuHeight];
+    return visible;
 }
 
 - (CGFloat) userSpaceScaleFactor {
