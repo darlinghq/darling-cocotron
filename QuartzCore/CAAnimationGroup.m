@@ -2,6 +2,13 @@
 
 @implementation CAAnimationGroup
 
+- (void) dealloc {
+    if (NS_EXTRA_ALLOCATED(CAAnimationGroup, self)) {
+        [NS_EXTRA(CAAnimationGroup, self)->_animations release];
+    }
+    [super dealloc];
+}
+
 - (NSArray *) animations {
     return NS_EXTRA(CAAnimationGroup, self)->_animations;
 }

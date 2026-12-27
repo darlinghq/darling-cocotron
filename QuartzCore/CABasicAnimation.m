@@ -2,6 +2,15 @@
 
 @implementation CABasicAnimation
 
+- (void) dealloc {
+    if (NS_EXTRA_ALLOCATED(CABasicAnimation, self)) {
+        [NS_EXTRA(CABasicAnimation, self)->_fromValue release];
+        [NS_EXTRA(CABasicAnimation, self)->_toValue release];
+        [NS_EXTRA(CABasicAnimation, self)->_byValue release];
+    }
+    [super dealloc];
+}
+
 - fromValue {
     return NS_EXTRA(CABasicAnimation, self)->_fromValue;
 }

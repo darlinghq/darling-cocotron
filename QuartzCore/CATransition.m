@@ -2,6 +2,14 @@
 
 @implementation CATransition
 
+- (void) dealloc {
+    if (NS_EXTRA_ALLOCATED(CATransition, self)) {
+        [NS_EXTRA(CATransition, self)->_type release];
+        [NS_EXTRA(CATransition, self)->_subtype release];
+    }
+    [super dealloc];
+}
+
 - (NSString *) type {
     return NS_EXTRA(CATransition, self)->_type;
 }
