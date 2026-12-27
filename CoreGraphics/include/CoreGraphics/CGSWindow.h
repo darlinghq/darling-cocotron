@@ -544,6 +544,12 @@ typedef struct {
 
 @end
 
+// The gray of the line at the edge of a borderless window with a shadow and of a menu (the light and the dark
+// appearance): what AppKit and the Menu Manager (HIToolbox) draw, so that their windows and menus match. The evidence
+// is at -[NSWindow _drawShadowEdgeIntoContext:size:scale:].
+#define kCGSWindowEdgeGrayLight (185.0f / 255)
+#define kCGSWindowEdgeGrayDark (19.0f / 255)
+
 // A toplevel window of the application's UI layer on the process' connection to the window system, or
 // nil when the window system cannot make one (the window then has to be made by the UI layer itself).
 // The window is owned by the connection until the UI layer releases it with CGSReleaseWindow() or
