@@ -17,6 +17,10 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+// AppKit is built for an older minimum than the macOS 26 of the accessory class, which it declares itself.
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
+
+#import "NSSplitViewItemInternal.h"
 #import <AppKit/NSSplitView.h>
 #import <AppKit/NSSplitViewItem.h>
 #import <AppKit/NSView.h>
@@ -62,14 +66,6 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
 - (void) _hostViewDidSetHidden: (BOOL) hidden;
 @end
 
-@interface NSSplitViewItemHostView : NSView {
-    NSSplitViewItem *_item;
-}
-- (void) setItem: (NSSplitViewItem *) item;
-- (void) hostView: (NSView *) view;
-- (NSView *) hostedView;
-@end
-
 @implementation NSSplitViewItemHostView
 
 // Not retained: the item owns its wrapper.
@@ -86,7 +82,50 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
 }
 
 - (NSView *) hostedView {
-    return [[self subviews] firstObject];
+    return [_content superview] == self ? _content : nil;
+}
+
+- (void) setAccessory: (id) accessory {
+    _accessory = accessory;
+}
+
+- (void) setBottomPinned: (BOOL) pinned {
+    if (_bottomPin == nil || pinned != _bottomReleased)
+        return;
+    _bottomReleased = !pinned;
+    if (pinned)
+        [self addConstraint: _bottomPin];
+    else
+        [self removeConstraint: _bottomPin];
+}
+
+// Something in an accessory that its height depends on changed: it is measured in the next constraint update, not in
+// the middle of the change.
+- (void) _subviewIntrinsicContentSizeDidChange: (NSView *) subview {
+    [super _subviewIntrinsicContentSizeDidChange: subview];
+    if (_accessory != nil)
+        [self setNeedsUpdateConstraints: YES];
+}
+
+- (void) _subtreeConstraintsDidChange {
+    [super _subtreeConstraintsDidChange];
+    if (_accessory != nil)
+        [self setNeedsUpdateConstraints: YES];
+}
+
+- (void) updateConstraints {
+    if ([_accessory _measure])
+        [[_accessory _splitViewItem] _tileAccessories];
+    [super updateConstraints];
+}
+
+- (void) _forgetContent {
+    [_content release];
+    [_topPin release];
+    [_bottomPin release];
+    _content = nil;
+    _topPin = _bottomPin = nil;
+    _bottomReleased = NO;
 }
 
 - (void) hostView: (NSView *) view {
@@ -95,27 +134,100 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
     if (current == view)
         return;
     [current removeFromSuperview];
+    [self _forgetContent];
     if (view == nil)
         return;
     [view removeFromSuperview];
     [self addSubview: view];
     [view setFrame: [self bounds]];
     [view setTranslatesAutoresizingMaskIntoConstraints: NO];
+    _content = [view retain];
+    _topPin = [[NSLayoutConstraint constraintWithItem: view attribute: NSLayoutAttributeTop relatedBy: NSLayoutRelationEqual
+                                               toItem: self attribute: NSLayoutAttributeTop multiplier: 1 constant: 0] retain];
+    _bottomPin = [[NSLayoutConstraint constraintWithItem: view attribute: NSLayoutAttributeBottom relatedBy: NSLayoutRelationEqual
+                                                  toItem: self attribute: NSLayoutAttributeBottom multiplier: 1 constant: 0] retain];
     [self addConstraints: [NSArray arrayWithObjects:
         [NSLayoutConstraint constraintWithItem: view attribute: NSLayoutAttributeLeading relatedBy: NSLayoutRelationEqual
                                         toItem: self attribute: NSLayoutAttributeLeading multiplier: 1 constant: 0],
         [NSLayoutConstraint constraintWithItem: view attribute: NSLayoutAttributeTrailing relatedBy: NSLayoutRelationEqual
                                         toItem: self attribute: NSLayoutAttributeTrailing multiplier: 1 constant: 0],
-        [NSLayoutConstraint constraintWithItem: view attribute: NSLayoutAttributeTop relatedBy: NSLayoutRelationEqual
-                                        toItem: self attribute: NSLayoutAttributeTop multiplier: 1 constant: 0],
-        [NSLayoutConstraint constraintWithItem: view attribute: NSLayoutAttributeBottom relatedBy: NSLayoutRelationEqual
-                                        toItem: self attribute: NSLayoutAttributeBottom multiplier: 1 constant: 0],
-        nil]];
+        _topPin, _bottomPin, nil]];
 }
 
-// A frame-based layout of the split view sets the frame of the wrapper without a layout pass: the hosted view follows.
+- (void) _place: (NSSplitViewItemAccessoryViewController *) accessory at: (NSRect) frame mask: (NSUInteger) mask {
+    NSView *container = [accessory _containerView];
+
+    [container setAutoresizingMask: mask];
+    [container setHidden: [accessory isHidden]];
+    if ([accessory isHidden])
+        [(NSSplitViewItemHostView *) container setBottomPinned: NO];
+    [container setFrame: frame];
+    if (![accessory isHidden])
+        [(NSSplitViewItemHostView *) container setBottomPinned: YES];
+    if ([container superview] != self)
+        [self addSubview: container];
+}
+
+// Recorded on macOS 26.7.3 (https://github.com/cristim/darling/actions/runs/51998759136): there are 9 points above and
+// below each bar of height 0, 9 above a top bar of 40 too, and both lists run from top to bottom. GUESS: 9 below a
+// taller bar, and around a taller bottom bar, inferred from these. What the points come from is not known.
+static const CGFloat accessoryMargin = 9;
+
+// The top accessories stack down from the top edge and the bottom ones end at the bottom edge. macOS keeps the item's
+// view at its full size and gives it these amounts as safe area insets. Darling deliberately gives it what is left
+// instead: NSScrollView does not follow safe area insets here, so content would disappear behind the bars.
+// GUESS: a hidden accessory takes no points at all.
+- (void) tile {
+    NSRect bounds = [self bounds];
+    CGFloat top = 0, bottom = 0;
+    NSMutableArray *shown = [NSMutableArray array];
+
+    for (NSSplitViewItemAccessoryViewController *accessory in [_item _accessoriesAtTop: YES]) {
+        if ([shown indexOfObjectIdenticalTo: accessory] != NSNotFound)
+            continue;
+        [shown addObject: accessory];
+        CGFloat height = [accessory isHidden] ? 0 : [accessory _accessoryHeight];
+        CGFloat margin = [accessory isHidden] ? 0 : accessoryMargin;
+
+        top += margin + height;
+        [self _place: accessory at: NSMakeRect(NSMinX(bounds), NSMaxY(bounds) - top, NSWidth(bounds), height)
+                mask: NSViewWidthSizable | NSViewMinYMargin];
+        top += margin;
+    }
+    for (NSSplitViewItemAccessoryViewController *accessory in [[_item _accessoriesAtTop: NO] reverseObjectEnumerator]) {
+        if ([shown indexOfObjectIdenticalTo: accessory] != NSNotFound)
+            continue;
+        [shown addObject: accessory];
+        CGFloat height = [accessory isHidden] ? 0 : [accessory _accessoryHeight];
+        CGFloat margin = [accessory isHidden] ? 0 : accessoryMargin;
+
+        bottom += margin;
+        [self _place: accessory at: NSMakeRect(NSMinX(bounds), NSMinY(bounds) + bottom, NSWidth(bounds), height)
+                mask: NSViewWidthSizable | NSViewMaxYMargin];
+        bottom += height + margin;
+    }
+    if ([_topPin constant] != top)
+        [_topPin setConstant: top];
+    if ([_bottomPin constant] != -bottom)
+        [_bottomPin setConstant: -bottom];
+    CGFloat height = MAX(0, NSHeight(bounds) - top - bottom);
+
+    // A view that lost its bottom pin keeps its height, at the top.
+    if (_bottomReleased) {
+        height = NSHeight([[self hostedView] frame]);
+        bottom = NSHeight(bounds) - height;
+    }
+    [[self hostedView] setFrame: NSMakeRect(NSMinX(bounds), NSMinY(bounds) + bottom, NSWidth(bounds), height)];
+}
+
+// A frame-based layout of the split view sets the frame of the wrapper without a layout pass: the views in it follow.
 - (void) resizeSubviewsWithOldSize: (NSSize) oldSize {
-    [[self hostedView] setFrame: [self bounds]];
+    [self tile];
+}
+
+- (void) dealloc {
+    [self _forgetContent];
+    [super dealloc];
 }
 
 @end
@@ -139,6 +251,7 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
         NS_EXTRA(NSSplitViewItem, self)->_hostView = host;
     }
     [(NSSplitViewItemHostView *) NS_EXTRA(NSSplitViewItem, self)->_hostView hostView: view];
+    [self _tileAccessories];
     return NS_EXTRA(NSSplitViewItem, self)->_hostView;
 }
 
@@ -362,6 +475,7 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
 }
 
 - (void) dealloc {
+    [self _releaseAccessories];
     [(NSSplitViewItemHostView *) NS_EXTRA(NSSplitViewItem, self)->_hostView setItem: nil];
     [NS_EXTRA(NSSplitViewItem, self)->_hostView release];
     [NS_EXTRA(NSSplitViewItem, self)->_viewController release];
@@ -375,6 +489,9 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
 
 - (void) setViewController: (NSViewController *) viewController {
     viewController = [viewController retain];
+    for (int top = 0; top < 2; top++)
+        for (id accessory in [self _listAtTop: top])
+            [accessory _setAccessoryParent: viewController];
     [NS_EXTRA(NSSplitViewItem, self)->_viewController release];
     NS_EXTRA(NSSplitViewItem, self)->_viewController = viewController;
     // The wrapper belongs to the view controller's view: a new view controller gets a new wrapper
@@ -382,6 +499,167 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
     [(NSSplitViewItemHostView *) NS_EXTRA(NSSplitViewItem, self)->_hostView setItem: nil];
     [NS_EXTRA(NSSplitViewItem, self)->_hostView release];
     NS_EXTRA(NSSplitViewItem, self)->_hostView = nil;
+}
+
+// Not part of -tile: measuring a constraint based view is not for the middle of a layout pass.
+- (void) _tileAccessories {
+    [self _measureAccessories];
+    [(NSSplitViewItemHostView *) NS_EXTRA(NSSplitViewItem, self)->_hostView tile];
+}
+
+- (NSMutableArray *) _listAtTop: (BOOL) top {
+    NSMutableArray **list = top ? &NS_EXTRA(NSSplitViewItem, self)->_topAccessories
+                                : &NS_EXTRA(NSSplitViewItem, self)->_bottomAccessories;
+
+    if (*list == nil)
+        *list = [[NSMutableArray alloc] init];
+    return *list;
+}
+
+- (BOOL) _measureAccessories {
+    BOOL changed = NO;
+
+    for (int top = 0; top < 2; top++)
+        for (NSSplitViewItemAccessoryViewController *accessory in [self _accessoriesAtTop: top]) // measuring runs app code
+            changed |= [accessory _measure];
+    return changed;
+}
+
+- (NSArray *) _accessoriesAtTop: (BOOL) top {
+    return [NSArray arrayWithArray: [self _listAtTop: top]];
+}
+
+- (void) _removeAccessory: (NSSplitViewItemAccessoryViewController *) accessory {
+    [accessory _detach];
+    [[self _listAtTop: YES] removeObjectIdenticalTo: accessory];
+    [[self _listAtTop: NO] removeObjectIdenticalTo: accessory];
+    [self _tileAccessories];
+}
+
+- (void) _releaseAccessories {
+    for (int top = 0; top < 2; top++) {
+        [[self _listAtTop: top] makeObjectsPerformSelector: @selector(_detach)];
+        [[self _listAtTop: top] release];
+    }
+    NS_EXTRA(NSSplitViewItem, self)->_topAccessories = nil;
+    NS_EXTRA(NSSplitViewItem, self)->_bottomAccessories = nil;
+}
+
+// Entries of the list that are not this accessory: the indexes it can be moved to.
+static NSInteger othersIn(NSArray *list, id accessory) {
+    NSInteger count = 0;
+
+    for (id each in list)
+        count += each != accessory;
+    return count;
+}
+
+// An index out of range raises NSRangeException (recorded on macOS 26.7.3, run 51998759136). GUESS: an accessory that is
+// already attached moves, and nil raises NSInvalidArgumentException, as for an array.
+- (void) _insertAccessory: (NSSplitViewItemAccessoryViewController *) accessory atIndex: (NSInteger) index top: (BOOL) top {
+    NSMutableArray *list = [self _listAtTop: top];
+
+    if (accessory == nil)
+        [NSException raise: NSInvalidArgumentException format: @"-[%@ %@] nil accessory", [self class],
+                            NSStringFromSelector(_cmd)];
+    if (index < 0 || index > othersIn(list, accessory))
+        [NSException raise: NSRangeException format: @"accessory index %ld out of bounds", (long) index];
+
+    [[accessory retain] autorelease];
+    [accessory view]; // loading may raise: before the accessory leaves where it is
+    [[accessory _splitViewItem] _removeAccessory: accessory];
+    [list insertObject: accessory atIndex: index];
+    [accessory _attachToItem: self];
+    [self _tileAccessories];
+}
+
+- (void) _removeAccessoryAtIndex: (NSInteger) index top: (BOOL) top {
+    NSMutableArray *list = [self _listAtTop: top];
+
+    if (index < 0 || index >= (NSInteger) [list count])
+        [NSException raise: NSRangeException format: @"accessory index %ld out of bounds", (long) index];
+    id accessory = [list objectAtIndex: index];
+
+    // Another entry keeps a controller that is listed twice attached.
+    if (othersIn(list, accessory) + 1 < (NSInteger) [list count]) {
+        [list removeObjectAtIndex: index];
+        [self _tileAccessories];
+    } else {
+        [self _removeAccessory: accessory];
+    }
+}
+
+- (void) _setAccessories: (NSArray *) accessories top: (BOOL) top {
+    NSMutableArray *wanted = [NSMutableArray array];
+
+    // What can raise comes first, so that the old list survives it. A controller listed twice stays in the list twice
+    // (recorded on macOS 26.7.3, run 51998759136); its one view is shown once. GUESS: the exception for another class.
+    for (NSSplitViewItemAccessoryViewController *accessory in accessories) {
+        if (![accessory isKindOfClass: [NSSplitViewItemAccessoryViewController class]])
+            [NSException raise: NSInvalidArgumentException format: @"-[%@ %@] %@ is not an accessory", [self class],
+                                NSStringFromSelector(_cmd), accessory];
+        [accessory view];
+        [wanted addObject: accessory];
+    }
+    while ([[self _listAtTop: top] count] > 0)
+        [self _removeAccessory: [[self _listAtTop: top] lastObject]];
+    NSMutableArray *list = [self _listAtTop: top];
+    for (NSSplitViewItemAccessoryViewController *accessory in wanted) {
+        if ([list indexOfObjectIdenticalTo: accessory] != NSNotFound) {
+            [list addObject: accessory];
+            continue;
+        }
+        [[accessory _splitViewItem] _removeAccessory: accessory];
+        [list addObject: accessory];
+        [accessory _attachToItem: self];
+    }
+    [self _tileAccessories];
+}
+
+- (NSArray *) topAlignedAccessoryViewControllers {
+    return [self _accessoriesAtTop: YES];
+}
+
+- (void) setTopAlignedAccessoryViewControllers: (NSArray *) accessories {
+    [self _setAccessories: accessories top: YES];
+}
+
+- (void) addTopAlignedAccessoryViewController: (NSSplitViewItemAccessoryViewController *) accessory {
+    NSArray *list = [self _listAtTop: YES];
+
+    [self _insertAccessory: accessory atIndex: othersIn(list, accessory) top: YES];
+}
+
+- (void) insertTopAlignedAccessoryViewController: (NSSplitViewItemAccessoryViewController *) accessory
+                                         atIndex: (NSInteger) index {
+    [self _insertAccessory: accessory atIndex: index top: YES];
+}
+
+- (void) removeTopAlignedAccessoryViewControllerAtIndex: (NSInteger) index {
+    [self _removeAccessoryAtIndex: index top: YES];
+}
+
+- (NSArray *) bottomAlignedAccessoryViewControllers {
+    return [self _accessoriesAtTop: NO];
+}
+
+- (void) setBottomAlignedAccessoryViewControllers: (NSArray *) accessories {
+    [self _setAccessories: accessories top: NO];
+}
+
+- (void) addBottomAlignedAccessoryViewController: (NSSplitViewItemAccessoryViewController *) accessory {
+    NSArray *list = [self _listAtTop: NO];
+
+    [self _insertAccessory: accessory atIndex: othersIn(list, accessory) top: NO];
+}
+
+- (void) insertBottomAlignedAccessoryViewController: (NSSplitViewItemAccessoryViewController *) accessory
+                                            atIndex: (NSInteger) index {
+    [self _insertAccessory: accessory atIndex: index top: NO];
+}
+
+- (void) removeBottomAlignedAccessoryViewControllerAtIndex: (NSInteger) index {
+    [self _removeAccessoryAtIndex: index top: NO];
 }
 
 - (instancetype) animator {

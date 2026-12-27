@@ -174,10 +174,27 @@ static void repeatTimerCallback(CFRunLoopTimerRef timer, void *info) {
 
 @synthesize focusSurface = _focus;
 
+// How long a wl_keyboard.leave resignation stays eligible to restore when the seat drops its keyboard.
+static const uint64_t kLeaveResignGraceNs = 1000000000ULL;
+
 // The keyboard focus left a surface and no surface of the process has it by the end of the pass: it went to another client.
 - (void) reportFocusLostIfNoKeyboardFocus {
-    if (_CGSNativeConnectionKeyboardFocus() == NULL)
-        _CGSNativeFocusReport(NO);
+    if (_CGSNativeConnectionKeyboardFocus() != NULL)
+        return;
+    // A seat that lost its keyboard (e.g. a virtual keyboard exiting) still keeps our activated toplevel focused.
+    if (![_connection hasKeyboard] && [_connection hasActivatedToplevel])
+        return;
+    _resignedOnLeave = YES;
+    _leaveResignTimeNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    _CGSNativeFocusReport(NO);
+}
+
+- (BOOL) consumeRecentLeaveResign {
+    if (!_resignedOnLeave)
+        return NO;
+    _resignedOnLeave = NO;
+    uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    return now >= _leaveResignTimeNs && (now - _leaveResignTimeNs) < kLeaveResignGraceNs;
 }
 
 - (void) setPendingTimestamp: (uint64_t) timestamp {
@@ -558,6 +575,7 @@ static double repeatPreferenceMilliseconds(CFStringRef key) {
         [self resetKeyboardModifiers];
         _focus = (struct wl_proxy *) args[1].o;
         _unmappedFocus = NULL;
+        _resignedOnLeave = NO;
         struct wl_array *keys = args[2].a;
         for (size_t i = 0; i < keys->size / sizeof(uint32_t); i++) {
             uint32_t raw = WaylandArrayWord(keys, i);

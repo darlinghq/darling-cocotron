@@ -41,6 +41,7 @@
 
 NSString *const kCARendererColorSpace = @"kCARendererColorSpace";
 NSString *const kCARendererMetalCommandQueue = @"kCARendererMetalCommandQueue";
+NSString *const kCARendererClearsDestination = @"kCARendererClearsDestination";
 
 // The order of the positions of sublayers (NSNumbers) by depth; the context is the depths. The array position is the
 // tie-break.
@@ -1703,13 +1704,7 @@ static uint32_t texImage2DIOSurface(CGLContextObj context,
 }
 #endif /* __ppc__ */
 
-// Where the selected part of the contents goes in rect (the layer's bounds,
-// relative to their corner, in the layer's own orientation: y = 0 is the
-// bounds origin, which is the bottom on screen unless the layer is flipped).
-// size is the part's size in points. The gravity names refer to the layer's
-// coordinates, so "top" is the maxY edge, which a flipped layer shows at the
-// bottom of the screen.
-static CGRect contentsRectForGravity(NSString *gravity, CGRect rect, CGSize size) {
+CGRect CALayerContentsRectForGravity(NSString *gravity, CGRect rect, CGSize size) {
     if (gravity == nil || [gravity isEqualToString: kCAGravityResize] ||
         size.width <= 0 || size.height <= 0)
         return rect;
@@ -1862,7 +1857,7 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect rect, CGSize size
     CGFloat scale = layer.contentsScale > 0 ? layer.contentsScale : 1;
     CGSize partSize = CGSizeMake(fabs(part.size.width) * pixelsWide / scale,
                                  fabs(part.size.height) * pixelsHigh / scale);
-    rect = contentsRectForGravity(layer.contentsGravity, rect, partSize);
+    rect = CALayerContentsRectForGravity(layer.contentsGravity, rect, partSize);
 
     // contentsCenter, in the unit coordinates of the part, splits the contents
     // into nine parts. The corners keep their size (in points, so pixels divided
@@ -2786,9 +2781,9 @@ static NSArray *sublayersBackToFront(CALayer *layer, CFTimeInterval currentTime)
     // A masking layer clips its contents and its sublayers to its bounds. A
     // transform layer renders only its sublayers and does not mask.
     BOOL isTransformLayer = [layer isKindOfClass: [CATransformLayer class]];
-    BOOL masks = layer.masksToBounds && !isTransformLayer;
+    BOOL masks = [layer _clipsContents] && !isTransformLayer;
     CGFloat cornerRadius = interpolateFloatInLayerKey(layer, @"cornerRadius", hasAnims,
-                                                      layer.cornerRadius, currentTime);
+                                                      [layer _renderedCornerRadius], currentTime);
     CARendererClip saved = *clip;
     CARendererOffscreen offscreen;
     BOOL rounded = NO;
@@ -2988,7 +2983,7 @@ static CGRect drawnExtentOfLayer(CALayer *layer, CATransform3D superlayerToRoot,
     }
 
     // The sublayers of a masking layer show only inside its bounds.
-    if (layer.masksToBounds)
+    if ([layer _clipsContents])
         return extent;
 
     // Sublayers are positioned relative to the bounds origin, and the

@@ -236,6 +236,9 @@ static NSMutableSet *relatedObjects(id value) {
     [[object managedObjectContext] _noteSnapshotEvents: NSSnapshotEventUndoUpdate of: object];
     [object setValue: (value == [NSNull null] ? nil : value) forKey: [change objectForKey: @"key"]];
     [[object managedObjectContext] _objectDidChangeThroughUndo: object];
+    // reported also when it equals the saved state again, as macOS 26.7.3 sends objectWillChange
+    if ([[object managedObjectContext] objectRegisteredForID: [object objectID]] == object)
+        [[object managedObjectContext] _reportUpdatedByUndo: [NSSet setWithObject: object]];
 }
 
 // Undo and redo take back what one side of a relationship gained and lost, so what it got since by other means stays
@@ -1550,8 +1553,12 @@ static void takeRelated(void *argument) {
     [_pendingInserted removeAllObjects]; [_pendingUpdated removeAllObjects]; [_pendingDeleted removeAllObjects];
     _hasChanges = NO;
     [_undoManager removeAllActionsWithTarget: _undoTarget];
-    for (NSManagedObject *object in changed)
+    for (NSManagedObject *object in changed) {
         [object awakeFromSnapshotEvents: NSSnapshotEventRollback];
+        // no change notification is posted here, and macOS 26.7.3 sends objectWillChange
+        if ([object respondsToSelector: @selector(_darlingSendObjectWillChange)])
+            [object _darlingSendObjectWillChange];
+    }
 }
 
 - (NSAtomicStoreCacheNode *) _cacheNodeForObjectID:
@@ -1694,6 +1701,9 @@ static void takeRelated(void *argument) {
             [objectRequest setFetchLimit: 0];
         }
     }
+    // a count does not depend on the order, and must not fail on it
+    if (resultType == NSCountResultType)
+        [objectRequest setSortDescriptors: nil];
     NSArray *objects = [source _executeObjectFetchRequest: objectRequest error: error];
     if (objects == nil)
         return nil;
@@ -1732,6 +1742,71 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     return [request includesSubentities] ? [entity _isKindOfEntity: requested] : [[entity name] isEqual: [requested name]];
 }
 
+// macOS sorts a saved SQLite fetch by values that NSArray cannot compare; those fetches keep returning an error.
+static BOOL canSort(NSArray *objects, NSArray *descriptors) {
+    // nothing is compared
+    if ([objects count] < 2)
+        return YES;
+    for (NSSortDescriptor *descriptor in descriptors) {
+        SEL selector = [descriptor selector]; // NULL for a comparator block, which takes any value
+        NSString *key = [descriptor key];
+
+        for (id object in objects) {
+            id value = object;
+
+            if (key != nil) {
+                @try {
+                    value = [object valueForKeyPath: key];
+                } @catch (NSException *exception) {
+                    if (![[exception name] isEqualToString: NSUndefinedKeyException])
+                        @throw;
+                    return NO;
+                }
+            }
+            if (selector != NULL && value != nil && ![value respondsToSelector: selector])
+                return NO;
+        }
+    }
+    return YES;
+}
+
+// macOS sorts a SQLite fetch in SQL, and refuses what SQL cannot do even when nothing needs comparing.
+static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *entity) {
+    for (NSSortDescriptor *descriptor in descriptors) {
+        SEL selector = [descriptor selector];
+        NSString *key = [descriptor key];
+
+        if (selector == NULL)
+            [NSException raise: NSInvalidArgumentException
+                        format: @"unsupported NSSortDescriptor (comparator blocks are not supported)"];
+        if (selector != @selector(compare:) && selector != @selector(caseInsensitiveCompare:)
+                && selector != @selector(localizedCompare:)
+                && selector != @selector(localizedCaseInsensitiveCompare:)
+                && selector != @selector(localizedStandardCompare:))
+            [NSException raise: NSInvalidArgumentException
+                        format: @"unsupported NSSortDescriptor selector: %@", NSStringFromSelector(selector)];
+        if (key == nil || [key isEqualToString: @"self"] || [key isEqualToString: @"objectID"])
+            continue;
+        if ([key rangeOfString: @"@"].location != NSNotFound)
+            [NSException raise: NSInvalidArgumentException
+                        format: @"Keypath containing KVC aggregate where there shouldn't be one; failed to handle %@", key];
+
+        NSEntityDescription *step = entity;
+        for (NSString *name in [key componentsSeparatedByString: @"."]) {
+            id property = [step _propertyNamed: name];
+
+            if (property == nil || [property isTransient])
+                [NSException raise: NSInvalidArgumentException
+                            format: @"keypath %@ not found in entity %@", key, [entity name]];
+            if (![property isKindOfClass: [NSRelationshipDescription class]])
+                break;
+            if ([property isToMany])
+                [NSException raise: NSInvalidArgumentException format: @"to-many key not allowed here"];
+            step = [property destinationEntity];
+        }
+    }
+}
+
 - (NSArray *) _executeObjectFetchRequest: (NSFetchRequest *) fetchRequest
                                    error: (NSError **) error
 {
@@ -1739,16 +1814,8 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     if (!requestedEntity) requestedEntity = [[[[self _coordinator] managedObjectModel] entitiesByName] objectForKey:[fetchRequest entityName]];
     BOOL supported = requestedEntity && [[[[self _coordinator] managedObjectModel] entities] containsObject:requestedEntity] &&
         // As documented, propertiesToFetch and returnsDistinctResults apply to dictionary results only, and prefetching
-        // relationships only saves faulting later: for managed objects all three leave the result as it is.
+        // relationships only saves faulting later: for managed objects all three leave the objects as they are.
         [fetchRequest includesPendingChanges];
-    for (NSSortDescriptor *descriptor in [fetchRequest sortDescriptors]) {
-        NSAttributeDescription *attribute = [[requestedEntity attributesByName] objectForKey:[descriptor key]];
-        NSAttributeType type = [attribute attributeType];
-        BOOL comparable = type == NSStringAttributeType || type == NSDateAttributeType ||
-            type == NSInteger16AttributeType || type == NSInteger32AttributeType || type == NSInteger64AttributeType ||
-            type == NSFloatAttributeType || type == NSDoubleAttributeType || type == NSBooleanAttributeType || type == NSDecimalAttributeType;
-        supported = supported && attribute && comparable && [descriptor selector] == @selector(compare:);
-    }
     if (!supported) {
         if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSPersistentStoreOperationError userInfo:nil];
         return nil;
@@ -1757,6 +1824,13 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
 
     if (affectedStores == nil)
         affectedStores = [[self _coordinator] persistentStores];
+
+    for (NSPersistentStore *store in affectedStores) {
+        if ([store isKindOfClass: [NSSQLitePersistentStore class]]) {
+            checkSQLSortDescriptors([fetchRequest sortDescriptors], requestedEntity);
+            break;
+        }
+    }
 
     NSMutableSet *resultSet = [NSMutableSet set];
 
@@ -1854,9 +1928,15 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
             result = matching;
         }
 
-        [result sortUsingDescriptors: [fetchRequest sortDescriptors]];
+        supported = canSort(result, [fetchRequest sortDescriptors]);
+        if (supported)
+            [result sortUsingDescriptors: [fetchRequest sortDescriptors]];
     } @finally {
         _state->internalReads--;
+    }
+    if (!supported) {
+        if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSPersistentStoreOperationError userInfo:nil];
+        return nil;
     }
 
     NSUInteger fetchOffset = [fetchRequest fetchOffset];
@@ -1868,6 +1948,10 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
         [result removeObjectsInRange: NSMakeRange(fetchLimit, [result count] - fetchLimit)];
     }
 
+    // the sets named here are no faults, as on macOS; later steps of a key path are left to their first use
+    for (NSString *path in [fetchRequest relationshipKeyPathsForPrefetching])
+        [result makeObjectsPerformSelector: @selector(_usedIDsForKey:)
+                                withObject: [[path componentsSeparatedByString: @"."] objectAtIndex: 0]];
     return result;
 }
 
@@ -1877,9 +1961,11 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     if ([[request propertiesToGroupBy] count])
         [NSException raise: NSInvalidArgumentException format: @"A grouped fetch takes dictionary results, not a count"];
     // dictionary results can be aggregated or distinct rows, which are not the objects
-    NSArray *result = [request resultType] == NSDictionaryResultType
-            ? [self executeFetchRequest:request error:error]
-            : [self _executeObjectFetchRequest:request error:error];
+    NSFetchRequest *unsorted = [[request copy] autorelease];
+    [unsorted setSortDescriptors: nil];
+    NSArray *result = [unsorted resultType] == NSDictionaryResultType
+            ? [self executeFetchRequest:unsorted error:error]
+            : [self _executeObjectFetchRequest:unsorted error:error];
     return result ? [result count] : NSNotFound;
 }
 

@@ -393,6 +393,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         // The window-system session name of this window, used when a window is recreated
         // from saved state before its native window exists.
         NSString *_sessionToplevelName;
+        void *_windowRef; // the Carbon WindowRef of -windowRef, made when first asked for
         BOOL _restoringSessionToplevel;
         NSWindowTabbingMode _tabbingMode;
         NSWindowCollectionBehavior _collectionBehavior;
@@ -405,6 +406,9 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         NSUInteger _fullScreenTransitionGeneration;
         BOOL _fullScreenSized, _fullScreenUpdatePending;
         NSSize _clampedPlatformFrameSize;
+        // The last size the content asked for, what the window had before, and how often the window system went back to that.
+        NSSize _fitSize, _fitFromSize;
+        NSUInteger _fitRefusals;
         NSNotificationName _fullScreenNotificationPending; // a constant: not retained
         // The in-window menu strip was hidden for full screen (and comes back when it ends).
         BOOL _menuViewHiddenForFullScreen;
@@ -453,6 +457,8 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         NSResponder *_responderBeforeBecoming;
         // The inverse of -_needsToResetDragMargins, which is YES by default (SPI).
         BOOL _dragMarginsReset;
+        NSSize _aspectRatio;
+        NSSize _contentAspectRatio;
     NS_EXTRA_IVARS_END(NSWindow)
 }
 
@@ -503,7 +509,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
 // Setting it makes the controller's view the content view.
 @property (nullable, retain) NSViewController *contentViewController;
 // A titled, closable, miniaturizable, resizable window sized to the
-// controller's preferredContentSize, or else its view, and titled after it.
+// controller's preferredContentSize, or else its view; its title follows the controller's.
 + (instancetype) windowWithContentViewController: (NSViewController *) contentViewController;
 
 @property(nonatomic, copy) NSString *title;

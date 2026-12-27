@@ -36,6 +36,7 @@
 #import <AppKit/NSPasteboard.h>
 #import <AppKit/NSScrollView.h>
 #import <AppKit/NSTextContainer.h>
+#import <AppKit/NSTextLayoutManager.h>
 #import <AppKit/NSTextStorage.h>
 #import <AppKit/NSTextView.h>
 #import <AppKit/NSWindow.h>
@@ -53,12 +54,14 @@ typedef id (*_NSTextViewAttributeChange)(id old, NSFont *font, void *context);
 
 @interface NSTextView ()
 - (NSLayoutManager *) _backingLayoutManager;
+- (BOOL) _usesClientTextKit2Stack; // NSTextKit2.m
 - (void) _changeCharacterAttribute: (NSString *) key with: (_NSTextViewAttributeChange) change context: (void *) context;
 - (void) _addAttributes: (NSDictionary *) attributes range: (NSRange) range;
 - (void) _addAttribute: (NSString *) key value: (id) value range: (NSRange) range;
 - (void) _removeAttribute: (NSString *) key range: (NSRange) range;
 - (void) _registerAttributesUndoForRange: (NSRange) range;
 - (void) _setAlignment: (NSTextAlignment) alignment range: (NSRange) range;
+- (void) _changeAlignment: (NSTextAlignment) alignment range: (NSRange) range;
 - (void) _setTypingBaseWritingDirection: (NSWritingDirection) direction;
 - (void) _makeBaseWritingDirection: (NSWritingDirection) direction;
 - (void) _makeTextWritingDirection: (NSWritingDirection) direction;
@@ -280,8 +283,10 @@ static id _NSTextViewToggleOutline(id old, NSFont *font, void *context) {
     if (color == nil)
         return;
     [self _changeCharacterAttribute: NSForegroundColorAttributeName with: _NSTextViewChangeToValue context: color];
-    if (![self isRichText] && [self isEditable])
+    if (![self isRichText] && [self isEditable]) {
+        [self _registerAttributesUndoForRange: NSMakeRange(0, [[self textStorage] length])];
         [self setTextColor: color];
+    }
 }
 
 // Lets a font manager rewrite the attributes of each run (the Font panel's
@@ -1204,7 +1209,13 @@ static BOOL _NSTextViewSpaceWantedBefore(unichar c) {
     [[self retain] autorelease];
     [[old retain] autorelease];
 
-    NSLayoutManager *layoutManager = [old layoutManager];
+    // A TextKit 2 client's view keeps its text layout manager and gives it the new container (macOS 26.7.3), so the old
+    // container, which may forbid -layoutManager, is not asked.
+    NSLayoutManager *layoutManager = nil;
+    if ([self _usesClientTextKit2Stack])
+        [[self textLayoutManager] setTextContainer: newContainer];
+    else
+        layoutManager = [old layoutManager];
     NSTextStorage *storage = NS_EXTRA(NSTextView, self)->_textStorage;
     BOOL ownsStorage = NS_EXTRA(NSTextView, self)->_ownsTextStorage;
     // setTextContainer: lets go of the storage the view owns; hold it across
@@ -1291,6 +1302,12 @@ static BOOL _NSTextViewSpaceWantedBefore(unichar c) {
 // Alignment of the paragraphs the range touches (an insertion point inside the
 // range changes the typing attributes too).
 - (void) setAlignment: (NSTextAlignment) alignment range: (NSRange) range {
+    NS_EXTRA(NSTextView, self)->_programmaticChange++;
+    [self _changeAlignment: alignment range: range];
+    NS_EXTRA(NSTextView, self)->_programmaticChange--;
+}
+
+- (void) _changeAlignment: (NSTextAlignment) alignment range: (NSRange) range {
     NSTextStorage *storage = [self textStorage];
     if (NSMaxRange(range) > [storage length])
         [NSException raise: NSRangeException

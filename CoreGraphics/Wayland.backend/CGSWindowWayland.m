@@ -460,6 +460,7 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
     destroyProxy(&_popup, WP_POPUP_DESTROY);
     destroyProxy(&_layerSurface, WP_LAYER_SURFACE_DESTROY);
     destroyProxy(&_xdgSurface, WP_XDG_SURFACE_DESTROY);
+    _activated = NO;
     _geometrySet = NO;
     [_popupParent release];
     _popupParent = nil;
@@ -484,6 +485,14 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
     }
     if (parent != nil && parent->_toplevel == NULL)
         parent = nil;
+    // Two windows can be named as each other's owner. A window that is its own ancestor is a protocol error, which
+    // ends the connection: the relation that stands is kept, and this window gets no parent.
+    int depth = 0;
+    for (CGSWindowWayland *up = parent; up != nil && depth < 16; up = up->_levelParent, depth++)
+        if (up == self) {
+            parent = nil;
+            break;
+        }
     if (parent == _levelParent)
         return;
     _levelParent = parent;
@@ -664,6 +673,21 @@ static const CGFloat kTitleStripHeight = 22;
     if (!CGRectContainsRect(owner->_frame, [self rawSurfaceRect]))
         return nil;
     return owner;
+}
+
+// The conditions of -rawOwner, for a window that need not be shown yet. A window with a GL surface keeps the role it has.
+- (BOOL) canAttachToOwnerWindow: (CGSWindow *) window {
+    if (![window isKindOfClass: [CGSWindowWayland class]] || window == self)
+        return NO;
+    CGSWindowWayland *owner = (CGSWindowWayland *) window;
+    if (_ui || owner->_ui || _level >= kCGMainMenuWindowLevel || owner->_level >= kCGMainMenuWindowLevel || _displayOverlay ||
+        owner->_displayOverlay)
+        return NO;
+    if (_waylandConnection->_subcompositor == NULL || _waylandConnection->_plasmaShell != NULL)
+        return NO;
+    if (_surfaceObject != nil || [_surfaces count] > 0)
+        return NO;
+    return CGRectContainsRect(owner->_frame, [self rawSurfaceRect]);
 }
 
 - (CGRect) rawSurfaceRect {
@@ -2808,10 +2832,17 @@ static const CGFloat kTitleStripHeight = 22;
     return _surface;
 }
 
+// Whether a surface of this window is a subsurface of its wl_surface
+- (BOOL) takesSubsurfaces {
+    if (_waylandConnection->_subcompositor == NULL)
+        return NO;
+    return _role == CGSWaylandRoleToplevel || (_ui && _role == CGSWaylandRoleNone);
+}
+
 - (CGSSurface *) createSurface {
     // The surfaces of a toplevel window are subsurfaces (any number); the surface of any other window is the
     // window's own, and there is one
-    BOOL sub = _role == CGSWaylandRoleToplevel && _waylandConnection->_subcompositor != NULL;
+    BOOL sub = [self takesSubsurfaces];
     if (!sub && _surfaceObject != nil) {
         NSLog(@"CoreGraphics Wayland backend: window %d already has a surface; "
               @"more than one surface per window needs subsurfaces, which a toplevel window has",
@@ -2819,9 +2850,11 @@ static const CGFloat kTitleStripHeight = 22;
         return nil;
     }
 
-    if (![self ensureRole])
+    // A window of the UI layer that was not shown yet has no role. It can be given a drawable already: the subsurface is
+    // of its wl_surface, which keeps it when the role is made, and is seen once the window is shown.
+    if (![self ensureRole] && !(_ui && [self takesSubsurfaces]))
         return nil;
-    sub = _role == CGSWaylandRoleToplevel && _waylandConnection->_subcompositor != NULL;
+    sub = [self takesSubsurfaces];
     CGSSurfaceID surfaceID = _nextSurfaceId++;
     CGSSurfaceWayland *surface =
             [[CGSSurfaceWayland alloc] initWithWindow: self surfaceID: surfaceID];
@@ -2876,6 +2909,7 @@ static const CGFloat kTitleStripHeight = 22;
         [_waylandConnection inputMethodWindowUnmapped: self];
         [_waylandConnection surfaceUnmapped: _surface];
         _shown = NO;
+        _activated = NO;
         // The pointer lock held for an overlay that goes away is made on a window again.
         if (_displayOverlay)
             [_waylandConnection pointerLockTargetMayHaveChanged];

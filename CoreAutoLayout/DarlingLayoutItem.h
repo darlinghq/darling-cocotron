@@ -53,6 +53,15 @@ enum {
 /* The insets from the view's edges that the margin attributes refer to. UIView
  * answers its layoutMargins; a view without the method has none. */
 - (NSEdgeInsets) _layoutMargins;
+/* The item an attribute of this view stands for in a constraint with another item, if not the view itself: the
+ * edges of a UIScrollView are those of its content for the views it scrolls. It must be a guide the view lists. */
+- (id) _layoutItemForAttribute: (NSInteger) attribute inConstraintWithItem: (id) other;
+/* The intrinsic size with text wrapped at a frame width, unwrapped for 0. Only views that wrap text have it. */
+- (NSSize) _intrinsicContentSizeForLayoutWidth: (CGFloat) width;
+/* Whether that size depends on the width now. A view with the method above has this one. */
+- (BOOL) _wrapsAtLayoutWidth;
+/* Public in AppKit and UIKit. */
+- (id) window;
 @required
 - (NSRect) convertRect: (NSRect) rect toView: (id) view;
 
@@ -84,4 +93,7 @@ enum {
 - (id) owningView;
 // The solved rectangle, in the owning view's coordinates.
 - (void) _layoutSetFrame: (NSRect) frame;
+@optional
+// NO lets the solver give the guide a negative size; without the method its size is at least zero.
+- (BOOL) _layoutHasSizeFloor;
 @end

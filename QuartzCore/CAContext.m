@@ -196,6 +196,10 @@ NSString *const kCAContextPortNumber = @"port_number";
         [NSNumber numberWithLong: width], (NSString *) kIOSurfaceWidth,
         [NSNumber numberWithLong: height], (NSString *) kIOSurfaceHeight,
         [NSNumber numberWithInt: 4], (NSString *) kIOSurfaceBytesPerElement,
+        // GPUs have their own alignment for the rows they draw into, up to
+        // 256 bytes; rows of that length keep the surface the texture's
+        // storage (see OpenGL.c).
+        [NSNumber numberWithLong: (width * 4 + 255) & ~255L], (NSString *) kIOSurfaceBytesPerRow,
         [NSNumber numberWithUnsignedInt: (uint32_t) 'BGRA'], (NSString *) kIOSurfacePixelFormat,
         nil];
     surface = IOSurfaceCreate((CFDictionaryRef) properties);

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Lubos Dolezel
+// Copyright (C) 2026 Georgii Dryndin (zitaker)
 //
 // CGFontGetGlyphBBoxes, from the CGFont Reference (Mac OS X 10.5 and later): it gets the bounding box of each glyph
 // in an array, in glyph space units, and returns false if the boxes cannot be retrieved for any reason. The font

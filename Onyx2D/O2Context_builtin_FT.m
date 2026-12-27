@@ -366,7 +366,7 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
         for (i = 0; i < count; i++) {
             // Glyph origin on the pixel grid plus the fractional offset the
             // bitmap is rendered at; without subpixel positioning the origin
-            // is rounded to a whole pixel.
+            // is rounded to a whole pixel across.
             NSInteger originX;
             unsigned subpixelIndex = 0;
             if (subpixel) {
@@ -377,7 +377,16 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
             } else {
                 originX = (NSInteger) floor(point.x + 0.5);
             }
-            NSInteger originY = (NSInteger) floor(point.y + 0.5);
+            // QUIRK: the baseline goes to a whole row and is never rounded up
+            // the page: a glyph at 24.9 lands where one at 24 does, and only
+            // within a thousandth of 25 on 25's row. Programs that draw each
+            // glyph into a bitmap of its own, placed by its bounding rectangle,
+            // rely on it; rounding to the nearest row puts their letters a row
+            // apart. Not documented. Evidence: black-box observation of bitmap
+            // contexts on macOS 26.7.3 (tier 2), with flipped, scaled and
+            // rotated transforms alike. Device y points down here.
+            // Test: tests/coregraphics-glyph-origin-row.c.
+            NSInteger originY = (NSInteger) ceil(point.y - 1.0 / 512);
 
             // Invisible text only advances the text position, as when text is measured.
             BOOL ownedGlyph = NO;

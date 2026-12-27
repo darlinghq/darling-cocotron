@@ -19,22 +19,34 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Foundation/Foundation.h>
 
-@class O2PDFString, O2PDFxref, O2PDFDictionary, O2PDFPage, O2DataProvider;
+@class O2PDFString, O2PDFxref, O2PDFDictionary, O2PDFPage, O2DataProvider, O2PDFSecurity;
 
 @interface O2PDFDocument : NSObject {
     O2PDFString *_version;
     O2PDFxref *_xref;
+    O2PDFSecurity *_security;
+    BOOL _encrypted;
+    BOOL _unlocked;
+    BOOL _ownerUnlocked;
+    BOOL _keyInstalled;
 }
 
 - initWithData: (NSData *) data;
 - initWithDataProvider: (O2DataProvider *) provider;
 - initWithURL: (NSURL *) url;
 
+- (O2PDFString *) version;
 - (O2PDFxref *) xref;
 
 - (O2PDFDictionary *) catalog;
 - (O2PDFDictionary *) infoDictionary;
 - (O2PDFDictionary *) encryptDictionary;
+
+// NO for an encrypted document until a password has been accepted. A wrong password locks it again.
+- (BOOL) isUnlocked;
+- (BOOL) unlockWithPassword: (const char *) password;
+- (BOOL) allowsCopying;
+- (BOOL) allowsPrinting;
 
 - (int) pageCount;
 - (O2PDFPage *) pageAtNumber: (int) pageNumber;

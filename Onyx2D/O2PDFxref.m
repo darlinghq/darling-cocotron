@@ -27,6 +27,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2PDFScanner.h>
 #import <Onyx2D/O2PDFStream.h>
 #import <Onyx2D/O2PDFxref.h>
+#import <Onyx2D/O2PDFSecurity.h>
 #import <Onyx2D/O2PDFxrefEntry.h>
 
 @implementation O2PDFxref
@@ -53,6 +54,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [_entriesInOrder release];
     [_trailer release];
     NSFreeMapTable(_objectStreams);
+    [_security release];
+    [_replacedObjects release];
     [super dealloc];
 }
 
@@ -120,12 +123,21 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         O2PDFObject *result = NSMapGet(_entryToObject, lookup);
 
         if (result == nil) {
+            // What is found if reading the object leads back to it.
+            NSMapInsert(_entryToObject, lookup, [O2PDFObject_const pdfObjectWithNull]);
+
             if ([lookup objectStream] >= 0)
                 result = [self objectNumber: number
                              inObjectStream: [lookup objectStream]];
             else if (!O2PDFParseIndirectObject(_data, [lookup position], &result,
                                                number, generation, self))
                 result = nil;
+            else if (_security != nil && number != _encryptObjectNumber)
+                // What an object stream holds is decrypted with the stream, so only objects of the file are.
+                [result decryptWithSecurity: _security objectNumber: number generation: generation];
+            // An object that only refers to another one stands for that one.
+            if ([result objectTypeNoParsing] == O2PDFObjectType_R)
+                result = [result realObject];
             if (result == nil)
                 result = [O2PDFObject_const pdfObjectWithNull];
 
@@ -209,6 +221,22 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) addEntry: (O2PDFxrefEntry *) entry object: (O2PDFObject *) object {
     [self addEntry: entry];
     NSMapInsert(_entryToObject, entry, object);
+}
+
+- (void) setSecurity: (O2PDFSecurity *) security skippingObject: (O2PDFInteger) number {
+    [security retain];
+    [_security release];
+    _security = security;
+    _encryptObjectNumber = number;
+
+    // Callers may still hold what was parsed without the key.
+    if (_replacedObjects == nil)
+        _replacedObjects = [NSMutableArray new];
+    [_replacedObjects addObjectsFromArray: NSAllMapTableValues(_entryToObject)];
+    NSResetMapTable(_entryToObject);
+    NSResetMapTable(_objectStreams);
+
+    [_previous setSecurity: security skippingObject: number];
 }
 
 - (void) setTrailer: (O2PDFDictionary *) trailer {

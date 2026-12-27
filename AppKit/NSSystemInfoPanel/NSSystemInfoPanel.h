@@ -20,7 +20,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSPanel.h>
 
-@class NSImageView, NSTextField;
+@class NSImageView, NSMutableDictionary, NSTextField, NSTextView;
 
 @interface NSSystemInfoPanel : NSObject {
     IBOutlet NSImageView *appIconView;
@@ -30,6 +30,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     IBOutlet NSPanel *infoPanel;
     IBOutlet NSTextField *legalTextField;
     IBOutlet NSTextField *versionField;
+    IBOutlet NSTextView *copyrightView;
+    NSMutableDictionary *_optionsDictionary;
 }
 
 + (NSSystemInfoPanel *) standardAboutPanel;

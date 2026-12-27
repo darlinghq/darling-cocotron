@@ -304,6 +304,17 @@ if (DARLING_PPC)
 	set(cf_ppc_mirror_dir "${CMAKE_BINARY_DIR}/src/external/corefoundation/ppc-mirror")
 	set(fnd_ppc_mirror "${CMAKE_BINARY_DIR}/src/external/foundation/ppc-mirror/foundation")
 	set(o2_ppc_mirror "${CMAKE_BINARY_DIR}/src/external/cocotron/Onyx2D/ppc-mirror/onyx2d")
+	# Onyx2D's FreeType font header includes fontconfig's, which is found after the SDK's headers, as for CoreText
+	find_package(PkgConfig REQUIRED)
+	pkg_check_modules(PC_FONTCONFIG fontconfig)
+	set(fontconfig_ppc_include_options "")
+	foreach (dir IN LISTS PC_FONTCONFIG_INCLUDE_DIRS)
+		list(APPEND fontconfig_ppc_include_options -idirafter "${dir}")
+	endforeach ()
+	find_path(fontconfig_ppc_header_dir fontconfig/fontconfig.h)
+	if (fontconfig_ppc_header_dir)
+		list(APPEND fontconfig_ppc_include_options -idirafter "${fontconfig_ppc_header_dir}")
+	endif ()
 	set(coregraphics_ppc_sources "")
 	foreach (source IN LISTS CoreGraphics_sources)
 		# Display streams (Mac OS X 10.8) and IOSurface contexts (10.6) did not exist on PPC Macs. The OpenGL surface needs
@@ -345,6 +356,7 @@ if (DARLING_PPC)
 		COMPILE_OPTIONS
 			-x objective-c -fnext-runtime -fobjc-exceptions -fconstant-cfstrings -UHAVE_PIPEWIRE
 			-include math.h -include stdlib.h -include CoreFoundation/CoreFoundation.h -include Foundation/Foundation.h
+			${fontconfig_ppc_include_options}
 		OUTPUT_NAME CoreGraphics
 		INSTALL_NAME /System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics
 		COMPATIBILITY_VERSION 64.0.0
@@ -370,6 +382,7 @@ if (DARLING_PPC)
 		COMPILE_OPTIONS
 			-x objective-c -fnext-runtime -fobjc-exceptions -fconstant-cfstrings
 			-include math.h -include stdlib.h -include CoreFoundation/CoreFoundation.h -include Foundation/Foundation.h
+			${fontconfig_ppc_include_options}
 		OUTPUT_NAME X11
 		INSTALL_NAME /System/Library/Frameworks/CoreGraphics.framework/Versions/A/Resources/Backends/X11.backend/Contents/MacOS/X11
 		LIBRARIES system CoreFoundation objc Foundation CoreGraphics X11 Xext Xi XRandR Xcursor fontconfig xkbfile

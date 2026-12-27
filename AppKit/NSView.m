@@ -86,6 +86,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #include <mach-o/dyld_priv.h>
 #import "NSGestureRecognizer-Private.h"
 #import "DarlingLayout.h"
+#import "DarlingLayoutItem.h"
 #import "NSGraphics-Private.h"
 #import <AppKit/NSPrivateConstants.h>
 
@@ -125,13 +126,19 @@ static CGFloat backingScaleFactor(NSView *view);
 - (void) _removeAreaWithTag: (NSInteger) tag;
 - (void) _addLayerToSuperlayer;
 - (void) _synchronizeSublayerOrder;
+- (BOOL) _hasLayerBackedSubviewAfter: (NSView *) subview;
 - (void) _updateLayerVisibility;
 - (void) _removeLayerFromSuperlayer;
 - (void) _createLayersInTreeIfNeeded;
 - (void) _removeLayerBackedViewsFromTree;
 - (void) _layerBackSubviewsOverLayerBackedSiblings;
 - (void) _didChangeHiddenStateOfSubview: (NSView *) subview;
+- (void) _installSafeAreaGuide: (NSLayoutGuide *) guide;
+- (BOOL) _updateSafeAreaConstants;
+- (void) _updateSafeAreaConstantsBelow;
 @end
+
+static void invalidateTransform(NSView *self);
 
 @implementation _NSDisplayLinkTarget
 - (instancetype)initWithOwner:(id)owner target:(id)target selector:(SEL)selector {
@@ -514,6 +521,14 @@ typedef struct __VFlags {
         }
         if (archivedConstraints != nil)
             [coder encodeObject: archivedConstraints forKey: @"NSViewConstraints"];
+        // The window adds its content layout guide again by itself.
+        NSMutableArray *archivedGuides = [NSMutableArray array];
+        for (NSLayoutGuide *guide in [self layoutGuides]) {
+            if (![[guide identifier] isEqual: @"NSWindowContentLayoutGuide"])
+                [archivedGuides addObject: guide];
+        }
+        if ([archivedGuides count] != 0)
+            [coder encodeObject: archivedGuides forKey: @"NSViewLayoutGuides"];
         NSSize hugging = NSMakeSize([self contentHuggingPriorityForOrientation: NSLayoutConstraintOrientationHorizontal],
                                     [self contentHuggingPriorityForOrientation: NSLayoutConstraintOrientationVertical]);
         if (hugging.width != [self _defaultContentHuggingPriorityForOrientation: NSLayoutConstraintOrientationHorizontal] ||
@@ -555,8 +570,15 @@ typedef struct __VFlags {
     // The layout guides a nib archives under a view (NSViewLayoutGuides, as macOS 26.1 archives them) belong to it.
     // A guide left without an owning view still takes part in the constraints that name it, and the layout raises.
     // Test: tests/appkit-nib-view-layout-guides.m
-    for (NSLayoutGuide *guide in [coder decodeObjectForKey: @"NSViewLayoutGuides"])
-        [self addLayoutGuide: guide];
+    // macOS 26.7.3 adopts an archived guide with this identifier as the safe area guide (and raises for an unlocked one,
+    // which is adopted here). The archive stores none of its constraints. Test: tests/appkit-nib-safe-area-guide.m
+    for (NSLayoutGuide *guide in [coder decodeObjectForKey: @"NSViewLayoutGuides"]) {
+        if (NS_EXTRA(NSView, self)->_safeAreaGuide == nil &&
+            [[guide identifier] isEqual: @"NSViewSafeAreaLayoutGuide"])
+            [self _installSafeAreaGuide: guide];
+        else
+            [self addLayoutGuide: guide];
+    }
 
     // The items of the constraints are this view and its subviews, which are decoded by now, and the
     // views a stack view detached while it was decoded. A detached view is not in the view hierarchy,
@@ -602,8 +624,13 @@ typedef struct __VFlags {
     }
 }
 
+// The view a constraint item is, or belongs to.
+static id viewOfLayoutItem(id item) {
+    return [item isKindOfClass: [NSLayoutGuide class]] ? [(NSLayoutGuide *) item owningView] : item;
+}
+
 - (BOOL) _isDetachedLayoutItem: (id) item {
-    NSView *view = [item isKindOfClass: [NSLayoutGuide class]] ? [(NSLayoutGuide *) item owningView] : item;
+    NSView *view = viewOfLayoutItem(item);
 
     if (![view isKindOfClass: [NSView class]])
         return NO;
@@ -685,6 +712,8 @@ typedef struct __VFlags {
 
         _window = [keyed decodeObjectForKey: @"NSWindow"];
         _superview = [keyed decodeObjectForKey: @"NSSuperview"];
+        // -_setSuperview: will not see a change, and a safe area guide may have cached transforms of a partial chain.
+        invalidateTransform(self);
         [self setNextKeyView: [keyed decodeObjectForKey: @"NSNextKeyView"]];
 
         if ([keyed containsValueForKey: @"NSViewShadow"])
@@ -935,6 +964,10 @@ typedef struct __VFlags {
     [NS_EXTRA(NSView, self)->_constraints makeObjectsPerformSelector: @selector(_detachFromOwner:) withObject: self];
     [NS_EXTRA(NSView, self)->_constraints release];
     [NS_EXTRA(NSView, self)->_pendingDecodedConstraints release];
+    // The application may keep the guide longer than the view.
+    [NS_EXTRA(NSView, self)->_safeAreaGuide setOwningView: nil];
+    [NS_EXTRA(NSView, self)->_safeAreaGuide release];
+    [NS_EXTRA(NSView, self)->_safeAreaConstraints release];
 
     if (NS_EXTRA(NSView, self)->_invalidRects != NULL)
         NSZoneFree(NULL, NS_EXTRA(NSView, self)->_invalidRects);
@@ -964,6 +997,11 @@ typedef struct __VFlags {
 
     NS_EXTRA_FREE(NSView, self);
     [super dealloc];
+}
+
+static void noteSafeAreaGuideInSubtree(NSView *view) {
+    for (; view != nil && !NS_EXTRA(NSView, view)->_hasSafeAreaGuideInSubtree; view = [view superview])
+        NS_EXTRA(NSView, view)->_hasSafeAreaGuideInSubtree = YES;
 }
 
 static void invalidateTransform(NSView *self) {
@@ -1565,6 +1603,21 @@ static BOOL anySubviewShowsFocusRing(NSView *view) {
     return NO;
 }
 
+// Takes a port in a view's coordinates to those of its subview, with the steps of concatViewTransform: frame origin,
+// flip, the scale of bounds whose size differs from the frame's, bounds origin.
+static void concatChildTransform(CGContextRef port, NSView *child, NSView *view) {
+    NSRect frame = [child frame], bounds = [child bounds];
+
+    CGContextTranslateCTM(port, frame.origin.x, frame.origin.y);
+    if ([child isFlipped] != [view isFlipped]) {
+        CGContextTranslateCTM(port, 0, frame.size.height);
+        CGContextScaleCTM(port, 1, -1);
+    }
+    CGContextScaleCTM(port, NSWidth(bounds) == 0 ? 1 : NSWidth(frame) / NSWidth(bounds),
+                      NSHeight(bounds) == 0 ? 1 : NSHeight(frame) / NSHeight(bounds));
+    CGContextTranslateCTM(port, -bounds.origin.x, -bounds.origin.y);
+}
+
 // Draws the focus rings of the subviews that have one, outside the shape of their mask. A ring reaches outside the
 // view that owns it, so it is drawn by the superview, over the subviews, in its coordinates and clip; the port's
 // clip is the rectangle being drawn, so a ring is painted again only together with the pixels under it.
@@ -1573,18 +1626,12 @@ static void drawSubviewFocusRings(NSView *view, CGContextRef port) {
         if (!viewShowsFocusRing(child))
             continue;
 
-        NSRect frame = [child frame];
         NSGraphicsContext *context = [NSGraphicsContext graphicsContextWithGraphicsPort: port flipped: [child isFlipped]];
 
         [NSGraphicsContext saveGraphicsState];
         [NSGraphicsContext setCurrentContext: context];
         CGContextSaveGState(port);
-        CGContextTranslateCTM(port, frame.origin.x, frame.origin.y);
-        if ([child isFlipped] != [view isFlipped]) {
-            CGContextTranslateCTM(port, 0, frame.size.height);
-            CGContextScaleCTM(port, 1, -1);
-        }
-        CGContextTranslateCTM(port, -[child bounds].origin.x, -[child bounds].origin.y);
+        concatChildTransform(port, child, view);
         [context _setFocusRingPlacement: (NSInteger) NSFocusRingOnly + 1 outerOnly: YES];
         NSBezierPath *shape = [child _focusRingShape];
 
@@ -1623,15 +1670,8 @@ static void drawViewTreeInContext(NSView *view, CGContextRef port, NSRect rect) 
         if (NSIsEmptyRect(childRect))
             continue;
 
-        NSRect frame = [child frame];
-
         CGContextSaveGState(port);
-        CGContextTranslateCTM(port, frame.origin.x, frame.origin.y);
-        if ([child isFlipped] != [view isFlipped]) {
-            CGContextTranslateCTM(port, 0, frame.size.height);
-            CGContextScaleCTM(port, 1, -1);
-        }
-        CGContextTranslateCTM(port, -[child bounds].origin.x, -[child bounds].origin.y);
+        concatChildTransform(port, child, view);
         drawViewTreeInContext(child, port, childRect);
         CGContextRestoreGState(port);
     }
@@ -1659,6 +1699,10 @@ static void drawViewTreeInContext(NSView *view, CGContextRef port, NSRect rect) 
 
     if (port == NULL)
         return;
+
+    // The views may not have been laid out yet, e.g. right after their window was ordered in; macOS 26.7.3 lays
+    // them out before drawing into the bitmap.
+    [self layoutSubtreeIfNeeded];
 
     CGFloat scaleX = (CGFloat) [imageRep pixelsWide] / NSWidth(rect);
     CGFloat scaleY = (CGFloat) [imageRep pixelsHigh] / NSHeight(rect);
@@ -2343,6 +2387,9 @@ static void postFrameChange(NSView *self) {
         _bounds = bounds;
         invalidateTransform(self);
         configureLayerGeometry(self);
+        // A scroll dirties no layout unless it changes what a guide below inherits: changed constants do that.
+        if (NS_EXTRA(NSView, self)->_hasSafeAreaGuideInSubtree)
+            [self _updateSafeAreaConstantsBelow];
         // The native windows of the root layers below this view are placed in window coordinates, so
         // they move with its contents when it scrolls.
         // Test: tests/appkit-clipview-scroll-moves-layer-backed-document.m
@@ -2416,6 +2463,7 @@ static int setWindowDepth;
 
         [_window _forgetPendingCursorRectsForView: self];
         _window = window;
+        [NS_EXTRA(NSView, self)->_viewController _updatePreferredSizeConstraints];
 
         if (NS_EXTRA(NSView, self)->_layerContext && _window == nil) {
             [self _removeLayerFromSuperlayer];
@@ -2449,6 +2497,9 @@ static int setWindowDepth;
 }
 
 - (void) _setSuperview: superview {
+    // Before the return: a decoded view already has its superview here.
+    if (NS_EXTRA(NSView, self)->_hasSafeAreaGuideInSubtree)
+        noteSafeAreaGuideInSubtree(superview);
     if (_superview == superview)
         return;
     // The window the view leaves and the one it joins both change.
@@ -3021,7 +3072,7 @@ static char inputContextKey;
 
     for (NSView *ancestor = _superview; ancestor != nil; ancestor = [ancestor superview]) {
         for (NSLayoutConstraint *constraint in [ancestor constraints]) {
-            NSView *first = [constraint firstItem], *second = [constraint secondItem];
+            NSView *first = viewOfLayoutItem([constraint firstItem]), *second = viewOfLayoutItem([constraint secondItem]);
             if (([first isKindOfClass:[NSView class]] && [first isDescendantOf:self]) ||
                 ([second isKindOfClass:[NSView class]] && [second isDescendantOf:self]))
                 [constraint setActive:NO];
@@ -3459,11 +3510,28 @@ static CGFloat alignmentOriginInset(NSView *view, NSEdgeInsets insets) {
             [superlayer addSublayer: _layer];
             // where the layer goes depends on the superview it now has
             configureLayerGeometry(self);
+            // A view that gets its layer after a later sibling did is not the last one in the subviews
+            if ([_superview _hasLayerBackedSubviewAfter: self])
+                [_superview _synchronizeSublayerOrder];
         }
     } else {
         [self _createLayerContextIfNeeded];
         configureLayerGeometry(self);
     }
+}
+
+- (BOOL) _hasLayerBackedSubviewAfter: (NSView *) subview {
+    if (_layer == nil)
+        return NO;
+    BOOL sawLater = NO;
+    for (NSView *last in [_subviews reverseObjectEnumerator]) {
+        if (last == subview)
+            return sawLater;
+        CALayer *sublayer = [last layer];
+        if (sublayer != nil && [sublayer superlayer] == _layer)
+            sawLater = YES;
+    }
+    return NO;
 }
 
 // The sublayers that belong to the subviews are kept in the order of the
@@ -3956,13 +4024,14 @@ static NSView *displayRootView(NSView *view) {
 }
 
 // The ring is drawn by the superview, around the mask, so the area to redraw is the rectangle in the superview
-// widened by the reach of the ring.
+// widened by the reach of the ring. The ring of bounds scaled up reaches as much farther.
 - (void) setKeyboardFocusRingNeedsDisplayInRect: (NSRect) rect {
     NSView *superview = [self superview];
 
     if (superview == nil)
         return;
-    [superview setNeedsDisplayInRect: NSInsetRect([self convertRect: rect toView: superview], -4, -4)];
+    [superview setNeedsDisplayInRect: NSUnionRect(NSInsetRect([self convertRect: rect toView: superview], -4, -4),
+                                                 [self convertRect: NSInsetRect(rect, -4, -4) toView: superview])];
 }
 
 - (NSBezierPath *) _focusRingShape {
@@ -5215,17 +5284,31 @@ static NSRect scaleRect(NSRect rect, CGFloat scale) {
                       rect.size.width * scale, rect.size.height * scale);
 }
 
+// QUIRK: the backing store's y axis always points up, so between a flipped view
+// and its backing y changes sign, both ways, and a view returns every converted
+// rectangle (hence also size) with a non-negative width and height, which
+// NSWindow does not. Not documented; observed on macOS 10.14.4 and 26.7.3.
+// Test: appkit_view_backing_flipped
+NSRect _NSViewBackingRect(NSView *view, NSRect rect) {
+    rect.origin.x = MIN(rect.origin.x, rect.origin.x + rect.size.width);
+    rect.origin.y = MIN(rect.origin.y, rect.origin.y + rect.size.height);
+    rect.size.width = fabs(rect.size.width);
+    rect.size.height = fabs(rect.size.height);
+    if ([view isFlipped]) rect.origin.y = -(rect.origin.y + rect.size.height);
+    return rect;
+}
+
 static CGFloat backingScaleFactor(NSView *view) {
     NSWindow *window = [view window];
     return window != nil ? [window backingScaleFactor] : 1.0;
 }
 
 - (NSRect) convertRectToBacking: (NSRect) rect {
-    return scaleRect(rect, backingScaleFactor(self));
+    return _NSViewBackingRect(self, scaleRect(rect, backingScaleFactor(self)));
 }
 
 - (NSRect) convertRectFromBacking: (NSRect) rect {
-    return scaleRect(rect, 1.0 / backingScaleFactor(self));
+    return _NSViewBackingRect(self, scaleRect(rect, 1.0 / backingScaleFactor(self)));
 }
 
 - (NSPoint) convertPointToBacking: (NSPoint) point {
@@ -5447,6 +5530,7 @@ static CGFloat backingScaleFactor(NSView *view) {
     [constraint _attachToOwner: self];
     [self setNeedsUpdateConstraints: YES];
     [self _noteItemsOfConstraint: constraint];
+    [self _subtreeConstraintsDidChange];
 }
 
 - (void) addConstraints: (NSArray *) constraints {
@@ -5463,11 +5547,19 @@ static CGFloat backingScaleFactor(NSView *view) {
     [constraint _detachFromOwner: self];
     [self setNeedsUpdateConstraints: YES];
     [self _noteItemsOfConstraint: constraint];
+    [self _subtreeConstraintsDidChange];
 }
 
 // Sent by an installed constraint whose constant or priority changed.
 - (void) _layoutConstraintDidChange: (NSLayoutConstraint *) constraint {
     layoutInputsChanged(self);
+    [self _subtreeConstraintsDidChange];
+}
+
+// Sent up the superviews when a constraint held by a view is added, removed or changed, for a view that sizes itself
+// by what is in it (a split view accessory).
+- (void) _subtreeConstraintsDidChange {
+    [[self superview] _subtreeConstraintsDidChange];
 }
 
 - (void) removeConstraints: (NSArray *) constraints {
@@ -5516,6 +5608,10 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
 
 - (void) removeLayoutGuide: (NSLayoutGuide *) guide {
     if (guide == nil) return;
+    // QUIRK: macOS 26.7.3 raises and keeps the guide. Test: tests/appkit-view-safe-area-layout-guide.m
+    if (guide == NS_EXTRA(NSView, self)->_safeAreaGuide)
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"The safe area layout guide of %@ cannot be removed", self];
     NSMutableArray *guides = installedViewLayoutGuides(self, NO);
     if ([guides containsObject: guide]) {
         [guides removeObject: guide];
@@ -5672,7 +5768,12 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
 }
 
 - (void) setAdditionalSafeAreaInsets: (NSEdgeInsets) insets {
+    NSEdgeInsets old = [self additionalSafeAreaInsets];
+    if (old.top == insets.top && old.left == insets.left && old.bottom == insets.bottom && old.right == insets.right)
+        return;
     NS_EXTRA(NSView, self)->_additionalSafeAreaInsets = insets;
+    // The next pass refreshes the constants of the guides here and below.
+    layoutInputsChanged(self);
 }
 
 // The part of this view that the superview's safe area leaves out, as insets from the visual edges of the view.
@@ -5726,7 +5827,86 @@ static CGFloat inheritedSafeAreaInset(CGFloat parentInset, CGFloat distanceInsid
         rect.origin.y += insets.bottom;
     }
     rect.size.height -= insets.top + insets.bottom;
+    // Insets wider than the view leave nothing, halfway between the crossed edges (macOS 26.7.3).
+    if (rect.size.width < 0) {
+        rect.origin.x += rect.size.width / 2;
+        rect.size.width = 0;
+    }
+    if (rect.size.height < 0) {
+        rect.origin.y += rect.size.height / 2;
+        rect.size.height = 0;
+    }
     return rect;
+}
+
+- (BOOL) _isSafeAreaGuide: (NSLayoutGuide *) guide {
+    return guide == NS_EXTRA(NSView, self)->_safeAreaGuide;
+}
+
+- (void) _installSafeAreaGuide: (NSLayoutGuide *) guide {
+    NS_EXTRA(NSView, self)->_safeAreaGuide = [guide retain];
+    [self addLayoutGuide: guide];
+    noteSafeAreaGuideInSubtree(self);
+    if (DarlingLayoutCanConstrain(guide, self)) {
+        NSEdgeInsets insets = [self safeAreaInsets];
+        NS_EXTRA(NSView, self)->_safeAreaConstraints = [[NSArray alloc] initWithObjects:
+            [[guide leftAnchor] constraintEqualToAnchor: [self leftAnchor] constant: insets.left],
+            [[guide topAnchor] constraintEqualToAnchor: [self topAnchor] constant: insets.top],
+            [[self rightAnchor] constraintEqualToAnchor: [guide rightAnchor] constant: insets.right],
+            [[self bottomAnchor] constraintEqualToAnchor: [guide bottomAnchor] constant: insets.bottom],
+            nil];
+        [NSLayoutConstraint activateConstraints: NS_EXTRA(NSView, self)->_safeAreaConstraints];
+    }
+}
+
+- (NSLayoutGuide *) safeAreaLayoutGuide {
+    NSLayoutGuide *guide = NS_EXTRA(NSView, self)->_safeAreaGuide;
+    if (guide == nil) {
+        guide = [[[NSLayoutGuide alloc] init] autorelease];
+        [guide setIdentifier: @"NSViewSafeAreaLayoutGuide"];
+        [self _installSafeAreaGuide: guide];
+    }
+    // Without constraints no layout places the guide; its frame is relative to the view's origin.
+    if (NS_EXTRA(NSView, self)->_safeAreaConstraints == nil) {
+        // As the constraints do: inside the alignment rect, and negative when the insets are wider than it.
+        NSEdgeInsets align = [self alignmentRectInsets], safe = [self safeAreaInsets];
+        NSSize size = [self bounds].size;
+        [(id <DarlingLayoutGuideItem>) guide _layoutSetFrame: NSMakeRect(align.left + safe.left,
+                [self isFlipped] ? align.top + safe.top : align.bottom + safe.bottom,
+                size.width - align.left - align.right - safe.left - safe.right,
+                size.height - align.top - align.bottom - safe.top - safe.bottom)];
+    }
+    return guide;
+}
+
+// Inherited insets follow superview geometry, so no view is told when its own change; the callers compare.
+- (BOOL) _updateSafeAreaConstants {
+    BOOL changed = NO;
+    NSArray *constraints = NS_EXTRA(NSView, self)->_safeAreaConstraints;
+    if (constraints != nil) {
+        NSEdgeInsets insets = [self safeAreaInsets];
+        CGFloat constants[] = {insets.left, insets.top, insets.right, insets.bottom};
+        for (NSUInteger i = 0; i < 4; i++) {
+            NSLayoutConstraint *constraint = [constraints objectAtIndex: i];
+            if ([constraint constant] != constants[i]) {
+                [constraint setConstant: constants[i]];
+                changed = YES;
+            }
+        }
+    }
+    return changed;
+}
+
+// Visits only the branches that have held a guide.
+- (void) _updateSafeAreaConstantsBelow {
+    NSArray *children = [_subviews copy];
+    for (NSView *child in children) {
+        if (NS_EXTRA(NSView, child)->_hasSafeAreaGuideInSubtree) {
+            [child _updateSafeAreaConstants];
+            [child _updateSafeAreaConstantsBelow];
+        }
+    }
+    [children release];
 }
 
 @end
@@ -5805,6 +5985,8 @@ static CGFloat inheritedSafeAreaInset(CGFloat parentInset, CGFloat distanceInsid
             updatingViews = entry.outer;
         }
     }
+    // Here, so that fitting and the window fit read current constants too.
+    [self _updateSafeAreaConstants];
 }
 
 - (void) layout {
@@ -5839,7 +6021,8 @@ static CGFloat inheritedSafeAreaInset(CGFloat parentInset, CGFloat distanceInsid
 // the update before that pass ran with this size, so it would only start the pass again (a host whose -layout
 // invalidates its intrinsic size and whose -updateConstraints asks for a layout is one such loop).
 - (BOOL) _subtreeNeedsUpdateConstraintsAfterPassAt: (uint64_t) passStart inPassOver: (NSView *) root {
-    BOOL needs = NO;
+    // The pass may have moved views, which changes what they inherit.
+    BOOL needs = [self _updateSafeAreaConstants];
     // The check below calls into the application, which may change the subviews.
     NSArray *children = [_subviews copy];
     @try {

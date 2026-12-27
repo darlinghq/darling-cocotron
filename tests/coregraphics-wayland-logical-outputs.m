@@ -89,9 +89,10 @@ static void synthetic(void) {
     logical(d,b,0,50,100);logical(d,b,2,0,0);
     outputCheck(rectAt(d,1,-250,100,300,700)&&[[[[screensOf(d) objectAtIndex:1] currentModeDictionary] objectForKey:@"PixelWidth"] intValue]==900,
                 "v2 logical done does not publish pending core mode");
-    outputCheck([[screensOf(d) objectAtIndex:0] backingScale]==1 && [[screensOf(d) objectAtIndex:1] backingScale]==1,"legacy logical done preserves both committed backing scales");
+    // The scale is at least the ratio of the mode's width to the logical width: ceil(1200/800) and ceil(900/300).
+    outputCheck([[screensOf(d) objectAtIndex:0] backingScale]==2 && [[screensOf(d) objectAtIndex:1] backingScale]==3,"legacy logical done preserves both committed backing scales");
     event(d,b,2,0,0,0,0);
-    outputCheck([[screensOf(d) objectAtIndex:0] backingScale]==1 && [[screensOf(d) objectAtIndex:1] backingScale]==2,"core done publishes second output backing scale independently");
+    outputCheck([[screensOf(d) objectAtIndex:0] backingScale]==2 && [[screensOf(d) objectAtIndex:1] backingScale]==4,"core done publishes second output backing scale independently");
     logical(d,b,0,200,100);event(d,b,2,0,0,0,0);[d invalidateScreens];
     outputCheck(rectAt(d,1,-250,100,300,700),"core done does not publish pending v2 logical state");
     logical(d,b,2,0,0);outputCheck(rectAt(d,1,-100,100,300,700),"v2 logical done publishes its independent batch");

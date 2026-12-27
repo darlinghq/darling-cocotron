@@ -17,6 +17,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <AppKit/NSColor.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSWorkspace.h>
 #import <AppKit/NSWorkspace+Private.h>
@@ -129,6 +130,28 @@ static void sharedWorkspaceInit(void) {
     // one workspace for the process, whichever thread asks first
     pthread_once(&sharedWorkspaceOnce, sharedWorkspaceInit);
     return sharedWorkspaceInstance;
+}
+
+// The Finder's labels, at the index of their label number: no label, then gray, green, purple, blue, yellow, red and
+// orange (the names and colors of macOS 26.7.3, black-box observation).
+- (NSArray<NSString *> *) fileLabels {
+    return [NSArray arrayWithObjects: @"None", @"Gray", @"Green", @"Purple", @"Blue", @"Yellow", @"Red", @"Orange", nil];
+}
+
+- (NSArray<NSColor *> *) fileLabelColors {
+    static const CGFloat components[8][3] = {
+        {0, 0, 0},                      {0.65626, 0.65626, 0.65626},  {0.699229, 0.83595, 0.265629},
+        {0.746105, 0.546883, 0.843763}, {0.339849, 0.628916, 0.996109}, {0.933608, 0.851575, 0.265629},
+        {0.980484, 0.382818, 0.347662}, {0.960952, 0.660166, 0.25391},
+    };
+    NSMutableArray *colors = [NSMutableArray arrayWithCapacity: 8];
+
+    for (int i = 0; i < 8; i++)
+        [colors addObject: [NSColor colorWithCalibratedRed: components[i][0]
+                                                     green: components[i][1]
+                                                      blue: components[i][2]
+                                                     alpha: 1.0]];
+    return colors;
 }
 
 // The front application and the menu bar owning application, as last seen by this process, and
@@ -262,28 +285,32 @@ static pthread_once_t frontProcessWatchOnce = PTHREAD_ONCE_INIT;
     return _notificationCenter;
 }
 
-// Increase Contrast is the increaseContrast preference of com.apple.universalaccess. Nothing else of the
-// accessibility display options is bridged yet, so those report the standard, unmodified display mode.
+// Increase Contrast is the increaseContrast preference of com.apple.universalaccess. The other unbridged
+// accessibility display options report the standard, unmodified display mode (see showToolbarButtonShapes below).
 // QUIRK: reading the preference is what +accessibilityDisplayShouldIncreaseContrast does here; macOS asks its
 // accessibility server, which this preference drives.
 // Evidence: black-box reads on macOS 10.14.4 and 26.7.3 (tier 2): writing increaseContrast in
 // com.apple.universalaccess and starting a new process flips the property, and removing the key flips it back.
 // Test: tests/appkit-appearance-theme.m
-BOOL NSAccessibilityDisplayShouldIncreaseContrast(void) {
-    CFPropertyListRef value = CFPreferencesCopyAppValue(CFSTR("increaseContrast"), CFSTR("com.apple.universalaccess"));
+static BOOL NSUniversalAccessFlag(CFStringRef key) {
+    CFPropertyListRef value = CFPreferencesCopyAppValue(key, CFSTR("com.apple.universalaccess"));
     BOOL result = NO;
 
     if (value != NULL) {
         if (CFGetTypeID(value) == CFBooleanGetTypeID())
             result = CFBooleanGetValue(value) ? YES : NO;
         else if (CFGetTypeID(value) == CFNumberGetTypeID()) {
-            int n = 0;
-            CFNumberGetValue(value, kCFNumberIntType, &n);
-            result = n != 0;
+            double n = 0.0;
+            if (CFNumberGetValue(value, kCFNumberDoubleType, &n))
+                result = (n != 0.0) && (n == n);
         }
         CFRelease(value);
     }
     return result;
+}
+
+BOOL NSAccessibilityDisplayShouldIncreaseContrast(void) {
+    return NSUniversalAccessFlag(CFSTR("increaseContrast"));
 }
 - (BOOL) accessibilityDisplayShouldDifferentiateWithoutColor { return NO; }
 - (BOOL) accessibilityDisplayShouldIncreaseContrast {
@@ -294,6 +321,12 @@ BOOL NSAccessibilityDisplayShouldIncreaseContrast(void) {
 - (BOOL) accessibilityDisplayShouldReduceMotion { return NO; }
 // Not in the public NSWorkspace documentation (GUESS: NO, the unmodified display mode, like its siblings); Mac Catalyst clients ask for it.
 - (BOOL) accessibilityDisplayShouldUseGrayscale { return NO; }
+// GUESS: the preference key. The property is documented in Apple's public developer documentation,
+// so the key name is by analogy with increaseContrast; absent or unset reads NO, the unmodified display mode.
+// Test: tests/appkit-workspace-toolbar-shapes.m
+- (BOOL) accessibilityDisplayShouldShowToolbarButtonShapes {
+    return NSUniversalAccessFlag(CFSTR("showToolbarButtonShapes"));
+}
 
 // No assistive-technology client exists on this platform, so VoiceOver and Switch Control are never running.
 - (BOOL) isVoiceOverEnabled { return NO; }

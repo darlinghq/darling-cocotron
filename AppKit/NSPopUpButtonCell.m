@@ -28,6 +28,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSPopUpWindow.h>
 #import <AppKit/NSRaise.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import <Foundation/NSNotification.h>
 #import <objc/runtime.h>
 
 NSNotificationName NSPopUpButtonCellWillPopUpNotification =
@@ -52,8 +53,72 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
     return [self initTextCell: string pullsDown: NO];
 }
 
+// Writes the keys -initWithCoder: reads; as on macOS, a flag that is off and the first edge are left out.
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    [super encodeWithCoder: coder];
+
+    [coder encodeObject: _menu forKey: @"NSMenu"];
+    [coder encodeObject: [self selectedItem] forKey: @"NSMenuItem"];
+    [coder encodeInt: (int) _selectedIndex forKey: @"NSSelectedIndex"];
+    [coder encodeInt: (int) NS_EXTRA(NSPopUpButtonCell, self)->_arrowPosition forKey: @"NSArrowPosition"];
+    if (NS_EXTRA(NSPopUpButtonCell, self)->_preferredEdge != 0)
+        [coder encodeInt: (int) NS_EXTRA(NSPopUpButtonCell, self)->_preferredEdge forKey: @"NSPreferredEdge"];
+    if (NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown)
+        [coder encodeBool: YES forKey: @"NSPullDown"];
+    if (NS_EXTRA(NSPopUpButtonCell, self)->_usesItemFromMenu)
+        [coder encodeBool: YES forKey: @"NSUsesItemFromMenu"];
+    if (NS_EXTRA(NSPopUpButtonCell, self)->_altersStateOfSelectedItem)
+        [coder encodeBool: YES forKey: @"NSAltersState"];
+}
+
+// An item of a pop-up's menu that has no action of its own, or the pop-up
+// action, is performed by the cell. Items with another action, and items with a
+// submenu, stay as they are. Black-box observation of NSPopUpButtonCell on
+// macOS 26.7.3 (items given with -setMenu:, or added to the menu afterwards).
+// Test: appkit-popup-item-targets.
+- (void) _adoptItem: (NSMenuItem *) item {
+    SEL action = [item action];
+    if (![item hasSubmenu] && (action == NULL || action == @selector(_popUpItemAction:))) {
+        [item setAction: @selector(_popUpItemAction:)];
+        [item setTarget: self];
+    }
+}
+
+// A pop-up without a selection selects its first item when its menu is given one, and keeps its selected item when
+// one is inserted before it; a pull-down has no such selection. Black-box observation of NSPopUpButtonCell on macOS
+// 26.7.3. Test: appkit-popup-selects-added-item.
+- (void) _menuDidAddItem: (NSNotification *) note {
+    NSInteger index = [[[note userInfo] objectForKey: @"NSMenuItemIndex"] integerValue];
+    [self _adoptItem: [_menu itemAtIndex: index]];
+
+    if (NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown)
+        return;
+    if (_selectedIndex < 0) {
+        _selectedIndex = 0;
+        [self _setStateOfItemAtIndex: 0 to: NSControlStateValueOn];
+        [self synchronizeTitleAndSelectedItem];
+    } else if (index <= _selectedIndex && [_menu numberOfItems] > _selectedIndex + 1) {
+        _selectedIndex++;
+    }
+}
+
+// Takes over the items the menu has now and the ones it is given later.
+- (void) _adoptMenu {
+    if (_menu == nil)
+        return;
+    for (NSMenuItem *item in [_menu itemArray])
+        [self _adoptItem: item];
+    [[NSNotificationCenter defaultCenter] addObserver: self
+                                             selector: @selector(_menuDidAddItem:)
+                                                 name: NSMenuDidAddItemNotification
+                                               object: _menu];
+}
+
+- (void) _leaveMenu {
+    if (_menu != nil)
+        [[NSNotificationCenter defaultCenter] removeObserver: self
+                                                        name: NSMenuDidAddItemNotification
+                                                      object: _menu];
 }
 
 - initWithCoder: (NSCoder *) coder {
@@ -61,7 +126,9 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
     if ([coder allowsKeyedCoding]) {
         NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown = [coder decodeBoolForKey: @"NSPullDown"];
         _menu = [[coder decodeObjectForKey: @"NSMenu"] retain];
-        _selectedIndex = [coder decodeIntForKey: @"NSSelectedIndex"];
+        [self _adoptMenu];
+        // The key is left out for index 0, also by a pop-up that has no items and so no selection.
+        _selectedIndex = [_menu numberOfItems] > 0 ? [coder decodeIntForKey: @"NSSelectedIndex"] : -1;
         NS_EXTRA(NSPopUpButtonCell, self)->_arrowPosition = [coder decodeIntForKey: @"NSArrowPosition"];
         NS_EXTRA(NSPopUpButtonCell, self)->_preferredEdge = [coder decodeIntForKey: @"NSPreferredEdge"];
         NS_EXTRA(NSPopUpButtonCell, self)->_usesItemFromMenu = [coder decodeBoolForKey: @"NSUsesItemFromMenu"];
@@ -96,6 +163,7 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
     NS_EXTRA(NSPopUpButtonCell, copy)->_delegate = nil;
     objc_storeWeak(&NS_EXTRA(NSPopUpButtonCell, copy)->_delegate, [self delegate]);
     copy->_menu = [_menu copy];
+    [copy _adoptMenu];
 
     return copy;
 }
@@ -112,6 +180,7 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
     } else {
         _selectedIndex = -1;
     }
+    [self _adoptMenu];
     NS_EXTRA(NSPopUpButtonCell, self)->_arrowPosition = NSPopUpArrowAtCenter;
     NS_EXTRA(NSPopUpButtonCell, self)->_preferredEdge = NSMaxYEdge;
     NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown = pullDown;
@@ -132,6 +201,7 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
 - (void) dealloc {
     if (NS_EXTRA_ALLOCATED(NSPopUpButtonCell, self))
         objc_storeWeak(&NS_EXTRA(NSPopUpButtonCell, self)->_delegate, nil);
+    [self _leaveMenu];
     [_menu release];
     NS_EXTRA_FREE(NSPopUpButtonCell, self);
     [super dealloc];
@@ -301,8 +371,10 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
 
 - (void) setMenu: (NSMenu *) menu {
     menu = [menu retain];
+    [self _leaveMenu];
     [_menu release];
     _menu = menu;
+    [self _adoptMenu];
 
     if ([_menu numberOfItems] > 0)
         _selectedIndex = 0;
@@ -321,7 +393,7 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
 }
 
 - (void) setPreferredEdge: (NSRectEdge) edge {
-    edge = NS_EXTRA(NSPopUpButtonCell, self)->_preferredEdge;
+    NS_EXTRA(NSPopUpButtonCell, self)->_preferredEdge = edge;
 }
 
 // Appends an item for the title without looking for an earlier item of the

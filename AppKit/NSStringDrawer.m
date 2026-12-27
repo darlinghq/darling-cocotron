@@ -65,6 +65,26 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
 - (void) drawAtPoint: (NSPoint) point;
 @end
 
+// The layout manager that strings are measured and drawn with as a whole. Its lines of the system font are a little
+// taller than the lines of a text view at some sizes; see -[NSFont _systemStringLineHeight].
+@interface NSFont (NSStringDrawerLineHeight)
+- (CGFloat) _systemStringLineHeight;
+@end
+
+__attribute__((visibility("hidden")))
+@interface NSStringDrawerLayoutManager : NSLayoutManager
+@end
+
+@implementation NSStringDrawerLayoutManager
+
+// NSTypesetter and NSLayoutManager ask for the height of a line of a font here.
+- (CGFloat) _lineHeightForFont: (NSFont *) font {
+    CGFloat height = [font _systemStringLineHeight];
+    return height > 0 ? height : [font defaultLineHeightForFont];
+}
+
+@end
+
 @implementation NSStringDrawer
 
 + (NSStringDrawer *) sharedStringDrawer {
@@ -75,7 +95,7 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
     self = [super init];
     if (self != nil) {
         _textStorage = [NSTextStorage new];
-        _layoutManager = [NSLayoutManager new];
+        _layoutManager = [NSStringDrawerLayoutManager new];
         _textContainer = [[NSTextContainer alloc] init];
         [_textContainer setLineFragmentPadding: 0];
 
@@ -309,7 +329,9 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
                    maximumNumberOfLines: maximumNumberOfLines
                           lastLineRange: lastLine
                           hasHiddenText: hasHiddenText
-                          numberOfLines: NULL];
+                          numberOfLines: NULL
+                          firstBaseline: NULL
+                           lastBaseline: NULL];
 }
 
 - (NSSize) sizeOfAttributedString: (NSAttributedString *) astring
@@ -318,6 +340,8 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
                     lastLineRange: (NSRange *) lastLine
                     hasHiddenText: (BOOL *) hasHiddenText
                     numberOfLines: (NSUInteger *) numberOfLines
+                    firstBaseline: (CGFloat *) firstBaseline
+                     lastBaseline: (CGFloat *) lastBaseline
 {
     if (lastLine != NULL)
         *lastLine = NSMakeRange(0, 0);
@@ -325,6 +349,10 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
         *hasHiddenText = NO;
     if (numberOfLines != NULL)
         *numberOfLines = 0;
+    if (firstBaseline != NULL)
+        *firstBaseline = 0;
+    if (lastBaseline != NULL)
+        *lastBaseline = 0;
     if ([astring length] == 0)
         return NSZeroSize;
 
@@ -367,6 +395,11 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
         lineTop = NSMinY(fragment);
         lineLeft = NSMinX(used);
         height = NSMaxY(fragment);
+        CGFloat baseline = [_layoutManager locationForGlyphAtIndex: index].y;
+        if (firstBaseline != NULL && [lines count] == 2)
+            *firstBaseline = baseline;
+        if (lastBaseline != NULL)
+            *lastBaseline = baseline;
         index = NSMaxRange(lineGlyphs);
     }
 
@@ -700,7 +733,7 @@ __attribute__((visibility("hidden"))) NSAttributedString *NSStringDrawerEllipsiz
 
 - (void) _setUpWithMaxSize: (NSSize) size {
     _textStorage = [NSTextStorage new];
-    _layoutManager = [NSLayoutManager new];
+    _layoutManager = [NSStringDrawerLayoutManager new];
     _textContainer = [[NSTextContainer alloc] init];
     [_textContainer setLineFragmentPadding: 0];
 

@@ -36,7 +36,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSAccessibilityProtocols.h>
 
 @class NSDraggingSession, NSDraggingItem;
-@class NSLayoutConstraint, NSViewController;
+@class NSLayoutConstraint, NSLayoutGuide, NSViewController;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -201,6 +201,11 @@ APPKIT_EXPORT NSDefinitionPresentationType const NSDefinitionPresentationTypeDic
         // Set by -_setSemanticContext:.
         NSInteger _semanticContext;
         NSEdgeInsets _additionalSafeAreaInsets;
+        NSLayoutGuide *_safeAreaGuide;
+        // Left, top, right, bottom.
+        NSArray *_safeAreaConstraints;
+        // Set, and never cleared, once this view or a descendant has a safe area guide.
+        BOOL _hasSafeAreaGuideInSubtree;
         // Not retained: the controller whose -view this is, set by its -setView:
         NSViewController *_viewController;
         // Set by -setIgnoreHitTest:, -setFlipped:.
@@ -706,6 +711,7 @@ APPKIT_EXPORT NSDefinitionPresentationType const NSDefinitionPresentationTypeDic
 @property(readonly) NSEdgeInsets safeAreaInsets;
 @property NSEdgeInsets additionalSafeAreaInsets;
 @property(readonly) NSRect safeAreaRect;
+@property(readonly, strong) NSLayoutGuide *safeAreaLayoutGuide;
 @property BOOL prefersCompactControlSizeMetrics;
 
 @end

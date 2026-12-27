@@ -935,6 +935,7 @@ static char CALayerModelLayerKey;
     [copy setBorderColor: [self borderColor]];
     [copy setBackgroundColor: [self backgroundColor]];
     [copy setMasksToBounds: [self masksToBounds]];
+    NS_EXTRA(CALayer, copy)->_isOwnSurface = NS_EXTRA(CALayer, self)->_isOwnSurface;
     [copy setContents: [self contents]];
     [copy setContentsScale: [self contentsScale]];
     [copy setContentsGravity: [self contentsGravity]];
@@ -1012,6 +1013,7 @@ static char CALayerModelLayerKey;
     [copy setBorderColor: [self borderColor]];
     [copy setBackgroundColor: [self backgroundColor]];
     [copy setMasksToBounds: [self masksToBounds]];
+    NS_EXTRA(CALayer, copy)->_isOwnSurface = NS_EXTRA(CALayer, self)->_isOwnSurface;
     [copy setContents: [self contents]];
     _CALayerApplyAnimations(self, copy,
                             [self convertTime: CACurrentMediaTime() fromLayer: nil]);
@@ -1495,6 +1497,29 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
         return;
     NS_EXTRA(CALayer, self)->_masksToBounds = value;
     [self _startContextTimer];
+}
+
+- (void) _setOwnSurface: (BOOL) value {
+    if (NS_EXTRA(CALayer, self)->_isOwnSurface == value)
+        return;
+    NS_EXTRA(CALayer, self)->_isOwnSurface = value;
+    [self _startContextTimer];
+}
+
+- (BOOL) _clipsContents {
+    return [self masksToBounds] || NS_EXTRA(CALayer, self)->_isOwnSurface;
+}
+
+- (CGFloat) _renderedCornerRadius {
+    // The corners of a sheet's window on macOS 26.7.3, measured from a picture
+    // of the window of our own Mac Catalyst program: a continuous curve that
+    // cuts off as much as a circle of this radius, in screen points.
+    static const CGFloat windowCornerRadius = 27;
+    CGFloat radius = [self cornerRadius];
+
+    if (radius <= 0 && NS_EXTRA(CALayer, self)->_isOwnSurface)
+        return windowCornerRadius;
+    return radius;
 }
 
 - (CALayer *) mask {
@@ -2283,15 +2308,18 @@ static CFTimeInterval layerTimeFromAbsolute(CALayer *layer, CFTimeInterval time)
     [self _setContext: nil];
 }
 
+// macOS 26.7.3 calls -setNeedsDisplayInRect: with CGRectInfinite here and never the other way round (black box).
+// Qt's Metal layer overrides both methods in the same direction, so the reverse never returns.
+// Test: tests/quartzcore-layer-setneedsdisplay-dispatch.m
 - (void) setNeedsDisplay {
+    [self setNeedsDisplayInRect: CGRectInfinite];
+}
+
+- (void) setNeedsDisplayInRect: (CGRect) rect {
     NS_EXTRA(CALayer, self)->_needsDisplay = YES;
     // Get a frame rendered: the context's timer renders, presents, and stops
     // again once no animations are running.
     [self _startContextTimer];
-}
-
-- (void) setNeedsDisplayInRect: (CGRect) rect {
-    [self setNeedsDisplay];
 }
 
 static inline void updateHasAnimationsLocked(CALayer *self) {
@@ -2566,6 +2594,41 @@ static BOOL CALayerSplitKeyPath(NSString *path, NSString **head, NSString **tail
     return CALayerStructKindOfKey(*head) != CALayerStructNone;
 }
 
+// A key path through an array property goes to the first element with the name that comes next, as in
+// sublayers.<name>.opacity or emitterCells.<name>.birthRate; plain key-value coding would go to every
+// element. The index is NSNotFound when no element has the name, and rest is nil when the path ends at
+// the element. Returns nil if the path does not lead through an array.
+// QUIRK: an element without a name property ends the search. Observed on macOS 26.7.3.
+// Test: tests/quartzcore-named-key-paths.m.
+static NSArray *CALayerSplitNamedElementPath(CALayer *layer, NSString *path, NSUInteger *index, NSString **rest) {
+    NSRange dot = [path rangeOfString: @"."];
+
+    if (dot.location == NSNotFound)
+        return nil;
+    NSArray *array = [layer valueForKey: [path substringToIndex: dot.location]];
+    if (![array isKindOfClass: [NSArray class]])
+        return nil;
+
+    NSString *name = [path substringFromIndex: dot.location + 1];
+    dot = [name rangeOfString: @"."];
+    *rest = dot.location != NSNotFound ? [name substringFromIndex: dot.location + 1] : nil;
+    if (dot.location != NSNotFound)
+        name = [name substringToIndex: dot.location];
+
+    *index = NSNotFound;
+    NSUInteger i = 0;
+    for (id object in array) {
+        if (![object respondsToSelector: @selector(name)])
+            break;
+        if ([[object name] isEqual: name]) {
+            *index = i;
+            break;
+        }
+        i++;
+    }
+    return array;
+}
+
 // The member of a rect, point or size addressed by the tail, or NULL.
 static CGFloat *CALayerStructMember(CALayerStructKind kind, NSString *tail, CGRect *rect, CGPoint *point, CGSize *size) {
     if (kind == CALayerStructRect) {
@@ -2619,8 +2682,17 @@ BOOL CALayerTransformComponent(NSString *tail, CATransform3D *t, CGFloat *value,
 - valueForKeyPath: (NSString *) path {
     NSString *head, *tail;
 
-    if (!CALayerSplitKeyPath(path, &head, &tail))
-        return [super valueForKeyPath: path];
+    if (!CALayerSplitKeyPath(path, &head, &tail)) {
+        NSUInteger index;
+        NSArray *array = CALayerSplitNamedElementPath(self, path, &index, &tail);
+
+        if (array == nil)
+            return [super valueForKeyPath: path];
+        if (index == NSNotFound)
+            return nil;
+        id element = [array objectAtIndex: index];
+        return tail != nil ? [element valueForKeyPath: tail] : element;
+    }
 
     CALayerStructKind kind = CALayerStructKindOfKey(head);
     CGFloat v;
@@ -2662,7 +2734,19 @@ BOOL CALayerTransformComponent(NSString *tail, CATransform3D *t, CGFloat *value,
     NSString *head, *tail;
 
     if (!CALayerSplitKeyPath(path, &head, &tail)) {
-        [super setValue: value forKeyPath: path];
+        NSUInteger index;
+        NSArray *array = CALayerSplitNamedElementPath(self, path, &index, &tail);
+
+        if (array == nil) {
+            [super setValue: value forKeyPath: path];
+        } else if (index != NSNotFound && tail != nil) {
+            [[array objectAtIndex: index] setValue: value forKeyPath: tail];
+        } else if (index != NSNotFound) {
+            // A path that ends at the element replaces it.
+            NSMutableArray *changed = [NSMutableArray arrayWithArray: array];
+            [changed replaceObjectAtIndex: index withObject: value];
+            [self setValue: changed forKey: [path substringToIndex: [path rangeOfString: @"."].location]];
+        }
         return;
     }
 

@@ -25,6 +25,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #include <limits.h>
 #include <stdint.h>
 #ifdef FREETYPE_PRESENT
+#include <elfcalls.h>
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_STROKER_H
@@ -719,8 +720,8 @@ O2PathRef O2PathCreateCopyByStrokingPath(O2PathRef self,
             outline.n_points = outline.n_contours = 0;
             FT_Stroker_Export(stroker, &outline);
             O2StrokeOutput output = {path, origin, scale, transform, NO};
-            FT_Outline_Funcs functions = {O2StrokeMove, O2StrokeLine,
-                O2StrokeQuad, O2StrokeCubic, 0, 0};
+            FT_Outline_Funcs functions = {ELFCALLS_STRIP(O2StrokeMove), ELFCALLS_STRIP(O2StrokeLine),
+                ELFCALLS_STRIP(O2StrokeQuad), ELFCALLS_STRIP(O2StrokeCubic), 0, 0};
             if (FT_Outline_Decompose(&outline, &functions, &output))
                 return nil;
             if (output.contour)

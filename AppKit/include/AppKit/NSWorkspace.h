@@ -21,7 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/Foundation.h>
 
-@class NSImage, NSView, NSRunningApplication, NSWorkspaceOpenConfiguration, UTType;
+@class NSColor, NSImage, NSView, NSRunningApplication, NSWorkspaceOpenConfiguration, UTType;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -113,6 +113,7 @@ typedef NS_ENUM(NSInteger, NSWorkspaceAuthorizationType) {
 @property(readonly) BOOL accessibilityDisplayShouldReduceTransparency;
 @property(readonly) BOOL accessibilityDisplayShouldInvertColors;
 @property(readonly) BOOL accessibilityDisplayShouldReduceMotion;
+@property(readonly) BOOL accessibilityDisplayShouldShowToolbarButtonShapes;
 @property(readonly, getter=isVoiceOverEnabled) BOOL voiceOverEnabled;
 @property(readonly, getter=isSwitchControlEnabled) BOOL switchControlEnabled;
 
@@ -175,6 +176,10 @@ typedef NS_ENUM(NSInteger, NSWorkspaceAuthorizationType) {
 
 - (BOOL) unmountAndEjectDeviceAtPath: (NSString *) path;
 - (BOOL) unmountAndEjectDeviceAtURL: (NSURL *) url error: (NSError **) error;
+// The names and colors of the Finder's labels, indexed by label number
+@property(readonly, copy) NSArray<NSString *> *fileLabels;
+@property(readonly, copy) NSArray<NSColor *> *fileLabelColors;
+
 #if __BLOCKS__
 - (void) recycleURLs: (NSArray<NSURL *> *) URLs
    completionHandler: (void (^)(NSDictionary<NSURL *, NSURL *> *newURLs, NSError *error)) handler;
@@ -294,6 +299,7 @@ typedef NS_ENUM(NSInteger, NSWorkspaceAuthorizationType) {
                                                      error: (NSError **) error;
 - (NSArray<NSURL *> *) URLsForApplicationsToOpenURL: (NSURL *) url;
 - (NSArray<NSURL *> *) URLsForApplicationsWithBundleIdentifier: (NSString *) bundleIdentifier;
+- (nullable NSURL *) URLForApplicationToOpenContentType: (UTType *) contentType API_AVAILABLE(macos(12.0));
 - (NSImage *) iconForContentType: (UTType *) contentType;
 #if __BLOCKS__
 - (void) setDefaultApplicationAtURL: (NSURL *) applicationURL

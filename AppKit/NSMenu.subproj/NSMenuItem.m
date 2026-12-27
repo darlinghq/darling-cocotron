@@ -99,6 +99,16 @@ NS_EXTRA_SYNTHESIZE_RETAIN(NSMenuItem, badge, _badge, NSMenuItemBadge *, badge, 
         [coder encodeObject: NS_EXTRA(NSMenuItem, self)->_representedObject forKey: @"NSRepObject"];
     if (!NS_EXTRA(NSMenuItem, self)->_enabled)
         [coder encodeBool: YES forKey: @"NSIsDisabled"];
+    if (NS_EXTRA(NSMenuItem, self)->_state != NSControlStateValueOff)
+        [coder encodeInt: (int) NS_EXTRA(NSMenuItem, self)->_state forKey: @"NSState"];
+    if (NS_EXTRA(NSMenuItem, self)->_indentationLevel != 0)
+        [coder encodeInt: (int) NS_EXTRA(NSMenuItem, self)->_indentationLevel forKey: @"NSIndent"];
+    if (NS_EXTRA(NSMenuItem, self)->_hidden)
+        [coder encodeBool: YES forKey: @"NSIsHidden"];
+    if (NS_EXTRA(NSMenuItem, self)->_image != nil)
+        [coder encodeObject: NS_EXTRA(NSMenuItem, self)->_image forKey: @"NSImage"];
+    if ([self isSeparatorItem])
+        [coder encodeBool: YES forKey: @"NSIsSeparator"];
 }
 
 // Sets the defaults of a new item. -initWithCoder: calls this instead of the overridable

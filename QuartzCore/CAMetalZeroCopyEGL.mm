@@ -33,6 +33,7 @@
 #include <atomic>
 #include <cstring>
 #include <dlfcn.h>
+#include <elfcalls.h>
 #include <mutex>
 #include <unistd.h>
 
@@ -124,6 +125,17 @@ static const CAMetalZeroCopyEGL* probeEGL(std::string& why) {
 		why = "EGL advertises the extensions but has no entry points for them (or glEGLImageTargetTexture2DOES)";
 		return nullptr;
 	}
+	// eglGetProcAddress() returns the host's plain addresses, which arm64e has to sign before calling them.
+#define SIGN(entry) entry = reinterpret_cast<decltype(entry)>(ELFCALLS_SIGN(entry))
+	SIGN(egl->createImage);
+	SIGN(egl->destroyImage);
+	SIGN(egl->createSync);
+	SIGN(egl->destroySync);
+	SIGN(egl->waitSync);
+	SIGN(egl->dupNativeFenceFD);
+	SIGN(egl->imageTargetTexture2D);
+	SIGN(queryModifiers);
+#undef SIGN
 
 	// what GL can sample as a GL_TEXTURE_2D, for the drawable's R8G8B8A8 image (DRM_FORMAT_ABGR8888)
 	const int32_t fourcc = static_cast<int32_t>(Indium::DMABufImage::fourccForFormat(VK_FORMAT_R8G8B8A8_UNORM));

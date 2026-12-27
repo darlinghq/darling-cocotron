@@ -24,6 +24,7 @@ static const struct {
     { "decrease.indent", "format-indent-less-symbolic" },
     { "ellipsis.circle.fill", "view-more-horizontal-symbolic" },
     { "forward.frame", "media-skip-forward-symbolic" },
+    { "headphones", "audio-headphones-symbolic" },
     { "house", "go-home-symbolic" },
     { "increase.indent", "format-indent-more-symbolic" },
     { "link.badge.plus", "insert-link-symbolic" },

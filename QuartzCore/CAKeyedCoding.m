@@ -35,6 +35,7 @@
 #import <ImageIO/ImageIO.h>
 #import <Onyx2D/O2Image.h>
 #import <QuartzCore/CAConstraintLayoutManager.h>
+#import <QuartzCore/CAEmitterCell.h>
 #import <QuartzCore/CALayer.h>
 
 void CAArchiveRequireKeyedCoder(NSCoder *coder) {
@@ -158,13 +159,14 @@ static NSString *const transformKeys[16] = {
 }
 @end
 
-// The classes an archived array may hold: layers, constraints, filters and the
+// The classes an archived array may hold: layers, constraints, emitter cells, filters and the
 // plain values of dash patterns.
 static NSSet *elementClasses;
 
 static void makeArrayElementClasses(void) {
     NSMutableSet *set = [NSMutableSet setWithObjects: [NSArray class], [NSMutableArray class],
-            [NSNumber class], [NSString class], [NSNull class], [CALayer class], [CAConstraint class], nil];
+            [NSNumber class], [NSString class], [NSNull class], [CALayer class], [CAConstraint class],
+            [CAEmitterCell class], nil];
     for (NSString *name in [NSArray arrayWithObjects: @"CIFilter", @"CAFilter", nil]) {
         Class filter = NSClassFromString(name);
         if (filter != Nil)
@@ -193,6 +195,27 @@ static NSSet *arrayElementClasses(void) {
 }
 - (void) dealloc {
     [array release];
+    [super dealloc];
+}
+@end
+
+@implementation LKNSDictionaryCodingProxy
++ (BOOL) supportsSecureCoding { return YES; }
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [coder encodeObject: dict forKey: @"dict"];
+}
+- (instancetype) initWithCoder: (NSCoder *) coder {
+    self = [super init];
+    if (self != nil) {
+        NSSet *classes = [NSSet setWithObjects: [NSDictionary class], [NSMutableDictionary class], [NSString class],
+                                                [NSNumber class], [NSValue class], [NSData class], [NSArray class],
+                                                [NSNull class], nil];
+        dict = [[coder decodeObjectOfClasses: classes forKey: @"dict"] retain];
+    }
+    return self;
+}
+- (void) dealloc {
+    [dict release];
     [super dealloc];
 }
 @end

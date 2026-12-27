@@ -182,6 +182,17 @@ static const char NSScrollViewMotionKey;
 + (NSSize) _contentSizeForFrameSize: (NSSize) frameSize horizontalScrollerLength: (CGFloat) horizontalScrollerLength verticalScrollerLength: (CGFloat) verticalScrollerLength borderType: (NSBorderType) borderType;
 @end
 
+@interface NSView (NSScrollViewDisplayPass)
+- (void) _displayIfNeededWithoutViewWillDraw;
+@end
+
+// QUIRK: -_setAllowsContentUnderLegacyScrollers: is private; Preview sends it while its window loads. Only the name is
+// known (from runtime observation). GUESS from the name: with YES, legacy scrollers take no space from the clip view
+// and lie on top of the content. Default NO. Test: tests/appkit-scroll-view-content-under-legacy-scrollers.m
+@interface NSScrollView (NSScrollViewContentUnderScrollers)
+- (void) _setAllowsContentUnderLegacyScrollers: (BOOL) flag;
+@end
+
 // QUIRK: -setAutoforwardsScrollWheelEvents: is sent by Xcode to its scroll views but is in no public header.
 // The name is from runtime observation and the semantics are inferred: whether wheel events the scroll view
 // cannot use are forwarded up the responder chain. It is only stored for the getter; Darling's wheel
@@ -732,13 +743,16 @@ static Class _rulerViewClass = nil;
     result.origin.x = bounds.origin.x;
     result.origin.y = bounds.origin.y;
 
-    result.size.width = bounds.size.width - [self _layoutWidthOfVerticalScroller];
+    // The scrollers keep their places (they use the same widths against each other) while the content goes under them.
+    BOOL under = NS_EXTRA(NSScrollView, self)->_allowsContentUnderLegacyScrollers;
+
+    result.size.width = bounds.size.width - (under ? 0 : [self _layoutWidthOfVerticalScroller]);
     if ([self rulersVisible] && [self hasVerticalRuler]) {
         result.origin.x += [self verticalRulerFrame].size.width;
         result.size.width -= [self verticalRulerFrame].size.width;
     }
 
-    result.size.height = bounds.size.height - [self _layoutWidthOfHorizontalScroller];
+    result.size.height = bounds.size.height - (under ? 0 : [self _layoutWidthOfHorizontalScroller]);
     if ([self rulersVisible] && [self hasHorizontalRuler]) {
         result.origin.y += [self horizontalRulerFrame].size.height;
         result.size.height -= [self horizontalRulerFrame].size.height;
@@ -1117,6 +1131,65 @@ static Class _rulerViewClass = nil;
     [self tile];
 }
 
+// The scrollers have to be later subviews than a clip view that reaches under them, and than the floating
+// subview containers above it.
+- (void) _moveClipViewUnderScrollers {
+    NSArray *subviews = [self subviews];
+    // NSNotFound, of a scroller that is not a subview, is larger than every index.
+    NSUInteger scroller = MIN([subviews indexOfObjectIdenticalTo: _verticalScroller],
+                              [subviews indexOfObjectIdenticalTo: _horizontalScroller]);
+    NSView *horizontal = NS_EXTRA(NSScrollView, self)->_horizontalFloatingContainer;
+    NSView *vertical = NS_EXTRA(NSScrollView, self)->_verticalFloatingContainer;
+    NSUInteger top = 0;
+
+    if (scroller == NSNotFound)
+        return;
+    for (NSView *view in subviews)
+        if (view == _clipView || view == horizontal || view == vertical)
+            top = [subviews indexOfObjectIdenticalTo: view];
+    if (top < scroller)
+        return;
+    [self addSubview: _clipView positioned: NSWindowBelow relativeTo: nil];
+    if (horizontal != nil)
+        [self addSubview: horizontal positioned: NSWindowAbove relativeTo: _clipView];
+    if (vertical != nil)
+        [self addSubview: vertical positioned: NSWindowAbove relativeTo: _clipView];
+}
+
+- (BOOL) _isDirtyUnderScrollers: (NSView *) view {
+    return view != nil && ([view needsDisplay] || NS_EXTRA(NSView, view)->_hasDescendantNeedsDisplay);
+}
+
+// An opaque clip or document view is redrawn on its own, over the legacy scrollers that lie on it, so they are drawn
+// again after it. Marking them for display instead does not do that: a scroller that is not opaque is drawn with its
+// display root, before the content.
+- (void) _displayIfNeededWithoutViewWillDraw {
+    BOOL redraw = NS_EXTRA(NSScrollView, self)->_allowsContentUnderLegacyScrollers &&
+                  [self scrollerStyle] == NSScrollerStyleLegacy &&
+                  ([self _isDirtyUnderScrollers: _clipView] ||
+                   [self _isDirtyUnderScrollers: NS_EXTRA(NSScrollView, self)->_horizontalFloatingContainer] ||
+                   [self _isDirtyUnderScrollers: NS_EXTRA(NSScrollView, self)->_verticalFloatingContainer]);
+
+    [super _displayIfNeededWithoutViewWillDraw];
+    if (!redraw)
+        return;
+    if ([_verticalScroller superview] == self && ![_verticalScroller isHidden])
+        [_verticalScroller displayRectIgnoringOpacity: [_verticalScroller bounds]];
+    if ([_horizontalScroller superview] == self && ![_horizontalScroller isHidden])
+        [_horizontalScroller displayRectIgnoringOpacity: [_horizontalScroller bounds]];
+}
+
+- (void) _setAllowsContentUnderLegacyScrollers: (BOOL) flag {
+    flag = flag ? YES : NO;
+    if (NS_EXTRA(NSScrollView, self)->_allowsContentUnderLegacyScrollers == flag)
+        return;
+    NS_EXTRA(NSScrollView, self)->_allowsContentUnderLegacyScrollers = flag;
+    if (flag)
+        [self _moveClipViewUnderScrollers];
+    [self tile];
+    [self setNeedsDisplay: YES];
+}
+
 - (void) setContentView: (NSClipView *) clipView {
     [_clipView removeFromSuperview];
     [_clipView autorelease];
@@ -1134,6 +1207,8 @@ static Class _rulerViewClass = nil;
     [_clipView setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
     [_clipView setAutoresizesSubviews: YES];
     [_clipView setDrawsBackground: NS_EXTRA(NSScrollView, self)->_drawsBackground];
+    if (NS_EXTRA(NSScrollView, self)->_allowsContentUnderLegacyScrollers)
+        [self _moveClipViewUnderScrollers];
     [self tile];
 }
 
@@ -1556,12 +1631,6 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
     frame = [self verticalRulerFrame];
     [NS_EXTRA(NSScrollView, self)->_verticalRuler setFrame: frame];
 
-    frame = [_clipView bounds];
-    if (![self hasVerticalScroller])
-        frame.origin.y = 0;
-    if (![self hasHorizontalScroller])
-        frame.origin.x = 0;
-    [_clipView setBoundsOrigin: frame.origin];
     [self _updateFloatingSubviewContainers];
 
     [self reflectScrolledClipView: _clipView];
@@ -1642,6 +1711,9 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
         // scrollToPoint calls constrainScrollPoint *and* this method.
         headerClipRect.origin.x = [_clipView frame].origin.x;
         headerClipRect.size.width = [_clipView frame].size.width;
+        // A clip view that reaches under the vertical scroller does not take the header over the corner view.
+        if (NS_EXTRA(NSScrollView, self)->_allowsContentUnderLegacyScrollers)
+            headerClipRect.size.width -= [self _layoutWidthOfVerticalScroller];
         if (!NSEqualRects([_headerClipView frame], headerClipRect)) {
             [_headerClipView setFrame: headerClipRect];
             [_headerClipView setNeedsDisplay: YES];

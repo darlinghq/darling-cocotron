@@ -910,6 +910,18 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 // methods
 //
 
+// Reports the oldest queued present as dropped, which recycles its drawable. Called with the drawable lock
+// held, which it gives up while the drawable's presented handlers run.
+- (void)dropOldestQueuedPresent
+{
+	std::shared_ptr<CAMetalDrawableActual> superseded = _drawables[_queuedDrawables[0]];
+	--_queuedDrawableCount;
+	std::copy(_queuedDrawables.begin() + 1, _queuedDrawables.end(), _queuedDrawables.begin());
+	[_drawableCondition unlock];
+	superseded->didDrop();
+	[_drawableCondition lock];
+}
+
 - (id<CAMetalDrawable>)nextDrawable
 {
 	if ([self presentsThroughSwapchain]) {
@@ -921,8 +933,28 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	[_drawableCondition lock];
 
 	NSDate* endTime = [NSDate dateWithTimeIntervalSinceNow: 1];
+	NSDate* dropTime = [NSDate dateWithTimeIntervalSinceNow: 1.0 / 30];
 
 	while (_usableDrawablesBitmap == 0) {
+		if (![NSThread isMainThread]) {
+			// A busy main thread takes no queued present. After about two frames without a drawable, the
+			// frame being made now supersedes the oldest queued present, as below: Qt's render thread
+			// crashes on a nil drawable. A frame the GPU has not finished is not dropped, as the wait for
+			// it is what keeps this thread from getting ahead of the GPU.
+			// Test: tests/quartzcore-metal-layer-busy-main-thread.m
+			if ([dropTime timeIntervalSinceNow] > 0) {
+				[_drawableCondition waitUntilDate: dropTime];
+			} else if (_queuedDrawableCount > 0 && _drawables[_queuedDrawables[0]]->texture()->waitForRendering(0)) {
+				[self dropOldestQueuedPresent];
+			} else if (_allowsNextDrawableTimeout && [endTime timeIntervalSinceNow] <= 0) {
+				break;
+			} else {
+				// neither a present nor the end of the rendering wakes this thread
+				[_drawableCondition waitUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.005]];
+			}
+			continue;
+		}
+
 		// A queued present is composited, and its drawable handed back, by a render
 		// pass of the layer context, and that pass runs on the main thread. A caller
 		// on the main thread would be waiting here for its own thread, so it runs the
@@ -932,7 +964,7 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 		// _context is not retained by the layer. Only the main thread tears a context
 		// down, so on the main thread it stays valid, and the retain covers the unlocked
 		// window while a presented handler runs. Other threads never read it.
-		if ([NSThread isMainThread] && _queuedDrawableCount > 0) {
+		if (_queuedDrawableCount > 0) {
 			CALayerContext* context = [NS_EXTRA(CALayer, self)->_context retain];
 			if (context != nil) {
 				NSUInteger queuedBefore = _queuedDrawableCount;
@@ -962,12 +994,7 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 					// it may render more than one frame there. The frame being made now supersedes
 					// the oldest queued present, which is reported as dropped. That recycles its
 					// drawable instead of waiting for a pass that only this thread could run.
-					std::shared_ptr<CAMetalDrawableActual> superseded = _drawables[_queuedDrawables[0]];
-					--_queuedDrawableCount;
-					std::copy(_queuedDrawables.begin() + 1, _queuedDrawables.end(), _queuedDrawables.begin());
-					[_drawableCondition unlock];
-					superseded->didDrop();
-					[_drawableCondition lock];
+					[self dropOldestQueuedPresent];
 					continue;
 				}
 			}
@@ -975,19 +1002,14 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 
 		// While this wait lasts, -queuePresent: wakes it, so that a present queued by another thread
 		// after the check above is rendered here too: the main thread cannot run the block that would do it.
-		BOOL isMainThread = [NSThread isMainThread];
 		BOOL timedOut = NO;
-		if (isMainThread) {
-			_mainThreadWaitingForDrawable = YES;
-		}
+		_mainThreadWaitingForDrawable = YES;
 		if (_allowsNextDrawableTimeout) {
 			timedOut = ![_drawableCondition waitUntilDate: endTime];
 		} else {
 			[_drawableCondition wait];
 		}
-		if (isMainThread) {
-			_mainThreadWaitingForDrawable = NO;
-		}
+		_mainThreadWaitingForDrawable = NO;
 		if (timedOut) {
 			break;
 		}

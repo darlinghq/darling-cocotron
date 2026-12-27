@@ -113,6 +113,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         _windowClass = [[keyed decodeObjectForKey: @"NSWindowClass"] retain];
         windowRect = [keyed decodeRectForKey: @"NSWindowRect"];
         _windowStyleMask = [keyed decodeIntegerForKey: @"NSWindowStyleMask"];
+        // QUIRK: a resizable window loaded from a nib is also titled, unlike one made with
+        // -initWithContentRect:styleMask:backing:defer:. Evidence: black-box observation on macOS 26.7.3 (tier 2).
+        // Test: tests/appkit-nib-window-titled.m
+        if (_windowStyleMask & NSResizableWindowMask)
+            _windowStyleMask |= NSTitledWindowMask;
         _windowTitle = [[keyed decodeObjectForKey: @"NSWindowTitle"] retain];
         windowView = [[keyed decodeObjectForKey: @"NSWindowView"] retain];
         _windowAutosave =

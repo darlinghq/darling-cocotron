@@ -23,6 +23,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2PDFxref.h>
 #import <Onyx2D/O2PDFString.h>
 #import <objc/runtime.h>
+#include <string.h>
 
 CGPDFDocumentRef CGPDFDocumentRetain(CGPDFDocumentRef self) {
     return (CGPDFDocumentRef)[self retain];
@@ -38,6 +39,46 @@ CGPDFDocumentRef CGPDFDocumentCreateWithProvider(CGDataProviderRef provider) {
 
 CGPDFDocumentRef CGPDFDocumentCreateWithURL(CFURLRef url) {
     return (CGPDFDocumentRef)[[O2PDFDocument alloc] initWithURL: (NSURL*)url];
+}
+
+static bool parsePDFVersionBytes(const unsigned char *bytes, size_t len, int *majorOut, int *minorOut) {
+    if (bytes == NULL || len != 3 || bytes[1] != '.')
+        return false;
+    if (bytes[0] < '0' || bytes[0] > '9' || bytes[2] < '0' || bytes[2] > '9')
+        return false;
+    *majorOut = bytes[0] - '0';
+    *minorOut = bytes[2] - '0';
+    return true;
+}
+
+void CGPDFDocumentGetVersion(CGPDFDocumentRef self, int *majorVersion, int *minorVersion) {
+    int major = 0;
+    int minor = 0;
+
+    if (self != NULL) {
+        O2PDFString *headerVersion = [(O2PDFDocument *)self version];
+        if (headerVersion != NULL) {
+            parsePDFVersionBytes([headerVersion bytes], [headerVersion length], &major, &minor);
+        }
+
+        // ISO 32000-1 7.5.2, 7.7.2: catalog /Version overrides the header only when newer.
+        const char *catalogVersion = NULL;
+        if ([[(O2PDFDocument *)self catalog] getNameForKey: "Version" value: &catalogVersion] &&
+            catalogVersion != NULL) {
+            int cMaj = 0;
+            int cMin = 0;
+            if (parsePDFVersionBytes((const unsigned char *)catalogVersion, strlen(catalogVersion), &cMaj, &cMin) &&
+                (cMaj > major || (cMaj == major && cMin > minor))) {
+                major = cMaj;
+                minor = cMin;
+            }
+        }
+    }
+
+    if (majorVersion != NULL)
+        *majorVersion = major;
+    if (minorVersion != NULL)
+        *minorVersion = minor;
 }
 
 size_t CGPDFDocumentGetNumberOfPages(CGPDFDocumentRef self) {
@@ -84,6 +125,14 @@ CGPDFArrayRef CGPDFDocumentGetID(CGPDFDocumentRef document) {
     if (![[[(O2PDFDocument *)document xref] trailer] getArrayForKey: "ID" value: &identifier])
         return NULL;
     return (CGPDFArrayRef)identifier;
+}
+
+// QUIRK: NULL for the ten names tried, also for those that the file defines in its Dests dictionary or name tree.
+// Evidence: black-box observation on macOS 26.7.3 (tier 2). GUESS: the type of the name, which only C strings
+// survived, and that of the result.
+// Test: tests/coregraphics-pdf-catalog-and-id.c
+const void *CGPDFDocumentGetDestination(CGPDFDocumentRef document, const char *name) {
+    return NULL;
 }
 
 // Reads the /Outlines tree of the catalog: NULL when the catalog has none (observed on macOS 26.7.3 and
@@ -150,26 +199,22 @@ bool CGPDFDocumentIsEncrypted(CGPDFDocumentRef self) {
     return [(O2PDFDocument *)self encryptDictionary] != nil;
 }
 
-// Onyx2D does not implement PDF decryption, so an encrypted document can never be unlocked here: only
-// an unencrypted one is.
 bool CGPDFDocumentIsUnlocked(CGPDFDocumentRef self) {
-    return !CGPDFDocumentIsEncrypted(self);
+    return [(O2PDFDocument *)self isUnlocked];
 }
 
-// No password unlocks an encrypted document, also a right one, so that the caller does not take the
-// still encrypted content for readable.
-// An unencrypted document is unlocked whatever the password, NULL included (macOS 26.7.3 agrees). A NULL
-// password on a locked document crashes there; here it is false. GUESS: false for a NULL document.
+// An unencrypted document is unlocked whatever the password, NULL included (macOS 26.7.3 agrees). A wrong
+// password locks an encrypted document again, also one that was unlocked (black-box observation on macOS 26.7.3
+// and 10.14.4). A NULL password crashes there on a locked document; here it is false. GUESS: false for a NULL
+// document.
 bool CGPDFDocumentUnlockWithPassword(CGPDFDocumentRef document, const char *password) {
-    return document != NULL && CGPDFDocumentIsUnlocked(document);
+    return document != NULL && [(O2PDFDocument *)document unlockWithPassword: password];
 }
 
 bool CGPDFDocumentAllowsCopying(CGPDFDocumentRef self) {
-    O2PDFDictionary *trailer = [[(O2PDFDocument *)self xref] trailer];
-    if (!trailer)
-        return false;
-    O2PDFObject *encryption = nil;
-    if (![trailer getObjectForKey:"Encrypt" value:&encryption])
-        return true;
-    return [encryption objectType] == kO2PDFObjectTypeNull;
+    return [(O2PDFDocument *)self allowsCopying];
+}
+
+bool CGPDFDocumentAllowsPrinting(CGPDFDocumentRef self) {
+    return [(O2PDFDocument *)self allowsPrinting];
 }

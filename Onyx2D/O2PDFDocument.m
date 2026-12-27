@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Onyx2D/O2PDFDocument.h>
+#import <Onyx2D/O2PDFSecurity.h>
 
 #import <Onyx2D/O2PDFArray.h>
 #import <Onyx2D/O2PDFDictionary.h>
@@ -31,17 +32,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @implementation O2PDFDocument
 
 - initWithData: (NSData *) data {
-    if (!O2PDFScanVersion([data bytes], [data length], &_version)) {
+    O2PDFString *version = nil;
+    if (!O2PDFScanVersion([data bytes], [data length], &version)) {
         [self dealloc];
         return nil;
     }
-    [_version retain];
+    _version = [version retain];
 
     if (!O2PDFParse_xref(data, &_xref)) {
         [self dealloc];
         return nil;
     }
     [_xref retain];
+    [self setUpSecurity];
 
     return self;
 }
@@ -55,8 +58,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) dealloc {
+    [_version release];
     [_xref release];
+    [_security release];
     [super dealloc];
+}
+
+- (O2PDFString *) version {
+    return _version;
 }
 
 - (O2PDFxref *) xref {
@@ -92,6 +101,60 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         return nil;
 
     return result;
+}
+
+// A file encrypted with an empty user password opens unlocked (ISO 32000-1 7.6.3.1).
+- (void) setUpSecurity {
+    O2PDFObject *encryption = nil;
+
+    // A trailer whose Encrypt is not a dictionary leaves nothing to decrypt.
+    _encrypted = [self encryptDictionary] != nil;
+    _unlocked = !_encrypted;
+    if (!_encrypted) {
+        _ownerUnlocked = ![[self trailer] getObjectForKey: "Encrypt" value: &encryption] ||
+                         [encryption objectType] == kO2PDFObjectTypeNull;
+        return;
+    }
+
+    O2PDFArray *identifiers;
+    O2PDFString *identifier = nil;
+
+    if ([[self trailer] getArrayForKey: "ID" value: &identifiers])
+        [identifiers getStringAtIndex: 0 value: &identifier];
+    _security = [[O2PDFSecurity alloc]
+            initWithDictionary: [self encryptDictionary]
+                    identifier: identifier ? [NSData dataWithBytes: [identifier bytes] length: [identifier length]]
+                                           : [NSData data]];
+    [self unlockWithPassword: ""];
+}
+
+- (BOOL) isUnlocked {
+    return _unlocked;
+}
+
+- (BOOL) unlockWithPassword: (const char *) password {
+    BOOL isOwner = NO;
+
+    if (!_encrypted)
+        return YES;
+    _unlocked = password != NULL && [_security authenticatePassword: password isOwner: &isOwner];
+    _ownerUnlocked = _unlocked && isOwner;
+    // The file key is the same for every password, so objects are decrypted once.
+    if (_unlocked && !_keyInstalled) {
+        _keyInstalled = YES;
+        [_xref setSecurity: _security
+            skippingObject: [[self trailer] objectNumberOfReferenceForKey: "Encrypt"]];
+    }
+    return _unlocked;
+}
+
+// The permissions are those of ISO 32000-1 table 22; the owner password gives all of them.
+- (BOOL) allowsCopying {
+    return _ownerUnlocked || (_unlocked && ([_security permissions] & (1 << 4)) != 0);
+}
+
+- (BOOL) allowsPrinting {
+    return _ownerUnlocked || (_unlocked && ([_security permissions] & (1 << 2)) != 0);
 }
 
 - (O2PDFDictionary *) pagesRoot {
@@ -165,6 +228,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (O2PDFPage *) pageAtNumber: (int) pageNumber {
+    if (!_unlocked)
+        return nil;
+
     O2PDFDictionary *pages = [self pagesRoot];
     O2PDFPage *page = [self pageAtNumber: pageNumber - 1
                                    pages: pages

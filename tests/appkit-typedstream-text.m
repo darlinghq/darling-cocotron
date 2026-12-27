@@ -123,7 +123,7 @@ static void test_quirk_typedstream_bezier_path(NSString *dir)
     expect([path flatness] == 0.5, "flatness");
     CGFloat dashes[2] = {0, 0};
     CGFloat phase = 0;
-    int dashCount = 0;
+    NSInteger dashCount = 0;
     [path getLineDash: dashes count: &dashCount phase: &phase];
     expect(dashCount == 2 && dashes[0] == 4 && dashes[1] == 2 && phase == 1, "dash pattern {4, 2} phase 1");
 }

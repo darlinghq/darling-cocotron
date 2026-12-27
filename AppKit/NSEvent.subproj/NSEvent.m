@@ -116,6 +116,7 @@ NSEvent *NSEventApplyLocalMonitors(NSEvent *event) {
             CFRelease(NS_EXTRA(NSEvent, self)->_cgEvent);
         if (NS_EXTRA(NSEvent, self)->_eventRef != NULL)
             ReleaseEvent((EventRef) NS_EXTRA(NSEvent, self)->_eventRef);
+        [NS_EXTRA(NSEvent, self)->_context release];
     }
     NS_EXTRA_FREE(NSEvent, self);
     [super dealloc];
@@ -132,8 +133,21 @@ NSEvent *NSEventApplyLocalMonitors(NSEvent *event) {
             CFRetain(NS_EXTRA(NSEvent, copy)->_cgEvent);
         if (NS_EXTRA(NSEvent, copy)->_eventRef != NULL)
             RetainEvent((EventRef) NS_EXTRA(NSEvent, copy)->_eventRef);
+        [NS_EXTRA(NSEvent, copy)->_context retain];
     }
     return copy;
+}
+
+// The context the event was made with, or nil. Evidence: black-box observation on macOS 26.7.3 (tier 2), where the event does
+// not keep its context alive; here it does, so that it is never a stale pointer. Test: tests/appkit-event-context.m
+- (NSGraphicsContext *) context {
+    return NS_EXTRA_ALLOCATED(NSEvent, self) ? NS_EXTRA(NSEvent, self)->_context : nil;
+}
+
+static NSEvent *eventWithContext(NSEvent *event, NSGraphicsContext *context) {
+    if (context != nil)
+        NS_EXTRA(NSEvent, event)->_context = [context retain];
+    return event;
 }
 
 // The CGEvent the event was made from or taken from the queue as; any other event gives a new
@@ -289,7 +303,7 @@ NSEvent *NSEventApplyLocalMonitors(NSEvent *event) {
                          trackingNumber: (NSInteger) tracking
                                userData: (void *) userData
 {
-    return [[[NSEvent_mouse alloc] initWithType: type
+    NSEvent *event = [[[NSEvent_mouse alloc] initWithType: type
                                        location: location
                                   modifierFlags: flags
                                       timestamp: timestamp
@@ -298,6 +312,7 @@ NSEvent *NSEventApplyLocalMonitors(NSEvent *event) {
                                     eventNumber: eventNumber
                                  trackingNumber: tracking
                                        userData: userData] autorelease];
+    return eventWithContext(event, context);
 }
 
 + (instancetype) mouseEventWithType: (NSEventType) type
@@ -310,7 +325,7 @@ NSEvent *NSEventApplyLocalMonitors(NSEvent *event) {
                          clickCount: (NSInteger) clickCount
                            pressure: (float) pressure
 {
-    return [[[NSEvent_mouse alloc] initWithType: type
+    NSEvent *event = [[[NSEvent_mouse alloc] initWithType: type
                                        location: location
                                   modifierFlags: modifierFlags
                                       timestamp: timestamp
@@ -319,6 +334,7 @@ NSEvent *NSEventApplyLocalMonitors(NSEvent *event) {
                                     eventNumber: eventNumber
                                      clickCount: clickCount
                                        pressure: pressure] autorelease];
+    return eventWithContext(event, context);
 }
 
 + (instancetype) keyEventWithType: (NSEventType) type
@@ -362,7 +378,7 @@ NSEvent *NSEventApplyLocalMonitors(NSEvent *event) {
                               isARepeat: isARepeat
                                 keyCode: keyCode] autorelease];
     event->_timestamp = timestamp;
-    return event;
+    return eventWithContext(event, context);
 }
 
 + (instancetype) otherEventWithType: (NSEventType) type
@@ -375,7 +391,7 @@ NSEvent *NSEventApplyLocalMonitors(NSEvent *event) {
                               data1: (NSInteger) data1
                               data2: (NSInteger) data2
 {
-    return [[[NSEvent_other alloc] initWithType: type
+    NSEvent *event = [[[NSEvent_other alloc] initWithType: type
                                        location: location
                                   modifierFlags: flags
                                       timestamp: timestamp
@@ -384,6 +400,7 @@ NSEvent *NSEventApplyLocalMonitors(NSEvent *event) {
                                         subtype: subtype
                                           data1: data1
                                           data2: data2] autorelease];
+    return eventWithContext(event, context);
 }
 
 - (NSEventType) type {

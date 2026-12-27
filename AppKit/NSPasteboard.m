@@ -87,6 +87,9 @@ const NSPasteboardName NSPasteboardNameRuler = @"Apple CFPasteboard ruler";
 
 const NSPasteboardName NSDragPboard = @"Apple CFPasteboard drag";
 const NSPasteboardName NSFindPboard = @"Apple CFPasteboard find";
+const NSPasteboardType NSFindPanelSearchOptionsPboardType = @"NSFindPanel search options pasteboard type";
+const NSPasteboardType NSFindPanelCaseInsensitiveSearch = @"NSFindPanelCaseInsensitiveSearch";
+const NSPasteboardType NSFindPanelSubstringMatch = @"NSFindPanelSubstringMatch";
 const NSPasteboardName NSFontPboard = @"Apple CFPasteboard font";
 const NSPasteboardName NSGeneralPboard = @"Apple CFPasteboard general";
 const NSPasteboardName NSRulerPboard = @"Apple CFPasteboard ruler";

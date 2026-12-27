@@ -134,12 +134,54 @@ CGStyleRef CGStyleCreateShadow2(CGSize offset, CGFloat radius, CGColorRef color)
     return style;
 }
 
+// Private (Calendar, Contacts). A shadow as a light casts it: b is the altitude of the light in degrees, azimuth its
+// direction, height that of the object, c the ambient light and d the opacity. Measured on macOS 26.7.3: the offset
+// is height / tan(b) and the colour black with the alpha 1 - c, a comes back as 0, c is limited to 0..1 and height,
+// radius and d to 0 and more. Over 90 degrees the light stays overhead. See CGContextSetStyle for d and a low light.
+CGStyleRef CGStyleCreateShadow(const CGShadowStyle *shadow) {
+    if (shadow == NULL)
+        return NULL;
+
+    CGFloat ambient = fmin(fmax(shadow->c, 0), 1), height = fmax(shadow->height, 0);
+    CGFloat altitude = fmin(shadow->b, 90) * M_PI / 180, azimuth = shadow->azimuth * M_PI / 180;
+    CGFloat length = altitude > 0 ? height / tan(altitude) : 0;
+    CGFloat components[] = {0, 0, 0, 1 - ambient};
+
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGColorRef color = CGColorCreate(space, components);
+    CGStyleRef style = createStyle(kCGStyleShadow, color);
+    CGColorRelease(color);
+    CGColorSpaceRelease(space);
+    if (style == NULL)
+        return NULL;
+    style->offset = CGSizeMake(-length * cos(azimuth), -length * sin(azimuth));
+    style->data.shadow.b = shadow->b;
+    style->data.shadow.azimuth = shadow->azimuth;
+    style->data.shadow.c = ambient;
+    style->data.shadow.height = height;
+    style->data.shadow.radius = fmax(shadow->radius, 0);
+    style->data.shadow.d = fmax(shadow->d, 0);
+    return style;
+}
+
 CGStyleRef CGStyleCreateFocusRingWithColor(const CGFocusRingStyle *focusRing, CGColorRef color) {
     if (focusRing == NULL || color == NULL)
         return NULL;
     CGStyleRef style = createStyle(kCGStyleFocusRing, color);
     if (style != NULL)
         style->data.focusRing = *focusRing;
+    return style;
+}
+
+// Not public. GUESS: CGStyleCreateFocusRingWithColor() with a colour for the description's tint, and the two colours. The
+// description's layout is the one WebKit declares (see CGStylePrivate.h).
+CGStyleRef CGStyleCreateFocusRing(const CGFocusRingStyle *focusRing) {
+    if (focusRing == NULL)
+        return NULL;
+    CGColorRef color = focusRing->tint == kCGFocusRingTintGraphite ? CGColorCreateGenericRGB(0.55, 0.57, 0.60, 1)
+                                                                   : CGColorCreateGenericRGB(0.40, 0.62, 0.90, 1);
+    CGStyleRef style = CGStyleCreateFocusRingWithColor(focusRing, color);
+    CGColorRelease(color);
     return style;
 }
 
@@ -197,11 +239,15 @@ void CGContextSetStyle(CGContextRef context, CGStyleRef style) {
     O2GState *gState = O2ContextCurrentGState((O2ContextRef) context);
 
     // The style takes the place of the state's shadow and focus ring.
-    if (style != NULL && style->type == kCGStyleShadow)
-        [gState setShadowOffset: style->offset
-                           blur: style->data.shadow.radius
-                          color: (O2ColorRef) (style->color != NULL ? style->color : defaultShadowColor())];
-    else
+    if (style != NULL && style->type == kCGStyleShadow) {
+        const CGShadowStyle *shadow = &style->data.shadow;
+        CGColorRef base = style->color != NULL ? style->color : defaultShadowColor();
+        // A light at or below the horizon casts no shadow.
+        CGFloat opacity = shadow->b > 0 ? fmin(shadow->d, 1) : 0;
+        CGColorRef color = CGColorCreateCopyWithAlpha(base, CGColorGetAlpha(base) * opacity);
+        [gState setShadowOffset: style->offset blur: shadow->radius color: (O2ColorRef) color];
+        CGColorRelease(color);
+    } else
         [gState setShadowOffset: O2SizeMake(0, 0) blur: 0 color: nil];
 
     if (style != NULL && style->type == kCGStyleFocusRing) {

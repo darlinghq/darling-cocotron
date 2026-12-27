@@ -30,7 +30,7 @@ int main(void) {
         CHECK([titlebar isDescendantOf: [[window contentView] superview]]);
 
         // the buttons keep acting on the window and the content view is unaffected
-        CHECK([close target] == window && [close action] == @selector(performClose:));
+        CHECK([close target] == window && [close action] == NSSelectorFromString(@"_close:"));
         CHECK(NSEqualRects([[window contentView] frame], NSMakeRect(0, 0, 400, 300)) ||
               [[window contentView] frame].size.width == 400);
 

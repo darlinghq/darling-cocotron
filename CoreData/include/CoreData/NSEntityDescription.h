@@ -39,6 +39,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSMutableDictionary *_selectorPropertyMap;
     BOOL _isAbstract;
     BOOL _hasBeenInstantiated;
+    Class _preparedClass; // the class that has this entity's accessors
 }
 
 - (BOOL) _hasBeenInstantiated;

@@ -47,14 +47,27 @@ typedef struct O2FreeTypeGlyphCache O2FreeTypeGlyphCache;
     O2Glyph _asciiGlyphs[128];
     int _asciiGlyphsReady;
     BOOL _hasKerning;
+    // A face of the bundled system font: its PostScript name, nil for any other font.
+    NSString *_systemFaceName;
+    double _opticalSize;
+    BOOL _explicitOpticalSize;
+    BOOL _tabularDigits;
 }
 
 - (instancetype) initWithFace: (FT_Face) face;
+- (void) useSystemLineMetrics;
 - (instancetype) initWithDataProvider: (O2DataProviderRef) provider;
 - (instancetype) initWithDataProvider: (O2DataProviderRef) provider
                             faceIndex: (int) faceIndex;
 
 - (FT_Face) face;
+/* The glyph of a character, the tabular figure for a digit where the font asks for digits of one width. */
+- (FT_UInt) glyphForCodePoint: (FT_ULong) code;
+/* An owned font of the bundled system font with the optical size of this point size, or nil when this font is not of
+ * it, has that optical size already or was given one explicitly. */
+- (O2Font_freetype *) copyForPointSize: (CGFloat) size;
+/* The glyph of each UTF-16 code unit (a character of the Basic Multilingual Plane): 0 when the font has none. */
+- (void) getGlyphs: (O2Glyph *) glyphs forCodePoints: (uint16_t *) codes length: (NSInteger) length;
 - (BOOL) hasKerning;
 - (BOOL) getASCIIGlyphs: (O2Glyph *) glyphs
           forCharacters: (const unichar *) characters
@@ -126,6 +139,10 @@ NSArray *O2FontCopyDisabledFontFilesNamed(NSString *postScriptName);
 /* The CTFontManagerScope value of the file at a guest path: that of its registration while enabled (it need
  * not exist any more), else 2 (user) for an installed font file, else 0 (none). */
 int O2FontScopeOfFontFile(NSString *path);
+
+/* The scope that the file at a guest path is registered with, 0 (none) if it is not registered or is disabled:
+ * unlike O2FontScopeOfFontFile it tells a file registered for the user from an installed one. */
+int O2FontRegistrationScopeOfFontFile(NSString *path);
 
 /* Removes files that O2FontRegisterFontFile added, given by any path to them; they need not exist any more.
  * Returns the indexes of the paths that were not registered; a disabled file counts as one and stays. */

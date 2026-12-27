@@ -1078,6 +1078,13 @@ static void collectExpressionKeyPaths(NSExpression *e, NSMutableArray *keyPaths)
     return keyPaths;
 }
 
+// Private, sent by Notes to its subclass; a macOS 26.7.3 run shows the same key paths as the walk above.
+- (void) _addKeyPathsFromPredicate: (NSPredicate *) predicate toSet: (NSMutableSet *) set {
+    NSMutableArray *keyPaths = [NSMutableArray array];
+    collectPredicateKeyPaths(predicate, keyPaths);
+    [set addObjectsFromArray: keyPaths];
+}
+
 // Documented: called when the arrangement criteria change. Here it brings the observation
 // of the content objects in line with the flag, the content and the key paths.
 - (void) didChangeArrangementCriteria {

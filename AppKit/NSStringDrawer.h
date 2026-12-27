@@ -75,13 +75,16 @@ APPKIT_EXPORT const CGFloat NSStringDrawerLargeDimension;
              maximumNumberOfLines: (NSUInteger) maximumNumberOfLines
                      lastLineRange: (NSRange *) lastLine
                     hasHiddenText: (BOOL *) hasHiddenText;
-// The same, also returning the number of lines kept (NULL if not wanted).
+// The same, also returning the number of lines kept and the distances from the top to the baselines
+// of the first and the last of them (NULL if not wanted).
 - (NSSize) sizeOfAttributedString: (NSAttributedString *) astring
                     fittingInSize: (NSSize) maxSize
              maximumNumberOfLines: (NSUInteger) maximumNumberOfLines
                     lastLineRange: (NSRange *) lastLine
                     hasHiddenText: (BOOL *) hasHiddenText
-                    numberOfLines: (NSUInteger *) numberOfLines;
+                    numberOfLines: (NSUInteger *) numberOfLines
+                    firstBaseline: (CGFloat *) firstBaseline
+                     lastBaseline: (CGFloat *) lastBaseline;
 
 @end
 

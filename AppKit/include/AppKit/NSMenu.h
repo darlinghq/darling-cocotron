@@ -76,6 +76,7 @@ typedef NS_OPTIONS(NSUInteger, NSMenuProperties) {
         BOOL _automaticallyInsertsWritingToolsItems;
         id _menuRepresentation;
         NSMenuProperties _propertiesToUpdate;
+        CGFloat _minimumWidth;
     NS_EXTRA_IVARS_END(NSMenu)
 }
 
@@ -155,6 +156,9 @@ typedef NS_OPTIONS(NSUInteger, NSMenuProperties) {
 - (BOOL) performKeyEquivalent: (NSEvent *) event;
 
 @property(nullable, nonatomic, assign) id<NSMenuDelegate> delegate;
+
+// The menu is at least this wide when it is shown, in points. The list of an NSPopUpButton does not use it yet.
+@property CGFloat minimumWidth;
 
 // The size the menu has when it is shown as a pop-up, in points.
 @property(readonly) NSSize size;

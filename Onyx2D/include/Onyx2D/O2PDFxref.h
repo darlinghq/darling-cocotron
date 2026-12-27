@@ -24,6 +24,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @class O2PDFObject;
 @class O2PDFxrefEntry;
 @class O2PDFDictionary;
+@class O2PDFSecurity;
 
 @interface O2PDFxref : NSObject {
     NSData *_data;
@@ -35,6 +36,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     // Decoded data of the object streams read so far, by object number. The
     // objects parsed from one may point into its bytes, so it stays alive.
     NSMapTable *_objectStreams;
+    O2PDFSecurity *_security;
+    O2PDFInteger _encryptObjectNumber;
+    NSMutableArray *_replacedObjects;
 }
 
 - initWithData: (NSData *) data;
@@ -53,6 +57,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) addEntry: (O2PDFxrefEntry *) entry;
 - (void) addEntry: (O2PDFxrefEntry *) entry object: (O2PDFObject *) object;
 - (void) setTrailer: (O2PDFDictionary *) trailer;
+
+// Objects of this table and the ones before it are decrypted from now on, except the object numbered `number`
+// (the encryption dictionary). Objects parsed earlier are parsed again when next asked for.
+- (void) setSecurity: (O2PDFSecurity *) security skippingObject: (O2PDFInteger) number;
 
 - (void) encodeWithPDFContext: (O2PDFContext *) encoder;
 
