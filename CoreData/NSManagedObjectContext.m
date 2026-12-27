@@ -2853,7 +2853,7 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
         else
             *error = [NSError errorWithDomain: NSCocoaErrorDomain code: NSValidationMultipleErrorsError
                                      userInfo: [NSDictionary dictionaryWithObjectsAndKeys: errors, NSDetailedErrorsKey,
-                                                @"Multiple validation errors occurred.", NSLocalizedDescriptionKey, nil]];
+                                                @"There is more than one problem with the values.", NSLocalizedDescriptionKey, nil]];
     }
     return NO;
 }
