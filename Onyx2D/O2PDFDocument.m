@@ -172,12 +172,21 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     if (![[self pagesRoot] getIntegerForKey: "Count" value: &result])
         return 0;
 
-    return result;
+    return result < 0 ? 0 : result > INT_MAX ? INT_MAX : (int) result;
 }
+
+// A file may lead back to a Kids array or share one, so the walk notes how far it is with each. A shared
+// one is searched again only when its count says that the page is in it, and only once.
+enum { kKidsActive = 1, kKidsSearched, kKidsSearchedTwice };
+
+// Pages nest a few levels in practice. This only keeps the recursion inside a small stack.
+#define kMaximumPageTreeDepth 1000
 
 - (O2PDFPage *) pageAtNumber: (int) pageNumber
                        pages: (O2PDFDictionary *) pages
                  pagesOffset: (int) pagesOffset
+                     visited: (CFMutableDictionaryRef) visited
+                       depth: (int) depth
 {
     O2PDFArray *kids;
     O2PDFInteger i, kidsCount, pageCount;
@@ -187,6 +196,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
     if (![pages getIntegerForKey: "Count" value: &pageCount])
         return nil;
+
+    if (depth > kMaximumPageTreeDepth)
+        return nil;
+    CFDictionarySetValue(visited, kids, (void *) kKidsActive);
 
     kidsCount = [kids count];
     for (i = 0; i < kidsCount; i++) {
@@ -207,19 +220,43 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
             pagesOffset++;
         } else if (strcmp(type, "Pages") == 0) {
+            O2PDFArray *checkKids = nil;
+            O2PDFInteger checkCount = 0;
+            uintptr_t state = 0;
+            BOOL counted = [check getIntegerForKey: "Count" value: &checkCount];
+
+            if ([check getArrayForKey: "Kids" value: &checkKids])
+                state = (uintptr_t) CFDictionaryGetValue(visited, checkKids);
+            if (state == kKidsActive)
+                continue;
+            if (state != 0 && checkCount <= pageNumber - pagesOffset) {
+                if (checkCount > 0)
+                    pagesOffset += (int) checkCount;
+                continue;
+            }
+            if (state == kKidsSearchedTwice)
+                return nil;
+
             O2PDFPage *checkPage = [self pageAtNumber: pageNumber
                                                 pages: check
-                                          pagesOffset: pagesOffset];
+                                          pagesOffset: pagesOffset
+                                              visited: visited
+                                                depth: depth + 1];
 
             if (checkPage != nil)
                 return checkPage;
             else {
-                O2PDFInteger checkCount;
-
-                if (![check getIntegerForKey: "Count" value: &checkCount])
+                if (checkKids != nil)
+                    CFDictionarySetValue(visited, checkKids,
+                                         (void *) (uintptr_t) (state ? kKidsSearchedTwice : kKidsSearched));
+                if (!counted)
                     return nil;
 
-                pagesOffset += checkCount;
+                // The page was within this node's count and not found, or the count is nonsense.
+                if (checkCount > pageNumber - pagesOffset)
+                    return nil;
+                if (checkCount > 0)
+                    pagesOffset += (int) checkCount;
             }
         } else
             return nil;
@@ -232,9 +269,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         return nil;
 
     O2PDFDictionary *pages = [self pagesRoot];
+    CFMutableDictionaryRef visited = CFDictionaryCreateMutable(NULL, 0, NULL, NULL);
     O2PDFPage *page = [self pageAtNumber: pageNumber - 1
                                    pages: pages
-                             pagesOffset: 0];
+                             pagesOffset: 0
+                                 visited: visited
+                                   depth: 0];
+    CFRelease(visited);
 
     return page;
 }
