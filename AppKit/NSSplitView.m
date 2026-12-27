@@ -33,6 +33,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSUserDefaults.h>
 #import <AppKit/NSLayoutConstraint.h>
 #import <objc/runtime.h>
+#import "NSLayoutConstraintInternal.h"
 
 NSString *const NSSplitViewDidResizeSubviewsNotification =
         @"NSSplitViewDidResizeSubviewsNotification";
@@ -792,6 +793,16 @@ static const char arrangedConstraintsKey;
 
 static const char forcedTranslatesKey;
 
+static BOOL constraintNames(NSLayoutConstraint *constraint, NSView *view) {
+    id items[4];
+    NSUInteger count = [constraint _getItems: items];
+
+    for (NSUInteger i = 0; i < count; i++)
+        if (items[i] == view)
+            return YES;
+    return NO;
+}
+
 // A split view takes part in Auto Layout as a sized item when it translates its autoresizing mask (the constraints
 // that come from its frame), is the content view of its window, or appears in a constraint of its own or of any
 // ancestor. The constraints the split view created for its subviews are removed before this is asked.
@@ -800,7 +811,7 @@ static const char forcedTranslatesKey;
         return YES;
     for (NSView *view = self; view != nil; view = [view superview])
         for (NSLayoutConstraint *constraint in [view constraints])
-            if ([constraint firstItem] == self || [constraint secondItem] == self)
+            if (constraintNames(constraint, self))
                 return YES;
     return NO;
 }
@@ -853,7 +864,7 @@ static NSLayoutPriority splitViewValidPriority(NSLayoutPriority priority) {
         return YES;
     for (NSView *view = [subview superview]; view != nil; view = [view superview])
         for (NSLayoutConstraint *constraint in [view constraints])
-            if ([constraint firstItem] == subview || [constraint secondItem] == subview)
+            if (constraintNames(constraint, subview))
                 return YES;
     return NO;
 }
@@ -1241,12 +1252,19 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
     return [self isVertical] ? NSMinX(rect) : NSMinY(rect);
 }
 
+// QUIRK: a divider that does not exist has the possible positions -1, and setting its position does nothing: the delegate
+// is not asked and no notification is posted. Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2).
+// Test: tests/appkit-split-view-missing-divider.m
+- (BOOL) _hasDividerAtIndex: (NSInteger) index {
+    return index >= 0 && index < (NSInteger) [[self _arrangedList] count] - 1;
+}
+
 // The divider can move until the subview before it is empty (minimum) or the
 // subview after it is, leaving only the divider (maximum), within the room the
 // two have between them (a collapsed one has none); a delegate may narrow that.
 - (CGFloat) minPossiblePositionOfDividerAtIndex: (int) index {
-    NSAssert(index >= 0 && index < (NSInteger) [[self _arrangedList] count] - 1,
-             @"divider index out of range");
+    if (![self _hasDividerAtIndex: index])
+        return -1;
 
     CGFloat start, length0, length1;
     [self _getRoomStart: &start length0: &length0 length1: &length1 aroundDividerAtIndex: index];
@@ -1268,8 +1286,8 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
 }
 
 - (CGFloat) maxPossiblePositionOfDividerAtIndex: (int) index {
-    NSAssert(index >= 0 && index < (NSInteger) [[self _arrangedList] count] - 1,
-             @"divider index out of range");
+    if (![self _hasDividerAtIndex: index])
+        return -1;
 
     CGFloat start, length0, length1;
     [self _getRoomStart: &start length0: &length0 length1: &length1 aroundDividerAtIndex: index];
@@ -1333,9 +1351,9 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
      ofDividerAtIndex: (int) index
      recordingLengths: (BOOL) recordLengths
 {
+    if (![self _hasDividerAtIndex: index])
+        return;
     [self setNeedsUpdateConstraints: YES];
-    NSAssert(index >= 0 && index < [[self _arrangedList] count] - 1,
-             @"divider index out of range");
 
     NSView *subview0 = [[self _arrangedList] objectAtIndex: index];
     NSView *subview1 = [[self _arrangedList] objectAtIndex: index + 1];

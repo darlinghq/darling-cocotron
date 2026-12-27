@@ -2,8 +2,9 @@
 //
 // Mouse event numbers, mouse coalescing of the window system's input in the
 // event queue, and the main menu item title. The input is posted as CGEvents
-// (CGEventPost), as the window system backends do, and read with an NSDisplay's
-// queue functions; needs a window system (DISPLAY, or WAYLAND_DISPLAY with
+// (CGEventPost at the annotated session location, where they stay in this process
+// and the window system does not take them) and read with an NSDisplay's queue
+// functions; needs a window system (DISPLAY, or WAYLAND_DISPLAY with
 // DARLING_APPKIT_BACKEND=wayland).
 #import <AppKit/AppKit.h>
 #import <AppKit/NSDisplay.h>
@@ -40,7 +41,7 @@ static void expect(BOOL condition, const char *message) {
 // Posts a mouse event of the input stream at the global point (x, 0)
 static void post(CGEventType type, CGFloat x) {
     CGEventRef event = CGEventCreateMouseEvent(NULL, type, CGPointMake(x, 0), kCGMouseButtonLeft);
-    CGEventPost(kCGSessionEventTap, event);
+    CGEventPost(kCGAnnotatedSessionEventTap, event);
     CFRelease(event);
 }
 

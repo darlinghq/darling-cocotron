@@ -5,6 +5,7 @@
 // a program of the host receives. Modes:
 //   post X Y   posts to whatever is at (X, Y): pointer, buttons, scrolling, keys, a string
 //   own        posts to a window of its own and counts what arrives, at the event tap and in the application
+//   late       posts many keys and a click to a window of its own and reads them more than two seconds later
 //   type X Y   types a string and exits at once
 //   idle       types a string, waits and ends without running the exit handlers
 //   hold X Y   leaves a key, a button and a character down and exits
@@ -129,7 +130,8 @@ static void run(NSTimeInterval seconds) {
 	}
 }
 
-static void own(void) {
+// Opens a window and counts from now on. Returns a point in the window.
+static CGPoint openWindow(void) {
 	[NSApplication sharedApplication];
 	[NSApp setActivationPolicy: NSApplicationActivationPolicyRegular];
 	NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(100, 100, 300, 200)
@@ -150,7 +152,37 @@ static void own(void) {
 	userData = 0;
 
 	NSRect frame = window.frame;
-	CGPoint at = CGPointMake(NSMidX(frame), NSHeight([NSScreen mainScreen].frame) - NSMidY(frame));
+	return CGPointMake(NSMidX(frame), NSHeight([NSScreen mainScreen].frame) - NSMidY(frame));
+}
+
+static void checkCounts(const int *types, const int *expected, int count) {
+	for (int i = 0; i < count; i++) {
+		printf("type %d: tap %d, application %d\n", types[i], tapCount[types[i]], appCount[types[i]]);
+		CHECK(tapCount[types[i]] == expected[i]);
+		CHECK(appCount[types[i]] == expected[i]);
+	}
+}
+
+static void late(void) {
+	CGPoint at = openWindow();
+	mouse(kCGEventMouseMoved, at, kCGMouseButtonLeft, 0);
+	for (int i = 0; i < 300; i++) {
+		CGEventRef event = CGEventCreateKeyboardEvent(NULL, kKeyA, i % 2 == 0);
+		CGEventPost(kCGHIDEventTap, event);
+		CFRelease(event);
+	}
+	mouse(kCGEventLeftMouseDown, at, kCGMouseButtonLeft, 1);
+	mouse(kCGEventLeftMouseUp, at, kCGMouseButtonLeft, 1);
+	usleep(2500000);
+	run(3);
+
+	static const int types[] = { kCGEventKeyDown, kCGEventKeyUp, kCGEventLeftMouseDown, kCGEventLeftMouseUp };
+	static const int expected[] = { 150, 150, 1, 1 };
+	checkCounts(types, expected, 4);
+}
+
+static void own(void) {
+	CGPoint at = openWindow();
 
 	dispatch_async(dispatch_get_global_queue(0, 0), ^{
 		mouse(kCGEventMouseMoved, at, kCGMouseButtonLeft, 0);
@@ -182,11 +214,7 @@ static void own(void) {
 	static const int types[] = { kCGEventLeftMouseDown, kCGEventLeftMouseUp, kCGEventRightMouseDown,
 		kCGEventRightMouseUp, kCGEventScrollWheel, kCGEventKeyDown, kCGEventKeyUp, kCGEventFlagsChanged };
 	static const int expected[] = { 1, 1, 1, 1, 1, 3, 3, 2 };
-	for (int i = 0; i < 8; i++) {
-		printf("type %d: tap %d, application %d\n", types[i], tapCount[types[i]], appCount[types[i]]);
-		CHECK(tapCount[types[i]] == expected[i]);
-		CHECK(appCount[types[i]] == expected[i]);
-	}
+	checkCounts(types, expected, 8);
 	CHECK(userData >= 12);
 	CHECK(withString == 2);
 	printf("strings: %s\n", strings);
@@ -224,6 +252,8 @@ int main(int argc, char **argv) {
 		sleep(1);
 	} else if (strcmp(mode, "own") == 0) {
 		own();
+	} else if (strcmp(mode, "late") == 0) {
+		late();
 	} else if (strcmp(mode, "type") == 0) {
 		// A string typed and the program gone at once.
 		mouse(kCGEventMouseMoved, at, kCGMouseButtonLeft, 0);

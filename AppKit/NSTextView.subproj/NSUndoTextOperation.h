@@ -65,6 +65,7 @@
 @interface NSUndoTyping : NSUndoTextOperation {
     NSRange _replacementRange;
     NSMutableAttributedString *_attributedString;
+    BOOL _undoGroupOpened;
 }
 - (id) initWithAffectedRange: (NSRange) affectedRange
                layoutManager: (NSLayoutManager *) layoutManager
@@ -75,6 +76,8 @@
               replacementRange: (NSRange) replacementRange
                  selectedRange: (NSRange) selectedRange
                           text: (NSAttributedString *) string;
+- (void) registerUndoInTextStorage: (NSTextStorage *) textStorage;
+- (BOOL) isLatestUndoAction;
 - (void) undoRedo: (NSTextStorage *) textStorage;
 - (BOOL) isSupportingCoalescing;
 

@@ -7,6 +7,7 @@
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSPopUpButton.h>
 #import <AppKit/NSPredicateEditorRowTemplate.h>
+#import "NSStubForwarding-Private.h"
 
 @interface NSRuleEditor (NSPredicateEditorModel)
 - (NSPredicateEditorRowTemplate *) _templateOfRow: (NSInteger) rowIndex;
@@ -236,15 +237,7 @@ static BOOL _selectMatchingItem(NSPopUpButton *popUp, id repObj, NSString *title
 }
 
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
-{
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
-}
-
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
-}
+NS_STUB_FORWARDING
 
 - (instancetype) initWithCoder: (NSCoder *) coder {
     if ((self = [super initWithCoder: coder])) {

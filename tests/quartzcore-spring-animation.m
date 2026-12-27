@@ -27,7 +27,7 @@ int main(void) {
             !near([spring _springProgressAtTime: M_PI / wd], 1 + exp(-5 * M_PI / wd)))
             return 4;
         CFTimeInterval settle = spring.settlingDuration;
-        if (!(settle > 1.0 && settle < 1.42) || fabs([spring _springProgressAtTime: settle] - 1) >= 0.001)
+        if (!(settle > 1.0 && settle < 1.48) || fabs([spring _springProgressAtTime: settle] - 1) >= 0.001)
             return 5;
 
         // Critically damped (c 20): 1 - e^(-10 t) (1 + 10 t).

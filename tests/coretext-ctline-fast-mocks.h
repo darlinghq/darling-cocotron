@@ -46,6 +46,7 @@ static const CFAllocatorRef kCFAllocatorDefault = NULL;
 static const CTFontOrientation kCTFontOrientationDefault = 0;
 static const char *kCTFontAttributeName = "kCTFontAttributeName";
 static const char *kCTKernAttributeName = "kCTKernAttributeName";
+static const char *kCTTrackingAttributeName = "kCTTrackingAttributeName";
 static const char *kCFCharacterSetNonBase = "kCFCharacterSetNonBase";
 static const char *KTRunAttributesKey = "KTRunAttributesKey";
 static const char *KTRunGlyphsKey = "KTRunGlyphsKey";
@@ -296,6 +297,12 @@ static const void *CFDictionaryGetValue(CFDictionaryRef d, const void *key) {
     if (strcmp((const char *)key, "NSFontAttributeName") == 0) return NULL;
     if (strcmp((const char *)key, kCTKernAttributeName) == 0) return ma->has_explicit_kern ? (const void *)1 : NULL;
     return NULL;
+}
+// The kerning of a span that has one is 0.
+static CGFloat KTCoreTextDictionaryGetFloat(CFDictionaryRef d, const void *key) {
+    (void)d;
+    (void)key;
+    return 0;
 }
 static void CFStringGetCharacters(CFStringRef sref, CFRange r, UniChar *buf) {
     g_calls_get_chars++;

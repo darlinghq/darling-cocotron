@@ -178,6 +178,13 @@ static inline bool isPrintableASCII(UniChar c)
     return c >= 0x20 && c < 0x7F;
 }
 
+// The room that kerning or tracking adds after each glyph. Tracking replaces kerning, also when it is 0.
+static CGFloat glyphSpacing(CFDictionaryRef attributes)
+{
+    bool tracked = CFDictionaryGetValue(attributes, kCTTrackingAttributeName) != NULL;
+    return KTCoreTextDictionaryGetFloat(attributes, tracked ? kCTTrackingAttributeName : kCTKernAttributeName);
+}
+
 static CFDictionaryRef createRunWithGlyphs(CFAttributedStringRef attributedString,
                                            CFDictionaryRef attributes,
                                            CTFontRef font,
@@ -286,8 +293,17 @@ static CFDictionaryRef createRunWithGlyphs(CFAttributedStringRef attributedStrin
                 advances[index] = CGSizeZero;
     }
 
-    // Pair kerning applies unless the run carries an explicit kerning value (0 switches it off).
-    bool pairKerning = CFDictionaryGetValue(attributes, kCTKernAttributeName) == NULL;
+    // A mark gets none: it is reset below, and its base keeps the spacing of the cluster.
+    CGFloat spacing = glyphSpacing(attributes);
+    if (spacing != 0) {
+        for (size_t index = 0; index < count; ++index)
+            if (!KTIsDefaultIgnorableCharacter(characters[index]))
+                advances[index].width += spacing;
+    }
+
+    // Pair kerning applies unless the kerning of the run is 0, which switches it off.
+    bool pairKerning = CFDictionaryGetValue(attributes, kCTKernAttributeName) == NULL ||
+            KTCoreTextDictionaryGetFloat(attributes, kCTKernAttributeName) != 0;
     CFIndex previousBase = -1;
     CGFloat runWidth = 0;
     if (allPrintableASCII) {
@@ -554,11 +570,14 @@ static CFDictionaryRef createClusterRun(
 
     CTFontGetAdvancesForGlyphs(selectedFont, kCTFontOrientationDefault,
                                glyphs, advances, glyphCount);
+    CGFloat spacing = glyphSpacing(attributes);
     CGFloat runWidth = 0;
     for (CFIndex index = 0; index < glyphCount; ++index) {
         positions[index] = CGPointMake(*linePosition, 0);
         if (glyphs[index] == KT_DELETED_GLYPH)
             advances[index] = CGSizeZero;
+        else
+            advances[index].width += spacing;
         if (index == 0)
             runWidth += advances[index].width;
         else
@@ -1528,16 +1547,23 @@ double CTLineGetTrailingWhitespaceWidth(CTLineRef line)
     CFRange range = CTLineGetStringRange(line);
     CFIndex start = trailingWhitespaceStart(string, range);
     double width = 0;
+    CGFloat tracking = 0; // of the last glyph before the whitespace
     CFArrayRef runs = CTLineGetGlyphRuns(line);
     for (CFIndex runIndex = 0; runIndex < CFArrayGetCount(runs); ++runIndex) {
         CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(runs, runIndex);
         const CFIndex *indices = CTRunGetStringIndicesPtr(run);
         const CGSize *advances = CTRunGetAdvancesPtr(run);
+        if (CTRunGetStringRange(run).location < start)
+            tracking = KTCoreTextDictionaryGetFloat(CTRunGetAttributes(run), kCTTrackingAttributeName);
         for (CFIndex index = 0; index < CTRunGetGlyphCount(run); ++index)
             if (indices[index] >= start)
                 width += advances[index].width;
     }
-    return width;
+    // QUIRK: the tracking after the last glyph that is no whitespace counts as whitespace too, unlike kerning, and unless
+    // it is negative. Not documented. Evidence: black-box calls on macOS 26.7.3 (tier 2): "AVAT" with a tracking of 3 has 3
+    // points of trailing whitespace, with a kerning of 3 or a tracking of -2 it has none.
+    // Test: tests/coretext-line-kerning.m (QUIRK check)
+    return width + MAX(tracking, 0);
 }
 
 CGRect CTLineGetImageBounds(CTLineRef line, CGContextRef context)

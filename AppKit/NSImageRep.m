@@ -27,6 +27,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSPasteboard.h>
 #import <AppKit/NSRaise.h>
 
+#import "NSSVGDocumentImageRep.h"
+
 // Decodes securely (as on macOS); a secure unarchiver only decodes classes that adopt NSSecureCoding.
 @interface NSImageRep () <NSSecureCoding>
 @end
@@ -45,6 +47,7 @@ static NSMutableArray *_registeredClasses = nil;
         [_registeredClasses addObject: [NSBitmapImageRep class]];
         [_registeredClasses addObject: [NSPDFImageRep class]];
         [_registeredClasses addObject: [NSPICTImageRep class]];
+        [_registeredClasses addObject: [NSSVGDocumentImageRep class]];
     }
 }
 
@@ -94,6 +97,7 @@ static NSArray *typesForFileTypes(NSArray *fileTypes) {
         @"com.apple.pict", @"pict",
         @"com.apple.pict", @"pct",
         @"com.apple.pict", @"pic",
+        @"public.svg-image", @"svg",
     nil];
     NSMutableArray *result = [NSMutableArray array];
 
@@ -338,11 +342,11 @@ static NSArray *typesForFileTypes(NSArray *fileTypes) {
     return _size;
 }
 
-- (int) pixelsWide {
+- (NSInteger) pixelsWide {
     return _pixelsWide;
 }
 
-- (int) pixelsHigh {
+- (NSInteger) pixelsHigh {
     return _pixelsHigh;
 }
 
@@ -366,11 +370,11 @@ static NSArray *typesForFileTypes(NSArray *fileTypes) {
     _size = value;
 }
 
-- (void) setPixelsWide: (int) value {
+- (void) setPixelsWide: (NSInteger) value {
     _pixelsWide = value;
 }
 
-- (void) setPixelsHigh: (int) value {
+- (void) setPixelsHigh: (NSInteger) value {
     _pixelsHigh = value;
 }
 
@@ -388,7 +392,7 @@ static NSArray *typesForFileTypes(NSArray *fileTypes) {
     _colorSpaceName = value;
 }
 
-- (void) setBitsPerSample: (int) value {
+- (void) setBitsPerSample: (NSInteger) value {
     _bitsPerSample = value;
 }
 

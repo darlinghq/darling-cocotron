@@ -55,6 +55,7 @@ static void backgroundPixel(NSView *content, NSInteger styleValue, NSString *app
             last = [control convertPoint: NSMakePoint(drag * SegmentWidth + SegmentWidth / 2, 14) toView: nil];
             [[control cell] continueTracking: point at: last inView: control];
         }
+        rep = [control bitmapImageRepForCachingDisplayInRect: [control bounds]];
         [control cacheDisplayInRect: [control bounds] toBitmapImageRep: rep];
         lastTrackingSegment = [(NSSegmentedCell *) [control cell] _trackingSegment];
         [[control cell] stopTracking: last at: last inView: control mouseIsUp: NO];

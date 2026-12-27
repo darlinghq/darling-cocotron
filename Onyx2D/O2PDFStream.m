@@ -32,18 +32,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - initWithDictionary: (O2PDFDictionary *) dictionary
                 xref: (O2PDFxref *) xref
-            position: (O2PDFInteger) position
+               range: (NSRange) range
 {
-    O2PDFInteger length;
-
     _dictionary = [dictionary retain];
 
-    if (![_dictionary getIntegerForKey: "Length" value: &length])
-        _data = nil;
-
     // FIX, can do a more efficient subdata here
-    _data = [[[xref data] subdataWithRange: NSMakeRange(position, length)]
-            retain];
+    _data = [[[xref data] subdataWithRange: range] retain];
     _xref = [xref retain];
     return self;
 }
@@ -124,7 +118,6 @@ static O2PDFStreamImageFilter O2PDFStreamImageFilterNamed(const char *name) {
 
 // A NULL imageFilter decodes every filter, as -data always has.
 - (NSData *) dataLeavingImageFilter: (O2PDFStreamImageFilter *) imageFilter {
-    O2PDFInteger length;
     NSData *result;
     const char *name;
     O2PDFDictionary *parameters;
@@ -132,11 +125,6 @@ static O2PDFStreamImageFilter O2PDFStreamImageFilterNamed(const char *name) {
     // -bytesPerRow describes the data -data returns, so only that path may set it.
     size_t scratchBytesPerRow = 0;
     size_t *bytesPerRow = imageFilter ? &scratchBytesPerRow : &_bytesPerRow;
-
-    if (![_dictionary getIntegerForKey: "Length" value: &length]) {
-        O2PDFError(__FILE__, __LINE__, @"stream does not contain Length");
-        return nil;
-    }
 
     result = _data;
     if (imageFilter)

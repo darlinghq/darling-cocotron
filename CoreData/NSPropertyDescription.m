@@ -295,7 +295,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         [NSException raise:NSInternalInconsistencyException format:@"The managed object model is in use."];
     if ([predicates count] != [warnings count])
         [NSException raise:NSInvalidArgumentException
-                    format:@"The validation predicates and validation warnings must have the same number of elements."];
+                    format:@"Each validation predicate needs one warning, but the array counts differ."];
     predicates = [predicates copy];
     warnings = [warnings copy];
     [_validationPredicates release];

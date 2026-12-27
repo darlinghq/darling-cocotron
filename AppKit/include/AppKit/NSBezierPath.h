@@ -29,6 +29,8 @@ typedef NS_ENUM(NSInteger, NSBezierPathElement) {
     NSBezierPathElementLineTo,
     NSBezierPathElementCurveTo,
     NSBezierPathElementClosePath,
+    NSBezierPathElementCubicCurveTo = NSBezierPathElementCurveTo,
+    NSBezierPathElementQuadraticCurveTo = 4,
 };
 
 // Names used before the modern spellings; plain constants, so Swift does not see them.
@@ -160,6 +162,8 @@ enum {
 - (void) curveToPoint: (NSPoint) point
         controlPoint1: (NSPoint) cp1
         controlPoint2: (NSPoint) cp2;
+- (void) curveToPoint: (NSPoint) point controlPoint: (NSPoint) controlPoint;
+- (void) relativeCurveToPoint: (NSPoint) point controlPoint: (NSPoint) controlPoint;
 - (void) closePath;
 - (void) relativeMoveToPoint: (NSPoint) point;
 - (void) relativeLineToPoint: (NSPoint) point;

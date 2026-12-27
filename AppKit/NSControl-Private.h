@@ -1,0 +1,18 @@
+// Copyright (C) 2026 Darling contributors
+
+#import <AppKit/NSControl.h>
+
+@class NSEvent;
+
+@interface NSControl (ControlEvents)
+- (void) _sendControlEvents: (NSControlEvents) events API_AVAILABLE(macos(11.0));
+@end
+
+// The tracking control events of the control under a press of the left button, whichever loop takes the drags and the
+// release. The window reports the press before it goes to its view, and with "finish" that the view has handled the press
+// or the release; the application reports every event it takes from the queue.
+void _NSControlTrackingBegin(NSView *view, NSEvent *event);
+void _NSControlTrackingDequeued(NSEvent *event);
+void _NSControlTrackingFinish(void);
+// Something else has taken over the pointer, such as a dragging session.
+void _NSControlTrackingCancel(void);

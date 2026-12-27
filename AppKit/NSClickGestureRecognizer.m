@@ -19,6 +19,7 @@
 
 #import "NSGestureRecognizer-Private.h"
 #import <AppKit/NSClickGestureRecognizer.h>
+#import "NSStubForwarding-Private.h"
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSView.h>
 #import <Foundation/NSKeyedArchiver.h>
@@ -211,14 +212,6 @@ static NSUInteger bitOfButton(NSInteger button) {
     [self _buttonUp: event button: [event buttonNumber]];
 }
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
-{
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
-}
-
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
-}
+NS_STUB_FORWARDING
 
 @end
