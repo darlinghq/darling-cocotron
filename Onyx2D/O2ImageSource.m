@@ -111,6 +111,10 @@ NSString *kO2ImagePropertyTIFFOrientation = @"Orientation";
     return nil;
 }
 
+- (CFDataRef) copyEncodedData {
+    return O2DataProviderCopyData(_provider);
+}
+
 - (NSUInteger) count {
     O2InvalidAbstractInvocation();
     return 0;
