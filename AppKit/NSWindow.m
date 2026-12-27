@@ -1676,12 +1676,11 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 - (NSSize) aspectRatio {
-    return NSMakeSize(1.0, NS_EXTRA(NSWindow, self)->_resizeIncrements.height / NS_EXTRA(NSWindow, self)->_resizeIncrements.width);
+    return NS_EXTRA(NSWindow, self)->_aspectRatio;
 }
 
 - (NSSize) contentAspectRatio {
-    return NSMakeSize(1.0, NS_EXTRA(NSWindow, self)->_contentResizeIncrements.height /
-                                   NS_EXTRA(NSWindow, self)->_contentResizeIncrements.width);
+    return NS_EXTRA(NSWindow, self)->_contentAspectRatio;
 }
 
 - (BOOL) autorecalculatesKeyViewLoop {
@@ -2345,9 +2344,22 @@ static NSArray *onScreenWindowDescriptions(void) {
     [self _updatePlatformWindowTitle];
 }
 
+// An aspect ratio and resize increments cancel each other; the frame and the content value of one kind can both be
+// set, and the content one takes precedence (documented for the increments; GUESS for the ratios, by analogy).
+// GUESS: a cancelled ratio answers {0, 0} and cancelled increments {1, 1}, the defaults (the ratios' is a GUESS too).
+- (void) _cancelResizeIncrements {
+    NS_EXTRA(NSWindow, self)->_resizeIncrements = NSMakeSize(1, 1);
+    NS_EXTRA(NSWindow, self)->_contentResizeIncrements = NSMakeSize(1, 1);
+}
+
+- (void) _cancelAspectRatios {
+    NS_EXTRA(NSWindow, self)->_aspectRatio = NSZeroSize;
+    NS_EXTRA(NSWindow, self)->_contentAspectRatio = NSZeroSize;
+}
+
 - (void) setContentAspectRatio: (NSSize) value {
-    NS_EXTRA(NSWindow, self)->_resizeIncrements.width = 1.0;
-    NS_EXTRA(NSWindow, self)->_resizeIncrements.height = value.height / value.width;
+    [self _cancelResizeIncrements];
+    NS_EXTRA(NSWindow, self)->_contentAspectRatio = value;
 }
 
 - (void) setHasShadow: (BOOL) value {
@@ -2361,8 +2373,8 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 - (void) setAspectRatio: (NSSize) value {
-    NS_EXTRA(NSWindow, self)->_resizeIncrements.width = 1.0;
-    NS_EXTRA(NSWindow, self)->_resizeIncrements.height = value.height / value.width;
+    [self _cancelResizeIncrements];
+    NS_EXTRA(NSWindow, self)->_aspectRatio = value;
 }
 
 - (void) setAutorecalculatesKeyViewLoop: (BOOL) value {
@@ -2464,6 +2476,7 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 - (void) setResizeIncrements: (NSSize) value {
+    [self _cancelAspectRatios];
     NS_EXTRA(NSWindow, self)->_resizeIncrements = value;
 }
 
@@ -2478,6 +2491,7 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 - (void) setContentResizeIncrements: (NSSize) value {
+    [self _cancelAspectRatios];
     NS_EXTRA(NSWindow, self)->_contentResizeIncrements = value;
 }
 
@@ -6167,22 +6181,8 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 - (NSSize) platformWindow: (CGWindow *) window
         frameSizeWillChange: (NSSize) size
 {
-    if (NS_EXTRA(NSWindow, self)->_resizeIncrements.width != 1 || NS_EXTRA(NSWindow, self)->_resizeIncrements.height != 1) {
-        NSSize vertical = size;
-        NSSize horizontal = size;
-
-        vertical.width = vertical.height *
-                         (NS_EXTRA(NSWindow, self)->_resizeIncrements.width / NS_EXTRA(NSWindow, self)->_resizeIncrements.height);
-        horizontal.height = horizontal.width * (NS_EXTRA(NSWindow, self)->_resizeIncrements.height /
-                                                NS_EXTRA(NSWindow, self)->_resizeIncrements.width);
-        if (vertical.width * vertical.height >
-            horizontal.width * horizontal.height) {
-            size = vertical;
-        } else {
-            size = horizontal;
-        }
-    }
-
+    // The aspect ratios, resize increments and size limits are not applied to a user's resize here yet, and no
+    // backend asks.
     id<NSWindowDelegate> delegate = [self delegate];
     if ([delegate respondsToSelector: @selector(windowWillResize:toSize:)])
         size = [delegate windowWillResize: self toSize: size];
