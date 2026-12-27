@@ -3099,6 +3099,14 @@ static CGFloat symbolTextStylePointSize(NSFontTextStyle style) {
             return path;
     }
 
+    // An extension written in capitals ("icon.PDF") is found on macOS, whose file system ignores case by default.
+    for (i = 0; i < count; i++) {
+        NSString *path = [self pathForResource: name ofType: [[types objectAtIndex: i] uppercaseString]];
+
+        if (path != nil)
+            return path;
+    }
+
     return [self pathForResource: [name stringByDeletingPathExtension]
                           ofType: [name pathExtension]];
 }

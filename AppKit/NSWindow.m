@@ -6617,7 +6617,7 @@ static void collectSubWindows(NSView *view, NSWindow *window, NSArray *glContext
 - (void) _drawShadowEdgeIntoContext: (O2ContextRef) context size: (CGSize) size scale: (CGFloat) scale {
     NSAppearanceName name = [[self effectiveAppearance]
         bestMatchFromAppearancesWithNames: [NSArray arrayWithObjects: NSAppearanceNameAqua, NSAppearanceNameDarkAqua, nil]];
-    O2Float gray = [name isEqualToString: NSAppearanceNameDarkAqua] ? 19.0f / 255 : 185.0f / 255;
+    O2Float gray = [name isEqualToString: NSAppearanceNameDarkAqua] ? kCGSWindowEdgeGrayDark : kCGSWindowEdgeGrayLight;
     CGFloat width = size.width, height = size.height;
     CGFloat radius = [self respondsToSelector: @selector(_shapedCornerRadius)]
                              ? [(id<NSWindowShapedCorners>) self _shapedCornerRadius]
