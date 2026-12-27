@@ -2282,6 +2282,7 @@ static const CGFloat kTitleStripHeight = 22;
     [_waylandConnection inputMethodWindowUnmapped: self];
     [_waylandConnection surfaceUnmapped: _surface];
     _shown = NO;
+    _uiHeldBack = NO;
     _uiConfigured = NO;
     if (_role == CGSWaylandRoleNone)
         return kCGSErrorSuccess;
