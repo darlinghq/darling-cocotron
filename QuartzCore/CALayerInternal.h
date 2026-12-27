@@ -127,6 +127,16 @@ void _CALayerApplyAnimations(CALayer *model, CALayer *presentation, CFTimeInterv
 // transform.rotation.z or transform.scale.x (CALayer.m).
 BOOL CALayerTransformComponent(NSString *component, CATransform3D *transform, CGFloat *value, BOOL set);
 
+// Key paths of a layer or an emitter cell that go through an array to the element with a name, such as
+// emitterCells.<name>.birthRate. Return NO if the path does not lead through an array.
+__attribute__((visibility("hidden"))) BOOL CALayerGetNamedElementPath(id object, NSString *path, id *value);
+__attribute__((visibility("hidden"))) BOOL CALayerSetNamedElementPath(id object, NSString *path, id value);
+
+// The part of a rect that a key path like contentsRect.size.width addresses after its first component.
+// They return nil and NO if there is no such part.
+__attribute__((visibility("hidden"))) id CALayerGetRectComponent(CGRect rect, NSString *component);
+__attribute__((visibility("hidden"))) BOOL CALayerSetRectComponent(CGRect *rect, NSString *component, id value);
+
 @interface CARenderer (Internal)
 // Clear to transparent rather than opaque black before drawing, for frames
 // that are composited again elsewhere.
