@@ -15,6 +15,7 @@
 #import <QuartzCore/CAAnimationGroup.h>
 #import <QuartzCore/CASpringAnimation.h>
 #import <QuartzCore/CATransition.h>
+#import <QuartzCore/CAValueFunction.h>
 #import "CALayerInternal.h"
 #import "CAAnimationInternal.h"
 
@@ -416,34 +417,6 @@ static NSUInteger rendererAnimations(CALayer *layer, CFTimeInterval time,
     return count;
 }
 
-// The animation that drives a property: the one added under the property's name,
-// else one whose keyPath is the property (an explicit animation may be added
-// under any key).
-static BOOL animationForProperty(CALayer *layer, NSString *property,
-                                 CFTimeInterval time, CARendererAnimation *result)
-{
-    CARendererAnimation list[kMaxRendererAnimations];
-    NSUInteger count = rendererAnimations(layer, time, list);
-    BOOL found = NO;
-
-    for (NSUInteger i = 0; i < count; i++) {
-        CAAnimation *candidate = list[i].animation;
-        NSString *keyPath = [candidate isKindOfClass: [CAPropertyAnimation class]]
-                ? [(CAPropertyAnimation *) candidate keyPath] : nil;
-
-        if ([list[i].key isEqualToString: property] &&
-            (keyPath == nil || [keyPath isEqualToString: property])) {
-            *result = list[i];
-            return YES;
-        }
-        if (!found && [keyPath isEqualToString: property]) {
-            *result = list[i];
-            found = YES;
-        }
-    }
-    return found;
-}
-
 // Copies the first `knots` key times into times when they are usable: every one a
 // number in [0,1] and none smaller than the one before (a NaN is not a number in
 // range). Anything else is ignored, as documented for CAKeyframeAnimation.keyTimes.
@@ -485,12 +458,23 @@ typedef struct {
 
 enum { StackKnots = 32 };
 
-// The two values a keyframe animation is between at the given time and how far
-// through that span it is; for the cubic modes also their neighbours and the
-// shape parameters of the spline. NO, so that the caller leaves the layer at its
-// model value, for what is not covered: a path (the docs say values are then
-// ignored), fewer than two values (an animation of one value shows nothing), and
-// a paced animation of values without a distance.
+// Where a keyframe animation is: between the values `from` and `from + 1`, or, when it holds a
+// value, at `from`. Only the first `knots` values take part.
+typedef struct {
+    NSUInteger from, knots;
+    double fraction;
+    BOOL holds;
+} CARendererKeyframe;
+
+static BOOL isPaced(CAKeyframeAnimation *animation)
+{
+    NSString *mode = [animation calculationMode];
+
+    return [mode isEqualToString: kCAAnimationPaced] || [mode isEqualToString: kCAAnimationCubicPaced];
+}
+
+// The place of an animation of `count` values; `distances` are those between the values if it is
+// paced. For a discrete animation count is the number of values it holds.
 //
 // QUIRK: the documentation says little about key times that do not fit the values.
 // Black-box observation of macOS 26.7.3 (tier 2): the key times are used as long as
@@ -506,27 +490,11 @@ enum { StackKnots = 32 };
 //
 // GUESS: a paced animation ignores timingFunctions (the header says it ignores
 // keyTimes and timingFunctions) but still gets the animation's own timingFunction.
-static BOOL keyframeSpan(const CARendererAnimation *entry,
-                         double (*distance)(id, id), CARendererSpan *span)
+static BOOL keyframePlace(const CARendererAnimation *entry, NSUInteger count,
+                          const double *distances, CARendererKeyframe *place)
 {
     CAKeyframeAnimation *animation = (CAKeyframeAnimation *) entry->animation;
-    if ([animation path] != NULL)
-        return NO;
-
-    NSArray *values = [animation values];
-    NSUInteger count = [values count];
-    NSString *mode = [animation calculationMode];
-    BOOL discrete = [mode isEqualToString: kCAAnimationDiscrete];
-    BOOL paced = [mode isEqualToString: kCAAnimationPaced] ||
-                 [mode isEqualToString: kCAAnimationCubicPaced];
-    BOOL cubic = [mode isEqualToString: kCAAnimationCubic] ||
-                 [mode isEqualToString: kCAAnimationCubicPaced];
-
-    if (count < 2 || (!discrete && !paced && !cubic &&
-                      ![mode isEqualToString: kCAAnimationLinear]))
-        return NO;
-    if (paced && distance == NULL)
-        return NO;
+    BOOL discrete = [[animation calculationMode] isEqualToString: kCAAnimationDiscrete];
 
     CFTimeInterval duration = entry->duration;
     double progress = 0;
@@ -550,12 +518,11 @@ static BOOL keyframeSpan(const CARendererAnimation *entry,
     if (times == NULL)
         return NO;
 
-    if (paced) {
+    if (distances != NULL) {
         double total = 0;
         times[0] = 0;
         for (NSUInteger i = 1; i < count; i++) {
-            total += distance([values objectAtIndex: i - 1],
-                              [values objectAtIndex: i]);
+            total += distances[i - 1];
             times[i] = total;
         }
         for (NSUInteger i = 1; i < count; i++)
@@ -573,32 +540,77 @@ static BOOL keyframeSpan(const CARendererAnimation *entry,
         }
     }
 
-    NSUInteger before = 0, from = 0, to = 0, after = 0;
-
-    memset(span, 0, sizeof(*span));
+    place->knots = knots;
+    place->fraction = 0;
+    place->holds = YES;
     if (discrete) {
         // the value of a span holds from its key time until the next
-        before = from = to = after = spanAtProgress(times, knots - 1, progress);
+        place->from = spanAtProgress(times, knots - 1, progress);
     } else if (progress <= times[0]) {
-        before = from = to = after = 0;
+        place->from = 0;
     } else if (progress >= times[knots - 1]) {
-        before = from = to = after = knots - 1;
+        place->from = knots - 1;
     } else {
-        from = spanAtProgress(times, knots - 1, progress);
-        to = from + 1;
-        before = from > 0 ? from - 1 : from;
-        after = to + 1 < knots ? to + 1 : to;
-
-        double start = times[from], end = times[to];
+        NSUInteger from = spanAtProgress(times, knots - 1, progress);
+        double start = times[from], end = times[from + 1];
         double local = end > start ? (progress - start) / (end - start) : 1;
-        NSArray *functions = paced ? nil : [animation timingFunctions];
+        NSArray *functions = distances != NULL ? nil : [animation timingFunctions];
 
         if (from < [functions count])
-            local = applyMediaTimingFunction([functions objectAtIndex: from],
-                                             local);
-        span->fraction = local;
-        span->cubic = cubic;
+            local = applyMediaTimingFunction([functions objectAtIndex: from], local);
+        place->from = from;
+        place->fraction = local;
+        place->holds = NO;
     }
+    if (times != stackTimes)
+        free(times);
+    return YES;
+}
+
+// The two values a keyframe animation is between at the given time and how far
+// through that span it is; for the cubic modes also their neighbours and the
+// shape parameters of the spline. NO, so that the caller leaves the layer at its
+// model value, for what is not covered: a path (the docs say values are then
+// ignored), fewer than two values (an animation of one value shows nothing), and
+// a paced animation of values without a distance.
+static BOOL keyframeSpan(const CARendererAnimation *entry,
+                         double (*distance)(id, id), CARendererSpan *span)
+{
+    CAKeyframeAnimation *animation = (CAKeyframeAnimation *) entry->animation;
+    NSArray *values = [animation values];
+    NSUInteger count = [values count];
+    NSString *mode = [animation calculationMode];
+    BOOL paced = isPaced(animation);
+    BOOL cubic = [mode isEqualToString: kCAAnimationCubic] ||
+                 [mode isEqualToString: kCAAnimationCubicPaced];
+    double *distances = NULL;
+    CARendererKeyframe place;
+
+    if ([animation path] != NULL || count < 2 || (paced && distance == NULL))
+        return NO;
+    if (!paced && !cubic && ![mode isEqualToString: kCAAnimationLinear] &&
+        ![mode isEqualToString: kCAAnimationDiscrete])
+        return NO;
+    if (paced) {
+        distances = malloc((count - 1) * sizeof(double));
+        if (distances == NULL)
+            return NO;
+        for (NSUInteger i = 0; i + 1 < count; i++)
+            distances[i] = distance([values objectAtIndex: i], [values objectAtIndex: i + 1]);
+    }
+
+    BOOL found = keyframePlace(entry, count, distances, &place);
+    free(distances);
+    if (!found)
+        return NO;
+
+    NSUInteger from = place.from, to = place.holds ? from : from + 1;
+    NSUInteger before = place.holds || from == 0 ? from : from - 1;
+    NSUInteger after = place.holds || to + 1 >= place.knots ? to : to + 1;
+
+    memset(span, 0, sizeof(*span));
+    span->fraction = place.fraction;
+    span->cubic = cubic && !place.holds;
     span->before = [values objectAtIndex: before];
     span->from = [values objectAtIndex: from];
     span->to = [values objectAtIndex: to];
@@ -618,8 +630,6 @@ static BOOL keyframeSpan(const CARendererAnimation *entry,
                 span->shape[1][i] = [[shape[i] objectAtIndex: to] doubleValue];
         }
     }
-    if (times != stackTimes)
-        free(times);
     return YES;
 }
 
@@ -727,6 +737,154 @@ static double pointDistance(id a, id b)
     return hypot(q[0] - p[0], q[1] - p[1]);
 }
 
+// The segments of a path as cubic curves: four points each
+typedef struct {
+    CGPoint (*curves)[4];
+    NSUInteger count, capacity;
+    CGPoint start, current;
+    BOOL failed;
+} CARendererPath;
+
+static CGPoint pointBetween(CGPoint a, CGPoint b, double fraction)
+{
+    return CGPointMake(a.x + (b.x - a.x) * fraction, a.y + (b.y - a.y) * fraction);
+}
+
+static void addPathElement(void *info, const CGPathElement *element)
+{
+    CARendererPath *path = info;
+    const CGPoint *p = element->points;
+    CGPoint from = path->current, one, two, to;
+
+    switch (element->type) {
+    case kCGPathElementMoveToPoint:
+        path->start = path->current = p[0];
+        return;
+    case kCGPathElementAddCurveToPoint:
+        one = p[0];
+        two = p[1];
+        to = p[2];
+        break;
+    case kCGPathElementAddQuadCurveToPoint:
+        to = p[1];
+        one = pointBetween(from, p[0], 2 / 3.0);
+        two = pointBetween(to, p[0], 2 / 3.0);
+        break;
+    default: // a line, or back to the start, which counts even if the path is there already
+        to = element->type == kCGPathElementCloseSubpath ? path->start : p[0];
+        one = pointBetween(from, to, 1 / 3.0);
+        two = pointBetween(from, to, 2 / 3.0);
+        break;
+    }
+    if (path->count == path->capacity) {
+        NSUInteger capacity = path->capacity * 2 + 8;
+        void *curves = realloc(path->curves, capacity * sizeof(path->curves[0]));
+
+        if (curves == NULL) {
+            path->failed = YES;
+            return;
+        }
+        path->curves = curves;
+        path->capacity = capacity;
+    }
+    CGPoint *curve = path->curves[path->count++];
+    curve[0] = from;
+    curve[1] = one;
+    curve[2] = two;
+    curve[3] = path->current = to;
+}
+
+static CGPoint curvePoint(const CGPoint *p, double t)
+{
+    double u = 1 - t, a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t;
+
+    return CGPointMake(a * p[0].x + b * p[1].x + c * p[2].x + d * p[3].x,
+                       a * p[0].y + b * p[1].y + c * p[2].y + d * p[3].y);
+}
+
+// The length of a curve, or, given a t, up to `limit`: *t becomes the parameter there.
+static double curveLength(const CGPoint *p, double limit, double *t)
+{
+    enum { Steps = 128 };
+    CGPoint last = p[0];
+    double length = 0;
+
+    for (int i = 1; i <= Steps; i++) {
+        CGPoint next = curvePoint(p, (double) i / Steps);
+        double step = hypot(next.x - last.x, next.y - last.y);
+
+        if (t != NULL && length + step >= limit) {
+            *t = (i - 1 + (step > 0 ? (limit - length) / step : 0)) / Steps;
+            return limit;
+        }
+        length += step;
+        last = next;
+    }
+    if (t != NULL)
+        *t = 1;
+    return length;
+}
+
+static double curveAngle(const CGPoint *p, double t)
+{
+    double u = 1 - t, a = u * u, b = 2 * u * t, c = t * t;
+    double x = a * (p[1].x - p[0].x) + b * (p[2].x - p[1].x) + c * (p[3].x - p[2].x);
+    double y = a * (p[1].y - p[0].y) + b * (p[2].y - p[1].y) + c * (p[3].y - p[2].y);
+
+    // QUIRK (observed on macOS 26.7.3): 0 where a control point on an end leaves no direction
+    return hypot(x, y) < 1e-9 ? 0 : atan2(y, x);
+}
+
+// Where an animation along a path is and which way it goes there, and the ends of the path.
+// Every segment takes as long as the others, or as long as its length if the animation is paced.
+static BOOL pathPlace(const CARendererAnimation *entry, CGPoint *point, double *angle,
+                      CGPoint *first, CGPoint *last)
+{
+    CAKeyframeAnimation *animation = (CAKeyframeAnimation *) entry->animation;
+    CARendererPath path = {0};
+    CARendererKeyframe place;
+    double *lengths = NULL;
+    BOOL found = NO;
+
+    CGPathApply([animation path], &path, addPathElement);
+    if (path.count > 0 && !path.failed) {
+        BOOL discrete = [[animation calculationMode] isEqualToString: kCAAnimationDiscrete];
+
+        if (isPaced(animation) && (lengths = malloc(path.count * sizeof(double))) != NULL) {
+            for (NSUInteger i = 0; i < path.count; i++)
+                lengths[i] = curveLength(path.curves[i], 0, NULL);
+        }
+        // A discrete animation stays at the start of every segment
+        found = keyframePlace(entry, discrete ? path.count : path.count + 1, lengths, &place);
+    }
+    if (found) {
+        BOOL atEnd = place.from >= path.count;
+        const CGPoint *curve = path.curves[atEnd ? path.count - 1 : place.from];
+        double t = atEnd ? 1 : place.fraction;
+
+        if (lengths != NULL && !place.holds)
+            curveLength(curve, lengths[place.from] * place.fraction, &t);
+        *point = curvePoint(curve, t);
+        *angle = curveAngle(curve, t);
+        *first = path.curves[0][0];
+        *last = path.curves[path.count - 1][3];
+    }
+    free(lengths);
+    free(path.curves);
+    return found;
+}
+
+// What follows the property and a dot in a key path below the property, else nil
+static NSString *tailOfKeyPath(NSString *keyPath, NSString *property)
+{
+    NSUInteger length = [property length];
+
+    if ([keyPath length] <= length + 1 || ![keyPath hasPrefix: property] ||
+        [keyPath characterAtIndex: length] != '.')
+        return nil;
+    return [keyPath substringFromIndex: length + 1];
+}
+
 // The components a key path below a property stands for, as the "x" of position.x
 static BOOL componentsOfKeyPath(NSString *tail, NSUInteger count,
                                 NSUInteger *first, NSUInteger *width)
@@ -780,6 +938,16 @@ static BOOL animatedComponents(const CARendererAnimation *entry, const double *c
         }
         if (from == nil && to == nil && by == nil && [animation isAdditive])
             return NO;
+    } else if ([animation isKindOfClass: [CAKeyframeAnimation class]] && count == 2 &&
+               [(CAKeyframeAnimation *) animation path] != NULL) {
+        CGPoint point, start, end;
+        double angle;
+
+        if (!pathPlace(entry, &point, &angle, &start, &end))
+            return NO;
+        result[0] = point.x; result[1] = point.y;
+        first[0] = start.x; first[1] = start.y;
+        last[0] = end.x; last[1] = end.y;
     } else if ([animation isKindOfClass: [CAKeyframeAnimation class]]) {
         CARendererSpan span;
         double p[4][kMaxComponents];
@@ -816,7 +984,6 @@ static void animateComponents(CALayer *layer, NSString *property, CFTimeInterval
 {
     CARendererAnimation list[kMaxRendererAnimations];
     NSUInteger animations = rendererAnimations(layer, time, list);
-    NSUInteger length = [property length];
 
     for (NSUInteger i = 0; i < animations; i++) {
         CAPropertyAnimation *animation = (CAPropertyAnimation *) list[i].animation;
@@ -830,9 +997,8 @@ static void animateComponents(CALayer *layer, NSString *property, CFTimeInterval
         NSString *keyPath = [animation keyPath] ?: list[i].key;
 
         if (![keyPath isEqualToString: property] &&
-            !(read == readNumbers && [keyPath length] > length + 1 &&
-              [keyPath hasPrefix: property] && [keyPath characterAtIndex: length] == '.' &&
-              componentsOfKeyPath([keyPath substringFromIndex: length + 1], count, &first, &width)))
+            !(read == readNumbers &&
+              componentsOfKeyPath(tailOfKeyPath(keyPath, property), count, &first, &width)))
             continue;
         if (!animatedComponents(&list[i], value + first, result, width, read))
             continue;
@@ -1041,8 +1207,123 @@ static CATransform3D blendTransforms(CATransform3D from, CATransform3D to,
     return result;
 }
 
-// The transform with the animations of "transform" and then of its key paths
-// (transform.rotation.z, transform.scale.x and so on) applied.
+static BOOL readTransform(id value, CATransform3D *transform)
+{
+    NSUInteger size = 0;
+
+    if (![value isKindOfClass: [NSValue class]])
+        return NO;
+    NSGetSizeAndAlignment([value objCType], &size, NULL);
+    if (size != sizeof(*transform))
+        return NO;
+    *transform = [value CATransform3DValue];
+    return YES;
+}
+
+// What an animation of whole transforms gives. byValue and what a cumulative animation adds
+// are applied before the value they change.
+static BOOL animatedTransform(const CARendererAnimation *entry, CATransform3D current,
+                              CATransform3D *result)
+{
+    CAPropertyAnimation *animation = (CAPropertyAnimation *) entry->animation;
+    CATransform3D first = current, last = current;
+
+    if ([animation isKindOfClass: [CABasicAnimation class]]) {
+        CABasicAnimation *basic = (CABasicAnimation *) animation;
+        id from = [basic fromValue], to = [basic toValue], by = [basic byValue];
+        CATransform3D change;
+
+        if ((from == nil && to == nil && by == nil) || (from != nil && !readTransform(from, &first)) ||
+            (to != nil && !readTransform(to, &last)) || (by != nil && !readTransform(by, &change)))
+            return NO;
+        if (by != nil && to == nil)
+            last = CATransform3DConcat(change, first);
+        else if (by != nil && from == nil)
+            first = CATransform3DConcat(CATransform3DInvert(change), last);
+        *result = blendTransforms(first, last, mediaTimingScale(entry));
+    } else if ([animation isKindOfClass: [CAKeyframeAnimation class]]) {
+        NSArray *values = [(CAKeyframeAnimation *) animation values];
+        CARendererSpan span;
+        CATransform3D a, b;
+
+        // GUESS: the cubic modes go straight from one transform to the next.
+        if (!keyframeSpan(entry, NULL, &span) || !readTransform(span.from, &a) || !readTransform(span.to, &b) ||
+            !readTransform([values objectAtIndex: 0], &first) || !readTransform([values lastObject], &last))
+            return NO;
+        *result = blendTransforms(a, b, span.fraction);
+    } else {
+        return NO;
+    }
+
+    if ([animation isCumulative]) {
+        double cycles;
+        CATransform3D power = [animation autoreverses] ? first : last;
+
+        animationElapsed(entry, &cycles);
+        for (uint64_t n = MIN(cycles, 1e15); n > 0; n >>= 1) {
+            if (n & 1)
+                *result = CATransform3DConcat(power, *result);
+            power = CATransform3DConcat(power, power);
+        }
+    }
+    return YES;
+}
+
+static BOOL readVector(id value, double *components, NSUInteger count)
+{
+    if (count == 1)
+        return readNumbers(value, components, 1);
+    if (![value isKindOfClass: [NSArray class]] || [value count] != count)
+        return NO;
+    for (NSUInteger i = 0; i < count; i++) {
+        if (!readNumbers([value objectAtIndex: i], &components[i], 1))
+            return NO;
+    }
+    return YES;
+}
+
+// The transform that a value function makes of the numbers of an animation.
+// QUIRK: macOS raises an exception when a value is missing; here the animation shows nothing.
+static BOOL functionTransform(const CARendererAnimation *entry, CATransform3D *result)
+{
+    enum { Translate, Scale, Rotate };
+    static const struct {
+        NSString *const *name;
+        int kind, axis; // axis 3: a number for each
+    } functions[] = {
+        {&kCAValueFunctionTranslateX, Translate, 0}, {&kCAValueFunctionTranslateY, Translate, 1},
+        {&kCAValueFunctionTranslateZ, Translate, 2}, {&kCAValueFunctionTranslate, Translate, 3},
+        {&kCAValueFunctionScaleX, Scale, 0}, {&kCAValueFunctionScaleY, Scale, 1},
+        {&kCAValueFunctionScaleZ, Scale, 2}, {&kCAValueFunctionScale, Scale, 3},
+        {&kCAValueFunctionRotateX, Rotate, 0}, {&kCAValueFunctionRotateY, Rotate, 1},
+        {&kCAValueFunctionRotateZ, Rotate, 2},
+    };
+    NSString *name = [[(CAPropertyAnimation *) entry->animation valueFunction] name];
+    const double missing[3] = {NAN, NAN, NAN};
+
+    for (size_t i = 0; i < sizeof(functions) / sizeof(functions[0]); i++) {
+        if (![name isEqualToString: *functions[i].name])
+            continue;
+
+        int kind = functions[i].kind, axis = functions[i].axis;
+        double rest = kind == Scale ? 1 : 0, given[3], v[3] = {rest, rest, rest};
+
+        if (!animatedComponents(entry, missing, given, axis == 3 ? 3 : 1, readVector) || isnan(given[0]))
+            return NO;
+        if (axis == 3)
+            memcpy(v, given, sizeof(v));
+        else
+            v[axis] = given[0];
+        *result = kind == Translate ? CATransform3DMakeTranslation(v[0], v[1], v[2])
+                : kind == Scale ? CATransform3DMakeScale(v[0], v[1], v[2])
+                                : CATransform3DMakeRotation(given[0], axis == 0, axis == 1, axis == 2);
+        return YES;
+    }
+    return NO;
+}
+
+// The transform with the animations of "transform", of its parts (transform.rotation.z,
+// transform.scale.x and so on) and of a rotationMode applied, in the order they were added.
 static CATransform3D interpolateTransformInLayerKey(CALayer *layer, NSString *key,
                                                     BOOL hasAnimations,
                                                     CATransform3D defaultValue,
@@ -1052,60 +1333,52 @@ static CATransform3D interpolateTransformInLayerKey(CALayer *layer, NSString *ke
         return defaultValue;
 
     CATransform3D result = defaultValue;
-    CARendererAnimation entry;
-    CAAnimation *animation =
-            animationForProperty(layer, key, currentTime, &entry) ? entry.animation : nil;
-
-    if ([animation isKindOfClass: [CABasicAnimation class]]) {
-        CABasicAnimation *basic = (CABasicAnimation *) animation;
-        id from = [basic fromValue], to = [basic toValue];
-
-        result = blendTransforms(
-                from != nil ? [from CATransform3DValue] : defaultValue,
-                to != nil ? [to CATransform3DValue] : defaultValue,
-                mediaTimingScale(&entry));
-    } else if ([animation isKindOfClass: [CAKeyframeAnimation class]]) {
-        CARendererSpan span;
-
-        // GUESS: the cubic modes go straight from one transform to the next.
-        if (keyframeSpan(&entry, NULL, &span))
-            result = blendTransforms([span.from CATransform3DValue],
-                                     [span.to CATransform3DValue], span.fraction);
-    }
-
-    NSString *prefix = [key stringByAppendingString: @"."];
     CARendererAnimation list[kMaxRendererAnimations];
     NSUInteger count = rendererAnimations(layer, currentTime, list);
 
     for (NSUInteger i = 0; i < count; i++) {
-        CAAnimation *part = list[i].animation;
-        if (![part isKindOfClass: [CAPropertyAnimation class]])
-            continue;
-        NSString *path = [(CAPropertyAnimation *) part keyPath];
-        if (![path hasPrefix: prefix])
+        CAPropertyAnimation *animation = (CAPropertyAnimation *) list[i].animation;
+
+        if (![animation isKindOfClass: [CAPropertyAnimation class]])
             continue;
 
-        NSString *component = [path substringFromIndex: [prefix length]];
-        CGFloat model = 0;
-        if (!CALayerTransformComponent(component, &result, &model, NO))
-            continue;
+        NSString *keyPath = [animation keyPath] ?: list[i].key, *tail;
+        BOOL additive = [animation isAdditive];
 
-        CGFloat value = model;
-        if ([part isKindOfClass: [CABasicAnimation class]]) {
-            id from = [(CABasicAnimation *) part fromValue];
-            id to = [(CABasicAnimation *) part toValue];
-            CGFloat a = from != nil ? [from doubleValue] : model;
-            CGFloat b = to != nil ? [to doubleValue] : model;
+        if ([keyPath isEqualToString: key]) {
+            CATransform3D value;
 
-            value = a + (b - a) * mediaTimingScale(&list[i]);
-        } else if ([part isKindOfClass: [CAKeyframeAnimation class]]) {
-            CARendererSpan span;
+            if ([animation valueFunction] != nil ? functionTransform(&list[i], &value)
+                                                 : animatedTransform(&list[i], result, &value))
+                result = additive ? CATransform3DConcat(value, result) : value;
+        } else if ((tail = tailOfKeyPath(keyPath, key)) != nil) {
+            double now[2] = {result.m41, result.m42}, value[2];
+            CGFloat part;
 
-            if (keyframeSpan(&list[i], numberDistance, &span))
-                value = spanValue(&span, [span.before doubleValue], [span.from doubleValue],
-                                  [span.to doubleValue], [span.after doubleValue]);
+            if ([tail isEqualToString: @"translation"]) {
+                if (animatedComponents(&list[i], now, value, 2, readNumbers)) {
+                    result.m41 = value[0] + (additive ? now[0] : 0);
+                    result.m42 = value[1] + (additive ? now[1] : 0);
+                }
+            } else if (CALayerTransformComponent(tail, &result, &part, NO)) {
+                now[0] = part;
+                if (animatedComponents(&list[i], now, value, 1, readNumbers)) {
+                    part = value[0] + (additive ? now[0] : 0);
+                    CALayerTransformComponent(tail, &result, &part, YES);
+                }
+            }
+        } else if ([keyPath isEqualToString: @"position"] &&
+                   [animation isKindOfClass: [CAKeyframeAnimation class]] &&
+                   [(CAKeyframeAnimation *) animation path] != NULL) {
+            NSString *mode = [(CAKeyframeAnimation *) animation rotationMode];
+            BOOL reverse = [mode isEqualToString: kCAAnimationRotateAutoReverse];
+            CGPoint point, first, last;
+            double angle;
+
+            if ((reverse || [mode isEqualToString: kCAAnimationRotateAuto]) &&
+                pathPlace(&list[i], &point, &angle, &first, &last))
+                result = CATransform3DConcat(CATransform3DMakeRotation(angle + (reverse ? M_PI : 0), 0, 0, 1), result);
         }
-        CALayerTransformComponent(component, &result, &value, YES);
     }
     return result;
 }
