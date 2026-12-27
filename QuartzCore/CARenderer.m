@@ -647,187 +647,6 @@ static double spanValue(const CARendererSpan *span, double p0, double p1,
            (-2 * f3 + 3 * f2) * p2 + (f3 - f2) * m2;
 }
 
-static double spanFloat(const CARendererSpan *span)
-{
-    return spanValue(span, [span->before doubleValue], [span->from doubleValue],
-                     [span->to doubleValue], [span->after doubleValue]);
-}
-
-static CGPoint spanPoint(const CARendererSpan *span)
-{
-    CGPoint a = [span->before pointValue], b = [span->from pointValue];
-    CGPoint c = [span->to pointValue], d = [span->after pointValue];
-
-    return CGPointMake(spanValue(span, a.x, b.x, c.x, d.x),
-                       spanValue(span, a.y, b.y, c.y, d.y));
-}
-
-static CGRect spanRect(const CARendererSpan *span)
-{
-    CGRect a = [span->before rectValue], b = [span->from rectValue];
-    CGRect c = [span->to rectValue], d = [span->after rectValue];
-
-    return CGRectMake(
-            spanValue(span, a.origin.x, b.origin.x, c.origin.x, d.origin.x),
-            spanValue(span, a.origin.y, b.origin.y, c.origin.y, d.origin.y),
-            spanValue(span, a.size.width, b.size.width, c.size.width, d.size.width),
-            spanValue(span, a.size.height, b.size.height, c.size.height, d.size.height));
-}
-
-static double floatDistance(id a, id b) {
-    return fabs([b floatValue] - [a floatValue]);
-}
-
-static double pointDistance(id a, id b) {
-    CGPoint pa = [a pointValue], pb = [b pointValue];
-    return hypot(pb.x - pa.x, pb.y - pa.y);
-}
-
-static CGFloat interpolateFloatInLayerKey(CALayer *layer, NSString *key,
-                                          BOOL hasAnimations,
-                                          CGFloat defaultValue,
-                                          CFTimeInterval currentTime)
-{
-    if (!hasAnimations)
-        return defaultValue;
-
-    CARendererAnimation entry;
-
-    if (!animationForProperty(layer, key, currentTime, &entry))
-        return defaultValue;
-
-    CAAnimation *animation = entry.animation;
-
-    if ([animation isKindOfClass: [CABasicAnimation class]]) {
-        CABasicAnimation *basic = (CABasicAnimation *) animation;
-
-        id fromValue = [basic fromValue];
-        id toValue = [basic toValue];
-
-        CGFloat fromFloat = [fromValue floatValue];
-        CGFloat toFloat = toValue != nil ? [toValue floatValue] : defaultValue;
-
-        CGFloat resultFloat;
-        double timingScale = mediaTimingScale(&entry);
-
-        resultFloat = fromFloat + (toFloat - fromFloat) * timingScale;
-
-        return resultFloat;
-    }
-
-    if ([animation isKindOfClass: [CAKeyframeAnimation class]]) {
-        CARendererSpan span;
-
-        if (keyframeSpan(&entry, floatDistance, &span))
-            return spanFloat(&span);
-        // a keyframe animation this renderer does not interpolate
-        return defaultValue;
-    }
-
-    return 0;
-}
-
-static CGPoint interpolatePointInLayerKey(CALayer *layer, NSString *key,
-                                          BOOL hasAnimations,
-                                          CGPoint defaultValue,
-                                          CFTimeInterval currentTime)
-{
-    if (!hasAnimations)
-        return defaultValue;
-
-    CARendererAnimation entry;
-
-    if (!animationForProperty(layer, key, currentTime, &entry))
-        return defaultValue;
-
-    CAAnimation *animation = entry.animation;
-
-    if ([animation isKindOfClass: [CABasicAnimation class]]) {
-        CABasicAnimation *basic = (CABasicAnimation *) animation;
-
-        id fromValue = [basic fromValue];
-        id toValue = [basic toValue];
-
-        CGPoint fromPoint = [fromValue pointValue];
-        CGPoint toPoint = toValue != nil ? [toValue pointValue] : defaultValue;
-
-        CGPoint resultPoint;
-        double timingScale = mediaTimingScale(&entry);
-
-        resultPoint.x = fromPoint.x + (toPoint.x - fromPoint.x) * timingScale;
-        resultPoint.y = fromPoint.y + (toPoint.y - fromPoint.y) * timingScale;
-
-        return resultPoint;
-    }
-
-    if ([animation isKindOfClass: [CAKeyframeAnimation class]]) {
-        CARendererSpan span;
-
-        if (keyframeSpan(&entry, pointDistance, &span))
-            return spanPoint(&span);
-        // a keyframe animation this renderer does not interpolate
-        return defaultValue;
-    }
-
-    return CGPointMake(0, 0);
-}
-
-static CGRect interpolateRectInLayerKey(CALayer *layer, NSString *key,
-                                        BOOL hasAnimations,
-                                        CGRect defaultValue,
-                                        CFTimeInterval currentTime)
-{
-    if (!hasAnimations)
-        return defaultValue;
-
-    CARendererAnimation entry;
-
-    if (!animationForProperty(layer, key, currentTime, &entry))
-        return defaultValue;
-
-    CAAnimation *animation = entry.animation;
-
-    if ([animation isKindOfClass: [CABasicAnimation class]]) {
-        CABasicAnimation *basic = (CABasicAnimation *) animation;
-
-        id fromValue = [basic fromValue];
-        id toValue = [basic toValue];
-
-        CGRect fromRect = [fromValue rectValue];
-        CGRect toRect = toValue != nil ? [toValue rectValue] : defaultValue;
-
-        double timingScale = mediaTimingScale(&entry);
-
-        CGRect resultRect;
-
-        resultRect.origin.x =
-                fromRect.origin.x +
-                (toRect.origin.x - fromRect.origin.x) * timingScale;
-        resultRect.origin.y =
-                fromRect.origin.y +
-                (toRect.origin.y - fromRect.origin.y) * timingScale;
-        resultRect.size.width =
-                fromRect.size.width +
-                (toRect.size.width - fromRect.size.width) * timingScale;
-        resultRect.size.height =
-                fromRect.size.height +
-                (toRect.size.height - fromRect.size.height) * timingScale;
-
-        return resultRect;
-    }
-
-    if ([animation isKindOfClass: [CAKeyframeAnimation class]]) {
-        CARendererSpan span;
-
-        if (keyframeSpan(&entry, NULL, &span))
-            return spanRect(&span);
-        // a keyframe animation this renderer does not interpolate
-        return defaultValue;
-    }
-
-    return CGRectMake(0, 0, 0, 0);
-}
-
 // The RGBA components of a grey or RGB colour.
 static BOOL rgbaComponents(CGColorRef color, CGFloat *rgba)
 {
@@ -850,80 +669,229 @@ static BOOL rgbaComponents(CGColorRef color, CGFloat *rgba)
     return YES;
 }
 
-// Colours between from and to, in the device RGB space. A missing end is the
-// other one, fully transparent. The result is autoreleased or one of the ends.
-static CGColorRef blendColors(CGColorRef from, CGColorRef to, CGFloat fraction)
+// Animated values as numbers: a number has one component, a point or size two, a
+// rectangle four (x, y, width, height) and a colour four (red, green, blue, alpha).
+enum { kMaxComponents = 4 };
+
+typedef BOOL (*ComponentReader)(id value, double *components, NSUInteger count);
+
+static BOOL readColor(id value, double *components, NSUInteger count)
 {
-    CGFloat a[4], b[4], r[4];
-    BOOL haveFrom = rgbaComponents(from, a);
-    BOOL haveTo = rgbaComponents(to, b);
+    CGFloat rgba[4];
 
-    if (!haveFrom && !haveTo)
-        return to;
-    if (!haveFrom) {
-        memcpy(a, b, sizeof(a));
-        a[3] = 0;
-    }
-    if (!haveTo) {
-        memcpy(b, a, sizeof(b));
-        b[3] = 0;
-    }
-    for (int i = 0; i < 4; i++)
-        r[i] = a[i] + (b[i] - a[i]) * fraction;
-
-    CGColorRef color = CGColorCreateGenericRGB(r[0], r[1], r[2], r[3]);
-    return (CGColorRef) [(id) color autorelease];
+    if (!rgbaComponents((CGColorRef) value, rgba))
+        return NO;
+    for (NSUInteger i = 0; i < count; i++)
+        components[i] = rgba[i];
+    return YES;
 }
 
-static CGColorRef blendSpanColors(const CARendererSpan *span)
+static BOOL readNumbers(id value, double *components, NSUInteger count)
 {
-    CGFloat c[4][4], r[4];
+    if (count == 1) {
+        if (![value respondsToSelector: @selector(doubleValue)])
+            return NO;
+        components[0] = [value doubleValue];
+        return YES;
+    }
 
-    if (!span->cubic ||
-        !rgbaComponents((CGColorRef) span->before, c[0]) ||
-        !rgbaComponents((CGColorRef) span->from, c[1]) ||
-        !rgbaComponents((CGColorRef) span->to, c[2]) ||
-        !rgbaComponents((CGColorRef) span->after, c[3]))
-        return blendColors((CGColorRef) span->from, (CGColorRef) span->to,
-                           span->fraction);
+    CGFloat numbers[kMaxComponents];
+    NSUInteger size = 0;
 
-    for (int i = 0; i < 4; i++)
-        r[i] = MIN(MAX(spanValue(span, c[0][i], c[1][i], c[2][i], c[3][i]), 0.0), 1.0);
-
-    CGColorRef color = CGColorCreateGenericRGB(r[0], r[1], r[2], r[3]);
-    return (CGColorRef) [(id) color autorelease];
+    if (![value isKindOfClass: [NSValue class]] || [value isKindOfClass: [NSNumber class]])
+        return NO;
+    NSGetSizeAndAlignment([value objCType], &size, NULL);
+    if (size != count * sizeof(CGFloat))
+        return NO;
+    [value getValue: numbers];
+    for (NSUInteger i = 0; i < count; i++)
+        components[i] = numbers[i];
+    return YES;
 }
 
-static CGColorRef interpolateColorInLayerKey(CALayer *layer, NSString *key,
-                                             BOOL hasAnimations,
-                                             CGColorRef defaultValue,
-                                             CFTimeInterval currentTime)
+static double numberDistance(id a, id b)
+{
+    double p, q;
+
+    if (!readNumbers(a, &p, 1) || !readNumbers(b, &q, 1))
+        return 0;
+    return fabs(q - p);
+}
+
+static double pointDistance(id a, id b)
+{
+    double p[2], q[2];
+
+    if (!readNumbers(a, p, 2) || !readNumbers(b, q, 2))
+        return 0;
+    return hypot(q[0] - p[0], q[1] - p[1]);
+}
+
+// The components a key path below a property stands for, as the "x" of position.x
+static BOOL componentsOfKeyPath(NSString *tail, NSUInteger count,
+                                NSUInteger *first, NSUInteger *width)
+{
+    static const struct {
+        NSString *tail;
+        NSUInteger count, first, width;
+    } parts[] = {
+        {@"x", 2, 0, 1}, {@"y", 2, 1, 1},
+        {@"origin", 4, 0, 2}, {@"origin.x", 4, 0, 1}, {@"origin.y", 4, 1, 1},
+        {@"size", 4, 2, 2}, {@"size.width", 4, 2, 1}, {@"size.height", 4, 3, 1},
+    };
+
+    for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); i++) {
+        if (parts[i].count == count && [parts[i].tail isEqualToString: tail]) {
+            *first = parts[i].first;
+            *width = parts[i].width;
+            return YES;
+        }
+    }
+    return NO;
+}
+
+// The value an animation gives, `current` being the value without it. NO if it gives none.
+// QUIRK (observed on macOS 26.7.3): a cumulative animation adds, for every cycle it has
+// completed, the value a cycle ends with, not the difference between its two ends.
+static BOOL animatedComponents(const CARendererAnimation *entry, const double *current,
+                               double *result, NSUInteger count, ComponentReader read)
+{
+    CAPropertyAnimation *animation = (CAPropertyAnimation *) entry->animation;
+    double first[kMaxComponents], last[kMaxComponents];
+
+    if ([animation isKindOfClass: [CABasicAnimation class]]) {
+        CABasicAnimation *basic = (CABasicAnimation *) animation;
+        id from = [basic fromValue], to = [basic toValue], by = [basic byValue];
+        double change[kMaxComponents];
+
+        if ((from != nil && !read(from, first, count)) ||
+            (to != nil && !read(to, last, count)) ||
+            (by != nil && !read(by, change, count)))
+            return NO;
+
+        double fraction = mediaTimingScale(entry);
+
+        for (NSUInteger i = 0; i < count; i++) {
+            if (from == nil)
+                first[i] = to != nil && by != nil ? last[i] - change[i] : current[i];
+            if (to == nil)
+                last[i] = by != nil ? first[i] + change[i] : current[i];
+            result[i] = first[i] + (last[i] - first[i]) * fraction;
+        }
+        if (from == nil && to == nil && by == nil && [animation isAdditive])
+            return NO;
+    } else if ([animation isKindOfClass: [CAKeyframeAnimation class]]) {
+        CARendererSpan span;
+        double p[4][kMaxComponents];
+        NSArray *values = [(CAKeyframeAnimation *) animation values];
+        // GUESS: a paced animation of rectangles or colours, for which no distance is documented, shows nothing
+        double (*distance)(id, id) = count == 1 ? numberDistance : count == 2 ? pointDistance : NULL;
+
+        if (!keyframeSpan(entry, distance, &span) ||
+            !read(span.before, p[0], count) || !read(span.from, p[1], count) ||
+            !read(span.to, p[2], count) || !read(span.after, p[3], count) ||
+            !read([values objectAtIndex: 0], first, count) ||
+            !read([values lastObject], last, count))
+            return NO;
+        for (NSUInteger i = 0; i < count; i++)
+            result[i] = spanValue(&span, p[0][i], p[1][i], p[2][i], p[3][i]);
+    } else {
+        return NO;
+    }
+
+    if ([animation isCumulative]) {
+        double cycles;
+
+        animationElapsed(entry, &cycles);
+        for (NSUInteger i = 0; i < count; i++)
+            result[i] += cycles * ([animation autoreverses] ? first[i] : last[i]);
+    }
+    return YES;
+}
+
+// Applies the animations of a property and of its components to its value, in the order
+// they were added: each one works on what those before it gave.
+static void animateComponents(CALayer *layer, NSString *property, CFTimeInterval time,
+                              double *value, NSUInteger count, ComponentReader read)
+{
+    CARendererAnimation list[kMaxRendererAnimations];
+    NSUInteger animations = rendererAnimations(layer, time, list);
+    NSUInteger length = [property length];
+
+    for (NSUInteger i = 0; i < animations; i++) {
+        CAPropertyAnimation *animation = (CAPropertyAnimation *) list[i].animation;
+        NSUInteger first = 0, width = count;
+        double result[kMaxComponents];
+
+        if (![animation isKindOfClass: [CAPropertyAnimation class]])
+            continue;
+
+        // One without a key path animates the property it was added for
+        NSString *keyPath = [animation keyPath] ?: list[i].key;
+
+        if (![keyPath isEqualToString: property] &&
+            !(read == readNumbers && [keyPath length] > length + 1 &&
+              [keyPath hasPrefix: property] && [keyPath characterAtIndex: length] == '.' &&
+              componentsOfKeyPath([keyPath substringFromIndex: length + 1], count, &first, &width)))
+            continue;
+        if (!animatedComponents(&list[i], value + first, result, width, read))
+            continue;
+        for (NSUInteger c = 0; c < width; c++)
+            value[first + c] = result[c] + ([animation isAdditive] ? value[first + c] : 0);
+    }
+}
+
+static CGFloat interpolateFloatInLayerKey(CALayer *layer, NSString *key, BOOL hasAnimations,
+                                          CGFloat defaultValue, CFTimeInterval currentTime)
+{
+    double value = defaultValue;
+
+    if (hasAnimations)
+        animateComponents(layer, key, currentTime, &value, 1, readNumbers);
+    return value;
+}
+
+static CGPoint interpolatePointInLayerKey(CALayer *layer, NSString *key, BOOL hasAnimations,
+                                          CGPoint defaultValue, CFTimeInterval currentTime)
+{
+    double value[2] = {defaultValue.x, defaultValue.y};
+
+    if (hasAnimations)
+        animateComponents(layer, key, currentTime, value, 2, readNumbers);
+    return CGPointMake(value[0], value[1]);
+}
+
+static CGRect interpolateRectInLayerKey(CALayer *layer, NSString *key, BOOL hasAnimations,
+                                        CGRect defaultValue, CFTimeInterval currentTime)
+{
+    double value[4] = {defaultValue.origin.x, defaultValue.origin.y,
+                       defaultValue.size.width, defaultValue.size.height};
+
+    if (hasAnimations)
+        animateComponents(layer, key, currentTime, value, 4, readNumbers);
+    return CGRectMake(value[0], value[1], value[2], value[3]);
+}
+
+// The colour is interpolated in the device RGB space and autoreleased.
+static CGColorRef interpolateColorInLayerKey(CALayer *layer, NSString *key, BOOL hasAnimations,
+                                             CGColorRef defaultValue, CFTimeInterval currentTime)
 {
     if (!hasAnimations)
         return defaultValue;
 
-    CARendererAnimation entry;
+    // No colour is NAN, and so is all that an animation makes of it
+    double value[4] = {NAN, NAN, NAN, NAN}, before[4];
 
-    if (!animationForProperty(layer, key, currentTime, &entry))
+    readColor((id) defaultValue, value, 4);
+    memcpy(before, value, sizeof(value));
+    animateComponents(layer, key, currentTime, value, 4, readColor);
+    if (memcmp(before, value, sizeof(value)) == 0 || isnan(value[0]))
         return defaultValue;
+    for (int i = 0; i < 4; i++)
+        value[i] = MIN(MAX(value[i], 0.0), 1.0);
 
-    CAAnimation *animation = entry.animation;
-
-    if ([animation isKindOfClass: [CABasicAnimation class]]) {
-        CABasicAnimation *basic = (CABasicAnimation *) animation;
-        CGColorRef to = (CGColorRef) [basic toValue];
-
-        return blendColors((CGColorRef) [basic fromValue],
-                           to != NULL ? to : defaultValue,
-                           mediaTimingScale(&entry));
-    }
-    if ([animation isKindOfClass: [CAKeyframeAnimation class]]) {
-        CARendererSpan span;
-
-        if (keyframeSpan(&entry, NULL, &span))
-            return blendSpanColors(&span);
-    }
-    return defaultValue;
+    CGColorRef color = CGColorCreateGenericRGB(value[0], value[1], value[2], value[3]);
+    return (CGColorRef) [(id) color autorelease];
 }
 
 // Transforms between from and to. Affine transforms of the plane are taken apart
@@ -1038,8 +1006,9 @@ static CATransform3D interpolateTransformInLayerKey(CALayer *layer, NSString *ke
         } else if ([part isKindOfClass: [CAKeyframeAnimation class]]) {
             CARendererSpan span;
 
-            if (keyframeSpan(&list[i], floatDistance, &span))
-                value = spanFloat(&span);
+            if (keyframeSpan(&list[i], numberDistance, &span))
+                value = spanValue(&span, [span.before doubleValue], [span.from doubleValue],
+                                  [span.to doubleValue], [span.after doubleValue]);
         }
         CALayerTransformComponent(component, &result, &value, YES);
     }
@@ -1058,6 +1027,10 @@ void _CALayerApplyAnimations(CALayer *model, CALayer *presentation,
             model, @"position", YES, model.position, time)];
     [presentation setBounds: interpolateRectInLayerKey(
             model, @"bounds", YES, model.bounds, time)];
+    [presentation setContentsRect: interpolateRectInLayerKey(
+            model, @"contentsRect", YES, model.contentsRect, time)];
+    [presentation setContentsCenter: interpolateRectInLayerKey(
+            model, @"contentsCenter", YES, model.contentsCenter, time)];
     [presentation setTransform: interpolateTransformInLayerKey(
             model, @"transform", YES, model.transform, time)];
     [presentation setOpacity: interpolateFloatInLayerKey(
