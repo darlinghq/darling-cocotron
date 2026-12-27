@@ -1,7 +1,7 @@
 // CFLAGS: -framework AppKit
 // Copyright (C) 2026 Darling Developers
 // NSColorControlAccentIsDefaultColor, which Freeform imports, for each kind of preference value. Values given as arguments
-// come before the user's own, so nothing is stored. The test also passes on macOS 26.7.3.
+// come before the user's own, so nothing is stored; a space keeps "-1" from being a name. Also passes on macOS 26.7.3.
 #import <AppKit/AppKit.h>
 #include <spawn.h>
 #include <sys/wait.h>
@@ -13,14 +13,17 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         if (argc > 1) {
             NSColor *accent = [[NSColor controlAccentColor] colorUsingColorSpace: [NSColorSpace sRGBColorSpace]];
-            BOOL graphite = fabs([accent redComponent] - [accent blueComponent]) < 0.01;
+            NSColor *ring = [[NSColor keyboardFocusIndicatorColor] colorUsingColorSpace: [NSColorSpace sRGBColorSpace]];
+            BOOL graphite = fabs([accent redComponent] - [accent blueComponent]) < 0.03;
+            if (graphite != (fabs([ring redComponent] - [ring blueComponent]) < 0.03))
+                return 1;
             return 10 + (NSColorControlAccentIsDefaultColor() ? 1 : 0) + (graphite ? 2 : 0);
         }
         static const struct {
             const char *key, *value;
             int isDefault, isGraphite;
         } rows[] = {
-            {"-AppleAccentColor", "-2", 1, 0}, {"-AppleAccentColor", "-1", 0, 1}, {"-AppleAccentColor", "0", 0, 0},
+            {"-AppleAccentColor", " -2", 1, 0}, {"-AppleAccentColor", " -1", 0, 1}, {"-AppleAccentColor", "0", 0, 0},
             {"-AppleAccentColor", "4", 0, 0}, {"-AppleAccentColor", "6", 0, 0}, {"-AppleAccentColor", "7", 1, 0},
             {"-AppleAccentColor", "x", 0, 0}, {"-AppleAquaColorVariant", "6", 0, 1}, {"-AppleAquaColorVariant", "1", 1, 0},
         };

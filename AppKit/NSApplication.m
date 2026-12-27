@@ -1274,7 +1274,7 @@ static void invalidateSystemAppearance(void) {
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
 
     [s_lastAccent release];
-    s_lastAccent = [[defaults objectForKey: @"AppleAccentColor"] retain];
+    s_lastAccent = [([defaults objectForKey: @"AppleAccentColor"] ?: [defaults objectForKey: @"AppleAquaColorVariant"]) retain];
     [s_lastHighlight release];
     s_lastHighlight = [[defaults objectForKey: @"AppleHighlightColor"] retain];
     [s_lastEffectiveAppearanceName release];
@@ -1298,7 +1298,8 @@ static void invalidateSystemAppearance(void) {
                               object: [NSWorkspace sharedWorkspace]];
     }
 
-    id currentAccent = [[NSUserDefaults standardUserDefaults] objectForKey: @"AppleAccentColor"];
+    id currentAccent = [[NSUserDefaults standardUserDefaults] objectForKey: @"AppleAccentColor"]
+            ?: [[NSUserDefaults standardUserDefaults] objectForKey: @"AppleAquaColorVariant"];
     id currentHighlight = [[NSUserDefaults standardUserDefaults] objectForKey: @"AppleHighlightColor"];
     BOOL colorsChanged = NO;
     if ((currentAccent != nil || s_lastAccent != nil) && ![currentAccent isEqual: s_lastAccent]) {

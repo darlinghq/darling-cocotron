@@ -849,8 +849,7 @@ static const AccentSelectionColors *accentSelectionTable(void) {
 
 // The row the AppleAccentColor setting selects (keyboard focus indicator).
 static const AccentSelectionColors *accentSelectionColors(void) {
-    id val = [[NSUserDefaults standardUserDefaults] objectForKey: @"AppleAccentColor"];
-    NSInteger code = (val != nil) ? [val integerValue] : 4;
+    NSInteger code = accentCodeFromDefaults();
     if (code < -1 || code > 6)
         code = 4;
     return &accentSelectionTable()[code + 1];
