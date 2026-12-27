@@ -202,6 +202,10 @@ static void testTypes(void) {
     [layer setValue: @9 forKeyPath: @"point.x"];
     EXPECT(CGPointEqualToPoint(layer.point, CGPointMake(9, 4)));
     layer.rect = CGRectMake(5, 6, 7, 8);
+    EXPECT([[layer valueForKeyPath: @"rect.size.width"] doubleValue] == 7);
+    [layer setValue: @1 forKeyPath: @"rect.origin.y"];
+    EXPECT(CGRectEqualToRect(layer.rect, CGRectMake(5, 1, 7, 8)));
+    layer.rect = CGRectMake(5, 6, 7, 8);
     EXPECT(CGRectEqualToRect(layer.rect, CGRectMake(5, 6, 7, 8)));
     EXPECT(CGRectEqualToRect(NSRectToCGRect([[layer valueForKey: @"rect"] rectValue]), layer.rect));
     EXPECT(CATransform3DIsIdentity(layer.transform3D));
