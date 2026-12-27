@@ -34,7 +34,7 @@ typedef enum {
     kO2PDFArtBox,
 } O2PDFBox;
 
-@class O2PDFDocument, O2PDFDictionary, O2Context, O2ColorSpace;
+@class O2PDFDocument, O2PDFDictionary, O2PDFObject, O2Context, O2ColorSpace;
 
 @interface O2PDFPage : NSObject {
     O2PDFDocument *_document;
@@ -69,5 +69,9 @@ O2AffineTransform O2PDFPageGetDrawingTransform(O2PDFPageRef self, O2PDFBox box,
                                                bool preserveAspectRatio);
 
 - (void) drawInContext: (O2Context *) context;
+
+// Looks for key on the page, then on its ancestors.
+BOOL O2PDFGetPageObjectForKey(O2PDFPage *page, const char *key,
+                              O2PDFObject **object);
 
 @end

@@ -141,6 +141,24 @@ static BOOL _NSLayoutItemIsLegal(id item)
     return self;
 }
 
+- (instancetype)_initWithAnchor:(NSLayoutAnchor *)anchor
+                      relatedBy:(NSLayoutRelation)relation
+                       toAnchor:(NSLayoutAnchor *)secondAnchor
+                     multiplier:(CGFloat)multiplier
+                       constant:(CGFloat)constant
+{
+    if ((self = [self _initWithItem:[anchor item] attribute:[anchor attribute] relatedBy:relation
+                             toItem:[secondAnchor item] attribute:[secondAnchor attribute]
+                         multiplier:multiplier constant:constant
+                         solverItem:nil solverAttribute:NSLayoutAttributeNotAnAttribute])) {
+        if ([anchor _distanceStart] != nil)
+            NS_EXTRA(NSLayoutConstraint, self)->_firstDistance = [anchor retain];
+        if ([secondAnchor _distanceStart] != nil)
+            NS_EXTRA(NSLayoutConstraint, self)->_secondDistance = [secondAnchor retain];
+    }
+    return self;
+}
+
 - (instancetype)initWithCoder:(NSCoder *)coder
 {
     if (![coder allowsKeyedCoding]) {
@@ -224,6 +242,8 @@ static BOOL _NSLayoutItemIsLegal(id item)
 - (void)dealloc
 {
     [NS_EXTRA(NSLayoutConstraint, self)->_solverItem release];
+    [NS_EXTRA(NSLayoutConstraint, self)->_firstDistance release];
+    [NS_EXTRA(NSLayoutConstraint, self)->_secondDistance release];
     [NS_EXTRA(NSLayoutConstraint, self)->_identifier release];
     [NS_EXTRA(NSLayoutConstraint, self)->_symbolicConstant release];
     NS_EXTRA_FREE(NSLayoutConstraint, self);
@@ -256,8 +276,25 @@ static NSLayoutAnchor *anchorFor(id item, NSLayoutAttribute attribute)
     return item == nil ? nil : [[[cls alloc] initWithItem:item attribute:attribute] autorelease];
 }
 
-- (NSLayoutAnchor *)firstAnchor { return anchorFor([self firstItem], [self firstAttribute]); }
-- (NSLayoutAnchor *)secondAnchor { return anchorFor([self secondItem], [self secondAttribute]); }
+- (NSLayoutAnchor *)firstAnchor { return [self _firstDistance] ?: anchorFor([self firstItem], [self firstAttribute]); }
+- (NSLayoutAnchor *)secondAnchor { return [self _secondDistance] ?: anchorFor([self secondItem], [self secondAttribute]); }
+
+- (NSLayoutAnchor *)_firstDistance { return NS_EXTRA(NSLayoutConstraint, self)->_firstDistance; }
+- (NSLayoutAnchor *)_secondDistance { return NS_EXTRA(NSLayoutConstraint, self)->_secondDistance; }
+
+- (NSUInteger)_getItems:(id *)items
+{
+    NSLayoutAnchor *first = [self _firstDistance], *second = [self _secondDistance];
+    NSUInteger count = 0;
+
+    items[count++] = first ? [[first _distanceStart] item] : [self firstItem];
+    if (first)
+        items[count++] = [[first _distanceEnd] item];
+    items[count++] = second ? [[second _distanceStart] item] : [self secondItem];
+    if (second)
+        items[count++] = [[second _distanceEnd] item];
+    return count;
+}
 
 - (id)_solverItem
 {
@@ -325,8 +362,8 @@ static void constraintDidChange(id owner, NSLayoutConstraint *self)
 
 - (BOOL)isActive { return NS_EXTRA(NSLayoutConstraint, self)->_active; }
 
-// Activation installs the constraint on the closest common ancestor of its two
-// items (the first item itself for a one-item constraint; the solved first item,
+// Activation installs the constraint on the closest common ancestor of its
+// items, two or with distances up to four (the first item itself for a one-item constraint; the solved first item,
 // which a view's private constraint has in place of a nil one) and raises if the
 // items are not in one hierarchy (NSGenericException). The view's -addConstraint: links the
 // constraint back through -_attachToOwner:.
@@ -364,11 +401,12 @@ static void constraintDidChange(id owner, NSLayoutConstraint *self)
             [NSException raise:NSInternalInconsistencyException
                         format:@"Unknown layout attribute %ld: %@", (long)attributes[i], self];
 
-    id owner = [self _solverItem];
-    if (NS_EXTRA(NSLayoutConstraint, self)->_secondItem != nil) {
-        while (owner != nil && !_NSLayoutItemIsWithin(NS_EXTRA(NSLayoutConstraint, self)->_secondItem, owner))
+    id items[4];
+    NSUInteger count = [self _getItems:items];
+    id owner = NS_EXTRA(NSLayoutConstraint, self)->_solverItem ?: items[0];
+    for (NSUInteger i = 1; i < count; i++)
+        while (items[i] != nil && owner != nil && !_NSLayoutItemIsWithin(items[i], owner))
             owner = _NSLayoutItemParent(owner);
-    }
     // A layout guide holds no constraints itself: they live on the view that owns it.
     while (owner != nil && ![owner respondsToSelector:@selector(addConstraint:)])
         owner = _NSLayoutItemParent(owner);

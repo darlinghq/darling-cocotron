@@ -1,10 +1,12 @@
 // Copyright (C) 2026 Lubos Dolezel
 //
-// Screen fonts, whole-pixel layout and pair kerning. On macOS NSLayoutManager lays text out
-// with the screen variant of each font by default: glyph advances rounded to whole pixels up
+// Screen fonts, whole-pixel layout and pair kerning. A layout manager that uses screen fonts lays
+// text out with the screen variant of each font: glyph advances rounded to whole pixels up
 // to 16 pt, exact advances above, and no kerning in the rounded layout; without screen fonts
 // the exact advances are used and pair kerning is applied. CoreText lines are always exact and
-// kerned. NSString sizing goes through the layout manager. The numbers were measured on
+// kerned. NSString sizing goes through the layout manager. usesScreenFonts is on by default only
+// for a program linked against an SDK older than 10.8 (observed on macOS 10.14.4 and 27.3), so the
+// string widths are the rounded or the exact ones by that. The system font is never rounded. The numbers were measured on
 // macOS 10.14.4 with the same font file (DejaVu Sans 2.37, loaded from data, so both systems
 // use identical font data); the checks marked quirk_ cover undocumented behaviour (see the
 // QUIRK comments in NSFont.m). NSString heights are not checked: macOS returns taller ones
@@ -14,6 +16,10 @@
 #import <CoreText/CoreText.h>
 #include <math.h>
 #include <stdio.h>
+
+extern uint32_t dyld_get_program_sdk_version(void);
+
+static BOOL screenFontsByDefault(void) { return dyld_get_program_sdk_version() < 0x000a0800; }
 
 static int failures;
 static void report(int ok, const char *what, double got, double want) {
@@ -188,11 +194,13 @@ static void stringAndLayoutWidths(void) {
 		NSFont *f = fontAt(s);
 		NSDictionary *at = @{ NSFontAttributeName: f };
 		snprintf(what, sizeof what, "%g: NSString width of string 0", s);
-		NEAR(what, [strings[0] sizeWithAttributes: at].width, layout[i].width0, 0.01);
+		BOOL screen = screenFontsByDefault();
+		// The exact width of ten times "i", 569 of 2048 units.
+		NEAR(what, [strings[0] sizeWithAttributes: at].width, screen ? layout[i].width0 : layout[i].size * 5690 / 2048, 0.01);
 		snprintf(what, sizeof what, "%g: NSString width of string 1", s);
-		NEAR(what, [strings[1] sizeWithAttributes: at].width, layout[i].width1, 0.01);
+		NEAR(what, [strings[1] sizeWithAttributes: at].width, screen ? layout[i].width1 : layout[i].plain1, 0.01);
 		snprintf(what, sizeof what, "%g: NSString width of string 2", s);
-		NEAR(what, [strings[2] sizeWithAttributes: at].width, layout[i].width2, 0.01);
+		NEAR(what, [strings[2] sizeWithAttributes: at].width, screen ? layout[i].width2 : layout[i].plain2, 0.01);
 		NSLayoutManager *lm = layoutManager(strings[1], f, YES);
 		snprintf(what, sizeof what, "%g: layout manager line height", s);
 		NEAR(what, [lm lineFragmentRectForGlyphAtIndex: 0 effectiveRange: NULL].size.height, layout[i].lineHeight, 0);
@@ -275,14 +283,80 @@ static void kerning(void) {
 			EQUAL(what, wrong, 0);
 		}
 	}
+	EQUAL("usesScreenFonts default follows the linked SDK", (int) [[[NSLayoutManager alloc] init] usesScreenFonts],
+	      (int) screenFontsByDefault());
+	NSFont *system = [NSFont systemFontOfSize: 13];
+	NSGlyph o = [system glyphWithName: @"o"];
+	NEAR("the system font's screen font keeps the exact advances", [[system screenFont] advancementForGlyph: o].width,
+	     [system advancementForGlyph: o].width, 0.001);
+
 	// Setting usesScreenFonts after layout lays the text out again.
 	NSLayoutManager *lm = layoutManager(strings[1], fontAt(11.5), YES);
-	EQUAL("usesScreenFonts default", (int) [lm usesScreenFonts], 1);
+	EQUAL("usesScreenFonts on", (int) [lm usesScreenFonts], 1);
 	NEAR("width with screen fonts", [lm usedRectForTextContainer: container(lm)].size.width, 195, 0.01);
 	[lm setUsesScreenFonts: NO];
 	EQUAL("usesScreenFonts off", (int) [lm usesScreenFonts], 0);
 	[lm glyphRangeForTextContainer: container(lm)];
 	NEAR("width after switching screen fonts off", [lm usedRectForTextContainer: container(lm)].size.width, 193.8435, 0.01);
+}
+
+// Line breaks of a paragraph in a layout manager as it is created: size, container width, the first character of each
+// line without screen fonts (a program linked against macOS 10.8 or later) and with them (an older one).
+static const struct { double size, width; NSString *exact, *screen; } breaks[] = {
+	{ 11, 150, @"0 26 50 77 100 128 151 176", @"0 26 50 72 100 128 151 180" },
+	{ 11, 237, @"0 40 83 128 169", @"0 40 79 124 165" },
+	{ 11, 320, @"0 56 113 169", @"0 56 113 169" },
+	{ 13, 150, @"0 20 40 56 79 100 124 145 169", @"0 20 40 56 79 100 124 145 169" },
+	{ 13, 237, @"0 35 64 100 128 162", @"0 35 64 100 128 162" },
+	{ 13, 320, @"0 44 93 138 183", @"0 44 93 138 183" },
+	{ 15, 150, @"0 16 35 50 64 83 100 119 138 155 176", @"0 16 35 50 64 83 100 119 138 155 176" },
+	{ 15, 237, @"0 26 56 86 119 145 176", @"0 26 56 86 119 145 176" },
+	{ 15, 320, @"0 40 79 124 165", @"0 40 79 124 162" },
+	{ 16.5, 150, @"0 16 31 44 56 72 86 100 119 128 145 162 180", @"0 16 31 44 56 72 86 100 119 128 145 162 180" },
+	{ 16.5, 237, @"0 26 50 77 106 128 155 183", @"0 26 50 77 106 128 155 183" },
+	{ 16.5, 320, @"0 35 72 106 145 183", @"0 35 72 106 145 183" },
+};
+
+static void lineBreaks(void) {
+	NSString *text = @"The quick brown fox jumps over the lazy dog while seven wizards quietly brew a jug of liquid amber. "
+	        @"Every label, table cell and paragraph breaks where the widths of its glyphs say it must.";
+	for (size_t i = 0; i < sizeof(breaks) / sizeof(breaks[0]); i++) {
+		NSTextStorage *ts = [[NSTextStorage alloc] initWithString: text attributes: @{ NSFontAttributeName: fontAt(breaks[i].size) }];
+		NSLayoutManager *lm = [[NSLayoutManager alloc] init];
+		NSTextContainer *tc = [[NSTextContainer alloc] initWithContainerSize: NSMakeSize(breaks[i].width, 1e6)];
+		[tc setLineFragmentPadding: 0];
+		[lm addTextContainer: tc];
+		[ts addLayoutManager: lm];
+		NSUInteger glyphs = NSMaxRange([lm glyphRangeForTextContainer: tc]);
+		NSMutableArray *starts = [NSMutableArray array];
+		for (NSUInteger g = 0; g < glyphs;) {
+			NSRange line;
+			[lm lineFragmentRectForGlyphAtIndex: g effectiveRange: &line];
+			[starts addObject: [NSString stringWithFormat: @"%lu",
+			        (unsigned long) [lm characterRangeForGlyphRange: line actualGlyphRange: NULL].location]];
+			g = NSMaxRange(line);
+		}
+		NSString *got = [starts componentsJoinedByString: @" "];
+		NSString *want = screenFontsByDefault() ? breaks[i].screen : breaks[i].exact;
+		int ok = [got isEqualToString: want];
+		printf("%s: %g: line breaks in %g points%s%s\n", ok ? "PASS" : "FAIL", breaks[i].size, breaks[i].width,
+		       ok ? "" : " got ", ok ? "" : got.UTF8String);
+		failures += !ok;
+	}
+}
+
+// A label's intrinsic width and its width after sizeToFit are whole pixels, rounded up.
+static void labelSizes(void) {
+	NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(0, 0, 300, 100) styleMask: NSWindowStyleMaskTitled
+	        backing: NSBackingStoreBuffered defer: YES];
+	NSTextField *label = [NSTextField labelWithString: @"a longer text here"];
+	[label setFont: fontAt(13)];
+	[[window contentView] addSubview: label];
+	CGFloat scale = [window backingScaleFactor], cell = [[label cell] cellSize].width;
+	NEAR("intrinsic width of a label is whole pixels", [label intrinsicContentSize].width * scale,
+	     ceil([label intrinsicContentSize].width * scale), 0.001);
+	[label sizeToFit];
+	NEAR("width of a label after sizeToFit", [label frame].size.width, ceil(cell * scale) / scale, 0.001);
 }
 
 int main(int argc, char **argv) {
@@ -294,6 +368,8 @@ int main(int argc, char **argv) {
 		screenFontApi();
 		stringAndLayoutWidths();
 		kerning();
+		lineBreaks();
+		labelSizes();
 		printf(failures ? "FAILED %d\n" : "ALL PASSED\n", failures);
 	}
 	return failures != 0;

@@ -46,25 +46,39 @@
 // must never give the same id. The processes share a counter in a file the container keeps (it is mapped, and advanced
 // with atomic operations). Without the file, a process counts on its own.
 // The same file holds the other state the processes of the container share, as further 32-bit words: word 0 is the
-// window id counter, word 1 the cursor scale (the bits of a float, 0 while it was never set).
+// window id counter, word 1 the cursor scale (the bits of a float, 0 while it was never set). The window list follows on
+// the second page; the descriptor stays open for its locks, which closing it would drop.
 static atomic_uint* g_sharedState;
+static int g_sharedStateDescriptor = -1;
 
 static void mapSharedState(void)
 {
-	int fd = open("/var/run/.cgs-window-id", O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0644);
+	int fd = open("/var/run/.cgs-window-id", O_RDWR | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0644);
 	if (fd < 0)
 		return;
-	struct stat st;
-	if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || (st.st_size < (off_t) (2 * sizeof(uint32_t)) &&
-			ftruncate(fd, 4096) != 0))
+	const size_t size = kCGSSharedWindowListOffset + sizeof(CGSSharedWindowList);
+	struct stat st = {0};
+	// A new file is filled, not only given its size: a store to a hole of it would end the process when the disk is full.
+	// Another process may do the same now, or use the file already. Appending never writes over what is there.
+	static const char zeros[4096];
+	while (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size < (off_t) size)
+	{
+		if (write(fd, zeros, sizeof(zeros)) <= 0)
+			break;
+	}
+	if (!S_ISREG(st.st_mode) || st.st_size < (off_t) size)
 	{
 		close(fd);
 		return;
 	}
-	void* memory = mmap(NULL, 2 * sizeof(uint32_t), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-	close(fd);
-	if (memory != MAP_FAILED)
-		g_sharedState = (atomic_uint*) memory;
+	void* memory = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	if (memory == MAP_FAILED)
+	{
+		close(fd);
+		return;
+	}
+	g_sharedStateDescriptor = fd;
+	g_sharedState = (atomic_uint*) memory;
 }
 
 atomic_uint* _CGSSharedState(void)
@@ -73,6 +87,14 @@ atomic_uint* _CGSSharedState(void)
 
 	pthread_once(&once, mapSharedState);
 	return g_sharedState;
+}
+
+CGSSharedWindowList* _CGSSharedWindowList(int* outDescriptor)
+{
+	char* shared = (char*) _CGSSharedState();
+
+	*outDescriptor = g_sharedStateDescriptor;
+	return shared != NULL ? (CGSSharedWindowList*) (shared + kCGSSharedWindowListOffset) : NULL;
 }
 
 @implementation CGSConnection
@@ -183,6 +205,7 @@ atomic_uint* _CGSSharedState(void)
 	return NO;
 }
 
+extern void _CGSPostWindowNotification(CGSConnectionID connection, uint32_t type, CGSWindowID window);
 extern void _CGSPostHotKeyEvent(CGSConnectionID connection, int uid, BOOL pressed, CGEventFlags flags, CGPoint location, uint64_t time);
 
 -(void) setHotKeyWithUID:(int)uid keyCode:(CGKeyCode)keyCode flags:(CGEventFlags)flags exclusion:(int)exclusion
@@ -666,6 +689,16 @@ static CGDisplayChangeSummaryFlags changeFlags(CGSScreen* before, CGSScreen* aft
 	return [NSArray array];
 }
 
+-(CGError) watchWindows:(const CGSWindowID*)windows count:(int)count
+{
+	return kCGErrorNotImplemented;
+}
+
+-(void) postNotification:(uint32_t)type forWindow:(CGSWindowID)window
+{
+	_CGSPostWindowNotification(_connectionId, type, window);
+}
+
 -(void*) nativeDisplay
 {
 	NSInvalidAbstractInvocation();
@@ -759,6 +792,21 @@ static void* g_nativeObserver;
 		[_windows removeObjectForKey: [NSNumber numberWithInt: winId]];
 	}
 	return kCGSErrorSuccess;
+}
+
+-(CGImageRef) newImageOfScreenRect:(CGRect)rect showsCursor:(BOOL)showsCursor
+{
+	return NULL;
+}
+
+-(BOOL) canPostEvents
+{
+	return NO;
+}
+
+-(BOOL) postEventToWindowSystem:(CGEventRef)event
+{
+	return NO;
 }
 
 @end

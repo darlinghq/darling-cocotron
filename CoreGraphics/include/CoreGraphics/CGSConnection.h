@@ -19,10 +19,12 @@
 #ifndef CGSCONNECTION_H
 #define CGSCONNECTION_H
 #import <Foundation/NSObject.h>
+#import <Foundation/NSArray.h>
 #import <Foundation/NSDictionary.h>
 #include <CoreGraphics/CGSServerSPI.h>
 #include <CoreGraphics/CGEventTypes.h>
 #include <CoreGraphics/CoreGraphicsPrivate.h>
+#import <CoreGraphics/CGSWindow.h>
 #if defined(__clang__) /* the ppc slice has the atomic operations from its compat header */
 #include <stdatomic.h>
 #endif
@@ -74,8 +76,23 @@
 // one, which is the default. The window's id is the number CGWindow gives the UI layer's platform window.
 -(CGSWindow*) newToplevelWindowWithAttributes:(const CGSToplevelAttributes*)attributes;
 -(BOOL) supportsTranslucentToplevels;
+// A new opaque image of the screen under `rect` (global space, points), in the display's pixels, with the pointer's
+// picture when asked; the caller releases it. NULL when the window system does not let a client read the screen,
+// which is the default.
+-(CGImageRef) newImageOfScreenRect:(CGRect)rect showsCursor:(BOOL)showsCursor;
+// Whether events this process posts can reach other programs.
+-(BOOL) canPostEvents;
+// Gives a posted keyboard, mouse or scroll event to the window system, which delivers it to whatever is under the
+// pointer or has the keyboard, this process included. NO: it cannot, the event stays in the process.
+-(BOOL) postEventToWindowSystem:(CGEventRef)event;
 // The ids of the shown toplevel windows, front to back (see _CGSOrderedToplevelWindowIDs()). The default knows of none.
 -(NSArray<NSNumber*>*) orderedToplevelWindowIDs;
+
+// The windows, of any process, whose changes the backend posts from now on, instead of the ones named before (see
+// CGSRequestNotificationsForWindows() in CGSServerSPI.h). The default is kCGErrorNotImplemented.
+-(CGError) watchWindows:(const CGSWindowID*)windows count:(int)count;
+// For backends: calls the procs of the connection for a notification of a window. Main thread.
+-(void) postNotification:(uint32_t)type forWindow:(CGSWindowID)window;
 
 // Activates the windows of another process directly through the display server (see
 // _CGSActivateProcess() for the options). Returns kCGErrorSuccess when a request was sent and
@@ -91,8 +108,9 @@
 -(CGError) destroyWindow:(CGSWindowID)winId;
 
 // The windows of Darling processes, front to back, each described with the
-// kCGWindow* keys of CGWindowListCopyWindowInfo(). Only the caller's own
-// windows carry kCGWindowName. The default implementation knows no windows.
+// kCGWindow* keys of CGWindowListCopyWindowInfo(). The windows of other processes
+// carry kCGWindowName only where CGPreflightScreenCaptureAccess() answers yes, and
+// on X11 never. The default implementation knows no windows.
 -(NSArray<NSDictionary*>*) copyWindowDescriptions;
 
 // Mouse location in CG coordinates, i.e. relative to the upper left corner
@@ -281,6 +299,15 @@
 // The windows of this process were asked (by another process) to be activated, and the window
 // system has no request for it: the observer is told. Backends call it on the main thread.
 -(void) activationRequested;
+@end
+
+@interface CGSConnection (SharedList)
+// For backends whose window system does not show a program the windows of others: the description of a window from its
+// listing, and those of the windows the other processes of the container share (see -[CGSWindow shareListing:]), added
+// process by process, each front to back.
+-(NSDictionary*) descriptionOfWindow:(CGSWindowID)windowID listing:(const CGSWindowListing*)listing title:(NSString*)title
+	owner:(pid_t)pid name:(NSString*)ownerName;
+-(void) addSharedWindowDescriptionsTo:(NSMutableArray<NSDictionary*>*)descriptions;
 @end
 
 // The window system's input focus moved to a window of this process (ours), or to another client; the

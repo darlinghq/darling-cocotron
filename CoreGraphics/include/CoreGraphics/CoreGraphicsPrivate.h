@@ -373,6 +373,9 @@ CGError _CGSActivateProcess(pid_t pid, uint32_t options);
 // and system daemons, are not applications of the window system.
 Boolean _CGSProcessHasConnection(pid_t pid);
 #define kCGSProcessConnectionNotificationPrefix "org.darlinghq.process-connection."
+// The libnotify name that is posted whenever a process has connected to the window system, once
+// _CGSProcessHasConnection() is true for it.
+#define kCGSProcessConnectionsNotificationName "org.darlinghq.process-connections"
 // The Darling process that has the input focus: the process that most recently reported (through
 // _CGSSetFrontProcess) or was requested (through _CGSRequestFrontProcess) to be the front process,
 // as long as it has not resigned since, shared by all Darling processes. When no process is
@@ -432,6 +435,29 @@ int CPSEnableForegroundOperation(CPSProcessSerNum* psn, uint32_t flags1, uint32_
 // _CGSRequestFrontApplication() for the process: its errors, kCGErrorNoneAvailable for a serial
 // number that names no live process.
 int CPSSetFrontProcess(CPSProcessSerNum* psn);
+// QUIRK: the calls below are private and not documented. Evidence, tier 4 (inference), as the public projects are about the
+// SkyLight functions of the same names:
+// - CPSSetFrontProcessWithOptions(), its arguments and options: yabai (https://github.com/asmvik/yabai, src/misc/extern.h and
+//   src/window_manager.h).
+// - CPSGetKeyFocusProcess() and CPSReleaseKeyFocusWithID(), their arguments, and the error of the latter: cua
+//   (https://github.com/trycua/cua, libs/cua-driver/rust/crates/platform-macos/src/input/skylight.rs).
+// - The size of the second result, and the arguments of CPSModifyConnectionNotifications(): the calls of a program.
+// The meaning of that result and the other errors are chosen here. Test: tests/coregraphics-cps-key-focus.m
+// CPSSetFrontProcess() with a window of the process to bring forward (0: none in particular) and options: all windows come
+// forward, not the one alone; a user asked for it, which changes nothing here; no window comes forward.
+// kCGErrorIllegalArgument for another option, kCGErrorNotImplemented for kCPSNoWindows, and kCGErrorCannotComplete for a
+// window that is not the front one of the process, which nothing can bring forward for another process.
+#define kCPSAllWindows 0x100
+#define kCPSUserGenerated 0x200
+#define kCPSNoWindows 0x400
+int CPSSetFrontProcessWithOptions(CPSProcessSerNum* psn, uint32_t window, uint32_t options);
+// The process that has the keyboard focus, by _CGSGetFrontProcess(), whose errors it returns, with the results left alone.
+// *stolen (may be NULL): whether the process took the focus without being the front one, which never happens here.
+int CPSGetKeyFocusProcess(CPSProcessSerNum* psn, Boolean* stolen);
+// Gives back a key focus that was taken, by the identifier it was taken with. kCGErrorInvalidOperation, as there is none.
+int CPSReleaseKeyFocusWithID(int32_t identifier);
+// kCGErrorNotImplemented.
+int CPSModifyConnectionNotifications(uint32_t connection, uint32_t mask1, uint32_t mask2, uint32_t mask3);
 // Called in this process when the front process changed (by any process), on the main thread, and
 // at once in the thread that reported or requested the change when it was this process. previous
 // and current are pids, 0 for none known (the focus is in another client of the window system).
@@ -623,13 +649,21 @@ extern uint32_t CGEventGetEventRecordSize(CGEventRef event);
 
 // The event stream of the process: the events that are for this process once they have been
 // through the event taps (CGEventPost() and friends deliver here), in the order they came, for
-// the frameworks above CoreGraphics to read. Thread safe. There is no Mach message, port or
-// thread behind it.
+// the frameworks above CoreGraphics to read. Thread safe. There is no thread behind it.
 //
-// The stream keeps events only while a reader is registered with _CGSEventStreamSetReadySource().
+// The stream keeps events only while a reader is registered with _CGSEventStreamSetReadySource(), or once
+// the program reads it with CGSGetEventPort() or CGEventCreateNextEvent() (CGSServerSPI.h).
 // _CGSEventStreamPost() is for the window system: it enters the event at the first tap, as an
 // event of the hardware, and retains it until it has been delivered.
 extern void _CGSEventStreamPost(CGEventRef event);
+// For a window system backend that gave a posted event to the window system (-postEventToWindowSystem:): around the
+// decoding of what comes back of it. The first event of the same kind that the backend then posts is the posted one
+// returning: it has been through the event taps and goes straight to the stream, with the poster's fields. With a
+// NULL event (a key the backend pressed on its own) nothing reaches the stream.
+extern void _CGSEventStreamBeginEcho(CGEventRef posted, CGEventType type);
+extern void _CGSEventStreamEndEcho(void);
+// Whether the string of a keyboard event was set by a client, not derived from its key code.
+extern bool _CGSEventHasSetString(CGEventRef event);
 // For the window system: the keys it knows to be down now, as a bitmap of 256 bits (bit n of the map, from the lowest
 // bit of the first byte, is the key code n). A key that _CGSEventStreamPost() reported as pressed and that is not in the
 // map has been released without the process hearing of it (the keyboard focus was elsewhere), and goes up in the
@@ -641,7 +675,7 @@ extern CGEventRef _CGSEventStreamCopyNextEvent(void);
 // Registers the run loop source that is signalled, and its run loop woken, when an event arrives
 // at an empty stream. For the thread that waits for events: it reads the stream from where it
 // waits (before each wait, and after each wake up). A new registration replaces the old one;
-// NULL for both stops the stream and drops what is waiting.
+// NULL for both stops the stream and drops what is waiting, unless the program reads it itself.
 extern void _CGSEventStreamSetReadySource(CFRunLoopSourceRef _Nullable source, CFRunLoopRef _Nullable runLoop);
 
 // Fields of our own on the input events the window system backends post, for what a CGEvent has no
@@ -703,9 +737,9 @@ enum {
 	// Not 0: the source has no position for the finger (the end of a finger that carries none, a cancel): the
 	// finger is where its previous event left it, and the location fields of the event are not meaningful.
 	kCGSTouchLocationUnknown = 200,
-	// The number of the window a touch event of the application is for (the fields of mouse events that name a
-	// window do not belong to gesture events), with the event's location. 0 when the event names the window
-	// system's window.
+	// The number of the window a touch event of the application or a posted scroll wheel event is for (the fields
+	// of mouse events that name a window do not belong to gesture and scroll wheel events), with the event's
+	// location. 0 when the event names the window system's window.
 	kCGSTouchWindowNumber = 201,
 	// Tablet tools: the documented proximity fields belong only to proximity CGEvents, but AppKit gets the
 	// tool's identity from the pointer events too. These common fields carry it on both kinds (the

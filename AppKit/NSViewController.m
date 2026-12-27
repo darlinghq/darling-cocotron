@@ -2,6 +2,7 @@
 #import <AppKit/NSAnimationContext.h>
 #import <AppKit/NSLayoutAnchor.h>
 #import <AppKit/NSLayoutConstraint.h>
+#import <AppKit/NSLinkedOnOrAfter.h>
 #import <AppKit/NSNib.h>
 #import <AppKit/NSNibLoading.h>
 #import <AppKit/NSRaise.h>
@@ -97,6 +98,7 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
         [NS_EXTRA(NSViewController, self)->_childViewControllers release];
         [NS_EXTRA(NSViewController, self)->_storyboard release];
         [NS_EXTRA(NSViewController, self)->_segueTemplates release];
+        [NS_EXTRA(NSViewController, self)->_presentedViewControllers release];
         [NS_EXTRA(NSViewController, self)->_editors release];
         [NS_EXTRA(NSViewController, self)->_autounbinder release];
     }
@@ -275,9 +277,13 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
     if (child == nil || index < 0 ||
         index > (NSInteger) [NS_EXTRA(NSViewController, self)->_childViewControllers count])
         [NSException raise: NSInvalidArgumentException
-                    format: @"-[%@ %@] invalid child %@ or index %ld",
+                    format: @"-[%@ %@]: %@ cannot become child view controller %ld",
                             [self class], NSStringFromSelector(_cmd), child,
                             (long) index];
+    // QUIRK: a controller that is a child already keeps its place, whatever the index. Not documented. Evidence:
+    // black-box observation on macOS 26.7.3 (tier 2). Test: tests/appkit-viewcontroller-add-existing-child.m
+    if ([child parentViewController] == self)
+        return;
 
     [child retain];
     if ([child parentViewController] != nil)
@@ -292,7 +298,7 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
 - (void) removeChildViewControllerAtIndex: (NSInteger) index {
     if (index < 0 || index >= (NSInteger) [NS_EXTRA(NSViewController, self)->_childViewControllers count])
         [NSException raise: NSRangeException
-                    format: @"-[%@ %@] index %ld out of bounds", [self class],
+                    format: @"-[%@ %@]: there is no child view controller %ld", [self class],
                             NSStringFromSelector(_cmd), (long) index];
 
     NSViewController *child = [NS_EXTRA(NSViewController, self)->_childViewControllers objectAtIndex: index];
@@ -445,15 +451,25 @@ static NSArray *transitionsStillInEffect(NSArray *transitions) {
     NSString *path = [NS_EXTRA(NSViewController, self)->_storyboard _pathForNibNamed: name];
     if (path == nil)
         path = [bundle pathForResource: name ofType: @"nib"];
-    // A nil nibName with no nib named after the class raises NSInternalInconsistencyException (reported on
-    // darling-cocotron#1735 for macOS 26.7.3 and 10.14.4). Test: tests/viewcontroller-default-nib.m
+    // QUIRK: with a nil nibName and no nib named after the class, the controller gets an empty view of 500x500
+    // points that resizes with its superview. In a program built against an SDK older than 10.10 this raises.
+    // Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2) with programs marked for the SDKs
+    // 10.6, 10.9, 10.10, 10.14, 10.15, 11.0 to 15.5 and 26. Test: tests/viewcontroller-without-nib.m
+    if (path == nil && !named && NSProgramLinkedOnOrAfterSDK(NS_SDK_VERSION_MACOSX_10_10)) {
+        NSView *view = [[NSView alloc] initWithFrame: NSMakeRect(0, 0, 500, 500)];
+
+        [view setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
+        [self setView: view];
+        [view release];
+        return;
+    }
     if (path == nil && !named)
         [NSException raise: NSInternalInconsistencyException
-                    format: @"-[%@ loadView] could not load the \"(null)\" nib.", [self class]];
+                    format: @"%@ was made without a nib name, and no nib has the name of its class", [self class]];
     // An explicit nibName with no such nib raises too (probe P16 case E, macOS 26.1).
     if (path == nil)
         [NSException raise: NSInternalInconsistencyException
-                    format: @"-[NSNib _initWithNibNamed:bundle:options:] could not load the nib '%@' in bundle %@.",
+                    format: @"There is no nib called %@ in %@",
                             name, bundle];
 
     NSMutableDictionary *nameTable = [NSMutableDictionary dictionaryWithObject: self forKey: NSNibOwner];

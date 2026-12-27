@@ -41,7 +41,7 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 #endif
 
-typedef NSUInteger NSGlyph;
+typedef unsigned int NSGlyph;
 
 enum {
     NSNullGlyph = 0,

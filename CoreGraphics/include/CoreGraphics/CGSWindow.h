@@ -92,6 +92,9 @@ typedef enum {
 	kCGSToplevelEventFullscreenSettled,
 	// The window system's preferred scale for the window changed (see -toplevelPreferredScale120).
 	kCGSToplevelEventPreferredScaleChanged,
+	// The first frame of the window's backing since the window was shown went to the window system. Windows that the
+	// window system shows only over a window with contents (Wayland: pop-ups) can be shown from now on.
+	kCGSToplevelEventContentsShown,
 } CGSToplevelEventKind;
 
 // What kCGSToplevelEventConfigured carries.
@@ -167,6 +170,18 @@ typedef struct {
 	CGRect ownedRect;
 } CGSToplevelHints;
 
+// What a window list says of a window, for a window system that does not let a program see the windows of others: the
+// process that owns the window shares it with the other processes of the container (see -shareListing:).
+typedef struct {
+	double x, y, width, height; // points; y down from the top of the main display, or as the next line says
+	double alpha;
+	uint64_t place;             // among the windows of the process: larger is further in front
+	int32_t level;
+	uint8_t onScreen;
+	uint8_t yUp;                // y is the window's lower edge, up from the bottom of the main display
+	uint8_t unused[2];
+} CGSWindowListing;
+
 @interface CGSWindow : NSObject {
 	CGSConnection* _connection;
 	CGSWindowID _windowId;
@@ -188,6 +203,8 @@ typedef struct {
 	NSString* _inputMethodSurroundingText;
 	CFRange _inputMethodSurroundingSelection;
 	uint32_t _inputMethodContentHint, _inputMethodContentPurpose;
+	// The window's entry in the shared window list, plus one; 0 before the first use, -1 when it has none (any more).
+	int _sharedEntry;
 }
 
 -(instancetype) initWithRegion:(CGSRegionRef) region
@@ -542,6 +559,15 @@ typedef struct {
 
 -(void) _surfaceInvalidated:(CGSSurfaceID) surfaceId;
 
+@end
+
+@interface CGSWindow (SharedList)
+// For backends: what the window lists of the other processes of the container say of the window from now on, and its
+// title. The first call takes an entry of the shared list, the others only write to memory. The entry goes with
+// -invalidate, and with the process.
+-(void) shareListing:(const CGSWindowListing*) listing;
+-(void) shareTitle:(NSString*) title;
+-(void) withdrawListing;
 @end
 
 // The gray of the line at the edge of a borderless window with a shadow and of a menu (the light and the dark

@@ -75,6 +75,9 @@ const CGFloat NSTableViewDefaultRowHeight = 17.0f;
 - (BOOL) delegateSelectionShouldChange;
 - (NSIndexSet *) _delegateFilteredSelection: (NSIndexSet *) proposed;
 - (BOOL) _userSelectRowIndexes: (NSIndexSet *) indexes byExtendingSelection: (BOOL) extend;
+- (void) _toggleSelectionOfRow: (NSInteger) row;
+- (void) _extendSelectionToRow: (NSInteger) row;
+- (void) _rememberClickFromRow: (NSInteger) anchor toRow: (NSInteger) end;
 - (void) _recycleAllCellViews;
 - (void) _sizeColumnToFit: (NSInteger) columnIndex;
 - (void) _moveColumn: (NSInteger) columnIndex toColumn: (NSInteger) newIndex notify: (BOOL) notify;
@@ -426,6 +429,7 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
     [_gridColor release];
     [NS_EXTRA(NSTableView, self)->_selectedRowIndexes release];
     [NS_EXTRA(NSTableView, self)->_draggedRows release];
+    [NS_EXTRA(NSTableView, self)->_shiftSelection release];
     [NS_EXTRA(NSTableView, self)->_selectedColumns release];
     [NS_EXTRA(NSTableView, self)->_sortDescriptors release];
     [NS_EXTRA(NSTableView, self)->_registeredNibs release];
@@ -2764,6 +2768,65 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
     return allowed;
 }
 
+- (void) _rememberClickFromRow: (NSInteger) anchor toRow: (NSInteger) end {
+    NS_EXTRA(NSTableView, self)->_shiftAnchor = anchor;
+    NS_EXTRA(NSTableView, self)->_shiftEnd = end;
+    [NS_EXTRA(NSTableView, self)->_shiftSelection release];
+    NS_EXTRA(NSTableView, self)->_shiftSelection = [NS_EXTRA(NSTableView, self)->_selectedRowIndexes copy];
+}
+
+// QUIRK: a click with the Command key adds a row to the selection or takes it out, also with the Shift key. Without multiple
+// selection it selects the row, or empties the selection if that is allowed. The Option key makes no difference. Not
+// documented. Evidence: black-box observation on macOS 26.7.3 (tier 2). Test: tests/appkit-table-modifier-clicks.m
+- (void) _toggleSelectionOfRow: (NSInteger) row {
+    if (![self isRowSelected: row]) {
+        [self _userSelectRowIndexes: [NSIndexSet indexSetWithIndex: row] byExtendingSelection: [self allowsMultipleSelection]];
+        if ([self isRowSelected: row])
+            [self _rememberClickFromRow: row toRow: row];
+    } else if ([self allowsEmptySelection] || [self numberOfSelectedRows] > 1) {
+        NSMutableIndexSet *remaining = [[[self selectedRowIndexes] mutableCopy] autorelease];
+
+        [remaining removeIndex: row];
+        [self _userSelectRowIndexes: remaining byExtendingSelection: NO];
+
+        // QUIRK: the next Shift-click starts at the selected row after this one, and replaces the rows that follow that one
+        // directly. Evidence and test as above. GUESS: after the last selected row it is the one before.
+        NSIndexSet *current = [self selectedRowIndexes];
+        if ([current count] && ![current containsIndex: row]) {
+            NSUInteger anchor = [current indexGreaterThanIndex: row];
+            if (anchor == NSNotFound)
+                anchor = [current lastIndex];
+            NSUInteger end = anchor;
+            while ([current containsIndex: end + 1])
+                end++;
+            [self _rememberClickFromRow: anchor toRow: end];
+        }
+    }
+}
+
+// QUIRK: a click with the Shift key selects the rows between the last row clicked without it (see -_toggleSelectionOfRow: for a
+// row taken out) and this one. They replace the rows of the Shift-click before; other selected rows stay. If the selection has
+// changed otherwise, or the delegate refused the clicked row, it starts at the last selected row, and at the first row of the
+// table if none is selected.
+// Evidence and test as above. GUESS: a selection made with the keyboard counts as such a change.
+- (void) _extendSelectionToRow: (NSInteger) row {
+    NSIndexSet *current = [self selectedRowIndexes];
+    NSInteger anchor = [current count] ? [current lastIndex] : 0, end = anchor;
+
+    // The delegate may have refused the row clicked last.
+    if ([current containsIndex: NS_EXTRA(NSTableView, self)->_shiftAnchor] &&
+        [current isEqualToIndexSet: NS_EXTRA(NSTableView, self)->_shiftSelection]) {
+        anchor = NS_EXTRA(NSTableView, self)->_shiftAnchor;
+        end = NS_EXTRA(NSTableView, self)->_shiftEnd;
+    }
+
+    NSMutableIndexSet *rows = [[current mutableCopy] autorelease];
+    [rows removeIndexesInRange: NSMakeRange(MIN(anchor, end), ABS(anchor - end) + 1)];
+    [rows addIndexesInRange: NSMakeRange(MIN(anchor, row), ABS(anchor - row) + 1)];
+    [self _userSelectRowIndexes: rows byExtendingSelection: NO];
+    [self _rememberClickFromRow: anchor toRow: row];
+}
+
 - (BOOL) _userSelectRowIndexes: (NSIndexSet *) indexes byExtendingSelection: (BOOL) extend {
     NSIndexSet *current = NS_EXTRA(NSTableView, self)->_selectedRowIndexes;
     NSMutableIndexSet *proposed = [[indexes mutableCopy] autorelease];
@@ -2929,43 +2992,10 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
             return;
         }
 
-        if ([event modifierFlags] &
-            NSAlternateKeyMask) {                    // extend/change selection
-            if ([self isRowSelected: NS_EXTRA(NSTableView, self)->_clickedRow]) { // deselect previously
-                                                     // selected?
-                if ([self allowsEmptySelection] ||
-                    [self numberOfSelectedColumns] > 1) {
-                    NSMutableIndexSet *remaining = [[[self selectedRowIndexes] mutableCopy] autorelease];
-
-                    [remaining removeIndex: NS_EXTRA(NSTableView, self)->_clickedRow];
-                    [self _userSelectRowIndexes: remaining byExtendingSelection: NO];
-                }
-            } else if ([self allowsMultipleSelection]) {
-                [self _userSelectRowIndexes: [NSIndexSet
-                                                     indexSetWithIndex: NS_EXTRA(NSTableView, self)->_clickedRow]
-                        byExtendingSelection: YES]; // add to selection
-            }
-        } else if ([event modifierFlags] & NSShiftKeyMask) {
-            if ([self allowsMultipleSelection] && [self selectedRow] != -1) {
-                NSInteger startRow = [self selectedRow];
-                NSInteger endRow = NS_EXTRA(NSTableView, self)->_clickedRow;
-
-                if (NS_EXTRA(NSTableView, self)->_clickedRow < startRow) {
-                    endRow = startRow;
-                    startRow = NS_EXTRA(NSTableView, self)->_clickedRow;
-                }
-
-                [self _userSelectRowIndexes:
-                                      [NSIndexSet
-                                              indexSetWithIndexesInRange:
-                                                      NSMakeRange(startRow,
-                                                                  endRow - startRow +
-                                                                          1)]
-                        byExtendingSelection: NO];
-            } else
-                [self _userSelectRowIndexes: [NSIndexSet
-                                                     indexSetWithIndex: NS_EXTRA(NSTableView, self)->_clickedRow]
-                        byExtendingSelection: NO];
+        if ([event modifierFlags] & NSCommandKeyMask) {
+            [self _toggleSelectionOfRow: NS_EXTRA(NSTableView, self)->_clickedRow];
+        } else if (([event modifierFlags] & NSShiftKeyMask) && [self allowsMultipleSelection]) {
+            [self _extendSelectionToRow: NS_EXTRA(NSTableView, self)->_clickedRow];
         } else { // normal selection, allow for dragging
             BOOL dragging = NO;
             NSEvent *down = event;
@@ -3045,6 +3075,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
                 [self _userSelectRowIndexes: [NSIndexSet
                                                      indexSetWithIndex: NS_EXTRA(NSTableView, self)->_clickedRow]
                         byExtendingSelection: NO];
+                [self _rememberClickFromRow: firstClickedRow toRow: firstClickedRow];
                 if ([self allowsMultipleSelection] == YES) {
                     do {
                         NSPoint point;
@@ -3074,6 +3105,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
                             [self _userSelectRowIndexes:
                                           [NSIndexSet indexSetWithIndexesInRange: NSMakeRange(startRow, endRow - startRow + 1)]
                                     byExtendingSelection: NO];
+                            [self _rememberClickFromRow: firstClickedRow toRow: row];
                         }
 
                         [self noteSelectionIsChanging];

@@ -239,6 +239,7 @@ static void registerProcessConnectionOnce(void)
 		notify_register_check(name, &token) != NOTIFY_STATUS_OK)
 		return;
 	notify_set_state(token, start != 0 ? start : 1);
+	notify_post(kCGSProcessConnectionsNotificationName);
 	// The token stays registered; the entry is replaced by the next process with this pid.
 }
 
@@ -282,6 +283,16 @@ CGError _CGSActivateProcess(pid_t pid, uint32_t options)
 	// process has no window of its own kind there, as a Wayland client has none on an X server
 	// that Xwayland provides) is asked of the process itself.
 	_CGSLoadBackendOnce();
+
+	// The processes report the changes of the input focus. When the focus is in a window of the process already, none
+	// will come: another process became the front process without it (one that has no window for the focus). The request
+	// ends here again, with the process as the front one.
+	pid_t focused = 0, front = 0;
+	if (g_backendClass != nil && [g_backendClass copyFrontProcessID: &focused] == kCGErrorSuccess && focused == pid &&
+		_CGSGetFrontProcess(&front) == kCGErrorSuccess && front != pid &&
+		_CGSRequestFrontApplication(pid, options) == kCGErrorSuccess)
+		return kCGErrorSuccess;
+
 	if (g_backendClass != nil &&
 		[g_backendClass activateWindowsOfProcess: pid options: options] == kCGErrorSuccess)
 		return kCGErrorSuccess;
@@ -935,6 +946,11 @@ void _CGSProcessNativeConnectionEvents(void)
 void* _CGSNativeConnectionKeyboardFocus(void)
 {
 	return [nativeConnection() keyboardFocus];
+}
+
+BOOL _CGSNativeConnectionAnotherClientIsActivated(void)
+{
+	return [nativeConnection() anotherClientIsActivated];
 }
 
 uint64_t _CGSNativeConnectionModifierFlags(void)

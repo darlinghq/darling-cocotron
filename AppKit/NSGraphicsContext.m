@@ -103,6 +103,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         return nil;
     }
 
+    // One unit is a point of the bitmap's size, not a pixel (macOS 26.7.3; appkit-bitmap-size-in-points.m).
+    NSSize size = [imageRep size];
+    if (size.width > 0 && size.height > 0)
+        CGContextScaleCTM(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort,
+                          [imageRep pixelsWide] / size.width, [imageRep pixelsHigh] / size.height);
+
     NS_EXTRA(NSGraphicsContext, self)->_focusStack = [NSMutableArray new];
     NS_EXTRA(NSGraphicsContext, self)->_isDrawingToScreen = YES;
     NS_EXTRA(NSGraphicsContext, self)->_isFlipped = NO;
@@ -209,16 +215,17 @@ NSMutableArray *NSCurrentFocusStack() {
 + (void) saveGraphicsState {
     NSGraphicsContext *current = _currentContext();
 
-    if (current != nil) {
-        [_contextStack() addObject: current];
-        [current saveGraphicsState];
-    }
+    // Having no context is a state too: the matching restore goes back to none.
+    [_contextStack() addObject: current != nil ? (id) current : [NSNull null]];
+    [current saveGraphicsState];
 }
 
 + (void) restoreGraphicsState {
-    NSGraphicsContext *current = [_contextStack() lastObject];
+    id saved = [_contextStack() lastObject];
 
-    if (current != nil) {
+    if (saved != nil) {
+        NSGraphicsContext *current = saved != [NSNull null] ? saved : nil;
+
         [self setCurrentContext: current];
         [_contextStack() removeLastObject];
         [current restoreGraphicsState];

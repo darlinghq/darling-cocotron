@@ -217,6 +217,12 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
 
 @implementation WaylandDisplay
 
+// The compositor places pop-ups (xdg_positioner's constraint adjustment), and a client is not told where its windows
+// are, so AppKit must not move a menu by the screen's edges itself.
+- (BOOL) _keepsPopUpsOnScreen {
+    return YES;
+}
+
 - (instancetype) init {
     // WaylandBackendSelected() is shared with CoreGraphics' Wayland backend (see
     // WaylandLibrary.h): the two frameworks pick a display server independently, and
@@ -1672,8 +1678,8 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
         [window unmap];
 }
 
-// Menus that were ordered in before their parent's first configure are mapped now that a window
-// has been configured (each decides again which window it belongs to).
+// Popups that were ordered in before their parent had contents are mapped now that a window was configured or
+// showed its first frame (each decides again which window it belongs to, and may go on waiting).
 - (void) mapPopupsWaitingForParent {
     NSMutableArray *waiting = [NSMutableArray array];
     for (CFIndex i = 0; i < CFArrayGetCount(_windows); i++) {
@@ -1683,6 +1689,12 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
     }
     for (WaylandWindow *window in waiting)
         [window ensureMapped];
+}
+
+- (void) mapDismissedPopups {
+    for (CFIndex i = 0; i < CFArrayGetCount(_windows); i++)
+        [(WaylandWindow *) CFArrayGetValueAtIndex(_windows, i) allowDismissedPopup];
+    [self mapPopupsWaitingForParent];
 }
 
 - (void) cancelPopupMenus {
@@ -1761,6 +1773,16 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
     CFArrayAppendValue(_windows, window);
 }
 
+// A compositor can take a toplevel's activated state while the keyboard stays with the application, as sway does for a
+// click in a menu of the menu bar's layer surface. The application has not lost the focus then, and it does not resign
+// while another client's window is not the activated one. A keyboard that leaves afterwards is reported by itself.
+- (BOOL) applicationKeepsFocusOfWindow: (WaylandWindow *) window {
+    if (_CGSNativeConnectionAnotherClientIsActivated())
+        return NO;
+    WaylandWindow *keyboard = [self keyboardWindow];
+    return keyboard != nil && (keyboard == window || [keyboard wantsLayerSurface] || [keyboard isPopup]);
+}
+
 // A window lost the keyboard focus or the compositor's activation. The focus moving from one of our
 // surfaces to another arrives as a loss and a gain in the same dispatch; a loss that no gain follows
 // means another client has it.
@@ -1776,6 +1798,13 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
             return;
     }
     [self keyboardFocusLeftApplication];
+}
+
+// The compositor ends a menu's grab for a click elsewhere. The keyboard may stay with the window below the menu even
+// when that click was on another client's window: if one of those is the activated toplevel now, the focus is there.
+- (void) menuGrabEndedByCompositor {
+    if (_CGSNativeConnectionAnotherClientIsActivated())
+        [self keyboardFocusLeftApplication];
 }
 
 // Another client has the keyboard focus: no window of the application is active any more, including

@@ -226,6 +226,7 @@ typedef enum {
     uint64_t _orderStamp, _creationStamp;
     BOOL _uiActivated, _uiSuspended;
     BOOL _uiMinimized;
+    BOOL _uiMinimizeWaits; // to be minimized when the first configure arrives
     // Fullscreen: what was asked for, what the compositor said, and whether a change waits for its answer.
     BOOL _uiFullscreenRequested, _uiFullscreen, _uiFullscreenSettling;
     NSUInteger _uiSettleToken;
@@ -340,6 +341,9 @@ typedef enum {
 - (struct wl_proxy *) xdgSurfaceProxy;
 - (struct wl_proxy *) toplevelProxy;
 - (struct wl_proxy *) popupProxy;
+// Whether the compositor was given contents of the window since it was shown (the UI layer's backing, or a surface that is
+// drawn by other means, whose frames are not seen here).
+- (BOOL) hasContentsOnSurface;
 - (struct wl_proxy *) layerSurfaceProxy;
 // The pop-up grab: the serial of the input event that entitles the pop-up to a grab, set before the window is shown (0:
 // no grab).
@@ -363,6 +367,8 @@ typedef enum {
 - (void) alphaModifierAvailable;
 // The opacity the window lists in CGWindowListCopyWindowInfo().
 - (CGFloat) listedAlpha;
+// What the window lists say of the window, in this process and in the others.
+- (CGSWindowListing) listing;
 - (void) setSurfaceCommitObserver: (id<CGSWaylandSurfaceCommitObserver>) observer;
 - (void) commitUISurface;
 

@@ -26,6 +26,24 @@
 	"0x000A" = "insertNewline:";
 	"0x000D" = "insertNewline:";
 
+	/* QUIRK: Backspace (the character is DEL), Return, Enter, Tab and Escape with Shift and Option.
+	   Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2).
+	   Test: tests/appkit-standard-key-bindings.m. */
+	"0x007F" = "deleteBackward:";
+	"shift,0x007F" = "deleteBackward:";
+	"alt,0x007F" = "deleteWordBackward:";
+	"alt,shift,0x007F" = "deleteWordBackward:";
+	"shift,0x000D" = "insertNewline:";
+	"alt,0x000D" = "insertNewlineIgnoringFieldEditor:";
+	"alt,shift,0x000D" = "insertNewlineIgnoringFieldEditor:";
+	"0x0003" = "insertNewline:";
+	"alt,0x0003" = "insertNewlineIgnoringFieldEditor:";
+	"alt,0x0009" = "insertTabIgnoringFieldEditor:";
+	"alt,shift,0x0009" = "insertTabIgnoringFieldEditor:";
+	"shift,0x001B" = "cancelOperation:";
+	"alt,0x001B" = "complete:";
+	"alt,shift,0x001B" = "complete:";
+
 	"keypad,0xF700" = "moveUp:";			/* NSUpArrowFunctionKey */
 	"keypad,0xF701" = "moveDown:";			/* NSDownArrowFunctionKey */
 	"shift,keypad,0xF700" = "moveUpAndModifySelection:";

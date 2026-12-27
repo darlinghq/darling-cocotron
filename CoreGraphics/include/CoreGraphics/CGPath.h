@@ -190,7 +190,7 @@ COREGRAPHICS_EXPORT CFArrayRef _Nullable CGPathCreateSeparateComponents(
 COREGRAPHICS_EXPORT bool CGPathIntersectsPath(
         CGPathRef _Nullable path1, CGPathRef _Nullable path2, bool evenOddFillRule);
 // The path with every curve replaced by line segments that stay within `flatteningThreshold` of it (using at most
-// 4096 segments per curve; NULL if the threshold is not a positive number).
+// 4096 segments per curve).
 COREGRAPHICS_EXPORT CGPathRef _Nullable CGPathCreateCopyByFlattening(
         CGPathRef _Nullable path, CGFloat flatteningThreshold);
 

@@ -24,16 +24,25 @@ __attribute__((objc_root_class))
 @interface NSString { @public Class isa; const char *c; unsigned length; }
 + (Class) class;
 - (BOOL) isEqualToString: (NSString *) other;
+- (void) dealloc;
 @end
 @implementation NSString
 + (Class) class { return self; }
 - (BOOL) isEqualToString: (NSString *) other { return strcmp(c, other->c) == 0; }
+- (void) dealloc {}
 @end
 
 __attribute__((objc_root_class))
 @interface NSData { @public Class isa; size_t length; }
+- (size_t) length;
+- (const void *) bytes;
+- (void) release;
 @end
+static int liveFiles; // made by a source and not released
 @implementation NSData
+- (size_t) length { return length; }
+- (const void *) bytes { return NULL; }
+- (void) release { liveFiles--; }
 @end
 @interface NSMutableData : NSData
 + (instancetype) data;
@@ -67,7 +76,7 @@ __attribute__((objc_root_class))
 @end
 
 __attribute__((objc_root_class))
-@interface Consumer { @public Class isa; NSData *data; int references; }
+@interface Consumer { @public Class isa; NSData *data; int references; BOOL refuses; }
 + (Class) class;
 - (void) release;
 @end
@@ -76,8 +85,27 @@ __attribute__((objc_root_class))
 - (void) release { references--; }
 @end
 
+// An image source: its type and the length of its file.
+__attribute__((objc_root_class))
+@interface Source { @public Class isa; NSString *type; size_t length; }
++ (Class) class;
+- (NSString *) type;
+- (NSData *) copyEncodedData;
+@end
+@implementation Source
++ (Class) class { return self; }
+- (NSString *) type { return type; }
+- (NSData *) copyEncodedData {
+    NSMutableData *file = [NSMutableData data];
+    file->length = length;
+    liveFiles++;
+    return file;
+}
+@end
+
 typedef NSString *CFStringRef;
-typedef void *CFArrayRef, *CFURLRef, *O2ImageRef, *O2ImageSourceRef, *CGImageRef;
+typedef void *CFArrayRef, *CFURLRef, *O2ImageRef, *CGImageRef;
+typedef Source *O2ImageSourceRef;
 typedef id CFDictionaryRef;
 typedef NSMutableData *CFMutableDataRef;
 typedef unsigned long CFTypeID;
@@ -92,8 +120,6 @@ typedef Consumer *O2DataConsumerRef;
     CFDictionaryRef _options;
     void *_encoder;
 }
-@end
-@implementation O2ImageDestination
 @end
 typedef O2ImageDestination *O2ImageDestinationRef, *CGImageDestinationRef;
 
@@ -111,6 +137,11 @@ static O2DataConsumerRef O2DataConsumerCreateWithCFData(CFMutableDataRef data) {
 }
 static O2DataConsumerRef O2DataConsumerCreateWithURL(CFURLRef url) { return O2DataConsumerCreateWithCFData(nil); }
 static O2DataConsumerRef O2DataConsumerRetain(O2DataConsumerRef consumer) { consumer->references++; return consumer; }
+static size_t O2DataConsumerPutBytes(O2DataConsumerRef consumer, const void *bytes, size_t count) {
+    size_t written = consumer->refuses ? 0 : count;
+    consumer->data->length += written;
+    return written;
+}
 static void O2DataConsumerRelease(O2DataConsumerRef consumer) { [consumer release]; }
 static id CFRetain(id object) { return object; }
 static void CFRelease(id object) {}
@@ -156,7 +187,7 @@ static void pngEncoderDealloc(void *encoder) {
 #define O2GIFEncoderCreate encoderCreate
 #define O2JPGEncoderCreate encoderCreate
 #define O2PNGEncoderCreate pngEncoderCreate
-#define O2TIFFEncoderBegin(encoder) ((void) 0)
+#define O2TIFFEncoderBegin(encoder) (((Consumer *) (encoder))->data->length += 4)
 #define O2TIFFEncoderEnd encoderUse
 #define O2TIFFEncoderDealloc encoderDealloc
 #define O2BMPEncoderDealloc encoderDealloc
@@ -172,7 +203,9 @@ static void pngEncoderDealloc(void *encoder) {
 // Declared by O2ImageDestination.h, and called above its definition.
 O2ImageDestinationRef O2ImageDestinationCreateWithDataConsumer(O2DataConsumerRef consumer, CFStringRef type,
                                                                size_t imageCount, CFDictionaryRef options);
+@implementation O2ImageDestination
 #include "destination.inc"
+@end
 
 #define CGImageDestinationCreateWithData O2ImageDestinationCreateWithData
 #define CGImageDestinationAddImage O2ImageDestinationAddImage
@@ -217,10 +250,13 @@ int main(void) {
         O2ImageDestinationRef destination = O2ImageDestinationCreateWithData(data, types[i].uti, 1, nil);
         O2ImageDestinationAddImage(destination, &pixels, nil);
         bool written = O2ImageDestinationFinalize(destination);
-        if (written != types[i].written || (data->length != 0) != types[i].written) {
+        // 8 bytes an image, after the header of a TIFF file
+        size_t header = i == 0 ? 4 : 0;
+        if (written != types[i].written || data->length != (written ? header + 8 : 0)) {
             printf("FAIL: %s: Finalize returned %d with %zu bytes\n", types[i].uti->c, written, data->length);
             failures++;
         }
+        O2ImageDestinationAddImage(destination, &pixels, nil);
         if (O2ImageDestinationFinalize(destination)) {
             printf("FAIL: %s: a second Finalize returned true\n", types[i].uti->c);
             failures++;
@@ -249,6 +285,52 @@ int main(void) {
                    lastConsumer->references);
             failures++;
         }
+    }
+
+    // a file copied as it is: only to its own type, and only when nothing was added before
+    Source *source = class_createInstance([Source class], 0);
+    for (int i = 0; i < (int) (sizeof(types) / sizeof(types[0])); i++)
+    for (int part = 0; part < 5; part++) {
+        NSMutableData *data = [NSMutableData data];
+        O2ImageDestinationRef destination = O2ImageDestinationCreateWithData(data, types[i].uti, 1, nil);
+        source->type = part == 1 ? types[(i + 1) % 6].uti : types[i].uti;
+        source->length = part == 2 ? 0 : 5;
+        lastConsumer->refuses = part == 3;
+        if (part == 4)
+            O2ImageDestinationAddImage(destination, &pixels, nil);
+        size_t before = data->length;
+        bool copied = O2ImageDestinationCopyImageSource(destination, source);
+        bool expected = part == 0 && types[i].written;
+        if (copied != expected || data->length != before + (expected ? 5 : 0) || (part != 4 && before != 0)) {
+            printf("FAIL: %s: copy, part %d: %d, %zu and then %zu bytes\n", types[i].uti->c, part, copied, before, data->length);
+            failures++;
+        }
+        if (copied && lastConsumer->references != 0) {
+            printf("FAIL: %s: the copy keeps %d references\n", types[i].uti->c, lastConsumer->references);
+            failures++;
+        }
+        // after a refused copy images can still be added
+        if (part == 3) {
+            O2ImageDestinationAddImage(destination, &pixels, nil);
+            O2ImageDestinationAddImage(destination, &pixels, nil);
+            if (data->length != (types[i].written ? (i == 0 ? 4 : 0) + 16 : 0)) {
+                printf("FAIL: %s: two images after a refused copy: %zu bytes\n", types[i].uti->c, data->length);
+                failures++;
+            }
+        }
+        if (part != 2 && O2ImageDestinationFinalize(destination) != (part >= 3 && types[i].written)) {
+            printf("FAIL: %s: Finalize after a copy, part %d\n", types[i].uti->c, part);
+            failures++;
+        }
+        [destination dealloc]; // in part 2 without a Finalize
+        if (lastConsumer->references != 0 || liveFiles != 0) {
+            printf("FAIL: %s: part %d keeps %d references and %d files\n", types[i].uti->c, part, lastConsumer->references, liveFiles);
+            failures++;
+        }
+    }
+    if (O2ImageDestinationCopyImageSource(nil, source)) {
+        printf("FAIL: a copy to no destination returned true\n");
+        failures++;
     }
 
     // an unknown type: no destination, and the calls that follow without a check do nothing

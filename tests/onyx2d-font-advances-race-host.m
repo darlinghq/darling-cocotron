@@ -6,6 +6,7 @@
  * load that ran out of memory must not be kept, and ThreadSanitizer must report no race. The .sh extracts the real
  * code from Onyx2D. */
 #include <limits.h>
+#include <math.h>
 #include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -26,7 +27,7 @@ typedef unsigned int FT_Encoding;
 typedef struct { FT_Encoding encoding; } FT_CharMapRec, *FT_CharMap;
 // Every mock FreeType call writes to the face, as FreeType may, so two unserialized calls are a data race.
 typedef struct { long horiBearingX, horiBearingY, width, height; } FT_Glyph_Metrics;
-typedef struct { struct { struct { long x, y; } advance; FT_Glyph_Metrics metrics; } slot, *glyph; FT_CharMap charmap; long uses; } *FT_Face;
+typedef struct { struct { struct { long x, y; } advance; FT_Glyph_Metrics metrics; } slot, *glyph; FT_CharMap charmap; long uses; unsigned short units_per_EM; } *FT_Face;
 typedef int FT_Error;
 typedef unsigned int FT_UInt;
 typedef unsigned long FT_ULong;
@@ -36,6 +37,7 @@ typedef unsigned long FT_ULong;
 #define FT_LOAD_NO_HINTING 2
 #define FT_LOAD_IGNORE_TRANSFORM 4
 #define FT_LOAD_VERTICAL_LAYOUT 8
+#define FT_LOAD_BITMAP_METRICS_ONLY 16
 typedef long FT_Long;
 typedef struct { long faces; } *FT_Library;
 #define NSLog(...)
@@ -189,6 +191,12 @@ __attribute__((objc_root_class))
 - (NSString *) copyFaceName { return nil; } - (NSString *) copyFullName { return nil; }
 #include BASE_GET_INC
 @end
+
+// Stands for the function that loads a colour bitmap, which uses the face as every other load does.
+static int loadColorBitmap(Base *self, FT_Face face, O2Glyph glyph, double pixelsPerEm, int flags, O2Rect *rect) {
+    face->uses++;
+    return -1;
+}
 
 @interface EagerFont : Base
 @end

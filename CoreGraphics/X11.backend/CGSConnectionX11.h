@@ -22,6 +22,7 @@
 #import <CoreGraphics/CGSConnection.h>
 #import <X11/Xlib.h>
 #import <CoreFoundation/CFRunLoop.h>
+#include <pthread.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSSet.h>
 #import <CoreFoundation/CFSocket.h>
@@ -33,11 +34,20 @@
 @class CGSX11Pointer;
 @class CGSX11Drag;
 @class CGSX11InputMethod;
+@class CGSX11EventInjector;
+struct CGSX11ScreenReader;
+struct X11WatchedWindow;
 
 @interface CGSConnectionX11 : CGSConnection <CGSCursorNativeOwner> {
 @public
 	// The X11 display, which the CGS windows and surfaces of this connection draw on.
 	Display *_display;
+
+	// The toplevel the process put in front last, the windows that the window manager's stacking list can still show on
+	// top while it has not acted on that, and when it was (see -_frontToplevelForLevel:)
+	Window _frontToplevel;
+	NSMutableArray<NSNumber*>* _frontStale;
+	CFTimeInterval _frontTime;
 
 @protected
 	// We use CFRunLoop directly, without going through any Foundation wrapper,
@@ -75,6 +85,23 @@
 	CGSX11Drag* _dragSupport;
 	// The connection's input method (see CGSX11InputMethod.h), made when the first window uses it.
 	CGSX11InputMethod* _inputMethodSupport;
+
+	// Reads the screen for captures, made on the first one (see CGSX11ScreenImage.h). Guarded by @synchronized(self).
+	struct CGSX11ScreenReader* _screenReader;
+	BOOL _screenReaderTried;
+
+	// Gives posted events to the server (see CGSX11EventInjector.h), made on first use.
+	CGSX11EventInjector* _injector;
+	BOOL _injectorTried;
+
+	// The windows the process asked to hear about (see -watchWindows:count:), and the connection to the X server that
+	// tells of them, open while there are any. Guarded by the lock.
+	pthread_mutex_t _watchLock;
+	struct X11WatchedWindow* _watchedWindows;
+	int _watchedWindowCount;
+	Display* _watchDisplay;
+	CFSocketRef _watchSocket;
+	CFRunLoopSourceRef _watchSource;
 
 	// The windows of the menus that are shown (see -[CGSWindow setToplevelHoldsInputForMenu:]), oldest first (not retained
 	// beyond the window's own call to -menuWindowHidden:).
@@ -148,6 +175,12 @@
 // selected cursor. Main thread.
 -(void) _applyCursor;
 -(NSArray<NSDictionary*>*) copyWindowDescriptions;
+// The parts of -watchWindows:count:, called with the lock held; the last one takes it.
+-(void) _openWatch;
+-(void) _closeWatch;
+-(void) _findWatchedWindows:(struct X11WatchedWindow*)windows count:(int)count;
+-(void) _readWatchEventsInto:(NSMutableArray<NSNumber*>*)notifications;
+-(void) _postWatchNotifications;
 -(void) _addWindowDescriptionsTo:(NSMutableArray<NSDictionary*>*) result;
 // The toplevel windows of the UI layer.
 -(NSArray<CGSWindowX11*>*) _toplevelWindows;
@@ -159,6 +192,18 @@
 // mapped or given another level (see X11LevelStacking.h): an unmanaged window is above the frames the window
 // manager restacks around it, so the unmanaged windows are moved, never the managed ones.
 -(void) _restackToplevelWindowsForLevelsAround:(CGSWindowX11*)anchor;
+// The topmost shown window in the window manager's stacking list that a window of the level goes in front of: one of
+// the process at that level or below, or another program's that is not kept above. None without one.
+-(Window) _topClientForLevel:(int)level;
+// The window that is in front of a level as far as the process knows: the one of the stacking list, or the one the
+// process put in front a moment ago when the list does not show that yet. None without a stacking list.
+-(Window) _frontToplevelForLevel:(int)level;
+// The process asks the window manager to put this toplevel on top (it is mapped or raised)
+-(void) _noteFrontToplevel:(Window)window level:(int)level;
+
+// Whether the pointer, or the keyboard focus, is in a window of this process.
+-(BOOL) _pointerIsOverOwnWindow;
+-(BOOL) _keyboardFocusIsOwnWindow;
 
 +(BOOL) isAvailable;
 // The pointer of the process' connection, nil without one. Not retained for the caller (a test of the pointer's

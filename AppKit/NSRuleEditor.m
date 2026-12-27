@@ -410,7 +410,7 @@ NSString *const NSRuleEditorRowsDidChangeNotification = @"NSRuleEditorRowsDidCha
     _NSRuleEditorModelRow *parent = nil;
     if (parentRow >= 0) {
         if (parentRow >= (NSInteger) [rows count])
-            [NSException raise: NSRangeException format: @"parent row %ld out of bounds; %lu rows", (long) parentRow, (unsigned long) [rows count]];
+            [NSException raise: NSRangeException format: @"There is no parent row %ld, the editor has %lu rows", (long) parentRow, (unsigned long) [rows count]];
         parent = [rows objectAtIndex: parentRow];
     }
     // A subrow stays within the rows of its parent; a top-level row goes between the subtrees of the other top-level rows, so the
@@ -538,7 +538,7 @@ NSString *const NSRuleEditorRowsDidChangeNotification = @"NSRuleEditorRowsDidCha
 
 - (void) removeRowAtIndex: (NSInteger) rowIndex {
     if (rowIndex < 0 || rowIndex >= [self numberOfRows])
-        [NSException raise: NSRangeException format: @"row %ld out of bounds; %ld rows", (long) rowIndex, (long) [self numberOfRows]];
+        [NSException raise: NSRangeException format: @"There is no row %ld to remove, the editor has %ld rows", (long) rowIndex, (long) [self numberOfRows]];
     [self removeRowsAtIndexes: [NSIndexSet indexSetWithIndex: rowIndex] includeSubrows: YES];
 }
 

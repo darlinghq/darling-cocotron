@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<document type="com.apple.InterfaceBuilder3.Cocoa.XIB" version="3.0" toolsVersion="21701" targetRuntime="MacOSX.Cocoa" propertyAccessControl="none">
+    <dependencies>
+        <plugIn identifier="com.apple.InterfaceBuilder.CocoaPlugin" version="21701"/>
+    </dependencies>
+    <objects>
+        <customObject id="-2" userLabel="File's Owner" customClass="NSObject"/>
+        <customObject id="-1" userLabel="First Responder" customClass="FirstResponder"/>
+        <customObject id="-3" userLabel="Application" customClass="NSObject"/>
+        <customView id="top">
+            <rect key="frame" x="0.0" y="0.0" width="400" height="300"/>
+            <subviews>
+                <customView hidden="YES" identifier="first" canDrawConcurrently="YES" id="a1" customClass="MarkView">
+                    <rect key="frame" x="10" y="10" width="100" height="50"/>
+                    <shadow key="shadow" blurRadius="3">
+                        <size key="offset" width="2" height="-2"/>
+                    </shadow>
+                    <connections>
+                        <outlet property="nextKeyView" destination="a2" id="o1"/>
+                    </connections>
+                </customView>
+                <customView identifier="second" wantsLayer="YES" layerContentsRedrawPolicy="never" wantsBestResolutionOpenGLSurface="YES" id="a2" customClass="MarkView">
+                    <rect key="frame" x="120" y="10" width="100" height="50"/>
+                </customView>
+                <customView id="a3" customClass="MarkView">
+                    <rect key="frame" x="230" y="10" width="100" height="50"/>
+                </customView>
+            </subviews>
+            <point key="canvasLocation" x="0" y="0"/>
+        </customView>
+    </objects>
+</document>

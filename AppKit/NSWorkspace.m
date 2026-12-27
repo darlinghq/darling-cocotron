@@ -30,7 +30,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #include <dispatch/dispatch.h>
 #include <notify.h>
 #include <pthread.h>
+#include <sys/event.h>
 #import <AppKit/NSPrivateConstants.h>
+
+@interface NSRunningApplication (NSWorkspaceRunningApplications)
++ (NSArray<NSRunningApplication *> *) _allApplications;
+@end
 
 NSString *const NSWorkspaceApplicationKey = @"NSWorkspaceApplicationKey";
 
@@ -280,8 +285,153 @@ static pthread_once_t frontProcessWatchOnce = PTHREAD_ONCE_INIT;
     }
 }
 
+// The array -runningApplications returns: replaced, not changed, and only on the main thread once it was made.
+static NSArray<NSRunningApplication *> *runningApplications;
+static pthread_mutex_t runningApplicationsLock = PTHREAD_MUTEX_INITIALIZER; // guards the pointer
+static pthread_once_t runningApplicationsOnce = PTHREAD_ONCE_INIT;
+static int exitQueue = -1; // a kqueue with the exit of every application in the array
+
+static NSArray<NSRunningApplication *> *copyRunningApplications(void) {
+    pthread_mutex_lock(&runningApplicationsLock);
+    NSArray *applications = [runningApplications retain];
+    pthread_mutex_unlock(&runningApplicationsLock);
+    return applications;
+}
+
+static void setRunningApplications(NSArray<NSRunningApplication *> *applications) {
+    pthread_mutex_lock(&runningApplicationsLock);
+    NSArray *old = runningApplications;
+    runningApplications = [applications copy];
+    pthread_mutex_unlock(&runningApplicationsLock);
+    [old release];
+}
+
+// The applications that are not in the array yet. Their exit is watched from here on; one that ended meanwhile
+// cannot be watched and is left out.
+static NSArray<NSRunningApplication *> *newApplications(void) {
+    NSMutableArray *result = [NSMutableArray array];
+
+    for (NSRunningApplication *application in [NSRunningApplication _allApplications]) {
+        pid_t pid = [application processIdentifier];
+        struct kevent event;
+
+        // This process is always among all applications, but may not have connected to the window system
+        if ([runningApplications containsObject: application] || (pid == getpid() && !_CGSProcessHasConnection(pid)))
+            continue;
+        EV_SET(&event, pid, EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT, 0, NULL);
+        if (kevent(exitQueue, &event, 1, NULL, 0, NULL) < 0)
+            continue;
+        [application activationPolicy]; // finds the bundle, which it cannot do once the application ended
+        [result addObject: application];
+    }
+    return result;
+}
+
+// Launches and exits are announced for regular applications only; key-value observers see all of them.
+static void postIfRegular(NSNotificationName name, NSRunningApplication *application) {
+    NSWorkspace *workspace = [NSWorkspace sharedWorkspace];
+
+    if ([application activationPolicy] == NSApplicationActivationPolicyRegular)
+        [workspace->_notificationCenter postNotificationName: name
+                                                      object: workspace
+                                                    userInfo: [NSDictionary dictionaryWithObject: application
+                                                                                          forKey: NSWorkspaceApplicationKey]];
+}
+
+static void changeRunningApplications(NSKeyValueChange change, NSIndexSet *indexes, NSArray *applications) {
+    NSWorkspace *workspace = [NSWorkspace sharedWorkspace];
+
+    [workspace willChange: change valuesAtIndexes: indexes forKey: @"runningApplications"];
+    setRunningApplications(applications);
+    [workspace didChange: change valuesAtIndexes: indexes forKey: @"runningApplications"];
+}
+
+static void startRunningApplications(void);
+
+// A process connected to the window system
+static void applicationsConnected(void *context) {
+    pthread_once(&runningApplicationsOnce, startRunningApplications);
+
+    NSArray *added = newApplications();
+    if ([added count] == 0)
+        return;
+    changeRunningApplications(NSKeyValueChangeInsertion,
+                              [NSIndexSet indexSetWithIndexesInRange: NSMakeRange([runningApplications count], [added count])],
+                              [runningApplications arrayByAddingObjectsFromArray: added]);
+    for (NSRunningApplication *application in added)
+        postIfRegular(NSWorkspaceDidLaunchApplicationNotification, application);
+}
+
+// The kqueue is readable
+static void applicationsExited(CFSocketRef socket, CFSocketCallBackType type, CFDataRef address, const void *data,
+                               void *info) {
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    struct timespec now = {0, 0};
+    struct kevent event;
+
+    // Another thread may still be making the array: an exit taken from the queue before that would be lost
+    pthread_once(&runningApplicationsOnce, startRunningApplications);
+    while (kevent(exitQueue, NULL, 0, &event, 1, &now) > 0) {
+        for (NSUInteger i = 0; i < [runningApplications count]; i++) {
+            NSRunningApplication *application = [[[runningApplications objectAtIndex: i] retain] autorelease];
+            if ([application processIdentifier] != (pid_t) event.ident)
+                continue;
+
+            NSMutableArray *left = [NSMutableArray arrayWithArray: runningApplications];
+            [left removeObjectAtIndex: i];
+            changeRunningApplications(NSKeyValueChangeRemoval, [NSIndexSet indexSetWithIndex: i], left);
+            postIfRegular(NSWorkspaceDidTerminateApplicationNotification, application);
+            break;
+        }
+    }
+    CFSocketEnableCallBacks(socket, kCFSocketReadCallBack);
+    [pool drain];
+}
+
+static void startRunningApplications(void) {
+    // As in NSApplication.m, the kqueue is watched as a CFSocket, which every architecture has. The callback
+    // enables the next one.
+    exitQueue = kqueue();
+    CFSocketRef socket = CFSocketCreateWithNative(NULL, exitQueue, kCFSocketReadCallBack, applicationsExited, NULL);
+    CFSocketSetSocketFlags(socket, CFSocketGetSocketFlags(socket) & ~kCFSocketAutomaticallyReenableReadCallBack);
+    CFRunLoopSourceRef source = CFSocketCreateRunLoopSource(NULL, socket, 0);
+    CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
+    CFRelease(source);
+    CFRelease(socket);
+
+    // Watched before the first look, so that no application is missed in between
+#if __BLOCKS__
+    int token;
+    notify_register_dispatch(kCGSProcessConnectionsNotificationName, &token, dispatch_get_main_queue(),
+        ^(int unused) {
+            applicationsConnected(NULL);
+        });
+#else
+    _NSObserveNotifyNameOnMainRunLoop(kCGSProcessConnectionsNotificationName, applicationsConnected, NULL, NULL);
+#endif
+    setRunningApplications(newApplications());
+}
+
+// The array is made, and followed from then on, when something first asks for it: that looks at every process.
+- (NSArray<NSRunningApplication *> *) runningApplications {
+    pthread_once(&runningApplicationsOnce, startRunningApplications);
+    return [copyRunningApplications() autorelease];
+}
+
+- (void) addObserver: (NSObject *) observer
+          forKeyPath: (NSString *) keyPath
+             options: (NSKeyValueObservingOptions) options
+             context: (void *) context
+{
+    // An observer need not read the array for it to be followed
+    if ([keyPath isEqualToString: @"runningApplications"])
+        pthread_once(&runningApplicationsOnce, startRunningApplications);
+    [super addObserver: observer forKeyPath: keyPath options: options context: context];
+}
+
 - (NSNotificationCenter *) notificationCenter {
     NSWorkspaceVolumeEventsStart(self);
+    pthread_once(&runningApplicationsOnce, startRunningApplications);
     return _notificationCenter;
 }
 
@@ -335,6 +485,11 @@ BOOL NSAccessibilityDisplayShouldIncreaseContrast(void) {
 // no assistive-technology full keyboard access service exists on this platform). SwiftUI accessibility
 // settings queries it on the shared workspace (for example when opening Settings).
 - (BOOL) isAccessibilityFullKeyboardAccessEnabled { return NO; }
+
+// Darling draws no desktop behind the windows, so no screen has a desktop image.
+- (NSURL *) desktopImageURLForScreen: (NSScreen *) screen {
+    return nil;
+}
 
 - (NSImage *) iconForFile: (NSString *) path {
     NSInvalidAbstractInvocation();
@@ -550,11 +705,6 @@ BOOL NSAccessibilityDisplayShouldIncreaseContrast(void) {
 - (NSArray *) launchedApplications {
     NSInvalidAbstractInvocation();
     return 0;
-}
-
-- (NSArray *) runningApplications {
-    // NSInvalidAbstractInvocation();
-    return [NSArray array];
 }
 
 - (BOOL) launchApplication: (NSString *) application {

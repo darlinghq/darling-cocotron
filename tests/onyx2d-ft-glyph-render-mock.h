@@ -248,9 +248,11 @@ static O2Surface *O2LayerGetSurface(id layer) { (void)layer; return NULL; }
 
 @interface O2Font_freetype : NSObject { @public FT_Face _face; }
 - (FT_Face)face;
+- (BOOL)hasColorBitmaps;
 @end
 @implementation O2Font_freetype
 - (FT_Face)face { __atomic_fetch_add(&g_face_calls, 1, __ATOMIC_RELAXED); return _face; }
+- (BOOL)hasColorBitmaps { return NO; }
 @end
 
 @interface O2FreeTypeCachedGlyph : NSObject { @public FT_Bitmap bitmap; NSInteger left, top; } @end
@@ -283,11 +285,13 @@ static O2Surface *O2LayerGetSurface(id layer) { (void)layer; return NULL; }
 - (void)establishFontStateInDeviceIfDirty;
 - (BOOL)beginShadowGroup;
 - (void)endTransparencyLayer;
+- (BOOL)showColorGlyph: (O2Glyph)glyph;
 @end
 @implementation O2Context_builtin
 - (void)establishFontStateInDeviceIfDirty {}
 - (BOOL)beginShadowGroup { return NO; }
 - (void)endTransparencyLayer {}
+- (BOOL)showColorGlyph: (O2Glyph)glyph { return NO; }
 @end
 
 @interface O2Context_builtin_FT : O2Context_builtin { @public uint8_t _fontSmoothingCached; } @end
