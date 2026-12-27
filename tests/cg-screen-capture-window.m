@@ -3,7 +3,9 @@
 // Screen capture shows what is on the screen: a red window of this process is found in the images of
 // CGDisplayCreateImage, CGDisplayCreateImageForRect and CGWindowListCreateImage, and in the frames of a
 // CGDisplayStream, which reports the idle status while nothing changes and a frame after the window's
-// colour did. Needs a window system that lets the screen be read.
+// colour did. Then areas that reach past the screen, and every display. Needs a window system that lets
+// the screen be read. With arguments "x y", a point (global space) that another program's red window
+// covers, that window is looked for too.
 
 #import <Cocoa/Cocoa.h>
 #import <IOSurface/IOSurface.h>
@@ -38,7 +40,7 @@ static char surfaceColour(IOSurfaceRef surface, size_t x, size_t y) {
     return colour;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy: NSApplicationActivationPolicyRegular];
@@ -116,6 +118,55 @@ int main(void) {
         dispatch_sync(queue, ^{});
         CHECK(stopped == 1);
         printf("frames %d idle %d\n", frames, idles);
+
+        // An area that reaches past the screen's top left corner: the window list image has the size asked
+        // for, the display image the size of the part on the display.
+        window.backgroundColor = [NSColor colorWithDeviceRed: 1 green: 0 blue: 0 alpha: 1];
+        [window setFrame: NSMakeRect(0, bounds.size.height - 300, 400, 300) display: YES];
+        run(1);
+        CGRect straddling = CGRectMake(bounds.origin.x - 50, bounds.origin.y - 50, 100, 100);
+        CGImageRef outside = CGWindowListCreateImage(straddling, kCGWindowListOptionOnScreenOnly, kCGNullWindowID,
+                                                     kCGWindowImageDefault);
+        CHECK(outside != NULL && CGImageGetWidth(outside) == (size_t) (100 * scale));
+        if (outside) {
+            CHECK(colourAt(outside, 75 * scale, 75 * scale) == 'r');
+            CHECK(colourAt(outside, 25 * scale, 75 * scale) != 'r');
+        }
+        CGImageRelease(outside);
+        outside = CGDisplayCreateImageForRect(display, straddling);
+        CHECK(outside != NULL && CGImageGetWidth(outside) == (size_t) (50 * scale) &&
+              CGImageGetHeight(outside) == (size_t) (50 * scale));
+        CHECK(outside != NULL && colourAt(outside, 10, 10) == 'r');
+        CGImageRelease(outside);
+        CHECK(CGDisplayCreateImageForRect(display, CGRectMake(-500, -500, 100, 100)) == NULL);
+
+        // Each display shows its own part of the screen.
+        CGDirectDisplayID displays[8];
+        uint32_t count = 0;
+        CGGetActiveDisplayList(8, displays, &count);
+        printf("displays %u\n", count);
+        for (uint32_t i = 0; i < count; i++) {
+            CGRect area = CGDisplayBounds(displays[i]);
+            // Cocoa's coordinates start at the bottom left of the main display.
+            [window setFrame: NSMakeRect(area.origin.x + 40, bounds.size.height - area.origin.y - 340, 200, 300)
+                     display: YES];
+            run(1);
+            CGImageRef image = CGDisplayCreateImage(displays[i]);
+            CHECK(image != NULL && CGImageGetWidth(image) == (size_t) (area.size.width * scale));
+            CHECK(image != NULL && colourAt(image, 100 * scale, 100 * scale) == 'r');
+            CHECK(image != NULL && colourAt(image, 300 * scale, 100 * scale) != 'r');
+            CGImageRelease(image);
+        }
+
+        if (argc == 3) {
+            [window orderOut: nil];
+            run(1);
+            // The whole screen, all displays.
+            CGImageRef image = CGWindowListCreateImage(CGRectInfinite, kCGWindowListOptionOnScreenOnly, kCGNullWindowID,
+                                                       kCGWindowImageDefault);
+            CHECK(image != NULL && colourAt(image, atof(argv[1]) * scale, atof(argv[2]) * scale) == 'r');
+            CGImageRelease(image);
+        }
         printf(failures ? "FAILED\n" : "PASSED\n");
     }
     return failures != 0;
