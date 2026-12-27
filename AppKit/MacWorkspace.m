@@ -1056,7 +1056,7 @@ static OSStatus sendRevealEvent(NSURL *viewerURL, NSAppleEventDescriptor *event)
 
     for (NSString *name in files) {
         if (![name isKindOfClass: [NSString class]] || [name length] == 0 ||
-            [name rangeOfString: @"/"].location != NSNotFound ||
+            [name rangeOfString: @"/" options: NSLiteralSearch].location != NSNotFound ||
             [name isEqualToString: @"."] || [name isEqualToString: @".."])
             return NO;
     }
