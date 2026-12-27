@@ -927,6 +927,9 @@ static void focusRingStroke(CGContextRef context, CGPathRef path, CGFloat width,
 }
 
 static void focusRingBand(CGContextRef context, CGPathRef path, BOOL outside, BOOL inside) {
+    if (CGPathIsEmpty(path))
+        return;
+
     // a rectangle around the shape, for the clip that leaves out the inside of the shape
     CGRect clipBounds = CGRectInset(CGPathGetBoundingBox(path), -8, -8);
 
