@@ -861,6 +861,10 @@ typedef enum {
 } CGKeyCharactersKind;
 extern size_t _CGKeyCharacters(CGKeyCode key, CGEventFlags flags, CGKeyCharactersKind kind, UniChar* out, size_t max);
 
+// What the current keyboard layout gives for a key and modifiers when dead keys are disabled.
+// Returns the number of UTF-16 units written to out (at most max), 0 for no output.
+extern size_t _CGKeyLayoutCharacters(CGKeyCode key, CGEventFlags flags, UniChar* out, size_t max);
+
 // The characters of a keyboard event as NSEvent reports them (see _CGKeyCharacters). A string set with
 // CGEventKeyboardSetUnicodeString() is returned as it is for both; otherwise the characters follow the
 // event's key code and flags. Returns the number of UTF-16 units written to out (at most max).
