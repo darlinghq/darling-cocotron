@@ -665,6 +665,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     if (_mapped || _invalidated)
         return;
     _shouldBeMapped = YES;
+    _popupDismissed = NO;
     // The window may have been given its alpha before it had a platform window.
     if (_delegate != nil)
         _fullyTransparent = [_delegate alphaValue] <= 0;
@@ -845,7 +846,8 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 
 // Unmapping an xdg surface requires a new configure sequence before it can be
 // shown again, so the role objects are destroyed and created again on show.
-- (BOOL) isPopupWaitingForParent { return _popupWaitingForParent; }
+- (BOOL) isPopupWaitingForParent { return _popupWaitingForParent && !_popupDismissed; }
+- (void) allowDismissedPopup { _popupDismissed = NO; }
 
 // Hidden with its parent, which stays ordered in: shown again after the parent's next first configure
 // (-[WaylandDisplay mapPopupsWaitingForParent]).
@@ -867,6 +869,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     _shouldBeMapped = NO;
     _mapDeferred = NO;
     _popupWaitingForParent = NO;
+    _popupDismissed = NO;
     _keyRequested = NO;
     _pendingActivationReports = 0;
     if (!_mapped)
@@ -2122,7 +2125,17 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     if (!_mapped || _surfaceGeneration != [generation unsignedIntegerValue])
         return;
     // Dismissing a tool tip must not cancel menu tracking.
-    if ([tooltip boolValue] || _genericPopup)
+    if (_genericPopup && [[_delegate parentWindow] _platformWindow] == _popupParent) {
+        // Only the application orders a child window out, but Sway dismisses the popups of a window that loses the focus.
+        // It comes back after the next change of the focus, not before: a compositor may dismiss it each time.
+        NSArray *children = [_display genericPopupsOfParent: self];
+        [self unmap];
+        [self waitForParent];
+        _popupDismissed = YES;
+        for (WaylandWindow *child in children)
+            if ([[[child delegate] parentWindow] _platformWindow] == self)
+                [child waitForParent];
+    } else if ([tooltip boolValue] || _genericPopup)
         [self unmap];
     else
         [_display cancelPopupMenus];
@@ -2310,6 +2323,9 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
 
     BOOL activationChanged = _pendingActivated != _activated;
     BOOL activated = _pendingActivated;
+    if (activationChanged) {
+        [_display performAfterDispatchTarget: _display action: @selector(mapDismissedPopups) object: nil other: nil];
+    }
     // The compositor answered a request for the focus without activating the window (it may refuse, or give the
     // focus elsewhere): the window no longer awaits the activation. The first configure only maps the window.
     if (!firstConfigure && !activated) {

@@ -3,7 +3,7 @@
 //
 // Child windows ordered in together with their parent are on the screen, also a child of a child, and come back with a
 // parent that is ordered out and in. On Wayland they are popups, which some compositors (Sway) never show when they were
-// made before their parent had contents. Passes on macOS 15.8 and on X11 as well.
+// made before their parent had contents, and dismiss when their parent loses the focus. Passes on macOS 15.8 and on X11 as well.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
@@ -60,6 +60,14 @@ int main(void)
         [child orderFront: nil];
         [grandchild orderFront: nil];
         expect(waitUntilOnScreen(@[ parent, child, grandchild ]), "and after it is ordered out and in again");
+
+        NSWindow *other = makeWindow(NSMakeRect(700, 200, 300, 200), NSWindowStyleMaskTitled);
+        [other makeKeyAndOrderFront: nil];
+        [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 1]];
+        expect(waitUntilOnScreen(@[ parent, child, grandchild, other ]), "and while another window has the focus");
+        [parent makeKeyAndOrderFront: nil];
+        [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 1]];
+        expect(waitUntilOnScreen(@[ parent, child, grandchild, other ]), "and once their parent has it again");
         printf(failures ? "FAIL\n" : "PASS\n");
     }
     return failures != 0;

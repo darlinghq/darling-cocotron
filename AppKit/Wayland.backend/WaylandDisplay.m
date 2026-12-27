@@ -1685,6 +1685,12 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
         [window ensureMapped];
 }
 
+- (void) mapDismissedPopups {
+    for (CFIndex i = 0; i < CFArrayGetCount(_windows); i++)
+        [(WaylandWindow *) CFArrayGetValueAtIndex(_windows, i) allowDismissedPopup];
+    [self mapPopupsWaitingForParent];
+}
+
 - (void) cancelPopupMenus {
     // Tracking loops own menu windows. Do not close/release them underneath
     // their stack frames. Clear selection and wake tracking with cancellation.
