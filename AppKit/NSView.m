@@ -149,11 +149,18 @@ static void invalidateTransform(NSView *self);
     // test: appkit-window-display-link).
     _owner = [[NSHashTable weakObjectsHashTable] retain];
     [_owner addObject:owner];
+    if ([owner isKindOfClass:[NSScreen class]])
+        _screen = [owner retain];
     _target = [target retain];
     _selector = selector;
     return self;
 }
 - (void)frame:(CADisplayLink *)link {
+    if (_screen != nil) {
+        if (_target != nil && _selector != NULL && [_target respondsToSelector:_selector])
+            ((void (*)(id, SEL, id))objc_msgSend)(_target, _selector, link);
+        return;
+    }
     id owner = [_owner anyObject];
     BOOL isView = [owner isKindOfClass:[NSView class]];
     NSWindow *window = isView ? [owner window] : owner;
@@ -165,6 +172,8 @@ static void invalidateTransform(NSView *self);
 // The refresh rate of the screen the owner's window is on (the main screen
 // while it has none), in Hz.
 - (double)refreshRate {
+    if (_screen != nil)
+        return 1.0 / [_screen minimumRefreshInterval];
     // The provider runs while the link is scheduled, possibly right before the
     // caller drops its last reference to the owner. Keep the autoreleased owner
     // from outliving that release.
@@ -191,6 +200,7 @@ static void invalidateTransform(NSView *self);
 }
 - (void)dealloc {
     [_owner release];
+    [_screen release];
     [_target release];
     [super dealloc];
 }
