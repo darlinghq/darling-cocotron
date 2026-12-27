@@ -118,6 +118,148 @@ static void CGPathConverter(void *info, const CGPathElement *element) {
     return self;
 }
 
+// QUIRK: the keyed archive of a bezier path. "NSSegments" is data holding one 9-byte group per point: the element
+// type and the point as two big-endian floats. A curve is three groups and a close path carries the point it
+// returns to. The attributes that differ from the defaults are "NSWindingRule", "NSCapStyle", "NSJoinStyle",
+// "NSLineWidth", "NSMiterLimit", "NSFlatness", "NSDashPatterns" (big-endian floats) and "NSDashPhase".
+// Not documented. Evidence: archives written by NSKeyedArchiver on macOS 26.7.3 (tier 2).
+// Test: tests/appkit-bezier-path-keyed-coding.m
+#define SEGMENT_SIZE 9
+
+static void appendFloat(NSMutableData *data, float value) {
+    uint32_t bits = NSSwapHostFloatToBig(value).v;
+    [data appendBytes: &bits length: sizeof(bits)];
+}
+
+static float floatAt(const uint8_t *bytes) {
+    NSSwappedFloat bits;
+    memcpy(&bits.v, bytes, sizeof(bits.v));
+    return NSSwapBigFloatToHost(bits);
+}
+
+static void appendSegment(NSMutableData *data, uint8_t type, NSPoint point) {
+    [data appendBytes: &type length: 1];
+    appendFloat(data, point.x);
+    appendFloat(data, point.y);
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    if (![coder allowsKeyedCoding])
+        [NSException raise: NSInvalidArgumentException
+                    format: @"NSBezierPath: only keyed archives are supported"];
+
+    NSMutableData *segments = [NSMutableData data];
+    NSPoint points[3], start = NSZeroPoint;
+    NSInteger count = [self elementCount];
+    for (NSInteger i = 0; i < count; i++) {
+        NSBezierPathElement type = [self elementAtIndex: i associatedPoints: points];
+        switch (type) {
+        case NSMoveToBezierPathElement:
+            start = points[0];
+            appendSegment(segments, type, points[0]);
+            break;
+        case NSLineToBezierPathElement:
+            appendSegment(segments, type, points[0]);
+            break;
+        case NSCurveToBezierPathElement:
+            for (int p = 0; p < 3; p++)
+                appendSegment(segments, type, points[p]);
+            break;
+        case NSClosePathBezierPathElement:
+            appendSegment(segments, type, start);
+            break;
+        default:
+            break;
+        }
+    }
+    if ([segments length] > 0)
+        [coder encodeBytes: [segments bytes] length: [segments length] forKey: @"NSSegments"];
+
+    if ([self windingRule] != NSNonZeroWindingRule)
+        [coder encodeInteger: [self windingRule] forKey: @"NSWindingRule"];
+    if ([self lineCapStyle] != NSButtLineCapStyle)
+        [coder encodeInteger: [self lineCapStyle] forKey: @"NSCapStyle"];
+    if ([self lineJoinStyle] != NSMiterLineJoinStyle)
+        [coder encodeInteger: [self lineJoinStyle] forKey: @"NSJoinStyle"];
+    if ([self lineWidth] != 1.0)
+        [coder encodeDouble: [self lineWidth] forKey: @"NSLineWidth"];
+    if ([self miterLimit] != 10.0)
+        [coder encodeDouble: [self miterLimit] forKey: @"NSMiterLimit"];
+    if ([self flatness] != (CGFloat) 0.6)
+        [coder encodeDouble: [self flatness] forKey: @"NSFlatness"];
+    if (_dashCount > 0) {
+        NSMutableData *dashes = [NSMutableData data];
+        for (int i = 0; i < _dashCount; i++)
+            appendFloat(dashes, _dashes[i]);
+        [coder encodeBytes: [dashes bytes] length: [dashes length] forKey: @"NSDashPatterns"];
+        [coder encodeDouble: _dashPhase forKey: @"NSDashPhase"];
+    }
+}
+
+- (id) _initWithKeyedCoder: (NSCoder *) coder {
+    self = [self init];
+    if (self == nil)
+        return nil;
+
+    NSUInteger length = 0;
+    const uint8_t *bytes = [coder decodeBytesForKey: @"NSSegments" returnedLength: &length];
+    NSPoint curve[2];
+    int curvePoints = 0;
+    BOOL valid = length % SEGMENT_SIZE == 0;
+
+    for (NSUInteger at = 0; valid && at < length; at += SEGMENT_SIZE) {
+        uint8_t type = bytes[at];
+        NSPoint point = NSMakePoint(floatAt(bytes + at + 1), floatAt(bytes + at + 5));
+
+        if (curvePoints > 0 && type != NSCurveToBezierPathElement) {
+            valid = NO;
+        } else if (type == NSMoveToBezierPathElement) {
+            [self moveToPoint: point];
+        } else if (type == NSLineToBezierPathElement) {
+            [self lineToPoint: point];
+        } else if (type == NSCurveToBezierPathElement) {
+            if (curvePoints < 2)
+                curve[curvePoints++] = point;
+            else {
+                [self curveToPoint: point controlPoint1: curve[0] controlPoint2: curve[1]];
+                curvePoints = 0;
+            }
+        } else if (type == NSClosePathBezierPathElement) {
+            [self closePath];
+        } else {
+            valid = NO;
+        }
+    }
+
+    NSUInteger dashLength = 0;
+    const uint8_t *dashBytes = [coder decodeBytesForKey: @"NSDashPatterns" returnedLength: &dashLength];
+    CGFloat dashes[16];
+    NSUInteger dashCount = dashLength / sizeof(float);
+    if (!valid || curvePoints > 0 || dashLength % sizeof(float) != 0 || dashCount > 16) {
+        [self release];
+        [NSException raise: NSInvalidArgumentException format: @"NSBezierPath: the archive is damaged"];
+    }
+
+    if ([coder containsValueForKey: @"NSWindingRule"])
+        [self setWindingRule: [coder decodeIntegerForKey: @"NSWindingRule"]];
+    if ([coder containsValueForKey: @"NSCapStyle"])
+        [self setLineCapStyle: [coder decodeIntegerForKey: @"NSCapStyle"]];
+    if ([coder containsValueForKey: @"NSJoinStyle"])
+        [self setLineJoinStyle: [coder decodeIntegerForKey: @"NSJoinStyle"]];
+    if ([coder containsValueForKey: @"NSLineWidth"])
+        [self setLineWidth: [coder decodeDoubleForKey: @"NSLineWidth"]];
+    if ([coder containsValueForKey: @"NSMiterLimit"])
+        [self setMiterLimit: [coder decodeDoubleForKey: @"NSMiterLimit"]];
+    if ([coder containsValueForKey: @"NSFlatness"])
+        [self setFlatness: [coder decodeDoubleForKey: @"NSFlatness"]];
+    if (dashCount > 0) {
+        for (NSUInteger i = 0; i < dashCount; i++)
+            dashes[i] = floatAt(dashBytes + i * sizeof(float));
+        [self setLineDash: dashes count: dashCount phase: [coder decodeDoubleForKey: @"NSDashPhase"]];
+    }
+    return self;
+}
+
 // QUIRK: NSArchiver (typedstream) form of a bezier path, class version 524: an
 // "i" point count, a "cff" group (element type, x, y) per point, then
 // "iiifffi": winding rule, line cap, line join, line width, miter limit,
@@ -131,8 +273,9 @@ static void CGPathConverter(void *info, const CGPathElement *element) {
 // negative phase is kept).
 // Test: test_quirk_typedstream_bezier_path in tests/appkit-typedstream-text.m
 - initWithCoder: (NSCoder *) coder {
-    if ([coder allowsKeyedCoding] ||
-        [coder versionForClassName: @"NSBezierPath"] != 524) {
+    if ([coder allowsKeyedCoding])
+        return [self _initWithKeyedCoder: coder];
+    if ([coder versionForClassName: @"NSBezierPath"] != 524) {
         [self release];
         [NSException raise: NSInvalidArgumentException
                     format: @"NSBezierPath: only version 524 NSArchiver archives are supported"];
@@ -426,7 +569,7 @@ static void CGPathConverter(void *info, const CGPathElement *element) {
 }
 
 - (void) getLineDash: (CGFloat *) dashes
-               count: (int *) count
+               count: (NSInteger *) count
                phase: (CGFloat *) phase
 {
     if (dashes != NULL) {

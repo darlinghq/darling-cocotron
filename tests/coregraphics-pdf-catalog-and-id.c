@@ -9,6 +9,9 @@
 // DARLING are what macOS 26.7.3 gives; rows under DARLING were not measured, or use files that macOS does not
 // open. Darling builds need -DDARLING=1. Exits non-zero on failure.
 
+// Not in the public headers; NULL for a name the file defines too.
+extern const void *CGPDFDocumentGetDestination(CGPDFDocumentRef document, const char *name);
+
 static int failures;
 #define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
 
@@ -27,7 +30,7 @@ static CGPDFDocumentRef createDocument(const char *trailer) {
     CFIndex offsets[3];
     append(data, "%%PDF-1.4\n");
     offsets[0] = CFDataGetLength(data);
-    append(data, "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /Lang (en) >>\nendobj\n");
+    append(data, "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /Lang (en) /Dests << /here [3 0 R /Fit] >> >>\nendobj\n");
     offsets[1] = CFDataGetLength(data);
     append(data, "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
     offsets[2] = CFDataGetLength(data);
@@ -67,6 +70,8 @@ int main(void) {
         CHECK(CGPDFArrayGetString(identifier, i, &string) && CGPDFStringGetLength(string) == 16
               && CGPDFStringGetBytePtr(string)[0] == i * 16 && CGPDFStringGetBytePtr(string)[15] == i * 16 + 15);
     }
+    CHECK(CGPDFDocumentGetDestination(document, "here") == NULL);
+    CHECK(CGPDFDocumentGetDestination(document, "missing") == NULL);
     // both are borrowed from the document: nothing to release
     CGPDFDocumentRelease(document);
 

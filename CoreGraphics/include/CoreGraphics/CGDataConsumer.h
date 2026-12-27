@@ -32,6 +32,9 @@ COREGRAPHICS_EXPORT CGDataConsumerRef CGDataConsumerCreateWithURL(CFURLRef url);
 
 COREGRAPHICS_EXPORT void CGDataConsumerRelease(CGDataConsumerRef self);
 
+// Not public
+COREGRAPHICS_EXPORT size_t CGDataConsumerPutBytes(CGDataConsumerRef consumer, const void *buffer, size_t count);
+
 CF_IMPLICIT_BRIDGING_DISABLED
 
 #endif /* CGDATACONSUMER_H */
