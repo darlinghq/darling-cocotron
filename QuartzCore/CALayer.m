@@ -2659,36 +2659,143 @@ static CGFloat *CALayerStructMember(CALayerStructKind kind, NSString *tail, CGRe
     return NULL;
 }
 
-// The rotation or scale entries of a transform that a key path like
-// transform.rotation.z or transform.scale.x addresses.
-BOOL CALayerTransformComponent(NSString *tail, CATransform3D *t, CGFloat *value, BOOL set) {
-    CGFloat v = set ? *value : 0;
+// The scale and the rotation of a transform, which is a scale (and shear), then rotations about
+// x, y and z, a translation and a perspective. `axes` are the axes the rotation gives.
+// QUIRK (observed on macOS 26.7.3): the scales of a mirroring transform are all negated. The
+// angle about y is at most a quarter turn, unless the rotation is about y alone.
+static void transformParts(const CATransform3D *t, double scale[3], double angle[3], double axes[3][3]) {
+    double rows[3][3] = {{t->m11, t->m12, t->m13}, {t->m21, t->m22, t->m23}, {t->m31, t->m32, t->m33}};
+    int flat = -1, flats = 0;
 
-    if ([tail isEqualToString: @"scale"] || [tail isEqualToString: @"scale.x"]) {
-        if (set) { t->m11 = v; if ([tail isEqualToString: @"scale"]) { t->m22 = v; t->m33 = v; } }
-        else *value = t->m11;
-    } else if ([tail isEqualToString: @"scale.y"]) {
-        if (set) t->m22 = v; else *value = t->m22;
-    } else if ([tail isEqualToString: @"scale.z"]) {
-        if (set) t->m33 = v; else *value = t->m33;
-    } else if ([tail isEqualToString: @"rotation"] || [tail isEqualToString: @"rotation.z"]) {
-        if (set) { t->m11 = cos(v); t->m12 = sin(v); t->m21 = -sin(v); t->m22 = cos(v); }
-        else *value = atan2(t->m12, t->m11);
-    } else if ([tail isEqualToString: @"rotation.x"]) {
-        if (set) { t->m22 = cos(v); t->m23 = sin(v); t->m32 = -sin(v); t->m33 = cos(v); }
-        else *value = atan2(t->m23, t->m22);
-    } else if ([tail isEqualToString: @"rotation.y"]) {
-        if (set) { t->m11 = cos(v); t->m13 = -sin(v); t->m31 = sin(v); t->m33 = cos(v); }
-        else *value = atan2(-t->m13, t->m11);
-    } else if ([tail isEqualToString: @"translation.x"]) {
-        if (set) t->m41 = v; else *value = t->m41;
-    } else if ([tail isEqualToString: @"translation.y"]) {
-        if (set) t->m42 = v; else *value = t->m42;
-    } else if ([tail isEqualToString: @"translation.z"]) {
-        if (set) t->m43 = v; else *value = t->m43;
-    } else {
-        return NO;
+    memcpy(axes, rows, sizeof(rows));
+    for (int i = 0; i < 3; i++) {
+        double *a = axes[i];
+        for (int j = 0; j < i; j++) {
+            const double *b = axes[j];
+            double along = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+            for (int k = 0; k < 3; k++)
+                a[k] -= along * b[k];
+        }
+        scale[i] = sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+        if (scale[i] < 1e-9) {
+            scale[i] = 0;
+            flat = i;
+            flats++;
+        }
+        for (int k = 0; k < 3; k++)
+            a[k] = scale[i] != 0 ? a[k] / scale[i] : 0;
     }
+    if (flats > 1) {
+        for (int i = 0; i < 9; i++)
+            axes[i / 3][i % 3] = i % 4 == 0;
+    } else {
+        // The cross product of two axes is the third, or its opposite in a mirror image
+        int last = flats == 1 ? flat : 2;
+        const double *a = axes[(last + 1) % 3], *b = axes[(last + 2) % 3];
+        double cross[3] = {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+
+        if (flats == 1) {
+            memcpy(axes[last], cross, sizeof(cross));
+        } else if (cross[0] * axes[2][0] + cross[1] * axes[2][1] + cross[2] * axes[2][2] < 0) {
+            for (int i = 0; i < 9; i++)
+                axes[i / 3][i % 3] = -axes[i / 3][i % 3];
+            for (int i = 0; i < 3; i++)
+                scale[i] = -scale[i];
+        }
+    }
+
+    double y = asin(MIN(MAX(-axes[0][2], -1), 1)), x, z = 0;
+
+    if (cos(y) > 1e-7) {
+        x = atan2(axes[1][2], axes[2][2]);
+        z = atan2(axes[0][1], axes[0][0]);
+    } else {
+        x = atan2(-axes[2][1], axes[1][1]);
+    }
+
+    if (M_PI - fabs(x) < 1e-6 && M_PI - fabs(z) < 1e-6) {
+        x = z = 0;
+        y = (y < 0 ? -M_PI : M_PI) - y;
+    }
+    angle[0] = x;
+    angle[1] = y;
+    angle[2] = z;
+}
+
+// The part of a transform that a key path like transform.rotation.z or transform.scale.x
+// addresses. Setting one leaves the others as they are.
+BOOL CALayerTransformComponent(NSString *tail, CATransform3D *t, CGFloat *value, BOOL set) {
+    static NSString *const names[] = {@"scale.x", @"scale.y", @"scale.z", @"rotation.x", @"rotation.y",
+                                      @"rotation.z", @"translation.x", @"translation.y", @"translation.z",
+                                      @"rotation", @"scale"};
+    CGFloat *translation[3] = {&t->m41, &t->m42, &t->m43};
+    CGFloat *rows[3] = {&t->m11, &t->m21, &t->m31};
+    double scale[3], angle[3], axes[3][3];
+    int part = 0;
+
+    while (part < 11 && ![tail isEqualToString: names[part]])
+        part++;
+    if (part == 11)
+        return NO;
+    if (part >= 6 && part < 9) {
+        if (set)
+            *translation[part - 6] = *value;
+        else
+            *value = *translation[part - 6];
+        return YES;
+    }
+    if (part == 9)
+        part = 5;
+
+    transformParts(t, scale, angle, axes);
+    if (!set) {
+        *value = part == 10 ? (scale[0] + scale[1] + scale[2]) / 3 : part < 3 ? scale[part] : angle[part - 3];
+        return YES;
+    }
+
+    if (part < 3 || part == 10) {
+        for (int i = 0; i < 3; i++) {
+            if (part != 10 && part != i)
+                continue;
+            for (int k = 0; k < 4; k++)
+                rows[i][k] = scale[i] != 0 ? rows[i][k] * *value / scale[i] : k < 3 ? axes[i][k] * *value : 0;
+        }
+        return YES;
+    }
+
+    // The perspective comes after the rotation: take it off, turn what is left from the old
+    // rotation to the new one and put it back.
+    CATransform3D linear = *t, perspective = CATransform3DIdentity, old = CATransform3DIdentity;
+    CGFloat *back[3] = {&old.m11, &old.m21, &old.m31};
+
+    linear.m14 = linear.m24 = linear.m34 = linear.m41 = linear.m42 = linear.m43 = 0;
+    linear.m44 = 1;
+    if ((t->m14 != 0 || t->m24 != 0 || t->m34 != 0) && scale[0] * scale[1] * scale[2] != 0) {
+        CATransform3D inverse = CATransform3DInvert(linear);
+        perspective.m14 = inverse.m11 * t->m14 + inverse.m12 * t->m24 + inverse.m13 * t->m34;
+        perspective.m24 = inverse.m21 * t->m14 + inverse.m22 * t->m24 + inverse.m23 * t->m34;
+        perspective.m34 = inverse.m31 * t->m14 + inverse.m32 * t->m24 + inverse.m33 * t->m34;
+    }
+    for (int i = 0; i < 3; i++) {
+        for (int k = 0; k < 3; k++)
+            back[k][i] = axes[i][k];
+    }
+
+    CATransform3D turned = linear;
+    if (part == 5) {
+        // The last rotation: only x and y change, and what is flat stays exactly flat
+        turned = CATransform3DConcat(turned, CATransform3DMakeRotation(*value - angle[2], 0, 0, 1));
+    } else {
+        angle[part - 3] = *value;
+        turned = CATransform3DConcat(turned, old);
+        turned = CATransform3DConcat(turned, CATransform3DMakeRotation(angle[0], 1, 0, 0));
+        turned = CATransform3DConcat(turned, CATransform3DMakeRotation(angle[1], 0, 1, 0));
+        turned = CATransform3DConcat(turned, CATransform3DMakeRotation(angle[2], 0, 0, 1));
+    }
+    turned = CATransform3DConcat(turned, perspective);
+    const CGFloat *from[3] = {&turned.m11, &turned.m21, &turned.m31};
+    for (int i = 0; i < 3; i++)
+        memcpy(rows[i], from[i], 4 * sizeof(CGFloat));
     return YES;
 }
 
