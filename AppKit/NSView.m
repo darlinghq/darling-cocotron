@@ -3125,10 +3125,15 @@ static char inputContextKey;
 
     for (NSView *ancestor = _superview; ancestor != nil; ancestor = [ancestor superview]) {
         for (NSLayoutConstraint *constraint in [ancestor constraints]) {
-            NSView *first = viewOfLayoutItem([constraint firstItem]), *second = viewOfLayoutItem([constraint secondItem]);
-            if (([first isKindOfClass:[NSView class]] && [first isDescendantOf:self]) ||
-                ([second isKindOfClass:[NSView class]] && [second isDescendantOf:self]))
-                [constraint setActive:NO];
+            id items[4];
+            NSUInteger count = [constraint _getItems: items];
+            for (NSUInteger i = 0; i < count; i++) {
+                NSView *view = viewOfLayoutItem(items[i]);
+                if ([view isKindOfClass:[NSView class]] && [view isDescendantOf:self]) {
+                    [constraint setActive:NO];
+                    break;
+                }
+            }
         }
     }
 
@@ -5572,12 +5577,12 @@ static CGFloat backingScaleFactor(NSView *view) {
 
 // Tells the views a constraint names, other than the one that stores it, that they are named or no longer named.
 - (void) _noteItemsOfConstraint: (NSLayoutConstraint *) constraint {
-    id first = [constraint firstItem], second = [constraint secondItem];
+    id items[4];
+    NSUInteger count = [constraint _getItems: items];
 
-    if (first != self && [first isKindOfClass: [NSView class]])
-        [first _constraintNamingDidChange];
-    if (second != self && second != first && [second isKindOfClass: [NSView class]])
-        [second _constraintNamingDidChange];
+    for (NSUInteger i = 0; i < count; i++)
+        if (items[i] != self && [items[i] isKindOfClass: [NSView class]])
+            [items[i] _constraintNamingDidChange];
 }
 
 - (void) addConstraint: (NSLayoutConstraint *) constraint {
