@@ -69,7 +69,7 @@ static BOOL DefaultsFlag(NSString *key) {
 // directory instead. nil when the application has no usable bundle identifier.
 static NSString *SavedStateDirectory(BOOL ignoringSavedState) {
     NSString *identifier = [[NSBundle mainBundle] bundleIdentifier];
-    if ([identifier length] == 0 || [identifier rangeOfString: @"/"].location != NSNotFound)
+    if ([identifier length] == 0 || [identifier rangeOfString: @"/" options: NSLiteralSearch].location != NSNotFound)
         return nil;
     NSString *name = [identifier stringByAppendingString: @".savedState"];
     if (ignoringSavedState)

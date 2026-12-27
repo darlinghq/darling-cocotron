@@ -51,6 +51,10 @@ int main(void) {
                "a mixed export is all or nothing");
         expect(DarlingURIListFromFilenames(@[@"/Volumes/SystemRooted/tmp/no"]) == nil, "host boundary is exact");
         expect(DarlingURIListFromFilenames(@[@"/Volumes/SystemRoot/tmp/../no"]) == nil, "parent traversal refused");
+        expect(DarlingURIListFromFilenames(@[@"/Volumes/SystemRoot/tmp/../\u0301no"]) == nil,
+               "a combining mark does not hide a separator on export");
+        expect(DarlingFilenamesFromURIList(bytes(@"file:///a/%2e%2e/%CC%81b")) == nil,
+               "a combining mark does not hide a separator on import");
         expect(DarlingURIListFromFilenames(@[@42]) == nil, "non-string entry refused");
         expect(DarlingURIListFromFilenames(@[]) == nil, "empty export refused");
         expect(DarlingFilenamesFromURIList(bytes(@"# only comment\n")) == nil, "a list without entries refused");
