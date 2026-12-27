@@ -38,8 +38,14 @@
 
 @implementation NSMenuBarWindow
 
+// The menu bar is on the first screen, wherever the key window is: +[NSScreen mainScreen] is the screen of the key
+// window.
+static NSRect menuBarScreenFrame(void) {
+    return [[[NSScreen screens] firstObject] frame];
+}
+
 - (instancetype) initWithMenu: (NSMenu *) menu applicationName: (NSString *) name {
-    NSRect screen = [[NSScreen mainScreen] frame];
+    NSRect screen = menuBarScreenFrame();
     NSRect frame = NSMakeRect(NSMinX(screen), NSMaxY(screen), NSWidth(screen),
                               [NSMainMenuView menuHeight]);
 
@@ -91,7 +97,7 @@
 }
 
 - (void) placeAtTopOfScreen {
-    NSRect screen = [[NSScreen mainScreen] frame];
+    NSRect screen = menuBarScreenFrame();
     CGFloat height = [NSMainMenuView menuHeight];
 
     NSRect frame = NSMakeRect(NSMinX(screen), NSMaxY(screen) - height,
@@ -159,6 +165,10 @@ static NSString *applicationName(void) {
                    name: NSApplicationDidResignActiveNotification
                  object: nil];
     [center addObserver: self
+               selector: @selector(screensChanged:)
+                   name: NSApplicationDidChangeScreenParametersNotification
+                 object: nil];
+    [center addObserver: self
                selector: @selector(menuStructureChanged:)
                    name: NSMenuDidAddItemNotification
                  object: nil];
@@ -223,6 +233,12 @@ static NSString *applicationName(void) {
 
 - (void) applicationActivationChanged: (NSNotification *) notification {
     [self refreshOwnership];
+    [self update];
+}
+
+// The first screen may be another one now, or have another size. The window system may also have taken the bar away
+// with the screen it was on, in which case this shows it again.
+- (void) screensChanged: (NSNotification *) notification {
     [self update];
 }
 

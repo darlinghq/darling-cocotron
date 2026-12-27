@@ -116,7 +116,7 @@ be seen.
 
 Otherwise the windows that can carry it (titled, not panels or sheets, see `+[NSWindow
 hasMainMenuForStyleMask:]`) draw the menu in a strip of their own. A compositor with `zwlr_layer_shell_v1` also
-gets a menu bar surface along the top of the screen (an `NSMenuBarWindow`, see `NSMenuBarController`), shown only
+gets a menu bar surface along the top of the first screen (an `NSMenuBarWindow`, see `NSMenuBarController`), shown only
 while the application is active, has a main menu and no visible window carries the strip: an application with
 only borderless or utility windows, or none. An xdg-shell client alone cannot place such a surface, so there the
 strips are all there is, and a titled window keeps its strip also under a full-size content view or an invisible
