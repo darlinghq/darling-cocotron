@@ -681,10 +681,18 @@ static NSView *copyToolbarItemView(NSView *view) {
     case NSToolbarDisplayModeIconAndLabel:
     case NSToolbarDisplayModeDefault:
     default:
-        return [NS_EXTRA(NSToolbarItem, self)->_label
-                sizeWithAttributes: [NS_EXTRA(NSToolbarItem, self)->_toolbar _labelAttributesForSizeMode:
-                                                      [NS_EXTRA(NSToolbarItem, self)->_toolbar sizeMode]]];
+        return [self _labelSizeForSizeMode: [NS_EXTRA(NSToolbarItem, self)->_toolbar sizeMode]];
     }
+}
+
+// The room the label needs: as wide as the widest of the label and the possible labels.
+- (NSSize) _labelSizeForSizeMode: (NSToolbarSizeMode) sizeMode {
+    NSDictionary *attributes = [NS_EXTRA(NSToolbarItem, self)->_toolbar _labelAttributesForSizeMode: sizeMode];
+    NSSize size = [NS_EXTRA(NSToolbarItem, self)->_label sizeWithAttributes: attributes];
+
+    for (NSString *label in NS_EXTRA(NSToolbarItem, self)->_possibleLabels)
+        size.width = MAX(size.width, [label sizeWithAttributes: attributes].width);
+    return size;
 }
 
 - (NSSize) sizeForSizeMode: (NSToolbarSizeMode) sizeMode
@@ -715,9 +723,7 @@ static NSView *copyToolbarItemView(NSView *view) {
     if (maxSize.height > 0 && result.height > maxSize.height)
         result.height = maxSize.height;
 
-    NSSize labelSize = [NS_EXTRA(NSToolbarItem, self)->_label
-            sizeWithAttributes: [NS_EXTRA(NSToolbarItem, self)->_toolbar
-                                        _labelAttributesForSizeMode: sizeMode]];
+    NSSize labelSize = [self _labelSizeForSizeMode: sizeMode];
     labelSize.width += 8; // label margins
 
     CGFloat labelHeight = labelSize.height > 0 ? labelSize.height + 4 : 0;
@@ -939,14 +945,28 @@ static NSView *copyToolbarItemView(NSView *view) {
 }
 
 - (NSSet<NSString *> *) possibleLabels {
-    NSSet *labels = NS_EXTRA(NSToolbarItem, self)->_possibleLabels;
-    return labels != nil ? labels : [NSSet set];
+    return [NSSet setWithArray: [self _allPossibleLabelsToFit]];
 }
 
 - (void) setPossibleLabels: (NSSet<NSString *> *) labels {
+    [self _setAllPossibleLabelsToFit: [labels allObjects]];
+}
+
+// QUIRK: the private array form of possibleLabels: each setter replaces what the other set, it is empty
+// by default, and the item is wide enough for the widest of them. Tier 2 (black-box), macOS 26.
+// Test: tests/appkit-private-messages.m
+- (NSArray *) _allPossibleLabelsToFit {
+    NSArray *labels = NS_EXTRA(NSToolbarItem, self)->_possibleLabels;
+    return labels != nil ? labels : [NSArray array];
+}
+
+- (void) _setAllPossibleLabelsToFit: (NSArray *) labels {
     labels = [labels copy];
     [NS_EXTRA(NSToolbarItem, self)->_possibleLabels release];
     NS_EXTRA(NSToolbarItem, self)->_possibleLabels = labels;
+    if (!NS_EXTRA(NSToolbarItem, self)->_hidden &&
+        [NS_EXTRA(NSToolbarItem, self)->_toolbar displayMode] != NSToolbarDisplayModeIconOnly)
+        [NS_EXTRA(NSToolbarItem, self)->_toolbar _itemViewIntrinsicSizeDidChange: self];
 }
 
 - (NSColor *) backgroundTintColor {

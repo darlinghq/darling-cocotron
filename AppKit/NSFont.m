@@ -311,6 +311,17 @@ static CGFloat sizeOrDefault(CGFloat size, CGFloat defaultSize) {
                   fallbackName: @"San Francisco"];
 }
 
+// QUIRK: the private toolbar label fonts are the system font, 11 points, and 10
+// for the small size mode (NSToolbarSizeModeSmall). Tier 2 (black-box), macOS 26.
+// Test: tests/appkit-private-messages.m
++ (CGFloat) toolbarLabelFontSizeForToolbarSize: (NSUInteger) sizeMode {
+    return sizeMode == 2 ? 10.0 : 11.0;
+}
+
++ (NSFont *) toolbarLabelFontOfSize: (CGFloat) size {
+    return [self systemFontOfSize: sizeOrDefault(size, 11.0)];
+}
+
 + (NSFont *) systemFontOfSize: (CGFloat) size {
     return [self messageFontOfSize: size];
 }
