@@ -64,26 +64,30 @@ static void CGPathConverter(void *info, const CGPathElement *element) {
 
     switch (element->type) {
     case kCGPathElementMoveToPoint:
-        if (!CGPointEqualToPoint(element->points[0], bezier.currentPoint))
-            [bezier moveToPoint: *(CGPoint *) element->points];
+        [bezier moveToPoint: element->points[0]];
         break;
 
     case kCGPathElementAddLineToPoint:
-        [bezier lineToPoint: *(CGPoint *) element->points];
+        [bezier lineToPoint: element->points[0]];
         break;
 
-    case kCGPathElementAddQuadCurveToPoint:
-        //			[bezier quadraticCurveToPoint:*(CGPoint*)
-        //&element->points[1] controlPoint:*(CGPoint*) &element->points[0]];
+    case kCGPathElementAddQuadCurveToPoint: {
+        // kept as the cubic curve of the same shape
+        NSPoint from = [bezier currentPoint], control = element->points[0], to = element->points[1];
+        [bezier curveToPoint: to
+                controlPoint1: NSMakePoint(from.x + (control.x - from.x) * 2 / 3, from.y + (control.y - from.y) * 2 / 3)
+                controlPoint2: NSMakePoint(to.x + (control.x - to.x) * 2 / 3, to.y + (control.y - to.y) * 2 / 3)];
         break;
+    }
 
     case kCGPathElementAddCurveToPoint:
-        [bezier curveToPoint: *(CGPoint *) &element->points[2]
-                controlPoint1: *(CGPoint *) &element->points[0]
-                controlPoint2: *(CGPoint *) &element->points[1]];
+        [bezier curveToPoint: element->points[2]
+                controlPoint1: element->points[0]
+                controlPoint2: element->points[1]];
         break;
 
     case kCGPathElementCloseSubpath:
+        // a CGPath's close brings no move with it
         appendClose(bezier);
         break;
 
@@ -399,6 +403,37 @@ static void appendSegment(NSMutableData *data, uint8_t type, NSPoint point) {
     return newPath;
 }
 
+- (CGPathRef) CGPath {
+    CGMutablePathRef path = CGPathCreateMutable();
+    NSPoint points[3];
+    NSInteger count = [self elementCount];
+
+    for (NSInteger i = 0; i < count; i++) {
+        switch ([self elementAtIndex: i associatedPoints: points]) {
+        case NSMoveToBezierPathElement:
+            CGPathMoveToPoint(path, NULL, points[0].x, points[0].y);
+            break;
+        case NSLineToBezierPathElement:
+            CGPathAddLineToPoint(path, NULL, points[0].x, points[0].y);
+            break;
+        case NSCurveToBezierPathElement:
+            CGPathAddCurveToPoint(path, NULL, points[0].x, points[0].y, points[1].x, points[1].y, points[2].x,
+                                  points[2].y);
+            break;
+        case NSClosePathBezierPathElement:
+            CGPathCloseSubpath(path);
+            break;
+        }
+    }
+    return (CGPathRef) [(id) path autorelease];
+}
+
+- (void) setCGPath: (CGPathRef) path {
+    [self removeAllPoints];
+    if (path != NULL)
+        CGPathApply(path, self, CGPathConverter);
+}
+
 + (NSBezierPath *) bezierPath {
     return [[[self alloc] init] autorelease];
 }
@@ -637,6 +672,19 @@ static int numberOfPointsForOperator(int op) {
     pcount = numberOfPointsForOperator(_elements[i]);
     for (i = 0; i < pcount; i++, pi++)
         associated[i] = _points[pi];
+
+    // the point of a close element is the start of its subpath (observed on macOS 26.7.3)
+    if (_elements[index] == NSClosePathBezierPathElement && associated != NULL) {
+        for (i = index; i > 0;) {
+            i--;
+            if (_elements[i] != NSClosePathBezierPathElement)
+                pi -= numberOfPointsForOperator(_elements[i]);
+            if (_elements[i] == NSMoveToBezierPathElement) {
+                associated[0] = _points[pi];
+                break;
+            }
+        }
+    }
 
     return _elements[index];
 }
@@ -1035,34 +1083,6 @@ static void appendClose(NSBezierPath *self) {
     appendClose(self);
 }
 
-static void cgApplier(void *info, const CGPathElement *element) {
-    NSBezierPath *self = (NSBezierPath *) info;
-
-    switch (element->type) {
-
-    case kCGPathElementMoveToPoint:
-        [self moveToPoint: element->points[0]];
-        break;
-
-    case kCGPathElementAddLineToPoint:
-        [self lineToPoint: element->points[0]];
-        break;
-
-    case kCGPathElementAddQuadCurveToPoint:
-        break;
-
-    case kCGPathElementAddCurveToPoint:
-        [self curveToPoint: element->points[2]
-                controlPoint1: element->points[0]
-                controlPoint2: element->points[1]];
-        break;
-
-    case kCGPathElementCloseSubpath:
-        appendClose(self);
-        break;
-    }
-}
-
 static void cgArcApply(void *info, const CGPathElement *element) {
     NSBezierPath *self = (NSBezierPath *) info;
 
@@ -1113,12 +1133,24 @@ static void cgArcFromApply(void *info, const CGPathElement *element) {
     }
 }
 
+// Four curves of a quarter turn each, counterclockwise from -45 degrees, and no close element (observed on
+// macOS 26.7.3)
 - (void) appendBezierPathWithOvalInRect: (NSRect) rect {
-    CGMutablePathRef path = CGPathCreateMutable();
+    CGFloat rx = rect.size.width / 2, ry = rect.size.height / 2;
+    NSPoint center = NSMakePoint(rect.origin.x + rx, rect.origin.y + ry);
+    CGFloat k = 4 * (M_SQRT2 - 1) / 3; // control point distance of a quarter turn
+    CGFloat angle = -M_PI_4;
 
-    CGPathAddEllipseInRect(path, NULL, rect);
-    CGPathApply(path, self, cgApplier);
-    CGPathRelease(path);
+    [self moveToPoint: NSMakePoint(center.x + rx * cos(angle), center.y + ry * sin(angle))];
+    for (int i = 0; i < 4; i++) {
+        CGFloat next = angle + M_PI_2;
+        [self curveToPoint: NSMakePoint(center.x + rx * cos(next), center.y + ry * sin(next))
+                controlPoint1: NSMakePoint(center.x + rx * (cos(angle) - k * sin(angle)),
+                                           center.y + ry * (sin(angle) + k * cos(angle)))
+                controlPoint2: NSMakePoint(center.x + rx * (cos(next) + k * sin(next)),
+                                           center.y + ry * (sin(next) - k * cos(next)))];
+        angle = next;
+    }
 }
 
 - (void) appendBezierPathWithArcFromPoint: (NSPoint) point
