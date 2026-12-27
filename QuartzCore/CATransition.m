@@ -38,4 +38,14 @@
     NS_EXTRA(CATransition, self)->_endProgress = value;
 }
 
+- copyWithZone: (NSZone *) zone {
+    CATransition *copy = [super copyWithZone: zone];
+
+    [copy setType: [self type]];
+    [copy setSubtype: [self subtype]];
+    [copy setStartProgress: [self startProgress]];
+    [copy setEndProgress: [self endProgress]];
+    return copy;
+}
+
 @end

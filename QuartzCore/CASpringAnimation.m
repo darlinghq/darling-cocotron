@@ -166,4 +166,14 @@ static double restBound(const Spring *s) {
     return lastMoving + kSettlingStep;
 }
 
+- copyWithZone: (NSZone *) zone {
+    CASpringAnimation *copy = [super copyWithZone: zone];
+
+    [copy setMass: [self mass]];
+    [copy setStiffness: [self stiffness]];
+    [copy setDamping: [self damping]];
+    [copy setInitialVelocity: [self initialVelocity]];
+    return copy;
+}
+
 @end
