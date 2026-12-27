@@ -255,18 +255,28 @@ typedef struct {
     CFTimeInterval duration;
 } CARendererAnimation;
 
+// How long an animation is active, in its own time, given how long a cycle of it takes
+static CFTimeInterval activeDuration(CAAnimation *animation, CFTimeInterval cycle)
+{
+    CFTimeInterval total = [animation repeatDuration];
+
+    return total > 0 ? total : cycle * ([animation repeatCount] > 0 ? [animation repeatCount] : 1);
+}
+
 // The position of the animation within its duration at the given time, in seconds,
 // by the CAMediaTiming rules: the local time is (time - beginTime) * speed +
 // timeOffset, a cycle is the duration (twice it with autoreverses) and the
 // animation holds its end state after the active duration. beginTime is set by
 // the first animation frame; a render before that (e.g. from a view display)
 // shows the start value, unless the animation is paused at a time offset.
-static CFTimeInterval animationElapsed(const CARendererAnimation *entry)
+static CFTimeInterval animationElapsed(const CARendererAnimation *entry, double *cycles)
 {
     CAAnimation *animation = entry->animation;
     CFTimeInterval duration = entry->duration;
     float speed = [animation speed];
 
+    if (cycles != NULL)
+        *cycles = 0;
     if (speed != 0 && entry->begin == 0)
         return 0;
     if (duration <= 0)
@@ -280,18 +290,20 @@ static CFTimeInterval animationElapsed(const CARendererAnimation *entry)
 
     BOOL reverses = [animation autoreverses];
     CFTimeInterval cycle = reverses ? duration * 2 : duration;
-    float repeatCount = [animation repeatCount];
-    CFTimeInterval total = [animation repeatDuration];
-    if (!(total > 0))
-        total = cycle * (repeatCount > 0 ? repeatCount : 1);
+    CFTimeInterval total = activeDuration(animation, cycle);
 
-    if (local >= total) {
-        local = fmod(total, cycle);
-        if (local == 0)
-            local = cycle;
-    } else {
-        local = fmod(local, cycle);
-    }
+    // The end of the last cycle is not the start of another one. The tolerance is for
+    // durations like 0.1, of which a multiple is not quite the total.
+    double passed = MIN(local, total) / cycle, nearest = round(passed);
+    if (fabs(passed - nearest) < 1e-9)
+        passed = nearest;
+
+    double whole = floor(passed);
+    if (whole > 0 && passed == whole && passed >= total / cycle - 1e-9)
+        whole -= 1;
+    local = isfinite(cycle) ? MIN((passed - whole) * cycle, cycle) : MIN(local, total);
+    if (cycles != NULL)
+        *cycles = whole;
     return local > duration ? cycle - local : local;
 }
 
@@ -303,7 +315,7 @@ static CGFloat mediaTimingScale(const CARendererAnimation *entry)
     if (duration <= 0)
         return entry->begin == 0 && [animation speed] != 0 ? 0 : 1;
 
-    CFTimeInterval elapsed = animationElapsed(entry);
+    CFTimeInterval elapsed = animationElapsed(entry, NULL);
     if ([animation isKindOfClass: [CASpringAnimation class]])
         return [(CASpringAnimation *) animation _springProgressAtTime: elapsed];
 
@@ -315,6 +327,24 @@ static CGFloat mediaTimingScale(const CARendererAnimation *entry)
                 functionWithName: kCAMediaTimingFunctionDefault];
 
     return applyMediaTimingFunction(function, zeroToOne);
+}
+
+// Whether an animation shows at its time: before it begins and after it has ended only if its fillMode says so.
+static BOOL animationShows(const CARendererAnimation *entry)
+{
+    CAAnimation *animation = entry->animation;
+    NSString *fill = [animation fillMode];
+    float speed = [animation speed];
+    CFTimeInterval cycle = [animation autoreverses] ? entry->duration * 2 : entry->duration;
+    CFTimeInterval total = activeDuration(animation, cycle);
+
+    if (entry->begin == 0 || speed == 0)
+        return YES;
+    if (entry->time < entry->begin)
+        return [fill isEqualToString: kCAFillModeBackwards] || [fill isEqualToString: kCAFillModeBoth];
+    // The tolerance is for the members of a group, whose times are sums
+    return !(speed > 0 && total > 0 && (entry->time - entry->begin) * speed + [animation timeOffset] > total + 1e-6) ||
+           [fill isEqualToString: kCAFillModeForwards] || [fill isEqualToString: kCAFillModeBoth];
 }
 
 enum { kMaxRendererAnimations = 64, kMaxGroupDepth = 4 };
@@ -329,7 +359,7 @@ static NSUInteger addGroupMembers(CAAnimationGroup *group,
                                   CARendererAnimation *list, NSUInteger count,
                                   int depth)
 {
-    CFTimeInterval elapsed = animationElapsed(parent);
+    CFTimeInterval elapsed = animationElapsed(parent, NULL);
 
     if (parent->duration > 0 && [group timingFunction] != nil)
         elapsed = parent->duration * applyMediaTimingFunction(
@@ -339,30 +369,16 @@ static NSUInteger addGroupMembers(CAAnimationGroup *group,
     for (CAAnimation *member in [group animations]) {
         CFTimeInterval begin = [member beginTime];
         CFTimeInterval duration = [member duration];
-        NSString *fill = [member fillMode];
 
         if (!(duration > 0))
             duration = parent->duration;
-
-        CFTimeInterval cycle = [member autoreverses] ? duration * 2 : duration;
-        CFTimeInterval total = [member repeatDuration];
-        float speed = [member speed];
-
-        if (!(total > 0))
-            total = cycle * ([member repeatCount] > 0 ? [member repeatCount] : 1);
-        if (elapsed < begin &&
-            !([fill isEqualToString: kCAFillModeBackwards] ||
-              [fill isEqualToString: kCAFillModeBoth]))
-            continue;
-        if (speed > 0 && (elapsed - begin) * speed + [member timeOffset] > total &&
-            !([fill isEqualToString: kCAFillModeForwards] ||
-              [fill isEqualToString: kCAFillModeBoth]))
-            continue;
 
         // Shifted by one so that a member starting with the group is not
         // taken for one that has not begun.
         CARendererAnimation entry = {member, nil, begin + 1, elapsed + 1, duration};
 
+        if (!animationShows(&entry))
+            continue;
         if ([member isKindOfClass: [CAAnimationGroup class]]) {
             if (depth < kMaxGroupDepth)
                 count = addGroupMembers((CAAnimationGroup *) member, &entry,
@@ -389,6 +405,8 @@ static NSUInteger rendererAnimations(CALayer *layer, CFTimeInterval time,
         CARendererAnimation entry = {animation, key, [animation beginTime], time,
                                      [animation duration]};
 
+        if (!animationShows(&entry))
+            continue;
         if ([animation isKindOfClass: [CAAnimationGroup class]])
             count = addGroupMembers((CAAnimationGroup *) animation, &entry,
                                     list, count, 0);
@@ -515,7 +533,7 @@ static BOOL keyframeSpan(const CARendererAnimation *entry,
     // As for the basic animations, nothing has started before beginTime is set.
     if (entry->begin != 0 || [animation speed] == 0)
         progress = duration > 0
-                ? MIN(MAX(animationElapsed(entry) / duration, 0.0), 1.0)
+                ? MIN(MAX(animationElapsed(entry, NULL) / duration, 0.0), 1.0)
                 : 1;
     // The animation's own timing function comes first, then the one of the span.
     if ([animation timingFunction] != nil)
