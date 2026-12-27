@@ -19,7 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Foundation/Foundation.h>
 
-@class O2PDFString, O2PDFxref, O2PDFDictionary, O2PDFPage, O2DataProvider, O2PDFSecurity;
+@class O2PDFString, O2PDFxref, O2PDFDictionary, O2PDFPage, O2DataProvider, O2PDFSecurity, O2PDFFont;
 
 @interface O2PDFDocument : NSObject {
     O2PDFString *_version;
@@ -29,6 +29,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     BOOL _unlocked;
     BOOL _ownerUnlocked;
     BOOL _keyInstalled;
+    NSMapTable *_fonts;
 }
 
 - initWithData: (NSData *) data;
@@ -50,5 +51,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (int) pageCount;
 - (O2PDFPage *) pageAtNumber: (int) pageNumber;
+
+// The font object for a font dictionary, made once. It is kept here, not in the resources,
+// which have to stay as the file has them.
+- (O2PDFFont *) fontForDictionary: (O2PDFDictionary *) dictionary;
 
 @end
