@@ -59,6 +59,8 @@ struct X11WatchedWindow;
 
 	// RandR reported a layout change that -processPendingEvents has not looked at yet.
 	BOOL _layoutChanged;
+	// The panels of the desktop may have changed (see X11FreeArea.h).
+	BOOL _panelsChanged;
 	// Set while the pending events are handled: a query of the key state then does not handle events itself
 	BOOL _processingEvents;
 

@@ -17,6 +17,7 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 #import "CGSConnectionX11.h"
+#import "X11FreeArea.h"
 #import "CGSX11ScreenImage.h"
 #import "CGSWindowX11.h"
 #import "X11DockSupport.h"
@@ -2372,6 +2373,15 @@ static void findTopClient(void* context)
 			break;
 	}
 
+	if (_panelsChanged)
+	{
+		_panelsChanged = NO;
+		NSArray<CGSScreen*>* screens = [self createScreens];
+		if ([self _updateFreeAreasOfScreens: screens])
+			[self invalidateScreens];
+		[screens release];
+	}
+
 	if (_layoutChanged)
 	{
 		_layoutChanged = NO;
@@ -2492,8 +2502,25 @@ static Bool isInputEvent(Display* display, XEvent* event, XPointer argument)
 	[self _dispatchXEvent: event observer: observer];
 }
 
+// A panel that comes, goes or changes is a change of the client list of the root window, of the work area, or
+// of a strut.
+-(void) _notePanelsEvent:(XEvent*) event
+{
+	if (event->type != PropertyNotify)
+		return;
+	Atom atom = event->xproperty.atom;
+	if (atom == XInternAtom(_display, "_NET_WM_STRUT", False) ||
+		atom == XInternAtom(_display, "_NET_WM_STRUT_PARTIAL", False) ||
+		(event->xproperty.window == DefaultRootWindow(_display) &&
+			(atom == XInternAtom(_display, "_NET_CLIENT_LIST", False) ||
+				atom == XInternAtom(_display, "_NET_WORKAREA", False) ||
+				atom == XInternAtom(_display, "_NET_CURRENT_DESKTOP", False))))
+		_panelsChanged = YES;
+}
+
 -(void) _dispatchXEvent:(XEvent*) event observer:(id) observer
 {
+	[self _notePanelsEvent: event];
 	if ([self processXEvent: event])
 		return;
 	// An input method's reply (Xlib: every event goes through XFilterEvent()); key events are filtered by
@@ -2605,7 +2632,7 @@ static NSDictionary* modeInfoToDictionary(const XRRModeInfo* mi, int depth, CGFl
 // The active outputs, the main one first (X11Monitors.h picks it), each described in CoreGraphics' global
 // space. A display's CGDirectDisplayID stays tied to its RandR output (index + 1), whatever its place in the
 // array: the mode functions address the output by that index.
--(NSArray<CGSScreen*>*) buildScreens
+-(NSArray<CGSScreen*>*) _buildMonitorScreens
 {
 	CGFloat scale = backingScaleFactor();
 	int count = 0, primary = -1;
@@ -2702,6 +2729,67 @@ static NSDictionary* modeInfoToDictionary(const XRRModeInfo* mi, int depth, CGFl
 	free(order);
 	free(monitors);
 	return [screens count] > 0 ? [[screens copy] autorelease] : [self _rootScreenWithScale: scale];
+}
+
+struct PanelsQuery
+{
+	Display* display;
+	X11Panels panels;
+};
+
+static void readPanels(void* context)
+{
+	struct PanelsQuery* query = context;
+	X11PanelsRead(query->display, &query->panels);
+}
+
+// A panel that changes its strut says so on its own window.
+static void watchPanels(void* context)
+{
+	struct PanelsQuery* query = context;
+	for (int i = 0; i < query->panels.count; i++)
+	{
+		XWindowAttributes attributes;
+		if (XGetWindowAttributes(query->display, query->panels.struts[i].window, &attributes))
+			XSelectInput(query->display, query->panels.struts[i].window,
+				attributes.your_event_mask | PropertyChangeMask);
+	}
+}
+
+// What the panels leave free of each screen, in the space of its bounds; YES when that changed.
+-(BOOL) _updateFreeAreasOfScreens:(NSArray<CGSScreen*>*)screens
+{
+	struct PanelsQuery query = {_display};
+	BOOL changed = NO;
+
+	withBadWindowIgnored(_display, NO, readPanels, &query);
+	withBadWindowIgnored(_display, YES, watchPanels, &query);
+
+	for (CGSScreen* screen in screens)
+	{
+		CGRect native = screen.nativeFrame, bounds = screen.bounds;
+		CGFloat scale = screen.backingScale;
+		X11Area monitor = {(long) native.origin.x, (long) native.origin.y, (long) native.size.width,
+			(long) native.size.height};
+		X11Area free = X11PanelsFreeArea(&query.panels, monitor);
+		CGRect area = CGRectMake(bounds.origin.x + (free.x - monitor.x) / scale,
+			bounds.origin.y + (free.y - monitor.y) / scale, free.width / scale, free.height / scale);
+
+		CGRect before = CGRectIsEmpty(screen.freeArea) ? bounds : screen.freeArea;
+		if (!CGRectEqualToRect(area, before))
+			changed = YES;
+		screen.freeArea = area;
+	}
+	free(query.panels.struts);
+	return changed;
+}
+
+-(NSArray<CGSScreen*>*) buildScreens
+{
+	NSArray<CGSScreen*>* screens = [self _buildMonitorScreens];
+
+	[self _updateFreeAreasOfScreens: screens];
+	return screens;
 }
 
 static Bool isRandRLayoutEvent(Display* display, XEvent* event, XPointer arg)

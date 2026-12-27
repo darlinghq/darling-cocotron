@@ -5,10 +5,11 @@
 # panels; the menu bars of Darling's applications are not taken for panels. In a private compositor without a real screen, with
 # wayland-desktop-panel.c for the panels.
 #
-#   appkit-screen-visible-frame-panels.py GUEST_PROGRAM [kwin|sway|labwc]
+#   appkit-screen-visible-frame-panels.py GUEST_PROGRAM [kwin|sway|labwc|x11]
 #
 # GUEST_PROGRAM is appkit-screen-visible-frame-panels.m built for the guest. DARLING names the darling launcher (default:
 # darling). Needs the compositor (default: KWin), wayland-scanner, the headers of wayland-client and xkbcommon and a C compiler.
+# With x11: Xvfb, xfwm4, a D-Bus session and the headers of Xlib instead, with x11-desktop-panel.c for the panels.
 import os
 import re
 import subprocess
@@ -38,13 +39,19 @@ def build_panel(work):
     return exe
 
 
+def build_x11_panel(work):
+    exe = os.path.join(work, "panel")
+    subprocess.run(["cc", "-o", exe, os.path.join(HERE, "x11-desktop-panel.c"), "-lX11"], check=True)
+    return exe
+
+
 class Program:
     """The guest program, and the visible frame of the first screen each time it changed."""
     def __init__(self, env, log, *args):
         self.log = log
-        names = ("WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "DYLD_FRAMEWORK_PATH")
+        names = ("DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "DYLD_FRAMEWORK_PATH")
         self.process = subprocess.Popen(["timeout", "-s", "KILL", "90", os.environ.get("DARLING", "darling"), "shell", "env",
-                                         "DARLING_APPKIT_BACKEND=wayland"] + ["%s=%s" % (n, env[n]) for n in names if n in env] +
+                                         "DARLING_APPKIT_BACKEND=%s" % ("x11" if "DISPLAY" in env else "wayland")] + ["%s=%s" % (n, env[n]) for n in names if n in env] +
                                         ["/Volumes/SystemRoot" + os.path.abspath(sys.argv[1])] + list(args),
                                         env=env, stdin=subprocess.DEVNULL, stdout=open(log, "w"), stderr=subprocess.STDOUT)
 
@@ -69,9 +76,12 @@ def main():
                DBUS_SESSION_BUS_ADDRESS="unix:path=/nonexistent/bus")  # no services, and so no global menu either
     for name in ("DISPLAY", "WAYLAND_DISPLAY"):
         env.pop(name, None)
-    panel_program = build_panel(work)
     name = sys.argv[2] if len(sys.argv) > 2 else "kwin"
-    if name == "kwin":
+    panel_program = build_x11_panel(work) if name == "x11" else build_panel(work)
+    if name == "x11":
+        display = ":%d" % next(n for n in range(100, 200) if not os.path.exists("/tmp/.X11-unix/X%d" % n))
+        command = ["Xvfb", display, "-screen", "0", "%dx%dx24" % (WIDTH, HEIGHT)]
+    elif name == "kwin":
         command = ["kwin_wayland", "--virtual", "--no-lockscreen", "--width", str(WIDTH), "--height", str(HEIGHT)]
     else:
         env.update(WLR_BACKENDS="headless", WLR_RENDERER="pixman", WLR_LIBINPUT_NO_DEVICES="1")
@@ -86,12 +96,21 @@ def main():
         return panels[-1]
 
     try:
-        sockets = []
+        sockets = [display] if name == "x11" else []
         while not sockets and compositor.poll() is None:
             time.sleep(0.5)
             sockets = [n for n in os.listdir(runtime) if n.startswith("wayland-") and not n.endswith(".lock")]
-        env["WAYLAND_DISPLAY"] = os.path.join(runtime, sockets[0])
-        if name == "kwin":
+        if name == "x11":
+            env["DISPLAY"] = display
+            time.sleep(2)
+            panels.append(subprocess.Popen(["dbus-run-session", "--", "xfwm4"], env=env, stdout=subprocess.DEVNULL,
+                                           stderr=subprocess.DEVNULL))
+            time.sleep(2)
+        else:
+            env["WAYLAND_DISPLAY"] = os.path.join(runtime, sockets[0])
+        if name == "x11":
+            pass
+        elif name == "kwin":
             require_no_lockscreen(compositor)
         else:  # without a keyboard no program is given the focus, and so none shows a menu bar
             panels.append(start_virtual_input(work, env, WIDTH, HEIGHT))

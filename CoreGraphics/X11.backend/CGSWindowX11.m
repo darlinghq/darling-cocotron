@@ -17,6 +17,7 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 #import "CGSWindowX11.h"
+#import "X11FreeArea.h"
 #import "CGSConnectionX11.h"
 #import "CGSX11Drag.h"
 #import "CGSX11InputMethod.h"
@@ -2337,6 +2338,10 @@ static BOOL X11HasWindowManager(Display* display)
 		PropModeReplace, (const unsigned char*) partial, 12);
 	XChangeProperty(_display, _window, XInternAtom(_display, "_NET_WM_STRUT", False), XA_CARDINAL, 32,
 		PropModeReplace, (const unsigned char*) strut, 4);
+	// Tells the menu bar from a panel of the desktop: see X11FreeArea.h.
+	long mark = 1;
+	XChangeProperty(_display, _window, XInternAtom(_display, X11_FREE_AREA_MENU_BAR_PROPERTY, False), XA_CARDINAL, 32,
+		PropModeReplace, (const unsigned char*) &mark, 1);
 	return kCGSErrorSuccess;
 }
 
