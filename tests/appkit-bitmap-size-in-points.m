@@ -79,6 +79,13 @@ int main(void) {
     checkContext(20, 10, NSMakeSize(40, 20), 2, 1);
     checkContext(40, 10, NSMakeSize(20, 10), 8, 2);
 
+    NSImage *image = [[[NSImage alloc] initWithSize: NSMakeSize(10.5, 10.5)] autorelease];
+    [image lockFocus];
+    CGAffineTransform t = CGContextGetCTM((CGContextRef) [[NSGraphicsContext currentContext] graphicsPort]);
+    CHECK(t.a == 1 && t.d == 1, "lockFocus on an image of 10.5 points: scale %g %g", t.a, t.d);
+    [image unlockFocus];
+    CHECK(NSEqualSizes([image size], NSMakeSize(10.5, 10.5)), "the image keeps its size");
+
     MarkedView *view = [[[MarkedView alloc] initWithFrame: NSMakeRect(3, 3, 20, 10)] autorelease];
     for (int flipped = 0; flipped < 2; flipped++) {
         view->flipped = flipped;

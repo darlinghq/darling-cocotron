@@ -1739,11 +1739,14 @@ static CGFloat repScale(NSImageRep *rep, NSSize imageSize) {
                                 NSStringFromSize(size)];
             return;
         }
-        [snapshot setSize: size];
-
         NSImageRep *uncached = [self _bestUncachedRepresentationForDevice: nil];
         NS_EXTRA(NSImage, self)->_focusSnapshotDropsAlpha = [self _focusBitmapHasNoAlphaForOldPrograms];
+        // macOS does not scale the context of an image whose size is not a whole number of points (macOS 26.7.3,
+        // tests/appkit-bitmap-size-in-points.m). The context takes its scale from the bitmap's size when it is made,
+        // so that size is the pixel count until then.
+        [snapshot setSize: NSMakeSize([snapshot pixelsWide], [snapshot pixelsHigh])];
         [self lockFocusOnRepresentation: snapshot];
+        [snapshot setSize: size];
         // Remembered before drawing, so that focus changes made by the drawing itself pair up.
         NS_EXTRA(NSImage, self)->_focusSnapshot = [snapshot retain];
         NS_EXTRA(NSImage, self)->_focusSnapshotContext = [NSGraphicsContext currentContext];
