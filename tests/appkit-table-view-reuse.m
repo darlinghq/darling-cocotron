@@ -4,7 +4,8 @@
 // (not on every draw), viewAtColumn:row:makeIfNecessary: returns the view in place or makes it,
 // the views in the table stay bounded however often it is reloaded and redrawn, and views that
 // left the table wait for makeViewWithIdentifier:owner:, including views the delegate made
-// itself and gave an identifier. Observed on macOS 26 and Mojave; the program passes on both.
+// itself and gave an identifier. Observed on macOS 26 and Mojave; the program passed on both before
+// the checks of prepareForReuse were added. Those follow the documentation of NSView and have not run on macOS.
 #import <AppKit/AppKit.h>
 #include <stdlib.h>
 
@@ -16,6 +17,22 @@ static void expect(BOOL condition, NSString *message)
         exit(1);
     }
 }
+
+// A cell view that forgets its text when it is prepared for reuse
+@interface Cell : NSTextField {
+@public
+    NSInteger prepared;
+}
+@end
+
+@implementation Cell
+- (void)prepareForReuse
+{
+    [super prepareForReuse];
+    prepared++;
+    [self setStringValue:@""];
+}
+@end
 
 @interface Source : NSObject <NSTableViewDataSource, NSTableViewDelegate> {
 @public
@@ -33,7 +50,7 @@ static void expect(BOOL condition, NSString *message)
     NSTextField *field = useQueue ? [t makeViewWithIdentifier:@"cell" owner:self] : nil;
     if (field == nil)
     {
-        field = [[[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 100, 20)] autorelease];
+        field = [[[Cell alloc] initWithFrame:NSMakeRect(0, 0, 100, 20)] autorelease];
         [field setIdentifier:@"cell"];
         created++;
         [made addObject:field];
@@ -131,6 +148,12 @@ int main(void)
 
         // Views scrolled out wait in the queue, delegate-made ones included
         source = setup(NO);
+        for (Cell *cell in source->made)
+        {
+            expect(cell->prepared == 0, @"a new view is not prepared for reuse");
+            [cell setAlphaValue:0.5];
+            [cell setHidden:YES];
+        }
         [table scrollRowToVisible:60];
         drain();
         [window display];
@@ -138,6 +161,9 @@ int main(void)
         expect(queued != nil, @"a view that scrolled out can be made again");
         expect([queued superview] == nil, @"it is not in the table any more");
         expect([source->made containsObject:queued], @"it is one the delegate created");
+        expect(((Cell *)queued)->prepared == 1, @"it was prepared for reuse once");
+        expect([[(Cell *)queued stringValue] isEqualToString:@""], @"and has no text from its old row");
+        expect([queued alphaValue] == 1 && ![queued isHidden], @"it is opaque and not hidden again");
         NSView *second = [table makeViewWithIdentifier:@"cell" owner:nil];
         expect(second != queued, @"a view is handed out once");
 

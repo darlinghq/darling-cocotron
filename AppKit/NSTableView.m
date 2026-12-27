@@ -4243,7 +4243,9 @@ static void markSubtreeNeedsDisplay(NSView *view) {
 // Hands out a view for the identifier: one that left the table earlier, else
 // one made from the nib registered for the identifier, else nil. The caller
 // owns the placement; the table keeps track of the view once it is returned
-// from tableView:viewForTableColumn:row:.
+// from tableView:viewForTableColumn:row:. A view that is handed out again is sent
+// prepareForReuse, as the documentation of NSView says (test: tests/appkit-table-view-reuse.m).
+// GUESS, not tested: it is sent here, and not when the view leaves the table.
 - (NSView *) makeViewWithIdentifier: (NSString *) identifier owner: (id) owner {
     if (identifier == nil)
         return nil;
@@ -4254,6 +4256,7 @@ static void markSubtreeNeedsDisplay(NSView *view) {
         NSView *view = [[[queue lastObject] retain] autorelease];
 
         [queue removeLastObject];
+        [view prepareForReuse];
         return view;
     }
 
