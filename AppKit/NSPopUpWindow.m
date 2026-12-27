@@ -17,6 +17,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSPopUpView.h>
+#import <AppKit/NSDisplay.h>
 #import <AppKit/NSPopUpWindow.h>
 #import <AppKit/NSGraphicsStyle.h>
 #import <AppKit/NSMenu+Private.h>
@@ -86,13 +87,29 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     // The selected item is centred on the control; a pull-down has none and starts at its bottom edge.
     if (!NSIsEmptyRect(selectedRect))
         frame.origin.y += floor((frame.size.height - selectedRect.size.height) / 2);
-    frame.size = size;
-    frame.origin.y -=
-            (size.height - selectedRect.origin.y) - selectedRect.size.height;
+    frame.size.width = size.width;
+    // The top of the rows, for the selected one to be over the control.
+    CGFloat top = frame.origin.y + selectedRect.origin.y + selectedRect.size.height;
+
+    // The window is no higher than the screen; the rows that do not fit are scrolled to. It is moved onto the screen
+    // here unless the window system does that itself: where it does, the client does not know where its windows are.
+    NSScreen *screen = [self screen] != nil ? [self screen] : [NSScreen mainScreen];
+    NSRect visible = [screen visibleFrame];
+    CGFloat height = MIN(size.height, NSHeight(visible));
+    CGFloat shownTop = top;
+    if (![[NSDisplay currentDisplay] _keepsPopUpsOnScreen])
+        shownTop = MAX(MIN(top, NSMaxY(visible)), NSMinY(visible) + height);
+    frame.size.height = height;
+    frame.origin.y = shownTop - height;
     [self setFrame: frame display: NO];
 
-    [_view setFrameSize: size];
+    [_view setFrameSize: frame.size];
     [_view setFrameOrigin: NSMakePoint(0, 0)];
+    // the window system may give the window another height, and the view follows it
+    [_view setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
+    [_view setContentHeight: size.height scrollOffset: top - shownTop];
+    if (!NSIsEmptyRect(selectedRect))
+        [_view scrollItemToVisible: [_view indexOfSelectedItem]];
 
     [_view setNeedsDisplay: YES];
 

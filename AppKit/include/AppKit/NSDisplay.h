@@ -201,6 +201,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // NO for a backend whose window system connection in CoreGraphics keeps the pointer's state itself (the cursor
 // hide count, warping, the disassociated mouse, the deltas): CoreGraphics' pointer functions do not reach the display.
 - (BOOL) usesPointerController;
+- (BOOL) _keepsPopUpsOnScreen;
 - (BOOL) cursorIsVisible;
 // YES disassociates the mouse from the cursor, as
 // CGAssociateMouseAndMouseCursorPosition(false) does: the cursor stays where it
