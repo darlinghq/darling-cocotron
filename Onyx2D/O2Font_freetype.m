@@ -1886,7 +1886,6 @@ static NSString *resolveFontFile(Class cls, NSString *name, int *faceIndex) {
     [_sourcePath release];
     [_variation release];
     [_systemFaceName release];
-    [_systemFaceName release];
     glyphCacheFree(_glyphCache);
     _glyphCache = NULL;
     [_macRomanEncoding release];
