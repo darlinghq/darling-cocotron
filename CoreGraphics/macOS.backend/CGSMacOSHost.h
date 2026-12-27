@@ -104,4 +104,32 @@ int32_t cgs_hwin_set(cgs_hwin *win, uint32_t what, const dh_window_desc *d, cons
 void cgs_hwin_destroy(cgs_hwin *win);
 void cgs_hwin_free(cgs_hwin *win);
 
+typedef struct cgs_present_request {
+    cgs_backing backing;
+    cgs_rect damage;        // pixels from the top left; not finite for none known
+    const dh_rect *rects;   // the list form when use_list
+    uint32_t count;
+    int use_list;
+} cgs_present_request;
+
+typedef struct cgs_present_outcome {
+    int ok;                 // YES to the caller: presented, or nothing to present
+    int called;             // dh_present was called
+    int32_t status;
+    cgs_status_class cls;
+    cgs_precheck_result precheck;
+    int gone_silently;      // the window was destroyed meanwhile: no retry, no close event
+    int retry_ms;           // after a timeout: CGS_RETRY_*, or the delay of the timer to arm
+    int cancel_timer;       // an armed retry timer is not needed any more
+} cgs_present_outcome;
+
+void cgs_hwin_present(cgs_hwin *win, const cgs_present_request *request, cgs_present_outcome *out);
+// The retry: presents the backing the window holds as a full frame (ok with no call when it holds none).
+void cgs_hwin_present_again(cgs_hwin *win, cgs_present_outcome *out);
+// The retry timer fired, or the window needs none any more.
+void cgs_hwin_retry_fired(cgs_hwin *win);
+void cgs_hwin_retry_cancel(cgs_hwin *win);
+// Drops the backing owner (-discardPresentedBacking); waits for a present in flight.
+void cgs_hwin_discard(cgs_hwin *win);
+
 #endif
