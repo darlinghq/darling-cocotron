@@ -23,22 +23,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <math.h>
 
 // ellipse to 4 spline bezier, http://www.tinaja.com/glib/ellipse4.pdf
+// The points start at (x + xrad, y) and run towards increasing y, as macOS 26.7.3 has them (black-box observation).
+// Test: tests/coregraphics-ellipse-points.c
 void O2MutablePathEllipseToBezier(O2Point *cp, O2Float x, O2Float y,
                                   O2Float xrad, O2Float yrad)
 {
-    O2Float magic = 0.551784;
+    O2Float magic = 0.5522847498; // 4/3 * (sqrt(2) - 1)
     O2Float xmag = xrad * magic;
     O2Float ymag = yrad * magic;
     size_t i = 0;
 
-    cp[i++] = O2PointMake(-xrad, 0);
-
-    cp[i++] = O2PointMake(-xrad, -ymag);
-    cp[i++] = O2PointMake(-xmag, -yrad);
-    cp[i++] = O2PointMake(0, -yrad);
-
-    cp[i++] = O2PointMake(xmag, -yrad);
-    cp[i++] = O2PointMake(xrad, -ymag);
     cp[i++] = O2PointMake(xrad, 0);
 
     cp[i++] = O2PointMake(xrad, ymag);
@@ -48,6 +42,14 @@ void O2MutablePathEllipseToBezier(O2Point *cp, O2Float x, O2Float y,
     cp[i++] = O2PointMake(-xmag, yrad);
     cp[i++] = O2PointMake(-xrad, ymag);
     cp[i++] = O2PointMake(-xrad, 0);
+
+    cp[i++] = O2PointMake(-xrad, -ymag);
+    cp[i++] = O2PointMake(-xmag, -yrad);
+    cp[i++] = O2PointMake(0, -yrad);
+
+    cp[i++] = O2PointMake(xmag, -yrad);
+    cp[i++] = O2PointMake(xrad, -ymag);
+    cp[i++] = O2PointMake(xrad, 0);
 
     for (i = 0; i < 13; i++) {
         cp[i].x += x;
@@ -147,8 +149,8 @@ static inline void expandPointCapacity(O2MutablePath *self, size_t delta) {
     }
 }
 
-static void appendMoveTo(O2MutablePathRef self, const O2AffineTransform *matrix,
-                         O2Float x, O2Float y)
+static void appendSubpath(O2MutablePathRef self, const O2AffineTransform *matrix,
+                          O2Float x, O2Float y)
 {
     O2Point point = O2PointMake(x, y);
 
@@ -159,6 +161,18 @@ static void appendMoveTo(O2MutablePathRef self, const O2AffineTransform *matrix,
     expandPointCapacity(self, 1);
     self->_elements[self->_numberOfElements++] = kO2PathElementMoveToPoint;
     self->_points[self->_numberOfPoints++] = point;
+}
+
+// A move takes the place of a move before it. Lines and paths that are added keep it. Observed on macOS 26.7.3 (black
+// box). Test: tests/coregraphics-path-moves.c
+static void appendMoveTo(O2MutablePathRef self, const O2AffineTransform *matrix,
+                         O2Float x, O2Float y)
+{
+    if (self->_numberOfElements > 0 && self->_elements[self->_numberOfElements - 1] == kO2PathElementMoveToPoint) {
+        self->_numberOfElements--;
+        self->_numberOfPoints--;
+    }
+    appendSubpath(self, matrix, x, y);
 }
 
 static void appendLineTo(O2MutablePathRef self, const O2AffineTransform *matrix,
@@ -302,7 +316,7 @@ void O2PathAddLines(O2MutablePathRef self, const O2AffineTransform *matrix,
         if (!pointIsFinite(points[i].x, points[i].y))
             return;
 
-    appendMoveTo(self, matrix, points[0].x, points[0].y);
+    appendSubpath(self, matrix, points[0].x, points[0].y);
     for (i = 1; i < count; i++)
         appendLineTo(self, matrix, points[i].x, points[i].y);
 }
@@ -606,13 +620,15 @@ void O2PathAddPath(O2MutablePathRef self, const O2AffineTransform *matrix,
         return;
 
     size_t opsCount = O2PathNumberOfElements(path);
-    const unsigned char *ops = O2PathElements(path);
     size_t pointCount = O2PathNumberOfPoints(path);
-    const O2Point *points = O2PathPoints(path);
     size_t i;
 
     expandOperatorCapacity(self, opsCount);
     expandPointCapacity(self, pointCount);
+
+    // only now: a path can be added to itself, and its arrays may have moved
+    const unsigned char *ops = O2PathElements(path);
+    const O2Point *points = O2PathPoints(path);
 
     for (i = 0; i < opsCount; i++)
         self->_elements[self->_numberOfElements++] = ops[i];

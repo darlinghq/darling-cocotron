@@ -1035,6 +1035,7 @@ static BOOL copyBitsPixel(O2Float value, long *pixel) {
                 initWithShading: shading
                 deviceTransform: gState->_deviceSpaceTransform];
 
+    [(O2Paint_ramp *) paint setAlpha: gState->_alpha];
     O2ContextSetupPaintAndBlendMode(self, paint, gState->_blendMode);
     O2PaintRelease(paint);
 

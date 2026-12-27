@@ -8,6 +8,9 @@
 #import <Foundation/NSURL.h>
 #import <Foundation/NSValue.h>
 
+extern id objc_storeWeak(id *location, id value);
+extern id objc_loadWeak(id *location);
+
 @implementation NSManagedObjectID
 
 - initWithEntity: (NSEntityDescription *) entity {
@@ -23,6 +26,7 @@
 }
 
 - (void) dealloc {
+    objc_storeWeak((id *) &_persistentStore, nil);
     [_entity release];
     [_storeIdentifier release];
     [_referenceObject release];
@@ -59,8 +63,8 @@
     NSString *component;
     if (_isTemporaryID)
         component = [@"t" stringByAppendingString:_referenceObject];
-    else if (_persistentStore != nil)
-        component = [_persistentStore _URIComponentForReferenceObject:_referenceObject];
+    else if (_storeClass != Nil) // the URI stays the same once the store is gone
+        component = [_storeClass _URIComponentForReferenceObject:_referenceObject];
     else
         component = [_referenceObject description];
     NSString *path = [[@"/" stringByAppendingPathComponent:[_entity name]] stringByAppendingPathComponent:component];
@@ -86,7 +90,7 @@
 }
 
 - (NSPersistentStore *) persistentStore {
-    return _persistentStore;
+    return objc_loadWeak((id *) &_persistentStore); // nil once the store is deallocated
 }
 
 - (void) setStoreIdentifier: (NSString *) value {
@@ -103,7 +107,8 @@
 }
 
 - (void) setPersistentStore: (NSPersistentStore *) store {
-    _persistentStore = store;
+    objc_storeWeak((id *) &_persistentStore, store);
+    _storeClass = [store class];
 }
 
 - (NSString *) description {

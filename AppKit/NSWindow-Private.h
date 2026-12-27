@@ -65,6 +65,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) _flushKeyViewLoop;
 - (BOOL) _awaitsPlatformActivation;
 - (BOOL) _isHiddenForDeactivation;
+// For an alert's window, see -_updateLevelForActivation
+- (void) _setNormalLevelWhileInactive;
+- (void) _updateLevelForActivation;
 // Whether the window is being closed on behalf of the user (see
 // -_closeOnBehalfOfUser) at this moment.
 - (BOOL) _isClosingByUser;

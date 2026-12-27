@@ -1627,7 +1627,9 @@ void O2PDF_render_v(O2PDFScanner *scanner, void *info) {
     if (!O2PDFScannerPopNumber(scanner, &x2))
         return;
 
-    O2ContextAddQuadCurveToPoint(context, x2, y2, x3, y3);
+    // the first control point is the current point (ISO 32000-1, table 59)
+    O2Point current = O2ContextGetPathCurrentPoint(context);
+    O2ContextAddCurveToPoint(context, current.x, current.y, x2, y2, x3, y3);
 }
 
 // setlinewidth, Set line width

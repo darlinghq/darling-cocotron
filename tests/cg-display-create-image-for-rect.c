@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <unistd.h>
 static int failures;
 #define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
 #define SYM(n) dlsym(RTLD_DEFAULT, n)
@@ -12,8 +13,10 @@ static int failures;
 typedef CGImageRef (*ForRectFn)(CGDirectDisplayID, CGRect);
 typedef CGImageRef (*FullFn)(CGDirectDisplayID);
 
-// Without screen recording permission the functions return NULL; with it
-// they return an image of the display (or the requested part of it).
+// CGPreflightScreenCaptureAccess and CGRequestScreenCaptureAccess answer whether the process may
+// capture the screen, not whether a capture can succeed. Without permission the functions return
+// NULL. Darling keeps no such permission, so there both answer yes; a host that cannot capture (no
+// ScreenCast portal), or a user who declines the host's dialog, shows as a NULL image.
 int main(void) {
     ForRectFn forRect = (ForRectFn) SYM("CGDisplayCreateImageForRect");
     FullFn full = (FullFn) SYM("CGDisplayCreateImage");
@@ -21,12 +24,21 @@ int main(void) {
     CHECK(full != NULL);
     if (!forRect || !full) { printf("FAILED\n"); return 1; }
 
+    bool allowed = CGPreflightScreenCaptureAccess();
+    // True in Darling (seen by the host's root directory, which only the guest there has).
+    if (access("/Volumes/SystemRoot/proc", F_OK) == 0) {
+        CHECK(allowed);
+        CHECK(CGRequestScreenCaptureAccess());
+    }
+
     CGDirectDisplayID main = CGMainDisplayID();
     CGImageRef part = forRect(main, CGRectMake(0, 0, 16, 16));
     CGImageRef whole = full(main);
-    if (!CGPreflightScreenCaptureAccess()) {
+    if (!allowed) {
         CHECK(part == NULL);
         CHECK(whole == NULL);
+    } else if (part == NULL && whole == NULL) {
+        printf("SKIP image checks: the screen cannot be captured here\n");
     } else {
         CHECK(part != NULL && CGImageGetWidth(part) > 0);
         CHECK(whole != NULL);

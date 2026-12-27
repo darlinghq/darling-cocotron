@@ -117,8 +117,8 @@
     if (range.location > _range.length ||
         range.length > _range.length - range.location)
         [NSException raise: NSRangeException
-                    format: @"-[%@ %s]: range {%lu, %lu} out of bounds; "
-                            @"length %lu",
+                    format: @"-[%@ %s] was called for {%lu, %lu}, but "
+                            @"the text has only %lu characters",
                             [self class], sel_getName(selector),
                             (unsigned long) range.location,
                             (unsigned long) range.length,

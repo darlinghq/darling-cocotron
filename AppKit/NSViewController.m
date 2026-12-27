@@ -275,7 +275,7 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
     if (child == nil || index < 0 ||
         index > (NSInteger) [NS_EXTRA(NSViewController, self)->_childViewControllers count])
         [NSException raise: NSInvalidArgumentException
-                    format: @"-[%@ %@] invalid child %@ or index %ld",
+                    format: @"-[%@ %@]: %@ cannot become child view controller %ld",
                             [self class], NSStringFromSelector(_cmd), child,
                             (long) index];
 
@@ -292,7 +292,7 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
 - (void) removeChildViewControllerAtIndex: (NSInteger) index {
     if (index < 0 || index >= (NSInteger) [NS_EXTRA(NSViewController, self)->_childViewControllers count])
         [NSException raise: NSRangeException
-                    format: @"-[%@ %@] index %ld out of bounds", [self class],
+                    format: @"-[%@ %@]: there is no child view controller %ld", [self class],
                             NSStringFromSelector(_cmd), (long) index];
 
     NSViewController *child = [NS_EXTRA(NSViewController, self)->_childViewControllers objectAtIndex: index];
@@ -449,11 +449,11 @@ static NSArray *transitionsStillInEffect(NSArray *transitions) {
     // darling-cocotron#1735 for macOS 26.7.3 and 10.14.4). Test: tests/viewcontroller-default-nib.m
     if (path == nil && !named)
         [NSException raise: NSInternalInconsistencyException
-                    format: @"-[%@ loadView] could not load the \"(null)\" nib.", [self class]];
+                    format: @"%@ was made without a nib name, and no nib has the name of its class", [self class]];
     // An explicit nibName with no such nib raises too (probe P16 case E, macOS 26.1).
     if (path == nil)
         [NSException raise: NSInternalInconsistencyException
-                    format: @"-[NSNib _initWithNibNamed:bundle:options:] could not load the nib '%@' in bundle %@.",
+                    format: @"There is no nib called %@ in %@",
                             name, bundle];
 
     NSMutableDictionary *nameTable = [NSMutableDictionary dictionaryWithObject: self forKey: NSNibOwner];

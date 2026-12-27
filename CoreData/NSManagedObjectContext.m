@@ -296,13 +296,29 @@ static NSMutableSet *relatedObjects(id value) {
 
 @end
 
+@interface NSManagedObjectContext (DarlingUnsaved)
+- (void) _addUnsavedIDsTo: (NSMutableSet *) ids;
+@end
+
 // What a child context asks of its parent, on the parent's queue.
 struct ParentFetch {
     NSManagedObjectContext *parent;
     NSFetchRequest *request;
     NSArray *ids; // retained; nil when the fetch failed
     NSError *error; // retained
+    NSMutableSet *unsaved; // gets the IDs of what the parents have unsaved
 };
+
+struct UnsavedIDs {
+    NSManagedObjectContext *context;
+    NSMutableSet *ids;
+};
+
+static void addUnsavedIDs(void *argument) {
+    struct UnsavedIDs *unsaved = argument;
+
+    [unsaved->context _addUnsavedIDsTo: unsaved->ids];
+}
 
 static void fetchInParent(void *argument) {
     struct ParentFetch *fetch = argument;
@@ -314,6 +330,7 @@ static void fetchInParent(void *argument) {
         [ids addObject: [object objectID]];
     fetch->ids = found != nil ? [ids retain] : nil;
     fetch->error = [error retain];
+    [fetch->parent _addUnsavedIDsTo: fetch->unsaved];
 }
 
 struct ChildSave {
@@ -887,14 +904,30 @@ static void runBlockOfContext(NSManagedObjectContext *context, void (^block)(voi
 }
 #endif /* __BLOCKS__ */
 
+// As on macOS 26.7.3 a context that has fetched or saved is still there after its last owner lets go, so that
+// the objects of a temporary context can be read; macOS keeps it until the run loop turns, this until the pool drains.
+- (void) _outliveCaller {
+    [[self retain] autorelease];
+}
+
+// Objects may outlive the context. Their pointer to it is weak, so those it dropped earlier need nothing here; those it
+// still holds lose their values and its observer.
+- (void) _detachObjectsForDealloc {
+    for (NSManagedObject *object in _registeredObjects) {
+        for (NSString *key in [[[object entity] propertiesByName] allKeys])
+            [object removeObserver: self forKeyPath: key];
+        [object _detachFromGoneContext: self];
+    }
+}
+
 - (void) dealloc {
+    // first: releasing anything below may release objects, whose -didTurnIntoFault can ask for the context
+    [self _detachObjectsForDealloc];
 #if __BLOCKS__
     if (_contextQueue)
         dispatch_release(_contextQueue);
 #endif /* __BLOCKS__ */
     [[NSNotificationCenter defaultCenter] removeObserver:self];
-    [_storeCoordinator release];
-    [_parentContext release];
     [_name release];
     [_pendingRefreshed release];
     [_state->snapshotObjects release];
@@ -915,6 +948,9 @@ static void runBlockOfContext(NSManagedObjectContext *context, void (^block)(voi
     [_queryGenerationToken release];
     [_lock release];
     NSFreeMapTable(_objectIdToObject);
+    // last: an object released above may still ask its values of them
+    [_storeCoordinator release];
+    [_parentContext release];
     free(_state);
     [super dealloc];
 }
@@ -1666,6 +1702,7 @@ static void takeRelated(void *argument) {
 - (NSArray *) executeFetchRequest: (NSFetchRequest *) fetchRequest
                             error: (NSError **) error
 {
+    [self _outliveCaller];
     NSFetchRequestResultType resultType = [fetchRequest resultType];
     if ([[fetchRequest propertiesToGroupBy] count]
             && (resultType != NSDictionaryResultType || ![[fetchRequest propertiesToFetch] count]))
@@ -1778,18 +1815,18 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
 
         if (selector == NULL)
             [NSException raise: NSInvalidArgumentException
-                        format: @"unsupported NSSortDescriptor (comparator blocks are not supported)"];
+                        format: @"a fetch from a SQLite store cannot sort with a comparator block"];
         if (selector != @selector(compare:) && selector != @selector(caseInsensitiveCompare:)
                 && selector != @selector(localizedCompare:)
                 && selector != @selector(localizedCaseInsensitiveCompare:)
                 && selector != @selector(localizedStandardCompare:))
             [NSException raise: NSInvalidArgumentException
-                        format: @"unsupported NSSortDescriptor selector: %@", NSStringFromSelector(selector)];
+                        format: @"a fetch from a SQLite store cannot sort with the selector %@", NSStringFromSelector(selector)];
         if (key == nil || [key isEqualToString: @"self"] || [key isEqualToString: @"objectID"])
             continue;
         if ([key rangeOfString: @"@"].location != NSNotFound)
             [NSException raise: NSInvalidArgumentException
-                        format: @"Keypath containing KVC aggregate where there shouldn't be one; failed to handle %@", key];
+                        format: @"a fetch from a SQLite store cannot sort by the collection operator in %@", key];
 
         NSEntityDescription *step = entity;
         for (NSString *name in [key componentsSeparatedByString: @"."]) {
@@ -1797,11 +1834,11 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
 
             if (property == nil || [property isTransient])
                 [NSException raise: NSInvalidArgumentException
-                            format: @"keypath %@ not found in entity %@", key, [entity name]];
+                            format: @"cannot sort by %@: %@ has no such stored property", key, [entity name]];
             if (![property isKindOfClass: [NSRelationshipDescription class]])
                 break;
             if ([property isToMany])
-                [NSException raise: NSInvalidArgumentException format: @"to-many key not allowed here"];
+                [NSException raise: NSInvalidArgumentException format: @"a fetch from a SQLite store cannot sort through a to-many relationship"];
             step = [property destinationEntity];
         }
     }
@@ -1857,11 +1894,17 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
         }
     }
 
+    NSMutableSet *unsaved = [NSMutableSet set]; // matched in memory, also over SQLite
+
+    for (NSSet *objects in [NSArray arrayWithObjects: _insertedObjects, _updatedObjects, nil])
+        for (NSManagedObject *object in objects)
+            [unsaved addObject: [object objectID]];
+
     if (_parentContext != nil) {
         // The parent's objects (with its unsaved changes) are what this context sees besides
         // its own changes.
         NSFetchRequest *parentFetch = [[[NSFetchRequest alloc] init] autorelease];
-        struct ParentFetch fetch = { _parentContext, parentFetch, nil, nil };
+        struct ParentFetch fetch = { _parentContext, parentFetch, nil, nil, unsaved };
 
         [parentFetch setEntity: requestedEntity];
         [parentFetch setIncludesSubentities: [fetchRequest includesSubentities]];
@@ -1922,7 +1965,9 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
             NSMutableArray *matching = [NSMutableArray array];
 
             for (NSManagedObject *object in result) {
-                if (_DarlingPredicateMatches(p, object, sqlNulls) == DarlingPredicateTrue)
+                // macOS 26 evaluates what is unsaved in memory, also over SQLite
+                if (_DarlingPredicateMatches(p, object, sqlNulls && ![unsaved containsObject: [object objectID]])
+                        == DarlingPredicateTrue)
                     [matching addObject: object];
             }
             result = matching;
@@ -2853,7 +2898,7 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
         else
             *error = [NSError errorWithDomain: NSCocoaErrorDomain code: NSValidationMultipleErrorsError
                                      userInfo: [NSDictionary dictionaryWithObjectsAndKeys: errors, NSDetailedErrorsKey,
-                                                @"Multiple validation errors occurred.", NSLocalizedDescriptionKey, nil]];
+                                                @"There is more than one problem with the values.", NSLocalizedDescriptionKey, nil]];
     }
     return NO;
 }
@@ -2993,6 +3038,17 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
             || [_deletedObjects containsObject: object];
 }
 
+// The IDs of what this context and its parents have inserted or changed and no store has. To be sent on this
+// context's queue.
+- (void) _addUnsavedIDsTo: (NSMutableSet *) ids {
+    for (NSSet *objects in [NSArray arrayWithObjects: _insertedObjects, _updatedObjects, nil])
+        for (NSManagedObject *object in objects)
+            [ids addObject: [object objectID]];
+    struct UnsavedIDs parent = { _parentContext, ids };
+
+    [_parentContext _performSync: addUnsavedIDs context: &parent];
+}
+
 - (void) _setMergedIDs: (id) value forKey: (NSString *) key of: (NSManagedObject *) object {
     [object _setUnused: NO];
     [object willChangeValueForKey: key];
@@ -3104,6 +3160,7 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
 }
 
 - (BOOL)save:(NSError **)error {
+    [self _outliveCaller];
     if (_parentContext != nil)
         return [self _saveToParent: error];
     [[NSNotificationCenter defaultCenter] postNotificationName:NSManagedObjectContextWillSaveNotification object:self];

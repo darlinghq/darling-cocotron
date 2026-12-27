@@ -1,5 +1,6 @@
 #import <Onyx2D/O2Defines_FreeType.h>
 #import <Onyx2D/O2Font.h>
+#import <Onyx2D/O2Image.h>
 #import <Onyx2D/O2MutablePath.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSIndexSet.h>
@@ -24,6 +25,15 @@
 #define O2FONT_GLYPH_CACHE_BYTES_LIMIT (16 * 1024 * 1024)
 
 @class O2FreeTypeCachedGlyph;
+
+/* The picture of a glyph that a colour font holds as a bitmap (an emoji), and where it goes in font units. */
+@interface O2FreeTypeColorGlyph : NSObject {
+  @public
+    O2ImageRef image;
+    O2Rect rect;
+}
+@end
+
 typedef struct O2FreeTypeGlyphCache O2FreeTypeGlyphCache;
 
 @interface O2Font_freetype : O2Font {
@@ -52,6 +62,10 @@ typedef struct O2FreeTypeGlyphCache O2FreeTypeGlyphCache;
     double _opticalSize;
     BOOL _explicitOpticalSize;
     BOOL _tabularDigits;
+    // O2FreeTypeColorGlyph by glyph and how often its picture was halved.
+    NSMutableDictionary *_colorGlyphs;
+    // Of _face, which frees it: the size that colour bitmaps are selected in.
+    FT_Size _colorSize;
 }
 
 - (instancetype) initWithFace: (FT_Face) face;
@@ -69,6 +83,12 @@ typedef struct O2FreeTypeGlyphCache O2FreeTypeGlyphCache;
 /* The glyph of each UTF-16 code unit (a character of the Basic Multilingual Plane): 0 when the font has none. */
 - (void) getGlyphs: (O2Glyph *) glyphs forCodePoints: (uint16_t *) codes length: (NSInteger) length;
 - (BOOL) hasKerning;
+/* Whether the font holds colour bitmaps. Layered outlines (COLR) and SVG glyphs are not among them. */
+- (BOOL) hasColorBitmaps;
+- (BOOL) hasColorBitmapForGlyph: (O2Glyph) glyph;
+/* The colour bitmap of a glyph as a new owned object, its picture less than twice as large as text of that many
+ * pixels per em needs where the font has one that large; nil when the glyph has no colour bitmap. */
+- (O2FreeTypeColorGlyph *) copyColorGlyph: (O2Glyph) glyph pixelsPerEm: (O2Float) pixelsPerEm;
 - (BOOL) getASCIIGlyphs: (O2Glyph *) glyphs
           forCharacters: (const unichar *) characters
                  length: (NSUInteger) length;
@@ -188,9 +208,10 @@ NSArray *O2FontCopyStandardFamilyNamesWithStandIn(void);
 // Returns an owned font covering all supplied Unicode scalar values, or nil. The language (a
 // BCP 47 tag such as "zh-Hant-TW", or NULL) is passed on to fontconfig, whose configuration
 // decides which faces suit it.
+// With emoji, only a color font is taken, with or without outlines.
 O2FontRef O2FontCreateWithCodePointCoverage(const uint32_t *codePoints,
                                            size_t count, FT_Face baseFace,
-                                           const char *language);
+                                           const char *language, bool emoji);
 
 /* How a glyph is rendered. The fractional part of the pen position is
  * rendered into the bitmap as one of O2FreeTypeSubpixelSteps(quantized)

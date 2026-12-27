@@ -31,6 +31,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (BOOL) hasMainMenu;
 + (BOOL) hasMainMenuForStyleMask: (NSUInteger) styleMask;
 + (BOOL) _reservesMenuStripForStyleMask: (NSUInteger) styleMask;
+- (void) _layerBackStandardWindowButtonsIfCovered;
+@end
+
+@interface NSView (NSThemeFrameLayers)
+- (void) _createLayersInTreeIfNeeded;
 @end
 
 static void fillThemeBackground(NSWindow *window, NSRect rect) {
@@ -262,6 +267,23 @@ static NSRect standardButtonFrame(NSWindowButton kind, NSRect bounds) {
         }
     }
     _updatingStandardButtons = NO;
+    if (shown)
+        [window _layerBackStandardWindowButtonsIfCovered];
+}
+
+// The native window of a layer-backed view, or of an OpenGL context, covers what views without a layer draw in the
+// window's backing store, also the standard buttons of a window that shows no title bar of its own. macOS keeps them
+// above the content, so they are given layers, and with them native windows stacked in view order. The buttons in the
+// hidden title bar view are not shown and stay as they are.
+// Test: tests/appkit-window-buttons-over-layer-content.m
+- (void) _layerBackStandardWindowButtons {
+    Class buttonClass = NSClassFromString(@"NSStandardWindowButton");
+    for (NSView *view in [[_subviews copy] autorelease]) {
+        if ([view isKindOfClass: buttonClass] && [view layer] == nil) {
+            [view _createLayersInTreeIfNeeded];
+            [view setNeedsDisplay: YES];
+        }
+    }
 }
 
 // The buttons stay in front of the content, also of a content view set after

@@ -652,7 +652,7 @@
 }
 
 // References of this store are the strings r<N>; they show as p<N> in URIs.
-- (NSString *) _URIComponentForReferenceObject: (id) reference {
++ (NSString *) _URIComponentForReferenceObject: (id) reference {
     NSString *text = [reference description];
 
     if ([text length] > 1 && [text characterAtIndex: 0] == 'r')
