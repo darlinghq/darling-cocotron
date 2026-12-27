@@ -49,7 +49,8 @@ class TwoOutputs(rkb.Session):
         rkb.wait_until(lambda: os.path.exists(os.path.join(self.runtime, rkb.SOCKET)), 30)
         require_no_lockscreen(self.kwin)
         time.sleep(1)
-        self.outputs("output.2.position.%d,0" % WIDTH, "output.2.rotation.left")
+        # Outputs are named: the numbers kscreen-doctor gives them need not follow their positions.
+        self.outputs("output.Virtual-1.position.%d,0" % WIDTH, "output.Virtual-1.rotation.left")
         # KWin shows a layer surface that names no output on its active one: make that the second.
         script = os.path.join(work, "second.js")
         with open(script, "w") as f:
@@ -82,7 +83,7 @@ def main():
         check(wait_for(log, "READY", 60), "the program is ready")
         bars = session.bars()
         check(bars == [(0, 0, WIDTH)], "the bar is along the top of the first output (%s)" % bars)
-        session.outputs("output.1.disable")
+        session.outputs("output.Virtual-0.disable")
         check(wait_for(log, "CHANGED", 40), "the program saw the outputs change")
         bars = session.bars()
         check(len(bars) == 1 and bars[0][2] == HEIGHT, "the bar is along the top of the output that is left (%s)" % bars)
