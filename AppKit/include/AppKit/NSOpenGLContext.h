@@ -72,7 +72,7 @@ static const NSOpenGLContextParameter NSOpenGLCPStateValidation = NSOpenGLContex
         // The id of the surface the drawable is registered as with CoreGraphics (see
         // _CGSAddWindowSurface), 0 while there is no drawable.
         int _surfaceID;
-        BOOL _hasPrepared, _drawableAttachmentSucceeded, _presentObserved;
+        BOOL _hasPrepared, _drawableAttachmentSucceeded, _presentObserved, _extendedRange;
         int _viewportResetPending;
     NS_SIDE_IVARS_END(NSOpenGLContext)
 }

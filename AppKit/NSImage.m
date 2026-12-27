@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import "NSImageSystemTemplates.h"
+#import "NSSVGDocumentImageRep.h"
 #import <AppKit/NSBezierPath.h>
 #import <AppKit/NSBitmapImageRep.h>
 #import <AppKit/NSCachedImageRep.h>
@@ -1739,11 +1740,14 @@ static CGFloat repScale(NSImageRep *rep, NSSize imageSize) {
                                 NSStringFromSize(size)];
             return;
         }
-        [snapshot setSize: size];
-
         NSImageRep *uncached = [self _bestUncachedRepresentationForDevice: nil];
         NS_EXTRA(NSImage, self)->_focusSnapshotDropsAlpha = [self _focusBitmapHasNoAlphaForOldPrograms];
+        // macOS does not scale the context of an image whose size is not a whole number of points (macOS 26.7.3,
+        // tests/appkit-bitmap-size-in-points.m). The context takes its scale from the bitmap's size when it is made,
+        // so that size is the pixel count until then.
+        [snapshot setSize: NSMakeSize([snapshot pixelsWide], [snapshot pixelsHigh])];
         [self lockFocusOnRepresentation: snapshot];
+        [snapshot setSize: size];
         // Remembered before drawing, so that focus changes made by the drawing itself pair up.
         NS_EXTRA(NSImage, self)->_focusSnapshot = [snapshot retain];
         NS_EXTRA(NSImage, self)->_focusSnapshotContext = [NSGraphicsContext currentContext];
@@ -1926,7 +1930,7 @@ static CGFloat repScale(NSImageRep *rep, NSSize imageSize) {
        other cases which are not right here.
      */
 
-    NSSize size = [self size];
+    NSSize size = NSIsEmptyRect(source) ? [self size] : source.size;
     NSRect rect = NSMakeRect(point.x, point.y, size.width, size.height);
 
     NSGraphicsContext *graphicsContext = [NSGraphicsContext currentContext];
@@ -1957,7 +1961,7 @@ static CGFloat repScale(NSImageRep *rep, NSSize imageSize) {
     [self compositeToPoint: point
                   fromRect: NSZeroRect
                  operation: operation
-                  fraction: 1.0];
+                  fraction: fraction];
 }
 
 - (void) dissolveToPoint: (NSPoint) point fraction: (CGFloat) fraction {
@@ -1968,7 +1972,8 @@ static CGFloat repScale(NSImageRep *rep, NSSize imageSize) {
                 fromRect: (NSRect) rect
                 fraction: (CGFloat) fraction
 {
-    [self drawAtPoint: point fromRect: rect operation: NSCompositeSourceOver fraction: fraction];
+    // macOS places it as compositeToPoint: does, above the point and upright in a flipped view
+    [self compositeToPoint: point fromRect: rect operation: NSCompositeSourceOver fraction: fraction];
 }
 
 - (void) drawAtPoint: (NSPoint) point
@@ -1976,7 +1981,7 @@ static CGFloat repScale(NSImageRep *rep, NSSize imageSize) {
            operation: (NSCompositingOperation) operation
             fraction: (CGFloat) fraction
 {
-    NSSize size = [self size];
+    NSSize size = NSIsEmptyRect(source) ? [self size] : source.size;
 
     [self drawInRect: NSMakeRect(point.x, point.y, size.width, size.height)
              fromRect: source
@@ -1987,12 +1992,15 @@ static CGFloat repScale(NSImageRep *rep, NSSize imageSize) {
 /* NSImage.h declares -[NSImage drawInRect:] but nothing implemented it: only the
  * fromRect:operation:fraction: variants below existed, so calling it raised
  * "unrecognized selector". Any app drawing an image the ordinary way hit that. An empty
- * source rect is how the variant below spells "the whole image". */
+ * source rect is how the variant below spells "the whole image". Unlike that
+ * variant, macOS draws this one upright in a flipped view. */
 - (void) drawInRect: (NSRect) rect {
     [self drawInRect: rect
             fromRect: NSZeroRect
            operation: NSCompositeSourceOver
-            fraction: 1.0];
+            fraction: 1.0
+      respectFlipped: YES
+               hints: nil];
 }
 
 // Bounds on the pre-scaled representations kept per image. The count bounds
@@ -2291,6 +2299,18 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
             }
         }
 
+        // An SVG document is drawn at the size of the destination, and keeps the pixels of that itself.
+        NSRect repRect = rect;
+        BOOL isSVG = !NS_EXTRA(NSImage, self)->_isFlipped && [any isKindOfClass: [NSSVGDocumentImageRep class]];
+        if (isSVG) {
+            cachedRep = any;
+            if (!drawFullImage) {
+                CGFloat scaleX = rect.size.width / source.size.width, scaleY = rect.size.height / source.size.height;
+                repRect = NSMakeRect(rect.origin.x - source.origin.x * scaleX, rect.origin.y - source.origin.y * scaleY,
+                                     fullRect.size.width * scaleX, fullRect.size.height * scaleY);
+            }
+        }
+
         if (cachedRep == nil) {
             // Looks like we need to create a cached rep for this image
             NSImageRep *uncached = any;
@@ -2495,7 +2515,9 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
         }
         [[NSGraphicsContext currentContext] setCompositingOperation: operation];
 
-        [self drawRepresentation: cachedRep inRect: rect];
+        if (isSVG && !drawFullImage)
+            CGContextClipToRect(context, CGRectStandardize(NSRectToCGRect(rect)));
+        [self drawRepresentation: cachedRep inRect: repRect];
 
         CGContextRestoreGState(context);
 

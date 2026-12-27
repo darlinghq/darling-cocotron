@@ -214,10 +214,19 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
 
     if (frame.size.height <= height || height < 3 * [self scrollZoneHeight])
         return;
-    _contentHeight = frame.size.height;
+    if (_contentHeight == 0)
+        _contentHeight = frame.size.height;
     _scrollOffset = 0;
     frame.size.height = height;
     [self setFrame: frame];
+}
+
+// The window system may give the menu's window less height than it asked for; the menu then scrolls.
+- (void) resizeWithOldSuperviewSize: (NSSize) oldSize {
+    NSView *superview = [self superview];
+
+    if (superview != nil && NSHeight([superview bounds]) > 0)
+        [self limitHeightTo: NSHeight([superview bounds])];
 }
 
 - (BOOL) scrolls {

@@ -26,7 +26,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     BOOL _isTemporaryID;
     NSString *_storeIdentifier;
     id _referenceObject;
-    NSPersistentStore *_persistentStore;
+    NSPersistentStore *_persistentStore; // weak
+    Class _storeClass;
 }
 
 - (NSEntityDescription *) entity;

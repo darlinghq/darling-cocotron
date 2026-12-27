@@ -403,6 +403,7 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
     NSInteger pi = 0;
     O2AffineTransform invertUserSpaceTransform = O2AffineTransformInvert(
             O2GStateUserSpaceTransform(O2ContextCurrentGState(self)));
+    O2Point start = O2PointZero, current = O2PointZero;
 
     for (i = 0; i < numberOfElements; i++) {
         switch (elements[i]) {
@@ -410,6 +411,7 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
         case kO2PathElementMoveToPoint: {
             O2Point point = O2PointApplyAffineTransform(
                     points[pi++], invertUserSpaceTransform);
+            start = current = point;
 
             [self contentWithFormat: @"%f %f m ", point.x, point.y];
         } break;
@@ -417,6 +419,7 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
         case kO2PathElementAddLineToPoint: {
             O2Point point = O2PointApplyAffineTransform(
                     points[pi++], invertUserSpaceTransform);
+            current = point;
 
             [self contentWithFormat: @"%f %f l ", point.x, point.y];
         } break;
@@ -427,8 +430,12 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
             O2Point end = O2PointApplyAffineTransform(points[pi++],
                                                       invertUserSpaceTransform);
 
-            [self contentWithFormat: @"%f %f %f %f v ", c1.x, c1.y, end.x,
-                                     end.y];
+            // PDF has no curve with one control point; "v" is a cubic curve whose first control point is the
+            // current point
+            [self contentWithFormat: @"%f %f %f %f %f %f c ", (current.x + 2 * c1.x) / 3,
+                                     (current.y + 2 * c1.y) / 3, (end.x + 2 * c1.x) / 3,
+                                     (end.y + 2 * c1.y) / 3, end.x, end.y];
+            current = end;
         } break;
 
         case kO2PathElementAddCurveToPoint: {
@@ -441,10 +448,12 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
 
             [self contentWithFormat: @"%f %f %f %f %f %f c ", c1.x, c1.y, c2.x,
                                      c2.y, end.x, end.y];
+            current = end;
         } break;
 
         case kO2PathElementCloseSubpath:
             [self contentWithString: @"h "];
+            current = start;
             break;
         }
     }

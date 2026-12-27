@@ -242,6 +242,49 @@ const char *O2ImageNameWithIntent(O2ColorRenderingIntent intent) {
     return [context encodeIndirectPDFObject: result];
 }
 
+// Rewrites samples as 8-bit ones with the Decode array applied (PDF 32000-1 8.9.5.2): a component
+// becomes 0...255 of its range, an index of an indexed space an entry of its table.
+static NSData *unpackSamples(NSData *data, size_t width, size_t height, size_t components,
+                             size_t bits, size_t bytesPerRow, const O2Float *decode,
+                             BOOL indexed)
+{
+    NSMutableData *result = [NSMutableData dataWithLength: width * height * components];
+    uint8_t *out = [result mutableBytes];
+    double max = (1u << bits) - 1;
+
+    for (size_t y = 0; y < height; y++) {
+        const uint8_t *row = (const uint8_t *) [data bytes] + y * bytesPerRow;
+
+        for (size_t i = 0; i < width * components; i++) {
+            unsigned sample;
+
+            if (bits == 16)
+                sample = row[2 * i] << 8 | row[2 * i + 1];
+            else
+                sample = (row[i * bits / 8] >> (8 - bits - i * bits % 8)) & (unsigned) max;
+
+            double low = decode != NULL ? decode[2 * (i % components)] : 0;
+            double high = decode != NULL ? decode[2 * (i % components) + 1] : (indexed ? max : 1);
+            double value = (low + sample * (high - low) / max) * (indexed ? 1 : 255) + 0.5;
+
+            *out++ = value > 0 ? (value < 255 ? (uint8_t) value : 255) : 0;
+        }
+    }
+    return result;
+}
+
+static BOOL hasDCTFilter(O2PDFDictionary *dictionary) {
+    O2PDFArray *filters;
+    const char *name;
+
+    if ([dictionary getNameForKey: "Filter" value: &name])
+        return strcmp(name, "DCTDecode") == 0;
+    if ([dictionary getArrayForKey: "Filter" value: &filters])
+        return [filters getNameAtIndex: [filters count] - 1 value: &name] &&
+               strcmp(name, "DCTDecode") == 0;
+    return NO;
+}
+
 + (O2Image *) imageWithPDFObject: (O2PDFObject *) object {
     O2PDFStream *stream = (O2PDFStream *) object;
     O2PDFDictionary *dictionary = [stream dictionary];
@@ -335,50 +378,93 @@ const char *O2ImageNameWithIntent(O2ColorRenderingIntent intent) {
     }
 
     NSData *data = [stream data];
+    NSUInteger length = [data length];
+    // The sizes are the file's: nothing is computed from them before they are bounded, and rows
+    // are counted by division, so that nothing wraps.
+    BOOL valid = width > 0 && height > 0 && (uint64_t) width <= (uint64_t) length * 8 &&
+                 componentsPerPixel > 0 && componentsPerPixel <= 32 &&
+                 (bitsPerComponent == 1 || bitsPerComponent == 2 || bitsPerComponent == 4 ||
+                  bitsPerComponent == 8 || bitsPerComponent == 16);
+    uint64_t rowBytes = valid ? ((uint64_t) width * componentsPerPixel * bitsPerComponent + 7) / 8 : 0;
+    size_t bytesPerRow = [stream bytesPerRow] != 0 ? [stream bytesPerRow] : (size_t) rowBytes;
+
+    valid = valid && rowBytes <= length && bytesPerRow >= rowBytes &&
+            (uint64_t) height <= 2 * (uint64_t) length / bytesPerRow &&
+            (uint64_t) width * componentsPerPixel * height <= NSIntegerMax;
+    if (valid && (uint64_t) height > length / bytesPerRow) {
+        // At least half of the samples are there: the rest are zeros.
+        NSMutableData *filled = [[data mutableCopy] autorelease];
+        [filled setLength: (NSUInteger) height * bytesPerRow];
+        data = filled;
+        length = [filled length];
+    }
+    if (!valid) {
+        O2PDFError(__FILE__, __LINE__, @"Image data does not hold half of its %ld x %ld samples", (long) width, (long) height);
+        if (decode != NULL)
+            NSZoneFree(NULL, decode);
+        O2ColorSpaceRelease(colorSpace);
+        [softMask release];
+        return NULL;
+    }
     int bitsPerPixel = componentsPerPixel * bitsPerComponent;
-    int bytesPerRow = ([stream bytesPerRow] != 0)
-                              ? [stream bytesPerRow]
-                              : ((width * bitsPerPixel) + 7) / 8;
+    O2BitmapInfo bitmapInfo = 0;
+    BOOL dct = hasDCTFilter(dictionary);
 
     // The DCT (JPEG) decoder always returns 8-bit RGBA (4 bytes per pixel), while the
     // image samples are what /ColorSpace says: 3 bytes for DeviceRGB, 1 for DeviceGray.
     // Repack them, otherwise every row is read with the wrong pixel stride.
     if (bitsPerComponent == 8 && (componentsPerPixel == 1 || componentsPerPixel == 3) &&
-        bytesPerRow == width * 4 && [data length] >= (NSUInteger)(height * bytesPerRow)) {
-        int packedRow = width * componentsPerPixel;
+        bytesPerRow == (uint64_t) width * 4 && (uint64_t) height <= length / bytesPerRow) {
+        size_t packedRow = width * componentsPerPixel;
         NSMutableData *packed = [NSMutableData dataWithLength: height * packedRow];
         const unsigned char *src = [data bytes];
         unsigned char *dst = [packed mutableBytes];
 
-        for (int y = 0; y < height; y++)
-            for (int x = 0; x < width; x++)
+        for (O2PDFInteger y = 0; y < height; y++)
+            for (O2PDFInteger x = 0; x < width; x++)
                 for (int c = 0; c < componentsPerPixel; c++)
                     dst[y * packedRow + x * componentsPerPixel + c] =
                             src[y * bytesPerRow + x * 4 + c];
         data = packed;
         bytesPerRow = packedRow;
     }
+    // Four components are different: the decoder has already converted them to RGB, taking the
+    // samples for inverted ones (Adobe's, which an image says with Decode [1 0 1 0 1 0 1 0]).
+    if (dct && componentsPerPixel == 4 && bitsPerComponent == 8 && bytesPerRow == (uint64_t) width * 4) {
+        O2ColorSpaceRelease(colorSpace);
+        colorSpace = O2ColorSpaceCreateDeviceRGB();
+        componentsPerPixel = 3;
+        bitmapInfo = kO2ImageAlphaNoneSkipLast | kO2BitmapByteOrder32Big;
+        if (decode != NULL)
+            NSZoneFree(NULL, decode);
+        decode = NULL;
+    }
     O2DataProvider *provider;
     O2Image *image = NULL;
 
     //     NSLog(@"width=%d,height=%d,bpc=%d,bpp=%d,bpr=%d,cpp=%d",width,height,bitsPerComponent,bitsPerPixel,bytesPerRow,componentsPerPixel);
 
-    if (height * bytesPerRow != [data length]) {
-        O2PDFError(__FILE__, __LINE__,
-                   @"Invalid data length=%d,should be %d=%d", [data length],
-                   height * bytesPerRow, [data length] - height * bytesPerRow);
+    // The renderer reads samples as they are stored, so a Decode array that changes them is
+    // applied here, and so are the packed samples it cannot read.
+    BOOL indexed = colorSpace != NULL && O2ColorSpaceGetModel(colorSpace) == kO2ColorSpaceModelIndexed;
+    BOOL remap = bitsPerComponent < 8 && (indexed || componentsPerPixel > 1);
+
+    if (decode != NULL) {
+        O2Float high = indexed ? (1 << bitsPerComponent) - 1 : 1;
+
+        for (int i = 0; i < componentsPerPixel; i++)
+            if (decode[2 * i] != 0 || decode[2 * i + 1] != high)
+                remap = YES;
     }
-
-    if (height * bytesPerRow > [data length]) {
-        // provide some gray data
-        NSMutableData *mutable =
-                [NSMutableData dataWithLength: height * bytesPerRow];
-        char *mbytes = [mutable mutableBytes];
-        int i;
-        for (i = 0; i < height * bytesPerRow; i++)
-            mbytes[i] = i;
-
-        data = mutable;
+    if (remap) {
+        data = unpackSamples(data, width, height, componentsPerPixel, bitsPerComponent,
+                             bytesPerRow, decode, indexed);
+        bitsPerComponent = 8;
+        bitsPerPixel = componentsPerPixel * 8;
+        bytesPerRow = width * componentsPerPixel;
+        if (decode != NULL)
+            NSZoneFree(NULL, decode);
+        decode = NULL;
     }
 
     provider = O2DataProviderCreateWithCFData((CFDataRef) data);
@@ -399,7 +485,7 @@ const char *O2ImageNameWithIntent(O2ColorRenderingIntent intent) {
                     bitsPerPixel: bitsPerPixel
                      bytesPerRow: bytesPerRow
                       colorSpace: colorSpace
-                      bitmapInfo: 0
+                      bitmapInfo: bitmapInfo
                          decoder: NULL
                         provider: provider
                           decode: decode

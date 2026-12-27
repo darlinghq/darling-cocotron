@@ -22,23 +22,20 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2Path.h>
 #import <math.h>
 
+// The rounding error of an angle: a quarter turn held in a 32-bit CGFloat is 4.4e-8 more than pi / 2.
+static const double kAngleRounding = sizeof(O2Float) == sizeof(float) ? 1e-6 : 1e-9;
+
 // ellipse to 4 spline bezier, http://www.tinaja.com/glib/ellipse4.pdf
+// The points start at (x + xrad, y) and run towards increasing y, as macOS 26.7.3 has them (black-box observation).
+// Test: tests/coregraphics-ellipse-points.c
 void O2MutablePathEllipseToBezier(O2Point *cp, O2Float x, O2Float y,
                                   O2Float xrad, O2Float yrad)
 {
-    O2Float magic = 0.551784;
+    O2Float magic = 0.5522847498; // 4/3 * (sqrt(2) - 1)
     O2Float xmag = xrad * magic;
     O2Float ymag = yrad * magic;
     size_t i = 0;
 
-    cp[i++] = O2PointMake(-xrad, 0);
-
-    cp[i++] = O2PointMake(-xrad, -ymag);
-    cp[i++] = O2PointMake(-xmag, -yrad);
-    cp[i++] = O2PointMake(0, -yrad);
-
-    cp[i++] = O2PointMake(xmag, -yrad);
-    cp[i++] = O2PointMake(xrad, -ymag);
     cp[i++] = O2PointMake(xrad, 0);
 
     cp[i++] = O2PointMake(xrad, ymag);
@@ -48,6 +45,14 @@ void O2MutablePathEllipseToBezier(O2Point *cp, O2Float x, O2Float y,
     cp[i++] = O2PointMake(-xmag, yrad);
     cp[i++] = O2PointMake(-xrad, ymag);
     cp[i++] = O2PointMake(-xrad, 0);
+
+    cp[i++] = O2PointMake(-xrad, -ymag);
+    cp[i++] = O2PointMake(-xmag, -yrad);
+    cp[i++] = O2PointMake(0, -yrad);
+
+    cp[i++] = O2PointMake(xmag, -yrad);
+    cp[i++] = O2PointMake(xrad, -ymag);
+    cp[i++] = O2PointMake(xrad, 0);
 
     for (i = 0; i < 13; i++) {
         cp[i].x += x;
@@ -147,8 +152,8 @@ static inline void expandPointCapacity(O2MutablePath *self, size_t delta) {
     }
 }
 
-static void appendMoveTo(O2MutablePathRef self, const O2AffineTransform *matrix,
-                         O2Float x, O2Float y)
+static void appendSubpath(O2MutablePathRef self, const O2AffineTransform *matrix,
+                          O2Float x, O2Float y)
 {
     O2Point point = O2PointMake(x, y);
 
@@ -159,6 +164,18 @@ static void appendMoveTo(O2MutablePathRef self, const O2AffineTransform *matrix,
     expandPointCapacity(self, 1);
     self->_elements[self->_numberOfElements++] = kO2PathElementMoveToPoint;
     self->_points[self->_numberOfPoints++] = point;
+}
+
+// A move takes the place of a move before it. Lines and paths that are added keep it. Observed on macOS 26.7.3 (black
+// box). Test: tests/coregraphics-path-moves.c
+static void appendMoveTo(O2MutablePathRef self, const O2AffineTransform *matrix,
+                         O2Float x, O2Float y)
+{
+    if (self->_numberOfElements > 0 && self->_elements[self->_numberOfElements - 1] == kO2PathElementMoveToPoint) {
+        self->_numberOfElements--;
+        self->_numberOfPoints--;
+    }
+    appendSubpath(self, matrix, x, y);
 }
 
 static void appendLineTo(O2MutablePathRef self, const O2AffineTransform *matrix,
@@ -302,14 +319,29 @@ void O2PathAddLines(O2MutablePathRef self, const O2AffineTransform *matrix,
         if (!pointIsFinite(points[i].x, points[i].y))
             return;
 
-    appendMoveTo(self, matrix, points[0].x, points[0].y);
+    appendSubpath(self, matrix, points[0].x, points[0].y);
     for (i = 1; i < count; i++)
         appendLineTo(self, matrix, points[i].x, points[i].y);
+}
+
+// A shape with a negative width or height has the path of the normalized
+// rectangle, as on macOS. A size that is not a number stays as it is.
+static O2Rect normalizedRect(O2Rect rect) {
+    if (rect.size.width < 0) {
+        rect.origin.x += rect.size.width;
+        rect.size.width = -rect.size.width;
+    }
+    if (rect.size.height < 0) {
+        rect.origin.y += rect.size.height;
+        rect.size.height = -rect.size.height;
+    }
+    return rect;
 }
 
 void O2PathAddRect(O2MutablePathRef self, const O2AffineTransform *matrix,
                    O2Rect rect)
 {
+    rect = normalizedRect(rect);
     // The line order is correct per documentation, do not change.
     appendMoveTo(self, matrix, O2RectGetMinX(rect), O2RectGetMinY(rect));
     appendLineTo(self, matrix, O2RectGetMaxX(rect),
@@ -362,7 +394,7 @@ void O2PathAddArc(O2MutablePathRef self, const O2AffineTransform *matrix,
     size_t pointsIndex = 0;
 
     // (a rounding error left over from a whole number of quarter turns is no segment)
-    for (; remainder > 1e-9; startRadian += delta, remainder -= delta) {
+    for (; remainder > kAngleRounding; startRadian += delta, remainder -= delta) {
         double sweepangle = (remainder > delta) ? delta : remainder;
         double XY[8];
         double B = sin(sweepangle / 2);
@@ -426,7 +458,7 @@ void O2PathAddRelativeArc(O2MutablePathRef self, const O2AffineTransform *matrix
 
     // Each piece is a cubic approximating a sweep of at most a quarter turn.
     double quarter = M_PI / 2;
-    double pieces = ceil(fabs(delta) / quarter - 1e-9);
+    double pieces = ceil(fabs(delta) / quarter - kAngleRounding);
     size_t count = pieces > 0 ? (size_t) pieces : 0;
     O2Float angle = startAngle;
     O2Point start = O2PointMake(x + radius * cos(angle), y + radius * sin(angle));
@@ -460,9 +492,23 @@ void O2PathAddArcToPoint(O2MutablePathRef self, const O2AffineTransform *matrix,
     if (self->_numberOfPoints == 0)
         return;
 
-    O2Point start = self->_points[self->_numberOfPoints - 1];
+    O2Point start = O2PathGetCurrentPoint(self);
     O2Point mid = O2PointMake(tx1, ty1);
     O2Point end = O2PointMake(tx2, ty2);
+
+    if (matrix != NULL) {
+        // If a matrix is specified, either the start point needs to be
+        // transformed, or the arc needs to be transformed. Since we really want
+        // the result curve  transformed to get non-uniform scale/skew results
+        // to come out correctly, we just back-transform the start point. But
+        // the assumption here is that the start point was transformed using the
+        // same matrix as is being passed in, otherwise we have to track the
+        // last point and the matrix that goes with it which doesn't seem tidy.
+        // Further testing required for this case.
+
+        start = O2PointApplyAffineTransform(start,
+                                            O2AffineTransformInvert(*matrix));
+    }
 
     // QUIRK: when no arc can be drawn (a radius of zero, the first tangent point equal to the current point or to
     // the second one, or all three points on one line) the result is a straight line to the first tangent point. Not
@@ -478,20 +524,6 @@ void O2PathAddArcToPoint(O2MutablePathRef self, const O2AffineTransform *matrix,
             appendLineTo(self, matrix, tx1, ty1);
             return;
         }
-    }
-
-    if (matrix != NULL) {
-        // If a matrix is specified, either the start point needs to be
-        // transformed, or the arc needs to be transformed. Since we really want
-        // the result curve  transformed to get non-uniform scale/skew results
-        // to come out correctly, we just back-transform the start point. But
-        // the assumption here is that the start point was transformed using the
-        // same matrix as is being passed in, otherwise we have to track the
-        // last point and the matrix that goes with it which doesn't seem tidy.
-        // Further testing required for this case.
-
-        start = O2PointApplyAffineTransform(start,
-                                            O2AffineTransformInvert(*matrix));
     }
 
     double x1 = start.x - mid.x;
@@ -567,6 +599,7 @@ void O2PathAddArcToPoint(O2MutablePathRef self, const O2AffineTransform *matrix,
 void O2PathAddEllipseInRect(O2MutablePathRef self,
                             const O2AffineTransform *matrix, O2Rect rect)
 {
+    rect = normalizedRect(rect);
     O2Float xradius = rect.size.width / 2;
     O2Float yradius = rect.size.height / 2;
     O2Float x = rect.origin.x + xradius;
@@ -590,13 +623,15 @@ void O2PathAddPath(O2MutablePathRef self, const O2AffineTransform *matrix,
         return;
 
     size_t opsCount = O2PathNumberOfElements(path);
-    const unsigned char *ops = O2PathElements(path);
     size_t pointCount = O2PathNumberOfPoints(path);
-    const O2Point *points = O2PathPoints(path);
     size_t i;
 
     expandOperatorCapacity(self, opsCount);
     expandPointCapacity(self, pointCount);
+
+    // only now: a path can be added to itself, and its arrays may have moved
+    const unsigned char *ops = O2PathElements(path);
+    const O2Point *points = O2PathPoints(path);
 
     for (i = 0; i < opsCount; i++)
         self->_elements[self->_numberOfElements++] = ops[i];

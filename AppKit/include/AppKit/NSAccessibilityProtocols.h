@@ -85,6 +85,23 @@
 @property(assign) id accessibilityWindow;
 @property(assign) id accessibilityTopLevelUIElement;
 @property(copy) NSArray<NSAccessibilityCustomAction *> *accessibilityCustomActions;
+// Of a window
+@property(getter = isAccessibilityMain) BOOL accessibilityMain;
+@property(getter = isAccessibilityMinimized) BOOL accessibilityMinimized;
+@property(getter = isAccessibilityModal) BOOL accessibilityModal;
+@property(strong) id accessibilityCloseButton;
+@property(strong) id accessibilityMinimizeButton;
+@property(strong) id accessibilityZoomButton;
+@property(strong) id accessibilityDefaultButton;
+@property(strong) id accessibilityCancelButton;
+// Of the application
+@property(getter = isAccessibilityFrontmost) BOOL accessibilityFrontmost;
+@property(copy) NSArray *accessibilityWindows;
+@property(strong) id accessibilityMainWindow;
+@property(strong) id accessibilityFocusedWindow;
+@property(strong) id accessibilityApplicationFocusedUIElement;
+@property(strong) id accessibilityMenuBar;
+@property(strong) id accessibilityExtrasMenuBar;
 
 @end
 

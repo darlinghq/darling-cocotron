@@ -71,8 +71,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return _dictionary;
 }
 
-// Looks for key on the page, then on its ancestors. With integerOnly, entries of
-// another type are passed over.
+// Looks for key on the page, then on its ancestors. A null value is an absent one
+// (PDF 32000-1 7.3.9). With integerOnly, entries of another type are passed over.
 static BOOL findPageObject(O2PDFPage *page, const char *key, BOOL integerOnly,
                            O2PDFObject **object)
 {
@@ -84,6 +84,7 @@ static BOOL findPageObject(O2PDFPage *page, const char *key, BOOL integerOnly,
         O2PDFObject *value;
         O2PDFInteger integer;
         if ([dictionary getObjectForKey: key value: &value] &&
+            [value objectType] != kO2PDFObjectTypeNull &&
             (!integerOnly || [value checkForType: kO2PDFObjectTypeInteger value: &integer])) {
             *object = value;
             found = YES;

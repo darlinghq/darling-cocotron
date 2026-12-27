@@ -19,6 +19,7 @@
 
 #import "NSGestureRecognizer-Private.h"
 #import <AppKit/NSClickGestureRecognizer.h>
+#import "NSStubForwarding-Private.h"
 
 @implementation NSClickGestureRecognizer
 
@@ -37,14 +38,6 @@
     NS_EXTRA(NSClickGestureRecognizer, self)->_numberOfClicksRequiredSet = YES;
 }
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
-{
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
-}
-
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
-}
+NS_STUB_FORWARDING
 
 @end

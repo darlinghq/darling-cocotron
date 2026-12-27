@@ -50,6 +50,8 @@ enum {
     kDarlingPixelFormatBGRA = 'BGRA',
     kDarlingPixelFormatABGR = 'ABGR',
     kDarlingPixelFormatRGBA = 'RGBA',
+    // One 32-bit little-endian word per pixel: 2 bits of alpha, then 10 each of red, green and blue.
+    kDarlingPixelFormatARGB2101010 = 'l10r',
 };
 
 @interface CGDisplayStreamUpdate : NSObject {
@@ -217,6 +219,7 @@ static uint32_t ioSurfacePixelFormat(int32_t format) {
         case kDarlingPixelFormatARGB:
         case kDarlingPixelFormatABGR:
         case kDarlingPixelFormatRGBA:
+        case kDarlingPixelFormatARGB2101010:
             return (uint32_t) format;
         default:
             return 0;
@@ -231,6 +234,12 @@ static void swizzleBGRA(uint8_t *row, uint32_t width, uint32_t format) {
             case kDarlingPixelFormatRGBA: p[0]=red; p[1]=green; p[2]=blue; p[3]=alpha; break;
             case kDarlingPixelFormatARGB: p[0]=alpha; p[1]=red; p[2]=green; p[3]=blue; break;
             case kDarlingPixelFormatABGR: p[0]=alpha; p[1]=blue; p[2]=green; p[3]=red; break;
+            case kDarlingPixelFormatARGB2101010: {
+                uint32_t word = (uint32_t) (alpha >> 6) << 30 | (uint32_t) (red << 2 | red >> 6) << 20
+                    | (uint32_t) (green << 2 | green >> 6) << 10 | (uint32_t) (blue << 2 | blue >> 6);
+                p[0]=word; p[1]=word >> 8; p[2]=word >> 16; p[3]=word >> 24;
+                break;
+            }
             default: break;
         }
     }

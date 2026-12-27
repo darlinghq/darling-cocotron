@@ -18,8 +18,8 @@
 */
 /*
  * -[CALayer renderInContext:]: the layer tree drawn with Core Graphics, in the
- * receiver's own coordinates.  Animations, filters, masks and 3D transforms
- * are left out.
+ * receiver's own coordinates.  Animations, filters and 3D transforms are left
+ * out.
  */
 #import "CALayerInternal.h"
 #import <QuartzCore/CALayer.h>
@@ -143,9 +143,78 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect bounds,
     CGImageRelease(image);
 }
 
+// Draws a sublayer or the mask of a layer whose coordinates are current.
+static void renderSublayer(CALayer *child, CGPoint anchor, CGAffineTransform sublayers, CGContextRef context) {
+    CGRect childBounds = [child bounds];
+    CGContextSaveGState(context);
+    CGContextTranslateCTM(context, anchor.x, anchor.y);
+    CGContextConcatCTM(context, sublayers);
+    CGContextTranslateCTM(context, -anchor.x, -anchor.y);
+    CGContextTranslateCTM(context, [child position].x, [child position].y);
+    CGContextConcatCTM(context, [child affineTransform]);
+    CGContextTranslateCTM(context,
+                          -childBounds.size.width * [child anchorPoint].x,
+                          -childBounds.size.height * [child anchorPoint].y);
+    if ([child isGeometryFlipped]) {
+        CGContextTranslateCTM(context, 0, childBounds.size.height);
+        CGContextScaleCTM(context, 1, -1);
+    }
+    CGContextTranslateCTM(context, -childBounds.origin.x,
+                          -childBounds.origin.y);
+    [child renderInContext: context];
+    CGContextRestoreGState(context);
+}
+
+// Sets the layer's shadow in the context.
+// QUIRK: the offset and the radius follow the transforms from the layer up to
+// the one that is rendered, but not the transform the context came with, and
+// shadowPath is ignored. Not documented. Evidence: black-box observation on
+// macOS 26.7.3 (tier 2).
+// Test: tests/quartzcore-render-in-context-shadow.m (the scenes of flipped,
+// turned and scaled layers and contexts, and "shadowPath").
+- (void) _setShadowInContext: (CGContextRef) context
+                        base: (CGAffineTransform) base
+{
+    CGAffineTransform tree = CGAffineTransformConcat(
+            CGContextGetCTM(context), CGAffineTransformInvert(base));
+    CGSize offset = CGSizeApplyAffineTransform([self shadowOffset], tree);
+    CGFloat scale = sqrt(fabs(tree.a * tree.d - tree.b * tree.c));
+    CGColorRef color = CGColorCreateCopyWithAlpha(
+            [self shadowColor],
+            CGColorGetAlpha([self shadowColor]) * [self shadowOpacity]);
+    // The radius is the standard deviation of the blur, half of the context's.
+    CGContextSetShadowWithColor(context, offset,
+                                2 * [self shadowRadius] * scale, color);
+    CGColorRelease(color);
+}
+
+// The context that the thread renders layers into, and its transform for the
+// layer that was asked to render.
+static __thread struct {
+    CGContextRef context;
+    CGAffineTransform base;
+} rendering;
+
 - (void) renderInContext: (CGContextRef) context {
     if (context == NULL || [self isHidden] || [self opacity] <= 0)
         return;
+    if (rendering.context == context) {
+        [self _renderLayerInContext: context];
+        return;
+    }
+
+    __typeof__(rendering) outer = rendering;
+    rendering.context = context;
+    rendering.base = CGContextGetCTM(context);
+    // Drawing can raise, and a later context can have the same address.
+    @try {
+        [self _renderLayerInContext: context];
+    } @finally {
+        rendering = outer;
+    }
+}
+
+- (void) _renderLayerInContext: (CGContextRef) context {
     [self layoutIfNeeded];
     [self displayIfNeeded];
 
@@ -154,23 +223,26 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect bounds,
     CACornerMask corners = [self maskedCorners];
 
     CGContextSaveGState(context);
-    BOOL grouped = [self opacity] < 1;
+    CALayer *mask = [self mask];
+    BOOL shadowed = [self shadowOpacity] > 0 && [self shadowColor] != NULL;
+    BOOL grouped = [self opacity] < 1 || mask != nil || shadowed;
     if (grouped) {
         CGContextSetAlpha(context, [self opacity]);
+        if (shadowed) {
+            // masksToBounds also clips the layer's own shadow.
+            if ([self masksToBounds]) {
+                CGContextBeginPath(context);
+                addRoundedRect(context, bounds, radius, corners);
+                CGContextClip(context);
+            }
+            [self _setShadowInContext: context base: rendering.base];
+        }
         CGContextBeginTransparencyLayer(context, NULL);
     }
 
     CGColorRef background = [self backgroundColor];
     if (background != NULL) {
         CGContextSaveGState(context);
-        if ([self shadowOpacity] > 0 && [self shadowColor] != NULL) {
-            CGColorRef shadow = CGColorCreateCopyWithAlpha(
-                    [self shadowColor],
-                    CGColorGetAlpha([self shadowColor]) * [self shadowOpacity]);
-            CGContextSetShadowWithColor(context, [self shadowOffset],
-                                        [self shadowRadius], shadow);
-            CGColorRelease(shadow);
-        }
         CGContextSetFillColorWithColor(context, background);
         CGContextBeginPath(context);
         addRoundedRect(context, bounds, radius, corners);
@@ -192,26 +264,8 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect bounds,
             bounds.origin.y + bounds.size.height * [self anchorPoint].y);
     CGAffineTransform sublayers =
             CATransform3DGetAffineTransform([self sublayerTransform]);
-    for (CALayer *child in [self sublayers]) {
-        CGRect childBounds = [child bounds];
-        CGContextSaveGState(context);
-        CGContextTranslateCTM(context, anchor.x, anchor.y);
-        CGContextConcatCTM(context, sublayers);
-        CGContextTranslateCTM(context, -anchor.x, -anchor.y);
-        CGContextTranslateCTM(context, [child position].x, [child position].y);
-        CGContextConcatCTM(context, [child affineTransform]);
-        CGContextTranslateCTM(context,
-                              -childBounds.size.width * [child anchorPoint].x,
-                              -childBounds.size.height * [child anchorPoint].y);
-        if ([child isGeometryFlipped]) {
-            CGContextTranslateCTM(context, 0, childBounds.size.height);
-            CGContextScaleCTM(context, 1, -1);
-        }
-        CGContextTranslateCTM(context, -childBounds.origin.x,
-                              -childBounds.origin.y);
-        [child renderInContext: context];
-        CGContextRestoreGState(context);
-    }
+    for (CALayer *child in [self sublayers])
+        renderSublayer(child, anchor, sublayers, context);
     CGContextRestoreGState(context);
 
     // The border is drawn above the sublayers.
@@ -223,6 +277,14 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect bounds,
         addRoundedRect(context, CGRectInset(bounds, border / 2, border / 2),
                        radius - border / 2, corners);
         CGContextStrokePath(context);
+    }
+
+    if (mask != nil) {
+        // QUIRK: the sublayer transform moves the mask, see -[CARenderer _renderLayerNow:...].
+        CGContextSetBlendMode(context, kCGBlendModeDestinationIn);
+        CGContextBeginTransparencyLayer(context, NULL);
+        renderSublayer(mask, anchor, sublayers, context);
+        CGContextEndTransparencyLayer(context);
     }
 
     if (grouped)

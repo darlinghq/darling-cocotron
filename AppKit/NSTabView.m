@@ -25,6 +25,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSPopUpButton.h> // for indexOfSelectedItem definition
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSTabView.h>
+#import <AppKit/NSTabViewController.h>
 #import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSTabViewItem.h>
 #import <AppKit/NSWindow.h>
@@ -35,6 +36,11 @@ id _NSTabViewFloatingCell = nil;
 @interface NSTabViewItem (NSTabViewItem_private)
 - (void) setTabView: (NSTabView *) tabView;
 - (void) setTabState: (NSTabState) tabState;
+@end
+
+@interface NSTabViewController (NSTabViewPrivate)
+- (void) _tabViewDidMoveToWindow;
+- (void) _tabViewItem: (NSTabViewItem *) item didChange: (NSString *) key;
 @end
 
 // QUIRK: a tab view holds a tab position and a border type, and its tab view type follows them.
@@ -187,6 +193,10 @@ static NSTabViewType NSTabViewTypeForPositionAndBorder(NSTabViewType current, NS
 }
 
 - (void) dealloc {
+    // An item must not keep pointing at a freed tab view (its setLabel: and setView: message it).
+    for (NSTabViewItem *item in _items)
+        if ([item tabView] == self)
+            [item setTabView: nil];
     [_items release];
     _selectedItem = nil;
     [_font release];
@@ -390,6 +400,8 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
 
 - (void) setDelegate: delegate {
     _delegate = delegate;
+    // Remembered, because the delegate is not retained: any other one can be gone when the tab view leaves its window.
+    NS_EXTRA(NSTabView, self)->_delegateIsController = [delegate isKindOfClass: [NSTabViewController class]];
 }
 
 - (void) setFont: (NSFont *) font {
@@ -507,15 +519,20 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
             }
         }
 
-        if (newIndex == NSNotFound) {
-            [[_selectedItem view] removeFromSuperview];
-            _selectedItem = nil;
-        } else {
+        if (newIndex != NSNotFound)
             [self selectTabViewItemAtIndex: newIndex];
+        // No other item, or the delegate refused it: macOS 26.7.3 then has no selected item.
+        if (_selectedItem == item) {
+            [[item view] removeFromSuperview];
+            _selectedItem = nil;
         }
     }
 
+    [item retain];
     [_items removeObject: item];
+    if ([item tabView] == self)
+        [item setTabView: nil];
+    [item release];
 
     if ([_delegate respondsToSelector: @selector
                    (tabViewDidChangeNumberOfTabViewItems:)])
@@ -578,6 +595,20 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
         }
         [self setNeedsDisplay: YES];
     }
+}
+
+// Tells a delegate that gives the window something of its own (the toolbar of an NSTabViewController).
+- (void) viewDidMoveToWindow {
+    [super viewDidMoveToWindow];
+    if (NS_EXTRA(NSTabView, self)->_delegateIsController)
+        [_delegate _tabViewDidMoveToWindow];
+}
+
+// A tab's identifier, label, image or tool tip changed: redraw, and tell a delegate that keeps a copy of them (NSTabViewController).
+- (void) _item: (NSTabViewItem *) item didChange: (NSString *) key {
+    if (NS_EXTRA(NSTabView, self)->_delegateIsController)
+        [_delegate _tabViewItem: item didChange: key];
+    [self setNeedsDisplay: YES];
 }
 
 // delegate methods go here
@@ -696,7 +727,7 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
         break;
 
     case NSNoTabsLineBorder:
-        [[NSColor blackColor] setStroke];
+        [[NSColor blackColor] setFill];
         NSFrameRect([self rectForBorder]);
         break;
 

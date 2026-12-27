@@ -50,6 +50,7 @@
 #import <AppKit/NSEvent_touch.h>
 #import <AppKit/NSTouchBackend.h>
 #import <AppKit/NSWindow.h>
+#import <AppKit/NSWindow-Private.h>
 #import <CoreGraphics/CoreGraphicsPrivate.h>
 #import <HIToolbox/CarbonEvents.h>
 #import <HIToolbox/CarbonEventsCore.h>
@@ -266,12 +267,80 @@ static NSSize touchDeviceSize(CGEventRef cgEvent) {
                       CGEventGetIntegerValueField(cgEvent, kCGSTouchDeviceHeight) / 1024.0);
 }
 
+// The frontmost window of the application at a point of the screen that the pointer can reach, 0 when there is none.
+// Only NSWindows are looked at: a window of another process, or one made with Carbon, that covers the point does not take
+// the event away.
+static NSInteger pointerWindowNumberAtPoint(NSPoint point) {
+    for (NSNumber *number in [[NSDisplay currentDisplay] orderedWindowNumbers]) {
+        NSWindow *window = [NSApp windowWithWindowNumber: [number integerValue]];
+
+        if ([window isVisible] && ![window isMiniaturized] && ![window _isHiddenForDeactivation] &&
+            ![window ignoresMouseEvents] && [window alphaValue] > 0 && NSMouseInRect(point, [window frame], NO))
+            return [number integerValue];
+    }
+    return 0;
+}
+
+// An event of the window system's pointer names its window. A pointer event that the process posted (CGEventPost)
+// names one only when the poster filled in the fields for it: without them it is given the window at its location,
+// as the window server annotates the events of a session for the application they go to. Until a button is released its
+// events belong to the window it was pressed in. A move is for a window only when the window asked for moves.
+static void annotatePostedPointerEvent(CGEventRef cgEvent) {
+    // By button: the window of the press, -1 for a press outside the windows, 0 when the button is up
+    static NSInteger pressWindows[32];
+    CGEventType type = CGEventGetType(cgEvent);
+
+    switch (type) {
+    case kCGEventLeftMouseDown:
+    case kCGEventLeftMouseUp:
+    case kCGEventRightMouseDown:
+    case kCGEventRightMouseUp:
+    case kCGEventMouseMoved:
+    case kCGEventLeftMouseDragged:
+    case kCGEventRightMouseDragged:
+    case kCGEventScrollWheel:
+    case kCGEventOtherMouseDown:
+    case kCGEventOtherMouseUp:
+    case kCGEventOtherMouseDragged:
+        break;
+    default:
+        return;
+    }
+    // The mouse event fields do not belong to a scroll wheel event: they read as 0 there and ignore writes
+    CGEventField field = type == kCGEventScrollWheel ? kCGSTouchWindowNumber
+                                                     : kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent;
+    if (CGEventGetIntegerValueField(cgEvent, kCGSEventNativeWindow) != 0 ||
+        CGEventGetIntegerValueField(cgEvent, field) != 0 ||
+        CGEventGetIntegerValueField(cgEvent, kCGMouseEventWindowUnderMousePointer) != 0)
+        return;
+
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSInteger *pressWindow = &pressWindows[CGEventGetIntegerValueField(cgEvent, kCGMouseEventButtonNumber) & 31];
+    BOOL press = type == kCGEventLeftMouseDown || type == kCGEventRightMouseDown || type == kCGEventOtherMouseDown;
+    BOOL ofButton = !press && type != kCGEventMouseMoved && type != kCGEventScrollWheel;
+    NSInteger number = ofButton ? *pressWindow : 0;
+
+    if (number == 0)
+        number = pointerWindowNumberAtPoint(screenLocation(cgEvent));
+    if (press)
+        *pressWindow = number != 0 ? number : -1;
+    else if (type == kCGEventLeftMouseUp || type == kCGEventRightMouseUp || type == kCGEventOtherMouseUp)
+        *pressWindow = 0;
+    if (number > 0 &&
+        (type != kCGEventMouseMoved || [[NSApp windowWithWindowNumber: number] acceptsMouseMovedEvents])) {
+        CGEventSetIntegerValueField(cgEvent, kCGMouseEventWindowUnderMousePointer, number);
+        CGEventSetIntegerValueField(cgEvent, field, number);
+    }
+    [pool release];
+}
+
 // The reader of the event stream: a touch event (a change of a finger) becomes the events AppKit's touch handling
 // makes of it (touch events, or the mouse events of a finger on a view that takes no touches), in the
 // order of the stream; every other event is passed on.
 static void streamFilter(CGEventRef cgEvent, HIEventStreamEmitProc emit, void *info) {
     NSTouchPhase phase = touchPhaseOfCGEvent(cgEvent);
     if (phase == 0) {
+        annotatePostedPointerEvent(cgEvent);
         emit(cgEvent, info);
         return;
     }
@@ -493,7 +562,8 @@ NSEvent *_NSEventCreateFromCGEvent(CGEventRef cgEvent) {
     case kCGEventScrollWheel: {
         NSInteger windowNumber = (NSInteger) CGEventGetIntegerValueField(cgEvent, kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent);
         if (windowNumber == 0)
-            windowNumber = (NSInteger) CGEventGetIntegerValueField(cgEvent, kCGMouseEventWindowUnderMousePointer);
+            windowNumber = (NSInteger) CGEventGetIntegerValueField(cgEvent, type == kCGEventScrollWheel ? kCGSTouchWindowNumber
+                                                                                                        : kCGMouseEventWindowUnderMousePointer);
         // An event of the window system's pointer names the window by its native handle: the display knows
         // the window it belongs to, and where the pointer was in it.
         NSPoint windowLocation = NSZeroPoint;
