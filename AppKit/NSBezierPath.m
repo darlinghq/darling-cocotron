@@ -573,7 +573,6 @@ static CGPathRef createCGPath(NSBezierPath *self) {
     CGContextSetFlatness(context, [self defaultFlatness]);
     CGContextSetLineCap(context, (CGLineCap)[self defaultLineCapStyle]);
     CGContextSetLineJoin(context, (CGLineJoin)[self defaultLineJoinStyle]);
-    CGContextSetLineDash(context, 0, NULL, 0);
     CGContextStrokeRect(context, rect);
     CGContextRestoreGState(context);
 }
@@ -1680,7 +1679,10 @@ static CGPathRef focusRingPathForBezierPath(NSBezierPath *self) {
         CGContextSetFlatness(context, [self flatness]);
         CGContextSetLineCap(context, (CGLineCap)[self lineCapStyle]);
         CGContextSetLineJoin(context, (CGLineJoin)[self lineJoinStyle]);
-        CGContextSetLineDash(context, _dashPhase, _dashes, _dashCount);
+        // Without a pattern of its own the path takes the one of the context. Observed on macOS 26.7.3 (black box).
+        // Test: tests/appkit-dash-from-context.m
+        if (_dashCount > 0)
+            CGContextSetLineDash(context, _dashPhase, _dashes, _dashCount);
         CGContextBeginPath(context);
         _addPathToContext(self, context);
         CGContextStrokePath(context);
