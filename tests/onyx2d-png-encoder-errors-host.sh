@@ -14,7 +14,7 @@ prefix_flags=()
 temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
 
-awk '/^#ifdef LIBPNG_PRESENT/ {on=1; found=1; next} /^#else/ {on=0} on {print} END {exit !found}' \
+awk '/^#ifdef LIBPNG_PRESENT/ {on=1; found=1; next} /^#else/ {on=0} on && !/<elfcalls.h>/ {print} END {exit !found}' \
     "$src/O2Encoder_PNG.m" >"$temp/encoder.inc" ||
     { echo "FAIL: no libpng encoder in O2Encoder_PNG.m; update $0" >&2; exit 1; }
 awk '/^bool O2ImageDestinationFinalize\(/ {on=1; found=1} on {print; if (/^}/) on=0} END {exit !found}' \
