@@ -440,6 +440,7 @@ static inline void flushPreviousString(NSRichTextReader *self) {
         [_currentAttributes removeObjectForKey: NSUnderlineStyleAttributeName];
         [_currentAttributes removeObjectForKey: NSUnderlineColorAttributeName];
         [_currentAttributes removeObjectForKey: NSStrikethroughStyleAttributeName];
+        [_currentAttributes removeObjectForKey: NSStrikethroughColorAttributeName];
         [_currentAttributes removeObjectForKey: NSForegroundColorAttributeName];
         [_currentAttributes removeObjectForKey: NSSuperscriptAttributeName];
         [_currentAttributes removeObjectForKey: NSBaselineOffsetAttributeName];
@@ -465,6 +466,22 @@ static inline void flushPreviousString(NSRichTextReader *self) {
         else
             [_currentAttributes
                     removeObjectForKey: NSBaselineOffsetAttributeName];
+    } else if ([self isEqualToString: @"strike"] ||
+               [self isEqualToString: @"striked"]) {
+        // Either word with 0 ends both styles and their color.
+        if (argument != 0 || ![self _controlHasNumber]) {
+            NSInteger style = [self isEqualToString: @"strike"]
+                    ? NSUnderlineStyleSingle : NSUnderlineStyleDouble;
+            [_currentAttributes setObject: [NSNumber numberWithInteger: style]
+                                   forKey: NSStrikethroughStyleAttributeName];
+        } else {
+            [_currentAttributes removeObjectForKey: NSStrikethroughStyleAttributeName];
+            [_currentAttributes removeObjectForKey: NSStrikethroughColorAttributeName];
+        }
+    } else if ([self isEqualToString: @"strikec"]) {
+        if ([_colorTable objectForKey: [NSNumber numberWithInt: argument]] != nil)
+            [_currentAttributes setObject: [self colorAtIndex: argument]
+                                   forKey: NSStrikethroughColorAttributeName];
     } else if ([self isEqualToString: @"ul"]) {
         [_currentAttributes
                 setObject: [NSNumber numberWithInteger: NSUnderlineStyleSingle]
@@ -729,7 +746,8 @@ static inline void flushPreviousString(NSRichTextReader *self) {
                     [self flushFontInfo];
                     [self createFontInfo];
                 } else if ([self activeColorInfo]) {
-                    [self flushColorInfo];
+                    if ([_currentColorInfo count] > 0) // the last ; ended a color
+                        [self flushColorInfo];
                     [self createColorInfo];
                 } else {
                     flushPreviousString(self);
