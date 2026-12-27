@@ -571,9 +571,10 @@ static void vflPredicates(VFLParser *p, BOOL allowView, NSMutableData *out) {
         }
         pred.constant = vflValue(p, parens, allowView && parens, &pred.view);
         // QUIRK: a priority may follow a spacing without parentheses, although the
-        // documented grammar has it only inside them. Evidence: inferred, macOS's
-        // Preview passes "H:|-0-[inView]-0@999-|" (seen at run time on Darling); not
-        // observed on macOS. Test: appkit-visual-format.m (bare priority).
+        // documented grammar has it only inside them. It must be above 0 and at
+        // most 1000. Evidence: black-box observation through the public API on
+        // macOS 26.7.3 and 10.14.4 (tier 2). Test: appkit-visual-format.m (bare
+        // priority).
         if (vflPeek(p) == '@') {
             id unused = nil;
             p->position++;
