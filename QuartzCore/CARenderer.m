@@ -3570,14 +3570,11 @@ static CGRect drawnExtentOfLayer(CALayer *layer, CATransform3D superlayerToRoot,
                                  CFTimeInterval parentTime, CGRect *frame,
                                  const CARendererComparison *comparison)
 {
+    // Before the animations and the geometry, so that a change made meanwhile on another thread counts next time
+    unsigned long stamp = comparison != NULL ? changeStampOfTree(layer, NO) : 0, stampWithSublayers = 0;
     BOOL hasAnims = [layer _hasAnyAnimations];
-    // Before the geometry, so that a change made meanwhile on another thread counts next time
-    unsigned long stamp = 0, stampWithSublayers = 0;
-    if (comparison != NULL) {
-        stamp = changeStampOfTree(layer, NO);
-        if (hasAnims || layer.shadowOpacity > 0)
-            stampWithSublayers = changeStampOfTree(layer, YES);
-    }
+    if (comparison != NULL && (hasAnims || layer.shadowOpacity > 0))
+        stampWithSublayers = stamp * 1000003 + changeStampOfTree(layer, YES);
     CFTimeInterval currentTime = [layer _localTimeForParentTime: parentTime];
     CGPoint anchorPoint =
             interpolatePointInLayerKey(layer, @"anchorPoint", hasAnims,
@@ -3606,11 +3603,20 @@ static CGRect drawnExtentOfLayer(CALayer *layer, CATransform3D superlayerToRoot,
     CGRect extent = compositedExtentOfLayer(layer, bounds, anchorPoint, toRoot, currentTime, comparison);
     BOOL followsSublayers = NO; // the shadow does
     CARendererShadow shadow;
-    if (![layer _clipsContents] && currentShadow(layer, hasAnims, currentTime, &shadow)) {
+    // A masking layer's own shadow shows only inside its bounds, where it can change but not add to the extent.
+    BOOL clips = [layer _clipsContents];
+    if ((!clips || comparison != NULL) && currentShadow(layer, hasAnims, currentTime, &shadow)) {
         CGRect inLayer = shadowExtent(&shadow, silhouetteExtent(layer, &shadow, bounds, anchorPoint, currentTime));
         if (!CGRectIsNull(inLayer)) {
             CGRect inRoot = boundingBoxOfTransformedRect(inLayer, toRoot);
-            extent = unionOfRects(extent, comparison != NULL ? visiblePart(inRoot, comparison->clip) : inRoot);
+            if (comparison != NULL) {
+                // The texture of the shadow is filtered, which can reach the next pixel.
+                inRoot = visiblePart(CGRectInset(inRoot, -1, -1), comparison->clip);
+                if (clips)
+                    inRoot = visiblePart(inRoot, boundingBoxOfTransformedRect(
+                            CGRectMake(0, 0, bounds.size.width, bounds.size.height), toRoot));
+            }
+            extent = unionOfRects(extent, inRoot);
         }
         followsSublayers = shadow.path == NULL;
     }

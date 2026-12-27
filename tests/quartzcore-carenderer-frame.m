@@ -260,6 +260,21 @@ static void checkShadowsAndMasks(CALayer *root) {
     CHECK(CGRectIsNull(frame(NULL)));
     [inside removeFromSuperlayer];
     CHECK(CGRectContainsRect(frame(NULL), CGRectMake(110, 45, 50, 10)));
+
+    // A masking layer: its shadow shows inside its bounds only
+    caster.masksToBounds = YES;
+    caster.shadowOffset = CGSizeMake(20, 0);
+    inside.position = CGPointMake(10, 10);
+    [caster addSublayer: inside];
+    frame(NULL);
+    CHECK(CGRectIsNull(frame(NULL)));
+    inside.position = CGPointMake(10, 30);
+    CGRect update = frame(NULL);
+    CHECK(CGRectContainsRect(update, CGRectMake(105, 25, 30, 30)));
+    CHECK(CGRectContainsRect(CGRectMake(98, 18, 44, 44), update));
+    caster.shadowOffset = CGSizeMake(25, 0);
+    CHECK(CGRectContainsRect(frame(NULL), CGRectMake(125, 45, 15, 10)));
+    CHECK(CGRectIsNull(frame(NULL)));
     [caster removeFromSuperlayer];
     frame(NULL);
 
@@ -272,6 +287,14 @@ static void checkShadowsAndMasks(CALayer *root) {
     mask.position = CGPointMake(30, 20);
     CHECK(CGRectContainsRect(frame(NULL), CGRectMake(100, 20, 40, 40)));
     CHECK(CGRectIsNull(frame(NULL)));
+    CALayer *partOfMask = layerWithFrame(CGRectMake(-20, 0, 10, 40));
+    [mask addSublayer: partOfMask];
+    CHECK(CGRectContainsRect(frame(NULL), CGRectMake(100, 20, 10, 40)));
+    CHECK(CGRectIsNull(frame(NULL)));
+    [partOfMask addAnimation: animation(@"opacity", 0, 1, 100) forKey: @"fade"];
+    frame(NULL);
+    CHECK(CGRectContainsRect(frame(NULL), CGRectMake(100, 20, 10, 40)));
+    [partOfMask removeAllAnimations];
     [masked removeFromSuperlayer];
     frame(NULL);
 }
