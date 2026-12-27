@@ -22,6 +22,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2PDFString.h>
 #import <Onyx2D/O2PDFSecurity.h>
 #import <string.h>
+#include "darling-ustring.h"
 
 @implementation O2PDFString
 
@@ -75,7 +76,7 @@ static BOOL isSameInPDFDocEncoding(NSString *string) {
         if (!((c >= 0x20 && c < 0x7F) || c == '\t' || c == '\n' || c == '\r' || (c > 0xA0 && c <= 0xFF && c != 0xAD)))
             return NO;
     }
-    return ![string hasPrefix: @"\u00FE\u00FF"];
+    return ![string hasPrefix: DARLING_USTR("\u00FE\u00FF")];
 }
 
 + pdfObjectWithString: (NSString *) string {
