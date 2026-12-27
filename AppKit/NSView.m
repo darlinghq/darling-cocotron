@@ -710,6 +710,12 @@ static id viewOfLayoutItem(id item) {
         [self setCanDrawConcurrently: [keyed decodeBoolForKey: @"NSViewCanDrawConcurrently"]];
 }
 
+// A new view has no link to clear. Clearing it would ask the window, and an archive can hold another object in its place.
+static void setDecodedNextKeyView(NSView *self, NSView *next) {
+    if (next != nil)
+        [self setNextKeyView: next];
+}
+
 - initWithCoder: (NSCoder *) coder {
     // Decoding the next responder (the superview) can decode the whole
     // hierarchy around this view, and the superview then creates the layer of
@@ -873,7 +879,7 @@ static id viewOfLayoutItem(id item) {
 
             if (version >= 25) {
                 [coder decodeValuesOfObjCTypes: "c", &flags5];
-                [self setNextKeyView: [coder decodeObject]];
+                setDecodedNextKeyView(self, [coder decodeObject]);
                 // A second object follows the next key view; macOS keeps it
                 // in a place that is not visible through the public API.
                 [coder decodeObject];
@@ -902,7 +908,7 @@ static id viewOfLayoutItem(id item) {
 
             _superview = [coder decodeObject];
             _window = [coder decodeObject];
-            [self setNextKeyView: [coder decodeObject]];
+            setDecodedNextKeyView(self, [coder decodeObject]);
             [coder decodeObject];
         }
 
