@@ -138,9 +138,11 @@ static void sharedWorkspaceInit(void) {
 }
 
 // The Finder's labels, at the index of their label number: no label, then gray, green, purple, blue, yellow, red and
-// orange (the names and colors of macOS 26.7.3, black-box observation).
+// orange. The order and the colors are those of macOS 26.7.3 (black-box observation); the names are Darling's own
+// wording.
 - (NSArray<NSString *> *) fileLabels {
-    return [NSArray arrayWithObjects: @"None", @"Gray", @"Green", @"Purple", @"Blue", @"Yellow", @"Red", @"Orange", nil];
+    return [NSArray arrayWithObjects: @"No label", @"Gray label", @"Green label", @"Purple label", @"Blue label",
+                                     @"Yellow label", @"Red label", @"Orange label", nil];
 }
 
 - (NSArray<NSColor *> *) fileLabelColors {

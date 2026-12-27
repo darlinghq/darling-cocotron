@@ -1,6 +1,8 @@
 // Copyright (C) 2026 Lubos Dolezel
 //
-// NSWorkspace reports the eight Finder labels, "None" first, each with its color (macOS 26.7.3 black-box observation).
+// NSWorkspace reports the eight Finder labels, first the one for no label, each with its color (the order and the
+// colors are a macOS 26.7.3 black-box observation). The names are Darling's own wording, so the test only checks
+// which color they name.
 // Prints PASS, or the failures with a non-zero status.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
@@ -15,8 +17,14 @@ int main(void) {
 
         CHECK([labels count] == 8, "eight labels");
         CHECK([colors count] == 8, "eight colors");
-        CHECK([[labels firstObject] isEqualToString: @"None"], "no label first");
-        CHECK([[labels lastObject] isEqualToString: @"Orange"], "orange last");
+        CHECK([[NSSet setWithArray: labels] count] == 8, "eight different names");
+        for (NSString *name in labels)
+            CHECK([name length] != 0, "a name for every label");
+        NSArray *words = [@"gray green purple blue yellow red orange" componentsSeparatedByString: @" "];
+        for (NSUInteger i = 0; i < [words count] && i + 1 < [labels count]; i++)
+            CHECK([[labels objectAtIndex: i + 1] rangeOfString: [words objectAtIndex: i]
+                                                       options: NSCaseInsensitiveSearch].location != NSNotFound,
+                  "names 1 to 7 are gray, green, purple, blue, yellow, red and orange");
         for (NSColor *color in colors)
             CHECK([color isKindOfClass: [NSColor class]] && [color alphaComponent] == 1.0, "an opaque color");
         NSColor *red = [colors objectAtIndex: 6];
