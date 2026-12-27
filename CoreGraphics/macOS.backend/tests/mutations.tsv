@@ -52,17 +52,20 @@ present-retry-armed	CGSMacOSPresent.c	    if (retry->armed)\n        return CGS_
 present-retry-exhausted	CGSMacOSPresent.c	        retry->done = 0;\n        return CGS_RETRY_EXHAUSTED;	        return CGS_RETRY_EXHAUSTED;
 present-retry-success-reset	CGSMacOSPresent.c	    retry->armed = 0;\n    retry->done = 0;\n    return was_armed;	    retry->armed = 0;\n    return was_armed;
 present-retry-fired	CGSMacOSPresent.c	    retry->armed = 0;\n}\n\nint cgs_retry_succeeded	}\n\nint cgs_retry_succeeded
+host-global-lock	CGSMacOSHost.c	        host->retain(request->backing.owner);\n        present_locked(win, request, out, &old_owner);	        host->retain(request->backing.owner);\n        pthread_mutex_lock(&host->table);\n        present_locked(win, request, out, &old_owner);\n        pthread_mutex_unlock(&host->table);
+host-global-lock	CGSMacOSHost.c	    return cgs_host_note(host, host->api.window_set(host->conn, win->handle, what, d, utf8, bytes));	    pthread_mutex_lock(&host->table);\n    int32_t st = cgs_host_note(host, host->api.window_set(host->conn, win->handle, what, d, utf8, bytes));\n    pthread_mutex_unlock(&host->table);\n    return st;
+host-destroy-waits	CGSMacOSHost.c	if (pthread_mutex_trylock(&win->lock) == 0) {	if (pthread_mutex_lock(&win->lock) == 0) {
+host-destroy-drops-owner	CGSMacOSHost.c	if (pthread_mutex_trylock(&win->lock) == 0) {\n        drop_backing(win);\n        pthread_mutex_unlock(&win->lock);\n    }	drop_backing(win);
+host-gone-silent	CGSMacOSHost.c	out->gone_silently = out->cls == CGS_STATUS_HANDLE;	out->gone_silently = 0;
+host-dead-owner-leak	CGSMacOSHost.c	        host->release(win->backing.owner);\n        memset(&win->backing, 0, sizeof win->backing);\n    }\n}	        memset(&win->backing, 0, sizeof win->backing);\n    }\n}
+host-limit-again	CGSMacOSHost.c	if (out->status == DH_E_LIMIT && plan.n_rects > 0)	if (0)
 host-loss-provider-gone	CGSMacOSHost.c	status == DH_E_DISCONNECTED || status == DH_E_PROVIDER_GONE;	status == DH_E_DISCONNECTED;
 host-connect-flags	CGSMacOSHost.c	host->api.connect(DH_API_VERSION, 0,	host->api.connect(DH_API_VERSION, DH_OFFSCREEN,
-host-load-present	CGSMacOSHost.c	        {"dh_present", offsetof(cgs_host_api, present)},\n	        {"dh_screen_info", offsetof(cgs_host_api, screen_info)},\n
-host-drain-stops	CGSMacOSHost.c	if (status != DH_OK || fn(&event, context))	if (status != DH_OK || 1)
-host-destroy-once	CGSMacOSHost.c	if (atomic_exchange(&win->dead, 1)) {	if (atomic_exchange(&win->dead, 0)) {
-host-set-lost	CGSMacOSHost.c	    if (cgs_host_lost(host))\n        return DH_E_DISCONNECTED;\n    return cgs_host_note(host, host->api.window_set	    return cgs_host_note(host, host->api.window_set
-host-create-lost	CGSMacOSHost.c	    if (cgs_host_lost(host)) {\n        *status = DH_E_DISCONNECTED;\n        return NULL;\n    }\n    uint32_t handle	    uint32_t handle
-host-destroy-call	CGSMacOSHost.c	    if (!cgs_host_lost(host))\n        cgs_host_note(host, host->api.window_destroy(host->conn, win->handle));\n	
-host-limit-again	CGSMacOSHost.c	if (out->status == DH_E_LIMIT && plan.n_rects > 0)	if (0)
 host-retain	CGSMacOSHost.c	        host->retain(request->backing.owner);\n	        (void) host->retain;\n
 host-release-old	CGSMacOSHost.c	    if (old_owner != NULL)\n        host->release(old_owner);	    (void) old_owner;
+host-set-lost	CGSMacOSHost.c	    if (cgs_host_lost(host))\n        return DH_E_DISCONNECTED;\n    return cgs_host_note(host, host->api.window_set	    return cgs_host_note(host, host->api.window_set
 host-present-lost	CGSMacOSHost.c	    } else if (cgs_host_lost(host)) {\n        out->cls = CGS_STATUS_LOST;	    } else if (0) {\n        out->cls = CGS_STATUS_LOST;
+host-load-present	CGSMacOSHost.c	        {"dh_present", offsetof(cgs_host_api, present)},\n	        {"dh_screen_info", offsetof(cgs_host_api, screen_info)},\n
+host-drain-stops	CGSMacOSHost.c	if (status != DH_OK || fn(&event, context))	if (status != DH_OK || 1)
 host-timeout-retry	CGSMacOSHost.c	out->retry_ms = cgs_retry_failed(&win->retry);	out->retry_ms = CGS_RETRY_NONE;
 host-success-cancel	CGSMacOSHost.c	        out->cancel_timer = cgs_retry_succeeded(&win->retry);\n    } else if	        out->cancel_timer = 0;\n    } else if
