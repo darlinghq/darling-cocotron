@@ -638,7 +638,7 @@ static BOOL contentsUnchanged(CALayer *layer, id value) {
     if (!isIOSurface(value))
         return YES;
     return [layer _textureContents] == value &&
-           IOSurfaceGetSeed((IOSurfaceRef) value) == [layer _textureSeed];
+           !CASurfaceChangedSince((IOSurfaceRef) value, [layer _textureSeed]);
 }
 
 // A layer that shows an IOSurface uses it, as the window server does on macOS, where
