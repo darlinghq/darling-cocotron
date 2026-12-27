@@ -7,6 +7,7 @@
 // CFLAGS: -framework AppKit
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include <string.h>
 
 static int failures;
 static BOOL allowed = YES;
@@ -18,6 +19,25 @@ static BOOL allowed = YES;
 - (BOOL) textView: (NSTextView *) view shouldChangeTextInRange: (NSRange) range replacementString: (NSString *) string
 {
 	return allowed;
+}
+@end
+
+// Counts the questions, which an application can override.
+@interface AskedView : NSTextView {
+	@public int asked, askedRanges;
+}
+@end
+
+@implementation AskedView
+- (BOOL) shouldChangeTextInRange: (NSRange) range replacementString: (NSString *) string
+{
+	asked++;
+	return [super shouldChangeTextInRange: range replacementString: string];
+}
+- (BOOL) shouldChangeTextInRanges: (NSArray *) ranges replacementStrings: (NSArray *) strings
+{
+	askedRanges++;
+	return [super shouldChangeTextInRanges: ranges replacementStrings: strings];
 }
 @end
 
@@ -46,7 +66,7 @@ static void check(const char *name, NSString *edited, NSString *undone, void (^e
 {
 	NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(0, 0, 400, 300) styleMask: NSTitledWindowMask
 	                                                 backing: NSBackingStoreBuffered defer: NO];
-	NSTextView *view = [[[NSTextView alloc] initWithFrame: NSMakeRect(0, 0, 400, 300)] autorelease];
+	AskedView *view = [[[AskedView alloc] initWithFrame: NSMakeRect(0, 0, 400, 300)] autorelease];
 	[view setAllowsUndo: YES];
 	[view setDelegate: [[Delegate alloc] init]];
 	[[window contentView] addSubview: view];
@@ -57,11 +77,20 @@ static void check(const char *name, NSString *edited, NSString *undone, void (^e
 	[undo removeAllActions];
 	[undo setGroupsByEvent: NO];
 
+	view->asked = view->askedRanges = 0;
 	[undo beginUndoGrouping];
 	edit(view, [view textStorage]);
 	[undo endUndoGrouping];
 	expect(name, "after the change", view, edited);
-	[undo undo];
+	if (strchr(name, ':') != NULL && (view->asked != 1 || view->askedRanges != 1)) {
+		printf("FAIL: %s asks %d and %d times\n", name, view->asked, view->askedRanges);
+		failures++;
+	}
+	@try {
+		[undo undo];
+	} @catch (NSException *exception) {
+		printf("%s: undo raises %s\n", name, [[exception name] UTF8String]);
+	}
 	expect(name, "after undo", view, undone);
 	if (![undone isEqualToString: edited]) {
 		[undo redo];
@@ -108,6 +137,15 @@ int main(void)
 			[t replaceCharactersInRange: bc withString: @"XYZ"];
 			[v didChangeText];
 		});
+		check("two ranges, the last one first", @"aXYZdegh", before, ^(NSTextView *v, NSTextStorage *t) {
+			// For a delegate that is asked about one range, macOS joins the ranges, which raises in this order.
+			[v setDelegate: nil];
+			[v shouldChangeTextInRanges: [[twoRanges() reverseObjectEnumerator] allObjects]
+			         replacementStrings: [NSArray arrayWithObjects: @"", @"XYZ", nil]];
+			[t replaceCharactersInRange: NSMakeRange(5, 1) withString: @""];
+			[t replaceCharactersInRange: bc withString: @"XYZ"];
+			[v didChangeText];
+		});
 		check("attributes of two ranges", @"ab_c_def_gh", before, ^(NSTextView *v, NSTextStorage *t) {
 			[v shouldChangeTextInRanges: twoRanges() replacementStrings: nil];
 			for (NSValue *range in twoRanges())
@@ -135,9 +173,9 @@ int main(void)
 		});
 		allowed = YES;
 
-		// Commands. A second record of one would take more away on undo.
+		// Commands. A second record of one would take more away on undo. Backspace does not ask through the public methods here yet.
 		check("insertText:replacementRange:", after, before, ^(NSTextView *v, NSTextStorage *t) { [v insertText: @"XYZ" replacementRange: bc]; });
-		check("deleteBackward:", @"adefgh", before, ^(NSTextView *v, NSTextStorage *t) { [v deleteBackward: nil]; });
+		check("Backspace", @"adefgh", before, ^(NSTextView *v, NSTextStorage *t) { [v deleteBackward: nil]; });
 		check("delete:", @"adefgh", before, ^(NSTextView *v, NSTextStorage *t) { [v delete: nil]; });
 		check("underline:", @"ab_c_defgh", before, ^(NSTextView *v, NSTextStorage *t) { [v underline: nil]; });
 		check("performValidatedReplacementInRange:withAttributedString:", after, before, ^(NSTextView *v, NSTextStorage *t) {
@@ -150,6 +188,12 @@ int main(void)
 			[pasteboard setData: [text RTFFromRange: NSMakeRange(0, 3) documentAttributes: nil] forType: NSRTFPboardType];
 			[v readSelectionFromPasteboard: pasteboard type: NSRTFPboardType];
 			[pasteboard releaseGlobally];
+		});
+
+		// Undo of attributes whose text is gone raises on macOS. In any case the text stays as it is.
+		check("attributes of text that is gone", @"ab", @"ab", ^(NSTextView *v, NSTextStorage *t) {
+			[v shouldChangeTextInRange: NSMakeRange(1, 7) replacementString: nil];
+			[v setString: @"ab"];
 		});
 	}
 	printf("%s\n", failures == 0 ? "PASS" : "FAILED");

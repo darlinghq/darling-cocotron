@@ -136,7 +136,6 @@ NSString *const NSTouchBarItemIdentifierTextFormat =
 - (void) _continuousSpellCheckWithInvalidatedRange: (NSRange) range;
 - (void) _continuousSpellCheck;
 - (void) _registerAttributesUndoForRange: (NSRange) range;
-- (BOOL) _askToChangeTextInRanges: (NSArray *) ranges replacementStrings: (NSArray *) strings;
 - (BOOL) _commandShouldChangeTextInRange: (NSRange) range replacementString: (NSString *) string;
 - (BOOL) _commandShouldChangeTextInRanges: (NSArray *) ranges replacementStrings: (NSArray *) strings;
 - (void) _changeAlignment: (NSTextAlignment) alignment range: (NSRange) range;
@@ -1139,7 +1138,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 - (BOOL) shouldChangeTextInRange: (NSRange) changeInRange
                replacementString: (NSString *) replacementString
 {
-    return [self _askToChangeTextInRanges: [NSArray arrayWithObject: [NSValue valueWithRange: changeInRange]]
+    return [self shouldChangeTextInRanges: [NSArray arrayWithObject: [NSValue valueWithRange: changeInRange]]
                        replacementStrings: replacementString != nil ? [NSArray arrayWithObject: replacementString] : nil];
 }
 
@@ -1166,16 +1165,10 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
     return [NSArray arrayWithObject: [NSValue valueWithRange: range]];
 }
 
-- (BOOL) shouldChangeTextInRanges: (NSArray *) affectedRanges
-               replacementStrings: (NSArray *) replacementStrings
-{
-    return [self _askToChangeTextInRanges: affectedRanges replacementStrings: replacementStrings];
-}
-
 // An application asks before it changes the text storage, and this is where the change gets its undo: the ranges are recorded as they
 // are now, to be put back in place of the replacement strings, or their attributes without strings (observed on macOS 26).
 // Test: tests/appkit-textview-should-change-undo.m
-- (BOOL) _askToChangeTextInRanges: (NSArray *) ranges replacementStrings: (NSArray *) strings {
+- (BOOL) shouldChangeTextInRanges: (NSArray *) ranges replacementStrings: (NSArray *) strings {
     BOOL records = !NS_EXTRA(NSTextView, self)->_commandRecordsUndo;
     NS_EXTRA(NSTextView, self)->_commandRecordsUndo = NO;
     if (![self isEditable] || ![self _delegateChangeTextInRanges: ranges replacementStrings: strings])
@@ -1184,8 +1177,9 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
         return YES;
 
     NSUInteger length = [[self textStorage] length];
-    // How far the replacements before a range move it.
-    NSInteger shift = 0;
+    // Undo goes from the last range to the first, so a range is where the replacements recorded before it have moved it.
+    NSInteger total = 0;
+    NSUInteger highest = 0;
     for (NSUInteger i = 0; i < [ranges count]; i++) {
         NSRange range = [[ranges objectAtIndex: i] rangeValue];
         if (range.location > length || range.length > length - range.location)
@@ -1195,6 +1189,17 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
             continue;
         }
         NSUInteger newLength = [[strings objectAtIndex: i] length];
+        NSInteger shift = total;
+        if (range.location < highest) {
+            // Not in ascending order: only the replacements below the range move it.
+            shift = 0;
+            for (NSUInteger j = 0; j < i; j++) {
+                NSRange before = [[ranges objectAtIndex: j] rangeValue];
+                if (before.location < range.location)
+                    shift += (NSInteger) [[strings objectAtIndex: j] length] - (NSInteger) before.length;
+            }
+        }
+        highest = MAX(highest, range.location);
         NSRange moved = NSMakeRange(range.location + shift, range.length);
         [self breakUndoCoalescing];
         NSUndoReplaceCharacters *replace = [[[NSUndoReplaceCharacters alloc]
@@ -1204,24 +1209,31 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
                      replacementRange: NSMakeRange(moved.location, newLength)] autorelease];
         [replace setAffectedRange: moved];
         [[[self undoManager] prepareWithInvocationTarget: replace] undoRedo: [self textStorage]];
-        shift += (NSInteger) newLength - (NSInteger) range.length;
+        total += (NSInteger) newLength - (NSInteger) range.length;
     }
     return YES;
 }
 
 // For commands that record their undo themselves. They ask through the public methods, which applications override.
 - (BOOL) _commandShouldChangeTextInRange: (NSRange) range replacementString: (NSString *) string {
+    // An override can run another command before it calls super.
+    BOOL outer = NS_EXTRA(NSTextView, self)->_commandRecordsUndo;
     NS_EXTRA(NSTextView, self)->_commandRecordsUndo = YES;
-    BOOL result = [self shouldChangeTextInRange: range replacementString: string];
-    NS_EXTRA(NSTextView, self)->_commandRecordsUndo = NO;
-    return result;
+    @try {
+        return [self shouldChangeTextInRange: range replacementString: string];
+    } @finally {
+        NS_EXTRA(NSTextView, self)->_commandRecordsUndo = outer;
+    }
 }
 
 - (BOOL) _commandShouldChangeTextInRanges: (NSArray *) ranges replacementStrings: (NSArray *) strings {
+    BOOL outer = NS_EXTRA(NSTextView, self)->_commandRecordsUndo;
     NS_EXTRA(NSTextView, self)->_commandRecordsUndo = YES;
-    BOOL result = [self shouldChangeTextInRanges: ranges replacementStrings: strings];
-    NS_EXTRA(NSTextView, self)->_commandRecordsUndo = NO;
-    return result;
+    @try {
+        return [self shouldChangeTextInRanges: ranges replacementStrings: strings];
+    } @finally {
+        NS_EXTRA(NSTextView, self)->_commandRecordsUndo = outer;
+    }
 }
 
 - (void) didChangeText {
@@ -1463,7 +1475,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 // NSText's version replaces the text as an application does, without undo.
 - (void) delete: sender {
     NSRange range = [self selectedRange];
-    if (![self isEditable] || range.length == 0 || ![self _delegateChangeTextInRange: range replacementString: @""])
+    if (![self isEditable] || range.length == 0 || ![self _commandShouldChangeTextInRange: range replacementString: @""])
         return;
 
     [self _replaceCharactersInRange: range withString: @""];

@@ -26,7 +26,10 @@
 }
 
 - (void) setAttributesInTextStorage: (NSTextStorage *) textStorage {
-    [textStorage setAttributes: _attributes range: _range];
+    // The text can have become shorter since.
+    NSRange range = NSIntersectionRange(_range, NSMakeRange(0, [textStorage length]));
+    if (range.length > 0)
+        [textStorage setAttributes: _attributes range: range];
 }
 
 @end
