@@ -279,6 +279,10 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
                     format: @"-[%@ %@]: %@ cannot become child view controller %ld",
                             [self class], NSStringFromSelector(_cmd), child,
                             (long) index];
+    // QUIRK: a controller that is a child already keeps its place, whatever the index. Not documented. Evidence:
+    // black-box observation on macOS 26.7.3 (tier 2). Test: tests/appkit-viewcontroller-add-existing-child.m
+    if ([child parentViewController] == self)
+        return;
 
     [child retain];
     if ([child parentViewController] != nil)
