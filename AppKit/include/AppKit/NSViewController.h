@@ -40,6 +40,7 @@ typedef NS_OPTIONS(NSUInteger, NSViewControllerTransitionOptions) {
         id _autounbinder;
         BOOL _appeared; // between -viewWillAppear and -viewWillDisappear
         NSArray *_segueTemplates;
+        NSUInteger _shownCount; // transitions to the controller
     NS_EXTRA_IVARS_END(NSViewController)
 }
 
@@ -59,6 +60,14 @@ typedef NS_OPTIONS(NSUInteger, NSViewControllerTransitionOptions) {
                            atIndex: (NSInteger) index;
 - (void) removeChildViewControllerAtIndex: (NSInteger) index;
 - (void) removeFromParentViewController;
+#if __BLOCKS__
+// Puts the view of one child in the place of another's. A crossfade or slide is not drawn: the new view shows at once,
+// and the old one is removed and the handler called when the current animation context's duration is over.
+- (void) transitionFromViewController: (NSViewController *) fromViewController
+                     toViewController: (NSViewController *) toViewController
+                              options: (NSViewControllerTransitionOptions) options
+                    completionHandler: (void (^_Nullable)(void)) completion API_AVAILABLE(macos(10.10));
+#endif
 
 @property(nullable, readonly, strong) NSStoryboard *storyboard;
 // Stored for the controller's presenter; NSZeroSize until set.
