@@ -19,6 +19,7 @@
 
 #import <AppKit/AppKitExport.h>
 #import <AppKit/AppKitIvarLayout.h>
+#import <Foundation/NSArray.h>
 #import <Foundation/NSObject.h>
 #import <Foundation/NSString.h>
 
