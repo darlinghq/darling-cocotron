@@ -19,7 +19,23 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSGlassEffectView.h>
 #import <AppKit/NSColor.h>
+#import <AppKit/NSLayoutAnchor.h>
+#import <AppKit/NSLayoutConstraint.h>
 #import <AppKit/NSPrivateConstants.h>
+
+// Puts the content view of a glass view into it. The content fills the glass from the next layout on, and the glass
+// is at least as large as its content asks for. Like macOS, this leaves the content view with
+// translatesAutoresizingMaskIntoConstraints off, also after it is taken out again.
+static void embedContentView(NSView *glass, NSView *content) {
+    [content setTranslatesAutoresizingMaskIntoConstraints: NO];
+    [glass addSubview: content];
+    [NSLayoutConstraint activateConstraints: @[
+        [[content leadingAnchor] constraintEqualToAnchor: [glass leadingAnchor]],
+        [[content trailingAnchor] constraintEqualToAnchor: [glass trailingAnchor]],
+        [[content topAnchor] constraintEqualToAnchor: [glass topAnchor]],
+        [[content bottomAnchor] constraintEqualToAnchor: [glass bottomAnchor]],
+    ]];
+}
 
 @implementation NSGlassEffectView
 
@@ -47,7 +63,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [_glassContentView release];
     _glassContentView = [view retain];
     if (_glassContentView != nil)
-        [self addSubview: _glassContentView];
+        embedContentView(self, _glassContentView);
 }
 
 - (NSColor *) tintColor
@@ -86,7 +102,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [_containerContentView release];
     _containerContentView = [view retain];
     if (_containerContentView != nil)
-        [self addSubview: _containerContentView];
+        embedContentView(self, _containerContentView);
 }
 
 - (void) dealloc
