@@ -1,16 +1,21 @@
 // Copyright (C) 2026 Lubos Dolezel
 // CFLAGS: -mmacosx-version-min=10.15 -framework Foundation -framework AppKit -framework Carbon
 //
-// The table is the result of public-API black-box observation on macOS 26.7.3, x86_64, with
-// the US layout. The test runs it before connecting to a display, when CoreGraphics uses its US
-// fallback. Each event's own strings and flags contradict the requested translation.
+// What a key gives depends on the keyboard layout, which in a Darling guest is that of the X11 or Wayland server.
+// Fixed values are checked only where they do not: function keys, arrows, Home, Delete, Return, Tab, Escape, forward
+// delete, keypad Enter, unknown key codes, the exceptions, and Control with a Latin letter. Everything else is
+// compared with UCKeyTranslate and kUCKeyTranslateNoDeadKeysMask on the layout that
+// TISCopyCurrentKeyboardLayoutInputSource gives. With Command held macOS applies Shift or not depending on the
+// layout (black-box observation on macOS 26.7.3 over its 251 layouts), so that is the layout's business too.
+// Each event's own strings and flags contradict the requested translation.
 //
-// The last check needs real keyboard input on the US International-PC layout. After READY, type the
-// dead acute key, wait at least 0.2 seconds, then type E. The program queries the dead key between
-// events and checks that the real sequence still produces e acute.
+// With the argument "type" the last check needs real keyboard input on a layout with a dead acute on the quote key,
+// such as US International. After READY, type it, wait at least 0.2 seconds, then type E. The program queries the dead
+// key between the events and checks that the real sequence still produces e acute.
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
 #include <stdio.h>
+#include <string.h>
 
 static int gFailures;
 static NSString *gTyped;
@@ -24,12 +29,19 @@ static NSString *gTyped;
     } \
 } while (0)
 
+enum Expect {
+    FromLayout,    // what UCKeyTranslate gives for the current layout
+    AnyLayout,         // the value in the table, on any layout
+    Empty,         // a key code no layout has
+    ControlLetter  // Control with a key that types a Latin letter gives its control code
+};
+
 typedef struct {
     const char *name;
     NSEventType type;
     unsigned short key;
     NSEventModifierFlags modifiers;
-    BOOL hasCharacter;
+    enum Expect expect;
     unichar character;
 } ObservedCase;
 
@@ -37,44 +49,44 @@ typedef struct {
 // Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2).
 // Test: testObservedResults.
 static const ObservedCase gObserved[] = {
-    { "07 Control+A", NSEventTypeKeyDown, kVK_ANSI_A, NSEventModifierFlagControl, YES, 0x0001 },
-    { "08 Control+[", NSEventTypeKeyDown, kVK_ANSI_LeftBracket, NSEventModifierFlagControl, YES, 0x001b },
-    { "09 Control+backslash", NSEventTypeKeyDown, kVK_ANSI_Backslash, NSEventModifierFlagControl, YES, 0x001c },
-    { "10 Control+]", NSEventTypeKeyDown, kVK_ANSI_RightBracket, NSEventModifierFlagControl, YES, 0x001d },
-    { "11 Control+Space", NSEventTypeKeyDown, kVK_Space, NSEventModifierFlagControl, YES, 0x0020 },
-    { "12 Control+6", NSEventTypeKeyDown, kVK_ANSI_6, NSEventModifierFlagControl, YES, '6' },
-    { "13 Command+A", NSEventTypeKeyDown, kVK_ANSI_A, NSEventModifierFlagCommand, YES, 'a' },
-    { "14 Command+Shift+A", NSEventTypeKeyDown, kVK_ANSI_A, NSEventModifierFlagCommand | NSEventModifierFlagShift, YES, 'a' },
-    { "15 Command+Option+E", NSEventTypeKeyDown, kVK_ANSI_E, NSEventModifierFlagCommand | NSEventModifierFlagOption, YES, 0x00b4 },
-    { "16 Caps Lock+1", NSEventTypeKeyDown, kVK_ANSI_1, NSEventModifierFlagCapsLock, YES, '1' },
-    { "17 Caps Lock+2", NSEventTypeKeyDown, kVK_ANSI_2, NSEventModifierFlagCapsLock, YES, '2' },
-    { "18 Option+E dead key", NSEventTypeKeyDown, kVK_ANSI_E, NSEventModifierFlagOption, YES, 0x00b4 },
-    { "19 Option+U dead key", NSEventTypeKeyDown, kVK_ANSI_U, NSEventModifierFlagOption, YES, 0x00a8 },
-    { "20 A after dead-key queries", NSEventTypeKeyDown, kVK_ANSI_A, 0, YES, 'a' },
-    { "21 Function+A", NSEventTypeKeyDown, kVK_ANSI_A, NSEventModifierFlagFunction, YES, 'a' },
-    { "22 Help+A", NSEventTypeKeyDown, kVK_ANSI_A, NSEventModifierFlagHelp, YES, 'a' },
-    { "23 Function+F1", NSEventTypeKeyDown, kVK_F1, NSEventModifierFlagFunction, YES, 0x0010 },
-    { "24 Function+Left", NSEventTypeKeyDown, kVK_LeftArrow, NSEventModifierFlagFunction, YES, 0x001c },
-    { "25 unknown key 127", NSEventTypeKeyDown, 127, 0, NO, 0 },
-    { "26 unknown key 128", NSEventTypeKeyDown, 128, 0, NO, 0 },
-    { "27 unknown key 65535", NSEventTypeKeyDown, 65535, 0, NO, 0 },
-    { "28 key-up A shift", NSEventTypeKeyUp, kVK_ANSI_A, NSEventModifierFlagShift, YES, 'A' },
-    { "29 Return", NSEventTypeKeyDown, kVK_Return, 0, YES, 0x000d },
-    { "30 Delete", NSEventTypeKeyDown, kVK_Delete, 0, YES, 0x0008 },
-    { "31 Shift+Tab", NSEventTypeKeyDown, kVK_Tab, NSEventModifierFlagShift, YES, 0x0009 },
-    { "32 Escape", NSEventTypeKeyDown, kVK_Escape, 0, YES, 0x001b },
-    { "33 F1", NSEventTypeKeyDown, kVK_F1, 0, YES, 0x0010 },
-    { "34 Up", NSEventTypeKeyDown, kVK_UpArrow, 0, YES, 0x001e },
-    { "35 Keypad Enter", NSEventTypeKeyDown, kVK_ANSI_KeypadEnter, 0, YES, 0x0003 },
-    { "36 Control+Shift+A", NSEventTypeKeyDown, kVK_ANSI_A, NSEventModifierFlagControl | NSEventModifierFlagShift, YES, 0x0001 },
-    { "37 Caps+Shift+A", NSEventTypeKeyDown, kVK_ANSI_A, NSEventModifierFlagCapsLock | NSEventModifierFlagShift, YES, 'A' },
-    { "38 Command+Caps+A", NSEventTypeKeyDown, kVK_ANSI_A, NSEventModifierFlagCommand | NSEventModifierFlagCapsLock, YES, 'a' },
-    { "39 Control+1", NSEventTypeKeyDown, kVK_ANSI_1, NSEventModifierFlagControl, YES, '1' },
-    { "40 Command+Shift+1", NSEventTypeKeyDown, kVK_ANSI_1, NSEventModifierFlagCommand | NSEventModifierFlagShift, YES, '1' },
-    { "41 Option+A", NSEventTypeKeyDown, kVK_ANSI_A, NSEventModifierFlagOption, YES, 0x00e5 },
-    { "42 Home", NSEventTypeKeyDown, kVK_Home, 0, YES, 0x0001 },
-    { "43 Forward delete", NSEventTypeKeyDown, kVK_ForwardDelete, 0, YES, 0x007f },
-    { "44 Control+Option+A", NSEventTypeKeyDown, kVK_ANSI_A, NSEventModifierFlagControl | NSEventModifierFlagOption, YES, 0x0001 }
+    { "07 Control+A", NSEventTypeKeyDown, kVK_ANSI_A, NSEventModifierFlagControl, ControlLetter, 0 },
+    { "08 Control+[", NSEventTypeKeyDown, kVK_ANSI_LeftBracket, NSEventModifierFlagControl, FromLayout, 0 },
+    { "09 Control+backslash", NSEventTypeKeyDown, kVK_ANSI_Backslash, NSEventModifierFlagControl, FromLayout, 0 },
+    { "10 Control+]", NSEventTypeKeyDown, kVK_ANSI_RightBracket, NSEventModifierFlagControl, FromLayout, 0 },
+    { "11 Control+Space", NSEventTypeKeyDown, kVK_Space, NSEventModifierFlagControl, FromLayout, 0 },
+    { "12 Control+6", NSEventTypeKeyDown, kVK_ANSI_6, NSEventModifierFlagControl, FromLayout, 0 },
+    { "13 Command+A", NSEventTypeKeyDown, kVK_ANSI_A, NSEventModifierFlagCommand, FromLayout, 0 },
+    { "14 Command+Shift+A", NSEventTypeKeyDown, kVK_ANSI_A, NSEventModifierFlagCommand | NSEventModifierFlagShift, FromLayout, 0 },
+    { "15 Command+Option+E", NSEventTypeKeyDown, kVK_ANSI_E, NSEventModifierFlagCommand | NSEventModifierFlagOption, FromLayout, 0 },
+    { "16 Caps Lock+1", NSEventTypeKeyDown, kVK_ANSI_1, NSEventModifierFlagCapsLock, FromLayout, 0 },
+    { "17 Caps Lock+2", NSEventTypeKeyDown, kVK_ANSI_2, NSEventModifierFlagCapsLock, FromLayout, 0 },
+    { "18 Option+E dead key", NSEventTypeKeyDown, kVK_ANSI_E, NSEventModifierFlagOption, FromLayout, 0 },
+    { "19 Option+U dead key", NSEventTypeKeyDown, kVK_ANSI_U, NSEventModifierFlagOption, FromLayout, 0 },
+    { "20 A after dead-key queries", NSEventTypeKeyDown, kVK_ANSI_A, 0, FromLayout, 0 },
+    { "21 Function+A", NSEventTypeKeyDown, kVK_ANSI_A, NSEventModifierFlagFunction, FromLayout, 0 },
+    { "22 Help+A", NSEventTypeKeyDown, kVK_ANSI_A, NSEventModifierFlagHelp, FromLayout, 0 },
+    { "23 Function+F1", NSEventTypeKeyDown, kVK_F1, NSEventModifierFlagFunction, AnyLayout, 0x0010 },
+    { "24 Function+Left", NSEventTypeKeyDown, kVK_LeftArrow, NSEventModifierFlagFunction, AnyLayout, 0x001c },
+    { "25 unknown key 127", NSEventTypeKeyDown, 127, 0, Empty, 0 },
+    { "26 unknown key 128", NSEventTypeKeyDown, 128, 0, Empty, 0 },
+    { "27 unknown key 65535", NSEventTypeKeyDown, 65535, 0, Empty, 0 },
+    { "28 key-up A shift", NSEventTypeKeyUp, kVK_ANSI_A, NSEventModifierFlagShift, FromLayout, 0 },
+    { "29 Return", NSEventTypeKeyDown, kVK_Return, 0, AnyLayout, 0x000d },
+    { "30 Delete", NSEventTypeKeyDown, kVK_Delete, 0, AnyLayout, 0x0008 },
+    { "31 Shift+Tab", NSEventTypeKeyDown, kVK_Tab, NSEventModifierFlagShift, AnyLayout, 0x0009 },
+    { "32 Escape", NSEventTypeKeyDown, kVK_Escape, 0, AnyLayout, 0x001b },
+    { "33 F1", NSEventTypeKeyDown, kVK_F1, 0, AnyLayout, 0x0010 },
+    { "34 Up", NSEventTypeKeyDown, kVK_UpArrow, 0, AnyLayout, 0x001e },
+    { "35 Keypad Enter", NSEventTypeKeyDown, kVK_ANSI_KeypadEnter, 0, AnyLayout, 0x0003 },
+    { "36 Control+Shift+A", NSEventTypeKeyDown, kVK_ANSI_A, NSEventModifierFlagControl | NSEventModifierFlagShift, ControlLetter, 0 },
+    { "37 Caps+Shift+A", NSEventTypeKeyDown, kVK_ANSI_A, NSEventModifierFlagCapsLock | NSEventModifierFlagShift, FromLayout, 0 },
+    { "38 Command+Caps+A", NSEventTypeKeyDown, kVK_ANSI_A, NSEventModifierFlagCommand | NSEventModifierFlagCapsLock, FromLayout, 0 },
+    { "39 Control+1", NSEventTypeKeyDown, kVK_ANSI_1, NSEventModifierFlagControl, FromLayout, 0 },
+    { "40 Command+Shift+1", NSEventTypeKeyDown, kVK_ANSI_1, NSEventModifierFlagCommand | NSEventModifierFlagShift, FromLayout, 0 },
+    { "41 Option+A", NSEventTypeKeyDown, kVK_ANSI_A, NSEventModifierFlagOption, FromLayout, 0 },
+    { "42 Home", NSEventTypeKeyDown, kVK_Home, 0, AnyLayout, 0x0001 },
+    { "43 Forward delete", NSEventTypeKeyDown, kVK_ForwardDelete, 0, AnyLayout, 0x007f },
+    { "44 Control+Option+A", NSEventTypeKeyDown, kVK_ANSI_A, NSEventModifierFlagControl | NSEventModifierFlagOption, ControlLetter, 0 }
 };
 
 @interface ModifierTestView : NSView
@@ -162,15 +174,58 @@ static void testNonKeyEventTypesRaise(void) {
     }
 }
 
+// What the current layout has for the key, without dead keys.
+static NSString *layoutCharacters(unsigned short key, NSEventModifierFlags modifiers) {
+    TISInputSourceRef source = TISCopyCurrentKeyboardLayoutInputSource();
+    CFDataRef data = source != NULL ? TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) : NULL;
+    UniChar characters[8];
+    UniCharCount length = 0;
+    UInt32 deadKeyState = 0;
+    UInt32 carbon = 0;
+
+    if (modifiers & NSEventModifierFlagCommand)
+        carbon |= cmdKey;
+    if (modifiers & NSEventModifierFlagShift)
+        carbon |= shiftKey;
+    if (modifiers & NSEventModifierFlagCapsLock)
+        carbon |= alphaLock;
+    if (modifiers & NSEventModifierFlagOption)
+        carbon |= optionKey;
+    if (modifiers & NSEventModifierFlagControl)
+        carbon |= controlKey;
+
+    NSString *result = nil;
+    if (data != NULL && UCKeyTranslate((const UCKeyboardLayout *) CFDataGetBytePtr(data), key, kUCKeyActionDown,
+                                       (carbon >> 8) & 0xff, LMGetKbdType(), kUCKeyTranslateNoDeadKeysMask,
+                                       &deadKeyState, 8, &length, characters) == noErr)
+        result = [NSString stringWithCharacters: characters length: length];
+    if (source != NULL)
+        CFRelease(source);
+    return result;
+}
+
 static void testObservedResults(void) {
     size_t index;
     for (index = 0; index < sizeof(gObserved) / sizeof(gObserved[0]); index++) {
         const ObservedCase *observed = &gObserved[index];
         NSString *got = [keyEvent(observed->type, observed->key)
                 charactersByApplyingModifiers: observed->modifiers];
-        NSString *wanted = observed->hasCharacter ?
-                [NSString stringWithCharacters: &observed->character length: 1] : @"";
-        CHECK([got isEqualToString: wanted], "%s: got %s, want %s", observed->name,
+        NSString *wanted = @"";
+        if (observed->expect == AnyLayout) {
+            wanted = [NSString stringWithCharacters: &observed->character length: 1];
+        } else if (observed->expect == FromLayout) {
+            wanted = layoutCharacters(observed->key, observed->modifiers);
+        } else if (observed->expect == ControlLetter) {
+            NSString *plain = layoutCharacters(observed->key, 0);
+            unichar letter = [plain length] == 1 ? [plain characterAtIndex: 0] : 0;
+            if (letter < 'a' || letter > 'z') {
+                wanted = layoutCharacters(observed->key, observed->modifiers);
+            } else {
+                unichar code = letter & 0x1f;
+                wanted = [NSString stringWithCharacters: &code length: 1];
+            }
+        }
+        CHECK(wanted != nil && [got isEqualToString: wanted], "%s: got %s, want %s", observed->name,
               [hexString(got) UTF8String], [hexString(wanted) UTF8String]);
     }
 }
@@ -197,13 +252,14 @@ static void testDeadKeyStateIsUnchanged(void) {
           [hexString(gTyped) UTF8String], [hexString(wanted) UTF8String]);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
 
+    // Before asking for the layout: it is that of the display the application is connected to.
+    [NSApplication sharedApplication];
     testNonKeyEventTypesRaise();
     testObservedResults();
 
-    [NSApplication sharedApplication];
     [NSApp setActivationPolicy: NSApplicationActivationPolicyRegular];
     NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(100, 100, 400, 200)
                                                    styleMask: NSTitledWindowMask
@@ -215,7 +271,8 @@ int main(void) {
     [window makeFirstResponder: view];
     [NSApp finishLaunching];
     [NSApp activateIgnoringOtherApps: YES];
-    testDeadKeyStateIsUnchanged();
+    if (argc > 1 && strcmp(argv[1], "type") == 0)
+        testDeadKeyStateIsUnchanged();
 
     printf(gFailures == 0 ? "ALL PASSED\n" : "FAILED %d\n", gFailures);
     [gTyped release];
