@@ -23,7 +23,8 @@ static int32_t connect_status;
 static uint32_t connect_version, connect_flags;
 static dh_event queue[MAX_WIN][MAX_QUEUE];
 static int queued[MAX_WIN], next_handle = 1;
-static int destroyed[MAX_WIN], present_status[MAX_WIN];
+static int destroyed[MAX_WIN], blocked[MAX_WIN], entered[MAX_WIN], present_status[MAX_WIN];
+static uint64_t tick, present_returned;
 static int present_calls[MAX_WIN], last_n_rects[MAX_WIN], destroy_calls[MAX_WIN];
 
 void fake_reset(void) {
@@ -31,6 +32,8 @@ void fake_reset(void) {
     connect_status = 0;
     memset(queued, 0, sizeof queued);
     memset(destroyed, 0, sizeof destroyed);
+    memset(blocked, 0, sizeof blocked);
+    memset(entered, 0, sizeof entered);
     memset(present_status, 0, sizeof present_status);
     memset(present_calls, 0, sizeof present_calls);
     memset(last_n_rects, 0, sizeof last_n_rects);
@@ -39,6 +42,13 @@ void fake_reset(void) {
     pthread_mutex_unlock(&mu);
 }
 
+uint64_t fake_tick(void) {
+    pthread_mutex_lock(&mu);
+    uint64_t t = ++tick;
+    pthread_mutex_unlock(&mu);
+    return t;
+}
+uint64_t fake_present_returned(void) { return present_returned; }
 void fake_set_connect_status(int32_t status) { connect_status = status; }
 uint32_t fake_connect_version(void) { return connect_version; }
 uint32_t fake_connect_flags(void) { return connect_flags; }
@@ -50,6 +60,28 @@ int fake_destroy_calls(uint32_t win) { return destroy_calls[win]; }
 void fake_push_event(uint32_t ch, const dh_event *ev) {
     pthread_mutex_lock(&mu);
     queue[ch][queued[ch]++] = *ev;
+    pthread_mutex_unlock(&mu);
+}
+
+// dh_present on this window waits in the call until fake_unblock().
+void fake_block_present(uint32_t win) {
+    pthread_mutex_lock(&mu);
+    blocked[win] = 1;
+    entered[win] = 0;
+    pthread_mutex_unlock(&mu);
+}
+
+void fake_wait_entered(uint32_t win) {
+    pthread_mutex_lock(&mu);
+    while (!entered[win])
+        pthread_cond_wait(&cv, &mu);
+    pthread_mutex_unlock(&mu);
+}
+
+void fake_unblock(uint32_t win) {
+    pthread_mutex_lock(&mu);
+    blocked[win] = 0;
+    pthread_cond_broadcast(&cv);
     pthread_mutex_unlock(&mu);
 }
 
@@ -94,7 +126,12 @@ int32_t dh_present(uint32_t conn, uint32_t win, const dh_present_desc *pd, const
     pthread_mutex_lock(&mu);
     present_calls[win]++;
     last_n_rects[win] = (int) n_rects;
+    entered[win] = 1;
+    pthread_cond_broadcast(&cv);
+    while (blocked[win])
+        pthread_cond_wait(&cv, &mu);
     int32_t status = destroyed[win] ? DH_E_HANDLE : present_status[win];
+    present_returned = ++tick;
     pthread_mutex_unlock(&mu);
     return status;
 }
