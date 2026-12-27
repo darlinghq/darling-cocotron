@@ -4,7 +4,7 @@
 // Without a selection, or when the delegate refuses or the view is not editable, nothing changes. Passes on macOS 26. Needs a window
 // server.
 //
-// Build: clang -framework AppKit
+// CFLAGS: -framework AppKit
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 

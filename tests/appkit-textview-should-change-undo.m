@@ -4,7 +4,7 @@
 // and calling didChangeText. Asking records the undo. The text view's own commands, which ask in the same way, record it once.
 // Observed on macOS 26, where the test runs too. Needs a window server.
 //
-// Build: clang -framework AppKit
+// CFLAGS: -framework AppKit
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
