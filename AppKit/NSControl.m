@@ -55,6 +55,11 @@ const NSNotificationName NSControlWillBeginContinuousTrackingNotification =
 const NSNotificationName NSControlDidEndContinuousTrackingNotification =
         @"NSControlDidEndContinuousTrackingNotification";
 
+@interface NSControl (FieldEditor)
+- (NSCell *) _cellOfFieldEditor;
+- (void) _storeTextOfFieldEditor: (NSString *) text;
+@end
+
 @implementation NSControl
 
 // Controls resist growing taller than their content (observed on macOS 10.14.4 and 26.7.3).
@@ -690,6 +695,15 @@ static NSMutableDictionary *cellClassDictionary = nil;
     return NS_EXTRA(NSControl, self)->_currentEditor;
 }
 
+// The cell that the text of the field editor belongs to; NSMatrix can select another one meanwhile.
+- (NSCell *) _cellOfFieldEditor {
+    return [self selectedCell];
+}
+
+- (void) _storeTextOfFieldEditor: (NSString *) text {
+    [[self _cellOfFieldEditor] setStringValue: text];
+}
+
 - (void) validateEditing {
     if (NS_EXTRA(NSControl, self)->_currentEditor) {
         NSString *string = [NS_EXTRA(NSControl, self)->_currentEditor string];
@@ -703,7 +717,7 @@ static NSMutableDictionary *cellClassDictionary = nil;
             if ([formatter getObjectValue: &objectValue
                                 forString: string
                          errorDescription: &error] == YES) {
-                [[self selectedCell] setObjectValue: objectValue];
+                [[self _cellOfFieldEditor] setObjectValue: objectValue];
             }
         }
         if (acceptsString) {
@@ -713,12 +727,12 @@ static NSMutableDictionary *cellClassDictionary = nil;
                     NSAttributedString *text = [textview textStorage];
                     NSAttributedString *string = [[[NSAttributedString alloc]
                             initWithAttributedString: text] autorelease];
-                    [[self selectedCell] setAttributedStringValue: string];
+                    [[self _cellOfFieldEditor] setAttributedStringValue: string];
                 } else {
-                    [[self selectedCell] setStringValue: string];
+                    [[self _cellOfFieldEditor] setStringValue: string];
                 }
             } else {
-                [[self selectedCell] setStringValue: string];
+                [[self _cellOfFieldEditor] setStringValue: string];
             }
         }
     }
@@ -878,7 +892,7 @@ static NSMutableDictionary *cellClassDictionary = nil;
         return;
 
     // FIX, Add formatter logic here
-    [[self selectedCell] setStringValue: [[note object] string]];
+    [self _storeTextOfFieldEditor: [[note object] string]];
 
     [[NSNotificationCenter defaultCenter]
             postNotificationName: NSControlTextDidChangeNotification

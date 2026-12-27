@@ -29,6 +29,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSWindow.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import <objc/runtime.h>
+
+@interface NSControl (FieldEditor)
+- (NSCell *) _cellOfFieldEditor;
+- (void) _storeTextOfFieldEditor: (NSString *) text;
+@end
+
+@interface NSMatrix (Editing)
+- (BOOL) _finishEditing;
+- (BOOL) _takeFieldEditor;
+- (BOOL) _canSelectTextOfCell: (NSCell *) cell;
+- (void) _selectTextCell: (NSCell *) cell;
+@end
 
 @implementation NSMatrix
 
@@ -90,7 +103,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             _cellSize = CGSizeMake(cellWidth, cellHeight);
             _intercellSpacing = CGSizeMake(cellSpacingWidth, cellSpacingHeight);
 
-            _delegate = [coder decodeObject];
+            objc_storeWeak(&_delegate, [coder decodeObject]);
             NS_EXTRA(NSMatrix, self)->_target = [coder decodeObject];
             selectedCell = [coder decodeObject];
         } else {
@@ -187,11 +200,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) dealloc {
+    // A weak slot has to be unregistered before the memory holding it goes.
+    objc_storeWeak(&_delegate, nil);
     [_font release];
     [_backgroundColor release];
     [NS_EXTRA(NSMatrix, self)->_cellBackgroundColor release];
     [_cells release];
     [_protoCell release];
+    [NS_EXTRA(NSMatrix, self)->_editedCell release];
+    NS_EXTRA(NSMatrix, self)->_editedCell = nil;
+    [NS_EXTRA(NSMatrix, self)->_storedText release];
+    [NS_EXTRA(NSMatrix, self)->_storedCellText release];
     NS_EXTRA_FREE(NSMatrix, self);
     [super dealloc];
 }
@@ -298,8 +317,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return NS_EXTRA(NSMatrix, self)->_action;
 }
 
+// QUIRK: the delegate reads nil once it is deallocated. Evidence: black-box observation on macOS 26.7.3 (tier 2).
+// Test: tests/appkit-matrix-editing.m
 - delegate {
-    return _delegate;
+    return objc_loadWeak(&_delegate);
 }
 
 - (SEL) doubleAction {
@@ -501,9 +522,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) setDelegate: delegate {
-    if (_delegate == delegate)
-        return;
-
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
     struct {
         SEL selector;
@@ -517,15 +535,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                  {NULL, nil}};
     NSInteger i;
 
-    if (_delegate != nil)
+    // The raw value is only an identity here, never messaged: see -[NSTextField setDelegate:].
+    id oldDelegate = _delegate;
+    if (oldDelegate != nil)
         for (i = 0; notes[i].selector != NULL; i++)
-            [center removeObserver: _delegate name: notes[i].name object: self];
+            [center removeObserver: oldDelegate name: notes[i].name object: self];
 
-    _delegate = delegate;
+    objc_storeWeak(&_delegate, delegate);
 
     for (i = 0; notes[i].selector != NULL; i++)
-        if ([_delegate respondsToSelector: notes[i].selector])
-            [center addObserver: _delegate
+        if ([delegate respondsToSelector: notes[i].selector])
+            [center addObserver: delegate
                        selector: notes[i].selector
                            name: notes[i].name
                          object: self];
@@ -564,6 +584,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) renewRows: (NSInteger) rows columns: (NSInteger) columns {
+    // The cells get new contents.
+    [self abortEditing];
     while (_numberOfRows < rows)
         [self addRow];
     while (_numberOfRows > rows)
@@ -591,6 +613,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 {
     NSUInteger index = row * _numberOfColumns + column;
 
+    if (NS_EXTRA(NSMatrix, self)->_editedCell != nil && [_cells objectAtIndex: index] == NS_EXTRA(NSMatrix, self)->_editedCell) {
+        [NS_EXTRA(NSMatrix, self)->_editedCell release];
+        NS_EXTRA(NSMatrix, self)->_editedCell = [cell retain];
+        [cell setControlView: self];
+        NS_EXTRA(NSMatrix, self)->_editedTextChanged = NO;
+        [self _noteStoredText];
+    }
     [_cells replaceObjectAtIndex: index withObject: cell];
     [self setNeedsDisplayInRect: [self cellFrameAtRow: row column: column]];
 }
@@ -628,6 +657,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _numberOfRows++;
 }
 
+- (void) _abortEditingRemovedCell {
+    if (NS_EXTRA(NSControl, self)->_currentEditor != nil && [_cells indexOfObjectIdenticalTo: [self _cellOfFieldEditor]] == NSNotFound)
+        [self abortEditing];
+}
+
 - (void) removeRow: (NSInteger) row {
     NSInteger i;
 
@@ -636,6 +670,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     }
 
     _numberOfRows--;
+    [self _abortEditingRemovedCell];
 }
 
 - (void) addColumn {
@@ -673,6 +708,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         [_cells removeObjectAtIndex: row * _numberOfColumns + col];
 
     _numberOfColumns--;
+    [self _abortEditingRemovedCell];
 }
 
 - (void) setToolTip: (NSString *) tip forCell: (NSCell *) cell {
@@ -783,8 +819,24 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [self setNeedsDisplay: YES];
 }
 
+// QUIRK: selecting a cell with text that can be edited or selected starts editing it, also when the matrix did not have the focus.
+// What is being edited in the window is finished first; if its delegate refuses that, the selection stays. Evidence: black-box
+// observation on macOS 26.7.3 (tier 2). Test: tests/appkit-matrix-editing.m
+// A cell that cannot be edited also ends editing here; macOS goes on editing the old cell then if the new one is enabled.
 - (void) selectCell: (NSCell *) select {
+    // The delegate can release both in the messages about the end of editing.
+    [[self retain] autorelease];
+    [[select retain] autorelease];
+
+    BOOL known = select != nil && [_cells indexOfObjectIdenticalTo: select] != NSNotFound;
+    BOOL edits = [self _canSelectTextOfCell: select];
+    if (select != nil && !(edits ? [self _takeFieldEditor] : [self _finishEditing]))
+        return;
+    if (known && [_cells indexOfObjectIdenticalTo: select] == NSNotFound)
+        return; // the delegate removed it
     [self _selectCell: select deselectOthers: YES];
+    if (edits && [self _canSelectTextOfCell: select])
+        [self _selectTextCell: select];
 }
 
 - (BOOL) selectCellWithTag: (NSInteger) tag {
@@ -981,6 +1033,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
         [self setNeedsDisplayInRect: frame];
     }
+    if (NS_EXTRA(NSControl, self)->_currentEditor != nil && cell == [self _cellOfFieldEditor])
+        [self _showValueOfEditedCell];
 }
 
 - (void) updateCellInside: (NSCell *) cell {
@@ -1030,18 +1084,203 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                     row: (NSInteger) row
                  column: (NSInteger) column
 {
-    [self selectCell: cell];
+    [self _selectCell: cell deselectOthers: YES];
 
-    NSText *editor = [[self window] fieldEditor: YES forObject: self];
-    NS_EXTRA(NSControl, self)->_currentEditor = [[cell setUpFieldEditorAttributes: editor] retain];
+    NSText *editor = [[cell setUpFieldEditorAttributes: [[self window] fieldEditor: YES forObject: self]] retain];
+    [NS_EXTRA(NSControl, self)->_currentEditor release];
+    NS_EXTRA(NSControl, self)->_currentEditor = editor;
+    if (NS_EXTRA(NSMatrix, self)->_editedCell != cell) {
+        [NS_EXTRA(NSMatrix, self)->_editedCell release];
+        NS_EXTRA(NSMatrix, self)->_editedCell = [cell retain];
+    }
+    NS_EXTRA(NSMatrix, self)->_storesEditedText = NO; // an exception from a formatter can have left it set
+    [cell setControlView: self]; // it tells the matrix about new values
+    NS_EXTRA(NSMatrix, self)->_editedTextChanged = NO;
+    [self _noteStoredText];
+}
+
+- (NSCell *) _cellOfFieldEditor {
+    if (NS_EXTRA(NSControl, self)->_currentEditor != nil && NS_EXTRA(NSMatrix, self)->_editedCell != nil)
+        return NS_EXTRA(NSMatrix, self)->_editedCell;
+    return [super _cellOfFieldEditor];
+}
+
+// Remembers that the field editor and the cell agree now.
+- (void) _noteStoredText {
+    BOOL outer = NS_EXTRA(NSMatrix, self)->_storesEditedText;
+
+    NS_EXTRA(NSMatrix, self)->_storesEditedText = YES; // reading the cell must not store the text
+    [NS_EXTRA(NSMatrix, self)->_storedText release];
+    NS_EXTRA(NSMatrix, self)->_storedText = [[NS_EXTRA(NSControl, self)->_currentEditor string] copy];
+    [NS_EXTRA(NSMatrix, self)->_storedCellText release];
+    // Text that the formatter refuses is not in the cell; any value set then has to reach the editor.
+    NSCell *cell = [self _cellOfFieldEditor];
+    NS_EXTRA(NSMatrix, self)->_storedCellText = [cell hasValidObjectValue] ? [[cell stringValue] copy] : nil;
+    NS_EXTRA(NSMatrix, self)->_storesEditedText = outer;
+}
+
+- (void) _storeTextOfFieldEditor: (NSString *) text {
+    BOOL outer = NS_EXTRA(NSMatrix, self)->_storesEditedText;
+
+    NS_EXTRA(NSMatrix, self)->_storesEditedText = YES;
+    [super _storeTextOfFieldEditor: text];
+    NS_EXTRA(NSMatrix, self)->_storesEditedText = outer;
+    NS_EXTRA(NSMatrix, self)->_editedTextChanged = YES;
+    [self _noteStoredText];
+}
+
+// Reading or drawing a cell comes here, so it stores only what the cell does not have yet: the cell keeps an object value that nobody
+// edited, and a value that the program has just set. An editor that has another delegate no longer holds this matrix's text.
+- (void) validateEditing {
+    NSText *editor = NS_EXTRA(NSControl, self)->_currentEditor;
+
+    if (editor == nil || NS_EXTRA(NSMatrix, self)->_storesEditedText || [editor delegate] != (id) self)
+        return;
+    if ([[editor string] isEqualToString: NS_EXTRA(NSMatrix, self)->_storedText] && !(NS_EXTRA(NSMatrix, self)->_editedTextChanged && [editor isRichText]))
+        return;
+    NS_EXTRA(NSMatrix, self)->_storesEditedText = YES;
+    [super validateEditing];
+    NS_EXTRA(NSMatrix, self)->_storesEditedText = NO;
+    [self _noteStoredText];
+}
+
+// QUIRK: a value that the program sets on the edited cell appears in the field editor, and editing goes on with it. Evidence:
+// black-box observation on macOS 26.7.3 (tier 2). Test: tests/appkit-matrix-editing.m
+- (void) _showValueOfEditedCell {
+    NSText *editor = NS_EXTRA(NSControl, self)->_currentEditor;
+
+    if (NS_EXTRA(NSMatrix, self)->_storesEditedText || [editor delegate] != (id) self)
+        return;
+    NSCell *cell = [self _cellOfFieldEditor];
+    if (![cell hasValidObjectValue])
+        return;
+
+    NS_EXTRA(NSMatrix, self)->_storesEditedText = YES;
+    BOOL changed = ![[cell stringValue] isEqualToString: NS_EXTRA(NSMatrix, self)->_storedCellText];
+    if (changed) {
+        NSString *text = [[cell formatter] editingStringForObjectValue: [cell objectValue]];
+        [editor setString: text != nil ? text : [cell stringValue]];
+    }
+    NS_EXTRA(NSMatrix, self)->_storesEditedText = NO;
+    if (changed) {
+        NS_EXTRA(NSMatrix, self)->_editedTextChanged = NO;
+        [self _noteStoredText];
+    }
+}
+
+- (BOOL) abortEditing {
+    BOOL result = [super abortEditing];
+
+    if (NS_EXTRA(NSControl, self)->_currentEditor == nil) {
+        [NS_EXTRA(NSMatrix, self)->_editedCell release];
+        NS_EXTRA(NSMatrix, self)->_editedCell = nil;
+    }
+    return result;
+}
+
+// Ends editing the current cell, unless its delegate refuses.
+- (BOOL) _finishEditing {
+    NSWindow *window = [self window];
+
+    if (NS_EXTRA(NSControl, self)->_currentEditor != nil && [window firstResponder] == NS_EXTRA(NSControl, self)->_currentEditor && ![window makeFirstResponder: window])
+        return NO;
+    // Still there: the editor had lost the focus without an end, as when -[NSWindow endEditingFor:] was refused, or a delegate began
+    // to edit another cell when it heard of the end. What was typed is in the cell already.
+    if (NS_EXTRA(NSControl, self)->_currentEditor != nil)
+        [self abortEditing];
+    return YES;
+}
+
+// All controls of a window share the field editor, so another one that is being edited has to finish too.
+- (BOOL) _takeFieldEditor {
+    NSWindow *window = [self window];
+
+    if (![self _finishEditing])
+        return NO;
+    NSResponder *first = [window firstResponder];
+    if ([first isKindOfClass: [NSText class]] && [(NSText *) first isFieldEditor] && ![window makeFirstResponder: window])
+        return NO;
+
+    // A delegate can have begun to edit in a third control meanwhile.
+    NSText *editor = [window fieldEditor: NO forObject: self];
+    id owner = [editor delegate];
+    if ([owner isKindOfClass: [NSControl class]] && [(NSControl *) owner currentEditor] == editor)
+        [(NSControl *) owner abortEditing];
+    return YES;
+}
+
+- (BOOL) _canSelectTextOfCell: (NSCell *) cell {
+    return [self window] != nil && cell != nil && [_cells indexOfObjectIdenticalTo: cell] != NSNotFound && [cell isEnabled] &&
+           [cell isSelectable] && [cell type] == NSTextCellType;
+}
+
+// The next cell to edit after the index, or before it; nil if there is none
+- (NSCell *) _editableCellFrom: (NSInteger) index step: (NSInteger) step {
+    NSInteger count = [_cells count];
+
+    for (index += step; index >= 0 && index < count; index += step) {
+        NSCell *cell = [_cells objectAtIndex: index];
+        if ([cell isEditable] && [self _canSelectTextOfCell: cell])
+            return cell;
+    }
+    return nil;
+}
+
+// QUIRK: the text of the selected cell is selected. Without a selected cell it is that of the first enabled, editable cell; the key
+// cell does not matter. Evidence: black-box observation on macOS 26.7.3 (tier 2). Test: tests/appkit-matrix-editing.m
+- (void) selectText: sender {
+    NSCell *cell = [self selectedCell];
+
+    if (cell == nil)
+        cell = [self _editableCellFrom: -1 step: 1];
+    if ([self _canSelectTextOfCell: cell])
+        [self selectCell: cell];
+}
+
+// QUIRK: returns the matrix if there is no such cell, if the matrix is not in a window, or if the delegate refuses to end editing.
+// Returns nil for a cell whose text cannot be selected; editing ends then too. Evidence: black-box observation on macOS 26.7.3
+// (tier 2). Test: tests/appkit-matrix-editing.m
+- selectTextAtRow: (NSInteger) row column: (NSInteger) column {
+    NSCell *cell = [[[self cellAtRow: row column: column] retain] autorelease];
+
+    [[self retain] autorelease];
+    if (cell == nil || [self window] == nil)
+        return self;
+    if (![self _canSelectTextOfCell: cell])
+        return [self _finishEditing] ? nil : self;
+    if (![self _takeFieldEditor])
+        return self;
+    if (![self _canSelectTextOfCell: cell])
+        return nil;
+    [self _selectTextCell: cell];
+    return cell;
+}
+
+- (BOOL) textShouldBeginEditing: (NSText *) text {
+    id delegate = [self delegate];
+
+    if ([delegate respondsToSelector: @selector(control:textShouldBeginEditing:)] &&
+        ![delegate control: self textShouldBeginEditing: text]) {
+        NSBeep();
+        return NO;
+    }
+    return YES;
+}
+
+- (BOOL) textShouldEndEditing: (NSText *) text {
+    id delegate = [self delegate];
+
+    if ([delegate respondsToSelector: @selector(control:textShouldEndEditing:)] &&
+        ![delegate control: self textShouldEndEditing: text]) {
+        NSBeep();
+        return NO;
+    }
+    return YES;
 }
 
 - (void) _selectTextCell: (NSCell *) cell {
     NSInteger row, column;
     NSRect cellFrame;
-
-    if (![cell isEditable])
-        return;
 
     [self getRow: &row column: &column ofCell: cell];
     cellFrame = [self cellFrameAtRow: row column: column];
@@ -1107,7 +1346,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                              column: [self selectedColumn]];
 
             [self highlightCell: YES atRow: row column: column];
-            [self selectCell: cell];
+            [self _selectCell: cell deselectOthers: YES];
         }
         [self unlockFocus];
         [[self window] flushWindow];
@@ -1273,7 +1512,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                           ofView: self
                     untilMouseUp: YES]) {
             [cell setState: [cell nextState]];
-            [self selectCell: cell];
+            [self _selectCell: cell deselectOthers: YES];
         }
         result = YES;
     }
@@ -1287,12 +1526,18 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSInteger row, column;
     BOOL sendAction = NO;
 
+    [[self retain] autorelease];
+    // The text goes to the selected cell, so editing ends before the click selects another one.
+    if (![self _finishEditing])
+        return;
+
     // In list mode a click selects cells and does not start editing one, even if it is editable.
     if ([self mode] != NSListModeMatrix && [self getRow: &row column: &column forPoint: point]) {
         NSCell *cell = [self cellAtRow: row column: column];
 
         if ([cell isEditable]) {
-            if ([cell isEnabled])
+            [[cell retain] autorelease];
+            if ([self _canSelectTextOfCell: cell] && [self _takeFieldEditor] && [self _canSelectTextOfCell: cell])
                 [self _editTextCell: cell row: row column: column event: event];
             return;
         }
@@ -1477,7 +1722,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (BOOL) becomeFirstResponder {
-    [self _selectTextCell: [self keyCell]];
+    [self selectText: nil];
 
     return YES;
 }
@@ -1485,29 +1730,35 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) textDidEndEditing: (NSNotification *) note {
     int movement = [[[note userInfo] objectForKey: @"NSTextMovement"] intValue];
 
+    [[self retain] autorelease];
+
     [super textDidEndEditing: note];
 
     if (movement == NSReturnTextMovement ||
         [[self selectedCell] sendsActionOnEndEditing])
         [self sendAction];
 
-    if (movement == NSTabTextMovement) {
+    // QUIRK: Tab goes to the next editable cell, whether or not Tab traverses the cells. After the last one it goes to the next view,
+    // or without one to the first cell. Backtab does the reverse. Evidence: black-box observation on macOS 26.7.3 (tier 2).
+    // Test: tests/appkit-matrix-editing.m
+    if (movement == NSTabTextMovement || movement == NSBacktabTextMovement) {
+        BOOL forward = movement == NSTabTextMovement;
+        NSInteger step = forward ? 1 : -1;
+        NSCell *cell = [self _editableCellFrom: NS_EXTRA(NSMatrix, self)->_selectedIndex step: step];
 
-        NS_EXTRA(NSMatrix, self)->_keyCellIndex++;
-        if (NS_EXTRA(NSMatrix, self)->_keyCellIndex >= [_cells count]) {
-            NSView *next = [self nextValidKeyView];
+        if (cell == nil) {
+            NSView *next = forward ? [self nextValidKeyView] : [self previousValidKeyView];
 
-            NS_EXTRA(NSMatrix, self)->_keyCellIndex = 0;
-
-            if (next != nil) {
+            if (next != nil && next != self) {
                 [[self window] makeFirstResponder: next];
                 return;
             }
+            cell = [self _editableCellFrom: forward ? -1 : (NSInteger) [_cells count] step: step];
         }
-        if (NS_EXTRA(NSMatrix, self)->_keyCellIndex >= [_cells count])
-            NS_EXTRA(NSMatrix, self)->_keyCellIndex = -1;
-
-        [self _selectTextCell: [self keyCell]];
+        // The handler of the end of editing or of the action may be editing another cell by now.
+        [[cell retain] autorelease];
+        if (cell != nil && [self _finishEditing] && [self _canSelectTextOfCell: cell])
+            [self _selectTextCell: cell];
     }
 }
 

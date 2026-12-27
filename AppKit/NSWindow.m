@@ -3694,7 +3694,11 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
             [editor resignFirstResponder];
         }
         [editor setDelegate: nil];
+        // The control may no longer find the clip view that held the editor.
+        NSView *clipView = [[[editor superview] retain] autorelease];
         [editor removeFromSuperview];
+        if ([clipView isKindOfClass: [NSClipView class]])
+            [clipView removeFromSuperview];
         [editor setString: @""];
         if (NS_EXTRA(NSWindow, self)->_currentFieldEditor == editor) {
             NS_EXTRA(NSWindow, self)->_currentFieldEditor = nil;

@@ -184,7 +184,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) selectTextAtIndex: (NSInteger) index {
-    NSUnimplementedMethod();
+    [self selectTextAtRow: index column: 0];
 }
 
 - (void) drawCellAtIndex: (NSInteger) index {
