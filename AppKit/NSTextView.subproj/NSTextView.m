@@ -4535,11 +4535,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
                               fromView: nil];
     NSString *string =
             [[sender draggingPasteboard] stringForType: NSStringPboardType];
-    if (string == nil)
-        return NO;
-    CGFloat fraction = 0;
-    NSUInteger location = [self glyphIndexForPoint: point
-                    fractionOfDistanceThroughGlyph: &fraction];
+    NSUInteger location = [self _insertionIndexForPoint: point];
 
     if (location == NSNotFound || string == nil)
         return NO;
