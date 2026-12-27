@@ -103,9 +103,27 @@ NSString *const kCAAnimationRotateAutoReverse = @"autoReverse";
     [NS_EXTRA(CAAnimation, self)->_undefinedKeyValues setObject: value forKey: key];
 }
 
+// The copy has the same values, which are not copied themselves, also those of keys without a property.
+// It is made with -init, so what a subclass keeps in instance variables of its own is as -init leaves it
+// (observed on macOS 26.7.3). Test: tests/quartzcore-animation-copy.m
 - copyWithZone: (NSZone *) zone {
-    NSUnimplementedMethod();
-    return nil;
+    CAAnimation *copy = [[[self class] allocWithZone: zone] init];
+
+    [copy setDelegate: NS_EXTRA(CAAnimation, self)->_delegate];
+    [copy setRemovedOnCompletion: NS_EXTRA(CAAnimation, self)->_removedOnCompletion];
+    [copy setTimingFunction: NS_EXTRA(CAAnimation, self)->_timingFunction];
+    [copy setAutoreverses: NS_EXTRA(CAAnimation, self)->_autoreverses];
+    [copy setBeginTime: NS_EXTRA(CAAnimation, self)->_beginTime];
+    [copy setDuration: NS_EXTRA(CAAnimation, self)->_duration];
+    [copy setFillMode: NS_EXTRA(CAAnimation, self)->_fillMode];
+    [copy setRepeatCount: NS_EXTRA(CAAnimation, self)->_repeatCount];
+    [copy setRepeatDuration: NS_EXTRA(CAAnimation, self)->_repeatDuration];
+    [copy setSpeed: NS_EXTRA(CAAnimation, self)->_speed];
+    [copy setTimeOffset: NS_EXTRA(CAAnimation, self)->_timeOffset];
+    [copy setPreferredFrameRateRange: NS_EXTRA(CAAnimation, self)->_preferredFrameRateRange];
+    [NS_EXTRA(CAAnimation, copy)->_undefinedKeyValues release];
+    NS_EXTRA(CAAnimation, copy)->_undefinedKeyValues = [NS_EXTRA(CAAnimation, self)->_undefinedKeyValues mutableCopy];
+    return copy;
 }
 
 - delegate {

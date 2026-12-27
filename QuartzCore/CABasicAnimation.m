@@ -41,4 +41,13 @@
     NS_EXTRA(CABasicAnimation, self)->_byValue = value;
 }
 
+- copyWithZone: (NSZone *) zone {
+    CABasicAnimation *copy = [super copyWithZone: zone];
+
+    [copy setFromValue: [self fromValue]];
+    [copy setToValue: [self toValue]];
+    [copy setByValue: [self byValue]];
+    return copy;
+}
+
 @end
