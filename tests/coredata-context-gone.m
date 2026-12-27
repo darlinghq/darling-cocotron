@@ -10,7 +10,18 @@ static const char *where = "";
 #define CHECK(...) do { if (!(__VA_ARGS__)) { printf("FAIL %s line %d: %s\n", where, __LINE__, #__VA_ARGS__); fflush(stdout); failures++; } } while (0)
 
 static NSString *storeType;
+static BOOL noAction; // delete rule of the next models
 static int serial;
+
+@interface Item : NSManagedObject
+@end
+@implementation Item
+// reads while the object goes, also as part of its context's deallocation
+- (void)didTurnIntoFault {
+    [self valueForKey:[self.entity.name isEqual:@"Par"] ? @"kids" : @"owner"];
+    [self valueForKey:@"name"];
+}
+@end
 
 static NSAttributeDescription *named(void) {
     NSAttributeDescription *a = [NSAttributeDescription new];
@@ -32,6 +43,9 @@ static NSManagedObjectModel *model(void) {
     owner.destinationEntity = par;
     owner.optional = YES;
     owner.maxCount = 1;
+    if (noAction)
+        kids.deleteRule = owner.deleteRule = NSNoActionDeleteRule;
+    par.managedObjectClassName = kid.managedObjectClassName = @"Item";
     kids.inverseRelationship = owner;
     owner.inverseRelationship = kids;
     par.properties = @[ named(), kids ];
@@ -198,6 +212,21 @@ static void checkDropped(void) {
     CHECK(o.managedObjectContext == nil && [o valueForKey:@"name"] == nil && [o valueForKey:@"owner"] == nil);
     CHECK([o isFault] && ![o hasChanges] && ![o isDeleted] && ![o isInserted] && ![o isUpdated]);
 
+    where = "undo holds a saved deletion";
+    noAction = YES;
+    @autoreleasepool {
+        NSManagedObjectContext *c = context(store(), NSMainQueueConcurrencyType); // the only owner of its coordinator
+        gone = c;
+        c.undoManager = [NSUndoManager new];
+        NSManagedObject *kid = fetch(c, @"Kid", NO).firstObject;
+        CHECK([kid valueForKey:@"owner"] != nil);
+        [c deleteObject:kid];
+        CHECK([c save:NULL]);
+    }
+    spin();
+    CHECK(gone == nil);
+    noAction = NO;
+
     where = "rolled back insert";
     @autoreleasepool {
         NSManagedObjectContext *c = context(coordinator, NSMainQueueConcurrencyType);
@@ -252,6 +281,68 @@ static void checkOtherThread(void) {
     checkUnwritable(o);
 }
 
+// deleted or rolled back objects are not held by the context that lives on
+static void checkReleased(void) {
+    where = "released";
+    for (int rollback = 0; rollback < 2; rollback++) {
+        NSManagedObjectContext *c = context(store(), NSMainQueueConcurrencyType);
+        c.undoManager = nil;
+        NSManagedObject *o = nil;
+        __weak NSManagedObject *released = nil;
+        @autoreleasepool {
+            if (rollback) {
+                o = insert(c, @"Kid", @"new");
+                [c rollback];
+            } else {
+                o = fetch(c, @"Kid", NO).firstObject;
+                [c deleteObject:o];
+                CHECK([c save:NULL]);
+            }
+        }
+        spin();
+        @autoreleasepool {
+            released = o;
+            o = nil;
+        }
+        spin();
+        CHECK(released == nil);
+    }
+}
+
+// An object made without a context and taken by a second one is left alone when the first is deallocated. macOS
+// raises on the second insert, so only the first context is checked there.
+static void checkSecondContext(void) {
+    where = "second context";
+    for (int rollback = 0; rollback < 2; rollback++) {
+        NSPersistentStoreCoordinator *coordinator = store();
+        NSManagedObjectContext *second = context(coordinator, NSMainQueueConcurrencyType);
+        NSManagedObject *o = [[NSManagedObject alloc] initWithEntity:coordinator.managedObjectModel.entitiesByName[@"Kid"]
+                                      insertIntoManagedObjectContext:nil];
+        __weak NSManagedObjectContext *gone = nil;
+        BOOL taken = NO;
+        @autoreleasepool {
+            NSManagedObjectContext *first = context(coordinator, NSMainQueueConcurrencyType);
+            gone = first;
+            [first insertObject:o];
+            if (rollback)
+                [first rollback];
+            @try {
+                [second insertObject:o];
+                taken = YES;
+            } @catch (NSException *exception) {
+            }
+        }
+        spin();
+        CHECK(gone == nil);
+        if (!taken)
+            continue;
+        CHECK(o.managedObjectContext == second);
+        [o setValue:@"second" forKey:@"name"];
+        CHECK([second save:NULL]);
+        CHECK(o.managedObjectContext == second && [[o valueForKey:@"name"] isEqual:@"second"]);
+    }
+}
+
 // a temporary context that fetched can still be read from until the pool drains
 static void checkTemporaryContext(void) {
     where = "temporary context";
@@ -274,6 +365,8 @@ int main(void) {
                 checkDropped();
                 checkChild();
                 checkOtherThread();
+                checkReleased();
+                checkSecondContext();
                 checkTemporaryContext();
             } @catch (NSException *exception) {
                 printf("FAIL %s: %s\n", where, exception.name.UTF8String);
