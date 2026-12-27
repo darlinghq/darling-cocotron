@@ -94,7 +94,7 @@ static NSSplitView *verticalSplitView(NSView *view) {
 - (NSArray *) _defaultToolbarItems;
 - (NSToolbarItem *) _itemForItemIdentifier: (NSToolbarItemIdentifier) identifier
                  willBeInsertedIntoToolbar: (BOOL) toolbar;
-- (void) _setItemsWithIdentifiersFromArray: (NSArray *) identifiers;
+- (void) setItemIdentifiers: (NSArray *) identifiers;
 - (NSArray *) itemIdentifiers;
 @end
 
@@ -675,7 +675,7 @@ static NSSplitView *verticalSplitView(NSView *view) {
             id droppedObject = [NSUnarchiver unarchiveObjectWithData: data];
 
             if ([droppedObject isKindOfClass: [NSArray class]]) {
-                [_toolbar _setItemsWithIdentifiersFromArray: droppedObject];
+                [_toolbar setItemIdentifiers: droppedObject];
             } else {
                 NSPoint location = [self convertPoint: [sender draggingLocation]
                                              fromView: nil];
@@ -720,7 +720,7 @@ static NSSplitView *verticalSplitView(NSView *view) {
         [image setCachedSeparately: YES];
         [image lockFocus];
         [item drawInRect: [self bounds]];
-        [[NSColor blackColor] setStroke];
+        [[NSColor blackColor] setFill];
         NSFrameRect(frame);
         [image unlockFocus];
 

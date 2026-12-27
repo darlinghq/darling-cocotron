@@ -295,7 +295,11 @@ static NSString *globForExtension(NSString *extension) {
             name = [[self filename] lastPathComponent];
         // The dialog of the host takes a file name, which has ":" for a "/" of the name field.
         if ([name length] > 0)
-            [options setObject: [name stringByReplacingOccurrencesOfString: @"/" withString: @":"] forKey: @"current_name"];
+            [options setObject: [name stringByReplacingOccurrencesOfString: @"/"
+                                                                withString: @":"
+                                                                   options: NSLiteralSearch
+                                                                     range: NSMakeRange(0, [name length])]
+                        forKey: @"current_name"];
     }
 
     return [NSDictionary dictionaryWithObjectsAndKeys:
@@ -517,8 +521,10 @@ NSString *DarlingPortalHostPathForGuestPath(NSString *path) {
     NSString *host = [path substringFromIndex: [HostRoot length]];
     if ([host length] > 1 && [host hasSuffix: @"/"])
         host = [host substringToIndex: [host length] - 1];
-    if ([host rangeOfString: @"\0"].location != NSNotFound ||
-        [[host componentsSeparatedByString: @"/"] containsObject: @".."])
+    // Path checks search literally.
+    NSCharacterSet *slash = [NSCharacterSet characterSetWithCharactersInString: @"/"];
+    if ([host rangeOfString: @"\0" options: NSLiteralSearch].location != NSNotFound ||
+        [[host componentsSeparatedByCharactersInSet: slash] containsObject: @".."])
         return nil;
     return host;
 }

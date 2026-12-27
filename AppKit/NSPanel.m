@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSAlertPanel.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSPanel.h>
+#import "NSWindow-Private.h"
 #import <CoreGraphics/CGWindowPrivate.h>
 
 @implementation NSPanel
@@ -79,6 +80,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (void) setFloatingPanel: (BOOL) flag {
     NS_EXTRA(NSPanel, self)->_isFloatingPanel = flag;
+}
+
+// QUIRK: without a cancel button, Escape closes a panel that has a close button; a window stays open. Undocumented; black-box
+// observation on macOS 26.7.3 (tier 2). Test: tests/appkit-panel-escape.m
+- (void) cancelOperation: (id) sender {
+    if ([self _clickCancelButton])
+        return;
+    if (!([self styleMask] & NSClosableWindowMask) || ![[self standardWindowButton: NSWindowCloseButton] isEnabled])
+        return;
+    if ([NSApp modalWindow] != self)
+        [self performClose: sender];
+    else if ([self _allowsCloseByUser])
+        [self _closeOnBehalfOfUser]; // -performClose: aborts the modal session, which goes on here
 }
 
 @end

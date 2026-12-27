@@ -665,6 +665,7 @@ static const CGFloat kImageMargin = 2.;
 
     [paraStyle setLineBreakMode: NS_EXTRA(NSCell, self)->_lineBreakMode];
     [paraStyle setAlignment: NS_EXTRA(NSCell, self)->_textAlignment];
+    [paraStyle setBaseWritingDirection: NS_EXTRA(NSCell, self)->_writingDirection];
     [attributes setObject: paraStyle forKey: NSParagraphStyleAttributeName];
 
     if ([self isEnabled])
@@ -708,6 +709,7 @@ static const CGFloat kImageMargin = 2.;
 
     [paraStyle setLineBreakMode: NS_EXTRA(NSCell, self)->_lineBreakMode];
     [paraStyle setAlignment: NS_EXTRA(NSCell, self)->_textAlignment];
+    [paraStyle setBaseWritingDirection: NS_EXTRA(NSCell, self)->_writingDirection];
     [attributes setObject: paraStyle forKey: NSParagraphStyleAttributeName];
 
     if ([self isEnabled])
@@ -768,21 +770,11 @@ static const CGFloat kImageMargin = 2.;
     return NS_EXTRA(NSButtonCell, self)->_imageScaling;
 }
 
+// No button fills its bounds with opaque pixels (rounded bezels, translucent disabled ones), and macOS answers NO
+// for every bezel style. An opaque view is redrawn alone, over what it drew before.
+// Test: tests/appkit-button-redraws-background.m
 - (BOOL) isOpaque {
-    if (NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSDisclosureBezelStyle)
-        return NO;
-    if (NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSTexturedSquareBezelStyle)
-        return NO;
-    if (NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSTexturedRoundedBezelStyle)
-        return NO;
-    if (NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSShadowlessSquareBezelStyle)
-        return NO;
-    if (NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSRecessedBezelStyle)
-        return NO;
-    if (NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSBezelStyleHelpButton)
-        return NO;
-
-    return ![self isTransparent] && [self isBordered];
+    return NO;
 }
 
 - (NSFont *) keyEquivalentFont {
@@ -1312,6 +1304,51 @@ static int buttonAttributeMask(NSCellAttribute attribute, BOOL *highlight) {
     return frame;
 }
 
+// Where the bezel of a button with this frame is drawn: the frame without the adjustment, except for a
+// stock rounded push button.
+//
+// QUIRK: the bezel of a stock rounded push button has the same height in a frame of any height (21, 18 and
+// 15 points at the regular, small and mini control sizes). A frame higher or lower than the standard one
+// (the bezel plus the alignment insets) moves it down by half the difference, rounded down (up for a lower
+// frame), and the frame clips what falls outside it. Not documented. Evidence: black-box observation
+// on macOS 10.14.4 (tier 2): bitmaps of buttons in frames of 14 to 48 points at the three control sizes.
+// Test: tests/appkit-push-button-bezel-height.m
+- (NSRect) _bezelFrameForFrame: (NSRect) frame flipped: (BOOL) flipped {
+    NSRect adjustment = [self getControlSizeAdjustment: flipped];
+
+    if ([self _hasStockRoundedPushBezel]) {
+        NSEdgeInsets insets = [self _roundedPushAlignmentInsets];
+        CGFloat bezel;
+
+        switch (NS_EXTRA(NSCell, self)->_controlSize) {
+        case NSSmallControlSize:
+            bezel = 18;
+            break;
+        case NSMiniControlSize:
+            bezel = 15;
+            break;
+        default:
+            bezel = 21;
+            break;
+        }
+
+        CGFloat standard = insets.top + bezel + insets.bottom;
+        CGFloat top = floor((frame.size.height - standard) / 2) + insets.top;
+
+        frame.origin.y += flipped ? top : frame.size.height - top - bezel;
+        frame.size.height = bezel;
+        frame.origin.x += adjustment.origin.x;
+        frame.size.width -= adjustment.size.width;
+        return frame;
+    }
+
+    frame.size.width -= adjustment.size.width;
+    frame.size.height -= adjustment.size.height;
+    frame.origin.x += adjustment.origin.x;
+    frame.origin.y += adjustment.origin.y;
+    return frame;
+}
+
 - (void) _drawTexturedBezelWithFrame: (NSRect) frame {
     BOOL highlighted = [self isHighlighted];
     BOOL pressed =
@@ -1653,12 +1690,7 @@ static int buttonAttributeMask(NSCellAttribute attribute, BOOL *highlight) {
         return;
     }
 
-    NSRect adjustment =
-            [self getControlSizeAdjustment: [controlView isFlipped]];
-    frame.size.width -= adjustment.size.width;
-    frame.size.height -= adjustment.size.height;
-    frame.origin.x += adjustment.origin.x;
-    frame.origin.y += adjustment.origin.y;
+    frame = [self _bezelFrameForFrame: frame flipped: [controlView isFlipped]];
 
     switch (NS_EXTRA(NSButtonCell, self)->_bezelStyle) {
 
@@ -2392,11 +2424,7 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
     if (![self isBordered])
         return nil;
 
-    NSRect adjustment = [self getControlSizeAdjustment: [controlView isFlipped]];
-    frame.size.width -= adjustment.size.width;
-    frame.size.height -= adjustment.size.height;
-    frame.origin.x += adjustment.origin.x;
-    frame.origin.y += adjustment.origin.y;
+    frame = [self _bezelFrameForFrame: frame flipped: [controlView isFlipped]];
 
     switch (NS_EXTRA(NSButtonCell, self)->_bezelStyle) {
     case NSDisclosureBezelStyle:

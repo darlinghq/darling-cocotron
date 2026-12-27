@@ -406,6 +406,24 @@ static NSInteger compareZIndex(id first, id second, void *context)
     _disallowsEmptySelection = !value;
 }
 
+// Stubs: only the two setters' names were seen at run time. They store the value, effect unknown. The getters are ours,
+// named by convention.
+- (BOOL) allowsSectionDrop {
+    return _allowsSectionDrop;
+}
+
+- (void) setAllowsSectionDrop: (BOOL) value {
+    _allowsSectionDrop = value;
+}
+
+- (BOOL) _opensDropInsertionGaps {
+    return _opensDropInsertionGaps;
+}
+
+- (void) _setOpensDropInsertionGaps: (BOOL) value {
+    _opensDropInsertionGaps = value;
+}
+
 - (BOOL) isFirstResponder {
     return ([[self window] firstResponder] == self) ? YES : NO;
 }

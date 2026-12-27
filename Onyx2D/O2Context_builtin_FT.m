@@ -180,6 +180,11 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
     O2argb8u *heapDst = NULL;
     O2argb8u *heapSrc = NULL;
     BOOL needSrc = (blendFn != O2BlendSpanCopy_8888);
+    // A clip that is no single rectangle (a path, or several rectangles) is in the mask; the viewport above only bounds
+    // it. Test: tests/coregraphics-text-clip-mask.m
+    O2Surface *mask = self->_clipMask;
+    unsigned char stackMasked[STACK_SPAN_WIDTH];
+    unsigned char *heapMasked = NULL;
 
     if (renderWidth > STACK_SPAN_WIDTH) {
         if ((size_t) renderWidth > SIZE_MAX / sizeof(O2argb8u))
@@ -194,6 +199,14 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
                 return;
             }
         }
+        if (mask != nil) {
+            heapMasked = malloc(renderWidth);
+            if (heapMasked == NULL) {
+                free(heapDst);
+                free(heapSrc);
+                return;
+            }
+        }
     }
 
     O2argb8u *dstBuffer = (heapDst != NULL) ? heapDst : stackDst;
@@ -204,6 +217,16 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
         NSInteger rowInBitmap = curY - y;
         NSInteger rowOffset = (pitch >= 0) ? (rowInBitmap * pitch) : ((fullHeight - 1 - rowInBitmap) * (-pitch));
         const unsigned char *coverage = bitmap->buffer + rowOffset + (minX - x);
+
+        if (mask != nil) {
+            const unsigned char *clip = (const unsigned char *) O2SurfaceGetPixelBytes(mask) +
+                                        curY * O2SurfaceGetBytesPerRow(mask) + minX;
+            unsigned char *masked = (heapMasked != NULL) ? heapMasked : stackMasked;
+
+            for (NSInteger i = 0; i < renderWidth; i++)
+                masked[i] = (coverage[i] * clip[i] + 127) / 255;
+            coverage = masked;
+        }
 
         NSInteger first = 0;
         while (first < renderWidth && coverage[first] == 0)
@@ -241,6 +264,7 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
         }
     }
 
+    free(heapMasked);
     free(heapSrc);
     free(heapDst);
 }

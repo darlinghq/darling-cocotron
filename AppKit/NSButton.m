@@ -17,6 +17,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import "NSControl-Private.h"
 #import "NSViewLayoutInternal.h"
 #import "NSConstraintBasedLayoutHostingView.h"
 #import <AppKit/NSApplication.h>
@@ -510,7 +511,9 @@ static char bezelColorKey;
 }
 
 - (BOOL) performKeyEquivalent: (NSEvent *) event {
-    if (![self isEnabled])
+    // QUIRK: a hidden button has no key equivalent. Undocumented; black-box observation on macOS 26.7.3 (tier 2).
+    // Test: tests/appkit-modal-escape.m
+    if (![self isEnabled] || [self isHiddenOrHasHiddenAncestor])
         return NO;
 
     if (NSKeyEquivalentMatchesEvent([self keyEquivalent],
@@ -522,8 +525,15 @@ static char bezelColorKey;
     return NO;
 }
 
+// QUIRK: a click made by the program is reported as a tracking that begins and ends inside, around the action; a disabled
+// button does nothing. The other controls report no tracking for -performClick:. Not documented. Evidence: black-box
+// observation on macOS 26.7.3 (tier 2). Test: tests/appkit-control-events.m
 - (void) performClick: sender {
+    if (![self isEnabled])
+        return;
+
     [[self retain] autorelease];
+    [self _sendControlEvents: NSControlEventTrackingBegan];
     [self highlight: YES];
 
     [[self cell] setState: [[self cell] nextState]];
@@ -531,6 +541,7 @@ static char bezelColorKey;
     [self sendAction: [self action] to: [self target]];
 
     [self highlight: NO];
+    [self _sendControlEvents: NSControlEventTrackingEndedInside];
 }
 
 - (void) keyDown: (NSEvent *) event {

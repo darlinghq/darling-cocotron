@@ -19,6 +19,7 @@
 
 #import <AppKit/NSSpeechSynthesizer.h>
 #import <Foundation/NSArray.h>
+#import "NSStubForwarding-Private.h"
 
 NSVoiceGenderName const NSVoiceGenderFemale = @"VoiceGenderFemale";
 NSVoiceGenderName const NSVoiceGenderMale = @"VoiceGenderMale";
@@ -109,14 +110,6 @@ NSSpeechSynthesizerInfoKey const NSSpeechSynthesizerInfoVersion = @"Version";
     return nil;
 }
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
-{
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
-}
-
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
-}
+NS_STUB_FORWARDING
 
 @end

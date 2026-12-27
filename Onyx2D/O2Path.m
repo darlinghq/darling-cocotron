@@ -122,10 +122,20 @@ const O2Point *O2PathPoints(O2PathRef self) {
 }
 
 O2Point O2PathGetCurrentPoint(O2PathRef self) {
-    // this is wrong w/ closepath last
-    return (self->_numberOfPoints == 0)
-                   ? O2PointZero
-                   : self->_points[self->_numberOfPoints - 1];
+    if (self->_numberOfPoints == 0)
+        return O2PointZero;
+    if (self->_elements[self->_numberOfElements - 1] != kO2PathElementCloseSubpath)
+        return self->_points[self->_numberOfPoints - 1];
+
+    // a closed subpath ends where it started
+    static const size_t pointCounts[] = {1, 1, 2, 3, 0};
+    size_t start = 0, next = 0;
+    for (size_t i = 0; i < self->_numberOfElements; i++) {
+        if (self->_elements[i] == kO2PathElementMoveToPoint)
+            start = next;
+        next += pointCounts[self->_elements[i]];
+    }
+    return self->_points[start];
 }
 
 BOOL O2PathEqualToPath(O2PathRef self, O2PathRef other) {
@@ -302,12 +312,21 @@ int _countWindingAroundPointByLine(O2Point point, O2Point lineStart,
     return 0;
 }
 
+// How often a curve is cut in half at most, or a huge one is cut almost without end, and one with a point that is not
+// finite for ever. macOS 26.7.3 stops at the same number of pieces (black box, -bezierPathByFlatteningPath).
+// Test: tests/appkit-path-huge-curves.m
+#define MAX_CURVE_CUTS 17
+
 // Count the crossings on the Y axis from the point to a bezier curve
-int _countYCrossingFromPointToCurve(O2Point point, O2Point curveFromPoint,
-                                    O2Point curveToPoint, O2Point tan1,
-                                    O2Point tan2, BOOL evenOdd)
+static int _countYCrossingFromPointToCurve(O2Point point, O2Point curveFromPoint,
+                                           O2Point curveToPoint, O2Point tan1,
+                                           O2Point tan2, BOOL evenOdd, int cuts)
 {
     int count = 0;
+
+    // such a curve encloses nothing (observed on macOS 26.7.3)
+    if (!isfinite(tan1.x) || !isfinite(tan1.y) || !isfinite(tan2.x) || !isfinite(tan2.y))
+        return 0;
 
     // No need to test if there no chance of any crossing
     O2Float minY =
@@ -318,7 +337,7 @@ int _countYCrossingFromPointToCurve(O2Point point, O2Point curveFromPoint,
         return 0;
     }
 
-    if (_curveIsFlat(0.6, curveFromPoint, tan1, tan2, curveToPoint)) {
+    if (cuts == MAX_CURVE_CUTS || _curveIsFlat(0.6, curveFromPoint, tan1, tan2, curveToPoint)) {
         if (evenOdd) {
             // Flat enough curve : handle it like a segment
             count += _countEvenOddCrossingOfPointAndLine(point, curveFromPoint,
@@ -346,9 +365,9 @@ int _countYCrossingFromPointToCurve(O2Point point, O2Point curveFromPoint,
         O2Point sub1_end = sub2_start;
 
         count += _countYCrossingFromPointToCurve(point, sub1_start, sub1_end,
-                                                 sub1_cp1, sub1_cp2, evenOdd);
+                                                 sub1_cp1, sub1_cp2, evenOdd, cuts + 1);
         count += _countYCrossingFromPointToCurve(point, sub2_start, sub2_end,
-                                                 sub2_cp1, sub2_cp2, evenOdd);
+                                                 sub2_cp1, sub2_cp2, evenOdd, cuts + 1);
     }
     return count;
 }
@@ -359,6 +378,10 @@ BOOL O2PathContainsPoint(O2PathRef self, const O2AffineTransform *xform,
     if (O2PathIsEmpty(self)) {
         return NO;
     }
+
+    // the transform takes the point to the space of the path
+    if (xform != NULL)
+        point = O2PointApplyAffineTransform(point, *xform);
 
     // Some quick test first
     if (O2RectContainsPoint(O2PathGetBoundingBox(self), point) == NO) {
@@ -409,7 +432,7 @@ BOOL O2PathContainsPoint(O2PathRef self, const O2AffineTransform *xform,
 
             // And carry on
             cn += _countYCrossingFromPointToCurve(point, currentPoint, toPoint,
-                                                  control1, control2, evenOdd);
+                                                  control1, control2, evenOdd, 0);
             currentPoint = toPoint;
             points += 2;
         } break;
@@ -418,7 +441,7 @@ BOOL O2PathContainsPoint(O2PathRef self, const O2AffineTransform *xform,
             toPoint = points[2];
             cn += _countYCrossingFromPointToCurve(point, currentPoint, toPoint,
                                                   points[0], points[1],
-                                                  evenOdd);
+                                                  evenOdd, 0);
             currentPoint = toPoint;
             points += 3;
             break;
@@ -471,6 +494,77 @@ O2Rect O2PathGetBoundingBox(O2PathRef self) {
     }
 
     return result;
+}
+
+static double between(double a, double b, double t) {
+    return a + t * (b - a);
+}
+
+// Where the derivative a*t*t + b*t + c of a curve is zero, the curve may reach further than its ends. Division by zero
+// gives a value that the range test refuses.
+static void addExtremes(double a, double b, double c, double p0, double p1, double p2, double p3, double *low, double *high) {
+    double root = b * b - 4 * a * c;
+    if (!(root >= 0))
+        return;
+    double q = -(b + copysign(sqrt(root), b)) / 2;
+    double at[2] = {q / a, c / q};
+    for (int i = 0; i < 2; i++) {
+        double t = at[i];
+        if (!(t > 0 && t < 1))
+            continue;
+        double a01 = between(p0, p1, t), a12 = between(p1, p2, t), a23 = between(p2, p3, t);
+        double v = between(between(a01, a12, t), between(a12, a23, t), t);
+        *low = fmin(*low, v);
+        *high = fmax(*high, v);
+    }
+}
+
+static void addCurve(double p0, double p1, double p2, double p3, double *low, double *high) {
+    addExtremes(p3 - p0 + 3 * (p1 - p2), 2 * (p0 - 2 * p1 + p2), p1 - p0, p0, p1, p2, p3, low, high);
+}
+
+O2Rect O2PathGetPathBoundingBox(O2PathRef self) {
+    if (self == NULL || self->_numberOfPoints == 0)
+        return O2RectMake(INFINITY, INFINITY, 0, 0); // the null rectangle
+
+    const O2Point *p = self->_points;
+    O2Point start = p[0], from = p[0];
+    double x0 = from.x, x1 = from.x, y0 = from.y, y1 = from.y;
+
+    for (size_t i = 0; i < self->_numberOfElements; i++) {
+        switch (self->_elements[i]) {
+        case kO2PathElementMoveToPoint:
+            start = from = *p++;
+            break;
+        case kO2PathElementAddLineToPoint:
+            from = *p++;
+            break;
+        case kO2PathElementAddQuadCurveToPoint: {
+            // the same curve with two control points
+            O2Point c = p[0], to = p[1];
+            addCurve(from.x, (from.x + 2.0 * c.x) / 3, (to.x + 2.0 * c.x) / 3, to.x, &x0, &x1);
+            addCurve(from.y, (from.y + 2.0 * c.y) / 3, (to.y + 2.0 * c.y) / 3, to.y, &y0, &y1);
+            from = to;
+            p += 2;
+            break;
+        }
+        case kO2PathElementAddCurveToPoint:
+            addCurve(from.x, p[0].x, p[1].x, p[2].x, &x0, &x1);
+            addCurve(from.y, p[0].y, p[1].y, p[2].y, &y0, &y1);
+            from = p[2];
+            p += 3;
+            break;
+        case kO2PathElementCloseSubpath:
+            from = start;
+            break;
+        }
+        x0 = fmin(x0, from.x);
+        x1 = fmax(x1, from.x);
+        y0 = fmin(y0, from.y);
+        y1 = fmax(y1, from.y);
+    }
+    // the points of a null rectangle are at infinity
+    return O2RectMake(x0, y0, x0 == x1 ? 0 : x1 - x0, y0 == y1 ? 0 : y1 - y0);
 }
 
 void O2PathApply(O2PathRef self, void *info, O2PathApplierFunction function) {
@@ -623,7 +717,7 @@ O2PathRef O2PathCreateCopyByStrokingPath(O2PathRef self,
     FT_Library library = NULL;
     FT_Stroker stroker = NULL;
     FT_Outline outline = {0};
-    BOOL allocated = NO;
+    BOOL allocated = NO, skipped = NO;
     O2MutablePathRef path = nil;
     O2PathRef result = nil;
     @try {
@@ -665,22 +759,42 @@ O2PathRef O2PathCreateCopyByStrokingPath(O2PathRef self,
                 }
             }
             BOOL closed = end < elementCount && elements[end] == kO2PathElementCloseSubpath;
-            if (degenerate) {
-                // Match FreeType outer-contour winding for nonzero fills.
-                if (cap == 1 && (closed || endPoint > pointIndex))
-                    O2PathAddEllipseInRect(path, transform,
-                        O2RectMake(current.x - radius, current.y + radius, width, -width));
+            FT_Vector start = {llround((current.x - origin.x) * scale),
+                               llround((current.y - origin.y) * scale)};
+            // Too short for the stroker to have a direction. A dash pattern can leave such a piece at the end of a line.
+            BOOL collapsed = !degenerate;
+            for (size_t i = pointIndex; i < endPoint; i++)
+                if (llround((points[i].x - origin.x) * scale) != start.x ||
+                    llround((points[i].y - origin.y) * scale) != start.y)
+                    collapsed = NO;
+            if (degenerate || collapsed) {
+                // Match FreeType outer-contour winding for nonzero fills: a
+                // circle mirrored at its center runs the other way round.
+                if (cap == 1 && (closed || endPoint > pointIndex)) {
+                    O2AffineTransform mirror = O2AffineTransformMake(1, 0, 0, -1, 0, 2 * current.y);
+                    if (transform != NULL)
+                        mirror = O2AffineTransformConcat(mirror, *transform);
+                    O2PathAddEllipseInRect(path, &mirror,
+                        O2RectMake(current.x - radius, current.y - radius, width, width));
+                }
+                if (cap == 2 && collapsed) {
+                    size_t i = pointIndex;
+                    while (points[i].x == current.x && points[i].y == current.y)
+                        i++;
+                    O2Float x = points[i].x - current.x, y = points[i].y - current.y, length = hypot(x, y);
+                    x *= radius / length;
+                    y *= radius / length;
+                    O2PathMoveToPoint(path, transform, current.x - x + y, current.y - y - x);
+                    O2PathAddLineToPoint(path, transform, current.x - x - y, current.y - y + x);
+                    O2PathAddLineToPoint(path, transform, current.x + x - y, current.y + y + x);
+                    O2PathAddLineToPoint(path, transform, current.x + x + y, current.y + y - x);
+                    O2PathCloseSubpath(path);
+                }
+                skipped |= collapsed;
+                if (!closed && endPoint > pointIndex)
+                    current = points[endPoint - 1];
                 pointIndex = endPoint;
             } else {
-                FT_Vector start = {llround((current.x - origin.x) * scale),
-                                   llround((current.y - origin.y) * scale)};
-                BOOL collapsed = YES;
-                for (size_t i = pointIndex; i < endPoint; i++)
-                    if (llround((points[i].x - origin.x) * scale) != start.x ||
-                        llround((points[i].y - origin.y) * scale) != start.y)
-                        collapsed = NO;
-                if (collapsed)
-                    return nil;
                 if (FT_Stroker_BeginSubPath(stroker, &start, !closed))
                     return nil;
                 for (size_t i = index; i < end; i++) {
@@ -703,30 +817,36 @@ O2PathRef O2PathCreateCopyByStrokingPath(O2PathRef self,
                 }
                 if (FT_Stroker_EndSubPath(stroker))
                     return nil;
+                // One subpath at a time: an FT_Outline holds at most SHRT_MAX points.
+                FT_UInt count, contours;
+                if (FT_Stroker_GetCounts(stroker, &count, &contours) ||
+                    count > SHRT_MAX || contours > SHRT_MAX)
+                    return nil;
+                if (count != 0) {
+                    if (FT_Outline_New(library, count, contours, &outline))
+                        return nil;
+                    allocated = YES;
+                    outline.n_points = outline.n_contours = 0;
+                    FT_Stroker_Export(stroker, &outline);
+                    O2StrokeOutput output = {path, origin, scale, transform, NO};
+                    FT_Outline_Funcs functions = {ELFCALLS_STRIP(O2StrokeMove), ELFCALLS_STRIP(O2StrokeLine),
+                        ELFCALLS_STRIP(O2StrokeQuad), ELFCALLS_STRIP(O2StrokeCubic), 0, 0};
+                    if (FT_Outline_Decompose(&outline, &functions, &output))
+                        return nil;
+                    if (output.contour)
+                        O2PathCloseSubpath(path);
+                    FT_Outline_Done(library, &outline);
+                    allocated = NO;
+                }
+                FT_Stroker_Rewind(stroker);
                 if (!closed)
                     current = points[endPoint - 1];
             }
             index = end + (closed ? 1 : 0);
             closedPreviously = closed;
         }
-        FT_UInt count, contours;
-        if (FT_Stroker_GetCounts(stroker, &count, &contours) ||
-            count > SHRT_MAX || contours > SHRT_MAX)
+        if (skipped && O2PathIsEmpty(path))
             return nil;
-        if (count != 0) {
-            if (FT_Outline_New(library, count, contours, &outline))
-                return nil;
-            allocated = YES;
-            outline.n_points = outline.n_contours = 0;
-            FT_Stroker_Export(stroker, &outline);
-            O2StrokeOutput output = {path, origin, scale, transform, NO};
-            FT_Outline_Funcs functions = {ELFCALLS_STRIP(O2StrokeMove), ELFCALLS_STRIP(O2StrokeLine),
-                ELFCALLS_STRIP(O2StrokeQuad), ELFCALLS_STRIP(O2StrokeCubic), 0, 0};
-            if (FT_Outline_Decompose(&outline, &functions, &output))
-                return nil;
-            if (output.contour)
-                O2PathCloseSubpath(path);
-        }
         const O2Point *outputPoints = O2PathPoints(path);
         for (size_t i = 0; i < O2PathNumberOfPoints(path); i++)
             if (!isfinite(outputPoints[i].x) || !isfinite(outputPoints[i].y))

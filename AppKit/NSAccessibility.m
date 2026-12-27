@@ -5,6 +5,7 @@
 #import <AppKit/NSErrors.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSWindow.h>
+#include <dlfcn.h>
 #include <pthread.h>
 #import <AppKit/NSPrivateConstants.h>
 #import "NSAccessibilityStorage.h"
@@ -815,6 +816,12 @@ static BOOL accessibilitySelectorAllowed(id element, SEL selector) {
     return YES;
 }
 
+BOOL _NSAccessibilityIsOwnMethod(id element, SEL selector) {
+    Dl_info method, own;
+    return dladdr((void *) [element methodForSelector: selector], &method) && dladdr((void *) _NSAccessibilityIsOwnMethod, &own) &&
+           method.dli_fbase == own.dli_fbase;
+}
+
 typedef struct {
     NSString *const *name;
     const char *selector;
@@ -862,7 +869,8 @@ static SEL modernActionSelectorForName(NSAccessibilityActionName action) {
     return NULL;
 }
 
-// The names an element gives itself and those of the methods it has, without the ones it does not allow
+// The names an element gives itself and those of the methods it has, without the ones it does not allow. The methods that
+// every responder inherits say nothing about what this one can do.
 static NSArray *namesOf(id element, NSArray *own, const ModernName *modern) {
     NSMutableArray *names = [NSMutableArray arrayWithArray: own ? own : [NSArray array]];
 
@@ -870,7 +878,8 @@ static NSArray *namesOf(id element, NSArray *own, const ModernName *modern) {
         SEL selector = sel_registerName(modern->selector);
         if (!accessibilitySelectorAllowed(element, selector))
             [names removeObject: *modern->name];
-        else if ([element respondsToSelector: selector] && ![names containsObject: *modern->name])
+        else if ([element respondsToSelector: selector] && ![names containsObject: *modern->name] &&
+                 [element methodForSelector: selector] != [NSResponder instanceMethodForSelector: selector])
             [names addObject: *modern->name];
     }
     return names;
@@ -912,6 +921,10 @@ BOOL NSAccessibilityEntryPointIsAttributeSettable(id element, NSAccessibilityAtt
             return YES;
     }
     SEL setter = _NSAccessibilityModernSetterForAttribute(attribute);
+    // The windows, cells and the application know which of their attributes AppKit's own setters act on
+    if ([element respondsToSelector: @selector(_accessibilityCanSetAttribute:)] && setter != NULL &&
+        _NSAccessibilityIsOwnMethod(element, setter))
+        return NO;
     if (setter != NULL && [element respondsToSelector: setter] &&
         accessibilitySelectorAllowed(element, setter))
         return YES;

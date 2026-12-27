@@ -143,6 +143,7 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
         BOOL _allowsUndo;
         // Set while a method changes the text for the application, which records no undo
         int _programmaticChange;
+        BOOL _commandRecordsUndo;
 
         NSMutableArray *_selectedRanges;
         NSArray *_initialRanges; // selected ranges at the start of a selection
@@ -156,6 +157,8 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
 
         BOOL _didSendTextDidEndNotification;
         NSUInteger _selectionOrigin; // for keyboard selection sanity.
+        BOOL _hasVerticalGoal; // the last command moved up or down
+        CGFloat _verticalGoal; // the x position it keeps on the way
         NSInteger _killSequenceKind; // the last kill command's kind, 0 after anything else
         NSUInteger _killSequenceLocation; // insertion point it left behind
 

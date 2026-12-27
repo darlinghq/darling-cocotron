@@ -226,7 +226,7 @@ struct Extra {
 - (BOOL) isRichText;
 - (NSFont *) font;
 - (void) setFont: (NSFont *) font;
-- (BOOL) shouldChangeTextInRange: (NSRange) range replacementString: (id) string;
+- (BOOL) _commandShouldChangeTextInRange: (NSRange) range replacementString: (id) string;
 - (void) didChangeText;
 - (void) _registerAttributesUndoForRange: (NSRange) range;
 - (NSDictionary *) typingAttributes;
@@ -244,7 +244,7 @@ struct Extra {
     extra._font = font;
     fontSets++;
 }
-- (BOOL) shouldChangeTextInRange: (NSRange) range replacementString: (id) string { return YES; }
+- (BOOL) _commandShouldChangeTextInRange: (NSRange) range replacementString: (id) string { return YES; }
 - (void) didChangeText {}
 - (void) _registerAttributesUndoForRange: (NSRange) range { undos++; }
 - (NSDictionary *) typingAttributes { return extra._typingAttributes; }

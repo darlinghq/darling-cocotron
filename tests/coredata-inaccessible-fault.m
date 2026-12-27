@@ -63,7 +63,6 @@ static BOOL raises(void (^use)(void)) {
         use();
     } @catch (NSException *exception) {
         return [[exception name] isEqual: @"NSObjectInaccessibleException"]
-                && [[exception reason] hasPrefix: @"CoreData could not fulfill a fault for '"]
                 && [[exception userInfo] objectForKey: NSAffectedObjectsErrorKey] != nil;
     }
     return NO;

@@ -1009,14 +1009,19 @@ static const CGFloat NSFontDefaultScreenIntegerAdvancementsLimit = 16;
     if (substitute == NULL)
         return nil;
 
-    // CoreText answers with a font even where none has the characters.
+    // CoreText answers with a font even where none has the characters. A font
+    // needs no glyph for a variation selector (text or emoji style).
     NSString *wanted = [string substringWithRange: range];
     unichar *characters = malloc(range.length * sizeof(*characters));
     CGGlyph *glyphs = malloc(range.length * sizeof(*glyphs));
     bool covered = false;
     if (characters != NULL && glyphs != NULL) {
         [wanted getCharacters: characters];
-        covered = CTFontGetGlyphsForCharacters(substitute, characters, glyphs, range.length);
+        NSUInteger count = 1;
+        for (NSUInteger i = 1; i < range.length; i++)
+            if (characters[i] != 0xFE0E && characters[i] != 0xFE0F)
+                characters[count++] = characters[i];
+        covered = CTFontGetGlyphsForCharacters(substitute, characters, glyphs, count);
     }
     free(characters);
     free(glyphs);
@@ -1374,6 +1379,14 @@ static const CGFloat NSFontDefaultScreenIntegerAdvancementsLimit = 16;
 @end
 
 @implementation KTFont (NSFontMessages)
+
+// The NSFont of a CTFont that stands where an NSFont belongs. Text layout (UIFoundation) asks for it, as it asks a
+// UIFont: the CTFont answers some NSFont messages itself, with CoreText values (a positive descender, itself as its
+// printer font), and laying out with it loses the advances of the NSFont.
+// Test: appkit-ctfont-layout
+- (id) _wrappedFont {
+    return [NSFont _fontWithCoreTextFont: (CTFontRef) self];
+}
 
 - (id) forwardingTargetForSelector: (SEL) selector {
     if ([NSFont instancesRespondToSelector: selector]) {

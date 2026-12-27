@@ -35,7 +35,6 @@ CG_FAIL_LOUD(CGPSContextCreate)                    // ColorSync Utility
 CG_FAIL_LOUD(CGPSConverterConvertFromURLToURL)     // ColorSync Utility
 
 // The window server (CGS) calls QuickTime Player, TV and ColorSync Utility import.
-CG_FAIL_LOUD(CGSRemoveConnectionNotifyProc)
 CG_FAIL_LOUD(CGSSpaceCreate)
 CG_FAIL_LOUD(CGSSpaceDestroy)
 CG_FAIL_LOUD(CGSSpaceSetAbsoluteLevel)

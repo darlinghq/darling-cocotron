@@ -1,4 +1,5 @@
 #import <AppKit/NSHaptics.h>
+#import "NSStubForwarding-Private.h"
 
 @interface NSNullHapticFeedbackPerformer : NSObject <NSHapticFeedbackPerformer>
 @end
@@ -25,14 +26,6 @@
 
 @implementation NSAlignmentFeedbackFilter
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
-{
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
-}
-
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
-}
+NS_STUB_FORWARDING
 
 @end

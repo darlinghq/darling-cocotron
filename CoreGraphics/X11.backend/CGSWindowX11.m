@@ -17,6 +17,7 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 #import "CGSWindowX11.h"
+#import "X11FreeArea.h"
 #import "CGSConnectionX11.h"
 #import "CGSX11Drag.h"
 #import "CGSX11InputMethod.h"
@@ -1231,6 +1232,9 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	// know whose window this is.
 	X11WindowOwnerPublish(_display, window);
 	X11WindowOwnerPublishWindowID(_display, window, (unsigned) [self windowId]);
+	// A window without the property has the initial state.
+	if (_sharingType != kCGWindowSharingReadOnly)
+		X11WindowOwnerPublishSharing(_display, window, _sharingType);
 
 	// Until the first frame, a translucent window shows its background: make that transparent rather than
 	// black.
@@ -1437,6 +1441,16 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	XFree(hints);
 	XFlush(_display);
 	return kCGSErrorSuccess;
+}
+
+-(void) setSharingType:(CGWindowSharingType) type
+{
+	[super setSharingType: type];
+	if (_window != None)
+	{
+		X11WindowOwnerPublishSharing(_display, _window, type);
+		XFlush(_display);
+	}
 }
 
 // The window's opacity through the EWMH _NET_WM_WINDOW_OPACITY property (a CARDINAL where 0xffffffff is fully
@@ -2337,6 +2351,10 @@ static BOOL X11HasWindowManager(Display* display)
 		PropModeReplace, (const unsigned char*) partial, 12);
 	XChangeProperty(_display, _window, XInternAtom(_display, "_NET_WM_STRUT", False), XA_CARDINAL, 32,
 		PropModeReplace, (const unsigned char*) strut, 4);
+	// Tells the menu bar from a panel of the desktop: see X11FreeArea.h.
+	long mark = 1;
+	XChangeProperty(_display, _window, XInternAtom(_display, X11_FREE_AREA_MENU_BAR_PROPERTY, False), XA_CARDINAL, 32,
+		PropModeReplace, (const unsigned char*) &mark, 1);
 	return kCGSErrorSuccess;
 }
 

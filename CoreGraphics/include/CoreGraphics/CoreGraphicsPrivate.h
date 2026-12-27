@@ -299,6 +299,9 @@ extern double _CGSDisplayBackingScaleFactor(CGDirectDisplayID display);
 // framework that talks to the window system itself. false (and *frame untouched) when the display does not exist
 // or the window system has no such coordinates (Wayland).
 extern bool _CGSDisplayNativeFrame(CGDirectDisplayID display, CGRect *frame);
+// The part of the display that the desktop's own panels leave free, in the global space of CGDisplayBounds(). The menu bar of
+// this system is not taken off. The whole bounds when the window system does not tell.
+extern CGRect _CGSDisplayFreeArea(CGDirectDisplayID display);
 // The EDID the display's output carries, or NULL; the caller releases it.
 extern CFDataRef _CGSDisplayCopyEDID(CGDirectDisplayID display);
 // The name the window system gives the display's output (a description or a connector name), or NULL; the
@@ -435,6 +438,29 @@ int CPSEnableForegroundOperation(CPSProcessSerNum* psn, uint32_t flags1, uint32_
 // _CGSRequestFrontApplication() for the process: its errors, kCGErrorNoneAvailable for a serial
 // number that names no live process.
 int CPSSetFrontProcess(CPSProcessSerNum* psn);
+// QUIRK: the calls below are private and not documented. Evidence, tier 4 (inference), as the public projects are about the
+// SkyLight functions of the same names:
+// - CPSSetFrontProcessWithOptions(), its arguments and options: yabai (https://github.com/asmvik/yabai, src/misc/extern.h and
+//   src/window_manager.h).
+// - CPSGetKeyFocusProcess() and CPSReleaseKeyFocusWithID(), their arguments, and the error of the latter: cua
+//   (https://github.com/trycua/cua, libs/cua-driver/rust/crates/platform-macos/src/input/skylight.rs).
+// - The size of the second result, and the arguments of CPSModifyConnectionNotifications(): the calls of a program.
+// The meaning of that result and the other errors are chosen here. Test: tests/coregraphics-cps-key-focus.m
+// CPSSetFrontProcess() with a window of the process to bring forward (0: none in particular) and options: all windows come
+// forward, not the one alone; a user asked for it, which changes nothing here; no window comes forward.
+// kCGErrorIllegalArgument for another option, kCGErrorNotImplemented for kCPSNoWindows, and kCGErrorCannotComplete for a
+// window that is not the front one of the process, which nothing can bring forward for another process.
+#define kCPSAllWindows 0x100
+#define kCPSUserGenerated 0x200
+#define kCPSNoWindows 0x400
+int CPSSetFrontProcessWithOptions(CPSProcessSerNum* psn, uint32_t window, uint32_t options);
+// The process that has the keyboard focus, by _CGSGetFrontProcess(), whose errors it returns, with the results left alone.
+// *stolen (may be NULL): whether the process took the focus without being the front one, which never happens here.
+int CPSGetKeyFocusProcess(CPSProcessSerNum* psn, Boolean* stolen);
+// Gives back a key focus that was taken, by the identifier it was taken with. kCGErrorInvalidOperation, as there is none.
+int CPSReleaseKeyFocusWithID(int32_t identifier);
+// kCGErrorNotImplemented.
+int CPSModifyConnectionNotifications(uint32_t connection, uint32_t mask1, uint32_t mask2, uint32_t mask3);
 // Called in this process when the front process changed (by any process), on the main thread, and
 // at once in the thread that reported or requested the change when it was this process. previous
 // and current are pids, 0 for none known (the focus is in another client of the window system).
@@ -714,9 +740,9 @@ enum {
 	// Not 0: the source has no position for the finger (the end of a finger that carries none, a cancel): the
 	// finger is where its previous event left it, and the location fields of the event are not meaningful.
 	kCGSTouchLocationUnknown = 200,
-	// The number of the window a touch event of the application is for (the fields of mouse events that name a
-	// window do not belong to gesture events), with the event's location. 0 when the event names the window
-	// system's window.
+	// The number of the window a touch event of the application or a posted scroll wheel event is for (the fields
+	// of mouse events that name a window do not belong to gesture and scroll wheel events), with the event's
+	// location. 0 when the event names the window system's window.
 	kCGSTouchWindowNumber = 201,
 	// Tablet tools: the documented proximity fields belong only to proximity CGEvents, but AppKit gets the
 	// tool's identity from the pointer events too. These common fields carry it on both kinds (the
@@ -837,6 +863,10 @@ typedef enum {
 	kCGKeyCharactersIgnoringModifiers,
 } CGKeyCharactersKind;
 extern size_t _CGKeyCharacters(CGKeyCode key, CGEventFlags flags, CGKeyCharactersKind kind, UniChar* out, size_t max);
+
+// What the current keyboard layout gives for a key and modifiers when dead keys are disabled.
+// Returns the number of UTF-16 units written to out (at most max), 0 for no output.
+extern size_t _CGKeyLayoutCharacters(CGKeyCode key, CGEventFlags flags, UniChar* out, size_t max);
 
 // The characters of a keyboard event as NSEvent reports them (see _CGKeyCharacters). A string set with
 // CGEventKeyboardSetUnicodeString() is returned as it is for both; otherwise the characters follow the

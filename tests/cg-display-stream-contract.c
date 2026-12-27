@@ -26,6 +26,38 @@ static void check_string(CFStringRef value, const char *expected)
     CHECK(strcmp(buffer, expected) == 0);
 }
 
+/* The first pixel of the first frame of a stream in a format; 0 if the stream does not start. */
+static int first_pixel(dispatch_queue_t queue, int32_t format, uint32_t *pixel)
+{
+    __block uint32_t value = 0;
+    __block int got = 0;
+    dispatch_semaphore_t first = dispatch_semaphore_create(0);
+    CGDisplayStreamRef stream = CGDisplayStreamCreateWithDispatchQueue(CGMainDisplayID(), 16, 16,
+        format, NULL, queue, ^(CGDisplayStreamFrameStatus status, uint64_t time,
+                               IOSurfaceRef surface, CGDisplayStreamUpdateRef update) {
+            (void) time; (void) update;
+            if (status != kCGDisplayStreamFrameStatusFrameComplete || surface == NULL || got)
+                return;
+            CHECK(IOSurfaceGetPixelFormat(surface) == (OSType) format);
+            IOSurfaceLock(surface, kIOSurfaceLockReadOnly, NULL);
+            value = *(const uint32_t *) IOSurfaceGetBaseAddress(surface);
+            IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL);
+            got = 1;
+            dispatch_semaphore_signal(first);
+        });
+    CHECK(stream != NULL);
+    if (stream != NULL) {
+        if (CGDisplayStreamStart(stream) == kCGErrorSuccess) {
+            CHECK(dispatch_semaphore_wait(first, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
+            CGDisplayStreamStop(stream);
+        }
+        CFRelease(stream);
+    }
+    dispatch_release(first);
+    *pixel = value;
+    return got;
+}
+
 int main(void)
 {
     CHECK(kCGDisplayStreamFrameStatusFrameComplete == 0);
@@ -157,6 +189,14 @@ int main(void)
         CFRelease(properties);
         CFRelease(number);
         dispatch_release(tq);
+    }
+    /* 'l10r' carries the pixels of 'BGRA' with 10 bits a channel. The screen of the test does not change. */
+    {
+        uint32_t bgra = 0, packed = 0;
+        if (first_pixel(queue, 'BGRA', &bgra) && first_pixel(queue, 'l10r', &packed)) {
+            uint32_t b = bgra & 0xff, g = bgra >> 8 & 0xff, r = bgra >> 16 & 0xff, a = bgra >> 24;
+            CHECK(packed == ((a >> 6) << 30 | (r << 2 | r >> 6) << 20 | (g << 2 | g >> 6) << 10 | (b << 2 | b >> 6)));
+        }
     }
     free(held);
     dispatch_release(queue);
