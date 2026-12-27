@@ -165,9 +165,56 @@ static void renderSublayer(CALayer *child, CGPoint anchor, CGAffineTransform sub
     CGContextRestoreGState(context);
 }
 
+// Sets the layer's shadow in the context.
+// QUIRK: the offset and the radius follow the transforms from the layer up to
+// the one that is rendered, but not the transform the context came with, and
+// shadowPath is ignored. Not documented. Evidence: black-box observation on
+// macOS 26.7.3 (tier 2).
+// Test: tests/quartzcore-render-in-context-shadow.m (the scenes of flipped,
+// turned and scaled layers and contexts, and "shadowPath").
+- (void) _setShadowInContext: (CGContextRef) context
+                        base: (CGAffineTransform) base
+{
+    CGAffineTransform tree = CGAffineTransformConcat(
+            CGContextGetCTM(context), CGAffineTransformInvert(base));
+    CGSize offset = CGSizeApplyAffineTransform([self shadowOffset], tree);
+    CGFloat scale = sqrt(fabs(tree.a * tree.d - tree.b * tree.c));
+    CGColorRef color = CGColorCreateCopyWithAlpha(
+            [self shadowColor],
+            CGColorGetAlpha([self shadowColor]) * [self shadowOpacity]);
+    // The radius is the standard deviation of the blur, half of the context's.
+    CGContextSetShadowWithColor(context, offset,
+                                2 * [self shadowRadius] * scale, color);
+    CGColorRelease(color);
+}
+
+// The context that the thread renders layers into, and its transform for the
+// layer that was asked to render.
+static __thread struct {
+    CGContextRef context;
+    CGAffineTransform base;
+} rendering;
+
 - (void) renderInContext: (CGContextRef) context {
     if (context == NULL || [self isHidden] || [self opacity] <= 0)
         return;
+    if (rendering.context == context) {
+        [self _renderLayerInContext: context];
+        return;
+    }
+
+    __typeof__(rendering) outer = rendering;
+    rendering.context = context;
+    rendering.base = CGContextGetCTM(context);
+    // Drawing can raise, and a later context can have the same address.
+    @try {
+        [self _renderLayerInContext: context];
+    } @finally {
+        rendering = outer;
+    }
+}
+
+- (void) _renderLayerInContext: (CGContextRef) context {
     [self layoutIfNeeded];
     [self displayIfNeeded];
 
@@ -177,23 +224,25 @@ static void renderSublayer(CALayer *child, CGPoint anchor, CGAffineTransform sub
 
     CGContextSaveGState(context);
     CALayer *mask = [self mask];
-    BOOL grouped = [self opacity] < 1 || mask != nil;
+    BOOL shadowed = [self shadowOpacity] > 0 && [self shadowColor] != NULL;
+    BOOL grouped = [self opacity] < 1 || mask != nil || shadowed;
     if (grouped) {
         CGContextSetAlpha(context, [self opacity]);
+        if (shadowed) {
+            // masksToBounds also clips the layer's own shadow.
+            if ([self masksToBounds]) {
+                CGContextBeginPath(context);
+                addRoundedRect(context, bounds, radius, corners);
+                CGContextClip(context);
+            }
+            [self _setShadowInContext: context base: rendering.base];
+        }
         CGContextBeginTransparencyLayer(context, NULL);
     }
 
     CGColorRef background = [self backgroundColor];
     if (background != NULL) {
         CGContextSaveGState(context);
-        if ([self shadowOpacity] > 0 && [self shadowColor] != NULL) {
-            CGColorRef shadow = CGColorCreateCopyWithAlpha(
-                    [self shadowColor],
-                    CGColorGetAlpha([self shadowColor]) * [self shadowOpacity]);
-            CGContextSetShadowWithColor(context, [self shadowOffset],
-                                        [self shadowRadius], shadow);
-            CGColorRelease(shadow);
-        }
         CGContextSetFillColorWithColor(context, background);
         CGContextBeginPath(context);
         addRoundedRect(context, bounds, radius, corners);
