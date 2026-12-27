@@ -260,11 +260,12 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
 @property CACornerMask maskedCorners;
 @property BOOL masksToBounds;
 // These properties retain the public layer state. CARenderer does not yet
-// apply masks, Core Image filters, or blurred shadows when drawing.
+// apply masks or Core Image filters when drawing.
 @property(retain) CALayer *mask;
 @property(copy) NSArray *filters;
 @property(retain) id compositingFilter;
 @property(copy) NSArray *backgroundFilters;
+// The shadow follows the alpha of what the layer and its sublayers draw, or shadowPath if that is set.
 @property CGColorRef shadowColor;
 @property float shadowOpacity;
 @property CGFloat shadowRadius;
