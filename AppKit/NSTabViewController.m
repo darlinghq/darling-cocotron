@@ -47,7 +47,7 @@ enum { TabFlagNoPropagation = 1, TabFlagInsertingItem = 2 };
 static void tabViewControllerRequire(BOOL condition, NSString *description) {
     if (!condition)
         [NSException raise: NSInternalInconsistencyException
-                    format: @"Invalid parameter not satisfying: %@", description];
+                    format: @"NSTabViewController: %@", description];
 }
 
 @implementation NSTabViewController
@@ -166,10 +166,10 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
 - (void) setTabView: (NSTabView *) tabView {
     if ([self isViewLoaded])
         [NSException raise: NSInternalInconsistencyException
-                    format: @"the tabView can only be assigned before the view is loaded"];
+                    format: @"NSTabViewController: the tab view cannot be replaced once the view is loaded"];
     if (EX->_tabView != nil)
         [NSException raise: NSInternalInconsistencyException
-                    format: @"A TabView managed by a TabViewController cannot have its delegate modified"];
+                    format: @"NSTabViewController: the controller already has a tab view"];
     EX->_tabView = [tabView retain];
     [EX->_tabView setDelegate: self];
 }
@@ -305,10 +305,10 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
 }
 
 - (void) insertTabViewItem: (NSTabViewItem *) item atIndex: (NSInteger) index {
-    tabViewControllerRequire(item != nil, @"tabViewItem != nil");
+    tabViewControllerRequire(item != nil, @"no tab view item given");
     tabViewControllerRequire(index >= 0 && index <= (NSInteger) [EX->_tabViewItems count],
-                             @"index <= [[_privateData tabViewItems] count] && index >= 0");
-    tabViewControllerRequire([item viewController] != nil, @"[tabViewItem viewController] != nil");
+                             @"no tab can be inserted at this index");
+    tabViewControllerRequire([item viewController] != nil, @"the tab view item has no view controller");
     if ([self tabViewItemForViewController: [item viewController]] != nil)
         return;
     // -insertChildViewController:atIndex: makes an item for every child that has none; this one has its item.
@@ -337,9 +337,9 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
 // a child that leaves it (removeChildViewControllerAtIndex:, removeFromParentViewController, a move to another
 // parent) takes its item along (tabsvc-12, "A's controller removed from its parent").
 - (void) insertChildViewController: (NSViewController *) child atIndex: (NSInteger) index {
-    tabViewControllerRequire(child != nil, @"childViewController != nil");
+    tabViewControllerRequire(child != nil, @"no child view controller given");
     tabViewControllerRequire(index >= 0 && index <= (NSInteger) [[self childViewControllers] count],
-                             @"index <= [[self childViewControllers] count] && index >= 0");
+                             @"no child can be inserted at this index");
     if (EX->_flags & TabFlagInsertingItem) {
         [super insertChildViewController: child atIndex: index];
         return;
@@ -352,7 +352,7 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
 
 - (void) removeChildViewControllerAtIndex: (NSInteger) index {
     tabViewControllerRequire(index >= 0 && index < (NSInteger) [[self childViewControllers] count],
-                             @"index < [[self childViewControllers] count] && index >= 0");
+                             @"there is no child at this index");
     NSTabViewItem *item = [[self tabViewItemForViewController: [[self childViewControllers] objectAtIndex: index]] retain];
 
     // The next selection comes first, while the item is still there (macOS 26.7.3: observers see the neighbour selected
@@ -383,9 +383,9 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
 }
 
 - (void) removeTabViewItem: (NSTabViewItem *) item {
-    tabViewControllerRequire(item != nil, @"tabViewItem != nil");
+    tabViewControllerRequire(item != nil, @"no tab view item given");
     tabViewControllerRequire([[item viewController] parentViewController] == self,
-                             @"[[tabViewItem viewController] parentViewController] == self");
+                             @"the tab view item is not in this controller");
     if ([EX->_tabViewItems indexOfObjectIdenticalTo: item] == NSNotFound)
         return;
     [[item viewController] removeFromParentViewController];
@@ -410,7 +410,7 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
 
     if (index < -1 || index >= count)
         [NSException raise: NSInternalInconsistencyException
-                    format: @"Selected index (%ld) is outside of the valid bounds (0 - %ld)", (long) index,
+                    format: @"NSTabViewController: no tab at index %ld (number of tabs: %ld)", (long) index,
                             (long) count];
     if (index < 0 && [self isViewLoaded])
         return;
