@@ -29,12 +29,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 static void embedContentView(NSView *glass, NSView *content) {
     [content setTranslatesAutoresizingMaskIntoConstraints: NO];
     [glass addSubview: content];
-    [NSLayoutConstraint activateConstraints: @[
+    [NSLayoutConstraint activateConstraints: [NSArray arrayWithObjects:
         [[content leadingAnchor] constraintEqualToAnchor: [glass leadingAnchor]],
         [[content trailingAnchor] constraintEqualToAnchor: [glass trailingAnchor]],
         [[content topAnchor] constraintEqualToAnchor: [glass topAnchor]],
         [[content bottomAnchor] constraintEqualToAnchor: [glass bottomAnchor]],
-    ]];
+        nil]];
 }
 
 @implementation NSGlassEffectView
