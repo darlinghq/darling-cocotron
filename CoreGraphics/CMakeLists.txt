@@ -170,6 +170,7 @@ set(CoreGraphics_sources
 	CGEventSource.m
 	CGEventTap.m
 	CGEventStream.m
+	CGEventPort.m
 	CGSVirtualHID.m
 	CGSTabletEvent.m
 	CGEventObjC.m
@@ -283,6 +284,7 @@ set(CG_WAYLAND_BACKEND_SOURCES
 	CGSConnectionWayland.m
 	CGSWaylandKeyboard.m
 	CGSWaylandForeignToplevels.m
+	CGSWaylandFreeArea.m
 	CGSWaylandPointer.m
 	CGSWaylandCursor.m
 	CGSWaylandClipboard.m

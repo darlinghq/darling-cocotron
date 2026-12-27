@@ -256,7 +256,16 @@ static __thread struct {
         addRoundedRect(context, bounds, radius, corners);
         CGContextClip(context);
     }
-    [self _renderContentsInContext: context];
+    if ([self _roundsOwnContent]) {
+        CGContextSaveGState(context);
+        CGContextBeginPath(context);
+        addRoundedRect(context, bounds, radius, corners);
+        CGContextClip(context);
+        [self _renderContentsInContext: context];
+        CGContextRestoreGState(context);
+    } else {
+        [self _renderContentsInContext: context];
+    }
 
     // The sublayerTransform applies about the anchor point.
     CGPoint anchor = CGPointMake(

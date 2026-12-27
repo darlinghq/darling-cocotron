@@ -152,8 +152,58 @@ static char CALayerTransitionKey;
 
 @implementation CALayer
 
+static uint32_t nextShadowIdentity;
+
+static uint32_t nextShadowLayerIdentity(void) {
+    uint32_t value = __atomic_load_n(&nextShadowIdentity, __ATOMIC_RELAXED);
+
+    while (value != UINT32_MAX) {
+        uint32_t next = value + 1;
+        if (__atomic_compare_exchange_n(&nextShadowIdentity, &value, next, YES,
+                                        __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+            return next;
+    }
+    return 0;
+}
+
+static void advanceShadowGeneration(uint32_t *generation) {
+    uint32_t value = __atomic_load_n(generation, __ATOMIC_RELAXED);
+
+    while (value != 0) {
+        uint32_t next = value == UINT32_MAX ? 0 : value + 1;
+        if (__atomic_compare_exchange_n(generation, &value, next, YES,
+                                        __ATOMIC_RELEASE, __ATOMIC_RELAXED))
+            return;
+    }
+}
+
 + (instancetype) layer {
     return [[[self alloc] init] autorelease];
+}
+
+- (uint32_t) _shadowIdentity {
+    return NS_EXTRA(CALayer, self)->_shadowIdentity;
+}
+
+- (uint32_t) _shadowGeneration {
+    return __atomic_load_n(&NS_EXTRA(CALayer, self)->_shadowGeneration, __ATOMIC_ACQUIRE);
+}
+
+- (uint32_t) _shadowRootGeneration {
+    return __atomic_load_n(&NS_EXTRA(CALayer, self)->_shadowRootGeneration, __ATOMIC_ACQUIRE);
+}
+
+- (void) _markShadowChanged {
+    advanceShadowGeneration(&NS_EXTRA(CALayer, self)->_shadowGeneration);
+    advanceShadowGeneration(&NS_EXTRA(CALayer, self)->_shadowRootGeneration);
+}
+
+- (void) _markShadowPlacementChanged {
+    advanceShadowGeneration(&NS_EXTRA(CALayer, self)->_shadowGeneration);
+}
+
+- (BOOL) _canCacheRendererShadow {
+    return [self class] == [CALayer class];
 }
 
 - (CALayerContext *) _context {
@@ -278,20 +328,44 @@ static void markChanged(CALayer *self) {
     }
 
     // Sublayers that are not kept stop pointing at this layer and its context
-    // before the array that may own them goes away.
+    // before the array that may own them goes away. Marks find them: a search
+    // for each would make adding many sublayers one by one cubic.
+    NSMutableArray *removed = nil;
+    for (CALayer *layer in sublayers)
+        NS_EXTRA(CALayer, layer)->_sublayerMark = YES;
     for (CALayer *layer in NS_EXTRA(CALayer, self)->_sublayers) {
-        if ([sublayers indexOfObjectIdenticalTo: layer] == NSNotFound) {
-            NS_EXTRA(CALayer, layer)->_superlayer = nil;
-            [layer _setContext: nil];
+        if (!NS_EXTRA(CALayer, layer)->_sublayerMark) {
+            if (removed == nil)
+                removed = [NSMutableArray new];
+            [removed addObject: layer];
         }
     }
+    for (CALayer *layer in sublayers)
+        NS_EXTRA(CALayer, layer)->_sublayerMark = NO;
+    for (CALayer *layer in removed) {
+        [layer _setSuperLayer: nil];
+        [layer _setContext: nil];
+    }
+    [removed release];
 
     [NS_EXTRA(CALayer, self)->_sublayers release];
     NS_EXTRA(CALayer, self)->_sublayers = sublayers;
-    [NS_EXTRA(CALayer, self)->_sublayers makeObjectsPerformSelector: @selector(_setSuperLayer:)
-                                withObject: self];
-    [NS_EXTRA(CALayer, self)->_sublayers makeObjectsPerformSelector: @selector(_setContext:)
-                                withObject: NS_EXTRA(CALayer, self)->_context];
+    // Setting the context goes through everything below a layer, so it is left
+    // out for a layer that stays and has it.
+    CALayerContext *context = NS_EXTRA(CALayer, self)->_context;
+    NSMutableArray *changed = nil;
+    for (CALayer *layer in sublayers) {
+        if (NS_EXTRA(CALayer, layer)->_superlayer != self || NS_EXTRA(CALayer, layer)->_context != context) {
+            [layer _setSuperLayer: self];
+            if (changed == nil)
+                changed = [NSMutableArray new];
+            [changed addObject: layer];
+        }
+    }
+    for (CALayer *layer in changed)
+        [layer _setContext: context];
+    [changed release];
+    [self _markShadowChanged];
     [self setNeedsLayout];
 }
 
@@ -300,7 +374,10 @@ static void markChanged(CALayer *self) {
 }
 
 - (void) setDelegate: (id<CALayerDelegate>)value {
+    if (NS_EXTRA(CALayer, self)->_delegate == value)
+        return;
     NS_EXTRA(CALayer, self)->_delegate = value;
+    [self _markShadowChanged];
 }
 
 - (NSString *) name {
@@ -329,7 +406,10 @@ static void markChanged(CALayer *self) {
 }
 
 - (void) setAnchorPoint: (CGPoint) value {
+    if (CGPointEqualToPoint(NS_EXTRA(CALayer, self)->_anchorPoint, value))
+        return;
     NS_EXTRA(CALayer, self)->_anchorPoint = value;
+    [self _markShadowChanged];
     markChanged(self);
 }
 
@@ -376,6 +456,7 @@ static void markChanged(CALayer *self) {
     }
 
     NS_EXTRA(CALayer, self)->_position = value;
+    [self _markShadowPlacementChanged];
     markChanged(self);
 }
 
@@ -400,6 +481,7 @@ static void markChanged(CALayer *self) {
     CGRect oldBounds = NS_EXTRA(CALayer, self)->_bounds;
     BOOL sizeChanged = !CGSizeEqualToSize(oldBounds.size, value.size);
     NS_EXTRA(CALayer, self)->_bounds = value;
+    [self _markShadowChanged];
     markChanged(self);
     // QUIRK: a change of the bounds (an origin-only one included) marks the layer as
     // needing layout when needsLayoutOnGeometryChange is YES (the default), and
@@ -603,6 +685,7 @@ static BOOL CALayerTransformIsAffine(CATransform3D t) {
     }
 
     NS_EXTRA(CALayer, self)->_opacity = value;
+    [self _markShadowPlacementChanged];
     markChanged(self);
 }
 
@@ -623,7 +706,10 @@ static BOOL CALayerTransformIsAffine(CATransform3D t) {
 }
 
 - (void) setOpaque: (BOOL) value {
+    if (NS_EXTRA(CALayer, self)->_opaque == value)
+        return;
     NS_EXTRA(CALayer, self)->_opaque = value;
+    [self _markShadowChanged];
     markChanged(self);
 }
 
@@ -698,6 +784,7 @@ static void unuseSurfaceContents(id contents) {
     if (value != old)
         unuseSurfaceContents(old);
     [old release];
+    [self _markShadowChanged];
     [self _startContextTimer];
 }
 
@@ -706,6 +793,7 @@ static void unuseSurfaceContents(id contents) {
 // move, as setting new contents would.
 - (void) setContentsChanged {
     [self _setTextureContents: nil];
+    [self _markShadowChanged];
     [self _startContextTimer];
 }
 
@@ -717,6 +805,7 @@ static void unuseSurfaceContents(id contents) {
     if (NS_EXTRA(CALayer, self)->_contentsScale == value)
         return;
     NS_EXTRA(CALayer, self)->_contentsScale = value;
+    [self _markShadowChanged];
     [self _startContextTimer];
 }
 
@@ -728,6 +817,7 @@ static void unuseSurfaceContents(id contents) {
     if (CGRectEqualToRect(NS_EXTRA(CALayer, self)->_contentsCenter, value))
         return;
     NS_EXTRA(CALayer, self)->_contentsCenter = value;
+    [self _markShadowChanged];
     [self _startContextTimer];
 }
 
@@ -736,9 +826,12 @@ static void unuseSurfaceContents(id contents) {
 }
 
 - (void) setContentsFormat: (CALayerContentsFormat) value {
+    if (valuesEqual(NS_EXTRA(CALayer, self)->_contentsFormat, value))
+        return;
     value = [value copy];
     [NS_EXTRA(CALayer, self)->_contentsFormat release];
     NS_EXTRA(CALayer, self)->_contentsFormat = value;
+    [self _markShadowChanged];
 }
 
 - (CALayerContentsGravity) contentsGravity {
@@ -751,6 +844,7 @@ static void unuseSurfaceContents(id contents) {
     value = [value copy];
     [NS_EXTRA(CALayer, self)->_contentsGravity release];
     NS_EXTRA(CALayer, self)->_contentsGravity = value;
+    [self _markShadowChanged];
     [self _startContextTimer];
 }
 
@@ -808,6 +902,7 @@ static void unuseSurfaceContents(id contents) {
         return;
     [self _requestImplicitActionForKey: @"transform"];
     NS_EXTRA(CALayer, self)->_transform = value;
+    [self _markShadowPlacementChanged];
     [self _startContextTimer];
 }
 
@@ -830,6 +925,7 @@ static void unuseSurfaceContents(id contents) {
         return;
     [self _requestImplicitActionForKey: @"sublayerTransform"];
     NS_EXTRA(CALayer, self)->_sublayerTransform = value;
+    [self _markShadowChanged];
     [self _startContextTimer];
 }
 
@@ -838,9 +934,12 @@ static void unuseSurfaceContents(id contents) {
 }
 
 - (void) setMinificationFilter: (NSString *) value {
+    if (valuesEqual(NS_EXTRA(CALayer, self)->_minificationFilter, value))
+        return;
     value = [value copy];
     [NS_EXTRA(CALayer, self)->_minificationFilter release];
     NS_EXTRA(CALayer, self)->_minificationFilter = value;
+    [self _markShadowChanged];
 }
 
 - (NSString *) magnificationFilter {
@@ -848,14 +947,20 @@ static void unuseSurfaceContents(id contents) {
 }
 
 - (void) setMagnificationFilter: (NSString *) value {
+    if (valuesEqual(NS_EXTRA(CALayer, self)->_magnificationFilter, value))
+        return;
     value = [value copy];
     [NS_EXTRA(CALayer, self)->_magnificationFilter release];
     NS_EXTRA(CALayer, self)->_magnificationFilter = value;
+    [self _markShadowChanged];
 }
 
 // Shared by -init and -initWithLayer:. The latter must not call -init, or a
 // subclass's override of -init would run again on the copy.
 - (void) _setDefaults {
+    NS_EXTRA(CALayer, self)->_shadowIdentity = nextShadowLayerIdentity();
+    NS_EXTRA(CALayer, self)->_shadowGeneration = 1;
+    NS_EXTRA(CALayer, self)->_shadowRootGeneration = 1;
     NS_EXTRA(CALayer, self)->_superlayer = nil;
     NS_EXTRA(CALayer, self)->_sublayers = [NSArray new];
     NS_EXTRA(CALayer, self)->_delegate = nil;
@@ -1458,6 +1563,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
         return;
     [self _requestImplicitActionForKey: @"backgroundColor"];
     replaceColor(&NS_EXTRA(CALayer, self)->_backgroundColor, value);
+    [self _markShadowChanged];
     [self _startContextTimer];
 }
 
@@ -1470,6 +1576,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
         return;
     [self _requestImplicitActionForKey: @"borderColor"];
     replaceColor(&NS_EXTRA(CALayer, self)->_borderColor, value);
+    [self _markShadowChanged];
     [self _startContextTimer];
 }
 
@@ -1482,6 +1589,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
         return;
     [self _requestImplicitActionForKey: @"borderWidth"];
     NS_EXTRA(CALayer, self)->_borderWidth = value;
+    [self _markShadowChanged];
     [self _startContextTimer];
 }
 
@@ -1494,6 +1602,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
         return;
     [self _requestImplicitActionForKey: @"cornerRadius"];
     NS_EXTRA(CALayer, self)->_cornerRadius = value;
+    [self _markShadowChanged];
     [self _startContextTimer];
 }
 
@@ -1507,6 +1616,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     value = [value copy];
     [NS_EXTRA(CALayer, self)->_cornerCurve release];
     NS_EXTRA(CALayer, self)->_cornerCurve = value;
+    [self _markShadowChanged];
     [self _startContextTimer];
 }
 
@@ -1518,6 +1628,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     if (NS_EXTRA(CALayer, self)->_maskedCorners == value)
         return;
     NS_EXTRA(CALayer, self)->_maskedCorners = value;
+    [self _markShadowChanged];
     [self _startContextTimer];
 }
 
@@ -1529,6 +1640,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     if (NS_EXTRA(CALayer, self)->_masksToBounds == value)
         return;
     NS_EXTRA(CALayer, self)->_masksToBounds = value;
+    [self _markShadowChanged];
     [self _startContextTimer];
 }
 
@@ -1536,6 +1648,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     if (NS_EXTRA(CALayer, self)->_isOwnSurface == value)
         return;
     NS_EXTRA(CALayer, self)->_isOwnSurface = value;
+    [self _markShadowChanged];
     [self _startContextTimer];
 }
 
@@ -1578,6 +1691,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     [value _setSuperLayer: self];
     [value _setContext: NS_EXTRA(CALayer, self)->_context];
     [old release];
+    [self _markShadowChanged];
     [self _startContextTimer];
 }
 
@@ -1616,6 +1730,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
         return;
     [self _requestImplicitActionForKey: @"shadowColor"];
     replaceColor(&NS_EXTRA(CALayer, self)->_shadowColor, value);
+    [self _markShadowPlacementChanged];
     [self _startContextTimer];
 }
 
@@ -1628,6 +1743,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
         return;
     [self _requestImplicitActionForKey: @"shadowOpacity"];
     NS_EXTRA(CALayer, self)->_shadowOpacity = value;
+    [self _markShadowPlacementChanged];
     [self _startContextTimer];
 }
 
@@ -1640,6 +1756,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
         return;
     [self _requestImplicitActionForKey: @"shadowRadius"];
     NS_EXTRA(CALayer, self)->_shadowRadius = value;
+    [self _markShadowChanged];
     [self _startContextTimer];
 }
 
@@ -1652,6 +1769,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
         return;
     [self _requestImplicitActionForKey: @"shadowOffset"];
     NS_EXTRA(CALayer, self)->_shadowOffset = value;
+    [self _markShadowPlacementChanged];
     [self _startContextTimer];
 }
 
@@ -1666,6 +1784,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     if (NS_EXTRA(CALayer, self)->_shadowPath)
         CGPathRelease(NS_EXTRA(CALayer, self)->_shadowPath);
     NS_EXTRA(CALayer, self)->_shadowPath = copy;
+    [self _markShadowChanged];
     [self _startContextTimer];
 }
 
@@ -1677,6 +1796,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     if (NS_EXTRA(CALayer, self)->_allowsGroupOpacity == value)
         return;
     NS_EXTRA(CALayer, self)->_allowsGroupOpacity = value;
+    [self _markShadowChanged];
     [self _startContextTimer];
 }
 
@@ -1688,6 +1808,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     if (NS_EXTRA(CALayer, self)->_allowsGroupBlending == value)
         return;
     NS_EXTRA(CALayer, self)->_allowsGroupBlending = value;
+    [self _markShadowChanged];
     [self _startContextTimer];
 }
 
@@ -1700,6 +1821,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     if (NS_EXTRA(CALayer, self)->_allowsDisplayCompositing == normalized)
         return;
     NS_EXTRA(CALayer, self)->_allowsDisplayCompositing = normalized;
+    [self _markShadowChanged];
     [self _startContextTimer];
 }
 
@@ -1747,6 +1869,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     if (NS_EXTRA(CALayer, self)->_punchoutShadow == normalized)
         return;
     NS_EXTRA(CALayer, self)->_punchoutShadow = normalized;
+    [self _markShadowChanged];
     [self _startContextTimer];
 }
 
@@ -1762,6 +1885,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     if (NS_EXTRA(CALayer, self)->_hidden == value)
         return;
     NS_EXTRA(CALayer, self)->_hidden = value;
+    [self _markShadowPlacementChanged];
     [self _startContextTimer];
 }
 
@@ -1782,6 +1906,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
         return;
     [self _requestImplicitActionForKey: @"zPosition"];
     NS_EXTRA(CALayer, self)->_zPosition = value;
+    [self _markShadowPlacementChanged];
     [self _startContextTimer];
 }
 
@@ -1793,6 +1918,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     if (NS_EXTRA(CALayer, self)->_anchorPointZ == value)
         return;
     NS_EXTRA(CALayer, self)->_anchorPointZ = value;
+    [self _markShadowPlacementChanged];
     [self _startContextTimer];
 }
 
@@ -1804,6 +1930,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     if (CGRectEqualToRect(NS_EXTRA(CALayer, self)->_contentsRect, value))
         return;
     NS_EXTRA(CALayer, self)->_contentsRect = value;
+    [self _markShadowChanged];
     [self _startContextTimer];
 }
 
@@ -1812,7 +1939,10 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
 }
 
 - (void) setMinificationFilterBias: (float) value {
+    if (NS_EXTRA(CALayer, self)->_minificationFilterBias == value)
+        return;
     NS_EXTRA(CALayer, self)->_minificationFilterBias = value;
+    [self _markShadowChanged];
 }
 
 - (NSArray *) backgroundFilters {
@@ -2085,6 +2215,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     if (NS_EXTRA(CALayer, self)->_geometryFlipped == value)
         return;
     NS_EXTRA(CALayer, self)->_geometryFlipped = value;
+    [self _markShadowChanged];
     [self _startContextTimer];
 }
 
@@ -2373,6 +2504,7 @@ static CFTimeInterval layerTimeFromAbsolute(CALayer *layer, CFTimeInterval time)
 
 - (void) setNeedsDisplayInRect: (CGRect) rect {
     NS_EXTRA(CALayer, self)->_needsDisplay = YES;
+    [self _markShadowChanged];
     // Get a frame rendered: the context's timer renders, presents, and stops
     // again once no animations are running.
     [self _startContextTimer];
@@ -3209,6 +3341,10 @@ static void makeLayerDefaults(void) {
     return NO;
 }
 
+- (BOOL) _roundsOwnContent {
+    return NO;
+}
+
 - (BOOL) _drawLayerContents: (CGRect) bounds opacity: (CGFloat) opacity {
     return NO;
 }
@@ -3225,9 +3361,13 @@ static void makeLayerDefaults(void) {
 }
 
 - (void) setContentsSwizzle: (NSString *) value {
+    if (valuesEqual(NS_EXTRA(CALayer, self)->_contentsSwizzle, value))
+        return;
     value = [value copy];
     [NS_EXTRA(CALayer, self)->_contentsSwizzle release];
     NS_EXTRA(CALayer, self)->_contentsSwizzle = value;
+    [self _markShadowChanged];
+    markChanged(self);
 }
 
 - (NSString *) contentsScaling {
@@ -3235,9 +3375,12 @@ static void makeLayerDefaults(void) {
 }
 
 - (void) setContentsScaling: (NSString *) value {
+    if (valuesEqual(NS_EXTRA(CALayer, self)->_contentsScaling, value))
+        return;
     value = [value copy];
     [NS_EXTRA(CALayer, self)->_contentsScaling release];
     NS_EXTRA(CALayer, self)->_contentsScaling = value;
+    [self _markShadowChanged];
 }
 
 - (CGColorRef) contentsMultiplyColor {
@@ -3248,6 +3391,7 @@ static void makeLayerDefaults(void) {
     if (colorsEqual(NS_EXTRA(CALayer, self)->_contentsMultiplyColor, value))
         return;
     replaceColor(&NS_EXTRA(CALayer, self)->_contentsMultiplyColor, value);
+    [self _markShadowChanged];
     [self _startContextTimer];
 }
 

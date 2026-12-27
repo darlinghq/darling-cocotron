@@ -1115,7 +1115,8 @@ static NSImage *iconOfApplicationBundle(NSBundle *bundle) {
         if (check == exclude)
             continue;
 
-        if ([check _isActive])
+        // A nonactivating panel with the focus keeps an active application active, and does not activate one.
+        if ([check _isActive] && (NS_EXTRA(NSApplication, self)->_isActive || ![check _isNonactivatingPanel]))
             return YES;
     }
 
@@ -2933,12 +2934,8 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
 
         NSWindow *window = [event window];
 
-        // In theory this could get weird, but all we want is the ESC-cancel
-        // keybinding, afaik NSApp doesn't respond to any other
-        // doCommandBySelectors...
-        if ([event type] == NSKeyDown && window == [session modalWindow])
-            [self interpretKeyEvents: [NSArray arrayWithObject: event]];
-
+        // QUIRK: the Escape key does not end the session; it goes to the window like any other key, where a button can have it as
+        // its key equivalent. Undocumented; black-box observation on macOS 26.7.3 (tier 2). Test: tests/appkit-modal-escape.m
         if (isModalWindowOrItsSheet(window, [session modalWindow]) || [window worksWhenModal])
             [self sendEvent: event];
         else if ([event type] == NSLeftMouseDown)
@@ -3506,7 +3503,14 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
     [_windows addObject: window];
 }
 
+// Whether the focus of the window says nothing about the application, which is not active and stays so.
+- (BOOL) _focusLeavesInactive: (NSWindow *) window {
+    return !NS_EXTRA(NSApplication, self)->_isActive && [window _isNonactivatingPanel];
+}
+
 - (void) _windowWillBecomeActive: (NSWindow *) window {
+    if ([self _focusLeavesInactive: window])
+        return;
     [NS_EXTRA(NSApplication, self)->_attentionTimer invalidate];
     NS_EXTRA(NSApplication, self)->_attentionTimer = nil;
 
@@ -3533,6 +3537,8 @@ static NSTimeInterval lastActivationTime;
 }
 
 - (void) _windowDidBecomeActive: (NSWindow *) window {
+    if ([self _focusLeavesInactive: window])
+        return;
     resignPending = NO;
     lastActivationTime = NSEventCurrentTime();
     // A window of this process has the input focus, which makes the process the front process:
@@ -3557,6 +3563,8 @@ static NSTimeInterval lastActivationTime;
 }
 
 - (void) _windowWillBecomeDeactive: (NSWindow *) window {
+    if ([self _focusLeavesInactive: window])
+        return;
     if (![self isActiveExcludingWindow: window] && !resignPending) {
         resignPending = YES;
 #if __BLOCKS__
@@ -3620,7 +3628,10 @@ static NSTimeInterval lastActivationTime;
     // A window of the application that was made key and shown a moment ago is about to receive the focus, which
     // the window system reports after its own pass (as when a window is closed while its successor is ordered
     // in). The focus that left the previous window did not go to another application.
+    // Nor does a nonactivating panel of another application that has the focus make that one active.
     if (!forced) {
+        if (_CGSNativeConnectionNonactivatingWindowHasFocus())
+            return;
         for (NSWindow *window in _windows)
             if ([window _awaitsPlatformActivation])
                 return;

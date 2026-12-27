@@ -41,7 +41,7 @@ NS_ASSUME_NONNULL_BEGIN
         NSString *_keyEquivalent;
         unsigned _keyEquivalentModifierMask;
         NSString *_mnemonic;
-        unsigned _mnemonicLocation;
+        NSUInteger _mnemonicLocation;
         NSMenu *_submenu;
         NSInteger _tag;
         NSInteger _indentationLevel;
@@ -90,7 +90,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nullable, nonatomic, copy) NSString *subtitle API_AVAILABLE(macos(14.4));
 @property(nullable, nonatomic, copy) NSAttributedString *attributedTitle;
 - (null_unspecified NSString *) mnemonic;
-@property(nonatomic) unsigned mnemonicLocation;
+@property(nonatomic) NSUInteger mnemonicLocation;
 @property(nullable, weak) id target;
 @property(nonatomic) SEL action;
 @property(nonatomic) NSInteger indentationLevel;

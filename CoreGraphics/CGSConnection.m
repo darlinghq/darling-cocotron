@@ -731,6 +731,11 @@ static void* g_nativeObserver;
 	return NULL;
 }
 
+-(BOOL) nonactivatingWindowHasFocus
+{
+	return NO;
+}
+
 -(uint64_t) modifierFlags
 {
 	return 0;

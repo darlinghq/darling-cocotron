@@ -7,9 +7,10 @@
 
 // CGPDFStringCopyDate on the date format of ISO 32000-1 section 7.9.4, and CGPDFDocumentUnlockWithPassword.
 // The rows outside DARLING are what macOS 26.7.3 gives, also where neither that standard nor Apple's
-// documentation says; rows under DARLING are deliberately different there, were not measured, or state what
-// Darling cannot do. A date without a counted zone is UT on that Mac also with the system zone set to
-// America/New_York (measured for some of these forms, assumed for the others). Darling builds need -DDARLING=1. The expected dates are seconds since 2001-01-01 00:00:00 UT.
+// documentation says; rows under DARLING are deliberately different there, or were not measured.
+// A date without a counted zone is UT on that Mac also with the system zone set to America/New_York (measured for some of
+// these forms, assumed for the others). Darling builds need -DDARLING=1. The expected dates are seconds since
+// 2001-01-01 00:00:00 UT.
 // The encrypted document is that of coregraphics-pdf-encryption.c (user password "secret").
 // Exits non-zero on failure.
 
@@ -135,6 +136,9 @@ static CGPDFDocumentRef createDocument(int encrypted) {
     // an encrypted file would need its strings encrypted
     for (int i = 0; !encrypted && i < dateCount; i++)
         append(data, "/D%d %s\n", i, dates[i].string);
+    // the title "Unlocked content", encrypted with the user password "secret"
+    if (encrypted)
+        append(data, "/Title <BC5778080434FFAF8FA00AD59987E5DF>\n");
     append(data, ">>\nendobj\n");
     if (encrypted) {
         offsets[4] = CFDataGetLength(data);
@@ -187,16 +191,20 @@ int main(void) {
     CHECK(!CGPDFDocumentUnlockWithPassword(locked, "wrong"), "a wrong password unlocked");
     CHECK(!CGPDFDocumentIsUnlocked(locked), "unlocked after wrong passwords");
 #ifdef DARLING
-    // no decryption: the right password does not unlock either
-    CHECK(!CGPDFDocumentUnlockWithPassword(locked, "secret"), "reported as unlocked without decryption");
-    CHECK(!CGPDFDocumentIsUnlocked(locked), "unlocked without decryption");
     CHECK(!CGPDFDocumentUnlockWithPassword(locked, NULL), "NULL password"); // crashes on macOS
     CHECK(!CGPDFDocumentUnlockWithPassword(NULL, ""), "NULL document");
     CHECK(CGPDFStringCopyDate(NULL) == NULL, "NULL string");
-#else
+#endif
     CHECK(CGPDFDocumentUnlockWithPassword(locked, "secret"), "the user password did not unlock");
     CHECK(CGPDFDocumentIsUnlocked(locked), "locked after the user password");
-#endif
+    CHECK(CGPDFDocumentGetNumberOfPages(locked) == 1, "the unlocked document has no page");
+    CGPDFStringRef encryptedTitle = NULL;
+    CGPDFDictionaryRef lockedInfo = CGPDFDocumentGetInfo(locked);
+    CHECK(lockedInfo != NULL && CGPDFDictionaryGetString(lockedInfo, "Title", &encryptedTitle), "no title after unlocking");
+    CFStringRef title = encryptedTitle != NULL ? CGPDFStringCopyTextString(encryptedTitle) : NULL;
+    CHECK(title != NULL && CFEqual(title, CFSTR("Unlocked content")), "the title is not the decrypted one");
+    if (title != NULL)
+        CFRelease(title);
     // on macOS a wrong password locks an unlocked document again
     CHECK(!CGPDFDocumentUnlockWithPassword(locked, "wrong"), "a wrong password was accepted afterwards");
     CHECK(!CGPDFDocumentIsUnlocked(locked), "unlocked after a last wrong password");

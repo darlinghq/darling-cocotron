@@ -57,8 +57,8 @@ enum {
 - (double) maxValue;
 - (double) warningValue;
 - (double) criticalValue;
-- (int) numberOfTickMarks;
-- (int) numberOfMajorTickMarks;
+- (NSInteger) numberOfTickMarks;
+- (NSInteger) numberOfMajorTickMarks;
 - (NSTickMarkPosition) tickMarkPosition;
 
 - (void) setLevelIndicatorStyle: (NSLevelIndicatorStyle) style;
@@ -66,8 +66,8 @@ enum {
 - (void) setMaxValue: (double) value;
 - (void) setWarningValue: (double) value;
 - (void) setCriticalValue: (double) value;
-- (void) setNumberOfTickMarks: (int) count;
-- (void) setNumberOfMajorTickMarks: (int) count;
+- (void) setNumberOfTickMarks: (NSInteger) count;
+- (void) setNumberOfMajorTickMarks: (NSInteger) count;
 - (void) setTickMarkPosition: (NSTickMarkPosition) position;
 - (void) setImage: (NSImage *) image;
 
@@ -75,7 +75,7 @@ enum {
 @property(nullable, strong) NSImage *ratingPlaceholderImage;
 - (double) _ratingValueAtPoint: (NSPoint) point inRect: (NSRect) frame;
 
-- (double) tickMarkValueAtIndex: (int) index;
-- (NSRect) rectOfTickMarkAtIndex: (int) index;
+- (double) tickMarkValueAtIndex: (NSInteger) index;
+- (NSRect) rectOfTickMarkAtIndex: (NSInteger) index;
 
 @end

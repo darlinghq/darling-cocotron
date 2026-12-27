@@ -329,6 +329,9 @@ void O2PDF_render_Do(O2PDFScanner *scanner, void *info) {
         NSUInteger count;
         BOOL layer = NO;
 
+        if (![content mayDrawForm: stream])
+            return;
+
         if (![dictionary getDictionaryForKey: "Resources" value: &resources])
             resources = nil;
 
@@ -376,11 +379,20 @@ void O2PDF_render_Do(O2PDFScanner *scanner, void *info) {
                                                             info: info]
                 autorelease];
 
-        [doScanner scan];
-
-        if (layer)
-            O2ContextEndTransparencyLayer(context);
-        O2ContextRestoreGState(context);
+        @try {
+            [doScanner scan];
+        } @finally {
+            // the states the form saved and did not restore, its layer, then its own state
+            while ([contentStream restoreState])
+                O2ContextRestoreGState(context);
+            @try {
+                if (layer)
+                    O2ContextEndTransparencyLayer(context);
+            } @finally {
+                // compositing the layer may raise as well
+                O2ContextRestoreGState(context);
+            }
+        }
     } else if (strcmp(subtype, "Image") == 0) {
         O2Image *image = [O2Image imageWithPDFObject: stream];
 
@@ -564,6 +576,10 @@ static void applySoftMaskDictionary(O2Context *context, O2PDFScanner *scanner,
     O2ColorSpaceRef graySpace = NULL;
     O2ImageRef maskImage = NULL;
 
+    // the group is a form: not one that is being drawn, and counted with the others
+    if (![[scanner contentStream] mayDrawForm: groupStream])
+        return;
+
     smaskDepth++;
 
     rgbSpace = O2ColorSpaceCreateDeviceRGB();
@@ -651,7 +667,14 @@ static void applySoftMaskDictionary(O2Context *context, O2PDFScanner *scanner,
             initWithContentStream: contentStream
                     operatorTable: operatorTable
                              info: maskCtx] autorelease];
-    [groupScanner scan];
+    @try {
+        [groupScanner scan];
+    } @catch (id exception) {
+        O2ContextRelease(maskCtx);
+        O2ColorSpaceRelease(rgbSpace);
+        smaskDepth--;
+        @throw;
+    }
     O2ContextRestoreGState(maskCtx);
 
     O2Function *trFunc = nil;
@@ -1158,13 +1181,16 @@ void O2PDF_render_q(O2PDFScanner *scanner, void *info) {
     O2Context *context = kgContextFromInfo(info);
 
     O2ContextSaveGState(context);
+    [[scanner contentStream] saveState];
 }
 
 // grestore
 void O2PDF_render_Q(O2PDFScanner *scanner, void *info) {
     O2Context *context = kgContextFromInfo(info);
 
-    O2ContextRestoreGState(context);
+    // a surplus Q must not restore a state saved outside this stream
+    if ([[scanner contentStream] restoreState])
+        O2ContextRestoreGState(context);
 }
 
 // Append rectangle to path

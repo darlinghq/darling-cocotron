@@ -36,7 +36,9 @@ static CTLineRef createLine(NSString *string, CTWritingDirection direction)
     CTFontRef font = CTFontCreateWithName(CFSTR("Helvetica"), 20, NULL);
     CTParagraphStyleSetting setting = { kCTParagraphStyleSpecifierBaseWritingDirection, sizeof(direction), &direction };
     CTParagraphStyleRef style = CTParagraphStyleCreate(&setting, 1);
-    NSDictionary *attributes = @{ (id) kCTFontAttributeName: (id) font, (id) kCTParagraphStyleAttributeName: (id) style };
+    // without kerning: it moves glyphs by offsets, off the caret positions this test takes from the glyphs
+    NSDictionary *attributes = @{ (id) kCTFontAttributeName: (id) font, (id) kCTParagraphStyleAttributeName: (id) style,
+                                  (id) kCTKernAttributeName: @0 };
     NSAttributedString *attributed = [[NSAttributedString alloc] initWithString: string attributes: attributes];
     CTLineRef line = CTLineCreateWithAttributedString((CFAttributedStringRef) attributed);
     [attributed release];

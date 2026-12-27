@@ -134,7 +134,7 @@ static bool isUsable(const CGSSharedWindow* entry)
 
 	return entry->layout == kCGSSharedWindowLayout && fabs(listing->x) <= limit && fabs(listing->y) <= limit &&
 		listing->width >= 0 && listing->width <= limit && listing->height >= 0 && listing->height <= limit &&
-		listing->alpha >= 0 && listing->alpha <= 1;
+		listing->alpha >= 0 && listing->alpha <= 1 && listing->sharing <= kCGWindowSharingReadWrite;
 }
 
 @implementation CGSWindow (SharedList)
@@ -227,8 +227,7 @@ static int compareForeignWindows(const void* a, const void* b)
 	[description setObject: [NSNumber numberWithDouble: listing->alpha] forKey: (NSString*) kCGWindowAlpha];
 	[description setObject: [NSNumber numberWithBool: listing->onScreen != 0] forKey: (NSString*) kCGWindowIsOnscreen];
 	[description setObject: [NSNumber numberWithInt: kCGBackingStoreBuffered] forKey: (NSString*) kCGWindowStoreType];
-	// Whether a window may be read is not known here, so it is listed as one that may not.
-	[description setObject: [NSNumber numberWithInt: kCGWindowSharingNone] forKey: (NSString*) kCGWindowSharingState];
+	[description setObject: [NSNumber numberWithInt: listing->sharing] forKey: (NSString*) kCGWindowSharingState];
 	[description setObject: [NSNumber numberWithLongLong: (long long) bounds.size.width * bounds.size.height * 4]
 		forKey: (NSString*) kCGWindowMemoryUsage];
 	CFDictionaryRef boundsDictionary = CGRectCreateDictionaryRepresentation(bounds);
@@ -277,13 +276,15 @@ static int compareForeignWindows(const void* a, const void* b)
 	if (count > 0)
 		qsort(found, count, sizeof(*found), compareForeignWindows);
 
-	// Since macOS 10.15 only an application that may record the screen is given the titles of other processes' windows
-	// (WWDC 2019, session 701).
-	BOOL withTitles = count > 0 && CGPreflightScreenCaptureAccess();
+	// Since macOS 10.15 only an application that may record the screen is given the titles and the sharing state of other
+	// processes' windows (WWDC 2019, session 701). To the others no window is one they can read.
+	BOOL mayRecord = count > 0 && CGPreflightScreenCaptureAccess();
 	for (size_t i = 0; i < count; i++)
 	{
-		const CGSSharedWindow* entry = &found[i].entry;
-		NSString* title = withTitles && entry->title[0] != '\0' ? newText(entry->title, sizeof(entry->title)) : nil;
+		CGSSharedWindow* entry = &found[i].entry;
+		if (!mayRecord)
+			entry->listing.sharing = kCGWindowSharingNone;
+		NSString* title = mayRecord && entry->title[0] != '\0' ? newText(entry->title, sizeof(entry->title)) : nil;
 		NSString* name = newText(entry->ownerName, sizeof(entry->ownerName));
 		[descriptions addObject: [self descriptionOfWindow: found[i].windowID listing: &entry->listing title: title
 			owner: found[i].pid name: name]];

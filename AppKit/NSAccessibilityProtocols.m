@@ -45,9 +45,11 @@
 #import <AppKit/NSSearchFieldCell.h>
 #import <AppKit/NSSecureTextField.h>
 #import <AppKit/NSSecureTextFieldCell.h>
+#import <AppKit/NSSecureTextView.h>
 #import <AppKit/NSSliderCell.h>
 #import <AppKit/NSText.h>
 #import <AppKit/NSTextFieldCell.h>
+#import <AppKit/NSTextView.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSWindow.h>
 #import <objc/runtime.h>
@@ -335,6 +337,83 @@ static NSArray *viewChildren(NSView *view) {
     return NSAccessibilityUnignoredChildren(shown);
 }
 
+// QUIRK: the methods an NSResponder has for the actions send the old -accessibilityPerformAction: and answer NO also when
+// that did something. A responder without the old method raises for it. Not documented. Evidence: black-box observation on
+// macOS 26.7.3 (tier 2). Test: tests/appkit-responder-accessibility-actions.m
+// The old methods of AppKit's own classes are for the actions those classes have themselves.
+static BOOL performOldAction(NSResponder *responder, NSString *action) {
+    SEL old = @selector(accessibilityPerformAction:);
+
+    if (![responder respondsToSelector: old] || !_NSAccessibilityIsOwnMethod(responder, old))
+        [responder accessibilityPerformAction: action];
+    return NO;
+}
+
+@implementation NSResponder (NSAccessibility)
+
+// QUIRK: accessibility clients may use everything but the setters that the class has from AppKit. Of those,
+// -setAccessibilityElement: is allowed, and the ones for the focus and the value where they change the view. Not
+// documented. Evidence: black-box observation on macOS 26.7.3 (tier 2).
+// Test: tests/appkit-responder-accessibility-actions.m
+- (BOOL) isAccessibilitySelectorAllowed: (SEL) selector {
+    if (selector == NULL)
+        return NO;
+    if (strncmp(sel_getName(selector), "setAccessibility", 16) != 0 || selector == @selector(setAccessibilityElement:))
+        return YES;
+    if ([self respondsToSelector: selector] && !_NSAccessibilityIsOwnMethod(self, selector))
+        return YES;
+    return (selector == @selector(setAccessibilityFocused:) &&
+            _NSAccessibilityLegacyIsAttributeSettable(self, NSAccessibilityFocusedAttribute)) ||
+           (selector == @selector(setAccessibilityValue:) &&
+            _NSAccessibilityLegacyIsAttributeSettable(self, NSAccessibilityValueAttribute));
+}
+
+- (BOOL) accessibilityPerformCancel {
+    return performOldAction(self, NSAccessibilityCancelAction);
+}
+
+- (BOOL) accessibilityPerformConfirm {
+    return performOldAction(self, NSAccessibilityConfirmAction);
+}
+
+- (BOOL) accessibilityPerformDecrement {
+    return performOldAction(self, NSAccessibilityDecrementAction);
+}
+
+- (BOOL) accessibilityPerformDelete {
+    return performOldAction(self, NSAccessibilityDeleteAction);
+}
+
+- (BOOL) accessibilityPerformIncrement {
+    return performOldAction(self, NSAccessibilityIncrementAction);
+}
+
+- (BOOL) accessibilityPerformPick {
+    return performOldAction(self, NSAccessibilityPickAction);
+}
+
+- (BOOL) accessibilityPerformPress {
+    return performOldAction(self, NSAccessibilityPressAction);
+}
+
+- (BOOL) accessibilityPerformRaise {
+    return performOldAction(self, NSAccessibilityRaiseAction);
+}
+
+- (BOOL) accessibilityPerformShowAlternateUI {
+    return performOldAction(self, NSAccessibilityShowAlternateUIAction);
+}
+
+- (BOOL) accessibilityPerformShowDefaultUI {
+    return performOldAction(self, NSAccessibilityShowDefaultUIAction);
+}
+
+- (BOOL) accessibilityPerformShowMenu {
+    return performOldAction(self, NSAccessibilityShowMenuAction);
+}
+
+@end
+
 @implementation NSView (NSAccessibility)
 
 ACCESSIBILITY_COMMON_METHODS
@@ -434,6 +513,44 @@ ACCESSIBILITY_COMMON_METHODS
 
 - (BOOL) isAccessibilityEnabled {
     return _NSAccessibilityStoredBool(self, NSAccessibilityEnabledAttribute, [self isEnabled]);
+}
+
+// The value is set on the cell.
+- (BOOL) _accessibilityCanSetAttribute: (NSString *) attribute {
+    return [attribute isEqualToString: NSAccessibilityFocusedAttribute] && [self isEnabled] && [self acceptsFirstResponder];
+}
+
+@end
+
+@implementation NSTextView (NSAccessibility)
+
+// The text of a secure text view is never given out, also not a value that was set for accessibility.
+- (id) accessibilityValue {
+    if ([self isKindOfClass: [NSSecureTextView class]])
+        return @"";
+    return _NSAccessibilityStoredObject(self, NSAccessibilityValueAttribute, [self string]);
+}
+
+- (BOOL) _accessibilityCanSetAttribute: (NSString *) attribute {
+    if ([attribute isEqualToString: NSAccessibilityValueAttribute])
+        return [self isEditable];
+    return [attribute isEqualToString: NSAccessibilityFocusedAttribute] && [self isSelectable] && [self acceptsFirstResponder];
+}
+
+// Replaces the text as an application does for its user: the delegate can refuse it, and it can be undone.
+// QUIRK: anything but a string, also an attributed string, is ignored without an error. Not documented. Evidence: black-box
+// observation on macOS 26.7.3 (tier 2). Test: tests/appkit-responder-accessibility-actions.m
+- (void) setAccessibilityValue: (id) value {
+    if (![self isEditable]) {
+        [super setAccessibilityValue: value];
+        return;
+    }
+    NSRange range = NSMakeRange(0, [[self string] length]);
+    if (![value isKindOfClass: [NSString class]] || ![self shouldChangeTextInRange: range replacementString: value])
+        return;
+    _NSAccessibilityRemoveStoredValue(self, NSAccessibilityValueAttribute);
+    [self replaceCharactersInRange: range withString: value];
+    [self didChangeText];
 }
 
 @end

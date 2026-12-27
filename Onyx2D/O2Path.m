@@ -717,7 +717,7 @@ O2PathRef O2PathCreateCopyByStrokingPath(O2PathRef self,
     FT_Library library = NULL;
     FT_Stroker stroker = NULL;
     FT_Outline outline = {0};
-    BOOL allocated = NO;
+    BOOL allocated = NO, skipped = NO;
     O2MutablePathRef path = nil;
     O2PathRef result = nil;
     @try {
@@ -759,7 +759,15 @@ O2PathRef O2PathCreateCopyByStrokingPath(O2PathRef self,
                 }
             }
             BOOL closed = end < elementCount && elements[end] == kO2PathElementCloseSubpath;
-            if (degenerate) {
+            FT_Vector start = {llround((current.x - origin.x) * scale),
+                               llround((current.y - origin.y) * scale)};
+            // Too short for the stroker to have a direction. A dash pattern can leave such a piece at the end of a line.
+            BOOL collapsed = !degenerate;
+            for (size_t i = pointIndex; i < endPoint; i++)
+                if (llround((points[i].x - origin.x) * scale) != start.x ||
+                    llround((points[i].y - origin.y) * scale) != start.y)
+                    collapsed = NO;
+            if (degenerate || collapsed) {
                 // Match FreeType outer-contour winding for nonzero fills: a
                 // circle mirrored at its center runs the other way round.
                 if (cap == 1 && (closed || endPoint > pointIndex)) {
@@ -769,17 +777,24 @@ O2PathRef O2PathCreateCopyByStrokingPath(O2PathRef self,
                     O2PathAddEllipseInRect(path, &mirror,
                         O2RectMake(current.x - radius, current.y - radius, width, width));
                 }
+                if (cap == 2 && collapsed) {
+                    size_t i = pointIndex;
+                    while (points[i].x == current.x && points[i].y == current.y)
+                        i++;
+                    O2Float x = points[i].x - current.x, y = points[i].y - current.y, length = hypot(x, y);
+                    x *= radius / length;
+                    y *= radius / length;
+                    O2PathMoveToPoint(path, transform, current.x - x + y, current.y - y - x);
+                    O2PathAddLineToPoint(path, transform, current.x - x - y, current.y - y + x);
+                    O2PathAddLineToPoint(path, transform, current.x + x - y, current.y + y + x);
+                    O2PathAddLineToPoint(path, transform, current.x + x + y, current.y + y - x);
+                    O2PathCloseSubpath(path);
+                }
+                skipped |= collapsed;
+                if (!closed && endPoint > pointIndex)
+                    current = points[endPoint - 1];
                 pointIndex = endPoint;
             } else {
-                FT_Vector start = {llround((current.x - origin.x) * scale),
-                                   llround((current.y - origin.y) * scale)};
-                BOOL collapsed = YES;
-                for (size_t i = pointIndex; i < endPoint; i++)
-                    if (llround((points[i].x - origin.x) * scale) != start.x ||
-                        llround((points[i].y - origin.y) * scale) != start.y)
-                        collapsed = NO;
-                if (collapsed)
-                    return nil;
                 if (FT_Stroker_BeginSubPath(stroker, &start, !closed))
                     return nil;
                 for (size_t i = index; i < end; i++) {
@@ -802,30 +817,36 @@ O2PathRef O2PathCreateCopyByStrokingPath(O2PathRef self,
                 }
                 if (FT_Stroker_EndSubPath(stroker))
                     return nil;
+                // One subpath at a time: an FT_Outline holds at most SHRT_MAX points.
+                FT_UInt count, contours;
+                if (FT_Stroker_GetCounts(stroker, &count, &contours) ||
+                    count > SHRT_MAX || contours > SHRT_MAX)
+                    return nil;
+                if (count != 0) {
+                    if (FT_Outline_New(library, count, contours, &outline))
+                        return nil;
+                    allocated = YES;
+                    outline.n_points = outline.n_contours = 0;
+                    FT_Stroker_Export(stroker, &outline);
+                    O2StrokeOutput output = {path, origin, scale, transform, NO};
+                    FT_Outline_Funcs functions = {ELFCALLS_STRIP(O2StrokeMove), ELFCALLS_STRIP(O2StrokeLine),
+                        ELFCALLS_STRIP(O2StrokeQuad), ELFCALLS_STRIP(O2StrokeCubic), 0, 0};
+                    if (FT_Outline_Decompose(&outline, &functions, &output))
+                        return nil;
+                    if (output.contour)
+                        O2PathCloseSubpath(path);
+                    FT_Outline_Done(library, &outline);
+                    allocated = NO;
+                }
+                FT_Stroker_Rewind(stroker);
                 if (!closed)
                     current = points[endPoint - 1];
             }
             index = end + (closed ? 1 : 0);
             closedPreviously = closed;
         }
-        FT_UInt count, contours;
-        if (FT_Stroker_GetCounts(stroker, &count, &contours) ||
-            count > SHRT_MAX || contours > SHRT_MAX)
+        if (skipped && O2PathIsEmpty(path))
             return nil;
-        if (count != 0) {
-            if (FT_Outline_New(library, count, contours, &outline))
-                return nil;
-            allocated = YES;
-            outline.n_points = outline.n_contours = 0;
-            FT_Stroker_Export(stroker, &outline);
-            O2StrokeOutput output = {path, origin, scale, transform, NO};
-            FT_Outline_Funcs functions = {ELFCALLS_STRIP(O2StrokeMove), ELFCALLS_STRIP(O2StrokeLine),
-                ELFCALLS_STRIP(O2StrokeQuad), ELFCALLS_STRIP(O2StrokeCubic), 0, 0};
-            if (FT_Outline_Decompose(&outline, &functions, &output))
-                return nil;
-            if (output.contour)
-                O2PathCloseSubpath(path);
-        }
         const O2Point *outputPoints = O2PathPoints(path);
         for (size_t i = 0; i < O2PathNumberOfPoints(path); i++)
             if (!isfinite(outputPoints[i].x) || !isfinite(outputPoints[i].y))

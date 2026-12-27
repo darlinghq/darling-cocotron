@@ -85,6 +85,11 @@ NSString *_NSTruncatedStringWithAttributesInRect(NSString *string,
     [_view removeFromSuperview];
     [self setView: nil];
     [previous release];
+    // QUIRK: taking the view controller away raises. The item is left without a controller. Not documented.
+    // Evidence: black-box observation on macOS 26.7.3 and 10.14.4 (tier 2). An item that has no controller takes nil
+    // silently. Test: tests/appkit-tabview-item-controllers.m.
+    if (viewController == nil)
+        [NSException raise: NSInvalidArgumentException format: @"-[NSTabViewItem setViewController:]: nil view controller"];
 }
 
 - (void) encodeWithCoder: (NSCoder *) coder {

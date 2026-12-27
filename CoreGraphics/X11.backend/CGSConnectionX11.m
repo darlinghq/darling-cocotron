@@ -17,6 +17,7 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 #import "CGSConnectionX11.h"
+#import "X11FreeArea.h"
 #import "CGSX11ScreenImage.h"
 #import "CGSWindowX11.h"
 #import "X11DockSupport.h"
@@ -177,6 +178,37 @@ static pid_t ownerOfWindow(Display* display, Window window)
 	struct WindowOwnerQuery query = { display, window, 0 };
 	withBadWindowIgnored(display, NO, queryWindowOwner, &query);
 	return query.owner;
+}
+
+struct NonactivatingQuery {
+	Display* display;
+	Window window;
+	BOOL nonactivating;
+};
+
+static void queryNonactivating(void* context)
+{
+	struct NonactivatingQuery* query = (struct NonactivatingQuery*) context;
+	Atom type = None;
+	int format;
+	unsigned long count, remaining;
+	unsigned char* data = NULL;
+
+	XGetWindowProperty(query->display, query->window, XInternAtom(query->display, "_DARLING_NONACTIVATING", False), 0, 1,
+		False, XA_CARDINAL, &type, &format, &count, &remaining, &data);
+	query->nonactivating = type == XA_CARDINAL;
+	if (data != NULL)
+		XFree(data);
+}
+
+// Whether a window of any client is one that has the keyboard without activating its application (-[CGSWindowX11
+// setToplevelHints:] marks them). NO when the window is gone.
+static BOOL windowIsNonactivating(Display* display, Window window)
+{
+	struct NonactivatingQuery query = { display, window, NO };
+	if (window != None && window != PointerRoot)
+		withBadWindowIgnored(display, NO, queryNonactivating, &query);
+	return query.nonactivating;
 }
 
 struct OcclusionWatchChange {
@@ -789,6 +821,8 @@ static void queryWindowList(void* context)
 {
 	Window root = DefaultRootWindow(_display), rootReturn, parentReturn, *children = NULL;
 	unsigned int count = 0;
+	Atom sharingAtom = XInternAtom(_display, X11_WINDOW_SHARING_ATOM, True);
+	BOOL mayRecord = CGPreflightScreenCaptureAccess();
 
 	if (!XQueryTree(_display, root, &rootReturn, &parentReturn, &children, &count))
 		return;
@@ -831,8 +865,10 @@ static void queryWindowList(void* context)
 		[description setObject: [NSNumber numberWithDouble: windowOpacity(_display, client)] forKey: (NSString*) kCGWindowAlpha];
 		[description setObject: [NSNumber numberWithBool: attributes.map_state == IsViewable] forKey: (NSString*) kCGWindowIsOnscreen];
 		[description setObject: [NSNumber numberWithInt: kCGBackingStoreBuffered] forKey: (NSString*) kCGWindowStoreType];
-		// Capturing windows is not supported, so no window can be read.
-		[description setObject: [NSNumber numberWithInt: kCGWindowSharingNone] forKey: (NSString*) kCGWindowSharingState];
+		// Since macOS 10.15 only an application that may record the screen is given the state of other processes' windows
+		// (WWDC 2019, session 701). To the others no window is one they can read.
+		[description setObject: [NSNumber numberWithInt: own || mayRecord ? X11WindowOwnerSharing(_display, client, sharingAtom)
+				: kCGWindowSharingNone] forKey: (NSString*) kCGWindowSharingState];
 		[description setObject: [NSNumber numberWithLongLong: (long long) attributes.width * attributes.height * 4]
 			forKey: (NSString*) kCGWindowMemoryUsage];
 		if (boundsDictionary != NULL)
@@ -1509,6 +1545,9 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 
 	if ([active count] == 0 || [[active objectAtIndex: 0] unsignedLongValue] == None)
 		return;
+	// The active application stays the active one, whichever process the window belongs to.
+	if (windowIsNonactivating(_display, (Window) [[active objectAtIndex: 0] unsignedLongValue]))
+		return;
 	BOOL ours = ownerOfWindow(_display, (Window) [[active objectAtIndex: 0] unsignedLongValue]) == getpid();
 	_CGSNativeFocusReport(ours);
 	// The application is no longer active when the focus is not in one of its toplevel windows (a
@@ -1601,7 +1640,8 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 				[_keyboard focusGainedInWindow: event->xfocus.window];
 				// The keyboard focus is in a window of the process (the framework that owns the windows is
 				// told of the event after this, so the front process is up to date when it reacts).
-				_CGSNativeFocusReport(YES);
+				if (!windowIsNonactivating(_display, event->xfocus.window))
+					_CGSNativeFocusReport(YES);
 			}
 			[_pointer focusEvent: event];
 			[self _inputMethodFocusEvent: event gained: YES];
@@ -2372,6 +2412,15 @@ static void findTopClient(void* context)
 			break;
 	}
 
+	if (_panelsChanged)
+	{
+		_panelsChanged = NO;
+		NSArray<CGSScreen*>* screens = [self createScreens];
+		if ([self _updateFreeAreasOfScreens: screens])
+			[self invalidateScreens];
+		[screens release];
+	}
+
 	if (_layoutChanged)
 	{
 		_layoutChanged = NO;
@@ -2451,6 +2500,15 @@ static Bool isInputEvent(Display* display, XEvent* event, XPointer argument)
 	return [_pointer windowUnderPointer: &found x: &x y: &y root: &root state: &state];
 }
 
+-(BOOL) nonactivatingWindowHasFocus
+{
+	Window focus = None;
+	int revert;
+
+	XGetInputFocus(_display, &focus, &revert);
+	return windowIsNonactivating(_display, focus);
+}
+
 -(BOOL) _keyboardFocusIsOwnWindow
 {
 	Window focus = None;
@@ -2492,8 +2550,25 @@ static Bool isInputEvent(Display* display, XEvent* event, XPointer argument)
 	[self _dispatchXEvent: event observer: observer];
 }
 
+// A panel that comes, goes or changes is a change of the client list of the root window, of the work area, or
+// of a strut.
+-(void) _notePanelsEvent:(XEvent*) event
+{
+	if (event->type != PropertyNotify)
+		return;
+	Atom atom = event->xproperty.atom;
+	if (atom == XInternAtom(_display, "_NET_WM_STRUT", False) ||
+		atom == XInternAtom(_display, "_NET_WM_STRUT_PARTIAL", False) ||
+		(event->xproperty.window == DefaultRootWindow(_display) &&
+			(atom == XInternAtom(_display, "_NET_CLIENT_LIST", False) ||
+				atom == XInternAtom(_display, "_NET_WORKAREA", False) ||
+				atom == XInternAtom(_display, "_NET_CURRENT_DESKTOP", False))))
+		_panelsChanged = YES;
+}
+
 -(void) _dispatchXEvent:(XEvent*) event observer:(id) observer
 {
+	[self _notePanelsEvent: event];
 	if ([self processXEvent: event])
 		return;
 	// An input method's reply (Xlib: every event goes through XFilterEvent()); key events are filtered by
@@ -2605,7 +2680,7 @@ static NSDictionary* modeInfoToDictionary(const XRRModeInfo* mi, int depth, CGFl
 // The active outputs, the main one first (X11Monitors.h picks it), each described in CoreGraphics' global
 // space. A display's CGDirectDisplayID stays tied to its RandR output (index + 1), whatever its place in the
 // array: the mode functions address the output by that index.
--(NSArray<CGSScreen*>*) buildScreens
+-(NSArray<CGSScreen*>*) _buildMonitorScreens
 {
 	CGFloat scale = backingScaleFactor();
 	int count = 0, primary = -1;
@@ -2702,6 +2777,67 @@ static NSDictionary* modeInfoToDictionary(const XRRModeInfo* mi, int depth, CGFl
 	free(order);
 	free(monitors);
 	return [screens count] > 0 ? [[screens copy] autorelease] : [self _rootScreenWithScale: scale];
+}
+
+struct PanelsQuery
+{
+	Display* display;
+	X11Panels panels;
+};
+
+static void readPanels(void* context)
+{
+	struct PanelsQuery* query = context;
+	X11PanelsRead(query->display, &query->panels);
+}
+
+// A panel that changes its strut says so on its own window.
+static void watchPanels(void* context)
+{
+	struct PanelsQuery* query = context;
+	for (int i = 0; i < query->panels.count; i++)
+	{
+		XWindowAttributes attributes;
+		if (XGetWindowAttributes(query->display, query->panels.struts[i].window, &attributes))
+			XSelectInput(query->display, query->panels.struts[i].window,
+				attributes.your_event_mask | PropertyChangeMask);
+	}
+}
+
+// What the panels leave free of each screen, in the space of its bounds; YES when that changed.
+-(BOOL) _updateFreeAreasOfScreens:(NSArray<CGSScreen*>*)screens
+{
+	struct PanelsQuery query = {_display};
+	BOOL changed = NO;
+
+	withBadWindowIgnored(_display, NO, readPanels, &query);
+	withBadWindowIgnored(_display, YES, watchPanels, &query);
+
+	for (CGSScreen* screen in screens)
+	{
+		CGRect native = screen.nativeFrame, bounds = screen.bounds;
+		CGFloat scale = screen.backingScale;
+		X11Area monitor = {(long) native.origin.x, (long) native.origin.y, (long) native.size.width,
+			(long) native.size.height};
+		X11Area free = X11PanelsFreeArea(&query.panels, monitor);
+		CGRect area = CGRectMake(bounds.origin.x + (free.x - monitor.x) / scale,
+			bounds.origin.y + (free.y - monitor.y) / scale, free.width / scale, free.height / scale);
+
+		CGRect before = CGRectIsEmpty(screen.freeArea) ? bounds : screen.freeArea;
+		if (!CGRectEqualToRect(area, before))
+			changed = YES;
+		screen.freeArea = area;
+	}
+	free(query.panels.struts);
+	return changed;
+}
+
+-(NSArray<CGSScreen*>*) buildScreens
+{
+	NSArray<CGSScreen*>* screens = [self _buildMonitorScreens];
+
+	[self _updateFreeAreasOfScreens: screens];
+	return screens;
 }
 
 static Bool isRandRLayoutEvent(Display* display, XEvent* event, XPointer arg)

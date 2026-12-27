@@ -48,6 +48,8 @@ __attribute__((visibility("hidden"))) NSArray *_NSAccessibilityLegacyAttributeNa
 __attribute__((visibility("hidden"))) id _NSAccessibilityLegacyAttributeValue(id element, NSString *attribute);
 __attribute__((visibility("hidden"))) BOOL _NSAccessibilityLegacyIsAttributeSettable(id element, NSString *attribute);
 __attribute__((visibility("hidden"))) SEL _NSAccessibilityModernSetterForAttribute(NSString *attribute);
+// Whether a method comes from AppKit and not from a subclass elsewhere.
+__attribute__((visibility("hidden"))) BOOL _NSAccessibilityIsOwnMethod(id element, SEL selector);
 // Answers NO, and does nothing, for an attribute that is not one of the element's own or cannot be set.
 __attribute__((visibility("hidden"))) BOOL _NSAccessibilitySetOwnAttributeValue(id element, NSString *attribute, id value);
 __attribute__((visibility("hidden"))) void _NSAccessibilityLegacySetAttributeValue(id element, NSString *attribute, id value);

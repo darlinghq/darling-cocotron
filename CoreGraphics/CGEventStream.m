@@ -303,6 +303,11 @@ void _CGSEventStreamPost(CGEventRef event)
 		mapPointerLocation(event);
 		if (takeEcho(event))
 			return;
+		// QUIRK: input of the window system has the source process 0, not the process that made the event object.
+		// Not documented. Evidence: inference only, from the field being the process that is the source of the event,
+		// and hardware input having none. Not observed on macOS.
+		// Test: appkit-event-tap-real-input.m, "come from no process"
+		CGEventSetIntegerValueField(event, kCGEventSourceUnixProcessID, 0);
 		// What the keyboard and pointer of the machine would have delivered
 		_CGSVirtualHIDPost(event);
 		_CGEventStateBeginWindowSystemPost();
@@ -376,6 +381,7 @@ static CGError eventPortOfConnection(CGSConnectionID cid, mach_port_t* port)
 	}
 	*port = g_eventPort;
 	pthread_mutex_unlock(&g_streamLock);
+	_CGEventPortOpen();
 
 	if (waiting)
 		signalEventPort(*port);
@@ -461,6 +467,8 @@ void _CGSEventStreamSetReadySource(CFRunLoopSourceRef source, CFRunLoopRef runLo
 
 	pthread_mutex_unlock(&g_streamLock);
 
+	if (source && runLoop)
+		_CGEventPortOpen();
 	if (signalNow)
 	{
 		CFRunLoopSourceSignal(source);

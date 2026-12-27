@@ -17,6 +17,7 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 #import "CGSWindowX11.h"
+#import "X11FreeArea.h"
 #import "CGSConnectionX11.h"
 #import "CGSX11Drag.h"
 #import "CGSX11InputMethod.h"
@@ -31,6 +32,7 @@
 #import "X11AlphaShape.h"
 #import "X11Fullscreen.h"
 #import "X11WindowManager.h"
+#import "X11Occlusion.h"
 
 #import <Foundation/NSString.h>
 #import <Foundation/NSData.h>
@@ -359,6 +361,11 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 	switch (place)
 	{
 		case kCGSOrderOut:
+			// The window whose application stayed active gets the keyboard back. A window manager may prefer
+			// another window of this process, which would activate the process.
+			if (_focusBefore != None && [self toplevelHoldsKeyboardFocus])
+				[self _activateWindow: _focusBefore];
+			_focusBefore = None;
 			XUnmapWindow(_display, _window);
 			_toplevelShown = NO;
 			[self _cgsWindowShownChanged: NO];
@@ -1231,6 +1238,9 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	// know whose window this is.
 	X11WindowOwnerPublish(_display, window);
 	X11WindowOwnerPublishWindowID(_display, window, (unsigned) [self windowId]);
+	// A window without the property has the initial state.
+	if (_sharingType != kCGWindowSharingReadOnly)
+		X11WindowOwnerPublishSharing(_display, window, _sharingType);
 
 	// Until the first frame, a translucent window shows its background: make that transparent rather than
 	// black.
@@ -1437,6 +1447,16 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	XFree(hints);
 	XFlush(_display);
 	return kCGSErrorSuccess;
+}
+
+-(void) setSharingType:(CGWindowSharingType) type
+{
+	[super setSharingType: type];
+	if (_window != None)
+	{
+		X11WindowOwnerPublishSharing(_display, _window, type);
+		XFlush(_display);
+	}
 }
 
 // The window's opacity through the EWMH _NET_WM_WINDOW_OPACITY property (a CARDINAL where 0xffffffff is fully
@@ -1678,15 +1698,9 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 
 	if (X11WindowManagerIsRunning(_display))
 	{
-		XEvent event;
-		memset(&event, 0, sizeof(event));
-		event.xclient.type = ClientMessage;
-		event.xclient.window = _window;
-		event.xclient.message_type = XInternAtom(_display, "_NET_ACTIVE_WINDOW", False);
-		event.xclient.format = 32;
-		event.xclient.data.l[0] = 1; // source indication: application
-		event.xclient.data.l[1] = CurrentTime;
-		XSendEvent(_display, DefaultRootWindow(_display), False, SubstructureRedirectMask | SubstructureNotifyMask, &event);
+		if (_toplevelNonactivating)
+			_focusBefore = X11OcclusionActiveWindow(_display);
+		[self _activateWindow: _window];
 		XFlush(_display);
 		_wantsInputFocus = NO;
 		return;
@@ -1706,6 +1720,19 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 		// Not viewable yet (the map request is still pending): retry on MapNotify.
 		_wantsInputFocus = YES;
 	}
+}
+
+-(void) _activateWindow:(Window) window
+{
+	XEvent event;
+	memset(&event, 0, sizeof(event));
+	event.xclient.type = ClientMessage;
+	event.xclient.window = window;
+	event.xclient.message_type = XInternAtom(_display, "_NET_ACTIVE_WINDOW", False);
+	event.xclient.format = 32;
+	event.xclient.data.l[0] = 1; // source indication: application
+	event.xclient.data.l[1] = CurrentTime;
+	XSendEvent(_display, DefaultRootWindow(_display), False, SubstructureRedirectMask | SubstructureNotifyMask, &event);
 }
 
 -(CGError) requestToplevelKeyboardFocus
@@ -1746,6 +1773,10 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 
 -(void) windowSystemDidMap
 {
+	// xfwm4 copies the input region of a window onto its frame only when the region changes while it manages the window.
+	// One that was set before would leave a frame that takes the clicks, so it is set again.
+	if (_ignoresMouse)
+		X11WindowSetIgnoresMouseEvents(_display, _window, YES);
 	// The window manager has stacked the frame by now.
 	[self restackToplevelForLevels];
 	if (_wantsInputFocus)
@@ -2277,6 +2308,19 @@ static BOOL X11HasWindowManager(Display* display)
 	wmHints.input = hints->acceptsKeyboardInput ? True : False;
 	XSetWMHints(_display, _window, &wmHints);
 
+	_toplevelNonactivating = hints->nonactivating;
+	// Read by every Darling process when the focus moves (see windowIsNonactivating() in CGSConnectionX11.m).
+	Atom nonactivating = XInternAtom(_display, "_DARLING_NONACTIVATING", False);
+	if (hints->nonactivating)
+	{
+		unsigned long one = 1;
+		XChangeProperty(_display, _window, nonactivating, XA_CARDINAL, 32, PropModeReplace, (const unsigned char*) &one, 1);
+	}
+	else
+	{
+		XDeleteProperty(_display, _window, nonactivating);
+	}
+
 	Atom userTime = XInternAtom(_display, "_NET_WM_USER_TIME", False);
 	if (!hints->takesFocusWhenShown)
 	{
@@ -2337,6 +2381,10 @@ static BOOL X11HasWindowManager(Display* display)
 		PropModeReplace, (const unsigned char*) partial, 12);
 	XChangeProperty(_display, _window, XInternAtom(_display, "_NET_WM_STRUT", False), XA_CARDINAL, 32,
 		PropModeReplace, (const unsigned char*) strut, 4);
+	// Tells the menu bar from a panel of the desktop: see X11FreeArea.h.
+	long mark = 1;
+	XChangeProperty(_display, _window, XInternAtom(_display, X11_FREE_AREA_MENU_BAR_PROPERTY, False), XA_CARDINAL, 32,
+		PropModeReplace, (const unsigned char*) &mark, 1);
 	return kCGSErrorSuccess;
 }
 

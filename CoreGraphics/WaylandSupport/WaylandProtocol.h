@@ -743,6 +743,7 @@ enum {
     WP_POSITIONER_SLIDE_Y = 2,
     WP_POSITIONER_FLIP_X = 4,
     WP_POSITIONER_FLIP_Y = 8,
+    WP_POSITIONER_RESIZE_Y = 32,
 
     // wp_color_manager_v1.render_intent. Perceptual is the one intent every
     // compositor supporting the protocol must accept.

@@ -167,7 +167,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                                              [style menuItemKeyEquivalentRightMargin] + 1);
     }
     NSSize result;
-    result.width = MAX(titleBased, keyBased);
+    // Whole points, as macOS has them (-[NSMenu size] of menus with titles of fractional widths, 26.7.3).
+    result.width = ceil(MAX(titleBased, keyBased));
     result.height = totalHeight + WINDOW_VERTICAL_PADDING * 2;
     return result;
 }
@@ -214,10 +215,19 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
 
     if (frame.size.height <= height || height < 3 * [self scrollZoneHeight])
         return;
-    _contentHeight = frame.size.height;
+    if (_contentHeight == 0)
+        _contentHeight = frame.size.height;
     _scrollOffset = 0;
     frame.size.height = height;
     [self setFrame: frame];
+}
+
+// The window system may give the menu's window less height than it asked for; the menu then scrolls.
+- (void) resizeWithOldSuperviewSize: (NSSize) oldSize {
+    NSView *superview = [self superview];
+
+    if (superview != nil && NSHeight([superview bounds]) > 0)
+        [self limitHeightTo: NSHeight([superview bounds])];
 }
 
 - (BOOL) scrolls {

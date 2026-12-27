@@ -131,16 +131,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return _pdf;
 }
 
-- (int) pageCount {
+- (NSInteger) pageCount {
     return _document ? CGPDFDocumentGetNumberOfPages(_document) : 0;
 }
 
-- (int) currentPage {
+- (NSInteger) currentPage {
     return _currentPage;
 }
 
-- (void) setCurrentPage: (int) page {
-    _currentPage = page;
+- (void) setCurrentPage: (NSInteger) page {
+    if (page >= 0 && page < [self pageCount])
+        _currentPage = (int) page;
 }
 
 - (NSSize) size {

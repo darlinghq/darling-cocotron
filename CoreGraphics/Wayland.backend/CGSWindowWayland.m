@@ -26,6 +26,7 @@
 #import "WaylandRender.h"
 #import "WaylandToplevelRequests.h"
 
+#import <CoreGraphics/CGSNativeConnection.h>
 #import <CoreGraphics/CGSSurface.h>
 #import <CoreGraphics/CoreGraphicsPrivate.h>
 #import <Foundation/NSDictionary.h>
@@ -99,6 +100,7 @@ static uint64_t sOrderCounter;
         // would give it the focus); it is on screen as far as the window list goes, as on macOS.
         .onScreen = [self isOrderedIn],
         .yUp = _ui,
+        .sharing = _sharingType,
     };
     return listing;
 }
@@ -107,6 +109,11 @@ static uint64_t sOrderCounter;
 - (void) listingChanged {
     CGSWindowListing listing = [self listing];
     [self shareListing: &listing];
+}
+
+- (void) setSharingType: (CGWindowSharingType) type {
+    [super setSharingType: type];
+    [self listingChanged];
 }
 
 - (void) colorManagerAvailable {
@@ -348,6 +355,8 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
         union wl_argument margin[4] = {{.i = (int32_t) origin.y}, {.i = 0}, {.i = 0}, {.i = 0}};
         WaylandMarshal(_layerSurface, WP_LAYER_SURFACE_SET_MARGIN, NULL, 0, margin);
     }
+    if (!logical)
+        [self setReservesSpace: YES];
     // (-1: not moved by the zones that other surfaces keep clear)
     union wl_argument zone[1] = {{.i = logical ? -1 : height}};
     WaylandMarshal(_layerSurface, WP_LAYER_SURFACE_SET_EXCLUSIVE_ZONE, NULL, 0, zone);
@@ -480,7 +489,15 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
     }
 }
 
+- (void) setReservesSpace: (BOOL) reserves {
+    if (_reservesSpace == reserves)
+        return;
+    _reservesSpace = reserves;
+    _CGSMenuBarWindowReservesSpace(reserves);
+}
+
 - (void) destroyRole {
+    [self setReservesSpace: NO];
     [self presentSurfaceHidden];
     destroyProxy(&_uiAppMenu, WP_APPMENU_RELEASE);
     destroyProxy(&_decoration, WP_TOPLEVEL_DECORATION_DESTROY);
@@ -2113,6 +2130,7 @@ static const CGFloat kTitleStripHeight = 22;
 - (void) updateUILayerSize {
     if (_uiHints.kind == kCGSToplevelKindDesktop)
         return;   // anchored to all four edges, the compositor gives it the size of the output
+    [self setReservesSpace: YES];
     int32_t height = MAX(1, (int32_t) ceil(_uiFrame.size.height));
     union wl_argument size[2] = {{.u = 0}, {.u = (uint32_t) height}};
     WaylandMarshal(_layerSurface, WP_LAYER_SURFACE_SET_SIZE, NULL, 0, size);
@@ -2193,6 +2211,10 @@ static const CGFloat kTitleStripHeight = 22;
     args[0].u = WP_POSITIONER_GRAVITY_BOTTOM_RIGHT;
     WaylandMarshal(positioner, WP_POSITIONER_SET_GRAVITY, NULL, 0, args);
     args[0].u = WP_POSITIONER_SLIDE_X | WP_POSITIONER_SLIDE_Y | WP_POSITIONER_FLIP_X | WP_POSITIONER_FLIP_Y;
+    // A menu scrolls: where it does not fit even when moved (a panel takes room of the screen, of which the client
+    // is not told), the compositor may make it lower, and the configure says how high it is.
+    if (_uiHints.kind == kCGSToplevelKindDropdownMenu || _uiHints.kind == kCGSToplevelKindPopupMenu)
+        args[0].u |= WP_POSITIONER_RESIZE_Y;
     WaylandMarshal(positioner, WP_POSITIONER_SET_CONSTRAINT_ADJUSTMENT, NULL, 0, args);
     return positioner;
 }
@@ -3022,6 +3044,7 @@ static const CGFloat kTitleStripHeight = 22;
             return kCGErrorFailure;
         _unmapping = YES;
         _unmappedToplevel = YES;
+        [self setReservesSpace: NO];
         WaylandMarshal(_surface, WP_SURFACE_ATTACH, NULL, 0, attach);
         WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
         WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);

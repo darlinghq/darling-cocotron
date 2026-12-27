@@ -53,6 +53,9 @@ typedef enum {
 // -createScreens rebuilds them with the new description; the observer posts the color change
 // notification.
 - (void) nativeConnectionDisplayColorSpaceChanged;
+// What the desktop's panels leave free of a display that changed (_CGSDisplayFreeArea()) is known. A change of the panels alone is
+// not told.
+- (void) nativeConnectionDisplayFreeAreaKnown;
 // Another process asked for the windows of this one to be activated and the window system offers
 // no request for that, so only the process can do it (Wayland). Called on the main thread.
 - (void) nativeConnectionActivationRequested;
@@ -152,6 +155,9 @@ extern void _CGSProcessNativeConnectionEvents(void);
 extern void *_CGSNativeConnectionKeyboardFocus(void);
 // Whether the compositor lists another client's toplevel as the activated one. NO where it has no such list.
 extern BOOL _CGSNativeConnectionAnotherClientIsActivated(void);
+// Whether the keyboard focus is in a window, of any process, that does not activate its application (see
+// CGSToplevelHints). NO where the window system does not tell.
+extern BOOL _CGSNativeConnectionNonactivatingWindowHasFocus(void);
 // The modifier flags in effect, with the device-dependent bits of the keys held down (CGEventFlags bits).
 extern uint64_t _CGSNativeConnectionModifierFlags(void);
 // A window system object the process created has been destroyed: the keyboard focus on it ends.
@@ -218,6 +224,12 @@ extern BOOL _CGSMenuStripCarriedByOthers(const void *owner);
 // once. _CGSMenuBarWindowShownByOthers() is whether an owner other than the given one shows a menu bar window.
 extern void _CGSMenuBarWindowSetShown(const void *owner, BOOL shown);
 extern BOOL _CGSMenuBarWindowShownByOthers(const void *owner);
+// The backend says that a menu bar window of this process reserves space on the screen, or gives it back, when it tells the
+// window system so. _CGSMenuBarWindowCount() is the number of processes that reserve such a space (two for a moment, when the
+// menu bar goes from one to another).
+extern void _CGSMenuBarWindowReservesSpace(BOOL reserves);
+extern unsigned _CGSMenuBarWindowCount(void);
+#define kCGSMenuBarWindowHeight 22
 // X11: the windows the pointer can be grabbed for changed (a display overlay appeared or went): a wanted
 // grab that is not held is retried.
 extern void _CGSNativeConnectionPointerWindowsChanged(void);
