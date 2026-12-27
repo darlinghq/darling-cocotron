@@ -6,6 +6,7 @@
 #import <QuartzCore/CAConstraintLayoutManager.h>
 #import <QuartzCore/CALayer.h>
 #import <QuartzCore/CALayerContext.h>
+#import <QuartzCore/CAMediaTimingFunction.h>
 #import <QuartzCore/CAScrollLayer.h>
 #import <QuartzCore/CATransition.h>
 #import <QuartzCore/CATransaction.h>
@@ -3119,6 +3120,11 @@ static void makeLayerDefaults(void) {
     CABasicAnimation *basic = [CABasicAnimation animationWithKeyPath: key];
 
     [basic setFromValue: [self valueForKey: key]];
+    // An implicit animation eases by the default curve unless the transaction
+    // has a timing function, which the animation got when it was made.
+    if ([basic timingFunction] == nil)
+        [basic setTimingFunction: [CAMediaTimingFunction
+                functionWithName: kCAMediaTimingFunctionDefault]];
 
     return basic;
 }

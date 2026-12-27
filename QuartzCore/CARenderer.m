@@ -324,11 +324,9 @@ static CGFloat mediaTimingScale(const CARendererAnimation *entry)
     double zeroToOne = MIN(MAX(elapsed / duration, 0.0), 1.0);
     CAMediaTimingFunction *function = [animation timingFunction];
 
-    if (function == nil)
-        function = [CAMediaTimingFunction
-                functionWithName: kCAMediaTimingFunctionDefault];
-
-    return applyMediaTimingFunction(function, zeroToOne);
+    // No timing function means linear pacing.
+    return function != nil ? applyMediaTimingFunction(function, zeroToOne)
+                           : zeroToOne;
 }
 
 // Whether an animation shows at its time: before it begins and after it has ended only if its fillMode says so.
