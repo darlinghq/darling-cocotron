@@ -391,9 +391,11 @@ static CGFloat strokeWidthOf(CGFloat lineWidth) {
         CGContextSetLineCap(context, cap);
         CGContextSetLineJoin(context, join);
 
-        NSUInteger count = [NS_EXTRA(CAShapeLayer, self)->_lineDashPattern count];
-        if (count > 0) {
-            CGFloat lengths[count];
+        // nil leaves the pattern of the context alone, an empty array clears it. Observed on macOS 26.7.3 (black box).
+        // Test: tests/appkit-dash-from-context.m
+        if (NS_EXTRA(CAShapeLayer, self)->_lineDashPattern != nil) {
+            NSUInteger count = [NS_EXTRA(CAShapeLayer, self)->_lineDashPattern count];
+            CGFloat lengths[count + 1];
             for (NSUInteger i = 0; i < count; i++)
                 lengths[i] = [[NS_EXTRA(CAShapeLayer, self)->_lineDashPattern objectAtIndex: i] doubleValue];
             CGContextSetLineDash(context, NS_EXTRA(CAShapeLayer, self)->_lineDashPhase, lengths, count);
