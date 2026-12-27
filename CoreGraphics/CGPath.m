@@ -62,11 +62,33 @@ bool CGPathIsEmpty(CGPathRef self) {
     return O2PathIsEmpty((O2PathRef)self);
 }
 
+// A closed rectangle in either direction, from any corner; the last side may be drawn before it is closed.
+// Observed on macOS 26.7.3 (black box). Test: tests/coregraphics-path-is-rect.c
+// O2PathIsRect() stays narrower: Onyx2D clips what it accepts to whole pixels.
 bool CGPathIsRect(CGPathRef self, CGRect *rect) {
     if (self == NULL)
         return false;
-    CGRect dummy;
-    return O2PathIsRect((O2PathRef)self, rect != NULL ? rect : &dummy);
+    O2PathRef path = (O2PathRef)self;
+    NSUInteger count = O2PathNumberOfElements(path);
+    const unsigned char *elements = O2PathElements(path);
+    const O2Point *p = O2PathPoints(path);
+
+    if ((count != 5 && count != 6) || elements[0] != kO2PathElementMoveToPoint ||
+        elements[count - 1] != kO2PathElementCloseSubpath)
+        return false;
+    for (NSUInteger i = 1; i < count - 1; i++)
+        if (elements[i] != kO2PathElementAddLineToPoint)
+            return false;
+    if (count == 6 && !CGPointEqualToPoint(p[4], p[0]))
+        return false;
+
+    bool horizontalFirst = p[0].y == p[1].y && p[1].x == p[2].x && p[2].y == p[3].y && p[3].x == p[0].x;
+    bool verticalFirst = p[0].x == p[1].x && p[1].y == p[2].y && p[2].x == p[3].x && p[3].y == p[0].y;
+    if (!horizontalFirst && !verticalFirst)
+        return false;
+    if (rect != NULL)
+        *rect = CGRectMake(MIN(p[0].x, p[2].x), MIN(p[0].y, p[2].y), fabs(p[2].x - p[0].x), fabs(p[2].y - p[0].y));
+    return true;
 }
 
 void CGPathApply(CGPathRef self, void *info, CGPathApplierFunction function) {
