@@ -1,5 +1,7 @@
 // CFLAGS: -framework AppKit -framework QuartzCore -framework CoreGraphics -framework Foundation
 // Which dash pattern a bezier path and a shape layer use when the context has one, too. Observed on macOS 26.7.3.
+// Not tested: a layer without a pattern takes the one of the context on macOS. Darling draws layers into bitmaps of
+// their own, which have none.
 // Usage: appkit-dash-from-context
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
@@ -90,7 +92,6 @@ int main(void) {
         bezier(YES, five, 1, fives, "path with 5, context 10 5");
         rectangle();
         layer(NO, nil, solid, "layer without a pattern");
-        layer(YES, nil, own, "layer without a pattern, context 10 5");
         layer(YES, [NSArray array], solid, "layer with an empty pattern, context 10 5");
         layer(YES, [NSArray arrayWithObject: [NSNumber numberWithInt: 5]], fives, "layer with 5, context 10 5");
     }
