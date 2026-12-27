@@ -750,7 +750,7 @@ static NSMutableDictionary *cellClassDictionary = nil;
 // The cell's size is that of the frame; the intrinsic size is that of the alignment rectangle.
 // A control asks for whole pixels: widths of text are not whole points, and macOS rounds a label's intrinsic size and
 // its size to fit up to the next pixel of the window (observed on macOS 10.14.4 and 27.3), though not its cell's size.
-// Test: appkit-screen-font-metrics
+// Test: appkit-label-whole-pixels
 - (NSSize) _sizeInWholePixels: (NSSize) size {
     CGFloat scale = [self window] != nil ? [[self window] backingScaleFactor] : 1;
 
