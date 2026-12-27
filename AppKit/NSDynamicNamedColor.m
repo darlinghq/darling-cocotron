@@ -64,7 +64,7 @@
 
 - (void) _raiseComponentsNotValid: (const char *) selector {
     [NSException raise: NSInvalidArgumentException
-                format: @"*** %s not valid for the NSColor Catalog color: %@ %@; need to first convert colorspace.",
+                format: @"%s needs the color to be converted to a component color space first (catalog %@, color %@)",
                         selector, [self catalogNameComponent], _colorName];
 }
 
