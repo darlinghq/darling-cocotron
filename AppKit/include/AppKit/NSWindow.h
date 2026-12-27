@@ -446,6 +446,8 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         NSResponder *_responderBeforeBecoming;
         // The inverse of -_needsToResetDragMargins, which is YES by default (SPI).
         BOOL _dragMarginsReset;
+        NSSize _aspectRatio;
+        NSSize _contentAspectRatio;
     NS_EXTRA_IVARS_END(NSWindow)
 }
 

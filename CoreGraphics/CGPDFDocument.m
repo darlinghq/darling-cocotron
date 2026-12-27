@@ -127,6 +127,14 @@ CGPDFArrayRef CGPDFDocumentGetID(CGPDFDocumentRef document) {
     return (CGPDFArrayRef)identifier;
 }
 
+// QUIRK: NULL for the ten names tried, also for those that the file defines in its Dests dictionary or name tree.
+// Evidence: black-box observation on macOS 26.7.3 (tier 2). GUESS: the type of the name, which only C strings
+// survived, and that of the result.
+// Test: tests/coregraphics-pdf-catalog-and-id.c
+const void *CGPDFDocumentGetDestination(CGPDFDocumentRef document, const char *name) {
+    return NULL;
+}
+
 // Reads the /Outlines tree of the catalog: NULL when the catalog has none (observed on macOS 26.7.3 and
 // Mac OS X 10.14.4, as is NULL for a NULL document), else a dictionary with one key, kCGPDFOutlineChildren,
 // an array of dictionaries with kCGPDFOutlineTitle and, for an item with sub-items, kCGPDFOutlineChildren.

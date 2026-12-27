@@ -37,3 +37,8 @@ CGDataConsumerRef CGDataConsumerCreateWithCFData(CFMutableDataRef data) {
 void CGDataConsumerRelease(CGDataConsumerRef self) {
     O2DataConsumerRelease((O2DataConsumerRef)self);
 }
+
+// Not public. GUESS: the writing side of CGDataConsumerPutBytesCallback, returning how many bytes were taken.
+size_t CGDataConsumerPutBytes(CGDataConsumerRef self, const void *buffer, size_t count) {
+    return self != NULL ? O2DataConsumerPutBytes((O2DataConsumerRef) self, buffer, count) : 0;
+}
