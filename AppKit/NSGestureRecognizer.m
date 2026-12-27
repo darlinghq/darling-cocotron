@@ -338,6 +338,10 @@ static const struct {
 
 // Called by NSWindow: returns NO when the recognizer does not take the event.
 - (BOOL) _receiveEvent: (NSEvent *) event {
+    // A press starts afresh after a recognizer finished between two events (by a timer).
+    if (NSEventMaskFromType([event type]) &
+        (NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown | NSEventMaskOtherMouseDown))
+        [self _resetIfFinished];
     if (!_enabled || _state == NSGestureRecognizerStateFailed)
         return NO;
     if ([_delegate respondsToSelector: @selector(gestureRecognizer:shouldAttemptToRecognizeWithEvent:)] &&
