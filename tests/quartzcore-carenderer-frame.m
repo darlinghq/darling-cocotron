@@ -1,4 +1,5 @@
 // Copyright (C) 2026 Lubos Dolezel
+// CFLAGS: -fno-objc-arc -framework Foundation -framework AppKit -framework QuartzCore -framework OpenGL -framework CoreGraphics
 //
 // The frames of CARenderer: -render draws the time the frame began with, -updateBounds is what changed since the
 // previous frame, -nextFrameTime when something changes next. Passes on macOS 26. Draws into an offscreen framebuffer,
@@ -10,6 +11,7 @@
 #import <QuartzCore/QuartzCore.h>
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 static int failures;
 #define CHECK(cond) do { if (!(cond)) { failures++; printf("FAIL line %d: %s\n", __LINE__, #cond); } } while (0)
@@ -77,6 +79,7 @@ static CABasicAnimation *animation(NSString *key, double from, double to, double
 
 static BOOL redAt(int x, int y) {
     GLubyte pixel[4] = {0};
+    glFinish();
     glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
     return pixel[0] > 200;
 }
@@ -153,14 +156,67 @@ static void checkUpdates(CALayer *root, CALayer *a, CALayer *b) {
     a.opacity = 1;
     [child removeFromSuperlayer];
     frame(NULL);
-    CALayer *mask = layerWithFrame(CGRectMake(0, 0, 10, 10));
-    a.mask = mask;
-    frame(NULL);
-    mask.position = CGPointMake(10, 10);
-    CHECK(!CGRectIsNull(frame(NULL)));
-    a.mask = nil;
+    CHECK(CGRectIsNull(frame(NULL)));
+
+    // Each way to change the geometry
+    a.frame = CGRectMake(40, 30, 30, 40);
+    CHECK(is(frame(NULL), 35, 30, 35, 40));
+    a.anchorPoint = CGPointMake(0, 0.5);
+    CHECK(CGRectContainsRect(frame(NULL), CGRectMake(40, 30, 45, 40)));
+    a.bounds = CGRectMake(0, 0, 40, 40);
+    CHECK(CGRectContainsRect(frame(NULL), CGRectMake(55, 30, 40, 40)));
+    a.anchorPoint = CGPointMake(0.5, 0.5);
+    a.frame = CGRectMake(35, 30, 30, 40);
     frame(NULL);
     CHECK(CGRectIsNull(frame(NULL)));
+
+    // What changes between the begin of a frame and its drawing: a renderer that draws it (macOS
+    // does not) has it in the next region
+    beginAt(CACurrentMediaTime());
+    a.position = CGPointMake(150, 50);
+    [CATransaction flush];
+    [CATransaction setDisableActions: YES];
+    setColor(a, 1, 0, 0);
+    glClearColor(0, 0, 0, 0);
+    glClear(GL_COLOR_BUFFER_BIT);
+    [renderer render];
+    [renderer endFrame];
+    BOOL drawn = redAt(140, 50);
+    a.position = CGPointMake(50, 50);
+    CGRect later = frame(NULL);
+    CHECK(!drawn || CGRectContainsRect(later, CGRectMake(135, 30, 30, 40)));
+    frame(NULL);
+
+    // Contents that reach beyond the layer
+    static const uint8_t red[4] = {255, 0, 0, 255};
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef bitmap = CGBitmapContextCreate(NULL, 100, 100, 8, 400, space, kCGImageAlphaPremultipliedLast);
+    for (int i = 0; i < 100 * 100; i++)
+        memcpy((uint8_t *) CGBitmapContextGetData(bitmap) + 4 * i, red, 4);
+    CGImageRef image = CGBitmapContextCreateImage(bitmap);
+    a.contentsGravity = kCAGravityCenter;
+    a.contents = (id) image;
+    CHECK(CGRectContainsRect(frame(NULL), CGRectMake(0, 0, 100, 100)));
+    a.contents = nil;
+    CHECK(CGRectContainsRect(frame(NULL), CGRectMake(0, 0, 100, 100)));
+    a.contentsGravity = kCAGravityResize;
+    CGImageRelease(image);
+    CGContextRelease(bitmap);
+    CGColorSpaceRelease(space);
+    frame(NULL);
+    CHECK(CGRectIsNull(frame(NULL)));
+
+    // A transform layer never masks
+    CATransformLayer *space3D = [CATransformLayer layer];
+    CALayer *inside = layerWithFrame(CGRectMake(20, 150, 10, 10));
+    space3D.masksToBounds = YES;
+    [space3D addSublayer: inside];
+    [root addSublayer: space3D];
+    frame(NULL);
+    setColor(inside, 0, 1, 0);
+    CHECK(CGRectContainsRect(frame(NULL), CGRectMake(20, 150, 10, 10)));
+    [space3D removeFromSuperlayer];
+    frame(NULL);
 
     // What the program adds counts for one frame, as whole units
     beginAt(CACurrentMediaTime());
@@ -172,6 +228,11 @@ static void checkUpdates(CALayer *root, CALayer *a, CALayer *b) {
     CHECK(is([renderer updateBounds], 5, 5, 56, 10));
     [renderer endFrame];
     CHECK(CGRectIsNull(frame(NULL)));
+
+    renderer.layer = nil;
+    frame(NULL);
+    renderer.layer = root;
+    frame(NULL);
 
     // Another tree: what the old one showed and the new one shows
     CALayer *other = layerWithFrame(CGRectMake(20, 20, 60, 60));
@@ -232,9 +293,28 @@ static void checkNextFrameTime(CALayer *root, CALayer *a, CALayer *b) {
     frame(&wait);
     CHECK(isinf(wait));
     CHECK(CGRectIsNull(frame(NULL)));
+    a.timeOffset += 0.1; // the program moves the time itself
+    CHECK(is(frame(&wait), 35, 30, 30, 40) && isinf(wait));
+    a.timeOffset = 0;
     a.speed = 1;
     [a removeAllAnimations];
     frame(NULL);
+
+    // The old state of a transition is larger than the new one
+    b.frame = CGRectMake(100, 100, 90, 90);
+    frame(NULL);
+    CATransition *fade = [CATransition animation];
+    fade.duration = 0.3;
+    [b addAnimation: fade forKey: kCATransition];
+    b.frame = CGRectMake(100, 100, 50, 50);
+    CHECK(CGRectContainsRect(frame(&wait), CGRectMake(100, 100, 90, 90)) && isNow(wait));
+    CGRect middle = frame(NULL);
+    CHECK(CGRectContainsRect(middle, CGRectMake(100, 100, 50, 50)));
+    [NSThread sleepForTimeInterval: 0.4];
+    CHECK(CGRectContainsRect(frame(&wait), CGRectMake(100, 100, 50, 50)) && isinf(wait));
+    [b removeAllAnimations];
+    frame(NULL);
+    CHECK(CGRectIsNull(frame(NULL)));
 }
 
 // The time of the frame, not the present, is what is drawn.
@@ -252,9 +332,10 @@ static void checkFrameTime(CALayer *root, CALayer *a, CALayer *b) {
     const int seconds[] = {50, 80, 20};
     for (int i = 0; i < 3; i++) {
         beginAt(start + seconds[i]);
+        glClearColor(0, 0, 0, 0); // macOS leaves that to the program
+        glClear(GL_COLOR_BUFFER_BIT);
         [renderer render];
         [renderer endFrame];
-        glFinish();
         CHECK(redAt(10 + seconds[i], 10));
         CHECK(!redAt(10 + seconds[i] - 15, 10) && !redAt(10 + seconds[i] + 15, 10));
     }
