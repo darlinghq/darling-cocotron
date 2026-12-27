@@ -282,7 +282,7 @@ static NSLayoutAnchor *anchorFor(id item, NSLayoutAttribute attribute)
 - (NSLayoutAnchor *)_firstDistance { return NS_EXTRA(NSLayoutConstraint, self)->_firstDistance; }
 - (NSLayoutAnchor *)_secondDistance { return NS_EXTRA(NSLayoutConstraint, self)->_secondDistance; }
 
-- (NSUInteger)_getItems:(id[4])items
+- (NSUInteger)_getItems:(id *)items
 {
     NSLayoutAnchor *first = [self _firstDistance], *second = [self _secondDistance];
     NSUInteger count = 0;

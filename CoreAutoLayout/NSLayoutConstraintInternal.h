@@ -48,7 +48,7 @@
 - (NSLayoutAnchor *) _firstDistance;
 - (NSLayoutAnchor *) _secondDistance;
 // The public items, with both items of a distance in place of its missing one: returns how many, 2 to 4. They may be nil.
-- (NSUInteger) _getItems: (id[4]) items;
+- (NSUInteger) _getItems: (id *) items;
 // The first item and attribute the layout engine solves and activation finds the owner from.
 - (id) _solverItem;
 - (NSLayoutAttribute) _solverAttribute;
