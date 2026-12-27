@@ -4797,6 +4797,10 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         break;
 
     case NSKeyDown:
+        // Escape goes to a view that has it as its key equivalent before the first responder interprets it as
+        // -cancelOperation: (documented there).
+        if ([[event charactersIgnoringModifiers] isEqualToString: @"\x1b"] && [self performKeyEquivalent: event])
+            break;
         [[self _currentFirstResponder] keyDown: event];
         break;
 
