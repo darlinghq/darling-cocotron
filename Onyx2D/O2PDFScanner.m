@@ -491,9 +491,13 @@ BOOL O2PDFScanObject(const char *bytes, unsigned length, O2PDFInteger position,
                 wholePart = currentInt;
                 fractionDigits = 0;
                 fractionScale = 1;
-            } else if (code >= '0' && code <= '9')
-                currentInt = currentInt * 10 + code - '0';
-            else {
+            } else if (code >= '0' && code <= '9') {
+                // a number too large for an integer stays the largest one, it does not wrap
+                if (currentInt > (NSIntegerMax - (code - '0')) / 10)
+                    currentInt = NSIntegerMax;
+                else
+                    currentInt = currentInt * 10 + code - '0';
+            } else {
                 *objectp = [O2PDFObject_Integer
                         pdfObjectWithInteger: currentSign * currentInt];
                 *lastPosition = position;
