@@ -199,8 +199,10 @@ O2ColorRef O2ContextFillColor(O2ContextRef self) {
         O2PathRelease(path);
         path = dashed;
     }
+    // The stroker refuses a miter limit outside [1, 32768), which drawing a stroke takes.
+    O2Float miterLimit = MIN(MAX(state->_miterLimit, 1), 32767);
     O2PathRef stroked = O2PathCreateCopyByStrokingPath(path, NULL, state->_lineWidth,
-            state->_lineCap, state->_lineJoin, state->_miterLimit);
+            state->_lineCap, state->_lineJoin, miterLimit);
     O2PathRelease(path);
     O2PathReset(_path);
     // A line without a width covers nothing.

@@ -1,6 +1,6 @@
 // CFLAGS: -framework CoreGraphics -framework CoreFoundation
-// CGContextReplacePathWithStrokedPath: "The new path is created so that filling it draws the same pixels as
-// stroking the original path."
+// CGContextReplacePathWithStrokedPath replaces the current path with the outline of its stroke: a fill of the
+// result covers what a stroke of the original path covers.
 // https://developer.apple.com/documentation/coregraphics/cgcontext/replacepathwithstrokedpath()
 #include <CoreGraphics/CoreGraphics.h>
 #include <stdio.h>
