@@ -687,9 +687,11 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     WaylandWindow *parent = tooltip ? tooltipParent : menu ? [_display popupParentForWindow: self]
                           : genericPopup ? [_display popupParentForGenericPopup: self] : nil;
     _genericPopup = genericPopup && parent != nil;
-    // A menu opened before its parent's first configure is mapped when that configure arrives
-    // (-[WaylandDisplay mapPopupsWaitingForParent]), as a popup of that parent.
-    _popupWaitingForParent = parent != nil && !parent->_configured;
+    // A menu or child window ordered in before its parent has contents is mapped when it has
+    // (-[WaylandDisplay mapPopupsWaitingForParent]), as a popup of that parent: a compositor may never configure a
+    // popup that was made before its parent was mapped (Sway does not).
+    _popupWaitingForParent = parent != nil &&
+                             (!parent->_configured || ![(CGSWindowWayland *) parent->_cgsWindow hasContentsOnSurface]);
     if (_popupWaitingForParent)
         return;
     if (parent == nil && !tooltip && !menu && !_remappingForRole && [self mapWouldTakeFocusFromOthers]) {
@@ -1986,6 +1988,12 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         // The role can go while the program moves the window, outside any dispatch of compositor events: schedule the run.
         if (_subsurfaceOwner != nil)
             [_display performAfterRunLoopPassTarget: self action: @selector(ownerLostDeferred:) object: [NSNumber numberWithUnsignedInteger: _surfaceGeneration] other: nil];
+        break;
+    case kCGSToplevelEventContentsShown:
+        [_display performAfterRunLoopPassTarget: _display
+                                         action: @selector(mapPopupsWaitingForParent)
+                                         object: nil
+                                          other: nil];
         break;
     case kCGSToplevelEventPreferredScaleChanged:
         [self scheduleScaleUpdate];
