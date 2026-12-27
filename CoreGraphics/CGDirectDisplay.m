@@ -19,6 +19,7 @@
 
 #import "CGDisplayGeometry.h"
 #import "CGDisplayReconfiguration.h"
+#import "CGSSharedState.h"
 #include "CGDisplayUUID.h"
 #import <CoreGraphics/CGSConnection.h>
 #import <CoreGraphics/CGSDisplaySPI.h>
@@ -3048,6 +3049,32 @@ CGImageRef CGSCopyScreenImage(CGRect rect, bool showsCursor) {
     return CGSCopyFilteredScreenImage(rect, showsCursor, NULL, false);
 }
 
+// Whether a picture of that portal may be used, which it was asked for when CGSMayAskPortal() gave this count. The picture is
+// of an earlier moment, and can show a window that is gone by now: none may have stopped being shared in between.
+bool CGSAllowsPortalCapture(uint32_t unshared) {
+    atomic_uint *shared = _CGSSharedState();
+    return shared != NULL && atomic_load(shared + kCGSSharedUnsharedCountWord) == unshared &&
+        [_CGSConnectionForID(CGSMainConnectionID()) allowsPortalCapture];
+}
+
+// Whether that portal may be asked (see -[CGSConnection allowsPortalCapture]). A compositor can show a window for a moment
+// after it is gone, fading out for example, so the first caller after a window that was not shared waits that long.
+bool CGSMayAskPortal(uint32_t *unshared) {
+    atomic_uint *shared = _CGSSharedState();
+    if (shared == NULL)
+        return false;
+    *unshared = atomic_load(shared + kCGSSharedUnsharedCountWord);
+    if (!CGSAllowsPortalCapture(*unshared))
+        return false;
+    if (atomic_load(shared + kCGSSharedSettledCountWord) == *unshared)
+        return true;
+    usleep(2000000);
+    if (!CGSAllowsPortalCapture(*unshared))
+        return false;
+    atomic_store(shared + kCGSSharedSettledCountWord, *unshared);
+    return true;
+}
+
 #if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
 // `rect` in the desktop's global space, in which a ScreenCast portal tells where its streams are.
 __attribute__((visibility("hidden"))) CGRect CGSDesktopRect(CGRect rect) {
@@ -3063,6 +3090,7 @@ typedef struct {
     size_t width, height, bytesPerRow;
     CGRect captureRect, bounds;
     int done, converted;
+    uint32_t unshared;
 } CGDisplayImageGrab;
 
 static void CGDisplayImageGrabFrame(const struct darling_screen_capture_frame *frame, void *userData) {
@@ -3070,7 +3098,8 @@ static void CGDisplayImageGrabFrame(const struct darling_screen_capture_frame *f
 
     pthread_mutex_lock(&grab->lock);
     if (!grab->done) {
-        grab->converted = darling_screen_capture_convert_bgra_rect(frame, grab->pixels, (uint32_t) grab->bytesPerRow,
+        grab->converted = CGSAllowsPortalCapture(grab->unshared) &&
+            darling_screen_capture_convert_bgra_rect(frame, grab->pixels, (uint32_t) grab->bytesPerRow,
             (uint32_t) grab->width, (uint32_t) grab->height,
             (int32_t) (grab->captureRect.origin.x - grab->bounds.origin.x),
             (int32_t) (grab->captureRect.origin.y - grab->bounds.origin.y),
@@ -3092,6 +3121,9 @@ CGImageRef CGDisplayCreateImageForRect(CGDirectDisplayID display, CGRect rect) {
     if (screen != NULL)
         return screen;
 #if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
+    uint32_t unshared;
+    if (!CGSMayAskPortal(&unshared))
+        return NULL;
     struct darling_screen_capture_stream *stream = NULL;
     CGDisplayImageGrab grab;
     CGColorSpaceRef space = NULL;
@@ -3105,6 +3137,7 @@ CGImageRef CGDisplayCreateImageForRect(CGDirectDisplayID display, CGRect rect) {
     grab.bytesPerRow = grab.width * 4;
     grab.captureRect = captureRect;
     grab.bounds = bounds;
+    grab.unshared = unshared;
     grab.pixels = calloc(1, grab.bytesPerRow * grab.height);
     if (grab.pixels == NULL)
         return NULL;

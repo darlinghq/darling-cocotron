@@ -792,6 +792,9 @@ CFArrayRef __nullable CGWindowListCreateDescriptionFromArray(CFArrayRef windowAr
 #if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
 #include <screen_capture_backend.h>
 
+extern bool CGSMayAskPortal(uint32_t *unshared);
+extern bool CGSAllowsPortalCapture(uint32_t unshared);
+
 struct darling_cg_window_capture_state {
     pthread_mutex_t mutex;
     pthread_cond_t cond;
@@ -801,13 +804,14 @@ struct darling_cg_window_capture_state {
     uint32_t width;
     uint32_t height;
     uint32_t stride;
+    uint32_t unshared;
 };
 
 static void darlingCGWindowCaptureFrame(const struct darling_screen_capture_frame *frame, void *userData)
 {
     struct darling_cg_window_capture_state *state = userData;
     pthread_mutex_lock(&state->mutex);
-    if (!state->done && frame && frame->width && frame->height) {
+    if (!state->done && frame && frame->width && frame->height && CGSAllowsPortalCapture(state->unshared)) {
         state->bytes = calloc((size_t) state->height * state->stride, 1);
         if (state->bytes && darling_screen_capture_convert_bgra(frame, state->bytes, state->stride, state->width, state->height) == 0)
             state->gotFrame = true;
@@ -858,6 +862,8 @@ static uint8_t *darlingCopyScreenPixels(CGRect bounds, uint32_t width, uint32_t 
     }
 #if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
     struct darling_cg_window_capture_state state;
+    if (!CGSMayAskPortal(&state.unshared))
+        return NULL;
     struct darling_screen_capture_callbacks callbacks = {
         .frame = darlingCGWindowCaptureFrame,
         .error = darlingCGWindowCaptureError,

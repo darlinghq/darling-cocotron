@@ -35,6 +35,8 @@
 // interval. Elsewhere its frames come from a ScreenCast portal through PipeWire.
 extern CGImageRef CGSCopyFilteredScreenImage(CGRect rect, bool showsCursor, CFDictionaryRef filter, bool again);
 extern CGRect CGSDesktopRect(CGRect rect);
+extern bool CGSMayAskPortal(uint32_t *unshared);
+extern bool CGSAllowsPortalCapture(uint32_t unshared);
 
 const CFStringRef _kCGSDisplayStreamWindow = CFSTR("_kCGSDisplayStreamWindow");
 const CFStringRef _kCGSDisplayStreamExcludedProcesses = CFSTR("_kCGSDisplayStreamExcludedProcesses");
@@ -114,6 +116,7 @@ enum {
     // The properties that choose the windows in the frames, NULL for the whole screen.
     CFDictionaryRef _filter;
 #if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
+    uint32_t _unsharedCount; // see CGSMayAskPortal()
     struct darling_screen_capture_stream *_capture;
 #endif
 }
@@ -588,6 +591,7 @@ static IOSurfaceRef createSurface(size_t width, size_t height, uint32_t pixelFor
     // A ScreenCast portal gives the whole screen.
     if (_filter != NULL) return kCGErrorFailure;
 #if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
+    if (!CGSMayAskPortal(&_unsharedCount)) return kCGErrorFailure;
     {
         CGRect bounds = CGDisplayBounds(_display);
         struct darling_screen_capture_callbacks callbacks;
@@ -698,6 +702,11 @@ static IOSurfaceRef createSurface(size_t width, size_t height, uint32_t pixelFor
         if (_minimumFrameIntervalNs > 0 && _lastFrameTimeNs != 0 &&
             nowNs < _lastFrameTimeNs + _minimumFrameIntervalNs)
             return;
+    }
+    // The portal cannot leave a window out that is no longer shared.
+    if (!CGSAllowsPortalCapture(_unsharedCount)) {
+        [self stopFromBackend];
+        return;
     }
     if (![self reserveSurface: &slot time: &pts drops: &drops]) return;
     IOSurfaceRef surface = _surfaces[slot];
