@@ -14,7 +14,7 @@ static BOOL whole(CGFloat value, CGFloat scale)
     return fabs(value * scale - round(value * scale)) < 0.001;
 }
 
-static void check(NSString *string, const char *what, BOOL ok)
+static void expect(NSString *string, const char *what, BOOL ok)
 {
     if (!ok) {
         printf("FAIL %s: %s\n", [string UTF8String], what);
@@ -35,17 +35,17 @@ int main(void)
             NSSize cell = [[label cell] cellSize];
             NSSize intrinsic = [label intrinsicContentSize], fitting = [label fittingSize];
             NSEdgeInsets insets = [label alignmentRectInsets];
-            check(string, "intrinsic width in whole pixels", whole(intrinsic.width, scale));
-            check(string, "intrinsic width holds the text",
+            expect(string, "intrinsic width in whole pixels", whole(intrinsic.width, scale));
+            expect(string, "intrinsic width holds the text",
                   intrinsic.width + insets.left + insets.right >= cell.width - 0.001);
-            check(string, "fitting width in whole pixels", whole(fitting.width, scale));
-            check(string, "fitting width holds the text", fitting.width >= cell.width - 0.001);
+            expect(string, "fitting width in whole pixels", whole(fitting.width, scale));
+            expect(string, "fitting width holds the text", fitting.width >= cell.width - 0.001);
             [label sizeToFit];
             NSSize frame = [label frame].size;
-            check(string, "size to fit in whole pixels", whole(frame.width, scale) && whole(frame.height, scale));
-            check(string, "size to fit holds the text", frame.width >= cell.width - 0.001);
+            expect(string, "size to fit in whole pixels", whole(frame.width, scale) && whole(frame.height, scale));
+            expect(string, "size to fit holds the text", frame.width >= cell.width - 0.001);
             NSSize laidOut = [[label cell] cellSizeForBounds: NSMakeRect(0, 0, frame.width, 1000)];
-            check(string, "one line at its own width", laidOut.height <= cell.height + 0.001);
+            expect(string, "one line at its own width", laidOut.height <= cell.height + 0.001);
         }
     }
     printf(failures ? "FAIL (%d)\n" : "PASS\n", failures);
