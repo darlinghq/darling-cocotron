@@ -36,17 +36,22 @@
 #import <AppKit/NSButton.h>
 #import <AppKit/NSButtonCell.h>
 #import <AppKit/NSCell.h>
+#import <AppKit/NSComboBoxCell.h>
 #import <AppKit/NSControl.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSImageCell.h>
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSMenuItem.h>
+#import <AppKit/NSPopUpButton.h>
 #import <AppKit/NSPopUpButtonCell.h>
 #import <AppKit/NSSearchFieldCell.h>
 #import <AppKit/NSSecureTextField.h>
 #import <AppKit/NSSecureTextFieldCell.h>
 #import <AppKit/NSSecureTextView.h>
+#import <AppKit/NSSlider.h>
 #import <AppKit/NSSliderCell.h>
+#import <AppKit/NSStepper.h>
+#import <AppKit/NSStepperCell.h>
 #import <AppKit/NSText.h>
 #import <AppKit/NSTextFieldCell.h>
 #import <AppKit/NSTextView.h>
@@ -645,7 +650,60 @@ ACCESSIBILITY_COMMON_METHODS
 
 @end
 
+// Clicks the control of a cell, if it can be clicked. A cell that shares its control with others, as in a matrix, has no
+// control of its own to click.
+static BOOL performClick(NSCell *cell) {
+    NSControl *control = (NSControl *) viewOfElement(cell);
+    if (control == nil || ![cell isEnabled])
+        return NO;
+    [control performClick: nil];
+    return YES;
+}
+
+// The old action methods are for the cells, which are the elements. The views have only these.
+@implementation NSButton (NSAccessibility)
+
+- (BOOL) accessibilityPerformPress {
+    return [[self cell] accessibilityPerformPress];
+}
+
+@end
+
+@implementation NSSlider (NSAccessibility)
+
+- (BOOL) accessibilityPerformIncrement {
+    return [[self cell] accessibilityPerformIncrement];
+}
+
+- (BOOL) accessibilityPerformDecrement {
+    return [[self cell] accessibilityPerformDecrement];
+}
+
+@end
+
+@implementation NSStepper (NSAccessibility)
+
+- (BOOL) accessibilityPerformIncrement {
+    return [[self cell] accessibilityPerformIncrement];
+}
+
+- (BOOL) accessibilityPerformDecrement {
+    return [[self cell] accessibilityPerformDecrement];
+}
+
+@end
+
 @implementation NSButtonCell (NSAccessibility)
+
+- (NSArray *) _accessibilityOwnActionNames {
+    return [NSArray arrayWithObject: NSAccessibilityPressAction];
+}
+
+// macOS 26.7.3 answers NO from the methods of its own cells also when it has performed the action. This follows the
+// documentation: YES when the action was performed.
+- (BOOL) accessibilityPerformPress {
+    return performClick(self);
+}
 
 static BOOL imageIsNamed(NSImage *image, NSString *name, NSString *highlightedName) {
     NSString *imageName = [image name];
@@ -677,6 +735,15 @@ static BOOL imageIsNamed(NSImage *image, NSString *name, NSString *highlightedNa
 @end
 
 @implementation NSPopUpButtonCell (NSAccessibility)
+
+- (NSArray *) _accessibilityOwnActionNames {
+    return [NSArray arrayWithObjects: NSAccessibilityShowMenuAction, NSAccessibilityPressAction, nil];
+}
+
+// Returns when the menu has been closed, as a click from code does.
+- (BOOL) accessibilityPerformShowMenu {
+    return performClick(self);
+}
 
 - (NSAccessibilityRole) _accessibilityDefaultRole {
     return [self pullsDown] ? NSAccessibilityMenuButtonRole : NSAccessibilityPopUpButtonRole;
@@ -733,6 +800,27 @@ static BOOL imageIsNamed(NSImage *image, NSString *name, NSString *highlightedNa
 
 @end
 
+@implementation NSTextFieldCell (NSAccessibilityActions)
+
+- (NSArray *) _accessibilityOwnActionNames {
+    return [self isEditable] ? [NSArray arrayWithObject: NSAccessibilityConfirmAction] : [NSArray array];
+}
+
+- (BOOL) isAccessibilitySelectorAllowed: (SEL) selector {
+    return selector != @selector(accessibilityPerformConfirm) || [self isEditable];
+}
+
+// Sends the action with the text as it has been typed so far, as Return does.
+- (BOOL) accessibilityPerformConfirm {
+    NSControl *control = (NSControl *) viewOfElement(self);
+    if (control == nil || ![self isEnabled] || ![self isEditable])
+        return NO;
+    [control validateEditing];
+    return [control sendAction: [control action] to: [control target]];
+}
+
+@end
+
 @implementation NSSecureTextFieldCell (NSAccessibility)
 
 - (NSString *) _accessibilityDefaultSubrole {
@@ -763,7 +851,90 @@ static BOOL imageIsNamed(NSImage *image, NSString *name, NSString *highlightedNa
 
 @end
 
+@interface NSStepperCell (NSPrivate)
+- (void) _incrementAndConstrainBy: (double) delta;
+@end
+
+@implementation NSStepperCell (NSAccessibility)
+
+- (NSAccessibilityRole) _accessibilityDefaultRole {
+    return NSAccessibilityIncrementorRole;
+}
+
+- (id) _accessibilityDefaultValue {
+    return [NSNumber numberWithDouble: [self doubleValue]];
+}
+
+- (id) accessibilityMinValue {
+    return _NSAccessibilityStoredObject(self, NSAccessibilityMinValueAttribute, [NSNumber numberWithDouble: [self minValue]]);
+}
+
+- (id) accessibilityMaxValue {
+    return _NSAccessibilityStoredObject(self, NSAccessibilityMaxValueAttribute, [NSNumber numberWithDouble: [self maxValue]]);
+}
+
+- (NSArray *) _accessibilityOwnAttributeNames {
+    return [NSArray arrayWithObjects: NSAccessibilityMinValueAttribute, NSAccessibilityMaxValueAttribute, nil];
+}
+
+- (NSArray *) _accessibilityOwnActionNames {
+    return [NSArray arrayWithObjects: NSAccessibilityIncrementAction, NSAccessibilityDecrementAction, nil];
+}
+
+- (BOOL) _accessibilityStepBy: (double) delta {
+    NSControl *control = (NSControl *) viewOfElement(self);
+    if (![self isEnabled])
+        return NO;
+    [self _incrementAndConstrainBy: delta];
+    [control setNeedsDisplay: YES];
+    [control sendAction: [control action] to: [control target]];
+    return YES;
+}
+
+- (BOOL) accessibilityPerformIncrement {
+    return [self _accessibilityStepBy: [self increment]];
+}
+
+- (BOOL) accessibilityPerformDecrement {
+    return [self _accessibilityStepBy: -[self increment]];
+}
+
+@end
+
+@implementation NSComboBoxCell (NSAccessibility)
+
+- (NSAccessibilityRole) _accessibilityDefaultRole {
+    return NSAccessibilityComboBoxRole;
+}
+
+@end
+
 @implementation NSSliderCell (NSAccessibility)
+
+- (NSArray *) _accessibilityOwnActionNames {
+    return [NSArray arrayWithObjects: NSAccessibilityIncrementAction, NSAccessibilityDecrementAction, nil];
+}
+
+// Observed on macOS 26.7.3: the step is the slider's alternate increment, or a twentieth of its range without one, and the
+// distance of two tick marks when only those can be chosen. At the end of the range the action is still sent.
+- (BOOL) _accessibilityStep: (int) direction {
+    double range = [self maxValue] - [self minValue];
+    double step = [self altIncrementValue] > 0 ? [self altIncrementValue] : range / 20;
+    if (![self isEnabled])
+        return NO;
+    if ([self allowsTickMarkValuesOnly] && [self numberOfTickMarks] > 1)
+        step = range / ([self numberOfTickMarks] - 1);
+    [self setAccessibilityValue: [NSNumber numberWithDouble: [self doubleValue] + direction * step]];
+    return YES;
+}
+
+- (BOOL) accessibilityPerformIncrement {
+    return [self _accessibilityStep: 1];
+}
+
+- (BOOL) accessibilityPerformDecrement {
+    return [self _accessibilityStep: -1];
+}
 
 - (NSAccessibilityRole) _accessibilityDefaultRole {
     return NSAccessibilitySliderRole;
@@ -800,8 +971,8 @@ static BOOL imageIsNamed(NSImage *image, NSString *name, NSString *highlightedNa
     return [super _accessibilityCanSetAttribute: attribute];
 }
 
-// Moves the knob as the user would: the value stays in the slider's range and the action is sent (observed on macOS
-// 26.7.3).
+// Moves the knob as the user would: the value stays in the slider's range, on a tick mark if only those can be chosen, and
+// the action is sent (observed on macOS 26.7.3).
 - (void) setAccessibilityValue: (id) value {
     // QUIRK: anything but a number, also a string, is ignored without an error. Not documented. Evidence: black-box
     // observation on macOS 26.7.3 (tier 2). Test: tests/appkit-accessibility-value-types.m
@@ -809,7 +980,10 @@ static BOOL imageIsNamed(NSImage *image, NSString *name, NSString *highlightedNa
         return;
 
     NSControl *control = (NSControl *) viewOfElement(self);
-    [self setDoubleValue: MIN(MAX([value doubleValue], [self minValue]), [self maxValue])];
+    double position = MIN(MAX([value doubleValue], [self minValue]), [self maxValue]);
+    if ([self allowsTickMarkValuesOnly] && [self numberOfTickMarks] > 0)
+        position = [self closestTickMarkValueToValue: position];
+    [self setDoubleValue: position];
     [control setNeedsDisplay: YES];
     [control sendAction: [control action] to: [control target]];
 }
@@ -825,6 +999,24 @@ static BOOL imageIsNamed(NSImage *image, NSString *name, NSString *highlightedNa
 @end
 
 @implementation NSMenuItem (NSAccessibility)
+
+- (NSArray *) _accessibilityOwnActionNames {
+    return [NSArray arrayWithObjects: NSAccessibilityPressAction, NSAccessibilityPickAction, nil];
+}
+
+// Chooses the item, which its menu enables or disables first, as when it opens. Opening a submenu is not implemented.
+- (BOOL) accessibilityPerformPress {
+    NSMenu *menu = [self menu];
+    [menu update];
+    if (menu == nil || ![self isEnabled] || [self isSeparatorItem] || [self hasSubmenu] || [self action] == NULL)
+        return NO;
+    [menu performActionForItemAtIndex: [menu indexOfItem: self]];
+    return YES;
+}
+
+- (BOOL) accessibilityPerformPick {
+    return [self accessibilityPerformPress];
+}
 
 ACCESSIBILITY_COMMON_METHODS
 
@@ -1037,6 +1229,16 @@ ACCESSIBILITY_COMMON_METHODS
     if ([attribute isEqualToString: NSAccessibilityMinimizedAttribute])
         return ([self styleMask] & NSWindowStyleMaskMiniaturizable) != 0;
     return NO;
+}
+
+- (NSArray *) _accessibilityOwnActionNames {
+    return [NSArray arrayWithObject: NSAccessibilityRaiseAction];
+}
+
+// As far as the window system lets the application raise its own window: a Wayland compositor can refuse it.
+- (BOOL) accessibilityPerformRaise {
+    [self makeKeyAndOrderFront: nil];
+    return YES;
 }
 
 - (BOOL) isAccessibilityMain {
