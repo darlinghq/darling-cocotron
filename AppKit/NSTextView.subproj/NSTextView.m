@@ -2603,32 +2603,30 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     [self _setAndScrollToRange: range upstream: (downstream == NO)];
 }
 
+// QUIRK: at the end of a line or of the text, this exchanges the two characters before the insertion point. Undocumented; black-box
+// observation on macOS 26.7.3 (tier 2). Test: tests/appkit-textview-transpose.m
 - (void) transpose: sender {
     NSString *string = [NS_EXTRA(NSTextView, self)->_textStorage string];
     NSRange range = [self selectedRange];
 
-    if (range.length > 0)
+    if (range.length > 0 || range.location == 0)
         return;
 
-    if (range.location > 0 && NSMaxRange(range) < [string length]) {
-        NSString *a, *b;
+    BOOL atEnd = range.location == [string length] ||
+                 [[NSCharacterSet newlineCharacterSet] characterIsMember: [string characterAtIndex: range.location]];
+    NSRange second = [string rangeOfComposedCharacterSequenceAtIndex: atEnd ? range.location - 1 : range.location];
+    if (second.location == 0)
+        return;
+    NSRange first = [string rangeOfComposedCharacterSequenceAtIndex: second.location - 1];
+    NSRange both = NSUnionRange(first, second);
+    NSString *transposed = [[string substringWithRange: second] stringByAppendingString: [string substringWithRange: first]];
 
-        a = [string substringWithRange: NSMakeRange(range.location, 1)];
-        b = [string substringWithRange: NSMakeRange(range.location - 1, 1)];
+    if (![self _commandShouldChangeTextInRange: both replacementString: transposed])
+        return;
 
-        NSString *transposed = [a stringByAppendingString: b];
-
-        if (![self _delegateChangeTextInRange: NSMakeRange(range.location - 1,
-                                                           2)
-                            replacementString: transposed])
-            return;
-
-        [self _replaceCharactersInRange: NSMakeRange(range.location - 1, 2)
-                             withString: transposed
-                    useTypingAttributes: NO];
-        [self didChangeText];
-        [self _setAndScrollToRange: NSMakeRange(range.location + 1, 0)];
-    }
+    [self _replaceCharactersInRange: both withString: transposed useTypingAttributes: NO];
+    [self didChangeText];
+    [self _setAndScrollToRange: NSMakeRange(NSMaxRange(both), 0)];
 }
 
 // ??? unclear as to how this works, seems to only make sense to me when on
