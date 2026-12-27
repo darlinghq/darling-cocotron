@@ -28,7 +28,7 @@ static void drawLines(CGContextRef context) {
         CGContextShowTextAtPoint(context, 10, 8 + 30 * i, "MMMMMMMM", 8);
 }
 
-static void check(const char *name, void (^clip)(CGContextRef)) {
+static void checkClip(const char *name, void (^clip)(CGContextRef)) {
     static unsigned char pixels[W * H * 4];
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
     CGContextRef context = CGBitmapContextCreate(pixels, W, H, 8, W * 4, space,
@@ -50,11 +50,11 @@ static void check(const char *name, void (^clip)(CGContextRef)) {
 }
 
 int main(void) {
-    check("two rectangles", ^(CGContextRef context) {
+    checkClip("two rectangles", ^(CGContextRef context) {
         CGRect rects[2] = { CGRectMake(0, 0, W, 30), CGRectMake(0, 60, W, 30) };
         CGContextClipToRects(context, rects, 2);
     });
-    check("path", ^(CGContextRef context) {
+    checkClip("path", ^(CGContextRef context) {
         // rectangles off whole pixels go through the path rasterizer
         CGContextBeginPath(context);
         CGContextAddRect(context, CGRectMake(0.5, 0, W - 1, 30));
