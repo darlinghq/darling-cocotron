@@ -226,6 +226,7 @@ typedef enum {
     uint64_t _orderStamp, _creationStamp;
     BOOL _uiActivated, _uiSuspended;
     BOOL _uiMinimized;
+    BOOL _uiMinimizeWaits; // to be minimized when the first configure arrives
     // Fullscreen: what was asked for, what the compositor said, and whether a change waits for its answer.
     BOOL _uiFullscreenRequested, _uiFullscreen, _uiFullscreenSettling;
     NSUInteger _uiSettleToken;

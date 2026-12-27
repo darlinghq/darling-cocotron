@@ -2237,7 +2237,7 @@ static const CGFloat kTitleStripHeight = 22;
         _shown = YES;
         return kCGSErrorSuccess;
     }
-    _uiMinimizeAdvertised = NO;
+    _uiMinimizeAdvertised = _uiMinimizeWaits = NO;
     _uiDecorationReported = NO;
     memset(&_uiPending, 0, sizeof(_uiPending));
     switch ([self wantedUIRole]) {
@@ -2432,6 +2432,10 @@ static const CGFloat kTitleStripHeight = 22;
     _lastConfigure = event.configure;
     [self postToplevelEvent: &event];
     [self applyConfiguredState];
+    if (_uiMinimizeWaits) {
+        _uiMinimizeWaits = NO;
+        [self miniaturizeToplevel];
+    }
     if (_role == CGSWaylandRoleToplevel && _keySubsurface != nil)
         [_keySubsurface setSubsurfaceActivated: _rootActivated];
     // What the window drew while it waited for the configure is shown now.
@@ -2769,6 +2773,12 @@ static const CGFloat kTitleStripHeight = 22;
         return kCGErrorNotImplemented;
     if (_uiMinimized)
         return kCGSErrorSuccess;
+    // The capabilities come before the first configure. Until then it is not known what the request would do, and a window
+    // that is not on the screen yet could not be brought back.
+    if (!_uiConfigured && ![self compositorMinimizes]) {
+        _uiMinimizeWaits = YES;
+        return kCGSErrorSuccess;
+    }
     WaylandToplevelSetMinimized(_toplevel);
     [_waylandConnection flush];
     if (_waylandConnection->_activation == NULL || ![self compositorMinimizes])
@@ -2803,6 +2813,7 @@ static const CGFloat kTitleStripHeight = 22;
 - (CGError) deminiaturizeToplevel {
     if (!_ui)
         return kCGErrorNotImplemented;
+    _uiMinimizeWaits = NO;
     if (_uiMinimized && [_waylandConnection requestActivationOfWindow: self])
         [self endMinimized];
     return kCGSErrorSuccess;
