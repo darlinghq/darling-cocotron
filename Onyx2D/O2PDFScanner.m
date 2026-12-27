@@ -356,6 +356,7 @@ BOOL O2PDFScanObject(const char *bytes, unsigned length, O2PDFInteger position,
     O2PDFReal currentReal = 0, wholePart = 0, fractionScale = 1;
     unsigned long long fractionDigits = 0;
     int inlineLocation = 0;
+    unsigned openParentheses = 0; // inside a literal string (PDF 32000-1 7.3.4.2)
     O2PDFByteBuffer *byteBuffer = NULL;
 
     enum {
@@ -517,7 +518,11 @@ BOOL O2PDFScanObject(const char *bytes, unsigned length, O2PDFInteger position,
             break;
 
         case STATE_STRING_NOFREE:
-            if (code == ')') {
+            if (code == '(') {
+                openParentheses++;
+            } else if (code == ')' && openParentheses > 0) {
+                openParentheses--;
+            } else if (code == ')') {
                 *objectp = [O2PDFString
                         pdfObjectWithBytesNoCopyNoFree: (const unsigned char *)
                                                                 bytes +
@@ -526,20 +531,21 @@ BOOL O2PDFScanObject(const char *bytes, unsigned length, O2PDFInteger position,
                                                         inlineLocation];
                 *lastPosition = position + 1;
                 return YES;
-            } else if (code == '\\') {
+            } else if (code == '\\' || code == CR) {
+                // no longer the bytes as they are in the data: copy them
                 int pos;
 
                 byteBuffer = O2PDFByteBufferCreate();
                 for (pos = inlineLocation; pos < position; pos++)
                     O2PDFByteBufferAppend(byteBuffer, bytes[pos]);
 
-                state = STATE_STRING_ESCAPE;
-                break;
+                state = STATE_STRING_FREE;
+                position--;
             }
             break;
 
         case STATE_STRING_FREE:
-            if (code == ')') {
+            if (code == ')' && openParentheses == 0) {
                 *objectp = [O2PDFString pdfObjectWithBytes: byteBuffer->bytes
                                                     length: byteBuffer->length];
                 O2PDFByteBufferFree(byteBuffer);
@@ -548,8 +554,16 @@ BOOL O2PDFScanObject(const char *bytes, unsigned length, O2PDFInteger position,
             } else if (code == '\\') {
                 state = STATE_STRING_ESCAPE;
                 break;
+            } else if (code == CR) { // an end of line reads as LF
+                if (position + 1 < length && bytes[position + 1] == LF)
+                    position++;
+                O2PDFByteBufferAppend(byteBuffer, LF);
             } else {
-                O2PDFByteBufferAppend(byteBuffer, bytes[position]);
+                if (code == '(')
+                    openParentheses++;
+                else if (code == ')')
+                    openParentheses--;
+                O2PDFByteBufferAppend(byteBuffer, code);
             }
             break;
 
@@ -569,26 +583,18 @@ BOOL O2PDFScanObject(const char *bytes, unsigned length, O2PDFInteger position,
             } else if (code == 'f') {
                 O2PDFByteBufferAppend(byteBuffer, '\f');
                 state = STATE_STRING_FREE;
-            } else if (code == '\\') {
-                O2PDFByteBufferAppend(byteBuffer, '\\');
+            } else if (code == CR) { // line continuation; CR LF is one end of line
+                if (position + 1 < length && bytes[position + 1] == LF)
+                    position++;
                 state = STATE_STRING_FREE;
-            } else if (code == '(') {
-                O2PDFByteBufferAppend(byteBuffer, '(');
-                state = STATE_STRING_FREE;
-            } else if (code == ')') {
-                O2PDFByteBufferAppend(byteBuffer, ')');
-                state = STATE_STRING_FREE;
-            } else if (code == CR)
-                state = STATE_STRING_FREE;
-            else if (code == LF)
+            } else if (code == LF)
                 state = STATE_STRING_FREE;
             else if (code >= '0' && code <= '7') {
                 O2PDFByteBufferAppendOctal(byteBuffer, code);
                 state = STATE_STRING_0XX;
-            } else {
-                O2PDFByteBufferFree(byteBuffer);
-                return debugError(bytes, length, position,
-                                  @"Invalid escape sequence code=0x%02X", code);
+            } else { // the backslash is dropped, also before ( ) and itself
+                O2PDFByteBufferAppend(byteBuffer, code);
+                state = STATE_STRING_FREE;
             }
             break;
 
