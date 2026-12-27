@@ -10,6 +10,8 @@ Typedefs:
   SwiftName: NSControl.StateValue
 - Name: NSFontWeight
   SwiftName: NSFont.Weight
+- Name: NSFontWidth
+  SwiftName: NSFont.Width
 - Name: NSStackViewVisibilityPriority
   SwiftName: NSStackView.VisibilityPriority
 - Name: NSToolbarItemVisibilityPriority
@@ -1283,6 +1285,14 @@ Globals:
   SwiftName: weight
 - Name: NSFontWeightUltraLight
   SwiftName: ultraLight
+- Name: NSFontWidthCompressed
+  SwiftName: compressed
+- Name: NSFontWidthCondensed
+  SwiftName: condensed
+- Name: NSFontWidthExpanded
+  SwiftName: expanded
+- Name: NSFontWidthStandard
+  SwiftName: standard
 - Name: NSFontWidthTrait
   SwiftName: width
 - Name: NSForegroundColorAttributeName

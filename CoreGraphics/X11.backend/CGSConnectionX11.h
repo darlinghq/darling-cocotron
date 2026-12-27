@@ -22,6 +22,7 @@
 #import <CoreGraphics/CGSConnection.h>
 #import <X11/Xlib.h>
 #import <CoreFoundation/CFRunLoop.h>
+#include <pthread.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSSet.h>
 #import <CoreFoundation/CFSocket.h>
@@ -35,6 +36,7 @@
 @class CGSX11InputMethod;
 @class CGSX11EventInjector;
 struct CGSX11ScreenReader;
+struct X11WatchedWindow;
 
 @interface CGSConnectionX11 : CGSConnection <CGSCursorNativeOwner> {
 @public
@@ -91,6 +93,15 @@ struct CGSX11ScreenReader;
 	// Gives posted events to the server (see CGSX11EventInjector.h), made on first use.
 	CGSX11EventInjector* _injector;
 	BOOL _injectorTried;
+
+	// The windows the process asked to hear about (see -watchWindows:count:), and the connection to the X server that
+	// tells of them, open while there are any. Guarded by the lock.
+	pthread_mutex_t _watchLock;
+	struct X11WatchedWindow* _watchedWindows;
+	int _watchedWindowCount;
+	Display* _watchDisplay;
+	CFSocketRef _watchSocket;
+	CFRunLoopSourceRef _watchSource;
 
 	// The windows of the menus that are shown (see -[CGSWindow setToplevelHoldsInputForMenu:]), oldest first (not retained
 	// beyond the window's own call to -menuWindowHidden:).
@@ -164,6 +175,12 @@ struct CGSX11ScreenReader;
 // selected cursor. Main thread.
 -(void) _applyCursor;
 -(NSArray<NSDictionary*>*) copyWindowDescriptions;
+// The parts of -watchWindows:count:, called with the lock held; the last one takes it.
+-(void) _openWatch;
+-(void) _closeWatch;
+-(void) _findWatchedWindows:(struct X11WatchedWindow*)windows count:(int)count;
+-(void) _readWatchEventsInto:(NSMutableArray<NSNumber*>*)notifications;
+-(void) _postWatchNotifications;
 -(void) _addWindowDescriptionsTo:(NSMutableArray<NSDictionary*>*) result;
 // The toplevel windows of the UI layer.
 -(NSArray<CGSWindowX11*>*) _toplevelWindows;

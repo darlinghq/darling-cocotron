@@ -340,15 +340,10 @@ static inline void flushPreviousString(NSRichTextReader *self) {
     _currentFontInfo = nil;
 }
 
+// A component that the table does not give is 0.
 - (void) createColorInfo {
     [_currentColorInfo release];
-    _currentColorInfo = [[NSMutableDictionary
-            dictionaryWithObjectsAndKeys: [NSNumber numberWithFloat: 0.],
-                                          @"red",
-                                          [NSNumber numberWithFloat: 0.],
-                                          @"green",
-                                          [NSNumber numberWithFloat: 0.],
-                                          @"blue", nil] retain];
+    _currentColorInfo = [[NSMutableDictionary alloc] init];
 }
 
 - (void) flushColorInfo {
@@ -396,6 +391,14 @@ static inline void flushPreviousString(NSRichTextReader *self) {
     return [[[NSTextAttachment alloc] initWithFileWrapper: wrapper] autorelease];
 }
 
+// Whether a number follows the letters of the current control word.
+- (BOOL) _controlHasNumber {
+    NSUInteger digit = NSMaxRange(_letterRange);
+    if (digit < _length && _bytes[digit] == '-')
+        digit++;
+    return digit < _length && _bytes[digit] >= '0' && _bytes[digit] <= '9';
+}
+
 - (void) processControlWithArgValue: (int) argument {
     NSRange save = _range;
     flushPreviousString(self);
@@ -422,8 +425,8 @@ static inline void flushPreviousString(NSRichTextReader *self) {
     } else if ([self isEqualToString: @"plain"]) {
         // \plain resets the character formatting: the font returns to the
         // default font and size (dropping bold and italic), and underline,
-        // strikethrough and the text color are removed. Paragraph attributes
-        // are left alone.
+        // strikethrough, the text color, superscript and baseline offset are
+        // removed. Paragraph attributes are left alone.
         // Cocoa's default font for rich text is Helvetica 12, not the
         // system font.
         [_currentAttributes setObject: [NSFont fontWithName: @"Helvetica"
@@ -432,7 +435,48 @@ static inline void flushPreviousString(NSRichTextReader *self) {
         [_currentAttributes removeObjectForKey: NSUnderlineStyleAttributeName];
         [_currentAttributes removeObjectForKey: NSUnderlineColorAttributeName];
         [_currentAttributes removeObjectForKey: NSStrikethroughStyleAttributeName];
+        [_currentAttributes removeObjectForKey: NSStrikethroughColorAttributeName];
         [_currentAttributes removeObjectForKey: NSForegroundColorAttributeName];
+        [_currentAttributes removeObjectForKey: NSSuperscriptAttributeName];
+        [_currentAttributes removeObjectForKey: NSBaselineOffsetAttributeName];
+    } else if ([self isEqualToString: @"super"] ||
+               [self isEqualToString: @"sub"]) {
+        // Cocoa's number is the level, 1 without one.
+        int level = [self _controlHasNumber] ? argument : 1;
+        if ([self isEqualToString: @"sub"])
+            level = -level;
+        [_currentAttributes setObject: [NSNumber numberWithInt: level]
+                               forKey: NSSuperscriptAttributeName];
+    } else if ([self isEqualToString: @"nosupersub"]) {
+        [_currentAttributes removeObjectForKey: NSSuperscriptAttributeName];
+    } else if ([self isEqualToString: @"up"] ||
+               [self isEqualToString: @"dn"]) {
+        // Half points; 6 points without a number, as observed on macOS 26.
+        CGFloat offset = [self _controlHasNumber] ? argument / 2. : 6;
+        if ([self isEqualToString: @"dn"])
+            offset = -offset;
+        if (offset != 0)
+            [_currentAttributes setObject: [NSNumber numberWithDouble: offset]
+                                   forKey: NSBaselineOffsetAttributeName];
+        else
+            [_currentAttributes
+                    removeObjectForKey: NSBaselineOffsetAttributeName];
+    } else if ([self isEqualToString: @"strike"] ||
+               [self isEqualToString: @"striked"]) {
+        // Either word with 0 ends both styles and their color.
+        if (argument != 0 || ![self _controlHasNumber]) {
+            NSInteger style = [self isEqualToString: @"strike"]
+                    ? NSUnderlineStyleSingle : NSUnderlineStyleDouble;
+            [_currentAttributes setObject: [NSNumber numberWithInteger: style]
+                                   forKey: NSStrikethroughStyleAttributeName];
+        } else {
+            [_currentAttributes removeObjectForKey: NSStrikethroughStyleAttributeName];
+            [_currentAttributes removeObjectForKey: NSStrikethroughColorAttributeName];
+        }
+    } else if ([self isEqualToString: @"strikec"]) {
+        if ([_colorTable objectForKey: [NSNumber numberWithInt: argument]] != nil)
+            [_currentAttributes setObject: [self colorAtIndex: argument]
+                                   forKey: NSStrikethroughColorAttributeName];
     } else if ([self isEqualToString: @"ul"]) {
         [_currentAttributes
                 setObject: [NSNumber numberWithInteger: NSUnderlineStyleSingle]
@@ -697,7 +741,8 @@ static inline void flushPreviousString(NSRichTextReader *self) {
                     [self flushFontInfo];
                     [self createFontInfo];
                 } else if ([self activeColorInfo]) {
-                    [self flushColorInfo];
+                    if ([_currentColorInfo count] > 0) // the last ; ended a color
+                        [self flushColorInfo];
                     [self createColorInfo];
                 } else {
                     flushPreviousString(self);
@@ -813,8 +858,10 @@ static inline void flushPreviousString(NSRichTextReader *self) {
 
         case STATE_CONTROL_DIGIT:
             if (code >= '0' && code <= '9') {
-                _argValue *= 10;
-                _argValue += code - '0';
+                if (_argValue < 100000000) { // no overflow
+                    _argValue *= 10;
+                    _argValue += code - '0';
+                }
                 _state = STATE_CONTROL_DIGIT;
             } else if (code == ' ') {
                 _state = STATE_SKIPLAST;

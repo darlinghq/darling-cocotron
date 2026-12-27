@@ -78,6 +78,20 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                     if (charToTest >= 0xD800 && charToTest <= 0xDBFF && i + 1 < testRange.length &&
                         chars[i + 1] >= 0xDC00 && chars[i + 1] <= 0xDFFF)
                         units = 2;
+                    // An emoji may take a color font even where the font has a glyph for it: CoreText decides.
+                    BOOL selector = i + units < testRange.length && chars[i + units] == 0xFE0F;
+                    if (selector || (units == 2 && charToTest >= 0xD83C && charToTest <= 0xD83E) ||
+                        (charToTest >= 0x2300 && charToTest < 0x2C00)) {
+                        NSRange cluster = NSMakeRange(testRange.location + i, units + (selector ? 1 : 0));
+                        NSFont *color = [self _substituteFontForText: [string substringWithRange: cluster]
+                                                            userFont: font];
+                        if (([[color fontDescriptor] symbolicTraits] & kCTFontColorGlyphsTrait) != 0 &&
+                            ([[font fontDescriptor] symbolicTraits] & kCTFontColorGlyphsTrait) == 0) {
+                            [self addAttribute: NSFontAttributeName value: color range: cluster];
+                            i += cluster.length - 1;
+                            continue;
+                        }
+                    }
                     // No need to process blanks
                     if ([blankChars characterIsMember: charToTest] == NO &&
                         [controlChars characterIsMember: charToTest] == NO &&

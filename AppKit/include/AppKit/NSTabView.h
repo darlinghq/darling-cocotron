@@ -78,6 +78,7 @@ typedef NS_ENUM(NSUInteger, NSTabViewBorderType) {
     NS_LEGACY_IVAR_PAD(_NSTabViewReserved2, 32)
     NS_EXTRA_IVARS_BEGIN(NSTabView)
         NSTabViewBorderType _borderType;
+        BOOL _delegateIsController;
     NS_SIDE_IVARS_END(NSTabView)
 }
 
@@ -116,6 +117,7 @@ typedef NS_ENUM(NSUInteger, NSTabViewBorderType) {
 - (void) takeSelectedTabViewItemFromSender: (nullable id) sender;
 
 - (void) _itemViewDidChange: (null_unspecified NSTabViewItem *) item;
+- (void) _item: (null_unspecified NSTabViewItem *) item didChange: (null_unspecified NSString *) key;
 
 @end
 

@@ -120,7 +120,7 @@ typedef NS_ENUM(NSInteger, NSImageRepLoadStatus) {
 }
 
 + (void) getTIFFCompressionTypes: (const NSTIFFCompression * _Nullable * _Nonnull) types
-                           count: (null_unspecified int *) count;
+                           count: (null_unspecified NSInteger *) count;
 + (nullable NSString *) localizedNameForTIFFCompressionType: (NSTIFFCompression) type;
 + (nullable NSData *) TIFFRepresentationOfImageRepsInArray: (NSArray<NSImageRep *> *) array;
 + (nullable NSData *) TIFFRepresentationOfImageRepsInArray: (NSArray<NSImageRep *> *) array
@@ -136,27 +136,27 @@ typedef NS_ENUM(NSInteger, NSImageRepLoadStatus) {
 + (null_unspecified id) imageRepWithData: (NSData *) data;
 
 - (nullable instancetype) initWithBitmapDataPlanes: (unsigned char *_Nullable *_Nullable) planes
-                pixelsWide: (int) width
-                pixelsHigh: (int) height
-             bitsPerSample: (int) bitsPerSample
-           samplesPerPixel: (int) samplesPerPixel
+                pixelsWide: (NSInteger) width
+                pixelsHigh: (NSInteger) height
+             bitsPerSample: (NSInteger) bitsPerSample
+           samplesPerPixel: (NSInteger) samplesPerPixel
                   hasAlpha: (BOOL) hasAlpha
                   isPlanar: (BOOL) isPlanar
             colorSpaceName: (null_unspecified NSString *) colorSpaceName
               bitmapFormat: (NSBitmapFormat) bitmapFormat
-               bytesPerRow: (int) bytesPerRow
-              bitsPerPixel: (int) bitsPerPixel;
+               bytesPerRow: (NSInteger) bytesPerRow
+              bitsPerPixel: (NSInteger) bitsPerPixel;
 
 - (nullable instancetype) initWithBitmapDataPlanes: (unsigned char *_Nullable *_Nullable) planes
-                pixelsWide: (int) width
-                pixelsHigh: (int) height
-             bitsPerSample: (int) bitsPerSample
-           samplesPerPixel: (int) samplesPerPixel
+                pixelsWide: (NSInteger) width
+                pixelsHigh: (NSInteger) height
+             bitsPerSample: (NSInteger) bitsPerSample
+           samplesPerPixel: (NSInteger) samplesPerPixel
                   hasAlpha: (BOOL) hasAlpha
                   isPlanar: (BOOL) isPlanar
             colorSpaceName: (null_unspecified NSString *) colorSpaceName
-               bytesPerRow: (int) bytesPerRow
-              bitsPerPixel: (int) bitsPerPixel;
+               bytesPerRow: (NSInteger) bytesPerRow
+              bitsPerPixel: (NSInteger) bitsPerPixel;
 
 - (instancetype) initForIncrementalLoad;
 
@@ -167,14 +167,14 @@ typedef NS_ENUM(NSInteger, NSImageRepLoadStatus) {
 - (instancetype) initWithCGImage: (CGImageRef) cgImage;
 - (instancetype) initWithCIImage: (CIImage *) ciImage;
 
-- (int) incrementalLoadFromData: (NSData *) data complete: (BOOL) complete;
+- (NSInteger) incrementalLoadFromData: (NSData *) data complete: (BOOL) complete;
 
-- (int) bitsPerPixel;
-- (int) samplesPerPixel;
-- (int) bytesPerRow;
+- (NSInteger) bitsPerPixel;
+- (NSInteger) samplesPerPixel;
+- (NSInteger) bytesPerRow;
 - (BOOL) isPlanar;
-- (int) numberOfPlanes;
-- (int) bytesPerPlane;
+- (NSInteger) numberOfPlanes;
+- (NSInteger) bytesPerPlane;
 
 - (NSBitmapFormat) bitmapFormat;
 - (nullable unsigned char *) bitmapData;

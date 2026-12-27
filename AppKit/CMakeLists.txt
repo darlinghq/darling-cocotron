@@ -273,6 +273,7 @@ set(AppKit_sources
 	NSControl.m
 	NSControlAuxiliary.m
 	NSViewController.m
+	NSViewControllerPresentation.m
 
 	NSKillRing.m
 	NSTextView.subproj/NSTextView.m
@@ -363,6 +364,7 @@ set(AppKit_sources
 	NSColor.subproj/NSColor_dynamic.m
 	NSColor.subproj/NSColor_assetCatalog.m
 	NSAssetCatalog.m
+	NSSVGDocumentImageRep.m
 	NSSVGRenderer.m
 
 	NSTableCornerView.m
@@ -785,6 +787,8 @@ add_separated_framework(AppKit
 		compression
 		# asset catalogs (Assets.car) are read by CoreUI's CUICatalog
 		CoreUI
+		# SVG images
+		CoreSVG
 		UIFoundation
 		dbus
 		DiskArbitration
@@ -909,6 +913,7 @@ if (DARLING_PPC)
 			"${cd_ppc_mirror}/include" "${ct_ppc_mirror}/include" "${cg_ppc_mirror}/include" "${o2_ppc_mirror}/include"
 			"${cf_ppc_mirror_dir}/corefoundation" "${cf_ppc_mirror_dir}/corefoundation/include"
 			"${fnd_ppc_mirror}/include" "${fnd_ppc_mirror}/include/Foundation"
+			"${CMAKE_SOURCE_DIR}/src/private-frameworks/CoreSVG/include"
 		COMPILE_OPTIONS
 			${appkit_host_ppc_include_options}
 			-fconstant-cfstrings
@@ -918,7 +923,7 @@ if (DARLING_PPC)
 		CURRENT_VERSION ${DYLIB_CURRENT_VERSION}
 		REEXPORT CollectionViewCore Foundation ApplicationServices CoreAutoLayout UIFoundation
 		LIBRARIES system cxx CoreFoundation objc Onyx2D CoreText CoreData OpenGL QuartzCore CoreGraphics ImageIO
-			FreeType fontconfig jpeg png tiff CoreServices HIToolbox dbus gcc_s_1
+			FreeType fontconfig jpeg png tiff CoreServices CoreSVG HIToolbox dbus gcc_s_1
 		STATIC_LIBGCC)
 	add_dependencies(AppKit_ppc appkit_ppc_mirror_target appkit_ci_ppc_mirror_target appkit_cv_ppc_mirror_target
 		uifoundation_ppc_mirror_target quartzcore_ppc_mirror_target
@@ -929,6 +934,7 @@ endif ()
 
 target_include_directories(AppKit_obj PRIVATE
 	private-include
+	${CMAKE_SOURCE_DIR}/src/private-frameworks/CoreSVG/include
 	# NSLayoutConstraintInternal.h, the view-facing SPI of CoreAutoLayout's constraint class
 	${CMAKE_CURRENT_SOURCE_DIR}/../CoreAutoLayout
 )

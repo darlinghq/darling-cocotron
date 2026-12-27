@@ -37,6 +37,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSRaise.h>
 #import <Foundation/NSUndoManager.h>
 
+// The pointer of an object to its context is weak: it may outlive the context, held by the context or not.
+extern id objc_storeWeak(id *location, id value);
+extern id objc_loadWeak(id *location);
+extern id objc_loadWeakRetained(id *location);
+
 NSString *const NSValidationKeyErrorKey = @"NSValidationErrorKey";
 NSString *const NSValidationObjectErrorKey = @"NSValidationErrorObject";
 NSString *const NSValidationPredicateErrorKey = @"NSValidationErrorPredicate";
@@ -212,6 +217,7 @@ struct _NSManagedObjectState {
     NSMutableSet *accessedRelationships;   // and these have been read again since
     BOOL asking;                           // the context is being asked about the missing row
     BOOL rowFoundGone;                     // emptied: no fetch lists it unless its store does
+    BOOL hadContext;                       // it has one, or had one that was deallocated; NO after a reset
     NSMutableSet *unfiredSets;             // to-many keys whose set was given out but not used
 };
 
@@ -278,7 +284,7 @@ struct _NSManagedObjectState {
     self = [class allocWithZone: NULL];
 
     _objectID = [objectID copy];
-    _context = context;
+    [self _setContext: context];
     _committedValues = nil;
     _changedValues = [[NSMutableDictionary alloc] init];
     _isFault = ![objectID isTemporaryID]; // until the first use
@@ -296,7 +302,7 @@ struct _NSManagedObjectState {
 {
     if (entity == nil)
         [NSException raise: NSInvalidArgumentException
-                    format: @"An NSManagedObject of class '%@' must have a valid NSEntityDescription.", [self class]];
+                    format: @"No entity was given to initialize an object of class '%@'.", [self class]];
 
     NSManagedObjectID *objectID =
             [[[NSManagedObjectID alloc] initWithEntity: entity] autorelease];
@@ -333,6 +339,7 @@ struct _NSManagedObjectState {
     _state->asCreated = NO; // the context may be gone
     _isFault = NO;
     [self didTurnIntoFault];
+    objc_storeWeak((id *) &_context, nil);
 
     [_objectID release];
     [_changedValues release];
@@ -373,23 +380,23 @@ struct _NSManagedObjectState {
 }
 
 - (NSManagedObjectContext *) managedObjectContext {
-    return _context;
+    return objc_loadWeak((id *) &_context); // nil once the context is deallocating
 }
 
 - (BOOL) isInserted {
-    return _isInserted;
+    return _isInserted && ![self _isContextGone];
 }
 
 - (BOOL) isUpdated {
-    return _isUpdated;
+    return _isUpdated && ![self _isContextGone];
 }
 
 - (BOOL) isDeleted {
-    return _isDeleted;
+    return _isDeleted && ![self _isContextGone];
 }
 
 - (BOOL) isFault {
-    return _isFault;
+    return _isFault || (![_objectID isTemporaryID] && [self _isContextGone]);
 }
 
 // As on macOS 26.7.3: a fault answers YES for any key but a prefetched to-many, and a to-one stays a fault until its
@@ -462,7 +469,7 @@ struct _NSManagedObjectState {
 }
 
 - (BOOL) hasChanges {
-    return _isInserted || _isUpdated || _isDeleted;
+    return (_isInserted || _isUpdated || _isDeleted) && ![self _isContextGone];
 }
 
 // there is no transition between being a fault and not to report
@@ -542,7 +549,7 @@ static BOOL sameAsStored(id changed, id stored) {
 - (void) _wasInsertedInto: (NSManagedObjectContext *) context {
     if (!_state->awaitsInsert)
         return;
-    _context = context;
+    [self _setContext: context];
     [self awakeFromInsert];
 }
 
@@ -563,7 +570,7 @@ static BOOL sameAsStored(id changed, id stored) {
         if (value == [NSNull null] || [self _relationshipNamed: key] == nil)
             continue;
         // without a context there are no objects to give for the IDs
-        if (_context == nil)
+        if ([self managedObjectContext] == nil)
             [result removeObjectForKey: key];
         else if ([value isKindOfClass: [NSSet class]]) {
             NSMutableSet *objects = [NSMutableSet set];
@@ -749,7 +756,7 @@ static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *
     }
 }
 
-// The store of the ID while the coordinator has it. Found by address first, as a removed store may be freed.
+// The store of the ID while the coordinator has it. A removed store may still be alive, so it is looked up.
 - (NSPersistentStore *) _liveStore {
     NSArray *stores = [[_context _coordinator] persistentStores];
     NSPersistentStore *store = [_objectID persistentStore];
@@ -852,7 +859,7 @@ static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *
                                          userInfo: nil]
                  forKey: NSUnderlyingErrorKey];
     [[NSException exceptionWithName: @"NSObjectInaccessibleException"
-                             reason: [NSString stringWithFormat: @"CoreData could not fulfill a fault for '%@'", _objectID]
+                             reason: [NSString stringWithFormat: @"No stored data is left to load the object '%@' from", _objectID]
                            userInfo: info] raise];
 }
 
@@ -879,12 +886,53 @@ static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *
     _committedValues = [[NSDictionary alloc] init];
     _state->asCreated = NO;
     [_state->accessedRelationships removeAllObjects];
-    _context = nil;
+    [self _setContext: nil];
     _isInserted = _isUpdated = _isDeleted = NO;
     _isFault = YES;
 }
 
+- (void) _setContext: (NSManagedObjectContext *) context {
+    objc_storeWeak((id *) &_context, context);
+    _state->hadContext = context != nil;
+}
+
+// Not for an object that has since been inserted into another context.
+- (void) _detachFromGoneContext: (NSManagedObjectContext *) context {
+    if (_context != context)
+        return;
+    [self _detach];
+    _state->hadContext = YES;
+}
+
+// Also while the context deallocates, when the pointer is still set but no new weak reference may be made to it.
+- (BOOL) _isContextGone {
+    if (!_state->hadContext)
+        return NO;
+    id context = objc_loadWeakRetained((id *) &_context);
+
+    [context release];
+    return context == nil;
+}
+
+// What an object without its context still has: the attributes stored in it since, and no relationships, not even an
+// empty to-many (macOS 26).
+- (id) _valueWithoutContextForKey: (NSString *) key {
+    if ([self _relationshipNamed: key] != nil)
+        return nil;
+    id value = [_changedValues objectForKey: key];
+
+    return value == [NSNull null] ? nil : value;
+}
+
+// As on macOS 26.7.3, what had a row cannot be written or faulted in once its context is gone; an unsaved
+// object can.
+- (void) _requireContext {
+    if ([self _isContextGone] && ![_objectID isTemporaryID])
+        [self _raiseInaccessible];
+}
+
 - (NSDictionary *) committedValuesForKeys: (NSArray *) keys {
+    [self _requireContext];
     if ([_context parentContext] != nil)
         for (NSString *key in keys ?: [[[self entity] relationshipsByName] allKeys])
             [self _readRelationshipOnFirstUse: key];
@@ -1049,6 +1097,9 @@ static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *
 // The stored value of a modeled property, as key-value coding and the generated accessors reach it.
 - (id) _valueForProperty: (NSPropertyDescription *) property {
     NSString *propertyName = [property name];
+
+    if ([self _isContextGone]) // willAccess would raise
+        return [self _valueWithoutContextForKey: propertyName];
 
     if ([property isKindOfClass: [NSAttributeDescription class]]) {
         [self willAccessValueForKey: propertyName];
@@ -1268,10 +1319,23 @@ static NSSet *relatedIDs(id value) {
 - (void) _setValue: value forProperty: (NSPropertyDescription *) property {
     NSString *propertyName = [property name];
 
+    [self _requireContext];
+    if ([self _isContextGone])
+        _isFault = NO;
+
     if (_isFault)
         [self _use: propertyName];
 
     if ([property isKindOfClass: [NSAttributeDescription class]]) {
+        // macOS refuses another class here for every attribute type; only UUID is checked so far
+        if ([(NSAttributeDescription *) property attributeType] == NSUUIDAttributeType) {
+            if (value == [NSNull null])
+                value = nil;
+            if (value != nil && ![value isKindOfClass: [NSUUID class]])
+                [NSException raise: NSInvalidArgumentException
+                            format: @"the attribute %@ takes an NSUUID, not the %@ %@",
+                                    propertyName, [value class], value];
+        }
         [self willChangeValueForKey: propertyName];
         [self setPrimitiveValue: value forKey: propertyName];
         [self didChangeValueForKey: propertyName];
@@ -1306,6 +1370,7 @@ static NSSet *relatedIDs(id value) {
         [super setValue: value forKey: key];
         return;
     }
+    [self _requireContext];
     NSString *classKey = [[self entity] _classSetterKeyForProperty: property ofClass: [self class]];
     if (classKey != nil)
         [super setValue: value forKey: classKey];
@@ -1320,6 +1385,8 @@ static NSSet *relatedIDs(id value) {
 }
 
 - primitiveValueForKey: (NSString *) key {
+    if ([self _isContextGone])
+        return [self _valueWithoutContextForKey: key];
     if (_isFault)
         [self _use: key];
     NSRelationshipDescription *relationship = [self _relationshipNamed: key];
@@ -1417,7 +1484,7 @@ static NSSet *relatedIDs(id value) {
 - (NSManagedObjectID *) _IDOfRelated: (id) object by: (NSRelationshipDescription *) relationship {
     if (![object isKindOfClass: [NSManagedObject class]] || [object managedObjectContext] != _context)
         [NSException raise: NSInvalidArgumentException
-                    format: @"Illegal attempt to establish a relationship '%@' between objects in different contexts",
+                    format: @"Relationship '%@' only takes managed objects of its owner's context",
                             [relationship name]];
     if (![[object entity] _isKindOfEntity: [relationship destinationEntity]])
         [NSException raise: NSInvalidArgumentException
@@ -1553,6 +1620,8 @@ static NSSet *relatedIDs(id value) {
 }
 
 - (void) willAccessValueForKey: (NSString *) key {
+    if (key == nil) // asks for the whole object
+        [self _requireContext];
     if (_isFault)
         [self _use: key];
 }

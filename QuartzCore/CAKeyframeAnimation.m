@@ -73,6 +73,21 @@ NS_EXTRA_SYNTHESIZE_COPY(CAKeyframeAnimation, rotationMode, _rotationMode, NSStr
     CGPathRelease(old);
 }
 
+- copyWithZone: (NSZone *) zone {
+    CAKeyframeAnimation *copy = [super copyWithZone: zone];
+
+    [copy setValues: [self values]];
+    [copy setPath: [self path]];
+    [copy setKeyTimes: [self keyTimes]];
+    [copy setTimingFunctions: [self timingFunctions]];
+    [copy setCalculationMode: [self calculationMode]];
+    [copy setTensionValues: [self tensionValues]];
+    [copy setContinuityValues: [self continuityValues]];
+    [copy setBiasValues: [self biasValues]];
+    [copy setRotationMode: [self rotationMode]];
+    return copy;
+}
+
 #undef EXTRA
 
 @end

@@ -4,6 +4,9 @@
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSRaise.h>
 
+extern id objc_storeWeak(id *location, id value);
+extern id objc_loadWeak(id *location);
+
 @implementation NSPersistentStore
 
 + (NSDictionary *) metadataForPersistentStoreWithURL: (NSURL *) url
@@ -31,7 +34,7 @@
                                  URL: (NSURL *) url
                              options: (NSDictionary *) options
 {
-    _coordinator = root;
+    objc_storeWeak((id *) &_coordinator, root);
     _configurationName = [name copy];
     _url = [url copy];
     _options = [options copy];
@@ -44,6 +47,7 @@
 }
 
 - (void) dealloc {
+    objc_storeWeak((id *) &_coordinator, nil);
     [_identifier release];
     [_configurationName release];
     [_url release];
@@ -57,7 +61,11 @@
 }
 
 - (NSPersistentStoreCoordinator *) persistentStoreCoordinator {
-    return _coordinator;
+    return objc_loadWeak((id *) &_coordinator); // nil once the coordinator is deallocating
+}
+
+- (void) _detachFromCoordinator {
+    objc_storeWeak((id *) &_coordinator, nil);
 }
 
 - (NSString *) configurationName {

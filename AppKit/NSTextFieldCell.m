@@ -385,6 +385,7 @@ static BOOL drawsOpaqueBackground(NSTextFieldCell *cell) {
 
         [paraStyle setLineBreakMode: NS_EXTRA(NSCell, self)->_lineBreakMode];
         [paraStyle setAlignment: NS_EXTRA(NSCell, self)->_textAlignment];
+        [paraStyle setBaseWritingDirection: NS_EXTRA(NSCell, self)->_writingDirection];
         [attributes setObject: paraStyle forKey: NSParagraphStyleAttributeName];
 
         return [[[NSAttributedString alloc] initWithString: [self stringValue]
@@ -552,6 +553,7 @@ static BOOL drawsOpaqueBackground(NSTextFieldCell *cell) {
             // in the editor's font and alignment, where the text being typed appears
             NSMutableParagraphStyle *style = [[[NSParagraphStyle defaultParagraphStyle] mutableCopy] autorelease];
             [style setAlignment: [self alignment]];
+            [style setBaseWritingDirection: [self baseWritingDirection]];
             [placeholder addAttribute: NSFontAttributeName value: [self font] range: NSMakeRange(0, [placeholder length])];
             [placeholder addAttribute: NSParagraphStyleAttributeName value: style range: NSMakeRange(0, [placeholder length])];
         }

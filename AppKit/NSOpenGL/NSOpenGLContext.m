@@ -258,6 +258,21 @@ static inline void _clearCurrentContext() {
     [subwindow setOpaque: opacity != 0];
 }
 
+// The backend counts who asks for components above 1.0 on a surface; here it is the context. It
+// keeps the colours of its surfaces on the main thread, while -update can come from any.
+- (void) _updateSubwindowExtendedRange {
+    BOOL wants = [[self view] wantsExtendedDynamicRangeOpenGLSurface];
+
+    if (NS_EXTRA(NSOpenGLContext, self)->_subwindow == nil || NS_EXTRA(NSOpenGLContext, self)->_extendedRange == wants)
+        return;
+    if (![NSThread isMainThread]) {
+        [self performSelectorOnMainThread: _cmd withObject: nil waitUntilDone: NO];
+        return;
+    }
+    NS_EXTRA(NSOpenGLContext, self)->_extendedRange = wants;
+    [NS_EXTRA(NSOpenGLContext, self)->_subwindow setWantsExtendedDynamicRangeContent: wants forLayer: self];
+}
+
 // A client that swaps through CGLFlushDrawable() directly (not -flushBuffer)
 // is presented by the window backend after the swap too: OpenGL posts a
 // notification for the window's native handle when it swaps a surface, and
@@ -348,6 +363,7 @@ static void _swapNotification(CFNotificationCenterRef center, void *observer, CF
         [NS_EXTRA(NSOpenGLContext, self)->_subwindow setFrame: rect];
         _CGSSetWindowSurfaceSize(NS_EXTRA(NSOpenGLContext, self)->_surfaceID, rect.size);
     }
+    [self _updateSubwindowExtendedRange];
 
     if ([view isHidden]) {
         [NS_EXTRA(NSOpenGLContext, self)->_subwindow hide];
@@ -424,6 +440,7 @@ static void _swapNotification(CFNotificationCenterRef center, void *observer, CF
     objc_storeWeak((id *) &NS_EXTRA(NSOpenGLContext, self)->_subwindowWindow, nil);
     [NS_EXTRA(NSOpenGLContext, self)->_subwindow release];
     NS_EXTRA(NSOpenGLContext, self)->_subwindow = nil;
+    NS_EXTRA(NSOpenGLContext, self)->_extendedRange = NO;
 
     [self updateViewParameters];
     // Only the drawable changes: a context that was current on this thread stays current.

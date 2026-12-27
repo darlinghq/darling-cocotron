@@ -53,10 +53,11 @@
 
     if (request == nil || context == nil)
         [NSException raise: NSInternalInconsistencyException
-                    format: @"NSFetchRequestExpression could not evaluate its request or context."];
+                    format: @"A fetch request expression needs both a request and a context, "
+                            "but at least one of them evaluated to nil."];
     if (![request isKindOfClass: [NSFetchRequest class]])
         [NSException raise: NSInvalidArgumentException
-                    format: @"executeFetchRequest:error: %@ is not a valid NSFetchRequest.", request];
+                    format: @"Only a fetch request can be run here, and the expression gave %@.", request];
     if (!_countOnlyRequest)
         return [context executeFetchRequest: request error: NULL];
     NSUInteger count = [context countForFetchRequest: request error: NULL];

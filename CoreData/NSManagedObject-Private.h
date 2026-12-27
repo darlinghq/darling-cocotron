@@ -43,4 +43,5 @@
 - (void) _darlingSendObjectWillChange; // of the Swift overlay, which may not be there
 - (BOOL) _isRowFoundGone;
 - (void) _detach; // no longer held by any context
+- (void) _detachFromGoneContext: (NSManagedObjectContext *) context;
 @end

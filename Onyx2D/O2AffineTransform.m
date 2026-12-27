@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Onyx2D/O2AffineTransform.h>
+#include <math.h>
 
 const O2AffineTransform O2AffineTransformIdentity = {1, 0, 0, 1, 0, 0};
 
@@ -115,4 +116,30 @@ O2Size O2SizeApplyAffineTransform(O2Size size, O2AffineTransform xform) {
     s.height = xform.b * size.width + xform.d * size.height;
 
     return s;
+}
+
+// The smallest rectangle that holds the rectangle once each of its corners is put through the transform: a rectangle that the
+// transform rotates or skews is no rectangle any more, so the box around it is what CGContextConvertRectToDeviceSpace and
+// CGContextConvertRectToUserSpace give (as CGRectApplyAffineTransform does). A null rectangle (an origin at infinity) stays null.
+O2Rect O2RectApplyAffineTransform(O2Rect rect, O2AffineTransform transform) {
+    // So does the infinite rectangle, whose corners would overflow.
+    if (isinf(rect.origin.x) || isinf(rect.origin.y) || rect.size.width >= CGFLOAT_MAX || rect.size.height >= CGFLOAT_MAX)
+        return rect;
+    O2Float minX = O2RectGetMinX(rect), minY = O2RectGetMinY(rect);
+    O2Float maxX = O2RectGetMaxX(rect), maxY = O2RectGetMaxY(rect);
+    O2Point corners[4] = {
+        O2PointApplyAffineTransform(O2PointMake(minX, minY), transform),
+        O2PointApplyAffineTransform(O2PointMake(maxX, minY), transform),
+        O2PointApplyAffineTransform(O2PointMake(maxX, maxY), transform),
+        O2PointApplyAffineTransform(O2PointMake(minX, maxY), transform),
+    };
+    O2Float x0 = corners[0].x, x1 = x0, y0 = corners[0].y, y1 = y0;
+
+    for (int i = 1; i < 4; i++) {
+        x0 = MIN(x0, corners[i].x);
+        x1 = MAX(x1, corners[i].x);
+        y0 = MIN(y0, corners[i].y);
+        y1 = MAX(y1, corners[i].y);
+    }
+    return O2RectMake(x0, y0, x1 - x0, y1 - y0);
 }

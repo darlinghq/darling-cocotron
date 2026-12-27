@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSMainMenuView.h>
+#import <AppKit/NSSubmenuView.h>
 #import <AppKit/NSMenu+Private.h>
 #import <AppKit/NSMenuView.h>
 #import <AppKit/NSMenuWindow.h>
@@ -527,7 +528,7 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
                 nextEventMatchingMask: NSLeftMouseUpMask | NSMouseMovedMask |
                                        NSLeftMouseDraggedMask | NSKeyDownMask |
                                        NSLeftMouseDownMask | NSAppKitDefinedMask |
-                                       NSFlagsChangedMask];
+                                       NSFlagsChangedMask | NSScrollWheelMask];
         [event retain];
 
         // -[NSMenu cancelTracking] was called; it also posted an event, so
@@ -796,7 +797,22 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
             }
         }
 
-        if (cancelled == NO && [event type] != NSAppKitDefined &&
+        // The wheel scrolls the deepest menu under the pointer. It is no move of the pointer and no click, but the
+        // item under it is another one afterwards.
+        if ([event type] == NSScrollWheel) {
+            point = [event locationInWindow];
+            NSPoint screenPoint = [NSEvent mouseLocation];
+            for (NSMenuView *view in [viewStack reverseObjectEnumerator]) {
+                if ([view isKindOfClass: [NSSubmenuView class]] && NSPointInRect(screenPoint, [[view window] frame])) {
+                    [view scrollWheel: event];
+                    break;
+                }
+            }
+            lastRect = NSZeroRect;
+            lastRectView = nil;
+        }
+
+        if (cancelled == NO && [event type] != NSAppKitDefined && [event type] != NSScrollWheel &&
             [event type] != NSKeyDown && [event type] != NSFlagsChanged) {
 
             // looks like we can keep rolling

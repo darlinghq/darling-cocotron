@@ -1375,6 +1375,14 @@ static const CGFloat NSFontDefaultScreenIntegerAdvancementsLimit = 16;
 
 @implementation KTFont (NSFontMessages)
 
+// The NSFont of a CTFont that stands where an NSFont belongs. Text layout (UIFoundation) asks for it, as it asks a
+// UIFont: the CTFont answers some NSFont messages itself, with CoreText values (a positive descender, itself as its
+// printer font), and laying out with it loses the advances of the NSFont.
+// Test: appkit-ctfont-layout
+- (id) _wrappedFont {
+    return [NSFont _fontWithCoreTextFont: (CTFontRef) self];
+}
+
 - (id) forwardingTargetForSelector: (SEL) selector {
     if ([NSFont instancesRespondToSelector: selector]) {
         NSFont *font = [NSFont _fontWithCoreTextFont: (CTFontRef) self];
