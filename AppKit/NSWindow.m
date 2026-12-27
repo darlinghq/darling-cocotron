@@ -4916,6 +4916,11 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         // Nothing special to do.
         break;
 
+    case NSApplicationDefined:
+        // The application's own, for example to wake up its event loop.
+        shouldValidateToolbarItems = NO;
+        break;
+
     default:
         shouldValidateToolbarItems = NO;
         NSUnimplementedMethod();
