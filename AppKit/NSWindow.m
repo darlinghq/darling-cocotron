@@ -1316,6 +1316,11 @@ static NSArray *onScreenWindowDescriptions(void) {
     [NS_EXTRA(NSWindow, self)->_tabbingIdentifier release];
     [NS_EXTRA(NSWindow, self)->_sessionToplevelName release];
     [NS_EXTRA(NSWindow, self)->_subtitle release];
+    // The children do not retain their parent.
+    for (NSWindow *child in NS_EXTRA(NSWindow, self)->_childWindows) {
+        if ([child parentWindow] == self)
+            [child setParentWindow: nil];
+    }
     [NS_EXTRA(NSWindow, self)->_childWindows release];
     [NS_EXTRA(NSWindow, self)->_representedFilename release];
     [_representedURL release];
@@ -2487,13 +2492,66 @@ static NSArray *onScreenWindowDescriptions(void) {
     // A tab never shown has nothing to take off the screen.
     if (NS_EXTRA(NSWindow, self)->_isVisible)
         [_platformWindow hideWindow];
+    [self _hideAttachedWindows];
     [self _forgetTabBarPointer];
     [self _updateOcclusionState];
 }
 
 - (void) _unhideTab {
     [_platformWindow showWindowWithoutActivation];
+    [self _showAttachedWindows];
     [self _updateOcclusionState];
+}
+
+// Child windows and a sheet leave the screen with their window and come back with it. They stay attached and visible
+// (measured on macOS 15.8.3 for tabs; those of a miniaturized window are not visible there, like the window itself).
+- (void) _hideWithParent {
+    if (!NS_EXTRA(NSWindow, self)->_isVisible)
+        return;
+    [_platformWindow hideWindow];
+    [self _hideAttachedWindows];
+    [self _updateOcclusionState];
+}
+
+- (void) _hideAttachedWindows {
+    [[self attachedSheet] _hideWithParent];
+    [[[NS_EXTRA(NSWindow, self)->_childWindows copy] autorelease] makeObjectsPerformSelector: @selector(_hideWithParent)];
+}
+
+- (void) _showAttachedWindows {
+    NSWindow *sheet = [self attachedSheet];
+
+    if (sheet != nil) {
+        [self _setSheetOrigin];
+        [sheet orderWindow: NSWindowAbove relativeTo: [self windowNumber]];
+        [sheet _showAttachedWindows];
+    }
+    for (NSWindow *child in [[NS_EXTRA(NSWindow, self)->_childWindows copy] autorelease]) {
+        [child _parentWindowDidActivate: self];
+        [child _showAttachedWindows];
+    }
+}
+
+- (BOOL) _isOffScreenWithParent {
+    NSWindow *parent = NS_EXTRA(NSWindow, self)->_parentWindow;
+
+    if (parent == nil && [self styleMask] == NSDocModalWindowMask)
+        parent = [self sheetParent];
+    return parent != nil && ([parent isMiniaturized] || [parent _isUnselectedTab] || [parent _isOffScreenWithParent]);
+}
+
+// The tabs of a group are miniaturized as one window, the one on the screen.
+- (NSWindow *) _shownTab {
+    return [self _isUnselectedTab] ? [NS_EXTRA(NSWindow, self)->_tabGroup selectedWindow] : self;
+}
+
+// The other tabs first (macOS 15.8.3, where each has its Will and Did in a row).
+- (void) _postNotificationNameToTabs: (NSString *) name {
+    for (NSWindow *window in [NS_EXTRA(NSWindow, self)->_tabGroup windows]) {
+        if (window != self)
+            [window postNotificationName: name];
+    }
+    [self postNotificationName: name];
 }
 
 // That a tab that was key or main hands this on is a guess.
@@ -2529,6 +2587,7 @@ static NSArray *onScreenWindowDescriptions(void) {
     else
         [self orderWindow: NSWindowAbove relativeTo: number];
     NS_EXTRA(NSWindow, self)->_isReplacingTab = NO;
+    [self _showAttachedWindows];
 }
 
 - (void) _showAsTabInPlaceOf: (NSWindow *) previous restack: (BOOL) restack {
@@ -2536,6 +2595,8 @@ static NSArray *onScreenWindowDescriptions(void) {
     if (restack)
         [self _takeScreenPlaceOfWindowNumber: [previous windowNumber]
                                       mapped: [previous _isMapped]];
+    else
+        [self _showAttachedWindows];
     if (![self _isUnselectedTab])
         [self _takeKeyAndMainFrom: previous];
 }
@@ -2901,7 +2962,7 @@ static NSArray *onScreenWindowDescriptions(void) {
 // report it as unseen (suspended or covered, see -[CGWindow isOccluded]).
 - (NSWindowOcclusionState) occlusionState {
     if (![self isVisible] || [self isMiniaturized] || [_platformWindow isOccluded] ||
-        NS_EXTRA(NSWindow, self)->_isClosingTab)
+        NS_EXTRA(NSWindow, self)->_isClosingTab || [self _isOffScreenWithParent])
         return 0;
     // An unselected tab stays -isVisible off screen (a shown one added to a hidden group stays on).
     // Gap: after setIsVisible:NO on the selected tab, tabs shown earlier report visible.
@@ -2990,7 +3051,7 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 - (BOOL) isMiniaturized {
-    return [_platformWindow isMiniaturized];
+    return [((NSWindow *) [self _shownTab])->_platformWindow isMiniaturized];
 }
 
 - (BOOL) isMovable {
@@ -3331,8 +3392,13 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 - (void) addChildWindow: (NSWindow *) child
                 ordered: (NSWindowOrderingMode) ordered
 {
-    if (child == nil || child == self)
+    if (child == nil)
         return;
+    // guess: a window that would become its own ancestor is not added.
+    for (NSWindow *window = self; window != nil; window = [window parentWindow]) {
+        if (window == child)
+            return;
+    }
     NSWindow *previous = [child parentWindow];
     if (previous != nil && previous != self)
         [previous _detachChildWindow: child];
@@ -3383,10 +3449,6 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 
 - (void) _parentWindowDidDeactivate: (NSWindow *) parent {
     [self orderWindow: NSWindowAbove relativeTo: [NS_EXTRA(NSWindow, self)->_parentWindow windowNumber]];
-}
-
-- (void) _parentWindowDidMiniaturize: (NSWindow *) parent {
-    [self orderOut: nil];
 }
 
 
@@ -3472,7 +3534,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 - (void) makeKeyWindow {
     // An application that is not active does not take the input focus by making a window key.
     // Some window systems map a window to focus it, which a hidden tab must not be.
-    if ([NSApp _mayTakeInputFocus] && ![self _isUnselectedTab])
+    if ([NSApp _mayTakeInputFocus] && ![self _isUnselectedTab] && ![self _isOffScreenWithParent])
         [[self _platformWindow] makeKey];
 
     if (NS_EXTRA(NSWindow, self)->_hasBeenOnScreen) {
@@ -4433,7 +4495,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     case NSWindowAbove:
         [self _willOrderOnScreen: YES];
         NS_EXTRA(NSWindow, self)->_isClosed = NO;
-        if (!wasVisible && ![self isMiniaturized]) {
+        if (!wasVisible && ![_platformWindow isMiniaturized]) {
             [self _constrainFrameBeforeOrderingIn];
             // The standard buttons have no way to tell the window they were
             // hidden, so the frame is decided again when the window is shown.
@@ -4442,7 +4504,8 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         [self update];
         appearance = [self _willChangeViewAppearanceForVisible: YES];
         NS_EXTRA(NSWindow, self)->_isVisible = YES;
-        [[self _platformWindow] placeAboveWindow: relativeTo];
+        if (![self _isOffScreenWithParent])
+            [[self _platformWindow] placeAboveWindow: relativeTo];
         /* In some instances when a COMMAND is issued from a menu item to bring
            a window front, the window is not displayed right (black,
            incomplete). This may be the right place to do this, maybe not,
@@ -4460,7 +4523,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     case NSWindowBelow:
         [self _willOrderOnScreen: YES];
         NS_EXTRA(NSWindow, self)->_isClosed = NO;
-        if (!wasVisible && ![self isMiniaturized]) {
+        if (!wasVisible && ![_platformWindow isMiniaturized]) {
             [self _constrainFrameBeforeOrderingIn];
             // The standard buttons have no way to tell the window they were
             // hidden, so the frame is decided again when the window is shown.
@@ -4469,7 +4532,8 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         [self update];
         appearance = [self _willChangeViewAppearanceForVisible: YES];
         NS_EXTRA(NSWindow, self)->_isVisible = YES;
-        [[self _platformWindow] placeBelowWindow: relativeTo];
+        if (![self _isOffScreenWithParent])
+            [[self _platformWindow] placeBelowWindow: relativeTo];
         /* In some instances when a COMMAND is issued from a menu item to bring
            a window front, the window is not displayed right (black,
            incomplete). This may be the right place to do this, maybe not,
@@ -4543,7 +4607,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 - (void) _passKeyToFrontmostWindow {
     for (NSWindow *window in [NSApp orderedWindows]) {
         if (window != self && [window isVisible] && ![window _isUnselectedTab] &&
-            [window canBecomeKeyWindow]) {
+            ![window isMiniaturized] && ![window _isOffScreenWithParent] && [window canBecomeKeyWindow]) {
             [window becomeKeyWindow];
             return;
         }
@@ -5254,7 +5318,8 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 }
 
 - (void) makeKeyAndOrderFront: (id) sender {
-    if ([self isMiniaturized]) {
+    // Not for a hidden tab of a miniaturized group: ordering it front shows it in place of the miniaturized one.
+    if ([_platformWindow isMiniaturized]) {
         [_platformWindow deminiaturize];
     }
 
@@ -5274,11 +5339,17 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     if (NS_EXTRA(NSWindow, self)->_isVisible == visible) {
         return;
     }
+    // Shows a tab, or takes it out of its group, as ordering it does (macOS 15.8.3).
+    if ([NS_EXTRA(NSWindow, self)->_tabGroup _windowCount] > 1) {
+        [self orderWindow: visible ? NSWindowAbove : NSWindowOut relativeTo: 0];
+        return;
+    }
     [self _willOrderOnScreen: visible];
     NSArray *appearance = [self _willChangeViewAppearanceForVisible: visible];
     NS_EXTRA(NSWindow, self)->_isVisible = visible;
     if (visible) {
-        [[self _platformWindow] showWindowWithoutActivation];
+        if (![self _isOffScreenWithParent])
+            [[self _platformWindow] showWindowWithoutActivation];
     } else {
         [[self _platformWindow] hideWindow];
     }
@@ -5420,14 +5491,17 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 }
 
 - (void) miniaturize: (id) sender {
+    // Nothing for a hidden tab (macOS 15.8.3).
+    if ([self _isUnselectedTab])
+        return;
     if (![self isMiniaturized]) {
-        [self postNotificationName: NSWindowWillMiniaturizeNotification];
+        [self _postNotificationNameToTabs: NSWindowWillMiniaturizeNotification];
     }
     [[self _platformWindow] miniaturize];
 }
 
 - (void) deminiaturize: (id) sender {
-    [[self _platformWindow] deminiaturize];
+    [[[self _shownTab] _platformWindow] deminiaturize];
 }
 
 // Private setter that applications call to change the miniaturized state. On
@@ -5695,7 +5769,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 }
 
 - (void) _showForActivation {
-    if ([self _isHiddenForDeactivation] && ![self _isUnselectedTab])
+    if ([self _isHiddenForDeactivation] && ![self _isUnselectedTab] && ![self _isOffScreenWithParent])
         [[self _platformWindow] showWindowForAppActivation: _frame];
     NS_EXTRA(NSWindow, self)->_hiddenForDeactivate = NO;
 }
@@ -6188,15 +6262,20 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 }
 
 - (void) platformWindowDeminiaturized: (CGWindow *) window {
+    // Ordered out while it was miniaturized, which ended that as well: nothing is shown again.
+    if (![self isVisible]) {
+        [self _updatePlatformWindowTitle];
+        return;
+    }
     // The window is shown again, so its views appear again.
     NSArray *appearance = [self _willChangeViewAppearanceForVisible: [self isVisible]];
     [NSViewController _didPerformAppearanceTransitions: appearance];
     [self _updatePlatformWindowTitle];
-    if (NS_EXTRA(NSWindow, self)->_sheetContext != nil) {
-        [[NS_EXTRA(NSWindow, self)->_sheetContext sheet] orderWindow: NSWindowAbove
-                                relativeTo: [self windowNumber]];
-    }
-    [self postNotificationName: NSWindowDidDeminiaturizeNotification];
+    [self _showAttachedWindows];
+    // The focus may have arrived while the sheet could not take it yet.
+    if (NS_EXTRA(NSWindow, self)->_isActive)
+        [[self attachedSheet] makeKeyWindow];
+    [self _postNotificationNameToTabs: NSWindowDidDeminiaturizeNotification];
     [self _updateOcclusionState];
     [NSApp updateWindows];
 }
@@ -6209,11 +6288,9 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     [NSViewController _didPerformAppearanceTransitions: appearance];
 
     [self _updatePlatformWindowTitle];
-    if (NS_EXTRA(NSWindow, self)->_sheetContext != nil) {
-        [[NS_EXTRA(NSWindow, self)->_sheetContext sheet] orderWindow: NSWindowOut relativeTo: 0];
-    }
+    [self _hideAttachedWindows];
 
-    [self postNotificationName: NSWindowDidMiniaturizeNotification];
+    [self _postNotificationNameToTabs: NSWindowDidMiniaturizeNotification];
     [self _updateOcclusionState];
 
     if ([self isKeyWindow]) {
@@ -6224,9 +6301,8 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
         [self resignMainWindow];
     }
 
-    [NS_EXTRA(NSWindow, self)->_childWindows
-            makeObjectsPerformSelector: @selector(_parentWindowDidMiniaturize:)
-                            withObject: self];
+    if ([[NSApp keyWindow] _isOffScreenWithParent])
+        [[NSApp keyWindow] _passKeyToFrontmostWindow];
     [NS_EXTRA(NSWindow, self)->_drawers makeObjectsPerformSelector: @selector(parentWindowDidMiniaturize:)
                               withObject: self];
 
@@ -7257,6 +7333,7 @@ static inline NSRect scaleWindowRect(NSRect rect, CGFloat scale) {
         [self makeKeyAndOrderFront: nil];
     else
         [self orderFront: nil];
+    [self _showAttachedWindows];
 }
 
 // A window is open when it, or another tab of its group, is shown. guess: that

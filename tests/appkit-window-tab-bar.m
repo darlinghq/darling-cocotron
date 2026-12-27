@@ -726,6 +726,201 @@ static void checkSheetOnHiddenTab(void)
     [b close];
 }
 
+static void spin(NSTimeInterval seconds)
+{
+    NSDate *end = [NSDate dateWithTimeIntervalSinceNow:seconds];
+    NSEvent *event;
+    while ((event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:end inMode:NSDefaultRunLoopMode dequeue:YES]) != nil)
+        [NSApp sendEvent:event];
+}
+
+static BOOL onScreen(NSWindow *window)
+{
+    return [[NSWindow windowNumbersWithOptions:0] containsObject:@([window windowNumber])];
+}
+
+static BOOL waitFor(BOOL (^condition)(void))
+{
+    for (int i = 0; i < 40 && !condition(); i++)
+        spin(0.1);
+    return condition();
+}
+
+static NSWindow *makeChild(void)
+{
+    NSWindow *child = [[NSWindow alloc] initWithContentRect:NSMakeRect(250, 250, 60, 60)
+                                                  styleMask:NSWindowStyleMaskBorderless
+                                                    backing:NSBackingStoreBuffered
+                                                      defer:NO];
+    [child setReleasedWhenClosed:NO];
+    return child;
+}
+
+static void checkAttachedWindows(void)
+{
+    NSWindow *a = makeWindow(@"A", 0), *b = makeWindow(@"B", 0), *child = makeChild(), *grandchild = makeChild();
+    [a makeKeyAndOrderFront:nil];
+    [a addTabbedWindow:b ordered:NSWindowAbove];
+    NSWindowTabGroup *group = [a tabGroup];
+    [group setSelectedWindow:a];
+    [a addChildWindow:child ordered:NSWindowAbove];
+    [child addChildWindow:grandchild ordered:NSWindowAbove];
+    BOOL (^shown)(void) = ^{ return (BOOL)(onScreen(child) && onScreen(grandchild)); };
+    BOOL (^hidden)(void) = ^{ return (BOOL)(!onScreen(child) && !onScreen(grandchild)); };
+    expect(waitFor(shown), "the child windows of the shown tab are on the screen");
+    [group setSelectedWindow:b];
+    expect(waitFor(hidden), "they leave the screen with their tab");
+    expect([child isVisible] && [child parentWindow] == a && [grandchild parentWindow] == child, "but stay visible and attached");
+    [child orderFront:nil];
+    spin(0.3);
+    expect(hidden() && [group selectedWindow] == b, "ordering one front shows neither it nor its tab");
+    [group setSelectedWindow:a];
+    expect(waitFor(shown), "they come back with their tab");
+
+    NSWindow *sheet = makeWindow(@"Sheet", 0);
+    [sheet setTabbingMode:NSWindowTabbingModeDisallowed];
+    [a beginSheet:sheet completionHandler:^(NSModalResponse response) {}];
+    expect(waitFor(^{ return onScreen(sheet); }), "the sheet of the shown tab is on the screen");
+    [group setSelectedWindow:b];
+    expect(waitFor(^{ return (BOOL)!onScreen(sheet); }) && [a attachedSheet] == sheet, "it leaves with its tab and stays attached");
+    [group setSelectedWindow:a];
+    expect(waitFor(^{ return onScreen(sheet); }), "and comes back with it");
+
+    // A window attached to the sheet goes with it.
+    [child removeChildWindow:grandchild];
+    [sheet addChildWindow:grandchild ordered:NSWindowAbove];
+    expect(waitFor(shown), "a child window of the sheet is on the screen");
+    [group setSelectedWindow:b];
+    expect(waitFor(hidden), "it leaves with the sheet");
+    [group setSelectedWindow:a];
+    expect(waitFor(shown), "and comes back with it");
+    [sheet removeChildWindow:grandchild];
+    [child addChildWindow:grandchild ordered:NSWindowAbove];
+    [a endSheet:sheet];
+
+    [group setSelectedWindow:b];
+    waitFor(hidden);
+    [a moveTabToNewWindow:nil];
+    expect(waitFor(shown), "the child windows come back when their hidden tab moves to a window of its own");
+    [a addTabbedWindow:b ordered:NSWindowAbove];
+
+    [b setIsVisible:NO];
+    expect([[a tabGroup] windows].count == 1 && ![b isVisible], "setIsVisible:NO takes a tab out of its group");
+    NSWindow *c = makeWindow(@"C", 0);
+    [a addTabbedWindow:c ordered:NSWindowAbove];
+    [[a tabGroup] setSelectedWindow:a];
+    [c setIsVisible:YES];
+    expect([[a tabGroup] selectedWindow] == c, "setIsVisible:YES shows a tab never shown");
+    [a close];
+    [b close];
+    [c close];
+}
+
+static void checkReleasedParent(void)
+{
+    NSWindow *child = makeChild();
+    @autoreleasepool {
+        NSWindow *parent = makeWindow(@"Parent", 0);
+        [parent orderFront:nil];
+        [parent addChildWindow:child ordered:NSWindowAbove];
+        if (onDarling()) {
+            [child addChildWindow:parent ordered:NSWindowAbove];
+            expect([parent parentWindow] == nil, "a parent does not become the child of its child");
+        }
+        [parent release];
+    }
+    for (int i = 0; i < 5; i++) {
+        @autoreleasepool {
+            spin(0.1);
+        }
+    }
+    // macOS may keep the window. Darling must not reach the freed one.
+    if (onDarling())
+        expect([child parentWindow] == nil, "a child window forgets its freed parent");
+    [child occlusionState];
+    [child close];
+}
+
+// Without a window manager nothing is miniaturized, so the checks end there.
+static void checkMiniaturize(void)
+{
+    NSWindow *alone = makeWindow(@"Alone", NSWindowStyleMaskMiniaturizable), *child = makeChild();
+    NSWindow *a = makeWindow(@"A", NSWindowStyleMaskMiniaturizable), *b = makeWindow(@"B", NSWindowStyleMaskMiniaturizable);
+    [alone setTabbingMode:NSWindowTabbingModeDisallowed];
+    [alone makeKeyAndOrderFront:nil];
+    [alone addChildWindow:child ordered:NSWindowAbove];
+    settle();
+    [alone miniaturize:nil];
+    if (!waitFor(^{ return [alone isMiniaturized]; })) {
+        if (onDarling())
+            printf("SKIP nothing is miniaturized here\n");
+        else
+            expect(NO, "macOS miniaturizes the window");
+        [alone close];
+        return;
+    }
+    expect(waitFor(^{ return (BOOL)!onScreen(child); }) && [child parentWindow] == alone, "a child window leaves with its miniaturized window");
+    [alone deminiaturize:nil];
+    expect(waitFor(^{ return onScreen(child); }), "and comes back with it");
+    if (onDarling()) {
+        [alone miniaturize:nil];
+        waitFor(^{ return (BOOL)!onScreen(child); });
+        [NSApp hide:nil];
+        spin(0.3);
+        [NSApp unhide:nil];
+        spin(0.5);
+        expect([alone isMiniaturized] && !onScreen(child), "hiding and showing the application does not bring it back alone");
+        __block int returned = 0;
+        id observer = [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidDeminiaturizeNotification
+                                                                        object:alone
+                                                                         queue:nil
+                                                                    usingBlock:^(NSNotification *note) { returned++; }];
+        [alone orderOut:nil];
+        waitFor(^{ return (BOOL)![alone isMiniaturized]; });
+        spin(0.3);
+        expect(![alone isMiniaturized] && !onScreen(child) && returned == 0, "nor does ordering the miniaturized window out");
+        [[NSNotificationCenter defaultCenter] removeObserver:observer];
+    }
+    [alone close];
+
+    [a makeKeyAndOrderFront:nil];
+    [a addTabbedWindow:b ordered:NSWindowAbove];
+    NSWindowTabGroup *group = [a tabGroup];
+    [group setSelectedWindow:a];
+    settle();
+    __block int will = 0, did = 0, back = 0;
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    NSMutableArray *observers = [NSMutableArray array];
+    for (NSWindow *window in @[ a, b ]) {
+        [observers addObject:[center addObserverForName:NSWindowWillMiniaturizeNotification object:window queue:nil usingBlock:^(NSNotification *note) { will++; }]];
+        [observers addObject:[center addObserverForName:NSWindowDidMiniaturizeNotification object:window queue:nil usingBlock:^(NSNotification *note) { did++; }]];
+        [observers addObject:[center addObserverForName:NSWindowDidDeminiaturizeNotification object:window queue:nil usingBlock:^(NSNotification *note) { back++; }]];
+    }
+    [b miniaturize:nil];
+    spin(1);
+    expect(![a isMiniaturized] && ![b isMiniaturized] && will == 0, "miniaturize: does nothing in a hidden tab");
+    [a miniaturize:nil];
+    expect(waitFor(^{ return (BOOL)([a isMiniaturized] && [b isMiniaturized]); }), "the shown tab miniaturizes the group");
+    waitFor(^{ return (BOOL)(did == 2); });
+    expect(will == 2 && did == 2, "with the notifications of every tab");
+    [b deminiaturize:nil];
+    expect(waitFor(^{ return (BOOL)(![a isMiniaturized] && ![b isMiniaturized] && onScreen(a)); }) && [group selectedWindow] == a,
+           "a hidden tab brings the group back and is not selected");
+    waitFor(^{ return (BOOL)(back == 2); });
+    expect(back == 2, "every tab hears that too");
+    [a miniaturize:nil];
+    waitFor(^{ return [a isMiniaturized]; });
+    [b makeKeyAndOrderFront:nil];
+    expect(waitFor(^{ return (BOOL)(onScreen(b) && ![a isMiniaturized] && ![b isMiniaturized]); }) && [group selectedWindow] == b && !onScreen(a),
+           "ordering a hidden tab front shows it in place of the miniaturized one");
+    [group setSelectedWindow:a];
+    expect(waitFor(^{ return onScreen(a); }) && ![a isMiniaturized], "which is not miniaturized any more");
+    for (id observer in observers)
+        [center removeObserver:observer];
+    [a close];
+    [b close];
+}
+
 static void checkClose(void)
 {
     NSWindow *a = makeWindow(@"A", 0), *b = makeWindow(@"B", 0), *c = makeWindow(@"C", 0);
@@ -1033,6 +1228,9 @@ int main(int argc, char **argv)
         checkToggle();
         checkSwitching();
         checkSheetOnHiddenTab();
+        checkAttachedWindows();
+        checkReleasedParent();
+        checkMiniaturize();
         checkClose();
         checkPlus();
         if (onDarling()) {

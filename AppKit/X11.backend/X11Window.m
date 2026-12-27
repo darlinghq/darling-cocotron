@@ -1079,9 +1079,10 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
 // stays where it is and keeps the focus. Toolkits do it for each pass of a frame loop. Unmapping and
 // mapping a window makes the window manager withdraw it, place it again and give the focus away and
 // back, so the unmap waits for the end of the pass and is dropped if the window is ordered in by then.
-// Menus and the menu bar unmap at once.
+// Menus and the menu bar unmap at once, and so does an iconic window: it is not on the screen, and only mapping it
+// again brings it back.
 - (void) hideWindow {
-    if (!_mapped || _menuWindow || _dock) {
+    if (!_mapped || _menuWindow || _dock || [_cgsWindow toplevelIsMiniaturized]) {
         [self unmapNow];
         return;
     }
