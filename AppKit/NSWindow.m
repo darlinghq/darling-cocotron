@@ -78,6 +78,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <objc/runtime.h>
 #import <objc/objc-internal.h>
 #import "NSGestureRecognizer-Private.h"
+#import "NSPopover-Private.h"
 #import "private-include/AppKit/NSEventTime.h"
 #include <pthread.h>
 #import <AppKit/NSPrivateConstants.h>
@@ -227,6 +228,9 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
 - (void) _titlebarVisibilityChanged;
 - (void) textInputFirstResponderChanged;
 - (BOOL) _hasEstablishedKeyViewLoop;
+- (void) _establishFirstResponder;
+- (void) _keepFirstResponderWhenMadeKey;
+- (NSView *) _firstKeyViewInReadingOrder;
 - (void) _makeFirstResponder: (NSResponder *) responder selecting: (NSSelectionDirection) direction;
 - (void) _passKeyToFrontmostWindow;
 @end
@@ -3440,6 +3444,23 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     }
     NS_EXTRA(NSWindow, self)->_hasBeenOnScreen = YES;
 
+    [self _establishFirstResponder];
+}
+
+// The focus is chosen already: becoming key for the first time does not choose it again.
+- (void) _keepFirstResponderWhenMadeKey {
+    NS_EXTRA(NSWindow, self)->_hasBeenOnScreen = YES;
+}
+
+- (NSView *) _firstKeyViewInReadingOrder {
+    for (_NSKeyViewPosition *position in [_NSKeyViewPosition sortedKeyViewPositionsWithView: _contentView])
+        if ([[position view] canBecomeKeyView])
+            return [position view];
+    return nil;
+}
+
+// Gives the focus to the view the window starts with.
+- (void) _establishFirstResponder {
     // Ref. http://www.cocoadev.com/index.pl?KeyViewLoopGuidelines
     // If there is an initial first responder there is a manual key view loop
     // and we don't calculate one
@@ -4457,6 +4478,8 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         NS_EXTRA(NSWindow, self)->_isVisible = NO;
         [self _dismissToolTipOfWindow];
         [[self _platformWindow] hideWindow];
+        if (wasVisible)
+            [NSPopover _windowWasOrderedOut: self];
         // A window that the application closes reports through its close
         // notification instead.
         if (wasVisible && !NS_EXTRA(NSWindow, self)->_isClosed)
@@ -6055,7 +6078,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 }
 
 - (void) _detachSheetContextAnimateAndOrderOut {
-    NSWindow *sheet = [NS_EXTRA(NSWindow, self)->_sheetContext sheet];
+    NSWindow *sheet = [[[NS_EXTRA(NSWindow, self)->_sheetContext sheet] retain] autorelease];
     NSRect sheetFrame = [sheet frame];
     sheetFrame.origin.y = NSMaxY(sheetFrame);
     sheetFrame.size.height = 0;
@@ -6071,6 +6094,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     NS_EXTRA(NSWindow, self)->_sheetContext = nil;
 
     [self postNotificationName: NSWindowDidEndSheetNotification];
+    [NSPopover _windowWasOrderedOut: sheet];
 }
 
 - (void) _flashWindow {
