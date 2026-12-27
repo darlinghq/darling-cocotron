@@ -216,16 +216,18 @@ static void testClicks(NSMatrixMode mode) {
     [matrix removeFromSuperview];
 }
 
-// The mouse goes down on the first of these cells of a column, over the others, and up on the last one.
-static void dragOver(NSMatrix *matrix, const char *rows) {
+// The mouse goes down on the first of these cells, over the others, and up on the last one.
+static void dragOver(NSMatrix *matrix, const char *cells, NSUInteger modifiers) {
     NSEvent *down = nil;
-    size_t count = strlen(rows);
+    size_t count = strlen(cells);
+    NSInteger columns = [matrix numberOfColumns];
 
     for (size_t i = 0; i <= count; i++) {
-        NSRect frame = [matrix cellFrameAtRow: rows[MIN(i, count - 1)] - '0' column: 0];
+        NSInteger cell = cells[MIN(i, count - 1)] - '0';
+        NSRect frame = [matrix cellFrameAtRow: cell / columns column: cell % columns];
         NSEvent *event = [NSEvent mouseEventWithType: i == 0 ? NSLeftMouseDown : i < count ? NSLeftMouseDragged : NSLeftMouseUp
                                             location: [matrix convertPoint: NSMakePoint(NSMidX(frame), NSMidY(frame)) toView: nil]
-                                       modifierFlags: 0 timestamp: [[NSProcessInfo processInfo] systemUptime]
+                                       modifierFlags: modifiers timestamp: [[NSProcessInfo processInfo] systemUptime]
                                         windowNumber: [window windowNumber] context: nil eventNumber: 1 clickCount: 1 pressure: i < count];
         if (i == 0)
             down = event;
@@ -240,14 +242,44 @@ static void testDrags(void) {
 
     [matrix setCellSize: NSMakeSize(60, 20)];
     [[window contentView] addSubview: matrix];
-    dragOver(matrix, "010");
+    dragOver(matrix, "010", 0);
     expect("dragged there and back", matrix, "10000", 0);
     holds("only that cell is selected", [[matrix selectedCells] count] == 1);
-    dragOver(matrix, "0121");
+    dragOver(matrix, "0121", 0);
     expect("dragged back by one", matrix, "11000", 1);
     holds("two cells are selected", [[matrix selectedCells] count] == 2);
-    dragOver(matrix, "3210");
+    dragOver(matrix, "3210", 0);
     expect("dragged up", matrix, "11110", 0);
+    [[matrix cellAtRow: 1 column: 0] setEnabled: NO];
+    dragOver(matrix, "0123", 0);
+    expect("dragged over a disabled cell", matrix, "10110", 3);
+    dragOver(matrix, "01", 0);
+    expect("dragged onto a disabled cell", matrix, "10000", 0);
+    [matrix removeFromSuperview];
+}
+
+// Each step is the cells of a click or a drag, after c with Command, s with Shift, b with both or k with Control; then the states of
+// the cells and the selected one, x for none.
+static void testModifiers(NSInteger rows, NSInteger columns, BOOL byRect, const char *steps) {
+    NSMatrix *matrix = matrixOf(NSListModeMatrix, rows, columns);
+
+    [matrix setCellSize: NSMakeSize(60, 20)];
+    [matrix setAllowsEmptySelection: YES];
+    [matrix setSelectionByRect: byRect];
+    [[window contentView] addSubview: matrix];
+    for (NSString *step in [[NSString stringWithUTF8String: steps] componentsSeparatedByString: @" "]) {
+        const char *text = [step UTF8String], *states = strchr(text, '=') + 1, *selected = strchr(text, '/') + 1;
+        NSUInteger modifiers = *text == 'c' ? NSCommandKeyMask : *text == 's' ? NSShiftKeyMask : *text == 'k' ? NSControlKeyMask
+                             : *text == 'b' ? NSCommandKeyMask | NSShiftKeyMask : 0;
+        char cells[8] = "", expected[16] = "", name[160];
+
+        text += modifiers != 0;
+        memcpy(cells, text, states - 1 - text);
+        memcpy(expected, states, selected - 1 - states);
+        dragOver(matrix, cells, modifiers);
+        snprintf(name, sizeof(name), "%s in %s", [step UTF8String], steps);
+        expect(name, matrix, expected, *selected == 'x' ? -1 : *selected - '0');
+    }
     [matrix removeFromSuperview];
 }
 
@@ -279,6 +311,16 @@ int main(void) {
         testClicks(NSHighlightModeMatrix);
         testClicks(NSTrackModeMatrix);
         testDrags();
+        testModifiers(8, 1, YES, "1=01000000/1 c4=01001000/4 c6=01001010/6 c4=01000010/6 c1=00000010/6 c6=00000000/x");
+        testModifiers(8, 1, YES, "1=01000000/1 c3=01010000/3 c5=01010100/5 c7=01010101/7 c3=01000101/7 c7=01000100/1 c1=00000100/5");
+        testModifiers(8, 1, YES, "2=00100000/2 s5=00111100/5 s3=00110000/3 s6=00111110/6 s0=11111110/0 s2=00111110/2");
+        testModifiers(8, 1, YES, "1=01000000/1 c4=01001000/4 s6=01111110/6 s2=00111110/2 s4=00111000/4");
+        testModifiers(8, 1, YES, "123=01110000/3 c345=01100000/1 c1=00100000/2 c234=00000000/x c56=00000110/6 s7=00000111/7");
+        testModifiers(8, 1, YES, "25=00111100/5 s76=00111110/6 c0=10111110/0 b3=10101110/0 k1=01000000/1 s3=01110000/3");
+        testModifiers(8, 1, YES, "s3=11110000/3");
+        testModifiers(8, 1, NO, "2=00100000/2 s5=00111100/5 s3=00110000/3 c0=10110000/0 c3=10100000/0 s6=11111110/6");
+        testModifiers(3, 3, YES, "0=100000000/0 s4=110110000/4 c8=110110001/8 s5=111111000/5 c4=111101000/5 c0=011101000/5");
+        testModifiers(3, 3, NO, "1=010000000/1 s5=011111000/5 s3=011100000/3 c8=011100001/8 c4=011110001/4");
         testAbort();
         printf("%s\n", failures ? "FAIL" : "PASS");
     }
