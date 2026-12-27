@@ -243,6 +243,39 @@ static void checkUpdates(CALayer *root, CALayer *a, CALayer *b) {
     CHECK(CGRectIsNull(frame(NULL)));
 }
 
+// What a change does to the shadow of a superlayer and to a layer with a mask
+static void checkShadowsAndMasks(CALayer *root) {
+    CALayer *caster = layerWithFrame(CGRectMake(100, 20, 40, 40));
+    CALayer *inside = layerWithFrame(CGRectMake(10, 10, 10, 10));
+    caster.backgroundColor = NULL;
+    caster.shadowOpacity = 1;
+    caster.shadowRadius = 0;
+    caster.shadowOffset = CGSizeMake(40, 0);
+    [caster addSublayer: inside];
+    [root addSublayer: caster];
+    CHECK(CGRectContainsRect(frame(NULL), CGRectMake(110, 30, 50, 10)));
+    CHECK(CGRectIsNull(frame(NULL)));
+    inside.position = CGPointMake(15, 30);
+    CHECK(CGRectContainsRect(frame(NULL), CGRectMake(110, 30, 50, 25)));
+    CHECK(CGRectIsNull(frame(NULL)));
+    [inside removeFromSuperlayer];
+    CHECK(CGRectContainsRect(frame(NULL), CGRectMake(110, 45, 50, 10)));
+    [caster removeFromSuperlayer];
+    frame(NULL);
+
+    CALayer *masked = layerWithFrame(CGRectMake(100, 20, 40, 40));
+    CALayer *mask = layerWithFrame(CGRectMake(0, 0, 20, 40));
+    masked.mask = mask;
+    [root addSublayer: masked];
+    frame(NULL);
+    CHECK(CGRectIsNull(frame(NULL)));
+    mask.position = CGPointMake(30, 20);
+    CHECK(CGRectContainsRect(frame(NULL), CGRectMake(100, 20, 40, 40)));
+    CHECK(CGRectIsNull(frame(NULL)));
+    [masked removeFromSuperlayer];
+    frame(NULL);
+}
+
 static void checkNextFrameTime(CALayer *root, CALayer *a, CALayer *b) {
     double wait = 0;
 
@@ -398,6 +431,7 @@ int main(void) {
 
         if ([renderer respondsToSelector: @selector(updateBounds)]) {
             checkUpdates(root, a, b);
+            checkShadowsAndMasks(root);
             checkNextFrameTime(root, a, b);
         } else {
             printf("FAIL: no -updateBounds\n");

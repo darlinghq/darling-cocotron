@@ -19,6 +19,7 @@
 
 #import <AppKit/NSCollectionViewLayout.h>
 #import <AppKit/AppKitIvarLayout.h>
+#import "NSStubForwarding-Private.h"
 
 @interface NSCollectionViewGridLayout : NSCollectionViewLayout {
     NS_LEGACY_IVAR_PAD(_NSCollectionViewGridLayoutReserved, 140)
@@ -27,14 +28,6 @@
 
 @implementation NSCollectionViewGridLayout
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
-{
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
-}
-
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
-}
+NS_STUB_FORWARDING
 
 @end

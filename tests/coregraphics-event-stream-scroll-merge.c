@@ -4,7 +4,8 @@
 // behind: consecutive unread scroll events of one window, with the same modifiers, unit and phase,
 // are merged into one that has the sum of their amounts. Events that start, end or cancel a gesture
 // are never merged, nor are events of another window, other modifiers or other units, and no event
-// moves past another. The stream functions are Darling's own and private.
+// moves past another. The events are posted at the annotated session location, where they stay in this process and
+// the window system does not take them. The stream functions are Darling's own and private.
 #include <ApplicationServices/ApplicationServices.h>
 #include <CoreGraphics/CoreGraphicsPrivate.h>
 #include <stdbool.h>
@@ -41,7 +42,7 @@ static void postScroll(Scroll s)
     CGEventSetIntegerValueField(e, kCGScrollWheelEventScrollPhase, s.phase);
     CGEventSetIntegerValueField(e, kCGScrollWheelEventMomentumPhase, s.momentum);
     CGEventSetIntegerValueField(e, kCGSEventNativeWindow, s.window);
-    CGEventPost(kCGSessionEventTap, e);
+    CGEventPost(kCGAnnotatedSessionEventTap, e);
     CFRelease(e);
 }
 
@@ -56,7 +57,7 @@ static void postMove(int x)
 {
     CGEventRef e = CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, CGPointMake(x, 5), kCGMouseButtonLeft);
 
-    CGEventPost(kCGSessionEventTap, e);
+    CGEventPost(kCGAnnotatedSessionEventTap, e);
     CFRelease(e);
 }
 
@@ -116,8 +117,8 @@ static void test_posted_event_is_not_changed(void)
     CGEventRef first = CGEventCreateScrollWheelEvent2(NULL, kCGScrollEventUnitLine, 1, 1, 0, 0);
     CGEventRef second = CGEventCreateScrollWheelEvent2(NULL, kCGScrollEventUnitLine, 1, 2, 0, 0);
 
-    CGEventPost(kCGSessionEventTap, first);
-    CGEventPost(kCGSessionEventTap, second);
+    CGEventPost(kCGAnnotatedSessionEventTap, first);
+    CGEventPost(kCGAnnotatedSessionEventTap, second);
     CHECK(CGEventGetIntegerValueField(first, kCGScrollWheelEventDeltaAxis1) == 1, "the first event of the poster keeps its amount");
     CHECK(CGEventGetIntegerValueField(second, kCGScrollWheelEventDeltaAxis1) == 2, "so does the second");
     CFRelease(first);

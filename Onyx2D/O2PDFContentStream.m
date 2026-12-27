@@ -33,16 +33,20 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _streams = [streams retain];
     _resources = [resources retain];
     _parent = [parent retain];
+    _document = [[parent document] retain];
     return self;
 }
 
 - initWithPage: (O2PDFPage *) page {
     O2PDFDictionary *dictionary = [page dictionary];
     O2PDFDictionary *resources;
+    O2PDFObject *inherited;
     O2PDFObject *contents;
     NSMutableArray *streams = [NSMutableArray array];
 
-    if (![dictionary getDictionaryForKey: "Resources" value: &resources])
+    // a page takes Resources from its ancestors (PDF 32000-1 7.7.3.4)
+    if (!O2PDFGetPageObjectForKey(page, "Resources", &inherited) ||
+        ![inherited checkForType: kO2PDFObjectTypeDictionary value: &resources])
         resources = nil;
     if (![dictionary getObjectForKey: "Contents" value: &contents])
         contents = nil;
@@ -64,7 +68,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         NSLog(@"contents is not an array or stream, got %@", contents);
     }
 
-    return [self initWithStreams: streams resources: resources parent: nil];
+    [self initWithStreams: streams resources: resources parent: nil];
+    _document = [[page document] retain];
+    return self;
 }
 
 - initWithStream: (O2PDFStream *) stream
@@ -80,11 +86,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [_streams release];
     [_resources release];
     [_parent release];
+    [_document release];
     [super dealloc];
 }
 
 - (NSArray *) streams {
     return _streams;
+}
+
+- (O2PDFDocument *) document {
+    return _document;
 }
 
 - (id) resourceForCategory: (const char *) category name: (const char *) name {
@@ -96,26 +107,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             return result;
 
     return [_parent resourceForCategory: category name: name];
-}
-
-- (void) replaceResource: (O2PDFObject *) object
-             forCategory: (const char *) category
-                    name: (const char *) name
-              withObject: (id) replacement
-{
-    O2PDFObject *result;
-    O2PDFDictionary *sub;
-
-    if ([_resources getDictionaryForKey: category value: &sub])
-        if ([sub getObjectForKey: name value: &result]) {
-            if (result == object)
-                [sub setObjectForKey: name value: replacement];
-        }
-
-    return [_parent replaceResource: object
-                        forCategory: category
-                               name: name
-                         withObject: replacement];
 }
 
 @end

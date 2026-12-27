@@ -18,18 +18,11 @@
 */
 
 #import <AppKit/NSCatalogColor.h>
+#import "NSStubForwarding-Private.h"
 
 @implementation NSCatalogColor
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
-{
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
-}
-
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
-}
+NS_STUB_FORWARDING
 
 + (instancetype)newWithCoder:(NSCoder *)coder zone:(NSZone *)zone
 {

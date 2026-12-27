@@ -22,8 +22,10 @@
 #import <Foundation/Foundation.h>
 #import <AppKit/NSViewController.h>
 #import <AppKit/NSTabView.h>
+#import <AppKit/NSToolbar.h>
 
 @class NSTabViewItem;
+@class NSSegmentedControl;
 
 typedef NS_ENUM(NSInteger, NSTabViewControllerTabStyle) {
     NSTabViewControllerTabStyleSegmentedControlOnTop = 0,
@@ -32,7 +34,7 @@ typedef NS_ENUM(NSInteger, NSTabViewControllerTabStyle) {
     NSTabViewControllerTabStyleUnspecified = -1,
 };
 
-@interface NSTabViewController : NSViewController <NSTabViewDelegate> {
+@interface NSTabViewController : NSViewController <NSTabViewDelegate, NSToolbarDelegate> {
     NS_LEGACY_IVAR_PAD(_NSTabViewControllerReserved, 8)
     NS_EXTRA_IVARS_BEGIN(NSTabViewController)
         NSTabView *_tabView;
@@ -40,6 +42,9 @@ typedef NS_ENUM(NSInteger, NSTabViewControllerTabStyle) {
         NSTabViewControllerTabStyle _tabStyle;
         NSViewControllerTransitionOptions _transitionOptions;
         NSInteger _flags;
+        NSSegmentedControl *_segmentedControl;
+        NSView *_container;
+        NSToolbar *_toolbar;
     NS_EXTRA_IVARS_END(NSTabViewController)
 }
 
@@ -58,5 +63,13 @@ typedef NS_ENUM(NSInteger, NSTabViewControllerTabStyle) {
 - (void) insertTabViewItem: (NSTabViewItem *) tabViewItem atIndex: (NSInteger) index;
 - (void) removeTabViewItem: (NSTabViewItem *) tabViewItem;
 - (nullable NSTabViewItem *) tabViewItemForViewController: (NSViewController *) viewController;
+
+// The toolbar that the controller gives its window in the toolbar style. A subclass can add items; it calls super.
+- (nullable NSToolbarItem *) toolbar: (NSToolbar *) toolbar
+               itemForItemIdentifier: (NSToolbarItemIdentifier) itemIdentifier
+           willBeInsertedIntoToolbar: (BOOL) flag;
+- (NSArray<NSToolbarItemIdentifier> *) toolbarDefaultItemIdentifiers: (NSToolbar *) toolbar;
+- (NSArray<NSToolbarItemIdentifier> *) toolbarAllowedItemIdentifiers: (NSToolbar *) toolbar;
+- (NSArray<NSToolbarItemIdentifier> *) toolbarSelectableItemIdentifiers: (NSToolbar *) toolbar;
 
 @end

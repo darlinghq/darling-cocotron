@@ -78,6 +78,20 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                     if (charToTest >= 0xD800 && charToTest <= 0xDBFF && i + 1 < testRange.length &&
                         chars[i + 1] >= 0xDC00 && chars[i + 1] <= 0xDFFF)
                         units = 2;
+                    // An emoji may take a color font even where the font has a glyph for it: CoreText decides.
+                    BOOL selector = i + units < testRange.length && chars[i + units] == 0xFE0F;
+                    if (selector || (units == 2 && charToTest >= 0xD83C && charToTest <= 0xD83E) ||
+                        (charToTest >= 0x2300 && charToTest < 0x2C00)) {
+                        NSRange cluster = NSMakeRange(testRange.location + i, units + (selector ? 1 : 0));
+                        NSFont *color = [self _substituteFontForText: [string substringWithRange: cluster]
+                                                            userFont: font];
+                        if (([[color fontDescriptor] symbolicTraits] & kCTFontColorGlyphsTrait) != 0 &&
+                            ([[font fontDescriptor] symbolicTraits] & kCTFontColorGlyphsTrait) == 0) {
+                            [self addAttribute: NSFontAttributeName value: color range: cluster];
+                            i += cluster.length - 1;
+                            continue;
+                        }
+                    }
                     // No need to process blanks
                     if ([blankChars characterIsMember: charToTest] == NO &&
                         [controlChars characterIsMember: charToTest] == NO &&
@@ -113,20 +127,39 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     }
 }
 
+// Gives each paragraph the style of its first character, or none if that has none. A range that starts inside a
+// paragraph goes on with the style before it, and the last paragraph is fixed to its end (observed on macOS 26).
+// Test: tests/appkit-fix-paragraph-style.m
 - (void) fixParagraphStyleAttributeInRange: (NSRange) range {
-    // TODO :
-    /**
-     Fixes the paragraph style attributes in aRange, assigning the first
-     paragraph style attribute value in each paragraph to all characters of the
-     paragraph. This method extends the range as needed to cover the last
-     paragraph partially contained. A paragraph is delimited by any of these
-     characters, the longest possible sequence being preferred to any shorter:
-     U+000D (\r or CR)
-     U+000A (\n or LF)
-     U+2028 (Unicode line separator)
-     U+2029 (Unicode paragraph separator) \r\n, in that order (also known as
-     CRLF)
-     */
+    NSString *string = [self string];
+    NSUInteger length = [string length], location = range.location;
+    if (location >= length)
+        return;
+    NSUInteger end = location + MIN(range.length, length - location);
+    NSRange paragraph = [string paragraphRangeForRange: NSMakeRange(location, 0)];
+    NSUInteger source = location > paragraph.location ? location - 1 : location;
+
+    while (location < end || source < location) {
+        NSUInteger paragraphEnd = NSMaxRange(paragraph);
+        NSRange run;
+        NSParagraphStyle *style = [self attribute: NSParagraphStyleAttributeName atIndex: source effectiveRange: &run];
+        BOOL same = YES;
+        while (same && NSMaxRange(run) < paragraphEnd) {
+            NSParagraphStyle *other = [self attribute: NSParagraphStyleAttributeName atIndex: NSMaxRange(run) effectiveRange: &run];
+            same = other == style || [other isEqual: style];
+        }
+        // Text that needs no change is not edited, so it is not laid out again.
+        if (!same) {
+            NSRange changed = NSMakeRange(location, paragraphEnd - location);
+            if (style != nil)
+                [self addAttribute: NSParagraphStyleAttributeName value: [[style retain] autorelease] range: changed];
+            else
+                [self removeAttribute: NSParagraphStyleAttributeName range: changed];
+        }
+        source = location = paragraphEnd;
+        if (location < end)
+            paragraph = [string paragraphRangeForRange: NSMakeRange(location, 0)];
+    }
 }
 
 - (void) fixAttributesInRange: (NSRange) range {

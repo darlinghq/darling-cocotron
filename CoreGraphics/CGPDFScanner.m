@@ -46,8 +46,8 @@ CGPDFContentStreamRef CGPDFScannerGetContentStream(CGPDFScannerRef scanner) {
 // GUESS: an operand of the wrong type is still removed from the stack (what Onyx2D does; the
 // documentation does not say whether a failed pop consumes it), and a NULL scanner returns false.
 // A popped name, string, array, dictionary or stream is released to the autorelease pool when it
-// leaves the stack, so it stays valid until the pool in effect at the call drains; the
-// documentation gives no lifetime.
+// leaves the stack. The scanner drains one pool for each operator, and a string may point into the
+// stream's data, so the client copies what it keeps; the documentation gives no lifetime.
 bool CGPDFScannerPopObject(CGPDFScannerRef scanner, CGPDFObjectRef *value) {
     if (!scanner)
         return false;

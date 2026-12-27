@@ -24,6 +24,8 @@ CA_EXPORT NSString *const kCARendererClearsDestination;
         unsigned int _backdropBlurProgram;
         BOOL _backdropBlurUnavailable;
         int _backdropDestination;
+        unsigned int _maskProgram;
+        BOOL _maskUnavailable;
         BOOL _compositesOnly;
         BOOL _inFrame;
         CFTimeInterval _frameTime;

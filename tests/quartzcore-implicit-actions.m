@@ -22,6 +22,18 @@ static void expect(BOOL ok, const char *what) {
 	}
 }
 
+static BOOL sameFunction(CAMediaTimingFunction *function, NSString *name) {
+	CAMediaTimingFunction *other = [CAMediaTimingFunction functionWithName: name];
+	for (size_t i = 0; function != nil && i < 4; i++) {
+		float a[2], b[2];
+		[function getControlPointAtIndex: i values: a];
+		[other getControlPointAtIndex: i values: b];
+		if (a[0] != b[0] || a[1] != b[1])
+			return NO;
+	}
+	return function != nil;
+}
+
 int main(void) {
 	@autoreleasepool {
 		CALayer *a = [CALayer layer];
@@ -62,6 +74,40 @@ int main(void) {
 		hs.opacity = 0.5;
 		expect([hs actionForKey: @"opacity"] != nil, "hosted sublayer: actionForKey non-nil");
 		expect([[hs animationKeys] containsObject: @"opacity"], "hosted sublayer: implicit animation added");
+
+		// An implicit animation eases by the default curve, or by the transaction's.
+		// tests/quartzcore-animation-timing-function.m checks the same without a window.
+		CAMediaTimingFunction *function = [(CAAnimation *) [hs actionForKey: @"opacity"] timingFunction];
+		expect(sameFunction(function, kCAMediaTimingFunctionDefault),
+			"hosted sublayer: the implicit action has the default timing function");
+		CALayer *other = [CALayer layer];
+		[host.layer addSublayer: other];
+		[CATransaction flush];
+		[CATransaction begin];
+		[CATransaction setAnimationTimingFunction:
+			[CAMediaTimingFunction functionWithName: kCAMediaTimingFunctionEaseIn]];
+		other.opacity = 0.25;
+		[CATransaction commit];
+		function = [[other animationForKey: @"opacity"] timingFunction];
+		expect(sameFunction(function, kCAMediaTimingFunctionEaseIn),
+			"hosted sublayer: the transaction's timing function replaces the default");
+
+		CALayer *paused = [CALayer layer];
+		paused.speed = 0;
+		paused.timeOffset = 1;
+		paused.opacity = 0;
+		[host.layer addSublayer: paused];
+		[CATransaction flush];
+		[CATransaction begin];
+		[CATransaction setAnimationDuration: 4];
+		paused.opacity = 1;
+		[CATransaction commit];
+		[[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.2]];
+		paused.timeOffset = 3;
+		[CATransaction flush];
+		float half = [(CALayer *) [paused presentationLayer] opacity];
+		fprintf(stderr, "implicit animation half way: %.4f\n", half);
+		expect(half > 0.79 && half < 0.815, "hosted sublayer: the implicit animation eases");
 
 		CALayer *detached = [CALayer layer];
 		detached.opacity = 0.5;

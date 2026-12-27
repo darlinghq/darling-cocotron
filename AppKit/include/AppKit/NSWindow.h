@@ -409,6 +409,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         NSUInteger _fullScreenTransitionGeneration;
         BOOL _fullScreenSized, _fullScreenUpdatePending;
         NSSize _clampedPlatformFrameSize;
+        BOOL _platformSizeWaitsForLayout;
         // The last size the content asked for, what the window had before, and how often the window system went back to that.
         NSSize _fitSize, _fitFromSize;
         NSUInteger _fitRefusals;
@@ -454,6 +455,8 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         BOOL _dragMarginsReset;
         NSSize _aspectRatio;
         NSSize _contentAspectRatio;
+        // The window is made with -initWithContentRect:styleMask:backing:defer:screen: and a screen.
+        BOOL _isPlacedOnGivenScreen;
     NS_EXTRA_IVARS_END(NSWindow)
 }
 
