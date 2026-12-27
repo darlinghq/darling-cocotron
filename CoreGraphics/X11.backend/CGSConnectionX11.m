@@ -1934,13 +1934,20 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 	id observer = [CGSConnection nativeObserver];
 	BOOL wasProcessing = _processingEvents;
 	_processingEvents = YES;
-	while (XPending(_display) > 0)
+	// One drain takes what is there when it starts, for a limited time, and leaves the rest for the next turn of the run
+	// loop. Events can arrive as fast as they are handled (a handler's own requests, many clients changing the active
+	// window), and a drain that ran until the queue was empty would keep the run loop's timers and the drawing waiting.
+	// Test: tests/appkit-x11-drain-bounded.m
+	int batch = XPending(_display);
+	CFAbsoluteTime deadline = CFAbsoluteTimeGetCurrent() + 0.05;
+	while (batch-- > 0 && XEventsQueued(_display, QueuedAlready) > 0)
 	{
 		XEvent event;
 
-		if (XNextEvent(_display, &event) != Success)
-			continue;
-		[self _dispatchEvent: &event observer: observer];
+		if (XNextEvent(_display, &event) == Success)
+			[self _dispatchEvent: &event observer: observer];
+		if (CFAbsoluteTimeGetCurrent() > deadline)
+			break;
 	}
 
 	if (_layoutChanged)
@@ -1963,6 +1970,9 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 	if ([observer respondsToSelector: @selector(nativeConnectionDidProcessEvents)])
 		[observer nativeConnectionDidProcessEvents];
 	_processingEvents = wasProcessing;
+	// What is left in Xlib's queue does not make the connection readable, so the run loop has to be told.
+	if (XEventsQueued(_display, QueuedAlready) > 0)
+		CFRunLoopWakeUp(CFRunLoopGetMain());
 }
 
 // What a state query takes from the queue: the events that change the state of the keys, the buttons and the pointer.
