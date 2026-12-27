@@ -78,6 +78,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <objc/runtime.h>
 #import <objc/objc-internal.h>
 #import "NSGestureRecognizer-Private.h"
+#import "NSPopover-Private.h"
 #import "private-include/AppKit/NSEventTime.h"
 #include <pthread.h>
 #import <AppKit/NSPrivateConstants.h>
@@ -227,6 +228,9 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
 - (void) _titlebarVisibilityChanged;
 - (void) textInputFirstResponderChanged;
 - (BOOL) _hasEstablishedKeyViewLoop;
+- (void) _establishFirstResponder;
+- (void) _keepFirstResponderWhenMadeKey;
+- (NSView *) _firstKeyViewInReadingOrder;
 - (void) _makeFirstResponder: (NSResponder *) responder selecting: (NSSelectionDirection) direction;
 - (void) _passKeyToFrontmostWindow;
 @end
@@ -3440,6 +3444,23 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     }
     NS_EXTRA(NSWindow, self)->_hasBeenOnScreen = YES;
 
+    [self _establishFirstResponder];
+}
+
+// The focus is chosen already: becoming key for the first time does not choose it again.
+- (void) _keepFirstResponderWhenMadeKey {
+    NS_EXTRA(NSWindow, self)->_hasBeenOnScreen = YES;
+}
+
+- (NSView *) _firstKeyViewInReadingOrder {
+    for (_NSKeyViewPosition *position in [_NSKeyViewPosition sortedKeyViewPositionsWithView: _contentView])
+        if ([[position view] canBecomeKeyView])
+            return [position view];
+    return nil;
+}
+
+// Gives the focus to the view the window starts with.
+- (void) _establishFirstResponder {
     // Ref. http://www.cocoadev.com/index.pl?KeyViewLoopGuidelines
     // If there is an initial first responder there is a manual key view loop
     // and we don't calculate one
@@ -4457,6 +4478,8 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         NS_EXTRA(NSWindow, self)->_isVisible = NO;
         [self _dismissToolTipOfWindow];
         [[self _platformWindow] hideWindow];
+        if (wasVisible)
+            [NSPopover _windowWasOrderedOut: self];
         // A window that the application closes reports through its close
         // notification instead.
         if (wasVisible && !NS_EXTRA(NSWindow, self)->_isClosed)
@@ -5266,17 +5289,23 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     [self _askToCloseByUser];
 }
 
-- (void) _askToCloseByUser {
+- (BOOL) _allowsCloseByUser {
     id<NSWindowDelegate> delegate = [self delegate];
     if ([delegate respondsToSelector: @selector(windowShouldClose:)]) {
         if (![delegate windowShouldClose: self]) {
-            return;
+            return NO;
         }
     } else if ([self respondsToSelector: @selector(windowShouldClose:)]) {
         if (![(id<NSWindowDelegate>) self windowShouldClose: self]) {
-            return;
+            return NO;
         }
     }
+    return YES;
+}
+
+- (void) _askToCloseByUser {
+    if (![self _allowsCloseByUser])
+        return;
 
     NSWindowController *wc = [self windowController];
     NSDocument *document = [wc document];
@@ -5640,7 +5669,32 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 // window reaches a delegate that implements the action, never the window's next responder, and a direct call or
 // tryToPerform: of the action reaches neither. Black-box observation on macOS 26.7.3 and 10.14.4 (tier 2).
 // Test: tests/appkit-responder-cancel-operation.m
+// QUIRK: it clicks the button that has the Escape key as its key equivalent, so Escape also cancels a dialog while a text field has
+// the focus. Undocumented; black-box observation on macOS 26.7.3 (tier 2). Test: tests/appkit-modal-escape.m
 - (void) cancelOperation: (id) sender {
+    [self _clickCancelButton];
+}
+
+- (BOOL) _clickCancelButton {
+    // The button can send -cancelOperation: itself.
+    if (NS_EXTRA(NSWindow, self)->_cancelsWithButton)
+        return YES;
+    [[self retain] autorelease];
+    NS_EXTRA(NSWindow, self)->_cancelsWithButton = YES;
+    @try {
+        return [self performKeyEquivalent: [NSEvent keyEventWithType: NSKeyDown
+                                                     location: NSZeroPoint
+                                                modifierFlags: 0
+                                                    timestamp: [NSDate timeIntervalSinceReferenceDate]
+                                                 windowNumber: [self windowNumber]
+                                                      context: nil
+                                                   characters: @"\e"
+                                  charactersIgnoringModifiers: @"\e"
+                                                    isARepeat: NO
+                                                      keyCode: 53]];
+    } @finally {
+        NS_EXTRA(NSWindow, self)->_cancelsWithButton = NO;
+    }
 }
 
 - (void) insertTab: (id) sender {
@@ -6055,7 +6109,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 }
 
 - (void) _detachSheetContextAnimateAndOrderOut {
-    NSWindow *sheet = [NS_EXTRA(NSWindow, self)->_sheetContext sheet];
+    NSWindow *sheet = [[[NS_EXTRA(NSWindow, self)->_sheetContext sheet] retain] autorelease];
     NSRect sheetFrame = [sheet frame];
     sheetFrame.origin.y = NSMaxY(sheetFrame);
     sheetFrame.size.height = 0;
@@ -6071,6 +6125,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     NS_EXTRA(NSWindow, self)->_sheetContext = nil;
 
     [self postNotificationName: NSWindowDidEndSheetNotification];
+    [NSPopover _windowWasOrderedOut: sheet];
 }
 
 - (void) _flashWindow {

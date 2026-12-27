@@ -38,6 +38,38 @@ void O2ContextDefaultShowText(O2ContextRef self, const char *text,
 
 @implementation O2Context
 
+static O2AffineTransform baseToUserSpace(O2ContextRef self) {
+    return O2AffineTransformInvert(O2GStateUserSpaceTransform(O2ContextCurrentGState(self)));
+}
+
+// The outline of what a stroke of the path would paint, in user space; nil if it paints nothing.
+static O2PathRef createStrokeOutline(O2ContextRef self) {
+    O2GState *state = O2ContextCurrentGState(self);
+    O2AffineTransform toUser = baseToUserSpace(self);
+    O2MutablePathRef path = O2PathCreateMutable();
+    O2PathAddPath(path, &toUser, self->_path);
+
+    // As in VGPathStroke, a pattern that is shorter than a pixel where the matrix stretches most is no pattern. Neither is
+    // one that a huge path repeats too often to walk through.
+    O2AffineTransform ctm = O2GStateUserSpaceTransform(state);
+    O2Rect box = O2PathGetBoundingBox(path);
+    O2Float period = 0;
+    for (size_t i = 0; state->_dashLengths != NULL && i < state->_dashLengthsCount; i++)
+        period += state->_dashLengths[i] * (state->_dashLengthsCount & 1 ? 2 : 1);
+    O2Float stretch = (hypot(ctm.a + ctm.d, ctm.b - ctm.c) + hypot(ctm.a - ctm.d, ctm.b + ctm.c)) / 2;
+    BOOL dashed = isfinite(period) && isfinite(state->_dashPhase) && period * stretch >= 1 &&
+                  box.size.width + box.size.height < period * 100000;
+    O2PathRef line = dashed ? O2PathCreateCopyByDashingPath(path, NULL, state->_dashPhase,
+                                      state->_dashLengths, state->_dashLengthsCount)
+                            : O2PathRetain(path);
+
+    O2PathRef outline = O2PathCreateCopyByStrokingPath(line, NULL, state->_lineWidth,
+            state->_lineCap, state->_lineJoin, MIN(MAX(state->_miterLimit, 1), 1000));
+    O2PathRelease(line);
+    O2PathRelease(path);
+    return outline;
+}
+
 - initWithBytes: (void *) bytes
                    width: (size_t) width
                   height: (size_t) height
@@ -189,7 +221,14 @@ O2ColorRef O2ContextFillColor(O2ContextRef self) {
 }
 
 - (void) replacePathWithStrokedPath {
-    O2UnimplementedFunction();
+    O2AffineTransform ctm =
+            O2GStateUserSpaceTransform(O2ContextCurrentGState(self));
+    O2PathRef outline = createStrokeOutline(self);
+
+    O2PathReset(_path);
+    if (outline != nil)
+        O2PathAddPath(_path, &ctm, outline);
+    O2PathRelease(outline);
 }
 
 - (void) drawShading: (O2Shading *) shading {
@@ -330,10 +369,6 @@ BOOL O2ContextIsPathEmpty(O2ContextRef self) {
 // The path is kept in base coordinates (see "Path building" below). A program gets it in the user space of the moment
 // it asks, not of the moment it added the elements. Observed on macOS 26.7.3 (black box).
 // Test: tests/coregraphics-context-path-space.c
-static O2AffineTransform baseToUserSpace(O2ContextRef self) {
-    return O2AffineTransformInvert(O2GStateUserSpaceTransform(O2ContextCurrentGState(self)));
-}
-
 O2Point O2ContextGetPathCurrentPoint(O2ContextRef self) {
     if (self == nil || O2PathIsEmpty(self->_path))
         return O2PointZero;
@@ -361,9 +396,17 @@ BOOL O2ContextPathContainsPoint(O2ContextRef self, O2Point point,
     O2AffineTransform ctm =
             O2GStateUserSpaceTransform(O2ContextCurrentGState(self));
 
-    // FIX: the modes that stroke do not look at the stroke
-    return O2PathContainsPoint(self->_path, &ctm, point,
-                               pathMode == kO2PathEOFill || pathMode == kO2PathEOFillStroke);
+    if (pathMode != kO2PathStroke &&
+        O2PathContainsPoint(self->_path, &ctm, point,
+                            pathMode == kO2PathEOFill || pathMode == kO2PathEOFillStroke))
+        return YES;
+    if (pathMode < kO2PathStroke)
+        return NO;
+
+    O2PathRef outline = createStrokeOutline(self);
+    BOOL inside = outline != nil && O2PathContainsPoint(outline, NULL, point, NO);
+    O2PathRelease(outline);
+    return inside;
 }
 
 void O2ContextBeginPath(O2ContextRef self) {
@@ -1639,13 +1682,15 @@ void O2ContextDrawPDFPage(O2ContextRef self, O2PDFPageRef page) {
     O2ContextSetTextDrawingMode(self, 0);
     O2ContextSetTextRise(self, 0);
 
-    [page drawInContext: self];
-
-    O2ContextSetTextLineMatrix(self, O2AffineTransformIdentity);
-    O2ContextSetTextMatrix(self, O2AffineTransformIdentity);
-    // Also pops what a page saved (q) and never restored (Q).
-    while ([self->_stateStack count] > depth)
-        O2ContextRestoreGState(self);
+    @try {
+        [page drawInContext: self];
+    } @finally {
+        O2ContextSetTextLineMatrix(self, O2AffineTransformIdentity);
+        O2ContextSetTextMatrix(self, O2AffineTransformIdentity);
+        // Also pops what a page saved (q) and never restored (Q).
+        while ([self->_stateStack count] > depth)
+            O2ContextRestoreGState(self);
+    }
 }
 
 void O2ContextFlush(O2ContextRef self) {
