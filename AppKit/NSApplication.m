@@ -671,14 +671,15 @@ static NSArray *pathsOfDocumentsEvent(NSAppleEventDescriptor *event) {
 
 // Every launch receives one initial Apple Event: kAEOpenDocuments or kAEPrintDocuments when the
 // application was started to open documents, kAEGetURL when it was started to open a URL, otherwise
-// kAEOpenApplication. -finishLaunching waits for it, handles it, and only then posts
-// NSApplicationDidFinishLaunchingNotification.
+// kAEOpenApplication, or kAEReopenApplication if that is what it was started with.
+// -finishLaunching waits for it, handles it, and only then posts NSApplicationDidFinishLaunchingNotification.
 enum {
     InitialEventNone,
     InitialEventOpenApplication,
     InitialEventOpenDocuments,
     InitialEventPrintDocuments,
-    InitialEventOpenURLs
+    InitialEventOpenURLs,
+    InitialEventReopenApplication
 };
 
 // How long -finishLaunching waits for the initial event. The event is expected to arrive; this
@@ -692,6 +693,33 @@ static BOOL initialEventHandled = NO;
 static BOOL launchComplete = NO;
 static BOOL finishLaunchingDeferred = NO;
 static BOOL argumentDocumentsOpened = NO;
+
+// QUIRK: launching is also done once the program's own handler of the initial event returned; the event does not reach
+// the handlers below then, and nothing is opened for it. Not documented. Evidence: black-box observation on macOS
+// 26.7.3 (tier 2) with handlers for open-application, reopen, documents and a URL.
+// Test: tests/appkit-launch-own-event-handlers.m
+// While -finishLaunching waits, this pre-dispatch handler takes note of the event and passes it on.
+static AEEventID dispatchedInitialEvent = 0;
+static AEEventHandlerUPP programPreDispatchHandler = NULL;
+
+static OSErr noteInitialEvent(const AppleEvent *event, AppleEvent *reply, SRefCon refcon) {
+    AEEventClass eventClass = 0;
+    AEEventID eventID = 0;
+    DescType type;
+    Size size;
+
+    AEGetAttributePtr(event, keyEventClassAttr, typeType, &type, &eventClass, sizeof(eventClass), &size);
+    AEGetAttributePtr(event, keyEventIDAttr, typeType, &type, &eventID, sizeof(eventID), &size);
+    if (dispatchedInitialEvent == 0 &&
+        ((eventClass == kInternetEventClass && eventID == kAEGetURL) ||
+         (eventClass == kCoreEventClass &&
+          (eventID == kAEOpenApplication || eventID == kAEReopenApplication ||
+           eventID == kAEOpenDocuments || eventID == kAEPrintDocuments))))
+        dispatchedInitialEvent = eventID;
+    return programPreDispatchHandler != NULL ? programPreDispatchHandler(event, reply, refcon)
+                                             : errAEEventNotHandled;
+}
+
 // Documents and URLs that arrive during launch after the initial event; opened when launching is done.
 static NSMutableArray *pendingOpenFiles = nil;
 static NSMutableArray *pendingOpenURLs = nil;
@@ -809,9 +837,13 @@ static NSMutableArray *pendingOpenURLs = nil;
 
 - (void) _handleReopenApplicationEvent: (NSAppleEventDescriptor *) event
                         withReplyEvent: (NSAppleEventDescriptor *) reply {
-    if (!launchComplete)
-        return;
+    if (launchComplete)
+        [self _handleReopen];
+    else
+        [self _launchEvent: InitialEventReopenApplication paths: nil];
+}
 
+- (void) _handleReopen {
     BOOL hasVisibleWindows = NO;
     for (NSWindow *window in _windows)
         if ([window isVisible] && !([window styleMask] & NSAppKitPrivateWindow))
@@ -1957,11 +1989,24 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
             NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow: INITIAL_EVENT_TIMEOUT];
 
             waitingForInitialEvent = !(noServer != NULL && atoi(noServer) != 0);
-            while (waitingForInitialEvent && !initialEventHandled &&
+            AEGetSpecialHandler(keyPreDispatch, &programPreDispatchHandler, false);
+            AEInstallSpecialHandler(keyPreDispatch, noteInitialEvent, false);
+            while (waitingForInitialEvent && !initialEventHandled && dispatchedInitialEvent == 0 &&
                    [deadline timeIntervalSinceNow] > 0)
                 CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, true);
             waitingForInitialEvent = NO;
-            if (!initialEventHandled)
+            // The program may have installed another one meanwhile, which stays
+            AEEventHandlerUPP current = NULL;
+            AEGetSpecialHandler(keyPreDispatch, &current, false);
+            if (current == noteInitialEvent) {
+                AERemoveSpecialHandler(keyPreDispatch, noteInitialEvent, false);
+                if (programPreDispatchHandler != NULL)
+                    AEInstallSpecialHandler(keyPreDispatch, programPreDispatchHandler, false);
+            }
+            if (!initialEventHandled && dispatchedInitialEvent != 0) {
+                initialEventHandled = YES;
+                [self _finishLaunchingIsDefault: dispatchedInitialEvent == kAEOpenApplication];
+            } else if (!initialEventHandled)
                 [self _handleInitialEvent: InitialEventOpenApplication paths: nil];
         }
     }
@@ -2016,6 +2061,8 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
         [self _openDocumentsOfEvent: paths];
     } else if (kind == InitialEventOpenURLs) {
         [self _openURLs: paths];
+    } else if (kind == InitialEventReopenApplication) {
+        [self _handleReopen];
     } else {
         [self _printFileNames: paths];
     }
