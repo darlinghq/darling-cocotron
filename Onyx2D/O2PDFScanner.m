@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Foundation/NSArray.h>
+#import <Foundation/NSAutoreleasePool.h>
 #import <Foundation/NSData.h>
 #import <Foundation/NSException.h>
 #import <Foundation/NSString.h>
@@ -1570,15 +1571,21 @@ NSData *O2PDFScannerCreateDataWithLength(O2PDFScanner *self, size_t length) {
                                      encoding: NSISOLatin1StringEncoding]
                       autorelease]);
 
+    // One pool for each operator and its operands, or a long page keeps them all.
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    BOOL result = YES;
+
     while (_position < length) {
         O2PDFObject *object;
 
         if (!O2PDFParseObject(bytes, length, _position, &_position, &object,
-                              xref))
-            return NO;
+                              xref)) {
+            result = NO;
+            break;
+        }
 
         if (object == NULL)
-            return YES;
+            break;
 
         if ([object objectTypeNoParsing] != O2PDFObjectType_identifier)
             [_stack addObject: object];
@@ -1602,12 +1609,18 @@ NSData *O2PDFScannerCreateDataWithLength(O2PDFScanner *self, size_t length) {
             // not carry over to the next operator.
             [_stack removeAllObjects];
             // Image data is not tokens, however much of it the callback read.
-            if (beginsImageData && !findInlineImageEnd(bytes, length, operatorEnd, dataLength, &_position))
-                return NO;
+            if (beginsImageData &&
+                !findInlineImageEnd(bytes, length, operatorEnd, dataLength, &_position)) {
+                result = NO;
+                break;
+            }
+            [pool drain];
+            pool = [[NSAutoreleasePool alloc] init];
         }
     }
 
-    return YES;
+    [pool drain];
+    return result;
 }
 
 - (BOOL) scan {
