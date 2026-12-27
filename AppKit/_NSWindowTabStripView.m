@@ -432,13 +432,6 @@ static NSSize accessorySize(NSView *view) {
     [[target retain] autorelease];
 
     [target performClose: self];
-    // Darling's choice, macOS was not measured: a tab that stays to ask a question in a sheet is selected.
-    if ([target attachedSheet] == nil || ![[self _windows] containsObject: target])
-        return;
-    [self _selectWindow: target];
-    // It was placed on the hidden window, which takes the frame of the shown one only now.
-    [target _setSheetOriginAndFront];
-    [[target attachedSheet] makeKeyWindow];
 }
 
 @end

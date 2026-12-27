@@ -645,6 +645,31 @@ static BOOL becomesKey(NSWindow *window)
     return [window isKeyWindow];
 }
 
+static void checkSheetOnHiddenTab(void)
+{
+    NSWindow *a = makeWindow(@"A", 0), *b = makeWindow(@"B", 0), *sheet = makeWindow(@"Sheet", 0);
+    [sheet setTabbingMode:NSWindowTabbingModeDisallowed];
+    [NSApp activateIgnoringOtherApps:YES];
+    [a makeKeyAndOrderFront:nil];
+    [a addTabbedWindow:b ordered:NSWindowAbove];
+    [[a tabGroup] setSelectedWindow:a];
+    becomesKey(a);
+    __block NSWindow *selected = nil;
+    id observer = [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowWillBeginSheetNotification
+                                                                    object:b
+                                                                     queue:nil
+                                                                usingBlock:^(NSNotification *note) {
+        selected = [[b tabGroup] selectedWindow];
+    }];
+    [b beginSheet:sheet completionHandler:^(NSModalResponse response) {}];
+    [[NSNotificationCenter defaultCenter] removeObserver:observer];
+    expect(selected == b, "a sheet on a hidden tab shows the tab before the notification");
+    expect(becomesKey(sheet), "and takes the keys");
+    [b endSheet:sheet];
+    [a close];
+    [b close];
+}
+
 static void checkClose(void)
 {
     NSWindow *a = makeWindow(@"A", 0), *b = makeWindow(@"B", 0), *c = makeWindow(@"C", 0);
@@ -950,6 +975,7 @@ int main(int argc, char **argv)
         checkAccessory();
         checkRemovalDuringLayout();
         checkToggle();
+        checkSheetOnHiddenTab();
         checkClose();
         checkPlus();
         if (onDarling()) {

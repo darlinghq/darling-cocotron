@@ -6054,6 +6054,9 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 {
     NSWindow *sheet = [sheetContext sheet];
 
+    // Before the notification, as on macOS.
+    if ([self _isUnselectedTab])
+        [NS_EXTRA(NSWindow, self)->_tabGroup setSelectedWindow: self];
     [self postNotificationName: NSWindowWillBeginSheetNotification];
 
     if ([sheet styleMask] != NSDocModalWindowMask)
