@@ -795,10 +795,25 @@ static NSColor *dynamicColor(NSColorName name, NSColor *(*function)(NSAppearance
     return [[[NSColor_dynamic alloc] initWithName: name function: function argument: nil] autorelease];
 }
 
+// The accent the user chose, from -1 to 6. Any other number stands for the default, as on macOS 26.7.3, where the old
+// Graphite setting (AppleAquaColorVariant 6) counts when there is no AppleAccentColor.
+// Test: tests/appkit-default-accent-color.m
+static NSInteger accentCodeFromDefaults(void) {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    id accent = [defaults objectForKey: @"AppleAccentColor"];
+    if (accent != nil)
+        return [accent integerValue];
+    return [defaults integerForKey: @"AppleAquaColorVariant"] == 6 ? -1 : NSIntegerMin;
+}
+
 static NSColor *accentColorFromDefaults(NSAppearance *appearance, id unused) {
-    id val = [[NSUserDefaults standardUserDefaults] objectForKey: @"AppleAccentColor"];
-    NSInteger code = (val != nil) ? [val integerValue] : 4;
-    return [NSColor _accentColorForCode: code dark: isDarkAppearance(appearance)];
+    return [NSColor _accentColorForCode: accentCodeFromDefaults() dark: isDarkAppearance(appearance)];
+}
+
+// Private, imported by Freeform. Blue chosen by the user is not the default.
+BOOL NSColorControlAccentIsDefaultColor(void) {
+    NSInteger code = accentCodeFromDefaults();
+    return code < -1 || code > 6;
 }
 
 // The selection colours follow the highlight colour the General preference pane writes together with the
