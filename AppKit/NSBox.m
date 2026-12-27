@@ -398,56 +398,96 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #define TEXTGAP 4
 
+// QUIRK: only primary, secondary and old style boxes have a title. Its rect is as wide as the text with 4 points on
+// each side, at most as wide as the box, and starts 7 points plus the width of the border from the left. The values are
+// those of macOS 10.14.4 (black-box observation, tier 2), which differ in newer versions.
+// Test: tests/appkit-box-title-geometry.m
 - (NSRect) titleRect {
-    // Obtain the size the title cell prefers
-    NSSize size = [_titleCell cellSize];
+    NSBoxType type = [self boxType];
+    NSTitlePosition position = [self titlePosition];
+
+    if (position == NSNoTitle || type == NSBoxCustom || type == NSBoxSeparator)
+        return NSZeroRect;
+
     NSRect bounds = [self bounds];
-    NSRect result = NSZeroRect;
+    CGFloat border = 0;
+    if (type == NSBoxOldStyle) {
+        switch ([self borderType]) {
+        case NSLineBorder:
+            border = 1;
+            break;
+        case NSBezelBorder:
+            border = 3;
+            break;
+        case NSGrooveBorder:
+            border = 2;
+            break;
+        default:
+            break;
+        }
+    } else if ([self borderType] != NSNoBorder) {
+        border = 3;
+    }
 
-    result.origin.x = 10 + TEXTGAP;
-    result.size.height = ceil(size.height);
+    NSRect result;
+    result.origin.x = 7 + border;
+    result.origin.y = 0;
+    result.size.width = MIN([[self _attributedTitle] size].width + 2 * TEXTGAP, NSWidth(bounds));
+    result.size.height = MIN(ceil([_titleCell cellSize].height), NSHeight(bounds));
 
-    // result.size.width=ceil(size.width); // // NSTextField cell must be bugged
-    // we get too low values for the width here
-    result.size.width = bounds.size.width -
-                        result.origin.x; // use the whole width until the text
-                                         // field cell size is fixed
-
-    switch (NS_EXTRA(NSBox, self)->_titlePosition) {
-
-    case NSNoTitle:
-        break;
-
+    switch (position) {
     case NSAboveTop:
-        result.origin.y = bounds.size.height - result.size.height;
-        break;
-
     case NSAtTop:
-        result.origin.y = bounds.size.height - result.size.height;
+        result.origin.y = NSHeight(bounds) - result.size.height;
         break;
-
     case NSBelowTop:
-        result.origin.y = bounds.size.height - (result.size.height + TEXTGAP);
+        result.origin.y = MAX(NSHeight(bounds) - result.size.height - TEXTGAP, 0);
         break;
-
     case NSAboveBottom:
-        result.origin.y = TEXTGAP;
+        result.origin.y = MIN(TEXTGAP, NSHeight(bounds) - result.size.height);
         break;
-
-    case NSAtBottom:
-        break;
-
-    case NSBelowBottom:
-        result.origin.y = 0;
+    default:
         break;
     }
 
     return result;
 }
 
+// QUIRK: the rect of the border gives way to a title above the top or below the bottom by 4/3 of the size of the title
+// font, and to a title on the top or bottom edge by half the height of the title. macOS 10.14.4 (black-box observation,
+// tier 2, title fonts of 9, 11 and 24 points) reports this although it draws the aqua box of a title above the top or
+// below the bottom at full height. Test: tests/appkit-box-title-geometry.m
 - (NSRect) borderRect {
-    NSUnimplementedMethod();
-    return NSMakeRect(0, 0, 0, 0);
+    NSRect result = [self bounds];
+    NSBoxType type = [self boxType];
+
+    if (type == NSBoxCustom || type == NSBoxSeparator)
+        return result;
+
+    CGFloat outside = round([[self titleFont] pointSize] * 4 / 3);
+    CGFloat onEdge = floor(ceil([_titleCell cellSize].height) / 2); // also where the box cuts the title rect short
+    CGFloat top = 0, bottom = 0;
+
+    switch ([self titlePosition]) {
+    case NSAboveTop:
+        top = outside;
+        break;
+    case NSAtTop:
+        top = onEdge;
+        break;
+    case NSAtBottom:
+        bottom = onEdge;
+        break;
+    case NSBelowBottom:
+        bottom = outside;
+        break;
+    default:
+        break;
+    }
+
+    result.origin.y += bottom;
+    result.size.height = MAX(NSHeight(result) - top - bottom, 0);
+    return result;
 }
 
 - titleCell {
@@ -633,7 +673,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     titleRect.size.width+=TEXTGAP*2;
     NSRectFill(titleRect);
 #endif
-        titleRect.origin.x += TEXTGAP;
+        // the cell keeps 2 points of its own before the text, which starts 4 points into the title rect
+        titleRect.origin.x += TEXTGAP / 2;
+        titleRect.size.width += TEXTGAP;
 
         // Ask the cell to draw itself now
         // TODO: Should we be doing some sort of clipping setup here?
