@@ -1,6 +1,4 @@
 #define GL_GLEXT_PROTOTYPES 1
-#import <CoreImage/CIFilter.h>
-#import <CoreImage/CIGaussianBlur.h>
 #import <CoreVideo/CoreVideo.h>
 #import <IOSurface/IOSurface.h>
 #import <Onyx2D/O2Color.h>
@@ -3136,14 +3134,17 @@ static CGFloat filterBlurRadius(CALayer *layer, CFTimeInterval currentTime) {
     if (filters == nil || [layer isKindOfClass: [CATransformLayer class]])
         return 0;
 
+    // The ppc compiler cannot read CoreImage's headers, so the class and its attributes are used by name.
+    Class gaussianBlur = NSClassFromString(@"CIGaussianBlur");
     BOOL hasAnims = [layer _hasAnyAnimations];
     CGFloat variance = 0;
-    for (CIFilter *filter in filters) {
-        if (![filter isKindOfClass: [CIGaussianBlur class]])
+    for (id filter in filters) {
+        if (![filter isKindOfClass: gaussianBlur])
             continue;
-        CGFloat enabled = [filter isEnabled], radius = [[filter valueForKey: kCIInputRadiusKey] doubleValue];
+        CGFloat enabled = [[filter valueForKey: @"enabled"] boolValue],
+                radius = [[filter valueForKey: @"inputRadius"] doubleValue];
         if (hasAnims) {
-            NSString *path = [@"filters." stringByAppendingString: [filter name]];
+            NSString *path = [@"filters." stringByAppendingString: [filter valueForKey: @"name"]];
             enabled = interpolateFloatInLayerKey(layer, [path stringByAppendingString: @".enabled"], YES,
                                                  enabled, currentTime);
             radius = interpolateFloatInLayerKey(layer, [path stringByAppendingString: @".inputRadius"], YES,
