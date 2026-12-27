@@ -1,7 +1,8 @@
 // CFLAGS: -fobjc-arc -framework Foundation -framework CoreData
 // Attributes of NSUUIDAttributeType in the SQLite, XML and in-memory stores. Public API only.
 // Expectations are what macOS 26.7.3 does. Inferred, not measured: the dynamic setter refuses another class as
-// setValue:forKey: does, and NSNull clears the value in an XML store too. Not checked, because Darling differs: in a
+// setValue:forKey: does, and NSNull clears the value in an XML store too, and
+// an expression in a batch update reads the values from before the update. Not checked, because Darling differs: in a
 // saved SQLite store macOS matches a UUID string in a predicate, raises for NSData in one and leaves nil values out
 // of "!="; it sorts fetches by the UUID; SQLite takes a string as the default of a UUID attribute and reads a UUID
 // back; a batch update whose expression gives nil writes it even into a non-optional attribute.
@@ -124,6 +125,13 @@ static void checkBatchUpdates(NSURL *url) {
     for (id wrong in @[ @"junk", [NSData dataWithBytes:"0123456789abcdef" length:16], @5 ])
         CHECK(raises(^{ [c executeRequest:batchUpdate(@"uuid", wrong) error:NULL]; }));
     CHECK(raises(^{ [c executeRequest:batchUpdate(@"preset", [NSNull null]) error:NULL]; }));
+
+    // the expression reads what the other key had before the update
+    NSBatchUpdateRequest *both = batchUpdate(@"preset", first);
+    both.propertiesToUpdate = @{@"preset" : first, @"uuid" : [NSExpression expressionForKeyPath:@"preset"]};
+    CHECK([[(NSBatchUpdateResult *)[c executeRequest:both error:NULL] result] isEqual:@3]);
+    for (NSManagedObject *item in fetch(context(openStore(model(), NSSQLiteStoreType, url)), nil, nil))
+        CHECK([[item valueForKey:@"preset"] isEqual:first] && [[item valueForKey:@"uuid"] isEqual:fallback]);
 }
 
 static void checkStore(NSString *type) {

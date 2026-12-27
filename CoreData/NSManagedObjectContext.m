@@ -1992,14 +1992,24 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
         for (NSManagedObject *object in objects) {
             // all values first: an expression may read an attribute that this update changes
             NSMutableDictionary *values = [[changes mutableCopy] autorelease];
+            NSMutableArray *cleared = [NSMutableArray array];
 
             for (NSString *key in changes) {
                 NSAttributeDescription *attribute = [[[object entity] attributesByName] objectForKey: key];
 
-                if ([attribute attributeType] == NSUUIDAttributeType)
-                    [values setObject: batchUUIDValue([changes objectForKey: key], attribute, object) ?: [NSNull null]
-                               forKey: key];
+                if ([attribute attributeType] == NSUUIDAttributeType) {
+                    id value = batchUUIDValue([changes objectForKey: key], attribute, object);
+
+                    if (value != nil) {
+                        [values setObject: value forKey: key];
+                    } else {
+                        [values removeObjectForKey: key];
+                        [cleared addObject: key];
+                    }
+                }
             }
+            for (NSString *key in cleared)
+                [object setValue: nil forKey: key];
             for (NSString *key in values)
                 [object setValue: [values objectForKey: key] forKey: key];
             [objectIDs addObject: [object objectID]];
