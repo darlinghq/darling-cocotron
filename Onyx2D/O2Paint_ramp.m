@@ -127,6 +127,20 @@ ONYX2D_STATIC_INLINE void CMYKAToRGBA(O2Float *input, O2Float32 *output) {
     return self;
 }
 
+- (void) setAlpha: (O2Float) alpha {
+    int i;
+
+    if (alpha == 1)
+        return;
+
+    isOpaque = FALSE;
+    for (i = 0; i < _numberOfColorStops; i++) {
+        _colorStops[i].color32f =
+                O2argb32fMultiplyByFloat(_colorStops[i].color32f, alpha);
+        _colorStops[i].color8u = O2argb8uFromO2argb32f(_colorStops[i].color32f);
+    }
+}
+
 - (void) dealloc {
     if (_colorStops != NULL)
         NSZoneFree(NULL, _colorStops);

@@ -642,6 +642,50 @@ static id viewOfLayoutItem(id item) {
     return top != myTop;
 }
 
+// The attributes of a view that a custom view of a nib also hands to the view of the custom class. Only the keys
+// in the archive are applied, so that what -initWithFrame: of the class set up stays otherwise.
+- (void) _decodeViewAttributesFromKeyedCoder: (NSKeyedUnarchiver *) keyed {
+    // An archive without the key leaves the SDK-dependent default.
+    if ([keyed containsValueForKey: @"NSViewWantsBestResolutionOpenGLSurface"]) {
+        NS_EXTRA(NSView, self)->_wantsBestResolutionOpenGLSurface = [keyed
+                decodeBoolForKey: @"NSViewWantsBestResolutionOpenGLSurface"];
+        NS_EXTRA(NSView, self)->_wantsBestResolutionOpenGLSurfaceSet = YES;
+    }
+
+    if ([keyed containsValueForKey: @"NSNextKeyView"])
+        [self setNextKeyView: [keyed decodeObjectForKey: @"NSNextKeyView"]];
+
+    if ([keyed containsValueForKey: @"NSViewShadow"])
+        [self setShadow: [keyed decodeObjectForKey: @"NSViewShadow"]];
+
+    if ([keyed containsValueForKey: @"NSViewCompositeFilter"])
+        [self setCompositingFilter: [keyed decodeObjectForKey: @"NSViewCompositeFilter"]];
+
+    if ([keyed containsValueForKey: @"NSViewBackgroundFilters"])
+        [self setBackgroundFilters: [keyed decodeObjectForKey: @"NSViewBackgroundFilters"]];
+
+    if ([keyed containsValueForKey: @"NSViewContentFilters"]) {
+        [NS_EXTRA(NSView, self)->_contentFilters release];
+        NS_EXTRA(NSView, self)->_contentFilters = [[keyed decodeObjectForKey: @"NSViewContentFilters"] retain];
+    }
+
+    if ([keyed containsValueForKey: @"NSViewAnimations"])
+        [self setAnimations: [keyed decodeObjectForKey: @"NSViewAnimations"]];
+
+    NSString *identifierKey = nil;
+    for (NSString *key in [NSArray arrayWithObjects: @"NSUserInterfaceItemIdentifier", @"NSReuseIdentifierKey", @"NSIdentifier", nil]) {
+        if (identifierKey == nil && [keyed containsValueForKey: key])
+            identifierKey = key;
+    }
+    if (identifierKey != nil) {
+        [NS_EXTRA(NSView, self)->_identifier release];
+        NS_EXTRA(NSView, self)->_identifier = [[keyed decodeObjectForKey: identifierKey] copy];
+    }
+
+    if ([keyed containsValueForKey: @"NSViewCanDrawConcurrently"])
+        [self setCanDrawConcurrently: [keyed decodeBoolForKey: @"NSViewCanDrawConcurrently"]];
+}
+
 - initWithCoder: (NSCoder *) coder {
     // Decoding the next responder (the superview) can decode the whole
     // hierarchy around this view, and the superview then creates the layer of
@@ -688,12 +732,6 @@ static id viewOfLayoutItem(id item) {
         // alternative for enabling it when it should be.
         NS_EXTRA(NSView, self)->_autoresizesSubviews = YES;
         NS_EXTRA(NSView, self)->_NSViewHiddenFlag = (vFlags & 0x80000000) ? YES : NO;
-        // An archive without the key leaves the SDK-dependent default.
-        if ([keyed containsValueForKey: @"NSViewWantsBestResolutionOpenGLSurface"]) {
-            NS_EXTRA(NSView, self)->_wantsBestResolutionOpenGLSurface = [keyed
-                    decodeBoolForKey: @"NSViewWantsBestResolutionOpenGLSurface"];
-            NS_EXTRA(NSView, self)->_wantsBestResolutionOpenGLSurfaceSet = YES;
-        }
         NS_EXTRA(NSView, self)->_tag = 0; // IB assigns a default tag id of 0 - which is different from
                   // the default in the docs.
         if ([keyed containsValueForKey: @"NSTag"])
@@ -714,35 +752,7 @@ static id viewOfLayoutItem(id item) {
         _superview = [keyed decodeObjectForKey: @"NSSuperview"];
         // -_setSuperview: will not see a change, and a safe area guide may have cached transforms of a partial chain.
         invalidateTransform(self);
-        [self setNextKeyView: [keyed decodeObjectForKey: @"NSNextKeyView"]];
-
-        if ([keyed containsValueForKey: @"NSViewShadow"])
-            [self setShadow: [keyed decodeObjectForKey: @"NSViewShadow"]];
-
-        if ([keyed containsValueForKey: @"NSViewCompositeFilter"])
-            [self setCompositingFilter:
-                            [keyed decodeObjectForKey:
-                                            @"NSViewCompositeFilter"]];
-
-        if ([keyed containsValueForKey: @"NSViewBackgroundFilters"])
-            [self setBackgroundFilters:
-                            [keyed decodeObjectForKey:
-                                            @"NSViewBackgroundFilters"]];
-
-        if ([keyed containsValueForKey: @"NSViewAnimations"])
-            [self setAnimations:
-                            [keyed decodeObjectForKey: @"NSViewAnimations"]];
-
-        if ([keyed containsValueForKey: @"NSUserInterfaceItemIdentifier"]) {
-            NS_EXTRA(NSView, self)->_identifier = [[keyed decodeObjectForKey: @"NSUserInterfaceItemIdentifier"] copy];
-        } else if ([keyed containsValueForKey: @"NSReuseIdentifierKey"]) {
-            NS_EXTRA(NSView, self)->_identifier = [[keyed decodeObjectForKey: @"NSReuseIdentifierKey"] copy];
-        } else if ([keyed containsValueForKey: @"NSIdentifier"]) {
-            NS_EXTRA(NSView, self)->_identifier = [[keyed decodeObjectForKey: @"NSIdentifier"] copy];
-        }
-
-        [self setCanDrawConcurrently:
-                        [keyed decodeBoolForKey: @"NSViewCanDrawConcurrently"]];
+        [self _decodeViewAttributesFromKeyedCoder: keyed];
 
         [self _decodeAutoLayoutStateFromKeyedCoder: keyed];
 
@@ -770,9 +780,6 @@ static id viewOfLayoutItem(id item) {
         } else if (_layer != nil) {
             [self _synchronizeSublayerOrder];
         }
-
-        NS_EXTRA(NSView, self)->_contentFilters =
-                [[keyed decodeObjectForKey: @"NSViewContentFilters"] retain];
     } else {
         NSInteger version = [coder versionForClassName: @"NSView"];
 
@@ -2619,6 +2626,12 @@ static int setWindowDepth;
     // A layer added to the superlayer goes to the end, and the layer of a view
     // that was only moved within its superview does not move at all.
     [self _synchronizeSublayerOrder];
+}
+
+// used when a nib's custom view hands its subviews to the view of the custom class
+- (void) _adoptArchivedSubviews: (NSArray *) views {
+    [_subviews addObjectsFromArray: views];
+    [views makeObjectsPerformSelector: @selector(_setSuperview:) withObject: self];
 }
 
 - (void) addSubview: (NSView *) view {

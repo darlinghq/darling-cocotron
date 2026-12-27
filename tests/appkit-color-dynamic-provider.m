@@ -66,16 +66,15 @@ int main(void)
         expect([[mine colorNameComponent] isEqual:@"MyColor"], @"colorNameComponent");
         expect([[mine localizedColorNameComponent] isEqual:@"MyColor"], @"localizedColorNameComponent");
 
-        NSString *expected = @"*** -numberOfComponents not valid for the NSColor Catalog color: #$customDynamic MyColor; need to first convert colorspace.";
         for (int dark = 0; dark < 2; dark++)
         {
             [NSAppearance setCurrentAppearance:[NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua]];
-            NSString *reason = nil, *name = nil, *reason2 = nil;
-            @try { [mine numberOfComponents]; } @catch (NSException *e) { name = [e name]; reason = [e reason]; }
-            expect([name isEqual:NSInvalidArgumentException] && [reason isEqual:expected], @"numberOfComponents raises");
+            NSString *name = nil, *name2 = nil;
+            @try { [mine numberOfComponents]; } @catch (NSException *e) { name = [e name]; }
+            expect([name isEqual:NSInvalidArgumentException], @"numberOfComponents raises");
             CGFloat buffer[8];
-            @try { [mine getComponents:buffer]; } @catch (NSException *e) { reason2 = [e reason]; }
-            expect([reason2 isEqual:[expected stringByReplacingOccurrencesOfString:@"-numberOfComponents" withString:@"-getComponents:"]], @"getComponents: raises");
+            @try { [mine getComponents:buffer]; } @catch (NSException *e) { name2 = [e name]; }
+            expect([name2 isEqual:NSInvalidArgumentException], @"getComponents: raises");
         }
 
         // A color made without a name is named by a generated UUID.

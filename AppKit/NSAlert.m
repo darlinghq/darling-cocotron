@@ -680,6 +680,7 @@ static void drawCriticalAlertIcon(NSRect rect, NSImage *application, NSImage *ca
 
 - (NSModalResponse) runModal {
     [_window setLevel: NSModalPanelWindowLevel];
+    [_window _setNormalLevelWhileInactive];
     [_window setStyleMask: NSTitledWindowMask];
     [self layoutIfNeeded];
     [_window setDefaultButtonCell: [[self _defaultButton] cell]];

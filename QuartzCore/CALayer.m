@@ -639,7 +639,7 @@ static BOOL contentsUnchanged(CALayer *layer, id value) {
     if (!isIOSurface(value))
         return YES;
     return [layer _textureContents] == value &&
-           IOSurfaceGetSeed((IOSurfaceRef) value) == [layer _textureSeed];
+           !CASurfaceChangedSince((IOSurfaceRef) value, [layer _textureSeed]);
 }
 
 // A layer that shows an IOSurface uses it, as the window server does on macOS, where
@@ -2633,13 +2633,13 @@ static BOOL CALayerSplitKeyPath(CALayer *layer, NSString *path, NSString **head,
 // element. The index is NSNotFound when no element has the name, and rest is nil when the path ends at
 // the element. Returns nil if the path does not lead through an array.
 // QUIRK: an element without a name property ends the search. Observed on macOS 26.7.3.
-// Test: tests/quartzcore-named-key-paths.m.
-static NSArray *CALayerSplitNamedElementPath(CALayer *layer, NSString *path, NSUInteger *index, NSString **rest) {
+// Tests: tests/quartzcore-named-key-paths.m, tests/quartzcore-emitter-cell-key-paths.m.
+static NSArray *CALayerSplitNamedElementPath(id object, NSString *path, NSUInteger *index, NSString **rest) {
     NSRange dot = [path rangeOfString: @"."];
 
     if (dot.location == NSNotFound)
         return nil;
-    NSArray *array = [layer valueForKey: [path substringToIndex: dot.location]];
+    NSArray *array = [object valueForKey: [path substringToIndex: dot.location]];
     if (![array isKindOfClass: [NSArray class]])
         return nil;
 
@@ -2651,10 +2651,10 @@ static NSArray *CALayerSplitNamedElementPath(CALayer *layer, NSString *path, NSU
 
     *index = NSNotFound;
     NSUInteger i = 0;
-    for (id object in array) {
-        if (![object respondsToSelector: @selector(name)])
+    for (id element in array) {
+        if (![element respondsToSelector: @selector(name)])
             break;
-        if ([[object name] isEqual: name]) {
+        if ([[element name] isEqual: name]) {
             *index = i;
             break;
         }
@@ -2663,14 +2663,75 @@ static NSArray *CALayerSplitNamedElementPath(CALayer *layer, NSString *path, NSU
     return array;
 }
 
-// The member of a rect, point or size addressed by the tail, or NULL.
-static CGFloat *CALayerStructMember(CALayerStructKind kind, NSString *tail, CGRect *rect, CGPoint *point, CGSize *size) {
-    if (kind == CALayerStructRect) {
-        if ([tail isEqualToString: @"origin.x"]) return &rect->origin.x;
-        if ([tail isEqualToString: @"origin.y"]) return &rect->origin.y;
-        if ([tail isEqualToString: @"size.width"]) return &rect->size.width;
-        if ([tail isEqualToString: @"size.height"]) return &rect->size.height;
-    } else if (kind == CALayerStructPoint) {
+BOOL CALayerGetNamedElementPath(id object, NSString *path, id *value) {
+    NSUInteger index;
+    NSString *tail;
+    NSArray *array = CALayerSplitNamedElementPath(object, path, &index, &tail);
+
+    if (array == nil)
+        return NO;
+    *value = index != NSNotFound ? [array objectAtIndex: index] : nil;
+    if (tail != nil)
+        *value = [*value valueForKeyPath: tail];
+    return YES;
+}
+
+BOOL CALayerSetNamedElementPath(id object, NSString *path, id value) {
+    NSUInteger index;
+    NSString *tail;
+    NSArray *array = CALayerSplitNamedElementPath(object, path, &index, &tail);
+
+    if (array == nil)
+        return NO;
+    if (index != NSNotFound && tail != nil) {
+        [[array objectAtIndex: index] setValue: value forKeyPath: tail];
+    } else if (index != NSNotFound) {
+        // A path that ends at the element replaces it.
+        NSMutableArray *changed = [NSMutableArray arrayWithArray: array];
+        [changed replaceObjectAtIndex: index withObject: value];
+        [object setValue: changed forKey: [path substringToIndex: [path rangeOfString: @"."].location]];
+    }
+    return YES;
+}
+
+static CGFloat *CALayerRectMember(CGRect *rect, NSString *tail) {
+    if ([tail isEqualToString: @"origin.x"]) return &rect->origin.x;
+    if ([tail isEqualToString: @"origin.y"]) return &rect->origin.y;
+    if ([tail isEqualToString: @"size.width"]) return &rect->size.width;
+    if ([tail isEqualToString: @"size.height"]) return &rect->size.height;
+    return NULL;
+}
+
+id CALayerGetRectComponent(CGRect rect, NSString *tail) {
+    if ([tail isEqualToString: @"origin"])
+        return [NSValue valueWithPoint: NSMakePoint(rect.origin.x, rect.origin.y)];
+    if ([tail isEqualToString: @"size"])
+        return [NSValue valueWithSize: NSMakeSize(rect.size.width, rect.size.height)];
+    CGFloat *member = CALayerRectMember(&rect, tail);
+    return member != NULL ? [NSNumber numberWithDouble: *member] : nil;
+}
+
+BOOL CALayerSetRectComponent(CGRect *rect, NSString *tail, id value) {
+    if ([tail isEqualToString: @"origin"]) {
+        NSPoint origin = [value pointValue];
+        rect->origin = CGPointMake(origin.x, origin.y);
+        return YES;
+    }
+    if ([tail isEqualToString: @"size"]) {
+        NSSize size = [value sizeValue];
+        rect->size = CGSizeMake(size.width, size.height);
+        return YES;
+    }
+    CGFloat *member = CALayerRectMember(rect, tail);
+    if (member == NULL)
+        return NO;
+    *member = [value doubleValue];
+    return YES;
+}
+
+// The member of a point or size addressed by the tail, or NULL.
+static CGFloat *CALayerStructMember(CALayerStructKind kind, NSString *tail, CGPoint *point, CGSize *size) {
+    if (kind == CALayerStructPoint) {
         if ([tail isEqualToString: @"x"]) return &point->x;
         if ([tail isEqualToString: @"y"]) return &point->y;
     } else if (kind == CALayerStructSize) {
@@ -2734,15 +2795,9 @@ BOOL CALayerTransformComponent(NSString *tail, CATransform3D *t, CGFloat *value,
     NSString *head, *tail;
 
     if (!CALayerSplitKeyPath(self, path, &head, &tail)) {
-        NSUInteger index;
-        NSArray *array = CALayerSplitNamedElementPath(self, path, &index, &tail);
+        id value;
 
-        if (array == nil)
-            return [super valueForKeyPath: path];
-        if (index == NSNotFound)
-            return nil;
-        id element = [array objectAtIndex: index];
-        return tail != nil ? [element valueForKeyPath: tail] : element;
+        return CALayerGetNamedElementPath(self, path, &value) ? value : [super valueForKeyPath: path];
     }
 
     CALayerStructKind kind = CALayerStructKindOfKey(self, head);
@@ -2773,12 +2828,13 @@ BOOL CALayerTransformComponent(NSString *tail, CATransform3D *t, CGFloat *value,
     if ([self _hasDynamicPropertyForKey: head])
         CALayerGetStruct([self valueForKey: head], kind, &rect, &point, &size);
 
-    if (kind == CALayerStructRect && [tail isEqualToString: @"origin"])
-        return [NSValue valueWithPoint: NSMakePoint(rect.origin.x, rect.origin.y)];
-    if (kind == CALayerStructRect && [tail isEqualToString: @"size"])
-        return [NSValue valueWithSize: NSMakeSize(rect.size.width, rect.size.height)];
+    if (kind == CALayerStructRect) {
+        id component = CALayerGetRectComponent(rect, tail);
 
-    CGFloat *member = CALayerStructMember(kind, tail, &rect, &point, &size);
+        return component != nil ? component : [super valueForKeyPath: path];
+    }
+
+    CGFloat *member = CALayerStructMember(kind, tail, &point, &size);
 
     if (member == NULL)
         return [super valueForKeyPath: path];
@@ -2789,19 +2845,8 @@ BOOL CALayerTransformComponent(NSString *tail, CATransform3D *t, CGFloat *value,
     NSString *head, *tail;
 
     if (!CALayerSplitKeyPath(self, path, &head, &tail)) {
-        NSUInteger index;
-        NSArray *array = CALayerSplitNamedElementPath(self, path, &index, &tail);
-
-        if (array == nil) {
+        if (!CALayerSetNamedElementPath(self, path, value))
             [super setValue: value forKeyPath: path];
-        } else if (index != NSNotFound && tail != nil) {
-            [[array objectAtIndex: index] setValue: value forKeyPath: tail];
-        } else if (index != NSNotFound) {
-            // A path that ends at the element replaces it.
-            NSMutableArray *changed = [NSMutableArray arrayWithArray: array];
-            [changed replaceObjectAtIndex: index withObject: value];
-            [self setValue: changed forKey: [path substringToIndex: [path rangeOfString: @"."].location]];
-        }
         return;
     }
 
@@ -2848,12 +2893,13 @@ BOOL CALayerTransformComponent(NSString *tail, CATransform3D *t, CGFloat *value,
     if (dynamic)
         CALayerGetStruct([self valueForKey: head], kind, &rect, &point, &size);
 
-    if (kind == CALayerStructRect && [tail isEqualToString: @"origin"])
-        { NSPoint o = [value pointValue]; rect.origin = CGPointMake(o.x, o.y); }
-    else if (kind == CALayerStructRect && [tail isEqualToString: @"size"])
-        { NSSize z = [value sizeValue]; rect.size = CGSizeMake(z.width, z.height); }
-    else {
-        CGFloat *member = CALayerStructMember(kind, tail, &rect, &point, &size);
+    if (kind == CALayerStructRect) {
+        if (!CALayerSetRectComponent(&rect, tail, value)) {
+            [super setValue: value forKeyPath: path];
+            return;
+        }
+    } else {
+        CGFloat *member = CALayerStructMember(kind, tail, &point, &size);
 
         if (member == NULL) {
             [super setValue: value forKeyPath: path];
