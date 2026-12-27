@@ -12,7 +12,7 @@
 static int failures;
 static CALayer *layer;
 
-static void check(int line, const char *what, const CGFloat *got, const double *want, int count) {
+static void expect(int line, const char *what, const CGFloat *got, const double *want, int count) {
     BOOL same = got != NULL;
 
     for (int i = 0; same && i < count; i++)
@@ -38,13 +38,13 @@ static CALayer *shown(NSArray *animations) {
 }
 
 #define RADIUS(want, ...) do { CGFloat got = [shown(@[__VA_ARGS__]) cornerRadius]; \
-    check(__LINE__, #__VA_ARGS__, &got, (double[]){want}, 1); } while (0)
+    expect(__LINE__, #__VA_ARGS__, &got, (double[]){want}, 1); } while (0)
 #define POSITION(wantX, wantY, ...) do { CGPoint got = [shown(@[__VA_ARGS__]) position]; \
-    check(__LINE__, #__VA_ARGS__, &got.x, (double[]){wantX, wantY}, 2); } while (0)
+    expect(__LINE__, #__VA_ARGS__, &got.x, (double[]){wantX, wantY}, 2); } while (0)
 #define BOUNDS(wantX, wantY, wantW, wantH, ...) do { CGRect got = [shown(@[__VA_ARGS__]) bounds]; \
-    check(__LINE__, #__VA_ARGS__, &got.origin.x, (double[]){wantX, wantY, wantW, wantH}, 4); } while (0)
+    expect(__LINE__, #__VA_ARGS__, &got.origin.x, (double[]){wantX, wantY, wantW, wantH}, 4); } while (0)
 #define COLOR(r, g, b, a, ...) do { CGColorRef got = [shown(@[__VA_ARGS__]) backgroundColor]; \
-    check(__LINE__, #__VA_ARGS__, got != NULL ? CGColorGetComponents(got) : NULL, (double[]){r, g, b, a}, 4); } while (0)
+    expect(__LINE__, #__VA_ARGS__, got != NULL ? CGColorGetComponents(got) : NULL, (double[]){r, g, b, a}, 4); } while (0)
 
 // Stopped `time` seconds after it began; it lasts one second.
 static id stopped(CAPropertyAnimation *animation, double time) {
@@ -184,7 +184,7 @@ int main(void) {
         [layer addAnimation: basic(radius, @8, @8, nil) forKey: @"a"];
         [CATransaction flush];
         CGFloat again = [[layer presentationLayer] cornerRadius];
-        check(__LINE__, "a key used again", &again, (double[]){8}, 1);
+        expect(__LINE__, "a key used again", &again, (double[]){8}, 1);
         if (![[layer animationKeys] isEqual: (@[@"b", @"a"])]) {
             failures++;
             printf("FAIL line %d: order of the animation keys\n", __LINE__);
@@ -216,9 +216,9 @@ int main(void) {
         BOUNDS(2, 1, 20, 30, basic(@"bounds.origin", nil, P(8, 4), nil));
 
         CGPoint anchor = [shown(@[basic(@"anchorPoint.x", nil, @1, nil)]) anchorPoint];
-        check(__LINE__, "anchorPoint.x", &anchor.x, (double[]){.625, .5}, 2);
+        expect(__LINE__, "anchorPoint.x", &anchor.x, (double[]){.625, .5}, 2);
         CGRect part = [shown(@[basic(@"contentsRect.origin.x", nil, @1, nil)]) contentsRect];
-        check(__LINE__, "contentsRect.origin.x", &part.origin.x, (double[]){.25, 0, 1, 1}, 4);
+        expect(__LINE__, "contentsRect.origin.x", &part.origin.x, (double[]){.25, 0, 1, 1}, 4);
 
         // Colours
         COLOR(.4, .55, .7, .625, basic(fill, nil, color(1, 1, 1, 1), nil));
@@ -248,7 +248,7 @@ int main(void) {
         [CATransaction commit];
         [CATransaction flush];
         CGColorRef changed = [[layer presentationLayer] backgroundColor];
-        check(__LINE__, "from no colour", changed != NULL ? CGColorGetComponents(changed) : NULL, (double[]){1, .5, 0, 1}, 4);
+        expect(__LINE__, "from no colour", changed != NULL ? CGColorGetComponents(changed) : NULL, (double[]){1, .5, 0, 1}, 4);
         [layer removeAllAnimations];
         [CATransaction begin];
         [CATransaction setAnimationDuration: 1000];
