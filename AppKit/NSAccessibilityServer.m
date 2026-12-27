@@ -45,7 +45,6 @@ extern void objc_destroyWeak(id *location);
 // Methods an element of the program can have
 @interface NSObject (NSAccessibilityServer)
 - (id) accessibilityAttributeValue: (NSString *) attribute forParameter: (id) parameter;
-- (id) accessibilityHitTest: (NSPoint) point;
 @end
 
 BOOL _NSAccessibilitySetIgnored;
@@ -299,7 +298,7 @@ static NSString *const *const frameAttributes[] = {&NSAccessibilityPositionAttri
                                                    &NSAccessibilityFrameAttributeName, NULL};
 
 // The old attributes of an element, or else the frame of the protocol
-static BOOL getFrame(id element, NSRect *frame) {
+BOOL _NSAccessibilityGetFrame(id element, NSRect *frame) {
     if ([element respondsToSelector: @selector(accessibilityAttributeValue:)]) {
         id position = [element accessibilityAttributeValue: NSAccessibilityPositionAttribute];
         id size = [element accessibilityAttributeValue: NSAccessibilitySizeAttribute];
@@ -320,7 +319,7 @@ static NSArray *attributeNames(id element) {
     NSMutableArray *names = [NSMutableArray arrayWithArray: NSAccessibilityEntryPointAttributeNames(element)];
     NSRect frame;
 
-    if (getFrame(element, &frame)) {
+    if (_NSAccessibilityGetFrame(element, &frame)) {
         for (NSString *const *const *name = frameAttributes; *name != NULL; name++) {
             if (![names containsObject: **name])
                 [names addObject: **name];
@@ -346,7 +345,7 @@ static AXError getValue(id element, NSString *attribute, id *value) {
             return kAXErrorSuccess;
         }
     }
-    if (isOneOf(attribute, frameAttributes) && getFrame(element, &frame)) {
+    if (isOneOf(attribute, frameAttributes) && _NSAccessibilityGetFrame(element, &frame)) {
         if ([attribute isEqualToString: NSAccessibilitySizeAttribute])
             *value = [NSValue valueWithSize: frame.size];
         else if ([attribute isEqualToString: NSAccessibilityPositionAttribute]) // the top left corner
@@ -408,7 +407,7 @@ static AXError setValue(id element, NSString *attribute, id value) {
     if ((!hasSetter || _NSAccessibilityIsImplementedByAppKit(element, setter)) && !isSettable(element, attribute))
         return notSet(element, attribute);
     if ([attribute isEqualToString: NSAccessibilityPositionAttribute])
-        getFrame(element, &frame);
+        _NSAccessibilityGetFrame(element, &frame);
     if ((value = fromClient(value, NSHeight(frame))) == nil)
         return kAXErrorIllegalArgument;
     _NSAccessibilitySetIgnored = NO;
