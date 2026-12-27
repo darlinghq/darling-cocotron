@@ -42,20 +42,20 @@ NSString *const NSValidationObjectErrorKey = @"NSValidationErrorObject";
 NSString *const NSValidationPredicateErrorKey = @"NSValidationErrorPredicate";
 NSString *const NSValidationValueErrorKey = @"NSValidationErrorValue";
 
-// The text of the validation errors: the descriptions macOS gives each code (observed on macOS 10.14.4
-// and 26.7.3, which agree), with the property placeholder left in the text as there.
+// The text of the validation errors, in our own words like those of Foundation's NSCocoaErrorDescriptions.m. The property
+// placeholder is left in the text, as macOS does.
 static NSString *DarlingValidationDescription(NSInteger code) {
     switch (code) {
     case NSValidationMissingMandatoryPropertyError:
-        return @"%{PROPERTY}@ is a required value.";
+        return @"Nothing is entered for %{PROPERTY}@.";
     case NSValidationRelationshipLacksMinimumCountError:
-        return @"Too few items in %{PROPERTY}@.";
+        return @"%{PROPERTY}@ has fewer items than it needs.";
     case NSValidationRelationshipExceedsMaximumCountError:
-        return @"Too many items in %{PROPERTY}@.";
+        return @"%{PROPERTY}@ has more items than it may have.";
     case NSValidationRelationshipDeniedDeleteError:
-        return @"Items cannot be deleted from %{PROPERTY}@.";
+        return @"This cannot be deleted while %{PROPERTY}@ still has items.";
     case NSValidationMultipleErrorsError:
-        return @"Multiple validation errors occurred.";
+        return @"There is more than one problem with the values.";
     default:
         return nil;
     }
