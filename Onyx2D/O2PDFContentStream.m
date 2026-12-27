@@ -39,10 +39,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - initWithPage: (O2PDFPage *) page {
     O2PDFDictionary *dictionary = [page dictionary];
     O2PDFDictionary *resources;
+    O2PDFObject *inherited;
     O2PDFObject *contents;
     NSMutableArray *streams = [NSMutableArray array];
 
-    if (![dictionary getDictionaryForKey: "Resources" value: &resources])
+    // a page takes Resources from its ancestors (PDF 32000-1 7.7.3.4)
+    if (!O2PDFGetPageObjectForKey(page, "Resources", &inherited) ||
+        ![inherited checkForType: kO2PDFObjectTypeDictionary value: &resources])
         resources = nil;
     if (![dictionary getObjectForKey: "Contents" value: &contents])
         contents = nil;
