@@ -34,6 +34,19 @@
 __attribute__((visibility("hidden")))
 CGRect CALayerContentsRectForGravity(NSString *gravity, CGRect rect, CGSize size);
 
+#ifndef __ppc__ // no IOSurface on ppc (Mac OS X 10.6 API)
+#import <IOSurface/IOSurface.h>
+#import <IOSurface/IOSurfacePriv.h>
+
+// Whether the surface holds something that was not there when its seed was `seed`. A GPU API
+// that keeps a copy of the surface (a Metal texture without DMA-BUF) does not move the seed when
+// it renders: the pixels reach the surface's memory, and the seed changes, at the next lock.
+// Until then IOSurface knows the rendering as pending.
+static inline BOOL CASurfaceChangedSince(IOSurfaceRef surface, uint32_t seed) {
+    return IOSurfaceGetSeed(surface) != seed || _IOSurfaceHasPendingGPUWrite(surface);
+}
+#endif /* __ppc__ */
+
 @interface CALayer (Internal)
 // The layer stands for a window of its own (UIKit's sheets): nothing in it
 // shows outside its bounds, whatever masksToBounds says.
