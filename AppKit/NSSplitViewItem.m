@@ -25,6 +25,7 @@
 #import <AppKit/NSSplitViewItem.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSViewController.h>
+#import "NSStubForwarding-Private.h"
 
 const CGFloat NSSplitViewItemUnspecifiedDimension = -1.0;
 
@@ -666,14 +667,6 @@ static NSInteger othersIn(NSArray *list, id accessory) {
     return self;
 }
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
-{
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
-}
-
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
-}
+NS_STUB_FORWARDING
 
 @end

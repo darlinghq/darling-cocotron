@@ -368,6 +368,9 @@ static NSArray<NSData *> *windowIconImages(X11Display *display) {
     if (isTransient) {
         NSWindow *candidates[3] = {[delegate parentWindow], [NSApp mainWindow], [NSApp keyWindow]};
         for (int i = 0; i < 3 && parent == nil; i++) {
+            // An application may override -keyWindow and -mainWindow and name this window while it is being made.
+            if (candidates[i] == (NSWindow *) delegate)
+                continue;
             X11Window *platform = (X11Window *) [candidates[i] _platformWindow];
             if (![platform isKindOfClass: [X11Window class]] || platform == self || platform->_window == 0)
                 continue;

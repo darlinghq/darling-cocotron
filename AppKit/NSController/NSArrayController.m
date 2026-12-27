@@ -575,8 +575,10 @@ static void collectExpressionKeyPaths(NSExpression *e, NSMutableArray *keyPaths)
     }
 }
 
-- (BOOL) setSelectionIndex: (unsigned) index {
-    return [self setSelectionIndexes: [NSIndexSet indexSetWithIndex: index]];
+- (BOOL) setSelectionIndex: (NSUInteger) index {
+    // An index set cannot hold NSNotFound, which clears the selection.
+    return [self setSelectionIndexes: index < [self _arrangedObjectsCount] ? [NSIndexSet indexSetWithIndex: index]
+                                                                           : [NSIndexSet indexSet]];
 }
 
 - (void) setSelectsInsertedObjects: (BOOL) flag {
@@ -605,19 +607,26 @@ static void collectExpressionKeyPaths(NSExpression *e, NSMutableArray *keyPaths)
     return count;
 }
 
+// The indexes that have an arranged object. A selection never holds others.
+- (NSIndexSet *) _indexesOfExistingObjects: (NSIndexSet *) indexes {
+    NSUInteger last = [indexes lastIndex], count = [self _arrangedObjectsCount];
+
+    if (last == NSNotFound || last < count) {
+        return indexes;
+    }
+
+    NSMutableIndexSet *existing = [[indexes mutableCopy] autorelease];
+    [existing removeIndexesInRange: NSMakeRange(count, last + 1 - count)];
+    return existing;
+}
+
 - (BOOL) setSelectionIndexes: (NSIndexSet *) value {
-    [self _changeSelectionIndexes: value];
+    [self _changeSelectionIndexes: [self _indexesOfExistingObjects: value]];
     return YES;
 }
 
 // Sets the selection and answers whether it changed.
 - (BOOL) _changeSelectionIndexes: (NSIndexSet *) value {
-
-    if (_flags.avoidsEmptySelection && [value count] == 0 &&
-        [self _arrangedObjectsCount]) {
-        value = [NSIndexSet indexSetWithIndex: 0];
-    }
-
     if ([_selectionIndexes isEqualToIndexSet: value]) {
         // The selection isn't going to change
         return NO;
@@ -637,6 +646,7 @@ static void collectExpressionKeyPaths(NSExpression *e, NSMutableArray *keyPaths)
 }
 
 - (BOOL) addSelectionIndexes: (NSIndexSet *) indices {
+    indices = [self _indexesOfExistingObjects: indices];
     if ([_selectionIndexes containsIndexes: indices] == YES) {
         // they already selected so the selection won't change
         return YES;
@@ -820,7 +830,7 @@ static void collectExpressionKeyPaths(NSExpression *e, NSMutableArray *keyPaths)
     }
 }
 
-- (void) insertObject: object atArrangedObjectIndex: (unsigned) index {
+- (void) insertObject: object atArrangedObjectIndex: (NSUInteger) index {
     if (_flags.clearsFilterPredicateOnInsertion) {
         [self setFilterPredicate: nil];
     }
@@ -896,7 +906,7 @@ static void collectExpressionKeyPaths(NSExpression *e, NSMutableArray *keyPaths)
     [self didChangeValueForKey: @"arrangedObjects"];
 }
 
-- (void) removeObjectAtArrangedObjectIndex: (unsigned) index {
+- (void) removeObjectAtArrangedObjectIndex: (NSUInteger) index {
     [self removeObjectsAtArrangedObjectIndexes: [NSIndexSet indexSetWithIndex: index]];
 }
 

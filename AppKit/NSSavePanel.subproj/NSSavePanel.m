@@ -556,7 +556,10 @@ static NSString *extensionForAllowedType(NSString *type) {
         if (![path isAbsolutePath])
             path = [[self _selectedDirectory]
                     stringByAppendingPathComponent:
-                            [name stringByReplacingOccurrencesOfString: @"/" withString: @":"]];
+                            [name stringByReplacingOccurrencesOfString: @"/"
+                                                                withString: @":"
+                                                                   options: NSLiteralSearch
+                                                                     range: NSMakeRange(0, [name length])]];
         NSString *target = [[path stringByDeletingLastPathComponent]
                 stringByAppendingPathComponent:
                         [self _nameWithAllowedExtension: [path lastPathComponent]]];

@@ -126,6 +126,13 @@ APPKIT_EXPORT const NSFontWeight NSFontWeightBold;
 APPKIT_EXPORT const NSFontWeight NSFontWeightMedium;
 APPKIT_EXPORT const NSFontWeight NSFontWeightRegular;
 
+typedef CGFloat NSFontWidth NS_TYPED_EXTENSIBLE_ENUM;
+
+APPKIT_EXPORT const NSFontWidth NSFontWidthCompressed API_AVAILABLE(macos(13.0));
+APPKIT_EXPORT const NSFontWidth NSFontWidthCondensed API_AVAILABLE(macos(13.0));
+APPKIT_EXPORT const NSFontWidth NSFontWidthStandard API_AVAILABLE(macos(13.0));
+APPKIT_EXPORT const NSFontWidth NSFontWidthExpanded API_AVAILABLE(macos(13.0));
+
 typedef NSString *NSFontDescriptorSystemDesign NS_TYPED_ENUM
         NS_SWIFT_NAME(NSFontDescriptor.SystemDesign);
 

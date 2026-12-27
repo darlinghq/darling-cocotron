@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Foundation/NSArray.h>
+#import <Foundation/NSAutoreleasePool.h>
 #import <Foundation/NSData.h>
 #import <Foundation/NSException.h>
 #import <Foundation/NSString.h>
@@ -39,6 +40,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2PDFxrefEntry.h>
 
 #import <stddef.h>
+#import <string.h>
 
 static BOOL O2PDFScannerDumpStream = NO;
 
@@ -356,6 +358,7 @@ BOOL O2PDFScanObject(const char *bytes, unsigned length, O2PDFInteger position,
     O2PDFReal currentReal = 0, wholePart = 0, fractionScale = 1;
     unsigned long long fractionDigits = 0;
     int inlineLocation = 0;
+    unsigned openParentheses = 0; // inside a literal string (PDF 32000-1 7.3.4.2)
     O2PDFByteBuffer *byteBuffer = NULL;
 
     enum {
@@ -488,9 +491,13 @@ BOOL O2PDFScanObject(const char *bytes, unsigned length, O2PDFInteger position,
                 wholePart = currentInt;
                 fractionDigits = 0;
                 fractionScale = 1;
-            } else if (code >= '0' && code <= '9')
-                currentInt = currentInt * 10 + code - '0';
-            else {
+            } else if (code >= '0' && code <= '9') {
+                // a number too large for an integer stays the largest one, it does not wrap
+                if (currentInt > (NSIntegerMax - (code - '0')) / 10)
+                    currentInt = NSIntegerMax;
+                else
+                    currentInt = currentInt * 10 + code - '0';
+            } else {
                 *objectp = [O2PDFObject_Integer
                         pdfObjectWithInteger: currentSign * currentInt];
                 *lastPosition = position;
@@ -517,7 +524,11 @@ BOOL O2PDFScanObject(const char *bytes, unsigned length, O2PDFInteger position,
             break;
 
         case STATE_STRING_NOFREE:
-            if (code == ')') {
+            if (code == '(') {
+                openParentheses++;
+            } else if (code == ')' && openParentheses > 0) {
+                openParentheses--;
+            } else if (code == ')') {
                 *objectp = [O2PDFString
                         pdfObjectWithBytesNoCopyNoFree: (const unsigned char *)
                                                                 bytes +
@@ -526,20 +537,21 @@ BOOL O2PDFScanObject(const char *bytes, unsigned length, O2PDFInteger position,
                                                         inlineLocation];
                 *lastPosition = position + 1;
                 return YES;
-            } else if (code == '\\') {
+            } else if (code == '\\' || code == CR) {
+                // no longer the bytes as they are in the data: copy them
                 int pos;
 
                 byteBuffer = O2PDFByteBufferCreate();
                 for (pos = inlineLocation; pos < position; pos++)
                     O2PDFByteBufferAppend(byteBuffer, bytes[pos]);
 
-                state = STATE_STRING_ESCAPE;
-                break;
+                state = STATE_STRING_FREE;
+                position--;
             }
             break;
 
         case STATE_STRING_FREE:
-            if (code == ')') {
+            if (code == ')' && openParentheses == 0) {
                 *objectp = [O2PDFString pdfObjectWithBytes: byteBuffer->bytes
                                                     length: byteBuffer->length];
                 O2PDFByteBufferFree(byteBuffer);
@@ -548,8 +560,16 @@ BOOL O2PDFScanObject(const char *bytes, unsigned length, O2PDFInteger position,
             } else if (code == '\\') {
                 state = STATE_STRING_ESCAPE;
                 break;
+            } else if (code == CR) { // an end of line reads as LF
+                if (position + 1 < length && bytes[position + 1] == LF)
+                    position++;
+                O2PDFByteBufferAppend(byteBuffer, LF);
             } else {
-                O2PDFByteBufferAppend(byteBuffer, bytes[position]);
+                if (code == '(')
+                    openParentheses++;
+                else if (code == ')')
+                    openParentheses--;
+                O2PDFByteBufferAppend(byteBuffer, code);
             }
             break;
 
@@ -569,26 +589,18 @@ BOOL O2PDFScanObject(const char *bytes, unsigned length, O2PDFInteger position,
             } else if (code == 'f') {
                 O2PDFByteBufferAppend(byteBuffer, '\f');
                 state = STATE_STRING_FREE;
-            } else if (code == '\\') {
-                O2PDFByteBufferAppend(byteBuffer, '\\');
+            } else if (code == CR) { // line continuation; CR LF is one end of line
+                if (position + 1 < length && bytes[position + 1] == LF)
+                    position++;
                 state = STATE_STRING_FREE;
-            } else if (code == '(') {
-                O2PDFByteBufferAppend(byteBuffer, '(');
-                state = STATE_STRING_FREE;
-            } else if (code == ')') {
-                O2PDFByteBufferAppend(byteBuffer, ')');
-                state = STATE_STRING_FREE;
-            } else if (code == CR)
-                state = STATE_STRING_FREE;
-            else if (code == LF)
+            } else if (code == LF)
                 state = STATE_STRING_FREE;
             else if (code >= '0' && code <= '7') {
                 O2PDFByteBufferAppendOctal(byteBuffer, code);
                 state = STATE_STRING_0XX;
-            } else {
-                O2PDFByteBufferFree(byteBuffer);
-                return debugError(bytes, length, position,
-                                  @"Invalid escape sequence code=0x%02X", code);
+            } else { // the backslash is dropped, also before ( ) and itself
+                O2PDFByteBufferAppend(byteBuffer, code);
+                state = STATE_STRING_FREE;
             }
             break;
 
@@ -1223,7 +1235,7 @@ BOOL O2PDFParseIndirectObject(NSData *data, O2PDFInteger position,
 
     if ([identifier identifier] == O2PDFIdentifier_stream) {
         O2PDFDictionary *dictionary;
-        O2PDFInteger streamLength;
+        O2PDFInteger streamLength = 0;
 
         if (![object checkForType: kO2PDFObjectTypeDictionary
                             value: &dictionary])
@@ -1231,29 +1243,50 @@ BOOL O2PDFParseIndirectObject(NSData *data, O2PDFInteger position,
                               @"Expecting dictionary for stream, got %@",
                               object);
 
-        if (![dictionary getIntegerForKey: "Length" value: &streamLength])
-            return debugError(bytes, length, position,
-                              @"stream dictionary does not contain /Length");
+        if (position < length && bytes[position] == CR)
+            position++;
+        if (position < length && bytes[position] == LF)
+            position++;
 
-        if (bytes[position] == CR)
-            position++;
-        if (bytes[position] == LF)
-            position++;
+        O2PDFInteger rest = length - position, end;
+        BOOL sound = [dictionary getIntegerForKey: "Length" value: &streamLength] &&
+                     streamLength >= 0 && streamLength <= rest &&
+                     O2PDFScanIdentifier(bytes, length, position + streamLength, &end, &identifier) &&
+                     ([identifier identifier] == O2PDFIdentifier_endstream ||
+                      ([identifier identifier] == O2PDFIdentifier_endobj &&
+                       memmem(bytes + position, streamLength, "endstream", 9) == NULL));
+        // Only endstream is missing: endobj is read again below.
+        if (sound && [identifier identifier] == O2PDFIdentifier_endobj)
+            end = position + streamLength;
+        if (!sound) {
+            // /Length is missing or wrong. The data then ends before the next endstream,
+            // without the end-of-line marker that precedes it (ISO 32000-1 7.3.8).
+            const char *found = memmem(bytes + position, rest, "endstream", 9);
+            if (found != NULL) {
+                O2PDFInteger stop = found - bytes;
+                end = stop + 9;
+                if (stop > position && bytes[stop - 1] == LF)
+                    stop--;
+                if (stop > position && bytes[stop - 1] == CR)
+                    stop--;
+                streamLength = stop - position;
+                sound = YES;
+            } else {
+                streamLength = MAX(0, MIN(streamLength, rest));
+            }
+        }
 
         object = [[[O2PDFStream alloc] initWithDictionary: dictionary
                                                      xref: xref
-                                                 position: position]
+                                                    range: NSMakeRange(position, streamLength)]
                 autorelease];
 
-        position += streamLength;
-
-        if (!O2PDFScanIdentifier(bytes, length, position, &position,
-                                 &identifier))
-            return debugError(bytes, length, position, @"Expecting identifier");
-        if ([identifier identifier] != O2PDFIdentifier_endstream)
-            return debugError(bytes, length, position,
-                              @"Expecting endstream identifier, got %@",
-                              identifier);
+        // A file cut off inside the stream has nothing more to check.
+        if (!sound) {
+            *objectp = object;
+            return YES;
+        }
+        position = end;
 
         if (!O2PDFScanIdentifier(bytes, length, position, &position,
                                  &identifier))
@@ -1266,6 +1299,133 @@ BOOL O2PDFParseIndirectObject(NSData *data, O2PDFInteger position,
 
     *objectp = object;
     return YES;
+}
+
+static BOOL isWhiteSpace(char c) {
+    return c == ' ' || c == CR || c == LF || c == FF || c == '\t' || c == '\0';
+}
+
+static BOOL isDelimiter(char c) {
+    return c == '(' || c == ')' || c == '<' || c == '>' || c == '[' || c == ']' ||
+           c == '{' || c == '}' || c == '/' || c == '%';
+}
+
+// Whether an EI operator is at position i.
+static BOOL isEndImage(const char *bytes, unsigned length, O2PDFInteger i) {
+    return i + 1 < length && bytes[i] == 'E' && bytes[i + 1] == 'I' &&
+           (i + 2 == length || isWhiteSpace(bytes[i + 2]) || isDelimiter(bytes[i + 2]));
+}
+
+// The value of an inline image entry. The stack holds the keys and values written since BI.
+static O2PDFObject *inlineImageValue(NSArray *stack, const char *shortKey,
+                                     const char *key)
+{
+    for (NSUInteger i = [stack count]; i >= 2; i -= 2) {
+        const char *name;
+
+        if ([[stack objectAtIndex: i - 2] checkForType: kO2PDFObjectTypeName
+                                                 value: &name] &&
+            (strcmp(name, shortKey) == 0 || strcmp(name, key) == 0))
+            return [stack objectAtIndex: i - 1];
+    }
+    return nil;
+}
+
+// 0 for a colour space that the image dictionary does not tell the size of.
+static O2PDFInteger inlineImageComponents(O2PDFObject *colorSpace) {
+    O2PDFArray *array;
+    const char *name;
+
+    if ([colorSpace checkForType: kO2PDFObjectTypeArray value: &array])
+        return ([array getNameAtIndex: 0 value: &name] &&
+                (strcmp(name, "I") == 0 || strcmp(name, "Indexed") == 0))
+                       ? 1
+                       : 0;
+    if (![colorSpace checkForType: kO2PDFObjectTypeName value: &name])
+        return 0;
+    if (strcmp(name, "G") == 0 || strcmp(name, "DeviceGray") == 0 ||
+        strcmp(name, "I") == 0 || strcmp(name, "Indexed") == 0)
+        return 1;
+    if (strcmp(name, "RGB") == 0 || strcmp(name, "DeviceRGB") == 0)
+        return 3;
+    if (strcmp(name, "CMYK") == 0 || strcmp(name, "DeviceCMYK") == 0)
+        return 4;
+    return 0;
+}
+
+// The length of the inline image data as its dictionary tells it, or -1 when it does not
+// or when that many bytes are not there.
+static O2PDFInteger inlineImageLength(NSArray *stack, O2PDFInteger available) {
+    O2PDFInteger length, width, height, bits, components;
+    O2PDFBoolean mask = NO;
+
+    if ([inlineImageValue(stack, "L", "Length")
+                checkForType: kO2PDFObjectTypeInteger
+                       value: &length])
+        return (length >= 0 && length <= available) ? length : -1;
+
+    if (inlineImageValue(stack, "F", "Filter") != nil)
+        return -1;
+    [inlineImageValue(stack, "IM", "ImageMask")
+            checkForType: kO2PDFObjectTypeBoolean
+                   value: &mask];
+    if (mask)
+        bits = components = 1;
+    else {
+        components = inlineImageComponents(
+                inlineImageValue(stack, "CS", "ColorSpace"));
+        if (![inlineImageValue(stack, "BPC", "BitsPerComponent")
+                    checkForType: kO2PDFObjectTypeInteger
+                           value: &bits])
+            return -1;
+    }
+    if (![inlineImageValue(stack, "W", "Width")
+                checkForType: kO2PDFObjectTypeInteger
+                       value: &width] ||
+        ![inlineImageValue(stack, "H", "Height")
+                checkForType: kO2PDFObjectTypeInteger
+                       value: &height])
+        return -1;
+    // the bounds keep the products from overflowing, also where O2PDFInteger has 32 bits
+    if (components == 0 || bits < 1 || bits > 16 || width < 1 ||
+        width > (long long) available * 8 || height < 1)
+        return -1;
+
+    long long bytesPerRow = ((long long) width * components * bits + 7) / 8;
+
+    return (height <= available / bytesPerRow) ? (O2PDFInteger) (height * bytesPerRow) : -1;
+}
+
+// Finds the EI that ends inline image data (PDF 32000-1 8.9.7). afterID is the position
+// that follows ID, dataLength what inlineImageLength() gave.
+static BOOL findInlineImageEnd(const char *bytes, unsigned length,
+                               O2PDFInteger afterID, O2PDFInteger dataLength,
+                               O2PDFInteger *end)
+{
+    // one white-space character separates ID from the data
+    O2PDFInteger start = afterID;
+    if (start < length && isWhiteSpace(bytes[start]))
+        start++;
+
+    if (dataLength >= 0) {
+        O2PDFInteger i = start + dataLength;
+
+        while (i < length && isWhiteSpace(bytes[i]))
+            i++;
+        if (isEndImage(bytes, length, i)) {
+            *end = i;
+            return YES;
+        }
+    }
+
+    // Search for an EI after white space or the > that ends ASCII filtered data, then for any.
+    for (int bare = 0; bare < 2; bare++)
+        for (O2PDFInteger i = start; i < length; i++)
+            if (isEndImage(bytes, length, i) && (bare || bytes[i - 1] == '>' || isWhiteSpace(bytes[i - 1]))) {
+                *end = i;
+                return YES;
+            }
+    return NO;
 }
 
 @implementation O2PDFScanner
@@ -1402,22 +1562,8 @@ BOOL O2PDFScannerPopStream(O2PDFScanner *self, O2PDFStream **value) {
     return [lastObject checkForType: kO2PDFObjectTypeStream value: value];
 }
 
-NSData *O2PDFScannerCreateDataWithLength(O2PDFScanner *self, size_t length) {
-    NSArray *streams = [self->_stream streams];
-    O2PDFObject *object = [streams objectAtIndex: self->_currentStream];
-    O2PDFStream *stream;
-
-    if (![object checkForType: kO2PDFObjectTypeStream value: &stream])
-        return nil;
-
-    NSData *data = [stream data];
-
-    NSData *result =
-            [data subdataWithRange: NSMakeRange(self->_position, length)];
-
-    self->_position += length;
-
-    return result;
+NSData *O2PDFScannerInlineImageData(O2PDFScanner *self) {
+    return [self->_streamData subdataWithRange: self->_imageRange];
 }
 
 - (BOOL) scanStream: (O2PDFStream *) stream {
@@ -1434,21 +1580,47 @@ NSData *O2PDFScannerCreateDataWithLength(O2PDFScanner *self, size_t length) {
                                      encoding: NSISOLatin1StringEncoding]
                       autorelease]);
 
+    // One pool for each operator and its operands, or a long page keeps them all.
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    BOOL result = YES;
+
     while (_position < length) {
         O2PDFObject *object;
 
         if (!O2PDFParseObject(bytes, length, _position, &_position, &object,
-                              xref))
-            return NO;
+                              xref)) {
+            result = NO;
+            break;
+        }
 
         if (object == NULL)
-            return YES;
+            break;
 
         if ([object objectTypeNoParsing] != O2PDFObjectType_identifier)
             [_stack addObject: object];
         else {
-            O2PDFOperatorCallback callback = [_operatorTable
-                    callbackForName: [(O2PDFObject_identifier *) object name]];
+            const char *name = [(O2PDFObject_identifier *) object name];
+            BOOL beginsImageData = strcmp(name, "ID") == 0;
+            O2PDFInteger operatorEnd = _position;
+            // read before the callback takes the operands
+            O2PDFInteger dataLength =
+                    beginsImageData ? inlineImageLength(_stack, length - operatorEnd) : -1;
+            O2PDFOperatorCallback callback =
+                    [_operatorTable callbackForName: name];
+            // Image data is not tokens: find where it ends before the callback asks for it.
+            O2PDFInteger imageEnd = 0;
+            BOOL imageEnds = beginsImageData &&
+                    findInlineImageEnd(bytes, length, operatorEnd, dataLength, &imageEnd);
+
+            _streamData = data;
+            _imageRange = NSMakeRange(0, 0);
+            if (imageEnds) {
+                // one white-space character separates ID from the data
+                O2PDFInteger start = operatorEnd;
+                if (start < imageEnd && isWhiteSpace(bytes[start]))
+                    start++;
+                _imageRange = NSMakeRange(start, imageEnd - start);
+            }
 
             // Only operators with a registered callback invoke anything (the
             // CGPDFScannerScan documentation); one without is passed over, and
@@ -1459,10 +1631,20 @@ NSData *O2PDFScannerCreateDataWithLength(O2PDFScanner *self, size_t length) {
             // (PDF 32000-1 7.8.2), so whatever its callback left unpopped does
             // not carry over to the next operator.
             [_stack removeAllObjects];
+            if (beginsImageData) {
+                if (!imageEnds) {
+                    result = NO;
+                    break;
+                }
+                _position = imageEnd;
+            }
+            [pool drain];
+            pool = [[NSAutoreleasePool alloc] init];
         }
     }
 
-    return YES;
+    [pool drain];
+    return result;
 }
 
 - (BOOL) scan {

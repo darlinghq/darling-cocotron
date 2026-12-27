@@ -78,6 +78,10 @@
     CFRunLoopObserverRef _displayObserver;
 }
 
+// Whether a menu bar window of this process lies along the top of the screen while the application is active, so that
+// the visible frame of the screen starts below it.
++ (BOOL) menuBarCoversScreen;
+
 - (instancetype) initWithDelegate: (id<NSMenuBarControllerDelegate>) delegate;
 
 - (void) setMainMenu: (NSMenu *) menu;

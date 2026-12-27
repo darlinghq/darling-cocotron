@@ -19,6 +19,7 @@
 
 #import <AppKit/NSLayoutAnchor.h>
 #import <AppKit/NSLayoutConstraint.h>
+#import "NSLayoutConstraintInternal.h"
 
 @implementation NSLayoutAnchor
 
@@ -42,6 +43,14 @@
     return [NSString stringWithFormat: @"<%@ %p %@>", [self class], self, [self name]];
 }
 
+- (NSLayoutAnchor *) _distanceStart {
+    return nil;
+}
+
+- (NSLayoutAnchor *) _distanceEnd {
+    return nil;
+}
+
 - (NSLayoutConstraint *) _constraintWithRelation: (NSLayoutRelation) relation
                                           anchor: (NSLayoutAnchor *) anchor
                                       multiplier: (CGFloat) multiplier
@@ -50,6 +59,12 @@
     if (anchor == nil) {
         [NSException raise: NSInvalidArgumentException format: @"%@: nil anchor", NSStringFromSelector(_cmd)];
     }
+    if ([self _distanceStart] != nil || [anchor _distanceStart] != nil)
+        return [[[NSLayoutConstraint alloc] _initWithAnchor: self
+                                                  relatedBy: relation
+                                                   toAnchor: anchor
+                                                 multiplier: multiplier
+                                                   constant: c] autorelease];
     return [NSLayoutConstraint constraintWithItem: _item
                                         attribute: _attribute
                                         relatedBy: relation
@@ -90,7 +105,7 @@
 static const CGFloat systemSpacing = 8;
 
 /* The distance between two anchors of one axis, as a dimension: constraining it
- * to a constant relates the other anchor to this one. */
+ * to a constant relates the other anchor to this one. It has no item or attribute of its own. */
 @interface _NSLayoutOffsetDimension : NSLayoutDimension {
     NSLayoutAnchor *_from, *_to;
 }
@@ -100,7 +115,9 @@ static const CGFloat systemSpacing = 8;
 @implementation _NSLayoutOffsetDimension
 
 - (instancetype) initFromAnchor: (NSLayoutAnchor *) from toAnchor: (NSLayoutAnchor *) to {
-    if ((self = [super initWithItem: [from item] attribute: [from attribute]])) {
+    if (to == nil)
+        [NSException raise: NSInternalInconsistencyException format: @"%@: a distance needs two anchors", from];
+    if ((self = [super initWithItem: nil attribute: NSLayoutAttributeNotAnAttribute])) {
         _from = [from retain];
         _to = [to retain];
     }
@@ -123,14 +140,16 @@ static const CGFloat systemSpacing = 8;
                                          constant: c];
 }
 
-/* Relating a distance to another anchor needs more than the two items of one constraint. */
-- (NSLayoutConstraint *) _constraintWithRelation: (NSLayoutRelation) relation
-                                          anchor: (NSLayoutAnchor *) anchor
-                                      multiplier: (CGFloat) multiplier
-                                        constant: (CGFloat) c
-{
-    [NSException raise: NSInvalidArgumentException format: @"%@: offset dimensions take constants only", self];
-    return nil;
+- (NSLayoutAnchor *) _distanceStart {
+    return _from;
+}
+
+- (NSLayoutAnchor *) _distanceEnd {
+    return _to;
+}
+
+- (NSString *) name {
+    return [NSString stringWithFormat: @"%@ - %@", [_to name], [_from name]];
 }
 
 @end

@@ -110,6 +110,38 @@ static void checkIvar(NSString *className, const char *ivarName)
 #endif
 }
 
+// Classes with API of their own or a superclass that applications use: a method that the class has keeps its signature,
+// and an unknown one returns an object. The instance is not initialized, because some classes need arguments for that.
+static void checkInheritedSignature(NSString *className)
+{
+    Class cls = NSClassFromString(className);
+    expect(cls != Nil, [className stringByAppendingString:@" exists"]);
+    id object = class_createInstance(cls, 0);
+    const char *expected = [[NSObject instanceMethodSignatureForSelector:@selector(isEqual:)] methodReturnType];
+    expect(strcmp([[object methodSignatureForSelector:@selector(isEqual:)] methodReturnType], expected) == 0,
+           [className stringByAppendingString:@" keeps the signature of an inherited method"]);
+    NSMethodSignature *unknown = [object methodSignatureForSelector:NSSelectorFromString(@"darlingOne:")];
+    expect([unknown numberOfArguments] == 3 && strcmp([unknown methodReturnType], "@") == 0,
+           [className stringByAppendingString:@" describes an unknown method"]);
+    object_dispose(object);
+}
+
+static NSString *const inheritingClasses[] = {
+    @"_NSRuleEditorViewSliceHolder", @"NSAccessibilityCustomChooser", @"NSAccessibilityCustomChooserItemResult",
+    @"NSAccessibilityRemoteUIElement", @"NSAlignmentFeedbackFilter", @"NSButtonGroupTouchBarItem",
+    @"NSCandidateListTouchBarItem", @"NSCarbonMenuImpl", @"NSCatalogColor", @"NSClickGestureRecognizer",
+    @"NSCollectionViewGridLayout", @"NSColorPickerTouchBarItem", @"NSColorScaleSliderCell", @"NSCustomTouchBarItem",
+    @"NSGroupTouchBarItem", @"NSIBHelpConnector", @"NSMagnificationGestureRecognizer", @"NSMovieView",
+    @"NSOpenGLLayer", @"NSPageController", @"NSPopoverTouchBarItem", @"NSPredicateEditor",
+    @"NSPressGestureRecognizer", @"NSPulseGestureRecognizer", @"NSRotationGestureRecognizer",
+    @"NSRuleEditorViewSliceRow", @"NSScrubber", @"NSScrubberArrangedView", @"NSScrubberFlowLayout",
+    @"NSScrubberItemView", @"NSScrubberLayout", @"NSScrubberProportionalLayout", @"NSScrubberSelectionStyle",
+    @"NSScrubberTextItemView", @"NSSharingServicePickerTouchBarItem", @"NSSliderAccessory",
+    @"NSSliderAccessoryBehavior", @"NSSliderTouchBarItem", @"NSSpaceTouchBarItem", @"NSSpeechSynthesizer",
+    @"NSSplitViewController", @"NSSplitViewItem", @"NSStoryboardControllerPlaceholder", @"NSTokenAttachment",
+    @"NSTouchBar", @"NSTouchBarItem", @"NSTouchBarItemContainerView", @"NSTouchBarView", @"NSTouchDevice",
+};
+
 int main(void)
 {
     @autoreleasepool
@@ -140,6 +172,8 @@ int main(void)
         id tokenCell = [[[NSClassFromString(@"NSTokenAttachmentCell") alloc] init] autorelease];
         expect([[tokenCell methodSignatureForSelector:@selector(cellSize)] methodReturnLength] == sizeof(NSSize),
                @"NSTokenAttachmentCell cellSize returns a size");
+        for (size_t i = 0; i < sizeof(inheritingClasses) / sizeof(inheritingClasses[0]); i++)
+            checkInheritedSignature(inheritingClasses[i]);
         checkIvar(@"NSPreferences", "_currentModule");
         checkIvar(@"NSPreferences", "_preferencesPanel");
         checkIvar(@"NSPreferencesModule", "_preferencesView");
