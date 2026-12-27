@@ -835,6 +835,24 @@ static void unuseSurfaceContents(id contents) {
     NS_EXTRA(CALayer, self)->_magnificationFilter = value;
 }
 
+static char CALayerUndefinedValuesKey;
+
+// The values of the keys a layer has no property for and of the dynamic properties of its class
+NSMutableDictionary *_CALayerValues(CALayer *self, BOOL create) {
+    NSMutableDictionary *values = objc_getAssociatedObject(self, &CALayerUndefinedValuesKey);
+
+    if (values == nil && create) {
+        @synchronized(self) {
+            values = objc_getAssociatedObject(self, &CALayerUndefinedValuesKey);
+            if (values == nil) {
+                values = [NSMutableDictionary dictionary];
+                objc_setAssociatedObject(self, &CALayerUndefinedValuesKey, values, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+        }
+    }
+    return values;
+}
+
 // Shared by -init and -initWithLayer:. The latter must not call -init, or a
 // subclass's override of -init would run again on the copy.
 - (void) _setDefaults {
@@ -997,7 +1015,12 @@ static char CALayerModelLayerKey;
     if (NS_EXTRA(CALayer, self)->_context == nil && ![self _hasAnyAnimations])
         return nil;
 
-    CALayer *copy = [[[[self class] alloc] initWithLayer: self] autorelease];
+    // It has these values before -initWithLayer: of a subclass runs, unlike other copies.
+    CALayer *copy = [[self class] alloc];
+    NSDictionary *values = _CALayerValues(self, NO);
+    if (values != nil)
+        [_CALayerValues(copy, YES) setDictionary: values];
+    copy = [[copy initWithLayer: self] autorelease];
     if (copy == nil)
         return nil;
     [copy setAnchorPoint: [self anchorPoint]];
@@ -2520,22 +2543,15 @@ static inline void updateHasAnimationsLocked(CALayer *self) {
 // Extensions"). Observed on macOS 26.7.3: setting nil removes the value, +defaultValueForKey: is
 // not consulted for such keys, and neither -initWithLayer: nor archiving carries them over.
 // Test: tests/quartzcore-kvc-arbitrary-keys.m.
-static char CALayerUndefinedValuesKey;
-
 - (void) setValue: (id) value forUndefinedKey: (NSString *) key {
-    NSMutableDictionary *values = objc_getAssociatedObject(self, &CALayerUndefinedValuesKey);
-    if (values == nil) {
-        values = [NSMutableDictionary dictionary];
-        objc_setAssociatedObject(self, &CALayerUndefinedValuesKey, values, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
     if (value != nil)
-        [values setObject: value forKey: key];
+        [_CALayerValues(self, YES) setObject: value forKey: key];
     else
-        [values removeObjectForKey: key];
+        [_CALayerValues(self, NO) removeObjectForKey: key];
 }
 
 - (id) valueForUndefinedKey: (NSString *) key {
-    return [objc_getAssociatedObject(self, &CALayerUndefinedValuesKey) objectForKey: key];
+    return [_CALayerValues(self, NO) objectForKey: key];
 }
 
 - valueForKey: (NSString *) key {

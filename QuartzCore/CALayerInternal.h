@@ -134,3 +134,5 @@ BOOL CALayerTransformComponent(NSString *component, CATransform3D *transform, CG
                          rootFrame: (CGRect *) rootFrame
                             atTime: (CFTimeInterval) time;
 @end
+
+NSMutableDictionary *_CALayerValues(CALayer *self, BOOL create);
