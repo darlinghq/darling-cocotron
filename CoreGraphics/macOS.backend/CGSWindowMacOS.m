@@ -275,4 +275,191 @@ static int windowEvent(const dh_event *event, void *context) {
                 format: @"macOS.backend: presentRect: is not supported, present through presentBackingBytes:"];
 }
 
+#pragma mark - Present
+
+- (BOOL) presentBackingBytes: (const void *) bytes
+                       width: (size_t) width
+                      height: (size_t) height
+                 bytesPerRow: (size_t) rowBytes
+                      damage: (CGRect) damage
+                      opaque: (BOOL) opaque
+                       owner: (id) owner {
+    if (_hwin == NULL || _invalidated || width > UINT32_MAX || height > UINT32_MAX || rowBytes > UINT32_MAX)
+        return NO;
+    cgs_present_request request;
+    memset(&request, 0, sizeof request);
+    request.backing = (cgs_backing){bytes, owner, (uint32_t) width, (uint32_t) height, (uint32_t) rowBytes,
+                                    _presentScalePct, 0};
+    request.damage = (cgs_rect){damage.origin.x, damage.origin.y, damage.size.width, damage.size.height};
+    cgs_present_outcome outcome;
+    cgs_hwin_present(_hwin, &request, &outcome);
+    return [self finishPresent: &outcome];
+}
+
+- (BOOL) finishPresent: (const cgs_present_outcome *) outcome {
+    CGSConnectionMacOS *connection = [self macConnection];
+    if (outcome->gone_silently)
+        return NO;
+    if (outcome->precheck != CGS_PRECHECK_OK) {
+        NSLog(@"macOS.backend: window %u: a backing that cannot be presented was refused (%d)", _windowId,
+              (int) outcome->precheck);
+        return NO;
+    }
+    if (outcome->called && outcome->cls != CGS_STATUS_TIMEOUT)
+        [connection noteStatus: outcome->status call: "dh_present"];
+    if (outcome->cancel_timer)
+        [self cancelRetryTimerOnMain];
+    switch (outcome->cls) {
+    case CGS_STATUS_TIMEOUT:
+        if (outcome->retry_ms > 0) {
+            [self performSelectorOnMainThread: @selector(armRetryTimer:)
+                                   withObject: [NSNumber numberWithInt: outcome->retry_ms]
+                                waitUntilDone: NO
+                                        modes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+        } else if (outcome->retry_ms == CGS_RETRY_EXHAUSTED) {
+            NSLog(@"macOS.backend: window %u is not being presented (provider holds the region lock)", _windowId);
+            // The ping finds a provider that is gone, and dispatches whatever its queues hold.
+            [connection performSelectorOnMainThread: @selector(pingProvider)
+                                         withObject: nil
+                                      waitUntilDone: NO
+                                              modes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+        }
+        return NO;
+    case CGS_STATUS_HANDLE:
+        [self performSelectorOnMainThread: @selector(hostWindowGone)
+                               withObject: nil
+                            waitUntilDone: NO
+                                    modes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+        return NO;
+    default:
+        return outcome->ok;
+    }
+}
+
+- (void) discardPresentedBacking {
+    if (_hwin != NULL)
+        cgs_hwin_discard(_hwin);
+}
+
+- (void) setPresentedBackingScale: (uint32_t) scale120 integerScale: (int32_t) integerScale logicalSize: (CGSize) logicalSize {
+    uint32_t scale = cgs_scale_pct_from_120(scale120);
+    if (cgs_scale_pct_valid(scale))
+        _presentScalePct = scale;
+    _presentedLogicalSize = logicalSize;
+}
+
+#pragma mark - The retry timer
+
+- (void) armRetryTimer: (NSNumber *) milliseconds {
+    if (_retryTimer != NULL || _invalidated)
+        return;
+    CFRunLoopTimerContext context = {0, self, NULL, NULL, NULL};
+    _retryTimer = CFRunLoopTimerCreate(NULL, CFAbsoluteTimeGetCurrent() + [milliseconds intValue] / 1000.0, 0, 0, 0,
+                                       retryTimerFired, &context);
+    CFRunLoopAddTimer(CFRunLoopGetMain(), _retryTimer, kCFRunLoopCommonModes);
+}
+
+- (void) cancelRetryTimer {
+    if (_retryTimer == NULL)
+        return;
+    CFRunLoopTimerInvalidate(_retryTimer);
+    CFRelease(_retryTimer);
+    _retryTimer = NULL;
+}
+
+- (void) cancelRetryTimerOnMain {
+    if ([NSThread isMainThread])
+        [self cancelRetryTimer];
+    else
+        [self performSelectorOnMainThread: @selector(cancelRetryTimer)
+                               withObject: nil
+                            waitUntilDone: NO
+                                    modes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+}
+
+- (void) retryFired {
+    [self cancelRetryTimer];
+    if (_hwin == NULL || _invalidated)
+        return;
+    cgs_hwin_retry_fired(_hwin);
+    cgs_present_outcome outcome;
+    cgs_hwin_present_again(_hwin, &outcome);
+    [self finishPresent: &outcome];
+}
+
+#pragma mark - Events from the host
+
+- (void) drainEvents {
+    if (_hwin == NULL || _invalidated)
+        return;
+    [self retain];
+    int32_t status = cgs_host_drain(_hwin->host, _hwin->handle, windowEvent, self);
+    if (status == DH_E_HANDLE)
+        [self hostWindowGone];
+    else if (status != DH_E_TIMEOUT)
+        [[self macConnection] noteStatus: status call: "dh_next_event"];
+    [self release];
+}
+
+- (void) hostEvent: (const dh_event *) event {
+    cgs_action action;
+    cgs_event_decode(&_ev, event, &action);
+    switch (action.kind) {
+    case CGS_ACTION_MOUSE:
+        [[self macConnection] postMouseAction: &action forWindow: self];
+        break;
+    case CGS_ACTION_CLOSE: {
+        CGSToplevelEvent close = {.kind = kCGSToplevelEventCloseRequested, .rect = CGRectNull};
+        [self postToplevelEvent: &close];
+        break;
+    }
+    case CGS_ACTION_FOCUS: {
+        CGSToplevelEvent focus = {.kind = action.focused ? kCGSToplevelEventFocusGained : kCGSToplevelEventFocusLost,
+                                  .rect = CGRectNull};
+        [self postToplevelEvent: &focus];
+        break;
+    }
+    case CGS_ACTION_SCALE: {
+        if (action.clamped)
+            NSLog(@"macOS.backend: window %u: the host's new size is above the window's maximum", _windowId);
+        _scalePct = action.scale_pct;
+        CGSToplevelEvent scale = {.kind = kCGSToplevelEventBackingScaleChanged, .rect = CGRectNull,
+                                  .oldScale = action.old_scale_pct / 100.0};
+        [self postToplevelEvent: &scale];
+        break;
+    }
+    case CGS_ACTION_LOG:
+        if (cgs_event_first_of_type(&sLoggedWindowEventTypes, action.log_type))
+            NSLog(@"macOS.backend: the host's event type %u of a window is ignored", action.log_type);
+        break;
+    default:
+        break;
+    }
+}
+
+// The provider no longer has the window: the UI layer is asked to close it, once.
+- (void) hostWindowGone {
+    if (_lostClosePosted)
+        return;
+    _lostClosePosted = YES;
+    [self releaseHeldButtons];
+    CGSToplevelEvent close = {.kind = kCGSToplevelEventCloseRequested, .rect = CGRectNull};
+    [self postToplevelEvent: &close];
+}
+
+// A tracking loop that waits for the mouse up ends with a synthesised one.
+- (void) releaseHeldButtons {
+    cgs_action ups[32];
+    unsigned count = cgs_event_release_held(&_ev, ups, 32);
+    for (unsigned i = 0; i < count; i++)
+        [[self macConnection] postMouseAction: &ups[i] forWindow: self];
+}
+
+- (void) connectionLost {
+    [self cancelRetryTimer];
+    [[self macConnection] removeDoorbell: _doorbell];
+    _doorbell = NULL;
+    [self hostWindowGone];
+}
+
 @end
