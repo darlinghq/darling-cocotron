@@ -345,6 +345,20 @@ static void lineBreaks(void) {
 	}
 }
 
+// A label's intrinsic width and its width after sizeToFit are whole pixels, rounded up.
+static void labelSizes(void) {
+	NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(0, 0, 300, 100) styleMask: NSWindowStyleMaskTitled
+	        backing: NSBackingStoreBuffered defer: YES];
+	NSTextField *label = [NSTextField labelWithString: @"a longer text here"];
+	[label setFont: fontAt(13)];
+	[[window contentView] addSubview: label];
+	CGFloat scale = [window backingScaleFactor], cell = [[label cell] cellSize].width;
+	NEAR("intrinsic width of a label is whole pixels", [label intrinsicContentSize].width * scale,
+	     ceil([label intrinsicContentSize].width * scale), 0.001);
+	[label sizeToFit];
+	NEAR("width of a label after sizeToFit", [label frame].size.width, ceil(cell * scale) / scale, 0.001);
+}
+
 int main(int argc, char **argv) {
 	@autoreleasepool {
 		if (argc < 2) { printf("usage: appkit-screen-font-metrics DejaVuSans.ttf\n"); return 2; }
@@ -355,6 +369,7 @@ int main(int argc, char **argv) {
 		stringAndLayoutWidths();
 		kerning();
 		lineBreaks();
+		labelSizes();
 		printf(failures ? "FAILED %d\n" : "ALL PASSED\n", failures);
 	}
 	return failures != 0;
