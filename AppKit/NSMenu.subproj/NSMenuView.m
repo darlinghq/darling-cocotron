@@ -353,6 +353,9 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
     // Get the menu management ball rolling
     NSPoint point = [event locationInWindow];
     NSPoint firstPoint = point;
+    // An item highlighted before the pointer moved, by the caller or with the keyboard, stays so.
+    NSPoint firstScreenPoint = [[event window] convertBaseToScreen: point];
+    BOOL pointerMoved = NO;
     NSTimeInterval firstTimestamp = [event timestamp];
 
     // Cascading menus we manage will be pushed and popped on the viewStack
@@ -398,6 +401,8 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
                 _screenForPoint: [[event window] convertBaseToScreen: point]];
 
         point = [[event window] convertBaseToScreen: point];
+        if (!NSEqualPoints(point, firstScreenPoint))
+            pointerMoved = YES;
 
         // We've not pushed any views yet so the screen is where our window is
         if (count == 1) {
@@ -500,7 +505,7 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
                     
                     // We've wandered off the menu so don't show anything
                     // selected if it's the deepest visible view
-                    if (checkView == [viewStack lastObject]) {
+                    if (checkView == [viewStack lastObject] && pointerMoved) {
                         MENUDEBUG(@"clearing selection in view: %@", checkView);
                         // The mouse is outside of the top menu - be sure no
                         // item is selected anymore
@@ -510,7 +515,7 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
             }
 
             // Looks like we've popped everything so nothing can be selected
-            if (count < 0) {
+            if (count < 0 && pointerMoved) {
                 MENUDEBUG(@"clearing all selection");
                 [[viewStack lastObject] setSelectedItemIndex: NSNotFound];
             }

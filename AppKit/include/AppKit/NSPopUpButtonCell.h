@@ -46,6 +46,7 @@ typedef NS_ENUM(NSUInteger, NSPopUpArrowPosition) {
         BOOL _altersStateOfSelectedItem;
         BOOL _matchMenuItemImageSizeToPopUp;
         id _delegate;
+        BOOL _attached;
     NS_EXTRA_IVARS_END(NSPopUpButtonCell)
 }
 
@@ -102,5 +103,9 @@ typedef NS_ENUM(NSUInteger, NSPopUpArrowPosition) {
 - (NSArray *) itemTitles;
 
 - (void) synchronizeTitleAndSelectedItem;
+
+- (void) attachPopUpWithFrame: (NSRect) cellFrame inView: (NSView *) controlView;
+- (void) performClickWithFrame: (NSRect) cellFrame inView: (NSView *) controlView;
+- (void) dismissPopUp;
 
 @end
