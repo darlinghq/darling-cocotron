@@ -30,6 +30,13 @@ NSString *const NSTextInputReplacementRangeAttributeName = @"NSTextInputReplacem
 // let the user undo as one insertion. The string was read from the exported constant on macOS 26.7.3 and 10.14.4 (black-box observation).
 NSString *const NSTextInsertionUndoableAttributeName = @"NSTextInsertionUndoable";
 
+// Private, Mail links it. Nothing keeps a history of input contexts here.
+@interface NSInputContextHistory : NSObject
+@end
+
+@implementation NSInputContextHistory
+@end
+
 @implementation NSTextInputContext
 
 + (NSTextInputContext *) currentInputContext {

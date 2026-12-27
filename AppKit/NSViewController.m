@@ -1,4 +1,7 @@
 #import <objc/message.h>
+#import <AppKit/NSAnimationContext.h>
+#import <AppKit/NSLayoutAnchor.h>
+#import <AppKit/NSLayoutConstraint.h>
 #import <AppKit/NSNib.h>
 #import <AppKit/NSNibLoading.h>
 #import <AppKit/NSRaise.h>
@@ -8,6 +11,7 @@
 #import <AppKit/NSViewController-Private.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSWindow.h>
+#import <AppKit/NSWindow-Private.h>
 
 // How many views have a controller. While it is zero the appearance
 // bookkeeping has nothing to look for and skips walking view hierarchies.
@@ -85,6 +89,7 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
 - (void) dealloc {
     unlinkView(self, _view);
     if (NS_EXTRA_ALLOCATED(NSViewController, self)) {
+        [self _removePreferredSizeConstraints];
         [NS_EXTRA(NSViewController, self)->_externalObjectsTableForViewLoading release];
         [NS_EXTRA(NSViewController, self)->_identifier release];
         for (NSViewController *child in NS_EXTRA(NSViewController, self)->_childViewControllers)
@@ -106,6 +111,39 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
 
 - (void) setPreferredContentSize: (NSSize) size {
     NS_EXTRA(NSViewController, self)->_preferredContentSize = size;
+    [self _updatePreferredSizeConstraints];
+}
+
+- (void) _removePreferredSizeConstraints {
+    [NSLayoutConstraint deactivateConstraints: NS_EXTRA(NSViewController, self)->_preferredSizeConstraints];
+    [NS_EXTRA(NSViewController, self)->_preferredSizeConstraints release];
+    NS_EXTRA(NSViewController, self)->_preferredSizeConstraints = nil;
+}
+
+// Observed on macOS 26.7.3 (tier 2, black-box probe of the public API): in a window, the view gets a width and a height constraint just
+// above the priority with which a window keeps its size, so the window fits itself to them and content that needs more
+// room still gets it. A size without a width or a height changes nothing: the last full one stays in force.
+// Test: tests/appkit-view-controller-preferred-size.m
+- (void) _updatePreferredSizeConstraints {
+    // Without a window the size is not asked for: while a nib is loaded, a subclass may not be ready to answer.
+    if ([_view window] == nil)
+        return;
+    NSSize size = [self preferredContentSize];
+    if (size.width <= 0 || size.height <= 0)
+        return;
+    NSArray *constraints = NS_EXTRA(NSViewController, self)->_preferredSizeConstraints;
+    if (constraints != nil) {
+        [[constraints objectAtIndex: 0] setConstant: size.width];
+        [[constraints objectAtIndex: 1] setConstant: size.height];
+        [NSLayoutConstraint activateConstraints: constraints]; // the program may have removed them
+        return;
+    }
+    constraints = [NSArray arrayWithObjects: [[_view widthAnchor] constraintEqualToConstant: size.width],
+                                             [[_view heightAnchor] constraintEqualToConstant: size.height], nil];
+    for (NSLayoutConstraint *constraint in constraints)
+        [constraint setPriority: NSLayoutPriorityWindowSizeStayPut + 1];
+    [NSLayoutConstraint activateConstraints: constraints];
+    NS_EXTRA(NSViewController, self)->_preferredSizeConstraints = [constraints retain];
 }
 
 - (NSString *) nibName {
@@ -189,6 +227,8 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
 - (void) setView: (NSView *) value {
     value = [value retain];
     unlinkView(self, _view);
+    if (value != _view)
+        [self _removePreferredSizeConstraints];
     [_view release];
     _view = value;
     if (_view != nil) {
@@ -204,6 +244,7 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
             [_view setNextResponder: self];
         }
     }
+    [self _updatePreferredSizeConstraints];
 }
 
 - (NSArray *) childViewControllers {
@@ -281,6 +322,107 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
     if (index != NSNotFound)
         [parent removeChildViewControllerAtIndex: index];
 }
+
+#if __BLOCKS__
+// Without the controllers that have changed their state again since, as when the window was closed.
+static NSArray *transitionsStillInEffect(NSArray *transitions) {
+    NSMutableArray *current = [NSMutableArray array];
+    for (NSUInteger i = 0; i < [transitions count]; i += 2) {
+        NSViewController *controller = [transitions objectAtIndex: i];
+        NSNumber *target = [transitions objectAtIndex: i + 1];
+        if ([controller _appeared] == [target boolValue]) {
+            [current addObject: controller];
+            [current addObject: target];
+        }
+    }
+    return current;
+}
+
+// The steps, final frames and exceptions were measured on macOS 26.7.3, except that macOS also raises for an effect in a
+// view without a layer. Test: tests/appkit-viewcontroller-transition.m.
+- (void) transitionFromViewController: (NSViewController *) from
+                     toViewController: (NSViewController *) to
+                              options: (NSViewControllerTransitionOptions) options
+                    completionHandler: (void (^)(void)) completion
+{
+    if (from == nil || [from parentViewController] != self || to == nil || [to parentViewController] != self)
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"-[%@ %@] %@ and %@ must both be children of the view controller", [self class],
+                            NSStringFromSelector(_cmd), from, to];
+    NSView *fromView = [from view], *superview = [fromView superview];
+    if (superview == nil)
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"-[%@ %@] the view of %@ has no superview", [self class], NSStringFromSelector(_cmd), from];
+    // QUIRK: nothing happens then, and the handler is not called.
+    if (from == to)
+        return;
+
+    NSView *toView = [to view];
+    NSRect frame = [fromView frame], endFrame = frame;
+    CGFloat up = [superview isFlipped] ? -frame.size.height : frame.size.height;
+    if (options & NSViewControllerTransitionSlideUp)
+        endFrame.origin.y += up;
+    if (options & NSViewControllerTransitionSlideDown)
+        endFrame.origin.y -= up;
+    if (options & NSViewControllerTransitionSlideLeft)
+        endFrame.origin.x -= frame.size.width;
+    if (options & NSViewControllerTransitionSlideRight)
+        endFrame.origin.x += frame.size.width;
+
+    [toView setFrame: frame];
+    [toView setAlphaValue: 1];
+    [toView setHidden: NO];
+
+    // Both controllers hear that the transition starts before the views change, and that it ended after.
+    NSWindow *window = [superview window];
+    NSArray *appearing = [NSViewController _appearanceTransitionsUnder: toView
+                                                               window: window
+                                                        windowVisible: [window _isShownForViewAppearance]
+                                                        rootSuperview: superview
+                                                        useRootHidden: NO
+                                                           rootHidden: NO];
+    NSArray *disappearing = [NSViewController _appearanceTransitionsUnder: fromView
+                                                                  window: nil
+                                                           windowVisible: NO
+                                                           rootSuperview: nil
+                                                           useRootHidden: NO
+                                                              rootHidden: NO];
+    [NSViewController _willPerformAppearanceTransitions: appearing];
+    [NSViewController _willPerformAppearanceTransitions: disappearing];
+    [superview addSubview: toView positioned: NSWindowAbove relativeTo: fromView];
+
+    NS_EXTRA(NSViewController, to)->_shownCount++;
+    NSUInteger count = NS_EXTRA(NSViewController, from)->_shownCount;
+    void (^finish)(void) = ^{
+        // A later transition that brings the old view back takes over.
+        if (NS_EXTRA(NSViewController, from)->_shownCount == count) {
+            if ([fromView superview] == superview)
+                [fromView removeFromSuperview];
+            [NSViewController _didPerformAppearanceTransitions: transitionsStillInEffect(appearing)];
+            [NSViewController _didPerformAppearanceTransitions: transitionsStillInEffect(disappearing)];
+        }
+        if (completion != nil)
+            completion();
+    };
+
+    const NSViewControllerTransitionOptions effects = NSViewControllerTransitionCrossfade |
+            NSViewControllerTransitionSlideUp | NSViewControllerTransitionSlideDown |
+            NSViewControllerTransitionSlideLeft | NSViewControllerTransitionSlideRight;
+    if (!(options & effects)) {
+        finish();
+        return;
+    }
+    [fromView setFrame: endFrame];
+    if (options & NSViewControllerTransitionCrossfade)
+        [fromView setAlphaValue: 0];
+    NSTimer *timer = [NSTimer timerWithTimeInterval: [[NSAnimationContext currentContext] duration]
+                                            repeats: NO
+                                              block: ^(NSTimer *fired) {
+                                                  finish();
+                                              }];
+    [[NSRunLoop mainRunLoop] addTimer: timer forMode: NSRunLoopCommonModes];
+}
+#endif
 
 - (void) loadView {
     NSString *name = [self nibName];

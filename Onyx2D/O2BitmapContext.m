@@ -151,47 +151,11 @@ size_t O2BitmapContextGetBitsPerComponent(O2ContextRef selfX) {
     return O2ImageGetBitsPerComponent(self->_surface);
 }
 
-size_t O2BitmapContextGetBitsPerPixel(O2ContextRef self) {
-    // An alpha-only context has no color space: the pixel is one alpha value
-    if (O2BitmapContextGetAlphaInfo(self) == kO2ImageAlphaOnly)
-        return O2BitmapContextGetBitsPerComponent(self);
+size_t O2BitmapContextGetBitsPerPixel(O2ContextRef selfX) {
+    O2BitmapContextRef self = (O2BitmapContextRef) selfX;
 
-    size_t result = O2BitmapContextGetBitsPerComponent(self) *
-                    O2ColorSpaceGetNumberOfComponents(
-                            O2BitmapContextGetColorSpace(self));
-
-    switch (O2BitmapContextGetAlphaInfo(self)) {
-
-    case kO2ImageAlphaNone:
-        break;
-
-    case kO2ImageAlphaPremultipliedLast:
-        result += O2BitmapContextGetBitsPerComponent(self);
-        break;
-
-    case kO2ImageAlphaPremultipliedFirst:
-        result += O2BitmapContextGetBitsPerComponent(self);
-        break;
-
-    case kO2ImageAlphaLast:
-        result += O2BitmapContextGetBitsPerComponent(self);
-        break;
-
-    case kO2ImageAlphaFirst:
-        result += O2BitmapContextGetBitsPerComponent(self);
-        break;
-
-    case kO2ImageAlphaNoneSkipLast:
-        break;
-
-    case kO2ImageAlphaNoneSkipFirst:
-        break;
-
-    case kO2ImageAlphaOnly:
-        break;
-    }
-
-    return result;
+    // what the pixels of the surface take, a skipped component included
+    return O2ImageGetBitsPerPixel(self->_surface);
 }
 
 size_t O2BitmapContextGetBytesPerRow(O2ContextRef selfX) {

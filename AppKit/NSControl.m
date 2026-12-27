@@ -109,6 +109,8 @@ static NSMutableDictionary *cellClassDictionary = nil;
         if (_cell == nil)
             [coder encodeBool: !NS_EXTRA(NSControl, self)->_celllessDisabled
                        forKey: @"NSEnabled"];
+        if (NS_EXTRA(NSControl, self)->_ignoresMultiClick)
+            [coder encodeBool: YES forKey: @"NSIgnoreMultiClick"];
         [coder encodeInteger: _aux.tag forKey: @"NSTag"];
         [coder encodeObject: _aux.target forKey: @"NSControlTarget"];
         if (_aux.action != NULL) {
@@ -146,6 +148,8 @@ static NSMutableDictionary *cellClassDictionary = nil;
         if (_cell == nil && [keyed containsValueForKey: @"NSEnabled"])
             NS_EXTRA(NSControl, self)->_celllessDisabled =
                     ![keyed decodeBoolForKey: @"NSEnabled"];
+        if ([keyed decodeBoolForKey: @"NSIgnoreMultiClick"])
+            [self setIgnoresMultiClick: YES];
     } else {
         NSInteger version = [coder versionForClassName: @"NSControl"];
 
@@ -325,6 +329,10 @@ static NSMutableDictionary *cellClassDictionary = nil;
     return [_cell refusesFirstResponder];
 }
 
+- (BOOL) ignoresMultiClick {
+    return NS_EXTRA(NSControl, self)->_ignoresMultiClick;
+}
+
 - (id) formatter {
     return [_cell formatter];
 }
@@ -471,6 +479,10 @@ static NSMutableDictionary *cellClassDictionary = nil;
 
 - (void) setRefusesFirstResponder: (BOOL) flag {
     [_cell setRefusesFirstResponder: flag];
+}
+
+- (void) setIgnoresMultiClick: (BOOL) flag {
+    NS_EXTRA(NSControl, self)->_ignoresMultiClick = flag;
 }
 
 - (void) setFormatter: (NSFormatter *) formatter {
@@ -919,6 +931,11 @@ static NSMutableDictionary *cellClassDictionary = nil;
 
     if (![self isEnabled])
         return;
+
+    if ([self ignoresMultiClick] && [event clickCount] > 1) {
+        [super mouseDown: event];
+        return;
+    }
 
     [self lockFocus];
 

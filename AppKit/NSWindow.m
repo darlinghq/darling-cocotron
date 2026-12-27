@@ -1312,6 +1312,7 @@ static NSArray *onScreenWindowDescriptions(void) {
 
 - (void) dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver: self];
+    [self _unbindTitleFromContentViewController];
     for (NSUInteger i = 0; i < 3; i++)
         [NS_EXTRA(NSWindow, self)->_standardWindowButtons[i] release];
     [NS_EXTRA(NSWindow, self)->_animations release];
@@ -1676,12 +1677,11 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 - (NSSize) aspectRatio {
-    return NSMakeSize(1.0, NS_EXTRA(NSWindow, self)->_resizeIncrements.height / NS_EXTRA(NSWindow, self)->_resizeIncrements.width);
+    return NS_EXTRA(NSWindow, self)->_aspectRatio;
 }
 
 - (NSSize) contentAspectRatio {
-    return NSMakeSize(1.0, NS_EXTRA(NSWindow, self)->_contentResizeIncrements.height /
-                                   NS_EXTRA(NSWindow, self)->_contentResizeIncrements.width);
+    return NS_EXTRA(NSWindow, self)->_contentAspectRatio;
 }
 
 - (BOOL) autorecalculatesKeyViewLoop {
@@ -2176,9 +2176,20 @@ static NSArray *onScreenWindowDescriptions(void) {
     [window setContentViewController: controller];
     // Observed on macOS 26.1: the window comes up where -center would put it.
     [window center];
-    if ([controller title] != nil)
-        [window setTitle: [controller title]];
+    // Observed on macOS 26.7.3: the title is a binding, and a controller without one gives "Untitled".
+    [window bind: NSTitleBinding
+            toObject: controller
+         withKeyPath: @"title"
+             options: [NSDictionary dictionaryWithObject: @"Untitled" forKey: NSNullPlaceholderBindingOption]];
     return window;
+}
+
+// The binding +windowWithContentViewController: made ends with the controller; the window keeps the title.
+- (void) _unbindTitleFromContentViewController {
+    NSViewController *controller = NS_EXTRA(NSWindow, self)->_contentViewController;
+
+    if (controller != nil && [[self infoForBinding: NSTitleBinding] objectForKey: NSObservedObjectKey] == controller)
+        [self unbind: NSTitleBinding];
 }
 
 - (NSViewController *) contentViewController {
@@ -2186,6 +2197,8 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 - (void) setContentViewController: (NSViewController *) controller {
+    if (controller != NS_EXTRA(NSWindow, self)->_contentViewController)
+        [self _unbindTitleFromContentViewController];
     [controller retain];
     [NS_EXTRA(NSWindow, self)->_contentViewController release];
     NS_EXTRA(NSWindow, self)->_contentViewController = controller;
@@ -2205,6 +2218,10 @@ static NSArray *onScreenWindowDescriptions(void) {
 
 - (void) setContentView: (NSView *) view {
     view = [view retain];
+    // Another view ends the content view controller and its title binding (macOS 26.7.3).
+    NSViewController *controller = NS_EXTRA(NSWindow, self)->_contentViewController;
+    if (controller != nil && (![controller isViewLoaded] || view != [controller view]))
+        [self setContentViewController: nil];
     // The initializer installs the first content view with its frame set.
     if (_contentView != nil)
         [view setFrame: [_contentView frame]];
@@ -2345,9 +2362,22 @@ static NSArray *onScreenWindowDescriptions(void) {
     [self _updatePlatformWindowTitle];
 }
 
+// An aspect ratio and resize increments cancel each other; the frame and the content value of one kind can both be
+// set, and the content one takes precedence (documented for the increments; GUESS for the ratios, by analogy).
+// GUESS: a cancelled ratio answers {0, 0} and cancelled increments {1, 1}, the defaults (the ratios' is a GUESS too).
+- (void) _cancelResizeIncrements {
+    NS_EXTRA(NSWindow, self)->_resizeIncrements = NSMakeSize(1, 1);
+    NS_EXTRA(NSWindow, self)->_contentResizeIncrements = NSMakeSize(1, 1);
+}
+
+- (void) _cancelAspectRatios {
+    NS_EXTRA(NSWindow, self)->_aspectRatio = NSZeroSize;
+    NS_EXTRA(NSWindow, self)->_contentAspectRatio = NSZeroSize;
+}
+
 - (void) setContentAspectRatio: (NSSize) value {
-    NS_EXTRA(NSWindow, self)->_resizeIncrements.width = 1.0;
-    NS_EXTRA(NSWindow, self)->_resizeIncrements.height = value.height / value.width;
+    [self _cancelResizeIncrements];
+    NS_EXTRA(NSWindow, self)->_contentAspectRatio = value;
 }
 
 - (void) setHasShadow: (BOOL) value {
@@ -2361,8 +2391,8 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 - (void) setAspectRatio: (NSSize) value {
-    NS_EXTRA(NSWindow, self)->_resizeIncrements.width = 1.0;
-    NS_EXTRA(NSWindow, self)->_resizeIncrements.height = value.height / value.width;
+    [self _cancelResizeIncrements];
+    NS_EXTRA(NSWindow, self)->_aspectRatio = value;
 }
 
 - (void) setAutorecalculatesKeyViewLoop: (BOOL) value {
@@ -2464,6 +2494,7 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 - (void) setResizeIncrements: (NSSize) value {
+    [self _cancelAspectRatios];
     NS_EXTRA(NSWindow, self)->_resizeIncrements = value;
 }
 
@@ -2478,6 +2509,7 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 - (void) setContentResizeIncrements: (NSSize) value {
+    [self _cancelAspectRatios];
     NS_EXTRA(NSWindow, self)->_contentResizeIncrements = value;
 }
 
@@ -2640,7 +2672,7 @@ static NSArray *onScreenWindowDescriptions(void) {
         // A window's own buttons act on it (on Mac OS X 10.14.4 and macOS 26.7.3
         // their target is the window).
         [button setTarget: self];
-        [button setAction: value == NSWindowCloseButton         ? @selector(performClose:)
+        [button setAction: value == NSWindowCloseButton         ? @selector(_close:)
                           : value == NSWindowMiniaturizeButton ? @selector(miniaturize:)
                                                                : @selector(zoom:)];
         NS_EXTRA(NSWindow, self)->_standardWindowButtons[value] = button;
@@ -3819,9 +3851,12 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
    resizing at NSLayoutPriorityWindowSizeStayPut, so constraints of a higher priority (including
    required ones) win, even over the minimum and maximum content sizes. The top left corner stays
    where it is. Nothing is done when no layout input changed since the last fit, nor when all that changed
-   is an intrinsic size that was invalidated and is the same when read again. */
+   is an intrinsic size that was invalidated and is the same when read again.
+   A full screen window keeps the size of the screen (macOS shows a smaller window there; with X11 it would leave full
+   screen), and a window whose size the window system refused to change is not asked for the same change again. */
 - (void) _fitContentSizeToConstraints {
-    if (_contentView == nil || [self isMiniaturized])
+    if (_contentView == nil || [self isMiniaturized] ||
+        (NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskFullScreen))
         return;
     if (DarlingLayoutLastGeneration(_contentView, DarlingLayoutKindWindowFit) == DarlingLayoutGeneration())
         return;
@@ -3841,11 +3876,17 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     size.width = round(size.width);
     size.height = round(size.height);
 
-    if (size.width < 0 || size.height < 0 || NSEqualSizes(size, content.size)) {
+    BOOL repeated = NSEqualSizes(size, NS_EXTRA(NSWindow, self)->_fitSize) &&
+                    NSEqualSizes(content.size, NS_EXTRA(NSWindow, self)->_fitFromSize);
+    if ((repeated && NS_EXTRA(NSWindow, self)->_fitRefusals >= 2) || size.width < 0 || size.height < 0 || NSEqualSizes(size, content.size)) {
         DarlingLayoutSetLastGeneration(_contentView, DarlingLayoutKindWindowFit, generation);
         return;
     }
 
+    if (!repeated)
+        NS_EXTRA(NSWindow, self)->_fitRefusals = 0;
+    NS_EXTRA(NSWindow, self)->_fitSize = size;
+    NS_EXTRA(NSWindow, self)->_fitFromSize = content.size;
     content.size = size;
     NSRect frame = [self frameRectForContentRect: content];
     frame.origin.y = NSMaxY(_frame) - NSHeight(frame);
@@ -5149,6 +5190,19 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 }
 
 - (void) performClose: (id) sender {
+    [self _askToCloseByUser];
+}
+
+// QUIRK: -_close: is the action of a window's own close button, also sent by applications that draw their own close
+// widget. It asks the delegate and closes like -performClose:, but does not go through -performClose: and needs no
+// closable style. Evidence: black-box observation on macOS 26.7.3 (tier 2): the close button's action, and sending the
+// selector to a panel with and without the closable style and to a subclass overriding -performClose:.
+// Test: appkit-window-close-widget-action.m
+- (void) _close: (id) sender {
+    [self _askToCloseByUser];
+}
+
+- (void) _askToCloseByUser {
     id<NSWindowDelegate> delegate = [self delegate];
     if ([delegate respondsToSelector: @selector(windowShouldClose:)]) {
         if (![delegate windowShouldClose: self]) {
@@ -6119,6 +6173,13 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     NSSize moved = NSZeroSize;
     if (![self isMiniaturized]) {
         moved = NSMakeSize(frame.origin.x - _frame.origin.x, frame.origin.y - _frame.origin.y);
+        // Once may be a late report or the end of a drag; twice in a row the window system insists.
+        NSSize now = [self contentRectForFrameRect: frame].size;
+        if (didSize && NSEqualSizes([self contentRectForFrameRect: _frame].size, NS_EXTRA(NSWindow, self)->_fitSize) &&
+            NSEqualSizes(now, NS_EXTRA(NSWindow, self)->_fitFromSize))
+            NS_EXTRA(NSWindow, self)->_fitRefusals++;
+        else if (didSize || NSEqualSizes(now, NS_EXTRA(NSWindow, self)->_fitSize))
+            NS_EXTRA(NSWindow, self)->_fitRefusals = 0;
         _frame = frame;
     }
 
@@ -6167,22 +6228,8 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 - (NSSize) platformWindow: (CGWindow *) window
         frameSizeWillChange: (NSSize) size
 {
-    if (NS_EXTRA(NSWindow, self)->_resizeIncrements.width != 1 || NS_EXTRA(NSWindow, self)->_resizeIncrements.height != 1) {
-        NSSize vertical = size;
-        NSSize horizontal = size;
-
-        vertical.width = vertical.height *
-                         (NS_EXTRA(NSWindow, self)->_resizeIncrements.width / NS_EXTRA(NSWindow, self)->_resizeIncrements.height);
-        horizontal.height = horizontal.width * (NS_EXTRA(NSWindow, self)->_resizeIncrements.height /
-                                                NS_EXTRA(NSWindow, self)->_resizeIncrements.width);
-        if (vertical.width * vertical.height >
-            horizontal.width * horizontal.height) {
-            size = vertical;
-        } else {
-            size = horizontal;
-        }
-    }
-
+    // The aspect ratios, resize increments and size limits are not applied to a user's resize here yet, and no
+    // backend asks.
     id<NSWindowDelegate> delegate = [self delegate];
     if ([delegate respondsToSelector: @selector(windowWillResize:toSize:)])
         size = [delegate windowWillResize: self toSize: size];
@@ -6617,7 +6664,7 @@ static void collectSubWindows(NSView *view, NSWindow *window, NSArray *glContext
 - (void) _drawShadowEdgeIntoContext: (O2ContextRef) context size: (CGSize) size scale: (CGFloat) scale {
     NSAppearanceName name = [[self effectiveAppearance]
         bestMatchFromAppearancesWithNames: [NSArray arrayWithObjects: NSAppearanceNameAqua, NSAppearanceNameDarkAqua, nil]];
-    O2Float gray = [name isEqualToString: NSAppearanceNameDarkAqua] ? 19.0f / 255 : 185.0f / 255;
+    O2Float gray = [name isEqualToString: NSAppearanceNameDarkAqua] ? kCGSWindowEdgeGrayDark : kCGSWindowEdgeGrayLight;
     CGFloat width = size.width, height = size.height;
     CGFloat radius = [self respondsToSelector: @selector(_shapedCornerRadius)]
                              ? [(id<NSWindowShapedCorners>) self _shapedCornerRadius]

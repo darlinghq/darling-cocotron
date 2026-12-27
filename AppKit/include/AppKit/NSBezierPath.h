@@ -132,7 +132,7 @@ enum {
 @property(nonatomic) NSLineJoinStyle lineJoinStyle;
 
 - (void) getLineDash: (nullable CGFloat *) dashes
-               count: (null_unspecified int *) count
+               count: (null_unspecified NSInteger *) count
                phase: (nullable CGFloat *) phase;
 
 @property(nonatomic) BOOL cachesBezierPath;

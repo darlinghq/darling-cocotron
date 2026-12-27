@@ -67,3 +67,10 @@ CGError CGSDisplayStatusQuery(CGDirectDisplayID display, CGSDisplayQuery query)
     // Query 7: the value measured on that one Mac.
     return (CGError) 0;
 }
+
+// What it boosts is not published and there is nothing to boost here: it succeeds and does nothing. GUESS: its
+// arguments are unknown, so none is read. Preview calls it while it opens a document.
+CGError CGSSetDisplayAcceleratorBoost(void)
+{
+    return kCGErrorSuccess;
+}

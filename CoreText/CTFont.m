@@ -1207,6 +1207,55 @@ static BOOL takeEmojiStyle(uint32_t *codePoints, size_t *count)
     return emoji && !text;
 }
 
+// A font other than the current one that has all of the text, or NULL. It has the current font's
+// size and matrix, as the substitute does on macOS 26.7.3 (black-box, tier 2; test
+// coretext-font-for-uncovered-text).
+static CTFontRef substituteFont(CTFontRef currentFont, const UniChar *characters, CFIndex length,
+                                const uint32_t *codePoints, size_t count, CFStringRef language)
+{
+    // Explicit cascade descriptors are tried in the order given. A candidate
+    // must cover the text itself; its own cascade list is not followed.
+    for (id descriptor in fontCascade(currentFont)) {
+        CTFontRef candidate = CTFontCreateWithFontDescriptor(
+                (CTFontDescriptorRef) descriptor, CTFontGetSize(currentFont), NULL);
+        if (candidate == NULL)
+            continue;
+        if (fontCoversText(candidate, characters, length)) {
+            CGAffineTransform matrix = fontMatrix(currentFont);
+            return fontWithMatrix(candidate, &matrix);
+        }
+        CFRelease(candidate);
+    }
+
+    uint32_t *wanted = malloc(count * sizeof(*wanted));
+    if (wanted == NULL)
+        return NULL;
+    memcpy(wanted, codePoints, count * sizeof(*wanted));
+    BOOL preferColor = takeEmojiStyle(wanted, &count);
+
+    // Otherwise ask the font system for any face covering the text, ranked by
+    // the style of the current font and the language, if one is given.
+    CGFontRef graphicsFont = [ktFont(currentFont) copyGraphicsFont];
+    FT_Face baseFace = NULL;
+    if ([(id) graphicsFont isKindOfClass: [O2Font_freetype class]])
+        baseFace = [(O2Font_freetype *) graphicsFont face];
+    const char *languageName = NULL;
+    if (language != NULL && CFGetTypeID(language) == CFStringGetTypeID())
+        languageName = [(NSString *) language UTF8String];
+    O2FontRef substitute = O2FontCreateWithCodePointCoverage(wanted, count, baseFace,
+                                                             substituteLanguage(wanted, count, languageName),
+                                                             preferColor);
+    free(wanted);
+    CGFontRelease(graphicsFont);
+    CTFontRef result = NULL;
+    if (substitute != nil) {
+        CGAffineTransform matrix = fontMatrix(currentFont);
+        result = fontWithMatrix(createFont((CGFontRef) substitute, CTFontGetSize(currentFont)), &matrix);
+        O2FontRelease(substitute);
+    }
+    return result;
+}
+
 CTFontRef CTFontCreateForStringWithLanguage(CTFontRef currentFont, CFStringRef string,
                                             CFRange range, CFStringRef language)
 {
@@ -1229,7 +1278,7 @@ CTFontRef CTFontCreateForStringWithLanguage(CTFontRef currentFont, CFStringRef s
     }
     CFStringGetCharacters(string, range, characters);
 
-    // The code points to cover; text with an unpaired surrogate has none.
+    // The code points to look for; an unpaired surrogate is none.
     size_t count = 0;
     for (CFIndex i = 0; i < range.length; i++) {
         uint32_t scalar = characters[i];
@@ -1237,53 +1286,50 @@ CTFontRef CTFontCreateForStringWithLanguage(CTFontRef currentFont, CFStringRef s
             characters[i + 1] >= 0xDC00 && characters[i + 1] <= 0xDFFF) {
             scalar = 0x10000 + ((scalar - 0xD800) << 10) + (characters[++i] - 0xDC00);
         } else if (scalar >= 0xD800 && scalar <= 0xDFFF) {
-            free(characters);
-            free(codePoints);
-            return NULL;
+            continue;
         }
         codePoints[count++] = scalar;
     }
 
     CTFontRef result = NULL;
-    if (fontCoversText(currentFont, characters, range.length)) {
+    if (fontCoversText(currentFont, characters, range.length))
         result = (CTFontRef) CFRetain(currentFont);
-        goto done;
-    }
+    else if (count > 0)
+        result = substituteFont(currentFont, characters, range.length, codePoints, count, language);
 
-    // Explicit cascade descriptors are tried in the order given. A candidate
-    // must cover the text itself; its own cascade list is not followed.
-    for (id descriptor in fontCascade(currentFont)) {
-        CTFontRef candidate = CTFontCreateWithFontDescriptor(
-                (CTFontDescriptorRef) descriptor, CTFontGetSize(currentFont), NULL);
-        if (candidate == NULL)
+    // No one font has all of the text: take the font for the first character
+    // that the current font lacks and that some font has. What no font has
+    // does not count. A variation selector goes with its character.
+    for (size_t i = 0; result == NULL && i < count; i++) {
+        if (i > 0 && (codePoints[i] == 0xFE0E || codePoints[i] == 0xFE0F))
             continue;
-        if (fontCoversText(candidate, characters, range.length)) {
-            result = candidate;
-            goto done;
+        size_t used = i + 1 < count && (codePoints[i + 1] == 0xFE0E || codePoints[i + 1] == 0xFE0F) ? 2 : 1;
+        UniChar units[3];
+        CFIndex unitCount = 1;
+        if (codePoints[i] >= 0x10000) {
+            units[0] = (UniChar) (0xD800 + ((codePoints[i] - 0x10000) >> 10));
+            units[1] = (UniChar) (0xDC00 + ((codePoints[i] - 0x10000) & 0x3FF));
+            unitCount = 2;
+        } else {
+            units[0] = (UniChar) codePoints[i];
         }
-        CFRelease(candidate);
+        if (used == 2)
+            units[unitCount++] = (UniChar) codePoints[i + 1];
+        if (!fontCoversText(currentFont, units, unitCount))
+            result = substituteFont(currentFont, units, unitCount, &codePoints[i], used, language);
     }
 
-    // Otherwise ask the font system for any face covering the text, ranked by
-    // the style of the current font and the language, if one is given.
-    CGFontRef graphicsFont = [ktFont(currentFont) copyGraphicsFont];
-    FT_Face baseFace = NULL;
-    if ([(id) graphicsFont isKindOfClass: [O2Font_freetype class]])
-        baseFace = [(O2Font_freetype *) graphicsFont face];
-    const char *languageName = NULL;
-    if (language != NULL && CFGetTypeID(language) == CFStringGetTypeID())
-        languageName = [(NSString *) language UTF8String];
-    BOOL preferColor = takeEmojiStyle(codePoints, &count);
-    O2FontRef substitute = O2FontCreateWithCodePointCoverage(codePoints, count, baseFace,
-                                                              substituteLanguage(codePoints, count, languageName),
-                                                              preferColor);
-    CGFontRelease(graphicsFont);
-    if (substitute != nil) {
-        result = createFont((CGFontRef) substitute, CTFontGetSize(currentFont));
-        O2FontRelease(substitute);
-    }
+    // Valid text always gets a font: a text engine draws with what it is given
+    // without checking for NULL.
+    // QUIRK: text that no font has a character of gets the current font, whose
+    // missing-glyph box stands for it. macOS answers with its LastResort font
+    // (same size and matrix, no traits), which Darling does not have. Not in
+    // the documentation; evidence: black-box observation on macOS 26.7.3
+    // (tier 2) for unassigned, private-use, noncharacter and unpaired-surrogate
+    // input. Test: tests/coretext-font-for-uncovered-text.c.
+    if (result == NULL)
+        result = (CTFontRef) CFRetain(currentFont);
 
-done:
     free(characters);
     free(codePoints);
     return result;
@@ -2288,8 +2334,6 @@ CTFontRef CTFontCreateForCharactersWithLanguageAndOption(CTFontRef currentFont,
     CFRange cluster = CFStringGetRangeOfComposedCharactersAtIndex(string, 0);
     CTFontRef result = CTFontCreateForStringWithLanguage(currentFont, string, cluster, language);
     if (result == NULL) {
-        // No installed face has the characters: the current font draws them
-        // (with its missing-glyph glyph) and covers nothing.
         CFRelease(string);
         return (CTFontRef) CFRetain(currentFont);
     }

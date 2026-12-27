@@ -11,6 +11,8 @@
 #include <string.h>
 
 #define NSLog(...)
+// The host test calls the host libpng itself, so callbacks need no wrapper.
+#define ELFCALLS_STRIP(function) function
 #define TRUE 1
 #define nil ((void *) 0)
 id class_createInstance(Class cls, size_t extraBytes);
@@ -80,6 +82,7 @@ typedef struct {
     void *_encoder;
     Class _consumer;
     void *_options;
+    bool _hasImage;
 } *O2ImageDestinationRef;
 static void O2TIFFEncoderEnd(void *encoder) {}
 static void O2TIFFEncoderDealloc(void *encoder) {}
@@ -94,7 +97,7 @@ static bool encode(size_t width, size_t goodWrites) {
     size_t left = goodWrites;
     O2PNGEncoderRef encoder = calloc(1, sizeof(*encoder));
     encoder->_consumer = &left;
-    __typeof__(*(O2ImageDestinationRef) 0) destination = {O2ImageFilePNG, encoder, [Consumer class], NULL};
+    __typeof__(*(O2ImageDestinationRef) 0) destination = {O2ImageFilePNG, encoder, [Consumer class], NULL, true};
     writes = bytesTaken = 0;
     O2PNGEncoderWriteImage(encoder, width, 0);
     return O2ImageDestinationFinalize(&destination);
