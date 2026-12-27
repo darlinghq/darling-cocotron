@@ -19,10 +19,12 @@
 
 #import <AppKit/NSPopover.h>
 
-@class NSEvent;
+@class NSEvent, NSWindow;
 
 @interface NSPopover (Closing)
 // Called by NSApplication for every mouse-down it dispatches: closes the shown popovers that the click is outside of,
 // as their behaviour asks.
 + (void) _closeForMouseDown: (NSEvent *) event;
+// Called by NSWindow when a window leaves the screen: the popovers shown from it leave too.
++ (void) _windowWasOrderedOut: (NSWindow *) window;
 @end

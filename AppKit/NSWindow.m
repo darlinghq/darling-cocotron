@@ -77,6 +77,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <objc/runtime.h>
 #import <objc/objc-internal.h>
 #import "NSGestureRecognizer-Private.h"
+#import "NSPopover-Private.h"
 #import "private-include/AppKit/NSEventTime.h"
 #include <pthread.h>
 #import <AppKit/NSPrivateConstants.h>
@@ -4393,6 +4394,8 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         NS_EXTRA(NSWindow, self)->_isVisible = NO;
         [self _dismissToolTipOfWindow];
         [[self _platformWindow] hideWindow];
+        if (wasVisible)
+            [NSPopover _windowWasOrderedOut: self];
         // A window that the application closes reports through its close
         // notification instead.
         if (wasVisible && !NS_EXTRA(NSWindow, self)->_isClosed)
@@ -5984,7 +5987,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 }
 
 - (void) _detachSheetContextAnimateAndOrderOut {
-    NSWindow *sheet = [NS_EXTRA(NSWindow, self)->_sheetContext sheet];
+    NSWindow *sheet = [[[NS_EXTRA(NSWindow, self)->_sheetContext sheet] retain] autorelease];
     NSRect sheetFrame = [sheet frame];
     sheetFrame.origin.y = NSMaxY(sheetFrame);
     sheetFrame.size.height = 0;
@@ -6000,6 +6003,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     NS_EXTRA(NSWindow, self)->_sheetContext = nil;
 
     [self postNotificationName: NSWindowDidEndSheetNotification];
+    [NSPopover _windowWasOrderedOut: sheet];
 }
 
 - (void) _flashWindow {

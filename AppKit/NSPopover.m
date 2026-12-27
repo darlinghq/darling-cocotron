@@ -333,6 +333,26 @@ __attribute__((visibility("hidden")))
     [self _notify: NSPopoverDidCloseNotification delegateSelector: @selector(popoverDidClose:)];
 }
 
+// QUIRK: a popover disappears with the window it was shown from. A transient one is closed, after its delegate was asked;
+// any other gets no message and still says that it is shown. Not documented. Evidence: black-box observation on macOS
+// 26.7.3 (tier 2). Test: tests/appkit-popover-keyboard.m
+// GUESS: it does not come back with the window.
++ (void) _windowWasOrderedOut: (NSWindow *) window {
+    for (NSWindow *panel in [[[NSApp windows] copy] autorelease]) {
+        if (![panel isKindOfClass: [DarlingPopoverPanel class]] || ![panel isVisible] ||
+            [(DarlingPopoverPanel *) panel shownFrom] != window)
+            continue;
+        NSPopover *popover = [[[(DarlingPopoverPanel *) panel popover] retain] autorelease];
+        if ([popover behavior] == NSPopoverBehaviorTransient)
+            [popover performClose: nil];
+        if ([(DarlingPopoverPanel *) panel shownFrom] != window)
+            continue; // the delegate has shown it elsewhere
+        if (popover != nil && closingPopovers != NULL)
+            CFDictionaryRemoveValue(closingPopovers, popover); // no click has to close it any more
+        [panel orderOut: nil];
+    }
+}
+
 // The popover's own window, or the window of a popover shown (at any depth) from a view in it.
 - (BOOL) _ownsWindow: (NSWindow *) window {
     for (int depth = 0; window != nil && depth < 16; depth++) {
