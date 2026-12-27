@@ -110,3 +110,87 @@ double CAPathSegmentLength(const CAPathSegment *segment, double limit, double *t
         *t = 1;
     return length;
 }
+
+// The part of a segment between two values of t, by splitting it twice (de Casteljau)
+static void cutSegment(CAPathSegment *segment, double from, double to) {
+    CGPoint *p = segment->points;
+
+    for (int end = 0; end < 2; end++) {
+        double t = end == 0 ? to : from / to;
+        CGPoint a = pointBetween(p[0], p[1], t), b = pointBetween(p[1], p[2], t), c = pointBetween(p[2], p[3], t);
+        CGPoint d = pointBetween(a, b, t), e = pointBetween(b, c, t), f = pointBetween(d, e, t);
+
+        if (end == 0) {
+            p[1] = a;
+            p[2] = d;
+            p[3] = f;
+        } else {
+            p[0] = f;
+            p[1] = e;
+            p[2] = c;
+        }
+    }
+}
+
+// The place, or the end of the segment it differs from only by rounding
+static double snap(double place, double length, double tolerance) {
+    if (fabs(place) < tolerance)
+        return 0;
+    return fabs(place - length) < tolerance ? length : place;
+}
+
+// QUIRK (observed on macOS 26.7.3): the length decides which segment a fraction falls in and how
+// far into it, but in a curve that is taken as the parameter of the curve, not as a length.
+CGPathRef CAPathCreateRange(CGPathRef path, double start, double end) {
+    NSUInteger count = 0;
+    CAPathSegment *segments = CAPathCopySegments(path, &count);
+    double *lengths = segments != NULL ? malloc(count * sizeof(double)) : NULL;
+    double total = 0, passed = 0;
+    CGMutablePathRef range = NULL;
+
+    for (NSUInteger i = 0; lengths != NULL && i < count; i++)
+        total += lengths[i] = CAPathSegmentLength(&segments[i], 0, NULL);
+
+    if (total == 0 && count > 0) { // only points, which show with round caps
+        range = CGPathCreateMutableCopy(path);
+    } else if (total > 0) {
+        BOOL drawing = NO; // the segment before this one is in the range up to its end
+        BOOL whole = NO;   // and so is the subpath from its start
+
+        range = CGPathCreateMutable();
+        start *= total;
+        end *= total;
+        for (NSUInteger i = 0; i < count; i++) {
+            CAPathSegment segment = segments[i];
+            double length = lengths[i];
+            double from = snap(start - passed, length, total * 1e-6);
+            double to = snap(end - passed, length, total * 1e-6);
+
+            passed += length;
+            if (segment.starts) {
+                drawing = NO;
+                whole = from <= 0;
+            }
+            if (from >= length && !(length == 0 && from == 0))
+                continue;
+            if (to < 0 || (to == 0 && length > 0))
+                break;
+            if (length > 0 && (from > 0 || to < length))
+                cutSegment(&segment, MAX(from / length, 0), MIN(to / length, 1));
+
+            const CGPoint *p = segment.points;
+            if (!drawing)
+                CGPathMoveToPoint(range, NULL, p[0].x, p[0].y);
+            if (segment.closes && whole && to >= length)
+                CGPathCloseSubpath(range);
+            else if (segment.line)
+                CGPathAddLineToPoint(range, NULL, p[3].x, p[3].y);
+            else
+                CGPathAddCurveToPoint(range, NULL, p[1].x, p[1].y, p[2].x, p[2].y, p[3].x, p[3].y);
+            drawing = YES;
+        }
+    }
+    free(lengths);
+    free(segments);
+    return range;
+}

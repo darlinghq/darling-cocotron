@@ -18,3 +18,6 @@ double CAPathSegmentAngle(const CAPathSegment *segment, double t);
 
 // The length of the segment. Given a t, sets it to the place where the segment is `limit` long.
 double CAPathSegmentLength(const CAPathSegment *segment, double limit, double *t);
+
+// The part of a path between two fractions (0 to 1) of its length, or NULL if there is none
+CGPathRef CAPathCreateRange(CGPathRef path, double start, double end) CF_RETURNS_RETAINED;
