@@ -753,6 +753,7 @@ static NSMutableDictionary *cellClassDictionary = nil;
 
         [NS_EXTRA(NSControl, self)->_currentEditor release];
         NS_EXTRA(NSControl, self)->_currentEditor = nil;
+        return YES;
     }
     return NO;
 }

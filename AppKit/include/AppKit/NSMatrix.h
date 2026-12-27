@@ -174,6 +174,9 @@ typedef NS_ENUM(NSUInteger, NSMatrixMode) {
                    anchor: (NSInteger) anchor
                 highlight: (BOOL) highlight;
 - (void) deselectAllCells;
+
+- (void) sortUsingFunction: (NSInteger (*)(id, id, void *)) compare context: (nullable void *) context;
+- (void) sortUsingSelector: (SEL) comparator;
 - (void) deselectSelectedCell;
 
 - (void) sizeToCells;
