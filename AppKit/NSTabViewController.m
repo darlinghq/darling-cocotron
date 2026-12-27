@@ -27,7 +27,7 @@
 // controller's view is a plain view holding the tab view, and the first tab added is selected. On macOS 26.1
 // (tabsvc-10-structure-out.txt:11-13) that view is 500 x 500 and also holds the segmented control.
 // The error cases and the title were observed on macOS 26.1 (tier 2, black-box probes tabsvc-11, -12 and -14, run
-// headless; not yet repeated on 26.7.3): a nil item, an index outside 0...count, an item without a view controller, an
+// headless; their tests pass on 26.7.3 too): a nil item, an index outside 0...count, an item without a view controller, an
 // item whose view controller is not a child of the controller, and a selected index outside -1...count-1 all raise
 // NSInternalInconsistencyException; adding an item twice, or a second item for a view controller that already has
 // one, is ignored; the selected index -1 deselects while the view is not loaded (tabsvc-11) and leaves the selection
