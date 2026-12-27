@@ -152,6 +152,9 @@ extern void _CGSProcessNativeConnectionEvents(void);
 extern void *_CGSNativeConnectionKeyboardFocus(void);
 // Whether the compositor lists another client's toplevel as the activated one. NO where it has no such list.
 extern BOOL _CGSNativeConnectionAnotherClientIsActivated(void);
+// Whether the keyboard focus is in a window, of any process, that does not activate its application (see
+// CGSToplevelHints). NO where the window system does not tell.
+extern BOOL _CGSNativeConnectionNonactivatingWindowHasFocus(void);
 // The modifier flags in effect, with the device-dependent bits of the keys held down (CGEventFlags bits).
 extern uint64_t _CGSNativeConnectionModifierFlags(void);
 // A window system object the process created has been destroyed: the keyboard focus on it ends.

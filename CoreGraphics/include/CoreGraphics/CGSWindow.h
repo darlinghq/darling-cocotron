@@ -157,6 +157,9 @@ typedef struct {
 	bool takesFocusWhenShown;
 	// Not listed in a task bar or pager.
 	bool skipsTaskList;
+	// The keyboard focus in the window does not make its application the active one: the application that is active
+	// stays it (a panel with the nonactivating style).
+	bool nonactivating;
 	// The window it belongs to (for placement, stacking and grouping), nil for none; not retained.
 	CGSWindow* transientFor;
 	// The window belongs to transientFor in the sense of the application's own window system: it is a child window, a

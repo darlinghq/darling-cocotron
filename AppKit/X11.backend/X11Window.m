@@ -329,6 +329,10 @@ static NSArray<NSData *> *windowIconImages(X11Display *display) {
     if (!_dock && [delegate respondsToSelector: @selector(_windowPresentation)])
         presentation = (DarlingWindowPresentation) [delegate _windowPresentation];
     BOOL canBecomeKey = [delegate canBecomeKeyWindow];
+    // The window manager may give the focus to a window that is shown, raised or clicked. A nonactivating panel
+    // takes the keyboard only when it is made key, by the application or by a click (-[NSWindow sendEvent:]).
+    if (canBecomeKey && !_keyRequested && [delegate _isNonactivatingPanel] && ![delegate isKeyWindow])
+        canBecomeKey = NO;
 
     _isModal = [delegate isSheet] || [NSApp modalWindow] == delegate;
     // FIXME: There should be no need for this.
@@ -392,16 +396,23 @@ static NSArray<NSData *> *windowIconImages(X11Display *display) {
     // window that is not an application window, or one of an application that is not active, is
     // not given the focus by being shown either. Making it the key window
     // asks for the focus explicitly (-[CGSWindow requestToplevelKeyboardFocus]).
+    _acceptsKeyboardInput = canBecomeKey;
     CGSToplevelHints hints = {
         .kind = kind,
         .acceptsKeyboardInput = canBecomeKey,
         .takesFocusWhenShown = _dock || (presentation == DarlingWindowPresentationApplication && [NSApp _mayTakeInputFocus]),
         .skipsTaskList = _skipTaskbar,
+        .nonactivating = [delegate _isNonactivatingPanel],
         .transientFor = parent != nil ? parent->_cgsWindow : nil,
     };
     [_cgsWindow setToplevelHints: &hints];
     // Mapping can reissue these hints after the application has set an out-of-limits frame.
     [self updateSizeHints: _styleMask widenedToFrame: YES];
+}
+
+- (void) focusLost {
+    if (_mapped && [_delegate _isNonactivatingPanel])
+        [self updateWindowManagerHints];
 }
 
 // The window's presentation can change while it is on screen (its collection behavior): the window manager
@@ -1178,6 +1189,10 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
     // an application asks for both.
     if (!_mapped)
         return;
+    // -canBecomeKeyWindow can answer otherwise than when the window was shown, and a window manager does not
+    // give the focus to a window that says it takes no input.
+    if (!_acceptsKeyboardInput && [_delegate canBecomeKeyWindow])
+        [self updateWindowManagerHints];
     [_cgsWindow requestToplevelKeyboardFocus];
     // The window already holds the focus (the window manager gave it when the window was ordered in
     // and that did not make it key), so no FocusIn follows to report the request.

@@ -87,6 +87,8 @@
 	int _toplevelLevel;
 	BOOL _toplevelStacksByLevel;
 	BOOL _wantsInputFocus;       // the focus was asked for before the window was viewable: asked again when it is
+	BOOL _toplevelNonactivating; // the focus in it does not activate the application
+	Window _focusBefore;         // which window was active when such a window asked for the focus
 	BOOL _fullscreenRequested;   // what the window system was asked for, or last said
 	BOOL _fullscreenReported;    // what the UI layer was last told
 	BOOL _miniaturizedKnown;     // _miniaturized is what _NET_WM_STATE said; a change of the property drops it
