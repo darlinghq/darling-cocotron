@@ -9,7 +9,6 @@
 #import <QuartzCore/CAMediaTimingFunction.h>
 #import <QuartzCore/CAScrollLayer.h>
 #import <QuartzCore/CATransition.h>
-#import <QuartzCore/CATextLayer.h>
 #import <QuartzCore/CATransaction.h>
 #import <IOSurface/IOSurface.h>
 #import <Onyx2D/O2Image.h>
@@ -288,6 +287,12 @@ static void advanceShadowGeneration(uint32_t *generation) {
 }
 
 - (void) _setVisibleRectHint: (CGRect) rect {
+}
+
+- (void) _setAnimatedExtent: (CGRect) extent {
+}
+
+- (void) _takeAnimatedValuesOf: (CALayer *) model atTime: (CFTimeInterval) time {
 }
 
 - (CALayer *) superlayer {
@@ -1111,6 +1116,7 @@ static char CALayerModelLayerKey;
     NSDictionary *values = _CALayerValues(self, NO);
     if (values != nil)
         [_CALayerValues(copy, YES) setDictionary: values];
+    objc_setAssociatedObject(copy, &CALayerModelLayerKey, self, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     copy = [[copy initWithLayer: self] autorelease];
     if (copy == nil)
         return nil;
@@ -1147,8 +1153,11 @@ static char CALayerModelLayerKey;
     // the pointers are not retained.
     NS_EXTRA(CALayer, copy)->_delegate = NS_EXTRA(CALayer, self)->_delegate;
     NS_EXTRA(CALayer, copy)->_superlayer = NS_EXTRA(CALayer, self)->_superlayer;
-    objc_setAssociatedObject(copy, &CALayerModelLayerKey, self, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return copy;
+}
+
+- (BOOL) _isPresentationCopyOf: (id) layer {
+    return layer != nil && objc_getAssociatedObject(self, &CALayerModelLayerKey) == layer;
 }
 
 - (instancetype) modelLayer {
@@ -2122,12 +2131,11 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
 // for most layers) and makes that the
 // layer's contents, which the renderer uploads as a texture. A delegate that
 // implements -displayLayer: sets the contents itself instead.
-// While an animation of a key with +needsDisplayForKey: runs, the presentation copy draws, so
-// that the drawing code reads the animated value from self (observed on macOS 26.7.3).
+// While an animation of a value it draws from runs, the presentation copy draws, so that the
+// drawing code reads the animated value from self (observed on macOS 26.7.3).
 - (void) display {
     BOOL animated = _CALayerRedrawsForAnimations(self, [self convertTime: CACurrentMediaTime() fromLayer: nil], NULL);
-    if (animated)
-        NS_EXTRA(CALayer, self)->_showsAnimation = YES;
+    NS_EXTRA(CALayer, self)->_showsAnimation = animated;
 
     if (![self _drawsOwnContent] &&
         [NS_EXTRA(CALayer, self)->_delegate respondsToSelector: @selector(displayLayer:)]) {
@@ -2135,13 +2143,21 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
         return;
     }
 
-    CGRect extent = [self _contentsExtent];
+    CALayer *drawn = animated ? [self presentationLayer] ?: self : self;
+    NS_EXTRA(CALayer, self)->_showsAnimation = NO; // for the extent of the new contents
+    CGRect extent = [drawn _contentsExtent];
+    [self _setAnimatedExtent: extent];
+    NS_EXTRA(CALayer, self)->_showsAnimation = animated;
+    CGImageRef image = [self _newImageOf: drawn extent: extent];
+    [self setContents: (id) image];
+    CGImageRelease(image);
+}
+
+- (CGImageRef) _newImageOf: (CALayer *) drawn extent: (CGRect) extent {
     size_t width = CGRectIsNull(extent) ? 0 : (size_t) ceil(MAX(extent.size.width, 0));
     size_t height = CGRectIsNull(extent) ? 0 : (size_t) ceil(MAX(extent.size.height, 0));
-    if (width == 0 || height == 0) {
-        [self setContents: nil];
-        return;
-    }
+    if (width == 0 || height == 0)
+        return NULL;
 
     CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
     CGContextRef context = CGBitmapContextCreate(
@@ -2149,7 +2165,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
             kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
     CGColorSpaceRelease(colorSpace);
     if (context == NULL)
-        return;
+        return NULL;
 
     CGContextClearRect(context, CGRectMake(0, 0, width, height));
     // Layer coordinates: the extent's origin (the bounds origin, unless the layer
@@ -2160,17 +2176,11 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
         CGContextScaleCTM(context, 1, -1);
     }
     CGContextTranslateCTM(context, -extent.origin.x, -extent.origin.y);
-    CALayer *drawn = self;
-    // The copy of a text or shape layer lacks its string or path, so these draw themselves.
-    if (animated && ![self _drawsOwnContent] && ![self isKindOfClass: [CATextLayer class]])
-        drawn = [self presentationLayer] ?: self;
     [drawn drawInContext: context];
 
     CGImageRef image = CGBitmapContextCreateImage(context);
-    [self setContents: (id) image];
-    if (image != NULL)
-        CGImageRelease(image);
     CGContextRelease(context);
+    return image;
 }
 
 - (void) displayIfNeeded {
@@ -3291,6 +3301,10 @@ static void makeLayerDefaults(void) {
 // Whether a change of the property needs the layer redrawn; none of CALayer's own do.
 + (BOOL) needsDisplayForKey: (NSString *) key {
     return NO;
+}
+
++ (BOOL) _redrawsForAnimationOfKey: (NSString *) key {
+    return [self needsDisplayForKey: key];
 }
 
 + (id<CAAction>) defaultActionForKey: (NSString *) key {

@@ -19,6 +19,7 @@
 
 #import <QuartzCore/CAGradientLayer.h>
 #import <objc/runtime.h>
+#import "CALayerInternal.h"
 
 // Stored as associated objects rather than ivars to keep CAGradientLayer's
 // instance layout unchanged across ABIs (including i386 fragile ABI).
@@ -132,6 +133,21 @@ NSString *const kCAGradientLayerConic = @"conic";
     [NS_EXTRA(CAGradientLayer, self)->_type release];
     NS_EXTRA(CAGradientLayer, self)->_type = type;
     [self setNeedsDisplay];
+}
+
++ (BOOL) _redrawsForAnimationOfKey: (NSString *) key {
+    return [key isEqualToString: @"colors"] || [key isEqualToString: @"locations"] ||
+           [key isEqualToString: @"startPoint"] || [key isEqualToString: @"endPoint"] ||
+           [super _redrawsForAnimationOfKey: key];
+}
+
+- (void) _takeAnimatedValuesOf: (CALayer *) layer atTime: (CFTimeInterval) time {
+    CAGradientLayer *model = (CAGradientLayer *) layer;
+
+    [self setColors: _CALayerAnimatedArray(model, @"colors", [model colors], time)];
+    [self setLocations: _CALayerAnimatedArray(model, @"locations", [model locations], time)];
+    [self setStartPoint: _CALayerAnimatedPoint(model, @"startPoint", [model startPoint], time)];
+    [self setEndPoint: _CALayerAnimatedPoint(model, @"endPoint", [model endPoint], time)];
 }
 
 - (BOOL) _drawsOwnContent {

@@ -139,9 +139,54 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
 
 - initWithLayer: (id) layer {
     self = [super initWithLayer: layer];
-    if (self != nil)
-        [self _setShapeDefaults];
+    if (self == nil)
+        return nil;
+    [self _setShapeDefaults];
+    if ([self _isPresentationCopyOf: layer]) {
+        CAShapeLayer *other = layer;
+        [self setPath: [other path]];
+        [self setFillColor: [other fillColor]];
+        [self setFillRule: [other fillRule]];
+        [self setStrokeColor: [other strokeColor]];
+        [self setStrokeStart: [other strokeStart]];
+        [self setStrokeEnd: [other strokeEnd]];
+        [self setLineWidth: [other lineWidth]];
+        [self setMiterLimit: [other miterLimit]];
+        [self setLineCap: [other lineCap]];
+        [self setLineJoin: [other lineJoin]];
+        [self setLineDashPhase: [other lineDashPhase]];
+        [self setLineDashPattern: [other lineDashPattern]];
+        NS_EXTRA(CAShapeLayer, self)->_visibleHint = NS_EXTRA(CAShapeLayer, other)->_visibleHint;
+        NS_EXTRA(CAShapeLayer, self)->_hasVisibleHint = NS_EXTRA(CAShapeLayer, other)->_hasVisibleHint;
+    }
     return self;
+}
+
++ (BOOL) _redrawsForAnimationOfKey: (NSString *) key {
+    static NSString *const keys[] = {@"path", @"fillColor", @"strokeColor", @"strokeStart", @"strokeEnd",
+                                     @"lineWidth", @"miterLimit", @"lineDashPhase"};
+
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
+        if ([key isEqualToString: keys[i]])
+            return YES;
+    return [super _redrawsForAnimationOfKey: key];
+}
+
+- (void) _takeAnimatedValuesOf: (CALayer *) layer atTime: (CFTimeInterval) time {
+    CAShapeLayer *model = (CAShapeLayer *) layer;
+
+    [self setPath: _CALayerAnimatedPath(model, @"path", [model path], time)];
+    [self setFillColor: _CALayerAnimatedColor(model, @"fillColor", [model fillColor], time)];
+    [self setStrokeColor: _CALayerAnimatedColor(model, @"strokeColor", [model strokeColor], time)];
+    [self setStrokeStart: _CALayerAnimatedNumber(model, @"strokeStart", [model strokeStart], time)];
+    [self setStrokeEnd: _CALayerAnimatedNumber(model, @"strokeEnd", [model strokeEnd], time)];
+    [self setLineWidth: _CALayerAnimatedNumber(model, @"lineWidth", [model lineWidth], time)];
+    [self setMiterLimit: _CALayerAnimatedNumber(model, @"miterLimit", [model miterLimit], time)];
+    [self setLineDashPhase: _CALayerAnimatedNumber(model, @"lineDashPhase", [model lineDashPhase], time)];
+}
+
+- (void) _setAnimatedExtent: (CGRect) extent {
+    NS_EXTRA(CAShapeLayer, self)->_animatedExtent = extent;
 }
 
 - (void) dealloc {
@@ -294,6 +339,8 @@ static CGFloat strokeWidthOf(CGFloat lineWidth) {
 // with empty bounds still shows its path. The extent is the path's bounding
 // box, widened for the stroke, on whole pixels.
 - (CGRect) _contentsExtent {
+    if (NS_EXTRA(CALayer, self)->_showsAnimation)
+        return NS_EXTRA(CAShapeLayer, self)->_animatedExtent;
     CGPathRef path = NS_EXTRA(CAShapeLayer, self)->_path;
     if (path == NULL || CGPathIsEmpty(path))
         return CGRectZero;
