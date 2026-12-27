@@ -27,6 +27,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @interface NSView (NSArchivedSubviews)
 - (void) _adoptArchivedSubviews: (NSArray *) views;
+- (void) _decodeViewAttributesFromKeyedCoder: (NSKeyedUnarchiver *) coder;
 @end
 
 @implementation NSCustomView
@@ -78,6 +79,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             // this matches Cocoa behaviour
             [newView _adoptArchivedSubviews: [[subviews reverseObjectEnumerator] allObjects]];
             [_subviews removeAllObjects];
+
+            [newView _decodeViewAttributesFromKeyedCoder: (NSKeyedUnarchiver *) coder];
 
             // The view of the custom class takes the Auto Layout state of the archive too: the
             // constraints of a view are decoded with their items resolving to newView.
