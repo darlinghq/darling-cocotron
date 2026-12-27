@@ -305,7 +305,9 @@ set(AppKit_sources
 	NSButton.m
 	NSPrintPanel.m
 	NSWindowController.m
+	NSWindowTab.m
 	NSWindowTabGroup.m
+	_NSWindowTabStripView.m
 	NSWritingToolsCoordinator.m
 	NSWritingToolsCoordinatorContext.m
 	NSColorSampler.m

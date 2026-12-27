@@ -49,6 +49,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSStoryboard-Private.h>
 #import <AppKit/NSToolTipWindow.h>
 #import <AppKit/NSSystemInfoPanel.h>
+#import <AppKit/NSWindowTabGroup+Private.h>
 #import <AppKit/NSWindow-Private.h>
 #import <AppKit/NSWindowController.h>
 #import <AppKit/NSWorkspace.h>
@@ -1568,7 +1569,7 @@ static BOOL windowCountsInOrderedWindows(NSWindow *window) {
 
     for (NSWindow *window in [self orderedWindows]) {
         if ([window isVisible] && ![window isMiniaturized] &&
-            [window canBecomeKeyWindow])
+            ![window _isUnselectedTab] && [window canBecomeKeyWindow])
             [candidates addObject: window];
     }
 
@@ -2350,6 +2351,8 @@ static BOOL terminateAfterLastWindowClosedSetting(void) {
             return YES;
         if ([[self mainMenu] performKeyEquivalent: event])
             return YES;
+        if ([[self keyWindow] _performTabKeyEquivalent: event])
+            return YES;
     }
     // documentation says to send it to all windows
     return NO;
@@ -2654,6 +2657,32 @@ static BOOL responderChainContains(id start, id obj) {
     return [self _searchForAction: action window: window sender: nil];
 }
 
+// QUIRK: the application, then its delegate, then the rest of the application's responder chain. Not documented.
+// Evidence: black-box observation on macOS 26.7.3 (tier 2). Test: tests/appkit-target-for-action.m
+- _searchApplicationForAction: (SEL) action sender: sender {
+    id match = targetOrSupplemental(self, action, sender);
+    if (match != nil)
+        return match;
+
+    match = directTarget([self delegate], action);
+    if (match != nil)
+        return match;
+
+    match = [self _searchForAction: action responder: [self nextResponder] sender: sender];
+    if (match != nil)
+        return match;
+
+    // The documents are reached through their windows' controllers; the document controller's current
+    // document is not asked on its own (black-box observation on macOS 26.7.3 and 10.14.4, x86_64, with a current
+    // document that has no window; test: tests/appkit-target-for-action.m).
+    return directTarget([NSDocumentController sharedDocumentController], action);
+}
+
+- _targetForAction: (SEL) action startingInWindow: (NSWindow *) window {
+    id match = [self _searchForAction: action window: window];
+    return match != nil ? match : [self _searchApplicationForAction: action sender: nil];
+}
+
 - targetForAction: (SEL) action {
     return [self targetForAction: action to: nil from: nil];
 }
@@ -2681,28 +2710,7 @@ static BOOL responderChainContains(id start, id obj) {
             return match;
     }
 
-    // QUIRK: the application, then its delegate, then the rest of the application's responder chain. Not documented.
-    // Evidence: black-box observation on macOS 26.7.3 (tier 2). Test: tests/appkit-target-for-action.m
-    match = targetOrSupplemental(self, action, sender);
-    if (match != nil)
-        return match;
-
-    match = directTarget([self delegate], action);
-    if (match != nil)
-        return match;
-
-    match = [self _searchForAction: action responder: [self nextResponder] sender: sender];
-    if (match != nil)
-        return match;
-
-    // The documents are reached through their windows' controllers above; the document controller's current
-    // document is not asked on its own (black-box observation on macOS 26.7.3 and 10.14.4, x86_64, with a current
-    // document that has no window; test: tests/appkit-target-for-action.m).
-    match = directTarget([NSDocumentController sharedDocumentController], action);
-    if (match != nil)
-        return match;
-
-    return nil;
+    return [self _searchApplicationForAction: action sender: sender];
 }
 
 - (BOOL) sendAction: (SEL) action to: target from: sender {
@@ -2831,7 +2839,7 @@ static BOOL activationInProgress;
     if (![window isVisible]) {
         window = nil;
         for (NSWindow *check in [self orderedWindows]) {
-            if ([check isVisible] && [check canBecomeKeyWindow]) {
+            if ([check isVisible] && ![check _isUnselectedTab] && [check canBecomeKeyWindow]) {
                 window = check;
                 break;
             }
@@ -3309,7 +3317,8 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
     for (i = 0; i < count; ++i) {
         id target = [[windowsItems objectAtIndex: i] target];
 
-        if ([target isKindOfClass: [NSWindow class]])
+        // Ordering a tab front would select it.
+        if ([target isKindOfClass: [NSWindow class]] && ![target _isUnselectedTab])
             [visibleWindows addObject: target];
     }
 

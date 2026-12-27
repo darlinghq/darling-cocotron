@@ -26,6 +26,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSToolbarView.h>
 #import <AppKit/NSWindow-Private.h>
 #import <AppKit/NSWindow.h>
+#import <AppKit/NSWindowTabGroup+Private.h>
+#import <AppKit/_NSWindowTabStripView.h>
 
 @interface NSWindow (private)
 - (BOOL) hasMainMenu;
@@ -128,6 +130,14 @@ static void fillThemeBackground(NSWindow *window, NSRect rect) {
     fillThemeBackground([self window], rect);
 }
 
+- (NSView *) _tabStrip {
+    for (NSView *view in _subviews) {
+        if ([view isKindOfClass: [_NSWindowTabStripView class]])
+            return view;
+    }
+    return nil;
+}
+
 - (void) resizeSubviewsWithOldSize: (NSSize) oldSize {
     NSView *menuView = nil;
     NSToolbarView *toolbarView = nil;
@@ -151,7 +161,8 @@ static void fillThemeBackground(NSWindow *window, NSRect rect) {
 
     // Any other subview follows its own autoresizing mask.
     for (NSView *view in [[_subviews copy] autorelease])
-        if (view != contentView && view != menuView && view != toolbarView)
+        if (view != contentView && view != menuView && view != toolbarView &&
+            ![view isKindOfClass: [_NSWindowTabStripView class]])
             [view resizeWithOldSuperviewSize: oldSize];
 
     // subtracts menu height but not toolbar height
@@ -192,6 +203,19 @@ static void fillThemeBackground(NSWindow *window, NSRect rect) {
     // A hidden toolbar takes no room
     if (toolbarView != nil && ![toolbarView isHidden])
         contentFrame.size.height -= toolbarFrame.size.height;
+
+    // Only a bar that is there takes room: a member resized before it has one
+    // would keep the reduced content if it left again before getting it.
+    NSView *tabStrip = [self _tabStrip];
+    if (tabStrip != nil) {
+        CGFloat tabBarHeight = [[self window] _tabBarHeight];
+        [tabStrip setFrame: NSMakeRect(NSMinX(contentFrame),
+                                       NSMaxY(contentFrame) - [self _tabStripTopInset] - tabBarHeight,
+                                       NSWidth(contentFrame), tabBarHeight)];
+        // A full-size content view extends under the bar.
+        if (!([[self window] styleMask] & NSWindowStyleMaskFullSizeContentView))
+            contentFrame.size.height -= tabBarHeight;
+    }
     [contentView setFrame: contentFrame];
 }
 
@@ -200,6 +224,45 @@ static void fillThemeBackground(NSWindow *window, NSRect rect) {
 // content rect of a titled window (+frameRectForContentRect:styleMask:) on
 // macOS 10.14.4 and 26.7.3.
 static const CGFloat NSThemeFrameTitlebarHeight = 22;
+
+- (BOOL) _updateTabStrip {
+    _NSWindowTabStripView *strip = (_NSWindowTabStripView *) [self _tabStrip];
+    BOOL shown = [[self window] _tabBarHeight] > 0;
+    BOOL changes = shown != (strip != nil);
+
+    if (changes && shown) {
+        strip = [[[_NSWindowTabStripView alloc] initWithFrame: NSZeroRect] autorelease];
+        [self addSubview: strip];
+    } else if (changes) {
+        [strip removeFromSuperview];
+    }
+    if (shown)
+        [strip _tabsDidChange];
+    return changes;
+}
+
+- (void) _redrawTabStrip {
+    [(_NSWindowTabStripView *) [self _tabStrip] _titlesDidChange];
+}
+
+- (void) _forgetTabStripPointer {
+    [(_NSWindowTabStripView *) [self _tabStrip] _forgetPointer];
+}
+
+// Only a full-size content view under a title bar that is not drawn leaves the
+// buttons in this view's own top area, and a toolbar there is already below them.
+- (CGFloat) _tabStripTopInset {
+    NSWindow *window = [self window];
+
+    for (NSView *view in _subviews) {
+        if ([view isKindOfClass: [NSToolbarView class]] && ![view isHidden])
+            return 0;
+    }
+    if (!([window styleMask] & NSWindowStyleMaskFullSizeContentView) ||
+        ![window _hasInvisibleTitlebarForStyleMask: [window styleMask]])
+        return 0;
+    return NSThemeFrameTitlebarHeight;
+}
 
 // The standard buttons go at the top left of the title bar area, 7, 27 and 47
 // points from the left edge and 3 points below the top, as on Mac OS X
@@ -303,6 +366,13 @@ static NSRect standardButtonFrame(NSWindowButton kind, NSRect bounds) {
     Class buttonClass = NSClassFromString(@"NSStandardWindowButton");
     if ([subview isKindOfClass: buttonClass])
         return;
+    // A content view set later must not cover the tab bar.
+    NSView *tabStrip = [self _tabStrip];
+    if (tabStrip != nil && subview != tabStrip) {
+        [self addSubview: tabStrip positioned: NSWindowAbove relativeTo: nil];
+        // So does its native window, which it has over layer-backed content.
+        [[self window] _restackSubWindows];
+    }
     for (NSView *view in [[_subviews copy] autorelease])
         if ([view isKindOfClass: buttonClass])
             [self addSubview: view positioned: NSWindowAbove relativeTo: nil];

@@ -359,7 +359,11 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 	switch (place)
 	{
 		case kCGSOrderOut:
-			XUnmapWindow(_display, _window);
+			// An iconic window is unmapped already: only the message XWithdrawWindow sends tells the manager (ICCCM 4.1.4)
+			if (_toplevel)
+				XWithdrawWindow(_display, _window, DefaultScreen(_display));
+			else
+				XUnmapWindow(_display, _window);
 			_toplevelShown = NO;
 			[self _cgsWindowShownChanged: NO];
 			if (_holdsMenuInput)

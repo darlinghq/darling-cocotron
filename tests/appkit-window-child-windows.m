@@ -73,6 +73,11 @@ int main(int argc, char **argv) {
         CHECK([child parentWindow] == parent, "the child knows its parent");
         CHECK([child isVisible], "a child of a visible window is shown");
         CHECK(![child isKeyWindow], "adding a child does not make it key");
+        [parent orderFront: nil];
+        spin(0.2);
+        NSArray *order = [NSWindow windowNumbersWithOptions: 0];
+        CHECK([order indexOfObject: @([child windowNumber])] < [order indexOfObject: @([parent windowNumber])],
+              "a child stays in front of a parent that is ordered front");
 
         NSWindow *hidden = make(@"child-hidden", NSMakeRect(p0.x + 80, p0.y + 80, 60, 40), NSWindowStyleMaskBorderless);
         [parent addChildWindow: hidden ordered: NSWindowAbove];
