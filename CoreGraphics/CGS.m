@@ -239,6 +239,7 @@ static void registerProcessConnectionOnce(void)
 		notify_register_check(name, &token) != NOTIFY_STATUS_OK)
 		return;
 	notify_set_state(token, start != 0 ? start : 1);
+	notify_post(kCGSProcessConnectionsNotificationName);
 	// The token stays registered; the entry is replaced by the next process with this pid.
 }
 
