@@ -183,6 +183,68 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return [[self subviews] lastObject];
 }
 
+// QUIRK: the content view of a box gets the area inside the margins, the border and the title, also when the box
+// does not autoresize its subviews. A bordered primary or secondary box adds 3 points on every side (the inset of
+// the drawn box) and a custom one its border width. A title above the top or below the bottom adds 15 points to the
+// margin there; the other title positions have a fixed inset in place of it. A separator and an old style box keep
+// their content as it is. Evidence: black-box observation on macOS 10.14.4 (tier 2) with the default title font;
+// macOS 26.7.3 tiles the content the same way with smaller insets.
+// Test: tests/appkit-box-content-tiling.m
+- (void) _tileContentView {
+    NSView *content = [self contentView];
+    NSBoxType type = [self boxType];
+    BOOL bordered = [self borderType] != NSNoBorder;
+
+    if (content == nil || type == NSBoxSeparator || type == NSBoxOldStyle)
+        return;
+
+    CGFloat border = 0;
+    if (bordered)
+        border = type == NSBoxCustom ? [self borderWidth] : 3;
+    CGFloat side = _contentViewMargins.width + border;
+    CGFloat bottom = _contentViewMargins.height + border;
+    CGFloat top = bottom;
+
+    if (type != NSBoxCustom) {
+        switch ([self titlePosition]) {
+        case NSAboveTop:
+            top += 15;
+            break;
+        case NSAtTop:
+            top = 15;
+            break;
+        case NSBelowTop:
+            top = 16 + border;
+            break;
+        case NSAboveBottom:
+            bottom = 16 + border;
+            break;
+        case NSAtBottom:
+            bottom = 15;
+            break;
+        case NSBelowBottom:
+            bottom += 15;
+            break;
+        default:
+            break;
+        }
+    }
+
+    NSSize size = [self bounds].size;
+    [content setFrame: NSMakeRect(side, bottom, MAX(size.width - 2 * side, 0), MAX(size.height - bottom - top, 0))];
+}
+
+- (void) setFrameSize: (NSSize) size {
+    [super setFrameSize: size];
+    [self _tileContentView];
+}
+
+// macOS 26.7.3 moves the content view when the box is laid out
+- (void) layout {
+    [super layout];
+    [self _tileContentView];
+}
+
 - (NSSize) contentViewMargins {
     return _contentViewMargins;
 }
@@ -197,6 +259,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (void) setBoxType: (NSBoxType) value {
     NS_EXTRA(NSBox, self)->_boxType = value;
+    [self _tileContentView];
     [self setNeedsDisplay: YES];
 }
 
@@ -226,17 +289,20 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         [view setFrame: contentFrame];
         [view setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
         [self addSubview: view];
+        [self _tileContentView];
     }
     [view release];
 }
 
 - (void) setContentViewMargins: (NSSize) value {
     _contentViewMargins = value;
+    [self _tileContentView];
     [self setNeedsDisplay: YES];
 }
 
 - (void) setTitlePosition: (NSTitlePosition) value {
     NS_EXTRA(NSBox, self)->_titlePosition = value;
+    [self _tileContentView];
     [self setNeedsDisplay: YES];
 }
 
