@@ -1537,24 +1537,8 @@ BOOL O2PDFScannerPopStream(O2PDFScanner *self, O2PDFStream **value) {
     return [lastObject checkForType: kO2PDFObjectTypeStream value: value];
 }
 
-NSData *O2PDFScannerCreateDataWithLength(O2PDFScanner *self, size_t length) {
-    NSArray *streams = [self->_stream streams];
-    O2PDFObject *object = [streams objectAtIndex: self->_currentStream];
-    O2PDFStream *stream;
-
-    if (![object checkForType: kO2PDFObjectTypeStream value: &stream])
-        return nil;
-
-    NSData *data = [stream data];
-    // an image dictionary can promise more bytes than the stream holds
-    length = MIN(length, [data length] - self->_position);
-
-    NSData *result =
-            [data subdataWithRange: NSMakeRange(self->_position, length)];
-
-    self->_position += length;
-
-    return result;
+NSData *O2PDFScannerInlineImageData(O2PDFScanner *self) {
+    return [self->_streamData subdataWithRange: self->_imageRange];
 }
 
 - (BOOL) scanStream: (O2PDFStream *) stream {
@@ -1598,6 +1582,20 @@ NSData *O2PDFScannerCreateDataWithLength(O2PDFScanner *self, size_t length) {
                     beginsImageData ? inlineImageLength(_stack, length - operatorEnd) : -1;
             O2PDFOperatorCallback callback =
                     [_operatorTable callbackForName: name];
+            // Image data is not tokens: find where it ends before the callback asks for it.
+            O2PDFInteger imageEnd = 0;
+            BOOL imageEnds = beginsImageData &&
+                    findInlineImageEnd(bytes, length, operatorEnd, dataLength, &imageEnd);
+
+            _streamData = data;
+            _imageRange = NSMakeRange(0, 0);
+            if (imageEnds) {
+                // one white-space character separates ID from the data
+                O2PDFInteger start = operatorEnd;
+                if (start < imageEnd && isWhiteSpace(bytes[start]))
+                    start++;
+                _imageRange = NSMakeRange(start, imageEnd - start);
+            }
 
             // Only operators with a registered callback invoke anything (the
             // CGPDFScannerScan documentation); one without is passed over, and
@@ -1608,11 +1606,12 @@ NSData *O2PDFScannerCreateDataWithLength(O2PDFScanner *self, size_t length) {
             // (PDF 32000-1 7.8.2), so whatever its callback left unpopped does
             // not carry over to the next operator.
             [_stack removeAllObjects];
-            // Image data is not tokens, however much of it the callback read.
-            if (beginsImageData &&
-                !findInlineImageEnd(bytes, length, operatorEnd, dataLength, &_position)) {
-                result = NO;
-                break;
+            if (beginsImageData) {
+                if (!imageEnds) {
+                    result = NO;
+                    break;
+                }
+                _position = imageEnd;
             }
             [pool drain];
             pool = [[NSAutoreleasePool alloc] init];
