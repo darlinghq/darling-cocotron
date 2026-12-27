@@ -1,3 +1,4 @@
+#include "KTEmojiPresentation.h"
 #import <CoreText/CTLine.h>
 #import <CoreText/CTRun.h>
 #import <CoreText/CTStringAttributes.h>
@@ -460,7 +461,9 @@ static unsigned char *scanClusterRunFlags(CFStringRef string,
         // A missing glyph for an ignorable character asks for no fallback font. The text and emoji variation selectors
         // do: they can change which font the whole sequence needs (as for U+FE0F on macOS 26.7.3, but not U+FE00).
         bool selector = c == 0xFE0E || c == 0xFE0F;
-        if (glyphs[index] == 0 && (selector || !KTIsDefaultIgnorableCharacter(c))) {
+        // An emoji may take another font than one that has a glyph for it.
+        if ((glyphs[index] == 0 && (selector || !KTIsDefaultIgnorableCharacter(c))) ||
+            (c >= 0x2300 && c < 0xD800 && KTHasEmojiPresentation(characters, range.length, index))) {
             if (allocClusterFlags(&flags, count, stackFlags, stackCap) == NULL)
                 return NULL;
             CFRange cluster = CFStringGetRangeOfComposedCharactersAtIndex(
@@ -517,7 +520,7 @@ static CFDictionaryRef createClusterRun(
             baseFont, characters, mappedGlyphs, characterCount);
     CTFontRef selectedFont = baseFont;
     CTFontRef fallbackFont = NULL;
-    if (!baseCovers) {
+    if (!baseCovers || KTHasEmojiPresentation(characters, characterCount, 0)) {
         fallbackFont = CTFontCreateForString(
                 baseFont, normalized, CFRangeMake(0, characterCount));
         if (fallbackFont != NULL) {

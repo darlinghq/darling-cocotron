@@ -1322,7 +1322,7 @@ static O2Font_freetype *copyCoveringFont(FT_Face face, NSString *sourcePath,
 
 O2FontRef O2FontCreateWithCodePointCoverage(const uint32_t *codePoints,
                                            size_t count, FT_Face baseFace,
-                                           const char *language) {
+                                           const char *language, bool emoji) {
     if (codePoints == NULL || count == 0)
         return nil;
 
@@ -1380,7 +1380,7 @@ O2FontRef O2FontCreateWithCodePointCoverage(const uint32_t *codePoints,
     // The answer to a query is kept: sorting every installed font, and opening
     // faces until one covers the text, took milliseconds for each text with a
     // character its font lacks, every time the text was laid out.
-    NSMutableString *query = [NSMutableString stringWithFormat: @"%s|%d|%d|%d|%s|",
+    NSMutableString *query = [NSMutableString stringWithFormat: @"%d|%s|%d|%d|%d|%s|", emoji,
             baseFace != NULL && baseFace->family_name != NULL ? baseFace->family_name : "",
             baseFace != NULL && (baseFace->style_flags & FT_STYLE_FLAG_BOLD) != 0,
             baseFace != NULL && (baseFace->style_flags & FT_STYLE_FLAG_ITALIC) != 0,
@@ -1409,8 +1409,9 @@ O2FontRef O2FontCreateWithCodePointCoverage(const uint32_t *codePoints,
     }
     FcDefaultSubstitute(pattern);
     // The best match can be a color bitmap font (some emoji fonts cover
-    // symbols such as U+2699), which this renderer cannot draw: take the first
-    // font, in fontconfig's order, that has every code point as outlines.
+    // symbols such as U+2699): for text take the first font, in fontconfig's
+    // order, that has every code point as outlines, and for emoji the first
+    // color font that has them.
     FcCharSet *required = NULL; // owned by the pattern
     FcPatternGetCharSet(pattern, FC_CHARSET, 0, &required);
     FcResult result;
@@ -1428,7 +1429,7 @@ O2FontRef O2FontCreateWithCodePointCoverage(const uint32_t *codePoints,
         FcBool outline = FcTrue, color = FcFalse;
         FcPatternGetBool(font, FC_OUTLINE, 0, &outline);
         FcPatternGetBool(font, FC_COLOR, 0, &color);
-        if (!outline)
+        if (emoji ? !color : !outline)
             continue;
         // FcFontSort lists every installed font, and opening a face reads its
         // file: skip the ones fontconfig knows lack a code point.
@@ -1453,7 +1454,7 @@ O2FontRef O2FontCreateWithCodePointCoverage(const uint32_t *codePoints,
         BOOL covers = FT_Select_Charmap(face, FT_ENCODING_UNICODE) == 0;
         for (size_t index = 0; covers && index < count; ++index)
             covers = FT_Get_Char_Index(face, codePoints[index]) != 0;
-        if (covers && color)
+        if (covers && color && !emoji)
             covers = O2FontFaceHasOutlines(face, codePoints, count);
         if (covers) {
             sourceFaceIndex = faceIndex;
