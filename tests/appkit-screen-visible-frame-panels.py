@@ -68,6 +68,7 @@ class Program:
 
 
 def main():
+    global HEIGHT
     work = tempfile.mkdtemp(prefix="kwin-panels-", dir=os.environ.get("TMPDIR"))
     runtime = os.path.join(work, "run")
     os.mkdir(runtime, 0o700)
@@ -77,6 +78,8 @@ def main():
     for name in ("DISPLAY", "WAYLAND_DISPLAY"):
         env.pop(name, None)
     name = sys.argv[2] if len(sys.argv) > 2 else "kwin"
+    if name == "x11":
+        HEIGHT = 1024  # Xvfb's RandR output is 1280x1024 whatever the screen is
     panel_program = build_x11_panel(work) if name == "x11" else build_panel(work)
     if name == "x11":
         display = ":%d" % next(n for n in range(100, 200) if not os.path.exists("/tmp/.X11-unix/X%d" % n))
