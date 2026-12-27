@@ -226,6 +226,9 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
 - (void) _titlebarVisibilityChanged;
 - (void) textInputFirstResponderChanged;
 - (BOOL) _hasEstablishedKeyViewLoop;
+- (void) _establishFirstResponder;
+- (void) _keepFirstResponderWhenMadeKey;
+- (NSView *) _firstKeyViewInReadingOrder;
 - (void) _makeFirstResponder: (NSResponder *) responder selecting: (NSSelectionDirection) direction;
 - (void) _passKeyToFrontmostWindow;
 @end
@@ -3376,6 +3379,23 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     }
     NS_EXTRA(NSWindow, self)->_hasBeenOnScreen = YES;
 
+    [self _establishFirstResponder];
+}
+
+// The focus is chosen already: becoming key for the first time does not choose it again.
+- (void) _keepFirstResponderWhenMadeKey {
+    NS_EXTRA(NSWindow, self)->_hasBeenOnScreen = YES;
+}
+
+- (NSView *) _firstKeyViewInReadingOrder {
+    for (_NSKeyViewPosition *position in [_NSKeyViewPosition sortedKeyViewPositionsWithView: _contentView])
+        if ([[position view] canBecomeKeyView])
+            return [position view];
+    return nil;
+}
+
+// Gives the focus to the view the window starts with.
+- (void) _establishFirstResponder {
     // Ref. http://www.cocoadev.com/index.pl?KeyViewLoopGuidelines
     // If there is an initial first responder there is a manual key view loop
     // and we don't calculate one
