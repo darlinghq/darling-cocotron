@@ -403,29 +403,35 @@ static void appendSegment(NSMutableData *data, uint8_t type, NSPoint point) {
     return newPath;
 }
 
-- (CGPathRef) CGPath {
+static CGPathRef createCGPath(NSBezierPath *self) {
     CGMutablePathRef path = CGPathCreateMutable();
-    NSPoint points[3];
-    NSInteger count = [self elementCount];
+    CGPoint *points = self->_points;
 
-    for (NSInteger i = 0; i < count; i++) {
-        switch ([self elementAtIndex: i associatedPoints: points]) {
+    for (int i = 0; i < self->_numberOfElements; i++) {
+        switch (self->_elements[i]) {
         case NSMoveToBezierPathElement:
             CGPathMoveToPoint(path, NULL, points[0].x, points[0].y);
+            points += 1;
             break;
         case NSLineToBezierPathElement:
             CGPathAddLineToPoint(path, NULL, points[0].x, points[0].y);
+            points += 1;
             break;
         case NSCurveToBezierPathElement:
             CGPathAddCurveToPoint(path, NULL, points[0].x, points[0].y, points[1].x, points[1].y, points[2].x,
                                   points[2].y);
+            points += 3;
             break;
         case NSClosePathBezierPathElement:
             CGPathCloseSubpath(path);
             break;
         }
     }
-    return (CGPathRef) [(id) path autorelease];
+    return path;
+}
+
+- (CGPathRef) CGPath {
+    return (CGPathRef) [(id) createCGPath(self) autorelease];
 }
 
 - (void) setCGPath: (CGPathRef) path {
@@ -748,9 +754,16 @@ static int numberOfPointsForOperator(int op) {
     return (_numberOfElements == 0) ? YES : NO;
 }
 
+// The box of the drawn path, without the control points. Observed on macOS 26.7.3 (black box).
+// Test: tests/appkit-path-exact-box.m
 - (NSRect) bounds {
-    // FIXME: not correct
-    return [self controlPointBounds];
+    if (_numberOfPoints == 0)
+        return CGRectZero;
+
+    CGPathRef path = createCGPath(self);
+    NSRect bounds = CGPathGetPathBoundingBox(path);
+    CGPathRelease(path);
+    return bounds;
 }
 
 - (NSRect) controlPointBounds {
@@ -1136,9 +1149,14 @@ static void cgArcFromApply(void *info, const CGPathElement *element) {
 // Four curves of a quarter turn each, counterclockwise from -45 degrees, and no close element (observed on
 // macOS 26.7.3)
 - (void) appendBezierPathWithOvalInRect: (NSRect) rect {
+    if (CGRectIsNull(rect))
+        return;
+
     CGFloat rx = rect.size.width / 2, ry = rect.size.height / 2;
     NSPoint center = NSMakePoint(rect.origin.x + rx, rect.origin.y + ry);
-    CGFloat k = 4 * (M_SQRT2 - 1) / 3; // control point distance of a quarter turn
+    // control point distance of a quarter turn: 4 * (sqrt(2) - 1) / 3 rounded down, or rounding would push the bounds
+    // out of the rectangle
+    CGFloat k = 0.552284749830793;
     CGFloat angle = -M_PI_4;
 
     [self moveToPoint: NSMakePoint(center.x + rx * cos(angle), center.y + ry * sin(angle))];
@@ -1549,35 +1567,11 @@ static void _addPathToContext(NSBezierPath *self, CGContextRef context) {
     }
 }
 
-// The outline of the path as a CGPath, for the focus ring style; NULL when no focus ring is asked for.
+// The outline of the path for the focus ring style; NULL when no focus ring is asked for.
 static CGPathRef focusRingPathForBezierPath(NSBezierPath *self) {
     if ([[NSGraphicsContext currentContext] _focusRingPlacement] == 0)
         return NULL;
-
-    CGMutablePathRef path = CGPathCreateMutable();
-    CGPoint *points = self->_points;
-
-    for (int i = 0; i < self->_numberOfElements; i++) {
-        switch (self->_elements[i]) {
-        case NSMoveToBezierPathElement:
-            CGPathMoveToPoint(path, NULL, points[0].x, points[0].y);
-            points += 1;
-            break;
-        case NSLineToBezierPathElement:
-            CGPathAddLineToPoint(path, NULL, points[0].x, points[0].y);
-            points += 1;
-            break;
-        case NSCurveToBezierPathElement:
-            CGPathAddCurveToPoint(path, NULL, points[0].x, points[0].y, points[1].x, points[1].y, points[2].x,
-                                  points[2].y);
-            points += 3;
-            break;
-        case NSClosePathBezierPathElement:
-            CGPathCloseSubpath(path);
-            break;
-        }
-    }
-    return path;
+    return createCGPath(self);
 }
 
 - (void) stroke {
