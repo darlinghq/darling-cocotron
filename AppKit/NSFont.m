@@ -458,9 +458,9 @@ static NSFont *userFontFromDefaults(CGFloat size, NSString *nameKey, NSString *s
 }
 
 // QUIRK: the user font is Helvetica, 12 points unless a size is asked for, and the user defaults NSFont and NSFontSize
-// replace the face and that size; NSFixedPitchFont and NSFixedPitchFontSize do the same for the fixed pitch font. The documentation gives neither the face nor the keys' effect. Evidence:
-// black-box observation on macOS 10.14.4 and 27.3 of the two methods and of a new rich NSTextView's typing font
-// (tier 2). Test: appkit-user-font.m
+// replace the face and that size; NSFixedPitchFont and NSFixedPitchFontSize do the same for the fixed pitch font. The
+// documentation gives neither the face nor the keys' effect. Evidence: black-box observation on macOS 10.14.4 and 27.3
+// of the two methods and of a new rich NSTextView's typing font (tier 2). Test: appkit-user-font.m
 + (NSFont *) userFontOfSize: (CGFloat) size {
     return userFontFromDefaults(size, @"NSFont", @"NSFontSize", @"Helvetica", 12.0);
 }
