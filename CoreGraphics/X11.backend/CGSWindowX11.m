@@ -1587,10 +1587,30 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	return kCGSErrorSuccess;
 }
 
+// The process's other managed window that has the focus and that this one can be ordered above, or nil. Some window
+// managers (xfwm4 among them) focus a window that is raised, but none that is ordered above a sibling: with such a
+// window of the process focused, going above it brings this one to the front and leaves the focus where it is.
+-(CGSWindowX11*) _focusedWindowOfProcess
+{
+	Window focused;
+	int revert;
+
+	if (_toplevelUnmanaged || !isViewable(_display, _window))
+		return nil;
+	XGetInputFocus(_display, &focused, &revert);
+
+	CGSWindowX11* window = (CGSWindowX11*) [_x11Connection _cgsWindowForNativeWindow: focused];
+
+	return window != nil && window != self && !window->_toplevelUnmanaged ? window : nil;
+}
+
 -(CGError) orderToplevelAbove:(CGSWindow*) sibling
 {
 	if (!_toplevel)
 		return kCGErrorIllegalArgument;
+	// Ordering a window in front does not give it the focus
+	if (sibling == nil)
+		sibling = [self _focusedWindowOfProcess];
 	if (sibling == nil)
 		XRaiseWindow(_display, _window);
 	else if ([self _stackRelativeTo: sibling mode: Above] != kCGSErrorSuccess)
