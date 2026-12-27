@@ -20,6 +20,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSGraphicsContextFunctions.h>
 #import <AppKit/NSLayoutManager.h>
+#import <AppKit/NSAttributedString.h>
+#import <AppKit/NSParagraphStyle.h>
 #import <AppKit/NSStringDrawer.h>
 #import <AppKit/NSStringDrawing.h>
 #import <AppKit/NSTextContainer.h>
@@ -64,6 +66,10 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
 - (instancetype) initWithAttributedString: (NSAttributedString *) string
                                   maxSize: (NSSize) size;
 - (void) drawAtPoint: (NSPoint) point;
+@end
+
+@interface NSLayoutManager (NSStringDrawerLineHeight)
+- (CGFloat) _lineHeightForFont: (NSFont *) font;
 @end
 
 // The layout manager that strings are measured and drawn with as a whole. Its lines of the system font are a little
@@ -371,44 +377,57 @@ __attribute__((visibility("hidden")))
 
     NSMutableArray *lines = [NSMutableArray array];
     CGFloat height = 0;
+    NSRect extraLine = [_layoutManager extraLineFragmentRect];
     NSUInteger index = 0;
-    CGFloat lineTop = 0, lineLeft = 0;
+    BOOL complete = YES;
     while (index < glyphs.length) {
-        NSRange lineGlyphs;
-        NSRect fragment = [_layoutManager lineFragmentRectForGlyphAtIndex: index
-                                                           effectiveRange: &lineGlyphs];
-        NSRect used = [_layoutManager lineFragmentUsedRectForGlyphAtIndex: index
-                                                           effectiveRange: NULL];
-        NSRange chars = [_layoutManager characterRangeForGlyphRange: lineGlyphs
-                                                   actualGlyphRange: NULL];
+        NSUInteger start = index;
+        NSRange part;
+        NSRect fragment = [_layoutManager lineFragmentRectForGlyphAtIndex: start effectiveRange: &part];
+        NSRect used = [_layoutManager lineFragmentUsedRectForGlyphAtIndex: start effectiveRange: NULL];
+        CGFloat right = NSMaxX(used);
+        index = NSMaxRange(part);
         // A line with several runs, around an attachment say, has a fragment
         // for each, side by side.
-        if ([lines count] > 0 && NSMinY(fragment) == lineTop) {
-            NSRange whole = NSUnionRange([[lines objectAtIndex: [lines count] - 2] rangeValue], chars);
-            [lines replaceObjectAtIndex: [lines count] - 2 withObject: [NSValue valueWithRange: whole]];
-            [lines replaceObjectAtIndex: [lines count] - 1
-                             withObject: [NSNumber numberWithDouble: NSMaxX(used) - lineLeft]];
-            height = MAX(height, NSMaxY(fragment));
-            index = NSMaxRange(lineGlyphs);
-            continue;
+        while (index < glyphs.length &&
+               NSMinY([_layoutManager lineFragmentRectForGlyphAtIndex: index effectiveRange: &part]) == NSMinY(fragment)) {
+            right = NSMaxX([_layoutManager lineFragmentUsedRectForGlyphAtIndex: index effectiveRange: NULL]);
+            index = NSMaxRange(part);
         }
-        if ([lines count] > 0 && NSMaxY(fragment) > maxSize.height + 0.01)
-            break;
+        NSRange chars = [_layoutManager characterRangeForGlyphRange: NSMakeRange(start, index - start) actualGlyphRange: NULL];
+
+        // The spacing after the last line that is kept does not count (macOS 26).
+        CGFloat bottom = NSMaxY(used);
+        if (NSMaxRange(chars) < [astring length] || extraLine.size.height > 0)
+            bottom -= [[_textStorage attribute: NSParagraphStyleAttributeName atIndex: chars.location effectiveRange: NULL] lineSpacing];
         // Each line adds two entries to the array.
-        if (maximumNumberOfLines > 0 && [lines count] / 2 >= maximumNumberOfLines)
+        if ([lines count] > 0 && (bottom > maxSize.height + 0.01 ||
+                                  (maximumNumberOfLines > 0 && [lines count] / 2 >= maximumNumberOfLines))) {
+            complete = NO;
             break;
+        }
         [lines addObject: [NSValue valueWithRange: chars]];
-        [lines addObject: [NSNumber numberWithDouble: used.size.width]];
-        lineTop = NSMinY(fragment);
-        lineLeft = NSMinX(used);
-        height = NSMaxY(fragment);
+        [lines addObject: [NSNumber numberWithDouble: right - NSMinX(used)]];
+        height = bottom;
         CGFloat baseline = NSMaxY(fragment) - [[_layoutManager typesetter] baselineOffsetInLayoutManager: _layoutManager
-                                                                                              glyphIndex: index];
+                                                                                              glyphIndex: start];
         if (firstBaseline != NULL && [lines count] == 2)
             *firstBaseline = baseline;
         if (lastBaseline != NULL)
             *lastBaseline = baseline;
-        index = NSMaxRange(lineGlyphs);
+    }
+    NSUInteger count = [lines count] / 2;
+    // The empty line after a newline at the end counts where it fits.
+    if (complete && extraLine.size.height > 0 && NSMaxY(extraLine) <= maxSize.height + 0.01 &&
+        (maximumNumberOfLines == 0 || count < maximumNumberOfLines)) {
+        height = NSMaxY(extraLine);
+        count++;
+        NSFont *font = [_textStorage attribute: NSFontAttributeName atIndex: [astring length] - 1 effectiveRange: NULL];
+        if (font == nil)
+            font = [NSFont fontWithName: @"Helvetica" size: 12];
+        // The room below the baseline is the font's; any more height of the line is above its text.
+        if (lastBaseline != NULL)
+            *lastBaseline = height - (ceil([_layoutManager _lineHeightForFont: font]) - [_layoutManager defaultBaselineOffsetForFont: font]);
     }
 
     NSString *plain = [astring string];
@@ -438,7 +457,7 @@ __attribute__((visibility("hidden")))
     if (hasHiddenText != NULL)
         *hasHiddenText = NSMaxRange(last) < [astring length];
     if (numberOfLines != NULL)
-        *numberOfLines = [lines count] / 2;
+        *numberOfLines = count;
     return NSMakeSize(width, height);
 }
 
