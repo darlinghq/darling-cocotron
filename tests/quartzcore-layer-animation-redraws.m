@@ -12,6 +12,7 @@
 #import <QuartzCore/QuartzCore.h>
 #include <math.h>
 #include <stdio.h>
+#include <unistd.h>
 
 static int failures;
 
@@ -154,8 +155,22 @@ int main(void) {
         CABasicAnimation *filled = animation(@"progress", @0, @1, 0.2);
         filled.fillMode = kCAFillModeForwards;
         filled.removedOnCompletion = NO;
+        filled.beginTime = [ring convertTime: CACurrentMediaTime() fromLayer: nil];
         [ring addAnimation: filled forKey: @"p"];
         run(0.8);
+        EXPECT(!lastIsModel && near(lastDrawn, 1));
+        run(0.3);
+        printf("finished: %d draws\n", draws);
+        if (access("/Volumes/SystemRoot", F_OK) == 0)
+            EXPECT(draws == 0); // Darling draws the final value once, macOS again and again
+        // The clock of the layer goes back into the animation
+        ring.timeOffset = [ring animationForKey: @"p"].beginTime + 0.05;
+        ring.speed = 0;
+        run(0.3);
+        EXPECT(!lastIsModel && near(lastDrawn, 0.25));
+        ring.speed = 1;
+        ring.timeOffset = 0;
+        run(0.3);
         EXPECT(!lastIsModel && near(lastDrawn, 1));
         [ring removeAnimationForKey: @"p"];
         run(0.3);

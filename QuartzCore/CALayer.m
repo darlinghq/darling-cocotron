@@ -2125,7 +2125,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
 // While an animation of a key with +needsDisplayForKey: runs, the presentation copy draws, so
 // that the drawing code reads the animated value from self (observed on macOS 26.7.3).
 - (void) display {
-    BOOL animated = _CALayerRedrawsForAnimations(self, [self convertTime: CACurrentMediaTime() fromLayer: nil]);
+    BOOL animated = _CALayerRedrawsForAnimations(self, [self convertTime: CACurrentMediaTime() fromLayer: nil], NULL);
     if (animated)
         NS_EXTRA(CALayer, self)->_showsAnimation = YES;
 
@@ -2181,12 +2181,15 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
 }
 
 - (void) _displayIfNeededAtTime: (CFTimeInterval) time {
-    BOOL animated = _CALayerRedrawsForAnimations(self, time);
+    BOOL ended = NO;
+    BOOL animated = _CALayerRedrawsForAnimations(self, time, &ended);
 
-    // Without the animation it draws the value of its property again.
-    if (animated || NS_EXTRA(CALayer, self)->_showsAnimation)
+    // Without the animation it draws the value of its property again. The final value of an
+    // animation that has ended is drawn once, as new contents ask for another frame.
+    if (animated ? !ended || !NS_EXTRA(CALayer, self)->_showsFinalValue : NS_EXTRA(CALayer, self)->_showsAnimation)
         NS_EXTRA(CALayer, self)->_needsDisplay = YES;
     NS_EXTRA(CALayer, self)->_showsAnimation = animated;
+    NS_EXTRA(CALayer, self)->_showsFinalValue = ended;
     [self displayIfNeeded];
 }
 
@@ -2519,6 +2522,7 @@ static CFTimeInterval layerTimeFromAbsolute(CALayer *layer, CFTimeInterval time)
 }
 
 static inline void updateHasAnimationsLocked(CALayer *self) {
+    NS_EXTRA(CALayer, self)->_showsFinalValue = NO; // another animation may show now
     NSMutableDictionary *animations = NS_EXTRA(CALayer, self)->_animations;
     BOOL has = animations != nil && [animations count] > 0;
     __atomic_store_n(&NS_EXTRA(CALayer, self)->_hasAnimations, has, __ATOMIC_RELEASE);

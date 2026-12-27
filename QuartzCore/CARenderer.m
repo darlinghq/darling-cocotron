@@ -449,6 +449,7 @@ typedef struct {
     CFTimeInterval begin;
     CFTimeInterval time;
     CFTimeInterval duration;
+    BOOL groupIsOver;
 } CARendererAnimation;
 
 // How long an animation is active, in its own time, given how long a cycle of it takes
@@ -523,22 +524,37 @@ static CGFloat mediaTimingScale(const CARendererAnimation *entry)
                            : zeroToOne;
 }
 
+static BOOL animationEnded(const CARendererAnimation *entry)
+{
+    CAAnimation *animation = entry->animation;
+    float speed = [animation speed];
+    CFTimeInterval cycle = [animation autoreverses] ? entry->duration * 2 : entry->duration;
+    CFTimeInterval total = activeDuration(animation, cycle);
+
+    // The tolerance is for the members of a group, whose times are sums
+    return entry->begin != 0 && speed > 0 && total > 0 &&
+           (entry->time - entry->begin) * speed + [animation timeOffset] > total + 1e-6;
+}
+
 // Whether an animation shows at its time: before it begins and after it has ended only if its fillMode says so.
 static BOOL animationShows(const CARendererAnimation *entry)
 {
     CAAnimation *animation = entry->animation;
     NSString *fill = [animation fillMode];
-    float speed = [animation speed];
-    CFTimeInterval cycle = [animation autoreverses] ? entry->duration * 2 : entry->duration;
-    CFTimeInterval total = activeDuration(animation, cycle);
 
-    if (entry->begin == 0 || speed == 0)
+    if (entry->begin == 0 || [animation speed] == 0)
         return YES;
     if (entry->time < entry->begin)
         return [fill isEqualToString: kCAFillModeBackwards] || [fill isEqualToString: kCAFillModeBoth];
-    // The tolerance is for the members of a group, whose times are sums
-    return !(speed > 0 && total > 0 && (entry->time - entry->begin) * speed + [animation timeOffset] > total + 1e-6) ||
-           [fill isEqualToString: kCAFillModeForwards] || [fill isEqualToString: kCAFillModeBoth];
+    return !animationEnded(entry) || [fill isEqualToString: kCAFillModeForwards] || [fill isEqualToString: kCAFillModeBoth];
+}
+
+// Whether the value of an animation that shows does not change any more. The clock of a group stops at
+// the group's end, so a member may never get past its own.
+static BOOL animationIsOver(const CARendererAnimation *entry)
+{
+    return entry->groupIsOver || animationEnded(entry) ||
+           (entry->duration <= 0 && entry->begin != 0 && entry->time >= entry->begin && [entry->animation speed] > 0);
 }
 
 enum { kMaxRendererAnimations = 64, kMaxGroupDepth = 4 };
@@ -569,7 +585,7 @@ static NSUInteger addGroupMembers(CAAnimationGroup *group,
 
         // Shifted by one so that a member starting with the group is not
         // taken for one that has not begun.
-        CARendererAnimation entry = {member, nil, begin + 1, elapsed + 1, duration};
+        CARendererAnimation entry = {member, nil, begin + 1, elapsed + 1, duration, animationIsOver(parent)};
 
         if (!animationShows(&entry))
             continue;
@@ -1488,21 +1504,26 @@ static NSString *animatedKey(CAAnimation *animation, NSString *key)
     return dot.location != NSNotFound ? [path substringToIndex: dot.location] : path;
 }
 
-BOOL _CALayerRedrawsForAnimations(CALayer *layer, CFTimeInterval time)
+BOOL _CALayerRedrawsForAnimations(CALayer *layer, CFTimeInterval time, BOOL *ended)
 {
     if (![layer _hasAnyAnimations])
         return NO;
 
     CARendererAnimation list[kMaxRendererAnimations];
     NSUInteger count = rendererAnimations(layer, time, list);
+    BOOL redraws = NO, running = NO;
 
     for (NSUInteger i = 0; i < count; i++) {
         NSString *key = animatedKey(list[i].animation, list[i].key);
 
-        if (key != nil && [[layer class] needsDisplayForKey: key])
-            return YES;
+        if (key != nil && [[layer class] needsDisplayForKey: key]) {
+            redraws = YES;
+            running = running || !animationIsOver(&list[i]);
+        }
     }
-    return NO;
+    if (ended != NULL)
+        *ended = redraws && !running;
+    return redraws;
 }
 
 // The animated values of the @dynamic properties of a subclass: numbers, points, sizes,

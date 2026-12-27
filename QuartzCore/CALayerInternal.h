@@ -138,8 +138,9 @@ static inline BOOL CASurfaceChangedSince(IOSurfaceRef surface, uint32_t seed) {
 void _CALayerApplyAnimations(CALayer *model, CALayer *presentation, CFTimeInterval time);
 
 // Whether an animation that shows at the given time changes a key for which the class of the
-// layer asks to redraw it (+needsDisplayForKey:).
-__attribute__((visibility("hidden"))) BOOL _CALayerRedrawsForAnimations(CALayer *layer, CFTimeInterval time);
+// layer asks to redraw it (+needsDisplayForKey:). *ended, if given, tells whether all of those have
+// ended and only show their final values.
+__attribute__((visibility("hidden"))) BOOL _CALayerRedrawsForAnimations(CALayer *layer, CFTimeInterval time, BOOL *ended);
 
 // Reads (set NO) or writes a member of a transform named as in the key paths
 // transform.rotation.z or transform.scale.x (CALayer.m).
