@@ -934,6 +934,11 @@ static char CALayerModelLayerKey;
     [copy setBorderWidth: [self borderWidth]];
     [copy setBorderColor: [self borderColor]];
     [copy setBackgroundColor: [self backgroundColor]];
+    [copy setShadowColor: [self shadowColor]];
+    [copy setShadowOpacity: [self shadowOpacity]];
+    [copy setShadowRadius: [self shadowRadius]];
+    [copy setShadowOffset: [self shadowOffset]];
+    [copy setShadowPath: [self shadowPath]];
     [copy setMasksToBounds: [self masksToBounds]];
     NS_EXTRA(CALayer, copy)->_isOwnSurface = NS_EXTRA(CALayer, self)->_isOwnSurface;
     [copy setContents: [self contents]];
@@ -1012,6 +1017,11 @@ static char CALayerModelLayerKey;
     [copy setBorderWidth: [self borderWidth]];
     [copy setBorderColor: [self borderColor]];
     [copy setBackgroundColor: [self backgroundColor]];
+    [copy setShadowColor: [self shadowColor]];
+    [copy setShadowOpacity: [self shadowOpacity]];
+    [copy setShadowRadius: [self shadowRadius]];
+    [copy setShadowOffset: [self shadowOffset]];
+    [copy setShadowPath: [self shadowPath]];
     [copy setMasksToBounds: [self masksToBounds]];
     NS_EXTRA(CALayer, copy)->_isOwnSurface = NS_EXTRA(CALayer, self)->_isOwnSurface;
     [copy setContents: [self contents]];
@@ -1573,6 +1583,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
 - (void) setShadowColor: (CGColorRef) value {
     if (colorsEqual(NS_EXTRA(CALayer, self)->_shadowColor, value))
         return;
+    [self _requestImplicitActionForKey: @"shadowColor"];
     replaceColor(&NS_EXTRA(CALayer, self)->_shadowColor, value);
     [self _startContextTimer];
 }
@@ -1584,6 +1595,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
 - (void) setShadowOpacity: (float) value {
     if (NS_EXTRA(CALayer, self)->_shadowOpacity == value)
         return;
+    [self _requestImplicitActionForKey: @"shadowOpacity"];
     NS_EXTRA(CALayer, self)->_shadowOpacity = value;
     [self _startContextTimer];
 }
@@ -1595,6 +1607,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
 - (void) setShadowRadius: (CGFloat) value {
     if (NS_EXTRA(CALayer, self)->_shadowRadius == value)
         return;
+    [self _requestImplicitActionForKey: @"shadowRadius"];
     NS_EXTRA(CALayer, self)->_shadowRadius = value;
     [self _startContextTimer];
 }
@@ -1606,6 +1619,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
 - (void) setShadowOffset: (CGSize) value {
     if (CGSizeEqualToSize(NS_EXTRA(CALayer, self)->_shadowOffset, value))
         return;
+    [self _requestImplicitActionForKey: @"shadowOffset"];
     NS_EXTRA(CALayer, self)->_shadowOffset = value;
     [self _startContextTimer];
 }
