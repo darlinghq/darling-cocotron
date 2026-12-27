@@ -95,6 +95,25 @@ static void checkCommand(NSString *command, NSRange selection, NSString *expecte
     }
 }
 
+static void checkWord(NSUInteger caret, NSUInteger previous, NSUInteger next, NSRange completion)
+{
+    NSWindow *window = [[[NSWindow alloc] initWithContentRect: NSMakeRect(0, 0, 400, 300) styleMask: 0 backing: NSBackingStoreBuffered
+                                                        defer: NO] autorelease];
+    [window setReleasedWhenClosed: NO];
+    AskedView *view = createView(window, NSMakeRange(caret, 0));
+    NSRange range = [view rangeForUserCompletion];
+    [view moveWordBackward: nil];
+    NSUInteger before = [view selectedRange].location;
+    [view setSelectedRange: NSMakeRange(caret, 0)];
+    [view moveWordForward: nil];
+    NSUInteger after = [view selectedRange].location;
+    if (before != previous || after != next || !NSEqualRanges(range, completion)) {
+        printf("FAIL: words around %d in \"%s\": %d, %d, completion %s\n", (int) caret, [text UTF8String], (int) before, (int) after,
+               [NSStringFromRange(range) UTF8String]);
+        failures++;
+    }
+}
+
 int main(void)
 {
     @autoreleasepool {
@@ -135,6 +154,11 @@ int main(void)
         checkCommand(@"deleteWordBackward:", NSMakeRange(15, 0), @"{8, 7} \"\"", @"a.b c-d x");
         checkCommand(@"deleteWordForward:", NSMakeRange(3, 0), @"{3, 2} \"\"", @"a.b-d don't  x");
         checkCommand(@"deleteWordForward:", NSMakeRange(8, 0), @"{8, 5} \"\"", @"a.b c-d   x");
+        text = @"obj.me a";
+        checkWord(8, 7, 8, NSMakeRange(7, 1));
+        checkWord(7, 0, 8, NSMakeRange(7, 0));
+        checkWord(6, 0, 8, NSMakeRange(0, 6));
+        checkWord(4, 0, 6, NSMakeRange(0, 4));
     }
     if (failures == 0)
         printf("PASS\n");
