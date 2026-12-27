@@ -130,6 +130,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (void) deleteForward: (nullable id) sender;
 - (void) deleteBackward: (nullable id) sender;
+- (void) deleteBackwardByDecomposingPreviousCharacter: (nullable id) sender;
 - (void) deleteWordForward: (nullable id) sender;
 - (void) deleteWordBackward: (nullable id) sender;
 - (void) deleteToBeginningOfLine: (nullable id) sender;
