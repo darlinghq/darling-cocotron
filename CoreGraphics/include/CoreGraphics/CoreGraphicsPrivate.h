@@ -706,9 +706,9 @@ enum {
 	// Not 0: the source has no position for the finger (the end of a finger that carries none, a cancel): the
 	// finger is where its previous event left it, and the location fields of the event are not meaningful.
 	kCGSTouchLocationUnknown = 200,
-	// The number of the window a touch event of the application is for (the fields of mouse events that name a
-	// window do not belong to gesture events), with the event's location. 0 when the event names the window
-	// system's window.
+	// The number of the window a touch event of the application or a posted scroll wheel event is for (the fields
+	// of mouse events that name a window do not belong to gesture and scroll wheel events), with the event's
+	// location. 0 when the event names the window system's window.
 	kCGSTouchWindowNumber = 201,
 	// Tablet tools: the documented proximity fields belong only to proximity CGEvents, but AppKit gets the
 	// tool's identity from the pointer events too. These common fields carry it on both kinds (the
