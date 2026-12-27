@@ -37,6 +37,9 @@ def walk(n):
 walk(json.load(sys.stdin))' "Tool tip popup fixture $1"
 }
 for _ in $(seq 100); do [ -n "$(middle A)" ] && [ -n "$(middle B)" ] && break; sleep 0.1; done
+# Side by side: a compositor may put one on top of the other.
+swaymsg '[title="^Tool tip popup fixture A$"] floating enable, move position 100 100' > /dev/null
+swaymsg '[title="^Tool tip popup fixture B$"] floating enable, move position 700 100' > /dev/null
 sleep 2
 a=$(middle A) b=$(middle B)
 [ -n "$a" ] && [ -n "$b" ] || { echo "FAIL: no windows"; cat "$out"; exit 1; }
