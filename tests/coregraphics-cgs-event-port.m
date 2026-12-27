@@ -7,7 +7,8 @@
 //
 // Without an argument the test only asks: the port, its rights, an empty queue, connections that do not exist. Those values
 // were observed on macOS 26.7.3 (arm64), where this part passes.
-// With "post" it also posts events and reads them back. That part was not run on macOS, where it would be real input.
+// With "post" it also posts events, at the annotated session location, where they stay in this process, and reads them
+// back. That part was not run on macOS, where it would be real input.
 // With "input" it opens a window, prints READY and reads the key A, which a person or a tool presses (X11: xdotool key a),
 // first on a thread that waits for the port, then on the main thread without a run loop.
 // Needs a window system connection (X11 or Wayland). Prints PASS or FAIL lines, then ALL PASSED or FAILED n.
@@ -100,7 +101,7 @@ static void postMove(int x)
 {
     CGEventRef event = CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, CGPointMake(x, 5), kCGMouseButtonLeft);
 
-    CGEventPost(kCGSessionEventTap, event);
+    CGEventPost(kCGAnnotatedSessionEventTap, event);
     CFRelease(event);
 }
 
