@@ -12,6 +12,7 @@
 #import <QuartzCore/CAShapeLayer.h>
 #import <QuartzCore/CATextLayer.h>
 #import <QuartzCore/CATiledLayer.h>
+#import "CADynamicProperties.h"
 #import "CAPathSegments.h"
 #import "CABackdropLayer.h"
 #import "CAFilter.h"
@@ -1476,6 +1477,81 @@ static CATransform3D interpolateTransformInLayerKey(CALayer *layer, NSString *ke
     return result;
 }
 
+// The key an animation changes: the first part of its key path. One without a key path
+// animates the property it was added for.
+static NSString *animatedKey(CAAnimation *animation, NSString *key)
+{
+    if (![animation isKindOfClass: [CAPropertyAnimation class]])
+        return nil;
+    NSString *path = [(CAPropertyAnimation *) animation keyPath] ?: key;
+    NSRange dot = [path rangeOfString: @"."];
+    return dot.location != NSNotFound ? [path substringToIndex: dot.location] : path;
+}
+
+BOOL _CALayerRedrawsForAnimations(CALayer *layer, CFTimeInterval time)
+{
+    if (![layer _hasAnyAnimations])
+        return NO;
+
+    CARendererAnimation list[kMaxRendererAnimations];
+    NSUInteger count = rendererAnimations(layer, time, list);
+
+    for (NSUInteger i = 0; i < count; i++) {
+        NSString *key = animatedKey(list[i].animation, list[i].key);
+
+        if (key != nil && [[layer class] needsDisplayForKey: key])
+            return YES;
+    }
+    return NO;
+}
+
+// The animated values of the @dynamic properties of a subclass: numbers, points, sizes,
+// rectangles, 3D transforms and colours.
+static void applyDynamicAnimations(CALayer *model, CALayer *presentation, CFTimeInterval time)
+{
+    CARendererAnimation list[kMaxRendererAnimations];
+    NSUInteger count = rendererAnimations(model, time, list);
+    NSMutableSet *done = [NSMutableSet set];
+
+    for (NSUInteger i = 0; i < count; i++) {
+        NSString *key = animatedKey(list[i].animation, list[i].key);
+        const char *type = key != nil ? [model _typeOfDynamicPropertyForKey: key] : NULL;
+
+        if (type == NULL || [done containsObject: key])
+            continue;
+        [done addObject: key];
+
+        id value = [model valueForKey: key], animated = nil;
+        if (strncmp(type, "^{CGColor=", 10) == 0) {
+            animated = (id) interpolateColorInLayerKey(model, key, YES, (CGColorRef) value, time);
+        } else if (type[0] == '{') {
+            NSUInteger size = 0;
+            NSGetSizeAndAlignment(type, &size, NULL);
+            if (size == sizeof(CATransform3D)) {
+                animated = [NSValue valueWithCATransform3D: interpolateTransformInLayerKey(
+                        model, key, YES, [value CATransform3DValue], time)];
+            } else if (size == 2 * sizeof(CGFloat) || size == 4 * sizeof(CGFloat)) {
+                NSUInteger components = size / sizeof(CGFloat);
+                double numbers[kMaxComponents];
+                CGFloat members[kMaxComponents];
+
+                if (!readNumbers(value, numbers, components))
+                    continue;
+                animateComponents(model, key, time, numbers, components, readNumbers);
+                for (NSUInteger c = 0; c < components; c++)
+                    members[c] = numbers[c];
+                animated = [NSValue valueWithBytes: members objCType: type];
+            }
+        } else if (type[0] != '@' && type[0] != '^') {
+            animated = [NSNumber numberWithDouble: interpolateFloatInLayerKey(
+                    model, key, YES, [value doubleValue], time)];
+        }
+        // Past the setter, which would ask the copy for an action
+        if (animated != nil)
+            [_CALayerValues(presentation, YES) setObject: animated forKey: key];
+    }
+}
+
 void _CALayerApplyAnimations(CALayer *model, CALayer *presentation,
                              CFTimeInterval time)
 {
@@ -1516,6 +1592,7 @@ void _CALayerApplyAnimations(CALayer *model, CALayer *presentation,
             model, @"shadowOffset", YES, model.shadowOffset, time)];
     [presentation setShadowPath: interpolatePathInLayerKey(
             model, @"shadowPath", YES, model.shadowPath, time)];
+    applyDynamicAnimations(model, presentation, time);
 }
 
 typedef struct {
@@ -4111,7 +4188,7 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
         }
     }
     [layer _setVisibleRectHint: visible];
-    [layer displayIfNeeded];
+    [layer _displayIfNeededAtTime: currentTime];
 
     NSArray *layerSublayers = layer.sublayers;
     CALayer *mask = layer.mask;

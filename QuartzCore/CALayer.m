@@ -9,6 +9,7 @@
 #import <QuartzCore/CAMediaTimingFunction.h>
 #import <QuartzCore/CAScrollLayer.h>
 #import <QuartzCore/CATransition.h>
+#import <QuartzCore/CATextLayer.h>
 #import <QuartzCore/CATransaction.h>
 #import <IOSurface/IOSurface.h>
 #import <Onyx2D/O2Image.h>
@@ -1135,6 +1136,10 @@ static char CALayerModelLayerKey;
     [copy setContents: [self contents]];
     [copy setContentsRect: [self contentsRect]];
     [copy setContentsCenter: [self contentsCenter]];
+    [copy setContentsGravity: [self contentsGravity]];
+    [copy setContentsScale: [self contentsScale]];
+    [copy setGeometryFlipped: [self isGeometryFlipped]];
+    [copy setName: [self name]];
     _CALayerApplyAnimations(self, copy,
                             [self convertTime: CACurrentMediaTime() fromLayer: nil]);
 
@@ -2117,7 +2122,13 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
 // for most layers) and makes that the
 // layer's contents, which the renderer uploads as a texture. A delegate that
 // implements -displayLayer: sets the contents itself instead.
+// While an animation of a key with +needsDisplayForKey: runs, the presentation copy draws, so
+// that the drawing code reads the animated value from self (observed on macOS 26.7.3).
 - (void) display {
+    BOOL animated = _CALayerRedrawsForAnimations(self, [self convertTime: CACurrentMediaTime() fromLayer: nil]);
+    if (animated)
+        NS_EXTRA(CALayer, self)->_showsAnimation = YES;
+
     if (![self _drawsOwnContent] &&
         [NS_EXTRA(CALayer, self)->_delegate respondsToSelector: @selector(displayLayer:)]) {
         [NS_EXTRA(CALayer, self)->_delegate displayLayer: self];
@@ -2149,7 +2160,11 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
         CGContextScaleCTM(context, 1, -1);
     }
     CGContextTranslateCTM(context, -extent.origin.x, -extent.origin.y);
-    [self drawInContext: context];
+    CALayer *drawn = self;
+    // The copy of a text or shape layer lacks its string or path, so these draw themselves.
+    if (animated && ![self _drawsOwnContent] && ![self isKindOfClass: [CATextLayer class]])
+        drawn = [self presentationLayer] ?: self;
+    [drawn drawInContext: context];
 
     CGImageRef image = CGBitmapContextCreateImage(context);
     [self setContents: (id) image];
@@ -2163,6 +2178,16 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
         NS_EXTRA(CALayer, self)->_needsDisplay = NO;
         [self display];
     }
+}
+
+- (void) _displayIfNeededAtTime: (CFTimeInterval) time {
+    BOOL animated = _CALayerRedrawsForAnimations(self, time);
+
+    // Without the animation it draws the value of its property again.
+    if (animated || NS_EXTRA(CALayer, self)->_showsAnimation)
+        NS_EXTRA(CALayer, self)->_needsDisplay = YES;
+    NS_EXTRA(CALayer, self)->_showsAnimation = animated;
+    [self displayIfNeeded];
 }
 
 - (void) layoutSublayers {
@@ -2667,6 +2692,7 @@ static void removeAnimationLocked(CALayer *self, NSString *key) {
     for (_CALayerAnimationEntry *entry in allEntries)
         [entry notifyDidStopFinished: NO];
     [allEntries release];
+    [self _startContextTimer];
 }
 
 - (void) removeAnimationForKey: (NSString *) key {
@@ -2687,6 +2713,7 @@ static void removeAnimationLocked(CALayer *self, NSString *key) {
         [entry notifyDidStopFinished: NO];
         [entry release];
     }
+    [self _startContextTimer];
 }
 
 // In the order the animations apply in: the one added last comes last.
@@ -2756,7 +2783,7 @@ typedef enum {
 } CALayerStructKind;
 
 static CALayerStructKind CALayerStructKindOfKey(CALayer *layer, NSString *key) {
-    const char *type = [layer _structTypeOfDynamicPropertyForKey: key];
+    const char *type = [layer _typeOfDynamicPropertyForKey: key];
     if (type != NULL)
         return strstr(type, "Rect=") != NULL            ? CALayerStructRect
                : strstr(type, "Point=") != NULL         ? CALayerStructPoint

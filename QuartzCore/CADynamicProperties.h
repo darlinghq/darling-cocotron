@@ -27,8 +27,8 @@
 @interface CALayer (CADynamicProperties)
 // Not for a property that CALayer has as well; a subclass may override the accessors.
 - (BOOL) _hasDynamicPropertyForKey: (NSString *) key;
-// The kind of a struct property as its @encode() string, or NULL
-- (const char *) _structTypeOfDynamicPropertyForKey: (NSString *) key;
+// The type of such a property as its @encode() string, or NULL
+- (const char *) _typeOfDynamicPropertyForKey: (NSString *) key;
 // Key-value coding for what NSObject cannot do: YES if the key was one of those
 - (BOOL) _getDynamicValue: (id *) value forKey: (NSString *) key;
 - (BOOL) _setDynamicValue: (id) value forKey: (NSString *) key;

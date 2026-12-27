@@ -370,10 +370,10 @@ static BOOL hasOurSetter(Class class, CADynamicProperty *property) {
     return propertyNamed(object_getClass(self), key) != nil;
 }
 
-- (const char *) _structTypeOfDynamicPropertyForKey: (NSString *) key {
+- (const char *) _typeOfDynamicPropertyForKey: (NSString *) key {
     CADynamicProperty *property = propertyNamed(object_getClass(self), key);
 
-    return property != nil && property->type[0] == '{' ? property->type : NULL;
+    return property != nil ? property->type : NULL;
 }
 
 - (BOOL) _getDynamicValue: (id *) value forKey: (NSString *) key {
