@@ -3610,12 +3610,21 @@ static CGFloat alignmentOriginInset(NSView *view, NSEdgeInsets insets) {
             [wanted addObject: sublayer];
     }
 
+    // Usually there are no other sublayers, and the order is right already.
     NSArray *current = [_layer sublayers];
+    if ([wanted isEqualToArray: current])
+        return;
+
+    // A set of pointers: a search in the array for each sublayer would make adding many subviews one by one cubic.
+    CFMutableSetRef wantedSet = CFSetCreateMutable(NULL, 0, NULL);
+    for (CALayer *sublayer in wanted)
+        CFSetAddValue(wantedSet, sublayer);
     NSMutableArray *ordered = [NSMutableArray arrayWithCapacity: [current count]];
     for (CALayer *sublayer in current) {
-        if ([wanted indexOfObjectIdenticalTo: sublayer] == NSNotFound)
+        if (!CFSetContainsValue(wantedSet, sublayer))
             [ordered addObject: sublayer];
     }
+    CFRelease(wantedSet);
     [ordered addObjectsFromArray: wanted];
 
     if (![ordered isEqualToArray: current])
