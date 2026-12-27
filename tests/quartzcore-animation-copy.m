@@ -59,6 +59,11 @@ static NSDictionary *with(NSDictionary *some, NSDictionary *more) {
 }
 
 static void testCopies(void) {
+    CABasicAnimation *ranged = [CABasicAnimation animationWithKeyPath: @"opacity"];
+    ranged.preferredFrameRateRange = CAFrameRateRangeMake(30, 120, 60);
+    CAFrameRateRange range = ((CABasicAnimation *) [[ranged copy] autorelease]).preferredFrameRateRange;
+    CHECK(range.minimum == 30 && range.maximum == 120 && range.preferred == 60, "the frame rate range is copied");
+
     NSDictionary *property = [NSDictionary dictionaryWithObjectsAndKeys: @"opacity", @"keyPath", number(1), @"additive",
             number(1), @"cumulative", [CAValueFunction functionWithName: kCAValueFunctionScale], @"valueFunction", nil];
     NSDictionary *basic = with(property, [NSDictionary dictionaryWithObjectsAndKeys: number(1.5), @"fromValue", number(2.5), @"toValue",
