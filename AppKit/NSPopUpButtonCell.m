@@ -1132,7 +1132,10 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
         return;
 
     if ([menu indexOfItem: chosen] >= 0) {
-        if ([controlView respondsToSelector: @selector(selectItemAtIndex:)])
+        // The button of this cell selects, to redraw and to invalidate its size. For any other control view
+        // the cell's own selection follows the choice.
+        if ([controlView respondsToSelector: @selector(selectItemAtIndex:)] &&
+            [controlView respondsToSelector: @selector(cell)] && [(NSControl *) controlView cell] == self)
             [(id) controlView selectItemAtIndex: [menu indexOfItem: chosen]];
         else
             [self selectItem: chosen];
