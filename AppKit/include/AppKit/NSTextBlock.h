@@ -55,7 +55,7 @@ typedef NS_ENUM(NSInteger, NSTextBlockLayer) {
 // the extra-state structure, to be reached with NS_EXTRA.
 #define _NS_HAS_EXTRA_IVARS_NSTextBlock 1
 
-@interface NSTextBlock : NSObject {
+@interface NSTextBlock : NSObject <NSSecureCoding, NSCopying> {
     NS_LEGACY_IVAR_PAD(_NSTextBlockReserved, 24)
     NS_EXTRA_IVARS_BEGIN(NSTextBlock)
     NSColor *_backgroundColor;
