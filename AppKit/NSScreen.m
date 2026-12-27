@@ -249,10 +249,19 @@ static NSString *monitorNameFromEDID(NSData *edid) {
     return NS_EXTRA(NSScreen, self)->_frame;
 }
 
-// The visible frame leaves out the menu bar, which is on the first screen. That screen's frame has the origin of the
-// global space.
+// The visible frame leaves out the panels of the desktop, and the menu bar, which is on the first screen. That screen's frame
+// has the origin of the global space.
 - (NSRect) visibleFrame {
     NSRect visible = NS_EXTRA(NSScreen, self)->_visibleFrame;
+    CGRect bounds = CGDisplayBounds(NS_EXTRA(NSScreen, self)->_directDisplayID);
+    CGRect area = _CGSDisplayFreeArea(NS_EXTRA(NSScreen, self)->_directDisplayID);
+
+    // Both have y pointing down.
+    if (!CGRectIsNull(area)) {
+        visible.origin.x += area.origin.x - bounds.origin.x;
+        visible.origin.y += CGRectGetMaxY(bounds) - CGRectGetMaxY(area);
+        visible.size = area.size;
+    }
 
     if (NSEqualPoints(NS_EXTRA(NSScreen, self)->_frame.origin, NSZeroPoint) && [NSMenuBarController menuBarCoversScreen])
         visible.size.height -= [NSMainMenuView menuHeight];

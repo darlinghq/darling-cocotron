@@ -853,6 +853,14 @@ bool _CGSDisplayNativeFrame(CGDirectDisplayID display, CGRect *frame) {
     return true;
 }
 
+CGRect _CGSDisplayFreeArea(CGDirectDisplayID display) {
+    CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
+
+    if (screen == nil)
+        return CGRectNull;
+    return CGRectIsEmpty([screen freeArea]) ? [screen bounds] : [screen freeArea];
+}
+
 CFDataRef _CGSDisplayCopyEDID(CGDirectDisplayID display) {
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
 
