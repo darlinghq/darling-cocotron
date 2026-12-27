@@ -486,6 +486,11 @@ BOOL NSAccessibilityDisplayShouldIncreaseContrast(void) {
 // settings queries it on the shared workspace (for example when opening Settings).
 - (BOOL) isAccessibilityFullKeyboardAccessEnabled { return NO; }
 
+// Darling draws no desktop behind the windows, so no screen has a desktop image.
+- (NSURL *) desktopImageURLForScreen: (NSScreen *) screen {
+    return nil;
+}
+
 - (NSImage *) iconForFile: (NSString *) path {
     NSInvalidAbstractInvocation();
     return 0;
