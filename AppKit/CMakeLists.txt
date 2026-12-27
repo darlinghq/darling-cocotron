@@ -502,6 +502,7 @@ set(AppKit_sources
 	NSTableRowView.m
 	NSTouchBar.m
 	NSTreeNode.m
+	NSTextIndicatorOverlay.m
 	NSVisualEffectView.m
 	NSPrivateUnimplemented.m
 	NSOpenGLLayer.m

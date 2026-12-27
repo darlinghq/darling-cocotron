@@ -39,6 +39,7 @@ COREGRAPHICS_EXPORT const CFStringRef kCGPDFContextBleedBox;
 COREGRAPHICS_EXPORT const CFStringRef kCGPDFContextTrimBox;
 COREGRAPHICS_EXPORT const CFStringRef kCGPDFContextArtBox;
 COREGRAPHICS_EXPORT const CFStringRef kCGPDFContextSubject;
+COREGRAPHICS_EXPORT const CFStringRef kCGPDFContextAccessPermissions;
 COREGRAPHICS_EXPORT const CFStringRef kCGPDFContextCreatePDFA;
 COREGRAPHICS_EXPORT const CFStringRef kCGPDFContextOutputIntent;
 COREGRAPHICS_EXPORT const CFStringRef kCGPDFContextOutputIntents;
@@ -50,6 +51,65 @@ COREGRAPHICS_EXPORT const CFStringRef kCGPDFOutlineTitle;
 COREGRAPHICS_EXPORT const CFStringRef kCGPDFOutlineChildren;
 COREGRAPHICS_EXPORT const CFStringRef kCGPDFOutlineDestination;
 COREGRAPHICS_EXPORT const CFStringRef kCGPDFOutlineDestinationRect;
+
+typedef CF_ENUM(int32_t, CGPDFTagType) {
+    CGPDFTagTypeDocument = 100,
+    CGPDFTagTypePart,
+    CGPDFTagTypeArt,
+    CGPDFTagTypeSection,
+    CGPDFTagTypeDiv,
+    CGPDFTagTypeBlockQuote,
+    CGPDFTagTypeCaption,
+    CGPDFTagTypeTOC,
+    CGPDFTagTypeTOCI,
+    CGPDFTagTypeIndex,
+    CGPDFTagTypeNonStructure,
+    CGPDFTagTypePrivate,
+    CGPDFTagTypeParagraph = 200,
+    CGPDFTagTypeHeader,
+    CGPDFTagTypeHeader1,
+    CGPDFTagTypeHeader2,
+    CGPDFTagTypeHeader3,
+    CGPDFTagTypeHeader4,
+    CGPDFTagTypeHeader5,
+    CGPDFTagTypeHeader6,
+    CGPDFTagTypeList = 300,
+    CGPDFTagTypeListItem,
+    CGPDFTagTypeLabel,
+    CGPDFTagTypeListBody,
+    CGPDFTagTypeTable = 400,
+    CGPDFTagTypeTableRow,
+    CGPDFTagTypeTableHeaderCell,
+    CGPDFTagTypeTableDataCell,
+    CGPDFTagTypeTableHeader,
+    CGPDFTagTypeTableBody,
+    CGPDFTagTypeTableFooter,
+    CGPDFTagTypeSpan = 500,
+    CGPDFTagTypeQuote,
+    CGPDFTagTypeNote,
+    CGPDFTagTypeReference,
+    CGPDFTagTypeBibliography,
+    CGPDFTagTypeCode,
+    CGPDFTagTypeLink,
+    CGPDFTagTypeAnnotation,
+    CGPDFTagTypeRuby = 600,
+    CGPDFTagTypeRubyBaseText,
+    CGPDFTagTypeRubyAnnotationText,
+    CGPDFTagTypeRubyPunctuation,
+    CGPDFTagTypeWarichu,
+    CGPDFTagTypeWarichuText,
+    CGPDFTagTypeWarichuPunctiation,
+    CGPDFTagTypeFigure = 700,
+    CGPDFTagTypeFormula,
+    CGPDFTagTypeForm,
+    CGPDFTagTypeObject = 800,
+};
+
+typedef CFStringRef CGPDFTagProperty CF_TYPED_ENUM;
+COREGRAPHICS_EXPORT const CGPDFTagProperty kCGPDFTagPropertyActualText;
+COREGRAPHICS_EXPORT const CGPDFTagProperty kCGPDFTagPropertyAlternativeText;
+COREGRAPHICS_EXPORT const CGPDFTagProperty kCGPDFTagPropertyTitleText;
+COREGRAPHICS_EXPORT const CGPDFTagProperty kCGPDFTagPropertyLanguageText;
 
 typedef struct CF_BRIDGED_TYPE(id) O2PDFContext *CGPDFContextRef;
 
@@ -69,6 +129,9 @@ COREGRAPHICS_EXPORT void CGPDFContextSetURLForRect(CGContextRef context, CFURLRe
 COREGRAPHICS_EXPORT void CGPDFContextAddDestinationAtPoint(CGContextRef context, CFStringRef name, CGPoint point);
 COREGRAPHICS_EXPORT void CGPDFContextSetDestinationForRect(CGContextRef context, CFStringRef name, CGRect rect);
 COREGRAPHICS_EXPORT void CGPDFContextSetOutline(CGContextRef context, CFDictionaryRef outline);
+COREGRAPHICS_EXPORT const char *CGPDFTagTypeGetName(CGPDFTagType tagType);
+COREGRAPHICS_EXPORT void CGPDFContextBeginTag(CGContextRef context, CGPDFTagType tagType, CFDictionaryRef tagProperties);
+COREGRAPHICS_EXPORT void CGPDFContextEndTag(CGContextRef context);
 
 CF_IMPLICIT_BRIDGING_DISABLED
 

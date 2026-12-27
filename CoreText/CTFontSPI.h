@@ -35,6 +35,9 @@ CORETEXT_EXPORT CFStringRef CTFontDescriptorCopyName(CTFontDescriptorRef descrip
 // The ascent of the font. macOS gives a larger value for a few fonts; see CTFont.m.
 CORETEXT_EXPORT CGFloat CTFontGetDefaultAscent(CTFontRef font);
 
+// CTFontCopyVariationAxes() with the axis names as the font has them, not localized.
+CORETEXT_EXPORT CFArrayRef CTFontCopyVariationAxesInternal(CTFontRef font);
+
 // The character that the font maps to a glyph; empty when there is none.
 CORETEXT_EXPORT CFStringRef CTFontCopyStringForGlyph(CTFontRef font, CGGlyph glyph);
 

@@ -82,3 +82,11 @@ NSInteger NSViewGetEffectiveVibrantBlendingStyle(NSView *view) {
     }
     return 1;
 }
+
+// Private, App Store links it. Its contents are not to be blended with what is behind the window,
+// which never happens here.
+@interface NSBehindWindowVibrancyKillingView : NSView
+@end
+
+@implementation NSBehindWindowVibrancyKillingView
+@end

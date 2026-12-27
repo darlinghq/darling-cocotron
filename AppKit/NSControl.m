@@ -109,6 +109,8 @@ static NSMutableDictionary *cellClassDictionary = nil;
         if (_cell == nil)
             [coder encodeBool: !NS_EXTRA(NSControl, self)->_celllessDisabled
                        forKey: @"NSEnabled"];
+        if (NS_EXTRA(NSControl, self)->_ignoresMultiClick)
+            [coder encodeBool: YES forKey: @"NSIgnoreMultiClick"];
         [coder encodeInteger: _aux.tag forKey: @"NSTag"];
         [coder encodeObject: _aux.target forKey: @"NSControlTarget"];
         if (_aux.action != NULL) {
@@ -146,6 +148,8 @@ static NSMutableDictionary *cellClassDictionary = nil;
         if (_cell == nil && [keyed containsValueForKey: @"NSEnabled"])
             NS_EXTRA(NSControl, self)->_celllessDisabled =
                     ![keyed decodeBoolForKey: @"NSEnabled"];
+        if ([keyed decodeBoolForKey: @"NSIgnoreMultiClick"])
+            [self setIgnoresMultiClick: YES];
     } else {
         NSInteger version = [coder versionForClassName: @"NSControl"];
 
@@ -325,6 +329,10 @@ static NSMutableDictionary *cellClassDictionary = nil;
     return [_cell refusesFirstResponder];
 }
 
+- (BOOL) ignoresMultiClick {
+    return NS_EXTRA(NSControl, self)->_ignoresMultiClick;
+}
+
 - (id) formatter {
     return [_cell formatter];
 }
@@ -471,6 +479,10 @@ static NSMutableDictionary *cellClassDictionary = nil;
 
 - (void) setRefusesFirstResponder: (BOOL) flag {
     [_cell setRefusesFirstResponder: flag];
+}
+
+- (void) setIgnoresMultiClick: (BOOL) flag {
+    NS_EXTRA(NSControl, self)->_ignoresMultiClick = flag;
 }
 
 - (void) setFormatter: (NSFormatter *) formatter {
@@ -736,13 +748,26 @@ static NSMutableDictionary *cellClassDictionary = nil;
 }
 
 // The cell's size is that of the frame; the intrinsic size is that of the alignment rectangle.
+// A control asks for whole pixels: widths of text are not whole points, and macOS rounds a label's intrinsic size and
+// its size to fit up to the next pixel of the window (observed on macOS 10.14.4 and 27.3), though not its cell's size.
+// Test: appkit-label-whole-pixels
+- (NSSize) _sizeInWholePixels: (NSSize) size {
+    CGFloat scale = [self window] != nil ? [[self window] backingScaleFactor] : 1;
+
+    if (size.width > 0)
+        size.width = ceil(size.width * scale - 0.001) / scale;
+    if (size.height > 0)
+        size.height = ceil(size.height * scale - 0.001) / scale;
+    return size;
+}
+
 - (NSSize) intrinsicContentSize {
     NSSize size = [[self cell] cellSize];
     NSEdgeInsets insets = [self alignmentRectInsets];
 
     size.width = MAX(size.width - insets.left - insets.right, 0);
     size.height = MAX(size.height - insets.top - insets.bottom, 0);
-    return size;
+    return [self _sizeInWholePixels: size];
 }
 
 // Text is centered vertically in the alignment rectangle, whose height is the
@@ -785,9 +810,7 @@ static NSMutableDictionary *cellClassDictionary = nil;
 }
 
 - (void) sizeToFit {
-    NSSize cellSize = [[self cell] cellSize];
-
-    [self setFrameSize: cellSize];
+    [self setFrameSize: [self _sizeInWholePixels: [[self cell] cellSize]]];
 }
 
 // The size the cell needs within the given one; a wrapping text cell wraps at
@@ -919,6 +942,11 @@ static NSMutableDictionary *cellClassDictionary = nil;
 
     if (![self isEnabled])
         return;
+
+    if ([self ignoresMultiClick] && [event clickCount] > 1) {
+        [super mouseDown: event];
+        return;
+    }
 
     [self lockFocus];
 

@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSFont.h>
+#import <AppKit/NSLinkedOnOrAfter.h>
 #include "../CoreText/KTDefaultIgnorables.h"
 #import <AppKit/NSFontDescriptor.h>
 #import <AppKit/NSFontFamily.h>
@@ -124,6 +125,10 @@ const CGFloat *NSFontIdentityMatrix = identityFontMatrix;
 + (NSFont *) _fontWithCoreTextFont: (CTFontRef) ctFont
                               name: (NSString *) name
                           encoding: (NSStringEncoding) encoding;
+@end
+
+@interface NSFont (SystemStandIn)
+- (BOOL) _isSystemStandIn;
 @end
 
 @implementation NSFont
@@ -352,9 +357,8 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
     return [self systemFontOfSize: size];
 }
 
-+ (NSFont *) monospacedSystemFontOfSize: (CGFloat) size
++ (NSFont *) _monospacedFaceOfSize: (CGFloat) size
                                  weight: (NSFontWeight) weight {
-    size = sizeOrDefault(size, [self systemFontSize]);
     NSFont *font = [self userFixedPitchFontOfSize: size];
     if (font == nil || fabs(weight - NSFontWeightRegular) < 1e-6)
         return font;
@@ -370,11 +374,30 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
     return font;
 }
 
+// The fixed pitch face of the wanted weight as a stand-in of the system's monospaced font.
++ (NSFont *) monospacedSystemFontOfSize: (CGFloat) size
+                                 weight: (NSFontWeight) weight {
+    size = sizeOrDefault(size, [self systemFontSize]);
+    NSFont *face = [self _monospacedFaceOfSize: size weight: weight];
+    CGFontRef graphicsFont = CTFontCopyGraphicsFont((CTFontRef) face, NULL);
+    NSString *faceName = [(NSString *) O2FontCopyFaceName((O2FontRef) graphicsFont) autorelease];
+    CGFontRelease(graphicsFont);
+    NSFont *system = faceName != nil ? [NSFont fontWithName: O2FontSystemNameForFace(faceName) size: size] : nil;
+    return system != nil ? system : face;
+}
+
 + (NSFont *) monospacedDigitSystemFontOfSize: (CGFloat) size
                                       weight: (NSFontWeight) weight {
-    // No tabular-figures variant available; the proportional system font is
-    // the closest faithful stand-in.
-    return [self systemFontOfSize: size weight: weight];
+    NSFont *font = [self systemFontOfSize: size weight: weight];
+    // The system font's digits are proportional; the face with digits of one width has a name of its own. Any other
+    // stand-in of the system font is answered as it is.
+    CGFontRef graphicsFont = CTFontCopyGraphicsFont((CTFontRef) font, NULL);
+    NSString *faceName = [(NSString *) O2FontCopyFaceName((O2FontRef) graphicsFont) autorelease];
+    CGFontRelease(graphicsFont);
+    NSFont *tabular = faceName == nil ? nil : [NSFont
+            fontWithName: [NSString stringWithFormat: @".AppleSystemUIFont/%@%@", faceName, O2FontTabularDigitsSuffix]
+                    size: [font pointSize]];
+    return tabular != nil ? tabular : font;
 }
 
 + (NSFont *) preferredFontForTextStyle: (NSFontTextStyle) style
@@ -426,21 +449,34 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
                   fallbackName: @"San Francisco"];
 }
 
-+ (NSFont *) userFontOfSize: (CGFloat) size {
-    return [NSFont fontWithName: [O2Font postscriptNameForDisplayName:
-                                                 @"San Francisco"]
-                           size: sizeOrDefault(size, 12.0)];
+// The font a user default names, at the asked size or else at the size the second default gives or the usual one. The
+// usual font serves when the name is not set, or -fontWithName:size: has no font for it.
+static NSFont *userFontFromDefaults(CGFloat size, NSString *nameKey, NSString *sizeKey, NSString *usualName,
+                                    CGFloat usualSize) {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    CGFloat preferred = [defaults floatForKey: sizeKey];
+    size = sizeOrDefault(size, preferred > 0 ? preferred : usualSize);
+    NSString *name = [defaults stringForKey: nameKey];
+    NSFont *font = [name length] > 0 ? [NSFont fontWithName: name size: size] : nil;
+    return font != nil ? font : [NSFont fontWithName: usualName size: size];
 }
 
-// QUIRK: the fixed pitch user font defaults to 10 points on 10.14 (11 on macOS
-// 26; we follow 10.14), as the fixed pitch UI font type of Core Text does. Not
-// documented. Evidence: black-box observation on macOS 10.14.4 and 26.7.3
-// (tier 2), probe mac-probes/aqua-metric-followups.m of the research notes.
-// Test: appkit-font-default-sizes.m (test_quirk_user_fonts)
+// QUIRK: the user font is Helvetica, 12 points unless a size is asked for, and the user defaults NSFont and NSFontSize
+// replace the face and that size; NSFixedPitchFont and NSFixedPitchFontSize do the same for the fixed pitch font. The
+// documentation gives neither the face nor the keys' effect. Evidence: black-box observation on macOS 10.14.4 and 27.3
+// of the two methods and of a new rich NSTextView's typing font (tier 2). Test: appkit-user-font.m
++ (NSFont *) userFontOfSize: (CGFloat) size {
+    return userFontFromDefaults(size, @"NSFont", @"NSFontSize", @"Helvetica", 12.0);
+}
+
+// QUIRK: the fixed pitch user font is Menlo at 11 points, and Monaco at 10 points for a program linked against an SDK
+// older than 10.8. This differs from Core Text's fixed pitch UI font type. Not documented. Evidence: black-box observation
+// on macOS 10.14.4 and 27.3 of one program linked against SDK versions 10.5 to 27 (tier 2).
+// Test: appkit-user-font.m, appkit-font-default-sizes.m (test_quirk_user_fonts)
 + (NSFont *) userFixedPitchFontOfSize: (CGFloat) size {
-    return [NSFont
-            fontWithName: [O2Font postscriptNameForDisplayName: @"Courier New"]
-                    size: sizeOrDefault(size, 10.0)];
+    BOOL menlo = NSProgramLinkedOnOrAfterSDK(NS_SDK_VERSION_MACOSX_10_8);
+    NSString *name = menlo ? @"Menlo-Regular" : @"Monaco";
+    return userFontFromDefaults(size, @"NSFixedPitchFont", @"NSFixedPitchFontSize", name, menlo ? 11.0 : 10.0);
 }
 
 + (void) setUserFont: (NSFont *) value {
@@ -606,6 +642,9 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
     if (NS_EXTRA(NSFont, self)->_cgFont) {
         NS_EXTRA(NSFont, self)->_ctFont = CTFontCreateWithGraphicsFont(
                 NS_EXTRA(NSFont, self)->_cgFont, _pointSize, ctMatrix, NULL);
+        // The system font's CTFont may draw with another graphics font, one for its size.
+        CGFontRelease(NS_EXTRA(NSFont, self)->_cgFont);
+        NS_EXTRA(NSFont, self)->_cgFont = CTFontCopyGraphicsFont(NS_EXTRA(NSFont, self)->_ctFont, NULL);
         if (cached)
             [[self class] addFontToCache: self];
         O2FontLog(@"name: %@ _cgFont: %@ _ctFont: %@", name, NS_EXTRA(NSFont, self)->_cgFont,
@@ -891,10 +930,12 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
     return self;
 }
 
-// Whether the font lays out with whole-pixel advances.
+// Whether the font lays out with whole-pixel advances. The system font never does: on macOS 10.14.4 and 27.3 its
+// screen font has the advances of the font, also in a program that uses screen fonts.
 static BOOL fontUsesIntegerAdvancements(NSFont *font) {
     return NS_EXTRA(NSFont, font)->_isScreenFont &&
-           (NS_EXTRA(NSFont, font)->_renderingMode & NSFontIntegerAdvancementsRenderingMode) != 0;
+           (NS_EXTRA(NSFont, font)->_renderingMode & NSFontIntegerAdvancementsRenderingMode) != 0 &&
+           ![font _isSystemStandIn];
 }
 
 // QUIRK: -screenFont always has whole-pixel advances (antialiased integer advancements), at every point
@@ -967,6 +1008,22 @@ static const CGFloat NSFontDefaultScreenIntegerAdvancementsLimit = 16;
                                                  CFRangeMake(range.location, range.length));
     if (substitute == NULL)
         return nil;
+
+    // CoreText answers with a font even where none has the characters.
+    NSString *wanted = [string substringWithRange: range];
+    unichar *characters = malloc(range.length * sizeof(*characters));
+    CGGlyph *glyphs = malloc(range.length * sizeof(*glyphs));
+    bool covered = false;
+    if (characters != NULL && glyphs != NULL) {
+        [wanted getCharacters: characters];
+        covered = CTFontGetGlyphsForCharacters(substitute, characters, glyphs, range.length);
+    }
+    free(characters);
+    free(glyphs);
+    if (!covered) {
+        CFRelease(substitute);
+        return nil;
+    }
 
     NSFont *result = nil;
     if (substitute == base || CFEqual(substitute, base)) {
@@ -1095,6 +1152,32 @@ static const CGFloat NSFontDefaultScreenIntegerAdvancementsLimit = 16;
 - (CGFloat) defaultLineHeightForFont {
     CTFontRef font = NS_EXTRA(NSFont, self)->_ctFont;
     return floor(CTFontGetAscent(font) + 0.5) + floor(CTFontGetDescent(font) + 0.5) + floor(CTFontGetLeading(font) + 0.5);
+}
+
+- (BOOL) _isSystemStandIn {
+    CGFontRef graphicsFont = CTFontCopyGraphicsFont(NS_EXTRA(NSFont, self)->_ctFont, NULL);
+    BOOL system = O2FontUsesSystemLineMetrics((O2FontRef) graphicsFont);
+    CGFontRelease(graphicsFont);
+    return system;
+}
+
+// The height of one line of the system font where a string is measured or drawn as a whole (NSStringDrawing, cell
+// sizes, UILabel), or 0 for any other font. NSLayoutManager keeps -defaultLineHeightForFont.
+//
+// QUIRK: up to 21 points the descent is rounded up, above that to the nearest point, like the ascent. So one line of
+// the system font is 14 points high at 11 points, where -defaultLineHeightForFont: is 13. Not documented. Evidence:
+// black-box observation of -[NSString sizeWithAttributes:], boundingRect, -[NSTextFieldCell cellSize] and UILabel on
+// macOS 26.7.3 and 27.3, 4 to 50 points in 0.25 point steps (tier 2). On macOS 10.14.4 the same was seen up to 16 points, and
+// rounding to the nearest point from 16.25; the two differ at 16.25 to 16.5 and 19 to 21 points. It was seen with the
+// system font only: Times and Menlo round to the nearest point at every size.
+// Test: appkit-system-font-line-metrics.m (test_quirk_string_line_height)
+- (CGFloat) _systemStringLineHeight {
+    if (![self _isSystemStandIn])
+        return 0;
+    CTFontRef font = NS_EXTRA(NSFont, self)->_ctFont;
+    CGFloat descent = CTFontGetDescent(font);
+    return floor(CTFontGetAscent(font) + 0.5) +
+            ([self pointSize] <= 21 ? ceil(descent) : floor(descent + 0.5));
 }
 
 // Not declared by AppKit's headers; OpenSwiftUI sends it to fonts, CoreText's included. The line height without the leading.

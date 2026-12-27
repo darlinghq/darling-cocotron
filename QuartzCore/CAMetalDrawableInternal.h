@@ -92,8 +92,8 @@ public:
 	void uploadToGL(GLuint texture);
 
 	// Blocks until all GPU work submitted so far that uses this texture has completed.
-	// Returns false if the wait failed.
-	bool waitForRendering();
+	// Returns false if the wait failed or took longer than the timeout (nanoseconds).
+	bool waitForRendering(uint64_t timeout = UINT64_MAX);
 
 	virtual VkImageView imageView() override;
 	virtual VkImage image() override;
@@ -153,6 +153,7 @@ private:
 	NSUInteger _drawableID = NSUIntegerMax;
 	CFTimeInterval _presentedTime = 0;
 	bool _queued = false;
+	bool _keepsSlot = false;
 	CGLContextObj _glContext = nullptr;
 	bool _glImportsSemaphores = false;
 
@@ -182,6 +183,9 @@ public:
 
 	void didPresent();
 	void didDrop();
+	// Between the two, the drawable is not recycled when it is released: the layer still needs its image.
+	void keepSlot();
+	void giveBackSlot();
 	// this has nothing to do with memory management; this indicates that the drawable is no longer in use and can be recycled
 	virtual void release() override;
 	virtual void reset() override;

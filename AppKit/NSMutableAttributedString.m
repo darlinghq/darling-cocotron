@@ -23,6 +23,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSFontManager.h>
 #import <AppKit/NSMutableAttributedString.h>
 #import <AppKit/NSMutableParagraphStyle.h>
+#import <AppKit/NSTextAttachment.h>
 #import <CoreText/CoreText.h>
 
 @implementation NSMutableAttributedString (NSMutableAttributedString_AppKit)
@@ -80,7 +81,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                     // No need to process blanks
                     if ([blankChars characterIsMember: charToTest] == NO &&
                         [controlChars characterIsMember: charToTest] == NO &&
-                        !KTIsDefaultIgnorableCharacter(charToTest)) {
+                        !KTIsDefaultIgnorableCharacter(charToTest) &&
+                        // An attachment's character has no glyph to look for: it keeps its font.
+                        !(charToTest == NSAttachmentCharacter &&
+                          [self attribute: NSAttachmentAttributeName atIndex: i + testRange.location
+                                  effectiveRange: NULL] != nil)) {
                         if (fontCharSet == nil) {
                             fontCharSet = [font coveredCharacterSet];
                         }
@@ -108,20 +113,39 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     }
 }
 
+// Gives each paragraph the style of its first character, or none if that has none. A range that starts inside a
+// paragraph goes on with the style before it, and the last paragraph is fixed to its end (observed on macOS 26).
+// Test: tests/appkit-fix-paragraph-style.m
 - (void) fixParagraphStyleAttributeInRange: (NSRange) range {
-    // TODO :
-    /**
-     Fixes the paragraph style attributes in aRange, assigning the first
-     paragraph style attribute value in each paragraph to all characters of the
-     paragraph. This method extends the range as needed to cover the last
-     paragraph partially contained. A paragraph is delimited by any of these
-     characters, the longest possible sequence being preferred to any shorter:
-     U+000D (\r or CR)
-     U+000A (\n or LF)
-     U+2028 (Unicode line separator)
-     U+2029 (Unicode paragraph separator) \r\n, in that order (also known as
-     CRLF)
-     */
+    NSString *string = [self string];
+    NSUInteger length = [string length], location = range.location;
+    if (location >= length)
+        return;
+    NSUInteger end = location + MIN(range.length, length - location);
+    NSRange paragraph = [string paragraphRangeForRange: NSMakeRange(location, 0)];
+    NSUInteger source = location > paragraph.location ? location - 1 : location;
+
+    while (location < end || source < location) {
+        NSUInteger paragraphEnd = NSMaxRange(paragraph);
+        NSRange run;
+        NSParagraphStyle *style = [self attribute: NSParagraphStyleAttributeName atIndex: source effectiveRange: &run];
+        BOOL same = YES;
+        while (same && NSMaxRange(run) < paragraphEnd) {
+            NSParagraphStyle *other = [self attribute: NSParagraphStyleAttributeName atIndex: NSMaxRange(run) effectiveRange: &run];
+            same = other == style || [other isEqual: style];
+        }
+        // Text that needs no change is not edited, so it is not laid out again.
+        if (!same) {
+            NSRange changed = NSMakeRange(location, paragraphEnd - location);
+            if (style != nil)
+                [self addAttribute: NSParagraphStyleAttributeName value: [[style retain] autorelease] range: changed];
+            else
+                [self removeAttribute: NSParagraphStyleAttributeName range: changed];
+        }
+        source = location = paragraphEnd;
+        if (location < end)
+            paragraph = [string paragraphRangeForRange: NSMakeRange(location, 0)];
+    }
 }
 
 - (void) fixAttributesInRange: (NSRange) range {

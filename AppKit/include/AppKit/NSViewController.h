@@ -38,10 +38,12 @@ typedef NS_OPTIONS(NSUInteger, NSViewControllerTransitionOptions) {
         NSStoryboard *_storyboard;
         NSDictionary *_externalObjectsTableForViewLoading;
         NSSize _preferredContentSize;
+        NSArray *_preferredSizeConstraints; // the width and the height of the view
         NSMutableArray *_editors; // registered via objectDidBeginEditing:
         id _autounbinder;
         BOOL _appeared; // between -viewWillAppear and -viewWillDisappear
         NSArray *_segueTemplates;
+        NSUInteger _shownCount; // transitions to the controller
         NSMutableArray *_presentedViewControllers;
         // Retained while presented, so that a presenter outlives what it presents.
         NSViewController *_presentingViewController;
@@ -66,9 +68,17 @@ typedef NS_OPTIONS(NSUInteger, NSViewControllerTransitionOptions) {
                            atIndex: (NSInteger) index;
 - (void) removeChildViewControllerAtIndex: (NSInteger) index;
 - (void) removeFromParentViewController;
+#if __BLOCKS__
+// Puts the view of one child in the place of another's. A crossfade or slide is not drawn: the new view shows at once,
+// and the old one is removed and the handler called when the current animation context's duration is over.
+- (void) transitionFromViewController: (NSViewController *) fromViewController
+                     toViewController: (NSViewController *) toViewController
+                              options: (NSViewControllerTransitionOptions) options
+                    completionHandler: (void (^_Nullable)(void)) completion API_AVAILABLE(macos(10.10));
+#endif
 
 @property(nullable, readonly, strong) NSStoryboard *storyboard;
-// Stored for the controller's presenter; NSZeroSize until set.
+// NSZeroSize until set. A window whose size follows the view takes this size.
 @property NSSize preferredContentSize;
 @property(nullable, nonatomic, copy) NSString *title;
 - (nullable id) representedObject;

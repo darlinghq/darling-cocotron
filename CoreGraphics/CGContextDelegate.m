@@ -722,6 +722,10 @@ bool CGContextGetAlphaIsShape(CGContextRef context) { return CGGStateGetAlphaIsS
 void *CGContextGetSoftMask(CGContextRef context) { return CGGStateGetSoftMask(CGContextGetGState(context)); }
 void CGContextSetSoftMask(CGContextRef context, void *softMask) { (void) context; (void) softMask; }
 float CGContextGetEDRTargetHeadroom(CGContextRef context) { return CGGStateGetEDRTargetHeadroom(CGContextGetGState(context)); }
+// Not public. GUESS: the argument types, from the name. What the threshold changes is not known: it is ignored.
+void CGContextSetLineWidthThreshold(CGContextRef context, CGFloat threshold) {
+}
+
 // Public CoreGraphics API (macOS 15.0+): matches the CGContext.h formula
 // (headroom < 0.0f) ? 0.0f : (headroom > 0.0f && headroom < 1.0f) ? 1.0f : headroom.
 // GUESS: NaN and +INFINITY behavior is unprobed on macOS; rejected as false without

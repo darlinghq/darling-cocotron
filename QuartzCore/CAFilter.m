@@ -18,6 +18,7 @@
 */
 
 #import "CAFilter.h"
+#import "CAKeyedCoding.h"
 
 NSString *const kCAFilterAlphaThreshold = @"alphaThreshold";
 NSString *const kCAFilterAverageColor = @"averageColor";
@@ -90,39 +91,6 @@ NSString *const kCAFilterInputPremultipliedValues = @"inputPremultipliedValues";
 NSString *const kCAFilterInputRadius = @"inputRadius";
 NSString *const kCAFilterInputRedValues = @"inputRedValues";
 NSString *const kCAFilterInputValues = @"inputValues";
-
-// The inputs are archived inside this wrapper, as on macOS.
-@interface LKNSDictionaryCodingProxy : NSObject <NSSecureCoding> {
-@public
-    NSDictionary *dict;
-}
-@end
-
-@implementation LKNSDictionaryCodingProxy
-+ (BOOL) supportsSecureCoding {
-    return YES;
-}
-
-- (void) encodeWithCoder: (NSCoder *) coder {
-    [coder encodeObject: dict forKey: @"dict"];
-}
-
-- (instancetype) initWithCoder: (NSCoder *) coder {
-    self = [super init];
-    if (self != nil) {
-        NSSet *classes = [NSSet setWithObjects: [NSDictionary class], [NSMutableDictionary class], [NSString class],
-                                                [NSNumber class], [NSValue class], [NSData class], [NSArray class],
-                                                [NSNull class], nil];
-        dict = [[coder decodeObjectOfClasses: classes forKey: @"dict"] retain];
-    }
-    return self;
-}
-
-- (void) dealloc {
-    [dict release];
-    [super dealloc];
-}
-@end
 
 @implementation CAFilter
 

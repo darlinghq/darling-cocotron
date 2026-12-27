@@ -92,6 +92,9 @@ typedef enum {
 	kCGSToplevelEventFullscreenSettled,
 	// The window system's preferred scale for the window changed (see -toplevelPreferredScale120).
 	kCGSToplevelEventPreferredScaleChanged,
+	// The first frame of the window's backing since the window was shown went to the window system. Windows that the
+	// window system shows only over a window with contents (Wayland: pop-ups) can be shown from now on.
+	kCGSToplevelEventContentsShown,
 } CGSToplevelEventKind;
 
 // What kCGSToplevelEventConfigured carries.
@@ -543,6 +546,12 @@ typedef struct {
 -(void) _surfaceInvalidated:(CGSSurfaceID) surfaceId;
 
 @end
+
+// The gray of the line at the edge of a borderless window with a shadow and of a menu (the light and the dark
+// appearance): what AppKit and the Menu Manager (HIToolbox) draw, so that their windows and menus match. The evidence
+// is at -[NSWindow _drawShadowEdgeIntoContext:size:scale:].
+#define kCGSWindowEdgeGrayLight (185.0f / 255)
+#define kCGSWindowEdgeGrayDark (19.0f / 255)
 
 // A toplevel window of the application's UI layer on the process' connection to the window system, or
 // nil when the window system cannot make one (the window then has to be made by the UI layer itself).
