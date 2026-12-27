@@ -39,6 +39,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSPrintOperation.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSScrollView.h>
+#import <AppKit/NSShadow.h>
 #import <AppKit/NSText.h>
 #import <AppKit/NSTrackingArea.h>
 #import <AppKit/NSAnimatorProxy.h>
@@ -1207,6 +1208,22 @@ static void configureLayerMask(NSView *self) {
     if ([mask layer] == nil)
         [mask setWantsLayer: YES];
     [self->_layer setMask: [mask layer]];
+}
+
+// Gives the layer the shadow of the view, or none. The offset is used as it is in a flipped view too.
+// Observed on macOS 26.7.3, like when this is done (tier 2). Test: tests/appkit-view-shadow.m
+static void configureLayerShadow(NSView *self) {
+    NSShadow *shadow = NS_EXTRA(NSView, self)->_shadow;
+
+    [CATransaction begin];
+    [CATransaction setDisableActions: YES];
+    [self->_layer setShadowOpacity: shadow != nil ? 1 : 0];
+    if (shadow != nil) {
+        [self->_layer setShadowRadius: [shadow shadowBlurRadius]];
+        [self->_layer setShadowOffset: [shadow shadowOffset]];
+        [self->_layer setShadowColor: [[shadow shadowColor] CGColor]];
+    }
+    [CATransaction commit];
 }
 
 static inline void configureLayerGeometry(NSView *self) {
@@ -3623,6 +3640,8 @@ static inline void clearOwnedBackingLayerDelegate(NSView *self) {
         [_layer setOpacity: NS_EXTRA(NSView, self)->_alphaValue];
         configureLayerGeometry(self);
         configureLayerMask(self);
+        if (NS_EXTRA(NSView, self)->_shadow != nil)
+            configureLayerShadow(self);
     }
 
     [self _addLayerToSuperlayer];
@@ -3813,9 +3832,13 @@ static inline void clearOwnedBackingLayerDelegate(NSView *self) {
 }
 
 - (void) setShadow: (NSShadow *) shadow {
+    // A shadow that was set on the layer itself stays when the view had none.
+    BOOL changes = shadow != nil || NS_EXTRA(NSView, self)->_shadow != nil;
     shadow = [shadow copy];
     [NS_EXTRA(NSView, self)->_shadow release];
     NS_EXTRA(NSView, self)->_shadow = shadow;
+    if (changes)
+        configureLayerShadow(self);
 }
 
 - (BOOL) needsDisplay {
