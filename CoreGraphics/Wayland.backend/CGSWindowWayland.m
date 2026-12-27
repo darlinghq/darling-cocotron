@@ -2193,6 +2193,10 @@ static const CGFloat kTitleStripHeight = 22;
     args[0].u = WP_POSITIONER_GRAVITY_BOTTOM_RIGHT;
     WaylandMarshal(positioner, WP_POSITIONER_SET_GRAVITY, NULL, 0, args);
     args[0].u = WP_POSITIONER_SLIDE_X | WP_POSITIONER_SLIDE_Y | WP_POSITIONER_FLIP_X | WP_POSITIONER_FLIP_Y;
+    // A menu scrolls: where it does not fit even when moved (a panel takes room of the screen, of which the client
+    // is not told), the compositor may make it lower, and the configure says how high it is.
+    if (_uiHints.kind == kCGSToplevelKindDropdownMenu || _uiHints.kind == kCGSToplevelKindPopupMenu)
+        args[0].u |= WP_POSITIONER_RESIZE_Y;
     WaylandMarshal(positioner, WP_POSITIONER_SET_CONSTRAINT_ADJUSTMENT, NULL, 0, args);
     return positioner;
 }
