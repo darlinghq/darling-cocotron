@@ -341,6 +341,14 @@ NS_EXTRA_SYNTHESIZE_RETAIN(NSView, appearance, _appearance, NSAppearance *, appe
     NS_EXTRA(NSView, self)->_wantsBestResolutionOpenGLSurfaceSet = YES;
 }
 
+- (BOOL) wantsExtendedDynamicRangeOpenGLSurface {
+    return NS_EXTRA(NSView, self)->_wantsExtendedDynamicRangeOpenGLSurface;
+}
+
+- (void) setWantsExtendedDynamicRangeOpenGLSurface: (BOOL) value {
+    NS_EXTRA(NSView, self)->_wantsExtendedDynamicRangeOpenGLSurface = value;
+}
+
 static void configureLayerMask(NSView *self);
 static inline void configureLayerGeometry(NSView *self);
 
@@ -504,6 +512,8 @@ typedef struct __VFlags {
         [coder encodeObject: NS_EXTRA(NSView, self)->_contentFilters forKey: @"NSViewContentFilters"];
         [coder encodeBool: NS_EXTRA(NSView, self)->_wantsBestResolutionOpenGLSurface
                    forKey: @"NSViewWantsBestResolutionOpenGLSurface"];
+        [coder encodeBool: NS_EXTRA(NSView, self)->_wantsExtendedDynamicRangeOpenGLSurface
+                   forKey: @"NSViewWantsExtendedDynamicRangeOpenGLSurface"];
 
         // Auto Layout state, under the keys nibs use: a flag for views laid out by constraints,
         // the constraints that were set up in Interface Builder (the others are rebuilt by code),
@@ -651,6 +661,9 @@ static id viewOfLayoutItem(id item) {
                 decodeBoolForKey: @"NSViewWantsBestResolutionOpenGLSurface"];
         NS_EXTRA(NSView, self)->_wantsBestResolutionOpenGLSurfaceSet = YES;
     }
+    if ([keyed containsValueForKey: @"NSViewWantsExtendedDynamicRangeOpenGLSurface"])
+        NS_EXTRA(NSView, self)->_wantsExtendedDynamicRangeOpenGLSurface = [keyed
+                decodeBoolForKey: @"NSViewWantsExtendedDynamicRangeOpenGLSurface"];
 
     if ([keyed containsValueForKey: @"NSNextKeyView"])
         [self setNextKeyView: [keyed decodeObjectForKey: @"NSNextKeyView"]];
