@@ -72,6 +72,12 @@ NSString *const NSPersistentStoreConnectionPoolMaxSizeKey = @"NSPersistentStoreC
 - (void) _detachFromCoordinator;
 @end
 
+static BOOL coordinatorError(NSError **error, NSInteger code) {
+    if (error != NULL)
+        *error = [NSError errorWithDomain: NSCocoaErrorDomain code: code userInfo: nil];
+    return NO;
+}
+
 @implementation NSPersistentStoreCoordinator
 
 static NSMutableDictionary *_storeTypes = nil;
@@ -218,6 +224,12 @@ static char CoordinatorQueueKey;
 - (BOOL) removePersistentStore: (NSPersistentStore *) store
                          error: (NSError **) error
 {
+    // A store of another coordinator, or one already removed, is left alone.
+    @synchronized (self) {
+        if ([_stores indexOfObjectIdenticalTo: store] == NSNotFound)
+            return coordinatorError(error, NSCoreDataError);
+    }
+
     NSArray *remove = [NSArray arrayWithObject: store];
     NSDictionary *userInfo =
             [NSDictionary dictionaryWithObject: remove
@@ -232,8 +244,7 @@ static char CoordinatorQueueKey;
                         userInfo: userInfo];
 
     @synchronized (self) {
-        if ([store persistentStoreCoordinator] == self) // not for a store of another coordinator
-            [store _detachFromCoordinator];
+        [store _detachFromCoordinator];
         [_stores removeObjectIdenticalTo: store];
     }
 
@@ -248,12 +259,6 @@ static char CoordinatorQueueKey;
 {
     NSUnimplementedMethod();
     return nil;
-}
-
-static BOOL coordinatorError(NSError **error, NSInteger code) {
-    if (error != NULL)
-        *error = [NSError errorWithDomain: NSCocoaErrorDomain code: code userInfo: nil];
-    return NO;
 }
 
 static BOOL replaceFileStore(NSURL *destinationURL, NSURL *sourceURL, NSError **error) {
