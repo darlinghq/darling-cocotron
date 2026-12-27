@@ -338,11 +338,11 @@ static NSArray *typesForFileTypes(NSArray *fileTypes) {
     return _size;
 }
 
-- (int) pixelsWide {
+- (NSInteger) pixelsWide {
     return _pixelsWide;
 }
 
-- (int) pixelsHigh {
+- (NSInteger) pixelsHigh {
     return _pixelsHigh;
 }
 
@@ -366,11 +366,11 @@ static NSArray *typesForFileTypes(NSArray *fileTypes) {
     _size = value;
 }
 
-- (void) setPixelsWide: (int) value {
+- (void) setPixelsWide: (NSInteger) value {
     _pixelsWide = value;
 }
 
-- (void) setPixelsHigh: (int) value {
+- (void) setPixelsHigh: (NSInteger) value {
     _pixelsHigh = value;
 }
 
@@ -388,7 +388,7 @@ static NSArray *typesForFileTypes(NSArray *fileTypes) {
     _colorSpaceName = value;
 }
 
-- (void) setBitsPerSample: (int) value {
+- (void) setBitsPerSample: (NSInteger) value {
     _bitsPerSample = value;
 }
 
