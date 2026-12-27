@@ -2518,6 +2518,14 @@ static void removeAnimationLocked(CALayer *self, NSString *key) {
     }
 }
 
+- (BOOL) _hasStoppedAnimationForKey: (NSString *) key {
+    @synchronized(self) {
+        NSMutableDictionary *entries = objc_getAssociatedObject(self, &CALayerAnimationEntriesKey);
+        _CALayerAnimationEntry *entry = [entries objectForKey: key];
+        return entry != nil && entry->_didStop;
+    }
+}
+
 - (void) _stepAnimationForKey: (NSString *) key
                   currentTime: (CFTimeInterval) currentTime
             effectiveDuration: (CFTimeInterval) effectiveDuration

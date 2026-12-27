@@ -32,6 +32,15 @@ CA_EXPORT NSString *const kCARendererClearsDestination;
         uint64_t _shadowCacheUse;
         uint64_t _shadowCacheFrame;
         void *_shadowCacheContext;
+        BOOL _inFrame;
+        BOOL _rendered;
+        BOOL _tracksUpdates;
+        CFTimeInterval _frameTime;
+        CGRect _addedRect;
+        CGRect _changedRect;
+        NSMutableDictionary *_drawnLayers;
+        NSMutableDictionary *_frameLayers;
+        CGRect _drawnBounds;
     NS_EXTRA_IVARS_END(CARenderer)
 }
 
@@ -43,6 +52,12 @@ CA_EXPORT NSString *const kCARendererClearsDestination;
 
 - (void) beginFrameAtTime: (CFTimeInterval) currentTime
                 timeStamp: (CVTimeStamp *) timeStamp;
+
+- (void) addUpdateRect: (CGRect) rect;
+
+- (CGRect) updateBounds;
+
+- (CFTimeInterval) nextFrameTime;
 
 - (void) render;
 

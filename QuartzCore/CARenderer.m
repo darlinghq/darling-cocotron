@@ -9,7 +9,10 @@
 #import <OpenGL/gl.h>
 #import <OpenGL/glext.h>
 #import <QuartzCore/CAAnimation.h>
+#import <QuartzCore/CAEmitterLayer.h>
 #import <QuartzCore/CAGradientLayer.h>
+#import <QuartzCore/CAOpenGLLayer.h>
+#import <QuartzCore/CAReplicatorLayer.h>
 #import <QuartzCore/CAScrollLayer.h>
 #import <QuartzCore/CAShapeLayer.h>
 #import <QuartzCore/CATextLayer.h>
@@ -191,6 +194,34 @@ static BOOL shadowLayerStateMatches(CALayer *layer, NSData *state) {
     return compareShadowLayerState(layer, YES, [state bytes], count, &index) && index == count;
 }
 
+// What one layer drew in a frame whose update region was asked for, in the renderer's coordinates.
+@interface CARendererDrawnLayer : NSObject {
+@public
+    uint32_t _generation;
+    CATransform3D _toRoot;
+    float _opacity;
+    CGRect _bounds;
+    CGRect _own;       // what the layer draws itself, its shadow included
+    CGRect _subtree;   // and with its sublayers
+    // what changes how the sublayers show without changing where they are
+    CGFloat _cornerRadius;
+    NSUInteger _corners;
+    BOOL _masksToBounds;
+    uint64_t _mask;
+    NSUInteger _order;
+    NSUInteger _animations;
+    BOOL _animating;
+}
+@end
+
+@implementation CARendererDrawnLayer
+@end
+
+static void showDrawnLayers(CALayer *layer, CATransform3D superlayerToRoot, CFTimeInterval time, float opacity,
+                            NSDictionary *before, NSMutableDictionary *now, CGRect everything,
+                            NSUInteger *order, NSUInteger *lastOrderBefore, CGRect *changed,
+                            CGRect *subtree, BOOL *subtreeChanged);
+
 @implementation CARenderer
 
 + (void) initialize {
@@ -289,6 +320,8 @@ static BOOL shadowLayerStateMatches(CALayer *layer, NSData *state) {
 - (void) dealloc {
     [self _clearShadowCache];
     [NS_EXTRA(CARenderer, self)->_shadowCache release];
+    [NS_EXTRA(CARenderer, self)->_drawnLayers release];
+    [NS_EXTRA(CARenderer, self)->_frameLayers release];
     // The backdrop texture goes with the GL context, which may not be current here.
     CGImageRelease(NS_EXTRA(CARenderer, self)->_backdropImage);
     // The layer property is retain, so the renderer owns one reference.
@@ -435,6 +468,13 @@ static void startAnimationsInLayer(CALayer *layer, CFTimeInterval parentTime) {
 
         startAnimationsInLayer(root, timeOfSuperlayer(root, currentTime));
         [pool drain];
+
+        NS_EXTRA(CARenderer, self)->_inFrame = YES;
+        NS_EXTRA(CARenderer, self)->_rendered = NO;
+        NS_EXTRA(CARenderer, self)->_frameTime = currentTime;
+        NS_EXTRA(CARenderer, self)->_addedRect = CGRectNull;
+        [NS_EXTRA(CARenderer, self)->_frameLayers release];
+        NS_EXTRA(CARenderer, self)->_frameLayers = nil;
     } @finally {
         CAFrameEnd(frame);
     }
@@ -3656,6 +3696,156 @@ static CGRect drawnExtentOfLayer(CALayer *layer, CATransform3D superlayerToRoot,
     return extent;
 }
 
+// Whether the layer's pixels can change without one of its properties being set.
+static BOOL changesUnnoticed(CALayer *layer) {
+    if (!shadowCacheSupportsLayer(layer) || [layer _shadowIdentity] == 0 || [[layer filters] count] != 0 ||
+        [[layer backgroundFilters] count] != 0 || [layer compositingFilter] != nil)
+        return YES;
+    id contents = [layer contents];
+    return contents != nil && CFGetTypeID((CFTypeRef) contents) != CGImageGetTypeID();
+}
+
+// Whether one of the layer's animations has begun, at the layer's time, and has not stopped.
+static BOOL hasRunningAnimation(CALayer *layer, CFTimeInterval local) {
+    if (![layer _hasAnyAnimations])
+        return NO;
+    for (NSString *key in [layer animationKeys]) {
+        CAAnimation *animation = [layer animationForKey: key];
+        if (animation != nil && ![layer _hasStoppedAnimationForKey: key] && [animation beginTime] <= local)
+            return YES;
+    }
+    return NO;
+}
+
+// A sum of what a mask and its sublayers change, with whether they can change unnoticed.
+static uint64_t maskState(CALayer *mask, BOOL *unnoticed) {
+    if (mask == nil)
+        return 0;
+    if (changesUnnoticed(mask) || [mask _hasAnyAnimations])
+        *unnoticed = YES;
+    uint64_t state = (uint64_t) [mask _shadowIdentity] * 1000003u + [mask _shadowGeneration];
+    for (CALayer *child in [mask sublayers])
+        state = state * 31 + maskState(child, unnoticed);
+    return state;
+}
+
+// Records what the layer and its sublayers draw and adds to *changed what differs from the last record.
+static void showDrawnLayers(CALayer *layer, CATransform3D superlayerToRoot, CFTimeInterval time, float opacity,
+                            NSDictionary *before, NSMutableDictionary *now, CGRect everything,
+                            NSUInteger *order, NSUInteger *lastOrderBefore, CGRect *changed,
+                            CGRect *subtree, BOOL *subtreeChanged)
+{
+    if (layer.hidden)
+        return;
+
+    time = [layer _localTimeForParentTime: time];
+    BOOL hasAnims = [layer _hasAnyAnimations];
+    CGPoint anchorPoint = interpolatePointInLayerKey(layer, @"anchorPoint", hasAnims, layer.anchorPoint, time);
+    CGPoint position = interpolatePointInLayerKey(layer, @"position", hasAnims, layer.position, time);
+    CGRect bounds = interpolateRectInLayerKey(layer, @"bounds", hasAnims, layer.bounds, time);
+    opacity *= interpolateFloatInLayerKey(layer, @"opacity", hasAnims, layer.opacity, time);
+    if (opacity <= 0)
+        return;
+    CATransform3D toRoot = CATransform3DConcat(
+            layerToSuperlayer(position, anchorPoint, bounds,
+                              interpolateTransformInLayerKey(layer, @"transform", hasAnims, layer.transform, time),
+                              layer.geometryFlipped),
+            superlayerToRoot);
+
+    // A layer whose pixels can change without a property of it changing is always part of the region.
+    BOOL live = changesUnnoticed(layer);
+    BOOL unbounded = [layer isKindOfClass: [CAEmitterLayer class]] ||
+                     [layer isKindOfClass: [CAReplicatorLayer class]];
+    BOOL transformLayer = [layer isKindOfClass: [CATransformLayer class]];
+    BOOL masks = [layer _clipsContents] && !transformLayer;
+    BOOL plain = [layer class] == [CALayer class] || [layer class] == [CAScrollLayer class] || transformLayer;
+    CGColorRef background = interpolateColorInLayerKey(layer, @"backgroundColor", hasAnims,
+                                                       layer.backgroundColor, time);
+
+    CGRect own = CGRectNull;
+    if (!transformLayer && bounds.size.width > 0 && bounds.size.height > 0 &&
+        (!plain || layer.contents != nil || (background != NULL && CGColorGetAlpha(background) > 0) ||
+         interpolateFloatInLayerKey(layer, @"borderWidth", hasAnims, layer.borderWidth, time) > 0))
+        own = boundingBoxOfTransformedRect(CGRectMake(0, 0, bounds.size.width, bounds.size.height), toRoot);
+    CGRect contentsExtent = [layer _contentsExtent];
+    if (!transformLayer && !CGRectEqualToRect(contentsExtent, [layer bounds]) && !CGRectIsEmpty(contentsExtent))
+        own = unionOfRects(own, boundingBoxOfTransformedRect(
+                CGRectOffset(contentsExtent, -bounds.origin.x, -bounds.origin.y), toRoot));
+    if (unbounded)
+        own = unionOfRects(own, everything);
+
+    CGRect shadowRect = CGRectNull;
+    CARendererShadow shadow;
+    if (!masks && currentShadow(layer, hasAnims, time, &shadow)) {
+        CGRect inLayer = shadowExtent(&shadow, silhouetteExtent(layer, &shadow, bounds, anchorPoint, time));
+        if (!CGRectIsNull(inLayer))
+            shadowRect = boundingBoxOfTransformedRect(inLayer, toRoot);
+    }
+
+    CARendererDrawnLayer *drawn = [[[CARendererDrawnLayer alloc] init] autorelease];
+    drawn->_generation = [layer _shadowGeneration];
+    drawn->_toRoot = toRoot;
+    drawn->_opacity = opacity;
+    drawn->_bounds = bounds;
+    drawn->_own = unionOfRects(own, shadowRect);
+    drawn->_cornerRadius = [layer _renderedCornerRadius];
+    drawn->_corners = layer.maskedCorners;
+    drawn->_masksToBounds = masks;
+    CALayer *mask = transformLayer ? nil : layer.mask;
+    drawn->_mask = maskState(mask, &live);
+    drawn->_order = (*order)++;
+    drawn->_animations = hasAnims ? [[layer animationKeys] count] : 0;
+    drawn->_animating = hasRunningAnimation(layer, time);
+
+    uint32_t identity = [layer _shadowIdentity];
+    id key = identity != 0 ? (id) [NSNumber numberWithUnsignedInt: identity] : (id) [NSValue valueWithPointer: layer];
+    CARendererDrawnLayer *old = [before objectForKey: key];
+    // The frame after an animation stops shows other values than the one before it.
+    BOOL differs = live || old == nil || drawn->_animating || old->_animating ||
+                   old->_animations != drawn->_animations || old->_generation != drawn->_generation || old->_opacity != drawn->_opacity ||
+                   !CATransform3DEqualToTransform(old->_toRoot, toRoot) || !CGRectEqualToRect(old->_bounds, bounds) ||
+                   old->_order < *lastOrderBefore;
+    BOOL subtreeDiffers = old != nil && (old->_cornerRadius != drawn->_cornerRadius || old->_corners != drawn->_corners ||
+                                         old->_masksToBounds != drawn->_masksToBounds || old->_mask != drawn->_mask);
+    if (old != nil && old->_order > *lastOrderBefore)
+        *lastOrderBefore = old->_order;
+
+    CGRect below = CGRectNull;
+    BOOL belowChanged = NO;
+    CATransform3D sublayers = CATransform3DMakeTranslation(-bounds.origin.x, -bounds.origin.y, 0);
+    CATransform3D sublayerTransform = layer.sublayerTransform;
+    if (!CATransform3DIsIdentity(sublayerTransform)) {
+        CGFloat ax = bounds.size.width * anchorPoint.x;
+        CGFloat ay = bounds.size.height * anchorPoint.y;
+        sublayers = CATransform3DConcat(sublayers, CATransform3DMakeTranslation(-ax, -ay, 0));
+        sublayers = CATransform3DConcat(sublayers, sublayerTransform);
+        sublayers = CATransform3DConcat(sublayers, CATransform3DMakeTranslation(ax, ay, 0));
+    }
+    CATransform3D sublayersToRoot = CATransform3DConcat(sublayers, toRoot);
+    for (CALayer *child in sublayersBackToFront(layer, time))
+        showDrawnLayers(child, sublayersToRoot, time, opacity, before, now, everything, order, lastOrderBefore,
+                        changed, &below, &belowChanged);
+    if (masks)
+        below = CGRectIntersection(below, boundingBoxOfTransformedRect(
+                CGRectMake(0, 0, bounds.size.width, bounds.size.height), toRoot));
+    drawn->_subtree = unionOfRects(drawn->_own, below);
+    [now setObject: drawn forKey: key];
+
+    // A shadow follows what casts it.
+    if (differs || (belowChanged && !CGRectIsNull(shadowRect))) {
+        *changed = unionOfRects(*changed, drawn->_own);
+        if (old != nil)
+            *changed = unionOfRects(*changed, old->_own);
+    }
+    if (subtreeDiffers) {
+        *changed = unionOfRects(*changed, drawn->_subtree);
+        *changed = unionOfRects(*changed, old->_subtree);
+    }
+    *subtree = unionOfRects(*subtree, drawn->_subtree);
+    if (differs || subtreeDiffers || belowChanged)
+        *subtreeChanged = YES;
+}
+
 // Pixels per unit of the layer's coordinates along each of its axes, at the given point. Without a
 // perspective this does not depend on where the layer is.
 static BOOL pixelsPerAxisUnit(const GLdouble *m, const CARendererFrameState *frame, CGFloat x, CGFloat y,
@@ -4178,7 +4368,8 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
     }
 }
 
-- (void) _renderFrame {
+// Brings the layout and the contents of the tree up to date, as a frame does before it draws.
+- (void) _displayLayerTree {
     if (!NS_EXTRA(CARenderer, self)->_compositesOnly) {
         [NS_EXTRA(CARenderer, self)->_rootLayer layoutIfNeeded];
         displayLayerTreeIfNeeded(NS_EXTRA(CARenderer, self)->_rootLayer, CATransform3DIdentity,
@@ -4186,7 +4377,11 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
                                  timeOfSuperlayer(NS_EXTRA(CARenderer, self)->_rootLayer,
                                                   CACurrentMediaTime()));
     }
+}
 
+- (void) _renderFrame {
+    [self _displayLayerTree];
+    NS_EXTRA(CARenderer, self)->_rendered = YES;
     NS_EXTRA(CARenderer, self)->_shadowCacheFrame++;
 
     glMatrixMode(GL_MODELVIEW);
@@ -4258,7 +4453,117 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
     glFlush();
 }
 
+- (void) addUpdateRect: (CGRect) rect {
+    if (!NS_EXTRA(CARenderer, self)->_inFrame || CGRectIsEmpty(rect) ||
+        isnan(rect.origin.x + rect.origin.y + rect.size.width + rect.size.height))
+        return;
+    NS_EXTRA(CARenderer, self)->_addedRect =
+            unionOfRects(NS_EXTRA(CARenderer, self)->_addedRect, CGRectStandardize(rect));
+}
+
+// The update region is what changed since the last rendered frame, together with what
+// -addUpdateRect: added. -render draws the whole tree, so it may cover more than that. Changes are
+// only followed once a region has been asked for: the first one covers everything that is drawn.
+- (CGRect) updateBounds {
+    if (!NS_EXTRA(CARenderer, self)->_inFrame)
+        return CGRectNull;
+
+    NS_EXTRA(CARenderer, self)->_tracksUpdates = YES;
+    [self _findChanges];
+    return CGRectIntegral(unionOfRects(NS_EXTRA(CARenderer, self)->_changedRect,
+                                       NS_EXTRA(CARenderer, self)->_addedRect));
+}
+
+// Records what this frame draws, once, and where it differs from the last rendered one.
+- (void) _findChanges {
+    if (NS_EXTRA(CARenderer, self)->_frameLayers == nil) {
+        const uint64_t frame = CAFrameBegin();
+        @try {
+            NSAutoreleasePool *pool = [NSAutoreleasePool new];
+            CALayer *root = NS_EXTRA(CARenderer, self)->_rootLayer;
+            NSDictionary *before = NS_EXTRA(CARenderer, self)->_drawnLayers;
+            NSMutableDictionary *now = [[NSMutableDictionary alloc] init];
+            CGRect bounds = NS_EXTRA(CARenderer, self)->_bounds;
+            CGRect changed = CGRectNull, subtree = CGRectNull;
+            NSUInteger order = 0, lastOrderBefore = 0;
+            BOOL subtreeChanged = NO;
+
+            [root layoutIfNeeded];
+            [self _displayLayerTree];
+            if (root != nil)
+                showDrawnLayers(root, CATransform3DIdentity,
+                                timeOfSuperlayer(root, NS_EXTRA(CARenderer, self)->_frameTime), 1,
+                                before, now, bounds, &order, &lastOrderBefore, &changed,
+                                &subtree, &subtreeChanged);
+            // what is no longer drawn, and everything when the renderer's bounds changed
+            BOOL moved = before != nil && !CGRectEqualToRect(bounds, NS_EXTRA(CARenderer, self)->_drawnBounds);
+            for (id key in before) {
+                CARendererDrawnLayer *old = [before objectForKey: key];
+                if (moved || [now objectForKey: key] == nil)
+                    changed = unionOfRects(changed, old->_own);
+            }
+            if (moved)
+                changed = unionOfRects(changed, subtree);
+            NS_EXTRA(CARenderer, self)->_frameLayers = now;
+            NS_EXTRA(CARenderer, self)->_changedRect = changed;
+            [pool drain];
+        } @finally {
+            CAFrameEnd(frame);
+        }
+    }
+}
+
+// The frame's time while something in the tree is animating, else the time the first pending animation
+// begins, else infinity.
+static CFTimeInterval nextFrameTimeOfTree(CALayer *layer, CFTimeInterval time) {
+    CFTimeInterval next = INFINITY;
+
+    if (layer == nil)
+        return next;
+    if ([layer isKindOfClass: [CAOpenGLLayer class]] && [(CAOpenGLLayer *) layer isAsynchronous])
+        return time;
+    if ([layer _hasAnyAnimations]) {
+        CFTimeInterval local = [layer convertTime: time fromLayer: nil];
+        // a paused layer's time does not move
+        BOOL runs = [layer convertTime: time + 1 fromLayer: nil] != local;
+
+        for (NSString *key in [layer animationKeys]) {
+            CAAnimation *animation = [layer animationForKey: key];
+            if (animation == nil || [layer _hasStoppedAnimationForKey: key] || !runs)
+                continue;
+            if ([animation beginTime] > local)
+                next = MIN(next, [layer convertTime: [animation beginTime] toLayer: nil]);
+            else
+                return time;
+        }
+    }
+    CALayer *mask = [layer mask];
+    if (mask != nil && mask != layer)
+        next = MIN(next, nextFrameTimeOfTree(mask, time));
+    for (CALayer *child in [layer sublayers]) {
+        next = MIN(next, nextFrameTimeOfTree(child, time));
+        if (next <= time)
+            break;
+    }
+    return next;
+}
+
+- (CFTimeInterval) nextFrameTime {
+    if (!NS_EXTRA(CARenderer, self)->_inFrame)
+        return INFINITY;
+    return nextFrameTimeOfTree(NS_EXTRA(CARenderer, self)->_rootLayer, NS_EXTRA(CARenderer, self)->_frameTime);
+}
+
 - (void) endFrame {
+    if (NS_EXTRA(CARenderer, self)->_rendered && NS_EXTRA(CARenderer, self)->_tracksUpdates) {
+        [self _findChanges];
+        [NS_EXTRA(CARenderer, self)->_drawnLayers release];
+        NS_EXTRA(CARenderer, self)->_drawnLayers = [NS_EXTRA(CARenderer, self)->_frameLayers retain];
+        NS_EXTRA(CARenderer, self)->_drawnBounds = NS_EXTRA(CARenderer, self)->_bounds;
+    }
+    [NS_EXTRA(CARenderer, self)->_frameLayers release];
+    NS_EXTRA(CARenderer, self)->_frameLayers = nil;
+    NS_EXTRA(CARenderer, self)->_inFrame = NO;
 }
 
 @end

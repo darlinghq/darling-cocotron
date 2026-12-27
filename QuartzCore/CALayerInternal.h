@@ -105,6 +105,7 @@ static inline BOOL CASurfaceChangedSince(IOSurfaceRef surface, uint32_t seed) {
 - (BOOL) _roundsOwnContent;
 // Lock-free check for whether any animations are currently attached to the layer.
 - (BOOL) _hasAnyAnimations;
+- (BOOL) _hasStoppedAnimationForKey: (NSString *) key;
 // Versions of the values that determine this layer's appearance in a shadow.
 // Placement excludes the shadow root's transform, position, opacity, colour and offset.
 - (uint32_t) _shadowIdentity;
