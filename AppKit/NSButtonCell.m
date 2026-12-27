@@ -1609,6 +1609,31 @@ static int buttonAttributeMask(NSCellAttribute attribute, BOOL *highlight) {
     }
 }
 
+// QUIRK: the rounded (push) disclosure bezel shows a chevron of its own, pointing down while the button is off and up
+// while it is on, dimmed when disabled. NSButton.BezelStyle.pushDisclosure documents the disclosure button, not the
+// glyph. Evidence: black-box render of a button without title and image on macOS 26.7.3 (tier 2); with a title or an
+// image it is not observed, and no chevron is drawn then.
+// Test: appkit-button-rounded-disclosure.m
+- (void) _drawDisclosureChevronInFrame: (NSRect) frame flipped: (BOOL) flipped {
+    if (![self isBordered] || [[self titleForHighlight] length] > 0 || [self imageForHighlight] != nil)
+        return;
+
+    CGFloat x = floor(NSMidX(frame)) + 0.5, y = NSMidY(frame);
+    // the apex, seen from the middle of the glyph: down on the screen while off
+    CGFloat apex = ([self state] == NSOffState) == flipped ? 2.5 : -2.5;
+    NSColor *color = [self isEnabled] ? [NSColor controlTextColor] : [NSColor disabledControlTextColor];
+    NSBezierPath *path = [NSBezierPath bezierPath];
+
+    [path moveToPoint: NSMakePoint(x - 5, y - apex)];
+    [path lineToPoint: NSMakePoint(x, y + apex)];
+    [path lineToPoint: NSMakePoint(x + 5, y - apex)];
+    [path setLineWidth: 1.5];
+    [path setLineCapStyle: NSRoundLineCapStyle];
+    [path setLineJoinStyle: NSRoundLineJoinStyle];
+    [color setStroke];
+    [path stroke];
+}
+
 - (void) drawBezelWithFrame: (NSRect) frame inView: (NSView *) controlView {
     // The border is not drawn until the pointer is reported over the cell (see -[NSButton updateTrackingAreas]).
     // Observed on macOS 26.7.3: a button of a bordered style draws exactly what a button without a border does
@@ -1742,6 +1767,8 @@ static int buttonAttributeMask(NSCellAttribute attribute, BOOL *highlight) {
         }
         if (mirror)
             CGContextRestoreGState(context);
+        if (NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSBezelStyleRoundedDisclosure)
+            [self _drawDisclosureChevronInFrame: frame flipped: [controlView isFlipped]];
         break;
     }
     }
