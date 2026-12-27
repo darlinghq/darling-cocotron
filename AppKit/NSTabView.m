@@ -696,7 +696,7 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
         break;
 
     case NSNoTabsLineBorder:
-        [[NSColor blackColor] setStroke];
+        [[NSColor blackColor] setFill];
         NSFrameRect([self rectForBorder]);
         break;
 
