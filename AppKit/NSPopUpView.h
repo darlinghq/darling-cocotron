@@ -27,6 +27,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSInteger _initialSelectedIndex;
     int _keyboardUIState;
     NSMutableArray *_cachedItemRects;
+    // A menu that is higher than its window shows a part of its rows: how far they are scrolled up, the height of
+    // all of them, and when the pointer last scrolled them.
+    CGFloat _scrollOffset, _contentHeight;
+    NSTimeInterval _lastScroll;
 }
 
 - initWithFrame: (NSRect) frame;
@@ -35,8 +39,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (BOOL) pullsDown;
 - (void) setPullsDown: (BOOL) pullsDown;
 - (void) selectItemAtIndex: (NSInteger) index;
+- (NSInteger) indexOfSelectedItem;
 
 - (NSSize) sizeForContents;
+
+// The height of all rows, and the offset that shows them from the row that far down.
+- (void) setContentHeight: (CGFloat) height scrollOffset: (CGFloat) offset;
+- (void) scrollItemToVisible: (NSInteger) index;
 - (NSRect) rectForSelectedItem;
 
 - (NSInteger) runTrackingWithEvent: (NSEvent *) event;
