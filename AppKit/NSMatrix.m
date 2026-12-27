@@ -112,28 +112,53 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                         format: @"-[%@ %s] is not implemented for coder %@",
                                 [self class], sel_getName(_cmd), coder];
         }
+    }
 
-        NS_EXTRA(NSMatrix, self)->_tabKeyTraversesCells = (flags & 0x00200000) ? YES : NO;
-        NS_EXTRA(NSMatrix, self)->_autosizesCells = (flags & 0x00800000) ? YES : NO;
-        NS_EXTRA(NSMatrix, self)->_drawsBackground = (flags & 0x01000000) ? YES : NO;
-        NS_EXTRA(NSMatrix, self)->_drawsCellBackground = (flags & 0x02000000) ? YES : NO;
-        NS_EXTRA(NSMatrix, self)->_selectionByRect = (flags & 0x04000000) ? YES : NO;
-        NS_EXTRA(NSMatrix, self)->_isAutoscroll = (flags & 0x08000000) ? YES : NO;
-        NS_EXTRA(NSMatrix, self)->_allowsEmptySelection = (flags & 0x10000000) ? YES : NO;
+    NS_EXTRA(NSMatrix, self)->_tabKeyTraversesCells = (flags & 0x00200000) ? YES : NO;
+    NS_EXTRA(NSMatrix, self)->_autosizesCells = (flags & 0x00800000) ? YES : NO;
+    NS_EXTRA(NSMatrix, self)->_drawsBackground = (flags & 0x01000000) ? YES : NO;
+    NS_EXTRA(NSMatrix, self)->_drawsCellBackground = (flags & 0x02000000) ? YES : NO;
+    NS_EXTRA(NSMatrix, self)->_selectionByRect = (flags & 0x04000000) ? YES : NO;
+    NS_EXTRA(NSMatrix, self)->_isAutoscroll = (flags & 0x08000000) ? YES : NO;
+    NS_EXTRA(NSMatrix, self)->_allowsEmptySelection = (flags & 0x10000000) ? YES : NO;
 
-        NS_EXTRA(NSMatrix, self)->_mode = NSTrackModeMatrix;
-        if (flags & 0x20000000)
-            NS_EXTRA(NSMatrix, self)->_mode = NSListModeMatrix;
-        if (flags & 0x40000000)
-            NS_EXTRA(NSMatrix, self)->_mode = NSRadioModeMatrix;
-        if (flags & 0x80000000)
-            NS_EXTRA(NSMatrix, self)->_mode = NSHighlightModeMatrix;
+    NS_EXTRA(NSMatrix, self)->_mode = NSTrackModeMatrix;
+    if (flags & 0x20000000)
+        NS_EXTRA(NSMatrix, self)->_mode = NSListModeMatrix;
+    if (flags & 0x40000000)
+        NS_EXTRA(NSMatrix, self)->_mode = NSRadioModeMatrix;
+    if (flags & 0x80000000)
+        NS_EXTRA(NSMatrix, self)->_mode = NSHighlightModeMatrix;
 
+    if (![coder allowsKeyedCoding]) {
         if ((NS_EXTRA(NSMatrix, self)->_selectedIndex = [_cells indexOfObjectIdenticalTo: selectedCell]) != NSNotFound)
             [self selectCell: selectedCell];
         else
             NS_EXTRA(NSMatrix, self)->_selectedIndex = -1;
+        return self;
     }
+
+    // QUIRK: without the other bit the matrix has the default, which depends on the mode. Evidence: black-box observation of the options
+    // and of our own archives on macOS 26.7.3 (tier 2). Test: tests/appkit-matrix-decoding.m
+    if (!(flags & 0x00100000))
+        NS_EXTRA(NSMatrix, self)->_tabKeyTraversesCells = [self mode] != NSRadioModeMatrix;
+
+    // QUIRK: the cells keep their states. In radio mode the first one that is on is selected, or the first one of all if there has to be
+    // a selection. In the other modes none is. Evidence and test as above. Older archives name the selected cell.
+    if ([self mode] == NSRadioModeMatrix) {
+        for (NSCell *cell in _cells)
+            if ([cell state] != NSOffState) {
+                selectedCell = cell;
+                break;
+            }
+        if (selectedCell == nil && ![self allowsEmptySelection] && [_cells count] > 0 && ![[_cells objectAtIndex: 0] isSelectable]) {
+            selectedCell = [_cells objectAtIndex: 0];
+            [selectedCell setState: NSOnState];
+        }
+    }
+    NSUInteger index = selectedCell != nil ? [_cells indexOfObjectIdenticalTo: selectedCell] : NSNotFound;
+    NS_EXTRA(NSMatrix, self)->_selectedIndex = index != NSNotFound ? (NSInteger) index : -1;
+    NS_EXTRA(NSMatrix, self)->_keyCellIndex = NS_EXTRA(NSMatrix, self)->_selectedIndex;
     return self;
 }
 
