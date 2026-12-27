@@ -470,4 +470,9 @@ APPKIT_EXPORT NSImageName const NSImageNameTouchBarVolumeDownTemplate;
 APPKIT_EXPORT NSImageName const NSImageNameTouchBarVolumeUpTemplate;
 APPKIT_EXPORT NSImageName const NSImageNameTouchBarPlayheadTemplate;
 
+#if __OBJC2__ // as the protocols in Foundation
+@interface NSImage (NSItemProvider) <NSItemProviderReading, NSItemProviderWriting>
+@end
+#endif
+
 NS_ASSUME_NONNULL_END
