@@ -1732,6 +1732,24 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     [self scrollRectToVisible: [self rectOfColumn: index]];
 }
 
+// QUIRK: the table answers these, its scroll view does not. They go to the top or bottom of the document, content insets
+// included, and keep the horizontal position and the selection: Tier 2 (black-box), macOS 26,
+// tests/appkit-table-scroll-document.m
+- (void) _darlingScrollToDocumentY: (CGFloat) y {
+    NSClipView *clipView = [[self enclosingScrollView] contentView];
+
+    // The clip view constrains a point beyond the document to its first or last position.
+    [clipView scrollToPoint: NSMakePoint([clipView bounds].origin.x, y)];
+}
+
+- (void) scrollToBeginningOfDocument: (id) sender {
+    [self _darlingScrollToDocumentY: -CGFLOAT_MAX];
+}
+
+- (void) scrollToEndOfDocument: (id) sender {
+    [self _darlingScrollToDocumentY: CGFLOAT_MAX];
+}
+
 // This also resizes the row heights cache size as appropriate.
 - (void) noteHeightOfRowsWithIndexesChanged: (NSIndexSet *) indexSet {
     NSInteger numberOfRows = [self numberOfRows];
