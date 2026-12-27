@@ -2790,6 +2790,13 @@ static const CGFloat kTitleStripHeight = 22;
 // request on. If no request could be made (one is waiting for its token) the state stays, and asking again later works. A
 // restore the compositor does itself (its task bar) ends the state when a configure changes the window to activated (see
 // -applyConfiguredState); a compositor that never reports the window deactivated cannot be told.
+- (CGError) requestToplevelKeyboardFocus {
+    if (!_ui)
+        return kCGErrorNotImplemented;
+    [_waylandConnection requestActivationOfWindow: self];
+    return kCGSErrorSuccess;
+}
+
 - (CGError) deminiaturizeToplevel {
     if (!_ui)
         return kCGErrorNotImplemented;
