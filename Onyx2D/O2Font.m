@@ -64,6 +64,14 @@ static NSArray *_preferredFontNames = nil;
     return [_name copy];
 }
 
+- (BOOL) isBundledSystemFont {
+    return NO;
+}
+
+- (NSString *) copyFaceName {
+    return [self copyPostScriptName];
+}
+
 - (NSString *) copyFamilyName {
     return [_name copy];
 }
@@ -473,6 +481,18 @@ CFStringRef O2FontCopyFamilyName(O2FontRef self) {
 
 CFStringRef O2FontCopyStyleName(O2FontRef self) {
     return (CFStringRef)[self copyStyleName];
+}
+
+BOOL O2FontIsBundledSystemFont(O2FontRef self) {
+    return [self isBundledSystemFont];
+}
+
+BOOL O2FontUsesSystemLineMetrics(O2FontRef self) {
+    return self != nil && self->_systemLineMetrics;
+}
+
+CFStringRef O2FontCopyFaceName(O2FontRef self) {
+    return (CFStringRef) [self copyFaceName];
 }
 
 int O2FontGetUnitsPerEm(O2FontRef self) {

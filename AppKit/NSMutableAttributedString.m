@@ -23,6 +23,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSFontManager.h>
 #import <AppKit/NSMutableAttributedString.h>
 #import <AppKit/NSMutableParagraphStyle.h>
+#import <AppKit/NSTextAttachment.h>
 #import <CoreText/CoreText.h>
 
 @implementation NSMutableAttributedString (NSMutableAttributedString_AppKit)
@@ -80,7 +81,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                     // No need to process blanks
                     if ([blankChars characterIsMember: charToTest] == NO &&
                         [controlChars characterIsMember: charToTest] == NO &&
-                        !KTIsDefaultIgnorableCharacter(charToTest)) {
+                        !KTIsDefaultIgnorableCharacter(charToTest) &&
+                        // An attachment's character has no glyph to look for: it keeps its font.
+                        !(charToTest == NSAttachmentCharacter &&
+                          [self attribute: NSAttachmentAttributeName atIndex: i + testRange.location
+                                  effectiveRange: NULL] != nil)) {
                         if (fontCharSet == nil) {
                             fontCharSet = [font coveredCharacterSet];
                         }
