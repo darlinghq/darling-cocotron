@@ -285,6 +285,7 @@ static void beforeWaitingCallback(CFRunLoopObserverRef observer, CFRunLoopActivi
 	}
 	self = [super initWithConnectionID: connId];
 	pthread_mutex_init(&_watchLock, NULL);
+	_screenReaderLock = [NSObject new];
 
 	if (NSDebugEnabled)
 		XSynchronize(_display, True);
@@ -424,12 +425,24 @@ static void beforeWaitingCallback(CFRunLoopObserverRef observer, CFRunLoopActivi
 	XFlush(_display);
 }
 
+static void doNothing(void* context)
+{
+}
+
 -(void) dealloc
 {
 	[self _closeWatch];
 	pthread_mutex_destroy(&_watchLock);
+	if (_screenReaderTimer != NULL)
+	{
+		dispatch_source_cancel(_screenReaderTimer);
+		dispatch_sync_f(_screenReaderQueue, NULL, doNothing); // it may be running
+		dispatch_release(_screenReaderTimer);
+		dispatch_release(_screenReaderQueue);
+	}
 	CGSX11ScreenReaderDestroy(_screenReader);
 	[_injector release];
+	[_screenReaderLock release];
 	pthread_mutex_lock(&g_processConnectionLock);
 	if (g_processConnection == self)
 		g_processConnection = nil;
@@ -2999,22 +3012,164 @@ static void crtcBoundingBox(Display* display, XRRScreenResources* resources, RRC
 	return YES;
 }
 
--(CGImageRef) newImageOfScreenRect:(CGRect)rect showsCursor:(BOOL)showsCursor
+// Leaves the windows in the list that a picture with this filter shows, and says how many. `frame` is the place of the
+// filter's single window in root coordinates. The caller holds the server.
+static int chooseWindows(Display* display, NSDictionary* filter, CGSX11ScreenWindow* windows, int count, CGRect* frame)
 {
-	@synchronized (self)
+	NSNumber* single = [filter objectForKey: (id) _kCGSDisplayStreamWindow];
+	NSArray<NSNumber*>* processes = [filter objectForKey: (id) _kCGSDisplayStreamExcludedProcesses];
+	NSArray<NSNumber*>* exceptions = [filter objectForKey: (id) _kCGSDisplayStreamExceptedWindows];
+	int chosen = 0;
+
+	for (int i = 0; i < count; i++)
+	{
+		CGSX11ScreenWindow window = windows[i];
+		NSNumber* number = window.client != None ? [NSNumber numberWithInteger: window.number] : nil;
+		if (!window.shared)
+			continue;
+		if (single != nil)
+		{
+			XWindowAttributes attributes;
+			Window ignored;
+			int x, y;
+			if (![number isEqual: single] || !XGetWindowAttributes(display, window.client, &attributes) ||
+				!XTranslateCoordinates(display, window.client, DefaultRootWindow(display), 0, 0, &x, &y, &ignored))
+				continue;
+			*frame = CGRectMake(x, y, attributes.width, attributes.height);
+		}
+		else
+		{
+			// A window that does not say whose it is could be one of the processes that are left out.
+			BOOL shown = [processes count] == 0 ||
+				(window.owner > 0 && ![processes containsObject: [NSNumber numberWithInt: window.owner]]);
+			if (number != nil && [exceptions containsObject: number])
+				shown = !shown;
+			if (!shown)
+				continue;
+		}
+		windows[chosen++] = window;
+	}
+	return chosen;
+}
+
+// How long the windows may take to draw themselves after they were asked to.
+static const CFTimeInterval kDrawingTime = 0.5, kDrawingPollInterval = 0.004;
+
+// How long the server keeps the windows' pixels after the last picture of chosen windows, for the next one. Without them that
+// one waits again until the windows have drawn themselves.
+static const int64_t kReaderIdleSeconds = 5;
+
+static void closeScreenReader(void* context)
+{
+	[(CGSConnectionX11*) context _closeScreenReader];
+}
+
+// With the reader's connection goes everything the server has made for it. A compositing window manager has it keep the windows'
+// pixels anyway, so nothing is won then.
+-(void) _closeScreenReader
+{
+	@synchronized (_screenReaderLock)
+	{
+		if (_screenReader != NULL && CGSX11ScreenReaderIsComposited(_screenReader))
+		{
+			[self _keepScreenReader];
+			return;
+		}
+		CGSX11ScreenReaderDestroy(_screenReader);
+		_screenReader = NULL;
+		_screenReaderTried = NO;
+	}
+}
+
+// The caller holds _screenReaderLock.
+-(void) _keepScreenReader
+{
+	if (_screenReaderTimer == NULL)
+	{
+		_screenReaderQueue = dispatch_queue_create("org.darlinghq.CGSX11ScreenReader", NULL);
+		_screenReaderTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, _screenReaderQueue);
+		dispatch_set_context(_screenReaderTimer, self); // not retained: -dealloc waits for the queue
+		dispatch_source_set_event_handler_f(_screenReaderTimer, closeScreenReader);
+		dispatch_resume(_screenReaderTimer);
+	}
+	dispatch_source_set_timer(_screenReaderTimer, dispatch_time(DISPATCH_TIME_NOW, kReaderIdleSeconds * NSEC_PER_SEC),
+		DISPATCH_TIME_FOREVER, NSEC_PER_SEC / 10);
+}
+
+-(CGImageRef) newImageOfScreenRect:(CGRect)rect showsCursor:(BOOL)showsCursor filter:(NSDictionary*)filter again:(BOOL)again
+{
+	CGImageRef image = NULL;
+	CFAbsoluteTime end = CFAbsoluteTimeGetCurrent() + kDrawingTime;
+	// Other captures go on while this one waits.
+	while (![self _getImage: &image ofScreenRect: rect showsCursor: showsCursor filter: filter again: again
+			last: CFAbsoluteTimeGetCurrent() >= end])
+		usleep(kDrawingPollInterval * 1000000);
+	return image;
+}
+
+// NO while it is worth waiting for a window to draw itself.
+-(BOOL) _getImage:(CGImageRef*)image ofScreenRect:(CGRect)rect showsCursor:(BOOL)showsCursor filter:(NSDictionary*)filter
+	again:(BOOL)again last:(BOOL)last
+{
+	@synchronized (_screenReaderLock)
 	{
 		if (!_screenReaderTried)
 		{
 			_screenReaderTried = YES;
 			_screenReader = CGSX11ScreenReaderCreate();
 		}
-		if (_screenReader == NULL || CGRectIsNull(rect) || CGRectIsInfinite(rect))
-			return NULL;
-		int x, y;
-		[self _getRootX: &x y: &y forPoint: rect.origin];
+		BOOL single = [filter objectForKey: (id) _kCGSDisplayStreamWindow] != nil;
+		if (_screenReader == NULL || (CGRectIsNull(rect) && !single) || CGRectIsInfinite(rect))
+			return YES;
+		int x = 0, y = 0;
+		if (!CGRectIsNull(rect))
+			[self _getRootX: &x y: &y forPoint: rect.origin];
 		CGFloat scale = _primaryScale;
-		return CGSX11ScreenReaderCopyImage(_screenReader, x, y, (int) round(rect.size.width * scale),
-			(int) round(rect.size.height * scale), showsCursor);
+		int width = (int) round(rect.size.width * scale), height = (int) round(rect.size.height * scale);
+		if (filter == nil)
+		{
+			*image = CGSX11ScreenReaderCopyImage(_screenReader, x, y, width, height, showsCursor);
+			return YES;
+		}
+
+		if (!CGSX11ScreenReaderComposes(_screenReader))
+			return YES;
+		[self _keepScreenReader];
+		// The windows are chosen and drawn while nothing can change, a window's sharing type among it.
+		int count = 0;
+		CGRect frame = CGRectNull;
+		CGSX11ScreenReaderHoldServer(_screenReader);
+		CGSX11ScreenWindow* windows = CGSX11ScreenReaderCopyWindowList(_screenReader, &count);
+		BOOL listed = windows != NULL, known = listed;
+		if (known)
+			count = chooseWindows(CGSX11ScreenReaderDisplay(_screenReader), filter, windows, count, &frame);
+		known = known && (!single || count == 1);
+		if (!known || (!CGSX11ScreenReaderPrepareWindows(_screenReader, windows, count, single && !again, last) && !last))
+		{
+			CGSX11ScreenReaderReleaseServer(_screenReader);
+			free(windows);
+			// A client whose process ends just now takes its windows out of the list while it is made.
+			return !known && (listed || last);
+		}
+		if (single)
+		{
+			// The rectangle is one of the window's own, which it can have moved with.
+			x = (int) frame.origin.x;
+			y = (int) frame.origin.y;
+			if (CGRectIsNull(rect))
+			{
+				width = (int) frame.size.width;
+				height = (int) frame.size.height;
+			}
+			else
+			{
+				x += (int) round(rect.origin.x * scale);
+				y += (int) round(rect.origin.y * scale);
+			}
+		}
+		*image = CGSX11ScreenReaderCopyWindows(_screenReader, windows, count, !single, x, y, width, height, showsCursor);
+		free(windows);
+		return YES;
 	}
 }
 

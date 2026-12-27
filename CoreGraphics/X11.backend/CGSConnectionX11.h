@@ -88,9 +88,14 @@ struct X11WatchedWindow;
 	// The connection's input method (see CGSX11InputMethod.h), made when the first window uses it.
 	CGSX11InputMethod* _inputMethodSupport;
 
-	// Reads the screen for captures, made on the first one (see CGSX11ScreenImage.h). Guarded by @synchronized(self).
+	// Reads the screen for captures, made on the first one (see CGSX11ScreenImage.h). Guarded by @synchronized on
+	// the lock: a capture can wait for the main thread, which takes @synchronized(self), to draw a window.
+	NSObject* _screenReaderLock;
 	struct CGSX11ScreenReader* _screenReader;
 	BOOL _screenReaderTried;
+	// Closes the reader some time after the last picture of chosen windows. NULL until the first one.
+	dispatch_source_t _screenReaderTimer;
+	dispatch_queue_t _screenReaderQueue;
 
 	// Gives posted events to the server (see CGSX11EventInjector.h), made on first use.
 	CGSX11EventInjector* _injector;

@@ -597,4 +597,14 @@ COREGRAPHICS_EXPORT BOOL _CGSToplevelWindowsSupportTranslucency(void);
 // gave them (the order CGWindowListCopyWindowInfo() lists them in).
 COREGRAPHICS_EXPORT NSArray<NSNumber*>* _CGSOrderedToplevelWindowIDs(void);
 
+// Properties of a display stream that choose the windows in its frames, for ScreenCaptureKit. A stream does not start where
+// the window system cannot do it: its frames never show a window that was to be left out.
+// The number of a window: the frames show it alone, wherever it is and whatever covers it. The source rectangle is then one
+// of the window's own, from its top left corner, and the whole window without one.
+COREGRAPHICS_EXPORT const CFStringRef _kCGSDisplayStreamWindow;
+// An array of process ids: their windows are left out.
+COREGRAPHICS_EXPORT const CFStringRef _kCGSDisplayStreamExcludedProcesses;
+// An array of window numbers that are exceptions: the window of a process above is shown, any other one is left out.
+COREGRAPHICS_EXPORT const CFStringRef _kCGSDisplayStreamExceptedWindows;
+
 #endif
