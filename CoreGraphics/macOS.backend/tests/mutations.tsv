@@ -32,3 +32,23 @@ event-focus-sense	CGSMacOSEvent.c	out->focused = ev->code != 0;	out->focused = e
 event-close	CGSMacOSEvent.c	out->kind = CGS_ACTION_CLOSE;	out->kind = CGS_ACTION_NONE;
 event-log-once	CGSMacOSEvent.c	int first = !(*mask & bit);	int first = 1;
 event-screens	CGSMacOSEvent.c	out->kind = ev->type == DH_EV_SCREEN_CHANGED ? CGS_ACTION_SCREENS : CGS_ACTION_NONE;	out->kind = CGS_ACTION_NONE;
+present-row-multiple	CGSMacOSPresent.c	now->row_bytes % 4 != 0 ||	0 ||
+present-row-width	CGSMacOSPresent.c	now->row_bytes < 4u * now->w	now->row_bytes < 4u
+present-size-max	CGSMacOSPresent.c	now->w > max_w || now->h > max_h	now->w > max_w
+present-too-big	CGSMacOSPresent.c	> UINT32_MAX)	> (uint64_t) UINT32_MAX * 2)
+present-no-owner	CGSMacOSPresent.c	if (now->owner == NULL)	if (0)
+present-first-full	CGSMacOSPresent.c	int replaced = !last->presented ||	int replaced = 0 ||
+present-replaced-scale	CGSMacOSPresent.c	 || last->scale_pct != now->scale_pct;	;
+present-replaced-owner	CGSMacOSPresent.c	last->owner != now->owner ||	
+present-replaced-stride	CGSMacOSPresent.c	 || last->row_bytes != now->row_bytes	
+present-empty-call	CGSMacOSPresent.c	plan->call = 0;	plan->call = 1;
+present-one-rect	CGSMacOSPresent.c	plan->n_rects = 1;\n    plan->rect = damage;	plan->n_rects = 0;
+present-list-17	CGSMacOSPresent.c	count > DH_MAX_RECTS	count > DH_MAX_RECTS + 1
+present-list-null	CGSMacOSPresent.c	 || rects == NULL	
+present-classify-gone	CGSMacOSPresent.c	case DH_E_PROVIDER_GONE:\n	case DH_E_PROVIDER_GONE + 100:\n
+present-classify-timeout	CGSMacOSPresent.c	case DH_E_TIMEOUT:\n        return CGS_STATUS_TIMEOUT;	case DH_E_TIMEOUT:\n        return CGS_STATUS_OTHER;
+present-retry-delays	CGSMacOSPresent.c	{50, 100, 200, 400, 800}	{50, 100, 200, 400, 400}
+present-retry-armed	CGSMacOSPresent.c	    if (retry->armed)\n        return CGS_RETRY_NONE;	    if (0)\n        return CGS_RETRY_NONE;
+present-retry-exhausted	CGSMacOSPresent.c	        retry->done = 0;\n        return CGS_RETRY_EXHAUSTED;	        return CGS_RETRY_EXHAUSTED;
+present-retry-success-reset	CGSMacOSPresent.c	    retry->armed = 0;\n    retry->done = 0;\n    return was_armed;	    retry->armed = 0;\n    return was_armed;
+present-retry-fired	CGSMacOSPresent.c	    retry->armed = 0;\n}\n\nint cgs_retry_succeeded	}\n\nint cgs_retry_succeeded
