@@ -2785,11 +2785,7 @@ static const CGFloat kTitleStripHeight = 22;
     return kCGSErrorSuccess;
 }
 
-// The only client-side way to bring a minimized toplevel back is to ask for its activation (xdg-activation-v1); the
-// compositor decides, and may only mark the window as wanting attention. The window counts as shown again from the
-// request on. If no request could be made (one is waiting for its token) the state stays, and asking again later works. A
-// restore the compositor does itself (its task bar) ends the state when a configure changes the window to activated (see
-// -applyConfiguredState); a compositor that never reports the window deactivated cannot be told.
+// Asks the compositor to activate the toplevel (xdg-activation-v1), which it may refuse.
 - (CGError) requestToplevelKeyboardFocus {
     if (!_ui)
         return kCGErrorNotImplemented;
@@ -2797,6 +2793,11 @@ static const CGFloat kTitleStripHeight = 22;
     return kCGSErrorSuccess;
 }
 
+// The only client-side way to bring a minimized toplevel back is to ask for its activation (xdg-activation-v1); the
+// compositor decides, and may only mark the window as wanting attention. The window counts as shown again from the
+// request on. If no request could be made (one is waiting for its token) the state stays, and asking again later works. A
+// restore the compositor does itself (its task bar) ends the state when a configure changes the window to activated (see
+// -applyConfiguredState); a compositor that never reports the window deactivated cannot be told.
 - (CGError) deminiaturizeToplevel {
     if (!_ui)
         return kCGErrorNotImplemented;
