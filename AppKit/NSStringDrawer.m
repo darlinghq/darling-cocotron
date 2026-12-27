@@ -90,6 +90,12 @@ __attribute__((visibility("hidden")))
     return YES;
 }
 
+// UIFoundation's typesetter asks. As on macOS 26.7.3 (black-box), a drawn string with natural alignment is at the left also
+// when its paragraph style says right to left.
+- (BOOL) _naturalAlignmentIsLeft {
+    return YES;
+}
+
 @end
 
 @implementation NSStringDrawer

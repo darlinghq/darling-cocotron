@@ -764,7 +764,6 @@ static bool appendShapedSpan(void *info, const KTShapedSpan *span)
     return appendRun(context->runs, run, context->ascent, context->descent, context->leading);
 }
 
-// Appends the runs of a range with text that needs shaping. Line separators and tabs are not shaped.
 // How many characters at the start of the range are either all to be shaped or all to be laid out glyph by glyph, so
 // that shaping some text does not change how the rest of its line looks. Spaces, digits and punctuation go with the
 // letters before them, at the start with those after them.
@@ -796,6 +795,7 @@ static CFIndex shapingStretch(CFStringRef string, CFRange range, const UniChar *
     return range.length;
 }
 
+// Appends the runs of a range with text that needs shaping. Line separators and tabs are not shaped.
 static bool appendShapedRuns(CFMutableArrayRef runs, CFAttributedStringRef copy, CFDictionaryRef attributes,
                              CTFontRef font, CFRange range, const UniChar *characters, bool rightToLeft,
                              CGFloat *linePosition, CGFloat *ascent, CGFloat *descent, CGFloat *leading)
