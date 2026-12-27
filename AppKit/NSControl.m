@@ -286,6 +286,10 @@ static NSMutableDictionary *cellClassDictionary = nil;
     return [_cell alignment];
 }
 
+- (NSWritingDirection) baseWritingDirection {
+    return _cell != nil ? [_cell baseWritingDirection] : NSWritingDirectionNatural;
+}
+
 - (BOOL) isEnabled {
     if (_cell != nil)
         return [_cell isEnabled];
@@ -421,6 +425,12 @@ static NSMutableDictionary *cellClassDictionary = nil;
 
 - (void) setImage: (NSImage *) image {
     [[self cell] setImage: image];
+    [self invalidateIntrinsicContentSize];
+    [self setNeedsDisplay: YES];
+}
+
+- (void) setBaseWritingDirection: (NSWritingDirection) direction {
+    [_cell setBaseWritingDirection: direction];
     [self invalidateIntrinsicContentSize];
     [self setNeedsDisplay: YES];
 }
