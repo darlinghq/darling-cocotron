@@ -114,6 +114,8 @@ extern CGStyleRef CGStyleCreateShadow(const CGShadowStyle *shadow);
 extern CGStyleRef CGStyleCreateShadow2(CGSize offset, CGFloat radius, CGColorRef color);
 // NULL for a NULL style or colour.
 extern CGStyleRef CGStyleCreateFocusRingWithColor(const CGFocusRingStyle *style, CGColorRef color);
+// The same in the colour of the tint; NULL for a NULL style.
+extern CGStyleRef CGStyleCreateFocusRing(const CGFocusRingStyle *style);
 // NULL for a NULL style.
 extern CGStyleRef CGStyleCreateGaussianBlur(const CGGaussianBlurStyle *style);
 extern CGStyleRef CGStyleCreateColorMatrix(const CGColorMatrixStyle *style);
