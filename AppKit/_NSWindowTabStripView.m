@@ -386,15 +386,9 @@ static NSSize accessorySize(NSView *view) {
 }
 
 - (void) _selectWindow: (NSWindow *) target {
-    // Selecting hides this window and runs application code, which may close any of these.
+    // Selecting runs application code, which may remove this bar.
     [[self retain] autorelease];
-    NSWindow *window = [[[self window] retain] autorelease];
-    NSWindowTabGroup *group = [[[window _tabGroupIfMade] retain] autorelease];
-    BOOL wasKey = [window isKeyWindow];
-
-    [group setSelectedWindow: target];
-    if (wasKey && target != window && [group selectedWindow] == target)
-        [target makeKeyAndOrderFront: nil];
+    [[self window] _switchToTab: target];
 }
 
 // As on macOS the press selects, wherever the button is let go. The close button waits for the release.

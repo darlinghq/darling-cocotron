@@ -7187,11 +7187,49 @@ static inline NSRect scaleWindowRect(NSRect rect, CGFloat scale) {
     return [self frame];
 }
 
-// Nothing changes on macOS in a plain program (tabs-05-select-out.txt:5-30).
+- (void) _switchToTab: (NSWindow *) target {
+    // Selecting hides this window and runs application code, which may close any of these.
+    [[self retain] autorelease];
+    [[target retain] autorelease];
+    NSWindowTabGroup *group = [[NS_EXTRA(NSWindow, self)->_tabGroup retain] autorelease];
+    BOOL wasKey = [self isKeyWindow];
+
+    [group setSelectedWindow: target];
+    if (wasKey && target != self && [group selectedWindow] == target)
+        [target makeKeyAndOrderFront: nil];
+}
+
+// Black-box, macOS 15.8: only the key window switches, and the ends are joined.
+- (void) _switchTabBy: (NSInteger) offset {
+    NSArray *windows = [NS_EXTRA(NSWindow, self)->_tabGroup windows];
+    NSInteger count = [windows count];
+
+    if (count > 1 && [self isKeyWindow])
+        [self _switchToTab: [windows objectAtIndex: ([windows indexOfObjectIdenticalTo: self] + count + offset) % count]];
+}
+
 - (void) selectNextTab: (id) sender {
+    [self _switchTabBy: 1];
 }
 
 - (void) selectPreviousTab: (id) sender {
+    [self _switchTabBy: -1];
+}
+
+// Shift-Command-] and Shift-Command-[ work without menu items on macOS 15.8; Control-Tab does not.
+- (BOOL) _performTabKeyEquivalent: (NSEvent *) event {
+    NSUInteger wanted = NSEventModifierFlagShift | NSEventModifierFlagCommand;
+    NSUInteger all = wanted | NSEventModifierFlagOption | NSEventModifierFlagControl;
+
+    if (([event modifierFlags] & all) != wanted || [NS_EXTRA(NSWindow, self)->_tabGroup _windowCount] < 2)
+        return NO;
+    if ([[event charactersIgnoringModifiers] isEqual: @"}"])
+        [self selectNextTab: nil];
+    else if ([[event charactersIgnoringModifiers] isEqual: @"{"])
+        [self selectPreviousTab: nil];
+    else
+        return NO;
+    return YES;
 }
 
 - (void) moveTabToNewWindow: (id) sender {

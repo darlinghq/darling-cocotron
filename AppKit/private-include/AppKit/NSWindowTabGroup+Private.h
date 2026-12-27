@@ -82,6 +82,12 @@
 // Whether another tab of the window's group is the selected one.
 - (BOOL) _isUnselectedTab;
 
+// Selects another tab of the group and hands it the keyboard if this window has it.
+- (void) _switchToTab: (NSWindow *) target;
+
+// The shortcuts that switch tabs without a menu item; NO if event is none of them.
+- (BOOL) _performTabKeyEquivalent: (NSEvent *) event;
+
 // Takes the window off the screen without ordering it out.
 - (void) _hideTab;
 

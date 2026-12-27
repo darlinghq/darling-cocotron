@@ -2291,6 +2291,8 @@ static BOOL terminateAfterLastWindowClosedSetting(void) {
             return YES;
         if ([[self mainMenu] performKeyEquivalent: event])
             return YES;
+        if ([[self keyWindow] _performTabKeyEquivalent: event])
+            return YES;
     }
     // documentation says to send it to all windows
     return NO;

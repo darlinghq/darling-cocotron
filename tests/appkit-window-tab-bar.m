@@ -645,6 +645,62 @@ static BOOL becomesKey(NSWindow *window)
     return [window isKeyWindow];
 }
 
+static void press(NSWindow *window, NSString *character, NSEventModifierFlags flags)
+{
+    [NSApp sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown
+                                      location:NSZeroPoint
+                                 modifierFlags:flags
+                                     timestamp:[[NSProcessInfo processInfo] systemUptime]
+                                  windowNumber:[window windowNumber]
+                                       context:nil
+                                    characters:character
+                   charactersIgnoringModifiers:character
+                                     isARepeat:NO
+                                       keyCode:[character isEqual:@"}"] ? 30 : 33]];
+}
+
+static void checkSwitching(void)
+{
+    NSWindow *a = makeWindow(@"A", 0), *b = makeWindow(@"B", 0), *c = makeWindow(@"C", 0);
+    [NSApp activateIgnoringOtherApps:YES];
+    NSEventModifierFlags chord = NSEventModifierFlagCommand | NSEventModifierFlagShift;
+    [a makeKeyAndOrderFront:nil];
+    [a addTabbedWindow:b ordered:NSWindowAbove];
+    [b addTabbedWindow:c ordered:NSWindowAbove];
+    [[a tabGroup] setSelectedWindow:a];
+    expect(becomesKey(a), "the first of three tabs has the keys");
+    [b selectNextTab:nil];
+    expect([[a tabGroup] selectedWindow] == a, "selectNextTab: does nothing in a tab without the keys");
+    [a selectNextTab:nil];
+    expect([[a tabGroup] selectedWindow] == b && becomesKey(b), "selectNextTab: shows the next tab, which takes the keys");
+    [b selectPreviousTab:nil];
+    expect([[a tabGroup] selectedWindow] == a && becomesKey(a), "selectPreviousTab: goes back");
+    [a selectPreviousTab:nil];
+    expect([[a tabGroup] selectedWindow] == c && becomesKey(c), "before the first tab comes the last");
+    press(c, @"}", chord);
+    expect([[a tabGroup] selectedWindow] == a && becomesKey(a), "Shift-Command-] goes on, after the last tab to the first");
+    press(a, @"}", chord);
+    expect([[a tabGroup] selectedWindow] == b && becomesKey(b), "and to the next");
+    press(b, @"{", chord);
+    expect([[a tabGroup] selectedWindow] == a && becomesKey(a), "Shift-Command-[ goes back");
+    press(a, @"}", chord | NSEventModifierFlagOption);
+    expect([[a tabGroup] selectedWindow] == a, "not with Option");
+    press(a, @"}", NSEventModifierFlagCommand);
+    expect([[a tabGroup] selectedWindow] == a, "not without Shift");
+    press(a, @"]", NSEventModifierFlagCommand);
+    expect([[a tabGroup] selectedWindow] == a, "not for the plain bracket");
+    NSMenu *had = [[[NSApp mainMenu] retain] autorelease], *bar = [[[NSMenu alloc] init] autorelease], *menu = [[[NSMenu alloc] init] autorelease];
+    [[bar addItemWithTitle:@"Menu" action:NULL keyEquivalent:@""] setSubmenu:menu];
+    [[menu addItemWithTitle:@"Mine" action:@selector(performZoom:) keyEquivalent:@"}"] setKeyEquivalentModifierMask:NSEventModifierFlagCommand];
+    [NSApp setMainMenu:bar];
+    press(a, @"}", chord);
+    expect([[a tabGroup] selectedWindow] == a, "a menu item with the same keys comes first");
+    [NSApp setMainMenu:had];
+    [a close];
+    [b close];
+    [c close];
+}
+
 static void checkSheetOnHiddenTab(void)
 {
     NSWindow *a = makeWindow(@"A", 0), *b = makeWindow(@"B", 0), *sheet = makeWindow(@"Sheet", 0);
@@ -975,6 +1031,7 @@ int main(int argc, char **argv)
         checkAccessory();
         checkRemovalDuringLayout();
         checkToggle();
+        checkSwitching();
         checkSheetOnHiddenTab();
         checkClose();
         checkPlus();

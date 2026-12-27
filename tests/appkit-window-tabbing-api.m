@@ -186,7 +186,7 @@ int main(void)
         [plain addTabbedWindow:plain2 ordered:NSWindowAbove];
         expect([[plain tabbedWindows] isEqualToArray:(@[ plain, plain2 ])], "a window with no tabbing identifier of its own can take tabs (T2:24-26)");
 
-        // Selecting: nothing changes in a plain program (T5:5-30).
+        // Selecting: only the key window switches tabs, and none of these is (T5:5-30).
         NSWindowTabGroup *group = [a tabGroup];
         SelectionObserver *observer = [[SelectionObserver alloc] init];
         [group addObserver:observer forKeyPath:@"selectedWindow" options:0 context:NULL];
