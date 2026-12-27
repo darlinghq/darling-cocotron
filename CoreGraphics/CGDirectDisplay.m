@@ -38,6 +38,7 @@
 #include <stdlib.h>
 #include <sys/mman.h>
 #if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
+#include <dispatch/dispatch.h>
 #include <screen_capture_backend.h>
 #endif
 
@@ -3155,18 +3156,53 @@ bool CGDisplayUsesForceToGray(void) {
     return false;
 }
 
-// Darling keeps no screen recording permission of its own, so no process lacks it: both functions
-// answer yes and ask nothing. Where the host asks its user before a capture (a ScreenCast portal),
-// it does so at the first capture, and a refusal, like a host that cannot capture at all, shows as
-// a failed capture. An answer of no would send programs to a settings pane that can change neither.
-// Test: tests/cg-display-create-image-for-rect.c
+// Darling keeps no screen recording permission of its own, so these functions answer whether the screen
+// can be captured: the backend reads it itself, or the capture backend is built in and the host has not
+// refused. A window of the process itself is captured without asking them, as on macOS.
+// Test: tests/coregraphics-screen-capture-access.m
+
+static bool backendReadsScreen(CGSConnection *connection) {
+    return [connection canReadScreen];
+}
+
+#if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
+// What the host said when asked for a capture session: 0 (also until it has answered) or a negative errno.
+static int captureRequestResult;
+
 bool CGPreflightScreenCaptureAccess(void) {
-    return true;
+    if (backendReadsScreen(_CGSConnectionForID(CGSMainConnectionID())))
+        return true;
+    return __atomic_load_n(&captureRequestResult, __ATOMIC_ACQUIRE) == 0;
+}
+
+// Like macOS, returns without waiting for the user's answer to the host's dialog.
+bool CGRequestScreenCaptureAccess(void) {
+    static dispatch_once_t once;
+    if (!backendReadsScreen(_CGSConnectionForID(CGSMainConnectionID()))) {
+        dispatch_once(&once, ^{
+            dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+                __atomic_store_n(&captureRequestResult, darling_screen_capture_request_access(), __ATOMIC_RELEASE);
+            });
+        });
+    }
+    return CGPreflightScreenCaptureAccess();
+}
+#else
+bool CGPreflightScreenCaptureAccess(void) {
+    CGSConnection *connection = _CGSConnectionForID(CGSMainConnectionID());
+    if (backendReadsScreen(connection))
+        return true;
+    // No block here: the PowerPC slice is compiled without them.
+    static int said;
+    if (connection != nil && !__atomic_exchange_n(&said, 1, __ATOMIC_RELAXED))
+        NSLog(@"Screen capture is off on this window system: build Darling with -DENABLE_PIPEWIRE_CAPTURE=ON to turn it on.");
+    return false;
 }
 
 bool CGRequestScreenCaptureAccess(void) {
-    return true;
+    return CGPreflightScreenCaptureAccess();
 }
+#endif
 
 id CGDirectDisplayCopyCurrentMetalDevice(CGDirectDisplayID displayID) {
     if (!screenForDisplayID(activeScreens(NULL), displayID))
