@@ -1735,32 +1735,50 @@ static BOOL fetchCovers(NSFetchRequest *request, NSEntityDescription *requested,
     return [request includesSubentities] ? [entity _isKindOfEntity: requested] : [[entity name] isEqual: [requested name]];
 }
 
-// macOS sorts a saved SQLite fetch by values that NSArray cannot compare; those fetches keep returning an error.
-static BOOL canSort(NSArray *objects, NSArray *descriptors) {
-    // nothing is compared
-    if ([objects count] < 2)
-        return YES;
-    for (NSSortDescriptor *descriptor in descriptors) {
-        SEL selector = [descriptor selector]; // NULL for a comparator block, which takes any value
-        NSString *key = [descriptor key];
+// NO for a value the descriptor cannot compare, though macOS may sort by it in SQL.
+static BOOL canCompare(id object, NSSortDescriptor *descriptor) {
+    SEL selector = [descriptor selector]; // NULL for a comparator block, which takes any value
+    id value = object;
 
-        for (id object in objects) {
-            id value = object;
-
-            if (key != nil) {
-                @try {
-                    value = [object valueForKeyPath: key];
-                } @catch (NSException *exception) {
-                    if (![[exception name] isEqualToString: NSUndefinedKeyException])
-                        @throw;
-                    return NO;
-                }
-            }
-            if (selector != NULL && value != nil && ![value respondsToSelector: selector])
-                return NO;
+    if ([descriptor key] != nil) {
+        @try {
+            value = [object valueForKeyPath: [descriptor key]];
+        } @catch (NSException *exception) {
+            if (![[exception name] isEqualToString: NSUndefinedKeyException])
+                @throw;
+            return NO;
         }
     }
-    return YES;
+    return selector == NULL || value == nil || [value respondsToSelector: selector];
+}
+
+struct SortContext {
+    NSArray *descriptors;
+    BOOL sorted;
+};
+
+// A C function and not a Block: the ppc slice has none.
+static NSInteger compareForSort(id first, id second, void *context) {
+    struct SortContext *sort = context;
+
+    for (NSSortDescriptor *descriptor in sort->descriptors) {
+        if (!canCompare(first, descriptor) || !canCompare(second, descriptor)) {
+            sort->sorted = NO;
+            break;
+        }
+        NSComparisonResult result = [descriptor compareObject: first toObject: second];
+        if (result != NSOrderedSame)
+            return result;
+    }
+    return NSOrderedSame;
+}
+
+// A key is looked at only for objects that tie on the keys before it. NO if one then cannot be compared.
+static BOOL sortObjects(NSMutableArray *objects, NSArray *descriptors) {
+    struct SortContext sort = { descriptors, YES };
+
+    [objects sortUsingFunction: compareForSort context: &sort];
+    return sort.sorted;
 }
 
 // macOS sorts a SQLite fetch in SQL, and refuses what SQL cannot do even when nothing needs comparing.
@@ -1921,9 +1939,7 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
             result = matching;
         }
 
-        supported = canSort(result, [fetchRequest sortDescriptors]);
-        if (supported)
-            [result sortUsingDescriptors: [fetchRequest sortDescriptors]];
+        supported = sortObjects(result, [fetchRequest sortDescriptors]);
     } @finally {
         _state->internalReads--;
     }

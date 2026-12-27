@@ -201,8 +201,11 @@ static void exercise(NSString *type, NSString *dir, int state) {
     for (NSString *selector in @[ @"caseInsensitiveCompare:", @"localizedCompare:",
             @"localizedCaseInsensitiveCompare:", @"localizedStandardCompare:" ])
         SORT(@"num", YES, selector, unsortable);
-    EXPECT((@[ by(@"ident", YES, nil), by(@"uri", YES, nil) ]), 0, 0, unsortable);
-    EXPECT((@[ by(@"ident", YES, nil), by(@"bogus", YES, nil) ]), 0, 0, sql ? refused : unsortable);
+    // a later key is needed only where the keys before it tie
+    NSString *byIdent = @"n1 n2 n3 n4 n5 n6 n7 n8";
+    EXPECT((@[ by(@"ident", YES, nil), by(@"uri", YES, nil) ]), 0, 0, byIdent);
+    EXPECT((@[ by(@"ident", YES, nil), by(@"bogus", YES, nil) ]), 0, 0, sql ? refused : byIdent);
+    EXPECT((@[ by(@"group", YES, nil), by(@"uri", YES, nil) ]), 0, 0, unsortable);
 
     // macOS gives no stable order for saved objects, and unsaved ones come first
     NSString *up = fetch(c, @[ by(@"objectID", YES, nil) ], 0, 0);
