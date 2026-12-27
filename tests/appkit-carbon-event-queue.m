@@ -7,6 +7,7 @@
 // documented; they were observed on macOS 26.7.3 (vd-upstream/mac-probes/937-a4-events.m, probes
 // named in each case). The other cases follow the documentation.
 //
+// Input is posted at the annotated session location, where it stays in this process and the window system does not take it.
 // Needs a window system (DISPLAY, or WAYLAND_DISPLAY with DARLING_APPKIT_BACKEND=wayland).
 // Prints PASS or FAIL lines, then ALL PASSED or FAILED n.
 #import <AppKit/AppKit.h>
@@ -277,7 +278,7 @@ static void testInputCoalescing(void) {
         CGEventRef move = CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, CGPointMake(100 + 3 * i, 100), kCGMouseButtonLeft);
         CGEventSetIntegerValueField(move, kCGMouseEventDeltaX, 3 + i);
         CGEventSetIntegerValueField(move, kCGMouseEventDeltaY, 1);
-        CGEventPost(kCGSessionEventTap, move);
+        CGEventPost(kCGAnnotatedSessionEventTap, move);
         CFRelease(move);
     }
     NSMutableArray *deltas = [NSMutableArray array];
@@ -300,7 +301,7 @@ static void testInputCoalescing(void) {
         CGEventRef e = CGEventCreateMouseEvent(NULL, types[i], CGPointMake(100 + 10 * i, 100), kCGMouseButtonLeft);
         CGEventSetIntegerValueField(e, kCGMouseEventDeltaX, types[i] == kCGEventMouseMoved ? i + 1 : 0);
         CGEventSetIntegerValueField(e, kCGMouseEventDeltaY, types[i] == kCGEventMouseMoved ? 1 : 0);
-        CGEventPost(kCGSessionEventTap, e);
+        CGEventPost(kCGAnnotatedSessionEventTap, e);
         CFRelease(e);
     }
     NSMutableArray *order = [NSMutableArray array];
@@ -318,7 +319,7 @@ static void testInputCoalescing(void) {
     [NSEvent setMouseCoalescingEnabled: NO];
     for (int i = 0; i < 3; i++) {
         CGEventRef e = CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, CGPointMake(100 + 10 * i, 100), kCGMouseButtonLeft);
-        CGEventPost(kCGSessionEventTap, e);
+        CGEventPost(kCGAnnotatedSessionEventTap, e);
         CFRelease(e);
     }
     int uncoalesced = 0;
