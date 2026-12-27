@@ -46,8 +46,10 @@ static BOOL DarlingURIValidHostPath(NSString *path) {
     // The byte bound includes the guest prefix, and is checked before the path is split.
     if (!bytes || [bytes length] + [DarlingURIHostRoot length] >= 4096 ||
         memchr([bytes bytes], 0, [bytes length]) != NULL) return NO;
+    // Path checks search literally: by character set, so a "/" counts whatever follows it.
+    NSCharacterSet *slash = [NSCharacterSet characterSetWithCharactersInString: @"/"];
     return [path hasPrefix: @"/"] && ![path hasPrefix: @"//"] &&
-           ![[path componentsSeparatedByString: @"/"] containsObject: @".."];
+           ![[path componentsSeparatedByCharactersInSet: slash] containsObject: @".."];
 }
 
 // Decodes one URI path into a host path, refusing anything that could escape it.

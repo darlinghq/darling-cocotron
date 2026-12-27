@@ -16,6 +16,6 @@
 @end
 
 @interface NSPersistentStore (DarlingObjectIDURI)
-- (NSString *) _URIComponentForReferenceObject: (id) reference;
++ (NSString *) _URIComponentForReferenceObject: (id) reference;
 - (id) _referenceObjectForURIComponent: (NSString *) component;
 @end

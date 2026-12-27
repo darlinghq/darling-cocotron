@@ -327,20 +327,29 @@ BOOL O2ContextIsPathEmpty(O2ContextRef self) {
     return (self->_path == nil) ? YES : O2PathIsEmpty(self->_path);
 }
 
+// The path is kept in base coordinates (see "Path building" below). A program gets it in the user space of the moment
+// it asks, not of the moment it added the elements. Observed on macOS 26.7.3 (black box).
+// Test: tests/coregraphics-context-path-space.c
+static O2AffineTransform baseToUserSpace(O2ContextRef self) {
+    return O2AffineTransformInvert(O2GStateUserSpaceTransform(O2ContextCurrentGState(self)));
+}
+
 O2Point O2ContextGetPathCurrentPoint(O2ContextRef self) {
-    if (self == nil)
+    if (self == nil || O2PathIsEmpty(self->_path))
         return O2PointZero;
 
-    return (self->_path == nil) ? O2PointZero
-                                : O2PathGetCurrentPoint(self->_path);
+    return O2PointApplyAffineTransform(O2PathGetCurrentPoint(self->_path), baseToUserSpace(self));
 }
 
 O2Rect O2ContextGetPathBoundingBox(O2ContextRef self) {
     if (self == nil)
         return O2RectZero;
 
-    return (self->_path == nil) ? O2RectZero
-                                : O2PathGetBoundingBox(self->_path);
+    if (O2PathIsEmpty(self->_path))
+        return O2RectMake(INFINITY, INFINITY, 0, 0); // the null rectangle
+
+    // around the box in base coordinates, so under a rotation it is larger than the path, as on macOS
+    return O2RectApplyAffineTransform(O2PathGetBoundingBox(self->_path), baseToUserSpace(self));
 }
 
 BOOL O2ContextPathContainsPoint(O2ContextRef self, O2Point point,
@@ -349,10 +358,12 @@ BOOL O2ContextPathContainsPoint(O2ContextRef self, O2Point point,
     if (self == nil)
         return NO;
 
-    O2AffineTransform ctm = O2ContextCurrentGState(self)->_deviceSpaceTransform;
+    O2AffineTransform ctm =
+            O2GStateUserSpaceTransform(O2ContextCurrentGState(self));
 
-    // FIX  evenOdd
-    return O2PathContainsPoint(self->_path, &ctm, point, NO);
+    // FIX: the modes that stroke do not look at the stroke
+    return O2PathContainsPoint(self->_path, &ctm, point,
+                               pathMode == kO2PathEOFill || pathMode == kO2PathEOFillStroke);
 }
 
 void O2ContextBeginPath(O2ContextRef self) {
@@ -506,10 +517,13 @@ void O2ContextReplacePathWithStrokedPath(O2ContextRef self) {
 }
 
 O2Path *O2ContextCopyPath(O2ContextRef self) {
-    if (self == nil)
+    if (self == nil || O2PathIsEmpty(self->_path))
         return nil;
 
-    return [self->_path copy];
+    O2AffineTransform toUser = baseToUserSpace(self);
+    O2MutablePathRef path = O2PathCreateMutable();
+    O2PathAddPath(path, &toUser, self->_path);
+    return path;
 }
 
 // gstate
