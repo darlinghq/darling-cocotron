@@ -1191,18 +1191,23 @@ static NSArray *onScreenWindowDescriptions(void) {
     // view with -setContentView:, but sends neither -frameRectForContentRect:
     // nor -contentRectForFrameRect: to the instance. A subclass override of
     // those two methods therefore does not run before the subclass's own
-    // initializer has. The frame is moved onto the screen here, without
-    // sending -constrainFrameRect:toScreen: either; ordering the window in
-    // later does not move it again. Not documented. Evidence: black-box
+    // initializer has. Not documented. Evidence: black-box
     // observation on macOS 27.0.1 arm64 (tier 2) of an NSWindow subclass
     // that records the overrides called during
     // -initWithContentRect:styleMask:backing:defer:, for titled and
-    // borderless windows, deferred or not, and of the frame of a window
-    // created partly off screen, after init and after -orderFront:.
+    // borderless windows, deferred or not.
     // Test: appkit_window_init_overrides.m (window init QUIRK).
     _frame = [[self class] frameRectForContentRect: contentRect
                                          styleMask: styleMask];
-    _frame = constrainRectToScreen(_frame, [NSScreen mainScreen]);
+    // QUIRK: a titled window of which nothing would lie in the visible frame of the main screen, one meant for another
+    // screen as well, is moved onto the main screen, without -constrainFrameRect:toScreen:. Any other window is
+    // where the caller asked, also outside all screens. Not documented. Evidence: black-box observation on macOS
+    // 26.7.3 arm64 with two screens (tier 2) of windows that are never shown. Not followed: macOS chooses another place
+    // on the main screen, and moves up a frame that starts below the visible frame, by the height of the Dock there.
+    // Test: tests/appkit-window-init-frame.m (test_quirk_titled_window_moved_to_main_screen)
+    if ((styleMask & NSWindowStyleMaskTitled) && !NS_EXTRA(NSWindow, self)->_isPlacedOnGivenScreen &&
+        !NSIntersectsRect(_frame, [[NSScreen mainScreen] visibleFrame]))
+        _frame = constrainRectToScreen(_frame, [NSScreen mainScreen]);
     NS_EXTRA(NSWindow, self)->_savedFrame = _frame;
 
     _level = NSNormalWindowLevel;
@@ -1274,11 +1279,20 @@ static NSArray *onScreenWindowDescriptions(void) {
                                defer: (BOOL) defer
                               screen: (NSScreen *) screen
 {
-    // FIX, relocate contentRect
-    return [self initWithContentRect: contentRect
+    // The content rectangle is relative to the origin of the screen, for no screen to that of the global space. The
+    // designated initializer gets it as it is, and -setFrameOrigin: moves the window to the screen (what overrides of
+    // the two are sent on macOS 26.7.3, black-box observation). The designated initializer does not move a titled window
+    // onto the main screen then: it would compare a relative rectangle with that screen, as macOS does.
+    NS_EXTRA(NSWindow, self)->_isPlacedOnGivenScreen = screen != nil;
+    self = [self initWithContentRect: contentRect
                            styleMask: styleMask
                              backing: backing
                                defer: defer];
+    if (screen != nil) {
+        NSPoint origin = [self frame].origin, screenOrigin = [screen frame].origin;
+        [self setFrameOrigin: NSMakePoint(origin.x + screenOrigin.x, origin.y + screenOrigin.y)];
+    }
+    return self;
 }
 
 + defaultAnimationForKey: (NSString *) key {
