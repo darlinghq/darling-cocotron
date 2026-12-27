@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSFont.h>
+#import <AppKit/NSLinkedOnOrAfter.h>
 #include "../CoreText/KTDefaultIgnorables.h"
 #import <AppKit/NSFontDescriptor.h>
 #import <AppKit/NSFontFamily.h>
@@ -444,24 +445,37 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
                   fallbackName: @"San Francisco"];
 }
 
-+ (NSFont *) userFontOfSize: (CGFloat) size {
-    // The user font is not the system font: it is the face under its own name, with its own line metrics.
-    // The host's default face, which is not the system font Darling installs.
-    O2FontRef sansSerif = O2FontCreateWithFontName(@"sans-serif");
-    NSString *face = [(NSString *) O2FontCopyFaceName(sansSerif) autorelease];
-    O2FontRelease(sansSerif);
-    return [NSFont fontWithName: face != nil ? face : @"San Francisco" size: sizeOrDefault(size, 12.0)];
+// The font a user default names, at the asked size or else at the size the second default gives or the usual one; a
+// name that is not set or not installed leaves the usual font.
+static NSFont *userFontFromDefaults(CGFloat size, NSString *nameKey, NSString *sizeKey, NSString *usualName,
+                                    CGFloat usualSize) {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    CGFloat preferred = [defaults floatForKey: sizeKey];
+    size = sizeOrDefault(size, preferred > 0 ? preferred : usualSize);
+    NSString *name = [defaults stringForKey: nameKey];
+    NSFont *font = [name length] > 0 ? [NSFont fontWithName: name size: size] : nil;
+    return font != nil ? font : [NSFont fontWithName: usualName size: size];
 }
 
-// QUIRK: the fixed pitch user font defaults to 10 points on 10.14 (11 on macOS
-// 26; we follow 10.14), as the fixed pitch UI font type of Core Text does. Not
-// documented. Evidence: black-box observation on macOS 10.14.4 and 26.7.3
-// (tier 2), probe mac-probes/aqua-metric-followups.m of the research notes.
-// Test: appkit-font-default-sizes.m (test_quirk_user_fonts)
+// QUIRK: the user font is Helvetica, 12 points unless a size is asked for, and the user defaults NSFont and NSFontSize
+// replace the face and that size; NSFixedPitchFont and NSFixedPitchFontSize do the same for the fixed pitch font. A
+// name of no installed font is ignored. The documentation gives neither the face nor the keys' effect. Evidence:
+// black-box observation on macOS 10.14.4 and 27.3 of the two methods and of a new rich NSTextView's typing font
+// (tier 2). Test: appkit-user-font.m
++ (NSFont *) userFontOfSize: (CGFloat) size {
+    return userFontFromDefaults(size, @"NSFont", @"NSFontSize", @"Helvetica", 12.0);
+}
+
+// QUIRK: the fixed pitch user font is Menlo at 11 points, and Monaco at 10 points for a program linked against an SDK
+// older than 10.8. This differs from Core Text's fixed pitch UI font type. Not documented. Evidence: black-box observation
+// on macOS 10.14.4 and 27.3 of one program linked against SDK versions 10.5 to 27 (tier 2).
+// Test: appkit-user-font.m, appkit-font-default-sizes.m (test_quirk_user_fonts)
 + (NSFont *) userFixedPitchFontOfSize: (CGFloat) size {
-    return [NSFont
-            fontWithName: [O2Font postscriptNameForDisplayName: @"Courier New"]
-                    size: sizeOrDefault(size, 10.0)];
+    BOOL menlo = NSProgramLinkedOnOrAfterSDK(NS_SDK_VERSION_MACOSX_10_8);
+    NSString *name = menlo ? @"Menlo-Regular" : @"Monaco";
+    if ([NSFont fontWithName: name size: 10] == nil)
+        name = [O2Font postscriptNameForDisplayName: @"Courier New"];
+    return userFontFromDefaults(size, @"NSFixedPitchFont", @"NSFixedPitchFontSize", name, menlo ? 11.0 : 10.0);
 }
 
 + (void) setUserFont: (NSFont *) value {

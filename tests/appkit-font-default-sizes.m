@@ -6,6 +6,8 @@
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
+extern uint32_t dyld_get_program_sdk_version(void);
+
 static int failures;
 
 #define CHECK_SIZE(what, value, expected) do { \
@@ -65,12 +67,12 @@ static void test_quirk_palette_tooltip_fonts(void) {
     CHECK_SIZE("toolTipsFontOfSize:0", [[NSFont toolTipsFontOfSize: 0] pointSize], 11);
 }
 
-// QUIRK: the fixed pitch user font defaults to 10 points on 10.14 (11 on macOS
-// 26). See +[NSFont userFixedPitchFontOfSize:].
+// QUIRK: the fixed pitch user font defaults to 11 points, 10 in a program linked against an SDK older than 10.8. See
+// +[NSFont userFixedPitchFontOfSize:].
 static void test_quirk_user_fonts(void) {
     CHECK_SIZE("userFontOfSize:0", [[NSFont userFontOfSize: 0] pointSize], 12);
-    if (NSAppKitVersionNumber < 2000)
-        CHECK_SIZE("userFixedPitchFontOfSize:0", [[NSFont userFixedPitchFontOfSize: 0] pointSize], 10);
+    CHECK_SIZE("userFixedPitchFontOfSize:0", [[NSFont userFixedPitchFontOfSize: 0] pointSize],
+               dyld_get_program_sdk_version() >= 0x000a0800 ? 11 : 10);
 }
 
 int main(void) {
