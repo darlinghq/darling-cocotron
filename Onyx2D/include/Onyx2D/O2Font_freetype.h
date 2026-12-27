@@ -183,6 +183,9 @@ NSArray *O2FontCopyInstalledFacesSupportingLanguages(NSArray *languages, NSStrin
  * for every other name, including installed families and unknown names. The caller owns the
  * returned string. */
 NSString *O2FontCopyInstalledFamilyForStandardFamily(NSString *family);
+/* Whether a font name has a face: that of an installed or registered font with this PostScript or full name, or the one
+ * that stands in for a font every macOS has. Any other name still gives a font, fontconfig's closest match. */
+BOOL O2FontHasFaceForName(NSString *name);
 NSArray *O2FontCopyStandardFamilyNamesWithStandIn(void);
 
 // Returns an owned font covering all supplied Unicode scalar values, or nil. The language (a

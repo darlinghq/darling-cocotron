@@ -21,11 +21,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSFont.h>
 #import <AppKit/NSFontDescriptor.h>
 #import <AppKit/NSRaise.h>
+#import <Foundation/NSArray.h>
 #import <Foundation/NSDictionary.h>
+#import <Foundation/NSSet.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSValue.h>
 #import <CoreText/CTFontDescriptor.h>
 #import <CoreText/CTFontSPI.h>
+#import <Onyx2D/O2Font.h>
+#import <Onyx2D/O2Font_freetype.h>
 #import <objc/runtime.h>
 #import "KTFontDescriptor.h"
 
@@ -272,14 +276,123 @@ static NSString *const NSFontUIFontDesignTrait = @"NSCTFontUIFontDesignTrait";
     return [[self class] fontDescriptorWithFontAttributes: attributes];
 }
 
-- (NSArray *) matchingFontDescriptorsWithMandatoryKeys: (NSSet *) keys {
-    NSUnimplementedMethod();
-    return nil;
+// The names of the faces that CoreText finds for some of the attributes, or nil; only those with all the traits.
+static NSArray *faceNames(NSDictionary *attributes, NSArray *keys, CTFontSymbolicTraits traits) {
+    NSMutableDictionary *query = [NSMutableDictionary dictionary];
+    for (NSString *key in keys) {
+        id value = [attributes objectForKey: key];
+        if (value != nil)
+            [query setObject: value forKey: key];
+    }
+    CTFontDescriptorRef descriptor = CTFontDescriptorCreateWithAttributes((CFDictionaryRef) query);
+    NSArray *faces = [(NSArray *) CTFontDescriptorCreateMatchingFontDescriptors(descriptor, NULL) autorelease];
+    CFRelease(descriptor);
+
+    NSMutableArray *names = [NSMutableArray array];
+    for (id face in faces) {
+        NSString *name = [(id) CTFontDescriptorCopyAttribute((CTFontDescriptorRef) face, kCTFontNameAttribute) autorelease];
+        if (name != nil && (CTFontDescriptorGetSymbolicTraits((CTFontDescriptorRef) face) & traits) == traits)
+            [names addObject: name];
+    }
+    return [names count] > 0 ? names : nil;
 }
 
+// The attributes that a search can look at.
+static NSArray *searchedKeys(void) {
+    return [NSArray arrayWithObjects: NSFontNameAttribute, NSFontFamilyAttribute, NSFontVisibleNameAttribute,
+                                      NSFontFaceAttribute, NSFontTraitsAttribute, nil];
+}
+
+static BOOL hasSearchedKey(NSSet *keys) {
+    return [keys intersectsSet: [NSSet setWithArray: searchedKeys()]];
+}
+
+// The attributes that the search looks at: the mandatory ones, or all if none is mandatory.
+- (NSFontDescriptor *) _descriptorForMatchingKeys: (NSSet *) keys {
+    BOOL all = !hasSearchedKey(keys);
+    NSMutableDictionary *attributes = [NSMutableDictionary dictionary];
+    for (NSString *key in searchedKeys()) {
+        id value = [_attributes objectForKey: key];
+        if (value != nil && (all || [keys containsObject: key]))
+            [attributes setObject: value forKey: key];
+    }
+    return [NSFontDescriptor fontDescriptorWithFontAttributes: attributes];
+}
+
+- (NSArray *) _matchingFontNamesWithTraits: (BOOL) withTraits {
+    NSString *name = [_attributes objectForKey: NSFontNameAttribute];
+    if (name != nil) {
+        // not the font that stands in for a name that no font has
+        NSFont *font = O2FontHasFaceForName(name) ? [NSFont fontWithDescriptor: self size: 0] : nil;
+        return font != nil ? [NSArray arrayWithObject: [font fontName]] : nil;
+    }
+
+    // the traits that CoreText gives for faces
+    CTFontSymbolicTraits traits = !withTraits ? 0 : CTFontDescriptorGetSymbolicTraits((CTFontDescriptorRef) self) &
+            (kCTFontTraitItalic | kCTFontTraitBold | kCTFontTraitExpanded | kCTFontTraitCondensed | kCTFontTraitMonoSpace);
+    NSString *family = [_attributes objectForKey: NSFontFamilyAttribute];
+    NSString *visibleName = [_attributes objectForKey: NSFontVisibleNameAttribute];
+    NSString *face = [_attributes objectForKey: NSFontFaceAttribute];
+    if (family == nil && visibleName == nil)
+        return faceNames(_attributes, [NSArray arrayWithObject: NSFontFaceAttribute], traits);
+
+    // A face that the family does not have is left out, and so is the visible name of another font, which
+    // -fontDescriptorWithFamily: keeps.
+    NSString *key = family != nil ? NSFontFamilyAttribute : NSFontVisibleNameAttribute;
+    NSArray *names = nil;
+    if (family != nil && visibleName != nil)
+        names = faceNames(_attributes, [NSArray arrayWithObjects: key, NSFontVisibleNameAttribute, nil], traits);
+    if (names == nil && face != nil)
+        names = faceNames(_attributes, [NSArray arrayWithObjects: key, NSFontFaceAttribute, nil], traits);
+    if (names == nil)
+        names = faceNames(_attributes, [NSArray arrayWithObject: key], traits);
+    // the visible name of a font that another one stands in for
+    if (names == nil && family == nil && traits == 0 && O2FontHasFaceForName(visibleName)) {
+        NSFont *font = [NSFont fontWithName: visibleName size: 0];
+        names = font != nil ? [NSArray arrayWithObject: [font fontName]] : nil;
+    }
+    return names;
+}
+
+// Only the mandatory attributes count, and all of them if none is mandatory; the size and others that do not select a font are
+// not looked at. No match gives nil, a match has only the name of its font, and if the descriptor has none of the mandatory
+// attributes the match is the default font. Evidence: black-box observation on macOS
+// 26.7.3 (tier 2). Differences: a name together with a family, a face or traits gives the font that +fontWithDescriptor:size:
+// makes of them, where macOS finds nothing if the font of that name has not got them.
+// Test: tests/appkit-font-descriptor-matching.m
+- (NSArray *) matchingFontDescriptorsWithMandatoryKeys: (NSSet *) keys {
+    NSFontDescriptor *wanted = [self _descriptorForMatchingKeys: keys];
+    if (hasSearchedKey(keys) && [[wanted fontAttributes] count] == 0) {
+        NSFontDescriptor *match = [wanted matchingFontDescriptorWithMandatoryKeys: nil];
+        return match != nil ? [NSArray arrayWithObject: match] : nil;
+    }
+
+    NSArray *names = [wanted _matchingFontNamesWithTraits: YES];
+    if (names == nil)
+        return nil;
+    NSMutableArray *result = [NSMutableArray arrayWithCapacity: [names count]];
+    for (NSString *name in names)
+        [result addObject: [NSFontDescriptor fontDescriptorWithName: name matrix: nil]];
+    return result;
+}
+
+// The font of the descriptor if it is one of the matches, or the first match. Traits that no match has are left out.
 - (NSFontDescriptor *) matchingFontDescriptorWithMandatoryKeys: (NSSet *) keys {
-    NSUnimplementedMethod();
-    return nil;
+    NSFontDescriptor *wanted = [self _descriptorForMatchingKeys: keys];
+    if ([[wanted fontAttributes] count] == 0) {
+        NSString *name = [[NSFont fontWithDescriptor: wanted size: 0] fontName];
+        return name != nil ? [NSFontDescriptor fontDescriptorWithName: name matrix: nil] : nil;
+    }
+    NSArray *names = [wanted _matchingFontNamesWithTraits: YES];
+    if (names == nil && ![keys containsObject: NSFontTraitsAttribute])
+        names = [wanted _matchingFontNamesWithTraits: NO];
+    if (names == nil)
+        return nil;
+
+    NSString *own = [[NSFont fontWithDescriptor: self size: 0] fontName];
+    NSString *name = [names containsObject: own] || [names containsObject: O2FontFaceNameForSystemName(own)]
+            ? own : [names objectAtIndex: 0];
+    return [NSFontDescriptor fontDescriptorWithName: name matrix: nil];
 }
 
 + (NSFontDescriptor *) preferredFontDescriptorForTextStyle: (NSFontTextStyle) style
