@@ -851,9 +851,8 @@ static void queryWindowList(void* context)
 		}
 
 		// Since macOS 10.15, the titles of other processes' windows are only
-		// given to applications allowed to record the screen, which no
-		// application is here.
-		if (own)
+		// given to applications allowed to record the screen.
+		if (own || CGPreflightScreenCaptureAccess())
 		{
 			NSString* title = copyWindowTitle(_display, client);
 			if (title != nil)
