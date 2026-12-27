@@ -97,6 +97,10 @@ typedef Consumer *O2DataConsumerRef;
 @end
 typedef O2ImageDestination *O2ImageDestinationRef, *CGImageDestinationRef;
 
+#define CFSTR(string) ((CFStringRef) @string)
+// Only the list of types asks for an array; nothing here reads it.
+#define CFArrayCreate(allocator, values, count, callbacks) ((CFArrayRef) NULL)
+
 static Consumer *lastConsumer;
 
 static O2DataConsumerRef O2DataConsumerCreateWithCFData(CFMutableDataRef data) {

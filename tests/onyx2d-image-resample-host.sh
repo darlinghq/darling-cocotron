@@ -52,11 +52,16 @@ else
 fi
 {
     extract_fn "$temp/base-O2Image.m" 'O2ImageReadTileSpanExtendEdge_largb8u_PRE('
+    # Helpers that a baseline has only if it is new enough to call them.
+    extract_fn "$temp/base-O2Image.m" 'O2ImageReadRowSlice_largb8u_PRE(' || true
+    extract_fn "$temp/base-O2Image.m" 'O2ImageIsDirectBGRA8888(' || true
     extract_fn "$temp/base-O2Image.m" 'void O2ImageBilinear_largb8u_PRE('
     extract_fn "$temp/base-O2Image.m" 'void O2ImagePointSampling_largb8u_PRE('
     extract_fn "$temp/base-O2Image.m" 'void O2ImageBilinearFloatTranslate_largb8u_PRE('
     extract_fn "$temp/base-O2Image.m" 'void O2ImageIntegerTranslate_largb8u_PRE('
 } | sed 's/^O2ImageReadTileSpanExtendEdge_largb8u_PRE(/static inline void O2ImageReadTileSpanExtendEdge_largb8u_PRE(/' \
+  | sed 's/^O2ImageReadRowSlice_largb8u_PRE(/static inline const O2argb8u *O2ImageReadRowSlice_largb8u_PRE(/' \
+  | sed 's/^O2ImageIsDirectBGRA8888(/static inline BOOL O2ImageIsDirectBGRA8888(/' \
   >"$temp/base.inc"
 
 opt="-O2 -g"
