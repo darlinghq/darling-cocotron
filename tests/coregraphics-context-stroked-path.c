@@ -58,6 +58,11 @@ static void curved(CGContextRef c) {
     CGContextAddEllipseInRect(c, CGRectMake(20, 25, 60, 50));
 }
 
+static void small_miter_limit(CGContextRef c) {
+    CGContextSetMiterLimit(c, 0.5);
+    plain(c);
+}
+
 static void compare(Setup setup, const char *label) {
     static unsigned char stroked[SIDE * SIDE * 4], filled[SIDE * SIDE * 4];
     CGContextRef c = create(stroked);
@@ -86,6 +91,7 @@ int main(void) {
     compare(dashed, "dashes");
     compare(scaled, "a line in a scaled and flipped space");
     compare(curved, "an ellipse");
+    compare(small_miter_limit, "a miter limit below 1");
 
     static unsigned char pixels[SIDE * SIDE * 4];
     CGContextRef c = create(pixels);
