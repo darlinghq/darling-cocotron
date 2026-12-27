@@ -87,25 +87,41 @@ typedef struct {
     uint32_t tapId;
     uint32_t location, placement, options;
     int32_t pid; // the process the tap was made for, or 0
-    uint32_t reserved;
+    uint32_t enabled;
     uint64_t mask;
     uint64_t created; // of the clock all processes have
 } CGEventTapDescription;
 
 enum {
     kCGTapEventPosted = 1, // posted by the sending process, and it will arrive once more from the window system
+    kCGTapEventListenOnly = 2, // no answer is waited for
 };
+enum { kCGTapAnswerUnchanged, kCGTapAnswerChanged, kCGTapAnswerDropped };
 
-// CGEventPort.m, for the process that has the event. Nobody waits for the tap.
-extern void _CGEventPortSendToTap(mach_port_t port, uint32_t tapId, CGEventRef event, uint32_t flags);
+// Identifies an event a process waits for: only that process can tell what the numbers mean.
+typedef struct {
+    uint64_t pass;
+    uint32_t seq;
+} CGTapTicket;
+
+// CGEventPort.m, for the process that has the event. False: the tap did not get it.
+extern bool _CGEventPortSendToTap(mach_port_t port, uint32_t tapId, CGEventRef event, CGTapTicket ticket, uint32_t flags);
+extern void _CGEventPortTellTimeout(mach_port_t port, uint32_t tapId);
+// CGEventPort.m, for the process that has the tap. `event` is NULL unless it was changed.
+extern void _CGEventPortAnswer(mach_port_t port, CGTapTicket ticket, int answer, CGEventRef event);
+extern void _CGEventPortPostAfterTap(mach_port_t port, CGTapTicket ticket, CGEventRef event);
 // The taps of this process have changed: the others make their list again.
 extern void _CGEventPortTapsChanged(void);
 
-// CGEventTap.m, called with what other processes sent. `owner` is from the audit trailer, `port` is what launchd has for it.
+// CGEventTap.m, called with what other processes sent. `owner` and `asker` are from the audit trailer, `port` is what launchd has for it.
 extern void _CGEventTapSetForeign(pid_t owner, mach_port_t port, const CGEventTapDescription* taps, int count);
 extern void _CGEventTapOwnerDied(mach_port_t port);
+extern void _CGEventTapAnswered(CGTapTicket ticket, pid_t owner, int answer, CGEventRef event);
+extern void _CGEventTapPostedAfter(CGTapTicket ticket, pid_t owner, CGEventRef event);
 extern int _CGEventTapDescribe(CGEventTapDescription* taps, int room);
-extern void _CGEventTapRequested(uint32_t tapId, CGEventRef event, uint32_t flags);
+// Takes over the reference to `port`, the send right the answer goes to.
+extern void _CGEventTapRequested(uint32_t tapId, pid_t asker, CGEventRef event, CGTapTicket ticket, uint32_t flags, mach_port_t port);
+extern void _CGEventTapTimedOut(uint32_t tapId, pid_t asker);
 // An event this process has posted came back to it, not to another process.
 extern void _CGEventTapForgetSeen(CGEventRef event);
 
