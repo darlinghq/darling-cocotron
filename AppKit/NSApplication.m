@@ -955,6 +955,15 @@ static NSMutableArray *pendingOpenURLs = nil;
     return _keyWindow;
 }
 
+// The windows that have the status, whatever an application that overrides -keyWindow or -mainWindow answers.
+- (NSWindow *) _windowWithKeyStatus {
+    return _keyWindow;
+}
+
+- (NSWindow *) _windowWithMainStatus {
+    return _mainWindow;
+}
+
 // The cursor that the most recent cursor update of a cursor rectangle (-[NSView addCursorRect:cursor:]) set.
 static NSCursor *cursorRectCursor = nil;
 
