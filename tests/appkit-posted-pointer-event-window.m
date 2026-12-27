@@ -142,7 +142,10 @@ int main(void) {
     toPid = YES;
     clickButton(back, "CGEventPostToPid to the own process");
     testEveryType(back, @"CGEventPostToPid");
-    toPid = NO;
+    // On X11 CGEventPost goes through the X server and comes back as the pointer's own input, so what AppKit does for an
+    // event without a window can only be seen with CGEventPostToPid there.
+    Class display = NSClassFromString(@"NSDisplay");
+    toPid = [NSStringFromClass([[display performSelector: @selector(currentDisplay)] class]) isEqualToString: @"X11Display"];
     // The click may have brought the back window to the front. (Ordering next to a window, not -orderFront:, which cannot
     // raise a window that is on screen already on Wayland.)
     [front orderWindow: NSWindowAbove relativeTo: [back windowNumber]];
