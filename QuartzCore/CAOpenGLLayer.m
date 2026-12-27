@@ -416,7 +416,9 @@ static IOSurfaceRef createFrameSurface(GLsizei width, GLsizei height) {
     }
 }
 
-- (BOOL) _drawLayerContents: (CGRect) bounds opacity: (CGFloat) opacity {
+// The frame is upright on the screen, as the contents of any layer are: in flipped coordinates its top is at y = 0.
+// Evidence: black-box observation on macOS 26.7.3 (tier 2). Test: tests/quartzcore-opengl-layer-flipped.m
+- (BOOL) _drawLayerContents: (CGRect) bounds opacity: (CGFloat) opacity flipped: (BOOL) flipped {
     GLuint frameTexture = [self _hostTextureForContext: CGLGetCurrentContext()];
     if (frameTexture == 0)
         return NO;
@@ -470,7 +472,8 @@ static IOSurfaceRef createFrameSurface(GLsizei width, GLsizei height) {
     glEnableClientState(GL_VERTEX_ARRAY);
     glBindTexture(GL_TEXTURE_2D, frameTexture);
 
-    const GLfloat uprightTexture[4 * 2] = {0, 0, 1, 0, 0, 1, 1, 1};
+    const GLfloat atOrigin = flipped ? 1 : 0;
+    const GLfloat uprightTexture[4 * 2] = {0, atOrigin, 1, atOrigin, 0, 1 - atOrigin, 1, 1 - atOrigin};
     const GLfloat vertices[4 * 2] = {
         0, 0,
         (GLfloat) bounds.size.width, 0,
