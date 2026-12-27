@@ -859,15 +859,87 @@ static void checkPlus(void)
     [c close];
 }
 
-int main(void)
+// Everything is mirrored: the first tab is the rightmost.
+static void checkRightToLeft(void)
+{
+    Maker *maker = [[[Maker alloc] init] autorelease];
+    NSWindow *a = makeWindow(@"A", 0), *b = makeWindow(@"B", 0);
+    [a makeKeyAndOrderFront:nil];
+    [a addTabbedWindow:b ordered:NSWindowAbove];
+    settle();
+    NSRect frame = barFrame(a);
+    NSPoint right = NSMakePoint(NSMaxX(frame) - 150, NSMidY(frame)), left = NSMakePoint(NSMinX(frame) + 150, NSMidY(frame));
+    [[a tabGroup] setSelectedWindow:b];
+    settle();
+    click(b, right, right);
+    expect([[a tabGroup] selectedWindow] == a, "right to left: the first tab is on the right");
+    click(a, left, left);
+    expect([[a tabGroup] selectedWindow] == b, "and the second on its left");
+    NSView *view = makeAccessory([NSView class], 30);
+    [[a tab] setAccessoryView:view];
+    settle();
+    [b layoutIfNeeded];
+    // This helper wants the point 4 after the trailing end of the view.
+    expect(accessoryIn(view, b, 300 + 4 + 30 + 4), "accessory views are at the left end of their tab");
+    if (onDarling()) {
+        BOOL mirrored = NO;
+        for (NSTrackingArea *area in [barOf(b) trackingAreas])
+            mirrored |= [[area owner] isEqual:@"A"] && NSMinX([area rect]) == 300;
+        expect(mirrored, "so are the tool tips");
+        [a setDelegate:maker];
+        [b setDelegate:maker];
+        [barOf(b) setNeedsDisplay:YES];
+        [b displayIfNeeded];
+        NSPoint plus = NSMakePoint(NSMinX(frame) + 14, NSMidY(frame));
+        click(b, plus, plus);
+        expect(maker->count == 1, "the plus button is at the left end of the bar");
+        // 572 points are left for the tabs, and the second ends at 28 + 286.
+        NSPoint button = NSMakePoint(NSMinX(frame) + 314 - 13, NSMidY(frame));
+        [b sendEvent:mouseEvent(b, NSEventTypeMouseMoved, button)];
+        click(b, button, button);
+        expect(![b isVisible] && [a isVisible], "a close button is at the right end of its tab");
+    }
+}
+
+// macOS takes the direction from the arguments of a second process, Darling's application is asked for it.
+static BOOL rightToLeft;
+@interface DirectedApplication : NSApplication
+@end
+@implementation DirectedApplication
+- (NSUserInterfaceLayoutDirection)userInterfaceLayoutDirection
+{
+    return rightToLeft ? NSUserInterfaceLayoutDirectionRightToLeft : NSUserInterfaceLayoutDirectionLeftToRight;
+}
+@end
+
+static void start(void)
+{
+    onDarling() ? [DirectedApplication sharedApplication] : [NSApplication sharedApplication];
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+    [NSApp finishLaunching];
+    [NSApp activateIgnoringOtherApps:YES];
+}
+
+int main(int argc, char **argv)
 {
     // A test that hangs still says where.
     setvbuf(stdout, NULL, _IOLBF, 0);
     @autoreleasepool {
-        [NSApplication sharedApplication];
-        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
-        [NSApp finishLaunching];
-        [NSApp activateIgnoringOtherApps:YES];
+        if (argc > 1) {
+            // The first process waits for this one.
+            alarm(60);
+            start();
+            checkRightToLeft();
+            return failures ? 1 : 0;
+        }
+        if (!onDarling()) {
+            NSArray *arguments = [NSArray arrayWithObjects:@"-AppleTextDirection", @"YES",
+                                                           @"-NSForceRightToLeftWritingDirection", @"YES", nil];
+            NSTask *task = [NSTask launchedTaskWithLaunchPath:[[NSBundle mainBundle] executablePath] arguments:arguments];
+            [task waitUntilExit];
+            expect([task terminationStatus] == 0, "the checks from right to left");
+        }
+        start();
         checkGeometry();
         checkSizes();
         checkClicks();
@@ -880,6 +952,10 @@ int main(void)
         checkToggle();
         checkClose();
         checkPlus();
+        if (onDarling()) {
+            rightToLeft = YES;
+            checkRightToLeft();
+        }
     }
     printf("%s\n", failures ? "FAIL" : "PASS");
     return failures ? 1 : 0;

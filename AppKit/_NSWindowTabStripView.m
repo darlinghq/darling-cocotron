@@ -44,10 +44,6 @@
 // macOS 15.8.3: the close button is square, this far from the tab's leading edge.
 static const CGFloat closeSize = 16, closeMargin = 5;
 
-static NSRect closeRect(NSRect tab) {
-    return NSMakeRect(NSMinX(tab) + closeMargin, floor(NSMidY(tab) - closeSize / 2), closeSize, closeSize);
-}
-
 // A closable window's tab has the button when it fits, with the margin on both sides.
 static BOOL hasCloseButton(NSWindow *window, NSRect tab) {
     return ([window styleMask] & NSWindowStyleMaskClosable) != 0 && NSWidth(tab) >= closeSize + 2 * closeMargin;
@@ -157,8 +153,11 @@ static NSSize accessorySize(NSView *view) {
                 [view removeFromSuperview];
                 return;
             }
-            [view setFrame: NSMakeRect(floor(NSMaxX(tab) - accessoryMargin - size.width),
-                                       floor(NSMidY(tab) - size.height / 2), size.width, size.height)];
+            NSRect frame = [self _placeRect: NSMakeRect(NSMaxX(tab) - accessoryMargin - size.width,
+                                                        floor(NSMidY(tab) - size.height / 2), size.width, size.height)
+                                     inRect: tab];
+            frame.origin.x = floor(NSMinX(frame));
+            [view setFrame: frame];
         }
         for (NSView *view in [[[self subviews] copy] autorelease]) {
             if ([view superview] == self && [views indexOfObjectIdenticalTo: view] == NSNotFound)
@@ -205,11 +204,24 @@ static NSSize accessorySize(NSView *view) {
     return [NSApp _targetForAction: @selector(newWindowForTab:) startingInWindow: [self window]];
 }
 
+// Rectangles are worked out for left to right. In the other direction everything is mirrored, as on macOS 15.8.3.
+- (NSRect) _placeRect: (NSRect) rect inRect: (NSRect) outer {
+    if ([self userInterfaceLayoutDirection] == NSUserInterfaceLayoutDirectionRightToLeft)
+        rect.origin.x = NSMinX(outer) + NSMaxX(outer) - NSMaxX(rect);
+    return rect;
+}
+
+- (NSRect) _closeRectInTab: (NSRect) tab {
+    NSRect rect = NSMakeRect(NSMinX(tab) + closeMargin, floor(NSMidY(tab) - closeSize / 2), closeSize, closeSize);
+    return [self _placeRect: rect inRect: tab];
+}
+
 - (NSRect) _plusRect {
     NSRect bounds = [self bounds];
     CGFloat width = _showsPlus ? MIN(NSHeight(bounds), NSWidth(bounds)) : 0;
 
-    return NSMakeRect(NSMaxX(bounds) - width, NSMinY(bounds), width, NSHeight(bounds));
+    return [self _placeRect: NSMakeRect(NSMaxX(bounds) - width, NSMinY(bounds), width, NSHeight(bounds))
+                     inRect: bounds];
 }
 
 // Equal widths. Both edges are floored, so neighbouring tabs share one.
@@ -219,7 +231,8 @@ static NSSize accessorySize(NSView *view) {
     CGFloat left = floor(width * index / count);
     CGFloat right = floor(width * (index + 1) / count);
 
-    return NSMakeRect(NSMinX(bounds) + left, NSMinY(bounds), right - left, NSHeight(bounds));
+    return [self _placeRect: NSMakeRect(NSMinX(bounds) + left, NSMinY(bounds), right - left, NSHeight(bounds))
+                     inRect: bounds];
 }
 
 - (void) viewWillDraw {
@@ -249,8 +262,8 @@ static NSSize accessorySize(NSView *view) {
             [style drawTabStripInRect: NSInsetRect(tab, 1, 3)];
         else if (i > 0 && [windows objectAtIndex: i - 1] != selected) {
             [[NSColor separatorColor] setFill];
-            NSRectFillUsingOperation(NSMakeRect(NSMinX(tab), NSMinY(tab) + 6, 1, NSHeight(tab) - 12),
-                                     NSCompositingOperationSourceOver);
+            NSRect line = NSMakeRect(NSMinX(tab), NSMinY(tab) + 6, 1, NSHeight(tab) - 12);
+            NSRectFillUsingOperation([self _placeRect: line inRect: tab], NSCompositingOperationSourceOver);
         }
 
         NSColor *color = window == selected ? [NSColor controlTextColor] : [NSColor secondaryLabelColor];
@@ -279,7 +292,7 @@ static NSSize accessorySize(NSView *view) {
             [label _clipAndDrawInRect: NSMakeRect(NSMinX(tab) + inset, floor(NSMidY(tab) - height / 2), width, height)
                         lineBreakMode: NSLineBreakByTruncatingTail];
         if (window == hovered && hasCloseButton(window, tab))
-            [[NSImage imageNamed: NSImageNameStopProgressTemplate] _drawTemplateInRect: NSInsetRect(closeRect(tab), 4, 4)
+            [[NSImage imageNamed: NSImageNameStopProgressTemplate] _drawTemplateInRect: NSInsetRect([self _closeRectInTab: tab], 4, 4)
                                                                                 color: color
                                                                              fraction: 1];
     }
@@ -311,7 +324,7 @@ static NSSize accessorySize(NSView *view) {
     NSRect tab = NSZeroRect;
     NSWindow *window = [self _windowAtPoint: point tab: &tab];
 
-    return hasCloseButton(window, tab) && NSMouseInRect(point, closeRect(tab), [self isFlipped]) ? window : nil;
+    return hasCloseButton(window, tab) && NSMouseInRect(point, [self _closeRectInTab: tab], [self isFlipped]) ? window : nil;
 }
 
 - (NSWindow *) _hoveredWindow {
