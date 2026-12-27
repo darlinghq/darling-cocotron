@@ -3225,10 +3225,12 @@ CGError CGSGetDisplayBounds(CGDirectDisplayID display, CGRect *bounds) {
 // 8, 3, the refresh rate in Hz, and the pixel encoding string "--------RRRRRRRRGGGGGGGGBBBBBBBB" at byte 48. This is what
 // macOS 10.14.4 and macOS 26.7.3 answered for a display with 8 bits per colour channel, which is what Darling's displays
 // have; macOS 26.1 (probe X81) answered a different record, with 1, 8 bytes a pixel and a 10-bit encoding, for a display
-// with 10 bits per channel. Bytes 40..47 differ per mode and their meaning is unknown: left zero. GUESS: what macOS
-// leaves untouched past the record is left untouched (X81 dumped only bytes 0..95). A mode number the display does not
-// have gives kCGErrorIllegalArgument for a negative number (macOS 10.14.4 and 26.7.3 answered 1001); GUESS: the same for
-// one past the last mode.
+// with 10 bits per channel. Bytes 40 and 44 differ per mode: on a built-in Retina display, macOS 26.1 answered 162 and
+// 156 for the 960x600 mode, 303 and 303 for the 1800x1169 mode. INFERRED: they are the horizontal and vertical resolution
+// in pixels per inch, rounded up, as at two pixels per point all four then fit one panel, about 302 x 196 mm. GUESS: what
+// macOS leaves untouched past the record is left untouched (X81 dumped only bytes 0..95). A mode number the display does
+// not have gives kCGErrorIllegalArgument for a negative number (macOS 10.14.4 and 26.7.3 answered 1001); GUESS: the same
+// for one past the last mode.
 // Lists the backend's modes only, at 32 bits a pixel (see CGSGetCurrentDisplayMode).
 CGError CGSGetDisplayModeDescriptionOfLength(CGDirectDisplayID display, int modeNumber, void *buffer, int length) {
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
@@ -3250,6 +3252,17 @@ CGError CGSGetDisplayModeDescriptionOfLength(CGDirectDisplayID display, int mode
     record[7] = 8;
     record[8] = 3;
     record[9] = (uint32_t) [[mode valueForKey: @"RefreshRate"] doubleValue];
+    uint32_t pixelWidth = [[mode valueForKey: @"PixelWidth"] ?: [mode valueForKey: @"Width"] unsignedIntValue];
+    uint32_t pixelHeight = [[mode valueForKey: @"PixelHeight"] ?: [mode valueForKey: @"Height"] unsignedIntValue];
+    CGSize size = CGDisplayScreenSize(display);
+    // Without an EDID the size is estimated from the bounds, which are turned with the display; the modes' pixels are not
+    NSDictionary *current = [screen currentModeDictionary];
+    double wider = [[current valueForKey: @"PixelWidth"] doubleValue] - [[current valueForKey: @"PixelHeight"] doubleValue];
+    if (wider * (size.width - size.height) < 0)
+        size = CGSizeMake(size.height, size.width);
+    // Never 0, in case a caller divides by it. The small term keeps an exact 72 from being rounded up to 73
+    record[10] = size.width > 0 ? (uint32_t) ceil(pixelWidth * 25.4 / size.width - 1e-6) : 72;
+    record[11] = size.height > 0 ? (uint32_t) ceil(pixelHeight * 25.4 / size.height - 1e-6) : 72;
     memcpy((char *) record + 48, "--------RRRRRRRRGGGGGGGGBBBBBBBB", 32);
     memcpy(buffer, record, length < (int) sizeof(record) ? (size_t) (length > 0 ? length : 0) : sizeof(record));
     return kCGErrorSuccess;
