@@ -338,6 +338,9 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         BOOL _closingByUser;
         BOOL _hidesOnDeactivate;
         BOOL _hiddenForDeactivate;
+        // An alert's window, which has the normal level while the application is inactive, and whether it has that now
+        BOOL _normalLevelWhileInactive;
+        BOOL _levelIsLowered;
         BOOL _isActive;
         BOOL _viewsNeedDisplay;
         // Display cycles in a row that ended with a new request made during them; zeroed by a clean cycle and by a cycle
@@ -406,6 +409,9 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         NSUInteger _fullScreenTransitionGeneration;
         BOOL _fullScreenSized, _fullScreenUpdatePending;
         NSSize _clampedPlatformFrameSize;
+        // The last size the content asked for, what the window had before, and how often the window system went back to that.
+        NSSize _fitSize, _fitFromSize;
+        NSUInteger _fitRefusals;
         NSNotificationName _fullScreenNotificationPending; // a constant: not retained
         // The in-window menu strip was hidden for full screen (and comes back when it ends).
         BOOL _menuViewHiddenForFullScreen;
@@ -498,7 +504,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
 // Setting it makes the controller's view the content view.
 @property (nullable, retain) NSViewController *contentViewController;
 // A titled, closable, miniaturizable, resizable window sized to the
-// controller's preferredContentSize, or else its view, and titled after it.
+// controller's preferredContentSize, or else its view; its title follows the controller's.
 + (instancetype) windowWithContentViewController: (NSViewController *) contentViewController;
 
 @property(nonatomic, copy) NSString *title;

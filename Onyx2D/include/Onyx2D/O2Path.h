@@ -72,6 +72,8 @@ O2PathRef O2PathRetain(O2PathRef self);
 
 BOOL O2PathEqualToPath(O2PathRef self, O2PathRef other);
 O2Rect O2PathGetBoundingBox(O2PathRef self);
+// without the control points
+O2Rect O2PathGetPathBoundingBox(O2PathRef self);
 O2Point O2PathGetCurrentPoint(O2PathRef self);
 BOOL O2PathIsEmpty(O2PathRef self);
 BOOL O2PathIsRect(O2PathRef self, O2Rect *rect);

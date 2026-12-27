@@ -83,7 +83,7 @@ extern const CFStringRef KTFontUIFontTypeAttribute;
 // The CSS weight (the OpenType usWeightClass scale, 1 to 1000) of a weight on
 // the kCTFontWeightTrait scale.
 __attribute__((visibility("hidden")))
-CGFloat KTFontCSSWeightForWeightTrait(CGFloat weight);
+CGFloat KTFontCSSWeightForWeightTrait(CGFloat weight, BOOL system);
 
 // The CSS width (a percentage of the normal width, as the OpenType usWidthClass
 // classes define it) of a width on the kCTFontWidthTrait scale.

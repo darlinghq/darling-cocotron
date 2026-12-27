@@ -27,11 +27,11 @@ awk '
 ' "$ft_src" >"$temp/impl.inc" || { echo "FAIL: cannot extract render helpers from O2Context_builtin_FT.m" >&2; exit 1; }
 
 awk '
-    /^- \(void\) showGlyphs: \(const O2Glyph \*\) glyphs/ { on=1; found=1 }
+    /^- \(void\) show(Mask)?Glyphs: \(const O2Glyph \*\) glyphs/ { on=1; found++ }
     on { print }
-    on && /^}/ { closed=1; exit }
-    END { exit !(found && closed) }
-' "$ft_src" >"$temp/show.inc" || { echo "FAIL: cannot extract -showGlyphs:advances:count:" >&2; exit 1; }
+    on && /^}/ { on=0; closed++ }
+    END { exit !(found == 2 && closed == 2) }
+' "$ft_src" >"$temp/show.inc" || { echo "FAIL: cannot extract -showGlyphs:advances:count: and -showMaskGlyphs:advances:count:" >&2; exit 1; }
 
 opt="-O2 -g"
 san_flags=()

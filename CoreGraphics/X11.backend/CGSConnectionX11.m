@@ -17,6 +17,7 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 #import "CGSConnectionX11.h"
+#import "CGSX11ScreenImage.h"
 #import "CGSWindowX11.h"
 #import "X11DockSupport.h"
 #import "CGSX11Keyboard.h"
@@ -27,6 +28,7 @@
 #import <CoreGraphics/CGSScreen.h>
 #import <CoreGraphics/CGSNativeConnection.h>
 #include "CarbonKeys.h"
+#import "CGSX11EventInjector.h"
 #import "../DarlingUnicodeKeyLayout.h"
 #import "../DarlingUnicodeKeyLayoutCompose.h"
 #import <CoreGraphics/CGSKeySymToUnicodePrivate.h>
@@ -389,6 +391,8 @@ static void beforeWaitingCallback(CFRunLoopObserverRef observer, CFRunLoopActivi
 
 -(void) dealloc
 {
+	CGSX11ScreenReaderDestroy(_screenReader);
+	[_injector release];
 	pthread_mutex_lock(&g_processConnectionLock);
 	if (g_processConnection == self)
 		g_processConnection = nil;
@@ -434,6 +438,7 @@ static void beforeWaitingCallback(CFRunLoopObserverRef observer, CFRunLoopActivi
 	[_keyboard release];
 	[_dragSupport release];
 
+	[_frontStale release];
 	[super dealloc];
 }
 
@@ -773,7 +778,6 @@ static void queryWindowList(void* context)
 
 	Atom wmState = XInternAtom(_display, "WM_STATE", True);
 	Atom netWmPid = XInternAtom(_display, "_NET_WM_PID", True);
-	X11Frame primary = [self _primaryRoot];
 	pid_t self_pid = getpid();
 
 	// XQueryTree lists the children bottom to top; the list is front to back.
@@ -794,8 +798,9 @@ static void queryWindowList(void* context)
 			!XTranslateCoordinates(_display, client, root, 0, 0, &x, &y, &ignored))
 			continue;
 
-		X11Point origin = X11CGPointFromRoot(primary, (X11Point){x, y});
-		CGRect bounds = CGRectMake(origin.x, origin.y, attributes.width, attributes.height);
+		// The window list's bounds are in points, like the rest of CoreGraphics' global space.
+		CGPoint origin = [self _cgPointFromRoot: CGPointMake(x, y)];
+		CGRect bounds = CGRectMake(origin.x, origin.y, attributes.width / _primaryScale, attributes.height / _primaryScale);
 		CFDictionaryRef boundsDictionary = CGRectCreateDictionaryRepresentation(bounds);
 		BOOL own = owner == self_pid;
 
@@ -1482,6 +1487,101 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 	return result;
 }
 
+struct TopClientQuery {
+	CGSConnectionX11* connection;
+	Display* display;
+	int level;
+	Window found;
+};
+
+// Whether another program's window is one that the window manager keeps above ordinary ones (EWMH)
+static BOOL keptAbove(Display* display, Window window)
+{
+	const char* properties[2] = {"_NET_WM_STATE", "_NET_WM_WINDOW_TYPE"};
+	Atom above = XInternAtom(display, "_NET_WM_STATE_ABOVE", False);
+	Atom dock = XInternAtom(display, "_NET_WM_WINDOW_TYPE_DOCK", False);
+	BOOL result = NO;
+
+	for (int i = 0; i < 2 && !result; i++)
+	{
+		Atom type;
+		int format;
+		unsigned long count, remaining;
+		unsigned char* data = NULL;
+
+		if (XGetWindowProperty(display, window, XInternAtom(display, properties[i], False), 0, 32, False, XA_ATOM, &type,
+				&format, &count, &remaining, &data) == Success && data != NULL && type == XA_ATOM && format == 32)
+		{
+			for (unsigned long j = 0; j < count; j++)
+				result = result || ((Atom*) data)[j] == above || ((Atom*) data)[j] == dock;
+		}
+		if (data != NULL)
+			XFree(data);
+	}
+	return result;
+}
+
+static void findTopClient(void* context)
+{
+	struct TopClientQuery* query = context;
+
+	for (NSNumber* number in [rootWindowList(query->display, "_NET_CLIENT_LIST_STACKING") reverseObjectEnumerator])
+	{
+		Window client = [number unsignedLongValue];
+		XWindowAttributes attributes;
+
+		if (!XGetWindowAttributes(query->display, client, &attributes) ||
+			attributes.map_state != IsViewable)
+			continue;
+
+		CGSWindowX11* own = [query->connection _cgsWindowForNativeWindow: client];
+
+		if (own != nil ? [own stackingLevel] > query->level : keptAbove(query->display, client))
+			continue;
+		query->found = client;
+		return;
+	}
+}
+
+-(Window) _topClientForLevel:(int) level
+{
+	struct TopClientQuery query = {self, _display, level, None};
+
+	withBadWindowIgnored(_display, NO, findTopClient, &query);
+	return query.found;
+}
+
+-(Window) _frontToplevelForLevel:(int) level
+{
+	Window top = [self _topClientForLevel: level];
+	CGSWindowX11* front = [self _cgsWindowForNativeWindow: _frontToplevel];
+
+	// A window manager acts on a request within milliseconds; after a tenth of a second its list says where the windows are,
+	// whatever became of the request (a tiling manager, or one that ignores it)
+	if (top != None && front != nil && front->_toplevelShown && [front stackingLevel] <= level &&
+		[[NSProcessInfo processInfo] systemUptime] - _frontTime < 0.1 &&
+		[_frontStale containsObject: [NSNumber numberWithUnsignedLong: top]])
+		return _frontToplevel;
+	[_frontStale removeAllObjects];
+	return top;
+}
+
+-(void) _noteFrontToplevel:(Window) window level:(int) level
+{
+	Window top = [self _topClientForLevel: level];
+
+	if (_frontStale == nil)
+		_frontStale = [[NSMutableArray alloc] init];
+	else if ([[NSProcessInfo processInfo] systemUptime] - _frontTime >= 0.1)
+		[_frontStale removeAllObjects];
+	if (top != None)
+		[_frontStale addObject: [NSNumber numberWithUnsignedLong: top]];
+	if (_frontToplevel != None)
+		[_frontStale addObject: [NSNumber numberWithUnsignedLong: _frontToplevel]];
+	_frontToplevel = window;
+	_frontTime = [[NSProcessInfo processInfo] systemUptime];
+}
+
 // Called from the window code after it made its own request, and again when the window manager has framed and
 // mapped a window (ReparentNotify, MapNotify), because it stacks a new frame by itself.
 -(void) _restackToplevelWindowsForLevelsAround:(CGSWindowX11*) anchor
@@ -1932,13 +2032,20 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 	id observer = [CGSConnection nativeObserver];
 	BOOL wasProcessing = _processingEvents;
 	_processingEvents = YES;
-	while (XPending(_display) > 0)
+	// One drain takes what is there when it starts, for a limited time, and leaves the rest for the next turn of the run
+	// loop. Events can arrive as fast as they are handled (a handler's own requests, many clients changing the active
+	// window), and a drain that ran until the queue was empty would keep the run loop's timers and the drawing waiting.
+	// Test: tests/appkit-x11-drain-bounded.m
+	int batch = XPending(_display);
+	CFAbsoluteTime deadline = CFAbsoluteTimeGetCurrent() + 0.05;
+	while (batch-- > 0 && XEventsQueued(_display, QueuedAlready) > 0)
 	{
 		XEvent event;
 
-		if (XNextEvent(_display, &event) != Success)
-			continue;
-		[self _dispatchEvent: &event observer: observer];
+		if (XNextEvent(_display, &event) == Success)
+			[self _dispatchEvent: &event observer: observer];
+		if (CFAbsoluteTimeGetCurrent() > deadline)
+			break;
 	}
 
 	if (_layoutChanged)
@@ -1961,6 +2068,9 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 	if ([observer respondsToSelector: @selector(nativeConnectionDidProcessEvents)])
 		[observer nativeConnectionDidProcessEvents];
 	_processingEvents = wasProcessing;
+	// What is left in Xlib's queue does not make the connection readable, so the run loop has to be told.
+	if (XEventsQueued(_display, QueuedAlready) > 0)
+		CFRunLoopWakeUp(CFRunLoopGetMain());
 }
 
 // What a state query takes from the queue: the events that change the state of the keys, the buttons and the pointer.
@@ -1984,7 +2094,81 @@ static Bool isInputEvent(Display* display, XEvent* event, XPointer argument)
 
 // Hands one event to whoever it is for: the ones that are this connection's own (hot keys, keymap, display layout) are
 // handled here, the others by the observer, which is AppKit's X11 backend for the windows it creates on this display.
+-(CGSX11EventInjector*) _eventInjector
+{
+	@synchronized(self)
+	{
+		if (!_injectorTried)
+		{
+			_injectorTried = YES;
+			_injector = [[CGSX11EventInjector alloc] initWithConnection: self];
+		}
+		return _injector;
+	}
+}
+
+-(BOOL) canPostEvents
+{
+	return [self _eventInjector] != nil;
+}
+
+-(BOOL) postEventToWindowSystem:(CGEventRef)event
+{
+	return [[self _eventInjector] postEvent: event];
+}
+
+-(BOOL) _pointerIsOverOwnWindow
+{
+	Window found;
+	int x, y;
+	CGPoint root;
+	unsigned int state;
+
+	return [_pointer windowUnderPointer: &found x: &x y: &y root: &root state: &state];
+}
+
+-(BOOL) _keyboardFocusIsOwnWindow
+{
+	Window focus = None;
+	int revert;
+
+	XGetInputFocus(_display, &focus, &revert);
+	// Without a focus window (no window manager), keys go to the window under the pointer.
+	if (focus == PointerRoot)
+		return [self _pointerIsOverOwnWindow];
+	for (int depth = 0; depth < 32 && focus > PointerRoot; depth++)
+	{
+		if ([self _cgsWindowForNativeWindow: focus] != nil)
+			return YES;
+		Window root, parent = None, *children = NULL;
+		unsigned int count;
+		if (!XQueryTree(_display, focus, &root, &parent, &children, &count))
+			break;
+		if (children != NULL)
+			XFree(children);
+		focus = parent == root ? None : parent;
+	}
+	return NO;
+}
+
 -(void) _dispatchEvent:(XEvent*) event observer:(id) observer
+{
+	CGEventRef posted = NULL;
+	CGEventType type;
+
+	if ([_injector takeEchoOfEvent: event posted: &posted type: &type])
+	{
+		_CGSEventStreamBeginEcho(posted, type);
+		[self _dispatchXEvent: event observer: observer];
+		_CGSEventStreamEndEcho();
+		if (posted != NULL)
+			CFRelease(posted);
+		return;
+	}
+	[self _dispatchXEvent: event observer: observer];
+}
+
+-(void) _dispatchXEvent:(XEvent*) event observer:(id) observer
 {
 	if ([self processXEvent: event])
 		return;
@@ -2348,6 +2532,25 @@ static void crtcBoundingBox(Display* display, XRRScreenResources* resources, RRC
 -(CGError) warpPointerToPoint:(CGPoint)point
 {
 	return [_pointer warpToPoint: point];
+}
+
+-(CGImageRef) newImageOfScreenRect:(CGRect)rect showsCursor:(BOOL)showsCursor
+{
+	@synchronized (self)
+	{
+		if (!_screenReaderTried)
+		{
+			_screenReaderTried = YES;
+			_screenReader = CGSX11ScreenReaderCreate();
+		}
+		if (_screenReader == NULL || CGRectIsNull(rect) || CGRectIsInfinite(rect))
+			return NULL;
+		int x, y;
+		[self _getRootX: &x y: &y forPoint: rect.origin];
+		CGFloat scale = _primaryScale;
+		return CGSX11ScreenReaderCopyImage(_screenReader, x, y, (int) round(rect.size.width * scale),
+			(int) round(rect.size.height * scale), showsCursor);
+	}
 }
 
 -(void) _getRootX:(int*)x y:(int*)y forPoint:(CGPoint)point

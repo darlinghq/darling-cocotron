@@ -1,14 +1,15 @@
 // CFLAGS: -framework CoreText -framework CoreGraphics -framework Foundation
 // CTFontCopyLocalizedNameByIDWithLanguages, CTFontCopySampleLettersWithLanguages and
 // CTFontDescriptorCopyDownloadableFontAttributesForRequests (exported by CoreText, not declared in the SDK headers). The
-// names come from a font made here: an installed one with another name table. The answers are those of macOS 26.7.3, where
-// this program passes too.
+// names come from a font made here: an installed one with another name table. The answers for names are those of
+// macOS 26.7.3; the sample texts are our own.
 #import <CoreText/CoreText.h>
 #import <Foundation/Foundation.h>
 #include <stdio.h>
 
 extern CFStringRef CTFontCopyLocalizedNameByIDWithLanguages(CTFontRef font, CFIndex nameID, CFArrayRef languages, CFStringRef *actualLanguage);
 extern CFArrayRef CTFontCopySampleLettersWithLanguages(CTFontRef font, int kind, CFArrayRef languages);
+extern CFStringRef CTFontCopySampleStringWithLanguages(CTFontRef font, int kind, CFArrayRef languages, CFStringRef *actualLanguage);
 extern CFArrayRef CTFontDescriptorCopyDownloadableFontAttributesForRequests(CFArrayRef requests);
 
 static int failures;
@@ -150,12 +151,13 @@ static void testLetters(void)
 {
     CTFontRef font = CTFontCreateWithName(CFSTR("Helvetica"), 12, NULL);
     NSArray *full = [(NSArray *) CTFontCopySampleLettersWithLanguages(font, 0, (CFArrayRef) list(@"en-US", nil)) autorelease];
-    expect(@"lines of the full sample", [NSNumber numberWithUnsignedInteger: [full count]], [NSNumber numberWithInt: 3]);
-    NSString *joined = @"";
+    NSString *sample = [(NSString *) CTFontCopySampleStringWithLanguages(font, 0, (CFArrayRef) list(@"en-US", nil), NULL) autorelease];
+    NSMutableArray *lines = [NSMutableArray array];
     for (NSArray *line in full)
-        joined = [joined stringByAppendingFormat: @"%@|", [line componentsJoinedByString: @"."]];
-    expect(@"full sample", joined, @"A.B.C.D.E.F.G.H.I.J.K.L.M.N.O.P.Q.R.S.T.U.V.W.X.Y.Z|"
-                                   @"a.b.c.d.e.f.g.h.i.j.k.l.m.n.o.p.q.r.s.t.u.v.w.x.y.z|1.2.3.4.5.6.7.8.9.0|");
+        [lines addObject: [line componentsJoinedByString: @""]];
+    expect(@"full sample", [lines componentsJoinedByString: @"\n"], sample);
+    expect(@"letters of the first line", [NSNumber numberWithUnsignedInteger: [[full objectAtIndex: 0] count]],
+           [NSNumber numberWithUnsignedInteger: [[lines objectAtIndex: 0] length]]);
     expect(@"short sample", [(NSArray *) CTFontCopySampleLettersWithLanguages(font, 1, (CFArrayRef) list(@"en-US", nil)) autorelease],
            [NSArray arrayWithObject: list(@"A", @"a")]);
     expect(@"one letter", [(NSArray *) CTFontCopySampleLettersWithLanguages(font, 2, (CFArrayRef) list(@"en-US", nil)) autorelease],

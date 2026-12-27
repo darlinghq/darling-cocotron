@@ -1642,6 +1642,10 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
     }
 }
 
+- (BOOL) anotherClientIsActivated {
+    return [(CGSWaylandForeignToplevels *) _foreignToplevels listsActivatedToplevel] && ![self hasActivatedToplevel];
+}
+
 - (void) foreignToplevelActivated {
 #if __BLOCKS__
     [self performAfterDispatch: ^{
@@ -2665,7 +2669,9 @@ static NSInteger compareWindowListOrder(id a, id b, void *context) {
                                                                                                  : kCGNormalWindowLevel]
                         forKey: (NSString *) kCGWindowLayer];
         [description setObject: [NSNumber numberWithDouble: [window listedAlpha]] forKey: (NSString *) kCGWindowAlpha];
-        [description setObject: [NSNumber numberWithBool: [window isShown]] forKey: (NSString *) kCGWindowIsOnscreen];
+        // A window ordered in by an application that is not active waits for activation before it is mapped (the compositor
+        // would give it the focus); it is on screen as far as the window list goes, as on macOS.
+        [description setObject: [NSNumber numberWithBool: [window isOrderedIn]] forKey: (NSString *) kCGWindowIsOnscreen];
         [description setObject: [NSNumber numberWithInt: kCGBackingStoreBuffered]
                         forKey: (NSString *) kCGWindowStoreType];
         // Capturing windows is not supported, so no window can be read.
