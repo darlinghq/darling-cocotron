@@ -17,6 +17,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import "NSControl-Private.h"
 #import "NSDelegateNotifications.h"
 #import <AppKit/NSAlert.h>
 #import <AppKit/NSAppearance.h>
@@ -2398,6 +2399,8 @@ static BOOL terminateAfterLastWindowClosedSetting(void) {
         [_currentEvent release];
         _currentEvent = nextEvent;
         pthread_mutex_unlock(NS_EXTRA(NSApplication, self)->_lock);
+        if (dequeue)
+            _NSControlTrackingDequeued(nextEvent);
     }
 
     return [nextEvent autorelease];
@@ -2654,7 +2657,8 @@ static BOOL responderChainContains(id start, id obj) {
 
     target = [self targetForAction: action to: target from: sender];
     if (target != nil) {
-        [target performSelector: action withObject: sender];
+        // The action of a control event may take the event after the sender.
+        [target performSelector: action withObject: sender withObject: [self currentEvent]];
         return YES;
     }
 
