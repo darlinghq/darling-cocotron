@@ -97,3 +97,16 @@ bool CGPDFArrayGetStream(CGPDFArrayRef array, size_t index, CGPDFStreamRef *valu
     if (found && value) *value = (CGPDFStreamRef)stream;
     return found;
 }
+
+#ifdef __BLOCKS__
+void CGPDFArrayApplyBlock(CGPDFArrayRef array, CGPDFArrayApplierBlock block, void *info) {
+    if (block == NULL)
+        return;
+    for (size_t i = 0; i < [(O2PDFArray *)array count]; i++) {
+        CGPDFObjectRef value = NULL;
+        CGPDFArrayGetObject(array, i, &value);
+        if (!block(i, value, info))
+            return;
+    }
+}
+#endif

@@ -83,7 +83,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 BOOL NSAccessibilityDisplayShouldIncreaseContrast(void);
 
 // The state the last system appearance change left, so that a change is only reported when a value differs.
-static id s_lastAccent = nil;
+NSInteger _NSAccentCodeFromDefaults(void); // NSColor.m
+static NSInteger s_lastAccent;
 static id s_lastHighlight = nil;
 static NSAppearanceName s_lastEffectiveAppearanceName = nil;
 static BOOL s_lastIncreaseContrast = NO;
@@ -1273,8 +1274,7 @@ static void invalidateSystemAppearance(void) {
 - (void) _captureSystemAppearanceState {
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
 
-    [s_lastAccent release];
-    s_lastAccent = [[defaults objectForKey: @"AppleAccentColor"] retain];
+    s_lastAccent = _NSAccentCodeFromDefaults();
     [s_lastHighlight release];
     s_lastHighlight = [[defaults objectForKey: @"AppleHighlightColor"] retain];
     [s_lastEffectiveAppearanceName release];
@@ -1298,17 +1298,16 @@ static void invalidateSystemAppearance(void) {
                               object: [NSWorkspace sharedWorkspace]];
     }
 
-    id currentAccent = [[NSUserDefaults standardUserDefaults] objectForKey: @"AppleAccentColor"];
+    NSInteger currentAccent = _NSAccentCodeFromDefaults();
     id currentHighlight = [[NSUserDefaults standardUserDefaults] objectForKey: @"AppleHighlightColor"];
     BOOL colorsChanged = NO;
-    if ((currentAccent != nil || s_lastAccent != nil) && ![currentAccent isEqual: s_lastAccent]) {
+    if (currentAccent != s_lastAccent) {
         colorsChanged = YES;
     }
     if ((currentHighlight != nil || s_lastHighlight != nil) && ![currentHighlight isEqual: s_lastHighlight]) {
         colorsChanged = YES;
     }
-    [s_lastAccent release];
-    s_lastAccent = [currentAccent retain];
+    s_lastAccent = currentAccent;
     [s_lastHighlight release];
     s_lastHighlight = [currentHighlight retain];
 

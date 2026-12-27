@@ -128,7 +128,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NS_EXTRA(NSMatrix, self)->_target = nil;
     NS_EXTRA(NSMatrix, self)->_action = NULL;
     _doubleAction = NULL;
-    _font = [[NSFont userFontOfSize: 0] retain];
+    _font = [[NSFont systemFontOfSize: 0] retain];
     _cells = [NSMutableArray new];
     _numberOfRows = 0;
     _numberOfColumns = 1;

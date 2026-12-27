@@ -986,7 +986,7 @@ bool CAMetalDrawableTexture::usesDMABuf() const {
 	return _usesDMABuf;
 };
 
-bool CAMetalDrawableTexture::waitForRendering() {
+bool CAMetalDrawableTexture::waitForRendering(uint64_t timeout) {
 	// Every submission that uses the texture signals the next value of its timeline
 	// semaphore, so the current value marks the end of all work submitted so far.
 	VkSemaphore semaphore;
@@ -1003,7 +1003,7 @@ bool CAMetalDrawableTexture::waitForRendering() {
 	info.pSemaphores = &semaphore;
 	info.pValues = &value;
 
-	return DynamicVK::vkWaitSemaphores(_device->device(), &info, UINT64_MAX) == VK_SUCCESS;
+	return DynamicVK::vkWaitSemaphores(_device->device(), &info, timeout) == VK_SUCCESS;
 };
 
 //
