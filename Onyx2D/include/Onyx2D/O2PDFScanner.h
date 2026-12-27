@@ -56,6 +56,8 @@ BOOL O2PDFParseIndirectObject(NSData *data, O2PDFInteger position,
     void *_info;
     O2PDFInteger _currentStream;
     O2PDFInteger _position;
+    NSData *_streamData;
+    NSRange _imageRange;
 }
 
 - initWithContentStream: (O2PDFContentStream *) stream
@@ -74,7 +76,8 @@ BOOL O2PDFScannerPopArray(O2PDFScanner *scanner, O2PDFArray **value);
 BOOL O2PDFScannerPopDictionary(O2PDFScanner *scanner, O2PDFDictionary **value);
 BOOL O2PDFScannerPopStream(O2PDFScanner *scanner, O2PDFStream **value);
 
-NSData *O2PDFScannerCreateDataWithLength(O2PDFScanner *scanner, size_t length);
+// For the ID callback: the bytes between ID and EI; empty when no EI ends them.
+NSData *O2PDFScannerInlineImageData(O2PDFScanner *scanner);
 
 - (BOOL) scan;
 

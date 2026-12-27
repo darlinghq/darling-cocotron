@@ -21,6 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2PDFArray.h>
 #import <Onyx2D/O2PDFCharWidths.h>
 #import <Onyx2D/O2PDFContentStream.h>
+#import <Onyx2D/O2PDFDocument.h>
 #import <Onyx2D/O2PDFDictionary.h>
 #import <Onyx2D/O2PDFFont.h>
 #import <Onyx2D/O2PDFFunction_Type2.h>
@@ -928,81 +929,90 @@ void O2PDF_render_i(O2PDFScanner *scanner, void *info) {
     O2ContextSetFlatness(context, flatness);
 }
 
+// The full name for an abbreviation an inline image may use (PDF 32000-1 8.9.7).
+static const char *inlineImageFullName(const char *name) {
+    static const char *const names[][2] = {
+            {"BPC", "BitsPerComponent"}, {"CS", "ColorSpace"}, {"D", "Decode"}, {"DP", "DecodeParms"},
+            {"F", "Filter"}, {"H", "Height"}, {"IM", "ImageMask"}, {"I", "Interpolate"}, {"W", "Width"},
+            {"G", "DeviceGray"}, {"RGB", "DeviceRGB"}, {"CMYK", "DeviceCMYK"},
+            {"AHx", "ASCIIHexDecode"}, {"A85", "ASCII85Decode"}, {"LZW", "LZWDecode"},
+            {"Fl", "FlateDecode"}, {"RL", "RunLengthDecode"}, {"CCF", "CCITTFaxDecode"}, {"DCT", "DCTDecode"}};
+
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+        if (strcmp(name, names[i][0]) == 0)
+            return names[i][1];
+    return name;
+}
+
+// A colour space or filter value with its names spelled out. I means Indexed as a colour space
+// and Interpolate as a key, so it is not in the table above.
+static O2PDFObject *inlineImageFullValue(O2PDFObject *value) {
+    const char *name;
+    O2PDFArray *array;
+
+    if ([value checkForType: kO2PDFObjectTypeName value: &name])
+        return [O2PDFObject_Name
+                pdfObjectWithCString: strcmp(name, "I") == 0 ? "Indexed" : inlineImageFullName(name)];
+    if (![value checkForType: kO2PDFObjectTypeArray value: &array])
+        return value;
+
+    O2PDFArray *result = [O2PDFArray pdfArray];
+
+    for (NSUInteger i = 0; i < [array count]; i++) {
+        O2PDFObject *element;
+
+        if ([array getObjectAtIndex: i value: &element])
+            [result addObject: inlineImageFullValue(element)];
+    }
+    return result;
+}
+
 // Begin inline image data
 void O2PDF_render_ID(O2PDFScanner *scanner, void *info) {
-    O2PDFDictionary *dictionary = [O2PDFDictionary pdfDictionary];
+    O2Context *context = kgContextFromInfo(info);
+    O2PDFStream *stream = [O2PDFStream pdfStreamWithData: O2PDFScannerInlineImageData(scanner)];
+    O2PDFDictionary *dictionary = [stream dictionary];
+    O2PDFObject *value;
+    const char *key;
+    O2PDFBoolean imageMask = NO;
 
-    while (YES) {
-        O2PDFObject *value;
-        const char *key;
-
-        if (!O2PDFScannerPopObject(scanner, &value))
-            break;
-
+    while (O2PDFScannerPopObject(scanner, &value)) {
         if (!O2PDFScannerPopName(scanner, &key)) {
             O2PDFError(__FILE__, __LINE__, @"popName failed");
-            break;
+            return;
         }
-
-        [dictionary setObjectForKey: key value: value];
+        key = inlineImageFullName(key);
+        // Popped from the last one: it counts, as for the scanner that looks for the end of the data.
+        O2PDFObject *set;
+        if ([dictionary getObjectForKey: key value: &set] && set != nil)
+            continue;
+        // the keys of an image XObject that an inline image may have
+        if (strcmp(key, "Width") == 0 || strcmp(key, "Height") == 0 || strcmp(key, "BitsPerComponent") == 0 ||
+            strcmp(key, "ImageMask") == 0 || strcmp(key, "Interpolate") == 0 || strcmp(key, "Intent") == 0 ||
+            strcmp(key, "Decode") == 0 || strcmp(key, "DecodeParms") == 0)
+            [dictionary setObjectForKey: key value: value];
+        else if (strcmp(key, "Filter") == 0 || strcmp(key, "ColorSpace") == 0)
+            [dictionary setObjectForKey: key value: inlineImageFullValue(value)];
     }
 
-    O2PDFInteger bitsPerComponent = 0;
-    O2PDFObject *colorSpace = NULL;
-    O2PDFArray *decode = NULL;
-    O2PDFObject *decodeParms = NULL;
-    O2PDFObject *filter = NULL;
-    O2PDFInteger height = 0;
-    O2PDFBoolean imageMask = NO;
-    O2PDFObject *intent = NULL;
-    O2PDFBoolean interpolate = NO;
-    O2PDFInteger width = 0;
+    // any other name is one of the page's ColorSpace resources
+    const char *name;
+    if ([dictionary getNameForKey: "ColorSpace" value: &name] && strncmp(name, "Device", 6) != 0) {
+        O2PDFObject *resource = [[scanner contentStream] resourceForCategory: "ColorSpace" name: name];
 
-    if (![dictionary getIntegerForKey: "BPC" value: &bitsPerComponent])
-        if (![dictionary getIntegerForKey: "BitsPerComponent"
-                                    value: &bitsPerComponent]) {
-        }
+        if (resource != nil)
+            [dictionary setObjectForKey: "ColorSpace" value: resource];
+    }
+    // an image mask need not say that it has one bit
+    if ([dictionary getBooleanForKey: "ImageMask" value: &imageMask] && imageMask)
+        [dictionary setIntegerForKey: "BitsPerComponent" value: 1];
 
-    if (![dictionary getObjectForKey: "CS" value: &colorSpace])
-        if (![dictionary getObjectForKey: "ColorSpace" value: &colorSpace]) {
-        }
+    O2Image *image = [O2Image imageWithPDFObject: stream];
 
-    if (![dictionary getArrayForKey: "D" value: &decode])
-        if (![dictionary getArrayForKey: "Decode" value: &decode]) {
-        }
-
-    if (![dictionary getObjectForKey: "DP" value: &decodeParms])
-        if (![dictionary getObjectForKey: "DecodeParms" value: &decodeParms]) {
-        }
-
-    if (![dictionary getObjectForKey: "F" value: &filter])
-        if (![dictionary getObjectForKey: "Filter" value: &filter]) {
-        }
-
-    if (![dictionary getIntegerForKey: "H" value: &height])
-        if (![dictionary getIntegerForKey: "Height" value: &height]) {
-        }
-
-    if (![dictionary getBooleanForKey: "IM" value: &imageMask])
-        if (![dictionary getBooleanForKey: "ImageMask" value: &imageMask]) {
-        }
-#if 0
-   if(![dictionary getObjectForKey:"Intent" value:&intent]){
-   }
-#endif
-
-    if (![dictionary getBooleanForKey: "I" value: &interpolate])
-        if (![dictionary getBooleanForKey: "Interpolate" value: &interpolate]) {
-        }
-
-    if (![dictionary getIntegerForKey: "W" value: &width])
-        if (![dictionary getIntegerForKey: "Width" value: &width]) {
-        }
-
-    size_t bytesPerRow = (width * bitsPerComponent) / 8;
-
-    NSData *data =
-            O2PDFScannerCreateDataWithLength(scanner, height * bytesPerRow);
+    if (image != NULL) {
+        O2ContextDrawImage(context, O2RectMake(0, 0, 1, 1), image);
+        [image release];
+    }
 }
 
 // setlinejoin, Set line join style
@@ -1437,29 +1447,15 @@ void O2PDF_render_Tf(O2PDFScanner *scanner, void *info) {
         return;
     }
 
-    if ([resource objectType] == O2PDFObjectTypeCached)
-        pdfFont = (O2PDFFont *) resource;
-    else {
+    if (![resource checkForType: kO2PDFObjectTypeDictionary
+                          value: &dictionary]) {
+        O2PDFError(__FILE__, __LINE__, @"Font resource is not a dictionary");
+        return;
+    }
 
-        if (![resource checkForType: kO2PDFObjectTypeDictionary
-                              value: &dictionary]) {
-            O2PDFError(__FILE__, __LINE__,
-                       @"Font resource is not a dictionary");
-            return;
-        }
-
-        if ((pdfFont = [O2PDFFont createWithPDFDictionary: dictionary]) ==
-            nil) {
-            O2PDFError(__FILE__, __LINE__, @"Unable to create font object");
-            return;
-        }
-
-        [content replaceResource: dictionary
-                     forCategory: "Font"
-                            name: name
-                      withObject: pdfFont];
-
-        [pdfFont release];
+    if ((pdfFont = [[content document] fontForDictionary: dictionary]) == nil) {
+        O2PDFError(__FILE__, __LINE__, @"Unable to create font object");
+        return;
     }
 
     establishFontInContext(context, pdfFont, scale);

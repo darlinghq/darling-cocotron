@@ -7,8 +7,7 @@
 // CGWindowID, handed out one counter for the whole system, so that two processes never have a window of the same id
 // (another process lists a window under the id its owner knows it by). A process without AppKit, on X11 or Wayland:
 // the program makes windows, starts itself as a second process (argument "child") that makes windows too, and
-// compares what both see. A Wayland client cannot list the windows of other clients, so only the ids are compared
-// there.
+// compares what both see.
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 #include <mach-o/dyld.h>
@@ -121,17 +120,12 @@ int main(int argc, char **argv) {
                 for (int j = 0; j < 3; j++)
                     distinct = distinct && mine[i] != other[j];
             CHECK(distinct, "no id of the second process is an id of the first");
-            const char *wayland = getenv("WAYLAND_DISPLAY");
-            if (wayland == NULL || wayland[0] == '\0') {
-                BOOL listed = YES;
-                for (int i = 0; i < 3; i++) {
-                    NSDictionary *entry = listing(other[i]);
-                    listed = listed && entry != nil && [[entry objectForKey: (NSString *) kCGWindowOwnerPID] intValue] == otherPID;
-                }
-                CHECK(listed, "the first process lists the windows of the second under the ids their owner has");
-            } else {
-                printf("SKIP: a Wayland client cannot list the windows of other clients\n");
+            BOOL listed = YES;
+            for (int i = 0; i < 3; i++) {
+                NSDictionary *entry = listing(other[i]);
+                listed = listed && entry != nil && [[entry objectForKey: (NSString *) kCGWindowOwnerPID] intValue] == otherPID;
             }
+            CHECK(listed, "the first process lists the windows of the second under the ids their owner has");
             if (child != 0) {
                 kill(child, SIGKILL);
                 waitpid(child, NULL, 0);

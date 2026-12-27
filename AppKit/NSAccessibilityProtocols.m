@@ -33,6 +33,7 @@
 #import <AppKit/NSAccessibility.h>
 #import <AppKit/NSAccessibilityConstants.h>
 #import <AppKit/NSApplication.h>
+#import <AppKit/NSButton.h>
 #import <AppKit/NSButtonCell.h>
 #import <AppKit/NSCell.h>
 #import <AppKit/NSControl.h>
@@ -41,7 +42,11 @@
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSPopUpButtonCell.h>
+#import <AppKit/NSSearchFieldCell.h>
+#import <AppKit/NSSecureTextField.h>
+#import <AppKit/NSSecureTextFieldCell.h>
 #import <AppKit/NSSliderCell.h>
+#import <AppKit/NSText.h>
 #import <AppKit/NSTextFieldCell.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSWindow.h>
@@ -102,8 +107,80 @@ NSRect _NSAccessibilityStoredRect(id element, NSString *key, NSRect fallback) {
     return _NSAccessibilityStoredValue(element, key, &value) ? [value rectValue] : fallback;
 }
 
-NSArray *_NSAccessibilityLegacyAttributeNames(void) {
-    return [NSArray arrayWithObjects:
+NSString *_NSAccessibilityDefaultSubrole(id element) {
+    return [element respondsToSelector: @selector(_accessibilityDefaultSubrole)] ? [element _accessibilityDefaultSubrole] : nil;
+}
+
+// The view that an element shows itself in: its own, or the control whose cell it is
+static NSView *viewOfElement(id element) {
+    if ([element isKindOfClass: [NSView class]])
+        return element;
+    if (![element isKindOfClass: [NSCell class]])
+        return nil;
+
+    NSView *view = [element controlView];
+    return [view isKindOfClass: [NSControl class]] && [(NSControl *) view cell] == element ? view : nil;
+}
+
+// The key window has the focus, and in it the first responder, or the text field that is being edited.
+BOOL _NSAccessibilityDefaultFocused(id element) {
+    if ([element isKindOfClass: [NSWindow class]])
+        return [element isKeyWindow];
+
+    NSView *view = viewOfElement(element);
+    NSWindow *window = [view window];
+    if (![window isKeyWindow])
+        return NO;
+    return [window firstResponder] == view || ([view isKindOfClass: [NSControl class]] && [(NSControl *) view currentEditor] != nil);
+}
+
+void _NSAccessibilitySetFocused(id element, BOOL value) {
+    if (!_NSAccessibilityLegacyIsAttributeSettable(element, NSAccessibilityFocusedAttribute))
+        _NSAccessibilitySetStoredValue(element, NSAccessibilityFocusedAttribute, [NSNumber numberWithBool: value]);
+    else if (value)
+        [[viewOfElement(element) window] makeFirstResponder: viewOfElement(element)];
+}
+
+void _NSAccessibilitySetHidden(id element, BOOL value) {
+    if (element != NSApp)
+        _NSAccessibilitySetStoredValue(element, NSAccessibilityHiddenAttribute, [NSNumber numberWithBool: value]);
+    else if (value)
+        [NSApp hide: nil];
+    else
+        [NSApp unhide: nil];
+}
+
+// The attributes that only some classes have, with the methods that answer them
+static const struct {
+    NSString *const *name;
+    const char *getter;
+    BOOL isBool;
+} ownAttributes[] = {
+    {&NSAccessibilityValueDescriptionAttribute, "accessibilityValueDescription"},
+    {&NSAccessibilityPlaceholderValueAttribute, "accessibilityPlaceholderValue"},
+    {&NSAccessibilityMinValueAttribute, "accessibilityMinValue"},
+    {&NSAccessibilityMaxValueAttribute, "accessibilityMaxValue"},
+    {&NSAccessibilityDocumentAttribute, "accessibilityDocument"},
+    {&NSAccessibilityMainAttribute, "isAccessibilityMain", YES},
+    {&NSAccessibilityMinimizedAttribute, "isAccessibilityMinimized", YES},
+    {&NSAccessibilityModalAttribute, "isAccessibilityModal", YES},
+    {&NSAccessibilityCloseButtonAttribute, "accessibilityCloseButton"},
+    {&NSAccessibilityMinimizeButtonAttribute, "accessibilityMinimizeButton"},
+    {&NSAccessibilityZoomButtonAttribute, "accessibilityZoomButton"},
+    {&NSAccessibilityDefaultButtonAttribute, "accessibilityDefaultButton"},
+    {&NSAccessibilityCancelButtonAttribute, "accessibilityCancelButton"},
+    {&NSAccessibilityFrontmostAttribute, "isAccessibilityFrontmost", YES},
+    {&NSAccessibilityHiddenAttribute, "isAccessibilityHidden", YES},
+    {&NSAccessibilityWindowsAttribute, "accessibilityWindows"},
+    {&NSAccessibilityMainWindowAttribute, "accessibilityMainWindow"},
+    {&NSAccessibilityFocusedWindowAttribute, "accessibilityFocusedWindow"},
+    {&NSAccessibilityFocusedUIElementAttribute, "accessibilityApplicationFocusedUIElement"},
+    {&NSAccessibilityMenuBarAttribute, "accessibilityMenuBar"},
+    {&NSAccessibilityExtrasMenuBarAttribute, "accessibilityExtrasMenuBar"},
+};
+
+NSArray *_NSAccessibilityLegacyAttributeNames(id element) {
+    NSArray *names = [NSArray arrayWithObjects:
         NSAccessibilityRoleAttribute, NSAccessibilityRoleDescriptionAttribute,
         NSAccessibilitySubroleAttribute, NSAccessibilityParentAttribute,
         NSAccessibilityChildrenAttribute, NSAccessibilityWindowAttribute,
@@ -111,6 +188,13 @@ NSArray *_NSAccessibilityLegacyAttributeNames(void) {
         NSAccessibilityFocusedAttribute, NSAccessibilityDescriptionAttribute,
         NSAccessibilityTitleAttribute, NSAccessibilityValueAttribute,
         NSAccessibilityHelpAttribute, NSAccessibilityIdentifierAttribute, nil];
+
+    if (element != NSApp)
+        names = [names arrayByAddingObjectsFromArray: [NSArray arrayWithObjects: NSAccessibilityPositionAttribute,
+                                                                                 NSAccessibilitySizeAttribute, nil]];
+    if ([element respondsToSelector: @selector(_accessibilityOwnAttributeNames)])
+        names = [names arrayByAddingObjectsFromArray: [element _accessibilityOwnAttributeNames]];
+    return names;
 }
 
 id _NSAccessibilityLegacyAttributeValue(id element, NSString *attribute) {
@@ -142,7 +226,33 @@ id _NSAccessibilityLegacyAttributeValue(id element, NSString *attribute) {
         return [element accessibilityHelp];
     if ([attribute isEqualToString: NSAccessibilityIdentifierAttribute])
         return [element accessibilityIdentifier];
+    // In the coordinates of -accessibilityFrame, with the origin at the bottom left, as on macOS inside the process
+    if ([attribute isEqualToString: NSAccessibilityPositionAttribute])
+        return [NSValue valueWithPoint: [element accessibilityFrame].origin];
+    if ([attribute isEqualToString: NSAccessibilitySizeAttribute])
+        return [NSValue valueWithSize: [element accessibilityFrame].size];
+    if ([attribute isEqualToString: NSAccessibilityOrientationAttribute]) {
+        NSInteger orientation = [element accessibilityOrientation];
+        return orientation == NSAccessibilityOrientationVertical     ? NSAccessibilityVerticalOrientationValue
+               : orientation == NSAccessibilityOrientationHorizontal ? NSAccessibilityHorizontalOrientationValue
+                                                                     : NSAccessibilityUnknownOrientationValue;
+    }
+    for (size_t i = 0; i < sizeof(ownAttributes) / sizeof(ownAttributes[0]); i++) {
+        if (![attribute isEqualToString: *ownAttributes[i].name])
+            continue;
+        SEL getter = sel_registerName(ownAttributes[i].getter);
+        if (![element respondsToSelector: getter])
+            return nil;
+        IMP method = [element methodForSelector: getter];
+        return ownAttributes[i].isBool ? [NSNumber numberWithBool: ((BOOL (*)(id, SEL)) method)(element, getter)]
+                                       : ((id (*)(id, SEL)) method)(element, getter);
+    }
     return nil;
+}
+
+BOOL _NSAccessibilityLegacyIsAttributeSettable(id element, NSString *attribute) {
+    return [element respondsToSelector: @selector(_accessibilityCanSetAttribute:)] &&
+           [element _accessibilityCanSetAttribute: attribute];
 }
 
 SEL _NSAccessibilityModernSetterForAttribute(NSString *attribute) {
@@ -157,6 +267,46 @@ SEL _NSAccessibilityModernSetterForAttribute(NSString *attribute) {
     if ([attribute isEqualToString: NSAccessibilityExpandedAttribute])
         return @selector(setAccessibilityExpanded:);
     return NULL;
+}
+
+// Moves or sizes a window. The top left corner stays where it is when the size changes.
+static void setWindowGeometry(NSWindow *window, NSString *attribute, id value) {
+    BOOL isSize = [attribute isEqualToString: NSAccessibilitySizeAttribute];
+    NSRect frame = [window frame];
+
+    if (![value isKindOfClass: [NSValue class]] || strcmp([value objCType], isSize ? @encode(NSSize) : @encode(NSPoint)) != 0) {
+        NSAccessibilityRaiseBadArgumentException(window, attribute, value);
+        return;
+    }
+    if (isSize) {
+        NSSize size = [value sizeValue];
+        frame.origin.y += frame.size.height - size.height;
+        frame.size = size;
+    } else
+        frame.origin = [value pointValue];
+    [window setFrame: frame display: YES];
+}
+
+// The attributes that only a window or the application has.
+BOOL _NSAccessibilitySetOwnAttributeValue(id element, NSString *attribute, id value) {
+    BOOL isWindow = [element isKindOfClass: [NSWindow class]];
+
+    if ((!isWindow && element != NSApp) || ![element accessibilityIsAttributeSettable: attribute])
+        return NO;
+    if (isWindow && ([attribute isEqualToString: NSAccessibilityPositionAttribute] ||
+                     [attribute isEqualToString: NSAccessibilitySizeAttribute]))
+        setWindowGeometry(element, attribute, value);
+    else if (isWindow && [attribute isEqualToString: NSAccessibilityMainAttribute])
+        [element setAccessibilityMain: [value boolValue]];
+    else if (isWindow && [attribute isEqualToString: NSAccessibilityMinimizedAttribute])
+        [element setAccessibilityMinimized: [value boolValue]];
+    else if (!isWindow && [attribute isEqualToString: NSAccessibilityFrontmostAttribute])
+        [element setAccessibilityFrontmost: [value boolValue]];
+    else if (!isWindow && [attribute isEqualToString: NSAccessibilityHiddenAttribute])
+        [element setAccessibilityHidden: [value boolValue]];
+    else
+        return NO;
+    return YES;
 }
 
 void _NSAccessibilityLegacySetAttributeValue(id element, NSString *attribute, id value) {
@@ -359,6 +509,11 @@ ACCESSIBILITY_COMMON_METHODS
     return _NSAccessibilityStoredBool(self, NSAccessibilityEnabledAttribute, [self isEnabled]);
 }
 
+- (BOOL) _accessibilityCanSetAttribute: (NSString *) attribute {
+    return [attribute isEqualToString: NSAccessibilityFocusedAttribute] && [self isEnabled] &&
+           [viewOfElement(self) acceptsFirstResponder];
+}
+
 @end
 
 @implementation NSButtonCell (NSAccessibility)
@@ -384,8 +539,9 @@ static BOOL imageIsNamed(NSImage *image, NSString *name, NSString *highlightedNa
 - (id) _accessibilityDefaultValue {
     NSAccessibilityRole role = [self _accessibilityDefaultRole];
 
+    // The mixed state is 2 (documented for NSAccessibilityValueAttribute)
     if (role == NSAccessibilityCheckBoxRole || role == NSAccessibilityRadioButtonRole)
-        return [NSNumber numberWithInteger: [self state]];
+        return [NSNumber numberWithInteger: [self state] == NSControlStateValueMixed ? 2 : [self state]];
     return nil;
 }
 
@@ -394,7 +550,7 @@ static BOOL imageIsNamed(NSImage *image, NSString *name, NSString *highlightedNa
 @implementation NSPopUpButtonCell (NSAccessibility)
 
 - (NSAccessibilityRole) _accessibilityDefaultRole {
-    return NSAccessibilityPopUpButtonRole;
+    return [self pullsDown] ? NSAccessibilityMenuButtonRole : NSAccessibilityPopUpButtonRole;
 }
 
 - (id) _accessibilityDefaultValue {
@@ -411,6 +567,71 @@ static BOOL imageIsNamed(NSImage *image, NSString *name, NSString *highlightedNa
 
 - (id) _accessibilityDefaultValue {
     return [self stringValue];
+}
+
+- (NSString *) accessibilityPlaceholderValue {
+    return _NSAccessibilityStoredObject(self, NSAccessibilityPlaceholderValueAttribute, [self placeholderString]);
+}
+
+- (NSArray *) _accessibilityOwnAttributeNames {
+    return [NSArray arrayWithObject: NSAccessibilityPlaceholderValueAttribute];
+}
+
+- (BOOL) _accessibilityCanSetAttribute: (NSString *) attribute {
+    if ([attribute isEqualToString: NSAccessibilityValueAttribute])
+        return [self isEnabled] && [self isEditable];
+    return [super _accessibilityCanSetAttribute: attribute];
+}
+
+// Sets the text of a field that the user could edit too; no action is sent (observed on macOS 26.7.3).
+- (void) setAccessibilityValue: (id) value {
+    if (![self _accessibilityCanSetAttribute: NSAccessibilityValueAttribute]) {
+        _NSAccessibilitySetStoredValue(self, NSAccessibilityValueAttribute, value);
+        return;
+    }
+    if ([value isKindOfClass: [NSAttributedString class]])
+        value = [value string];
+    if (![value isKindOfClass: [NSString class]]) {
+        NSAccessibilityRaiseBadArgumentException(self, NSAccessibilityValueAttribute, value);
+        return;
+    }
+    _NSAccessibilityRemoveStoredValue(self, NSAccessibilityValueAttribute);
+
+    NSControl *control = (NSControl *) viewOfElement(self);
+    if (control != nil)
+        [control setStringValue: value];
+    else
+        [self setStringValue: value];
+}
+
+@end
+
+@implementation NSSecureTextFieldCell (NSAccessibility)
+
+- (NSString *) _accessibilityDefaultSubrole {
+    return NSAccessibilitySecureTextFieldSubrole;
+}
+
+// The text is never given out, also not a value that was set for accessibility. macOS 26.7.3 answers with a placeholder
+// character for each one of the text; here the length is not told either.
+- (id) accessibilityValue {
+    return @"";
+}
+
+@end
+
+@implementation NSSecureTextField (NSAccessibility)
+
+- (id) accessibilityValue {
+    return [[self cell] accessibilityValue];
+}
+
+@end
+
+@implementation NSSearchFieldCell (NSAccessibility)
+
+- (NSString *) _accessibilityDefaultSubrole {
+    return NSAccessibilitySearchFieldSubrole;
 }
 
 @end
@@ -433,6 +654,39 @@ static BOOL imageIsNamed(NSImage *image, NSString *name, NSString *highlightedNa
 - (id) accessibilityMaxValue {
     return _NSAccessibilityStoredObject(self, NSAccessibilityMaxValueAttribute,
                         [NSNumber numberWithDouble: [self maxValue]]);
+}
+
+- (NSInteger) accessibilityOrientation {
+    id value = _NSAccessibilityStoredObject(self, NSAccessibilityOrientationAttribute, nil);
+    return value ? [value integerValue]
+                 : [self isVertical] == 1 ? NSAccessibilityOrientationVertical : NSAccessibilityOrientationHorizontal;
+}
+
+- (NSArray *) _accessibilityOwnAttributeNames {
+    return [NSArray arrayWithObjects: NSAccessibilityMinValueAttribute, NSAccessibilityMaxValueAttribute,
+                                      NSAccessibilityOrientationAttribute, nil];
+}
+
+- (BOOL) _accessibilityCanSetAttribute: (NSString *) attribute {
+    if ([attribute isEqualToString: NSAccessibilityValueAttribute])
+        return [self isEnabled];
+    return [super _accessibilityCanSetAttribute: attribute];
+}
+
+// Moves the knob as the user would: the value stays in the slider's range and the action is sent (observed on macOS
+// 26.7.3).
+- (void) setAccessibilityValue: (id) value {
+    if (![self isEnabled])
+        return;
+    if (![value respondsToSelector: @selector(doubleValue)]) {
+        NSAccessibilityRaiseBadArgumentException(self, NSAccessibilityValueAttribute, value);
+        return;
+    }
+
+    NSControl *control = (NSControl *) viewOfElement(self);
+    [self setDoubleValue: MIN(MAX([value doubleValue], [self minValue]), [self maxValue])];
+    [control setNeedsDisplay: YES];
+    [control sendAction: [control action] to: [control target]];
 }
 
 @end
@@ -581,6 +835,18 @@ ACCESSIBILITY_COMMON_METHODS
 
 @end
 
+// The button that Escape presses
+static NSCell *cancelButtonCell(NSView *view) {
+    if ([view isKindOfClass: [NSButton class]] && [[(NSButton *) view keyEquivalent] isEqualToString: @"\e"])
+        return [(NSButton *) view cell];
+    for (NSView *subview in [view subviews]) {
+        NSCell *cell = cancelButtonCell(subview);
+        if (cell != nil)
+            return cell;
+    }
+    return nil;
+}
+
 @implementation NSWindow (NSAccessibility)
 
 ACCESSIBILITY_COMMON_METHODS
@@ -606,9 +872,87 @@ ACCESSIBILITY_COMMON_METHODS
     if (_NSAccessibilityStoredValue(self, NSAccessibilityChildrenAttribute, &value))
         return value;
 
-    NSView *contentView = [self contentView];
-    return NSAccessibilityUnignoredChildrenForOnlyChild(contentView);
+    NSMutableArray *children = [NSMutableArray arrayWithArray: NSAccessibilityUnignoredChildrenForOnlyChild([self contentView])];
+    static const NSWindowButton buttons[] = {NSWindowCloseButton, NSWindowZoomButton, NSWindowMiniaturizeButton};
+    for (int i = 0; i < 3; i++) {
+        NSCell *cell = [[self standardWindowButton: buttons[i]] cell];
+        if (cell != nil)
+            [children addObject: cell];
+    }
+    return children;
 }
+
+// The subrole of a window. Observed on macOS 26.7.3 with windows of every style: a window that has neither a title bar nor
+// one of the title bar's buttons is unknown, a utility panel floats, one that can become the main window is a standard
+// window, and any other is a dialog.
+- (NSString *) _accessibilityDefaultSubrole {
+    NSWindowStyleMask style = [self styleMask];
+
+    if (!(style & (NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable)))
+        return NSAccessibilityUnknownSubrole;
+    if (style & NSWindowStyleMaskUtilityWindow)
+        return NSAccessibilityFloatingWindowSubrole;
+    return [self canBecomeMainWindow] ? NSAccessibilityStandardWindowSubrole : NSAccessibilityDialogSubrole;
+}
+
+- (NSArray *) _accessibilityOwnAttributeNames {
+    return [NSArray arrayWithObjects:
+        NSAccessibilityMainAttribute, NSAccessibilityMinimizedAttribute, NSAccessibilityModalAttribute,
+        NSAccessibilityCloseButtonAttribute, NSAccessibilityZoomButtonAttribute, NSAccessibilityMinimizeButtonAttribute,
+        NSAccessibilityDefaultButtonAttribute, NSAccessibilityCancelButtonAttribute, NSAccessibilityDocumentAttribute, nil];
+}
+
+- (BOOL) _accessibilityCanSetAttribute: (NSString *) attribute {
+    if ([attribute isEqualToString: NSAccessibilityPositionAttribute])
+        return YES;
+    if ([attribute isEqualToString: NSAccessibilitySizeAttribute])
+        return ([self styleMask] & NSWindowStyleMaskResizable) != 0;
+    if ([attribute isEqualToString: NSAccessibilityMainAttribute])
+        return [self canBecomeMainWindow];
+    if ([attribute isEqualToString: NSAccessibilityMinimizedAttribute])
+        return ([self styleMask] & NSWindowStyleMaskMiniaturizable) != 0;
+    return NO;
+}
+
+- (BOOL) isAccessibilityMain {
+    return _NSAccessibilityStoredBool(self, NSAccessibilityMainAttribute, [self isMainWindow]);
+}
+
+// Another window has to become the main one for this one not to be.
+- (void) setAccessibilityMain: (BOOL) value {
+    if (value)
+        [self makeKeyAndOrderFront: nil];
+}
+
+- (BOOL) isAccessibilityMinimized {
+    return _NSAccessibilityStoredBool(self, NSAccessibilityMinimizedAttribute, [self isMiniaturized]);
+}
+
+- (void) setAccessibilityMinimized: (BOOL) value {
+    if (value)
+        [self miniaturize: nil];
+    else
+        [self deminiaturize: nil];
+}
+
+- (BOOL) isAccessibilityModal {
+    return _NSAccessibilityStoredBool(self, NSAccessibilityModalAttribute, [NSApp modalWindow] == self);
+}
+
+- (void) setAccessibilityModal: (BOOL) value {
+    _NSAccessibilitySetStoredValue(self, NSAccessibilityModalAttribute, [NSNumber numberWithBool: value]);
+}
+
+ACCESSIBILITY_OBJECT(id, accessibilityCloseButton, setAccessibilityCloseButton:, NSAccessibilityCloseButtonAttribute,
+                     [[self standardWindowButton: NSWindowCloseButton] cell])
+ACCESSIBILITY_OBJECT(id, accessibilityMinimizeButton, setAccessibilityMinimizeButton:,
+                     NSAccessibilityMinimizeButtonAttribute, [[self standardWindowButton: NSWindowMiniaturizeButton] cell])
+ACCESSIBILITY_OBJECT(id, accessibilityZoomButton, setAccessibilityZoomButton:, NSAccessibilityZoomButtonAttribute,
+                     [[self standardWindowButton: NSWindowZoomButton] cell])
+ACCESSIBILITY_OBJECT(id, accessibilityDefaultButton, setAccessibilityDefaultButton:, NSAccessibilityDefaultButtonAttribute,
+                     [self defaultButtonCell])
+ACCESSIBILITY_OBJECT(id, accessibilityCancelButton, setAccessibilityCancelButton:, NSAccessibilityCancelButtonAttribute,
+                     cancelButtonCell([self contentView]))
 
 - (id) accessibilityParent {
     return _NSAccessibilityStoredObject(self, NSAccessibilityParentAttribute, NSApp);
@@ -670,13 +1014,73 @@ ACCESSIBILITY_COMMON_METHODS
     if (_NSAccessibilityStoredValue(self, NSAccessibilityChildrenAttribute, &value))
         return value;
 
-    NSMutableArray *visible = [NSMutableArray array];
-    for (NSWindow *window in [self windows]) {
-        if ([window isVisible])
-            [visible addObject: window];
-    }
-    return NSAccessibilityUnignoredChildren(visible);
+    NSArray *windows = [self accessibilityWindows];
+    id menuBar = [self accessibilityMenuBar];
+    return menuBar != nil ? [windows arrayByAddingObject: menuBar] : windows;
 }
+
+// The windows on the screen and the miniaturized ones
+- (NSArray *) accessibilityWindows {
+    id value;
+    if (_NSAccessibilityStoredValue(self, NSAccessibilityWindowsAttribute, &value))
+        return value;
+
+    NSMutableArray *windows = [NSMutableArray array];
+    for (NSWindow *window in [self windows]) {
+        if ([window isVisible] || [window isMiniaturized])
+            [windows addObject: window];
+    }
+    return NSAccessibilityUnignoredChildren(windows);
+}
+
+- (void) setAccessibilityWindows: (NSArray *) value {
+    _NSAccessibilitySetStoredValue(self, NSAccessibilityWindowsAttribute, value);
+}
+
+- (NSArray *) _accessibilityOwnAttributeNames {
+    return [NSArray arrayWithObjects:
+        NSAccessibilityMenuBarAttribute, NSAccessibilityExtrasMenuBarAttribute, NSAccessibilityWindowsAttribute,
+        NSAccessibilityFrontmostAttribute, NSAccessibilityHiddenAttribute, NSAccessibilityMainWindowAttribute,
+        NSAccessibilityFocusedWindowAttribute, NSAccessibilityFocusedUIElementAttribute, nil];
+}
+
+- (BOOL) _accessibilityCanSetAttribute: (NSString *) attribute {
+    return [attribute isEqualToString: NSAccessibilityFrontmostAttribute] ||
+           [attribute isEqualToString: NSAccessibilityHiddenAttribute];
+}
+
+- (BOOL) isAccessibilityFrontmost {
+    return _NSAccessibilityStoredBool(self, NSAccessibilityFrontmostAttribute, [self isActive]);
+}
+
+- (void) setAccessibilityFrontmost: (BOOL) value {
+    if (value)
+        [self activateIgnoringOtherApps: YES];
+}
+
+// The element with the keyboard focus. A text field that is being edited has it, not the editor it shares with others.
+- (id) accessibilityApplicationFocusedUIElement {
+    id value;
+    if (_NSAccessibilityStoredValue(self, NSAccessibilityFocusedUIElementAttribute, &value))
+        return value;
+
+    id element = [self accessibilityFocusedUIElement];
+    if ([element isKindOfClass: [NSText class]] && [element isFieldEditor] && [[element delegate] isKindOfClass: [NSControl class]])
+        element = [element delegate];
+    if ([element isKindOfClass: [NSControl class]] && ![element isAccessibilityElement] && [element cell] != nil)
+        element = [element cell];
+    return NSAccessibilityUnignoredAncestor(element);
+}
+
+- (void) setAccessibilityApplicationFocusedUIElement: (id) value {
+    _NSAccessibilitySetStoredValue(self, NSAccessibilityFocusedUIElementAttribute, value);
+}
+
+ACCESSIBILITY_OBJECT(id, accessibilityMainWindow, setAccessibilityMainWindow:, NSAccessibilityMainWindowAttribute, [self mainWindow])
+ACCESSIBILITY_OBJECT(id, accessibilityFocusedWindow, setAccessibilityFocusedWindow:, NSAccessibilityFocusedWindowAttribute,
+                     [self keyWindow])
+ACCESSIBILITY_OBJECT(id, accessibilityMenuBar, setAccessibilityMenuBar:, NSAccessibilityMenuBarAttribute, [self mainMenu])
+ACCESSIBILITY_STORED_OBJECT(id, accessibilityExtrasMenuBar, setAccessibilityExtrasMenuBar:, NSAccessibilityExtrasMenuBarAttribute)
 
 - (id) accessibilityParent {
     return _NSAccessibilityStoredObject(self, NSAccessibilityParentAttribute, nil);

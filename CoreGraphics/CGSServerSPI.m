@@ -20,6 +20,8 @@
 #import <CoreGraphics/CGWindowPrivate.h>
 #include <math.h>
 #include <pthread.h>
+#include <stdlib.h>
+#include <string.h>
 #import <CoreGraphics/CoreGraphicsPrivate.h>
 
 static pthread_mutex_t mainConnectionLock = PTHREAD_MUTEX_INITIALIZER;
@@ -153,13 +155,80 @@ CGError CGSCopyConnectionProperty(CGSConnectionID cid, CGSConnectionID ownerCid,
 
 #pragma mark - Connection notifications
 
-// The display servers Darling draws through tell nothing of the occlusion or modification of
-// windows, so registered procs are accepted and never called, and enabling these notifications
-// succeeds without effect.
+typedef struct {
+    CGSConnectionID cid;
+    CGSNotifyConnectionProcPtr proc;
+    uint32_t type;
+    void *arg;
+} ConnectionNotifyProc;
+
+static pthread_mutex_t connectionNotifyProcsLock = PTHREAD_MUTEX_INITIALIZER;
+static ConnectionNotifyProc *connectionNotifyProcs;
+static int connectionNotifyProcCount;
+
+// A proc is accepted for every type, and called for the ones CGSRequestNotificationsForWindows() has.
 CGError CGSRegisterConnectionNotifyProc(CGSConnectionID cid, CGSNotifyConnectionProcPtr proc, uint32_t type, void *arg)
 {
-    return kCGErrorSuccess;
+    pthread_mutex_lock(&connectionNotifyProcsLock);
+    ConnectionNotifyProc *procs = realloc(connectionNotifyProcs, (connectionNotifyProcCount + 1) * sizeof(*procs));
+    if (procs != NULL) {
+        connectionNotifyProcs = procs;
+        procs[connectionNotifyProcCount++] = (ConnectionNotifyProc) { cid, proc, type, arg };
+    }
+    pthread_mutex_unlock(&connectionNotifyProcsLock);
+    return procs != NULL ? kCGErrorSuccess : kCGErrorCannotComplete;
 }
+
+CGError CGSRemoveConnectionNotifyProc(CGSConnectionID cid, CGSNotifyConnectionProcPtr proc, uint32_t type, void *arg)
+{
+    CGError result = kCGErrorIllegalArgument;
+
+    pthread_mutex_lock(&connectionNotifyProcsLock);
+    for (int i = 0; i < connectionNotifyProcCount; i++) {
+        ConnectionNotifyProc *entry = &connectionNotifyProcs[i];
+        if (entry->cid != cid || entry->proc != proc || entry->type != type || entry->arg != arg)
+            continue;
+        connectionNotifyProcCount--;
+        memmove(entry, entry + 1, (connectionNotifyProcCount - i) * sizeof(*entry));
+        result = kCGErrorSuccess;
+        break;
+    }
+    pthread_mutex_unlock(&connectionNotifyProcsLock);
+    return result;
+}
+
+CGError CGSRequestNotificationsForWindows(CGSConnectionID cid, const CGSWindowID *windowList, int windowCount)
+{
+    CGSConnection *connection = _CGSConnectionForID(cid);
+
+    if (connection == nil)
+        return kCGErrorInvalidConnection;
+    if (windowCount < 0 || (windowCount > 0 && windowList == NULL))
+        return kCGErrorIllegalArgument;
+    return [connection watchWindows: windowList count: windowCount];
+}
+
+__attribute__((visibility("hidden")))
+void _CGSPostWindowNotification(CGSConnectionID cid, uint32_t type, CGSWindowID window)
+{
+    // Called outside the lock: a proc may register or remove procs.
+    pthread_mutex_lock(&connectionNotifyProcsLock);
+    int count = 0;
+    ConnectionNotifyProc *procs = malloc(connectionNotifyProcCount * sizeof(*procs) + 1);
+    for (int i = 0; procs != NULL && i < connectionNotifyProcCount; i++)
+        if (connectionNotifyProcs[i].cid == cid && connectionNotifyProcs[i].type == type)
+            procs[count++] = connectionNotifyProcs[i];
+    pthread_mutex_unlock(&connectionNotifyProcsLock);
+
+    for (int i = 0; i < count; i++) {
+        uint32_t data = window;
+        procs[i].proc(type, &data, sizeof(data), procs[i].arg, cid);
+    }
+    free(procs);
+}
+
+// The display servers Darling draws through tell nothing of the occlusion or modification of
+// windows, so enabling these notifications succeeds without effect.
 
 // Inference (no evidence of the value for a visible process; macOS gave false to a process with
 // no visible window): the process counts as visible, since occlusion is not tracked.

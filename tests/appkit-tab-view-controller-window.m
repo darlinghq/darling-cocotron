@@ -1,8 +1,7 @@
 // Copyright (C) 2026 Lubos Dolezel
 //
 // The segmented control styles of an NSTabViewController leave the window's toolbar alone, whether it has one or not.
-// Not checked, because Darling does not do it yet: on macOS 26.7.3 the toolbar style gives the window the controller's
-// toolbar and replaces one it had.
+// The toolbar style has its own test, appkit-tab-view-controller-toolbar.m.
 // Needs a window server (run under a compositor), unlike appkit-tab-view-controller.
 #import <AppKit/AppKit.h>
 #import <AppKit/NSTabViewController.h>

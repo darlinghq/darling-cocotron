@@ -2,8 +2,9 @@
 //
 // A window that is not opaque (a pop-up menu, for one) whose content is layer-backed shows that content, and what
 // is below the window where it draws nothing. A green window lies below a transparent one that has a red
-// layer-backed view in its middle. Run by appkit-layer-backed-translucent-window-x11.sh, or by hand:
-//   appkit-layer-backed-translucent-window <seconds>
+// layer-backed view in its middle. With "content" it is the content view that is layer-backed: the layers cover the
+// whole window and draw only the red middle. That one needs a compositing manager. Run by appkit-layer-backed-translucent-window-x11.sh, or by hand:
+//   appkit-layer-backed-translucent-window [content] <seconds>
 // It prints "READY <x> <y>", the screen position (from the top left) of the transparent 200x200 window.
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
@@ -14,6 +15,15 @@
 - (void) drawRect: (NSRect) rect {
     [[NSColor colorWithDeviceRed: 1 green: 0 blue: 0 alpha: 1] setFill];
     NSRectFill(self.bounds);
+}
+@end
+
+@interface PartlyRedView : NSView
+@end
+@implementation PartlyRedView
+- (void) drawRect: (NSRect) rect {
+    [[NSColor colorWithDeviceRed: 1 green: 0 blue: 0 alpha: 1] setFill];
+    NSRectFill(NSInsetRect(self.bounds, 50, 50));
 }
 @end
 
@@ -28,7 +38,8 @@ static NSWindow *borderlessWindow(NSRect frame) {
 
 int main(int argc, char **argv) {
     @autoreleasepool {
-        int seconds = argc > 1 ? atoi(argv[1]) : 10;
+        BOOL content = argc > 1 && strcmp(argv[1], "content") == 0;
+        int seconds = argc > 1 + content ? atoi(argv[1 + content]) : 10;
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy: NSApplicationActivationPolicyRegular];
 
@@ -42,9 +53,14 @@ int main(int argc, char **argv) {
             window.level = NSPopUpMenuWindowLevel;
             window.opaque = NO;
             window.backgroundColor = [NSColor clearColor];
-            RedView *red = [[RedView alloc] initWithFrame: NSMakeRect(50, 50, 100, 100)];
-            red.wantsLayer = YES;
-            [window.contentView addSubview: red];
+            if (content) {
+                window.contentView = [[PartlyRedView alloc] initWithFrame: NSMakeRect(0, 0, 200, 200)];
+                window.contentView.wantsLayer = YES;
+            } else {
+                RedView *red = [[RedView alloc] initWithFrame: NSMakeRect(50, 50, 100, 100)];
+                red.wantsLayer = YES;
+                [window.contentView addSubview: red];
+            }
             [window orderFront: nil];
             printf("READY %d %d\n", (int) NSMinX(window.frame),
                    (int) (NSMaxY(NSScreen.screens[0].frame) - NSMaxY(window.frame)));

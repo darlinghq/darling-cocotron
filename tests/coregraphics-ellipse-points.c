@@ -33,6 +33,7 @@ static void expect(const char *name, CGPathRef path, const CGAffineTransform *m)
         30, 14, 30, 17.3137084988, 25.522847498, 20, 20, 20, 14.477152502, 20, 10, 17.3137084988, 10, 14,
         10, 10.6862915012, 14.477152502, 8, 20, 8, 25.522847498, 8, 30, 10.6862915012, 30, 14,
     };
+    const double tolerance = sizeof(CGFloat) == sizeof(float) ? 1e-5 : 1e-8;
     static const CGPathElementType types[6] = { kCGPathElementMoveToPoint, kCGPathElementAddCurveToPoint, kCGPathElementAddCurveToPoint,
         kCGPathElementAddCurveToPoint, kCGPathElementAddCurveToPoint, kCGPathElementCloseSubpath };
     Points got = { 0 };
@@ -44,7 +45,7 @@ static void expect(const char *name, CGPathRef path, const CGAffineTransform *m)
         CGPoint p = CGPointMake(want[i], want[i + 1]);
         if (m)
             p = CGPointApplyAffineTransform(p, *m);
-        ok = fabs(got.c[i] - p.x) < 1e-8 && fabs(got.c[i + 1] - p.y) < 1e-8;
+        ok = fabs(got.c[i] - p.x) < tolerance && fabs(got.c[i + 1] - p.y) < tolerance;
     }
     printf("%s %s: %d elements, starts at (%g, %g), first control point (%.10g, %.10g)\n", ok ? "ok  " : "FAIL", name, got.elements,
            got.c[0], got.c[1], got.c[2], got.c[3]);

@@ -82,8 +82,8 @@ typedef NS_ENUM(NSInteger, NSImageLayoutDirection) {
 - (nullable instancetype) initWithCoder:(NSCoder *) coder;
 
 @property(nonatomic) NSSize size;
-@property(nonatomic) int pixelsWide;
-@property(nonatomic) int pixelsHigh;
+@property(nonatomic) NSInteger pixelsWide;
+@property(nonatomic) NSInteger pixelsHigh;
 @property(nonatomic, getter=isOpaque) BOOL opaque;
 - (BOOL) hasAlpha;
 @property(null_unspecified, nonatomic, copy) NSString *colorSpaceName;

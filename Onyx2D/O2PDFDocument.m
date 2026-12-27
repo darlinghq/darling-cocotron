@@ -22,6 +22,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Onyx2D/O2PDFArray.h>
 #import <Onyx2D/O2PDFDictionary.h>
+#import <Onyx2D/O2PDFFont.h>
 #import <Onyx2D/O2PDFPage.h>
 #import <Onyx2D/O2PDFScanner.h>
 #import <Onyx2D/O2PDFString.h>
@@ -61,7 +62,24 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [_version release];
     [_xref release];
     [_security release];
+    if (_fonts != NULL)
+        NSFreeMapTable(_fonts);
     [super dealloc];
+}
+
+- (O2PDFFont *) fontForDictionary: (O2PDFDictionary *) dictionary {
+    if (_fonts == NULL)
+        _fonts = NSCreateMapTable(NSObjectMapKeyCallBacks,
+                                  NSObjectMapValueCallBacks, 0);
+
+    O2PDFFont *font = NSMapGet(_fonts, dictionary);
+
+    if (font == nil &&
+        (font = [O2PDFFont createWithPDFDictionary: dictionary]) != nil) {
+        NSMapInsert(_fonts, dictionary, font);
+        [font release];
+    }
+    return font;
 }
 
 - (O2PDFString *) version {

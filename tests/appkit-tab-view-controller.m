@@ -2,8 +2,8 @@
 //
 // NSTabViewController keeps tab view items, one child view controller per item, and the selection. The defaults and the
 // behaviours the public documentation does not state were observed on macOS 26.1 (black-box probes tabsvc-10 to -18,
-// run headless); these checks pass on 26.7.3 too. Checks of features that AppKit/NSTabViewController.m does not have yet sit
-// in #if 0 blocks named after the task that restores them (C4 toolbar); the rest runs and passes:
+// run headless); these checks pass on 26.7.3 too. The toolbar style has its own
+// test, appkit-tab-view-controller-toolbar.m:
 //  - a fresh controller: style SegmentedControlOnTop, transition options AllowUserInteraction, title propagation on,
 //    no selection (-1); its view is a container, not the tab view, that holds a tab view without tabs and a segmented
 //    control (styles on top and on bottom only)
@@ -15,8 +15,7 @@
 //  - removeTabViewItem: removes the item and its child controller (the previous item is selected when the selected one
 //    goes; one that is not an item raises NSInternalInconsistencyException); tabViewItemForViewController: finds an item
 //  - a child controller added with addChildViewController: gets a tab view item labelled with its title, after the others
-//  - the segmented control follows the items and the selection and its action selects; the toolbar delegate methods
-//    describe one item per tab view item; the toolbar style gives a window without a toolbar one
+//  - the segmented control follows the items and the selection and its action selects
 //  - setTabView: raises NSInternalInconsistencyException once the view is loaded or the controller has a tab view, and
 //    moves no items otherwise; transition options are stored as given
 //  - the controller's title follows the selected child's title (also when that title changes later) until propagation
@@ -487,39 +486,6 @@ static void test_tab_style(void) {
     CHECK([late segmentCount] == 2 && [late selectedSegment] == 0);
 }
 
-#if 0 /* C4: toolbar style (tabsvc-17 is not available yet); restore with C4 */
-static void test_toolbar(void) {
-    NSTabViewController *t = [[NSTabViewController alloc] init];
-    [t setTabStyle: NSTabViewControllerTabStyleToolbar];
-    NSTabViewItem *ia = makeItem(makeChild(@"Alpha")), *ib = makeItem(makeChild(@"Beta"));
-    [ia setIdentifier: @"alpha"];
-    [ib setIdentifier: @"beta"];
-    [t addTabViewItem: ia];
-    [t addTabViewItem: ib];
-    NSToolbar *tb = [[NSToolbar alloc] initWithIdentifier: @"tabs"];
-    NSArray *allowed = [t toolbarAllowedItemIdentifiers: tb];
-    NSArray *selectable = [t toolbarSelectableItemIdentifiers: tb];
-    NSArray *defaults = [t toolbarDefaultItemIdentifiers: tb];
-    CHECK([selectable count] == 2 && [selectable containsObject: @"alpha"] && [selectable containsObject: @"beta"]);
-    CHECK([allowed isEqual: selectable] && [defaults isEqual: selectable]);
-    NSToolbarItem *item = [t toolbar: tb itemForItemIdentifier: @"beta" willBeInsertedIntoToolbar: YES];
-    CHECK(item != nil && [[item itemIdentifier] isEqual: @"beta"] && [[item label] isEqual: @"Beta"] && [item target] == t);
-    CHECK([item action] != NULL);
-    [[item target] performSelector: [item action] withObject: item];
-    CHECK([t selectedTabViewItemIndex] == 1 && [[t tabView] selectedTabViewItem] == ib);
-    CHECK([t toolbar: tb itemForItemIdentifier: @"missing" willBeInsertedIntoToolbar: YES] == nil);
-
-    // Items without an identifier get distinct ones the toolbar can use.
-    NSTabViewController *u = [[NSTabViewController alloc] init];
-    NSTabViewItem *ua = makeItem(makeChild(@"One")), *ub = makeItem(makeChild(@"Two"));
-    [u addTabViewItem: ua];
-    [u addTabViewItem: ub];
-    NSArray *ids = [u toolbarSelectableItemIdentifiers: tb];
-    CHECK([ids count] == 2 && ![[ids objectAtIndex: 0] isEqual: [ids objectAtIndex: 1]]);
-    CHECK([[u toolbar: tb itemForItemIdentifier: [ids objectAtIndex: 1] willBeInsertedIntoToolbar: YES] label] != nil);
-}
-#endif
-
 static void test_title_propagation(void) {
     NSTabViewController *c = [[NSTabViewController alloc] init];
     CHECK([c title] == nil);
@@ -786,9 +752,6 @@ int main(void) {
         test_set_items_empty();
         test_untitled_label();
         test_removed_item_label();
-#if 0 /* C4: test_toolbar */
-        test_toolbar();
-#endif
         test_tab_view_replacement();
         test_transition_options();
         test_own_view();

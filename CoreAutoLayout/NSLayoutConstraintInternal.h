@@ -17,6 +17,7 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#import <AppKit/NSLayoutAnchor.h>
 #import <AppKit/NSLayoutConstraint.h>
 
 // Used by NSView to link a constraint with the view that stores it. Not
@@ -34,6 +35,20 @@
                       constant: (CGFloat) constant
                     solverItem: (id) solverItem
                solverAttribute: (NSLayoutAttribute) solverAttribute;
+// A constraint between two anchors of which one or both are distances.
+// QUIRK: the constraint answers nil and NSLayoutAttributeNotAnAttribute as the item and attribute of a distance, and the
+// distance as its anchor. Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2).
+// Test: tests/appkit-layout-anchor-distances.m
+- (instancetype) _initWithAnchor: (NSLayoutAnchor *) anchor
+                       relatedBy: (NSLayoutRelation) relation
+                        toAnchor: (NSLayoutAnchor *) secondAnchor
+                      multiplier: (CGFloat) multiplier
+                        constant: (CGFloat) constant;
+// The distance on that side of the constraint, nil for one with an item (or a constant).
+- (NSLayoutAnchor *) _firstDistance;
+- (NSLayoutAnchor *) _secondDistance;
+// The public items, with both items of a distance in place of its missing one: returns how many, 2 to 4. They may be nil.
+- (NSUInteger) _getItems: (id *) items;
 // The first item and attribute the layout engine solves and activation finds the owner from.
 - (id) _solverItem;
 - (NSLayoutAttribute) _solverAttribute;
@@ -51,6 +66,12 @@
 // equally good layouts without moving one of weight 1. Not archived.
 - (double) _tierWeight;
 - (void) _setTierWeight: (double) weight;
+@end
+
+@interface NSLayoutAnchor (NSLayoutAnchorInternal)
+// The two anchors a distance (-anchorWithOffsetToAnchor:) is between; nil for an anchor of one item.
+- (NSLayoutAnchor *) _distanceStart;
+- (NSLayoutAnchor *) _distanceEnd;
 @end
 
 // Implemented by owners (NSView) that want to hear when an installed constraint's constant or

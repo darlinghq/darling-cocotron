@@ -4,8 +4,9 @@
 # Runs tests/appkit-layer-backed-translucent-window.m on the X11 display $DISPLAY and checks the screen: the red
 # layer-backed view of the transparent window shows, and around it the green window below. Meant for a display
 # without a compositing manager (Xvfb with xfwm4 --compositor=off), where the transparent window takes the outline
-# of what it shows; with a compositor the check passes too. Needs ImageMagick (import, convert).
-#   appkit-layer-backed-translucent-window-x11.sh <command that runs "appkit-layer-backed-translucent-window <seconds>">
+# of what it shows; with a compositor the check passes too. With "content" (see the program)
+# it needs a compositor: without one the window is as large as the layers' own window. Needs ImageMagick (import, convert).
+#   appkit-layer-backed-translucent-window-x11.sh <command that runs "appkit-layer-backed-translucent-window [content] <seconds>">
 set -u
 [ -n "${DISPLAY:-}" ] || { echo "SKIP no DISPLAY"; exit 0; }
 work=$(mktemp -d)

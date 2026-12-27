@@ -399,10 +399,18 @@ static BOOL isDuplicateStandardItemIdentifier(NSString *identifier) {
 {
     NSToolbarItem *item = [self _itemForItemIdentifier: identifier
                              willBeInsertedIntoToolbar: YES];
+    // the delegate knows no such item
+    if (item == nil)
+        return;
     [self _insertItem: item atIndex: index];
 
     if ([self autosavesConfiguration])
         [self saveConfiguration];
+}
+
+// The delegate is asked for a new item the next time.
+- (void) _forgetItemWithIdentifier: (NSString *) identifier {
+    [_identifiedItems removeObjectForKey: identifier];
 }
 
 - (void) removeItemAtIndex: (NSInteger) index {
