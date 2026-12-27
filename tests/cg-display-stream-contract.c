@@ -119,7 +119,8 @@ int main(void)
     }
 
     /* kCGDisplayStreamMinimumFrameTime limits how often frames are delivered, and the display
-     * times of delivered frames increase. */
+     * times of delivered frames increase. A screen that does not change delivers the idle status
+     * in place of a frame. */
     {
         __block int throttled = 0;
         __block uint64_t previous = 0;
@@ -134,7 +135,7 @@ int main(void)
             'BGRA', properties, tq, ^(CGDisplayStreamFrameStatus status, uint64_t time,
                                      IOSurfaceRef surface, CGDisplayStreamUpdateRef update) {
                 (void) surface; (void) update;
-                if (status != kCGDisplayStreamFrameStatusFrameComplete)
+                if (status != kCGDisplayStreamFrameStatusFrameComplete && status != kCGDisplayStreamFrameStatusFrameIdle)
                     return;
                 if (time <= previous)
                     decreasing = 1;

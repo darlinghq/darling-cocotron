@@ -74,6 +74,10 @@
 // one, which is the default. The window's id is the number CGWindow gives the UI layer's platform window.
 -(CGSWindow*) newToplevelWindowWithAttributes:(const CGSToplevelAttributes*)attributes;
 -(BOOL) supportsTranslucentToplevels;
+// A new opaque image of the screen under `rect` (global space, points), in the display's pixels, with the pointer's
+// picture when asked; the caller releases it. NULL when the window system does not let a client read the screen,
+// which is the default.
+-(CGImageRef) newImageOfScreenRect:(CGRect)rect showsCursor:(BOOL)showsCursor;
 // The ids of the shown toplevel windows, front to back (see _CGSOrderedToplevelWindowIDs()). The default knows of none.
 -(NSArray<NSNumber*>*) orderedToplevelWindowIDs;
 

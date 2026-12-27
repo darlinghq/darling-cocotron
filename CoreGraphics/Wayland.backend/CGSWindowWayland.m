@@ -2785,6 +2785,14 @@ static const CGFloat kTitleStripHeight = 22;
     return kCGSErrorSuccess;
 }
 
+// Asks the compositor to activate the toplevel (xdg-activation-v1), which it may refuse.
+- (CGError) requestToplevelKeyboardFocus {
+    if (!_ui)
+        return kCGErrorNotImplemented;
+    [_waylandConnection requestActivationOfWindow: self];
+    return kCGSErrorSuccess;
+}
+
 // The only client-side way to bring a minimized toplevel back is to ask for its activation (xdg-activation-v1); the
 // compositor decides, and may only mark the window as wanting attention. The window counts as shown again from the
 // request on. If no request could be made (one is waiting for its token) the state stays, and asking again later works. A

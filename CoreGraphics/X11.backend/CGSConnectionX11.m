@@ -17,6 +17,7 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 #import "CGSConnectionX11.h"
+#import "CGSX11ScreenImage.h"
 #import "CGSWindowX11.h"
 #import "X11DockSupport.h"
 #import "CGSX11Keyboard.h"
@@ -389,6 +390,7 @@ static void beforeWaitingCallback(CFRunLoopObserverRef observer, CFRunLoopActivi
 
 -(void) dealloc
 {
+	CGSX11ScreenReaderDestroy(_screenReader);
 	pthread_mutex_lock(&g_processConnectionLock);
 	if (g_processConnection == self)
 		g_processConnection = nil;
@@ -773,7 +775,6 @@ static void queryWindowList(void* context)
 
 	Atom wmState = XInternAtom(_display, "WM_STATE", True);
 	Atom netWmPid = XInternAtom(_display, "_NET_WM_PID", True);
-	X11Frame primary = [self _primaryRoot];
 	pid_t self_pid = getpid();
 
 	// XQueryTree lists the children bottom to top; the list is front to back.
@@ -794,8 +795,9 @@ static void queryWindowList(void* context)
 			!XTranslateCoordinates(_display, client, root, 0, 0, &x, &y, &ignored))
 			continue;
 
-		X11Point origin = X11CGPointFromRoot(primary, (X11Point){x, y});
-		CGRect bounds = CGRectMake(origin.x, origin.y, attributes.width, attributes.height);
+		// The window list's bounds are in points, like the rest of CoreGraphics' global space.
+		CGPoint origin = [self _cgPointFromRoot: CGPointMake(x, y)];
+		CGRect bounds = CGRectMake(origin.x, origin.y, attributes.width / _primaryScale, attributes.height / _primaryScale);
 		CFDictionaryRef boundsDictionary = CGRectCreateDictionaryRepresentation(bounds);
 		BOOL own = owner == self_pid;
 
@@ -2348,6 +2350,25 @@ static void crtcBoundingBox(Display* display, XRRScreenResources* resources, RRC
 -(CGError) warpPointerToPoint:(CGPoint)point
 {
 	return [_pointer warpToPoint: point];
+}
+
+-(CGImageRef) newImageOfScreenRect:(CGRect)rect showsCursor:(BOOL)showsCursor
+{
+	@synchronized (self)
+	{
+		if (!_screenReaderTried)
+		{
+			_screenReaderTried = YES;
+			_screenReader = CGSX11ScreenReaderCreate();
+		}
+		if (_screenReader == NULL || CGRectIsNull(rect) || CGRectIsInfinite(rect))
+			return NULL;
+		int x, y;
+		[self _getRootX: &x y: &y forPoint: rect.origin];
+		CGFloat scale = _primaryScale;
+		return CGSX11ScreenReaderCopyImage(_screenReader, x, y, (int) round(rect.size.width * scale),
+			(int) round(rect.size.height * scale), showsCursor);
+	}
 }
 
 -(void) _getRootX:(int*)x y:(int*)y forPoint:(CGPoint)point
