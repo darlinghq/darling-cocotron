@@ -318,19 +318,42 @@ static void advanceShadowGeneration(uint32_t *generation) {
     }
 
     // Sublayers that are not kept stop pointing at this layer and its context
-    // before the array that may own them goes away.
+    // before the array that may own them goes away. Marks find them: a search
+    // for each would make adding many sublayers one by one cubic.
+    NSMutableArray *removed = nil;
+    for (CALayer *layer in sublayers)
+        NS_EXTRA(CALayer, layer)->_sublayerMark = YES;
     for (CALayer *layer in NS_EXTRA(CALayer, self)->_sublayers) {
-        if ([sublayers indexOfObjectIdenticalTo: layer] == NSNotFound) {
-            [layer _setSuperLayer: nil];
-            [layer _setContext: nil];
+        if (!NS_EXTRA(CALayer, layer)->_sublayerMark) {
+            if (removed == nil)
+                removed = [NSMutableArray new];
+            [removed addObject: layer];
         }
     }
+    for (CALayer *layer in sublayers)
+        NS_EXTRA(CALayer, layer)->_sublayerMark = NO;
+    for (CALayer *layer in removed) {
+        [layer _setSuperLayer: nil];
+        [layer _setContext: nil];
+    }
+    [removed release];
 
     CAReplaceObject((id *) &NS_EXTRA(CALayer, self)->_sublayers, sublayers);
-    [NS_EXTRA(CALayer, self)->_sublayers makeObjectsPerformSelector: @selector(_setSuperLayer:)
-                                withObject: self];
-    [NS_EXTRA(CALayer, self)->_sublayers makeObjectsPerformSelector: @selector(_setContext:)
-                                withObject: NS_EXTRA(CALayer, self)->_context];
+    // Setting the context goes through everything below a layer, so it is left
+    // out for a layer that stays and has it.
+    CALayerContext *context = NS_EXTRA(CALayer, self)->_context;
+    NSMutableArray *changed = nil;
+    for (CALayer *layer in sublayers) {
+        if (NS_EXTRA(CALayer, layer)->_superlayer != self || NS_EXTRA(CALayer, layer)->_context != context) {
+            [layer _setSuperLayer: self];
+            if (changed == nil)
+                changed = [NSMutableArray new];
+            [changed addObject: layer];
+        }
+    }
+    for (CALayer *layer in changed)
+        [layer _setContext: context];
+    [changed release];
     [self _markShadowChanged];
     [self setNeedsLayout];
 }
@@ -3264,6 +3287,10 @@ static void makeLayerDefaults(void) {
 }
 
 - (BOOL) _drawsOwnContent {
+    return NO;
+}
+
+- (BOOL) _roundsOwnContent {
     return NO;
 }
 

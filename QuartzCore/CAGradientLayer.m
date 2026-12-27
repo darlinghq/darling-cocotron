@@ -136,6 +136,10 @@ NSString *const kCAGradientLayerConic = @"conic";
     return YES;
 }
 
+- (BOOL) _roundsOwnContent {
+    return YES;
+}
+
 // Only the axial type is drawn: the radial and conic types draw nothing.
 - (void) drawInContext: (CGContextRef) context {
     [super drawInContext: context];

@@ -2033,6 +2033,17 @@ static void roundedRectOutline(CGRect r, CGFloat radius, BOOL continuous,
     }
 }
 
+// A triangle fan that fills the rounded rect. Out of line: inlined, it slows down the drawing of all layers.
+__attribute__((noinline)) static void roundedRectFan(CGRect r, CGFloat radius, BOOL continuous,
+                           CACornerMask corners, GLfloat fan[2 * (kRoundedRectPoints + 2)])
+{
+    fan[0] = CGRectGetMidX(r);
+    fan[1] = CGRectGetMidY(r);
+    roundedRectOutline(r, radius, continuous, corners, fan + 2);
+    fan[2 * (kRoundedRectPoints + 1)] = fan[2];
+    fan[2 * (kRoundedRectPoints + 1) + 1] = fan[3];
+}
+
 - (void) _drawBackgroundOfLayer: (CALayer *) layer
                           color: (CGColorRef) color
                    cornerRadius: (CGFloat) radius
@@ -2062,12 +2073,7 @@ static void roundedRectOutline(CGRect r, CGFloat radius, BOOL continuous,
     GLfloat fan[2 * (kRoundedRectPoints + 2)];
     CGRect rect = CGRectMake(0, 0, bounds.size.width, bounds.size.height);
 
-    fan[0] = CGRectGetMidX(rect);
-    fan[1] = CGRectGetMidY(rect);
-    roundedRectOutline(rect, radius, hasContinuousCorners(layer), corners, fan + 2);
-    fan[2 * (kRoundedRectPoints + 1)] = fan[2];
-    fan[2 * (kRoundedRectPoints + 1) + 1] = fan[3];
-
+    roundedRectFan(rect, radius, hasContinuousCorners(layer), corners, fan);
     glVertexPointer(2, GL_FLOAT, 0, fan);
     glDrawArrays(GL_TRIANGLE_FAN, 0, kRoundedRectPoints + 2);
 }
@@ -2235,6 +2241,7 @@ static void scaleColorByTextureAlpha(void) {
 
 - (void) _drawContentsOfLayer: (CALayer *) layer
                        bounds: (CGRect) bounds
+                 cornerRadius: (CGFloat) cornerRadius
                       opacity: (CGFloat) opacity
                       flipped: (BOOL) flipped
                 hasAnimations: (BOOL) hasAnimations
@@ -2412,6 +2419,19 @@ static void scaleColorByTextureAlpha(void) {
         }
     }
 
+    GLenum mode = GL_TRIANGLES;
+    if (cornerRadius > 0 && layer.maskedCorners != 0 && [layer _roundsOwnContent] && count > 0) {
+        mode = GL_TRIANGLE_FAN;
+        count = kRoundedRectPoints + 2;
+        roundedRectFan(CGRectMake(0, 0, bounds.size.width, bounds.size.height), cornerRadius,
+                       hasContinuousCorners(layer), layer.maskedCorners, vertices);
+        for (int i = 0; i < count; i++) {
+            CGFloat up = v[0] + (vertices[2 * i + 1] - y[0]) / (y[3] - y[0]) * (v[3] - v[0]);
+            textureVertices[2 * i] = s[0] + (vertices[2 * i] - x[0]) / (x[3] - x[0]) * (s[3] - s[0]);
+            textureVertices[2 * i + 1] = flipped ? up : 1 - up;
+        }
+    }
+
     glTexCoordPointer(2, GL_FLOAT, 0, textureVertices);
     glVertexPointer(2, GL_FLOAT, 0, vertices);
     // contentsMultiplyColor tints the contents (GL_MODULATE with the
@@ -2430,7 +2450,7 @@ static void scaleColorByTextureAlpha(void) {
         scaleColorByTextureAlpha();
     if (drawContents) {
         ensureModelviewLoaded(frame, matrix);
-        glDrawArrays(GL_TRIANGLES, 0, count);
+        glDrawArrays(mode, 0, count);
     }
     glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 
@@ -3406,6 +3426,7 @@ static NSArray *sublayersBackToFront(CALayer *layer, CFTimeInterval currentTime)
         if (!drewCustomContents)
             [self _drawContentsOfLayer: layer
                                 bounds: bounds
+                          cornerRadius: cornerRadius
                                opacity: opacity
                                flipped: flipped
                          hasAnimations: hasAnims
