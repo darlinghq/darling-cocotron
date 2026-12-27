@@ -92,6 +92,7 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
         [NS_EXTRA(NSViewController, self)->_childViewControllers release];
         [NS_EXTRA(NSViewController, self)->_storyboard release];
         [NS_EXTRA(NSViewController, self)->_segueTemplates release];
+        [NS_EXTRA(NSViewController, self)->_presentedViewControllers release];
         [NS_EXTRA(NSViewController, self)->_editors release];
         [NS_EXTRA(NSViewController, self)->_autounbinder release];
     }
