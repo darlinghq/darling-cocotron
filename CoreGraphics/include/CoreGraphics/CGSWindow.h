@@ -92,6 +92,9 @@ typedef enum {
 	kCGSToplevelEventFullscreenSettled,
 	// The window system's preferred scale for the window changed (see -toplevelPreferredScale120).
 	kCGSToplevelEventPreferredScaleChanged,
+	// The first frame of the window's backing since the window was shown went to the window system. Windows that the
+	// window system shows only over a window with contents (Wayland: pop-ups) can be shown from now on.
+	kCGSToplevelEventContentsShown,
 } CGSToplevelEventKind;
 
 // What kCGSToplevelEventConfigured carries.

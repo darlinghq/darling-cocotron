@@ -11,7 +11,7 @@
 // black-box probes (mac-probes val1.m, val2.m, val3.m of batch11b): the validate<Key>:error: method of the
 // object is invoked first and always (also for nil), may replace the value, and the model checks then see
 // that value; a failure of both is reported as several errors; the class of an attribute value is not
-// checked; the count limits behave as for min/max counts below; the texts of the errors are the macOS ones;
+// checked; the count limits behave as for min/max counts below; the texts of the errors are our own;
 // validateForDelete: fails for every relationship with a rule other than "no action" that has a destination
 // object (QUIRK, observed: the documentation names only the deny rule).
 // Prints PASS when everything holds; the exit code is the number of failed checks.
@@ -130,7 +130,7 @@ int main(void) {
         CHECK([error code] == NSValidationMissingMandatoryPropertyError);
         CHECK([[[error userInfo] objectForKey:NSValidationKeyErrorKey] isEqual:@"label"]);
         CHECK([[error userInfo] objectForKey:NSValidationObjectErrorKey] == box);
-        CHECK([[error localizedDescription] isEqualToString:@"%{PROPERTY}@ is a required value."]);
+        CHECK([[error localizedDescription] isEqualToString:@"Nothing is entered for %{PROPERTY}@."]);
         CHECK(hookCalls == 1);
         CHECK(![box validateValue:&nothing forKey:@"label" error:NULL]);
         CHECK(hookCalls == 2);
@@ -157,7 +157,7 @@ int main(void) {
         CHECK(![box validateValue:&nothing forKey:@"label" error:&error]);
         CHECK([error code] == NSValidationMultipleErrorsError);
         CHECK([[[error userInfo] objectForKey:NSDetailedErrorsKey] count] == 2);
-        CHECK([[error localizedDescription] isEqualToString:@"Multiple validation errors occurred."]);
+        CHECK([[error localizedDescription] isEqualToString:@"There is more than one problem with the values."]);
         hookMode = 0;
 
         /* the validate method may replace the value, and the model checks see the replacement */
@@ -193,7 +193,7 @@ int main(void) {
         CHECK(![box validateValue:&value forKey:@"things" error:&error]);
         CHECK([error code] == NSValidationRelationshipExceedsMaximumCountError);
         CHECK([[error userInfo] objectForKey:NSValidationValueErrorKey] == three);
-        CHECK([[error localizedDescription] isEqualToString:@"Too many items in %{PROPERTY}@."]);
+        CHECK([[error localizedDescription] isEqualToString:@"%{PROPERTY}@ has more items than it may have."]);
         value = [NSSet setWithObject:p1];
         CHECK([box validateValue:&value forKey:@"things" error:&error]);
         /* optional and empty: the limits (minCount 1) are not enforced */
@@ -206,7 +206,7 @@ int main(void) {
         error = nil;
         CHECK(![box validateValue:&value forKey:@"needed" error:&error]);
         CHECK([error code] == NSValidationRelationshipLacksMinimumCountError);
-        CHECK([[error localizedDescription] isEqualToString:@"Too few items in %{PROPERTY}@."]);
+        CHECK([[error localizedDescription] isEqualToString:@"%{PROPERTY}@ has fewer items than it needs."]);
         value = [NSSet setWithObject:p1];
         CHECK(![box validateValue:&value forKey:@"needed" error:&error]);
         value = [NSSet setWithObjects:p1, p2, nil];
@@ -264,7 +264,7 @@ int main(void) {
         CHECK(![box validateForDelete:&error]);
         CHECK([error code] == NSValidationRelationshipDeniedDeleteError);
         CHECK([[[error userInfo] objectForKey:NSValidationKeyErrorKey] isEqual:@"things"]);
-        CHECK([[error localizedDescription] isEqualToString:@"Items cannot be deleted from %{PROPERTY}@."]);
+        CHECK([[error localizedDescription] isEqualToString:@"This cannot be deleted while %{PROPERTY}@ still has items."]);
         CHECK(![box validateForDelete:NULL]);
         [box setValue:[NSSet set] forKey:@"things"];
         CHECK([box validateForDelete:&error]);

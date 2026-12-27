@@ -56,6 +56,7 @@
 	CGRect _toplevelRoot;        // the window's frame on the root window, in points (y down)
 	CGFloat _toplevelScale;      // device pixels per point the window is sized with
 	BOOL _toplevelShown;
+	BOOL _toplevelAbove; // _NET_WM_STATE_ABOVE was asked for because of the level
 	// The latest request that placed the window (see -_placeToplevel): its sequence number, how many requests of a
 	// managed window the window manager has not answered yet, the sequence number of the first of those, and when
 	// the latest of them was made.

@@ -284,6 +284,11 @@ CAMetalDrawableTexture::CAMetalDrawableTexture(CGSize size, Indium::PixelFormat 
 	_glContext = CGLGetCurrentContext();
 	if (_glContext) {
 		CGLRetainContext(_glContext);
+	} else {
+		// a drawable of a layer in no window is never composited, and the CPU upload is the path that makes no GL objects
+		_usesCPUUpload = true;
+		build();
+		return;
 	}
 	// The probe answers null once any layer turned the path off, which can happen between wantsDMABuf() and here (the
 	// compositor fails a frame on another thread): then this drawable is made for the CPU path like every later one.
@@ -1124,7 +1129,19 @@ void CAMetalDrawableActual::runDidPresentCallback() {
 	}
 };
 
+void CAMetalDrawableActual::keepSlot() {
+	_keepsSlot = true;
+};
+
+void CAMetalDrawableActual::giveBackSlot() {
+	_keepsSlot = false;
+	release();
+};
+
 void CAMetalDrawableActual::release() {
+	if (_keepsSlot) {
+		return;
+	}
 	@autoreleasepool {
 		CAMetalLayerInternal* layer = objc_loadWeak(&_layer);
 		[layer releaseDrawable: _drawableID];

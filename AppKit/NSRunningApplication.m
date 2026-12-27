@@ -20,6 +20,7 @@
 #include <signal.h>
 #include <stdlib.h>
 #include <sys/param.h>
+#include <sys/proc.h>
 #include <unistd.h>
 
 // Implementation notes:
@@ -52,6 +53,11 @@ static BOOL processExists(pid_t pid) {
     if (self != nil)
         _processIdentifier = pid;
     return self;
+}
+
+- (void) dealloc {
+    [_bundle release];
+    [super dealloc];
 }
 
 + (NSRunningApplication *) currentApplication {
@@ -97,8 +103,16 @@ static BOOL processExists(pid_t pid) {
 
 // The bundle of the application: the innermost .app directory that the process' executable lives
 // in (Name.app/Contents/MacOS/executable). Nil for a process that does not run from an application
-// bundle or that has ended.
+// bundle, or that ended before it was asked for: a bundle that was found once is kept.
 - (NSBundle *) _applicationBundle {
+    @synchronized(self) {
+        if (_bundle == nil)
+            _bundle = [[self _findApplicationBundle] retain];
+        return _bundle;
+    }
+}
+
+- (NSBundle *) _findApplicationBundle {
     char path[PROC_PIDPATHINFO_MAXSIZE];
 
     if (proc_pidpath(_processIdentifier, path, sizeof(path)) <= 0)
@@ -301,8 +315,13 @@ static NSInteger executableArchitectureAtPath(const char *path) {
 + (void) terminateAutomaticallyTerminableApplications {
 }
 
+// A process that ended still has its identifier until its parent waits for it.
 - (BOOL) isTerminated {
-    return !processExists(_processIdentifier);
+    struct proc_bsdinfo info;
+
+    return !processExists(_processIdentifier) ||
+           (proc_pidinfo(_processIdentifier, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) == sizeof(info) &&
+            info.pbi_status == SZOMB);
 }
 
 // The application that has the input focus is the one CoreGraphics reports as the front process. A
@@ -351,13 +370,9 @@ static NSInteger executableArchitectureAtPath(const char *path) {
                          options | NSApplicationActivateIgnoringOtherApps];
 }
 
-// The applications are the processes that connected to the window system (the registry), matched by
-// the bundle identifier.
-+ (NSArray<NSRunningApplication *> *) runningApplicationsWithBundleIdentifier: (NSString *) bundleIdentifier {
+// The applications are the processes that connected to the window system (the registry), and this one.
++ (NSArray<NSRunningApplication *> *) _allApplications {
     NSMutableArray *result = [NSMutableArray array];
-
-    if (bundleIdentifier == nil)
-        return result;
 
     int count = proc_listallpids(NULL, 0);
     if (count <= 0)
@@ -369,10 +384,22 @@ static NSInteger executableArchitectureAtPath(const char *path) {
     for (int i = 0; i < count; i++) {
         NSRunningApplication *application = [self runningApplicationWithProcessIdentifier: pids[i]];
 
-        if ([[application bundleIdentifier] isEqualToString: bundleIdentifier])
+        if (application != nil)
             [result addObject: application];
     }
     free(pids);
+    return result;
+}
+
++ (NSArray<NSRunningApplication *> *) runningApplicationsWithBundleIdentifier: (NSString *) bundleIdentifier {
+    NSMutableArray *result = [NSMutableArray array];
+
+    if (bundleIdentifier == nil)
+        return result;
+
+    for (NSRunningApplication *application in [self _allApplications])
+        if ([[application bundleIdentifier] isEqualToString: bundleIdentifier])
+            [result addObject: application];
     return result;
 }
 

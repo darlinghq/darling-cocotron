@@ -129,14 +129,14 @@ static void test_box_content_view_and_custom_title(void) {
 
     NSView *afterNil = [[[NSView alloc] initWithFrame: NSZeroRect] autorelease];
     [box setContentView: afterNil];
-    CHECK(NSEqualRects([afterNil frame], [box bounds]), "post-nil frame %s != bounds %s",
-          [NSStringFromRect([afterNil frame]) UTF8String], [NSStringFromRect([box bounds]) UTF8String]);
+    CHECK(NSEqualRects([afterNil frame], NSMakeRect(8, 8, 284, 127)), "post-nil frame %s != (8, 8, 284, 127)",
+          [NSStringFromRect([afterNil frame]) UTF8String]);
 
     [afterNil setFrame: NSZeroRect];
     NSView *afterEmpty = [[[NSView alloc] initWithFrame: NSZeroRect] autorelease];
     [box setContentView: afterEmpty];
-    CHECK(NSEqualRects([afterEmpty frame], [box bounds]), "post-empty frame %s != bounds %s",
-          [NSStringFromRect([afterEmpty frame]) UTF8String], [NSStringFromRect([box bounds]) UTF8String]);
+    CHECK(NSEqualRects([afterEmpty frame], NSMakeRect(8, 8, 284, 127)), "post-empty frame %s != (8, 8, 284, 127)",
+          [NSStringFromRect([afterEmpty frame]) UTF8String]);
 
     NSBox *custom = [[[NSBox alloc] initWithFrame: NSMakeRect(0, 0, 200, 60)] autorelease];
     [custom setBoxType: NSBoxCustom];

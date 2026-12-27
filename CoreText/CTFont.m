@@ -282,10 +282,20 @@ static CTFontRef copyFontInFamily(CTFontRef font, CGFloat size, const CGAffineTr
                                   CFStringRef family, CTFontSymbolicTraits wanted,
                                   CTFontSymbolicTraits compared, CGFloat targetWeight, BOOL originalWinsTies);
 
-static CGFloat weightTraitForCSSWeight(CGFloat cssWeight)
+static BOOL isSystemFont(CTFontRef font) {
+    CGFontRef graphicsFont = CTFontCopyGraphicsFont(font, NULL);
+    BOOL system = graphicsFont != NULL && O2FontIsBundledSystemFont((O2FontRef) graphicsFont);
+    CGFontRelease(graphicsFont);
+    return system;
+}
+
+// CSS weights are usWeightClass values, so a font file's weight traits follow from them as they do from its OS/2 table.
+static CGFloat weightTraitForCSSWeight(CGFloat cssWeight, BOOL system)
 {
     if (cssWeight != cssWeight)
         return 0;
+    if (!system)
+        return O2FontWeightTraitForWeightClass(cssWeight < 100 ? 100 : cssWeight > 900 ? 900 : cssWeight);
     if (cssWeight <= 100)
         return weightClassWeights[0];
     if (cssWeight >= 900)
@@ -569,7 +579,7 @@ static CTFontRef copyFontMatchingDescriptorTraits(CTFontRef base, CTFontDescript
         targetWeight = weight;
         hasTargetWeight = YES;
     } else if (hasCSSWeight) {
-        targetWeight = weightTraitForCSSWeight(cssWeight);
+        targetWeight = weightTraitForCSSWeight(cssWeight, isSystemFont(base));
         hasTargetWeight = YES;
     }
 
@@ -1327,7 +1337,8 @@ CTFontDescriptorRef CTFontCopyFontDescriptor(CTFontRef font)
     NSNumber *weight = [traits objectForKey: (NSString *) kCTFontWeightTrait];
     NSNumber *width = [traits objectForKey: (NSString *) kCTFontWidthTrait];
     if (weight != nil)
-        [attributes setObject: [NSNumber numberWithDouble: KTFontCSSWeightForWeightTrait([weight doubleValue])]
+        [attributes setObject: [NSNumber numberWithDouble: KTFontCSSWeightForWeightTrait([weight doubleValue],
+                                                                              isSystemFont(font))]
                        forKey: (NSString *) kCTFontCSSWeightAttribute];
     if (width != nil)
         [attributes setObject: [NSNumber numberWithDouble: KTFontCSSWidthForWidthTrait([width doubleValue])]
@@ -1367,9 +1378,20 @@ static uint16_t readUInt16(const UInt8 *bytes) {
     return (uint16_t) ((bytes[0] << 8) | bytes[1]);
 }
 
-CGFloat KTFontCSSWeightForWeightTrait(CGFloat weight)
+CGFloat KTFontCSSWeightForWeightTrait(CGFloat weight, BOOL system)
 {
     // The inverse of the mapping fontTraits() makes from usWeightClass.
+    if (!system) {
+        for (unsigned cssWeight = 100; cssWeight < 900; cssWeight += 100) {
+            CGFloat low = O2FontWeightTraitForWeightClass(cssWeight);
+            CGFloat high = O2FontWeightTraitForWeightClass(cssWeight + 100);
+            if (!(weight > low))
+                return cssWeight;
+            if (weight <= high)
+                return cssWeight + 100 * (weight - low) / (high - low);
+        }
+        return 900;
+    }
     if (!(weight > weightClassWeights[0]))
         return 100;
     for (unsigned i = 0; i < 8; i++) {
@@ -1435,6 +1457,8 @@ static CTFontSymbolicTraits fontTraits(CTFontRef font, CGFloat *weight,
     if (freeType != nil) {
         @synchronized(freeType) {
             FT_Face face = [freeType face];
+            if (face != NULL && FT_HAS_COLOR(face))
+                traits |= kCTFontTraitColorGlyphs;
             if (face != NULL && FT_HAS_MULTIPLE_MASTERS(face)) {
                 BOOL hasWghtAxis = NO;
                 FT_MM_Var *master = NULL;
@@ -1472,26 +1496,26 @@ static CTFontSymbolicTraits fontTraits(CTFontRef font, CGFloat *weight,
         [freeType release];
     }
 
+    unsigned int fileWeightClass = weightClass;
     if (weightClass < 100)
         weightClass = 100;
     if (weightClass > 900)
         weightClass = 900;
-    unsigned int index = weightClass / 100 - 1;
-    *weight = weightClassWeights[index];
-    if (index < 8)
-        *weight += (weightClassWeights[index + 1] - weightClassWeights[index]) * (weightClass % 100) / 100.0;
-    // QUIRK: a face of weight class 600 (Semibold, Demibold: weight trait 0.3) and above has the
-    // bold trait, not only from class 700. The documentation says only that the trait has more
-    // detail in kCTFontWeightTrait. Evidence: black-box observation of the symbolic and weight traits
-    // on macOS 26.1 (arm64), 98 faces printed by probe 639: every face reporting weight 0.3,
-    // 0.4, 0.56 or 0.62 has the bold bit (AvenirNext-DemiBold and GillSans-SemiBold, both 0.3, report
-    // 80000002) and every face at 0.23 or less lacks it. Which fonts those are is machine specific.
-    // Evidence for the boundary: the OS/2 usWeightClass and the bold bit of every installed font of macOS
-    // 26.7.3 (529 faces) and 10.14.4 (488 faces), mac-probes p796: every face of class 600 and above has the
-    // bold bit (26 and 24 faces of class 600), the faces of class 500 do not except 5 (1 on Mojave) whose
-    // own bold flag is set. A face's own bold flag in the OS/2 table still counts.
-    // Test: coretext-font-copy-with-traits-and-family.
-    if (weightClass >= 600)
+    if (isSystemFont(font)) {
+        unsigned int index = weightClass / 100 - 1;
+        *weight = weightClassWeights[index];
+        if (index < 8)
+            *weight += (weightClassWeights[index + 1] - weightClassWeights[index]) * (weightClass % 100) / 100.0;
+    } else {
+        *weight = O2FontWeightTraitForWeightClass(fileWeightClass);
+    }
+    // QUIRK: a face of weight class 550 and above has the bold trait, not only from class 700, and classes 1 to 10
+    // count as hundreds. The documentation says only that the trait has more detail in kCTFontWeightTrait. Evidence:
+    // black-box observation on macOS 26.7.3 and 10.14.4 (tier 2): copies of one face with 36 classes (500 to 525 are
+    // not bold, 550 is), and every installed font of both (class 600 and above bold, class 500 not, except those
+    // whose own bold flag is set). A face's own bold flag in the OS/2 table still counts.
+    // Test: coretext-font-copy-with-traits-and-family, coretext-font-weight-class.
+    if ((fileWeightClass <= 10 ? fileWeightClass * 100 : fileWeightClass) >= 550)
         traits |= kCTFontTraitBold;
 
     if (widthClass < 1 || widthClass > 9)
@@ -2039,6 +2063,14 @@ CFArrayRef CTFontCopyVariationAxes(CTFontRef font)
     return (CFArrayRef) result;
 }
 
+// On macOS 26.7.3 the axes equal those of CTFontCopyVariationAxes(), except that the names are not localized (preferred
+// language German: "Weight" here, "Gewichte" there). CTFontCopyVariationAxes() does not localize them in Darling.
+// Test: tests/coretext-font-variation-axes-internal.m
+CFArrayRef CTFontCopyVariationAxesInternal(CTFontRef font)
+{
+    return CTFontCopyVariationAxes(font);
+}
+
 CFDictionaryRef CTFontCopyVariation(CTFontRef font)
 {
     O2Font_freetype *freeType = copyFreeTypeFont(font);
@@ -2329,10 +2361,18 @@ bool CTFontGetVerticalGlyphsForCharacters(CTFontRef font, const UniChar characte
 
 CFBitVectorRef CTFontCopyColorGlyphCoverage(CTFontRef font)
 {
-    // Darling draws no colour glyphs (sbix, COLR, SVG or bitmap colour
-    // tables) and never reports kCTFontTraitColorGlyphs, so no glyph has a
-    // colour form.
-    return NULL;
+    // The glyphs that Darling draws in colour: those with a colour bitmap, not layered outlines (COLR) or SVG.
+    // As on macOS a font without the colour trait gives NULL.
+    O2Font_freetype *freeType = copyFreeTypeFont(font);
+    CFIndex count = [freeType hasColorBitmaps] ? CTFontGetGlyphCount(font) : 0;
+    CFMutableBitVectorRef coverage = count > 0 ? CFBitVectorCreateMutable(kCFAllocatorDefault, count) : NULL;
+    if (coverage != NULL) {
+        CFBitVectorSetCount(coverage, count);
+        for (CFIndex glyph = 0; glyph < count; glyph++)
+            CFBitVectorSetBitAtIndex(coverage, glyph, [freeType hasColorBitmapForGlyph: (O2Glyph) glyph]);
+    }
+    [freeType release];
+    return coverage;
 }
 
 CFBitVectorRef CTFontCopyGlyphCoverageForFeature(CTFontRef font, CFDictionaryRef feature)
@@ -2355,14 +2395,14 @@ CFBitVectorRef CTFontCopyGlyphCoverageForFeature(CTFontRef font, CFDictionaryRef
 CGFloat CTFontGetSbixImageSizeForGlyphAndContentsScale(CTFontRef font, const CGGlyph glyph,
                                                        CGFloat contentsScale)
 {
-    // Darling does not draw sbix images, so for its layout no glyph has one.
+    // GUESS: Darling draws sbix images, but what macOS returns here has not been measured.
     return 0;
 }
 
 CGImageRef CTFontCopyImageForGlyph(CTFontRef font, CGGlyph glyph, CFDictionaryRef options)
 {
     // Test: tests/coretext-copy-image-for-glyph.c
-    // macOS returned NULL for an outline glyph (probe X58), and Darling draws no bitmap glyphs.
+    // macOS returned NULL for an outline glyph (probe X58), and for a colour bitmap it has not been measured.
     return NULL;
 }
 

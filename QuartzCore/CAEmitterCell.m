@@ -21,6 +21,7 @@
 #import <QuartzCore/CALayer.h>
 #include <pthread.h>
 #import "CAKeyedCoding.h"
+#import "CALayerInternal.h"
 
 // A cell stores the values that were set, by property name. A property that was never set reads as
 // its entry in the style dictionary, then as its default. Defaults, storage and the archive layout
@@ -246,6 +247,32 @@ OBJECT_PROPERTY(CAMediaTimingFillMode, fillMode, setFillMode, copy)
 
 - (void) setColor: (CGColorRef) value {
     [self _setCellValue: (id) value forKey: @"color"];
+}
+
+#pragma mark - Key paths
+
+- (id) valueForKeyPath: (NSString *) path {
+    id value = nil;
+
+    if ([path hasPrefix: @"contentsRect."])
+        value = CALayerGetRectComponent([self contentsRect], [path substringFromIndex: [@"contentsRect." length]]);
+    else if (CALayerGetNamedElementPath(self, path, &value))
+        return value;
+    return value != nil ? value : [super valueForKeyPath: path];
+}
+
+- (void) setValue: (id) value forKeyPath: (NSString *) path {
+    if ([path hasPrefix: @"contentsRect."]) {
+        CGRect rect = [self contentsRect];
+
+        if (CALayerSetRectComponent(&rect, [path substringFromIndex: [@"contentsRect." length]], value)) {
+            [self setContentsRect: rect];
+            return;
+        }
+    } else if (CALayerSetNamedElementPath(self, path, value)) {
+        return;
+    }
+    [super setValue: value forKeyPath: path];
 }
 
 #pragma mark - Archiving

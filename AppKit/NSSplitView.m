@@ -760,7 +760,7 @@ static const char preferredLengthKey;
     if ([delegate respondsToSelector: @selector(_managesSplitView:)] &&
         [(id) delegate _managesSplitView: self]) {
         [NSException raise: NSInternalInconsistencyException
-                    format: @"A SplitView managed by a SplitViewController cannot have its holdingPriorities modified"];
+                    format: @"This split view belongs to an NSSplitViewController: set holdingPriority on its split view items"];
     }
     NSArray *arranged = [self _arrangedList];
 
