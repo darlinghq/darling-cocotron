@@ -207,7 +207,18 @@ static char CALayerTransitionKey;
 // So only the main thread messages the context. Another thread asks the layer, which its
 // caller keeps alive and which the perform retains, to do it there; it looks at the pointer
 // only to skip the hop for a layer that has no context.
+unsigned long CALayerChangeStamp(CALayer *layer) {
+    return __atomic_load_n(&NS_EXTRA(CALayer, layer)->_changeStamp, __ATOMIC_RELAXED);
+}
+
+static void markChanged(CALayer *self) {
+    static unsigned long stamps;
+    __atomic_store_n(&NS_EXTRA(CALayer, self)->_changeStamp, __atomic_add_fetch(&stamps, 1, __ATOMIC_RELAXED),
+                     __ATOMIC_RELAXED);
+}
+
 - (void) _startContextTimer {
+    markChanged(self);
     if (![NSThread isMainThread]) {
         if (NS_EXTRA(CALayer, self)->_context == nil)
             return;
@@ -2354,6 +2365,20 @@ static inline void updateHasAnimationsLocked(CALayer *self) {
     }
 }
 
+- (CFTimeInterval) _nextAnimationTimeFrom: (CFTimeInterval) time {
+    CFTimeInterval next = INFINITY;
+    if (![self _hasAnyAnimations])
+        return next;
+    @synchronized(self) {
+        NSMutableDictionary *entries = objc_getAssociatedObject(self, &CALayerAnimationEntriesKey);
+        for (_CALayerAnimationEntry *entry in [entries allValues]) {
+            if (!entry->_didStop)
+                next = MIN(next, MAX(time, [entry->_animation beginTime]));
+        }
+    }
+    return next;
+}
+
 - (void) _stepAnimationForKey: (NSString *) key
                   currentTime: (CFTimeInterval) currentTime
             effectiveDuration: (CFTimeInterval) effectiveDuration
@@ -2395,6 +2420,8 @@ static inline void updateHasAnimationsLocked(CALayer *self) {
     }
 
     if (shouldStop) {
+        // One that began and ended since the last frame may leave its final value
+        markChanged(self);
         CATransition *running = nil;
         [self _transitionSnapshot: &running];
         [entry notifyDidStopFinished: YES];

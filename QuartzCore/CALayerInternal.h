@@ -95,6 +95,15 @@ CGRect CALayerContentsRectForGravity(NSString *gravity, CGRect rect, CGSize size
 - (void) _decodeAttributes: (CAArchiveReader *) reader;
 @end
 
+// A number that is different after each change to the layer that shows (CALayer.m).
+__attribute__((visibility("hidden")))
+unsigned long CALayerChangeStamp(CALayer *layer);
+
+// Whether the layer can show something new in every frame without being changed: a Metal layer with
+// presents waiting, an asynchronous OpenGL layer (CALayerContext.m).
+__attribute__((visibility("hidden")))
+BOOL CALayerWantsEveryFrame(CALayer *layer);
+
 @interface CALayerContext (Internal)
 // Draws the part of the tree that lies in rect into the framebuffer bound to
 // the current context, one pixel per point, so the framebuffer is rect's size.

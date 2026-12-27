@@ -478,11 +478,7 @@ static BOOL drawableSizes(CGSubWindow *subwindow, CGSize size, GLint *width,
     [self renderLayer: _layer];
 }
 
-static BOOL layerTreeNeedsAnotherFrame(CALayer *layer) {
-    if (layer == nil)
-        return NO;
-    if ([layer _hasActiveAnimations])
-        return YES;
+BOOL CALayerWantsEveryFrame(CALayer *layer) {
     // A Metal layer's frames arrive as presents from the app rather than as
     // layer-tree mutations, so the tree stays animation-free between them and the
     // animation check alone stops the timer after every present, costing a fresh
@@ -494,8 +490,14 @@ static BOOL layerTreeNeedsAnotherFrame(CALayer *layer) {
 #endif /* __ppc__ */
     // An asynchronous OpenGL layer is asked for a new frame every tick; a
     // synchronous one only draws after -setNeedsDisplay, which starts the timer.
-    if ([layer isKindOfClass: [CAOpenGLLayer class]] &&
-        [(CAOpenGLLayer *) layer isAsynchronous])
+    return [layer isKindOfClass: [CAOpenGLLayer class]] &&
+           [(CAOpenGLLayer *) layer isAsynchronous];
+}
+
+static BOOL layerTreeNeedsAnotherFrame(CALayer *layer) {
+    if (layer == nil)
+        return NO;
+    if ([layer _hasActiveAnimations] || CALayerWantsEveryFrame(layer))
         return YES;
     CALayer *mask = [layer mask];
     if (mask != nil && mask != layer && layerTreeNeedsAnotherFrame(mask))

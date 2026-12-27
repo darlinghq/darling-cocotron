@@ -193,6 +193,7 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
         BOOL _shadowPathIsBounds;
         BOOL _hasBeenCommitted;
         BOOL _punchoutShadow;
+        unsigned long _changeStamp;
     NS_EXTRA_IVARS_END(CALayer)
 }
 
