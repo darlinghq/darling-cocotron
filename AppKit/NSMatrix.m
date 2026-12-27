@@ -38,6 +38,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @interface NSMatrix (Editing)
 - (BOOL) _finishEditing;
+- (void) _forgetRemovedCell: (NSCell *) cell;
 - (BOOL) _takeFieldEditor;
 - (BOOL) _canSelectTextOfCell: (NSCell *) cell;
 - (void) _selectTextCell: (NSCell *) cell;
@@ -202,6 +203,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) dealloc {
     // A weak slot has to be unregistered before the memory holding it goes.
     objc_storeWeak(&_delegate, nil);
+    for (NSCell *cell in _cells)
+        if ([cell controlView] == self)
+            [cell setControlView: nil];
     [_font release];
     [_backgroundColor release];
     [NS_EXTRA(NSMatrix, self)->_cellBackgroundColor release];
@@ -276,7 +280,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     size.height = _cellSize.height * _numberOfRows +
                   _intercellSpacing.height * (_numberOfRows - 1);
 
-    [self setFrameSize: size];
+    [self setFrameSize: NSMakeSize(MAX(size.width, 0), MAX(size.height, 0))];
 }
 
 - (BOOL) isFlipped {
@@ -620,7 +624,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         NS_EXTRA(NSMatrix, self)->_editedTextChanged = NO;
         [self _noteStoredText];
     }
+    NSCell *previous = [[_cells objectAtIndex: index] retain];
     [_cells replaceObjectAtIndex: index withObject: cell];
+    [self _forgetRemovedCell: previous];
+    [previous release];
     [self setNeedsDisplayInRect: [self cellFrameAtRow: row column: column]];
 }
 
@@ -657,6 +664,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _numberOfRows++;
 }
 
+// A cell does not retain its control view, and can outlive the matrix or its place in it. Drawing sets it again for a cell that is
+// still elsewhere in the matrix.
+- (void) _forgetRemovedCell: (NSCell *) cell {
+    if ([cell controlView] == self)
+        [cell setControlView: nil];
+}
+
 - (void) _abortEditingRemovedCell {
     if (NS_EXTRA(NSControl, self)->_currentEditor != nil && [_cells indexOfObjectIdenticalTo: [self _cellOfFieldEditor]] == NSNotFound)
         [self abortEditing];
@@ -666,7 +680,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSInteger i;
 
     for (i = 0; i < _numberOfColumns; i++) {
+        NSCell *cell = [[_cells objectAtIndex: row * _numberOfColumns] retain];
         [_cells removeObjectAtIndex: row * _numberOfColumns];
+        [self _forgetRemovedCell: cell];
+        [cell release];
     }
 
     _numberOfRows--;
@@ -704,8 +721,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) removeColumn: (NSInteger) col {
-    for (NSInteger row = _numberOfRows - 1; row >= 0; row--)
+    for (NSInteger row = _numberOfRows - 1; row >= 0; row--) {
+        NSCell *cell = [[_cells objectAtIndex: row * _numberOfColumns + col] retain];
         [_cells removeObjectAtIndex: row * _numberOfColumns + col];
+        [self _forgetRemovedCell: cell];
+        [cell release];
+    }
 
     _numberOfColumns--;
     [self _abortEditingRemovedCell];
