@@ -6266,8 +6266,8 @@ static id anchorForView(NSView *view, Class anchorClass, NSLayoutAttribute attri
 // The view whose layer masks this view's layer: the layer shows only where the mask view's layer has content. The mask
 // view is not a subview. A mask view that is in a view hierarchy is taken out of it first (its layer is the mask, so it
 // would lose its own place in the layer tree): macOS 26.7.3 accepts such a view the same way (the old superview no longer has
-// it among its subviews), and does not raise. The compositor does not apply layer masks yet (see CALayer.h), so the mask is
-// only handed to the layer. macOS also makes the view the mask view's superview and gives it the window; this does not.
+// it among its subviews), and does not raise. macOS also makes the view the mask view's superview and gives it the window;
+// this does not.
 // Test: appkit-view-frame-transform.
 - (NSView *) maskView {
     return NS_EXTRA(NSView, self)->_maskView;
