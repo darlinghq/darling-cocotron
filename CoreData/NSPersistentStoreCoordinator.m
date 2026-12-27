@@ -68,6 +68,10 @@ NSString *const NSStoreModelVersionHashesKey = @"NSStoreModelVersionHashes";
 NSString *const NSStoreModelVersionIdentifiersKey = @"NSStoreModelVersionIdentifiers";
 NSString *const NSPersistentStoreConnectionPoolMaxSizeKey = @"NSPersistentStoreConnectionPoolMaxSize";
 
+@interface NSPersistentStore (DarlingDetach)
+- (void) _detachFromCoordinator;
+@end
+
 @implementation NSPersistentStoreCoordinator
 
 static NSMutableDictionary *_storeTypes = nil;
@@ -228,6 +232,8 @@ static char CoordinatorQueueKey;
                         userInfo: userInfo];
 
     @synchronized (self) {
+        if ([store persistentStoreCoordinator] == self) // not for a store of another coordinator
+            [store _detachFromCoordinator];
         [_stores removeObjectIdenticalTo: store];
     }
 

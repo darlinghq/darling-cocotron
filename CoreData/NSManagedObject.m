@@ -756,7 +756,7 @@ static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *
     }
 }
 
-// The store of the ID while the coordinator has it. Found by address first, as a removed store may be freed.
+// The store of the ID while the coordinator has it. A removed store may still be alive, so it is looked up.
 - (NSPersistentStore *) _liveStore {
     NSArray *stores = [[_context _coordinator] persistentStores];
     NSPersistentStore *store = [_objectID persistentStore];
