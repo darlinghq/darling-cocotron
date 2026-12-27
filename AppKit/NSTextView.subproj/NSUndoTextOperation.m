@@ -315,6 +315,11 @@
 - (void) undoRedo: (NSTextStorage *) textStorage {
     [[self firstTextViewForTextStorage: textStorage] breakUndoCoalescing];
 
+    // An application can announce a change and make another one.
+    NSUInteger length = [textStorage length];
+    _replacementRange.location = MIN(_replacementRange.location, length);
+    _replacementRange.length = MIN(_replacementRange.length, length - _replacementRange.location);
+
     // Register the undo/redo operation
     NSUndoReplaceCharacters *undoOperation = [[[[self class] alloc]
             initWithAffectedRange: _replacementRange
