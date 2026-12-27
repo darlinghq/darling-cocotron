@@ -306,6 +306,7 @@ set(CG_WAYLAND_BACKEND_SOURCES
 	CGSSurfaceWayland.m)
 add_subdirectory(X11.backend)
 add_subdirectory(Wayland.backend)
+add_subdirectory(macOS.backend)
 
 # The ppc slice (opt-in, see cmake/darling_ppc.cmake): the same sources, built with the GCC cross toolchain from a copy
 # without the annotations clang accepts and GCC does not. Cairo is reached through its wrap_elf wrapper.

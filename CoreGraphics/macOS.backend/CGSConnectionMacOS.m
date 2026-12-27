@@ -297,4 +297,160 @@ static NSDictionary *modeDictionary(const dh_screen_info_t *info) {
     [windows release];
 }
 
+#pragma mark - Windows
+
+- (CGSWindow *) newToplevelWindowWithAttributes: (const CGSToplevelAttributes *) attributes {
+    CGSWindowID windowID = [self _allocateWindowID];
+    CGSWindowMacOS *window = [[CGSWindowMacOS alloc] initToplevelWithAttributes: attributes
+                                                                     connection: self
+                                                                       windowID: windowID];
+    if (window == nil)
+        return nil;
+    @synchronized(_windows) {
+        [_windows setObject: window forKey: [NSNumber numberWithInt: windowID]];
+    }
+    [window release];
+    return window;
+}
+
+- (CGSWindow *) newWindow: (CGSRegionRef) region {
+    [NSException raise: NSInvalidArgumentException
+                format: @"macOS.backend: CGSNewWindow is not supported, use a toplevel"];
+    return nil;
+}
+
+- (void) orderWindowID: (CGSWindowID) windowID mode: (CGSWindowOrderingMode) mode relativeTo: (CGSWindowID) relativeID {
+    NSNumber *key = [NSNumber numberWithInt: windowID];
+    @synchronized(_order) {
+        NSUInteger relative = relativeID != 0 ? [_order indexOfObject: [NSNumber numberWithInt: relativeID]] : NSNotFound;
+        [_order removeObject: key];
+        if (mode == kCGSOrderOut)
+            return;
+        // Above the window it names, or in front; below it, or at the back.
+        if (mode == kCGSOrderBelow) {
+            NSUInteger at = relative != NSNotFound ? MIN(relative + 1, [_order count]) : [_order count];
+            [_order insertObject: key atIndex: at];
+        } else {
+            NSUInteger at = (mode == kCGSOrderAbove && relative != NSNotFound) ? MIN(relative, [_order count]) : 0;
+            [_order insertObject: key atIndex: at];
+        }
+    }
+}
+
+- (NSArray<NSNumber *> *) orderedToplevelWindowIDs {
+    @synchronized(_order) {
+        return [[_order copy] autorelease];
+    }
+}
+
+#pragma mark - Events
+
+- (void) postMouseAction: (const cgs_action *) action forWindow: (CGSWindowMacOS *) window {
+    CGPoint global = CGPointMake(action->x, action->y);
+    CGEventRef event = CGEventCreateMouseEvent(_eventSource, (CGEventType) action->cg_type, global,
+                                               (CGMouseButton) action->button);
+    if (event == NULL)
+        return;
+    CGEventSetFlags(event, (CGEventFlags) action->flags);
+    // A move names no window: AppKit picks the one under the pointer. The others carry the routing fields.
+    if (action->route_to_window) {
+        CGEventSetIntegerValueField(event, kCGMouseEventWindowUnderMousePointer, [window windowId]);
+        CGEventSetIntegerValueField(event, kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent, [window windowId]);
+    }
+    CGEventSetIntegerValueField(event, kCGMouseEventButtonNumber, action->button);
+    CGEventSetIntegerValueField(event, kCGMouseEventClickState, action->click_state);
+    if (action->time_ns != 0)
+        CGEventSetTimestamp(event, action->time_ns);
+    double dx = _hasMouseLocation ? global.x - _mouseLocation.x : 0, dy = _hasMouseLocation ? global.y - _mouseLocation.y : 0;
+    CGEventSetIntegerValueField(event, kCGMouseEventDeltaX, (int64_t) dx);
+    CGEventSetIntegerValueField(event, kCGMouseEventDeltaY, (int64_t) dy);
+    _mouseLocation = global;
+    _hasMouseLocation = YES;
+    _modifierFlagsValue = action->flags;
+    [self accumulateMouseDeltaX: dx y: dy];
+    _CGSEventStreamPost(event);
+    CFRelease(event);
+}
+
+- (void) hostEvent: (const dh_event *) event {
+    cgs_action action;
+    cgs_event_decode(NULL, event, &action);
+    if (action.kind == CGS_ACTION_SCREENS) {
+        [self screensChanged];
+    } else if (action.kind == CGS_ACTION_LOG && cgs_event_first_of_type(&_loggedEventTypes, action.log_type)) {
+        NSLog(@"macOS.backend: the host's event type %u of the connection is ignored", action.log_type);
+    }
+}
+
+static int connectionEvent(const dh_event *event, void *context) {
+    [(CGSConnectionMacOS *) context hostEvent: event];
+    return 0;
+}
+
+// What a queue holds is drained until it is empty (doorbells coalesce, so one event per wake-up would strand the rest).
+- (void) processPendingEvents {
+    if (_host == NULL || cgs_host_lost(_host))
+        return;
+    [self pingProvider];
+    NSArray *windows = [self copyAllWindows];
+    for (CGSWindowMacOS *window in windows)
+        [window drainEvents];
+    [windows release];
+}
+
+// The connection queue only. Its call is also what finds a provider that died while nothing was happening.
+- (void) pingProvider {
+    if (_host == NULL || cgs_host_lost(_host))
+        return;
+    int32_t status = cgs_host_drain(_host, 0, connectionEvent, self);
+    // The queue of the connection exists once the displays were read; before that the host says so.
+    if (status != DH_E_TIMEOUT && status != DH_E_HANDLE && status != DH_E_INVAL)
+        [self noteStatus: status call: "dh_next_event"];
+}
+
+- (void) noteStatus: (int32_t) status call: (const char *) call {
+    if (status != DH_OK && status != DH_E_TIMEOUT && status != DH_E_HANDLE)
+        CGSMacOSLogStatus(call, status);
+    if (!cgs_host_take_loss(_host))
+        return;
+    // A loss found off the main thread is handled there, later, and never under a lock.
+    if ([NSThread isMainThread])
+        [self connectionLostOnMain];
+    else
+        [self performSelectorOnMainThread: @selector(connectionLostOnMain)
+                               withObject: nil
+                            waitUntilDone: NO
+                                    modes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+}
+
+- (BOOL) lost {
+    return _host == NULL || cgs_host_lost(_host);
+}
+
+// Section 8: once, on the main thread.
+- (void) connectionLostOnMain {
+    if (_lostHandled)
+        return;
+    _lostHandled = YES;
+    [self stopWaking];
+    NSArray *windows = [self copyAllWindows];
+    for (CGSWindowMacOS *window in windows)
+        [window connectionLost];
+    [windows release];
+}
+
+#pragma mark - State
+
+- (CGPoint) mouseLocation {
+    return _mouseLocation;
+}
+
+- (uint64_t) modifierFlags {
+    return _modifierFlagsValue;
+}
+
+- (void *) nativeDisplay {
+    return NULL;
+}
+
 @end
