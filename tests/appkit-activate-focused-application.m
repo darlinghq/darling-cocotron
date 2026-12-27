@@ -88,7 +88,6 @@ int main(int argc, char **argv) {
             _exit(127);
         }
         // CoreGraphics is asked without an application object of this process, which would be launched already.
-        extern int _CGSGetFrontProcess(pid_t *);
         pid_t now = 0;
         for (int i = 0; i < 100 && (_CGSGetFrontProcess(&now) != 0 || now != pid); i++)
             usleep(100000);
