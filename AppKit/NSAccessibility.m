@@ -626,6 +626,7 @@ NSPoint NSAccessibilityPointInView(NSView *parentView, NSPoint point) {
 }
 
 void NSAccessibilityPostNotification(id element, NSAccessibilityNotificationName notification) {
+    NSAccessibilityPostNotificationWithUserInfo(element, notification, nil);
 }
 
 static NSDictionary *roleDescriptionTable;
@@ -1076,19 +1077,6 @@ NSArray *NSAccessibilityUnignoredChildrenForOnlyChild(id originalChild) {
 }
 
 @end
-
-void NSAccessibilityPostNotificationWithUserInfo(id element,
-                                                 NSAccessibilityNotificationName notification,
-                                                 NSDictionary<NSAccessibilityNotificationUserInfoKey, id> *userInfo)
-{
-    // Like NSAccessibilityPostNotification: there is no assistive client to tell.
-}
-
-// Private: tells the accessibility server that the focused element changed, so
-// it asks the application for it again. Darling has no accessibility server
-// (see NSAccessibilityPostNotification), so there is nobody to tell.
-void NSAccessibilityHandleFocusChanged(void) {
-}
 
 NSString *NSAccessibilityActionDescription(NSAccessibilityActionName action) {
     if (action == nil)

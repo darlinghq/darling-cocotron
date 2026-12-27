@@ -21,6 +21,8 @@
 
 #import <Foundation/Foundation.h>
 
+@class NSCell, NSWindow;
+
 // Lets other processes ask NSApp and the objects it leads to; called once, when launching is done
 __attribute__((visibility("hidden"))) void _NSAccessibilityStartServer(void);
 
@@ -34,6 +36,15 @@ extern id NSAccessibilityEntryPointValueForAttribute(id element, NSString *attri
 extern BOOL NSAccessibilityEntryPointIsAttributeSettable(id element, NSString *attribute);
 extern CFTypeRef NSAccessibilityCreateAXUIElementRef(id element);
 extern void NSAccessibilityUnregisterUniqueIdForUIElement(id element);
+
+// Whether another process wants to know when values change
+__attribute__((visibility("hidden"))) BOOL _NSAccessibilityValueIsObserved(void);
+
+// Tells observers about the new value of a cell, if it is the one of its control and not used to draw many values
+__attribute__((visibility("hidden"))) void _NSAccessibilityCellValueChanged(NSCell *cell);
+
+// Tells observers that the window has another first responder
+__attribute__((visibility("hidden"))) void _NSAccessibilityFirstResponderChanged(NSWindow *window);
 
 // Whether the element has the protocol's method for the attribute, and allows it
 __attribute__((visibility("hidden"))) BOOL _NSAccessibilityHasModernGetter(id element, NSString *attribute);
