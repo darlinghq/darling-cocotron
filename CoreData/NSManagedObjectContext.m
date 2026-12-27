@@ -1778,18 +1778,18 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
 
         if (selector == NULL)
             [NSException raise: NSInvalidArgumentException
-                        format: @"unsupported NSSortDescriptor (comparator blocks are not supported)"];
+                        format: @"a fetch from a SQLite store cannot sort with a comparator block"];
         if (selector != @selector(compare:) && selector != @selector(caseInsensitiveCompare:)
                 && selector != @selector(localizedCompare:)
                 && selector != @selector(localizedCaseInsensitiveCompare:)
                 && selector != @selector(localizedStandardCompare:))
             [NSException raise: NSInvalidArgumentException
-                        format: @"unsupported NSSortDescriptor selector: %@", NSStringFromSelector(selector)];
+                        format: @"a fetch from a SQLite store cannot sort with the selector %@", NSStringFromSelector(selector)];
         if (key == nil || [key isEqualToString: @"self"] || [key isEqualToString: @"objectID"])
             continue;
         if ([key rangeOfString: @"@"].location != NSNotFound)
             [NSException raise: NSInvalidArgumentException
-                        format: @"Keypath containing KVC aggregate where there shouldn't be one; failed to handle %@", key];
+                        format: @"a fetch from a SQLite store cannot sort by the collection operator in %@", key];
 
         NSEntityDescription *step = entity;
         for (NSString *name in [key componentsSeparatedByString: @"."]) {
@@ -1797,11 +1797,11 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
 
             if (property == nil || [property isTransient])
                 [NSException raise: NSInvalidArgumentException
-                            format: @"keypath %@ not found in entity %@", key, [entity name]];
+                            format: @"cannot sort by %@: %@ has no such stored property", key, [entity name]];
             if (![property isKindOfClass: [NSRelationshipDescription class]])
                 break;
             if ([property isToMany])
-                [NSException raise: NSInvalidArgumentException format: @"to-many key not allowed here"];
+                [NSException raise: NSInvalidArgumentException format: @"a fetch from a SQLite store cannot sort through a to-many relationship"];
             step = [property destinationEntity];
         }
     }
@@ -2853,7 +2853,7 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
         else
             *error = [NSError errorWithDomain: NSCocoaErrorDomain code: NSValidationMultipleErrorsError
                                      userInfo: [NSDictionary dictionaryWithObjectsAndKeys: errors, NSDetailedErrorsKey,
-                                                @"Multiple validation errors occurred.", NSLocalizedDescriptionKey, nil]];
+                                                @"There is more than one problem with the values.", NSLocalizedDescriptionKey, nil]];
     }
     return NO;
 }

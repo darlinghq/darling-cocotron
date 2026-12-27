@@ -19,6 +19,8 @@ add_backend(X11
 		CGSX11Tablet.m
 		CGSWindowX11.m
 		CGSSurfaceX11.m
+		CGSX11ScreenImage.m
+		CGSX11EventInjector.m
 		${X11_BACKEND_KEY_COMPOSE}
 	INFO_PLIST
 		Info.plist
@@ -38,6 +40,9 @@ add_backend(X11
 		fontconfig
 		xkbfile
 )
+
+# the host's shared memory calls and libXfixes are loaded at run time
+target_include_directories(X11_cgbackend PRIVATE ${CMAKE_SOURCE_DIR}/src/startup/mldr/elfcalls)
 
 if (XKBCOMMON_FOUND)
 	target_include_directories(X11_cgbackend PRIVATE

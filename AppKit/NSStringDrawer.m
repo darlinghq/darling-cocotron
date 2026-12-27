@@ -83,6 +83,12 @@ __attribute__((visibility("hidden")))
     return height > 0 ? height : [font defaultLineHeightForFont];
 }
 
+// UIFoundation's typesetter asks. As on macOS 26 (black-box), a string that is only an attachment is measured with the room of
+// its font, which a line of a text view does not have.
+- (BOOL) _attachmentLinesHaveFontRoom {
+    return YES;
+}
+
 @end
 
 @implementation NSStringDrawer

@@ -36,8 +36,11 @@
 // the stream or the taps after it before the held one does. With no active tap holding an event
 // nothing waits and an event goes through at once.
 //
-// Events are delivered in this process only: there is no event router between processes, so an
-// event posted to another process is dropped, and the taps of other processes never see an event.
+// An event posted with CGEventPost() at the HID or session location goes, after the taps, to the window
+// system where it takes input from programs (-[CGSConnection postEventToWindowSystem:], X11 with XTEST);
+// the window system then delivers it, to this process too. Everything else is delivered in this process
+// only: there is no event router between processes, so an event posted to another process is dropped, and
+// the taps of other processes never see an event.
 
 #include "CGEventObjC.h"
 #include <CoreGraphics/CGEventSource.h>
@@ -56,6 +59,7 @@
 #endif
 #include <notify.h>
 #import <Foundation/NSArray.h>
+#import <CoreGraphics/CGSConnection.h>
 
 // How long an active tap may keep an event before the system stops waiting for it, disables the
 // tap and tells it (kCGEventTapDisabledByTimeout). The time macOS allows is not documented; this
@@ -86,6 +90,8 @@ static uint64_t nowNs(void)
 	// Which hand-over to an active tap this is (counted from 1), and the one the system gave up
 	// waiting for: the pass went on without that tap.
 	uint32_t seq, timedOutSeq;
+	// Posted for whatever has the input, not only for this process.
+	BOOL external;
 }
 @end
 
@@ -165,13 +171,49 @@ static void updateInFlightLocked(void)
 	__atomic_store_n(&g_inFlight, [g_pending count] + [g_parked count], __ATOMIC_RELAXED);
 }
 
+// Posted events on their way to the window system, in the order they left the taps. They are sent without g_lock:
+// sending talks to the server, and the thread that reads from the server enters events into this pipeline.
+static NSMutableArray* g_outgoing;
+static pthread_mutex_t g_outgoingLock = PTHREAD_MUTEX_INITIALIZER;
+
+static void flushOutgoing(void)
+{
+	pthread_mutex_lock(&g_outgoingLock);
+	pthread_mutex_lock(&g_lock);
+	NSMutableArray* events = g_outgoing;
+	g_outgoing = nil;
+	pthread_mutex_unlock(&g_lock);
+
+	for (id object in events)
+	{
+		CGEventRef event = (CGEventRef) object;
+		CGSConnectionID connection = CGSMainConnectionID();
+
+		if (connection == 0 || ![_CGSConnectionForID(connection) postEventToWindowSystem: event])
+			_CGEventStreamEnqueue(event);
+	}
+	[events release];
+	pthread_mutex_unlock(&g_outgoingLock);
+}
+
+// Called with g_lock held.
+static void queueOutgoing(CGEventRef event)
+{
+	if (!g_outgoing)
+		g_outgoing = [[NSMutableArray alloc] init];
+	[g_outgoing addObject: (id) event];
+}
+
 static void unlockAndRelease(void)
 {
 	NSMutableArray* garbage = g_garbage;
 
 	g_garbage = nil;
+	BOOL outgoing = g_outgoing != nil;
 	pthread_mutex_unlock(&g_lock);
 	[garbage release];
+	if (outgoing)
+		flushOutgoing();
 }
 
 static void cgEventTapCallout(CFMachPortRef mp, void* msg, CFIndex size, void* info);
@@ -391,7 +433,10 @@ static void armWatchdogLocked(void);
 
 static void finishPass(CGEventPass* pass)
 {
-	_CGEventStreamEnqueue(pass->event);
+	if (pass->external && ((CGEvent*) pass->event)->_fields[kCGSEventTapsOnly] == 0)
+		queueOutgoing(pass->event);
+	else
+		_CGEventStreamEnqueue(pass->event);
 }
 
 // Takes the event on from where it is: through the taps that come next, to the stream. Ends when an
@@ -888,7 +933,14 @@ bool CGEventTapIsEnabled(CFMachPortRef tap)
 	return enabled;
 }
 
+static void postToPipeline(CGEventRef event, CGEventTapLocation location, pid_t pid, bool copy, bool external);
+
 void _CGEventPostToPipeline(CGEventRef event, CGEventTapLocation location, pid_t pid, bool copy)
+{
+	postToPipeline(event, location, pid, copy, false);
+}
+
+static void postToPipeline(CGEventRef event, CGEventTapLocation location, pid_t pid, bool copy, bool external)
 {
 	int firstGroup = location;
 
@@ -916,7 +968,16 @@ void _CGEventPostToPipeline(CGEventRef event, CGEventTapLocation location, pid_t
 	// that are held or waiting come first, though.
 	if (__atomic_load_n(&g_tapCount, __ATOMIC_RELAXED) == 0 && __atomic_load_n(&g_inFlight, __ATOMIC_RELAXED) == 0)
 	{
-		_CGEventStreamEnqueue((CGEventRef) e);
+		if (external && e->_fields[kCGSEventTapsOnly] == 0)
+		{
+			pthread_mutex_lock(&g_lock);
+			queueOutgoing((CGEventRef) e);
+			unlockAndRelease();
+		}
+		else
+		{
+			_CGEventStreamEnqueue((CGEventRef) e);
+		}
 		CFRelease(e);
 		return;
 	}
@@ -924,6 +985,7 @@ void _CGEventPostToPipeline(CGEventRef event, CGEventTapLocation location, pid_t
 	CGEventPass* pass = [[CGEventPass alloc] init];
 
 	pass->event = (CGEventRef) e;
+	pass->external = external;
 
 	pthread_mutex_lock(&g_lock);
 	NSMutableArray* snapshot = [[NSMutableArray alloc] initWithCapacity: g_tapCount];
@@ -942,7 +1004,7 @@ void _CGEventPostToPipeline(CGEventRef event, CGEventTapLocation location, pid_t
 
 void CGEventPost(CGEventTapLocation tap, CGEventRef event)
 {
-	_CGEventPostToPipeline(event, tap, 0, true);
+	postToPipeline(event, tap, 0, true, tap == kCGHIDEventTap || tap == kCGSessionEventTap);
 }
 
 void CGEventPostToPid(pid_t pid, CGEventRef event)
@@ -1060,18 +1122,20 @@ CGError CGGetEventTapList(uint32_t maxNumberOfTaps, CGEventTapInformation *tapLi
 	return kCGErrorSuccess;
 }
 
-// The answer to all four is no: posted events and taps stay inside this process (see the top of
-// this file), so a program cannot post to other programs or tap their input. There is no right the
-// user could give, hence no dialog either. AXIsProcessTrusted() answers no as well. The answer is
-// narrower than what listening can do: on X11 CGEventSourceKeyState() sees the whole keyboard.
+// Posting is possible where the window system takes events from programs, and then there is no right the user
+// would have to give, hence no dialog. AXIsProcessTrusted() answers the same. Listening to other programs'
+// input is not possible (event taps see this process only): the two listen calls answer no, although on X11
+// CGEventSourceKeyState() sees the whole keyboard.
 bool CGPreflightPostEventAccess(void)
 {
-	return false;
+	CGSConnectionID connection = CGSMainConnectionID();
+
+	return connection != 0 && [_CGSConnectionForID(connection) canPostEvents];
 }
 
 bool CGRequestPostEventAccess(void)
 {
-	return false;
+	return CGPreflightPostEventAccess();
 }
 
 bool CGPreflightListenEventAccess(void)

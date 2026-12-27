@@ -457,20 +457,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 // Black-box probes on macOS 26.7.3 (tier 2): without a context the default request raises
-// NSInternalInconsistencyException "Cannot perform operation without a managed object context"; with a context but no
-// entity name, or a name the model does not have, it raises NSInternalInconsistencyException "Cannot perform operation
-// since entity with name '<name>' cannot be found" ((null) for no name).
+// NSInternalInconsistencyException; with a context but no entity name, or a name the model does not have, it raises
+// the same exception. The texts are our own.
 // Test: tests/appkit-object-controller-core-data.m
 - (NSFetchRequest *) defaultFetchRequest {
     if (NS_EXTRA(NSObjectController, self)->_managedObjectContext == nil)
         [NSException raise: NSInternalInconsistencyException
-                    format: @"Cannot perform operation without a managed object context"];
+                    format: @"The controller has no managed object context to fetch from"];
     NSString *name = NS_EXTRA(NSObjectController, self)->_entityName;
     NSEntityDescription *entity = name == nil ? nil : [NSEntityDescription entityForName: name
                                                                   inManagedObjectContext: NS_EXTRA(NSObjectController, self)->_managedObjectContext];
     if (entity == nil)
         [NSException raise: NSInternalInconsistencyException
-                    format: @"Cannot perform operation since entity with name '%@' cannot be found", name];
+                    format: @"The managed object context knows no entity called %@", name];
     NSFetchRequest *request = [[[NSFetchRequest alloc] init] autorelease];
     [request setEntity: entity];
     [request setPredicate: NS_EXTRA(NSObjectController, self)->_fetchPredicate];

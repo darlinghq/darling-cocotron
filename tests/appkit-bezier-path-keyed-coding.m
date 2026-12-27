@@ -49,11 +49,8 @@ int main(void)
         };
         static const unsigned char expectedDashes[] = {0x40, 0x40, 0, 0, 0x3f, 0xc0, 0, 0};
         archived = archivedObject(path);
-        // The last group is the move that closePath adds on macOS; the archive format does not depend on it
-        NSData *segments = [archived objectForKey: @"NSSegments"];
-        EXPECT([segments length] == 9 * [path elementCount] + 18);
-        EXPECT([segments length] <= sizeof(expected) &&
-               memcmp([segments bytes], expected, [segments length]) == 0);
+        EXPECT([[archived objectForKey: @"NSSegments"] isEqual: [NSData dataWithBytes: expected
+                                                                               length: sizeof(expected)]]);
         EXPECT([[archived objectForKey: @"NSDashPatterns"] isEqual: [NSData dataWithBytes: expectedDashes
                                                                                    length: sizeof(expectedDashes)]]);
         EXPECT([[archived objectForKey: @"NSDashPhase"] doubleValue] == 0.5);
