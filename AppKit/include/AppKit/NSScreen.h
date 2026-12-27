@@ -50,6 +50,8 @@ typedef NSString *NSDeviceDescriptionKey;
 
 @property(class, readonly, retain, nonnull) NSArray<NSScreen *> *screens;
 
+@property(class, readonly) BOOL screensHaveSeparateSpaces API_AVAILABLE(macos(10.9));
+
 - (null_unspecified instancetype) initWithFrame: (NSRect) frame visibleFrame: (NSRect) visibleFrame;
 
 @property (readonly) NSRect frame;

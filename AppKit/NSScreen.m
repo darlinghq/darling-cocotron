@@ -234,6 +234,12 @@ static NSString *monitorNameFromEDID(NSData *edid) {
     return screens != nil ? screens : [NSArray array];
 }
 
+// Documented to follow the user's setting that gives each display its own Spaces. There are no Spaces here to give a
+// display, and a desktop has one place for the menu bar, so it is as with the setting off.
++ (BOOL) screensHaveSeparateSpaces {
+    return NO;
+}
+
 - (NSWindowDepth) depth {
     return NS_EXTRA(NSScreen, self)->_depth;
 }
