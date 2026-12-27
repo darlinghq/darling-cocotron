@@ -15,8 +15,8 @@ typedef CGImageRef (*FullFn)(CGDirectDisplayID);
 
 // CGPreflightScreenCaptureAccess and CGRequestScreenCaptureAccess answer whether the process may
 // capture the screen, not whether a capture can succeed. Without permission the functions return
-// NULL. Darling keeps no such permission, so there both answer yes; a host that cannot capture (no
-// ScreenCast portal), or a user who declines the host's dialog, shows as a NULL image.
+// NULL. Darling keeps no such permission, so there they answer whether the screen can be captured (see
+// coregraphics-screen-capture-access.m); a user who declines the host's dialog shows as a NULL image.
 int main(void) {
     ForRectFn forRect = (ForRectFn) SYM("CGDisplayCreateImageForRect");
     FullFn full = (FullFn) SYM("CGDisplayCreateImage");
@@ -25,11 +25,8 @@ int main(void) {
     if (!forRect || !full) { printf("FAILED\n"); return 1; }
 
     bool allowed = CGPreflightScreenCaptureAccess();
-    // True in Darling (seen by the host's root directory, which only the guest there has).
-    if (access("/Volumes/SystemRoot/proc", F_OK) == 0) {
-        CHECK(allowed);
+    if (allowed)
         CHECK(CGRequestScreenCaptureAccess());
-    }
 
     CGDirectDisplayID main = CGMainDisplayID();
     CGImageRef part = forRect(main, CGRectMake(0, 0, 16, 16));

@@ -825,10 +825,7 @@ int main(int argc, char **argv) {
     testDeepAndEqual();
     testAnimations();
     testLifetimesAndRenderers();
-    // With "threads": layers are changed on a second thread while the renderer draws them. CARenderer walks the
-    // layer tree without protection, so this crashes with or without the kept shadows; it is not run by default.
-    if (argc > 1 && strcmp(argv[1], "threads") == 0)
-        testChangesOnSecondThread();
+    testChangesOnSecondThread();
     testContextOwnerRelease();
     testScissoredFrame();
     testLimit();

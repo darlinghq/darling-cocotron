@@ -276,15 +276,12 @@ static int compareForeignWindows(const void* a, const void* b)
 	if (count > 0)
 		qsort(found, count, sizeof(*found), compareForeignWindows);
 
-	// Since macOS 10.15 only an application that may record the screen is given the titles and the sharing state of other
-	// processes' windows (WWDC 2019, session 701). To the others no window is one they can read.
-	BOOL mayRecord = count > 0 && CGPreflightScreenCaptureAccess();
+	// macOS 10.15 and later give the titles and the sharing state of other processes' windows only to applications that may
+	// record the screen. Darling keeps no such permission, so every process gets them, also where it cannot capture.
 	for (size_t i = 0; i < count; i++)
 	{
 		CGSSharedWindow* entry = &found[i].entry;
-		if (!mayRecord)
-			entry->listing.sharing = kCGWindowSharingNone;
-		NSString* title = mayRecord && entry->title[0] != '\0' ? newText(entry->title, sizeof(entry->title)) : nil;
+		NSString* title = entry->title[0] != '\0' ? newText(entry->title, sizeof(entry->title)) : nil;
 		NSString* name = newText(entry->ownerName, sizeof(entry->ownerName));
 		[descriptions addObject: [self descriptionOfWindow: found[i].windowID listing: &entry->listing title: title
 			owner: found[i].pid name: name]];

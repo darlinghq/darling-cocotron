@@ -1,4 +1,6 @@
 #define GL_GLEXT_PROTOTYPES 1
+#import "CARetire.h"
+#import <Foundation/NSAutoreleasePool.h>
 #import <CoreVideo/CoreVideo.h>
 #import <IOSurface/IOSurface.h>
 #import <Onyx2D/O2Color.h>
@@ -266,8 +268,7 @@ static BOOL shadowLayerStateMatches(CALayer *layer, NSData *state) {
         return;
     [self _clearShadowCache];
     [layer retain];
-    [NS_EXTRA(CARenderer, self)->_rootLayer release];
-    NS_EXTRA(CARenderer, self)->_rootLayer = layer;
+    CAReplaceObject((id *) &NS_EXTRA(CARenderer, self)->_rootLayer, layer);
 }
 
 - (void) _setClearsToTransparent: (BOOL) value {
@@ -419,8 +420,7 @@ static void startAnimationsInLayer(CALayer *layer, CFTimeInterval parentTime) {
 
     NSArray *layerSublayers = layer.sublayers;
     if ([layerSublayers count] > 0) {
-        NSArray *sublayers = [[layerSublayers copy] autorelease];
-        for (CALayer *child in sublayers)
+        for (CALayer *child in layerSublayers)
             startAnimationsInLayer(child, currentTime);
     }
 }
@@ -428,9 +428,16 @@ static void startAnimationsInLayer(CALayer *layer, CFTimeInterval parentTime) {
 - (void) beginFrameAtTime: (CFTimeInterval) currentTime
                 timeStamp: (CVTimeStamp *) timeStamp
 {
-    CALayer *root = NS_EXTRA(CARenderer, self)->_rootLayer;
+    const uint64_t frame = CAFrameBegin();
+    @try {
+        NSAutoreleasePool *pool = [NSAutoreleasePool new];
+        CALayer *root = NS_EXTRA(CARenderer, self)->_rootLayer;
 
-    startAnimationsInLayer(root, timeOfSuperlayer(root, currentTime));
+        startAnimationsInLayer(root, timeOfSuperlayer(root, currentTime));
+        [pool drain];
+    } @finally {
+        CAFrameEnd(frame);
+    }
 }
 
 static CGFloat applyMediaTimingFunction(CAMediaTimingFunction *function,
@@ -4354,6 +4361,17 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
 }
 
 - (void) render {
+    const uint64_t frame = CAFrameBegin();
+    @try {
+        NSAutoreleasePool *pool = [NSAutoreleasePool new];
+        [self _renderFrame];
+        [pool drain];
+    } @finally {
+        CAFrameEnd(frame);
+    }
+}
+
+- (void) _renderFrame {
     if (!NS_EXTRA(CARenderer, self)->_compositesOnly) {
         [NS_EXTRA(CARenderer, self)->_rootLayer layoutIfNeeded];
         displayLayerTreeIfNeeded(NS_EXTRA(CARenderer, self)->_rootLayer, CATransform3DIdentity,

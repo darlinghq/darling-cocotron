@@ -2994,6 +2994,11 @@ static void crtcBoundingBox(Display* display, XRRScreenResources* resources, RRC
 	return [_pointer warpToPoint: point];
 }
 
+-(BOOL) canReadScreen
+{
+	return YES;
+}
+
 -(CGImageRef) newImageOfScreenRect:(CGRect)rect showsCursor:(BOOL)showsCursor
 {
 	@synchronized (self)

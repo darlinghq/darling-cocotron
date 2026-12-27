@@ -21,6 +21,8 @@
  * receiver's own coordinates.  Animations, filters and 3D transforms are left
  * out.
  */
+#import "CARetire.h"
+#import <Foundation/NSAutoreleasePool.h>
 #import "CALayerInternal.h"
 #import <QuartzCore/CALayer.h>
 #import <math.h>
@@ -207,9 +209,13 @@ static __thread struct {
     rendering.context = context;
     rendering.base = CGContextGetCTM(context);
     // Drawing can raise, and a later context can have the same address.
+    const uint64_t frame = CAFrameBegin();
     @try {
+        NSAutoreleasePool *pool = [NSAutoreleasePool new];
         [self _renderLayerInContext: context];
+        [pool drain];
     } @finally {
+        CAFrameEnd(frame);
         rendering = outer;
     }
 }

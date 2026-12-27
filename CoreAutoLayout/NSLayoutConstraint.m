@@ -549,8 +549,9 @@ static CGFloat vflValue(VFLParser *p, BOOL allowSign, BOOL allowView, id *view) 
     return [[p->format substringWithRange: NSMakeRange(start, p->position - start)] doubleValue];
 }
 
-// "(pred, pred)" or, without parentheses, a single number or metric. allowView
-// marks the list inside a view's brackets, where predicates may name views.
+// "(pred, pred)" or, without parentheses, a single number or metric with an
+// optional "@priority". allowView marks the list inside a view's brackets, where
+// predicates may name views.
 static void vflPredicates(VFLParser *p, BOOL allowView, NSMutableData *out) {
     BOOL parens = vflPeek(p) == '(';
     if (parens)
@@ -569,10 +570,16 @@ static void vflPredicates(VFLParser *p, BOOL allowView, NSMutableData *out) {
             p->position += 2;
         }
         pred.constant = vflValue(p, parens, allowView && parens, &pred.view);
-        if (parens && vflPeek(p) == '@') {
+        // QUIRK: a priority may follow a spacing without parentheses, although the
+        // documented grammar has it only inside them. Evidence: inferred, macOS's
+        // Preview passes "H:|-0-[inView]-0@999-|" (seen at run time on Darling); not
+        // observed on macOS. Test: appkit-visual-format.m (bare priority).
+        if (vflPeek(p) == '@') {
             id unused = nil;
             p->position++;
             pred.priority = vflValue(p, NO, NO, &unused);
+            if (!parens && !(pred.priority > 0 && pred.priority <= NSLayoutPriorityRequired))
+                vflFail(p, @"expected a priority above 0 and up to 1000");
         }
         [out appendBytes: &pred length: sizeof(pred)];
         if (!parens || vflPeek(p) != ',')
