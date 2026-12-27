@@ -1460,8 +1460,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 
 - (void) cut: sender {
     if ([self selectedRange].length > 0) {
-        if (![self _delegateChangeTextInRange: [self selectedRange]
-                            replacementString: @""])
+        if (![self _commandShouldChangeTextInRange: [self selectedRange] replacementString: @""])
             return;
 
         [self writeSelectionToPasteboard: [NSPasteboard generalPasteboard]
@@ -2068,25 +2067,16 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 - (void) deleteForward: sender {
     NSRange range = [self selectedRange];
 
-    if (range.length > 0) {
-        if (![self _delegateChangeTextInRange: range replacementString: @""])
+    if (range.length == 0) {
+        if (range.location >= [[self string] length])
             return;
-
-        [self _replaceCharactersInRange: range withString: @""];
-        [self didChangeText];
-    } else {
         range.length = 1;
-
-        if (![self _delegateChangeTextInRange: range replacementString: @""])
-            return;
-
-        if (NSMaxRange(range) <= [[self string] length]) { // TEST
-            [self _replaceCharactersInRange: range
-                                 withString: @""
-                     allowsTypingCoalescing: YES];
-            [self didChangeText];
-        }
     }
+    if (![self _commandShouldChangeTextInRange: range replacementString: @""])
+        return;
+
+    [self _replaceCharactersInRange: range withString: @""];
+    [self didChangeText];
     [self _setAndScrollToRange: NSMakeRange(range.location, 0)];
 }
 
@@ -2097,7 +2087,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 
     if (range.length > 0) {
 
-        if (![self _delegateChangeTextInRange: range replacementString: @""])
+        if (![self _commandShouldChangeTextInRange: range replacementString: @""])
             return;
 
         [self _replaceCharactersInRange: range withString: @""];
@@ -2105,9 +2095,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
     } else {
         if (range.location > 0) {
             range.location--;
-            if (![self _delegateChangeTextInRange: NSMakeRange(range.location,
-                                                               1)
-                                replacementString: @""])
+            if (![self _commandShouldChangeTextInRange: NSMakeRange(range.location, 1) replacementString: @""])
                 return;
 
             [self _replaceCharactersInRange: NSMakeRange(range.location, 1)
@@ -2146,18 +2134,16 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
                              selection.location == extra->_killSequenceLocation;
     NSString *killed = [[extra->_textStorage string] substringWithRange: range];
 
-    if (![self _delegateChangeTextInRange: range replacementString: @""])
+    if (range.length == 0 || ![self _commandShouldChangeTextInRange: range replacementString: @""])
         return;
 
-    if ([killed length] > 0) {
-        _NSInitializeKillRing();
-        if (!continuesSequence)
-            _NSNewKillRingSequence();
-        if (kind == NSTextViewKillLine)
-            _NSPrependToKillRing(killed);
-        else
-            _NSAppendToKillRing(killed);
-    }
+    _NSInitializeKillRing();
+    if (!continuesSequence)
+        _NSNewKillRingSequence();
+    if (kind == NSTextViewKillLine)
+        _NSPrependToKillRing(killed);
+    else
+        _NSAppendToKillRing(killed);
 
     [self _replaceCharactersInRange: range withString: @""];
     extra->_killSequenceKind = kind;
@@ -2260,7 +2246,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         range.length += delta;
     }
 
-    if (![self _delegateChangeTextInRange: range replacementString: @""])
+    if (range.length == 0 || ![self _commandShouldChangeTextInRange: range replacementString: @""])
         return;
 
     [self _replaceCharactersInRange: range withString: @""];
@@ -2278,7 +2264,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         range.length += delta;
     }
 
-    if (![self _delegateChangeTextInRange: range replacementString: @""])
+    if (range.length == 0 || ![self _commandShouldChangeTextInRange: range replacementString: @""])
         return;
 
     [self _replaceCharactersInRange: range withString: @""];
@@ -2588,29 +2574,29 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 
 - (void) transpose: sender {
     NSString *string = [NS_EXTRA(NSTextView, self)->_textStorage string];
-    NSRange range = [self selectedRange];
+    NSUInteger length = [string length], index = [self selectedRange].location;
 
-    if (range.length > 0)
+    if ([self selectedRange].length > 0 || index > length)
         return;
 
-    if (range.location > 0 && NSMaxRange(range) < [string length]) {
-        NSString *a, *b;
+    // At the end of a line the last two characters change places. macOS leaves an emoji at the end of the text alone.
+    if (index > 0 && (index == length || [string characterAtIndex: index] == '\n'))
+        index--;
+    if (index == length)
+        return;
+    NSRange after = [string rangeOfComposedCharacterSequenceAtIndex: index];
+    if (after.location == 0)
+        return;
+    NSRange before = [string rangeOfComposedCharacterSequenceAtIndex: after.location - 1];
+    NSRange range = NSUnionRange(before, after);
+    NSString *transposed = [[string substringWithRange: after] stringByAppendingString: [string substringWithRange: before]];
 
-        a = [string substringWithRange: NSMakeRange(range.location, 1)];
-        b = [string substringWithRange: NSMakeRange(range.location - 1, 1)];
+    if (![self _commandShouldChangeTextInRange: range replacementString: transposed])
+        return;
 
-        NSString *transposed = [b stringByAppendingString: a];
-
-        if (![self _delegateChangeTextInRange: NSMakeRange(range.location - 1,
-                                                           2)
-                            replacementString: transposed])
-            return;
-
-        [self _replaceCharactersInRange: NSMakeRange(range.location - 1, 2)
-                             withString: transposed
-                    useTypingAttributes: NO];
-        [self _setAndScrollToRange: NSMakeRange(range.location + 1, 0)];
-    }
+    [self _replaceCharactersInRange: range withString: transposed useTypingAttributes: NO];
+    [self didChangeText];
+    [self _setAndScrollToRange: NSMakeRange(NSMaxRange(range), 0)];
 }
 
 // ??? unclear as to how this works, seems to only make sense to me when on
@@ -4708,8 +4694,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     NSString *correction = [[sender selectedCell] stringValue];
     NSRange selectedRange = [self selectedRange];
 
-    if (![self _delegateChangeTextInRange: selectedRange
-                        replacementString: correction])
+    if (![self _commandShouldChangeTextInRange: selectedRange replacementString: correction])
         return;
 
     [self _replaceCharactersInRange: selectedRange
@@ -4722,8 +4707,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     NSString *correction = [sender title];
     NSRange selectedRange = [self selectedRange];
 
-    if (![self _delegateChangeTextInRange: selectedRange
-                        replacementString: correction])
+    if (![self _commandShouldChangeTextInRange: selectedRange replacementString: correction])
         return;
 
     [self _replaceCharactersInRange: selectedRange
