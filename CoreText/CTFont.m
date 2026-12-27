@@ -1128,13 +1128,12 @@ static bool fontCoversText(CTFontRef font, const UniChar *characters, CFIndex co
         return false;
     bool covers = CTFontGetGlyphsForCharacters(font, characters, glyphs, count);
     if (!covers) {
-        // A font needs no glyph for a variation selector. U+FE0F still asks for another font unless this one has emoji.
-        bool color = (CTFontGetSymbolicTraits(font) & kCTFontTraitColorGlyphs) != 0;
+        // A font needs no glyph for a variation selector.
         covers = true;
         for (CFIndex i = 0; i < count && covers; i++) {
             bool lowSurrogate = i > 0 && characters[i] >= 0xDC00 && characters[i] <= 0xDFFF &&
                     characters[i - 1] >= 0xD800 && characters[i - 1] <= 0xDBFF;
-            bool selector = i > 0 && (characters[i] == 0xFE0E || (color && characters[i] == 0xFE0F));
+            bool selector = i > 0 && (characters[i] == 0xFE0E || characters[i] == 0xFE0F);
             covers = glyphs[i] != 0 || lowSurrogate || selector;
         }
     }
@@ -1194,6 +1193,28 @@ static const char *substituteLanguage(const uint32_t *codePoints, size_t count, 
     return language;
 }
 
+// Takes the variation selectors for text (U+FE0E) and emoji (U+FE0F) style out of code points to look for a font for, as
+// a font need not have a glyph for them. Returns whether there are pictographs without U+FE0E: from U+1F300 on, macOS 26
+// takes also those that are text by default from the emoji font (black-box, CTFontCreateForString for each code point).
+// Test: tests/coretext-emoji-sequences.m
+static bool takeStyleSelectors(uint32_t *codePoints, size_t *count)
+{
+    bool pictographs = false, text = false;
+    size_t kept = 0;
+
+    for (size_t i = 0; i < *count; i++) {
+        uint32_t c = codePoints[i];
+        if (i > 0 && (c == 0xFE0E || c == 0xFE0F)) {
+            text = text || c == 0xFE0E;
+            continue;
+        }
+        pictographs = pictographs || (c >= 0x1F300 && u_hasBinaryProperty(c, UCHAR_EMOJI));
+        codePoints[kept++] = c;
+    }
+    *count = kept;
+    return pictographs && !text;
+}
+
 // A font other than the current one that has all of the text, or NULL. It has the current font's
 // size and matrix, as the substitute does on macOS 26.7.3 (black-box, tier 2; test
 // coretext-font-for-uncovered-text).
@@ -1215,6 +1236,12 @@ static CTFontRef substituteFont(CTFontRef currentFont, const UniChar *characters
         CFRelease(candidate);
     }
 
+    uint32_t *wanted = malloc(count * sizeof(*wanted));
+    if (wanted == NULL)
+        return NULL;
+    memcpy(wanted, codePoints, count * sizeof(*wanted));
+    bool color = takeStyleSelectors(wanted, &count) || emoji || KTHasEmojiPresentation(characters, length, 0);
+
     // Otherwise ask the font system for any face covering the text, ranked by
     // the style of the current font and the language, if one is given.
     CGFontRef graphicsFont = [ktFont(currentFont) copyGraphicsFont];
@@ -1224,8 +1251,12 @@ static CTFontRef substituteFont(CTFontRef currentFont, const UniChar *characters
     const char *languageName = NULL;
     if (language != NULL && CFGetTypeID(language) == CFStringGetTypeID())
         languageName = [(NSString *) language UTF8String];
-    O2FontRef substitute = O2FontCreateWithCodePointCoverage(codePoints, count, baseFace,
-                                                             substituteLanguage(codePoints, count, languageName), emoji);
+    const char *wantedLanguage = substituteLanguage(wanted, count, languageName);
+    O2FontRef substitute = O2FontCreateWithCodePointCoverage(wanted, count, baseFace, wantedLanguage, color);
+    // Of the other kind rather than none.
+    if (substitute == nil && !emoji)
+        substitute = O2FontCreateWithCodePointCoverage(wanted, count, baseFace, wantedLanguage, !color);
+    free(wanted);
     CGFontRelease(graphicsFont);
     CTFontRef result = NULL;
     if (substitute != nil) {
@@ -1298,9 +1329,12 @@ CTFontRef CTFontCreateForStringWithLanguage(CTFontRef currentFont, CFStringRef s
 
     // No one font has all of the text: take the font for the first character
     // that the current font lacks and that some font has. What no font has
-    // does not count.
+    // does not count. A variation selector goes with its character.
     for (size_t i = 0; result == NULL && i < count; i++) {
-        UniChar units[2];
+        if (i > 0 && (codePoints[i] == 0xFE0E || codePoints[i] == 0xFE0F))
+            continue;
+        size_t used = i + 1 < count && (codePoints[i + 1] == 0xFE0E || codePoints[i + 1] == 0xFE0F) ? 2 : 1;
+        UniChar units[3];
         CFIndex unitCount = 1;
         if (codePoints[i] >= 0x10000) {
             units[0] = (UniChar) (0xD800 + ((codePoints[i] - 0x10000) >> 10));
@@ -1309,8 +1343,10 @@ CTFontRef CTFontCreateForStringWithLanguage(CTFontRef currentFont, CFStringRef s
         } else {
             units[0] = (UniChar) codePoints[i];
         }
+        if (used == 2)
+            units[unitCount++] = (UniChar) codePoints[i + 1];
         if (!fontCoversText(currentFont, units, unitCount))
-            result = substituteFont(currentFont, units, unitCount, &codePoints[i], 1, language, false);
+            result = substituteFont(currentFont, units, unitCount, &codePoints[i], used, language, false);
     }
 
     // Valid text always gets a font: a text engine draws with what it is given

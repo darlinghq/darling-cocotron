@@ -53,6 +53,14 @@ int main(void) {
         checkText("accent", @"e\u0301", NO);
         checkText("Hebrew with a point", @"\u05D0\u05B8", NO);
 
+        // When no font has all of a sequence, none is taken that would lose the glyph of its first character.
+        for (NSString *marked in @[ @"a\u20E3", @"\u4E2D\u20E3" ]) {
+            NSFont *font = [fixed(marked, NSMakeRange(0, 2)) attribute: NSFontAttributeName atIndex: 0 effectiveRange: NULL];
+            unichar first = [marked characterAtIndex: 0];
+            CGGlyph glyph = 0;
+            CHECK(CTFontGetGlyphsForCharacters((CTFontRef) font, &first, &glyph, 1), "a mark in no font of its letter");
+        }
+
         // A range that ends inside a sequence is extended to all of it.
         NSMutableAttributedString *string = fixed(@"\U0001F468\u200D\U0001F469", NSMakeRange(0, 2));
         CHECK(isEmoji([string attribute: NSFontAttributeName atIndex: 4 effectiveRange: NULL]), "part of a sequence");
