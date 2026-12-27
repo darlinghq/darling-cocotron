@@ -26,10 +26,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTextAttachment.h>
 #import <CoreText/CoreText.h>
 
-// Whether a composed character sequence needs another font. A variation selector the font has no glyph for (U+FE0E, U+FE0F)
-// does: it can ask for the emoji font.
+// Whether the font lacks a glyph for a composed character sequence. With selectors, one for a variation selector counts
+// (U+FE0E, U+FE0F), which can ask for another font.
 #define LONGEST_SEQUENCE 64
-static BOOL fontLacksGlyphForSequence(NSFont *font, NSString *sequence) {
+static BOOL fontLacksGlyphForSequence(NSFont *font, NSString *sequence, BOOL selectors) {
     NSUInteger length = [sequence length];
     unichar chars[LONGEST_SEQUENCE];
     CGGlyph glyphs[LONGEST_SEQUENCE];
@@ -42,10 +42,14 @@ static BOOL fontLacksGlyphForSequence(NSFont *font, NSString *sequence) {
         BOOL lowSurrogate = i > 0 && CFStringIsSurrogateLowCharacter(chars[i]) &&
                 CFStringIsSurrogateHighCharacter(chars[i - 1]);
         BOOL selector = chars[i] == 0xFE0E || chars[i] == 0xFE0F;
-        if (glyphs[i] == 0 && !lowSurrogate && (selector || !KTIsDefaultIgnorableCharacter(chars[i])))
+        if (glyphs[i] == 0 && !lowSurrogate && (selector ? selectors : !KTIsDefaultIgnorableCharacter(chars[i])))
             return YES;
     }
     return NO;
+}
+
+static BOOL isColorFont(NSFont *font) {
+    return font != nil && (CTFontGetSymbolicTraits((CTFontRef) font) & kCTFontColorGlyphsTrait) != 0;
 }
 
 @implementation NSMutableAttributedString (NSMutableAttributedString_AppKit)
@@ -96,7 +100,7 @@ static BOOL fontLacksGlyphForSequence(NSFont *font, NSString *sequence) {
         }
         if (font) {
             NSCharacterSet *fontCharSet = nil;
-            NSRange testRange = NSIntersectionRange(range, effectiveRange);
+            NSRange testRange = NSIntersectionRange(NSMakeRange(location, limit - location), effectiveRange);
             unichar *chars = malloc(sizeof(unichar) * testRange.length);
             if (chars) {
                 [string getCharacters: chars range: testRange];
@@ -117,8 +121,15 @@ static BOOL fontLacksGlyphForSequence(NSFont *font, NSString *sequence) {
                     if (sequence.location == position && (sequence.length > 1 || emoji)) {
                         NSString *text = [string substringWithRange: sequence];
                         emoji = emoji || [text rangeOfString: @"\uFE0F" options: NSLiteralSearch].length > 0;
-                        NSFont *substitute = emoji || fontLacksGlyphForSequence(font, text)
-                                ? [self _substituteFontForText: text userFont: font] : nil;
+                        BOOL lacks = fontLacksGlyphForSequence(font, text, YES);
+                        NSFont *substitute = emoji || lacks ? [self _substituteFontForText: text userFont: font] : nil;
+                        BOOL color = isColorFont(substitute) && !isColorFont(font);
+                        // Without a font for all of it, each character is looked at on its own below.
+                        // A font that lacks only the selector can be its own substitute: the font object stays as it is.
+                        if (substitute != nil && !color &&
+                            (!lacks || [[substitute fontName] isEqualToString: [font fontName]] ||
+                             fontLacksGlyphForSequence(substitute, text, NO)))
+                            substitute = nil;
                         if (substitute != nil) {
                             if (![substitute isEqual: font] || NSMaxRange(sequence) > NSMaxRange(effectiveRange))
                                 [self addAttribute: NSFontAttributeName value: substitute range: sequence];
