@@ -496,6 +496,9 @@ static void followMenuBarOwnership(void) {
         stopWatchingYielded();
         return;
     }
+    // An application that is active without the focus in one of its windows gets no focus-out.
+    if (frontKnown)
+        [NSApp _systemFocusMovedToAnotherClient];
     if (ownsBar && frontKnown) {
         if (yieldedTo != front) {
             stopWatchingYielded();
