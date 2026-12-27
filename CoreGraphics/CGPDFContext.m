@@ -24,19 +24,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // Documented as a number of CGPDFAccessPermissions. GUESS: the string follows its siblings'.
 const CFStringRef kCGPDFContextAccessPermissions = CFSTR("kCGPDFContextAccessPermissions");
 
-// Whether the permissions leave something out. GUESS: the eight public permissions are the low eight bits, and a value
-// that is no number counts as a restriction.
-static bool restrictsAccess(id permissions) {
-    if (permissions == nil)
-        return false;
-    return ![permissions isKindOfClass:[NSNumber class]] || ([permissions unsignedIntValue] & 0xff) != 0xff;
-}
-
-// The PDF writer cannot encrypt or restrict yet. A request for encryption or for
-// restricted access is refused instead of writing an unprotected file the caller
-// believes is protected.
+// The PDF writer cannot encrypt or restrict yet. A request for encryption is refused
+// instead of writing an unprotected file the caller believes is protected. Access
+// permissions only limit what a reader of the file may do, so they are accepted and ignored.
 static bool requestsEncryption(NSDictionary *info) {
-    return restrictsAccess([info objectForKey:(id)kCGPDFContextAccessPermissions]) || [info objectForKey:(id)kCGPDFContextUserPassword] ||
+    return [info objectForKey:(id)kCGPDFContextUserPassword] ||
            [info objectForKey:(id)kCGPDFContextOwnerPassword] ||
            [info objectForKey:(id)kCGPDFContextEncryptionKeyLength];
 }

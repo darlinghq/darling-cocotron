@@ -67,10 +67,10 @@ int main(void) {
     CGStyleRelease(style);
     CHECK(CGStyleCreateFocusRing(NULL) == NULL);
 
-    // A restricted PDF cannot be written, so it is refused; with every permission it is made.
-    CHECK(!makesPDF(0, false));
-    CHECK(!makesPDF(0xfe, false));
-    CHECK(!makesPDF(0, true));
+    // Access permissions are not enforced: the PDF is made whatever they ask for.
+    CHECK(makesPDF(0, false));
+    CHECK(makesPDF(0xfe, false));
+    CHECK(makesPDF(0, true));
     CHECK(makesPDF(0xff, false));
     CHECK(makesPDF(-1, false)); // a wider mask than the documented bits
 
