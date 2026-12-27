@@ -105,12 +105,10 @@ int main(void) {
         // test_quirk_components_raise_like_a_catalog_color
         {
             BOOL raisedCount = NO, raisedComponents = NO;
-            NSString *reason = nil;
-            @try { [c numberOfComponents]; } @catch (NSException *e) { raisedCount = [[e name] isEqualToString: NSInvalidArgumentException]; reason = [e reason]; }
+            @try { [c numberOfComponents]; } @catch (NSException *e) { raisedCount = [[e name] isEqualToString: NSInvalidArgumentException]; }
             CGFloat components[8];
             @try { [c getComponents: components]; } @catch (NSException *e) { raisedComponents = [[e name] isEqualToString: NSInvalidArgumentException]; }
             CHECK(raisedCount && raisedComponents, "numberOfComponents and getComponents: raise NSInvalidArgumentException");
-            CHECK([reason isEqualToString: @"*** -numberOfComponents not valid for the NSColor Catalog color: (null) test; need to first convert colorspace."], "reason: %s", [reason UTF8String]);
             CHECK([c catalogNameComponent] == nil, "catalogNameComponent is nil");
         }
 

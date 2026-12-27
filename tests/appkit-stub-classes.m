@@ -129,11 +129,17 @@ int main(void)
         checkStub(@"_NSTextFormattingViewController", [NSViewController class]);
         checkStub(@"_NSTextFormattingViewControllerComponentGroup", [NSObject class]);
         checkStub(@"_NSTextFormattingViewControllerConfiguration", [NSObject class]);
+        checkStub(@"NSTokenAttachmentCell", [NSTextAttachmentCell class]);
         checkStub(@"NSEmojiImageAsset", [NSObject class]);
         checkStub(@"NSEmojiImageStrike", [NSObject class]);
         checkStub(@"_NSCloudSharingParticipantDetails", [NSObject class]);
         checkStubSignatures(@"NSGlassView");
         checkStubSignatures(@"NSPreferences");
+        checkStubSignatures(@"NSTokenAttachmentCell");
+        // An inherited method keeps the signature that it has in the superclass.
+        id tokenCell = [[[NSClassFromString(@"NSTokenAttachmentCell") alloc] init] autorelease];
+        expect([[tokenCell methodSignatureForSelector:@selector(cellSize)] methodReturnLength] == sizeof(NSSize),
+               @"NSTokenAttachmentCell cellSize returns a size");
         checkIvar(@"NSPreferences", "_currentModule");
         checkIvar(@"NSPreferences", "_preferencesPanel");
         checkIvar(@"NSPreferencesModule", "_preferencesView");

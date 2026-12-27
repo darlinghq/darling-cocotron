@@ -30,6 +30,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSButton.h>
 #import <AppKit/NSImageRep.h>
+#import <AppKit/NSMenu.h>
 #import <AppKit/NSTableView.h>
 #import <AppKit/NSTextView.h>
 #import <AppKit/NSView.h>
@@ -190,4 +191,38 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @end
 
 @implementation _NSThemeWidget
+@end
+
+// Two private classes behind the Services menu. Applications look them up by name, check that they implement the methods below and
+// exchange the implementation of -populateMenu:withServiceEntries:forDisplay: to filter the entries; some do not start when the
+// check fails. Observed on macOS 26.7.3 through the Objective-C runtime and on instances: both are subclasses of NSObject, the
+// methods have these types, a new entry has no bundle identifier, and populating a menu with an empty array removes the items it had.
+//
+// Darling has no Services registry (see NSUpdateDynamicServices), so there are no entries to put into a menu, nothing here creates an
+// instance, and an exchanged implementation is never called. The other macOS methods are absent and raise "unrecognized selector".
+// Test: tests/appkit-services-menu-updater.m
+@interface _NSServiceEntry : NSObject
+- (NSString *) bundleIdentifier;
+@end
+
+@implementation _NSServiceEntry
+
+// An entry that stands for no service, the only kind there is here.
+- (NSString *) bundleIdentifier {
+    return nil;
+}
+
+@end
+
+@interface _NSServicesMenuUpdater : NSObject
+- (void) populateMenu: (NSMenu *) menu withServiceEntries: (NSArray *) entries forDisplay: (BOOL) forDisplay;
+@end
+
+@implementation _NSServicesMenuUpdater
+
+// STUB: adds no items, whatever the entries are, as none of them can stand for a service.
+- (void) populateMenu: (NSMenu *) menu withServiceEntries: (NSArray *) entries forDisplay: (BOOL) forDisplay {
+    [menu removeAllItems];
+}
+
 @end

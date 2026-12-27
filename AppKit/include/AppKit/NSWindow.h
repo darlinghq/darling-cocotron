@@ -338,6 +338,9 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         BOOL _closingByUser;
         BOOL _hidesOnDeactivate;
         BOOL _hiddenForDeactivate;
+        // An alert's window, which has the normal level while the application is inactive, and whether it has that now
+        BOOL _normalLevelWhileInactive;
+        BOOL _levelIsLowered;
         BOOL _isActive;
         BOOL _viewsNeedDisplay;
         // Display cycles in a row that ended with a new request made during them; zeroed by a clean cycle and by a cycle

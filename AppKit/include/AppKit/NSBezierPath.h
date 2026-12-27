@@ -138,6 +138,9 @@ enum {
 @property(nonatomic) BOOL cachesBezierPath;
 
 - (int) elementCount;
+// The path as a CGPath; setting it replaces the elements
+@property CGPathRef CGPath;
+
 - (NSBezierPathElement) elementAtIndex: (int) index;
 - (NSBezierPathElement) elementAtIndex: (int) index
                       associatedPoints: (null_unspecified NSPoint *) points;

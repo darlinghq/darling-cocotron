@@ -817,6 +817,73 @@ static void darlingCGWindowCaptureError(int error, void *userData)
 }
 #endif
 
+extern CGImageRef CGSCopyScreenImage(CGRect rect, bool showsCursor);
+
+// The screen under `bounds` as 32 bit little endian premultiplied ARGB, width x height pixels, NULL when
+// the screen cannot be read. The caller frees it.
+static uint8_t *darlingCopyScreenPixels(CGRect bounds, uint32_t width, uint32_t height, uint32_t stride)
+{
+    CGImageRef screen = CGSCopyScreenImage(bounds, false);
+    if (screen != NULL) {
+        uint8_t *bytes = calloc((size_t) height * stride, 1);
+        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+        CGContextRef context = bytes == NULL ? NULL : CGBitmapContextCreate(bytes, width, height, 8, stride, space,
+            kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
+        CGColorSpaceRelease(space);
+        if (context != NULL) {
+            CGContextDrawImage(context, CGRectMake(0, 0, width, height), screen);
+            CGContextRelease(context);
+        } else {
+            free(bytes);
+            bytes = NULL;
+        }
+        CGImageRelease(screen);
+        return bytes;
+    }
+#if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
+    struct darling_cg_window_capture_state state;
+    struct darling_screen_capture_callbacks callbacks = {
+        .frame = darlingCGWindowCaptureFrame,
+        .error = darlingCGWindowCaptureError,
+    };
+    struct darling_screen_capture_stream *stream = NULL;
+
+    pthread_mutex_init(&state.mutex, NULL);
+    pthread_cond_init(&state.cond, NULL);
+    state.done = false;
+    state.gotFrame = false;
+    state.width = width;
+    state.height = height;
+    state.stride = stride;
+    state.bytes = NULL;
+
+    if (darling_screen_capture_open((int32_t) bounds.origin.x, (int32_t) bounds.origin.y,
+            width, height, 0, darling_screen_capture_supports_hdr() ? 1 : 0,
+            &callbacks, &state, &stream) == 0) {
+        darling_screen_capture_start(stream, 1);
+        pthread_mutex_lock(&state.mutex);
+        for (int i = 0; i < 100 && !state.done; i++) {
+            struct timespec ts;
+            clock_gettime(CLOCK_REALTIME, &ts);
+            ts.tv_nsec += 20 * 1000 * 1000;
+            if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
+            pthread_cond_timedwait(&state.cond, &state.mutex, &ts);
+            pthread_mutex_unlock(&state.mutex);
+            darling_screen_capture_wait(stream, 20);
+            pthread_mutex_lock(&state.mutex);
+        }
+        pthread_mutex_unlock(&state.mutex);
+        darling_screen_capture_close(stream);
+    }
+    pthread_cond_destroy(&state.cond);
+    pthread_mutex_destroy(&state.mutex);
+    if (state.gotFrame)
+        return state.bytes;
+    free(state.bytes);
+#endif
+    return NULL;
+}
+
 static CGRect darlingWindowBoundsFromDescription(NSDictionary *description)
 {
     NSDictionary *bounds = [description objectForKey: (NSString *) kCGWindowBounds];
@@ -830,14 +897,15 @@ CGImageRef __nullable CGWindowListCreateImageFromArray(CGRect screenBounds,
                                                        CFArrayRef windowArray,
                                                        CGWindowImageOption imageOption)
 {
-    if (windowArray == NULL || CGRectIsNull(screenBounds) || CGRectIsEmpty(screenBounds))
+    // CGRectNull asks for the smallest rectangle that holds the windows.
+    if (windowArray == NULL || (!CGRectIsNull(screenBounds) && CGRectIsEmpty(screenBounds)))
         return NULL;
 
     bool shouldBeOpaque = (imageOption & kCGWindowImageShouldBeOpaque) != 0;
     bool onlyShadows = (imageOption & kCGWindowImageOnlyShadows) != 0;
 
     CGRect captureBounds = screenBounds;
-    if (CGRectIsInfinite(captureBounds)) {
+    if (CGRectIsInfinite(captureBounds) || CGRectIsNull(captureBounds)) {
         CFArrayRef desc = CGWindowListCreateDescriptionFromArray(windowArray);
         CGRect unionRect = CGRectNull;
         if (desc) {
@@ -860,47 +928,21 @@ CGImageRef __nullable CGWindowListCreateImageFromArray(CGRect screenBounds,
     if (width == 0 || height == 0)
         return NULL;
 
-#if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
     if (CFArrayGetCount(windowArray) != 0 && !onlyShadows) {
-        struct darling_cg_window_capture_state state;
-        struct darling_screen_capture_callbacks callbacks = {
-            .frame = darlingCGWindowCaptureFrame,
-            .error = darlingCGWindowCaptureError,
-        };
-        struct darling_screen_capture_stream *stream = NULL;
+        // Windows that do not exist make no image.
+        CFArrayRef existing = CGWindowListCreateDescriptionFromArray(windowArray);
+        CFIndex found = existing == NULL ? 0 : CFArrayGetCount(existing);
+        if (existing != NULL)
+            CFRelease(existing);
+        if (found == 0)
+            return NULL;
+
+        uint32_t stride = (((uint32_t) width * 4 + 15u) & ~15u);
+        uint8_t *bytes = darlingCopyScreenPixels(captureBounds, (uint32_t) width, (uint32_t) height, stride);
         CGImageRef image = NULL;
 
-        pthread_mutex_init(&state.mutex, NULL);
-        pthread_cond_init(&state.cond, NULL);
-        state.done = false;
-        state.gotFrame = false;
-        state.width = (uint32_t) width;
-        state.height = (uint32_t) height;
-        state.stride = ((state.width * 4 + 15u) & ~15u);
-        state.bytes = NULL;
-
-        if (darling_screen_capture_open((int32_t) captureBounds.origin.x, (int32_t) captureBounds.origin.y,
-                (uint32_t) width, (uint32_t) height, 0, darling_screen_capture_supports_hdr() ? 1 : 0,
-                &callbacks, &state, &stream) == 0) {
-            darling_screen_capture_start(stream, 1);
-            pthread_mutex_lock(&state.mutex);
-            for (int i = 0; i < 100 && !state.done; i++) {
-                struct timespec ts;
-                clock_gettime(CLOCK_REALTIME, &ts);
-                ts.tv_nsec += 20 * 1000 * 1000;
-                if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
-                pthread_cond_timedwait(&state.cond, &state.mutex, &ts);
-                pthread_mutex_unlock(&state.mutex);
-                darling_screen_capture_wait(stream, 20);
-                pthread_mutex_lock(&state.mutex);
-            }
-            pthread_mutex_unlock(&state.mutex);
-            darling_screen_capture_close(stream);
-        }
-
-        if (state.gotFrame && state.bytes) {
-            /* True per-window isolated content is unavailable through the
-             * ScreenCast portal; we composite visible screen pixels for the
+        if (bytes) {
+            /* A window's content on its own is not read; we composite visible screen pixels for the
              * selected windows' bounds in back-to-front order. Occluded regions
              * therefore reflect what was visible on screen at capture time. */
             CFArrayRef desc = CGWindowListCreateDescriptionFromArray(windowArray);
@@ -925,7 +967,7 @@ CGImageRef __nullable CGWindowListCreateImageFromArray(CGRect screenBounds,
                         if (y1 > (int) height) y1 = (int) height;
                         for (int y = y0; y < y1; y++) {
                             uint8_t *dst = canvas + (size_t) y * canvasStride + (size_t) x0 * 4;
-                            uint8_t *src = state.bytes + (size_t) y * state.stride + (size_t) x0 * 4;
+                            uint8_t *src = bytes + (size_t) y * stride + (size_t) x0 * 4;
                             memcpy(dst, src, (size_t) (x1 - x0) * 4);
                             if (shouldBeOpaque)
                                 for (int x = x0; x < x1; x++) canvas[(size_t) y * canvasStride + (size_t) x * 4 + 3] = 0xff;
@@ -945,17 +987,9 @@ CGImageRef __nullable CGWindowListCreateImageFromArray(CGRect screenBounds,
                 free(canvas);
             }
         }
-        free(state.bytes);
-        pthread_cond_destroy(&state.cond);
-        pthread_mutex_destroy(&state.mutex);
-        if (image)
-            return image;
-        return NULL;
+        free(bytes);
+        return image;
     }
-#else
-    if (CFArrayGetCount(windowArray) != 0)
-        return NULL;
-#endif
 
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
     CGContextRef context = CGBitmapContextCreate(NULL, width, height, 8, 0, space,
@@ -1021,19 +1055,33 @@ CGImageRef __nullable CGWindowListCreateImage(CGRect screenBounds,
         }
     }
 
-#if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
-    {
-        CFArrayRef windows = CGWindowListCreate(listOption, windowID);
-        CGImageRef image = NULL;
-        if (windows != NULL) {
-            image = CGWindowListCreateImageFromArray(screenBounds, windows, imageOption);
-            CFRelease(windows);
+    // Every window on the screen is what the screen shows, whether or not the window list names it.
+    if (!(listOption & (kCGWindowListOptionOnScreenAboveWindow | kCGWindowListOptionOnScreenBelowWindow |
+                kCGWindowListOptionIncludingWindow)) && !(imageOption & kCGWindowImageOnlyShadows)) {
+        CGRect rect = screenBounds;
+        if (CGRectIsNull(rect) || CGRectIsInfinite(rect)) {
+            CGDirectDisplayID displays[16];
+            uint32_t count = 0;
+            CGGetActiveDisplayList(16, displays, &count);
+            rect = CGRectNull;
+            for (uint32_t i = 0; i < count; i++)
+                rect = CGRectUnion(rect, CGDisplayBounds(displays[i]));
         }
-        return image;
+        CGImageRef screen = CGSCopyScreenImage(rect, false);
+        if (screen != NULL) {
+            if (!(imageOption & kCGWindowImageNominalResolution) || CGImageGetWidth(screen) == (size_t) rect.size.width)
+                return screen;
+            CGImageRelease(screen);
+        }
     }
-#else
-    return NULL;
-#endif
+
+    CFArrayRef windows = CGWindowListCreate(listOption, windowID);
+    CGImageRef image = NULL;
+    if (windows != NULL) {
+        image = CGWindowListCreateImageFromArray(screenBounds, windows, imageOption);
+        CFRelease(windows);
+    }
+    return image;
 }
 
 CGError _CGSWindowDrawImage(CGSConnectionID cid, CGSWindowID wid, CGImageRef image, CGPoint origin)

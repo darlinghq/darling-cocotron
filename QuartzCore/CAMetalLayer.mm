@@ -701,6 +701,9 @@ static CFTimeInterval displayFrameInterval(void) {
 	[_EDRMetadata release];
 	[_developerHUDProperties release];
 	[_drawableCondition release];
+	if (_dropQueue != NULL) {
+		dispatch_release(_dropQueue);
+	}
 
 	reportGLErrors();
 	if (_tex != 0) {
@@ -935,7 +938,21 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	NSDate* endTime = [NSDate dateWithTimeIntervalSinceNow: 1];
 	NSDate* dropTime = [NSDate dateWithTimeIntervalSinceNow: 1.0 / 30];
 
+	BOOL creationFailed = NO;
+
 	while (_usableDrawablesBitmap == 0) {
+		// A layer in no window has drawables too. They are made for the first caller that asks, since most layers get
+		// a window before that. Evidence: black-box observation on macOS 26.7.3 (tier 2).
+		// Test: tests/quartzcore-metal-layer-no-window.m
+		if (NS_EXTRA(CALayer, self)->_context == nil && !_drawables[0] && !creationFailed && _device && _drawableSize.width > 0 && _drawableSize.height > 0) {
+			CGLContextObj prev = CGLGetCurrentContext();
+			CGLSetCurrentContext(NULL);
+			[self createDrawablesInGLContext: NULL];
+			CGLSetCurrentContext(prev);
+			creationFailed = !_drawables[0];
+			continue;
+		}
+
 		if (![NSThread isMainThread]) {
 			// A busy main thread takes no queued present. After about two frames without a drawable, the
 			// frame being made now supersedes the oldest queued present, as below: Qt's render thread
@@ -1409,6 +1426,29 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	std::shared_ptr<CAMetalDrawableActual> overflowed;
 
 	[_drawableCondition lock];
+	if (NS_EXTRA(CALayer, self)->_context == nil) {
+		// No window shows the frame, so it is reported as dropped once the GPU is done with it, but a window that the
+		// layer gets later does (see -_setContext:). It keeps its place in the pool until the next frame replaces it.
+		std::shared_ptr<CAMetalDrawableActual> frame = _drawables[drawableID];
+		if (frame) {
+			std::shared_ptr<CAMetalDrawableActual> superseded = std::move(_frameWithoutWindow);
+			_frameWithoutWindow = frame;
+			frame->keepSlot();
+			if (_dropQueue == NULL) {
+				_dropQueue = dispatch_queue_create("CAMetalLayer dropped frames", NULL);
+			}
+			// in order, so the superseded frame was reported before another one can take its place
+			dispatch_async(_dropQueue, ^{
+				frame->texture()->waitForRendering();
+				frame->didDrop();
+				if (superseded) {
+					superseded->giveBackSlot();
+				}
+			});
+		}
+		[_drawableCondition unlock];
+		return;
+	}
 	// Every entry names a drawable that is still checked out, since -nextDrawable
 	// cleared its _usableDrawablesBitmap bit and -releaseDrawable: only sets it
 	// back after a -prepareRender already popped the entry. So the queue cannot
@@ -1479,6 +1519,28 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	reportGLErrors();
 }
 
+// Makes the drawables, for display through the GL context, or for a layer that is in no window (NULL).
+// The current GL context has to be that one. Called with the drawable lock held.
+- (void)createDrawablesInGLContext: (CGLContextObj)glContext
+{
+	Indium::PixelFormat pixelFormat = indiumPixelFormat(_pixelFormat);
+
+	// A drawable the device cannot make is left out rather than ending the process:
+	// -nextDrawable then has fewer drawables to hand out, or none, and returns nil
+	// when it runs out, as it does when the layer has no device.
+	for (size_t i = 0; i < _maximumDrawableCount; ++i) {
+		try {
+			_drawables[i] = std::make_shared<CAMetalDrawableActual>(self, _drawableSize, i, pixelFormat, colorspaceIsLinearLight(_colorspace), ((MTLDeviceInternal*)self.device).device, glContext, glContext != NULL && _glImportsSemaphores);
+		} catch (const std::exception& e) {
+			NSLog(@"CAMetalLayer: cannot create a %gx%g drawable: %s", _drawableSize.width, _drawableSize.height, e.what());
+			break;
+		}
+		_usableDrawablesBitmap |= 1u << i;
+	}
+
+	_drawablesUseDMABuf = _drawables[0] && _drawables[0]->texture()->usesDMABuf();
+}
+
 - (void)recreateDrawables
 {
 	// decided before the drawable lock is taken, as dropping a swapchain takes it
@@ -1514,39 +1576,25 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	}
 
 	if (!_device || !NS_EXTRA(CALayer, self)->_context.glContext || _drawableSize.width == 0 || _drawableSize.height == 0) {
-		// can't create new drawables
+		// can't create new drawables; a layer without a context gets them in -nextDrawable
+		[_drawableCondition broadcast];
 		[_drawableCondition unlock];
 		return;
 	}
 
-	Indium::PixelFormat pixelFormat = indiumPixelFormat(_pixelFormat);
-
 	CGLContextObj prev = CGLGetCurrentContext();
-	CGLSetCurrentContext(NS_EXTRA(CALayer, self)->_context.glContext);
+	CGLContextObj glContext = NS_EXTRA(CALayer, self)->_context.glContext;
+	CGLSetCurrentContext(glContext);
 
-	CAMetalZeroCopyFlushDeferredGLObjects(NS_EXTRA(CALayer, self)->_context.glContext);
+	CAMetalZeroCopyFlushDeferredGLObjects(glContext);
 
 	// ask the context once whether it can wait on the drawables' semaphores
-	if (_semaphoreProbeContext != NS_EXTRA(CALayer, self)->_context.glContext) {
+	if (_semaphoreProbeContext != glContext) {
 		_glImportsSemaphores = CAMetalDrawableGLImportsSemaphores();
-		_semaphoreProbeContext = NS_EXTRA(CALayer, self)->_context.glContext;
+		_semaphoreProbeContext = glContext;
 	}
 
-	// now let's start creating the new drawables
-	// A drawable the device cannot make is left out rather than ending the process:
-	// -nextDrawable then has fewer drawables to hand out, or none, and returns nil
-	// when it runs out, as it does when the layer has no device.
-	for (size_t i = 0; i < _maximumDrawableCount; ++i) {
-		try {
-			_drawables[i] = std::make_shared<CAMetalDrawableActual>(self, _drawableSize, i, pixelFormat, colorspaceIsLinearLight(_colorspace), ((MTLDeviceInternal*)self.device).device, NS_EXTRA(CALayer, self)->_context.glContext, _glImportsSemaphores);
-		} catch (const std::exception& e) {
-			NSLog(@"CAMetalLayer: cannot create a %gx%g drawable: %s", _drawableSize.width, _drawableSize.height, e.what());
-			break;
-		}
-		_usableDrawablesBitmap |= 1u << i;
-	}
-
-	_drawablesUseDMABuf = _drawables[0] && _drawables[0]->texture()->usesDMABuf();
+	[self createDrawablesInGLContext: glContext];
 
 	// now signal the right number of waiters
 	for (size_t i = 0; i < _maximumDrawableCount; ++i) {
@@ -1561,6 +1609,7 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 			reportGLErrors();
 			glDeleteTextures(1, &_tex);
 			[self createRenderTexture];
+			_showsFrameFromBefore = NO;
 		}
 	}
 
@@ -1589,7 +1638,7 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	// while that looks the same as compositing it: nothing drawn over it, no transform, opacity or clip
 	// that a plane cannot show. Decided again every pass, as views move, hide and stack differently.
 	CALayerContext* context = NS_EXTRA(CALayer, self)->_context;
-	_planeAllowed = !forcesOpenGLPresentation() && CALayerCanPresentOnOwnPlane(self, [context layer]);
+	_planeAllowed = !forcesOpenGLPresentation() && !_showsFrameFromBefore && CALayerCanPresentOnOwnPlane(self, [context layer]);
 
 	if ([self presentsThroughSwapchain]) {
 		if (_planeAllowed) {
@@ -1863,6 +1912,9 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	}
 	_tex = 0;
 	_semaphoreProbeContext = NULL;
+	// the next render pass decides it for the new context, and tries for a plane again
+	_planeAllowed = NO;
+	_attemptedPlane = NO;
 
 	// Drop the old drawables and, once there is a GL context, make new ones in
 	// it. A layer is usually configured (device, drawableSize) before it is put
@@ -1878,6 +1930,21 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	// create our textures now using the context's CGLContext
 	CGLSetCurrentContext(context.glContext);
 	[self createRenderTexture];
+	_showsFrameFromBefore = NO;
+	// the last frame that was presented without a window shows now
+	[_drawableCondition lock];
+	std::shared_ptr<CAMetalDrawableActual> frame = std::move(_frameWithoutWindow);
+	_frameWithoutWindow = nullptr;
+	[_drawableCondition unlock];
+	if (frame) {
+		auto texture = frame->texture();
+		if (texture->width() == (size_t)_drawableSize.width && texture->height() == (size_t)_drawableSize.height && texture->waitForRendering()) {
+			texture->uploadToGL(_tex);
+			_texWritten = YES;
+			// extended range values need the plane more than the first frame does: composited frames hold 0 to 1
+			_showsFrameFromBefore = !_wantsExtendedDynamicRangeContent;
+		}
+	}
 	CGLSetCurrentContext(prev);
 }
 

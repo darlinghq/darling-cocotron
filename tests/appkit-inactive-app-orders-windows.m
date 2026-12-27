@@ -285,6 +285,18 @@ static int runOther(double seconds, const char *policy) {
     return 0;
 }
 
+static BOOL isListedOnScreen(NSWindow *window) {
+    const void *number = (const void *) (uintptr_t) [window windowNumber];
+    CFArrayRef numbers = CFArrayCreate(NULL, &number, 1, NULL);
+    CFArrayRef list = CGWindowListCreateDescriptionFromArray(numbers);
+    BOOL onScreen = list != NULL && CFArrayGetCount(list) == 1 &&
+                    [[(NSDictionary *) CFArrayGetValueAtIndex(list, 0) objectForKey: (NSString *) kCGWindowIsOnscreen] boolValue];
+    if (list != NULL)
+        CFRelease(list);
+    CFRelease(numbers);
+    return onScreen;
+}
+
 // The background application. In the harness mode it only reports; with a
 // child process playing the other client (the self-checking mode) it also
 // judges.
@@ -398,6 +410,11 @@ static int runBackground(const char *self, const char *policy, const char *when,
                             [main setTitle: @"FS-BG-MAIN"];
                             [main orderFront: nil];
                             expect([main isVisible], "a window ordered in while inactive is visible");
+                            expect(isListedOnScreen(main), "and is on screen in the window list");
+                            [main orderOut: nil];
+                            expect(!isListedOnScreen(main), "a window ordered out is not");
+                            [main orderFront: nil];
+                            expect(isListedOnScreen(main), "a window ordered in again is");
                             expect([[NSApp orderedWindows] containsObject: main],
                                    "and is in the ordered window list");
                             expect(![main isKeyWindow], "but is not key");
