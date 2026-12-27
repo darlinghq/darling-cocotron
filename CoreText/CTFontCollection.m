@@ -308,7 +308,7 @@ CFArrayRef CTFontCollectionCreateMatchingFontDescriptorsSortedWithCallback(
 
 // The order of macOS: by family; in a family the normal width, the regular weight and the upright face come first,
 // and the other weights follow from light to heavy.
-static NSComparisonResult compareForStandardSort(id first, id second)
+static NSInteger compareForStandardSort(id first, id second, void *context)
 {
     id faces[] = { first, second };
     NSString *families[2];
@@ -344,9 +344,7 @@ CFArrayRef CTFontCollectionCopyFontAttribute(CTFontCollectionRef collection, CFS
     NSMutableSet *seen = [NSMutableSet set];
 
     if (options & kCTFontCollectionCopyStandardSort)
-        matches = [matches sortedArrayWithOptions: NSSortStable usingComparator: ^NSComparisonResult(id a, id b) {
-            return compareForStandardSort(a, b);
-        }];
+        matches = [matches sortedArrayUsingFunction: compareForStandardSort context: NULL]; // a stable sort
     for (id match in matches) {
         id value = isSize ? nil : [(id) CTFontDescriptorCopyAttribute((CTFontDescriptorRef) match, attributeName) autorelease];
         if (value == nil) {
