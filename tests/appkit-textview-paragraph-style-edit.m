@@ -3,7 +3,7 @@
 // Paragraph styles in a text view: what undo brings back after two paragraphs were joined, and that a command for paragraphs changes
 // the whole paragraph around a line separator. Observed on macOS 26, where the test runs too. Needs a window server.
 //
-// Build: clang -framework AppKit
+// CFLAGS: -framework AppKit
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 #include <string.h>

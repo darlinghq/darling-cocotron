@@ -3,7 +3,7 @@
 // Each paragraph gets the paragraph style of its first character, in an attributed string that is asked for it and in a text storage
 // after every edit. The expected values were observed on macOS 26, where the test runs too.
 //
-// Build: clang -framework AppKit
+// CFLAGS: -framework AppKit
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 #include <string.h>
