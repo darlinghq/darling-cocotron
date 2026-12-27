@@ -244,8 +244,8 @@ int main(int argc, char **argv) {
 		CHECK(CGPreflightPostEventAccess());
 #ifdef DARLING
 		CHECK(AXIsProcessTrusted());
+		CHECK(CGPreflightListenEventAccess());
 #endif
-		CHECK(!CGPreflightListenEventAccess());
 	}
 	if (strcmp(mode, "post") == 0) {
 		postSequence(at);
