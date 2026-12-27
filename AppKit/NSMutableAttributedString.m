@@ -129,7 +129,9 @@ static BOOL isColorFont(NSFont *font) {
                         if (substitute != nil && !color &&
                             (!lacks || [[substitute fontName] isEqualToString: [font fontName]] ||
                              fontLacksGlyphForSequence(substitute, text, NO)))
-                            substitute = nil;
+                            // The rest of a sequence that starts in a font for all of it takes that font.
+                            substitute = NSMaxRange(sequence) > NSMaxRange(effectiveRange) && !fontLacksGlyphForSequence(font, text, NO)
+                                    ? font : nil;
                         if (substitute != nil) {
                             if (![substitute isEqual: font] || NSMaxRange(sequence) > NSMaxRange(effectiveRange))
                                 [self addAttribute: NSFontAttributeName value: substitute range: sequence];
