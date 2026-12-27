@@ -222,13 +222,9 @@ int main(int argc, char **argv) {
             CHECK(childPID != 0 && isWindowID(childNumber), "the second process has a window with a window id");
             CHECK(childNumber != n1 && childNumber != n2 && childNumber != n3,
                   "the second process' window number differs from the first process' numbers");
-            if (!wayland) {
-                NSDictionary *other = listing((CGWindowID) childNumber);
-                CHECK(other != nil && [[other objectForKey: (NSString *) kCGWindowOwnerPID] intValue] == childPID,
-                      "the first process lists the second process' window under the second process' number");
-            } else {
-                printf("SKIP: a Wayland client cannot list the windows of other clients\n");
-            }
+            NSDictionary *other = listing((CGWindowID) childNumber);
+            CHECK(other != nil && [[other objectForKey: (NSString *) kCGWindowOwnerPID] intValue] == childPID,
+                  "the first process lists the second process' window under the second process' number");
             if (child != 0) {
                 kill(child, SIGKILL);
                 waitpid(child, NULL, 0);

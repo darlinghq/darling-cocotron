@@ -367,6 +367,8 @@ typedef enum {
 - (void) alphaModifierAvailable;
 // The opacity the window lists in CGWindowListCopyWindowInfo().
 - (CGFloat) listedAlpha;
+// What the window lists say of the window, in this process and in the others.
+- (CGSWindowListing) listing;
 - (void) setSurfaceCommitObserver: (id<CGSWaylandSurfaceCommitObserver>) observer;
 - (void) commitUISurface;
 
