@@ -60,3 +60,9 @@ host-destroy-once	CGSMacOSHost.c	if (atomic_exchange(&win->dead, 1)) {	if (atomi
 host-set-lost	CGSMacOSHost.c	    if (cgs_host_lost(host))\n        return DH_E_DISCONNECTED;\n    return cgs_host_note(host, host->api.window_set	    return cgs_host_note(host, host->api.window_set
 host-create-lost	CGSMacOSHost.c	    if (cgs_host_lost(host)) {\n        *status = DH_E_DISCONNECTED;\n        return NULL;\n    }\n    uint32_t handle	    uint32_t handle
 host-destroy-call	CGSMacOSHost.c	    if (!cgs_host_lost(host))\n        cgs_host_note(host, host->api.window_destroy(host->conn, win->handle));\n	
+host-limit-again	CGSMacOSHost.c	if (out->status == DH_E_LIMIT && plan.n_rects > 0)	if (0)
+host-retain	CGSMacOSHost.c	        host->retain(request->backing.owner);\n	        (void) host->retain;\n
+host-release-old	CGSMacOSHost.c	    if (old_owner != NULL)\n        host->release(old_owner);	    (void) old_owner;
+host-present-lost	CGSMacOSHost.c	    } else if (cgs_host_lost(host)) {\n        out->cls = CGS_STATUS_LOST;	    } else if (0) {\n        out->cls = CGS_STATUS_LOST;
+host-timeout-retry	CGSMacOSHost.c	out->retry_ms = cgs_retry_failed(&win->retry);	out->retry_ms = CGS_RETRY_NONE;
+host-success-cancel	CGSMacOSHost.c	        out->cancel_timer = cgs_retry_succeeded(&win->retry);\n    } else if	        out->cancel_timer = 0;\n    } else if

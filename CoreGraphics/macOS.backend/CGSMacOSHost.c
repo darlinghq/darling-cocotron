@@ -189,3 +189,111 @@ void cgs_hwin_free(cgs_hwin *win) {
     pthread_mutex_destroy(&win->lock);
     free(win);
 }
+
+void cgs_hwin_discard(cgs_hwin *win) {
+    pthread_mutex_lock(&win->lock);
+    drop_backing(win);
+    pthread_mutex_unlock(&win->lock);
+}
+
+void cgs_hwin_retry_fired(cgs_hwin *win) {
+    pthread_mutex_lock(&win->lock);
+    cgs_retry_fired(&win->retry);
+    pthread_mutex_unlock(&win->lock);
+}
+
+void cgs_hwin_retry_cancel(cgs_hwin *win) {
+    pthread_mutex_lock(&win->lock);
+    cgs_retry_cancel(&win->retry);
+    pthread_mutex_unlock(&win->lock);
+}
+
+// The caller holds win->lock. request->backing.owner is retained by the caller once for this call.
+static void present_locked(cgs_hwin *win, const cgs_present_request *request, cgs_present_outcome *out, void **old_owner) {
+    cgs_host *host = win->host;
+    const cgs_backing *now = &request->backing;
+    cgs_present_plan plan;
+    dh_rect clip = {0, 0, 0, 0};
+
+    if (request->use_list) {
+        cgs_present_plan_list(request->rects, request->count, &plan);
+    } else {
+        cgs_damage_kind kind = cgs_damage_clip(request->damage, now->w, now->h, &clip);
+        cgs_present_plan_make(&win->backing, now, kind, clip, &plan);
+        plan.rect = clip;
+    }
+    const dh_rect *rects = plan.n_rects == 0 ? NULL : request->use_list ? request->rects : &plan.rect;
+    *old_owner = win->backing.owner;
+    win->backing = *now;
+    if (!plan.call) {
+        win->backing.presented = 1;
+        out->ok = 1;
+        out->cancel_timer = cgs_retry_succeeded(&win->retry);
+        return;
+    }
+
+    dh_present_desc pd = {now->w, now->h, now->row_bytes / 4, now->scale_pct, 0};
+    uint32_t bytes = now->row_bytes * now->h;
+    out->called = 1;
+    out->status = cgs_host_note(host, host->api.present(host->conn, win->handle, &pd, now->bytes, bytes, rects, plan.n_rects));
+    if (out->status == DH_E_LIMIT && plan.n_rects > 0)
+        out->status = cgs_host_note(host, host->api.present(host->conn, win->handle, &pd, now->bytes, bytes, NULL, 0));
+    out->cls = cgs_status_classify(out->status);
+    win->backing.presented = out->cls == CGS_STATUS_OK;
+    out->ok = win->backing.presented;
+    if (out->cls == CGS_STATUS_TIMEOUT) {
+        out->retry_ms = cgs_retry_failed(&win->retry);
+    } else if (out->cls == CGS_STATUS_OK) {
+        out->cancel_timer = cgs_retry_succeeded(&win->retry);
+    } else if (win->retry.armed) {
+        out->cancel_timer = 1;
+        cgs_retry_cancel(&win->retry);
+    }
+    if (atomic_load(&win->dead)) {
+        // Destroyed while the call was waiting: nothing is retried or reported, and the owner goes only now.
+        out->gone_silently = out->cls == CGS_STATUS_HANDLE;
+        out->retry_ms = CGS_RETRY_NONE;
+        host->release(win->backing.owner);
+        memset(&win->backing, 0, sizeof win->backing);
+    }
+}
+
+// request NULL: the backing the window holds, as a full frame.
+static void present_finish(cgs_hwin *win, const cgs_present_request *request, cgs_present_outcome *out) {
+    cgs_host *host = win->host;
+    cgs_present_request stored;
+    void *old_owner = NULL;
+
+    memset(out, 0, sizeof *out);
+    pthread_mutex_lock(&win->lock);
+    if (request == NULL) {
+        memset(&stored, 0, sizeof stored);
+        stored.backing = win->backing;
+        stored.use_list = 1; // count 0
+        request = &stored;
+        if (stored.backing.bytes == NULL) {
+            out->ok = 1;
+            pthread_mutex_unlock(&win->lock);
+            return;
+        }
+    }
+    if (atomic_load(&win->dead)) {
+        out->gone_silently = 1;
+    } else if (cgs_host_lost(host)) {
+        out->cls = CGS_STATUS_LOST;
+    } else if ((out->precheck = cgs_present_precheck(&request->backing, win->max_w, win->max_h)) == CGS_PRECHECK_OK) {
+        host->retain(request->backing.owner);
+        present_locked(win, request, out, &old_owner);
+    }
+    pthread_mutex_unlock(&win->lock);
+    if (old_owner != NULL)
+        host->release(old_owner);
+}
+
+void cgs_hwin_present(cgs_hwin *win, const cgs_present_request *request, cgs_present_outcome *out) {
+    present_finish(win, request, out);
+}
+
+void cgs_hwin_present_again(cgs_hwin *win, cgs_present_outcome *out) {
+    present_finish(win, NULL, out);
+}

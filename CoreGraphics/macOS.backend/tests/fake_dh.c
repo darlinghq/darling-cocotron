@@ -23,14 +23,17 @@ static int32_t connect_status;
 static uint32_t connect_version, connect_flags;
 static dh_event queue[MAX_WIN][MAX_QUEUE];
 static int queued[MAX_WIN], next_handle = 1;
-static int destroyed[MAX_WIN];
-static int destroy_calls[MAX_WIN];
+static int destroyed[MAX_WIN], present_status[MAX_WIN];
+static int present_calls[MAX_WIN], last_n_rects[MAX_WIN], destroy_calls[MAX_WIN];
 
 void fake_reset(void) {
     pthread_mutex_lock(&mu);
     connect_status = 0;
     memset(queued, 0, sizeof queued);
     memset(destroyed, 0, sizeof destroyed);
+    memset(present_status, 0, sizeof present_status);
+    memset(present_calls, 0, sizeof present_calls);
+    memset(last_n_rects, 0, sizeof last_n_rects);
     memset(destroy_calls, 0, sizeof destroy_calls);
     next_handle = 1;
     pthread_mutex_unlock(&mu);
@@ -39,6 +42,9 @@ void fake_reset(void) {
 void fake_set_connect_status(int32_t status) { connect_status = status; }
 uint32_t fake_connect_version(void) { return connect_version; }
 uint32_t fake_connect_flags(void) { return connect_flags; }
+void fake_set_present_status(uint32_t win, int status) { present_status[win] = status; }
+int fake_present_calls(uint32_t win) { return present_calls[win]; }
+int fake_last_n_rects(uint32_t win) { return last_n_rects[win]; }
 int fake_destroy_calls(uint32_t win) { return destroy_calls[win]; }
 
 void fake_push_event(uint32_t ch, const dh_event *ev) {
@@ -85,7 +91,12 @@ int32_t dh_window_destroy(uint32_t conn, uint32_t win) {
 #ifndef FAKE_NO_PRESENT
 int32_t dh_present(uint32_t conn, uint32_t win, const dh_present_desc *pd, const void *pixels, uint32_t buf_bytes,
                    const dh_rect *rects, uint32_t n_rects) {
-    return 0;
+    pthread_mutex_lock(&mu);
+    present_calls[win]++;
+    last_n_rects[win] = (int) n_rects;
+    int32_t status = destroyed[win] ? DH_E_HANDLE : present_status[win];
+    pthread_mutex_unlock(&mu);
+    return status;
 }
 #endif
 
