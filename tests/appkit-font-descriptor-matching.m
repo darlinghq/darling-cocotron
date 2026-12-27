@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Lubos Dolezel
+// CFLAGS: -fno-objc-arc -framework AppKit -framework CoreText -framework Foundation
 //
 // -[NSFontDescriptor matchingFontDescriptorsWithMandatoryKeys:] and the method for the best match give descriptors of
 // installed fonts, and nil for a name or a family that no font has. The checks hold on macOS 26.7.3, whose fonts have other
