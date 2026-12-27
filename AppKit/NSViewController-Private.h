@@ -56,3 +56,8 @@
 + (void) _willPerformAppearanceTransitions: (NSArray *) transitions;
 + (void) _didPerformAppearanceTransitions: (NSArray *) transitions;
 @end
+
+@interface NSViewController (NSViewController_preferredSize)
+// Called when the view joins a window.
+- (void) _updatePreferredSizeConstraints;
+@end

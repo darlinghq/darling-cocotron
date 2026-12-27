@@ -111,7 +111,6 @@ O2ImageDestinationCreateWithDataConsumer(O2DataConsumerRef dataConsumer,
 
         case O2ImageFileTIFF:
             self->_encoder = O2TIFFEncoderCreate(self->_consumer);
-            O2TIFFEncoderBegin(self->_encoder);
             break;
 
         case O2ImageFileBMP:
@@ -161,8 +160,13 @@ void O2ImageDestinationAddImage(O2ImageDestinationRef self, O2ImageRef image,
                                 CFDictionaryRef properties)
 {
     // A NULL image counts as none, as on macOS: the BMP and GIF encoders would write nothing for it
-    if (self == NULL || image == NULL)
+    // Nor can one be added to a finished destination, which has no encoder any more.
+    if (self == NULL || image == NULL || self->_encoder == NULL)
         return;
+
+    // Not when the destination is made: O2ImageDestinationCopyImageSource needs one nothing was written to.
+    if (self->_type == O2ImageFileTIFF && !self->_hasImage)
+        O2TIFFEncoderBegin(self->_encoder);
 
     self->_imageCount--;
     self->_hasImage = YES;
@@ -264,6 +268,32 @@ bool O2ImageDestinationFinalize(O2ImageDestinationRef self) {
     self->_options = NULL;
 
     return written;
+}
+
+bool O2ImageDestinationCopyImageSource(O2ImageDestinationRef self,
+                                       O2ImageSourceRef imageSource)
+{
+    // macOS replaces an image added before; here it is in the file already.
+    if (self == NULL || self->_encoder == NULL || self->_hasImage ||
+        fileTypeForUTI([imageSource type]) != self->_type)
+        return false;
+
+    NSData *data = (NSData *) [imageSource copyEncodedData];
+    size_t length = [data length];
+    bool copied = length != 0 && O2DataConsumerPutBytes(self->_consumer, [data bytes],
+                                                        length) == length;
+    [data release];
+
+    // The file is complete: this closes it, and a later Finalize returns false, as on macOS.
+    if (copied)
+        O2ImageDestinationFinalize(self);
+    return copied;
+}
+
+// Finalize frees the encoder and the consumer, and does nothing the second time.
+- (void) dealloc {
+    O2ImageDestinationFinalize(self);
+    [super dealloc];
 }
 
 @end

@@ -2,8 +2,9 @@
 //
 // On macOS the answers depend on the permissions of the process, so there the test only checks
 // that asking is repeatable and does not hang; it never calls the Request functions, which may
-// show a dialog. In Darling posted events and taps do not cross processes, so the answer to all
-// of them is no.
+// show a dialog. In Darling posting is possible where the window system takes posted events (an X
+// server with XTEST and libXtst), and there AXIsProcessTrusted() answers the same; taps do not
+// cross processes, so listening is answered with no.
 //
 // Copyright (C) 2026 Lubos Dolezel
 #include <ApplicationServices/ApplicationServices.h>
@@ -13,6 +14,7 @@
 #ifdef DARLING
 // Darling's HIServices headers do not declare it.
 extern Boolean AXIsProcessTrusted(void);
+extern Boolean AXIsProcessTrustedWithOptions(CFDictionaryRef options);
 #endif
 
 static int failures;
@@ -29,15 +31,16 @@ int main(void) {
     }
 
 #ifdef DARLING
-    CHECK(!post);
+    printf("post access: %d\n", post);
     CHECK(!listen);
-    CHECK(!CGRequestPostEventAccess());
     CHECK(!CGRequestListenEventAccess());
-    // Asking does not grant anything.
-    CHECK(!CGPreflightPostEventAccess());
+    CHECK(CGRequestPostEventAccess() == post);
+    // Asking does not change anything.
+    CHECK(CGPreflightPostEventAccess() == post);
     CHECK(!CGPreflightListenEventAccess());
     // The accessibility right includes posting events, so the two agree.
-    CHECK(!AXIsProcessTrusted());
+    CHECK(AXIsProcessTrusted() == post);
+    CHECK(AXIsProcessTrustedWithOptions(NULL) == post);
 #endif
 
     printf(failures ? "FAILED\n" : "PASSED\n");

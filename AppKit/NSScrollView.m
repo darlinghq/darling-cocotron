@@ -155,6 +155,7 @@ static const char NSScrollViewMotionKey;
 @interface NSScrollView (NSScrollViewMotionInternal)
 - (void) _motionTick: (NSScrollViewMotion *) motion;
 - (void) _scrollWheelImmediately: (NSEvent *) event;
+- (void) _didLiveScrollFromOrigin: (NSPoint) origin;
 @end
 
 // Declared before the first use: a compiler that does not look ahead in the implementation takes a method it has not
@@ -1771,6 +1772,15 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
 // https://developer.apple.com/documentation/appkit/nsevent/scrollingdeltay
 static const CGFloat NSScrollViewLinesPerWheelNotch = 3;
 
+// To be called after an event of the user has scrolled, with the origin of the clip view before. Scrolling by code does
+// not post the notification.
+// https://developer.apple.com/documentation/appkit/nsscrollview/didlivescrollnotification
+- (void) _didLiveScrollFromOrigin: (NSPoint) origin {
+    if (!NSEqualPoints(origin, [_clipView bounds].origin))
+        [[NSNotificationCenter defaultCenter] postNotificationName: NSScrollViewDidLiveScrollNotification
+                                                            object: self];
+}
+
 - (void) _scrollWheelImmediately: (NSEvent *) event {
     NSView *documentView = [self documentView];
     if (documentView == nil) {
@@ -1807,7 +1817,9 @@ static const CGFloat NSScrollViewLinesPerWheelNotch = 3;
     if (NSMaxX(visible) > NSMaxX(bounds))
         visible.origin.x = NSMaxX(bounds) - visible.size.width;
 
+    NSPoint origin = [_clipView bounds].origin;
     [documentView scrollRectToVisible: visible];
+    [self _didLiveScrollFromOrigin: origin];
 }
 
 static NSScrollViewMotion *NSScrollViewMotionOf(NSScrollView *view) {
@@ -1833,7 +1845,9 @@ static NSPoint NSScrollViewClampedOrigin(NSPoint origin, NSRect visible, NSRect 
         return;
     NSRect visible = [documentView visibleRect];
     visible.origin = NSScrollViewClampedOrigin(origin, visible, [documentView bounds]);
+    NSPoint previous = [_clipView bounds].origin;
     [documentView scrollRectToVisible: visible];
+    [self _didLiveScrollFromOrigin: previous];
 }
 
 // The exact origin the motion is at, if the clip view is still where the motion last put it; else where the clip view is.
@@ -2003,6 +2017,7 @@ static NSPoint NSScrollViewClampedOrigin(NSPoint origin, NSRect visible, NSRect 
     NSView *docView = [self documentView];
     NSRect docRect = [docView frame];
     NSRect clipRect = [_clipView bounds];
+    NSPoint origin = clipRect.origin;
     CGFloat lineScroll = NS_EXTRA(NSScrollView, self)->_verticalLineScroll;
     CGFloat pageScroll = NS_EXTRA(NSScrollView, self)->_verticalPageScroll;
 
@@ -2042,6 +2057,7 @@ static NSPoint NSScrollViewClampedOrigin(NSPoint origin, NSRect visible, NSRect 
     }
 
     [_clipView scrollToPoint: clipRect.origin];
+    [self _didLiveScrollFromOrigin: origin];
 }
 
 - (void) _horizontalScroll: (NSScroller *) scroller {
@@ -2049,6 +2065,7 @@ static NSPoint NSScrollViewClampedOrigin(NSPoint origin, NSRect visible, NSRect 
     NSView *docView = [self documentView];
     NSRect docRect = [docView frame];
     NSRect clipRect = [_clipView bounds];
+    NSPoint origin = clipRect.origin;
     NSRect headerClipRect = [_headerClipView bounds];
 
     switch ([scroller hitPart]) {
@@ -2082,6 +2099,7 @@ static NSPoint NSScrollViewClampedOrigin(NSPoint origin, NSRect visible, NSRect 
     headerClipRect.origin.x = clipRect.origin.x;
     [_clipView scrollToPoint: clipRect.origin];
     [_headerClipView scrollToPoint: headerClipRect.origin];
+    [self _didLiveScrollFromOrigin: origin];
 }
 
 - (void) resizeSubviewsWithOldSize: (NSSize) oldSize {

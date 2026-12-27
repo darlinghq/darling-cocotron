@@ -6,10 +6,10 @@
 #import <AppKit/NSAccessibilityConstants.h>
 #import <AppKit/NSAccessibilityProtocols.h>
 
-// Private: AppKit exports it but it is not in the public documentation. The declaration (element in, nullable
-// array of action names out) is from the open-source OpenSwiftUI shim for AppKit's private API. A call prints its
-// name and aborts.
+// Private: the names of an element's actions and attributes, and whether it is an element for accessibility.
 APPKIT_EXPORT NSArray *NSAccessibilityEntryPointActionNames(id element);
+APPKIT_EXPORT NSArray *NSAccessibilityEntryPointAttributeNames(id element);
+APPKIT_EXPORT BOOL NSAccessibilityEntryPointIsAccessibilityElement(id element);
 
 // Private: AppKit SPI entry points absent from public macOS SDK headers; signatures inferred from the
 // corresponding NSObject (NSAccessibility) methods.

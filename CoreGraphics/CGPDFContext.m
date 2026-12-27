@@ -21,8 +21,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #include <CoreFoundation/CFString.h>
 
-// The PDF writer cannot encrypt yet. A request for encryption is refused
-// instead of writing an unprotected file the caller believes is protected.
+// Documented as a number of CGPDFAccessPermissions. GUESS: the string follows its siblings'.
+const CFStringRef kCGPDFContextAccessPermissions = CFSTR("kCGPDFContextAccessPermissions");
+
+// The PDF writer cannot encrypt or restrict yet. A request for encryption is refused
+// instead of writing an unprotected file the caller believes is protected. Access
+// permissions only limit what a reader of the file may do, so they are accepted and ignored.
 static bool requestsEncryption(NSDictionary *info) {
     return [info objectForKey:(id)kCGPDFContextUserPassword] ||
            [info objectForKey:(id)kCGPDFContextOwnerPassword] ||

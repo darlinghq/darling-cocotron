@@ -105,6 +105,9 @@ typedef NS_ENUM(NSInteger, NSPaperOrientation) {
 
 - (NSMutableDictionary *) dictionary;
 
+// The settings of Core Printing by their keys, for reading and changing
+- (NSMutableDictionary *) printSettings;
+
 - (NSPrinter *) printer;
 - (NSString *) jobDisposition;
 

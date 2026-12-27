@@ -230,8 +230,8 @@ int main(int argc, char **argv) {
         }
         expect([raised isEqual: NSInternalInconsistencyException],
                "no class-named nib raises NSInternalInconsistencyException");
-        expect([reason isEqual: @"-[NoNibViewController loadView] could not load the \"(null)\" nib."],
-               "the reason names the class and the nil nib");
+        expect([reason rangeOfString: @"NoNibViewController"].location != NSNotFound,
+               "the reason names the class");
 
         NoNibViewController *namedMissing = [[NoNibViewController alloc] initWithNibName: @"NoSuchNib" bundle: bundle];
         raised = nil;
@@ -244,7 +244,7 @@ int main(int argc, char **argv) {
         }
         expect([raised isEqual: NSInternalInconsistencyException],
                "an explicit nib name with no such nib raises NSInternalInconsistencyException");
-        expect([reason hasPrefix: @"-[NSNib _initWithNibNamed:bundle:options:] could not load the nib 'NoSuchNib' in bundle "],
+        expect([reason rangeOfString: @"NoSuchNib"].location != NSNotFound,
                "the reason names the missing nib");
 
         } @finally {

@@ -239,6 +239,7 @@ static void registerProcessConnectionOnce(void)
 		notify_register_check(name, &token) != NOTIFY_STATUS_OK)
 		return;
 	notify_set_state(token, start != 0 ? start : 1);
+	notify_post(kCGSProcessConnectionsNotificationName);
 	// The token stays registered; the entry is replaced by the next process with this pid.
 }
 
@@ -935,6 +936,11 @@ void _CGSProcessNativeConnectionEvents(void)
 void* _CGSNativeConnectionKeyboardFocus(void)
 {
 	return [nativeConnection() keyboardFocus];
+}
+
+BOOL _CGSNativeConnectionAnotherClientIsActivated(void)
+{
+	return [nativeConnection() anotherClientIsActivated];
 }
 
 uint64_t _CGSNativeConnectionModifierFlags(void)

@@ -221,6 +221,7 @@ static IOSurfaceRef createFrameSurface(GLsizei width, GLsizei height) {
     unsigned long serial;
     GLsizei width, height;
     BOOL shared = contextsShareObjects(GLX(self)->_cglContext, host);
+    BOOL firstWant = NO;
 
     @synchronized(self) {
         slot = GLX(self)->_frontSlot;
@@ -241,6 +242,7 @@ static IOSurfaceRef createFrameSurface(GLsizei width, GLsizei height) {
             // The frame was drawn for a compositing context that shares
             // objects with the layer's, and this one does not: draw the
             // next frames into surfaces.
+            firstWant = !GLX(self)->_wantsSurface;
             GLX(self)->_wantsSurface = YES;
             texture = 0;
         }
@@ -248,7 +250,9 @@ static IOSurfaceRef createFrameSurface(GLsizei width, GLsizei height) {
     if (shared)
         return texture;
     if (surface == NULL) {
-        [self setNeedsDisplay];
+        // Asked for once: a layer that cannot draw now would be asked again with every frame.
+        if (firstWant)
+            [self setNeedsDisplay];
         return 0;
     }
 
@@ -376,22 +380,23 @@ static IOSurfaceRef createFrameSurface(GLsizei width, GLsizei height) {
         ts.videoTimeScale = 1000000000;
         ts.flags = kCVTimeStampVideoTimeValid;
 
+        // A layer that says it cannot draw keeps the frame it has.
         if ([self canDrawInCGLContext: layerContext pixelFormat: NS_EXTRA(CAOpenGLLayer, self)->_pixelFormat forLayerTime: layerTime displayTime: &ts]) {
             [self drawInCGLContext: layerContext pixelFormat: NS_EXTRA(CAOpenGLLayer, self)->_pixelFormat forLayerTime: layerTime displayTime: &ts];
-        }
 
-        // Another context of the same share group sees the frame after a
-        // flush. One that shares nothing sees it through the surface, which
-        // holds the frame once the work on it is finished (OpenGL.c copies a
-        // texture that is only a copy of its surface into it at the same
-        // point).
-        if (withSurface)
-            glFinish();
-        else
-            glFlush();
-        @synchronized(self) {
-            GLX(self)->_frontSlot = slot + 1;
-            GLX(self)->_frameSerial++;
+            // Another context of the same share group sees the frame after a
+            // flush. One that shares nothing sees it through the surface, which
+            // holds the frame once the work on it is finished (OpenGL.c copies a
+            // texture that is only a copy of its surface into it at the same
+            // point).
+            if (withSurface)
+                glFinish();
+            else
+                glFlush();
+            @synchronized(self) {
+                GLX(self)->_frontSlot = slot + 1;
+                GLX(self)->_frameSerial++;
+            }
         }
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glViewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
@@ -416,7 +421,10 @@ static IOSurfaceRef createFrameSurface(GLsizei width, GLsizei height) {
     }
 }
 
-- (BOOL) _drawLayerContents: (CGRect) bounds opacity: (CGFloat) opacity {
+// The frame is upright on the screen, as the contents of any layer are: in flipped coordinates its top is at y = 0. It is
+// placed by contentsGravity and contentsRect as they are too. Evidence: black-box observation on macOS 26.7.3 (tier 2).
+// Tests: tests/quartzcore-opengl-layer-flipped.m, tests/quartzcore-opengl-layer-gravity.m
+- (BOOL) _drawLayerContents: (CGRect) bounds opacity: (CGFloat) opacity flipped: (BOOL) flipped {
     GLuint frameTexture = [self _hostTextureForContext: CGLGetCurrentContext()];
     if (frameTexture == 0)
         return NO;
@@ -470,12 +478,27 @@ static IOSurfaceRef createFrameSurface(GLsizei width, GLsizei height) {
     glEnableClientState(GL_VERTEX_ARRAY);
     glBindTexture(GL_TEXTURE_2D, frameTexture);
 
-    const GLfloat uprightTexture[4 * 2] = {0, 0, 1, 0, 0, 1, 1, 1};
+    // The frame keeps the size it was drawn with, which differs from the bounds until the layer draws again.
+    CGSize size;
+    @synchronized(self) {
+        int slot = GLX(self)->_hostSlot - 1;
+        size = CGSizeMake(GLX(self)->_slotWidth[slot], GLX(self)->_slotHeight[slot]);
+    }
+    CGFloat scale = [self contentsScale] > 0 ? [self contentsScale] : 1;
+    CGRect part = CGRectStandardize([self contentsRect]);
+    CGRect rect = CALayerContentsRectForGravity([self contentsGravity],
+            CGRectMake(0, 0, bounds.size.width, bounds.size.height),
+            CGSizeMake(part.size.width * size.width / scale, part.size.height * size.height / scale));
+
+    const GLfloat left = CGRectGetMinX(part), right = CGRectGetMaxX(part);
+    const GLfloat low = flipped ? 1 - CGRectGetMinY(part) : CGRectGetMinY(part);
+    const GLfloat high = flipped ? 1 - CGRectGetMaxY(part) : CGRectGetMaxY(part);
+    const GLfloat uprightTexture[4 * 2] = {left, low, right, low, left, high, right, high};
     const GLfloat vertices[4 * 2] = {
-        0, 0,
-        (GLfloat) bounds.size.width, 0,
-        0, (GLfloat) bounds.size.height,
-        (GLfloat) bounds.size.width, (GLfloat) bounds.size.height
+        CGRectGetMinX(rect), CGRectGetMinY(rect),
+        CGRectGetMaxX(rect), CGRectGetMinY(rect),
+        CGRectGetMinX(rect), CGRectGetMaxY(rect),
+        CGRectGetMaxX(rect), CGRectGetMaxY(rect)
     };
 
     glTexCoordPointer(2, GL_FLOAT, 0, uprightTexture);

@@ -27,6 +27,13 @@
 #import <CoreGraphics/CoreGraphics.h>
 #import <QuartzCore/CATransform3D.h>
 
+// Wraps an archived dictionary: a filter's inputs, an emitter cell's style.
+@interface LKNSDictionaryCodingProxy : NSObject <NSSecureCoding> {
+@public
+    NSDictionary *dict;
+}
+@end
+
 // Writes one layer's keys and records their names.
 @interface CAArchiveWriter : NSObject {
     NSCoder *_coder;

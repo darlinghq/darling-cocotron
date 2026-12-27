@@ -29,6 +29,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @class NSColor;
 
+@interface NSBitmapGraphicsContext : NSGraphicsContext
+@end
+
+@implementation NSBitmapGraphicsContext
+@end
+
 @implementation NSGraphicsContext
 
 - (NSInteger) contextID {
@@ -36,6 +42,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 + (void) initialize {
+    if (self != [NSGraphicsContext class])
+        return;
+
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
 
@@ -114,6 +123,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [super dealloc];
 }
 
+// macOS uses this private class for every context that is not a window's, PDF contexts included.
+static Class classForContext(Class class) {
+    return class == [NSGraphicsContext class] ? [NSBitmapGraphicsContext class] : class;
+}
+
 + (NSGraphicsContext *) graphicsContextWithWindow: (NSWindow *) window {
     return [[[self alloc] initWithWindow: window] autorelease];
 }
@@ -121,21 +135,24 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 + (NSGraphicsContext *) graphicsContextWithGraphicsPort: (CGContextRef) context
                                                 flipped: (BOOL) flipped
 {
-    return [[[self alloc] initWithGraphicsPort: context
-                                       flipped: flipped] autorelease];
+    return [[[classForContext(self) alloc]
+            initWithGraphicsPort: context
+                         flipped: flipped] autorelease];
 }
 
 + (NSGraphicsContext *) graphicsContextWithBitmapImageRep:
         (NSBitmapImageRep *) imageRep
 {
-    return [[[self alloc] initWithBitmapImageRep: imageRep] autorelease];
+    return [[[classForContext(self) alloc]
+            initWithBitmapImageRep: imageRep] autorelease];
 }
 
 + (NSGraphicsContext *) graphicsContextWithCGContext: (CGContextRef) context
                                              flipped: (BOOL) flipped
 {
-    return [[[self alloc] initWithGraphicsPort: context
-                                       flipped: flipped] autorelease];
+    return [[[classForContext(self) alloc]
+            initWithGraphicsPort: context
+                         flipped: flipped] autorelease];
 }
 
 static NSMutableArray *_contextStack() {

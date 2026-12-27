@@ -61,6 +61,7 @@ typedef NS_ENUM(NSInteger, NSTintProminence) {
         NSInteger _segmentDistributionFromFill; // segmentDistribution - NSSegmentDistributionFill (zero is the default)
         NSTintProminence _tintProminence;
         BOOL _celllessDisabled; // zero-initialized NO means enabled by default when _cell == nil
+        BOOL _ignoresMultiClick;
     NS_EXTRA_IVARS_END(NSControl)
 }
 
@@ -87,6 +88,7 @@ typedef NS_ENUM(NSInteger, NSTintProminence) {
 @property(nonatomic, getter=isBezeled) BOOL bezeled;
 @property(nonatomic, getter=isContinuous) BOOL continuous;
 @property(nonatomic) BOOL refusesFirstResponder;
+@property BOOL ignoresMultiClick;
 @property(null_unspecified, nonatomic, retain) id formatter;
 @property NSLineBreakMode lineBreakMode;
 @property(nonatomic) BOOL usesSingleLineMode;
