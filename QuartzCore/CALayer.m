@@ -2443,6 +2443,8 @@ static void removeAnimationLocked(CALayer *self, NSString *key) {
 }
 
 - (void) addAnimation: (CAAnimation *) animation forKey: (NSString *) key {
+    // The layer keeps a copy: later changes of the original do not reach it, and the original can be added again.
+    animation = [[animation copy] autorelease];
     // The animation is recorded for any layer, also one that is not part of a
     // hosted layer tree; the context, if there is one, starts driving it.
     if (animation == nil)

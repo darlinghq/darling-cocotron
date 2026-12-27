@@ -12,4 +12,11 @@
     NS_EXTRA(CAAnimationGroup, self)->_animations = value;
 }
 
+- copyWithZone: (NSZone *) zone {
+    CAAnimationGroup *copy = [super copyWithZone: zone];
+
+    [copy setAnimations: [self animations]];
+    return copy;
+}
+
 @end
