@@ -21,6 +21,7 @@
 #import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSView.h>
 #import "NSGestureRecognizer-Private.h"
+#import "NSStubForwarding-Private.h"
 
 // Private. Darling has no force touch input, so the recognizer never fires.
 @interface NSImmediateActionGestureRecognizer : NSGestureRecognizer {
@@ -396,15 +397,7 @@ static const struct {
     return _NSGestureRecognizerDelaysRotationEvents;
 }
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
-{
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
-}
-
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
-}
+NS_STUB_FORWARDING
 
 @end
 
@@ -414,14 +407,6 @@ static const struct {
     return _NSGestureRecognizerDelaysMagnificationEvents;
 }
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
-{
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
-}
-
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
-}
+NS_STUB_FORWARDING
 
 @end

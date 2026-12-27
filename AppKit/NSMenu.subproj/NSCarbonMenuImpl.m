@@ -1,4 +1,5 @@
 #import <Foundation/NSObject.h>
+#import "NSStubForwarding-Private.h"
 
 // DUMMY
 
@@ -22,12 +23,5 @@ typedef struct OpaqueEventHandlerCallRef *NSCarbonMenuEventHandlerCallRef;
     return -9874;
 }
 
-- (NSMethodSignature *) methodSignatureForSelector: (SEL) aSelector {
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
-}
-
-- (void) forwardInvocation: (NSInvocation *) anInvocation {
-    NSLog(@"Stub called: %@ in %@",
-          NSStringFromSelector([anInvocation selector]), [self class]);
-}
+NS_STUB_FORWARDING
 @end

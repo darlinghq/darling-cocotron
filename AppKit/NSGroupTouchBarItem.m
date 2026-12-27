@@ -19,20 +19,13 @@
 
 #import <AppKit/NSGroupTouchBarItem.h>
 #import <AppKit/NSTouchBar.h>
+#import "NSStubForwarding-Private.h"
 
 @implementation NSGroupTouchBarItem
 
 @synthesize groupTouchBar = _groupTouchBar;
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
-{
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
-}
-
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
-}
+NS_STUB_FORWARDING
 
 // The alert style only affects Touch Bar layout, which nothing draws here.
 + (instancetype) alertStyleGroupItemWithIdentifier: (NSTouchBarItemIdentifier) identifier {
