@@ -25,6 +25,8 @@ CA_EXPORT NSString *const kCARendererClearsDestination;
         BOOL _backdropBlurUnavailable;
         int _backdropDestination;
         BOOL _compositesOnly;
+        BOOL _inFrame;
+        CFTimeInterval _frameTime;
     NS_EXTRA_IVARS_END(CARenderer)
 }
 

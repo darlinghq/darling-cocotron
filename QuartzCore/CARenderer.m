@@ -235,7 +235,14 @@ static void startAnimationsInLayer(CALayer *layer, CFTimeInterval parentTime) {
 {
     CALayer *root = NS_EXTRA(CARenderer, self)->_rootLayer;
 
+    NS_EXTRA(CARenderer, self)->_frameTime = currentTime;
+    NS_EXTRA(CARenderer, self)->_inFrame = YES;
     startAnimationsInLayer(root, timeOfSuperlayer(root, currentTime));
+}
+
+// The time -render draws the layers at: the one the frame began with, or now outside a frame.
+- (CFTimeInterval) _renderTime {
+    return NS_EXTRA(CARenderer, self)->_inFrame ? NS_EXTRA(CARenderer, self)->_frameTime : CACurrentMediaTime();
 }
 
 static CGFloat applyMediaTimingFunction(CAMediaTimingFunction *function,
@@ -2939,8 +2946,9 @@ static CGRect unionOfRects(CGRect a, CGRect b) {
 // coordinates superlayerToRoot maps from. *frame, when not NULL, gets the
 // layer's own frame there.
 static CGRect drawnExtentOfLayer(CALayer *layer, CATransform3D superlayerToRoot,
-                                 CFTimeInterval currentTime, CGRect *frame)
+                                 CFTimeInterval parentTime, CGRect *frame)
 {
+    CFTimeInterval currentTime = [layer _localTimeForParentTime: parentTime];
     BOOL hasAnims = [layer _hasAnyAnimations];
     CGPoint anchorPoint =
             interpolatePointInLayerKey(layer, @"anchorPoint", hasAnims,
@@ -3012,7 +3020,7 @@ static CGRect drawnExtentOfLayer(CALayer *layer, CATransform3D superlayerToRoot,
         *rootFrame = CGRectNull;
     if (layer == nil)
         return CGRectNull;
-    return drawnExtentOfLayer(layer, CATransform3DIdentity, time, rootFrame);
+    return drawnExtentOfLayer(layer, CATransform3DIdentity, timeOfSuperlayer(layer, time), rootFrame);
 }
 
 // Layers that draw their content (-drawInContext:, CATextLayer, CAShapeLayer,
@@ -3084,7 +3092,7 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
         displayLayerTreeIfNeeded(NS_EXTRA(CARenderer, self)->_rootLayer, CATransform3DIdentity,
                                  NS_EXTRA(CARenderer, self)->_bounds,
                                  timeOfSuperlayer(NS_EXTRA(CARenderer, self)->_rootLayer,
-                                                  CACurrentMediaTime()));
+                                                  [self _renderTime]));
     }
 
     glMatrixMode(GL_MODELVIEW);
@@ -3130,7 +3138,7 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &NS_EXTRA(CARenderer, self)->_backdropDestination);
     [self _renderLayer: NS_EXTRA(CARenderer, self)->_rootLayer
             currentTime: timeOfSuperlayer(NS_EXTRA(CARenderer, self)->_rootLayer,
-                                          CACurrentMediaTime())
+                                          [self _renderTime])
           parentOpacity: 1.0
           parentFlipped: [NS_EXTRA(CARenderer, self)->_rootLayer.superlayer contentsAreFlipped]
            parentMatrix: rootMatrix
@@ -3148,6 +3156,7 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
 }
 
 - (void) endFrame {
+    NS_EXTRA(CARenderer, self)->_inFrame = NO;
 }
 
 @end
