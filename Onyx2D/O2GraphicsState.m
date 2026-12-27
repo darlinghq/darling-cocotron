@@ -566,8 +566,21 @@ void O2GStateSetMiterLimit(O2GState *self, O2Float limit) {
 void O2GStateSetLineDash(O2GState *self, O2Float phase, const O2Float *lengths,
                          size_t count)
 {
+    // Lengths of which one is negative or all are zero change nothing, not even the phase. Observed on macOS 26.7.3
+    // (black box). Test: tests/coregraphics-dash-odd-count.c
+    if (lengths != NULL && count > 0) {
+        BOOL usable = NO;
+        for (size_t i = 0; i < count; i++) {
+            if (lengths[i] < 0)
+                return;
+            usable |= lengths[i] != 0;
+        }
+        if (!usable)
+            return;
+    }
+
     self->_dashPhase = phase;
-    self->_dashLengthsCount = count;
+    self->_dashLengthsCount = lengths != NULL ? count : 0;
 
     if (self->_dashLengths != NULL)
         NSZoneFree(NULL, self->_dashLengths);
