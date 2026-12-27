@@ -303,6 +303,22 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 	return NO;
 }
 
+-(void) _moveFocusToRaisedWindow
+{
+	Window focused;
+	int revert;
+
+	if (_toplevel || _displayOverlay || _holdsMenuInput || (_styleFlags & (kCGSWindowStyleNoFocus | kCGSWindowStyleFloating))
+		|| !isViewable(_display, _window))
+		return;
+	XGetInputFocus(_display, &focused, &revert);
+	// Only from one of the process's own windows (ICCCM 4.1.7): a raise takes the focus from no other program
+	if ([_x11Connection _cgsWindowForNativeWindow: focused] == nil)
+		return;
+
+	XSetInputFocus(_display, _window, RevertToParent, CurrentTime);
+}
+
 -(CGError) orderWindow:(CGSWindowOrderingMode) place relativeTo:(CGSWindow*) window
 {
 	if (window != nil)
@@ -372,6 +388,9 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 			// The window system asks for the contents with an expose event once it is shown
 			XMapRaised(_display, _window);
 			[self _keepDesktopWindowBelow];
+			// A window manager answers a raise late, and several in a row in no order to rely on: while the focus is the
+			// process's, move it along with the window it raises, in the order of its own requests
+			[self _moveFocusToRaisedWindow];
 			_toplevelShown = YES;
 			// Another connection (the application's UI layer) grabs the
 			// pointer on the window once it is announced, so it must be
