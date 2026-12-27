@@ -29,6 +29,8 @@
 #import <AppKit/NSSecureTextView.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <HIServices/AXServer.h>
+#include <dlfcn.h>
+#include <math.h>
 #include <objc/runtime.h>
 #include <pthread.h>
 
@@ -36,6 +38,14 @@
 extern id objc_initWeakOrNil(id *location, id object);
 extern id objc_loadWeakRetained(id *location);
 extern void objc_destroyWeak(id *location);
+
+// Methods an element of the program can have
+@interface NSObject (NSAccessibilityServer)
+- (id) accessibilityAttributeValue: (NSString *) attribute forParameter: (id) parameter;
+- (id) accessibilityHitTest: (NSPoint) point;
+@end
+
+BOOL _NSAccessibilitySetIgnored;
 
 // --- Tokens ---
 
@@ -194,6 +204,65 @@ static id toClient(id value, int depth) {
     return nil;
 }
 
+// The reverse, for a value from a request; the height is that of the object whose position a point is. nil if the value
+// has an element that is not or no longer an object of this process, or a number or range that programs do not expect:
+// any process can send one. macOS 26.7.3 refuses negative ranges too, but passes on NaN, infinity and ranges that end
+// after the largest integer.
+static id fromClient(id value, CGFloat height) {
+    CFTypeID type = CFGetTypeID((CFTypeRef) value);
+
+    if (type == AXUIElementGetTypeID()) {
+        AXServerToken token;
+        return AXServerGetToken((AXUIElementRef) value, &token) ? objectOf(token) : nil;
+    }
+    if (type == CFArrayGetTypeID()) {
+        NSMutableArray *result = [NSMutableArray arrayWithCapacity: [value count]];
+        for (id item in value) {
+            if ((item = fromClient(item, 0)) == nil)
+                return nil;
+            [result addObject: item];
+        }
+        return result;
+    }
+    if (type == CFDictionaryGetTypeID()) {
+        NSMutableDictionary *result = [NSMutableDictionary dictionary];
+        for (id key in value) {
+            id item = fromClient([value objectForKey: key], 0);
+            if (item == nil)
+                return nil;
+            [result setObject: item forKey: key];
+        }
+        return result;
+    }
+    if (type == CFNumberGetTypeID())
+        return isfinite([value doubleValue]) ? value : nil;
+    if (type == CFDateGetTypeID())
+        return isfinite(CFDateGetAbsoluteTime((CFDateRef) value)) ? value : nil;
+    if (type != AXValueGetTypeID())
+        return value;
+
+    AXValueRef structure = (AXValueRef) value;
+    NSPoint point;
+    NSSize size;
+    NSRect rect;
+    CFRange range;
+    if (AXValueGetValue(structure, kAXValueCGPointType, &point)) {
+        point.y = flipped(point.y, height);
+        return isfinite(point.x) && isfinite(point.y) ? [NSValue valueWithPoint: point] : nil;
+    }
+    if (AXValueGetValue(structure, kAXValueCGSizeType, &size))
+        return isfinite(size.width) && isfinite(size.height) ? [NSValue valueWithSize: size] : nil;
+    if (AXValueGetValue(structure, kAXValueCGRectType, &rect)) {
+        rect.origin.y = flipped(rect.origin.y, rect.size.height);
+        // Not finite either if one of the two numbers is not
+        return isfinite(NSMaxX(rect)) && isfinite(NSMaxY(rect)) ? [NSValue valueWithRect: rect] : nil;
+    }
+    if (AXValueGetValue(structure, kAXValueCFRangeType, &range) && range.location >= 0 && range.length >= 0 &&
+        range.length <= LONG_MAX - range.location)
+        return [NSValue valueWithRange: NSMakeRange(range.location, range.length)];
+    return nil;
+}
+
 // --- Attributes ---
 
 static BOOL isOneOf(NSString *name, NSString *const *const *names) {
@@ -301,6 +370,50 @@ static AXError getArray(id element, NSString *attribute, NSArray **array) {
     return error;
 }
 
+BOOL _NSAccessibilityIsImplementedByAppKit(id element, SEL selector) {
+    Dl_info method, appKit;
+    return dladdr((void *) [element methodForSelector: selector], &method) != 0 && dladdr(&tokenKey, &appKit) != 0 &&
+           method.dli_fbase == appKit.dli_fbase;
+}
+
+// AppKit's classes have all setters of the protocol, for their owner's use. A client may use the ones that a program
+// overrides, as on macOS 26.7.3.
+static BOOL isSettable(id element, NSString *attribute) {
+    if ([element respondsToSelector: @selector(accessibilityIsAttributeSettable:)] &&
+        [element accessibilityIsAttributeSettable: attribute])
+        return YES;
+    SEL setter = _NSAccessibilityModernSetterForAttribute(attribute);
+    return setter != NULL && [element respondsToSelector: setter] &&
+           !_NSAccessibilityIsImplementedByAppKit(element, setter) &&
+           NSAccessibilityEntryPointIsAttributeSettable(element, attribute);
+}
+
+// The answer when nothing was set. macOS 26.7.3 reports success for an attribute that the element has but does not let
+// be set; this does not say that something was done that was not.
+static AXError notSet(id element, NSString *attribute) {
+    return [attributeNames(element) containsObject: attribute] ? kAXErrorIllegalArgument : kAXErrorAttributeUnsupported;
+}
+
+static AXError setValue(id element, NSString *attribute, id value) {
+    SEL setter = @selector(accessibilitySetValue:forAttribute:);
+    BOOL hasSetter = [element respondsToSelector: setter];
+    NSRect frame = NSZeroRect;
+
+    // A program's own method decides itself, whatever attribute it is.
+    if ((!hasSetter || _NSAccessibilityIsImplementedByAppKit(element, setter)) && !isSettable(element, attribute))
+        return notSet(element, attribute);
+    if ([attribute isEqualToString: NSAccessibilityPositionAttribute])
+        getFrame(element, &frame);
+    if ((value = fromClient(value, NSHeight(frame))) == nil)
+        return kAXErrorIllegalArgument;
+    _NSAccessibilitySetIgnored = NO;
+    if (hasSetter)
+        [element accessibilitySetValue: value forAttribute: attribute];
+    else
+        _NSAccessibilityLegacySetAttributeValue(element, attribute, value);
+    return _NSAccessibilitySetIgnored ? notSet(element, attribute) : kAXErrorSuccess;
+}
+
 // --- The functions for HIServices ---
 
 static AXError errorOf(id exception) {
@@ -380,40 +493,91 @@ static AXError copyAttributeValues(AXServerToken token, CFStringRef attribute, C
     ANSWER_END
 }
 
-// Not implemented yet
-
 static AXError isAttributeSettable(AXServerToken token, CFStringRef attribute, Boolean *settable) {
-    return kAXErrorNotImplemented;
+    ANSWER_BEGIN(token)
+        *settable = isSettable(element, (NSString *) attribute);
+        error = *settable || [attributeNames(element) containsObject: (NSString *) attribute]
+                        ? kAXErrorSuccess : kAXErrorAttributeUnsupported;
+    ANSWER_END
 }
 
 static AXError setAttributeValue(AXServerToken token, CFStringRef attribute, CFTypeRef value) {
-    return kAXErrorNotImplemented;
+    ANSWER_BEGIN(token)
+        error = setValue(element, (NSString *) attribute, (id) value);
+    ANSWER_END
+}
+
+static NSArray *parameterizedAttributeNames(id element) {
+    if (isSecure(element) || ![element respondsToSelector: @selector(accessibilityParameterizedAttributeNames)])
+        return [NSArray array];
+    NSArray *names = [element accessibilityParameterizedAttributeNames];
+    return names != nil ? names : [NSArray array];
 }
 
 static AXError copyParameterizedAttributeNames(AXServerToken token, CFArrayRef *names) {
-    return kAXErrorNotImplemented;
+    ANSWER_BEGIN(token)
+        *names = (CFArrayRef) [parameterizedAttributeNames(element) copy];
+        error = kAXErrorSuccess;
+    ANSWER_END
 }
 
 static AXError copyParameterizedAttributeValue(AXServerToken token, CFStringRef attribute, CFTypeRef parameter,
                                                CFTypeRef *result)
 {
-    return kAXErrorNotImplemented;
+    ANSWER_BEGIN(token)
+        if (![parameterizedAttributeNames(element) containsObject: (NSString *) attribute] ||
+            ![element respondsToSelector: @selector(accessibilityAttributeValue:forParameter:)]) {
+            error = kAXErrorParameterizedAttributeUnsupported;
+        } else {
+            id value = fromClient((id) parameter, 0);
+            error = value == nil ? kAXErrorIllegalArgument
+                                 : answerWith([element accessibilityAttributeValue: (NSString *) attribute
+                                                                      forParameter: value], result);
+        }
+    ANSWER_END
 }
 
 static AXError copyActionNames(AXServerToken token, CFArrayRef *names) {
-    return kAXErrorNotImplemented;
+    ANSWER_BEGIN(token)
+        NSArray *actions = NSAccessibilityEntryPointActionNames(element);
+        *names = (CFArrayRef) (actions != nil ? [actions copy] : [NSArray new]);
+        error = kAXErrorSuccess;
+    ANSWER_END
 }
 
 static AXError copyActionDescription(AXServerToken token, CFStringRef action, CFStringRef *description) {
-    return kAXErrorNotImplemented;
+    ANSWER_BEGIN(token)
+        if (![NSAccessibilityEntryPointActionNames(element) containsObject: (NSString *) action])
+            error = kAXErrorActionUnsupported;
+        else if ([element respondsToSelector: @selector(accessibilityActionDescription:)])
+            error = answerWith([element accessibilityActionDescription: (NSString *) action],
+                               (CFTypeRef *) description);
+        else
+            error = answerWith(NSAccessibilityActionDescription((NSString *) action), (CFTypeRef *) description);
+    ANSWER_END
 }
 
+// An action can take long, such as one that opens a menu and returns when it is closed. The client's call then ends
+// with kAXErrorCannotComplete after its timeout, and other requests are answered in the loop of the action.
+// macOS 26.7.3 reports success also for an action whose method answers NO; here it is a failure.
 static AXError performAction(AXServerToken token, CFStringRef action) {
-    return kAXErrorNotImplemented;
+    ANSWER_BEGIN(token)
+        if (![NSAccessibilityEntryPointActionNames(element) containsObject: (NSString *) action])
+            error = kAXErrorActionUnsupported;
+        else
+            error = _NSAccessibilityPerformAction(element, (NSString *) action) ? kAXErrorSuccess : kAXErrorFailure;
+    ANSWER_END
 }
 
 static AXError copyElementAtPosition(AXServerToken token, float x, float y, AXUIElementRef *result) {
-    return kAXErrorNotImplemented;
+    ANSWER_BEGIN(token)
+        if (![element respondsToSelector: @selector(accessibilityHitTest:)]) {
+            error = kAXErrorNotImplemented;
+        } else {
+            id hit = [element accessibilityHitTest: NSMakePoint(x, flipped(y, 0))];
+            error = answerWith(NSAccessibilityUnignoredAncestor(hit), (CFTypeRef *) result);
+        }
+    ANSWER_END
 }
 
 static const AXServerCallbacks callbacks = {

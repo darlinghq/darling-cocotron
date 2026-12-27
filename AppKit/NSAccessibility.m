@@ -971,22 +971,31 @@ BOOL NSAccessibilityEntryPointIsAttributeSupported(id element, NSAccessibilityAt
     return attributes != nil && [attributes containsObject: attribute];
 }
 
-void NSAccessibilityEntryPointPerformAction(id element, NSAccessibilityActionName action) {
+BOOL _NSAccessibilityPerformAction(id element, NSString *action) {
     if (element == nil || action == nil)
-        return;
+        return NO;
     SEL modernSel = modernActionSelectorForName(action);
-    if (modernSel != NULL && [element respondsToSelector: modernSel]) {
+    // A program that overrides only the old method of an AppKit class has that one called, as on macOS 26.7.3.
+    BOOL overridesOld = [element respondsToSelector: @selector(accessibilityPerformAction:)] &&
+                        !_NSAccessibilityIsImplementedByAppKit(element, @selector(accessibilityPerformAction:));
+    // The method of NSResponder calls the old one itself, and answers NO also when that did something.
+    IMP imp = modernSel != NULL && [element respondsToSelector: modernSel] ? [element methodForSelector: modernSel] : NULL;
+    BOOL callsOld = overridesOld && imp != NULL && imp == [NSResponder instanceMethodForSelector: modernSel];
+    if (imp != NULL && (callsOld || !(overridesOld && _NSAccessibilityIsImplementedByAppKit(element, modernSel)))) {
         if (!accessibilitySelectorAllowed(element, modernSel))
-            return;
-        IMP imp = [element methodForSelector: modernSel];
-        ((BOOL (*)(id, SEL))imp)(element, modernSel);
-        return;
+            return NO;
+        return ((BOOL (*)(id, SEL))imp)(element, modernSel) || callsOld;
     }
     if (![element respondsToSelector: @selector(accessibilityPerformAction:)])
-        return;
+        return NO;
     if (!accessibilitySelectorAllowed(element, @selector(accessibilityPerformAction:)))
-        return;
+        return NO;
     [element accessibilityPerformAction: action];
+    return YES;
+}
+
+void NSAccessibilityEntryPointPerformAction(id element, NSAccessibilityActionName action) {
+    _NSAccessibilityPerformAction(element, action);
 }
 
 // An object is ignored when it is not an accessibility element. Objects that only
