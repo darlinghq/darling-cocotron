@@ -282,11 +282,17 @@ static id _NSTextViewToggleOutline(id old, NSFont *font, void *context) {
     NSColor *color = [sender color];
     if (color == nil)
         return;
-    [self _changeCharacterAttribute: NSForegroundColorAttributeName with: _NSTextViewChangeToValue context: color];
-    if (![self isRichText] && [self isEditable]) {
-        [self _registerAttributesUndoForRange: NSMakeRange(0, [[self textStorage] length])];
-        [self setTextColor: color];
+    if ([self isRichText]) {
+        [self _changeCharacterAttribute: NSForegroundColorAttributeName with: _NSTextViewChangeToValue context: color];
+        return;
     }
+
+    NSRange all = NSMakeRange(0, [[self textStorage] length]);
+    if (![self shouldChangeTextInRange: all replacementString: nil])
+        return;
+    [self _registerAttributesUndoForRange: all];
+    [self setTextColor: color];
+    [self didChangeText];
 }
 
 // Lets a font manager rewrite the attributes of each run (the Font panel's
@@ -1316,10 +1322,12 @@ static BOOL _NSTextViewSpaceWantedBefore(unichar c) {
                             (unsigned long) [storage length]];
 
     NSRange paragraphs = [[storage string] paragraphRangeForRange: range];
-    if (paragraphs.length > 0 && ![self shouldChangeTextInRange: paragraphs replacementString: nil])
+    // The delegate is neither asked nor told about a change by the program. Evidence and test: see -_beginEditing.
+    BOOL byUser = paragraphs.length > 0 && NS_EXTRA(NSTextView, self)->_programmaticChange == 0;
+    if (byUser && ![self shouldChangeTextInRange: paragraphs replacementString: nil])
         return;
     [self _setAlignment: alignment range: paragraphs];
-    if (paragraphs.length > 0)
+    if (byUser)
         [self didChangeText];
 }
 
