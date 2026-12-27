@@ -109,6 +109,9 @@ static void ownershipNotified(void *controller);
 
 @implementation NSMenuBarController
 
+// The controller that has the main menu. A display also makes controllers without one, to look for a global menu.
+static NSMenuBarController *mainMenuController;
+
 static NSString *applicationName(void) {
     NSBundle *bundle = [NSBundle mainBundle];
     NSString *name = [bundle objectForInfoDictionaryKey: @"CFBundleDisplayName"];
@@ -178,6 +181,8 @@ static NSString *applicationName(void) {
         _NSCancelNotifyObservation(_ownerToken);
 #endif
     }
+    if (mainMenuController == self)
+        mainMenuController = nil;
     _delegate = nil;
     [self cancelHide];
     [self stopRedrawingBar];
@@ -194,6 +199,7 @@ static NSString *applicationName(void) {
 
     [_menu release];
     _menu = [menu retain];
+    mainMenuController = self;
     [_bar setMainMenu: _menu];
     [self update];
 }
@@ -282,6 +288,11 @@ static const NSTimeInterval barHideDelay = 0.5;
            ![_delegate menuBarControllerDesktopShowsMenu: self] &&
            !visibleWindowCarriesMenuStrip() && !menuBarHiddenByApplication() &&
            !_CGSMenuBarWindowShownByOthers(self);
+}
+
++ (BOOL) menuBarCoversScreen {
+    // The second question is about the bar of a Carbon application's Menu Manager.
+    return [mainMenuController barWantedWhileActive] || _CGSMenuBarWindowShownByOthers(NULL);
 }
 
 - (void) cancelHide {
