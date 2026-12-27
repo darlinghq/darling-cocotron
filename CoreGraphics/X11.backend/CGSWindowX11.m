@@ -379,7 +379,7 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 			[self _applyToplevelLevelState];
 			XMapWindow(_display, _window);
 			if (_toplevel && !_toplevelUnmanaged)
-				[_x11Connection _noteRaisedToplevel: _window level: _toplevelLevel];
+				[_x11Connection _noteFrontToplevel: _window level: _toplevelLevel];
 			[self _keepDesktopWindowBelow];
 			_toplevelShown = YES;
 			[self _cgsWindowShownChanged: YES];
@@ -1613,33 +1613,22 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 }
 
 // Some window managers (xfwm4 among them) focus a window that is raised, but none that is ordered above a sibling. So
-// this window goes above the topmost one of its level, which brings it to the front and leaves the focus where it is.
+// this window goes above the one in front of its level, which brings it to the front and leaves the focus where it is.
+// The requests are for the window manager to carry out; nothing waits for it.
 -(void) _orderInFrontOfTopWindow
 {
-	[_x11Connection _waitForRaisedToplevel];
+	Window front = [_x11Connection _frontToplevelForLevel: _toplevelLevel];
 
-	Window top = [_x11Connection _topClientForLevel: _toplevelLevel ownOnly: NO excluding: None];
-
-	if (top == _window)
+	if (front == _window)
 		return;
-	if (top == None)
+	[_x11Connection _noteFrontToplevel: _window level: _toplevelLevel];
+	if (front == None)
 	{
 		XRaiseWindow(_display, _window);
 		return;
 	}
-	[self _stackAboveClient: top];
-	// The window manager restacks later, and the next window ordered in front has to go above this one
-	for (int i = 0; i < 100; i++)
-	{
-		XSync(_display, False);
-		if ([_x11Connection _topClientForLevel: _toplevelLevel ownOnly: NO excluding: None] == _window)
-			return;
-		usleep(2000);
-	}
-	// It does not take another program's window as the sibling: in front of the process's own, at least
-	top = [_x11Connection _topClientForLevel: _toplevelLevel ownOnly: YES excluding: _window];
-	if (top != None)
-		[self _stackAboveClient: top];
+
+	[self _stackAboveClient: front];
 }
 
 -(CGError) orderToplevelAbove:(CGSWindow*) sibling
@@ -1650,7 +1639,11 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	if (sibling == nil && !_toplevelUnmanaged && isViewable(_display, _window))
 		[self _orderInFrontOfTopWindow];
 	else if (sibling == nil)
+	{
+		if (!_toplevelUnmanaged)
+			[_x11Connection _noteFrontToplevel: _window level: _toplevelLevel];
 		XRaiseWindow(_display, _window);
+	}
 	else if ([self _stackRelativeTo: sibling mode: Above] != kCGSErrorSuccess)
 		return kCGErrorIllegalArgument;
 	return [self restackToplevelForLevels];
@@ -1721,7 +1714,7 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 		return kCGErrorIllegalArgument;
 	XRaiseWindow(_display, _window);
 	if (!_toplevelUnmanaged)
-		[_x11Connection _noteRaisedToplevel: _window level: _toplevelLevel];
+		[_x11Connection _noteFrontToplevel: _window level: _toplevelLevel];
 	[self restackToplevelForLevels];
 	[self _requestInputFocus];
 	return kCGSErrorSuccess;

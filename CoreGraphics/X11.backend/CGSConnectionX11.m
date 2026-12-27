@@ -434,6 +434,7 @@ static void beforeWaitingCallback(CFRunLoopObserverRef observer, CFRunLoopActivi
 	[_keyboard release];
 	[_dragSupport release];
 
+	[_frontStale release];
 	[super dealloc];
 }
 
@@ -1482,14 +1483,10 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 	return result;
 }
 
-// Called from the window code after it made its own request, and again when the window manager has framed and
-// mapped a window (ReparentNotify, MapNotify), because it stacks a new frame by itself.
 struct TopClientQuery {
 	CGSConnectionX11* connection;
 	Display* display;
 	int level;
-	BOOL ownOnly;
-	Window excluded;
 	Window found;
 };
 
@@ -1529,46 +1526,60 @@ static void findTopClient(void* context)
 		Window client = [number unsignedLongValue];
 		XWindowAttributes attributes;
 
-		if (client == query->excluded || !XGetWindowAttributes(query->display, client, &attributes) ||
+		if (!XGetWindowAttributes(query->display, client, &attributes) ||
 			attributes.map_state != IsViewable)
 			continue;
 
 		CGSWindowX11* own = [query->connection _cgsWindowForNativeWindow: client];
 
-		if (own != nil ? [own stackingLevel] > query->level : query->ownOnly || keptAbove(query->display, client))
+		if (own != nil ? [own stackingLevel] > query->level : keptAbove(query->display, client))
 			continue;
 		query->found = client;
 		return;
 	}
 }
 
--(Window) _topClientForLevel:(int) level ownOnly:(BOOL) ownOnly excluding:(Window) excluded
+-(Window) _topClientForLevel:(int) level
 {
-	struct TopClientQuery query = {self, _display, level, ownOnly, excluded, None};
+	struct TopClientQuery query = {self, _display, level, None};
 
 	withBadWindowIgnored(_display, NO, findTopClient, &query);
 	return query.found;
 }
 
--(void) _noteRaisedToplevel:(Window) window level:(int) level
+-(Window) _frontToplevelForLevel:(int) level
 {
-	_raisedToplevel = window;
-	_raisedToplevelLevel = level;
+	Window top = [self _topClientForLevel: level];
+	CGSWindowX11* front = [self _cgsWindowForNativeWindow: _frontToplevel];
+
+	// A window manager acts on a request within milliseconds; after a tenth of a second its list says where the windows are,
+	// whatever became of the request (a tiling manager, or one that ignores it)
+	if (top != None && front != nil && front->_toplevelShown && [front stackingLevel] <= level &&
+		[[NSProcessInfo processInfo] systemUptime] - _frontTime < 0.1 &&
+		[_frontStale containsObject: [NSNumber numberWithUnsignedLong: top]])
+		return _frontToplevel;
+	[_frontStale removeAllObjects];
+	return top;
 }
 
--(void) _waitForRaisedToplevel
+-(void) _noteFrontToplevel:(Window) window level:(int) level
 {
-	// A window manager that does not put it on top (another window it keeps in front) costs the whole wait once
-	for (int i = 0; _raisedToplevel != None && i < 100; i++)
-	{
-		XSync(_display, False);
-		if ([self _topClientForLevel: _raisedToplevelLevel ownOnly: NO excluding: None] == _raisedToplevel)
-			break;
-		usleep(2000);
-	}
-	_raisedToplevel = None;
+	Window top = [self _topClientForLevel: level];
+
+	if (_frontStale == nil)
+		_frontStale = [[NSMutableArray alloc] init];
+	else if ([[NSProcessInfo processInfo] systemUptime] - _frontTime >= 0.1)
+		[_frontStale removeAllObjects];
+	if (top != None)
+		[_frontStale addObject: [NSNumber numberWithUnsignedLong: top]];
+	if (_frontToplevel != None)
+		[_frontStale addObject: [NSNumber numberWithUnsignedLong: _frontToplevel]];
+	_frontToplevel = window;
+	_frontTime = [[NSProcessInfo processInfo] systemUptime];
 }
 
+// Called from the window code after it made its own request, and again when the window manager has framed and
+// mapped a window (ReparentNotify, MapNotify), because it stacks a new frame by itself.
 -(void) _restackToplevelWindowsForLevelsAround:(CGSWindowX11*) anchor
 {
 	if (![anchor takesPartInLevelStacking])
