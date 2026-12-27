@@ -71,8 +71,8 @@ static void drag(NSInteger from, NSInteger to) {
 }
 
 // steps: "c3=13" is a click with Command on row 3, after which rows 1 and 3 are selected; s is Shift, o Option, d14 a drag from row 1
-// to row 4, p25 a program that selects rows 2 and 5, and n5 a table that now has 5 rows. Only the rows are compared: on macOS
-// -selectedRow is mostly the row clicked last, and here it is the first one.
+// to row 4, p25 a program that selects rows 2 and 5, and n5 a table that now has 5 rows. Only the rows are compared;
+// appkit-table-selected-row.m has -selectedRow.
 static void run(BOOL multiple, BOOL empty, const char *steps, int changes) {
     [table setAllowsMultipleSelection: multiple];
     [table setAllowsEmptySelection: YES];
