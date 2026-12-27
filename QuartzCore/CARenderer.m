@@ -2351,6 +2351,61 @@ static const char kBackdropFragmentShader[] =
         "    gl_FragColor = sum / total;\n"
         "}\n";
 
+static const char kMaskVertexShader[] =
+        "#version 120\n"
+        "void main() { gl_Position = gl_Vertex; }\n";
+
+static const char kMaskFragmentShader[] =
+        "#version 120\n"
+        "uniform sampler2D content;\n"
+        "uniform vec2 inverseTextureSize;\n"
+        "void main() { gl_FragColor = texture2D(content, gl_FragCoord.xy * inverseTextureSize); }\n";
+
+- (GLuint) _maskProgram {
+    if (NS_EXTRA(CARenderer, self)->_maskProgram == 0 && !NS_EXTRA(CARenderer, self)->_maskUnavailable) {
+        GLuint program = linkShaders(kMaskVertexShader, kMaskFragmentShader);
+        NS_EXTRA(CARenderer, self)->_maskProgram = program;
+        NS_EXTRA(CARenderer, self)->_maskUnavailable = program == 0;
+    }
+    return NS_EXTRA(CARenderer, self)->_maskProgram;
+}
+
+// Returns to the previous drawing destination and draws the whole texture over it, pixel by pixel. Clip
+// planes have already cut what is in the texture; the scissor box still applies.
+- (void) _drawOffscreen: (CARendererOffscreen *) pass sourceFactor: (GLenum) source
+     destinationFactor: (GLenum) destination clip: (const CARendererClip *) clip {
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, pass->drawFramebuffer);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, pass->readFramebuffer);
+
+    GLuint program = [self _maskProgram];
+    GLint previousProgram, previousTexture, previousUnit;
+    glGetIntegerv(GL_CURRENT_PROGRAM, &previousProgram);
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &previousUnit);
+    glActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture);
+    glPushAttrib(GL_ENABLE_BIT | GL_COLOR_BUFFER_BIT);
+    for (GLint i = 0; i < clip->planes; i++)
+        glDisable(GL_CLIP_PLANE0 + i);
+    // A transparent pixel of a mask has to reach the destination.
+    glDisable(GL_ALPHA_TEST);
+    glBlendFunc(source, destination);
+
+    glUseProgram(program);
+    glBindTexture(GL_TEXTURE_2D, pass->texture);
+    glUniform1i(glGetUniformLocation(program, "content"), 0);
+    glUniform2f(glGetUniformLocation(program, "inverseTextureSize"), 1.0f / pass->width, 1.0f / pass->height);
+    static const GLfloat vertices[4 * 2] = {-1, -1, 1, -1, -1, 1, 1, 1};
+    glVertexPointer(2, GL_FLOAT, 0, vertices);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+
+    glUseProgram(previousProgram);
+    glPopAttrib();
+    glBindTexture(GL_TEXTURE_2D, previousTexture);
+    glActiveTexture(previousUnit);
+    glDeleteFramebuffers(1, &pass->framebuffer);
+    glDeleteTextures(1, &pass->texture);
+}
+
 static CGFloat backdropBlurRadius(CALayer *layer) {
     for (id object in layer.backgroundFilters) {
         if (![object isKindOfClass: [CAFilter class]])
@@ -2785,18 +2840,23 @@ static NSArray *sublayersBackToFront(CALayer *layer, CFTimeInterval currentTime)
     CGFloat cornerRadius = interpolateFloatInLayerKey(layer, @"cornerRadius", hasAnims,
                                                       [layer _renderedCornerRadius], currentTime);
     CARendererClip saved = *clip;
-    CARendererOffscreen offscreen;
-    BOOL rounded = NO;
+    CARendererOffscreen offscreen, maskOffscreen;
+    BOOL rounded = NO, masked = NO, inFront = NO, maskAligned = NO;
+    GLdouble maskMinMax[4];
     if (masks) {
         if (!(bounds.size.width > 0 && bounds.size.height > 0))
             return;
-        GLdouble maskMinMax[4];
-        BOOL maskAligned = NO;
-        BOOL inFront = computeBoundsWindowBox(localMatrix, frame,
-                                              bounds.size.width, bounds.size.height,
-                                              maskMinMax, &maskAligned);
+        inFront = computeBoundsWindowBox(localMatrix, frame,
+                                         bounds.size.width, bounds.size.height,
+                                         maskMinMax, &maskAligned);
         if (inFront && !windowBoxIntersectsClip(maskMinMax, clip, frame->viewport))
             return;
+    }
+    // A layer with a mask is drawn into a texture, border included, which then takes the alpha of the mask.
+    CALayer *mask = isTransformLayer ? nil : layer.mask;
+    if (mask != nil)
+        masked = [self _maskProgram] != 0 && [self _beginOffscreen: &maskOffscreen];
+    if (masks) {
         // A rounded clip is drawn through a texture (see -_endOffscreen:...).
         if (cornerRadius > 0 && layer.maskedCorners != 0)
             rounded = [self _beginOffscreen: &offscreen];
@@ -2837,14 +2897,14 @@ static NSArray *sublayersBackToFront(CALayer *layer, CFTimeInterval currentTime)
     }
 
     NSArray *children = sublayersBackToFront(layer, currentTime);
-    if (children != nil) {
+    GLdouble sublayerMatrix[16];
+    if (children != nil || masked) {
         // A child is positioned in this layer's coordinate system, whose origin is
         // bounds.origin, so it belongs that much further left and down than the matrix above
         // puts it. Only the recursion is offset: this layer's own contents already have the
         // origin removed from their image, so translating them too would double-count it.
         // The sublayer transform applies about the anchor point, in the layer's own
         // (possibly flipped) coordinates.
-        GLdouble sublayerMatrix[16];
         memcpy(sublayerMatrix, localMatrix, sizeof(sublayerMatrix));
         mat4ApplySublayerTransform(sublayerMatrix, layer.sublayerTransform, anchorPoint, bounds);
         mat4Translate(sublayerMatrix, -bounds.origin.x, -bounds.origin.y, 0.0);
@@ -2875,6 +2935,24 @@ static NSArray *sublayersBackToFront(CALayer *layer, CFTimeInterval currentTime)
             [self _drawBorderOfLayer: layer width: borderWidth color: borderColor
                         cornerRadius: cornerRadius bounds: bounds opacity: opacity
                               matrix: localMatrix frame: frame];
+    }
+
+    if (masked) {
+        // QUIRK: the sublayer transform moves the mask as it moves a sublayer. Not documented.
+        // Evidence: black-box observation on macOS 26.7.3 (tier 2), with CARenderer and -renderInContext:.
+        // Test: quartzcore-layer-mask (sublayer-transform)
+        CARendererOffscreen alpha;
+        if ([self _beginOffscreen: &alpha]) {
+            [self _renderLayer: mask
+                    currentTime: currentTime
+                  parentOpacity: 1
+                  parentFlipped: flipped
+                   parentMatrix: sublayerMatrix
+                          frame: frame
+                           clip: clip];
+            [self _drawOffscreen: &alpha sourceFactor: GL_ZERO destinationFactor: GL_SRC_ALPHA clip: clip];
+        }
+        [self _drawOffscreen: &maskOffscreen sourceFactor: GL_ONE destinationFactor: GL_ONE_MINUS_SRC_ALPHA clip: clip];
     }
 }
 
@@ -3056,7 +3134,8 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
     [layer displayIfNeeded];
 
     NSArray *layerSublayers = layer.sublayers;
-    if ([layerSublayers count] > 0) {
+    CALayer *mask = layer.mask;
+    if ([layerSublayers count] > 0 || mask != nil) {
         // Sublayers are positioned relative to the bounds origin, and the sublayer transform
         // applies about the anchor point, as in -_renderLayer:.
         CATransform3D sublayers = CATransform3DMakeTranslation(-bounds.origin.x, -bounds.origin.y, 0);
@@ -3075,6 +3154,8 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
         for (CALayer *child in sublayerList)
             displayLayerTreeIfNeeded(child, sublayersToRoot, frame, currentTime);
         [sublayerList release];
+        if (mask != nil)
+            displayLayerTreeIfNeeded(mask, sublayersToRoot, frame, currentTime);
     }
 }
 

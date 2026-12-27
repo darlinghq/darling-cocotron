@@ -260,7 +260,8 @@ static char CALayerTransitionKey;
     // A layer has a single superlayer, so the new sublayers leave the layers
     // they are in now.
     for (CALayer *layer in sublayers) {
-        if (NS_EXTRA(CALayer, layer)->_superlayer != nil && NS_EXTRA(CALayer, layer)->_superlayer != self)
+        if (NS_EXTRA(CALayer, layer)->_superlayer != nil &&
+            (NS_EXTRA(CALayer, layer)->_superlayer != self || layer == NS_EXTRA(CALayer, self)->_mask))
             [layer removeFromSuperlayer];
     }
 
@@ -1375,6 +1376,8 @@ static BOOL isOpaqueBlack(CGColorRef color) {
     [NS_EXTRA(CALayer, self)->_cornerCurve release];
     if (NS_EXTRA(CALayer, self)->_shadowPath)
         CGPathRelease(NS_EXTRA(CALayer, self)->_shadowPath);
+    if ([NS_EXTRA(CALayer, self)->_mask superlayer] == self)
+        [NS_EXTRA(CALayer, self)->_mask _setSuperLayer: nil];
     [NS_EXTRA(CALayer, self)->_mask release];
     [NS_EXTRA(CALayer, self)->_filters release];
     [NS_EXTRA(CALayer, self)->_compositingFilter release];
@@ -1532,11 +1535,19 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     if (value == self)
         [NSException raise: NSInvalidArgumentException
                     format: @"A layer cannot mask itself"];
+    // The layer is the superlayer of its mask (macOS 26.7.3), which is not among its sublayers. A layer has one place in a
+    // tree, so a new mask leaves its old one.
+    // Test: tests/quartzcore-layer-mask.m
     [value retain];
-    [NS_EXTRA(CALayer, self)->_mask _setContext: nil];
-    [NS_EXTRA(CALayer, self)->_mask release];
+    if ([value superlayer] != nil)
+        [value removeFromSuperlayer];
+    CALayer *old = NS_EXTRA(CALayer, self)->_mask;
+    [old _setContext: nil];
+    [old _setSuperLayer: nil];
     NS_EXTRA(CALayer, self)->_mask = value;
-    [NS_EXTRA(CALayer, self)->_mask _setContext: NS_EXTRA(CALayer, self)->_context];
+    [value _setSuperLayer: self];
+    [value _setContext: NS_EXTRA(CALayer, self)->_context];
+    [old release];
     [self _startContextTimer];
 }
 
@@ -1837,6 +1848,12 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
 }
 
 - (void) _removeSublayer: (CALayer *) child {
+    if (child == NS_EXTRA(CALayer, self)->_mask) {
+        // The caller still uses it, and this layer may be its only owner.
+        [[child retain] autorelease];
+        [self setMask: nil];
+        return;
+    }
     NSMutableArray *layers = [NS_EXTRA(CALayer, self)->_sublayers mutableCopy];
     [layers removeObjectIdenticalTo: child];
     [self setSublayers: layers];
@@ -2013,6 +2030,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     for (CALayer *child in children)
         [child layoutIfNeeded];
     [children release];
+    [NS_EXTRA(CALayer, self)->_mask layoutIfNeeded];
 }
 
 - (void) setNeedsLayout {

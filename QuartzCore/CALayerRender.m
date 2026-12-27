@@ -18,8 +18,8 @@
 */
 /*
  * -[CALayer renderInContext:]: the layer tree drawn with Core Graphics, in the
- * receiver's own coordinates.  Animations, filters, masks and 3D transforms
- * are left out.
+ * receiver's own coordinates.  Animations, filters and 3D transforms are left
+ * out.
  */
 #import "CALayerInternal.h"
 #import <QuartzCore/CALayer.h>
@@ -143,6 +143,28 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect bounds,
     CGImageRelease(image);
 }
 
+// Draws a sublayer or the mask of a layer whose coordinates are current.
+static void renderSublayer(CALayer *child, CGPoint anchor, CGAffineTransform sublayers, CGContextRef context) {
+    CGRect childBounds = [child bounds];
+    CGContextSaveGState(context);
+    CGContextTranslateCTM(context, anchor.x, anchor.y);
+    CGContextConcatCTM(context, sublayers);
+    CGContextTranslateCTM(context, -anchor.x, -anchor.y);
+    CGContextTranslateCTM(context, [child position].x, [child position].y);
+    CGContextConcatCTM(context, [child affineTransform]);
+    CGContextTranslateCTM(context,
+                          -childBounds.size.width * [child anchorPoint].x,
+                          -childBounds.size.height * [child anchorPoint].y);
+    if ([child isGeometryFlipped]) {
+        CGContextTranslateCTM(context, 0, childBounds.size.height);
+        CGContextScaleCTM(context, 1, -1);
+    }
+    CGContextTranslateCTM(context, -childBounds.origin.x,
+                          -childBounds.origin.y);
+    [child renderInContext: context];
+    CGContextRestoreGState(context);
+}
+
 - (void) renderInContext: (CGContextRef) context {
     if (context == NULL || [self isHidden] || [self opacity] <= 0)
         return;
@@ -154,7 +176,8 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect bounds,
     CACornerMask corners = [self maskedCorners];
 
     CGContextSaveGState(context);
-    BOOL grouped = [self opacity] < 1;
+    CALayer *mask = [self mask];
+    BOOL grouped = [self opacity] < 1 || mask != nil;
     if (grouped) {
         CGContextSetAlpha(context, [self opacity]);
         CGContextBeginTransparencyLayer(context, NULL);
@@ -192,26 +215,8 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect bounds,
             bounds.origin.y + bounds.size.height * [self anchorPoint].y);
     CGAffineTransform sublayers =
             CATransform3DGetAffineTransform([self sublayerTransform]);
-    for (CALayer *child in [self sublayers]) {
-        CGRect childBounds = [child bounds];
-        CGContextSaveGState(context);
-        CGContextTranslateCTM(context, anchor.x, anchor.y);
-        CGContextConcatCTM(context, sublayers);
-        CGContextTranslateCTM(context, -anchor.x, -anchor.y);
-        CGContextTranslateCTM(context, [child position].x, [child position].y);
-        CGContextConcatCTM(context, [child affineTransform]);
-        CGContextTranslateCTM(context,
-                              -childBounds.size.width * [child anchorPoint].x,
-                              -childBounds.size.height * [child anchorPoint].y);
-        if ([child isGeometryFlipped]) {
-            CGContextTranslateCTM(context, 0, childBounds.size.height);
-            CGContextScaleCTM(context, 1, -1);
-        }
-        CGContextTranslateCTM(context, -childBounds.origin.x,
-                              -childBounds.origin.y);
-        [child renderInContext: context];
-        CGContextRestoreGState(context);
-    }
+    for (CALayer *child in [self sublayers])
+        renderSublayer(child, anchor, sublayers, context);
     CGContextRestoreGState(context);
 
     // The border is drawn above the sublayers.
@@ -223,6 +228,14 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect bounds,
         addRoundedRect(context, CGRectInset(bounds, border / 2, border / 2),
                        radius - border / 2, corners);
         CGContextStrokePath(context);
+    }
+
+    if (mask != nil) {
+        // QUIRK: the sublayer transform moves the mask, see -[CARenderer _renderLayerNow:...].
+        CGContextSetBlendMode(context, kCGBlendModeDestinationIn);
+        CGContextBeginTransparencyLayer(context, NULL);
+        renderSublayer(mask, anchor, sublayers, context);
+        CGContextEndTransparencyLayer(context);
     }
 
     if (grouped)
