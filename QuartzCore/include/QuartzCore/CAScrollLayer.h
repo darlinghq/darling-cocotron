@@ -25,8 +25,13 @@ CA_EXPORT NSString *const kCAScrollHorizontally;
 CA_EXPORT NSString *const kCAScrollBoth;
 
 @interface CAScrollLayer : CALayer
+@property(copy) NSString *scrollMode;
+- (void) scrollToPoint: (CGPoint) point;
+- (void) scrollToRect: (CGRect) rect;
 @end
 
 @interface CALayer (CALayerScrolling)
 @property(readonly) CGRect visibleRect;
+- (void) scrollPoint: (CGPoint) point;
+- (void) scrollRectToVisible: (CGRect) rect;
 @end

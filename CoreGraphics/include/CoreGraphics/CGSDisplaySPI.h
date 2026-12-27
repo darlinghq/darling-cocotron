@@ -39,5 +39,6 @@ typedef enum {
     CGSDisplayQueryMirrorStatus = 9,
 } CGSDisplayQuery;
 COREGRAPHICS_EXPORT CGError CGSDisplayStatusQuery(CGDirectDisplayID display, CGSDisplayQuery query);
+COREGRAPHICS_EXPORT CGError CGSSetDisplayAcceleratorBoost(void);
 
 #endif

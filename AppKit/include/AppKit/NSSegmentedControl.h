@@ -61,6 +61,15 @@ typedef NS_ENUM(NSInteger, NSSegmentDistribution) {
 @property(getter=isSpringLoaded) BOOL springLoaded API_AVAILABLE(macos(10.10.3));
 @property(nullable, copy) NSColor *selectedSegmentBezelColor API_AVAILABLE(macos(10.12.2));
 
++ (instancetype) segmentedControlWithLabels: (NSArray<NSString *> *) labels
+                               trackingMode: (NSSegmentSwitchTracking) trackingMode
+                                     target: (nullable id) target
+                                     action: (nullable SEL) action API_AVAILABLE(macos(10.12));
++ (instancetype) segmentedControlWithImages: (NSArray<NSImage *> *) images
+                               trackingMode: (NSSegmentSwitchTracking) trackingMode
+                                     target: (nullable id) target
+                                     action: (nullable SEL) action API_AVAILABLE(macos(10.12));
+
 - (NSInteger) tagForSegment: (NSInteger) segment;
 - (nullable NSImage *) imageForSegment: (NSInteger) segment;
 - (BOOL) isEnabledForSegment: (NSInteger) segment;

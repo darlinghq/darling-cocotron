@@ -505,6 +505,54 @@ static void O2SurfaceWrite_argb32f_to_argb8u_to_ANY(O2Surface *self, int x,
     }
 }
 
+// 16-bit integer components, the gray one or R, G, B, A in this order, each big- or little-endian
+static void putComponent16(uint8_t *bytes, O2Float32 value, BOOL little)
+{
+    unsigned word = value > 0 ? (value < 1 ? (unsigned) (value * 65535 + 0.5f) : 65535) : 0;
+
+    bytes[little ? 1 : 0] = word >> 8;
+    bytes[little ? 0 : 1] = word & 0xff;
+}
+
+static void O2SurfaceWrite_argb32f_to_16(O2Surface *self, int x, int y, O2argb32f *span, int length)
+{
+    O2BitmapInfo order = self->_bitmapInfo & kO2BitmapByteOrderMask;
+    BOOL little = order == kO2BitmapByteOrder16Little || order == kO2BitmapByteOrder32Little;
+    uint8_t *scanline = self->_pixelBytes + y * self->_bytesPerRow + x * (self->_bitsPerPixel / 8);
+
+    for (int i = 0; i < length; i++) {
+        O2argb32f c = *span++;
+
+        if (self->_bitsPerPixel == 16) {
+            putComponent16(scanline, premultipliedGray(c.r, c.g, c.b, c.a), little);
+            scanline += 2;
+        } else {
+            putComponent16(scanline, c.r, little);
+            putComponent16(scanline + 2, c.g, little);
+            putComponent16(scanline + 4, c.b, little);
+            putComponent16(scanline + 6, c.a, little);
+            scanline += 8;
+        }
+    }
+}
+
+static void O2SurfaceWrite_argb8u_to_16(O2Surface *self, int x, int y, O2argb8u *span, int length)
+{
+    O2argb32f floats[64];
+
+    for (int done = 0; done < length; done += 64) {
+        int chunk = length - done < 64 ? length - done : 64;
+
+        for (int i = 0; i < chunk; i++) {
+            floats[i].r = span[done + i].r / 255.0f;
+            floats[i].g = span[done + i].g / 255.0f;
+            floats[i].b = span[done + i].b / 255.0f;
+            floats[i].a = span[done + i].a / 255.0f;
+        }
+        O2SurfaceWrite_argb32f_to_16(self, x + done, y, floats, chunk);
+    }
+}
+
 static BOOL initFunctionsForParameters(O2Surface *self, size_t bitsPerComponent,
                                        size_t bitsPerPixel,
                                        O2ColorSpaceRef colorSpace,
@@ -513,6 +561,16 @@ static BOOL initFunctionsForParameters(O2Surface *self, size_t bitsPerComponent,
     self->_writeargb32f = O2SurfaceWrite_argb32f_to_argb8u_to_ANY; // default
 
     switch (bitsPerComponent) {
+
+    case 16:
+        // The formats bitmap contexts have: RGB with the alpha or a skipped component last, gray without alpha
+        if (([colorSpace type] == kO2ColorSpaceModelRGB && bitsPerPixel == 64) ||
+            ([colorSpace type] == kO2ColorSpaceModelMonochrome && bitsPerPixel == 16)) {
+            self->_writeargb32f = O2SurfaceWrite_argb32f_to_16;
+            self->_writeargb8u = O2SurfaceWrite_argb8u_to_16;
+            return YES;
+        }
+        break;
 
     case 32:
         switch (bitsPerPixel) {
@@ -692,6 +750,15 @@ static int bitsPerPixelForParameters(size_t bitsPerComponent,
     if (bitsPerComponent == 8 &&
         (bitmapInfo & kO2BitmapAlphaInfoMask) == kO2ImageAlphaOnly)
         return 8;
+    if (colorSpace != NULL && bitsPerComponent == 16 && (bitmapInfo & kO2BitmapFloatComponents) == 0) {
+        O2BitmapInfo alpha = bitmapInfo & kO2BitmapAlphaInfoMask;
+
+        if ([colorSpace type] == kO2ColorSpaceModelRGB &&
+            (alpha == kO2ImageAlphaPremultipliedLast || alpha == kO2ImageAlphaNoneSkipLast))
+            return 64;
+        if ([colorSpace type] == kO2ColorSpaceModelMonochrome && alpha == kO2ImageAlphaNone)
+            return 16;
+    }
     if (colorSpace != NULL && bitsPerComponent == 8 &&
         [colorSpace type] == kO2ColorSpaceModelMonochrome) {
         switch (bitmapInfo & kO2BitmapAlphaInfoMask) {
@@ -814,8 +881,14 @@ static O2DataProvider *o2SurfaceCreateOwnedProvider(size_t size) {
     [provider release]; // the image keeps it
 
     if (!initFunctionsForParameters(self, bitsPerComponent, _bitsPerPixel,
-                                    colorSpace, bitmapInfo))
+                                    colorSpace, bitmapInfo)) {
         NSLog(@"O2Surface -init error, return");
+        // Nothing could draw into 16-bit components we have no writer for
+        if (bitsPerComponent == 16) {
+            [self release];
+            return nil;
+        }
+    }
 
     _clampExternalPixels = NO; // only set to yes if premultiplied
     return self;
