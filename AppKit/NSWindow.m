@@ -6619,6 +6619,19 @@ static void collectSubWindows(NSView *view, NSWindow *window, NSArray *glContext
     NSArray *glContexts = [NSOpenGLContext _contextsAttachedToWindow: self];
     collectSubWindows(root, self, glContexts, subwindows);
     [[self _platformWindow] orderSubWindows: subwindows];
+    if ([subwindows count] != 0 && [_backgroundView isKindOfClass: [NSThemeFrame class]])
+        [(NSThemeFrame *) _backgroundView _layerBackStandardWindowButtons];
+}
+
+// For buttons that are shown after the views which cover them got their native windows.
+- (void) _layerBackStandardWindowButtonsIfCovered {
+    NSView *root = [self _backgroundView];
+    if (root == nil)
+        return;
+    NSMutableArray *subwindows = [NSMutableArray array];
+    collectSubWindows(root, self, [NSOpenGLContext _contextsAttachedToWindow: self], subwindows);
+    if ([subwindows count] != 0 && [root isKindOfClass: [NSThemeFrame class]])
+        [(NSThemeFrame *) root _layerBackStandardWindowButtons];
 }
 
 - (CGSubWindow *) _createSubWindowWithFrame: (CGRect) frame {
