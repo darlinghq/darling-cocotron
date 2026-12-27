@@ -1263,9 +1263,10 @@ CTFontRef CTFontCreateForStringWithLanguage(CTFontRef currentFont, CFStringRef s
     // One character shown as emoji takes a color font even where the current font has a glyph for it (black-box
     // observation on macOS 26.7.3; test: coretext-emoji-fallback). A color font need not map the selectors and
     // joiners of a sequence.
-    CFRange first = CFStringGetRangeOfComposedCharactersAtIndex(string, range.location);
-    if (count > 0 && first.location == range.location && first.length >= range.length &&
-        KTHasEmojiPresentation(characters, range.length, 0) &&
+    CFRange first;
+    if (count > 0 && KTHasEmojiPresentation(characters, range.length, 0) &&
+        (first = CFStringGetRangeOfComposedCharactersAtIndex(string, range.location)).location == range.location &&
+        first.length >= range.length &&
         !(CTFontGetSymbolicTraits(currentFont) & kCTFontColorGlyphsTrait)) {
         uint32_t *shown = calloc(count, sizeof(*shown));
         size_t shownCount = 0;

@@ -16,6 +16,9 @@ static inline bool KTHasEmojiPresentation(const UniChar *characters, CFIndex len
         c = 0x10000 + ((c - 0xD800) << 10) + (characters[next] - 0xDC00);
         next++;
     }
+    // No character between these blocks, where CJK ideographs and Hangul are, is an emoji.
+    if (c >= 0x3400 && c <= 0xD7FF)
+        return false;
     return u_hasBinaryProperty(c, UCHAR_EMOJI_PRESENTATION) ||
            (next < length && characters[next] == 0xFE0F && u_hasBinaryProperty(c, UCHAR_EMOJI));
 }
