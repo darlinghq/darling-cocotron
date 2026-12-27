@@ -1214,7 +1214,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
     return YES;
 }
 
-// For commands that record their undo themselves. They ask through the public methods, which applications override.
+// For commands that record their undo themselves, or that need none (marked text). They ask through the public methods, which applications override.
 - (BOOL) _commandShouldChangeTextInRange: (NSRange) range replacementString: (NSString *) string {
     // An override can run another command before it calls super.
     BOOL outer = NS_EXTRA(NSTextView, self)->_commandRecordsUndo;

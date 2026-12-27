@@ -177,6 +177,22 @@ int main(void)
 		check("insertText:replacementRange:", after, before, ^(NSTextView *v, NSTextStorage *t) { [v insertText: @"XYZ" replacementRange: bc]; });
 		check("Backspace", @"adefgh", before, ^(NSTextView *v, NSTextStorage *t) { [v deleteBackward: nil]; });
 		check("delete:", @"adefgh", before, ^(NSTextView *v, NSTextStorage *t) { [v delete: nil]; });
+		check("insertText:", after, before, ^(NSTextView *v, NSTextStorage *t) { [v insertText: @"XYZ"]; });
+		check("paste:", after, before, ^(NSTextView *v, NSTextStorage *t) {
+			NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+			[pasteboard declareTypes: [NSArray arrayWithObject: NSStringPboardType] owner: nil];
+			[pasteboard setString: @"XYZ" forType: NSStringPboardType];
+			[v paste: nil];
+		});
+		// What the find bar does to replace all matches.
+		if ([NSTextView instancesRespondToSelector: @selector(shouldReplaceCharactersInRanges:withStrings:)])
+			check("find bar", @"aXYZdeXYZgh", before, ^(NSTextView *v, NSTextStorage *t) {
+				id<NSTextFinderClient> client = (id<NSTextFinderClient>) v;
+				[client shouldReplaceCharactersInRanges: twoRanges() withStrings: [NSArray arrayWithObjects: @"XYZ", @"XYZ", nil]];
+				for (NSValue *range in [twoRanges() reverseObjectEnumerator])
+					[client replaceCharactersInRange: [range rangeValue] withString: @"XYZ"];
+				[client didReplaceCharacters];
+			});
 		check("underline:", @"ab_c_defgh", before, ^(NSTextView *v, NSTextStorage *t) { [v underline: nil]; });
 		check("performValidatedReplacementInRange:withAttributedString:", after, before, ^(NSTextView *v, NSTextStorage *t) {
 			[v performValidatedReplacementInRange: bc withAttributedString: [[[NSAttributedString alloc] initWithString: @"XYZ"] autorelease]];
