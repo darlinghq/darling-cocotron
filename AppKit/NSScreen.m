@@ -27,6 +27,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWindow-Private.h>
 #import <CoreGraphics/CoreGraphicsPrivate.h>
 #include <math.h>
+#import "NSDisplayLinkInternal.h"
 
 NSNotificationName const NSScreenColorSpaceDidChangeNotification = @"NSScreenColorSpaceDidChangeNotification";
 
@@ -400,6 +401,15 @@ static NSString *monitorNameFromEDID(NSData *edid) {
 // frame boundary and the granularity is one refresh interval.
 - (NSTimeInterval) displayUpdateGranularity {
     return [self minimumRefreshInterval];
+}
+
+// A link for this screen. Unlike the links of NSView and NSWindow it does not follow anything to another screen.
+- (CADisplayLink *) displayLinkWithTarget: (id) target selector: (SEL) selector {
+    _NSDisplayLinkTarget *proxy = [[_NSDisplayLinkTarget alloc] initWithOwner: self target: target selector: selector];
+    CADisplayLink *link = [proxy displayLink];
+
+    [proxy release];
+    return link;
 }
 
 - (id) description {
