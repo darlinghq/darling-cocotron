@@ -2616,7 +2616,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         a = [string substringWithRange: NSMakeRange(range.location, 1)];
         b = [string substringWithRange: NSMakeRange(range.location - 1, 1)];
 
-        NSString *transposed = [b stringByAppendingString: a];
+        NSString *transposed = [a stringByAppendingString: b];
 
         if (![self _delegateChangeTextInRange: NSMakeRange(range.location - 1,
                                                            2)
