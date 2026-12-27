@@ -937,6 +937,11 @@ void* _CGSNativeConnectionKeyboardFocus(void)
 	return [nativeConnection() keyboardFocus];
 }
 
+BOOL _CGSNativeConnectionAnotherClientIsActivated(void)
+{
+	return [nativeConnection() anotherClientIsActivated];
+}
+
 uint64_t _CGSNativeConnectionModifierFlags(void)
 {
 	return [nativeConnection() modifierFlags];

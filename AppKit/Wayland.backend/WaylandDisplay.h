@@ -244,6 +244,8 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
 - (void) windowActivated: (WaylandWindow *) window;
 - (void) windowUnmapped: (WaylandWindow *) window;
 - (void) applicationFocusMayHaveLeft;
+- (void) menuGrabEndedByCompositor;
+- (BOOL) applicationKeepsFocusOfWindow: (WaylandWindow *) window;
 - (BOOL) mappingForActivation;
 - (void) mapDeferredWindows;
 - (void) windowDestroyed: (WaylandWindow *) window;

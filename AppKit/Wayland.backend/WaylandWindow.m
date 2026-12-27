@@ -2114,10 +2114,12 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     if (!_mapped || _surfaceGeneration != [generation unsignedIntegerValue])
         return;
     // Dismissing a tool tip must not cancel menu tracking.
-    if ([tooltip boolValue] || _genericPopup)
+    if ([tooltip boolValue] || _genericPopup) {
         [self unmap];
-    else
+    } else {
         [_display cancelPopupMenus];
+        [_display menuGrabEndedByCompositor];
+    }
 }
 
 - (void) occlusionChangedDeferred {
@@ -2396,7 +2398,7 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
             [[delegate attachedSheet] makeKeyAndOrderFront: delegate];
         else
             [self reportActivationDisplayingIfNeeded: YES];
-    } else if (activationChanged) {
+    } else if (activationChanged && ![_display applicationKeepsFocusOfWindow: self]) {
         [delegate platformWindowDeactivated: self
                     checkForAppDeactivation: NO];
         [_display applicationFocusMayHaveLeft];
