@@ -3,6 +3,8 @@
 
  Licensed under the MIT license, the same as the rest of this project.
 */
+// CFLAGS: -fno-objc-arc -framework AppKit
+//
 // An application-defined event with a window number goes to that window, which has no use for it and
 // says nothing about it. Older versions of Makepad post one with the window number 1 five times a second
 // to wake up their event loop.
