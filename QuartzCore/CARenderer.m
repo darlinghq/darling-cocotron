@@ -417,34 +417,6 @@ static NSUInteger rendererAnimations(CALayer *layer, CFTimeInterval time,
     return count;
 }
 
-// The animation that drives a property: the one added under the property's name,
-// else one whose keyPath is the property (an explicit animation may be added
-// under any key).
-static BOOL animationForProperty(CALayer *layer, NSString *property,
-                                 CFTimeInterval time, CARendererAnimation *result)
-{
-    CARendererAnimation list[kMaxRendererAnimations];
-    NSUInteger count = rendererAnimations(layer, time, list);
-    BOOL found = NO;
-
-    for (NSUInteger i = 0; i < count; i++) {
-        CAAnimation *candidate = list[i].animation;
-        NSString *keyPath = [candidate isKindOfClass: [CAPropertyAnimation class]]
-                ? [(CAPropertyAnimation *) candidate keyPath] : nil;
-
-        if ([list[i].key isEqualToString: property] &&
-            (keyPath == nil || [keyPath isEqualToString: property])) {
-            *result = list[i];
-            return YES;
-        }
-        if (!found && [keyPath isEqualToString: property]) {
-            *result = list[i];
-            found = YES;
-        }
-    }
-    return found;
-}
-
 // Copies the first `knots` key times into times when they are usable: every one a
 // number in [0,1] and none smaller than the one before (a NaN is not a number in
 // range). Anything else is ignored, as documented for CAKeyframeAnimation.keyTimes.
@@ -1140,8 +1112,123 @@ static CATransform3D blendTransforms(CATransform3D from, CATransform3D to,
     return result;
 }
 
-// The transform with the animations of "transform" and then of its key paths
-// (transform.rotation.z, transform.scale.x and so on) applied.
+static BOOL readTransform(id value, CATransform3D *transform)
+{
+    NSUInteger size = 0;
+
+    if (![value isKindOfClass: [NSValue class]])
+        return NO;
+    NSGetSizeAndAlignment([value objCType], &size, NULL);
+    if (size != sizeof(*transform))
+        return NO;
+    *transform = [value CATransform3DValue];
+    return YES;
+}
+
+// What an animation of whole transforms gives. byValue and what a cumulative animation adds
+// are applied before the value they change.
+static BOOL animatedTransform(const CARendererAnimation *entry, CATransform3D current,
+                              CATransform3D *result)
+{
+    CAPropertyAnimation *animation = (CAPropertyAnimation *) entry->animation;
+    CATransform3D first = current, last = current;
+
+    if ([animation isKindOfClass: [CABasicAnimation class]]) {
+        CABasicAnimation *basic = (CABasicAnimation *) animation;
+        id from = [basic fromValue], to = [basic toValue], by = [basic byValue];
+        CATransform3D change;
+
+        if ((from == nil && to == nil && by == nil) || (from != nil && !readTransform(from, &first)) ||
+            (to != nil && !readTransform(to, &last)) || (by != nil && !readTransform(by, &change)))
+            return NO;
+        if (by != nil && to == nil)
+            last = CATransform3DConcat(change, first);
+        else if (by != nil && from == nil)
+            first = CATransform3DConcat(CATransform3DInvert(change), last);
+        *result = blendTransforms(first, last, mediaTimingScale(entry));
+    } else if ([animation isKindOfClass: [CAKeyframeAnimation class]]) {
+        NSArray *values = [(CAKeyframeAnimation *) animation values];
+        CARendererSpan span;
+        CATransform3D a, b;
+
+        // GUESS: the cubic modes go straight from one transform to the next.
+        if (!keyframeSpan(entry, NULL, &span) || !readTransform(span.from, &a) || !readTransform(span.to, &b) ||
+            !readTransform([values objectAtIndex: 0], &first) || !readTransform([values lastObject], &last))
+            return NO;
+        *result = blendTransforms(a, b, span.fraction);
+    } else {
+        return NO;
+    }
+
+    if ([animation isCumulative]) {
+        double cycles;
+        CATransform3D power = [animation autoreverses] ? first : last;
+
+        animationElapsed(entry, &cycles);
+        for (uint64_t n = MIN(cycles, 1e15); n > 0; n >>= 1) {
+            if (n & 1)
+                *result = CATransform3DConcat(power, *result);
+            power = CATransform3DConcat(power, power);
+        }
+    }
+    return YES;
+}
+
+static BOOL readVector(id value, double *components, NSUInteger count)
+{
+    if (count == 1)
+        return readNumbers(value, components, 1);
+    if (![value isKindOfClass: [NSArray class]] || [value count] != count)
+        return NO;
+    for (NSUInteger i = 0; i < count; i++) {
+        if (!readNumbers([value objectAtIndex: i], &components[i], 1))
+            return NO;
+    }
+    return YES;
+}
+
+// The transform that a value function makes of the numbers of an animation.
+// QUIRK: macOS raises an exception when a value is missing; here the animation shows nothing.
+static BOOL functionTransform(const CARendererAnimation *entry, CATransform3D *result)
+{
+    enum { Translate, Scale, Rotate };
+    static const struct {
+        NSString *const *name;
+        int kind, axis; // axis 3: a number for each
+    } functions[] = {
+        {&kCAValueFunctionTranslateX, Translate, 0}, {&kCAValueFunctionTranslateY, Translate, 1},
+        {&kCAValueFunctionTranslateZ, Translate, 2}, {&kCAValueFunctionTranslate, Translate, 3},
+        {&kCAValueFunctionScaleX, Scale, 0}, {&kCAValueFunctionScaleY, Scale, 1},
+        {&kCAValueFunctionScaleZ, Scale, 2}, {&kCAValueFunctionScale, Scale, 3},
+        {&kCAValueFunctionRotateX, Rotate, 0}, {&kCAValueFunctionRotateY, Rotate, 1},
+        {&kCAValueFunctionRotateZ, Rotate, 2},
+    };
+    NSString *name = [[(CAPropertyAnimation *) entry->animation valueFunction] name];
+    const double missing[3] = {NAN, NAN, NAN};
+
+    for (size_t i = 0; i < sizeof(functions) / sizeof(functions[0]); i++) {
+        if (![name isEqualToString: *functions[i].name])
+            continue;
+
+        int kind = functions[i].kind, axis = functions[i].axis;
+        double rest = kind == Scale ? 1 : 0, given[3], v[3] = {rest, rest, rest};
+
+        if (!animatedComponents(entry, missing, given, axis == 3 ? 3 : 1, readVector) || isnan(given[0]))
+            return NO;
+        if (axis == 3)
+            memcpy(v, given, sizeof(v));
+        else
+            v[axis] = given[0];
+        *result = kind == Translate ? CATransform3DMakeTranslation(v[0], v[1], v[2])
+                : kind == Scale ? CATransform3DMakeScale(v[0], v[1], v[2])
+                                : CATransform3DMakeRotation(given[0], axis == 0, axis == 1, axis == 2);
+        return YES;
+    }
+    return NO;
+}
+
+// The transform with the animations of "transform", of its parts (transform.rotation.z,
+// transform.scale.x and so on) and of a rotationMode applied, in the order they were added.
 static CATransform3D interpolateTransformInLayerKey(CALayer *layer, NSString *key,
                                                     BOOL hasAnimations,
                                                     CATransform3D defaultValue,
@@ -1151,60 +1238,52 @@ static CATransform3D interpolateTransformInLayerKey(CALayer *layer, NSString *ke
         return defaultValue;
 
     CATransform3D result = defaultValue;
-    CARendererAnimation entry;
-    CAAnimation *animation =
-            animationForProperty(layer, key, currentTime, &entry) ? entry.animation : nil;
-
-    if ([animation isKindOfClass: [CABasicAnimation class]]) {
-        CABasicAnimation *basic = (CABasicAnimation *) animation;
-        id from = [basic fromValue], to = [basic toValue];
-
-        result = blendTransforms(
-                from != nil ? [from CATransform3DValue] : defaultValue,
-                to != nil ? [to CATransform3DValue] : defaultValue,
-                mediaTimingScale(&entry));
-    } else if ([animation isKindOfClass: [CAKeyframeAnimation class]]) {
-        CARendererSpan span;
-
-        // GUESS: the cubic modes go straight from one transform to the next.
-        if (keyframeSpan(&entry, NULL, &span))
-            result = blendTransforms([span.from CATransform3DValue],
-                                     [span.to CATransform3DValue], span.fraction);
-    }
-
-    NSString *prefix = [key stringByAppendingString: @"."];
     CARendererAnimation list[kMaxRendererAnimations];
     NSUInteger count = rendererAnimations(layer, currentTime, list);
 
     for (NSUInteger i = 0; i < count; i++) {
-        CAAnimation *part = list[i].animation;
-        if (![part isKindOfClass: [CAPropertyAnimation class]])
-            continue;
-        NSString *path = [(CAPropertyAnimation *) part keyPath];
-        if (![path hasPrefix: prefix])
+        CAPropertyAnimation *animation = (CAPropertyAnimation *) list[i].animation;
+
+        if (![animation isKindOfClass: [CAPropertyAnimation class]])
             continue;
 
-        NSString *component = [path substringFromIndex: [prefix length]];
-        CGFloat model = 0;
-        if (!CALayerTransformComponent(component, &result, &model, NO))
-            continue;
+        NSString *keyPath = [animation keyPath] ?: list[i].key, *tail;
+        BOOL additive = [animation isAdditive];
 
-        CGFloat value = model;
-        if ([part isKindOfClass: [CABasicAnimation class]]) {
-            id from = [(CABasicAnimation *) part fromValue];
-            id to = [(CABasicAnimation *) part toValue];
-            CGFloat a = from != nil ? [from doubleValue] : model;
-            CGFloat b = to != nil ? [to doubleValue] : model;
+        if ([keyPath isEqualToString: key]) {
+            CATransform3D value;
 
-            value = a + (b - a) * mediaTimingScale(&list[i]);
-        } else if ([part isKindOfClass: [CAKeyframeAnimation class]]) {
-            CARendererSpan span;
+            if ([animation valueFunction] != nil ? functionTransform(&list[i], &value)
+                                                 : animatedTransform(&list[i], result, &value))
+                result = additive ? CATransform3DConcat(value, result) : value;
+        } else if ((tail = tailOfKeyPath(keyPath, key)) != nil) {
+            double now[2] = {result.m41, result.m42}, value[2];
+            CGFloat part;
 
-            if (keyframeSpan(&list[i], numberDistance, &span))
-                value = spanValue(&span, [span.before doubleValue], [span.from doubleValue],
-                                  [span.to doubleValue], [span.after doubleValue]);
+            if ([tail isEqualToString: @"translation"]) {
+                if (animatedComponents(&list[i], now, value, 2, readNumbers)) {
+                    result.m41 = value[0] + (additive ? now[0] : 0);
+                    result.m42 = value[1] + (additive ? now[1] : 0);
+                }
+            } else if (CALayerTransformComponent(tail, &result, &part, NO)) {
+                now[0] = part;
+                if (animatedComponents(&list[i], now, value, 1, readNumbers)) {
+                    part = value[0] + (additive ? now[0] : 0);
+                    CALayerTransformComponent(tail, &result, &part, YES);
+                }
+            }
+        } else if ([keyPath isEqualToString: @"position"] &&
+                   [animation isKindOfClass: [CAKeyframeAnimation class]] &&
+                   [(CAKeyframeAnimation *) animation path] != NULL) {
+            NSString *mode = [(CAKeyframeAnimation *) animation rotationMode];
+            BOOL reverse = [mode isEqualToString: kCAAnimationRotateAutoReverse];
+            CGPoint point, first, last;
+            double angle;
+
+            if ((reverse || [mode isEqualToString: kCAAnimationRotateAuto]) &&
+                pathPlace(&list[i], &point, &angle, &first, &last))
+                result = CATransform3DConcat(CATransform3DMakeRotation(angle + (reverse ? M_PI : 0), 0, 0, 1), result);
         }
-        CALayerTransformComponent(component, &result, &value, YES);
     }
     return result;
 }
