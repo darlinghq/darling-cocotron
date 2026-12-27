@@ -127,6 +127,10 @@ const CGFloat *NSFontIdentityMatrix = identityFontMatrix;
                           encoding: (NSStringEncoding) encoding;
 @end
 
+@interface NSFont (SystemStandIn)
+- (BOOL) _isSystemStandIn;
+@end
+
 @implementation NSFont
 
 #ifndef DARLING
@@ -926,10 +930,12 @@ static NSFont *userFontFromDefaults(CGFloat size, NSString *nameKey, NSString *s
     return self;
 }
 
-// Whether the font lays out with whole-pixel advances.
+// Whether the font lays out with whole-pixel advances. The system font never does: on macOS 10.14.4 and 27.3 its
+// screen font has the advances of the font, also in a program that uses screen fonts.
 static BOOL fontUsesIntegerAdvancements(NSFont *font) {
     return NS_EXTRA(NSFont, font)->_isScreenFont &&
-           (NS_EXTRA(NSFont, font)->_renderingMode & NSFontIntegerAdvancementsRenderingMode) != 0;
+           (NS_EXTRA(NSFont, font)->_renderingMode & NSFontIntegerAdvancementsRenderingMode) != 0 &&
+           ![font _isSystemStandIn];
 }
 
 // QUIRK: -screenFont always has whole-pixel advances (antialiased integer advancements), at every point
