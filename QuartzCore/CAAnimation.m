@@ -202,4 +202,23 @@ NSString *const kCAAnimationRotateAutoReverse = @"autoReverse";
     NS_EXTRA(CAAnimation, self)->_timeOffset = value;
 }
 
+- (CAFrameRateRange) preferredFrameRateRange {
+    return NS_EXTRA(CAAnimation, self)->_preferredFrameRateRange;
+}
+
+// QUIRK: a range other than CAFrameRateRangeDefault raises NSInvalidArgumentException, and the property keeps
+// its value, unless 0 < minimum <= maximum and preferred is 0 or between the two. Not documented.
+// Evidence: black-box observation on macOS 26.7.3 (tier 2).
+// Test: tests/quartzcore-animation-frame-rate-range.m (quirk_invalid_range_raises)
+- (void) setPreferredFrameRateRange: (CAFrameRateRange) range {
+    BOOL valid = range.minimum > 0 && range.maximum >= range.minimum &&
+        (range.preferred == 0 || (range.preferred >= range.minimum && range.preferred <= range.maximum));
+
+    if (!valid && !CAFrameRateRangeIsEqualToRange(range, CAFrameRateRangeDefault))
+        [NSException raise: NSInvalidArgumentException
+                    format: @"invalid range (minimum: %.2f maximum: %.2f preferred: %.2f)",
+                            range.minimum, range.maximum, range.preferred];
+    NS_EXTRA(CAAnimation, self)->_preferredFrameRateRange = range;
+}
+
 @end
