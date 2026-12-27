@@ -33,67 +33,95 @@ static void release(CARetired entry) {
         [(id) entry.object release];
 }
 
-// What the main thread gave up is not deallocated on another thread just because a frame ran there.
-@interface CARetiredList : NSObject {
-  @public
+// What the main thread gave up is not deallocated on another thread just because a frame ran there. It waits in a list
+// of its own until the main thread comes through here again, or its run loop wakes for it.
+static CARetired *forMain;
+static size_t forMainCount, forMainCapacity;
+static BOOL wakePending;
+
+typedef struct {
     CARetired *entries;
     size_t count;
-}
-- (void) releaseEntries;
-@end
+} CARetiredList;
 
-@implementation CARetiredList
-- (void) releaseEntries {
+// Called with the lock held.
+static CARetiredList takeForMain(void) {
+    CARetiredList list = {forMain, forMainCount};
+    forMain = NULL;
+    forMainCount = forMainCapacity = 0;
+    return list;
+}
+
+static void releaseList(CARetired *entries, size_t count) {
     for (size_t i = 0; i < count; i++)
         release(entries[i]);
     free(entries);
-    entries = NULL;
-    count = 0;
+}
+
+@interface CARetiredWaker : NSObject
++ (void) releaseWaiting;
+@end
+
+@implementation CARetiredWaker
++ (void) releaseWaiting {
+    pthread_mutex_lock(&lock);
+    wakePending = NO;
+    CARetiredList list = takeForMain();
+    pthread_mutex_unlock(&lock);
+    releaseList(list.entries, list.count);
 }
 @end
 
-static void releaseList(CARetired *list, size_t count) {
-    if ([NSThread isMainThread]) {
-        for (size_t i = 0; i < count; i++)
-            release(list[i]);
-        free(list);
-        return;
-    }
+// Releases what a frame on another thread leaves to the main thread's entries, and the rest at once.
+static void releaseOffMainThread(CARetired *entries, size_t count) {
+    BOOL wake = NO;
+    size_t rest = 0;
 
-    size_t forMain = 0;
+    pthread_mutex_lock(&lock);
     for (size_t i = 0; i < count; i++) {
-        if (list[i].fromMainThread)
-            list[forMain++] = list[i];
-        else
-            release(list[i]);
+        if (!entries[i].fromMainThread) {
+            entries[rest++] = entries[i];
+            continue;
+        }
+        if (forMainCount == forMainCapacity) {
+            size_t capacity = forMainCapacity != 0 ? forMainCapacity * 2 : 32;
+            CARetired *grown = realloc(forMain, capacity * sizeof(CARetired));
+            if (grown == NULL)
+                continue; // leaked: it must not be released here
+            forMain = grown;
+            forMainCapacity = capacity;
+        }
+        forMain[forMainCount++] = entries[i];
     }
-    if (forMain == 0) {
-        free(list);
-        return;
+    if (forMainCount != 0 && !wakePending)
+        wake = wakePending = YES;
+    pthread_mutex_unlock(&lock);
+
+    releaseList(entries, rest);
+    if (wake) {
+        NSAutoreleasePool *pool = [NSAutoreleasePool new];
+        [CARetiredWaker performSelectorOnMainThread: @selector(releaseWaiting)
+                                         withObject: nil
+                                      waitUntilDone: NO
+                                              modes: [NSArray arrayWithObjects: NSDefaultRunLoopMode,
+                                                                                NSRunLoopCommonModes,
+                                                                                @"NSModalPanelRunLoopMode", nil]];
+        [pool drain];
     }
-    NSAutoreleasePool *pool = [NSAutoreleasePool new];
-    CARetiredList *later = [[CARetiredList new] autorelease];
-    later->entries = list;
-    later->count = forMain;
-    [later performSelectorOnMainThread: @selector(releaseEntries)
-                            withObject: nil
-                         waitUntilDone: NO
-                                 modes: [NSArray arrayWithObjects: NSDefaultRunLoopMode, NSRunLoopCommonModes,
-                                                                   @"NSModalPanelRunLoopMode", nil]];
-    [pool drain];
 }
 
 // Called with the lock held; gives it up.
 static void retireAndUnlock(const void *object, BOOL isCF) {
-    if (object == NULL) {
-        pthread_mutex_unlock(&lock);
-        return;
-    }
+    CARetiredList waiting = {NULL, 0};
+    if (forMainCount != 0 && [NSThread isMainThread])
+        waiting = takeForMain();
 
     CARetired entry = {object, newestFrame, isCF, NO};
-    if (openCount == 0 && unnumbered == 0) {
+    if (object == NULL || (openCount == 0 && unnumbered == 0)) {
         pthread_mutex_unlock(&lock);
-        release(entry);
+        if (object != NULL)
+            release(entry);
+        releaseList(waiting.entries, waiting.count);
         return;
     }
 
@@ -103,6 +131,7 @@ static void retireAndUnlock(const void *object, BOOL isCF) {
         if (grown == NULL) {
             // Leak it rather than free what a frame may be reading.
             pthread_mutex_unlock(&lock);
+            releaseList(waiting.entries, waiting.count);
             return;
         }
         retired = grown;
@@ -111,6 +140,7 @@ static void retireAndUnlock(const void *object, BOOL isCF) {
     entry.fromMainThread = [NSThread isMainThread];
     retired[retiredCount++] = entry;
     pthread_mutex_unlock(&lock);
+    releaseList(waiting.entries, waiting.count);
 }
 
 uint64_t CAFrameBegin(void) {
@@ -157,10 +187,19 @@ void CAFrameEnd(uint64_t frame) {
             retiredCount -= count;
         }
     }
+    const BOOL onMain = [NSThread isMainThread];
+    CARetiredList waiting = {NULL, 0};
+    if (onMain && forMainCount != 0)
+        waiting = takeForMain();
     pthread_mutex_unlock(&lock);
 
-    if (list != NULL)
-        releaseList(list, count);
+    releaseList(waiting.entries, waiting.count);
+    if (list != NULL) {
+        if (onMain)
+            releaseList(list, count);
+        else
+            releaseOffMainThread(list, count);
+    }
 }
 
 // The exchange happens under the lock: a frame and another thread may set the same slot, and each old value is

@@ -133,6 +133,17 @@ static void *drawOnSecondThread(void *argument) {
     return NULL;
 }
 
+static volatile int stopDrawing;
+
+static void *drawRepeatedly(void *argument) {
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    CARenderer *renderer = makeRenderer(makeContext(), (CALayer *) argument);
+    while (!stopDrawing)
+        draw(renderer);
+    [pool drain];
+    return NULL;
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
@@ -212,6 +223,31 @@ int main(void) {
                                  beforeDate: [NSDate dateWithTimeIntervalSinceNow: 0.05]];
     expect(deallocs == 3, "  deallocated afterwards");
     expect(deallocsOffMain == 0, "  on the main thread");
+
+    // The main thread changes layers in its own loop, never running the run loop, while another thread draws: what it
+    // gave up must not pile up.
+    pthread_create(&thread, NULL, drawRepeatedly, root);
+    const int before = deallocs, total = 4000;
+    int most = 0;
+    for (int i = 0; i < total; i++) {
+        NSAutoreleasePool *p = [[NSAutoreleasePool alloc] init];
+        CALayer *layer = [[CountedLayer alloc] init];
+        [layer setFrame: CGRectMake(i % 16, 0, 8, 8)];
+        [root setSublayers: [NSArray arrayWithObjects: drawn, layer, nil]];
+        [layer release];
+        [p drain];
+        const int waiting = i - (deallocs - before);
+        if (waiting > most)
+            most = waiting;
+        usleep(500);
+    }
+    stopDrawing = 1;
+    pthread_join(thread, NULL);
+    removeAndDrain([[root sublayers] lastObject]);
+    printf("%d replaced, at most %d waiting, %d left\n", total, most, total - (deallocs - before));
+    expect(most < total / 4, "no run loop on the main thread: what waits stays bounded");
+    expect(total - (deallocs - before) == 0, "  and all of it is gone at the next change");
+    expect(deallocsOffMain == 0, "  deallocated on the main thread");
 
     printf("%s\n", failures == 0 ? "ALL PASSED" : "FAILED");
     [pool drain];
