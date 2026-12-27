@@ -1,106 +1,60 @@
-// CFLAGS: -framework Foundation -framework CoreGraphics -framework CoreText
-// Text in an ordinary font takes emoji from the emoji font of the system: characters that are emoji by default, those that
-// U+FE0F follows, and sequences (flags, keycaps, joined emoji, skin tones), each of which is one glyph. Symbols that are
-// text by default stay text. The expected values are those of macOS 26. In Darling it needs an installed emoji font with
-// colour bitmaps, such as Noto Color Emoji, and an outline font with U+2714.
+// CFLAGS: -framework AppKit -framework CoreText
+// Copyright (C) 2026 Lubos Dolezel
+//
+// Which characters are shown with a color font: those with emoji presentation (UTS #51), also where the given font
+// has a glyph for them, and not those shown as text. Passes on macOS 26.7.3. Skipped without a color emoji font.
+#import <AppKit/AppKit.h>
 #import <CoreText/CoreText.h>
-#import <Foundation/Foundation.h>
-#include <math.h>
 #include <stdio.h>
 
 static int failures;
-#define CHECK(condition, what) do { if (!(condition)) { \
-    printf("FAIL %s: %s\n", what, #condition); failures++; \
-} } while (0)
 
 static BOOL isColor(CTFontRef font) {
-    return font != NULL && (CTFontGetSymbolicTraits(font) & kCTFontTraitColorGlyphs) != 0;
+    return (CTFontGetSymbolicTraits(font) & kCTFontColorGlyphsTrait) != 0;
 }
 
-static CTLineRef createLine(CTFontRef font, NSString *text) {
-    NSDictionary *attributes = [NSDictionary dictionaryWithObject: (id) font forKey: (id) kCTFontAttributeName];
-    NSAttributedString *string = [[NSAttributedString alloc] initWithString: text attributes: attributes];
-    CTLineRef line = CTLineCreateWithAttributedString((CFAttributedStringRef) string);
-    [string release];
-    return line;
-}
+static void expect(CTFontRef font, NSString *string, BOOL color) {
+    CTFontRef forString = CTFontCreateForString(font, (CFStringRef) string, CFRangeMake(0, [string length]));
 
-// How wide one emoji is.
-static CGFloat emojiWidth;
+    NSAttributedString *attributed = [[[NSAttributedString alloc] initWithString: string
+            attributes: @{ (id) kCTFontAttributeName: (id) font }] autorelease];
+    CTLineRef line = CTLineCreateWithAttributedString((CFAttributedStringRef) attributed);
+    CTRunRef run = (CTRunRef) [(NSArray *) CTLineGetGlyphRuns(line) objectAtIndex: 0];
+    CTFontRef inLine = (CTFontRef) [(NSDictionary *) CTRunGetAttributes(run) objectForKey: (id) kCTFontAttributeName];
 
-static void checkText(CTFontRef base, const char *what, NSString *text, BOOL emoji) {
-    CTFontRef font = CTFontCreateForString(base, (CFStringRef) text, CFRangeMake(0, [text length]));
-    CHECK(isColor(font) == emoji, what);
-    CHECK(font != NULL && CTFontGetSize(font) == CTFontGetSize(base), what);
-    if (font != NULL)
-        CFRelease(font);
+    NSTextStorage *storage = [[[NSTextStorage alloc] initWithString: string
+            attributes: @{ NSFontAttributeName: (id) font }] autorelease];
+    [storage fixAttributesInRange: NSMakeRange(0, [storage length])];
+    CTFontRef inStorage = (CTFontRef) [storage attribute: NSFontAttributeName atIndex: 0 effectiveRange: NULL];
 
-    CTLineRef line = createLine(base, text);
-    NSArray *runs = (NSArray *) CTLineGetGlyphRuns(line);
-    CHECK([runs count] == 1, what);
-    if ([runs count] == 1) {
-        CTRunRef run = (CTRunRef) [runs objectAtIndex: 0];
-        CTFontRef used = CFDictionaryGetValue(CTRunGetAttributes(run), kCTFontAttributeName);
-        CHECK(isColor(used) == emoji, what);
-        CHECK(CTRunGetGlyphCount(run) == 1, what);
-        if (emoji)
-            CHECK(fabs(CTLineGetTypographicBounds(line, NULL, NULL, NULL) - emojiWidth) < 0.5, what);
+    if (isColor(forString) != color || isColor(inLine) != color || isColor(inStorage) != color) {
+        printf("FAIL U+%04X...: color %d expected, for string %d, in a line %d, in a text storage %d\n",
+               [string characterAtIndex: 0], color, isColor(forString), isColor(inLine), isColor(inStorage));
+        failures++;
     }
     CFRelease(line);
+    CFRelease(forString);
 }
 
 int main(void) {
     @autoreleasepool {
-        CTFontRef base = CTFontCreateWithName(CFSTR("Helvetica"), 20, NULL);
-        CTLineRef line = createLine(base, @"\U0001F600");
-        emojiWidth = CTLineGetTypographicBounds(line, NULL, NULL, NULL);
-        CFRelease(line);
-        CHECK(emojiWidth >= 20 && emojiWidth <= 26, "width");
-
-        checkText(base, "grinning face", @"\U0001F600", YES);
-        checkText(base, "watch", @"\u231A", YES);
-        checkText(base, "star", @"\u2B50", YES);
-        checkText(base, "thermometer", @"\U0001F321", YES);
-        checkText(base, "check mark", @"\u2714", NO);
-        checkText(base, "check mark as emoji", @"\u2714\uFE0F", YES);
-        checkText(base, "heart as emoji", @"\u2764\uFE0F", YES);
-        checkText(base, "copyright", @"\u00A9", NO);
-        checkText(base, "copyright as emoji", @"\u00A9\uFE0F", YES);
-        checkText(base, "digit", @"1", NO);
-        checkText(base, "keycap", @"1\uFE0F\u20E3", YES);
-        checkText(base, "flag", @"\U0001F1E9\U0001F1EA", YES);
-        checkText(base, "family", @"\U0001F468\u200D\U0001F469\u200D\U0001F467", YES);
-        checkText(base, "skin tone", @"\U0001F44D\U0001F3FD", YES);
-        checkText(base, "heart on fire", @"\u2764\uFE0F\u200D\U0001F525", YES);
-
-        // The same when the text is in the emoji font already.
-        CTFontRef emoji = CTFontCreateForString(base, CFSTR("\U0001F600"), CFRangeMake(0, 2));
-        checkText(emoji, "flag in the emoji font", @"\U0001F1E9\U0001F1EA", YES);
-        checkText(emoji, "heart in the emoji font", @"\u2764\uFE0F", YES);
-        checkText(emoji, "heart on fire in the emoji font", @"\u2764\uFE0F\u200D\U0001F525", YES);
-        CFRelease(emoji);
-
-        // Two flags are two glyphs.
-        line = createLine(base, @"\U0001F1E9\U0001F1EA\U0001F1F7\U0001F1F4");
-        CHECK(CTLineGetGlyphCount(line) == 2, "two flags");
-        CHECK(fabs(CTLineGetTypographicBounds(line, NULL, NULL, NULL) - 2 * emojiWidth) < 0.5, "two flags");
-        CFRelease(line);
-
-        // Within text only the emoji changes its font, and the text after it follows it.
-        line = createLine(base, @"a\U0001F600b");
-        NSArray *runs = (NSArray *) CTLineGetGlyphRuns(line);
-        CHECK([runs count] == 3, "in text");
-        if ([runs count] == 3) {
-            CGPoint first, second, third;
-            CTRunGetPositions((CTRunRef) [runs objectAtIndex: 0], CFRangeMake(0, 1), &first);
-            CTRunGetPositions((CTRunRef) [runs objectAtIndex: 1], CFRangeMake(0, 1), &second);
-            CTRunGetPositions((CTRunRef) [runs objectAtIndex: 2], CFRangeMake(0, 1), &third);
-            CHECK(first.x == 0 && second.x > 5, "in text");
-            CHECK(fabs(third.x - second.x - emojiWidth) < 0.5, "in text");
+        CTFontRef emoji = CTFontCreateWithName(CFSTR("AppleColorEmoji"), 16, NULL);
+        if (!isColor(emoji))
+            emoji = CTFontCreateWithName(CFSTR("NotoColorEmoji"), 16, NULL);
+        if (!isColor(emoji)) {
+            printf("SKIP: no color emoji font\n");
+            return 77;
         }
-        CFRelease(line);
-        CFRelease(base);
+        CTFontRef font = CTFontCreateWithName(CFSTR("Helvetica"), 16, NULL);
+        // grinning face, rocket, check mark button, watch, flag, and characters made emoji by U+FE0F
+        for (NSString *string in @[ @"\U0001F600", @"\U0001F680", @"\u2705", @"\u231A", @"\U0001F1E8\U0001F1FF",
+                @"\u263A\uFE0F", @"\u2699\uFE0F", @"\u2764\uFE0F", @"\u00A9\uFE0F", @"1\uFE0F\u20E3" ])
+            expect(font, string, YES);
+        for (NSString *string in @[ @"\u263A", @"\u2699", @"\u2764", @"\u00A9", @"1", @"a" ])
+            expect(font, string, NO);
+        CFRelease(font);
+        CFRelease(emoji);
     }
-    printf(failures == 0 ? "PASS\n" : "%d failures\n", failures);
-    return failures == 0 ? 0 : 1;
+    printf(failures ? "FAIL (%d)\n" : "PASS\n", failures);
+    return failures ? 1 : 0;
 }

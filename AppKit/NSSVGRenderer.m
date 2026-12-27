@@ -603,15 +603,19 @@ static void applySVGStateAttributes(_NSSVGState *state, NSDictionary *attrs) {
         CGFloat cx = [[attrs objectForKey: @"cx"] doubleValue];
         CGFloat cy = [[attrs objectForKey: @"cy"] doubleValue];
         CGFloat r = [[attrs objectForKey: @"r"] doubleValue];
-        if (r > 0)
+        if (r > 0) {
             path = [NSBezierPath bezierPathWithOvalInRect: NSMakeRect(cx - r, cy - r, 2 * r, 2 * r)];
+            [path closePath]; // an oval is open
+        }
     } else if ([elementName isEqualToString: @"ellipse"]) {
         CGFloat cx = [[attrs objectForKey: @"cx"] doubleValue];
         CGFloat cy = [[attrs objectForKey: @"cy"] doubleValue];
         CGFloat rx = [[attrs objectForKey: @"rx"] doubleValue];
         CGFloat ry = [[attrs objectForKey: @"ry"] doubleValue];
-        if (rx > 0 && ry > 0)
+        if (rx > 0 && ry > 0) {
             path = [NSBezierPath bezierPathWithOvalInRect: NSMakeRect(cx - rx, cy - ry, 2 * rx, 2 * ry)];
+            [path closePath]; // an oval is open
+        }
     } else if ([elementName isEqualToString: @"line"]) {
         path = [NSBezierPath bezierPath];
         [path moveToPoint: NSMakePoint([[attrs objectForKey: @"x1"] doubleValue], [[attrs objectForKey: @"y1"] doubleValue])];

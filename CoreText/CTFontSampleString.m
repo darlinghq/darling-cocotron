@@ -4,88 +4,78 @@
 #import "KTCoreTextInternal.h"
 #import <Foundation/Foundation.h>
 
-#define DIGITS "\n1234567890"
-#define LATIN "ABCDEFGHIJKLMNOPQRSTUVWXYZ\nabcdefghijklmnopqrstuvwxyz" DIGITS
-#define NORDIC "ABCDEFGHIJKLMNOPQRSTUVWXYZÆØÅ\nabcdefghijklmnopqrstuvwxyzæøå" DIGITS
-#define SWEDISH "ABCDEFGHIJKLMNOPQRSTUVWXYZÅÄÖ\nabcdefghijklmnopqrstuvwxyzåäö" DIGITS
-#define CZECH "AÁÄBCČDĎEÉFGHCHIÍJKLĹĽMNŇOÓÔPQRŔSŠTŤUÚVWXYÝZŽ\naáäbcčdďeéfghchiíjklĺľmnňoóôpqrŕsštťuúvwxyýzž" DIGITS
-#define ARABIC "ءآأؤإئابةتثجحخ\nذرزسشصضطظ\nغفقكلمنهويى\n١٢٣٤٥٦٧٨٩٠"
-#define HEBREW "אבגדהוזחטיכל\nמנסעפצקרשת\nףךץןם" DIGITS
-#define SIMPLIFIED "汉语字体书写\n一二三四五六七八九十\nAaBbCc" DIGITS
-#define TRADITIONAL "漢語字體我們\n一二三四五六七八九十\nAaBbCc" DIGITS
-
-// The letters of a language: a short and a full sample. A font supports the language if it has the characters of the
-// first line of the full one, and the other ones the language needs that the samples of macOS leave out.
+// The letters of a language: a short and a full sample. A font supports the language if it has all of the full one but its
+// last line: digits, or more symbols.
 struct SampleText {
     NSString *language; // empty for symbols
     const char *shortText;
     const char *fullText;
-    const char *otherCharacters; // may be NULL
 };
 
+// The next two tables are written by generate-sample-texts.c.
 static const struct SampleText samples[] = {
-    { @"en", "Aa", LATIN },
-    { @"ca", "Aa", LATIN, "àçèéíïòóúü" },
-    { @"fr", "Aa", LATIN, "àâçéèêëîïôûùüœ" },
-    { @"id", "Aa", LATIN },
-    { @"it", "Aa", LATIN, "àèéìòù" },
-    { @"ms", "Aa", LATIN },
-    { @"nl", "Aa", LATIN },
-    { @"pt", "Aa", LATIN, "áâãàçéêíóôõú" },
-    { @"da", "Aa", NORDIC },
-    { @"nb", "Aa", NORDIC },
-    { @"nn", "Aa", NORDIC },
-    { @"no", "Aa", NORDIC },
-    { @"fi", "Aa", SWEDISH },
-    { @"sv", "Aa", SWEDISH },
-    { @"cs", "Aa", CZECH },
-    { @"hu", "Aa", CZECH },
-    { @"sk", "Aa", CZECH },
-    { @"de", "Aa", "ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÜẞ\nabcdefghijklmnopqrstuvwxyzäöüß" DIGITS },
-    { @"es", "Aa", "ABCDEFGHIJKLMNÑOPQRSTUVWXYZ\nabcdefghijklmnñopqrstuvwxyz" DIGITS },
-    { @"pl", "Aa", "AĄBCĆDEĘFGHIJKLŁMNŃOÓPQRSŚTUVWXYZŻŹ\naąbcćdeęfghijklłmńnoópqrsśtuvwxyzżź" DIGITS },
-    { @"ro", "Aa", "AĂÂBCDEFGHIÎJKLMNOPQRSȘTȚUVWXYZ\naăâbcdefghiîjklmnopqrsștțuvwxyz" DIGITS },
-    { @"tr", "Aa", "ABCÇDEFGĞHIİJKLMNOÖPQRSŞTUÜVWXYZ\nabcçdefgğhıijklmnoöpqrsştuüvwxyz" DIGITS },
-    { @"vi", "Aa", "AĂÂBCDĐEÊGHIKLMNOÔƠPQRSTUƯVXY\naăâbcdđeêghiklmnoôơpqrstuưvxy" DIGITS },
-    { @"el", "Ωω", "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ\nαβγδεζηθικλμνξοπρστυφχψω" DIGITS, "άέήίόύώς" },
-    { @"ru", "Бб", "АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ\nабвгдеёжзийклмнопрстуфхцчшщъыьэюя" DIGITS },
-    { @"sr", "Бб", "АБВГДЂЕЖЗИЈКЛЉМНЊОПРСТЋУФХЦЧЏШ\nабвгдђежзијклљмнњопрстћуфхцчџш" DIGITS },
-    { @"uk", "Бб", "АБВГҐДЕЄЖЗИІЇЙКЛМНОПРСТУФХЦЧШЩЬЮЯ\nабвгґдеєжзиіїйклмнопрстуфхцчшщьюя" DIGITS },
+    { @"en", "Aa", "AaBbCcDdEeFfGgHhIiJj\nKkLlMmNnOoPpQqRrSsTt\nUuVvWwXxYyZz\n0123456789" },
+    { @"ca", "Aa", "AaÀàBbCcÇçDdEeÉéÈèFf\nGgHhIiÍíÏïJjKkLlMmNn\nOoÓóÒòPpQqRrSsTtUuÚú\nÜüVvWwXxYyZz\n0123456789" },
+    { @"fr", "Aa", "AaÀàÂâÆæBbCcÇçDdEeÉé\nÈèÊêËëFfGgHhIiÎîÏïJj\nKkLlMmNnOoÔôŒœPpQqRr\nSsTtUuÙùÛûÜüVvWwXxYy\nZz\n0123456789" },
+    { @"id", "Aa", "AaBbCcDdEeFfGgHhIiJj\nKkLlMmNnOoPpQqRrSsTt\nUuVvWwXxYyZz\n0123456789" },
+    { @"it", "Aa", "AaÀàBbCcDdEeÉéÈèFfGg\nHhIiÌìJjKkLlMmNnOoÒò\nPpQqRrSsTtUuÙùVvWwXx\nYyZz\n0123456789" },
+    { @"ms", "Aa", "AaBbCcDdEeFfGgHhIiJj\nKkLlMmNnOoPpQqRrSsTt\nUuVvWwXxYyZz\n0123456789" },
+    { @"nl", "Aa", "AaÁáÄäBbCcDdEeÉéËëFf\nGgHhIiÍíÏïJjKkLlMmNn\nOoÓóÖöPpQqRrSsTtUuÚú\nÜüVvWwXxYyZz\n0123456789" },
+    { @"pt", "Aa", "AaÁáÀàÂâÃãBbCcÇçDdEe\nÉéÊêFfGgHhIiÍíJjKkLl\nMmNnOoÓóÒòÔôÕõPpQqRr\nSsTtUuÚúVvWwXxYyZz\n0123456789" },
+    { @"da", "Aa", "AaBbCcDdEeFfGgHhIiJj\nKkLlMmNnOoPpQqRrSsTt\nUuVvWwXxYyZzÆæØøÅå\n0123456789" },
+    { @"nb", "Aa", "AaÀàBbCcDdEeÉéFfGgHh\nIiJjKkLlMmNnOoÓóÒòÔô\nPpQqRrSsTtUuVvWwXxYy\nZzÆæØøÅå\n0123456789" },
+    { @"nn", "Aa", "AaÀàBbCcDdEeÉéFfGgHh\nIiJjKkLlMmNnOoÓóÒòÔô\nPpQqRrSsTtUuVvWwXxYy\nZzÆæØøÅå\n0123456789" },
+    { @"no", "Aa", "AaÀàBbCcDdEeÉéFfGgHh\nIiJjKkLlMmNnOoÓóÒòÔô\nPpQqRrSsTtUuVvWwXxYy\nZzÆæØøÅå\n0123456789" },
+    { @"fi", "Aa", "AaBbCcDdEeFfGgHhIiJj\nKkLlMmNnOoPpQqRrSsTt\nUuVvWwXxYyZzÅåÄäÖö\n0123456789" },
+    { @"sv", "Aa", "AaÀàBbCcDdEeÉéFfGgHh\nIiJjKkLlMmNnOoPpQqRr\nSsTtUuVvWwXxYyZzÅåÄä\nÖö\n0123456789" },
+    { @"cs", "Aa", "AaÁáBbCcČčDdĎďEeÉéĚě\nFfGgHhIiÍíJjKkLlMmNn\nŇňOoÓóPpQqRrŘřSsŠšTt\nŤťUuÚúŮůVvWwXxYyÝýZz\nŽž\n0123456789" },
+    { @"hu", "Aa", "AaÁáBbCcDdEeÉéFfGgHh\nIiÍíJjKkLlMmNnOoÓóÖö\nŐőPpRrSsTtUuÚúÜüŰűVv\nZz\n0123456789" },
+    { @"sk", "Aa", "AaÁáÄäBbCcČčDdĎďEeÉé\nFfGgHhIiÍíJjKkLlĹĺĽľ\nMmNnŇňOoÓóÔôPpQqRrŔŕ\nSsŠšTtŤťUuÚúVvWwXxYy\nÝýZzŽž\n0123456789" },
+    { @"de", "Aa", "AaÄäBbCcDdEeFfGgHhIi\nJjKkLlMmNnOoÖöPpQqRr\nSsßTtUuÜüVvWwXxYyZz\n0123456789" },
+    { @"es", "Aa", "AaÁáBbCcDdEeÉéFfGgHh\nIiÍíJjKkLlMmNnÑñOoÓó\nPpQqRrSsTtUuÚúÜüVvWw\nXxYyZz\n0123456789" },
+    { @"pl", "Aa", "AaĄąBbCcĆćDdEeĘęFfGg\nHhIiJjKkLlŁłMmNnŃńOo\nÓóPpRrSsŚśTtUuWwYyZz\nŹźŻż\n0123456789" },
+    { @"ro", "Aa", "AaĂăÂâBbCcDdEeFfGgHh\nIiÎîJjKkLlMmNnOoPpQq\nRrSsȘșTtȚțUuVvWwXxYy\nZz\n0123456789" },
+    { @"tr", "Aa", "AaBbCcÇçDdEeFfGgĞğHh\nIıİiİJjKkLlMmNnOoÖö\nPpRrSsŞşTtUuÜüVvYyZz\n0123456789" },
+    { @"vi", "Aa", "AaÀàẢảÃãÁáẠạĂăẰằẲẳẴẵ\nẮắẶặÂâẦầẨẩẪẫẤấẬậBbCc\nDdĐđEeÈèẺẻẼẽÉéẸẹÊêỀề\nỂểỄễẾếỆệGgHhIiÌìỈỉĨĩ\nÍíỊịKkLlMmNnOoÒòỎỏÕõ\nÓóỌọÔôỒồỔổỖỗỐốỘộƠơỜờ\nỞởỠỡỚớỢợPpQqRrSsTtUu\nÙùỦủŨũÚúỤụƯưỪừỬửỮữỨứ\nỰựVvXxYyỲỳỶỷỸỹÝýỴỵ\n0123456789" },
+    { @"el", "Αα", "ΑαΆάΒβΓγΔδΕεΈέΖζΗηΉή\nΘθΙιΊίΪϊΐΚκΛλΜμΝνΞξ\nΟοΌόΠπΡρΣσΣςΤτΥυΎύΫϋ\nΰΦφΧχΨψΩωΏώ\n0123456789" },
+    { @"ru", "Аа", "АаБбВвГгДдЕеЁёЖжЗзИи\nЙйКкЛлМмНнОоПпРрСсТт\nУуФфХхЦцЧчШшЩщЪъЫыЬь\nЭэЮюЯя\n0123456789" },
+    { @"sr", "Аа", "АаБбВвГгДдЂђЕеЖжЗзИи\nЈјКкЛлЉљМмНнЊњОоПпРр\nСсТтЋћУуФфХхЦцЧчЏџШш\n0123456789" },
+    { @"uk", "Аа", "АаБбВвГгҐґДдЕеЄєЖжЗз\nИиІіЇїЙйКкЛлМмНнОоПп\nРрСсТтУуФфХхЦцЧчШшЩщ\nЬьЮюЯя\n0123456789" },
 };
 
 // Scripts of which most fonts have none, in the order in which the language a font is made for is looked for: Korean,
-// Chinese and Japanese fonts have characters of the others too, but not the first lines of those before them.
+// Chinese and Japanese fonts have characters of the others too, but not all of those before them.
 static const struct SampleText scriptSamples[] = {
-    { @"ko", "동", "가나다라마바사아자차카타파하\n동서남북\nAaBbCc" DIGITS },
-    { @"zh-Hans", "汉", SIMPLIFIED },
-    { @"ja", "あ", "あいうえおかきくけこ働畑\nアイウエオカキクケコ\n一二三四五六七八九十\nAaBbCc" DIGITS },
-    { @"zh-Hant", "漢", TRADITIONAL, "ㄅㄆㄇㄈ" },
-    { @"ar", "ع", ARABIC },
-    { @"fa", "ع", "ابپتثجچحخدذ\nرزژسشصضطظعغ\nفقکگلمنوهی\n۱۲۳۴۵۶۷۸۹۰" },
-    { @"ur", "ع", "ابپتٹثجچحخدڈذ\nرڑزژسشصضطظعغف\nقکگلمنوهھءیے\n۱۲۳۴۵۶۷۸۹۰" },
-    { @"he", "א", HEBREW },
-    { @"yi", "א", HEBREW },
-    { @"th", "ก", "กขคฎฏญฐปฟ\n๑๒๓๔๕๖๗๘๙๐\nABCDEabcde" DIGITS },
-    { @"lo", "ລ", "ກຂຄງຈສຊຍດ\n໑໒໓໔໕໖໗໘໙໐\nABCDEabcde" DIGITS },
-    { @"hi", "क", "अआइईउऊऋएऐओऔ\nकखगघङचछजझञटठडढण\nतथदधनपफबभमयरलवशषसह\n१२३४५६७८९०" DIGITS },
-    { @"bn", "ক", "অআইঈউঊঋএঐওঔ\nকখগঘঙচছজঝঞটঠডঢণ\nতথদধনপফবভমযরল\nশষসহ\n০১২৩৪৫৬৭৮৯" },
-    { @"gu", "ક", "અઆઇઈઉઊઋએઐઓઔ\nકખગઘઙચછજઝઞટઠડઢણતથદધન\nપફબભમયરલળવશષસહ\n૦૧૨૩૪૫૬૭૮૯" DIGITS },
-    { @"pa", "ਕ", "ਅਆਇਈਉਊਏਐਓਔ\nਕਖਗਘਙਚਛਜਝਞਟਠਡਢਣਤਥਦਧਨਪਫਬਭਮ\nਯਰਲਵਸ਼ਸਹ\n੦੧੨੩੪੫੬੭੮੯" DIGITS },
-    { @"ta", "க", "அஆஈஉஊஎஏஐஒஓஔ\nகஙசஜஞடணதநனபமயரறலளழவஷஸஹ\n௧௨௩௪௫௬௭௮௯" DIGITS },
-    { @"te", "క", "అఆఇఈఉఊఋఎఏఐఒఓఔ\nకఖగఘఙచఛజఝఞటఠడఢ\nణతథదధనపఫబభమయరఱ\nలళవశషసహ\n౦౧౨౩౪౫౬౭౮౯" },
-    { @"kn", "ಕ", "ಅಆಇಈಉಊಋಎಏಐಒಓಔ\nಕಖಗಘಙಚಛಜಝಞಟಠಡಢ\nಣತಥದಧನಪಫಬಭಮಯರಱ\nಲಳವಶಷಸಹ\n೦೧೨೩೪೫೬೭೮೯" },
-    { @"ml", "ക", "അആഇഈഉഊഋഎഏഐഒഓഔ\nകഖഗഘങചഛജഝഞടഠഡഢണത\nഥദധനപഫബഭമയരറലളഴ\nവശഷസഹ\n൦൧൨൩൪൫൬൭൮൯" },
-    { @"or", "କ", "ଅଆଇଈଉଊଋଏଐଓଔ\nକଖଗଘଙଚଛଜଝଞଟଠ\nଡଢଣତଥଦଧନପଫବଭ\nମଯରଲଳଵଶଷସହ\n୦୧୨୩୪୫୬୭୮୯" },
-    { @"si", "ක", "අආඇඈඉඊඋඌඍඑඒඓඔඕඖ\nකඛගඝඞඟචඡජඣඤඥටඨඩ\nඪණඬතථදධනඳපඵබභමඹයර\nලවශෂසහළෆ" DIGITS },
-    { @"km", "ក", "កខគឃងចឆជឈញដ\nឋឌឍណតថទធនបផព\nភមយរលវសហឡអ\n០១២៣៤៥៦៧៨៩" },
-    { @"my", "က", "ကခဂဃငစဆဇဈဉညဋဌဍ\nဎဏတထဒဓနပဖဗဘမယရ\nလဝသဟဠအ\n၀၁၂၃၄၅၆၇၈၉" },
-    { @"bo", "ཀ", "ཀཁགངཅཆཇཉ\nཏཐདནཔཕབམཙཚཛཝ\nཞཟའཡརལཤསཧཨ\n༡༢༣༤༥༦༧༨༩༠" },
-    { @"am", "በ", "ሀለሐመሠረሰሸቀበተቸኀነኘአ\nከኸወዐዘዠየደጀገጠጨጰጸፀፈፐ" DIGITS },
+    { @"ko", "가", "가거고구그기나너노누느니\n다더도두드디라러로루르리\n마머모무므미바버보부브비\n사서소수스시아어오우으이\n자저조주즈지차처초추츠치\n카커코쿠크키타터토투트티\n파퍼포푸프피하허호후흐히\n0123456789" },
+    { @"zh-Hans", "爱", "爱帮笔辩补曹阐趁虫词翠胆\n岛顶断额范奋伏盖给关规号\n护唤会鸡记价简讲羯晋剧开\n裤腊篮垒坜恋淋浏录络麦闷\n灭娜涅盘飘谱迁抢寝驱绕萨\n烧圣势书双塑贪讨听弯伟问\n牺峡现销刑学鸭扬业忆饮哟\n娱园孕责长针织锺筑兹佐\n0123456789" },
+    { @"ja", "あ", "ぁあぃいぅうぇえぉおかが\nきぎくぐけげこごさざしじ\nすずせぜそぞただちぢっつ\nづてでとどなにぬねのはば\nぱひびぴふぶぷへべぺほぼ\nぽまみむめもゃやゅゆょよ\nらりるれろゎわゐゑをん亜\n挨悪圧扱闇囲尉畏胃萎壱稲\n0123456789" },
+    { @"zh-Hant", "卜", "卜佈壯見妳爭則拏計個島書\n納訓閃務婁從敘現組訪連麥\n喬悶殼稅華買開順僅媽業煙\n經裡資達飾壽慘漸禍網蓋趙\n銘麼噴廢撐樞碼練誕諸賭銳\n駛學擇橫積褲輸錫龍應濫禪\n膽賽闊壘禮藍鎮騎獸藝邊麗\n繼釋屬譽權邏廳\n0123456789" },
+    { @"ar", "ا", "ءأؤإئاآبةتثج\nحخدذرزسشصضطظ\nعغفقكلمنهوىي\n0123456789" },
+    { @"fa", "آ", "آاءأؤئبپتثجچ\nحخدذرزژسشصضط\nظعغفقکگلمنوه\nةی\n۰۱۲۳۴۵۶۷۸۹" },
+    { @"ur", "ا", "ابپتٹثجچحخدڈ\nذرڑزژسشصضطظع\nغفقکگلمنوہھء\nیے\n0123456789" },
+    { @"he", "א", "אבגדהוזחטיכך\nלמםנןסעפףצץק\nרשת\n0123456789" },
+    { @"yi", "א", "אבגדהוזחטיכך\nלמםנןסעףצץקר\nשת\n0123456789" },
+    { @"th", "ก", "ฯกขฃคฅฆงจฉชซ\nฌญฎฏฐฑฒณดตถท\nธนบปผฝพฟภมยร\nฤลฦวศษสหฬอฮะ\nาๅำเแโใไ\n0123456789" },
+    { @"lo", "ກ", "ກຂຄງຈສຊຍດຕຖທ\nນບປຜຝພຟມຢຣລວ\nຫໜໝອຮຯະາຳຽເແ\nໂໃໄ\n0123456789" },
+    { @"hi", "अ", "ॐअआइईउऊऋऌऍएऐ\nऑओऔकखगघङचछजझ\nञटठडढणतथदधनप\nफबभमयरलळवशषस\nहऽ\n0123456789" },
+    { @"bn", "অ", "অআইঈউঊঋৠঌৡএঐ\nওঔকখগঘঙচছজঝঞ\nটঠডঢণতৎথদধনপ\nফবভমযরলশষসহঽ\n০১২৩৪৫৬৭৮৯" },
+    { @"gu", "અ", "ૐઅઆઇઈઉઊઋૠઍએઐ\nઑઓઔકખગઘઙચછજઝ\nઞટઠડઢણતથદધનપ\nફબભમયરલવશષસહ\nળઽ\n0123456789" },
+    { @"pa", "ੳ", "ੴੳਉਊਓਅਆਐਔੲਇਈ\nਏਸਹਕਖਗਘਙਚਛਜਝ\nਞਟਠਡਢਣਤਥਦਧਨਪ\nਫਬਭਮਯਰਲਵੜ\n0123456789" },
+    { @"ta", "அ", "அஆஇஈஉஊஎஏஐஒஓஔ\nஃகஙசஞடணதநபமய\nரலவழளறனஜஷஸஹ\n0123456789" },
+    { @"te", "అ", "అఆఇఈఉఊఋౠఌౡఎఏ\nఐఒఓఔకఖగఘఙచఛజ\nఝఞటఠడఢణతథదధన\nపఫబభమయరఱలవశష\nసహళ\n0123456789" },
+    { @"kn", "ಅ", "ಅಆಇಈಉಊಋೠಌೡಎಏ\nಐಒಓಔಕಖಗಘಙಚಛಜ\nಝಞಟಠಡಢಣತಥದಧನ\nಪಫಬಭಮಯರಱಲವಶಷ\nಸಹಳಽ\n0123456789" },
+    { @"ml", "അ", "അആഇഈഉഊഋഎഏഐഒഓ\nഔകഖഗഘങചഛജഝഞട\nഠഡഢണതഥദധനപഫബ\nഭമയരലവശഷസഹളഴ\nറ\n0123456789" },
+    { @"or", "ଅ", "ଅଆଇଈଉଊଋଏଐଓଔକ\nଖଗଘଙଚଛଜଝଞଟଠଡ\nଢଣତଥଦଧନପଫବଭମ\nଯୟରଲଳଵୱଶଷସହ\n0123456789" },
+    { @"si", "අ", "අආඇඈඉඊඋඌඍඑඒඓ\nඔඕඖකඛගඝඞඟචඡජ\nඣඥඤටඨඩඪණඬතථද\nධනඳපඵබභමඹයරල\nවශෂසහළෆ\n0123456789" },
+    { @"km", "ក", "កខគឃងចឆជឈញដឋ\nឌឍណតថទធនបផពភ\nមយរឫឬលឭឮវសហឡ\nអឥឦឧឩឪឯឰឱឲឳ\n0123456789" },
+    { @"my", "က", "ကခဂဃငစဆဇဈဉညဋ\nဌဍဎဏတထဒဓနပဖဗ\nဘမယရလဝသဟဠအဣဤ\nဥဦဧဩဪဿ\n၀၁၂၃၄၅၆၇၈၉" },
+    { @"bo", "ཀ", "ཀཁགངཅཆཇཉཏཊཐཋ\nདཌནཎཔཕབམཙཚཛཝ\nཞཟའཡརཪལཤཥསཧཨ\n0123456789" },
+    { @"am", "ሀ", "ሀሃሆሊልሐሓሖሙሜሟሢ\nሥረራሮሱሴሷሺሽቀቃቆ\nቋበባቦቩቬቯቲትቸቻቾ\nኁኄኈኌኑኔኗኚኝአኣኦ\nኩኬኰኴኹኼወዋዎዒዕዙ\nዜዟዢዥየያዮዲድጀጃጆ\nጉጌጐጔጡጤጧጪጭጰጳጶ\nጹጼጿፂፅፉፌፏፒፕ\n0123456789" },
 };
 
 static const struct SampleText symbolSamples[] = {
-    { @"", "😀", "😃😇😍😜😸🙈🐺🐰👽🐉\n💰🏡🎅🍪🍕🚀🚻💩📷📦" },
-    { @"", "Φγ", "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ\nαβγδεζηθικλμνξοπρσςτυφχψω\nμ∂∑∏π∫Ω√≈ƒΔ" },
+    { @"", "🍇", "🍇🍈🍉🍊🍌🍍🍎🍏🍑🍒🍓\n🌷🌸🌹🌺🌻🌼" },
+    { @"", "Ψ", "ΓΔΘΛΞΠΣΦΨΩ\nαβγδεζηθλμ\n+−×÷=≠≤≥" },
 };
 
 #define COUNT(array) (sizeof(array) / sizeof(*(array)))
@@ -139,9 +129,8 @@ static BOOL hasCharacters(CTFontRef font, NSString *text)
 static BOOL supports(CTFontRef font, const struct SampleText *sample)
 {
     NSString *text = [NSString stringWithUTF8String: sample->fullText];
-    if (!hasCharacters(font, [[text componentsSeparatedByString: @"\n"] objectAtIndex: 0]))
-        return NO;
-    return sample->otherCharacters == NULL || hasCharacters(font, [NSString stringWithUTF8String: sample->otherCharacters]);
+    text = [text substringToIndex: [text rangeOfString: @"\n" options: NSBackwardsSearch].location];
+    return hasCharacters(font, [text stringByReplacingOccurrencesOfString: @"\n" withString: @""]);
 }
 
 // The language a font is made for. Fonts for Greek are general ones, even if they have another script too.
@@ -163,12 +152,8 @@ static const struct SampleText *mainSample(CTFontRef font)
     return NULL;
 }
 
-// Evidence: black-box observation on macOS 26.7.3 (tier 2), by calls of the two names. NULL stands for English; a
-// language without a sample and a kind other than 0 to 2 give an empty string.
-// Differences: the full samples of Chinese, Japanese and Korean are other texts, those of a few scripts leave out rare
-// letters and punctuation, and some languages with a sample on macOS (such as Croatian, Welsh and Hawaiian) have none.
-// macOS has no short samples of Persian and no single character of Spanish, Finnish and Swedish, and its Romanian samples
-// and its Turkish character have a Cyrillic A (U+0410); here these are like those of the related languages.
+// The texts are our own. How the arguments select one was observed on macOS 26 by calls of the two names: NULL stands
+// for English; a language without a sample and a kind other than 0 to 2 give an empty string.
 // Test: tests/coretext-sample-strings.m
 CFStringRef CTCopySampleStringForLanguage(CFStringRef language, int kind)
 {
@@ -184,11 +169,8 @@ CFStringRef CTCopySampleStringForLanguage(CFStringRef language, int kind)
 // "en-US". Any kind other than 0 and 1 gives one character. A NULL font gives NULL.
 // GUESS: what a font supports and what it is made for is read from its characters. macOS does not choose by the font's own
 // sample text (kCTFontSampleTextNameKey).
-// Differences: for a general font that supports none of the languages, *actualLanguage is "ca" or "af" on macOS, "en"
-// here, and the text for "af" is "Ll" there, "Aa" here. For Chinese it can be "zh", "zho" or "yue" there, and is
-// "zh-Hans" or "zh-Hant" here. PingFang answers in Chinese for Latin languages there, and with "Aa" or "Ll" for lists with
-// Japanese. For a kind above 2 or below 0 a symbol font has another character there. A font for all of Chinese, Japanese
-// and Korean gives Korean here. A symbol font without a sample here gives its first characters.
+// Differences: the actual language can be another one on macOS, such as "zh" for Chinese. A font for all of Chinese,
+// Japanese and Korean gives Korean here. A symbol font without a sample here gives its first characters.
 // Test: tests/coretext-sample-strings.m
 CFStringRef CTFontCopySampleStringWithLanguages(CTFontRef font, int kind, CFArrayRef languages, CFStringRef *actualLanguage)
 {

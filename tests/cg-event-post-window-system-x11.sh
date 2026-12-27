@@ -63,6 +63,13 @@ sleep 1
 [ "$(events "$work/xev" | tail -2)" = "$(printf 'KeyPress U6F22\nKeyRelease U6F22')" ] ||
 	fail "a string typed just before the program ended did not arrive"
 
+# The key down of a string alone types it, each time, and leaves nothing held.
+guest "$@" down 750 200
+sleep 1
+guest "$@" check
+[ "$(events "$work/xev" | tail -5)" = "$(printf 'MotionNotify\nKeyPress U6F22\nKeyRelease U6F22\nKeyPress U6F22\nKeyRelease U6F22')" ] ||
+	fail "a string posted as key down only was not typed once each time"
+
 "$@" idle < /dev/null > "$work/out" 2>&1
 grep -q '^killed' "$work/out" || fail "idle: $(cat "$work/out")"
 xmodmap -pke | diff "$work/keymap" - || fail "the keyboard mapping was not restored while the program ran"

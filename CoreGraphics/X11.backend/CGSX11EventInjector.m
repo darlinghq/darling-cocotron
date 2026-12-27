@@ -315,8 +315,40 @@ static void expect(int type, unsigned int detail, int x, int y, CGEventRef poste
 	return g_spare[i];
 }
 
-// A keyboard event whose characters are not those of its key: each is typed on a borrowed keycode. The last one
-// stays down until the key up. Called with g_mutex held.
+// The keysym that types a character.
+static KeySym symbolOfCharacter(uint32_t character) {
+	if (character == '\r' || character == '\n')
+		return XK_Return;
+	if (character == '\t')
+		return XK_Tab;
+	if (character == 8 || character == 0x7f)
+		return XK_BackSpace;
+	if (character == 0x1b)
+		return XK_Escape;
+	return character < 0x100 ? character : 0x01000000 | character;
+}
+
+// The key up of a typed string: nothing is held, so only a window of this process is told, by a release sent to it
+// behind the events the server has for it. Called with g_mutex held.
+- (void) endString: (unsigned int) code event: (CGEventRef) event {
+	Display *display = _connection->_display;
+	XEvent release = { 0 };
+	int revert;
+
+	XGetInputFocus(display, &release.xkey.window, &revert);
+	if (release.xkey.window <= PointerRoot)
+		return;
+	release.xkey.type = KeyRelease;
+	release.xkey.root = DefaultRootWindow(display);
+	release.xkey.keycode = code;
+	release.xkey.same_screen = True;
+	expect(KeyRelease, code, 0, 0, event, kCGEventKeyUp);
+	XSendEvent(display, release.xkey.window, True, KeyReleaseMask, &release);
+}
+
+// A keyboard event whose characters are not those of its key: each is typed on a borrowed keycode, pressed and
+// released when the key down is posted. The server would repeat a key left down, and ignore a second press of it,
+// while a key up need not be posted for a string. Called with g_mutex held.
 - (void) typeString: (const UniChar *) string length: (UniCharCount) length event: (CGEventRef) event echo: (BOOL) echo {
 	BOOL down = CGEventGetType(event) == kCGEventKeyDown;
 	CGEventRef posted = event;
@@ -324,25 +356,12 @@ static void expect(int type, unsigned int detail, int x, int y, CGEventRef poste
 		uint32_t character = string[i];
 		if (character >= 0xD800 && character < 0xDC00 && i + 1 < length && string[i + 1] >= 0xDC00 && string[i + 1] < 0xE000)
 			character = 0x10000 + ((character - 0xD800) << 10) + (string[++i] - 0xDC00);
-		KeySym symbol;
-		if (character == '\r' || character == '\n')
-			symbol = XK_Return;
-		else if (character == '\t')
-			symbol = XK_Tab;
-		else if (character == 8 || character == 0x7f)
-			symbol = XK_BackSpace;
-		else if (character == 0x1b)
-			symbol = XK_Escape;
-		else
-			symbol = character < 0x100 ? character : 0x01000000 | character;
-		unsigned int code = [self spareKeycodeFor: symbol];
-		BOOL last = i + 1 >= length;
+		unsigned int code = [self spareKeycodeFor: symbolOfCharacter(character)];
 		if (down) {
 			[self key: code down: YES echo: echo posted: posted type: kCGEventKeyDown];
-			if (!last)
-				[self key: code down: NO echo: echo posted: NULL type: kCGEventKeyUp];
-		} else if (last) {
-			[self key: code down: NO echo: echo posted: posted type: kCGEventKeyUp];
+			[self key: code down: NO echo: echo posted: NULL type: kCGEventKeyUp];
+		} else if (i + 1 >= length && echo && code != 0) {
+			[self endString: code event: event];
 		}
 		posted = NULL;
 	}

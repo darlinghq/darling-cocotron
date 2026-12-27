@@ -71,7 +71,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         panel = [NSSavePanel savePanel];
         [panel setAllowedFileTypes: [NSArray arrayWithObject: @"pdf"]];
         // GUESS: a slash would make the name a path, so it is shown as a dash.
-        NSString *name = [_defaultFileName stringByReplacingOccurrencesOfString: @"/" withString: @"-"];
+        NSString *name = [_defaultFileName stringByReplacingOccurrencesOfString: @"/"
+                                                                     withString: @"-"
+                                                                        options: NSLiteralSearch
+                                                                          range: NSMakeRange(0, [_defaultFileName length])];
         if ([name length] > 0)
             [panel setNameFieldStringValue: [name stringByAppendingPathExtension: @"pdf"]];
     }
