@@ -519,6 +519,13 @@ private:
         return kiwi::Expression();
     }
 
+    // The distance between two anchors (-anchorWithOffsetToAnchor:).
+    kiwi::Expression distance(NSLayoutAnchor *anchor) {
+        NSLayoutAnchor *start = [anchor _distanceStart], *end = [anchor _distanceEnd];
+        return attribute(standIn([end item], [end attribute], [start item]), [end attribute]) -
+               attribute(standIn([start item], [start attribute], [end item]), [start attribute]);
+    }
+
     // Records a constraint of the pass; an optional one has its priority as strength. `source`
     // is the constraint it stands for, nil for a generated one.
     void add(const kiwi::Constraint &constraint, NSLayoutConstraint *source = nil) {
@@ -942,11 +949,15 @@ private:
                 [NSException raise:NSInvalidArgumentException format:@"Invalid layout priority: %@", constraint];
             double strength = priority == NSLayoutPriorityRequired ? kiwi::strength::required : priority;
             id first = [constraint _solverItem], second = [constraint secondItem];
-            kiwi::Expression expression = attribute(standIn(first, [constraint _solverAttribute], second),
-                                                    [constraint _solverAttribute]);
+            NSLayoutAnchor *firstDistance = [constraint _firstDistance], *secondDistance = [constraint _secondDistance];
+            kiwi::Expression expression = firstDistance ? distance(firstDistance)
+                                                        : attribute(standIn(first, [constraint _solverAttribute], second),
+                                                                    [constraint _solverAttribute]);
             if (second)
                 expression = expression - attribute(standIn(second, [constraint secondAttribute], first),
                                                     [constraint secondAttribute]) * [constraint multiplier];
+            else if (secondDistance)
+                expression = expression - distance(secondDistance) * [constraint multiplier];
             expression = expression - [constraint constant];
             switch ([constraint relation]) {
             case NSLayoutRelationEqual: add((expression == 0.0) | strength, constraint); break;

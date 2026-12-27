@@ -127,7 +127,11 @@ void CGContextAddLines(CGContextRef context, const CGPoint *points,
     O2ContextAddLines((O2ContextRef)context, points, count);
 }
 
+// macOS 26.7.3 adds nothing for the null rectangle here and for the ellipse below. CGContextAddRects, CGPathAddRect
+// and CGPathAddEllipseInRect do add it (black-box observation). Test: tests/coregraphics-ellipse-points.c
 void CGContextAddRect(CGContextRef context, CGRect rect) {
+    if (CGRectIsNull(rect))
+        return;
     O2ContextAddRect((O2ContextRef)context, rect);
 }
 
@@ -150,6 +154,8 @@ void CGContextAddArcToPoint(CGContextRef context, CGFloat x1, CGFloat y1,
 }
 
 void CGContextAddEllipseInRect(CGContextRef context, CGRect rect) {
+    if (CGRectIsNull(rect))
+        return;
     O2ContextAddEllipseInRect((O2ContextRef)context, rect);
 }
 

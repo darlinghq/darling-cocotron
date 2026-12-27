@@ -47,6 +47,29 @@ COREGRAPHICS_EXPORT CGError CGSCopyConnectionProperty(CGSConnectionID cid, CGSCo
 // Notifications the window server sends to a connection about its windows.
 typedef void (*CGSNotifyConnectionProcPtr)(uint32_t type, void *data, uint32_t dataLength, void *arg, CGSConnectionID cid);
 COREGRAPHICS_EXPORT CGError CGSRegisterConnectionNotifyProc(CGSConnectionID cid, CGSNotifyConnectionProcPtr proc, uint32_t type, void *arg);
+// Stops what the same arguments registered. kCGErrorIllegalArgument when nothing did.
+COREGRAPHICS_EXPORT CGError CGSRemoveConnectionNotifyProc(CGSConnectionID cid, CGSNotifyConnectionProcPtr proc, uint32_t type, void *arg);
+// Chooses the windows, of any process, whose notifications the connection's procs get, instead of those chosen before; none
+// ends them. The procs are called on the main thread, while its run loop runs, with the window's id (a uint32_t) as the data.
+// QUIRK: private and not documented. Evidence, tier 4 (inference), as the public projects are about the SkyLight functions of
+// the same names:
+// - The arguments: yabai (https://github.com/asmvik/yabai, src/misc/extern.h).
+// - The numbers: JankyBorders (https://github.com/FelixKratz/JankyBorders, src/events.h) and AltTab
+//   (https://github.com/lwouis/alt-tab-macos, src/windowserver/WsEventRouting.swift).
+// - The window's id as the data, and that a call replaces the previous one, seen on macOS 26.5: AltTab
+//   (src/events/WindowServerEvents.swift).
+// The errors are chosen here: kCGErrorInvalidConnection, kCGErrorIllegalArgument when none of the windows exists, and
+// kCGErrorNotImplemented where the window system does not tell of windows (Wayland).
+// Test: tests/coregraphics-cgs-window-notifications.m
+enum {
+	kCGSWindowClosed = 804,
+	kCGSWindowMoved = 806,
+	kCGSWindowResized = 807,
+	kCGSWindowReordered = 808,
+	kCGSWindowOrderedIn = 815,
+	kCGSWindowOrderedOut = 816,
+};
+COREGRAPHICS_EXPORT CGError CGSRequestNotificationsForWindows(CGSConnectionID cid, const CGSWindowID *windowList, int windowCount);
 COREGRAPHICS_EXPORT CGError CGSPackagesEnableConnectionOcclusionNotifications(CGSConnectionID cid, bool enable, bool *outCurrentVisibilityState);
 COREGRAPHICS_EXPORT CGError CGSPackagesEnableConnectionWindowModificationNotifications(CGSConnectionID cid, bool enable, bool *outConnectionIsCurrentlyIdle);
 

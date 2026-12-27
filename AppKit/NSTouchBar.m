@@ -20,6 +20,7 @@
 #import <AppKit/NSTouchBar.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSPrivateConstants.h>
+#import "NSStubForwarding-Private.h"
 
 // i'm assuming this inherits from NSView (TODO: check this assumption)
 @interface NSTouchBarView : NSView
@@ -95,15 +96,7 @@
     (void) touchBar;
 }
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
-{
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
-}
-
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
-}
+NS_STUB_FORWARDING
 
 - (void) dealloc {
     [_defaultItemIdentifiers release];
@@ -135,29 +128,13 @@
 
 @implementation NSTouchBarView
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
-{
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
-}
-
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
-}
+NS_STUB_FORWARDING
 
 @end
 
 @implementation NSTouchBarItemContainerView
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
-{
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
-}
-
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
-}
+NS_STUB_FORWARDING
 
 @end
 

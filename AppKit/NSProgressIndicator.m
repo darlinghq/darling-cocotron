@@ -262,12 +262,14 @@ static char progressIndicatorFontKey;
 
 - (void) setStyle: (NSProgressIndicatorStyle) value {
     _style = value;
+    [self invalidateIntrinsicContentSize];
     [self sizeToFit];
     [self setNeedsDisplay: YES];
 }
 
 - (void) setControlSize: (NSControlSize) value {
     _size = value;
+    [self invalidateIntrinsicContentSize];
     [self sizeToFit];
     [self setNeedsDisplay: YES];
 }
@@ -316,6 +318,7 @@ static char progressIndicatorFontKey;
 
 - (void) setIndeterminate: (BOOL) flag {
     _isIndeterminate = flag;
+    [self invalidateIntrinsicContentSize];
     [self setNeedsDisplay: YES];
 }
 
@@ -342,6 +345,18 @@ static char progressIndicatorFontKey;
 
         [self setFrameSize: NSMakeSize(side, side)];
     }
+}
+
+// QUIRK: a bar has a natural height of 20 points, or 12 for the small and mini control sizes, and no natural width; a
+// spinning indicator is the square of -sizeToFit, except that a determinate one is not smaller than 16 points. Not
+// documented. Evidence: black-box observation on macOS 26.7.3 (tier 2). Test: appkit-progress-intrinsic-size.m
+- (NSSize) intrinsicContentSize {
+    BOOL isSmall = _size == NSSmallControlSize || _size == NSMiniControlSize;
+
+    if (_style != NSProgressIndicatorSpinningStyle)
+        return NSMakeSize(NSViewNoIntrinsicMetric, isSmall ? 12 : 20);
+    CGFloat side = _size == NSMiniControlSize && _isIndeterminate ? 10 : (isSmall ? 16 : 32);
+    return NSMakeSize(side, side);
 }
 
 - (void) _runThreadedAnimation: (id) arg {

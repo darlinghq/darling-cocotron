@@ -77,7 +77,8 @@ int DLZWSetupDecompress(LZWFileType *LZWFile) {
  * block in if buffer empty) and returns GIF_OK if succesful.
  *****************************************************************************/
 static int DLZWBufferedInput(LZWFileType *LZWFile, uint8_t *NextByte) {
-    if (READ(LZWFile, NextByte, 1) == -1)
+    // 0 is the end of the data: a stream without its end code stops here
+    if (READ(LZWFile, NextByte, 1) <= 0)
         return GIF_ERROR;
 
     return GIF_OK;

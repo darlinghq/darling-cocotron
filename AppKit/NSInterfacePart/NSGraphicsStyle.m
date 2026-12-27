@@ -1366,7 +1366,7 @@ static void textFieldBezelOutline(NSRect rect, BOOL enabled) {
         NSRectFill(NSInsetRect(rect, 1, 1));
         textFieldBezelOutline(rect, enabled);
     } else {
-        [[NSColor blackColor] setStroke];
+        [[NSColor blackColor] setFill];
         NSFrameRect(rect);
     }
 }

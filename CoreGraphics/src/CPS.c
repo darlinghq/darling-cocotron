@@ -17,6 +17,8 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <CoreGraphics/CoreGraphicsExport.h>
+#include <CoreGraphics/CGWindow.h>
 #include <CoreGraphics/CoreGraphicsPrivate.h>
 #include <errno.h>
 #include <limits.h>
@@ -103,7 +105,36 @@ int CPSEnableForegroundOperation(CPSProcessSerNum* psn, uint32_t flags1, uint32_
 	return kCGErrorSuccess;
 }
 
+// Whether the window is the front one of the process, among its windows on the screen.
+static Boolean isFrontWindow(pid_t pid, uint32_t window)
+{
+	CFArrayRef windows = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID);
+	Boolean result = false;
+
+	for (CFIndex i = 0; windows != NULL && i < CFArrayGetCount(windows); i++)
+	{
+		CFDictionaryRef info = (CFDictionaryRef) CFArrayGetValueAtIndex(windows, i);
+		int owner = 0;
+		int64_t number = 0;
+
+		CFNumberGetValue((CFNumberRef) CFDictionaryGetValue(info, kCGWindowOwnerPID), kCFNumberIntType, &owner);
+		if (owner != pid)
+			continue;
+		CFNumberGetValue((CFNumberRef) CFDictionaryGetValue(info, kCGWindowNumber), kCFNumberSInt64Type, &number);
+		result = number == window;
+		break;
+	}
+	if (windows != NULL)
+		CFRelease(windows);
+	return result;
+}
+
 int CPSSetFrontProcess(CPSProcessSerNum* psn)
+{
+	return CPSSetFrontProcessWithOptions(psn, 0, kCPSAllWindows);
+}
+
+int CPSSetFrontProcessWithOptions(CPSProcessSerNum* psn, uint32_t window, uint32_t options)
 {
 	pid_t pid = 0;
 	Boolean system;
@@ -111,11 +142,48 @@ int CPSSetFrontProcess(CPSProcessSerNum* psn)
 
 	if (psn == NULL)
 		return kCPSInvalidArgument;
+	if (options & ~(uint32_t) (kCPSAllWindows | kCPSUserGenerated | kCPSNoWindows))
+		return kCGErrorIllegalArgument;
 	err = resolveSerialNumber(psn, &pid, &system);
 	if (err != kCGErrorSuccess)
 		return err;
 	// The system process is accepted and left alone.
 	if (system)
 		return kCGErrorSuccess;
-	return _CGSRequestFrontApplication(pid, 0);
+	// The window system gives the focus to a window, which it brings forward.
+	if (options & kCPSNoWindows)
+		return kCGErrorNotImplemented;
+	// A process is only asked to bring all its windows forward, or the front one.
+	if (window != 0 && !isFrontWindow(pid, window))
+		return kCGErrorCannotComplete;
+	return _CGSRequestFrontApplication(pid, window != 0 && !(options & kCPSAllWindows) ? kCGSRequestFrontProcessFrontWindowOnly : 0);
+}
+
+int CPSGetKeyFocusProcess(CPSProcessSerNum* psn, Boolean* stolen)
+{
+	pid_t pid = 0;
+	CGError err;
+
+	if (psn == NULL)
+		return kCPSInvalidArgument;
+	err = _CGSGetFrontProcess(&pid);
+	if (err != kCGErrorSuccess)
+		return err;
+	psn->hi = 0;
+	psn->lo = (uint32_t) pid;
+	if (stolen != NULL)
+		*stolen = false;
+	return kCGErrorSuccess;
+}
+
+// No call here takes the key focus and hands out an identifier for it, so there is none to release.
+int CPSReleaseKeyFocusWithID(int32_t identifier)
+{
+	return kCGErrorInvalidOperation;
+}
+
+// A stub, so that programs that look the function up can load: what the masks select is not known.
+int CPSModifyConnectionNotifications(uint32_t connection, uint32_t mask1, uint32_t mask2, uint32_t mask3)
+{
+	return kCGErrorNotImplemented;
 }

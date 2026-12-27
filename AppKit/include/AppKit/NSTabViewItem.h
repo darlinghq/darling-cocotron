@@ -20,7 +20,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/Foundation.h>
 #import <AppKit/AppKitIvarLayout.h>
 
-@class NSView, NSColor, NSTabView, NSViewController;
+@class NSView, NSColor, NSImage, NSTabView, NSViewController;
 
 typedef NS_ENUM(NSUInteger, NSTabState) {
     NSSelectedTab,
@@ -28,6 +28,8 @@ typedef NS_ENUM(NSUInteger, NSTabState) {
     NSPressedTab,
 };
 
+#define _NS_SIDE_NSTabViewItem 0, 1,
+// Legacy ObjC ABI (i386): the instance size must not change; new state goes to the side structure.
 @interface NSTabViewItem : NSObject {
     id _identifier;
     NSString *_label;
@@ -40,6 +42,10 @@ typedef NS_ENUM(NSUInteger, NSTabState) {
     NSViewController *_viewController;
     BOOL _loadingControllerView;
     NS_LEGACY_IVAR_PAD(_NSTabViewItemReserved, 16)
+    NS_EXTRA_IVARS_BEGIN(NSTabViewItem)
+        NSImage *_image;
+        NSString *_toolTip;
+    NS_SIDE_IVARS_END(NSTabViewItem)
 }
 
 + (instancetype) tabViewItemWithViewController: (NSViewController *) viewController;
@@ -58,6 +64,9 @@ typedef NS_ENUM(NSUInteger, NSTabState) {
 - initialFirstResponder;
 
 - (void) setLabel: (NSString *) label;
+// Shown by the toolbar of an NSTabViewController. The tab view does not draw the image or show the tool tip of a tab yet.
+@property(nullable, retain) NSImage *image;
+@property(nullable, copy) NSString *toolTip;
 - (void) setView: (NSView *) view;
 - (void) setColor: (NSColor *) color;
 - (void) setInitialFirstResponder: responder;

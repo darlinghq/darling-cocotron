@@ -23,6 +23,7 @@
 #import <AppKit/NSViewController.h>
 #import <AppKit/NSWindowController.h>
 #include <pthread.h>
+#import "NSStubForwarding-Private.h"
 
 // A compiled .storyboardc is a directory holding one nib per scene plus an Info.plist that names the
 // initial scene and maps scene identifiers to nib names.
@@ -232,14 +233,6 @@ static void setCurrentInstantiatingStoryboard(NSStoryboard *storyboard) {
 
 @implementation NSStoryboardControllerPlaceholder
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
-{
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
-}
-
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
-}
+NS_STUB_FORWARDING
 
 @end

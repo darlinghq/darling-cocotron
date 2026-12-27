@@ -240,9 +240,65 @@ static const NSTimeInterval kMenuInitialClickThreshold = .3f;
 
 - (NSRect) rectForItemAtIndex: (NSInteger) index {
     NSRect result = [[[self _cachedItemRects] objectAtIndex: index] rectValue];
+    result.origin.y -= _scrollOffset;
     // Be sure we cover the full view width
     result.size.width = self.bounds.size.width;
     return result;
+}
+
+- (CGFloat) scrollZoneHeight {
+    return [[self graphicsStyle] menuItemRowHeight];
+}
+
+- (CGFloat) maxScrollOffset {
+    return MAX(0, _contentHeight - NSHeight([self bounds]));
+}
+
+- (void) scrollToOffset: (CGFloat) offset {
+    offset = MAX(0, MIN(offset, [self maxScrollOffset]));
+    if (offset != _scrollOffset) {
+        _scrollOffset = offset;
+        [self setNeedsDisplay: YES];
+    }
+}
+
+- (void) setContentHeight: (CGFloat) height scrollOffset: (CGFloat) offset {
+    _contentHeight = height;
+    [self scrollToOffset: offset];
+}
+
+// Scrolls just far enough to show a row completely, clear of the scroll arrows.
+- (void) scrollItemToVisible: (NSInteger) index {
+    if (index < 0 || index >= (NSInteger) [[self _cachedItemRects] count] || [self maxScrollOffset] == 0)
+        return;
+    NSRect row = [self rectForItemAtIndex: index];
+    CGFloat zone = [self scrollZoneHeight], top = zone, bottom = NSHeight([self bounds]) - zone;
+
+    if (_scrollOffset <= 0)
+        top = 0;
+    if (_scrollOffset >= [self maxScrollOffset])
+        bottom = NSHeight([self bounds]);
+    if (NSMinY(row) < top)
+        [self scrollToOffset: _scrollOffset - (top - NSMinY(row))];
+    else if (NSMaxY(row) > bottom)
+        [self scrollToOffset: _scrollOffset + (NSMaxY(row) - bottom)];
+}
+
+// Which way a pointer at this point scrolls the rows: -1 or 1 over an end of the menu that hides rows, or past it, else 0.
+- (int) scrollDirectionAtPoint: (NSPoint) point {
+    NSRect bounds = [self bounds];
+
+    if (point.x < NSMinX(bounds) || point.x >= NSMaxX(bounds))
+        return 0;
+    if (point.y < [self scrollZoneHeight] && _scrollOffset > 0)
+        return -1;
+    if (point.y >= NSHeight(bounds) - [self scrollZoneHeight] && _scrollOffset < [self maxScrollOffset])
+        return 1;
+    return 0;
+}
+
+- (NSInteger) indexOfSelectedItem {
+    return _selectedIndex;
 }
 
 - (NSRect) rectForSelectedItem {
@@ -409,6 +465,12 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
             origin.y += itemHeight;
         }
     }
+    CGFloat zone = [self scrollZoneHeight];
+    if (_scrollOffset > 0)
+        [[self graphicsStyle] drawMenuScrollArrowUp: YES inRect: NSMakeRect(0, 0, NSWidth(bounds), zone)];
+    if (_scrollOffset < [self maxScrollOffset])
+        [[self graphicsStyle] drawMenuScrollArrowUp: NO
+                                             inRect: NSMakeRect(0, NSHeight(bounds) - zone, NSWidth(bounds), zone)];
     CGContextRestoreGState(clipContext);
 }
 /*
@@ -421,9 +483,11 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
     NSArray *items = [self visibleItemArray];
     int i, count = [items count];
 
-    if (point.y < 0) {
+    if (point.y < 0 || point.y >= NSHeight([self bounds])) {
         return NSNotFound;
     }
+    if ([self scrollDirectionAtPoint: point] != 0)
+        return -1;
 
     for (i = 0; i < count; i++) {
         if ([[items objectAtIndex: i] isHidden])
@@ -494,11 +558,9 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
     // this
     BOOL cancelled = NO;
 
-    NSRect screenVisible =
-            NSInsetRect([[[self window] screen] visibleFrame], 0, 4);
-
     [NSEvent startPeriodicEventsAfterDelay: .0 withPeriod: .02];
     BOOL mouseMoved = NO;
+    NSPoint lastPointer = [NSEvent mouseLocation];
 
     NSTimeInterval firstTimestamp = 0.;
     do {
@@ -517,7 +579,7 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
                 nextEventMatchingMask: NSPeriodicMask | NSLeftMouseUpMask |
                                        NSMouseMovedMask |
                                        NSLeftMouseDraggedMask | NSKeyDownMask |
-                                       NSAppKitDefinedMask];
+                                       NSScrollWheelMask | NSAppKitDefinedMask];
         if (firstTimestamp == 0.) {
             // Note: we don't do that using the first event, because in case the
             // menu takes a long of time to display, the next event we get will
@@ -526,10 +588,11 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
         }
         if ([event type] == NSKeyDown) {
             [self interpretKeyEvents: [NSArray arrayWithObject: event]];
+            [self scrollItemToVisible: _selectedIndex];
             switch (_keyboardUIState) {
             case KEYBOARD_INACTIVE:
                 _keyboardUIState = KEYBOARD_ACTIVE;
-                continue;
+                break;
 
             case KEYBOARD_ACTIVE:
                 break;
@@ -540,8 +603,9 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
                 state = STATE_EXIT;
                 break;
             }
-        } else
-            _keyboardUIState = KEYBOARD_INACTIVE;
+            // A key says nothing about the pointer.
+            continue;
+        }
 
         if ([event type] == NSAppKitDefined) {
             if ([event subtype] == NSApplicationDeactivated &&
@@ -555,32 +619,31 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
                          ABS(point.y - firstLocation.y) > 2.;
         }
 
-        if (NSPointInRect(point, [[self window] frame])) {
-            if (!NSPointInRect(point, screenVisible)) {
-                // The point is inside the menu, and on the top or bottom border
-                // of the screen - let's autoscroll
-                NSPoint origin = [[self window] frame].origin;
-                BOOL change = NO;
+        // The selection stays where the keys put it until the pointer does something; the periodic events alone do not.
+        if (!NSEqualPoints(point, lastPointer) || [event type] == NSLeftMouseUp || [event type] == NSScrollWheel)
+            _keyboardUIState = KEYBOARD_INACTIVE;
+        lastPointer = point;
 
-                if (point.y < NSMinY(screenVisible)) {
-                    origin.y += _cellSize.height;
-                    change = YES;
-                }
-
-                if (point.y > NSMaxY(screenVisible)) {
-                    origin.y -= _cellSize.height;
-                    change = YES;
-                }
-
-                if (change)
-                    [[self window] setFrameOrigin: origin];
-            }
-        } else {
+        if (_keyboardUIState == KEYBOARD_INACTIVE && !NSPointInRect(point, [[self window] frame]))
             [self updateSelectedIndex: -1];
-        }
         // Convert the global point to view coordinates
         point = [[self window] convertScreenToBase: point];
         point = [self convertPoint: point fromView: nil];
+
+        if ([event type] == NSScrollWheel) {
+            CGFloat delta = [event hasPreciseScrollingDeltas] ? [event scrollingDeltaY]
+                                                              : [event deltaY] * [self scrollZoneHeight];
+            [self scrollToOffset: _scrollOffset - delta];
+            continue;
+        }
+
+        // The pointer held over an end of the menu that hides rows scrolls them, one row at a time. This goes by the
+        // menu's own edges only: where the window is on the screen need not be known.
+        int direction = mouseMoved && _keyboardUIState == KEYBOARD_INACTIVE ? [self scrollDirectionAtPoint: point] : 0;
+        if (direction != 0 && [event type] == NSPeriodic && [event timestamp] - _lastScroll >= 0.05) {
+            _lastScroll = [event timestamp];
+            [self scrollToOffset: _scrollOffset + direction * [self scrollZoneHeight]];
+        }
 
         if ([event type] == NSPeriodic) {
             // Periodic events are just there for autoscroll so we're done with
@@ -591,8 +654,11 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
         switch (state) {
         case STATE_FIRSTMOUSEDOWN:
             if ([event type] == NSLeftMouseUp) {
-                if (mouseMoved || [event timestamp] - firstTimestamp >
-                                          kMenuInitialClickThreshold) {
+                // A long click without a move accepts the selection only: a menu that the screen's edge moved may
+                // show another item under the pointer, which the user did not choose.
+                if ((mouseMoved && direction == 0) ||
+                    (!mouseMoved && [event timestamp] - firstTimestamp > kMenuInitialClickThreshold &&
+                     _selectedIndex == initialSelectedIndex)) {
                     // Long click - accept the selection
                     state = STATE_EXIT;
                 } else {
@@ -614,6 +680,11 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
                 winPoint = [[event window] convertBaseToScreen: winPoint];
                 if (NSPointInRect(winPoint, [[self window] frame]) == NO) {
                     [self updateSelectedIndex: -1];
+                } else if (direction != 0) {
+                    // a click on a scroll arrow leaves the menu open
+                    break;
+                } else if ([self itemIndexForPoint: point] != NSNotFound) {
+                    [self updateSelectedIndex: [self itemIndexForPoint: point]];
                 }
                 state = STATE_EXIT;
             }

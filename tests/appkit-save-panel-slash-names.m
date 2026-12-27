@@ -72,6 +72,7 @@ int main(void) {
         expectSaved(directory, @"g:h", @"g/h", @"g:h");
         expectSaved(directory, @"Game (1/2)", @"Game (1/2)", @"Game (1:2)");
         expectSaved(directory, @"plain", @"plain", @"plain");
+        expectSaved(directory, @"i/\u0301j", @"i/\u0301j", @"i:\u0301j");
         expectListed(directory);
 
         [[NSFileManager defaultManager] removeItemAtPath: directory error: NULL];

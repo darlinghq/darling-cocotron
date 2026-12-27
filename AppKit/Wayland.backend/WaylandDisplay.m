@@ -217,6 +217,12 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
 
 @implementation WaylandDisplay
 
+// The compositor places pop-ups (xdg_positioner's constraint adjustment), and a client is not told where its windows
+// are, so AppKit must not move a menu by the screen's edges itself.
+- (BOOL) _keepsPopUpsOnScreen {
+    return YES;
+}
+
 - (instancetype) init {
     // WaylandBackendSelected() is shared with CoreGraphics' Wayland backend (see
     // WaylandLibrary.h): the two frameworks pick a display server independently, and

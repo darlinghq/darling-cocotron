@@ -23,6 +23,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSStringDrawer.h>
 #import <AppKit/NSStringDrawing.h>
 #import <AppKit/NSTextContainer.h>
+#import <AppKit/NSTypesetter.h>
 #import <AppKit/NSTextStorage.h>
 #import <AppKit/NSView.h>
 #import <AppKit/AKThreadShared.h>
@@ -401,7 +402,8 @@ __attribute__((visibility("hidden")))
         lineTop = NSMinY(fragment);
         lineLeft = NSMinX(used);
         height = NSMaxY(fragment);
-        CGFloat baseline = [_layoutManager locationForGlyphAtIndex: index].y;
+        CGFloat baseline = NSMaxY(fragment) - [[_layoutManager typesetter] baselineOffsetInLayoutManager: _layoutManager
+                                                                                              glyphIndex: index];
         if (firstBaseline != NULL && [lines count] == 2)
             *firstBaseline = baseline;
         if (lastBaseline != NULL)

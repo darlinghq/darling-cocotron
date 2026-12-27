@@ -560,6 +560,8 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSPopUpButton, sizingBehavior, _sizingBehavior, NSInt
 }
 
 - (void) performClick: sender {
+    if (![self isEnabled])
+        return;
 
     if ([_cell trackMouse: [NSApp currentEvent]
                       inRect: [self bounds]

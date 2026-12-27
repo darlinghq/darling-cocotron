@@ -17,6 +17,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import "NSControl-Private.h"
 #import "NSViewLayoutInternal.h"
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSButtonCell.h>
@@ -54,6 +55,24 @@ const NSNotificationName NSControlWillBeginContinuousTrackingNotification =
         @"NSControlWillBeginContinuousTrackingNotification";
 const NSNotificationName NSControlDidEndContinuousTrackingNotification =
         @"NSControlDidEndContinuousTrackingNotification";
+
+API_AVAILABLE(macos(11.0))
+@interface NSControlEventTarget : NSObject {
+@public
+    id _target; // weak
+    SEL _action;
+    NSControlEvents _events;
+}
+@end
+
+@implementation NSControlEventTarget
+
+- (void) dealloc {
+    objc_storeWeak(&_target, nil);
+    [super dealloc];
+}
+
+@end
 
 @implementation NSControl
 
@@ -234,8 +253,10 @@ static NSMutableDictionary *cellClassDictionary = nil;
         [_cell setControlView: nil];
     [_aux release];
     [_cell release];
-    if (NS_EXTRA_ALLOCATED(NSControl, self))
+    if (NS_EXTRA_ALLOCATED(NSControl, self)) {
         [NS_EXTRA(NSControl, self)->_bezelColorOfSelectedSegment release];
+        [NS_EXTRA(NSControl, self)->_controlTargets release];
+    }
     NS_EXTRA_FREE(NSControl, self);
     [super dealloc];
 }
@@ -284,6 +305,10 @@ static NSMutableDictionary *cellClassDictionary = nil;
 
 - (NSTextAlignment) alignment {
     return [_cell alignment];
+}
+
+- (NSWritingDirection) baseWritingDirection {
+    return _cell != nil ? [_cell baseWritingDirection] : NSWritingDirectionNatural;
 }
 
 - (BOOL) isEnabled {
@@ -421,6 +446,12 @@ static NSMutableDictionary *cellClassDictionary = nil;
 
 - (void) setImage: (NSImage *) image {
     [[self cell] setImage: image];
+    [self invalidateIntrinsicContentSize];
+    [self setNeedsDisplay: YES];
+}
+
+- (void) setBaseWritingDirection: (NSWritingDirection) direction {
+    [_cell setBaseWritingDirection: direction];
     [self invalidateIntrinsicContentSize];
     [self setNeedsDisplay: YES];
 }
@@ -672,6 +703,74 @@ static NSMutableDictionary *cellClassDictionary = nil;
 
 - (NSInteger) sendActionOn: (NSInteger) mask {
     return [_cell sendActionOn: mask];
+}
+
+// QUIRK: adding a pair that is there already adds the events to it and moves it behind the others; the pairs of an event
+// get it in the order they were added. A NULL action and an empty mask raise NSInternalInconsistencyException.
+// Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2). Test: tests/appkit-control-events.m
+- (void) addTarget: (id) target
+                  action: (SEL) action
+        forControlEvents: (NSControlEvents) controlEvents
+{
+    if (action == NULL)
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"The action of target %@ for control events 0x%lx is NULL", target,
+                            (unsigned long) controlEvents];
+    if (controlEvents == 0)
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"The control events of target %@, action %@ are empty", target,
+                            NSStringFromSelector(action)];
+
+    if (NS_EXTRA(NSControl, self)->_controlTargets == nil)
+        NS_EXTRA(NSControl, self)->_controlTargets = [[NSMutableArray alloc] init];
+
+    NSMutableArray *targets = NS_EXTRA(NSControl, self)->_controlTargets;
+    NSControlEventTarget *entry = [[NSControlEventTarget alloc] init];
+    objc_storeWeak(&entry->_target, target);
+    entry->_action = action;
+    entry->_events = controlEvents;
+    for (NSControlEventTarget *old in targets) {
+        if (objc_loadWeak(&old->_target) == target && sel_isEqual(old->_action, action)) {
+            entry->_events |= old->_events;
+            [targets removeObjectIdenticalTo: old];
+            break;
+        }
+    }
+    [targets addObject: entry];
+    [entry release];
+}
+
+- (void) removeTarget: (id) target
+                  action: (SEL) action
+        forControlEvents: (NSControlEvents) controlEvents
+{
+    NSMutableArray *targets = NS_EXTRA(NSControl, self)->_controlTargets;
+
+    for (NSControlEventTarget *entry in [[targets copy] autorelease]) {
+        if (target != nil && objc_loadWeak(&entry->_target) != target)
+            continue;
+        if (action != NULL && !sel_isEqual(entry->_action, action))
+            continue;
+        entry->_events &= ~controlEvents;
+        if (entry->_events == 0)
+            [targets removeObjectIdenticalTo: entry];
+    }
+}
+
+// QUIRK: the messages go through the application's -sendAction:to:from: and not through the control's -sendAction:to:, a
+// target that is gone counts as nil (the responder chain), and a pair that an earlier action removed gets nothing.
+// Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2). Test: tests/appkit-control-events.m
+- (void) _sendControlEvents: (NSControlEvents) events {
+    NSMutableArray *targets = NS_EXTRA(NSControl, self)->_controlTargets;
+
+    if (targets == nil)
+        return;
+
+    [[self retain] autorelease];
+    for (NSControlEventTarget *entry in [[targets copy] autorelease]) {
+        if ((entry->_events & events) != 0)
+            [NSApp sendAction: entry->_action to: objc_loadWeak(&entry->_target) from: self];
+    }
 }
 
 // A control whose single cell draws its own bezel or glyph has the ring drawn along it (see NSCell).
@@ -1013,3 +1112,76 @@ static NSMutableDictionary *cellClassDictionary = nil;
 }
 
 @end
+
+// There is one pointer with one left button, so one control at a time is tracked.
+static NSControl *trackedControl;
+static BOOL trackedInside;
+static NSControlEvents trackedEnd; // sent once the control has handled the event that ended the tracking
+
+static BOOL trackedControlContains(NSEvent *event) {
+    return NSMouseInRect([trackedControl convertPoint: [event locationInWindow] fromView: nil], [trackedControl bounds],
+                         [trackedControl isFlipped]);
+}
+
+void _NSControlTrackingBegin(NSView *view, NSEvent *event) {
+    _NSControlTrackingFinish();
+    _NSControlTrackingCancel();
+
+    while (view != nil && ![view isKindOfClass: [NSControl class]])
+        view = [view superview];
+
+    NSControl *control = (NSControl *) view;
+    if (control == nil || ![control isEnabled] || ([control ignoresMultiClick] && [event clickCount] > 1))
+        return;
+
+    trackedControl = [control retain];
+    trackedInside = YES;
+    [control _sendControlEvents: NSControlEventTrackingBegan];
+}
+
+void _NSControlTrackingDequeued(NSEvent *event) {
+    if (trackedControl == nil || trackedEnd != 0)
+        return;
+
+    NSEventType type = [event type];
+    if (type != NSEventTypeLeftMouseUp && type != NSEventTypeLeftMouseDragged)
+        return;
+
+    if ([event window] != [trackedControl window]) {
+        // The release went to another window, such as that of a menu that the press has opened.
+        if (type == NSEventTypeLeftMouseUp)
+            _NSControlTrackingCancel();
+        return;
+    }
+
+    BOOL inside = trackedControlContains(event);
+    if (type == NSEventTypeLeftMouseUp) {
+        trackedEnd = inside ? NSControlEventTrackingEndedInside : NSControlEventTrackingEndedOutside;
+        return;
+    }
+
+    NSControlEvents events = inside ? NSControlEventTrackingInside : NSControlEventTrackingOutside;
+    if (inside != trackedInside)
+        events |= inside ? NSControlEventTrackingEntered : NSControlEventTrackingExited;
+    trackedInside = inside;
+    [trackedControl _sendControlEvents: events];
+}
+
+void _NSControlTrackingFinish(void) {
+    if (trackedEnd == 0)
+        return;
+
+    NSControl *control = trackedControl;
+    NSControlEvents events = trackedEnd;
+    trackedControl = nil;
+    trackedEnd = 0;
+    [control _sendControlEvents: events];
+    [control release];
+}
+
+void _NSControlTrackingCancel(void) {
+    if (trackedControl == nil || trackedEnd != 0)
+        return;
+    trackedEnd = NSControlEventTrackingCancelled;
+    _NSControlTrackingFinish();
+}

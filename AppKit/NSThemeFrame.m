@@ -104,7 +104,7 @@ static void fillThemeBackground(NSWindow *window, NSRect rect) {
 
     case NSWindowToolTipBorderType:
         fillThemeBackground([self window], rect);
-        [[NSColor blackColor] setStroke];
+        [[NSColor blackColor] setFill];
         NSFrameRect(bounds);
         return;
 

@@ -57,4 +57,14 @@
     [super dealloc];
 }
 
+- copyWithZone: (NSZone *) zone {
+    CAPropertyAnimation *copy = [super copyWithZone: zone];
+
+    [copy setKeyPath: [self keyPath]];
+    [copy setAdditive: [self isAdditive]];
+    [copy setCumulative: [self isCumulative]];
+    [copy setValueFunction: [self valueFunction]];
+    return copy;
+}
+
 @end

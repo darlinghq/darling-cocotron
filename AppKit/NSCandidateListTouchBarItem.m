@@ -18,17 +18,10 @@
 */
 
 #import <AppKit/NSCandidateListTouchBarItem.h>
+#import "NSStubForwarding-Private.h"
 
 @implementation NSCandidateListTouchBarItem
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
-{
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
-}
-
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
-}
+NS_STUB_FORWARDING
 
 @end
