@@ -321,6 +321,7 @@ static void checkNextFrameTime(CALayer *root, CALayer *a, CALayer *b) {
     CHECK(CGRectIsNull(frame(NULL)));
 
     // One to nothing
+    fade.duration = 60; // a slow frame must not outlast it
     [b addAnimation: fade forKey: kCATransition];
     b.opacity = 0;
     frame(NULL);
