@@ -1249,7 +1249,7 @@ struct CloseQuestion {
     // The buttons from the right: save (the default), cancel, and the one that drops the changes
     [alert addButtonWithTitle: NSLocalizedStringFromTableInBundle([self fileURL] == nil ? DARLING_USTR("Save…") : @"Save",
                                                                   nil, bundle, @"")];
-    [alert addButtonWithTitle: NSLocalizedStringFromTableInBundle(@"Cancel", nil, bundle, @"")];
+    [[alert addButtonWithTitle: NSLocalizedStringFromTableInBundle(@"Cancel", nil, bundle, @"")] setKeyEquivalent: @"\e"];
     [alert addButtonWithTitle: NSLocalizedStringFromTableInBundle(keepOrDelete ? @"Delete" : DARLING_USTR("Don’t Save"),
                                                                   nil, bundle, @"")];
 

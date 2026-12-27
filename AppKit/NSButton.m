@@ -510,7 +510,9 @@ static char bezelColorKey;
 }
 
 - (BOOL) performKeyEquivalent: (NSEvent *) event {
-    if (![self isEnabled])
+    // QUIRK: a hidden button has no key equivalent. Undocumented; black-box observation on macOS 26.7.3 (tier 2).
+    // Test: tests/appkit-modal-escape.m
+    if (![self isEnabled] || [self isHiddenOrHasHiddenAncestor])
         return NO;
 
     if (NSKeyEquivalentMatchesEvent([self keyEquivalent],
