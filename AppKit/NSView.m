@@ -1550,22 +1550,23 @@ static inline void buildTransformsIfNeeded(NSView *self) {
 
     if (scale < 1)
         scale = 1;
-    rect = NSIntersectionRect(rect, [self bounds]);
     NSInteger width = (NSInteger) ceil(NSWidth(rect) * scale);
     NSInteger height = (NSInteger) ceil(NSHeight(rect) * scale);
 
     if (width <= 0 || height <= 0)
         return nil;
-    return [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes: NULL
-                                                    pixelsWide: width
-                                                    pixelsHigh: height
-                                                 bitsPerSample: 8
-                                               samplesPerPixel: 4
-                                                      hasAlpha: YES
-                                                      isPlanar: NO
-                                                colorSpaceName: NSDeviceRGBColorSpace
-                                                   bytesPerRow: 0
-                                                  bitsPerPixel: 0] autorelease];
+    NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes: NULL
+                                                                     pixelsWide: width
+                                                                     pixelsHigh: height
+                                                                  bitsPerSample: 8
+                                                                samplesPerPixel: 4
+                                                                       hasAlpha: YES
+                                                                       isPlanar: NO
+                                                                 colorSpaceName: NSDeviceRGBColorSpace
+                                                                    bytesPerRow: 0
+                                                                   bitsPerPixel: 0] autorelease];
+    [rep setSize: NSMakeSize(width / scale, height / scale)];
+    return rep;
 }
 
 // The view that a first responder stands for in focus ring drawing: the view itself, or the control that a field
@@ -1694,11 +1695,13 @@ static void drawViewTreeInContext(NSView *view, CGContextRef port, NSRect rect) 
 // Renders the view hierarchy with the view's own drawing methods. Layer
 // content, and anything that draws through the window's graphics context
 // instead of the current one, is not captured.
+// The lower left corner of the rectangle goes to that of the bitmap, a point of the view to a point of the bitmap's
+// size. The bitmap keeps what the view does not paint (macOS 26.7.3; appkit-bitmap-size-in-points.m).
 - (void) cacheDisplayInRect: (NSRect) rect
            toBitmapImageRep: (NSBitmapImageRep *) imageRep
 {
-    rect = NSIntersectionRect(rect, [self bounds]);
-    if (imageRep == nil || NSIsEmptyRect(rect))
+    NSRect visible = NSIntersectionRect(rect, [self bounds]);
+    if (imageRep == nil || NSIsEmptyRect(visible))
         return;
 
     NSGraphicsContext *bitmapContext = [NSGraphicsContext graphicsContextWithBitmapImageRep: imageRep];
@@ -1711,18 +1714,13 @@ static void drawViewTreeInContext(NSView *view, CGContextRef port, NSRect rect) 
     // them out before drawing into the bitmap.
     [self layoutSubtreeIfNeeded];
 
-    CGFloat scaleX = (CGFloat) [imageRep pixelsWide] / NSWidth(rect);
-    CGFloat scaleY = (CGFloat) [imageRep pixelsHigh] / NSHeight(rect);
-
     CGContextSaveGState(port);
-    CGContextClearRect(port, CGRectMake(0, 0, [imageRep pixelsWide], [imageRep pixelsHigh]));
-    CGContextScaleCTM(port, scaleX, scaleY);
     if ([self isFlipped]) {
         CGContextTranslateCTM(port, 0, NSHeight(rect));
         CGContextScaleCTM(port, 1, -1);
     }
     CGContextTranslateCTM(port, -rect.origin.x, -rect.origin.y);
-    drawViewTreeInContext(self, port, rect);
+    drawViewTreeInContext(self, port, visible);
     CGContextRestoreGState(port);
 }
 
