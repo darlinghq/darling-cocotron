@@ -626,10 +626,10 @@ extern uint32_t CGEventGetEventRecordSize(CGEventRef event);
 
 // The event stream of the process: the events that are for this process once they have been
 // through the event taps (CGEventPost() and friends deliver here), in the order they came, for
-// the frameworks above CoreGraphics to read. Thread safe. There is no Mach message, port or
-// thread behind it.
+// the frameworks above CoreGraphics to read. Thread safe. There is no thread behind it.
 //
-// The stream keeps events only while a reader is registered with _CGSEventStreamSetReadySource().
+// The stream keeps events only while a reader is registered with _CGSEventStreamSetReadySource(), or once
+// the program reads it with CGSGetEventPort() or CGEventCreateNextEvent() (CGSServerSPI.h).
 // _CGSEventStreamPost() is for the window system: it enters the event at the first tap, as an
 // event of the hardware, and retains it until it has been delivered.
 extern void _CGSEventStreamPost(CGEventRef event);
@@ -652,7 +652,7 @@ extern CGEventRef _CGSEventStreamCopyNextEvent(void);
 // Registers the run loop source that is signalled, and its run loop woken, when an event arrives
 // at an empty stream. For the thread that waits for events: it reads the stream from where it
 // waits (before each wait, and after each wake up). A new registration replaces the old one;
-// NULL for both stops the stream and drops what is waiting.
+// NULL for both stops the stream and drops what is waiting, unless the program reads it itself.
 extern void _CGSEventStreamSetReadySource(CFRunLoopSourceRef _Nullable source, CFRunLoopRef _Nullable runLoop);
 
 // Fields of our own on the input events the window system backends post, for what a CGEvent has no
