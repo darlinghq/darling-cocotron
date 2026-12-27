@@ -71,6 +71,7 @@ int main(void) {
         checkText(base, "flag", @"\U0001F1E9\U0001F1EA", YES);
         checkText(base, "family", @"\U0001F468\u200D\U0001F469\u200D\U0001F467", YES);
         checkText(base, "skin tone", @"\U0001F44D\U0001F3FD", YES);
+        checkText(base, "copyright as emoji", @"\u00A9\uFE0F", YES);
         checkText(base, "heart on fire", @"\u2764\uFE0F\u200D\U0001F525", YES);
 
         // Text style: no emoji where another font has the character.
