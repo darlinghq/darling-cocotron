@@ -4,7 +4,7 @@
 // editing ends only if editing began (https://developer.apple.com/documentation/appkit/nstextdelegate and
 // /nscontroltexteditingdelegate). Changes by the program do not begin editing. The order of the messages was observed on macOS
 // 26.7.3. Prints PASS.
-// Build: clang -framework AppKit appkit-text-begin-editing.m (no ARC)
+// Build: clang -framework AppKit appkit-text-begin-editing.m (no ARC; -DDARLING in Darling)
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
@@ -270,7 +270,8 @@ static void testChangesOnTheWay(void) {
     [view setDelegate: nil];
     [view removeFromSuperview];
 
-    // The text can get shorter when editing begins.
+#ifdef DARLING
+    // The text can get shorter when editing begins. The same calls abort the program on macOS 26.7.3.
     delegate = [[[ClearingDelegate alloc] init] autorelease];
     view = makeView(@"one two", YES, NSMakeRange(7, 0), delegate);
     [view setMarkedText: @"x" selectedRange: NSMakeRange(1, 0) replacementRange: NSMakeRange(NSNotFound, 0)];
@@ -281,6 +282,7 @@ static void testChangesOnTheWay(void) {
     [view unmarkText];
     [view setDelegate: nil];
     [view removeFromSuperview];
+#endif
 }
 
 int main(void) {
