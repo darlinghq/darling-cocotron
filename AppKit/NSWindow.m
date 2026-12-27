@@ -62,6 +62,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSWindowTabGroup+Private.h>
 #import "DarlingLayout.h"
+#import "NSControl-Private.h"
 #import "NSDelegateNotifications.h"
 #import "NSDisplayLinkInternal.h"
 #import "DarlingWindowPresentation.h"
@@ -4758,12 +4759,15 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 
         // Event goes to view, not first responder.
         [self _setMouseDownView: view forButton: 0];
+        _NSControlTrackingBegin(view, event);
         [view mouseDown: event];
+        _NSControlTrackingFinish();
         break;
     }
 
     case NSLeftMouseUp:
         [[self _takeMouseDownViewForButton: 0] mouseUp: event];
+        _NSControlTrackingFinish();
         break;
 
     case NSRightMouseDown: {
