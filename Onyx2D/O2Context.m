@@ -189,7 +189,24 @@ O2ColorRef O2ContextFillColor(O2ContextRef self) {
 }
 
 - (void) replacePathWithStrokedPath {
-    O2UnimplementedFunction();
+    O2GState *state = O2ContextCurrentGState(self);
+    O2AffineTransform ctm = O2GStateUserSpaceTransform(state);
+    // The line is as wide as it is in user space, so it is stroked there.
+    O2PathRef path = O2ContextCopyPath(self);
+    if (path != nil && state->_dashLengthsCount > 0) {
+        O2PathRef dashed = O2PathCreateCopyByDashingPath(path, NULL, state->_dashPhase,
+                state->_dashLengths, state->_dashLengthsCount);
+        O2PathRelease(path);
+        path = dashed;
+    }
+    O2PathRef stroked = O2PathCreateCopyByStrokingPath(path, NULL, state->_lineWidth,
+            state->_lineCap, state->_lineJoin, state->_miterLimit);
+    O2PathRelease(path);
+    O2PathReset(_path);
+    // A line without a width covers nothing.
+    if (stroked != nil)
+        O2PathAddPath(_path, &ctm, stroked);
+    O2PathRelease(stroked);
 }
 
 - (void) drawShading: (O2Shading *) shading {
