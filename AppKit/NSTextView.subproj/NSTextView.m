@@ -136,6 +136,7 @@ NSString *const NSTouchBarItemIdentifierTextFormat =
 - (void) _continuousSpellCheckWithInvalidatedRange: (NSRange) range;
 - (void) _continuousSpellCheck;
 - (void) _registerAttributesUndoForRange: (NSRange) range;
+- (void) _registerUndoForRange: (NSRange) range newLength: (NSUInteger) newLength typing: (BOOL) typing marked: (BOOL) marked;
 - (BOOL) _commandShouldChangeTextInRange: (NSRange) range replacementString: (NSString *) string;
 - (BOOL) _commandShouldChangeTextInRanges: (NSArray *) ranges replacementStrings: (NSArray *) strings;
 - (void) _changeAlignment: (NSTextAlignment) alignment range: (NSRange) range;
@@ -3063,8 +3064,46 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     NS_EXTRA(NSTextView, self)->_programmaticChange--;
 }
 
+// Records the replacement of a range before it is made. Typing is joined with what was typed just before it, and marked text
+// with the marked text that it replaces, wherever the selection in that is: undo takes back a whole composition.
+- (void) _registerUndoForRange: (NSRange) range newLength: (NSUInteger) newLength typing: (BOOL) typing marked: (BOOL) marked
+{
+    __auto_type extra = NS_EXTRA(NSTextView, self);
+    NSRange replacement = NSMakeRange(range.location, newLength);
+
+    if (extra->_programmaticChange != 0 || !extra->_allowsUndo || ![[self undoManager] isUndoRegistrationEnabled]) {
+        // What is typed next is not coalesced with what was typed before this change.
+        [self breakUndoCoalescing];
+        return;
+    }
+    if (!typing) {
+        [self breakUndoCoalescing];
+        NSUndoReplaceCharacters *replace = [[[NSUndoReplaceCharacters alloc]
+                initWithAffectedRange: range
+                        layoutManager: [self _backingLayoutManager]
+                          undoManager: [self undoManager]
+                     replacementRange: replacement] autorelease];
+        [[[self undoManager] prepareWithInvocationTarget: replace] undoRedo: [self textStorage]];
+        return;
+    }
+
+    if ([extra->_undoTyping undoManager] != [self undoManager] || ![extra->_undoTyping isLatestUndoAction] ||
+        ![extra->_undoTyping coalesceAffectedRange: range
+                                  replacementRange: replacement
+                                     selectedRange: marked ? NSMakeRange(NSMaxRange(range), 0) : [self selectedRange]
+                                              text: extra->_textStorage])
+        [self breakUndoCoalescing];
+    if (extra->_undoTyping == nil) {
+        extra->_undoTyping = [[NSUndoTyping alloc] initWithAffectedRange: range
+                                                           layoutManager: [self _backingLayoutManager]
+                                                             undoManager: [self undoManager]
+                                                        replacementRange: replacement];
+        [extra->_undoTyping registerUndoInTextStorage: [self textStorage]];
+    }
+}
+
 // Replace characters with undo support (and with coalescing typing events if
-// allowsTypingCoalescing is YES and _processingKeyEvent is YES
+// allowsTypingCoalescing is YES)
 - (void) _replaceCharactersInRange: (NSRange) range
                         withString: (id) string
                useTypingAttributes: (BOOL) useTypingAttributes
@@ -3082,11 +3121,11 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     if (range.location + range.length > [NS_EXTRA(NSTextView, self)->_textStorage length])
         range.length = [NS_EXTRA(NSTextView, self)->_textStorage length] - range.location;
 
+    BOOL replacesMarked = NS_EXTRA(NSTextView, self)->_hasMarkedText &&
+            NSEqualRanges(range, NS_EXTRA(NSTextView, self)->_markedRange);
     // Any change of the text other than marking ends marked text.
     if (!NS_EXTRA(NSTextView, self)->_updatingMarkedText)
         [self _clearMarkedText];
-
-    NSUndoManager *undoManager = [self undoManager];
 
     if (NS_EXTRA(NSTextView, self)->_firstResponderButNotEditingYet) {
         [[NSNotificationCenter defaultCenter]
@@ -3095,46 +3134,10 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         NS_EXTRA(NSTextView, self)->_firstResponderButNotEditingYet = NO;
     }
 
-    if (NS_EXTRA(NSTextView, self)->_programmaticChange != 0) {
-        // What is typed next is not coalesced with what was typed before this change.
-        [self breakUndoCoalescing];
-    } else if (NS_EXTRA(NSTextView, self)->_allowsUndo) {
-        if (NS_EXTRA(NSTextView, self)->_processingKeyEvent && allowsTypingCoalescing) {
-            if (NS_EXTRA(NSTextView, self)->_undoTyping) {
-                // Try first to coaelesce with current undo typing object
-                if ([NS_EXTRA(NSTextView, self)->_undoTyping
-                            coalesceAffectedRange: range
-                                 replacementRange: NSMakeRange(range.location,
-                                                               [string length])
-                                    selectedRange: [self selectedRange]
-                                             text: NS_EXTRA(NSTextView, self)->_textStorage] == NO) {
-                    [self breakUndoCoalescing];
-                }
-            }
-            if (NS_EXTRA(NSTextView, self)->_undoTyping == nil) {
-                NS_EXTRA(NSTextView, self)->_undoTyping = [[NSUndoTyping alloc]
-                        initWithAffectedRange: range
-                                layoutManager: [self _backingLayoutManager]
-                                  undoManager: self.undoManager
-                             replacementRange: NSMakeRange(range.location,
-                                                           [string length])];
-                [[self.undoManager prepareWithInvocationTarget: NS_EXTRA(NSTextView, self)->_undoTyping]
-                        undoRedo: self.textStorage];
-            }
-        } else {
-            [self breakUndoCoalescing];
-
-            NSUndoReplaceCharacters *replace = [[[NSUndoReplaceCharacters alloc]
-                    initWithAffectedRange: range
-                            layoutManager: [self _backingLayoutManager]
-                              undoManager: self.undoManager
-                         replacementRange: NSMakeRange(range.location,
-                                                       [string length])]
-                    autorelease];
-            [[self.undoManager prepareWithInvocationTarget: replace]
-                    undoRedo: self.textStorage];
-        }
-    }
+    [self _registerUndoForRange: range
+                      newLength: [string length]
+                         typing: allowsTypingCoalescing
+                         marked: replacesMarked];
     if (NS_EXTRA(NSTextView, self)->_isRichText) {
         NSAttributedString *attrString = nil;
         // Use the typing attributes for the inserted string
@@ -3900,6 +3903,8 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         return;
     if (![self _commandShouldChangeTextInRange: target replacementString: plain])
         return;
+
+    [self _registerUndoForRange: target newLength: [plain length] typing: YES marked: hadMarked];
 
     NS_EXTRA(NSTextView, self)->_updatingMarkedText = YES;
     [self _clearMarkedText];
@@ -5825,7 +5830,10 @@ enum {
     NSString *string = [pasteboard stringForType: type];
     if (string == nil)
         return NO;
+    // This is a step of its own, not typing.
+    [self breakUndoCoalescing];
     [self insertText: string];
+    [self breakUndoCoalescing];
     return YES;
 }
 
