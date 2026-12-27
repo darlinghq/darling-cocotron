@@ -32,6 +32,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTextFieldCell.h>
 #import <Foundation/NSKeyedArchiver.h>
 
+@interface NSView (NSArchivedSubviews)
+- (void) _adoptArchivedSubviews: (NSArray *) views;
+@end
+
+@interface NSBox ()
+- (void) _takeContentView: (NSView *) view;
+- (void) _tileContentView;
+@end
+
 @implementation NSBox
 
 // The custom box properties, which a box keeps whatever its type. The defaults are those of
@@ -53,6 +62,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [coder encodeInt: NS_EXTRA(NSBox, self)->_titlePosition forKey: @"NSBox titlePosition"];
     [coder encodeSize: _contentViewMargins forKey: @"NSBox contentViewMargins"];
     [coder encodeObject: _titleCell forKey: @"NSBox titleCell"];
+    [coder encodeObject: [self contentView] forKey: @"NSContentView"];
 }
 
 - initWithCoder: (NSCoder *) coder {
@@ -70,9 +80,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         // NO
         NS_EXTRA(NSBox, self)->_isTransparent = [keyed decodeBoolForKey: @"NSFullyTransparent"];
 
-        [[_subviews lastObject]
-                setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
-        [[_subviews lastObject] setAutoresizesSubviews: YES];
+        // an archive without the key gives a box without a content view (macOS 10.14.4)
+        [self _takeContentView: [keyed decodeObjectForKey: @"NSContentView"]];
+        [[self contentView] setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
+        [[self contentView] setAutoresizesSubviews: YES];
 
         for (NSString *key in [NSArray arrayWithObjects: @"NSBorderWidth2", @"NSCornerRadius2", @"NSBorderColor2", @"NSFillColor2", nil]) {
             id value = [keyed decodeObjectForKey: key];
@@ -113,6 +124,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         }
 
         // The content view is already a subview from NSView decoding.
+        [self _takeContentView: contentView];
         [contentView release];
 
         // The first flag byte holds the border type in its low two bits and, from version
@@ -150,7 +162,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     contentview = [[NSView alloc]
             initWithFrame: NSMakeRect(8, 8, MAX(0, NSWidth(frame) - 16), MAX(0, NSHeight(frame) - 23))];
     [contentview setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
-    [self addSubview: contentview];
+    [super addSubview: contentview];
+    NS_EXTRA(NSBox, self)->_contentView = contentview;
     [contentview release];
     [self setAutoresizesSubviews: YES];
     return self;
@@ -180,7 +193,49 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - contentView {
-    return [[self subviews] lastObject];
+    return NS_EXTRA(NSBox, self)->_contentView;
+}
+
+- (void) _takeContentView: (NSView *) view {
+    if (view != nil && [_subviews indexOfObjectIdenticalTo: view] != NSNotFound)
+        NS_EXTRA(NSBox, self)->_contentView = view;
+}
+
+// QUIRK: a view added to a box goes into its content view, and nowhere when the box has none. Removing the content
+// view from the box leaves it without one. Evidence: black-box observation on macOS 10.14.4 and 26.7.3 (tier 2).
+// Test: tests/appkit-box-content-view.m
+- (void) addSubview: (NSView *) view {
+    NSView *content = [self contentView];
+
+    if (NS_EXTRA(NSBox, self)->_isSettingSubviews)
+        [super addSubview: view];
+    else if (view != content)
+        [content addSubview: view];
+}
+
+- (void) addSubview: (NSView *) view positioned: (NSWindowOrderingMode) ordering relativeTo: (NSView *) relativeTo {
+    NSView *content = [self contentView];
+
+    if (view != content)
+        [content addSubview: view positioned: ordering relativeTo: relativeTo];
+}
+
+// -setSubviews: replaces the views of the box itself
+- (void) setSubviews: (NSArray *) views {
+    NS_EXTRA(NSBox, self)->_isSettingSubviews = YES;
+    [super setSubviews: views];
+    NS_EXTRA(NSBox, self)->_isSettingSubviews = NO;
+}
+
+- (void) willRemoveSubview: (NSView *) view {
+    [super willRemoveSubview: view];
+    if (view == NS_EXTRA(NSBox, self)->_contentView)
+        NS_EXTRA(NSBox, self)->_contentView = nil;
+}
+
+// the views a nib puts into a custom view of this class belong to the content view too
+- (void) _adoptArchivedSubviews: (NSArray *) views {
+    [(NSView *) [self contentView] _adoptArchivedSubviews: views];
 }
 
 // QUIRK: the content view of a box gets the area inside the margins, the border and the title, also when the box
@@ -283,12 +338,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSView *old = [self contentView];
     NSRect contentFrame = (old != nil && !NSIsEmptyRect([old frame])) ? [old frame] : [self bounds];
     [view retain];
-    [[self subviews]
-            makeObjectsPerformSelector: @selector(removeFromSuperview)];
+    [old removeFromSuperview];
+    NS_EXTRA(NSBox, self)->_contentView = nil;
     if (view != nil) {
         [view setFrame: contentFrame];
         [view setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
-        [self addSubview: view];
+        [super addSubview: view];
+        NS_EXTRA(NSBox, self)->_contentView = view;
         [self _tileContentView];
     }
     [view release];
