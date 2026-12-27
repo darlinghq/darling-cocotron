@@ -168,6 +168,7 @@ set(CoreGraphics_sources
 	CGEventSource.m
 	CGEventTap.m
 	CGEventStream.m
+	CGEventPort.m
 	CGSVirtualHID.m
 	CGSTabletEvent.m
 	CGEventObjC.m

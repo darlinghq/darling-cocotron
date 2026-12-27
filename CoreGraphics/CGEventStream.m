@@ -376,6 +376,7 @@ static CGError eventPortOfConnection(CGSConnectionID cid, mach_port_t* port)
 	}
 	*port = g_eventPort;
 	pthread_mutex_unlock(&g_streamLock);
+	_CGEventPortOpen();
 
 	if (waiting)
 		signalEventPort(*port);
@@ -461,6 +462,8 @@ void _CGSEventStreamSetReadySource(CFRunLoopSourceRef source, CFRunLoopRef runLo
 
 	pthread_mutex_unlock(&g_streamLock);
 
+	if (source && runLoop)
+		_CGEventPortOpen();
 	if (signalNow)
 	{
 		CFRunLoopSourceSignal(source);
