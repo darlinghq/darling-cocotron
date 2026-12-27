@@ -532,7 +532,6 @@ static void appendSegment(NSMutableData *data, uint8_t type, NSPoint point) {
     CGContextSetFlatness(context, [self defaultFlatness]);
     CGContextSetLineCap(context, (CGLineCap)[self defaultLineCapStyle]);
     CGContextSetLineJoin(context, (CGLineJoin)[self defaultLineJoinStyle]);
-    CGContextSetLineDash(context, 0, NULL, 0);
     CGContextStrokeRect(context, rect);
     CGContextRestoreGState(context);
 }

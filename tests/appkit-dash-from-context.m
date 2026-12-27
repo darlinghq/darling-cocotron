@@ -47,6 +47,19 @@ static void bezier(BOOL dashed, const CGFloat *lengths, int count, const char *w
     expect(c, want, what);
 }
 
+static void rectangle(void) {
+    CGContextRef c = context(YES);
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext: [NSGraphicsContext graphicsContextWithCGContext: c flipped: NO]];
+    CGFloat width = [NSBezierPath defaultLineWidth];
+    [NSBezierPath setDefaultLineWidth: 4];
+    [[NSColor blackColor] setStroke];
+    [NSBezierPath strokeRect: NSMakeRect(0, 10, 90, 50)];
+    [NSBezierPath setDefaultLineWidth: width];
+    [NSGraphicsContext restoreGraphicsState];
+    expect(c, own, "+strokeRect:, context 10 5");
+}
+
 static void layer(BOOL dashed, NSArray *lengths, const char *want, const char *what) {
     CGContextRef c = context(dashed);
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
@@ -75,6 +88,7 @@ int main(void) {
         bezier(YES, NULL, 0, own, "path without a pattern, context 10 5");
         bezier(YES, zeros, 2, own, "path with zeros, context 10 5");
         bezier(YES, five, 1, fives, "path with 5, context 10 5");
+        rectangle();
         layer(NO, nil, solid, "layer without a pattern");
         layer(YES, nil, own, "layer without a pattern, context 10 5");
         layer(YES, [NSArray array], solid, "layer with an empty pattern, context 10 5");
