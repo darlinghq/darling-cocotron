@@ -3838,7 +3838,18 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     if (clearAfterFit)
         [self setViewsNeedDisplay: NO];
     [self layoutIfNeeded];
+    if (NS_EXTRA(NSWindow, self)->_platformSizeWaitsForLayout) {
+        NS_EXTRA(NSWindow, self)->_platformSizeWaitsForLayout = NO;
+        if ([self _hasNoContentSize] && [_platformWindow respondsToSelector: @selector(frame)])
+            [self platformWindow: _platformWindow frameChanged: [_platformWindow frame] didSize: YES];
+    }
     return [self isVisible] && ![self isMiniaturized];
+}
+
+- (BOOL) _hasNoContentSize {
+    NSSize size = [self contentRectForFrameRect: _frame].size;
+
+    return size.width <= 0 || size.height <= 0;
 }
 
 - (void) _displayViews {
@@ -6164,6 +6175,17 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
            frameChanged: (NSRect) frame
                 didSize: (BOOL) didSize
 {
+    // No window of a window system is without a size, and a window manager makes a small one larger. A window that has
+    // no size yet may get it from its content in the display cycle that ordering it in has asked for; it takes the
+    // window system's only if that does not happen.
+    // Test: tests/appkit-window-size-from-first-layout.m
+    if ([self viewsNeedDisplay] && ![self isMiniaturized] && [self _hasNoContentSize]) {
+        NS_EXTRA(NSWindow, self)->_platformSizeWaitsForLayout = YES;
+        frame.origin.y = NSMaxY(frame) - NSHeight(_frame);
+        frame.size = _frame.size;
+        didSize = NO;
+    }
+
     // Don't allow the platform window changes to violate our window size limits
     // (if we have them). Windows (for example) likes to make the platform
     // window very small so it fits in the task bar...
