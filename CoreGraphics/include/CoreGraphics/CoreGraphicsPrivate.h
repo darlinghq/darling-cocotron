@@ -847,6 +847,9 @@ typedef bool (^CGPDFAnnotationDrawCallbackType)(CGContextRef context, CGPDFPageR
 typedef void *CGPDFAnnotationDrawCallbackType;
 #endif
 extern void CGContextDrawPDFPageWithAnnotations(CGContextRef context, CGPDFPageRef page, CGPDFAnnotationDrawCallbackType callback);
+
+// Answers NULL, as macOS did for every name tried.
+extern const void *CGPDFDocumentGetDestination(CGPDFDocumentRef document, const char *name);
 extern CGColorSpaceRef CGPDFPageGetColorSpace(CGPDFPageRef page);
 extern bool CGPDFPageContainsWideGamutContent(CGPDFPageRef page);
 

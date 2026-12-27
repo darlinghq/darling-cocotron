@@ -421,8 +421,9 @@ static IOSurfaceRef createFrameSurface(GLsizei width, GLsizei height) {
     }
 }
 
-// The frame is upright on the screen, as the contents of any layer are: in flipped coordinates its top is at y = 0.
-// Evidence: black-box observation on macOS 26.7.3 (tier 2). Test: tests/quartzcore-opengl-layer-flipped.m
+// The frame is upright on the screen, as the contents of any layer are: in flipped coordinates its top is at y = 0. It is
+// placed by contentsGravity and contentsRect as they are too. Evidence: black-box observation on macOS 26.7.3 (tier 2).
+// Tests: tests/quartzcore-opengl-layer-flipped.m, tests/quartzcore-opengl-layer-gravity.m
 - (BOOL) _drawLayerContents: (CGRect) bounds opacity: (CGFloat) opacity flipped: (BOOL) flipped {
     GLuint frameTexture = [self _hostTextureForContext: CGLGetCurrentContext()];
     if (frameTexture == 0)
@@ -477,13 +478,27 @@ static IOSurfaceRef createFrameSurface(GLsizei width, GLsizei height) {
     glEnableClientState(GL_VERTEX_ARRAY);
     glBindTexture(GL_TEXTURE_2D, frameTexture);
 
-    const GLfloat atOrigin = flipped ? 1 : 0;
-    const GLfloat uprightTexture[4 * 2] = {0, atOrigin, 1, atOrigin, 0, 1 - atOrigin, 1, 1 - atOrigin};
+    // The frame keeps the size it was drawn with, which differs from the bounds until the layer draws again.
+    CGSize size;
+    @synchronized(self) {
+        int slot = GLX(self)->_hostSlot - 1;
+        size = CGSizeMake(GLX(self)->_slotWidth[slot], GLX(self)->_slotHeight[slot]);
+    }
+    CGFloat scale = [self contentsScale] > 0 ? [self contentsScale] : 1;
+    CGRect part = CGRectStandardize([self contentsRect]);
+    CGRect rect = CALayerContentsRectForGravity([self contentsGravity],
+            CGRectMake(0, 0, bounds.size.width, bounds.size.height),
+            CGSizeMake(part.size.width * size.width / scale, part.size.height * size.height / scale));
+
+    const GLfloat left = CGRectGetMinX(part), right = CGRectGetMaxX(part);
+    const GLfloat low = flipped ? 1 - CGRectGetMinY(part) : CGRectGetMinY(part);
+    const GLfloat high = flipped ? 1 - CGRectGetMaxY(part) : CGRectGetMaxY(part);
+    const GLfloat uprightTexture[4 * 2] = {left, low, right, low, left, high, right, high};
     const GLfloat vertices[4 * 2] = {
-        0, 0,
-        (GLfloat) bounds.size.width, 0,
-        0, (GLfloat) bounds.size.height,
-        (GLfloat) bounds.size.width, (GLfloat) bounds.size.height
+        CGRectGetMinX(rect), CGRectGetMinY(rect),
+        CGRectGetMaxX(rect), CGRectGetMinY(rect),
+        CGRectGetMinX(rect), CGRectGetMaxY(rect),
+        CGRectGetMaxX(rect), CGRectGetMaxY(rect)
     };
 
     glTexCoordPointer(2, GL_FLOAT, 0, uprightTexture);

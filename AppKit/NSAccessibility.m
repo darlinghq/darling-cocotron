@@ -774,16 +774,6 @@ void NSAccessibilityRaiseBadArgumentException(id element, NSAccessibilityAttribu
                         attribute, element];
 }
 
-// Private. The open-source OpenSwiftUI shim declares it as `NSArray * _Nullable (id element)`
-// (AppKit_Private.h:38); that is the only source of the signature (GUESS). This tree has no accessibility server
-// and no public source fixes the result, so a call fails loudly instead of answering. A nil result would match the
-// signature (OpenSwiftUI's caller, AppKitAccessibility.swift:660, handles nil with `if let`): switch to nil only
-// once App Store is shown to cope with it.
-NSArray *NSAccessibilityEntryPointActionNames(id element) {
-    fprintf(stderr, "AppKit: NSAccessibilityEntryPointActionNames is not implemented\n");
-    abort();
-}
-
 // QUIRK: private, not in any public header or documentation. A program that uses only public SwiftUI API (a segmented
 // Picker in an NSHostingView) was observed at run time in a guest to call this function with the segmented control's
 // cell and an attribute name string (AXChildren). It answers what the element's own -accessibilityAttributeValue:
@@ -825,28 +815,90 @@ static BOOL accessibilitySelectorAllowed(id element, SEL selector) {
     return YES;
 }
 
+typedef struct {
+    NSString *const *name;
+    const char *selector;
+} ModernName;
+
+// The methods of the NSAccessibility protocol behind the names of actions and attributes
+static const ModernName modernActions[] = {
+    {&NSAccessibilityCancelAction, "accessibilityPerformCancel"},
+    {&NSAccessibilityConfirmAction, "accessibilityPerformConfirm"},
+    {&NSAccessibilityDecrementAction, "accessibilityPerformDecrement"},
+    {&NSAccessibilityDeleteAction, "accessibilityPerformDelete"},
+    {&NSAccessibilityIncrementAction, "accessibilityPerformIncrement"},
+    {&NSAccessibilityPickAction, "accessibilityPerformPick"},
+    {&NSAccessibilityPressAction, "accessibilityPerformPress"},
+    {&NSAccessibilityRaiseAction, "accessibilityPerformRaise"},
+    {&NSAccessibilityShowAlternateUIAction, "accessibilityPerformShowAlternateUI"},
+    {&NSAccessibilityShowDefaultUIAction, "accessibilityPerformShowDefaultUI"},
+    {&NSAccessibilityShowMenuAction, "accessibilityPerformShowMenu"},
+    {NULL, NULL},
+};
+
+static const ModernName modernAttributes[] = {
+    {&NSAccessibilityRoleAttribute, "accessibilityRole"},
+    {&NSAccessibilityRoleDescriptionAttribute, "accessibilityRoleDescription"},
+    {&NSAccessibilitySubroleAttribute, "accessibilitySubrole"},
+    {&NSAccessibilityParentAttribute, "accessibilityParent"},
+    {&NSAccessibilityChildrenAttribute, "accessibilityChildren"},
+    {&NSAccessibilityWindowAttribute, "accessibilityWindow"},
+    {&NSAccessibilityTopLevelUIElementAttribute, "accessibilityTopLevelUIElement"},
+    {&NSAccessibilityEnabledAttribute, "isAccessibilityEnabled"},
+    {&NSAccessibilityFocusedAttribute, "isAccessibilityFocused"},
+    {&NSAccessibilityDescriptionAttribute, "accessibilityLabel"},
+    {&NSAccessibilityTitleAttribute, "accessibilityTitle"},
+    {&NSAccessibilityValueAttribute, "accessibilityValue"},
+    {&NSAccessibilityHelpAttribute, "accessibilityHelp"},
+    {&NSAccessibilityIdentifierAttribute, "accessibilityIdentifier"},
+    {NULL, NULL},
+};
+
 static SEL modernActionSelectorForName(NSAccessibilityActionName action) {
-    struct {
-        NSString *const *name;
-        SEL selector;
-    } const actions[] = {
-        {&NSAccessibilityCancelAction, @selector(accessibilityPerformCancel)},
-        {&NSAccessibilityConfirmAction, @selector(accessibilityPerformConfirm)},
-        {&NSAccessibilityDecrementAction, @selector(accessibilityPerformDecrement)},
-        {&NSAccessibilityDeleteAction, @selector(accessibilityPerformDelete)},
-        {&NSAccessibilityIncrementAction, @selector(accessibilityPerformIncrement)},
-        {&NSAccessibilityPickAction, @selector(accessibilityPerformPick)},
-        {&NSAccessibilityPressAction, @selector(accessibilityPerformPress)},
-        {&NSAccessibilityRaiseAction, @selector(accessibilityPerformRaise)},
-        {&NSAccessibilityShowAlternateUIAction, @selector(accessibilityPerformShowAlternateUI)},
-        {&NSAccessibilityShowDefaultUIAction, @selector(accessibilityPerformShowDefaultUI)},
-        {&NSAccessibilityShowMenuAction, @selector(accessibilityPerformShowMenu)},
-    };
-    for (size_t i = 0; i < sizeof(actions) / sizeof(actions[0]); i++) {
-        if ([action isEqualToString: *actions[i].name])
-            return actions[i].selector;
+    for (const ModernName *modern = modernActions; modern->name != NULL; modern++) {
+        if ([action isEqualToString: *modern->name])
+            return sel_registerName(modern->selector);
     }
     return NULL;
+}
+
+// The names an element gives itself and those of the methods it has, without the ones it does not allow
+static NSArray *namesOf(id element, NSArray *own, const ModernName *modern) {
+    NSMutableArray *names = [NSMutableArray arrayWithArray: own ? own : [NSArray array]];
+
+    for (; modern->name != NULL; modern++) {
+        SEL selector = sel_registerName(modern->selector);
+        if (!accessibilitySelectorAllowed(element, selector))
+            [names removeObject: *modern->name];
+        else if ([element respondsToSelector: selector] && ![names containsObject: *modern->name])
+            [names addObject: *modern->name];
+    }
+    return names;
+}
+
+// Private. What these three answer was measured on macOS 26.7.3 with elements that have the old methods, the new ones,
+// both or none. Not done here: macOS also lists the custom actions of an element.
+// AppKit's own classes answer with the shorter or different lists of their accessibilityActionNames and
+// accessibilityAttributeNames, such as no press action for a button cell.
+// Test: tests/appkit-accessibility-entry-point-names.m
+NSArray *NSAccessibilityEntryPointActionNames(id element) {
+    NSArray *own = [element respondsToSelector: @selector(accessibilityActionNames)] ? [element accessibilityActionNames] : nil;
+    NSArray *names = namesOf(element, own, modernActions);
+    return own == nil && [names count] == 0 ? nil : names;
+}
+
+NSArray *NSAccessibilityEntryPointAttributeNames(id element) {
+    if (element == nil)
+        return nil;
+    return namesOf(element, [element respondsToSelector: @selector(accessibilityAttributeNames)] ? [element accessibilityAttributeNames] : nil,
+                   modernAttributes);
+}
+
+BOOL NSAccessibilityEntryPointIsAccessibilityElement(id element) {
+    if ([element respondsToSelector: @selector(isAccessibilityElement)] &&
+        accessibilitySelectorAllowed(element, @selector(isAccessibilityElement)))
+        return [element isAccessibilityElement];
+    return [element respondsToSelector: @selector(accessibilityIsIgnored)] && ![element accessibilityIsIgnored];
 }
 
 // Test: tests/appkit-accessibility-entry-points.m

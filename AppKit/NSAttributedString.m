@@ -1034,11 +1034,6 @@ static BOOL paragraphContainsTextList(NSArray *lists, NSTextList *list) {
     [drawer drawAttributedString: self atPoint: point inSize: NSZeroSize];
 }
 
-- (void) drawInRect: (NSRect) rect {
-    NSStringDrawer *drawer = [NSStringDrawer sharedStringDrawer];
-    [drawer drawAttributedString: self inRect: rect];
-}
-
 - (NSSize) size {
     NSStringDrawer *drawer = [NSStringDrawer sharedStringDrawer];
     NSSize size = [drawer sizeOfAttributedString: self inSize: NSZeroSize];

@@ -1704,13 +1704,7 @@ static uint32_t texImage2DIOSurface(CGLContextObj context,
 }
 #endif /* __ppc__ */
 
-// Where the selected part of the contents goes in rect (the layer's bounds,
-// relative to their corner, in the layer's own orientation: y = 0 is the
-// bounds origin, which is the bottom on screen unless the layer is flipped).
-// size is the part's size in points. The gravity names refer to the layer's
-// coordinates, so "top" is the maxY edge, which a flipped layer shows at the
-// bottom of the screen.
-static CGRect contentsRectForGravity(NSString *gravity, CGRect rect, CGSize size) {
+CGRect CALayerContentsRectForGravity(NSString *gravity, CGRect rect, CGSize size) {
     if (gravity == nil || [gravity isEqualToString: kCAGravityResize] ||
         size.width <= 0 || size.height <= 0)
         return rect;
@@ -1863,7 +1857,7 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect rect, CGSize size
     CGFloat scale = layer.contentsScale > 0 ? layer.contentsScale : 1;
     CGSize partSize = CGSizeMake(fabs(part.size.width) * pixelsWide / scale,
                                  fabs(part.size.height) * pixelsHigh / scale);
-    rect = contentsRectForGravity(layer.contentsGravity, rect, partSize);
+    rect = CALayerContentsRectForGravity(layer.contentsGravity, rect, partSize);
 
     // contentsCenter, in the unit coordinates of the part, splits the contents
     // into nine parts. The corners keep their size (in points, so pixels divided

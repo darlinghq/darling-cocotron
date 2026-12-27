@@ -128,6 +128,8 @@ COREGRAPHICS_EXPORT bool CGColorSpaceIsHLGBased(CGColorSpaceRef space);
 COREGRAPHICS_EXPORT bool CGColorSpaceIsPQBased(CGColorSpaceRef space);
 COREGRAPHICS_EXPORT bool CGColorSpaceIsHDR(CGColorSpaceRef space);
 COREGRAPHICS_EXPORT bool CGColorSpaceSupportsOutput(CGColorSpaceRef space);
+// Not public
+COREGRAPHICS_EXPORT bool CGColorSpaceIsICCCompatible(CGColorSpaceRef space);
 
 CF_IMPLICIT_BRIDGING_DISABLED
 

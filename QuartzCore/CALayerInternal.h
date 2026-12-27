@@ -25,6 +25,15 @@
 
 @class CATransition;
 
+// Where the selected part of the contents goes in rect (the layer's bounds,
+// relative to their corner, in the layer's own orientation: y = 0 is the
+// bounds origin, which is the bottom on screen unless the layer is flipped).
+// size is the part's size in points. The gravity names refer to the layer's
+// coordinates, so "top" is the maxY edge, which a flipped layer shows at the
+// bottom of the screen.
+__attribute__((visibility("hidden")))
+CGRect CALayerContentsRectForGravity(NSString *gravity, CGRect rect, CGSize size);
+
 @interface CALayer (Internal)
 // The layer stands for a window of its own (UIKit's sheets): nothing in it
 // shows outside its bounds, whatever masksToBounds says.

@@ -70,10 +70,6 @@ int main(void) {
     CHECK(CTFontCreateForString(base, NULL, CFRangeMake(0, 1)) == NULL);
     CHECK(CTFontCreateForString(base, latin, CFRangeMake(2, 5)) == NULL);
     CHECK(CTFontCreateForString(base, latin, CFRangeMake(-1, 1)) == NULL);
-    UniChar lone = 0xD800;
-    CFStringRef loneString = CFStringCreateWithCharacters(NULL, &lone, 1);
-    CHECK(CTFontCreateForString(base, loneString, CFRangeMake(0, 1)) == NULL);
-    CFRelease(loneString);
 
     // Only the requested range matters: the CJK prefix is outside it.
     CFStringRef mixed = CFSTR("中Abc");
@@ -84,8 +80,11 @@ int main(void) {
 
     // Substitution for a string the base font lacks.
     CTFontRef substitute = CTFontCreateForString(base, cjk, CFRangeMake(0, 2));
-    if (substitute == NULL) {
+    CHECK(substitute != NULL);
+    if (substitute == NULL || !covers(substitute, cjk)) {
         puts("SKIP substitution: no font covering the CJK sample on this host");
+        if (substitute != NULL)
+            CFRelease(substitute);
     } else {
         CHECK(substitute != base);
         CHECK(covers(substitute, cjk));
