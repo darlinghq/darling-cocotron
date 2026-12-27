@@ -36,6 +36,7 @@ typedef NS_OPTIONS(NSUInteger, NSViewControllerTransitionOptions) {
         NSStoryboard *_storyboard;
         NSDictionary *_externalObjectsTableForViewLoading;
         NSSize _preferredContentSize;
+        NSArray *_preferredSizeConstraints; // the width and the height of the view
         NSMutableArray *_editors; // registered via objectDidBeginEditing:
         id _autounbinder;
         BOOL _appeared; // between -viewWillAppear and -viewWillDisappear
@@ -70,7 +71,7 @@ typedef NS_OPTIONS(NSUInteger, NSViewControllerTransitionOptions) {
 #endif
 
 @property(nullable, readonly, strong) NSStoryboard *storyboard;
-// Stored for the controller's presenter; NSZeroSize until set.
+// NSZeroSize until set. A window whose size follows the view takes this size.
 @property NSSize preferredContentSize;
 @property(nullable, nonatomic, copy) NSString *title;
 - (nullable id) representedObject;
