@@ -12,11 +12,14 @@ static int failures;
 
 static NSMutableString *events;
 
-@interface Child : NSViewController
+@interface Child : NSViewController {
+    NSString *_tag;
+}
 @property (copy) NSString *tag;
 @end
 
 @implementation Child
+@synthesize tag = _tag;
 - (void) loadView {
     self.view = [[[NSView alloc] initWithFrame: NSMakeRect(5, 6, 50, 40)] autorelease];
 }
