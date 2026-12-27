@@ -93,7 +93,9 @@ static void checkTree(CGLContextObj context, BOOL rootFlipped, BOOL layerFlipped
         glClearColor(0, 0, 1, 1);
         glClear(GL_COLOR_BUFFER_BIT);
         [renderer beginFrameAtTime: CACurrentMediaTime() timeStamp: NULL];
-        [renderer addUpdateRect: renderer.bounds];
+        // macOS draws only what is marked; Darling draws everything and does not have the method
+        if ([renderer respondsToSelector: @selector(addUpdateRect:)])
+            [renderer addUpdateRect: renderer.bounds];
         [renderer render];
         [renderer endFrame];
         glFinish();
