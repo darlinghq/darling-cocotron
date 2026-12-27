@@ -26,10 +26,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTextAttachment.h>
 #import <CoreText/CoreText.h>
 
-// Whether a composed character sequence needs another font. A variation selector the font has no glyph for (U+FE0E, U+FE0F)
-// does: it can ask for the emoji font.
+// Whether the font lacks a glyph for a composed character sequence. With selectors, one for a variation selector counts
+// (U+FE0E, U+FE0F), which can ask for another font.
 #define LONGEST_SEQUENCE 64
-static BOOL fontLacksGlyphForSequence(NSFont *font, NSString *sequence) {
+static BOOL fontLacksGlyphForSequence(NSFont *font, NSString *sequence, BOOL selectors) {
     NSUInteger length = [sequence length];
     unichar chars[LONGEST_SEQUENCE];
     CGGlyph glyphs[LONGEST_SEQUENCE];
@@ -42,10 +42,14 @@ static BOOL fontLacksGlyphForSequence(NSFont *font, NSString *sequence) {
         BOOL lowSurrogate = i > 0 && CFStringIsSurrogateLowCharacter(chars[i]) &&
                 CFStringIsSurrogateHighCharacter(chars[i - 1]);
         BOOL selector = chars[i] == 0xFE0E || chars[i] == 0xFE0F;
-        if (glyphs[i] == 0 && !lowSurrogate && (selector || !KTIsDefaultIgnorableCharacter(chars[i])))
+        if (glyphs[i] == 0 && !lowSurrogate && (selector ? selectors : !KTIsDefaultIgnorableCharacter(chars[i])))
             return YES;
     }
     return NO;
+}
+
+static BOOL isColorFont(NSFont *font) {
+    return font != nil && (CTFontGetSymbolicTraits((CTFontRef) font) & kCTFontColorGlyphsTrait) != 0;
 }
 
 @implementation NSMutableAttributedString (NSMutableAttributedString_AppKit)
@@ -96,7 +100,7 @@ static BOOL fontLacksGlyphForSequence(NSFont *font, NSString *sequence) {
         }
         if (font) {
             NSCharacterSet *fontCharSet = nil;
-            NSRange testRange = NSIntersectionRange(range, effectiveRange);
+            NSRange testRange = NSIntersectionRange(NSMakeRange(location, limit - location), effectiveRange);
             unichar *chars = malloc(sizeof(unichar) * testRange.length);
             if (chars) {
                 [string getCharacters: chars range: testRange];
@@ -112,10 +116,22 @@ static BOOL fontLacksGlyphForSequence(NSFont *font, NSString *sequence) {
                         sequence = [string rangeOfComposedCharacterSequenceAtIndex: position];
                         sequenceEnd = NSMaxRange(sequence);
                     }
-                    if (sequence.location == position && sequence.length > 1) {
+                    // An emoji may take a color font even where the font has a glyph for it: CoreText decides.
+                    BOOL emoji = (charToTest >= 0xD83C && charToTest <= 0xD83E) || (charToTest >= 0x2300 && charToTest < 0x2C00);
+                    if (sequence.location == position && (sequence.length > 1 || emoji)) {
                         NSString *text = [string substringWithRange: sequence];
-                        NSFont *substitute = fontLacksGlyphForSequence(font, text)
-                                ? [self _substituteFontForText: text userFont: font] : nil;
+                        emoji = emoji || [text rangeOfString: @"\uFE0F" options: NSLiteralSearch].length > 0;
+                        BOOL lacks = fontLacksGlyphForSequence(font, text, YES);
+                        NSFont *substitute = emoji || lacks ? [self _substituteFontForText: text userFont: font] : nil;
+                        BOOL color = isColorFont(substitute) && !isColorFont(font);
+                        // Without a font for all of it, each character is looked at on its own below.
+                        // A font that lacks only the selector can be its own substitute: the font object stays as it is.
+                        if (substitute != nil && !color &&
+                            (!lacks || [[substitute fontName] isEqualToString: [font fontName]] ||
+                             fontLacksGlyphForSequence(substitute, text, NO)))
+                            // The rest of a sequence that starts in a font for all of it takes that font.
+                            substitute = NSMaxRange(sequence) > NSMaxRange(effectiveRange) && !fontLacksGlyphForSequence(font, text, NO)
+                                    ? font : nil;
                         if (substitute != nil) {
                             if (![substitute isEqual: font] || NSMaxRange(sequence) > NSMaxRange(effectiveRange))
                                 [self addAttribute: NSFontAttributeName value: substitute range: sequence];
@@ -128,20 +144,6 @@ static BOOL fontLacksGlyphForSequence(NSFont *font, NSString *sequence) {
                     if (charToTest >= 0xD800 && charToTest <= 0xDBFF && i + 1 < testRange.length &&
                         chars[i + 1] >= 0xDC00 && chars[i + 1] <= 0xDFFF)
                         units = 2;
-                    // An emoji may take a color font even where the font has a glyph for it: CoreText decides.
-                    BOOL selector = i + units < testRange.length && chars[i + units] == 0xFE0F;
-                    if (selector || (units == 2 && charToTest >= 0xD83C && charToTest <= 0xD83E) ||
-                        (charToTest >= 0x2300 && charToTest < 0x2C00)) {
-                        NSRange cluster = NSMakeRange(testRange.location + i, units + (selector ? 1 : 0));
-                        NSFont *color = [self _substituteFontForText: [string substringWithRange: cluster]
-                                                            userFont: font];
-                        if (([[color fontDescriptor] symbolicTraits] & kCTFontColorGlyphsTrait) != 0 &&
-                            ([[font fontDescriptor] symbolicTraits] & kCTFontColorGlyphsTrait) == 0) {
-                            [self addAttribute: NSFontAttributeName value: color range: cluster];
-                            i += cluster.length - 1;
-                            continue;
-                        }
-                    }
                     // No need to process blanks
                     if ([blankChars characterIsMember: charToTest] == NO &&
                         [controlChars characterIsMember: charToTest] == NO &&

@@ -487,9 +487,10 @@ static unsigned char *scanClusterRunFlags(CFStringRef string,
         // A missing glyph for an ignorable character asks for no fallback font. The text and emoji variation selectors
         // do: they can change which font the whole sequence needs (as for U+FE0F on macOS 26.7.3, but not U+FE00).
         bool selector = c == 0xFE0E || c == 0xFE0F;
-        // An emoji may take another font than one that has a glyph for it.
+        // An emoji may take another font than one that has a glyph for it, and so may what U+FE0F makes one, such as U+00A9.
         if ((glyphs[index] == 0 && (selector || !KTIsDefaultIgnorableCharacter(c))) ||
-            (c >= 0x2300 && c < 0xD800 && KTHasEmojiPresentation(characters, range.length, index))) {
+            (c >= 0x2300 && c < 0xD800 && KTHasEmojiPresentation(characters, range.length, index)) ||
+            (c == 0xFE0F && index > 0 && KTHasEmojiPresentation(characters, range.length, index - 1))) {
             if (allocClusterFlags(&flags, count, stackFlags, stackCap) == NULL)
                 return NULL;
             CFRange cluster = CFStringGetRangeOfComposedCharactersAtIndex(

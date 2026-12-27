@@ -1454,7 +1454,9 @@ O2FontRef O2FontCreateWithCodePointCoverage(const uint32_t *codePoints,
         BOOL covers = FT_Select_Charmap(face, FT_ENCODING_UNICODE) == 0;
         for (size_t index = 0; covers && index < count; ++index)
             covers = FT_Get_Char_Index(face, codePoints[index]) != 0;
-        if (covers && color && !emoji)
+        if (covers && emoji)
+            covers = face->num_fixed_sizes > 0; // layered outlines and SVG are not drawn
+        else if (covers && color)
             covers = O2FontFaceHasOutlines(face, codePoints, count);
         if (covers) {
             sourceFaceIndex = faceIndex;

@@ -1,7 +1,7 @@
 // CFLAGS: -framework Foundation -framework CoreGraphics -framework CoreText
 // Text in an ordinary font takes emoji from the emoji font of the system: characters that are emoji by default, those that
 // U+FE0F follows, and sequences (flags, keycaps, joined emoji, skin tones), each of which is one glyph. Symbols that are
-// text by default stay text. The expected values are those of macOS 26. In Darling it needs an installed emoji font with
+// text by default stay text. Which font is taken is also in coretext-emoji-fallback. The expected values are those of macOS 26. In Darling it needs an installed emoji font with
 // colour bitmaps, such as Noto Color Emoji, and an outline font with U+2714.
 #import <CoreText/CoreText.h>
 #import <Foundation/Foundation.h>
@@ -72,6 +72,9 @@ int main(void) {
         checkText(base, "family", @"\U0001F468\u200D\U0001F469\u200D\U0001F467", YES);
         checkText(base, "skin tone", @"\U0001F44D\U0001F3FD", YES);
         checkText(base, "heart on fire", @"\u2764\uFE0F\u200D\U0001F525", YES);
+
+        // Text style: no emoji where another font has the character.
+        checkText(base, "check mark as text", @"\u2714\uFE0E", NO);
 
         // The same when the text is in the emoji font already.
         CTFontRef emoji = CTFontCreateForString(base, CFSTR("\U0001F600"), CFRangeMake(0, 2));
