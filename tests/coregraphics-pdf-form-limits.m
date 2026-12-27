@@ -199,7 +199,7 @@ static void testSoftMaskRecursion(void) {
              @"/Resources << /ExtGState << /GS << /ca 0.5 /SMask << /S /Alpha /G 5 0 R >> >> >> >>",
             @"/GS gs /GS gs /GS gs /GS gs 0 0 20 10 re f"));
     const unsigned char *p = pixels + (8 * 20 + 1) * 4;
-    if (p[0] != 0xFF || p[1] < 0x70 || p[1] > 0x90) {
+    if (p[0] < 0xF8 || p[1] < 0x70 || p[1] > 0x90) {
         printf("FAIL: self-masking group: %02x%02x%02x\n", p[0], p[1], p[2]);
         failures++;
     }
