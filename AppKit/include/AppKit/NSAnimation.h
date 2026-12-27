@@ -127,6 +127,7 @@ APPKIT_EXPORT NSString *NSAnimationTriggerOrderOut;
 @end
 
 @protocol NSAnimationDelegate <NSObject>
+@optional
 - (BOOL) animationShouldStart: (NSAnimation *) animation;
 - (float) animation: (NSAnimation *) animation
         valueForProgress: (NSAnimationProgress) progress;
