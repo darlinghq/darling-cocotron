@@ -70,6 +70,10 @@ APPKIT_EXPORT NSString *const NSOutlineViewShowHideButtonKey;
         CGFloat _indentationPerLevel;
         BOOL _indentationMarkerFollowsCell;
         BOOL _autoresizesOutlineColumn;
+        NSInteger _outlineColumnLevels;     // the levels below the first that the outline column's width has room for
+        NSInteger _deepestLevel;            // of the loaded rows
+        NSInteger _leastOutlineColumnLevels; // _outlineColumnLevels at the last reload
+        BOOL _itemsExpandedOrCollapsed;     // the next noteNumberOfRowsChanged resizes the outline column
         BOOL _autosaveExpandedItems;
         CGFloat _editingCellPadding;
         id _dropItem;                       // the drop being validated, as setDropItem:dropChildIndex: may change it
