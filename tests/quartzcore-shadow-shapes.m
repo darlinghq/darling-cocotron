@@ -51,7 +51,6 @@ static void draw(Scene scene, unsigned char *pixels) {
     glClearColor(0, 0, 0, 0);
     glClear(GL_COLOR_BUFFER_BIT);
     [scene.renderer beginFrameAtTime: CACurrentMediaTime() timeStamp: NULL];
-    [scene.renderer addUpdateRect: [scene.renderer bounds]];
     [scene.renderer render];
     [scene.renderer endFrame];
     glReadPixels(0, 0, SIZE, SIZE, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
