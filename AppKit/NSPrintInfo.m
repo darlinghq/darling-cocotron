@@ -93,6 +93,96 @@ NSString *const NSPrintSavePath = @"NSPrintSavePath";
 @end
 
 static const char pmObjectsKey;
+static const char printSettingsKey;
+
+// The settings that the print info has as attributes, by their names in Core Printing (observed on macOS 26.7.3)
+static NSString *const copiesSetting = @"com_apple_print_PrintSettings_PMCopies";
+static NSString *const collateSetting = @"com_apple_print_PrintSettings_PMCopyCollate";
+static NSString *const firstPageSetting = @"com_apple_print_PrintSettings_PMFirstPage";
+static NSString *const lastPageSetting = @"com_apple_print_PrintSettings_PMLastPage";
+static NSString *const pageRangeSetting = @"com_apple_print_PrintSettings_PMPageRange";
+
+// The dictionary -printSettings returns: the settings that are attributes are read from and written to them, so
+// that the two never differ, and any other key is kept here
+@interface _NSPrintSettingsDictionary : NSMutableDictionary {
+@public
+    NSMutableDictionary *_attributes;
+    NSMutableDictionary *_others;
+}
+@end
+
+@implementation _NSPrintSettingsDictionary
+
+- (instancetype) initWithAttributes: (NSMutableDictionary *) attributes others: (NSDictionary *) others {
+    _attributes = [attributes retain];
+    _others = [[NSMutableDictionary alloc] initWithDictionary: others];
+    return self;
+}
+
+- (void) dealloc {
+    [_attributes release];
+    [_others release];
+    [super dealloc];
+}
+
+static NSString *attributeOfSetting(id key) {
+    if ([key isEqual: copiesSetting])
+        return NSPrintCopies;
+    if ([key isEqual: collateSetting])
+        return NSPrintMustCollate;
+    if ([key isEqual: firstPageSetting])
+        return NSPrintFirstPage;
+    if ([key isEqual: lastPageSetting])
+        return NSPrintLastPage;
+    return nil;
+}
+
+- (id) objectForKey: (id) key {
+    NSString *attribute = attributeOfSetting(key);
+
+    if (attribute != nil) {
+        // one copy, collated, unless the attributes say otherwise
+        return [_attributes objectForKey: attribute] ?: [NSNumber numberWithInt: 1];
+    }
+    if ([key isEqual: pageRangeSetting])
+        return [NSArray arrayWithObjects: [self objectForKey: firstPageSetting],
+                                          [self objectForKey: lastPageSetting], nil];
+    return [_others objectForKey: key];
+}
+
+- (NSArray *) _keys {
+    return [[NSArray arrayWithObjects: copiesSetting, collateSetting, firstPageSetting, lastPageSetting,
+                                       pageRangeSetting, nil] arrayByAddingObjectsFromArray: [_others allKeys]];
+}
+
+- (NSUInteger) count {
+    return [[self _keys] count];
+}
+
+- (NSEnumerator *) keyEnumerator {
+    return [[self _keys] objectEnumerator];
+}
+
+- (void) setObject: (id) object forKey: (id<NSCopying>) key {
+    NSString *attribute = attributeOfSetting(key);
+
+    if (attribute != nil)
+        [_attributes setObject: object forKey: attribute];
+    else if ([(id) key isEqual: pageRangeSetting]) {
+        if ([object count] == 2) {
+            [self setObject: [object objectAtIndex: 0] forKey: firstPageSetting];
+            [self setObject: [object objectAtIndex: 1] forKey: lastPageSetting];
+        }
+    } else
+        [_others setObject: object forKey: key];
+}
+
+// The settings that are attributes are always there
+- (void) removeObjectForKey: (id) key {
+    [_others removeObjectForKey: key];
+}
+
+@end
 
 @implementation NSPrintInfo
 
@@ -155,11 +245,35 @@ static const char pmObjectsKey;
 
     copy->_attributes = [_attributes mutableCopy];
 
+    _NSPrintSettingsDictionary *settings = objc_getAssociatedObject(self, &printSettingsKey);
+    if (settings != nil)
+        [copy _makePrintSettingsWithOthers: settings->_others];
+
     return copy;
 }
 
 - (NSMutableDictionary *) dictionary {
     return _attributes;
+}
+
+- (NSMutableDictionary *) _makePrintSettingsWithOthers: (NSDictionary *) others {
+    NSMutableDictionary *settings = [[[_NSPrintSettingsDictionary alloc] initWithAttributes: _attributes
+                                                                                    others: others] autorelease];
+
+    objc_setAssociatedObject(self, &printSettingsKey, settings, OBJC_ASSOCIATION_RETAIN);
+    return settings;
+}
+
+- (NSMutableDictionary *) printSettings {
+    NSMutableDictionary *settings = objc_getAssociatedObject(self, &printSettingsKey);
+
+    if (settings == nil) {
+        NSDictionary *others = [NSDictionary dictionaryWithObjectsAndKeys:
+                @"application/pdf", @"com_apple_print_DocumentTicket_PMSpoolFormat",
+                @"com.apple.print.PrintSettingsTicket", @"com_apple_print_ticket_type", nil];
+        settings = [self _makePrintSettingsWithOthers: others];
+    }
+    return settings;
 }
 
 - (NSPrinter *) printer {
