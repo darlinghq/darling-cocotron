@@ -1012,12 +1012,23 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                     format: @"-[NSMatrix setSelectionFrom:to:anchor:highlight:] %ld to %ld, anchor %ld, of %ld cells", (long) from,
                             (long) to, (long) anchor, (long) count];
 
-    NSCell *end = [_cells objectAtIndex: to];
     if ([self mode] == NSRadioModeMatrix) {
-        [self selectCell: end];
+        [self selectCell: [_cells objectAtIndex: to]];
         return;
     }
 
+    [self _dragFrom: from to: to anchor: anchor byRect: byRect highlight: highlight onlyEnabled: NO];
+}
+
+// The step itself. A drag of the mouse leaves disabled cells alone and does not end on them.
+- (void) _dragFrom: (NSInteger) from
+                to: (NSInteger) to
+            anchor: (NSInteger) anchor
+            byRect: (BOOL) byRect
+         highlight: (BOOL) highlight
+       onlyEnabled: (BOOL) onlyEnabled
+{
+    NSInteger count = [_cells count];
     NSRect selected = byRect ? [self _cellsBetween: anchor and: to] : NSZeroRect;
     NSRect around = byRect ? NSUnionRect(selected, [self _cellsBetween: anchor and: from]) : NSZeroRect;
     for (NSInteger i = 0; i < count; i++) {
@@ -1033,16 +1044,18 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             inside = now && (!before || from == anchor);
             left = before && !now;
         }
-        if (inside || left) {
-            NSCell *cell = [_cells objectAtIndex: i];
+        NSCell *cell = [_cells objectAtIndex: i];
+        if ((inside || left) && (!onlyEnabled || [cell isEnabled])) {
             BOOL on = inside ? highlight : !highlight;
 
             [cell setState: on ? NSOnState : NSOffState];
             [cell setHighlighted: on];
+            [self setNeedsDisplayInRect: [self cellFrameAtRow: i / _numberOfColumns column: i % _numberOfColumns]];
         }
     }
-    [self _setSelectedIndexFromCell: end];
-    [self setNeedsDisplay: YES];
+    NSCell *end = [_cells objectAtIndex: to];
+    if (!onlyEnabled || [end isEnabled])
+        [self _setSelectedIndexFromCell: end];
 }
 
 - (void) _deselectAllCellsInLockFocus {
@@ -1591,81 +1604,80 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return result;
 }
 
-- (BOOL) _mouseDownList: (NSEvent *) event {
-    BOOL result = YES;
-    NSEvent *lastMouse = event;
-    NSInteger firstRow = -1, firstColumn = -1;
-    NSInteger previousRow = -1, previousColumn = -1;
-    BOOL firstHighlight = YES;
+// QUIRK: a click with the Shift key moves the nearer end of the area with the selected cells to the cell, by row and by column, and the
+// other end is where the drag starts. In the middle, the end after it moves.
+//
+// Evidence: black-box observation on macOS 26.7.3 (tier 2).
+// Test: tests/appkit-matrix-selection.m
+- (NSInteger) _anchorOfShiftClickAt: (NSInteger) clicked {
+    NSInteger count = [_cells count], first = -1, last = -1;
+    NSInteger top = NSIntegerMax, bottom = 0, left = NSIntegerMax, right = 0;
 
-    if ([event modifierFlags] & NSShiftKeyMask) {
-        firstRow = previousRow = [self selectedRow];
-        firstColumn = previousColumn = [self selectedColumn];
-        [self lockFocus];
-        [self _deselectAllCellsInLockFocus];
-        [self unlockFocus];
-    } else if (!([event modifierFlags] & NSControlKeyMask))
+    for (NSInteger i = 0; i < count; i++) {
+        if (![[_cells objectAtIndex: i] isHighlighted])
+            continue;
+        if (first < 0)
+            first = i;
+        last = i;
+        top = MIN(top, i / _numberOfColumns);
+        bottom = MAX(bottom, i / _numberOfColumns);
+        left = MIN(left, i % _numberOfColumns);
+        right = MAX(right, i % _numberOfColumns);
+    }
+    if (first < 0)
+        return 0;
+    if (![self isSelectionByRect])
+        return clicked < (first + last) / 2 ? last : first;
+
+    NSInteger row = clicked / _numberOfColumns < (top + bottom) / 2 ? bottom : top;
+    NSInteger column = clicked % _numberOfColumns < (left + right) / 2 ? right : left;
+    return row * _numberOfColumns + column;
+}
+
+// QUIRK: the Command key adds cells to the selection, or takes them out if the first one is selected. Then the selected cell stays the
+// same if it is still on; otherwise it is the first one that is. The Control key makes no difference.
+//
+// Evidence: black-box observation on macOS 26.7.3 (tier 2).
+// Test: tests/appkit-matrix-selection.m
+- (BOOL) _mouseDownList: (NSEvent *) event {
+    NSUInteger modifiers = [event modifierFlags];
+    NSEvent *lastMouse = event;
+    // Code of the program that runs during the drag can replace the cells.
+    NSCell *selected = [[[self selectedCell] retain] autorelease];
+    NSInteger anchor = -1, previous = -1;
+    BOOL highlight = YES;
+
+    if (!(modifiers & (NSCommandKeyMask | NSShiftKeyMask)))
         [self deselectAllCells];
 
     do {
         NSPoint point = [self convertPoint: [lastMouse locationInWindow]
                                   fromView: nil];
-        NSInteger row, column, minSelRow, maxSelRow, minSelColumn, maxSelColumn,
-                r, c;
+        NSInteger row, column;
 
         [[self superview] autoscroll: lastMouse];
 
-        if ([self getRow: &row column: &column forPoint: point]) {
-            NSCell *cell = [self cellAtRow: row column: column];
+        // Outside the cells, this can give rows and columns that do not exist. A drag there ends at the nearest ones.
+        if ([self getRow: &row column: &column forPoint: point] && _numberOfRows > 0 && _numberOfColumns > 0 &&
+            (anchor >= 0 || (row >= 0 && row < _numberOfRows && column >= 0 && column < _numberOfColumns))) {
+            row = MAX(0, MIN(row, _numberOfRows - 1));
+            column = MAX(0, MIN(column, _numberOfColumns - 1));
+            NSInteger index = row * _numberOfColumns + column;
 
-            if (firstRow == -1) {
-                previousRow = firstRow = row;
-                previousColumn = firstColumn = column;
-                if ([lastMouse modifierFlags] & NSControlKeyMask)
-                    firstHighlight = ![cell isHighlighted];
-                //  [self _selectCell:cell];
-            }
-
-            [self lockFocus];
-
-            minSelRow = MIN(firstRow, row);
-            maxSelRow = MAX(firstRow, row);
-            minSelColumn = MIN(firstColumn, column);
-            maxSelColumn = MAX(firstColumn, column);
-            for (r = MIN(minSelRow, previousRow);
-                 r <= MAX(maxSelRow, previousRow); r++) {
-                for (c = MIN(minSelColumn, previousColumn);
-                     c <= MAX(maxSelColumn, previousColumn); c++) {
-                    cell = [self cellAtRow: r column: c];
-
-                    if ([cell isEnabled]) {
-                        NSRect cellFrame = [self cellFrameAtRow: r column: c];
-                        BOOL inSelection =
-                                (r >= minSelRow && r <= maxSelRow &&
-                                 c >= minSelColumn && c <= maxSelColumn);
-                        BOOL highlight =
-                                inSelection ? firstHighlight : !firstHighlight;
-
-                        [cell setState: highlight ? NSOnState : NSOffState];
-                        [cell setHighlighted: highlight];
-                        if (inSelection)
-                            [self _setSelectedIndexFromCell: cell];
-
-                        //[self setNeedsDisplay:YES];
-                        [cell setControlView: self];
-                        [cell drawWithFrame: cellFrame inView: self];
-                    }
+            if (anchor < 0) {
+                anchor = index;
+                if (modifiers & NSCommandKeyMask) {
+                    highlight = ![[_cells objectAtIndex: index] isHighlighted];
+                } else if (modifiers & NSShiftKeyMask) {
+                    anchor = [self _anchorOfShiftClickAt: index];
+                    [self deselectAllCells];
                 }
+                previous = anchor;
             }
-            [self unlockFocus];
+            [self _dragFrom: previous to: index anchor: anchor byRect: [self isSelectionByRect] highlight: highlight onlyEnabled: YES];
+            [self displayIfNeeded];
             [[self window] flushWindow];
-
-            // As in -setSelectionFrom:to:anchor:highlight:, the end of the drag is the selected cell.
-            cell = [self cellAtRow: row column: column];
-            if ([cell isEnabled])
-                [self _setSelectedIndexFromCell: cell];
-            previousRow = row;
-            previousColumn = column;
+            previous = index;
         }
 
         event = [[self window] nextEventMatchingMask: NSLeftMouseUpMask |
@@ -1675,7 +1687,18 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             lastMouse = event;
     } while ([event type] != NSLeftMouseUp);
 
-    return result;
+    if (!highlight) {
+        if (![selected isHighlighted] || [_cells indexOfObjectIdenticalTo: selected] == NSNotFound) {
+            selected = nil;
+            for (NSCell *cell in _cells)
+                if ([cell isHighlighted]) {
+                    selected = cell;
+                    break;
+                }
+        }
+        [self _setSelectedIndexFromCell: selected];
+    }
+    return YES;
 }
 
 - (BOOL) _mouseDownTrack: (NSEvent *) event {
