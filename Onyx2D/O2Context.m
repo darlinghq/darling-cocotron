@@ -1682,13 +1682,15 @@ void O2ContextDrawPDFPage(O2ContextRef self, O2PDFPageRef page) {
     O2ContextSetTextDrawingMode(self, 0);
     O2ContextSetTextRise(self, 0);
 
-    [page drawInContext: self];
-
-    O2ContextSetTextLineMatrix(self, O2AffineTransformIdentity);
-    O2ContextSetTextMatrix(self, O2AffineTransformIdentity);
-    // Also pops what a page saved (q) and never restored (Q).
-    while ([self->_stateStack count] > depth)
-        O2ContextRestoreGState(self);
+    @try {
+        [page drawInContext: self];
+    } @finally {
+        O2ContextSetTextLineMatrix(self, O2AffineTransformIdentity);
+        O2ContextSetTextMatrix(self, O2AffineTransformIdentity);
+        // Also pops what a page saved (q) and never restored (Q).
+        while ([self->_stateStack count] > depth)
+            O2ContextRestoreGState(self);
+    }
 }
 
 void O2ContextFlush(O2ContextRef self) {
