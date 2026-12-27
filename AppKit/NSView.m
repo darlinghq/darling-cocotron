@@ -2621,6 +2621,12 @@ static int setWindowDepth;
     [self _synchronizeSublayerOrder];
 }
 
+// used when a nib's custom view hands its subviews to the view of the custom class
+- (void) _adoptArchivedSubviews: (NSArray *) views {
+    [_subviews addObjectsFromArray: views];
+    [views makeObjectsPerformSelector: @selector(_setSuperview:) withObject: self];
+}
+
 - (void) addSubview: (NSView *) view {
     if (view == nil) // yes, this is silently ignored
         return;

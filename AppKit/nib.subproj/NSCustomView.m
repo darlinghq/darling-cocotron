@@ -25,6 +25,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) _decodeAutoLayoutStateFromKeyedCoder: (NSKeyedUnarchiver *) coder;
 @end
 
+@interface NSView (NSArchivedSubviews)
+- (void) _adoptArchivedSubviews: (NSArray *) views;
+@end
+
 @implementation NSCustomView
 
 - (id) initWithCoder: (NSCoder *) coder {
@@ -72,15 +76,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             // For some unknown reason custom view subviews are presented in
             // reverse order in the nib - so we need to add them in reverse -
             // this matches Cocoa behaviour
-            NSEnumerator *reverseEnum = [subviews reverseObjectEnumerator];
-            NSView *subview = nil;
-            while ((subview = [reverseEnum nextObject])) {
-                [newView->_subviews addObject: subview];
-            }
-
-            [newView->_subviews
-                    makeObjectsPerformSelector: @selector(_setSuperview:)
-                                    withObject: newView];
+            [newView _adoptArchivedSubviews: [[subviews reverseObjectEnumerator] allObjects]];
             [_subviews removeAllObjects];
 
             // The view of the custom class takes the Auto Layout state of the archive too: the
@@ -159,10 +155,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         NS_EXTRA(NSView, newView)->_autoresizesSubviews = YES;
         NS_EXTRA(NSView, newView)->_draggedTypes = [NS_EXTRA(NSView, self)->_draggedTypes retain];
 
-        [newView->_subviews addObjectsFromArray: _subviews];
-        [newView->_subviews
-                makeObjectsPerformSelector: @selector(_setSuperview:)
-                                withObject: newView];
+        [newView _adoptArchivedSubviews: _subviews];
         [_subviews removeAllObjects];
 
         [self release];
