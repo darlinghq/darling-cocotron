@@ -3138,20 +3138,17 @@ bool CGDisplayUsesForceToGray(void) {
     return false;
 }
 
+// Darling keeps no screen recording permission of its own, so no process lacks it: both functions
+// answer yes and ask nothing. Where the host asks its user before a capture (a ScreenCast portal),
+// it does so at the first capture, and a refusal, like a host that cannot capture at all, shows as
+// a failed capture. An answer of no would send programs to a settings pane that can change neither.
+// Test: tests/cg-display-create-image-for-rect.c
 bool CGPreflightScreenCaptureAccess(void) {
-#if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
-    return darling_screen_capture_permitted() != 0;
-#else
-    return false;
-#endif
+    return true;
 }
 
 bool CGRequestScreenCaptureAccess(void) {
-#if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
-    return darling_screen_capture_request_access() == 0;
-#else
-    return false;
-#endif
+    return true;
 }
 
 id CGDirectDisplayCopyCurrentMetalDevice(CGDirectDisplayID displayID) {
