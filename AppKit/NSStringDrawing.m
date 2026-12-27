@@ -48,7 +48,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // unwrapped line whose baseline sits at the rect origin; with it the rect
 // origin is the top-left of the first line fragment and the text wraps to the
 // rect width. Lines start at the top of the rect in flipped and unflipped
-// contexts, and the text is clipped to a rect that has both a width and a height.
+// contexts. Text too large for a rect that has both a width and a height is
+// clipped to it.
 //
 // The line break mode of the paragraph style of the first character decides how a
 // line that is too wide ends: the word and character wrapping modes wrap it,
@@ -400,7 +401,10 @@ static void drawInRect(NSAttributedString *text, NSRect rect, NSStringDrawingOpt
             point.y = rect.size.height > 0 ? NSMaxY(rect) - used.height : rect.origin.y;
         CGContextRef port = NSCurrentGraphicsPort();
         CGContextSaveGState(port);
-        if (rect.size.width > 0 && rect.size.height > 0)
+        // Text that fits is not clipped, so that antialiasing and glyphs reaching out of
+        // their line are kept at the edges of a rect of just its size.
+        if (rect.size.width > 0 && rect.size.height > 0 &&
+            (used.width > rect.size.width || used.height > rect.size.height))
             CGContextClipToRect(port, NSRectToCGRect(rect));
         else if (rect.size.width > 0 && lineBreakModeOf(drawn) == NSLineBreakByClipping)
             CGContextClipToRect(port, CGRectMake(rect.origin.x, rect.origin.y - NSStringDrawerLargeDimension,
