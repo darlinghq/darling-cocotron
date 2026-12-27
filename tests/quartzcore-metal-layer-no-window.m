@@ -2,7 +2,8 @@
 // shows when the layer gets a window. macOS 26.7.3 passes this test.
 //
 // Needs a display (Xvfb is enough) and a Metal device (any Vulkan driver, e.g. lavapipe). Prints SKIP and exits 0 without a
-// device. Build against AppKit, Metal and QuartzCore.
+// device. Build against AppKit, Metal and QuartzCore. In Darling the pixels are read from the screen by a host program: set
+// PLANE_GRAB as for quartzcore-metal-layer-plane.m. Without it they are not checked there.
 #import <AppKit/AppKit.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
@@ -14,6 +15,7 @@
 enum { kSize = 64, kFrames = 12 };
 
 static int failures;
+static BOOL colorsSkipped;
 static id<MTLCommandQueue> queue;
 
 static void expect(BOOL condition, const char *what) {
@@ -111,6 +113,7 @@ static NSWindow *showInWindow(CAMetalLayer *layer, BOOL inSubview) {
                                                        defer: NO];
     window.releasedWhenClosed = NO;
     window.backgroundColor = [NSColor blueColor];
+    window.title = @"no-window-test";
     NSView *view = [window contentView];
     if (inSubview) {
         [view setWantsLayer: YES];
@@ -124,20 +127,49 @@ static NSWindow *showInWindow(CAMetalLayer *layer, BOOL inSubview) {
     return window;
 }
 
-static void expectColor(NSWindow *window, int red, int green, const char *what) {
+// The colour in the middle of the window
+static BOOL readColor(NSWindow *window, unsigned *red, unsigned *green, unsigned *blue) {
+    const char *grab = getenv("PLANE_GRAB");
+    if (grab != NULL) {
+        char line[1024];
+        BOOL found = NO;
+        snprintf(line, sizeof(line), "%s %s middle %d %d", grab, [[window title] UTF8String], kSize / 2, kSize / 2);
+        FILE *pipe = popen(line, "r");
+        while (pipe != NULL && fgets(line, sizeof(line), pipe) != NULL)
+            found |= sscanf(line, "pixel middle %2x%2x%2x", red, green, blue) == 3;
+        if (pipe != NULL)
+            pclose(pipe);
+        return found;
+    }
+
     // the SDK of macOS 15 and later does not declare it any more
     CGImageRef (*capture)(CGRect, uint32_t, uint32_t, uint32_t) = dlsym(RTLD_DEFAULT, "CGWindowListCreateImage");
     CGImageRef image = capture(CGRectNull, 1 << 3 /* this window */, (uint32_t) window.windowNumber, 1 /* no shadow */);
+    if (image == NULL)
+        return NO;
     uint8_t pixel[4] = {0};
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
     CGContextRef context = CGBitmapContextCreate(pixel, 1, 1, 8, 4, space, kCGImageAlphaPremultipliedLast);
-    if (image != NULL)
-        CGContextDrawImage(context, CGRectMake(-kSize / 2, -kSize / 2, kSize, kSize), image);
-    printf("INFO %s: %d,%d,%d\n", what, pixel[0], pixel[1], pixel[2]);
-    expect(abs(pixel[0] - red) < 30 && abs(pixel[1] - green) < 30 && pixel[2] < 30, what);
+    CGContextDrawImage(context, CGRectMake(-kSize / 2, -kSize / 2, kSize, kSize), image);
+    *red = pixel[0];
+    *green = pixel[1];
+    *blue = pixel[2];
     CGContextRelease(context);
     CGColorSpaceRelease(space);
     CGImageRelease(image);
+    return YES;
+}
+
+static void expectColor(NSWindow *window, int red, int green, const char *what) {
+    unsigned r = 0, g = 0, b = 0;
+    if (!readColor(window, &r, &g, &b)) {
+        printf("%s: %s: no pixels\n", getenv("PLANE_GRAB") ? "FAIL" : "SKIP", what);
+        failures += getenv("PLANE_GRAB") != NULL;
+        colorsSkipped = YES;
+        return;
+    }
+    printf("INFO %s: %u,%u,%u\n", what, r, g, b);
+    expect(abs((int) r - red) < 30 && abs((int) g - green) < 30 && b < 30, what);
 }
 
 int main(void) {
@@ -180,6 +212,6 @@ int main(void) {
             [window close];
         }
     }
-    puts(failures ? "FAILED" : "PASSED");
+    puts(failures ? "FAILED" : colorsSkipped ? "PASSED, but the colours were not checked" : "PASSED");
     return failures != 0;
 }
