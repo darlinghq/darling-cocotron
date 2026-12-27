@@ -64,6 +64,7 @@ set_property(SOURCE
 	CGSubWindow.m
 	CGS.m
 	CGSConnection.m
+	CGSSharedWindows.m
 	CGSWindow.m
 	CGSSurface.m
 	CGSRegion.m
@@ -142,6 +143,7 @@ set(CoreGraphics_sources
 	CGDisplayFade.m
 	CGS.m
 	CGSConnection.m
+	CGSSharedWindows.m
 	CGSWindow.m
 	CGSSurface.m
 	CGSKeyboardLayout.m
