@@ -867,7 +867,7 @@ static NSArray *systemFaces(void) {
                             [NSString stringWithFormat: @"System Font %@", style], @"fullName",
                             path, @"path",
                             [NSNumber numberWithUnsignedInt:
-                                    symbolicTraitsOfFace(fcSlant, weights[i], FC_WIDTH_NORMAL, NO)], @"symbolicTraits",
+                                    symbolicTraitsOfFace(fcSlant, weights[i], FC_WIDTH_NORMAL, NO, NO)], @"symbolicTraits",
                             [NSNumber numberWithDouble: normalizedWeightOfFace(weights[i])], @"weight",
                             [NSNumber numberWithDouble: normalizedWidthOfFace(FC_WIDTH_NORMAL)], @"width",
                             [NSNumber numberWithDouble: slant], @"slant",
