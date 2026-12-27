@@ -453,9 +453,6 @@ typedef NS_ENUM(NSInteger, NSTableRowActionEdge) {
 - (BOOL) tableView: (NSTableView *) tableView
         shouldTypeSelectForEvent: (NSEvent *) event
          withCurrentSearchString: (nullable NSString *) searchString;
-@end
-
-@interface NSObject (NSTableView_notifications)
 - (void) tableViewSelectionIsChanging: (NSNotification *) note;
 - (void) tableViewSelectionDidChange: (NSNotification *) note;
 - (void) tableViewColumnDidMove: (NSNotification *) note;
