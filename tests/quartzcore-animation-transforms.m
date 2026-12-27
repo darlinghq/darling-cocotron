@@ -10,7 +10,7 @@
 static int failures;
 static CALayer *layer;
 
-static void check(int line, const char *what, const CGFloat *got, const double *want, int count) {
+static void expect(int line, const char *what, const CGFloat *got, const double *want, int count) {
     BOOL same = YES;
 
     for (int i = 0; i < count; i++)
@@ -37,9 +37,9 @@ static CALayer *shown(NSArray *animations) {
 
 #define TRANSFORM(want, ...) do { CATransform3D got = [shown(@[__VA_ARGS__]) transform], wanted = (want); \
     double numbers[16]; for (int n = 0; n < 16; n++) numbers[n] = (&wanted.m11)[n]; \
-    check(__LINE__, #__VA_ARGS__, &got.m11, numbers, 16); } while (0)
+    expect(__LINE__, #__VA_ARGS__, &got.m11, numbers, 16); } while (0)
 #define POSITION(wantX, wantY, ...) do { CGPoint got = [shown(@[__VA_ARGS__]) position]; \
-    check(__LINE__, #__VA_ARGS__, &got.x, (double[]){wantX, wantY}, 2); } while (0)
+    expect(__LINE__, #__VA_ARGS__, &got.x, (double[]){wantX, wantY}, 2); } while (0)
 
 // Stopped `time` seconds after it began; it lasts one second.
 static id stopped(CAPropertyAnimation *animation, double time) {
@@ -126,7 +126,7 @@ static void parts(int line, CATransform3D transform, double sx, double sy, doubl
     // A half turn one way is one the other way
     for (int i = 3; i < 7; i++)
         got[i] = fabs(got[i] + M_PI) < 1e-6 ? M_PI : got[i];
-    check(line, "parts of a transform", got, (double[]){sx, sy, sz, rx, ry, rz, rz, (sx + sy + sz) / 3}, 8);
+    expect(line, "parts of a transform", got, (double[]){sx, sy, sz, rx, ry, rz, rz, (sx + sy + sz) / 3}, 8);
 }
 #define PARTS(...) parts(__LINE__, __VA_ARGS__)
 
@@ -142,7 +142,7 @@ static void set(int line, CATransform3D transform, NSString *part, CATransform3D
     CATransform3D got = layer.transform;
     for (int i = 0; i < 16; i++)
         numbers[i] = (&want.m11)[i];
-    check(line, [part UTF8String], &got.m11, numbers, 16);
+    expect(line, [part UTF8String], &got.m11, numbers, 16);
 }
 #define SET(...) set(__LINE__, __VA_ARGS__)
 
