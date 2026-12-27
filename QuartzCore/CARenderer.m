@@ -71,6 +71,36 @@ void CATexImage2DCGImage(CGImageRef image);
 static IMP defaultDrawLayerContentsIMP = NULL;
 static IMP defaultDrawLayerContentsFlippedIMP = NULL;
 
+// The texture a shadow is made in. It covers whole pixels of the layer's own coordinates, scaled to the
+// size they have on the drawable, so that a transform of the layer applies to the blurred shadow.
+typedef struct {
+    CGFloat scale[2];   // pixels per unit of the layer's coordinates
+    CGFloat sigma[2];   // of the blur, in texels
+    GLint origin[2];    // the corner, in pixels from the corner of the layer's bounds
+    GLint size[2];      // in pixels
+    GLint level;        // a texel is 1 << level pixels wide and high
+} CARendererShadowRaster;
+
+// A blurred silhouette that is kept while what it was made from stays the same.
+typedef struct {
+    GLuint texture;
+    unsigned int frame; // the last one that drew it
+    BOOL valid;
+    BOOL parentFlipped;
+    CALayerSilhouetteState state;
+    CGPathRef path;
+    CGPoint boundsOrigin;
+    CGFloat radius;
+    CGFloat scale[2]; // pixels per unit of the layer's coordinates on the drawable
+    CGRect silhouette;
+    CARendererShadowRaster raster;
+} CARendererKeptShadow;
+
+static void freeKeptShadow(const void *layer, const void *kept, void *context) {
+    CGPathRelease(((const CARendererKeptShadow *) kept)->path);
+    free((void *) kept);
+}
+
 @implementation CARenderer
 
 + (void) initialize {
@@ -109,6 +139,11 @@ NS_EXTRA_SYNTHESIZE_RETAIN(CARenderer, layer, _rootLayer, CALayer *, layer, setL
     CGImageRelease(NS_EXTRA(CARenderer, self)->_backdropImage);
     // The layer property is retain, so the renderer owns one reference.
     [NS_EXTRA(CARenderer, self)->_rootLayer release];
+    CFMutableDictionaryRef shadows = NS_EXTRA(CARenderer, self)->_shadows;
+    if (shadows != NULL) {
+        CFDictionaryApplyFunction(shadows, freeKeptShadow, NULL);
+        CFRelease(shadows);
+    }
     NS_EXTRA_FREE(CARenderer, self);
     [super dealloc];
 }
@@ -3455,16 +3490,6 @@ static BOOL pixelsPerAxisUnit(const GLdouble *m, const CARendererFrameState *fra
     return scale[0] > 0 && scale[1] > 0 && isfinite(scale[0]) && isfinite(scale[1]);
 }
 
-// The texture a shadow is made in. It covers whole pixels of the layer's own coordinates, scaled to the
-// size they have on the drawable, so that a transform of the layer applies to the blurred shadow.
-typedef struct {
-    CGFloat scale[2];   // pixels per unit of the layer's coordinates
-    CGFloat sigma[2];   // of the blur, in texels
-    GLint origin[2];    // the corner, in pixels from the corner of the layer's bounds
-    GLint size[2];      // in pixels
-    GLint level;        // a texel is 1 << level pixels wide and high
-} CARendererShadowRaster;
-
 // A strong blur is made from a halved silhouette: it leaves no detail that needs more than this.
 static const CGFloat kShadowMaximumSigma = 8;
 
@@ -3653,6 +3678,7 @@ static BOOL texImage2DShadowPath(CGPathRef path, CGPoint boundsOrigin, const CAR
     glBindFramebuffer(GL_READ_FRAMEBUFFER, readFramebuffer);
     glDeleteFramebuffers(1, &framebuffer);
     glDeleteTextures(1, &textures[1]);
+    glBindTexture(GL_TEXTURE_2D, 0);
     glPopClientAttrib();
     glPopAttrib();
     glMatrixMode(GL_PROJECTION);
@@ -3660,6 +3686,42 @@ static BOOL texImage2DShadowPath(CGPathRef path, CGPoint boundsOrigin, const CAR
     glMatrixMode(GL_MODELVIEW);
     frame->modelviewValid = NO;
     return made;
+}
+
+// Whether the kept texture is what -_makeShadow: would make now, except for its resolution.
+static BOOL shadowIsCurrent(const CARendererKeptShadow *kept, const CARendererShadow *shadow, CGRect bounds,
+                            BOOL parentFlipped, const CALayerSilhouetteState *state)
+{
+    if (kept == NULL || !kept->valid || kept->radius != shadow->radius || kept->path != shadow->path)
+        return NO;
+    if (shadow->path != NULL)
+        return CGPointEqualToPoint(kept->boundsOrigin, bounds.origin);
+    return kept->parentFlipped == parentFlipped && kept->state.change == state->change &&
+           kept->state.surfaces == state->surfaces;
+}
+
+static BOOL scaleIsNear(CGFloat a, CGFloat b) {
+    return fabs(a - b) <= 1e-6 * b;
+}
+
+// Drops the shadows that the frame did not draw.
+- (void) _dropUnusedShadows {
+    CFMutableDictionaryRef shadows = NS_EXTRA(CARenderer, self)->_shadows;
+    CFIndex count = shadows != NULL ? CFDictionaryGetCount(shadows) : 0;
+    if (count == NS_EXTRA(CARenderer, self)->_shadowsInFrame)
+        return;
+
+    NSMutableData *storage = [NSMutableData dataWithLength: 2 * count * sizeof(void *)];
+    const void **layers = [storage mutableBytes], **values = layers + count;
+    CFDictionaryGetKeysAndValues(shadows, layers, values);
+    for (CFIndex i = 0; i < count; i++) {
+        CARendererKeptShadow *kept = (CARendererKeptShadow *) values[i];
+        if (kept->frame == NS_EXTRA(CARenderer, self)->_frameNumber)
+            continue;
+        CFDictionaryRemoveValue(shadows, layers[i]);
+        glDeleteTextures(1, &kept->texture);
+        freeKeptShadow(NULL, kept, NULL);
+    }
 }
 
 // Draws the shadow of a layer; the layer itself is drawn over it.
@@ -3674,7 +3736,16 @@ static BOOL texImage2DShadowPath(CGPathRef path, CGPoint boundsOrigin, const CAR
                frame: (CARendererFrameState *) frame
                 clip: (const CARendererClip *) clip
 {
-    CGRect silhouette = silhouetteExtent(layer, shadow, bounds, anchorPoint, currentTime);
+    if (NS_EXTRA(CARenderer, self)->_shadows == NULL) // the layers are only compared, not retained
+        NS_EXTRA(CARenderer, self)->_shadows = CFDictionaryCreateMutable(NULL, 0, NULL, NULL);
+    CARendererKeptShadow *kept = (CARendererKeptShadow *)
+            CFDictionaryGetValue(NS_EXTRA(CARenderer, self)->_shadows, layer);
+    CALayerSilhouetteState state = {0, 0};
+    BOOL keeps = shadow->path != NULL || CALayerGetSilhouetteState(layer, &state);
+    BOOL current = keeps && shadowIsCurrent(kept, shadow, bounds, parentFlipped, &state);
+
+    CGRect silhouette = current ? kept->silhouette
+                                : silhouetteExtent(layer, shadow, bounds, anchorPoint, currentTime);
     CGRect extent = shadowExtent(shadow, silhouette);
     if (CGRectIsNull(extent))
         return;
@@ -3688,30 +3759,57 @@ static BOOL texImage2DShadowPath(CGPathRef path, CGPoint boundsOrigin, const CAR
         return;
 
     CGFloat scale[2];
-    CARendererShadowRaster raster;
-    if (!pixelsPerAxisUnit(matrix, frame, CGRectGetMidX(silhouette), CGRectGetMidY(silhouette), scale) ||
-        !shadowRaster(shadow, silhouette, scale, frame, &raster))
+    if (!pixelsPerAxisUnit(matrix, frame, CGRectGetMidX(silhouette), CGRectGetMidY(silhouette), scale))
         return;
 
-    GLuint texture;
-    glGenTextures(1, &texture);
-    if ([self _makeShadow: shadow ofLayer: layer bounds: bounds parentFlipped: parentFlipped
-                   atTime: currentTime raster: &raster texture: texture frame: frame clip: clip] &&
-        setPremultipliedColor(shadow->color, MIN(shadow->opacity, 1) * opacity)) {
+    if (!current || !scaleIsNear(kept->scale[0], scale[0]) || !scaleIsNear(kept->scale[1], scale[1])) {
+        CARendererShadowRaster raster;
+        if (!shadowRaster(shadow, silhouette, scale, frame, &raster))
+            return;
+        if (kept == NULL) {
+            kept = calloc(1, sizeof(*kept));
+            glGenTextures(1, &kept->texture);
+            kept->frame = NS_EXTRA(CARenderer, self)->_frameNumber - 1;
+            CFDictionarySetValue(NS_EXTRA(CARenderer, self)->_shadows, layer, kept);
+        }
+        kept->valid = NO;
+        if (![self _makeShadow: shadow ofLayer: layer bounds: bounds parentFlipped: parentFlipped
+                        atTime: currentTime raster: &raster texture: kept->texture frame: frame clip: clip])
+            return;
+        kept->valid = keeps;
+        kept->parentFlipped = parentFlipped;
+        kept->state = state;
+        CGPathRetain(shadow->path);
+        CGPathRelease(kept->path);
+        kept->path = shadow->path;
+        kept->boundsOrigin = bounds.origin;
+        kept->radius = shadow->radius;
+        kept->scale[0] = scale[0];
+        kept->scale[1] = scale[1];
+        kept->silhouette = silhouette;
+        kept->raster = raster;
+    }
+    if (kept->frame != NS_EXTRA(CARenderer, self)->_frameNumber) {
+        kept->frame = NS_EXTRA(CARenderer, self)->_frameNumber;
+        NS_EXTRA(CARenderer, self)->_shadowsInFrame++;
+    }
+
+    const CARendererShadowRaster *raster = &kept->raster;
+    if (setPremultipliedColor(shadow->color, MIN(shadow->opacity, 1) * opacity)) {
         ensureModelviewLoaded(frame, matrix);
         glEnable(GL_TEXTURE_2D);
         glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-        glBindTexture(GL_TEXTURE_2D, texture);
+        glBindTexture(GL_TEXTURE_2D, kept->texture);
         scaleColorByTextureAlpha();
-        drawBackdropQuad(CGRectMake(raster.origin[0] / raster.scale[0] + shadow->offset.width,
-                                    raster.origin[1] / raster.scale[1] + shadow->offset.height,
-                                    raster.size[0] / raster.scale[0], raster.size[1] / raster.scale[1]),
+        drawBackdropQuad(CGRectMake(raster->origin[0] / raster->scale[0] + shadow->offset.width,
+                                    raster->origin[1] / raster->scale[1] + shadow->offset.height,
+                                    raster->size[0] / raster->scale[0], raster->size[1] / raster->scale[1]),
                          CGRectMake(0, 0, 1, 1));
         glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
         glDisableClientState(GL_TEXTURE_COORD_ARRAY);
         glDisable(GL_TEXTURE_2D);
+        glBindTexture(GL_TEXTURE_2D, 0); // as in -_drawSilhouetteOfLayer:
     }
-    glDeleteTextures(1, &texture);
 }
 
 - (CGRect) _drawnExtentOfLayerTree: (CALayer *) layer
@@ -3800,6 +3898,9 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
                                                   CACurrentMediaTime()));
     }
 
+    NS_EXTRA(CARenderer, self)->_frameNumber++;
+    NS_EXTRA(CARenderer, self)->_shadowsInFrame = 0;
+
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
 
@@ -3850,6 +3951,7 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
            parentMatrix: rootMatrix
                   frame: &frameState
                    clip: &clip];
+    [self _dropUnusedShadows];
 
     glLoadIdentity();
 

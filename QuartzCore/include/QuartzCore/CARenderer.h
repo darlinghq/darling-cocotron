@@ -27,6 +27,9 @@ CA_EXPORT NSString *const kCARendererClearsDestination;
         unsigned int _maskProgram;
         BOOL _maskUnavailable;
         BOOL _compositesOnly;
+        CFMutableDictionaryRef _shadows;
+        unsigned int _frameNumber;
+        CFIndex _shadowsInFrame;
     NS_EXTRA_IVARS_END(CARenderer)
 }
 

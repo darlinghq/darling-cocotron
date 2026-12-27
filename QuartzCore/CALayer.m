@@ -201,6 +201,23 @@ static char CALayerTransitionKey;
     [NS_EXTRA(CALayer, self)->_mask _setContext: context];
 }
 
+// Changes are numbered over all layers, so that the highest number in a layer tree is a new one after
+// any change in it.
+static void stampChange(unsigned long *stamp) {
+    static unsigned long changes;
+    __atomic_store_n(stamp, __atomic_add_fetch(&changes, 1, __ATOMIC_RELAXED), __ATOMIC_RELAXED);
+}
+
+// Something that shows changed in the layer, or in where its superlayer shows it. The second is kept
+// apart because it leaves the layer's own silhouette as it was.
+static void markContentChanged(CALayer *self) {
+    stampChange(&NS_EXTRA(CALayer, self)->_contentStamp);
+}
+
+static void markPlacementChanged(CALayer *self) {
+    stampChange(&NS_EXTRA(CALayer, self)->_placementStamp);
+}
+
 // A layer is changed from whatever thread the app uses, but its _context is not retained: the
 // context clears it while it is torn down, on the main thread. Another thread that read the
 // pointer and then messaged it could reach a context that is being freed, and a perform it
@@ -209,6 +226,7 @@ static char CALayerTransitionKey;
 // caller keeps alive and which the perform retains, to do it there; it looks at the pointer
 // only to skip the hop for a layer that has no context.
 - (void) _startContextTimer {
+    markContentChanged(self);
     if (![NSThread isMainThread]) {
         if (NS_EXTRA(CALayer, self)->_context == nil)
             return;
@@ -319,6 +337,7 @@ static char CALayerTransitionKey;
 
 - (void) setAnchorPoint: (CGPoint) value {
     NS_EXTRA(CALayer, self)->_anchorPoint = value;
+    markContentChanged(self); // the sublayer transform applies about it
 }
 
 - (CGPoint) position {
@@ -364,6 +383,7 @@ static char CALayerTransitionKey;
     }
 
     NS_EXTRA(CALayer, self)->_position = value;
+    markPlacementChanged(self);
 }
 
 - (CGRect) bounds {
@@ -387,6 +407,7 @@ static char CALayerTransitionKey;
     CGRect oldBounds = NS_EXTRA(CALayer, self)->_bounds;
     BOOL sizeChanged = !CGSizeEqualToSize(oldBounds.size, value.size);
     NS_EXTRA(CALayer, self)->_bounds = value;
+    markContentChanged(self);
     // QUIRK: a change of the bounds (an origin-only one included) marks the layer as
     // needing layout when needsLayoutOnGeometryChange is YES (the default), and
     // not when it is NO, a size change included. Position, anchorPoint,
@@ -589,6 +610,7 @@ static BOOL CALayerTransformIsAffine(CATransform3D t) {
     }
 
     NS_EXTRA(CALayer, self)->_opacity = value;
+    markPlacementChanged(self);
 }
 
 - (BOOL) isOpaque {
@@ -825,6 +847,7 @@ static void unuseSurfaceContents(id contents) {
     value = [value copy];
     [NS_EXTRA(CALayer, self)->_minificationFilter release];
     NS_EXTRA(CALayer, self)->_minificationFilter = value;
+    markContentChanged(self);
 }
 
 - (NSString *) magnificationFilter {
@@ -835,11 +858,14 @@ static void unuseSurfaceContents(id contents) {
     value = [value copy];
     [NS_EXTRA(CALayer, self)->_magnificationFilter release];
     NS_EXTRA(CALayer, self)->_magnificationFilter = value;
+    markContentChanged(self);
 }
 
 // Shared by -init and -initWithLayer:. The latter must not call -init, or a
 // subclass's override of -init would run again on the copy.
 - (void) _setDefaults {
+    // A layer at the address of a released one is told from it by its number.
+    markContentChanged(self);
     NS_EXTRA(CALayer, self)->_superlayer = nil;
     NS_EXTRA(CALayer, self)->_sublayers = [NSArray new];
     NS_EXTRA(CALayer, self)->_delegate = nil;
@@ -2362,6 +2388,7 @@ static inline void updateHasAnimationsLocked(CALayer *self) {
     NSMutableDictionary *animations = NS_EXTRA(CALayer, self)->_animations;
     BOOL has = animations != nil && [animations count] > 0;
     __atomic_store_n(&NS_EXTRA(CALayer, self)->_hasAnimations, has, __ATOMIC_RELEASE);
+    markContentChanged(self);
 }
 
 static void removeAnimationLocked(CALayer *self, NSString *key) {
@@ -2393,6 +2420,61 @@ static void removeAnimationLocked(CALayer *self, NSString *key) {
         }
         return NO;
     }
+}
+
+// Whether the layer's animations only change how the superlayer shows it.
+static BOOL animationsOnlyPlace(CALayer *self) {
+    for (NSString *key in [self animationKeys]) {
+        CAAnimation *animation = [self animationForKey: key];
+        if (![animation isKindOfClass: [CAPropertyAnimation class]])
+            return NO;
+        NSString *path = [(CAPropertyAnimation *) animation keyPath] ?: key;
+        if (![path isEqualToString: @"opacity"] && ![path hasPrefix: @"position"] &&
+            ![path hasPrefix: @"transform"] && ![path hasPrefix: @"shadow"])
+            return NO;
+    }
+    return YES;
+}
+
+- (BOOL) _drawsLiveContents {
+    return NO;
+}
+
+static BOOL addSilhouetteState(CALayer *layer, BOOL root, CALayerSilhouetteState *state) {
+    // That a layer was hidden is a change too.
+    unsigned long content = __atomic_load_n(&NS_EXTRA(CALayer, layer)->_contentStamp, __ATOMIC_RELAXED);
+    state->change = MAX(state->change, content);
+    if (!root && NS_EXTRA(CALayer, layer)->_hidden)
+        return YES;
+    // One that has ended but stays on the layer still follows the time of the layers above.
+    if ([layer _drawsLiveContents] ||
+        ([layer _hasAnyAnimations] && !(root && animationsOnlyPlace(layer))))
+        return NO;
+    if (!root) {
+        unsigned long placement = __atomic_load_n(&NS_EXTRA(CALayer, layer)->_placementStamp, __ATOMIC_RELAXED);
+        state->change = MAX(state->change, placement);
+    }
+#ifndef __ppc__ // no IOSurface on ppc (Mac OS X 10.6 API)
+    // The pixels of a surface change without the layer being told.
+    id contents = NS_EXTRA(CALayer, layer)->_contents;
+    if (isIOSurface(contents)) {
+        if (_IOSurfaceHasPendingGPUWrite((IOSurfaceRef) contents))
+            return NO;
+        state->surfaces = state->surfaces * 31 + IOSurfaceGetSeed((IOSurfaceRef) contents);
+    }
+#endif /* __ppc__ */
+    CALayer *mask = NS_EXTRA(CALayer, layer)->_mask;
+    if (mask != nil && !addSilhouetteState(mask, NO, state))
+        return NO;
+    for (CALayer *child in NS_EXTRA(CALayer, layer)->_sublayers)
+        if (!addSilhouetteState(child, NO, state))
+            return NO;
+    return YES;
+}
+
+BOOL CALayerGetSilhouetteState(CALayer *layer, CALayerSilhouetteState *state) {
+    *state = (CALayerSilhouetteState) {0, 0};
+    return addSilhouetteState(layer, YES, state);
 }
 
 - (void) _stepAnimationForKey: (NSString *) key

@@ -421,6 +421,10 @@ static IOSurfaceRef createFrameSurface(GLsizei width, GLsizei height) {
     }
 }
 
+- (BOOL) _drawsLiveContents {
+    return YES;
+}
+
 // The frame is upright on the screen, as the contents of any layer are: in flipped coordinates its top is at y = 0. It is
 // placed by contentsGravity and contentsRect as they are too. Evidence: black-box observation on macOS 26.7.3 (tier 2).
 // Tests: tests/quartzcore-opengl-layer-flipped.m, tests/quartzcore-opengl-layer-gravity.m

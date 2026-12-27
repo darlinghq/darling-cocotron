@@ -406,6 +406,10 @@ static void handleHostMessages(void *context) {
     [super _setContext: context];
 }
 
+- (BOOL) _drawsLiveContents {
+    return YES;
+}
+
 #ifndef __ppc__ // see CALayerHostConnection
 - (id) _contentsForRendering: (CGRect *) rect {
     IOSurfaceRef frame = [NS_EXTRA(CALayerHost, self)->_connection frame];

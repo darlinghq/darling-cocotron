@@ -216,6 +216,11 @@ static const char kCAMetalLayerInternalKey = 0;
 	return [self _drawLayerContents:bounds opacity:opacity flipped:NO];
 }
 
+- (BOOL)_drawsLiveContents
+{
+	return YES;
+}
+
 - (NSNumber *)_textureId
 {
 	if ([self class] != [CAMetalLayerInternal class]) {

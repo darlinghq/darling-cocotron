@@ -101,12 +101,23 @@ static inline BOOL CASurfaceChangedSince(IOSurfaceRef surface, uint32_t seed) {
 // YES for a layer whose content is its own state (a path), which a delegate's
 // -displayLayer: must not replace.
 - (BOOL) _drawsOwnContent;
+// YES for a layer that shows something else without being changed: frames of the GPU or of another process.
+- (BOOL) _drawsLiveContents;
 // Lock-free check for whether any animations are currently attached to the layer.
 - (BOOL) _hasAnyAnimations;
 // Keyed archiving: subclasses call super, then write or read their own keys.
 - (void) _encodeAttributes: (CAArchiveWriter *) writer;
 - (void) _decodeAttributes: (CAArchiveReader *) reader;
 @end
+
+// What the silhouette of a layer and its sublayers, in the layer's own coordinates, was made from: it is
+// the same as long as this is. Returns NO while it can change without a trace.
+typedef struct {
+    unsigned long change, surfaces;
+} CALayerSilhouetteState;
+
+__attribute__((visibility("hidden")))
+BOOL CALayerGetSilhouetteState(CALayer *layer, CALayerSilhouetteState *state);
 
 @interface CALayerContext (Internal)
 // Draws the part of the tree that lies in rect into the framebuffer bound to

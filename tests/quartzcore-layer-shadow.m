@@ -274,6 +274,25 @@ static void testContent(void) {
     CGContextRelease(bitmap);
     CGColorSpaceRelease(space);
 
+    // Measured like the rest: a mask cuts the shadow of its layer too.
+    CALayer *mask = layerWithColor(CGRectMake(0, 0, 20, 40), 1, 1);
+    root = newRoot();
+    layer = shadowed(root, CGRectMake(50, 50, 40, 40), 1, 0, -20, 0);
+    layer.mask = mask;
+    render(root, 1);
+    checkRect("a mask cuts the shadow of its layer", 0, 0, 0, 0, 0);
+    mask.frame = CGRectMake(0, -40, 20, 80);
+    render(root, 1);
+    checkRect("a mask that reaches the shadow", 50, 30, 20, 20, 255);
+    layer.mask = nil;
+    layer.backgroundColor = NULL;
+    child = layerWithColor(CGRectMake(0, 0, 40, 40), 1, 1);
+    mask.frame = CGRectMake(20, 0, 20, 40);
+    child.mask = mask;
+    [layer addSublayer: child];
+    render(root, 1);
+    checkRect("the shadow of a masked sublayer", 70, 30, 20, 20, 255);
+
     CATransformLayer *transform = [CATransformLayer layer];
     transform.frame = CGRectMake(50, 50, 40, 40);
     transform.shadowOpacity = 1;
