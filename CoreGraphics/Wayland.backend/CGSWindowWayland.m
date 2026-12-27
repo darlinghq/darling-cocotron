@@ -288,13 +288,15 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
     [self updatePlasmaSurface];
 }
 
-// The menu bar: a strip along the top of the output as wide as the output and as high as the window,
+// The menu bar: a strip along the top of the output the window lies on, as wide as the output and as high as the window,
 // which other windows keep clear of. The bar of a logical screen (_CGSDisplaySetLogicalSize), which is a part in the
 // middle of the output, is instead along the top of that part and as wide as it, and keeps nothing clear: the
 // compositor centres the program's windows on the whole output, as the screen is.
 - (void) createLayerRole {
     int32_t height = MAX(1, (int32_t) ceil(_frame.size.height));
-    union wl_argument args[5] = {{.o = NULL}, {.o = (struct wl_object *) _surface}, {.o = NULL},
+    // The output has to be named, or the compositor chooses one.
+    struct wl_proxy *output = [_waylandConnection outputProxyForDisplayRect: _frame];
+    union wl_argument args[5] = {{.o = NULL}, {.o = (struct wl_object *) _surface}, {.o = (struct wl_object *) output},
                                  {.u = WP_LAYER_TOP}, {.s = "menubar"}};
     _layerSurface = [_waylandConnection createObject: _waylandConnection->_layerShell
                                               opcode: WP_LAYER_SHELL_GET_LAYER_SURFACE
@@ -2078,16 +2080,15 @@ static const CGFloat kTitleStripHeight = 22;
 }
 
 - (void) createUILayerRole {
-    // The desktop background: the bottom layer, on the output the frame lies on, over all of it and not moved by the
-    // exclusive zones of other surfaces (-1); the bar is anchored to the top edge.
+    // The desktop background: the bottom layer, over all of the output and not moved by the exclusive zones of other
+    // surfaces (-1); the bar is anchored to the top edge. Both name the output the frame lies on, or the
+    // compositor would choose one.
     BOOL desktop = _uiHints.kind == kCGSToplevelKindDesktop;
-    struct wl_proxy *output = NULL;
-    if (desktop) {
-        // The frame is in the space of -setToplevelFrame: (y up); the outputs are found in the display space (y down).
-        CGFloat mainHeight = CGDisplayBounds(CGMainDisplayID()).size.height;
-        output = [_waylandConnection outputProxyForDisplayRect: CGRectMake(_uiFrame.origin.x, mainHeight - CGRectGetMaxY(_uiFrame),
-                                                                           _uiFrame.size.width, _uiFrame.size.height)];
-    }
+    // The frame is in the space of -setToplevelFrame: (y up); the outputs are found in the display space (y down).
+    CGFloat mainHeight = CGDisplayBounds(CGMainDisplayID()).size.height;
+    struct wl_proxy *output = [_waylandConnection
+            outputProxyForDisplayRect: CGRectMake(_uiFrame.origin.x, mainHeight - CGRectGetMaxY(_uiFrame),
+                                                  _uiFrame.size.width, _uiFrame.size.height)];
     union wl_argument args[5] = {{.o = NULL}, {.o = (struct wl_object *) _surface}, {.o = (struct wl_object *) output},
                                  {.u = desktop ? WP_LAYER_BACKGROUND : WP_LAYER_TOP}, {.s = desktop ? "desktop" : "menubar"}};
     _layerSurface = [_waylandConnection createObject: _waylandConnection->_layerShell
