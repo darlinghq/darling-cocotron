@@ -1473,12 +1473,14 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 }
 
 - (void) cut: sender {
-    if ([self isEditable] && [self selectedRange].length > 0) {
-        // QUIRK: the selection is copied even if the delegate refuses the change. Evidence and test: see -_beginEditing.
+    if ([self selectedRange].length > 0) {
+        // QUIRK: the selection is copied even if the delegate refuses the change or the view cannot be edited.
+        // Evidence and test: see -_beginEditing.
         [self writeSelectionToPasteboard: [NSPasteboard generalPasteboard]
                                    types: [self writablePasteboardTypes]];
 
-        if (![self _commandShouldChangeTextInRange: [self selectedRange] replacementString: @""])
+        if (![self isEditable] ||
+            ![self _commandShouldChangeTextInRange: [self selectedRange] replacementString: @""])
             return;
 
         [self _replaceCharactersInRange: [self selectedRange] withString: @""];
