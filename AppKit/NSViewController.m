@@ -1,5 +1,7 @@
 #import <objc/message.h>
 #import <AppKit/NSAnimationContext.h>
+#import <AppKit/NSLayoutAnchor.h>
+#import <AppKit/NSLayoutConstraint.h>
 #import <AppKit/NSNib.h>
 #import <AppKit/NSNibLoading.h>
 #import <AppKit/NSRaise.h>
@@ -87,6 +89,7 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
 - (void) dealloc {
     unlinkView(self, _view);
     if (NS_EXTRA_ALLOCATED(NSViewController, self)) {
+        [self _removePreferredSizeConstraints];
         [NS_EXTRA(NSViewController, self)->_externalObjectsTableForViewLoading release];
         [NS_EXTRA(NSViewController, self)->_identifier release];
         for (NSViewController *child in NS_EXTRA(NSViewController, self)->_childViewControllers)
@@ -108,6 +111,39 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
 
 - (void) setPreferredContentSize: (NSSize) size {
     NS_EXTRA(NSViewController, self)->_preferredContentSize = size;
+    [self _updatePreferredSizeConstraints];
+}
+
+- (void) _removePreferredSizeConstraints {
+    [NSLayoutConstraint deactivateConstraints: NS_EXTRA(NSViewController, self)->_preferredSizeConstraints];
+    [NS_EXTRA(NSViewController, self)->_preferredSizeConstraints release];
+    NS_EXTRA(NSViewController, self)->_preferredSizeConstraints = nil;
+}
+
+// Observed on macOS 26.7.3 (tier 2, black-box probe of the public API): in a window, the view gets a width and a height constraint just
+// above the priority with which a window keeps its size, so the window fits itself to them and content that needs more
+// room still gets it. A size without a width or a height changes nothing: the last full one stays in force.
+// Test: tests/appkit-view-controller-preferred-size.m
+- (void) _updatePreferredSizeConstraints {
+    // Without a window the size is not asked for: while a nib is loaded, a subclass may not be ready to answer.
+    if ([_view window] == nil)
+        return;
+    NSSize size = [self preferredContentSize];
+    if (size.width <= 0 || size.height <= 0)
+        return;
+    NSArray *constraints = NS_EXTRA(NSViewController, self)->_preferredSizeConstraints;
+    if (constraints != nil) {
+        [[constraints objectAtIndex: 0] setConstant: size.width];
+        [[constraints objectAtIndex: 1] setConstant: size.height];
+        [NSLayoutConstraint activateConstraints: constraints]; // the program may have removed them
+        return;
+    }
+    constraints = [NSArray arrayWithObjects: [[_view widthAnchor] constraintEqualToConstant: size.width],
+                                             [[_view heightAnchor] constraintEqualToConstant: size.height], nil];
+    for (NSLayoutConstraint *constraint in constraints)
+        [constraint setPriority: NSLayoutPriorityWindowSizeStayPut + 1];
+    [NSLayoutConstraint activateConstraints: constraints];
+    NS_EXTRA(NSViewController, self)->_preferredSizeConstraints = [constraints retain];
 }
 
 - (NSString *) nibName {
@@ -191,6 +227,8 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
 - (void) setView: (NSView *) value {
     value = [value retain];
     unlinkView(self, _view);
+    if (value != _view)
+        [self _removePreferredSizeConstraints];
     [_view release];
     _view = value;
     if (_view != nil) {
@@ -206,6 +244,7 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
             [_view setNextResponder: self];
         }
     }
+    [self _updatePreferredSizeConstraints];
 }
 
 - (NSArray *) childViewControllers {

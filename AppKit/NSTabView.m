@@ -553,13 +553,28 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
         [[_selectedItem view] setFrame: [self contentRect]];
 }
 
+// The view of the selected tab follows the size of the tab view, and its constraints reach the window through the
+// autoresizing mask (macOS 26.7.3 gives the view this mask when it is shown, black-box probe).
+// Test: tests/appkit-view-controller-preferred-size.m
+- (void) _addItemView: (NSView *) view {
+    [self addSubview: view];
+    [view setFrame: [self contentRect]];
+    [view setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
+}
+
+// The selected view of a tab view from a nib is among the decoded subviews and did not pass through -_addItemView:.
+- (void) viewWillMoveToWindow: (NSWindow *) window {
+    [super viewWillMoveToWindow: window];
+    if (window != nil)
+        [[_selectedItem view] setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
+}
+
 - (void) _itemViewDidChange: (NSTabViewItem *) item {
     if (item == _selectedItem) {
         NSView *itemView = [item view];
 
         if (itemView != nil) {
-            [self addSubview: itemView];
-            [itemView setFrame: [self contentRect]];
+            [self _addItemView: itemView];
         }
         [self setNeedsDisplay: YES];
     }
@@ -582,8 +597,7 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
 
             [[_selectedItem view] removeFromSuperview];
             if ([item view] != nil) {
-                [self addSubview: [item view]];
-                [[item view] setFrame: [self contentRect]];
+                [self _addItemView: [item view]];
             }
             [self setNeedsDisplay: YES];
             _selectedItem = item;
