@@ -2969,6 +2969,7 @@ typedef struct {
     CFMutableDictionaryRef current;
     CGRect *update;
     CGRect *backdrops; // the layers that show what is behind them changed
+    CGRect bounds; // of the renderer
     CFTimeInterval frameTime;
     // Of the superlayer
     CGRect clip;
@@ -2978,6 +2979,11 @@ typedef struct {
 static CGRect visiblePart(CGRect rect, CGRect clip) {
     rect = CGRectIntersection(rect, clip);
     return CGRectIsEmpty(rect) ? CGRectNull : rect;
+}
+
+// Each part is cut to the bounds before it is joined: one far outside must not stretch the update.
+static void addToUpdate(const CARendererComparison *comparison, CGRect rect) {
+    *comparison->update = unionOfRects(*comparison->update, visiblePart(rect, comparison->bounds));
 }
 
 // When the layer alone shows something new, in absolute time. rate is that of the layer's time.
@@ -3033,8 +3039,8 @@ static BOOL drawsAnywhere(CALayer *layer, CATransform3D toRoot, CFTimeInterval l
     NSString *gravity = layer.contentsGravity;
     return toRoot.m14 != 0 || toRoot.m24 != 0 || currentTransition(layer, localTime, &transition) ||
            [layer isKindOfClass: [CALayerHost class]] ||
-           (layer.contents != nil && ![layer _clipsContents] && ![gravity isEqualToString: kCAGravityResize] &&
-            ![gravity isEqualToString: kCAGravityResizeAspect]);
+           ((layer.contents != nil || [layer class] != [CALayer class]) && ![layer _clipsContents] &&
+            ![gravity isEqualToString: kCAGravityResize] && ![gravity isEqualToString: kCAGravityResizeAspect]);
 }
 
 // Records the state of a layer and adds what it showed and shows to the update when it changed.
@@ -3050,9 +3056,9 @@ static void compareLayer(const CARendererComparison *comparison, CALayer *layer,
     NSData *data = comparison->previous != NULL ? (NSData *) CFDictionaryGetValue(comparison->previous, layer) : nil;
     const CARendererLayerState *old = [data bytes];
     if (old == NULL || old->stamp != state.stamp || old->animating || state.animating) {
-        *comparison->update = unionOfRects(*comparison->update, extent);
+        addToUpdate(comparison, extent);
         if (old != NULL)
-            *comparison->update = unionOfRects(*comparison->update, old->extent);
+            addToUpdate(comparison, old->extent);
     }
     CFDictionarySetValue(comparison->current, layer, [NSData dataWithBytes: &state length: sizeof(state)]);
 }
@@ -3061,8 +3067,7 @@ static void compareLayer(const CARendererComparison *comparison, CALayer *layer,
 static void addLayerThatWentAway(const void *layer, const void *data, void *context) {
     const CARendererComparison *comparison = context;
     if (!CFDictionaryContainsKey(comparison->current, layer))
-        *comparison->update = unionOfRects(*comparison->update,
-                                           ((const CARendererLayerState *) [(NSData *) data bytes])->extent);
+        addToUpdate(comparison, ((const CARendererLayerState *) [(NSData *) data bytes])->extent);
 }
 
 // What -_renderLayer: draws for the layer and its sublayers, in the
@@ -3248,7 +3253,8 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
     CFMutableDictionaryRef current = CFDictionaryCreateMutable(NULL, 0, NULL, &kCFTypeDictionaryValueCallBacks);
     CGRect update = CGRectNull, backdrops = CGRectNull;
     BOOL comparable = previous != NULL && time >= NS_EXTRA(CARenderer, self)->_comparedTime;
-    CARendererComparison comparison = {previous, current, &update, &backdrops, time, CGRectInfinite,
+    CARendererComparison comparison = {previous, current, &update, &backdrops,
+                                       NS_EXTRA(CARenderer, self)->_bounds, time, CGRectInfinite,
                                        rateOfSuperlayer(root)};
 
     if (root != nil)

@@ -2779,6 +2779,7 @@ BOOL CALayerTransformComponent(NSString *tail, CATransform3D *t, CGFloat *value,
             [super setValue: value forKeyPath: path];
         } else if (index != NSNotFound && tail != nil) {
             [[array objectAtIndex: index] setValue: value forKeyPath: tail];
+            markChanged(self); // the element may be a filter
         } else if (index != NSNotFound) {
             // A path that ends at the element replaces it.
             NSMutableArray *changed = [NSMutableArray arrayWithArray: array];

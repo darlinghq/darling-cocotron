@@ -232,7 +232,7 @@ static void checkUpdates(CALayer *root, CALayer *a, CALayer *b) {
     renderer.layer = nil;
     frame(NULL);
     renderer.layer = root;
-    frame(NULL);
+    CHECK(CGRectContainsRect(frame(NULL), CGRectMake(35, 30, 115, 120)));
 
     // Another tree: what the old one showed and the new one shows
     CALayer *other = layerWithFrame(CGRectMake(20, 20, 60, 60));
@@ -302,17 +302,34 @@ static void checkNextFrameTime(CALayer *root, CALayer *a, CALayer *b) {
 
     // The old state of a transition is larger than the new one
     b.frame = CGRectMake(100, 100, 90, 90);
+    setColor(b, 1, 0, 0);
     frame(NULL);
     CATransition *fade = [CATransition animation];
     fade.duration = 0.3;
     [b addAnimation: fade forKey: kCATransition];
     b.frame = CGRectMake(100, 100, 50, 50);
     CHECK(CGRectContainsRect(frame(&wait), CGRectMake(100, 100, 90, 90)) && isNow(wait));
+    glClearColor(0, 0, 0, 0);
+    glClear(GL_COLOR_BUFFER_BIT);
     CGRect middle = frame(NULL);
     CHECK(CGRectContainsRect(middle, CGRectMake(100, 100, 50, 50)));
+    CHECK(!redAt(170, 170) || CGRectContainsRect(middle, CGRectMake(100, 100, 90, 90)));
     [NSThread sleepForTimeInterval: 0.4];
     CHECK(CGRectContainsRect(frame(&wait), CGRectMake(100, 100, 50, 50)) && isinf(wait));
     [b removeAllAnimations];
+    frame(NULL);
+    CHECK(CGRectIsNull(frame(NULL)));
+
+    // One to nothing
+    [b addAnimation: fade forKey: kCATransition];
+    b.opacity = 0;
+    frame(NULL);
+    glClear(GL_COLOR_BUFFER_BIT);
+    middle = frame(&wait);
+    CHECK(isNow(wait));
+    CHECK(!redAt(110, 110) || CGRectContainsRect(middle, CGRectMake(100, 100, 50, 50)));
+    [b removeAllAnimations];
+    b.opacity = 1;
     frame(NULL);
     CHECK(CGRectIsNull(frame(NULL)));
 }
