@@ -19,19 +19,23 @@
 
 // The event stream of the process: the events that went through the event taps and are for this
 // process, in the order they arrived. The frameworks above CoreGraphics read it (HIToolbox, on
-// the thread that waits for events); nothing is sent over Mach ports for an event.
+// the thread that waits for events), and so can the program itself (CGEventCreateNextEvent). The
+// events stay in this process; a program that asked for the event port (CGSGetEventPort) gets an
+// empty message there when there is something to read.
 //
-// The stream keeps events only while a reader is registered (_CGSEventStreamSetReadySource):
-// nobody would ever take them out otherwise, and a program that only posts events must not
-// grow.
+// The stream keeps events only while a reader is registered (_CGSEventStreamSetReadySource) or
+// once the program has used one of these two functions: nobody would ever take them out otherwise,
+// and a program that only posts events must not grow.
 
 #include <CoreGraphics/CoreGraphicsPrivate.h>
+#include <mach/mach.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include "CGEventTapInternal.h"
 #include "CGSVirtualHID.h"
 #import "CGEventObjC.h"
+#import <CoreGraphics/CGSConnection.h>
 
 // More than this many events wait for the reader: the new ones are dropped.
 #define kStreamCapacityLimit 65536
@@ -41,6 +45,8 @@ static CGEventRef* g_ring;
 static size_t g_ringCapacity, g_ringHead, g_ringCount;
 static CFRunLoopSourceRef g_readySource;
 static CFRunLoopRef g_readyRunLoop;
+// The event port of the main connection, once the program reads the stream itself.
+static mach_port_t g_eventPort;
 // The reader has been told that there is something to read and has not seen the stream empty since.
 static bool g_signalled;
 
@@ -108,10 +114,25 @@ static CGEventRef copyMergedScroll(CGEventRef olderRef, CGEventRef newerRef)
 	return (CGEventRef) merged;
 }
 
+// Makes the event port readable. It holds one message: while that is unread there is nothing to add.
+static void signalEventPort(mach_port_t port)
+{
+	mach_msg_header_t message = {
+		.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0),
+		.msgh_size = sizeof(message),
+		.msgh_remote_port = port,
+	};
+
+	// A message that was not queued comes back with the send right it carried
+	if (mach_msg(&message, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(message), 0, MACH_PORT_NULL, 0, MACH_PORT_NULL) == MACH_SEND_TIMED_OUT)
+		mach_msg_destroy(&message);
+}
+
 void _CGEventStreamEnqueue(CGEventRef event)
 {
 	CFRunLoopSourceRef source = NULL;
 	CFRunLoopRef runLoop = NULL;
+	mach_port_t port = MACH_PORT_NULL;
 
 	// The event was for the event taps only (kCGSEventTapsOnly)
 	if (((CGEvent*) event)->_fields[kCGSEventTapsOnly] != 0)
@@ -119,7 +140,7 @@ void _CGEventStreamEnqueue(CGEventRef event)
 
 	pthread_mutex_lock(&g_streamLock);
 
-	if (g_readySource == NULL || g_ringCount >= kStreamCapacityLimit)
+	if ((g_readySource == NULL && g_eventPort == MACH_PORT_NULL) || g_ringCount >= kStreamCapacityLimit)
 	{
 		pthread_mutex_unlock(&g_streamLock);
 		return;
@@ -161,8 +182,12 @@ void _CGEventStreamEnqueue(CGEventRef event)
 	if (!g_signalled)
 	{
 		g_signalled = true;
-		source = (CFRunLoopSourceRef) CFRetain(g_readySource);
-		runLoop = (CFRunLoopRef) CFRetain(g_readyRunLoop);
+		port = g_eventPort;
+		if (g_readySource)
+		{
+			source = (CFRunLoopSourceRef) CFRetain(g_readySource);
+			runLoop = (CFRunLoopRef) CFRetain(g_readyRunLoop);
+		}
 	}
 
 	pthread_mutex_unlock(&g_streamLock);
@@ -174,6 +199,8 @@ void _CGEventStreamEnqueue(CGEventRef event)
 		CFRelease(source);
 		CFRelease(runLoop);
 	}
+	if (port != MACH_PORT_NULL)
+		signalEventPort(port);
 }
 
 extern BOOL _CGSScreenWindowPointFromGlobal(CGPoint global, CGPoint* point);
@@ -258,6 +285,63 @@ CGEventRef _CGSEventStreamCopyNextEvent(void)
 	return event;
 }
 
+// The stream is that of the main connection. The port and the events of a second connection of the
+// process are its own on macOS; here such a connection has neither.
+static CGError eventPortOfConnection(CGSConnectionID cid, mach_port_t* port)
+{
+	bool waiting = false;
+
+	if (_CGSConnectionForID(cid) == nil)
+		return kCGErrorFailure;
+	if (cid != CGSMainConnectionID())
+		return kCGErrorNotImplemented;
+
+	pthread_mutex_lock(&g_streamLock);
+	if (g_eventPort == MACH_PORT_NULL && mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &g_eventPort) == KERN_SUCCESS)
+	{
+		mach_port_limits_t limits = { .mpl_qlimit = 1 };
+
+		mach_port_insert_right(mach_task_self(), g_eventPort, g_eventPort, MACH_MSG_TYPE_MAKE_SEND);
+		mach_port_set_attributes(mach_task_self(), g_eventPort, MACH_PORT_LIMITS_INFO, (mach_port_info_t) &limits, MACH_PORT_LIMITS_INFO_COUNT);
+		waiting = g_ringCount > 0;
+	}
+	*port = g_eventPort;
+	pthread_mutex_unlock(&g_streamLock);
+
+	if (waiting)
+		signalEventPort(*port);
+	return *port != MACH_PORT_NULL ? kCGErrorSuccess : kCGErrorFailure;
+}
+
+CGError CGSGetEventPort(CGSConnectionID cid, mach_port_t* port)
+{
+	mach_port_t eventPort;
+	CGError error = eventPortOfConnection(cid, &eventPort);
+
+	if (error == kCGErrorSuccess)
+		*port = eventPort;
+	return error;
+}
+
+CGEventRef CGEventCreateNextEvent(CGSConnectionID cid)
+{
+	mach_port_t port;
+
+	if (eventPortOfConnection(cid, &port) != kCGErrorSuccess)
+		return NULL;
+
+	CGEventRef event = _CGSEventStreamCopyNextEvent();
+
+	// The main run loop takes the events of the window system. A main thread that reads them in a loop
+	// of its own does not turn it, so the input that has arrived is taken here.
+	if (event == NULL && pthread_main_np())
+	{
+		[_CGSConnectionForID(cid) refreshHardwareState];
+		event = _CGSEventStreamCopyNextEvent();
+	}
+	return event;
+}
+
 void _CGSEventStreamSetReadySource(CFRunLoopSourceRef source, CFRunLoopRef runLoop)
 {
 	CFRunLoopSourceRef oldSource;
@@ -278,7 +362,7 @@ void _CGSEventStreamSetReadySource(CFRunLoopSourceRef source, CFRunLoopRef runLo
 	g_readySource = runLoop ? source : NULL;
 	g_readyRunLoop = source ? runLoop : NULL;
 
-	if (g_readySource == NULL)
+	if (g_readySource == NULL && g_eventPort == MACH_PORT_NULL)
 	{
 		// Nobody reads any more: what is waiting is not wanted.
 		discarded = g_ring;
@@ -296,7 +380,7 @@ void _CGSEventStreamSetReadySource(CFRunLoopSourceRef source, CFRunLoopRef runLo
 		g_ringCapacity = g_ringHead = g_ringCount = 0;
 		g_signalled = false;
 	}
-	else if (g_ringCount > 0)
+	else if (g_readySource != NULL && g_ringCount > 0)
 	{
 		g_signalled = true;
 		signalNow = true;
