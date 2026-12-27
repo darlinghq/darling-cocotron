@@ -706,12 +706,10 @@ static BOOL imageIsNamed(NSImage *image, NSString *name, NSString *highlightedNa
         _NSAccessibilitySetStoredValue(self, NSAccessibilityValueAttribute, value);
         return;
     }
-    if ([value isKindOfClass: [NSAttributedString class]])
-        value = [value string];
-    if (![value isKindOfClass: [NSString class]]) {
-        NSAccessibilityRaiseBadArgumentException(self, NSAccessibilityValueAttribute, value);
+    // QUIRK: anything but a string, also an attributed string, is ignored without an error. Not documented. Evidence:
+    // black-box observation on macOS 26.7.3 (tier 2). Test: tests/appkit-accessibility-value-types.m
+    if (![value isKindOfClass: [NSString class]])
         return;
-    }
     _NSAccessibilityRemoveStoredValue(self, NSAccessibilityValueAttribute);
 
     NSControl *control = (NSControl *) viewOfElement(self);
@@ -793,12 +791,10 @@ static BOOL imageIsNamed(NSImage *image, NSString *name, NSString *highlightedNa
 // Moves the knob as the user would: the value stays in the slider's range and the action is sent (observed on macOS
 // 26.7.3).
 - (void) setAccessibilityValue: (id) value {
-    if (![self isEnabled])
+    // QUIRK: anything but a number, also a string, is ignored without an error. Not documented. Evidence: black-box
+    // observation on macOS 26.7.3 (tier 2). Test: tests/appkit-accessibility-value-types.m
+    if (![self isEnabled] || ![value isKindOfClass: [NSNumber class]])
         return;
-    if (![value respondsToSelector: @selector(doubleValue)]) {
-        NSAccessibilityRaiseBadArgumentException(self, NSAccessibilityValueAttribute, value);
-        return;
-    }
 
     NSControl *control = (NSControl *) viewOfElement(self);
     [self setDoubleValue: MIN(MAX([value doubleValue], [self minValue]), [self maxValue])];
