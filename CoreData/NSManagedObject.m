@@ -1327,6 +1327,15 @@ static NSSet *relatedIDs(id value) {
         [self _use: propertyName];
 
     if ([property isKindOfClass: [NSAttributeDescription class]]) {
+        // macOS refuses another class here for every attribute type; only UUID is checked so far
+        if ([(NSAttributeDescription *) property attributeType] == NSUUIDAttributeType) {
+            if (value == [NSNull null])
+                value = nil;
+            if (value != nil && ![value isKindOfClass: [NSUUID class]])
+                [NSException raise: NSInvalidArgumentException
+                            format: @"the attribute %@ takes an NSUUID, not the %@ %@",
+                                    propertyName, [value class], value];
+        }
         [self willChangeValueForKey: propertyName];
         [self setPrimitiveValue: value forKey: propertyName];
         [self didChangeValueForKey: propertyName];

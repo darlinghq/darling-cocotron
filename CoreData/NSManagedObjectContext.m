@@ -377,6 +377,27 @@ static NSDictionary *batchDeleteRefusal(NSEntityDescription *entity, BOOL subent
     return nil;
 }
 
+// What a batch update stores in a UUID attribute, as macOS does it; other types are not converted.
+static id batchUUIDValue(id value, NSAttributeDescription *attribute, NSManagedObject *object) {
+    if (value == [NSNull null]) {
+        if (![attribute isOptional])
+            [NSException raise: NSInvalidArgumentException
+                        format: @"a batch update cannot set %@ to NSNull", [attribute name]];
+        return nil;
+    }
+    if ([value isKindOfClass: [NSExpression class]])
+        value = [value expressionValueWithObject: object context: nil];
+    if (value == nil || [value isKindOfClass: [NSUUID class]])
+        return value;
+    NSUUID *uuid = [value isKindOfClass: [NSString class]] ? [[[NSUUID alloc] initWithUUIDString: value] autorelease] : nil;
+
+    if (uuid == nil)
+        [NSException raise: NSInvalidArgumentException
+                    format: @"a UUID attribute takes an NSUUID or a valid UUID string; this %@ is neither",
+                            [value class]];
+    return uuid;
+}
+
 // A relationship value as kept, as a set; a set is the one kept, not a copy.
 static NSSet *idSet(id value) {
     if (value == nil || value == [NSNull null])
@@ -2096,8 +2117,28 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
         NSDictionary *changes = [update propertiesToUpdate];
 
         for (NSManagedObject *object in objects) {
-            for (NSString *key in changes)
-                [object setValue: [changes objectForKey: key] forKey: key];
+            // all values first: an expression may read an attribute that this update changes
+            NSMutableDictionary *values = [[changes mutableCopy] autorelease];
+            NSMutableArray *cleared = [NSMutableArray array];
+
+            for (NSString *key in changes) {
+                NSAttributeDescription *attribute = [[[object entity] attributesByName] objectForKey: key];
+
+                if ([attribute attributeType] == NSUUIDAttributeType) {
+                    id value = batchUUIDValue([changes objectForKey: key], attribute, object);
+
+                    if (value != nil) {
+                        [values setObject: value forKey: key];
+                    } else {
+                        [values removeObjectForKey: key];
+                        [cleared addObject: key];
+                    }
+                }
+            }
+            for (NSString *key in cleared)
+                [object setValue: nil forKey: key];
+            for (NSString *key in values)
+                [object setValue: [values objectForKey: key] forKey: key];
             [objectIDs addObject: [object objectID]];
         }
     } else {
