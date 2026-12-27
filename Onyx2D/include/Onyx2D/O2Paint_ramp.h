@@ -54,4 +54,7 @@ O2argb32f O2PaintColorRamp(O2Paint_ramp *self, O2Float gradient, O2Float rho,
         deviceTransform: (O2AffineTransform) deviceTransform
         numberOfSamples: (int) numberOfSamples;
 
+// Multiplies the colours by the alpha of the graphics state.
+- (void) setAlpha: (O2Float) alpha;
+
 @end

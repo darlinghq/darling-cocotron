@@ -373,6 +373,9 @@ CGError _CGSActivateProcess(pid_t pid, uint32_t options);
 // and system daemons, are not applications of the window system.
 Boolean _CGSProcessHasConnection(pid_t pid);
 #define kCGSProcessConnectionNotificationPrefix "org.darlinghq.process-connection."
+// The libnotify name that is posted whenever a process has connected to the window system, once
+// _CGSProcessHasConnection() is true for it.
+#define kCGSProcessConnectionsNotificationName "org.darlinghq.process-connections"
 // The Darling process that has the input focus: the process that most recently reported (through
 // _CGSSetFrontProcess) or was requested (through _CGSRequestFrontProcess) to be the front process,
 // as long as it has not resigned since, shared by all Darling processes. When no process is
@@ -623,13 +626,21 @@ extern uint32_t CGEventGetEventRecordSize(CGEventRef event);
 
 // The event stream of the process: the events that are for this process once they have been
 // through the event taps (CGEventPost() and friends deliver here), in the order they came, for
-// the frameworks above CoreGraphics to read. Thread safe. There is no Mach message, port or
-// thread behind it.
+// the frameworks above CoreGraphics to read. Thread safe. There is no thread behind it.
 //
-// The stream keeps events only while a reader is registered with _CGSEventStreamSetReadySource().
+// The stream keeps events only while a reader is registered with _CGSEventStreamSetReadySource(), or once
+// the program reads it with CGSGetEventPort() or CGEventCreateNextEvent() (CGSServerSPI.h).
 // _CGSEventStreamPost() is for the window system: it enters the event at the first tap, as an
 // event of the hardware, and retains it until it has been delivered.
 extern void _CGSEventStreamPost(CGEventRef event);
+// For a window system backend that gave a posted event to the window system (-postEventToWindowSystem:): around the
+// decoding of what comes back of it. The first event of the same kind that the backend then posts is the posted one
+// returning: it has been through the event taps and goes straight to the stream, with the poster's fields. With a
+// NULL event (a key the backend pressed on its own) nothing reaches the stream.
+extern void _CGSEventStreamBeginEcho(CGEventRef posted, CGEventType type);
+extern void _CGSEventStreamEndEcho(void);
+// Whether the string of a keyboard event was set by a client, not derived from its key code.
+extern bool _CGSEventHasSetString(CGEventRef event);
 // For the window system: the keys it knows to be down now, as a bitmap of 256 bits (bit n of the map, from the lowest
 // bit of the first byte, is the key code n). A key that _CGSEventStreamPost() reported as pressed and that is not in the
 // map has been released without the process hearing of it (the keyboard focus was elsewhere), and goes up in the
@@ -641,7 +652,7 @@ extern CGEventRef _CGSEventStreamCopyNextEvent(void);
 // Registers the run loop source that is signalled, and its run loop woken, when an event arrives
 // at an empty stream. For the thread that waits for events: it reads the stream from where it
 // waits (before each wait, and after each wake up). A new registration replaces the old one;
-// NULL for both stops the stream and drops what is waiting.
+// NULL for both stops the stream and drops what is waiting, unless the program reads it itself.
 extern void _CGSEventStreamSetReadySource(CFRunLoopSourceRef _Nullable source, CFRunLoopRef _Nullable runLoop);
 
 // Fields of our own on the input events the window system backends post, for what a CGEvent has no

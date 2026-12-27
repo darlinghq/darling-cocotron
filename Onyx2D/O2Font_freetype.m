@@ -746,12 +746,13 @@ static double normalizedWidthOfFace(int width) {
     return (widthClass - 5) / 4.0;
 }
 
-// CTFontSymbolicTraits bits (CTFont.h) of a face, from its fontconfig slant, weight, width and 'post' fixed-pitch flag.
-static uint32_t symbolicTraitsOfFace(int slant, int weight, int width, BOOL isFixedPitch, BOOL hasColor) {
+// CTFontSymbolicTraits bits (CTFont.h) of a face, from its fontconfig slant and width, its boldness, 'post' fixed-pitch
+// flag and colour glyphs.
+static uint32_t symbolicTraitsOfFace(int slant, BOOL isBold, int width, BOOL isFixedPitch, BOOL hasColor) {
     uint32_t traits = 0;
     if (slant == FC_SLANT_ITALIC || slant == FC_SLANT_OBLIQUE)
         traits |= 1 << 0; // kCTFontTraitItalic
-    if (weight >= FC_WEIGHT_SEMIBOLD)
+    if (isBold)
         traits |= 1 << 1; // kCTFontTraitBold
     if (width >= FC_WIDTH_SEMIEXPANDED)
         traits |= 1 << 5; // kCTFontTraitExpanded
@@ -764,9 +765,24 @@ static uint32_t symbolicTraitsOfFace(int slant, int weight, int width, BOOL isFi
     return traits;
 }
 
-// The weight of a face on the scale of kCTFontWeightTrait (-1 to 1, 0 regular, 0.4 bold),
-// interpolated between the documented kCTFontWeight* values.
-static double normalizedWeightOfFace(int weight) {
+// QUIRK: the weight trait of a font file is linear between these values at the hundreds of usWeightClass, and classes
+// 1 to 10 count as hundreds. Not documented. Evidence: black-box observation of copies of one face with 36 classes on
+// macOS 26.7.3 and 10.14.4 (tier 2), which agree from 300 up; below, 10.14.4 is 0.1 lighter, and 26.7.3 is followed.
+// Test: tests/coretext-font-weight-class.m
+double O2FontWeightTraitForWeightClass(double weightClass) {
+    static const double hundreds[] = {-0.9, -0.6, -0.4, -0.23, 0, 0.2, 0.3, 0.4, 0.6, 0.8, 1.0};
+    if (weightClass > 0 && weightClass <= 10)
+        weightClass *= 100;
+    if (!(weightClass > 0))
+        return hundreds[0];
+    if (weightClass >= 1000)
+        return hundreds[10];
+    int i = (int) (weightClass / 100);
+    return hundreds[i] + (hundreds[i + 1] - hundreds[i]) * (weightClass - 100 * i) / 100;
+}
+
+// The weight trait of a face of the system font: the documented kCTFontWeight* values.
+static double systemWeightOfFace(int weight) {
     static const struct { int fontconfig; double normalized; } points[] = {
         { FC_WEIGHT_THIN, -0.8 },       { FC_WEIGHT_EXTRALIGHT, -0.6 },
         { FC_WEIGHT_LIGHT, -0.4 },      { FC_WEIGHT_REGULAR, 0.0 },
@@ -867,8 +883,8 @@ static NSArray *systemFaces(void) {
                             [NSString stringWithFormat: @"System Font %@", style], @"fullName",
                             path, @"path",
                             [NSNumber numberWithUnsignedInt:
-                                    symbolicTraitsOfFace(fcSlant, weights[i], FC_WIDTH_NORMAL, NO, NO)], @"symbolicTraits",
-                            [NSNumber numberWithDouble: normalizedWeightOfFace(weights[i])], @"weight",
+                                    symbolicTraitsOfFace(fcSlant, weights[i] >= FC_WEIGHT_SEMIBOLD, FC_WIDTH_NORMAL, NO, NO)], @"symbolicTraits",
+                            [NSNumber numberWithDouble: systemWeightOfFace(weights[i])], @"weight",
                             [NSNumber numberWithDouble: normalizedWidthOfFace(FC_WIDTH_NORMAL)], @"width",
                             [NSNumber numberWithDouble: slant], @"slant",
                             [NSNumber numberWithLong: index], @"faceIndex",
@@ -966,12 +982,13 @@ static NSArray *copyInstalledFaces(NSString *family, NSString *postScriptName, N
                 [face setObject: value forKey: keys[j]];
         }
         if (fonts != NULL) {
-            int slant = FC_SLANT_ROMAN, weight = FC_WEIGHT_REGULAR, width = FC_WIDTH_NORMAL;
+            int slant = FC_SLANT_ROMAN, width = FC_WIDTH_NORMAL;
+            double weight = FC_WEIGHT_REGULAR;
             int spacing = FC_PROPORTIONAL;
             FcBool color = FcFalse;
             FcPatternGetBool(fonts->fonts[i], FC_COLOR, 0, &color);
             FcPatternGetInteger(fonts->fonts[i], FC_SLANT, 0, &slant);
-            FcPatternGetInteger(fonts->fonts[i], FC_WEIGHT, 0, &weight);
+            FcPatternGetDouble(fonts->fonts[i], FC_WEIGHT, 0, &weight);
             FcPatternGetInteger(fonts->fonts[i], FC_WIDTH, 0, &width);
             FcPatternGetInteger(fonts->fonts[i], FC_SPACING, 0, &spacing);
             double faceSlant = 0;
@@ -987,9 +1004,12 @@ static NSArray *copyInstalledFaces(NSString *family, NSString *postScriptName, N
                 if (!needsSlant)
                     faceSlant = 0;
             }
-            [face setObject: [NSNumber numberWithUnsignedInt: symbolicTraitsOfFace(slant, weight, width, isFixedPitch, color)]
+            double weightClass = FcWeightToOpenTypeDouble(weight);
+            // QUIRK: bold from usWeightClass 550, as CTFontCopyTraits (see CoreText's fontTraits()).
+            [face setObject: [NSNumber numberWithUnsignedInt:
+                                     symbolicTraitsOfFace(slant, weightClass >= 550, width, isFixedPitch, color)]
                      forKey: @"symbolicTraits"];
-            [face setObject: [NSNumber numberWithDouble: normalizedWeightOfFace(weight)]
+            [face setObject: [NSNumber numberWithDouble: O2FontWeightTraitForWeightClass(weightClass)]
                      forKey: @"weight"];
             [face setObject: [NSNumber numberWithDouble: normalizedWidthOfFace(width)]
                      forKey: @"width"];

@@ -57,15 +57,15 @@ typedef struct O2FreeTypeGlyphCache O2FreeTypeGlyphCache;
     O2Glyph _asciiGlyphs[128];
     int _asciiGlyphsReady;
     BOOL _hasKerning;
-    // O2FreeTypeColorGlyph by glyph and how often its picture was halved.
-    NSMutableDictionary *_colorGlyphs;
-    // Of _face, which frees it: the size that colour bitmaps are selected in.
-    FT_Size _colorSize;
     // A face of the bundled system font: its PostScript name, nil for any other font.
     NSString *_systemFaceName;
     double _opticalSize;
     BOOL _explicitOpticalSize;
     BOOL _tabularDigits;
+    // O2FreeTypeColorGlyph by glyph and how often its picture was halved.
+    NSMutableDictionary *_colorGlyphs;
+    // Of _face, which frees it: the size that colour bitmaps are selected in.
+    FT_Size _colorSize;
 }
 
 - (instancetype) initWithFace: (FT_Face) face;

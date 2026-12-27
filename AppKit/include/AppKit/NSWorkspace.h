@@ -21,7 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/Foundation.h>
 
-@class NSColor, NSImage, NSView, NSRunningApplication, NSWorkspaceOpenConfiguration, UTType;
+@class NSColor, NSImage, NSScreen, NSView, NSRunningApplication, NSWorkspaceOpenConfiguration, UTType;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -209,6 +209,8 @@ typedef NS_ENUM(NSInteger, NSWorkspaceAuthorizationType) {
 - (void) findApplications;
 - (nullable NSDictionary *) activeApplication;
 - (void) hideOtherApplications;
+
+- (nullable NSURL *) desktopImageURLForScreen: (NSScreen *) screen;
 
 - (NSInteger) extendPowerOffBy: (NSInteger) milliseconds;
 

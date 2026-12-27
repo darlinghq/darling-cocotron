@@ -1396,6 +1396,8 @@ static NSArray *onScreenWindowDescriptions(void) {
         return;
     _platformWindow = [[NSDisplay currentDisplay] newWindowWithDelegate: self];
     [self _updatePlatformTitlebarKindForStyleMask: NS_EXTRA(NSWindow, self)->_styleMask];
+    NS_EXTRA(NSWindow, self)->_levelIsLowered = NO;
+    [self _updateLevelForActivation];
 
     // A window recreated from saved state can have its session name before the native window
     // exists. The session request must precede the first surface commit.
@@ -2455,7 +2457,24 @@ static NSArray *onScreenWindowDescriptions(void) {
 
 - (void) setLevel: (NSInteger) value {
     _level = value;
-    [_platformWindow setLevel: _level];
+    NS_EXTRA(NSWindow, self)->_levelIsLowered = NS_EXTRA(NSWindow, self)->_normalLevelWhileInactive && ![NSApp isActive];
+    [_platformWindow setLevel: NS_EXTRA(NSWindow, self)->_levelIsLowered ? NSNormalWindowLevel : _level];
+}
+
+- (void) _setNormalLevelWhileInactive {
+    NS_EXTRA(NSWindow, self)->_normalLevelWhileInactive = YES;
+    [self _updateLevelForActivation];
+}
+
+// The level of the window stays what it is; the window system is told the normal one for an alert of an application
+// that is not active.
+- (void) _updateLevelForActivation {
+    BOOL lower = NS_EXTRA(NSWindow, self)->_normalLevelWhileInactive && ![NSApp isActive];
+
+    if (lower != NS_EXTRA(NSWindow, self)->_levelIsLowered) {
+        NS_EXTRA(NSWindow, self)->_levelIsLowered = lower;
+        [_platformWindow setLevel: lower ? NSNormalWindowLevel : _level];
+    }
 }
 
 - (void) setOpaque: (BOOL) value {
@@ -6619,6 +6638,19 @@ static void collectSubWindows(NSView *view, NSWindow *window, NSArray *glContext
     NSArray *glContexts = [NSOpenGLContext _contextsAttachedToWindow: self];
     collectSubWindows(root, self, glContexts, subwindows);
     [[self _platformWindow] orderSubWindows: subwindows];
+    if ([subwindows count] != 0 && [_backgroundView isKindOfClass: [NSThemeFrame class]])
+        [(NSThemeFrame *) _backgroundView _layerBackStandardWindowButtons];
+}
+
+// For buttons that are shown after the views which cover them got their native windows.
+- (void) _layerBackStandardWindowButtonsIfCovered {
+    NSView *root = [self _backgroundView];
+    if (root == nil)
+        return;
+    NSMutableArray *subwindows = [NSMutableArray array];
+    collectSubWindows(root, self, [NSOpenGLContext _contextsAttachedToWindow: self], subwindows);
+    if ([subwindows count] != 0 && [root isKindOfClass: [NSThemeFrame class]])
+        [(NSThemeFrame *) root _layerBackStandardWindowButtons];
 }
 
 - (CGSubWindow *) _createSubWindowWithFrame: (CGRect) frame {

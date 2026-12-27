@@ -748,13 +748,26 @@ static NSMutableDictionary *cellClassDictionary = nil;
 }
 
 // The cell's size is that of the frame; the intrinsic size is that of the alignment rectangle.
+// A control asks for whole pixels: widths of text are not whole points, and macOS rounds a label's intrinsic size and
+// its size to fit up to the next pixel of the window (observed on macOS 10.14.4 and 27.3), though not its cell's size.
+// Test: appkit-label-whole-pixels
+- (NSSize) _sizeInWholePixels: (NSSize) size {
+    CGFloat scale = [self window] != nil ? [[self window] backingScaleFactor] : 1;
+
+    if (size.width > 0)
+        size.width = ceil(size.width * scale - 0.001) / scale;
+    if (size.height > 0)
+        size.height = ceil(size.height * scale - 0.001) / scale;
+    return size;
+}
+
 - (NSSize) intrinsicContentSize {
     NSSize size = [[self cell] cellSize];
     NSEdgeInsets insets = [self alignmentRectInsets];
 
     size.width = MAX(size.width - insets.left - insets.right, 0);
     size.height = MAX(size.height - insets.top - insets.bottom, 0);
-    return size;
+    return [self _sizeInWholePixels: size];
 }
 
 // Text is centered vertically in the alignment rectangle, whose height is the
@@ -797,9 +810,7 @@ static NSMutableDictionary *cellClassDictionary = nil;
 }
 
 - (void) sizeToFit {
-    NSSize cellSize = [[self cell] cellSize];
-
-    [self setFrameSize: cellSize];
+    [self setFrameSize: [self _sizeInWholePixels: [[self cell] cellSize]]];
 }
 
 // The size the cell needs within the given one; a wrapping text cell wraps at

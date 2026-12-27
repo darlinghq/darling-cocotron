@@ -326,7 +326,7 @@ if (DARLING_PPC)
 	# The X11 window-server backend. Its key composition (libxkbcommon) and the Wayland backend are left out.
 	set(x11_backend_ppc_sources "")
 	foreach (source IN ITEMS CGSConnectionX11.m CGSX11Keyboard.m CGSX11Pointer.m CGSX11Selection.m CGSX11Drag.m
-			CGSX11InputMethod.m CGSX11Touch.m CGSX11Tablet.m CGSWindowX11.m CGSSurfaceX11.m)
+			CGSX11InputMethod.m CGSX11Touch.m CGSX11Tablet.m CGSWindowX11.m CGSSurfaceX11.m CGSX11ScreenImage.m CGSX11EventInjector.m)
 		list(APPEND x11_backend_ppc_sources "${cg_ppc_mirror}/X11.backend/${source}")
 	endforeach ()
 	# The Wayland backend's: its own sources, the key composition and the client glue it shares with AppKit's backend

@@ -252,6 +252,8 @@ typedef enum {
 // A toplevel of another client (or of this process) became the activated one, as the compositor lists them. When
 // this process has no window and no keyboard focus, the focus has gone to another client.
 - (void) foreignToplevelActivated;
+// Whether the compositor lists a toplevel as activated and it is none of this process' own. NO where it has no list.
+- (BOOL) anotherClientIsActivated;
 // A key or a button of the seat was pressed with the serial the compositor gave it: the clipboard can be set
 // with it, and what the process has to publish is published.
 - (void) inputPressedWithSerial: (uint32_t) serial;

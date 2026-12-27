@@ -17,15 +17,22 @@
   along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#import <CoreGraphics/CGBitmapContext.h>
 #import <CoreGraphics/CGDisplayStream.h>
+#import <CoreGraphics/CGImage.h>
 #import <Foundation/Foundation.h>
 #import <IOSurface/IOSurfaceRef.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <mach/mach_time.h>
 #if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
 #include <screen_capture_backend.h>
 #endif
+
+// Where the window system lets the screen be read (see CGDirectDisplay.m), a stream reads it at its frame
+// interval. Elsewhere its frames come from a ScreenCast portal through PipeWire.
+extern CGImageRef CGSCopyScreenImage(CGRect rect, bool showsCursor);
 
 const CFStringRef kCGDisplayStreamShowCursor = CFSTR("kCGDisplayStreamShowCursor");
 const CFStringRef kCGDisplayStreamSourceRect = CFSTR("kCGDisplayStreamSourceRect");
@@ -87,13 +94,17 @@ enum {
     uint64_t _minimumFrameIntervalNs;
     uint64_t _lastFrameTimeNs;
     uint64_t _lastDisplayTime;
-#if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
-    struct darling_screen_capture_stream *_capture;
     IOSurfaceRef *_surfaces;
     uint8_t **_surfaceBases;
     uint32_t *_surfaceStrides;
     size_t _surfaceCount;
     size_t _nextSurface;
+    // Reading the window system: the timer, its queue and the pixels of the last frame.
+    dispatch_queue_t _pollQueue;
+    dispatch_source_t _pollTimer;
+    CFDataRef _previousPixels;
+#if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
+    struct darling_screen_capture_stream *_capture;
 #endif
 }
 - initWithDisplay: (CGDirectDisplayID) display width: (size_t) width height: (size_t) height pixelFormat: (int32_t) pixelFormat properties: (CFDictionaryRef) properties handler: (CGDisplayStreamFrameAvailableHandler) handler queue: (dispatch_queue_t) queue;
@@ -102,7 +113,14 @@ enum {
 - (void) stopFromBackend;
 - (CGError) stop;
 - (void) deliverStop;
+- (void) markRunning;
 - (void) deliverPendingFrame;
+- (BOOL) reserveSurface: (size_t *) slot time: (uint64_t *) time drops: (size_t *) drops;
+- (void) deliverSurface: (IOSurfaceRef) surface rect: (CGRect) rect time: (uint64_t) time drops: (size_t) drops;
+- (CGRect) capturedRect;
+- (CGRect) outputRectForSource: (CGRect) source;
+- (void) pollScreen: (CGRect) source;
+- (void) stopCapture;
 #if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
 - (void) receiveFrame: (const struct darling_screen_capture_frame *) frame;
 #endif
@@ -193,7 +211,6 @@ static CGRect propertyRect(CFDictionaryRef properties, CFStringRef key, BOOL *ha
     return result;
 }
 
-#if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
 static uint32_t ioSurfacePixelFormat(int32_t format) {
     switch (format) {
         case kDarlingPixelFormatBGRA:
@@ -231,6 +248,7 @@ static CGRect fittedRect(CGRect source, CGRect destination, BOOL preserveAspectR
                       destination.origin.y + (destination.size.height - height) / 2,
                       width, height);
 }
+#if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
 static void receivePipeWireFrame(const struct darling_screen_capture_frame *frame, void *userData) {
     [(CGDisplayStream *) userData receiveFrame: frame];
 }
@@ -239,6 +257,7 @@ static void receivePipeWireError(int error, void *userData) {
     /* The backend ended the stream: it is reported like a stop, with the Stopped status. */
     [(CGDisplayStream *) userData stopFromBackend];
 }
+#endif
 static IOSurfaceRef createSurface(size_t width, size_t height, uint32_t pixelFormat, uint8_t **baseOut, uint32_t *strideOut) {
     CFMutableDictionaryRef properties;
     CFNumberRef number;
@@ -267,7 +286,6 @@ static IOSurfaceRef createSurface(size_t width, size_t height, uint32_t pixelFor
     *strideOut = (uint32_t) IOSurfaceGetBytesPerRow(surface);
     return surface;
 }
-#endif
 
 @implementation CGDisplayStreamUpdate
 - initWithRect: (CGRect) rect dropCount: (size_t) dropCount {
@@ -303,7 +321,6 @@ static IOSurfaceRef createSurface(size_t width, size_t height, uint32_t pixelFor
     _preserveAspectRatio = propertyBool(properties, kCGDisplayStreamPreserveAspectRatio, NO);
     _sourceRect = propertyRect(properties, kCGDisplayStreamSourceRect, &_hasSourceRect);
     _destinationRect = propertyRect(properties, kCGDisplayStreamDestinationRect, &_hasDestinationRect);
-#if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
     {
         size_t i, count = _queueDepth;
         _surfaces = calloc(count, sizeof(IOSurfaceRef));
@@ -328,19 +345,16 @@ static IOSurfaceRef createSurface(size_t width, size_t height, uint32_t pixelFor
             _surfaces = NULL; _surfaceBases = NULL; _surfaceStrides = NULL;
         }
     }
-#endif
     return self;
 }
 - (void) dealloc {
-#if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
-    if (_capture != NULL) darling_screen_capture_close(_capture);
+    [self stopCapture];
     {
         size_t i;
         for (i = 0; i < _surfaceCount; i++)
             CFRelease(_surfaces[i]);
         free(_surfaces); free(_surfaceBases); free(_surfaceStrides);
     }
-#endif
     if (_runLoopSource != NULL) { CFRunLoopSourceInvalidate(_runLoopSource); CFRelease(_runLoopSource); }
     if (_queue != NULL) dispatch_release(_queue);
     [_pending release];
@@ -358,10 +372,187 @@ static IOSurfaceRef createSurface(size_t width, size_t height, uint32_t pixelFor
     }
     return _runLoopSource;
 }
+- (void) markRunning {
+    @synchronized (self) {
+        _running = YES;
+        _stopPending = NO;
+        _stopDelivered = NO;
+        _inFlight = 0;
+        _pendingDrops = 0;
+        _lastFrameTimeNs = 0;
+        _lastDisplayTime = 0;
+    }
+}
+- (CGRect) capturedRect {
+    CGRect bounds = CGDisplayBounds(_display);
+    return _hasSourceRect ? CGRectIntersection(_sourceRect, bounds) : bounds;
+}
+- (CGRect) outputRectForSource: (CGRect) source {
+    CGRect full = CGRectMake(0, 0, _outputWidth, _outputHeight);
+    CGRect destination = _hasDestinationRect ? _destinationRect : full;
+    return CGRectIntersection(fittedRect(source, destination, _preserveAspectRatio), full);
+}
+// The surface the next frame goes into and its display time; NO when the frame is not to be delivered.
+- (BOOL) reserveSurface: (size_t *) slot time: (uint64_t *) time drops: (size_t *) drops {
+    struct timespec arrival;
+    clock_gettime(CLOCK_MONOTONIC, &arrival);
+    uint64_t nowNs = (uint64_t) arrival.tv_sec * 1000000000ull + (uint64_t) arrival.tv_nsec;
+    @synchronized (self) {
+        size_t i;
+        if (!_running) return NO;
+        /* The display time is the source's time when it advances, otherwise the arrival time. */
+        if (*time <= _lastDisplayTime)
+            *time = nowNs > _lastDisplayTime ? nowNs : _lastDisplayTime + 1;
+        _lastFrameTimeNs = nowNs;
+        _lastDisplayTime = *time;
+        if (_inFlight >= _queueDepth) { _pendingDrops++; return NO; }
+        for (i = 0; i < _surfaceCount; i++) {
+            size_t candidate = (_nextSurface + i) % _surfaceCount;
+            if (IOSurfaceGetUseCount(_surfaces[candidate]) == 0)
+                break;
+        }
+        if (i == _surfaceCount) { _pendingDrops++; return NO; }
+        *slot = (_nextSurface + i) % _surfaceCount;
+        _nextSurface = (*slot + 1) % _surfaceCount;
+        /* Reserve the surface for this delivery. Clients that keep working
+         * with it increment the count themselves, so a nonzero count tells
+         * the pool not to overwrite it yet. */
+        IOSurfaceIncrementUseCount(_surfaces[*slot]);
+        _inFlight++;
+        *drops = _pendingDrops;
+        _pendingDrops = 0;
+    }
+    return YES;
+}
+- (void) deliverSurface: (IOSurfaceRef) surface rect: (CGRect) rect time: (uint64_t) time drops: (size_t) drops {
+    CGDisplayStreamUpdate *update = [[CGDisplayStreamUpdate alloc] initWithRect: rect dropCount: drops];
+    if (_queue != NULL) {
+        CGDisplayStreamFrameAvailableHandler handler = [_handler retain];
+        CFRetain(surface); [update retain];
+        dispatch_async(_queue, ^{
+            @synchronized (self) { if (_inFlight > 0) _inFlight--; }
+            handler(kCGDisplayStreamFrameStatusFrameComplete, time, surface, (CGDisplayStreamUpdateRef) update);
+            IOSurfaceDecrementUseCount(surface);
+            CFRelease(surface); [update release]; [handler release];
+        });
+        [update release];
+    } else {
+        CFRunLoopSourceRef sourceRef = [self runLoopSource];
+        DarlingDisplayFrame *item = [[DarlingDisplayFrame alloc] init];
+        item->surface = (IOSurfaceRef) CFRetain(surface);
+        item->update = update;
+        item->displayTime = time;
+        @synchronized (_pending) { [_pending addObject: item]; }
+        [item release];
+        if (sourceRef != NULL) { CFRunLoopSourceSignal(sourceRef); CFRunLoopWakeUp(CFRunLoopGetMain()); CFRunLoopWakeUp(CFRunLoopGetCurrent()); }
+    }
+}
+// One reading of the window system, on the poll queue: a frame when the screen changed, else the idle status.
+- (void) pollScreen: (CGRect) source {
+    @autoreleasepool {
+        CGRect destination = [self outputRectForSource: source];
+        if (CGRectIsNull(destination) || CGRectIsEmpty(destination)) return;
+        CGImageRef image = CGSCopyScreenImage(source, _showCursor);
+        if (image == NULL) {
+            [self stopFromBackend];
+            return;
+        }
+        CFDataRef pixels = CGDataProviderCopyData(CGImageGetDataProvider(image));
+        if (_previousPixels != NULL && pixels != NULL && CFEqual(pixels, _previousPixels)) {
+            CFRelease(pixels);
+            CGImageRelease(image);
+            if (_queue == NULL) {
+                // A frame without a surface is the idle status; one that is waiting is enough.
+                DarlingDisplayFrame *item = [[DarlingDisplayFrame alloc] init];
+                item->displayTime = mach_absolute_time();
+                @synchronized (_pending) { if ([_pending count] == 0) [_pending addObject: item]; }
+                [item release];
+                CFRunLoopSourceRef sourceRef = [self runLoopSource];
+                if (sourceRef != NULL) { CFRunLoopSourceSignal(sourceRef); CFRunLoopWakeUp(CFRunLoopGetMain()); }
+            } else {
+                CGDisplayStreamFrameAvailableHandler handler = [_handler retain];
+                CFRetain(self);
+                dispatch_async(_queue, ^{
+                    BOOL running;
+                    @synchronized (self) { running = _running; }
+                    if (running)
+                        handler(kCGDisplayStreamFrameStatusFrameIdle, mach_absolute_time(), NULL, NULL);
+                    [handler release];
+                    CFRelease(self);
+                });
+            }
+            return;
+        }
+        size_t slot = 0, drops = 0;
+        uint64_t time = mach_absolute_time();
+        if (![self reserveSurface: &slot time: &time drops: &drops]) {
+            // The changed picture is still to be delivered.
+            if (pixels != NULL) CFRelease(pixels);
+            CGImageRelease(image);
+            return;
+        }
+        if (_previousPixels != NULL) CFRelease(_previousPixels);
+        _previousPixels = pixels;
+
+        IOSurfaceRef surface = _surfaces[slot];
+        IOSurfaceLock(surface, 0, NULL);
+        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+        CGContextRef context = CGBitmapContextCreate(_surfaceBases[slot], _outputWidth, _outputHeight, 8,
+            _surfaceStrides[slot], space, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+        CGColorSpaceRelease(space);
+        if (context != NULL) {
+            // The destination counts rows from the top, a context from the bottom.
+            CGContextDrawImage(context, CGRectMake(destination.origin.x,
+                _outputHeight - CGRectGetMaxY(destination), destination.size.width, destination.size.height), image);
+            CGContextRelease(context);
+            for (uint32_t y = 0; y < (uint32_t) destination.size.height; y++)
+                swizzleBGRA(_surfaceBases[slot] + ((uint32_t) destination.origin.y + y) * _surfaceStrides[slot]
+                    + (uint32_t) destination.origin.x * 4, (uint32_t) destination.size.width, _pixelFormat);
+        }
+        IOSurfaceUnlock(surface, 0, NULL);
+        CGImageRelease(image);
+        [self deliverSurface: surface rect: destination time: time drops: drops];
+    }
+}
+// Ends whichever capture is running and waits for its thread.
+- (void) stopCapture {
+    if (_pollTimer != NULL) {
+        dispatch_source_cancel(_pollTimer);
+        dispatch_sync(_pollQueue, ^{});
+        dispatch_release(_pollTimer);
+        dispatch_release(_pollQueue);
+        _pollTimer = NULL;
+        _pollQueue = NULL;
+    }
+    if (_previousPixels != NULL) {
+        CFRelease(_previousPixels);
+        _previousPixels = NULL;
+    }
+#if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
+    if (_capture != NULL) { darling_screen_capture_start(_capture, 0); darling_screen_capture_close(_capture); _capture = NULL; }
+#endif
+}
 - (CGError) start {
     if (_running) return kCGErrorSuccess;
-#if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
     if (_surfaceCount == 0) return kCGErrorFailure;
+    CGRect source = [self capturedRect];
+    if (CGRectIsEmpty(CGDisplayBounds(_display)) || CGRectIsNull(source) || CGRectIsEmpty(source))
+        return kCGErrorIllegalArgument;
+    CGImageRef probe = CGSCopyScreenImage(source, false);
+    if (probe != NULL) {
+        CGImageRelease(probe);
+        [self markRunning];
+        CFRetain(self);
+        uint64_t interval = _minimumFrameIntervalNs > 0 ? _minimumFrameIntervalNs : NSEC_PER_SEC / 60;
+        _pollQueue = dispatch_queue_create("org.darlinghq.CGDisplayStream", NULL);
+        _pollTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, _pollQueue);
+        dispatch_source_set_timer(_pollTimer, DISPATCH_TIME_NOW, interval, interval / 10);
+        __block CGDisplayStream *stream = self; // not retained: stopCapture waits for the timer
+        dispatch_source_set_event_handler(_pollTimer, ^{ [stream pollScreen: source]; });
+        dispatch_resume(_pollTimer);
+        return kCGErrorSuccess;
+    }
+#if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
     {
         CGRect bounds = CGDisplayBounds(_display);
         struct darling_screen_capture_callbacks callbacks;
@@ -381,15 +572,7 @@ static IOSurfaceRef createSurface(size_t width, size_t height, uint32_t pixelFor
     /* Without a capture backend no frame can ever be delivered. */
     return kCGErrorFailure;
 #endif
-    @synchronized (self) {
-        _running = YES;
-        _stopPending = NO;
-        _stopDelivered = NO;
-        _inFlight = 0;
-        _pendingDrops = 0;
-        _lastFrameTimeNs = 0;
-        _lastDisplayTime = 0;
-    }
+    [self markRunning];
     CFRetain(self);
     return kCGErrorSuccess;
 }
@@ -404,9 +587,7 @@ static IOSurfaceRef createSurface(size_t width, size_t height, uint32_t pixelFor
             deliver = YES;
         }
     }
-#if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
-    if (_capture != NULL) { darling_screen_capture_start(_capture, 0); darling_screen_capture_close(_capture); _capture = NULL; }
-#endif
+    [self stopCapture];
     @synchronized (_pending) { [_pending removeAllObjects]; }
     if (!deliver) return kCGErrorSuccess;
     if (_queue != NULL) {
@@ -452,6 +633,11 @@ static IOSurfaceRef createSurface(size_t width, size_t height, uint32_t pixelFor
         }
     }
     if (frame == nil) return;
+    if (frame->surface == NULL) {
+        _handler(kCGDisplayStreamFrameStatusFrameIdle, frame->displayTime, NULL, NULL);
+        [frame release];
+        return;
+    }
     @synchronized (self) { if (_inFlight > 0) _inFlight--; }
     _handler(kCGDisplayStreamFrameStatusFrameComplete, frame->displayTime, frame->surface, (CGDisplayStreamUpdateRef) frame->update);
     [frame release];
@@ -459,88 +645,39 @@ static IOSurfaceRef createSurface(size_t width, size_t height, uint32_t pixelFor
 #if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
 - (void) receiveFrame: (const struct darling_screen_capture_frame *) frame {
     CGRect bounds = CGDisplayBounds(_display);
-    CGRect source = _hasSourceRect ? CGRectIntersection(_sourceRect, bounds) : bounds;
-    CGRect destination = _hasDestinationRect ? _destinationRect : CGRectMake(0, 0, _outputWidth, _outputHeight);
-    CGRect fullSurface = CGRectMake(0, 0, _outputWidth, _outputHeight);
-    CGDisplayStreamUpdate *update;
-    IOSurfaceRef surface = NULL;
-    uint8_t *base;
-    uint32_t stride;
+    CGRect source = [self capturedRect];
+    CGRect destination;
     struct timespec arrival;
     uint64_t pts, nowNs;
+    size_t slot = 0, drops = 0;
+    if (CGRectIsNull(source) || CGRectIsEmpty(source)) return;
+    destination = [self outputRectForSource: source];
+    if (CGRectIsNull(destination) || CGRectIsEmpty(destination)) return;
     clock_gettime(CLOCK_MONOTONIC, &arrival);
     nowNs = (uint64_t) arrival.tv_sec * 1000000000ull + (uint64_t) arrival.tv_nsec;
-    /* The display time is the compositor's buffer timestamp when it advances, otherwise the
-     * arrival time (a stream may repeat one timestamp for every buffer). */
+    /* The compositor's buffer timestamp (a stream may repeat one timestamp for every buffer). */
     pts = frame->pts_ns > 0 ? (uint64_t) frame->pts_ns : nowNs;
-    size_t slot = 0, i, drops = 0;
-    uint32_t dx, dy, dw, dh;
-    int32_t sx, sy;
-    if (CGRectIsNull(source) || CGRectIsEmpty(source)) return;
-    destination = CGRectIntersection(fittedRect(source, destination, _preserveAspectRatio), fullSurface);
-    if (CGRectIsNull(destination) || CGRectIsEmpty(destination)) return;
     @synchronized (self) {
-        if (!_running) return;
-        if (pts <= _lastDisplayTime)
-            pts = nowNs > _lastDisplayTime ? nowNs : _lastDisplayTime + 1;
         /* The minimum frame time is wall-clock time between deliveries. */
         if (_minimumFrameIntervalNs > 0 && _lastFrameTimeNs != 0 &&
             nowNs < _lastFrameTimeNs + _minimumFrameIntervalNs)
             return;
-        _lastFrameTimeNs = nowNs;
-        _lastDisplayTime = pts;
-        if (_inFlight >= _queueDepth) { _pendingDrops++; return; }
-        for (i = 0; i < _surfaceCount; i++) {
-            size_t candidate = (_nextSurface + i) % _surfaceCount;
-            if (IOSurfaceGetUseCount(_surfaces[candidate]) == 0) {
-                surface = _surfaces[candidate];
-                slot = candidate;
-                _nextSurface = (candidate + 1) % _surfaceCount;
-                break;
-            }
-        }
-        if (surface == NULL) { _pendingDrops++; return; }
-        /* Reserve the surface for this delivery. Clients that keep working
-         * with it increment the count themselves, so a nonzero count tells
-         * the pool not to overwrite it yet. */
-        IOSurfaceIncrementUseCount(surface);
-        _inFlight++;
-        drops = _pendingDrops;
-        _pendingDrops = 0;
     }
-    base = _surfaceBases[slot];
-    stride = _surfaceStrides[slot];
-    sx = (int32_t) (source.origin.x - bounds.origin.x);
-    sy = (int32_t) (source.origin.y - bounds.origin.y);
-    dx = (uint32_t) destination.origin.x; dy = (uint32_t) destination.origin.y;
-    dw = (uint32_t) destination.size.width; dh = (uint32_t) destination.size.height;
+    if (![self reserveSurface: &slot time: &pts drops: &drops]) return;
+    IOSurfaceRef surface = _surfaces[slot];
+    uint8_t *base = _surfaceBases[slot];
+    uint32_t stride = _surfaceStrides[slot];
+    uint32_t dx = (uint32_t) destination.origin.x, dy = (uint32_t) destination.origin.y;
+    uint32_t dw = (uint32_t) destination.size.width, dh = (uint32_t) destination.size.height;
     IOSurfaceLock(surface, 0, NULL);
-    if (darling_screen_capture_convert_bgra_rect(frame, base, stride, (uint32_t) _outputWidth, (uint32_t) _outputHeight, sx, sy, (uint32_t) source.size.width, (uint32_t) source.size.height, dx, dy, dw, dh) == 0) {
+    if (darling_screen_capture_convert_bgra_rect(frame, base, stride, (uint32_t) _outputWidth, (uint32_t) _outputHeight,
+            (int32_t) (source.origin.x - bounds.origin.x), (int32_t) (source.origin.y - bounds.origin.y),
+            (uint32_t) source.size.width, (uint32_t) source.size.height, dx, dy, dw, dh) == 0) {
         uint32_t y;
         for (y = 0; y < dh; y++) swizzleBGRA(base + (dy + y) * stride + dx * 4, dw, _pixelFormat);
     }
     IOSurfaceUnlock(surface, 0, NULL);
-    update = [[CGDisplayStreamUpdate alloc] initWithRect: destination dropCount: drops];
-    if (_queue != NULL) {
-        CGDisplayStreamFrameAvailableHandler handler = [_handler retain];
-        CFRetain(surface); [update retain];
-        dispatch_async(_queue, ^{
-            @synchronized (self) { if (_inFlight > 0) _inFlight--; }
-            handler(kCGDisplayStreamFrameStatusFrameComplete, pts, surface, (CGDisplayStreamUpdateRef) update);
-            IOSurfaceDecrementUseCount(surface);
-            CFRelease(surface); [update release]; [handler release];
-        });
-        [update release];
-    } else {
-        CFRunLoopSourceRef sourceRef = [self runLoopSource];
-        DarlingDisplayFrame *item = [[DarlingDisplayFrame alloc] init];
-        item->surface = (IOSurfaceRef) CFRetain(surface);
-        item->update = update;
-        item->displayTime = pts;
-        @synchronized (_pending) { [_pending addObject: item]; }
-        [item release];
-        if (sourceRef != NULL) { CFRunLoopSourceSignal(sourceRef); CFRunLoopWakeUp(CFRunLoopGetMain()); CFRunLoopWakeUp(CFRunLoopGetCurrent()); }
-    }
+    [self deliverSurface: surface rect: destination time: pts drops: drops];
 }
 #endif
 @end
@@ -550,9 +687,7 @@ CFTypeID CGDisplayStreamUpdateGetTypeID(void) { return (CFTypeID) [CGDisplayStre
 
 static CGDisplayStreamRef createStream(CGDirectDisplayID display, size_t outputWidth, size_t outputHeight, int32_t pixelFormat, CFDictionaryRef properties, CGDisplayStreamFrameAvailableHandler handler, dispatch_queue_t queue) {
     if (handler == NULL || outputWidth == 0 || outputHeight == 0) return NULL;
-#if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
     if (ioSurfacePixelFormat(pixelFormat) == 0) return NULL;
-#endif
     return (CGDisplayStreamRef) [[CGDisplayStream alloc] initWithDisplay: display width: outputWidth height: outputHeight pixelFormat: pixelFormat properties: properties handler: handler queue: queue];
 }
 CGDisplayStreamRef CGDisplayStreamCreate(CGDirectDisplayID display, size_t outputWidth, size_t outputHeight, int32_t pixelFormat, CFDictionaryRef properties, CGDisplayStreamFrameAvailableHandler handler) {

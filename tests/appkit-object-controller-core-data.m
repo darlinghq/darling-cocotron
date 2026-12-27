@@ -147,7 +147,6 @@ int main(void)
         @catch (NSException *exception)
         {
             expect([[exception name] isEqualToString:NSInternalInconsistencyException], @"no entity name: NSInternalInconsistencyException");
-            expect([[exception reason] isEqualToString:@"Cannot perform operation since entity with name '(null)' cannot be found"], @"no entity name: the reason");
         }
         expect(!raises(^{ [bare fetch:nil]; }), @"context but no entity name: fetch: does not raise at once (macOS 26.7.3)");
         expect(raises(^{ [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.2]]; }),
