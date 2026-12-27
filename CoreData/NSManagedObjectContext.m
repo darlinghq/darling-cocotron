@@ -362,7 +362,7 @@ static id batchUUIDValue(id value, NSAttributeDescription *attribute, NSManagedO
     if (value == [NSNull null]) {
         if (![attribute isOptional])
             [NSException raise: NSInvalidArgumentException
-                        format: @"Invalid NULL value for key (%@) passed to propertiesToUpdate:", [attribute name]];
+                        format: @"a batch update cannot set %@ to NSNull", [attribute name]];
         return nil;
     }
     if ([value isKindOfClass: [NSExpression class]])
@@ -373,7 +373,7 @@ static id batchUUIDValue(id value, NSAttributeDescription *attribute, NSManagedO
 
     if (uuid == nil)
         [NSException raise: NSInvalidArgumentException
-                    format: @"Unexpected or improperly formatted UUID parameter with type %@, expected NSUUID or well-formed NSString",
+                    format: @"a UUID attribute takes an NSUUID or a valid UUID string; this %@ is neither",
                             [value class]];
     return uuid;
 }

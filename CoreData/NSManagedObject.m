@@ -1278,7 +1278,7 @@ static NSSet *relatedIDs(id value) {
                 value = nil;
             if (value != nil && ![value isKindOfClass: [NSUUID class]])
                 [NSException raise: NSInvalidArgumentException
-                            format: @"Unacceptable type of value for attribute: property = \"%@\"; desired type = NSUUID; given type = %@; value = %@.",
+                            format: @"the attribute %@ takes an NSUUID, not the %@ %@",
                                     propertyName, [value class], value];
         }
         [self willChangeValueForKey: propertyName];
