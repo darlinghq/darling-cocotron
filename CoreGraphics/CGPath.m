@@ -381,7 +381,7 @@ CGPathRef CGPathCreateWithRoundedRect(CGRect rect, CGFloat cornerWidth,
 }
 
 CGRect CGPathGetPathBoundingBox(CGPathRef path) {
-    return O2PathGetBoundingBox((O2PathRef)path);
+    return O2PathGetPathBoundingBox((O2PathRef)path);
 }
 
 CGPathRef CGPathCreateCopyByTransformingPath(CGPathRef path,

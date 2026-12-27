@@ -473,6 +473,77 @@ O2Rect O2PathGetBoundingBox(O2PathRef self) {
     return result;
 }
 
+static double between(double a, double b, double t) {
+    return a + t * (b - a);
+}
+
+// Where the derivative a*t*t + b*t + c of a curve is zero, the curve may reach further than its ends. Division by zero
+// gives a value that the range test refuses.
+static void addExtremes(double a, double b, double c, double p0, double p1, double p2, double p3, double *low, double *high) {
+    double root = b * b - 4 * a * c;
+    if (!(root >= 0))
+        return;
+    double q = -(b + copysign(sqrt(root), b)) / 2;
+    double at[2] = {q / a, c / q};
+    for (int i = 0; i < 2; i++) {
+        double t = at[i];
+        if (!(t > 0 && t < 1))
+            continue;
+        double a01 = between(p0, p1, t), a12 = between(p1, p2, t), a23 = between(p2, p3, t);
+        double v = between(between(a01, a12, t), between(a12, a23, t), t);
+        *low = fmin(*low, v);
+        *high = fmax(*high, v);
+    }
+}
+
+static void addCurve(double p0, double p1, double p2, double p3, double *low, double *high) {
+    addExtremes(p3 - p0 + 3 * (p1 - p2), 2 * (p0 - 2 * p1 + p2), p1 - p0, p0, p1, p2, p3, low, high);
+}
+
+O2Rect O2PathGetPathBoundingBox(O2PathRef self) {
+    if (self == NULL || self->_numberOfPoints == 0)
+        return O2RectMake(INFINITY, INFINITY, 0, 0); // the null rectangle
+
+    const O2Point *p = self->_points;
+    O2Point start = p[0], from = p[0];
+    double x0 = from.x, x1 = from.x, y0 = from.y, y1 = from.y;
+
+    for (size_t i = 0; i < self->_numberOfElements; i++) {
+        switch (self->_elements[i]) {
+        case kO2PathElementMoveToPoint:
+            start = from = *p++;
+            break;
+        case kO2PathElementAddLineToPoint:
+            from = *p++;
+            break;
+        case kO2PathElementAddQuadCurveToPoint: {
+            // the same curve with two control points
+            O2Point c = p[0], to = p[1];
+            addCurve(from.x, (from.x + 2.0 * c.x) / 3, (to.x + 2.0 * c.x) / 3, to.x, &x0, &x1);
+            addCurve(from.y, (from.y + 2.0 * c.y) / 3, (to.y + 2.0 * c.y) / 3, to.y, &y0, &y1);
+            from = to;
+            p += 2;
+            break;
+        }
+        case kO2PathElementAddCurveToPoint:
+            addCurve(from.x, p[0].x, p[1].x, p[2].x, &x0, &x1);
+            addCurve(from.y, p[0].y, p[1].y, p[2].y, &y0, &y1);
+            from = p[2];
+            p += 3;
+            break;
+        case kO2PathElementCloseSubpath:
+            from = start;
+            break;
+        }
+        x0 = fmin(x0, from.x);
+        x1 = fmax(x1, from.x);
+        y0 = fmin(y0, from.y);
+        y1 = fmax(y1, from.y);
+    }
+    // the points of a null rectangle are at infinity
+    return O2RectMake(x0, y0, x0 == x1 ? 0 : x1 - x0, y0 == y1 ? 0 : y1 - y0);
+}
+
 void O2PathApply(O2PathRef self, void *info, O2PathApplierFunction function) {
     size_t i, pointIndex = 0;
     O2PathElement element;
