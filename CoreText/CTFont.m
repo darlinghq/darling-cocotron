@@ -154,7 +154,14 @@ static CTFontRef createFont(CGFontRef graphicsFont, CGFloat size) {
     // A size of 0 or less means the default size of 12 points; NaN is kept.
     if (size <= 0)
         size = 12;
-    return (CTFontRef) [[KTFont alloc] initWithFont: graphicsFont size: size];
+    // The bundled system font is drawn differently at different sizes (its optical size axis).
+    O2Font_freetype *sized = nil;
+    if ([(id) graphicsFont isKindOfClass: [O2Font_freetype class]])
+        sized = [(O2Font_freetype *) graphicsFont copyForPointSize: size];
+    CTFontRef result = (CTFontRef) [[KTFont alloc] initWithFont: sized != nil ? (CGFontRef) sized : graphicsFont
+                                                           size: size];
+    [sized release];
+    return result;
 }
 
 // Set on the fonts made for the system UI font types; see CTFontDescriptorIsSystemUIFont().
@@ -320,8 +327,23 @@ static BOOL familyMatches(CFStringRef actualFamily, CFStringRef requestedFamily)
     return matches;
 }
 
+// The PostScript name of the font's face, which for a stand-in of the system font is not the font's name.
+static CFStringRef copyFaceName(CTFontRef font) {
+    CGFontRef graphicsFont = CTFontCopyGraphicsFont(font, NULL);
+    CFStringRef name = graphicsFont != NULL ? O2FontCopyFaceName((O2FontRef) graphicsFont) : NULL;
+    CGFontRelease(graphicsFont);
+    return name;
+}
+
+static BOOL usesSystemLineMetrics(CTFontRef font) {
+    CGFontRef graphicsFont = CTFontCopyGraphicsFont(font, NULL);
+    BOOL system = O2FontUsesSystemLineMetrics((O2FontRef) graphicsFont);
+    CGFontRelease(graphicsFont);
+    return system;
+}
+
 static CTFontRef copyFontInFamilyWithStyleName(CFStringRef family, CFStringRef styleName,
-                                                CGFloat size, const CGAffineTransform *matrix)
+                                                CGFloat size, const CGAffineTransform *matrix, BOOL system)
 {
     if (family == NULL || styleName == NULL)
         return NULL;
@@ -341,7 +363,8 @@ static CTFontRef copyFontInFamilyWithStyleName(CFStringRef family, CFStringRef s
             continue;
         CFStringRef faceName = CTFontDescriptorCopyAttribute(face, kCTFontNameAttribute);
         if (faceName != NULL) {
-            result = CTFontCreateWithName(faceName, size, matrix);
+            result = CTFontCreateWithName(
+                    system ? (CFStringRef) O2FontSystemNameForFace((NSString *) faceName) : faceName, size, matrix);
             CFRelease(faceName);
         }
     }
@@ -641,10 +664,12 @@ static CTFontRef copyFontMatchingDescriptorTraits(CTFontRef base, CTFontDescript
     if (styleName != NULL &&
         ((!hasSymbolic && !hasTargetWeight && !hasSlant && !hasWidth && !hasCSSWidth) ||
          (hadExplicitName && !styleOK && traitsOK && familyOK))) {
-        result = copyFontInFamilyWithStyleName(searchFamily, styleName, size, matrix);
+        result = copyFontInFamilyWithStyleName(searchFamily, styleName, size, matrix,
+                                               usesSystemLineMetrics(base) && familyOK);
         if (result == NULL && explicitFamily != NULL && resolvedFamily != NULL &&
             !CFEqual(explicitFamily, resolvedFamily))
-            result = copyFontInFamilyWithStyleName(resolvedFamily, styleName, size, matrix);
+            result = copyFontInFamilyWithStyleName(resolvedFamily, styleName, size, matrix,
+                                                   usesSystemLineMetrics(base));
     }
     if (styleName != NULL)
         CFRelease(styleName);
@@ -726,7 +751,7 @@ static CTFontRef fontOfNamelessDescriptor(CTFontDescriptorRef descriptor, CGFloa
     CTFontRef base = NULL;
     BOOL isSystemUI = NO;
     if (design != NULL && CFEqual(design, kCTFontUIFontDesignMonospaced))
-        base = CTFontCreateWithName(CFSTR("monospace"), resolvedSize, matrix);
+        base = CTFontCreateWithName(CFSTR(".AppleSystemUIFontMonospaced"), resolvedSize, matrix);
     else if (design != NULL && CFEqual(design, kCTFontUIFontDesignSerif))
         base = CTFontCreateWithName(CFSTR("serif"), resolvedSize, matrix);
     else {
@@ -916,7 +941,7 @@ static CGFloat weightOfFont(CTFontRef font) {
 }
 
 static BOOL fontHasPostScriptName(CTFontRef font, CFStringRef name) {
-    CFStringRef own = CTFontCopyPostScriptName(font);
+    CFStringRef own = copyFaceName(font);
     BOOL same = own != NULL && name != NULL && CFEqual(own, name);
     if (own != NULL)
         CFRelease(own);
@@ -957,13 +982,22 @@ static CTFontRef copyFontInFamily(CTFontRef font, CGFloat size, const CGAffineTr
 
     CTFontRef best = NULL;
     CGFloat bestDistance = 0;
-    CFStringRef originalName = CTFontCopyPostScriptName(font);
+    CFStringRef originalName = copyFaceName(font);
+    // Another face of the system font's own family is still the system font; a face of another family is not.
+    BOOL system = NO;
+    if (usesSystemLineMetrics(font)) {
+        CFStringRef ownFamily = CTFontCopyFamilyName(font);
+        system = familyMatches(ownFamily, family) || O2FontIsSystemName((NSString *) family);
+        if (ownFamily != NULL)
+            CFRelease(ownFamily);
+    }
     for (CFIndex i = 0; i < CFArrayGetCount(faces); i++) {
         CTFontDescriptorRef faceDescriptor = (CTFontDescriptorRef) CFArrayGetValueAtIndex(faces, i);
         CFStringRef faceName = CTFontDescriptorCopyAttribute(faceDescriptor, kCTFontNameAttribute);
         if (faceName == NULL)
             continue;
-        CTFontRef candidate = CTFontCreateWithName(faceName, size, matrix);
+        CTFontRef candidate = CTFontCreateWithName(
+                system ? (CFStringRef) O2FontSystemNameForFace((NSString *) faceName) : faceName, size, matrix);
         CFRelease(faceName);
         if (candidate == NULL)
             continue;
