@@ -32,6 +32,7 @@
 #import "X11AlphaShape.h"
 #import "X11Fullscreen.h"
 #import "X11WindowManager.h"
+#import "X11Occlusion.h"
 
 #import <Foundation/NSString.h>
 #import <Foundation/NSData.h>
@@ -360,6 +361,11 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 	switch (place)
 	{
 		case kCGSOrderOut:
+			// The window whose application stayed active gets the keyboard back. A window manager may prefer
+			// another window of this process, which would activate the process.
+			if (_focusBefore != None && [self toplevelHoldsKeyboardFocus])
+				[self _activateWindow: _focusBefore];
+			_focusBefore = None;
 			XUnmapWindow(_display, _window);
 			_toplevelShown = NO;
 			[self _cgsWindowShownChanged: NO];
@@ -1692,15 +1698,9 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 
 	if (X11WindowManagerIsRunning(_display))
 	{
-		XEvent event;
-		memset(&event, 0, sizeof(event));
-		event.xclient.type = ClientMessage;
-		event.xclient.window = _window;
-		event.xclient.message_type = XInternAtom(_display, "_NET_ACTIVE_WINDOW", False);
-		event.xclient.format = 32;
-		event.xclient.data.l[0] = 1; // source indication: application
-		event.xclient.data.l[1] = CurrentTime;
-		XSendEvent(_display, DefaultRootWindow(_display), False, SubstructureRedirectMask | SubstructureNotifyMask, &event);
+		if (_toplevelNonactivating)
+			_focusBefore = X11OcclusionActiveWindow(_display);
+		[self _activateWindow: _window];
 		XFlush(_display);
 		_wantsInputFocus = NO;
 		return;
@@ -1720,6 +1720,19 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 		// Not viewable yet (the map request is still pending): retry on MapNotify.
 		_wantsInputFocus = YES;
 	}
+}
+
+-(void) _activateWindow:(Window) window
+{
+	XEvent event;
+	memset(&event, 0, sizeof(event));
+	event.xclient.type = ClientMessage;
+	event.xclient.window = window;
+	event.xclient.message_type = XInternAtom(_display, "_NET_ACTIVE_WINDOW", False);
+	event.xclient.format = 32;
+	event.xclient.data.l[0] = 1; // source indication: application
+	event.xclient.data.l[1] = CurrentTime;
+	XSendEvent(_display, DefaultRootWindow(_display), False, SubstructureRedirectMask | SubstructureNotifyMask, &event);
 }
 
 -(CGError) requestToplevelKeyboardFocus
@@ -2290,6 +2303,19 @@ static BOOL X11HasWindowManager(Display* display)
 	wmHints.flags = InputHint;
 	wmHints.input = hints->acceptsKeyboardInput ? True : False;
 	XSetWMHints(_display, _window, &wmHints);
+
+	_toplevelNonactivating = hints->nonactivating;
+	// Read by every Darling process when the focus moves (see windowIsNonactivating() in CGSConnectionX11.m).
+	Atom nonactivating = XInternAtom(_display, "_DARLING_NONACTIVATING", False);
+	if (hints->nonactivating)
+	{
+		unsigned long one = 1;
+		XChangeProperty(_display, _window, nonactivating, XA_CARDINAL, 32, PropModeReplace, (const unsigned char*) &one, 1);
+	}
+	else
+	{
+		XDeleteProperty(_display, _window, nonactivating);
+	}
 
 	Atom userTime = XInternAtom(_display, "_NET_WM_USER_TIME", False);
 	if (!hints->takesFocusWhenShown)
