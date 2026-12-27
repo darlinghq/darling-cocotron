@@ -39,6 +39,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2PDFxrefEntry.h>
 
 #import <stddef.h>
+#import <string.h>
 
 static BOOL O2PDFScannerDumpStream = NO;
 
@@ -1223,7 +1224,7 @@ BOOL O2PDFParseIndirectObject(NSData *data, O2PDFInteger position,
 
     if ([identifier identifier] == O2PDFIdentifier_stream) {
         O2PDFDictionary *dictionary;
-        O2PDFInteger streamLength;
+        O2PDFInteger streamLength = 0;
 
         if (![object checkForType: kO2PDFObjectTypeDictionary
                             value: &dictionary])
@@ -1231,29 +1232,50 @@ BOOL O2PDFParseIndirectObject(NSData *data, O2PDFInteger position,
                               @"Expecting dictionary for stream, got %@",
                               object);
 
-        if (![dictionary getIntegerForKey: "Length" value: &streamLength])
-            return debugError(bytes, length, position,
-                              @"stream dictionary does not contain /Length");
+        if (position < length && bytes[position] == CR)
+            position++;
+        if (position < length && bytes[position] == LF)
+            position++;
 
-        if (bytes[position] == CR)
-            position++;
-        if (bytes[position] == LF)
-            position++;
+        O2PDFInteger rest = length - position, end;
+        BOOL sound = [dictionary getIntegerForKey: "Length" value: &streamLength] &&
+                     streamLength >= 0 && streamLength <= rest &&
+                     O2PDFScanIdentifier(bytes, length, position + streamLength, &end, &identifier) &&
+                     ([identifier identifier] == O2PDFIdentifier_endstream ||
+                      ([identifier identifier] == O2PDFIdentifier_endobj &&
+                       memmem(bytes + position, streamLength, "endstream", 9) == NULL));
+        // Only endstream is missing: endobj is read again below.
+        if (sound && [identifier identifier] == O2PDFIdentifier_endobj)
+            end = position + streamLength;
+        if (!sound) {
+            // /Length is missing or wrong. The data then ends before the next endstream,
+            // without the end-of-line marker that precedes it (ISO 32000-1 7.3.8).
+            const char *found = memmem(bytes + position, rest, "endstream", 9);
+            if (found != NULL) {
+                O2PDFInteger stop = found - bytes;
+                end = stop + 9;
+                if (stop > position && bytes[stop - 1] == LF)
+                    stop--;
+                if (stop > position && bytes[stop - 1] == CR)
+                    stop--;
+                streamLength = stop - position;
+                sound = YES;
+            } else {
+                streamLength = MAX(0, MIN(streamLength, rest));
+            }
+        }
 
         object = [[[O2PDFStream alloc] initWithDictionary: dictionary
                                                      xref: xref
-                                                 position: position]
+                                                    range: NSMakeRange(position, streamLength)]
                 autorelease];
 
-        position += streamLength;
-
-        if (!O2PDFScanIdentifier(bytes, length, position, &position,
-                                 &identifier))
-            return debugError(bytes, length, position, @"Expecting identifier");
-        if ([identifier identifier] != O2PDFIdentifier_endstream)
-            return debugError(bytes, length, position,
-                              @"Expecting endstream identifier, got %@",
-                              identifier);
+        // A file cut off inside the stream has nothing more to check.
+        if (!sound) {
+            *objectp = object;
+            return YES;
+        }
+        position = end;
 
         if (!O2PDFScanIdentifier(bytes, length, position, &position,
                                  &identifier))
