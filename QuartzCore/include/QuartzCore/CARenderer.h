@@ -44,6 +44,9 @@ CA_EXPORT NSString *const kCARendererClearsDestination;
 - (void) beginFrameAtTime: (CFTimeInterval) currentTime
                 timeStamp: (CVTimeStamp *) timeStamp;
 
+// Adds a rectangle to the region that the next -render has to draw.
+- (void) addUpdateRect: (CGRect) rect;
+
 - (void) render;
 
 - (void) endFrame;

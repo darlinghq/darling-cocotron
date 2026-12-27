@@ -4167,6 +4167,10 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
     }
 }
 
+// -render draws the whole layer tree, so every rectangle that is added is drawn.
+- (void) addUpdateRect: (CGRect) rect {
+}
+
 - (void) render {
     const uint64_t frame = CAFrameBegin();
     @try {
