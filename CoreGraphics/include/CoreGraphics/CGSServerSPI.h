@@ -90,4 +90,8 @@ COREGRAPHICS_EXPORT CGEventRef CGEventCreateNextEvent(CGSConnectionID cid);
 // Images of the windows' contents, one per window, or NULL when they cannot be captured.
 COREGRAPHICS_EXPORT CFArrayRef CGSHWCaptureWindowList(CGSConnectionID cid, CGSWindowID *windowList, uint32_t windowCount, uint32_t options);
 
+// Not from WebKit: the types are those of a public example (gist.github.com/softbrada/4890185831a2eafaba5492ffb79d7a3d).
+// GUESS from the name: whether a process does not take its events. The argument is a ProcessSerialNumber.
+COREGRAPHICS_EXPORT bool CGSEventIsAppUnresponsive(CGSConnectionID cid, const void *processSerialNumber);
+
 #endif
