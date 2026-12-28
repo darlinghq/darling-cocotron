@@ -173,7 +173,9 @@ static char progressIndicatorFontKey;
 
 - (void) drawIndeterminateCircular {
     // the leading spoke moves clockwise as the animation runs; at rest it is at the top
-    NSInteger phase = lround(_animationValue * 11);
+    NSInteger phase = ((NSInteger) floor(_animationValue * 12.0 + 1e-9)) % 12;
+    if (phase < 0)
+        phase += 12;
 
     [[self graphicsStyle] drawSpinningProgressIndicatorInRect: [self _spinnerRect] phase: phase];
 }
@@ -312,8 +314,10 @@ static char progressIndicatorFontKey;
 
 - (void) setAnimationDelay: (double) delay {
     _animationDelay = delay;
-    [self _invalidateTimer];
-    [self _buildTimer];
+    if (_animationTimer != nil) {
+        [self _invalidateTimer];
+        [self _buildTimer];
+    }
 }
 
 - (void) setIndeterminate: (BOOL) flag {
@@ -412,10 +416,18 @@ static char progressIndicatorFontKey;
 }
 
 - (void) animate: sender {
-    _animationValue += 1.0 / [self bounds].size.width;
-
-    if (_animationValue > 1)
-        _animationValue = 0;
+    // GUESS: at the documented default animationDelay of 5/60 s
+    // (https://developer.apple.com/documentation/appkit/nsprogressindicator/animationdelay),
+    // advance a spinning indicator by one of its 12 spokes per step (1.0 s per turn) and
+    // an indeterminate bar across one cycle in 18 steps (1.5 s per cycle), independent of
+    // view width. Using a fixed per-step increment preserves setAnimationDelay: for slowing
+    // or speeding animation.
+    double step = (_style == NSProgressIndicatorSpinningStyle) ? (1.0 / 12.0) : (1.0 / 18.0);
+    _animationValue += step;
+    if (_animationValue >= 1.0 - 1e-9)
+        _animationValue -= floor(_animationValue + 1e-9);
+    if (_animationValue < 0.0)
+        _animationValue = 0.0;
 
     [self setNeedsDisplay: YES];
 }
