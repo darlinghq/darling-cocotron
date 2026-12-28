@@ -86,6 +86,8 @@
 -(BOOL) canReadScreen;
 // Whether events this process posts can reach other programs.
 -(BOOL) canPostEvents;
+// Asks the user to allow that, where the window system wants it, without waiting for the answer. The default does nothing.
+-(void) requestPostEvents;
 // Gives a posted keyboard, mouse or scroll event to the window system, which delivers it to whatever is under the
 // pointer or has the keyboard, this process included. NO: it cannot, the event stays in the process.
 -(BOOL) postEventToWindowSystem:(CGEventRef)event;

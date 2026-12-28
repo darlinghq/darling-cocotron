@@ -30,6 +30,7 @@
 #import "CGSWaylandKeymap.h"
 #import "CGSWaylandClipboard.h"
 #import "CGSWaylandDrag.h"
+#import "CGSWaylandInput.h"
 #import "CGSWaylandPortalShortcuts.h"
 #import "CGSWaylandOutputManager.h"
 #import "CGSWindowWayland.h"
@@ -2443,6 +2444,18 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
         }
     }
     return uids;
+}
+
+- (BOOL) canPostEvents {
+    return CGSWaylandInputAvailable();
+}
+
+- (void) requestPostEvents {
+    CGSWaylandInputRequest();
+}
+
+- (BOOL) postEventToWindowSystem: (CGEventRef) event {
+    return CGSWaylandInputPost(event, [self keyboardFocus] != NULL);
 }
 
 - (CGSWaylandPortalShortcuts *) portalShortcuts {
