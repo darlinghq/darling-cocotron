@@ -392,40 +392,48 @@ static NSDictionary *unboundedAttributes(NSDictionary *attributes) {
 
 - (BOOL) _overhangOfString: (NSAttributedString *) string above: (CGFloat *) above below: (CGFloat *) below {
     *above = *below = 0;
-    NSString *text = [string string];
-    NSUInteger length = [text length];
-    unichar chars[64];
-    if (![self _textMayOverhang: text])
+    if (![self _textMayOverhang: [string string]])
         return NO;
 
     NSMutableAttributedString *fixed = [[string mutableCopy] autorelease];
-    [fixed fixFontAttributeInRange: NSMakeRange(0, length)];
-    NSRange range;
-    for (NSUInteger at = 0; at < length; at = NSMaxRange(range)) {
-        NSFont *used = [fixed attribute: NSFontAttributeName atIndex: at effectiveRange: &range];
-        NSFont *own = [string attribute: NSFontAttributeName atIndex: at effectiveRange: NULL];
+    [fixed fixFontAttributeInRange: NSMakeRange(0, [fixed length])];
+    // The glyphs are those of the shaped text: shaping chooses other forms and moves marks up and down.
+    CTLineRef line = CTLineCreateWithAttributedString((CFAttributedStringRef) fixed);
+    if (line == NULL)
+        return NO;
+    CFArrayRef runs = CTLineGetGlyphRuns(line);
+    for (CFIndex r = 0; r < CFArrayGetCount(runs); r++) {
+        CTRunRef run = (CTRunRef) CFArrayGetValueAtIndex(runs, r);
+        CTFontRef used = (CTFontRef) CFDictionaryGetValue(CTRunGetAttributes(run), kCTFontAttributeName);
+        CFRange covered = CTRunGetStringRange(run);
+        if (used == NULL || covered.length == 0)
+            continue;
+        NSFont *own = [string attribute: NSFontAttributeName atIndex: covered.location effectiveRange: NULL];
         if (own == nil)
             own = [NSFont fontWithName: @"Helvetica" size: 12];
-        if (used == nil || [used isEqual: own])
+        if ([(NSFont *) used isEqual: own])
             continue;
 
         CGFloat ascent = [_layoutManager defaultBaselineOffsetForFont: own];
         CGFloat descent = ceil([_layoutManager _lineHeightForFont: own]) - ascent;
-        for (NSUInteger start = range.location; start < NSMaxRange(range); start += 64) {
-            NSUInteger count = MIN((NSUInteger) 64, NSMaxRange(range) - start);
+        CFIndex glyphCount = CTRunGetGlyphCount(run);
+        for (CFIndex start = 0; start < glyphCount; start += 64) {
+            CFRange part = CFRangeMake(start, MIN((CFIndex) 64, glyphCount - start));
             CGGlyph glyphs[64];
+            CGPoint positions[64];
             CGRect bounds[64];
-            [text getCharacters: chars range: NSMakeRange(start, count)];
-            CTFontGetGlyphsForCharacters((CTFontRef) used, chars, glyphs, count);
-            CTFontGetBoundingRectsForGlyphs((CTFontRef) used, kCTFontOrientationDefault, glyphs, bounds, count);
-            for (NSUInteger i = 0; i < count; i++) {
+            CTRunGetGlyphs(run, part, glyphs);
+            CTRunGetPositions(run, part, positions);
+            CTFontGetBoundingRectsForGlyphs(used, kCTFontOrientationDefault, glyphs, bounds, part.length);
+            for (CFIndex i = 0; i < part.length; i++) {
                 if (glyphs[i] == 0 || CGRectIsEmpty(bounds[i]))
                     continue;
-                *above = MAX(*above, ceil(CGRectGetMaxY(bounds[i]) - ascent));
-                *below = MAX(*below, ceil(-CGRectGetMinY(bounds[i]) - descent));
+                *above = MAX(*above, ceil(positions[i].y + CGRectGetMaxY(bounds[i]) - ascent));
+                *below = MAX(*below, ceil(-(positions[i].y + CGRectGetMinY(bounds[i])) - descent));
             }
         }
     }
+    CFRelease(line);
     return *above > 0 || *below > 0;
 }
 
