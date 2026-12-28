@@ -1695,6 +1695,22 @@ CFStringRef CTFontCopyDisplayName(CTFontRef font)
 
 static NSArray *namesWithLanguages(CTFontRef font, CFIndex nameID, NSArray **fallback);
 
+// The ID in the OpenType name table of the names that are read from it, -1 for any other key.
+static CFIndex nameIDOfKey(CFStringRef nameKey)
+{
+    const struct { CFStringRef key; CFIndex nameID; } names[] = {
+        { kCTFontCopyrightNameKey, 0 },     { kCTFontUniqueNameKey, 3 },      { kCTFontVersionNameKey, 5 },
+        { kCTFontTrademarkNameKey, 7 },     { kCTFontManufacturerNameKey, 8 }, { kCTFontDesignerNameKey, 9 },
+        { kCTFontDescriptionNameKey, 10 },  { kCTFontVendorURLNameKey, 11 },  { kCTFontDesignerURLNameKey, 12 },
+        { kCTFontLicenseNameKey, 13 },      { kCTFontLicenseURLNameKey, 14 }, { kCTFontSampleTextNameKey, 19 },
+        { kCTFontPostScriptCIDNameKey, 20 },
+    };
+    for (size_t i = 0; i < sizeof(names) / sizeof(*names); i++)
+        if (CFEqual(nameKey, names[i].key))
+            return names[i].nameID;
+    return -1;
+}
+
 // Evidence: black-box observation on macOS 26.7.3 (tier 2) with three fonts made for it, with English, French and Japanese as
 // the language of the user, which makes no difference: the English name for Macintosh for the names with an ID up to 7, the
 // one for Windows for the others, else the name in the font's only other language. GUESS: the first one of several languages,
@@ -1713,31 +1729,21 @@ CFStringRef _Nullable CTFontCopyName(CTFontRef font, CFStringRef nameKey)
     if (CFEqual(nameKey, kCTFontStyleNameKey))
         return copyStyleName(font);
 
-    // the name IDs of the OpenType name table
-    const struct { CFStringRef key; CFIndex nameID; } tableNames[] = {
-        { kCTFontCopyrightNameKey, 0 },     { kCTFontUniqueNameKey, 3 },     { kCTFontVersionNameKey, 5 },
-        { kCTFontTrademarkNameKey, 7 },     { kCTFontManufacturerNameKey, 8 }, { kCTFontDesignerNameKey, 9 },
-        { kCTFontDescriptionNameKey, 10 },  { kCTFontVendorURLNameKey, 11 }, { kCTFontDesignerURLNameKey, 12 },
-        { kCTFontLicenseNameKey, 13 },      { kCTFontLicenseURLNameKey, 14 }, { kCTFontSampleTextNameKey, 19 },
-        { kCTFontPostScriptCIDNameKey, 20 },
-    };
-    for (size_t i = 0; i < sizeof(tableNames) / sizeof(*tableNames); i++) {
-        if (!CFEqual(nameKey, tableNames[i].key))
-            continue;
-        NSArray *found = nil;
-        NSArray *names = namesWithLanguages(font, tableNames[i].nameID, &found);
-        if (tableNames[i].nameID <= 7) {
-            // a name table is sorted, with Macintosh before Windows
-            for (NSArray *item in names) {
-                if ([[item objectAtIndex: 0] isEqualToString: @"en"]) {
-                    found = item;
-                    break;
-                }
+    CFIndex nameID = nameIDOfKey(nameKey);
+    if (nameID < 0)
+        return NULL;
+    NSArray *found = nil;
+    NSArray *names = namesWithLanguages(font, nameID, &found);
+    if (nameID <= 7) {
+        // a name table is sorted, with Macintosh before Windows
+        for (NSArray *item in names) {
+            if ([[item objectAtIndex: 0] isEqualToString: @"en"]) {
+                found = item;
+                break;
             }
         }
-        return (CFStringRef) [[found objectAtIndex: 1] copy];
     }
-    return NULL;
+    return (CFStringRef) [[found objectAtIndex: 1] copy];
 }
 
 // Not documented (SPI). Evidence: black-box observation on macOS 15.8.3 (tier 2): the names of the font that the
@@ -1757,14 +1763,26 @@ CFStringRef CTFontDescriptorCopyName(CTFontDescriptorRef descriptor, CFStringRef
     return name;
 }
 
+CFStringRef CTFontCopyLocalizedNameByIDWithLanguages(CTFontRef font, CFIndex nameID, CFArrayRef languages,
+                                                     CFStringRef *actualLanguage);
+
+// Evidence: black-box observation on macOS 26.7.3 (tier 2) with three fonts made for it, for a user of English, French and
+// Japanese: the name and language of CTFontCopyLocalizedNameByIDWithLanguages for the languages of the user. Differences:
+// macOS also gives the family, style and full name in that language; here they are those of CTFontCopyName, without a
+// language. Test: tests/coretext-font-book-names.m
 CFStringRef CTFontCopyLocalizedName(CTFontRef font, CFStringRef nameKey,
                                     CFStringRef  _Nullable *actualLanguage)
 {
-    // macOS gives the name in the language of the user. This gives that of CTFontCopyName, without its language; callers
-    // such as Chromium read *actualLanguage whenever it is non-NULL.
+    // callers such as Chromium read *actualLanguage whenever it is non-NULL
     if (actualLanguage) *actualLanguage = NULL;
     if (!font || !nameKey) return NULL;
-    return CTFontCopyName(font, nameKey);
+    CFIndex nameID = nameIDOfKey(nameKey);
+    if (nameID < 0)
+        return CTFontCopyName(font, nameKey);
+    CFArrayRef languages = CFLocaleCopyPreferredLanguages();
+    CFStringRef name = CTFontCopyLocalizedNameByIDWithLanguages(font, nameID, languages, actualLanguage);
+    CFRelease(languages);
+    return name;
 }
 
 // The names with an ID in the font's name table, in its order, each as an array of the language (CTLanguageCode) and the name.
