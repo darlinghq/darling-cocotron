@@ -301,6 +301,11 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     // An empty frame hides the content until the next nonempty one.
     if (!validFrameOrEmpty(frame)) return;
     _frame = frame; [self updateGeometry];
+    // They are placed from the parent's height and this frame, and a layer that got its new frame first does not ask again.
+    // The parent is not committed here: a configure may be being applied. The position takes effect with the commit
+    // that shows the window at its new size.
+    for (WaylandMetalSurface *metal in [self metalSurfaces])
+        [self placeMetalSurface: metal frame: metal->frame commitParent: NO];
 }
 - (void) setClipRect: (CGRect) clip {
     if (CGRectEqualToRect(clip, _clipRect)) return;
@@ -536,6 +541,10 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
 }
 
 - (void) placeMetalSurface: (WaylandMetalSurface *) metal frame: (CGRect) frame {
+    [self placeMetalSurface: metal frame: frame commitParent: YES];
+}
+
+- (void) placeMetalSurface: (WaylandMetalSurface *) metal frame: (CGRect) frame commitParent: (BOOL) commitParent {
     metal->frame = frame;
     if ([_parent isInvalidated])
         return;
@@ -559,7 +568,7 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
         WaylandMarshal(metal->surface, WP_SURFACE_SET_BUFFER_SCALE, NULL, 0, scaling);
     }
     // the position and the stacking apply with the parent's commit
-    struct wl_proxy *parentSurface = [_parent ensureSurface];
+    struct wl_proxy *parentSurface = commitParent ? [_parent ensureSurface] : NULL;
     if (parentSurface)
         [_parent commitParentSurface: parentSurface];
     [display flush];
@@ -627,13 +636,15 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
 - (void) attachMetalSubsurfaces {
     if ([_parent isInvalidated])
         return;
-    NSArray *list = nil;
-    @synchronized(self) {
-        list = [[_metalSurfaces objectEnumerator] allObjects];
-    }
-    for (WaylandMetalSurface *metal in list) {
+    for (WaylandMetalSurface *metal in [self metalSurfaces]) {
         [self attachSubsurfaceOfMetalSurface: metal];
         [self placeMetalSurface: metal frame: metal->frame];
+    }
+}
+
+- (NSArray *) metalSurfaces {
+    @synchronized(self) {
+        return [[_metalSurfaces objectEnumerator] allObjects];
     }
 }
 
