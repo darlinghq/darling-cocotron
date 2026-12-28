@@ -915,8 +915,9 @@ static BOOL imageIsNamed(NSImage *image, NSString *name, NSString *highlightedNa
     return [NSArray arrayWithObjects: NSAccessibilityIncrementAction, NSAccessibilityDecrementAction, nil];
 }
 
-// Observed on macOS 26.7.3: the step is the slider's alternate increment, or a twentieth of its range without one, and the
-// distance of two tick marks when only those can be chosen. At the end of the range the action is still sent.
+// QUIRK: the step is the slider's alternate increment, or a twentieth of its range without one, and the distance of two
+// tick marks when only those can be chosen. At the end of the range the action is still sent. Not documented. Evidence:
+// black-box observation on macOS 26.7.3 (tier 2). Test: tests/appkit-accessibility-actions.m
 - (BOOL) _accessibilityStep: (int) direction {
     double range = [self maxValue] - [self minValue];
     double step = [self altIncrementValue] > 0 ? [self altIncrementValue] : range / 20;
@@ -972,7 +973,9 @@ static BOOL imageIsNamed(NSImage *image, NSString *name, NSString *highlightedNa
 }
 
 // Moves the knob as the user would: the value stays in the slider's range, on a tick mark if only those can be chosen, and
-// the action is sent (observed on macOS 26.7.3).
+// the action is sent.
+// QUIRK: that the action is sent is not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2). Test:
+// tests/appkit-accessibility-value-types.m
 - (void) setAccessibilityValue: (id) value {
     // QUIRK: anything but a number, also a string, is ignored without an error. Not documented. Evidence: black-box
     // observation on macOS 26.7.3 (tier 2). Test: tests/appkit-accessibility-value-types.m
