@@ -14,6 +14,7 @@
 #import <QuartzCore/CAShapeLayer.h>
 #import <QuartzCore/CATextLayer.h>
 #import <QuartzCore/CATiledLayer.h>
+#import "CADynamicProperties.h"
 #import "CAPathSegments.h"
 #import "CABackdropLayer.h"
 #import "CAFilter.h"
@@ -580,6 +581,7 @@ typedef struct {
     CFTimeInterval begin;
     CFTimeInterval time;
     CFTimeInterval duration;
+    BOOL groupIsOver;
 } CARendererAnimation;
 
 // How long an animation is active, in its own time, given how long a cycle of it takes
@@ -654,22 +656,37 @@ static CGFloat mediaTimingScale(const CARendererAnimation *entry)
                            : zeroToOne;
 }
 
+static BOOL animationEnded(const CARendererAnimation *entry)
+{
+    CAAnimation *animation = entry->animation;
+    float speed = [animation speed];
+    CFTimeInterval cycle = [animation autoreverses] ? entry->duration * 2 : entry->duration;
+    CFTimeInterval total = activeDuration(animation, cycle);
+
+    // The tolerance is for the members of a group, whose times are sums
+    return entry->begin != 0 && speed > 0 && total > 0 &&
+           (entry->time - entry->begin) * speed + [animation timeOffset] > total + 1e-6;
+}
+
 // Whether an animation shows at its time: before it begins and after it has ended only if its fillMode says so.
 static BOOL animationShows(const CARendererAnimation *entry)
 {
     CAAnimation *animation = entry->animation;
     NSString *fill = [animation fillMode];
-    float speed = [animation speed];
-    CFTimeInterval cycle = [animation autoreverses] ? entry->duration * 2 : entry->duration;
-    CFTimeInterval total = activeDuration(animation, cycle);
 
-    if (entry->begin == 0 || speed == 0)
+    if (entry->begin == 0 || [animation speed] == 0)
         return YES;
     if (entry->time < entry->begin)
         return [fill isEqualToString: kCAFillModeBackwards] || [fill isEqualToString: kCAFillModeBoth];
-    // The tolerance is for the members of a group, whose times are sums
-    return !(speed > 0 && total > 0 && (entry->time - entry->begin) * speed + [animation timeOffset] > total + 1e-6) ||
-           [fill isEqualToString: kCAFillModeForwards] || [fill isEqualToString: kCAFillModeBoth];
+    return !animationEnded(entry) || [fill isEqualToString: kCAFillModeForwards] || [fill isEqualToString: kCAFillModeBoth];
+}
+
+// Whether the value of an animation that shows does not change any more. The clock of a group stops at
+// the group's end, so a member may never get past its own.
+static BOOL animationIsOver(const CARendererAnimation *entry)
+{
+    return entry->groupIsOver || animationEnded(entry) ||
+           (entry->duration <= 0 && entry->begin != 0 && entry->time >= entry->begin && [entry->animation speed] > 0);
 }
 
 enum { kMaxRendererAnimations = 64, kMaxGroupDepth = 4 };
@@ -700,7 +717,7 @@ static NSUInteger addGroupMembers(CAAnimationGroup *group,
 
         // Shifted by one so that a member starting with the group is not
         // taken for one that has not begun.
-        CARendererAnimation entry = {member, nil, begin + 1, elapsed + 1, duration};
+        CARendererAnimation entry = {member, nil, begin + 1, elapsed + 1, duration, animationIsOver(parent)};
 
         if (!animationShows(&entry))
             continue;
@@ -1608,6 +1625,86 @@ static CATransform3D interpolateTransformInLayerKey(CALayer *layer, NSString *ke
     return result;
 }
 
+// The key an animation changes: the first part of its key path. One without a key path
+// animates the property it was added for.
+static NSString *animatedKey(CAAnimation *animation, NSString *key)
+{
+    if (![animation isKindOfClass: [CAPropertyAnimation class]])
+        return nil;
+    NSString *path = [(CAPropertyAnimation *) animation keyPath] ?: key;
+    NSRange dot = [path rangeOfString: @"."];
+    return dot.location != NSNotFound ? [path substringToIndex: dot.location] : path;
+}
+
+BOOL _CALayerRedrawsForAnimations(CALayer *layer, CFTimeInterval time, BOOL *ended)
+{
+    if (![layer _hasAnyAnimations])
+        return NO;
+
+    CARendererAnimation list[kMaxRendererAnimations];
+    NSUInteger count = rendererAnimations(layer, time, list);
+    BOOL redraws = NO, running = NO;
+
+    for (NSUInteger i = 0; i < count; i++) {
+        NSString *key = animatedKey(list[i].animation, list[i].key);
+
+        if (key != nil && [[layer class] needsDisplayForKey: key]) {
+            redraws = YES;
+            running = running || !animationIsOver(&list[i]);
+        }
+    }
+    if (ended != NULL)
+        *ended = redraws && !running;
+    return redraws;
+}
+
+// The animated values of the @dynamic properties of a subclass: numbers, points, sizes,
+// rectangles, 3D transforms and colours.
+static void applyDynamicAnimations(CALayer *model, CALayer *presentation, CFTimeInterval time)
+{
+    CARendererAnimation list[kMaxRendererAnimations];
+    NSUInteger count = rendererAnimations(model, time, list);
+    NSMutableSet *done = [NSMutableSet set];
+
+    for (NSUInteger i = 0; i < count; i++) {
+        NSString *key = animatedKey(list[i].animation, list[i].key);
+        const char *type = key != nil ? [model _typeOfDynamicPropertyForKey: key] : NULL;
+
+        if (type == NULL || [done containsObject: key])
+            continue;
+        [done addObject: key];
+
+        id value = [model valueForKey: key], animated = nil;
+        if (strncmp(type, "^{CGColor=", 10) == 0) {
+            animated = (id) interpolateColorInLayerKey(model, key, YES, (CGColorRef) value, time);
+        } else if (type[0] == '{') {
+            NSUInteger size = 0;
+            NSGetSizeAndAlignment(type, &size, NULL);
+            if (size == sizeof(CATransform3D)) {
+                animated = [NSValue valueWithCATransform3D: interpolateTransformInLayerKey(
+                        model, key, YES, [value CATransform3DValue], time)];
+            } else if (size == 2 * sizeof(CGFloat) || size == 4 * sizeof(CGFloat)) {
+                NSUInteger components = size / sizeof(CGFloat);
+                double numbers[kMaxComponents];
+                CGFloat members[kMaxComponents];
+
+                if (!readNumbers(value, numbers, components))
+                    continue;
+                animateComponents(model, key, time, numbers, components, readNumbers);
+                for (NSUInteger c = 0; c < components; c++)
+                    members[c] = numbers[c];
+                animated = [NSValue valueWithBytes: members objCType: type];
+            }
+        } else if (type[0] != '@' && type[0] != '^') {
+            animated = [NSNumber numberWithDouble: interpolateFloatInLayerKey(
+                    model, key, YES, [value doubleValue], time)];
+        }
+        // Past the setter, which would ask the copy for an action
+        if (animated != nil)
+            _CALayerSetValue(presentation, key, animated);
+    }
+}
+
 void _CALayerApplyAnimations(CALayer *model, CALayer *presentation,
                              CFTimeInterval time)
 {
@@ -1648,6 +1745,7 @@ void _CALayerApplyAnimations(CALayer *model, CALayer *presentation,
             model, @"shadowOffset", YES, model.shadowOffset, time)];
     [presentation setShadowPath: interpolatePathInLayerKey(
             model, @"shadowPath", YES, model.shadowPath, time)];
+    applyDynamicAnimations(model, presentation, time);
 }
 
 typedef struct {
@@ -4962,7 +5060,7 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
         }
     }
     [layer _setVisibleRectHint: visible];
-    [layer displayIfNeeded];
+    [layer _displayIfNeededAtTime: currentTime];
 
     NSArray *layerSublayers = layer.sublayers;
     CALayer *mask = layer.mask;
