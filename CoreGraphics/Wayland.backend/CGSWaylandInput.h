@@ -18,28 +18,36 @@
  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  SOFTWARE. */
 
-// Posted keyboard events for other programs, through the xdg-desktop-portal RemoteDesktop interface. The portal asks
-// the user in a dialog of the desktop, which is the only consent there is: nothing of the answer is stored, and
-// a process whose session was refused or has ended is not asked for again.
+// Posted keyboard, mouse and scroll events for other programs, through the xdg-desktop-portal RemoteDesktop interface.
+// The portal asks the user in a dialog of the desktop, which is the only consent there is: nothing of the answer is
+// stored, and a process whose session was refused or has ended is not asked for again.
 // The session belongs to the process. The functions can be called on any thread.
 
 #ifndef CGSWAYLANDINPUT_H
 #define CGSWAYLANDINPUT_H
 
 #import <CoreGraphics/CGEvent.h>
+#import <CoreGraphics/CGSScreen.h>
+#import <Foundation/NSArray.h>
 
 // Whether the desktop takes events from programs and has not refused or ended the session. Never opens the dialog.
 extern BOOL CGSWaylandInputAvailable(void);
 // Opens the dialog, once in the life of the process, and returns without waiting for the answer.
-extern void CGSWaylandInputRequest(void);
+extern void CGSWaylandInputRequest(NSArray<CGSScreen *> *screens);
 // Gives the event to the desktop. NO: it was not taken, also while the user has not answered yet; the first event
-// that could be taken opens the dialog. `echo`: a window of this process has the keyboard, so the event comes back.
-extern BOOL CGSWaylandInputPost(CGEventRef event, BOOL echo);
+// that could be taken opens the dialog. `echo`: a window of this process has the keyboard, so a key comes back.
+// `placed`: the event says where it is to happen. If that place is not certain to be found, it is not taken.
+extern BOOL CGSWaylandInputPost(CGEventRef event, NSArray<CGSScreen *> *screens, BOOL placed, BOOL echo);
 
-// Whether a key of wl_keyboard (an evdev code) is the return of one that was posted. `posted` gets the event, owned by
-// the caller, or NULL for a key that was only pressed for its modifier.
-extern BOOL CGSWaylandInputTakeEcho(uint32_t key, BOOL pressed, CGEventRef *posted);
-// The keyboard has left the windows of this process: nothing comes back any more.
-extern void CGSWaylandInputForgetEchoes(void);
+// Whether a key of wl_keyboard (an evdev code) is the return of one that was posted. `posted` gets the event, owned
+// by the caller, or NULL for a key that was only pressed for its modifier. `milliseconds` is the time that
+// wl_keyboard gave.
+extern BOOL CGSWaylandInputTakeEcho(uint32_t key, BOOL pressed, uint32_t milliseconds, CGEventRef *posted);
+// The keyboard has left the windows of this process: no key comes back any more.
+extern void CGSWaylandInputForgetKeyEchoes(void);
+// The same for the mouse or scroll event that was made of what wl_pointer said. It has to be where one was posted.
+extern BOOL CGSWaylandInputTakePointerEcho(CGEventRef event, uint32_t milliseconds, CGEventRef *posted);
+// Whether a posted movement to this place has not come back, and when it was posted.
+extern BOOL CGSWaylandInputExpectsMotion(CGPoint location, uint32_t *milliseconds);
 
 #endif
