@@ -86,6 +86,78 @@ static int coverage(NSBitmapImageRep *rep, int y) {
     return n;
 }
 
+// https://developer.apple.com/documentation/appkit/nsbutton/bezelcolor
+// A custom bezel changes the drawing, not just the property. Sample the fill away from the title.
+static NSBitmapImageRep *drawTinted(NSButton *button, int *fill) {
+    NSBitmapImageRep *rep = bitmapRepOnePixelPerPoint([button bounds]);
+    [button cacheDisplayInRect: [button bounds] toBitmapImageRep: rep];
+    rgba(rep, 16, 15, fill);
+    return rep;
+}
+
+static int contrastingPixels(NSBitmapImageRep *rep, BOOL lightText) {
+    int count = 0, c[4];
+    for (int y = 8; y < 22; y++)
+        for (int x = 25; x < 65; x++) {
+            rgba(rep, x, y, c);
+            if (c[3] > 240 && (lightText ? MIN(c[0], MIN(c[1], c[2])) > 200
+                                         : MAX(c[0], MAX(c[1], c[2])) < 55))
+                count++;
+        }
+    return count;
+}
+
+static void testRoundedBezelColor(void) {
+    NSButton *button = [[NSButton alloc] initWithFrame: NSMakeRect(0, 0, 90, 32)];
+    [button setButtonType: NSButtonTypeMomentaryPushIn];
+    [button setBezelStyle: NSBezelStyleRounded];
+    [button setTitle: @"Test"];
+    [[window contentView] addSubview: button];
+    NSImage *glyph = [[NSImage alloc] initWithSize: NSMakeSize(12, 12)];
+    [glyph lockFocus];
+    [[NSColor redColor] setFill];
+    NSRectFill(NSMakeRect(0, 0, 12, 12));
+    [glyph unlockFocus];
+    [glyph setTemplate: YES];
+    int c[4], original[4];
+    for (int dark = 0; dark < 2; dark++) {
+        [button setAppearance: [NSAppearance appearanceNamed: dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua]];
+        drawTinted(button, original);
+        [button setBezelColor: [NSColor blueColor]];
+        NSBitmapImageRep *rep = drawTinted(button, c);
+        CHECK(near(c, 0, 0, 255, 3));
+        CHECK(contrastingPixels(rep, YES) > 8);
+        [button setBezelColor: [NSColor greenColor]];
+        [[button cell] setHighlighted: YES];
+        drawTinted(button, c);
+        CHECK(c[1] > 140 && c[1] > c[2] + 120 && (c[0] > 10 || c[1] < 245));
+        [[button cell] setHighlighted: NO];
+        [button setBezelColor: [NSColor blueColor]];
+        [button setEnabled: NO];
+        drawTinted(button, c);
+        CHECK(c[2] > 245 && c[0] < 10 && c[3] > 165 && c[3] < 185);
+        [button setEnabled: YES];
+        [button setBezelColor: [NSColor yellowColor]];
+        rep = drawTinted(button, c);
+        CHECK(near(c, 255, 255, 0, 3));
+        CHECK(contrastingPixels(rep, NO) > 8);
+        [button setImage: glyph];
+        [button setImagePosition: NSImageOnly];
+        rgba(drawTinted(button, c), 45, 15, c);
+        CHECK(near(c, 0, 0, 0, 3));
+        [button setBezelColor: [NSColor blueColor]];
+        rgba(drawTinted(button, c), 45, 15, c);
+        CHECK(near(c, 255, 255, 255, 3));
+        [button setImage: nil];
+        [button setImagePosition: NSNoImage];
+        [button setBezelColor: nil];
+        drawTinted(button, c);
+        for (int i = 0; i < 4; i++)
+            CHECK(c[i] == original[i]);
+    }
+    [button removeFromSuperview];
+}
+
 static NSBitmapImageRep *renderPush(BOOL defaulted, BOOL pressed, BOOL enabled) {
     NSButton *button = [[NSButton alloc] initWithFrame: NSMakeRect(0, 0, 80, 32)];
     [[window contentView] addSubview: button];
@@ -134,6 +206,8 @@ int main(void)
                                                        backing: NSBackingStoreBuffered
                                                          defer: NO];
         int c[4];
+
+        testRoundedBezelColor();
 
         // check box, off: white inside, gray outline, 14 points wide
         NSBitmapImageRep *rep = render(NSButtonTypeSwitch, NSControlSizeRegular, NSControlStateValueOff, NO, YES);
