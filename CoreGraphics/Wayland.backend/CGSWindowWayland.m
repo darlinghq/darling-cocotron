@@ -538,7 +538,7 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
             [self updateLevelParent];
         // The compositor refused the grab while the pop-up was being made: it is made again without one.
         if (_grabRefused && _popupGrabbed) {
-            [self unmapRefusedPopup];
+            [self unmapPopup];
             return [self ensureRole];
         }
         return YES;
@@ -546,7 +546,7 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
 }
 
 // A pop-up can not be shown again once dismissed: its role goes, and the surface is left without a buffer.
-- (void) unmapRefusedPopup {
+- (void) unmapPopup {
     [self destroyRole];
     union wl_argument attach[3] = {{.o = NULL}, {.i = 0}, {.i = 0}};
     union wl_argument none[1] = {{.o = NULL}};
@@ -562,7 +562,7 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
             (!window->_popupGrabbed && !_popupGrabbed))
             continue;
         [window retain];
-        [window unmapRefusedPopup];
+        [window unmapPopup];
         CGSToplevelEvent event = {.kind = kCGSToplevelEventDismissed, .rect = CGRectNull};
         [window postToplevelEvent: &event];
         [window release];
@@ -1767,7 +1767,7 @@ static const CGFloat kTitleStripHeight = 22;
                 // Never seen: not a dismissal by the user, but a grab the compositor would not give.
                 _grabRefused = YES;
                 if (!_popupMaking) {
-                    [self unmapRefusedPopup];
+                    [self unmapPopup];
                     [self ensureRole];
                 }
             } else {
