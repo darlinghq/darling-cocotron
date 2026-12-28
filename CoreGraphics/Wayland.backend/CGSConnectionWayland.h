@@ -338,6 +338,7 @@ typedef enum {
 // The wl_output of the display whose bounds contain the center of the rectangle (global coordinates, as
 // CGDisplayBounds() reports them), NULL when no display does.
 - (struct wl_proxy *) outputProxyForDisplayRect: (CGRect) rect;
+- (struct wl_proxy *) outputProxyForPlacingRect: (CGRect) rect displayBounds: (CGRect *) bounds;
 // A point of the displays' global space (as CGDisplayBounds() reports it) in the compositor's logical layout.
 - (CGPoint) compositorPointForDisplayPoint: (CGPoint) point;
 // The surface under a point of a surface the compositor gave the pointer: the surface itself, unless a window attached
