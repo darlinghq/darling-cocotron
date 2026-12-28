@@ -1579,8 +1579,6 @@ void _CALayerApplyAnimations(CALayer *model, CALayer *presentation,
     [presentation setBackgroundColor: interpolateColorInLayerKey(
             model, @"backgroundColor", YES, model.backgroundColor, time)];
     [presentation setBorderColor: interpolateColorInLayerKey(
-    // Whether it is drawn as the input of its filters instead: without them, its clip and its mask.
-    BOOL isFilterInput;
             model, @"borderColor", YES, model.borderColor, time)];
     [presentation setShadowColor: interpolateColorInLayerKey(
             model, @"shadowColor", YES, model.shadowColor, time)];
@@ -1650,6 +1648,8 @@ typedef struct {
     // drawn with when that is not its own.
     CALayer *silhouette;
     CGSize silhouetteSize;
+    // Whether it is drawn as the input of its filters instead: without them, its clip and its mask.
+    BOOL isFilterInput;
 } CARendererFrameState;
 
 static void mat4Identity(GLdouble *m) {
@@ -4720,7 +4720,6 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
     // of CALayerContext's glOrtho projection, so they were clipped away.
     glDisable(GL_DEPTH_TEST);
 
-    frameState.isFilterInput = NO;
     glEnableClientState(GL_VERTEX_ARRAY);
 
     glEnable(GL_BLEND);
@@ -4745,6 +4744,7 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
     frameState.modelviewValid = YES;
     frameState.silhouette = nil;
     frameState.silhouetteSize = CGSizeZero;
+    frameState.isFilterInput = NO;
 
     GLdouble rootMatrix[16];
     mat4Identity(rootMatrix);
