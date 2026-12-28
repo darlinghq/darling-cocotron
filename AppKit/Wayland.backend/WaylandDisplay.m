@@ -245,6 +245,7 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     _outputs = [NSMutableArray new];
     _afterDispatch = [NSMutableArray new];
     _windows = CFArrayCreateMutable(NULL, 0, NULL);
+    _layerWindows = CFArrayCreateMutable(NULL, 0, NULL);
 
     // The process has one connection to the compositor and CoreGraphics owns it: it reads its socket and
     // dispatches the events of every object on it, this display's included, then tells the observer
@@ -353,6 +354,8 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     [_afterDispatch release];
     if (_windows != NULL)
         CFRelease(_windows);
+    if (_layerWindows != NULL)
+        CFRelease(_layerWindows);
 
     [super dealloc];
 }
@@ -1839,7 +1842,50 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
     _CGSNativeConnectionPointerLockTargetChanged();
 }
 
+#pragma mark - Windows above other applications
+
+- (void) layerWindowMapped: (WaylandWindow *) window {
+    CFArrayAppendValue(_layerWindows, window);
+}
+
+// Orders a window that is a layer surface of its own above or below the others, within its level, and shows it. The
+// compositor stacks the surfaces of a layer in the order they were mapped in and has no request to change that, so the
+// windows that have to be above it, and are not, are mapped again.
+- (void) orderLayerWindow: (WaylandWindow *) window above: (BOOL) above other: (WaylandWindow *) other {
+    NSMutableArray *wanted = [NSMutableArray array];
+    CFIndex count = CFArrayGetCount(_layerWindows);
+    for (CFIndex i = 0; i < count; i++) {
+        WaylandWindow *shown = (WaylandWindow *) CFArrayGetValueAtIndex(_layerWindows, i);
+        // One that was ordered out goes away at the end of the run loop pass.
+        if (shown != window && ![shown isUnmapPending])
+            [wanted addObject: shown];
+    }
+    NSInteger rank = [window layerRank];
+    NSUInteger place = [wanted indexOfObjectIdenticalTo: other];
+    if (place != NSNotFound && [other layerRank] == rank) {
+        place += above ? 1 : 0;
+    } else {
+        for (place = 0; place < [wanted count]; place++) {
+            NSInteger its = [(WaylandWindow *) [wanted objectAtIndex: place] layerRank];
+            if (above ? its > rank : its >= rank)
+                break;
+        }
+    }
+    [wanted insertObject: window atIndex: place];
+
+    // What is mapped in the wanted order already, from the lowest up, stays.
+    NSUInteger kept = 0;
+    for (CFIndex i = 0; i < count && kept < [wanted count]; i++)
+        if (CFArrayGetValueAtIndex(_layerWindows, i) == [wanted objectAtIndex: kept])
+            kept++;
+    for (; kept < [wanted count]; kept++)
+        [(WaylandWindow *) [wanted objectAtIndex: kept] mapAgain];
+}
+
 - (void) windowUnmapped: (WaylandWindow *) window {
+    CFIndex layer = CFArrayGetFirstIndexOfValue(_layerWindows, CFRangeMake(0, CFArrayGetCount(_layerWindows)), window);
+    if (layer >= 0)
+        CFArrayRemoveValueAtIndex(_layerWindows, layer);
     // The window to lock the pointer to may be another one now (after the window is gone from the list).
     [self performAfterDispatchTarget: self action: @selector(pointerLockTargetChangedDeferred) object: nil other: nil];
     if (_dragPressWindow == window) [self consumeDragPress];
