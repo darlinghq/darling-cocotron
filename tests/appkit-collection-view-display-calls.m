@@ -25,7 +25,10 @@ static void expect(BOOL ok, const char *format, ...)
         failures++;
 }
 
-@interface Item : NSCollectionViewItem
+@interface Item : NSCollectionViewItem {
+@public
+    BOOL shownBefore;
+}
 @end
 @implementation Item
 - (void) loadView {
@@ -33,23 +36,41 @@ static void expect(BOOL ok, const char *format, ...)
 }
 @end
 
-@interface Source : NSObject <NSCollectionViewDataSource>
+@interface Source : NSObject <NSCollectionViewDataSource> {
+@public
+    NSInteger count;
+    NSMutableDictionary *registered; // the delegate's
+    NSUInteger tooEarly, beyond;
+    BOOL reloadOnce;
+}
 @end
 @implementation Source
 - (NSInteger) collectionView: (NSCollectionView *) view numberOfItemsInSection: (NSInteger) section {
-    return 40;
+    return count;
 }
 - (NSCollectionViewItem *) collectionView: (NSCollectionView *) view itemForRepresentedObjectAtIndexPath: (NSIndexPath *) path {
-    return [view makeItemWithIdentifier: @"item" forIndexPath: path];
+    if (path.item >= count)
+        beyond++;
+    NSCollectionViewItem *item = [view makeItemWithIdentifier: @"item" forIndexPath: path];
+    // Handed out again only after its didEndDisplaying
+    if ([[registered allKeysForObject: item] count] > 0)
+        tooEarly++;
+    if (reloadOnce) {
+        reloadOnce = NO;
+        [view reloadData];
+    }
+    return item;
 }
 @end
 
-typedef enum { Nothing, ReloadInWill, ReloadInDidEnd, LayOutInWill } Reentry;
+static Source *source; // of the view under test
+
+typedef enum { Nothing, ReloadInWill, ReloadInDidEnd, LayOutInWill, LayOutInDidEnd } Reentry;
 
 @interface Delegate : NSObject <NSCollectionViewDelegate> {
 @public
     NSMutableDictionary *registered; // index path -> item
-    NSUInteger wills, ends, twice, unknown;
+    NSUInteger wills, ends, twice, unknown, added;
     Reentry reentry;                 // done once, then reset
 }
 @end
@@ -68,7 +89,7 @@ typedef enum { Nothing, ReloadInWill, ReloadInDidEnd, LayOutInWill } Reentry;
     reentry = Nothing;
     [view visibleItems];
     [view indexPathForItem: item];
-    if (what == LayOutInWill) {
+    if (what == LayOutInWill || what == LayOutInDidEnd) {
         [view setNeedsLayout: YES];
         [view layoutSubtreeIfNeeded];
     } else
@@ -77,6 +98,10 @@ typedef enum { Nothing, ReloadInWill, ReloadInDidEnd, LayOutInWill } Reentry;
 - (void) collectionView: (NSCollectionView *) view willDisplayItem: (NSCollectionViewItem *) item
     forRepresentedObjectAtIndexPath: (NSIndexPath *) path {
     wills++;
+    // A new item's view is not in the content yet
+    if (!((Item *) item)->shownBefore && [item.view superview] == view)
+        added++;
+    ((Item *) item)->shownBefore = YES;
     if ([registered objectForKey: path] != nil)
         twice++;
     [registered setObject: item forKey: path];
@@ -89,7 +114,7 @@ typedef enum { Nothing, ReloadInWill, ReloadInDidEnd, LayOutInWill } Reentry;
     if ([registered objectForKey: path] != item)
         unknown++;
     [registered removeObjectForKey: path];
-    if (reentry == ReloadInDidEnd)
+    if (reentry == ReloadInDidEnd || reentry == LayOutInDidEnd)
         [self reenter: view item: item];
 }
 @end
@@ -117,11 +142,15 @@ static void scrollTo(NSCollectionView *view, NSInteger item)
 static void checkShown(NSCollectionView *view, Delegate *delegate, const char *when)
 {
     NSSet *shown = [view indexPathsForVisibleItems];
-    BOOL same = [shown count] > 0 && [shown isEqualToSet: [NSSet setWithArray: [delegate->registered allKeys]]];
+    NSUInteger wanted = [[view.collectionViewLayout layoutAttributesForElementsInRect: [view visibleRect]] count];
+    BOOL same = [shown count] > 0 && [shown count] == wanted && [shown isEqualToSet: [NSSet setWithArray: [delegate->registered allKeys]]];
     for (NSIndexPath *path in delegate->registered)
         same = same && [delegate->registered objectForKey: path] == [view itemAtIndexPath: path];
-    expect(same, "%s: registered paths match the shown items (%lu and %lu)", when,
-           (unsigned long) [delegate->registered count], (unsigned long) [shown count]);
+    expect(same, "%s: registered paths match the shown items (%lu and %lu of %lu)", when,
+           (unsigned long) [delegate->registered count], (unsigned long) [shown count], (unsigned long) wanted);
+    expect(source->tooEarly == 0 && source->beyond == 0 && delegate->added == 0,
+           "%s: %lu handed out early, %lu beyond the count, %lu added before willDisplay", when,
+           (unsigned long) source->tooEarly, (unsigned long) source->beyond, (unsigned long) delegate->added);
     expect(delegate->twice == 0 && delegate->unknown == 0, "%s: %lu registered twice, %lu unknown ends", when,
            (unsigned long) delegate->twice, (unsigned long) delegate->unknown);
     expect(delegate->wills - delegate->ends == [shown count], "%s: %lu willDisplay, %lu didEndDisplaying", when,
@@ -141,7 +170,11 @@ static NSCollectionView *makeView(id<NSCollectionViewDelegate> delegate)
     layout.minimumLineSpacing = 0;
     view.collectionViewLayout = layout;
     [view registerClass: [Item class] forItemWithIdentifier: @"item"];
-    view.dataSource = [[Source alloc] init];
+    source = [[Source alloc] init];
+    source->count = 40;
+    if ([delegate isKindOfClass: [Delegate class]])
+        source->registered = ((Delegate *) delegate)->registered;
+    view.dataSource = source;
     view.delegate = delegate;
     scroll.documentView = view;
     [window.contentView addSubview: scroll];
@@ -196,6 +229,20 @@ int main(void)
     delegate->reentry = LayOutInWill;
     scrollTo(view, 30);
     checkShown(view, delegate, "layout in willDisplay");
+
+    scrollTo(view, 0);
+    source->reloadOnce = YES;
+    scrollTo(view, 30);
+    expect(!source->reloadOnce, "reloaded from the data source");
+    checkShown(view, delegate, "reload in the data source");
+
+    scrollTo(view, 0);
+    source->count = 2;
+    delegate->reentry = LayOutInDidEnd;
+    [view reloadData];
+    expect(delegate->reentry == Nothing, "laid out from didEndDisplaying");
+    layOut(view);
+    checkShown(view, delegate, "layout in didEndDisplaying with a smaller count");
 
     NSCollectionView *silent = makeView([[SilentDelegate alloc] init]);
     scrollTo(silent, 30);
