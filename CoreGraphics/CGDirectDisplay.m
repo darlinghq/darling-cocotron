@@ -3038,9 +3038,14 @@ CGColorSpaceRef CGDisplayCopyColorSpace(CGDirectDisplayID display) {
 }
 
 // The screen under `rect` as the window system gives it, NULL where it does not: a ScreenCast portal is then asked.
-CGImageRef CGSCopyScreenImage(CGRect rect, bool showsCursor) {
+CGImageRef CGSCopyFilteredScreenImage(CGRect rect, bool showsCursor, CFDictionaryRef filter, bool again) {
     CGSConnection *connection = _CGSConnectionForID(CGSMainConnectionID());
-    return [connection newImageOfScreenRect: rect showsCursor: showsCursor];
+    return [connection newImageOfScreenRect: rect showsCursor: showsCursor filter: (NSDictionary *) filter
+        again: again];
+}
+
+CGImageRef CGSCopyScreenImage(CGRect rect, bool showsCursor) {
+    return CGSCopyFilteredScreenImage(rect, showsCursor, NULL, false);
 }
 
 #if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
