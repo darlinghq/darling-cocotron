@@ -3794,7 +3794,7 @@ static BOOL drawsAnywhere(CALayer *layer, CATransform3D toRoot, CFTimeInterval l
 // Records the state of a layer and adds what it showed and shows to the update when it changed.
 // A change of a layer (its opacity, its transform) is one of its sublayers too.
 static void compareLayer(const CARendererComparison *comparison, CALayer *layer, CGRect extent,
-                         unsigned long stamp, BOOL animating) {
+                         unsigned long stamp, BOOL animating, BOOL replayed) {
     CARendererLayerState state = {extent, stamp, animating};
 
     if (backdropBlurRadius(layer) > 0)
@@ -3802,7 +3802,7 @@ static void compareLayer(const CARendererComparison *comparison, CALayer *layer,
 
     NSData *data = comparison->previous != NULL ? (NSData *) CFDictionaryGetValue(comparison->previous, layer) : nil;
     const CARendererLayerState *old = [data bytes];
-    if (old == NULL || old->stamp != state.stamp || old->animating || state.animating) {
+    if (old == NULL || old->stamp != state.stamp || old->animating || state.animating || replayed) {
         addToUpdate(comparison, extent);
         if (old != NULL)
             addToUpdate(comparison, old->extent);
@@ -3987,12 +3987,13 @@ static CGRect drawnExtentOfLayer(CALayer *layer, CATransform3D superlayerToRoot,
             followsSublayers = YES;
         CFTimeInterval now = comparison->frameTime;
         double rate = comparison->rate * layer.speed;
-        BOOL animating = (comparison->rewound && hasAnims) || nextChangeOfLayer(layer, currentTime, rate, now) <= now ||
+        BOOL animating = nextChangeOfLayer(layer, currentTime, rate, now) <= now ||
                          (layer.mask != layer && treeAnimates(layer.mask, currentTime, rate, now));
         if (followsSublayers)
             for (CALayer *child in layer.sublayers)
                 animating = animating || treeAnimates(child, currentTime, rate, now);
-        compareLayer(comparison, layer, extent, followsSublayers ? stampWithSublayers : stamp, animating);
+        compareLayer(comparison, layer, extent, followsSublayers ? stampWithSublayers : stamp, animating,
+                     comparison->rewound && hasAnims);
     }
     return extent;
 }
