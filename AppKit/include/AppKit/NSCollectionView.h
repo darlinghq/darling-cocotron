@@ -72,7 +72,7 @@ typedef NS_OPTIONS(NSUInteger, NSCollectionViewScrollPosition) {
     id<NSCollectionViewDelegate> _delegate;
     NSMutableDictionary *_loadedItems; // the visible items, by index path
     NSArray *_loadedPaths;              // unused
-    // The rest fills 61 of the 116 bytes Apple's legacy (i386) layout has
+    // The rest fills 62 of the 116 bytes Apple's legacy (i386) layout has
     NSMutableDictionary *_reuseQueues;     // identifier -> items not shown, ready for reuse
     NSMutableDictionary *_itemNibs;        // identifier -> NSNib registered for it
     NSMutableDictionary *_itemIdentifiers; // item (unretained NSValue) -> identifier it was made for
@@ -92,7 +92,8 @@ typedef NS_OPTIONS(NSUInteger, NSCollectionViewScrollPosition) {
     BOOL _disallowsEmptySelection; // allowsEmptySelection, inverted so that it starts YES
     BOOL _allowsSectionDrop;
     BOOL _opensDropInsertionGaps;
-    NS_LEGACY_IVAR_PAD(_NSCollectionViewReserved, 55)
+    BOOL _busyWithItems;           // a layout pass or a didEndDisplaying call is under way
+    NS_LEGACY_IVAR_PAD(_NSCollectionViewReserved, 54)
 }
 
 - (NSArray *) content;
@@ -196,6 +197,13 @@ typedef NS_OPTIONS(NSUInteger, NSCollectionViewScrollPosition) {
 - (void) collectionView: (NSCollectionView *) collectionView didSelectItemsAtIndexPaths: (NSSet<NSIndexPath *> *) indexPaths;
 - (void) collectionView: (NSCollectionView *) collectionView
     didDeselectItemsAtIndexPaths: (NSSet<NSIndexPath *> *) indexPaths;
+
+- (void) collectionView: (NSCollectionView *) collectionView
+                       willDisplayItem: (NSCollectionViewItem *) item
+    forRepresentedObjectAtIndexPath: (NSIndexPath *) indexPath;
+- (void) collectionView: (NSCollectionView *) collectionView
+                  didEndDisplayingItem: (NSCollectionViewItem *) item
+    forRepresentedObjectAtIndexPath: (NSIndexPath *) indexPath;
 
 - (BOOL) collectionView: (NSCollectionView *) collectionView
     canDragItemsAtIndexPaths: (NSSet<NSIndexPath *> *) indexPaths
