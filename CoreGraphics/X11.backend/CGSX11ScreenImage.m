@@ -9,6 +9,7 @@
 // The picture of chosen windows is put together by the server (RENDER) from the windows' own pixmaps
 // (COMPOSITE), which hold what other windows cover on the screen.
 #import "CGSX11ScreenImage.h"
+#import "CGSWindowX11.h"
 #import "X11Image.h"
 #import "X11WindowOwner.h"
 #import <CoreGraphics/CGBitmapContext.h>
@@ -640,7 +641,9 @@ static void drawAgain(CGSX11ScreenReader *reader, ReaderWindow *window) {
 	reader->subtractDamage(display, window->damage, None, None);
 	askToDraw(display, window->window);
 	countDrawing(reader, window); // the background, which the server draws at once
-	window->answered = NO;
+	// A window of this process is drawn here: the thread that draws it can be the one that waits for the picture.
+	KnownWindow known;
+	window->answered = identify(reader, window->window, &known) && CGSX11DrawWindowFromBacking(display, known.client);
 }
 
 static BOOL isViewable(Display *display, Window window, XWindowAttributes *attributes) {
