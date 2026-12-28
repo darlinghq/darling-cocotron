@@ -78,12 +78,16 @@
 -(BOOL) supportsTranslucentToplevels;
 // A new opaque image of the screen under `rect` (global space, points), in the display's pixels, with the pointer's
 // picture when asked; the caller releases it. NULL when the window system does not let a client read the screen,
-// which is the default.
--(CGImageRef) newImageOfScreenRect:(CGRect)rect showsCursor:(BOOL)showsCursor;
+// which is the default. A filter (the _kCGSDisplayStream* keys of CGSWindow.h) chooses the windows in it: NULL as well when
+// the window system cannot leave the others out, and when the filter's single window cannot be read. This can wait for that
+// window to draw itself. With `again`, for a caller that asks time after time, it does so only once in vain.
+-(CGImageRef) newImageOfScreenRect:(CGRect)rect showsCursor:(BOOL)showsCursor filter:(NSDictionary*)filter again:(BOOL)again;
 // Whether the window system lets a client read the screen, so that the method above gives images. NO is the default.
 -(BOOL) canReadScreen;
 // Whether events this process posts can reach other programs.
 -(BOOL) canPostEvents;
+// Asks the user to allow that, where the window system wants it, without waiting for the answer. The default does nothing.
+-(void) requestPostEvents;
 // Gives a posted keyboard, mouse or scroll event to the window system, which delivers it to whatever is under the
 // pointer or has the keyboard, this process included. NO: it cannot, the event stays in the process.
 -(BOOL) postEventToWindowSystem:(CGEventRef)event;

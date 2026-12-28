@@ -1345,9 +1345,12 @@ CGError CGGetEventTapList(uint32_t maxNumberOfTaps, CGEventTapInformation *tapLi
 	return kCGErrorSuccess;
 }
 
-// Posting is possible where the window system takes events from programs, and then there is no right the user
-// would have to give, hence no dialog. AXIsProcessTrusted() answers the same. A tap that only listens sees the input of
-// all Darling programs of the user, with no right to ask for either; that of other clients of the window system never.
+// Posting is possible where the window system takes events from programs. Darling keeps no right of its own for it:
+// where the user has to allow it (the desktop's portal on Wayland), the desktop asks, for the request function or the
+// first posted event, never for the preflight. That answers no once it was refused. AXIsProcessTrusted() answers
+// the same. A tap that only listens sees the input of all Darling programs of the user, with no right to ask for
+// either; that of other clients of the window system never, although on X11 CGEventSourceKeyState() sees the whole
+// keyboard.
 bool CGPreflightPostEventAccess(void)
 {
 	CGSConnectionID connection = CGSMainConnectionID();
@@ -1357,6 +1360,10 @@ bool CGPreflightPostEventAccess(void)
 
 bool CGRequestPostEventAccess(void)
 {
+	CGSConnectionID connection = CGSMainConnectionID();
+
+	if (connection != 0)
+		[_CGSConnectionForID(connection) requestPostEvents];
 	return CGPreflightPostEventAccess();
 }
 

@@ -404,6 +404,8 @@ int main(void) {
         { "arrow.uturn.backward", "arrow.counterclockwise" }, { "bold", "bold.italic.underline" },
         { "list.dash", "list" }, { "pause.fill", "pause" }, { "play.fill", "play" }, { "stop.fill", "stop" },
         { "doc.badge.plus", "text.append" }, { "line.3.horizontal.decrease.circle", "line.3.horizontal.decrease" },
+        { "line.horizontal.3.decrease.circle", "line.3.horizontal.decrease" },
+        { "line.horizontal.3.decrease.circle.fill", "line.3.horizontal.decrease" },
         { "macwindow.badge.plus", NULL },
         { "magnifyingglass.circle", "magnifyingglass" },
         { "eye", "eyeglasses" }, { "arrow.up.forward.square", "arrow.up.right.square" },

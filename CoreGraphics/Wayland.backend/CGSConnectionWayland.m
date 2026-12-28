@@ -30,6 +30,7 @@
 #import "CGSWaylandKeymap.h"
 #import "CGSWaylandClipboard.h"
 #import "CGSWaylandDrag.h"
+#import "CGSWaylandInput.h"
 #import "CGSWaylandPortalShortcuts.h"
 #import "CGSWaylandOutputManager.h"
 #import "CGSWindowWayland.h"
@@ -1090,6 +1091,10 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
     _inputSerial = serial;
     _inputSerialTime = CFAbsoluteTimeGetCurrent();
     [(CGSWaylandClipboard *) _clipboard inputAvailable];
+}
+
+- (uint32_t) pressSerial {
+    return _inputSerial;
 }
 
 - (uint32_t) clipboardSerial {
@@ -2172,6 +2177,28 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
     return NULL;
 }
 
+// The output most of a rectangle in the displays' global space lies on, the main one for a rectangle outside all of them,
+// and the bounds of its display.
+- (struct wl_proxy *) outputProxyForPlacingRect: (CGRect) rect displayBounds: (CGRect *) bounds {
+    NSArray *outputs = [self _outputsWithModes];
+    NSArray<CGSScreen *> *screens = [self buildScreens];
+    struct wl_proxy *best = NULL;
+    CGFloat bestArea = -1;
+
+    *bounds = CGRectZero;
+    for (NSUInteger i = 0; i < [screens count] && i < [outputs count]; i++) {
+        CGRect display = [[screens objectAtIndex: i] bounds];
+        CGRect common = CGRectIntersection(display, rect);
+        CGFloat area = CGRectIsNull(common) ? 0 : common.size.width * common.size.height;
+        if (area > bestArea) {
+            bestArea = area;
+            best = ((CGSWaylandOutput *) [outputs objectAtIndex: i])->_proxy;
+            *bounds = display;
+        }
+    }
+    return best;
+}
+
 // A point in the displays' global space (y down, the main display's top-left corner at the origin) in the
 // compositor's own layout, which is what a compositor protocol that places windows speaks. Each display is
 // offset by where its output lies in that layout; a point outside every display is taken relative to the main one.
@@ -2439,6 +2466,18 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
         }
     }
     return uids;
+}
+
+- (BOOL) canPostEvents {
+    return CGSWaylandInputAvailable();
+}
+
+- (void) requestPostEvents {
+    CGSWaylandInputRequest();
+}
+
+- (BOOL) postEventToWindowSystem: (CGEventRef) event {
+    return CGSWaylandInputPost(event, [self keyboardFocus] != NULL);
 }
 
 - (CGSWaylandPortalShortcuts *) portalShortcuts {

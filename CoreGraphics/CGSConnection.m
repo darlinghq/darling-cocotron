@@ -799,7 +799,7 @@ static void* g_nativeObserver;
 	return kCGSErrorSuccess;
 }
 
--(CGImageRef) newImageOfScreenRect:(CGRect)rect showsCursor:(BOOL)showsCursor
+-(CGImageRef) newImageOfScreenRect:(CGRect)rect showsCursor:(BOOL)showsCursor filter:(NSDictionary*)filter again:(BOOL)again
 {
 	return NULL;
 }
@@ -812,6 +812,10 @@ static void* g_nativeObserver;
 -(BOOL) canPostEvents
 {
 	return NO;
+}
+
+-(void) requestPostEvents
+{
 }
 
 -(BOOL) postEventToWindowSystem:(CGEventRef)event

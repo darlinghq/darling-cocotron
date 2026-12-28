@@ -200,6 +200,7 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
         uint32_t _shadowGeneration;
         uint32_t _shadowRootGeneration;
         uint32_t _frameRequested;
+        unsigned long _changeStamp;
     NS_EXTRA_IVARS_END(CALayer)
 }
 

@@ -411,6 +411,38 @@ void _CGSSetProcessActivationPolicy(int policy)
 	notify_set_state(token, (start != 0 ? start : 1) * 4 + (uint64_t) (policy + 1));
 }
 
+// Whether the program may ask for the keyboard focus by its kind: what it declared with a policy, else the
+// LSUIElement and LSBackgroundOnly keys of its Info.plist. A program that declares neither may.
+bool _CGSProgramTakesFocus(void)
+{
+	if (g_ownActivationPolicy >= 0)
+		return g_ownActivationPolicy == 0;
+
+	NSBundle* bundle = [NSBundle mainBundle];
+
+	return ![[bundle objectForInfoDictionaryKey: @"LSUIElement"] boolValue]
+		&& ![[bundle objectForInfoDictionaryKey: @"LSBackgroundOnly"] boolValue];
+}
+
+CGError _CGSRequestWindowKeyboardFocus(uint32_t connection, uint32_t wid)
+{
+	// The first request is the program coming up, which may take the focus as an application that is launching
+	// does; later ones only while it is the front process.
+	static BOOL asked;
+	CGSWindow* window = [_CGSConnectionForID(connection) windowForId: wid];
+
+	if (window == nil)
+		return kCGErrorIllegalArgument;
+	if (!_CGSProgramTakesFocus())
+		return kCGErrorSuccess;
+
+	pid_t front = 0;
+	BOOL active = !asked || (_CGSGetFrontProcess(&front) == kCGErrorSuccess && front == getpid());
+
+	asked = YES;
+	return [window requestPlainKeyboardFocus: active];
+}
+
 CGError _CGSGetProcessActivationPolicy(pid_t pid, int* policy)
 {
 	if (pid <= 0 || policy == NULL)

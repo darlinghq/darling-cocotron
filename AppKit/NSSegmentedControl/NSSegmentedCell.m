@@ -258,6 +258,15 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
     return [[_segments objectAtIndex: segment] accessibilityLabel];
 }
 
+// Kept for the same messages of NSSegmentedControl; nothing reads it for accessibility yet.
+- (void) setAccessibilityIdentifier: (NSString *) identifier forSegment: (NSInteger) segment {
+    [[_segments objectAtIndex: segment] setAccessibilityIdentifier: identifier];
+}
+
+- (NSString *) accessibilityIdentifierForSegment: (NSInteger) segment {
+    return [[_segments objectAtIndex: segment] accessibilityIdentifier];
+}
+
 - (void) setToolTip: (NSString *) string forSegment: (NSInteger) segment {
     [[_segments objectAtIndex: segment] setToolTip: string];
 }

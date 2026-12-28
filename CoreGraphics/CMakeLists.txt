@@ -166,7 +166,6 @@ set(CoreGraphics_sources
 	DarlingFileURIList.m
 	CGSSpaceSPI.c
 	CGBitmapContextSPI.c
-	CGSUnimplemented.c
 	CGEvent.m
 	CGEventKeyboardCharacters.m
 	CGEventSource.m
@@ -294,6 +293,8 @@ set(CG_WAYLAND_BACKEND_SOURCES
 	CGSWaylandCursor.m
 	CGSWaylandClipboard.m
 	CGSWaylandDrag.m
+	CGSWaylandInput.m
+	CGSWaylandPortal.m
 	CGSWaylandPortalShortcuts.m
 	CGSWaylandTouch.m
 	CGSWaylandInputMethod.m

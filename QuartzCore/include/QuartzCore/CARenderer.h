@@ -34,6 +34,14 @@ CA_EXPORT NSString *const kCARendererClearsDestination;
         uint64_t _shadowCacheUse;
         uint64_t _shadowCacheFrame;
         void *_shadowCacheContext;
+        BOOL _inFrame;
+        CFTimeInterval _frameTime;
+        BOOL _tracksUpdates;
+        BOOL _updateComputed;
+        CGRect _updateBounds;
+        CGRect _changedSinceCompared;
+        CFTimeInterval _comparedTime;
+        CFDictionaryRef _layerStates;
         unsigned int _shadowFramebuffer;
         unsigned int _shadowScratch[2];
         int _shadowScratchSize[2][2];
@@ -53,7 +61,17 @@ CA_EXPORT NSString *const kCARendererClearsDestination;
 - (void) beginFrameAtTime: (CFTimeInterval) currentTime
                 timeStamp: (CVTimeStamp *) timeStamp;
 
+// The part of bounds that differs from the previous frame, and what -addUpdateRect: added.
+// CGRectNull when nothing does, and outside a frame.
+- (CGRect) updateBounds;
+// Adds to the update region of the current frame; ignored outside a frame.
+- (void) addUpdateRect: (CGRect) rect;
+
 - (void) render;
+
+// When the layers change next: the time of this frame while an animation runs, the time the
+// next one begins, or infinity. Infinity outside a frame too.
+- (CFTimeInterval) nextFrameTime;
 
 - (void) endFrame;
 

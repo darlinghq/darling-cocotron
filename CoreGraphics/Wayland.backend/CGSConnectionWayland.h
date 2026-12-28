@@ -262,6 +262,8 @@ typedef enum {
 // the keyboard focus, and for a short time after the focus went (as when the virtual keyboard that made the key is
 // removed a few milliseconds after it), 0 otherwise.
 - (uint32_t) clipboardSerial;
+// The serial of the last key or button press, 0 before any.
+- (uint32_t) pressSerial;
 // The serial of the button press that a drag started now is tied to, 0 when no button is down; a drag that is
 // started takes it (see CGSWaylandDrag).
 - (uint32_t) dragSerial;
@@ -338,6 +340,7 @@ typedef enum {
 // The wl_output of the display whose bounds contain the center of the rectangle (global coordinates, as
 // CGDisplayBounds() reports them), NULL when no display does.
 - (struct wl_proxy *) outputProxyForDisplayRect: (CGRect) rect;
+- (struct wl_proxy *) outputProxyForPlacingRect: (CGRect) rect displayBounds: (CGRect *) bounds;
 // A point of the displays' global space (as CGDisplayBounds() reports it) in the compositor's logical layout.
 - (CGPoint) compositorPointForDisplayPoint: (CGPoint) point;
 // The surface under a point of a surface the compositor gave the pointer: the surface itself, unless a window attached

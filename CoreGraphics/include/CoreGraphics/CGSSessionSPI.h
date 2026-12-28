@@ -25,4 +25,7 @@
 COREGRAPHICS_EXPORT const CFStringRef kCGSSessionUserNameKey;
 COREGRAPHICS_EXPORT const CFStringRef kCGSSessionLongUserNameKey;
 
+// The properties of the session of the caller, NULL without one. The caller releases the dictionary.
+COREGRAPHICS_EXPORT CFDictionaryRef CGSSessionCopyCurrentSessionProperties(void);
+
 #endif

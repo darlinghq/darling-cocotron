@@ -400,6 +400,13 @@ CGError _CGSResignFrontProcess(pid_t pid);
 // 0 regular, 1 accessory, 2 prohibited) for the other processes; AppKit calls it when the application
 // object is made and when the policy changes.
 void _CGSSetProcessActivationPolicy(int policy);
+// Asks for the keyboard focus for a window of the calling process that is not a toplevel window of the UI layer and that
+// the program selected (a Carbon window). Nothing is asked for an accessory or background program, for a floating window
+// or one that takes no focus, or by a program that is not the active one; a window system may still refuse.
+// kCGErrorIllegalArgument for a window the connection does not have.
+CGError _CGSRequestWindowKeyboardFocus(uint32_t connection, uint32_t window);
+// Whether the calling program is one that takes the keyboard focus: not an accessory or background one.
+bool _CGSProgramTakesFocus(void);
 // The policy the process with this pid published. kCGErrorNoneAvailable for a process that is gone
 // or never published one (a program that is not an application of the window system),
 // kCGErrorIllegalArgument for a pid that is not positive or a NULL policy.
@@ -769,7 +776,19 @@ enum {
 	// tablet events. These common fields say which window the tablet tool is over, for both kinds.
 	kCGSTabletWindowNumber = 208,
 	kCGSTabletWindowNumberThatCanHandleThisEvent = 209,
+	// What CGEventSetWindowLocation() set: the bits of the two doubles, and not 0 in the third while they count.
+	kCGSEventWindowLocationX = 210,
+	kCGSEventWindowLocationY = 211,
+	kCGSEventHasWindowLocation = 212,
 };
+
+// Where the event is in its window, in points from the window's top left corner, y down. An event that names a window
+// has that locationInWindow, whatever its global location is. CGEventSetLocation() drops it. The getter gives (0, 0) when
+// nothing was set and (-1, -1) after it was dropped.
+// Private, declared in no public header. QUIRK: observed on macOS 26.7.3 (tier 2, black box: the values read back, and the
+// NSEvent made of the CGEvent). Test: tests/appkit-event-window-location.m
+extern void CGEventSetWindowLocation(CGEventRef event, CGPoint location);
+extern CGPoint CGEventGetWindowLocation(CGEventRef event);
 
 // Tablet tools, for the window system backends: they describe what their window system says about a
 // tool, and CoreGraphics makes the tablet CGEvent (kCGEventTabletPointer or kCGEventTabletProximity)

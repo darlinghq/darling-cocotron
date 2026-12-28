@@ -75,7 +75,6 @@ int main(void) {
         "CGColorSpaceGetProcessColorModel",
         "CGColorSpaceConcatenate",
         "CGImageCreateCopyWithRenderingIntent",
-        "CGEventSetWindowLocation",
         "CGPDFDocumentCopyOutputIntents",
     };
     int failures = 0;

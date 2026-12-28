@@ -86,6 +86,10 @@ APPKIT_EXPORT const CGFloat NSStringDrawerLargeDimension;
                     firstBaseline: (CGFloat *) firstBaseline
                      lastBaseline: (CGFloat *) lastBaseline;
 
+// Whether glyphs of fonts that stand in for the string's own reach above or below the lines of the string, and how far.
+- (BOOL) _textMayOverhang: (NSString *) text;
+- (BOOL) _overhangOfString: (NSAttributedString *) string above: (CGFloat *) above below: (CGFloat *) below;
+
 @end
 
 // The string reduced to one line that fits width, with an ellipsis where characters were removed:

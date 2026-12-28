@@ -479,7 +479,7 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
     return _delegate;
 }
 
-- (NSView *) headerView {
+- (NSTableHeaderView *) headerView {
     return _headerView;
 }
 
@@ -2620,14 +2620,15 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 }
 
 - (BOOL) abortEditing {
-    [super abortEditing];
+    BOOL aborted = [super abortEditing];
+
     [_editingCell release];
     _editingCell = nil;
     [self setNeedsDisplayInRect: NSInsetRect(NS_EXTRA(NSTableView, self)->_editingBorder, -1, -1)];
     NS_EXTRA(NSTableView, self)->_editingFrame = NSMakeRect(-1, -1, -1, -1);
     _editedRow = -1;
     _editedColumn = -1;
-    return NO;
+    return aborted;
 }
 
 - (void) textDidEndEditing: (NSNotification *) note {

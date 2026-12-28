@@ -122,6 +122,9 @@ typedef enum {
     CGSWaylandRole _role;
     // The window a popup belongs to (retained: the compositor needs it to outlive the popup).
     CGSWindowWayland *_popupParent;
+    // A menu that is tracked (-setToplevelHoldsInputForMenu:): its pop-up takes a grab, with the serial it was taken with.
+    BOOL _holdsMenuInput, _popupGrabbed, _popupConfigured, _popupMaking, _grabRefused;
+    uint32_t _popupSerial;
     // The window a floating window is a child of (not retained, see -updateLevelParent).
     CGSWindowWayland *_levelParent;
     BOOL _shown; // ordered in and not ordered out since
@@ -156,6 +159,9 @@ typedef enum {
     BOOL _ui;
     CGRect _uiFrame; // in the space of -setToplevelFrame:
     CGSToplevelHints _uiHints;
+    // A kCGSToplevelKindPlaced surface: its output (only to compare with), and what the compositor was told last.
+    struct wl_proxy *_uiLayerOutput;
+    int32_t _uiLayerX, _uiLayerY;
     CGSize _uiMinimumSize, _uiMaximumSize;
     BOOL _uiLimitsSet;
     // Who draws the window's frame, as asked: 0 not asked, 1 the compositor, 2 the client, 3 asked to leave it open.
@@ -347,6 +353,8 @@ typedef enum {
 // drawn by other means, whose frames are not seen here).
 - (BOOL) hasContentsOnSurface;
 - (struct wl_proxy *) layerSurfaceProxy;
+// Whether the frame lies on another output than the one the last kCGSToplevelKindPlaced surface was made for.
+- (BOOL) placedLayerSurfaceLeftOutput;
 // The pop-up grab: the serial of the input event that entitles the pop-up to a grab, set before the window is shown (0:
 // no grab).
 - (void) setToplevelPopupGrabSerial: (uint32_t) serial;
