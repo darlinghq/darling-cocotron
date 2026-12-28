@@ -79,7 +79,7 @@ static void expect(const char *what, AskedView *view, int asked, int changed, NS
     }
 }
 
-static int drop(AskedView *view, NSUInteger index, NSString *string)
+static int drop(AskedView *view, NSUInteger index, BOOL rightHalf, NSString *string)
 {
     Drag *drag = [[[Drag alloc] init] autorelease];
     [drag setDraggingPasteboard: [NSPasteboard pasteboardWithUniqueName]];
@@ -89,7 +89,7 @@ static int drop(AskedView *view, NSUInteger index, NSString *string)
     NSRect line = [[view layoutManager] boundingRectForGlyphRange: NSMakeRange(index, 1) inTextContainer: [view textContainer]];
     NSPoint origin = [view textContainerOrigin];
     [drag setDraggingDestinationWindow: [view window]];
-    [drag setDraggingLocation: [view convertPoint: NSMakePoint(NSMinX(line) + origin.x + 0.5, NSMidY(line) + origin.y) toView: nil]];
+    [drag setDraggingLocation: [view convertPoint: NSMakePoint((rightHalf ? NSMaxX(line) - 0.5 : NSMinX(line) + 0.5) + origin.x, NSMidY(line) + origin.y) toView: nil]];
     if ([view draggingEntered: (id) drag] == NSDragOperationNone)
         return 0;
     return [view prepareForDragOperation: (id) drag] && [view performDragOperation: (id) drag];
@@ -113,7 +113,7 @@ int main(void)
         [NSApplication sharedApplication];
         answer = YES;
         AskedView *view = createView(@"abcdef ghi", NSMakeRange(7, 3));
-        drop(view, 3, @"XY");
+        drop(view, 3, NO, @"XY");
         expect("drop", view, 1, 1, @"abcXYdef ghi", NSMakeRange(3, 2));
         [[view undoManager] undo];
         if (![[view string] isEqual: @"abcdef ghi"]) {
@@ -121,18 +121,24 @@ int main(void)
             failures++;
         }
         view = createView(@"abcdef ghi", NSMakeRange(0, 0));
+        drop(view, 3, YES, @"XY");
+        expect("drop on the right half", view, 1, 1, @"abcdXYef ghi", NSMakeRange(4, 2));
+        view = createView(@"abcdef ghi", NSMakeRange(0, 0));
+        drop(view, 9, YES, @"XY");
+        expect("drop on the right half of the last character", view, 1, 1, @"abcdef ghiXY", NSMakeRange(10, 2));
+        view = createView(@"abcdef ghi", NSMakeRange(0, 0));
         [view setEditable: NO];
-        if (drop(view, 3, @"XY") != 0) {
+        if (drop(view, 3, NO, @"XY") != 0) {
             printf("FAIL: a view that is not editable takes a drop\n");
             failures++;
         }
         expect("drop, not editable", view, 0, 0, @"abcdef ghi", NSMakeRange(0, 0));
         view = createView(@"abcdef ghi", NSMakeRange(0, 0));
-        drop(view, 3, nil);
+        drop(view, 3, NO, nil);
         expect("drop without text", view, 0, 0, @"abcdef ghi", [view selectedRange]);
         answer = NO;
         view = createView(@"abcdef ghi", NSMakeRange(0, 0));
-        drop(view, 3, @"XY");
+        drop(view, 3, NO, @"XY");
         expect("refused drop", view, 1, 0, @"abcdef ghi", NSMakeRange(3, 0));
 
         view = createView(@"one tw", NSMakeRange(6, 0));
