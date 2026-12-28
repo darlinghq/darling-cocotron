@@ -12,3 +12,47 @@ props-order-level	MacOSProps.c	return MAB_PROP_LEVEL;	return MAB_PROP_STYLE;
 props-order-alpha	MacOSProps.c	return MAB_PROP_ALPHA;	return MAB_PROP_OPAQUE;
 props-order-shadow	MacOSProps.c	return MAB_PROP_SHADOW;	return MAB_PROP_ALPHA;
 props-style-private	MacOSProps.h	0x0Fu	0x800000Fu
+extent-floor	MacOSGeometry.c	double pw = ceil(w * scale_pct / 100.0 - EPSILON)	double pw = floor(w * scale_pct / 100.0 - EPSILON)
+extent-h-from-w	MacOSGeometry.c	ph = ceil(h * scale_pct	ph = ceil(w * scale_pct
+extent-max-both	MacOSGeometry.c	if (pw > MAB_MAX_DIM || ph > MAB_MAX_DIM)	if (pw > MAB_MAX_DIM && ph > MAB_MAX_DIM)
+extent-scale-min	MacOSGeometry.c	scale_pct < MAB_SCALE_PCT_MIN	scale_pct < 1
+extent-scale-max	MacOSGeometry.c	scale_pct > MAB_SCALE_PCT_MAX	scale_pct > 1000
+extent-at-least-one	MacOSGeometry.c	if (!(pw >= 1))\n        pw = 1;	if (!(pw >= 1))\n        pw = 0;
+extent-nan	MacOSGeometry.c	!isfinite(w) || !isfinite(h) ||	!isfinite(h) ||
+scale120-round	MacOSGeometry.c	* 120 + 50) / 100	* 120) / 100
+scale-pct-truncate	MacOSGeometry.c	return (uint32_t) lround(factor * 100.0);	return (uint32_t) (factor * 100.0);
+transform-no-flip	MacOSGeometry.c	{s, 0, 0, -s, 0, backing_h}	{s, 0, 0, s, 0, backing_h}
+transform-origin	MacOSGeometry.c	{s, 0, 0, -s, 0, backing_h}	{s, 0, 0, -s, 0, 0}
+transform-scale	MacOSGeometry.c	double s = scale_pct / 100.0;\n    mab_transform	double s = 1.0;\n    mab_transform
+base-y-flip	MacOSGeometry.c	*by = (main_max_y - gy) - frame.y;	*by = gy - frame.y;
+base-y-origin	MacOSGeometry.c	*by = (main_max_y - gy) - frame.y;	*by = (main_max_y - gy);
+base-x-origin	MacOSGeometry.c	*bx = gx - frame.x;	*bx = gx;
+damage-reset-not-full	MacOSGeometry.c	*damage = (mab_damage){.full = 1};	*damage = (mab_damage){.full = 0};
+damage-margin-x0	MacOSGeometry.c	x0 = floor(dirty.x * s) - 1	x0 = floor(dirty.x * s)
+damage-margin-x1	MacOSGeometry.c	x1 = ceil((dirty.x + dirty.w) * s) + 1	x1 = ceil((dirty.x + dirty.w) * s)
+damage-margin-y0	MacOSGeometry.c	y0 = floor(backing_h - (dirty.y + dirty.h) * s) - 1	y0 = floor(backing_h - (dirty.y + dirty.h) * s)
+damage-margin-y1	MacOSGeometry.c	y1 = ceil(backing_h - dirty.y * s) + 1	y1 = ceil(backing_h - dirty.y * s)
+damage-no-y-flip	MacOSGeometry.c	y0 = floor(backing_h - (dirty.y + dirty.h) * s) - 1, y1 = ceil(backing_h - dirty.y * s) + 1	y0 = floor(dirty.y * s) - 1, y1 = ceil((dirty.y + dirty.h) * s) + 1
+damage-scale	MacOSGeometry.c	double s = scale_pct / 100.0;\n    double x0	double s = 1.0;\n    double x0
+damage-clip-x0	MacOSGeometry.c	if (x0 < 0)\n        x0 = 0;	if (x0 < -100)\n        x0 = 0;
+damage-clip-y0	MacOSGeometry.c	if (y0 < 0)\n        y0 = 0;	if (y0 < -100)\n        y0 = 0;
+damage-clip-x1	MacOSGeometry.c	if (x1 > backing_w)\n        x1 = backing_w;	if (x1 > backing_w + 100)\n        x1 = backing_w;
+damage-clip-y1	MacOSGeometry.c	if (y1 > backing_h)\n        y1 = backing_h;	if (y1 > backing_h + 100)\n        y1 = backing_h;
+damage-outside	MacOSGeometry.c	if (!(x1 > x0) || !(y1 > y0))\n        return;	if (!(x1 >= x0) || !(y1 >= y0))\n        return;
+damage-empty-w	MacOSGeometry.c	if (dirty.w <= 0 || dirty.h <= 0)	if (dirty.w < 0 || dirty.h <= 0)
+damage-empty-h	MacOSGeometry.c	if (dirty.w <= 0 || dirty.h <= 0)	if (dirty.w <= 0 || dirty.h < 0)
+damage-finite-x	MacOSGeometry.c	!isfinite(dirty.x) ||	0 ||
+damage-finite-y	MacOSGeometry.c	!isfinite(dirty.y) ||	0 ||
+damage-finite-w	MacOSGeometry.c	!isfinite(dirty.w) ||	0 ||
+damage-finite-h	MacOSGeometry.c	!isfinite(dirty.h) ||	0 ||
+damage-first-rect	MacOSGeometry.c	if (!damage->has_rect) {	if (0) {
+damage-union-x0	MacOSGeometry.c	if (x0 < damage->x0)	if (x0 > damage->x0)
+damage-union-y0	MacOSGeometry.c	if (y0 < damage->y0)	if (y0 > damage->y0)
+damage-union-x1	MacOSGeometry.c	if (x1 > damage->x1)	if (x1 < damage->x1)
+damage-union-y1	MacOSGeometry.c	if (y1 > damage->y1)	if (y1 < damage->y1)
+damage-pending-full	MacOSGeometry.c	return damage->full || damage->has_rect;	return damage->has_rect;
+damage-pending-rect	MacOSGeometry.c	return damage->full || damage->has_rect;	return damage->full;
+damage-take-full	MacOSGeometry.c	if (!damage->full && damage->has_rect) {	if (damage->has_rect) {
+damage-take-none	MacOSGeometry.c	if (!damage->full && damage->has_rect) {	if (!damage->full) {
+damage-take-clears-full	MacOSGeometry.c	damage->full = 0;\n    damage->has_rect = 0;\n    return rect;	damage->has_rect = 0;\n    return rect;
+damage-take-clears-rect	MacOSGeometry.c	damage->full = 0;\n    damage->has_rect = 0;\n    return rect;	damage->full = 0;\n    return rect;

@@ -1,0 +1,81 @@
+/* AppKit macOS backend: the sums of a window's backing and damage.
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy of
+ this software and associated documentation files (the "Software"), to deal in
+ the Software without restriction, including without limitation the rights to
+ use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+ of the Software, and to permit persons to whom the Software is furnished to do
+ so, subject to the following conditions:
+
+ The above copyright notice and this permission notice shall be included in all
+ copies or substantial portions of the Software.
+
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ SOFTWARE. */
+
+// Plain C, no Objective-C and no CoreFoundation, so that it can be tested as a host program. The spaces are those of
+// plans/gui-backend-contract.md section 2: window base (bottom left of the window, y up, points), Cocoa global (bottom
+// left of the main display, y up), CG global (top left, y down) and backing pixels (top left, at scale_pct).
+
+#ifndef MACOSGEOMETRY_H
+#define MACOSGEOMETRY_H
+
+#include <stdint.h>
+
+// The largest edge of a host window in pixels (section 5). A backing above it could not be presented.
+#define MAB_MAX_DIM 4096u
+
+#define MAB_SCALE_PCT_MIN 50u
+#define MAB_SCALE_PCT_MAX 400u
+
+typedef struct mab_rect {
+    double x, y, w, h;
+} mab_rect;
+
+// The pixel size of a window of w x h points at scale_pct, each edge rounded up, at least 1: the size of its backing.
+// 0, and nothing written, when a value is not finite, scale_pct is out of range or an edge is above MAB_MAX_DIM.
+int mab_backing_extent(double w, double h, uint32_t scale_pct, uint32_t *px_w, uint32_t *px_h);
+
+// What the UI layer gives the window system for a backing: the scale in 1/120 (scale_pct * 120 / 100, rounded; the
+// window system turns it back with round(scale120 * 100 / 120)).
+uint32_t mab_scale120(uint32_t scale_pct);
+// The scale_pct of a backing scale factor (the window system reports pct / 100.0), rounded.
+uint32_t mab_scale_pct(double factor);
+
+// The transform from user space (points, y up) to backing pixels (y down) of a backing backing_h pixels high.
+typedef struct mab_transform {
+    double a, b, c, d, tx, ty;
+} mab_transform;
+mab_transform mab_user_to_device(uint32_t scale_pct, uint32_t backing_h);
+
+// A point in CG global space (the pointer position: top left of the main display, y down) in the base space of a
+// window whose frame is given in Cocoa global space.
+void mab_global_to_base(double gx, double gy, mab_rect frame, double main_max_y, double *bx, double *by);
+
+// What of a backing has to be given to the window system. A backing that is new, or whose pixels were handed out to be
+// drawn anywhere, is presented whole; after that only what was dirtied.
+typedef struct mab_damage {
+    int full; // everything is to be presented
+    int has_rect;
+    double x0, y0, x1, y1; // the union of the dirty rectangles, in pixels from the top left
+} mab_damage;
+
+// A new backing: nothing presented yet.
+void mab_damage_reset(mab_damage *damage);
+void mab_damage_mark_full(mab_damage *damage);
+// A rectangle of the window base (points) changed. It is converted to pixels with a margin of one pixel, cut to the
+// backing, and joined to what is pending. A rectangle that is not finite makes the damage full; an empty one changes
+// nothing.
+void mab_damage_add(mab_damage *damage, mab_rect dirty, uint32_t scale_pct, uint32_t backing_w, uint32_t backing_h);
+// Whether a flush has something to present.
+int mab_damage_pending(const mab_damage *damage);
+// The rectangle to present, in pixels: the whole backing unless only part is pending. What was pending is cleared, as
+// the pixels are on their way; a present that fails marks the damage full again.
+mab_rect mab_damage_take(mab_damage *damage, uint32_t backing_w, uint32_t backing_h);
+
+#endif
