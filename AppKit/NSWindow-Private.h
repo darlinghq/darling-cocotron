@@ -73,6 +73,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // For an alert's window, see -_updateLevelForActivation
 - (void) _setNormalLevelWhileInactive;
 - (void) _updateLevelForActivation;
+// Tells the window system what the window is now: whether it is listed in the task bar and whether it takes the input focus.
+- (void) _updatePlatformPresentation;
 // Whether the window is being closed on behalf of the user (see
 // -_closeOnBehalfOfUser) at this moment.
 - (BOOL) _isClosingByUser;
