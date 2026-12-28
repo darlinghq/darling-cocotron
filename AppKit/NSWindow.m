@@ -3804,7 +3804,11 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
             [editor resignFirstResponder];
         }
         [editor setDelegate: nil];
+        // The control may no longer find the clip view that a cell put around the editor. One in a scroll view is not the cell's.
+        NSView *clipView = [[[editor superview] retain] autorelease];
         [editor removeFromSuperview];
+        if ([clipView isKindOfClass: [NSClipView class]] && ![[clipView superview] isKindOfClass: [NSScrollView class]])
+            [clipView removeFromSuperview];
         [editor setString: @""];
         if (NS_EXTRA(NSWindow, self)->_currentFieldEditor == editor) {
             NS_EXTRA(NSWindow, self)->_currentFieldEditor = nil;
