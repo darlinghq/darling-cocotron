@@ -644,6 +644,9 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
                 // An open submenu can be empty, or have only hidden items: there is nothing to move to in it.
                 if ([items count] == 0)
                     break;
+                // The menu may have lost the selected item while it is open.
+                if (oldIndex >= [items count])
+                    oldIndex = NSNotFound;
                 // Look for the next enabled item by search up and wrapping
                 // around the bottom
                 NSUInteger newIndex = 0;
@@ -682,6 +685,9 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
                 NSArray *items = [activeMenuView itemArray];
                 if ([items count] == 0)
                     break;
+                // The menu may have lost the selected item while it is open.
+                if (oldIndex >= [items count])
+                    oldIndex = NSNotFound;
                 // Look for the next enabled item by search down and wrapping
                 // around to the top
                 NSUInteger newIndex = 0;
@@ -757,6 +763,9 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
                 NSArray *items = [activeMenuView itemArray];
                 if ([items count] == 0)
                     break;
+                // The menu may have lost the selected item while it is open.
+                if (oldIndex >= [items count])
+                    oldIndex = NSNotFound;
                 // Look for the next enabled item by search down and wrapping
                 // around to the top
                 NSUInteger newIndex = 0;
