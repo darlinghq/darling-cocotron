@@ -1692,6 +1692,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
         return;
     value = [value copy];
     CAReplaceObject((id *) &NS_EXTRA(CALayer, self)->_filters, value);
+    [self _markShadowChanged];
     [self _startContextTimer];
 }
 

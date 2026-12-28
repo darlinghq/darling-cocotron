@@ -26,6 +26,8 @@ CA_EXPORT NSString *const kCARendererClearsDestination;
         int _backdropDestination;
         unsigned int _maskProgram;
         BOOL _maskUnavailable;
+        unsigned int _filterProgram;
+        BOOL _filterUnavailable;
         BOOL _compositesOnly;
         NSMutableArray *_shadowCache;
         NSUInteger _shadowCacheBytes;
