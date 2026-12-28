@@ -96,6 +96,14 @@ static BOOL isViewable(Display* display, Window window)
 		attributes.map_state == IsViewable;
 }
 
+static XErrorHandler g_previousErrorHandler;
+static int ignoreBadWindow(Display* display, XErrorEvent* errorEvent)
+{
+	if (errorEvent->error_code == BadWindow || g_previousErrorHandler == NULL)
+		return 0;
+	return ((XErrorHandler) ELFCALLS_SIGN(g_previousErrorHandler))(display, errorEvent);
+}
+
 // The visual of the opaque toplevel windows. Rendering goes through EGL, and a visual that glXChooseVisual
 // picks can be one that only GLX can draw to (some EGL implementations reject such visuals), so the default
 // visual comes first when it is TrueColor with at least 24 bits.
@@ -366,6 +374,8 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 			if (_focusBefore != None && [self toplevelHoldsKeyboardFocus])
 				[self _activateWindow: _focusBefore];
 			_focusBefore = None;
+			if (_displayOverlay)
+				[self _returnOverlayFocus];
 			XUnmapWindow(_display, _window);
 			_toplevelShown = NO;
 			[self _cgsWindowShownChanged: NO];
@@ -460,9 +470,44 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 		[self performSelectorOnMainThread: _cmd withObject: nil waitUntilDone: YES];
 		return;
 	}
+	Window focused;
+	int revert;
+	XGetInputFocus(_display, &focused, &revert);
+	if (focused != _window)
+	{
+		_focusBehindOverlay = focused;
+		_focusBehindOverlayRevert = revert;
+		_overlayTookFocus = YES;
+	}
 	XSetInputFocus(_display, _window, RevertToPointerRoot, CurrentTime);
 	XFlush(_display);
 	[_x11Connection pointerWindowsChanged];
+}
+
+// An overlay that goes gives the keyboard focus back to who had it: X would give it to PointerRoot, where the keys go to
+// whatever lies under the pointer, and are lost when that is not a window of the program (a menu closed over the desktop).
+-(void) _returnOverlayFocus
+{
+	if (!_overlayTookFocus)
+		return;
+	_overlayTookFocus = NO;
+
+	// Only while nobody else was given the focus meanwhile
+	Window focused;
+	int revert;
+	XGetInputFocus(_display, &focused, &revert);
+	if (focused != _window && focused != PointerRoot)
+		return;
+
+	// The window that had it may be gone, or hidden, by now
+	g_previousErrorHandler = XSetErrorHandler(ELFCALLS_STRIP(ignoreBadWindow));
+	if (_focusBehindOverlay == None || _focusBehindOverlay == PointerRoot || isViewable(_display, _focusBehindOverlay))
+	{
+		XSetInputFocus(_display, _focusBehindOverlay, _focusBehindOverlayRevert, CurrentTime);
+		XSync(_display, False);
+	}
+	XSetErrorHandler(g_previousErrorHandler);
+	g_previousErrorHandler = NULL;
 }
 
 -(CGError) moveTo:(const CGPoint*) point
@@ -822,14 +867,6 @@ static BOOL X11ManagerSupports(Display* display, const char* name)
 }
 
 // The window can be destroyed while its configure event is handled.
-static XErrorHandler g_previousErrorHandler;
-static int ignoreBadWindow(Display* display, XErrorEvent* errorEvent)
-{
-	if (errorEvent->error_code == BadWindow || g_previousErrorHandler == NULL)
-		return 0;
-	return ((XErrorHandler) ELFCALLS_SIGN(g_previousErrorHandler))(display, errorEvent);
-}
-
 // A window manager that does not answer keeps reports back no longer than this.
 static const CFTimeInterval placementAnswerTimeout = 1;
 
