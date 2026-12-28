@@ -1402,6 +1402,9 @@ static const struct {
     { "line.3.horizontal.decrease", "tabler-filter" },
     // The enclosure is not drawn, as for the other circle names.
     { "line.3.horizontal.decrease.circle", "tabler-filter" },
+    // Another order of the same words, probably for Mail's message filter button; the fill is not drawn either.
+    { "line.horizontal.3.decrease.circle", "tabler-filter" },
+    { "line.horizontal.3.decrease.circle.fill", "tabler-filter" },
     { "ruler", "tabler-ruler-2" },
     { "square.stack.3d.up", "tabler-stack-2" },
     { "text.viewfinder", "tabler-text-scan-2" },
