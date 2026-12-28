@@ -1570,9 +1570,13 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	// The GL context is taken before the drawable lock. The main thread can have the context bound when it takes that lock
 	// in -prepareRender, so a thread that waited for the context with the lock held would block it.
 	// Test: tests/quartzcore-metal-layer-change-while-rendering.m
-	CGLContextObj glContext = NS_EXTRA(CALayer, self)->_context.glContext;
+	const auto drawableContext = [&]() -> CGLContextObj {
+		const BOOL possible = !swapchain && _device && _drawableSize.width > 0 && _drawableSize.height > 0;
+		return possible ? NS_EXTRA(CALayer, self)->_context.glContext : NULL;
+	};
+	CGLContextObj glContext = drawableContext();
 	std::optional<GLContextHold> hold;
-	if (!swapchain && _device && glContext && _drawableSize.width > 0 && _drawableSize.height > 0) {
+	if (glContext) {
 		hold.emplace(glContext);
 	}
 	decltype(_drawables) dropped; // goes after the lock
@@ -1582,6 +1586,14 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	if (hold && NS_EXTRA(CALayer, self)->_context.glContext != glContext) {
 		// The layer got another context during the wait for this one: -_setContext: makes the drawables for that one.
 		[_drawableCondition unlock];
+		return;
+	}
+
+	if (!hold && drawableContext()) {
+		// Another thread completed what drawables need before this one had the lock, and may have made them already.
+		// Dropping those without making new ones would leave the layer without any.
+		[_drawableCondition unlock];
+		[self recreateDrawables];
 		return;
 	}
 
@@ -1618,7 +1630,7 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	}
 
 	// the device and the size can have changed during the wait for the context as well
-	if (!hold || !_device || _drawableSize.width == 0 || _drawableSize.height == 0) {
+	if (!hold || !drawableContext()) {
 		// can't create new drawables; a layer without a context gets them in -nextDrawable
 		[_drawableCondition broadcast];
 		[_drawableCondition unlock];
@@ -1916,11 +1928,12 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	//
 	// FIXME: if we're the layer for a root view, this won't be called (i think) so we'll just be leaked.
 	//        we'll probably have to add another private method to be called when the layer is released externally (e.g. by the layer context).
+	std::shared_ptr<CAMetalDrawableActual> last; // goes outside of the block, as in -recreateDrawables
 	@synchronized(self) {
 		if (_lastPresentedDrawable) {
 			// no way to tell if it was actually presented or not, so assume it was dropped
 			_lastPresentedDrawable->didDrop();
-			_lastPresentedDrawable = nullptr;
+			std::swap(_lastPresentedDrawable, last);
 		}
 	}
 	[super removeFromSuperlayer];
