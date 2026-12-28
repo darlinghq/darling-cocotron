@@ -1871,8 +1871,8 @@ static const CGFloat kTitleStripHeight = 22;
     return _ui ? kCGSErrorSuccess : kCGErrorNotImplemented;
 }
 
-// The window's frame, whose origin is the one the UI layer asked for: a popup is placed relative to its parent and a
-// layer surface along the output's top edge, so the origin matters to those only.
+// The window's frame, whose origin is the one the UI layer asked for: it matters to a popup, which is placed relative to
+// its parent, and to a window of the kind kCGSToplevelKindPlaced.
 - (CGError) setToplevelFrame: (CGRect) frame {
     if (!_ui)
         return kCGErrorNotImplemented;
@@ -1892,6 +1892,9 @@ static const CGFloat kTitleStripHeight = 22;
         WaylandMarshal(positioner, WP_POSITIONER_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY,
                        (union wl_argument[1]) {{.o = NULL}});
         [_waylandConnection flush];
+    } else if (_role == CGSWaylandRoleLayer && _uiHints.kind == kCGSToplevelKindPlaced) {
+        // Also without a change: the displays the frame is measured from may have changed.
+        [self movePlacedLayerSurface: sized];
     } else if (_role == CGSWaylandRoleLayer && sized) {
         [self updateUILayerSize];
     }
@@ -2221,6 +2224,10 @@ static const CGFloat kTitleStripHeight = 22;
     if ((_uiHints.kind == kCGSToplevelKindDock || _uiHints.kind == kCGSToplevelKindDesktop) &&
         _waylandConnection->_layerShell != NULL)
         return CGSWaylandRoleLayer;
+    // Before version 4 a layer surface has the keyboard focus never or all the time, whatever the user clicks.
+    if (_uiHints.kind == kCGSToplevelKindPlaced && _waylandConnection->_layerShell != NULL &&
+        WL.wl_proxy_get_version(_waylandConnection->_layerShell) >= 4)
+        return CGSWaylandRoleLayer;
     BOOL popupKind = _uiHints.kind == kCGSToplevelKindDropdownMenu || _uiHints.kind == kCGSToplevelKindPopupMenu ||
                      _uiHints.kind == kCGSToplevelKindTooltip;
     CGSWindowWayland *parent = (CGSWindowWayland *) _uiHints.transientFor;
@@ -2244,16 +2251,83 @@ static const CGFloat kTitleStripHeight = 22;
     WaylandMarshal(_layerSurface, WP_LAYER_SURFACE_SET_EXCLUSIVE_ZONE, NULL, 0, zone);
 }
 
+// The frame in the display space (y down).
+- (CGRect) uiDisplayFrame {
+    CGFloat mainHeight = CGDisplayBounds(CGMainDisplayID()).size.height;
+    return CGRectMake(_uiFrame.origin.x, mainHeight - CGRectGetMaxY(_uiFrame), _uiFrame.size.width, _uiFrame.size.height);
+}
+
+// A placed surface hangs on the top left corner of its output, with the distance to the frame as the margins (they may be
+// negative, and larger than the output). Double buffered, as the size is.
+- (void) placeLayerSurfaceInDisplay: (CGRect) display {
+    CGRect frame = [self uiDisplayFrame];
+    _uiLayerX = (int32_t) floor(frame.origin.x - display.origin.x);
+    _uiLayerY = (int32_t) floor(frame.origin.y - display.origin.y);
+    // top, right, bottom, left
+    union wl_argument margin[4] = {{.i = _uiLayerY}, {.i = 0}, {.i = 0}, {.i = _uiLayerX}};
+    WaylandMarshal(_layerSurface, WP_LAYER_SURFACE_SET_MARGIN, NULL, 0, margin);
+    union wl_argument size[2] = {{.u = (uint32_t) MAX(1, ceil(frame.size.width))},
+                                 {.u = (uint32_t) MAX(1, ceil(frame.size.height))}};
+    WaylandMarshal(_layerSurface, WP_LAYER_SURFACE_SET_SIZE, NULL, 0, size);
+}
+
+- (BOOL) placedLayerSurfaceLeftOutput {
+    CGRect display;
+    return _uiLayerOutput != NULL &&
+           [_waylandConnection outputProxyForPlacingRect: [self uiDisplayFrame] displayBounds: &display] != _uiLayerOutput;
+}
+
+- (void) movePlacedLayerSurface: (BOOL) sized {
+    CGRect display;
+    struct wl_proxy *output = [_waylandConnection outputProxyForPlacingRect: [self uiDisplayFrame] displayBounds: &display];
+    if (output != _uiLayerOutput) {
+        // A layer surface stays on the output it was made for, and compositors may show it nowhere else.
+        CGSToplevelEvent event = {.kind = kCGSToplevelEventDisplayLeft, .rect = CGRectNull};
+        [self postToplevelEvent: &event];
+        return;
+    }
+    int32_t x = _uiLayerX, y = _uiLayerY;
+    [self placeLayerSurfaceInDisplay: display];
+    // A new size is committed with the contents of that size.
+    if (!sized && (x != _uiLayerX || y != _uiLayerY)) {
+        [self commitUISurface];
+        [_waylandConnection flush];
+    }
+}
+
+// A window at its frame: over all other windows, moved by no other surface's exclusive zone (-1), and without the keyboard
+// focus (the protocol default).
+- (void) createPlacedLayerRole {
+    CGRect display;
+    _uiLayerOutput = [_waylandConnection outputProxyForPlacingRect: [self uiDisplayFrame] displayBounds: &display];
+    union wl_argument args[5] = {{.o = NULL}, {.o = (struct wl_object *) _surface}, {.o = (struct wl_object *) _uiLayerOutput},
+                                 {.u = _uiHints.aboveFullscreen ? WP_LAYER_OVERLAY : WP_LAYER_TOP}, {.s = "window"}};
+    _layerSurface = [_waylandConnection createObject: _waylandConnection->_layerShell
+                                              opcode: WP_LAYER_SHELL_GET_LAYER_SURFACE
+                                           interface: &zwlr_layer_surface_v1_interface
+                                           arguments: args
+                                                kind: CGSWaylandObjectLayerSurface
+                                              object: self];
+    if (_layerSurface == NULL)
+        return;
+    _role = CGSWaylandRoleLayer;
+    union wl_argument anchor[1] = {{.u = WP_LAYER_ANCHOR_TOP | WP_LAYER_ANCHOR_LEFT}};
+    WaylandMarshal(_layerSurface, WP_LAYER_SURFACE_SET_ANCHOR, NULL, 0, anchor);
+    union wl_argument zone[1] = {{.i = -1}};
+    WaylandMarshal(_layerSurface, WP_LAYER_SURFACE_SET_EXCLUSIVE_ZONE, NULL, 0, zone);
+    [self placeLayerSurfaceInDisplay: display];
+}
+
 - (void) createUILayerRole {
+    if (_uiHints.kind == kCGSToplevelKindPlaced) {
+        [self createPlacedLayerRole];
+        return;
+    }
     // The desktop background: the bottom layer, over all of the output and not moved by the exclusive zones of other
     // surfaces (-1); the bar is anchored to the top edge. Both name the output the frame lies on, or the
     // compositor would choose one.
     BOOL desktop = _uiHints.kind == kCGSToplevelKindDesktop;
-    // The frame is in the space of -setToplevelFrame: (y up); the outputs are found in the display space (y down).
-    CGFloat mainHeight = CGDisplayBounds(CGMainDisplayID()).size.height;
-    struct wl_proxy *output = [_waylandConnection
-            outputProxyForDisplayRect: CGRectMake(_uiFrame.origin.x, mainHeight - CGRectGetMaxY(_uiFrame),
-                                                  _uiFrame.size.width, _uiFrame.size.height)];
+    struct wl_proxy *output = [_waylandConnection outputProxyForDisplayRect: [self uiDisplayFrame]];
     union wl_argument args[5] = {{.o = NULL}, {.o = (struct wl_object *) _surface}, {.o = (struct wl_object *) output},
                                  {.u = desktop ? WP_LAYER_BACKGROUND : WP_LAYER_TOP}, {.s = desktop ? "desktop" : "menubar"}};
     _layerSurface = [_waylandConnection createObject: _waylandConnection->_layerShell

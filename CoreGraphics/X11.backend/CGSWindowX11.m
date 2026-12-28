@@ -2389,7 +2389,8 @@ static BOOL X11HasWindowManager(Display* display)
 		case kCGSToplevelKindTooltip: windowType = "_NET_WM_WINDOW_TYPE_TOOLTIP"; break;
 		case kCGSToplevelKindDock: windowType = "_NET_WM_WINDOW_TYPE_DOCK"; break;
 		case kCGSToplevelKindDesktop: windowType = "_NET_WM_WINDOW_TYPE_DESKTOP"; break;
-		case kCGSToplevelKindNormal: break;
+		case kCGSToplevelKindNormal:
+		case kCGSToplevelKindPlaced: break;
 	}
 	long windowTypeAtom = (long) XInternAtom(_display, windowType, False);
 	XChangeProperty(_display, _window, XInternAtom(_display, "_NET_WM_WINDOW_TYPE", False), XA_ATOM, 32,

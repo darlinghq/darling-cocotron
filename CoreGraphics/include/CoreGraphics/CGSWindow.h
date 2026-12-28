@@ -96,6 +96,9 @@ typedef enum {
 	// The first frame of the window's backing since the window was shown went to the window system. Windows that the
 	// window system shows only over a window with contents (Wayland: pop-ups) can be shown from now on.
 	kCGSToplevelEventContentsShown,
+	// The frame of a kCGSToplevelKindPlaced window went to another display, which the window system's surface cannot follow
+	// it to: the window stays where it was until the UI layer hides and shows it.
+	kCGSToplevelEventDisplayLeft,
 } CGSToplevelEventKind;
 
 // What kCGSToplevelEventConfigured carries.
@@ -147,6 +150,9 @@ typedef enum {
 	// The background of the desktop: on every desktop, below all windows, without a frame, not taking the focus. Where the
 	// window system has no such role the window is an ordinary toplevel.
 	kCGSToplevelKindDesktop,
+	// A window that is above the windows of other applications too, exactly where its frame is, and does not take the
+	// keyboard focus when it is shown. Where the window system has no such role the window is an ordinary toplevel.
+	kCGSToplevelKindPlaced,
 } CGSToplevelKind;
 
 typedef struct {
@@ -161,6 +167,8 @@ typedef struct {
 	// The keyboard focus in the window does not make its application the active one: the application that is active
 	// stays it (a panel with the nonactivating style).
 	bool nonactivating;
+	// With kCGSToplevelKindPlaced: above the windows other applications show fullscreen as well.
+	bool aboveFullscreen;
 	// The window it belongs to (for placement, stacking and grouping), nil for none; not retained.
 	CGSWindow* transientFor;
 	// The window belongs to transientFor in the sense of the application's own window system: it is a child window, a
