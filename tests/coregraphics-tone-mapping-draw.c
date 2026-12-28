@@ -13,14 +13,19 @@ extern __attribute__((swiftcall)) bool drawToneMapped(CGImageRef image, CGRect r
 
 static int failures;
 
-// Draws a red 1x1 image of the named space into a cleared bitmap and checks the result and the pixel.
-static void check(CFStringRef name, uint32_t method, bool drawn) {
+// Draws a red 1x1 image of the named space, with a content headroom unless that is 0, into a cleared bitmap and checks the result and the pixel.
+static void check(CFStringRef name, float headroom, uint32_t method, bool drawn) {
     CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     CGColorSpaceRef space = CGColorSpaceCreateWithName(name);
     uint8_t source[4] = { 255, 0, 0, 255 }, target[4] = { 0, 0, 0, 0 };
     CGContextRef from = CGBitmapContextCreate(source, 1, 1, 8, 4, space, kCGImageAlphaPremultipliedLast);
     CGContextRef to = CGBitmapContextCreate(target, 1, 1, 8, 4, rgb, kCGImageAlphaPremultipliedLast);
     CGImageRef image = from != NULL ? CGBitmapContextCreateImage(from) : NULL;
+    if (headroom != 0) {
+        CGImageRef plain = image;
+        image = CGImageCreateCopyWithContentHeadroom(headroom, plain);
+        CGImageRelease(plain);
+    }
     if (to == NULL || image == NULL) {
         printf("FAIL: no bitmap or image\n");
         failures++;
@@ -39,13 +44,14 @@ static void check(CFStringRef name, uint32_t method, bool drawn) {
 }
 
 int main(void) {
-    check(kCGColorSpaceSRGB, 0, true);
-    check(kCGColorSpaceSRGB, 2, true);
-    check(kCGColorSpaceITUR_2100_PQ, 0, false);
-    check(kCGColorSpaceITUR_2100_HLG, 5, false);
-    check(kCGColorSpaceExtendedSRGB, 0, true);
-    check(kCGColorSpaceExtendedSRGB, 2, false);
-    check(kCGColorSpaceExtendedSRGB, 5, true);
+    check(kCGColorSpaceSRGB, 0, 0, true);
+    check(kCGColorSpaceSRGB, 0, 2, true);
+    check(kCGColorSpaceITUR_2100_PQ, 0, 0, false);
+    check(kCGColorSpaceITUR_2100_HLG, 0, 5, false);
+    check(kCGColorSpaceExtendedSRGB, 0, 0, true);
+    check(kCGColorSpaceExtendedSRGB, 0, 2, false);
+    check(kCGColorSpaceExtendedSRGB, 1, 2, true);
+    check(kCGColorSpaceExtendedSRGB, 0, 5, true);
     if (failures == 0) printf("PASS: tone-mapped image drawing\n");
     return failures ? 1 : 0;
 }
