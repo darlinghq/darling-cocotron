@@ -419,6 +419,7 @@ static BOOL sProcessLastGlobalValid;
             _CGSEventStreamReleaseButtons();
         _grabGiven = NO;
         _wireFocus = (struct wl_proxy *) args[1].o;
+        [_connection pointerEnteredSurface: _wireFocus];
         _wirePoint = CGPointMake(wl_fixed_to_double(args[2].f), wl_fixed_to_double(args[3].f));
         CGPoint local;
         struct wl_proxy *target = _pressed == 0

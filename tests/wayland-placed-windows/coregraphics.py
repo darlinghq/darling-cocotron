@@ -7,10 +7,43 @@
 #   coregraphics.py GUEST_PROGRAM [kwin|sway]
 #
 # GUEST_PROGRAM is coregraphics.m built for the guest. DARLING names the darling launcher (default: darling). Needs the
-# compositor; with KWin kscreen-doctor, with sway grim.
+# compositor; with KWin kscreen-doctor, with sway grim. With sway and $VIRTUAL_POINTER and $VIRTUAL_KEYBOARD (built
+# tests/wayland-virtual-pointer.c and tests/virtual-keyboard-keys.c), also that such a window that takes keyboard input has
+# the keyboard after a click in it, and not before.
+import os
+import subprocess
 import sys
+import time
 
-from desktop import Program, check, expect_place, finish, start_desktop
+from desktop import HEIGHT, WIDTH, Program, check, expect_place, finish, start_desktop
+
+
+def held_while_a_is_down(desktop, program):
+    keys = subprocess.Popen([os.environ["VIRTUAL_KEYBOARD"], "300", "w500", "30:1", "w3000", "30:0"], env=desktop.env)
+    time.sleep(1.5)
+    program.tell("held")
+    keys.wait(timeout=30)
+    return program.lines("HELD")[-1] == "HELD 1"
+
+
+def click_and_type(desktop, program):
+    pointer = subprocess.Popen([os.environ["VIRTUAL_POINTER"]], env=desktop.env, stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE, text=True)
+    pointer.stdout.readline()
+    program.tell("hide ff0000")
+    program.tell("keys ff0000 300 200 320 90")
+    check(not held_while_a_is_down(desktop, program), "shown, it does not have the keyboard")
+    # The helper's positions are of 1920x1080 for the whole layout, which is two outputs: WIDTH + 800 by HEIGHT.
+    at = "%d %d\n" % ((300 + 160) * 1920 // (WIDTH + 800), (HEIGHT - 200 - 45) * 1080 // HEIGHT)
+    for command in ("move " + at, at):
+        pointer.stdin.write(command)
+        pointer.stdin.flush()
+        pointer.stdout.readline()
+        # The program looks at its events only while it does a command.
+        program.tell("held")
+    check(held_while_a_is_down(desktop, program), "clicked, it has the keyboard")
+    pointer.stdin.close()
+    pointer.wait(timeout=30)
 
 
 def main():
@@ -35,6 +68,8 @@ def main():
         program.tell("hide ff0000")
         check(desktop.place("ff0000", 320, 90) is None, "hidden")
         tell("show", (40, 610, 320, 90), "shown again on the first one")
+        if len(sys.argv) > 2 and sys.argv[2] == "sway" and "VIRTUAL_POINTER" in os.environ and "VIRTUAL_KEYBOARD" in os.environ:
+            click_and_type(desktop, program)
     finally:
         desktop.close()
     return finish()
