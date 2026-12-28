@@ -3229,7 +3229,7 @@ CGError CGSGetDisplayBounds(CGDirectDisplayID display, CGRect *bounds) {
 // 156 for the 960x600 mode, 303 and 303 for the 1800x1169 mode. INFERRED: they are the horizontal and vertical resolution
 // in pixels per inch, rounded up, as at two pixels per point all four then fit one panel, about 302 x 196 mm. The float at
 // byte 208, the last of the 212 bytes Preview asks for, was 1 on macOS 26.7.3 on a display at 73 pixels per inch.
-// INFERRED: it is the pixels per point of the mode. Bytes 96..207 are left untouched (macOS was not asked). A mode
+// INFERRED: it is the pixels per point of the mode. Bytes 96..207 are not known and left untouched. A mode
 // number the display does not have gives kCGErrorIllegalArgument for a negative number (macOS 10.14.4 and 26.7.3 answered
 // 1001); GUESS: the same for one past the last mode.
 // Lists the backend's modes only, at 32 bits a pixel (see CGSGetCurrentDisplayMode).

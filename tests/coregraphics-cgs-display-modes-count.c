@@ -71,7 +71,7 @@ int main(void) {
         CHECK(record[11] == (uint32_t) ceil(high * 25.4 / size.height - 1e-6));
         CHECK(scaleOf(record) == (float) wide / CGDisplayModeGetWidth(mode));
         memset(record, 0xEE, sizeof(record));
-        CHECK(describe(display, current, record, 208) == kCGErrorSuccess && record[52] == 0xEEEEEEEE);
+        CHECK(describe(display, current, record, 211) == kCGErrorSuccess && record[52] == 0xEEEEEEEE); // no part of it
     }
     CGDisplayModeRelease(mode);
 
