@@ -45,6 +45,7 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
     _surfaces = [[NSMutableDictionary alloc] initWithCapacity: 1];
     _windowId = windowID;
     _inputMethodCursorRect = CGRectNull;
+    _sharingType = kCGWindowSharingReadOnly;
     return self;
 }
 
@@ -213,6 +214,14 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
     return kCGErrorNotImplemented;
 }
 
+- (CGWindowSharingType) sharingType {
+    return _sharingType;
+}
+
+- (void) setSharingType: (CGWindowSharingType) type {
+    _sharingType = type;
+}
+
 - (void) setToplevelEventProc: (CGSToplevelEventProc) proc info: (void *) info {
     @synchronized(self) {
         _toplevelEventProc = proc;
@@ -348,6 +357,10 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
 }
 
 - (CGError) requestToplevelKeyboardFocus {
+    return kCGErrorNotImplemented;
+}
+
+- (CGError) requestPlainKeyboardFocus: (BOOL) active {
     return kCGErrorNotImplemented;
 }
 

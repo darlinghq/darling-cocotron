@@ -39,6 +39,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #endif
 #import <objc/runtime.h>
 #include <strings.h>
+#include <unicode/uchar.h>
 #import "KTFontDescriptor.h"
 
 // CTFontRef and NSFont are toll-free bridged. AppKit's NSFont wraps a
@@ -1126,6 +1127,16 @@ static bool fontCoversText(CTFontRef font, const UniChar *characters, CFIndex co
     if (glyphs == NULL)
         return false;
     bool covers = CTFontGetGlyphsForCharacters(font, characters, glyphs, count);
+    if (!covers) {
+        // A font needs no glyph for a variation selector.
+        covers = true;
+        for (CFIndex i = 0; i < count && covers; i++) {
+            bool lowSurrogate = i > 0 && characters[i] >= 0xDC00 && characters[i] <= 0xDFFF &&
+                    characters[i - 1] >= 0xD800 && characters[i - 1] <= 0xDBFF;
+            bool selector = i > 0 && (characters[i] == 0xFE0E || characters[i] == 0xFE0F);
+            covers = glyphs[i] != 0 || lowSurrogate || selector;
+        }
+    }
     free(glyphs);
     return covers;
 }
@@ -1182,6 +1193,28 @@ static const char *substituteLanguage(const uint32_t *codePoints, size_t count, 
     return language;
 }
 
+// Takes the variation selectors for text (U+FE0E) and emoji (U+FE0F) style out of code points to look for a font for, as
+// a font need not have a glyph for them. Returns whether there are pictographs without U+FE0E: from U+1F300 on, macOS 26
+// takes also those that are text by default from the emoji font (black-box, CTFontCreateForString for each code point).
+// Test: tests/coretext-emoji-sequences.m
+static bool takeStyleSelectors(uint32_t *codePoints, size_t *count)
+{
+    bool pictographs = false, text = false;
+    size_t kept = 0;
+
+    for (size_t i = 0; i < *count; i++) {
+        uint32_t c = codePoints[i];
+        if (i > 0 && (c == 0xFE0E || c == 0xFE0F)) {
+            text = text || c == 0xFE0E;
+            continue;
+        }
+        pictographs = pictographs || (c >= 0x1F300 && u_hasBinaryProperty(c, UCHAR_EMOJI));
+        codePoints[kept++] = c;
+    }
+    *count = kept;
+    return pictographs && !text;
+}
+
 // A font other than the current one that has all of the text, or NULL. It has the current font's
 // size and matrix, as the substitute does on macOS 26.7.3 (black-box, tier 2; test
 // coretext-font-for-uncovered-text).
@@ -1203,6 +1236,12 @@ static CTFontRef substituteFont(CTFontRef currentFont, const UniChar *characters
         CFRelease(candidate);
     }
 
+    uint32_t *wanted = malloc(count * sizeof(*wanted));
+    if (wanted == NULL)
+        return NULL;
+    memcpy(wanted, codePoints, count * sizeof(*wanted));
+    bool color = takeStyleSelectors(wanted, &count) || emoji || KTHasEmojiPresentation(characters, length, 0);
+
     // Otherwise ask the font system for any face covering the text, ranked by
     // the style of the current font and the language, if one is given.
     CGFontRef graphicsFont = [ktFont(currentFont) copyGraphicsFont];
@@ -1212,8 +1251,12 @@ static CTFontRef substituteFont(CTFontRef currentFont, const UniChar *characters
     const char *languageName = NULL;
     if (language != NULL && CFGetTypeID(language) == CFStringGetTypeID())
         languageName = [(NSString *) language UTF8String];
-    O2FontRef substitute = O2FontCreateWithCodePointCoverage(codePoints, count, baseFace,
-                                                             substituteLanguage(codePoints, count, languageName), emoji);
+    const char *wantedLanguage = substituteLanguage(wanted, count, languageName);
+    O2FontRef substitute = O2FontCreateWithCodePointCoverage(wanted, count, baseFace, wantedLanguage, color);
+    // Of the other kind rather than none.
+    if (substitute == nil && !emoji)
+        substitute = O2FontCreateWithCodePointCoverage(wanted, count, baseFace, wantedLanguage, !color);
+    free(wanted);
     CGFontRelease(graphicsFont);
     CTFontRef result = NULL;
     if (substitute != nil) {
@@ -1286,9 +1329,12 @@ CTFontRef CTFontCreateForStringWithLanguage(CTFontRef currentFont, CFStringRef s
 
     // No one font has all of the text: take the font for the first character
     // that the current font lacks and that some font has. What no font has
-    // does not count.
+    // does not count. A variation selector goes with its character.
     for (size_t i = 0; result == NULL && i < count; i++) {
-        UniChar units[2];
+        if (i > 0 && (codePoints[i] == 0xFE0E || codePoints[i] == 0xFE0F))
+            continue;
+        size_t used = i + 1 < count && (codePoints[i + 1] == 0xFE0E || codePoints[i + 1] == 0xFE0F) ? 2 : 1;
+        UniChar units[3];
         CFIndex unitCount = 1;
         if (codePoints[i] >= 0x10000) {
             units[0] = (UniChar) (0xD800 + ((codePoints[i] - 0x10000) >> 10));
@@ -1297,8 +1343,10 @@ CTFontRef CTFontCreateForStringWithLanguage(CTFontRef currentFont, CFStringRef s
         } else {
             units[0] = (UniChar) codePoints[i];
         }
+        if (used == 2)
+            units[unitCount++] = (UniChar) codePoints[i + 1];
         if (!fontCoversText(currentFont, units, unitCount))
-            result = substituteFont(currentFont, units, unitCount, &codePoints[i], 1, language, false);
+            result = substituteFont(currentFont, units, unitCount, &codePoints[i], used, language, false);
     }
 
     // Valid text always gets a font: a text engine draws with what it is given
@@ -1693,6 +1741,29 @@ CFStringRef CTFontCopyDisplayName(CTFontRef font)
     return CTFontCopyFullName(font);
 }
 
+static NSArray *namesWithLanguages(CTFontRef font, CFIndex nameID, NSArray **fallback);
+
+// The ID in the OpenType name table of the names that are read from it, -1 for any other key.
+static CFIndex nameIDOfKey(CFStringRef nameKey)
+{
+    const struct { CFStringRef key; CFIndex nameID; } names[] = {
+        { kCTFontCopyrightNameKey, 0 },     { kCTFontUniqueNameKey, 3 },      { kCTFontVersionNameKey, 5 },
+        { kCTFontTrademarkNameKey, 7 },     { kCTFontManufacturerNameKey, 8 }, { kCTFontDesignerNameKey, 9 },
+        { kCTFontDescriptionNameKey, 10 },  { kCTFontVendorURLNameKey, 11 },  { kCTFontDesignerURLNameKey, 12 },
+        { kCTFontLicenseNameKey, 13 },      { kCTFontLicenseURLNameKey, 14 }, { kCTFontSampleTextNameKey, 19 },
+        { kCTFontPostScriptCIDNameKey, 20 },
+    };
+    for (size_t i = 0; i < sizeof(names) / sizeof(*names); i++)
+        if (CFEqual(nameKey, names[i].key))
+            return names[i].nameID;
+    return -1;
+}
+
+// Evidence: black-box observation on macOS 26.7.3 (tier 2) with three fonts made for it, with English, French and Japanese as
+// the language of the user, which makes no difference: the English name for Macintosh for the names with an ID up to 7, the
+// one for Windows for the others, else the name in the font's only other language. GUESS: the first one of several languages,
+// and the English name that there is if a font has it for one platform only. Differences: macOS reads the family, style and
+// full name from the table by the same rule; here they are those of the face. Test: tests/coretext-font-book-names.m
 CFStringRef _Nullable CTFontCopyName(CTFontRef font, CFStringRef nameKey)
 {
     if (ktFont(font) == nil || nameKey == NULL)
@@ -1705,14 +1776,29 @@ CFStringRef _Nullable CTFontCopyName(CTFontRef font, CFStringRef nameKey)
         return CTFontCopyFullName(font);
     if (CFEqual(nameKey, kCTFontStyleNameKey))
         return copyStyleName(font);
-    return NULL;
+
+    CFIndex nameID = nameIDOfKey(nameKey);
+    if (nameID < 0)
+        return NULL;
+    NSArray *found = nil;
+    NSArray *names = namesWithLanguages(font, nameID, &found);
+    if (nameID <= 7) {
+        // a name table is sorted, with Macintosh before Windows
+        for (NSArray *item in names) {
+            if ([[item objectAtIndex: 0] isEqualToString: @"en"]) {
+                found = item;
+                break;
+            }
+        }
+    }
+    return (CFStringRef) [[found objectAtIndex: 1] copy];
 }
 
 // Not documented (SPI). Evidence: black-box observation on macOS 15.8.3 (tier 2): the names of the font that the
 // descriptor gives, by the keys of CTFontCopyName; NULL for a string that is no such key. On macOS 26.7.3: NULL for a NULL
-// descriptor or key. Differences: macOS 15.8.3 also gives the copyright, which CTFontCopyName here does not support.
-// macOS 26.7.3 gives NULL for a font that is not installed and for a font name with the family of another font. Here those
-// give the names of the font that CTFontCreateWithFontDescriptor makes, which may stand in for one that every macOS has.
+// descriptor or key. Differences: macOS 26.7.3 gives NULL for a font that is not installed and for a font name with the
+// family of another font. Here those give the names of the font that CTFontCreateWithFontDescriptor makes, which may stand in
+// for one that every macOS has.
 // Test: tests/coretext-font-descriptor-names.m
 CFStringRef CTFontDescriptorCopyName(CTFontDescriptorRef descriptor, CFStringRef nameKey)
 {
@@ -1725,14 +1811,26 @@ CFStringRef CTFontDescriptorCopyName(CTFontDescriptorRef descriptor, CFStringRef
     return name;
 }
 
+CFStringRef CTFontCopyLocalizedNameByIDWithLanguages(CTFontRef font, CFIndex nameID, CFArrayRef languages,
+                                                     CFStringRef *actualLanguage);
+
+// Evidence: black-box observation on macOS 26.7.3 (tier 2) with three fonts made for it, for a user of English, French and
+// Japanese: the name and language of CTFontCopyLocalizedNameByIDWithLanguages for the languages of the user. Differences:
+// macOS also gives the family, style and full name in that language; here they are those of CTFontCopyName, without a
+// language. Test: tests/coretext-font-book-names.m
 CFStringRef CTFontCopyLocalizedName(CTFontRef font, CFStringRef nameKey,
                                     CFStringRef  _Nullable *actualLanguage)
 {
-    // Only the canonical name is available and its language is unknown; callers
-    // such as Chromium read *actualLanguage whenever it is non-NULL.
+    // callers such as Chromium read *actualLanguage whenever it is non-NULL
     if (actualLanguage) *actualLanguage = NULL;
     if (!font || !nameKey) return NULL;
-    return CTFontCopyName(font, nameKey);
+    CFIndex nameID = nameIDOfKey(nameKey);
+    if (nameID < 0)
+        return CTFontCopyName(font, nameKey);
+    CFArrayRef languages = CFLocaleCopyPreferredLanguages();
+    CFStringRef name = CTFontCopyLocalizedNameByIDWithLanguages(font, nameID, languages, actualLanguage);
+    CFRelease(languages);
+    return name;
 }
 
 // The names with an ID in the font's name table, in its order, each as an array of the language (CTLanguageCode) and the name.
@@ -1781,8 +1879,8 @@ static NSArray *namesWithLanguages(CTFontRef font, CFIndex nameID, NSArray **fal
 // Not documented (SPI). Evidence: black-box observation on macOS 26.7.3 (tier 2) with five fonts of the system and two made
 // for it: the first name in the first of the languages that the font has it in, *actualLanguage being that language without
 // its region; Chinese in the other script counts, as "zh". Else the English name for Windows, with "en-US". An empty list
-// stands for "en"; NULL without a list and for an ID that the font has no name for. A font without an English name gives its
-// first one and leaves *actualLanguage alone. GUESS: the caller owns *actualLanguage.
+// stands for the languages of the user; NULL without a list and for an ID that the font has no name for. A font without an
+// English name gives its first one and leaves *actualLanguage alone. GUESS: the caller owns *actualLanguage.
 // Differences: macOS translates common style names ("Regular") itself, and for some fonts it gives "en" as *actualLanguage or
 // leaves it alone where this gives "en-US". Test: tests/coretext-font-book-names.m
 CFStringRef CTFontCopyLocalizedNameByIDWithLanguages(CTFontRef font, CFIndex nameID, CFArrayRef languages,
@@ -1795,7 +1893,7 @@ CFStringRef CTFontCopyLocalizedNameByIDWithLanguages(CTFontRef font, CFIndex nam
     if (found == nil)
         return NULL;
     NSString *language = [[found objectAtIndex: 0] isEqualToString: @"en"] ? @"en-US" : nil;
-    NSArray *wanted = [(NSArray *) languages count] > 0 ? (NSArray *) languages : [NSArray arrayWithObject: @"en"];
+    NSArray *wanted = [(NSArray *) languages count] > 0 ? (NSArray *) languages : [NSLocale preferredLanguages];
     for (NSString *candidate in wanted) {
         if (![candidate isKindOfClass: [NSString class]])
             continue;
@@ -2380,6 +2478,138 @@ bool CTFontGetVerticalGlyphsForCharacters(CTFontRef font, const UniChar characte
     return CTFontGetGlyphsForCharacters(font, characters, glyphs, count);
 }
 
+typedef struct {
+    const UInt8 *bytes;
+    CFIndex length;
+    int reads; // how many are left, as the overlapping parts of a broken table can take hours
+} LayoutTable;
+
+// 0 beyond the end and when no reads are left.
+static unsigned int layoutUInt16(LayoutTable *table, CFIndex offset)
+{
+    if (offset < 0 || offset > table->length - 2 || table->reads <= 0)
+        return 0;
+    table->reads--;
+    return readUInt16(table->bytes + offset);
+}
+
+static int layoutCoverageIndex(LayoutTable *table, CFIndex coverage, CGGlyph glyph)
+{
+    unsigned int format = layoutUInt16(table, coverage), count = layoutUInt16(table, coverage + 2);
+    for (unsigned int i = 0; i < count; i++) {
+        CFIndex range = coverage + 4 + 6 * (CFIndex) i;
+        if (format == 1 && layoutUInt16(table, coverage + 4 + 2 * (CFIndex) i) == glyph)
+            return (int) i;
+        if (format == 2 && layoutUInt16(table, range) <= glyph && glyph <= layoutUInt16(table, range + 2))
+            return (int) (layoutUInt16(table, range + 4) + glyph - layoutUInt16(table, range));
+    }
+    return -1;
+}
+
+// Replaces the first sequence that starts at glyphs[0] and has a ligature in a subtable of an OpenType 'GSUB' lookup;
+// returns the new count.
+static CFIndex substituteLigature(LayoutTable *table, CFIndex lookup, CGGlyph *glyphs, CFIndex count)
+{
+    enum { LIGATURE = 4, EXTENSION = 7 };
+    unsigned int subtableCount = layoutUInt16(table, lookup + 4);
+
+    for (unsigned int i = 0; i < subtableCount; i++) {
+        unsigned int type = layoutUInt16(table, lookup);
+        CFIndex subtable = lookup + layoutUInt16(table, lookup + 6 + 2 * (CFIndex) i);
+        if (type == EXTENSION) {
+            uint32_t offset = (uint32_t) layoutUInt16(table, subtable + 4) << 16 | layoutUInt16(table, subtable + 6);
+            type = layoutUInt16(table, subtable + 2);
+            if (offset >= (uint32_t) table->length)
+                continue;
+            subtable += offset;
+        }
+        if (type != LIGATURE || layoutUInt16(table, subtable) != 1)
+            continue;
+        int covered = layoutCoverageIndex(table, subtable + layoutUInt16(table, subtable + 2), glyphs[0]);
+        if (covered < 0 || covered >= (int) layoutUInt16(table, subtable + 4))
+            continue;
+        CFIndex set = subtable + layoutUInt16(table, subtable + 6 + 2 * (CFIndex) covered);
+        unsigned int ligatureCount = layoutUInt16(table, set);
+        for (unsigned int j = 0; j < ligatureCount; j++) {
+            CFIndex ligature = set + layoutUInt16(table, set + 2 + 2 * (CFIndex) j);
+            CFIndex parts = layoutUInt16(table, ligature + 2), matching = 1;
+            if (parts < 1 || parts > count)
+                continue;
+            while (matching < parts && layoutUInt16(table, ligature + 2 + 2 * matching) == glyphs[matching])
+                matching++;
+            if (matching < parts)
+                continue;
+            glyphs[0] = (CGGlyph) layoutUInt16(table, ligature);
+            memmove(glyphs + 1, glyphs + parts, (size_t) (count - parts) * sizeof(*glyphs));
+            return count - parts + 1;
+        }
+    }
+    return count;
+}
+
+// Applies the ligatures of the 'ccmp' feature, with which emoji fonts of the OpenType kind compose sequences.
+static CFIndex composeGlyphs(CTFontRef font, CGGlyph *glyphs, CFIndex count)
+{
+    CFDataRef data = CTFontCopyTable(font, kCTFontTableGSUB, kCTFontTableOptionNoOptions);
+    if (data == NULL)
+        return count;
+    LayoutTable table = { CFDataGetBytePtr(data), CFDataGetLength(data), 1000000 };
+    CFIndex features = layoutUInt16(&table, 6), lookups = layoutUInt16(&table, 8);
+    unsigned int featureCount = layoutUInt16(&table, features);
+
+    for (unsigned int i = 0; i < featureCount; i++) {
+        CFIndex record = features + 2 + 6 * (CFIndex) i;
+        if (layoutUInt16(&table, record) != ('c' << 8 | 'c') || layoutUInt16(&table, record + 2) != ('m' << 8 | 'p'))
+            continue;
+        CFIndex feature = features + layoutUInt16(&table, record + 4);
+        unsigned int lookupCount = layoutUInt16(&table, lookups), usedCount = layoutUInt16(&table, feature + 2);
+        // Lookups apply in the order of the table, not of the feature.
+        for (unsigned int index = 0; index < lookupCount && table.reads > 0; index++) {
+            unsigned int used = 0;
+            while (used < usedCount && layoutUInt16(&table, feature + 4 + 2 * (CFIndex) used) != index)
+                used++;
+            if (used == usedCount)
+                continue;
+            CFIndex lookup = lookups + layoutUInt16(&table, lookups + 2 + 2 * (CFIndex) index);
+            for (CFIndex position = 0; position < count; position++)
+                count = position + substituteLigature(&table, lookup, glyphs + position, count - position);
+        }
+        break; // the feature is listed again for each script
+    }
+    CFRelease(data);
+    return count;
+}
+
+CFIndex KTFontGetPictureGlyphs(CTFontRef font, const UniChar *characters, CFIndex count, CGGlyph *glyphs)
+{
+    O2Font_freetype *freeType = copyFreeTypeFont(font);
+    BOOL pictures = [freeType hasColorBitmaps];
+    [freeType release];
+    if (!pictures)
+        return 0;
+
+    CTFontGetGlyphsForCharacters(font, characters, glyphs, count);
+    CFIndex kept = 0;
+    for (CFIndex i = 0; i < count; i++) {
+        bool lowSurrogate = i > 0 && characters[i] >= 0xDC00 && characters[i] <= 0xDFFF;
+        bool selector = characters[i] == 0xFE0E || characters[i] == 0xFE0F;
+        if (!lowSurrogate && !(selector && glyphs[i] == 0))
+            glyphs[kept++] = glyphs[i];
+    }
+    if (kept > 1)
+        kept = composeGlyphs(font, glyphs, kept);
+
+    // A joiner that joined nothing is not seen.
+    UniChar joiner = 0x200D;
+    CGGlyph joinerGlyph = 0;
+    CTFontGetGlyphsForCharacters(font, &joiner, &joinerGlyph, 1);
+    CFIndex shown = 0;
+    for (CFIndex i = 0; i < kept; i++)
+        if (joinerGlyph == 0 || glyphs[i] != joinerGlyph)
+            glyphs[shown++] = glyphs[i];
+    return shown;
+}
+
 CFBitVectorRef CTFontCopyColorGlyphCoverage(CTFontRef font)
 {
     // The glyphs that Darling draws in colour: those with a colour bitmap, not layered outlines (COLR) or SVG.
@@ -2400,7 +2630,7 @@ CFBitVectorRef CTFontCopyGlyphCoverageForFeature(CTFontRef font, CFDictionaryRef
 {
     if (ktFont(font) == nil || feature == NULL)
         return NULL;
-    // Darling's layout applies no feature substitutions (GSUB, morx), so a
+    // Darling's layout applies no feature that is asked for by name (GSUB, morx), so a
     // feature changes no glyph: the coverage is empty. It is a bit vector
     // over all glyphs of the font, as callers read it without a NULL check.
     CFIndex count = CTFontGetGlyphCount(font);

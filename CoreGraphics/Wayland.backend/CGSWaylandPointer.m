@@ -218,6 +218,7 @@ static BOOL sProcessLastGlobalValid;
     _enterSerial = 0;
     _pressed = 0;
     [self setPressedNumbers: 0];
+    _CGSEventStreamReleaseButtons();
     _lastClickSurface = NULL;
     _located = NO;
     [_downClickState removeAllObjects];
@@ -241,6 +242,9 @@ static BOOL sProcessLastGlobalValid;
         [self cancelFingerScroll];
     if (_scrollSurface == surface)
         [self discardPendingScroll];
+    // The compositor sends no release for a button held on a surface that goes away.
+    if (_pressed != 0 && (_focus == surface || _wireFocus == surface))
+        _CGSEventStreamReleaseButtons();
     if (_wireFocus == surface)
         _wireFocus = NULL;
     if (_focus == surface) {
@@ -411,7 +415,11 @@ static BOOL sProcessLastGlobalValid;
     switch (opcode) {
     case WP_POINTER_EV_ENTER: {
         _enterSerial = args[0].u;
+        if (_grabGiven)
+            _CGSEventStreamReleaseButtons();
+        _grabGiven = NO;
         _wireFocus = (struct wl_proxy *) args[1].o;
+        [_connection pointerEnteredSurface: _wireFocus];
         _wirePoint = CGPointMake(wl_fixed_to_double(args[2].f), wl_fixed_to_double(args[3].f));
         CGPoint local;
         struct wl_proxy *target = _pressed == 0
@@ -674,8 +682,15 @@ static BOOL sProcessLastGlobalValid;
     return surface != NULL && _focus == surface && (_pressed & 1) != 0 ? _leftPressSerial : 0;
 }
 
+- (void) grabGivenToCompositor {
+    _grabGiven = YES;
+}
+
 - (void) button: (uint32_t) code pressed: (BOOL) pressed time: (uint32_t) time serial: (uint32_t) serial {
     id<CGSNativeConnectionObserver> observer = [self observer];
+
+    // A button heard of again: the compositor did not take the pointer.
+    _grabGiven = NO;
 
     // The press goes to what is under the pointer now.
     if (pressed && _pressed == 0)

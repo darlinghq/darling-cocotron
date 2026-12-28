@@ -39,6 +39,7 @@ NS_ASSUME_NONNULL_BEGIN
         BOOL _suppressesEditorFlush; // -validateEditing does nothing: the cell is being set while the editor is kept
         BOOL _allowsDefaultTighteningForTruncation;
         NSString *_contentType;
+        BOOL _allowsCharacterPickerTouchBarItem;
     NS_EXTRA_IVARS_END(NSTextField)
 }
 
@@ -46,6 +47,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property NSTextFieldBezelStyle bezelStyle;
 @property BOOL allowsDefaultTighteningForTruncation;
 @property(getter=isAutomaticTextCompletionEnabled) BOOL automaticTextCompletionEnabled;
+@property BOOL allowsCharacterPickerTouchBarItem;
 // macOS 15.2 and 15.4: stored only, no Writing Tools exist here. Defaults YES and NO, as the header documents.
 @property BOOL allowsWritingTools;
 @property BOOL allowsWritingToolsAffordance;

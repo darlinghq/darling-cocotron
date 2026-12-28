@@ -11,12 +11,16 @@
  * Part 2: while another thread keeps changing a layer, the main thread keeps
  * giving that layer new contexts and releasing the old ones. No request reaches
  * a context after it began to be torn down.
+ * Part 3 (runs first): many changes make one request, and the last change
+ * still gets a frame, wherever the main thread is when it is made. A layer
+ * that is released with a request pending is freed after it.
  *
  * Needs CGL, which a headless guest provides.
  */
 #import <Foundation/Foundation.h>
 #import <QuartzCore/CALayer.h>
 #import <QuartzCore/CALayerContext.h>
+#import <QuartzCore/CATransaction.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <unistd.h>
@@ -25,6 +29,13 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static unsigned requestsOnMain, requestsOffMain, requestsAfterTeardown;
 // Contexts that began their teardown, by address, until another one takes the address.
 static NSMutableSet *tornDown;
+
+// Where the main thread is when the other thread makes a change.
+enum { NOWHERE, BEFORE_REQUEST, AFTER_REQUEST, BEFORE_FRAME, AFTER_FRAME, PLACES };
+static int place;
+static void changeAt(int here);
+// The border width of the layer when the latest frame began.
+static CGFloat widthInFrame;
 
 @interface TrackingContext : CALayerContext
 @end
@@ -50,7 +61,16 @@ static NSMutableSet *tornDown;
 	if ([tornDown containsObject: [NSValue valueWithPointer: self]])
 		requestsAfterTeardown++;
 	pthread_mutex_unlock(&lock);
+	changeAt(BEFORE_REQUEST);
 	[super startTimerIfNeeded];
+	changeAt(AFTER_REQUEST);
+}
+
+- (void) timer: (NSTimer *) timer {
+	changeAt(BEFORE_FRAME);
+	widthInFrame = [[self layer] borderWidth];
+	[super timer: timer];
+	changeAt(AFTER_FRAME);
 }
 
 - (void) dealloc {
@@ -94,19 +114,126 @@ static void *changeLayer(void *unused) {
 	return NULL;
 }
 
+// Without actions, whose animations would keep the frames coming.
+static void changeWidth(CGFloat width) {
+	[CATransaction begin];
+	[CATransaction setDisableActions: YES];
+	[changedLayer setBorderWidth: width];
+	[CATransaction commit];
+}
+
+static void *setWidth(void *width) {
+	@autoreleasepool {
+		changeWidth(*(CGFloat *) width);
+	}
+	return NULL;
+}
+
+static void setWidthOnOtherThread(CGFloat width) {
+	pthread_t thread;
+	pthread_create(&thread, NULL, setWidth, &width);
+	pthread_join(thread, NULL);
+}
+
+static void changeAt(int here) {
+	if (here != place)
+		return;
+	place = NOWHERE;
+	setWidthOnOtherThread(100 + here);
+}
+
+static int deallocated;
+
+@interface CountedLayer : CALayer
+@end
+
+@implementation CountedLayer
+- (void) dealloc {
+	deallocated += [NSThread isMainThread] ? 1 : 100;
+	[super dealloc];
+}
+@end
+
+static void *setWidths(void *count) {
+	@autoreleasepool {
+		for (int i = 1; i <= *(int *) count; i++)
+			changeWidth(i);
+	}
+	return NULL;
+}
+
+static void testRequests(void) {
+	CALayer *layer = [[CountedLayer alloc] init];
+	[layer setBounds: CGRectMake(0, 0, 16, 16)];
+	changedLayer = layer;
+	TrackingContext *context = [[TrackingContext alloc] initWithFrame: CGRectMake(0, 0, 16, 16)];
+	[context setLayer: layer];
+	spin(0.2);
+
+	requestsOnMain = 0;
+	int count = 5000;
+	pthread_t thread;
+	pthread_create(&thread, NULL, setWidths, &count);
+	pthread_join(thread, NULL);
+	spin(0.5);
+	printf("%d changes made %u requests\n", count, requestsOnMain);
+	expect(requestsOnMain == 1, "changes make one request until it is handled");
+	expect(widthInFrame == count, "the last of many changes gets a frame");
+
+	static const char *const names[PLACES] = {NULL, "before the timer is started", "after the timer is started",
+	                                          "before a frame", "after a frame"};
+	for (int i = NOWHERE + 1; i < PLACES; i++) {
+		place = i;
+		setWidthOnOtherThread(50);
+		spin(0.2);
+		if (place != NOWHERE || widthInFrame != 100 + i)
+			fprintf(stderr, "a change %s gets no frame\n", names[i]);
+		expect(place == NOWHERE && widthInFrame == 100 + i, "a change during a request or a frame gets a frame");
+	}
+
+	// Series of changes whose last one comes at any moment of the main thread's work.
+	int lost = 0;
+	for (int i = 0; i < 300; i++) {
+		@autoreleasepool {
+			count = 1000 + i * 7;
+			pthread_create(&thread, NULL, setWidths, &count);
+			spin(0.005);
+			pthread_join(thread, NULL);
+			spin(0.04);
+			lost += widthInFrame != count;
+		}
+	}
+	if (lost > 0)
+		fprintf(stderr, "the last change got no frame in %d of 300 series\n", lost);
+	expect(lost == 0, "the last of a series of changes gets a frame");
+
+	// The layer goes while its request is pending.
+	setWidthOnOtherThread(50);
+	[context setLayer: nil];
+	[layer release];
+	changedLayer = nil;
+	expect(deallocated == 0, "a pending request keeps the layer");
+	spin(0.1);
+	expect(deallocated == 1, "the layer is freed on the main thread after its request");
+	[context invalidate];
+	[context release];
+}
+
 int main(void) {
 	@autoreleasepool {
 		tornDown = [[NSMutableSet alloc] init];
 
 		CALayer *layer = [CALayer layer];
 		[layer setBounds: CGRectMake(0, 0, 16, 16)];
-		changedLayer = layer;
 
 		TrackingContext *context = [[TrackingContext alloc] initWithFrame: CGRectMake(0, 0, 16, 16)];
 		if (context == nil) {
 			fprintf(stderr, "SKIP: no CGL context\n");
 			return 0;
 		}
+		testRequests();
+
+		changedLayer = layer;
 		[context setLayer: layer];
 		spin(0.2);
 

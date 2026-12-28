@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSColor.h>
+#import <AppKit/NSForm.h>
 #import <AppKit/NSFormCell.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSParagraphStyle.h>
@@ -27,6 +28,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSStringDrawing.h>
 #import <AppKit/NSTextFieldCell.h>
 #import <Foundation/NSKeyedArchiver.h>
+
+// QUIRK: between the title and the field. A title is as wide as its text and the padding. Evidence: black-box observation on macOS
+// 26.7.3 (tier 2). Test: tests/appkit-form-entries.m
+#define TITLE_GAP 3
+#define TITLE_PADDING 4
+
+@interface NSForm (Titles)
+- (CGFloat) _widestTitle;
+@end
+
+@interface NSFormCell (Measuring)
+- (CGFloat) _measuredTitleWidth;
+@end
 
 @implementation NSFormCell
 
@@ -63,18 +77,29 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSFormCell *copy = [super copyWithZone: zone];
 
     copy->_titleCell = [_titleCell copy];
+    copy->_placeholder = [_placeholder copy];
+    copy->_controlView = nil; // it is not in the form
 
     return copy;
 }
 
 - initTextCell: (NSString *) value {
-    [super initTextCell: value];
-    NSUnimplementedMethod();
+    [super initTextCell: @""];
+    _titleCell = [[NSTextFieldCell alloc] initTextCell: value];
+    [_titleCell setAlignment: NSRightTextAlignment];
+    _titleWidth = -1;
+    [self setEditable: YES];
+    [self setBezeled: YES];
     return self;
+}
+
+- init {
+    return [self initTextCell: @""];
 }
 
 - (void) dealloc {
     [_titleCell release];
+    [_placeholder release];
     [super dealloc];
 }
 
@@ -83,19 +108,40 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (BOOL) isOpaque {
-    if (_titleWidth == 0 && [self isBezeled])
+    if ((_titleWidth == 0 || [[self title] length] == 0) && [self isBezeled])
         return YES;
 
     return NO;
 }
 
-- (CGFloat) titleWidth {
+// The width of the title by itself; negative if the program has set one.
+- (CGFloat) _automaticTitleWidth {
+    return _titleWidth < 0 ? [self _measuredTitleWidth] : -1;
+}
+
+// The width that a nib or the program has set; negative if there is none.
+- (CGFloat) _ownTitleWidth {
     return _titleWidth;
 }
 
+- (CGFloat) _measuredTitleWidth {
+    return [[self attributedTitle] size].width + TITLE_PADDING;
+}
+
+// QUIRK: a title without a width of its own is as wide as the widest of these in its form, so that the fields line up. Before the form
+// shows the entry it is as wide as its text. Evidence: black-box observation on macOS 26.7.3 (tier 2).
+// Test: tests/appkit-form-entries.m
+- (CGFloat) titleWidth {
+    if (_titleWidth >= 0)
+        return _titleWidth;
+    if ([[self controlView] isKindOfClass: [NSForm class]])
+        return [(NSForm *) [self controlView] _widestTitle];
+    return [self _automaticTitleWidth];
+}
+
 - (CGFloat) titleWidth: (NSSize) size {
-    // FIX,wrong
-    return _titleWidth;
+    // FIX, a title that is too wide wraps
+    return MIN([self titleWidth], size.width);
 }
 
 - (NSString *) title {
@@ -132,20 +178,25 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return nil;
 }
 
+// A negative width makes it follow the title again.
 - (void) setTitleWidth: (CGFloat) value {
     _titleWidth = value;
+    [[self controlView] setNeedsDisplay: YES]; // the other fields can move too
 }
 
 - (void) setTitle: (NSString *) value {
     [_titleCell setStringValue: value];
+    [[self controlView] setNeedsDisplay: YES];
 }
 
 - (void) setAttributedTitle: (NSAttributedString *) value {
     [_titleCell setAttributedStringValue: value];
+    [[self controlView] setNeedsDisplay: YES];
 }
 
 - (void) setTitleFont: (NSFont *) value {
     [_titleCell setFont: value];
+    [[self controlView] setNeedsDisplay: YES];
 }
 
 - (void) setTitleAlignment: (NSTextAlignment) value {
@@ -210,18 +261,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSSize titleSize = [title size];
     NSRect titleRect;
     NSRect valueRect;
+    CGFloat titleWidth = round([self titleWidth]);
 
     titleRect.origin.x = frame.origin.x;
     titleRect.origin.y =
             frame.origin.y + floor((frame.size.height - titleSize.height) / 2);
-    titleRect.size.width = _titleWidth;
+    titleRect.size.width = titleWidth;
     titleRect.size.height = titleSize.height;
 
     [title _clipAndDrawInRect: titleRect];
 
     valueRect = frame;
-    valueRect.origin.x += (_titleWidth + 1);
-    valueRect.size.width -= (_titleWidth + 1);
+    valueRect.origin.x += (titleWidth + TITLE_GAP);
+    valueRect.size.width -= (titleWidth + TITLE_GAP);
 
     if ([self isBezeled]) {
         NSDrawWhiteBezel(valueRect, valueRect);
@@ -239,8 +291,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (NSRect) titleRectForBounds: (NSRect) rect {
-    rect.origin.x += (_titleWidth + 1);
-    rect.size.width -= (_titleWidth + 1);
+    CGFloat titleWidth = round([self titleWidth]);
+
+    rect.origin.x += (titleWidth + TITLE_GAP);
+    rect.size.width -= (titleWidth + TITLE_GAP);
 
     if ([self isBezeled])
         rect = NSInsetRect(rect, 3, 3);

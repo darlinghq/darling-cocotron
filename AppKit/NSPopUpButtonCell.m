@@ -25,6 +25,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSMenu+Private.h>
 #import <AppKit/NSMenuView.h>
 #import <AppKit/NSPopUpButtonCell.h>
+#import <AppKit/NSPopUpButton.h>
 #import <AppKit/NSPopUpWindow.h>
 #import <AppKit/NSRaise.h>
 #import <Foundation/NSKeyedArchiver.h>
@@ -656,7 +657,8 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
     if (![oldAttr isEqualToAttributedString: [self attributedTitle]])
         [[self controlView] invalidateIntrinsicContentSize];
     // For a redraw of the control
-    [(NSControl *) [self controlView] updateCell: self];
+    if ([[self controlView] respondsToSelector: @selector(updateCell:)])
+        [(NSControl *) [self controlView] updateCell: self];
 }
 
 - (void) synchronizeTitleAndSelectedItem {
@@ -1070,6 +1072,78 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
     [center postNotificationName: NSMenuDidEndTrackingNotification object: _menu];
 
     return itemIndex != NSNotFound;
+}
+
+// Gets the cell ready to show its menu, without showing it
+// (https://developer.apple.com/documentation/appkit/nspopupbuttoncell/attachpopup(withframe:in:)).
+- (void) attachPopUpWithFrame: (NSRect) cellFrame inView: (NSView *) controlView {
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+
+    [self setControlView: controlView];
+    NS_EXTRA(NSPopUpButtonCell, self)->_attached = YES;
+    [self setHighlighted: YES];
+    [controlView setNeedsDisplayInRect: cellFrame];
+    [center postNotificationName: NSPopUpButtonCellWillPopUpNotification object: self];
+    if ([controlView isKindOfClass: [NSPopUpButton class]])
+        [center postNotificationName: NSPopUpButtonWillPopUpNotification object: controlView];
+}
+
+- (void) dismissPopUp {
+    if (!NS_EXTRA(NSPopUpButtonCell, self)->_attached)
+        return;
+    NS_EXTRA(NSPopUpButtonCell, self)->_attached = NO;
+    [_menu cancelTrackingWithoutAnimation];
+    [self setHighlighted: NO];
+    [[self controlView] setNeedsDisplay: YES];
+}
+
+// Shows the menu of a cell that need not belong to a control, tracks it, and sends the action of the chosen item, else
+// the cell's.
+- (void) performClickWithFrame: (NSRect) cellFrame inView: (NSView *) controlView {
+    if (!NS_EXTRA(NSPopUpButtonCell, self)->_attached)
+        [self attachPopUpWithFrame: cellFrame inView: controlView];
+
+    NSMenu *menu = [[_menu retain] autorelease];
+    BOOL pullsDown = NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown;
+    // The first item of a pull-down is its title.
+    NSMenuItem *title = pullsDown && [menu numberOfItems] > 0 ? [[[menu itemAtIndex: 0] retain] autorelease] : nil;
+    BOOL titleHidden = [title isHidden];
+    NSFont *font = [[[menu _explicitFont] retain] autorelease];
+    CGFloat minimumWidth = [menu minimumWidth];
+    NSRect frame = [controlView convertRect: cellFrame toView: nil];
+
+    frame.origin = [[controlView window] convertBaseToScreen: frame.origin];
+    [title setHidden: YES];
+    if ([self font] != nil)
+        [menu setFont: [self font]];
+    [menu setMinimumWidth: MAX(minimumWidth, NSWidth(frame))];
+
+    [[self retain] autorelease];
+    NSMenuItem *chosen = [menu _trackPositioningItem: pullsDown ? nil : [self selectedItem]
+                                           atScreenPoint: NSMakePoint(NSMinX(frame), pullsDown ? NSMinY(frame) : NSMaxY(frame))
+                                              cellHeight: pullsDown ? 0 : NSHeight(frame)
+                                                  inView: controlView];
+
+    [menu setMinimumWidth: minimumWidth];
+    [menu setFont: font];
+    [title setHidden: titleHidden];
+    [self dismissPopUp];
+    if (chosen == nil)
+        return;
+
+    if ([menu indexOfItem: chosen] >= 0) {
+        // The button of this cell selects, to redraw and to invalidate its size. For any other control view
+        // the cell's own selection follows the choice.
+        if ([controlView respondsToSelector: @selector(selectItemAtIndex:)] &&
+            [controlView respondsToSelector: @selector(cell)] && [(NSControl *) controlView cell] == self)
+            [(id) controlView selectItemAtIndex: [menu indexOfItem: chosen]];
+        else
+            [self selectItem: chosen];
+    }
+    if ([chosen action] != NULL)
+        [NSApp sendAction: [chosen action] to: [chosen target] ?: [self target] from: chosen];
+    else
+        [NSApp sendAction: [self action] to: [self target] from: controlView];
 }
 
 - (void) moveUp: sender {

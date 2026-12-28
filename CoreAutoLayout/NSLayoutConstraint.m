@@ -451,6 +451,33 @@ static void constraintDidChange(id owner, NSLayoutConstraint *self)
             NS_EXTRA(NSLayoutConstraint, self)->_multiplier, NS_EXTRA(NSLayoutConstraint, self)->_constant, NS_EXTRA(NSLayoutConstraint, self)->_priority];
 }
 
+- (instancetype)animator
+{
+    return self;
+}
+
+- (NSDictionary *)animations
+{
+    return [NSDictionary dictionary];
+}
+
+- (void)setAnimations:(NSDictionary *)animations
+{
+    (void)animations;
+}
+
+- (id)animationForKey:(NSString *)key
+{
+    (void)key;
+    return nil;
+}
+
++ (id)defaultAnimationForKey:(NSString *)key
+{
+    (void)key;
+    return nil;
+}
+
 @end
 
 // "-" between two views, and between a view and its superview's edge.
@@ -549,8 +576,9 @@ static CGFloat vflValue(VFLParser *p, BOOL allowSign, BOOL allowView, id *view) 
     return [[p->format substringWithRange: NSMakeRange(start, p->position - start)] doubleValue];
 }
 
-// "(pred, pred)" or, without parentheses, a single number or metric. allowView
-// marks the list inside a view's brackets, where predicates may name views.
+// "(pred, pred)" or, without parentheses, a single number or metric with an
+// optional "@priority". allowView marks the list inside a view's brackets, where
+// predicates may name views.
 static void vflPredicates(VFLParser *p, BOOL allowView, NSMutableData *out) {
     BOOL parens = vflPeek(p) == '(';
     if (parens)
@@ -569,10 +597,18 @@ static void vflPredicates(VFLParser *p, BOOL allowView, NSMutableData *out) {
             p->position += 2;
         }
         pred.constant = vflValue(p, parens, allowView && parens, &pred.view);
-        if (parens && vflPeek(p) == '@') {
+        // QUIRK: a priority may follow a spacing without parentheses, although the
+        // documented grammar has it only inside them. Evidence: black-box
+        // observation through the public API on macOS 26.7.3 and 10.14.4 (tier 2).
+        // Test: appkit-visual-format.m (bare priority).
+        if (vflPeek(p) == '@') {
             id unused = nil;
             p->position++;
             pred.priority = vflValue(p, NO, NO, &unused);
+            // A format reports a priority out of range itself, not as
+            // -setPriority: does.
+            if (!(pred.priority > 0 && pred.priority <= NSLayoutPriorityRequired))
+                vflFail(p, @"expected a priority above 0 and up to 1000");
         }
         [out appendBytes: &pred length: sizeof(pred)];
         if (!parens || vflPeek(p) != ',')

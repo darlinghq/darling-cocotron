@@ -731,6 +731,11 @@ static void* g_nativeObserver;
 	return NULL;
 }
 
+-(BOOL) nonactivatingWindowHasFocus
+{
+	return NO;
+}
+
 -(uint64_t) modifierFlags
 {
 	return 0;
@@ -794,14 +799,23 @@ static void* g_nativeObserver;
 	return kCGSErrorSuccess;
 }
 
--(CGImageRef) newImageOfScreenRect:(CGRect)rect showsCursor:(BOOL)showsCursor
+-(CGImageRef) newImageOfScreenRect:(CGRect)rect showsCursor:(BOOL)showsCursor filter:(NSDictionary*)filter again:(BOOL)again
 {
 	return NULL;
+}
+
+-(BOOL) canReadScreen
+{
+	return NO;
 }
 
 -(BOOL) canPostEvents
 {
 	return NO;
+}
+
+-(void) requestPostEvents
+{
 }
 
 -(BOOL) postEventToWindowSystem:(CGEventRef)event

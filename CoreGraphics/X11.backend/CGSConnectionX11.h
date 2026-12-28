@@ -27,6 +27,7 @@
 #import <Foundation/NSSet.h>
 #import <CoreFoundation/CFSocket.h>
 #import "X11Monitors.h"
+#include "../CGSInputState.h"
 #import <CoreGraphics/CGSCursorPrivate.h>
 
 @class CGSWindowX11;
@@ -43,10 +44,15 @@ struct X11WatchedWindow;
 	// The X11 display, which the CGS windows and surfaces of this connection draw on.
 	Display *_display;
 
+	// What is known of the pointer, the buttons, the keys and the modifiers (see X11InputState.h).
+	CGSInputState _inputState;
+
 	// The toplevel the process put in front last, the windows that the window manager's stacking list can still show on
 	// top while it has not acted on that, and when it was (see -_frontToplevelForLevel:)
 	Window _frontToplevel;
 	NSMutableArray<NSNumber*>* _frontStale;
+	Time _lastUserTime;     // of the last key or button press
+	BOOL _focusMovedSinceInput;
 	CFTimeInterval _frontTime;
 
 @protected
@@ -59,6 +65,8 @@ struct X11WatchedWindow;
 
 	// RandR reported a layout change that -processPendingEvents has not looked at yet.
 	BOOL _layoutChanged;
+	// The panels of the desktop may have changed (see X11FreeArea.h).
+	BOOL _panelsChanged;
 	// Set while the pending events are handled: a query of the key state then does not handle events itself
 	BOOL _processingEvents;
 
@@ -86,9 +94,14 @@ struct X11WatchedWindow;
 	// The connection's input method (see CGSX11InputMethod.h), made when the first window uses it.
 	CGSX11InputMethod* _inputMethodSupport;
 
-	// Reads the screen for captures, made on the first one (see CGSX11ScreenImage.h). Guarded by @synchronized(self).
+	// Reads the screen for captures, made on the first one (see CGSX11ScreenImage.h). Guarded by @synchronized on
+	// the lock: a capture can wait for the main thread, which takes @synchronized(self), to draw a window.
+	NSObject* _screenReaderLock;
 	struct CGSX11ScreenReader* _screenReader;
 	BOOL _screenReaderTried;
+	// Closes the reader some time after the last picture of chosen windows. NULL until the first one.
+	dispatch_source_t _screenReaderTimer;
+	dispatch_queue_t _screenReaderQueue;
 
 	// Gives posted events to the server (see CGSX11EventInjector.h), made on first use.
 	CGSX11EventInjector* _injector;
@@ -204,6 +217,8 @@ struct X11WatchedWindow;
 // Whether the pointer, or the keyboard focus, is in a window of this process.
 -(BOOL) _pointerIsOverOwnWindow;
 -(BOOL) _keyboardFocusIsOwnWindow;
+// A posted event has gone to the server, so what it said about keys and buttons is out of date.
+-(void) _forgetInputState;
 
 +(BOOL) isAvailable;
 // The pointer of the process' connection, nil without one. Not retained for the caller (a test of the pointer's
@@ -219,6 +234,10 @@ struct X11WatchedWindow;
 -(void) menuWindowShown:(CGSWindowX11*) window;
 -(void) menuWindowHidden:(CGSWindowX11*) window;
 
+// The timestamp for a request that follows from what the user did last
+-(Time) lastUserTime;
+// The process moved the input focus itself, with CurrentTime
+-(void) noteFocusMoved;
 @end
 
 #endif

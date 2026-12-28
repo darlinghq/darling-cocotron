@@ -95,6 +95,7 @@ NSString *const NSTouchBarItemIdentifierTextFormat =
 - (NSUInteger) _linkedCharacterIndexAtPoint: (NSPoint) point;
 - (NSUInteger) glyphIndexForPoint: (NSPoint) point
         fractionOfDistanceThroughGlyph: (CGFloat *) fraction;
+- (NSUInteger) _insertionIndexForPoint: (NSPoint) point;
 - (void) _updateTypingAttributes;
 - (void) _updateTextKit2ObjectsForReplacedContainer; // NSTextKit2.m
 // NSTextKit2.m: a view on a TextKit 2 stack that a client built (its container has a text layout manager).
@@ -126,9 +127,6 @@ NSString *const NSTouchBarItemIdentifierTextFormat =
 - (void) _replaceCharactersInRange: (NSRange) range
                         withString: (id) string
             allowsTypingCoalescing: (BOOL) allowsTypingCoalescing;
-
-- (BOOL) _delegateChangeTextInRange: (NSRange) range
-                  replacementString: (NSString *) string;
 
 - (NSArray *) _delegateChangeSelectionFromRanges: (NSArray *) from
                                         toRanges: (NSArray *) to;
@@ -277,6 +275,49 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
     if ([fallback count] > 0 && [[fallback objectAtIndex: 0] rangeValue].location != NSNotFound)
         caret = MIN([[fallback objectAtIndex: 0] rangeValue].location, textLength);
     return [NSArray arrayWithObject: [NSValue valueWithRange: NSMakeRange(caret, 0)]];
+}
+
+// A selection does not begin inside a composed character sequence (an emoji sequence, a letter and its marks): one that
+// would is widened to the start of that sequence, and to the end of the one it ends in. A caret moves to the start. A
+// selection that begins between sequences stays as asked. Black-box observation on macOS 26.7.3.
+// Test: appkit-textview-sequence-selection.m
+static NSRange NSTextViewRangeFromSequenceStart(NSRange range, NSString *string) {
+    NSUInteger length = [string length];
+    if (range.location == NSNotFound || range.location >= length)
+        return range;
+    NSUInteger start = [string rangeOfComposedCharacterSequenceAtIndex: range.location].location;
+    if (start == range.location)
+        return range;
+    if (range.length == 0)
+        return NSMakeRange(start, 0);
+    NSUInteger end = NSMaxRange(range);
+    if (end < length) {
+        NSRange last = [string rangeOfComposedCharacterSequenceAtIndex: end];
+        if (last.location < end)
+            end = NSMaxRange(last);
+    }
+    return NSMakeRange(start, end - start);
+}
+
+// The same for all ranges of a selection; those that then overlap become one.
+static NSArray *NSTextViewRangesFromSequenceStarts(NSArray *ranges, NSString *string) {
+    NSMutableArray *result = [NSMutableArray arrayWithCapacity: [ranges count]];
+    BOOL changed = NO;
+    for (NSValue *value in ranges) {
+        NSRange range = [value rangeValue];
+        NSRange whole = NSTextViewRangeFromSequenceStart(range, string);
+        if (!NSEqualRanges(range, whole))
+            changed = YES;
+        if (changed && [result count] > 0) {
+            NSRange previous = [[result lastObject] rangeValue];
+            if (NSIntersectionRange(previous, whole).length > 0) {
+                whole = NSUnionRange(previous, whole);
+                [result removeLastObject];
+            }
+        }
+        [result addObject: [NSValue valueWithRange: whole]];
+    }
+    return changed ? result : ranges;
 }
 
 BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards, NSRange *found) {
@@ -877,7 +918,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 {
     switch (granularity) {
     case NSSelectByCharacter:
-        return range;
+        return NSTextViewRangeFromSequenceStart(range, [NS_EXTRA(NSTextView, self)->_textStorage string]);
 
     case NSSelectByWord:
         return [NS_EXTRA(NSTextView, self)->_textStorage doubleClickAtIndex: range.location];
@@ -925,7 +966,9 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
     // and when none is left the selection is a caret.
     NSUInteger textLength = [[self string] length];
     ranges = NSTextViewFitRangesToLength(ranges, textLength, NS_EXTRA(NSTextView, self)->_selectedRanges, self);
+    ranges = NSTextViewRangesFromSequenceStarts(ranges, [self string]);
 
+    NS_EXTRA(NSTextView, self)->_hasVerticalGoal = NO;
     // Moving the selection ends marked text (the text stays).
     if (!NS_EXTRA(NSTextView, self)->_updatingMarkedText)
         [self _clearMarkedText];
@@ -951,6 +994,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
         NS_EXTRA(NSTextView, self)->_initialRanges = nil;
         // The delegate may answer ranges of its own.
         ranges = NSTextViewFitRangesToLength(ranges, textLength, oldRanges, self);
+        ranges = NSTextViewRangesFromSequenceStarts(ranges, [self string]);
     }
     [NS_EXTRA(NSTextView, self)->_selectedRanges setArray: ranges];
 
@@ -1252,6 +1296,14 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
     [[NSNotificationCenter defaultCenter]
             postNotificationName: NSTextDidChangeNotification
                           object: self];
+
+    // QUIRK: without the keyboard focus, editing ends after each change. The delegate is asked, but its answer does not count.
+    // (Measured for a view in a window only.) Evidence and test: see -_beginEditing.
+    if (NS_EXTRA(NSTextView, self)->_editing && [[self window] firstResponder] != self) {
+        [self _delegateAllowsEndEditing];
+        NS_EXTRA(NSTextView, self)->_editing = NO;
+        [[NSNotificationCenter defaultCenter] postNotificationName: NSTextDidEndEditingNotification object: self];
+    }
 }
 
 - (BOOL) shouldDrawInsertionPoint {
@@ -1336,7 +1388,10 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
         if (range.location >= [NS_EXTRA(NSTextView, self)->_textStorage length]) {
             [[self _backingLayoutManager] ensureLayoutForTextContainer: NS_EXTRA(NSTextView, self)->_textContainer];
             result = [[self _backingLayoutManager] extraLineFragmentUsedRect];
-            if (NSIsEmptyRect(result) && [NS_EXTRA(NSTextView, self)->_textStorage length]) {
+            // The used rect covers the line fragment padding; the insertion point goes where text would start.
+            if (result.size.height > 0)
+                result.origin.x += [[self textContainer] lineFragmentPadding];
+            if (result.size.height <= 0 && [NS_EXTRA(NSTextView, self)->_textStorage length]) {
                 NSUInteger rectCount = 0;
                 // Get the last used fragment rect
                 range = NSMakeRange([NS_EXTRA(NSTextView, self)->_textStorage length] - 1, 1);
@@ -1469,11 +1524,14 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 
 - (void) cut: sender {
     if ([self selectedRange].length > 0) {
-        if (![self _commandShouldChangeTextInRange: [self selectedRange] replacementString: @""])
-            return;
-
+        // QUIRK: the selection is copied even if the delegate refuses the change or the view cannot be edited.
+        // Evidence and test: see -_beginEditing.
         [self writeSelectionToPasteboard: [NSPasteboard generalPasteboard]
                                    types: [self writablePasteboardTypes]];
+
+        if (![self isEditable] ||
+            ![self _commandShouldChangeTextInRange: [self selectedRange] replacementString: @""])
+            return;
 
         [self _replaceCharactersInRange: [self selectedRange] withString: @""];
         [self didChangeText];
@@ -1506,11 +1564,8 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 }
 
 - (void) _textDidEndWithMovement: (NSInteger) movement {
-    if ([NS_EXTRA(NSTextView, self)->_delegate respondsToSelector: @selector(textShouldEndEditing:)]) {
-        if ([NS_EXTRA(NSTextView, self)->_delegate textShouldEndEditing: self] == NO) {
-            return;
-        }
-    }
+    if (![self _delegateAllowsEndEditing])
+        return;
     [self endUserCompletion];
     [NS_EXTRA(NSTextView, self)->_insertionPointTimer invalidate];
     [NS_EXTRA(NSTextView, self)->_insertionPointTimer release];
@@ -1526,6 +1581,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
                         userInfo: userInfo];
 
     NS_EXTRA(NSTextView, self)->_didSendTextDidEndNotification = YES;
+    NS_EXTRA(NSTextView, self)->_editing = NO;
 
     [[NSNotificationCenter defaultCenter] postNotification: note];
 
@@ -1770,11 +1826,152 @@ static NSUInteger endOfForwardDeleteAt(NSString *string, NSUInteger index) {
     [self _setAndScrollToRange: range upstream: (downstream == NO)];
 }
 
-- (void) moveDown: sender {
-    NSString *string = [NS_EXTRA(NSTextView, self)->_textStorage string];
-    NSUInteger length = [string length];
-    NSRange range = [self selectedRange];
+static BOOL isLineBreak(unichar c) {
+    return c == '\n' || c == '\r' || c == 0x0085 || c == 0x2028 || c == 0x2029;
+}
 
+// The line of an insertion point; after a line break at the end of the text that is an empty line.
+- (NSRange) _lineOfInsertionPoint: (NSUInteger) index {
+    NSString *string = [self string];
+    NSUInteger length = [string length];
+
+    if (length == 0 || (index >= length && isLineBreak([string characterAtIndex: length - 1])))
+        return NSMakeRange(length, 0);
+    // The answer covers only what is laid out.
+    [[self _backingLayoutManager] ensureLayoutForCharacterRange: NSMakeRange(MIN(index, length - 1), 1)];
+    return [[self _backingLayoutManager] _softLineRangeForCharacterAtIndex: index];
+}
+
+// The place of the caret at an insertion point, at the start of its line if it is also the end of a wrapped one.
+- (NSRect) _rectOfInsertionPoint: (NSUInteger) index {
+    __auto_type extra = NS_EXTRA(NSTextView, self);
+    NSSelectionAffinity affinity = extra->_selectionAffinity;
+    extra->_selectionAffinity = NSSelectionAffinityDownstream;
+    @try {
+        return [self _viewRectForCharacterRange: NSMakeRange(index, 0)];
+    } @finally {
+        extra->_selectionAffinity = affinity;
+    }
+}
+
+// Its x position in the text container.
+- (CGFloat) _xOfInsertionPoint: (NSUInteger) index {
+    return NSMinX([self _rectOfInsertionPoint: index]) - [self textContainerOrigin].x;
+}
+
+- (NSRange) _lineAfter: (NSRange) line down: (BOOL) down {
+    if (down ? line.length == 0 : line.location == 0)
+        return NSMakeRange(NSNotFound, 0);
+    NSRange next = [self _lineOfInsertionPoint: down ? NSMaxRange(line) : line.location - 1];
+    return down && next.location <= line.location ? NSMakeRange(NSNotFound, 0) : next;
+}
+
+// The line that is a distance above or below the middle of a line, at least the next one, which is also the answer for 0. Space
+// between lines counts to the line after it in the direction of the movement. NSNotFound past the text.
+- (NSRange) _lineAtDistance: (CGFloat) distance fromLine: (NSRange) line down: (BOOL) down {
+    NSRange next = [self _lineAfter: line down: down];
+    if (distance == 0)
+        return next;
+    CGFloat y = NSMidY([self _rectOfInsertionPoint: line.location]) + (down ? distance : -distance);
+    if (next.location == NSNotFound || y <= [self textContainerOrigin].y)
+        return NSMakeRange(NSNotFound, 0);
+
+    NSUInteger index = [self glyphIndexForPoint: NSMakePoint([self textContainerOrigin].x, y) fractionOfDistanceThroughGlyph: NULL];
+    NSRange found = [self _lineOfInsertionPoint: MIN(index, [[self string] length])];
+    // At the left of a right-to-left line is its end, which can count to the line below: found is then a line too far down.
+    if (!down) {
+        while (found.location != NSNotFound && y <= NSMinY([self _rectOfInsertionPoint: found.location]))
+            found = [self _lineAfter: found down: NO];
+    } else if (y >= NSMaxY([self _rectOfInsertionPoint: found.location]))
+        found = [self _lineAfter: found down: YES];
+    else {
+        NSRange above = [self _lineAfter: found down: NO];
+        if (above.location != NSNotFound && y < NSMaxY([self _rectOfInsertionPoint: above.location]))
+            found = above;
+    }
+    if (found.location == NSNotFound)
+        return found;
+    return (down ? found.location > next.location : found.location < next.location) ? found : next;
+}
+
+// The insertion point in the line that is nearest to the x position in the text container.
+- (NSUInteger) _insertionPointInLine: (NSRange) line nearestTo: (CGFloat) x {
+    NSString *string = [self string];
+    if (line.length == 0)
+        return line.location;
+
+    // The end of a wrapped line is the start of the next one, and the end of a paragraph is before its line break.
+    NSUInteger first = line.location, last = NSMaxRange(line);
+    if (last < [string length] || isLineBreak([string characterAtIndex: last - 1]))
+        last = last >= 2 && isLineBreakPair(string, last - 2) ? last - 2 : startOfCharacterBefore(string, last);
+
+    NSRect rect = [[self _backingLayoutManager] lineFragmentRectForGlyphAtIndex: first effectiveRange: NULL];
+    NSSize inset = NS_EXTRA(NSTextView, self)->_textContainerInset;
+    NSUInteger index = [self _insertionIndexForPoint: NSMakePoint(x + inset.width, NSMidY(rect) + inset.height)];
+    index = index == NSNotFound ? first : MIN(MAX(index, first), last);
+    if (index == first)
+        return index;
+    // In a right-to-left line the end can measure the same as the place before it.
+    CGFloat found = [self _xOfInsertionPoint: index], before = found;
+    for (NSUInteger i = index; before == found && i > first;) {
+        i = startOfCharacterBefore(string, i);
+        before = [self _xOfInsertionPoint: i];
+    }
+    if (fabs(found - x) <= fabs(before - x))
+        return index;
+
+    // The layout manager finds nothing at a tab and beside the glyph of an attachment, and answers a place further on.
+    BOOL ascending = [self _xOfInsertionPoint: first] <= [self _xOfInsertionPoint: last];
+    while (endOfCharacterAt(string, first) < last) {
+        NSUInteger middle = [string rangeOfComposedCharacterSequenceAtIndex: first + (last - first) / 2].location;
+        if (middle <= first)
+            middle = endOfCharacterAt(string, first);
+        if (([self _xOfInsertionPoint: middle] <= x) == ascending)
+            first = middle;
+        else
+            last = middle;
+    }
+    return fabs([self _xOfInsertionPoint: last] - x) < fabs([self _xOfInsertionPoint: first] - x) ? last : first;
+}
+
+// As on macOS, the caret goes to the insertion point nearest to the x position where the movement began, also past shorter lines;
+// up from the first line it goes to the start of the text, down from the last one to its end. The distance is in points, but at least a line.
+- (void) _moveVertically: (BOOL) down by: (CGFloat) distance extending: (BOOL) extending {
+    __auto_type extra = NS_EXTRA(NSTextView, self);
+    NSUInteger length = [[self string] length];
+    NSRange range = [self selectedRange];
+    NSUInteger end = NSMaxRange(range), anchor = range.location, from = down ? end : range.location, to;
+
+    if (extending) {
+        // The end of the selection that moves is the one away from where the selection began.
+        if (range.length > 0 && extra->_selectionOrigin == range.location)
+            from = end;
+        else if (range.length > 0 && extra->_selectionOrigin == end)
+            from = range.location;
+        anchor = from == end ? range.location : end;
+    }
+    CGFloat goal = extra->_hasVerticalGoal ? extra->_verticalGoal
+            : [self _xOfInsertionPoint: extending ? from : range.location];
+
+    NSRange line = [self _lineAtDistance: distance fromLine: [self _lineOfInsertionPoint: from] down: down];
+    if (line.location == NSNotFound)
+        to = down ? length : 0;
+    else
+        to = [self _insertionPointInLine: line nearestTo: goal];
+
+    if (!extending)
+        anchor = to;
+    NSRange moved = NSMakeRange(MIN(anchor, to), MAX(anchor, to) - MIN(anchor, to));
+    [self _setAndScrollToRange: moved upstream: to <= anchor];
+    // A delegate can have chosen another selection.
+    if (!NSEqualRanges([self selectedRange], moved))
+        return;
+    extra->_selectionOrigin = anchor;
+    extra->_verticalGoal = goal;
+    extra->_hasVerticalGoal = YES;
+}
+
+- (void) moveDown: sender {
     if (NS_EXTRA(NSTextView, self)->_rangeForUserCompletion.location != NSNotFound) {
         if (NS_EXTRA(NSTextView, self)->_userCompletionSelectedItem < [NS_EXTRA(NSTextView, self)->_userCompletions count] - 1)
             NS_EXTRA(NSTextView, self)->_userCompletionSelectedItem++;
@@ -1787,76 +1984,14 @@ static NSUInteger endOfForwardDeleteAt(NSString *string, NSUInteger index) {
                             isFinal: NO];
         return;
     }
-
-    range.location = NSMaxRange(range);
-    range.length = 0;
-    if (range.location < length) {
-        NSRange line = [[self _backingLayoutManager]
-                _softLineRangeForCharacterAtIndex: range.location];
-        NSUInteger max = NSMaxRange(line);
-
-        if (max >= length)
-            range.location = length;
-        else {
-            NSRange nextLine = [[self _backingLayoutManager]
-                    _softLineRangeForCharacterAtIndex: max + 1];
-            NSUInteger offset = range.location - line.location;
-
-            range.location = nextLine.location + offset;
-            if (range.location >= NSMaxRange(nextLine))
-                range.location = NSMaxRange(nextLine);
-        }
-
-        [self _setAndScrollToRange: range];
-    }
+    [self _moveVertically: YES by: 0 extending: NO];
 }
 
 - (void) moveDownAndModifySelection: sender {
-    NSUInteger length = [[NS_EXTRA(NSTextView, self)->_textStorage string] length];
-    NSRange range = [self selectedRange];
-    NSUInteger delta;
-    BOOL downstream = (range.location >= NS_EXTRA(NSTextView, self)->_selectionOrigin);
-
-    delta = (downstream ? NSMaxRange(range) : range.location);
-
-    if (delta < length) {
-        NSRange line =
-                [[self _backingLayoutManager] _softLineRangeForCharacterAtIndex: delta];
-        NSUInteger max = NSMaxRange(line);
-
-        if (max >= length)
-            delta = length;
-        else {
-            NSRange nextLine = [[self _backingLayoutManager]
-                    _softLineRangeForCharacterAtIndex: max + 1];
-            NSUInteger offset = delta - line.location;
-
-            delta = nextLine.location + offset;
-            if (delta >= NSMaxRange(nextLine))
-                delta = NSMaxRange(nextLine);
-        }
-    }
-    delta -= (downstream ? NSMaxRange(range) : range.location);
-
-    if (downstream) {
-        range.length += delta;
-    } else {
-        if (delta > range.length) {
-            range.location = NS_EXTRA(NSTextView, self)->_selectionOrigin;
-            range.length = 0;
-        } else {
-            range.location += delta;
-            range.length -= delta;
-        }
-    }
-
-    [self _setAndScrollToRange: range upstream: (downstream == NO)];
+    [self _moveVertically: YES by: 0 extending: YES];
 }
 
 - (void) moveUp: sender {
-    NSUInteger length = [[NS_EXTRA(NSTextView, self)->_textStorage string] length];
-    NSRange range = [self selectedRange];
-
     if (NS_EXTRA(NSTextView, self)->_rangeForUserCompletion.location != NSNotFound) {
         if (NS_EXTRA(NSTextView, self)->_userCompletionSelectedItem > 0)
             NS_EXTRA(NSTextView, self)->_userCompletionSelectedItem--;
@@ -1869,71 +2004,11 @@ static NSUInteger endOfForwardDeleteAt(NSString *string, NSUInteger index) {
                             isFinal: NO];
         return;
     }
-
-    range.length = 0;
-
-    if (range.location <= length) {
-        NSRange line = [[self _backingLayoutManager]
-                _softLineRangeForCharacterAtIndex: range.location];
-
-        if (line.location > 0) {
-            NSRange prevLine = [[self _backingLayoutManager]
-                    _softLineRangeForCharacterAtIndex: line.location - 1];
-            NSUInteger offset = range.location - line.location;
-
-            range.location = prevLine.location + offset;
-            if (range.location >= NSMaxRange(prevLine)) {
-                if (NSMaxRange(prevLine) == 0)
-                    range.location = 0;
-                else
-                    range.location = NSMaxRange(prevLine) - 1;
-            }
-        }
-
-        [self _setAndScrollToRange: range];
-    }
+    [self _moveVertically: NO by: 0 extending: NO];
 }
 
 - (void) moveUpAndModifySelection: sender {
-    NSUInteger length = [[NS_EXTRA(NSTextView, self)->_textStorage string] length];
-    NSRange range = [self selectedRange];
-    NSInteger delta;
-    BOOL upstream = (NSMaxRange(range) <= NS_EXTRA(NSTextView, self)->_selectionOrigin);
-
-    delta = (upstream ? range.location : NSMaxRange(range));
-
-    if (delta <= length) {
-        NSRange line =
-                [[self _backingLayoutManager] _softLineRangeForCharacterAtIndex: delta];
-
-        if (line.location > 0) {
-            NSRange prevLine = [[self _backingLayoutManager]
-                    _softLineRangeForCharacterAtIndex: line.location - 1];
-            NSUInteger offset = delta - line.location;
-
-            delta = prevLine.location + offset;
-            if (delta >= NSMaxRange(prevLine))
-                delta = NSMaxRange(prevLine) - 1;
-        } else
-            delta += line.length;
-    }
-
-    delta -= (upstream ? range.location : NSMaxRange(range));
-    delta = ABS(delta);
-
-    if (upstream && range.location > 0) {
-        range.location -= delta;
-        range.length += delta;
-    } else if (upstream == NO) {
-        if (delta < range.length) {
-            range.length -= delta;
-        } else {
-            range.location = NS_EXTRA(NSTextView, self)->_selectionOrigin;
-            range.length = 0;
-        }
-    }
-
-    [self _setAndScrollToRange: range upstream: upstream];
+    [self _moveVertically: NO by: 0 extending: YES];
 }
 
 // Returns YES if the location is in a right-to-left paragraph
@@ -2497,16 +2572,41 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     [self scrollRangeToVisible: [self selectedRange]];
 }
 
-/* Hmm: While the spec says: "scroll the receiver up (or forward) one page in
- * its scroll view, also moving the insertion point to the top of the newly
- * displayed page.", Apple's implementation (at least in PB and TextEdit) does
- * exactly the opposite. I'm following the behavior that makes the Most Sense To
- * Me. (dwy) */
+// Scrolling by a page keeps 20 points in sight, and moving the caret by one goes 8 points less than the visible height, both
+// whatever the page scroll of the scroll view is.
 - (void) scrollPageUp: sender {
     NSRect rect = [self visibleRect];
 
-    rect.origin.y -= rect.size.height;
+    rect.origin.y -= MAX(NSHeight(rect) - 20, 1);
     [self scrollPoint: rect.origin];
+}
+
+// A caret that was out of sight is then in the middle.
+- (void) _movePage: (BOOL) down extending: (BOOL) extending {
+    NSRect visible = [self visibleRect];
+    [self _moveVertically: down by: MAX(NSHeight(visible) - 8, 1) extending: extending];
+
+    NSRange range = [self selectedRange];
+    NSUInteger moved = range.location == NS_EXTRA(NSTextView, self)->_selectionOrigin ? NSMaxRange(range) : range.location;
+    NSRect caret = [self _rectOfInsertionPoint: moved];
+    if (NSMinY(caret) < NSMinY(visible) || NSMaxY(caret) > NSMaxY(visible))
+        [self scrollPoint: NSMakePoint(NSMinX([self visibleRect]), NSMidY(caret) - NSHeight(visible) / 2)];
+}
+
+// Where a click or a drop at the point puts the caret: before or after the character there, never inside it. NSNotFound without one.
+- (NSUInteger) _insertionIndexForPoint: (NSPoint) point {
+    CGFloat fraction = 0;
+    NSUInteger index = [self glyphIndexForPoint: point fractionOfDistanceThroughGlyph: &fraction];
+    NSString *string = [self string];
+
+    if (index == NSNotFound || index >= [string length])
+        return index;
+    // The end of a line, before its line break, can be reported between CR and LF.
+    if (index > 0 && isLineBreakPair(string, index - 1))
+        return index - 1;
+    // Only the first glyph of an emoji or an accented letter has a width; a hit on another one is a hit at its end.
+    NSRange character = [string rangeOfComposedCharacterSequenceAtIndex: index];
+    return fraction >= 0.5 || index > character.location ? NSMaxRange(character) : character.location;
 }
 
 - (NSUInteger) glyphIndexForPoint: (NSPoint) point
@@ -2521,110 +2621,26 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 }
 
 - (void) pageUp: sender {
-    NSRect rect;
-    NSRange range;
-    CGFloat fraction;
-
-    [self scrollPageUp: sender];
-
-    rect = [self visibleRect];
-    range.location =
-            [self glyphIndexForPoint: NSMakePoint(NSMinX(rect), NSMinY(rect))
-                    fractionOfDistanceThroughGlyph: &fraction];
-    range.length = 0;
-
-    [self _setAndScrollToRange: range];
+    [self _movePage: NO extending: NO];
 }
 
 - (void) pageUpAndModifySelection: sender {
-    NSRect rect;
-    NSRange range = [self selectedRange];
-    NSUInteger location;
-    CGFloat fraction;
-    BOOL upstream;
-
-    [self scrollPageUp: sender];
-
-    rect = [self visibleRect];
-    location = [self glyphIndexForPoint: NSMakePoint(NSMinX(rect), NSMinY(rect))
-            fractionOfDistanceThroughGlyph: &fraction];
-
-    upstream = (NSMaxRange(range) <= NS_EXTRA(NSTextView, self)->_selectionOrigin);
-    if (upstream) {
-        NSUInteger delta = range.location - location;
-
-        range.location -= delta;
-        range.length += delta;
-    } else {
-        int delta = NSMaxRange(range) - location;
-
-        if (delta > 0 && delta < range.length) {
-            range.length -= delta;
-        } else {
-            range.length = 0;
-        }
-    }
-
-    [self _setAndScrollToRange: range upstream: upstream];
+    [self _movePage: NO extending: YES];
 }
 
 - (void) scrollPageDown: sender {
     NSRect rect = [self visibleRect];
 
-    rect.origin.y += rect.size.height;
+    rect.origin.y += MAX(NSHeight(rect) - 20, 1);
     [self scrollPoint: rect.origin];
 }
 
 - (void) pageDown: sender {
-    NSString *string = [NS_EXTRA(NSTextView, self)->_textStorage string];
-    NSRect rect;
-    NSRange range;
-    CGFloat fraction;
-
-    [self scrollPageDown: sender];
-
-    rect = [self visibleRect];
-    range.location =
-            [self glyphIndexForPoint: NSMakePoint(NSMinX(rect), NSMaxY(rect))
-                    fractionOfDistanceThroughGlyph: &fraction];
-    if (range.location == 0)
-        range.location = [string length];
-    range.length = 0;
-
-    [self _setAndScrollToRange: range];
+    [self _movePage: YES extending: NO];
 }
 
 - (void) pageDownAndModifySelection: sender {
-    NSRect rect;
-    NSRange range = [self selectedRange];
-    NSUInteger location;
-    CGFloat fraction;
-    BOOL downstream;
-
-    [self scrollPageDown: sender];
-
-    rect = [self visibleRect];
-    location = [self glyphIndexForPoint: NSMakePoint(NSMinX(rect), NSMaxY(rect))
-            fractionOfDistanceThroughGlyph: &fraction];
-
-    downstream = (range.location >= NS_EXTRA(NSTextView, self)->_selectionOrigin);
-    if (downstream) {
-        NSUInteger delta = location - NSMaxRange(range);
-
-        range.length += delta;
-    } else {
-        int delta = location - range.location;
-
-        if (delta > 0 && delta < range.length) {
-            range.location += delta;
-            range.length -= delta;
-        } else {
-            range.location = NS_EXTRA(NSTextView, self)->_selectionOrigin;
-            range.length = 0;
-        }
-    }
-
-    [self _setAndScrollToRange: range upstream: (downstream == NO)];
+    [self _movePage: YES extending: YES];
 }
 
 - (void) transpose: sender {
@@ -2655,8 +2671,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 }
 
 // ??? unclear as to how this works, seems to only make sense to me when on
-// whitespace should ask _delegateChangeTextInRange:replacementString: and use
-// _replaceCharactersInRange:withString:
+// whitespace
 - (void) transposeWords: sender {
     NSString *string = [NS_EXTRA(NSTextView, self)->_textStorage string];
     NSRange range = [self selectedRange];
@@ -2672,32 +2687,22 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         return;
 
     space = [string substringWithRange: NSMakeRange(range.location, 1)];
-    [self _replaceCharactersInRange: NSMakeRange(range.location, 1)
-                        withString: @""
-                useTypingAttributes: NO];
 
-    nextWord = [NS_EXTRA(NSTextView, self)->_textStorage nextWordFromIndex: range.location forward: YES];
-    previousWord = [NS_EXTRA(NSTextView, self)->_textStorage nextWordFromIndex: range.location forward: NO];
+    // The words on both sides are found in the text without the space.
+    NSMutableAttributedString *joined = [[[NSMutableAttributedString alloc] initWithString: string] autorelease];
+    [joined deleteCharactersInRange: NSMakeRange(range.location, 1)];
+    nextWord = [joined nextWordFromIndex: range.location forward: YES];
+    previousWord = [joined nextWordFromIndex: range.location forward: NO];
+    a = [[joined string] substringWithRange: NSMakeRange(previousWord, range.location - previousWord)];
+    b = [[joined string] substringWithRange: NSMakeRange(range.location, nextWord - range.location)];
 
-    a = [string substringWithRange: NSMakeRange(previousWord,
-                                                range.location - previousWord)];
-    b = [string substringWithRange: NSMakeRange(range.location,
-                                                nextWord - range.location)];
-    [self _replaceCharactersInRange: NSMakeRange(previousWord,
-                                                nextWord - previousWord)
-                        withString: @""
-                useTypingAttributes: NO];
+    NSRange both = NSMakeRange(previousWord, nextWord + 1 - previousWord);
+    NSString *swapped = [NSString stringWithFormat: @"%@%@%@", b, space, a];
 
-    [self _replaceCharactersInRange: NSMakeRange(previousWord, 0) withString: b
-                useTypingAttributes: NO];
-    [self _replaceCharactersInRange: NSMakeRange(previousWord + [b length], 0)
-                        withString: space
-                useTypingAttributes: NO];
-    [self _replaceCharactersInRange: NSMakeRange(previousWord + [b length] + 1,
-                                                0)
-                        withString: a
-                useTypingAttributes: NO];
-
+    if (![self _commandShouldChangeTextInRange: both replacementString: swapped])
+        return;
+    [self _replaceCharactersInRange: both withString: swapped useTypingAttributes: NO];
+    [self didChangeText];
     [self _setAndScrollToRange: NSMakeRange(nextWord + 1, 0)];
 }
 
@@ -3175,13 +3180,6 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     if (!NS_EXTRA(NSTextView, self)->_updatingMarkedText)
         [self _clearMarkedText];
 
-    if (NS_EXTRA(NSTextView, self)->_firstResponderButNotEditingYet) {
-        [[NSNotificationCenter defaultCenter]
-                postNotificationName: NSTextDidBeginEditingNotification
-                              object: self];
-        NS_EXTRA(NSTextView, self)->_firstResponderButNotEditingYet = NO;
-    }
-
     [self _registerUndoForRange: range
                       newLength: [string length]
                          typing: allowsTypingCoalescing
@@ -3276,10 +3274,6 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     NSAttributedString *astring =
             [NSRichTextReader attributedStringWithData: rtf];
 
-    if (![self _delegateChangeTextInRange: range
-                        replacementString: [astring string]])
-        return;
-
     NS_EXTRA(NSTextView, self)->_programmaticChange++;
     [self _replaceCharactersInRange: range
                          withString: astring
@@ -3294,10 +3288,6 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 
     if (astring == nil)
         return;
-    if (![self _delegateChangeTextInRange: range
-                        replacementString: [astring string]])
-        return;
-
     NS_EXTRA(NSTextView, self)->_programmaticChange++;
     [self _replaceCharactersInRange: range
                          withString: astring
@@ -3478,10 +3468,14 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     NSSize containerSize = [[self textContainer] containerSize];
     NSSize insetSize = [self _textContainerSizeForViewSize: [self bounds].size];
 
-    if ([self isHorizontallyResizable] == NO)
+    // The container follows the view only in the directions in which it tracks it, whether or not the view resizes to
+    // its text (black-box observation on macOS 26; test: appkit-textview-untracked-container). That of a field editor
+    // tracks nothing: the cells here rely on the view to size it.
+    BOOL fieldEditor = [self isFieldEditor];
+    if (fieldEditor ? ![self isHorizontallyResizable] : [[self textContainer] widthTracksTextView])
         containerSize.width = insetSize.width;
 
-    if ([self isVerticallyResizable] == NO)
+    if (fieldEditor ? ![self isVerticallyResizable] : [[self textContainer] heightTracksTextView])
         containerSize.height = insetSize.height;
 
     [[self textContainer] setContainerSize: containerSize];
@@ -3699,7 +3693,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         [self _displayInsertionPointWithState: YES];
     else
         NS_EXTRA(NSTextView, self)->_insertionPointOn = NO;
-    NS_EXTRA(NSTextView, self)->_firstResponderButNotEditingYet = YES;
+    NS_EXTRA(NSTextView, self)->_editing = NO;
     NS_EXTRA(NSTextView, self)->_didSendTextDidEndNotification = NO;
 
     // usesRuler only allows a ruler; it does not make one appear, and becoming
@@ -3719,10 +3713,8 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     if ([super resignFirstResponder] == NO) {
         return NO;
     }
-    if (NS_EXTRA(NSTextView, self)->_isEditable)
-        if ([NS_EXTRA(NSTextView, self)->_delegate respondsToSelector: @selector(textShouldEndEditing:)])
-            if ([NS_EXTRA(NSTextView, self)->_delegate textShouldEndEditing: self] == NO)
-                return NO;
+    if (NS_EXTRA(NSTextView, self)->_isEditable && ![self _delegateAllowsEndEditing])
+        return NO;
     [self endUserCompletion];
 
     if ([self usesRuler]) {
@@ -3741,6 +3733,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         // could come back here again as a result of the notification and end up
         // in a death spiral.
         NS_EXTRA(NSTextView, self)->_didSendTextDidEndNotification = YES;
+        NS_EXTRA(NSTextView, self)->_editing = NO;
         NSNotification *note = [NSNotification
                 notificationWithName: NSTextDidEndEditingNotification
                               object: self
@@ -3951,6 +3944,9 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         return;
     if (![self _commandShouldChangeTextInRange: target replacementString: plain])
         return;
+    // Whoever was asked or told that editing begins can have changed the text.
+    target.location = MIN(target.location, [storage length]);
+    target.length = MIN(target.length, [storage length] - target.location);
 
     [self _registerUndoForRange: target newLength: [plain length] typing: YES marked: hadMarked];
 
@@ -4079,7 +4075,9 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
             selector != @selector(insertTab:) &&
             selector != @selector(insertNewline:) &&
             selector != @selector(cancel:) &&
-            selector != @selector(cancelOperation:))
+            selector != @selector(cancelOperation:) &&
+            // A key that types nothing must not accept the completion.
+            selector != @selector(noop:))
             [self insertCompletion:
                             [NS_EXTRA(NSTextView, self)->_userCompletions
                                     objectAtIndex: NS_EXTRA(NSTextView, self)->_userCompletionSelectedItem]
@@ -4194,14 +4192,10 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         }
     }
 
-    firstRange.location = [self glyphIndexForPoint: point
-                    fractionOfDistanceThroughGlyph: &fraction];
+    firstRange.location = [self _insertionIndexForPoint: point];
     firstRange.length = 0;
     if (firstRange.location == NSNotFound)
         return;
-
-    if (fraction >= 0.5)
-        firstRange.location++;
 
     if (firstRange.location < [NS_EXTRA(NSTextView, self)->_textStorage length])
         firstRange = NSTextViewKeepProposedIfNotFound(
@@ -4269,15 +4263,11 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         //  if(!NSMouseInRect(point,[self visibleRect],[self isFlipped]))
         [[self superview] autoscroll: lastDrag];
 
-        lastRange.location = [self glyphIndexForPoint: point
-                       fractionOfDistanceThroughGlyph: &fraction];
+        lastRange.location = [self _insertionIndexForPoint: point];
         lastRange.length = 0;
 
         if (lastRange.location == NSNotFound)
             continue;
-
-        if (fraction >= 0.5)
-            lastRange.location++;
 
         if (lastRange.location < [NS_EXTRA(NSTextView, self)->_textStorage length])
             lastRange = NSTextViewKeepProposedIfNotFound(
@@ -4563,15 +4553,10 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 
     NSPoint point = [self convertPoint: [sender draggingLocation]
                               fromView: nil];
-    CGFloat fraction = 0;
-    NSUInteger location = [self glyphIndexForPoint: point
-                    fractionOfDistanceThroughGlyph: &fraction];
+    NSUInteger location = [self _insertionIndexForPoint: point];
 
     if (location == NSNotFound)
         return NO;
-
-    if (fraction >= 0.5)
-        location++;
 
     [NS_EXTRA(NSTextView, self)->_selectedRanges removeAllObjects];
     [NS_EXTRA(NSTextView, self)->_selectedRanges
@@ -4600,15 +4585,10 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
                               fromView: nil];
     NSString *string =
             [[sender draggingPasteboard] stringForType: NSStringPboardType];
-    CGFloat fraction = 0;
-    NSUInteger location = [self glyphIndexForPoint: point
-                    fractionOfDistanceThroughGlyph: &fraction];
+    NSUInteger location = [self _insertionIndexForPoint: point];
 
     if (location == NSNotFound || string == nil)
         return NO;
-
-    if (fraction >= 0.5)
-        location++;
 
     // As on macOS, a refused drop counts as done, and the dropped text is selected.
     if (![self _commandShouldChangeTextInRange: NSMakeRange(location, 0) replacementString: string])
@@ -4677,6 +4657,32 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     NS_EXTRA(NSTextView, self)->_undoTyping = nil;
 }
 
+// Editing begins with the first change by the user, not when the view becomes the first responder. The delegate can refuse it
+// with textShouldBeginEditing: (https://developer.apple.com/documentation/appkit/nstextdelegate/textshouldbeginediting(_:)).
+// QUIRK: a delegate that refused is asked again before the next change. This comes before the question whether the text may
+// change. Methods with which the program changes the text or its attributes, such as setString:, do not begin editing. Evidence:
+// black-box observation on macOS 26.7.3 (tier 2). Test: tests/appkit-text-begin-editing.m
+- (BOOL) _beginEditing {
+    if (NS_EXTRA(NSTextView, self)->_editing)
+        return YES;
+
+    id delegate = NS_EXTRA(NSTextView, self)->_delegate;
+    if ([delegate respondsToSelector: @selector(textShouldBeginEditing:)] && ![delegate textShouldBeginEditing: self])
+        return NO;
+
+    NS_EXTRA(NSTextView, self)->_editing = YES;
+    [[NSNotificationCenter defaultCenter] postNotificationName: NSTextDidBeginEditingNotification object: self];
+    return YES;
+}
+
+// Asked only after editing began. Evidence and test as above.
+- (BOOL) _delegateAllowsEndEditing {
+    id delegate = NS_EXTRA(NSTextView, self)->_delegate;
+
+    return !NS_EXTRA(NSTextView, self)->_editing || ![delegate respondsToSelector: @selector(textShouldEndEditing:)] ||
+           [delegate textShouldEndEditing: self];
+}
+
 // textView:shouldChangeTextInRanges:replacementStrings: supersedes the single
 // range method: a delegate that has both is asked only the first (observed on
 // macOS 10.14.4 and 26.7.3).
@@ -4684,6 +4690,9 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 - (BOOL) _delegateChangeTextInRanges: (NSArray *) ranges
                    replacementStrings: (NSArray *) strings
 {
+    if (![self _beginEditing])
+        return NO;
+
     id delegate = NS_EXTRA(NSTextView, self)->_delegate;
     if ([delegate respondsToSelector: @selector
                   (textView:shouldChangeTextInRanges:replacementStrings:)])
@@ -4701,14 +4710,6 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     }
 
     return YES;
-}
-
-- (BOOL) _delegateChangeTextInRange: (NSRange) range
-                  replacementString: (NSString *) string
-{
-    NSArray *ranges = [NSArray arrayWithObject: [NSValue valueWithRange: range]];
-    NSArray *strings = string != nil ? [NSArray arrayWithObject: string] : nil;
-    return [self _delegateChangeTextInRanges: ranges replacementStrings: strings];
 }
 
 - (NSArray *) _delegateChangeSelectionFromRanges: (NSArray *) from
@@ -5808,12 +5809,11 @@ enum {
                             NSStringFromRange(range),
                             (unsigned long) [storage length]];
 
+    // A change by the program: the delegate is neither asked nor told. Evidence and test: see -_beginEditing. Whether macOS
+    // records it for undo was not measured.
     if (range.length > 0) {
-        if (![self _commandShouldChangeTextInRange: range replacementString: nil])
-            return;
         [self _registerAttributesUndoForRange: range];
         [storage setBaseWritingDirection: direction range: range];
-        [self didChangeText];
     }
 
     NSRange selection = [self selectedRange];

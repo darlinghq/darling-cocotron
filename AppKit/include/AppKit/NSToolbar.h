@@ -90,6 +90,8 @@ typedef NSString *NSToolbarIdentifier NS_SWIFT_BRIDGED_TYPEDEF;
         NSToolbarItemIdentifier _centeredItemIdentifier;
         NSSet<NSToolbarItemIdentifier> *_centeredItemIdentifiers;
         CGFloat _minimumInlineWindowTitleWidth;
+        // Identifiers whose entry in _identifiedItems the delegate supplied.
+        NSMutableSet<NSToolbarItemIdentifier> *_delegateItemIdentifiers;
     NS_SIDE_IVARS_END(NSToolbar)
 }
 
@@ -102,6 +104,7 @@ typedef NSString *NSToolbarIdentifier NS_SWIFT_BRIDGED_TYPEDEF;
 @property(nonatomic) NSToolbarDisplayMode displayMode;
 @property(nonatomic) BOOL showsBaselineSeparator;
 - (NSArray<__kindof NSToolbarItem *> *) items;
+@property(nonatomic, copy) NSArray<NSToolbarItemIdentifier> *itemIdentifiers API_AVAILABLE(macos(15.0));
 - (nullable NSArray<__kindof NSToolbarItem *> *) visibleItems;
 - (NSDictionary<NSString *, id> *) configurationDictionary;
 @property(nonatomic) BOOL autosavesConfiguration;

@@ -53,6 +53,7 @@ static NSButtonCell *defaultButtonCell(NSString *imageName) {
 
 - initWithCoder: (NSCoder *) coder {
     [super initWithCoder: coder];
+    _maximumRecents = -1;
     // The button cells of an archive are not decoded (see below): the default ones are made directly,
     // as macOS does not send the reset messages to a decoded cell either.
     [self setSearchButtonCell: defaultButtonCell(@"NSSearchGlass")];
@@ -91,6 +92,7 @@ static NSButtonCell *defaultButtonCell(NSString *imageName) {
 // Test: appkit-combobox-search-field-cell-size.m (test_quirk_single_line_defaults)
 - initTextCell: (NSString *) string {
     [super initTextCell: string];
+    _maximumRecents = -1;
     [self setWraps: NO];
     [self resetSearchButtonCell];
     [self resetCancelButtonCell];
@@ -135,7 +137,7 @@ static NSButtonCell *defaultButtonCell(NSString *imageName) {
     return _autosaveName;
 }
 
-- (int) maximumRecents {
+- (NSInteger) maximumRecents {
     return _maximumRecents;
 }
 
@@ -171,8 +173,9 @@ static NSButtonCell *defaultButtonCell(NSString *imageName) {
     _autosaveName = name;
 }
 
-- (void) setMaximumRecents: (int) value {
-    _maximumRecents = value;
+// -1 stands for the default number.
+- (void) setMaximumRecents: (NSInteger) value {
+    _maximumRecents = (int) MAX(-1, MIN(value, 254));
 }
 
 - (void) setSendsWholeSearchString: (BOOL) flag {

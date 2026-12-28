@@ -78,6 +78,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <objc/runtime.h>
 #import <objc/objc-internal.h>
 #import "NSGestureRecognizer-Private.h"
+#import "NSPopover-Private.h"
 #import "private-include/AppKit/NSEventTime.h"
 #include <pthread.h>
 #import <AppKit/NSPrivateConstants.h>
@@ -227,6 +228,9 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
 - (void) _titlebarVisibilityChanged;
 - (void) textInputFirstResponderChanged;
 - (BOOL) _hasEstablishedKeyViewLoop;
+- (void) _establishFirstResponder;
+- (void) _keepFirstResponderWhenMadeKey;
+- (NSView *) _firstKeyViewInReadingOrder;
 - (void) _makeFirstResponder: (NSResponder *) responder selecting: (NSSelectionDirection) direction;
 - (void) _passKeyToFrontmostWindow;
 @end
@@ -236,6 +240,7 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
 - (void) _setKeyWindow: (NSWindow *) window;
 - (NSWindow *) _windowWithKeyStatus;
 - (NSWindow *) _windowWithMainStatus;
+- (void) _updateSecureEventInput;
 @end
 
 @interface _NSKeyViewPosition : NSObject {
@@ -1192,6 +1197,7 @@ static NSArray *onScreenWindowDescriptions(void) {
     NS_EXTRA(NSWindow, self)->_isMovable = YES;
     NS_EXTRA(NSWindow, self)->_isOpaque = YES;
     NS_EXTRA(NSWindow, self)->_alphaValue = 1.0;
+    NS_EXTRA(NSWindow, self)->_sharingType = NSWindowSharingReadOnly;
     NS_EXTRA(NSWindow, self)->_backingType = backing;
     NS_EXTRA(NSWindow, self)->_isDeferred = defer;
 
@@ -1390,6 +1396,7 @@ static NSArray *onScreenWindowDescriptions(void) {
     [NS_EXTRA(NSWindow, self)->_identifier release];
     [NS_EXTRA(NSWindow, self)->_colorSpace release];
     [NS_EXTRA(NSWindow, self)->_titlebarAccessoryViewControllers release];
+    [NS_EXTRA(NSWindow, self)->_inspectorBar release];
     // A weak slot has to be unregistered before the memory holding it goes.
     objc_storeWeak((id *) &_firstResponder, nil);
     NS_EXTRA_FREE(NSWindow, self);
@@ -1418,6 +1425,8 @@ static NSArray *onScreenWindowDescriptions(void) {
     if (_platformWindow != nil)
         return;
     _platformWindow = [[NSDisplay currentDisplay] newWindowWithDelegate: self];
+    if (NS_EXTRA(NSWindow, self)->_sharingType != NSWindowSharingReadOnly) // what a new CGSWindow has
+        [[_platformWindow cgsWindow] setSharingType: (CGWindowSharingType) NS_EXTRA(NSWindow, self)->_sharingType];
     [self _updatePlatformTitlebarKindForStyleMask: NS_EXTRA(NSWindow, self)->_styleMask];
     NS_EXTRA(NSWindow, self)->_levelIsLowered = NO;
     [self _updateLevelForActivation];
@@ -1452,7 +1461,13 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 - (void) setStyleMask: (NSWindowStyleMask) mask {
+    NSWindowStyleMask changed = NS_EXTRA(NSWindow, self)->_styleMask ^ mask;
     NS_EXTRA(NSWindow, self)->_styleMask = mask;
+    // The close button stays the same object, and -performClose: asks it. GUESS: this also enables a button that the
+    // application had disabled before.
+    if (changed & NSWindowStyleMaskClosable)
+        [NS_EXTRA(NSWindow, self)->_standardWindowButtons[NSWindowCloseButton]
+                setEnabled: (mask & NSWindowStyleMaskClosable) != 0];
     // Update the fullscreen menu strip before _updatePlatformTitlebarKindForStyleMask: runs
     // _updateMenuViewForInvisibleTitlebar with the previous frame size.
     [self _updateMenuViewForFullScreen];
@@ -2685,6 +2700,7 @@ static NSArray *onScreenWindowDescriptions(void) {
 
 - (void) _setCurrentFirstResponder: (NSResponder *) responder {
     objc_storeWeakOrNil((id *) &_firstResponder, responder == self ? nil : responder);
+    [NSApp _updateSecureEventInput];
 }
 
 + (BOOL) automaticallyNotifiesObserversForKey: (NSString *) key {
@@ -2825,12 +2841,13 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 - (NSWindowSharingType) sharingType {
-    NSUnimplementedMethod();
-    return 0;
+    return NS_EXTRA(NSWindow, self)->_sharingType;
 }
 
 - (void) setSharingType: (NSWindowSharingType) type {
-    NSUnimplementedMethod();
+    NSParameterAssert(type <= NSWindowSharingReadWrite);
+    NS_EXTRA(NSWindow, self)->_sharingType = type;
+    [[_platformWindow cgsWindow] setSharingType: (CGWindowSharingType) type];
 }
 
 - (BOOL) isDocumentEdited {
@@ -2927,10 +2944,23 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 // SPI WKWebView reads after the editor state changes, to update the window's inspector bar (the text formatting bar
-// some editors show) when it is visible. A window has none unless one is set up, and Darling never sets one up:
-// macOS 26.7.3 answers nil for a new window too.
+// some editors show) when it is visible. A new window has none: macOS 26.7.3 answers nil for it too.
 - (id) inspectorBar {
-    return nil;
+    return NS_EXTRA(NSWindow, self)->_inspectorBar;
+}
+
+// Not in the public headers or documentation: Mail sends it to the window of a new message, with its own subclass of
+// NSInspectorBar. The meaning is inferred from the name. The bar is only kept and answered; Darling draws none.
+- (void) setInspectorBar: (id) bar {
+    [bar retain];
+    [NS_EXTRA(NSWindow, self)->_inspectorBar release];
+    NS_EXTRA(NSWindow, self)->_inspectorBar = bar;
+}
+
+// Not in the public headers or documentation: Mail asks the window of a new message. Inferred from the name; Darling
+// has no space that belongs to a full screen window, so there is none to join.
+- (BOOL) _canJoinActiveFullScreenSpace {
+    return NO;
 }
 
 - (BOOL) isMainWindow {
@@ -3019,6 +3049,10 @@ static NSArray *onScreenWindowDescriptions(void) {
     NS_EXTRA(NSWindow, self)->_collectionBehavior = behavior;
     // The collection behavior decides whether the window is an application window (see
     // -_windowPresentation), which a window that is already on screen has to tell the window system.
+    [self _updatePlatformPresentation];
+}
+
+- (void) _updatePlatformPresentation {
     id<NSWindowPlatformWindowQueries> platform = [self _platformWindow];
     if ([platform respondsToSelector: @selector(presentationChanged)])
         [platform presentationChanged];
@@ -3431,15 +3465,42 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 }
 
 - (void) makeKeyWindow {
-    // An application that is not active does not take the input focus by making a window key.
-    if ([NSApp _mayTakeInputFocus])
-        [[self _platformWindow] makeKey];
+    BOOL nonactivating = [self _isNonactivatingPanel];
 
+    // An application that is not active does not take the input focus by making a window key, except for a
+    // panel that has the keyboard while another application stays active.
+    if (nonactivating || [NSApp _mayTakeInputFocus])
+        [[self _platformWindow] makeKey];
+    [self _establishFirstResponderOnce];
+    // Such a panel is key when this returns; the window system reports the focus later.
+    if (nonactivating && [self isVisible] && ![self isKeyWindow] && [self canBecomeKeyWindow])
+        [self _takeKeyStatus];
+}
+
+// The first time the window is made key, the view it starts with gets the focus.
+- (void) _establishFirstResponderOnce {
     if (NS_EXTRA(NSWindow, self)->_hasBeenOnScreen) {
         return;
     }
     NS_EXTRA(NSWindow, self)->_hasBeenOnScreen = YES;
 
+    [self _establishFirstResponder];
+}
+
+// The focus is chosen already: becoming key for the first time does not choose it again.
+- (void) _keepFirstResponderWhenMadeKey {
+    NS_EXTRA(NSWindow, self)->_hasBeenOnScreen = YES;
+}
+
+- (NSView *) _firstKeyViewInReadingOrder {
+    for (_NSKeyViewPosition *position in [_NSKeyViewPosition sortedKeyViewPositionsWithView: _contentView])
+        if ([[position view] canBecomeKeyView])
+            return [position view];
+    return nil;
+}
+
+// Gives the focus to the view the window starts with.
+- (void) _establishFirstResponder {
     // Ref. http://www.cocoadev.com/index.pl?KeyViewLoopGuidelines
     // If there is an initial first responder there is a manual key view loop
     // and we don't calculate one
@@ -3472,7 +3533,10 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     if ([self isKeyWindow]) {
         return;
     }
+    [self _takeKeyStatus];
+}
 
+- (void) _takeKeyStatus {
     // Become key window before the previous key window resigns so that the new
     // key window is valid before NSWindowDidResignKeyNotification is sent.
     NSWindow *keyWindow = [NSApp keyWindow];
@@ -3740,7 +3804,11 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
             [editor resignFirstResponder];
         }
         [editor setDelegate: nil];
+        // The control may no longer find the clip view that a cell put around the editor. One in a scroll view is not the cell's.
+        NSView *clipView = [[[editor superview] retain] autorelease];
         [editor removeFromSuperview];
+        if ([clipView isKindOfClass: [NSClipView class]] && ![[clipView superview] isKindOfClass: [NSScrollView class]])
+            [clipView removeFromSuperview];
         [editor setString: @""];
         if (NS_EXTRA(NSWindow, self)->_currentFieldEditor == editor) {
             NS_EXTRA(NSWindow, self)->_currentFieldEditor = nil;
@@ -4457,6 +4525,8 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         NS_EXTRA(NSWindow, self)->_isVisible = NO;
         [self _dismissToolTipOfWindow];
         [[self _platformWindow] hideWindow];
+        if (wasVisible)
+            [NSPopover _windowWasOrderedOut: self];
         // A window that the application closes reports through its close
         // notification instead.
         if (wasVisible && !NS_EXTRA(NSWindow, self)->_isClosed)
@@ -4479,8 +4549,10 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 // Like macOS, ordering out the key window makes the frontmost remaining
 // window that can become key the key window; without one, none is key.
 - (void) _passKeyToFrontmostWindow {
+    // A panel that had the keyboard while another application was active leaves it to that application.
+    BOOL leavesKeyboard = [self _isNonactivatingPanel] && ![NSApp isActive];
     for (NSWindow *window in [NSApp orderedWindows]) {
-        if (window != self && [window isVisible] &&
+        if (!leavesKeyboard && window != self && [window isVisible] &&
             [window canBecomeKeyWindow]) {
             [window becomeKeyWindow];
             return;
@@ -4889,6 +4961,11 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         // Nothing special to do.
         break;
 
+    case NSApplicationDefined:
+        // The application's own, for example to wake up its event loop.
+        shouldValidateToolbarItems = NO;
+        break;
+
     default:
         shouldValidateToolbarItems = NO;
         NSUnimplementedMethod();
@@ -5253,7 +5330,19 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     [self orderWindow: NSWindowOut relativeTo: 0];
 }
 
+// QUIRK: a hidden close button counts for -performClose: and its menu item, a disabled one does not. Documented is only
+// that a window without a close button beeps. Evidence: black-box observation on macOS 26.7.3 (tier 2), for windows and
+// panels. Test: appkit-window-perform-close.m
+- (BOOL) _hasEnabledCloseButton {
+    const NSWindowStyleMask needed = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable;
+    return ([self styleMask] & needed) == needed && [[self standardWindowButton: NSWindowCloseButton] isEnabled];
+}
+
 - (void) performClose: (id) sender {
+    if (![self _hasEnabledCloseButton]) {
+        NSBeep();
+        return;
+    }
     [self _askToCloseByUser];
 }
 
@@ -5266,17 +5355,23 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     [self _askToCloseByUser];
 }
 
-- (void) _askToCloseByUser {
+- (BOOL) _allowsCloseByUser {
     id<NSWindowDelegate> delegate = [self delegate];
     if ([delegate respondsToSelector: @selector(windowShouldClose:)]) {
         if (![delegate windowShouldClose: self]) {
-            return;
+            return NO;
         }
     } else if ([self respondsToSelector: @selector(windowShouldClose:)]) {
         if (![(id<NSWindowDelegate>) self windowShouldClose: self]) {
-            return;
+            return NO;
         }
     }
+    return YES;
+}
+
+- (void) _askToCloseByUser {
+    if (![self _allowsCloseByUser])
+        return;
 
     NSWindowController *wc = [self windowController];
     NSDocument *document = [wc document];
@@ -5640,7 +5735,32 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 // window reaches a delegate that implements the action, never the window's next responder, and a direct call or
 // tryToPerform: of the action reaches neither. Black-box observation on macOS 26.7.3 and 10.14.4 (tier 2).
 // Test: tests/appkit-responder-cancel-operation.m
+// QUIRK: it clicks the button that has the Escape key as its key equivalent, so Escape also cancels a dialog while a text field has
+// the focus. Undocumented; black-box observation on macOS 26.7.3 (tier 2). Test: tests/appkit-modal-escape.m
 - (void) cancelOperation: (id) sender {
+    [self _clickCancelButton];
+}
+
+- (BOOL) _clickCancelButton {
+    // The button can send -cancelOperation: itself.
+    if (NS_EXTRA(NSWindow, self)->_cancelsWithButton)
+        return YES;
+    [[self retain] autorelease];
+    NS_EXTRA(NSWindow, self)->_cancelsWithButton = YES;
+    @try {
+        return [self performKeyEquivalent: [NSEvent keyEventWithType: NSKeyDown
+                                                     location: NSZeroPoint
+                                                modifierFlags: 0
+                                                    timestamp: [NSDate timeIntervalSinceReferenceDate]
+                                                 windowNumber: [self windowNumber]
+                                                      context: nil
+                                                   characters: @"\e"
+                                  charactersIgnoringModifiers: @"\e"
+                                                    isARepeat: NO
+                                                      keyCode: 53]];
+    } @finally {
+        NS_EXTRA(NSWindow, self)->_cancelsWithButton = NO;
+    }
 }
 
 - (void) insertTab: (id) sender {
@@ -5817,6 +5937,12 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 
 - (BOOL) _isActive {
     return NS_EXTRA(NSWindow, self)->_isActive;
+}
+
+- (BOOL) _isNonactivatingPanel {
+    return (NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskNonactivatingPanel) &&
+           [self isKindOfClass: [NSPanel class]] &&
+           [[NSDisplay currentDisplay] respondsToSelector: @selector(panelsTakeKeyboardWithoutActivating)];
 }
 
 // QUIRK: sent to Xcode's workspace window while it is shown. The selector names came from runtime observation and the
@@ -6055,7 +6181,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 }
 
 - (void) _detachSheetContextAnimateAndOrderOut {
-    NSWindow *sheet = [NS_EXTRA(NSWindow, self)->_sheetContext sheet];
+    NSWindow *sheet = [[[NS_EXTRA(NSWindow, self)->_sheetContext sheet] retain] autorelease];
     NSRect sheetFrame = [sheet frame];
     sheetFrame.origin.y = NSMaxY(sheetFrame);
     sheetFrame.size.height = 0;
@@ -6071,6 +6197,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     NS_EXTRA(NSWindow, self)->_sheetContext = nil;
 
     [self postNotificationName: NSWindowDidEndSheetNotification];
+    [NSPopover _windowWasOrderedOut: sheet];
 }
 
 - (void) _flashWindow {
@@ -6091,6 +6218,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
                               withObject: self];
 
     NS_EXTRA(NSWindow, self)->_isActive = YES;
+    [NSApp _updateSecureEventInput];
     // A key window that is fully transparent (alphaValue 0) has no focus of its own on a display
     // where the focus follows the visible windows; the focus arriving in another window of the
     // application must not take the key status away from it (ordering a window in does not make
@@ -6137,6 +6265,13 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
                               withObject: self];
 
     NS_EXTRA(NSWindow, self)->_isActive = NO;
+    [NSApp _updateSecureEventInput];
+
+    // The keyboard went back to another application, and this one was not active: it has no key window now.
+    if ([self _isNonactivatingPanel] && [self isKeyWindow] && ![NSApp isActive]) {
+        [NSApp _setKeyWindow: nil];
+        [self resignKeyWindow];
+    }
 
     [NS_EXTRA(NSWindow, self)->_menuView setNeedsDisplay: YES];
     // Also reached from -makeKeyWindow of another window, for a window that may not have been drawn yet.
@@ -6644,6 +6779,8 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
         return [[[self firstResponder] undoManager] canRedo];
     if ([item action] == @selector(toggleToolbarShown:))
         return _toolbar != nil;
+    if ([item action] == @selector(performClose:))
+        return [self _hasEnabledCloseButton];
 
     return YES;
 }

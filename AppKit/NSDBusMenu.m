@@ -266,18 +266,28 @@ static void socketCallback(CFSocketRef s, CFSocketCallBackType type,
     [(NSDBusMenu *) info readyToRead];
 }
 
+extern int darling_dbus_available(void) __attribute__((weak_import));
+
 - (instancetype) initWithSessionBus {
     if ((self = [super init]) == nil)
         return nil;
 
+    if (&darling_dbus_available != NULL && !darling_dbus_available()) {
+        [self release];
+        return nil;
+    }
+
     NSString *address = DarlingSessionBusAddress();
+    if (address == nil) {
+        [self release];
+        return nil;
+    }
+
     DBusError error;
     dbus_error_init(&error);
 
     DBusConnection *connection =
-            address != nil
-                    ? dbus_connection_open_private([address UTF8String], &error)
-                    : NULL;
+            dbus_connection_open_private([address UTF8String], &error);
     if (connection != NULL && !dbus_bus_register(connection, &error)) {
         dbus_connection_close(connection);
         dbus_connection_unref(connection);

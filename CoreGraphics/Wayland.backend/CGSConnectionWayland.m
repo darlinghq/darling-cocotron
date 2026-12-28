@@ -24,11 +24,13 @@
 #import "CGSWaylandCursor.h"
 #import "CGSWaylandTouch.h"
 #import "CGSWaylandForeignToplevels.h"
+#import "CGSWaylandFreeArea.h"
 #import "CGSWaylandInputMethod.h"
 #import "CGSWaylandTablet.h"
 #import "CGSWaylandKeymap.h"
 #import "CGSWaylandClipboard.h"
 #import "CGSWaylandDrag.h"
+#import "CGSWaylandInput.h"
 #import "CGSWaylandPortalShortcuts.h"
 #import "CGSWaylandOutputManager.h"
 #import "CGSWindowWayland.h"
@@ -85,6 +87,8 @@ typedef struct {
     NSMutableArray *_pendingModes;
     // wl_output version 4: the connector name and the human readable description, published at done.
     NSString *_outputName, *_pendingName, *_outputDescription, *_pendingDescription;
+    // What the desktop's panels leave free; nil where the compositor has no layer shell.
+    CGSWaylandFreeArea *_freeArea;
 }
 @end
 
@@ -96,6 +100,8 @@ typedef struct {
     [_pendingDescription release];
     [_modes release];
     [_pendingModes release];
+    [_freeArea stop];
+    [_freeArea release];
     [super dealloc];
 }
 @end
@@ -228,6 +234,9 @@ static int CGSWaylandDispatchEvent(const void *kind, void *proxy, uint32_t opcod
                                                               kind: objectKind
                                                              proxy: (struct wl_proxy *) proxy
                                                          arguments: args];
+                break;
+            case CGSWaylandObjectFreeArea:
+                [(CGSWaylandFreeArea *) object handleEvent: opcode proxy: (struct wl_proxy *) proxy arguments: args];
                 break;
             case CGSWaylandObjectDataDevice:
             case CGSWaylandObjectDataOffer:
@@ -1084,6 +1093,10 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
     [(CGSWaylandClipboard *) _clipboard inputAvailable];
 }
 
+- (uint32_t) pressSerial {
+    return _inputSerial;
+}
+
 - (uint32_t) clipboardSerial {
     if (_inputSerial == 0)
         return 0;
@@ -1381,7 +1394,8 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
     }
     if (_seat != NULL && name == [(CGSWaylandTablet *) _tabletDecoder seatName]) {
         // The wl_seat proxy is invalid once its global is gone; a later tablet manager must not
-        // be given it. The other seat decoders keep their own state.
+        // be given it. Pointer, touch and keyboard end as when the seat drops them.
+        [self seatCapabilities: 0];
         _seat = NULL;
         [(CGSWaylandInputMethod *) _inputMethodDecoder seatRemoved];
         [(CGSWaylandTablet *) _tabletDecoder seatRemoved];
@@ -1559,6 +1573,8 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
         [output->_modes release];
         output->_modes = [output->_pendingModes copy];
     }
+    if (output->_freeArea == nil && _layerShell != NULL)
+        output->_freeArea = [[CGSWaylandFreeArea alloc] initWithConnection: self output: output->_proxy];
     [self outputsChanged];
 }
 
@@ -2116,6 +2132,10 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
     return [(CGSWaylandPointer *) _pointerDecoder heldLeftPressSerialForSurface: surface];
 }
 
+- (void) pointerGrabGivenToCompositor {
+    [(CGSWaylandPointer *) _pointerDecoder grabGivenToCompositor];
+}
+
 - (CGSWindowWayland *) toplevelForSurface: (struct wl_proxy *) surface {
     uint32_t windowID = [self windowIDForSurface: surface];
     CGSWindow *window = windowID != 0 ? [self windowForId: (CGSWindowID) windowID] : nil;
@@ -2160,6 +2180,28 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
             return ((CGSWaylandOutput *) [outputs objectAtIndex: i])->_proxy;
     }
     return NULL;
+}
+
+// The output most of a rectangle in the displays' global space lies on, the main one for a rectangle outside all of them,
+// and the bounds of its display.
+- (struct wl_proxy *) outputProxyForPlacingRect: (CGRect) rect displayBounds: (CGRect *) bounds {
+    NSArray *outputs = [self _outputsWithModes];
+    NSArray<CGSScreen *> *screens = [self buildScreens];
+    struct wl_proxy *best = NULL;
+    CGFloat bestArea = -1;
+
+    *bounds = CGRectZero;
+    for (NSUInteger i = 0; i < [screens count] && i < [outputs count]; i++) {
+        CGRect display = [[screens objectAtIndex: i] bounds];
+        CGRect common = CGRectIntersection(display, rect);
+        CGFloat area = CGRectIsNull(common) ? 0 : common.size.width * common.size.height;
+        if (area > bestArea) {
+            bestArea = area;
+            best = ((CGSWaylandOutput *) [outputs objectAtIndex: i])->_proxy;
+            *bounds = display;
+        }
+    }
+    return best;
 }
 
 // A point in the displays' global space (y down, the main display's top-left corner at the origin) in the
@@ -2230,6 +2272,11 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
             origin->y = -[window titleStripHeight];
     }
     return window;
+}
+
+- (void) pointerEnteredSurface: (struct wl_proxy *) surface {
+    CGPoint origin;
+    [[[self windowOfPointerSurface: surface origin: &origin] subsurfaceRoot] pointerEnteredSurfaceTree];
 }
 
 - (struct wl_proxy *) pointerTargetForSurface: (struct wl_proxy *) surface point: (CGPoint) point local: (CGPoint *) local {
@@ -2431,6 +2478,18 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
     return uids;
 }
 
+- (BOOL) canPostEvents {
+    return CGSWaylandInputAvailable();
+}
+
+- (void) requestPostEvents {
+    CGSWaylandInputRequest();
+}
+
+- (BOOL) postEventToWindowSystem: (CGEventRef) event {
+    return CGSWaylandInputPost(event, [self keyboardFocus] != NULL);
+}
+
 - (CGSWaylandPortalShortcuts *) portalShortcuts {
     if (_portalShortcuts == nil)
         _portalShortcuts = [[CGSWaylandPortalShortcuts alloc] initWithConnection: self];
@@ -2557,6 +2616,8 @@ static NSDictionary *modeDictionary(int32_t width, int32_t height, double refres
         screen.displayID = (CGDirectDisplayID) ([screens count] + 1);
         screen.bounds = bounds;
         screen.backingScale = scale;
+        if (output->_freeArea != nil)
+            screen.freeArea = [output->_freeArea areaInBounds: bounds withMenuBars: output == first];
         NSString *outputName = [output->_outputDescription length] > 0 ? output->_outputDescription : output->_outputName;
         screen.name = [outputName length] > 0 ? outputName : nil;
         screen.connectorName = [output->_outputName length] > 0 ? output->_outputName : nil;

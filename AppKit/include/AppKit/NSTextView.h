@@ -157,6 +157,8 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
 
         BOOL _didSendTextDidEndNotification;
         NSUInteger _selectionOrigin; // for keyboard selection sanity.
+        BOOL _hasVerticalGoal; // the last command moved up or down
+        CGFloat _verticalGoal; // the x position it keeps on the way
         NSInteger _killSequenceKind; // the last kill command's kind, 0 after anything else
         NSUInteger _killSequenceLocation; // insertion point it left behind
 
@@ -169,7 +171,7 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
 
         NSUndoManager *_fieldEditorUndoManager;
         BOOL _processingKeyEvent;
-        BOOL _firstResponderButNotEditingYet;
+        BOOL _editing; // the user has begun to edit: see -_beginEditing
 
         NSInteger _spellCheckerDocumentTag;
         BOOL _isContinuousSpellCheckingEnabled;

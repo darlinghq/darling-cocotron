@@ -61,6 +61,19 @@ int main(void) {
             if ([c firstAttribute] == NSLayoutAttributeLeft && [c secondAttribute] == NSLayoutAttributeLeft) aligned = YES;
         CHECK(aligned);
 
+        // QUIRK test (bare priority): without parentheses, as a number and as a metric, in every place of a spacing
+        NSArray *ps = nil;
+        @try { ps = [NSLayoutConstraint constraintsWithVisualFormat: @"H:|-3@700-[a]-4@low-[b]-0@999-|"
+                                                            options: 0 metrics: @{ @"low": @250 } views: views]; }
+        @catch (NSException *e) { printf("bare priority raised %s\n", [[e name] UTF8String]); }
+        CHECK([ps count] == 3);
+        if ([ps count] == 3) {
+            NSLayoutConstraint *first = [ps objectAtIndex: 0], *middle = [ps objectAtIndex: 1], *last = [ps objectAtIndex: 2];
+            CHECK([first firstItem] == a && [first constant] == 3 && [first priority] == 700);
+            CHECK([middle firstItem] == b && [middle constant] == 4 && [middle priority] == 250);
+            CHECK([last secondItem] == b && [last constant] == 0 && [last priority] == 999);
+        }
+
         // Malformed formats and unknown names raise
         BOOL raised = NO;
         @try { [NSLayoutConstraint constraintsWithVisualFormat: @"H:[nope]" options: 0 metrics: nil views: views]; }
@@ -70,6 +83,22 @@ int main(void) {
         @try { [NSLayoutConstraint constraintsWithVisualFormat: @"H:[a" options: 0 metrics: nil views: views]; }
         @catch (NSException *e) { raised = [[e name] isEqualToString: NSInvalidArgumentException]; }
         CHECK(raised);
+
+        // What macOS 26.7.3 and 10.14.4 accept and reject, in parentheses and without them
+        ps = nil;
+        @try { ps = [NSLayoutConstraint constraintsWithVisualFormat: @"H:[a]-4@1000-[b]-4@0.5-[a]"
+                                                            options: 0 metrics: nil views: views]; }
+        @catch (NSException *e) { printf("priority limits raised %s\n", [[e name] UTF8String]); }
+        CHECK([ps count] == 2 && [(NSLayoutConstraint *) [ps objectAtIndex: 0] priority] == 1000 &&
+              [(NSLayoutConstraint *) [ps objectAtIndex: 1] priority] == 0.5);
+
+        for (NSString *format in @[ @"H:[a]-4@-[b]", @"H:[a]-4@0-[b]", @"H:[a]-4@1001-[b]", @"H:[a]-4@-5-[b]",
+                                    @"H:[a]-(4@0)-[b]", @"H:[a]-(4@1001)-[b]", @"H:[a(==50)]-4@nope-[b]" ]) {
+            raised = NO;
+            @try { [NSLayoutConstraint constraintsWithVisualFormat: format options: 0 metrics: nil views: views]; }
+            @catch (NSException *e) { raised = [[e name] isEqualToString: NSInvalidArgumentException]; }
+            CHECK(raised);
+        }
 
         // Update and layout passes: constraint updates for the whole subtree, subviews first,
         // then layout from the superview down.

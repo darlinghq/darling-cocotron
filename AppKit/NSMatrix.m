@@ -30,6 +30,28 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSWindow.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import <objc/runtime.h>
+
+@interface NSControl (FieldEditor)
+- (NSCell *) _cellOfFieldEditor;
+- (void) _storeTextOfFieldEditor: (NSString *) text;
+@end
+
+@interface NSMatrix (Editing)
+- (BOOL) _finishEditing;
+- (void) _selectFirstCellIfNeeded;
+- (void) _abortEditingRemovedCell;
+- (void) _forgetRemovedCell: (NSCell *) cell;
+- (BOOL) _takeFieldEditor;
+- (BOOL) _canSelectTextOfCell: (NSCell *) cell;
+- (void) _selectTextCell: (NSCell *) cell;
+@end
+
+// The selected and the key cell, kept over a change of the cells
+struct NSMatrixKeptCells {
+    NSCell *selected;
+    NSCell *key;
+};
 
 @implementation NSMatrix
 
@@ -91,7 +113,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             _cellSize = CGSizeMake(cellWidth, cellHeight);
             _intercellSpacing = CGSizeMake(cellSpacingWidth, cellSpacingHeight);
 
-            _delegate = [coder decodeObject];
+            objc_storeWeak(&_delegate, [coder decodeObject]);
             NS_EXTRA(NSMatrix, self)->_target = [coder decodeObject];
             selectedCell = [coder decodeObject];
         } else {
@@ -99,28 +121,53 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                         format: @"-[%@ %s] is not implemented for coder %@",
                                 [self class], sel_getName(_cmd), coder];
         }
+    }
 
-        NS_EXTRA(NSMatrix, self)->_tabKeyTraversesCells = (flags & 0x00200000) ? YES : NO;
-        NS_EXTRA(NSMatrix, self)->_autosizesCells = (flags & 0x00800000) ? YES : NO;
-        NS_EXTRA(NSMatrix, self)->_drawsBackground = (flags & 0x01000000) ? YES : NO;
-        NS_EXTRA(NSMatrix, self)->_drawsCellBackground = (flags & 0x02000000) ? YES : NO;
-        NS_EXTRA(NSMatrix, self)->_selectionByRect = (flags & 0x04000000) ? YES : NO;
-        NS_EXTRA(NSMatrix, self)->_isAutoscroll = (flags & 0x08000000) ? YES : NO;
-        NS_EXTRA(NSMatrix, self)->_allowsEmptySelection = (flags & 0x10000000) ? YES : NO;
+    NS_EXTRA(NSMatrix, self)->_tabKeyTraversesCells = (flags & 0x00200000) ? YES : NO;
+    NS_EXTRA(NSMatrix, self)->_autosizesCells = (flags & 0x00800000) ? YES : NO;
+    NS_EXTRA(NSMatrix, self)->_drawsBackground = (flags & 0x01000000) ? YES : NO;
+    NS_EXTRA(NSMatrix, self)->_drawsCellBackground = (flags & 0x02000000) ? YES : NO;
+    NS_EXTRA(NSMatrix, self)->_selectionByRect = (flags & 0x04000000) ? YES : NO;
+    NS_EXTRA(NSMatrix, self)->_isAutoscroll = (flags & 0x08000000) ? YES : NO;
+    NS_EXTRA(NSMatrix, self)->_allowsEmptySelection = (flags & 0x10000000) ? YES : NO;
 
-        NS_EXTRA(NSMatrix, self)->_mode = NSTrackModeMatrix;
-        if (flags & 0x20000000)
-            NS_EXTRA(NSMatrix, self)->_mode = NSListModeMatrix;
-        if (flags & 0x40000000)
-            NS_EXTRA(NSMatrix, self)->_mode = NSRadioModeMatrix;
-        if (flags & 0x80000000)
-            NS_EXTRA(NSMatrix, self)->_mode = NSHighlightModeMatrix;
+    NS_EXTRA(NSMatrix, self)->_mode = NSTrackModeMatrix;
+    if (flags & 0x20000000)
+        NS_EXTRA(NSMatrix, self)->_mode = NSListModeMatrix;
+    if (flags & 0x40000000)
+        NS_EXTRA(NSMatrix, self)->_mode = NSRadioModeMatrix;
+    if (flags & 0x80000000)
+        NS_EXTRA(NSMatrix, self)->_mode = NSHighlightModeMatrix;
 
+    if (![coder allowsKeyedCoding]) {
         if ((NS_EXTRA(NSMatrix, self)->_selectedIndex = [_cells indexOfObjectIdenticalTo: selectedCell]) != NSNotFound)
             [self selectCell: selectedCell];
         else
             NS_EXTRA(NSMatrix, self)->_selectedIndex = -1;
+        return self;
     }
+
+    // QUIRK: without the other bit the matrix has the default, which depends on the mode. Evidence: black-box observation of the options
+    // and of our own archives on macOS 26.7.3 (tier 2). Test: tests/appkit-matrix-decoding.m
+    if (!(flags & 0x00100000))
+        NS_EXTRA(NSMatrix, self)->_tabKeyTraversesCells = [self mode] != NSRadioModeMatrix;
+
+    // QUIRK: the cells keep their states. In radio mode the first one that is on is selected, or the first one of all if there has to be
+    // a selection. In the other modes none is. Evidence and test as above. Older archives name the selected cell.
+    if ([self mode] == NSRadioModeMatrix) {
+        for (NSCell *cell in _cells)
+            if ([cell state] != NSOffState) {
+                selectedCell = cell;
+                break;
+            }
+        if (selectedCell == nil && ![self allowsEmptySelection] && [_cells count] > 0 && ![[_cells objectAtIndex: 0] isSelectable]) {
+            selectedCell = [_cells objectAtIndex: 0];
+            [selectedCell setState: NSOnState];
+        }
+    }
+    NSUInteger index = selectedCell != nil ? [_cells indexOfObjectIdenticalTo: selectedCell] : NSNotFound;
+    NS_EXTRA(NSMatrix, self)->_selectedIndex = index != NSNotFound ? (NSInteger) index : -1;
+    NS_EXTRA(NSMatrix, self)->_keyCellIndex = NS_EXTRA(NSMatrix, self)->_selectedIndex;
     return self;
 }
 
@@ -163,6 +210,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _numberOfColumns = columns;
     for (i = 0; i < rows * columns; i++)
         [_cells addObject: [[_protoCell copy] autorelease]];
+    [self _selectFirstCellIfNeeded];
 
     return self;
 }
@@ -183,16 +231,26 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _numberOfColumns = columns;
     for (i = 0; i < rows * columns; i++)
         [_cells addObject: [[[cls alloc] init] autorelease]];
+    [self _selectFirstCellIfNeeded];
 
     return self;
 }
 
 - (void) dealloc {
+    // A weak slot has to be unregistered before the memory holding it goes.
+    objc_storeWeak(&_delegate, nil);
+    for (NSCell *cell in _cells)
+        if ([cell controlView] == self)
+            [cell setControlView: nil];
     [_font release];
     [_backgroundColor release];
     [NS_EXTRA(NSMatrix, self)->_cellBackgroundColor release];
     [_cells release];
     [_protoCell release];
+    [NS_EXTRA(NSMatrix, self)->_editedCell release];
+    NS_EXTRA(NSMatrix, self)->_editedCell = nil;
+    [NS_EXTRA(NSMatrix, self)->_storedText release];
+    [NS_EXTRA(NSMatrix, self)->_storedCellText release];
     NS_EXTRA_FREE(NSMatrix, self);
     [super dealloc];
 }
@@ -258,7 +316,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     size.height = _cellSize.height * _numberOfRows +
                   _intercellSpacing.height * (_numberOfRows - 1);
 
-    [self setFrameSize: size];
+    [self setFrameSize: NSMakeSize(MAX(size.width, 0), MAX(size.height, 0))];
 }
 
 - (BOOL) isFlipped {
@@ -299,8 +357,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return NS_EXTRA(NSMatrix, self)->_action;
 }
 
+// QUIRK: the delegate reads nil once it is deallocated. Evidence: black-box observation on macOS 26.7.3 (tier 2).
+// Test: tests/appkit-matrix-editing.m
 - delegate {
-    return _delegate;
+    return objc_loadWeak(&_delegate);
 }
 
 - (SEL) doubleAction {
@@ -489,12 +549,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (NSArray *) selectedCells {
     NSMutableArray *result = [NSMutableArray array];
+    NSCell *selected = [self selectedCell];
     NSInteger i, count = [_cells count];
 
     for (i = 0; i < count; i++) {
         NSCell *cell = [_cells objectAtIndex: i];
 
-        if ([cell isHighlighted])
+        if (cell == selected || [cell isHighlighted])
             [result addObject: cell];
     }
 
@@ -502,9 +563,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) setDelegate: delegate {
-    if (_delegate == delegate)
-        return;
-
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
     struct {
         SEL selector;
@@ -518,15 +576,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                  {NULL, nil}};
     NSInteger i;
 
-    if (_delegate != nil)
+    // The raw value is only an identity here, never messaged: see -[NSTextField setDelegate:].
+    id oldDelegate = _delegate;
+    if (oldDelegate != nil)
         for (i = 0; notes[i].selector != NULL; i++)
-            [center removeObserver: _delegate name: notes[i].name object: self];
+            [center removeObserver: oldDelegate name: notes[i].name object: self];
 
-    _delegate = delegate;
+    objc_storeWeak(&_delegate, delegate);
 
     for (i = 0; notes[i].selector != NULL; i++)
-        if ([_delegate respondsToSelector: notes[i].selector])
-            [center addObserver: _delegate
+        if ([delegate respondsToSelector: notes[i].selector])
+            [center addObserver: delegate
                        selector: notes[i].selector
                            name: notes[i].name
                          object: self];
@@ -560,11 +620,77 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NS_EXTRA(NSMatrix, self)->_selectedIndex = -1;
     NS_EXTRA(NSMatrix, self)->_keyCellIndex = -1;
 
-    for (i = 0; i < count; i++)
+    for (i = 0; i < count; i++) {
         [[_cells objectAtIndex: i] setState: NSOffState];
+        if ([self mode] == NSListModeMatrix)
+            [[_cells objectAtIndex: i] setHighlighted: NO];
+    }
+}
+
+// QUIRK: a radio matrix that has to have a selection starts with its first cell. If that has text to edit, it is edited, and is left alone
+// where that is not possible, as outside of a window. Evidence: black-box observation on macOS 26.7.3 (tier 2).
+// Test: tests/appkit-matrix-selection.m
+- (void) _selectFirstCellIfNeeded {
+    if ([self mode] != NSRadioModeMatrix || [self allowsEmptySelection] || [_cells count] == 0)
+        return;
+
+    NSCell *cell = [_cells objectAtIndex: 0];
+    if ([self _canSelectTextOfCell: cell])
+        [self selectCell: cell];
+    else if ([cell type] != NSTextCellType || ![cell isSelectable])
+        [self _selectCell: cell deselectOthers: YES];
+}
+
+// QUIRK: the selection stays with its cell when cells are inserted, removed or sorted. Without the cell nothing is selected, or the
+// first cell as above.
+// Evidence: black-box observation on macOS 26.7.3 (tier 2).
+// Test: tests/appkit-matrix-selection.m
+- (struct NSMatrixKeptCells) _keptCells {
+    NSInteger keyIndex = NS_EXTRA(NSMatrix, self)->_keyCellIndex;
+    struct NSMatrixKeptCells kept;
+
+    kept.selected = [[[self selectedCell] retain] autorelease];
+    kept.key = keyIndex >= 0 && keyIndex < [_cells count] ? [[[_cells objectAtIndex: keyIndex] retain] autorelease] : nil;
+    return kept;
+}
+
+- (void) _restoreKeptCells: (struct NSMatrixKeptCells) kept {
+    NSCell *selected = kept.selected;
+    NSCell *key = kept.key;
+    if (selected != nil) {
+        NSUInteger index = [_cells indexOfObjectIdenticalTo: selected];
+
+        if (index == NSNotFound) {
+            [self _abortEditingRemovedCell];
+            [self _setSelectedIndexFromCell: nil];
+            [self _selectFirstCellIfNeeded];
+        } else if (index != NS_EXTRA(NSMatrix, self)->_selectedIndex) {
+            [self _setSelectedIndexFromCell: selected];
+        }
+    }
+    NSUInteger index = key != nil ? [_cells indexOfObjectIdenticalTo: key] : NSNotFound;
+    NS_EXTRA(NSMatrix, self)->_keyCellIndex = index != NSNotFound ? (NSInteger) index : NS_EXTRA(NSMatrix, self)->_selectedIndex;
+    [self setNeedsDisplay: YES];
+}
+
+- (void) sortUsingFunction: (NSInteger (*)(id, id, void *)) compare context: (void *) context {
+    struct NSMatrixKeptCells kept = [self _keptCells];
+
+    [_cells sortUsingFunction: compare context: context];
+    [self _restoreKeptCells: kept];
+}
+
+- (void) sortUsingSelector: (SEL) comparator {
+    struct NSMatrixKeptCells kept = [self _keptCells];
+
+    [_cells sortUsingSelector: comparator];
+    [self _restoreKeptCells: kept];
 }
 
 - (void) renewRows: (NSInteger) rows columns: (NSInteger) columns {
+    // The cells get new contents.
+    [self abortEditing];
+    [self _deselectAllCells];
     while (_numberOfRows < rows)
         [self addRow];
     while (_numberOfRows > rows)
@@ -574,7 +700,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     while (_numberOfColumns > columns)
         [self removeColumn: _numberOfColumns - 1];
 
+    // Given cells can be on already.
     [self _deselectAllCells];
+    [self _selectFirstCellIfNeeded];
 }
 
 - (NSCell *) makeCellAtRow: (NSInteger) row column: (NSInteger) column {
@@ -592,7 +720,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 {
     NSUInteger index = row * _numberOfColumns + column;
 
+    if (NS_EXTRA(NSMatrix, self)->_editedCell != nil && [_cells objectAtIndex: index] == NS_EXTRA(NSMatrix, self)->_editedCell) {
+        [NS_EXTRA(NSMatrix, self)->_editedCell release];
+        NS_EXTRA(NSMatrix, self)->_editedCell = [cell retain];
+        [cell setControlView: self];
+        NS_EXTRA(NSMatrix, self)->_editedTextChanged = NO;
+        [self _noteStoredText];
+    }
+    NSCell *previous = [[_cells objectAtIndex: index] retain];
     [_cells replaceObjectAtIndex: index withObject: cell];
+    [self _forgetRemovedCell: previous];
+    [previous release];
     [self setNeedsDisplayInRect: [self cellFrameAtRow: row column: column]];
 }
 
@@ -622,21 +760,40 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     if (row > _numberOfRows)
         row = _numberOfRows;
 
+    struct NSMatrixKeptCells kept = [self _keptCells];
+
     for (NSInteger column = 0; column < _numberOfColumns; column++) {
         NSCell *cell = cells ? [cells objectAtIndex: column] : [self makeCellAtRow: row column: column];
         [_cells insertObject: cell atIndex: row * _numberOfColumns + column];
     }
     _numberOfRows++;
+    [self _restoreKeptCells: kept];
+}
+
+// A cell does not retain its control view, and can outlive the matrix or its place in it. Drawing sets it again for a cell that is
+// still elsewhere in the matrix.
+- (void) _forgetRemovedCell: (NSCell *) cell {
+    if ([cell controlView] == self)
+        [cell setControlView: nil];
+}
+
+- (void) _abortEditingRemovedCell {
+    if (NS_EXTRA(NSControl, self)->_currentEditor != nil && [_cells indexOfObjectIdenticalTo: [self _cellOfFieldEditor]] == NSNotFound)
+        [self abortEditing];
 }
 
 - (void) removeRow: (NSInteger) row {
-    NSInteger i;
+    struct NSMatrixKeptCells kept = [self _keptCells];
 
-    for (i = 0; i < _numberOfColumns; i++) {
+    for (NSInteger i = 0; i < _numberOfColumns; i++) {
+        NSCell *cell = [[_cells objectAtIndex: row * _numberOfColumns] retain];
         [_cells removeObjectAtIndex: row * _numberOfColumns];
+        [self _forgetRemovedCell: cell];
+        [cell release];
     }
-
     _numberOfRows--;
+    [self _restoreKeptCells: kept];
+    [self _abortEditingRemovedCell];
 }
 
 - (void) addColumn {
@@ -662,18 +819,28 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         column = _numberOfColumns;
 
     // from the last row up, so that the indexes of the rows above stay as they were
+    struct NSMatrixKeptCells kept = [self _keptCells];
+
     for (NSInteger row = _numberOfRows - 1; row >= 0; row--) {
         NSCell *cell = cells ? [cells objectAtIndex: row] : [self makeCellAtRow: row column: column];
         [_cells insertObject: cell atIndex: row * _numberOfColumns + column];
     }
     _numberOfColumns++;
+    [self _restoreKeptCells: kept];
 }
 
 - (void) removeColumn: (NSInteger) col {
-    for (NSInteger row = _numberOfRows - 1; row >= 0; row--)
-        [_cells removeObjectAtIndex: row * _numberOfColumns + col];
+    struct NSMatrixKeptCells kept = [self _keptCells];
 
+    for (NSInteger row = _numberOfRows - 1; row >= 0; row--) {
+        NSCell *cell = [[_cells objectAtIndex: row * _numberOfColumns + col] retain];
+        [_cells removeObjectAtIndex: row * _numberOfColumns + col];
+        [self _forgetRemovedCell: cell];
+        [cell release];
+    }
     _numberOfColumns--;
+    [self _restoreKeptCells: kept];
+    [self _abortEditingRemovedCell];
 }
 
 - (void) setToolTip: (NSString *) tip forCell: (NSCell *) cell {
@@ -741,9 +908,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NS_EXTRA(NSMatrix, self)->_isAutoscroll = flag;
 }
 
+// QUIRK: a row or column after the last one changes nothing.
+// Evidence: black-box observation on macOS 26.7.3 (tier 2).
+// Test: tests/appkit-matrix-selection.m
 - (void) selectCellAtRow: (NSInteger) row column: (NSInteger) column {
     NSCell *cell;
 
+    if (row >= 0 && column >= 0 && (row >= _numberOfRows || column >= _numberOfColumns))
+        return;
     if (row < 0 || row >= _numberOfRows)
         cell = nil;
     else if (column < 0 || column >= _numberOfColumns)
@@ -784,46 +956,124 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [self setNeedsDisplay: YES];
 }
 
+// QUIRK: selecting a cell with text that can be edited or selected starts editing it, also when the matrix did not have the focus.
+// What is being edited in the window is finished first; if its delegate refuses that, the selection stays. Evidence: black-box
+// observation on macOS 26.7.3 (tier 2). Test: tests/appkit-matrix-editing.m
+// A cell that cannot be edited also ends editing here; macOS goes on editing the old cell then if the new one is enabled.
 - (void) selectCell: (NSCell *) select {
-    [self _selectCell: select deselectOthers: YES];
+    // The delegate can release both in the messages about the end of editing.
+    [[self retain] autorelease];
+    [[select retain] autorelease];
+
+    BOOL known = select != nil && [_cells indexOfObjectIdenticalTo: select] != NSNotFound;
+    BOOL edits = [self _canSelectTextOfCell: select];
+    if (select != nil && !(edits ? [self _takeFieldEditor] : [self _finishEditing]))
+        return;
+    if (known && [_cells indexOfObjectIdenticalTo: select] == NSNotFound)
+        return; // the delegate removed it
+    // QUIRK: the other cells keep their state in highlight and track mode.
+// Evidence: black-box observation on macOS 26.7.3 (tier 2).
+// Test: tests/appkit-matrix-selection.m
+    [self _selectCell: select deselectOthers: [self mode] == NSListModeMatrix || [self mode] == NSRadioModeMatrix];
+    if (edits && [self _canSelectTextOfCell: select])
+        [self _selectTextCell: select];
 }
 
 - (BOOL) selectCellWithTag: (NSInteger) tag {
     NSCell *cell = [self cellWithTag: tag];
 
+    if (cell == nil)
+        return NO; // the selection stays
     [self selectCell: cell];
-
-    return (cell != nil) ? YES : NO;
+    return YES;
 }
 
+// QUIRK: selects the cells in list mode only. In highlight and track mode it turns them on, in radio mode it does nothing.
+//
+// Evidence: black-box observation on macOS 26.7.3 (tier 2).
+// Test: tests/appkit-matrix-selection.m
 - (void) selectAll: sender {
-    NSInteger i, count = [_cells count];
-
-    for (i = 0; i < count; ++i)
-        [self _selectCell: [_cells objectAtIndex: i] deselectOthers: NO];
+    if ([self mode] == NSRadioModeMatrix)
+        return;
+    for (NSCell *cell in _cells) {
+        if ([self mode] == NSListModeMatrix)
+            [self _selectCell: cell deselectOthers: NO];
+        else
+            [cell setState: NSOnState];
+    }
+    [self setNeedsDisplay: YES];
 }
 
+- (NSRect) _cellsBetween: (NSInteger) one and: (NSInteger) other {
+    NSInteger row = one / _numberOfColumns, column = one % _numberOfColumns;
+    NSInteger otherRow = other / _numberOfColumns, otherColumn = other % _numberOfColumns;
+
+    return NSMakeRect(MIN(column, otherColumn), MIN(row, otherRow), ABS(column - otherColumn) + 1, ABS(row - otherRow) + 1);
+}
+
+// QUIRK: this is one step of a drag that began at the anchor and moves from one cell to another. The cells between the anchor and the new
+// end get the highlight, those that the drag left get the opposite, and the rest stay as they are. By rectangle, cells that are only in
+// the rectangle around both count as left. The new end becomes the selected cell. Radio mode only selects that one.
+//
+// Evidence: black-box observation on macOS 26.7.3 (tier 2).
+// Test: tests/appkit-matrix-selection.m
 - (void) setSelectionFrom: (NSInteger) from
                        to: (NSInteger) to
                    anchor: (NSInteger) anchor
                 highlight: (BOOL) highlight
 {
-    if (anchor != -1) { // no anchor, i.e., no selected cell
-        if (anchor < from)
-            from = anchor;
-        if (anchor > to)
-            to = anchor;
+    NSInteger count = [_cells count];
+    BOOL byRect = [self isSelectionByRect] && [self mode] != NSRadioModeMatrix;
+
+    if (from < 0 || from >= count || to < 0 || to >= count || (byRect && (anchor < 0 || anchor >= count)))
+        [NSException raise: NSRangeException
+                    format: @"-[NSMatrix setSelectionFrom:to:anchor:highlight:] %ld to %ld, anchor %ld, of %ld cells", (long) from,
+                            (long) to, (long) anchor, (long) count];
+
+    if ([self mode] == NSRadioModeMatrix) {
+        [self selectCell: [_cells objectAtIndex: to]];
+        return;
     }
 
-    [self _deselectAllCells];
-    while (from < to) {
-        NSCell *cell = [_cells objectAtIndex: from];
+    [self _dragFrom: from to: to anchor: anchor byRect: byRect highlight: highlight onlyEnabled: NO];
+}
 
-        [self _selectCell: cell deselectOthers: NO];
-        if (highlight)
-            [cell setHighlighted: YES];
-        from++;
+// The step itself. A drag of the mouse leaves disabled cells alone and does not end on them.
+- (void) _dragFrom: (NSInteger) from
+                to: (NSInteger) to
+            anchor: (NSInteger) anchor
+            byRect: (BOOL) byRect
+         highlight: (BOOL) highlight
+       onlyEnabled: (BOOL) onlyEnabled
+{
+    NSInteger count = [_cells count];
+    NSRect selected = byRect ? [self _cellsBetween: anchor and: to] : NSZeroRect;
+    NSRect around = byRect ? NSUnionRect(selected, [self _cellsBetween: anchor and: from]) : NSZeroRect;
+    for (NSInteger i = 0; i < count; i++) {
+        BOOL inside, left;
+
+        if (byRect) {
+            NSPoint place = NSMakePoint(i % _numberOfColumns, i / _numberOfColumns);
+            inside = NSPointInRect(place, selected);
+            left = !inside && NSPointInRect(place, around);
+        } else {
+            BOOL before = i >= MIN(anchor, from) && i <= MAX(anchor, from);
+            BOOL now = i >= MIN(anchor, to) && i <= MAX(anchor, to);
+            inside = now && (!before || from == anchor);
+            left = before && !now;
+        }
+        NSCell *cell = [_cells objectAtIndex: i];
+        if ((inside || left) && (!onlyEnabled || [cell isEnabled])) {
+            BOOL on = inside ? highlight : !highlight;
+
+            [cell setState: on ? NSOnState : NSOffState];
+            [cell setHighlighted: on];
+            [self setNeedsDisplayInRect: [self cellFrameAtRow: i / _numberOfColumns column: i % _numberOfColumns]];
+        }
     }
+    NSCell *end = [_cells objectAtIndex: to];
+    if (!onlyEnabled || [end isEnabled])
+        [self _setSelectedIndexFromCell: end];
 }
 
 - (void) _deselectAllCellsInLockFocus {
@@ -854,21 +1104,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NS_EXTRA(NSMatrix, self)->_keyCellIndex = -1;
 }
 
+// QUIRK: other cells that are on stay on.
+// Evidence: black-box observation on macOS 26.7.3 (tier 2).
+// Test: tests/appkit-matrix-selection.m
 - (void) deselectSelectedCell {
-    NSInteger row, column;
-
     if ([self mode] == NSRadioModeMatrix && [self allowsEmptySelection] == NO)
         return;
 
-    for (row = 0; row < _numberOfRows; row++)
-        for (column = 0; column < _numberOfColumns; column++) {
-            NSCell *cell = [self cellAtRow: row column: column];
-
-            [cell setState: NSOffState];
-            [self drawCellAtRow: row column: column];
-        }
-    NS_EXTRA(NSMatrix, self)->_selectedIndex = -1;
-    NS_EXTRA(NSMatrix, self)->_keyCellIndex = -1;
+    NSCell *cell = [self selectedCell];
+    [cell setState: NSOffState];
+    if ([self mode] == NSListModeMatrix)
+        [cell setHighlighted: NO];
+    [self _setSelectedIndexFromCell: nil];
+    [self setNeedsDisplay: YES];
 }
 
 // The intrinsic size of a matrix is that of its cells and the spacing between them, and none for a
@@ -888,6 +1136,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [self sizeToFit];
 }
 
+// QUIRK: in radio mode turning a cell on selects it. The selected cell stays on, unless the selection can be empty.
+//
+// Evidence: black-box observation on macOS 26.7.3 (tier 2).
+// Test: tests/appkit-matrix-selection.m
 - (void) setState: (NSInteger) state
             atRow: (NSInteger) row
            column: (NSInteger) column
@@ -897,6 +1149,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     if (cell != nil) {
         NSRect frame = [self cellFrameAtRow: row column: column];
 
+        if ([self mode] == NSRadioModeMatrix) {
+            if (state != NSOffState)
+                [self selectCell: cell];
+            else if (cell == [self selectedCell])
+                [self deselectSelectedCell];
+            return;
+        }
         [cell setState: state];
         [self setNeedsDisplayInRect: frame];
     }
@@ -982,6 +1241,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
         [self setNeedsDisplayInRect: frame];
     }
+    if (NS_EXTRA(NSControl, self)->_currentEditor != nil && cell == [self _cellOfFieldEditor])
+        [self _showValueOfEditedCell];
 }
 
 - (void) updateCellInside: (NSCell *) cell {
@@ -1031,18 +1292,203 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                     row: (NSInteger) row
                  column: (NSInteger) column
 {
-    [self selectCell: cell];
+    [self _selectCell: cell deselectOthers: YES];
 
-    NSText *editor = [[self window] fieldEditor: YES forObject: self];
-    NS_EXTRA(NSControl, self)->_currentEditor = [[cell setUpFieldEditorAttributes: editor] retain];
+    NSText *editor = [[cell setUpFieldEditorAttributes: [[self window] fieldEditor: YES forObject: self]] retain];
+    [NS_EXTRA(NSControl, self)->_currentEditor release];
+    NS_EXTRA(NSControl, self)->_currentEditor = editor;
+    if (NS_EXTRA(NSMatrix, self)->_editedCell != cell) {
+        [NS_EXTRA(NSMatrix, self)->_editedCell release];
+        NS_EXTRA(NSMatrix, self)->_editedCell = [cell retain];
+    }
+    NS_EXTRA(NSMatrix, self)->_storesEditedText = NO; // an exception from a formatter can have left it set
+    [cell setControlView: self]; // it tells the matrix about new values
+    NS_EXTRA(NSMatrix, self)->_editedTextChanged = NO;
+    [self _noteStoredText];
+}
+
+- (NSCell *) _cellOfFieldEditor {
+    if (NS_EXTRA(NSControl, self)->_currentEditor != nil && NS_EXTRA(NSMatrix, self)->_editedCell != nil)
+        return NS_EXTRA(NSMatrix, self)->_editedCell;
+    return [super _cellOfFieldEditor];
+}
+
+// Remembers that the field editor and the cell agree now.
+- (void) _noteStoredText {
+    BOOL outer = NS_EXTRA(NSMatrix, self)->_storesEditedText;
+
+    NS_EXTRA(NSMatrix, self)->_storesEditedText = YES; // reading the cell must not store the text
+    [NS_EXTRA(NSMatrix, self)->_storedText release];
+    NS_EXTRA(NSMatrix, self)->_storedText = [[NS_EXTRA(NSControl, self)->_currentEditor string] copy];
+    [NS_EXTRA(NSMatrix, self)->_storedCellText release];
+    // Text that the formatter refuses is not in the cell; any value set then has to reach the editor.
+    NSCell *cell = [self _cellOfFieldEditor];
+    NS_EXTRA(NSMatrix, self)->_storedCellText = [cell hasValidObjectValue] ? [[cell stringValue] copy] : nil;
+    NS_EXTRA(NSMatrix, self)->_storesEditedText = outer;
+}
+
+- (void) _storeTextOfFieldEditor: (NSString *) text {
+    BOOL outer = NS_EXTRA(NSMatrix, self)->_storesEditedText;
+
+    NS_EXTRA(NSMatrix, self)->_storesEditedText = YES;
+    [super _storeTextOfFieldEditor: text];
+    NS_EXTRA(NSMatrix, self)->_storesEditedText = outer;
+    NS_EXTRA(NSMatrix, self)->_editedTextChanged = YES;
+    [self _noteStoredText];
+}
+
+// Reading or drawing a cell comes here, so it stores only what the cell does not have yet: the cell keeps an object value that nobody
+// edited, and a value that the program has just set. An editor that has another delegate no longer holds this matrix's text.
+- (void) validateEditing {
+    NSText *editor = NS_EXTRA(NSControl, self)->_currentEditor;
+
+    if (editor == nil || NS_EXTRA(NSMatrix, self)->_storesEditedText || [editor delegate] != (id) self)
+        return;
+    if ([[editor string] isEqualToString: NS_EXTRA(NSMatrix, self)->_storedText] && !(NS_EXTRA(NSMatrix, self)->_editedTextChanged && [editor isRichText]))
+        return;
+    NS_EXTRA(NSMatrix, self)->_storesEditedText = YES;
+    [super validateEditing];
+    NS_EXTRA(NSMatrix, self)->_storesEditedText = NO;
+    [self _noteStoredText];
+}
+
+// QUIRK: a value that the program sets on the edited cell appears in the field editor, and editing goes on with it. Evidence:
+// black-box observation on macOS 26.7.3 (tier 2). Test: tests/appkit-matrix-editing.m
+- (void) _showValueOfEditedCell {
+    NSText *editor = NS_EXTRA(NSControl, self)->_currentEditor;
+
+    if (NS_EXTRA(NSMatrix, self)->_storesEditedText || [editor delegate] != (id) self)
+        return;
+    NSCell *cell = [self _cellOfFieldEditor];
+    if (![cell hasValidObjectValue])
+        return;
+
+    NS_EXTRA(NSMatrix, self)->_storesEditedText = YES;
+    BOOL changed = ![[cell stringValue] isEqualToString: NS_EXTRA(NSMatrix, self)->_storedCellText];
+    if (changed) {
+        NSString *text = [[cell formatter] editingStringForObjectValue: [cell objectValue]];
+        [editor setString: text != nil ? text : [cell stringValue]];
+    }
+    NS_EXTRA(NSMatrix, self)->_storesEditedText = NO;
+    if (changed) {
+        NS_EXTRA(NSMatrix, self)->_editedTextChanged = NO;
+        [self _noteStoredText];
+    }
+}
+
+- (BOOL) abortEditing {
+    BOOL result = [super abortEditing];
+
+    if (NS_EXTRA(NSControl, self)->_currentEditor == nil) {
+        [NS_EXTRA(NSMatrix, self)->_editedCell release];
+        NS_EXTRA(NSMatrix, self)->_editedCell = nil;
+    }
+    return result;
+}
+
+// Ends editing the current cell, unless its delegate refuses.
+- (BOOL) _finishEditing {
+    NSWindow *window = [self window];
+
+    if (NS_EXTRA(NSControl, self)->_currentEditor != nil && [window firstResponder] == NS_EXTRA(NSControl, self)->_currentEditor && ![window makeFirstResponder: window])
+        return NO;
+    // Still there: the editor had lost the focus without an end, as when -[NSWindow endEditingFor:] was refused, or a delegate began
+    // to edit another cell when it heard of the end. What was typed is in the cell already.
+    if (NS_EXTRA(NSControl, self)->_currentEditor != nil)
+        [self abortEditing];
+    return YES;
+}
+
+// All controls of a window share the field editor, so another one that is being edited has to finish too.
+- (BOOL) _takeFieldEditor {
+    NSWindow *window = [self window];
+
+    if (![self _finishEditing])
+        return NO;
+    NSResponder *first = [window firstResponder];
+    if ([first isKindOfClass: [NSText class]] && [(NSText *) first isFieldEditor] && ![window makeFirstResponder: window])
+        return NO;
+
+    // A delegate can have begun to edit in a third control meanwhile.
+    NSText *editor = [window fieldEditor: NO forObject: self];
+    id owner = [editor delegate];
+    if ([owner isKindOfClass: [NSControl class]] && [(NSControl *) owner currentEditor] == editor)
+        [(NSControl *) owner abortEditing];
+    return YES;
+}
+
+- (BOOL) _canSelectTextOfCell: (NSCell *) cell {
+    return [self window] != nil && cell != nil && [_cells indexOfObjectIdenticalTo: cell] != NSNotFound && [cell isEnabled] &&
+           [cell isSelectable] && [cell type] == NSTextCellType;
+}
+
+// The next cell to edit after the index, or before it; nil if there is none
+- (NSCell *) _editableCellFrom: (NSInteger) index step: (NSInteger) step {
+    NSInteger count = [_cells count];
+
+    for (index += step; index >= 0 && index < count; index += step) {
+        NSCell *cell = [_cells objectAtIndex: index];
+        if ([cell isEditable] && [self _canSelectTextOfCell: cell])
+            return cell;
+    }
+    return nil;
+}
+
+// QUIRK: the text of the selected cell is selected. Without a selected cell it is that of the first enabled, editable cell; the key
+// cell does not matter. Evidence: black-box observation on macOS 26.7.3 (tier 2). Test: tests/appkit-matrix-editing.m
+- (void) selectText: sender {
+    NSCell *cell = [self selectedCell];
+
+    if (cell == nil)
+        cell = [self _editableCellFrom: -1 step: 1];
+    if ([self _canSelectTextOfCell: cell])
+        [self selectCell: cell];
+}
+
+// QUIRK: returns the matrix if there is no such cell, if the matrix is not in a window, or if the delegate refuses to end editing.
+// Returns nil for a cell whose text cannot be selected; editing ends then too. Evidence: black-box observation on macOS 26.7.3
+// (tier 2). Test: tests/appkit-matrix-editing.m
+- selectTextAtRow: (NSInteger) row column: (NSInteger) column {
+    NSCell *cell = [[[self cellAtRow: row column: column] retain] autorelease];
+
+    [[self retain] autorelease];
+    if (cell == nil || [self window] == nil)
+        return self;
+    if (![self _canSelectTextOfCell: cell])
+        return [self _finishEditing] ? nil : self;
+    if (![self _takeFieldEditor])
+        return self;
+    if (![self _canSelectTextOfCell: cell])
+        return nil;
+    [self _selectTextCell: cell];
+    return cell;
+}
+
+- (BOOL) textShouldBeginEditing: (NSText *) text {
+    id delegate = [self delegate];
+
+    if ([delegate respondsToSelector: @selector(control:textShouldBeginEditing:)] &&
+        ![delegate control: self textShouldBeginEditing: text]) {
+        NSBeep();
+        return NO;
+    }
+    return YES;
+}
+
+- (BOOL) textShouldEndEditing: (NSText *) text {
+    id delegate = [self delegate];
+
+    if ([delegate respondsToSelector: @selector(control:textShouldEndEditing:)] &&
+        ![delegate control: self textShouldEndEditing: text]) {
+        NSBeep();
+        return NO;
+    }
+    return YES;
 }
 
 - (void) _selectTextCell: (NSCell *) cell {
     NSInteger row, column;
     NSRect cellFrame;
-
-    if (![cell isEditable])
-        return;
 
     [self getRow: &row column: &column ofCell: cell];
     cellFrame = [self cellFrameAtRow: row column: column];
@@ -1108,7 +1554,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                              column: [self selectedColumn]];
 
             [self highlightCell: YES atRow: row column: column];
-            [self selectCell: cell];
+            [self _selectCell: cell deselectOthers: YES];
         }
         [self unlockFocus];
         [[self window] flushWindow];
@@ -1176,76 +1622,80 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return result;
 }
 
-- (BOOL) _mouseDownList: (NSEvent *) event {
-    BOOL result = YES;
-    NSEvent *lastMouse = event;
-    NSInteger firstRow = -1, firstColumn = -1;
-    NSInteger previousRow = -1, previousColumn = -1;
-    BOOL firstHighlight = YES;
+// QUIRK: a click with the Shift key moves the nearer end of the area with the selected cells to the cell, by row and by column, and the
+// other end is where the drag starts. In the middle, the end after it moves.
+//
+// Evidence: black-box observation on macOS 26.7.3 (tier 2).
+// Test: tests/appkit-matrix-selection.m
+- (NSInteger) _anchorOfShiftClickAt: (NSInteger) clicked {
+    NSInteger count = [_cells count], first = -1, last = -1;
+    NSInteger top = NSIntegerMax, bottom = 0, left = NSIntegerMax, right = 0;
 
-    if ([event modifierFlags] & NSShiftKeyMask) {
-        firstRow = previousRow = [self selectedRow];
-        firstColumn = previousColumn = [self selectedColumn];
-        [self lockFocus];
-        [self _deselectAllCellsInLockFocus];
-        [self unlockFocus];
-    } else if (!([event modifierFlags] & NSControlKeyMask))
+    for (NSInteger i = 0; i < count; i++) {
+        if (![[_cells objectAtIndex: i] isHighlighted])
+            continue;
+        if (first < 0)
+            first = i;
+        last = i;
+        top = MIN(top, i / _numberOfColumns);
+        bottom = MAX(bottom, i / _numberOfColumns);
+        left = MIN(left, i % _numberOfColumns);
+        right = MAX(right, i % _numberOfColumns);
+    }
+    if (first < 0)
+        return 0;
+    if (![self isSelectionByRect])
+        return clicked < (first + last) / 2 ? last : first;
+
+    NSInteger row = clicked / _numberOfColumns < (top + bottom) / 2 ? bottom : top;
+    NSInteger column = clicked % _numberOfColumns < (left + right) / 2 ? right : left;
+    return row * _numberOfColumns + column;
+}
+
+// QUIRK: the Command key adds cells to the selection, or takes them out if the first one is selected. Then the selected cell stays the
+// same if it is still on; otherwise it is the first one that is. The Control key makes no difference.
+//
+// Evidence: black-box observation on macOS 26.7.3 (tier 2).
+// Test: tests/appkit-matrix-selection.m
+- (BOOL) _mouseDownList: (NSEvent *) event {
+    NSUInteger modifiers = [event modifierFlags];
+    NSEvent *lastMouse = event;
+    // Code of the program that runs during the drag can replace the cells.
+    NSCell *selected = [[[self selectedCell] retain] autorelease];
+    NSInteger anchor = -1, previous = -1;
+    BOOL highlight = YES;
+
+    if (!(modifiers & (NSCommandKeyMask | NSShiftKeyMask)))
         [self deselectAllCells];
 
     do {
         NSPoint point = [self convertPoint: [lastMouse locationInWindow]
                                   fromView: nil];
-        NSInteger row, column, minSelRow, maxSelRow, minSelColumn, maxSelColumn,
-                r, c;
+        NSInteger row, column;
 
         [[self superview] autoscroll: lastMouse];
 
-        if ([self getRow: &row column: &column forPoint: point]) {
-            NSCell *cell = [self cellAtRow: row column: column];
+        // Outside the cells, this can give rows and columns that do not exist. A drag there ends at the nearest ones.
+        if ([self getRow: &row column: &column forPoint: point] && _numberOfRows > 0 && _numberOfColumns > 0 &&
+            (anchor >= 0 || (row >= 0 && row < _numberOfRows && column >= 0 && column < _numberOfColumns))) {
+            row = MAX(0, MIN(row, _numberOfRows - 1));
+            column = MAX(0, MIN(column, _numberOfColumns - 1));
+            NSInteger index = row * _numberOfColumns + column;
 
-            if (firstRow == -1) {
-                previousRow = firstRow = row;
-                previousColumn = firstColumn = column;
-                if ([lastMouse modifierFlags] & NSControlKeyMask)
-                    firstHighlight = ![cell isHighlighted];
-                //  [self _selectCell:cell];
-            }
-
-            [self lockFocus];
-
-            minSelRow = MIN(firstRow, row);
-            maxSelRow = MAX(firstRow, row);
-            minSelColumn = MIN(firstColumn, column);
-            maxSelColumn = MAX(firstColumn, column);
-            for (r = MIN(minSelRow, previousRow);
-                 r <= MAX(maxSelRow, previousRow); r++) {
-                for (c = MIN(minSelColumn, previousColumn);
-                     c <= MAX(maxSelColumn, previousColumn); c++) {
-                    cell = [self cellAtRow: r column: c];
-
-                    if ([cell isEnabled]) {
-                        NSRect cellFrame = [self cellFrameAtRow: r column: c];
-                        BOOL inSelection =
-                                (r >= minSelRow && r <= maxSelRow &&
-                                 c >= minSelColumn && c <= maxSelColumn);
-                        BOOL highlight =
-                                inSelection ? firstHighlight : !firstHighlight;
-
-                        [cell setState: highlight ? NSOnState : NSOffState];
-                        [cell setHighlighted: highlight];
-                        [self _setSelectedIndexFromCell: cell];
-
-                        //[self setNeedsDisplay:YES];
-                        [cell setControlView: self];
-                        [cell drawWithFrame: cellFrame inView: self];
-                    }
+            if (anchor < 0) {
+                anchor = index;
+                if (modifiers & NSCommandKeyMask) {
+                    highlight = ![[_cells objectAtIndex: index] isHighlighted];
+                } else if (modifiers & NSShiftKeyMask) {
+                    anchor = [self _anchorOfShiftClickAt: index];
+                    [self deselectAllCells];
                 }
+                previous = anchor;
             }
-            [self unlockFocus];
+            [self _dragFrom: previous to: index anchor: anchor byRect: [self isSelectionByRect] highlight: highlight onlyEnabled: YES];
+            [self displayIfNeeded];
             [[self window] flushWindow];
-
-            previousRow = row;
-            previousColumn = column;
+            previous = index;
         }
 
         event = [[self window] nextEventMatchingMask: NSLeftMouseUpMask |
@@ -1255,7 +1705,18 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             lastMouse = event;
     } while ([event type] != NSLeftMouseUp);
 
-    return result;
+    if (!highlight) {
+        if (![selected isHighlighted] || [_cells indexOfObjectIdenticalTo: selected] == NSNotFound) {
+            selected = nil;
+            for (NSCell *cell in _cells)
+                if ([cell isHighlighted]) {
+                    selected = cell;
+                    break;
+                }
+        }
+        [self _setSelectedIndexFromCell: selected];
+    }
+    return YES;
 }
 
 - (BOOL) _mouseDownTrack: (NSEvent *) event {
@@ -1273,8 +1734,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                           inRect: cellFrame
                           ofView: self
                     untilMouseUp: YES]) {
+            // QUIRK: the other cells keep their state, and a second click turns the cell off. Evidence: black-box observation on
+            // macOS 26.7.3 (tier 2). Test: tests/appkit-matrix-selection.m
             [cell setState: [cell nextState]];
-            [self selectCell: cell];
+            [self _setSelectedIndexFromCell: cell];
+            [self setNeedsDisplay: YES];
         }
         result = YES;
     }
@@ -1288,12 +1752,18 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSInteger row, column;
     BOOL sendAction = NO;
 
+    [[self retain] autorelease];
+    // The text goes to the selected cell, so editing ends before the click selects another one.
+    if (![self _finishEditing])
+        return;
+
     // In list mode a click selects cells and does not start editing one, even if it is editable.
     if ([self mode] != NSListModeMatrix && [self getRow: &row column: &column forPoint: point]) {
         NSCell *cell = [self cellAtRow: row column: column];
 
         if ([cell isEditable]) {
-            if ([cell isEnabled])
+            [[cell retain] autorelease];
+            if ([self _canSelectTextOfCell: cell] && [self _takeFieldEditor] && [self _canSelectTextOfCell: cell])
                 [self _editTextCell: cell row: row column: column event: event];
             return;
         }
@@ -1480,7 +1950,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (BOOL) becomeFirstResponder {
-    [self _selectTextCell: [self keyCell]];
+    [self selectText: nil];
 
     return YES;
 }
@@ -1488,29 +1958,35 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) textDidEndEditing: (NSNotification *) note {
     int movement = [[[note userInfo] objectForKey: @"NSTextMovement"] intValue];
 
+    [[self retain] autorelease];
+
     [super textDidEndEditing: note];
 
     if (movement == NSReturnTextMovement ||
         [[self selectedCell] sendsActionOnEndEditing])
         [self sendAction];
 
-    if (movement == NSTabTextMovement) {
+    // QUIRK: Tab goes to the next editable cell, whether or not Tab traverses the cells. After the last one it goes to the next view,
+    // or without one to the first cell. Backtab does the reverse. Evidence: black-box observation on macOS 26.7.3 (tier 2).
+    // Test: tests/appkit-matrix-editing.m
+    if (movement == NSTabTextMovement || movement == NSBacktabTextMovement) {
+        BOOL forward = movement == NSTabTextMovement;
+        NSInteger step = forward ? 1 : -1;
+        NSCell *cell = [self _editableCellFrom: NS_EXTRA(NSMatrix, self)->_selectedIndex step: step];
 
-        NS_EXTRA(NSMatrix, self)->_keyCellIndex++;
-        if (NS_EXTRA(NSMatrix, self)->_keyCellIndex >= [_cells count]) {
-            NSView *next = [self nextValidKeyView];
+        if (cell == nil) {
+            NSView *next = forward ? [self nextValidKeyView] : [self previousValidKeyView];
 
-            NS_EXTRA(NSMatrix, self)->_keyCellIndex = 0;
-
-            if (next != nil) {
+            if (next != nil && next != self) {
                 [[self window] makeFirstResponder: next];
                 return;
             }
+            cell = [self _editableCellFrom: forward ? -1 : (NSInteger) [_cells count] step: step];
         }
-        if (NS_EXTRA(NSMatrix, self)->_keyCellIndex >= [_cells count])
-            NS_EXTRA(NSMatrix, self)->_keyCellIndex = -1;
-
-        [self _selectTextCell: [self keyCell]];
+        // The handler of the end of editing or of the action may be editing another cell by now.
+        [[cell retain] autorelease];
+        if (cell != nil && [self _finishEditing] && [self _canSelectTextOfCell: cell])
+            [self _selectTextCell: cell];
     }
 }
 

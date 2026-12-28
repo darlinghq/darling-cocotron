@@ -31,6 +31,22 @@
 @class CGSX11InputContext;
 @class CGSConnectionX11;
 
+// The pixels that a toplevel window was last drawn from (see -presentBackingBytes:...). A lock guards the list of them; nothing
+// is waited for while it is held. Whoever reads the pixels retains the owner under the lock, which keeps them valid whatever
+// becomes of the window.
+typedef struct CGSX11Backing {
+	struct CGSX11Backing* next;
+	Window window;
+	id owner; // nil: the window is not in the list
+	const void* bytes;
+	size_t width, height, rowBytes;
+} CGSX11Backing;
+
+// Draws the whole window of this process from these pixels, through any connection and on any thread. NO, and nothing is
+// drawn, when they are not all that it shows: the window has another size, a border or child windows, or a layer tree draws it.
+// The window's own thread can be drawing into the pixels meanwhile.
+BOOL CGSX11DrawWindowFromBacking(Display* display, Window window);
+
 @interface CGSWindowX11 : CGSWindow {
 @public
 	CGSConnectionX11* _x11Connection; // Not retained; the connection owns us.
@@ -38,10 +54,14 @@
 	Window _window;
 	NSString* _title;
 	GC _gc;                  // for putting the contents on the window; created when first needed
+	CGSX11Backing _backing;
 	BOOL _contentsShaped;    // the window's shape follows the alpha of its contents
 	NSData* _contentsOutline; // the XRectangles of the contents' outline
 	NSData* _contentsShape;   // what was last set: the outline and the child windows
 	BOOL _displayOverlay;    // -becomeDisplayOverlay: made this window the cover of a display
+	Window _focusBehindOverlay;  // who had the keyboard focus when such a window took it
+	int _focusBehindOverlayRevert;
+	BOOL _overlayTookFocus;
 	// A new size that -setRegion: asked for and that the server does not show yet: the window manager carries out the request
 	// for a managed window when it gets to it
 	BOOL _resizePending;
@@ -86,7 +106,10 @@
 	Window _transientForWindow;
 	int _toplevelLevel;
 	BOOL _toplevelStacksByLevel;
+	unsigned long _plainFocusTime;  // the timestamp of a focus request for a window that is not a toplevel; else CurrentTime
 	BOOL _wantsInputFocus;       // the focus was asked for before the window was viewable: asked again when it is
+	BOOL _toplevelNonactivating; // the focus in it does not activate the application
+	Window _focusBefore;         // which window was active when such a window asked for the focus
 	BOOL _fullscreenRequested;   // what the window system was asked for, or last said
 	BOOL _fullscreenReported;    // what the UI layer was last told
 	BOOL _miniaturizedKnown;     // _miniaturized is what _NET_WM_STATE said; a change of the property drops it
@@ -102,6 +125,8 @@
 
 // Whether the window is a toplevel window of the UI layer, which handles the window system's events for it.
 -(BOOL) isToplevel;
+// Makes a focus request that waited for the window to appear (a window that is not a toplevel)
+-(void) requestPendingFocus;
 // The visual the window was made with (a toplevel window only; the window's depth is visualInfo->depth).
 -(XVisualInfo*) visualInfo;
 // Whether the display has a 32-bit visual with alpha for translucent toplevel windows.

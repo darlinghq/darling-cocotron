@@ -68,8 +68,7 @@ typedef id (*_NSTextViewAttributeChange)(id old, NSFont *font, void *context);
 - (void) _makeBaseWritingDirection: (NSWritingDirection) direction;
 - (void) _makeTextWritingDirection: (NSWritingDirection) direction;
 - (void) _updateTypingAttributes;
-- (NSUInteger) glyphIndexForPoint: (NSPoint) point
-        fractionOfDistanceThroughGlyph: (CGFloat *) fraction;
+- (NSUInteger) _insertionIndexForPoint: (NSPoint) point;
 - (void) _pasteRestrictedToTypes: (NSArray *) types;
 - (void) _applyTypedTextSubstitutionsForRange: (NSRange) typed;
 - (void) _replaceCharactersInRange: (NSRange) range
@@ -284,11 +283,17 @@ static id _NSTextViewToggleOutline(id old, NSFont *font, void *context) {
     NSColor *color = [sender color];
     if (color == nil)
         return;
-    [self _changeCharacterAttribute: NSForegroundColorAttributeName with: _NSTextViewChangeToValue context: color];
-    if (![self isRichText] && [self isEditable]) {
-        [self _registerAttributesUndoForRange: NSMakeRange(0, [[self textStorage] length])];
-        [self setTextColor: color];
+    if ([self isRichText]) {
+        [self _changeCharacterAttribute: NSForegroundColorAttributeName with: _NSTextViewChangeToValue context: color];
+        return;
     }
+
+    NSRange all = NSMakeRange(0, [[self textStorage] length]);
+    if (![self _commandShouldChangeTextInRange: all replacementString: nil])
+        return;
+    [self _registerAttributesUndoForRange: all];
+    [self setTextColor: color];
+    [self didChangeText];
 }
 
 // Lets a font manager rewrite the attributes of each run (the Font panel's
@@ -1276,19 +1281,13 @@ static BOOL _NSTextViewSpaceWantedBefore(unichar c) {
 // below it (and to the right of the last line).
 // Test: appkit-textview-editing-api.m
 - (NSUInteger) characterIndexForInsertionAtPoint: (NSPoint) point {
-    NSTextStorage *storage = [self textStorage];
-    NSUInteger length = [storage length];
+    NSUInteger length = [[self textStorage] length];
     if (length == 0)
         return 0;
 
-    CGFloat fraction = 0;
-    NSUInteger glyph = [self glyphIndexForPoint: point fractionOfDistanceThroughGlyph: &fraction];
-    if (glyph == NSNotFound)
+    NSUInteger index = [self _insertionIndexForPoint: point];
+    if (index == NSNotFound)
         return point.y < 0 ? 0 : length;
-
-    NSUInteger index = [[self _backingLayoutManager] characterIndexForGlyphAtIndex: glyph];
-    if (fraction >= 0.5)
-        index++;
     return MIN(index, length);
 }
 
@@ -1318,10 +1317,12 @@ static BOOL _NSTextViewSpaceWantedBefore(unichar c) {
                             (unsigned long) [storage length]];
 
     NSRange paragraphs = [[storage string] paragraphRangeForRange: range];
-    if (paragraphs.length > 0 && ![self _commandShouldChangeTextInRange: paragraphs replacementString: nil])
+    // The delegate is neither asked nor told about a change by the program. Evidence and test: see -_beginEditing.
+    BOOL byUser = paragraphs.length > 0 && NS_EXTRA(NSTextView, self)->_programmaticChange == 0;
+    if (byUser && ![self _commandShouldChangeTextInRange: paragraphs replacementString: nil])
         return;
     [self _setAlignment: alignment range: paragraphs];
-    if (paragraphs.length > 0)
+    if (byUser)
         [self didChangeText];
 }
 

@@ -411,6 +411,38 @@ void _CGSSetProcessActivationPolicy(int policy)
 	notify_set_state(token, (start != 0 ? start : 1) * 4 + (uint64_t) (policy + 1));
 }
 
+// Whether the program may ask for the keyboard focus by its kind: what it declared with a policy, else the
+// LSUIElement and LSBackgroundOnly keys of its Info.plist. A program that declares neither may.
+bool _CGSProgramTakesFocus(void)
+{
+	if (g_ownActivationPolicy >= 0)
+		return g_ownActivationPolicy == 0;
+
+	NSBundle* bundle = [NSBundle mainBundle];
+
+	return ![[bundle objectForInfoDictionaryKey: @"LSUIElement"] boolValue]
+		&& ![[bundle objectForInfoDictionaryKey: @"LSBackgroundOnly"] boolValue];
+}
+
+CGError _CGSRequestWindowKeyboardFocus(uint32_t connection, uint32_t wid)
+{
+	// The first request is the program coming up, which may take the focus as an application that is launching
+	// does; later ones only while it is the front process.
+	static BOOL asked;
+	CGSWindow* window = [_CGSConnectionForID(connection) windowForId: wid];
+
+	if (window == nil)
+		return kCGErrorIllegalArgument;
+	if (!_CGSProgramTakesFocus())
+		return kCGErrorSuccess;
+
+	pid_t front = 0;
+	BOOL active = !asked || (_CGSGetFrontProcess(&front) == kCGErrorSuccess && front == getpid());
+
+	asked = YES;
+	return [window requestPlainKeyboardFocus: active];
+}
+
 CGError _CGSGetProcessActivationPolicy(pid_t pid, int* policy)
 {
 	if (pid <= 0 || policy == NULL)
@@ -953,6 +985,11 @@ BOOL _CGSNativeConnectionAnotherClientIsActivated(void)
 	return [nativeConnection() anotherClientIsActivated];
 }
 
+BOOL _CGSNativeConnectionNonactivatingWindowHasFocus(void)
+{
+	return [nativeConnection() nonactivatingWindowHasFocus];
+}
+
 uint64_t _CGSNativeConnectionModifierFlags(void)
 {
 	return [nativeConnection() modifierFlags];
@@ -1074,6 +1111,52 @@ BOOL _CGSMenuBarWindowShownByOthers(const void* owner)
 
 		return count > 1 || (count == 1 && ![g_menuBarWindowOwners containsObject: [NSValue valueWithPointer: owner]]);
 	}
+}
+
+// The two processes whose menu bar window reserved space on the screen last: a libnotify name holds their pids, and each has
+// marked itself for as long as it does.
+#define kCGSProcessMenuBarWindowPrefix "org.darlinghq.process-menubar-window."
+static int g_menuBarWindowToken = -1;
+
+static void registerMenuBarWindowToken(void)
+{
+	if (notify_register_check("org.darlinghq.menubar-window", &g_menuBarWindowToken) != NOTIFY_STATUS_OK)
+		g_menuBarWindowToken = -1;
+}
+
+static uint64_t menuBarWindowProcesses(void)
+{
+	static pthread_once_t once = PTHREAD_ONCE_INIT;
+	uint64_t pids = 0;
+
+	pthread_once(&once, registerMenuBarWindowToken);
+	notify_get_state(g_menuBarWindowToken, &pids);
+	return pids;
+}
+
+void _CGSMenuBarWindowReservesSpace(BOOL reserves)
+{
+	@synchronized([CGSConnection class])
+	{
+		static int windows, token = -1;
+		static pid_t token_pid;
+
+		windows += reserves ? 1 : -1;
+		if (windows != (reserves ? 1 : 0))
+			return;
+		setProcessFlag(kCGSProcessMenuBarWindowPrefix, &token, &token_pid, getpid(), reserves);
+		uint64_t pids = menuBarWindowProcesses();
+		if (reserves && (pid_t) pids != getpid())
+			notify_set_state(g_menuBarWindowToken, pids << 32 | (uint32_t) getpid());
+	}
+}
+
+unsigned _CGSMenuBarWindowCount(void)
+{
+	uint64_t pids = menuBarWindowProcesses();
+
+	return ((pid_t) pids != 0 && processFlag(kCGSProcessMenuBarWindowPrefix, (pid_t) pids)) +
+		(pids >> 32 != 0 && processFlag(kCGSProcessMenuBarWindowPrefix, (pid_t) (pids >> 32)));
 }
 
 static NSMutableSet* g_menuStripOwners;
@@ -1394,6 +1477,12 @@ void* _CGSNativeWindowForSurfaceID(CGSConnectionID connId, CGSWindowID winId, CG
 CGError _CGSCreateDisplayOverlayWindow(CGSConnectionID connId, CGRect bounds,
                                        CGSWindowID* winId, void** drawable)
 {
+	return _CGSCreateDisplayOverlayWindowWithStyle(connId, bounds, 0, winId, drawable);
+}
+
+CGError _CGSCreateDisplayOverlayWindowWithStyle(CGSConnectionID connId, CGRect bounds,
+                                                uint32_t styleFlags, CGSWindowID* winId, void** drawable)
+{
 	if (winId == NULL || drawable == NULL)
 		return kCGErrorIllegalArgument;
 
@@ -1414,6 +1503,9 @@ CGError _CGSCreateDisplayOverlayWindow(CGSConnectionID connId, CGRect bounds,
 	CGSWindowID wid = window.windowId;
 	void* native = NULL;
 	err = [window becomeDisplayOverlay: &native];
+	// The style is set before the window is shown: it says whether showing it moves the keyboard focus
+	if (err == kCGSErrorSuccess && styleFlags != 0)
+		err = [window setStyle: styleFlags];
 	if (err == kCGSErrorSuccess)
 		err = [window orderWindow: kCGSOrderAbove relativeTo: nil];
 	if (err != kCGSErrorSuccess)

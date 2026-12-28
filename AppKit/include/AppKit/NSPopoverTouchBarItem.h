@@ -19,8 +19,35 @@
 
 #import <AppKit/NSTouchBarItem.h>
 #import <AppKit/AppKitIvarLayout.h>
+#import <Foundation/Foundation.h>
 
+@class NSGestureRecognizer, NSImage, NSTouchBar, NSView;
+
+// A touch bar item that opens another bar (macOS 10.12.2). The state is kept; nothing is shown, since there is no
+// touch bar.
 @interface NSPopoverTouchBarItem : NSTouchBarItem {
-    NS_LEGACY_IVAR_PAD(_NSPopoverTouchBarItemReserved, 44)
+    NSTouchBar *_popoverTouchBar;
+    NSTouchBar *_pressAndHoldTouchBar;
+    NSView *_collapsedRepresentation;
+    NSImage *_collapsedRepresentationImage;
+    NSString *_collapsedRepresentationLabel;
+    NSString *_customizationLabel;
+    BOOL _usesDefaultRepresentation;
+    BOOL _showsCloseButton;
+    NS_LEGACY_IVAR_PAD(_NSPopoverTouchBarItemReserved, 16)
 }
+
+@property(retain) NSTouchBar *popoverTouchBar;
+@property(retain) NSTouchBar *pressAndHoldTouchBar;
+@property(retain) __kindof NSView *collapsedRepresentation;
+@property(nonatomic, retain) NSImage *collapsedRepresentationImage;
+@property(nonatomic, retain) NSString *collapsedRepresentationLabel;
+@property(copy) NSString *customizationLabel;
+@property BOOL showsCloseButton;
+@property(readonly) NSView *view;
+
+- (void) showPopover: (id) sender;
+- (void) dismissPopover: (id) sender;
+- (NSGestureRecognizer *) makeStandardActivatePopoverGestureRecognizer;
+
 @end

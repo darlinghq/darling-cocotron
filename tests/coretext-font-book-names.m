@@ -1,5 +1,5 @@
 // CFLAGS: -framework CoreText -framework CoreGraphics -framework Foundation
-// CTFontCopyLocalizedNameByIDWithLanguages, CTFontCopySampleLettersWithLanguages and
+// CTFontCopyName, and CTFontCopyLocalizedNameByIDWithLanguages, CTFontCopySampleLettersWithLanguages and
 // CTFontDescriptorCopyDownloadableFontAttributesForRequests (exported by CoreText, not declared in the SDK headers). The
 // names come from a font made here: an installed one with another name table. The answers for names are those of
 // macOS 26.7.3; the sample texts are our own.
@@ -126,7 +126,9 @@ static void testNames(void)
     expectName(font, 1, list(@"zh-Hans", nil), @"測試", @"zh");
     expectName(font, 1, list(@"fr", nil), @"Nom", @"fr");
     expectName(font, 1, list(@"ru", nil), @"Test Family", @"en-US");
-    expectName(font, 1, [NSArray array], @"Old Name", @"en");
+    CFStringRef language = NULL;
+    NSString *own = [(NSString *) CTFontCopyLocalizedNameByIDWithLanguages(font, 1, (CFArrayRef) [NSLocale preferredLanguages], &language) autorelease];
+    expectName(font, 1, [NSArray array], own, (NSString *) language);
     // macOS does not set the language here, Darling gives en-US
     NSString *full = [(NSString *) CTFontCopyLocalizedNameByIDWithLanguages(font, 4, (CFArrayRef) list(@"ja", nil), NULL) autorelease];
     expect(@"the only full name", full, @"Test Family Full");
@@ -145,6 +147,62 @@ static void testNames(void)
     }
     expectName(font, 1, list(@"ru", nil), @"テスト", nil);
     CFRelease(font);
+}
+
+static void expectKey(CTFontRef font, NSString *what, CFStringRef key, NSString *name)
+{
+    expect([NSString stringWithFormat: @"%@, %@", what, (NSString *) key], [(NSString *) CTFontCopyName(font, key) autorelease], name);
+}
+
+static void expectLocalized(CTFontRef font, CFStringRef key, int nameID)
+{
+    CFStringRef actual = NULL, language = NULL;
+    NSArray *languages = [NSLocale preferredLanguages];
+    NSString *name = [(NSString *) CTFontCopyLocalizedNameByIDWithLanguages(font, nameID, (CFArrayRef) languages, &language) autorelease];
+    NSString *what = [NSString stringWithFormat: @"localized %@", (NSString *) key];
+    expect(what, [(NSString *) CTFontCopyLocalizedName(font, key, &actual) autorelease], name);
+    expect([what stringByAppendingString: @", language"], (NSString *) actual, (NSString *) language);
+}
+
+// CTFontCopyName does not depend on the language of the user, CTFontCopyLocalizedName does.
+static void testKeys(void)
+{
+    const struct { CFStringRef key; int nameID; } keys[] = {
+        { kCTFontCopyrightNameKey, 0 }, { kCTFontUniqueNameKey, 3 }, { kCTFontVersionNameKey, 5 }, { kCTFontTrademarkNameKey, 7 },
+        { kCTFontManufacturerNameKey, 8 }, { kCTFontDesignerNameKey, 9 }, { kCTFontDescriptionNameKey, 10 },
+        { kCTFontVendorURLNameKey, 11 }, { kCTFontDesignerURLNameKey, 12 }, { kCTFontLicenseNameKey, 13 },
+        { kCTFontLicenseURLNameKey, 14 }, { kCTFontSampleTextNameKey, 19 }, { kCTFontPostScriptCIDNameKey, 20 },
+    };
+    const int count = sizeof(keys) / sizeof(*keys);
+    struct Name all[3 * count + 2], french[count + 2];
+    for (int i = 0; i < count; i++) {
+        int nameID = keys[i].nameID;
+        all[i] = (struct Name) { 1, 0, 0, nameID, [NSString stringWithFormat: @"Mac %d", nameID] };
+        all[count + i] = (struct Name) { 3, 1, 0x409, nameID, [NSString stringWithFormat: @"Windows %d", nameID] };
+        all[2 * count + i] = french[i] = (struct Name) { 3, 1, 0x40c, nameID, [NSString stringWithFormat: @"French %d", nameID] };
+    }
+    all[3 * count] = french[count] = (struct Name) { 3, 1, 0x40c, 1, @"Made" };
+    all[3 * count + 1] = french[count + 1] = (struct Name) { 3, 1, 0x40c, 6, @"MadeFont" };
+    const struct Name few[] = { { 3, 1, 0x409, 1, @"Bare" }, { 3, 1, 0x409, 6, @"BareFont" }, { 3, 1, 0x409, 9, @"" } };
+    CTFontRef full = createFont(all, 3 * count + 2), foreign = createFont(french, count + 2), bare = createFont(few, 3);
+    if (full == NULL || foreign == NULL || bare == NULL) {
+        printf("FAIL: a font with names for all keys was not made\n");
+        failures++;
+        return;
+    }
+    for (int i = 0; i < count; i++) {
+        int nameID = keys[i].nameID;
+        expectKey(full, @"English and French", keys[i].key, [NSString stringWithFormat: nameID <= 7 ? @"Mac %d" : @"Windows %d", nameID]);
+        expectKey(foreign, @"French only", keys[i].key, [NSString stringWithFormat: @"French %d", nameID]);
+        expectKey(bare, @"no such name", keys[i].key, nil);
+        expectLocalized(full, keys[i].key, nameID);
+        expectLocalized(foreign, keys[i].key, nameID);
+        expectLocalized(bare, keys[i].key, nameID);
+    }
+    expectKey(full, @"no key", CFSTR("Unknown"), nil);
+    CFRelease(full);
+    CFRelease(foreign);
+    CFRelease(bare);
 }
 
 static void testLetters(void)
@@ -169,6 +227,7 @@ int main(void)
 {
     @autoreleasepool {
         testNames();
+        testKeys();
         testLetters();
         NSDictionary *request = [NSDictionary dictionaryWithObject: @"Helvetica" forKey: (NSString *) kCTFontNameAttribute];
         expect(@"nothing to download for an installed font",

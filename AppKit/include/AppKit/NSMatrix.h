@@ -54,6 +54,11 @@ typedef NS_ENUM(NSUInteger, NSMatrixMode) {
         id _target;
         SEL _action;
         NSColor *_cellBackgroundColor;
+        NSCell *_editedCell;
+        NSString *_storedText; // of the field editor, when it and the cell last agreed
+        NSString *_storedCellText; // of the edited cell, at the same time
+        BOOL _storesEditedText;
+        BOOL _editedTextChanged;
 
         NSInteger _selectedIndex;
         NSInteger _keyCellIndex;
@@ -160,11 +165,18 @@ typedef NS_ENUM(NSUInteger, NSMatrixMode) {
 - (void) selectCell: (NSCell *) cell;
 - (BOOL) selectCellWithTag: (NSInteger) tag;
 - (void) selectAll: (nullable id) sender;
+- (void) selectText: (nullable id) sender;
+- (nullable __kindof NSCell *) selectTextAtRow: (NSInteger) row column: (NSInteger) column;
+- (BOOL) textShouldBeginEditing: (NSText *) text;
+- (BOOL) textShouldEndEditing: (NSText *) text;
 - (void) setSelectionFrom: (NSInteger) from
                        to: (NSInteger) to
                    anchor: (NSInteger) anchor
                 highlight: (BOOL) highlight;
 - (void) deselectAllCells;
+
+- (void) sortUsingFunction: (NSInteger (*)(id, id, void *)) compare context: (nullable void *) context;
+- (void) sortUsingSelector: (SEL) comparator;
 - (void) deselectSelectedCell;
 
 - (void) sizeToCells;

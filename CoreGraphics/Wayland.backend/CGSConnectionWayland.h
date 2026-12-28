@@ -97,6 +97,7 @@ typedef enum {
     CGSWaylandObjectFractionalScale, // the fractional-scale object of a UI layer window's surface
     CGSWaylandObjectFrameCallback,   // the frame callback of a UI layer window's presented frame
     CGSWaylandObjectPresentBuffer,   // one of the two buffers a UI layer window presents with
+    CGSWaylandObjectFreeArea,        // the layer surfaces and the pop-ups of a CGSWaylandFreeArea
 } CGSWaylandObjectKind;
 
 // Displays: the connection describes them from wl_output, xdg-output (the compositor's logical
@@ -261,6 +262,8 @@ typedef enum {
 // the keyboard focus, and for a short time after the focus went (as when the virtual keyboard that made the key is
 // removed a few milliseconds after it), 0 otherwise.
 - (uint32_t) clipboardSerial;
+// The serial of the last key or button press, 0 before any.
+- (uint32_t) pressSerial;
 // The serial of the button press that a drag started now is tied to, 0 when no button is down; a drag that is
 // started takes it (see CGSWaylandDrag).
 - (uint32_t) dragSerial;
@@ -297,6 +300,8 @@ typedef enum {
 // The point of one of this connection's windows' surfaces at a global location (the inverse of
 // -globalLocation:ofSurface:point:); NO when the surface is not one of its windows.
 - (BOOL) surfacePoint: (CGPoint *) point forGlobalLocation: (CGPoint) location ofSurface: (struct wl_proxy *) surface;
+// The pointer came into the surface.
+- (void) pointerEnteredSurface: (struct wl_proxy *) surface;
 // Posts what the pointer decoder holds back until the compositor ends it (a scroll frame).
 - (void) flushPendingPointerEvents;
 // Posts the modifier key change the keyboard decoder holds back until the compositor confirms it.
@@ -327,6 +332,8 @@ typedef enum {
 // The serial of the left pointer button press that is held down on a surface of this connection, 0 when the button is not
 // down or the pointer is not in that surface.
 - (uint32_t) heldLeftPressSerialForSurface: (struct wl_proxy *) surface;
+// The compositor was asked to move or resize a window: it takes the pointer and keeps the release.
+- (void) pointerGrabGivenToCompositor;
 // The window of a surface of this connection, nil for none.
 - (CGSWindowWayland *) toplevelForSurface: (struct wl_proxy *) surface;
 // Whether the surface is that of a display overlay (a window made with -becomeDisplayOverlay:), and the
@@ -337,6 +344,7 @@ typedef enum {
 // The wl_output of the display whose bounds contain the center of the rectangle (global coordinates, as
 // CGDisplayBounds() reports them), NULL when no display does.
 - (struct wl_proxy *) outputProxyForDisplayRect: (CGRect) rect;
+- (struct wl_proxy *) outputProxyForPlacingRect: (CGRect) rect displayBounds: (CGRect *) bounds;
 // A point of the displays' global space (as CGDisplayBounds() reports it) in the compositor's logical layout.
 - (CGPoint) compositorPointForDisplayPoint: (CGPoint) point;
 // The surface under a point of a surface the compositor gave the pointer: the surface itself, unless a window attached

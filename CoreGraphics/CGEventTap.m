@@ -38,9 +38,14 @@
 //
 // An event posted with CGEventPost() at the HID or session location goes, after the taps, to the window
 // system where it takes input from programs (-[CGSConnection postEventToWindowSystem:], X11 with XTEST);
-// the window system then delivers it, to this process too. Everything else is delivered in this process
-// only: there is no event router between processes, so an event posted to another process is dropped, and
-// the taps of other processes never see an event.
+// the window system then delivers it, to this process too. An event posted to another process
+// (CGEventPostToPid()) is sent to it and goes through the taps of that process there (CGEventPort.m).
+//
+// The taps of other processes that only listen are in the chain too, as entries with an owner. There is no event router
+// between processes: the process that received an event from the window system sends it to the process that has the
+// tap, and does not wait. So such a tap sees the input of all Darling programs that share a launchd, and nothing of what is
+// typed into other clients of the window system. A key goes to no other process while secure event input is on or not
+// known to be off. A tap that can change events sees those of its own process only.
 
 #include "CGEventObjC.h"
 #include <CoreGraphics/CGEventSource.h>
@@ -110,6 +115,9 @@ static uint64_t nowNs(void)
 	// The tap was invalidated or is being destroyed.
 	BOOL _removed;
 	mach_port_t _machPort;
+	uint64_t _created;
+	// The process that has the tap, if it is another one. _machPort is its port then, and _tapId its number there.
+	pid_t _owner;
 	uint32_t _callCount;
 	double _totalLatency, _minLatency, _maxLatency;
 }
@@ -238,6 +246,7 @@ static void tapInvalidated(CFMachPortRef mp, void* info);
 	_userInfo = userInfo;
 	_enabled = YES;
 	_minLatency = -1;
+	_created = nowNs();
 
 	kern_return_t ret = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &_machPort);
 	if (KERN_SUCCESS == ret)
@@ -283,7 +292,9 @@ static void removeFromRegistryLocked(CGEventTap* tap)
 	removeFromRegistryLocked(self);
 	pthread_mutex_unlock(&g_lock);
 
-	if (_machPort != MACH_PORT_NULL)
+	if (_owner != 0)
+		mach_port_deallocate(mach_task_self(), _machPort);
+	else if (_machPort != MACH_PORT_NULL)
 		mach_port_destroy(mach_task_self(), _machPort);
 	[super dealloc];
 }
@@ -308,12 +319,10 @@ static void removeFromRegistryLocked(CGEventTap* tap)
 
 @end
 
-static void registerTap(CGEventTap* tap)
+static void insertTapLocked(CGEventTap* tap)
 {
 	int group = [tap group];
 	size_t pos;
-
-	pthread_mutex_lock(&g_lock);
 
 	if (g_tapCount == g_tapCapacity)
 	{
@@ -336,8 +345,13 @@ static void registerTap(CGEventTap* tap)
 	memmove(&g_taps[pos + 1], &g_taps[pos], (g_tapCount - pos) * sizeof(CGEventTap*));
 	g_taps[pos] = tap;
 	g_tapCount++;
-	tap->_tapId = g_nextTapId++;
+}
 
+static void registerTap(CGEventTap* tap)
+{
+	pthread_mutex_lock(&g_lock);
+	insertTapLocked(tap);
+	tap->_tapId = g_nextTapId++;
 	pthread_mutex_unlock(&g_lock);
 }
 
@@ -382,6 +396,7 @@ static void tapInvalidated(CFMachPortRef mp, void* info)
 	unlockAndRelease();
 
 	notify_post(kCGNotifyEventTapRemoved);
+	_CGEventPortTapsChanged();
 }
 
 static CGEventTap* tapForPort(CFMachPortRef mp)
@@ -431,12 +446,93 @@ static BOOL sendToTap(CGEventTap* tap, CGEventPass* pass, BOOL listenOnly, uint3
 
 static void armWatchdogLocked(void);
 
+// What a process has posted and its taps have seen comes from the window system once more, in the process that has the
+// focus, and that one asks the taps of the others again. They must not see it twice. The window system does not carry
+// who posted it, so it is known by its kind and key or button, for a second.
+static struct {
+	CGEventType type;
+	int64_t detail;
+	uint64_t until;
+} g_seen[32];
+
+// A string is typed with whatever key the window system can give it.
+#define kAnyDetail -1
+
+static int64_t detailOfEvent(CGEventRef event, CGEventType* type)
+{
+	*type = CGEventGetType(event);
+	switch (*type)
+	{
+		case kCGEventKeyDown: case kCGEventKeyUp: case kCGEventFlagsChanged:
+			return CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode);
+		case kCGEventLeftMouseDragged: case kCGEventRightMouseDragged: case kCGEventOtherMouseDragged:
+			*type = kCGEventMouseMoved;
+			return 0;
+		case kCGEventMouseMoved: case kCGEventScrollWheel:
+			return 0;
+		default:
+			return CGEventGetIntegerValueField(event, kCGMouseEventButtonNumber);
+	}
+}
+
+static void noteSeenLocked(CGEventRef event)
+{
+	size_t slot = 0;
+	for (size_t i = 0; i < sizeof(g_seen) / sizeof(g_seen[0]); i++)
+		if (g_seen[i].until < g_seen[slot].until)
+			slot = i;
+	g_seen[slot].detail = detailOfEvent(event, &g_seen[slot].type);
+	if (_CGSEventHasSetString(event))
+		g_seen[slot].detail = kAnyDetail;
+	g_seen[slot].until = nowNs() + NSEC_PER_SEC;
+}
+
+static BOOL takeSeenLocked(CGEventRef event)
+{
+	CGEventType type;
+	int64_t detail = detailOfEvent(event, &type);
+	uint64_t now = nowNs();
+	size_t found = SIZE_MAX;
+	for (size_t i = 0; i < sizeof(g_seen) / sizeof(g_seen[0]); i++)
+		if (g_seen[i].until > now && g_seen[i].type == type &&
+			(g_seen[i].detail == detail || g_seen[i].detail == kAnyDetail) && (found == SIZE_MAX || g_seen[i].until < g_seen[found].until))
+			found = i;
+	if (found == SIZE_MAX)
+		return NO;
+	g_seen[found].until = 0;
+	return YES;
+}
+
+void _CGEventTapForgetSeen(CGEventRef event)
+{
+	pthread_mutex_lock(&g_lock);
+	takeSeenLocked(event);
+	pthread_mutex_unlock(&g_lock);
+}
+
+static BOOL hasOwnTapForLocked(CGEventRef event)
+{
+	for (size_t i = 0; i < g_tapCount; i++)
+		if (g_taps[i]->_owner == 0 && g_taps[i]->_enabled && maskHasType(g_taps[i]->_mask, CGEventGetType(event)))
+			return YES;
+	return NO;
+}
+
 static void finishPass(CGEventPass* pass)
 {
 	if (pass->external && ((CGEvent*) pass->event)->_fields[kCGSEventTapsOnly] == 0)
+	{
+		if (hasOwnTapForLocked(pass->event))
+			noteSeenLocked(pass->event);
 		queueOutgoing(pass->event);
+	}
 	else
 		_CGEventStreamEnqueue(pass->event);
+}
+
+static BOOL isKey(CGEventType type)
+{
+	return type == kCGEventKeyDown || type == kCGEventKeyUp || type == kCGEventFlagsChanged;
 }
 
 // Takes the event on from where it is: through the taps that come next, to the stream. Ends when an
@@ -459,6 +555,9 @@ static void advancePassLocked(CGEventPass* pass)
 			// A tap made for another process never sees an event of this one.
 			if (candidate->_pid != 0 && candidate->_pid != getpid())
 				continue;
+			// Asked now and not when the event came: an event that was held may have moved the focus to a secure field.
+			if (candidate->_owner != 0 && isKey(type) && _CGSIsSecureEventInputEnabled())
+				continue;
 			tap = candidate;
 			break;
 		}
@@ -469,6 +568,11 @@ static void advancePassLocked(CGEventPass* pass)
 			return;
 		}
 
+		if (tap->_owner != 0)
+		{
+			_CGEventPortSendToTap(tap->_machPort, tap->_tapId, pass->event, pass->external ? kCGTapEventPosted : 0);
+			continue;
+		}
 		if (tap->_options & kCGEventTapOptionListenOnly)
 		{
 			// The tap listens: it is given a copy to look at, and the event does not wait.
@@ -670,15 +774,18 @@ static void recordLatency(CGEventTap* tap, uint64_t sentAt)
 // How many tap callbacks run on the main thread now (the main thread is the one that refreshes the window system's state of
 // the keys and buttons, which a callback must not: see _CGEventInTapCallback).
 static atomic_int g_mainThreadCallbacks;
+static __thread int t_callbacks;
 
 static void enterCallback(void)
 {
+	t_callbacks++;
 	if (pthread_main_np())
 		atomic_fetch_add(&g_mainThreadCallbacks, 1);
 }
 
 static void leaveCallback(void)
 {
+	t_callbacks--;
 	if (pthread_main_np())
 		atomic_fetch_sub(&g_mainThreadCallbacks, 1);
 }
@@ -689,6 +796,11 @@ static void leaveCallback(void)
 bool _CGEventInTapCallback(void)
 {
 	return pthread_main_np() && atomic_load(&g_mainThreadCallbacks) > 0;
+}
+
+bool _CGEventThreadInTapCallback(void)
+{
+	return t_callbacks > 0;
 }
 
 static void notifyTimeout(CGEventTap* tap)
@@ -813,11 +925,126 @@ static void cgEventTapCallout(CFMachPortRef mp, void* msg, CFIndex size, void* i
 	[tap release];
 }
 
+// MARK: taps of other processes
+
+static int compareCreated(const void* a, const void* b)
+{
+	uint64_t x = (*(CGEventTap* const*) a)->_created, y = (*(CGEventTap* const*) b)->_created;
+	return x < y ? -1 : x > y;
+}
+
+void _CGEventTapSetForeign(pid_t owner, mach_port_t port, const CGEventTapDescription* taps, int count)
+{
+	pthread_mutex_lock(&g_lock);
+	CGEventTap** all = malloc((g_tapCount + count) * sizeof(CGEventTap*) + 1);
+	size_t n = 0;
+
+	for (size_t i = 0; i < g_tapCount; i++)
+	{
+		if (g_taps[i]->_owner != owner)
+			all[n++] = g_taps[i];
+		else
+			deferRelease(g_taps[i]);
+	}
+	for (int i = 0; i < count; i++)
+	{
+		const CGEventTapDescription* d = &taps[i];
+		if (d->location > kCGAnnotatedSessionEventTap || (d->pid != 0 && d->pid != getpid()))
+			continue;
+		CGEventTap* tap = [CGEventTap alloc];
+		tap->_owner = owner;
+		tap->_machPort = port;
+		mach_port_mod_refs(mach_task_self(), port, MACH_PORT_RIGHT_SEND, 1);
+		tap->_tapId = d->tapId;
+		tap->_location = d->location;
+		tap->_placement = d->placement;
+		tap->_options = d->options;
+		tap->_pid = d->pid;
+		tap->_mask = d->mask;
+		tap->_created = d->created;
+		tap->_enabled = YES;
+		all[n++] = tap;
+	}
+	// The order they were made in decides the order within a location, whoever made them.
+	qsort(all, n, sizeof(all[0]), compareCreated);
+	g_tapCount = 0;
+	for (size_t i = 0; i < n; i++)
+		insertTapLocked(all[i]);
+	free(all);
+	unlockAndRelease();
+}
+
+void _CGEventTapOwnerDied(mach_port_t port)
+{
+	pthread_mutex_lock(&g_lock);
+	for (size_t i = 0; i < g_tapCount;)
+	{
+		CGEventTap* tap = g_taps[i];
+		if (tap->_owner == 0 || tap->_machPort != port)
+		{
+			i++;
+			continue;
+		}
+		removeFromRegistryLocked(tap);
+		deferRelease(tap);
+		i = 0;
+	}
+	unlockAndRelease();
+}
+
+int _CGEventTapDescribe(CGEventTapDescription* taps, int room)
+{
+	int count = 0;
+
+	pthread_mutex_lock(&g_lock);
+	for (size_t i = 0; i < g_tapCount && count < room; i++)
+	{
+		const CGEventTap* tap = g_taps[i];
+		// The process itself is the only one that a tap made for it needs to be known to
+		if (tap->_owner != 0 || tap->_pid == getpid() || !(tap->_options & kCGEventTapOptionListenOnly))
+			continue;
+		taps[count++] = (CGEventTapDescription) {
+			.tapId = tap->_tapId, .location = tap->_location, .placement = tap->_placement, .options = tap->_options,
+			.pid = tap->_pid, .mask = tap->_mask, .created = tap->_created,
+		};
+	}
+	pthread_mutex_unlock(&g_lock);
+	return count;
+}
+
+static CGEventTap* ownTapLocked(uint32_t tapId)
+{
+	for (size_t i = 0; i < g_tapCount; i++)
+		if (g_taps[i]->_owner == 0 && g_taps[i]->_tapId == tapId)
+			return g_taps[i];
+	return nil;
+}
+
+void _CGEventTapRequested(uint32_t tapId, CGEventRef event, uint32_t flags)
+{
+	pthread_mutex_lock(&g_lock);
+	CGEventTap* tap = ownTapLocked(tapId);
+
+	if (tap != nil && (tap->_options & kCGEventTapOptionListenOnly) && tap->_enabled &&
+		((flags & kCGTapEventPosted) || !takeSeenLocked(event)))
+	{
+		CGEventPass* pass = [[CGEventPass alloc] init];
+		pass->event = (CGEventRef) CFRetain(event);
+		sendToTap(tap, pass, YES, 0);
+		deferRelease(pass);
+		if (flags & kCGTapEventPosted)
+			noteSeenLocked(event);
+	}
+	unlockAndRelease();
+}
+
 // MARK: public interface
 
 static CGEventTap* createTap(CGEventTapLocation location, pid_t pid, CGEventTapPlacement place, CGEventTapOptions options,
 	CGEventMask mask, CGEventTapCallBack callback, void* userInfo, CFMachPortRef* outPort)
 {
+	if (!CGPreflightListenEventAccess())
+		return nil;
 	if (callback == NULL || location > kCGAnnotatedSessionEventTap || place > kCGTailAppendEventTap
 		|| (options & ~kCGEventTapOptionListenOnly) != 0)
 		return nil;
@@ -841,6 +1068,7 @@ static CGEventTap* createTap(CGEventTapLocation location, pid_t pid, CGEventTapP
 
 	registerTap(tap);
 	notify_post(kCGNotifyEventTapAdded);
+	_CGEventPortTapsChanged();
 	*outPort = mp;
 	return tap;
 }
@@ -865,9 +1093,8 @@ CFMachPortRef CGEventTapCreateForPid(pid_t pid, CGEventTapPlacement place,
 	return mp;
 }
 
-// The process a process serial number names, as far as this layer knows: the one of the calling
-// process (kCurrentProcess, or its Unix process ID as the low word). Process serial numbers of
-// other processes are not resolved here.
+// The process a process serial number names: the calling one (kCurrentProcess), or the one whose Unix
+// process ID is the low word, as the Process Manager makes them. 0 when it names none.
 static pid_t pidOfSerialNumber(const void* psn)
 {
 	const uint32_t* words = (const uint32_t*) psn;
@@ -877,9 +1104,9 @@ static pid_t pidOfSerialNumber(const void* psn)
 		return 0;
 	high = words[0];
 	low = words[1];
-	if (high == 0 && (low == 2 /* kCurrentProcess */ || low == (uint32_t) getpid()))
-		return getpid();
-	return 0;
+	if (high != 0 || low < 2 /* kNoProcess, kSystemProcess */ || low > INT32_MAX)
+		return 0;
+	return low == 2 /* kCurrentProcess */ ? getpid() : (pid_t) low;
 }
 
 CFMachPortRef CGEventTapCreateForPSN(void *processSerialNumber, CGEventTapPlacement place,
@@ -952,14 +1179,18 @@ static void postToPipeline(CGEventRef event, CGEventTapLocation location, pid_t 
 	// process are.
 	if (pid != 0)
 		firstGroup = kCGAnnotatedSessionEventTap;
-	// Nothing is delivered to another process.
-	if (pid != 0 && pid != getpid())
-		return;
 
 	CGEvent* e = copy ? (CGEvent*) CGEventCreateCopy(event) : (CGEvent*) CFRetain(event);
 
 	if (e->_timestamp == 0)
 		e->_timestamp = nowNs();
+
+	if (pid != 0 && pid != getpid())
+	{
+		_CGEventSendToProcess((CGEventRef) e, pid);
+		CFRelease(e);
+		return;
+	}
 
 	_CGEventStateRecordEvent((CGEventRef) e);
 
@@ -1028,7 +1259,7 @@ void CGEventPostToPSN(void *processSerialNumber, CGEventRef event)
 		return;
 	if (pid == 0)
 	{
-		// A process this layer cannot name is not this process: the event goes nowhere.
+		// It names no process: the event goes nowhere.
 		return;
 	}
 
@@ -1108,7 +1339,7 @@ CGError CGGetEventTapList(uint32_t maxNumberOfTaps, CGEventTapInformation *tapLi
 			info->tapPoint = t->_location;
 			info->options = t->_options;
 			info->eventsOfInterest = t->_mask;
-			info->tappingProcess = getpid();
+			info->tappingProcess = t->_owner != 0 ? t->_owner : getpid();
 			info->processBeingTapped = t->_pid;
 			info->enabled = t->_enabled;
 			info->minUsecLatency = t->_callCount ? (float) t->_minLatency : 0;
@@ -1122,10 +1353,12 @@ CGError CGGetEventTapList(uint32_t maxNumberOfTaps, CGEventTapInformation *tapLi
 	return kCGErrorSuccess;
 }
 
-// Posting is possible where the window system takes events from programs, and then there is no right the user
-// would have to give, hence no dialog. AXIsProcessTrusted() answers the same. Listening to other programs'
-// input is not possible (event taps see this process only): the two listen calls answer no, although on X11
-// CGEventSourceKeyState() sees the whole keyboard.
+// Posting is possible where the window system takes events from programs. Darling keeps no right of its own for it:
+// where the user has to allow it (the desktop's portal on Wayland), the desktop asks, for the request function or the
+// first posted event, never for the preflight. That answers no once it was refused. AXIsProcessTrusted() answers
+// the same. A tap that only listens sees the input of all Darling programs of the user, with no right to ask for
+// either; that of other clients of the window system never, although on X11 CGEventSourceKeyState() sees the whole
+// keyboard.
 bool CGPreflightPostEventAccess(void)
 {
 	CGSConnectionID connection = CGSMainConnectionID();
@@ -1135,15 +1368,19 @@ bool CGPreflightPostEventAccess(void)
 
 bool CGRequestPostEventAccess(void)
 {
+	CGSConnectionID connection = CGSMainConnectionID();
+
+	if (connection != 0)
+		[_CGSConnectionForID(connection) requestPostEvents];
 	return CGPreflightPostEventAccess();
 }
 
 bool CGPreflightListenEventAccess(void)
 {
-	return false;
+	return true;
 }
 
 bool CGRequestListenEventAccess(void)
 {
-	return false;
+	return CGPreflightListenEventAccess();
 }

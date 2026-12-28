@@ -17,11 +17,20 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 #import "CGSConnectionX11.h"
+#import "X11FreeArea.h"
 #import "CGSX11ScreenImage.h"
+
+// Pictures of chosen windows need CGDisplayStream's filter and libdispatch, which the ppc slice has neither of.
+#if defined(__ppc__) || defined(__ppc64__)
+#define CGS_CHOSEN_WINDOWS 0
+#else
+#define CGS_CHOSEN_WINDOWS 1
+#endif
 #import "CGSWindowX11.h"
 #import "X11DockSupport.h"
 #import "CGSX11Keyboard.h"
 #import "CGSX11Pointer.h"
+#import "X11InputState.h"
 #import "CGSX11Selection.h"
 #import "CGSX11Drag.h"
 #import <CoreGraphics/CGSKeyboardLayout.h>
@@ -179,6 +188,37 @@ static pid_t ownerOfWindow(Display* display, Window window)
 	return query.owner;
 }
 
+struct NonactivatingQuery {
+	Display* display;
+	Window window;
+	BOOL nonactivating;
+};
+
+static void queryNonactivating(void* context)
+{
+	struct NonactivatingQuery* query = (struct NonactivatingQuery*) context;
+	Atom type = None;
+	int format;
+	unsigned long count, remaining;
+	unsigned char* data = NULL;
+
+	XGetWindowProperty(query->display, query->window, XInternAtom(query->display, "_DARLING_NONACTIVATING", False), 0, 1,
+		False, XA_CARDINAL, &type, &format, &count, &remaining, &data);
+	query->nonactivating = type == XA_CARDINAL;
+	if (data != NULL)
+		XFree(data);
+}
+
+// Whether a window of any client is one that has the keyboard without activating its application (-[CGSWindowX11
+// setToplevelHints:] marks them). NO when the window is gone.
+static BOOL windowIsNonactivating(Display* display, Window window)
+{
+	struct NonactivatingQuery query = { display, window, NO };
+	if (window != None && window != PointerRoot)
+		withBadWindowIgnored(display, NO, queryNonactivating, &query);
+	return query.nonactivating;
+}
+
 struct OcclusionWatchChange {
 	Display* display;
 	Window previouslyWatched;
@@ -252,7 +292,10 @@ static void beforeWaitingCallback(CFRunLoopObserverRef observer, CFRunLoopActivi
 		return nil;
 	}
 	self = [super initWithConnectionID: connId];
+	// Before anything can ask.
+	CGSInputStateInit(&_inputState);
 	pthread_mutex_init(&_watchLock, NULL);
+	_screenReaderLock = [NSObject new];
 
 	if (NSDebugEnabled)
 		XSynchronize(_display, True);
@@ -392,12 +435,28 @@ static void beforeWaitingCallback(CFRunLoopObserverRef observer, CFRunLoopActivi
 	XFlush(_display);
 }
 
+#if CGS_CHOSEN_WINDOWS
+static void doNothing(void* context)
+{
+}
+#endif
+
 -(void) dealloc
 {
 	[self _closeWatch];
 	pthread_mutex_destroy(&_watchLock);
+#if CGS_CHOSEN_WINDOWS
+	if (_screenReaderTimer != NULL)
+	{
+		dispatch_source_cancel(_screenReaderTimer);
+		dispatch_sync_f(_screenReaderQueue, NULL, doNothing); // it may be running
+		dispatch_release(_screenReaderTimer);
+		dispatch_release(_screenReaderQueue);
+	}
+#endif
 	CGSX11ScreenReaderDestroy(_screenReader);
 	[_injector release];
+	[_screenReaderLock release];
 	pthread_mutex_lock(&g_processConnectionLock);
 	if (g_processConnection == self)
 		g_processConnection = nil;
@@ -444,6 +503,7 @@ static void beforeWaitingCallback(CFRunLoopObserverRef observer, CFRunLoopActivi
 	[_dragSupport release];
 
 	[_frontStale release];
+	CGSInputStateDestroy(&_inputState);
 	[super dealloc];
 }
 
@@ -789,6 +849,8 @@ static void queryWindowList(void* context)
 {
 	Window root = DefaultRootWindow(_display), rootReturn, parentReturn, *children = NULL;
 	unsigned int count = 0;
+	Atom sharingAtom = XInternAtom(_display, X11_WINDOW_SHARING_ATOM, True);
+	BOOL mayRecord = CGPreflightScreenCaptureAccess();
 
 	if (!XQueryTree(_display, root, &rootReturn, &parentReturn, &children, &count))
 		return;
@@ -831,8 +893,10 @@ static void queryWindowList(void* context)
 		[description setObject: [NSNumber numberWithDouble: windowOpacity(_display, client)] forKey: (NSString*) kCGWindowAlpha];
 		[description setObject: [NSNumber numberWithBool: attributes.map_state == IsViewable] forKey: (NSString*) kCGWindowIsOnscreen];
 		[description setObject: [NSNumber numberWithInt: kCGBackingStoreBuffered] forKey: (NSString*) kCGWindowStoreType];
-		// Capturing windows is not supported, so no window can be read.
-		[description setObject: [NSNumber numberWithInt: kCGWindowSharingNone] forKey: (NSString*) kCGWindowSharingState];
+		// Since macOS 10.15 only an application that may record the screen is given the state of other processes' windows
+		// (WWDC 2019, session 701). To the others no window is one they can read.
+		[description setObject: [NSNumber numberWithInt: own || mayRecord ? X11WindowOwnerSharing(_display, client, sharingAtom)
+				: kCGWindowSharingNone] forKey: (NSString*) kCGWindowSharingState];
 		[description setObject: [NSNumber numberWithLongLong: (long long) attributes.width * attributes.height * 4]
 			forKey: (NSString*) kCGWindowMemoryUsage];
 		if (boundsDictionary != NULL)
@@ -1364,6 +1428,11 @@ static void postWatchNotifications(void* context)
 	return _display;
 }
 
+static uint64_t inputStateClock(void)
+{
+	return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+}
+
 -(CGPoint) mouseLocation
 {
 	// While the cursor is frozen (the mouse is not associated with it) that is where the cursor is.
@@ -1371,9 +1440,8 @@ static void postWatchNotifications(void* context)
 	if ([_pointer relativeMouseRequested: NULL frozenRoot: &frozen])
 		return [self _cgPointFromRoot: frozen];
 
-	int root_x = 0, root_y = 0;
-	unsigned int mask;
-	[_pointer getRootX: &root_x y: &root_y state: &mask];
+	double root_x = 0, root_y = 0;
+	X11InputStatePosition(_display, &_inputState, inputStateClock, &root_x, &root_y);
 
 	CGPoint point = [self _cgPointFromRoot: CGPointMake(root_x, root_y)];
 	return CGPointMake(point.x, point.y);
@@ -1384,118 +1452,58 @@ static void postWatchNotifications(void* context)
 	return [_keyboard modifierFlags];
 }
 
+static uint64_t modifierFlagsForState(void* keyboard, unsigned int modifiers)
+{
+	return [(CGSX11Keyboard*) keyboard flagsForState: modifiers];
+}
+
 // The server's modifier state (the keyboard of the session, whichever client has the focus); the decoder's device
 // bits are kept while it agrees with the server about which modifiers are down.
 -(uint64_t) hardwareModifierFlags
 {
 	uint64_t decoded = [_keyboard modifierFlags];
-	XkbStateRec state;
-	if (XkbGetState(_display, XkbUseCoreKbd, &state) != Success)
+	uint64_t flags;
+	if (!X11InputStateModifiers(_display, &_inputState, inputStateClock, modifierFlagsForState, _keyboard, &flags))
 		return decoded;
-	uint64_t flags = [_keyboard flagsForState: state.mods];
 	const uint64_t modifiers = kCGEventFlagMaskShift | kCGEventFlagMaskControl | kCGEventFlagMaskAlphaShift |
 		kCGEventFlagMaskCommand | kCGEventFlagMaskAlternate | kCGEventFlagMaskSecondaryFn;
 	return (decoded & modifiers) == flags ? decoded : flags;
 }
 
 // The keys and the pointer buttons are read in a loop by applications that poll them (a Carbon GetKeys() asks for 128
-// keys one after the other, and a game asks for the pointer button in every frame), where every question would
-// be a round trip to the X server. The server is asked at most once in this many nanoseconds, and the answers in
-// between are given from that snapshot, which is as old as a hardware state query on the system can be anyway.
-static const uint64_t kInputStateMaxAgeNanoseconds = 1000000;
-
-static uint64_t inputStateClock(void)
-{
-	return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-}
-
-static pthread_mutex_t g_inputStateLock = PTHREAD_MUTEX_INITIALIZER;
-static char g_keymap[32];
-// The keys of g_keymap by Carbon key code (the map of addKeysDownToBitmap:), made when the keymap is.
-static uint8_t g_carbonKeymap[32];
-static uint64_t g_keymapTime;
-static unsigned int g_pointerMask;
-static uint64_t g_pointerTime;
-static BOOL g_pointerValid;
-
+// keys one after the other, and a game asks for the pointer button in every frame), where every question would be a
+// round trip to the X server: they are answered from the input state (CGSInputState.h).
 -(BOOL) isKeyDown:(CGKeyCode)keyCode
 {
-	if (keyCode >= sizeof(carbonToX11) / sizeof(carbonToX11[0]))
+	if (keyCode >= 256)
 		return NO;
-	// Unmapped virtual key codes have no X key code (X key codes start at 8).
-	const int x11KeyCode = carbonToX11[keyCode];
-	if (x11KeyCode == 0)
-		return NO;
-
-	pthread_mutex_lock(&g_inputStateLock);
-	[self refreshKeymapLocked: inputStateClock()];
-	BOOL down = (g_keymap[x11KeyCode / 8] & (1 << (x11KeyCode % 8))) != 0;
-	pthread_mutex_unlock(&g_inputStateLock);
-	return down;
+	uint8_t keys[32];
+	X11InputStateKeys(_display, &_inputState, inputStateClock, carbonToX11,
+		sizeof(carbonToX11) / sizeof(carbonToX11[0]), keys);
+	return (keys[keyCode >> 3] & (1 << (keyCode & 7))) != 0;
 }
 
-// Takes the keymap from the server when the one in hand is too old (g_inputStateLock held).
--(void) refreshKeymapLocked:(uint64_t)now
+-(void) _forgetInputState
 {
-	if (g_keymapTime != 0 && now - g_keymapTime < kInputStateMaxAgeNanoseconds)
-		return;
-	XQueryKeymap(_display, g_keymap);
-	memset(g_carbonKeymap, 0, sizeof(g_carbonKeymap));
-	for (unsigned int code = 0; code < sizeof(carbonToX11) / sizeof(carbonToX11[0]); code++)
-	{
-		const int x11KeyCode = carbonToX11[code];
-
-		if (x11KeyCode != 0 && (g_keymap[x11KeyCode / 8] & (1 << (x11KeyCode % 8))) != 0 && code < 256)
-			g_carbonKeymap[code >> 3] |= (uint8_t) (1 << (code & 7));
-	}
-	g_keymapTime = inputStateClock();
+	CGSInputStateForget(&_inputState, CGSInputAll);
 }
 
 -(void) addKeysDownToBitmap:(uint8_t*)bitmap
 {
-	pthread_mutex_lock(&g_inputStateLock);
-	[self refreshKeymapLocked: inputStateClock()];
+	uint8_t keys[32];
+	X11InputStateKeys(_display, &_inputState, inputStateClock, carbonToX11,
+		sizeof(carbonToX11) / sizeof(carbonToX11[0]), keys);
 	for (int i = 0; i < 32; i++)
-		bitmap[i] |= g_carbonKeymap[i];
-	pthread_mutex_unlock(&g_inputStateLock);
+		bitmap[i] |= keys[i];
 }
 
 -(BOOL) isMouseButtonDown:(CGMouseButton)button
 {
-	unsigned int buttonMask;
-	switch (button)
-	{
-		case kCGMouseButtonLeft:
-			buttonMask = Button1Mask;
-			break;
-		case kCGMouseButtonCenter:
-			buttonMask = Button2Mask;
-			break;
-		case kCGMouseButtonRight:
-			buttonMask = Button3Mask;
-			break;
-		default:
-			// X11 reports the state of the first five buttons only, and
-			// buttons 4 and 5 are the scroll wheel.
-			return NO;
-	}
-
-	// Asked of the server, not taken from the event stream: the buttons can change while another client has the
-	// pointer, which the event stream does not report. The answer is a snapshot as old as the one of the keys.
-	pthread_mutex_lock(&g_inputStateLock);
-	const uint64_t now = inputStateClock();
-	if (g_pointerTime == 0 || now - g_pointerTime >= kInputStateMaxAgeNanoseconds)
-	{
-		Window child, root = DefaultRootWindow(_display);
-		int root_x, root_y, win_x, win_y;
-		unsigned int mask = 0;
-		g_pointerValid = XQueryPointer(_display, root, &root, &child, &root_x, &root_y, &win_x, &win_y, &mask);
-		g_pointerMask = g_pointerValid ? mask : 0;
-		g_pointerTime = inputStateClock();
-	}
-	BOOL down = g_pointerValid && (g_pointerMask & buttonMask) != 0;
-	pthread_mutex_unlock(&g_inputStateLock);
-	return down;
+	// X11 reports the state of the first five buttons only, and buttons 4 and 5 are the scroll wheel.
+	if (button != kCGMouseButtonLeft && button != kCGMouseButtonRight && button != kCGMouseButtonCenter)
+		return NO;
+	uint32_t down = X11InputStateButtonsDown(_display, &_inputState, inputStateClock);
+	return (down & (1u << button)) != 0;
 }
 
 static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
@@ -1509,6 +1517,9 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 
 	if ([active count] == 0 || [[active objectAtIndex: 0] unsignedLongValue] == None)
 		return;
+	// The active application stays the active one, whichever process the window belongs to.
+	if (windowIsNonactivating(_display, (Window) [[active objectAtIndex: 0] unsignedLongValue]))
+		return;
 	BOOL ours = ownerOfWindow(_display, (Window) [[active objectAtIndex: 0] unsignedLongValue]) == getpid();
 	_CGSNativeFocusReport(ours);
 	// The application is no longer active when the focus is not in one of its toplevel windows (a
@@ -1519,6 +1530,28 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 		if ([observer respondsToSelector: @selector(nativeConnectionFocusMovedToAnotherClient)])
 			[observer nativeConnectionFocusMovedToAnotherClient];
 	}
+}
+
+-(void) noteFocusMoved
+{
+	_focusMovedSinceInput = YES;
+}
+
+// The time of the last key or button press; before any, the time the launcher gave in DESKTOP_STARTUP_ID
+// ("..._TIME<milliseconds>", startup notification specification); else CurrentTime.
+-(Time) lastUserTime
+{
+	// The server ignores a focus change stamped before the last one, which was the process's own, made at the
+	// server's time: only the current time is good then.
+	if (_focusMovedSinceInput)
+		return CurrentTime;
+	if (_lastUserTime != CurrentTime)
+		return _lastUserTime;
+
+	const char* startup = getenv("DESKTOP_STARTUP_ID");
+	const char* time = startup != NULL ? strstr(startup, "_TIME") : NULL;
+
+	return time != NULL ? strtoul(time + 5, NULL, 10) : CurrentTime;
 }
 
 // Handles an event of this connection. Returns YES when the event was this connection's own business
@@ -1550,6 +1583,11 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 	{
 		case KeyPress:
 		case KeyRelease:
+			if (event->type == KeyPress && !event->xkey.send_event)
+			{
+				_lastUserTime = event->xkey.time;
+				_focusMovedSinceInput = NO;
+			}
 			// The grabs of the hot keys are on the root window, and only they report key events
 			// to it; the keys of the other windows are the observer's.
 			if (event->xkey.window == DefaultRootWindow(_display))
@@ -1568,6 +1606,11 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 		// them: it keeps the pointer state and the crossings, and makes what it holds for itself).
 		case ButtonPress:
 		case ButtonRelease:
+			if (event->type == ButtonPress && !event->xbutton.send_event)
+			{
+				_lastUserTime = event->xbutton.time;
+				_focusMovedSinceInput = NO;
+			}
 			if (!event->xany.send_event)
 				[_keyboard resyncWithState: event->xbutton.state window: event->xbutton.window
 					root: CGPointMake(event->xbutton.x_root, event->xbutton.y_root)];
@@ -1601,7 +1644,8 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 				[_keyboard focusGainedInWindow: event->xfocus.window];
 				// The keyboard focus is in a window of the process (the framework that owns the windows is
 				// told of the event after this, so the front process is up to date when it reacts).
-				_CGSNativeFocusReport(YES);
+				if (!windowIsNonactivating(_display, event->xfocus.window))
+					_CGSNativeFocusReport(YES);
 			}
 			[_pointer focusEvent: event];
 			[self _inputMethodFocusEvent: event gained: YES];
@@ -1635,9 +1679,16 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 			}
 			break;
 		case MapNotify:
+		{
 			// The manager has framed and stacked the window by now.
-			[[self _toplevelForNativeWindow: event->xany.window] windowSystemDidMap];
+			CGSWindowX11* mapped = [self _cgsWindowForNativeWindow: event->xany.window];
+
+			if ([mapped isToplevel])
+				[mapped windowSystemDidMap];
+			else
+				[mapped requestPendingFocus];
 			break;
+		}
 		case ReparentNotify:
 			// A new frame is stacked by the manager as it sees fit.
 			[[self _toplevelForNativeWindow: event->xany.window] windowSystemDidReparent];
@@ -1679,6 +1730,8 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 			XkbEvent* xkbevt = (XkbEvent*) event;
 			BOOL keymapChanged = xkbevt->any.xkb_type == XkbMapNotify || xkbevt->any.xkb_type == XkbNewKeyboardNotify;
 			BOOL groupChanged = xkbevt->any.xkb_type == XkbStateNotify && _keyboardLayoutGroup != xkbevt->state.group;
+
+			X11InputStateTrackXkbEvent(&_inputState, xkbevt);
 
 			// Before anything is rebuilt from Xlib's copy of the map (XLookupString, XkbKeycodeToKeysym).
 			if (xkbevt->any.xkb_type == XkbMapNotify)
@@ -2372,6 +2425,15 @@ static void findTopClient(void* context)
 			break;
 	}
 
+	if (_panelsChanged)
+	{
+		_panelsChanged = NO;
+		NSArray<CGSScreen*>* screens = [self createScreens];
+		if ([self _updateFreeAreasOfScreens: screens])
+			[self invalidateScreens];
+		[screens release];
+	}
+
 	if (_layoutChanged)
 	{
 		_layoutChanged = NO;
@@ -2400,20 +2462,7 @@ static void findTopClient(void* context)
 // What a state query takes from the queue: the events that change the state of the keys, the buttons and the pointer.
 static Bool isInputEvent(Display* display, XEvent* event, XPointer argument)
 {
-	int xkbEventBase = *(int*) argument;
-	switch (event->type)
-	{
-		case KeyPress:
-		case KeyRelease:
-		case ButtonPress:
-		case ButtonRelease:
-		case MotionNotify:
-		case MappingNotify:
-		case GenericEvent:
-			return True;
-		default:
-			return event->type == xkbEventBase;
-	}
+	return X11InputStateDrains(event, (X11InputDrain*) argument);
 }
 
 // Hands one event to whoever it is for: the ones that are this connection's own (hot keys, keymap, display layout) are
@@ -2449,6 +2498,15 @@ static Bool isInputEvent(Display* display, XEvent* event, XPointer argument)
 	unsigned int state;
 
 	return [_pointer windowUnderPointer: &found x: &x y: &y root: &root state: &state];
+}
+
+-(BOOL) nonactivatingWindowHasFocus
+{
+	Window focus = None;
+	int revert;
+
+	XGetInputFocus(_display, &focus, &revert);
+	return windowIsNonactivating(_display, focus);
 }
 
 -(BOOL) _keyboardFocusIsOwnWindow
@@ -2492,8 +2550,25 @@ static Bool isInputEvent(Display* display, XEvent* event, XPointer argument)
 	[self _dispatchXEvent: event observer: observer];
 }
 
+// A panel that comes, goes or changes is a change of the client list of the root window, of the work area, or
+// of a strut.
+-(void) _notePanelsEvent:(XEvent*) event
+{
+	if (event->type != PropertyNotify)
+		return;
+	Atom atom = event->xproperty.atom;
+	if (atom == XInternAtom(_display, "_NET_WM_STRUT", False) ||
+		atom == XInternAtom(_display, "_NET_WM_STRUT_PARTIAL", False) ||
+		(event->xproperty.window == DefaultRootWindow(_display) &&
+			(atom == XInternAtom(_display, "_NET_CLIENT_LIST", False) ||
+				atom == XInternAtom(_display, "_NET_WORKAREA", False) ||
+				atom == XInternAtom(_display, "_NET_CURRENT_DESKTOP", False))))
+		_panelsChanged = YES;
+}
+
 -(void) _dispatchXEvent:(XEvent*) event observer:(id) observer
 {
+	[self _notePanelsEvent: event];
 	if ([self processXEvent: event])
 		return;
 	// An input method's reply (Xlib: every event goes through XFilterEvent()); key events are filtered by
@@ -2519,8 +2594,10 @@ static Bool isInputEvent(Display* display, XEvent* event, XPointer argument)
 	id observer = [CGSConnection nativeObserver];
 	XEvent event;
 	_processingEvents = YES;
-	while (XCheckIfEvent(_display, &event, ELFCALLS_STRIP(isInputEvent), (XPointer) &_xkbEventBase))
+	X11InputDrain drain = { .xkbEventBase = _xkbEventBase };
+	while (XCheckIfEvent(_display, &event, ELFCALLS_STRIP(isInputEvent), (XPointer) &drain))
 		[self _dispatchEvent: &event observer: observer];
+	X11InputStateDrained(&_inputState, &drain);
 	_processingEvents = NO;
 	// The server sends key releases to the window with the keyboard focus only: a key let go while another
 	// program had the focus is still down for the events the process has seen. The keyboard map is the truth.
@@ -2605,7 +2682,7 @@ static NSDictionary* modeInfoToDictionary(const XRRModeInfo* mi, int depth, CGFl
 // The active outputs, the main one first (X11Monitors.h picks it), each described in CoreGraphics' global
 // space. A display's CGDirectDisplayID stays tied to its RandR output (index + 1), whatever its place in the
 // array: the mode functions address the output by that index.
--(NSArray<CGSScreen*>*) buildScreens
+-(NSArray<CGSScreen*>*) _buildMonitorScreens
 {
 	CGFloat scale = backingScaleFactor();
 	int count = 0, primary = -1;
@@ -2702,6 +2779,67 @@ static NSDictionary* modeInfoToDictionary(const XRRModeInfo* mi, int depth, CGFl
 	free(order);
 	free(monitors);
 	return [screens count] > 0 ? [[screens copy] autorelease] : [self _rootScreenWithScale: scale];
+}
+
+struct PanelsQuery
+{
+	Display* display;
+	X11Panels panels;
+};
+
+static void readPanels(void* context)
+{
+	struct PanelsQuery* query = context;
+	X11PanelsRead(query->display, &query->panels);
+}
+
+// A panel that changes its strut says so on its own window.
+static void watchPanels(void* context)
+{
+	struct PanelsQuery* query = context;
+	for (int i = 0; i < query->panels.count; i++)
+	{
+		XWindowAttributes attributes;
+		if (XGetWindowAttributes(query->display, query->panels.struts[i].window, &attributes))
+			XSelectInput(query->display, query->panels.struts[i].window,
+				attributes.your_event_mask | PropertyChangeMask);
+	}
+}
+
+// What the panels leave free of each screen, in the space of its bounds; YES when that changed.
+-(BOOL) _updateFreeAreasOfScreens:(NSArray<CGSScreen*>*)screens
+{
+	struct PanelsQuery query = {_display};
+	BOOL changed = NO;
+
+	withBadWindowIgnored(_display, NO, readPanels, &query);
+	withBadWindowIgnored(_display, YES, watchPanels, &query);
+
+	for (CGSScreen* screen in screens)
+	{
+		CGRect native = screen.nativeFrame, bounds = screen.bounds;
+		CGFloat scale = screen.backingScale;
+		X11Area monitor = {(long) native.origin.x, (long) native.origin.y, (long) native.size.width,
+			(long) native.size.height};
+		X11Area free = X11PanelsFreeArea(&query.panels, monitor);
+		CGRect area = CGRectMake(bounds.origin.x + (free.x - monitor.x) / scale,
+			bounds.origin.y + (free.y - monitor.y) / scale, free.width / scale, free.height / scale);
+
+		CGRect before = CGRectIsEmpty(screen.freeArea) ? bounds : screen.freeArea;
+		if (!CGRectEqualToRect(area, before))
+			changed = YES;
+		screen.freeArea = area;
+	}
+	free(query.panels.struts);
+	return changed;
+}
+
+-(NSArray<CGSScreen*>*) buildScreens
+{
+	NSArray<CGSScreen*>* screens = [self _buildMonitorScreens];
+
+	[self _updateFreeAreasOfScreens: screens];
+	return screens;
 }
 
 static Bool isRandRLayoutEvent(Display* display, XEvent* event, XPointer arg)
@@ -2858,22 +2996,181 @@ static void crtcBoundingBox(Display* display, XRRScreenResources* resources, RRC
 	return [_pointer warpToPoint: point];
 }
 
--(CGImageRef) newImageOfScreenRect:(CGRect)rect showsCursor:(BOOL)showsCursor
+-(BOOL) canReadScreen
 {
-	@synchronized (self)
+	return YES;
+}
+
+#if CGS_CHOSEN_WINDOWS
+// Leaves the windows in the list that a picture with this filter shows, and says how many. `frame` is the place of the
+// filter's single window in root coordinates. The caller holds the server.
+static int chooseWindows(Display* display, NSDictionary* filter, CGSX11ScreenWindow* windows, int count, CGRect* frame)
+{
+	NSNumber* single = [filter objectForKey: (id) _kCGSDisplayStreamWindow];
+	NSArray<NSNumber*>* processes = [filter objectForKey: (id) _kCGSDisplayStreamExcludedProcesses];
+	NSArray<NSNumber*>* exceptions = [filter objectForKey: (id) _kCGSDisplayStreamExceptedWindows];
+	int chosen = 0;
+
+	for (int i = 0; i < count; i++)
+	{
+		CGSX11ScreenWindow window = windows[i];
+		NSNumber* number = window.client != None ? [NSNumber numberWithInteger: window.number] : nil;
+		if (!window.shared)
+			continue;
+		if (single != nil)
+		{
+			XWindowAttributes attributes;
+			Window ignored;
+			int x, y;
+			if (![number isEqual: single] || !XGetWindowAttributes(display, window.client, &attributes) ||
+				!XTranslateCoordinates(display, window.client, DefaultRootWindow(display), 0, 0, &x, &y, &ignored))
+				continue;
+			*frame = CGRectMake(x, y, attributes.width, attributes.height);
+		}
+		else
+		{
+			// A window that does not say whose it is could be one of the processes that are left out.
+			BOOL shown = [processes count] == 0 ||
+				(window.owner > 0 && ![processes containsObject: [NSNumber numberWithInt: window.owner]]);
+			if (number != nil && [exceptions containsObject: number])
+				shown = !shown;
+			if (!shown)
+				continue;
+		}
+		windows[chosen++] = window;
+	}
+	return chosen;
+}
+#endif
+
+// How long the windows may take to draw themselves after they were asked to.
+static const CFTimeInterval kDrawingTime = 0.5, kDrawingPollInterval = 0.004;
+
+#if CGS_CHOSEN_WINDOWS
+// How long the server keeps the windows' pixels after the last picture of chosen windows, for the next one. Without them that
+// one waits again until the windows have drawn themselves.
+static const int64_t kReaderIdleSeconds = 5;
+
+static void closeScreenReader(void* context)
+{
+	[(CGSConnectionX11*) context _closeScreenReader];
+}
+
+// With the reader's connection goes everything the server has made for it. A compositing window manager has it keep the windows'
+// pixels anyway, so nothing is won then.
+-(void) _closeScreenReader
+{
+	@synchronized (_screenReaderLock)
+	{
+		if (_screenReader != NULL && CGSX11ScreenReaderIsComposited(_screenReader))
+		{
+			[self _keepScreenReader];
+			return;
+		}
+		CGSX11ScreenReaderDestroy(_screenReader);
+		_screenReader = NULL;
+		_screenReaderTried = NO;
+	}
+}
+
+// The caller holds _screenReaderLock.
+-(void) _keepScreenReader
+{
+	if (_screenReaderTimer == NULL)
+	{
+		_screenReaderQueue = dispatch_queue_create("org.darlinghq.CGSX11ScreenReader", NULL);
+		_screenReaderTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, _screenReaderQueue);
+		dispatch_set_context(_screenReaderTimer, self); // not retained: -dealloc waits for the queue
+		dispatch_source_set_event_handler_f(_screenReaderTimer, closeScreenReader);
+		dispatch_resume(_screenReaderTimer);
+	}
+	dispatch_source_set_timer(_screenReaderTimer, dispatch_time(DISPATCH_TIME_NOW, kReaderIdleSeconds * NSEC_PER_SEC),
+		DISPATCH_TIME_FOREVER, NSEC_PER_SEC / 10);
+}
+#endif
+
+-(CGImageRef) newImageOfScreenRect:(CGRect)rect showsCursor:(BOOL)showsCursor filter:(NSDictionary*)filter again:(BOOL)again
+{
+	CGImageRef image = NULL;
+	CFAbsoluteTime end = CFAbsoluteTimeGetCurrent() + kDrawingTime;
+	// Other captures go on while this one waits.
+	while (![self _getImage: &image ofScreenRect: rect showsCursor: showsCursor filter: filter again: again
+			last: CFAbsoluteTimeGetCurrent() >= end])
+		usleep(kDrawingPollInterval * 1000000);
+	return image;
+}
+
+// NO while it is worth waiting for a window to draw itself.
+-(BOOL) _getImage:(CGImageRef*)image ofScreenRect:(CGRect)rect showsCursor:(BOOL)showsCursor filter:(NSDictionary*)filter
+	again:(BOOL)again last:(BOOL)last
+{
+	@synchronized (_screenReaderLock)
 	{
 		if (!_screenReaderTried)
 		{
 			_screenReaderTried = YES;
 			_screenReader = CGSX11ScreenReaderCreate();
 		}
-		if (_screenReader == NULL || CGRectIsNull(rect) || CGRectIsInfinite(rect))
-			return NULL;
-		int x, y;
-		[self _getRootX: &x y: &y forPoint: rect.origin];
+#if CGS_CHOSEN_WINDOWS
+		BOOL single = [filter objectForKey: (id) _kCGSDisplayStreamWindow] != nil;
+#else
+		BOOL single = NO;
+#endif
+		if (_screenReader == NULL || (CGRectIsNull(rect) && !single) || CGRectIsInfinite(rect))
+			return YES;
+		int x = 0, y = 0;
+		if (!CGRectIsNull(rect))
+			[self _getRootX: &x y: &y forPoint: rect.origin];
 		CGFloat scale = _primaryScale;
-		return CGSX11ScreenReaderCopyImage(_screenReader, x, y, (int) round(rect.size.width * scale),
-			(int) round(rect.size.height * scale), showsCursor);
+		int width = (int) round(rect.size.width * scale), height = (int) round(rect.size.height * scale);
+		if (filter == nil)
+		{
+			*image = CGSX11ScreenReaderCopyImage(_screenReader, x, y, width, height, showsCursor);
+			return YES;
+		}
+
+#if CGS_CHOSEN_WINDOWS
+		if (!CGSX11ScreenReaderComposes(_screenReader))
+			return YES;
+		[self _keepScreenReader];
+		// The windows are chosen and drawn while nothing can change, a window's sharing type among it.
+		int count = 0;
+		CGRect frame = CGRectNull;
+		CGSX11ScreenReaderHoldServer(_screenReader);
+		CGSX11ScreenWindow* windows = CGSX11ScreenReaderCopyWindowList(_screenReader, &count);
+		BOOL listed = windows != NULL, known = listed;
+		if (known)
+			count = chooseWindows(CGSX11ScreenReaderDisplay(_screenReader), filter, windows, count, &frame);
+		known = known && (!single || count == 1);
+		if (!known || (!CGSX11ScreenReaderPrepareWindows(_screenReader, windows, count, single && !again, last) && !last))
+		{
+			CGSX11ScreenReaderReleaseServer(_screenReader);
+			free(windows);
+			// A client whose process ends just now takes its windows out of the list while it is made.
+			return !known && (listed || last);
+		}
+		if (single)
+		{
+			// The rectangle is one of the window's own, which it can have moved with.
+			x = (int) frame.origin.x;
+			y = (int) frame.origin.y;
+			if (CGRectIsNull(rect))
+			{
+				width = (int) frame.size.width;
+				height = (int) frame.size.height;
+			}
+			else
+			{
+				x += (int) round(rect.origin.x * scale);
+				y += (int) round(rect.origin.y * scale);
+			}
+		}
+		*image = CGSX11ScreenReaderCopyWindows(_screenReader, windows, count, !single, x, y, width, height, showsCursor);
+		free(windows);
+		return YES;
+#else
+		return YES;
+#endif
 	}
 }
 

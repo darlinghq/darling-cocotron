@@ -53,6 +53,14 @@ int main(void)
 		CHECK(emojiFont != nil);
 		CHECK(emojiFont != nil && covers(emojiFont, pair, 2));
 
+		// A symbol with the variation selector for emoji (U+FE0F), which a font need not have a glyph for.
+		UniChar heart[2] = { 0x2764, 0xFE0F };
+		NSString *heartString = [NSString stringWithCharacters: heart length: 2];
+		NSFont *heartFont = [NSFont findFontLike: base forString: heartString withRange: NSMakeRange(0, 2) inLanguage: nil];
+		CHECK(heartFont != nil && covers(heartFont, heart, 1) && [heartFont pointSize] == 16);
+		if (emojiFont != nil && (CTFontGetSymbolicTraits((CTFontRef) emojiFont) & kCTFontTraitColorGlyphs) != 0)
+			CHECK(heartFont != nil && [[heartFont fontName] isEqualToString: [emojiFont fontName]]);
+
 		// Only the range is looked at.
 		NSString *mixed = [NSString stringWithFormat: @"a%C", han];
 		NSFont *first = [NSFont findFontLike: base forString: mixed withRange: NSMakeRange(0, 1) inLanguage: nil];

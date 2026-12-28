@@ -202,9 +202,19 @@ static const char NSScrollViewMotionKey;
 @property BOOL autoforwardsScrollWheelEvents;
 @end
 
+// QUIRK: -setDelegate: is sent by Xcode's source editor to its scroll view as that view enters a window; no public
+// header has it. The name is from runtime observation (unrecognized selector). What AppKit tells such a delegate is
+// unknown, so it is only kept for the getter, not retained, and is sent nothing.
+// Test: tests/appkit-scroll-view-delegate.m
+@interface NSScrollView ()
+@property(assign) id delegate;
+@end
+
 @implementation NSScrollView
 
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSScrollView, autoforwardsScrollWheelEvents, _autoforwardsScrollWheelEvents, BOOL, autoforwardsScrollWheelEvents, setAutoforwardsScrollWheelEvents:)
+
+NS_EXTRA_SYNTHESIZE_ASSIGN(NSScrollView, delegate, _delegate, id, delegate, setDelegate:)
 
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSScrollView, horizontalScrollElasticity, _horizontalScrollElasticity, NSScrollElasticity, horizontalScrollElasticity, setHorizontalScrollElasticity:)
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSScrollView, verticalScrollElasticity, _verticalScrollElasticity, NSScrollElasticity, verticalScrollElasticity, setVerticalScrollElasticity:)

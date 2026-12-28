@@ -155,6 +155,28 @@ int main(void) {
         CHECK(clearAround(person, 8, 11) && clearAround(person, 24, 11) && clearAround(person, 3, 3) && clearAround(person, 28, 28));
     }
 
+    for (NSString *name in @[ @"pencil.tip.crop.circle", @"rectangle.and.pencil.and.ellipsis", @"1.magnifyingglass",
+                              @"circle.rectangle.filled.pattern.diagonalline" ])
+        CHECK([[NSImage imageWithSystemSymbolName: name accessibilityDescription: nil] isTemplate]);
+
+    // A circle and a rectangle, hatched: ink on the outlines and the stripes, single clear pixels between stripes.
+    NSBitmapImageRep *hatched = render(@"circle.rectangle.filled.pattern.diagonalline");
+    CHECK(hatched != nil);
+    if (hatched != nil) {
+        CHECK(inkAround(hatched, 3, 11) && inkAround(hatched, 28, 20));
+        CHECK(!clearAt(hatched, 7, 8) && !clearAt(hatched, 12, 11) && !clearAt(hatched, 21, 18));
+        CHECK(clearAt(hatched, 10, 9) && clearAt(hatched, 21, 21) && clearAt(hatched, 20, 15));
+        CHECK(clearAround(hatched, 26, 6) && clearAround(hatched, 6, 25));
+    }
+
+    // The marks cut out of the filled shapes are thin: check single pixels in them, and ink beside them.
+    NSBitmapImageRep *arrowDisc = render(@"arrow.up.circle.fill"), *warning = render(@"exclamationmark.triangle.fill");
+    CHECK(arrowDisc != nil && clearAt(arrowDisc, 15, 17) && clearAt(arrowDisc, 16, 20) && !clearAt(arrowDisc, 11, 20));
+    CHECK(warning != nil && clearAt(warning, 15, 14) && clearAt(warning, 16, 14) && !clearAt(warning, 12, 18));
+    // Reply to all has a second head before the arrow; the way forward is the way back mirrored.
+    CHECK(!sameBitmap(render(@"arrowshape.turn.up.backward"), render(@"arrowshape.turn.up.backward.2")));
+    CHECK(!sameBitmap(render(@"arrowshape.turn.up.backward"), render(@"arrowshape.turn.up.forward")));
+
     // terminal and apple.terminal are drawn with Adwaita's utilities-terminal-symbolic, which fills the bitmap: a frame
     // with a prompt chevron and a cursor bar inside.
     NSBitmapImageRep *terminal = render(@"terminal");
@@ -282,6 +304,21 @@ int main(void) {
         { "tablecells", 3, 2, { {16, 16}, {8, 12}, {3, 16}, {9, 16}, {22, 7} } },
         { "waveform", 3, 2, { {13, 16}, {13, 5}, {21, 9}, {5, 5}, {17, 27} } },
         { "tablecells.badge.ellipsis", 3, 3, { {3, 12}, {13, 8}, {23, 27}, {28, 4}, {8, 29}, {8, 21} } },
+        { "pencil.tip.crop.circle", 6, 4, { {3, 16}, {16, 3}, {16, 29}, {16, 11}, {11, 22}, {21, 22}, {7, 16}, {16, 23}, {25, 16}, {16, 5} } },
+        { "rectangle.and.pencil.and.ellipsis", 7, 4, { {3, 18}, {12, 26}, {25, 23}, {22, 11}, {8, 21}, {13, 21}, {18, 21}, {10, 15}, {10, 5}, {28, 26}, {18, 6} } },
+        { "1.magnifyingglass", 4, 4, { {3, 13}, {13, 3}, {25, 25}, {13, 13}, {19, 13}, {8, 16}, {28, 4}, {5, 27} } },
+        { "arrow.up.circle.fill", 5, 4, { {5, 9}, {26, 22}, {9, 26}, {22, 5}, {13, 16}, {15, 11}, {3, 3}, {28, 28}, {3, 28} } },
+        { "arrowshape.turn.up.backward", 5, 5, { {3, 12}, {28, 27}, {21, 11}, {13, 22}, {12, 4}, {15, 15}, {3, 3}, {25, 28}, {28, 3}, {9, 13} } },
+        { "arrowshape.turn.up.backward.2", 5, 5, { {8, 5}, {28, 27}, {23, 11}, {9, 21}, {3, 13}, {15, 15}, {3, 3}, {25, 28}, {28, 3}, {12, 3} } },
+        { "arrowshape.turn.up.forward", 5, 4, { {5, 15}, {28, 12}, {18, 22}, {18, 3}, {3, 27}, {15, 15}, {3, 3}, {28, 28}, {28, 3} } },
+        { "bell.slash", 5, 4, { {3, 3}, {28, 28}, {7, 24}, {22, 9}, {11, 12}, {13, 18}, {3, 8}, {23, 28}, {28, 3} } },
+        { "envelope.and.arrow.3.down", 5, 4, { {3, 3}, {25, 28}, {28, 3}, {4, 25}, {16, 16}, {15, 14}, {5, 8}, {28, 22}, {11, 23} } },
+        { "exclamationmark", 5, 4, { {14, 4}, {16, 28}, {15, 16}, {17, 10}, {16, 20}, {12, 15}, {3, 3}, {28, 28}, {3, 28} } },
+        { "exclamationmark.2", 5, 4, { {9, 3}, {21, 28}, {22, 12}, {9, 19}, {11, 28}, {15, 15}, {3, 3}, {28, 28}, {3, 28} } },
+        { "exclamationmark.triangle.fill", 5, 4, { {15, 5}, {27, 26}, {4, 26}, {15, 20}, {20, 13}, {8, 13}, {3, 3}, {28, 22}, {23, 3} } },
+        { "moon.circle", 5, 4, { {5, 7}, {26, 24}, {7, 26}, {24, 5}, {14, 16}, {16, 14}, {3, 3}, {28, 28}, {3, 28} } },
+        { "moon.circle.fill", 5, 4, { {5, 9}, {26, 22}, {9, 26}, {22, 5}, {15, 15}, {13, 17}, {3, 3}, {28, 28}, {3, 28} } },
+        { "xmark.bin", 5, 4, { {3, 6}, {24, 28}, {28, 6}, {7, 23}, {18, 15}, {15, 12}, {3, 3}, {28, 28}, {3, 28} } },
     };
     for (size_t i = 0; i < sizeof(shapes) / sizeof(shapes[0]); i++) {
         NSBitmapImageRep *rep = render([NSString stringWithUTF8String: shapes[i].name]);
@@ -367,6 +404,8 @@ int main(void) {
         { "arrow.uturn.backward", "arrow.counterclockwise" }, { "bold", "bold.italic.underline" },
         { "list.dash", "list" }, { "pause.fill", "pause" }, { "play.fill", "play" }, { "stop.fill", "stop" },
         { "doc.badge.plus", "text.append" }, { "line.3.horizontal.decrease.circle", "line.3.horizontal.decrease" },
+        { "line.horizontal.3.decrease.circle", "line.3.horizontal.decrease" },
+        { "line.horizontal.3.decrease.circle.fill", "line.3.horizontal.decrease" },
         { "macwindow.badge.plus", NULL },
         { "magnifyingglass.circle", "magnifyingglass" },
         { "eye", "eyeglasses" }, { "arrow.up.forward.square", "arrow.up.right.square" },

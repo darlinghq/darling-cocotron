@@ -6,6 +6,7 @@
 // See CGSX11EventInjector.h. libXtst is loaded at run time: only programs that post events need it.
 #import "CGSX11EventInjector.h"
 #import "CGSConnectionX11.h"
+#import "CGSX11ScreenImage.h"
 #include "CarbonKeys.h"
 #import <CoreGraphics/CoreGraphicsPrivate.h>
 #import <CoreGraphics/CGSKeySymToUnicodePrivate.h>
@@ -175,10 +176,10 @@ static BOOL isKey(int type) {
 
 - (instancetype) initWithConnection: (CGSConnectionX11 *) connection {
 	self = [super init];
-	int opcode, event, error, major, minor;
+	int event, error, major, minor;
 	Display *display = connection->_display;
 
-	if (self == nil || !loadLibrary() || XQueryExtension(display, "XWAYLAND", &opcode, &event, &error) ||
+	if (self == nil || !loadLibrary() || !CGSX11ServerHasOwnScreen(display) ||
 		!g_query(display, &event, &error, &major, &minor)) {
 		[self release];
 		return nil;
@@ -533,6 +534,7 @@ static KeySym symbolOfCharacter(uint32_t character) {
 	XFlush(display);
 	XUnlockDisplay(display);
 	pthread_mutex_unlock(&g_mutex);
+	[_connection _forgetInputState];
 	return taken;
 }
 

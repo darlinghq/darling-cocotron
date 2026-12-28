@@ -192,6 +192,21 @@ void NSColorInitializeDynamicSystemColors(void);
     return YES;
 }
 
+// Keyed archives hold the components as text with a terminating NUL: up to ten significant digits each, and the
+// alpha, which is the last one, only when it is not 1. Observed in archives that our own programs wrote on macOS
+// 10.14.4 and 26.7.3.
+static void encodeColorComponents(NSCoder *coder, NSString *key, const CGFloat *components, int count) {
+    NSMutableString *string = [NSMutableString string];
+
+    if (components[count - 1] == 1)
+        count--;
+    for (int i = 0; i < count; i++)
+        [string appendFormat: i == 0 ? @"%.10g" : @" %.10g", (double) components[i]];
+
+    const char *bytes = [string UTF8String];
+    [coder encodeBytes: (const uint8_t *) bytes length: strlen(bytes) + 1 forKey: key];
+}
+
 - (void) encodeWithCoder: (NSCoder *) coder {
 
     if ([coder allowsKeyedCoding]) {
@@ -206,54 +221,36 @@ void NSColorInitializeDynamicSystemColors(void);
 
             [self getRed: &r green: &g blue: &b alpha: &a];
             [coder encodeInt: 1 forKey: @"NSColorSpace"];
-            NSString *string =
-                    [NSString stringWithFormat: @"%f %f %f %f", r, g, b, a];
-            NSData *data = [string dataUsingEncoding: NSASCIIStringEncoding];
-            [coder encodeBytes: [data bytes]
-                        length: [data length]
-                        forKey: @"NSRGB"];
+            const CGFloat components[] = {r, g, b, a};
+            encodeColorComponents(coder, @"NSRGB", components, 4);
         } else if ([spaceName isEqualToString: NSDeviceRGBColorSpace]) {
             CGFloat r, g, b, a;
 
             [self getRed: &r green: &g blue: &b alpha: &a];
             [coder encodeInt: 2 forKey: @"NSColorSpace"];
-            NSString *string =
-                    [NSString stringWithFormat: @"%f %f %f %f", r, g, b, a];
-            NSData *data = [string dataUsingEncoding: NSASCIIStringEncoding];
-            [coder encodeBytes: [data bytes]
-                        length: [data length]
-                        forKey: @"NSRGB"];
+            const CGFloat components[] = {r, g, b, a};
+            encodeColorComponents(coder, @"NSRGB", components, 4);
         } else if ([spaceName isEqualToString: NSCalibratedWhiteColorSpace]) {
             CGFloat g, a;
 
             [self getWhite: &g alpha: &a];
             [coder encodeInt: 3 forKey: @"NSColorSpace"];
-            NSString *string = [NSString stringWithFormat: @"%f %f", g, a];
-            NSData *data = [string dataUsingEncoding: NSASCIIStringEncoding];
-            [coder encodeBytes: [data bytes]
-                        length: [data length]
-                        forKey: @"NSWhite"];
+            const CGFloat components[] = {g, a};
+            encodeColorComponents(coder, @"NSWhite", components, 2);
         } else if ([spaceName isEqualToString: NSDeviceWhiteColorSpace]) {
             CGFloat g, a;
 
             [self getWhite: &g alpha: &a];
             [coder encodeInt: 4 forKey: @"NSColorSpace"];
-            NSString *string = [NSString stringWithFormat: @"%f %f", g, a];
-            NSData *data = [string dataUsingEncoding: NSASCIIStringEncoding];
-            [coder encodeBytes: [data bytes]
-                        length: [data length]
-                        forKey: @"NSWhite"];
+            const CGFloat components[] = {g, a};
+            encodeColorComponents(coder, @"NSWhite", components, 2);
         } else if ([spaceName isEqualToString: NSDeviceCMYKColorSpace]) {
             CGFloat c, m, y, k, a;
 
             [self getCyan: &c magenta: &m yellow: &y black: &k alpha: &a];
             [coder encodeInt: 5 forKey: @"NSColorSpace"];
-            NSString *string = [NSString
-                    stringWithFormat: @"%f %f %f %f %f", c, m, y, k, a];
-            NSData *data = [string dataUsingEncoding: NSASCIIStringEncoding];
-            [coder encodeBytes: [data bytes]
-                        length: [data length]
-                        forKey: @"NSCMYK"];
+            const CGFloat components[] = {c, m, y, k, a};
+            encodeColorComponents(coder, @"NSCMYK", components, 5);
         } else if ([spaceName isEqualToString: NSNamedColorSpace]) {
             [coder encodeInt: 6 forKey: @"NSColorSpace"];
             [coder encodeObject: [self catalogNameComponent]
@@ -433,7 +430,8 @@ void NSColorInitializeDynamicSystemColors(void);
                                             returnedLength: &length];
             NSString *string = [[[NSString alloc]
                     initWithBytes: cmyk
-                           length: length - 1
+                           length: length > 0 && cmyk[length - 1] == 0 ? length - 1
+                                                                     : length
                          encoding: NSUTF8StringEncoding] autorelease];
             NSArray *components = [string componentsSeparatedByString: @" "];
             int count = [components count];

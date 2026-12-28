@@ -25,15 +25,23 @@
 
 @class NSMutableDictionary;
 
-@interface NSTouchBar : NSObject {
+typedef NSString *NSTouchBarCustomizationIdentifier;
+
+@interface NSTouchBar : NSObject <NSCoding> {
     id<NSTouchBarDelegate> _delegate;
     NSArray *_defaultItemIdentifiers;
     NSMutableDictionary *_items;
-    NS_LEGACY_IVAR_PAD(_NSTouchBarReserved, 36)
+    NSString *_customizationIdentifier;
+    NSArray *_customizationAllowedItemIdentifiers;
+    NSArray *_customizationRequiredItemIdentifiers;
+    NS_LEGACY_IVAR_PAD(_NSTouchBarReserved, 24)
 }
 
 @property(assign) id<NSTouchBarDelegate> delegate;
 @property(copy) NSArray *defaultItemIdentifiers;
+@property(copy) NSTouchBarCustomizationIdentifier customizationIdentifier;
+@property(nonatomic, copy) NSArray *customizationAllowedItemIdentifiers;
+@property(copy) NSArray *customizationRequiredItemIdentifiers;
 @property(readonly, copy) NSArray *itemIdentifiers;
 
 - (NSTouchBarItem *) itemForIdentifier: (NSTouchBarItemIdentifier) identifier;
