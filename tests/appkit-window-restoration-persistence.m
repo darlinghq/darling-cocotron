@@ -345,7 +345,7 @@ static void test_closed_windows_are_not_saved(void) {
 }
 
 #ifdef DARLING
-// Darling only: the method is not documented and its answers here are a guess.
+// The method is not documented; these answers were observed on macOS 26.7.3.
 static void test_restore_query(void) {
     NSArray *log = launchChild([NSArray arrayWithObjects: @"-child", @"check", @"-act", @"query", nil]);
     CHECK([lines(log, @"restoreNext=0") count] == 1);
@@ -353,7 +353,7 @@ static void test_restore_query(void) {
     CHECK([lines(log, @"restoreNext=1") count] == 1);
     log = launchChild([NSArray arrayWithObjects: @"-child", @"check", @"-act", @"query", KEEP,
                                                  @"-ApplePersistenceIgnoreState", @"YES", nil]);
-    CHECK([lines(log, @"restoreNext=0") count] == 1);
+    CHECK([lines(log, @"restoreNext=1") count] == 1);
 }
 #endif
 
