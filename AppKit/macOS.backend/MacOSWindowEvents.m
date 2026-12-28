@@ -1,0 +1,110 @@
+/* Permission is hereby granted, free of charge, to any person obtaining a copy of
+ this software and associated documentation files (the "Software"), to deal in
+ the Software without restriction, including without limitation the rights to
+ use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+ of the Software, and to permit persons to whom the Software is furnished to do
+ so, subject to the following conditions:
+
+ The above copyright notice and this permission notice shall be included in all
+ copies or substantial portions of the Software.
+
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ SOFTWARE. */
+
+#import "MacOSWindow.h"
+
+#import <AppKit/NSApplication.h>
+#import <AppKit/NSWindow.h>
+
+// The modes a deferred call runs in: the ones a window is closed or redrawn in while a modal panel or a click is tracked.
+static NSArray *DeferredModes(void) {
+    return [NSArray arrayWithObjects: NSDefaultRunLoopMode, NSModalPanelRunLoopMode, NSEventTrackingRunLoopMode, nil];
+}
+
+@implementation MacOSWindow (Events)
+
+- (void) toplevelEvent: (const CGSToplevelEvent *) event {
+    switch (event->kind) {
+    case kCGSToplevelEventCloseRequested:
+        [self closeRequested];
+        break;
+    case kCGSToplevelEventBackingScaleChanged:
+        [self scheduleScaleUpdate];
+        break;
+    case kCGSToplevelEventFrameChanged:
+        [self hostChangedFrame: event->rect];
+        break;
+    default:
+        // The focus is not reported at G3 (a borderless window gets its click without being key), and the host
+        // sends nothing else a window of this kind shows.
+        break;
+    }
+}
+
+- (void) performDeferred: (SEL) selector {
+    [[NSRunLoop currentRunLoop] performSelector: selector target: self argument: nil order: 0 modes: DeferredModes()];
+}
+
+// The window is closed on the next pass of the run loop, never inside the drain of the host's events.
+- (void) closeRequested {
+    if (_invalidated || _delegate == nil)
+        return;
+    NSRunLoop *loop = [NSRunLoop currentRunLoop];
+    [loop cancelPerformSelector: @selector(platformWindowWillClose:) target: _delegate argument: self];
+    [loop performSelector: @selector(platformWindowWillClose:)
+                   target: _delegate
+                 argument: self
+                    order: 0
+                    modes: DeferredModes()];
+}
+
+// A new scale is acted on one pass after the drain, so that a burst of events makes one new backing.
+- (void) scheduleScaleUpdate {
+    if (_scaleUpdatePending)
+        return;
+    _scaleUpdatePending = YES;
+    [self performDeferred: @selector(scaleUpdateDeferred)];
+}
+
+- (void) scaleUpdateDeferred {
+    _scaleUpdatePending = NO;
+    if (_invalidated || _delegate == nil)
+        return;
+    CGFloat scale = [_cgsWindow toplevelBackingScaleFactor];
+    if (scale == _announcedScale)
+        return;
+    CGFloat oldScale = _announcedScale;
+    _announcedScale = scale;
+    [self dropBacking];
+    // The window and its views learn of the new scale before they redraw.
+    if ([_delegate respondsToSelector: @selector(platformWindow:didChangeBackingScaleFrom:)])
+        [_delegate platformWindow: self didChangeBackingScaleFrom: oldScale];
+    // A new backing is drawn whole, whether or not a view has invalidated anything (the first present at a new scale is a
+    // full frame).
+    [_delegate display];
+}
+
+// The host's window cannot be as large as the frame asked for: the frame that holds is told to AppKit one pass later,
+// not inside the call that asked.
+- (void) hostChangedFrame: (CGRect) frame {
+    _frame = frame;
+    [self dropBacking];
+    if (_frameReportPending)
+        return;
+    _frameReportPending = YES;
+    [self performDeferred: @selector(frameReportDeferred)];
+}
+
+- (void) frameReportDeferred {
+    _frameReportPending = NO;
+    if (_invalidated || _delegate == nil)
+        return;
+    [_delegate platformWindow: self frameChanged: NSRectFromCGRect(_frame) didSize: YES];
+}
+
+@end
