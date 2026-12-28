@@ -122,6 +122,9 @@ typedef enum {
     CGSWaylandRole _role;
     // The window a popup belongs to (retained: the compositor needs it to outlive the popup).
     CGSWindowWayland *_popupParent;
+    // A menu that is tracked (-setToplevelHoldsInputForMenu:): its pop-up takes a grab, with the serial it was taken with.
+    BOOL _holdsMenuInput, _popupGrabbed, _popupConfigured, _popupMaking, _grabRefused;
+    uint32_t _popupSerial;
     // The window a floating window is a child of (not retained, see -updateLevelParent).
     CGSWindowWayland *_levelParent;
     BOOL _shown; // ordered in and not ordered out since

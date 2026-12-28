@@ -1092,6 +1092,10 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
     [(CGSWaylandClipboard *) _clipboard inputAvailable];
 }
 
+- (uint32_t) pressSerial {
+    return _inputSerial;
+}
+
 - (uint32_t) clipboardSerial {
     if (_inputSerial == 0)
         return 0;

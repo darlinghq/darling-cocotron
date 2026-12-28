@@ -364,8 +364,47 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
     // application's own input.
 }
 
+// Takes the grab for the pop-up, which is not mapped yet: the compositor then gives it the keys and dismisses it on a
+// press elsewhere. Without the serial of a press there is no grab to take.
+- (BOOL) grabPopupWithSerial: (uint32_t) serial {
+    if (serial == 0 || [_waylandConnection seat] == NULL)
+        return NO;
+    union wl_argument args[2] = {{.o = (struct wl_object *) [_waylandConnection seat]}, {.u = serial}};
+    WaylandMarshal(_popup, WP_POPUP_GRAB, NULL, 0, args);
+    return YES;
+}
+
+// The grabbed pop-up that no other grabbed one belongs to: xdg-shell lets only its child take a further grab.
+- (CGSWindowWayland *) topGrabbedPopup {
+    NSArray *windows = [_waylandConnection copyAllWindows];
+    CGSWindowWayland *top = nil;
+    for (CGSWindowWayland *window in windows) {
+        if (window == self || window->_role != CGSWaylandRolePopup || !window->_popupGrabbed)
+            continue;
+        BOOL parent = NO;
+        for (CGSWindowWayland *other in windows)
+            parent = parent || (other != self && other->_popupGrabbed && other->_popupParent == window);
+        if (!parent) {
+            top = window;
+            break;
+        }
+    }
+    [windows release];
+    return top;
+}
+
+- (CGError) setToplevelHoldsInputForMenu: (BOOL) holds {
+    // The UI layer passes a grab serial instead (-setToplevelPopupGrabSerial:).
+    if (_ui)
+        return [super setToplevelHoldsInputForMenu: holds];
+    // Taken when the pop-up is made, which is when the window is first shown.
+    _holdsMenuInput = holds;
+    return kCGSErrorSuccess;
+}
+
 // A pop-up window: placed where it asked to be, relative to the window it belongs to, which is the
-// layer surface of the menu bar or an xdg surface. Not grabbed: the application orders it out itself.
+// layer surface of the menu bar or an xdg surface. Only a menu that asked for it is grabbed: the application orders the
+// others out itself.
 - (void) createPopupRole: (CGSWindowWayland *) parent {
     union wl_argument args[4] = {{.o = NULL}};
     struct wl_proxy *positioner = [_waylandConnection createObject: _waylandConnection->_wmBase
@@ -426,6 +465,13 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
         if (_popup != NULL) {
             _popupParent = [parent retain];
             _role = CGSWaylandRolePopup;
+            _popupConfigured = NO;
+            if (_holdsMenuInput && !_grabRefused) {
+                // A submenu is opened by the press that opened its menu.
+                uint32_t serial = parent->_popupGrabbed ? parent->_popupSerial : [_waylandConnection pressSerial];
+                _popupGrabbed = [self grabPopupWithSerial: serial];
+                _popupSerial = serial;
+            }
         }
     }
     WaylandMarshal(positioner, WP_POSITIONER_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY,
@@ -453,7 +499,9 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
             [self createLayerRole];
             break;
         case CGSWaylandRolePopup: {
-            CGSWindowWayland *parent = [self windowToAttachTo: YES];
+            CGSWindowWayland *parent = _holdsMenuInput ? [self topGrabbedPopup] : nil;
+            if (parent == nil)
+                parent = [self windowToAttachTo: YES];
             if (parent != nil)
                 [self createPopupRole: parent];
             break;
@@ -477,7 +525,10 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
 
         union wl_argument none[1] = {{.o = NULL}};
         WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
-        if (WL.wl_display_roundtrip(_waylandConnection->_wlDisplay) < 0) {
+        _popupMaking = YES;
+        int roundtrip = WL.wl_display_roundtrip(_waylandConnection->_wlDisplay);
+        _popupMaking = NO;
+        if (roundtrip < 0) {
             NSLog(@"CoreGraphics Wayland backend: the connection failed while "
                   @"creating a window (error %d)",
                   WL.wl_display_get_error(_waylandConnection->_wlDisplay));
@@ -485,8 +536,38 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
         }
         if (_role == CGSWaylandRoleToplevel)
             [self updateLevelParent];
+        // The compositor refused the grab while the pop-up was being made: it is made again without one.
+        if (_grabRefused && _popupGrabbed) {
+            [self unmapRefusedPopup];
+            return [self ensureRole];
+        }
         return YES;
     }
+}
+
+// A pop-up can not be shown again once dismissed: its role goes, and the surface is left without a buffer.
+- (void) unmapRefusedPopup {
+    [self destroyRole];
+    union wl_argument attach[3] = {{.o = NULL}, {.i = 0}, {.i = 0}};
+    union wl_argument none[1] = {{.o = NULL}};
+    WaylandMarshal(_surface, WP_SURFACE_ATTACH, NULL, 0, attach);
+    WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
+}
+
+// Pop-ups go from the top down: those of this window go before it, whichever order they are closed in.
+- (void) dismissChildPopups {
+    NSArray *windows = [_waylandConnection copyAllWindows];
+    for (CGSWindowWayland *window in windows) {
+        if (window == self || window->_role != CGSWaylandRolePopup || window->_popupParent != self ||
+            (!window->_popupGrabbed && !_popupGrabbed))
+            continue;
+        [window retain];
+        [window unmapRefusedPopup];
+        CGSToplevelEvent event = {.kind = kCGSToplevelEventDismissed, .rect = CGRectNull};
+        [window postToplevelEvent: &event];
+        [window release];
+    }
+    [windows release];
 }
 
 - (void) setReservesSpace: (BOOL) reserves {
@@ -497,6 +578,8 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
 }
 
 - (void) destroyRole {
+    [self dismissChildPopups];
+    _popupGrabbed = NO;
     [self setReservesSpace: NO];
     [self presentSurfaceHidden];
     destroyProxy(&_uiAppMenu, WP_APPMENU_RELEASE);
@@ -1668,8 +1751,31 @@ static const CGFloat kTitleStripHeight = 22;
     }
 
     if (kind == CGSWaylandObjectPopup) {
-        // The compositor places the popup as it was asked to; it has no say in the size. When it
-        // dismisses the popup the application's own ordering out still follows.
+        if (opcode == WP_POPUP_EV_CONFIGURE) {
+            _popupConfigured = YES;
+            // The compositor may have moved the menu to fit it on the screen: the program is told where it is.
+            if (_popupGrabbed && _popupParent != nil) {
+                CGPoint origin = CGPointMake(_popupParent->_frame.origin.x + args[0].i,
+                                             _popupParent->_frame.origin.y + args[1].i);
+                if (!CGPointEqualToPoint(origin, _frame.origin)) {
+                    _frame.origin = origin;
+                    [self listingChanged];
+                }
+            }
+        } else if (opcode == WP_POPUP_EV_DONE && _popupGrabbed) {
+            if (_popupMaking || !_popupConfigured) {
+                // Never seen: not a dismissal by the user, but a grab the compositor would not give.
+                _grabRefused = YES;
+                if (!_popupMaking) {
+                    [self unmapRefusedPopup];
+                    [self ensureRole];
+                }
+            } else {
+                CGSToplevelEvent event = {.kind = kCGSToplevelEventDismissed, .rect = CGRectNull};
+                [self postToplevelEvent: &event];
+            }
+        }
+        // Otherwise the application's own ordering out follows.
         return;
     }
 
@@ -2254,11 +2360,7 @@ static const CGFloat kTitleStripHeight = 22;
     if (_popup == NULL)
         return;
     _role = CGSWaylandRolePopup;
-    if (_uiPopupGrabSerial != 0 && [_waylandConnection seat] != NULL) {
-        args[0].o = (struct wl_object *) [_waylandConnection seat];
-        args[1].u = _uiPopupGrabSerial;
-        WaylandMarshal(_popup, WP_POPUP_GRAB, NULL, 0, args);
-    }
+    [self grabPopupWithSerial: _uiPopupGrabSerial];
 }
 
 - (void) createUIToplevelRole {
