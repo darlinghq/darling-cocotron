@@ -409,7 +409,9 @@ typedef struct {
 // keyboard are held for the newest such window, so that a click elsewhere or a key reaches the menu whichever window has the
 // focus (X11; a window system with its own popup grab, Wayland, keeps it). The observer is told when the pointer is held or
 // let go (-nativeConnectionMenuGrabChanged:). Does nothing in a relative mouse mode, which holds the pointer itself. For
-// toplevel windows and display overlay windows (_CGSCreateDisplayOverlayWindow()).
+// toplevel windows and display overlay windows (_CGSCreateDisplayOverlayWindow()). Ask before the window is shown.
+// On Wayland a window of the Window Manager that is shown as a pop-up takes an xdg_popup grab, with the serial of the
+// last press; kCGSToplevelEventDismissed tells when the compositor dismisses it.
 -(CGError) setToplevelHoldsInputForMenu:(BOOL) holds;
 
 // refuses (the queries answer for a window that is not so: not miniaturized, not fullscreen, not covered, not
