@@ -1600,19 +1600,15 @@ static int buttonAttributeMask(NSCellAttribute attribute, BOOL *highlight) {
     switch (bezel) {
     case NSTexturedRoundedBezelStyle:
     case NSTexturedSquareBezelStyle:
-        [style drawTexturedBezelInRect: art
-                                square: bezel == NSTexturedSquareBezelStyle
-                               pressed: pressed
-                                    on: on
-                           controlSize: [self controlSize]];
+    case NSRoundRectBezelStyle:
+        [style drawTexturedBezelInRect: art pressed: pressed on: on enabled: [self isEnabled]];
         break;
     case NSRecessedBezelStyle:
         // a disabled recessed button shows no bezel
         if ([self isEnabled])
-            [style drawRecessedBezelInRect: art pressed: pressed on: on controlSize: [self controlSize]];
+            [style drawRecessedBezelInRect: art pressed: pressed on: on];
         break;
     default:
-        [style drawRoundRectBezelInRect: art filled: pressed || on enabled: [self isEnabled]];
         break;
     }
     CGContextRestoreGState(context);
@@ -1972,7 +1968,6 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize, NSI
         return nil;
 
     BOOL enabled = [self isEnabled], pressed = [self _aquaBezelPressed], on = [self _aquaBezelOn];
-    BOOL dark = _isDarkDrawingAppearance();
 
     // QUIRK: on macOS 26 the title of a textured rounded button is black at 80% opacity (91% in the on state) in the
     // light appearance and white at 75% in the dark one, in both states; disabled titles were not measured and are
@@ -1982,21 +1977,7 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize, NSI
     // Test: tests/appkit-button-cell-textured-rounded-macos26.m
     if ([self _drawsMacOS26TexturedRoundedBezel])
         return [self _macOS26TexturedRoundedInkOn: on || pressed enabled: enabled];
-    switch (NS_EXTRA(NSButtonCell, self)->_bezelStyle) {
-    case NSTexturedRoundedBezelStyle:
-    case NSTexturedSquareBezelStyle:
-        if (on && dark)
-            return [NSColor colorWithCalibratedWhite: 0 alpha: enabled ? 0.75 : 0.35]; // dark text on the light bezel
-        if (on)
-            return [NSColor colorWithCalibratedWhite: 1 alpha: enabled ? 1 : 0.6];
-        return [NSColor colorWithCalibratedWhite: dark ? 1 : 0 alpha: enabled ? (pressed ? 0.85 : 0.65) : 0.25];
-    case NSRecessedBezelStyle:
-        if (dark && enabled && on && !pressed)
-            return [NSColor colorWithCalibratedWhite: 0 alpha: 0.75];
-        return (enabled && (pressed || on)) ? [NSColor whiteColor] : nil;
-    default:
-        return nil;
-    }
+    return nil;
 }
 
 // QUIRK: the colour a template image is drawn in depends on the button. With the light appearance, black at
@@ -2006,8 +1987,6 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize, NSI
 // a suitable colour". Evidence: black-box renders of buttons with a template image on macOS 10.14.4 (tier 2).
 // Test: tests/appkit-template-image-tint.m (test_quirk_template_image_colours)
 - (NSColor *) _templateImageColor {
-    NSBezelStyle bezel = NS_EXTRA(NSButtonCell, self)->_bezelStyle;
-    BOOL textured = bezel == NSTexturedSquareBezelStyle || bezel == NSTexturedRoundedBezelStyle;
     CGFloat white = _isDarkDrawingAppearance() ? 1.0 : 0.0;
 
     if (![self isBordered])
@@ -2020,11 +1999,6 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize, NSI
     // the image takes the colour of the title on the macOS 26 bezel (the disabled dimming is the caller's)
     if ([self _drawsMacOS26TexturedRoundedBezel])
         return [self _macOS26TexturedRoundedInkOn: [self _aquaBezelOn] || [self _aquaBezelPressed] enabled: YES];
-    if (textured) {
-        if ([self state] && ([self showsStateBy] & NSChangeBackgroundCellMask))
-            return _isDarkDrawingAppearance() ? [NSColor colorWithCalibratedWhite: 0 alpha: 0.75] : [NSColor whiteColor];
-        return [NSColor colorWithCalibratedWhite: white alpha: 0.6];
-    }
     return [NSColor colorWithCalibratedWhite: white alpha: 0.8];
 }
 

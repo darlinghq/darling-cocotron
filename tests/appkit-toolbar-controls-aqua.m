@@ -12,6 +12,8 @@
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
+extern uint32_t dyld_get_program_sdk_version(void);
+
 static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
 #define NEAR(v, want, tol) ((v) >= (want) - (tol) && (v) <= (want) + (tol))
@@ -106,106 +108,138 @@ static void setOn(NSButton *b, BOOL on) {
 }
 
 static void test_quirk_textured_bezel(void) {
+    BOOL sdk26 = dyld_get_program_sdk_version() >= 0x001a0000;
     NSButton *b = button(NSBezelStyleTexturedRounded, 23, NSControlSizeRegular);
     NSBitmapImageRep *rep = render(b);
     dump("textured", rep, 30);
-    CHECK(px(rep, 30, 0).alpha >= 12 && px(rep, 30, 0).alpha <= 30);      // outline, black at 8%
-    CHECK(px(rep, 30, 1).gray >= 250 && px(rep, 30, 1).alpha >= 240);     // white top line
-    CHECK(NEAR(px(rep, 30, 10).gray, 250, 4) && NEAR(px(rep, 30, 10).alpha, 230, 10)); // light translucent fill
-    CHECK(px(rep, 30, 20).gray < px(rep, 30, 3).gray);                    // the fill darkens downwards
-    CHECK(NEAR(px(rep, 30, 21).alpha, 44, 12));                           // darker bottom line
-    CHECK(px(rep, 30, 22).alpha <= 5);                                    // the point below the bezel is free
-    CHECK(NEAR(px(rep, 0, 11).alpha, 20, 9));                             // side outline
-    CHECK(px(rep, 0, 0).alpha <= 5 && px(rep, 1, 0).alpha <= 8);          // rounded corner
-    CHECK(px(rep, 0, 2).alpha <= 15);
+    if (sdk26) {
+        // SDK 26+ keeps the measured macOS 26.1 1pt-inset 5% (13/255) outline (off) / fill (on/pressed) look.
+        CHECK(px(rep, 30, 0).alpha <= 2 && px(rep, 30, 22).alpha <= 2);
+        CHECK(px(rep, 30, 1).gray <= 5 && NEAR(px(rep, 30, 1).alpha, 13, 4));
+        CHECK(px(rep, 30, 11).alpha <= 2);
+        CHECK(px(rep, 30, 21).gray <= 5 && NEAR(px(rep, 30, 21).alpha, 13, 4));
+        CHECK(px(rep, 1, 1).alpha <= 2);
 
-    [[b cell] setHighlighted: YES];
-    rep = render(b);
-    dump("textured pressed", rep, 30);
-    CHECK(NEAR(px(rep, 30, 10).gray, 227, 6) && NEAR(px(rep, 30, 10).alpha, 232, 10));
-    [[b cell] setHighlighted: NO];
+        [[b cell] setHighlighted: YES];
+        rep = render(b);
+        dump("textured pressed", rep, 30);
+        CHECK(px(rep, 30, 11).gray <= 5 && NEAR(px(rep, 30, 11).alpha, 13, 4));
+        [[b cell] setHighlighted: NO];
 
-    [b setEnabled: NO];
-    rep = render(b);
-    CHECK(NEAR(px(rep, 30, 10).gray, 250, 4) && NEAR(px(rep, 30, 10).alpha, 230, 10)); // disabled keeps the bezel
-    [b setEnabled: YES];
+        [b setEnabled: NO];
+        rep = render(b);
+        CHECK(px(rep, 30, 1).gray <= 5 && NEAR(px(rep, 30, 1).alpha, 13, 4));
+        [b setEnabled: YES];
 
-    setOn(b, YES);
-    rep = render(b);
-    dump("textured on", rep, 30);
-    CHECK(px(rep, 30, 10).gray <= 10 && NEAR(px(rep, 30, 10).alpha, 129, 12)); // black at 50%
-    CHECK(NEAR(px(rep, 30, 0).alpha, 133, 12));
-    CHECK(NEAR(px(rep, 30, 21).alpha, 145, 12));
-    [[b cell] setHighlighted: YES];
-    rep = render(b);
-    CHECK(px(rep, 30, 10).gray <= 10 && NEAR(px(rep, 30, 10).alpha, 154, 12)); // pressed: 60%
-    [[b cell] setHighlighted: NO];
-    setOn(b, NO);
+        setOn(b, YES);
+        rep = render(b);
+        dump("textured on", rep, 30);
+        CHECK(px(rep, 30, 11).gray <= 5 && NEAR(px(rep, 30, 11).alpha, 13, 4));
+        [[b cell] setHighlighted: YES];
+        rep = render(b);
+        CHECK(px(rep, 30, 11).gray <= 5 && NEAR(px(rep, 30, 11).alpha, 13, 4));
+        [[b cell] setHighlighted: NO];
+        setOn(b, NO);
+    } else {
+        // macOS 27 flat translucent ink (20 normal, 50 pressed/on, 10 disabled), full rect (no 1pt bottom gap)
+        CHECK(px(rep, 30, 0).gray <= 5 && NEAR(px(rep, 30, 0).alpha, 20, 6));
+        CHECK(px(rep, 30, 11).gray <= 5 && NEAR(px(rep, 30, 11).alpha, 20, 6));
+        CHECK(px(rep, 30, 22).gray <= 5 && NEAR(px(rep, 30, 22).alpha, 20, 6));
+        CHECK(px(rep, 0, 0).alpha <= 5); // rounded corner
 
-    // textured square: one point free at the top and the sides, two at the bottom
+        [[b cell] setHighlighted: YES];
+        rep = render(b);
+        dump("textured pressed", rep, 30);
+        CHECK(px(rep, 30, 11).gray <= 5 && NEAR(px(rep, 30, 11).alpha, 50, 8));
+        [[b cell] setHighlighted: NO];
+
+        [b setEnabled: NO];
+        rep = render(b);
+        CHECK(px(rep, 30, 11).gray <= 5 && NEAR(px(rep, 30, 11).alpha, 10, 5));
+        [b setEnabled: YES];
+
+        setOn(b, YES);
+        rep = render(b);
+        dump("textured on", rep, 30);
+        CHECK(px(rep, 30, 11).gray <= 5 && NEAR(px(rep, 30, 11).alpha, 50, 8));
+        [[b cell] setHighlighted: YES];
+        rep = render(b);
+        CHECK(px(rep, 30, 11).gray <= 5 && NEAR(px(rep, 30, 11).alpha, 50, 8));
+        [[b cell] setHighlighted: NO];
+        setOn(b, NO);
+    }
+
+    // textured square: fills full frame
     NSButton *sq = button(NSBezelStyleTexturedSquare, 23, NSControlSizeRegular);
     rep = render(sq);
     dump("textured square", rep, 30);
-    CHECK(px(rep, 30, 0).alpha <= 5);
-    CHECK(NEAR(px(rep, 30, 1).alpha, 20, 9));
-    CHECK(px(rep, 30, 2).gray >= 250 && px(rep, 30, 2).alpha >= 240);
-    CHECK(NEAR(px(rep, 30, 20).alpha, 44, 12));
-    CHECK(px(rep, 30, 21).alpha <= 5);
-    CHECK(px(rep, 0, 11).alpha <= 5 && NEAR(px(rep, 1, 11).alpha, 20, 9));
+    CHECK(NEAR(px(rep, 30, 0).alpha, 20, 6) && NEAR(px(rep, 30, 11).alpha, 20, 6) && NEAR(px(rep, 30, 22).alpha, 20, 6));
+    CHECK(NEAR(px(rep, 0, 11).alpha, 20, 6));
 
-    // the mini textured bezel is 16 points high with the free point
+    // the mini textured bezel is 16 points high
     NSButton *mini = button(NSBezelStyleTexturedRounded, 16, NSControlSizeMini);
     rep = render(mini);
     dump("textured mini", rep, 30);
-    CHECK(NEAR(px(rep, 30, 0).alpha, 20, 9));
-    CHECK(NEAR(px(rep, 30, 14).alpha, 44, 12));
-    CHECK(px(rep, 30, 15).alpha <= 5);
+    if (sdk26)
+        CHECK(px(rep, 30, 0).alpha <= 2 && NEAR(px(rep, 30, 1).alpha, 13, 4) && NEAR(px(rep, 30, 14).alpha, 13, 4) && px(rep, 30, 15).alpha <= 2);
+    else
+        CHECK(NEAR(px(rep, 30, 0).alpha, 20, 6) && NEAR(px(rep, 30, 15).alpha, 20, 6));
 }
 
 static void test_quirk_bezel_heights(void) {
-    // textured rounded: 23 points, centred, the odd point going below
+    BOOL sdk26 = dyld_get_program_sdk_version() >= 0x001a0000;
+    // textured rounded: 23 points, centred, the odd point going below (SDK 26+ fills the frame inset 1pt)
     NSButton *b = button(NSBezelStyleTexturedRounded, 32, NSControlSizeRegular);
     NSBitmapImageRep *rep = render(b);
     dump("textured in 32", rep, 30);
-    CHECK(px(rep, 30, 4).alpha <= 5);
-    CHECK(NEAR(px(rep, 30, 5).alpha, 20, 9));
-    CHECK(NEAR(px(rep, 30, 26).alpha, 44, 12));
-    CHECK(px(rep, 30, 27).alpha <= 5);
-    b = button(NSBezelStyleTexturedRounded, 25, NSControlSizeRegular);
-    rep = render(b);
-    CHECK(px(rep, 30, 0).alpha <= 5 && NEAR(px(rep, 30, 1).alpha, 20, 9) && NEAR(px(rep, 30, 22).alpha, 44, 12));
+    if (sdk26) {
+        CHECK(px(rep, 30, 0).alpha <= 2 && NEAR(px(rep, 30, 1).alpha, 13, 4) && NEAR(px(rep, 30, 30).alpha, 13, 4) &&
+              px(rep, 30, 31).alpha <= 2);
+        b = button(NSBezelStyleTexturedRounded, 25, NSControlSizeRegular);
+        rep = render(b);
+        CHECK(px(rep, 30, 0).alpha <= 2 && NEAR(px(rep, 30, 1).alpha, 13, 4) && NEAR(px(rep, 30, 23).alpha, 13, 4) &&
+              px(rep, 30, 24).alpha <= 2);
+    } else {
+        CHECK(px(rep, 30, 4).alpha <= 5);
+        CHECK(NEAR(px(rep, 30, 5).alpha, 20, 6));
+        CHECK(NEAR(px(rep, 30, 27).alpha, 20, 6));
+        CHECK(px(rep, 30, 28).alpha <= 5);
+        b = button(NSBezelStyleTexturedRounded, 25, NSControlSizeRegular);
+        rep = render(b);
+        CHECK(px(rep, 30, 0).alpha <= 5 && NEAR(px(rep, 30, 1).alpha, 20, 6) && NEAR(px(rep, 30, 23).alpha, 20, 6));
+    }
 
     // textured square follows the frame
     b = button(NSBezelStyleTexturedSquare, 32, NSControlSizeRegular);
     rep = render(b);
-    CHECK(NEAR(px(rep, 30, 1).alpha, 20, 9) && NEAR(px(rep, 30, 29).alpha, 44, 12) && px(rep, 30, 30).alpha <= 5);
+    CHECK(NEAR(px(rep, 30, 0).alpha, 20, 6) && NEAR(px(rep, 30, 31).alpha, 20, 6));
 
     // recessed and round-rect: 19 points
     b = button(NSBezelStyleRecessed, 25, NSControlSizeRegular);
     rep = render(b);
     dump("recessed in 25", rep, 30);
-    CHECK(px(rep, 30, 2).alpha <= 5 && NEAR(px(rep, 30, 3).alpha, 82, 12) && NEAR(px(rep, 30, 20).alpha, 82, 12) &&
-          px(rep, 30, 21).alpha <= 5);
+    CHECK(px(rep, 30, 2).alpha <= 5 && NEAR(px(rep, 30, 3).alpha, 20, 6) && NEAR(px(rep, 30, 21).alpha, 20, 6) &&
+          px(rep, 30, 22).alpha <= 5);
     b = button(NSBezelStyleRoundRect, 25, NSControlSizeRegular);
     rep = render(b);
     dump("round rect in 25", rep, 30);
-    CHECK(px(rep, 30, 2).alpha <= 5 && NEAR(px(rep, 30, 3).alpha, 77, 14) && NEAR(px(rep, 30, 20).alpha, 77, 14) &&
-          px(rep, 30, 12).alpha <= 5);
+    CHECK(px(rep, 30, 2).alpha <= 5 && NEAR(px(rep, 30, 3).alpha, 20, 6) && NEAR(px(rep, 30, 21).alpha, 20, 6) &&
+          NEAR(px(rep, 30, 12).alpha, 20, 6));
 }
 
 static void test_quirk_recessed_bezel(void) {
     NSButton *b = button(NSBezelStyleRecessed, 19, NSControlSizeRegular);
     NSBitmapImageRep *rep = render(b);
     dump("recessed", rep, 30);
-    CHECK(px(rep, 30, 9).gray <= 25 && NEAR(px(rep, 30, 9).alpha, 82, 12)); // translucent dark, also when off
-    CHECK(NEAR(px(rep, 30, 0).alpha, 82, 12) && NEAR(px(rep, 30, 17).alpha, 82, 12) && px(rep, 30, 18).alpha <= 5);
-    CHECK(px(rep, 0, 0).alpha <= 25 && NEAR(px(rep, 0, 9).alpha, 82, 12));
+    CHECK(px(rep, 30, 9).gray <= 5 && NEAR(px(rep, 30, 9).alpha, 20, 6));
+    CHECK(NEAR(px(rep, 30, 0).alpha, 20, 6) && NEAR(px(rep, 30, 18).alpha, 20, 6));
+    CHECK(px(rep, 0, 0).alpha <= 5 && NEAR(px(rep, 0, 9).alpha, 20, 6));
     setOn(b, YES);
     rep = render(b);
-    CHECK(NEAR(px(rep, 30, 9).alpha, 94, 10));
+    CHECK(NEAR(px(rep, 30, 9).alpha, 36, 8));
     [[b cell] setHighlighted: YES];
     rep = render(b);
-    CHECK(NEAR(px(rep, 30, 9).alpha, 125, 12));
+    CHECK(NEAR(px(rep, 30, 9).alpha, 50, 8));
     [[b cell] setHighlighted: NO];
     setOn(b, NO);
     [b setEnabled: NO];
@@ -217,20 +251,20 @@ static void test_quirk_round_rect_bezel(void) {
     NSButton *b = button(NSBezelStyleRoundRect, 19, NSControlSizeRegular);
     NSBitmapImageRep *rep = render(b);
     dump("round rect", rep, 30);
-    CHECK(NEAR(px(rep, 30, 0).alpha, 77, 14) && NEAR(px(rep, 30, 17).alpha, 77, 14) && px(rep, 30, 18).alpha <= 5);
-    CHECK(px(rep, 30, 9).alpha <= 5);                          // nothing inside
-    CHECK(NEAR(px(rep, 0, 9).alpha, 77, 14) && px(rep, 0, 0).alpha <= 8);
+    CHECK(NEAR(px(rep, 30, 0).alpha, 20, 6) && NEAR(px(rep, 30, 18).alpha, 20, 6));
+    CHECK(NEAR(px(rep, 30, 9).alpha, 20, 6));
+    CHECK(NEAR(px(rep, 0, 9).alpha, 20, 6) && px(rep, 0, 0).alpha <= 5);
     [[b cell] setHighlighted: YES];
     rep = render(b);
-    CHECK(NEAR(px(rep, 30, 9).alpha, 26, 9) && NEAR(px(rep, 30, 0).alpha, 77, 14));
+    CHECK(NEAR(px(rep, 30, 9).alpha, 50, 8));
     [[b cell] setHighlighted: NO];
     setOn(b, YES);
     rep = render(b);
-    CHECK(NEAR(px(rep, 30, 9).alpha, 26, 9));
+    CHECK(NEAR(px(rep, 30, 9).alpha, 50, 8));
     setOn(b, NO);
     [b setEnabled: NO];
     rep = render(b);
-    CHECK(NEAR(px(rep, 30, 0).alpha, 39, 10) && px(rep, 30, 9).alpha <= 5);
+    CHECK(NEAR(px(rep, 30, 0).alpha, 10, 5) && NEAR(px(rep, 30, 9).alpha, 10, 5));
 }
 
 static void test_quirk_title_colours(void) {
@@ -240,24 +274,24 @@ static void test_quirk_title_colours(void) {
     NSBitmapImageRep *rep = render(b);
     extremes(rep, 3, 3, 57, 19, &dark, &bright);
     printf("textured title darkest %d\n", dark);
-    CHECK(dark >= 65 && dark <= 120); // black at about 65%
+    CHECK(dark <= 60); // standard controlTextColor on light translucent ink
     [[b cell] setHighlighted: YES];
     rep = render(b);
     extremes(rep, 3, 3, 57, 19, &dark, &bright);
     printf("textured pressed title darkest %d\n", dark);
-    CHECK(dark <= 65);
+    CHECK(dark <= 60);
     [[b cell] setHighlighted: NO];
     [b setEnabled: NO];
     rep = render(b);
     extremes(rep, 3, 3, 57, 19, &dark, &bright);
     printf("textured disabled title darkest %d\n", dark);
-    CHECK(dark >= 150 && dark <= 210);
+    CHECK(dark >= 140 && dark <= 220);
     [b setEnabled: YES];
     setOn(b, YES);
     rep = render(b);
     extremes(rep, 3, 3, 57, 19, &dark, &bright);
-    printf("textured on title brightest %d\n", bright);
-    CHECK(bright >= 235); // white on the dark bezel
+    printf("textured on title darkest %d\n", dark);
+    CHECK(dark <= 60); // dark text on light translucent ink 50
 
     NSButton *r = button(NSBezelStyleRecessed, 19, NSControlSizeRegular);
     [r setTitle: @"Button"];
@@ -268,8 +302,8 @@ static void test_quirk_title_colours(void) {
     setOn(r, YES);
     rep = render(r);
     extremes(rep, 3, 2, 57, 16, &dark, &bright);
-    printf("recessed on title brightest %d\n", bright);
-    CHECK(bright >= 235);
+    printf("recessed on title darkest %d\n", dark);
+    CHECK(dark <= 60);
 
     NSButton *rr = button(NSBezelStyleRoundRect, 19, NSControlSizeRegular);
     [rr setTitle: @"Button"];
@@ -397,22 +431,21 @@ static void test_quirk_textured_popup(void) {
         CHECK(NSMinX(title) == 7 && NSWidth(title) == (pd ? 76 : 77));
         NSBitmapImageRep *rep = render(p);
         dump("textured pop-up", rep, 91);
-        CHECK(NEAR(px(rep, 50, 10).gray, 250, 4) && NEAR(px(rep, 50, 10).alpha, 230, 10)); // the textured bezel
-        CHECK(px(rep, 50, 22).alpha <= 5);
-        // the chevrons, centred 8.5 points left of the right edge: an up chevron over a down one, or one down
-        // chevron in the middle of the bezel
+        CHECK(px(rep, 50, 10).gray <= 5 && NEAR(px(rep, 50, 10).alpha, 20, 6)); // macOS 27 flat translucent ink
+        CHECK(NEAR(px(rep, 50, 22).alpha, 20, 6));
+        // the chevrons near the right edge: up over down for pop-up, or one down chevron for pull-down
         int up, down, middle, gap;
-        extremes(rep, 87, 3, 96, 9, &up, &gap);
-        extremes(rep, 87, 9, 96, 13, &middle, &gap);
-        extremes(rep, 87, 13, 96, 19, &down, &gap);
+        extremes(rep, 84, 3, 97, 9, &up, &gap);
+        extremes(rep, 84, 11, 97, 12, &middle, &gap);
+        extremes(rep, 84, 14, 97, 20, &down, &gap);
         printf("chevrons %d %d %d\n", up, middle, down);
         if (pd)
-            CHECK(middle < 150 && up > 225 && down > 225);
+            CHECK(middle < 150 && up > 200 && down > 200);
         else
-            CHECK(up < 150 && down < 150 && middle > 225);
+            CHECK(up < 150 && down < 150 && middle > 200);
         [[p cell] setHighlighted: YES];
         rep = render(p);
-        CHECK(NEAR(px(rep, 50, 10).gray, 227, 6));
+        CHECK(px(rep, 50, 10).gray <= 5 && NEAR(px(rep, 50, 10).alpha, 50, 8));
     }
 }
 

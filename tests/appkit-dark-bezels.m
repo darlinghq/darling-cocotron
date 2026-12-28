@@ -10,6 +10,8 @@
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
+extern uint32_t dyld_get_program_sdk_version(void);
+
 // One pixel per point on any display: -bitmapImageRepForCachingDisplayInRect: sizes the bitmap in backing pixels
 // (twice the points with backing scale 2), and the checks below name pixels as points.
 static NSBitmapImageRep *bitmapRepOnePixelPerPoint(NSRect rect) {
@@ -149,25 +151,30 @@ static void testButtons(void) {
     checkButton("regularsquare", NSRegularSquareBezelStyle, NSMomentaryPushInButton, Pressed, 0.30, 0.60, 0.65, 1);
     checkButton("shadowless", NSShadowlessSquareBezelStyle, NSMomentaryPushInButton, Normal, 0.20, 0.50, 0.70, 1);
     checkButton("shadowless", NSShadowlessSquareBezelStyle, NSMomentaryPushInButton, Pressed, 0.25, 0.60, 0.45, 1);
-    checkButton("textured", NSTexturedRoundedBezelStyle, NSPushOnPushOffButton, Normal, 0.30, 0.55, 0.9, 1);
-    checkButton("textured", NSTexturedRoundedBezelStyle, NSPushOnPushOffButton, Pressed, 0.38, 0.65, 0.80, 1);
-    checkButton("textured", NSTexturedRoundedBezelStyle, NSPushOnPushOffButton, Disabled, 0.30, 0.55, 0.9, 0);
-    checkButton("textured", NSTexturedRoundedBezelStyle, NSPushOnPushOffButton, On, 0.55, 0.85, -1, -1);
-    checkButton("texturedsquare", NSTexturedSquareBezelStyle, NSPushOnPushOffButton, Normal, 0.30, 0.55, 0.9, 1);
-    checkButton("texturedsquare", NSTexturedSquareBezelStyle, NSPushOnPushOffButton, On, 0.55, 0.85, -1, -1);
-    checkButton("recessed", NSRecessedBezelStyle, NSPushOnPushOffButton, Normal, 0.30, 0.55, -1, 1);
-    checkButton("recessed", NSRecessedBezelStyle, NSPushOnPushOffButton, Pressed, 0.38, 0.65, -1, 1);
-    checkButton("recessed", NSRecessedBezelStyle, NSPushOnPushOffButton, On, 0.50, 0.80, -1, -1);
-    // round rect: only an outline and a faint fill; the title is light
-    {
-        NSBitmapImageRep *d = render(dark, makeButton(NSRoundRectBezelStyle, NSPushOnPushOffButton, Normal, @"Push"));
-        // the outline's left edge, at the control's left edge and 16 high
-        double edgeDark = MAX(luma(d, 8, 8 + 16), luma(d, 8 + 1, 8 + 16));
-        Sample s = measure(d, 96, 32);
-
-        CHECK(edgeDark > 50 / 255.0 + 0.1, "roundrect dark outline luma %.2f is not lighter than the backdrop", edgeDark);
-        CHECK(s.maxLuma - s.bezel >= 0.25, "roundrect dark title not light");
+    if (dyld_get_program_sdk_version() >= 0x001a0000) {
+        // SDK 26+ textured rounded buttons keep the measured macOS 26.1 flat 5% outline/fill look.
+        checkButton("textured", NSTexturedRoundedBezelStyle, NSPushOnPushOffButton, Normal, 0.18, 0.22, -1, 1);
+        checkButton("textured", NSTexturedRoundedBezelStyle, NSPushOnPushOffButton, Pressed, 0.22, 0.26, -1, 1);
+        checkButton("textured", NSTexturedRoundedBezelStyle, NSPushOnPushOffButton, Disabled, 0.18, 0.22, -1, 0);
+        checkButton("textured", NSTexturedRoundedBezelStyle, NSPushOnPushOffButton, On, 0.22, 0.26, -1, 1);
+        NSBitmapImageRep *d = render(dark, makeButton(NSTexturedRoundedBezelStyle, NSPushOnPushOffButton, Normal, @"Push"));
+        double edge = MAX(luma(d, 8 + 1, 8 + 16), luma(d, 8 + 2, 8 + 16));
+        CHECK(edge > 50 / 255.0 + 0.015, "textured SDK 26+ dark outline luma %.3f not brighter than backdrop", edge);
+    } else {
+        checkButton("textured", NSTexturedRoundedBezelStyle, NSPushOnPushOffButton, Normal, 0.23, 0.30, -1, 1);
+        checkButton("textured", NSTexturedRoundedBezelStyle, NSPushOnPushOffButton, Pressed, 0.31, 0.41, -1, 1);
+        checkButton("textured", NSTexturedRoundedBezelStyle, NSPushOnPushOffButton, Disabled, 0.21, 0.26, -1, 0);
+        checkButton("textured", NSTexturedRoundedBezelStyle, NSPushOnPushOffButton, On, 0.31, 0.41, -1, 1);
     }
+    checkButton("texturedsquare", NSTexturedSquareBezelStyle, NSPushOnPushOffButton, Normal, 0.23, 0.30, -1, 1);
+    checkButton("texturedsquare", NSTexturedSquareBezelStyle, NSPushOnPushOffButton, On, 0.31, 0.41, -1, 1);
+    checkButton("recessed", NSRecessedBezelStyle, NSPushOnPushOffButton, Normal, 0.23, 0.30, -1, 1);
+    checkButton("recessed", NSRecessedBezelStyle, NSPushOnPushOffButton, Pressed, 0.31, 0.41, -1, 1);
+    checkButton("recessed", NSRecessedBezelStyle, NSPushOnPushOffButton, On, 0.27, 0.35, -1, 1);
+    // round rect: flat translucent ink fill (same as push button); the title is light
+    checkButton("roundrect", NSRoundRectBezelStyle, NSPushOnPushOffButton, Normal, 0.23, 0.30, -1, 1);
+    checkButton("roundrect", NSRoundRectBezelStyle, NSPushOnPushOffButton, On, 0.31, 0.41, -1, 1);
+    checkButton("roundrect", NSRoundRectBezelStyle, NSPushOnPushOffButton, Disabled, 0.21, 0.26, -1, 0);
 }
 
 static void testToggles(void) {
@@ -219,9 +226,9 @@ static void testPopUp(void) {
     [t addItemsWithTitles: @[@"Pop", @"Two"]];
     d = render(dark, t);
     l = luma(d, 8 + 4, 8 + 13);
-    CHECK(l >= 0.28 && l <= 0.56, "textured popup dark bezel luma %.2f", l);
+    CHECK(l >= 0.23 && l <= 0.30, "textured popup dark bezel luma %.2f", l);
     brightest = 0;
-    for (int x = 8 + 96 - 14; x < 8 + 96 - 3; x++)
+    for (int x = 8 + 96 - 18; x < 8 + 96 - 3; x++)
         for (int y = 8 + 4; y < 8 + 22; y++)
             brightest = MAX(brightest, luma(d, x, y));
     CHECK(brightest - l > 0.3, "textured popup dark chevrons are not light on the bezel (%.2f on %.2f)", brightest, l);

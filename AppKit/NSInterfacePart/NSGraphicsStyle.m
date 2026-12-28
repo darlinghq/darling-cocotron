@@ -2004,52 +2004,20 @@ static void NSAquaFillGradient(NSBezierPath *path, NSRect rect, const CGFloat *t
     NSRectFillUsingOperation(rect, NSCompositeSourceOver);
 }
 
-// QUIRK: a recessed button on macOS 10.14 (light appearance) is a rounded rectangle (radius 4, 3 at the mini size)
-// of a near black at 32% opacity, 37% in the on state and 49% while pressed, and draws no bezel when disabled; a
-// round-rect button is a one point outline (radius 4.5 outside) of black at 30% (15% disabled), with black at 10%
-// inside when on or pressed. Not documented. Evidence: black-box renders of NSButton on macOS 10.14.4 at 1x (tier 2),
-// probes mac-probes/aqua-toolbar.m and aqua-toolbar-2.m of the research notes.
-// Test: appkit-toolbar-controls-aqua.m (test_quirk_recessed_bezel, test_quirk_round_rect_bezel)
-- (void) drawRecessedBezelInRect: (NSRect) rect
-                         pressed: (BOOL) pressed
-                              on: (BOOL) on
-                     controlSize: (NSControlSize) controlSize
-{
-    NSRect body = NSMakeRect(NSMinX(rect), NSMinY(rect) + 1, NSWidth(rect), NSHeight(rect) - 1);
-    CGFloat radius = MIN(controlSize == NSMiniControlSize ? 3 : 4, MIN(NSWidth(body), NSHeight(body)) / 2);
-    CGFloat gray = pressed ? 2 / 255.0 : (on ? 5 / 255.0 : 12 / 255.0);
-    CGFloat alpha = pressed ? 0.49 : (on ? 0.37 : 0.32);
-
-    if (NSAquaDrawsDark()) {
-        // translucent white instead of near black; the on state is the lightest
-        gray = 1;
-        alpha = pressed ? 0.36 : (on ? 0.55 : 0.25);
-    }
-
-    [[NSColor colorWithCalibratedWhite: gray alpha: alpha] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect: body xRadius: radius yRadius: radius] fill];
+// GUESS: the published pictures of macOS 27 show no textured, recessed or round-rect button. They are drawn from the same
+// inks as a push button: a textured and a round-rect button is a push button of its own height, its on state the selected
+// segment; a recessed button uses the same translucent ink, with 36 in its on state.
+// Tests: appkit-toolbar-controls-aqua.m, appkit-recessed-pulldown-aqua-controls.m
+- (void) drawTexturedBezelInRect: (NSRect) rect pressed: (BOOL) pressed on: (BOOL) on enabled: (BOOL) enabled {
+    if (NSWidth(rect) < 2 || NSHeight(rect) < 4)
+        return;
+    [NSAquaInk(!enabled ? NSAquaDisabledFillLevel : (pressed || on ? NSAquaSelectedFillLevel : NSAquaFillLevel)) setFill];
+    [NSAquaRoundedPath(rect, NSAquaCornerRadius(NSHeight(rect))) fill];
 }
 
-- (void) drawRoundRectBezelInRect: (NSRect) rect filled: (BOOL) filled enabled: (BOOL) enabled {
-    NSRect body = NSMakeRect(NSMinX(rect), NSMinY(rect) + 1, NSWidth(rect), NSHeight(rect) - 1);
-    CGFloat radius = MIN(4.5, MIN(NSWidth(body), NSHeight(body)) / 2);
-    NSBezierPath *outline = [NSBezierPath bezierPathWithRoundedRect: NSInsetRect(body, 0.5, 0.5)
-                                                            xRadius: MAX(radius - 0.5, 0)
-                                                            yRadius: MAX(radius - 0.5, 0)];
-
-    if (NSWidth(body) < 3 || NSHeight(body) < 3)
-        return;
-    CGFloat ink = NSAquaDrawsDark() ? 1 : 0;
-
-    if (filled) {
-        [[NSColor colorWithCalibratedWhite: ink alpha: 0.1] setFill];
-        [[NSBezierPath bezierPathWithRoundedRect: NSInsetRect(body, 1, 1)
-                                         xRadius: MAX(radius - 1, 0)
-                                         yRadius: MAX(radius - 1, 0)] fill];
-    }
-    [[NSColor colorWithCalibratedWhite: ink alpha: enabled ? 0.3 : 0.15] setStroke];
-    [outline setLineWidth: 1];
-    [outline stroke];
+- (void) drawRecessedBezelInRect: (NSRect) rect pressed: (BOOL) pressed on: (BOOL) on {
+    [NSAquaInk(pressed ? NSAquaSelectedFillLevel : (on ? 36 : NSAquaFillLevel)) setFill];
+    [NSAquaRoundedPath(rect, NSAquaCornerRadius(NSHeight(rect))) fill];
 }
 
 // QUIRK: a textured pop-up button shows two dark chevrons (up over down) near its right edge and a pull-down one

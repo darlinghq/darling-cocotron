@@ -303,10 +303,11 @@ typedef struct _Margins {
 @end
 
 @interface NSGraphicsStyle (NSTexturedControlsAqua)
-/* The bezels of textured (rounded and square), recessed and round-rect buttons, which textured segmented controls
-   and pop-up buttons share. rect is the artwork rectangle in an unflipped coordinate system: the bezel and the
-   point below it that it leaves free (a textured square bezel leaves one point at the top and the sides and two at
-   the bottom). on is the on state of a button or a selected segment; pressed is a button being clicked. */
+/* The bezels of textured and round-rect buttons, and of recessed ones. on is the on state of a button; pressed is a button being
+   clicked. */
+- (void) drawTexturedBezelInRect: (NSRect) rect pressed: (BOOL) pressed on: (BOOL) on enabled: (BOOL) enabled;
+- (void) drawRecessedBezelInRect: (NSRect) rect pressed: (BOOL) pressed on: (BOOL) on;
+/* The bezels of textured segmented controls (kept until NSSegmentedCell moves to the macOS 27 strip). */
 - (void) drawTexturedBezelInRect: (NSRect) rect
                           square: (BOOL) square
                          pressed: (BOOL) pressed
@@ -316,13 +317,6 @@ typedef struct _Margins {
 - (NSRect) texturedBezelInteriorForRect: (NSRect) rect square: (BOOL) square;
 /* A one point separator between two segments, or along an edge of a selected one. */
 - (void) drawTexturedSegmentSeparatorInRect: (NSRect) rect;
-/* A recessed button: a translucent dark rounded rectangle, darker when on or pressed. */
-- (void) drawRecessedBezelInRect: (NSRect) rect
-                         pressed: (BOOL) pressed
-                              on: (BOOL) on
-                     controlSize: (NSControlSize) controlSize;
-/* A round-rect button: a thin outline, with a light tint inside when on or pressed. */
-- (void) drawRoundRectBezelInRect: (NSRect) rect filled: (BOOL) filled enabled: (BOOL) enabled;
 /* The up and down chevrons of a textured pop-up button (one down chevron for a pull-down), near the right edge of
    the artwork rectangle rect, in an unflipped coordinate system. */
 - (void) drawTexturedPopUpArrowsInRect: (NSRect) rect
