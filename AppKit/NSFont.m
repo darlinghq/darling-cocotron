@@ -315,6 +315,12 @@ static CGFloat sizeOrDefault(CGFloat size, CGFloat defaultSize) {
     return [self messageFontOfSize: size];
 }
 
+// QUIRK: private; an app was seen to send it. It answers the system font of the light weight, with size 0 or less as the
+// system font size: Tier 2 (black-box), macOS 26, tests/appkit-light-system-font.m
++ (NSFont *) _lightSystemFontOfSize: (CGFloat) size {
+    return [self systemFontOfSize: size weight: NSFontWeightLight];
+}
+
 static NSFont *nsFontFromCoreTextFont(CTFontRef ctFont) {
     if (ctFont == NULL)
         return nil;

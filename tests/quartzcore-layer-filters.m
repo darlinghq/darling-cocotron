@@ -181,7 +181,7 @@ static void testChangesDuringFrames(void) {
     [renderer release];
 }
 
-static CALayer *filteredLate;
+static NSArray *filteredLate;
 static volatile CFTimeInterval filterTime;
 
 static void *setFilterAtTime(void *argument) {
@@ -189,7 +189,8 @@ static void *setFilterAtTime(void *argument) {
         NSArray *filters = @[blur(5)];
         while (CACurrentMediaTime() < filterTime)
             ;
-        setFilters(filteredLate, filters);
+        for (CALayer *layer in filteredLate)
+            setFilters(layer, filters);
     }
     return NULL;
 }
@@ -210,7 +211,8 @@ static void testShadowDuringFrames(void) {
     [root addSublayer: caster];
     for (int i = 0; i < 400; i++)
         addLayer(caster, CGRectMake(i % 20 * 2, i / 20 * 2, 1, 1));
-    filteredLate = addLayer(caster, CGRectMake(60, 60, 20, 20));
+    CALayer *late = addLayer(caster, CGRectMake(60, 60, 20, 20));
+    filteredLate = @[late];
     CARenderer *renderer = newRenderer(root);
     CFTimeInterval frameTime = 0;
     int stale = 0;
@@ -232,7 +234,7 @@ static void testShadowDuringFrames(void) {
                 continue;
             }
             pthread_join(thread, NULL);
-            filteredLate.filters = nil;
+            late.filters = nil;
             drawWith(renderer);
             static const int expected[] = {0, 0, 255, 255, 255, 255, 0, 0};
             for (int i = 0; i < 8; i++) {
@@ -246,6 +248,60 @@ static void testShadowDuringFrames(void) {
     if (stale > 0) {
         failures++;
         printf("FAIL the shadow is still blurred without the filter in %d of %d rounds\n", stale, (int) ROUNDS);
+    }
+    [renderer release];
+}
+
+// Layers of one shape can share the picture of their shadow. A filter that a second thread sets while it is made
+// is not in it.
+static void testSharedShadowDuringFrames(void) {
+    enum { ROUNDS = 300, LAYERS = 36 };
+    CALayer *root = [CALayer layer];
+    root.frame = CGRectMake(0, 0, SIZE, SIZE);
+    CGColorRef white = CGColorCreateGenericRGB(1, 1, 1, 1);
+    for (int i = 0; i < LAYERS; i++) {
+        CALayer *layer = addLayer(root, CGRectMake(i % 6 * 32, i / 6 * 32, 14, 14));
+        layer.shadowOpacity = 1;
+        layer.shadowRadius = 0;
+        layer.shadowOffset = CGSizeMake(16, 0);
+        layer.shadowColor = white;
+        layer.borderColor = white;
+    }
+    CGColorRelease(white);
+    filteredLate = root.sublayers;
+    CARenderer *renderer = newRenderer(root);
+    CFTimeInterval frameTime = 0;
+    int stale = 0, shape = 0;
+    for (int round = -5; round < ROUNDS; round++) {
+        @autoreleasepool {
+            // A shape that was not there before, and looks the same.
+            for (CALayer *layer in filteredLate)
+                layer.borderWidth = 1 + shape++ / 16384.0;
+            [CATransaction flush];
+            CFTimeInterval start = CACurrentMediaTime();
+            pthread_t thread;
+            if (round >= 0) {
+                filterTime = start + frameTime * round / ROUNDS;
+                pthread_create(&thread, NULL, setFilterAtTime, NULL);
+            }
+            drawWith(renderer);
+            if (round < 0) {
+                frameTime = CACurrentMediaTime() - start;
+                continue;
+            }
+            pthread_join(thread, NULL);
+            for (CALayer *layer in filteredLate)
+                layer.filters = nil;
+            drawWith(renderer);
+            BOOL sharp = YES;
+            for (int i = 0; i < LAYERS; i++)
+                sharp = sharp && pixels[((i / 6 * 32 + 7) * SIZE + i % 6 * 32 + 23) * 4 + 1] >= 255 - TOLERANCE;
+            stale += !sharp;
+        }
+    }
+    if (stale > 0) {
+        failures++;
+        printf("FAIL a shared shadow is still blurred without the filter in %d of %d rounds\n", stale, (int) ROUNDS);
     }
     [renderer release];
 }
@@ -400,6 +456,7 @@ int main(void) {
 
         testChangesDuringFrames();
         testShadowDuringFrames();
+        testSharedShadowDuringFrames();
     }
     if (failures == 0)
         puts("PASS");

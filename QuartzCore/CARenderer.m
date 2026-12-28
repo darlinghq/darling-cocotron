@@ -508,25 +508,23 @@ static void startAnimationsInLayer(CALayer *layer, CFTimeInterval parentTime) {
 - (void) beginFrameAtTime: (CFTimeInterval) currentTime
                 timeStamp: (CVTimeStamp *) timeStamp
 {
+    CALayer *root = NS_EXTRA(CARenderer, self)->_rootLayer;
     const uint64_t frame = CAFrameBegin();
     @try {
         NSAutoreleasePool *pool = [NSAutoreleasePool new];
-        CALayer *root = NS_EXTRA(CARenderer, self)->_rootLayer;
-
         startAnimationsInLayer(root, timeOfSuperlayer(root, currentTime));
-
-        NS_EXTRA(CARenderer, self)->_frameTime = currentTime;
-        NS_EXTRA(CARenderer, self)->_inFrame = YES;
-
-        NS_EXTRA(CARenderer, self)->_updateBounds = CGRectNull;
-        NS_EXTRA(CARenderer, self)->_updateComputed = NO;
-        // Only a program that asks for the update region pays for comparing the frames
-        if (NS_EXTRA(CARenderer, self)->_tracksUpdates)
-            [self _computeUpdateBounds];
         [pool drain];
     } @finally {
         CAFrameEnd(frame);
     }
+    NS_EXTRA(CARenderer, self)->_frameTime = currentTime;
+    NS_EXTRA(CARenderer, self)->_inFrame = YES;
+
+    NS_EXTRA(CARenderer, self)->_updateBounds = CGRectNull;
+    NS_EXTRA(CARenderer, self)->_updateComputed = NO;
+    // Only a program that asks for the update region pays for comparing the frames
+    if (NS_EXTRA(CARenderer, self)->_tracksUpdates)
+        [self _computeUpdateBounds];
 }
 
 - (CFTimeInterval) _renderTime {
@@ -1674,7 +1672,8 @@ typedef struct {
     // drawn with when that is not its own.
     CALayer *silhouette;
     CGSize silhouetteSize;
-    // Whether it is drawn as the input of its filters instead: without them, its clip and its mask.
+    // Whether it is drawn as the input of its filters instead: without them, its clip and its mask. A shared
+    // shape is drawn like that, too: another thread may have set them since the shape was found to have none.
     BOOL isFilterInput;
 } CARendererFrameState;
 
@@ -3693,6 +3692,7 @@ typedef struct {
     CGRect extent; // of the layer and its sublayers, what shows of it
     unsigned long stamp;
     BOOL animating;
+    CGSize reach; // of the blurs of its superlayers, in which it shows further away
 } CARendererLayerState;
 
 // The comparison of the layer tree with the previous frame.
@@ -3706,12 +3706,17 @@ typedef struct {
     // Of the superlayer
     CGRect clip;
     double rate; // of its time against the absolute one
+    CGSize reach; // of its blur and those of its superlayers
     BOOL rewound; // the frame is of an earlier time than the previous one
 } CARendererComparison;
 
 static CGRect visiblePart(CGRect rect, CGRect clip) {
     rect = CGRectIntersection(rect, clip);
     return CGRectIsEmpty(rect) ? CGRectNull : rect;
+}
+
+static CGRect spreadRect(CGRect rect, CGSize reach) {
+    return CGRectIsNull(rect) ? rect : CGRectInset(rect, -reach.width, -reach.height);
 }
 
 // Each part is cut to the bounds before it is joined: one far outside must not stretch the update.
@@ -3795,7 +3800,7 @@ static BOOL drawsAnywhere(CALayer *layer, CATransform3D toRoot, CFTimeInterval l
 // A change of a layer (its opacity, its transform) is one of its sublayers too.
 static void compareLayer(const CARendererComparison *comparison, CALayer *layer, CGRect extent,
                          unsigned long stamp, BOOL animating, BOOL replayed) {
-    CARendererLayerState state = {extent, stamp, animating};
+    CARendererLayerState state = {extent, stamp, animating, comparison->reach};
 
     if (backdropBlurRadius(layer) > 0)
         *comparison->backdrops = unionOfRects(*comparison->backdrops, extent);
@@ -3813,8 +3818,10 @@ static void compareLayer(const CARendererComparison *comparison, CALayer *layer,
 // For each layer of the previous frame; the key may be gone, so it is only compared.
 static void addLayerThatWentAway(const void *layer, const void *data, void *context) {
     const CARendererComparison *comparison = context;
-    if (!CFDictionaryContainsKey(comparison->current, layer))
-        addToUpdate(comparison, ((const CARendererLayerState *) [(NSData *) data bytes])->extent);
+    if (!CFDictionaryContainsKey(comparison->current, layer)) {
+        const CARendererLayerState *old = [(NSData *) data bytes];
+        addToUpdate(comparison, spreadRect(old->extent, old->reach));
+    }
 }
 
 static CGRect drawnExtentOfLayer(CALayer *layer, CATransform3D superlayerToRoot,
@@ -3847,7 +3854,6 @@ static CGRect unfilteredExtentOfLayer(CALayer *layer, CGRect bounds, CGPoint anc
     }
 
     // The sublayers of a masking layer show only inside its bounds.
-    clips = clips && !isTransformLayer;
     if (clips && comparison == NULL)
         return extent;
 
@@ -3883,28 +3889,67 @@ static CGRect unfilteredExtentOfLayer(CALayer *layer, CGRect bounds, CGPoint anc
 // The blur ends at three standard deviations.
 static const CGFloat kShadowBlurExtent = 3;
 
+// The largest texel a blur is made with, in standard deviations (see kShadowMaximumSigma)
+static const CGFloat kBlurTexel = 0.25;
+
+// The comparison of a layer that a blur of the given reach is applied to: what changes in it changes
+// the picture as far away as the blur reaches.
+static CGRect compareFilteredLayer(CALayer *layer, CGRect bounds, CGPoint anchorPoint, BOOL clips, CGFloat blur,
+                                   CATransform3D toRoot, CFTimeInterval currentTime,
+                                   const CARendererComparison *comparison)
+{
+    CGRect clip = comparison->clip;
+    BOOL perspective = toRoot.m14 != 0 || toRoot.m24 != 0;
+    // The sublayers are drawn flat before the blur, wherever they are in depth.
+    toRoot.m31 = toRoot.m32 = toRoot.m33 = toRoot.m34 = 0;
+    if (clips && !drawsAnywhere(layer, toRoot, currentTime))
+        clip = visiblePart(boundingBoxOfTransformedRect(CGRectMake(0, 0, bounds.size.width, bounds.size.height),
+                                                        toRoot), clip);
+    if (CGRectIsNull(clip))
+        return clip;
+
+    CATransform3D linear = toRoot;
+    linear.m41 = linear.m42 = linear.m43 = 0;
+    CGRect square = boundingBoxOfTransformedRect(CGRectMake(-blur, -blur, 2 * blur, 2 * blur), linear);
+    // The texture of the blurred picture is filtered, which can reach the next texel.
+    CGSize reach = CGSizeMake(square.size.width / 2 + 1, square.size.height / 2 + 1);
+
+    CGRect changed = CGRectNull, backdrops = CGRectNull;
+    CARendererComparison inside = *comparison;
+    inside.update = &changed;
+    inside.backdrops = &backdrops;
+    inside.bounds = spreadRect(comparison->bounds, reach);
+    inside.clip = spreadRect(clip, reach);
+    inside.reach.width += reach.width;
+    inside.reach.height += reach.height;
+    CGRect extent = unfilteredExtentOfLayer(layer, bounds, anchorPoint, NO, toRoot, currentTime, &inside);
+    if (perspective && !CGRectIsNull(changed))
+        changed = clip;
+
+    addToUpdate(comparison, visiblePart(spreadRect(changed, reach), clip));
+    *comparison->backdrops = unionOfRects(*comparison->backdrops, visiblePart(spreadRect(backdrops, reach), clip));
+    return visiblePart(spreadRect(extent, reach), clip);
+}
+
 // The same with the layer's filters.
 static CGRect compositedExtentOfLayer(CALayer *layer, CGRect bounds, CGPoint anchorPoint,
                                       CATransform3D toRoot, CFTimeInterval currentTime,
                                       const CARendererComparison *comparison)
 {
-    BOOL clips = [layer _clipsContents];
-    CGFloat radius = clips ? 0 : filterBlurRadius(layer, currentTime);
+    BOOL clips = [layer _clipsContents] && ![layer isKindOfClass: [CATransformLayer class]];
+    CGFloat radius = clips && comparison == NULL ? 0 : filterBlurRadius(layer, currentTime);
     if (!(radius > 0))
         return unfilteredExtentOfLayer(layer, bounds, anchorPoint, clips, toRoot, currentTime, comparison);
+    if (comparison != NULL)
+        return compareFilteredLayer(layer, bounds, anchorPoint, clips, (kShadowBlurExtent + kBlurTexel) * radius,
+                                    toRoot, currentTime, comparison);
 
-    // The sublayers are compared as they are; the layer itself takes what the blur of all of them covers.
-    CGRect compared = comparison == NULL ? CGRectNull :
-            unfilteredExtentOfLayer(layer, bounds, anchorPoint, NO, toRoot, currentTime, comparison);
-    CGRect inLayer = unfilteredExtentOfLayer(layer, bounds, anchorPoint, NO, CATransform3DIdentity,
-                                             currentTime, NULL);
+    CGRect inLayer = unfilteredExtentOfLayer(layer, bounds, anchorPoint, NO, CATransform3DIdentity, currentTime,
+                                             NULL);
     if (CGRectIsNull(inLayer))
-        return compared;
-    CGRect blurred = boundingBoxOfTransformedRect(
+        return inLayer;
+    return boundingBoxOfTransformedRect(
             CGRectInset(inLayer, -kShadowBlurExtent * radius, -kShadowBlurExtent * radius), toRoot);
-    if (comparison == NULL)
-        return blurred;
-    return unionOfRects(compared, visiblePart(blurred, comparison->clip));
 }
 
 // Where the layer has what casts its shadow, in its own coordinates from the corner of its bounds.
@@ -3934,7 +3979,7 @@ static CGRect drawnExtentOfLayer(CALayer *layer, CATransform3D superlayerToRoot,
     // Before the animations and the geometry, so that a change made meanwhile on another thread counts next time
     unsigned long stamp = comparison != NULL ? changeStampOfTree(layer, NO) : 0, stampWithSublayers = 0;
     BOOL hasAnims = [layer _hasAnyAnimations];
-    if (comparison != NULL && (hasAnims || layer.shadowOpacity > 0 || layer.filters != nil))
+    if (comparison != NULL && (hasAnims || layer.shadowOpacity > 0))
         stampWithSublayers = stamp * 1000003 + changeStampOfTree(layer, YES);
     CFTimeInterval currentTime = [layer _localTimeForParentTime: parentTime];
     CGPoint anchorPoint =
@@ -3969,9 +4014,13 @@ static CGRect drawnExtentOfLayer(CALayer *layer, CATransform3D superlayerToRoot,
     if ((!clips || comparison != NULL) && currentShadow(layer, hasAnims, currentTime, &shadow)) {
         CGRect inLayer = shadowExtent(&shadow, silhouetteExtent(layer, &shadow, bounds, anchorPoint, currentTime));
         if (!CGRectIsNull(inLayer)) {
+            if (comparison != NULL) {
+                CGFloat texel = kBlurTexel * MAX(shadow.radius, 0);
+                inLayer = CGRectInset(inLayer, -texel, -texel);
+            }
             CGRect inRoot = boundingBoxOfTransformedRect(inLayer, toRoot);
             if (comparison != NULL) {
-                // The texture of the shadow is filtered, which can reach the next pixel.
+                // The texture of the shadow is filtered, which can reach the next texel.
                 inRoot = visiblePart(CGRectInset(inRoot, -1, -1), comparison->clip);
                 if (clips)
                     inRoot = visiblePart(inRoot, boundingBoxOfTransformedRect(
@@ -3982,9 +4031,6 @@ static CGRect drawnExtentOfLayer(CALayer *layer, CATransform3D superlayerToRoot,
         followsSublayers = shadow.path == NULL;
     }
     if (comparison != NULL) {
-        // So does a blur of the layer
-        if (!clips && filterBlurRadius(layer, currentTime) > 0)
-            followsSublayers = YES;
         CFTimeInterval now = comparison->frameTime;
         double rate = comparison->rate * layer.speed;
         BOOL animating = nextChangeOfLayer(layer, currentTime, rate, now) <= now ||
@@ -4026,7 +4072,7 @@ typedef struct {
     GLint origin[2];    // the corner, in pixels from the corner of the layer's bounds
     GLint size[2];      // in pixels
     GLint level;        // a texel is 1 << level pixels wide and high
-    CGSize shapeSize;   // the size the layer is drawn with, zero for its own
+    CGSize shapeSize;   // for a shared shape, the size the layer is drawn with; otherwise zero
 } CARendererShadowRaster;
 
 // Where a shadow made for a smaller rectangle is stretched: along each axis the texels from middle on
@@ -4237,6 +4283,7 @@ static NSData *shadowShape(CALayer *layer, const CARendererShadow *shadow, CGRec
         *slice = pieces;
         shape.size = smaller.shapeSize;
     }
+    raster->shapeSize = shape.size;
     shape.shadowRadius = shadow->radius;
     for (int i = 0; i < 2; i++) {
         shape.raster.scale[i] = raster->scale[i];
@@ -4280,8 +4327,7 @@ static void reduceToTexels(const CARendererShadowRaster *raster) {
 }
 
 // Draws the layer and its sublayers into the bound texture, in the raster's pixels. Its alpha is
-// the silhouette. Leaves a mipmap whose base level has the raster's texels, unless the drawing is
-// the input of filters, which is reduced after it is made linear.
+// the silhouette.
 - (BOOL) _drawSilhouetteOfLayer: (CALayer *) layer
                   isFilterInput: (BOOL) isFilterInput
                          raster: (const CARendererShadowRaster *) raster
@@ -4331,8 +4377,6 @@ static void reduceToTexels(const CARendererShadowRaster *raster) {
                      clip: &clip];
 
     glBindTexture(GL_TEXTURE_2D, texture);
-    if (!isFilterInput)
-        reduceToTexels(raster);
     return YES;
 }
 
@@ -4520,12 +4564,17 @@ static const char kFilterFragmentShader[] =
     BOOL made;
     if (shadow->path != NULL)
         made = texImage2DShadowPath(shadow->path, bounds.origin, raster);
-    else
-        made = [self _drawSilhouetteOfLayer: layer isFilterInput: forFilter raster: raster texture: silhouette
+    else {
+        BOOL asFilterInput = forFilter || !CGSizeEqualToSize(raster->shapeSize, CGSizeZero);
+        made = [self _drawSilhouetteOfLayer: layer isFilterInput: asFilterInput raster: raster texture: silhouette
                               parentFlipped: parentFlipped atTime: currentTime
                                   allocated: blurred ? !ownTextures : allocated];
-    if (made && forFilter)
-        made = [self _linearize: silhouette into: texture raster: raster];
+        // A filter's input is reduced after it is made linear.
+        if (made && forFilter)
+            made = [self _linearize: silhouette into: texture raster: raster];
+        else if (made)
+            reduceToTexels(raster);
+    }
     if (made && blurred) {
         GLint width = raster->size[0] >> raster->level, height = raster->size[1] >> raster->level;
         GLenum format = forFilter ? GL_RGBA16F_ARB : GL_RGBA8;
@@ -4798,7 +4847,8 @@ static CGRect rasterRect(const CARendererShadowRaster *raster) {
 
     // A blurred layer is made as a shadow without an offset is, of the colours instead of the alpha.
     CARendererShadow blur = {.opacity = 1, .radius = radius};
-    CGRect drawn = unfilteredExtentOfLayer(layer, bounds, anchorPoint, NO, CATransform3DIdentity, currentTime, NULL);
+    CGRect drawn = unfilteredExtentOfLayer(layer, bounds, anchorPoint, NO, CATransform3DIdentity, currentTime,
+                                           NULL);
     CGRect extent = shadowExtent(&blur, drawn);
     if (CGRectIsNull(extent) || !rasterIsVisible(extent, matrix, frame, clip))
         return YES;
@@ -4919,7 +4969,7 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
     BOOL rewound = previous != NULL && time < NS_EXTRA(CARenderer, self)->_comparedTime;
     CARendererComparison comparison = {previous, current, &update, &backdrops,
                                        NS_EXTRA(CARenderer, self)->_bounds, time, CGRectInfinite,
-                                       rateOfSuperlayer(root), rewound};
+                                       rateOfSuperlayer(root), CGSizeZero, rewound};
 
     if (root != nil)
         drawnExtentOfLayer(root, CATransform3DIdentity, timeOfSuperlayer(root, time), NULL, &comparison);
@@ -4927,6 +4977,7 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
         CFDictionaryApplyFunction(previous, addLayerThatWentAway, &comparison);
     if (!CGRectIsNull(update))
         update = unionOfRects(update, backdrops);
+
     NS_EXTRA(CARenderer, self)->_comparedTime = time;
     [self _setLayerStates: current];
     return update;
@@ -4971,12 +5022,12 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
 - (CFTimeInterval) nextFrameTime {
     if (!NS_EXTRA(CARenderer, self)->_inFrame)
         return INFINITY;
+    CALayer *root = NS_EXTRA(CARenderer, self)->_rootLayer;
+    CFTimeInterval time = NS_EXTRA(CARenderer, self)->_frameTime;
     CFTimeInterval next = INFINITY;
     const uint64_t frame = CAFrameBegin();
     @try {
         NSAutoreleasePool *pool = [NSAutoreleasePool new];
-        CALayer *root = NS_EXTRA(CARenderer, self)->_rootLayer;
-        CFTimeInterval time = NS_EXTRA(CARenderer, self)->_frameTime;
         next = nextChangeOfTree(root, timeOfSuperlayer(root, time), rateOfSuperlayer(root), time);
         [pool drain];
     } @finally {
