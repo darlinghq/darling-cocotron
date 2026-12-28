@@ -19,6 +19,13 @@
 #import "CGSConnectionX11.h"
 #import "X11FreeArea.h"
 #import "CGSX11ScreenImage.h"
+
+// Pictures of chosen windows need CGDisplayStream's filter and libdispatch, which the ppc slice has neither of.
+#if defined(__ppc__) || defined(__ppc64__)
+#define CGS_CHOSEN_WINDOWS 0
+#else
+#define CGS_CHOSEN_WINDOWS 1
+#endif
 #import "CGSWindowX11.h"
 #import "X11DockSupport.h"
 #import "CGSX11Keyboard.h"
@@ -425,14 +432,17 @@ static void beforeWaitingCallback(CFRunLoopObserverRef observer, CFRunLoopActivi
 	XFlush(_display);
 }
 
+#if CGS_CHOSEN_WINDOWS
 static void doNothing(void* context)
 {
 }
+#endif
 
 -(void) dealloc
 {
 	[self _closeWatch];
 	pthread_mutex_destroy(&_watchLock);
+#if CGS_CHOSEN_WINDOWS
 	if (_screenReaderTimer != NULL)
 	{
 		dispatch_source_cancel(_screenReaderTimer);
@@ -440,6 +450,7 @@ static void doNothing(void* context)
 		dispatch_release(_screenReaderTimer);
 		dispatch_release(_screenReaderQueue);
 	}
+#endif
 	CGSX11ScreenReaderDestroy(_screenReader);
 	[_injector release];
 	[_screenReaderLock release];
@@ -3012,6 +3023,7 @@ static void crtcBoundingBox(Display* display, XRRScreenResources* resources, RRC
 	return YES;
 }
 
+#if CGS_CHOSEN_WINDOWS
 // Leaves the windows in the list that a picture with this filter shows, and says how many. `frame` is the place of the
 // filter's single window in root coordinates. The caller holds the server.
 static int chooseWindows(Display* display, NSDictionary* filter, CGSX11ScreenWindow* windows, int count, CGRect* frame)
@@ -3051,10 +3063,12 @@ static int chooseWindows(Display* display, NSDictionary* filter, CGSX11ScreenWin
 	}
 	return chosen;
 }
+#endif
 
 // How long the windows may take to draw themselves after they were asked to.
 static const CFTimeInterval kDrawingTime = 0.5, kDrawingPollInterval = 0.004;
 
+#if CGS_CHOSEN_WINDOWS
 // How long the server keeps the windows' pixels after the last picture of chosen windows, for the next one. Without them that
 // one waits again until the windows have drawn themselves.
 static const int64_t kReaderIdleSeconds = 5;
@@ -3095,6 +3109,7 @@ static void closeScreenReader(void* context)
 	dispatch_source_set_timer(_screenReaderTimer, dispatch_time(DISPATCH_TIME_NOW, kReaderIdleSeconds * NSEC_PER_SEC),
 		DISPATCH_TIME_FOREVER, NSEC_PER_SEC / 10);
 }
+#endif
 
 -(CGImageRef) newImageOfScreenRect:(CGRect)rect showsCursor:(BOOL)showsCursor filter:(NSDictionary*)filter again:(BOOL)again
 {
@@ -3118,7 +3133,11 @@ static void closeScreenReader(void* context)
 			_screenReaderTried = YES;
 			_screenReader = CGSX11ScreenReaderCreate();
 		}
+#if CGS_CHOSEN_WINDOWS
 		BOOL single = [filter objectForKey: (id) _kCGSDisplayStreamWindow] != nil;
+#else
+		BOOL single = NO;
+#endif
 		if (_screenReader == NULL || (CGRectIsNull(rect) && !single) || CGRectIsInfinite(rect))
 			return YES;
 		int x = 0, y = 0;
@@ -3132,6 +3151,7 @@ static void closeScreenReader(void* context)
 			return YES;
 		}
 
+#if CGS_CHOSEN_WINDOWS
 		if (!CGSX11ScreenReaderComposes(_screenReader))
 			return YES;
 		[self _keepScreenReader];
@@ -3170,6 +3190,9 @@ static void closeScreenReader(void* context)
 		*image = CGSX11ScreenReaderCopyWindows(_screenReader, windows, count, !single, x, y, width, height, showsCursor);
 		free(windows);
 		return YES;
+#else
+		return YES;
+#endif
 	}
 }
 
