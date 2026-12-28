@@ -92,10 +92,15 @@ static pid_t keyFocus(void) {
     return psn.hi == 0 && bytes[0] == 0 && bytes[1] == 0xaa ? (pid_t) psn.lo : -1;
 }
 
+// The answer has to hold for half a second. While the focus moves between windows the window manager names no window
+// for an instant, and until the application that gets it has noticed, no process is known to have the key focus.
 static BOOL waitForKeyFocus(pid_t pid) {
-    for (int i = 0; i < 100 && keyFocus() != pid; i++)
+    int held = 0;
+    for (int i = 0; i < 200 && held < 10; i++) {
+        held = keyFocus() == pid ? held + 1 : 0;
         usleep(50000);
-    return keyFocus() == pid;
+    }
+    return held == 10;
 }
 
 // The process' windows on the screen, front to back.
