@@ -2,7 +2,9 @@
 //
 // The bezel of a rounded push button keeps its height in frames of other heights than the standard one: it is
 // centred, and the frame clips what falls outside it. Pins the QUIRK of -[NSButtonCell _bezelFrameForFrame:flipped:].
-// Reference: macOS 10.14.4. Rows are counted from the top of the button.
+// Reference: macOS 10.14.4 for regular, small and mini. For large and extra-large, check that the ink
+// follows the macOS 26.7.3 intrinsic heights in appkit-button-metrics-events.m with our regular insets.
+// Rows are counted from the top of the button.
 //
 // Build: clang -fobjc-arc -framework AppKit appkit-push-button-bezel-height.m
 #import <AppKit/AppKit.h>
@@ -28,15 +30,16 @@ static void inkRows(NSBitmapImageRep *rep, NSInteger *first, NSInteger *last) {
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
-        NSControlSize sizes[3] = {NSControlSizeRegular, NSControlSizeSmall, NSControlSizeMini};
-        int bezel[3] = {21, 18, 15}, standard[3] = {32, 27, 16}, inset[3] = {4, 3, 0};
-        int heights[] = {14, 18, 22, 24, 26, 28, 32, 36, 48};
+        NSControlSize sizes[] = {NSControlSizeRegular, NSControlSizeSmall, NSControlSizeMini,
+                                 NSControlSizeLarge, NSControlSizeExtraLarge};
+        int bezel[] = {21, 18, 15, 28, 36}, standard[] = {32, 27, 16, 39, 47}, inset[] = {4, 3, 0, 4, 4};
+        int heights[] = {14, 18, 22, 24, 26, 28, 32, 36, 39, 47, 48};
         NSWindow *w = [[NSWindow alloc] initWithContentRect: NSMakeRect(0, 0, 140, 80)
                                                   styleMask: NSWindowStyleMaskTitled
                                                     backing: NSBackingStoreBuffered defer: NO];
 
-        for (int k = 0; k < 3; k++) {
-            for (int i = 0; i < 9; i++) {
+        for (int k = 0; k < sizeof(sizes) / sizeof(sizes[0]); k++) {
+            for (int i = 0; i < sizeof(heights) / sizeof(heights[0]); i++) {
                 int h = heights[i];
                 NSButton *b = [[NSButton alloc] initWithFrame: NSMakeRect(0, 0, 80, h)];
                 [b setBezelStyle: NSBezelStyleRounded];

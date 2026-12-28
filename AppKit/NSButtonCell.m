@@ -1313,25 +1313,14 @@ static int buttonAttributeMask(NSCellAttribute attribute, BOOL *highlight) {
 // (the bezel plus the alignment insets) moves it down by half the difference, rounded down (up for a lower
 // frame), and the frame clips what falls outside it. Not documented. Evidence: black-box observation
 // on macOS 10.14.4 (tier 2): bitmaps of buttons in frames of 14 to 48 points at the three control sizes.
+// For large and extra-large use the same heights as layout (macOS 26.7.3, appkit-button-metrics-events.m).
 // Test: tests/appkit-push-button-bezel-height.m
 - (NSRect) _bezelFrameForFrame: (NSRect) frame flipped: (BOOL) flipped {
     NSRect adjustment = [self getControlSizeAdjustment: flipped];
 
     if ([self _hasStockRoundedPushBezel]) {
         NSEdgeInsets insets = [self _roundedPushAlignmentInsets];
-        CGFloat bezel;
-
-        switch (NS_EXTRA(NSCell, self)->_controlSize) {
-        case NSSmallControlSize:
-            bezel = 18;
-            break;
-        case NSMiniControlSize:
-            bezel = 15;
-            break;
-        default:
-            bezel = 21;
-            break;
-        }
+        CGFloat bezel = roundedPushHeightForControlSize(NS_EXTRA(NSCell, self)->_controlSize);
 
         CGFloat standard = insets.top + bezel + insets.bottom;
         CGFloat top = floor((frame.size.height - standard) / 2) + insets.top;
