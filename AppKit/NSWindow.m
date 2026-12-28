@@ -1395,6 +1395,7 @@ static NSArray *onScreenWindowDescriptions(void) {
     [NS_EXTRA(NSWindow, self)->_identifier release];
     [NS_EXTRA(NSWindow, self)->_colorSpace release];
     [NS_EXTRA(NSWindow, self)->_titlebarAccessoryViewControllers release];
+    [NS_EXTRA(NSWindow, self)->_inspectorBar release];
     // A weak slot has to be unregistered before the memory holding it goes.
     objc_storeWeak((id *) &_firstResponder, nil);
     NS_EXTRA_FREE(NSWindow, self);
@@ -2935,10 +2936,23 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 // SPI WKWebView reads after the editor state changes, to update the window's inspector bar (the text formatting bar
-// some editors show) when it is visible. A window has none unless one is set up, and Darling never sets one up:
-// macOS 26.7.3 answers nil for a new window too.
+// some editors show) when it is visible. A new window has none: macOS 26.7.3 answers nil for it too.
 - (id) inspectorBar {
-    return nil;
+    return NS_EXTRA(NSWindow, self)->_inspectorBar;
+}
+
+// Not in the public headers or documentation: Mail sends it to the window of a new message, with its own subclass of
+// NSInspectorBar. The meaning is inferred from the name. The bar is only kept and answered; Darling draws none.
+- (void) setInspectorBar: (id) bar {
+    [bar retain];
+    [NS_EXTRA(NSWindow, self)->_inspectorBar release];
+    NS_EXTRA(NSWindow, self)->_inspectorBar = bar;
+}
+
+// Not in the public headers or documentation: Mail asks the window of a new message. Inferred from the name; Darling
+// has no space that belongs to a full screen window, so there is none to join.
+- (BOOL) _canJoinActiveFullScreenSpace {
+    return NO;
 }
 
 - (BOOL) isMainWindow {
