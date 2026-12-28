@@ -126,6 +126,51 @@ static void testRequests(void) {
     CHECK(requests >= 1 && requests <= milliseconds + 1);
 }
 
+// A press posted on the connection of the process while a motion waits in its queue: the drain takes the motion, and
+// the event of the press is not there yet.
+static void testPostedPress(void) {
+    int missed = 0;
+    for (int i = 0; i < 200; i++) {
+        motion(100, 100 + i % 50);
+        runLoop();
+        motion(101, 100 + i % 50);
+        XTestFakeButtonEvent(display, 1, True, CurrentTime);
+        XFlush(display);
+        CGSInputStateForget(&state, CGSInputAll); // as the backend does for a posted event
+        drain();
+        missed += buttons() != 1;
+        XTestFakeButtonEvent(display, 1, False, CurrentTime);
+        XSync(display, False);
+        runLoop();
+    }
+    if (missed != 0)
+        printf("     %d of 200 posted presses were not seen\n", missed);
+    CHECK(missed == 0);
+}
+
+// Events that XTest does not bring about here, fed by hand: each forgets the pointer, and those that the drain leaves
+// in the queue mark it stale.
+static void testByHand(void) {
+    static const int types[] = { KeyPress, KeyRelease, ButtonPress, ButtonRelease, EnterNotify, LeaveNotify,
+                                 FocusIn, FocusOut, KeymapNotify };
+    for (unsigned int i = 0; i < sizeof(types) / sizeof(types[0]); i++) {
+        double x, y;
+        XEvent event = { .xmotion = { .type = MotionNotify, .root = DefaultRootWindow(display), .same_screen = True } };
+        X11InputStateTrackEvent(&state, DefaultRootWindow(display), &event);
+        CHECK(CGSInputStateReadPosition(&state, now(), &x, &y));
+        event.type = types[i];
+        X11InputDrain what = { .xkbEventBase = -1 };
+        Bool taken = X11InputStateDrains(&event, &what);
+        CHECK(taken == (types[i] <= ButtonRelease));
+        CHECK(what.pointerStale == !taken);
+        X11InputStateTrackEvent(&state, DefaultRootWindow(display), &event);
+        if (CGSInputStateReadPosition(&state, now(), &x, &y)) {
+            printf("FAIL: an event of type %d left the pointer known\n", types[i]);
+            failures++;
+        }
+    }
+}
+
 static void testDelivered(void) {
     motion(110, 100);
     drain();
@@ -232,6 +277,8 @@ int main(void) {
     XSetInputFocus(display, window, RevertToPointerRoot, CurrentTime);
     runLoop();
 
+    testByHand();
+    testPostedPress();
     testRequests();
     testDelivered();
     testOtherClient();
