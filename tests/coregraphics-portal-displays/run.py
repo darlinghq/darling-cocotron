@@ -7,10 +7,11 @@
 # stand-in for the ScreenCast portal that shares a red picture as the main monitor and a blue one as the other. KWin only
 # provides the monitors, nothing is captured from it.
 #
-#   run.py GUEST-BINARY [both|main|other]...
+#   run.py GUEST-BINARY [both|main|other|rate]...
 #
 # `both` (the default) shares both monitors. With `main` and `other` the user shares only that one, and the other display
-# must have no picture.
+# must have no picture. `rate` is for ../cg-display-stream-frame-time.m: the main monitor sends 100 pictures, about 30 in a
+# second, and then is still.
 #
 # Needs a Darling with ENABLE_PIPEWIRE_CAPTURE (DARLING names the launcher, default: darling), kwin_wayland,
 # kscreen-doctor, dbus-daemon, pipewire, wireplumber, python3-gi and a C compiler with the PipeWire headers.
@@ -24,6 +25,7 @@ import tempfile
 import time
 
 WIDTH, HEIGHT = 1280, 800
+PICTURES = "100"  # of the case `rate`
 MONITORS = {"main": ("ff0000", WIDTH), "other": ("0000ff", 0)}  # colour and x of the place on the desktop
 
 PORTAL = """<node><interface name="org.freedesktop.portal.ScreenCast">
@@ -125,10 +127,11 @@ def run(case, program, source, work):
         wait_for(lambda: os.path.exists(runtime + "/pipewire-0"), "no PipeWire")
         start("wireplumber")
         time.sleep(1)
-        shared = [name for name in MONITORS if case in ("both", name)]
+        shared = ["main"] if case == "rate" else [name for name in MONITORS if case in ("both", name)]
         streams = []
         for name in shared:
-            node = start(source, str(WIDTH), str(HEIGHT), MONITORS[name][0]).stdout.readline().strip()
+            picture = ["0", PICTURES] if case == "rate" else [MONITORS[name][0]]
+            node = start(source, str(WIDTH), str(HEIGHT), *picture).stdout.readline().strip()
             streams.append("%s:%d" % (node, MONITORS[name][1]))
         start(sys.executable, os.path.abspath(__file__), "--portal", *streams)
         time.sleep(1)
@@ -137,7 +140,8 @@ def run(case, program, source, work):
         print("shared: " + case, flush=True)
         return subprocess.run(["timeout", "-s", "KILL", "60", os.environ.get("DARLING", "darling"), "shell", "env"] + guest +
                               ["/Volumes/SystemRoot" + program] +
-                              [MONITORS[name][0] if name in shared else "none" for name in MONITORS],
+                              ([PICTURES] if case == "rate" else
+                               [MONITORS[name][0] if name in shared else "none" for name in MONITORS]),
                               stdin=subprocess.DEVNULL).returncode == 0
     finally:
         for child in reversed(children):

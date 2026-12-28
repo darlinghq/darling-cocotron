@@ -26,6 +26,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 #include <mach/mach_time.h>
 #if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
 #include <screen_capture_backend.h>
@@ -693,11 +694,24 @@ static IOSurfaceRef createSurface(size_t width, size_t height, uint32_t pixelFor
     nowNs = (uint64_t) arrival.tv_sec * 1000000000ull + (uint64_t) arrival.tv_nsec;
     /* The compositor's buffer timestamp (a stream may repeat one timestamp for every buffer). */
     pts = frame->pts_ns > 0 ? (uint64_t) frame->pts_ns : nowNs;
+    uint64_t due = 0;
     @synchronized (self) {
         /* The minimum frame time is wall-clock time between deliveries. */
-        if (_minimumFrameIntervalNs > 0 && _lastFrameTimeNs != 0 &&
-            nowNs < _lastFrameTimeNs + _minimumFrameIntervalNs)
+        if (_minimumFrameIntervalNs > 0 && _lastFrameTimeNs != 0)
+            due = _lastFrameTimeNs + _minimumFrameIntervalNs;
+    }
+    if (due > nowNs) {
+        // A frame that is early waits, on this thread, which is the capture's own: no other frame need come after it,
+        // and a source as fast as the stream asks for is often early by a little. A newer frame takes its place.
+        struct darling_pw_stream *pipe = darling_screen_capture_pipe(_capture);
+        darling_pw_stream_wait_event(pipe, 0); // the event of this frame, or of a stop
+        @synchronized (self) { if (!_running) return; }
+        if (darling_pw_stream_wait_event(pipe, (int) ((due - nowNs) / 1000000)) != 0)
             return;
+        clock_gettime(CLOCK_MONOTONIC, &arrival);
+        nowNs = (uint64_t) arrival.tv_sec * 1000000000ull + (uint64_t) arrival.tv_nsec;
+        if (due > nowNs)
+            usleep((useconds_t) ((due - nowNs) / 1000 + 1));
     }
     if (![self reserveSurface: &slot time: &pts drops: &drops]) return;
     IOSurfaceRef surface = _surfaces[slot];
