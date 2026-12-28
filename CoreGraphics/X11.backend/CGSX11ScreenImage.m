@@ -128,13 +128,37 @@ static void *hostSymbol(const char *library, const char *name) {
 }
 #endif
 
-CGSX11ScreenReader *CGSX11ScreenReaderCreate(void) {
+BOOL CGSX11ServerHasOwnScreen(Display *display) {
 	int opcode, event, error;
+	if (!XQueryExtension(display, "XWAYLAND", &opcode, &event, &error))
+		return YES;
+
+	// Copying a pixel of the root window and what covers it, the server says whether the pixel was there (the
+	// core protocol's graphics exposures). Without an answer it is taken for the desktop's server.
+	Window root = DefaultRootWindow(display);
+	XGCValues values = { .subwindow_mode = IncludeInferiors, .graphics_exposures = True };
+	XEvent answer;
+
+	XLockDisplay(display);
+	Pixmap pixel = XCreatePixmap(display, root, 1, 1, DefaultDepth(display, DefaultScreen(display)));
+	GC gc = XCreateGC(display, pixel, GCSubwindowMode | GCGraphicsExposures, &values);
+	XCopyArea(display, root, pixel, gc, 0, 0, 1, 1, 0, 0);
+	XSync(display, False);
+	BOOL own = XCheckTypedWindowEvent(display, pixel, NoExpose, &answer);
+	if (!own)
+		XCheckTypedWindowEvent(display, pixel, GraphicsExpose, &answer);
+	XFreeGC(display, gc);
+	XFreePixmap(display, pixel);
+	XUnlockDisplay(display);
+	return own;
+}
+
+CGSX11ScreenReader *CGSX11ScreenReaderCreate(void) {
 	Display *display = XOpenDisplay(NULL);
 	if (display == NULL)
 		return NULL;
 	CGSX11ScreenReader *reader = NULL;
-	if (XQueryExtension(display, "XWAYLAND", &opcode, &event, &error) || (reader = calloc(1, sizeof(*reader))) == NULL) {
+	if (!CGSX11ServerHasOwnScreen(display) || (reader = calloc(1, sizeof(*reader))) == NULL) {
 		XCloseDisplay(display);
 		return NULL;
 	}
@@ -144,7 +168,7 @@ CGSX11ScreenReader *CGSX11ScreenReaderCreate(void) {
 	reader->queryFixes = hostSymbol("libXfixes.so.3", "XFixesQueryExtension");
 	reader->queryFixesVersion = hostSymbol("libXfixes.so.3", "XFixesQueryVersion");
 	reader->cursorImage = hostSymbol("libXfixes.so.3", "XFixesGetCursorImage");
-	int major, minor;
+	int event, error, major, minor;
 	if (!reader->queryFixes || !reader->queryFixesVersion || !reader->cursorImage ||
 		!reader->queryFixes(display, &event, &error) || !reader->queryFixesVersion(display, &major, &minor))
 		reader->cursorImage = NULL;
