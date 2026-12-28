@@ -50,7 +50,9 @@ static void UpdateSubwindowEDRContent(CALayer *layer, CGSubWindow *subwindow) {
     // Wayland a pixel format without one gets XRGB buffers, which the compositor shows opaque (black where
     // the layers draw nothing).
     // Test: tests/appkit-layer-backed-transparency.m
-    CGLPixelFormatAttribute attributes[3] = {
+    CGLPixelFormatAttribute attributes[4] = {
+            // the layers are drawn to the back buffer, which the flush swaps
+            kCGLPFADoubleBuffer,
             kCGLPFAAlphaSize,
             (CGLPixelFormatAttribute) 8,
             0,
