@@ -111,6 +111,40 @@ static IMP defaultDrawLayerContentsFlippedIMP = NULL;
 
 @end
 
+// What the picture of a shadow that layers share is drawn from: the values their shapes were compared by, and nothing
+// else. Another thread may change the layers themselves in the meantime.
+@interface CARendererShapeLayer : CALayer
+@end
+
+@implementation CARendererShapeLayer
+
+// The setters are not used because they would begin a transaction on this thread.
+- initWithSize: (CGSize) size
+       cornerRadius: (CGFloat) cornerRadius
+            corners: (CACornerMask) corners
+         continuous: (BOOL) continuous
+    backgroundAlpha: (CGFloat) backgroundAlpha
+        borderWidth: (CGFloat) borderWidth
+        borderAlpha: (CGFloat) borderAlpha
+{
+    self = [super init];
+    if (self != nil) {
+        NS_EXTRA(CALayer, self)->_bounds.size = size;
+        NS_EXTRA(CALayer, self)->_cornerRadius = cornerRadius;
+        NS_EXTRA(CALayer, self)->_maskedCorners = corners;
+        if (continuous) {
+            [NS_EXTRA(CALayer, self)->_cornerCurve release];
+            NS_EXTRA(CALayer, self)->_cornerCurve = [kCACornerCurveContinuous copy];
+        }
+        NS_EXTRA(CALayer, self)->_backgroundColor = CGColorCreateGenericRGB(0, 0, 0, backgroundAlpha);
+        NS_EXTRA(CALayer, self)->_borderWidth = borderWidth;
+        NS_EXTRA(CALayer, self)->_borderColor = CGColorCreateGenericRGB(0, 0, 0, borderAlpha);
+    }
+    return self;
+}
+
+@end
+
 typedef struct {
     uint32_t identity;
     uint32_t generation;
@@ -1644,12 +1678,9 @@ typedef struct {
     GLint viewport[4];
     GLdouble loadedModelview[16];
     BOOL modelviewValid;
-    // While the silhouette of a layer is drawn for its shadow, that layer, and the size it is
-    // drawn with when that is not its own.
+    // While the silhouette of a layer is drawn for its shadow, that layer.
     CALayer *silhouette;
-    CGSize silhouetteSize;
-    // Whether it is drawn as the input of its filters instead: without them, its clip and its mask. A shared
-    // shape is drawn like that, too: another thread may have set them since the shape was found to have none.
+    // Whether it is drawn as the input of its filters instead: without them, its clip and its mask.
     BOOL isFilterInput;
 } CARendererFrameState;
 
@@ -3447,8 +3478,6 @@ static NSArray *sublayersBackToFront(CALayer *layer, CFTimeInterval currentTime)
     BOOL flipped = parentFlipped != layer.geometryFlipped;
     // A silhouette is drawn where the layer's own coordinates are and at full opacity.
     BOOL silhouette = frame->silhouette == layer;
-    if (silhouette && !CGSizeEqualToSize(frame->silhouetteSize, CGSizeZero))
-        bounds.size = frame->silhouetteSize;
     if (silhouette) {
         opacity = 1;
     } else {
@@ -3811,7 +3840,7 @@ typedef struct {
     GLint origin[2];    // the corner, in pixels from the corner of the layer's bounds
     GLint size[2];      // in pixels
     GLint level;        // a texel is 1 << level pixels wide and high
-    CGSize shapeSize;   // for a shared shape, the size the layer is drawn with; otherwise zero
+    CGSize shapeSize;   // the size of the smaller rectangle, zero for the layer's own
 } CARendererShadowRaster;
 
 // Where a shadow made for a smaller rectangle is stretched: along each axis the texels from middle on
@@ -4022,7 +4051,6 @@ static NSData *shadowShape(CALayer *layer, const CARendererShadow *shadow, CGRec
         *slice = pieces;
         shape.size = smaller.shapeSize;
     }
-    raster->shapeSize = shape.size;
     shape.shadowRadius = shadow->radius;
     for (int i = 0; i < 2; i++) {
         shape.raster.scale[i] = raster->scale[i];
@@ -4032,6 +4060,17 @@ static NSData *shadowShape(CALayer *layer, const CARendererShadow *shadow, CGRec
     }
     shape.raster.level = raster->level;
     return [NSData dataWithBytes: &shape length: sizeof(shape)];
+}
+
+static CALayer *newLayerOfShape(NSData *data) {
+    const CARendererShadowShape *shape = [data bytes];
+    return [[CARendererShapeLayer alloc] initWithSize: shape->size
+                                         cornerRadius: shape->cornerRadius
+                                              corners: shape->corners
+                                           continuous: shape->continuous
+                                      backgroundAlpha: shape->backgroundAlpha
+                                          borderWidth: shape->borderWidth
+                                          borderAlpha: shape->borderAlpha];
 }
 
 // Fills the path (nonzero winding, as documented for shadowPath) into the bound texture, one texel for
@@ -4096,7 +4135,6 @@ static void reduceToTexels(const CARendererShadowRaster *raster) {
                        -2.0 * raster->origin[1] / raster->size[1] - 1, 0, 1},
         .viewport = {0, 0, raster->size[0], raster->size[1]},
         .silhouette = layer,
-        .silhouetteSize = raster->shapeSize,
         .isFilterInput = isFilterInput,
     };
     CARendererClip clip = {NO, {0, 0, 0, 0}, 0, 0};
@@ -4304,8 +4342,7 @@ static const char kFilterFragmentShader[] =
     if (shadow->path != NULL)
         made = texImage2DShadowPath(shadow->path, bounds.origin, raster);
     else {
-        BOOL asFilterInput = forFilter || !CGSizeEqualToSize(raster->shapeSize, CGSizeZero);
-        made = [self _drawSilhouetteOfLayer: layer isFilterInput: asFilterInput raster: raster texture: silhouette
+        made = [self _drawSilhouetteOfLayer: layer isFilterInput: forFilter raster: raster texture: silhouette
                               parentFlipped: parentFlipped atTime: currentTime
                                   allocated: blurred ? !ownTextures : allocated];
         // A filter's input is reduced after it is made linear.
@@ -4530,11 +4567,13 @@ static CGRect rasterRect(const CARendererShadowRaster *raster) {
         } else {
             glGenTextures(1, &texture);
         }
+        CALayer *drawn = shape != nil ? newLayerOfShape(shape) : [layer retain];
         // the context what is made here is deleted in
         made = [self _retainShadowCacheContext] &&
-               [self _makeShadow: shadow ofLayer: layer forFilter: NO bounds: bounds parentFlipped: parentFlipped
+               [self _makeShadow: shadow ofLayer: drawn forFilter: NO bounds: bounds parentFlipped: parentFlipped
                           atTime: currentTime raster: &raster texture: texture allocated: allocated
                            frame: frame clip: clip];
+        [drawn release];
         if (made && (state != nil || shape != nil)) {
             entry = [self _keepShadowTexture: texture state: state shadow: shadow layer: layer
                                       bounds: bounds parentFlipped: parentFlipped raster: &raster];
@@ -4747,7 +4786,6 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
     mat4Identity(frameState.loadedModelview);
     frameState.modelviewValid = YES;
     frameState.silhouette = nil;
-    frameState.silhouetteSize = CGSizeZero;
     frameState.isFilterInput = NO;
 
     GLdouble rootMatrix[16];
