@@ -14,6 +14,10 @@
 enum { kSize = 120, kLeft = 50, kSide = 20 };
 
 // The declarations of CGStylePrivate.h, so that the test also builds with Apple's SDK.
+#if __has_include(<CoreGraphics/CGStylePrivate.h>)
+#include <CoreGraphics/CGStylePrivate.h>
+typedef CGShadowStyle Shadow;
+#else
 typedef struct { unsigned int a; CGFloat b, azimuth, c, height, radius, d; } Shadow;
 extern struct CGStyle *CGStyleCreateShadow(const Shadow *shadow);
 extern const void *CGStyleGetData(struct CGStyle *style);
@@ -22,6 +26,7 @@ extern CGColorRef CGStyleGetColor(struct CGStyle *style);
 extern bool CGStyleEqualToStyle(struct CGStyle *a, struct CGStyle *b);
 extern void CGStyleRelease(struct CGStyle *style);
 extern void CGContextSetStyle(CGContextRef context, struct CGStyle *style);
+#endif
 
 // x and y are the lower left corner of the shadow outside of the square; alpha 0 means that none is seen.
 static const struct { const char *name; Shadow shadow; int x, y, alpha; } cases[] = {
