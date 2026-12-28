@@ -3227,10 +3227,11 @@ CGError CGSGetDisplayBounds(CGDirectDisplayID display, CGRect *bounds) {
 // have; macOS 26.1 (probe X81) answered a different record, with 1, 8 bytes a pixel and a 10-bit encoding, for a display
 // with 10 bits per channel. Bytes 40 and 44 differ per mode: on a built-in Retina display, macOS 26.1 answered 162 and
 // 156 for the 960x600 mode, 303 and 303 for the 1800x1169 mode. INFERRED: they are the horizontal and vertical resolution
-// in pixels per inch, rounded up, as at two pixels per point all four then fit one panel, about 302 x 196 mm. GUESS: what
-// macOS leaves untouched past the record is left untouched (X81 dumped only bytes 0..95). A mode number the display does
-// not have gives kCGErrorIllegalArgument for a negative number (macOS 10.14.4 and 26.7.3 answered 1001); GUESS: the same
-// for one past the last mode.
+// in pixels per inch, rounded up, as at two pixels per point all four then fit one panel, about 302 x 196 mm. The float at
+// byte 208, the last of the 212 bytes Preview asks for, was 1 on macOS 26.7.3 on a display at 73 pixels per inch.
+// INFERRED: it is the pixels per point of the mode. Bytes 96..207 are left untouched (macOS was not asked). A mode
+// number the display does not have gives kCGErrorIllegalArgument for a negative number (macOS 10.14.4 and 26.7.3 answered
+// 1001); GUESS: the same for one past the last mode.
 // Lists the backend's modes only, at 32 bits a pixel (see CGSGetCurrentDisplayMode).
 CGError CGSGetDisplayModeDescriptionOfLength(CGDirectDisplayID display, int modeNumber, void *buffer, int length) {
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
@@ -3265,5 +3266,9 @@ CGError CGSGetDisplayModeDescriptionOfLength(CGDirectDisplayID display, int mode
     record[11] = size.height > 0 ? (uint32_t) ceil(pixelHeight * 25.4 / size.height - 1e-6) : 72;
     memcpy((char *) record + 48, "--------RRRRRRRRGGGGGGGGBBBBBBBB", 32);
     memcpy(buffer, record, length < (int) sizeof(record) ? (size_t) (length > 0 ? length : 0) : sizeof(record));
+    if (length >= 212) {
+        float scale = width > 0 ? (float) pixelWidth / width : 1;
+        memcpy((char *) buffer + 208, &scale, sizeof(scale));
+    }
     return kCGErrorSuccess;
 }
