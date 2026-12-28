@@ -2402,7 +2402,11 @@ static CFTimeInterval layerTimeFromAbsolute(CALayer *layer, CFTimeInterval time)
 }
 
 - (void) setBeginTime: (CFTimeInterval) value {
+    if (NS_EXTRA(CALayer, self)->_beginTime == value)
+        return;
     NS_EXTRA(CALayer, self)->_beginTime = value;
+    // The animations show another moment, also when the last frame has been drawn.
+    [self _startContextTimer];
 }
 
 - (CFTimeInterval) duration {
@@ -2418,7 +2422,10 @@ static CFTimeInterval layerTimeFromAbsolute(CALayer *layer, CFTimeInterval time)
 }
 
 - (void) setTimeOffset: (CFTimeInterval) value {
+    if (NS_EXTRA(CALayer, self)->_timeOffset == value)
+        return;
     NS_EXTRA(CALayer, self)->_timeOffset = value;
+    [self _startContextTimer];
 }
 
 - (CFTimeInterval) repeatDuration {
@@ -2434,7 +2441,10 @@ static CFTimeInterval layerTimeFromAbsolute(CALayer *layer, CFTimeInterval time)
 }
 
 - (void) setSpeed: (float) value {
+    if (NS_EXTRA(CALayer, self)->_speed == value)
+        return;
     NS_EXTRA(CALayer, self)->_speed = value;
+    [self _startContextTimer];
 }
 
 - (float) repeatCount {
