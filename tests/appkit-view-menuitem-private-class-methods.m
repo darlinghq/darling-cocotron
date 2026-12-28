@@ -10,8 +10,9 @@
 //   unrecognized selector, for NULL and for an unknown action (as macOS), and for a standard action
 //   (macOS answers a system image name there; Darling draws no menu images).
 // - +[NSMenuItem standardImportFromDeviceMenuItem] exists (encoding @16@0:8 on 64-bit, @8@0:4 on
-//   32-bit), returns fresh NSMenuItem instances with NSMenuItemImportFromDeviceIdentifier and an
-//   empty NSMenu submenu (exact Mac properties await probe X77).
+//   32-bit), returns fresh, titled, enabled NSMenuItem instances with
+//   NSMenuItemImportFromDeviceIdentifier and an empty NSMenu submenu that is the target of
+//   submenuAction:.
 // Prints PASS, or FAIL lines on stderr and exit status 1.
 // No ARC.
 // Build: clang -framework Cocoa appkit-view-menuitem-private-class-methods.m
@@ -58,6 +59,13 @@ int main(void)
 			CHECK([[item1 identifier] isEqualToString:NSMenuItemImportFromDeviceIdentifier]);
 			CHECK([item1 submenu] != nil && [[item1 submenu] isKindOfClass:[NSMenu class]]);
 			CHECK([[item1 submenu] numberOfItems] == 0);
+			CHECK([[item1 submenu] autoenablesItems]);
+			CHECK([[item1 title] length] > 0);
+			CHECK(sel_isEqual([item1 action], sel_registerName("submenuAction:")));
+			CHECK([item1 target] == [item1 submenu]);
+			CHECK([item1 isEnabled] && ![item1 isHidden]);
+			CHECK([item1 tag] == 0);
+			CHECK([[item1 keyEquivalent] isEqualToString:@""]);
 		}
 	}
 	if (failures) {
