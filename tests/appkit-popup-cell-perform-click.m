@@ -3,7 +3,7 @@
 // A pop-up cell without a control of its own shows its menu with -attachPopUpWithFrame:inView: and
 // -performClickWithFrame:inView:, and takes it away with -dismissPopUp
 // (https://developer.apple.com/documentation/appkit/nspopupbuttoncell/performclick(withframe:in:)).
-// The keys are queued before the menu opens. Needs a window server. Build without ARC.
+// The keys are queued before the menu opens, and the pointer must not be over it. Needs a window server. Build without ARC.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
@@ -87,6 +87,8 @@ int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         target = [[Target alloc] init];
+        // out of the menus' way: one that opens under the pointer has the item there highlighted, and Down goes on from there
+        CGWarpMouseCursorPosition(CGPointZero);
         window = [[NSWindow alloc] initWithContentRect: NSMakeRect(300, 300, 500, 300) styleMask: NSWindowStyleMaskTitled
                                                backing: NSBackingStoreBuffered defer: NO];
         host = [[NSView alloc] initWithFrame: NSMakeRect(20, 150, 260, 40)];
