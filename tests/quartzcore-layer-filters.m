@@ -10,8 +10,10 @@
 #import <OpenGL/gl.h>
 #import <OpenGL/glext.h>
 #import <QuartzCore/QuartzCore.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 enum { SIZE = 200, TOLERANCE = 4 };
 
@@ -63,10 +65,14 @@ static CIFilter *blur(double radius) {
     return filter;
 }
 
-static void draw(CALayer *root) {
-    CARenderer *renderer = [CARenderer rendererWithCGLContext: context options: nil];
+static CARenderer *newRenderer(CALayer *root) {
+    CARenderer *renderer = [[CARenderer rendererWithCGLContext: context options: nil] retain];
     renderer.layer = root;
     renderer.bounds = CGRectMake(0, 0, SIZE, SIZE);
+    return renderer;
+}
+
+static void drawWith(CARenderer *renderer) {
     [CATransaction flush];
     [CATransaction setDisableActions: YES]; // of the transaction that the next change opens
     glViewport(0, 0, SIZE, SIZE);
@@ -83,7 +89,13 @@ static void draw(CALayer *root) {
     [renderer render];
     [renderer endFrame];
     glReadPixels(0, 0, SIZE, SIZE, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+}
+
+static void draw(CALayer *root) {
+    CARenderer *renderer = newRenderer(root);
+    drawWith(renderer);
     renderer.layer = nil;
+    [renderer release];
 }
 
 // A channel of the pixels at x, x + step, ... of a row, or with y stepping of a column.
@@ -118,6 +130,124 @@ static void animate(CALayer *layer, NSString *keyPath, id value) {
     animation.toValue = value;
     animation.duration = 1000;
     [layer addAnimation: animation forKey: nil];
+}
+
+// Sets the filters in a transaction of its own, on any thread.
+static void setFilters(CALayer *layer, NSArray *filters) {
+    [CATransaction begin];
+    [CATransaction setDisableActions: YES];
+    layer.filters = filters;
+    [CATransaction commit];
+}
+
+static volatile BOOL stop;
+static unsigned changes;
+
+static void *changeFilters(void *argument) {
+    for (unsigned step = 0; !stop; step++) {
+        @autoreleasepool {
+            for (CALayer *layer in (NSArray *) argument) {
+                setFilters(layer, step % 3 == 2 ? nil : @[blur(1.5 + step % 4), blur(2.5)]);
+                changes++;
+            }
+        }
+    }
+    return NULL;
+}
+
+// A second thread replaces and removes the filters of layers while frames are drawn.
+static void testChangesDuringFrames(void) {
+    CALayer *root = [CALayer layer];
+    root.frame = CGRectMake(0, 0, SIZE, SIZE);
+    for (int i = 0; i < 16; i++)
+        addLayer(root, CGRectMake(i % 4 * 50 + 5, i / 4 * 50 + 5, 40, 40));
+    CARenderer *renderer = newRenderer(root);
+    drawWith(renderer);
+
+    pthread_t thread;
+    pthread_create(&thread, NULL, changeFilters, root.sublayers);
+    for (int frame = 0; frame < 1000; frame++) {
+        @autoreleasepool {
+            drawWith(renderer);
+        }
+    }
+    stop = YES;
+    pthread_join(thread, NULL);
+    printf("%u changes during 1000 frames\n", changes);
+    for (CALayer *layer in root.sublayers)
+        layer.filters = nil;
+    drawWith(renderer);
+    ROW("after changes on another thread", 0, 0, 25, 5, 0, 255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 255);
+    [renderer release];
+}
+
+static CALayer *filteredLate;
+static volatile CFTimeInterval filterTime;
+
+static void *setFilterAtTime(void *argument) {
+    @autoreleasepool {
+        NSArray *filters = @[blur(5)];
+        while (CACurrentMediaTime() < filterTime)
+            ;
+        setFilters(filteredLate, filters);
+    }
+    return NULL;
+}
+
+// A shadow for which a second thread set a filter while it was made is not the shadow without the filter.
+static void testShadowDuringFrames(void) {
+    enum { ROUNDS = 300 };
+    CALayer *root = [CALayer layer];
+    root.frame = CGRectMake(0, 0, SIZE, SIZE);
+    CALayer *caster = [CALayer layer];
+    caster.frame = CGRectMake(0, 100, 100, 100);
+    caster.shadowOpacity = 1;
+    caster.shadowRadius = 0;
+    caster.shadowOffset = CGSizeMake(100, -100);
+    CGColorRef white = CGColorCreateGenericRGB(1, 1, 1, 1);
+    caster.shadowColor = white;
+    CGColorRelease(white);
+    [root addSublayer: caster];
+    for (int i = 0; i < 400; i++)
+        addLayer(caster, CGRectMake(i % 20 * 2, i / 20 * 2, 1, 1));
+    filteredLate = addLayer(caster, CGRectMake(60, 60, 20, 20));
+    CARenderer *renderer = newRenderer(root);
+    CFTimeInterval frameTime = 0;
+    int stale = 0;
+    for (int round = -5; round < ROUNDS; round++) {
+        @autoreleasepool {
+            // A new shadow is made in the next frame.
+            addLayer(caster, CGRectMake(50, 0, 1 + (round & 1), 1));
+            [[caster.sublayers objectAtIndex: 0] removeFromSuperlayer];
+            [CATransaction flush];
+            CFTimeInterval start = CACurrentMediaTime();
+            pthread_t thread;
+            if (round >= 0) {
+                filterTime = start + frameTime * round / ROUNDS;
+                pthread_create(&thread, NULL, setFilterAtTime, NULL);
+            }
+            drawWith(renderer);
+            if (round < 0) {
+                frameTime = CACurrentMediaTime() - start;
+                continue;
+            }
+            pthread_join(thread, NULL);
+            filteredLate.filters = nil;
+            drawWith(renderer);
+            static const int expected[] = {0, 0, 255, 255, 255, 255, 0, 0};
+            for (int i = 0; i < 8; i++) {
+                if (abs(pixels[(70 * SIZE + 152 + 5 * i) * 4] - expected[i]) > TOLERANCE) {
+                    stale++;
+                    break;
+                }
+            }
+        }
+    }
+    if (stale > 0) {
+        failures++;
+        printf("FAIL the shadow is still blurred without the filter in %d of %d rounds\n", stale, (int) ROUNDS);
+    }
+    [renderer release];
 }
 
 int main(void) {
@@ -267,6 +397,9 @@ int main(void) {
         addLayer(transformLayer, CGRectMake(0, 0, 40, 40));
         draw(root);
         ROW("transform layer", 0, 60, 100, 2, SHARP);
+
+        testChangesDuringFrames();
+        testShadowDuringFrames();
     }
     if (failures == 0)
         puts("PASS");
