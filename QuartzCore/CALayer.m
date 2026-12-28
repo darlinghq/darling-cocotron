@@ -263,13 +263,23 @@ static void advanceShadowGeneration(uint32_t *generation) {
     if (![NSThread isMainThread]) {
         if (NS_EXTRA(CALayer, self)->_context == nil)
             return;
-        [self performSelectorOnMainThread: @selector(_startContextTimer)
+        // One request at a time: a thread that changes layers fast would queue more than the main thread can handle.
+        if (__atomic_exchange_n(&NS_EXTRA(CALayer, self)->_frameRequested, 1, __ATOMIC_ACQ_REL) != 0)
+            return;
+        [self performSelectorOnMainThread: @selector(_handleFrameRequest)
                                withObject: nil
                             waitUntilDone: NO
                                     modes: [NSArray arrayWithObjects: NSDefaultRunLoopMode, NSRunLoopCommonModes,
                                              @"NSModalPanelRunLoopMode", nil]];
         return;
     }
+    [NS_EXTRA(CALayer, self)->_context startTimerIfNeeded];
+}
+
+// The frame is drawn later on this thread, so it shows every change that found the request pending. A change after the
+// exchange makes a new request.
+- (void) _handleFrameRequest {
+    __atomic_exchange_n(&NS_EXTRA(CALayer, self)->_frameRequested, 0, __ATOMIC_ACQ_REL);
     [NS_EXTRA(CALayer, self)->_context startTimerIfNeeded];
 }
 
