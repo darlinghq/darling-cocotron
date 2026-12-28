@@ -25,7 +25,6 @@
 #import <OpenGL/glext.h>
 #import <IOSurface/IOSurface.h>
 #import <CoreGraphics/CoreGraphics.h>
-#import <dispatch/dispatch.h>
 #import <objc/message.h>
 #include <stdlib.h>
 #include <string.h>
@@ -331,6 +330,19 @@ static CGImageRef copyCurrentFBOImage(int width, int height, BOOL opaque) {
     return image;
 }
 
+- (void) _publishSoftwareFrame: (id) image {
+    [self setContents: image];
+    id delegate = [self delegate];
+    if (delegate != nil && [delegate respondsToSelector: @selector(setNeedsDisplay:)]) {
+        ((void (*)(id, SEL, BOOL)) objc_msgSend)(delegate, @selector(setNeedsDisplay:), YES);
+        if ([delegate respondsToSelector: @selector(window)]) {
+            id win = ((id (*)(id, SEL)) objc_msgSend)(delegate, @selector(window));
+            if (win != nil && [win respondsToSelector: @selector(displayIfNeeded)])
+                ((void (*)(id, SEL)) objc_msgSend)(win, @selector(displayIfNeeded));
+        }
+    }
+}
+
 - (void) display {
     @synchronized(self) {
         if (!NS_EXTRA(CAOpenGLLayer, self)->_pixelFormat) {
@@ -360,7 +372,11 @@ static CGImageRef copyCurrentFBOImage(int width, int height, BOOL opaque) {
         // The context that composites the layer: the one of the window the
         // layer is hosted in, else the one that asked for the frame.
         CGLContextObj hostContext = [NS_EXTRA(CALayer, self)->_context glContext];
-        BOOL softwareCompositor = ([NS_EXTRA(CALayer, self)->_context subwindow] == nil);
+        // A layer tree of a window whose backend made no GL subwindow is composited by the window's own drawing, from the
+        // layer's contents. A tree without a context (drawn by the program's CARenderer) and a remote context's tree are
+        // composited with GL and take the frame from the slot's texture or surface.
+        CALayerContext *layerHost = NS_EXTRA(CALayer, self)->_context;
+        BOOL softwareCompositor = [layerHost isMemberOfClass: [CALayerContext class]] && [layerHost subwindow] == nil;
         if (hostContext == NULL)
             hostContext = prevCtx;
         BOOL needBind = (prevCtx != layerContext);
@@ -459,27 +475,11 @@ static CGImageRef copyCurrentFBOImage(int width, int height, BOOL opaque) {
         }
 
         if (softwareImage != NULL) {
-            void (^publish)(void) = ^{
-                [self setContents: (id) softwareImage];
-                id delegate = [self delegate];
-                if (delegate != nil && [delegate respondsToSelector: @selector(setNeedsDisplay:)]) {
-                    ((void (*)(id, SEL, BOOL)) objc_msgSend)(delegate, @selector(setNeedsDisplay:), YES);
-                    if ([delegate respondsToSelector: @selector(window)]) {
-                        id win = ((id (*)(id, SEL)) objc_msgSend)(delegate, @selector(window));
-                        if (win != nil && [win respondsToSelector: @selector(displayIfNeeded)])
-                            ((void (*)(id, SEL)) objc_msgSend)(win, @selector(displayIfNeeded));
-                    }
-                }
-            };
-            if ([NSThread isMainThread]) {
-                publish();
-                CGImageRelease(softwareImage);
-            } else {
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    publish();
-                    CGImageRelease(softwareImage);
-                });
-            }
+            // The frame may be drawn on any thread; the view is redisplayed on the main one. The image is retained until then.
+            [self performSelectorOnMainThread: @selector(_publishSoftwareFrame:)
+                                   withObject: (id) softwareImage
+                                waitUntilDone: [NSThread isMainThread]];
+            CGImageRelease(softwareImage);
         }
 
         [self _startContextTimer];
