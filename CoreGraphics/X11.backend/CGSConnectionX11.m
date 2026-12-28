@@ -1567,17 +1567,13 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 	}
 }
 
-// Handles an event of this connection. Returns YES when the event was this connection's own business
-// (a hot key, a keyboard layout or display layout change); the rest is the observer's. The keyboard also
-// decodes the key events, the modifier state of the pointer events and the focus changes, and those go
-// on to the observer.
-// The time of the last key or button press; before any, the time the launcher gave in DESKTOP_STARTUP_ID
-// ("..._TIME<milliseconds>", startup notification specification); else CurrentTime.
 -(void) noteFocusMoved
 {
 	_focusMovedSinceInput = YES;
 }
 
+// The time of the last key or button press; before any, the time the launcher gave in DESKTOP_STARTUP_ID
+// ("..._TIME<milliseconds>", startup notification specification); else CurrentTime.
 -(Time) lastUserTime
 {
 	// The server ignores a focus change stamped before the last one, which was the process's own, made at the
@@ -1593,6 +1589,10 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 	return time != NULL ? strtoul(time + 5, NULL, 10) : CurrentTime;
 }
 
+// Handles an event of this connection. Returns YES when the event was this connection's own business
+// (a hot key, a keyboard layout or display layout change); the rest is the observer's. The keyboard also
+// decodes the key events, the modifier state of the pointer events and the focus changes, and those go
+// on to the observer.
 -(BOOL) processXEvent:(XEvent*) event
 {
 	// The requests, replies and clears of the selections the process owns or reads, and the property changes
