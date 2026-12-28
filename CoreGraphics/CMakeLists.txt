@@ -294,6 +294,7 @@ set(CG_WAYLAND_BACKEND_SOURCES
 	CGSWaylandCursor.m
 	CGSWaylandClipboard.m
 	CGSWaylandDrag.m
+	CGSWaylandPortal.m
 	CGSWaylandPortalShortcuts.m
 	CGSWaylandTouch.m
 	CGSWaylandInputMethod.m

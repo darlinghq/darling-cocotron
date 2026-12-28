@@ -26,14 +26,12 @@
 
 #import "CGSWaylandPortalShortcuts.h"
 #import "CGSConnectionWayland.h"
-#import "DarlingSessionBusAddress.h"
-#import <CoreFoundation/CFPreferences.h>
+#import "CGSWaylandPortal.h"
 #import <CoreFoundation/CFRunLoop.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSAutoreleasePool.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSNumber.h>
-#import <Foundation/NSProcessInfo.h>
 #import <Foundation/NSSet.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSValue.h>
@@ -47,7 +45,6 @@
 #define SHORTCUTS_INTERFACE "org.freedesktop.portal.GlobalShortcuts"
 #define REQUEST_INTERFACE "org.freedesktop.portal.Request"
 #define SESSION_INTERFACE "org.freedesktop.portal.Session"
-#define REGISTRY_INTERFACE "org.freedesktop.host.portal.Registry"
 #define BUS_NAME "org.freedesktop.DBus"
 #define REQUEST_PATH_PREFIX "/org/freedesktop/portal/desktop/request/"
 #define CALL_TIMEOUT_MS 5000
@@ -89,19 +86,9 @@ static void copyNameOwner(DBusConnection *connection, NSString **owner) {
 }
 
 static DBusConnection *connectToPortal(NSString **owner) {
-    NSString *address = DarlingPortalSessionBusAddress();
+    DBusConnection *connection = CGSWaylandPortalConnect();
     DBusError error;
     dbus_error_init(&error);
-
-    DBusConnection *connection = address != nil
-            ? dbus_connection_open_private([address UTF8String], &error) : NULL;
-    if (connection != NULL && !dbus_bus_register(connection, &error)) {
-        dbus_connection_close(connection);
-        dbus_connection_unref(connection);
-        connection = NULL;
-    }
-    if (connection != NULL)
-        dbus_connection_set_exit_on_disconnect(connection, FALSE);
 
     if (connection != NULL && !dbus_bus_name_has_owner(connection, PORTAL_NAME, &error)) {
         dbus_uint32_t result = 0;
@@ -225,7 +212,6 @@ static int uidFromShortcutID(const char *identifier) {
 - (void) readMessages;
 - (void) readQueuedMessages;
 - (void) processMessage: (DBusMessage *) message;
-- (NSString *) appID;
 - (void) registerAppID;
 - (void) createSession;
 - (void) bindShortcuts;
@@ -341,53 +327,13 @@ static void socketCallback(CFSocketRef socket, CFSocketCallBackType type,
     return [_boundUIDs containsObject: [NSNumber numberWithInt: uid]];
 }
 
-// The application id is used by newer portals to associate the bindings with the app. A preference
-// lets a desktop supply the basename of a .desktop file; otherwise the process name is used. This
-// is only an association: it does not change which Carbon APIs the process may call.
-- (NSString *) appID {
-    CFStringRef preferred = CFPreferencesCopyAppValue(CFSTR("PortalAppID"),
-                                                      CFSTR("org.darlinghq.CoreGraphics"));
-    NSString *result = [(NSString *) preferred autorelease];
-    if ([result length] > 0)
-        return result;
-
-    NSString *processName = [[NSProcessInfo processInfo] processName];
-    NSMutableString *name = [NSMutableString string];
-    for (NSUInteger i = 0; i < [processName length]; i++) {
-        unichar c = [processName characterAtIndex: i];
-        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-            (c >= '0' && c <= '9') || c == '_' || c == '-')
-            [name appendFormat: @"%C", c];
-    }
-    return [name length] > 0 ? name : @"darling";
-}
-
 - (void) registerAppID {
-    NSString *appID = [self appID];
-    if (appID == nil)
-        return;
-    DBusMessage *call = dbus_message_new_method_call(PORTAL_NAME, PORTAL_PATH,
-                                                     REGISTRY_INTERFACE, "Register");
-    if (call == NULL)
-        return;
-    DBusMessageIter arguments, options;
-    const char *value = [appID UTF8String];
-    dbus_message_iter_init_append(call, &arguments);
-    dbus_message_iter_append_basic(&arguments, DBUS_TYPE_STRING, &value);
-    dbus_message_iter_open_container(&arguments, DBUS_TYPE_ARRAY, "{sv}", &options);
-    dbus_message_iter_close_container(&arguments, &options);
-
-    DBusError error;
-    dbus_error_init(&error);
-    DBusMessage *reply = dbus_connection_send_with_reply_and_block(_bus, call, CALL_TIMEOUT_MS,
-                                                                   &error);
+    DBusMessage *reply = CGSWaylandPortalRegister(_bus);
     if (reply != NULL) {
         if (_portalOwner == nil && dbus_message_get_sender(reply) != NULL)
             _portalOwner = [[NSString alloc] initWithUTF8String: dbus_message_get_sender(reply)];
         dbus_message_unref(reply);
     }
-    dbus_message_unref(call);
-    dbus_error_free(&error);
     [self readQueuedMessages];
 }
 
