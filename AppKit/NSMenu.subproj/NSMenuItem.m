@@ -121,7 +121,7 @@ static void setMenuItemDefaults(NSMenuItem *self, NSString *title, SEL action, N
     NS_EXTRA(NSMenuItem, self)->_keyEquivalent = [keyEquivalent copy];
     NS_EXTRA(NSMenuItem, self)->_keyEquivalentModifierMask = NSCommandKeyMask;
     NS_EXTRA(NSMenuItem, self)->_mnemonic = @"";
-    NS_EXTRA(NSMenuItem, self)->_mnemonicLocation = 0;
+    NS_EXTRA(NSMenuItem, self)->_mnemonicLocation = NSNotFound;
     NS_EXTRA(NSMenuItem, self)->_submenu = nil;
     NS_EXTRA(NSMenuItem, self)->_tag = -1;
     NS_EXTRA(NSMenuItem, self)->_indentationLevel = 0;
@@ -356,7 +356,7 @@ static void setMenuItemDefaults(NSMenuItem *self, NSString *title, SEL action, N
     return NS_EXTRA(NSMenuItem, self)->_mnemonic;
 }
 
-- (unsigned) mnemonicLocation {
+- (NSUInteger) mnemonicLocation {
     return NS_EXTRA(NSMenuItem, self)->_mnemonicLocation;
 }
 
@@ -461,7 +461,7 @@ static void setMenuItemDefaults(NSMenuItem *self, NSString *title, SEL action, N
     NS_EXTRA(NSMenuItem, self)->_mnemonic = mnemonic;
 }
 
-- (void) setMnemonicLocation: (unsigned) location {
+- (void) setMnemonicLocation: (NSUInteger) location {
     NS_EXTRA(NSMenuItem, self)->_mnemonicLocation = location;
 }
 

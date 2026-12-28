@@ -46,7 +46,7 @@ typedef NSString *NSTextListMarkerFormat;
 #define _NS_HAS_EXTRA_IVARS_NSTextList 1
 // Legacy ObjC ABI (i386): instance size must stay 20, Apple's. Add new state
 // to the extra struct, never as an ivar.
-@interface NSTextList : NSObject {
+@interface NSTextList : NSObject <NSSecureCoding, NSCopying> {
     NSString *_markerFormat;
     unsigned _options;
     NS_LEGACY_IVAR_PAD(_NSTextListReserved, 8)
@@ -55,12 +55,12 @@ typedef NSString *NSTextListMarkerFormat;
     NS_SIDE_IVARS_END(NSTextList)
 }
 
-- initWithMarkerFormat: (NSString *) format options: (unsigned) options;
+- initWithMarkerFormat: (NSString *) format options: (NSUInteger) options;
 
 - (NSString *) markerFormat;
-- (unsigned) listOptions;
+- (NSUInteger) listOptions;
 
-- (NSString *) markerForItemNumber: (int) index;
+- (NSString *) markerForItemNumber: (NSInteger) index;
 
 // the number of the list's first item; 1 unless set
 @property NSInteger startingItemNumber;

@@ -24,6 +24,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2PDFDictionary.h>
 #import <Onyx2D/O2PDFPage.h>
 
+// A chain of forms that each draw the next one twice is exponential in its length, so the depth alone does not bound
+// the work: the forms drawn from inside a form are counted too. Those the page draws itself are in proportion to its size.
+// Much more than maxNestedForms and a hostile file holds up the program for long.
+static const NSUInteger maxFormDepth = 32;
+static const NSUInteger maxNestedForms = 100000;
+
 @implementation O2PDFContentStream
 
 - initWithStreams: (NSArray *) streams
@@ -107,6 +113,38 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             return result;
 
     return [_parent resourceForCategory: category name: name];
+}
+
+- (BOOL) mayDrawForm: (O2PDFStream *) form {
+    O2PDFContentStream *page = self;
+    NSUInteger depth = 0;
+
+    for (O2PDFContentStream *stream = self; stream != nil; stream = stream->_parent) {
+        if ([stream->_streams indexOfObjectIdenticalTo: form] != NSNotFound)
+            return NO;
+        page = stream;
+        depth++;
+    }
+    // depth counts the page's own stream
+    if (depth > maxFormDepth)
+        return NO;
+    if (depth == 1 || page->_nestedForms++ < maxNestedForms)
+        return YES;
+    if (page->_nestedForms == maxNestedForms + 1)
+        NSLog(@"PDF page draws more than %lu forms inside forms, the rest of them are left out",
+              (unsigned long) maxNestedForms);
+    return NO;
+}
+
+- (void) saveState {
+    _savedStates++;
+}
+
+- (BOOL) restoreState {
+    if (_savedStates == 0)
+        return NO;
+    _savedStates--;
+    return YES;
 }
 
 @end

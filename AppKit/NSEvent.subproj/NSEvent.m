@@ -581,6 +581,23 @@ static NSEvent *eventWithContext(NSEvent *event, NSGraphicsContext *context) {
     return nil;
 }
 
+- (NSString *) charactersByApplyingModifiers: (NSEventModifierFlags) modifiers {
+    NSEventType type = [self type];
+
+    // QUIRK: every event other than key-down or key-up raises NSInternalInconsistencyException.
+    // Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2).
+    // Test: testNonKeyEventTypesRaise.
+    if (type != NSEventTypeKeyDown && type != NSEventTypeKeyUp) {
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"-[%@ %s] needs a key-down or key-up event", [self class], sel_getName(_cmd)];
+        return nil;
+    }
+
+    UniChar characters[256];
+    size_t length = _CGKeyLayoutCharacters([self keyCode], (CGEventFlags) modifiers, characters, 256);
+    return [NSString stringWithCharacters: characters length: length];
+}
+
 - (unsigned short) keyCode {
     return 0xFFFF;
 }

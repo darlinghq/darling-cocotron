@@ -51,6 +51,20 @@
 @property(copy) NSString *accessibilityIdentifier;
 
 @optional
+// The actions. YES when the action was performed.
+- (BOOL) accessibilityPerformCancel;
+- (BOOL) accessibilityPerformConfirm;
+- (BOOL) accessibilityPerformDecrement;
+- (BOOL) accessibilityPerformDelete;
+- (BOOL) accessibilityPerformIncrement;
+- (BOOL) accessibilityPerformPick;
+- (BOOL) accessibilityPerformPress;
+- (BOOL) accessibilityPerformRaise;
+- (BOOL) accessibilityPerformShowAlternateUI;
+- (BOOL) accessibilityPerformShowDefaultUI;
+- (BOOL) accessibilityPerformShowMenu;
+// Whether an accessibility client may call the method.
+- (BOOL) isAccessibilitySelectorAllowed: (SEL) selector;
 @property(copy) NSString *accessibilityRole;
 @property(copy) NSString *accessibilityRoleDescription;
 @property(copy) NSString *accessibilitySubrole;

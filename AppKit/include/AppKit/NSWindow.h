@@ -340,6 +340,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         BOOL _hiddenForDeactivate;
         // An alert's window, which has the normal level while the application is inactive, and whether it has that now
         BOOL _normalLevelWhileInactive;
+        BOOL _cancelsWithButton; // in -cancelOperation:
         BOOL _levelIsLowered;
         BOOL _isActive;
         BOOL _viewsNeedDisplay;
@@ -362,6 +363,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         BOOL _ignoresMouseEvents;
         BOOL _isMovableByWindowBackground;
         NSWindowAnimationBehavior _animationBehavior;
+        NSWindowSharingType _sharingType;
         BOOL _allowsToolTipsWhenApplicationIsInactive;
         BOOL _defaultButtonCellKeyEquivalentDisabled;
         BOOL _autorecalculatesKeyViewLoop;

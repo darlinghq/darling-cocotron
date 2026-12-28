@@ -20,6 +20,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSActionCell.h>
 #import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSSegmentedControl.h>
+#import <AppKit/NSText.h>
 
 @interface NSSegmentedCell : NSActionCell {
     NSMutableArray *_segments;
@@ -39,6 +40,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (NSInteger) tagForSegment: (NSInteger) segment;
 - (NSImage *) imageForSegment: (NSInteger) segment;
+- (NSTextAlignment) alignmentForSegment: (NSInteger) segment;
+- (BOOL) showsMenuIndicatorForSegment: (NSInteger) segment;
 - (BOOL) isEnabledForSegment: (NSInteger) segment;
 - (NSString *) labelForSegment: (NSInteger) segment;
 - (NSMenu *) menuForSegment: (NSInteger) segment;
@@ -67,6 +70,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) setSelected: (BOOL) flag forSegment: (NSInteger) segment;
 - (void) setSelectedSegment: (NSInteger) segment;
 
+- (void) setAlignment: (NSTextAlignment) alignment forSegment: (NSInteger) segment;
+- (void) setShowsMenuIndicator: (BOOL) flag forSegment: (NSInteger) segment;
 - (void) makeNextSegmentKey;
 - (void) makePreviousSegmentKey;
 

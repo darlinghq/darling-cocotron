@@ -167,7 +167,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                                              [style menuItemKeyEquivalentRightMargin] + 1);
     }
     NSSize result;
-    result.width = MAX(titleBased, keyBased);
+    // Whole points, as macOS has them (-[NSMenu size] of menus with titles of fractional widths, 26.7.3).
+    result.width = ceil(MAX(titleBased, keyBased));
     result.height = totalHeight + WINDOW_VERTICAL_PADDING * 2;
     return result;
 }

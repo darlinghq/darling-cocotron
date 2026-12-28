@@ -1454,7 +1454,9 @@ O2FontRef O2FontCreateWithCodePointCoverage(const uint32_t *codePoints,
         BOOL covers = FT_Select_Charmap(face, FT_ENCODING_UNICODE) == 0;
         for (size_t index = 0; covers && index < count; ++index)
             covers = FT_Get_Char_Index(face, codePoints[index]) != 0;
-        if (covers && color && !emoji)
+        if (covers && emoji)
+            covers = face->num_fixed_sizes > 0; // layered outlines and SVG are not drawn
+        else if (covers && color)
             covers = O2FontFaceHasOutlines(face, codePoints, count);
         if (covers) {
             sourceFaceIndex = faceIndex;
@@ -3018,11 +3020,14 @@ O2FreeTypeCachedGlyph *O2FontFreeTypeRasterizeGlyphLocked(
     FT_Error error = FT_Load_Glyph(self->_face, glyph, loadFlags);
     if (error == 0 && smoothing > 0 &&
         self->_face->glyph->format == FT_GLYPH_FORMAT_OUTLINE) {
-        // Widen the outline, keeping it centred on the original.
+        // Widen the outline, keeping it centred on the original across.
         FT_Pos strength = (FT_Pos) lround(
                 O2FONT_SMOOTHING_WIDENING * (smoothing / 2.0) * pointSize * 64);
         FT_Outline_Embolden(&self->_face->glyph->outline, strength);
-        FT_Outline_Translate(&self->_face->glyph->outline, -strength / 2, -strength / 2);
+        // QUIRK: smoothed glyphs grow upwards only, nothing is added below the baseline. Not documented. Evidence:
+        // black-box observation of bitmap contexts on macOS 26.7.3 (tier 2): the rows of the same font at 13 and 32
+        // points with and without smoothing. Test: tests/coregraphics-font-smoothing-baseline.m.
+        FT_Outline_Translate(&self->_face->glyph->outline, -strength / 2, 0);
     }
     if (error == 0) {
         error = FT_Render_Glyph(self->_face->glyph,

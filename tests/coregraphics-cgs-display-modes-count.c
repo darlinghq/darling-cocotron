@@ -1,8 +1,10 @@
 // CFLAGS: -framework CoreGraphics
 /* Checks CGSGetNumberOfDisplayModes against CGSGetCurrentDisplayMode and
- * CGSGetDisplayModeDescriptionOfLength. Needs a display; without one it prints SKIP and exits 77. */
+ * CGSGetDisplayModeDescriptionOfLength, and the resolution in pixels per inch at words 10 and 11 of each mode's
+ * description. Needs a display; without one it prints SKIP and exits 77. */
 #include <CoreGraphics/CoreGraphics.h>
 #include <dlfcn.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -37,6 +39,31 @@ int main(void) {
     CHECK(record[0] == (uint32_t) (count - 1));
 
     CHECK(describe(display, count, record, sizeof(record)) == kCGErrorIllegalArgument);
+
+    uint32_t narrowest = UINT32_MAX, widest = 0, lowest = 0, highest = 0;
+    for (int i = 0; i < count; i++) {
+        memset(record, 0, sizeof(record));
+        CHECK(describe(display, i, record, sizeof(record)) == kCGErrorSuccess);
+        CHECK(record[10] != 0 && record[11] != 0);
+        // the resolution is the mode's own, not the current one's
+        if (record[2] <= narrowest) { narrowest = record[2]; lowest = record[10]; }
+        if (record[2] >= widest) { widest = record[2]; highest = record[10]; }
+    }
+
+    CHECK(widest < narrowest * 2 || highest > lowest);
+
+    CGDisplayModeRef mode = CGDisplayCopyDisplayMode(display);
+    CGSize size = CGDisplayScreenSize(display);
+    CHECK(mode != NULL && size.width > 0 && size.height > 0);
+    if (mode != NULL && size.width > 0 && size.height > 0) {
+        CHECK(describe(display, current, record, sizeof(record)) == kCGErrorSuccess);
+        size_t wide = CGDisplayModeGetPixelWidth(mode), high = CGDisplayModeGetPixelHeight(mode);
+        if (((double) wide - (double) high) * (size.width - size.height) < 0) // a turned display
+            size = CGSizeMake(size.height, size.width);
+        CHECK(record[10] == (uint32_t) ceil(wide * 25.4 / size.width - 1e-6));
+        CHECK(record[11] == (uint32_t) ceil(high * 25.4 / size.height - 1e-6));
+    }
+    CGDisplayModeRelease(mode);
 
     CHECK(numModes(display, NULL) == kCGErrorIllegalArgument);
 

@@ -8,6 +8,8 @@
 // appkit-event-tap-real-input-x11.sh (XTest) and appkit-event-tap-real-input-wayland.sh (virtual
 // keyboard and pointer): the program prints READY and the window's content frame, the harness types
 // "a" and clicks in the window, and the program reports what arrived.
+// The real input has no source process (inferred, see the QUIRK in CGEventStream.m); a key that the program posts
+// has the program.
 //
 // Then a second part, with the tap still active, checks the order of real pointer input that piles
 // up unread: the program prints PHASE2 and does not read events for two seconds; the harness
@@ -23,11 +25,22 @@
 #import <ApplicationServices/ApplicationServices.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 static int tapKeys, tapMouseDowns;
 static NSMutableArray *mouseLog;
 static NSString *typed;
 static BOOL keyCGEventChanged, keyHasWindow, mouseHasWindow;
+
+static BOOL tapKeyFromHardware, tapMouseFromHardware, keyFromHardware, mouseFromHardware;
+static int64_t postedFrom = -1;
+
+// No process made the event: the source process is 0, and the source is the HID system state without user data
+static BOOL fromHardware(CGEventRef event) {
+    return event != NULL && CGEventGetIntegerValueField(event, kCGEventSourceUnixProcessID) == 0 &&
+            CGEventGetIntegerValueField(event, kCGEventSourceStateID) == kCGEventSourceStateHIDSystemState &&
+            CGEventGetIntegerValueField(event, kCGEventSourceUserData) == 0;
+}
 
 static CGEventRef tapCallback(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *info) {
     if (type == kCGEventKeyDown || type == kCGEventKeyUp) {
@@ -38,11 +51,16 @@ static CGEventRef tapCallback(CGEventTapProxy proxy, CGEventType type, CGEventRe
             UniChar b = 'b';
             CGEventKeyboardSetUnicodeString(event, 1, &b);
             CGEventSetIntegerValueField(event, kCGKeyboardEventKeycode, kVK_ANSI_B);
-            if (type == kCGEventKeyDown)
+            if (type == kCGEventKeyDown) {
                 tapKeys++;
+                tapKeyFromHardware = fromHardware(event);
+            }
+        } else if (type == kCGEventKeyDown && CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode) == kVK_F5) {
+            postedFrom = CGEventGetIntegerValueField(event, kCGEventSourceUnixProcessID);
         }
     } else if (type == kCGEventLeftMouseDown) {
         tapMouseDowns++;
+        tapMouseFromHardware = fromHardware(event);
     }
     return event;
 }
@@ -60,9 +78,11 @@ static OSStatus mouseHandler(EventHandlerCallRef call, EventRef event, void *inf
     if ([event type] == NSEventTypeLeftMouseDown) {
         [mouseLog addObject: @"sendEvent"];
         mouseHasWindow = [event window] != nil;
+        mouseFromHardware = fromHardware([event CGEvent]);
     } else if ([event type] == NSEventTypeKeyDown && typed == nil) {
         typed = [[event characters] copy];
         keyHasWindow = [event window] != nil;
+        keyFromHardware = fromHardware([event CGEvent]);
         keyCGEventChanged = [event CGEvent] != NULL &&
                 CGEventGetIntegerValueField([event CGEvent], kCGKeyboardEventKeycode) == kVK_ANSI_B;
     }
@@ -138,6 +158,17 @@ int main(void) {
     expect([order hasPrefix: @"carbon,sendEvent"],
           [NSString stringWithFormat: @"the Carbon handler runs before -sendEvent: (%@)", order]);
     expect(mouseHasWindow, @"  the mouse-down belongs to the window");
+    expect(tapKeyFromHardware && tapMouseFromHardware, @"for the tap the key and the mouse-down come from no process");
+    expect(keyFromHardware && mouseFromHardware, @"  and so for the -CGEvent of AppKit's events");
+
+    CGEventRef posted = CGEventCreateKeyboardEvent(NULL, kVK_F5, true);
+    CGEventPost(kCGHIDEventTap, posted);
+    CFRelease(posted);
+    posted = CGEventCreateKeyboardEvent(NULL, kVK_F5, false);
+    CGEventPost(kCGHIDEventTap, posted);
+    CFRelease(posted);
+    [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.5]];
+    expect(postedFrom == getpid(), [NSString stringWithFormat: @"a posted key comes from the process that posted it (%d)", (int) postedFrom]);
 
     // Part two: real moves, a click and moves again, read only after they all arrived. The tap stays
     // active: it holds the mouse-down (it is in its mask) while the moves around it are not, and the

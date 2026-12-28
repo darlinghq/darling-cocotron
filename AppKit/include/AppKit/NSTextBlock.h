@@ -37,25 +37,25 @@ typedef NS_ENUM(NSUInteger, NSTextBlockValueType) {
 };
 
 typedef NS_ENUM(NSUInteger, NSTextBlockDimension) {
-    NSTextBlockWidth,
-    NSTextBlockMinimumWidth,
-    NSTextBlockMaximumWidth,
-    NSTextBlockHeight,
-    NSTextBlockMinimumHeight,
-    NSTextBlockMaximumHeight,
+    NSTextBlockWidth = 0,
+    NSTextBlockMinimumWidth = 1,
+    NSTextBlockMaximumWidth = 2,
+    NSTextBlockHeight = 4,
+    NSTextBlockMinimumHeight = 5,
+    NSTextBlockMaximumHeight = 6,
 };
 
-typedef NS_ENUM(NSUInteger, NSTextBlockLayer) {
-    NSTextBlockPadding,
-    NSTextBlockBorder,
-    NSTextBlockMargin,
+typedef NS_ENUM(NSInteger, NSTextBlockLayer) {
+    NSTextBlockPadding = -1,
+    NSTextBlockBorder = 0,
+    NSTextBlockMargin = 1,
 };
 
 // Tells the implementation (UIFoundation) that the instance variables are in
 // the extra-state structure, to be reached with NS_EXTRA.
 #define _NS_HAS_EXTRA_IVARS_NSTextBlock 1
 
-@interface NSTextBlock : NSObject {
+@interface NSTextBlock : NSObject <NSSecureCoding, NSCopying> {
     NS_LEGACY_IVAR_PAD(_NSTextBlockReserved, 24)
     NS_EXTRA_IVARS_BEGIN(NSTextBlock)
     NSColor *_backgroundColor;
@@ -65,8 +65,9 @@ typedef NS_ENUM(NSUInteger, NSTextBlockLayer) {
     NSTextBlockValueType _contentWidthValueType;
     CGFloat _dimensionValues[NSTextBlockMaximumHeight + 1];
     CGFloat _dimensionValueTypes[NSTextBlockMaximumHeight + 1];
-    CGFloat _layerWidths[NSTextBlockMargin + 1][NSMaxYEdge + 1];
-    CGFloat _layerValueTypes[NSTextBlockMargin + 1][NSMaxYEdge + 1];
+    // Indexed by the layer less NSTextBlockPadding.
+    CGFloat _layerWidths[NSTextBlockMargin - NSTextBlockPadding + 1][NSMaxYEdge + 1];
+    CGFloat _layerValueTypes[NSTextBlockMargin - NSTextBlockPadding + 1][NSMaxYEdge + 1];
     NS_EXTRA_IVARS_END(NSTextBlock)
 }
 

@@ -31,9 +31,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @interface NSSegmentedCell (Private)
 - (void) _recomputeSegmentWidths;
-// Behind -[NSSegmentedControl showsMenuIndicatorForSegment:]; the documentation lists them for the control only.
-- (BOOL) _showsMenuIndicatorForSegment: (NSInteger) segment;
-- (void) _setShowsMenuIndicator: (BOOL) flag forSegment: (NSInteger) segment;
 @end
 
 @implementation NSSegmentedCell
@@ -142,8 +139,16 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
     return [[_segments objectAtIndex: segment] menu];
 }
 
-- (BOOL) _showsMenuIndicatorForSegment: (NSInteger) segment {
+- (BOOL) showsMenuIndicatorForSegment: (NSInteger) segment {
     return [[_segments objectAtIndex: segment] showsMenuIndicator];
+}
+
+// QUIRK: an index out of range reads as centered and setting it does nothing, without an exception. Evidence:
+// black-box observation on macOS 26.7.3 (tier 2). Test: tests/appkit-segmented-control-alignment.m
+- (NSTextAlignment) alignmentForSegment: (NSInteger) segment {
+    if (segment < 0 || segment >= (NSInteger) [_segments count])
+        return NSCenterTextAlignment;
+    return [[_segments objectAtIndex: segment] alignment];
 }
 
 - (NSString *) toolTipForSegment: (NSInteger) segment {
@@ -234,7 +239,7 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
     [[_segments objectAtIndex: segment] setMenu: menu];
 }
 
-- (void) _setShowsMenuIndicator: (BOOL) flag forSegment: (NSInteger) segment {
+- (void) setShowsMenuIndicator: (BOOL) flag forSegment: (NSInteger) segment {
     [[_segments objectAtIndex: segment] setShowsMenuIndicator: flag];
 }
 
@@ -260,6 +265,11 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
 - (void) setWidth: (CGFloat) width forSegment: (NSInteger) segment {
     [[_segments objectAtIndex: segment] setWidth: width];
     [self _recomputeSegmentWidths];
+}
+
+- (void) setAlignment: (NSTextAlignment) alignment forSegment: (NSInteger) segment {
+    if (segment >= 0 && segment < (NSInteger) [_segments count])
+        [[_segments objectAtIndex: segment] setAlignment: alignment];
 }
 
 - (void) setImageScaling: (NSImageScaling) value
@@ -325,6 +335,10 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
     [cell setTitle: label];
     [cell setControlSize: [self controlSize]];
     [cell setFont: [self _aquaFont]];
+    // QUIRK: an image and its label are placed as one group by the segment's alignment. Evidence: black-box renders on
+    // macOS 26.7.3 (tier 2). Test: tests/appkit-segmented-control-alignment.m
+    [cell setAlignment: [segment alignment]];
+    [cell setImageHugsTitle: YES];
 
     [cell setHighlighted: [self _drawsSegmentSelected: idx]];
 
@@ -561,7 +575,7 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
             NSMutableAttributedString *title = [[[NSMutableAttributedString alloc] initWithString: label] autorelease];
             NSMutableParagraphStyle *paragraph = [[[NSParagraphStyle defaultParagraphStyle] mutableCopy] autorelease];
 
-            [paragraph setAlignment: NSCenterTextAlignment];
+            [paragraph setAlignment: [[_segments objectAtIndex: i] alignment]];
             [paragraph setLineBreakMode: NSLineBreakByTruncatingTail];
             [title addAttribute: NSParagraphStyleAttributeName value: paragraph range: NSMakeRange(0, [label length])];
             [title addAttribute: NSFontAttributeName value: [self _aquaFont] range: NSMakeRange(0, [label length])];
@@ -695,7 +709,7 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
             NSMutableAttributedString *title = [[[NSMutableAttributedString alloc] initWithString: label] autorelease];
             NSMutableParagraphStyle *paragraph = [[[NSParagraphStyle defaultParagraphStyle] mutableCopy] autorelease];
 
-            [paragraph setAlignment: NSCenterTextAlignment];
+            [paragraph setAlignment: [segment alignment]];
             [paragraph setLineBreakMode: NSLineBreakByTruncatingTail];
             [title addAttribute: NSParagraphStyleAttributeName value: paragraph range: NSMakeRange(0, [label length])];
             [title addAttribute: NSFontAttributeName value: [self _aquaFont] range: NSMakeRange(0, [label length])];

@@ -221,9 +221,9 @@ typedef NS_ENUM(NSInteger, NSTableRowActionEdge) {
         BOOL _autosaveTableColumns;
         // The columns were fitted to the clip view by an autoresize (see -resizeWithOldSuperviewSize:)
         BOOL _columnsFitClip;
-        // Where a Shift-click extends from, and how far the last one went; for this selection only
-        NSInteger _shiftAnchor, _shiftEnd;
-        NSIndexSet *_shiftSelection;
+        NSInteger _shiftAnchor, _shiftEnd; // where a Shift-click starts, and the far end of the extension before it
+        NSInteger _keyAnchor, _keyEnd; // the same for the arrow keys
+        NSInteger _lastSelectedRow; // what -selectedRow gives, while it is selected
     NS_EXTRA_IVARS_END(NSTableView)
 }
 

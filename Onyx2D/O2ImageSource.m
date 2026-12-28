@@ -50,6 +50,8 @@ NSString *kO2ImagePropertyTIFFOrientation = @"Orientation";
                            @"O2ImageSource_GIF",
                            @"O2ImageSource_ICNS",
                            @"O2ImageSource_PSD",
+                           // last: TGA has no magic number
+                           @"O2ImageSource_TGA",
                            nil};
     int i;
 

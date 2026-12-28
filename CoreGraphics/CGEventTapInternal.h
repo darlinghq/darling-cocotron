@@ -60,12 +60,17 @@ extern uint32_t _CGEventModifierMaskOfKey(CGKeyCode key);
 
 // Posting (CGEventTap.m). The event goes through the taps from `location` on, then to the event
 // stream of the process (see CGEventStream.m). `pid` is the destination process, or 0 for every
-// process; an event for another process is not delivered by this implementation. With `copy` the
-// event is copied (it belongs to the caller), otherwise it is retained until it has been delivered.
+// process; an event for another process is sent to it (CGEventPort.m) and goes through its taps and stream. With
+// `copy` the event is copied (it belongs to the caller), otherwise it is retained until it has been delivered.
 extern void _CGEventPostToPipeline(CGEventRef event, CGEventTapLocation location, pid_t pid, bool copy);
 
 // The event stream (CGEventStream.m), called by the end of the pipeline.
 extern void _CGEventStreamEnqueue(CGEventRef event);
+
+// Events posted to other processes (CGEventPort.m): lets other processes post to this one (once it reads its event
+// stream), and sends an event to another process, or nowhere if that process does not take events.
+__attribute__((visibility("hidden"))) void _CGEventPortOpen(void);
+__attribute__((visibility("hidden"))) void _CGEventSendToProcess(CGEventRef event, pid_t pid);
 
 // What is sent to a tap's port: pointers within this process only.
 struct TapMachMessage {

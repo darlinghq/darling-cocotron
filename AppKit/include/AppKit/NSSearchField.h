@@ -40,7 +40,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @property(nonatomic, copy) NSArray *recentSearches;
 @property(nonatomic, copy) NSString *recentsAutosaveName;
-@property(nonatomic) int maximumRecents;
+@property(nonatomic) NSInteger maximumRecents;
 @property(nonatomic) BOOL sendsWholeSearchString;
 @property(nonatomic) BOOL sendsSearchStringImmediately;
 @property(nonatomic, retain) NSButtonCell *searchButtonCell;

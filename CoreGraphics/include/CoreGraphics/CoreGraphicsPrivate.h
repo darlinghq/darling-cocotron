@@ -299,6 +299,9 @@ extern double _CGSDisplayBackingScaleFactor(CGDirectDisplayID display);
 // framework that talks to the window system itself. false (and *frame untouched) when the display does not exist
 // or the window system has no such coordinates (Wayland).
 extern bool _CGSDisplayNativeFrame(CGDirectDisplayID display, CGRect *frame);
+// The part of the display that the desktop's own panels leave free, in the global space of CGDisplayBounds(). The menu bar of
+// this system is not taken off. The whole bounds when the window system does not tell.
+extern CGRect _CGSDisplayFreeArea(CGDirectDisplayID display);
 // The EDID the display's output carries, or NULL; the caller releases it.
 extern CFDataRef _CGSDisplayCopyEDID(CGDirectDisplayID display);
 // The name the window system gives the display's output (a description or a connector name), or NULL; the
@@ -432,6 +435,16 @@ int CPSGetCurrentProcess(CPSProcessSerNum* psn);
 // Makes the calling process a regular application of the window system (it publishes that activation
 // policy). kCGErrorCannotComplete for another process, whose policy only it can publish.
 int CPSEnableForegroundOperation(CPSProcessSerNum* psn, uint32_t flags1, uint32_t flags2, uint32_t flags3, uint32_t flags4);
+
+// Secure event input (CGSecureEventInput.m). The calls count: it is on until as many _CGSDisableSecureEventInput() as
+// _CGSEnableSecureEventInput() were made, or while a secure text field of the process has the keyboard. The question is
+// about all processes of the user, and the answer is yes if it cannot be told. kCGErrorCannotComplete when the others
+// will not see it.
+extern CGError _CGSEnableSecureEventInput(void);
+extern CGError _CGSDisableSecureEventInput(void);
+extern void _CGSSetSecureTextFieldFocused(bool focused);
+extern bool _CGSIsSecureEventInputEnabled(void);
+
 // _CGSRequestFrontApplication() for the process: its errors, kCGErrorNoneAvailable for a serial
 // number that names no live process.
 int CPSSetFrontProcess(CPSProcessSerNum* psn);
@@ -860,6 +873,10 @@ typedef enum {
 	kCGKeyCharactersIgnoringModifiers,
 } CGKeyCharactersKind;
 extern size_t _CGKeyCharacters(CGKeyCode key, CGEventFlags flags, CGKeyCharactersKind kind, UniChar* out, size_t max);
+
+// What the current keyboard layout gives for a key and modifiers when dead keys are disabled.
+// Returns the number of UTF-16 units written to out (at most max), 0 for no output.
+extern size_t _CGKeyLayoutCharacters(CGKeyCode key, CGEventFlags flags, UniChar* out, size_t max);
 
 // The characters of a keyboard event as NSEvent reports them (see _CGKeyCharacters). A string set with
 // CGEventKeyboardSetUnicodeString() is returned as it is for both; otherwise the characters follow the

@@ -33,14 +33,15 @@ typedef uint32_t ConnectionID, WindowID;
 - (CGError) drawImage: (CGImageRef) image atPoint: (CGPoint) point;
 @end
 
+// The headers of Darling declare two of these with types of their own, so those have names of the test here.
 extern ConnectionID CGSMainConnectionID(void);
-extern CGError CGSNewConnection(void *attributes, ConnectionID *cid);
+extern CGError newConnection(void *attributes, ConnectionID *cid) __asm__("_CGSNewConnection");
 extern CGError CGSReleaseConnection(ConnectionID cid);
 extern CGError CGSGetEventPort(ConnectionID cid, mach_port_t *port);
 extern CGEventRef CGEventCreateNextEvent(ConnectionID cid);
 extern CGError CGSNewRegionWithRect(const CGRect *rect, CFTypeRef *region);
 extern CGError CGSNewWindow(ConnectionID cid, CFIndex flags, float x, float y, CFTypeRef region, WindowID *wid);
-extern CGError CGSOrderWindow(ConnectionID cid, WindowID wid, int place, WindowID relativeTo);
+extern CGError orderWindow(ConnectionID cid, WindowID wid, int place, WindowID relativeTo) __asm__("_CGSOrderWindow");
 
 static int failures;
 
@@ -89,7 +90,7 @@ static void testPort(ConnectionID cid, mach_port_t port)
     // macOS gives a second connection a port of its own; an implementation without one must say so
     ConnectionID second = 0;
     mach_port_t secondPort = MACH_PORT_NULL;
-    if (CGSNewConnection(NULL, &second) == kCGErrorSuccess) {
+    if (newConnection(NULL, &second) == kCGErrorSuccess) {
         report("a second connection does not get the port of the first",
                CGSGetEventPort(second, &secondPort) != kCGErrorSuccess || secondPort != port);
         CGSReleaseConnection(second);
@@ -190,7 +191,7 @@ static void testInput(ConnectionID cid)
     }
     CGSNewRegionWithRect(&frame, &region);
     CGSNewWindow(cid, 0, 0, 0, region, &wid);
-    CGSOrderWindow(cid, wid, 1, 0);
+    orderWindow(cid, wid, 1, 0);
     CFRunLoopRunInMode(kCFRunLoopDefaultMode, 1, false);
     // A Wayland compositor shows a window once it has something in it
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
