@@ -41,7 +41,8 @@ int main(void) {
     setbuf(stdout, NULL);
     @autoreleasepool {
         [NSApplication sharedApplication];
-        NSFont *regular = [NSFont fontWithName: @"Helvetica" size: 13];
+        // Through a descriptor: where another font stands in for Helvetica, +fontWithName:size: keeps the name asked for
+        NSFont *regular = [NSFont fontWithDescriptor: with(@{NSFontNameAttribute: @"Helvetica"}) size: 13];
         NSString *family = [regular familyName];
         NSFontDescriptor *byName = with(@{NSFontNameAttribute: @"Helvetica", NSFontSizeAttribute: @20});
         NSFontDescriptor *byFamily = with(@{NSFontFamilyAttribute: @"Helvetica"});
