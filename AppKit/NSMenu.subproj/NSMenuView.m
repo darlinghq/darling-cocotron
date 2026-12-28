@@ -313,9 +313,11 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
 }
 
 // Left or Right in the menu opened from a title of the bar closes it and
-// opens the menu of the next title that way, wrapping around. NO when that
-// title has no menu: the caller then ends the tracking, as a bar tracking with
-// no menu open would take the next click.
+// opens the menu of the next title that way, wrapping around. The arrow of a
+// bar that is too narrow, whose index is the item count, comes after the last
+// title that fits; the other titles are in its list. NO when the next title has
+// no menu: the caller then ends the tracking, as a bar tracking with no menu
+// open would take the next click.
 - (BOOL) _openAdjacentBarMenu: (NSInteger) step
                    onto: (NSMutableArray *) stack
                  screen: (NSScreen *) screen {
@@ -325,8 +327,10 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
     if (count == 0)
         return NO;
     NSUInteger index = [self selectedItemIndex];
-    index = index == NSNotFound ? 0 : (index + count + step) % count;
-    [self setSelectedItemIndex: index];
+    NSUInteger arrow = [(NSMainMenuView *) self overflowIndex];
+    NSUInteger places = arrow == NSNotFound ? count : arrow + 1;
+    index = index == NSNotFound ? 0 : (MIN(index, places - 1) + places + step) % places;
+    [self setSelectedItemIndex: index == arrow ? count : index];
 
     NSMenuView *branch = [self viewAtSelectedIndexPositionOnScreen: screen];
     if (branch == nil)

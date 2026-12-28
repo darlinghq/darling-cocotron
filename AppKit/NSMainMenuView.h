@@ -30,6 +30,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (void) sizeToFit;
 
+// The index of the first title that does not fit, NSNotFound when all do.
+- (NSUInteger) overflowIndex;
+
 // When set, the first visible item is shown with this name, in bold.
 - (NSString *) applicationName;
 - (void) setApplicationName: (NSString *) name;

@@ -3,7 +3,7 @@
 // appkit-menu-bar-arrow-keys.m. All input is posted to this test's windows.
 // A window too narrow for all titles of its menu bar shows an arrow at the end of the bar. The menu
 // that opens from the arrow lists just the menus whose titles do not fit; with the mouse and with the
-// keyboard, each row opens the menu it names.
+// keyboard, each row opens the menu it names. Left and Right go round the titles that fit and the arrow.
 #import <AppKit/AppKit.h>
 #include <math.h>
 #include <stdio.h>
@@ -49,6 +49,7 @@ static NSEvent *keyEvent(NSWindow *window, unichar character, unsigned short key
     NSUInteger hidden, step;
     CGFloat listHeight;
     BOOL usesKeyboard;
+    NSArray *arrows; // the Left and Right keys to press, one per tick
 }
 @end
 
@@ -77,6 +78,14 @@ static NSEvent *keyEvent(NSWindow *window, unichar character, unsigned short key
 
     if (step++ == 0) {
         [NSApp postEvent: mouseEvent(NSLeftMouseUp, window, [self arrowPoint]) atStart: NO];
+        return;
+    }
+    if (arrows != nil) {
+        BOOL right = row < [arrows count] && [[arrows objectAtIndex: row] boolValue];
+        if (row >= [arrows count])
+            [NSApp postEvent: keyEvent(window, 033, 53) atStart: NO];
+        else
+            [NSApp postEvent: keyEvent(window, right ? NSRightArrowFunctionKey : NSLeftArrowFunctionKey, right ? 124 : 123) atStart: NO];
         return;
     }
     if (row == 0)
@@ -167,6 +176,14 @@ int main(void) {
         input->usesKeyboard = YES;
         [input track];
         failures += report([input->opened isEqual: expected], "the keyboard opens the menu of each row", input->opened);
+
+        // Opened with the arrow's list, whose menu is the bar's
+        [input->bar setDelegate: input];
+        input->arrows = @[ @YES, @NO, @NO, @YES, @YES ];
+        NSString *list = [input->bar title], *lastThatFits = [titles objectAtIndex: first - 1];
+        [input track];
+        failures += report([input->opened isEqual: @[ list, @"One", list, lastThatFits, list, @"One" ]],
+                           "Right, Left, Left, Right, Right go round the titles that fit and the arrow", input->opened);
         return failures ? 1 : 0;
     }
 }
