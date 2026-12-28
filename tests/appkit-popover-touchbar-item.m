@@ -27,6 +27,11 @@ int main(void) {
         item.collapsedRepresentationLabel = @"Label";
         item.collapsedRepresentationImage = image;
         CHECK(item.collapsedRepresentation == button && [button.title isEqualToString:@"Label"] && button.image == image);
+        item.collapsedRepresentation = button;
+        CHECK(item.collapsedRepresentation == button && button.target == item);
+        item.collapsedRepresentationLabel = @"Same";
+        CHECK([button.title isEqualToString:@"Same"]);
+        item.collapsedRepresentationLabel = @"Label";
         button.title = @"Direct";
         button.image = nil;
         CHECK([item.collapsedRepresentationLabel isEqualToString:@"Label"] && item.collapsedRepresentationImage == image);
