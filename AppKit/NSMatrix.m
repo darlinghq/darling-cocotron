@@ -46,6 +46,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) _selectTextCell: (NSCell *) cell;
 @end
 
+// The selected and the key cell, kept over a change of the cells
+struct NSMatrixKeptCells {
+    NSCell *selected;
+    NSCell *key;
+};
+
 @implementation NSMatrix
 
 // Operated at once: the click that activates the window is delivered to it
@@ -638,13 +644,18 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // first cell as above.
 // Evidence: black-box observation on macOS 26.7.3 (tier 2).
 // Test: tests/appkit-matrix-selection.m
-- (void) _changeCells: (void (^)(void)) change {
-    NSCell *selected = [[[self selectedCell] retain] autorelease];
+- (struct NSMatrixKeptCells) _keptCells {
     NSInteger keyIndex = NS_EXTRA(NSMatrix, self)->_keyCellIndex;
-    NSCell *key = keyIndex >= 0 && keyIndex < [_cells count] ? [[[_cells objectAtIndex: keyIndex] retain] autorelease] : nil;
+    struct NSMatrixKeptCells kept;
 
-    change();
+    kept.selected = [[[self selectedCell] retain] autorelease];
+    kept.key = keyIndex >= 0 && keyIndex < [_cells count] ? [[[_cells objectAtIndex: keyIndex] retain] autorelease] : nil;
+    return kept;
+}
 
+- (void) _restoreKeptCells: (struct NSMatrixKeptCells) kept {
+    NSCell *selected = kept.selected;
+    NSCell *key = kept.key;
     if (selected != nil) {
         NSUInteger index = [_cells indexOfObjectIdenticalTo: selected];
 
@@ -662,15 +673,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) sortUsingFunction: (NSInteger (*)(id, id, void *)) compare context: (void *) context {
-    [self _changeCells: ^{
-        [_cells sortUsingFunction: compare context: context];
-    }];
+    struct NSMatrixKeptCells kept = [self _keptCells];
+
+    [_cells sortUsingFunction: compare context: context];
+    [self _restoreKeptCells: kept];
 }
 
 - (void) sortUsingSelector: (SEL) comparator {
-    [self _changeCells: ^{
-        [_cells sortUsingSelector: comparator];
-    }];
+    struct NSMatrixKeptCells kept = [self _keptCells];
+
+    [_cells sortUsingSelector: comparator];
+    [self _restoreKeptCells: kept];
 }
 
 - (void) renewRows: (NSInteger) rows columns: (NSInteger) columns {
@@ -746,13 +759,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     if (row > _numberOfRows)
         row = _numberOfRows;
 
-    [self _changeCells: ^{
-        for (NSInteger column = 0; column < _numberOfColumns; column++) {
-            NSCell *cell = cells ? [cells objectAtIndex: column] : [self makeCellAtRow: row column: column];
-            [_cells insertObject: cell atIndex: row * _numberOfColumns + column];
-        }
-        _numberOfRows++;
-    }];
+    struct NSMatrixKeptCells kept = [self _keptCells];
+
+    for (NSInteger column = 0; column < _numberOfColumns; column++) {
+        NSCell *cell = cells ? [cells objectAtIndex: column] : [self makeCellAtRow: row column: column];
+        [_cells insertObject: cell atIndex: row * _numberOfColumns + column];
+    }
+    _numberOfRows++;
+    [self _restoreKeptCells: kept];
 }
 
 // A cell does not retain its control view, and can outlive the matrix or its place in it. Drawing sets it again for a cell that is
@@ -768,15 +782,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) removeRow: (NSInteger) row {
-    [self _changeCells: ^{
-        for (NSInteger i = 0; i < _numberOfColumns; i++) {
-            NSCell *cell = [[_cells objectAtIndex: row * _numberOfColumns] retain];
-            [_cells removeObjectAtIndex: row * _numberOfColumns];
-            [self _forgetRemovedCell: cell];
-            [cell release];
-        }
-        _numberOfRows--;
-    }];
+    struct NSMatrixKeptCells kept = [self _keptCells];
+
+    for (NSInteger i = 0; i < _numberOfColumns; i++) {
+        NSCell *cell = [[_cells objectAtIndex: row * _numberOfColumns] retain];
+        [_cells removeObjectAtIndex: row * _numberOfColumns];
+        [self _forgetRemovedCell: cell];
+        [cell release];
+    }
+    _numberOfRows--;
+    [self _restoreKeptCells: kept];
     [self _abortEditingRemovedCell];
 }
 
@@ -803,25 +818,27 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         column = _numberOfColumns;
 
     // from the last row up, so that the indexes of the rows above stay as they were
-    [self _changeCells: ^{
-        for (NSInteger row = _numberOfRows - 1; row >= 0; row--) {
-            NSCell *cell = cells ? [cells objectAtIndex: row] : [self makeCellAtRow: row column: column];
-            [_cells insertObject: cell atIndex: row * _numberOfColumns + column];
-        }
-        _numberOfColumns++;
-    }];
+    struct NSMatrixKeptCells kept = [self _keptCells];
+
+    for (NSInteger row = _numberOfRows - 1; row >= 0; row--) {
+        NSCell *cell = cells ? [cells objectAtIndex: row] : [self makeCellAtRow: row column: column];
+        [_cells insertObject: cell atIndex: row * _numberOfColumns + column];
+    }
+    _numberOfColumns++;
+    [self _restoreKeptCells: kept];
 }
 
 - (void) removeColumn: (NSInteger) col {
-    [self _changeCells: ^{
-        for (NSInteger row = _numberOfRows - 1; row >= 0; row--) {
-            NSCell *cell = [[_cells objectAtIndex: row * _numberOfColumns + col] retain];
-            [_cells removeObjectAtIndex: row * _numberOfColumns + col];
-            [self _forgetRemovedCell: cell];
-            [cell release];
-        }
-        _numberOfColumns--;
-    }];
+    struct NSMatrixKeptCells kept = [self _keptCells];
+
+    for (NSInteger row = _numberOfRows - 1; row >= 0; row--) {
+        NSCell *cell = [[_cells objectAtIndex: row * _numberOfColumns + col] retain];
+        [_cells removeObjectAtIndex: row * _numberOfColumns + col];
+        [self _forgetRemovedCell: cell];
+        [cell release];
+    }
+    _numberOfColumns--;
+    [self _restoreKeptCells: kept];
     [self _abortEditingRemovedCell];
 }
 
