@@ -84,7 +84,16 @@ int main(void) {
         @catch (NSException *e) { raised = [[e name] isEqualToString: NSInvalidArgumentException]; }
         CHECK(raised);
 
-        for (NSString *format in @[ @"H:[a]-4@-[b]", @"H:[a]-4@0-[b]", @"H:[a]-4@1001-[b]" ]) {
+        // What macOS 26.7.3 and 10.14.4 accept and reject, in parentheses and without them
+        ps = nil;
+        @try { ps = [NSLayoutConstraint constraintsWithVisualFormat: @"H:[a]-4@1000-[b]-4@0.5-[a]"
+                                                            options: 0 metrics: nil views: views]; }
+        @catch (NSException *e) { printf("priority limits raised %s\n", [[e name] UTF8String]); }
+        CHECK([ps count] == 2 && [(NSLayoutConstraint *) [ps objectAtIndex: 0] priority] == 1000 &&
+              [(NSLayoutConstraint *) [ps objectAtIndex: 1] priority] == 0.5);
+
+        for (NSString *format in @[ @"H:[a]-4@-[b]", @"H:[a]-4@0-[b]", @"H:[a]-4@1001-[b]", @"H:[a]-4@-5-[b]",
+                                    @"H:[a]-(4@0)-[b]", @"H:[a]-(4@1001)-[b]", @"H:[a(==50)]-4@nope-[b]" ]) {
             raised = NO;
             @try { [NSLayoutConstraint constraintsWithVisualFormat: format options: 0 metrics: nil views: views]; }
             @catch (NSException *e) { raised = [[e name] isEqualToString: NSInvalidArgumentException]; }
