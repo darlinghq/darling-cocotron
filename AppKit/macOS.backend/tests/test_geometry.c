@@ -1,0 +1,129 @@
+/*
+ Copyright (C) 2026 Darling Developers
+
+ Licensed under the MIT license, the same as the rest of this project.
+*/
+
+// Host test of the backing, scale, transform, pointer and damage sums.
+
+// The values come from plans/gui-backend-contract.md: section 2 (the worked example: a 256 x 192 point window, Cocoa frame
+// {100, 300, 256, 192}, main display 900 points high; at scale 2 the backing is 512 x 384 and the click at pixel (80, 304)
+// is the base point (40, 40); at scale 1 it is pixel (40, 152)), section 5 (edges up to 4096) and section 7 (the
+// damage rule: points to pixels, y flipped against the backing, one pixel of margin, cut to the backing, one union). The
+// damage rectangles are worked by hand from that rule.
+
+#include <math.h>
+
+#include "MacOSGeometry.h"
+#include "check.h"
+
+static void check_rect(mab_rect r, double x, double y, double w, double h) {
+    CHECK_NEAR(r.x, x);
+    CHECK_NEAR(r.y, y);
+    CHECK_NEAR(r.w, w);
+    CHECK_NEAR(r.h, h);
+}
+
+int main(void) {
+    uint32_t w = 0, h = 0;
+
+    // Backing sizes.
+    CHECK(mab_backing_extent(256, 192, 200, &w, &h) && w == 512 && h == 384);
+    CHECK(mab_backing_extent(256, 192, 100, &w, &h) && w == 256 && h == 192);
+    CHECK(mab_backing_extent(100.2, 50, 100, &w, &h) && w == 101 && h == 50); // rounded up
+    CHECK(mab_backing_extent(0, -5, 100, &w, &h) && w == 1 && h == 1);        // at least one pixel
+    CHECK(mab_backing_extent(2048, 2048, 200, &w, &h) && w == 4096 && h == 4096);
+    CHECK(!mab_backing_extent(2049, 100, 200, &w, &h)); // 4098 pixels: the host cannot show it
+    CHECK(!mab_backing_extent(100, 2049, 200, &w, &h));
+    CHECK(!mab_backing_extent(NAN, 10, 100, &w, &h) && !mab_backing_extent(10, INFINITY, 100, &w, &h));
+    CHECK(!mab_backing_extent(10, 10, 0, &w, &h) && !mab_backing_extent(10, 10, 49, &w, &h) &&
+          !mab_backing_extent(10, 10, 401, &w, &h));
+    CHECK(mab_backing_extent(10, 10, 50, &w, &h) && w == 5 && h == 5);
+    CHECK(mab_backing_extent(10, 10, 400, &w, &h) && w == 40 && h == 40);
+    w = 7;
+    CHECK(!mab_backing_extent(NAN, 10, 100, &w, &h) && w == 7); // nothing written on failure
+
+    // The scale given to the window system, which turns it back with round(scale120 * 100 / 120).
+    CHECK(mab_scale120(100) == 120 && mab_scale120(200) == 240 && mab_scale120(125) == 150 &&
+          mab_scale120(50) == 60 && mab_scale120(400) == 480);
+    for (uint32_t pct = MAB_SCALE_PCT_MIN; pct <= MAB_SCALE_PCT_MAX; pct++)
+        CHECK((uint32_t) lround(mab_scale120(pct) * 100.0 / 120.0) == pct);
+    CHECK(mab_scale_pct(1.0) == 100 && mab_scale_pct(2.0) == 200 && mab_scale_pct(1.25) == 125 &&
+          mab_scale_pct(0.5) == 50 && mab_scale_pct(1.333) == 133 && mab_scale_pct(1.15) == 115);
+
+    // User space to pixels: the base point (40, 40) of the example lands on the pixel the host click names.
+    mab_transform t = mab_user_to_device(200, 384);
+    CHECK_NEAR(t.a * 40 + t.c * 40 + t.tx, 80);
+    CHECK_NEAR(t.b * 40 + t.d * 40 + t.ty, 304);
+    t = mab_user_to_device(100, 192);
+    CHECK_NEAR(t.a * 40 + t.c * 40 + t.tx, 40);
+    CHECK_NEAR(t.b * 40 + t.d * 40 + t.ty, 152);
+    CHECK_NEAR(t.b, 0);
+    CHECK_NEAR(t.c, 0);
+
+    // The pointer at CG global (140, 560) is the base point (40, 40) of the window.
+    mab_rect frame = {100, 300, 256, 192};
+    double bx, by;
+    mab_global_to_base(140, 560, frame, 900, &bx, &by);
+    CHECK_NEAR(bx, 40);
+    CHECK_NEAR(by, 40);
+
+    // Damage at scale 2, backing 512 x 384.
+    mab_damage d;
+    mab_damage_reset(&d);
+    CHECK(mab_damage_pending(&d)); // a new backing is presented whole
+    check_rect(mab_damage_take(&d, 512, 384), 0, 0, 512, 384);
+    CHECK(!mab_damage_pending(&d));
+    // (40, 40, 10, 10) points: x 80..100 and 304..284 from the top, with one pixel around.
+    mab_damage_add(&d, (mab_rect){40, 40, 10, 10}, 200, 512, 384);
+    CHECK(mab_damage_pending(&d));
+    mab_damage_add(&d, (mab_rect){100, 100, 10, 10}, 200, 512, 384);
+    check_rect(mab_damage_take(&d, 512, 384), 79, 163, 142, 142); // the union of the two: x 79..221, y 163..305
+    CHECK(!mab_damage_pending(&d));
+    mab_damage_add(&d, (mab_rect){40, 40, 10, 10}, 200, 512, 384);
+    check_rect(mab_damage_take(&d, 512, 384), 79, 283, 22, 22);
+    mab_damage_mark_full(&d); // the pixels were handed out to be drawn anywhere, or a present failed
+    CHECK(mab_damage_pending(&d));
+    mab_damage_add(&d, (mab_rect){40, 40, 10, 10}, 200, 512, 384);
+    check_rect(mab_damage_take(&d, 512, 384), 0, 0, 512, 384);
+    CHECK(!mab_damage_pending(&d));
+    check_rect(mab_damage_take(&d, 512, 384), 0, 0, 512, 384); // nothing pending: whole, as a safe answer
+
+    // The inset rectangle x 16..80, y 24..56 of plan P3, at scale 1 in a 256 x 192 backing.
+    mab_damage_add(&d, (mab_rect){16, 24, 64, 32}, 100, 256, 192);
+    check_rect(mab_damage_take(&d, 256, 192), 15, 135, 66, 34);
+
+    // Cut to the backing, on every side.
+    mab_damage_add(&d, (mab_rect){-10, -10, 300, 300}, 100, 256, 192);
+    CHECK(mab_damage_pending(&d));
+    check_rect(mab_damage_take(&d, 256, 192), 0, 0, 256, 192);
+    mab_damage_add(&d, (mab_rect){300, 10, 10, 10}, 100, 256, 192); // right of the backing
+    mab_damage_add(&d, (mab_rect){10, 300, 10, 10}, 100, 256, 192); // above it
+    mab_damage_add(&d, (mab_rect){-30, 10, 10, 10}, 100, 256, 192); // left of it
+    mab_damage_add(&d, (mab_rect){10, -30, 10, 10}, 100, 256, 192); // below it
+    mab_damage_add(&d, (mab_rect){257, 10, 5, 5}, 100, 256, 192);   // only its margin touches the edge
+    mab_damage_add(&d, (mab_rect){10, 193, 5, 5}, 100, 256, 192);
+    CHECK(!mab_damage_pending(&d));
+    mab_damage_add(&d, (mab_rect){250, 0, 20, 5}, 100, 256, 192); // partly inside, in the corner
+    check_rect(mab_damage_take(&d, 256, 192), 249, 186, 7, 6);
+
+    // Empty changes nothing; one that is not finite is everything.
+    mab_damage_add(&d, (mab_rect){10, 10, 0, 5}, 100, 256, 192);
+    mab_damage_add(&d, (mab_rect){10, 10, 5, -1}, 100, 256, 192);
+    mab_damage_add(&d, (mab_rect){10, 10, 5, 0}, 100, 256, 192);
+    CHECK(!mab_damage_pending(&d));
+    const mab_rect not_finite[] = {{NAN, 10, 5, 5},      {10, NAN, 5, 5},      {10, 10, NAN, 5},      {10, 10, 5, NAN},
+                                   {INFINITY, 10, 5, 5}, {10, INFINITY, 5, 5}, {10, 10, INFINITY, 5}, {10, 10, 5, INFINITY}};
+    for (unsigned i = 0; i < sizeof not_finite / sizeof *not_finite; i++) {
+        mab_damage_add(&d, not_finite[i], 100, 256, 192);
+        CHECK(mab_damage_pending(&d));
+        check_rect(mab_damage_take(&d, 256, 192), 0, 0, 256, 192);
+    }
+
+    // A backing that was replaced is presented whole again.
+    mab_damage_reset(&d);
+    CHECK(mab_damage_pending(&d));
+    check_rect(mab_damage_take(&d, 100, 50), 0, 0, 100, 50);
+
+    CHECK_DONE();
+}
