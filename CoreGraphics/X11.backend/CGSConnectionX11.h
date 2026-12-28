@@ -206,6 +206,8 @@ struct X11WatchedWindow;
 // Whether the pointer, or the keyboard focus, is in a window of this process.
 -(BOOL) _pointerIsOverOwnWindow;
 -(BOOL) _keyboardFocusIsOwnWindow;
+// A posted event has gone to the server, so what it said about keys and buttons is out of date.
+-(void) _forgetInputState;
 
 +(BOOL) isAvailable;
 // The pointer of the process' connection, nil without one. Not retained for the caller (a test of the pointer's

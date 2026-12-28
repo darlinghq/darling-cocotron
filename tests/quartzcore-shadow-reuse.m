@@ -98,6 +98,10 @@ static CGImageRef imageWithAlpha(CGFloat alpha) {
 static CALayer *newRoot(void) {
     CALayer *root = [CALayer layer];
     [root setFrame: CGRectMake(0, 0, SIZE, SIZE)];
+    // CARenderer clears to black, on which the black shadows would not show.
+    CGColorRef gray = color(0.5, 0.5, 0.5, 1);
+    [root setBackgroundColor: gray];
+    CGColorRelease(gray);
     return root;
 }
 
@@ -702,6 +706,72 @@ static void testChangesOnSecondThread(void) {
     [renderer release];
 }
 
+static CALayer *animatedLate;
+static CFTimeInterval animationTime;
+
+static void *addAnimationAtTime(void *argument) {
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    CABasicAnimation *animation = [CABasicAnimation animationWithKeyPath: @"opacity"];
+    [animation setFromValue: [NSNumber numberWithDouble: 0.3]];
+    [animation setToValue: [NSNumber numberWithDouble: 0.3]];
+    [animation setDuration: 100];
+    while (CACurrentMediaTime() < animationTime)
+        ;
+    [CATransaction begin];
+    [animatedLate addAnimation: animation forKey: @"opacity"];
+    [CATransaction commit];
+    [pool drain];
+    return NULL;
+}
+
+// An animation that a second thread adds while a shadow is made may show in it, but not after it is removed.
+static void testAnimationOnSecondThread(void) {
+    enum { ROUNDS = 300 };
+    CALayer *root = newRoot(), *layer = newCaster(root);
+    CARenderer *renderer = newRenderer();
+    [layer setBackgroundColor: NULL];
+    for (int i = 0; i < 1000; i++) {
+        CALayer *small = [CALayer layer];
+        [small setFrame: CGRectMake(i % 100, i / 100, 1, 1)];
+        setBackground(small, 1);
+        [layer addSublayer: small];
+    }
+    animatedLate = [CALayer layer];
+    [animatedLate setFrame: CGRectMake(40, 40, 80, 80)];
+    setBackground(animatedLate, 1);
+    [layer addSublayer: animatedLate];
+    draw(renderer, root, beforePixels);
+
+    CFTimeInterval frameTime = 0;
+    int stale = 0;
+    for (int round = -5; round < ROUNDS; round++) {
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+        // The next frame makes the shadow again.
+        [animatedLate setHidden: YES];
+        [animatedLate setHidden: NO];
+        CFTimeInterval start = CACurrentMediaTime();
+        pthread_t thread;
+        if (round >= 0) {
+            animationTime = start + frameTime * round / ROUNDS;
+            pthread_create(&thread, NULL, addAnimationAtTime, NULL);
+        }
+        draw(renderer, root, actualPixels);
+        if (round < 0) {
+            frameTime = CACurrentMediaTime() - start;
+        } else {
+            pthread_join(thread, NULL);
+            [animatedLate removeAllAnimations];
+            draw(renderer, root, actualPixels);
+            stale += memcmp(actualPixels, beforePixels, sizeof(actualPixels)) != 0;
+        }
+        [pool drain];
+    }
+    if (stale > 0)
+        printf("     the shadow of the animation stayed in %d of %d rounds\n", stale, (int) ROUNDS);
+    expect(stale == 0, "second-thread animation removed after the frame");
+    [renderer release];
+}
+
 static void testContextOwnerRelease(void) {
     CGLContextObj ownedContext = NULL;
     GLuint ownedFramebuffer = 0;
@@ -825,10 +895,8 @@ int main(int argc, char **argv) {
     testDeepAndEqual();
     testAnimations();
     testLifetimesAndRenderers();
-    // With "threads": layers are changed on a second thread while the renderer draws them. CARenderer walks the
-    // layer tree without protection, so this crashes with or without the kept shadows; it is not run by default.
-    if (argc > 1 && strcmp(argv[1], "threads") == 0)
-        testChangesOnSecondThread();
+    testChangesOnSecondThread();
+    testAnimationOnSecondThread();
     testContextOwnerRelease();
     testScissoredFrame();
     testLimit();

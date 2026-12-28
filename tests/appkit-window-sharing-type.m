@@ -87,7 +87,8 @@ static void checkOtherProcess(void) {
     fgets(line, sizeof(line), from);
     CHECK(sscanf(line, "%ld %ld %ld %ld", &numbers[0], &numbers[1], &numbers[2], &numbers[3]) == 4, "the second process has windows");
 
-    BOOL allowed = CGPreflightScreenCaptureAccess();
+    // Darling keeps no screen recording permission: it gives the sharing state also where it cannot capture.
+    BOOL allowed = access("/Volumes/SystemRoot/proc", F_OK) == 0 || CGPreflightScreenCaptureAccess();
     int states[4];
     for (int i = 0; i < 4; i++)
         states[i] = listedState(numbers[i]);

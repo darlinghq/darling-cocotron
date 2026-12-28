@@ -32,6 +32,7 @@
 #import "X11AlphaShape.h"
 #import "X11Fullscreen.h"
 #import "X11WindowManager.h"
+#import "X11Occlusion.h"
 
 #import <Foundation/NSString.h>
 #import <Foundation/NSData.h>
@@ -93,6 +94,15 @@ static BOOL isViewable(Display* display, Window window)
 	XWindowAttributes attributes;
 	return XGetWindowAttributes(display, window, &attributes) &&
 		attributes.map_state == IsViewable;
+}
+
+// A window can be destroyed while its configure event is handled, or while the focus is handed back to it.
+static XErrorHandler g_previousErrorHandler;
+static int ignoreBadWindow(Display* display, XErrorEvent* errorEvent)
+{
+	if (errorEvent->error_code == BadWindow || g_previousErrorHandler == NULL)
+		return 0;
+	return ((XErrorHandler) ELFCALLS_SIGN(g_previousErrorHandler))(display, errorEvent);
 }
 
 // The visual of the opaque toplevel windows. Rendering goes through EGL, and a visual that glXChooseVisual
@@ -360,6 +370,13 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 	switch (place)
 	{
 		case kCGSOrderOut:
+			// The window whose application stayed active gets the keyboard back. A window manager may prefer
+			// another window of this process, which would activate the process.
+			if (_focusBefore != None && [self toplevelHoldsKeyboardFocus])
+				[self _activateWindow: _focusBefore];
+			_focusBefore = None;
+			if (_displayOverlay)
+				[self _returnOverlayFocus];
 			XUnmapWindow(_display, _window);
 			_toplevelShown = NO;
 			[self _cgsWindowShownChanged: NO];
@@ -454,9 +471,67 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 		[self performSelectorOnMainThread: _cmd withObject: nil waitUntilDone: YES];
 		return;
 	}
+	Window focused;
+	int revert;
+	XGetInputFocus(_display, &focused, &revert);
+	if (focused != _window)
+	{
+		[self _handOnOverlayFocus];
+		_focusBehindOverlay = focused;
+		_focusBehindOverlayRevert = revert;
+		_overlayTookFocus = YES;
+	}
 	XSetInputFocus(_display, _window, RevertToPointerRoot, CurrentTime);
 	XFlush(_display);
 	[_x11Connection pointerWindowsChanged];
+}
+
+// Overlays may go in any order: one that took the focus from this one is given who this one had it from
+-(void) _handOnOverlayFocus
+{
+	if (!_overlayTookFocus)
+		return;
+
+	NSArray* windows = [_connection copyAllWindows];
+	for (CGSWindow* window in windows)
+	{
+		if (window == self || ![window isKindOfClass: [CGSWindowX11 class]])
+			continue;
+		CGSWindowX11* other = (CGSWindowX11*) window;
+		if (other->_overlayTookFocus && other->_focusBehindOverlay == _window)
+		{
+			other->_focusBehindOverlay = _focusBehindOverlay;
+			other->_focusBehindOverlayRevert = _focusBehindOverlayRevert;
+		}
+	}
+	[windows release];
+}
+
+// An overlay that goes gives the keyboard focus back to who had it: X would give it to PointerRoot, where the keys go to
+// whatever lies under the pointer, and are lost when that is not a window of the program (a menu closed over the desktop).
+-(void) _returnOverlayFocus
+{
+	if (!_overlayTookFocus)
+		return;
+	[self _handOnOverlayFocus];
+	_overlayTookFocus = NO;
+
+	// Only while nobody else was given the focus meanwhile
+	Window focused;
+	int revert;
+	XGetInputFocus(_display, &focused, &revert);
+	if (focused != _window && focused != PointerRoot)
+		return;
+
+	// The window that had it may be gone, or hidden, by now
+	g_previousErrorHandler = XSetErrorHandler(ELFCALLS_STRIP(ignoreBadWindow));
+	if (_focusBehindOverlay == None || _focusBehindOverlay == PointerRoot || isViewable(_display, _focusBehindOverlay))
+	{
+		XSetInputFocus(_display, _focusBehindOverlay, _focusBehindOverlayRevert, CurrentTime);
+		XSync(_display, False);
+	}
+	XSetErrorHandler(g_previousErrorHandler);
+	g_previousErrorHandler = NULL;
 }
 
 -(CGError) moveTo:(const CGPoint*) point
@@ -813,15 +888,6 @@ static BOOL X11ManagerSupports(Display* display, const char* name)
 	if (data != NULL)
 		XFree(data);
 	return found;
-}
-
-// The window can be destroyed while its configure event is handled.
-static XErrorHandler g_previousErrorHandler;
-static int ignoreBadWindow(Display* display, XErrorEvent* errorEvent)
-{
-	if (errorEvent->error_code == BadWindow || g_previousErrorHandler == NULL)
-		return 0;
-	return ((XErrorHandler) ELFCALLS_SIGN(g_previousErrorHandler))(display, errorEvent);
 }
 
 // A window manager that does not answer keeps reports back no longer than this.
@@ -1692,15 +1758,9 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 
 	if (X11WindowManagerIsRunning(_display))
 	{
-		XEvent event;
-		memset(&event, 0, sizeof(event));
-		event.xclient.type = ClientMessage;
-		event.xclient.window = _window;
-		event.xclient.message_type = XInternAtom(_display, "_NET_ACTIVE_WINDOW", False);
-		event.xclient.format = 32;
-		event.xclient.data.l[0] = 1; // source indication: application
-		event.xclient.data.l[1] = CurrentTime;
-		XSendEvent(_display, DefaultRootWindow(_display), False, SubstructureRedirectMask | SubstructureNotifyMask, &event);
+		if (_toplevelNonactivating)
+			_focusBefore = X11OcclusionActiveWindow(_display);
+		[self _activateWindow: _window];
 		XFlush(_display);
 		_wantsInputFocus = NO;
 		return;
@@ -1720,6 +1780,19 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 		// Not viewable yet (the map request is still pending): retry on MapNotify.
 		_wantsInputFocus = YES;
 	}
+}
+
+-(void) _activateWindow:(Window) window
+{
+	XEvent event;
+	memset(&event, 0, sizeof(event));
+	event.xclient.type = ClientMessage;
+	event.xclient.window = window;
+	event.xclient.message_type = XInternAtom(_display, "_NET_ACTIVE_WINDOW", False);
+	event.xclient.format = 32;
+	event.xclient.data.l[0] = 1; // source indication: application
+	event.xclient.data.l[1] = CurrentTime;
+	XSendEvent(_display, DefaultRootWindow(_display), False, SubstructureRedirectMask | SubstructureNotifyMask, &event);
 }
 
 -(CGError) requestToplevelKeyboardFocus
@@ -1760,6 +1833,10 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 
 -(void) windowSystemDidMap
 {
+	// xfwm4 copies the input region of a window onto its frame only when the region changes while it manages the window.
+	// One that was set before would leave a frame that takes the clicks, so it is set again.
+	if (_ignoresMouse)
+		X11WindowSetIgnoresMouseEvents(_display, _window, YES);
 	// The window manager has stacked the frame by now.
 	[self restackToplevelForLevels];
 	if (_wantsInputFocus)
@@ -2111,7 +2188,8 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 // -[CGSConnectionX11 menuWindowShown:]).
 -(CGError) setToplevelHoldsInputForMenu:(BOOL) holds
 {
-	if (!_toplevel)
+	// Display overlay windows are what HIToolbox shows its menus in
+	if (!_toplevel && !_displayOverlay)
 		return kCGErrorIllegalArgument;
 	if (holds == _holdsMenuInput)
 		return kCGSErrorSuccess;
@@ -2291,6 +2369,19 @@ static BOOL X11HasWindowManager(Display* display)
 	wmHints.input = hints->acceptsKeyboardInput ? True : False;
 	XSetWMHints(_display, _window, &wmHints);
 
+	_toplevelNonactivating = hints->nonactivating;
+	// Read by every Darling process when the focus moves (see windowIsNonactivating() in CGSConnectionX11.m).
+	Atom nonactivating = XInternAtom(_display, "_DARLING_NONACTIVATING", False);
+	if (hints->nonactivating)
+	{
+		unsigned long one = 1;
+		XChangeProperty(_display, _window, nonactivating, XA_CARDINAL, 32, PropModeReplace, (const unsigned char*) &one, 1);
+	}
+	else
+	{
+		XDeleteProperty(_display, _window, nonactivating);
+	}
+
 	Atom userTime = XInternAtom(_display, "_NET_WM_USER_TIME", False);
 	if (!hints->takesFocusWhenShown)
 	{
@@ -2362,9 +2453,13 @@ static BOOL X11HasWindowManager(Display* display)
 // reference to this object is gone.
 -(void) invalidate
 {
+	// It may go without having been ordered out
+	if (_displayOverlay)
+		[self _returnOverlayFocus];
 	if (_holdsMenuInput)
 		[(CGSConnectionX11*) _connection menuWindowHidden: self];
-	if (_toplevel && _window != None)
+	// Nothing else unmaps an overlay that is released while shown: it would stay on the screen
+	if ((_toplevel || _displayOverlay) && _window != None)
 	{
 		@synchronized (_surfaces)
 		{
@@ -2372,6 +2467,7 @@ static BOOL X11HasWindowManager(Display* display)
 		}
 		[_inputContext destroy];
 		XDestroyWindow(_display, _window);
+		XFlush(_display);
 		_window = None;
 	}
 	[super invalidate];

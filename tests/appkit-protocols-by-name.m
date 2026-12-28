@@ -1,3 +1,4 @@
+// CFLAGS: -framework Foundation -framework AppKit
 // AppKit's public protocols can be looked up by name. Nothing here uses @protocol() or adopts one of them,
 // because that would put it into this program.
 // Build with -framework Foundation -framework AppKit. Prints PASS, or the failures with a non-zero exit status.

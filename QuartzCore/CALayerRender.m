@@ -21,6 +21,8 @@
  * receiver's own coordinates.  Animations, filters and 3D transforms are left
  * out.
  */
+#import "CARetire.h"
+#import <Foundation/NSAutoreleasePool.h>
 #import "CALayerInternal.h"
 #import <QuartzCore/CALayer.h>
 #import <math.h>
@@ -173,6 +175,7 @@ static void renderSublayer(CALayer *child, CGPoint anchor, CGAffineTransform sub
 // Test: tests/quartzcore-render-in-context-shadow.m (the scenes of flipped,
 // turned and scaled layers and contexts, and "shadowPath").
 - (void) _setShadowInContext: (CGContextRef) context
+                       color: (CGColorRef) shadowColor
                         base: (CGAffineTransform) base
 {
     CGAffineTransform tree = CGAffineTransformConcat(
@@ -180,8 +183,7 @@ static void renderSublayer(CALayer *child, CGPoint anchor, CGAffineTransform sub
     CGSize offset = CGSizeApplyAffineTransform([self shadowOffset], tree);
     CGFloat scale = sqrt(fabs(tree.a * tree.d - tree.b * tree.c));
     CGColorRef color = CGColorCreateCopyWithAlpha(
-            [self shadowColor],
-            CGColorGetAlpha([self shadowColor]) * [self shadowOpacity]);
+            shadowColor, CGColorGetAlpha(shadowColor) * [self shadowOpacity]);
     // The radius is the standard deviation of the blur, half of the context's.
     CGContextSetShadowWithColor(context, offset,
                                 2 * [self shadowRadius] * scale, color);
@@ -207,9 +209,13 @@ static __thread struct {
     rendering.context = context;
     rendering.base = CGContextGetCTM(context);
     // Drawing can raise, and a later context can have the same address.
+    const uint64_t frame = CAFrameBegin();
     @try {
+        NSAutoreleasePool *pool = [NSAutoreleasePool new];
         [self _renderLayerInContext: context];
+        [pool drain];
     } @finally {
+        CAFrameEnd(frame);
         rendering = outer;
     }
 }
@@ -224,7 +230,9 @@ static __thread struct {
 
     CGContextSaveGState(context);
     CALayer *mask = [self mask];
-    BOOL shadowed = [self shadowOpacity] > 0 && [self shadowColor] != NULL;
+    // Read once: another thread may set it while we draw.
+    CGColorRef shadowColor = [self shadowColor];
+    BOOL shadowed = [self shadowOpacity] > 0 && shadowColor != NULL;
     BOOL grouped = [self opacity] < 1 || mask != nil || shadowed;
     if (grouped) {
         CGContextSetAlpha(context, [self opacity]);
@@ -235,7 +243,7 @@ static __thread struct {
                 addRoundedRect(context, bounds, radius, corners);
                 CGContextClip(context);
             }
-            [self _setShadowInContext: context base: rendering.base];
+            [self _setShadowInContext: context color: shadowColor base: rendering.base];
         }
         CGContextBeginTransparencyLayer(context, NULL);
     }
@@ -256,7 +264,16 @@ static __thread struct {
         addRoundedRect(context, bounds, radius, corners);
         CGContextClip(context);
     }
-    [self _renderContentsInContext: context];
+    if ([self _roundsOwnContent]) {
+        CGContextSaveGState(context);
+        CGContextBeginPath(context);
+        addRoundedRect(context, bounds, radius, corners);
+        CGContextClip(context);
+        [self _renderContentsInContext: context];
+        CGContextRestoreGState(context);
+    } else {
+        [self _renderContentsInContext: context];
+    }
 
     // The sublayerTransform applies about the anchor point.
     CGPoint anchor = CGPointMake(

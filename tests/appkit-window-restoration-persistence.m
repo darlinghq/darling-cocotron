@@ -27,7 +27,7 @@
 //  - closed windows are not saved; a state with only application state is delivered to the
 //    delegate.
 // Usage: appkit-window-restoration-persistence
-// Build: clang -framework AppKit appkit-window-restoration-persistence.m (no ARC)
+// Build: clang -framework AppKit appkit-window-restoration-persistence.m (no ARC); in Darling add -DDARLING=1
 #import <AppKit/AppKit.h>
 #include <mach-o/dyld.h>
 #include <signal.h>
@@ -38,6 +38,12 @@
 #include <unistd.h>
 
 extern char **environ;
+
+#ifdef DARLING
+@interface NSApplication (RestoreQuery)
+- (BOOL) shouldRestoreStateOnNextLaunch;
+@end
+#endif
 
 static FILE *logFile;
 #define LOG(...) do { fprintf(logFile, __VA_ARGS__); fputc('\n', logFile); fflush(logFile); } while (0)
@@ -150,6 +156,10 @@ static NSWindow *makeWindow(NSString *identifier, int index, BOOL restorable, Cl
                     [w restorationClass] ? [NSStringFromClass([w restorationClass]) UTF8String] : "Nil", S(view.foo), S(view.bar));
             }
         }
+#ifdef DARLING
+        if ([act isEqualToString: @"query"])
+            LOG("restoreNext=%d", [NSApp shouldRestoreStateOnNextLaunch]);
+#endif
         LOG("terminate");
         [NSApp terminate: nil];
     });
@@ -334,6 +344,19 @@ static void test_closed_windows_are_not_saved(void) {
     CHECK(logIs(log, expected));
 }
 
+#ifdef DARLING
+// The method is not documented; these answers were observed on macOS 26.7.3.
+static void test_restore_query(void) {
+    NSArray *log = launchChild([NSArray arrayWithObjects: @"-child", @"check", @"-act", @"query", nil]);
+    CHECK([lines(log, @"restoreNext=0") count] == 1);
+    log = launchChild([NSArray arrayWithObjects: @"-child", @"check", @"-act", @"query", KEEP, nil]);
+    CHECK([lines(log, @"restoreNext=1") count] == 1);
+    log = launchChild([NSArray arrayWithObjects: @"-child", @"check", @"-act", @"query", KEEP,
+                                                 @"-ApplePersistenceIgnoreState", @"YES", nil]);
+    CHECK([lines(log, @"restoreNext=1") count] == 1);
+}
+#endif
+
 int main(int argc, char **argv) {
     NSAutoreleasePool *pool = [NSAutoreleasePool new];
     if ([[NSUserDefaults standardUserDefaults] stringForKey: @"child"])
@@ -367,6 +390,12 @@ int main(int argc, char **argv) {
     test_default_does_not_keep();
     test_ignore_state();
     test_closed_windows_are_not_saved();
+#ifdef DARLING
+    test_restore_query();
+    // Its launch that ignores the saved state writes its own there.
+    [files removeItemAtPath: [NSTemporaryDirectory() stringByAppendingPathComponent:
+                    @"org.darlinghq.test.window-restoration-persistence.savedState"] error: NULL];
+#endif
     // Leaves no state behind.
     launchChild([NSArray arrayWithObjects: @"-child", @"check", nil]);
 

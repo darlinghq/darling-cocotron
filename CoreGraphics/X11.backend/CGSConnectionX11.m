@@ -180,6 +180,37 @@ static pid_t ownerOfWindow(Display* display, Window window)
 	return query.owner;
 }
 
+struct NonactivatingQuery {
+	Display* display;
+	Window window;
+	BOOL nonactivating;
+};
+
+static void queryNonactivating(void* context)
+{
+	struct NonactivatingQuery* query = (struct NonactivatingQuery*) context;
+	Atom type = None;
+	int format;
+	unsigned long count, remaining;
+	unsigned char* data = NULL;
+
+	XGetWindowProperty(query->display, query->window, XInternAtom(query->display, "_DARLING_NONACTIVATING", False), 0, 1,
+		False, XA_CARDINAL, &type, &format, &count, &remaining, &data);
+	query->nonactivating = type == XA_CARDINAL;
+	if (data != NULL)
+		XFree(data);
+}
+
+// Whether a window of any client is one that has the keyboard without activating its application (-[CGSWindowX11
+// setToplevelHints:] marks them). NO when the window is gone.
+static BOOL windowIsNonactivating(Display* display, Window window)
+{
+	struct NonactivatingQuery query = { display, window, NO };
+	if (window != None && window != PointerRoot)
+		withBadWindowIgnored(display, NO, queryNonactivating, &query);
+	return query.nonactivating;
+}
+
 struct OcclusionWatchChange {
 	Display* display;
 	Window previouslyWatched;
@@ -1456,6 +1487,13 @@ static BOOL g_pointerValid;
 	g_keymapTime = inputStateClock();
 }
 
+-(void) _forgetInputState
+{
+	pthread_mutex_lock(&g_inputStateLock);
+	g_keymapTime = g_pointerTime = 0;
+	pthread_mutex_unlock(&g_inputStateLock);
+}
+
 -(void) addKeysDownToBitmap:(uint8_t*)bitmap
 {
 	pthread_mutex_lock(&g_inputStateLock);
@@ -1513,6 +1551,9 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 	NSArray<NSNumber*>* active = rootWindowList(_display, "_NET_ACTIVE_WINDOW");
 
 	if ([active count] == 0 || [[active objectAtIndex: 0] unsignedLongValue] == None)
+		return;
+	// The active application stays the active one, whichever process the window belongs to.
+	if (windowIsNonactivating(_display, (Window) [[active objectAtIndex: 0] unsignedLongValue]))
 		return;
 	BOOL ours = ownerOfWindow(_display, (Window) [[active objectAtIndex: 0] unsignedLongValue]) == getpid();
 	_CGSNativeFocusReport(ours);
@@ -1606,7 +1647,8 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 				[_keyboard focusGainedInWindow: event->xfocus.window];
 				// The keyboard focus is in a window of the process (the framework that owns the windows is
 				// told of the event after this, so the front process is up to date when it reacts).
-				_CGSNativeFocusReport(YES);
+				if (!windowIsNonactivating(_display, event->xfocus.window))
+					_CGSNativeFocusReport(YES);
 			}
 			[_pointer focusEvent: event];
 			[self _inputMethodFocusEvent: event gained: YES];
@@ -2465,6 +2507,15 @@ static Bool isInputEvent(Display* display, XEvent* event, XPointer argument)
 	return [_pointer windowUnderPointer: &found x: &x y: &y root: &root state: &state];
 }
 
+-(BOOL) nonactivatingWindowHasFocus
+{
+	Window focus = None;
+	int revert;
+
+	XGetInputFocus(_display, &focus, &revert);
+	return windowIsNonactivating(_display, focus);
+}
+
 -(BOOL) _keyboardFocusIsOwnWindow
 {
 	Window focus = None;
@@ -2948,6 +2999,11 @@ static void crtcBoundingBox(Display* display, XRRScreenResources* resources, RRC
 -(CGError) warpPointerToPoint:(CGPoint)point
 {
 	return [_pointer warpToPoint: point];
+}
+
+-(BOOL) canReadScreen
+{
+	return YES;
 }
 
 -(CGImageRef) newImageOfScreenRect:(CGRect)rect showsCursor:(BOOL)showsCursor
