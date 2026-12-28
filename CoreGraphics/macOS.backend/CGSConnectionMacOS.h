@@ -65,6 +65,7 @@ extern void CGSMacOSLogStatus(const char *call, int32_t status);
     double _mainMaxY;
     uint32_t _loggedEventTypes;
     BOOL _lostHandled;
+    BOOL _dying; // -dealloc is running: no loss step may walk the table of windows
 }
 
 // The scale_pct and the height in points of the main display, which windows are placed against.
@@ -74,15 +75,16 @@ extern void CGSMacOSLogStatus(const char *call, int32_t status);
 - (BOOL) newDoorbellForChannel: (uint32_t) channel doorbell: (CGSMacOSDoorbell **) doorbell;
 - (void) removeDoorbell: (CGSMacOSDoorbell *) doorbell;
 // Notes the status of a dh_* call: logs what is worth a line, and runs the connection-lost steps once on a loss.
+- (void) noteStatus: (int32_t) status call: (const char *) call;
 // Runs the connection-lost steps when a call has found a loss that nobody acted on yet.
 - (void) handleLoss;
 // Drains every queue now (the poll of a guest without doorbells).
 - (void) processPendingEvents;
-- (void) noteStatus: (int32_t) status call: (const char *) call;
 - (void) orderWindowID: (CGSWindowID) windowID mode: (CGSWindowOrderingMode) mode relativeTo: (CGSWindowID) relativeID;
 // Posts a mouse event of a window into the event stream.
 - (void) postMouseAction: (const cgs_action *) action forWindow: (CGSWindowMacOS *) window;
-// Drains every queue now: a provider that is gone is found by the call, and what a queue holds is dispatched.
+// Drains the queue of the connection: a provider that is gone is found by the call, and what the queue holds is
+// dispatched.
 - (void) pingProvider;
 - (BOOL) lost;
 @end

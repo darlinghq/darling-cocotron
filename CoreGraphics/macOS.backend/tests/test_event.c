@@ -49,6 +49,8 @@ int main(void) {
 
     cgs_event_decode(&w, &(dh_event){.type = DH_EV_MOUSE_DRAG, .x = 100, .y = 304}, &a);
     CHECK(a.kind == CGS_ACTION_MOUSE && a.cg_type == 6 && a.route_to_window);
+    CHECK_NEAR(a.x, 150); // pixel (100, 304): local (50, 152) points, the frame's top left is (100, 408)
+    CHECK_NEAR(a.y, 560);
     dh_event up = event(DH_EV_MOUSE_UP, 80, 304, 0);
     cgs_event_decode(&w, &up, &a);
     CHECK(a.cg_type == 2 && w.held == 0);

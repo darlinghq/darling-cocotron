@@ -193,6 +193,8 @@ static int windowEvent(const dh_event *event, void *context) {
     _ev.max_w = maxW;
     _ev.max_h = maxH;
     [connection handleLoss];
+    // The events of the old queue are gone with it: a button that was down will not come up.
+    [self releaseHeldButtons];
     if (_title != nil)
         [self setProperty: kCGSWindowTitle value: [[_title copy] autorelease]];
     return YES;
@@ -416,8 +418,12 @@ static int windowEvent(const dh_event *event, void *context) {
 #pragma mark - The retry timer
 
 - (void) armRetryTimer: (NSNumber *) milliseconds {
-    if (_retryTimer != NULL || _invalidated)
+    // A present that timed out after the window was hidden retries nothing: there is nothing to show.
+    if (_retryTimer != NULL || _invalidated || !_shown) {
+        if (_hwin != NULL)
+            cgs_hwin_retry_cancel(_hwin);
         return;
+    }
     CFRunLoopTimerContext context = {0, self, NULL, NULL, NULL};
     _retryTimer = CFRunLoopTimerCreate(NULL, CFAbsoluteTimeGetCurrent() + [milliseconds intValue] / 1000.0, 0, 0, 0,
                                        retryTimerFired, &context);
@@ -458,11 +464,16 @@ static int windowEvent(const dh_event *event, void *context) {
     if (_hwin == NULL || _invalidated)
         return;
     [self retain];
-    int32_t status = cgs_host_drain(_hwin->host, _hwin->handle, windowEvent, self);
-    if (status == DH_E_HANDLE)
-        [self hostWindowGone];
-    else if (status != DH_E_TIMEOUT)
+    // An event can enlarge a hidden window, which makes it again with another handle: the queue that was being drained
+    // is then gone, and the answer HANDLE for it says nothing about the window.
+    cgs_hwin *drained = _hwin;
+    int32_t status = cgs_host_drain(drained->host, drained->handle, windowEvent, self);
+    if (status == DH_E_HANDLE) {
+        if (_hwin == drained && !_invalidated)
+            [self hostWindowGone];
+    } else if (status != DH_E_TIMEOUT) {
         [[self macConnection] noteStatus: status call: "dh_next_event"];
+    }
     [self release];
 }
 

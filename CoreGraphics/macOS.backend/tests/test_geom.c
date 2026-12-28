@@ -57,6 +57,16 @@ int main(void) {
     CHECK(cgs_damage_clip((cgs_rect){NAN, 0, 5, 5}, 100, 100, &r) == CGS_DAMAGE_FULL);
     CHECK(cgs_damage_clip((cgs_rect){0, 0, INFINITY, 5}, 100, 100, &r) == CGS_DAMAGE_FULL);
 
+    // FRAME x and y are whole points: the frame is rounded to the nearest, halves away from zero.
+    cgs_frame_to_host((cgs_rect){100.4, 300, 256, 192}, 900, 200, &d);
+    CHECK(d.x == 100);
+    cgs_frame_to_host((cgs_rect){100.5, 300.5, 256, 192}, 900, 200, &d); // y = 900 - 300.5 - 192 = 407.5
+    CHECK(d.x == 101 && d.y == 408);
+    cgs_frame_to_host((cgs_rect){-0.5, 300.4, 256, 192}, 900, 200, &d); // y = 407.6
+    CHECK(d.x == -1 && d.y == 408);
+    cgs_frame_to_host((cgs_rect){-0.4, 300.6, 256, 192}, 900, 200, &d); // y = 407.4
+    CHECK(d.x == 0 && d.y == 407);
+
     CHECK(!cgs_scale_pct_valid(0) && !cgs_scale_pct_valid(49) && cgs_scale_pct_valid(50) && cgs_scale_pct_valid(400) &&
           !cgs_scale_pct_valid(401));
     CHECK(cgs_scale_pct_from_120(120) == 100 && cgs_scale_pct_from_120(240) == 200 && cgs_scale_pct_from_120(180) == 150 &&

@@ -15,7 +15,9 @@
 #include "CGSMacOSGeom.h"
 
 #define MAX_QUEUE 16
-#define MAX_WIN 8
+// Handles are never reused (gui-t7a-window-channel.md, N6a), so the table has room for every window of a test.
+#define MAX_WIN 30000
+#define CONN 7
 
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
@@ -30,7 +32,7 @@ static int present_calls[MAX_WIN], last_n_rects[MAX_WIN], destroy_calls[MAX_WIN]
 static dh_window_desc created[MAX_WIN], last_frame[MAX_WIN];
 static int set_calls[MAX_WIN][5], arg_errors, create_calls;
 static uint32_t last_stride[MAX_WIN], expect_scale;
-static int live[MAX_WIN];
+static uint32_t next_handle = 1;
 static int32_t destroy_status, screen_loss_at = -1;
 
 // Every argument the real library would refuse, or that would show a mistake of the caller, is counted.
@@ -55,7 +57,7 @@ void fake_reset(void) {
     expect_scale = 0;
     destroy_status = 0;
     screen_loss_at = -1;
-    memset(live, 0, sizeof live);
+    next_handle = 1;
     pthread_mutex_unlock(&mu);
 }
 
@@ -130,9 +132,19 @@ int32_t dh_connect(uint32_t api_version, uint32_t flags, uint32_t *conn, uint32_
     return connect_status;
 }
 
-int32_t dh_disconnect(uint32_t conn) { return 0; }
-int32_t dh_doorbell_port(uint32_t conn, uint32_t ch, uint32_t *port) { *port = 100 + ch; return 0; }
+int32_t dh_disconnect(uint32_t conn) {
+    ARG(conn == CONN);
+    return 0;
+}
+
+int32_t dh_doorbell_port(uint32_t conn, uint32_t ch, uint32_t *port) {
+    ARG(conn == CONN);
+    *port = 100 + ch;
+    return 0;
+}
+
 int32_t dh_screen_info(uint32_t conn, uint32_t index, dh_screen_info_t *out) {
+    ARG(conn == CONN);
     if (screen_loss_at < 0)
         return DH_E_INVAL;
     if ((int32_t) index == screen_loss_at)
@@ -149,18 +161,12 @@ int32_t dh_window_create(uint32_t conn, const dh_window_desc *d, uint32_t *win) 
     ARG(d->w >= 1 && d->h >= 1 && d->max_w >= d->w && d->max_h >= d->h && d->max_w <= DH_WINDOW_MAX_DIM &&
         d->max_h <= DH_WINDOW_MAX_DIM);
     ARG(d->x == 0 && d->y == 0 && d->scale_pct >= 50 && d->scale_pct <= 400);
-    // The lowest handle that is free: a destroyed window gives its handle back.
-    uint32_t h = 1;
-    while (h < MAX_WIN && live[h])
-        h++;
-    ARG(h < MAX_WIN);
-    if (h >= MAX_WIN)
-        h = MAX_WIN - 1;
+    ARG(conn == CONN);
+    ARG(d->style == DH_STYLE_BORDERLESS && d->alpha == DH_ALPHA_OPAQUE_X &&
+        (d->pixel_order == DH_PIX_BGRA_LE || d->pixel_order == DH_PIX_ARGB_BE));
+    ARG(next_handle < MAX_WIN);
+    uint32_t h = next_handle < MAX_WIN ? next_handle++ : MAX_WIN - 1;
     *win = h;
-    live[h] = 1;
-    destroyed[h] = blocked[h] = entered[h] = present_status[h] = present_calls[h] = last_n_rects[h] = 0;
-    destroy_calls[h] = 0;
-    memset(set_calls[h], 0, sizeof set_calls[h]);
     created[*win] = *d;
     create_calls++;
     pthread_mutex_unlock(&mu);
@@ -170,8 +176,11 @@ int32_t dh_window_create(uint32_t conn, const dh_window_desc *d, uint32_t *win) 
 int32_t dh_window_set(uint32_t conn, uint32_t win, uint32_t what, const dh_window_desc *d, const void *utf8,
                       uint32_t bytes) {
     pthread_mutex_lock(&mu);
+    ARG(conn == CONN && win >= 1 && win < next_handle);
     ARG(what >= DH_WSET_TITLE && what <= DH_WSET_HIDE);
     if (what == DH_WSET_FRAME) {
+        // Global points, top left: far outside every display is a mistake of the caller.
+        ARG(d != NULL && d->x > -(1 << 20) && d->x < (1 << 20) && d->y > -(1 << 20) && d->y < (1 << 20));
         ARG(d != NULL && d->w >= 1 && d->h >= 1 && d->scale_pct >= 50 && d->scale_pct <= 400);
         ARG(d != NULL && d->w <= created[win].max_w && d->h <= created[win].max_h);
         if (d != NULL)
@@ -186,8 +195,8 @@ int32_t dh_window_set(uint32_t conn, uint32_t win, uint32_t what, const dh_windo
 
 int32_t dh_window_destroy(uint32_t conn, uint32_t win) {
     pthread_mutex_lock(&mu);
+    ARG(conn == CONN && win >= 1 && win < next_handle);
     destroyed[win] = 1;
-    live[win] = 0;
     destroy_calls[win]++;
     pthread_cond_broadcast(&cv);
     pthread_mutex_unlock(&mu);
@@ -202,7 +211,10 @@ int32_t dh_present(uint32_t conn, uint32_t win, const dh_present_desc *pd, const
     last_n_rects[win] = (int) n_rects;
     last_stride[win] = pd->stride_px;
     ARG(pd->w >= 1 && pd->h >= 1 && pd->w <= created[win].max_w && pd->h <= created[win].max_h);
-    ARG(pd->stride_px >= pd->w && (uint64_t) pd->stride_px * 4 * pd->h == buf_bytes && pd->flags == 0);
+    // The rule of the spec: the last row needs only its width, so the buffer may be shorter than stride * h * 4.
+    ARG(conn == CONN && win >= 1 && win < next_handle);
+    ARG(pd->stride_px >= pd->w && pd->h >= 1 && ((uint64_t) (pd->h - 1) * pd->stride_px + pd->w) * 4 <= buf_bytes &&
+        pd->flags == 0);
     ARG(expect_scale == 0 ? pd->scale_pct >= 50 && pd->scale_pct <= 400 : pd->scale_pct == expect_scale);
     ARG(n_rects <= DH_MAX_RECTS && (n_rects == 0) == (rects == NULL) && pixels != NULL);
     for (uint32_t i = 0; rects != NULL && i < n_rects; i++)
@@ -212,7 +224,7 @@ int32_t dh_present(uint32_t conn, uint32_t win, const dh_present_desc *pd, const
     pthread_cond_broadcast(&cv);
     while (blocked[win])
         pthread_cond_wait(&cv, &mu);
-    int32_t status = present_status[win] != 0 ? present_status[win] : destroyed[win] ? DH_E_HANDLE : 0;
+    int32_t status = destroyed[win] ? DH_E_HANDLE : present_status[win];
     present_returned = ++tick;
     pthread_mutex_unlock(&mu);
     return status;
@@ -221,8 +233,9 @@ int32_t dh_present(uint32_t conn, uint32_t win, const dh_present_desc *pd, const
 
 int32_t dh_next_event(uint32_t conn, uint32_t win, dh_event *ev, uint32_t timeout_us) {
     pthread_mutex_lock(&mu);
-    int32_t status = DH_E_TIMEOUT;
-    if (queued[win] > 0) {
+    int32_t status = destroyed[win] ? DH_E_HANDLE : DH_E_TIMEOUT;
+    ARG(conn == CONN);
+    if (!destroyed[win] && queued[win] > 0) {
         *ev = queue[win][0];
         memmove(&queue[win][0], &queue[win][1], sizeof(dh_event) * (size_t) --queued[win]);
         status = 0;

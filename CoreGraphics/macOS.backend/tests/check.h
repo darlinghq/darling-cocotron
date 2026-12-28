@@ -24,12 +24,16 @@ static int check_failures;
         }                                                                                                              \
     } while (0)
 
-// A test that waits for something that never comes reports it as a failed check, and ends, after this many seconds.
+// The exit status of a test that was stopped by its watchdog. run.sh reports it as an ERROR, not a FAIL: a hang says
+// nothing about what the test was checking, so a mutation that only hangs is not caught by it.
+#define CHECK_EXIT_WATCHDOG 3
+
+// A test that waits for something that never comes ends, after this many seconds.
 static void *check_watchdog_main(void *seconds) {
     sleep((unsigned) (size_t) seconds);
-    fprintf(stderr, "check failed: the test did not finish in time\n");
+    fprintf(stderr, "the test did not finish in time\n");
     fflush(stderr);
-    _exit(1);
+    _exit(CHECK_EXIT_WATCHDOG);
 }
 
 static inline void check_watchdog(unsigned seconds) {
