@@ -98,15 +98,16 @@ int main(void)
 #endif
         NSUInteger (*getReq)(id, SEL) = (NSUInteger (*)(id, SEL))method_getImplementation(getReqMethod);
         void (*setReq)(id, SEL, NSUInteger) = (void (*)(id, SEL, NSUInteger))method_getImplementation(setReqMethod);
-        expect(getReq(accessory, getReqSel) == 0, @"bar background requirement defaults to 0");
-        expect(getReq(decoded, getReqSel) == 0, @"decoded accessory requirement defaults to 0");
-        NSUInteger values[] = {1, 2, NSUIntegerMax, 0};
-        for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); i++)
+        expect(getReq(accessory, getReqSel) == 1000, @"bar background requirement defaults to 1000");
+        expect(getReq(decoded, getReqSel) == 1000, @"decoded accessory requirement defaults to 1000");
+        NSUInteger others[] = {1, 0, 1000, NSUIntegerMax};
+        for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); i++)
         {
-            setReq(accessory, setReqSel, values[i]);
-            expect(getReq(accessory, getReqSel) == values[i], @"bar background requirement round-trips");
-            if (values[i] != 0)
-                expect(getReq(decoded, getReqSel) == 0, @"bar background requirement is per-instance");
+            setReq(accessory, setReqSel, 500);
+            expect(getReq(accessory, getReqSel) == 500, @"bar background requirement keeps 500");
+            expect(getReq(decoded, getReqSel) == 1000, @"bar background requirement is per-instance");
+            setReq(accessory, setReqSel, others[i]);
+            expect(getReq(accessory, getReqSel) == 1000, @"any other requirement reads as 1000");
         }
         NSLog(@"PASS: toolbar and split view classes");
     }
