@@ -970,12 +970,16 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
         // to the argument and doesn't affect the selection
         [super setTitle: title];
     } else {
-        NSMenuItem *item = [_menu itemWithTitle: title];
+        // A pop-up with no items gets none from its title, and an empty title adds none either: it deselects
+        // unless an item has that title. Black-box observation on macOS 26.7.3 and 10.14.4.
+        // Test: appkit-popup-set-title
+        if ([_menu numberOfItems] == 0)
+            return;
 
-        if (item == nil)
+        if ([title length] > 0 && [_menu itemWithTitle: title] == nil)
             [self addItemWithTitle: title];
 
-        [self selectItemWithTitle: title];
+        [self selectItemWithTitle: title ?: @""];
     }
 }
 
