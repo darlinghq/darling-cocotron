@@ -96,6 +96,7 @@ static BOOL isViewable(Display* display, Window window)
 		attributes.map_state == IsViewable;
 }
 
+// A window can be destroyed while its configure event is handled, or while the focus is handed back to it.
 static XErrorHandler g_previousErrorHandler;
 static int ignoreBadWindow(Display* display, XErrorEvent* errorEvent)
 {
@@ -475,6 +476,7 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 	XGetInputFocus(_display, &focused, &revert);
 	if (focused != _window)
 	{
+		[self _handOnOverlayFocus];
 		_focusBehindOverlay = focused;
 		_focusBehindOverlayRevert = revert;
 		_overlayTookFocus = YES;
@@ -484,12 +486,34 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 	[_x11Connection pointerWindowsChanged];
 }
 
+// Overlays may go in any order: one that took the focus from this one is given who this one had it from
+-(void) _handOnOverlayFocus
+{
+	if (!_overlayTookFocus)
+		return;
+
+	NSArray* windows = [_connection copyAllWindows];
+	for (CGSWindow* window in windows)
+	{
+		if (window == self || ![window isKindOfClass: [CGSWindowX11 class]])
+			continue;
+		CGSWindowX11* other = (CGSWindowX11*) window;
+		if (other->_overlayTookFocus && other->_focusBehindOverlay == _window)
+		{
+			other->_focusBehindOverlay = _focusBehindOverlay;
+			other->_focusBehindOverlayRevert = _focusBehindOverlayRevert;
+		}
+	}
+	[windows release];
+}
+
 // An overlay that goes gives the keyboard focus back to who had it: X would give it to PointerRoot, where the keys go to
 // whatever lies under the pointer, and are lost when that is not a window of the program (a menu closed over the desktop).
 -(void) _returnOverlayFocus
 {
 	if (!_overlayTookFocus)
 		return;
+	[self _handOnOverlayFocus];
 	_overlayTookFocus = NO;
 
 	// Only while nobody else was given the focus meanwhile
@@ -866,7 +890,6 @@ static BOOL X11ManagerSupports(Display* display, const char* name)
 	return found;
 }
 
-// The window can be destroyed while its configure event is handled.
 // A window manager that does not answer keeps reports back no longer than this.
 static const CFTimeInterval placementAnswerTimeout = 1;
 
@@ -2430,9 +2453,13 @@ static BOOL X11HasWindowManager(Display* display)
 // reference to this object is gone.
 -(void) invalidate
 {
+	// It may go without having been ordered out
+	if (_displayOverlay)
+		[self _returnOverlayFocus];
 	if (_holdsMenuInput)
 		[(CGSConnectionX11*) _connection menuWindowHidden: self];
-	if (_toplevel && _window != None)
+	// Nothing else unmaps an overlay that is released while shown: it would stay on the screen
+	if ((_toplevel || _displayOverlay) && _window != None)
 	{
 		@synchronized (_surfaces)
 		{
@@ -2440,6 +2467,7 @@ static BOOL X11HasWindowManager(Display* display)
 		}
 		[_inputContext destroy];
 		XDestroyWindow(_display, _window);
+		XFlush(_display);
 		_window = None;
 	}
 	[super invalidate];
