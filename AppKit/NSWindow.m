@@ -6595,7 +6595,9 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
             }
             // -acceptsMouseMovedEvents does not apply to tracking areas: it
             // only says whether the window itself gets mouse-moved events.
-            if (options & NSTrackingMouseMoved && mouseIsInside) {
+            // While a button is held the pointer's movement is a drag (mouseDragged: of the view that got the
+            // press), not a movement that mouse-moved areas are told about.
+            if (options & NSTrackingMouseMoved && mouseIsInside && [NSEvent pressedMouseButtons] == 0) {
                 [moved addObject: area];
             }
             if (options & NSTrackingCursorUpdate && !mouseWasInside &&
