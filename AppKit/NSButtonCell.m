@@ -719,7 +719,7 @@ static const CGFloat kImageMargin = 2.;
         [attributes setObject: [NSColor disabledControlTextColor]
                        forKey: NSForegroundColorAttributeName];
 
-    return [[[NSAttributedString alloc] initWithString: [self alternateTitle]
+    return [[[NSAttributedString alloc] initWithString: [self alternateTitle] ?: @""
                                             attributes: attributes]
             autorelease];
 }
