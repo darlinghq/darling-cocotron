@@ -34,6 +34,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTextStorage.h>
 #import <AppKit/NSTextView.h>
 #import <AppKit/NSWindow.h>
+#import "NSStringDrawer.h"
 #import <Foundation/NSKeyedArchiver.h>
 //#import <AppKit/NSObject+BindingSupport.h>
 #import <AppKit/NSKeyValueBinding.h>
@@ -75,6 +76,26 @@ API_AVAILABLE(macos(11.0))
 @end
 
 @implementation NSControl
+
+- (NSRect) _overhangRectForText: (NSAttributedString *) text inRect: (NSRect) textRect wraps: (BOOL) wraps centered: (BOOL) centered {
+    CGFloat above, below;
+    NSStringDrawer *drawer = [NSStringDrawer sharedStringDrawer];
+    if (![drawer _overhangOfString: text above: &above below: &below])
+        return NSZeroRect;
+
+    NSSize size = [drawer sizeOfAttributedString: text
+                                          inSize: wraps ? NSMakeSize(NSWidth(textRect), 1e7) : NSZeroSize];
+    // A control is flipped. Text that does not fit is clipped (macOS 26.7.3).
+    if (size.height > NSHeight(textRect) + 0.5)
+        return NSZeroRect;
+    CGFloat top = centered ? floor(NSMidY(textRect) - size.height / 2) : NSMinY(textRect);
+    NSRect bounds = [self bounds];
+    CGFloat over = MAX(0, NSMinY(bounds) - (top - above));
+    CGFloat under = MAX(0, top + size.height + below - NSMaxY(bounds));
+    if (over == 0 && under == 0)
+        return NSZeroRect;
+    return NSMakeRect(NSMinX(bounds), NSMinY(bounds) - over, NSWidth(bounds), NSHeight(bounds) + over + under);
+}
 
 // Controls resist growing taller than their content (observed on macOS 10.14.4 and 26.7.3).
 - (NSLayoutPriority) _defaultContentHuggingPriorityForOrientation: (NSLayoutConstraintOrientation) orientation {

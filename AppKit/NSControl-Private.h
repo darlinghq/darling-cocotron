@@ -7,6 +7,12 @@
 @interface NSControl (ControlEvents)
 - (void) _sendControlEvents: (NSControlEvents) events API_AVAILABLE(macos(11.0));
 @end
+@interface NSControl (NSControlTextOverhang)
+// The bounds with what the glyphs of a line of the text, which is in textRect, reach above and below them. Zero when they
+// do not, and when the text does not fit in textRect, which then clips it.
+- (NSRect) _overhangRectForText: (NSAttributedString *) text inRect: (NSRect) textRect wraps: (BOOL) wraps centered: (BOOL) centered;
+@end
+
 
 // The tracking control events of the control under a press of the left button, whichever loop takes the drags and the
 // release. The window reports the press before it goes to its view, and with "finish" that the view has handled the press

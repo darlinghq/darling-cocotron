@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import "NSControl-Private.h"
+#import "NSStringDrawer.h"
 #import "NSViewLayoutInternal.h"
 #import "NSConstraintBasedLayoutHostingView.h"
 #import <AppKit/NSApplication.h>
@@ -53,6 +54,13 @@ static NSString *const NSButtonBorderTrackingKey = @"NSButtonBorderTracking";
 static char bezelColorKey;
 
 @implementation NSButton
+
+- (NSRect) _textOverhangRect {
+    NSButtonCell *cell = [self cell];
+    if (![[NSStringDrawer sharedStringDrawer] _textMayOverhang: [cell title]])
+        return NSZeroRect;
+    return [self _overhangRectForText: [cell attributedTitle] inRect: [self bounds] wraps: NO centered: YES];
+}
 
 // springLoaded keeps its state in the extra ivars of NSControl; the ivar the compiler would synthesize clashes.
 @dynamic springLoaded;

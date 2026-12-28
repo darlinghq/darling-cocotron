@@ -333,6 +333,61 @@ __attribute__((visibility("hidden")))
     return result;
 }
 
+// Latin text is all but always drawn with the glyphs of its own font, which stay within its lines: it is not looked at
+// further.
+- (BOOL) _textMayOverhang: (NSString *) text {
+    NSUInteger length = [text length];
+    unichar chars[64];
+    for (NSUInteger at = 0; at < length; at += 64) {
+        NSRange part = NSMakeRange(at, MIN((NSUInteger) 64, length - at));
+        [text getCharacters: chars range: part];
+        for (NSUInteger i = 0; i < part.length; i++) {
+            if (chars[i] >= 0x250)
+                return YES;
+        }
+    }
+    return NO;
+}
+
+- (BOOL) _overhangOfString: (NSAttributedString *) string above: (CGFloat *) above below: (CGFloat *) below {
+    *above = *below = 0;
+    NSString *text = [string string];
+    NSUInteger length = [text length];
+    unichar chars[64];
+    if (![self _textMayOverhang: text])
+        return NO;
+
+    NSMutableAttributedString *fixed = [[string mutableCopy] autorelease];
+    [fixed fixFontAttributeInRange: NSMakeRange(0, length)];
+    NSRange range;
+    for (NSUInteger at = 0; at < length; at = NSMaxRange(range)) {
+        NSFont *used = [fixed attribute: NSFontAttributeName atIndex: at effectiveRange: &range];
+        NSFont *own = [string attribute: NSFontAttributeName atIndex: at effectiveRange: NULL];
+        if (own == nil)
+            own = [NSFont fontWithName: @"Helvetica" size: 12];
+        if (used == nil || [used isEqual: own])
+            continue;
+
+        CGFloat ascent = [_layoutManager defaultBaselineOffsetForFont: own];
+        CGFloat descent = ceil([_layoutManager _lineHeightForFont: own]) - ascent;
+        for (NSUInteger start = range.location; start < NSMaxRange(range); start += 64) {
+            NSUInteger count = MIN((NSUInteger) 64, NSMaxRange(range) - start);
+            CGGlyph glyphs[64];
+            CGRect bounds[64];
+            [text getCharacters: chars range: NSMakeRange(start, count)];
+            CTFontGetGlyphsForCharacters((CTFontRef) used, chars, glyphs, count);
+            CTFontGetBoundingRectsForGlyphs((CTFontRef) used, kCTFontOrientationDefault, glyphs, bounds, count);
+            for (NSUInteger i = 0; i < count; i++) {
+                if (glyphs[i] == 0 || CGRectIsEmpty(bounds[i]))
+                    continue;
+                *above = MAX(*above, ceil(CGRectGetMaxY(bounds[i]) - ascent));
+                *below = MAX(*below, ceil(-CGRectGetMinY(bounds[i]) - descent));
+            }
+        }
+    }
+    return *above > 0 || *below > 0;
+}
+
 - (void) drawAttributedString: (NSAttributedString *) astring
                        inRect: (NSRect) rect
 {
@@ -678,11 +733,19 @@ __attribute__((visibility("hidden"))) NSAttributedString *NSStringDrawerEllipsiz
     CGContextRef graphicsPort = NSCurrentGraphicsPort();
     CGContextSaveGState(graphicsPort);
 
-    // Clip the drawing to the specified rectangle
-    CGContextClipToRect(graphicsPort, rect);
-
     NSAttributedString *string = self;
     NSSize size = [string size];
+
+    // Clip the drawing to the specified rectangle. Glyphs of a font that stands in for the string's own may reach above
+    // and below lines that fit in it (macOS 26.7.3).
+    NSRect clip = rect;
+    CGFloat above, below;
+    if (size.height <= rect.size.height + 0.5 &&
+        [[NSStringDrawer sharedStringDrawer] _overhangOfString: self above: &above below: &below]) {
+        clip.origin.y -= [[NSGraphicsContext currentContext] isFlipped] ? above : below;
+        clip.size.height += above + below;
+    }
+    CGContextClipToRect(graphicsPort, clip);
 
     // Check if the string width is larger than the rect and if truncation is necessary
     if (size.width > rect.size.width &&
