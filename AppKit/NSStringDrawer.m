@@ -79,10 +79,39 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
 @end
 
 __attribute__((visibility("hidden")))
-@interface NSStringDrawerLayoutManager : NSLayoutManager
+@interface NSStringDrawerLayoutManager : NSLayoutManager {
+    NSAttributedString *_unfixedString;
+}
+// The string as it was given, before -fixAttributesInRange: gave characters that its fonts lack another one.
+- (void) setUnfixedString: (NSAttributedString *) string;
+- (void) setUnfixedString: (NSString *) string attributes: (NSDictionary *) attributes;
 @end
 
 @implementation NSStringDrawerLayoutManager
+
+- (void) setUnfixedString: (NSAttributedString *) string {
+    // Copied: the caller may change its string later.
+    NSAttributedString *copy = [string copy];
+    [_unfixedString release];
+    _unfixedString = copy;
+}
+
+- (void) setUnfixedString: (NSString *) string attributes: (NSDictionary *) attributes {
+    [_unfixedString release];
+    _unfixedString = [[NSAttributedString alloc] initWithString: string attributes: attributes];
+}
+
+- (void) dealloc {
+    [_unfixedString release];
+    [super dealloc];
+}
+
+// UIFoundation's typesetter asks which font gives a line its height and baseline. As on macOS 10.14.4 and 26.7.3
+// (black-box), it is the font the string has, not one that stands in for it: a line of a string or a label is as tall
+// with such glyphs as without, and they may reach above and below it.
+- (NSDictionary *) _lineMetricsAttributesAtIndex: (NSUInteger) index {
+    return index < [_unfixedString length] ? [_unfixedString attributesAtIndex: index effectiveRange: NULL] : nil;
+}
 
 // NSTypesetter and NSLayoutManager ask for the height of a line of a font here.
 - (CGFloat) _lineHeightForFont: (NSFont *) font {
@@ -221,6 +250,7 @@ __attribute__((visibility("hidden")))
     }
 
     [_textContainer setContainerSize: maxSize];
+    [(NSStringDrawerLayoutManager *) _layoutManager setUnfixedString: string attributes: attributes];
     [_textStorage beginEditing];
     [_textStorage
             replaceCharactersInRange: NSMakeRange(0, [_textStorage length])
@@ -289,6 +319,7 @@ __attribute__((visibility("hidden")))
     }
 
     [_textContainer setContainerSize: maxSize];
+    [(NSStringDrawerLayoutManager *) _layoutManager setUnfixedString: astring];
     [_textStorage setAttributedString: astring];
     NSSize result = [_layoutManager usedRectForTextContainer: _textContainer].size;
 
@@ -378,6 +409,7 @@ __attribute__((visibility("hidden")))
     // Lay out with an unlimited height: a container that is too short makes the
     // layout manager emit a clipped fragment for the line that does not fit.
     [_textContainer setContainerSize: NSMakeSize(maxSize.width, NSStringDrawerLargeDimension)];
+    [(NSStringDrawerLayoutManager *) _layoutManager setUnfixedString: astring];
     [_textStorage setAttributedString: astring];
     NSRange glyphs = [_layoutManager glyphRangeForTextContainer: _textContainer];
 
@@ -782,6 +814,7 @@ __attribute__((visibility("hidden"))) NSAttributedString *NSStringDrawerEllipsiz
     if (self != nil) {
         [self _setUpWithMaxSize: size];
 
+        [(NSStringDrawerLayoutManager *) _layoutManager setUnfixedString: string attributes: attributes];
         [_textStorage beginEditing];
         [_textStorage
                 replaceCharactersInRange: NSMakeRange(0, [_textStorage length])
@@ -799,6 +832,7 @@ __attribute__((visibility("hidden"))) NSAttributedString *NSStringDrawerEllipsiz
     if (self != nil) {
         [self _setUpWithMaxSize: size];
 
+        [(NSStringDrawerLayoutManager *) _layoutManager setUnfixedString: string];
         [_textStorage setAttributedString: string];
     }
     return self;
