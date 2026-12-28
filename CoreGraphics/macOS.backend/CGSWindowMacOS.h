@@ -38,8 +38,9 @@
     NSString *_title;
     uint32_t _scalePct;        // what the host was last told
     uint32_t _presentScalePct; // what the UI layer draws at
-    CGSize _presentedLogicalSize;
-    BOOL _invalidated, _closePosted, _lostClosePosted;
+    BOOL _invalidated, _lostClosePosted;
+    BOOL _shown; // what the UI layer asked for last: SHOW or HIDE
+    NSMutableArray<NSValue *> *_retired; // cgs_hwin of the windows an enlargement replaced
     CGSMacOSDoorbell *_doorbell;
     CFRunLoopTimerRef _retryTimer;
 }

@@ -59,6 +59,8 @@ extern void CGSMacOSLogStatus(const char *call, int32_t status);
     CGPoint _mouseLocation;
     BOOL _hasMouseLocation;
     uint64_t _modifierFlagsValue;
+    NSObject *_screenLock; // _screenData and the main display's values; never held across a dh_* call
+    NSData *_screenData;   // the dh_screen_info_t of every screen, read by -readScreens
     uint32_t _mainScalePct;
     double _mainMaxY;
     uint32_t _loggedEventTypes;
@@ -67,11 +69,15 @@ extern void CGSMacOSLogStatus(const char *call, int32_t status);
 
 // The scale_pct and the height in points of the main display, which windows are placed against.
 - (BOOL) getMainScalePct: (uint32_t *) scalePct maxY: (double *) maxY;
-// The doorbell for a channel (a window handle, 0 for the connection queue), or NULL where the guest cannot have one
-// (an emulated guest polls with a timer instead).
-- (CGSMacOSDoorbell *) newDoorbellForChannel: (uint32_t) channel;
+// The doorbell for a channel (a window handle, 0 for the connection queue). YES with *doorbell NULL where the guest
+// cannot have one (an emulated guest polls with a timer instead); NO when the host refuses, with a line in the log.
+- (BOOL) newDoorbellForChannel: (uint32_t) channel doorbell: (CGSMacOSDoorbell **) doorbell;
 - (void) removeDoorbell: (CGSMacOSDoorbell *) doorbell;
 // Notes the status of a dh_* call: logs what is worth a line, and runs the connection-lost steps once on a loss.
+// Runs the connection-lost steps when a call has found a loss that nobody acted on yet.
+- (void) handleLoss;
+// Drains every queue now (the poll of a guest without doorbells).
+- (void) processPendingEvents;
 - (void) noteStatus: (int32_t) status call: (const char *) call;
 - (void) orderWindowID: (CGSWindowID) windowID mode: (CGSWindowOrderingMode) mode relativeTo: (CGSWindowID) relativeID;
 // Posts a mouse event of a window into the event stream.
