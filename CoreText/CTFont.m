@@ -1831,7 +1831,7 @@ static NSArray *namesWithLanguages(CTFontRef font, CFIndex nameID, NSArray **fal
 // Not documented (SPI). Evidence: black-box observation on macOS 26.7.3 (tier 2) with five fonts of the system and two made
 // for it: the first name in the first of the languages that the font has it in, *actualLanguage being that language without
 // its region; Chinese in the other script counts, as "zh". Else the English name for Windows, with "en-US". An empty list
-// stands for "en"; NULL without a list and for an ID that the font has no name for. A font without an English name gives its
+// stands for the languages of the user; NULL without a list and for an ID that the font has no name for. A font without an English name gives its
 // first one and leaves *actualLanguage alone. GUESS: the caller owns *actualLanguage.
 // Differences: macOS translates common style names ("Regular") itself, and for some fonts it gives "en" as *actualLanguage or
 // leaves it alone where this gives "en-US". Test: tests/coretext-font-book-names.m
@@ -1845,7 +1845,7 @@ CFStringRef CTFontCopyLocalizedNameByIDWithLanguages(CTFontRef font, CFIndex nam
     if (found == nil)
         return NULL;
     NSString *language = [[found objectAtIndex: 0] isEqualToString: @"en"] ? @"en-US" : nil;
-    NSArray *wanted = [(NSArray *) languages count] > 0 ? (NSArray *) languages : [NSArray arrayWithObject: @"en"];
+    NSArray *wanted = [(NSArray *) languages count] > 0 ? (NSArray *) languages : [NSLocale preferredLanguages];
     for (NSString *candidate in wanted) {
         if (![candidate isKindOfClass: [NSString class]])
             continue;

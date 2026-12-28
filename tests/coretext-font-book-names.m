@@ -126,7 +126,9 @@ static void testNames(void)
     expectName(font, 1, list(@"zh-Hans", nil), @"測試", @"zh");
     expectName(font, 1, list(@"fr", nil), @"Nom", @"fr");
     expectName(font, 1, list(@"ru", nil), @"Test Family", @"en-US");
-    expectName(font, 1, [NSArray array], @"Old Name", @"en");
+    CFStringRef language = NULL;
+    NSString *own = [(NSString *) CTFontCopyLocalizedNameByIDWithLanguages(font, 1, (CFArrayRef) [NSLocale preferredLanguages], &language) autorelease];
+    expectName(font, 1, [NSArray array], own, (NSString *) language);
     // macOS does not set the language here, Darling gives en-US
     NSString *full = [(NSString *) CTFontCopyLocalizedNameByIDWithLanguages(font, 4, (CFArrayRef) list(@"ja", nil), NULL) autorelease];
     expect(@"the only full name", full, @"Test Family Full");
