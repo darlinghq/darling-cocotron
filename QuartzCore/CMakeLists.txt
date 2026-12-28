@@ -28,6 +28,7 @@ set(QuartzCore_sources
 	CADisplayMode.m
 	CADisplayLink.m
 	CAPackage.m
+	CAPathSegments.m
 	CAState.m
 	CAStateController.m
 	CAWindowServer.m
@@ -50,6 +51,7 @@ set(QuartzCore_sources
 	CAMediaTimingFunction.m
 	CAPropertyAnimation.m
 	CARenderer.m
+	CARetire.m
 	CATransactionGroup.m
 	CATransaction.m
 	CATransform3D.m

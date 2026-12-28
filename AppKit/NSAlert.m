@@ -32,6 +32,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWindow-Private.h>
 #import <AppKit/NSApplication.h>
 #import <Foundation/NSDictionary.h>
+#include "darling-ustring.h"
 
 #if __BLOCKS__
 @interface _NSAlertCompletionHandler : NSObject {
@@ -151,6 +152,12 @@ static NSSize sizeButtonRange(NSArray *buttons, NSRange range, NSStringDrawer *d
     [result setTarget: self];
     [result setAction: @selector(_alertButton:)];
     [result setTag: returnCode];
+    if ([title isEqualToString: @"Cancel"]) {
+        [result setKeyEquivalent: @"\e"];
+    } else if ([title isEqualToString: @"Don't Save"] || [title isEqualToString: DARLING_USTR("Don\u2019t Save")]) {
+        [result setKeyEquivalent: @"d"];
+        [result setKeyEquivalentModifierMask: NSCommandKeyMask];
+    }
     [_buttons addObject: result];
     [result release];
     _needsLayout = YES;
@@ -610,7 +617,9 @@ static void drawCriticalAlertIcon(NSRect rect, NSImage *application, NSImage *ca
         if ([[button keyEquivalent] isEqualToString: @"\r"])
             return button;
     }
-    return [_buttons objectAtIndex: 0];
+    // A first button titled "Cancel" or "Don't Save" keeps its own key.
+    NSButton *first = [_buttons objectAtIndex: 0];
+    return [[first keyEquivalent] length] > 0 ? nil : first;
 }
 
 - (void) layoutIfNeeded {

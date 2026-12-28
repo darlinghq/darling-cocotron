@@ -24,6 +24,7 @@
 #import "CGSWaylandCursor.h"
 #import "CGSWaylandTouch.h"
 #import "CGSWaylandForeignToplevels.h"
+#import "CGSWaylandFreeArea.h"
 #import "CGSWaylandInputMethod.h"
 #import "CGSWaylandTablet.h"
 #import "CGSWaylandKeymap.h"
@@ -85,6 +86,8 @@ typedef struct {
     NSMutableArray *_pendingModes;
     // wl_output version 4: the connector name and the human readable description, published at done.
     NSString *_outputName, *_pendingName, *_outputDescription, *_pendingDescription;
+    // What the desktop's panels leave free; nil where the compositor has no layer shell.
+    CGSWaylandFreeArea *_freeArea;
 }
 @end
 
@@ -96,6 +99,8 @@ typedef struct {
     [_pendingDescription release];
     [_modes release];
     [_pendingModes release];
+    [_freeArea stop];
+    [_freeArea release];
     [super dealloc];
 }
 @end
@@ -228,6 +233,9 @@ static int CGSWaylandDispatchEvent(const void *kind, void *proxy, uint32_t opcod
                                                               kind: objectKind
                                                              proxy: (struct wl_proxy *) proxy
                                                          arguments: args];
+                break;
+            case CGSWaylandObjectFreeArea:
+                [(CGSWaylandFreeArea *) object handleEvent: opcode proxy: (struct wl_proxy *) proxy arguments: args];
                 break;
             case CGSWaylandObjectDataDevice:
             case CGSWaylandObjectDataOffer:
@@ -978,6 +986,13 @@ static void activationMessageReceived(CFMachPortRef port, void *message, CFIndex
 #endif
 
 - (void) activationRequested {
+    // The compositor reports the changes of the keyboard focus. When this process has it already, none will come: another
+    // process became the front process without it. This posts the request again, for the windows.
+    pid_t front = 0;
+    if (_CGSNativeConnectionKeyboardFocus() != NULL &&
+        (_CGSGetFrontProcess(&front) != kCGErrorSuccess || front != getpid()) &&
+        _CGSRequestFrontApplication(getpid(), kCGSRequestFrontProcessFrontWindowOnly) == kCGErrorSuccess)
+        return;
     [super activationRequested];
     if (_activation == NULL || _activationToken != NULL)
         return;
@@ -1552,6 +1567,8 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
         [output->_modes release];
         output->_modes = [output->_pendingModes copy];
     }
+    if (output->_freeArea == nil && _layerShell != NULL)
+        output->_freeArea = [[CGSWaylandFreeArea alloc] initWithConnection: self output: output->_proxy];
     [self outputsChanged];
 }
 
@@ -2550,6 +2567,8 @@ static NSDictionary *modeDictionary(int32_t width, int32_t height, double refres
         screen.displayID = (CGDirectDisplayID) ([screens count] + 1);
         screen.bounds = bounds;
         screen.backingScale = scale;
+        if (output->_freeArea != nil)
+            screen.freeArea = [output->_freeArea areaInBounds: bounds withMenuBars: output == first];
         NSString *outputName = [output->_outputDescription length] > 0 ? output->_outputDescription : output->_outputName;
         screen.name = [outputName length] > 0 ? outputName : nil;
         screen.connectorName = [output->_outputName length] > 0 ? output->_outputName : nil;
@@ -2631,8 +2650,6 @@ static NSDictionary *modeDictionary(int32_t width, int32_t height, double refres
     return _seat;
 }
 
-// The windows of the process: a Wayland client cannot see those of other clients. Front to back is not known, so the
-// window made last is first.
 // The windows of a window list: the order of the array of the context (window ids, front first) first, then the newer
 // windows first.
 static NSInteger compareWindowListOrder(id a, id b, void *context) {
@@ -2655,43 +2672,18 @@ static NSInteger compareWindowListOrder(id a, id b, void *context) {
     for (CGSWindow *candidate in sorted) {
         if (![candidate isKindOfClass: [CGSWindowWayland class]])
             continue;
-        CGSWindowWayland *window = (CGSWindowWayland *) candidate;
-        CGRect bounds = CGRectNull;
-        if ([window getRect: &bounds] != kCGSErrorSuccess)
-            continue;
-        NSMutableDictionary *description = [NSMutableDictionary dictionary];
-        [description setObject: [NSNumber numberWithUnsignedInt: window.windowId]
-                        forKey: (NSString *) kCGWindowNumber];
-        [description setObject: [NSNumber numberWithInt: getpid()] forKey: (NSString *) kCGWindowOwnerPID];
-        [description setObject: process forKey: (NSString *) kCGWindowOwnerName];
-        [description setObject: [NSNumber numberWithInt: [window role] == CGSWaylandRoleLayer ? kCGMainMenuWindowLevel
-                                                         : [window role] == CGSWaylandRolePopup ? kCGPopUpMenuWindowLevel
-                                                                                                 : kCGNormalWindowLevel]
-                        forKey: (NSString *) kCGWindowLayer];
-        [description setObject: [NSNumber numberWithDouble: [window listedAlpha]] forKey: (NSString *) kCGWindowAlpha];
-        // A window ordered in by an application that is not active waits for activation before it is mapped (the compositor
-        // would give it the focus); it is on screen as far as the window list goes, as on macOS.
-        [description setObject: [NSNumber numberWithBool: [window isOrderedIn]] forKey: (NSString *) kCGWindowIsOnscreen];
-        [description setObject: [NSNumber numberWithInt: kCGBackingStoreBuffered]
-                        forKey: (NSString *) kCGWindowStoreType];
-        // Capturing windows is not supported, so no window can be read.
-        [description setObject: [NSNumber numberWithInt: kCGWindowSharingNone]
-                        forKey: (NSString *) kCGWindowSharingState];
-        [description setObject: [NSNumber numberWithLongLong: (long long) bounds.size.width * bounds.size.height * 4]
-                        forKey: (NSString *) kCGWindowMemoryUsage];
-        CFDictionaryRef boundsDictionary = CGRectCreateDictionaryRepresentation(bounds);
-        if (boundsDictionary != NULL) {
-            [description setObject: (NSDictionary *) boundsDictionary forKey: (NSString *) kCGWindowBounds];
-            CFRelease(boundsDictionary);
-        }
+        CGSWindowListing listing = [(CGSWindowWayland *) candidate listing];
         CFTypeRef title = NULL;
-        if ([window getProperty: kCGSWindowTitle value: &title] == kCGSErrorSuccess && title != NULL) {
-            [description setObject: (NSString *) title forKey: (NSString *) kCGWindowName];
+        [candidate getProperty: kCGSWindowTitle value: &title];
+        [result addObject: [self descriptionOfWindow: candidate.windowId listing: &listing title: (NSString *) title
+                                               owner: getpid() name: process]];
+        if (title != NULL)
             CFRelease(title);
-        }
-        [result addObject: description];
     }
     [windows release];
+    // Where another process's window is, and whether it is in front of one of this process, no client is told: this
+    // process's windows come first, and a lookup by location finds them first.
+    [self addSharedWindowDescriptionsTo: result];
     return result;
 }
 

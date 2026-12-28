@@ -1,9 +1,9 @@
 /* Copyright (C) 2026 Lubos Dolezel */
-/* The font CTFontCreateForString substitutes for text the current font lacks
- * must be one whose glyphs can be drawn: this renderer draws outlines only, so
- * a colour bitmap font (such as an emoji font), which fontconfig can rank best
- * for a symbol it covers, is passed over for the next font that has the code
- * points as outlines. A colour font whose glyphs do have outlines is still
+/* The font CTFontCreateForString substitutes for a symbol that is text by
+ * default has outlines: a colour bitmap font (such as an emoji font), which
+ * fontconfig can rank best for a symbol it covers, is passed over for the next
+ * font that has the code points as outlines, unless U+FE0F asks for the emoji.
+ * A colour font whose glyphs do have outlines is still
  * used. Text no font covers leaves the current font. Reporting the coverage of a
  * colour font is unchanged: CTFontCopyCharacterSet and
  * CTFontGetGlyphsForCharacters still list its code points.

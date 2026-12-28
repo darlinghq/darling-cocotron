@@ -13,8 +13,8 @@
 // Usage: appkit-argument-documents -delegate none|openFile|openFiles [word ...]; prints PASS or FAIL. The alert is
 // counted by replacing -[NSDocumentController presentError:], so no window is needed. Build without ARC.
 // The program stands for a document-based application, so run it from an application bundle whose Info.plist
-// has a CFBundleDocumentTypes entry (e.g. a public.plain-text type with NSDocumentClass NSDocument): an
-// application without document types never reaches the document controller (see
+// has a CFBundleDocumentTypes entry that names an NSDocumentClass (a public.plain-text type with NSDocument
+// will do): an application that names no document class never reaches the document controller (see
 // appkit-argument-documents-non-document-apps).
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>

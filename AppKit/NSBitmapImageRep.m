@@ -85,7 +85,7 @@ static int64_t bytesForRow(int64_t bits, int64_t width) {
 }
 
 + (void) getTIFFCompressionTypes: (const NSTIFFCompression **) types
-                           count: (int *) count
+                           count: (NSInteger *) count
 {
     NSUnimplementedMethod();
 }
@@ -207,23 +207,25 @@ static int64_t bytesForRow(int64_t bits, int64_t width) {
 }
 
 - initWithBitmapDataPlanes: (unsigned char **) planes
-                pixelsWide: (int) width
-                pixelsHigh: (int) height
-             bitsPerSample: (int) bitsPerSample
-           samplesPerPixel: (int) samplesPerPixel
+                pixelsWide: (NSInteger) width
+                pixelsHigh: (NSInteger) height
+             bitsPerSample: (NSInteger) bitsPerSample
+           samplesPerPixel: (NSInteger) samplesPerPixel
                   hasAlpha: (BOOL) hasAlpha
                   isPlanar: (BOOL) isPlanar
             colorSpaceName: (NSString *) colorSpaceName
               bitmapFormat: (NSBitmapFormat) bitmapFormat
-               bytesPerRow: (int) bytesPerRow
-              bitsPerPixel: (int) bitsPerPixel
+               bytesPerRow: (NSInteger) bytesPerRow
+              bitsPerPixel: (NSInteger) bitsPerPixel
 {
     int i, numberOfPlanes = isPlanar ? samplesPerPixel : 1;
 
     // The documented failure result is nil; negative geometry and sizes
-    // that do not fit the int accessors cannot describe a bitmap.
+    // that do not fit the int ivars cannot describe a bitmap.
     if (width < 0 || height < 0 || bitsPerSample < 0 || samplesPerPixel < 0 ||
-        bytesPerRow < 0 || bitsPerPixel < 0)
+        bytesPerRow < 0 || bitsPerPixel < 0 || width > INT_MAX || height > INT_MAX ||
+        bitsPerSample > INT_MAX || samplesPerPixel > INT_MAX || bytesPerRow > INT_MAX ||
+        bitsPerPixel > INT_MAX)
     {
         [self release];
         return nil;
@@ -313,15 +315,15 @@ static int64_t bytesForRow(int64_t bits, int64_t width) {
 }
 
 - initWithBitmapDataPlanes: (unsigned char **) planes
-                pixelsWide: (int) width
-                pixelsHigh: (int) height
-             bitsPerSample: (int) bitsPerSample
-           samplesPerPixel: (int) samplesPerPixel
+                pixelsWide: (NSInteger) width
+                pixelsHigh: (NSInteger) height
+             bitsPerSample: (NSInteger) bitsPerSample
+           samplesPerPixel: (NSInteger) samplesPerPixel
                   hasAlpha: (BOOL) hasAlpha
                   isPlanar: (BOOL) isPlanar
             colorSpaceName: (NSString *) colorSpaceName
-               bytesPerRow: (int) bytesPerRow
-              bitsPerPixel: (int) bitsPerPixel
+               bytesPerRow: (NSInteger) bytesPerRow
+              bitsPerPixel: (NSInteger) bitsPerPixel
 {
     return [self initWithBitmapDataPlanes: planes
                                pixelsWide: width
@@ -756,20 +758,20 @@ static int64_t bytesForRow(int64_t bits, int64_t width) {
     [super dealloc];
 }
 
-- (int) incrementalLoadFromData: (NSData *) data complete: (BOOL) complete {
+- (NSInteger) incrementalLoadFromData: (NSData *) data complete: (BOOL) complete {
     NSUnimplementedMethod();
     return 0;
 }
 
-- (int) bitsPerPixel {
+- (NSInteger) bitsPerPixel {
     return _bitsPerPixel;
 }
 
-- (int) samplesPerPixel {
+- (NSInteger) samplesPerPixel {
     return _samplesPerPixel;
 }
 
-- (int) bytesPerRow {
+- (NSInteger) bytesPerRow {
     return _bytesPerRow;
 }
 
@@ -777,12 +779,12 @@ static int64_t bytesForRow(int64_t bits, int64_t width) {
     return NS_EXTRA(NSBitmapImageRep, self)->_isPlanar;
 }
 
-- (int) numberOfPlanes {
+- (NSInteger) numberOfPlanes {
     return NS_EXTRA(NSBitmapImageRep, self)->_isPlanar ? _samplesPerPixel : 1;
 }
 
-- (int) bytesPerPlane {
-    return _bytesPerPlane;
+- (NSInteger) bytesPerPlane {
+    return [self bytesPerRow] * [self pixelsHigh];
 }
 
 - (NSBitmapFormat) bitmapFormat {

@@ -395,11 +395,14 @@ static void drawInRect(NSAttributedString *text, NSRect rect, NSStringDrawingOpt
     if ((options & NSStringDrawingUsesLineFragmentOrigin) != 0) {
         NSSize limit = limitedSize(rect.size);
         NSSize used = layout.size;
-        // Unflipped, the first line is at the top of the rect. A rect without a height has the
-        // text end at its origin.
+        // A container as tall as the kept lines, so no clipped extra line is drawn.
+        NSSize container = NSMakeSize(limit.width, used.height);
+        // Unflipped, the first line is at the top of the rect. A rect without a height has the text end at its origin.
+        // The layout can be higher than the kept lines, by the spacing after them.
         NSPoint point = rect.origin;
         if (!flipped)
-            point.y = rect.size.height > 0 ? NSMaxY(rect) - used.height : rect.origin.y;
+            point.y = (rect.size.height > 0 ? NSMaxY(rect) : rect.origin.y + used.height) -
+                      [drawer sizeOfAttributedString: drawn inSize: container].height;
         CGContextRef port = NSCurrentGraphicsPort();
         CGContextSaveGState(port);
         // Text that fits is not clipped, so that antialiasing and glyphs reaching out of
@@ -410,8 +413,7 @@ static void drawInRect(NSAttributedString *text, NSRect rect, NSStringDrawingOpt
         else if (rect.size.width > 0 && lineBreakModeOf(drawn) == NSLineBreakByClipping)
             CGContextClipToRect(port, CGRectMake(rect.origin.x, rect.origin.y - NSStringDrawerLargeDimension,
                                                  rect.size.width, 3 * NSStringDrawerLargeDimension));
-        // A container as tall as the kept lines, so no clipped extra line is drawn.
-        [drawer drawAttributedString: drawn atPoint: point inSize: NSMakeSize(limit.width, used.height)];
+        [drawer drawAttributedString: drawn atPoint: point inSize: container];
         CGContextRestoreGState(port);
         return;
     }

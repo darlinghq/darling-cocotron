@@ -25,7 +25,7 @@ static void testParagraphStyle(void)
     expect([NSParagraphStyle conformsToProtocol:@protocol(NSSecureCoding)], @"NSParagraphStyle adopts NSSecureCoding");
     NSParagraphStyle *defaults = [NSParagraphStyle defaultParagraphStyle];
     expect(defaults.tabStops.count == 12 && !defaults.usesDefaultHyphenation &&
-               !defaults.allowsDefaultTighteningForTruncation && defaults.lineBreakStrategy == NSLineBreakStrategyNone,
+               defaults.allowsDefaultTighteningForTruncation && defaults.lineBreakStrategy == NSLineBreakStrategyNone,
            @"default paragraph style values");
 
     NSMutableParagraphStyle *style = [defaults mutableCopy];

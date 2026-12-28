@@ -471,7 +471,8 @@ static int errorHandler(Display *display, XErrorEvent *errorEvent) {
 - (void) windowHoldsFocus: (X11Window *) window {
     id delegate = [window delegate];
 
-    if (lastFocusedWindow) {
+    // The focus can be reported twice: at once by -[X11Window makeKey], and by the FocusIn.
+    if (lastFocusedWindow && lastFocusedWindow != delegate) {
         [lastFocusedWindow platformWindowDeactivated: window
                              checkForAppDeactivation: NO];
         lastFocusedWindow = nil;
@@ -508,8 +509,14 @@ static int errorHandler(Display *display, XErrorEvent *errorEvent) {
 
     [delegate platformWindowDeactivated: window
                 checkForAppDeactivation: NO];
+    [window focusLost];
     lastFocusedWindow = nil;
     [self updatePointerConfinement];
+}
+
+// See -[NSWindow _isNonactivatingPanel].
+- (BOOL) panelsTakeKeyboardWithoutActivating {
+    return YES;
 }
 
 // The window system's input focus went to a window of another client: the application is no longer active, even

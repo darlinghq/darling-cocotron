@@ -1366,6 +1366,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) performClick: sender {
     if ([self mode] == NSHighlightModeMatrix) {
         NSCell *cell = [self keyCell];
+        if (![cell isEnabled])
+            return;
         int nextState = [cell nextState];
 
         [self selectCell: cell];

@@ -45,10 +45,12 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
     _surfaces = [[NSMutableDictionary alloc] initWithCapacity: 1];
     _windowId = windowID;
     _inputMethodCursorRect = CGRectNull;
+    _sharingType = kCGWindowSharingReadOnly;
     return self;
 }
 
 - (void) dealloc {
+    [self withdrawListing];
     CGContextRelease(_contents);
     [_surfaces release];
     [_dragDestination release];
@@ -157,6 +159,7 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
 }
 
 - (void) invalidate {
+    [self withdrawListing];
     [self setToplevelEventProc: NULL info: NULL];
     [_connection _windowInvalidated: _windowId];
 }
@@ -209,6 +212,14 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
 
 - (CGError) setToplevelAlpha: (CGFloat) alpha {
     return kCGErrorNotImplemented;
+}
+
+- (CGWindowSharingType) sharingType {
+    return _sharingType;
+}
+
+- (void) setSharingType: (CGWindowSharingType) type {
+    _sharingType = type;
 }
 
 - (void) setToplevelEventProc: (CGSToplevelEventProc) proc info: (void *) info {

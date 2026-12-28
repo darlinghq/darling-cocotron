@@ -123,6 +123,8 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
         BOOL _allowsGroupOpacity;
         CGPathRef _shadowPath;
         BOOL _needsLayout;
+        // Only used inside -setSublayers: of the superlayer.
+        BOOL _sublayerMark;
         NSString *_preferredDynamicRange;
         NSString *_toneMapMode;
         CGFloat _contentsHeadroom;
@@ -134,6 +136,7 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
         NSString *_magnificationFilter;
         BOOL _needsDisplay;
         NSMutableDictionary *_animations;
+        NSMutableArray *_animationKeys; // in the order the animations were added
         NSNumber *_textureId;
         CGColorRef _backgroundColor;
         CGColorRef _borderColor;
@@ -193,6 +196,9 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
         BOOL _shadowPathIsBounds;
         BOOL _hasBeenCommitted;
         BOOL _punchoutShadow;
+        uint32_t _shadowIdentity;
+        uint32_t _shadowGeneration;
+        uint32_t _shadowRootGeneration;
     NS_EXTRA_IVARS_END(CALayer)
 }
 
@@ -258,12 +264,12 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
 @property(copy) CALayerCornerCurve cornerCurve;
 @property CACornerMask maskedCorners;
 @property BOOL masksToBounds;
-// These properties retain the public layer state. CARenderer does not yet
-// apply masks, Core Image filters, or blurred shadows when drawing.
+// CARenderer draws the CIGaussianBlur filters of `filters`. The other filters are only stored.
 @property(retain) CALayer *mask;
 @property(copy) NSArray *filters;
 @property(retain) id compositingFilter;
 @property(copy) NSArray *backgroundFilters;
+// The shadow follows the alpha of what the layer and its sublayers draw, or shadowPath if that is set.
 @property CGColorRef shadowColor;
 @property float shadowOpacity;
 @property CGFloat shadowRadius;

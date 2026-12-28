@@ -29,6 +29,7 @@ set_property(SOURCE
 	CGContextDelegate.m
 	CGDataConsumer.m
 	CGDataProvider.m
+	CGDisplayList.m
 	CGDirectDisplay.m
 	CGDirectPalette.m
 	CGDisplayConfiguration.m
@@ -64,6 +65,7 @@ set_property(SOURCE
 	CGSubWindow.m
 	CGS.m
 	CGSConnection.m
+	CGSSharedWindows.m
 	CGSWindow.m
 	CGSSurface.m
 	CGSRegion.m
@@ -103,6 +105,7 @@ set(CoreGraphics_sources
 	CGContextDelegate.m
 	CGDataConsumer.m
 	CGDataProvider.m
+	CGDisplayList.m
 	CGDirectDisplay.m
 	CGDirectPalette.m
 	CGDisplayConfiguration.m
@@ -142,6 +145,7 @@ set(CoreGraphics_sources
 	CGDisplayFade.m
 	CGS.m
 	CGSConnection.m
+	CGSSharedWindows.m
 	CGSWindow.m
 	CGSSurface.m
 	CGSKeyboardLayout.m
@@ -168,6 +172,7 @@ set(CoreGraphics_sources
 	CGEventSource.m
 	CGEventTap.m
 	CGEventStream.m
+	CGEventPort.m
 	CGSVirtualHID.m
 	CGSTabletEvent.m
 	CGEventObjC.m
@@ -281,6 +286,7 @@ set(CG_WAYLAND_BACKEND_SOURCES
 	CGSConnectionWayland.m
 	CGSWaylandKeyboard.m
 	CGSWaylandForeignToplevels.m
+	CGSWaylandFreeArea.m
 	CGSWaylandPointer.m
 	CGSWaylandCursor.m
 	CGSWaylandClipboard.m

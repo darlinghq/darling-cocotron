@@ -14,11 +14,11 @@
  *
  * The input region (ShapeInput) was added in SHAPE 1.1, so the extension's version is checked, not only its presence.
  *
- * Limit: a window manager may put a window inside a frame window it owns (the usual case for a titled
- * window), and that frame has no empty input region, so it still catches the pointer. Override-redirect windows
- * (menus, popups, tooltips, overlays that cannot become key) are never framed, so they are fully click-through.
- * Whether a managed borderless window is framed depends on the window manager and is not verified here; on macOS
- * the whole window would be click-through.
+ * Limit: a window manager may put a window inside a frame window it owns, also a borderless one, and the frame is
+ * click-through only if the manager gives it the window's input region. KWin and xfwm4 do, xfwm4 only when the
+ * region changes while it manages the window (see -windowSystemDidMap); with others the frame may still catch the
+ * pointer. Override-redirect windows (menus, popups, tooltips, overlays that cannot become key) are never framed,
+ * so they are fully click-through. On macOS the whole window is.
  *
  * Only Xlib and Xext, so tests/x11-input-shape.c can drive it against Xvfb. */
 #ifndef X11_INPUT_SHAPE_H

@@ -217,6 +217,12 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
 
 @implementation WaylandDisplay
 
+// The compositor places pop-ups (xdg_positioner's constraint adjustment), and a client is not told where its windows
+// are, so AppKit must not move a menu by the screen's edges itself.
+- (BOOL) _keepsPopUpsOnScreen {
+    return YES;
+}
+
 - (instancetype) init {
     // WaylandBackendSelected() is shared with CoreGraphics' Wayland backend (see
     // WaylandLibrary.h): the two frameworks pick a display server independently, and
@@ -614,6 +620,11 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
 // outputs of this display as they are after the same pass (see -publishOutput:).
 - (void) nativeConnectionDisplayLayoutChanged {
     [self outputsDidChange];
+}
+
+// What the panels leave free of an output that changed is known a moment after the change itself, which was announced already.
+- (void) nativeConnectionDisplayFreeAreaKnown {
+    [self _postScreenParametersChanged];
 }
 
 // The preferred description of one of our surfaces changed. CoreGraphics gave us the feedback

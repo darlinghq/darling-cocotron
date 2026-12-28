@@ -184,7 +184,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         NSInteger version = [coder versionForClassName: @"NSTextField"];
 
         if (version < 25) {
-            [self setNextKeyView: [coder decodeObject]];
+            // As in NSView: a new field has no link to clear.
+            NSView *nextKeyView = [coder decodeObject];
+            if (nextKeyView != nil)
+                [self setNextKeyView: nextKeyView];
             [[coder decodeObject] setNextKeyView: self];
         }
 

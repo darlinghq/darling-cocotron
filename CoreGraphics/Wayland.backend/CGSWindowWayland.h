@@ -132,6 +132,8 @@ typedef enum {
     // before it saw the unmapping, and acknowledging those is a protocol error: only the last one, the
     // answer to the empty commit, is acknowledged, when the unmapping is over.
     BOOL _unmapping;
+    // The layer surface is a menu bar that keeps its space free.
+    BOOL _reservesSpace;
     // The toplevel was unmapped by ordering it out; the compositor forgets its title, size limits and parent then.
     BOOL _unmappedToplevel;
     BOOL _hasPendingConfigure;
@@ -226,6 +228,7 @@ typedef enum {
     uint64_t _orderStamp, _creationStamp;
     BOOL _uiActivated, _uiSuspended;
     BOOL _uiMinimized;
+    BOOL _uiMinimizeWaits; // to be minimized when the first configure arrives
     // Fullscreen: what was asked for, what the compositor said, and whether a change waits for its answer.
     BOOL _uiFullscreenRequested, _uiFullscreen, _uiFullscreenSettling;
     NSUInteger _uiSettleToken;
@@ -366,6 +369,8 @@ typedef enum {
 - (void) alphaModifierAvailable;
 // The opacity the window lists in CGWindowListCopyWindowInfo().
 - (CGFloat) listedAlpha;
+// What the window lists say of the window, in this process and in the others.
+- (CGSWindowListing) listing;
 - (void) setSurfaceCommitObserver: (id<CGSWaylandSurfaceCommitObserver>) observer;
 - (void) commitUISurface;
 

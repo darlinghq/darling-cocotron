@@ -17,9 +17,11 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#import "CARetire.h"
 #import <QuartzCore/CAShapeLayer.h>
 #import "CAKeyedCoding.h"
 #import "CALayerInternal.h"
+#import "CAPathSegments.h"
 
 NSString *const kCAFillRuleNonZero = @"non-zero";
 NSString *const kCAFillRuleEvenOdd = @"even-odd";
@@ -35,9 +37,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
         return;
     if (value)
         CGColorRetain(value);
-    if (*slot)
-        CGColorRelease(*slot);
-    *slot = value;
+    CAReplaceCFObject((const void **) slot, value);
 }
 
 @implementation CAShapeLayer
@@ -163,9 +163,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
 
 - (void) setPath: (CGPathRef) path {
     CGPathRef copy = path ? CGPathCreateCopy(path) : NULL;
-    if (NS_EXTRA(CAShapeLayer, self)->_path)
-        CGPathRelease(NS_EXTRA(CAShapeLayer, self)->_path);
-    NS_EXTRA(CAShapeLayer, self)->_path = copy;
+    CAReplaceCFObject((const void **) &NS_EXTRA(CAShapeLayer, self)->_path, copy);
     [self setNeedsDisplay];
 }
 
@@ -184,8 +182,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
 
 - (void) setFillRule: (NSString *) rule {
     rule = [rule copy];
-    [NS_EXTRA(CAShapeLayer, self)->_fillRule release];
-    NS_EXTRA(CAShapeLayer, self)->_fillRule = rule;
+    CAReplaceObject((id *) &NS_EXTRA(CAShapeLayer, self)->_fillRule, rule);
     [self setNeedsDisplay];
 }
 
@@ -240,8 +237,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
 
 - (void) setLineCap: (NSString *) cap {
     cap = [cap copy];
-    [NS_EXTRA(CAShapeLayer, self)->_lineCap release];
-    NS_EXTRA(CAShapeLayer, self)->_lineCap = cap;
+    CAReplaceObject((id *) &NS_EXTRA(CAShapeLayer, self)->_lineCap, cap);
     [self setNeedsDisplay];
 }
 
@@ -251,8 +247,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
 
 - (void) setLineJoin: (NSString *) join {
     join = [join copy];
-    [NS_EXTRA(CAShapeLayer, self)->_lineJoin release];
-    NS_EXTRA(CAShapeLayer, self)->_lineJoin = join;
+    CAReplaceObject((id *) &NS_EXTRA(CAShapeLayer, self)->_lineJoin, join);
     [self setNeedsDisplay];
 }
 
@@ -271,8 +266,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
 
 - (void) setLineDashPattern: (NSArray *) pattern {
     pattern = [pattern copy];
-    [NS_EXTRA(CAShapeLayer, self)->_lineDashPattern release];
-    NS_EXTRA(CAShapeLayer, self)->_lineDashPattern = pattern;
+    CAReplaceObject((id *) &NS_EXTRA(CAShapeLayer, self)->_lineDashPattern, pattern);
     [self setNeedsDisplay];
 }
 
@@ -354,48 +348,64 @@ static CGFloat strokeWidthOf(CGFloat lineWidth) {
 - (void) drawInContext: (CGContextRef) context {
     [super drawInContext: context];
 
-    if (NS_EXTRA(CAShapeLayer, self)->_path == NULL)
+    // Read once: another thread may set these while we draw.
+    CGPathRef path = NS_EXTRA(CAShapeLayer, self)->_path;
+    CGColorRef fillColor = NS_EXTRA(CAShapeLayer, self)->_fillColor;
+    CGColorRef strokeColor = NS_EXTRA(CAShapeLayer, self)->_strokeColor;
+    NSString *fillRule = NS_EXTRA(CAShapeLayer, self)->_fillRule;
+    NSString *lineCap = NS_EXTRA(CAShapeLayer, self)->_lineCap;
+    NSString *lineJoin = NS_EXTRA(CAShapeLayer, self)->_lineJoin;
+    NSArray *lineDashPattern = NS_EXTRA(CAShapeLayer, self)->_lineDashPattern;
+
+    if (path == NULL)
         return;
 
     CGContextSaveGState(context);
 
-    if (NS_EXTRA(CAShapeLayer, self)->_fillColor != NULL) {
-        CGContextAddPath(context, NS_EXTRA(CAShapeLayer, self)->_path);
-        CGContextSetFillColorWithColor(context, NS_EXTRA(CAShapeLayer, self)->_fillColor);
-        if ([NS_EXTRA(CAShapeLayer, self)->_fillRule isEqualToString: kCAFillRuleEvenOdd])
+    if (fillColor != NULL) {
+        CGContextAddPath(context, path);
+        CGContextSetFillColorWithColor(context, fillColor);
+        if ([fillRule isEqualToString: kCAFillRuleEvenOdd])
             CGContextEOFillPath(context);
         else
             CGContextFillPath(context);
     }
 
-    // Trimming to strokeStart/strokeEnd isn't implemented, but an empty range
-    // (e.g. the 0/0 start of a "draw the outline" animation) strokes nothing.
-    if (NS_EXTRA(CAShapeLayer, self)->_strokeColor != NULL && strokeWidthOf(NS_EXTRA(CAShapeLayer, self)->_lineWidth) > 0 &&
-        MIN(NS_EXTRA(CAShapeLayer, self)->_strokeEnd, 1) > MAX(NS_EXTRA(CAShapeLayer, self)->_strokeStart, 0)) {
+    CGFloat start = MAX(NS_EXTRA(CAShapeLayer, self)->_strokeStart, 0);
+    CGFloat end = MIN(NS_EXTRA(CAShapeLayer, self)->_strokeEnd, 1);
+    if (strokeColor != NULL && strokeWidthOf(NS_EXTRA(CAShapeLayer, self)->_lineWidth) > 0 &&
+        end > start) {
         CGLineCap cap = kCGLineCapButt;
-        if ([NS_EXTRA(CAShapeLayer, self)->_lineCap isEqualToString: kCALineCapRound])
+        if ([lineCap isEqualToString: kCALineCapRound])
             cap = kCGLineCapRound;
-        else if ([NS_EXTRA(CAShapeLayer, self)->_lineCap isEqualToString: kCALineCapSquare])
+        else if ([lineCap isEqualToString: kCALineCapSquare])
             cap = kCGLineCapSquare;
 
         CGLineJoin join = kCGLineJoinMiter;
-        if ([NS_EXTRA(CAShapeLayer, self)->_lineJoin isEqualToString: kCALineJoinRound])
+        if ([lineJoin isEqualToString: kCALineJoinRound])
             join = kCGLineJoinRound;
-        else if ([NS_EXTRA(CAShapeLayer, self)->_lineJoin isEqualToString: kCALineJoinBevel])
+        else if ([lineJoin isEqualToString: kCALineJoinBevel])
             join = kCGLineJoinBevel;
 
-        CGContextAddPath(context, NS_EXTRA(CAShapeLayer, self)->_path);
-        CGContextSetStrokeColorWithColor(context, NS_EXTRA(CAShapeLayer, self)->_strokeColor);
+        if (start > 0 || end < 1) {
+            CGPathRef range = CAPathCreateRange(path, start, end);
+            if (range != NULL)
+                CGContextAddPath(context, range);
+            CGPathRelease(range);
+        } else {
+            CGContextAddPath(context, path);
+        }
+        CGContextSetStrokeColorWithColor(context, strokeColor);
         CGContextSetLineWidth(context, strokeWidthOf(NS_EXTRA(CAShapeLayer, self)->_lineWidth));
         CGContextSetMiterLimit(context, NS_EXTRA(CAShapeLayer, self)->_miterLimit);
         CGContextSetLineCap(context, cap);
         CGContextSetLineJoin(context, join);
 
-        NSUInteger count = [NS_EXTRA(CAShapeLayer, self)->_lineDashPattern count];
+        NSUInteger count = [lineDashPattern count];
         if (count > 0) {
             CGFloat lengths[count];
             for (NSUInteger i = 0; i < count; i++)
-                lengths[i] = [[NS_EXTRA(CAShapeLayer, self)->_lineDashPattern objectAtIndex: i] doubleValue];
+                lengths[i] = [[lineDashPattern objectAtIndex: i] doubleValue];
             CGContextSetLineDash(context, NS_EXTRA(CAShapeLayer, self)->_lineDashPhase, lengths, count);
         }
 

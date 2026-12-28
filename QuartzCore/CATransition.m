@@ -2,6 +2,14 @@
 
 @implementation CATransition
 
+- (void) dealloc {
+    if (NS_EXTRA_ALLOCATED(CATransition, self)) {
+        [NS_EXTRA(CATransition, self)->_type release];
+        [NS_EXTRA(CATransition, self)->_subtype release];
+    }
+    [super dealloc];
+}
+
 - (NSString *) type {
     return NS_EXTRA(CATransition, self)->_type;
 }
@@ -36,6 +44,16 @@
 
 - (void) setEndProgress: (float) value {
     NS_EXTRA(CATransition, self)->_endProgress = value;
+}
+
+- copyWithZone: (NSZone *) zone {
+    CATransition *copy = [super copyWithZone: zone];
+
+    [copy setType: [self type]];
+    [copy setSubtype: [self subtype]];
+    [copy setStartProgress: [self startProgress]];
+    [copy setEndProgress: [self endProgress]];
+    return copy;
 }
 
 @end

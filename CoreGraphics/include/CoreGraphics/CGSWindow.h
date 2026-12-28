@@ -21,6 +21,7 @@
 #import <Foundation/NSObject.h>
 #import <Foundation/NSDictionary.h>
 #include <CoreGraphics/CoreGraphicsPrivate.h>
+#include <CoreGraphics/CGWindow.h>
 #if defined(__clang__) /* the ppc slice has the atomic operations from its compat header */
 #include <stdatomic.h>
 #endif
@@ -157,6 +158,9 @@ typedef struct {
 	bool takesFocusWhenShown;
 	// Not listed in a task bar or pager.
 	bool skipsTaskList;
+	// The keyboard focus in the window does not make its application the active one: the application that is active
+	// stays it (a panel with the nonactivating style).
+	bool nonactivating;
 	// The window it belongs to (for placement, stacking and grouping), nil for none; not retained.
 	CGSWindow* transientFor;
 	// The window belongs to transientFor in the sense of the application's own window system: it is a child window, a
@@ -169,6 +173,19 @@ typedef struct {
 	// only inside the window, so a window that reaches past its owner stays a toplevel of its own, related to the owner.
 	CGRect ownedRect;
 } CGSToplevelHints;
+
+// What a window list says of a window, for a window system that does not let a program see the windows of others: the
+// process that owns the window shares it with the other processes of the container (see -shareListing:).
+typedef struct {
+	double x, y, width, height; // points; y down from the top of the main display, or as the next line says
+	double alpha;
+	uint64_t place;             // among the windows of the process: larger is further in front
+	int32_t level;
+	uint8_t onScreen;
+	uint8_t yUp;                // y is the window's lower edge, up from the bottom of the main display
+	uint8_t sharing;            // CGWindowSharingType
+	uint8_t unused;
+} CGSWindowListing;
 
 @interface CGSWindow : NSObject {
 	CGSConnection* _connection;
@@ -191,6 +208,9 @@ typedef struct {
 	NSString* _inputMethodSurroundingText;
 	CFRange _inputMethodSurroundingSelection;
 	uint32_t _inputMethodContentHint, _inputMethodContentPurpose;
+	// The window's entry in the shared window list, plus one; 0 before the first use, -1 when it has none (any more).
+	int _sharedEntry;
+	CGWindowSharingType _sharingType;
 }
 
 -(instancetype) initWithRegion:(CGSRegionRef) region
@@ -243,6 +263,10 @@ typedef struct {
 // The window's opacity, 0 to 1, for a window system that composites windows. Also for the windows of
 // CGSNewWindow (CGSSetWindowAlpha).
 -(CGError) setToplevelAlpha:(CGFloat) alpha;
+// Whether other programs may read the window's contents: what the window lists of every process say in
+// kCGWindowSharingState, for a program that captures windows to keep to. A new window can be read. Nothing enforces it:
+// where the screen can be captured, the image functions of the window list also give a window that must not be read.
+@property(nonatomic) CGWindowSharingType sharingType;
 
 // What the window system reports about the window goes to the process' one UI layer through this handler (NULL
 // removes it; the handler is not told of events that happened before it was set, and none after the window
@@ -545,6 +569,15 @@ typedef struct {
 
 -(void) _surfaceInvalidated:(CGSSurfaceID) surfaceId;
 
+@end
+
+@interface CGSWindow (SharedList)
+// For backends: what the window lists of the other processes of the container say of the window from now on, and its
+// title. The first call takes an entry of the shared list, the others only write to memory. The entry goes with
+// -invalidate, and with the process.
+-(void) shareListing:(const CGSWindowListing*) listing;
+-(void) shareTitle:(NSString*) title;
+-(void) withdrawListing;
 @end
 
 // The gray of the line at the edge of a borderless window with a shadow and of a menu (the light and the dark

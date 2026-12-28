@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSMainMenuView.h>
+#import <AppKit/NSSubmenuView.h>
 #import <AppKit/NSMenu+Private.h>
 #import <AppKit/NSMenuView.h>
 #import <AppKit/NSMenuWindow.h>
@@ -353,6 +354,9 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
     // Get the menu management ball rolling
     NSPoint point = [event locationInWindow];
     NSPoint firstPoint = point;
+    // An item highlighted before the pointer moved, by the caller or with the keyboard, stays so.
+    NSPoint firstScreenPoint = [[event window] convertBaseToScreen: point];
+    BOOL pointerMoved = NO;
     NSTimeInterval firstTimestamp = [event timestamp];
 
     // Cascading menus we manage will be pushed and popped on the viewStack
@@ -398,6 +402,8 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
                 _screenForPoint: [[event window] convertBaseToScreen: point]];
 
         point = [[event window] convertBaseToScreen: point];
+        if (!NSEqualPoints(point, firstScreenPoint))
+            pointerMoved = YES;
 
         // We've not pushed any views yet so the screen is where our window is
         if (count == 1) {
@@ -500,7 +506,7 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
                     
                     // We've wandered off the menu so don't show anything
                     // selected if it's the deepest visible view
-                    if (checkView == [viewStack lastObject]) {
+                    if (checkView == [viewStack lastObject] && pointerMoved) {
                         MENUDEBUG(@"clearing selection in view: %@", checkView);
                         // The mouse is outside of the top menu - be sure no
                         // item is selected anymore
@@ -510,7 +516,7 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
             }
 
             // Looks like we've popped everything so nothing can be selected
-            if (count < 0) {
+            if (count < 0 && pointerMoved) {
                 MENUDEBUG(@"clearing all selection");
                 [[viewStack lastObject] setSelectedItemIndex: NSNotFound];
             }
@@ -527,7 +533,7 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
                 nextEventMatchingMask: NSLeftMouseUpMask | NSMouseMovedMask |
                                        NSLeftMouseDraggedMask | NSKeyDownMask |
                                        NSLeftMouseDownMask | NSAppKitDefinedMask |
-                                       NSFlagsChangedMask];
+                                       NSFlagsChangedMask | NSScrollWheelMask];
         [event retain];
 
         // -[NSMenu cancelTracking] was called; it also posted an event, so
@@ -635,6 +641,9 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
 
                 NSUInteger oldIndex = [activeMenuView selectedItemIndex];
                 NSArray *items = [activeMenuView itemArray];
+                // An open submenu can be empty, or have only hidden items: there is nothing to move to in it.
+                if ([items count] == 0)
+                    break;
                 // Look for the next enabled item by search up and wrapping
                 // around the bottom
                 NSUInteger newIndex = 0;
@@ -671,6 +680,8 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
                 MENUDEBUG(@"Down...");
                 NSUInteger oldIndex = [activeMenuView selectedItemIndex];
                 NSArray *items = [activeMenuView itemArray];
+                if ([items count] == 0)
+                    break;
                 // Look for the next enabled item by search down and wrapping
                 // around to the top
                 NSUInteger newIndex = 0;
@@ -744,6 +755,8 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
                                                  length: 1] uppercaseString];
                 NSUInteger oldIndex = [activeMenuView selectedItemIndex];
                 NSArray *items = [activeMenuView itemArray];
+                if ([items count] == 0)
+                    break;
                 // Look for the next enabled item by search down and wrapping
                 // around to the top
                 NSUInteger newIndex = 0;
@@ -796,7 +809,22 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
             }
         }
 
-        if (cancelled == NO && [event type] != NSAppKitDefined &&
+        // The wheel scrolls the deepest menu under the pointer. It is no move of the pointer and no click, but the
+        // item under it is another one afterwards.
+        if ([event type] == NSScrollWheel) {
+            point = [event locationInWindow];
+            NSPoint screenPoint = [NSEvent mouseLocation];
+            for (NSMenuView *view in [viewStack reverseObjectEnumerator]) {
+                if ([view isKindOfClass: [NSSubmenuView class]] && NSPointInRect(screenPoint, [[view window] frame])) {
+                    [view scrollWheel: event];
+                    break;
+                }
+            }
+            lastRect = NSZeroRect;
+            lastRectView = nil;
+        }
+
+        if (cancelled == NO && [event type] != NSAppKitDefined && [event type] != NSScrollWheel &&
             [event type] != NSKeyDown && [event type] != NSFlagsChanged) {
 
             // looks like we can keep rolling

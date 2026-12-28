@@ -22,6 +22,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2Path.h>
 #import <math.h>
 
+// The rounding error of an angle: a quarter turn held in a 32-bit CGFloat is 4.4e-8 more than pi / 2.
+static const double kAngleRounding = sizeof(O2Float) == sizeof(float) ? 1e-6 : 1e-9;
+
 // ellipse to 4 spline bezier, http://www.tinaja.com/glib/ellipse4.pdf
 // The points start at (x + xrad, y) and run towards increasing y, as macOS 26.7.3 has them (black-box observation).
 // Test: tests/coregraphics-ellipse-points.c
@@ -391,7 +394,7 @@ void O2PathAddArc(O2MutablePathRef self, const O2AffineTransform *matrix,
     size_t pointsIndex = 0;
 
     // (a rounding error left over from a whole number of quarter turns is no segment)
-    for (; remainder > 1e-9; startRadian += delta, remainder -= delta) {
+    for (; remainder > kAngleRounding; startRadian += delta, remainder -= delta) {
         double sweepangle = (remainder > delta) ? delta : remainder;
         double XY[8];
         double B = sin(sweepangle / 2);
@@ -455,7 +458,7 @@ void O2PathAddRelativeArc(O2MutablePathRef self, const O2AffineTransform *matrix
 
     // Each piece is a cubic approximating a sweep of at most a quarter turn.
     double quarter = M_PI / 2;
-    double pieces = ceil(fabs(delta) / quarter - 1e-9);
+    double pieces = ceil(fabs(delta) / quarter - kAngleRounding);
     size_t count = pieces > 0 ? (size_t) pieces : 0;
     O2Float angle = startAngle;
     O2Point start = O2PointMake(x + radius * cos(angle), y + radius * sin(angle));

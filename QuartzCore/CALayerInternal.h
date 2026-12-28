@@ -101,8 +101,20 @@ static inline BOOL CASurfaceChangedSince(IOSurfaceRef surface, uint32_t seed) {
 // YES for a layer whose content is its own state (a path), which a delegate's
 // -displayLayer: must not replace.
 - (BOOL) _drawsOwnContent;
+// Whether cornerRadius rounds the contents also without masksToBounds.
+- (BOOL) _roundsOwnContent;
 // Lock-free check for whether any animations are currently attached to the layer.
 - (BOOL) _hasAnyAnimations;
+// Versions of the values that determine this layer's appearance in a shadow.
+// Placement excludes the shadow root's transform, position, opacity, colour and offset.
+- (uint32_t) _shadowIdentity;
+- (uint32_t) _shadowGeneration;
+- (uint32_t) _shadowRootGeneration;
+- (void) _markShadowChanged;
+- (void) _markShadowPlacementChanged;
+// Subclasses may opt in only for their exact class when every visible change
+// reaches the shadow versions above.
+- (BOOL) _canCacheRendererShadow;
 // Keyed archiving: subclasses call super, then write or read their own keys.
 - (void) _encodeAttributes: (CAArchiveWriter *) writer;
 - (void) _decodeAttributes: (CAArchiveReader *) reader;

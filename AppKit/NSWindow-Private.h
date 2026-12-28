@@ -61,6 +61,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSSize) _maxFrameSize;
 - (CGContextRef) cgContext;
 - (BOOL) _isActive;
+// Whether this is a panel that becomes the key window without making its application the active one
+// (NSWindowStyleMaskNonactivatingPanel, which only panels can have). NO on a display that does not give a window of an
+// inactive application the keyboard when it asks, or does not say whose window has it (Wayland): there such a panel
+// is like any other.
+- (BOOL) _isNonactivatingPanel;
 - (void) _scheduleKeyViewLoopRecalculation;
 - (void) _flushKeyViewLoop;
 - (BOOL) _awaitsPlatformActivation;
@@ -72,6 +77,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // -_closeOnBehalfOfUser) at this moment.
 - (BOOL) _isClosingByUser;
 - (void) _closeOnBehalfOfUser;
+// Clicks the button that has the Escape key. Returns NO when there is none.
+- (BOOL) _clickCancelButton;
+- (BOOL) _allowsCloseByUser; // asks the delegate
 // What -performClose: and -_close: do
 - (void) _askToCloseByUser;
 - (void) _close: (id) sender;

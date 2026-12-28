@@ -51,6 +51,20 @@
 @property(copy) NSString *accessibilityIdentifier;
 
 @optional
+// The actions. YES when the action was performed.
+- (BOOL) accessibilityPerformCancel;
+- (BOOL) accessibilityPerformConfirm;
+- (BOOL) accessibilityPerformDecrement;
+- (BOOL) accessibilityPerformDelete;
+- (BOOL) accessibilityPerformIncrement;
+- (BOOL) accessibilityPerformPick;
+- (BOOL) accessibilityPerformPress;
+- (BOOL) accessibilityPerformRaise;
+- (BOOL) accessibilityPerformShowAlternateUI;
+- (BOOL) accessibilityPerformShowDefaultUI;
+- (BOOL) accessibilityPerformShowMenu;
+// Whether an accessibility client may call the method.
+- (BOOL) isAccessibilitySelectorAllowed: (SEL) selector;
 @property(copy) NSString *accessibilityRole;
 @property(copy) NSString *accessibilityRoleDescription;
 @property(copy) NSString *accessibilitySubrole;
@@ -85,6 +99,23 @@
 @property(assign) id accessibilityWindow;
 @property(assign) id accessibilityTopLevelUIElement;
 @property(copy) NSArray<NSAccessibilityCustomAction *> *accessibilityCustomActions;
+// Of a window
+@property(getter = isAccessibilityMain) BOOL accessibilityMain;
+@property(getter = isAccessibilityMinimized) BOOL accessibilityMinimized;
+@property(getter = isAccessibilityModal) BOOL accessibilityModal;
+@property(strong) id accessibilityCloseButton;
+@property(strong) id accessibilityMinimizeButton;
+@property(strong) id accessibilityZoomButton;
+@property(strong) id accessibilityDefaultButton;
+@property(strong) id accessibilityCancelButton;
+// Of the application
+@property(getter = isAccessibilityFrontmost) BOOL accessibilityFrontmost;
+@property(copy) NSArray *accessibilityWindows;
+@property(strong) id accessibilityMainWindow;
+@property(strong) id accessibilityFocusedWindow;
+@property(strong) id accessibilityApplicationFocusedUIElement;
+@property(strong) id accessibilityMenuBar;
+@property(strong) id accessibilityExtrasMenuBar;
 
 @end
 

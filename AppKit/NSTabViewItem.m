@@ -85,6 +85,11 @@ NSString *_NSTruncatedStringWithAttributesInRect(NSString *string,
     [_view removeFromSuperview];
     [self setView: nil];
     [previous release];
+    // QUIRK: taking the view controller away raises. The item is left without a controller. Not documented.
+    // Evidence: black-box observation on macOS 26.7.3 and 10.14.4 (tier 2). An item that has no controller takes nil
+    // silently. Test: tests/appkit-tabview-item-controllers.m.
+    if (viewController == nil)
+        [NSException raise: NSInvalidArgumentException format: @"-[NSTabViewItem setViewController:]: nil view controller"];
 }
 
 - (void) encodeWithCoder: (NSCoder *) coder {
@@ -132,6 +137,11 @@ NSString *_NSTruncatedStringWithAttributesInRect(NSString *string,
     [_view release];
     [_initialFirstResponder release];
     [_color release];
+    if (NS_EXTRA_ALLOCATED(NSTabViewItem, self)) {
+        [NS_EXTRA(NSTabViewItem, self)->_image release];
+        [NS_EXTRA(NSTabViewItem, self)->_toolTip release];
+    }
+    NS_EXTRA_FREE(NSTabViewItem, self);
     [super dealloc];
 }
 
@@ -143,6 +153,7 @@ NSString *_NSTruncatedStringWithAttributesInRect(NSString *string,
     identifier = [identifier retain];
     [_identifier release];
     _identifier = identifier;
+    [_tabView _item: self didChange: @"identifier"];
 }
 
 - (NSString *) label {
@@ -195,7 +206,29 @@ NSString *_NSTruncatedStringWithAttributesInRect(NSString *string,
     label = [label copy];
     [_label release];
     _label = label;
-    [_tabView _itemLabelDidChange: self];
+    [_tabView _item: self didChange: @"label"];
+}
+
+- (NSImage *) image {
+    return NS_EXTRA(NSTabViewItem, self)->_image;
+}
+
+- (void) setImage: (NSImage *) image {
+    [image retain];
+    [NS_EXTRA(NSTabViewItem, self)->_image release];
+    NS_EXTRA(NSTabViewItem, self)->_image = image;
+    [_tabView _item: self didChange: @"image"];
+}
+
+- (NSString *) toolTip {
+    return NS_EXTRA(NSTabViewItem, self)->_toolTip;
+}
+
+- (void) setToolTip: (NSString *) toolTip {
+    toolTip = [toolTip copy];
+    [NS_EXTRA(NSTabViewItem, self)->_toolTip release];
+    NS_EXTRA(NSTabViewItem, self)->_toolTip = toolTip;
+    [_tabView _item: self didChange: @"toolTip"];
 }
 
 - (void) setView: (NSView *) view {
