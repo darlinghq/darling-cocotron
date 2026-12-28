@@ -27,6 +27,7 @@
 #import <Foundation/NSSet.h>
 #import <CoreFoundation/CFSocket.h>
 #import "X11Monitors.h"
+#include "../CGSInputState.h"
 #import <CoreGraphics/CGSCursorPrivate.h>
 
 @class CGSWindowX11;
@@ -42,6 +43,9 @@ struct X11WatchedWindow;
 @public
 	// The X11 display, which the CGS windows and surfaces of this connection draw on.
 	Display *_display;
+
+	// What is known of the pointer, the buttons, the keys and the modifiers (see X11InputState.h).
+	CGSInputState _inputState;
 
 	// The toplevel the process put in front last, the windows that the window manager's stacking list can still show on
 	// top while it has not acted on that, and when it was (see -_frontToplevelForLevel:)
