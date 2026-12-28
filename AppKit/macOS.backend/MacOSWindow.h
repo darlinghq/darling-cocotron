@@ -34,13 +34,15 @@
     NSUInteger _styleMask;
     CGRect _frame; // Cocoa global points
     NSMutableDictionary *_deviceDictionary;
-    BOOL _invalidated, _isKey, _scaleUpdatePending, _frameReportPending, _loggedBackingSize;
-    CGFloat _announcedScale; // the scale AppKit was last told of (-platformWindow:didChangeBackingScaleFrom:)
-    // The backing and what of it the host has not been given. A flush can come from another thread, so they are
-    // guarded by @synchronized(self), never across a present (which can wait for the host).
+    BOOL _invalidated, _scaleUpdatePending, _frameReportPending, _loggedBackingSize;
+    uint32_t _announcedPct; // the scale AppKit was last told of (-platformWindow:didChangeBackingScaleFrom:)
+    // The backing and what of it the host has not been given. A flush can come from another thread, so these and _frame and
+    // _cgsWindow are guarded by @synchronized(self), never across a present (which can wait for the host). _generation
+    // changes with every backing, so that a flush can tell that its present was of one that is gone.
     O2Context *_context;
     uint32_t _contextScalePct;
     CGSize _contextPoints; // the size of the window in points the backing was made for
+    uint64_t _generation;
     mab_damage _damage;
 }
 // nil when the host could not make the window; raises for a property of the NSWindow the host cannot honour.
