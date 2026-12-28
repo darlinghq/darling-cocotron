@@ -13,6 +13,7 @@
 static Display *display, *driver;
 static Window window, other;
 static CGSInputState state;
+static int xkbEventBase;
 static int failures;
 #define CHECK(what) do { if (!(what)) { printf("FAIL line %d: %s\n", __LINE__, #what); failures++; } } while (0)
 
@@ -26,17 +27,24 @@ static Bool drains(Display *ignored, XEvent *event, XPointer drain) {
     return X11InputStateDrains(event, (X11InputDrain *) drain);
 }
 
+static void track(XEvent *event) {
+    if (event->type == xkbEventBase)
+        X11InputStateTrackXkbEvent(&state, (XkbEvent *) event);
+    else
+        X11InputStateTrackEvent(&state, DefaultRootWindow(display), event);
+}
+
 static const uint8_t toKeycode[2] = { 0, 50 }; // virtual key code 1 is the left Shift key
 
 // What a state query does on the main thread (refreshHardwareState), with no round trip before the queue is taken.
 static void drain(void) {
-    X11InputDrain what = { .xkbEventBase = -1 };
+    X11InputDrain what = { .xkbEventBase = xkbEventBase };
     XEvent event;
     while (XCheckIfEvent(display, &event, drains, (XPointer) &what))
-        X11InputStateTrackEvent(&state, DefaultRootWindow(display), &event);
+        track(&event);
     X11InputStateDrained(&state, &what);
-    char keymap[32];
-    XQueryKeymap(display, keymap);
+    uint8_t keys[32];
+    X11InputStateKeys(display, &state, now, toKeycode, 2, keys);
 }
 
 // What the run loop takes: everything.
@@ -45,7 +53,7 @@ static void runLoop(void) {
     XSync(display, False);
     while (XPending(display)) {
         XNextEvent(display, &event);
-        X11InputStateTrackEvent(&state, DefaultRootWindow(display), &event);
+        track(&event);
     }
 }
 
@@ -79,6 +87,27 @@ static int isAt(int wantX, int wantY) {
 
 static uint32_t buttons(void) {
     return X11InputStateButtonsDown(display, &state, now);
+}
+
+static int isShiftDown(void) {
+    uint8_t keys[32];
+    X11InputStateKeys(display, &state, now, toKeycode, 2, keys);
+    return keys[0] == 2;
+}
+
+static uint64_t flagsForState(void *context, unsigned int modifiers) {
+    return modifiers;
+}
+
+static uint64_t modifiers(void) {
+    uint64_t flags = 0;
+    CHECK(X11InputStateModifiers(display, &state, now, flagsForState, NULL, &flags));
+    return flags;
+}
+
+static void key(KeySym symbol, Bool down) {
+    XTestFakeKeyEvent(driver, XKeysymToKeycode(driver, symbol), down, CurrentTime);
+    delivered();
 }
 
 static Window makeWindow(Display *of, int x, long events) {
@@ -156,14 +185,14 @@ static void testByHand(void) {
     for (unsigned int i = 0; i < sizeof(types) / sizeof(types[0]); i++) {
         double x, y;
         XEvent event = { .xmotion = { .type = MotionNotify, .root = DefaultRootWindow(display), .same_screen = True } };
-        X11InputStateTrackEvent(&state, DefaultRootWindow(display), &event);
+        track(&event);
         CHECK(CGSInputStateReadPosition(&state, now(), &x, &y));
         event.type = types[i];
-        X11InputDrain what = { .xkbEventBase = -1 };
+        X11InputDrain what = { .xkbEventBase = xkbEventBase };
         Bool taken = X11InputStateDrains(&event, &what);
         CHECK(taken == (types[i] <= ButtonRelease));
         CHECK(what.pointerStale == !taken);
-        X11InputStateTrackEvent(&state, DefaultRootWindow(display), &event);
+        track(&event);
         if (CGSInputStateReadPosition(&state, now(), &x, &y)) {
             printf("FAIL: an event of type %d left the pointer known\n", types[i]);
             failures++;
@@ -234,6 +263,64 @@ static void testPressLeavesWindow(void) {
     CHECK(buttons() == 0);
 }
 
+static void testKeys(void) {
+    motion(100, 100);
+    runLoop();
+    CGSInputStateForget(&state, CGSInputAll);
+    unsigned long before = NextRequest(display);
+    uint64_t started = now();
+    for (int i = 0; i < 1000; i++) {
+        isShiftDown();
+        modifiers();
+    }
+    unsigned long requests = NextRequest(display) - before;
+    uint64_t milliseconds = (now() - started) / CGS_INPUT_STATE_MAX_AGE;
+    printf("keys and modifiers: %lu requests for 1000 questions in %llu ms\n", requests,
+           (unsigned long long) milliseconds);
+    CHECK(requests <= 2 * (milliseconds + 1));
+    // A key event makes the next question see it, however new the reply in hand.
+    for (int down = 1; down >= 0; down--) {
+        CHECK(isShiftDown() == !down);
+        CHECK(modifiers() == (down ? 0 : ShiftMask));
+        key(XK_Shift_L, down);
+        drain();
+        CHECK(isShiftDown() == down);
+        CHECK(modifiers() == (down ? ShiftMask : 0));
+    }
+    // Held while the focus goes to another client's window and let go there: no event tells.
+    key(XK_Shift_L, True);
+    drain();
+    CHECK(isShiftDown() && modifiers() == ShiftMask);
+    XSetInputFocus(driver, other, RevertToPointerRoot, CurrentTime);
+    delivered();
+    motion(450, 100);
+    runLoop();
+    key(XK_Shift_L, False);
+    later();
+    CHECK(!isShiftDown() && modifiers() == 0);
+    XSetInputFocus(driver, window, RevertToPointerRoot, CurrentTime);
+    delivered();
+    runLoop();
+    CHECK(!isShiftDown() && modifiers() == 0);
+    // A modifier that changes without a key: the backend selects XkbStateNotify for the layout group only, so no event
+    // tells, and the answer is right once the reply is a millisecond old.
+    CHECK(modifiers() == 0);
+    XkbLockModifiers(driver, XkbUseCoreKbd, LockMask, LockMask);
+    delivered();
+    runLoop();
+    later();
+    CHECK(modifiers() == LockMask);
+    XkbLockModifiers(driver, XkbUseCoreKbd, LockMask, 0);
+    delivered();
+    later();
+    // The event for a change of group forgets the modifiers.
+    XkbEvent event = { .any = { .xkb_type = XkbStateNotify } };
+    uint64_t flags;
+    CHECK(modifiers() == 0);
+    X11InputStateTrackXkbEvent(&state, &event);
+    CHECK(!CGSInputStateReadModifiers(&state, now(), &flags));
+}
+
 static void testSynthetic(void) {
     motion(100, 100);
     runLoop();
@@ -269,6 +356,12 @@ int main(void) {
         return 1;
     }
     CGSInputStateInit(&state);
+    int major = XkbMajorVersion, minor = XkbMinorVersion;
+    if (!XkbQueryExtension(display, NULL, &xkbEventBase, NULL, &major, &minor)) {
+        printf("FAIL: no XKB\n");
+        return 1;
+    }
+    XkbSelectEventDetails(display, XkbUseCoreKbd, XkbStateNotify, XkbGroupStateMask, XkbGroupStateMask);
     other = makeWindow(driver, 400, 0);
     // The events a window of the process selects (CGSWindowX11.m).
     window = makeWindow(display, 0, KeyPressMask | KeyReleaseMask | FocusChangeMask | ButtonPressMask |
@@ -283,6 +376,7 @@ int main(void) {
     testDelivered();
     testOtherClient();
     testPressLeavesWindow();
+    testKeys();
     testSynthetic();
     testWindowClosedUnderPointer();
     if (failures == 0)

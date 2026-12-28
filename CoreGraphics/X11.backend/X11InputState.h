@@ -8,6 +8,7 @@
 #ifndef X11_INPUT_STATE_H
 #define X11_INPUT_STATE_H
 
+#include <X11/XKBlib.h>
 #include <X11/Xlib.h>
 
 #include "../CGSInputState.h"
@@ -18,7 +19,7 @@ static inline uint32_t X11InputStateButtons(unsigned int mask) {
 }
 
 // Motion over other clients' windows is not reported, which is why every event that can precede such motion forgets
-// the pointer. A button or a key event carries the state from before it.
+// the pointer. A button or a key event carries the state from before it, so the reply in hand is older than the event.
 static inline void X11InputStateTrackEvent(CGSInputState *state, Window root, const XEvent *event) {
     switch (event->type) {
     case MotionNotify:
@@ -27,10 +28,12 @@ static inline void X11InputStateTrackEvent(CGSInputState *state, Window root, co
         else
             CGSInputStateForget(state, CGSInputPointer);
         break;
-    case ButtonPress:
-    case ButtonRelease:
     case KeyPress:
     case KeyRelease:
+        CGSInputStateForget(state, CGSInputAll);
+        break;
+    case ButtonPress:
+    case ButtonRelease:
     case EnterNotify:
     case LeaveNotify:
     case FocusIn:
@@ -41,6 +44,11 @@ static inline void X11InputStateTrackEvent(CGSInputState *state, Window root, co
     default:
         break;
     }
+}
+
+static inline void X11InputStateTrackXkbEvent(CGSInputState *state, const XkbEvent *event) {
+    if (event->any.xkb_type == XkbStateNotify)
+        CGSInputStateForget(state, CGSInputModifiers);
 }
 
 // A drain takes the input events only. The crossing and focus events that stay in the queue say that the pointer may
@@ -107,6 +115,39 @@ static inline uint32_t X11InputStateButtonsDown(Display *display, CGSInputState 
     if (!CGSInputStateReadButtons(state, clock(), &buttons))
         X11InputStateQueryPointer(display, state, clock, &x, &y, &buttons);
     return buttons;
+}
+
+// The keys that are down, by virtual key code: toKeycode has the X key code of each of the first `count` codes, 0 for
+// a code without a key.
+static inline void X11InputStateKeys(Display *display, CGSInputState *state, uint64_t (*clock)(void),
+                                     const uint8_t *toKeycode, unsigned int count, uint8_t keys[32]) {
+    if (CGSInputStateReadKeys(state, clock(), keys))
+        return;
+    uint64_t generation = CGSInputStateGeneration(state);
+    char keymap[32];
+    XQueryKeymap(display, keymap);
+    memset(keys, 0, 32);
+    for (unsigned int code = 0; code < count && code < 256; code++) {
+        unsigned int keycode = toKeycode[code];
+        if (keycode != 0 && (keymap[keycode / 8] & (1 << (keycode % 8))) != 0)
+            keys[code >> 3] |= (uint8_t) (1 << (code & 7));
+    }
+    CGSInputStateStoreKeys(state, generation, clock(), keys);
+}
+
+// The server's modifier state, as flagsForState says it. False when the server does not say.
+static inline bool X11InputStateModifiers(Display *display, CGSInputState *state, uint64_t (*clock)(void),
+                                          uint64_t (*flagsForState)(void *context, unsigned int modifiers),
+                                          void *context, uint64_t *flags) {
+    if (CGSInputStateReadModifiers(state, clock(), flags))
+        return true;
+    uint64_t generation = CGSInputStateGeneration(state);
+    XkbStateRec server;
+    if (XkbGetState(display, XkbUseCoreKbd, &server) != Success)
+        return false;
+    *flags = flagsForState(context, server.mods);
+    CGSInputStateStoreModifiers(state, generation, clock(), *flags);
+    return true;
 }
 
 #endif

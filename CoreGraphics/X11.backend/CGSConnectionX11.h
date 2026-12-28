@@ -44,7 +44,7 @@ struct X11WatchedWindow;
 	// The X11 display, which the CGS windows and surfaces of this connection draw on.
 	Display *_display;
 
-	// What is known of the pointer and the buttons (see X11InputState.h).
+	// What is known of the pointer, the buttons, the keys and the modifiers (see X11InputState.h).
 	CGSInputState _inputState;
 
 	// The toplevel the process put in front last, the windows that the window manager's stacking list can still show on

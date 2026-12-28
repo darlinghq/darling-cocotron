@@ -1452,80 +1452,49 @@ static uint64_t inputStateClock(void)
 	return [_keyboard modifierFlags];
 }
 
+static uint64_t modifierFlagsForState(void* keyboard, unsigned int modifiers)
+{
+	return [(CGSX11Keyboard*) keyboard flagsForState: modifiers];
+}
+
 // The server's modifier state (the keyboard of the session, whichever client has the focus); the decoder's device
 // bits are kept while it agrees with the server about which modifiers are down.
 -(uint64_t) hardwareModifierFlags
 {
 	uint64_t decoded = [_keyboard modifierFlags];
-	XkbStateRec state;
-	if (XkbGetState(_display, XkbUseCoreKbd, &state) != Success)
+	uint64_t flags;
+	if (!X11InputStateModifiers(_display, &_inputState, inputStateClock, modifierFlagsForState, _keyboard, &flags))
 		return decoded;
-	uint64_t flags = [_keyboard flagsForState: state.mods];
 	const uint64_t modifiers = kCGEventFlagMaskShift | kCGEventFlagMaskControl | kCGEventFlagMaskAlphaShift |
 		kCGEventFlagMaskCommand | kCGEventFlagMaskAlternate | kCGEventFlagMaskSecondaryFn;
 	return (decoded & modifiers) == flags ? decoded : flags;
 }
 
 // The keys and the pointer buttons are read in a loop by applications that poll them (a Carbon GetKeys() asks for 128
-// keys one after the other, and a game asks for the pointer button in every frame), where every question would
-// be a round trip to the X server. The server is asked at most once in this many nanoseconds, and the answers in
-// between are given from that snapshot, which is as old as a hardware state query on the system can be anyway.
-static const uint64_t kInputStateMaxAgeNanoseconds = 1000000;
-
-static pthread_mutex_t g_inputStateLock = PTHREAD_MUTEX_INITIALIZER;
-static char g_keymap[32];
-// The keys of g_keymap by Carbon key code (the map of addKeysDownToBitmap:), made when the keymap is.
-static uint8_t g_carbonKeymap[32];
-static uint64_t g_keymapTime;
-
+// keys one after the other, and a game asks for the pointer button in every frame), where every question would be a
+// round trip to the X server: they are answered from the input state (CGSInputState.h).
 -(BOOL) isKeyDown:(CGKeyCode)keyCode
 {
-	if (keyCode >= sizeof(carbonToX11) / sizeof(carbonToX11[0]))
+	if (keyCode >= 256)
 		return NO;
-	// Unmapped virtual key codes have no X key code (X key codes start at 8).
-	const int x11KeyCode = carbonToX11[keyCode];
-	if (x11KeyCode == 0)
-		return NO;
-
-	pthread_mutex_lock(&g_inputStateLock);
-	[self refreshKeymapLocked: inputStateClock()];
-	BOOL down = (g_keymap[x11KeyCode / 8] & (1 << (x11KeyCode % 8))) != 0;
-	pthread_mutex_unlock(&g_inputStateLock);
-	return down;
-}
-
-// Takes the keymap from the server when the one in hand is too old (g_inputStateLock held).
--(void) refreshKeymapLocked:(uint64_t)now
-{
-	if (g_keymapTime != 0 && now - g_keymapTime < kInputStateMaxAgeNanoseconds)
-		return;
-	XQueryKeymap(_display, g_keymap);
-	memset(g_carbonKeymap, 0, sizeof(g_carbonKeymap));
-	for (unsigned int code = 0; code < sizeof(carbonToX11) / sizeof(carbonToX11[0]); code++)
-	{
-		const int x11KeyCode = carbonToX11[code];
-
-		if (x11KeyCode != 0 && (g_keymap[x11KeyCode / 8] & (1 << (x11KeyCode % 8))) != 0 && code < 256)
-			g_carbonKeymap[code >> 3] |= (uint8_t) (1 << (code & 7));
-	}
-	g_keymapTime = inputStateClock();
+	uint8_t keys[32];
+	X11InputStateKeys(_display, &_inputState, inputStateClock, carbonToX11,
+		sizeof(carbonToX11) / sizeof(carbonToX11[0]), keys);
+	return (keys[keyCode >> 3] & (1 << (keyCode & 7))) != 0;
 }
 
 -(void) _forgetInputState
 {
-	pthread_mutex_lock(&g_inputStateLock);
-	g_keymapTime = 0;
-	pthread_mutex_unlock(&g_inputStateLock);
-	CGSInputStateForget(&_inputState, CGSInputPointer);
+	CGSInputStateForget(&_inputState, CGSInputAll);
 }
 
 -(void) addKeysDownToBitmap:(uint8_t*)bitmap
 {
-	pthread_mutex_lock(&g_inputStateLock);
-	[self refreshKeymapLocked: inputStateClock()];
+	uint8_t keys[32];
+	X11InputStateKeys(_display, &_inputState, inputStateClock, carbonToX11,
+		sizeof(carbonToX11) / sizeof(carbonToX11[0]), keys);
 	for (int i = 0; i < 32; i++)
-		bitmap[i] |= g_carbonKeymap[i];
-	pthread_mutex_unlock(&g_inputStateLock);
+		bitmap[i] |= keys[i];
 }
 
 -(BOOL) isMouseButtonDown:(CGMouseButton)button
@@ -1722,6 +1691,8 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 			XkbEvent* xkbevt = (XkbEvent*) event;
 			BOOL keymapChanged = xkbevt->any.xkb_type == XkbMapNotify || xkbevt->any.xkb_type == XkbNewKeyboardNotify;
 			BOOL groupChanged = xkbevt->any.xkb_type == XkbStateNotify && _keyboardLayoutGroup != xkbevt->state.group;
+
+			X11InputStateTrackXkbEvent(&_inputState, xkbevt);
 
 			// Before anything is rebuilt from Xlib's copy of the map (XLookupString, XkbKeycodeToKeysym).
 			if (xkbevt->any.xkb_type == XkbMapNotify)
