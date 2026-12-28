@@ -82,6 +82,15 @@ CG_FAIL_LOUD(CGGlyphBuilderUnlockBitmaps)
 CG_FAIL_LOUD(CGGlyphBuilderRelease)
 CG_FAIL_LOUD(CGFontRenderingGetCustomAntialiasingStyle)
 
+// Private color and image functions that Xcode imports.
+CG_FAIL_LOUD(CGColorConversionInfoIterateFunctionsWithCallbacks)
+CG_FAIL_LOUD(CGColorMatrixGetMatrix)
+CG_FAIL_LOUD(CGColorTRCGetFunction)
+CG_FAIL_LOUD(CGColorTRCGetGammaID)
+CG_FAIL_LOUD(CGColorTransformConvertData)
+CG_FAIL_LOUD(CGImageGetImageProvider)
+CG_FAIL_LOUD(CGImageProviderCopyIOSurface)
+
 // Private CGS/CPS functions imported by Terminal at launch.
 CG_FAIL_LOUD(CGSSetSecureEventInput)
 CG_FAIL_LOUD(CGSSetWindowBackgroundBlurRadiusWithOpacityHint)
