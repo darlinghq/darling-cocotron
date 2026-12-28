@@ -29,6 +29,7 @@ set_property(SOURCE
 	CGContextDelegate.m
 	CGDataConsumer.m
 	CGDataProvider.m
+	CGDisplayList.m
 	CGDirectDisplay.m
 	CGDirectPalette.m
 	CGDisplayConfiguration.m
@@ -104,6 +105,7 @@ set(CoreGraphics_sources
 	CGContextDelegate.m
 	CGDataConsumer.m
 	CGDataProvider.m
+	CGDisplayList.m
 	CGDirectDisplay.m
 	CGDirectPalette.m
 	CGDisplayConfiguration.m
