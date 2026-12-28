@@ -11,9 +11,10 @@ DH_INCLUDE=${DH_INCLUDE:-$here/../../../../../../src/desktop-integration/darling
 out=$(mktemp -d) || exit 2
 trap 'rm -rf "$out"' EXIT
 CC=${CC:-cc}
-flags="-std=gnu11 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -I$SRC -I$here -I$DH_INCLUDE"
+# SAN=-fsanitize=thread (or address,undefined) builds the tests with a sanitizer. TSan does not see the writes of memcpy.
+flags="-std=gnu11 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -I$SRC -I$here -I$DH_INCLUDE $SAN"
 sources="$SRC/CGSMacOSGeom.c"
-for f in CGSMacOSEvent CGSMacOSPresent CGSMacOSHost; do [ -f "$SRC/$f.c" ] && sources="$sources $SRC/$f.c"; done
+for f in CGSMacOSEvent CGSMacOSPresent CGSMacOSHost CGSMacOSOrder; do [ -f "$SRC/$f.c" ] && sources="$sources $SRC/$f.c"; done
 tests=${*:-$(cd "$here" && ls test_*.c | sed 's/\.c$//')}
 status=0
 for t in $tests; do
@@ -27,7 +28,11 @@ for t in $tests; do
     else
         extra=""
     fi
-    eval "$CC $flags $extra -o \"$out/$t\" \"$here/$t.c\" $sources -lpthread -lm" || { echo "FAIL (build) $t"; status=1; continue; }
-    if (ulimit -t 60 2>/dev/null; "$out/$t"); then echo "ok   $t"; else echo "FAIL $t"; status=1; fi
+    eval "$CC $flags $extra -o \"$out/$t\" \"$here/$t.c\" $sources -lpthread -lm" || { echo "ERROR (build) $t"; status=1; continue; }
+    # FAIL: the test ran and reported a failed check (exit 1). ERROR: a signal, a timeout or a build error, which proves
+    # nothing and is never counted as a failure the tests found.
+    (ulimit -t 60 2>/dev/null; "$out/$t")
+    rc=$?
+    if [ $rc -eq 0 ]; then echo "ok   $t"; elif [ $rc -eq 1 ]; then echo "FAIL $t"; status=1; else echo "ERROR ($rc) $t"; status=1; fi
 done
 exit $status

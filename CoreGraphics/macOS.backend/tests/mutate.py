@@ -4,8 +4,9 @@
 # Licensed under the MIT license, the same as the rest of this project.
 # Mutation check of the host tests. usage: mutate.py [name-prefix]
 # Every row of mutations.tsv (name, file, search, replace; tab separated; rows of one name are applied together) is
-# applied to a copy of the sources, the tests are run against the copy, and the row passes when some test fails. A row
-# whose search text is not found fails.
+# applied to a copy of the sources, the tests are run against the copy, and the row passes when some test reports a failed
+# check (a FAIL line). A signal, a timeout or a build error (an ERROR line) is no result and fails the run, and so does a
+# row whose search text is not found.
 import os, shutil, subprocess, sys, tempfile
 
 here = os.path.dirname(os.path.abspath(__file__))
@@ -37,10 +38,16 @@ for name, edits in groups.items():
             bad += 1
             continue
         r = subprocess.run([os.path.join(here, "run.sh")], env=dict(os.environ, SRC=tmp), capture_output=True, text=True)
+        # Only a test that ran and reported a failed check (a FAIL line) catches a mutation. An ERROR line (a signal, a
+        # timeout, a build error) is no result, and fails the run.
         failed = [l.split()[-1] for l in r.stdout.splitlines() if l.startswith("FAIL")]
-        if r.returncode == 0:
+        errors = [l for l in r.stdout.splitlines() if l.startswith("ERROR")]
+        if errors:
+            print(f"ERROR    {name}: {'; '.join(errors)}")
+            bad += 1
+        elif not failed:
             print(f"SURVIVED {name}")
             bad += 1
         else:
-            print(f"killed   {name}  ({', '.join(failed) or 'run error'})")
+            print(f"killed   {name}  ({', '.join(failed)})")
 sys.exit(1 if bad else 0)
