@@ -38,6 +38,8 @@
 typedef struct {
 	int32_t id;
 	uint32_t flags;
+	// The flags are those of an event of the window system.
+	bool windowSystemFlags;
 	uint64_t keys[4];
 	// The keys among those down that the window system reported as pressed (and that no posted event has
 	// touched since): its word, not the program's, is the last on whether they are still down.
@@ -173,7 +175,10 @@ static void recordInTable(StateTable* t, CGEvent* e)
 
 	// The modifier flags a key, button or flags event reports are those of the state.
 	if (type == kCGEventKeyDown || type == kCGEventKeyUp || type == kCGEventFlagsChanged || _CGEventClassOfType(type) == CGEventClassMouse)
+	{
 		t->flags = e->_flags & 0x00FF0000u;
+		t->windowSystemFlags = t_postingWindowSystemEvent;
+	}
 
 	if (type != kCGEventNull && type < kTypeSlots)
 	{
@@ -282,14 +287,15 @@ bool _CGEventStateButtonDown(int32_t tableId, CGMouseButton button, bool* known)
 	return down;
 }
 
-bool _CGEventStateFlags(int32_t tableId, CGEventFlags* flags)
+// Without those of `notFromWindowSystem` when the flags are of an event of the window system.
+bool _CGEventStateFlags(int32_t tableId, CGEventFlags* flags, CGEventFlags notFromWindowSystem)
 {
 	pthread_mutex_lock(&g_tablesLock);
 
 	StateTable* t = findTableLocked(tableId);
 
 	if (t)
-		*flags = t->flags;
+		*flags = t->windowSystemFlags ? t->flags & ~notFromWindowSystem : t->flags;
 
 	pthread_mutex_unlock(&g_tablesLock);
 	return t != NULL;
@@ -404,7 +410,11 @@ CGEventFlags CGEventSourceFlagsState(CGEventSourceStateID stateID) {
     CGEventFlags flags = 0;
     CGSConnection *connection = hardwareStateConnection(stateID);
 
-    _CGEventStateFlags(stateID, &flags);
+    // The table's modifiers of a window system event can be old, so the connection alone says what is held. A tap's
+    // callback keeps the state of its event.
+    const CGEventFlags modifiers = kCGEventFlagMaskAlphaShift | kCGEventFlagMaskShift | kCGEventFlagMaskControl |
+        kCGEventFlagMaskAlternate | kCGEventFlagMaskCommand | kCGEventFlagMaskSecondaryFn;
+    _CGEventStateFlags(stateID, &flags, connection == nil || _CGEventThreadInTapCallback() ? 0 : modifiers);
     return flags | (CGEventFlags) [connection hardwareModifierFlags];
 }
 
