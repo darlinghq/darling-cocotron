@@ -4,12 +4,13 @@
 # Licensed under the MIT license, the same as the rest of this project.
 # Host tests of the plain C part of the AppKit macOS backend. usage: run.sh [test_name ...]   (default: every test_*.c)
 here=$(cd "$(dirname "$0")" && pwd)
+cg_tests=$here/../../../CoreGraphics/macOS.backend/tests # check.h and mutate.py are shared with the CoreGraphics half
 SRC=${SRC:-$here/..} # the sources under test
 out=$(mktemp -d) || exit 2
 trap 'rm -rf "$out"' EXIT
 CC=${CC:-cc}
 # SAN=address,undefined builds the tests with a sanitizer.
-flags="-std=gnu11 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -I$SRC -I$here ${SAN:+-fsanitize=$SAN}"
+flags="-std=gnu11 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -I$SRC -I$here -I$cg_tests ${SAN:+-fsanitize=$SAN}"
 sources=""
 for f in MacOSGeometry MacOSProps; do [ -f "$SRC/$f.c" ] && sources="$sources $SRC/$f.c"; done
 tests=${*:-$(cd "$here" && ls test_*.c | sed 's/\.c$//')}

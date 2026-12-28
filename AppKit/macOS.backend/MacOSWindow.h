@@ -40,6 +40,7 @@
     // guarded by @synchronized(self), never across a present (which can wait for the host).
     O2Context *_context;
     uint32_t _contextScalePct;
+    CGSize _contextPoints; // the size of the window in points the backing was made for
     mab_damage _damage;
 }
 // nil when the host could not make the window; raises for a property of the NSWindow the host cannot honour.
