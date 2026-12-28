@@ -1477,6 +1477,12 @@ void* _CGSNativeWindowForSurfaceID(CGSConnectionID connId, CGSWindowID winId, CG
 CGError _CGSCreateDisplayOverlayWindow(CGSConnectionID connId, CGRect bounds,
                                        CGSWindowID* winId, void** drawable)
 {
+	return _CGSCreateDisplayOverlayWindowWithStyle(connId, bounds, 0, winId, drawable);
+}
+
+CGError _CGSCreateDisplayOverlayWindowWithStyle(CGSConnectionID connId, CGRect bounds,
+                                                uint32_t styleFlags, CGSWindowID* winId, void** drawable)
+{
 	if (winId == NULL || drawable == NULL)
 		return kCGErrorIllegalArgument;
 
@@ -1497,6 +1503,9 @@ CGError _CGSCreateDisplayOverlayWindow(CGSConnectionID connId, CGRect bounds,
 	CGSWindowID wid = window.windowId;
 	void* native = NULL;
 	err = [window becomeDisplayOverlay: &native];
+	// The style is set before the window is shown: it says whether showing it moves the keyboard focus
+	if (err == kCGSErrorSuccess && styleFlags != 0)
+		err = [window setStyle: styleFlags];
 	if (err == kCGSErrorSuccess)
 		err = [window orderWindow: kCGSOrderAbove relativeTo: nil];
 	if (err != kCGSErrorSuccess)
