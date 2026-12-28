@@ -3027,6 +3027,10 @@ static NSArray *onScreenWindowDescriptions(void) {
     NS_EXTRA(NSWindow, self)->_collectionBehavior = behavior;
     // The collection behavior decides whether the window is an application window (see
     // -_windowPresentation), which a window that is already on screen has to tell the window system.
+    [self _updatePlatformPresentation];
+}
+
+- (void) _updatePlatformPresentation {
     id<NSWindowPlatformWindowQueries> platform = [self _platformWindow];
     if ([platform respondsToSelector: @selector(presentationChanged)])
         [platform presentationChanged];

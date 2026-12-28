@@ -3675,6 +3675,15 @@ static NSTimeInterval lastActivationTime;
                                                    data2: 0];
     [self postEvent: appKitEvent atStart: YES];
 
+    // The focus left a nonactivating panel while the application was still active, so the panel stayed key then (see
+    // -[NSWindow platformWindowDeactivated:checkForAppDeactivation:]). The keyboard is with another application now.
+    NSWindow *key = [self _windowWithKeyStatus];
+    if ([key _isNonactivatingPanel]) {
+        [self _setKeyWindow: nil];
+        [key resignKeyWindow];
+        [key _updatePlatformPresentation];
+    }
+
     [[NSNotificationCenter defaultCenter]
             postNotificationName: NSApplicationDidResignActiveNotification
                           object: self];
