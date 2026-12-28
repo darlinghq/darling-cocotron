@@ -328,6 +328,8 @@ typedef enum {
 // The serial of the left pointer button press that is held down on a surface of this connection, 0 when the button is not
 // down or the pointer is not in that surface.
 - (uint32_t) heldLeftPressSerialForSurface: (struct wl_proxy *) surface;
+// The compositor was asked to move or resize a window: it takes the pointer and keeps the release.
+- (void) pointerGrabGivenToCompositor;
 // The window of a surface of this connection, nil for none.
 - (CGSWindowWayland *) toplevelForSurface: (struct wl_proxy *) surface;
 // Whether the surface is that of a display overlay (a window made with -becomeDisplayOverlay:), and the

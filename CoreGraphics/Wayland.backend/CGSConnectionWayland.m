@@ -1389,7 +1389,8 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
     }
     if (_seat != NULL && name == [(CGSWaylandTablet *) _tabletDecoder seatName]) {
         // The wl_seat proxy is invalid once its global is gone; a later tablet manager must not
-        // be given it. The other seat decoders keep their own state.
+        // be given it. Pointer, touch and keyboard end as when the seat drops them.
+        [self seatCapabilities: 0];
         _seat = NULL;
         [(CGSWaylandInputMethod *) _inputMethodDecoder seatRemoved];
         [(CGSWaylandTablet *) _tabletDecoder seatRemoved];
@@ -2124,6 +2125,10 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
 
 - (uint32_t) heldLeftPressSerialForSurface: (struct wl_proxy *) surface {
     return [(CGSWaylandPointer *) _pointerDecoder heldLeftPressSerialForSurface: surface];
+}
+
+- (void) pointerGrabGivenToCompositor {
+    [(CGSWaylandPointer *) _pointerDecoder grabGivenToCompositor];
 }
 
 - (CGSWindowWayland *) toplevelForSurface: (struct wl_proxy *) surface {

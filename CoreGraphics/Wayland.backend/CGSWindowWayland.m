@@ -2001,8 +2001,10 @@ static const CGFloat kTitleStripHeight = 22;
     if (point.x >= layout->size.width - border) edge |= 8;
     union wl_argument args[3] = {{.o = (struct wl_object *) seat}, {.u = serial}, {.u = edge}};
     if (edge != 0) {
-        if (layout->resizable)
+        if (layout->resizable) {
             WaylandMarshal(_toplevel, WP_TOPLEVEL_RESIZE, NULL, 0, args);
+            [_waylandConnection pointerGrabGivenToCompositor];
+        }
     } else if (!CGRectIsNull(layout->closeButton) && CGRectContainsPoint(layout->closeButton, point)) {
         CGSToplevelEvent event = {.kind = kCGSToplevelEventCloseRequested, .rect = CGRectNull};
         [self postToplevelEvent: &event];
@@ -2014,6 +2016,7 @@ static const CGFloat kTitleStripHeight = 22;
                        none);
     } else {
         WaylandMarshal(_toplevel, WP_TOPLEVEL_MOVE, NULL, 0, args);
+        [_waylandConnection pointerGrabGivenToCompositor];
     }
     [_waylandConnection flush];
     return YES;
@@ -2027,6 +2030,7 @@ static const CGFloat kTitleStripHeight = 22;
         return kCGErrorFailure;
     union wl_argument args[2] = {{.o = (struct wl_object *) seat}, {.u = serial}};
     WaylandMarshal(_toplevel, WP_TOPLEVEL_MOVE, NULL, 0, args);
+    [_waylandConnection pointerGrabGivenToCompositor];
     [_waylandConnection flush];
     return kCGSErrorSuccess;
 }

@@ -682,6 +682,8 @@ extern bool _CGSEventHasSetString(CGEventRef event);
 // map has been released without the process hearing of it (the keyboard focus was elsewhere), and goes up in the
 // hardware and combined key states. Keys that were posted with CGEventPost() are left alone.
 extern void _CGSEventStreamSyncKeys(const uint8_t bitmap[32]);
+// The buttons that such events reported as pressed go up in those states: their release will not be heard of.
+extern void _CGSEventStreamReleaseButtons(void);
 // The oldest event, which the caller releases, or NULL once the stream is empty. A reader that was
 // woken has to call this until it returns NULL: the source is signalled again only after that.
 extern CGEventRef _CGSEventStreamCopyNextEvent(void);

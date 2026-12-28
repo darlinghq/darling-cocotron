@@ -45,6 +45,8 @@ typedef struct {
 	// touched since): its word, not the program's, is the last on whether they are still down.
 	uint64_t windowSystemKeys[4];
 	uint32_t buttons;
+	// The buttons among those down that the window system reported as pressed, as windowSystemKeys for the keys.
+	uint32_t windowSystemButtons;
 	uint64_t lastTime[kTypeSlots + 1];
 	uint32_t counter[kTypeSlots + 1];
 } StateTable;
@@ -161,13 +163,22 @@ static void recordInTable(StateTable* t, CGEvent* e)
 		case kCGEventRightMouseDown:
 		case kCGEventOtherMouseDown:
 			if (button < 32)
+			{
 				t->buttons |= 1u << button;
+				if (t_postingWindowSystemEvent)
+					t->windowSystemButtons |= 1u << button;
+				else
+					t->windowSystemButtons &= ~(1u << button);
+			}
 			break;
 		case kCGEventLeftMouseUp:
 		case kCGEventRightMouseUp:
 		case kCGEventOtherMouseUp:
 			if (button < 32)
+			{
 				t->buttons &= ~(1u << button);
+				t->windowSystemButtons &= ~(1u << button);
+			}
 			break;
 		default:
 			break;
@@ -231,6 +242,22 @@ void _CGEventStateSyncWindowSystemKeys(const uint8_t bitmap[32])
 			tables[n]->keys[i] &= ~lost;
 			tables[n]->windowSystemKeys[i] &= ~lost;
 		}
+	}
+
+	pthread_mutex_unlock(&g_tablesLock);
+}
+
+// A release can go unheard of for a button too: the buttons the window system reported as pressed go up.
+void _CGEventStateReleaseWindowSystemButtons(void)
+{
+	pthread_mutex_lock(&g_tablesLock);
+
+	StateTable* tables[2] = { &g_hid, &g_combined };
+
+	for (int n = 0; n < 2; n++)
+	{
+		tables[n]->buttons &= ~tables[n]->windowSystemButtons;
+		tables[n]->windowSystemButtons = 0;
 	}
 
 	pthread_mutex_unlock(&g_tablesLock);
