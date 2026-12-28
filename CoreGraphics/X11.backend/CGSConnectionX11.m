@@ -30,6 +30,7 @@
 #import "X11DockSupport.h"
 #import "CGSX11Keyboard.h"
 #import "CGSX11Pointer.h"
+#import "X11InputState.h"
 #import "CGSX11Selection.h"
 #import "CGSX11Drag.h"
 #import <CoreGraphics/CGSKeyboardLayout.h>
@@ -291,6 +292,8 @@ static void beforeWaitingCallback(CFRunLoopObserverRef observer, CFRunLoopActivi
 		return nil;
 	}
 	self = [super initWithConnectionID: connId];
+	// Before anything can ask.
+	CGSInputStateInit(&_inputState);
 	pthread_mutex_init(&_watchLock, NULL);
 	_screenReaderLock = [NSObject new];
 
@@ -500,6 +503,7 @@ static void doNothing(void* context)
 	[_dragSupport release];
 
 	[_frontStale release];
+	CGSInputStateDestroy(&_inputState);
 	[super dealloc];
 }
 
@@ -1424,6 +1428,11 @@ static void postWatchNotifications(void* context)
 	return _display;
 }
 
+static uint64_t inputStateClock(void)
+{
+	return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+}
+
 -(CGPoint) mouseLocation
 {
 	// While the cursor is frozen (the mouse is not associated with it) that is where the cursor is.
@@ -1431,9 +1440,8 @@ static void postWatchNotifications(void* context)
 	if ([_pointer relativeMouseRequested: NULL frozenRoot: &frozen])
 		return [self _cgPointFromRoot: frozen];
 
-	int root_x = 0, root_y = 0;
-	unsigned int mask;
-	[_pointer getRootX: &root_x y: &root_y state: &mask];
+	double root_x = 0, root_y = 0;
+	X11InputStatePosition(_display, &_inputState, inputStateClock, &root_x, &root_y);
 
 	CGPoint point = [self _cgPointFromRoot: CGPointMake(root_x, root_y)];
 	return CGPointMake(point.x, point.y);
@@ -1464,19 +1472,11 @@ static void postWatchNotifications(void* context)
 // between are given from that snapshot, which is as old as a hardware state query on the system can be anyway.
 static const uint64_t kInputStateMaxAgeNanoseconds = 1000000;
 
-static uint64_t inputStateClock(void)
-{
-	return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-}
-
 static pthread_mutex_t g_inputStateLock = PTHREAD_MUTEX_INITIALIZER;
 static char g_keymap[32];
 // The keys of g_keymap by Carbon key code (the map of addKeysDownToBitmap:), made when the keymap is.
 static uint8_t g_carbonKeymap[32];
 static uint64_t g_keymapTime;
-static unsigned int g_pointerMask;
-static uint64_t g_pointerTime;
-static BOOL g_pointerValid;
 
 -(BOOL) isKeyDown:(CGKeyCode)keyCode
 {
@@ -1514,8 +1514,9 @@ static BOOL g_pointerValid;
 -(void) _forgetInputState
 {
 	pthread_mutex_lock(&g_inputStateLock);
-	g_keymapTime = g_pointerTime = 0;
+	g_keymapTime = 0;
 	pthread_mutex_unlock(&g_inputStateLock);
+	CGSInputStateForget(&_inputState, CGSInputPointer);
 }
 
 -(void) addKeysDownToBitmap:(uint8_t*)bitmap
@@ -1529,40 +1530,11 @@ static BOOL g_pointerValid;
 
 -(BOOL) isMouseButtonDown:(CGMouseButton)button
 {
-	unsigned int buttonMask;
-	switch (button)
-	{
-		case kCGMouseButtonLeft:
-			buttonMask = Button1Mask;
-			break;
-		case kCGMouseButtonCenter:
-			buttonMask = Button2Mask;
-			break;
-		case kCGMouseButtonRight:
-			buttonMask = Button3Mask;
-			break;
-		default:
-			// X11 reports the state of the first five buttons only, and
-			// buttons 4 and 5 are the scroll wheel.
-			return NO;
-	}
-
-	// Asked of the server, not taken from the event stream: the buttons can change while another client has the
-	// pointer, which the event stream does not report. The answer is a snapshot as old as the one of the keys.
-	pthread_mutex_lock(&g_inputStateLock);
-	const uint64_t now = inputStateClock();
-	if (g_pointerTime == 0 || now - g_pointerTime >= kInputStateMaxAgeNanoseconds)
-	{
-		Window child, root = DefaultRootWindow(_display);
-		int root_x, root_y, win_x, win_y;
-		unsigned int mask = 0;
-		g_pointerValid = XQueryPointer(_display, root, &root, &child, &root_x, &root_y, &win_x, &win_y, &mask);
-		g_pointerMask = g_pointerValid ? mask : 0;
-		g_pointerTime = inputStateClock();
-	}
-	BOOL down = g_pointerValid && (g_pointerMask & buttonMask) != 0;
-	pthread_mutex_unlock(&g_inputStateLock);
-	return down;
+	// X11 reports the state of the first five buttons only, and buttons 4 and 5 are the scroll wheel.
+	if (button != kCGMouseButtonLeft && button != kCGMouseButtonRight && button != kCGMouseButtonCenter)
+		return NO;
+	uint32_t down = X11InputStateButtonsDown(_display, &_inputState, inputStateClock);
+	return (down & (1u << button)) != 0;
 }
 
 static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
@@ -2480,20 +2452,7 @@ static void findTopClient(void* context)
 // What a state query takes from the queue: the events that change the state of the keys, the buttons and the pointer.
 static Bool isInputEvent(Display* display, XEvent* event, XPointer argument)
 {
-	int xkbEventBase = *(int*) argument;
-	switch (event->type)
-	{
-		case KeyPress:
-		case KeyRelease:
-		case ButtonPress:
-		case ButtonRelease:
-		case MotionNotify:
-		case MappingNotify:
-		case GenericEvent:
-			return True;
-		default:
-			return event->type == xkbEventBase;
-	}
+	return X11InputStateDrains(event, (X11InputDrain*) argument);
 }
 
 // Hands one event to whoever it is for: the ones that are this connection's own (hot keys, keymap, display layout) are
@@ -2625,8 +2584,10 @@ static Bool isInputEvent(Display* display, XEvent* event, XPointer argument)
 	id observer = [CGSConnection nativeObserver];
 	XEvent event;
 	_processingEvents = YES;
-	while (XCheckIfEvent(_display, &event, ELFCALLS_STRIP(isInputEvent), (XPointer) &_xkbEventBase))
+	X11InputDrain drain = { .xkbEventBase = _xkbEventBase };
+	while (XCheckIfEvent(_display, &event, ELFCALLS_STRIP(isInputEvent), (XPointer) &drain))
 		[self _dispatchEvent: &event observer: observer];
+	X11InputStateDrained(&_inputState, &drain);
 	_processingEvents = NO;
 	// The server sends key releases to the window with the keyboard focus only: a key let go while another
 	// program had the focus is still down for the events the process has seen. The keyboard map is the truth.
