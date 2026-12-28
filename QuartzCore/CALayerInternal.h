@@ -179,4 +179,6 @@ __attribute__((visibility("hidden"))) BOOL CALayerSetRectComponent(CGRect *rect,
                             atTime: (CFTimeInterval) time;
 @end
 
-NSMutableDictionary *_CALayerValues(CALayer *self, BOOL create);
+NSDictionary *_CALayerValues(CALayer *self);
+// nil removes it.
+__attribute__((visibility("hidden"))) void _CALayerSetValue(CALayer *self, NSString *key, id value);

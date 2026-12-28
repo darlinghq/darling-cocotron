@@ -1643,7 +1643,7 @@ static void applyDynamicAnimations(CALayer *model, CALayer *presentation, CFTime
         }
         // Past the setter, which would ask the copy for an action
         if (animated != nil)
-            [_CALayerValues(presentation, YES) setObject: animated forKey: key];
+            _CALayerSetValue(presentation, key, animated);
     }
 }
 

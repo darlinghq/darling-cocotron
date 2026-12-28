@@ -936,19 +936,32 @@ static void unuseSurfaceContents(id contents) {
 static char CALayerUndefinedValuesKey;
 
 // The values of the keys a layer has no property for and of the dynamic properties of its class
-NSMutableDictionary *_CALayerValues(CALayer *self, BOOL create) {
-    NSMutableDictionary *values = objc_getAssociatedObject(self, &CALayerUndefinedValuesKey);
+NSDictionary *_CALayerValues(CALayer *self) {
+    return objc_getAssociatedObject(self, &CALayerUndefinedValuesKey);
+}
 
-    if (values == nil && create) {
-        @synchronized(self) {
-            values = objc_getAssociatedObject(self, &CALayerUndefinedValuesKey);
-            if (values == nil) {
-                values = [NSMutableDictionary dictionary];
-                objc_setAssociatedObject(self, &CALayerUndefinedValuesKey, values, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            }
-        }
+// A frame on another thread may be reading the dictionary, so it is replaced and not changed.
+static void replaceValues(CALayer *self, NSDictionary *added, NSString *removedKey) {
+    NSDictionary *old;
+
+    @synchronized(self) {
+        old = [_CALayerValues(self) retain];
+        NSMutableDictionary *values = old != nil ? [old mutableCopy] : [NSMutableDictionary new];
+        if (added != nil)
+            [values addEntriesFromDictionary: added];
+        if (removedKey != nil)
+            [values removeObjectForKey: removedKey];
+        objc_setAssociatedObject(self, &CALayerUndefinedValuesKey, values, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [values release];
     }
-    return values;
+    CARetireObject(old);
+}
+
+void _CALayerSetValue(CALayer *self, NSString *key, id value) {
+    if (value != nil)
+        replaceValues(self, [NSDictionary dictionaryWithObject: value forKey: key], nil);
+    else if (_CALayerValues(self) != nil)
+        replaceValues(self, nil, key);
 }
 
 // Shared by -init and -initWithLayer:. The latter must not call -init, or a
@@ -1123,9 +1136,9 @@ static char CALayerModelLayerKey;
 
     // It has these values before -initWithLayer: of a subclass runs, unlike other copies.
     CALayer *copy = [[self class] alloc];
-    NSDictionary *values = _CALayerValues(self, NO);
+    NSDictionary *values = _CALayerValues(self);
     if (values != nil)
-        [_CALayerValues(copy, YES) setDictionary: values];
+        replaceValues(copy, values, nil);
     copy = [[copy initWithLayer: self] autorelease];
     if (copy == nil)
         return nil;
@@ -2760,14 +2773,11 @@ static void removeAnimationLocked(CALayer *self, NSString *key) {
 // not consulted for such keys, and neither -initWithLayer: nor archiving carries them over.
 // Test: tests/quartzcore-kvc-arbitrary-keys.m.
 - (void) setValue: (id) value forUndefinedKey: (NSString *) key {
-    if (value != nil)
-        [_CALayerValues(self, YES) setObject: value forKey: key];
-    else
-        [_CALayerValues(self, NO) removeObjectForKey: key];
+    _CALayerSetValue(self, key, value);
 }
 
 - (id) valueForUndefinedKey: (NSString *) key {
-    return [_CALayerValues(self, NO) objectForKey: key];
+    return [_CALayerValues(self) objectForKey: key];
 }
 
 - (void) setValue: (id) value forKey: (NSString *) key {
