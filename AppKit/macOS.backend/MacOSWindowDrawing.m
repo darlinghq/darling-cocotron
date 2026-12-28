@@ -46,13 +46,13 @@
 @implementation MacOSWindow (Drawing)
 
 - (O2Context *) cgContext {
-    if (_invalidated)
-        return nil;
     @synchronized(self) {
+        if (_invalidated)
+            return nil;
         // What is drawn through the context is not known: the next flush gives the host all of it.
         if (_context != nil) {
             mab_damage_mark_full(&_damage);
-            return _context;
+            return [[_context retain] autorelease];
         }
         uint32_t scalePct = mab_scale_pct([_cgsWindow toplevelBackingScaleFactor]);
         uint32_t width, height;
@@ -76,23 +76,28 @@
         O2ColorSpaceRelease(colorSpace);
         _context = [[MacOSDrawingContext alloc] initWithSurface: surface points: _frame.size];
         [surface release];
-        if (_context != nil) {
-            _contextScalePct = scalePct;
-            _contextPoints = _frame.size;
-            mab_damage_reset(&_damage);
-        }
-        return _context;
+        if (_context == nil)
+            return nil;
+        _contextScalePct = scalePct;
+        _contextPoints = _frame.size;
+        _generation++;
+        mab_damage_reset(&_damage);
+        return [[_context retain] autorelease];
     }
 }
 
 // The backing is replaced (a new size or scale): the host is to forget the old one, and the NSWindow its contexts.
 - (void) dropBacking {
+    CGSWindow *cgsWindow;
     @synchronized(self) {
         [_context release];
         _context = nil;
+        _generation++;
         mab_damage_reset(&_damage);
+        cgsWindow = [_cgsWindow retain];
     }
-    [_cgsWindow discardPresentedBacking];
+    [cgsWindow discardPresentedBacking];
+    [cgsWindow release];
     [_delegate platformWindowDidInvalidateCGContext: self];
 }
 
@@ -107,16 +112,20 @@
     }
 }
 
-// The only call that gives the host pixels. It can come from any thread, and the present can wait for the host, so the
-// state is read and cleared under the lock and the call is made outside it.
+// The only call that gives the host pixels. It can come from any thread, and the present can wait for the host (2 s), so
+// no lock is held across it: the state is read and cleared under the lock, the call is made outside it, and what became
+// of the backing meanwhile is looked at afterwards (a new backing has a new generation).
 - (void) flushBuffer {
+    CGSWindow *cgsWindow;
     O2Context *context;
     uint32_t scalePct;
+    uint64_t generation;
     CGRect damage;
+    CGSize points;
     const void *pixels;
     size_t width, height, stride;
     @synchronized(self) {
-        if (_context == nil || _invalidated)
+        if (_context == nil || _invalidated || _cgsWindow == nil)
             return;
         O2ContextFlush(_context);
         if (!mab_damage_pending(&_damage))
@@ -131,26 +140,36 @@
         mab_rect part = mab_damage_take(&_damage, (uint32_t) width, (uint32_t) height);
         damage = CGRectMake(part.x, part.y, part.w, part.h);
         scalePct = _contextScalePct;
+        points = _contextPoints;
+        generation = _generation;
+        cgsWindow = [_cgsWindow retain];
         context = [_context retain];
     }
-    [_cgsWindow setPresentedBackingScale: mab_scale120(scalePct)
-                            integerScale: (int32_t) ceil(scalePct / 100.0)
-                             logicalSize: _frame.size];
-    BOOL presented = [_cgsWindow presentBackingBytes: pixels
-                                               width: width
-                                              height: height
-                                         bytesPerRow: stride
-                                              damage: damage
-                                              opaque: YES
-                                               owner: context];
-    if (!presented) {
-        // Nothing is lost: the next flush gives the host all of it again.
-        @synchronized(self) {
-            if (_context == context)
-                mab_damage_mark_full(&_damage);
-        }
+    [cgsWindow setPresentedBackingScale: mab_scale120(scalePct)
+                           integerScale: (int32_t) ceil(scalePct / 100.0)
+                            logicalSize: points];
+    BOOL presented = [cgsWindow presentBackingBytes: pixels
+                                              width: width
+                                             height: height
+                                        bytesPerRow: stride
+                                             damage: damage
+                                             opaque: YES
+                                              owner: context];
+    BOOL again = NO;
+    @synchronized(self) {
+        // A failed present, or one of a backing that was replaced meanwhile, leaves the whole current backing to be presented.
+        mab_present_verdict verdict = mab_present_result(generation, _generation, presented);
+        if (verdict != MAB_PRESENT_DONE)
+            mab_damage_mark_full(&_damage);
+        again = verdict == MAB_PRESENT_REDO && _context != nil;
     }
     [context release];
+    [cgsWindow release];
+    if (again)
+        [self performSelectorOnMainThread: @selector(flushBuffer)
+                               withObject: nil
+                            waitUntilDone: NO
+                                    modes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
 }
 
 @end

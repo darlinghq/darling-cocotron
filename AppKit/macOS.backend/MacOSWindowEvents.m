@@ -75,15 +75,20 @@ static NSArray *DeferredModes(void) {
     _scaleUpdatePending = NO;
     if (_invalidated || _delegate == nil)
         return;
-    CGFloat scale = [_cgsWindow toplevelBackingScaleFactor];
-    if (scale == _announcedScale)
+    uint32_t livePct = mab_scale_pct([_cgsWindow toplevelBackingScaleFactor]);
+    uint32_t contextPct;
+    @synchronized(self) {
+        contextPct = _context != nil ? _contextScalePct : 0;
+    }
+    mab_scale_action action = mab_scale_update(_announcedPct, livePct, contextPct);
+    if (action == MAB_SCALE_KEEP)
         return;
-    CGFloat oldScale = _announcedScale;
-    _announcedScale = scale;
+    uint32_t oldPct = _announcedPct;
+    _announcedPct = livePct;
     [self dropBacking];
     // The window and its views learn of the new scale before they redraw.
-    if ([_delegate respondsToSelector: @selector(platformWindow:didChangeBackingScaleFrom:)])
-        [_delegate platformWindow: self didChangeBackingScaleFrom: oldScale];
+    if (action == MAB_SCALE_ANNOUNCE && [_delegate respondsToSelector: @selector(platformWindow:didChangeBackingScaleFrom:)])
+        [_delegate platformWindow: self didChangeBackingScaleFrom: oldPct / 100.0];
     // A new backing is drawn whole, whether or not a view has invalidated anything (the first present at a new scale is a
     // full frame).
     [_delegate display];
@@ -92,7 +97,9 @@ static NSArray *DeferredModes(void) {
 // The host's window cannot be as large as the frame asked for: the frame that holds is told to AppKit one pass later,
 // not inside the call that asked.
 - (void) hostChangedFrame: (CGRect) frame {
-    _frame = frame;
+    @synchronized(self) {
+        _frame = frame;
+    }
     [self dropBacking];
     if (_frameReportPending)
         return;

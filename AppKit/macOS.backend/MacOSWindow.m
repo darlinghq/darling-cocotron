@@ -50,6 +50,7 @@ static void MacOSWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *
     // are read now.
     mab_props props = {[delegate level], _styleMask, [delegate isOpaque], [delegate alphaValue], [delegate hasShadow],
                        [delegate ignoresMouseEvents]};
+    [self noteFullScreenStyle: _styleMask];
     mab_prop_problem problem = mab_props_problem(&props);
     if (problem != MAB_PROP_OK) {
         [self release];
@@ -86,8 +87,11 @@ static void MacOSWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *
         return nil;
     }
     [_cgsWindow setToplevelEventProc: MacOSWindowToplevelEvent info: self];
-    _announcedScale = [_cgsWindow toplevelBackingScaleFactor];
+    _announcedPct = mab_scale_pct([_cgsWindow toplevelBackingScaleFactor]);
     [_display windowCreated: self];
+    // The host's mouse events name the window by its number, which AppKit looks up in a registry that knows only the windows
+    // whose number was asked for: without this the first click on a borderless window is dropped.
+    [self windowNumber];
     return self;
 }
 
@@ -103,20 +107,25 @@ static void MacOSWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *
 }
 
 - (void) invalidate {
-    // NSWindow's -dealloc calls this, and so can the host's loss.
+    // NSWindow's -dealloc calls this, and nothing else does: a host that is lost asks for the window to be closed (the
+    // CoreGraphics window posts a close request), and AppKit closes and releases it the way it does any other, so the window
+    // has one state after a loss, the one of a window the host no longer answers for (its calls do nothing), until then.
     if (_invalidated)
         return;
-    _invalidated = YES;
-    _delegate = nil;
+    CGSWindow *cgsWindow;
     @synchronized(self) {
+        _invalidated = YES;
+        _delegate = nil;
         [_context release];
         _context = nil;
+        _generation++;
         mab_damage_reset(&_damage);
+        cgsWindow = _cgsWindow;
+        _cgsWindow = nil;
     }
-    [_cgsWindow discardPresentedBacking];
-    [_cgsWindow invalidate];
-    [_cgsWindow release];
-    _cgsWindow = nil;
+    [cgsWindow discardPresentedBacking];
+    [cgsWindow invalidate];
+    [cgsWindow release];
     [_display windowDestroyed: self];
 }
 
@@ -142,7 +151,16 @@ static void MacOSWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *
 #pragma mark - Properties
 
 - (CGFloat) backingScaleFactor {
-    return _cgsWindow != nil ? [_cgsWindow toplevelBackingScaleFactor] : _announcedScale;
+    return _cgsWindow != nil ? [_cgsWindow toplevelBackingScaleFactor] : _announcedPct / 100.0;
+}
+
+// The host's windows are not shown full screen on request: the bit is accepted (it is no frame) and has no effect.
+- (void) noteFullScreenStyle: (NSUInteger) mask {
+    static BOOL logged;
+    if ((mask & NSWindowStyleMaskFullScreen) && !logged) {
+        logged = YES;
+        NSLog(@"macOS.backend: the full screen style is ignored");
+    }
 }
 
 - (NSUInteger) styleMask {
@@ -150,6 +168,7 @@ static void MacOSWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *
 }
 
 - (void) setStyleMask: (NSUInteger) mask {
+    [self noteFullScreenStyle: mask];
     if (!mab_style_ok(mask))
         [NSException raise: NSInvalidArgumentException format: @"macOS.backend: only borderless windows at G3"];
     _styleMask = mask;
@@ -201,13 +220,18 @@ static void MacOSWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *
     frame.size.height = MAX(frame.size.height, 1.0);
     if (_invalidated)
         return;
-    BOOL sized = !CGSizeEqualToSize(frame.size, _frame.size);
-    _frame = frame;
+    BOOL sized;
+    @synchronized(self) {
+        sized = !CGSizeEqualToSize(frame.size, _frame.size);
+        _frame = frame;
+    }
     if (sized)
         [self dropBacking];
     // A frame the host cannot make (larger than the window was made for, while it is shown) comes back as an event, with
-    // the frame that holds.
-    [_cgsWindow setToplevelFrame: _frame];
+    // the frame that holds. A call that fails leaves the host with the frame it had, and AppKit with this one.
+    CGError error = [_cgsWindow setToplevelFrame: frame];
+    if (error != kCGSErrorSuccess)
+        NSLog(@"macOS.backend: the host did not take the frame of window %ld (error %d)", (long) [self windowNumber], (int) error);
 }
 
 - (NSPoint) mouseLocationOutsideOfEventStream {
@@ -254,7 +278,6 @@ static void MacOSWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *
 
 // Interface v1 has no request for the keyboard focus, so the host decides which window has it.
 - (void) makeKey {
-    _isKey = YES;
 }
 
 - (void) makeMain {
