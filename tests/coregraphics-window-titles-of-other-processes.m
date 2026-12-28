@@ -78,8 +78,9 @@ int main(int argc, char **argv) {
         close(in[0]);
         close(out[1]);
 
-        BOOL allowed = CGPreflightScreenCaptureAccess();
-        printf("may record the screen: %d\n", allowed);
+        // Darling keeps no screen recording permission: it gives the titles also where it cannot capture.
+        BOOL allowed = access("/Volumes/SystemRoot/proc", F_OK) == 0 || CGPreflightScreenCaptureAccess();
+        printf("titles expected: %d\n", allowed);
         for (NSString *title in titles()) {
             char ready;
             BOOL found = NO;

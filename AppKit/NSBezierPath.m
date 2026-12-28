@@ -665,14 +665,14 @@ static CGPathRef createCGPath(NSBezierPath *self) {
     return _cachesPath;
 }
 
-- (int) elementCount {
+- (NSInteger) elementCount {
     return _numberOfElements;
 }
 
-- (NSBezierPathElement) elementAtIndex: (int) index {
+- (NSBezierPathElement) elementAtIndex: (NSInteger) index {
     if (index >= _numberOfElements)
-        [NSException raise: NSInvalidArgumentException
-                    format: @"index (%d) >= numberOfElements (%lu)", index,
+        [NSException raise: NSRangeException
+                    format: @"index (%ld) >= numberOfElements (%lu)", (long) index,
                             (unsigned long) _numberOfElements];
 
     return _elements[index];
@@ -698,14 +698,14 @@ static int numberOfPointsForOperator(int op) {
     return 0;
 }
 
-- (NSBezierPathElement) elementAtIndex: (int) index
+- (NSBezierPathElement) elementAtIndex: (NSInteger) index
                       associatedPoints: (NSPoint *) associated
 {
     int i, pi = 0, pcount;
 
     if (index >= _numberOfElements)
-        [NSException raise: NSInvalidArgumentException
-                    format: @"index (%d) >= numberOfElements (%lu)", index,
+        [NSException raise: NSRangeException
+                    format: @"index (%ld) >= numberOfElements (%lu)", (long) index,
                             (unsigned long) _numberOfElements];
 
     for (i = 0; i < index; i++)
@@ -762,7 +762,7 @@ static int numberOfPointsForOperator(int op) {
 }
 
 - (void) setLineDash: (const CGFloat *) dashes
-               count: (int) count
+               count: (NSInteger) count
                phase: (CGFloat) phase
 {
     if (_dashes != NULL)
@@ -1156,7 +1156,7 @@ static void appendClose(NSBezierPath *self) {
 }
 
 - (void) appendBezierPathWithPoints: (NSPoint *) points
-                              count: (unsigned) count
+                              count: (NSInteger) count
 {
     if (count == 0)
         return;
@@ -1380,7 +1380,7 @@ static inline CGFloat degreesToRadians(CGFloat degrees) {
 }
 
 - (void) appendBezierPathWithGlyphs: (NSGlyph *) glyphs
-                              count: (unsigned) count
+                              count: (NSInteger) count
                              inFont: (NSFont *) font
 {
     int i;
@@ -1450,12 +1450,12 @@ static inline CGFloat degreesToRadians(CGFloat degrees) {
     _numberOfPoints = 0;
 }
 
-- (void) setAssociatedPoints: (NSPoint *) points atIndex: (int) index {
+- (void) setAssociatedPoints: (NSPoint *) points atIndex: (NSInteger) index {
     int i, pi = 0, pcount;
 
     if (index >= _numberOfElements)
-        [NSException raise: NSInvalidArgumentException
-                    format: @"index (%d) >= numberOfElements (%lu)", index,
+        [NSException raise: NSRangeException
+                    format: @"index (%ld) >= numberOfElements (%lu)", (long) index,
                             (unsigned long) _numberOfElements];
 
     for (i = 0; i < index; i++)

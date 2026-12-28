@@ -1115,7 +1115,8 @@ static NSImage *iconOfApplicationBundle(NSBundle *bundle) {
         if (check == exclude)
             continue;
 
-        if ([check _isActive])
+        // A nonactivating panel with the focus keeps an active application active, and does not activate one.
+        if ([check _isActive] && (NS_EXTRA(NSApplication, self)->_isActive || ![check _isNonactivatingPanel]))
             return YES;
     }
 
@@ -1878,13 +1879,22 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
     return opened;
 }
 
-// Whether the application declares documents it can open (CFBundleDocumentTypes), which is
-// what makes the document controller the one to open documents for it.
-- (BOOL) _declaresDocumentTypes {
+// Whether the application names a document class (NSDocumentClass in a CFBundleDocumentTypes
+// entry), which is what makes the document controller the one to open documents for it.
+- (BOOL) _declaresDocumentClass {
     id types = [[[NSBundle mainBundle] infoDictionary]
             objectForKey: @"CFBundleDocumentTypes"];
 
-    return [types count] > 0;
+    if (![types isKindOfClass: [NSArray class]])
+        return NO;
+    for (id type in types) {
+        if (![type isKindOfClass: [NSDictionary class]])
+            continue;
+        id documentClass = [type objectForKey: @"NSDocumentClass"];
+        if ([documentClass isKindOfClass: [NSString class]] && [documentClass length] > 0)
+            return YES;
+    }
+    return NO;
 }
 
 // Hands launch documents to the delegate (or the document controller) one call
@@ -1892,15 +1902,16 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
 // arguments: -application:openFiles: with a one-element array when the
 // delegate implements it, otherwise -application:openFile:.
 //
-// An application that declares no document types (an executable without a
-// bundle, or a bundle without CFBundleDocumentTypes) has no document
-// controller to fall back to: the document controller is never offered a
-// document of such an application, whatever its delegate implements and
-// answers. Words that are not files are common arguments of such programs,
-// and the controller would fail on each and present an error.
+// An application that names no document class (an executable without a
+// bundle, or a bundle whose CFBundleDocumentTypes is absent or has no
+// NSDocumentClass) has no document controller to fall back to: the document
+// controller is never offered a document of such an application, whatever its
+// delegate implements and answers. Words that are not files are common
+// arguments of such programs, and the controller would fail on each and
+// present an error.
 - (BOOL) _openArgumentDocuments: (NSArray *) documents {
     BOOL opened = NO;
-    BOOL documentTypes = [self _declaresDocumentTypes];
+    BOOL documentClass = [self _declaresDocumentClass];
 
     for (NSString *document in documents) {
         NSArray *one = [NSArray arrayWithObject: document];
@@ -1913,17 +1924,18 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
 
             // QUIRK: a document named in the process arguments that the delegate's -application:openFile: does
             // not take (answers NO) is then tried by the document controller, which presents an error when it
-            // cannot open it, but only in an application that declares document types (CFBundleDocumentTypes):
-            // one that declares none never reaches the controller. Not documented. Evidence: black-box
-            // observation on macOS 26.7.3 and 10.14.4 (tier 2), a document-based application started from its
-            // executable with words that are no documents, and an application without document types with a
-            // delegate that answers NO.
+            // cannot open it, but only in an application that names a document class (NSDocumentClass). Not
+            // documented. Evidence: black-box observation on macOS 26.7.3 and 10.14.4 (tier 2), a document-based
+            // application started from its executable with words that are no documents, and an application
+            // without document types with a delegate that answers NO; on macOS 26.7.3, an application with
+            // types but no class, with a file and a word, and the delegate absent, without open methods or
+            // refusing.
             // Test: appkit-argument-documents (-delegate openFile),
             // appkit-argument-documents-non-document-apps
-            if (!taken && documentTypes)
+            if (!taken && documentClass)
                 taken = [[NSDocumentController sharedDocumentController] application: self openFile: document];
             opened |= taken;
-        } else if (documentTypes) {
+        } else if (documentClass) {
             opened |= [self _openFileNames: one];
         }
     }
@@ -2036,7 +2048,7 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
 - (void) _openUntitledFileIfNeeded {
     BOOL needsUntitled = YES;
     NSDocumentController *controller = nil;
-    if ([self _declaresDocumentTypes])
+    if ([self _declaresDocumentClass])
         controller = [NSDocumentController sharedDocumentController];
 
     if (needsUntitled && _delegate &&
@@ -3502,7 +3514,14 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
     [_windows addObject: window];
 }
 
+// Whether the focus of the window says nothing about the application, which is not active and stays so.
+- (BOOL) _focusLeavesInactive: (NSWindow *) window {
+    return !NS_EXTRA(NSApplication, self)->_isActive && [window _isNonactivatingPanel];
+}
+
 - (void) _windowWillBecomeActive: (NSWindow *) window {
+    if ([self _focusLeavesInactive: window])
+        return;
     [NS_EXTRA(NSApplication, self)->_attentionTimer invalidate];
     NS_EXTRA(NSApplication, self)->_attentionTimer = nil;
 
@@ -3529,6 +3548,8 @@ static NSTimeInterval lastActivationTime;
 }
 
 - (void) _windowDidBecomeActive: (NSWindow *) window {
+    if ([self _focusLeavesInactive: window])
+        return;
     resignPending = NO;
     lastActivationTime = NSEventCurrentTime();
     // A window of this process has the input focus, which makes the process the front process:
@@ -3553,6 +3574,8 @@ static NSTimeInterval lastActivationTime;
 }
 
 - (void) _windowWillBecomeDeactive: (NSWindow *) window {
+    if ([self _focusLeavesInactive: window])
+        return;
     if (![self isActiveExcludingWindow: window] && !resignPending) {
         resignPending = YES;
 #if __BLOCKS__
@@ -3616,7 +3639,10 @@ static NSTimeInterval lastActivationTime;
     // A window of the application that was made key and shown a moment ago is about to receive the focus, which
     // the window system reports after its own pass (as when a window is closed while its successor is ordered
     // in). The focus that left the previous window did not go to another application.
+    // Nor does a nonactivating panel of another application that has the focus make that one active.
     if (!forced) {
+        if (_CGSNativeConnectionNonactivatingWindowHasFocus())
+            return;
         for (NSWindow *window in _windows)
             if ([window _awaitsPlatformActivation])
                 return;

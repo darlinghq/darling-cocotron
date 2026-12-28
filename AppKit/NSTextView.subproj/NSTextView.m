@@ -4045,7 +4045,9 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
             selector != @selector(insertTab:) &&
             selector != @selector(insertNewline:) &&
             selector != @selector(cancel:) &&
-            selector != @selector(cancelOperation:))
+            selector != @selector(cancelOperation:) &&
+            // A key that types nothing must not accept the completion.
+            selector != @selector(noop:))
             [self insertCompletion:
                             [NS_EXTRA(NSTextView, self)->_userCompletions
                                     objectAtIndex: NS_EXTRA(NSTextView, self)->_userCompletionSelectedItem]
