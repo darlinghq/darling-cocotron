@@ -104,7 +104,9 @@ int main(void) {
     CHECK(cgs_hwin_set(w, DH_WSET_SHOW, NULL, NULL, 0) == DH_E_DISCONNECTED);
     dh_window_desc d = {0};
     CHECK(cgs_hwin_create(host, &d, &status) == NULL && status == DH_E_DISCONNECTED);
+    uint32_t lost_handle = w->handle;
     cgs_hwin_destroy(w);
+    CHECK(fake_destroy_calls(lost_handle) == 0); // the provider is gone: no call
     cgs_hwin_free(w);
     cgs_host_disconnect(host);
 

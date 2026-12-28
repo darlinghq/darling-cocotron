@@ -74,6 +74,7 @@ typedef struct owner {
     atomic_int refs;
     atomic_int retains, releases;
     _Atomic uint64_t released_at; // fake_tick() of the last release
+    cgs_hwin *destroy_on_release; // destroyed from inside the release, which is where a destroy can come in unlocked
 } owner;
 
 static atomic_int null_owner; // a retain or release of NULL: a race the host lost
@@ -96,6 +97,8 @@ static void release_owner(void *o) {
     ((owner *) o)->released_at = fake_tick();
     atomic_fetch_add(&((owner *) o)->releases, 1);
     atomic_fetch_sub(&((owner *) o)->refs, 1);
+    if (((owner *) o)->destroy_on_release != NULL)
+        cgs_hwin_destroy(((owner *) o)->destroy_on_release);
 }
 
 static char pixels[4 * 64 * 64];
@@ -335,21 +338,39 @@ int main(void) {
     CHECK(out.gone_silently && !out.called);
     cgs_hwin_free(a);
 
-    // Lock scope 3: the same, but the present that was waiting timed out. A destroyed window arms no retry.
+    // Lock scope 3: the window is destroyed after its present returned and before the present looked at it, which
+    // happens inside the release of the old backing. The present timed out; a destroyed window arms no retry.
     cgs_hwin *c = make_window(host);
-    owner o5 = {0};
+    owner o5 = {0}, o6 = {0};
+    r = request(&o5, 0);
+    cgs_hwin_present(c, &r, &out);
+    CHECK(out.ok);
+    o5.destroy_on_release = c;
     fake_set_present_status(c->handle, DH_E_TIMEOUT);
-    fake_block_present(c->handle);
-    atomic_store(&job.done, 0);
-    job.win = c;
-    job.o = &o5;
-    pthread_create(&t, NULL, present_thread, &job);
-    CHECK(fake_wait_entered(c->handle));
+    r = request(&o6, 0);
+    r.damage = (cgs_rect){0, 0, 4, 4};
+    cgs_hwin_present(c, &r, &out);
+    CHECK(!out.gone_silently && !out.ok && out.cls == CGS_STATUS_TIMEOUT && out.retry_ms == CGS_RETRY_NONE);
+    CHECK(o5.refs == 0 && o6.refs == 0);
+    cgs_hwin_free(c);
+
+    // A retry that is armed is not needed any more after any answer but a timeout: not after a failure either.
+    c = make_window(host);
+    owner o7 = {0};
+    r = request(&o7, 0);
+    fake_set_present_status(c->handle, DH_E_TIMEOUT);
+    cgs_hwin_present(c, &r, &out);
+    CHECK(out.retry_ms == 50 && !out.cancel_timer);
+    fake_set_present_status(c->handle, DH_E_FAULT);
+    cgs_hwin_present(c, &r, &out);
+    CHECK(out.cls == CGS_STATUS_BUG && out.cancel_timer == 1);
+    fake_set_present_status(c->handle, DH_E_TIMEOUT);
+    cgs_hwin_present(c, &r, &out);
+    CHECK(out.retry_ms == 50); // a new series: the failure cleared the old one
+    fake_set_present_status(c->handle, DH_E_HANDLE);
+    cgs_hwin_present(c, &r, &out);
+    CHECK(out.cls == CGS_STATUS_HANDLE && out.cancel_timer == 1);
     cgs_hwin_destroy(c);
-    fake_unblock(c->handle);
-    pthread_join(t, NULL);
-    CHECK(!job.out.gone_silently && !job.out.ok && job.out.cls == CGS_STATUS_TIMEOUT && job.out.retry_ms == CGS_RETRY_NONE);
-    CHECK(o5.refs == 0);
     cgs_hwin_free(c);
 
     // The race, 20000 times, with the destroy at every moment of a few presents.

@@ -186,6 +186,7 @@ static int connectionEvent(const dh_event *event, void *context);
         CFRelease(_eventSource);
     // The windows go with the base class, and their destroy calls need the connection.
     cgs_host *host = _host;
+    _dying = YES; // a loss that a window's destroy finds now is not acted on: the table of windows is being released
     [super dealloc];
     if (host != NULL)
         cgs_host_disconnect(host);
@@ -471,7 +472,7 @@ static int connectionEvent(const dh_event *event, void *context) {
 
 // A loss that any call found (a window's destroy, the second screen) is acted on here, once.
 - (void) handleLoss {
-    if (_host == NULL || !cgs_host_take_loss(_host))
+    if (_host == NULL || _dying || !cgs_host_take_loss(_host))
         return;
     // A loss found off the main thread is handled there, later, and never under a lock.
     if ([NSThread isMainThread])

@@ -92,3 +92,8 @@ order-no-relative-below	CGSMacOSOrder.c	at = rel < out ? rel + 1 : out;	at = rel
 order-out-keeps	CGSMacOSOrder.c	    if (mode == CGS_ORDER_OUT)\n        return out;	    if (mode == CGS_ORDER_OUT)\n        return count;
 
 host-dead-keeps-retry	CGSMacOSHost.c	        out->retry_ms = CGS_RETRY_NONE;\n    }\n    settle(win);	    }\n    settle(win);
+event-drag-position	CGSMacOSEvent.c	case DH_EV_MOUSE_DRAG: {\n        double x, y;\n        cgs_host_to_global(ev->x, ev->y,	case DH_EV_MOUSE_DRAG: {\n        double x, y;\n        cgs_host_to_global(ev->y, ev->x,
+geom-frame-x-truncates	CGSMacOSGeom.c	d->x = (int32_t) lround(frame.x);	d->x = (int32_t) frame.x;
+geom-frame-y-truncates	CGSMacOSGeom.c	d->y = (int32_t) lround(main_max_y - frame.y - frame.h);	d->y = (int32_t) (main_max_y - frame.y - frame.h);
+host-destroy-after-loss	CGSMacOSHost.c	    if (!cgs_host_lost(host))\n        cgs_host_note(host, host->api.window_destroy(host->conn, win->handle));	    cgs_host_note(host, host->api.window_destroy(host->conn, win->handle));
+host-failure-keeps-retry	CGSMacOSHost.c	        out->cancel_timer = retry_drop(win);	        out->cancel_timer = retry_drop(win) * 0;
