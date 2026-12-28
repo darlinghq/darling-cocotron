@@ -483,31 +483,25 @@ static NSDictionary *unboundedAttributes(NSDictionary *attributes) {
             *lastBaseline = height - (ceil([_layoutManager _lineHeightForFont: font]) - [_layoutManager defaultBaselineOffsetForFont: font]);
     }
 
-    NSString *plain = [astring string];
-    NSCharacterSet *spaces = [NSCharacterSet whitespaceCharacterSet];
     // Indents shift lines against each other: the text is as wide as all of them together (macOS 26).
     CGFloat leftmost = CGFLOAT_MAX, rightmost = -CGFLOAT_MAX;
     NSRange last = NSMakeRange(0, 0);
     for (NSUInteger i = 0; i + 2 < [lines count]; i += 3) {
-        NSRange chars = [[lines objectAtIndex: i] rangeValue];
         CGFloat lineWidth = [[lines objectAtIndex: i + 1] doubleValue];
-        NSUInteger end = NSMaxRange(chars);
-        BOOL wrapped = end < [plain length];
-        if (wrapped && end > chars.location && [spaces characterIsMember: [plain characterAtIndex: end - 1]]) {
-            while (end > chars.location && [spaces characterIsMember: [plain characterAtIndex: end - 1]])
-                end--;
-            // Measured through the cached size path, which reuses the shared layout.
-            lineWidth = [self sizeOfAttributedString:
-                                [astring attributedSubstringFromRange:
-                                        NSMakeRange(chars.location, end - chars.location)]
-                                              inSize: NSZeroSize].width;
-        }
         CGFloat left = [[lines objectAtIndex: i + 2] doubleValue];
         leftmost = MIN(leftmost, left);
         rightmost = MAX(rightmost, left + lineWidth);
-        last = chars;
+        last = [[lines objectAtIndex: i] rangeValue];
     }
     CGFloat width = rightmost > leftmost ? rightmost - leftmost : 0;
+    // The white space that ends a line counts, as far as the width given has room for it (black-box observation on macOS
+    // 26.7.3).
+    // Test: appkit-string-wrapped-trailing-space.m
+    NSCharacterSet *spaces = [NSCharacterSet whitespaceCharacterSet];
+    if (maxSize.width > 0 && [lines count] > 0 &&
+        (NSMaxRange([[lines objectAtIndex: 0] rangeValue]) < [astring length] ||
+         [spaces characterIsMember: [[astring string] characterAtIndex: [astring length] - 1]]))
+        width = MIN(width, maxSize.width);
 
     if (lastLine != NULL)
         *lastLine = last;
