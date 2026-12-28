@@ -244,7 +244,7 @@ typedef NS_ENUM(NSInteger, NSTableRowActionEdge) {
 @property(null_unspecified, nonatomic, assign) id dataSource;
 @property(null_unspecified, nonatomic, assign) id delegate;
 
-@property(null_unspecified, nonatomic, retain) NSView *headerView;
+@property(null_unspecified, nonatomic, retain) NSTableHeaderView *headerView;
 @property(nullable, nonatomic, retain) NSView *cornerView;
 
 @property(nonatomic) CGFloat rowHeight;

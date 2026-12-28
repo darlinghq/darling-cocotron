@@ -778,4 +778,25 @@ static void vflAddSuperviewSpacing(NSMutableArray *result, NSData *predicates, B
     return result;
 }
 
+- (instancetype)animator
+{
+    return self;
+}
+
+- (NSDictionary *)animations
+{
+    return [NSDictionary dictionary];
+}
+
+- (void)setAnimations:(NSDictionary *)animations
+{
+    (void)animations;
+}
+
++ (id)defaultAnimationForKey:(NSString *)key
+{
+    (void)key;
+    return nil;
+}
+
 @end

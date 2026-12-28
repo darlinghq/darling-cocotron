@@ -479,7 +479,7 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
     return _delegate;
 }
 
-- (NSView *) headerView {
+- (NSTableHeaderView *) headerView {
     return _headerView;
 }
 

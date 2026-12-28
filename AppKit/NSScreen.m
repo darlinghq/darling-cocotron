@@ -229,6 +229,20 @@ static NSString *monitorNameFromEDID(NSData *edid) {
     return result;
 }
 
++ (NSScreen *) deepestScreen {
+    NSArray<NSScreen *> *screens = [self screens];
+    NSScreen *best = nil;
+    NSInteger bestBits = -1;
+    for (NSScreen *screen in screens) {
+        NSInteger bits = NSBitsPerPixelFromDepth([screen depth]);
+        if (bits > bestBits) {
+            bestBits = bits;
+            best = screen;
+        }
+    }
+    return best ?: [self mainScreen];
+}
+
 + (NSArray *) screens {
     // Without a display (connections to the window system denied) there are no screens.
     NSArray *screens = [[NSDisplay currentDisplay] screens];

@@ -47,6 +47,7 @@ typedef NSString *NSDeviceDescriptionKey;
 @property(readonly, copy) NSDictionary<NSDeviceDescriptionKey, id> *deviceDescription;
 
 @property (nullable, class, readonly, retain) NSScreen *mainScreen;
+@property (nullable, class, readonly, retain) NSScreen *deepestScreen;
 
 @property(class, readonly, retain, nonnull) NSArray<NSScreen *> *screens;
 
