@@ -48,9 +48,8 @@ uint32_t mab_scale_pct(double factor) {
     return (uint32_t) lround(factor * 100.0);
 }
 
-mab_transform mab_user_to_device(uint32_t scale_pct, uint32_t backing_h) {
-    double s = scale_pct / 100.0;
-    mab_transform t = {s, 0, 0, -s, 0, backing_h};
+mab_transform mab_user_to_device(uint32_t px_w, uint32_t px_h, double w, double h) {
+    mab_transform t = {px_w / w, 0, 0, -(px_h / h), 0, px_h};
     return t;
 }
 
@@ -67,18 +66,18 @@ void mab_damage_mark_full(mab_damage *damage) {
     damage->full = 1;
 }
 
-void mab_damage_add(mab_damage *damage, mab_rect dirty, uint32_t scale_pct, uint32_t backing_w, uint32_t backing_h) {
+void mab_damage_add(mab_damage *damage, mab_rect dirty, double w, double h, uint32_t backing_w, uint32_t backing_h) {
     if (!isfinite(dirty.x) || !isfinite(dirty.y) || !isfinite(dirty.w) || !isfinite(dirty.h) || backing_w == 0 ||
-        backing_h == 0 || scale_pct == 0) {
+        backing_h == 0 || !(w > 0) || !(h > 0)) {
         damage->full = 1;
         return;
     }
     if (dirty.w <= 0 || dirty.h <= 0)
         return;
-    double s = scale_pct / 100.0;
-    double x0 = floor(dirty.x * s) - 1, x1 = ceil((dirty.x + dirty.w) * s) + 1;
+    double sx = backing_w / w, sy = backing_h / h;
+    double x0 = floor(dirty.x * sx) - 1, x1 = ceil((dirty.x + dirty.w) * sx) + 1;
     // The base space has y up; the backing has row 0 on top.
-    double y0 = floor(backing_h - (dirty.y + dirty.h) * s) - 1, y1 = ceil(backing_h - dirty.y * s) + 1;
+    double y0 = floor(backing_h - (dirty.y + dirty.h) * sy) - 1, y1 = ceil(backing_h - dirty.y * sy) + 1;
     if (x0 < 0)
         x0 = 0;
     if (y0 < 0)
@@ -117,4 +116,16 @@ mab_rect mab_damage_take(mab_damage *damage, uint32_t backing_w, uint32_t backin
     damage->full = 0;
     damage->has_rect = 0;
     return rect;
+}
+
+mab_present_verdict mab_present_result(uint64_t generation_then, uint64_t generation_now, int presented) {
+    if (generation_then != generation_now)
+        return MAB_PRESENT_REDO;
+    return presented ? MAB_PRESENT_DONE : MAB_PRESENT_KEEP;
+}
+
+mab_scale_action mab_scale_update(uint32_t announced_pct, uint32_t live_pct, uint32_t context_pct) {
+    if (live_pct != announced_pct)
+        return MAB_SCALE_ANNOUNCE;
+    return context_pct != 0 && context_pct != live_pct ? MAB_SCALE_REBUILD : MAB_SCALE_KEEP;
 }

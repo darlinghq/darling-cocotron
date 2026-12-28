@@ -47,11 +47,13 @@ uint32_t mab_scale120(uint32_t scale_pct);
 // The scale_pct of a backing scale factor (the window system reports pct / 100.0), rounded.
 uint32_t mab_scale_pct(double factor);
 
-// The transform from user space (points, y up) to backing pixels (y down) of a backing backing_h pixels high.
+// The transform from user space (points, y up) to the pixels (y down) of a backing of px_w x px_h pixels that shows a
+// window of w x h points. The scale is the pixels over the points of each axis: the backing is rounded up to whole
+// pixels, so at 125 percent 101 points are 127 pixels and the drawing has to cover all of them.
 typedef struct mab_transform {
     double a, b, c, d, tx, ty;
 } mab_transform;
-mab_transform mab_user_to_device(uint32_t scale_pct, uint32_t backing_h);
+mab_transform mab_user_to_device(uint32_t px_w, uint32_t px_h, double w, double h);
 
 // A point in CG global space (the pointer position: top left of the main display, y down) in the base space of a
 // window whose frame is given in Cocoa global space.
@@ -68,14 +70,35 @@ typedef struct mab_damage {
 // A new backing: nothing presented yet.
 void mab_damage_reset(mab_damage *damage);
 void mab_damage_mark_full(mab_damage *damage);
-// A rectangle of the window base (points) changed. It is converted to pixels with a margin of one pixel, cut to the
-// backing, and joined to what is pending. A rectangle that is not finite makes the damage full; an empty one changes
-// nothing.
-void mab_damage_add(mab_damage *damage, mab_rect dirty, uint32_t scale_pct, uint32_t backing_w, uint32_t backing_h);
+// A rectangle of the window base (points) of a window of w x h points changed. It is converted to the pixels of the
+// backing (the scale of each axis is the backing over the window, as in mab_user_to_device) with a margin of one pixel,
+// cut to the backing, and joined to what is pending. A rectangle that is not finite makes the damage full; an empty one
+// changes nothing.
+void mab_damage_add(mab_damage *damage, mab_rect dirty, double w, double h, uint32_t backing_w, uint32_t backing_h);
 // Whether a flush has something to present.
 int mab_damage_pending(const mab_damage *damage);
 // The rectangle to present, in pixels: the whole backing unless only part is pending. What was pending is cleared, as
 // the pixels are on their way; a present that fails marks the damage full again.
 mab_rect mab_damage_take(mab_damage *damage, uint32_t backing_w, uint32_t backing_h);
+
+// What a flush does when its present returns. A flush gives the host the pixels of the backing it had when it began, and
+// the present can take long: the window may have a new backing by then (a new size, a new scale), which the host must not
+// be left without. generation is a number that changes with every backing.
+typedef enum {
+    MAB_PRESENT_DONE, // the host has the pixels of the current backing
+    MAB_PRESENT_KEEP, // the present failed: the next flush presents all of it again
+    MAB_PRESENT_REDO  // the backing changed meanwhile: all of it is damaged, and a flush is scheduled
+} mab_present_verdict;
+mab_present_verdict mab_present_result(uint64_t generation_then, uint64_t generation_now, int presented);
+
+// What the window does when the host reports its scale. announced_pct is what AppKit was last told, live_pct the scale
+// now, context_pct the scale of the backing (0 when there is none). A scale that went to another value and came back
+// leaves a backing made in between.
+typedef enum {
+    MAB_SCALE_KEEP,
+    MAB_SCALE_REBUILD, // a new backing; AppKit was told nothing different
+    MAB_SCALE_ANNOUNCE // a new backing, and AppKit is told the new scale
+} mab_scale_action;
+mab_scale_action mab_scale_update(uint32_t announced_pct, uint32_t live_pct, uint32_t context_pct);
 
 #endif

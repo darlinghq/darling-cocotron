@@ -24,16 +24,18 @@
 #import <Onyx2D/O2Surface.h>
 #include <math.h>
 
-// The context draws in points: its transform scales them to the pixels of the backing, with the y axis flipped, as the
-// backing has its top row first.
+// The context draws in points: its transform scales them to the pixels of the backing (the backing is the window's size
+// rounded up to whole pixels, so the scale is that of each axis), with the y axis flipped, as the backing has its top row
+// first.
 @interface MacOSDrawingContext : O2Context_builtin_FT
-- (id) initWithSurface: (O2Surface *) surface scalePct: (uint32_t) scalePct;
+- (id) initWithSurface: (O2Surface *) surface points: (CGSize) points;
 @end
 
 @implementation MacOSDrawingContext
-- (id) initWithSurface: (O2Surface *) surface scalePct: (uint32_t) scalePct {
+- (id) initWithSurface: (O2Surface *) surface points: (CGSize) points {
     if ((self = [super initWithSurface: surface flipped: NO]) != nil) {
-        mab_transform t = mab_user_to_device(scalePct, (uint32_t) O2SurfaceGetHeight(surface));
+        mab_transform t = mab_user_to_device((uint32_t) O2SurfaceGetWidth(surface), (uint32_t) O2SurfaceGetHeight(surface),
+                                             points.width, points.height);
         _userToDeviceTransform = O2AffineTransformMake(t.a, t.b, t.c, t.d, t.tx, t.ty);
         O2ContextSetCTM(self, O2AffineTransformIdentity);
     }
@@ -72,10 +74,11 @@
                                                    colorSpace: colorSpace
                                                    bitmapInfo: kO2ImageAlphaPremultipliedFirst | kO2BitmapByteOrder32Host];
         O2ColorSpaceRelease(colorSpace);
-        _context = [[MacOSDrawingContext alloc] initWithSurface: surface scalePct: scalePct];
+        _context = [[MacOSDrawingContext alloc] initWithSurface: surface points: _frame.size];
         [surface release];
         if (_context != nil) {
             _contextScalePct = scalePct;
+            _contextPoints = _frame.size;
             mab_damage_reset(&_damage);
         }
         return _context;
@@ -99,7 +102,8 @@
             return;
         O2Surface *surface = [_context surface];
         mab_damage_add(&_damage, (mab_rect){rect.origin.x, rect.origin.y, rect.size.width, rect.size.height},
-                       _contextScalePct, (uint32_t) O2SurfaceGetWidth(surface), (uint32_t) O2SurfaceGetHeight(surface));
+                       _contextPoints.width, _contextPoints.height, (uint32_t) O2SurfaceGetWidth(surface),
+                       (uint32_t) O2SurfaceGetHeight(surface));
     }
 }
 
