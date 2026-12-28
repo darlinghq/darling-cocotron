@@ -1,0 +1,298 @@
+/* Permission is hereby granted, free of charge, to any person obtaining a copy of
+ this software and associated documentation files (the "Software"), to deal in
+ the Software without restriction, including without limitation the rights to
+ use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+ of the Software, and to permit persons to whom the Software is furnished to do
+ so, subject to the following conditions:
+
+ The above copyright notice and this permission notice shall be included in all
+ copies or substantial portions of the Software.
+
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ SOFTWARE. */
+
+#import "MacOSWindow.h"
+
+#import "MacOSDisplay.h"
+#import "MacOSProps.h"
+#import <AppKit/NSApplication.h>
+#import <AppKit/NSWindow.h>
+#import <CoreGraphics/CGDirectDisplay.h>
+#import <CoreGraphics/CGSServerSPI.h>
+#import <CoreGraphics/CoreGraphicsPrivate.h>
+#include <math.h>
+
+// MacOSProps.h repeats the style bits and the normal level, so that it needs no AppKit header.
+_Static_assert((NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable |
+                NSWindowStyleMaskResizable) == MAB_STYLE_FRAME_BITS,
+               "NSWindowStyleMask");
+_Static_assert(NSNormalWindowLevel == 0, "NSNormalWindowLevel");
+
+static void MacOSWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *event, void *info) {
+    [(MacOSWindow *) info toplevelEvent: event];
+}
+
+@implementation MacOSWindow
+
+- (instancetype) initWithDelegate: (NSWindow *) delegate {
+    if ((self = [super init]) == nil)
+        return nil;
+    _delegate = delegate;
+    _styleMask = [delegate styleMask];
+    _deviceDictionary = [NSMutableDictionary new];
+
+    // A setter of the NSWindow before the platform window existed messaged nothing (NSWindow.m:2305, 2417), so the values
+    // are read now.
+    mab_props props = {[delegate level], _styleMask, [delegate isOpaque], [delegate alphaValue], [delegate hasShadow],
+                       [delegate ignoresMouseEvents]};
+    mab_prop_problem problem = mab_props_problem(&props);
+    if (problem != MAB_PROP_OK) {
+        [self release];
+        switch (problem) {
+        case MAB_PROP_LEVEL:
+            [NSException raise: NSInvalidArgumentException format: @"macOS.backend: window levels are not supported at G3"];
+        case MAB_PROP_STYLE:
+            [NSException raise: NSInvalidArgumentException format: @"macOS.backend: only borderless windows at G3"];
+        case MAB_PROP_OPAQUE:
+            [NSException raise: NSInvalidArgumentException
+                        format: @"macOS.backend: translucent windows are not supported at G3"];
+        case MAB_PROP_ALPHA:
+            [NSException raise: NSInvalidArgumentException format: @"macOS.backend: window alpha is not supported at G3"];
+        case MAB_PROP_SHADOW:
+            [NSException raise: NSInvalidArgumentException format: @"macOS.backend: the host owns window shadows"];
+        default:
+            [NSException raise: NSInvalidArgumentException
+                        format: @"macOS.backend: ignoresMouseEvents is not supported at G3"];
+        }
+    }
+
+    _display = [(MacOSDisplay *) [NSDisplay currentDisplay] retain];
+    _frame = NSRectToCGRect([delegate frame]);
+    _frame.size.width = MAX(_frame.size.width, 1.0);
+    _frame.size.height = MAX(_frame.size.height, 1.0);
+    mab_damage_reset(&_damage);
+
+    // The window of the host: its id is this window's number.
+    CGSToplevelAttributes attributes = {.frame = _frame, .unmanaged = NO, .translucent = NO};
+    _cgsWindow = [_CGSNewToplevelWindow(&attributes) retain];
+    if (_cgsWindow == nil) {
+        NSLog(@"macOS.backend: the host made no window");
+        [self release];
+        return nil;
+    }
+    [_cgsWindow setToplevelEventProc: MacOSWindowToplevelEvent info: self];
+    _announcedScale = [_cgsWindow toplevelBackingScaleFactor];
+    [_display windowCreated: self];
+    return self;
+}
+
+- (NSInteger) _assignedWindowNumber {
+    return _cgsWindow != nil ? (NSInteger) [_cgsWindow windowId] : 0;
+}
+
+- (void) dealloc {
+    [self invalidate];
+    [_deviceDictionary release];
+    [_display release];
+    [super dealloc];
+}
+
+- (void) invalidate {
+    // NSWindow's -dealloc calls this, and so can the host's loss.
+    if (_invalidated)
+        return;
+    _invalidated = YES;
+    _delegate = nil;
+    @synchronized(self) {
+        [_context release];
+        _context = nil;
+        mab_damage_reset(&_damage);
+    }
+    [_cgsWindow discardPresentedBacking];
+    [_cgsWindow invalidate];
+    [_cgsWindow release];
+    _cgsWindow = nil;
+    [_display windowDestroyed: self];
+}
+
+- (void) setDelegate: (id) delegate {
+    _delegate = delegate;
+}
+
+- (id) delegate {
+    return _delegate;
+}
+
+- (void) syncDelegateProperties {
+    // setIgnoresMouseEvents: and setAcceptsMouseMovedEvents: come here; a move is told to the window the pointer is over
+    // by AppKit itself, so only a window that does not take the mouse is refused.
+    if ([_delegate ignoresMouseEvents])
+        [NSException raise: NSInvalidArgumentException format: @"macOS.backend: ignoresMouseEvents is not supported at G3"];
+}
+
+- (CGSWindow *) cgsWindow {
+    return _cgsWindow;
+}
+
+#pragma mark - Properties
+
+- (CGFloat) backingScaleFactor {
+    return _cgsWindow != nil ? [_cgsWindow toplevelBackingScaleFactor] : _announcedScale;
+}
+
+- (NSUInteger) styleMask {
+    return _styleMask;
+}
+
+- (void) setStyleMask: (NSUInteger) mask {
+    if (!mab_style_ok(mask))
+        [NSException raise: NSInvalidArgumentException format: @"macOS.backend: only borderless windows at G3"];
+    _styleMask = mask;
+}
+
+- (CGLContextObj) cglContext {
+    [NSException raise: NSInvalidArgumentException format: @"macOS.backend: no CGL context"];
+    return NULL;
+}
+
+// The host's windows are all at the normal level, which is what a window that asks for it gets.
+- (void) setLevel: (int) value {
+    if (value != NSNormalWindowLevel)
+        [NSException raise: NSInvalidArgumentException format: @"macOS.backend: window levels are not supported at G3"];
+}
+
+- (void) setOpaque: (BOOL) value {
+    if (!value)
+        [NSException raise: NSInvalidArgumentException
+                    format: @"macOS.backend: translucent windows are not supported at G3"];
+}
+
+- (void) setAlphaValue: (CGFloat) value {
+    if (value != 1.0)
+        [NSException raise: NSInvalidArgumentException format: @"macOS.backend: window alpha is not supported at G3"];
+}
+
+- (void) setHasShadow: (BOOL) value {
+    if (value)
+        [NSException raise: NSInvalidArgumentException format: @"macOS.backend: the host owns window shadows"];
+}
+
+- (void) setTitle: (NSString *) title {
+    [_cgsWindow setProperty: kCGSWindowTitle value: (CFTypeRef) title];
+}
+
+- (void) addEntriesToDeviceDictionary: (NSDictionary *) entries {
+    [_deviceDictionary addEntriesFromDictionary: entries];
+}
+
+#pragma mark - Frame
+
+- (CGRect) frame {
+    return _frame;
+}
+
+- (void) setFrame: (CGRect) frame {
+    frame.size.width = MAX(frame.size.width, 1.0);
+    frame.size.height = MAX(frame.size.height, 1.0);
+    if (_invalidated)
+        return;
+    BOOL sized = !CGSizeEqualToSize(frame.size, _frame.size);
+    _frame = frame;
+    if (sized)
+        [self dropBacking];
+    // A frame the host cannot make (larger than the window was made for, while it is shown) comes back as an event, with
+    // the frame that holds.
+    [_cgsWindow setToplevelFrame: _frame];
+}
+
+- (NSPoint) mouseLocationOutsideOfEventStream {
+    CGPoint global = CGSCurrentInputPointerPosition();
+    double bx, by;
+    mab_global_to_base(global.x, global.y, (mab_rect){_frame.origin.x, _frame.origin.y, _frame.size.width, _frame.size.height},
+                       CGDisplayBounds(CGMainDisplayID()).size.height, &bx, &by);
+    return NSMakePoint(bx, by);
+}
+
+#pragma mark - Order
+
+- (void) showWindowWithoutActivation {
+    [_cgsWindow orderWindow: kCGSOrderIn relativeTo: nil];
+}
+
+- (void) showWindowForAppActivation: (NSRect) frame {
+    [self setFrame: NSRectToCGRect(frame)];
+    [self showWindowWithoutActivation];
+}
+
+// The window stays ordered in as far as AppKit knows.
+- (void) hideWindowForAppDeactivation: (NSRect) frame {
+    [_cgsWindow orderWindow: kCGSOrderOut relativeTo: nil];
+}
+
+- (void) hideWindow {
+    [_cgsWindow orderWindow: kCGSOrderOut relativeTo: nil];
+}
+
+- (CGSWindow *) windowForNumber: (NSInteger) number {
+    MacOSWindow *other = number != 0 ? (MacOSWindow *) [MacOSWindow windowWithWindowNumber: number] : nil;
+    return [other isKindOfClass: [MacOSWindow class]] ? other->_cgsWindow : nil;
+}
+
+// Ordering a window next to another one shows it as well.
+- (void) placeAboveWindow: (NSInteger) otherNumber {
+    [_cgsWindow orderWindow: kCGSOrderAbove relativeTo: [self windowForNumber: otherNumber]];
+}
+
+- (void) placeBelowWindow: (NSInteger) otherNumber {
+    [_cgsWindow orderWindow: kCGSOrderBelow relativeTo: [self windowForNumber: otherNumber]];
+}
+
+// Interface v1 has no request for the keyboard focus, so the host decides which window has it.
+- (void) makeKey {
+    _isKey = YES;
+}
+
+- (void) makeMain {
+}
+
+- (void) captureEvents {
+}
+
+- (BOOL) isMiniaturized {
+    return NO;
+}
+
+- (void) miniaturize {
+    [NSException raise: NSInvalidArgumentException format: @"macOS.backend: miniaturize is not supported at G3"];
+}
+
+- (void) deminiaturize {
+    [NSException raise: NSInvalidArgumentException format: @"macOS.backend: miniaturize is not supported at G3"];
+}
+
+- (void) sheetOrderFrontFromFrame: (NSRect) frame aboveWindow: (CGWindow *) aboveWindow {
+    [NSException raise: NSInvalidArgumentException format: @"macOS.backend: sheets are not supported at G3"];
+}
+
+- (void) sheetOrderOutToFrame: (NSRect) frame {
+    [NSException raise: NSInvalidArgumentException format: @"macOS.backend: sheets are not supported at G3"];
+}
+
+- (void) flashWindow {
+    [NSException raise: NSInvalidArgumentException format: @"macOS.backend: flashWindow is not supported at G3"];
+}
+
+- (void) sendEvent: (CGEvent *) event {
+    [NSException raise: NSInvalidArgumentException format: @"macOS.backend: events cannot be sent to a window at G3"];
+}
+
+- (CGSubWindow *) createSubWindowWithFrame: (CGRect) frame {
+    return nil;
+}
+
+@end
