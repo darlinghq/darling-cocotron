@@ -1759,7 +1759,13 @@ static void drawViewTreeInContext(NSView *view, CGContextRef port, NSRect rect) 
     CGContextClipToRect(port, rect);
     NSAppearance *previousAppearance = NSAppearanceBeginCurrentDrawing([view effectiveAppearance]);
     @try {
-        [view drawRect: rect];
+        id layerImg = (view->_layer != nil && ![view->_layer isHidden] && viewUsesDefaultNoOpDrawRect(view))
+                ? [view->_layer contents] : nil;
+        if (layerImg != nil && CFGetTypeID((CFTypeRef) layerImg) == CGImageGetTypeID()) {
+            CGContextDrawImage(port, [view bounds], (CGImageRef) layerImg);
+        } else {
+            [view drawRect: rect];
+        }
     } @finally {
         NSAppearanceEndCurrentDrawing(previousAppearance);
     }
@@ -4807,7 +4813,34 @@ display_subviews:
                 viewBeingPrinted == nil && _layer != nil &&
                 ![NSGraphicsContext inQuartzDebugMode] && !NSShowAllViews;
 
-        if (canSkipBitmapContext && [self _displaysThroughDisplayLayer]) {
+        BOOL hasNativeSubwindow = NO;
+        if (_layer != nil) {
+            for (NSView *anc = self; anc != nil; anc = anc->_superview) {
+                if ([NS_EXTRA(NSView, anc)->_layerContext subwindow] != nil) {
+                    hasNativeSubwindow = YES;
+                    break;
+                }
+            }
+        }
+        id directLayerContents = (canSkipBitmapContext && !hasNativeSubwindow && ![_layer isHidden])
+                ? [_layer contents] : nil;
+        if (directLayerContents != nil &&
+            CFGetTypeID((CFTypeRef) directLayerContents) == CGImageGetTypeID() &&
+            viewUsesDefaultNoOpDrawRect(self)) {
+            NSGraphicsContext *winCtx = [_window graphicsContext];
+            CGContextRef winPort = [winCtx graphicsPort];
+            if (winPort != NULL) {
+                CGContextSaveGState(winPort);
+                CGContextSetCTM(winPort, [self transformToWindow]);
+                CGContextClipToRect(winPort, rect);
+                CGContextDrawImage(winPort, [self bounds], (CGImageRef) directLayerContents);
+                CGContextRestoreGState(winPort);
+                NSRect windowDirty = [self convertRect: rect toView: nil];
+                if (!NSIsEmptyRect(windowDirty))
+                    [_window dirtyRect: windowDirty];
+                shouldFlush = YES;
+            }
+        } else if (canSkipBitmapContext && [self _displaysThroughDisplayLayer]) {
             // The view sets its layer's contents itself. A layer of its own with the Never redraw policy (the default
             // for one) is not redisplayed when the view is.
             shouldFlush = YES;
@@ -5519,7 +5552,7 @@ static CGFloat backingScaleFactor(NSView *view) {
 // The documented NSAnimatablePropertyContainer proxy: setting a property through it changes the view, as
 // setting it on the view itself does (no animation is run, see NSAnimatorProxy).
 - animator {
-    return [NSAnimatorProxy animatorProxyForTarget: self];
+    return (id)[NSAnimatorProxy animatorProxyForTarget: self];
 }
 
 - (NSDictionary *) animations {
