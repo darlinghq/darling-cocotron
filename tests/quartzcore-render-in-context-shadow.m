@@ -9,6 +9,7 @@
 // Exit status: the number of failed scenes.
 #import <Foundation/Foundation.h>
 #import <QuartzCore/QuartzCore.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -82,6 +83,22 @@ static void render(const char *what, CGFloat scaleX, CGFloat scaleY, const int e
 }
 
 #define EXPECT(what, ...) render(what, 1, 1, (const int[Points][2]) {__VA_ARGS__})
+
+static volatile BOOL stop;
+
+static void *changeShadowColor(void *argument) {
+    while (!stop) {
+        @autoreleasepool {
+            [CATransaction begin];
+            layer.shadowColor = NULL;
+            [CATransaction commit];
+            [CATransaction begin];
+            layer.shadowColor = gray(0, 1);
+            [CATransaction commit];
+        }
+    }
+    return NULL;
+}
 
 int main(void) {
     @autoreleasepool {
@@ -236,6 +253,25 @@ int main(void) {
                {83, 0}, {255, 255}, {255, 255}, {255, 255},
                {255, 255}, {95, 0}, {50, 0}, {0, 0},
                {41, 0}, {108, 0}, {95, 0}, {20, 0}});
+
+        // Another thread sets and removes the colour meanwhile: this must not crash.
+        begin(1);
+        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+        CGContextRef small = CGBitmapContextCreate(NULL, 8, 8, 8, 32, space,
+                                                   (CGBitmapInfo) kCGImageAlphaPremultipliedLast);
+        pthread_t thread;
+        pthread_create(&thread, NULL, changeShadowColor, NULL);
+        for (int i = 0; i < 100000; i++)
+            [root renderInContext: small];
+        stop = YES;
+        pthread_join(thread, NULL);
+        CGContextRelease(small);
+        CGColorSpaceRelease(space);
+        layer.shadowColor = gray(0, 1);
+        EXPECT("after changes on another thread",
+               {0, 0}, {255, 255}, {255, 255}, {255, 255},
+               {255, 255}, {255, 0}, {255, 0}, {0, 0},
+               {0, 0}, {0, 0}, {255, 0}, {0, 0});
     }
     printf("%s\n", failures ? "FAILED" : "PASSED");
     return failures;
