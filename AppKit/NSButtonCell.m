@@ -642,7 +642,8 @@ static const CGFloat kImageMargin = 2.;
 - (NSString *) alternateTitle {
     if ([_alternateTitle isKindOfClass: [NSAttributedString class]])
         return [(NSAttributedString *) _alternateTitle string];
-    return _alternateTitle;
+    // A cell without an alternate title answers the empty string, also after nil was set.
+    return _alternateTitle != nil ? _alternateTitle : @"";
 }
 
 - (NSImage *) alternateImage {
