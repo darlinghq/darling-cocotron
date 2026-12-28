@@ -312,19 +312,11 @@ typedef struct _Margins {
 @end
 
 @interface NSGraphicsStyle (NSSliderAqua)
-/* The parts of a linear slider. Every rectangle is in the coordinates of the current context and on whole
-   points; flipped tells whether that context is flipped. The track is 3 points thick and rounded; fillRect is
-   the blue part of it (empty for none). */
-- (void) drawAquaSliderTrackInRect: (NSRect) rect
-                          fillRect: (NSRect) fillRect
-                           enabled: (BOOL) enabled
-                            active: (BOOL) active;
-/* The knob: rect is its white body. pointing is -1 for a round knob, otherwise the screen direction its point
-   faces: NSMinYEdge for down, NSMaxYEdge for up, NSMinXEdge for left and NSMaxXEdge for right. */
-- (void) drawAquaSliderKnobInRect: (NSRect) rect
-                         pointing: (NSInteger) pointing
-                          enabled: (BOOL) enabled
-                          flipped: (BOOL) flipped;
+/* The parts of a linear slider. Every rectangle is in the coordinates of the current context; flipped tells whether that context is
+   flipped. fillRect is the coloured part of the track (empty for none). */
+- (void) drawAquaSliderTrackInRect: (NSRect) rect fillRect: (NSRect) fillRect enabled: (BOOL) enabled;
+/* The knob: rect is its white body. */
+- (void) drawAquaSliderKnobInRect: (NSRect) rect enabled: (BOOL) enabled flipped: (BOOL) flipped;
 - (void) drawAquaSliderTickInRect: (NSRect) rect;
 /* A circular slider: the white disc in rect and the dark knob in knobRect. */
 - (void) drawAquaCircularSliderInRect: (NSRect) rect knobRect: (NSRect) knobRect enabled: (BOOL) enabled flipped: (BOOL) flipped;

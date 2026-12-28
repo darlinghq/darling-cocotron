@@ -68,47 +68,47 @@ static NSSlider *makeSlider(NSRect frame, NSControlSize size, NSInteger ticks, N
     return slider;
 }
 
-// QUIRK: linear slider geometry (NSSliderCell -_aquaGeometry)
+// macOS 27 linear slider geometry (NSSliderCell -_aquaGeometry): 6/4/4pt track, 20x16 / 15x12 / 13x10 capsule knob, 2x2 dot ticks
 static void test_quirk_slider_geometry(void) {
-    // horizontal, no tick marks, at the thickness of -cellSize: the track rows and the knob's columns
-    static const int thickness[3] = {19, 15, 13}, trackTop[3] = {8, 6, 4}, knobLeft[3] = {59, 60, 61},
-                     knobWidth[3] = {15, 11, 9}, trackInset[3] = {3, 1, 1};
+    static const int thickness[3] = {19, 15, 13}, trackTop[3] = {6, 5, 4}, trackH[3] = {6, 4, 4},
+                     knobLeft[3] = {56, 58, 59}, knobWidth[3] = {20, 15, 13}, trackInset[3] = {3, 1, 1};
     for (int z = 0; z < 3; z++) {
         NSBitmapImageRep *rep = snap(makeSlider(NSMakeRect(0, 0, 160, thickness[z]), sizes[z], 0, 0));
         int c[5], x = 120;
 
-        CHECK(alphaAt(rep, x, trackTop[z] - 1) < 40);
-        CHECK(alphaAt(rep, x, trackTop[z] + 1) > 40);
-        CHECK(alphaAt(rep, x, trackTop[z] + 3) < 40);
+        CHECK(alphaAt(rep, x, trackTop[z] - 1) < 10);
+        CHECK(alphaAt(rep, x, trackTop[z] + 1) >= 18);
+        CHECK(alphaAt(rep, x, trackTop[z] + trackH[z] - 1) >= 18);
+        CHECK(alphaAt(rep, x, trackTop[z] + trackH[z]) < 10);
         // the track starts a few points from the end
-        CHECK(alphaAt(rep, trackInset[z] - 1, trackTop[z] + 1) < 40);
-        CHECK(alphaAt(rep, trackInset[z] + 1, trackTop[z] + 1) > 40);
-        // the blue fill before the knob
-        rgba(rep, 30, trackTop[z] + 1, c);
-        CHECK(c[3] > 200 && near(c[0], 61, 20) && near(c[1], 130, 20) && near(c[2], 253, 20));
-        // the knob: white across its width on the track's middle row
+        CHECK(alphaAt(rep, trackInset[z] - 1, trackTop[z] + 1) < 10);
+        CHECK(alphaAt(rep, trackInset[z] + 2, trackTop[z] + 2) >= 18);
+        // the accent fill before the knob
+        rgba(rep, 30, trackTop[z] + trackH[z] / 2, c);
+        CHECK(c[3] > 200 && c[2] > 220 && c[0] < 20);
+        // the capsule knob: white across its width on the track's middle row
         int first = -1, last = -1;
         for (int i = 40; i < 100; i++) {
-            rgba(rep, i, trackTop[z] + 1, c);
+            rgba(rep, i, trackTop[z] + trackH[z] / 2, c);
             if (c[3] > 235 && c[0] > 235 && c[2] > 235) {
                 if (first < 0)
                     first = i;
                 last = i;
             }
         }
-        CHECK(near(first, knobLeft[z] + 1, 1) && near(last, knobLeft[z] + knobWidth[z] - 2, 1));
+        CHECK(near(first, knobLeft[z], 1) && near(last, knobLeft[z] + knobWidth[z] - 1, 1));
     }
     // a taller view: the slider is centred (rounded down)
     NSBitmapImageRep *rep = snap(makeSlider(NSMakeRect(0, 0, 160, 30), NSControlSizeRegular, 0, 0));
-    CHECK(alphaAt(rep, 120, 8 + 5 + 1) > 40 && alphaAt(rep, 120, 8 + 5 - 1) < 40);
+    CHECK(alphaAt(rep, 120, 6 + 5 + 3) >= 18 && alphaAt(rep, 120, 6 + 5 - 1) < 10);
 
     // a wider vertical view: the slider is centred, rounded up
     rep = snap(makeSlider(NSMakeRect(0, 0, 30, 160), NSControlSizeRegular, 0, 0));
-    CHECK(alphaAt(rep, 13, 40) < 40 && alphaAt(rep, 15, 40) > 40 && alphaAt(rep, 17, 40) < 40);
+    CHECK(alphaAt(rep, 11, 40) < 10 && alphaAt(rep, 15, 40) >= 18 && alphaAt(rep, 18, 40) < 10);
 
-    // vertical, no tick marks: track columns 8 to 10, the knob measured from the bottom
+    // vertical, no tick marks: track columns 6 to 11, the knob measured from the bottom
     rep = snap(makeSlider(NSMakeRect(0, 0, 19, 160), NSControlSizeRegular, 0, 0));
-    CHECK(alphaAt(rep, 7, 40) < 40 && alphaAt(rep, 9, 40) > 40 && alphaAt(rep, 11, 40) < 40);
+    CHECK(alphaAt(rep, 5, 40) < 10 && alphaAt(rep, 9, 40) >= 18 && alphaAt(rep, 12, 40) < 10);
     {
         int c[5], first = -1, last = -1;
         for (int y = 60; y < 120; y++) {
@@ -120,38 +120,39 @@ static void test_quirk_slider_geometry(void) {
             }
         }
         // the knob's centre is 66 points from the bottom: row 93
-        CHECK(near((first + last) / 2, 93, 1));
+        CHECK(near((first + last) / 2, 93, 2));
     }
 
-    // tick marks below: 11 marks at floor(10.5 + i * 13.9), rows 18 to 21; a pointed knob ending at row 18
+    // tick marks below: 11 dot marks (2x2), rows 19..20; capsule knob (no point)
     rep = snap(makeSlider(NSMakeRect(0, 0, 160, 24), NSControlSizeRegular, 11, NSTickMarkBelow));
-    CHECK(alphaAt(rep, 10, 19) > 60 && alphaAt(rep, 80, 19) > 60 && alphaAt(rep, 149, 19) > 60);
-    CHECK(alphaAt(rep, 85, 19) < 20 && alphaAt(rep, 80, 23) < 20);
-    // no blue fill with tick marks
+    CHECK(alphaAt(rep, 10, 19) > 35 && alphaAt(rep, 80, 19) > 35 && alphaAt(rep, 149, 19) > 35);
+    CHECK(alphaAt(rep, 10, 20) > 35 && alphaAt(rep, 85, 19) < 10 && alphaAt(rep, 80, 22) < 10);
+    // no accent fill with tick marks
     {
         int c[5];
         rgba(rep, 30, 9, c);
-        CHECK(c[3] > 20 && c[2] - c[0] < 40);
+        CHECK(c[3] >= 18 && c[2] - c[0] < 40);
     }
-    // the point: narrow at row 17, as wide as the knob at row 9
+    // capsule knob is rounded, not pointed: row 17 below the 16pt knob is empty, row 9 is full width
     {
-        int c[5], wide = 0, narrow = 0;
+        int c[5], wide = 0, below = 0;
         for (int x = 50; x < 85; x++) {
             rgba(rep, x, 9, c);
             wide += c[3] > 200 && c[0] > 235;
-            narrow += alphaAt(rep, x, 17) > 128;
+            rgba(rep, x, 17, c);
+            below += c[3] > 200 && c[0] > 235;
         }
-        CHECK(wide >= 12 && narrow >= 1 && narrow <= 5);
+        CHECK(wide >= 18 && below == 0);
     }
-    // vertical sliders with tick marks: the knob points at them
+    // vertical sliders with tick marks: dots on the right or left
     rep = snap(makeSlider(NSMakeRect(0, 0, 24, 160), NSControlSizeRegular, 11, NSTickMarkRight));
-    CHECK(alphaAt(rep, 18, 93) > 128 && alphaAt(rep, 18, 88) < 60);
+    CHECK(alphaAt(rep, 18, 10) > 35 && alphaAt(rep, 21, 10) < 10);
     rep = snap(makeSlider(NSMakeRect(0, 0, 24, 160), NSControlSizeRegular, 11, NSTickMarkLeft));
-    CHECK(alphaAt(rep, 5, 93) > 128 && alphaAt(rep, 5, 88) < 60);
-    // tick marks above: they start at row 3, the track at row 14
+    CHECK(alphaAt(rep, 2, 10) > 35 && alphaAt(rep, 5, 10) < 10);
+    // tick marks above: rows 2..3, track starts at row 11
     rep = snap(makeSlider(NSMakeRect(0, 0, 160, 24), NSControlSizeRegular, 11, NSTickMarkAbove));
-    CHECK(alphaAt(rep, 80, 4) > 60 && alphaAt(rep, 80, 1) < 20);
-    CHECK(alphaAt(rep, 140, 15) > 40 && alphaAt(rep, 140, 12) < 20);
+    CHECK(alphaAt(rep, 80, 2) > 35 && alphaAt(rep, 80, 0) < 10);
+    CHECK(alphaAt(rep, 140, 14) >= 18 && alphaAt(rep, 140, 10) < 10);
 }
 
 // QUIRK: -cellSize, -knobThickness and -intrinsicContentSize

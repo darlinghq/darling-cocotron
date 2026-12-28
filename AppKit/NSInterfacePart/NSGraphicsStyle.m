@@ -1816,118 +1816,48 @@ static int NSAquaSizeIndex(NSControlSize controlSize) {
 
 @implementation NSGraphicsStyle (NSSliderAqua)
 
-// QUIRK: the slider look of macOS 10.14 (light appearance). Not documented. Evidence: black-box renders of
-// NSSlider on macOS 10.14.4 at 1x (tier 2), vd-upstream/mac-probes/aqua-small-controls.m: the track is 3 points
-// thick and rounded, black at 22% (11% when disabled); without tick marks it is blue (61,130,253) from the minimum
-// to the knob in an enabled slider; the knob is white (251 when disabled) with a thin dark rim that is heavier
-// below it (half as strong when disabled); with tick marks it has a point towards them; tick marks are 1 point
-// black lines at 36%. setHighlighted: does not change the look. Test: test_quirk_slider_* in
-// tests/appkit-small-controls-aqua.m
-- (void) drawAquaSliderTrackInRect: (NSRect) rect
-                          fillRect: (NSRect) fillRect
-                           enabled: (BOOL) enabled
-                            active: (BOOL) active
-{
-    [[NSColor colorWithCalibratedWhite: 0 alpha: enabled ? 0.22 : 0.11] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect: rect xRadius: 1.5 yRadius: 1.5] fill];
-    if (enabled && NSWidth(fillRect) > 0 && NSHeight(fillRect) > 0) {
-        // in a window that is not active the fill is gray, like the other accent-coloured parts
-        [(active ? [NSColor colorWithCalibratedRed: 61 / 255.0 green: 130 / 255.0 blue: 253 / 255.0 alpha: 1]
-                 : [NSColor colorWithCalibratedWhite: 0.55 alpha: 1]) setFill];
-        [[NSBezierPath bezierPathWithRoundedRect: fillRect xRadius: 1.5 yRadius: 1.5] fill];
-    }
-}
+// macOS 27: the track of a slider is 6 points thick with round ends, an ink of 25, and the accent colour from the minimum to
+// the knob, an ink of 37 when it is disabled; that colour stays in a window that is not active. The knob is a white capsule,
+// 20 points along the slider and 16 across it, also in a disabled slider; tick marks are dots of 2 points in an ink of 52.
+// Test: appkit-slider-aqua.m, test_quirk_slider_* in tests/appkit-small-controls-aqua.m
+- (void) drawAquaSliderTrackInRect: (NSRect) rect fillRect: (NSRect) fillRect enabled: (BOOL) enabled {
+    CGFloat radius = MIN(NSWidth(rect), NSHeight(rect)) / 2;
+    BOOL filled = NSWidth(fillRect) > 0 && NSHeight(fillRect) > 0;
 
-/* Adds the outline of a knob to the context's path, in a coordinate system whose origin is the top left corner of
-   the knob's rectangle on the screen and whose y axis points down the screen. */
-static void NSAquaAddKnobPath(CGContextRef ctx, CGFloat width, CGFloat height, NSInteger pointing) {
-    if (pointing < 0) {
-        CGContextAddEllipseInRect(ctx, CGRectMake(0, 0, width, height));
+    if (filled) {
+        // the two parts do not lie over each other
+        [NSGraphicsContext saveGraphicsState];
+        NSBezierPath *rest = [NSBezierPath bezierPathWithRect: NSInsetRect(rect, -1, -1)];
+        [rest appendBezierPathWithRect: fillRect];
+        [rest setWindingRule: NSEvenOddWindingRule];
+        [rest addClip];
+    }
+    [NSAquaInk(enabled ? NSAquaTrackLevel : 13) setFill];
+    [NSAquaRoundedPath(rect, radius) fill];
+    if (!filled)
         return;
-    }
-    BOOL across = (pointing == NSMinXEdge || pointing == NSMaxXEdge);
-    // the knob pointing down: d across, h long; sides are straight for s, then the point at 45 degrees
-    CGFloat d = across ? height : width, h = across ? width : height;
-    CGFloat r = d > 12 ? 2 : 1.5, s = h - d / 2;
-    CGPoint pts[6] = {{0, 0}, {d, 0}, {d, s}, {d / 2, h}, {0, s}, {0, 0}};
-
-    for (int i = 0; i < 6; i++) {
-        CGFloat u = pts[i].x, v = pts[i].y;
-
-        if (pointing == NSMaxYEdge)
-            v = h - v;
-        else if (pointing == NSMinXEdge) {
-            CGFloat t = u;
-            u = h - v;
-            v = t;
-        } else if (pointing == NSMaxXEdge) {
-            CGFloat t = u;
-            u = v;
-            v = t;
-        }
-        pts[i] = CGPointMake(u, v);
-    }
-    // start in the middle of the side opposite to the point; the two corners there are rounded
-    CGContextMoveToPoint(ctx, (pts[0].x + pts[1].x) / 2, (pts[0].y + pts[1].y) / 2);
-    CGContextAddArcToPoint(ctx, pts[1].x, pts[1].y, pts[2].x, pts[2].y, r);
-    CGContextAddLineToPoint(ctx, pts[2].x, pts[2].y);
-    CGContextAddLineToPoint(ctx, pts[3].x, pts[3].y);
-    CGContextAddLineToPoint(ctx, pts[4].x, pts[4].y);
-    CGContextAddArcToPoint(ctx, pts[0].x, pts[0].y, pts[1].x, pts[1].y, r);
-    CGContextClosePath(ctx);
+    [NSGraphicsContext restoreGraphicsState];
+    [NSGraphicsContext saveGraphicsState];
+    [NSBezierPath clipRect: fillRect];
+    [(enabled ? NSAquaToggleAccent(NO) : NSAquaInk(37)) setFill];
+    [NSAquaRoundedPath(rect, radius) fill];
+    [NSGraphicsContext restoreGraphicsState];
 }
 
-/* Moves the origin to the top left corner of rect on the screen, with y pointing down the screen. */
-static void NSAquaBeginScreenDown(CGContextRef ctx, NSRect rect, BOOL flipped) {
-    CGContextSaveGState(ctx);
-    if (flipped)
-        CGContextTranslateCTM(ctx, NSMinX(rect), NSMinY(rect));
-    else {
-        CGContextTranslateCTM(ctx, NSMinX(rect), NSMaxY(rect));
-        CGContextScaleCTM(ctx, 1, -1);
-    }
-}
-
-/* A white knob shape with the rim of the Aqua slider knobs: dark at 13% around it and 15% more one point below. */
-static void NSAquaDrawKnobShape(CGContextRef ctx, NSRect rect, NSInteger pointing, BOOL enabled, BOOL flipped) {
-    CGFloat strength = enabled ? 1 : 0.5;
-
-    NSAquaBeginScreenDown(ctx, rect, flipped);
-    CGContextSetRGBFillColor(ctx, 0, 0, 0, 0.15 * strength);
-    CGContextSaveGState(ctx);
-    CGContextTranslateCTM(ctx, 0, 1);
-    NSAquaAddKnobPath(ctx, NSWidth(rect), NSHeight(rect), pointing);
-    CGContextFillPath(ctx);
-    CGContextRestoreGState(ctx);
-    CGContextSetRGBStrokeColor(ctx, 0, 0, 0, 0.13 * strength);
-    CGContextSetLineWidth(ctx, 2);
-    NSAquaAddKnobPath(ctx, NSWidth(rect), NSHeight(rect), pointing);
-    CGContextStrokePath(ctx);
-    CGContextSetGrayFillColor(ctx, enabled ? 1 : 251 / 255.0, 1);
-    NSAquaAddKnobPath(ctx, NSWidth(rect), NSHeight(rect), pointing);
-    CGContextFillPath(ctx);
-    CGContextRestoreGState(ctx);
-}
-
-- (void) drawAquaSliderKnobInRect: (NSRect) rect
-                         pointing: (NSInteger) pointing
-                          enabled: (BOOL) enabled
-                          flipped: (BOOL) flipped
-{
-    NSAquaDrawKnobShape([[NSGraphicsContext currentContext] graphicsPort], rect, pointing, enabled, flipped);
+- (void) drawAquaSliderKnobInRect: (NSRect) rect enabled: (BOOL) enabled flipped: (BOOL) flipped {
+    NSAquaDrawCapsuleKnob(rect, 1, flipped);
 }
 
 - (void) drawAquaSliderTickInRect: (NSRect) rect {
-    [[NSColor colorWithCalibratedWhite: 0 alpha: 0.36] setFill];
-    NSRectFillUsingOperation(rect, NSCompositeSourceOver);
+    [NSAquaInk(52) setFill];
+    [NSAquaRoundedPath(rect, MIN(NSWidth(rect), NSHeight(rect)) / 2) fill];
 }
 
-// QUIRK: a circular slider is a white disc with the same rim as the knob of a linear slider, and a dark gray
-// (75) dot for its knob. Not documented. Evidence: black-box renders of a circular NSSlider on macOS 10.14.4 at
-// 1x (tier 2). Test: test_quirk_circular_slider in tests/appkit-small-controls-aqua.m
+// GUESS: a circular slider is a disc like the knob of a linear slider with a dot for its value.
+// Test: test_quirk_circular_slider in tests/appkit-small-controls-aqua.m
 - (void) drawAquaCircularSliderInRect: (NSRect) rect knobRect: (NSRect) knobRect enabled: (BOOL) enabled flipped: (BOOL) flipped {
-    NSAquaDrawKnobShape([[NSGraphicsContext currentContext] graphicsPort], rect, -1, enabled, flipped);
-    [[NSColor colorWithCalibratedWhite: 75 / 255.0 alpha: enabled ? 1 : 0.5] setFill];
+    NSAquaDrawCapsuleKnob(rect, 1, flipped);
+    [[NSColor colorWithCalibratedWhite: 0 alpha: enabled ? 0.55 : 0.25] setFill];
     [[NSBezierPath bezierPathWithOvalInRect: knobRect] fill];
 }
 
