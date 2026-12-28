@@ -1227,24 +1227,23 @@ static void NSTableHeaderFill(NSRect rect, NSColor *color) {
                          bordered: (BOOL) bordered
                           pressed: (BOOL) pressed
 {
-    NSImage *image = [NSImage imageNamed: @"NSComboBoxCellDown"];
-    NSSize imageSize = [image size];
-    NSRect imageRect;
+    // GUESS: use the stepper's shading for the inset button and a single
+    // down chevron. Test: test_combo_box_button in appkit-small-controls-aqua.m.
+    NSRect body = NSInsetRect(rect, 3, 3);
+    if (NSWidth(body) < 4 || NSHeight(body) < 4)
+        return;
 
-    if (pressed)
-        NSInterfaceDrawDepressedButton(rect, rect);
-    else
-        NSDrawButton(rect, rect);
+    if (bordered || (enabled && pressed)) {
+        CGFloat level = !enabled ? NSAquaDisabledFillLevel : (pressed ? NSAquaSelectedFillLevel : NSAquaFillLevel);
+        [NSAquaInk(level) setFill];
+        [NSAquaRoundedPath(body, NSAquaCornerRadius(NSHeight(rect)) - 2) fill];
+    }
 
-    imageRect.origin.x = rect.origin.x +
-                         (rect.size.width - imageSize.width) / 2 +
-                         (pressed ? 1 : 0);
-    imageRect.origin.y = rect.origin.y +
-                         (rect.size.height - imageSize.height) / 2 +
-                         (pressed ? -1 : 0);
-    imageRect.size = imageSize;
-
-    [self drawButtonImage: image inRect: imageRect enabled: enabled mixed: NO];
+    CGFloat half = MIN(3.5, NSWidth(body) / 4);
+    CGFloat down = [[NSGraphicsContext currentContext] isFlipped] ? 1 : -1;
+    NSBezierPath *chevron = [NSBezierPath bezierPath];
+    NSAquaAddChevron(chevron, NSMakePoint(NSMidX(body), NSMidY(body) + down * half / 2), half, -down * half);
+    NSAquaStrokeGlyph(chevron, 1.5, enabled ? [NSColor controlTextColor] : NSAquaInk(NSAquaDisabledTextLevel));
 }
 
 @end

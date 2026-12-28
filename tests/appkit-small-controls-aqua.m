@@ -445,6 +445,40 @@ static void test_quirk_color_well(void) {
     CHECK(c[0] > 240 && c[1] < 20);
 }
 
+// A combo box button keeps a visible down chevron in both appearances.
+// A borderless button has no backing, and a disabled one has less contrast.
+static void test_combo_box_button(void) {
+    NSComboBox *box = [[[NSComboBox alloc] initWithFrame: NSMakeRect(0, 0, 130, 28)] autorelease];
+    [box addItemWithObjectValue: @"one"];
+    for (int dark = 0; dark <= 1; dark++) {
+        [box setAppearance: [NSAppearance appearanceNamed: dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua]];
+        [box setEnabled: YES];
+        [box setButtonBordered: YES];
+        NSBitmapImageRep *rep = snap(box);
+        int bg[5], body[5], tip[5], arm[5], gap[5];
+        rgba(rep, 90, 13, bg);
+        rgba(rep, 108, 6, body);
+        rgba(rep, 113, 14, tip);
+        rgba(rep, 110, 11, arm);
+        rgba(rep, 113, 11, gap);
+        int sign = dark ? 1 : -1;
+        CHECK(sign * (body[0] - bg[0]) >= 12 && sign * (body[0] - bg[0]) <= 25);
+        CHECK(sign * (tip[0] - body[0]) > 90);
+        CHECK(sign * (arm[0] - body[0]) > 70);
+        CHECK(near(gap[0], body[0], 5));
+        [box setButtonBordered: NO];
+        rep = snap(box);
+        rgba(rep, 108, 6, body);
+        CHECK(near(body[0], bg[0], 2));
+        rgba(rep, 113, 14, tip);
+        CHECK(sign * (tip[0] - bg[0]) > 90);
+        [box setEnabled: NO];
+        rep = snap(box);
+        rgba(rep, 113, 14, tip);
+        CHECK(sign * (tip[0] - bg[0]) > 20 && sign * (tip[0] - bg[0]) < 85);
+    }
+}
+
 int main(void)
 {
     @autoreleasepool {
@@ -468,6 +502,7 @@ int main(void)
         test_quirk_level_indicator_colors();
         test_quirk_level_indicator();
         test_quirk_color_well();
+        test_combo_box_button();
     }
     if (failures) {
         fprintf(stderr, "%d failures\n", failures);
