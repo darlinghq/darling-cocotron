@@ -175,6 +175,7 @@ static void renderSublayer(CALayer *child, CGPoint anchor, CGAffineTransform sub
 // Test: tests/quartzcore-render-in-context-shadow.m (the scenes of flipped,
 // turned and scaled layers and contexts, and "shadowPath").
 - (void) _setShadowInContext: (CGContextRef) context
+                       color: (CGColorRef) shadowColor
                         base: (CGAffineTransform) base
 {
     CGAffineTransform tree = CGAffineTransformConcat(
@@ -182,8 +183,7 @@ static void renderSublayer(CALayer *child, CGPoint anchor, CGAffineTransform sub
     CGSize offset = CGSizeApplyAffineTransform([self shadowOffset], tree);
     CGFloat scale = sqrt(fabs(tree.a * tree.d - tree.b * tree.c));
     CGColorRef color = CGColorCreateCopyWithAlpha(
-            [self shadowColor],
-            CGColorGetAlpha([self shadowColor]) * [self shadowOpacity]);
+            shadowColor, CGColorGetAlpha(shadowColor) * [self shadowOpacity]);
     // The radius is the standard deviation of the blur, half of the context's.
     CGContextSetShadowWithColor(context, offset,
                                 2 * [self shadowRadius] * scale, color);
@@ -230,7 +230,9 @@ static __thread struct {
 
     CGContextSaveGState(context);
     CALayer *mask = [self mask];
-    BOOL shadowed = [self shadowOpacity] > 0 && [self shadowColor] != NULL;
+    // Read once: another thread may set it while we draw.
+    CGColorRef shadowColor = [self shadowColor];
+    BOOL shadowed = [self shadowOpacity] > 0 && shadowColor != NULL;
     BOOL grouped = [self opacity] < 1 || mask != nil || shadowed;
     if (grouped) {
         CGContextSetAlpha(context, [self opacity]);
@@ -241,7 +243,7 @@ static __thread struct {
                 addRoundedRect(context, bounds, radius, corners);
                 CGContextClip(context);
             }
-            [self _setShadowInContext: context base: rendering.base];
+            [self _setShadowInContext: context color: shadowColor base: rendering.base];
         }
         CGContextBeginTransparencyLayer(context, NULL);
     }
