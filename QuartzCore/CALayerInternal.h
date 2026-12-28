@@ -116,6 +116,8 @@ static inline BOOL CASurfaceChangedSince(IOSurfaceRef surface, uint32_t seed) {
 // Whether self is becoming the presentation copy of the layer that -initWithLayer: got. Only such
 // a copy takes the values of the subclass's properties.
 - (BOOL) _isPresentationCopyOf: (id) layer;
+// Whether cornerRadius rounds the contents also without masksToBounds.
+- (BOOL) _roundsOwnContent;
 // Lock-free check for whether any animations are currently attached to the layer.
 - (BOOL) _hasAnyAnimations;
 // -displayIfNeeded, also for a layer to redraw because of its animations at its local time.

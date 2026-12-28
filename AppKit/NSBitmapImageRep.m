@@ -784,7 +784,7 @@ static int64_t bytesForRow(int64_t bits, int64_t width) {
 }
 
 - (NSInteger) bytesPerPlane {
-    return _bytesPerPlane;
+    return [self bytesPerRow] * [self pixelsHigh];
 }
 
 - (NSBitmapFormat) bitmapFormat {

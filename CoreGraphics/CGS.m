@@ -953,6 +953,11 @@ BOOL _CGSNativeConnectionAnotherClientIsActivated(void)
 	return [nativeConnection() anotherClientIsActivated];
 }
 
+BOOL _CGSNativeConnectionNonactivatingWindowHasFocus(void)
+{
+	return [nativeConnection() nonactivatingWindowHasFocus];
+}
+
 uint64_t _CGSNativeConnectionModifierFlags(void)
 {
 	return [nativeConnection() modifierFlags];
