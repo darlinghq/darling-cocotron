@@ -3,8 +3,8 @@
 // On macOS the answers depend on the permissions of the process, so there the test only checks
 // that asking is repeatable and does not hang; it never calls the Request functions, which may
 // show a dialog. In Darling posting is possible where the window system takes posted events (an X
-// server with XTEST and libXtst), and there AXIsProcessTrusted() answers the same; taps do not
-// cross processes, so listening is answered with no.
+// server with XTEST and libXtst, or a Wayland desktop with the RemoteDesktop portal), and there
+// AXIsProcessTrusted() answers the same; taps do not cross processes, so listening is answered with no.
 //
 // Copyright (C) 2026 Lubos Dolezel
 #include <ApplicationServices/ApplicationServices.h>

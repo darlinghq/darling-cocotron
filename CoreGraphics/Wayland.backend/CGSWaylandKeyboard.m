@@ -20,6 +20,7 @@
 
 #import "CGSWaylandKeyboard.h"
 #import "CGSConnectionWayland.h"
+#import "CGSWaylandInput.h"
 #import "CGSWaylandKeymap.h"
 #import "WaylandLibrary.h"
 #import "WaylandProtocol.h"
@@ -323,11 +324,19 @@ static const uint64_t kLeaveResignGraceNs = 1000000000ULL;
         _modifierSync = NULL;
     }
     _hasModifierKeycode = NO;
+    _modifierIsEcho = NO;
+    if (_modifierPosted != NULL)
+        CFRelease(_modifierPosted);
+    _modifierPosted = NULL;
 }
 
 - (void) flushPendingModifier {
+    if (_modifierIsEcho)
+        _CGSEventStreamBeginEcho(_modifierPosted, kCGEventFlagsChanged);
     if (_hasModifierKeycode)
         [self postModifierKeycode: (unsigned short) _modifierKeycode];
+    if (_modifierIsEcho)
+        _CGSEventStreamEndEcho();
     [self cancelPendingModifier];
 }
 
@@ -597,6 +606,7 @@ static double repeatPreferenceMilliseconds(CFStringRef key) {
     }
 
     case WP_KEYBOARD_EV_LEAVE: {
+        CGSWaylandInputForgetEchoes();
         [self releaseHeldHotKeys];
         _focus = NULL;
         [self stopKeyRepeat];
@@ -657,10 +667,17 @@ static double repeatPreferenceMilliseconds(CFStringRef key) {
         } else {
             [_heldKeyIdentities removeObjectForKey: [NSNumber numberWithUnsignedInt: keycode]];
         }
+        CGEventRef posted = NULL;
+        BOOL echo = CGSWaylandInputTakeEcho(args[2].u, pressed, &posted);
+        if (echo && modifier < 0)
+            _CGSEventStreamBeginEcho(posted, pressed ? kCGEventKeyDown : kCGEventKeyUp);
         do {
             if (modifier >= 0) {
                 _modifierKeycode = modifier;
                 _hasModifierKeycode = YES;
+                _modifierIsEcho = echo;
+                _modifierPosted = posted;
+                posted = NULL;
                 // A mask-changing key is followed by modifiers; an overlapping modifier need not be. A
                 // sync drains the compositor's already queued events even across socket reads before the
                 // idle fallback. It is not a keyboard frame or a fence for future input events.
@@ -695,6 +712,10 @@ static double repeatPreferenceMilliseconds(CFStringRef key) {
             else if (!pressed && keycode == _repeatKeycode)
                 [self stopKeyRepeat];
         } while (0);
+        if (echo && modifier < 0)
+            _CGSEventStreamEndEcho();
+        if (posted != NULL)
+            CFRelease(posted);
         if (!pressed)
             [self releaseCarbonKeyCodeForKeycode: keycode];
         break;
