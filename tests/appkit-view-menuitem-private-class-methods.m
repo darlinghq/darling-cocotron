@@ -70,13 +70,13 @@ int main(void)
 			[NSApplication sharedApplication]; // validation asks it for the target
 			NSMenu *menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
 			[menu addItem:item1];
-			[menu update];
-			CHECK([item1 isEnabled]);
 			@try {
 				[menu performActionForItemAtIndex:0];
 			} @catch (NSException *exception) {
 				CHECK(!"performing the item raises");
 			}
+			[menu update]; // after performing: a disabled item is not performed at all
+			CHECK([item1 isEnabled]);
 		}
 	}
 	if (failures) {

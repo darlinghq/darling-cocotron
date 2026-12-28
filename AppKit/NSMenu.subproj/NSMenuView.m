@@ -831,7 +831,8 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
                     // false clicks - make sure there's a delay so the user can
                     if ([event timestamp] - firstTimestamp >
                                 kMenuInitialClickThreshold &&
-                        [viewStack count] == 1 && [item isEnabled]) {
+                        [viewStack count] == 1 && [item isEnabled] &&
+                        ![item hasSubmenu]) {
                         MENUDEBUG(@"Handling selected item - exiting");
                         state = STATE_EXIT;
                     } else {
