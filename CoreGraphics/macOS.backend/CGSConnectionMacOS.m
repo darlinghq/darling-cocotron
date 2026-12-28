@@ -125,7 +125,7 @@ static int connectionEvent(const dh_event *event, void *context);
         if (sHost != NULL)
             return YES;
         int32_t status;
-        sHost = cgs_host_connect(CGS_HOST_LIBRARY, retainOwner, releaseOwner, &status);
+        sHost = cgs_host_connect(CGS_HOST_LIBRARY, retainOwner, releaseOwner, &status, NULL);
         if (sHost == NULL && status != CGS_HOST_NO_LIBRARY)
             CGSMacOSLogStatus("dh_connect", status);
         return sHost != NULL;
