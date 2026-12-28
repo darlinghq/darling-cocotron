@@ -1693,6 +1693,13 @@ CFStringRef CTFontCopyDisplayName(CTFontRef font)
     return CTFontCopyFullName(font);
 }
 
+static NSArray *namesWithLanguages(CTFontRef font, CFIndex nameID, NSArray **fallback);
+
+// Evidence: black-box observation on macOS 26.7.3 (tier 2) with three fonts made for it, with English, French and Japanese as
+// the language of the user, which makes no difference: the English name for Macintosh for the names with an ID up to 7, the
+// one for Windows for the others, else the name in the font's only other language. GUESS: the first one of several languages,
+// and the English name that there is if a font has it for one platform only. Differences: macOS reads the family, style and
+// full name from the table by the same rule; here they are those of the face. Test: tests/coretext-font-book-names.m
 CFStringRef _Nullable CTFontCopyName(CTFontRef font, CFStringRef nameKey)
 {
     if (ktFont(font) == nil || nameKey == NULL)
@@ -1705,14 +1712,39 @@ CFStringRef _Nullable CTFontCopyName(CTFontRef font, CFStringRef nameKey)
         return CTFontCopyFullName(font);
     if (CFEqual(nameKey, kCTFontStyleNameKey))
         return copyStyleName(font);
+
+    // the name IDs of the OpenType name table
+    const struct { CFStringRef key; CFIndex nameID; } tableNames[] = {
+        { kCTFontCopyrightNameKey, 0 },     { kCTFontUniqueNameKey, 3 },     { kCTFontVersionNameKey, 5 },
+        { kCTFontTrademarkNameKey, 7 },     { kCTFontManufacturerNameKey, 8 }, { kCTFontDesignerNameKey, 9 },
+        { kCTFontDescriptionNameKey, 10 },  { kCTFontVendorURLNameKey, 11 }, { kCTFontDesignerURLNameKey, 12 },
+        { kCTFontLicenseNameKey, 13 },      { kCTFontLicenseURLNameKey, 14 }, { kCTFontSampleTextNameKey, 19 },
+        { kCTFontPostScriptCIDNameKey, 20 },
+    };
+    for (size_t i = 0; i < sizeof(tableNames) / sizeof(*tableNames); i++) {
+        if (!CFEqual(nameKey, tableNames[i].key))
+            continue;
+        NSArray *found = nil;
+        NSArray *names = namesWithLanguages(font, tableNames[i].nameID, &found);
+        if (tableNames[i].nameID <= 7) {
+            // a name table is sorted, with Macintosh before Windows
+            for (NSArray *item in names) {
+                if ([[item objectAtIndex: 0] isEqualToString: @"en"]) {
+                    found = item;
+                    break;
+                }
+            }
+        }
+        return (CFStringRef) [[found objectAtIndex: 1] copy];
+    }
     return NULL;
 }
 
 // Not documented (SPI). Evidence: black-box observation on macOS 15.8.3 (tier 2): the names of the font that the
 // descriptor gives, by the keys of CTFontCopyName; NULL for a string that is no such key. On macOS 26.7.3: NULL for a NULL
-// descriptor or key. Differences: macOS 15.8.3 also gives the copyright, which CTFontCopyName here does not support.
-// macOS 26.7.3 gives NULL for a font that is not installed and for a font name with the family of another font. Here those
-// give the names of the font that CTFontCreateWithFontDescriptor makes, which may stand in for one that every macOS has.
+// descriptor or key. Differences: macOS 26.7.3 gives NULL for a font that is not installed and for a font name with the
+// family of another font. Here those give the names of the font that CTFontCreateWithFontDescriptor makes, which may stand in
+// for one that every macOS has.
 // Test: tests/coretext-font-descriptor-names.m
 CFStringRef CTFontDescriptorCopyName(CTFontDescriptorRef descriptor, CFStringRef nameKey)
 {
@@ -1728,7 +1760,7 @@ CFStringRef CTFontDescriptorCopyName(CTFontDescriptorRef descriptor, CFStringRef
 CFStringRef CTFontCopyLocalizedName(CTFontRef font, CFStringRef nameKey,
                                     CFStringRef  _Nullable *actualLanguage)
 {
-    // Only the canonical name is available and its language is unknown; callers
+    // macOS gives the name in the language of the user. This gives that of CTFontCopyName, without its language; callers
     // such as Chromium read *actualLanguage whenever it is non-NULL.
     if (actualLanguage) *actualLanguage = NULL;
     if (!font || !nameKey) return NULL;
