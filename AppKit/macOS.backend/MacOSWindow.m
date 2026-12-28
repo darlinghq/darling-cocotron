@@ -247,15 +247,19 @@ static void MacOSWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *
 
 #pragma mark - Order
 
-- (void) showWindowWithoutActivation {
-    [_cgsWindow orderWindow: kCGSOrderIn relativeTo: nil];
-    // A present while the window was hidden can have failed, and the host does not retry it.
+// Every way to show the window ends here: a present while it was hidden can have failed, and the host does not retry it.
+- (void) flushAfterShowing {
     BOOL flush;
     @synchronized(self) {
         flush = mab_show_needs_flush(&_damage, _context != nil);
     }
     if (flush)
         [self flushThroughWindow];
+}
+
+- (void) showWindowWithoutActivation {
+    [_cgsWindow orderWindow: kCGSOrderIn relativeTo: nil];
+    [self flushAfterShowing];
 }
 
 - (void) showWindowForAppActivation: (NSRect) frame {
@@ -280,10 +284,12 @@ static void MacOSWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *
 // Ordering a window next to another one shows it as well.
 - (void) placeAboveWindow: (NSInteger) otherNumber {
     [_cgsWindow orderWindow: kCGSOrderAbove relativeTo: [self windowForNumber: otherNumber]];
+    [self flushAfterShowing];
 }
 
 - (void) placeBelowWindow: (NSInteger) otherNumber {
     [_cgsWindow orderWindow: kCGSOrderBelow relativeTo: [self windowForNumber: otherNumber]];
+    [self flushAfterShowing];
 }
 
 // Interface v1 has no request for the keyboard focus, so the host decides which window has it.
