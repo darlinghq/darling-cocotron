@@ -80,3 +80,12 @@ scale-announce	MacOSGeometry.c	if (live_pct != announced_pct)	if (live_pct < ann
 scale-stale-context	MacOSGeometry.c	return context_pct != 0 && context_pct != live_pct ? MAB_SCALE_REBUILD : MAB_SCALE_KEEP;	return MAB_SCALE_KEEP;
 scale-no-context	MacOSGeometry.c	return context_pct != 0 && context_pct != live_pct	return context_pct != live_pct
 scale-rebuild-same	MacOSGeometry.c	return context_pct != 0 && context_pct != live_pct	return context_pct != 0
+extent-epsilon-big	MacOSGeometry.c	#define EPSILON 1e-9	#define EPSILON 0.1
+extent-epsilon-1e4	MacOSGeometry.c	#define EPSILON 1e-9	#define EPSILON 1e-4
+damage-no-height	MacOSGeometry.c	|| !(w > 0) || !(h > 0)	|| !(w > 0)
+damage-no-width	MacOSGeometry.c	|| !(w > 0) || !(h > 0)	|| !(h > 0)
+show-flush-always	MacOSGeometry.c	return has_backing && mab_damage_pending(damage);	return 1;
+show-flush-never	MacOSGeometry.c	return has_backing && mab_damage_pending(damage);	return 0;
+show-flush-no-backing	MacOSGeometry.c	return has_backing && mab_damage_pending(damage);	return mab_damage_pending(damage);
+show-flush-no-damage	MacOSGeometry.c	return has_backing && mab_damage_pending(damage);	return has_backing;
+show-flush-full-only	MacOSGeometry.c	return has_backing && mab_damage_pending(damage);	return has_backing && damage->full;

@@ -116,6 +116,13 @@
 // no lock is held across it: the state is read and cleared under the lock, the call is made outside it, and what became
 // of the backing meanwhile is looked at afterwards (a new backing has a new generation).
 - (void) flushBuffer {
+    // The NSWindow can let go of this window while a present waits for the host.
+    [self retain];
+    [self flushBufferRetained];
+    [self release];
+}
+
+- (void) flushBufferRetained {
     CGSWindow *cgsWindow;
     O2Context *context;
     uint32_t scalePct;
@@ -166,10 +173,17 @@
     [context release];
     [cgsWindow release];
     if (again)
-        [self performSelectorOnMainThread: @selector(flushBuffer)
+        [self performSelectorOnMainThread: @selector(flushThroughWindow)
                                withObject: nil
                             waitUntilDone: NO
                                     modes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+}
+
+- (void) flushThroughWindow {
+    if ([_delegate respondsToSelector: @selector(flushWindow)])
+        [(id) _delegate flushWindow];
+    else
+        [self flushBuffer];
 }
 
 @end

@@ -77,6 +77,9 @@ void mab_damage_mark_full(mab_damage *damage);
 void mab_damage_add(mab_damage *damage, mab_rect dirty, double w, double h, uint32_t backing_w, uint32_t backing_h);
 // Whether a flush has something to present.
 int mab_damage_pending(const mab_damage *damage);
+// Whether showing the window is to flush: a present that failed (the host cannot take pixels of a window it does not show,
+// or timed out) left all of the backing pending, and nothing else would present it.
+int mab_show_needs_flush(const mab_damage *damage, int has_backing);
 // The rectangle to present, in pixels: the whole backing unless only part is pending. What was pending is cleared, as
 // the pixels are on their way; a present that fails marks the damage full again.
 mab_rect mab_damage_take(mab_damage *damage, uint32_t backing_w, uint32_t backing_h);
