@@ -312,6 +312,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NS_EXTRA(NSTextField, self)->_writingToolsDisallowed = !value;
 }
 
+// Stored only: Darling has no Touch Bar. The documentation names no default; NO is a guess.
+- (BOOL) allowsCharacterPickerTouchBarItem {
+    return NS_EXTRA(NSTextField, self)->_allowsCharacterPickerTouchBarItem;
+}
+
+- (void) setAllowsCharacterPickerTouchBarItem: (BOOL) value {
+    NS_EXTRA(NSTextField, self)->_allowsCharacterPickerTouchBarItem = value;
+}
+
 - (BOOL) allowsWritingToolsAffordance {
     return NS_EXTRA(NSTextField, self)->_writingToolsAffordance;
 }

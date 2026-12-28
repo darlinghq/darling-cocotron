@@ -258,6 +258,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [_cell setToolTip: string forSegment: segment];
 }
 
+// Not in the public headers or documentation: Mail sends the setter to a control in the toolbar of a new message.
+// Inferred from the name: one accessibility identifier for each segment. It is only stored.
+- (void) setAccessibilityIdentifier: (NSString *) identifier forSegment: (NSInteger) segment {
+    [(id) _cell setAccessibilityIdentifier: identifier forSegment: segment];
+}
+
+- (NSString *) accessibilityIdentifierForSegment: (NSInteger) segment {
+    return [(id) _cell accessibilityIdentifierForSegment: segment];
+}
+
 - (void) setWidth: (CGFloat) width forSegment: (NSInteger) segment {
     [_cell setWidth: width forSegment: segment];
     [self setNeedsDisplay: YES];

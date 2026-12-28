@@ -645,6 +645,28 @@ static char bezelColorKey;
 
 @end
 
+// Not in the public headers or documentation: Mail sends both setters to buttons of the window of a new message.
+// Inferred from the names: the represented object is the one of the cell, and the flag is only stored.
+@implementation NSButton (NSMailButtonSPI)
+
+- (id) representedObject {
+    return [[self cell] representedObject];
+}
+
+- (void) setRepresentedObject: (id) object {
+    [[self cell] setRepresentedObject: object];
+}
+
+- (BOOL) isGuarded {
+    return NS_EXTRA(NSButton, self)->_guarded;
+}
+
+- (void) setGuarded: (BOOL) flag {
+    NS_EXTRA(NSButton, self)->_guarded = flag;
+}
+
+@end
+
 @implementation NSButton (NSCautionaryAppearance)
 
 static char cautionaryAppearanceKey;
