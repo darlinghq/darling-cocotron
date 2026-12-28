@@ -18,8 +18,8 @@ static void check(CFStringRef name, float headroom, uint32_t method, bool drawn)
     CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     CGColorSpaceRef space = CGColorSpaceCreateWithName(name);
     uint8_t source[4] = { 255, 0, 0, 255 }, target[4] = { 0, 0, 0, 0 };
-    CGContextRef from = CGBitmapContextCreate(source, 1, 1, 8, 4, space, kCGImageAlphaPremultipliedLast);
-    CGContextRef to = CGBitmapContextCreate(target, 1, 1, 8, 4, rgb, kCGImageAlphaPremultipliedLast);
+    CGContextRef from = CGBitmapContextCreate(source, 1, 1, 8, 4, space, (CGBitmapInfo) kCGImageAlphaPremultipliedLast);
+    CGContextRef to = CGBitmapContextCreate(target, 1, 1, 8, 4, rgb, (CGBitmapInfo) kCGImageAlphaPremultipliedLast);
     CGImageRef image = from != NULL ? CGBitmapContextCreateImage(from) : NULL;
     if (headroom != 0) {
         CGImageRef plain = image;

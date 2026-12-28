@@ -1,45 +1,37 @@
 // CFLAGS: -framework CoreFoundation -framework CoreGraphics
 #include <CoreFoundation/CoreFoundation.h>
 #include <dlfcn.h>
+#include <fcntl.h>
+#include <setjmp.h>
 #include <signal.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
-#include <sys/resource.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
 // Private functions that stock applications import (ColorSync Utility, QuickTime Player, Xcode and its
-// CoreRE). No permitted source documents their arguments or results, so a call prints the name and aborts. Each
-// is called in a child with its stderr piped; the pipe is read to EOF, so a long message cannot be cut short.
+// CoreRE). No permitted source documents their arguments or results, so a call prints the name and aborts. The
+// abort is caught here: one process for each of the names takes over a minute in Darling.
+static sigjmp_buf aborted;
+static int messages;
+
+static void caught(int number) {
+    (void) number;
+    siglongjmp(aborted, 1);
+}
+
 static int check(const char *name) {
     void (*function)(const void *) = (void (*)(const void *)) dlsym(RTLD_DEFAULT, name);
     if (function == NULL) { printf("FAIL: %s is not exported\n", name); return 1; }
-    int fds[2];
-    if (pipe(fds) != 0) { printf("FAIL: pipe\n"); return 1; }
-    fflush(stdout);
-    pid_t child = fork();
-    if (child == 0) {
-        dup2(fds[1], STDERR_FILENO);
-        close(fds[0]); close(fds[1]);
-        setrlimit(RLIMIT_CORE, &(struct rlimit){ 0, 0 });
+    if (sigsetjmp(aborted, 1) == 0) {
         function(name);
-        _exit(0);
+        printf("FAIL: %s did not abort\n", name);
+        return 1;
     }
-    close(fds[1]);
     char message[512] = {0};
-    size_t length = 0;
-    for (;;) {
-        char chunk[128];
-        ssize_t got = read(fds[0], chunk, sizeof chunk);
-        if (got <= 0) break;
-        for (ssize_t i = 0; i < got && length < sizeof message - 1; i++) message[length++] = chunk[i];
+    if (read(messages, message, sizeof message - 1) <= 0 || strstr(message, name) == NULL) {
+        printf("FAIL: the message of %s does not name it\n", name);
+        return 1;
     }
-    close(fds[0]);
-    int status = 0;
-    waitpid(child, &status, 0);
-    if (!(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT)) { printf("FAIL: %s did not abort\n", name); return 1; }
-    if (strstr(message, name) == NULL) { printf("FAIL: the message of %s does not name it\n", name); return 1; }
     return 0;
 }
 
@@ -71,8 +63,16 @@ int main(void) {
         "CGStyleCreateShadowWithColor", "CGTextClippingCreatePath", "shape_alloc_bounds", "shape_bounds",
         "shape_copy", "shape_count", "shape_empty", "shape_enum_alloc", "shape_enum_free", "shape_enum_next",
         "shape_free", "shape_is_empty", "shape_union" };
+    int fds[2];
+    if (pipe(fds) != 0 || dup2(fds[1], STDERR_FILENO) < 0 || fcntl(fds[0], F_SETFL, O_NONBLOCK) != 0) {
+        printf("FAIL: pipe\n");
+        return 1;
+    }
+    messages = fds[0];
+    signal(SIGABRT, caught);
     int failures = 0;
     for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) failures += check(names[i]);
+    signal(SIGABRT, SIG_DFL);
     static const char *releases[] = { "CGClipStackRelease", "CGColorCurveRelease", "CGRegionEnumeratorRelease",
         "CGSoftMaskRelease", "shape_free", "shape_enum_free" };
     for (size_t i = 0; i < sizeof releases / sizeof releases[0]; i++) {
