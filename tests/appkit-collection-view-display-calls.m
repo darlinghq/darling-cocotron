@@ -41,7 +41,7 @@ static void expect(BOOL ok, const char *format, ...)
     NSInteger count;
     NSMutableDictionary *registered; // the delegate's
     NSUInteger tooEarly, beyond;
-    BOOL reloadOnce;
+    BOOL reloadOnce, layOutOnce;
 }
 @end
 @implementation Source
@@ -58,6 +58,11 @@ static void expect(BOOL ok, const char *format, ...)
     if (reloadOnce) {
         reloadOnce = NO;
         [view reloadData];
+    }
+    if (layOutOnce) {
+        layOutOnce = NO;
+        [view setNeedsLayout: YES];
+        [view layoutSubtreeIfNeeded];
     }
     return item;
 }
@@ -235,6 +240,12 @@ int main(void)
     scrollTo(view, 30);
     expect(!source->reloadOnce, "reloaded from the data source");
     checkShown(view, delegate, "reload in the data source");
+
+    scrollTo(view, 0);
+    source->layOutOnce = YES;
+    scrollTo(view, 30);
+    expect(!source->layOutOnce, "laid out from the data source");
+    checkShown(view, delegate, "layout in the data source");
 
     scrollTo(view, 0);
     source->count = 2;
