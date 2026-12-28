@@ -2274,6 +2274,11 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
     return window;
 }
 
+- (void) pointerEnteredSurface: (struct wl_proxy *) surface {
+    CGPoint origin;
+    [[[self windowOfPointerSurface: surface origin: &origin] subsurfaceRoot] pointerEnteredSurfaceTree];
+}
+
 - (struct wl_proxy *) pointerTargetForSurface: (struct wl_proxy *) surface point: (CGPoint) point local: (CGPoint *) local {
     CGPoint origin;
     CGSWindowWayland *window = [self windowOfPointerSurface: surface origin: &origin];

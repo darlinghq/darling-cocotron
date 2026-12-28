@@ -9,6 +9,8 @@
 //   frame RRGGBB X Y W H            gives it the frame
 //   move-to-output RRGGBB X Y W H   the same, for a frame on another display: once the window was told that its surface
 //                                   cannot follow, it is hidden and shown
+//   keys RRGGBB X Y W H             shows it as a window that takes keyboard input
+//   held                            answers "HELD 1" when the process sees the A key held down, "HELD 0" when not
 //   hide RRGGBB
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
@@ -71,6 +73,14 @@ int main(void) {
         double x = 0, y = 0, width = 0, height = 0;
         sscanf(line, "%19s %x %lf %lf %lf %lf", command, &color, &x, &y, &width, &height);
         CGRect frame = CGRectMake(x, y, width, height);
+        if (strcmp(command, "held") == 0) {
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.5, false);
+            bool (*held)(int, unsigned short) = dlsym(RTLD_DEFAULT, "CGEventSourceKeyState");
+            printf("HELD %d\nDONE\n", held(0 /* combined session state */, 0 /* kVK_ANSI_A */));
+            fflush(stdout);
+            continue;
+        }
+        BOOL keys = strcmp(command, "keys") == 0;
         if (window == nil) {
             id<ToplevelWindow> (*make)(const ToplevelAttributes *) = dlsym(RTLD_DEFAULT, "_CGSNewToplevelWindow");
             ToplevelAttributes attributes = {frame, false, true};
@@ -82,8 +92,8 @@ int main(void) {
             [window setToplevelFrame: frame];
         if (strcmp(command, "hide") == 0 || displayLeft)
             [window orderWindow: OrderOut relativeTo: nil];
-        if (strcmp(command, "show") == 0 || displayLeft) {
-            ToplevelHints hints = {.kind = KindPlaced, .ownedRect = CGRectNull};
+        if (strcmp(command, "show") == 0 || keys || displayLeft) {
+            ToplevelHints hints = {.kind = KindPlaced, .acceptsKeyboardInput = keys, .ownedRect = CGRectNull};
             [window setToplevelHints: &hints];
             [window orderWindow: OrderIn relativeTo: nil];
         }

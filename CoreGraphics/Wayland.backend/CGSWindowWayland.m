@@ -1863,6 +1863,9 @@ static const CGFloat kTitleStripHeight = 22;
     if (!_ui || hints == NULL)
         return kCGErrorNotImplemented;
     _uiHints = *hints;
+    // Committed with the surface's next contents.
+    if (_uiLayerKeyboardOffered && _role == CGSWaylandRoleLayer && _uiHints.kind == kCGSToplevelKindPlaced)
+        [self sendPlacedLayerKeyboard];
     return kCGSErrorSuccess;
 }
 
@@ -2299,8 +2302,26 @@ static const CGFloat kTitleStripHeight = 22;
     }
 }
 
+- (void) sendPlacedLayerKeyboard {
+    union wl_argument mode[1] = {{.u = _uiHints.acceptsKeyboardInput ? WP_LAYER_KEYBOARD_ON_DEMAND : WP_LAYER_KEYBOARD_NONE}};
+    WaylandMarshal(_layerSurface, WP_LAYER_SURFACE_SET_KEYBOARD_INTERACTIVITY, NULL, 0, mode);
+}
+
+// A placed window that takes keyboard input has the keyboard when the user gives it to it, by a click: "on demand" (of
+// protocol version 4, which the role needs). It is asked for only once the pointer is in the window: a compositor may give
+// a surface that is mapped with it the focus at once, and showing the window is not to take the keyboard.
+- (void) pointerEnteredSurfaceTree {
+    if (_uiLayerKeyboardOffered || _role != CGSWaylandRoleLayer || _uiHints.kind != kCGSToplevelKindPlaced ||
+        !_uiHints.acceptsKeyboardInput)
+        return;
+    _uiLayerKeyboardOffered = YES;
+    [self sendPlacedLayerKeyboard];
+    [self commitUISurface];
+    [_waylandConnection flush];
+}
+
 // A window at its frame: over all other windows, moved by no other surface's exclusive zone (-1), and without the keyboard
-// focus (the protocol default).
+// focus until the user gives it (see -pointerEnteredSurfaceTree).
 - (void) createPlacedLayerRole {
     CGRect display;
     _uiLayerOutput = [_waylandConnection outputProxyForPlacingRect: [self uiDisplayFrame] displayBounds: &display];
@@ -2315,6 +2336,7 @@ static const CGFloat kTitleStripHeight = 22;
     if (_layerSurface == NULL)
         return;
     _role = CGSWaylandRoleLayer;
+    _uiLayerKeyboardOffered = NO;
     union wl_argument anchor[1] = {{.u = WP_LAYER_ANCHOR_TOP | WP_LAYER_ANCHOR_LEFT}};
     WaylandMarshal(_layerSurface, WP_LAYER_SURFACE_SET_ANCHOR, NULL, 0, anchor);
     union wl_argument zone[1] = {{.i = -1}};

@@ -161,6 +161,7 @@ typedef enum {
     CGSToplevelHints _uiHints;
     // A kCGSToplevelKindPlaced surface: its output (only to compare with), and what the compositor was told last.
     struct wl_proxy *_uiLayerOutput;
+    BOOL _uiLayerKeyboardOffered; // a placed window was told it may have the keyboard
     int32_t _uiLayerX, _uiLayerY;
     CGSize _uiMinimumSize, _uiMaximumSize;
     BOOL _uiLimitsSet;
@@ -288,6 +289,8 @@ typedef enum {
 - (CGSWindowWayland *) subsurfaceRoot;
 // Hit testing of the windows attached to this one, for the pointer (see CGSWindowWayland.m).
 - (void) commitSubsurfaceParent;
+// The pointer came into the window or one attached to it.
+- (void) pointerEnteredSurfaceTree;
 - (CGPoint) offsetInSubsurfaceRoot;
 - (struct wl_proxy *) surfaceAtPoint: (CGPoint) point localPoint: (CGPoint *) local depth: (int) depth;
 - (BOOL) isTitleStripSurface: (struct wl_proxy *) surface;

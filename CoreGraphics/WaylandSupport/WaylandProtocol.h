@@ -457,6 +457,7 @@ enum {
     WP_LAYER_ANCHOR_BOTTOM = 2,
     WP_LAYER_ANCHOR_LEFT = 4,
     WP_LAYER_ANCHOR_RIGHT = 8,
+    WP_LAYER_KEYBOARD_NONE = 0, /* zwlr_layer_surface_v1.keyboard_interactivity */
     WP_LAYER_KEYBOARD_ON_DEMAND = 2,
 
     WP_FOREIGN_TOPLEVEL_MANAGER_STOP = 0,
