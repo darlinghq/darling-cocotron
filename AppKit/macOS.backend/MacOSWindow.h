@@ -54,7 +54,7 @@
 // The backing is replaced (a new size or scale): the host forgets the old one, and the NSWindow its contexts.
 - (void) dropBacking;
 // Presents what is pending, through the NSWindow's -flushWindow when there is one, which holds back while a flush is
-// disabled and flushes at the enable.
+// disabled; what is pending then goes out with the next flush.
 - (void) flushThroughWindow;
 - (void) flushBufferRetained;
 // What the host says of the window, on the main thread.
