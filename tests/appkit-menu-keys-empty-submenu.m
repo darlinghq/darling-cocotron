@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Run with a window server and the in-window menu strip (DarlingInWindowMenuBar), like
 // appkit-menu-border-selection.m. All input is posted to this test's windows.
-// Down, Up and a letter do nothing in an open submenu that shows no items, because it is empty or because its
-// only item is hidden, also while the pointer rests on another item of the parent menu. Escape then closes the submenu, and a second one ends the tracking.
+// Down, Up and a letter do nothing in an open submenu that shows no items, because it is empty or because
+// its only item is hidden, also while the pointer rests on another item of the parent menu. Escape then
+// closes the submenu, and a second one ends the tracking.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 #include <stdlib.h>
