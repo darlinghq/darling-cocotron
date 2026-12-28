@@ -1126,3 +1126,30 @@ else ()
 	message(STATUS "AppKit: not building the Wayland backend (needs wayland-client >= 1.20, "
 		"wayland-cursor, xkbcommon and wayland-protocols headers and wayland-scanner)")
 endif ()
+
+# macOS backend: the windows are windows of a macOS host, reached through CoreGraphics' macOS backend (which needs the
+# same header, so the two are built together). The plain C files are tested as host programs in macOS.backend/tests.
+if (EXISTS "${CMAKE_SOURCE_DIR}/src/desktop-integration/darlinghost/include/darlinghost.h")
+	add_backend(macOS
+		SOURCES
+			macOS.backend/MacOSDisplay.m
+			macOS.backend/MacOSWindow.m
+			macOS.backend/MacOSWindowDrawing.m
+			macOS.backend/MacOSWindowEvents.m
+			macOS.backend/MacOSGeometry.c
+			macOS.backend/MacOSProps.c
+		INFO_PLIST
+			macOS.backend/Info.plist
+		DEPENDENCIES
+			objc
+			system
+			CoreFoundation
+			Foundation
+			AppKit
+			Onyx2D
+			CoreGraphics
+	)
+	target_include_directories(macOS_backend PRIVATE macOS.backend)
+else ()
+	message(STATUS "AppKit: not building the macOS backend (needs darlinghost.h)")
+endif ()
