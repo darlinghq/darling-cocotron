@@ -1,0 +1,58 @@
+/* AppKit macOS backend: which window properties the host can honour.
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy of
+ this software and associated documentation files (the "Software"), to deal in
+ the Software without restriction, including without limitation the rights to
+ use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+ of the Software, and to permit persons to whom the Software is furnished to do
+ so, subject to the following conditions:
+
+ The above copyright notice and this permission notice shall be included in all
+ copies or substantial portions of the Software.
+
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ SOFTWARE. */
+
+// Plain C. plans/gui-backend-contract.md section 9 ("CGWindow -setLevel:, ..."): the host windows are borderless, opaque,
+// without shadow, at the normal level, and they take the mouse.
+
+#ifndef MACOSPROPS_H
+#define MACOSPROPS_H
+
+#include <stdint.h>
+
+// The bits of NSWindowStyleMask that ask for a frame the host draws: Titled, Closable, Miniaturizable, Resizable.
+// MacOSWindow.m asserts that they are the values of NSWindow.h.
+#define MAB_STYLE_FRAME_BITS 0x0Fu
+
+// The window properties that are sent before the platform window exists, and so are read when it is made.
+typedef struct mab_props {
+    long level;
+    uint64_t style_mask;
+    int opaque;
+    double alpha;
+    int has_shadow;
+    int ignores_mouse;
+} mab_props;
+
+typedef enum {
+    MAB_PROP_OK,
+    MAB_PROP_LEVEL,
+    MAB_PROP_STYLE,
+    MAB_PROP_OPAQUE,
+    MAB_PROP_ALPHA,
+    MAB_PROP_SHADOW,
+    MAB_PROP_IGNORES_MOUSE
+} mab_prop_problem;
+
+// Whether a style mask is one the host can show: borderless, whatever else is set (AppKit's private window bit among it).
+int mab_style_ok(uint64_t style_mask);
+// The first property, in the order of the enum, that the host cannot honour; MAB_PROP_OK when there is none.
+mab_prop_problem mab_props_problem(const mab_props *props);
+
+#endif
