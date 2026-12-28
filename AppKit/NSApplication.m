@@ -43,6 +43,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSPanel.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSScreen.h>
+#import <AppKit/NSSecureTextView.h>
 #import <AppKit/NSSheetContext.h>
 #import <AppKit/NSSpellChecker.h>
 #import <AppKit/NSStatusBar_(Private).h>
@@ -1001,6 +1002,20 @@ static NSCursor *cursorRectCursor = nil;
 
     [next release];
     [previous release];
+    [self _updateSecureEventInput];
+}
+
+// Secure event input is on while a secure text field has the keyboard (Apple's Technical Note TN2150).
+- (void) _updateSecureEventInput {
+    static BOOL focused;
+    // A panel can have the keyboard while the application is not active.
+    BOOL keyboard = [self isActive] || [_keyWindow _isActive];
+    BOOL now = keyboard && [[_keyWindow _currentFirstResponder] isKindOfClass: [NSSecureTextView class]];
+
+    if (now != focused) {
+        focused = now;
+        _CGSSetSecureTextFieldFocused(now);
+    }
 }
 
 // The icon of the main bundle, named by CFBundleIconFile (the name may leave out the .icns extension).
@@ -1163,6 +1178,7 @@ static NSImage *iconOfApplicationBundle(NSBundle *bundle) {
             postNotificationName: NSApplicationWillBecomeActiveNotification
                           object: self];
     NS_EXTRA(NSApplication, self)->_isActive = YES;
+    [self _updateSecureEventInput];
     [_windows makeObjectsPerformSelector: @selector(_updateLevelForActivation)];
     [[NSNotificationCenter defaultCenter]
             postNotificationName: NSApplicationDidBecomeActiveNotification
@@ -3566,6 +3582,7 @@ static NSTimeInterval lastActivationTime;
     }
     if (!NS_EXTRA(NSApplication, self)->_isActive) {
         NS_EXTRA(NSApplication, self)->_isActive = YES;
+        [self _updateSecureEventInput];
         [_windows makeObjectsPerformSelector: @selector(_updateLevelForActivation)];
         [[NSNotificationCenter defaultCenter]
                 postNotificationName: NSApplicationDidBecomeActiveNotification
@@ -3655,6 +3672,7 @@ static NSTimeInterval lastActivationTime;
             postNotificationName: NSApplicationWillResignActiveNotification
                           object: self];
     NS_EXTRA(NSApplication, self)->_isActive = NO;
+    [self _updateSecureEventInput];
     [_windows makeObjectsPerformSelector: @selector(_updateLevelForActivation)];
 
     // Exposed menus are running tight event tracking loops and would remain

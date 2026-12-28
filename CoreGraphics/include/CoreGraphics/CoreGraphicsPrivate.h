@@ -435,6 +435,16 @@ int CPSGetCurrentProcess(CPSProcessSerNum* psn);
 // Makes the calling process a regular application of the window system (it publishes that activation
 // policy). kCGErrorCannotComplete for another process, whose policy only it can publish.
 int CPSEnableForegroundOperation(CPSProcessSerNum* psn, uint32_t flags1, uint32_t flags2, uint32_t flags3, uint32_t flags4);
+
+// Secure event input (CGSecureEventInput.m). The calls count: it is on until as many _CGSDisableSecureEventInput() as
+// _CGSEnableSecureEventInput() were made, or while a secure text field of the process has the keyboard. The question is
+// about all processes of the user, and the answer is yes if it cannot be told. kCGErrorCannotComplete when the others
+// will not see it.
+extern CGError _CGSEnableSecureEventInput(void);
+extern CGError _CGSDisableSecureEventInput(void);
+extern void _CGSSetSecureTextFieldFocused(bool focused);
+extern bool _CGSIsSecureEventInputEnabled(void);
+
 // _CGSRequestFrontApplication() for the process: its errors, kCGErrorNoneAvailable for a serial
 // number that names no live process.
 int CPSSetFrontProcess(CPSProcessSerNum* psn);

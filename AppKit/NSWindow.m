@@ -240,6 +240,7 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
 - (void) _setKeyWindow: (NSWindow *) window;
 - (NSWindow *) _windowWithKeyStatus;
 - (NSWindow *) _windowWithMainStatus;
+- (void) _updateSecureEventInput;
 @end
 
 @interface _NSKeyViewPosition : NSObject {
@@ -2692,6 +2693,7 @@ static NSArray *onScreenWindowDescriptions(void) {
 
 - (void) _setCurrentFirstResponder: (NSResponder *) responder {
     objc_storeWeakOrNil((id *) &_firstResponder, responder == self ? nil : responder);
+    [NSApp _updateSecureEventInput];
 }
 
 + (BOOL) automaticallyNotifiesObserversForKey: (NSString *) key {
@@ -6180,6 +6182,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
                               withObject: self];
 
     NS_EXTRA(NSWindow, self)->_isActive = YES;
+    [NSApp _updateSecureEventInput];
     // A key window that is fully transparent (alphaValue 0) has no focus of its own on a display
     // where the focus follows the visible windows; the focus arriving in another window of the
     // application must not take the key status away from it (ordering a window in does not make
@@ -6226,6 +6229,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
                               withObject: self];
 
     NS_EXTRA(NSWindow, self)->_isActive = NO;
+    [NSApp _updateSecureEventInput];
 
     // The keyboard went back to another application, and this one was not active: it has no key window now.
     if ([self _isNonactivatingPanel] && [self isKeyWindow] && ![NSApp isActive]) {
