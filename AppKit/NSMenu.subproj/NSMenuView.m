@@ -629,19 +629,15 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
                 }
             }
 
-            // An open submenu can be empty, or have only hidden items: there is nothing to move to in it.
-            if ([[activeMenuView itemArray] count] == 0 &&
-                (keyboardNavigationAction == kNSMenuKeyboardNavigationUp ||
-                 keyboardNavigationAction == kNSMenuKeyboardNavigationDown ||
-                 keyboardNavigationAction == kNSMenuKeyboardNavigationLetter))
-                keyboardNavigationAction = kNSMenuKeyboardNavigationNone;
-
             switch (keyboardNavigationAction) {
             case kNSMenuKeyboardNavigationUp: {
                 MENUDEBUG(@"Up...");
 
                 NSUInteger oldIndex = [activeMenuView selectedItemIndex];
                 NSArray *items = [activeMenuView itemArray];
+                // An open submenu can be empty, or have only hidden items: there is nothing to move to in it.
+                if ([items count] == 0)
+                    break;
                 // Look for the next enabled item by search up and wrapping
                 // around the bottom
                 NSUInteger newIndex = 0;
@@ -678,6 +674,8 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
                 MENUDEBUG(@"Down...");
                 NSUInteger oldIndex = [activeMenuView selectedItemIndex];
                 NSArray *items = [activeMenuView itemArray];
+                if ([items count] == 0)
+                    break;
                 // Look for the next enabled item by search down and wrapping
                 // around to the top
                 NSUInteger newIndex = 0;
@@ -751,6 +749,8 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
                                                  length: 1] uppercaseString];
                 NSUInteger oldIndex = [activeMenuView selectedItemIndex];
                 NSArray *items = [activeMenuView itemArray];
+                if ([items count] == 0)
+                    break;
                 // Look for the next enabled item by search down and wrapping
                 // around to the top
                 NSUInteger newIndex = 0;
