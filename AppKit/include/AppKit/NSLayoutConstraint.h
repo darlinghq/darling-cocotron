@@ -19,6 +19,7 @@
 
 #import <AppKit/AppKitExport.h>
 #import <AppKit/AppKitIvarLayout.h>
+#import <AppKit/NSAnimation.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/NSObject.h>
 #import <Foundation/NSArray.h>
@@ -84,7 +85,7 @@ typedef NS_OPTIONS(NSUInteger, NSLayoutFormatOptions) {
 
 @class NSLayoutAnchor;
 
-@interface NSLayoutConstraint : NSObject
+@interface NSLayoutConstraint : NSObject <NSAnimatablePropertyContainer>
 {
     NS_LEGACY_IVAR_PAD(_NSLayoutConstraintReserved, 44)
     NS_EXTRA_IVARS_BEGIN(NSLayoutConstraint)

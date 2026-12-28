@@ -88,6 +88,7 @@ enum {
 - (NSInteger) indexOfTickMarkAtPoint: (NSPoint) point;
 
 - (double) tickMarkValueAtIndex: (NSInteger) index;
+- (void) drawTickMarks;
 - (double) closestTickMarkValueToValue: (double) value;
 
 - (NSRect) trackRect;

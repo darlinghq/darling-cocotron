@@ -730,6 +730,11 @@ APPKIT_EXPORT NSDefinitionPresentationType const NSDefinitionPresentationTypeDic
 
 @end
 
+@protocol NSViewLayerContentScaleDelegate <NSObject>
+@optional
+- (BOOL) layer: (CALayer *) layer shouldInheritContentsScale: (CGFloat) newScale fromWindow: (NSWindow *) window;
+@end
+
 @protocol NSViewToolTipOwner <NSObject>
 - (NSString *) view: (NSView *) view
         stringForToolTip: (NSToolTipTag) tag
