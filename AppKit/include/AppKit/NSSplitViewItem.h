@@ -60,6 +60,7 @@ APPKIT_EXPORT const CGFloat NSSplitViewItemUnspecifiedDimension;
     NSView *_hostView;
     NSMutableArray *_topAccessories;
     NSMutableArray *_bottomAccessories;
+    BOOL _hasBaseVibrancyEffect;
     NS_EXTRA_IVARS_END(NSSplitViewItem)
 }
 
