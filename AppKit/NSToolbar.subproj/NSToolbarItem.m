@@ -672,6 +672,16 @@ static NSView *copyToolbarItemView(NSView *view) {
     }
 }
 
+// The room the label needs: as wide as the widest of the label and the possible labels.
+- (NSSize) _labelSizeForSizeMode: (NSToolbarSizeMode) sizeMode {
+    NSDictionary *attributes = [NS_EXTRA(NSToolbarItem, self)->_toolbar _labelAttributesForSizeMode: sizeMode];
+    NSSize size = [NS_EXTRA(NSToolbarItem, self)->_label sizeWithAttributes: attributes];
+
+    for (NSString *label in NS_EXTRA(NSToolbarItem, self)->_possibleLabels)
+        size.width = MAX(size.width, [label sizeWithAttributes: attributes].width);
+    return size;
+}
+
 - (NSSize) _labelSize {
     switch ([NS_EXTRA(NSToolbarItem, self)->_toolbar displayMode]) {
     case NSToolbarDisplayModeIconOnly:
@@ -683,16 +693,6 @@ static NSView *copyToolbarItemView(NSView *view) {
     default:
         return [self _labelSizeForSizeMode: [NS_EXTRA(NSToolbarItem, self)->_toolbar sizeMode]];
     }
-}
-
-// The room the label needs: as wide as the widest of the label and the possible labels.
-- (NSSize) _labelSizeForSizeMode: (NSToolbarSizeMode) sizeMode {
-    NSDictionary *attributes = [NS_EXTRA(NSToolbarItem, self)->_toolbar _labelAttributesForSizeMode: sizeMode];
-    NSSize size = [NS_EXTRA(NSToolbarItem, self)->_label sizeWithAttributes: attributes];
-
-    for (NSString *label in NS_EXTRA(NSToolbarItem, self)->_possibleLabels)
-        size.width = MAX(size.width, [label sizeWithAttributes: attributes].width);
-    return size;
 }
 
 - (NSSize) sizeForSizeMode: (NSToolbarSizeMode) sizeMode
