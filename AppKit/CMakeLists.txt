@@ -26,28 +26,36 @@ set(OpenGL_GL_PREFERENCE "GLVND")
 # structure of a cursor: AppKit sources use the first.
 add_definitions(-DQD_NO_CURSOR_TYPEDEF)
 
-find_package(X11 REQUIRED)
-if (NOT X11_Xrandr_FOUND)
-	message(FATAL_ERROR "XRandR not found")
-endif (NOT X11_Xrandr_FOUND)
-if (NOT X11_Xkb_FOUND)
-	message(FATAL_ERROR "Xkb not found")
-endif (NOT X11_Xkb_FOUND)
-if (NOT X11_Xcursor_FOUND)
-	message(FATAL_ERROR "Xcursor not found")
-endif (NOT X11_Xcursor_FOUND)
-if (NOT X11_Xext_FOUND)
-	message(FATAL_ERROR "Xext not found")
-endif (NOT X11_Xext_FOUND)
-if (NOT X11_Xkbfile_FOUND)
-	message(FATAL_ERROR "Xkbfile not found")
-endif (NOT X11_Xkbfile_FOUND)
+# The X11 libraries and the OpenGL headers (X11Window.h includes GL/glx.h) are asked for only when the X11 backend is built.
+# A build for a host without X11, as macOS, sets DARLING_X11_BACKEND to OFF; CoreGraphics reads the same option.
+option(DARLING_X11_BACKEND "Build the X11 backends of AppKit and CoreGraphics" ON)
+
+if (DARLING_X11_BACKEND)
+	find_package(X11 REQUIRED)
+	if (NOT X11_Xrandr_FOUND)
+		message(FATAL_ERROR "XRandR not found")
+	endif (NOT X11_Xrandr_FOUND)
+	if (NOT X11_Xkb_FOUND)
+		message(FATAL_ERROR "Xkb not found")
+	endif (NOT X11_Xkb_FOUND)
+	if (NOT X11_Xcursor_FOUND)
+		message(FATAL_ERROR "Xcursor not found")
+	endif (NOT X11_Xcursor_FOUND)
+	if (NOT X11_Xext_FOUND)
+		message(FATAL_ERROR "Xext not found")
+	endif (NOT X11_Xext_FOUND)
+	if (NOT X11_Xkbfile_FOUND)
+		message(FATAL_ERROR "Xkbfile not found")
+	endif (NOT X11_Xkbfile_FOUND)
+endif ()
 
 find_package(Freetype REQUIRED)
 
 # We do not link to host's libGL (directly),
 # but we still need to include its headers
-find_package(OpenGL REQUIRED)
+if (DARLING_X11_BACKEND)
+	find_package(OpenGL REQUIRED)
+endif ()
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(PC_CAIRO cairo)
@@ -969,6 +977,8 @@ function(add_backend name)
 	endif (BACKEND_RESOURCES)
 endfunction(add_backend)
 
+# Not indented, to keep the change small: the block ends at the endif() before the Wayland backend.
+if (DARLING_X11_BACKEND)
 add_backend(X11
 	SOURCES
 		X11.backend/X11Display.m
@@ -1034,6 +1044,7 @@ if (DARLING_PPC)
 		coredata_ppc_mirror_target coretext_ppc_mirror_target coregraphics_ppc_mirror_target onyx2d_ppc_mirror_target
 		cf_ppc_mirror foundation_ppc_mirror_target)
 	darling_ppc_merge(X11_backend X11_backend)
+endif ()
 endif ()
 
 
