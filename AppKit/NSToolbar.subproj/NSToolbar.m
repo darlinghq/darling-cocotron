@@ -59,6 +59,11 @@ const NSNotificationName NSToolbarChangeAppearanceNotification =
 - (NSView *) _enclosingView;
 @end
 
+@interface NSFont (NSToolbarLabelFonts)
++ (CGFloat) toolbarLabelFontSizeForToolbarSize: (NSUInteger) sizeMode;
++ (NSFont *) toolbarLabelFontOfSize: (CGFloat) size;
+@end
+
 @implementation NSToolbar
 
 - (NSDictionary *) _labelAttributesForSizeMode: (NSToolbarSizeMode) sizeMode {
@@ -68,23 +73,10 @@ const NSNotificationName NSToolbarChangeAppearanceNotification =
     [style setLineBreakMode: NSLineBreakByClipping];
     [style setAlignment: NSCenterTextAlignment];
 
-    switch (sizeMode) {
-    case NSToolbarSizeModeSmall:
-        return [NSDictionary
-                dictionaryWithObjectsAndKeys: [NSFont systemFontOfSize: 10.0],
-                                              NSFontAttributeName, style,
-                                              NSParagraphStyleAttributeName,
-                                              nil];
+    NSFont *font = [NSFont toolbarLabelFontOfSize: [NSFont toolbarLabelFontSizeForToolbarSize: sizeMode]];
 
-    case NSToolbarSizeModeRegular:
-    case NSToolbarSizeModeDefault:
-    default:
-        return [NSDictionary
-                dictionaryWithObjectsAndKeys: [NSFont systemFontOfSize: 11.0],
-                                              NSFontAttributeName, style,
-                                              NSParagraphStyleAttributeName,
-                                              nil];
-    }
+    return [NSDictionary dictionaryWithObjectsAndKeys: font, NSFontAttributeName, style,
+                                                       NSParagraphStyleAttributeName, nil];
 }
 
 - (NSDictionary *) _labelAttributes {

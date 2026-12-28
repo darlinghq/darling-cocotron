@@ -25,6 +25,10 @@
 
 @implementation NSTextIndicatorOverlay
 
+// Nothing is masked because the overlay draws nothing here.
++ (void) setMaskReferenceClassNames: (id) names {
+}
+
 - (instancetype) initWithFrame: (NSRect) frame {
     if ((self = [super initWithFrame: frame]))
         [self setWantsLayer: YES];

@@ -110,6 +110,7 @@ static const NSModalResponse NSAlertThirdButtonReturn = 1002;
 @end
 
 @protocol NSAlertDelegate <NSObject>
+@optional
 - (BOOL) alertShowHelp: (NSAlert *) alert;
 @end
 

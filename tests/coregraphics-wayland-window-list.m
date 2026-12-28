@@ -251,8 +251,9 @@ int main(int argc, char **argv) {
         CHECK(child.pid != 0 && listsMatch(&child, "again", 3), "the windows of another process are listed before they are shown");
         CHECK(listsMatch(&child, "show", 3), "shown windows, in the order of their owner");
         NSDictionary *entry = firstWindowOf(child.pid);
-        BOOL titles = CGPreflightScreenCaptureAccess();
-        printf("  screen capture access %d, title %s\n", titles, [[[entry objectForKey: (id) kCGWindowName] description] UTF8String]);
+        // Darling keeps no screen recording permission: it gives the titles also where it cannot capture.
+        BOOL titles = access("/Volumes/SystemRoot/proc", F_OK) == 0 || CGPreflightScreenCaptureAccess();
+        printf("  titles expected %d, title %s\n", titles, [[[entry objectForKey: (id) kCGWindowName] description] UTF8String]);
         if (getenv("WAYLAND_DISPLAY") == NULL)
             printf("SKIP: on X11 no title of another process is listed\n");
         else

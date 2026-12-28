@@ -3,6 +3,12 @@
 #import <QuartzCore/CoreImage.h>
 
 @class NSBitmapImageRep;
+@class NSColor;
+
+@interface CIColor (NSAppKitAdditions)
+// nil for a color without color components (a pattern)
+- (instancetype) initWithColor: (NSColor *) color;
+@end
 
 @interface CIImage (CIImageRepAdditions)
 - initWithBitmapImageRep: (NSBitmapImageRep *) bitmapImageRep;

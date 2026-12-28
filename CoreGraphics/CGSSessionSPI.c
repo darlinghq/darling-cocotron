@@ -16,8 +16,15 @@
 */
 
 #include <CoreGraphics/CGSSessionSPI.h>
+#include <CoreGraphics/CGSession.h>
 
 // The documented user name key is CFSTR("kCGSSessionUserNameKey") (CGSession.h, kCGSessionUserNameKey).
 const CFStringRef kCGSSessionUserNameKey = CFSTR("kCGSSessionUserNameKey");
 // GUESS: the long user name key follows the same spelling; no public header gives its string.
 const CFStringRef kCGSSessionLongUserNameKey = CFSTR("kCGSSessionLongUserNameKey");
+
+// Measured on macOS 26 (cristim/darling Actions run 52124823107): the entries of the public dictionary with equal values,
+// and one more, which is not known and left out here. Test: coregraphics-cgs-session-properties.c.
+CFDictionaryRef CGSSessionCopyCurrentSessionProperties(void) {
+    return CGSessionCopyCurrentDictionary();
+}

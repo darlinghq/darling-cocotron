@@ -157,6 +157,16 @@ const CGFloat NSTableViewDefaultRowHeight = 17.0f;
     return [super _replacementKeyPathForBinding: binding];
 }
 
+// Private, but programs that draw a sort indicator of their own ask the table classes for it. Black-box observation on
+// Mac OS X 10.14.4: NSTableView and NSOutlineView answer the two sort indicator images of +[NSImage imageNamed:].
++ (NSImage *) _defaultTableHeaderSortImage {
+    return [NSImage imageNamed: @"NSAscendingSortIndicator"];
+}
+
++ (NSImage *) _defaultTableHeaderReverseSortImage {
+    return [NSImage imageNamed: @"NSDescendingSortIndicator"];
+}
+
 + (Class) _binderClassForBinding: (id) binding {
     if ([binding isEqual: @"content"])
         return [_NSTableViewContentBinder class];
@@ -173,6 +183,10 @@ const CGFloat NSTableViewDefaultRowHeight = 17.0f;
     // if the table view doesn't have any bindings at this point, it needs to
     // have its content, sortDescriptors and selectedIndexes bindings
     // established
+    // Only an array controller has the objects, the order and the selection to bind to: a column may as well be bound
+    // to another object, such as the user defaults controller (Cocoa Bindings, "NSTableColumn").
+    if (![destination isKindOfClass: [NSArrayController class]])
+        return;
     if ([[self _allUsedBinders] count] == 0) {
         [self bind: @"content"
                    toObject: destination
@@ -475,7 +489,7 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
     return _delegate;
 }
 
-- (NSView *) headerView {
+- (NSTableHeaderView *) headerView {
     return _headerView;
 }
 
@@ -1732,6 +1746,24 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     [self scrollRectToVisible: [self rectOfColumn: index]];
 }
 
+// QUIRK: the table answers these, its scroll view does not. They go to the top or bottom of the document, content insets
+// included, and keep the horizontal position and the selection: Tier 2 (black-box), macOS 26,
+// tests/appkit-table-scroll-document.m
+- (void) _darlingScrollToDocumentY: (CGFloat) y {
+    NSClipView *clipView = [[self enclosingScrollView] contentView];
+
+    // The clip view constrains a point beyond the document to its first or last position.
+    [clipView scrollToPoint: NSMakePoint([clipView bounds].origin.x, y)];
+}
+
+- (void) scrollToBeginningOfDocument: (id) sender {
+    [self _darlingScrollToDocumentY: -CGFLOAT_MAX];
+}
+
+- (void) scrollToEndOfDocument: (id) sender {
+    [self _darlingScrollToDocumentY: CGFLOAT_MAX];
+}
+
 // This also resizes the row heights cache size as appropriate.
 - (void) noteHeightOfRowsWithIndexesChanged: (NSIndexSet *) indexSet {
     NSInteger numberOfRows = [self numberOfRows];
@@ -2598,14 +2630,15 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 }
 
 - (BOOL) abortEditing {
-    [super abortEditing];
+    BOOL aborted = [super abortEditing];
+
     [_editingCell release];
     _editingCell = nil;
     [self setNeedsDisplayInRect: NSInsetRect(NS_EXTRA(NSTableView, self)->_editingBorder, -1, -1)];
     NS_EXTRA(NSTableView, self)->_editingFrame = NSMakeRect(-1, -1, -1, -1);
     _editedRow = -1;
     _editedColumn = -1;
-    return NO;
+    return aborted;
 }
 
 - (void) textDidEndEditing: (NSNotification *) note {
@@ -4243,7 +4276,10 @@ static void markSubtreeNeedsDisplay(NSView *view) {
 // Hands out a view for the identifier: one that left the table earlier, else
 // one made from the nib registered for the identifier, else nil. The caller
 // owns the placement; the table keeps track of the view once it is returned
-// from tableView:viewForTableColumn:row:.
+// from tableView:viewForTableColumn:row:. A view that is handed out again is sent
+// prepareForReuse, as the documentation of NSView says (test: tests/appkit-table-view-reuse.m).
+// QUIRK: it is sent here, as the view is handed out, and not when the view leaves the table. Not documented. Evidence:
+// black-box observation on macOS 26.7.3 and 10.14.4 (tier 2). Test: tests/appkit-table-view-reuse.m
 - (NSView *) makeViewWithIdentifier: (NSString *) identifier owner: (id) owner {
     if (identifier == nil)
         return nil;
@@ -4254,6 +4290,7 @@ static void markSubtreeNeedsDisplay(NSView *view) {
         NSView *view = [[[queue lastObject] retain] autorelease];
 
         [queue removeLastObject];
+        [view prepareForReuse];
         return view;
     }
 

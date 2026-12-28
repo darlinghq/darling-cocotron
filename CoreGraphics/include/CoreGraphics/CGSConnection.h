@@ -78,10 +78,16 @@
 -(BOOL) supportsTranslucentToplevels;
 // A new opaque image of the screen under `rect` (global space, points), in the display's pixels, with the pointer's
 // picture when asked; the caller releases it. NULL when the window system does not let a client read the screen,
-// which is the default.
--(CGImageRef) newImageOfScreenRect:(CGRect)rect showsCursor:(BOOL)showsCursor;
+// which is the default. A filter (the _kCGSDisplayStream* keys of CGSWindow.h) chooses the windows in it: NULL as well when
+// the window system cannot leave the others out, and when the filter's single window cannot be read. This can wait for that
+// window to draw itself. With `again`, for a caller that asks time after time, it does so only once in vain.
+-(CGImageRef) newImageOfScreenRect:(CGRect)rect showsCursor:(BOOL)showsCursor filter:(NSDictionary*)filter again:(BOOL)again;
+// Whether the window system lets a client read the screen, so that the method above gives images. NO is the default.
+-(BOOL) canReadScreen;
 // Whether events this process posts can reach other programs.
 -(BOOL) canPostEvents;
+// Asks the user to allow that, where the window system wants it, without waiting for the answer. The default does nothing.
+-(void) requestPostEvents;
 // Gives a posted keyboard, mouse or scroll event to the window system, which delivers it to whatever is under the
 // pointer or has the keyboard, this process included. NO: it cannot, the event stays in the process.
 -(BOOL) postEventToWindowSystem:(CGEventRef)event;
@@ -109,8 +115,8 @@
 
 // The windows of Darling processes, front to back, each described with the
 // kCGWindow* keys of CGWindowListCopyWindowInfo(). The windows of other processes
-// carry kCGWindowName only where CGPreflightScreenCaptureAccess() answers yes, and
-// on X11 never. The default implementation knows no windows.
+// carry kCGWindowName and their sharing state: Darling keeps no screen recording
+// permission. The default implementation knows no windows.
 -(NSArray<NSDictionary*>*) copyWindowDescriptions;
 
 // Mouse location in CG coordinates, i.e. relative to the upper left corner
@@ -280,6 +286,7 @@
 // object with the keyboard focus, the modifier flags with the device bits, the end of the focus
 // on a destroyed object and the keyboard layout group in effect. The defaults know nothing.
 -(void*) keyboardFocus;
+-(BOOL) nonactivatingWindowHasFocus;
 -(uint64_t) modifierFlags;
 // The modifier flags the window system says are held now: the state of the session's keyboard, which may differ
 // from what the decoder has seen of the process' own events (no window of the process had the focus). The

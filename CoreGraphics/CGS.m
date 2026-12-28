@@ -411,6 +411,38 @@ void _CGSSetProcessActivationPolicy(int policy)
 	notify_set_state(token, (start != 0 ? start : 1) * 4 + (uint64_t) (policy + 1));
 }
 
+// Whether the program may ask for the keyboard focus by its kind: what it declared with a policy, else the
+// LSUIElement and LSBackgroundOnly keys of its Info.plist. A program that declares neither may.
+bool _CGSProgramTakesFocus(void)
+{
+	if (g_ownActivationPolicy >= 0)
+		return g_ownActivationPolicy == 0;
+
+	NSBundle* bundle = [NSBundle mainBundle];
+
+	return ![[bundle objectForInfoDictionaryKey: @"LSUIElement"] boolValue]
+		&& ![[bundle objectForInfoDictionaryKey: @"LSBackgroundOnly"] boolValue];
+}
+
+CGError _CGSRequestWindowKeyboardFocus(uint32_t connection, uint32_t wid)
+{
+	// The first request is the program coming up, which may take the focus as an application that is launching
+	// does; later ones only while it is the front process.
+	static BOOL asked;
+	CGSWindow* window = [_CGSConnectionForID(connection) windowForId: wid];
+
+	if (window == nil)
+		return kCGErrorIllegalArgument;
+	if (!_CGSProgramTakesFocus())
+		return kCGErrorSuccess;
+
+	pid_t front = 0;
+	BOOL active = !asked || (_CGSGetFrontProcess(&front) == kCGErrorSuccess && front == getpid());
+
+	asked = YES;
+	return [window requestPlainKeyboardFocus: active];
+}
+
 CGError _CGSGetProcessActivationPolicy(pid_t pid, int* policy)
 {
 	if (pid <= 0 || policy == NULL)
@@ -953,6 +985,11 @@ BOOL _CGSNativeConnectionAnotherClientIsActivated(void)
 	return [nativeConnection() anotherClientIsActivated];
 }
 
+BOOL _CGSNativeConnectionNonactivatingWindowHasFocus(void)
+{
+	return [nativeConnection() nonactivatingWindowHasFocus];
+}
+
 uint64_t _CGSNativeConnectionModifierFlags(void)
 {
 	return [nativeConnection() modifierFlags];
@@ -1440,6 +1477,12 @@ void* _CGSNativeWindowForSurfaceID(CGSConnectionID connId, CGSWindowID winId, CG
 CGError _CGSCreateDisplayOverlayWindow(CGSConnectionID connId, CGRect bounds,
                                        CGSWindowID* winId, void** drawable)
 {
+	return _CGSCreateDisplayOverlayWindowWithStyle(connId, bounds, 0, winId, drawable);
+}
+
+CGError _CGSCreateDisplayOverlayWindowWithStyle(CGSConnectionID connId, CGRect bounds,
+                                                uint32_t styleFlags, CGSWindowID* winId, void** drawable)
+{
 	if (winId == NULL || drawable == NULL)
 		return kCGErrorIllegalArgument;
 
@@ -1460,6 +1503,9 @@ CGError _CGSCreateDisplayOverlayWindow(CGSConnectionID connId, CGRect bounds,
 	CGSWindowID wid = window.windowId;
 	void* native = NULL;
 	err = [window becomeDisplayOverlay: &native];
+	// The style is set before the window is shown: it says whether showing it moves the keyboard focus
+	if (err == kCGSErrorSuccess && styleFlags != 0)
+		err = [window setStyle: styleFlags];
 	if (err == kCGSErrorSuccess)
 		err = [window orderWindow: kCGSOrderAbove relativeTo: nil];
 	if (err != kCGSErrorSuccess)

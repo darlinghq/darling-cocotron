@@ -32,19 +32,19 @@ typedef NS_ENUM(NSUInteger, NSTextTableLayoutAlgorithm) {
 @interface NSTextTable : NSTextBlock {
     NS_LEGACY_IVAR_PAD(_NSTextTableReserved, 16)
     NS_EXTRA_IVARS_BEGIN(NSTextTable)
-    unsigned _numberOfColumns;
+    NSUInteger _numberOfColumns;
     BOOL _collapsesBorders;
     BOOL _hidesEmptyCells;
     NSTextTableLayoutAlgorithm _layoutAlgorithm;
     NS_EXTRA_IVARS_END(NSTextTable)
 }
 
-- (unsigned) numberOfColumns;
+- (NSUInteger) numberOfColumns;
 - (BOOL) collapsesBorders;
 - (BOOL) hidesEmptyCells;
 - (NSTextTableLayoutAlgorithm) layoutAlgorithm;
 
-- (void) setNumberOfColumns: (unsigned) numberOfColumns;
+- (void) setNumberOfColumns: (NSUInteger) numberOfColumns;
 - (void) setCollapsesBorders: (BOOL) yorn;
 - (void) setHidesEmptyCells: (BOOL) yorn;
 - (void) setLayoutAlgorithm: (NSTextTableLayoutAlgorithm) algorithm;

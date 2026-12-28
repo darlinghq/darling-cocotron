@@ -96,6 +96,9 @@ typedef enum {
 	// The first frame of the window's backing since the window was shown went to the window system. Windows that the
 	// window system shows only over a window with contents (Wayland: pop-ups) can be shown from now on.
 	kCGSToplevelEventContentsShown,
+	// The frame of a kCGSToplevelKindPlaced window went to another display, which the window system's surface cannot follow
+	// it to: the window stays where it was until the UI layer hides and shows it.
+	kCGSToplevelEventDisplayLeft,
 } CGSToplevelEventKind;
 
 // What kCGSToplevelEventConfigured carries.
@@ -147,6 +150,9 @@ typedef enum {
 	// The background of the desktop: on every desktop, below all windows, without a frame, not taking the focus. Where the
 	// window system has no such role the window is an ordinary toplevel.
 	kCGSToplevelKindDesktop,
+	// A window that is above the windows of other applications too, exactly where its frame is, and does not take the
+	// keyboard focus when it is shown. Where the window system has no such role the window is an ordinary toplevel.
+	kCGSToplevelKindPlaced,
 } CGSToplevelKind;
 
 typedef struct {
@@ -158,6 +164,11 @@ typedef struct {
 	bool takesFocusWhenShown;
 	// Not listed in a task bar or pager.
 	bool skipsTaskList;
+	// The keyboard focus in the window does not make its application the active one: the application that is active
+	// stays it (a panel with the nonactivating style).
+	bool nonactivating;
+	// With kCGSToplevelKindPlaced: above the windows other applications show fullscreen as well.
+	bool aboveFullscreen;
 	// The window it belongs to (for placement, stacking and grouping), nil for none; not retained.
 	CGSWindow* transientFor;
 	// The window belongs to transientFor in the sense of the application's own window system: it is a child window, a
@@ -405,7 +416,10 @@ typedef struct {
 // Whether the window is the window of a menu that is being tracked while it is shown: the window system's pointer and
 // keyboard are held for the newest such window, so that a click elsewhere or a key reaches the menu whichever window has the
 // focus (X11; a window system with its own popup grab, Wayland, keeps it). The observer is told when the pointer is held or
-// let go (-nativeConnectionMenuGrabChanged:). Does nothing in a relative mouse mode, which holds the pointer itself.
+// let go (-nativeConnectionMenuGrabChanged:). Does nothing in a relative mouse mode, which holds the pointer itself. For
+// toplevel windows and display overlay windows (_CGSCreateDisplayOverlayWindow()). Ask before the window is shown.
+// On Wayland a window of the Window Manager that is shown as a pop-up takes an xdg_popup grab, with the serial of the
+// last press; kCGSToplevelEventDismissed tells when the compositor dismisses it.
 -(CGError) setToplevelHoldsInputForMenu:(BOOL) holds;
 
 // refuses (the queries answer for a window that is not so: not miniaturized, not fullscreen, not covered, not
@@ -429,6 +443,9 @@ typedef struct {
 // asked to focus it. A request that cannot be made yet (the window is not on the screen yet) is repeated when
 // it is. The answer is kCGSToplevelEventFocusGained.
 -(CGError) requestToplevelKeyboardFocus;
+// The same for a window that is not a toplevel window of the UI layer. active: the process is the front one, or it has
+// not asked before; otherwise the request is made only where the window system can tell that no window has the focus.
+-(CGError) requestPlainKeyboardFocus: (BOOL) active;
 // Forgets a request that waits for the window to appear.
 -(void) cancelToplevelKeyboardFocusRequest;
 // Whether the window system's keyboard focus is in this window now.
@@ -498,9 +515,10 @@ typedef struct {
 // accumulated since the window last showed the backing, until the next present or until the UI layer says the backing was
 // replaced (-discardPresentedBacking), whichever comes first; the bytes are read whenever the window shows the backing, not
 // necessarily during the call, and the UI layer may draw into them again meanwhile (the window shows what they hold then). A
-// window system that shows the pixels at once (X11) keeps nothing of them. A window system that paces its frames and
-// holds them back while the window is not ready (Wayland: not configured, a configure not applied yet, fullscreen not
-// settled) copies the bytes into its own buffer when it shows them, once per frame, and no more than that.
+// window system that shows the pixels at once (X11) reads them again only for a picture that this process takes of the window,
+// on any thread. A window system that paces its frames and holds them back while the window is not ready (Wayland: not
+// configured, a configure not applied yet, fullscreen not settled) copies the bytes into its own buffer when it shows them,
+// once per frame, and no more than that.
 // Returns NO, and shows nothing, when the window system has no such path (the UI layer then presents its backing by
 // other means), YES when the window shows the backing now or will.
 -(BOOL) presentBackingBytes:(const void*) bytes width:(size_t) width height:(size_t) height
@@ -593,5 +611,15 @@ COREGRAPHICS_EXPORT BOOL _CGSToplevelWindowsSupportTranslucency(void);
 // The toplevel windows of the process' connection that are shown, front to back, as the numbers the UI layer
 // gave them (the order CGWindowListCopyWindowInfo() lists them in).
 COREGRAPHICS_EXPORT NSArray<NSNumber*>* _CGSOrderedToplevelWindowIDs(void);
+
+// Properties of a display stream that choose the windows in its frames, for ScreenCaptureKit. A stream does not start where
+// the window system cannot do it: its frames never show a window that was to be left out.
+// The number of a window: the frames show it alone, wherever it is and whatever covers it. The source rectangle is then one
+// of the window's own, from its top left corner, and the whole window without one.
+COREGRAPHICS_EXPORT const CFStringRef _kCGSDisplayStreamWindow;
+// An array of process ids: their windows are left out.
+COREGRAPHICS_EXPORT const CFStringRef _kCGSDisplayStreamExcludedProcesses;
+// An array of window numbers that are exceptions: the window of a process above is shown, any other one is left out.
+COREGRAPHICS_EXPORT const CFStringRef _kCGSDisplayStreamExceptedWindows;
 
 #endif

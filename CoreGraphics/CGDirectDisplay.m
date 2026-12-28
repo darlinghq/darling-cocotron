@@ -38,6 +38,7 @@
 #include <stdlib.h>
 #include <sys/mman.h>
 #if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
+#include <dispatch/dispatch.h>
 #include <screen_capture_backend.h>
 #endif
 
@@ -3037,9 +3038,14 @@ CGColorSpaceRef CGDisplayCopyColorSpace(CGDirectDisplayID display) {
 }
 
 // The screen under `rect` as the window system gives it, NULL where it does not: a ScreenCast portal is then asked.
-CGImageRef CGSCopyScreenImage(CGRect rect, bool showsCursor) {
+CGImageRef CGSCopyFilteredScreenImage(CGRect rect, bool showsCursor, CFDictionaryRef filter, bool again) {
     CGSConnection *connection = _CGSConnectionForID(CGSMainConnectionID());
-    return [connection newImageOfScreenRect: rect showsCursor: showsCursor];
+    return [connection newImageOfScreenRect: rect showsCursor: showsCursor filter: (NSDictionary *) filter
+        again: again];
+}
+
+CGImageRef CGSCopyScreenImage(CGRect rect, bool showsCursor) {
+    return CGSCopyFilteredScreenImage(rect, showsCursor, NULL, false);
 }
 
 #if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
@@ -3155,18 +3161,53 @@ bool CGDisplayUsesForceToGray(void) {
     return false;
 }
 
-// Darling keeps no screen recording permission of its own, so no process lacks it: both functions
-// answer yes and ask nothing. Where the host asks its user before a capture (a ScreenCast portal),
-// it does so at the first capture, and a refusal, like a host that cannot capture at all, shows as
-// a failed capture. An answer of no would send programs to a settings pane that can change neither.
-// Test: tests/cg-display-create-image-for-rect.c
+// Darling keeps no screen recording permission of its own, so these functions answer whether the screen
+// can be captured: the backend reads it itself, or the capture backend is built in and the host has not
+// refused. A window of the process itself is captured without asking them, as on macOS.
+// Test: tests/coregraphics-screen-capture-access.m
+
+static bool backendReadsScreen(CGSConnection *connection) {
+    return [connection canReadScreen];
+}
+
+#if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
+// What the host said when asked for a capture session: 0 (also until it has answered) or a negative errno.
+static int captureRequestResult;
+
 bool CGPreflightScreenCaptureAccess(void) {
-    return true;
+    if (backendReadsScreen(_CGSConnectionForID(CGSMainConnectionID())))
+        return true;
+    return __atomic_load_n(&captureRequestResult, __ATOMIC_ACQUIRE) == 0;
+}
+
+// Like macOS, returns without waiting for the user's answer to the host's dialog.
+bool CGRequestScreenCaptureAccess(void) {
+    static dispatch_once_t once;
+    if (!backendReadsScreen(_CGSConnectionForID(CGSMainConnectionID()))) {
+        dispatch_once(&once, ^{
+            dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+                __atomic_store_n(&captureRequestResult, darling_screen_capture_request_access(), __ATOMIC_RELEASE);
+            });
+        });
+    }
+    return CGPreflightScreenCaptureAccess();
+}
+#else
+bool CGPreflightScreenCaptureAccess(void) {
+    CGSConnection *connection = _CGSConnectionForID(CGSMainConnectionID());
+    if (backendReadsScreen(connection))
+        return true;
+    // No block here: the PowerPC slice is compiled without them.
+    static int said;
+    if (connection != nil && !__atomic_exchange_n(&said, 1, __ATOMIC_RELAXED))
+        NSLog(@"Screen capture is off on this window system: build Darling with -DENABLE_PIPEWIRE_CAPTURE=ON to turn it on.");
+    return false;
 }
 
 bool CGRequestScreenCaptureAccess(void) {
-    return true;
+    return CGPreflightScreenCaptureAccess();
 }
+#endif
 
 id CGDirectDisplayCopyCurrentMetalDevice(CGDirectDisplayID displayID) {
     if (!screenForDisplayID(activeScreens(NULL), displayID))
@@ -3235,10 +3276,11 @@ CGError CGSGetDisplayBounds(CGDirectDisplayID display, CGRect *bounds) {
 // have; macOS 26.1 (probe X81) answered a different record, with 1, 8 bytes a pixel and a 10-bit encoding, for a display
 // with 10 bits per channel. Bytes 40 and 44 differ per mode: on a built-in Retina display, macOS 26.1 answered 162 and
 // 156 for the 960x600 mode, 303 and 303 for the 1800x1169 mode. INFERRED: they are the horizontal and vertical resolution
-// in pixels per inch, rounded up, as at two pixels per point all four then fit one panel, about 302 x 196 mm. GUESS: what
-// macOS leaves untouched past the record is left untouched (X81 dumped only bytes 0..95). A mode number the display does
-// not have gives kCGErrorIllegalArgument for a negative number (macOS 10.14.4 and 26.7.3 answered 1001); GUESS: the same
-// for one past the last mode.
+// in pixels per inch, rounded up, as at two pixels per point all four then fit one panel, about 302 x 196 mm. The float at
+// byte 208, the last of the 212 bytes Preview asks for, was 1 on macOS 26.7.3 on a display at 73 pixels per inch.
+// INFERRED: it is the pixels per point of the mode. Bytes 96..207 are not known and left untouched. A mode
+// number the display does not have gives kCGErrorIllegalArgument for a negative number (macOS 10.14.4 and 26.7.3 answered
+// 1001); GUESS: the same for one past the last mode.
 // Lists the backend's modes only, at 32 bits a pixel (see CGSGetCurrentDisplayMode).
 CGError CGSGetDisplayModeDescriptionOfLength(CGDirectDisplayID display, int modeNumber, void *buffer, int length) {
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
@@ -3273,5 +3315,9 @@ CGError CGSGetDisplayModeDescriptionOfLength(CGDirectDisplayID display, int mode
     record[11] = size.height > 0 ? (uint32_t) ceil(pixelHeight * 25.4 / size.height - 1e-6) : 72;
     memcpy((char *) record + 48, "--------RRRRRRRRGGGGGGGGBBBBBBBB", 32);
     memcpy(buffer, record, length < (int) sizeof(record) ? (size_t) (length > 0 ? length : 0) : sizeof(record));
+    if (length >= 212) {
+        float scale = width > 0 ? (float) pixelWidth / width : 1;
+        memcpy((char *) buffer + 208, &scale, sizeof(scale));
+    }
     return kCGErrorSuccess;
 }

@@ -127,6 +127,7 @@ enum {
 @end
 
 @protocol NSDatePickerCellDelegate <NSObject>
+@optional
 - (void) datePickerCell: (NSDatePickerCell *) datePickerCell
         validateProposedDateValue: (NSDate **) dateValue
                      timeInterval: (NSTimeInterval *) timeInterval;

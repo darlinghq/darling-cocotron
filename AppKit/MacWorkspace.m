@@ -1469,22 +1469,25 @@ static BOOL applicationExists(NSURL *applicationURL) {
 }
 
 // Launches the application (nil: the default one of each item) with the items (none: just launches) and returns it,
-// whatever becomes of its process. Nil without an error means that the host's desktop opened the item, so there is no process.
+// whatever becomes of its process. The event (or nil) is the first one the application gets, before the items; one
+// that is running gets it too (observed on macOS 26.7.3). Nil without an error means that the host's desktop opened the
+// item, so there is no process.
 // QUIRK: an application that exits at once, or that never connects to the window system, is still returned, without an error.
 // Not documented. Evidence: black-box observation of launchApplicationAtURL:options:configuration:error: and
 // openApplicationAtURL:configuration:completionHandler: on macOS 15.8.3 and 26.7.3 (tier 2).
 // Test: tests/appkit-workspace-launch-result.m
 static NSRunningApplication *launchApplication(NSURL *applicationURL, NSArray<NSURL *> *items, LSLaunchFlags flags,
                                                NSArray<NSString *> *arguments,
-                                               NSDictionary<NSString *, NSString *> *environment, NSError **error) {
+                                               NSDictionary<NSString *, NSString *> *environment,
+                                               NSAppleEventDescriptor *event, NSError **error) {
     LSLaunchURLSpec spec = {
         .appURL = (CFURLRef) [applicationURL absoluteURL],
         .itemURLs = (CFArrayRef) items,
         .launchFlags = flags,
     };
     pid_t pid = 0;
-    OSStatus status = _LSOpenFromURLSpecWithParameters(&spec, (CFArrayRef) arguments, (CFDictionaryRef) environment,
-                                                       NULL, &pid);
+    OSStatus status = _LSOpenFromURLSpecWithInitialEvent(&spec, (CFArrayRef) arguments, (CFDictionaryRef) environment,
+                                                         [event aeDesc], NULL, &pid);
 
     if (error != NULL)
         *error = status == noErr ? nil : errorForLaunchStatus(status, applicationURL != nil ? applicationURL : [items firstObject]);
@@ -1514,6 +1517,7 @@ static void runOnConcurrentQueue(dispatch_block_t block) {
     LSLaunchFlags flags = launchFlagsForConfiguration(configuration);
     NSArray<NSString *> *arguments = [argumentsForConfiguration(configuration) copy];
     NSDictionary<NSString *, NSString *> *environment = [environmentForConfiguration(configuration) copy];
+    NSAppleEventDescriptor *event = [[configuration appleEvent] copy];
     NSArray *items = [urls copy];
     NSURL *application = [applicationURL retain];
     void (^handler)(NSRunningApplication *, NSError *) = [completionHandler copy];
@@ -1524,7 +1528,7 @@ static void runOnConcurrentQueue(dispatch_block_t block) {
         NSDate *start = [NSDate date];
 
         if (applicationExists(application))
-            running = launchApplication(application, items, flags, arguments, environment, &error);
+            running = launchApplication(application, items, flags, arguments, environment, event, &error);
         else
             error = errorForMissingApplication(application);
         // QUIRK: the handler runs once a new process connected to the window system or ended, and after 30 s when it
@@ -1546,6 +1550,7 @@ static void runOnConcurrentQueue(dispatch_block_t block) {
         [handler release];
         [application release];
         [items release];
+        [event release];
         [environment release];
         [arguments release];
     });
@@ -1566,7 +1571,8 @@ static NSRunningApplication *openWithLaunchConfiguration(NSURL *applicationURL, 
                         NSWorkspaceLaunchAndHideOthers));
     return launchApplication(applicationURL, items, flags,
                              [configuration objectForKey: NSWorkspaceLaunchConfigurationArguments],
-                             [configuration objectForKey: NSWorkspaceLaunchConfigurationEnvironment], error);
+                             [configuration objectForKey: NSWorkspaceLaunchConfigurationEnvironment],
+                             [configuration objectForKey: NSWorkspaceLaunchConfigurationAppleEvent], error);
 }
 
 - (NSRunningApplication *) openURL: (NSURL *) url

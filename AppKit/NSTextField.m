@@ -19,6 +19,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSKeyValueBinding/NSObject+BindingSupport.h"
 #import "NSKeyValueBinding/NSTextFieldBinder.h"
 #import <AppKit/NSApplication.h>
+#import "NSControl-Private.h"
+#import "NSStringDrawer.h"
 #import <AppKit/NSCursor.h>
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSColor.h>
@@ -60,6 +62,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @end
 
 @implementation NSTextField
+
+// A label and a borderless field let text reach past their bounds; a bezel or a border keeps it in (macOS 26.7.3).
+- (NSRect) _textOverhangRect {
+    if ([self isBezeled] || [self isBordered] || [self currentEditor] != nil)
+        return NSZeroRect;
+    NSTextFieldCell *cell = [self cell];
+    if (![[NSStringDrawer sharedStringDrawer] _textMayOverhang: [cell stringValue]])
+        return NSZeroRect;
+    return [self _overhangRectForText: [cell attributedStringValue]
+                               inRect: [cell drawingRectForBounds: [self bounds]]
+                                wraps: [cell wraps]
+                             centered: NO];
+}
 
 // Operated at once: the click that activates the window is delivered to it
 // (see -[NSWindow sendEvent:]).
@@ -184,7 +199,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         NSInteger version = [coder versionForClassName: @"NSTextField"];
 
         if (version < 25) {
-            [self setNextKeyView: [coder decodeObject]];
+            // As in NSView: a new field has no link to clear.
+            NSView *nextKeyView = [coder decodeObject];
+            if (nextKeyView != nil)
+                [self setNextKeyView: nextKeyView];
             [[coder decodeObject] setNextKeyView: self];
         }
 
@@ -307,6 +325,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (void) setAllowsWritingTools: (BOOL) value {
     NS_EXTRA(NSTextField, self)->_writingToolsDisallowed = !value;
+}
+
+// Stored only: Darling has no Touch Bar. The documentation names no default; NO is a guess.
+- (BOOL) allowsCharacterPickerTouchBarItem {
+    return NS_EXTRA(NSTextField, self)->_allowsCharacterPickerTouchBarItem;
+}
+
+- (void) setAllowsCharacterPickerTouchBarItem: (BOOL) value {
+    NS_EXTRA(NSTextField, self)->_allowsCharacterPickerTouchBarItem = value;
 }
 
 - (BOOL) allowsWritingToolsAffordance {
