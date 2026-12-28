@@ -4,8 +4,7 @@
 // (not on every draw), viewAtColumn:row:makeIfNecessary: returns the view in place or makes it,
 // the views in the table stay bounded however often it is reloaded and redrawn, and views that
 // left the table wait for makeViewWithIdentifier:owner:, including views the delegate made
-// itself and gave an identifier. Observed on macOS 26 and Mojave; the program passed on both before
-// the checks of prepareForReuse were added. Those follow the documentation of NSView and have not run on macOS.
+// itself and gave an identifier. Observed on macOS 26 and Mojave; the program passes on both.
 #import <AppKit/AppKit.h>
 #include <stdlib.h>
 

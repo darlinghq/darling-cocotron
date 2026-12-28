@@ -4245,7 +4245,8 @@ static void markSubtreeNeedsDisplay(NSView *view) {
 // owns the placement; the table keeps track of the view once it is returned
 // from tableView:viewForTableColumn:row:. A view that is handed out again is sent
 // prepareForReuse, as the documentation of NSView says (test: tests/appkit-table-view-reuse.m).
-// GUESS, not tested: it is sent here, and not when the view leaves the table.
+// QUIRK: it is sent here, as the view is handed out, and not when the view leaves the table. Not documented. Evidence:
+// black-box observation on macOS 26.7.3 and 10.14.4 (tier 2). Test: tests/appkit-table-view-reuse.m
 - (NSView *) makeViewWithIdentifier: (NSString *) identifier owner: (id) owner {
     if (identifier == nil)
         return nil;
