@@ -2873,6 +2873,17 @@ static const CGFloat kTitleStripHeight = 22;
     return kCGSErrorSuccess;
 }
 
+// The same request for a window that is not a toplevel of the UI layer. The compositor cannot be asked whether any
+// window has the focus, so only the active process asks; a window that is not mapped yet is left to the compositor,
+// which decides about the focus of new toplevels by itself.
+- (CGError) requestPlainKeyboardFocus: (BOOL) active {
+    if (_ui)
+        return kCGErrorIllegalArgument;
+    if (active && [self isShown] && [self role] == CGSWaylandRoleToplevel)
+        [_waylandConnection requestActivationOfWindow: self];
+    return kCGSErrorSuccess;
+}
+
 // The only client-side way to bring a minimized toplevel back is to ask for its activation (xdg-activation-v1); the
 // compositor decides, and may only mark the window as wanting attention. The window counts as shown again from the
 // request on. If no request could be made (one is waiting for its token) the state stays, and asking again later works. A

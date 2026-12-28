@@ -1571,6 +1571,28 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 // (a hot key, a keyboard layout or display layout change); the rest is the observer's. The keyboard also
 // decodes the key events, the modifier state of the pointer events and the focus changes, and those go
 // on to the observer.
+// The time of the last key or button press; before any, the time the launcher gave in DESKTOP_STARTUP_ID
+// ("..._TIME<milliseconds>", startup notification specification); else CurrentTime.
+-(void) noteFocusMoved
+{
+	_focusMovedSinceInput = YES;
+}
+
+-(Time) lastUserTime
+{
+	// The server ignores a focus change stamped before the last one, which was the process's own, made at the
+	// server's time: only the current time is good then.
+	if (_focusMovedSinceInput)
+		return CurrentTime;
+	if (_lastUserTime != CurrentTime)
+		return _lastUserTime;
+
+	const char* startup = getenv("DESKTOP_STARTUP_ID");
+	const char* time = startup != NULL ? strstr(startup, "_TIME") : NULL;
+
+	return time != NULL ? strtoul(time + 5, NULL, 10) : CurrentTime;
+}
+
 -(BOOL) processXEvent:(XEvent*) event
 {
 	// The requests, replies and clears of the selections the process owns or reads, and the property changes
@@ -1596,6 +1618,11 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 	{
 		case KeyPress:
 		case KeyRelease:
+			if (event->type == KeyPress && !event->xkey.send_event)
+			{
+				_lastUserTime = event->xkey.time;
+				_focusMovedSinceInput = NO;
+			}
 			// The grabs of the hot keys are on the root window, and only they report key events
 			// to it; the keys of the other windows are the observer's.
 			if (event->xkey.window == DefaultRootWindow(_display))
@@ -1614,6 +1641,11 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 		// them: it keeps the pointer state and the crossings, and makes what it holds for itself).
 		case ButtonPress:
 		case ButtonRelease:
+			if (event->type == ButtonPress && !event->xbutton.send_event)
+			{
+				_lastUserTime = event->xbutton.time;
+				_focusMovedSinceInput = NO;
+			}
 			if (!event->xany.send_event)
 				[_keyboard resyncWithState: event->xbutton.state window: event->xbutton.window
 					root: CGPointMake(event->xbutton.x_root, event->xbutton.y_root)];
@@ -1682,9 +1714,16 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 			}
 			break;
 		case MapNotify:
+		{
 			// The manager has framed and stacked the window by now.
-			[[self _toplevelForNativeWindow: event->xany.window] windowSystemDidMap];
+			CGSWindowX11* mapped = [self _cgsWindowForNativeWindow: event->xany.window];
+
+			if ([mapped isToplevel])
+				[mapped windowSystemDidMap];
+			else
+				[mapped requestPendingFocus];
 			break;
+		}
 		case ReparentNotify:
 			// A new frame is stacked by the manager as it sees fit.
 			[[self _toplevelForNativeWindow: event->xany.window] windowSystemDidReparent];

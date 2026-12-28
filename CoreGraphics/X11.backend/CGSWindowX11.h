@@ -89,6 +89,7 @@
 	Window _transientForWindow;
 	int _toplevelLevel;
 	BOOL _toplevelStacksByLevel;
+	unsigned long _plainFocusTime;  // the timestamp of a focus request for a window that is not a toplevel; else CurrentTime
 	BOOL _wantsInputFocus;       // the focus was asked for before the window was viewable: asked again when it is
 	BOOL _toplevelNonactivating; // the focus in it does not activate the application
 	Window _focusBefore;         // which window was active when such a window asked for the focus
@@ -107,6 +108,8 @@
 
 // Whether the window is a toplevel window of the UI layer, which handles the window system's events for it.
 -(BOOL) isToplevel;
+// Makes a focus request that waited for the window to appear (a window that is not a toplevel)
+-(void) requestPendingFocus;
 // The visual the window was made with (a toplevel window only; the window's depth is visualInfo->depth).
 -(XVisualInfo*) visualInfo;
 // Whether the display has a 32-bit visual with alpha for translucent toplevel windows.
