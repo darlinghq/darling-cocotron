@@ -1343,7 +1343,10 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
         if (range.location >= [NS_EXTRA(NSTextView, self)->_textStorage length]) {
             [[self _backingLayoutManager] ensureLayoutForTextContainer: NS_EXTRA(NSTextView, self)->_textContainer];
             result = [[self _backingLayoutManager] extraLineFragmentUsedRect];
-            if (NSIsEmptyRect(result) && [NS_EXTRA(NSTextView, self)->_textStorage length]) {
+            // The used rect covers the line fragment padding; the insertion point goes where text would start.
+            if (result.size.height > 0)
+                result.origin.x += [[self textContainer] lineFragmentPadding];
+            if (result.size.height <= 0 && [NS_EXTRA(NSTextView, self)->_textStorage length]) {
                 NSUInteger rectCount = 0;
                 // Get the last used fragment rect
                 range = NSMakeRange([NS_EXTRA(NSTextView, self)->_textStorage length] - 1, 1);
