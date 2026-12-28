@@ -22,7 +22,7 @@ extern id _CGSConnectionForID(CGSConnectionID cid);
 - (void)pointerEvent:(uint32_t)opcode arguments:(union Argument *)args;
 - (void)seatCapabilities:(uint32_t)capabilities;
 - (void)processPendingEvents;
-- (int32_t)beginToplevelMoveByWindowSystem;
+- (BOOL)moveByWindowSystem;
 - (void)nativeObjectDestroyed:(void *)object;
 - (void)sourceEvent:(uint32_t)opcode proxy:(void *)proxy arguments:(union Argument *)args;
 @end
@@ -178,14 +178,14 @@ static CGPoint originOf(NSWindow *window) {
     leavePointer(second);
     enterPointer(first, 60, 70);
     [pointer pointerEvent:PointerButton arguments:press];
-    CHECK([[first platformWindow] beginToplevelMoveByWindowSystem] == 0);
+    CHECK([[first platformWindow] moveByWindowSystem]);
     leavePointer(first);
     CHECK(buttonDown());
     enterPointer(first, 60, 70);
     CHECK(!buttonDown());
     // A move the compositor did not take: the next press is the program's again.
     [pointer pointerEvent:PointerButton arguments:press];
-    CHECK([[first platformWindow] beginToplevelMoveByWindowSystem] == 0);
+    CHECK([[first platformWindow] moveByWindowSystem]);
     button(NO);
     button(YES);
     leavePointer(first);
