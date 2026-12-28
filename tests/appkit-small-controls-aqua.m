@@ -300,25 +300,26 @@ static void test_quirk_stepper(void) {
         CHECK([s frame].size.width == width[z] && [s frame].size.height == height[z]);
         NSBitmapImageRep *rep = snap(s);
         int x = width[z] / 2;
-        CHECK(firstInkRow(rep, x, 20) == top[z]);
-        // the capsule's lowest opaque row
+        CHECK(firstInkRow(snap(s), x, 14) == top[z]);
+        // the capsule's lowest row with fill ink
         int bottom = -1;
         for (int y = 0; y < height[z]; y++)
-            if (alphaAt(rep, x, y) > 128)
+            if (alphaAt(rep, x, y) >= 14)
                 bottom = y;
-        CHECK(near(bottom, top[z] + bodyH[z] - 2, 1));
+        CHECK(near(bottom, top[z] + bodyH[z] - 1, 1));
         // in a 40 point high frame the capsule moves down by half the difference
         [s setFrameSize: NSMakeSize(width[z], 40)];
-        CHECK(firstInkRow(snap(s), x, 20) == top[z] + (40 - height[z]) / 2);
+        CHECK(firstInkRow(snap(s), x, 14) == top[z] + (40 - height[z]) / 2);
     }
     NSStepper *s = [[NSStepper alloc] initWithFrame: NSMakeRect(0, 0, 19, 27)];
     [[s cell] setHighlighted: YES];
     NSBitmapImageRep *rep = snap(s);
-    int c[5];
-    rgba(rep, 5, 20, c);
-    CHECK(c[3] > 200 && c[2] - c[0] > 100);
-    rgba(rep, 5, 8, c);
-    CHECK(c[0] > 230 && c[2] > 230);
+    int lower[5], upper[5];
+    rgba(rep, 5, 20, lower);
+    rgba(rep, 5, 8, upper);
+    CHECK(lower[3] >= 40 && lower[3] <= 62);
+    CHECK(upper[3] >= 14 && upper[3] <= 26);
+    CHECK(lower[3] > upper[3] + 15);
 }
 
 // QUIRK: the spinning style at its control size (NSProgressIndicator -_spinnerRect)
@@ -399,6 +400,7 @@ static void test_quirk_level_indicator(void) {
     rep = snap(l);
     CHECK(alphaAt(rep, 49, 18) > 30 && alphaAt(rep, 49, 23) > 30);
     CHECK(alphaAt(rep, 9, 20) > 30 && alphaAt(rep, 9, 18) < 10 && alphaAt(rep, 9, 22) < 10);
+    CHECK(alphaAt(rep, 49, 20) > alphaAt(rep, 9, 20));
     CHECK(alphaAt(rep, 14, 20) < 10);
 
     // discrete: one rounded segment per unit, filled ones green
@@ -419,27 +421,27 @@ static void test_quirk_color_well(void) {
     NSBitmapImageRep *rep = snap(w);
     int c[5];
 
-    rgba(rep, 3, 0, c);
-    CHECK(near(c[4], 175, 4));
-    rgba(rep, 2, 1, c);
-    CHECK(near(c[4], 227, 4));
-    rgba(rep, 2, 21, c);
-    CHECK(near(c[4], 247, 4));
-    rgba(rep, 8, 5, c);
-    CHECK(near(c[4], 138, 6));
-    rgba(rep, 6, 6, c);
+    // Capsule corner is transparent; bordered ring uses ink 22/255.
+    CHECK(alphaAt(rep, 0, 0) < 10);
+    rgba(rep, 22, 1, c);
+    CHECK(c[3] >= 16 && c[3] <= 30);
+    rgba(rep, 22, 11, c);
+    CHECK(c[0] > 240 && c[1] < 20 && c[2] < 20);
+    rgba(rep, 6, 11, c);
     CHECK(c[0] > 240 && c[1] < 20 && c[2] < 20);
     [w setEnabled: NO];
-    rgba(snap(w), 8, 5, c);
-    CHECK(near(c[4], 168, 6));
+    rgba(snap(w), 22, 1, c);
+    CHECK(c[3] >= 6 && c[3] <= 16);
     [w setEnabled: YES];
+    [w activate: YES];
+    rgba(snap(w), 22, 1, c);
+    CHECK(c[3] > 200 && c[2] > c[0] + 100);
+    [w deactivate];
     [w setBordered: NO];
     rep = snap(w);
-    rgba(rep, 5, 0, c);
-    CHECK(near(c[4], 142, 6));
-    rgba(rep, 0, 5, c);
-    CHECK(near(c[4], 190, 6));
-    rgba(rep, 2, 2, c);
+    rgba(rep, 22, 0, c);
+    CHECK(c[3] >= 16 && c[3] <= 30);
+    rgba(rep, 22, 2, c);
     CHECK(c[0] > 240 && c[1] < 20);
 }
 

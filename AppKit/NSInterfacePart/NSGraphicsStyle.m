@@ -51,8 +51,10 @@ static NSColor *NSAquaInk(CGFloat level) {
 }
 
 enum {
+    NSAquaFillLevel = 20,         // a stepper
+    NSAquaDisabledFillLevel = 10,
     NSAquaSelectedFillLevel = 50, // GUESS: also a pressed control
-    NSAquaTrackLevel = 25,        // the track of a switch, an empty check box
+    NSAquaTrackLevel = 25,        // the track of a switch, an empty check box, a level indicator
     NSAquaDisabledTextLevel = 73,
 };
 
@@ -78,6 +80,32 @@ static NSColor *NSAquaToggleAccent(BOOL pressed) {
 static NSBezierPath *NSAquaRoundedPath(NSRect rect, CGFloat radius) {
     radius = MAX(0, MIN(radius, MIN(NSWidth(rect), NSHeight(rect)) / 2));
     return [NSBezierPath bezierPathWithRoundedRect: rect xRadius: radius yRadius: radius];
+}
+
+/* The corner radius of a control of a height: 4, 5 and 6 points for the mini, small and regular sizes (16, 20 and
+   24 points high). */
+static CGFloat NSAquaCornerRadius(CGFloat height) {
+    return MIN(height / 2, height <= 16 ? 4 : (height <= 20 ? 5 : 6));
+}
+
+/* Fills the ring between a rounded rectangle and the same one `width` points further in. */
+static void NSAquaFillRing(NSRect rect, CGFloat radius, CGFloat width, NSColor *color) {
+    NSBezierPath *ring = NSAquaRoundedPath(rect, radius);
+
+    if (NSWidth(rect) <= 2 * width || NSHeight(rect) <= 2 * width)
+        return;
+    [ring appendBezierPath: NSAquaRoundedPath(NSInsetRect(rect, width, width), MAX(0, radius - width))];
+    [ring setWindingRule: NSEvenOddWindingRule];
+    [color setFill];
+    [ring fill];
+}
+
+/* A chevron whose tip is at `tip` and whose arms end `half` to each side, `rise` above it (below it for a negative
+   value). */
+static void NSAquaAddChevron(NSBezierPath *path, NSPoint tip, CGFloat half, CGFloat rise) {
+    [path moveToPoint: NSMakePoint(tip.x - half, tip.y + rise)];
+    [path lineToPoint: tip];
+    [path lineToPoint: NSMakePoint(tip.x + half, tip.y + rise)];
 }
 
 static void NSAquaStrokeGlyph(NSBezierPath *path, CGFloat width, NSColor *color) {
@@ -666,65 +694,24 @@ static void addMenuWindowShape(CGContextRef context, NSRect bounds, CGFloat r) {
 
 @implementation NSGraphicsStyle (NSColorWell)
 
-// QUIRK: the colour well of macOS 10.14 (light appearance). Not documented. Evidence: black-box renders of
-// NSColorWell on macOS 10.14.4 at 1x (tier 2): a bordered well is a square bezel with a 1 point gray (175) outline
-// around a vertical gradient from 227 at the top through 240 halfway to 247 at the bottom, and the swatch is inset 6 points inside a 1
-// point gray (138) frame; a disabled well has the bezel at half opacity and a lighter (168) frame. A borderless well
-// has a 1 point frame, 142 along the top and 190 elsewhere, and the swatch 2 points inside. The well looks the same
-// while it is active. Test: test_quirk_color_well in tests/appkit-small-controls-aqua.m
+// macOS 27: a colour well is a capsule: a ring 2.5 points wide in an ink of 22 and inside it a capsule in the colour. The
+// caller clips the swatch to -colorWellSwatchPathInRect:. GUESS: a well without a border is the swatch alone with a line of
+// 1 point around it, and the ring of an active well is the accent colour. Test: test_quirk_color_well in
+// tests/appkit-small-controls-aqua.m
 - (NSRect) drawColorWellBorderInRect: (NSRect) rect
                              enabled: (BOOL) enabled
                             bordered: (BOOL) bordered
                               active: (BOOL) active
 {
-    BOOL flipped = [[NSGraphicsContext currentContext] isFlipped];
-    // edges on the screen
-    NSRect top = NSMakeRect(NSMinX(rect), flipped ? NSMinY(rect) : NSMaxY(rect) - 1, NSWidth(rect), 1);
-    NSRect bottom = NSMakeRect(NSMinX(rect), flipped ? NSMaxY(rect) - 1 : NSMinY(rect), NSWidth(rect), 1);
-    NSRect left = NSMakeRect(NSMinX(rect), NSMinY(rect), 1, NSHeight(rect));
-    NSRect right = NSMakeRect(NSMaxX(rect) - 1, NSMinY(rect), 1, NSHeight(rect));
+    CGFloat width = bordered ? 2.5 : 1;
 
-    if (!bordered) {
-        [[NSColor colorWithCalibratedWhite: 190 / 255.0 alpha: 1] setFill];
-        NSRectFill(left);
-        NSRectFill(right);
-        NSRectFill(bottom);
-        [[NSColor colorWithCalibratedWhite: 142 / 255.0 alpha: 1] setFill];
-        NSRectFill(top);
-        return NSInsetRect(rect, 2, 2);
-    }
+    NSAquaFillRing(rect, NSHeight(rect) / 2, width,
+                   active && bordered ? NSAquaToggleAccent(NO) : NSAquaInk(enabled ? 22 : 11));
+    return NSInsetRect(rect, width, width);
+}
 
-    CGFloat alpha = enabled ? 1 : 0.5;
-    CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
-    NSRect inside = NSInsetRect(rect, 1, 1);
-    CGColorSpaceRef space = CGColorSpaceCreateDeviceGray();
-    CGFloat comps[6] = {227 / 255.0, alpha, 240 / 255.0, alpha, 247 / 255.0, alpha};
-    CGFloat locations[3] = {0, 0.5, 1};
-    CGGradientRef gradient = CGGradientCreateWithColorComponents(space, comps, locations, 3);
-    // from the centre of the top row to the centre of the bottom row of the inside, on the screen
-    CGFloat yTop = flipped ? NSMinY(inside) + 0.5 : NSMaxY(inside) - 0.5;
-    CGFloat yBottom = flipped ? NSMaxY(inside) - 0.5 : NSMinY(inside) + 0.5;
-
-    CGContextSaveGState(ctx);
-    CGContextClipToRect(ctx, inside);
-    CGContextDrawLinearGradient(ctx, gradient, CGPointMake(0, yTop), CGPointMake(0, yBottom),
-                                kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
-    CGContextRestoreGState(ctx);
-    CGGradientRelease(gradient);
-    CGColorSpaceRelease(space);
-    [[NSColor colorWithCalibratedWhite: 175 / 255.0 alpha: alpha] setFill];
-    NSRectFillUsingOperation(top, NSCompositeSourceOver);
-    NSRectFillUsingOperation(bottom, NSCompositeSourceOver);
-    NSRectFillUsingOperation(NSInsetRect(left, 0, 1), NSCompositeSourceOver);
-    NSRectFillUsingOperation(NSInsetRect(right, 0, 1), NSCompositeSourceOver);
-
-    NSRect frame = NSInsetRect(rect, 5, 5);
-    [[NSColor colorWithCalibratedWhite: (enabled ? 138 : 168) / 255.0 alpha: 1] setFill];
-    NSRectFill(NSMakeRect(NSMinX(frame), NSMinY(frame), NSWidth(frame), 1));
-    NSRectFill(NSMakeRect(NSMinX(frame), NSMaxY(frame) - 1, NSWidth(frame), 1));
-    NSRectFill(NSMakeRect(NSMinX(frame), NSMinY(frame), 1, NSHeight(frame)));
-    NSRectFill(NSMakeRect(NSMaxX(frame) - 1, NSMinY(frame), 1, NSHeight(frame)));
-    return NSInsetRect(rect, 6, 6);
+- (NSBezierPath *) colorWellSwatchPathInRect: (NSRect) rect {
+    return NSAquaRoundedPath(rect, NSHeight(rect) / 2);
 }
 
 @end
@@ -2368,101 +2355,46 @@ static void NSAquaDrawKnobShape(CGContextRef ctx, NSRect rect, NSInteger pointin
 
 @implementation NSGraphicsStyle (NSStepperAqua)
 
-// QUIRK: the stepper look of macOS 10.14 (light appearance). Not documented. Evidence: black-box renders of
-// NSStepper on macOS 10.14.4 at 1x (tier 2): a white capsule (13 x 22, 11 x 19 and 9 x 15 points for the three
-// control sizes, corner radius 5, 4 and 4) with a black rim at 18%, heavier along the bottom, and a faint shadow
-// below; two dark (black at 80%) chevrons, 5 points wide and 2.5 high (4 and 2 at the mini size), whose tips are
-// 6, 5 and 4 points from the ends; a pressed half is a blue gradient ((39,109,239) to (3,71,220)) with a white chevron; a disabled
-// stepper is drawn at half strength. Test: test_quirk_stepper in tests/appkit-small-controls-aqua.m
+// macOS 27: a stepper is one rounded rectangle, an ink of 20 (10 when disabled) with a radius of a quarter of its height, a line of
+// 52 across its middle that ends 3 points (2 at the mini size) before its sides, and two chevrons in an ink of 137, 55% of
+// its width (11 of 20 points) wide and nearly half as high, with a line 1.5 points wide.
+// GUESS: a pressed half has an ink of 50. Test: test_quirk_stepper in tests/appkit-small-controls-aqua.m
 - (void) drawAquaStepperInRect: (NSRect) rect
                    controlSize: (NSControlSize) controlSize
                        enabled: (BOOL) enabled
                  upHighlighted: (BOOL) upHighlighted
                downHighlighted: (BOOL) downHighlighted
 {
-    static const CGFloat radii[3] = {5, 4, 4}, tips[3] = {6, 5, 4}, arms[3] = {2.5, 2.5, 2};
-    int index = controlSize == NSSmallControlSize ? 1 : (controlSize == NSMiniControlSize ? 2 : 0);
     BOOL flipped = [[NSGraphicsContext currentContext] isFlipped];
-    CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
-    CGFloat w = NSWidth(rect), h = NSHeight(rect), r = radii[index];
+    CGFloat w = NSWidth(rect), h = NSHeight(rect), down = flipped ? 1 : -1;
+    CGFloat inset = controlSize == NSMiniControlSize ? 2 : 3;
+    CGFloat half = MIN(w * 0.275, h * 0.2), rise = half * 0.9;
+    // the line lies on whole points
+    NSRect line = NSMakeRect(NSMinX(rect) + inset, floor(NSMidY(rect)), w - 2 * inset, 1);
+    NSBezierPath *body = NSAquaRoundedPath(rect, MIN(NSAquaCornerRadius(h), w / 2.6));
+    NSBezierPath *chevrons = [NSBezierPath bezierPath];
 
-    // a disabled stepper is drawn at half strength (explicitly: not every context honours a global alpha)
-    CGFloat k = enabled ? 1 : 0.5;
+    [NSAquaInk(enabled ? NSAquaFillLevel : NSAquaDisabledFillLevel) setFill];
+    [body fill];
+    if (enabled && (upHighlighted || downHighlighted)) {
+        BOOL lower = upHighlighted == flipped; // the half with the smaller y
+        NSRect part = NSMakeRect(NSMinX(rect), lower ? NSMinY(rect) : NSMidY(rect), w, h / 2);
 
-    NSAquaBeginScreenDown(ctx, rect, flipped);
-    CGRect body = CGRectMake(0, 0, w, h);
-    CGPathRef shape = CGPathCreateWithRoundedRect(body, r, r, NULL);
-    CGPathRef inner = CGPathCreateWithRoundedRect(CGRectInset(body, 1, 1), r - 1, r - 1, NULL);
-
-    // the faint shadow below
-    CGContextSaveGState(ctx);
-    CGContextClipToRect(ctx, CGRectMake(0, h / 2, w, h / 2 + 1));
-    CGContextAddPath(ctx, shape);
-    CGContextTranslateCTM(ctx, 0, 1);
-    CGContextAddPath(ctx, shape);
-    CGContextSetRGBFillColor(ctx, 0, 0, 0, 0.03 * k);
-    CGContextEOFillPath(ctx);
-    CGContextRestoreGState(ctx);
-    // the rim (between the outline and the white inside), and its heavier bottom row
-    CGContextAddPath(ctx, shape);
-    CGContextAddPath(ctx, inner);
-    CGContextSetRGBFillColor(ctx, 0, 0, 0, 0.18 * k);
-    CGContextEOFillPath(ctx);
-    CGContextSaveGState(ctx);
-    CGContextAddPath(ctx, shape);
-    CGContextClip(ctx);
-    CGContextAddPath(ctx, shape);
-    CGContextTranslateCTM(ctx, 0, -1);
-    CGContextAddPath(ctx, shape);
-    CGContextSetRGBFillColor(ctx, 0, 0, 0, 0.11 * k);
-    CGContextEOFillPath(ctx);
-    CGContextRestoreGState(ctx);
-    CGContextAddPath(ctx, inner);
-    CGContextSetGrayFillColor(ctx, 1, k);
-    CGContextFillPath(ctx);
-
-    for (int i = 0; i < 2; i++) {
-        BOOL up = i == 0;
-        BOOL pressed = up ? upHighlighted : downHighlighted;
-        CGFloat tipY = up ? tips[index] : h - tips[index];
-        CGFloat arm = arms[index], armY = up ? tipY + arm : tipY - arm;
-
-        if (pressed) {
-            CGRect half = up ? CGRectMake(0, 0, w, floor(h / 2)) : CGRectMake(0, floor(h / 2), w, h - floor(h / 2));
-            CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-            CGFloat comps[8] = {39 / 255.0, 109 / 255.0, 239 / 255.0, k, 3 / 255.0, 71 / 255.0, 220 / 255.0, k};
-            CGGradientRef gradient = CGGradientCreateWithColorComponents(space, comps, NULL, 2);
-
-            CGContextSaveGState(ctx);
-            CGContextAddPath(ctx, shape);
-            CGContextClip(ctx);
-            CGContextClipToRect(ctx, half);
-            CGContextDrawLinearGradient(ctx, gradient, CGPointMake(0, CGRectGetMinY(half)),
-                                        CGPointMake(0, CGRectGetMaxY(half)), 0);
-            // the rim over the blue
-            CGContextAddPath(ctx, shape);
-            CGContextAddPath(ctx, inner);
-            CGContextSetRGBFillColor(ctx, 0, 0, 0, 0.1 * k);
-            CGContextEOFillPath(ctx);
-            CGContextRestoreGState(ctx);
-            CGGradientRelease(gradient);
-            CGColorSpaceRelease(space);
-        }
-        CGContextMoveToPoint(ctx, w / 2 - arm, armY);
-        CGContextAddLineToPoint(ctx, w / 2, tipY);
-        CGContextAddLineToPoint(ctx, w / 2 + arm, armY);
-        if (pressed)
-            CGContextSetRGBStrokeColor(ctx, 1, 1, 1, k);
-        else
-            CGContextSetRGBStrokeColor(ctx, 0, 0, 0, 0.8 * k);
-        CGContextSetLineWidth(ctx, 1.25);
-        CGContextSetLineCap(ctx, kCGLineCapButt);
-        CGContextSetLineJoin(ctx, kCGLineJoinMiter);
-        CGContextStrokePath(ctx);
+        [NSGraphicsContext saveGraphicsState];
+        [NSBezierPath clipRect: part];
+        [NSAquaInk(32.6) setFill];
+        [body fill];
+        [NSGraphicsContext restoreGraphicsState];
     }
-    CGPathRelease(shape);
-    CGPathRelease(inner);
-    CGContextRestoreGState(ctx);
+    [NSAquaInk((enabled ? 35 : 20)) setFill];
+    NSRectFillUsingOperation(line, NSCompositeSourceOver);
+    for (int i = 0; i < 2; i++) {
+        CGFloat side = i == 0 ? -down : down; // up is against the direction of down
+        CGFloat middle = NSMidY(rect) + side * h * 0.25;
+
+        NSAquaAddChevron(chevrons, NSMakePoint(NSMidX(rect), middle + side * rise / 2), half, -side * rise);
+    }
+    NSAquaStrokeGlyph(chevrons, MIN(1.5, w / 11), NSAquaInk(enabled ? 137 : NSAquaDisabledTextLevel));
 }
 
 @end
@@ -2528,42 +2460,26 @@ static void NSAquaDrawKnobShape(CGContextRef ctx, NSRect rect, NSInteger pointin
 
 @implementation NSGraphicsStyle (NSLevelIndicatorAqua)
 
-// QUIRK: the capacity level indicators of macOS 10.14 (light appearance). Not documented. Evidence: black-box
-// renders of NSLevelIndicator on macOS 10.14.4 at 1x (tier 2): a bar (or each segment of a discrete one) is a
-// rounded rectangle (radius 3) 16 points high, black at 7% inside a 1 point rim at 19%; the filled part is
-// green (54,210,66), yellow (254,206,9) at the warning value and red (252,44,49) at the critical value, each with
-// a rim 13% darker; tick marks are 1 point black lines below, 6 points at 25% (major) or 3 points at 19%.
-// A disabled indicator looks the same. Test: test_quirk_level_indicator in tests/appkit-small-controls-aqua.m
+// macOS 27: a level is a flat colour, 2 points round, over a track in an ink of 25. Test: test_quirk_level_indicator in tests/appkit-small-controls-aqua.m
 - (void) drawLevelIndicatorTrackInRect: (NSRect) rect {
-    NSBezierPath *shape = [NSBezierPath bezierPathWithRoundedRect: rect xRadius: 3 yRadius: 3];
-    NSBezierPath *inner = [NSBezierPath bezierPathWithRoundedRect: NSInsetRect(rect, 1, 1) xRadius: 2 yRadius: 2];
-
-    [[NSColor colorWithCalibratedWhite: 0 alpha: 0.07] setFill];
-    [inner fill];
-    [shape appendBezierPath: inner];
-    [shape setWindingRule: NSEvenOddWindingRule];
-    [[NSColor colorWithCalibratedWhite: 0 alpha: 0.19] setFill];
-    [shape fill];
+    if (NSWidth(rect) <= 0 || NSHeight(rect) <= 0)
+        return;
+    [NSAquaInk(NSAquaTrackLevel) setFill];
+    [NSAquaRoundedPath(rect, 2) fill];
 }
 
 - (void) drawLevelIndicatorFillInRect: (NSRect) rect clipRect: (NSRect) clipRect color: (NSColor *) color {
-    NSColor *rgb = [color colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
-    NSColor *rim = [NSColor colorWithCalibratedRed: [rgb redComponent] * 0.87 green: [rgb greenComponent] * 0.87
-                                              blue: [rgb blueComponent] * 0.87 alpha: [rgb alphaComponent]];
-    NSBezierPath *shape = [NSBezierPath bezierPathWithRoundedRect: rect xRadius: 3 yRadius: 3];
-    NSBezierPath *inner = [NSBezierPath bezierPathWithRoundedRect: NSInsetRect(rect, 1, 1) xRadius: 2 yRadius: 2];
-
+    if (NSWidth(clipRect) <= 0 || NSHeight(clipRect) <= 0)
+        return;
     [NSGraphicsContext saveGraphicsState];
-    NSRectClip(clipRect);
-    [rim setFill];
-    [shape fill];
-    [rgb setFill];
-    [inner fill];
+    [NSBezierPath clipRect: clipRect];
+    [color setFill];
+    [NSAquaRoundedPath(rect, 2) fill];
     [NSGraphicsContext restoreGraphicsState];
 }
 
 - (void) drawLevelIndicatorTickInRect: (NSRect) rect major: (BOOL) major {
-    [[NSColor colorWithCalibratedWhite: 0 alpha: major ? 0.25 : 0.19] setFill];
+    [NSAquaInk(major ? 128 : 75) setFill];
     NSRectFillUsingOperation(rect, NSCompositeSourceOver);
 }
 

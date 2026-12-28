@@ -117,6 +117,7 @@ typedef struct _Margins {
                              enabled: (BOOL) enabled
                             bordered: (BOOL) bordered
                               active: (BOOL) active;
+- (NSBezierPath *) colorWellSwatchPathInRect: (NSRect) rect;
 @end
 
 @interface NSGraphicsStyle (Buttons)
@@ -351,8 +352,7 @@ typedef struct _Margins {
 @end
 
 @interface NSGraphicsStyle (NSStepperAqua)
-/* The whole stepper: one white capsule with an up and a down chevron. rect is the capsule without its shadow,
-   which is drawn below it. A pressed half is blue with a white chevron. */
+/* The whole stepper: one rounded rectangle with an up and a down chevron. */
 - (void) drawAquaStepperInRect: (NSRect) rect
                    controlSize: (NSControlSize) controlSize
                        enabled: (BOOL) enabled
