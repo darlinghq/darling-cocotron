@@ -25,7 +25,9 @@
 #import <CoreGraphics/CGSNativeConnection.h>
 #import <CoreGraphics/CGSScreen.h>
 #include <pthread.h>
+#include <string.h>
 
+#import "CGSMacOSOrder.h"
 #import "CGSWindowMacOS.h"
 
 // The event codes of CGEventTypes.h that CGSMacOSEvent.h repeats, so that the plain C code needs no CoreGraphics header.
@@ -42,6 +44,9 @@ _Static_assert(CGS_FLAG_CAPS == kCGEventFlagMaskAlphaShift && CGS_FLAG_SHIFT == 
                        CGS_FLAG_CONTROL == kCGEventFlagMaskControl && CGS_FLAG_ALTERNATE == kCGEventFlagMaskAlternate &&
                        CGS_FLAG_COMMAND == kCGEventFlagMaskCommand,
                "CGEventFlags");
+_Static_assert((int) CGS_ORDER_BELOW == (int) kCGSOrderBelow && (int) CGS_ORDER_OUT == (int) kCGSOrderOut &&
+                       (int) CGS_ORDER_ABOVE == (int) kCGSOrderAbove,
+               "CGSWindowOrderingMode");
 
 // How long the connection waits between looks at the host's connection queue when no doorbell rings: a provider that
 // died rings none.
@@ -109,6 +114,11 @@ static void idleTimerFired(CFRunLoopTimerRef timer, void *info) {
     [(CGSConnectionMacOS *) info pingProvider];
 }
 
+// The poll of an emulated guest has no doorbell to say which queue has something: it drains all of them.
+static void wakeTimerFired(CFRunLoopTimerRef timer, void *info) {
+    [(CGSConnectionMacOS *) info processPendingEvents];
+}
+
 static int connectionEvent(const dh_event *event, void *context);
 
 // A connection that has no observer yet gets this one, so that the connection is never freed under a window at
@@ -125,9 +135,13 @@ static int connectionEvent(const dh_event *event, void *context);
         if (sHost != NULL)
             return YES;
         int32_t status;
-        sHost = cgs_host_connect(CGS_HOST_LIBRARY, retainOwner, releaseOwner, &status, NULL);
+        const char *missing = NULL;
+        sHost = cgs_host_connect(CGS_HOST_LIBRARY, retainOwner, releaseOwner, &status, &missing);
         if (sHost == NULL && status != CGS_HOST_NO_LIBRARY)
             CGSMacOSLogStatus("dh_connect", status);
+        // A library that is not there is the normal case on a guest without the host; one that lacks a call is not.
+        else if (sHost == NULL && missing != NULL && strcmp(missing, CGS_HOST_LIBRARY) != 0)
+            NSLog(@"macOS.backend: %s lacks %s", CGS_HOST_LIBRARY, missing);
         return sHost != NULL;
     }
 }
@@ -145,6 +159,7 @@ static int connectionEvent(const dh_event *event, void *context);
         sHost = NULL;
     }
     _order = [NSMutableArray new];
+    _screenLock = [NSObject new];
     _mainScalePct = 100;
     _eventSource = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
     if ([CGSConnection nativeObserver] == nil) {
@@ -164,11 +179,15 @@ static int connectionEvent(const dh_event *event, void *context);
         [CGSConnection setNativeObserver: nil];
     [_defaultObserver release];
     [_order release];
+    [_screenData release];
+    [_screenLock release];
     if (_eventSource != NULL)
         CFRelease(_eventSource);
-    if (_host != NULL)
-        cgs_host_disconnect(_host);
+    // The windows go with the base class, and their destroy calls need the connection.
+    cgs_host *host = _host;
     [super dealloc];
+    if (host != NULL)
+        cgs_host_disconnect(host);
 }
 
 // The timers and the connection's doorbell: the ones that wake the main run loop for the host.
@@ -199,39 +218,44 @@ static int connectionEvent(const dh_event *event, void *context);
 
 #pragma mark - Doorbells
 
-- (CGSMacOSDoorbell *) newDoorbellForChannel: (uint32_t) channel {
+- (BOOL) newDoorbellForChannel: (uint32_t) channel doorbell: (CGSMacOSDoorbell **) doorbell {
+    *doorbell = NULL;
 #ifndef MACOS_BACKEND_WAKE_TIMER
     uint32_t portName = 0;
     int32_t status = cgs_host_doorbell(_host, channel, &portName);
     if (status == DH_OK) {
-        CGSMacOSDoorbell *doorbell = calloc(1, sizeof *doorbell);
+        CGSMacOSDoorbell *bell = calloc(1, sizeof *bell);
         CFMachPortContext context = {0, self, NULL, NULL, NULL};
-        doorbell->port = CFMachPortCreateWithPort(NULL, portName, doorbellRang, &context, NULL);
-        doorbell->source = CFMachPortCreateRunLoopSource(NULL, doorbell->port, 0);
-        CFRunLoopAddSource(CFRunLoopGetMain(), doorbell->source, kCFRunLoopCommonModes);
-        return doorbell;
+        bell->port = CFMachPortCreateWithPort(NULL, portName, doorbellRang, &context, NULL);
+        bell->source = CFMachPortCreateRunLoopSource(NULL, bell->port, 0);
+        CFRunLoopAddSource(CFRunLoopGetMain(), bell->source, kCFRunLoopCommonModes);
+        *doorbell = bell;
+        return YES;
     }
     if (status != DH_E_UNSUPPORTED) {
         [self noteStatus: status call: "dh_doorbell_port"];
-        return NULL;
+        return NO;
     }
 #endif
     // An emulated guest has no doorbell: one timer drains every queue.
     if (_wakeTimer == NULL) {
         CFRunLoopTimerContext context = {0, self, NULL, NULL, NULL};
         _wakeTimer = CFRunLoopTimerCreate(NULL, CFAbsoluteTimeGetCurrent() + WAKE_POLL_SECONDS, WAKE_POLL_SECONDS, 0,
-                                          0, idleTimerFired, &context);
+                                          0, wakeTimerFired, &context);
         CFRunLoopAddTimer(CFRunLoopGetMain(), _wakeTimer, kCFRunLoopCommonModes);
     }
-    return NULL;
+    return YES;
 }
 
-// The source goes, not the port: the library owns it and does not give it to the caller.
+// The port is the library's, which does not give it to the caller. CFMachPortCreateWithPort() sets neither HasSend nor
+// HasReceive (only CFMachPortCreate() does), so invalidating the object drops no right on the port. Releasing it alone
+// would leave it in CoreFoundation's table of ports, and a reused port name would find it again with its old callback.
 - (void) removeDoorbell: (CGSMacOSDoorbell *) doorbell {
     if (doorbell == NULL)
         return;
     CFRunLoopSourceInvalidate(doorbell->source);
     CFRelease(doorbell->source);
+    CFMachPortInvalidate(doorbell->port);
     CFRelease(doorbell->port);
     free(doorbell);
 }
@@ -249,28 +273,57 @@ static NSDictionary *modeDictionary(const dh_screen_info_t *info) {
         nil];
 }
 
-- (NSArray<CGSScreen *> *) buildScreens {
-    NSMutableArray<CGSScreen *> *screens = [NSMutableArray array];
+// What the host says about its screens, read with no lock held: createScreens of the base class calls buildScreens with
+// the connection locked, where no dh_* call may be made.
+- (void) readScreens {
+    NSMutableData *infos = [NSMutableData data];
     for (uint32_t i = 0;; i++) {
         dh_screen_info_t info;
         int32_t status = cgs_host_screen_info(_host, i, &info);
         if (status != DH_OK) {
-            if (i == 0 && status != DH_E_INVAL)
+            if (status != DH_E_INVAL)
                 [self noteStatus: status call: "dh_screen_info"];
             break;
         }
-        if (i == 0) {
-            _mainScalePct = info.scale_pct;
-            _mainMaxY = info.h;
-            // The first look opened the queue of the connection.
-            if (_connectionDoorbell == NULL)
-                _connectionDoorbell = [self newDoorbellForChannel: 0];
-        }
+        [infos appendBytes: &info length: sizeof info];
+    }
+    if ([infos length] == 0)
+        return;
+    const dh_screen_info_t *first = [infos bytes];
+    @synchronized(_screenLock) {
+        [_screenData release];
+        _screenData = [infos copy];
+        _mainScalePct = first->scale_pct;
+        _mainMaxY = first->h;
+    }
+    // The first look opened the queue of the connection.
+    if (_connectionDoorbell == NULL && !cgs_host_lost(_host))
+        [self newDoorbellForChannel: 0 doorbell: &_connectionDoorbell];
+}
+
+- (NSArray<CGSScreen *> *) createScreens {
+    BOOL read;
+    @synchronized(_screenLock) {
+        read = _screenData != nil;
+    }
+    if (!read)
+        [self readScreens];
+    return [super createScreens];
+}
+
+- (NSArray<CGSScreen *> *) buildScreens {
+    NSData *infos;
+    @synchronized(_screenLock) {
+        infos = [[_screenData retain] autorelease];
+    }
+    const dh_screen_info_t *list = [infos bytes];
+    NSMutableArray<CGSScreen *> *screens = [NSMutableArray array];
+    for (NSUInteger i = 0; i < [infos length] / sizeof *list; i++) {
         CGSScreen *screen = [[CGSScreen new] autorelease];
         screen.displayID = (CGDirectDisplayID) (i + 1);
-        screen.bounds = CGRectMake(info.x, info.y, info.w, info.h);
-        screen.backingScale = cgs_backing_scale(info.scale_pct);
-        screen.modes = [NSArray arrayWithObject: modeDictionary(&info)];
+        screen.bounds = CGRectMake(list[i].x, list[i].y, list[i].w, list[i].h);
+        screen.backingScale = cgs_backing_scale(list[i].scale_pct);
+        screen.modes = [NSArray arrayWithObject: modeDictionary(&list[i])];
         screen.currentMode = 0;
         [screens addObject: screen];
     }
@@ -280,7 +333,7 @@ static NSDictionary *modeDictionary(const dh_screen_info_t *info) {
 - (BOOL) getMainScalePct: (uint32_t *) scalePct maxY: (double *) maxY {
     NSArray *screens = [self createScreens];
     BOOL have = [screens count] > 0;
-    @synchronized(self) {
+    @synchronized(_screenLock) {
         *scalePct = _mainScalePct;
         *maxY = _mainMaxY;
     }
@@ -288,13 +341,16 @@ static NSDictionary *modeDictionary(const dh_screen_info_t *info) {
     return have;
 }
 
+// The new main height goes to the windows before the reconfiguration callbacks run: a callback that looks at a window
+// finds it where the new layout puts it, and the host is told (FRAME again, the y flip depends on the height).
 - (void) screensChanged {
+    [self readScreens];
     [self invalidateScreens];
-    [self displayLayoutChanged];
     NSArray *windows = [self copyAllWindows];
     for (CGSWindowMacOS *window in windows)
         [window mainGeometryChanged];
     [windows release];
+    [self displayLayoutChanged];
 }
 
 #pragma mark - Windows
@@ -320,20 +376,16 @@ static NSDictionary *modeDictionary(const dh_screen_info_t *info) {
 }
 
 - (void) orderWindowID: (CGSWindowID) windowID mode: (CGSWindowOrderingMode) mode relativeTo: (CGSWindowID) relativeID {
-    NSNumber *key = [NSNumber numberWithInt: windowID];
     @synchronized(_order) {
-        NSUInteger relative = relativeID != 0 ? [_order indexOfObject: [NSNumber numberWithInt: relativeID]] : NSNotFound;
-        [_order removeObject: key];
-        if (mode == kCGSOrderOut)
-            return;
-        // Above the window it names, or in front; below it, or at the back.
-        if (mode == kCGSOrderBelow) {
-            NSUInteger at = relative != NSNotFound ? MIN(relative + 1, [_order count]) : [_order count];
-            [_order insertObject: key atIndex: at];
-        } else {
-            NSUInteger at = (mode == kCGSOrderAbove && relative != NSNotFound) ? MIN(relative, [_order count]) : 0;
-            [_order insertObject: key atIndex: at];
-        }
+        NSUInteger count = [_order count];
+        int32_t *ids = calloc(count + 1, sizeof *ids);
+        for (NSUInteger i = 0; i < count; i++)
+            ids[i] = [[_order objectAtIndex: i] intValue];
+        count = cgs_order_place(ids, count, windowID, (cgs_order_mode) mode, relativeID);
+        [_order removeAllObjects];
+        for (NSUInteger i = 0; i < count; i++)
+            [_order addObject: [NSNumber numberWithInt: ids[i]]];
+        free(ids);
     }
 }
 
@@ -389,6 +441,7 @@ static int connectionEvent(const dh_event *event, void *context) {
 
 // What a queue holds is drained until it is empty (doorbells coalesce, so one event per wake-up would strand the rest).
 - (void) processPendingEvents {
+    [self handleLoss];
     if (_host == NULL || cgs_host_lost(_host))
         return;
     [self pingProvider];
@@ -400,6 +453,7 @@ static int connectionEvent(const dh_event *event, void *context) {
 
 // The connection queue only. Its call is also what finds a provider that died while nothing was happening.
 - (void) pingProvider {
+    [self handleLoss];
     if (_host == NULL || cgs_host_lost(_host))
         return;
     int32_t status = cgs_host_drain(_host, 0, connectionEvent, self);
@@ -411,7 +465,12 @@ static int connectionEvent(const dh_event *event, void *context) {
 - (void) noteStatus: (int32_t) status call: (const char *) call {
     if (status != DH_OK && status != DH_E_TIMEOUT && status != DH_E_HANDLE)
         CGSMacOSLogStatus(call, status);
-    if (!cgs_host_take_loss(_host))
+    [self handleLoss];
+}
+
+// A loss that any call found (a window's destroy, the second screen) is acted on here, once.
+- (void) handleLoss {
+    if (_host == NULL || !cgs_host_take_loss(_host))
         return;
     // A loss found off the main thread is handled there, later, and never under a lock.
     if ([NSThread isMainThread])

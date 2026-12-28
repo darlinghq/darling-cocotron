@@ -65,6 +65,32 @@ static int windowEvent(const dh_event *event, void *context) {
     return (CGSConnectionMacOS *) _connection;
 }
 
+// A window of the host with the doorbell of its queue, or NULL with the reason in the log and nothing left behind.
+- (cgs_hwin *) makeHostWindowWidth: (uint32_t) width
+                            height: (uint32_t) height
+                              maxW: (uint32_t) maxW
+                              maxH: (uint32_t) maxH
+                          doorbell: (CGSMacOSDoorbell **) doorbell {
+    CGSConnectionMacOS *connection = [self macConnection];
+    // CREATE takes x = y = 0; the position is set by FRAME.
+    dh_window_desc create = {0, 0, width, height, maxW, maxH, DH_STYLE_BORDERLESS, _scalePct, PIXEL_ORDER,
+                             DH_ALPHA_OPAQUE_X};
+    int32_t status;
+    cgs_hwin *hwin = cgs_hwin_create(connection->_host, &create, &status);
+    if (hwin == NULL) {
+        [connection noteStatus: status call: "dh_window_create"];
+        return NULL;
+    }
+    // The doorbell is asked for after the window, and a window that cannot have one is not made.
+    if (![connection newDoorbellForChannel: hwin->handle doorbell: doorbell]) {
+        cgs_hwin_destroy(hwin);
+        cgs_hwin_free(hwin);
+        [connection handleLoss];
+        return NULL;
+    }
+    return hwin;
+}
+
 - (instancetype) initToplevelWithAttributes: (const CGSToplevelAttributes *) attributes
                                  connection: (CGSConnectionMacOS *) connection
                                    windowID: (CGSWindowID) windowID {
@@ -80,11 +106,11 @@ static int windowEvent(const dh_event *event, void *context) {
         return nil;
     }
     _frame = attributes->frame;
+    _scalePct = _presentScalePct = scale;
     cgs_rect points = {_frame.origin.x, _frame.origin.y, _frame.size.width, _frame.size.height};
     dh_window_desc desc;
     cgs_frame_to_host(points, mainMaxY, scale, &desc);
-    // CREATE takes x = y = 0; the position is set by FRAME. The region is reserved at the largest size the window
-    // can have at any scale.
+    // The region is reserved at the largest size the window can have at any scale.
     uint32_t maxW = cgs_max_dim(points.w, desc.w), maxH = cgs_max_dim(points.h, desc.h);
     if (maxW == 0 || maxH == 0) {
         NSLog(@"macOS.backend: a window of %u x %u pixels is larger than the host's limit of %u", desc.w, desc.h,
@@ -92,22 +118,16 @@ static int windowEvent(const dh_event *event, void *context) {
         [self release];
         return nil;
     }
-    dh_window_desc create = {0, 0, desc.w, desc.h, maxW, maxH, DH_STYLE_BORDERLESS, scale, PIXEL_ORDER,
-                             DH_ALPHA_OPAQUE_X};
-    int32_t status;
-    _hwin = cgs_hwin_create(connection->_host, &create, &status);
+    _hwin = [self makeHostWindowWidth: desc.w height: desc.h maxW: maxW maxH: maxH doorbell: &_doorbell];
     if (_hwin == NULL) {
-        [connection noteStatus: status call: "dh_window_create"];
         [self release];
         return nil;
     }
-    _scalePct = _presentScalePct = scale;
     _ev.frame = points;
     _ev.main_max_y = mainMaxY;
     _ev.scale_pct = scale;
     _ev.max_w = maxW;
     _ev.max_h = maxH;
-    _doorbell = [connection newDoorbellForChannel: _hwin->handle];
     if ([self applyFrame: _frame] != kCGSErrorSuccess) {
         [self invalidateHost];
         [self release];
@@ -116,13 +136,16 @@ static int windowEvent(const dh_event *event, void *context) {
     return self;
 }
 
-// What the host holds of this window goes: the source before the window (it belongs to the window's queue).
+// What the host holds of this window goes: the doorbell source before the window (it belongs to the window's queue).
 - (void) invalidateHost {
     [self cancelRetryTimer];
-    [[self macConnection] removeDoorbell: _doorbell];
+    CGSConnectionMacOS *connection = [self macConnection];
+    [connection removeDoorbell: _doorbell];
     _doorbell = NULL;
-    if (_hwin != NULL)
+    if (_hwin != NULL) {
         cgs_hwin_destroy(_hwin);
+        [connection handleLoss]; // the destroy may be what found a provider that is gone
+    }
 }
 
 - (void) invalidate {
@@ -137,6 +160,10 @@ static int windowEvent(const dh_event *event, void *context) {
 - (void) dealloc {
     if (!_invalidated)
         [self invalidateHost];
+    // The windows an enlargement replaced were destroyed then; the memory of them is kept for a present that was in one.
+    for (NSValue *retired in _retired)
+        cgs_hwin_free([retired pointerValue]);
+    [_retired release];
     if (_hwin != NULL)
         cgs_hwin_free(_hwin);
     [_title release];
@@ -145,27 +172,51 @@ static int windowEvent(const dh_event *event, void *context) {
 
 #pragma mark - Frame, order, title
 
-// The frame in Cocoa global points (bottom left of the main display, y up). The size is clamped to what the window was
-// made for; the frame that holds is reported to the UI layer.
+// The window is made again, hidden, for a frame that is larger than the maximum it was made with. A present that is
+// in the old window finds it destroyed; the next present goes to the new one, in full.
+- (BOOL) recreateWithWidth: (uint32_t) width height: (uint32_t) height maxW: (uint32_t) maxW maxH: (uint32_t) maxH {
+    CGSMacOSDoorbell *doorbell = NULL;
+    cgs_hwin *hwin = [self makeHostWindowWidth: width height: height maxW: maxW maxH: maxH doorbell: &doorbell];
+    if (hwin == NULL)
+        return NO;
+    cgs_hwin *old = _hwin;
+    CGSMacOSDoorbell *oldDoorbell = _doorbell;
+    _doorbell = doorbell;
+    __atomic_store_n(&_hwin, hwin, __ATOMIC_RELEASE);
+    CGSConnectionMacOS *connection = [self macConnection];
+    [self cancelRetryTimer];
+    [connection removeDoorbell: oldDoorbell];
+    cgs_hwin_destroy(old);
+    if (_retired == nil)
+        _retired = [NSMutableArray new];
+    [_retired addObject: [NSValue valueWithPointer: old]];
+    _ev.max_w = maxW;
+    _ev.max_h = maxH;
+    [connection handleLoss];
+    if (_title != nil)
+        [self setProperty: kCGSWindowTitle value: [[_title copy] autorelease]];
+    return YES;
+}
+
+// The frame in Cocoa global points (bottom left of the main display, y up). A size above what the window was made for
+// makes it again while it is hidden, and is clamped while it is shown, with the frame that holds reported to the UI
+// layer.
 - (CGError) applyFrame: (CGRect) frame {
     if (_invalidated || _hwin == NULL)
         return kCGErrorIllegalArgument;
     cgs_rect points = {frame.origin.x, frame.origin.y, MAX(frame.size.width, 1), MAX(frame.size.height, 1)};
+    cgs_fit fit = cgs_frame_fit(points, _scalePct, _hwin->max_w, _hwin->max_h, !_shown);
+    if (fit.kind == CGS_FIT_RECREATE &&
+        ![self recreateWithWidth: fit.w height: fit.h maxW: fit.max_w maxH: fit.max_h])
+        fit = cgs_frame_fit(points, _scalePct, _hwin->max_w, _hwin->max_h, 0);
+    BOOL clamped = fit.kind == CGS_FIT_CLAMP;
+    if (clamped) {
+        points.w = fit.w * 100.0 / _scalePct;
+        points.h = fit.h * 100.0 / _scalePct;
+        // The top edge of the clamped frame stays where the UI layer put it.
+        points.y = frame.origin.y + frame.size.height - points.h;
+    }
     dh_window_desc desc;
-    cgs_frame_to_host(points, _ev.main_max_y, _scalePct, &desc);
-    BOOL clamped = NO;
-    if (desc.w > _hwin->max_w) {
-        desc.w = _hwin->max_w;
-        points.w = desc.w * 100.0 / _scalePct;
-        clamped = YES;
-    }
-    if (desc.h > _hwin->max_h) {
-        desc.h = _hwin->max_h;
-        points.h = desc.h * 100.0 / _scalePct;
-        clamped = YES;
-    }
-    // The origin is that of the frame asked for, the top edge of the clamped one stays where the UI layer put it.
-    points.y = frame.origin.y + frame.size.height - points.h;
     cgs_frame_to_host(points, _ev.main_max_y, _scalePct, &desc);
     desc.w = MIN(desc.w, _hwin->max_w);
     desc.h = MIN(desc.h, _hwin->max_h);
@@ -212,8 +263,11 @@ static int windowEvent(const dh_event *event, void *context) {
 - (void) mainGeometryChanged {
     uint32_t scale;
     double maxY;
-    if ([[self macConnection] getMainScalePct: &scale maxY: &maxY])
-        _ev.main_max_y = maxY;
+    if (![[self macConnection] getMainScalePct: &scale maxY: &maxY])
+        return;
+    _ev.main_max_y = maxY;
+    // The y flip depends on the height of the main display, so the host is told the frame again.
+    [self applyFrame: _frame];
 }
 
 - (CGError) orderWindow: (CGSWindowOrderingMode) place relativeTo: (CGSWindow *) window {
@@ -221,6 +275,7 @@ static int windowEvent(const dh_event *event, void *context) {
         return kCGErrorIllegalArgument;
     CGSConnectionMacOS *connection = [self macConnection];
     [connection orderWindowID: _windowId mode: place relativeTo: window != nil ? window.windowId : 0];
+    _shown = place != kCGSOrderOut;
     if (place == kCGSOrderOut) {
         [self cancelRetryTimer];
         cgs_hwin_retry_cancel(_hwin);
@@ -284,16 +339,22 @@ static int windowEvent(const dh_event *event, void *context) {
                       damage: (CGRect) damage
                       opaque: (BOOL) opaque
                        owner: (id) owner {
-    if (_hwin == NULL || _invalidated || width > UINT32_MAX || height > UINT32_MAX || rowBytes > UINT32_MAX)
+    // This may run on any thread, and a present can wait for 2 s: the window stays alive for the call, and the host
+    // window is the one that was current when it began (an enlargement replaces it).
+    cgs_hwin *hwin = __atomic_load_n(&_hwin, __ATOMIC_ACQUIRE);
+    if (hwin == NULL || _invalidated || width > UINT32_MAX || height > UINT32_MAX || rowBytes > UINT32_MAX)
         return NO;
+    [self retain];
     cgs_present_request request;
     memset(&request, 0, sizeof request);
     request.backing = (cgs_backing){bytes, owner, (uint32_t) width, (uint32_t) height, (uint32_t) rowBytes,
                                     _presentScalePct, 0};
     request.damage = (cgs_rect){damage.origin.x, damage.origin.y, damage.size.width, damage.size.height};
     cgs_present_outcome outcome;
-    cgs_hwin_present(_hwin, &request, &outcome);
-    return [self finishPresent: &outcome];
+    cgs_hwin_present(hwin, &request, &outcome);
+    BOOL done = [self finishPresent: &outcome];
+    [self release];
+    return done;
 }
 
 - (BOOL) finishPresent: (const cgs_present_outcome *) outcome {
@@ -323,6 +384,10 @@ static int windowEvent(const dh_event *event, void *context) {
                                          withObject: nil
                                       waitUntilDone: NO
                                               modes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+            [self performSelectorOnMainThread: @selector(drainEvents)
+                                   withObject: nil
+                                waitUntilDone: NO
+                                        modes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
         }
         return NO;
     case CGS_STATUS_HANDLE:
@@ -337,15 +402,15 @@ static int windowEvent(const dh_event *event, void *context) {
 }
 
 - (void) discardPresentedBacking {
-    if (_hwin != NULL)
-        cgs_hwin_discard(_hwin);
+    cgs_hwin *hwin = __atomic_load_n(&_hwin, __ATOMIC_ACQUIRE);
+    if (hwin != NULL)
+        cgs_hwin_discard(hwin);
 }
 
 - (void) setPresentedBackingScale: (uint32_t) scale120 integerScale: (int32_t) integerScale logicalSize: (CGSize) logicalSize {
     uint32_t scale = cgs_scale_pct_from_120(scale120);
     if (cgs_scale_pct_valid(scale))
         _presentScalePct = scale;
-    _presentedLogicalSize = logicalSize;
 }
 
 #pragma mark - The retry timer
