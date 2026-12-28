@@ -360,6 +360,10 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
     return kCGErrorNotImplemented;
 }
 
+- (CGError) requestPlainKeyboardFocus: (BOOL) active {
+    return kCGErrorNotImplemented;
+}
+
 - (BOOL) toplevelHoldsKeyboardFocus {
     return NO;
 }

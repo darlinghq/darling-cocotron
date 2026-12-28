@@ -435,6 +435,9 @@ typedef struct {
 // asked to focus it. A request that cannot be made yet (the window is not on the screen yet) is repeated when
 // it is. The answer is kCGSToplevelEventFocusGained.
 -(CGError) requestToplevelKeyboardFocus;
+// The same for a window that is not a toplevel window of the UI layer. active: the process is the front one, or it has
+// not asked before; otherwise the request is made only where the window system can tell that no window has the focus.
+-(CGError) requestPlainKeyboardFocus: (BOOL) active;
 // Forgets a request that waits for the window to appear.
 -(void) cancelToplevelKeyboardFocusRequest;
 // Whether the window system's keyboard focus is in this window now.

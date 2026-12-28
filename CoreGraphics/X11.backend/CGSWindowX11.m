@@ -33,6 +33,7 @@
 #import "X11Fullscreen.h"
 #import "X11WindowManager.h"
 #import "X11Occlusion.h"
+#import <CoreGraphics/CoreGraphicsPrivate.h>
 
 #import <Foundation/NSString.h>
 #import <Foundation/NSData.h>
@@ -328,6 +329,7 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 		return;
 
 	XSetInputFocus(_display, _window, RevertToParent, CurrentTime);
+	[_x11Connection noteFocusMoved];
 }
 
 -(CGError) orderWindow:(CGSWindowOrderingMode) place relativeTo:(CGSWindow*) window
@@ -395,6 +397,7 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 			return kCGSErrorSuccess;
 		case kCGSOrderIn:
 			[self _applyToplevelLevelState];
+			[self _keepFocusFromBackgroundProgram];
 			XMapWindow(_display, _window);
 			if (_toplevel && !_toplevelUnmanaged)
 				[_x11Connection _noteFrontToplevel: _window level: _toplevelLevel];
@@ -407,6 +410,7 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 			return kCGSErrorSuccess;
 		case kCGSOrderAbove:
 			// The window system asks for the contents with an expose event once it is shown
+			[self _keepFocusFromBackgroundProgram];
 			XMapRaised(_display, _window);
 			[self _keepDesktopWindowBelow];
 			// A window manager answers a raise late, and several in a row in no order to rely on: while the focus is the
@@ -482,6 +486,7 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 		_overlayTookFocus = YES;
 	}
 	XSetInputFocus(_display, _window, RevertToPointerRoot, CurrentTime);
+	[_x11Connection noteFocusMoved];
 	XFlush(_display);
 	[_x11Connection pointerWindowsChanged];
 }
@@ -528,6 +533,7 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 	if (_focusBehindOverlay == None || _focusBehindOverlay == PointerRoot || isViewable(_display, _focusBehindOverlay))
 	{
 		XSetInputFocus(_display, _focusBehindOverlay, _focusBehindOverlayRevert, CurrentTime);
+		[_x11Connection noteFocusMoved];
 		XSync(_display, False);
 	}
 	XSetErrorHandler(g_previousErrorHandler);
@@ -1036,12 +1042,21 @@ static const CFTimeInterval placementAnswerTimeout = 1;
 	XFlush(_display);
 }
 
+// A window manager gives a new window the focus by its own rules; the user time says not to for a background program.
+// Set before the window is mapped, which is when the manager reads it.
+-(void) _keepFocusFromBackgroundProgram
+{
+	if (!_toplevel && !_displayOverlay && !_CGSProgramTakesFocus())
+		[self _updateFocusOnShow];
+}
+
 // A window that floats over the others does not take the keyboard focus by being shown (ordering a window does not make it
-// the key window): the user time 0 tells the window manager (EWMH _NET_WM_USER_TIME). A click still gives it the focus.
+// the key window), and no window of an accessory or background program does: the user time 0 tells the window manager
+// (EWMH _NET_WM_USER_TIME). A click still gives it the focus.
 -(void) _updateFocusOnShow
 {
 	Atom userTime = XInternAtom(_display, "_NET_WM_USER_TIME", False);
-	if ([self _isFloatingCGSWindow])
+	if ([self _isFloatingCGSWindow] || !_CGSProgramTakesFocus())
 	{
 		unsigned long zero = 0;
 		XChangeProperty(_display, _window, userTime, XA_CARDINAL, 32, PropModeReplace, (const unsigned char*) &zero, 1);
@@ -1791,7 +1806,7 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	event.xclient.message_type = XInternAtom(_display, "_NET_ACTIVE_WINDOW", False);
 	event.xclient.format = 32;
 	event.xclient.data.l[0] = 1; // source indication: application
-	event.xclient.data.l[1] = CurrentTime;
+	event.xclient.data.l[1] = _plainFocusTime;
 	XSendEvent(_display, DefaultRootWindow(_display), False, SubstructureRedirectMask | SubstructureNotifyMask, &event);
 }
 
@@ -1805,6 +1820,34 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	[self restackToplevelForLevels];
 	[self _requestInputFocus];
 	return kCGSErrorSuccess;
+}
+
+// A selected window that is not a toplevel of the UI layer. Without this the window has the focus only if the window
+// manager gives it by itself, and xfwm4 does not when the program moved the focus just before with no time of the user's
+// (an overlay that went, see -_returnOverlayFocus).
+-(CGError) requestPlainKeyboardFocus:(BOOL) active
+{
+	if (_toplevel || _displayOverlay || (_styleFlags & (kCGSWindowStyleNoFocus | kCGSWindowStyleFloating)))
+		return kCGErrorIllegalArgument;
+	if (!active && X11OcclusionActiveWindow(_display) != None)
+		return kCGSErrorSuccess;
+
+	// The manager's timestamp check (focus stealing prevention) needs to know which action of the user this follows:
+	// the last key or button press, else the launch's (startup notification), else none (CurrentTime).
+	_plainFocusTime = [_x11Connection lastUserTime];
+	if (isViewable(_display, _window))
+		[self _requestInputFocus];
+	else
+		_wantsInputFocus = YES;
+	XFlush(_display);
+	return kCGSErrorSuccess;
+}
+
+// MapNotify of a window that is not a toplevel
+-(void) requestPendingFocus
+{
+	if (_wantsInputFocus)
+		[self _requestInputFocus];
 }
 
 -(void) cancelToplevelKeyboardFocusRequest

@@ -47,6 +47,8 @@ struct X11WatchedWindow;
 	// top while it has not acted on that, and when it was (see -_frontToplevelForLevel:)
 	Window _frontToplevel;
 	NSMutableArray<NSNumber*>* _frontStale;
+	Time _lastUserTime;     // of the last key or button press
+	BOOL _focusMovedSinceInput;
 	CFTimeInterval _frontTime;
 
 @protected
@@ -228,6 +230,10 @@ struct X11WatchedWindow;
 -(void) menuWindowShown:(CGSWindowX11*) window;
 -(void) menuWindowHidden:(CGSWindowX11*) window;
 
+// The timestamp for a request that follows from what the user did last
+-(Time) lastUserTime;
+// The process moved the input focus itself, with CurrentTime
+-(void) noteFocusMoved;
 @end
 
 #endif
