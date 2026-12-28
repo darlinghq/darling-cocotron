@@ -53,6 +53,7 @@ const CFStringRef kCGColorSpaceACESCGLinear =
 const CFStringRef kCGColorSpaceITUR_709 = CFSTR("kCGColorSpaceITUR_709");
 const CFStringRef kCGColorSpaceCoreMedia709 = CFSTR("kCGColorSpaceCoreMedia709");
 const CFStringRef kCGColorSpaceITUR_709_PQ = CFSTR("kCGColorSpaceITUR_709_PQ");
+const CFStringRef kCGColorSpaceITUR_709_HLG = CFSTR("kCGColorSpaceITUR_709_HLG");
 const CFStringRef kCGColorSpaceITUR_2020 = CFSTR("kCGColorSpaceITUR_2020");
 const CFStringRef kCGColorSpaceITUR_2020_sRGBGamma =
         CFSTR("kCGColorSpaceITUR_2020_sRGBGamma");
@@ -385,7 +386,8 @@ bool CGColorSpaceUsesITUR_2100TF(CGColorSpaceRef space) {
            CFEqual(name, kCGColorSpaceITUR_2100_HLG) ||
            CFEqual(name, kCGColorSpaceDisplayP3_PQ) ||
            CFEqual(name, kCGColorSpaceDisplayP3_HLG) ||
-           CFEqual(name, kCGColorSpaceITUR_709_PQ);
+           CFEqual(name, kCGColorSpaceITUR_709_PQ) ||
+           CFEqual(name, kCGColorSpaceITUR_709_HLG);
 }
 
 bool CGColorSpaceIsHLGBased(CGColorSpaceRef space) {
@@ -393,7 +395,8 @@ bool CGColorSpaceIsHLGBased(CGColorSpaceRef space) {
     if (name == NULL)
         return false;
     return CFEqual(name, kCGColorSpaceITUR_2100_HLG) ||
-           CFEqual(name, kCGColorSpaceDisplayP3_HLG);
+           CFEqual(name, kCGColorSpaceDisplayP3_HLG) ||
+           CFEqual(name, kCGColorSpaceITUR_709_HLG);
 }
 
 bool CGColorSpaceIsPQBased(CGColorSpaceRef space) {
@@ -420,8 +423,8 @@ bool CGColorSpaceIsWideGamutRGB(CGColorSpaceRef space) {
     }
 
     // The PQ, HLG and sRGB-gamma names have no ICC data here. BT.2100 takes its primaries, which alone give the gamut,
-    // from BT.2020, and the Display P3 names have those of Display P3; they are measured as these. ITUR_709_PQ has the
-    // narrow BT.709 primaries, so the false that a space without ICC data gives is right for it.
+    // from BT.2020, and the Display P3 names have those of Display P3; they are measured as these. ITUR_709_PQ and _HLG
+    // have the narrow BT.709 primaries, so the false that a space without ICC data gives is right for them.
     CFStringRef name = CGColorSpaceGetName(space);
     CFStringRef samePrimaries = NULL;
     if (name != NULL) {
