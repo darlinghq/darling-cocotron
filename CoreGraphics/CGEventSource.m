@@ -542,6 +542,8 @@ void _CGEventSourceGetKeyBitmap(CGEventSourceStateID stateID, uint8_t bitmap[32]
 bool CGEventSourceButtonState(CGEventSourceStateID stateID, CGMouseButton button) {
     CGSConnection *connection = hardwareStateConnection(stateID);
 
+    // the tables hold a button down until its release event comes
+    [connection releaseLostButtons];
     if (_CGEventStateButtonDown(stateID, button, NULL))
         return true;
     return [connection isMouseButtonDown: button];

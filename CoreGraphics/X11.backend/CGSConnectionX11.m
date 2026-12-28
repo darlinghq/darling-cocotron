@@ -1497,6 +1497,16 @@ static uint64_t modifierFlagsForState(void* keyboard, unsigned int modifiers)
 		bitmap[i] |= keys[i];
 }
 
+// The server ends the grab of a press when the window goes away (and another client can take it), and the release
+// then goes to whatever is under the pointer: the process may never hear of it. The server knows.
+-(void) releaseLostButtons
+{
+	if (_pressedXButtons == 0 || X11InputStateButtonsDown(_display, &_inputState, inputStateClock) != 0)
+		return;
+	_pressedXButtons = 0;
+	_CGSEventStreamReleaseButtons();
+}
+
 -(BOOL) isMouseButtonDown:(CGMouseButton)button
 {
 	// X11 reports the state of the first five buttons only, and buttons 4 and 5 are the scroll wheel.
@@ -1612,8 +1622,18 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 				_focusMovedSinceInput = NO;
 			}
 			if (!event->xany.send_event)
+			{
 				[_keyboard resyncWithState: event->xbutton.state window: event->xbutton.window
 					root: CGPointMake(event->xbutton.x_root, event->xbutton.y_root)];
+				// buttons 1 to 3 are the ones with a state; the wheel's have none to lose
+				if (event->xbutton.button >= Button1 && event->xbutton.button <= Button3)
+				{
+					if (event->type == ButtonPress)
+						_pressedXButtons |= 1u << event->xbutton.button;
+					else
+						_pressedXButtons &= ~(1u << event->xbutton.button);
+				}
+			}
 			[_pointer pointerEvent: event];
 			break;
 		case MotionNotify:

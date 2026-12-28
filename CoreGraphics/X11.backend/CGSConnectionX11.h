@@ -53,6 +53,7 @@ struct X11WatchedWindow;
 	NSMutableArray<NSNumber*>* _frontStale;
 	Time _lastUserTime;     // of the last key or button press
 	BOOL _focusMovedSinceInput;
+	uint32_t _pressedXButtons; // bit n: the server sent a press of button n and no release of it yet
 	CFTimeInterval _frontTime;
 
 @protected

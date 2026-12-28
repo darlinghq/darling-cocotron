@@ -205,6 +205,11 @@ CGSSharedWindowList* _CGSSharedWindowList(int* outDescriptor)
 	return NO;
 }
 
+// For a backend whose window system can fail to tell the process of a button going up.
+-(void) releaseLostButtons
+{
+}
+
 extern void _CGSPostWindowNotification(CGSConnectionID connection, uint32_t type, CGSWindowID window);
 extern void _CGSPostHotKeyEvent(CGSConnectionID connection, int uid, BOOL pressed, CGEventFlags flags, CGPoint location, uint64_t time);
 
