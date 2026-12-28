@@ -97,7 +97,7 @@ typedef enum {
 	// window system shows only over a window with contents (Wayland: pop-ups) can be shown from now on.
 	kCGSToplevelEventContentsShown,
 	// The frame of a kCGSToplevelKindPlaced window went to another display, which the window system's surface cannot follow
-	// it to: the window stays where it was until the UI layer hides and shows it.
+	// it to: the window may not be seen there until the UI layer hides and shows it.
 	kCGSToplevelEventDisplayLeft,
 } CGSToplevelEventKind;
 

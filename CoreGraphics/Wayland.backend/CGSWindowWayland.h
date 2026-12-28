@@ -163,6 +163,12 @@ typedef enum {
     struct wl_proxy *_uiLayerOutput;
     BOOL _uiLayerKeyboardOffered; // a placed window was told it may have the keyboard
     int32_t _uiLayerX, _uiLayerY;
+    BOOL _uiLayerPlaced; // there is such a surface now
+    // Where its top left corner is in the display space: as asked for, as last committed, and as the compositor has it in
+    // the events read now. In between are the commits it has not answered the sync of yet, oldest first.
+    CGPoint _uiLayerOrigin, _uiLayerCommittedOrigin, _uiLayerTakenOrigin;
+    struct CGSLayerPlace { struct wl_proxy *sync; CGPoint origin; } *_uiLayerPlaces;
+    unsigned _uiLayerPlaceCount;
     CGSize _uiMinimumSize, _uiMaximumSize;
     BOOL _uiLimitsSet;
     // Who draws the window's frame, as asked: 0 not asked, 1 the compositor, 2 the client, 3 asked to leave it open.
@@ -358,6 +364,10 @@ typedef enum {
 - (struct wl_proxy *) layerSurfaceProxy;
 // Whether the frame lies on another output than the one the last kCGSToplevelKindPlaced surface was made for.
 - (BOOL) placedLayerSurfaceLeftOutput;
+// Where the top left corner of a kCGSToplevelKindPlaced surface is, in the display space, for the compositor when it sent
+// the event that is read now. NO for any other window.
+- (BOOL) getPlacedLayerOrigin: (CGPoint *) origin;
+- (void) layerPlaceTaken: (struct wl_proxy *) sync;
 // The pop-up grab: the serial of the input event that entitles the pop-up to a grab, set before the window is shown (0:
 // no grab).
 - (void) setToplevelPopupGrabSerial: (uint32_t) serial;

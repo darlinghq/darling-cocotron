@@ -62,12 +62,12 @@ class Desktop:
         self.bus.close()
         print("work directory: " + self.work)
 
-    def send(self, *commands):
+    def send(self, *commands, wait=0.3):
         for command in commands:
             self.input.stdin.write(command + "\n")
             self.input.stdin.flush()
             self.input.stdout.readline()
-        time.sleep(0.3)
+        time.sleep(wait)
 
 
 class Kwin(Desktop):
@@ -77,6 +77,9 @@ class Kwin(Desktop):
     def __init__(self):
         super().__init__()
         self.env["KWIN_WAYLAND_NO_PERMISSION_CHECKS"] = "1"
+        os.mkdir(self.env["XDG_CONFIG_HOME"])
+        with open(os.path.join(self.env["XDG_CONFIG_HOME"], "kwinrc"), "w") as f:
+            f.write("[EdgeBarrier]\nEdgeBarrier=0\n")  # it holds the pointer back between two outputs
         self.start(["kwin_wayland", "--virtual", "--no-lockscreen", "--width", str(2 * WIDTH), "--height", str(2 * HEIGHT),
                     "--output-count", "2"])
         require_no_lockscreen(self.compositor)
@@ -116,6 +119,16 @@ class Kwin(Desktop):
 
     def click(self, x, y):
         self.send("abs %d %d" % (x - 1, y - 1), "rel 1 1", "button 272 1", "button 272 0")
+
+    def drag(self, points):
+        self.send("abs %d %d" % points[0], "button 272 1")
+        # As a tablet of a virtual machine does, and then as a mouse.
+        half = len(points) // 2
+        for point in points[1:half]:
+            self.send("abs %d %d" % point, wait=0.02)
+        for (x0, y0), (x1, y1) in zip(points[half - 1:], points[half:]):
+            self.send("rel %d %d" % (x1 - x0, y1 - y0), wait=0.02)
+        self.send("button 272 0")
 
     def key(self, code):
         self.send("key %d 1" % code, "key %d 0" % code)
@@ -174,6 +187,12 @@ class Sway(Desktop):
 
     def click(self, x, y):
         self.send("move %d %d" % (x - 1, y - 1), "move %d %d" % (x, y), "click")
+
+    def drag(self, points):
+        self.send("move %d %d" % points[0], "down")
+        for point in points[1:]:
+            self.send("move %d %d" % point, wait=0.02)
+        self.send("up")
 
     def key(self, code):
         self.send("key %d" % code)

@@ -59,6 +59,20 @@ def main():
         program.tell("show ff0000")
         expect_place(desktop, panel, (500, 200, 400, 120), "shown again on the first output")
 
+        # The user drags it.
+        program.tell("new ffff00 panel 3 300 300 200 100 drag")
+        program.tell("show ffff00")
+        desktop.drag([(320 + 4 * i, HEIGHT - 380 + i) for i in range(101)])
+        expect_place(desktop, ("ffff00", 200, 100), (700, 200, 200, 100), "a panel dragged by 400, 100")
+        program.tell("state")
+        check(" ffff00 700 200 200 100 " in program.lines("STATE")[-1], "its frame is the same")
+        desktop.drag([(720 + 7 * i, HEIGHT - 280) for i in range(101)])
+        expect_place(desktop, ("ffff00", 200, 100), (1400, 200, 200, 100), "a panel dragged to the second output")
+        click_reaches(other, 250, 400, "a click after that")
+        program.tell("state")
+        check(" ffff00 1400 200 200 100 " in program.lines("STATE")[-1], "its frame is the same")
+        program.tell("hide ffff00")
+
         # A backdrop.
         backdrop = ("0000ff", 600, 300)
         program.tell("new 0000ff window 25 400 100 600 300 through")

@@ -6,7 +6,8 @@
 // The guest side of appkit.py: windows without a title bar, each filled with a color that names it, that do what the lines on
 // the standard input say. Reports the mouse and key events of its windows and the state it is asked for.
 //   new RRGGBB KIND LEVEL X Y W H [OPTION...]   KIND: window, panel (nonactivating) or titled; OPTION: through, key (it can
-//                                               become the key window), spaces (joins all of them), hides (on deactivation)
+//                                               become the key window), spaces (joins all of them), hides (on deactivation),
+//                                               drag (a click moves it)
 //   show|hide|key|below|above RRGGBB [RRGGBB]   orders it
 //   frame RRGGBB X Y W H, level RRGGBB N, behavior RRGGBB N (collection behavior), child RRGGBB PARENT, state,
 //   stop MILLISECONDS (stops the process itself), crash
@@ -41,6 +42,8 @@ static NSMutableDictionary *windows;
 - (void) mouseDown: (NSEvent *) event {
     printf("MOUSE %s %.0f %.0f\n", [[[self window] title] UTF8String], [event locationInWindow].x, [event locationInWindow].y);
     fflush(stdout);
+    if ([[self window] isMovableByWindowBackground])
+        [[self window] performWindowDragWithEvent: event];
 }
 - (void) keyDown: (NSEvent *) event {
     printf("KEY %s\n", [[[self window] title] UTF8String]);
@@ -90,6 +93,7 @@ static NSMutableDictionary *windows;
         [window setTitle: name];
         [window setHidesOnDeactivate: [word containsObject: @"hides"]];
         [window setIgnoresMouseEvents: [word containsObject: @"through"]];
+        [window setMovableByWindowBackground: [word containsObject: @"drag"]];
         if ([word containsObject: @"spaces"])
             [window setCollectionBehavior: NSWindowCollectionBehaviorCanJoinAllSpaces];
         ColorView *view = [[[ColorView alloc] initWithColor: strtoul([name UTF8String], NULL, 16)] autorelease];

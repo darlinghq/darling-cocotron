@@ -97,6 +97,7 @@ typedef enum {
     CGSWaylandObjectFractionalScale, // the fractional-scale object of a UI layer window's surface
     CGSWaylandObjectFrameCallback,   // the frame callback of a UI layer window's presented frame
     CGSWaylandObjectPresentBuffer,   // one of the two buffers a UI layer window presents with
+    CGSWaylandObjectLayerPlaceSync,  // the sync after a commit that placed a kCGSToplevelKindPlaced window
     CGSWaylandObjectFreeArea,        // the layer surfaces and the pop-ups of a CGSWaylandFreeArea
 } CGSWaylandObjectKind;
 
@@ -117,6 +118,7 @@ typedef enum {
     // (a position for a toplevel), xdg-decoration (the frame is the compositor's).
     struct wl_proxy *_layerShell, *_plasmaShell, *_decorationManager;
     uint32_t _plasmaShellVersion;
+    unsigned _placedLayerCount; // the kCGSToplevelKindPlaced windows that are layer surfaces now
     // The window attached to its owner whose title bar the pointer holds (not retained), nil for none.
     CGSWindowWayland *_subsurfaceDragWindow;
     // KDE's appmenu protocol, when the compositor has it: a window tells where its application menu is (see

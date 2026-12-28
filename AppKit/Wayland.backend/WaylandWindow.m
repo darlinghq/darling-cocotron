@@ -693,6 +693,10 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     return NO;
 }
 
+- (BOOL) getPlacedOrigin: (CGPoint *) origin {
+    return [(CGSWindowWayland *) _cgsWindow getPlacedLayerOrigin: origin];
+}
+
 - (NSInteger) layerRank {
     // Above every level.
     return (NSInteger) _level + ([self isShownAboveFullscreen] ? (NSInteger) 1 << 30 : 0);
@@ -2257,8 +2261,17 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
 }
 
 - (void) displayLeftDeferred: (NSNumber *) generation {
-    if (_mapped && !_unmapPending && _surfaceGeneration == [generation unsignedIntegerValue])
+    // A window the user is dragging keeps its surface, which the pointer's events go to until the button is released (see
+    // -pointerReleased).
+    if (_mapped && !_unmapPending && _surfaceGeneration == [generation unsignedIntegerValue] &&
+        ![_display pointerHeldInWindow: self] &&
+        [(CGSWindowWayland *) _cgsWindow placedLayerSurfaceLeftOutput])
         [self mapAgain];
+}
+
+- (void) pointerReleased {
+    if (_layerSurface != NULL && ![self isMenuBar])
+        [_display performAfterRunLoopPassTarget: self action: @selector(displayLeftDeferred:) object: [NSNumber numberWithUnsignedInteger: _surfaceGeneration] other: nil];
 }
 
 - (void) popupDismissedDeferred: (NSNumber *) generation tooltip: (NSNumber *) tooltip {

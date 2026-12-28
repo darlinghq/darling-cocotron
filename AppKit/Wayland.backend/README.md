@@ -76,7 +76,8 @@ chooses by the globals the compositor advertises, never by the application:
     put it between two applications' windows.
   - It does not take the keyboard. A window that can become key stays an ordinary one.
   - The compositor stacks these windows in the order they were shown in, so a window that has to go above one shown later is
-    shown anew. The user cannot move them with the compositor's own means.
+    shown anew. The user cannot move them with the compositor's own means; a drag that the program starts
+    (`-performWindowDragWithEvent:`, or a window movable by its background) works.
   - A pop-up window that a program draws itself (not a panel, without a parent window) stays an `xdg_popup` of the
     window it belongs to while one is shown, because a client is not told where the user moved that window.
 - A compositor that offers a zone protocol (`ext-zones`, still experimental as `xx-zones`) could place every window; the

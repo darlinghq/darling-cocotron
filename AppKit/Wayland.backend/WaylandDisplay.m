@@ -1253,6 +1253,8 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
     case kCGEventRightMouseUp:
     case kCGEventOtherMouseUp:
         _pressedButtons &= ~buttonMaskForNumber(number);
+        if (_pressedButtons == 0)
+            [window pointerReleased];
         if (buttonCodeForNumber(number) == _dragPressButton)
             [self consumeDragPress];
         return wanted;
@@ -1264,6 +1266,10 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
     default:
         return wanted;
     }
+}
+
+- (BOOL) pointerHeldInWindow: (WaylandWindow *) window {
+    return _pressedButtons != 0 && _pointerWindow == window;
 }
 
 // The NSEvent of a press is what popup grabs and drags are tied to (see -popupGrabSerialForParent: and
@@ -1301,6 +1307,11 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
     WaylandWindow *window = [self windowForSurface: (struct wl_proxy *) surface];
     if (window == nil)
         return NO;
+    CGPoint origin;
+    if ([window getPlacedOrigin: &origin]) {
+        *location = CGPointMake(origin.x + point.x, origin.y + point.y);
+        return YES;
+    }
     NSPoint local = [window transformPoint: point];
     O2Rect frame = [window frame];
     NSArray *screens = [self screens];

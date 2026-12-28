@@ -222,6 +222,9 @@ typedef enum {
 - (NSInteger) layerRank;
 - (void) mapAgain;
 - (BOOL) isUnmapPending;
+- (void) pointerReleased;
+// Where a window that is a layer surface of its own is on the screen (see -[CGSWindowWayland getPlacedLayerOrigin:]).
+- (BOOL) getPlacedOrigin: (CGPoint *) origin;
 - (struct wl_proxy *) xdgSurface;
 - (void) unmap;
 // Tells the compositor where the application's main menu is (KDE's appmenu
