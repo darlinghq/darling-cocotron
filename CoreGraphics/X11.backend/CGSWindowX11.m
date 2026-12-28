@@ -528,9 +528,33 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 	return _displayOverlay;
 }
 
+// Whether a window of this process other than an overlay is on the screen and may have the keyboard focus
+-(BOOL) _processShowsFocusableWindow
+{
+	BOOL shows = NO;
+	NSArray* windows = [_connection copyAllWindows];
+
+	for (CGSWindow* window in windows)
+	{
+		if (window == self || ![window isKindOfClass: [CGSWindowX11 class]])
+			continue;
+		CGSWindowX11* other = (CGSWindowX11*) window;
+		if (!other->_displayOverlay && !(other->_styleFlags & kCGSWindowStyleNoFocus) && other->_window != None
+			&& isViewable(_display, other->_window))
+		{
+			shows = YES;
+			break;
+		}
+	}
+	[windows release];
+	return shows;
+}
+
 // The overlay is on the screen: the keyboard focus goes to it (it is override-redirect, so the window manager
 // does not give it any), and a pointer grab the application wanted for it that could not be taken before is
-// taken now. The pointer is reached on the main thread, where its events are handled.
+// taken now. The pointer is reached on the main thread, where its events are handled. An overlay with
+// kCGSWindowStyleNoFocus (a menu bar) takes the focus only while it is all the process has on the screen that could
+// hold it: with a window of its own shown, that window keeps the focus, and a program that does not have it gets none.
 -(void) _displayOverlayShown
 {
 	if (![NSThread isMainThread])
@@ -538,18 +562,21 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 		[self performSelectorOnMainThread: _cmd withObject: nil waitUntilDone: YES];
 		return;
 	}
-	Window focused;
-	int revert;
-	XGetInputFocus(_display, &focused, &revert);
-	if (focused != _window)
+	if (!(_styleFlags & kCGSWindowStyleNoFocus) || ![self _processShowsFocusableWindow])
 	{
-		[self _handOnOverlayFocus];
-		_focusBehindOverlay = focused;
-		_focusBehindOverlayRevert = revert;
-		_overlayTookFocus = YES;
+		Window focused;
+		int revert;
+		XGetInputFocus(_display, &focused, &revert);
+		if (focused != _window)
+		{
+			[self _handOnOverlayFocus];
+			_focusBehindOverlay = focused;
+			_focusBehindOverlayRevert = revert;
+			_overlayTookFocus = YES;
+		}
+		XSetInputFocus(_display, _window, RevertToPointerRoot, CurrentTime);
+		[_x11Connection noteFocusMoved];
 	}
-	XSetInputFocus(_display, _window, RevertToPointerRoot, CurrentTime);
-	[_x11Connection noteFocusMoved];
 	XFlush(_display);
 	[_x11Connection pointerWindowsChanged];
 }

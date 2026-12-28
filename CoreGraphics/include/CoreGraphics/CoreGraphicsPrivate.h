@@ -565,6 +565,10 @@ bool _CGSWindowSurfaceForNativeWindow(void* nativeWindow, CGSConnectionID* connI
 #define _kCGSDisplayOverlayWindowCreated CFSTR("_CGSDisplayOverlayWindowCreated")
 CGError _CGSCreateDisplayOverlayWindow(CGSConnectionID connId, CGRect bounds,
                                        CGSWindowID* winId, void** drawable);
+// The same with a window style set before the window is shown: with kCGSWindowStyleNoFocus showing it leaves the
+// keyboard focus where it is while the process has a window of its own on the screen that could have it.
+CGError _CGSCreateDisplayOverlayWindowWithStyle(CGSConnectionID connId, CGRect bounds,
+                                                uint32_t styleFlags, CGSWindowID* winId, void** drawable);
 
 // Private context functions (see CGContext.m). The composite operation is the
 // context's blend mode under a different numbering.
