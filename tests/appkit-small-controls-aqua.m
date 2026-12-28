@@ -333,7 +333,7 @@ static void test_quirk_spinner_size(void) {
     int minX = 40, maxX = -1, minY = 40, maxY = -1;
     for (int y = 0; y < 40; y++)
         for (int x = 0; x < 40; x++)
-            if (alphaAt(rep, x, y) > 30) {
+            if (alphaAt(rep, x, y) > 5) {
                 minX = MIN(minX, x);
                 maxX = MAX(maxX, x);
                 minY = MIN(minY, y);

@@ -361,9 +361,9 @@ typedef struct _Margins {
 @end
 
 @interface NSGraphicsStyle (NSProgressIndicatorAqua)
-/* The spinning style: 12 spokes in the square rect, the one at the top (phase 0) the darkest. */
+/* The spinning style: 8 spokes in the square rect, the one at the top (phase 0) the darkest. */
 - (void) drawSpinningProgressIndicatorInRect: (NSRect) rect phase: (NSInteger) phase;
-/* The determinate spinning style: a ring with a wedge for the value (0 to 1), clockwise from the top. */
+/* The determinate spinning style: a ring with an arc for the value (0 to 1), clockwise from the top. */
 - (void) drawSpinningProgressPieInRect: (NSRect) rect value: (double) value flipped: (BOOL) flipped;
 @end
 

@@ -6,7 +6,7 @@
 //   (https://developer.apple.com/documentation/appkit/nsprogressindicator/animationdelay)
 // - setAnimationDelay: while stopped updates the delay without starting animation
 // - manual animate: steps advance independently of view width (including width 0),
-//   visit all 12 spinner spokes in order, and wrap cleanly for both spinners and bars
+//   visit all 8 spinner spokes in order, and wrap cleanly for both spinners and bars
 // - live NSRunLoop timers advance at the same width-independent rate and honor
 //   setAnimationDelay: both before and after startAnimation:
 #import <AppKit/AppKit.h>
@@ -103,18 +103,18 @@ int main(void) {
             [spinners[k] drawRect: [spinners[k] bounds]];
             CHECK(spinners[k]->spoke == 0);
         }
-        for (int i = 1; i <= 11; i++) {
+        for (int i = 1; i <= 7; i++) {
             for (int k = 0; k < 4; k++) {
                 stepAndDraw(spinners[k]);
                 CHECK(spinners[k]->spoke == i);
             }
         }
         for (int k = 0; k < 4; k++) {
-            stepAndDraw(spinners[k]); // tick 12 wraps to 0
+            stepAndDraw(spinners[k]); // tick 8 wraps to 0
             CHECK(spinners[k]->spoke == 0);
         }
         for (int k = 0; k < 4; k++) {
-            stepAndDraw(spinners[k]); // tick 13 advances to 1
+            stepAndDraw(spinners[k]); // tick 9 advances to 1
             CHECK(spinners[k]->spoke == 1);
         }
 
@@ -190,8 +190,8 @@ int main(void) {
         CHECK(lb200->ticks >= 4 && lb400->ticks >= 4);
         CHECK(abs(ls32->ticks - ls320->ticks) <= 1);
         CHECK(abs(lb200->ticks - lb400->ticks) <= 1);
-        CHECK(ls32->spoke == ls32->ticks % 12);
-        CHECK(ls320->spoke == ls320->ticks % 12);
+        CHECK(ls32->spoke == ls32->ticks % 8);
+        CHECK(ls320->spoke == ls320->ticks % 8);
         CHECK(fabs(lb200->barPhase - fmod(lb200->ticks / 18.0, 1.0)) < 1e-5);
         CHECK(fabs(lb400->barPhase - fmod(lb400->ticks / 18.0, 1.0)) < 1e-5);
         if (ls32->ticks == ls320->ticks)

@@ -753,75 +753,31 @@ static void addMenuWindowShape(CGContextRef context, NSRect bounds, CGFloat r) {
     NSRectFill(rect);
 }
 
-// QUIRK: the progress bar look of macOS 10.14 (light appearance). Not documented. Evidence: black-box
-// renders of NSProgressIndicator (bar style) on macOS 10.14.4 at 1x (tier 2): the bar is 6 points high at every
-// control size, centred in the view and inset 1 point from its left and right edges; the track is black at
-// 7% with a darker edge, the fill is the blue (61,130,253) with a slightly darker edge, both with fully
-// rounded ends; an indeterminate bar is the fill with a horizontal gradient towards a lighter blue.
-// Test: appkit-progress-aqua.m
-static const CGFloat NSAquaProgressBarHeight = 6;
+// macOS 27: the bar is a capsule 8 points high, centred in the view and inset 1 point from its left and right edges. The track
+// is an ink of 15 (20 in the dark appearance) with a half point line inside its edge that brings it to 32 (30). The fill is a
+// capsule of its own width in the accent colour, a gray of 170 in a window that is not active. An indeterminate bar is the
+// track with a piece of the fill that travels along it. Test: appkit-progress-aqua.m
+static const CGFloat NSAquaProgressBarHeight = 8;
 
 static NSRect NSAquaProgressBarRect(NSRect rect) {
     return NSMakeRect(NSMinX(rect) + 1, round(NSMidY(rect) - NSAquaProgressBarHeight / 2),
                       NSWidth(rect) - 2, NSAquaProgressBarHeight);
 }
 
-static void NSAquaDrawProgressFill(NSRect bar, NSRect fill, double animation, BOOL indeterminate) {
-    CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
-    CGFloat radius = NSHeight(bar) / 2;
-
-    CGContextSaveGState(ctx);
-    [[NSBezierPath bezierPathWithRoundedRect: bar xRadius: radius yRadius: radius] addClip];
-    if (indeterminate) {
-        // QUIRK: an indeterminate bar is the fill blue (61,130,253) with a lighter band, (113,166,254) at its
-        // centre, that is a smooth hump over the bar's length and travels along it; at rest the band is in
-        // the middle. Evidence: black-box renders of an indeterminate NSProgressIndicator on macOS 10.14.4 at
-        // 1x (tier 2). Test: appkit-progress-aqua.m
-        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-        enum { Stops = 9 };
-        CGFloat comps[Stops * 4], locations[Stops];
-
-        for (int i = 0; i < Stops; i++) {
-            CGFloat u = (CGFloat) i / (Stops - 1), f = pow(sin(M_PI * u), 2.5);
-
-            locations[i] = u;
-            comps[i * 4] = (61 + (113 - 61) * f) / 255;
-            comps[i * 4 + 1] = (130 + (166 - 130) * f) / 255;
-            comps[i * 4 + 2] = (253 + (254 - 253) * f) / 255;
-            comps[i * 4 + 3] = 1;
-        }
-        CGGradientRef gradient = CGGradientCreateWithColorComponents(space, comps, locations, Stops);
-        // the band travels along the bar and wraps around
-        CGFloat span = NSWidth(bar), offset = fmod(animation, 1) * span;
-
-        for (int k = -1; k <= 1; k++) {
-            CGFloat x0 = NSMinX(bar) + offset + k * span;
-            CGContextDrawLinearGradient(ctx, gradient, CGPointMake(x0, 0), CGPointMake(x0 + span, 0), 0);
-        }
-        CGGradientRelease(gradient);
-        CGColorSpaceRelease(space);
-    } else {
-        // the end of a partial fill is square; the track's rounded shape clips the ends of a full one
-        [[NSColor colorWithCalibratedRed: 61 / 255.0 green: 130 / 255.0 blue: 253 / 255.0 alpha: 1] setFill];
-        NSRectFill(fill);
-        [[NSColor colorWithCalibratedRed: 53 / 255.0 green: 113 / 255.0 blue: 220 / 255.0 alpha: 1] setFill];
-        NSRectFill(NSMakeRect(NSMinX(fill), NSMinY(fill), NSWidth(fill), 1));
-        NSRectFill(NSMakeRect(NSMinX(fill), NSMaxY(fill) - 1, NSWidth(fill), 1));
-    }
-    CGContextRestoreGState(ctx);
+static void NSAquaDrawProgressFill(NSRect bar, NSRect fill, BOOL active) {
+    [NSGraphicsContext saveGraphicsState];
+    [NSAquaRoundedPath(bar, NSHeight(bar) / 2) addClip];
+    [(active ? NSAquaToggleAccent(NO) : [NSColor colorWithCalibratedWhite: 170 / 255.0 alpha: 1]) setFill];
+    [NSAquaRoundedPath(fill, NSHeight(fill) / 2) fill];
+    [NSGraphicsContext restoreGraphicsState];
 }
 
 static void NSAquaDrawProgressTrack(NSRect bar) {
-    CGFloat radius = NSHeight(bar) / 2;
+    BOOL dark = NSAquaDrawsDark();
 
-    [[NSColor colorWithCalibratedWhite: 0 alpha: 0.07] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect: bar xRadius: radius yRadius: radius] fill];
-    [[NSColor colorWithCalibratedWhite: 0 alpha: 0.12] setStroke];
-    NSBezierPath *edge = [NSBezierPath bezierPathWithRoundedRect: NSInsetRect(bar, 0.5, 0.5)
-                                                         xRadius: radius - 0.5
-                                                         yRadius: radius - 0.5];
-    [edge setLineWidth: 1];
-    [edge stroke];
+    [NSAquaInk(dark ? 20 : 15) setFill];
+    [NSAquaRoundedPath(bar, NSHeight(bar) / 2) fill];
+    NSAquaFillRing(bar, NSHeight(bar) / 2, 0.5, NSAquaInk(dark ? 11 : 18));
 }
 
 - (void) drawProgressIndicatorIndeterminate: (NSRect) rect
@@ -831,8 +787,14 @@ static void NSAquaDrawProgressTrack(NSRect bar) {
 {
     NSRect bar = NSAquaProgressBarRect(rect);
 
+    // GUESS: the piece is 40% of the bar long. It enters at the left edge and leaves at the right one; at rest it is in the
+    // middle.
+    CGFloat length = NSWidth(bar) * 0.4, travel = NSWidth(bar) + length;
+    CGFloat x = fmod(animation + 0.5, 1) * travel - length;
+    BOOL active = [_view window] == nil || [[_view window] isKeyWindow];
+
     NSAquaDrawProgressTrack(bar);
-    NSAquaDrawProgressFill(bar, bar, animation, YES);
+    NSAquaDrawProgressFill(bar, NSMakeRect(NSMinX(bar) + x, NSMinY(bar), length, NSHeight(bar)), active);
 }
 
 - (void) drawProgressIndicatorDeterminate: (NSRect) rect
@@ -842,20 +804,22 @@ static void NSAquaDrawProgressTrack(NSRect bar) {
 {
     NSRect bar = NSAquaProgressBarRect(rect);
     NSRect fill = bar;
+    BOOL active = [_view window] == nil || [[_view window] isKeyWindow];
 
     value = MAX(0, MIN(1, value));
     // QUIRK: the filled part ends at floor(view width * fraction) counted from the left edge of the view (the
     // bar itself starts 1 point in), so it is floor(width * fraction) - 1 points wide, never negative and at
-    // most the bar's width: nothing is drawn below about 1/width, a full value fills the bar with its rounded
-    // ends, and no thin sliver is drawn (the product is taken with a 1e-6 tolerance: 58 percent of 100 points is
+    // most the bar's width: nothing is drawn below about 1/width, a full value fills the bar,
+    // and no thin sliver is drawn (the product is taken with a 1e-6 tolerance: 58 percent of 100 points is
     // 58, not 57). Not documented. Evidence: black-box renders of NSProgressIndicator at
     // 1x on macOS 10.14.4 (tier 2), the number of blue columns for every value 0 to 100 of a 0 to 100 range in
-    // views 20, 37, 60, 100 and 200 points wide (vd-upstream/mac-probes/aqua-leftovers-progress-3.m).
+    // views 20, 37, 60, 100 and 200 points wide (vd-upstream/mac-probes/aqua-leftovers-progress-3.m); the bars of
+    // macOS 27.0.1 with 30, 40, 50, 60 and 70 percent of 120 and 280 points end at the same places.
     // Test: test_quirk_progress_bar_fill in tests/appkit-progress-bar-fill.m
     fill.size.width = MAX(0, MIN(NSWidth(bar), floor(NSWidth(rect) * value + 1e-6) - 1));
     NSAquaDrawProgressTrack(bar);
     if (NSWidth(fill) > 0)
-        NSAquaDrawProgressFill(bar, fill, 0, NO);
+        NSAquaDrawProgressFill(bar, fill, active);
 }
 
 @end
@@ -2401,59 +2365,46 @@ static void NSAquaDrawKnobShape(CGContextRef ctx, NSRect rect, NSInteger pointin
 
 @implementation NSGraphicsStyle (NSProgressIndicatorAqua)
 
-// QUIRK: the spinning progress indicator of macOS 10.14 (light appearance). Not documented. Evidence: black-box
-// renders of NSProgressIndicator (spinning style) on macOS 10.14.4 at 1x (tier 2): 12 black spokes with round
-// ends, 3, 2 and 1.25 points wide in the 32, 16 and 10 point sizes, from the edge of the square to 27% of its
-// width from the centre; the leading spoke is opaque and each one behind it, counterclockwise, has 85% of the
-// alpha of the one before. The determinate style is a ring and a wedge, both black at 50%, filled clockwise from
-// the top. Test: test_quirk_spinning_indicator in tests/appkit-small-controls-aqua.m
+// macOS 27: a spinning indicator has 8 spokes with round ends, 4 points wide and 10 long at the 32 point size, that end at the
+// edge of the square. The leading one is an ink of 70 and each one behind it is 9 less. A determinate one is a ring 5 points
+// wide in an ink of 13 with an arc of 70, clockwise from the top. (It was 12 spokes and a wedge before macOS 11.)
+// Test: test_quirk_spinning_indicator in tests/appkit-small-controls-aqua.m
 - (void) drawSpinningProgressIndicatorInRect: (NSRect) rect phase: (NSInteger) phase {
-    CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
-    CGFloat d = MIN(NSWidth(rect), NSHeight(rect));
-    CGFloat width = d >= 32 ? 3 * d / 32 : (d >= 16 ? 2 * d / 16 : 1.25 * d / 10);
-    CGFloat outer = d / 2 - width / 2, inner = d * 0.27;
+    CGFloat side = MIN(NSWidth(rect), NSHeight(rect)), unit = side / 32;
     BOOL flipped = [[NSGraphicsContext currentContext] isFlipped];
 
-    CGContextSaveGState(ctx);
-    CGContextTranslateCTM(ctx, NSMidX(rect), NSMidY(rect));
-    if (!flipped)
-        CGContextScaleCTM(ctx, 1, -1);
-    // now y points down the screen; spoke i is i twelfths of a turn clockwise from the top
-    CGContextSetLineWidth(ctx, width);
-    CGContextSetLineCap(ctx, kCGLineCapRound);
-    for (int i = 0; i < 12; i++) {
-        int behind = (int) (((phase - i) % 12 + 12) % 12);
-        CGFloat angle = i * M_PI / 6, sx = sin(angle), sy = -cos(angle);
+    for (int i = 0; i < 8; i++) {
+        // the spoke `i` steps clockwise from the top; those behind the leading one are fainter
+        int behind = (int) (((phase - i) % 8 + 8) % 8);
+        double angle = i * M_PI / 4;
+        CGFloat dx = sin(angle), dy = cos(angle) * (flipped ? -1 : 1);
+        NSPoint centre = NSMakePoint(NSMidX(rect), NSMidY(rect));
+        NSBezierPath *spoke = [NSBezierPath bezierPath];
 
-        CGContextSetRGBStrokeColor(ctx, 0, 0, 0, pow(0.85, behind));
-        CGContextMoveToPoint(ctx, sx * inner, sy * inner);
-        CGContextAddLineToPoint(ctx, sx * outer, sy * outer);
-        CGContextStrokePath(ctx);
+        [spoke moveToPoint: NSMakePoint(centre.x + dx * 8 * unit, centre.y + dy * 8 * unit)];
+        [spoke lineToPoint: NSMakePoint(centre.x + dx * 14 * unit, centre.y + dy * 14 * unit)];
+        NSAquaStrokeGlyph(spoke, 4 * unit, NSAquaInk((70 - 8.9 * behind) * (NSAquaDrawsDark() ? 1.6 : 1)));
     }
-    CGContextRestoreGState(ctx);
 }
 
 - (void) drawSpinningProgressPieInRect: (NSRect) rect value: (double) value flipped: (BOOL) flipped {
-    CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
-    CGFloat d = MIN(NSWidth(rect), NSHeight(rect));
-    NSRect square = NSMakeRect(NSMidX(rect) - d / 2, NSMidY(rect) - d / 2, d, d);
+    CGFloat side = MIN(NSWidth(rect), NSHeight(rect)), width = side * 5 / 32, r = (side - width) / 2;
+    NSPoint centre = NSMakePoint(NSMidX(rect), NSMidY(rect));
 
     value = MAX(0, MIN(1, value));
-    NSAquaBeginScreenDown(ctx, square, flipped);
-    CGContextSetRGBStrokeColor(ctx, 0, 0, 0, 0.5);
-    CGContextSetLineWidth(ctx, 1);
-    CGContextStrokeEllipseInRect(ctx, CGRectMake(0.5, 0.5, d - 1, d - 1));
-    if (value > 0) {
-        CGFloat c = d / 2, radius = d / 2 - 1;
+    for (int part = 0; part < 2; part++) {
+        double end = part == 0 ? 1 : value;
+        NSBezierPath *arc = [NSBezierPath bezierPath];
 
-        CGContextMoveToPoint(ctx, c, c);
-        // y points down the screen, so increasing angles turn clockwise
-        CGContextAddArc(ctx, c, c, radius, -M_PI_2, -M_PI_2 + value * 2 * M_PI, 0);
-        CGContextClosePath(ctx);
-        CGContextSetRGBFillColor(ctx, 0, 0, 0, 0.5);
-        CGContextFillPath(ctx);
+        if (end <= 0)
+            continue;
+        if (end >= 1)
+            [arc appendBezierPathWithOvalInRect: NSMakeRect(centre.x - r, centre.y - r, 2 * r, 2 * r)];
+        else // angles grow clockwise on the screen in a flipped coordinate system
+            [arc appendBezierPathWithArcWithCenter: centre radius: r startAngle: flipped ? -90 : 90
+                                          endAngle: flipped ? -90 + 360 * end : 90 - 360 * end clockwise: !flipped];
+        NSAquaStrokeGlyph(arc, width, NSAquaInk(part == 0 ? 13 : (NSAquaDrawsDark() ? 160 : 70)));
     }
-    CGContextRestoreGState(ctx);
 }
 
 @end
