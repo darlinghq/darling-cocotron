@@ -95,19 +95,21 @@ cgs_damage_kind cgs_damage_clip(cgs_rect damage, uint32_t backing_w, uint32_t ba
                    : CGS_DAMAGE_EMPTY;
 }
 
-int cgs_dirty_to_damage(cgs_rect dirty, uint32_t scale_pct, uint32_t backing_w, uint32_t backing_h, dh_rect *out) {
-    double k = scale_pct / 100.0;
-    double x0 = floor(dirty.x * k + EPSILON) - 1, x1 = ceil((dirty.x + dirty.w) * k - EPSILON) + 1;
-    double top = backing_h - (dirty.y + dirty.h) * k, bottom = backing_h - dirty.y * k;
-    return clip(x0, floor(top + EPSILON) - 1, x1, ceil(bottom - EPSILON) + 1, backing_w, backing_h, out);
-}
-
-dh_rect cgs_rect_union(dh_rect a, dh_rect b) {
-    int32_t x0 = a.x < b.x ? a.x : b.x, y0 = a.y < b.y ? a.y : b.y;
-    int32_t x1 = a.x + a.w > b.x + b.w ? a.x + a.w : b.x + b.w;
-    int32_t y1 = a.y + a.h > b.y + b.h ? a.y + a.h : b.y + b.h;
-    dh_rect r = {x0, y0, x1 - x0, y1 - y0};
-    return r;
+cgs_fit cgs_frame_fit(cgs_rect points, uint32_t scale_pct, uint32_t max_w, uint32_t max_h, int hidden) {
+    cgs_fit fit = {CGS_FIT_OK, cgs_px_ceil(points.w, scale_pct), cgs_px_ceil(points.h, scale_pct), max_w, max_h};
+    if (fit.w <= max_w && fit.h <= max_h)
+        return fit;
+    uint32_t new_w = cgs_max_dim(points.w, fit.w), new_h = cgs_max_dim(points.h, fit.h);
+    if (hidden && new_w != 0 && new_h != 0) {
+        fit.kind = CGS_FIT_RECREATE;
+        fit.max_w = new_w;
+        fit.max_h = new_h;
+        return fit;
+    }
+    fit.kind = CGS_FIT_CLAMP;
+    fit.w = fit.w < max_w ? fit.w : max_w;
+    fit.h = fit.h < max_h ? fit.h : max_h;
+    return fit;
 }
 
 uint32_t cgs_utf8_cut(const char *text, uint32_t length, uint32_t max) {

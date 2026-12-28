@@ -64,10 +64,15 @@ void cgs_host_to_global(int32_t px, int32_t py, uint32_t scale_pct, cgs_rect fra
 // FULL: not finite, so present everything; EMPTY: nothing changed, make no call; RECT: *out is the rectangle.
 typedef enum { CGS_DAMAGE_FULL, CGS_DAMAGE_EMPTY, CGS_DAMAGE_RECT } cgs_damage_kind;
 cgs_damage_kind cgs_damage_clip(cgs_rect damage, uint32_t backing_w, uint32_t backing_h, dh_rect *out);
-// A dirty rectangle in window base space (points, y up) as damage in pixels: y flipped against the backing height, one
-// pixel of margin, clipped to the backing. Returns 0 when nothing is left.
-int cgs_dirty_to_damage(cgs_rect dirty, uint32_t scale_pct, uint32_t backing_w, uint32_t backing_h, dh_rect *out);
-dh_rect cgs_rect_union(dh_rect a, dh_rect b);
+// What a frame of a window needs. OK: it fits the maximum the window was made with. RECREATE: it does not, the window
+// is hidden, so it is made again with the maxima in max_w and max_h. CLAMP: it does not, and the window is shown or
+// cannot be made larger: w and h are the clamped pixel size. w and h are the pixel size at scale_pct otherwise.
+typedef enum { CGS_FIT_OK, CGS_FIT_RECREATE, CGS_FIT_CLAMP } cgs_fit_kind;
+typedef struct cgs_fit {
+    cgs_fit_kind kind;
+    uint32_t w, h, max_w, max_h;
+} cgs_fit;
+cgs_fit cgs_frame_fit(cgs_rect points, uint32_t scale_pct, uint32_t max_w, uint32_t max_h, int hidden);
 
 // The length of at most max bytes of the UTF-8 text that ends at a code point boundary.
 uint32_t cgs_utf8_cut(const char *text, uint32_t length, uint32_t max);

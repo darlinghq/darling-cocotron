@@ -5,15 +5,12 @@ geom-global-no-scale	CGSMacOSGeom.c	double local_x = px * 100.0 / scale_pct,	dou
 geom-global-origin-y	CGSMacOSGeom.c	*gy = (main_max_y - frame.y - frame.h) + local_y;	*gy = (main_max_y - frame.y) + local_y;
 geom-max-top-scale	CGSMacOSGeom.c	CGS_SCALE_PCT_MAX / 100.0	2.0
 geom-max-below-px	CGSMacOSGeom.c	return max < px ? px : max;	return max;
-geom-dirty-margin	CGSMacOSGeom.c	floor(dirty.x * k + EPSILON) - 1	floor(dirty.x * k + EPSILON)
-geom-dirty-no-flip	CGSMacOSGeom.c	double top = backing_h - (dirty.y + dirty.h) * k, bottom = backing_h - dirty.y * k;	double top = dirty.y * k, bottom = (dirty.y + dirty.h) * k;
 geom-damage-finite	CGSMacOSGeom.c	if (!isfinite(damage.x) ||	if (0 && !isfinite(damage.x) ||
 geom-damage-no-clip	CGSMacOSGeom.c	    if (x1 > bw)\n        x1 = bw;	    if (x1 > bw + 100)\n        x1 = bw;
 geom-utf8-boundary	CGSMacOSGeom.c	& 0xC0) == 0x80	& 0xC0) == 0x81
 geom-scale120-round	CGSMacOSGeom.c	* 100 + 60) / 120	* 100) / 120
 geom-backing-scale-floor	CGSMacOSGeom.c	(scale_pct + 99) / 100	scale_pct / 100
 geom-scale-valid-max	CGSMacOSGeom.c	scale_pct <= CGS_SCALE_PCT_MAX	scale_pct < CGS_SCALE_PCT_MAX
-geom-union	CGSMacOSGeom.c	int32_t x0 = a.x < b.x ? a.x : b.x,	int32_t x0 = a.x,
 event-move-routed	CGSMacOSEvent.c	out->route_to_window = host_type != DH_EV_MOUSE_MOVE;	out->route_to_window = 1;
 event-right-button	CGSMacOSEvent.c	CGS_CGEVENT_MOUSE_MOVED, CGS_CGEVENT_RIGHT_MOUSE_DOWN, CGS_CGEVENT_RIGHT_MOUSE_UP,	CGS_CGEVENT_MOUSE_MOVED, CGS_CGEVENT_LEFT_MOUSE_DOWN, CGS_CGEVENT_RIGHT_MOUSE_UP,
 event-left-down-type	CGSMacOSEvent.c	CGS_CGEVENT_LEFT_MOUSE_DOWN, CGS_CGEVENT_LEFT_MOUSE_UP,\n	CGS_CGEVENT_LEFT_MOUSE_UP, CGS_CGEVENT_LEFT_MOUSE_DOWN,\n
@@ -69,3 +66,12 @@ host-load-present	CGSMacOSHost.c	        {"dh_present", offsetof(cgs_host_api, p
 host-drain-stops	CGSMacOSHost.c	if (status != DH_OK || fn(&event, context))	if (status != DH_OK || 1)
 host-timeout-retry	CGSMacOSHost.c	out->retry_ms = cgs_retry_failed(&win->retry);	out->retry_ms = CGS_RETRY_NONE;
 host-success-cancel	CGSMacOSHost.c	        out->cancel_timer = cgs_retry_succeeded(&win->retry);\n    } else if	        out->cancel_timer = 0;\n    } else if
+geom-fit-hidden	CGSMacOSGeom.c	if (hidden && new_w != 0	if (0 && new_w != 0
+geom-fit-newmax	CGSMacOSGeom.c	fit.max_w = new_w;	fit.max_w = fit.w;
+geom-fit-clamp	CGSMacOSGeom.c	fit.w = fit.w < max_w ? fit.w : max_w;	fit.w = fit.w;
+geom-fit-height	CGSMacOSGeom.c	if (fit.w <= max_w && fit.h <= max_h)	if (fit.w <= max_w)
+geom-fit-limit	CGSMacOSGeom.c	if (hidden && new_w != 0 && new_h != 0)	if (hidden)
+order-below-offset	CGSMacOSOrder.c	at = rel < out ? rel + 1 : out;	at = rel < out ? rel : out;
+order-above-offset	CGSMacOSOrder.c	at = mode == CGS_ORDER_ABOVE && rel < out ? rel : 0;	at = mode == CGS_ORDER_ABOVE && rel < out ? rel + 1 : 0;
+order-no-relative-below	CGSMacOSOrder.c	at = rel < out ? rel + 1 : out;	at = rel < out ? rel + 1 : 0;
+order-out-keeps	CGSMacOSOrder.c	    if (mode == CGS_ORDER_OUT)\n        return out;	    if (mode == CGS_ORDER_OUT)\n        return count;

@@ -43,14 +43,7 @@ int main(void) {
     CHECK_NEAR(gx, 140);
     CHECK_NEAR(gy, 560);
 
-    // The inset rectangle of P3 (x 16..80, y 24..56 in the window base) at scale 2 in the 512 x 384 backing: x 32..160,
-    // y 272..336 from the top, one pixel of margin.
     dh_rect r;
-    CHECK(cgs_dirty_to_damage((cgs_rect){16, 24, 64, 32}, 200, 512, 384, &r));
-    CHECK(r.x == 31 && r.y == 271 && r.w == 130 && r.h == 66);
-    CHECK(cgs_dirty_to_damage((cgs_rect){16, 24, 64, 32}, 100, 256, 192, &r));
-    CHECK(r.x == 15 && r.y == 135 && r.w == 66 && r.h == 34);
-    CHECK(!cgs_dirty_to_damage((cgs_rect){1000, 1000, 5, 5}, 100, 256, 192, &r)); // outside the backing
 
     // Damage as -presentBackingBytes: is given it, in pixels.
     CHECK(cgs_damage_clip((cgs_rect){10.2, 5.5, 3, 3}, 100, 100, &r) == CGS_DAMAGE_RECT);
@@ -63,10 +56,6 @@ int main(void) {
     CHECK(cgs_damage_clip((cgs_rect){0, 0, 0, 0}, 100, 100, &r) == CGS_DAMAGE_EMPTY);
     CHECK(cgs_damage_clip((cgs_rect){NAN, 0, 5, 5}, 100, 100, &r) == CGS_DAMAGE_FULL);
     CHECK(cgs_damage_clip((cgs_rect){0, 0, INFINITY, 5}, 100, 100, &r) == CGS_DAMAGE_FULL);
-    r = cgs_rect_union((dh_rect){0, 0, 10, 10}, (dh_rect){5, 5, 10, 10});
-    CHECK(r.x == 0 && r.y == 0 && r.w == 15 && r.h == 15);
-    r = cgs_rect_union((dh_rect){5, 5, 10, 10}, (dh_rect){0, 0, 10, 10});
-    CHECK(r.x == 0 && r.y == 0 && r.w == 15 && r.h == 15);
 
     CHECK(!cgs_scale_pct_valid(0) && !cgs_scale_pct_valid(49) && cgs_scale_pct_valid(50) && cgs_scale_pct_valid(400) &&
           !cgs_scale_pct_valid(401));
@@ -74,6 +63,24 @@ int main(void) {
           cgs_scale_pct_from_120(130) == 108 && cgs_scale_pct_from_120(170) == 142);
     CHECK(cgs_backing_scale(100) == 1 && cgs_backing_scale(150) == 2 && cgs_backing_scale(200) == 2 &&
           cgs_backing_scale(201) == 3 && cgs_backing_scale(50) == 1);
+
+    // A frame against the maxima of the contract's example: 256 x 192 points at scale 2 is made with 1024 x 768.
+    cgs_fit f = cgs_frame_fit((cgs_rect){0, 0, 256, 192}, 200, 1024, 768, 0);
+    CHECK(f.kind == CGS_FIT_OK && f.w == 512 && f.h == 384);
+    f = cgs_frame_fit((cgs_rect){0, 0, 512, 384}, 200, 1024, 768, 0); // exactly the maximum
+    CHECK(f.kind == CGS_FIT_OK && f.w == 1024 && f.h == 768);
+    f = cgs_frame_fit((cgs_rect){0, 0, 600, 400}, 200, 1024, 768, 1); // 1200 x 800 pixels: made again while hidden
+    CHECK(f.kind == CGS_FIT_RECREATE && f.w == 1200 && f.h == 800 && f.max_w == 2400 && f.max_h == 1600);
+    f = cgs_frame_fit((cgs_rect){0, 0, 1440, 900}, 200, 1024, 768, 1); // the section 5 example: 4096 x 3600
+    CHECK(f.kind == CGS_FIT_RECREATE && f.max_w == 4096 && f.max_h == 3600);
+    f = cgs_frame_fit((cgs_rect){0, 0, 600, 400}, 200, 1024, 768, 0); // shown: clamped, the other axis is kept
+    CHECK(f.kind == CGS_FIT_CLAMP && f.w == 1024 && f.h == 768 && f.max_w == 1024);
+    f = cgs_frame_fit((cgs_rect){0, 0, 600, 300}, 200, 1024, 768, 0);
+    CHECK(f.kind == CGS_FIT_CLAMP && f.w == 1024 && f.h == 600);
+    f = cgs_frame_fit((cgs_rect){0, 0, 256, 500}, 200, 1024, 768, 0); // only the height is too large
+    CHECK(f.kind == CGS_FIT_CLAMP && f.w == 512 && f.h == 768);
+    f = cgs_frame_fit((cgs_rect){0, 0, 2100, 400}, 200, 1024, 768, 1); // 4200 pixels wide: cannot be made, clamped
+    CHECK(f.kind == CGS_FIT_CLAMP && f.w == 1024 && f.h == 768);
 
     // The title: at most 512 bytes, cut at a code point boundary.
     char title[600];
