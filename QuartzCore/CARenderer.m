@@ -4600,7 +4600,8 @@ static CGRect rasterRect(const CARendererShadowRaster *raster) {
 
     GLuint texture;
     glGenTextures(1, &texture);
-    BOOL made = [self _makeShadow: &blur ofLayer: layer forFilter: YES bounds: bounds parentFlipped: parentFlipped
+    BOOL made = [self _retainShadowCacheContext] &&
+                [self _makeShadow: &blur ofLayer: layer forFilter: YES bounds: bounds parentFlipped: parentFlipped
                            atTime: currentTime raster: &raster texture: texture allocated: NO
                             frame: frame clip: clip];
     if (made) {
