@@ -22,9 +22,9 @@
 // falls through to the next backend (plans/gui-backend-contract.md section 5).
 //
 // Locks (section 3, "Lock scope"): each window has one lock that covers its backing, its owner and its dh_present
-// calls. The connection has a short lock for the table of windows and the counters; it is never held across a dh_*
-// call. dh_next_event, dh_window_set and dh_window_destroy are called with neither lock held. Lock order: window lock,
-// then connection lock.
+// calls, and a short one for its retry state, which is never held across a dh_* call. The connection has no lock of
+// its own here: its counters are atomic. dh_next_event, dh_window_set and dh_window_destroy are called with no lock
+// held. Lock order: window lock, then state lock.
 
 #ifndef CGSMACOSHOST_H
 #define CGSMACOSHOST_H
@@ -61,13 +61,14 @@ typedef struct cgs_host {
     uint32_t conn, provider_version, provider_mode;
     void *(*retain)(void *); // the backing owner
     void (*release)(void *);
-    pthread_mutex_t table;
-    struct cgs_hwin *windows;
     atomic_int lost, loss_pending;
 } cgs_host;
 
 // dh_connect(DH_API_VERSION, 0, ...). NULL with *status the DH_E_* status or CGS_HOST_NO_LIBRARY.
-cgs_host *cgs_host_connect(const char *path, void *(*retain)(void *), void (*release)(void *), int32_t *status);
+// *missing, when it is not NULL, is the library, or the first symbol of it that is missing, when the status is
+// CGS_HOST_NO_LIBRARY.
+cgs_host *cgs_host_connect(const char *path, void *(*retain)(void *), void (*release)(void *), int32_t *status,
+                           const char **missing);
 void cgs_host_disconnect(cgs_host *host);
 
 int cgs_host_status_is_loss(int32_t status);
@@ -88,11 +89,11 @@ int32_t cgs_host_drain(cgs_host *host, uint32_t channel, cgs_event_fn fn, void *
 typedef struct cgs_hwin {
     cgs_host *host;
     uint32_t handle, max_w, max_h;
-    pthread_mutex_t lock; // the backing, its owner, the retry and dh_present
-    cgs_backing backing;  // what the host has, or last was given
+    pthread_mutex_t lock;  // the backing, its owner and dh_present
+    pthread_mutex_t state; // the retry; short, taken after lock and never across a dh_* call
+    cgs_backing backing;   // what the host has, or last was given
     cgs_retry retry;
-    atomic_int dead;      // destroyed by us; written under host->table
-    struct cgs_hwin *next; // host->table
+    atomic_int dead;       // destroyed by us
 } cgs_hwin;
 
 // dh_window_create. NULL with *status.
@@ -100,8 +101,9 @@ cgs_hwin *cgs_hwin_create(cgs_host *host, const dh_window_desc *desc, int32_t *s
 // dh_window_set; a window we destroyed answers DH_E_HANDLE without a call. d may be NULL for SHOW, HIDE and TITLE.
 int32_t cgs_hwin_set(cgs_hwin *win, uint32_t what, const dh_window_desc *d, const void *utf8, uint32_t bytes);
 // Marks the window dead, calls dh_window_destroy with no lock held, and drops the backing owner unless a present is
-// in flight; that present drops it when its call returns. Never waits for a present.
+// in flight; whoever holds the window lock drops it when it leaves it. Never waits for a present.
 void cgs_hwin_destroy(cgs_hwin *win);
+// Drops what is left of the backing and frees the window. No call may be inside it.
 void cgs_hwin_free(cgs_hwin *win);
 
 typedef struct cgs_present_request {

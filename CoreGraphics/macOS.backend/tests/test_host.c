@@ -21,6 +21,10 @@ static void *lib;
 #define fake_connect_flags FAKE(uint32_t (*)(void), "fake_connect_flags")
 #define fake_destroy_calls FAKE(int (*)(uint32_t), "fake_destroy_calls")
 #define fake_push_event FAKE(void (*)(uint32_t, const dh_event *), "fake_push_event")
+#define fake_arg_errors FAKE(int (*)(void), "fake_arg_errors")
+#define fake_window_desc FAKE(void (*)(uint32_t, dh_window_desc *), "fake_window_desc")
+#define fake_set_destroy_status FAKE(void (*)(int32_t), "fake_set_destroy_status")
+#define fake_set_screen_loss_at FAKE(void (*)(int32_t), "fake_set_screen_loss_at")
 
 static void *retain_owner(void *o) { return o; }
 static void release_owner(void *o) {}
@@ -39,23 +43,25 @@ static cgs_hwin *make_window(cgs_host *host) {
 }
 
 int main(void) {
+    check_watchdog(40);
     lib = dlopen(FAKE_LIBRARY, RTLD_NOW);
     CHECK(lib != NULL);
     if (lib == NULL)
         return 1;
     int32_t status;
+    const char *missing = NULL;
 
     // The loader: a missing library and a library without one of the calls are "not available", a refusal of dh_connect
     // is its status.
-    CHECK(cgs_host_connect("/nonexistent/libdarlinghost.dylib", retain_owner, release_owner, &status) == NULL &&
-          status == CGS_HOST_NO_LIBRARY);
-    CHECK(cgs_host_connect(FAKE_LIBRARY_NO_PRESENT, retain_owner, release_owner, &status) == NULL &&
-          status == CGS_HOST_NO_LIBRARY);
+    CHECK(cgs_host_connect("/nonexistent/libdarlinghost.dylib", retain_owner, release_owner, &status, &missing) == NULL &&
+          status == CGS_HOST_NO_LIBRARY && strcmp(missing, "/nonexistent/libdarlinghost.dylib") == 0);
+    CHECK(cgs_host_connect(FAKE_LIBRARY_NO_PRESENT, retain_owner, release_owner, &status, &missing) == NULL &&
+          status == CGS_HOST_NO_LIBRARY && strcmp(missing, "dh_present") == 0);
     fake_reset();
     fake_set_connect_status(DH_E_VERSION);
-    CHECK(cgs_host_connect(FAKE_LIBRARY, retain_owner, release_owner, &status) == NULL && status == DH_E_VERSION);
+    CHECK(cgs_host_connect(FAKE_LIBRARY, retain_owner, release_owner, &status, NULL) == NULL && status == DH_E_VERSION);
     fake_set_connect_status(DH_OK);
-    cgs_host *host = cgs_host_connect(FAKE_LIBRARY, retain_owner, release_owner, &status);
+    cgs_host *host = cgs_host_connect(FAKE_LIBRARY, retain_owner, release_owner, &status, NULL);
     CHECK(host != NULL && status == DH_OK);
     CHECK(fake_connect_version() == DH_API_VERSION && fake_connect_flags() == 0); // flags 0: dh-run sets the mode
     CHECK(host->provider_mode == DH_MODE_OFFSCREEN);
@@ -86,7 +92,7 @@ int main(void) {
     cgs_host_disconnect(host);
 
     // A loss is noted once; after it no call is made.
-    host = cgs_host_connect(FAKE_LIBRARY, retain_owner, release_owner, &status);
+    host = cgs_host_connect(FAKE_LIBRARY, retain_owner, release_owner, &status, NULL);
     CHECK(host != NULL && !cgs_host_lost(host) && !cgs_host_take_loss(host));
     cgs_hwin *w = make_window(host);
     CHECK(cgs_host_note(host, DH_E_TIMEOUT) == DH_E_TIMEOUT && !cgs_host_lost(host));
@@ -101,5 +107,32 @@ int main(void) {
     cgs_hwin_destroy(w);
     cgs_hwin_free(w);
     cgs_host_disconnect(host);
+
+    // A loss that only a destroy or the second screen sees is pending all the same.
+    host = cgs_host_connect(FAKE_LIBRARY, retain_owner, release_owner, &status, NULL);
+    w = make_window(host);
+    fake_set_destroy_status(DH_E_PROVIDER_GONE);
+    cgs_hwin_destroy(w);
+    CHECK(cgs_host_lost(host) && cgs_host_take_loss(host) == 1);
+    cgs_hwin_free(w);
+    cgs_host_disconnect(host);
+    fake_set_destroy_status(DH_OK);
+    host = cgs_host_connect(FAKE_LIBRARY, retain_owner, release_owner, &status, NULL);
+    fake_set_screen_loss_at(1);
+    CHECK(cgs_host_screen_info(host, 0, &info) == DH_OK && !cgs_host_lost(host));
+    CHECK(cgs_host_screen_info(host, 1, &info) == DH_E_PROVIDER_GONE && cgs_host_take_loss(host) == 1);
+    cgs_host_disconnect(host);
+
+    // What a window is made with is what the host gets, with the maximum of the descriptor (not its size).
+    fake_reset();
+    host = cgs_host_connect(FAKE_LIBRARY, retain_owner, release_owner, &status, NULL);
+    w = make_window(host);
+    dh_window_desc got;
+    fake_window_desc(w->handle, &got);
+    CHECK(got.w == 16 && got.max_w == 64 && got.max_h == 64 && w->max_w == 64 && w->max_h == 64);
+    cgs_hwin_destroy(w);
+    cgs_hwin_free(w);
+    cgs_host_disconnect(host);
+    CHECK(fake_arg_errors() == 0);
     CHECK_DONE();
 }

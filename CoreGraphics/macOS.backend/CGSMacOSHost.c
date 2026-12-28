@@ -55,17 +55,19 @@ int cgs_host_api_load(cgs_host_api *api, const char *path, const char **missing)
     return 0;
 }
 
-cgs_host *cgs_host_connect(const char *path, void *(*retain)(void *), void (*release)(void *), int32_t *status) {
+cgs_host *cgs_host_connect(const char *path, void *(*retain)(void *), void (*release)(void *), int32_t *status,
+                           const char **missing) {
     cgs_host *host = calloc(1, sizeof *host);
-    const char *missing;
-    if (host == NULL || cgs_host_api_load(&host->api, path, &missing) != 0) {
+    const char *name = path;
+    if (host == NULL || cgs_host_api_load(&host->api, path, &name) != 0) {
         free(host);
         *status = CGS_HOST_NO_LIBRARY;
+        if (missing != NULL)
+            *missing = name;
         return NULL;
     }
     host->retain = retain;
     host->release = release;
-    pthread_mutex_init(&host->table, NULL);
     *status = host->api.connect(DH_API_VERSION, 0, &host->conn, &host->provider_version, &host->provider_mode);
     if (*status != DH_OK) {
         free(host);
@@ -77,7 +79,6 @@ cgs_host *cgs_host_connect(const char *path, void *(*retain)(void *), void (*rel
 void cgs_host_disconnect(cgs_host *host) {
     if (!cgs_host_lost(host))
         host->api.disconnect(host->conn);
-    pthread_mutex_destroy(&host->table);
     free(host);
 }
 
@@ -139,10 +140,7 @@ cgs_hwin *cgs_hwin_create(cgs_host *host, const dh_window_desc *desc, int32_t *s
     win->max_w = desc->max_w;
     win->max_h = desc->max_h;
     pthread_mutex_init(&win->lock, NULL);
-    pthread_mutex_lock(&host->table);
-    win->next = host->windows;
-    host->windows = win;
-    pthread_mutex_unlock(&host->table);
+    pthread_mutex_init(&win->state, NULL);
     return win;
 }
 
@@ -162,31 +160,28 @@ static void drop_backing(cgs_hwin *win) {
         win->host->release(owner);
 }
 
-void cgs_hwin_destroy(cgs_hwin *win) {
-    cgs_host *host = win->host;
-    pthread_mutex_lock(&host->table);
-    if (atomic_exchange(&win->dead, 1)) {
-        pthread_mutex_unlock(&host->table);
-        return;
-    }
-    for (cgs_hwin **link = &host->windows; *link != NULL; link = &(*link)->next) {
-        if (*link == win) {
-            *link = win->next;
-            break;
-        }
-    }
-    pthread_mutex_unlock(&host->table);
-    if (!cgs_host_lost(host))
-        cgs_host_note(host, host->api.window_destroy(host->conn, win->handle));
-    // A present in flight holds the lock and drops the owner itself, once its call has returned.
-    if (pthread_mutex_trylock(&win->lock) == 0) {
+// A window that was destroyed keeps no backing. Whoever leaves the lock of a window looks here, and so does the
+// destroy: when the lock is taken by the other one, that one is the last to leave it and drops the owner.
+static void settle(cgs_hwin *win) {
+    if (atomic_load(&win->dead) && pthread_mutex_trylock(&win->lock) == 0) {
         drop_backing(win);
         pthread_mutex_unlock(&win->lock);
     }
 }
 
+void cgs_hwin_destroy(cgs_hwin *win) {
+    cgs_host *host = win->host;
+    if (atomic_exchange(&win->dead, 1))
+        return;
+    if (!cgs_host_lost(host))
+        cgs_host_note(host, host->api.window_destroy(host->conn, win->handle));
+    settle(win);
+}
+
 void cgs_hwin_free(cgs_hwin *win) {
+    drop_backing(win);
     pthread_mutex_destroy(&win->lock);
+    pthread_mutex_destroy(&win->state);
     free(win);
 }
 
@@ -196,16 +191,40 @@ void cgs_hwin_discard(cgs_hwin *win) {
     pthread_mutex_unlock(&win->lock);
 }
 
+// The retry state has a lock of its own: a hide must not wait for a present that is inside dh_present.
 void cgs_hwin_retry_fired(cgs_hwin *win) {
-    pthread_mutex_lock(&win->lock);
+    pthread_mutex_lock(&win->state);
     cgs_retry_fired(&win->retry);
-    pthread_mutex_unlock(&win->lock);
+    pthread_mutex_unlock(&win->state);
 }
 
 void cgs_hwin_retry_cancel(cgs_hwin *win) {
-    pthread_mutex_lock(&win->lock);
+    pthread_mutex_lock(&win->state);
     cgs_retry_cancel(&win->retry);
-    pthread_mutex_unlock(&win->lock);
+    pthread_mutex_unlock(&win->state);
+}
+
+static int retry_failed(cgs_hwin *win) {
+    pthread_mutex_lock(&win->state);
+    int ms = cgs_retry_failed(&win->retry);
+    pthread_mutex_unlock(&win->state);
+    return ms;
+}
+
+// 1 when a retry timer is armed and is not needed any more.
+static int retry_succeeded(cgs_hwin *win) {
+    pthread_mutex_lock(&win->state);
+    int armed = cgs_retry_succeeded(&win->retry);
+    pthread_mutex_unlock(&win->state);
+    return armed;
+}
+
+static int retry_drop(cgs_hwin *win) {
+    pthread_mutex_lock(&win->state);
+    int armed = win->retry.armed;
+    cgs_retry_cancel(&win->retry);
+    pthread_mutex_unlock(&win->state);
+    return armed;
 }
 
 // The caller holds win->lock. request->backing.owner is retained by the caller once for this call.
@@ -228,7 +247,7 @@ static void present_locked(cgs_hwin *win, const cgs_present_request *request, cg
     if (!plan.call) {
         win->backing.presented = 1;
         out->ok = 1;
-        out->cancel_timer = cgs_retry_succeeded(&win->retry);
+        out->cancel_timer = retry_succeeded(win);
         return;
     }
 
@@ -242,19 +261,11 @@ static void present_locked(cgs_hwin *win, const cgs_present_request *request, cg
     win->backing.presented = out->cls == CGS_STATUS_OK;
     out->ok = win->backing.presented;
     if (out->cls == CGS_STATUS_TIMEOUT) {
-        out->retry_ms = cgs_retry_failed(&win->retry);
+        out->retry_ms = retry_failed(win);
     } else if (out->cls == CGS_STATUS_OK) {
-        out->cancel_timer = cgs_retry_succeeded(&win->retry);
-    } else if (win->retry.armed) {
-        out->cancel_timer = 1;
-        cgs_retry_cancel(&win->retry);
-    }
-    if (atomic_load(&win->dead)) {
-        // Destroyed while the call was waiting: nothing is retried or reported, and the owner goes only now.
-        out->gone_silently = out->cls == CGS_STATUS_HANDLE;
-        out->retry_ms = CGS_RETRY_NONE;
-        host->release(win->backing.owner);
-        memset(&win->backing, 0, sizeof win->backing);
+        out->cancel_timer = retry_succeeded(win);
+    } else {
+        out->cancel_timer = retry_drop(win);
     }
 }
 
@@ -288,6 +299,14 @@ static void present_finish(cgs_hwin *win, const cgs_present_request *request, cg
     pthread_mutex_unlock(&win->lock);
     if (old_owner != NULL)
         host->release(old_owner);
+    if (atomic_load(&win->dead)) {
+        // Destroyed while the call was waiting: nothing is retried or reported, and the owner goes only now, after the
+        // call has returned.
+        if (out->cls == CGS_STATUS_HANDLE)
+            out->gone_silently = 1;
+        out->retry_ms = CGS_RETRY_NONE;
+    }
+    settle(win);
 }
 
 void cgs_hwin_present(cgs_hwin *win, const cgs_present_request *request, cgs_present_outcome *out) {

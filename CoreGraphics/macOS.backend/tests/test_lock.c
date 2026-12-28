@@ -11,7 +11,9 @@
 
 #include <dlfcn.h>
 #include <pthread.h>
+#include <sched.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "CGSMacOSHost.h"
@@ -28,39 +30,87 @@ static void *lib;
 #define fake_last_n_rects FAKE(int (*)(uint32_t), "fake_last_n_rects")
 #define fake_push_event FAKE(void (*)(uint32_t, const dh_event *), "fake_push_event")
 #define fake_block_present FAKE(void (*)(uint32_t), "fake_block_present")
-#define fake_wait_entered FAKE(void (*)(uint32_t), "fake_wait_entered")
+#define fake_wait_entered FAKE(int (*)(uint32_t), "fake_wait_entered")
 #define fake_unblock FAKE(void (*)(uint32_t), "fake_unblock")
 #define fake_tick FAKE(uint64_t (*)(void), "fake_tick")
 #define fake_present_returned FAKE(uint64_t (*)(void), "fake_present_returned")
+#define fake_arg_errors FAKE(int (*)(void), "fake_arg_errors")
+#define fake_expect_scale FAKE(void (*)(uint32_t), "fake_expect_scale")
+#define fake_last_stride FAKE(uint32_t (*)(uint32_t), "fake_last_stride")
+#define fake_destroy_calls FAKE(int (*)(uint32_t), "fake_destroy_calls")
+
+// The scale of the windows and of the backings in these tests: not 100, which a fixed value would hide.
+#define SCALE 200
+
+// Runs fn(arg) on a thread and waits for it for at most ms. 0 when it did not finish (the thread is left alone: a lock
+// held across a blocked call is a failure of the test, which is reported, not a hang of it).
+typedef struct bounded {
+    void (*fn)(void *);
+    void *arg;
+    atomic_int done;
+} bounded;
+
+static void *bounded_main(void *p) {
+    bounded *b = p;
+    b->fn(b->arg);
+    atomic_store(&b->done, 1);
+    return NULL;
+}
+
+static int run_bounded(void (*fn)(void *), void *arg, int ms) {
+    bounded *b = calloc(1, sizeof *b);
+    pthread_t t;
+    b->fn = fn;
+    b->arg = arg;
+    if (pthread_create(&t, NULL, bounded_main, b) != 0)
+        return 0;
+    pthread_detach(t);
+    for (int i = 0; i < ms && !atomic_load(&b->done); i++)
+        usleep(1000);
+    return atomic_load(&b->done);
+}
 
 typedef struct owner {
     atomic_int refs;
-    uint64_t released_at; // fake_tick() of the last release
+    atomic_int retains, releases;
+    _Atomic uint64_t released_at; // fake_tick() of the last release
 } owner;
 
+static atomic_int null_owner; // a retain or release of NULL: a race the host lost
+
 static void *retain_owner(void *o) {
+    if (o == NULL) {
+        atomic_fetch_add(&null_owner, 1);
+        return o;
+    }
     atomic_fetch_add(&((owner *) o)->refs, 1);
+    atomic_fetch_add(&((owner *) o)->retains, 1);
     return o;
 }
 
 static void release_owner(void *o) {
+    if (o == NULL) {
+        atomic_fetch_add(&null_owner, 1);
+        return;
+    }
     ((owner *) o)->released_at = fake_tick();
+    atomic_fetch_add(&((owner *) o)->releases, 1);
     atomic_fetch_sub(&((owner *) o)->refs, 1);
 }
 
-static char pixels[4 * 16 * 16];
+static char pixels[4 * 64 * 64];
 
 static cgs_present_request request(owner *o, int use_list) {
     cgs_present_request r;
     memset(&r, 0, sizeof r);
-    r.backing = (cgs_backing){pixels, o, 16, 16, 64, 100, 0};
+    r.backing = (cgs_backing){pixels, o, 16, 16, 64, SCALE, 0};
     r.damage = (cgs_rect){2, 2, 4, 4};
     r.use_list = use_list;
     return r;
 }
 
 static cgs_hwin *make_window(cgs_host *host) {
-    dh_window_desc d = {0, 0, 16, 16, 64, 64, DH_STYLE_BORDERLESS, 100, DH_PIX_BGRA_LE, DH_ALPHA_OPAQUE_X};
+    dh_window_desc d = {0, 0, 16, 16, 64, 64, DH_STYLE_BORDERLESS, SCALE, DH_PIX_BGRA_LE, DH_ALPHA_OPAQUE_X};
     int32_t status;
     cgs_hwin *w = cgs_hwin_create(host, &d, &status);
     CHECK(w != NULL && status == DH_OK);
@@ -87,8 +137,27 @@ static void *present_thread(void *arg) {
     return NULL;
 }
 
+typedef struct other_work {
+    cgs_host *host;
+    cgs_hwin *a, *b; // a is the window with the present in flight
+    int n_b, n_conn;
+    int32_t drain_b, drain_conn, set_status;
+} other_work;
+#define DH_E_BUSY_NOT_RUN (-999)
+
+static void other_work_fn(void *p) {
+    other_work *w = p;
+    w->drain_b = cgs_host_drain(w->host, w->b->handle, count_events, &w->n_b);
+    w->drain_conn = cgs_host_drain(w->host, 0, count_events, &w->n_conn);
+    w->set_status = cgs_hwin_set(w->b, DH_WSET_SHOW, NULL, NULL, 0);
+    cgs_hwin_retry_cancel(w->a); // a hide of the window that is being presented
+    cgs_hwin_retry_fired(w->a);
+}
+
+static void destroy_fn(void *p) { cgs_hwin_destroy(p); }
+
 int main(void) {
-    alarm(10); // a lock that is held across a blocked call hangs here, not forever
+    check_watchdog(40);
     lib = dlopen(FAKE_LIBRARY, RTLD_NOW);
     CHECK(lib != NULL);
     if (lib == NULL)
@@ -96,13 +165,18 @@ int main(void) {
     int32_t status;
 
     fake_reset();
-    cgs_host *host = cgs_host_connect(FAKE_LIBRARY, retain_owner, release_owner, &status);
-    CHECK(host != NULL);
+    fake_expect_scale(SCALE);
+    cgs_host *host = cgs_host_connect(FAKE_LIBRARY, retain_owner, release_owner, &status, NULL);
+    CHECK(host != NULL && host->api.present != NULL && host->api.next_event != NULL);
+    if (host == NULL || host->api.present == NULL || host->api.next_event == NULL) {
+        fflush(stderr);
+        _exit(1);
+    }
     cgs_hwin *a = make_window(host), *b = make_window(host);
     CHECK(a->handle == 1 && b->handle == 2);
 
     // First present is a full frame, then the damage goes as one rectangle, and empty damage makes no call.
-    owner o1 = {0, 0}, o2 = {0, 0};
+    owner o1 = {0}, o2 = {0};
     cgs_present_outcome out;
     cgs_present_request r = request(&o1, 0);
     cgs_hwin_present(a, &r, &out);
@@ -149,22 +223,66 @@ int main(void) {
     cgs_hwin_present_again(a, &out); // nothing held: nothing to do
     CHECK(out.ok && !out.called);
 
+    // A backing as wide as the window's maximum (64), not only as wide as the window was made (16): the maximum is
+    // the one the host was told. 65 is refused.
+    r = request(&o2, 0);
+    r.backing.w = 40;
+    r.backing.row_bytes = 160;
+    cgs_hwin_present(a, &r, &out);
+    CHECK(out.ok && out.called && out.precheck == CGS_PRECHECK_OK && fake_last_stride(1) == 40);
+    r.backing.w = 64;
+    r.backing.h = 64;
+    r.backing.row_bytes = 256;
+    cgs_hwin_present(a, &r, &out);
+    CHECK(out.ok && out.called && fake_last_stride(1) == 64);
+    r.backing.w = 65;
+    r.backing.row_bytes = 260;
+    cgs_hwin_present(a, &r, &out);
+    CHECK(!out.ok && !out.called && out.precheck == CGS_PRECHECK_SIZE);
+    cgs_hwin_discard(a);
+
+    // A present that failed leaves the backing as not presented: the same frame with empty damage goes out again, in
+    // full. And a hide that cancels the retry starts the next series at 50 ms again.
+    r = request(&o2, 0);
+    cgs_hwin_present(a, &r, &out);
+    CHECK(out.ok);
+    fake_set_present_status(1, DH_E_TIMEOUT);
+    r.damage = (cgs_rect){0, 0, 4, 4};
+    cgs_hwin_present(a, &r, &out);
+    CHECK(!out.ok && out.retry_ms == 50);
+    cgs_hwin_retry_cancel(a);
+    fake_set_present_status(1, DH_OK);
+    r.damage = (cgs_rect){0, 0, 0, 0};
+    int before_calls = fake_present_calls(1);
+    cgs_hwin_present(a, &r, &out);
+    CHECK(out.ok && out.called && fake_present_calls(1) == before_calls + 1 && fake_last_n_rects(1) == 0);
+    fake_set_present_status(1, DH_E_TIMEOUT);
+    r.damage = (cgs_rect){0, 0, 4, 4};
+    cgs_hwin_present(a, &r, &out);
+    CHECK(out.retry_ms == 50);
+    cgs_hwin_retry_cancel(a);
+    cgs_hwin_present(a, &r, &out);
+    CHECK(out.retry_ms == 50); // the series was cancelled: a new one, not the next step of the old
+    fake_set_present_status(1, DH_OK);
+    cgs_hwin_retry_cancel(a);
+    cgs_hwin_discard(a);
+
     // Lock scope 1: a present waits in dh_present on window a. The events of window b and of the connection queue are
-    // drained, and b is changed, while it waits.
-    owner o3 = {0, 0};
+    // drained, b is changed, and the retry of a is cancelled (a hide), while it waits.
+    owner o3 = {0};
     fake_block_present(1);
     present_job job = {a, &o3, {0}, 0};
     pthread_t t;
     pthread_create(&t, NULL, present_thread, &job);
-    fake_wait_entered(1);
+    CHECK(fake_wait_entered(1));
     dh_event ev = {.type = DH_EV_MOUSE_DOWN};
     fake_push_event(2, &ev);
     fake_push_event(2, &ev);
     fake_push_event(0, &(dh_event){.type = DH_EV_SCREEN_CHANGED});
-    int n_b = 0, n_conn = 0;
-    CHECK(cgs_host_drain(host, 2, count_events, &n_b) == DH_E_TIMEOUT && n_b == 2);
-    CHECK(cgs_host_drain(host, 0, count_events, &n_conn) == DH_E_TIMEOUT && n_conn == 1);
-    CHECK(cgs_hwin_set(b, DH_WSET_SHOW, NULL, NULL, 0) == DH_OK);
+    other_work work = {host, a, b, 0, 0, DH_E_BUSY_NOT_RUN, DH_E_BUSY_NOT_RUN, DH_E_BUSY_NOT_RUN};
+    CHECK(run_bounded(other_work_fn, &work, 1000));
+    CHECK(work.drain_b == DH_E_TIMEOUT && work.n_b == 2 && work.drain_conn == DH_E_TIMEOUT && work.n_conn == 1);
+    CHECK(work.set_status == DH_OK);
     CHECK(!atomic_load(&job.done)); // still inside dh_present
     fake_unblock(1);
     pthread_join(t, NULL);
@@ -176,8 +294,8 @@ int main(void) {
     atomic_store(&job.done, 0);
     job.o = &o1;
     pthread_create(&t, NULL, present_thread, &job);
-    fake_wait_entered(1);
-    cgs_hwin_destroy(a); // would hang here if it waited for the window lock
+    CHECK(fake_wait_entered(1));
+    CHECK(run_bounded(destroy_fn, a, 1000)); // would not finish if it waited for the window lock
     CHECK(!atomic_load(&job.done) && o1.refs == 1 && o3.refs == 1);
     CHECK(cgs_hwin_set(a, DH_WSET_TITLE, NULL, "x", 1) == DH_E_HANDLE);
     fake_unblock(1);
@@ -192,7 +310,7 @@ int main(void) {
     // A lost connection is noted once, and no further call is made.
     int calls = fake_present_calls(2);
     fake_set_present_status(2, DH_E_PROVIDER_GONE);
-    owner o4 = {0, 0};
+    owner o4 = {0};
     r = request(&o4, 0);
     cgs_hwin_present(b, &r, &out);
     CHECK(!out.ok && out.cls == CGS_STATUS_LOST && cgs_host_lost(host) && fake_present_calls(2) == calls + 1);
@@ -200,10 +318,14 @@ int main(void) {
     cgs_hwin_present(b, &r, &out);
     CHECK(!out.ok && out.cls == CGS_STATUS_LOST && fake_present_calls(2) == calls + 1);
     CHECK(cgs_hwin_set(b, DH_WSET_SHOW, NULL, NULL, 0) == DH_E_DISCONNECTED);
+    int n_b = 0;
     CHECK(cgs_host_drain(host, 2, count_events, &n_b) == DH_E_DISCONNECTED);
     cgs_hwin_destroy(b);
     CHECK(o4.refs == 0);
     cgs_hwin_free(b);
     cgs_host_disconnect(host);
-    CHECK_DONE();
+    CHECK(fake_arg_errors() == 0 && null_owner == 0);
+    fflush(stderr);
+    // A thread that a failed check left inside a call is not waited for.
+    _exit(check_failures != 0);
 }
