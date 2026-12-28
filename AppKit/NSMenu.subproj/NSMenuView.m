@@ -629,6 +629,13 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
                 }
             }
 
+            // An open submenu can be empty, or have only hidden items: there is nothing to move to in it.
+            if ([[activeMenuView itemArray] count] == 0 &&
+                (keyboardNavigationAction == kNSMenuKeyboardNavigationUp ||
+                 keyboardNavigationAction == kNSMenuKeyboardNavigationDown ||
+                 keyboardNavigationAction == kNSMenuKeyboardNavigationLetter))
+                keyboardNavigationAction = kNSMenuKeyboardNavigationNone;
+
             switch (keyboardNavigationAction) {
             case kNSMenuKeyboardNavigationUp: {
                 MENUDEBUG(@"Up...");
