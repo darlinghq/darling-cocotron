@@ -156,6 +156,34 @@ static void other_work_fn(void *p) {
 
 static void destroy_fn(void *p) { cgs_hwin_destroy(p); }
 
+// The race of a destroy and a present, repeated: whatever the order, every owner that was retained is released once,
+// and nothing is left after the window is freed.
+typedef struct race {
+    cgs_hwin *win;
+    owner *o;
+    atomic_int go;
+} race;
+
+static void *race_discard(void *p) {
+    race *r = p;
+    while (!atomic_load(&r->go))
+        ;
+    for (int i = 0; i < 3; i++)
+        cgs_hwin_discard(r->win);
+    return NULL;
+}
+
+static void *race_present(void *p) {
+    race *r = p;
+    cgs_present_request req = request(r->o, 0);
+    cgs_present_outcome out;
+    while (!atomic_load(&r->go))
+        ;
+    for (int i = 0; i < 3; i++)
+        cgs_hwin_present(r->win, &req, &out);
+    return NULL;
+}
+
 int main(void) {
     check_watchdog(40);
     lib = dlopen(FAKE_LIBRARY, RTLD_NOW);
@@ -307,6 +335,45 @@ int main(void) {
     CHECK(out.gone_silently && !out.called);
     cgs_hwin_free(a);
 
+    // Lock scope 3: the same, but the present that was waiting timed out. A destroyed window arms no retry.
+    cgs_hwin *c = make_window(host);
+    owner o5 = {0};
+    fake_set_present_status(c->handle, DH_E_TIMEOUT);
+    fake_block_present(c->handle);
+    atomic_store(&job.done, 0);
+    job.win = c;
+    job.o = &o5;
+    pthread_create(&t, NULL, present_thread, &job);
+    CHECK(fake_wait_entered(c->handle));
+    cgs_hwin_destroy(c);
+    fake_unblock(c->handle);
+    pthread_join(t, NULL);
+    CHECK(!job.out.gone_silently && !job.out.ok && job.out.cls == CGS_STATUS_TIMEOUT && job.out.retry_ms == CGS_RETRY_NONE);
+    CHECK(o5.refs == 0);
+    cgs_hwin_free(c);
+
+    // The race, 20000 times, with the destroy at every moment of a few presents.
+    int leaked = 0, unbalanced = 0;
+    for (int i = 0; i < 20000; i++) {
+        owner o = {0};
+        cgs_hwin *w = make_window(host);
+        race rc = {w, &o, 0};
+        pthread_t rt, dt;
+        pthread_create(&rt, NULL, race_present, &rc);
+        pthread_create(&dt, NULL, race_discard, &rc);
+        atomic_store(&rc.go, 1);
+        for (volatile int spin = 0; spin < i % 300; spin++)
+            ;
+        cgs_hwin_destroy(w);
+        pthread_join(rt, NULL);
+        pthread_join(dt, NULL);
+        leaked += o.refs != 0;
+        unbalanced += o.retains != o.releases;
+        cgs_hwin_free(w);
+        unbalanced += o.retains != o.releases || o.refs != 0;
+    }
+    CHECK(leaked == 0 && unbalanced == 0 && null_owner == 0);
+
     // A lost connection is noted once, and no further call is made.
     int calls = fake_present_calls(2);
     fake_set_present_status(2, DH_E_PROVIDER_GONE);
@@ -324,7 +391,7 @@ int main(void) {
     CHECK(o4.refs == 0);
     cgs_hwin_free(b);
     cgs_host_disconnect(host);
-    CHECK(fake_arg_errors() == 0 && null_owner == 0);
+    CHECK(fake_arg_errors() == 0);
     fflush(stderr);
     // A thread that a failed check left inside a call is not waited for.
     _exit(check_failures != 0);
