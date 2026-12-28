@@ -5,7 +5,9 @@
 // scrolls reach the application with that process ID as events of its own windows, in order, and nobody else. The event
 // names the process that posted it, whatever the poster wrote there. A process that takes no events, or does not exist,
 // gets none and does not hold up the poster.
-// The test starts itself a second time as the application that is posted to, and once with open(1) as a poster.
+// The test starts itself a second time as the application that is posted to, and as a poster, once with open(1).
+// It takes half a minute, because an application must also get events when it has been running for longer than launchd's
+// idle exit (10 s); a launchd without darling #6076 forgets its port then.
 // Prints PASS or FAIL lines, then ALL PASSED or FAILED n. Not run on macOS, because it posts events: the expected values
 // follow from the documentation of CGEventPostToPid and of the event fields.
 // Needs a window system (DISPLAY, or WAYLAND_DISPLAY with DARLING_APPKIT_BACKEND=wayland).
@@ -74,7 +76,7 @@ static NSTextView *text;
 static int application(void) {
     [[NSAutoreleasePool alloc] init];
     setvbuf(stdout, NULL, _IOLBF, 0);
-    alarm(60);
+    alarm(120);
     [App sharedApplication];
     [NSApp setActivationPolicy: NSApplicationActivationPolicyRegular];
     NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(200, 200, 300, 200)
@@ -221,7 +223,7 @@ int main(int argc, const char *argv[]) {
 
     [[NSAutoreleasePool alloc] init];
     setvbuf(stdout, NULL, _IOLBF, 0);
-    alarm(120);
+    alarm(180);
     signal(SIGPIPE, SIG_IGN);
 
     int fd, other;
@@ -347,6 +349,16 @@ int main(int argc, const char *argv[]) {
     line(5);
     key(second, 105);
     expectLine("text second", "a second process gets its own events");
+    sleep(26);
+    pid_t poster = 0;
+    char number[16];
+    snprintf(number, sizeof(number), "%d", second);
+    char *arguments[] = {(char *) argv[0], "post", number, NULL};
+    posix_spawn(&poster, argv[0], NULL, NULL, arguments, environ);
+    waitpid(poster, NULL, 0);
+    int from = 0;
+    expect(sscanf(line(5), "key 11 units 1 from %d", &from) == 1 && from == poster,
+           "a key arrives from a new process after 26 seconds");
     stop(second);
 
     if (failures)

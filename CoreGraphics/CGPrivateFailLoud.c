@@ -68,7 +68,6 @@ CG_FAIL_LOUD(CGColorSpaceCopyColorSyncProfile)
 CG_FAIL_LOUD(CGColorSpaceGetProcessColorModel)
 CG_FAIL_LOUD(CGColorSpaceConcatenate)
 CG_FAIL_LOUD(CGImageCreateCopyWithRenderingIntent)
-CG_FAIL_LOUD(CGEventSetWindowLocation)
 CG_FAIL_LOUD(CGPDFDocumentCopyOutputIntents)
 CG_FAIL_LOUD(CGSDisableUpdateToken)                // Calendar
 CG_FAIL_LOUD(CGSReenableUpdateToken)               // Calendar

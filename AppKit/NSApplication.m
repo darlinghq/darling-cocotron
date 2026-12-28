@@ -43,6 +43,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSPanel.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSScreen.h>
+#import <AppKit/NSSecureTextView.h>
 #import <AppKit/NSSheetContext.h>
 #import <AppKit/NSSpellChecker.h>
 #import <AppKit/NSStatusBar_(Private).h>
@@ -697,6 +698,8 @@ static BOOL initialEventHandled = NO;
 static BOOL launchComplete = NO;
 static BOOL finishLaunchingDeferred = NO;
 static BOOL argumentDocumentsOpened = NO;
+static BOOL reopeningDelayed = NO;
+static BOOL untitledFilePending = NO;
 
 // QUIRK: launching is also done once the program's own handler of the initial event returned; the event does not reach
 // the handlers below then, and nothing is opened for it. Not documented. Evidence: black-box observation on macOS
@@ -1001,6 +1004,20 @@ static NSCursor *cursorRectCursor = nil;
 
     [next release];
     [previous release];
+    [self _updateSecureEventInput];
+}
+
+// Secure event input is on while a secure text field has the keyboard (Apple's Technical Note TN2150).
+- (void) _updateSecureEventInput {
+    static BOOL focused;
+    // A panel can have the keyboard while the application is not active.
+    BOOL keyboard = [self isActive] || [_keyWindow _isActive];
+    BOOL now = keyboard && [[_keyWindow _currentFirstResponder] isKindOfClass: [NSSecureTextView class]];
+
+    if (now != focused) {
+        focused = now;
+        _CGSSetSecureTextFieldFocused(now);
+    }
 }
 
 // The icon of the main bundle, named by CFBundleIconFile (the name may leave out the .icns extension).
@@ -1163,6 +1180,7 @@ static NSImage *iconOfApplicationBundle(NSBundle *bundle) {
             postNotificationName: NSApplicationWillBecomeActiveNotification
                           object: self];
     NS_EXTRA(NSApplication, self)->_isActive = YES;
+    [self _updateSecureEventInput];
     [_windows makeObjectsPerformSelector: @selector(_updateLevelForActivation)];
     [[NSNotificationCenter defaultCenter]
             postNotificationName: NSApplicationDidBecomeActiveNotification
@@ -2046,6 +2064,11 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
 // Opens a new untitled document the way a launch without documents does, if the delegate or the
 // document controller wants one.
 - (void) _openUntitledFileIfNeeded {
+    if (reopeningDelayed) {
+        untitledFilePending = YES;
+        return;
+    }
+
     BOOL needsUntitled = YES;
     NSDocumentController *controller = nil;
     if ([self _declaresDocumentClass])
@@ -2072,6 +2095,21 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
         [controller _updateRecentDocumentsMenu];
         [controller newDocument: self];
     }
+}
+
+// Private, Mail sends both: its first window waits until it has its accounts.
+// GUESS: only the untitled file waits. The restored windows do not.
+- (void) _delayReopening {
+    reopeningDelayed = YES;
+}
+
+- (void) _continueReopening {
+    BOOL pending = untitledFilePending;
+
+    reopeningDelayed = NO;
+    untitledFilePending = NO;
+    if (pending)
+        [self _openUntitledFileIfNeeded];
 }
 
 // Handles the launch's initial event and completes launching: the application is told it
@@ -3566,6 +3604,7 @@ static NSTimeInterval lastActivationTime;
     }
     if (!NS_EXTRA(NSApplication, self)->_isActive) {
         NS_EXTRA(NSApplication, self)->_isActive = YES;
+        [self _updateSecureEventInput];
         [_windows makeObjectsPerformSelector: @selector(_updateLevelForActivation)];
         [[NSNotificationCenter defaultCenter]
                 postNotificationName: NSApplicationDidBecomeActiveNotification
@@ -3655,6 +3694,7 @@ static NSTimeInterval lastActivationTime;
             postNotificationName: NSApplicationWillResignActiveNotification
                           object: self];
     NS_EXTRA(NSApplication, self)->_isActive = NO;
+    [self _updateSecureEventInput];
     [_windows makeObjectsPerformSelector: @selector(_updateLevelForActivation)];
 
     // Exposed menus are running tight event tracking loops and would remain
@@ -3674,6 +3714,15 @@ static NSTimeInterval lastActivationTime;
                                                    data1: 0
                                                    data2: 0];
     [self postEvent: appKitEvent atStart: YES];
+
+    // The focus left a nonactivating panel while the application was still active, so the panel stayed key then (see
+    // -[NSWindow platformWindowDeactivated:checkForAppDeactivation:]). The keyboard is with another application now.
+    NSWindow *key = [self _windowWithKeyStatus];
+    if ([key _isNonactivatingPanel]) {
+        [self _setKeyWindow: nil];
+        [key resignKeyWindow];
+        [key _updatePlatformPresentation];
+    }
 
     [[NSNotificationCenter defaultCenter]
             postNotificationName: NSApplicationDidResignActiveNotification

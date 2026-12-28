@@ -451,6 +451,33 @@ static void constraintDidChange(id owner, NSLayoutConstraint *self)
             NS_EXTRA(NSLayoutConstraint, self)->_multiplier, NS_EXTRA(NSLayoutConstraint, self)->_constant, NS_EXTRA(NSLayoutConstraint, self)->_priority];
 }
 
+- (instancetype)animator
+{
+    return self;
+}
+
+- (NSDictionary *)animations
+{
+    return [NSDictionary dictionary];
+}
+
+- (void)setAnimations:(NSDictionary *)animations
+{
+    (void)animations;
+}
+
+- (id)animationForKey:(NSString *)key
+{
+    (void)key;
+    return nil;
+}
+
++ (id)defaultAnimationForKey:(NSString *)key
+{
+    (void)key;
+    return nil;
+}
+
 @end
 
 // "-" between two views, and between a view and its superview's edge.

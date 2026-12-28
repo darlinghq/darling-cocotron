@@ -189,6 +189,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSArray *sizes = [self availablePointSizes];
     int i, count = [sizes count];
 
+    // The size in the text field need not be one of these.
+    [_sizeMatrix setAllowsEmptySelection: YES];
     [_sizeMatrix renewRows: count columns: 1];
     for (i = 0; i < count; i++) {
         NSFontPanelCell *cell = [_sizeMatrix cellAtRow: i column: 0];

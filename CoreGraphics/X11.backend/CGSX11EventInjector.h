@@ -9,8 +9,8 @@
 
 @class CGSConnectionX11;
 
-// Gives posted CoreGraphics events to the X server as input, with the XTEST extension. Not under Xwayland, where
-// such input reaches X clients only.
+// Gives posted CoreGraphics events to the X server as input, with the XTEST extension. Not where
+// the server has no screen of its own (CGSX11ServerHasOwnScreen).
 @interface CGSX11EventInjector : NSObject {
 	CGSConnectionX11 *_connection; // not retained
 }

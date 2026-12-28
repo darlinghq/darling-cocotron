@@ -19,6 +19,7 @@
 
 #import <AppKit/NSItemBadge.h>
 #import <AppKit/NSTextFieldCell.h>
+#import <AppKit/NSTextFormattingViewController.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSViewController.h>
 #import "NSStubForwarding-Private.h"
@@ -77,9 +78,19 @@ NS_STUB_FORWARDING
 @end
 #endif
 
-@interface NSInspectorBar : NSObject
+// Mail sends -setVisible: to its subclass, and code that reads the inspector bar of a window (WebKit does) may ask whether
+// it is visible. A forwarded message answers no defined value, so both are real. A new bar answers NO, which is a guess.
+@interface NSInspectorBar : NSObject {
+    BOOL _visible;
+}
 @end
 @implementation NSInspectorBar
+- (BOOL) isVisible {
+    return _visible;
+}
+- (void) setVisible: (BOOL) flag {
+    _visible = flag;
+}
 NS_STUB_FORWARDING
 @end
 
@@ -95,8 +106,6 @@ NS_STUB_FORWARDING
 NS_STUB_FORWARDING
 @end
 
-@interface _NSTextFormattingViewController : NSViewController
-@end
 @implementation _NSTextFormattingViewController
 NS_STUB_FORWARDING
 @end

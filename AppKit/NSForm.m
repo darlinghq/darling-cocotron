@@ -24,7 +24,74 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTextView.h>
 #import <AppKit/NSWindow.h>
 
+@interface NSFormCell (Titles)
+- (CGFloat) _automaticTitleWidth;
+- (CGFloat) _ownTitleWidth;
+- (CGFloat) _measuredTitleWidth;
+@end
+
 @implementation NSForm
+
+// QUIRK: the mode and the spacing. Evidence: black-box observation on macOS 26.7.3 (tier 2). Test: tests/appkit-form-entries.m
+// The cells of a new form have no height there; here they keep that of a matrix.
+- initWithFrame: (NSRect) frame {
+    [super initWithFrame: frame];
+    [self setCellClass: [NSFormCell class]];
+    [self setMode: NSTrackModeMatrix];
+    [self setIntercellSpacing: NSMakeSize(1, 3)];
+    return self;
+}
+
+// The title widths in a nib fit the font of the machine that made it. Where a title needs more here, all titles of that width get it,
+// so that the fields still line up. (macOS keeps the archived widths; it has the font.)
+- (void) _makeRoomForArchivedTitles {
+    NSMutableDictionary *needed = [NSMutableDictionary dictionary];
+
+    for (NSFormCell *cell in [self cells]) {
+        if (![cell isKindOfClass: [NSFormCell class]] || [cell _ownTitleWidth] <= 0)
+            continue;
+        NSNumber *key = [NSNumber numberWithDouble: [cell _ownTitleWidth]];
+        CGFloat width = MAX([cell _ownTitleWidth], [cell _measuredTitleWidth]);
+        [needed setObject: [NSNumber numberWithDouble: MAX(width, [[needed objectForKey: key] doubleValue])] forKey: key];
+    }
+    for (NSFormCell *cell in [self cells]) {
+        if (![cell isKindOfClass: [NSFormCell class]] || [cell _ownTitleWidth] <= 0)
+            continue;
+        NSNumber *width = [needed objectForKey: [NSNumber numberWithDouble: [cell _ownTitleWidth]]];
+        if (width != nil) // else the cell is in the form twice, and has its room already
+            [cell setTitleWidth: [width doubleValue]];
+    }
+}
+
+- initWithCoder: (NSCoder *) coder {
+    [super initWithCoder: coder];
+    [self _makeRoomForArchivedTitles];
+    return self;
+}
+
+// Of the titles without a width of their own
+- (CGFloat) _widestTitle {
+    CGFloat width = 0;
+
+    for (NSFormCell *cell in [self cells])
+        if ([cell isKindOfClass: [NSFormCell class]])
+            width = MAX(width, [cell _automaticTitleWidth]);
+    return width;
+}
+
+// QUIRK: adding or removing an entry lines up all fields again: no title keeps a width of its own, from a nib or from the program.
+// Evidence: black-box observation on macOS 26.7.3 (tier 2). Test: tests/appkit-form-entries.m
+- (void) _lineUpTitles {
+    for (NSFormCell *cell in [self cells])
+        if ([cell isKindOfClass: [NSFormCell class]])
+            [cell setTitleWidth: -1];
+}
+
+// QUIRK: the entries are as wide as the form. Evidence and test as above.
+- (void) setFrameSize: (NSSize) size {
+    [super setFrameSize: size];
+    _cellSize.width = size.width;
+}
 
 - (void) resizeWithOldSuperviewSize: (NSSize) oldSize {
     [super resizeWithOldSuperviewSize: oldSize];
@@ -32,31 +99,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _cellSize.width = [self bounds].size.width;
 }
 
-- (void) calcSize {
-    NSArray *cells = [self cells];
-    NSInteger i, count = [cells count];
-    CGFloat maxTitleWidth = 0;
-
-    for (i = 0; i < count; i++) {
-        NSFormCell *cell = [cells objectAtIndex: i];
-        NSAttributedString *title = [cell attributedTitle];
-        CGFloat width = [title size].width;
-
-        if (width > maxTitleWidth)
-            maxTitleWidth = width;
-    }
-
-    maxTitleWidth = ceil(maxTitleWidth);
-    maxTitleWidth += 1;
-
-    for (i = 0; i < count; i++) {
-        NSFormCell *cell = [cells objectAtIndex: i];
-        [cell setTitleWidth: maxTitleWidth];
-    }
-}
-
 - cellAtIndex: (NSInteger) index {
-    return [[self cells] objectAtIndex: index];
+    return [self cellAtRow: index column: 0]; // nil if there is none, as on macOS
 }
 
 - (NSInteger) indexOfCellWithTag: (NSInteger) tag {
@@ -168,6 +212,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSFormCell *) addEntry: (NSString *) title {
     [self addRow];
     [[[self cells] lastObject] setTitle: title];
+    [self _lineUpTitles];
 
     return (NSFormCell *)[[self cells] lastObject];
 }
@@ -175,16 +220,18 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSFormCell *) insertEntry: (NSString *) title atIndex: (NSInteger) index {
     [self insertRow: index];
     [[self cellAtRow: index column: 0] setTitle: title];
+    [self _lineUpTitles];
 
     return [self cellAtRow: index column: 0];
 }
 
 - (void) removeEntryAtIndex: (NSInteger) index {
     [self removeRow: index];
+    [self _lineUpTitles];
 }
 
 - (void) selectTextAtIndex: (NSInteger) index {
-    NSUnimplementedMethod();
+    [self selectTextAtRow: index column: 0];
 }
 
 - (void) drawCellAtIndex: (NSInteger) index {

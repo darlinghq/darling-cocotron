@@ -166,13 +166,13 @@ set(CoreGraphics_sources
 	DarlingFileURIList.m
 	CGSSpaceSPI.c
 	CGBitmapContextSPI.c
-	CGSUnimplemented.c
 	CGEvent.m
 	CGEventKeyboardCharacters.m
 	CGEventSource.m
 	CGEventTap.m
 	CGEventStream.m
 	CGEventPort.m
+	CGSecureEventInput.m
 	CGSVirtualHID.m
 	CGSTabletEvent.m
 	CGEventObjC.m
@@ -219,6 +219,8 @@ endif ()
 
 # NSBundle finds the backends through the framework's Resources link.
 InstallSymlink("Versions/Current/Resources" "${CMAKE_INSTALL_PREFIX}/libexec/darling/System/Library/Frameworks/CoreGraphics.framework/Resources")
+install(FILES SecureEventInput.lock
+	DESTINATION libexec/darling/System/Library/Frameworks/CoreGraphics.framework/Versions/${FRAMEWORK_VERSION}/Resources)
 
 # Since macOS 14 the CoreGraphics Swift overlay is part of CoreGraphics.framework, so applications bind symbols such
 # as $sSo12CGContextRefa12CoreGraphicsE7addLine2toySo7CGPointV_tF to CoreGraphics. CoreGraphics therefore re-exports
@@ -291,6 +293,8 @@ set(CG_WAYLAND_BACKEND_SOURCES
 	CGSWaylandCursor.m
 	CGSWaylandClipboard.m
 	CGSWaylandDrag.m
+	CGSWaylandInput.m
+	CGSWaylandPortal.m
 	CGSWaylandPortalShortcuts.m
 	CGSWaylandTouch.m
 	CGSWaylandInputMethod.m

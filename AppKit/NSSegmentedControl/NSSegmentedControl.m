@@ -23,8 +23,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @interface NSSegmentedCell (PrivateToControlView)
 - (void) _wasDrawnWithFrame: (NSRect) cellFrame inView: (NSView *) controlView;
-- (BOOL) _showsMenuIndicatorForSegment: (NSInteger) segment;
-- (void) _setShowsMenuIndicator: (BOOL) flag forSegment: (NSInteger) segment;
 @end
 
 @implementation NSSegmentedControl
@@ -189,11 +187,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // from NO, and the archive carries it (NSSegmentItemShowMenuIndicator, see NSSegmentItem). The indicator is only
 // stored, nothing is drawn.
 - (BOOL) showsMenuIndicatorForSegment: (NSInteger) segment {
-    return [_cell _showsMenuIndicatorForSegment: segment];
+    return [_cell showsMenuIndicatorForSegment: segment];
 }
 
 - (void) setShowsMenuIndicator: (BOOL) showsMenuIndicator forSegment: (NSInteger) segment {
-    [_cell _setShowsMenuIndicator: showsMenuIndicator forSegment: segment];
+    [_cell setShowsMenuIndicator: showsMenuIndicator forSegment: segment];
+}
+
+- (NSTextAlignment) alignmentForSegment: (NSInteger) segment {
+    return [_cell alignmentForSegment: segment];
 }
 
 - (NSString *) toolTipForSegment: (NSInteger) segment {
@@ -256,8 +258,23 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [_cell setToolTip: string forSegment: segment];
 }
 
+// Not in the public headers or documentation: Mail sends the setter to a control in the toolbar of a new message.
+// Inferred from the name: one accessibility identifier for each segment. It is only stored.
+- (void) setAccessibilityIdentifier: (NSString *) identifier forSegment: (NSInteger) segment {
+    [(id) _cell setAccessibilityIdentifier: identifier forSegment: segment];
+}
+
+- (NSString *) accessibilityIdentifierForSegment: (NSInteger) segment {
+    return [(id) _cell accessibilityIdentifierForSegment: segment];
+}
+
 - (void) setWidth: (CGFloat) width forSegment: (NSInteger) segment {
     [_cell setWidth: width forSegment: segment];
+    [self setNeedsDisplay: YES];
+}
+
+- (void) setAlignment: (NSTextAlignment) alignment forSegment: (NSInteger) segment {
+    [_cell setAlignment: alignment forSegment: segment];
     [self setNeedsDisplay: YES];
 }
 

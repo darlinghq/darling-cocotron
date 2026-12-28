@@ -157,6 +157,16 @@ const CGFloat NSTableViewDefaultRowHeight = 17.0f;
     return [super _replacementKeyPathForBinding: binding];
 }
 
+// Private, but programs that draw a sort indicator of their own ask the table classes for it. Black-box observation on
+// Mac OS X 10.14.4: NSTableView and NSOutlineView answer the two sort indicator images of +[NSImage imageNamed:].
++ (NSImage *) _defaultTableHeaderSortImage {
+    return [NSImage imageNamed: @"NSAscendingSortIndicator"];
+}
+
++ (NSImage *) _defaultTableHeaderReverseSortImage {
+    return [NSImage imageNamed: @"NSDescendingSortIndicator"];
+}
+
 + (Class) _binderClassForBinding: (id) binding {
     if ([binding isEqual: @"content"])
         return [_NSTableViewContentBinder class];
@@ -479,7 +489,7 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
     return _delegate;
 }
 
-- (NSView *) headerView {
+- (NSTableHeaderView *) headerView {
     return _headerView;
 }
 
@@ -2620,14 +2630,15 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 }
 
 - (BOOL) abortEditing {
-    [super abortEditing];
+    BOOL aborted = [super abortEditing];
+
     [_editingCell release];
     _editingCell = nil;
     [self setNeedsDisplayInRect: NSInsetRect(NS_EXTRA(NSTableView, self)->_editingBorder, -1, -1)];
     NS_EXTRA(NSTableView, self)->_editingFrame = NSMakeRect(-1, -1, -1, -1);
     _editedRow = -1;
     _editedColumn = -1;
-    return NO;
+    return aborted;
 }
 
 - (void) textDidEndEditing: (NSNotification *) note {

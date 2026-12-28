@@ -124,6 +124,15 @@ static inline BOOL CASurfaceChangedSince(IOSurfaceRef surface, uint32_t seed) {
 - (void) _decodeAttributes: (CAArchiveReader *) reader;
 @end
 
+// A number that is different after each change to the layer that shows (CALayer.m).
+__attribute__((visibility("hidden")))
+unsigned long CALayerChangeStamp(CALayer *layer);
+
+// Whether the layer can show something new in every frame without being changed: a Metal layer with
+// presents waiting, an asynchronous OpenGL layer (CALayerContext.m).
+__attribute__((visibility("hidden")))
+BOOL CALayerWantsEveryFrame(CALayer *layer);
+
 @interface CALayerContext (Internal)
 // Draws the part of the tree that lies in rect into the framebuffer bound to
 // the current context, one pixel per point, so the framebuffer is rect's size.
@@ -168,6 +177,8 @@ __attribute__((visibility("hidden"))) BOOL CALayerSetRectComponent(CGRect *rect,
 // While set, -render draws the tree as it is: it neither lays out the layers nor has them
 // display, so no delegate or layer subclass code runs in the pass.
 - (void) _setCompositesOnly: (BOOL) value;
+// The time -render draws the layers at: the one the frame began with, or now outside a frame.
+- (CFTimeInterval) _renderTime;
 // The area -render draws the tree into at the given time, in the coordinates
 // of the root layer's superlayer (where its position is), or CGRectNull when
 // it draws nothing: the frames of the visible layers, with their transforms,

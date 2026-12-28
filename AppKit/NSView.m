@@ -278,6 +278,8 @@ static void layoutInputsChanged(NSView *self);
 - (void) _removeFromSuperviewSendingMoveHooks: (BOOL) moveHooks;
 - (CGFloat) _printScaleOfOperation: (NSPrintOperation *) operation;
 - (void) _dragImage: (NSImage *) image atWindowLocation: (NSPoint) location offset: (NSSize) offset event: (NSEvent *) event pasteboard: (NSPasteboard *) pasteboard source: (id) source slideBack: (BOOL) slideBack;
+- (NSRect) _textOverhangRect;
+- (void) _invalidateTextOverhang;
 @end
 
 // The view is the delegate of the backing layer it makes. The conformance is declared here and not by the public
@@ -1649,6 +1651,25 @@ static BOOL viewShowsFocusRing(NSView *view) {
     return [view _focusRingShape] != nil || !NSIsEmptyRect([view focusRingMaskBounds]);
 }
 
+// The text of a label can reach past its bounds, where a font stands in for its own: the superview draws that part.
+static NSRect cachedTextOverhang(NSView *view) {
+    if (!NS_EXTRA(NSView, view)->_textOverhangKnown) {
+        NSView *superview = [view superview];
+        NSRect rect = superview != nil && ![view isHidden] ? [view _textOverhangRect] : NSZeroRect;
+        NS_EXTRA(NSView, view)->_textOverhang = NSIsEmptyRect(rect) ? NSZeroRect : [view convertRect: rect toView: superview];
+        NS_EXTRA(NSView, view)->_textOverhangKnown = YES;
+    }
+    return NS_EXTRA(NSView, view)->_textOverhang;
+}
+
+static BOOL anySubviewHasTextOverhang(NSView *view) {
+    for (NSView *child in [view subviews]) {
+        if (!NSIsEmptyRect(cachedTextOverhang(child)))
+            return YES;
+    }
+    return NO;
+}
+
 static BOOL anySubviewShowsFocusRing(NSView *view) {
     for (NSView *child in [view subviews]) {
         if (viewShowsFocusRing(child))
@@ -1698,6 +1719,35 @@ static void drawSubviewFocusRings(NSView *view, CGContextRef port) {
     }
 }
 
+// Draws what subviews have of their text outside their bounds, over the subviews and in the superview's clip. Inside
+// its bounds a subview has drawn itself.
+static void drawSubviewTextOverhangs(NSView *view, CGContextRef port, NSRect rect) {
+    for (NSView *child in [view subviews]) {
+        NSRect overhang = cachedTextOverhang(child);
+        if (!NSIntersectsRect(overhang, rect))
+            continue;
+
+        NSGraphicsContext *context = [NSGraphicsContext graphicsContextWithGraphicsPort: port flipped: [child isFlipped]];
+
+        [NSGraphicsContext saveGraphicsState];
+        [NSGraphicsContext setCurrentContext: context];
+        CGContextSaveGState(port);
+        concatChildTransform(port, child, view);
+        CGContextBeginPath(port);
+        CGContextAddRect(port, [child convertRect: overhang fromView: view]);
+        CGContextAddRect(port, [child bounds]);
+        CGContextEOClip(port);
+        NSAppearance *previousAppearance = NSAppearanceBeginCurrentDrawing([child effectiveAppearance]);
+        @try {
+            [child drawRect: [child bounds]];
+        } @finally {
+            NSAppearanceEndCurrentDrawing(previousAppearance);
+        }
+        CGContextRestoreGState(port);
+        [NSGraphicsContext restoreGraphicsState];
+    }
+}
+
 // Draws the view and its visible subviews, in their own coordinates, into the
 // current CGContext. The context's origin is the view's bounds origin.
 static void drawViewTreeInContext(NSView *view, CGContextRef port, NSRect rect) {
@@ -1709,7 +1759,13 @@ static void drawViewTreeInContext(NSView *view, CGContextRef port, NSRect rect) 
     CGContextClipToRect(port, rect);
     NSAppearance *previousAppearance = NSAppearanceBeginCurrentDrawing([view effectiveAppearance]);
     @try {
-        [view drawRect: rect];
+        id layerImg = (view->_layer != nil && ![view->_layer isHidden] && viewUsesDefaultNoOpDrawRect(view))
+                ? [view->_layer contents] : nil;
+        if (layerImg != nil && CFGetTypeID((CFTypeRef) layerImg) == CGImageGetTypeID()) {
+            CGContextDrawImage(port, [view bounds], (CGImageRef) layerImg);
+        } else {
+            [view drawRect: rect];
+        }
     } @finally {
         NSAppearanceEndCurrentDrawing(previousAppearance);
     }
@@ -1727,6 +1783,13 @@ static void drawViewTreeInContext(NSView *view, CGContextRef port, NSRect rect) 
         CGContextSaveGState(port);
         concatChildTransform(port, child, view);
         drawViewTreeInContext(child, port, childRect);
+        CGContextRestoreGState(port);
+    }
+
+    if (anySubviewHasTextOverhang(view)) {
+        CGContextSaveGState(port);
+        CGContextClipToRect(port, rect);
+        drawSubviewTextOverhangs(view, port, rect);
         CGContextRestoreGState(port);
     }
 
@@ -1831,6 +1894,7 @@ static void sendHiddenStateChange(NSView *view, BOOL hidden) {
         [_superview _didChangeHiddenStateOfSubview: self];
         [NSViewController _didPerformAppearanceTransitions: appearance];
     }
+    [self _invalidateTextOverhang];
 }
 
 - (void) _didChangeHiddenStateOfSubview: (NSView *) subview {
@@ -2409,16 +2473,20 @@ static void postFrameChange(NSView *self) {
     NSRect frame = _frame;
 
     frame.size = size;
-    if (applyFrame(self, frame))
+    if (applyFrame(self, frame)) {
+        [self _invalidateTextOverhang];
         postFrameChange(self);
+    }
 }
 
 - (void) setFrameOrigin: (NSPoint) origin {
     NSRect frame = _frame;
 
     frame.origin = origin;
-    if (applyFrame(self, frame))
+    if (applyFrame(self, frame)) {
+        [self _invalidateTextOverhang];
         postFrameChange(self);
+    }
 }
 
 - (void) setFrameRotation: (CGFloat) angle {
@@ -3143,6 +3211,10 @@ static char inputContextKey;
 
     [self _deepResignFirstResponder];
     BOOL wasHidden = [self isHiddenOrHasHiddenAncestor];
+    if (!NSIsEmptyRect(NS_EXTRA(NSView, self)->_textOverhang))
+        [_superview setNeedsDisplayInRect: NS_EXTRA(NSView, self)->_textOverhang];
+    NS_EXTRA(NSView, self)->_textOverhang = NSZeroRect;
+    NS_EXTRA(NSView, self)->_textOverhangKnown = NO;
     [self _setSuperview: nil];
     // When the view only moves to another superview, the move itself tells
     // it whether its hidden state changed.
@@ -4041,6 +4113,24 @@ static NSView *displayRootView(NSView *view) {
         [_layer setNeedsDisplayInRect: [self convertRectToLayer: rect]];
 }
 
+- (NSRect) _textOverhangRect {
+    return NSZeroRect;
+}
+
+// Where text reached past the bounds and where it does now is drawn again by the superview.
+- (void) _invalidateTextOverhang {
+    NSRect old = NS_EXTRA(NSView, self)->_textOverhang;
+    NS_EXTRA(NSView, self)->_textOverhang = NSZeroRect;
+    NS_EXTRA(NSView, self)->_textOverhangKnown = NO;
+    if (_superview == nil)
+        return;
+    NSRect now = cachedTextOverhang(self);
+    if (!NSIsEmptyRect(old))
+        [_superview setNeedsDisplayInRect: old];
+    if (!NSIsEmptyRect(now) && !NSEqualRects(now, old))
+        [_superview setNeedsDisplayInRect: now];
+}
+
 - (void) setNeedsDisplay: (BOOL) flag {
     NS_EXTRA(NSView, self)->_needsDisplay = flag;
 
@@ -4058,6 +4148,7 @@ static NSView *displayRootView(NSView *view) {
             [target setNeedsDisplayInRect: [self convertRect: [self visibleRect] toView: target]];
         [[self window] setViewsNeedDisplay: YES];
         [self _setCustomLayerNeedsDisplayInRect: NSZeroRect whole: YES];
+        [self _invalidateTextOverhang];
     }
 }
 
@@ -4083,6 +4174,7 @@ static NSView *displayRootView(NSView *view) {
             NS_EXTRA(NSView, self)->_invalidRects[NS_EXTRA(NSView, self)->_invalidRectCount - 1] = rect;
         }
         clearRectsBeingRedrawn(self);
+        [self _invalidateTextOverhang];
 
         // We also needs to be sure all of our superviews will properly redraw
         // this area, even if they are smart about what to redraw (using
@@ -4721,7 +4813,34 @@ display_subviews:
                 viewBeingPrinted == nil && _layer != nil &&
                 ![NSGraphicsContext inQuartzDebugMode] && !NSShowAllViews;
 
-        if (canSkipBitmapContext && [self _displaysThroughDisplayLayer]) {
+        BOOL hasNativeSubwindow = NO;
+        if (_layer != nil) {
+            for (NSView *anc = self; anc != nil; anc = anc->_superview) {
+                if ([NS_EXTRA(NSView, anc)->_layerContext subwindow] != nil) {
+                    hasNativeSubwindow = YES;
+                    break;
+                }
+            }
+        }
+        id directLayerContents = (canSkipBitmapContext && !hasNativeSubwindow && ![_layer isHidden])
+                ? [_layer contents] : nil;
+        if (directLayerContents != nil &&
+            CFGetTypeID((CFTypeRef) directLayerContents) == CGImageGetTypeID() &&
+            viewUsesDefaultNoOpDrawRect(self)) {
+            NSGraphicsContext *winCtx = [_window graphicsContext];
+            CGContextRef winPort = [winCtx graphicsPort];
+            if (winPort != NULL) {
+                CGContextSaveGState(winPort);
+                CGContextSetCTM(winPort, [self transformToWindow]);
+                CGContextClipToRect(winPort, rect);
+                CGContextDrawImage(winPort, [self bounds], (CGImageRef) directLayerContents);
+                CGContextRestoreGState(winPort);
+                NSRect windowDirty = [self convertRect: rect toView: nil];
+                if (!NSIsEmptyRect(windowDirty))
+                    [_window dirtyRect: windowDirty];
+                shouldFlush = YES;
+            }
+        } else if (canSkipBitmapContext && [self _displaysThroughDisplayLayer]) {
             // The view sets its layer's contents itself. A layer of its own with the Never redraw policy (the default
             // for one) is not redisplayed when the view is.
             shouldFlush = YES;
@@ -4856,6 +4975,21 @@ display_subviews:
                 [child displayRectIgnoringOpacity: check];
         }
         releaseSubviewSnapshot(&snapshot);
+
+        if (anySubviewHasTextOverhang(self)) {
+            BOOL previousDamageTracked = lockFocusDamageTracked;
+            lockFocusDamageTracked = YES;
+            @try {
+                [self lockFocus];
+            } @finally {
+                lockFocusDamageTracked = previousDamageTracked;
+            }
+            CGContextRef port = [[NSGraphicsContext currentContext] graphicsPort];
+
+            CGContextClipToRect(port, rect);
+            drawSubviewTextOverhangs(self, port, rect);
+            [self unlockFocus];
+        }
 
         if (anySubviewShowsFocusRing(self)) {
             BOOL previousDamageTracked = lockFocusDamageTracked;
@@ -5418,7 +5552,7 @@ static CGFloat backingScaleFactor(NSView *view) {
 // The documented NSAnimatablePropertyContainer proxy: setting a property through it changes the view, as
 // setting it on the view itself does (no animation is run, see NSAnimatorProxy).
 - animator {
-    return [NSAnimatorProxy animatorProxyForTarget: self];
+    return (id)[NSAnimatorProxy animatorProxyForTarget: self];
 }
 
 - (NSDictionary *) animations {

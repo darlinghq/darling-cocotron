@@ -71,6 +71,7 @@ APPKIT_EXPORT NSString *const NSComboBoxWillPopUpNotification;
 @end
 
 @protocol NSComboBoxDelegate <NSObject>
+@optional
 - (void) comboBoxWillPopUp: (NSNotification *) note;
 - (void) comboBoxWillDismiss: (NSNotification *) note;
 - (void) comboBoxSelectionDidChange: (NSNotification *) note;

@@ -20,6 +20,7 @@
 
 #import "CGSWaylandKeyboard.h"
 #import "CGSConnectionWayland.h"
+#import "CGSWaylandInput.h"
 #import "CGSWaylandKeymap.h"
 #import "WaylandLibrary.h"
 #import "WaylandProtocol.h"
@@ -323,11 +324,19 @@ static const uint64_t kLeaveResignGraceNs = 1000000000ULL;
         _modifierSync = NULL;
     }
     _hasModifierKeycode = NO;
+    _modifierIsEcho = NO;
+    if (_modifierPosted != NULL)
+        CFRelease(_modifierPosted);
+    _modifierPosted = NULL;
 }
 
 - (void) flushPendingModifier {
+    if (_modifierIsEcho)
+        _CGSEventStreamBeginEcho(_modifierPosted, kCGEventFlagsChanged);
     if (_hasModifierKeycode)
         [self postModifierKeycode: (unsigned short) _modifierKeycode];
+    if (_modifierIsEcho)
+        _CGSEventStreamEndEcho();
     [self cancelPendingModifier];
 }
 
@@ -597,16 +606,14 @@ static double repeatPreferenceMilliseconds(CFStringRef key) {
     }
 
     case WP_KEYBOARD_EV_LEAVE: {
+        CGSWaylandInputForgetEchoes();
         [self releaseHeldHotKeys];
         _focus = NULL;
         [self stopKeyRepeat];
-        [self resetKeyboardModifiers];
         // The compositor sends the releases to the surface with the keyboard focus only: the keys down now stay
         // down in the key state tables for ever if the focus is not given back before they are let go. A key held
         // until the next enter is in the array of that event, and is reported down by the fallback of -isKeyDown:.
-        [self clearKeysDown];
-        const uint8_t none[32] = { 0 };
-        _CGSEventStreamSyncKeys(none);
+        [self forgetKeys];
         if ([observer respondsToSelector: @selector(nativeConnectionKeyboardFocusChanged:)])
             [observer nativeConnectionKeyboardFocusChanged: NULL];
         // The focus leaving a surface that the process unmapped or destroyed (its last window was closed or
@@ -657,10 +664,17 @@ static double repeatPreferenceMilliseconds(CFStringRef key) {
         } else {
             [_heldKeyIdentities removeObjectForKey: [NSNumber numberWithUnsignedInt: keycode]];
         }
+        CGEventRef posted = NULL;
+        BOOL echo = CGSWaylandInputTakeEcho(args[2].u, pressed, &posted);
+        if (echo && modifier < 0)
+            _CGSEventStreamBeginEcho(posted, pressed ? kCGEventKeyDown : kCGEventKeyUp);
         do {
             if (modifier >= 0) {
                 _modifierKeycode = modifier;
                 _hasModifierKeycode = YES;
+                _modifierIsEcho = echo;
+                _modifierPosted = posted;
+                posted = NULL;
                 // A mask-changing key is followed by modifiers; an overlapping modifier need not be. A
                 // sync drains the compositor's already queued events even across socket reads before the
                 // idle fallback. It is not a keyboard frame or a fence for future input events.
@@ -695,6 +709,10 @@ static double repeatPreferenceMilliseconds(CFStringRef key) {
             else if (!pressed && keycode == _repeatKeycode)
                 [self stopKeyRepeat];
         } while (0);
+        if (echo && modifier < 0)
+            _CGSEventStreamEndEcho();
+        if (posted != NULL)
+            CFRelease(posted);
         if (!pressed)
             [self releaseCarbonKeyCodeForKeycode: keycode];
         break;
@@ -742,6 +760,8 @@ static double repeatPreferenceMilliseconds(CFStringRef key) {
     [self stopKeyRepeat];
     [self resetComposition];
     [self cancelPendingModifier];
+    // The seat can take the keyboard away with no leave before.
+    [self forgetKeys];
     _focus = NULL;
     _hasPendingTimestamp = NO;
 }
@@ -758,7 +778,15 @@ static double repeatPreferenceMilliseconds(CFStringRef key) {
     [self releaseHeldHotKeys];
     _focus = NULL;
     [self stopKeyRepeat];
+    [self forgetKeys];
+}
+
+// The keys down now are not heard of any more: their releases go elsewhere.
+- (void) forgetKeys {
     [self resetKeyboardModifiers];
+    [self clearKeysDown];
+    const uint8_t none[32] = { 0 };
+    _CGSEventStreamSyncKeys(none);
 }
 
 @end

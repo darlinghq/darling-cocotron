@@ -24,6 +24,10 @@
 #import <OpenGL/gl.h>
 #import <OpenGL/glext.h>
 #import <IOSurface/IOSurface.h>
+#import <CoreGraphics/CoreGraphics.h>
+#import <objc/message.h>
+#include <stdlib.h>
+#include <string.h>
 #import "CALayerInternal.h"
 
 @implementation CAOpenGLLayer
@@ -286,6 +290,59 @@ static IOSurfaceRef createFrameSurface(GLsizei width, GLsizei height) {
     return hostTexture;
 }
 
+static void releaseReadbackPixels(void *info, const void *data, size_t size) {
+    (void)info; (void)size;
+    free((void *)data);
+}
+
+// Software-compositor readback (e.g. PocketWindow on Android where CALayerContext has no GL subwindow):
+// reads back the currently bound FBO, flips OpenGL's bottom-up rows to CGImage's top-down layout,
+// and publishes the resulting CGImage as the layer's contents.
+static CGImageRef copyCurrentFBOImage(int width, int height, BOOL opaque) {
+    size_t rowBytes = (size_t)width * 4;
+    size_t totalBytes = rowBytes * (size_t)height;
+    uint8_t *raw = (uint8_t *)malloc(totalBytes);
+    uint8_t *flipped = (uint8_t *)malloc(totalBytes);
+    if (raw == NULL || flipped == NULL) {
+        free(raw);
+        free(flipped);
+        return NULL;
+    }
+
+    GLint prevPackAlign = 4;
+    glGetIntegerv(GL_PACK_ALIGNMENT, &prevPackAlign);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, raw);
+    glPixelStorei(GL_PACK_ALIGNMENT, prevPackAlign);
+
+    for (int y = 0; y < height; y++) {
+        memcpy(flipped + (size_t)y * rowBytes, raw + (size_t)(height - 1 - y) * rowBytes, rowBytes);
+    }
+    free(raw);
+
+    CGDataProviderRef provider = CGDataProviderCreateWithData(NULL, flipped, totalBytes, releaseReadbackPixels);
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGBitmapInfo info = (opaque ? kCGImageAlphaNoneSkipLast : kCGImageAlphaPremultipliedLast) | kCGBitmapByteOrder32Big;
+    CGImageRef image = CGImageCreate((size_t)width, (size_t)height, 8, 32, rowBytes, space, info,
+                                     provider, NULL, false, kCGRenderingIntentDefault);
+    CGColorSpaceRelease(space);
+    CGDataProviderRelease(provider);
+    return image;
+}
+
+- (void) _publishSoftwareFrame: (id) image {
+    [self setContents: image];
+    id delegate = [self delegate];
+    if (delegate != nil && [delegate respondsToSelector: @selector(setNeedsDisplay:)]) {
+        ((void (*)(id, SEL, BOOL)) objc_msgSend)(delegate, @selector(setNeedsDisplay:), YES);
+        if ([delegate respondsToSelector: @selector(window)]) {
+            id win = ((id (*)(id, SEL)) objc_msgSend)(delegate, @selector(window));
+            if (win != nil && [win respondsToSelector: @selector(displayIfNeeded)])
+                ((void (*)(id, SEL)) objc_msgSend)(win, @selector(displayIfNeeded));
+        }
+    }
+}
+
 - (void) display {
     @synchronized(self) {
         if (!NS_EXTRA(CAOpenGLLayer, self)->_pixelFormat) {
@@ -315,6 +372,11 @@ static IOSurfaceRef createFrameSurface(GLsizei width, GLsizei height) {
         // The context that composites the layer: the one of the window the
         // layer is hosted in, else the one that asked for the frame.
         CGLContextObj hostContext = [NS_EXTRA(CALayer, self)->_context glContext];
+        // A layer tree of a window whose backend made no GL subwindow is composited by the window's own drawing, from the
+        // layer's contents. A tree without a context (drawn by the program's CARenderer) and a remote context's tree are
+        // composited with GL and take the frame from the slot's texture or surface.
+        CALayerContext *layerHost = NS_EXTRA(CALayer, self)->_context;
+        BOOL softwareCompositor = [layerHost isMemberOfClass: [CALayerContext class]] && [layerHost subwindow] == nil;
         if (hostContext == NULL)
             hostContext = prevCtx;
         BOOL needBind = (prevCtx != layerContext);
@@ -332,8 +394,9 @@ static IOSurfaceRef createFrameSurface(GLsizei width, GLsizei height) {
         }
 
         // A compositing context that shares objects with the layer's samples
-        // the slot's texture itself; any other one needs a surface.
-        BOOL withSurface = GLX(self)->_wantsSurface || !contextsShareObjects(layerContext, hostContext);
+        // the slot's texture itself; any other one needs a surface (unless
+        // there is no GL compositor subwindow, where we read back via glReadPixels).
+        BOOL withSurface = !softwareCompositor && (GLX(self)->_wantsSurface || !contextsShareObjects(layerContext, hostContext));
         BOOL ready = [self _prepareSlot: slot width: width height: height withSurface: withSurface];
         if (ready) {
             if (GLX(self)->_fbo == 0)
@@ -381,6 +444,7 @@ static IOSurfaceRef createFrameSurface(GLsizei width, GLsizei height) {
         ts.flags = kCVTimeStampVideoTimeValid;
 
         // A layer that says it cannot draw keeps the frame it has.
+        CGImageRef softwareImage = NULL;
         if ([self canDrawInCGLContext: layerContext pixelFormat: NS_EXTRA(CAOpenGLLayer, self)->_pixelFormat forLayerTime: layerTime displayTime: &ts]) {
             [self drawInCGLContext: layerContext pixelFormat: NS_EXTRA(CAOpenGLLayer, self)->_pixelFormat forLayerTime: layerTime displayTime: &ts];
 
@@ -389,10 +453,14 @@ static IOSurfaceRef createFrameSurface(GLsizei width, GLsizei height) {
             // holds the frame once the work on it is finished (OpenGL.c copies a
             // texture that is only a copy of its surface into it at the same
             // point).
-            if (withSurface)
+            if (softwareCompositor) {
                 glFinish();
-            else
+                softwareImage = copyCurrentFBOImage(width, height, [self isOpaque]);
+            } else if (withSurface) {
+                glFinish();
+            } else {
                 glFlush();
+            }
             @synchronized(self) {
                 GLX(self)->_frontSlot = slot + 1;
                 GLX(self)->_frameSerial++;
@@ -404,6 +472,14 @@ static IOSurfaceRef createFrameSurface(GLsizei width, GLsizei height) {
         if (needBind) {
             CGLSetCurrentContext(prevCtx);
             CGLUnlockContext(layerContext);
+        }
+
+        if (softwareImage != NULL) {
+            // The frame may be drawn on any thread; the view is redisplayed on the main one. The image is retained until then.
+            [self performSelectorOnMainThread: @selector(_publishSoftwareFrame:)
+                                   withObject: (id) softwareImage
+                                waitUntilDone: [NSThread isMainThread]];
+            CGImageRelease(softwareImage);
         }
 
         [self _startContextTimer];

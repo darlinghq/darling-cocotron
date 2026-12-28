@@ -75,6 +75,8 @@ struct wl_proxy;
     unsigned _pressed;
     // The compositor's serial of the press of the left button that is down.
     uint32_t _leftPressSerial;
+    // The compositor has the pointer for a move or resize: the next enter follows it.
+    BOOL _grabGiven;
     // The Cocoa numbers of the buttons that are down (bit n: the button numbered n), and where the pointer was
     // last in a surface of the process, in global coordinates (the state queries; guarded by @synchronized(self)).
     uint32_t _pressedNumbers;
@@ -131,6 +133,7 @@ struct wl_proxy;
 - (instancetype) initWithConnection: (CGSConnectionWayland *) connection;
 // The serial of the left button's press while it is held down with the pointer in the surface, else 0.
 - (uint32_t) heldLeftPressSerialForSurface: (struct wl_proxy *) surface;
+- (void) grabGivenToCompositor;
 
 // The seat's capabilities changed. The pointer exists while the seat has one.
 - (void) seatCapabilities: (uint32_t) capabilities seat: (struct wl_proxy *) seat;
