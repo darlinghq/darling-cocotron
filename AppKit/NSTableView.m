@@ -173,6 +173,10 @@ const CGFloat NSTableViewDefaultRowHeight = 17.0f;
     // if the table view doesn't have any bindings at this point, it needs to
     // have its content, sortDescriptors and selectedIndexes bindings
     // established
+    // Only an array controller has the objects, the order and the selection to bind to: a column may as well be bound
+    // to another object, such as the user defaults controller (Cocoa Bindings, "NSTableColumn").
+    if (![destination isKindOfClass: [NSArrayController class]])
+        return;
     if ([[self _allUsedBinders] count] == 0) {
         [self bind: @"content"
                    toObject: destination
