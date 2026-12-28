@@ -234,8 +234,8 @@ typedef struct _Margins {
    its top edge. All rectangles are in the coordinates of the current context, whatever its
    orientation. */
 - (void) drawTabViewBoxInRect: (NSRect) rect;
-- (void) drawTabStripInRect: (NSRect) rect;
-- (void) drawSelectedTabInRect: (NSRect) rect stripRect: (NSRect) stripRect active: (BOOL) active;
+- (void) drawTabStripInRect: (NSRect) rect enabled: (BOOL) enabled;
+- (void) drawSelectedTabInRect: (NSRect) rect enabled: (BOOL) enabled;
 - (void) drawTabDividerInRect: (NSRect) rect;
 @end
 
@@ -307,16 +307,6 @@ typedef struct _Margins {
    clicked. */
 - (void) drawTexturedBezelInRect: (NSRect) rect pressed: (BOOL) pressed on: (BOOL) on enabled: (BOOL) enabled;
 - (void) drawRecessedBezelInRect: (NSRect) rect pressed: (BOOL) pressed on: (BOOL) on;
-/* The bezels of textured segmented controls (kept until NSSegmentedCell moves to the macOS 27 strip). */
-- (void) drawTexturedBezelInRect: (NSRect) rect
-                          square: (BOOL) square
-                         pressed: (BOOL) pressed
-                              on: (BOOL) on
-                     controlSize: (NSControlSize) controlSize;
-/* The bezel's area between its top and bottom outline lines, which segment separators span. */
-- (NSRect) texturedBezelInteriorForRect: (NSRect) rect square: (BOOL) square;
-/* A one point separator between two segments, or along an edge of a selected one. */
-- (void) drawTexturedSegmentSeparatorInRect: (NSRect) rect;
 /* The up and down chevrons of a textured pop-up button (one down chevron for a pull-down), near the right edge of
    the artwork rectangle rect, in an unflipped coordinate system. */
 - (void) drawTexturedPopUpArrowsInRect: (NSRect) rect

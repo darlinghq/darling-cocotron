@@ -1401,108 +1401,32 @@ static void textFieldBezelOutline(NSRect rect, BOOL enabled) {
 
 @implementation NSGraphicsStyle (NSTabViewAqua)
 
-// QUIRK: the tab strip and box look of macOS 10.14 (light appearance). Not documented. Evidence: black-box
-// renders of NSTabView on macOS 10.14.4 at 2x (tier 2): the box is a 4 point rounded rectangle
-// filled with black at 4% and outlined with black at about 6%; the strip is a white 4 point rounded
-// rectangle with a gray outline and a short shadow below it; the selected tab is a vertical gradient from
-// (110,163,250) to (13,97,255) in an active window and light gray in an inactive one.
-// Test: appkit-tabview-aqua.m
-static const CGFloat NSAquaTabCornerRadius = 4;
-
+// macOS 27: the box below the tabs is an ink of 8 with a half point line of 10 and a 4.5 point radius. The tab strip
+// and a segmented control are the same: a rounded strip filled like a button, the selected segment another rounded
+// rectangle over its whole height that brings the ink to 50, and a line between two segments that are both not
+// selected. No part takes the accent colour or changes in a window that is not active.
+// Tests: appkit-tabview-aqua.m, appkit-segmented-aqua.m, appkit-dark-segmented-tabs.m
 - (void) drawTabViewBoxInRect: (NSRect) rect {
-    NSBezierPath *path = NSAquaRoundedPath(NSInsetRect(rect, 0.5, 0.5), NSAquaTabCornerRadius);
-
-    // QUIRK: under DarkAqua the box is a white fill at 3% with a white outline at about 15% (the light look
-    // with white in place of black). Not documented. Evidence: black-box renders of NSTabView on macOS 10.14.4
-    // at 3x (tier 2). Test: appkit-dark-segmented-tabs.m
-    BOOL dark = NSAquaDrawsDark();
-
-    [[NSColor colorWithCalibratedWhite: dark ? 1 : 0 alpha: dark ? 0.03 : 0.04] setFill];
-    [path fill];
-    [[NSColor colorWithCalibratedWhite: dark ? 1 : 0 alpha: dark ? 0.12 : 0.07] setStroke];
-    [path setLineWidth: 1];
-    [path stroke];
+    [NSAquaInk(8) setFill];
+    [NSAquaRoundedPath(rect, 4.5) fill];
+    NSAquaFillRing(rect, 4.5, 0.5, NSAquaInk(10));
 }
 
-- (void) drawTabStripInRect: (NSRect) rect {
-    BOOL flipped = [[NSGraphicsContext currentContext] isFlipped];
-
-    if (NSAquaDrawsDark()) {
-        // QUIRK: under DarkAqua the strip is translucent white (25%) over the window colour with a lighter line
-        // along its top edge, and its shadow is only the part outside it. Not documented. Evidence: black-box
-        // renders of NSTabView and NSSegmentedControl on macOS 10.14.4 at 3x (tier 2).
-        // Test: appkit-dark-segmented-tabs.m
-        NSBezierPath *shape = NSAquaRoundedPath(NSInsetRect(rect, 0.5, 0.5), NSAquaTabCornerRadius - 0.5);
-        NSBezierPath *shadow = NSAquaRoundedPath(NSOffsetRect(rect, 0, flipped ? 0.5 : -0.5), NSAquaTabCornerRadius);
-        CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
-
-        [shadow appendBezierPath: shape];
-        [shadow setWindingRule: NSEvenOddWindingRule];
-        [[NSColor colorWithCalibratedWhite: 0 alpha: 0.14] setFill];
-        [shadow fill];
-        [[NSColor colorWithCalibratedWhite: 1 alpha: 0.25] setFill];
-        [shape fill];
-        CGContextSaveGState(ctx);
-        [shape addClip];
-        [[NSColor colorWithCalibratedWhite: 1 alpha: 0.1] setFill];
-        NSRectFillUsingOperation(NSMakeRect(NSMinX(rect), flipped ? NSMinY(rect) : NSMaxY(rect) - 1, NSWidth(rect), 1),
-                                 NSCompositeSourceOver);
-        CGContextRestoreGState(ctx);
-        return;
-    }
-    [[NSColor colorWithCalibratedWhite: 0 alpha: 0.14] setFill];
-    [NSAquaRoundedPath(NSOffsetRect(rect, 0, flipped ? 0.5 : -0.5), NSAquaTabCornerRadius) fill];
-    [[NSColor whiteColor] setFill];
-    [NSAquaRoundedPath(NSInsetRect(rect, 0.5, 0.5), NSAquaTabCornerRadius - 0.5) fill];
-    [[NSColor colorWithCalibratedWhite: 0 alpha: 0.2] setStroke];
-    NSBezierPath *edge = NSAquaRoundedPath(NSInsetRect(rect, 0.5, 0.5), NSAquaTabCornerRadius - 0.5);
-    [edge setLineWidth: 1];
-    [edge stroke];
+- (void) drawTabStripInRect: (NSRect) rect enabled: (BOOL) enabled {
+    [NSAquaInk(enabled ? NSAquaFillLevel : NSAquaDisabledFillLevel) setFill];
+    [NSAquaRoundedPath(rect, NSAquaCornerRadius(NSHeight(rect))) fill];
 }
 
-- (void) drawSelectedTabInRect: (NSRect) rect stripRect: (NSRect) stripRect active: (BOOL) active {
-    CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
-    BOOL flipped = [[NSGraphicsContext currentContext] isFlipped];
-    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    CGFloat blue[8] = {110 / 255.0, 163 / 255.0, 250 / 255.0, 1, 13 / 255.0, 97 / 255.0, 1, 1};
-    CGFloat gray[8] = {0.93, 0.93, 0.93, 1, 0.87, 0.87, 0.87, 1};
-
-    if (NSAquaDrawsDark()) {
-        // QUIRK: under DarkAqua the selected tab is a deeper blue gradient in an active window (the blue of the dark
-        // default button) and translucent white (33% over the strip) in an inactive one. Not documented. Evidence:
-        // black-box renders of NSTabView and NSSegmentedControl on macOS 10.14.4 at 3x (tier 2): the inactive
-        // look; the active blue is that of the dark push button (tier 2 for the button, inference for the tab).
-        // Test: appkit-dark-segmented-tabs.m
-        CGFloat darkBlue[8] = {26 / 255.0, 98 / 255.0, 231 / 255.0, 1, 23 / 255.0, 89 / 255.0, 206 / 255.0, 1};
-        CGFloat darkGray[8] = {1, 1, 1, 0.33, 1, 1, 1, 0.33};
-
-        memcpy(blue, darkBlue, sizeof(blue));
-        memcpy(gray, darkGray, sizeof(gray));
-    }
-    CGGradientRef gradient = CGGradientCreateWithColorComponents(space, active ? blue : gray, NULL, 2);
-    NSRect inner = NSInsetRect(stripRect, 0.5, 0.5);
-
-    CGContextSaveGState(ctx);
-    [NSAquaRoundedPath(inner, NSAquaTabCornerRadius - 0.5) addClip];
-    CGContextClipToRect(ctx, NSIntersectionRect(rect, inner));
-    CGContextDrawLinearGradient(ctx, gradient,
-                                CGPointMake(0, flipped ? NSMinY(inner) : NSMaxY(inner)),
-                                CGPointMake(0, flipped ? NSMaxY(inner) : NSMinY(inner)), 0);
-    CGContextRestoreGState(ctx);
-    CGGradientRelease(gradient);
-    CGColorSpaceRelease(space);
+- (void) drawSelectedTabInRect: (NSRect) rect enabled: (BOOL) enabled {
+    // over the strip: 1 - (1 - 50/255) / (1 - 20/255)
+    [NSAquaInk(enabled ? 32.6 : 16) setFill];
+    [NSAquaRoundedPath(rect, NSAquaCornerRadius(NSHeight(rect))) fill];
 }
 
 - (void) drawTabDividerInRect: (NSRect) rect {
-    if (NSAquaDrawsDark()) {
-        // QUIRK: under DarkAqua the divider is black at 16% over the strip. Not documented. Evidence: black-box
-        // renders on macOS 10.14.4 at 3x (tier 2). Test: appkit-dark-segmented-tabs.m
-        [[NSColor colorWithCalibratedWhite: 0 alpha: 0.16] setFill];
-        NSRectFillUsingOperation(rect, NSCompositeSourceOver);
-        return;
-    }
-    [[NSColor colorWithCalibratedWhite: 0.898 alpha: 1] setFill];
-    NSRectFill(rect);
+    // an ink of 75 with the strip under it, a quarter of the height shorter at each end
+    [NSAquaInk(60) setFill];
+    NSRectFillUsingOperation(NSInsetRect(rect, 0, floor(NSHeight(rect) / 4)), NSCompositeSourceOver);
 }
 
 @end
@@ -1891,118 +1815,6 @@ static int NSAquaSizeIndex(NSControlSize controlSize) {
 @end
 
 @implementation NSGraphicsStyle (NSTexturedControlsAqua)
-
-// QUIRK: the textured button look of macOS 10.14 (light appearance), shared by textured segmented controls and
-// textured pop-up buttons. The bezel is a rounded rectangle (radius 5, 4.5 for the mini size and for the textured
-// square style) with a one point outline of black at 8% (17% along the bottom), filled with a light gradient
-// (white 254 to 246 at 90% opacity) under a white top line. Pressed, the fill is darker (229 to 222) under a 239
-// line. In the on state the bezel is black at 50% to 52% opacity with its outline at 52%, pressed 60% and 62%.
-// Disabled buttons and buttons in a window that is not key keep the bezel. Not documented. Evidence: black-box
-// renders of NSButton, NSSegmentedControl and NSPopUpButton on macOS 10.14.4 at 1x (tier 2), probes
-// mac-probes/aqua-toolbar.m and aqua-toolbar-2.m of the research notes.
-// Test: appkit-toolbar-controls-aqua.m (test_quirk_textured_bezel, test_quirk_textured_segments)
-static NSRect NSAquaTexturedBody(NSRect rect, BOOL square) {
-    if (square)
-        return NSMakeRect(NSMinX(rect) + 1, NSMinY(rect) + 2, NSWidth(rect) - 2, NSHeight(rect) - 3);
-    return NSMakeRect(NSMinX(rect), NSMinY(rect) + 1, NSWidth(rect), NSHeight(rect) - 1);
-}
-
-- (NSRect) texturedBezelInteriorForRect: (NSRect) rect square: (BOOL) square {
-    NSRect body = NSAquaTexturedBody(rect, square);
-
-    return NSInsetRect(body, 0, 1);
-}
-
-static void NSAquaFillGradient(NSBezierPath *path, NSRect rect, const CGFloat *top, const CGFloat *bottom) {
-    CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
-    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    CGFloat components[8] = {top[0], top[0], top[0], top[1], bottom[0], bottom[0], bottom[0], bottom[1]};
-    CGGradientRef gradient = CGGradientCreateWithColorComponents(space, components, NULL, 2);
-
-    CGContextSaveGState(ctx);
-    [path addClip];
-    CGContextDrawLinearGradient(ctx, gradient, CGPointMake(0, NSMaxY(rect)), CGPointMake(0, NSMinY(rect)), 0);
-    CGContextRestoreGState(ctx);
-    CGGradientRelease(gradient);
-    CGColorSpaceRelease(space);
-}
-
-- (void) drawTexturedBezelInRect: (NSRect) rect
-                          square: (BOOL) square
-                         pressed: (BOOL) pressed
-                              on: (BOOL) on
-                     controlSize: (NSControlSize) controlSize
-{
-    NSRect body = NSAquaTexturedBody(rect, square);
-    CGFloat radius = (square || controlSize == NSMiniControlSize) ? 4.5 : 5;
-    radius = MIN(radius, MIN(NSWidth(body), NSHeight(body)) / 2);
-    NSRect inner = NSInsetRect(body, 1, 1);
-    NSBezierPath *outer = [NSBezierPath bezierPathWithRoundedRect: body xRadius: radius yRadius: radius];
-    NSBezierPath *innerPath = [NSBezierPath bezierPathWithRoundedRect: inner
-                                                              xRadius: MAX(radius - 1, 0)
-                                                              yRadius: MAX(radius - 1, 0)];
-    NSBezierPath *ring = [NSBezierPath bezierPath];
-    // fill colours as (white, alpha) at the top and the bottom of the inner area
-    CGFloat normalTop[2] = {254 / 255.0, 0.9}, normalBottom[2] = {246 / 255.0, 0.906};
-    CGFloat pressedTop[2] = {229 / 255.0, 0.91}, pressedBottom[2] = {222 / 255.0, 0.914};
-    CGFloat onTop[2] = {0, 0.5}, onBottom[2] = {0, 0.52};
-    CGFloat onPressedTop[2] = {0, 0.6}, onPressedBottom[2] = {0, 0.61};
-    CGFloat outline = on ? (pressed ? 0.62 : 0.52) : 0.08;
-    BOOL dark = NSAquaDrawsDark();
-
-    if (dark) {
-        // translucent white over the window colour: light grey, lighter while pressed and light in the on state
-        // (the on look is a lighter bezel with dark text, not a darker one)
-        normalTop[0] = normalBottom[0] = pressedTop[0] = pressedBottom[0] = onTop[0] = onBottom[0] = 1;
-        onPressedTop[0] = onPressedBottom[0] = 1;
-        normalTop[1] = normalBottom[1] = 0.25;
-        pressedTop[1] = pressedBottom[1] = 0.356;
-        onTop[1] = onBottom[1] = 0.6;
-        onPressedTop[1] = onPressedBottom[1] = 0.67;
-        outline = 0.08;
-    }
-
-    if (NSWidth(body) < 2 || NSHeight(body) < 2)
-        return;
-
-    [ring appendBezierPath: outer];
-    [ring appendBezierPath: innerPath];
-    [ring setWindingRule: NSEvenOddWindingRule];
-    [[NSColor colorWithCalibratedWhite: 0 alpha: outline] setFill];
-    [ring fill];
-
-    if (on)
-        NSAquaFillGradient(innerPath, inner, pressed ? onPressedTop : onTop, pressed ? onPressedBottom : onBottom);
-    else
-        NSAquaFillGradient(innerPath, inner, pressed ? pressedTop : normalTop, pressed ? pressedBottom : normalBottom);
-
-    [NSGraphicsContext saveGraphicsState];
-    [outer addClip];
-    if (!on) {
-        // the light line along the top of the inner area
-        if (dark)
-            [[NSColor colorWithCalibratedWhite: 1 alpha: pressed ? 0.07 : 0.06] setFill];
-        else
-            [[NSColor colorWithCalibratedWhite: pressed ? 239 / 255.0 : 1 alpha: pressed ? 0.94 : 1] setFill];
-        [[NSBezierPath bezierPathWithRect: NSMakeRect(NSMinX(inner), NSMaxY(inner) - 1, NSWidth(inner), 1)] fill];
-    } else if (dark) {
-        [[NSColor colorWithCalibratedWhite: 1 alpha: 0.04] setFill];
-        [[NSBezierPath bezierPathWithRect: NSMakeRect(NSMinX(inner), NSMaxY(inner) - 1, NSWidth(inner), 1)] fill];
-    }
-    // the bottom outline line is darker
-    [[NSColor colorWithCalibratedWhite: 0 alpha: dark ? 0.18 : 0.1] setFill];
-    [[NSBezierPath bezierPathWithRect: NSMakeRect(NSMinX(body), NSMinY(body), NSWidth(body), 1)] fill];
-    [NSGraphicsContext restoreGraphicsState];
-}
-
-// QUIRK: a textured segmented control draws one textured bezel across its segments; between two segments a one
-// point line of black at 10% runs across the inner area, and a selected segment of a control that selects one
-// segment shows the dark on look with such a line along both of its edges inside it. Evidence and test as for
-// -drawTexturedBezelInRect:square:pressed:on:controlSize:.
-- (void) drawTexturedSegmentSeparatorInRect: (NSRect) rect {
-    [[NSColor colorWithCalibratedWhite: NSAquaDrawsDark() ? 1 : 0 alpha: 0.1] setFill];
-    NSRectFillUsingOperation(rect, NSCompositeSourceOver);
-}
 
 // GUESS: the published pictures of macOS 27 show no textured, recessed or round-rect button. They are drawn from the same
 // inks as a push button: a textured and a round-rect button is a push button of its own height, its on state the selected

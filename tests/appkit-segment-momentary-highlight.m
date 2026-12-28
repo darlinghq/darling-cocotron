@@ -17,7 +17,7 @@
 
 enum { StyleSeparated = 8 }; // NSSegmentStyleSeparated, newer than the SDK header this tree has
 enum { SegmentWidth = 90 };
-enum { SameTolerance = 12, MinDifference = 60 }; // sums of the channel differences
+enum { SameTolerance = 12, MinDifference = 24 }; // macOS 27 selected (50) vs unselected (20) ink diff is 30
 
 @interface NSSegmentedCell (DarlingTracking)
 - (NSInteger) _trackingSegment;

@@ -150,10 +150,10 @@ static double rowMin(NSBitmapImageRep *rep, int y0, int y1, int x0, int x1) {
     return m;
 }
 
-// the x of the first pixel along a row that is lighter than the backdrop by a margin (the left end of the strip)
+// the x of the first pixel along a row that differs from the 50/255 (0.196) backdrop by a margin
 static int firstLit(NSBitmapImageRep *rep, int y, int x0, int x1) {
     for (int x = x0; x < x1; x++)
-        if (luma(rep, x, y) > 0.28)
+        if (luma(rep, x, y) > 0.24)
             return x;
     return x0;
 }
@@ -186,38 +186,39 @@ static NSTabView *tabs(NSInteger selected) {
 }
 
 static void testSegmented(void) {
-    // aqua: white strip; dark: translucent white strip over the backdrop (0.196 + 0.25 * 0.804 = 0.40)
+    // macOS 27 over 50/255 (0.196) backdrop:
+    // aqua: black ink 20/255 -> 0.181; dark: white ink 20/255 -> 0.259, selected 50/255 -> 0.354, divider ~75/255 -> 0.434
     NSBitmapImageRep *a = render(aquaActive, segmented(2)), *d = render(darkActive, segmented(2));
     double aquaStrip = luma(a, 8 + 6, 8 + 13), darkStrip = luma(d, 8 + 6, 8 + 13);
 
-    CHECK(aquaStrip > 0.95, "aqua rounded segmented strip luma %.2f", aquaStrip);
-    CHECK(darkStrip >= 0.33 && darkStrip <= 0.46, "dark rounded segmented strip luma %.2f", darkStrip);
+    CHECK(aquaStrip >= 0.14 && aquaStrip < 50 / 255.0 - 0.005, "aqua rounded segmented strip luma %.3f", aquaStrip);
+    CHECK(darkStrip >= 0.23 && darkStrip <= 0.30, "dark rounded segmented strip luma %.2f", darkStrip);
 
-    // the divider between the first two segments is darker than the strip
+    // the divider between the first two segments is lighter than the dark strip (white ink 60 over 20)
     double divider = luma(d, 8 + 48, 8 + 13);
 
-    CHECK(darkStrip - divider > 0.03, "dark segmented divider (%.2f) is not darker than the strip (%.2f)", divider, darkStrip);
+    CHECK(divider - darkStrip > 0.06, "dark segmented divider (%.2f) is not lighter than the strip (%.2f)", divider, darkStrip);
 
-    // the selected segment of an active window is blue: deeper than the aqua blue
+    // the selected segment is neutral white ink ~50/255 (~0.354), not blue
     double r, b;
+    double darkSel = luma(d, 8 + 96 + 6, 8 + 13);
 
     rgb(d, 8 + 96 + 6, 8 + 13, &r, &b);
-    CHECK(b - r > 0.4, "dark selected segment is not blue (r %.2f b %.2f)", r, b);
-    CHECK(luma(d, 8 + 96 + 6, 8 + 13) < 0.5, "dark selected segment is as light as the aqua one (%.2f)", luma(d, 8 + 96 + 6, 8 + 13));
+    CHECK(fabs(b - r) < 0.05, "dark selected segment should be neutral ink (r %.2f b %.2f)", r, b);
+    CHECK(darkSel >= 0.31 && darkSel <= 0.41 && darkSel - darkStrip > 0.06, "dark selected segment luma %.2f vs strip %.2f", darkSel, darkStrip);
 
-    // the labels are light on the strip
+    // the labels are light on the strip and selected segment
     double text = rowMax(d, 8 + 5, 8 + 21, 8 + 12, 8 + 36);
-
     CHECK(text - darkStrip > 0.3, "dark segment label (%.2f) does not contrast with the strip (%.2f)", text, darkStrip);
 
-    // inactive: the selected segment is a light one with dark text
+    // inactive window keeps the same macOS 27 ink and light labels
     NSBitmapImageRep *i = render(darkInactive, segmented(1));
     double selected = luma(i, 8 + 48 + 5, 8 + 13), other = luma(i, 8 + 6, 8 + 13);
-    double selText = rowMin(i, 8 + 5, 8 + 21, 8 + 48 + 12, 8 + 48 + 36);
+    double selText = rowMax(i, 8 + 5, 8 + 21, 8 + 48 + 12, 8 + 48 + 36);
 
-    CHECK(selected >= 0.5 && selected <= 0.7, "dark inactive selected segment luma %.2f", selected);
-    CHECK(selected - other > 0.12, "dark inactive selected segment (%.2f) is not lighter than the others (%.2f)", selected, other);
-    CHECK(selected - selText > 0.3, "dark inactive selected segment label (%.2f) is not dark on it (%.2f)", selText, selected);
+    CHECK(selected >= 0.31 && selected <= 0.41, "dark inactive selected segment luma %.2f", selected);
+    CHECK(selected - other > 0.06, "dark inactive selected segment (%.2f) is not lighter than the others (%.2f)", selected, other);
+    CHECK(selText - selected > 0.3, "dark inactive selected segment label (%.2f) is not light on it (%.2f)", selText, selected);
 }
 
 static void testTabs(void) {
@@ -225,28 +226,29 @@ static void testTabs(void) {
     double aquaStrip = rowMedian(a, 8 + 9, 8 + 30, 8 + 190), darkStrip = rowMedian(d, 8 + 9, 8 + 30, 8 + 190);
     double darkBox = rowMedian(d, 8 + 70, 8 + 20, 8 + 200);
 
-    CHECK(aquaStrip > 0.95, "aqua tab strip luma %.2f", aquaStrip);
-    CHECK(darkStrip >= 0.33 && darkStrip <= 0.46, "dark tab strip luma %.2f", darkStrip);
-    CHECK(darkBox >= 0.20 && darkBox <= 0.27, "dark tab box luma %.2f (the backdrop is 0.196)", darkBox);
-    CHECK(darkStrip - darkBox > 0.1, "dark tab strip (%.2f) does not stand out from the box (%.2f)", darkStrip, darkBox);
+    CHECK(aquaStrip >= 0.14 && aquaStrip < 50 / 255.0 - 0.005, "aqua tab strip luma %.3f", aquaStrip);
+    CHECK(darkStrip >= 0.23 && darkStrip <= 0.30, "dark tab strip luma %.2f", darkStrip);
+    CHECK(darkBox >= 0.20 && darkBox <= 0.25, "dark tab box luma %.2f (the backdrop is 0.196)", darkBox);
+    CHECK(darkStrip - darkBox > 0.02, "dark tab strip (%.2f) does not stand out from the box (%.2f)", darkStrip, darkBox);
 
     // the unselected labels are light on the strip
     double text = rowMax(d, 8 + 4, 8 + 18, 8 + 100, 8 + 200);
-
     CHECK(text - darkStrip > 0.3, "dark tab label (%.2f) does not contrast with the strip (%.2f)", text, darkStrip);
 
-    // the selected tab of an active window is blue
+    // the selected tab is neutral white ink ~50/255 (~0.354), not blue
     double r, b;
     int left = firstLit(d, 8 + 9, 8, 8 + 100);
+    double selLuma = luma(d, left + 3, 8 + 9);
 
     rgb(d, left + 3, 8 + 9, &r, &b);
-    CHECK(b - r > 0.3, "dark selected tab is not blue (r %.2f b %.2f)", r, b);
+    CHECK(fabs(b - r) < 0.05, "dark selected tab should be neutral ink (r %.2f b %.2f)", r, b);
+    CHECK(selLuma >= 0.31 && selLuma <= 0.41, "dark selected tab luma %.2f", selLuma);
 
-    // inactive window: the selected tab is a light one
+    // inactive window keeps the same macOS 27 ink
     NSBitmapImageRep *i = render(darkInactive, tabs(0));
     double selected = luma(i, firstLit(i, 8 + 9, 8, 8 + 100) + 3, 8 + 9);
 
-    CHECK(selected >= 0.5 && selected <= 0.7 && selected - darkStrip > 0.12, "dark inactive selected tab luma %.2f", selected);
+    CHECK(selected >= 0.31 && selected <= 0.41 && selected - darkStrip > 0.06, "dark inactive selected tab luma %.2f", selected);
 }
 
 int main(void) {

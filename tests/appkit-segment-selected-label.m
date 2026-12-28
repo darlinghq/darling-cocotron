@@ -45,7 +45,8 @@ static int inkPixels(NSBitmapImageRep *rep, NSView *view, NSRect rect) {
         unsigned char *base = row + baseX * spp;
         for (NSInteger x = x0; x < x1; x++) {
             unsigned char *p = row + x * spp;
-            int diff = abs(p[0] - base[0]) + abs(p[1] - base[1]) + abs(p[2] - base[2]);
+            int diff = abs(p[0] - base[0]) + abs(p[1] - base[1]) + abs(p[2] - base[2]) +
+                       (spp >= 4 ? abs(p[3] - base[3]) : 0);
             if (diff > 90)
                 count++;
         }

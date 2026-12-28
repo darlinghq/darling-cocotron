@@ -556,38 +556,31 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
     CGFloat *widths = count <= 32 ? stackWidths : malloc(sizeof(CGFloat) * count);
     CGFloat total = [self _fittedSegmentWidthsForWidth: NSWidth(cellFrame) into: widths];
     NSGraphicsStyle *style = [controlView graphicsStyle];
-    BOOL active = [[controlView window] isKeyWindow] && [self isEnabled];
-    // QUIRK: under DarkAqua the selected segment of a window that is not active is a light one with dark text
-    // (see -[NSGraphicsStyle drawSelectedTabInRect:stripRect:active:]); the other labels are light. Not
-    // documented. Evidence: black-box renders on macOS 10.14.4 (tier 2). Test: appkit-dark-segmented-tabs.m
+    BOOL enabled = [self isEnabled];
     BOOL dark = [[[NSAppearance currentDrawingAppearance]
         bestMatchFromAppearancesWithNames: [NSArray arrayWithObjects: NSAppearanceNameAqua, NSAppearanceNameDarkAqua, nil]]
         isEqualToString: NSAppearanceNameDarkAqua];
 
     NSRect strip = NSMakeRect(NSMinX(cellFrame), floor(NSMidY(cellFrame) - heights[index] / 2), total, heights[index]);
     CGFloat x = NSMinX(strip);
-    NSInteger selected = -1;
 
-    [style drawTabStripInRect: strip];
+    [style drawTabStripInRect: strip enabled: enabled];
     for (i = 0; i < count; i++) {
         NSRect segmentFrame = NSMakeRect(x, NSMinY(strip), widths[i], NSHeight(strip));
 
-        if ([self _drawsSegmentSelected: i]) {
-            selected = i;
-            [style drawSelectedTabInRect: segmentFrame stripRect: strip active: active];
-        }
+        if ([self _drawsSegmentSelected: i])
+            [style drawSelectedTabInRect: segmentFrame enabled: enabled];
         x += NSWidth(segmentFrame);
     }
     x = NSMinX(strip);
     for (i = 0; i < count; i++) {
         NSRect segmentFrame = NSMakeRect(x, NSMinY(strip), widths[i], NSHeight(strip));
 
-        if (i > 0 && i != selected && i - 1 != selected)
-            [style drawTabDividerInRect: NSMakeRect(NSMinX(segmentFrame), NSMinY(segmentFrame) + 1, 1,
-                                                    NSHeight(segmentFrame) - 2)];
+        if (i > 0 && ![self _drawsSegmentSelected: i] && ![self _drawsSegmentSelected: i - 1])
+            [style drawTabDividerInRect: NSMakeRect(NSMinX(segmentFrame), NSMinY(segmentFrame), 1,
+                                                    NSHeight(segmentFrame))];
         NSButtonCell *cell = [self _cellForSegment: i];
-        BOOL white = i == selected && active;
-        BOOL darkText = dark && i == selected && !white;
+        NSColor *labelColor = enabled ? [NSColor controlTextColor] : [NSColor disabledControlTextColor];
         NSString *label = [[_segments objectAtIndex: i] label];
 
         if ([label length] > 0) {
@@ -598,19 +591,13 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
             [paragraph setLineBreakMode: NSLineBreakByTruncatingTail];
             [title addAttribute: NSParagraphStyleAttributeName value: paragraph range: NSMakeRange(0, [label length])];
             [title addAttribute: NSFontAttributeName value: [self _aquaFont] range: NSMakeRange(0, [label length])];
-            [title addAttribute: NSForegroundColorAttributeName
-                          value: white ? [NSColor whiteColor]
-                                       : (darkText ? [NSColor colorWithCalibratedWhite: 0 alpha: [self isEnabled] ? 0.75 : 0.35]
-                                                   : ([self isEnabled] ? [NSColor controlTextColor] : [NSColor disabledControlTextColor]))
-                          range: NSMakeRange(0, [label length])];
+            [title addAttribute: NSForegroundColorAttributeName value: labelColor range: NSMakeRange(0, [label length])];
             [cell setAttributedTitle: title];
         }
-        // a template image is drawn like the label: white on the selected segment, dark on the others
         NSImage *image = [[_segments objectAtIndex: i] image];
         if ([image isTemplate])
-            [cell setImage: [image _imageTintedWithColor: white ? [NSColor whiteColor]
-                                                                : (darkText ? [NSColor colorWithCalibratedWhite: 0.0 alpha: 0.75]
-                                                                            : [NSColor colorWithCalibratedWhite: dark ? 1.0 : 0.0 alpha: dark ? 0.85 : 0.8])]];
+            [cell setImage: [image _imageTintedWithColor: [NSColor colorWithCalibratedWhite: dark ? 1.0 : 0.0
+                                                                                     alpha: enabled ? 0.85 : 0.35]]];
         [cell setHighlighted: NO];
         [cell setBordered: NO];
         [cell setControlView: controlView];
@@ -653,7 +640,6 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
     BOOL enabled = [self isEnabled];
     NSSegmentSwitchTracking tracking = [self trackingMode];
     NSGraphicsStyle *style = [controlView graphicsStyle];
-    CGContextRef context = [[NSGraphicsContext currentContext] graphicsPort];
     int i, count = [self segmentCount];
     if (count == 0)
         return;
@@ -670,56 +656,31 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
         art.size.height = height;
     }
 
-    // the style draws for a view that is not flipped: the bezel is mirrored about the artwork in a flipped view
-    NSRect interior = [style texturedBezelInteriorForRect: art square: square];
+    [style drawTabStripInRect: art enabled: enabled];
     CGFloat x = NSMinX(art);
-    CGContextSaveGState(context);
-    if (flipped) {
-        CGContextTranslateCTM(context, 0, 2 * art.origin.y + art.size.height);
-        CGContextScaleCTM(context, 1, -1);
-    }
     for (i = 0; i < count; i++) {
         CGFloat width = widths[i];
-        BOOL dark = tracking == NSSegmentSwitchTrackingSelectOne && [self isSelectedForSegment: i];
+        NSRect segmentFrame = NSMakeRect(x, NSMinY(art), width, NSHeight(art));
+        BOOL sel = tracking == NSSegmentSwitchTrackingSelectOne && [self isSelectedForSegment: i];
 
-        CGContextSaveGState(context);
-        CGContextClipToRect(context, NSMakeRect(x, NSMinY(art), width, NSHeight(art)));
-        [style drawTexturedBezelInRect: art square: square pressed: NO on: dark controlSize: [self controlSize]];
-        CGContextRestoreGState(context);
-        if (dark) {
-            if (i > 0)
-                [style drawTexturedSegmentSeparatorInRect: NSMakeRect(x, NSMinY(interior), 1, NSHeight(interior))];
-            if (i < count - 1)
-                [style drawTexturedSegmentSeparatorInRect: NSMakeRect(x + width - 1, NSMinY(interior), 1,
-                                                                      NSHeight(interior))];
-        } else if (i > 0 && !(tracking == NSSegmentSwitchTrackingSelectOne && [self isSelectedForSegment: i - 1]))
-            [style drawTexturedSegmentSeparatorInRect: NSMakeRect(x, NSMinY(interior), 1, NSHeight(interior))];
+        if (sel)
+            [style drawSelectedTabInRect: segmentFrame enabled: enabled];
+        else if (i > 0 && !(tracking == NSSegmentSwitchTrackingSelectOne && [self isSelectedForSegment: i - 1]))
+            [style drawTabDividerInRect: NSMakeRect(NSMinX(segmentFrame), NSMinY(segmentFrame), 1, NSHeight(segmentFrame))];
         x += width;
     }
-    CGContextRestoreGState(context);
 
-    // the labels and images, centred on the bezel without the point below it
-    BOOL darkLook = [[[NSAppearance currentDrawingAppearance]
-        bestMatchFromAppearancesWithNames: [NSArray arrayWithObjects: NSAppearanceNameAqua, NSAppearanceNameDarkAqua, nil]]
-        isEqualToString: NSAppearanceNameDarkAqua];
-    NSRect body = art;
-    body.size.height -= 1;
-    if (!flipped)
-        body.origin.y += 1;
     x = NSMinX(art);
     for (i = 0; i < count; i++) {
         NSSegmentItem *segment = [_segments objectAtIndex: i];
-        NSRect segmentFrame = NSMakeRect(x, NSMinY(body), widths[i], NSHeight(body));
+        NSRect segmentFrame = NSMakeRect(x, NSMinY(art), widths[i], NSHeight(art));
         BOOL selected = [self isSelectedForSegment: i];
         NSColor *color;
 
-        if (selected && tracking == NSSegmentSwitchTrackingSelectOne)
-            // the selected segment of the dark look is a light bezel, with dark text
-            color = [NSColor colorWithCalibratedWhite: darkLook ? 0 : 1 alpha: darkLook ? (enabled ? 0.75 : 0.35) : (enabled ? 1 : 0.6)];
-        else if (selected && tracking == NSSegmentSwitchTrackingSelectAny && enabled)
+        if (selected && tracking == NSSegmentSwitchTrackingSelectAny && enabled)
             color = [NSColor controlAccentColor];
         else
-            color = [NSColor colorWithCalibratedWhite: darkLook ? 1 : 0 alpha: enabled ? 0.65 : 0.25];
+            color = enabled ? [NSColor controlTextColor] : [NSColor disabledControlTextColor];
 
         NSButtonCell *cell = [self _cellForSegment: i];
         NSString *label = [segment label];

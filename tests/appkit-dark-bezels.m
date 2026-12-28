@@ -247,17 +247,17 @@ static void testSegments(void) {
     NSBitmapImageRep *d = render(dark, s);
     double unselected = luma(d, 8 + 4, 8 + 13), selected = luma(d, 8 + 48 + 6, 8 + 13);
 
-    CHECK(unselected >= 0.28 && unselected <= 0.58, "textured segment dark bezel luma %.2f", unselected);
-    CHECK(selected > unselected + 0.15, "selected textured segment is not lighter (%.2f vs %.2f)", selected, unselected);
-    // the selected label is dark on the light bezel, the others light on the dark one
-    double minSel = 1, maxOther = 0;
+    CHECK(unselected >= 0.23 && unselected <= 0.30, "textured segment dark bezel luma %.2f", unselected);
+    CHECK(selected >= 0.31 && selected <= 0.41 && selected > unselected + 0.06, "selected textured segment is not lighter (%.2f vs %.2f)", selected, unselected);
+    // both selected and unselected labels stay light on the translucent dark strip
+    double maxSel = 0, maxOther = 0;
     for (int x = 8 + 48 + 14; x < 8 + 48 + 34; x++)
         for (int y = 8 + 6; y < 8 + 20; y++)
-            minSel = MIN(minSel, luma(d, x, y));
+            maxSel = MAX(maxSel, luma(d, x, y));
     for (int x = 8 + 14; x < 8 + 34; x++)
         for (int y = 8 + 6; y < 8 + 20; y++)
             maxOther = MAX(maxOther, luma(d, x, y));
-    CHECK(selected - minSel > 0.25, "selected segment label not dark (%.2f on %.2f)", minSel, selected);
+    CHECK(maxSel - selected > 0.25, "selected segment label not light (%.2f on %.2f)", maxSel, selected);
     CHECK(maxOther - unselected > 0.25, "segment label not light (%.2f on %.2f)", maxOther, unselected);
 }
 

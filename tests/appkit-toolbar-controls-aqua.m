@@ -327,13 +327,13 @@ static NSSegmentedControl *segmented(NSSegmentStyle style, NSControlSize size) {
     return sc;
 }
 
-// the columns of row y that are darker than the bezel's fill but not dark (separator lines)
+// the columns of row y that have divider ink (~75/255) over the strip (20/255)
 static int separators(NSBitmapImageRep *rep, int y, int *first) {
     int n = 0;
     *first = -1;
     for (int x = 3; x < [rep pixelsWide] - 3; x++) {
         Px p = px(rep, x, y);
-        if (p.white < 240 && p.white > 200 && px(rep, x - 1, y).white > 240 && px(rep, x + 1, y).white > 240) {
+        if (p.alpha >= 55 && px(rep, x - 1, y).alpha <= 28 && px(rep, x + 1, y).alpha <= 28) {
             if (*first < 0)
                 *first = x;
             n++;
@@ -353,9 +353,9 @@ static void test_quirk_textured_segments(void) {
     NSSegmentedControl *small = segmented(NSSegmentStyleTexturedRounded, NSControlSizeSmall);
     CHECK(NSHeight([small frame]) == 19 && NSHeight([mini frame]) == 16);
 
-    // no selection: one bezel with two separators
+    // no selection: one macOS 27 ink-20 strip with two inset dividers (row 10 is inside the inset range)
     NSBitmapImageRep *rep = render(sc);
-    int first, n = separators(rep, 4, &first);
+    int first, n = separators(rep, 10, &first);
     dump("segmented none", rep, 10);
     printf("separators %d, first at %d\n", n, first);
     CHECK(n == 2);
@@ -364,33 +364,32 @@ static void test_quirk_textured_segments(void) {
         failures++;
         return;
     }
-    CHECK(NEAR(px(rep, 10, 0).alpha, 20, 9) && NEAR(px(rep, 10, 21).alpha, 44, 12) && px(rep, 10, 22).alpha <= 5);
-    CHECK(NEAR(px(rep, 10, 10).gray, 250, 4) && NEAR(px(rep, 10, 10).alpha, 230, 10));
-    // the separator spans the area between the outline lines
-    CHECK(px(rep, first, 0).alpha < 40 && px(rep, first, 1).white < 245 && px(rep, first, 20).white < 245);
+    CHECK(NEAR(px(rep, 10, 0).alpha, 20, 6) && NEAR(px(rep, 10, 10).alpha, 20, 6) && NEAR(px(rep, 10, 22).alpha, 20, 6));
+    // divider is inset by floor(height / 4) at each end
+    CHECK(px(rep, first, 2).alpha <= 26 && px(rep, first, 10).alpha >= 55 && px(rep, first, 20).alpha <= 26);
 
-    // select one: the selected segment is dark with a white label, the separator next to it is gone
+    // select one: selected segment is ink ~50 with dark controlTextColor label; dividers next to it are gone
     [sc setSelectedSegment: 1];
     rep = render(sc);
     int mid = first + 10;
     dump("segmented selected", rep, mid);
-    CHECK(px(rep, mid, 3).gray <= 10 && NEAR(px(rep, mid, 3).alpha, 128, 12));
-    CHECK(NEAR(px(rep, first - 3, 3).alpha, 230, 10)); // the first segment stays light
+    CHECK(px(rep, mid, 3).gray <= 5 && NEAR(px(rep, mid, 3).alpha, 50, 8));
+    CHECK(NEAR(px(rep, first - 3, 3).alpha, 20, 6)); // first segment stays at strip ink 20
     int dark, bright;
     extremes(rep, first + 2, 3, first + 30, 19, &dark, &bright);
-    CHECK(bright >= 235);
-    CHECK(separators(rep, 4, &n) == 0);
+    CHECK(dark <= 60);
+    CHECK(separators(rep, 10, &n) == 0);
     [sc setEnabled: NO];
     rep = render(sc);
-    CHECK(NEAR(px(rep, mid, 3).alpha, 128, 12)); // still dark when disabled
+    CHECK(NEAR(px(rep, mid, 3).alpha, 25, 8)); // disabled selected segment is ~25/255
     [sc setEnabled: YES];
 
-    // select any: a selected segment keeps the light bezel and shows its label in the accent colour
+    // select any: a selected segment keeps the strip ink and shows its label in the accent colour
     [[sc cell] setTrackingMode: NSSegmentSwitchTrackingSelectAny];
     [sc setSelected: NO forSegment: 1];
     [sc setSelected: YES forSegment: 0];
     rep = render(sc);
-    CHECK(NEAR(px(rep, 3, 3).alpha, 230, 10));
+    CHECK(NEAR(px(rep, 3, 3).alpha, 20, 6));
     int blue = 0;
     for (int y = 3; y < 19; y++)
         for (int x = 3; x < first; x++) {
@@ -404,16 +403,16 @@ static void test_quirk_textured_segments(void) {
     [[sc cell] setTrackingMode: NSSegmentSwitchTrackingMomentary];
     [sc setSelected: YES forSegment: 1];
     rep = render(sc);
-    CHECK(NEAR(px(rep, mid, 3).alpha, 230, 10));
+    CHECK(NEAR(px(rep, mid, 3).alpha, 20, 6));
 
-    // in a taller frame the bezel is centred, the odd point going above
+    // in a taller frame the strip is centred, the odd point going below
     [[sc cell] setTrackingMode: NSSegmentSwitchTrackingSelectOne];
     [sc setSelectedSegment: -1];
     [sc setFrameSize: NSMakeSize(NSWidth([sc frame]), 32)];
     rep = render(sc);
     dump("segmented in 32", rep, 10);
-    CHECK(px(rep, 10, 3).alpha <= 5 && NEAR(px(rep, 10, 4).alpha, 20, 9) && NEAR(px(rep, 10, 25).alpha, 44, 12) &&
-          px(rep, 10, 26).alpha <= 5);
+    CHECK(px(rep, 10, 3).alpha <= 5 && NEAR(px(rep, 10, 4).alpha, 20, 6) && NEAR(px(rep, 10, 26).alpha, 20, 6) &&
+          px(rep, 10, 27).alpha <= 5);
 }
 
 static void test_quirk_textured_popup(void) {
