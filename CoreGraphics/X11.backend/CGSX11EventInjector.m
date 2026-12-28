@@ -533,6 +533,7 @@ static KeySym symbolOfCharacter(uint32_t character) {
 	XFlush(display);
 	XUnlockDisplay(display);
 	pthread_mutex_unlock(&g_mutex);
+	[_connection _forgetInputState];
 	return taken;
 }
 
