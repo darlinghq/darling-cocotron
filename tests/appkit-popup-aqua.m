@@ -83,6 +83,47 @@ static void bezelExtent(NSBitmapImageRep *rep, int *right, int *midRow) {
     }
 }
 
+static NSBitmapImageRep *renderBorderless(BOOL pullsDown, NSControlSize size, BOOL enabled) {
+    NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame: NSMakeRect(0, 0, 120, 26) pullsDown: pullsDown];
+    [[window contentView] addSubview: popup];
+    [popup setBordered: NO];
+    if (pullsDown)
+        [popup addItemWithTitle: @"Action"];
+    [popup addItemsWithTitles: @[ @"First", @"Second" ]];
+    [[popup cell] setControlSize: size];
+    [popup setFont: [NSFont systemFontOfSize: [NSFont systemFontSizeForControlSize: size]]];
+    [popup sizeToFit];
+    [popup setFrameSize: NSMakeSize(120, [popup frame].size.height)];
+    [popup setEnabled: enabled];
+    NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes: NULL
+                                                                     pixelsWide: (NSInteger) ceil(NSWidth([popup bounds]))
+                                                                     pixelsHigh: (NSInteger) ceil(NSHeight([popup bounds]))
+                                                                  bitsPerSample: 8
+                                                                samplesPerPixel: 4
+                                                                       hasAlpha: YES
+                                                                       isPlanar: NO
+                                                                 colorSpaceName: NSDeviceRGBColorSpace
+                                                                    bytesPerRow: 0
+                                                                   bitsPerPixel: 0] autorelease];
+    [popup cacheDisplayInRect: [popup bounds] toBitmapImageRep: rep];
+    [popup removeFromSuperview];
+    return rep;
+}
+
+static BOOL chevronInkMatches(NSBitmapImageRep *rep, int x0, int y0, int x1, int y1, int ink) {
+    int c[4], seen = 0;
+    for (int y = y0; y <= y1; y++)
+        for (int x = x0; x <= x1; x++) {
+            rgba(rep, x, y, c);
+            if (c[3] >= 35) {
+                seen++;
+                if (abs(c[0] - ink) > 10 || abs(c[1] - ink) > 10 || abs(c[2] - ink) > 10)
+                    return NO;
+            }
+        }
+    return seen > 0;
+}
+
 static int maxAlpha(NSBitmapImageRep *rep, int x0, int y0, int x1, int y1) {
     int best = 0, c[4];
     for (int y = y0; y <= y1; y++)
@@ -176,6 +217,31 @@ int main(void)
                 rgba(rep, right - 3, mid, c);
                 CHECK(abs(c[0] - ink) <= 5 && c[3] >= 14 && c[3] <= 26);
                 CHECK(maxAlpha(rep, right - 18, mid - 6, right - 6, mid + 6) > 120);
+            }
+
+            // Borderless pop-up and pull-down draw dynamic chevrons without a bezel
+            for (int pullsDown = 0; pullsDown < 2; pullsDown++) {
+                NSBitmapImageRep *rep = renderBorderless(pullsDown, NSControlSizeRegular, YES);
+                int bmid = (int) [rep pixelsHigh] / 2;
+                rgba(rep, 60, bmid, c);
+                CHECK(c[3] == 0);
+                int upper = maxAlpha(rep, 96, bmid - 7, 118, bmid - 2);
+                int middle = maxAlpha(rep, 96, bmid - 1, 118, bmid);
+                int lower = maxAlpha(rep, 96, bmid + 1, 118, bmid + 6);
+                if (pullsDown) {
+                    int above = maxAlpha(rep, 96, bmid - 7, 118, bmid - 5);
+                    int below = maxAlpha(rep, 96, bmid + 4, 118, bmid + 6);
+                    CHECK(middle > 120 && above < 60 && below < 60);
+                } else {
+                    CHECK(upper > 120 && lower > 120 && middle < 60);
+                }
+                CHECK(chevronInkMatches(rep, 96, 0, 118, (int) [rep pixelsHigh] - 1, ink));
+
+                rep = renderBorderless(pullsDown, NSControlSizeRegular, NO);
+                bmid = (int) [rep pixelsHigh] / 2;
+                int disChevron = maxAlpha(rep, 96, bmid - 7, 118, bmid + 6);
+                CHECK(disChevron >= 35 && disChevron <= 100);
+                CHECK(chevronInkMatches(rep, 96, 0, 118, (int) [rep pixelsHigh] - 1, ink));
             }
         }
     }

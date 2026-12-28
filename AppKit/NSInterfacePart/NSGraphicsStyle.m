@@ -1700,6 +1700,17 @@ static void NSAquaDrawPopUpChevrons(NSRect body, BOOL pullsDown, BOOL enabled, N
     NSAquaDrawPopUpChevrons(rect, pullsDown, enabled, controlSize);
 }
 
+- (void) drawPopUpArrowsInRect: (NSRect) rect
+                     pullsDown: (BOOL) pullsDown
+                       enabled: (BOOL) enabled
+                   controlSize: (NSControlSize) controlSize
+{
+    NSRect body = rect;
+
+    body.size.width += controlSize == NSMiniControlSize ? 3 : 4;
+    NSAquaDrawPopUpChevrons(body, pullsDown, enabled, controlSize);
+}
+
 @end
 
 @implementation NSGraphicsStyle (NSBoxAqua)

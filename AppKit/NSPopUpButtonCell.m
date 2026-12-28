@@ -849,17 +849,18 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
         return;
     }
     if (NS_EXTRA(NSPopUpButtonCell, self)->_arrowPosition != NSPopUpNoArrow) {
-        NSImage *arrowImage =
-                (NS_EXTRA(NSPopUpButtonCell, self)->_arrowPosition != NSPopUpNoArrow) ? [self arrowImage] : NULL;
+        CGContextRef context = [[NSGraphicsContext currentContext] graphicsPort];
 
-        if (arrowImage == NULL)
-            return;
-
-        NSRect arrowFrame = [self _arrowRectForRect: frame];
-        [[controlView graphicsStyle] drawButtonImage: arrowImage
-                                              inRect: arrowFrame
-                                             enabled: YES
-                                               mixed: YES];
+        CGContextSaveGState(context);
+        if ([controlView isFlipped]) {
+            CGContextTranslateCTM(context, 0, 2 * frame.origin.y + frame.size.height);
+            CGContextScaleCTM(context, 1, -1);
+        }
+        [[controlView graphicsStyle] drawPopUpArrowsInRect: frame
+                                                 pullsDown: NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown
+                                                   enabled: [self isEnabled]
+                                               controlSize: [self controlSize]];
+        CGContextRestoreGState(context);
     }
 }
 

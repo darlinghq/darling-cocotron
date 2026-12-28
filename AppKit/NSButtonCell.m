@@ -1341,129 +1341,6 @@ static int buttonAttributeMask(NSCellAttribute attribute, BOOL *highlight) {
     return frame;
 }
 
-- (void) _drawTexturedBezelWithFrame: (NSRect) frame {
-    BOOL highlighted = [self isHighlighted];
-    BOOL pressed =
-            [self state] && ([self showsStateBy] & NSChangeBackgroundCellMask);
-
-    BOOL renderDarkenBg = NO, renderOutlineShadow = NO;
-    // CGFloat topGray=0.76, bottomGray=0.98, strokeGray=0.4;
-    CGFloat topGray = 0.98, bottomGray = 0.76, strokeGray = 0.4;
-    if (pressed) {
-        topGray = 0.4;
-        bottomGray = 0.30;
-    }
-    renderDarkenBg = highlighted;
-    renderOutlineShadow = highlighted || pressed;
-    // the dark look: translucent white over the window colour (lighter while highlighted or on) instead of the grays
-    BOOL dark = _isDarkDrawingAppearance();
-    CGFloat darkTopAlpha = 0.10, darkBottomAlpha = 0.14, darkStrokeAlpha = 0.25;
-    if (dark) {
-        if (pressed) {
-            darkTopAlpha = 0.4;
-            darkBottomAlpha = 0.3;
-        } else if (highlighted) {
-            darkTopAlpha = 0.18;
-            darkBottomAlpha = 0.24;
-        }
-        renderDarkenBg = NO;
-        renderOutlineShadow = NO;
-    }
-
-    CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
-    CGContextSaveGState(ctx);
-
-    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
-    CGContextSetFillColorSpace(ctx, colorSpace);
-    CGContextSetStrokeColorSpace(ctx, colorSpace);
-    CGColorSpaceRelease(colorSpace);
-
-    frame = NSInsetRect(frame, 1.5, 1.5);
-    const CGFloat rounding = 1.5;
-
-    const CGFloat baseY = floor(frame.origin.y);
-    const CGFloat maxY = baseY + frame.size.height - 1.0;
-    CGRect r = CGRectMake(floor(frame.origin.x), baseY, ceil(frame.size.width),
-                          1.0);
-    while (r.origin.y <= maxY) {
-        CGFloat g =
-                bottomGray + (topGray - bottomGray) *
-                                     ((r.origin.y - baseY) / (maxY - baseY));
-        CGFloat components[4] = {g, g, g, 1.0};
-        if (dark) {
-            CGFloat t = (r.origin.y - baseY) / (maxY - baseY);
-
-            components[0] = components[1] = components[2] = 1.0;
-            components[3] = darkBottomAlpha + (darkTopAlpha - darkBottomAlpha) * t;
-        }
-        CGContextSetFillColor(ctx, components);
-
-        if (r.origin.y < baseY + 1.0f || r.origin.y > maxY - 1.0f) {
-            CGContextFillRect(ctx,
-                              CGRectMake(r.origin.x + 1.0f, r.origin.y,
-                                         r.size.width - 2.0f, r.size.height));
-        } else {
-            CGContextFillRect(ctx, r);
-        }
-        r.origin.y += 1.0f;
-    }
-
-    const CGFloat lx = floor(frame.origin.x) + 0.5f;
-    const CGFloat rx = floor(frame.origin.x + frame.size.width) + 0.5f;
-    const CGFloat ty = floor(frame.origin.y) + 0.5f;
-    const CGFloat by = floor(frame.origin.y + frame.size.height) + 0.5f;
-    const CGFloat rlx = lx + rounding;
-    const CGFloat rrx = rx - rounding;
-    const CGFloat rty = ty + rounding;
-    const CGFloat rby = by - rounding;
-    CGContextBeginPath(ctx);
-    CGContextMoveToPoint(ctx, rlx, ty);
-    CGContextAddLineToPoint(ctx, rrx, ty);
-    CGContextAddLineToPoint(ctx, rx, rty);
-    CGContextAddLineToPoint(ctx, rx, rby);
-    CGContextAddLineToPoint(ctx, rrx, by);
-    CGContextAddLineToPoint(ctx, rlx, by);
-    CGContextAddLineToPoint(ctx, lx, rby);
-    CGContextAddLineToPoint(ctx, lx, rty);
-    CGContextClosePath(ctx);
-
-    CGFloat components[4] = {strokeGray, strokeGray, strokeGray, 1.0};
-    if (dark) {
-        components[0] = components[1] = components[2] = 1.0;
-        components[3] = darkStrokeAlpha;
-    }
-    CGContextSetStrokeColor(ctx, components);
-    CGContextSetLineWidth(ctx, 1.0);
-
-    if (renderDarkenBg) {
-        components[0] = components[1] = components[2] = 0.0;
-        components[3] = 0.15;
-        CGContextSetFillColor(ctx, components);
-        CGContextDrawPath(ctx, kCGPathFillStroke);
-    } else {
-        CGContextStrokePath(ctx);
-    }
-
-    if (renderOutlineShadow) { // a small interior shadow within the button's
-                               // outline
-        const CGFloat ins = 0.4f;
-        CGContextBeginPath(ctx);
-        CGContextMoveToPoint(ctx, lx + ins, ty + ins);
-        CGContextAddLineToPoint(ctx, rx - ins, ty + ins);
-        CGContextAddLineToPoint(ctx, rx - ins, by - ins);
-        CGContextAddLineToPoint(ctx, lx + ins, by - ins);
-        CGContextClosePath(ctx);
-
-        components[0] = components[1] = components[2] = 0.0;
-        components[3] = 0.3;
-        CGContextSetStrokeColor(ctx, components);
-        CGContextSetLineWidth(ctx, 0.9);
-        CGContextStrokePath(ctx);
-    }
-
-    CGContextRestoreGState(ctx);
-}
-
 /* Pop-up and pull-down buttons with a rounded bezel and an arrow are drawn whole by the graphics style (the
    arrows are part of the end cap). Answers NO for every other button. */
 - (BOOL) _drawsPopUpBezelInRect: (NSRect) frame {
@@ -1777,44 +1654,12 @@ static NSColor *buttonInkForTint(NSColor *tint) {
         break;
 
     case NSRegularSquareBezelStyle:
-        if ([self isBordered]) {
-            BOOL highlighted = (([self highlightsBy] & NSPushInCellMask) &&
-                                [self isHighlighted]);
-            CGFloat topGray = highlighted ? 0.8 : 0.9;
-            CGFloat bottomGray = highlighted ? 0.7 : 0.8;
-
-            NSRect top = frame, bottom = frame;
-            top.size.height = floor(frame.size.height / 2);
-            bottom.size.height = ceil(frame.size.height / 2);
-            if ([controlView isFlipped])
-                bottom.origin.y += top.size.height;
-            else
-                top.origin.y += bottom.size.height;
-
-            if (_isDarkDrawingAppearance()) {
-                // translucent white over the window colour, lighter while pressed, with a dark frame
-                [[NSColor colorWithCalibratedWhite: 1 alpha: highlighted ? 0.36 : 0.25] set];
-                NSRectFillUsingOperation(top, NSCompositeSourceOver);
-                NSRectFillUsingOperation(bottom, NSCompositeSourceOver);
-                [[NSColor colorWithCalibratedWhite: 0 alpha: 0.2] set];
-                NSFrameRectWithWidthUsingOperation(frame, 1, NSCompositeSourceOver);
-            } else {
-                [[NSColor colorWithCalibratedWhite: topGray alpha: 1] set];
-                NSRectFill(top);
-                [[NSColor colorWithCalibratedWhite: bottomGray alpha: 1] set];
-                NSRectFill(bottom);
-                [[NSColor lightGrayColor] set];
-                NSFrameRectWithWidth(frame, 1);
-            }
-        }
-        break;
-
-    case NSTexturedSquareBezelStyle:
-    case NSTexturedRoundedBezelStyle:
     case NSShadowlessSquareBezelStyle:
-
         if ([self isBordered]) {
-            [self _drawTexturedBezelWithFrame: frame];
+            [[controlView graphicsStyle] drawTexturedBezelInRect: frame
+                                                         pressed: [self _aquaBezelPressed]
+                                                              on: [self _aquaBezelOn]
+                                                         enabled: [self isEnabled]];
         }
         break;
 

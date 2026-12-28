@@ -281,6 +281,12 @@ typedef struct _Margins {
                        pressed: (BOOL) pressed
                        enabled: (BOOL) enabled
                    controlSize: (NSControlSize) controlSize;
+/* The up and down chevrons of a pop-up button (one down chevron for a pull-down) without drawing a bezel,
+   near the right edge of rect, in an unflipped coordinate system. */
+- (void) drawPopUpArrowsInRect: (NSRect) rect
+                     pullsDown: (BOOL) pullsDown
+                       enabled: (BOOL) enabled
+                   controlSize: (NSControlSize) controlSize;
 @end
 
 @interface NSGraphicsStyle (NSBoxAqua)

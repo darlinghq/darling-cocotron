@@ -147,10 +147,24 @@ static void testButtons(void) {
         CHECK(fabs([c blueComponent] - [c redComponent]) < 0.05, "rounded pressed dark should be neutral ink, not blue");
         CHECK(s.maxLuma - s.bezel >= 0.25, "rounded pressed dark title not light (%.2f on %.2f)", s.maxLuma, s.bezel);
     }
-    checkButton("regularsquare", NSRegularSquareBezelStyle, NSMomentaryPushInButton, Normal, 0.25, 0.50, 0.75, 1);
-    checkButton("regularsquare", NSRegularSquareBezelStyle, NSMomentaryPushInButton, Pressed, 0.30, 0.60, 0.65, 1);
-    checkButton("shadowless", NSShadowlessSquareBezelStyle, NSMomentaryPushInButton, Normal, 0.20, 0.50, 0.70, 1);
-    checkButton("shadowless", NSShadowlessSquareBezelStyle, NSMomentaryPushInButton, Pressed, 0.25, 0.60, 0.45, 1);
+    checkButton("regularsquare", NSRegularSquareBezelStyle, NSMomentaryPushInButton, Normal, 0.23, 0.30, -1, 1);
+    checkButton("regularsquare", NSRegularSquareBezelStyle, NSMomentaryPushInButton, Pressed, 0.31, 0.41, -1, 1);
+    checkButton("regularsquare", NSRegularSquareBezelStyle, NSMomentaryPushInButton, Disabled, 0.21, 0.26, -1, 0);
+    {
+        NSBitmapImageRep *a = render(aqua, makeButton(NSRegularSquareBezelStyle, NSMomentaryPushInButton, Normal, @"Push"));
+        Sample sa = measure(a, 96, 32);
+
+        CHECK(sa.bezel >= 0.14 && sa.bezel < 50 / 255.0 - 0.005, "regularsquare normal Aqua bezel luma %.3f (expected translucent black ink)", sa.bezel);
+    }
+    checkButton("shadowless", NSShadowlessSquareBezelStyle, NSMomentaryPushInButton, Normal, 0.23, 0.30, -1, 1);
+    checkButton("shadowless", NSShadowlessSquareBezelStyle, NSMomentaryPushInButton, Pressed, 0.31, 0.41, -1, 1);
+    checkButton("shadowless", NSShadowlessSquareBezelStyle, NSMomentaryPushInButton, Disabled, 0.21, 0.26, -1, 0);
+    {
+        NSBitmapImageRep *a = render(aqua, makeButton(NSShadowlessSquareBezelStyle, NSMomentaryPushInButton, Normal, @"Push"));
+        Sample sa = measure(a, 96, 32);
+
+        CHECK(sa.bezel >= 0.14 && sa.bezel < 50 / 255.0 - 0.005, "shadowless normal Aqua bezel luma %.3f (expected translucent black ink)", sa.bezel);
+    }
     if (dyld_get_program_sdk_version() >= 0x001a0000) {
         // SDK 26+ textured rounded buttons keep the measured macOS 26.1 flat 5% outline/fill look.
         checkButton("textured", NSTexturedRoundedBezelStyle, NSPushOnPushOffButton, Normal, 0.18, 0.22, -1, 1);
@@ -232,6 +246,16 @@ static void testPopUp(void) {
         for (int y = 8 + 4; y < 8 + 22; y++)
             brightest = MAX(brightest, luma(d, x, y));
     CHECK(brightest - l > 0.3, "textured popup dark chevrons are not light on the bezel (%.2f on %.2f)", brightest, l);
+
+    NSPopUpButton *b = [[NSPopUpButton alloc] initWithFrame: NSMakeRect(0, 0, 96, 26) pullsDown: NO];
+    [b setBordered: NO];
+    [b addItemsWithTitles: @[@"Pop", @"Two"]];
+    d = render(dark, b);
+    brightest = 0;
+    for (int x = 8 + 96 - 20; x < 8 + 96 - 2; x++)
+        for (int y = 8 + 4; y < 8 + 22; y++)
+            brightest = MAX(brightest, luma(d, x, y));
+    CHECK(brightest > 0.65, "borderless popup dark chevrons luma %.2f", brightest);
 }
 
 static void testSegments(void) {
