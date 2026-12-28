@@ -183,9 +183,11 @@ CGError CGSPackagesEnableConnectionWindowModificationNotifications(CGSConnection
 // never seen. NULL crashed there. Stub: an application that hangs is not noticed.
 bool CGSEventIsAppUnresponsive(CGSConnectionID cid, const void *processSerialNumber)
 {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
+    // No block here: the compiler of the ppc slice has none. A race only logs twice.
+    static bool logged;
+    if (!logged) {
+        logged = true;
         NSLog(@"STUB: CGSEventIsAppUnresponsive always answers no");
-    });
+    }
     return false;
 }
