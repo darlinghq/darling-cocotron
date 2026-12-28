@@ -470,6 +470,8 @@ FcPattern *O2FontMatchFont(FcPattern *pattern, FcResult *result) {
     }
 }
 
+static NSDictionary *systemFaceForOwnName(NSString *name);
+
 // Answers of O2FontCopyInstalledFamilyForStandardFamily, dropped when the registered fonts change.
 static NSMutableDictionary *standardFamilyCache = nil;
 // The font file and face index each name passed to -initWithFontName: resolved to, as an array of
@@ -863,6 +865,19 @@ static NSArray *systemFaces(void) {
                 continue;
             NSString *path = [NSString stringWithUTF8String: files[f]];
             const char *hostPath = [hostPathFromGuestPath(path) fileSystemRepresentation];
+            // The name the file gives itself names its default face.
+            NSString *fileName = nil;
+            long defaultWeight = 0;
+            FT_Face whole;
+            if (newFace(hostPath, 0, &whole) == 0) {
+                const char *own = FT_Get_Postscript_Name(whole);
+                if (own != NULL)
+                    fileName = [NSString stringWithUTF8String: own];
+                TT_OS2 *os2 = FT_Get_Sfnt_Table(whole, FT_SFNT_OS2);
+                if (os2 != NULL)
+                    defaultWeight = os2->usWeightClass;
+                doneFace(whole);
+            }
             for (int i = 0; i < (int) (sizeof(weights) / sizeof(weights[0])); i++) {
                 FT_Long index = (FT_Long) (i + 1) << 16;
                 FT_Face face;
@@ -888,6 +903,8 @@ static NSArray *systemFaces(void) {
                             [NSNumber numberWithDouble: normalizedWidthOfFace(FC_WIDTH_NORMAL)], @"width",
                             [NSNumber numberWithDouble: slant], @"slant",
                             [NSNumber numberWithLong: index], @"faceIndex",
+                            // only the instance of the default weight has the file's own name
+                            FcWeightFromOpenType(defaultWeight) == weights[i] ? fileName : nil, @"filePostScriptName",
                             nil]];
                 }
                 doneFace(face);
@@ -1197,7 +1214,8 @@ BOOL O2FontHasFaceForName(NSString *name) {
     }
     int faceIndex;
     return [O2Font_freetype filenameForPostScriptName: name faceIndex: &faceIndex] != nil ||
-           [O2Font_freetype filenameForFullName: name faceIndex: &faceIndex] != nil;
+           [O2Font_freetype filenameForFullName: name faceIndex: &faceIndex] != nil ||
+           systemFaceForOwnName(name) != nil;
 }
 
 // The names of the families macOS ships (Times, Helvetica, ...) that have no installed family of that
@@ -1693,6 +1711,20 @@ static NSDictionary *systemFaceForSystemName(NSString *name) {
     return systemFaceOfStyle(style);
 }
 
+// The face of the bundled system font for a name that no installed font claims: the full name it is listed with
+// ("System Font Bold"), or the PostScript name that its file gives itself. A program that read such a name from a font
+// descriptor or from the file gets the same file back, whose glyph numbers it may already hold.
+static NSDictionary *systemFaceForOwnName(NSString *name) {
+    NSArray *faces = systemFaces();
+    for (NSUInteger i = 0; i < [faces count]; i++) {
+        NSDictionary *face = [faces objectAtIndex: i];
+        if ([[face objectForKey: @"fullName"] isEqualToString: name] ||
+            [[face objectForKey: @"filePostScriptName"] isEqualToString: name])
+            return face;
+    }
+    return nil;
+}
+
 static NSString *fileOfSystemFace(NSDictionary *face, int *faceIndex) {
     *faceIndex = [[face objectForKey: @"faceIndex"] intValue];
     return hostPathFromGuestPath([face objectForKey: @"path"]);
@@ -1713,6 +1745,11 @@ static NSString *resolveFontFile(Class cls, NSString *name, int *faceIndex) {
     NSString *filename = [cls filenameForPostScriptName: name faceIndex: faceIndex];
     if (filename == nil)
         filename = [cls filenameForFullName: name faceIndex: faceIndex];
+    if (filename == nil) {
+        NSDictionary *face = systemFaceForOwnName(name);
+        if (face != nil)
+            return fileOfSystemFace(face, faceIndex);
+    }
     if (filename == nil) {
         // The families macOS ships resolve as O2FontCopyInstalledFamilyForStandardFamily does,
         // keeping any fontconfig property suffix (such as ":bold").
