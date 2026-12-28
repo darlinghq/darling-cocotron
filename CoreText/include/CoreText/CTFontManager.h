@@ -13,6 +13,8 @@ typedef CF_ENUM(uint32_t, CTFontManagerScope)
     kCTFontManagerScopeUser = 2,
 };
 
+// The bundle identifier of CoreText, whose font manager posts the notification below.
+CORETEXT_EXPORT const CFStringRef kCTFontManagerBundleIdentifier;
 CORETEXT_EXPORT const CFStringRef kCTFontManagerRegisteredFontsChangedNotification;
 
 CORETEXT_EXPORT bool CTFontManagerRegisterGraphicsFont(CGFontRef font, CFErrorRef* error);
