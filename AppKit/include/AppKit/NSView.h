@@ -189,6 +189,9 @@ APPKIT_EXPORT NSDefinitionPresentationType const NSDefinitionPresentationTypeDic
         BOOL _hasDescendantNeedsLayout;
         BOOL _needsUpdateConstraints;
         BOOL _clipsToBounds;
+        // Where the superview draws text of the view that reaches past its bounds, in the superview's coordinates.
+        NSRect _textOverhang;
+        BOOL _textOverhangKnown;
         BOOL _hasPreparedContentRect;
         NSRect _preparedContentRect;
         BOOL _acceptsTouchEvents;

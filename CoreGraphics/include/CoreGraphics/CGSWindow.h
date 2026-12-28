@@ -408,7 +408,10 @@ typedef struct {
 // Whether the window is the window of a menu that is being tracked while it is shown: the window system's pointer and
 // keyboard are held for the newest such window, so that a click elsewhere or a key reaches the menu whichever window has the
 // focus (X11; a window system with its own popup grab, Wayland, keeps it). The observer is told when the pointer is held or
-// let go (-nativeConnectionMenuGrabChanged:). Does nothing in a relative mouse mode, which holds the pointer itself.
+// let go (-nativeConnectionMenuGrabChanged:). Does nothing in a relative mouse mode, which holds the pointer itself. For
+// toplevel windows and display overlay windows (_CGSCreateDisplayOverlayWindow()). Ask before the window is shown.
+// On Wayland a window of the Window Manager that is shown as a pop-up takes an xdg_popup grab, with the serial of the
+// last press; kCGSToplevelEventDismissed tells when the compositor dismisses it.
 -(CGError) setToplevelHoldsInputForMenu:(BOOL) holds;
 
 // refuses (the queries answer for a window that is not so: not miniaturized, not fullscreen, not covered, not
@@ -596,5 +599,15 @@ COREGRAPHICS_EXPORT BOOL _CGSToplevelWindowsSupportTranslucency(void);
 // The toplevel windows of the process' connection that are shown, front to back, as the numbers the UI layer
 // gave them (the order CGWindowListCopyWindowInfo() lists them in).
 COREGRAPHICS_EXPORT NSArray<NSNumber*>* _CGSOrderedToplevelWindowIDs(void);
+
+// Properties of a display stream that choose the windows in its frames, for ScreenCaptureKit. A stream does not start where
+// the window system cannot do it: its frames never show a window that was to be left out.
+// The number of a window: the frames show it alone, wherever it is and whatever covers it. The source rectangle is then one
+// of the window's own, from its top left corner, and the whole window without one.
+COREGRAPHICS_EXPORT const CFStringRef _kCGSDisplayStreamWindow;
+// An array of process ids: their windows are left out.
+COREGRAPHICS_EXPORT const CFStringRef _kCGSDisplayStreamExcludedProcesses;
+// An array of window numbers that are exceptions: the window of a process above is shown, any other one is left out.
+COREGRAPHICS_EXPORT const CFStringRef _kCGSDisplayStreamExceptedWindows;
 
 #endif

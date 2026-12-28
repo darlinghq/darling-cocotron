@@ -459,6 +459,8 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         NSSize _contentAspectRatio;
         // The window is made with -initWithContentRect:styleMask:backing:defer:screen: and a screen.
         BOOL _isPlacedOnGivenScreen;
+        // Set by the private -setInspectorBar:; nil by default.
+        id _inspectorBar;
     NS_EXTRA_IVARS_END(NSWindow)
 }
 

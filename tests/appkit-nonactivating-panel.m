@@ -126,8 +126,7 @@ static void type(CGKeyCode key) {
 }
 @end
 
-static void click(NSView *view) {
-    NSRect rect = [[view window] convertRectToScreen: [view convertRect: [view bounds] toView: nil]];
+static void clickAt(NSRect rect) {
     CGPoint point = {NSMidX(rect), NSMaxY([[[NSScreen screens] objectAtIndex: 0] frame]) - NSMidY(rect)};
     CGEventType types[] = {kCGEventMouseMoved, kCGEventLeftMouseDown, kCGEventLeftMouseUp};
     for (int i = 0; i < 3; i++) {
@@ -138,6 +137,10 @@ static void click(NSView *view) {
             spin(0.3);
     }
     spin(1);
+}
+
+static void click(NSView *view) {
+    clickAt([[view window] convertRectToScreen: [view convertRect: [view bounds] toView: nil]]);
 }
 
 // Types "hgfehgfe" into a panel that grows with the text.
@@ -252,6 +255,24 @@ int main(int argc, char **argv) {
     click(field);
     expect([utility isKeyWindow] && frontActive && ![NSApp isActive], "a click into its text field makes it key");
     typeWhileGrowing(utility, field, "that panel keeps the keyboard while it grows");
+
+    if (managed) {
+        // The panel is key in the active application, and the user clicks the window of the other one (see front()).
+        [utility orderOut: nil];
+        [NSApp activateIgnoringOtherApps: YES];
+        [window makeKeyAndOrderFront: nil];
+        spin(1);
+        panel->can = YES;
+        [panel makeKeyAndOrderFront: nil];
+        spin(1);
+        expect([NSApp isActive] && [panel isKeyWindow], "a panel is the key window of the active application");
+        clickAt(NSMakeRect(120, 500, 200, 24));
+        readFront();
+        expect(frontActive && ![NSApp isActive], "a click in the other application activates that one");
+        expect(![panel isKeyWindow] && [NSApp keyWindow] == nil, "the panel is not key any more");
+    } else {
+        printf("SKIP a click activates the other application (needs a window manager)\n");
+    }
 
     kill(child, SIGKILL);
     printf("%d failed\n", failures);

@@ -869,6 +869,20 @@ static SEL modernActionSelectorForName(NSAccessibilityActionName action) {
     return NULL;
 }
 
+NSArray *_NSAccessibilityLegacyActionNames(id element) {
+    return [element respondsToSelector: @selector(_accessibilityOwnActionNames)] ? [element _accessibilityOwnActionNames]
+                                                                                 : [NSArray array];
+}
+
+void _NSAccessibilityLegacyPerformAction(id element, NSString *action) {
+    SEL selector = modernActionSelectorForName(action);
+    IMP method = selector != NULL ? [element methodForSelector: selector] : NULL;
+    // The method of NSResponder would send the old one again.
+    if (method != NULL && method != [NSResponder instanceMethodForSelector: selector] &&
+        [[element accessibilityActionNames] containsObject: action])
+        ((BOOL (*)(id, SEL)) method)(element, selector);
+}
+
 // The names an element gives itself and those of the methods it has, without the ones it does not allow. The methods that
 // every responder inherits say nothing about what this one can do.
 static NSArray *namesOf(id element, NSArray *own, const ModernName *modern) {
@@ -888,7 +902,7 @@ static NSArray *namesOf(id element, NSArray *own, const ModernName *modern) {
 // Private. What these three answer was measured on macOS 26.7.3 with elements that have the old methods, the new ones,
 // both or none. Not done here: macOS also lists the custom actions of an element.
 // AppKit's own classes answer with the shorter or different lists of their accessibilityActionNames and
-// accessibilityAttributeNames, such as no press action for a button cell.
+// accessibilityAttributeNames.
 // Test: tests/appkit-accessibility-entry-point-names.m
 NSArray *NSAccessibilityEntryPointActionNames(id element) {
     NSArray *own = [element respondsToSelector: @selector(accessibilityActionNames)] ? [element accessibilityActionNames] : nil;

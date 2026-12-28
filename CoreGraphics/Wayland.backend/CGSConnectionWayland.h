@@ -262,6 +262,8 @@ typedef enum {
 // the keyboard focus, and for a short time after the focus went (as when the virtual keyboard that made the key is
 // removed a few milliseconds after it), 0 otherwise.
 - (uint32_t) clipboardSerial;
+// The serial of the last key or button press, 0 before any.
+- (uint32_t) pressSerial;
 // The serial of the button press that a drag started now is tied to, 0 when no button is down; a drag that is
 // started takes it (see CGSWaylandDrag).
 - (uint32_t) dragSerial;

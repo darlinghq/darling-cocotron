@@ -25,6 +25,18 @@ static CFStringRef CTFontCopyName(CTFontRef font, CFStringRef nameKey)
     return kFamily;
 }
 
+/* The names that come from the name table have their own test, tests/coretext-font-book-names.m. */
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+typedef long CFIndex;
+typedef const void *CFArrayRef;
+static CFIndex nameIDOfKey(CFStringRef nameKey) { return -1; }
+static CFArrayRef CFLocaleCopyPreferredLanguages(void) { return NULL; }
+static void CFRelease(CFArrayRef array) { }
+static CFStringRef CTFontCopyLocalizedNameByIDWithLanguages(CTFontRef font, CFIndex nameID, CFArrayRef languages, CFStringRef *language)
+{
+    return NULL;
+}
+
 #include FUNCTION_INC
 
 static int fails, checks;

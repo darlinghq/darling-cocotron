@@ -171,7 +171,7 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
 
         NSUndoManager *_fieldEditorUndoManager;
         BOOL _processingKeyEvent;
-        BOOL _firstResponderButNotEditingYet;
+        BOOL _editing; // the user has begun to edit: see -_beginEditing
 
         NSInteger _spellCheckerDocumentTag;
         BOOL _isContinuousSpellCheckingEnabled;
