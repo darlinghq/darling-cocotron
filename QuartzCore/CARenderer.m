@@ -1648,7 +1648,8 @@ typedef struct {
     // drawn with when that is not its own.
     CALayer *silhouette;
     CGSize silhouetteSize;
-    // Whether it is drawn as the input of its filters instead: without them, its clip and its mask.
+    // Whether it is drawn as the input of its filters instead: without them, its clip and its mask. A shared
+    // shape is drawn like that, too: another thread may have set them since the shape was found to have none.
     BOOL isFilterInput;
 } CARendererFrameState;
 
@@ -3810,7 +3811,7 @@ typedef struct {
     GLint origin[2];    // the corner, in pixels from the corner of the layer's bounds
     GLint size[2];      // in pixels
     GLint level;        // a texel is 1 << level pixels wide and high
-    CGSize shapeSize;   // the size the layer is drawn with, zero for its own
+    CGSize shapeSize;   // for a shared shape, the size the layer is drawn with; otherwise zero
 } CARendererShadowRaster;
 
 // Where a shadow made for a smaller rectangle is stretched: along each axis the texels from middle on
@@ -4021,6 +4022,7 @@ static NSData *shadowShape(CALayer *layer, const CARendererShadow *shadow, CGRec
         *slice = pieces;
         shape.size = smaller.shapeSize;
     }
+    raster->shapeSize = shape.size;
     shape.shadowRadius = shadow->radius;
     for (int i = 0; i < 2; i++) {
         shape.raster.scale[i] = raster->scale[i];
@@ -4064,8 +4066,7 @@ static void reduceToTexels(const CARendererShadowRaster *raster) {
 }
 
 // Draws the layer and its sublayers into the bound texture, in the raster's pixels. Its alpha is
-// the silhouette. Leaves a mipmap whose base level has the raster's texels, unless the drawing is
-// the input of filters, which is reduced after it is made linear.
+// the silhouette.
 - (BOOL) _drawSilhouetteOfLayer: (CALayer *) layer
                   isFilterInput: (BOOL) isFilterInput
                          raster: (const CARendererShadowRaster *) raster
@@ -4115,8 +4116,6 @@ static void reduceToTexels(const CARendererShadowRaster *raster) {
                      clip: &clip];
 
     glBindTexture(GL_TEXTURE_2D, texture);
-    if (!isFilterInput)
-        reduceToTexels(raster);
     return YES;
 }
 
@@ -4304,12 +4303,17 @@ static const char kFilterFragmentShader[] =
     BOOL made;
     if (shadow->path != NULL)
         made = texImage2DShadowPath(shadow->path, bounds.origin, raster);
-    else
-        made = [self _drawSilhouetteOfLayer: layer isFilterInput: forFilter raster: raster texture: silhouette
+    else {
+        BOOL asFilterInput = forFilter || !CGSizeEqualToSize(raster->shapeSize, CGSizeZero);
+        made = [self _drawSilhouetteOfLayer: layer isFilterInput: asFilterInput raster: raster texture: silhouette
                               parentFlipped: parentFlipped atTime: currentTime
                                   allocated: blurred ? !ownTextures : allocated];
-    if (made && forFilter)
-        made = [self _linearize: silhouette into: texture raster: raster];
+        // A filter's input is reduced after it is made linear.
+        if (made && forFilter)
+            made = [self _linearize: silhouette into: texture raster: raster];
+        else if (made)
+            reduceToTexels(raster);
+    }
     if (made && blurred) {
         GLint width = raster->size[0] >> raster->level, height = raster->size[1] >> raster->level;
         GLenum format = forFilter ? GL_RGBA16F_ARB : GL_RGBA8;
