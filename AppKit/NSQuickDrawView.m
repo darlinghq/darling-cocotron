@@ -25,6 +25,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <ApplicationServices/ApplicationServices.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <dispatch/dispatch.h>
+#import <objc/runtime.h>
 
 // QuickDraw announces the flushed part of a port (QDFlushPortBuffer) to the
 // local notification center under this name, with the port as the object and
@@ -39,6 +40,14 @@ static void portFlushed(CFNotificationCenterRef center, void *observer,
 - (void) _portFlushed: (NSValue *) dirtyRect;
 @end
 
+// What was last applied to the port: the view's rectangle in the window, top down, and the port's own
+// pixel map. An association, as the instance size is fixed.
+typedef struct {
+    Rect view;
+    PixMapHandle pixMap;
+} QDLayout;
+static char layoutKey;
+
 @implementation NSQuickDrawView
 
 // QuickDraw coordinates have their origin at the top left.
@@ -46,22 +55,78 @@ static void portFlushed(CFNotificationCenterRef center, void *observer,
     return YES;
 }
 
+// SDL 1.2 takes the port's base address for the window's first pixel and adds the offset of the view
+// itself, so the pixels start at the window's top left, with local (0,0) at the view's top left.
+// The pointer, the base address and the row size never change: programs keep all three.
 - (void *) qdPort {
-    if (_qdPort == NULL) {
-        NSSize size = [self bounds].size;
-        if (size.width < 1 || size.height < 1 || size.width > 32767 || size.height > 32767)
-            return NULL;
-        Rect rect;
-        SetRect(&rect, 0, 0, (short) size.width, (short) size.height);
+    NSSize size = [self bounds].size;
+    CGFloat left = 0, top = 0, columns = size.width, rows = size.height;
+    if ([self window] != nil) {
+        NSRect inWindow = [self convertRect: [self bounds] toView: nil];
+        NSSize window = [[self window] frame].size;
+        left = floor(MAX(NSMinX(inWindow), 0));
+        top = floor(MAX(window.height - NSMaxY(inWindow), 0));
+        columns = MAX(window.width, MAX(left, NSMinX([self frame])) + size.width);
+        rows = MAX(window.height - MIN(NSMinY([self frame]), 0), top + size.height);
+    }
+    // One more row: drawRect reads whole rows starting from the view's first column.
+    rows = ceil(rows) + 1;
+    columns = ceil(columns);
+    if (size.width < 1 || size.height < 1 || columns > 32767 || rows > 32767)
+        return _qdPort;
+    Rect view;
+    SetRect(&view, (short) left, (short) top,
+            (short) (left + (short) size.width), (short) (top + (short) size.height));
 
+    if (_qdPort == NULL) {
+        NSRect screens = NSZeroRect;
+        for (NSScreen *screen in [NSScreen screens])
+            screens = NSUnionRect(screens, [screen frame]);
+        // Room for a window as large as the screens. Rows of more than 4091 pixels
+        // do not fit the 14 bits of a PixMap's rowBytes.
+        Rect all;
+        SetRect(&all, 0, 0, (short) MAX(columns, MIN(NSWidth(screens), 4091)),
+                (short) MAX(rows, MIN(NSHeight(screens) + 1, 32767)));
         GWorldPtr port = NULL;
-        if (NewGWorld(&port, 32, &rect, NULL, NULL, 0) != noErr)
+        if (NewGWorld(&port, 32, &all, NULL, NULL, 0) != noErr)
             return NULL;
+        NSMutableData *data = [NSMutableData dataWithLength: sizeof(QDLayout)];
+        ((QDLayout *) [data mutableBytes])->pixMap = GetPortPixMap(port);
+        objc_setAssociatedObject(self, &layoutKey, data, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         _qdPort = port;
         CFNotificationCenterAddObserver(CFNotificationCenterGetLocalCenter(), self,
                                         portFlushed, (CFStringRef) QDPortFlushedNotificationName,
                                         port,
                                         CFNotificationSuspensionBehaviorDeliverImmediately);
+    }
+
+    // With the same geometry the port is left as the program set it, and so is a pixel map of its
+    // own (SetPortPix). A window that outgrows the pixels keeps the last layout that fitted.
+    CGrafPtr port = (CGrafPtr) _qdPort;
+    QDLayout *layout = [objc_getAssociatedObject(self, &layoutKey) mutableBytes];
+    PixMapHandle pixMap = GetPortPixMap(port);
+    Rect pixels;
+    GetPixBounds(pixMap, &pixels);
+    BOOL fits = columns <= pixels.right - pixels.left && rows <= pixels.bottom - pixels.top;
+    static BOOL logged;
+    if (!fits && pixMap == layout->pixMap && !logged) {
+        logged = YES;
+        NSLog(@"NSQuickDrawView: the window has outgrown the pixels of its QuickDraw port");
+    }
+    if (!EqualRect(&view, &layout->view) && pixMap == layout->pixMap && fits) {
+        Rect have, bounds;
+        GetPortBounds(port, &have);
+        // The origin the program set (SetOrigin) stays.
+        SetRect(&bounds, have.left, have.top,
+                have.left + view.right - view.left, have.top + view.bottom - view.top);
+        OffsetRect(&pixels, have.left - view.left - pixels.left, have.top - view.top - pixels.top);
+        (**pixMap).bounds = pixels;
+        SetPortBounds(port, &bounds);
+        RgnHandle visible = NewRgn();
+        RectRgn(visible, &bounds);
+        SetPortVisibleRegion(port, visible);
+        DisposeRgn(visible);
+        layout->view = view;
     }
     return _qdPort;
 }
@@ -82,17 +147,25 @@ static void portFlushed(CFNotificationCenterRef center, void *observer,
         return;
 
     PixMapHandle pixMap = GetPortPixMap((CGrafPtr) _qdPort);
-    Rect bounds;
+    Rect bounds, pixels, shown;
     GetPortBounds((CGrafPtr) _qdPort, &bounds);
-    size_t width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
-    if (pixMap == NULL || width == 0 || height == 0)
+    if (pixMap == NULL)
         return;
+    GetPixBounds(pixMap, &pixels);
+    // The program can move the port rectangle (PortSize, MovePortTo): only what has pixels is drawn.
+    if (!SectRect(&bounds, &pixels, &shown))
+        return;
+    size_t width = shown.right - shown.left, height = shown.bottom - shown.top;
+    size_t rowBytes = (size_t) GetPixRowBytes(pixMap);
+    size_t skipped = (shown.left - pixels.left) * 4;
 
     LockPixels(pixMap);
     CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    const char *first = (const char *) GetPixBaseAddr(pixMap)
+            + (shown.top - pixels.top) * rowBytes + skipped;
     CGDataProviderRef provider = CGDataProviderCreateWithData(
-            NULL, GetPixBaseAddr(pixMap), (size_t) GetPixRowBytes(pixMap) * height, NULL);
-    CGImageRef image = CGImageCreate(width, height, 8, 32, (size_t) GetPixRowBytes(pixMap),
+            NULL, first, MIN(rowBytes * height, rowBytes * (pixels.bottom - shown.top) - skipped), NULL);
+    CGImageRef image = CGImageCreate(width, height, 8, 32, rowBytes,
                                      colorSpace,
                                      kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Big,
                                      provider, NULL, false, kCGRenderingIntentDefault);
@@ -102,7 +175,8 @@ static void portFlushed(CFNotificationCenterRef center, void *observer,
         CGContextSaveGState(context);
         CGContextClipToRect(context, NSRectToCGRect(dirtyRect));
         // The view is flipped, the image is not.
-        CGContextTranslateCTM(context, origin.x, origin.y + height);
+        CGContextTranslateCTM(context, origin.x + shown.left - bounds.left,
+                              origin.y + shown.top - bounds.top + height);
         CGContextScaleCTM(context, 1, -1);
         CGContextDrawImage(context, CGRectMake(0, 0, width, height), image);
         CGContextRestoreGState(context);
