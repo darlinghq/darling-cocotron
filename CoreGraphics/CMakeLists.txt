@@ -304,7 +304,11 @@ set(CG_WAYLAND_BACKEND_SOURCES
 	CGSWindowWayland.m
 	CGSWindowWaylandPresent.m
 	CGSSurfaceWayland.m)
-add_subdirectory(X11.backend)
+# The same option as AppKit's: the X11 backend needs the host's X11 libraries and OpenGL headers.
+option(DARLING_X11_BACKEND "Build the X11 backends of AppKit and CoreGraphics" ON)
+if (DARLING_X11_BACKEND)
+	add_subdirectory(X11.backend)
+endif ()
 add_subdirectory(Wayland.backend)
 add_subdirectory(macOS.backend)
 
@@ -379,26 +383,28 @@ if (DARLING_PPC)
 	darling_ppc_merge(CoreGraphics CoreGraphics)
 	add_dependencies(CoreGraphics_ppc coregraphics_ppc_mirror_target onyx2d_ppc_mirror_target cf_ppc_mirror foundation_ppc_mirror_target)
 
-	darling_ppc_library(X11_cgbackend
-		SOURCES ${x11_backend_ppc_sources}
-		COMPILE_DEPENDS "${cg_ppc_mirror}.stamp" "${cf_ppc_mirror_dir}/corefoundation.stamp" "${fnd_ppc_mirror}.stamp"
-			"${o2_ppc_mirror}.stamp"
-		DEFINITIONS -DDEPLOYMENT_TARGET_MACOSX=1 -D__CONSTANT_CFSTRINGS__=1 -D__CONSTANT_STRINGS__=1
-			-DOBJC_OLD_DISPATCH_PROTOTYPES=1
-		INCLUDE_DIRECTORIES
-			"${cg_ppc_mirror}/X11.backend" "${cg_ppc_mirror}" "${cg_ppc_mirror}/include"
-			"${cg_ppc_mirror}/include/CoreGraphics" "${o2_ppc_mirror}/include" "${o2_ppc_mirror}/include/Onyx2D"
-			"${cf_ppc_mirror_dir}/corefoundation" "${cf_ppc_mirror_dir}/corefoundation/include"
-			"${fnd_ppc_mirror}/include" "${fnd_ppc_mirror}/include/Foundation"
-		COMPILE_OPTIONS
-			-x objective-c -fnext-runtime -fobjc-exceptions -fconstant-cfstrings
-			-include math.h -include stdlib.h -include CoreFoundation/CoreFoundation.h -include Foundation/Foundation.h
-			${fontconfig_ppc_include_options}
-		OUTPUT_NAME X11
-		INSTALL_NAME /System/Library/Frameworks/CoreGraphics.framework/Versions/A/Resources/Backends/X11.backend/Contents/MacOS/X11
-		LIBRARIES system CoreFoundation objc Foundation CoreGraphics X11 Xext Xi XRandR Xcursor fontconfig xkbfile
-		STATIC_LIBGCC)
-	darling_ppc_merge(X11_cgbackend X11_cgbackend)
-	add_dependencies(X11_cgbackend_ppc coregraphics_ppc_mirror_target onyx2d_ppc_mirror_target cf_ppc_mirror
-		foundation_ppc_mirror_target)
+	if (DARLING_X11_BACKEND)
+		darling_ppc_library(X11_cgbackend
+			SOURCES ${x11_backend_ppc_sources}
+			COMPILE_DEPENDS "${cg_ppc_mirror}.stamp" "${cf_ppc_mirror_dir}/corefoundation.stamp" "${fnd_ppc_mirror}.stamp"
+				"${o2_ppc_mirror}.stamp"
+			DEFINITIONS -DDEPLOYMENT_TARGET_MACOSX=1 -D__CONSTANT_CFSTRINGS__=1 -D__CONSTANT_STRINGS__=1
+				-DOBJC_OLD_DISPATCH_PROTOTYPES=1
+			INCLUDE_DIRECTORIES
+				"${cg_ppc_mirror}/X11.backend" "${cg_ppc_mirror}" "${cg_ppc_mirror}/include"
+				"${cg_ppc_mirror}/include/CoreGraphics" "${o2_ppc_mirror}/include" "${o2_ppc_mirror}/include/Onyx2D"
+				"${cf_ppc_mirror_dir}/corefoundation" "${cf_ppc_mirror_dir}/corefoundation/include"
+				"${fnd_ppc_mirror}/include" "${fnd_ppc_mirror}/include/Foundation"
+			COMPILE_OPTIONS
+				-x objective-c -fnext-runtime -fobjc-exceptions -fconstant-cfstrings
+				-include math.h -include stdlib.h -include CoreFoundation/CoreFoundation.h -include Foundation/Foundation.h
+				${fontconfig_ppc_include_options}
+			OUTPUT_NAME X11
+			INSTALL_NAME /System/Library/Frameworks/CoreGraphics.framework/Versions/A/Resources/Backends/X11.backend/Contents/MacOS/X11
+			LIBRARIES system CoreFoundation objc Foundation CoreGraphics X11 Xext Xi XRandR Xcursor fontconfig xkbfile
+			STATIC_LIBGCC)
+		darling_ppc_merge(X11_cgbackend X11_cgbackend)
+		add_dependencies(X11_cgbackend_ppc coregraphics_ppc_mirror_target onyx2d_ppc_mirror_target cf_ppc_mirror
+			foundation_ppc_mirror_target)
+	endif ()
 endif ()
