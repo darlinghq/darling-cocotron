@@ -1487,6 +1487,13 @@ static BOOL g_pointerValid;
 	g_keymapTime = inputStateClock();
 }
 
+-(void) _forgetInputState
+{
+	pthread_mutex_lock(&g_inputStateLock);
+	g_keymapTime = g_pointerTime = 0;
+	pthread_mutex_unlock(&g_inputStateLock);
+}
+
 -(void) addKeysDownToBitmap:(uint8_t*)bitmap
 {
 	pthread_mutex_lock(&g_inputStateLock);
