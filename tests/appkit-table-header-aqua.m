@@ -1,15 +1,13 @@
 // Copyright (C) 2026 Lubos Dolezel
 //
-// Table headers look like the Aqua ones of macOS 10.14 in the light appearance. The expected values are from
-// renders of a 330 x 17 header with three 100 point columns (103 with the intercell spacing) on Mac OS X 10.14.4
-// (black-box observation, probes mac-probes/aqua-table-header*.m; QUIRK-tagged code in NSGraphicsStyle
-// (NSTableView), NSTableHeaderCell, NSTableHeaderView, NSImageSystemTemplates and DarlingDisplay).
-//  - test_header_basics: white inside, light gray lines along the top and bottom edge.
-//  - test_quirk_header_lines: the separator is in the last column of points of every column, the last one too,
-//    3 points shorter than the header at each end, (229,229,229); right of the last column the header has its
-//    lines but no separator.
-//  - test_quirk_pressed_cell: a highlighted header cell is (220,220,220) between the top line and a white line
-//    above the bottom line, and has no separator.
+// Table header colors and line placement follow the public macOS 27.0.1 renders cited in NSGraphicsStyle.m.
+// The 330 x 17 fixture, cell metrics and image checks come from black-box observations on macOS 10.14.4
+// (mac-probes/aqua-table-header*.m). The one-point bottom rule and inset separators use 26/255 ink.
+//  - test_header_basics: white inside, no top rule, light gray bottom rule.
+//  - test_quirk_header_lines: the separator is in the last point of each column, inset by a fifth of the height.
+//  - test_quirk_pressed_cell: the pressed background reaches the bottom rule and has no separator.
+//  - test_dark_header: check title, dividers, template image, primary sort and trailing background after switching.
+//    The tint and pressed values are estimates as marked in NSGraphicsStyle.m.
 //  - test_quirk_header_cell_defaults: a new header cell has the 11 point system font, headerTextColor, tail
 //    truncation, and title and drawing rects equal to its bounds.
 //  - test_quirk_header_colors: headerColor is gray 0.667 and headerTextColor black at alpha 0.847 (sRGB).
@@ -121,9 +119,9 @@ static void test_header_basics(void) {
     CHECK(c[3] == 255 && c[0] >= 250 && c[1] >= 250 && c[2] >= 250);
     for (int x = 0; x < 2; x++) {
         rgba(rep, 1 + x * 150, 0, c);
-        CHECK(c[3] == 255 && abs(c[0] - 214) <= 3);
+        CHECK(c[3] == 255 && c[0] == 255);
         rgba(rep, 1 + x * 150, h - 1, c);
-        CHECK(c[3] == 255 && abs(c[0] - 214) <= 3);
+        CHECK(c[3] == 255 && abs(c[0] - 229) <= 3);
     }
     // no separator at the left edge of the first column
     CHECK(gray(rep, 0, 8) > 245);
@@ -139,7 +137,7 @@ static void test_quirk_header_lines(void) {
         // 102 and 205 for the first two columns; the last one may be widened to the header's width
         int x = (int) NSMaxX([header headerRectOfColumn: col]) - 1;
         CHECK(col == 2 || x == 103 * col + 102);
-        CHECK(gray(rep, x, 0) == 214 && gray(rep, x, 16) == 214);
+        CHECK(gray(rep, x, 0) == 255 && gray(rep, x, 16) == 229);
         CHECK(gray(rep, x, 1) > 250 && gray(rep, x, 2) > 250);
         for (int y = 3; y <= 13; y++)
             CHECK(abs(gray(rep, x, y) - 229) <= 3);
@@ -151,7 +149,7 @@ static void test_quirk_header_lines(void) {
     // the header is drawn on to its right edge, without a separator after the last column
     int last = (int) NSMaxX([header headerRectOfColumn: 2]);
     for (int x = last; x < (int) NSWidth([header bounds]); x++) {
-        CHECK(gray(rep, x, 0) == 214 && gray(rep, x, 16) == 214);
+        CHECK(gray(rep, x, 0) == 255 && gray(rep, x, 16) == 229);
         for (int y = 1; y <= 15; y++)
             CHECK(gray(rep, x, y) > 250);
     }
@@ -167,10 +165,10 @@ static void test_quirk_pressed_cell(void) {
     NSBitmapImageRep *rep = renderCell(header, cell, 0);
     [cell setHighlighted: NO];
 
-    CHECK(gray(rep, 1, 0) == 214 && gray(rep, 1, 16) == 214);
+    CHECK(gray(rep, 1, 0) == 220 && gray(rep, 1, 16) == 229);
     for (int y = 1; y <= 14; y++)
         CHECK(abs(gray(rep, 1, y) - 220) <= 3);
-    CHECK(gray(rep, 1, 15) > 250);
+    CHECK(abs(gray(rep, 1, 15) - 220) <= 3);
     // no separator
     CHECK(abs(gray(rep, 102, 8) - 220) <= 3);
 
@@ -403,10 +401,38 @@ static void test_quirk_corner_view(void) {
     CHECK(h == 17);
     CHECK(right >= 312 && right <= 318);
     for (int x = right; x < 330; x++) {
-        CHECK(abs(gray(rep, x, 0) - 214) <= 3 && abs(gray(rep, x, h - 1) - 214) <= 3);
+        CHECK(gray(rep, x, 0) == 255 && abs(gray(rep, x, h - 1) - 229) <= 3);
         for (int y = 1; y < h - 1; y++)
             CHECK(gray(rep, x, y) > 250);
     }
+}
+
+static void test_dark_header(void) {
+    NSTableView *table;
+    makeTable(&table);
+    NSTableHeaderView *header = (NSTableHeaderView *) [table headerView];
+    NSTableColumn *first = [[table tableColumns] objectAtIndex: 0];
+    NSTableColumn *second = [[table tableColumns] objectAtIndex: 1];
+    [first setSortDescriptorPrototype: [NSSortDescriptor sortDescriptorWithKey: @"name" ascending: YES]];
+    [table setSortDescriptors: @[[first sortDescriptorPrototype]]];
+    [table setIndicatorImage: [NSImage imageNamed: @"NSAscendingSortIndicator"] inTableColumn: second];
+    [header setAppearance: [NSAppearance appearanceNamed: NSAppearanceNameDarkAqua]];
+    NSBitmapImageRep *rep = render(header);
+    int bg = gray(rep, 55, 8), title = 0;
+    CHECK(bg < 70 && gray(rep, 55, 0) == bg && gray(rep, 325, 8) == bg);
+    CHECK(abs(gray(rep, 55, 16) - bg - 23) <= 3);
+    CHECK(gray(rep, 102, 2) == bg && abs(gray(rep, 102, 3) - bg - 23) <= 3);
+    for (int y = 2; y < 15; y++)
+        for (int x = 2; x < 50; x++)
+            if (gray(rep, x, y) > bg + 100)
+                title++;
+    CHECK(title > 10);
+    // The primary sort uses full coverage, the template image half. Keep the chevron pointing up.
+    CHECK(gray(rep, 95, 6) > bg + 130 && gray(rep, 95, 9) == bg);
+    CHECK(gray(rep, 197, 6) > bg + 55 && gray(rep, 197, 6) < bg + 115);
+    [header setAppearance: [NSAppearance appearanceNamed: NSAppearanceNameAqua]];
+    rep = render(header);
+    CHECK(gray(rep, 55, 8) == 255 && gray(rep, 95, 6) < 100);
 }
 
 int main(void) {
@@ -423,6 +449,7 @@ int main(void) {
         test_quirk_sorted_column();
         test_quirk_title_position();
         test_quirk_corner_view();
+        test_dark_header();
     }
     if (failures) {
         printf("FAIL (%d)\n", failures);

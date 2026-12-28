@@ -1126,58 +1126,50 @@ static void NSAquaDrawProgressTrack(NSRect bar) {
 
 @implementation NSGraphicsStyle (NSTableView)
 
-static void NSTableHeaderFill(NSRect rect, CGFloat white) {
-    [[NSColor colorWithCalibratedWhite: white / 255.0 alpha: 1] setFill];
-    NSRectFill(rect);
+static void NSTableHeaderFill(NSRect rect, NSColor *color) {
+    [color setFill];
+    NSRectFillUsingOperation(rect, NSCompositeSourceOver);
 }
 
-// QUIRK: the table header look of macOS 10.14 (light appearance). Not documented. Evidence: black-box renders of
-// NSTableHeaderView and of NSTableHeaderCell drawn on its own on macOS 10.14.4 at 1x (tier 2;
-// vd-upstream/mac-probes/aqua-table-header*.m):
-//   - a white cell with a one point (214,214,214) line along its top and bottom edge;
-//   - a one point (229,229,229) separator in the last column of points of every column, the last one included,
-//     3 points shorter than the cell at each end;
-//   - a highlighted (pressed) cell is (220,220,220) from below the top line to 2 points above the bottom edge,
-//     keeps a white line above the bottom line and has no separator.
-// Test: appkit-table-header-aqua.m (test_quirk_header_lines, test_quirk_pressed_cell)
+// macOS 27: the header and its empty remainder share the table background and a
+// one-point bottom rule. The separators stop a fifth of the height from each end.
+// QUIRK: each separator occupies the last point of its column, including the last
+// column. Evidence: black-box renders of NSTableHeaderView on macOS 10.14.4 at 1x
+// (tier 2, vd-upstream/mac-probes/aqua-table-header*.m).
+// Tests: test_quirk_header_lines, test_quirk_pressed_cell and test_dark_header in appkit-table-header-aqua.m
 - (void) drawTableViewHeaderInRect: (NSRect) rect
                        highlighted: (BOOL) highlighted
 {
-    BOOL flipped = [[NSGraphicsContext currentContext] isFlipped];
-    CGFloat top = flipped ? NSMinY(rect) : NSMaxY(rect) - 1;
-    CGFloat bottom = flipped ? NSMaxY(rect) - 1 : NSMinY(rect);
-
-    NSTableHeaderFill(rect, 255);
-    if (highlighted && NSHeight(rect) > 3)
-        NSTableHeaderFill(NSMakeRect(NSMinX(rect), flipped ? NSMinY(rect) + 1 : NSMinY(rect) + 2, NSWidth(rect),
-                                     NSHeight(rect) - 3), 220);
-    NSTableHeaderFill(NSMakeRect(NSMinX(rect), top, NSWidth(rect), 1), 214);
-    NSTableHeaderFill(NSMakeRect(NSMinX(rect), bottom, NSWidth(rect), 1), 214);
-    if (!highlighted && NSHeight(rect) > 8 && NSWidth(rect) >= 1)
-        NSTableHeaderFill(NSMakeRect(NSMaxX(rect) - 1, NSMinY(rect) + 3, 1, NSHeight(rect) - 6), 229);
+    [self drawTableViewCornerInRect: rect];
+    if (highlighted && NSHeight(rect) > 1) {
+        // GUESS: retain the 35/255 pressed shading and hidden separator of the
+        // 10.14.4 renders, extending the highlight up to the bottom rule.
+        BOOL flipped = [[NSGraphicsContext currentContext] isFlipped];
+        NSTableHeaderFill(NSMakeRect(NSMinX(rect), NSMinY(rect) + (flipped ? 0 : 1),
+                                     NSWidth(rect), NSHeight(rect) - 1), NSAquaInk(35));
+    } else if (NSHeight(rect) > 8 && NSWidth(rect) >= 1) {
+        NSRect separator = NSMakeRect(NSMaxX(rect) - 1, NSMinY(rect), 1, NSHeight(rect));
+        NSTableHeaderFill(NSInsetRect(separator, 0, floor(NSHeight(rect) / 5)), NSAquaInk(26));
+    }
 }
 
-// An empty stretch of header: the corner view, and the header right of its last column.
-// QUIRK: both show the top and bottom lines of a header cell but no separator. Evidence: black-box renders on
-// macOS 10.14.4 (tier 2): the header of three 103 point columns in a 330 point table has no separator from x 309
-// to 329; next to a legacy vertical scroller the corner view is one point wider than the scroller (frame
-// {315,0,16,17} in a 330 point scroll view), so that its own separator lies outside the scroll view. Darling's
-// corner view is as wide as the scroller, so it draws no separator.
-// Test: appkit-table-header-aqua.m (test_quirk_header_lines, test_quirk_corner_view)
+// The empty space right of the last column and the corner over a legacy scroller
+// have no separator. Test: test_quirk_corner_view in appkit-table-header-aqua.m
 - (void) drawTableViewCornerInRect: (NSRect) rect {
     BOOL flipped = [[NSGraphicsContext currentContext] isFlipped];
 
-    NSTableHeaderFill(rect, 255);
-    NSTableHeaderFill(NSMakeRect(NSMinX(rect), flipped ? NSMinY(rect) : NSMaxY(rect) - 1, NSWidth(rect), 1), 214);
-    NSTableHeaderFill(NSMakeRect(NSMinX(rect), flipped ? NSMaxY(rect) - 1 : NSMinY(rect), NSWidth(rect), 1), 214);
+    NSTableHeaderFill(rect, [NSColor controlBackgroundColor]);
+    NSTableHeaderFill(NSMakeRect(NSMinX(rect), flipped ? NSMaxY(rect) - 1 : NSMinY(rect),
+                                 NSWidth(rect), 1), NSAquaInk(26));
 }
 
 // QUIRK: an indicator image set with -[NSTableView setIndicatorImage:inTableColumn:] is drawn as it is, except a
 // template image, whose coverage is drawn in black at half opacity. Evidence: black-box renders on macOS 10.14.4
 // (tier 2): an opaque 9 x 9 template image draws (128,128,128) over the white header, a red or blue one that is
 // not a template draws red or blue, NSAscendingSortIndicator draws its chevron half as dark as on its own.
-// Test: appkit-table-header-aqua.m (test_quirk_indicator_image)
-- (void) drawTableViewHeaderIndicatorImage: (NSImage *) image inRect: (NSRect) rect {
+// GUESS: use white ink at the same strength for templates on the dark background.
+// Test: appkit-table-header-aqua.m (test_quirk_indicator_image, test_dark_header)
+- (void) drawTableViewHeaderIndicatorImage: (NSImage *) image inRect: (NSRect) rect templateOpacity: (CGFloat) opacity {
     if (![image isTemplate]) {
         [image drawInRect: rect
                  fromRect: NSZeroRect
@@ -1198,7 +1190,7 @@ static void NSTableHeaderFill(NSRect rect, CGFloat white) {
              fraction: 1.0
        respectFlipped: YES
                 hints: nil];
-    [[NSColor colorWithCalibratedWhite: 0 alpha: 0.5] setFill];
+    [NSAquaInk(255 * opacity) setFill];
     NSRectFillUsingOperation(rect, NSCompositeSourceIn);
     CGContextEndTransparencyLayer(context);
     CGContextRestoreGState(context);

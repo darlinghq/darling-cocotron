@@ -188,8 +188,8 @@ typedef struct _Margins {
 - (void) drawTableViewHeaderInRect: (NSRect) rect
                        highlighted: (BOOL) highlighted;
 - (void) drawTableViewCornerInRect: (NSRect) rect;
-// An indicator image of a column (-[NSTableView setIndicatorImage:inTableColumn:]) in its header
-- (void) drawTableViewHeaderIndicatorImage: (NSImage *) image inRect: (NSRect) rect;
+// The primary sort chevron uses full template coverage, a column indicator half.
+- (void) drawTableViewHeaderIndicatorImage: (NSImage *) image inRect: (NSRect) rect templateOpacity: (CGFloat) opacity;
 @end
 
 @interface NSGraphicsStyle (NSBox)
