@@ -244,12 +244,23 @@ static void test_quirk_toggle_placement(void) {
     static const int checkX[3] = {8, 8, 8}, radioX[3] = {8, 8, 8};
     for (int z = 0; z < 3; z++) {
         NSButton *check = makeToggle(NO, z, 18), *radio = makeToggle(YES, z, 18);
+        // Off toggles use translucent ink (25/255).
+        CHECK(firstInkRow(snap(check), checkX[z], 15) == checkTop[z]);
+        CHECK(firstInkRow(snap(radio), radioX[z], 15) == radioTop[z]);
+        [check setState: NSControlStateValueOn];
+        [radio setState: NSControlStateValueOn];
         CHECK(firstInkRow(snap(check), checkX[z], 128) == checkTop[z]);
-        CHECK(firstInkRow(snap(radio), radioX[z], 40) == radioTop[z]);
+        CHECK(firstInkRow(snap(radio), radioX[z], 128) == radioTop[z]);
+        [check setState: NSControlStateValueOff];
+        [radio setState: NSControlStateValueOff];
         [check setFrameSize: NSMakeSize([check frame].size.width, 40)];
         [radio setFrameSize: NSMakeSize([radio frame].size.width, 40)];
+        CHECK(firstInkRow(snap(check), checkX[z], 15) == checkTop[z] + 11);
+        CHECK(firstInkRow(snap(radio), radioX[z], 15) == radioTop[z] + 11);
+        [check setState: NSControlStateValueOn];
+        [radio setState: NSControlStateValueOn];
         CHECK(firstInkRow(snap(check), checkX[z], 128) == checkTop[z] + 11);
-        CHECK(firstInkRow(snap(radio), radioX[z], 40) == radioTop[z] + 11);
+        CHECK(firstInkRow(snap(radio), radioX[z], 128) == radioTop[z] + 11);
     }
 }
 
@@ -276,7 +287,7 @@ static void test_quirk_toggle_mixed(void) {
     int a[5], b[5];
     rgba(plain, 8, 8, a);
     rgba(pressed, 8, 8, b);
-    CHECK(near(a[4], b[4], 3));
+    CHECK(near(a[3], b[3], 3) && near(a[4], b[4], 3));
 }
 
 // QUIRK: stepper placement and the pressed look of -setHighlighted: (NSStepperCell -_capsuleRectInFrame:flipped:)

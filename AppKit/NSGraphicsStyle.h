@@ -246,18 +246,19 @@ typedef struct _Margins {
                       state: (NSInteger) state
                 highlighted: (BOOL) highlighted
                     enabled: (BOOL) enabled
-                     active: (BOOL) active
                 controlSize: (NSControlSize) controlSize;
 - (void) drawRadioButtonInRect: (NSRect) rect
                          state: (NSInteger) state
                    highlighted: (BOOL) highlighted
                        enabled: (BOOL) enabled
-                        active: (BOOL) active
                    controlSize: (NSControlSize) controlSize;
 
 // The outline of the box of a check box or radio button drawn in the rect (as the draw methods place it), for the
 // keyboard focus ring.
 - (NSBezierPath *) toggleBoxPathInRect: (NSRect) rect radio: (BOOL) radio controlSize: (NSControlSize) controlSize;
+
+/* A switch with this track; active tells whether its window is the key window, flipped whether the current context is flipped. */
+- (void) drawSwitchInRect: (NSRect) track on: (BOOL) on enabled: (BOOL) enabled active: (BOOL) active flipped: (BOOL) flipped;
 @end
 
 @interface NSGraphicsStyle (NSPushButtonAqua)

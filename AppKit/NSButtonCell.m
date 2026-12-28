@@ -1903,21 +1903,18 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize, NSI
         local.origin.x -= kImageMargin;
         local.size.width += kImageMargin;
         NSInteger state = [self state];
-        BOOL active = [[controlView window] isKeyWindow];
 
         if (isSwitch)
             [[controlView graphicsStyle] drawCheckBoxInRect: local
                                                       state: state
                                                 highlighted: [self isHighlighted]
                                                     enabled: [self isEnabled]
-                                                     active: active
                                                 controlSize: [self controlSize]];
         else
             [[controlView graphicsStyle] drawRadioButtonInRect: local
                                                          state: state
                                                    highlighted: [self isHighlighted]
                                                        enabled: [self isEnabled]
-                                                        active: active
                                                    controlSize: [self controlSize]];
         // the box, in the coordinates of the control (the drawing is translated to the image's rectangle and mirrored
         // in a flipped control)

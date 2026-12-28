@@ -39,6 +39,77 @@ static BOOL NSAquaDrawsDark(void) {
     return [name isEqualToString: NSAppearanceNameDarkAqua];
 }
 
+/* The look of macOS 27.
+   QUIRK: how the controls look on macOS 27 is not documented. Evidence, for everything below that says "macOS 27":
+   renders of the stock controls on macOS 27.0.1 at 2x, in the light and the dark appearance, that others have
+   published (the reference pictures of the open source project iamcgn/swiftui-web), measured pixel by pixel
+   (tier 2). They have a transparent background, so the colours below are the inks themselves and not the result on
+   some window. An ink is black in the light and white in the dark appearance; its level is an alpha of 255. What
+   those pictures do not show is marked GUESS. */
+static NSColor *NSAquaInk(CGFloat level) {
+    return [NSColor colorWithCalibratedWhite: NSAquaDrawsDark() ? 1 : 0 alpha: level / 255.0];
+}
+
+enum {
+    NSAquaSelectedFillLevel = 50, // GUESS: also a pressed control
+    NSAquaTrackLevel = 25,        // the track of a switch, an empty check box
+    NSAquaDisabledTextLevel = 73,
+};
+
+/* The colour moved `amount` closer to the ink, with its opacity multiplied by `alpha`. */
+static NSColor *NSAquaMixInk(NSColor *color, CGFloat amount, CGFloat alpha) {
+    NSColor *rgb = [color colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+    CGFloat ink = NSAquaDrawsDark() ? 1 : 0;
+
+    if (rgb == nil)
+        return color;
+    return [NSColor colorWithCalibratedRed: [rgb redComponent] + (ink - [rgb redComponent]) * amount
+                                     green: [rgb greenComponent] + (ink - [rgb greenComponent]) * amount
+                                      blue: [rgb blueComponent] + (ink - [rgb blueComponent]) * amount
+                                     alpha: [rgb alphaComponent] * alpha];
+}
+
+/* Check boxes and radio buttons have the accent colour 2.4% closer to the ink, (0,120,249) and (6,126,255) in the dark appearance. */
+static NSColor *NSAquaToggleAccent(BOOL pressed) {
+    // GUESS: a pressed accent colour is 20% closer to the ink, as WebKit draws it on macOS
+    return NSAquaMixInk([NSColor controlAccentColor], pressed ? 0.2 : 0.024, 1);
+}
+
+static NSBezierPath *NSAquaRoundedPath(NSRect rect, CGFloat radius) {
+    radius = MAX(0, MIN(radius, MIN(NSWidth(rect), NSHeight(rect)) / 2));
+    return [NSBezierPath bezierPathWithRoundedRect: rect xRadius: radius yRadius: radius];
+}
+
+static void NSAquaStrokeGlyph(NSBezierPath *path, CGFloat width, NSColor *color) {
+    [color setStroke];
+    [path setLineWidth: width];
+    [path setLineCapStyle: NSRoundLineCapStyle];
+    [path setLineJoinStyle: NSRoundLineJoinStyle];
+    [path stroke];
+}
+
+/* The white capsule of a switch with its soft shadow, one point below it. In the dark appearance the
+   capsule is an 87% white and the shadow is stronger. The shadow is only drawn outside the capsule, in steps: the
+   alpha at a point is the sum of the steps that reach it. */
+static void NSAquaDrawCapsuleKnob(NSRect rect, CGFloat strength, BOOL flipped) {
+    static const CGFloat spreads[5] = {4, 3.25, 2.5, 1.75, 1}, levels[5] = {1.5, 2, 2, 3, 6};
+    BOOL dark = NSAquaDrawsDark();
+    CGFloat radius = MIN(NSWidth(rect), NSHeight(rect)) / 2;
+    NSBezierPath *knob = NSAquaRoundedPath(rect, radius);
+
+    for (int i = 0; i < 5; i++) {
+        NSRect reach = NSOffsetRect(NSInsetRect(rect, -spreads[i], -spreads[i]), 0, flipped ? 1 : -1);
+        NSBezierPath *ring = NSAquaRoundedPath(reach, radius + spreads[i]);
+
+        [ring appendBezierPath: knob];
+        [ring setWindingRule: NSEvenOddWindingRule];
+        [[NSColor colorWithCalibratedWhite: 0 alpha: levels[i] / 255.0 * strength * (dark ? 1.6 : 1)] setFill];
+        [ring fill];
+    }
+    [[NSColor colorWithCalibratedWhite: dark ? 0.87 : 1 alpha: strength] setFill];
+    [knob fill];
+}
+
 @implementation NSGraphicsStyle
 
 static NSDictionary *sNormalMenuTextAttributes = nil;
@@ -1385,10 +1456,6 @@ static void textFieldBezelOutline(NSRect rect, BOOL enabled) {
 // Test: appkit-tabview-aqua.m
 static const CGFloat NSAquaTabCornerRadius = 4;
 
-static NSBezierPath *NSAquaRoundedPath(NSRect rect, CGFloat radius) {
-    return [NSBezierPath bezierPathWithRoundedRect: rect xRadius: radius yRadius: radius];
-}
-
 - (void) drawTabViewBoxInRect: (NSRect) rect {
     NSBezierPath *path = NSAquaRoundedPath(NSInsetRect(rect, 0.5, 0.5), NSAquaTabCornerRadius);
 
@@ -1489,13 +1556,9 @@ static NSBezierPath *NSAquaRoundedPath(NSRect rect, CGFloat radius) {
 
 @implementation NSGraphicsStyle (NSButtonAqua)
 
-// QUIRK: the check box and radio button look of macOS 10.14 (light appearance). Not documented.
-// Evidence: black-box renders of NSButton on macOS 10.14.4 at 1x and 2x (tier 2). The box is 14, 12 or 10
-// points (a radio button 16, 14 or 10) for the regular, small and mini control sizes; the off look is white
-// with a gray outline and a short shade below the top edge; the on and mixed looks are a flat blue
-// ((61,130,253), pressed (15,98,253)) with a white mark, and in a window that is not active the on and
-// mixed looks are white with a dark mark.
-// Test: appkit-button-aqua.m
+// macOS 27: flat rounded check box / circle radio button in translucent ink when off and accent colour when on or mixed
+// (same in an inactive window), with white marks (disabled ink when disabled). Compact sizes remain 14, 12, 10 (check box)
+// and 16, 14, 10 (radio). Test: appkit-button-aqua.m
 static CGFloat NSAquaToggleBoxSize(BOOL radio, NSControlSize size) {
     static const CGFloat check[3] = {14, 12, 10}, round_[3] = {16, 14, 10};
     int index = size == NSSmallControlSize ? 1 : (size == NSMiniControlSize ? 2 : 0);
@@ -1510,8 +1573,12 @@ static CGFloat NSAquaToggleBoxInset(BOOL radio, NSControlSize size) {
     return radio ? round_[index] : check[index];
 }
 
+static NSBezierPath *NSAquaToggleBoxPath(NSRect box, BOOL radio) {
+    return NSAquaRoundedPath(box, radio ? NSWidth(box) / 2 : NSWidth(box) * 5 / 16);
+}
+
 /* Moves a rectangle's origin onto the device pixel grid (the transform is a scale and a translation
-   there), so that the 1 point outlines of the controls are one crisp device pixel at 1x. */
+   there), so that the edges of the controls are crisp at 1x. */
 static NSRect NSAquaSnapToDevicePixels(CGContextRef ctx, NSRect rect) {
     CGAffineTransform t = CGContextGetCTM(ctx);
 
@@ -1538,128 +1605,64 @@ static NSRect NSAquaToggleBoxRect(NSRect rect, BOOL radio, NSControlSize control
 }
 
 static void NSAquaDrawToggleUncached(NSRect rect, BOOL radio, NSInteger state, BOOL highlighted, BOOL enabled,
-                                     BOOL active, NSControlSize controlSize)
+                                     NSControlSize controlSize)
 {
-    BOOL dark = NSAquaDrawsDark();
-    CGFloat size = NSAquaToggleBoxSize(radio, controlSize);
-    NSRect box = NSAquaToggleBoxRect(rect, radio, controlSize);
-    // a disabled button shows no pressed look
-    highlighted = highlighted && enabled;
-    box = NSAquaSnapToDevicePixels([[NSGraphicsContext currentContext] graphicsPort], box);
-    NSBezierPath *outline = radio ? [NSBezierPath bezierPathWithOvalInRect: NSInsetRect(box, 0.5, 0.5)]
-                                  : [NSBezierPath bezierPathWithRoundedRect: NSInsetRect(box, 0.5, 0.5)
-                                                                    xRadius: size * 3 / 14
-                                                                    yRadius: size * 3 / 14];
-    NSBezierPath *shape = radio ? [NSBezierPath bezierPathWithOvalInRect: box]
-                                : [NSBezierPath bezierPathWithRoundedRect: box
-                                                                  xRadius: size * 3.5 / 14
-                                                                  yRadius: size * 3.5 / 14];
-    BOOL blue = state != NSOffState && enabled && (active || highlighted);
+    CGFloat size = NSAquaToggleBoxSize(radio, controlSize), scale = size / 16;
+    NSRect box = NSAquaSnapToDevicePixels([[NSGraphicsContext currentContext] graphicsPort],
+                                          NSAquaToggleBoxRect(rect, radio, controlSize));
     BOOL marked = state != NSOffState;
-    CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
+    // a disabled button shows no pressed look
+    BOOL pressed = highlighted && enabled;
 
-    // a disabled control is drawn at half strength (explicitly: not every context honours a global alpha)
-    CGFloat alpha = enabled ? 1 : 0.5;
+    if (marked && enabled)
+        [NSAquaToggleAccent(pressed) setFill];
+    else if (enabled)
+        [NSAquaInk(pressed ? NSAquaSelectedFillLevel : NSAquaTrackLevel) setFill];
+    else
+        [NSAquaInk(marked ? 18 : 13) setFill];
+    [NSAquaToggleBoxPath(box, radio) fill];
+    if (!marked)
+        return;
 
-    CGContextSaveGState(ctx);
-    if (blue) {
-        [highlighted ? [NSColor colorWithCalibratedRed: 15 / 255.0 green: 98 / 255.0 blue: 253 / 255.0 alpha: alpha]
-                     : [NSColor colorWithCalibratedRed: 61 / 255.0 green: 130 / 255.0 blue: 253 / 255.0 alpha: alpha] setFill];
-        [shape fill];
-        [highlighted ? [NSColor colorWithCalibratedRed: 4 / 255.0 green: 89 / 255.0 blue: 253 / 255.0 alpha: alpha]
-                     : [NSColor colorWithCalibratedRed: 46 / 255.0 green: 120 / 255.0 blue: 253 / 255.0 alpha: alpha] setStroke];
-        [outline setLineWidth: 1];
-        [outline stroke];
-    } else {
-        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-        CGFloat base = highlighted ? 0.94 : 1.0;
-        CGFloat top = highlighted ? 0.86 : 0.95;
-        CGFloat comps[8] = {top, top, top, alpha, base, base, base, alpha};
-        CGGradientRef gradient;
+    NSColor *mark = enabled ? [NSColor whiteColor] : NSAquaInk(NSAquaDisabledTextLevel);
+    NSBezierPath *path = [NSBezierPath bezierPath];
 
-        if (dark) {
-            // the dark look is a translucent white box, lighter while pressed, darker towards its top edge, so
-            // that it shows the window colour through it
-            CGFloat fill = highlighted ? 0.36 : 0.25, shade = highlighted ? 0.30 : 0.18;
-            CGFloat darkComps[8] = {1, 1, 1, shade * alpha, 1, 1, 1, fill * alpha};
+    if (state == NSMixedState) {
+        CGFloat length = 8 * scale;
+        NSRect bar = NSAquaSnapToDevicePixels([[NSGraphicsContext currentContext] graphicsPort],
+                                              NSMakeRect(NSMidX(box) - length / 2, NSMidY(box) - 1, length, 2));
 
-            memcpy(comps, darkComps, sizeof(comps));
-        }
-        gradient = CGGradientCreateWithColorComponents(space, comps, NULL, 2);
-
-        if (dark)
-            [[NSColor colorWithCalibratedWhite: 1 alpha: (highlighted ? 0.36 : 0.25) * alpha] setFill];
-        else
-            [[NSColor colorWithCalibratedWhite: base alpha: alpha] setFill];
-        [shape fill];
-        CGContextSaveGState(ctx);
-        [shape addClip];
-        // the shade below the top edge, which is its maximum y in this unflipped system
-        CGContextDrawLinearGradient(ctx, gradient, CGPointMake(0, NSMaxY(box)),
-                                    CGPointMake(0, NSMaxY(box) - size * 0.12), 0);
-        CGContextRestoreGState(ctx);
-        CGGradientRelease(gradient);
-        CGColorSpaceRelease(space);
-        [(dark ? [NSColor colorWithCalibratedWhite: 1 alpha: 0.12 * alpha] : [NSColor colorWithCalibratedWhite: 0.68 alpha: alpha]) setStroke];
-        [outline setLineWidth: 1];
-        [outline stroke];
-    }
-
-    if (marked) {
-        NSColor *mark = (blue || dark) ? [NSColor colorWithCalibratedWhite: 1 alpha: alpha]
-                                       : [NSColor colorWithCalibratedWhite: 0.25 alpha: alpha];
-        CGFloat scale = size / 14.0;
-        NSBezierPath *path = [NSBezierPath bezierPath];
-
-        [mark setStroke];
         [mark setFill];
-        if (state == NSMixedState) {
-            // QUIRK: the mixed state of check boxes and radio buttons alike is a bar 8, 7 or 6 points long and 2 high,
-            // centred, with a dark line under it on the blue look. Not documented. Evidence: black-box renders of
-            // NSButton on macOS 10.14.4 at 1x (tier 2). Test: test_quirk_toggle_mixed in
-            // tests/appkit-small-controls-aqua.m
-            static const CGFloat lengths[3] = {8, 7, 6};
-            CGFloat length = lengths[controlSize == NSSmallControlSize ? 1 : (controlSize == NSMiniControlSize ? 2 : 0)];
-            NSRect bar = NSAquaSnapToDevicePixels([[NSGraphicsContext currentContext] graphicsPort],
-                                                  NSMakeRect(NSMidX(box) - length / 2, NSMidY(box) - 1, length, 2));
+        [NSAquaRoundedPath(bar, 1) fill];
+    } else if (radio) {
+        CGFloat r = 2.75 * scale;
 
-            if (blue) {
-                [[NSColor colorWithCalibratedWhite: 0 alpha: 0.5 * alpha] setFill];
-                NSRectFillUsingOperation(NSOffsetRect(bar, 0, -1), NSCompositeSourceOver);
-            }
-            [mark setFill];
-            NSRectFillUsingOperation(bar, NSCompositeSourceOver);
-        } else if (radio) {
-            CGFloat r = size * 2.5 / 16;
-            [[NSBezierPath bezierPathWithOvalInRect: NSMakeRect(NSMidX(box) - r, NSMidY(box) - r, 2 * r, 2 * r)] fill];
-        } else {
-            {
-                [path moveToPoint: NSMakePoint(NSMinX(box) + 3.3 * scale, NSMinY(box) + 7.2 * scale)];
-                [path lineToPoint: NSMakePoint(NSMinX(box) + 5.8 * scale, NSMinY(box) + 4.2 * scale)];
-                [path lineToPoint: NSMakePoint(NSMinX(box) + 10.6 * scale, NSMinY(box) + 10.6 * scale)];
-            }
-            [path setLineWidth: MAX(1.2, 1.7 * scale)];
-            [path setLineCapStyle: NSRoundLineCapStyle];
-            [path setLineJoinStyle: NSRoundLineJoinStyle];
-            [path stroke];
-        }
+        [mark setFill];
+        [[NSBezierPath bezierPathWithOvalInRect: NSMakeRect(NSMidX(box) - r, NSMidY(box) - r, 2 * r, 2 * r)] fill];
+    } else {
+        [path moveToPoint: NSMakePoint(NSMinX(box) + 4 * scale, NSMaxY(box) - 8.1 * scale)];
+        [path lineToPoint: NSMakePoint(NSMinX(box) + 7.2 * scale, NSMaxY(box) - 11.6 * scale)];
+        [path lineToPoint: NSMakePoint(NSMinX(box) + 11.9 * scale, NSMaxY(box) - 4 * scale)];
+        NSAquaStrokeGlyph(path, 2.1 * scale, mark);
     }
-    CGContextRestoreGState(ctx);
 }
 
 /* A toggle looks the same wherever it is drawn: once its box is on the device pixel grid, the pixels depend only
-   on the kind, state, highlight, enabled and active flags, the control size and the scale. Drawing it takes several
-   path rasterizations (fill, shade, outline, mark), and a window of options draws dozens of them every time a
-   view is displayed, so the first draw at a whole number scale renders the toggle into an image that later draws
-   reuse. Other transforms (rotated, skewed, fractional scales) draw directly. */
-#define NSAQUA_TOGGLE_PAD 2 // points around the box in the cached image, for the antialiased outline
+   on the kind, state, highlight and enabled flags, the control size, the accent colour and the scale. Drawing it takes
+   several path rasterizations, and a window of options draws dozens of them every time a view is displayed, so the
+   first draw at a whole number scale renders the toggle into an image that later draws reuse. Other transforms
+   (rotated, skewed, fractional scales) draw directly. */
+#define NSAQUA_TOGGLE_PAD 2 // points around the box in the cached image, for the antialiased edge
 
-static CGImageRef NSAquaCachedToggleImage(BOOL radio, NSInteger state, BOOL highlighted, BOOL enabled, BOOL active,
+static CGImageRef NSAquaCachedToggleImage(BOOL radio, NSInteger state, BOOL highlighted, BOOL enabled,
                                           NSControlSize controlSize, int scale)
 {
     static NSMutableDictionary *cache;
-    NSString *key = [NSString stringWithFormat: @"%d.%ld.%d.%d.%d.%ld.%d.%d", radio, (long) state, highlighted, enabled, active,
-                                                 (long) controlSize, scale, NSAquaDrawsDark()];
+    NSColor *accent = [[NSColor controlAccentColor] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+    unsigned rgb = (unsigned) lround([accent redComponent] * 255) << 16 | (unsigned) lround([accent greenComponent] * 255) << 8 |
+                   (unsigned) lround([accent blueComponent] * 255);
+    NSString *key = [NSString stringWithFormat: @"%d.%ld.%d.%d.%ld.%d.%d.%x", radio, (long) state, highlighted, enabled,
+                                                 (long) controlSize, scale, NSAquaDrawsDark(), rgb];
 
     @synchronized([NSGraphicsStyle class]) {
         if (cache == nil)
@@ -1686,7 +1689,7 @@ static CGImageRef NSAquaCachedToggleImage(BOOL radio, NSInteger state, BOOL high
         CGFloat topOffset = NSAquaToggleBoxRect(NSMakeRect(0, 0, 18, 18), radio, controlSize).origin.y;
         NSRect rect = NSMakeRect(NSAQUA_TOGGLE_PAD - NSAquaToggleBoxInset(radio, controlSize),
                                  NSAQUA_TOGGLE_PAD - topOffset, 18, 18);
-        NSAquaDrawToggleUncached(rect, radio, state, highlighted, enabled, active, controlSize);
+        NSAquaDrawToggleUncached(rect, radio, state, highlighted, enabled, controlSize);
         [NSGraphicsContext restoreGraphicsState];
         image = CGBitmapContextCreateImage(bitmap);
         CGContextRelease(bitmap);
@@ -1702,7 +1705,7 @@ static CGImageRef NSAquaCachedToggleImage(BOOL radio, NSInteger state, BOOL high
 }
 
 static void NSAquaDrawToggle(NSRect rect, BOOL radio, NSInteger state, BOOL highlighted, BOOL enabled,
-                             BOOL active, NSControlSize controlSize)
+                             NSControlSize controlSize)
 {
     CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
     CGAffineTransform t = CGContextGetCTM(ctx);
@@ -1712,9 +1715,7 @@ static void NSAquaDrawToggle(NSRect rect, BOOL radio, NSInteger state, BOOL high
 
     if (t.b == 0 && t.c == 0 && sx == sy && sx >= 1 && sx <= 4 && sx == floor(sx)) {
         NSRect box = NSAquaSnapToDevicePixels(ctx, NSAquaToggleBoxRect(rect, radio, controlSize));
-        // The blue look needs the active flag only when the box is not pressed.
-        BOOL activeKey = active || pressed;
-        CGImageRef image = NSAquaCachedToggleImage(radio, state, pressed, enabled, activeKey, controlSize, (int) sx);
+        CGImageRef image = NSAquaCachedToggleImage(radio, state, pressed, enabled, controlSize, (int) sx);
 
         if (image != NULL) {
             CGRect target = CGRectMake(NSMinX(box) - NSAQUA_TOGGLE_PAD, NSMinY(box) - NSAQUA_TOGGLE_PAD,
@@ -1724,35 +1725,49 @@ static void NSAquaDrawToggle(NSRect rect, BOOL radio, NSInteger state, BOOL high
             return;
         }
     }
-    NSAquaDrawToggleUncached(rect, radio, state, highlighted, enabled, active, controlSize);
+    NSAquaDrawToggleUncached(rect, radio, state, highlighted, enabled, controlSize);
 }
 
 - (void) drawCheckBoxInRect: (NSRect) rect
                       state: (NSInteger) state
                 highlighted: (BOOL) highlighted
                     enabled: (BOOL) enabled
-                     active: (BOOL) active
                 controlSize: (NSControlSize) controlSize
 {
-    NSAquaDrawToggle(rect, NO, state, highlighted, enabled, active, controlSize);
+    NSAquaDrawToggle(rect, NO, state, highlighted, enabled, controlSize);
 }
 
 - (void) drawRadioButtonInRect: (NSRect) rect
                          state: (NSInteger) state
                    highlighted: (BOOL) highlighted
                        enabled: (BOOL) enabled
-                        active: (BOOL) active
                    controlSize: (NSControlSize) controlSize
 {
-    NSAquaDrawToggle(rect, YES, state, highlighted, enabled, active, controlSize);
+    NSAquaDrawToggle(rect, YES, state, highlighted, enabled, controlSize);
 }
 
 - (NSBezierPath *) toggleBoxPathInRect: (NSRect) rect radio: (BOOL) radio controlSize: (NSControlSize) controlSize {
-    CGFloat size = NSAquaToggleBoxSize(radio, controlSize);
-    NSRect box = NSAquaToggleBoxRect(rect, radio, controlSize);
+    return NSAquaToggleBoxPath(NSAquaToggleBoxRect(rect, radio, controlSize), radio);
+}
 
-    return radio ? [NSBezierPath bezierPathWithOvalInRect: box]
-                 : [NSBezierPath bezierPathWithRoundedRect: box xRadius: size * 3.5 / 14 yRadius: size * 3.5 / 14];
+// macOS 27: the track of a switch is a capsule, the accent colour when it is on and an ink of 25 when it is off (on, in a
+// window that is not active, 36), with a white capsule as its knob that is 2 points inside the track and 32 of 54 points
+// of its length (21 of 36 at the mini size, 1.5 points inside).
+// GUESS: a disabled switch is drawn at half strength. Test: appkit-switch-look.m
+- (void) drawSwitchInRect: (NSRect) track on: (BOOL) on enabled: (BOOL) enabled active: (BOOL) active flipped: (BOOL) flipped {
+    CGFloat strength = enabled ? 1 : 0.5, height = NSHeight(track), inset = height < 18 ? 1.5 : 2;
+    NSRect knob = NSInsetRect(track, inset, inset);
+
+    knob.size.width = MAX(NSHeight(knob), round(NSWidth(track) * 0.59));
+    if (on)
+        knob.origin.x = NSMaxX(track) - inset - NSWidth(knob);
+    [(on && active ? NSAquaMixInk([NSColor controlAccentColor], 0, strength)
+                   : NSAquaInk((on ? 36 : NSAquaTrackLevel) * strength)) setFill];
+    [NSAquaRoundedPath(track, height / 2) fill];
+    [NSGraphicsContext saveGraphicsState];
+    // a disabled knob is translucent: only its own colour shows over the track
+    NSAquaDrawCapsuleKnob(knob, enabled ? 1 : 0.6, flipped);
+    [NSGraphicsContext restoreGraphicsState];
 }
 
 @end

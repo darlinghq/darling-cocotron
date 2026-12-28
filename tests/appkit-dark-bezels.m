@@ -174,7 +174,7 @@ static void testToggles(void) {
             double l = luma(d, 8 + 2 + 3, 8 + 10);
 
             if (!on)
-                CHECK(l >= 0.2 && l <= 0.55, "%s off dark box luma %.2f", radio ? "radio" : "checkbox", l);
+                CHECK(l >= 0.22 && l <= 0.36, "%s off dark box luma %.2f", radio ? "radio" : "checkbox", l);
             // the title is light in the dark appearance
             double maxTitle = 0;
             for (int x = 8 + 22; x < 8 + 60; x++)
@@ -186,7 +186,8 @@ static void testToggles(void) {
                 [b2 setButtonType: radio ? NSRadioButton : NSSwitchButton];
                 [b2 setTitle: @"Title"];
                 NSBitmapImageRep *a = render(aqua, b2);
-                CHECK(luma(a, 8 + 2 + 3, 8 + 10) > 0.85, "%s off Aqua box is not white", radio ? "radio" : "checkbox");
+                double al = luma(a, 8 + 2 + 3, 8 + 10);
+                CHECK(al < 50 / 255.0 - 0.008 && al > 0.12, "%s off Aqua box luma %.3f (expected translucent black ink over 50/255 backdrop)", radio ? "radio" : "checkbox", al);
             }
         }
 }
