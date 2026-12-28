@@ -68,11 +68,11 @@ static char centersPlaceholderKey;
     [[self _searchCell] setRecentsAutosaveName: name];
 }
 
-- (int) maximumRecents {
+- (NSInteger) maximumRecents {
     return [[self _searchCell] maximumRecents];
 }
 
-- (void) setMaximumRecents: (int) maxRecents {
+- (void) setMaximumRecents: (NSInteger) maxRecents {
     [[self _searchCell] setMaximumRecents: maxRecents];
 }
 

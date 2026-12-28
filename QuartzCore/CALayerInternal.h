@@ -116,6 +116,8 @@ static inline BOOL CASurfaceChangedSince(IOSurfaceRef surface, uint32_t seed) {
 // Whether self is becoming the presentation copy of the layer that -initWithLayer: got. Only such
 // a copy takes the values of the subclass's properties.
 - (BOOL) _isPresentationCopyOf: (id) layer;
+// Whether cornerRadius rounds the contents also without masksToBounds.
+- (BOOL) _roundsOwnContent;
 // Lock-free check for whether any animations are currently attached to the layer.
 - (BOOL) _hasAnyAnimations;
 // -displayIfNeeded, also for a layer to redraw because of its animations at its local time.
@@ -198,4 +200,6 @@ __attribute__((visibility("hidden"))) BOOL CALayerSetRectComponent(CGRect *rect,
                             atTime: (CFTimeInterval) time;
 @end
 
-NSMutableDictionary *_CALayerValues(CALayer *self, BOOL create);
+NSDictionary *_CALayerValues(CALayer *self);
+// nil removes it.
+__attribute__((visibility("hidden"))) void _CALayerSetValue(CALayer *self, NSString *key, id value);

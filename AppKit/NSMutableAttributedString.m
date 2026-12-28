@@ -25,6 +25,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSMutableParagraphStyle.h>
 #import <AppKit/NSTextAttachment.h>
 #import <CoreText/CoreText.h>
+#include "darling-ustring.h"
 
 // Whether the font lacks a glyph for a composed character sequence. With selectors, one for a variation selector counts
 // (U+FE0E, U+FE0F), which can ask for another font.
@@ -120,7 +121,7 @@ static BOOL isColorFont(NSFont *font) {
                     BOOL emoji = (charToTest >= 0xD83C && charToTest <= 0xD83E) || (charToTest >= 0x2300 && charToTest < 0x2C00);
                     if (sequence.location == position && (sequence.length > 1 || emoji)) {
                         NSString *text = [string substringWithRange: sequence];
-                        emoji = emoji || [text rangeOfString: @"\uFE0F" options: NSLiteralSearch].length > 0;
+                        emoji = emoji || [text rangeOfString: DARLING_USTR("\uFE0F") options: NSLiteralSearch].length > 0;
                         BOOL lacks = fontLacksGlyphForSequence(font, text, YES);
                         NSFont *substitute = emoji || lacks ? [self _substituteFontForText: text userFont: font] : nil;
                         BOOL color = isColorFont(substitute) && !isColorFont(font);

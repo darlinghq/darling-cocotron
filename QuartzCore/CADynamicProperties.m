@@ -204,7 +204,7 @@ static id nilValue(void) {
 }
 
 static id valueOfProperty(CALayer *self, CADynamicProperty *property) {
-    id value = [_CALayerValues(self, NO) objectForKey: property->name];
+    id value = [_CALayerValues(self) objectForKey: property->name];
 
     if (value == nil)
         value = [[self class] defaultValueForKey: property->name];
@@ -242,7 +242,7 @@ static void setValueOfProperty(CALayer *self, CADynamicProperty *property, id va
             reference->object = value;
         stored = reference;
     }
-    [_CALayerValues(self, YES) setObject: stored forKey: key];
+    _CALayerSetValue(self, key, stored);
     if (notifies)
         [self didChangeValueForKey: key];
     if ([[self class] needsDisplayForKey: key])
@@ -412,7 +412,7 @@ static BOOL canArchive(id value) {
 }
 
 - (void) _encodeDynamicProperties: (CAArchiveWriter *) writer {
-    NSDictionary *values = [[_CALayerValues(self, NO) copy] autorelease];
+    NSDictionary *values = [[_CALayerValues(self) copy] autorelease];
 
     for (NSString *key in values) {
         CADynamicProperty *property = propertyNamed(object_getClass(self), key);
@@ -502,7 +502,7 @@ static id copyDecodedValue(CAArchiveReader *reader, CADynamicProperty *property)
             CADynamicProperty *property = propertyNamed(object_getClass(self), [key substringFromIndex: 1]);
             id value = property != nil ? copyDecodedValue(reader, property) : nil;
             if (value != nil)
-                [_CALayerValues(self, YES) setObject: value forKey: property->name];
+                _CALayerSetValue(self, property->name, value);
             [value release];
         }
     }
