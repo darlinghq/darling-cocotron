@@ -31,6 +31,22 @@
 @class CGSX11InputContext;
 @class CGSConnectionX11;
 
+// The pixels that a toplevel window was last drawn from (see -presentBackingBytes:...). A lock guards the list of them; nothing
+// is waited for while it is held. Whoever reads the pixels retains the owner under the lock, which keeps them valid whatever
+// becomes of the window.
+typedef struct CGSX11Backing {
+	struct CGSX11Backing* next;
+	Window window;
+	id owner; // nil: the window is not in the list
+	const void* bytes;
+	size_t width, height, rowBytes;
+} CGSX11Backing;
+
+// Draws the whole window of this process from these pixels, through any connection and on any thread. NO, and nothing is
+// drawn, when they are not all that it shows: the window has another size, a border or child windows, or a layer tree draws it.
+// The window's own thread can be drawing into the pixels meanwhile.
+BOOL CGSX11DrawWindowFromBacking(Display* display, Window window);
+
 @interface CGSWindowX11 : CGSWindow {
 @public
 	CGSConnectionX11* _x11Connection; // Not retained; the connection owns us.
@@ -38,6 +54,7 @@
 	Window _window;
 	NSString* _title;
 	GC _gc;                  // for putting the contents on the window; created when first needed
+	CGSX11Backing _backing;
 	BOOL _contentsShaped;    // the window's shape follows the alpha of its contents
 	NSData* _contentsOutline; // the XRectangles of the contents' outline
 	NSData* _contentsShape;   // what was last set: the outline and the child windows

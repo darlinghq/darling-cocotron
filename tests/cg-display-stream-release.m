@@ -19,8 +19,7 @@ static void run(double seconds) {
     }
 }
 
-// The magenta pixels of the last frame of a stream of the screen without a window that does not exist. This process draws its
-// own window only after the stream has started, so that the first frame does not have it.
+// The magenta pixels of the last frame of a stream of the screen without a window that does not exist
 static int look(void) {
     size_t width = CGDisplayBounds(CGMainDisplayID()).size.width, height = CGDisplayBounds(CGMainDisplayID()).size.height;
     dispatch_queue_t queue = dispatch_queue_create("frames", NULL);

@@ -88,6 +88,68 @@ static void putImage(Display* display, Window window, GC gc, XImage* image, CGRe
 }
 #endif
 
+static pthread_mutex_t backingsLock = PTHREAD_MUTEX_INITIALIZER;
+static CGSX11Backing* backings;
+
+static void setBacking(CGSX11Backing* backing, CGSX11Backing value)
+{
+	[value.owner retain];
+	pthread_mutex_lock(&backingsLock);
+	id old = backing->owner;
+	if (old != nil)
+	{
+		CGSX11Backing** link = &backings;
+		while (*link != backing)
+			link = &(*link)->next;
+		*link = backing->next;
+	}
+	*backing = value;
+	if (value.owner != nil)
+	{
+		backing->next = backings;
+		backings = backing;
+	}
+	pthread_mutex_unlock(&backingsLock);
+	[old release]; // without the lock: this can free the pixels
+}
+
+BOOL CGSX11DrawWindowFromBacking(Display* display, Window window)
+{
+	CGSX11Backing backing = { 0 };
+	pthread_mutex_lock(&backingsLock);
+	for (CGSX11Backing* known = backings; known != NULL && backing.owner == nil; known = known->next)
+		if (known->window == window)
+			backing = *known;
+	[backing.owner retain];
+	pthread_mutex_unlock(&backingsLock);
+	if (backing.owner == nil)
+		return NO;
+
+	Window root, parent, *children = NULL;
+	unsigned count = 0;
+	XWindowAttributes attributes;
+	XImage* image = NULL;
+	if (XGetWindowAttributes(display, window, &attributes) && attributes.border_width == 0 &&
+		attributes.width == backing.width && attributes.height == backing.height &&
+		XQueryTree(display, window, &root, &parent, &children, &count) && count == 0)
+		image = createImage(display, attributes.visual, (unsigned) attributes.depth, (char*) backing.bytes,
+			(unsigned) backing.width, (unsigned) backing.height, backing.rowBytes);
+	if (children != NULL)
+		XFree(children);
+	if (image != NULL)
+	{
+		GC gc = XCreateGC(display, window, 0, NULL);
+		image->byte_order = LSBFirst;
+		image->bitmap_bit_order = LSBFirst;
+		putImage(display, window, gc, image, CGRectMake(0, 0, backing.width, backing.height));
+		XFreeGC(display, gc);
+		image->data = NULL;
+		X11DestroyImage(image);
+	}
+	[backing.owner release];
+	return image != NULL;
+}
+
 // X11's stacking requests need both windows mapped, which is the only precondition
 // XConfigureWindow() does not check for us.
 static BOOL isViewable(Display* display, Window window)
@@ -270,6 +332,7 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 	[_inputContext destroy];
 	[_inputContext release];
 
+	[self discardPresentedBacking];
 	if (_display != NULL && _gc != None)
 		XFreeGC(_display, _gc);
 	if (_display != NULL && _window != None)
@@ -720,8 +783,9 @@ static void presentContents(const void* bytes, size_t rowBytes, CGSize size, voi
 	[self withContentsFunction: presentContents context: &present];
 }
 
-// The pixels the UI layer drew are put on the window where they are: the XImage points at them, and nothing is
-// kept (the owner is not retained: the pixels are shown before the call returns). The image has the depth of the window's visual (the window of an alpha visual is composited by the window manager,
+// The pixels the UI layer drew are put on the window where they are: the XImage points at them. They are shown before the call
+// returns; the owner is kept for the pictures that this process takes of the window, also while its main thread waits for one.
+// The image has the depth of the window's visual (the window of an alpha visual is composited by the window manager,
 // which takes the premultiplied pixels as they are).
 -(BOOL) presentBackingBytes:(const void*) bytes width:(size_t) width height:(size_t) height
 	bytesPerRow:(size_t) rowBytes damage:(CGRect) damage opaque:(BOOL) opaque owner:(id) owner
@@ -744,11 +808,18 @@ static void presentContents(const void* bytes, size_t rowBytes, CGSize size, voi
 	image->bitmap_bit_order = LSBFirst;
 	putImage(_display, _window, _gc, image, part);
 	[self _shapeToplevelToContents: (const uint8_t*) bytes rowBytes: rowBytes size: CGSizeMake(width, height)];
+	setBacking(&_backing, (CGSX11Backing) { .window = _window, .owner = owner, .bytes = bytes, .width = width, .height = height,
+		.rowBytes = rowBytes });
 	// The pixels are the caller's
 	image->data = NULL;
 	X11DestroyImage(image);
 	XFlush(_display);
 	return YES;
+}
+
+-(void) discardPresentedBacking
+{
+	setBacking(&_backing, (CGSX11Backing) { 0 });
 }
 
 // Without a compositor an X11 window cannot be translucent: the window takes the outline of what

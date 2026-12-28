@@ -515,9 +515,10 @@ typedef struct {
 // accumulated since the window last showed the backing, until the next present or until the UI layer says the backing was
 // replaced (-discardPresentedBacking), whichever comes first; the bytes are read whenever the window shows the backing, not
 // necessarily during the call, and the UI layer may draw into them again meanwhile (the window shows what they hold then). A
-// window system that shows the pixels at once (X11) keeps nothing of them. A window system that paces its frames and
-// holds them back while the window is not ready (Wayland: not configured, a configure not applied yet, fullscreen not
-// settled) copies the bytes into its own buffer when it shows them, once per frame, and no more than that.
+// window system that shows the pixels at once (X11) reads them again only for a picture that this process takes of the window,
+// on any thread. A window system that paces its frames and holds them back while the window is not ready (Wayland: not
+// configured, a configure not applied yet, fullscreen not settled) copies the bytes into its own buffer when it shows them,
+// once per frame, and no more than that.
 // Returns NO, and shows nothing, when the window system has no such path (the UI layer then presents its backing by
 // other means), YES when the window shows the backing now or will.
 -(BOOL) presentBackingBytes:(const void*) bytes width:(size_t) width height:(size_t) height

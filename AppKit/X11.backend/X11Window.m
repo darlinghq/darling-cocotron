@@ -566,6 +566,7 @@ static NSArray<NSData *> *windowIconImages(X11Display *display) {
     if (_layerDrawableOwner != nil && _layerDrawableOwner != owner)
         return;
     _layerDrawableOwner = owner;
+    [_cgsWindow discardPresentedBacking];
     _layerDrawableSyncs = syncs;
     [self updateLayerPresentationHints];
 }
@@ -913,6 +914,7 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
     // several times, so set everything to nil/NULL/0.
     [_context release];
     _context = nil;
+    [_cgsWindow discardPresentedBacking];
 
     // The window system's window is not heard any more.
     [_cgsWindow setToplevelEventProc: NULL info: NULL];
@@ -1007,6 +1009,7 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
         if (![_context resizeWithNewSize: size]) {
             [_context release];
             _context = nil;
+            [_cgsWindow discardPresentedBacking];
             [_delegate platformWindowDidInvalidateCGContext: self];
         }
     }
@@ -1332,7 +1335,7 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
                                  bytesPerRow: O2SurfaceGetBytesPerRow(surface)
                                       damage: CGRectMake(0, 0, width, height)
                                       opaque: NO
-                                       owner: _context])
+                                       owner: surface])
             [self openGLFlushBuffer];
     }
     // Layer trees in child windows show the pixels drawn beneath them (see
@@ -1431,6 +1434,7 @@ static void X11WindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *ev
         // at the new device size, and the window and its views are told before they redraw.
         [_context release];
         _context = nil;
+        [_cgsWindow discardPresentedBacking];
         [_delegate platformWindowDidInvalidateCGContext: self];
         if ([_delegate respondsToSelector: @selector(platformWindow:didChangeBackingScaleFrom:)])
             [_delegate platformWindow: self didChangeBackingScaleFrom: event->oldScale];
