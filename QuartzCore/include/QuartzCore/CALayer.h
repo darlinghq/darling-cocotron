@@ -265,8 +265,7 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
 @property(copy) CALayerCornerCurve cornerCurve;
 @property CACornerMask maskedCorners;
 @property BOOL masksToBounds;
-// These properties retain the public layer state. CARenderer does not yet
-// apply Core Image filters when drawing.
+// CARenderer draws the CIGaussianBlur filters of `filters`. The other filters are only stored.
 @property(retain) CALayer *mask;
 @property(copy) NSArray *filters;
 @property(retain) id compositingFilter;

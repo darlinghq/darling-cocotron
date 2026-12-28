@@ -17,6 +17,7 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#import "CARetire.h"
 #import <QuartzCore/CAEmitterLayer.h>
 
 #import <Foundation/NSMethodSignature.h>
@@ -42,7 +43,13 @@ CAEmitterLayerRenderMode const kCAEmitterLayerAdditive = @"additive";
 
 @implementation CAEmitterLayer
 
-NS_EXTRA_SYNTHESIZE_COPY(CAEmitterLayer, emitterCells, _emitterCells, NSArray<CAEmitterCell *> *, emitterCells, setEmitterCells:)
+- (NSArray<CAEmitterCell *> *) emitterCells {
+    return NS_EXTRA(CAEmitterLayer, self)->_emitterCells;
+}
+
+- (void) setEmitterCells: (NSArray<CAEmitterCell *> *) cells {
+    CAReplaceObject((id *) &NS_EXTRA(CAEmitterLayer, self)->_emitterCells, [cells copy]);
+}
 NS_EXTRA_SYNTHESIZE_ASSIGN(CAEmitterLayer, birthRate, _birthRate, float, birthRate, setBirthRate:)
 NS_EXTRA_SYNTHESIZE_ASSIGN(CAEmitterLayer, lifetime, _lifetime, float, lifetime, setLifetime:)
 NS_EXTRA_SYNTHESIZE_ASSIGN(CAEmitterLayer, emitterPosition, _emitterPosition, CGPoint, emitterPosition, setEmitterPosition:)

@@ -804,6 +804,11 @@ static void* g_nativeObserver;
 	return NULL;
 }
 
+-(BOOL) canReadScreen
+{
+	return NO;
+}
+
 -(BOOL) canPostEvents
 {
 	return NO;

@@ -1,6 +1,6 @@
 // Copyright (C) 2026 Lubos Dolezel
 //
-// Documents named in the process arguments of an application that has no document types.
+// Documents named in the process arguments of an application that names no document class.
 //
 // Documented: the document controller (NSDocumentController) is the part of a document-based
 // application that opens files; an application declares the documents it can open with
@@ -12,12 +12,17 @@
 //     -application:openFiles: are alike: launching finishes without any use of the document
 //     controller (nothing is opened or made, no error is presented, no alert or window appears),
 //     whether the program calls -finishLaunching itself or -run does;
-//   - an application with CFBundleDocumentTypes opens the argument as a document through the
-//     document controller: an existing text file opens as an instance of the document class,
+//   - an application whose CFBundleDocumentTypes name an NSDocumentClass opens the argument as a
+//     document through the document controller: an existing text file opens as an instance of the document class,
 //     and a word that is not a file reaches the document controller too, also after the delegate's
 //     -application:openFile: answered NO;
 //   - a delegate whose -application:openFile: answers NO changes nothing for the applications
 //     without document types: the document controller is still not used.
+// Observed on macOS 26.7.3 (x86_64) with this test: an application whose CFBundleDocumentTypes
+// entries name no NSDocumentClass (the "viewer" bundle) behaves like one without document types,
+// also when it is started without an argument: no untitled document is asked for, not even when
+// the application has made an NSDocumentController subclass that names a default type and its
+// document class. With such a controller the "docs" bundle does ask for one (the control).
 // The test starts itself once per case (and, for the bundled cases, from a copy of itself placed in
 // a temporary application bundle), observes the document controller through the public methods
 // it is asked to open and make documents with, and prints PASS when every child agrees. Needs a
@@ -38,6 +43,7 @@ static int controllerCalls;  // document controller asked to open or make a docu
 static int errorsPresented;  // -presentError: of the application or the controller
 static int alertsShown;      // alert or modal window run
 static int documentsRead;    // ProbeDocument instances that read a file
+static int untitledRequests; // document controller asked for an untitled document
 
 @interface ProbeDocument : NSDocument
 @end
@@ -48,6 +54,19 @@ static int documentsRead;    // ProbeDocument instances that read a file
     return YES;
 }
 - (void) makeWindowControllers {
+}
+@end
+
+// A controller that offers an untitled document whatever the Info.plist declares.
+@interface ProbeController : NSDocumentController
+@end
+
+@implementation ProbeController
+- (NSString *) defaultType {
+    return @"public.plain-text";
+}
+- (Class) documentClassForType: (NSString *) type {
+    return [ProbeDocument class];
 }
 @end
 
@@ -74,7 +93,7 @@ static int documentsRead;    // ProbeDocument instances that read a file
 
 // Hooks: counters on the public methods that open and make documents, present errors and run
 // alerts. The ones that would block (errors, alerts, modal windows) are counted and not run.
-static IMP originalOpenURL, originalOpenCompletion, originalMake;
+static IMP originalOpenURL, originalOpenCompletion, originalMake, originalUntitled;
 
 static void replace(Class c, SEL sel, id block) {
     Method m = class_getInstanceMethod(c, sel);
@@ -114,6 +133,15 @@ static void installHooks(void) {
                     self, @selector(makeDocumentWithContentsOfURL:ofType:error:), url, type, error);
         });
     }
+    if ((m = class_getInstanceMethod(dc, @selector(openUntitledDocumentAndDisplay:error:))) != NULL) {
+        originalUntitled = method_getImplementation(m);
+        replace(dc, @selector(openUntitledDocumentAndDisplay:error:),
+                ^id(id self, BOOL display, NSError **error) {
+            untitledRequests++;
+            return ((id(*)(id, SEL, BOOL, NSError **)) originalUntitled)(
+                    self, @selector(openUntitledDocumentAndDisplay:error:), display, error);
+        });
+    }
     replace(app, @selector(presentError:), ^BOOL(id self, NSError *error) {
         errorsPresented++;
         return YES;
@@ -150,7 +178,15 @@ static int childPassed(void) {
             fprintf(stderr, "FAIL: the document controller was not asked to open the word\n");
             ok = 0;
         }
+        if (arg != NULL && strcmp(arg, "none") == 0 && untitledRequests == 0) {
+            fprintf(stderr, "FAIL: no untitled document was asked for\n");
+            ok = 0;
+        }
         return ok;
+    }
+    if (untitledRequests != 0) {
+        fprintf(stderr, "FAIL: an untitled document was asked for %d times\n", untitledRequests);
+        ok = 0;
     }
     if (controllerCalls != 0) {
         fprintf(stderr, "FAIL: the document controller was used %d times\n", controllerCalls);
@@ -178,6 +214,13 @@ static int child(void) {
         installHooks();
         NSApplication *app = [NSApplication sharedApplication];
         [app setActivationPolicy: NSApplicationActivationPolicyAccessory];
+        if (getenv("ARGDOC_CONTROLLER") != NULL) {
+            [[ProbeController alloc] init]; // the first controller made is the shared one
+            if (![[NSDocumentController sharedDocumentController] isKindOfClass: [ProbeController class]]) {
+                fprintf(stderr, "FAIL: the shared document controller is not the one of this test\n");
+                return 1;
+            }
+        }
         static id delegate;
         const char *kindOfDelegate = getenv("ARGDOC_DELEGATE");
         if (kindOfDelegate != NULL) {
@@ -213,6 +256,11 @@ static int spawnChild(const char *exe, const char *kind, const char *launch, con
     else
         unsetenv("ARGDOC_DELEGATE");
     setenv("ARGDOC_ARG", argName, 1);
+    // Only the starts without an argument use the controller subclass.
+    if (strcmp(argName, "none") == 0 && strcmp(kind, "bare") != 0)
+        setenv("ARGDOC_CONTROLLER", "1", 1);
+    else
+        unsetenv("ARGDOC_CONTROLLER");
     char *childArgv[3] = {(char *) exe, arg[0] != 0 ? (char *) arg : NULL, NULL};
     pid_t pid;
     if (posix_spawn(&pid, exe, NULL, NULL, childArgv, environ) != 0) {
@@ -229,7 +277,8 @@ static int spawnChild(const char *exe, const char *kind, const char *launch, con
     return 0;
 }
 
-static NSString *makeBundle(NSString *dir, NSString *name, NSString *exe, BOOL withTypes) {
+static NSString *makeBundle(NSString *dir, NSString *name, NSString *exe, BOOL withTypes,
+                            NSString *documentClass) {
     NSFileManager *fm = [NSFileManager defaultManager];
     NSString *macos = [dir stringByAppendingFormat: @"/%@.app/Contents/MacOS", name];
     [fm createDirectoryAtPath: macos withIntermediateDirectories: YES attributes: nil error: NULL];
@@ -240,12 +289,15 @@ static NSString *makeBundle(NSString *dir, NSString *name, NSString *exe, BOOL w
             [@"test.argdoc." stringByAppendingString: name], @"CFBundleIdentifier",
             @"probe", @"CFBundleName", @"APPL", @"CFBundlePackageType", @"1", @"CFBundleVersion",
             @"NSApplication", @"NSPrincipalClass", nil];
-    if (withTypes)
-        [info setObject: [NSArray arrayWithObject: [NSDictionary dictionaryWithObjectsAndKeys:
-                    @"Probe Text", @"CFBundleTypeName", @"Editor", @"CFBundleTypeRole",
-                    [NSArray arrayWithObject: @"public.plain-text"], @"LSItemContentTypes",
-                    @"ProbeDocument", @"NSDocumentClass", nil]]
-                 forKey: @"CFBundleDocumentTypes"];
+    if (withTypes) {
+        NSMutableDictionary *type = [NSMutableDictionary dictionaryWithObjectsAndKeys:
+                @"Probe Text", @"CFBundleTypeName",
+                documentClass ? @"Editor" : @"Viewer", @"CFBundleTypeRole",
+                [NSArray arrayWithObject: @"public.plain-text"], @"LSItemContentTypes", nil];
+        if (documentClass)
+            [type setObject: documentClass forKey: @"NSDocumentClass"];
+        [info setObject: [NSArray arrayWithObject: type] forKey: @"CFBundleDocumentTypes"];
+    }
     [info writeToFile: [dir stringByAppendingFormat: @"/%@.app/Contents/Info.plist", name] atomically: NO];
     return copy;
 }
@@ -271,8 +323,9 @@ int main(int argc, char **argv) {
         // Bare executable: no bundle, no Info.plist.
         NSString *bare = [dir stringByAppendingPathComponent: @"bare"];
         [[NSFileManager defaultManager] copyItemAtPath: exe toPath: bare error: NULL];
-        NSString *plain = makeBundle(dir, @"plain", exe, NO);
-        NSString *docs = makeBundle(dir, @"docs", exe, YES);
+        NSString *plain = makeBundle(dir, @"plain", exe, NO, nil);
+        NSString *viewer = makeBundle(dir, @"viewer", exe, YES, nil);
+        NSString *docs = makeBundle(dir, @"docs", exe, YES, @"ProbeDocument");
 
         struct { const char *name; const char *value; } args[] = {
             {"word", "Public"}, {"file", [file UTF8String]}};
@@ -283,12 +336,15 @@ int main(int argc, char **argv) {
                     const char *delegate = d == 0 ? NULL : d == 1 ? "noopen" : "refuse";
                     failures += spawnChild([bare UTF8String], "bare", launches[l], delegate, args[a].name, args[a].value);
                     failures += spawnChild([plain UTF8String], "plain", launches[l], delegate, args[a].name, args[a].value);
+                    failures += spawnChild([viewer UTF8String], "viewer", launches[l], delegate, args[a].name, args[a].value);
                 }
                 failures += spawnChild([docs UTF8String], "docs", launches[l], NULL, args[a].name, args[a].value);
                 // The documented-type control with a delegate that refuses the argument.
                 failures += spawnChild([docs UTF8String], "docs", launches[l], "refuse", args[a].name, args[a].value);
             }
         failures += spawnChild([bare UTF8String], "bare", "run", NULL, "none", "");
+        failures += spawnChild([viewer UTF8String], "viewer", "run", NULL, "none", "");
+        failures += spawnChild([docs UTF8String], "docs", "run", NULL, "none", "");
         [[NSFileManager defaultManager] removeItemAtPath: dir error: NULL];
     }
     if (failures == 0)
