@@ -443,7 +443,7 @@ static NSDictionary *unboundedAttributes(NSDictionary *attributes) {
                NSMinY([_layoutManager lineFragmentRectForGlyphAtIndex: index effectiveRange: &part]) == NSMinY(fragment)) {
             NSRect next = [_layoutManager lineFragmentUsedRectForGlyphAtIndex: index effectiveRange: NULL];
             left = MIN(left, NSMinX(next));
-            right = NSMaxX(next);
+            right = MAX(right, NSMaxX(next));
             index = NSMaxRange(part);
         }
         NSRange chars = [_layoutManager characterRangeForGlyphRange: NSMakeRange(start, index - start) actualGlyphRange: NULL];
