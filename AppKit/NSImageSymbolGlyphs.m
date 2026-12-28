@@ -967,6 +967,131 @@ static void drawHatchedShapes(NSRect box, CGFloat line) {
     }
 }
 
+// An arrow that turns up to a head at the side, for the reply (backward) and forward buttons of mail. With two heads
+// (reply to all), the second one is open and stands before the arrow.
+static void drawTurnedArrow(NSRect box, CGFloat line, BOOL forward, BOOL two) {
+#define SIDE(x, y) at(box, forward ? 1 - (x) : (x), y)
+    if (two) {
+        NSBezierPath *head = strokePath(line);
+        [head moveToPoint: SIDE(0.24, 0.9)];
+        [head lineToPoint: SIDE(0, 0.6)];
+        [head lineToPoint: SIDE(0.24, 0.3)];
+        [head stroke];
+        box = part(box, 0.22, 0, 1, 1);
+    }
+    NSBezierPath *path = strokePath(line);
+    [path moveToPoint: SIDE(0, 0.6)];
+    [path lineToPoint: SIDE(0.4, 0.96)];
+    [path lineToPoint: SIDE(0.4, 0.76)];
+    [path curveToPoint: SIDE(1, 0.06) controlPoint1: SIDE(0.8, 0.76) controlPoint2: SIDE(1, 0.45)];
+    [path curveToPoint: SIDE(0.4, 0.42) controlPoint1: SIDE(0.86, 0.34) controlPoint2: SIDE(0.7, 0.42)];
+    [path lineToPoint: SIDE(0.4, 0.24)];
+    [path closePath];
+    [path stroke];
+#undef SIDE
+}
+
+static void drawArrowTurnedBack(NSRect box, CGFloat line) { drawTurnedArrow(box, line, NO, NO); }
+static void drawArrowsTurnedBack(NSRect box, CGFloat line) { drawTurnedArrow(box, line, NO, YES); }
+static void drawArrowTurnedForward(NSRect box, CGFloat line) { drawTurnedArrow(box, line, YES, NO); }
+
+// A bin with a cross on it.
+static void drawXBin(NSRect box, CGFloat line) {
+    static const CGFloat handle[4][2] = {{0.34, 0.84}, {0.38, 1}, {0.62, 1}, {0.66, 0.84}};
+    static const CGFloat bin[4][2] = {{0.12, 0.84}, {0.2, 0}, {0.8, 0}, {0.88, 0.84}};
+    strokeLine(box, line, 0.02, 0.84, 0.98, 0.84);
+    [polyline(box, line, handle, 4, NO) stroke];
+    [polyline(box, line, bin, 4, NO) stroke];
+    strokeLine(box, line, 0.36, 0.24, 0.64, 0.58);
+    strokeLine(box, line, 0.36, 0.58, 0.64, 0.24);
+}
+
+// An envelope over three arrows that point down.
+static void drawEnvelopeArrows(NSRect box, CGFloat line) {
+    static const CGFloat envelope[4][2] = {{0, 0.46}, {1, 0.46}, {1, 1}, {0, 1}};
+    static const CGFloat flap[3][2] = {{0, 1}, {0.5, 0.68}, {1, 1}};
+    [polyline(box, line, envelope, 4, YES) stroke];
+    [polyline(box, line, flap, 3, NO) stroke];
+    for (int i = 0; i < 3; i++) {
+        const CGFloat x = 0.17 + 0.33 * i, tip[3][2] = {{x - 0.11, 0.12}, {x, 0}, {x + 0.11, 0.12}};
+        strokeLine(box, line, x, 0.3, x, 0);
+        [polyline(box, line, tip, 3, NO) stroke];
+    }
+}
+
+// A bell with a line across it.
+static void drawBellSlash(NSRect box, CGFloat line) {
+    NSBezierPath *bell = strokePath(line);
+    [bell moveToPoint: at(box, 0.1, 0.2)];
+    [bell lineToPoint: at(box, 0.22, 0.36)];
+    [bell lineToPoint: at(box, 0.22, 0.58)];
+    [bell curveToPoint: at(box, 0.5, 0.96) controlPoint1: at(box, 0.22, 0.82) controlPoint2: at(box, 0.34, 0.96)];
+    [bell curveToPoint: at(box, 0.78, 0.58) controlPoint1: at(box, 0.66, 0.96) controlPoint2: at(box, 0.78, 0.82)];
+    [bell lineToPoint: at(box, 0.78, 0.36)];
+    [bell lineToPoint: at(box, 0.9, 0.2)];
+    [bell closePath];
+    [bell stroke];
+    [[NSBezierPath bezierPathWithOvalInRect: part(box, 0.39, -0.03, 0.61, 0.13)] fill];
+    strokeLine(box, line, 0, 1, 1, 0);
+}
+
+static void appendCrescent(NSBezierPath *path, NSRect sq) {
+    [path moveToPoint: at(sq, 0.46, 0.8)];
+    [path curveToPoint: at(sq, 0.52, 0.2) controlPoint1: at(sq, 0.1, 0.68) controlPoint2: at(sq, 0.14, 0.2)];
+    [path curveToPoint: at(sq, 0.8, 0.42) controlPoint1: at(sq, 0.66, 0.2) controlPoint2: at(sq, 0.76, 0.3)];
+    [path curveToPoint: at(sq, 0.46, 0.8) controlPoint1: at(sq, 0.58, 0.32) controlPoint2: at(sq, 0.32, 0.5)];
+    [path closePath];
+}
+
+// A crescent in a circle; filled, it is cut out of the disc.
+static void drawMoonCircle(NSRect box, CGFloat line) {
+    NSRect sq = squareOf(box);
+    strokeOval(sq, line);
+    NSBezierPath *moon = [NSBezierPath bezierPath];
+    appendCrescent(moon, sq);
+    [moon fill];
+}
+
+static void drawMoonCircleFill(NSRect box, CGFloat line) {
+    NSRect sq = squareOf(box);
+    NSBezierPath *disc = discPath(sq);
+    appendCrescent(disc, sq);
+    [disc fill];
+}
+
+static void drawExclamationAt(NSRect box, CGFloat line, CGFloat x) {
+    strokeLine(box, 2 * line, x, 0.38, x, 0.94);
+    [[NSBezierPath bezierPathWithOvalInRect: part(box, x - 0.09, 0, x + 0.09, 0.18)] fill];
+}
+
+static void drawExclamation(NSRect box, CGFloat line) { drawExclamationAt(box, line, 0.5); }
+
+static void drawTwoExclamations(NSRect box, CGFloat line) {
+    drawExclamationAt(box, line, 0.3);
+    drawExclamationAt(box, line, 0.7);
+}
+
+// A filled triangle with an exclamation mark cut out of it.
+static void drawExclamationTriangleFill(NSRect box, CGFloat line) {
+    static const CGFloat triangle[3][2] = {{0.5, 0.96}, {1, 0.06}, {0, 0.06}};
+    static const CGFloat mark[4][2] = {{0.42, 0.68}, {0.58, 0.68}, {0.56, 0.36}, {0.44, 0.36}};
+    NSBezierPath *path = polyline(box, line, triangle, 3, YES);
+    [path setWindingRule: NSEvenOddWindingRule];
+    [path appendBezierPath: polyline(box, line, mark, 4, YES)];
+    [path appendBezierPathWithOvalInRect: part(box, 0.42, 0.13, 0.58, 0.29)];
+    [path fill];
+}
+
+// A disc with an arrow pointing up cut out of it.
+static void drawCircleArrowUpFill(NSRect box, CGFloat line) {
+    static const CGFloat arrow[9][2] = {{0.5, 0.82}, {0.77, 0.55}, {0.69, 0.47}, {0.555, 0.605}, {0.555, 0.2},
+                                        {0.445, 0.2}, {0.445, 0.605}, {0.31, 0.47}, {0.23, 0.55}};
+    NSRect sq = squareOf(box);
+    NSBezierPath *disc = discPath(sq);
+    [disc appendBezierPath: polyline(sq, line, arrow, 9, YES)];
+    [disc fill];
+}
+
 static const struct {
     const char *name;
     GlyphDrawer draw;
@@ -987,6 +1112,11 @@ static const struct {
     { "arrow.up.arrow.down", drawArrowsUpDown },
     { "arrow.up.circle", drawCircleArrowUp },
     { "arrow.up.circle.dotted", drawCircleArrowUpDotted },
+    { "arrow.up.circle.fill", drawCircleArrowUpFill },
+    { "arrowshape.turn.up.backward", drawArrowTurnedBack },
+    { "arrowshape.turn.up.backward.2", drawArrowsTurnedBack },
+    { "arrowshape.turn.up.forward", drawArrowTurnedForward },
+    { "bell.slash", drawBellSlash },
     { "bolt", drawBolt },
     { "bolt.horizontal", drawBoltHorizontal },
     { "bubbles.and.sparkles", drawBubbleSparkles },
@@ -1008,7 +1138,11 @@ static const struct {
     { "doc.text.magnifyingglass", drawDocMagnifier },
     { "document.viewfinder.fill", drawDocViewfinderFill },
     { "eject.fill", drawEjectFill },
+    { "envelope.and.arrow.3.down", drawEnvelopeArrows },
     { "escape", drawEscape },
+    { "exclamationmark", drawExclamation },
+    { "exclamationmark.2", drawTwoExclamations },
+    { "exclamationmark.triangle.fill", drawExclamationTriangleFill },
     { "filemenu.and.selection", drawMenuSelection },
     { "folder", drawFolder },
     { "folder.fill", drawFolderFill },
@@ -1028,6 +1162,8 @@ static const struct {
     { "memorychip", drawChip },
     { "metal", drawHexagonM },
     { "minus.forwardslash.plus", drawMinusSlashPlus },
+    { "moon.circle", drawMoonCircle },
+    { "moon.circle.fill", drawMoonCircleFill },
     { "network", drawNetwork },
     { "number", drawNumber },
     { "paintbrush", drawBrush },
@@ -1070,6 +1206,7 @@ static const struct {
     { "textformat.size.smaller", drawSizeSmaller },
     { "tray", drawTray },
     { "waveform", drawWaveform },
+    { "xmark.bin", drawXBin },
     { "xmark.circle.fill", drawXmarkCircleFill },
     { "xmark.diamond", drawXDiamond },
     { "xmark.seal", drawXSeal },
