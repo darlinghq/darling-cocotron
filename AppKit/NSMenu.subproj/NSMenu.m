@@ -967,6 +967,10 @@ static BOOL validateItem(NSMenu *menu, NSMenuItem *item) {
                             atIndex: index];
 }
 
+// Documented: the action of an item that opens a submenu. The menu code opens the submenu itself.
+- (void) submenuAction: (id) sender {
+}
+
 // Sends the action of an enabled item the way a choice made in the menu does,
 // without updating or validating the menu first. A disabled item does nothing.
 - (void) performActionForItemAtIndex: (NSInteger) index {

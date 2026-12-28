@@ -78,6 +78,7 @@ NS_EXTRA_SYNTHESIZE_RETAIN(NSMenuItem, badge, _badge, NSMenuItemBadge *, badge, 
     [item setSubmenu: submenu];
     [item setTarget: submenu];
     [item setAction: @selector(submenuAction:)];
+    [item setTag: 0];
     return item;
 }
 
