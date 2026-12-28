@@ -50,6 +50,9 @@ __attribute__((visibility("hidden"))) BOOL _NSAccessibilityLegacyIsAttributeSett
 __attribute__((visibility("hidden"))) SEL _NSAccessibilityModernSetterForAttribute(NSString *attribute);
 // Whether a method comes from AppKit and not from a subclass elsewhere.
 __attribute__((visibility("hidden"))) BOOL _NSAccessibilityIsOwnMethod(id element, SEL selector);
+// The old action methods, on top of the -accessibilityPerform... ones
+__attribute__((visibility("hidden"))) NSArray *_NSAccessibilityLegacyActionNames(id element);
+__attribute__((visibility("hidden"))) void _NSAccessibilityLegacyPerformAction(id element, NSString *action);
 // Answers NO, and does nothing, for an attribute that is not one of the element's own or cannot be set.
 __attribute__((visibility("hidden"))) BOOL _NSAccessibilitySetOwnAttributeValue(id element, NSString *attribute, id value);
 __attribute__((visibility("hidden"))) void _NSAccessibilityLegacySetAttributeValue(id element, NSString *attribute, id value);
@@ -60,6 +63,7 @@ __attribute__((visibility("hidden"))) void _NSAccessibilityLegacySetAttributeVal
 // The names of the attributes it has besides the common ones
 - (NSArray *) _accessibilityOwnAttributeNames;
 - (BOOL) _accessibilityCanSetAttribute: (NSString *) attribute;
+- (NSArray *) _accessibilityOwnActionNames;
 @end
 
 // Keys for properties without an attribute constant of their own.
@@ -223,10 +227,11 @@ __attribute__((visibility("hidden"))) void _NSAccessibilityLegacySetAttributeVal
         return [NSArray array];                                                                     \
     }                                                                                               \
     - (NSArray *) accessibilityActionNames {                                                        \
-        return [NSArray array];                                                                     \
+        return _NSAccessibilityLegacyActionNames(self);                                             \
     }                                                                                               \
     - (NSString *) accessibilityActionDescription: (NSString *) action {                            \
         return NSAccessibilityActionDescription(action);                                            \
     }                                                                                               \
     - (void) accessibilityPerformAction: (NSString *) action {                                      \
+        _NSAccessibilityLegacyPerformAction(self, action);                                          \
     }
