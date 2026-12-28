@@ -157,6 +157,16 @@ const CGFloat NSTableViewDefaultRowHeight = 17.0f;
     return [super _replacementKeyPathForBinding: binding];
 }
 
+// Private, but programs that draw a sort indicator of their own ask the table classes for it. Black-box observation on
+// Mac OS X 10.14.4: NSTableView and NSOutlineView answer the two sort indicator images of +[NSImage imageNamed:].
++ (NSImage *) _defaultTableHeaderSortImage {
+    return [NSImage imageNamed: @"NSAscendingSortIndicator"];
+}
+
++ (NSImage *) _defaultTableHeaderReverseSortImage {
+    return [NSImage imageNamed: @"NSDescendingSortIndicator"];
+}
+
 + (Class) _binderClassForBinding: (id) binding {
     if ([binding isEqual: @"content"])
         return [_NSTableViewContentBinder class];
