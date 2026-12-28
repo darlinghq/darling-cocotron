@@ -1460,7 +1460,13 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 - (void) setStyleMask: (NSWindowStyleMask) mask {
+    NSWindowStyleMask changed = NS_EXTRA(NSWindow, self)->_styleMask ^ mask;
     NS_EXTRA(NSWindow, self)->_styleMask = mask;
+    // The close button stays the same object, and -performClose: asks it. GUESS: this also enables a button that the
+    // application had disabled before.
+    if (changed & NSWindowStyleMaskClosable)
+        [NS_EXTRA(NSWindow, self)->_standardWindowButtons[NSWindowCloseButton]
+                setEnabled: (mask & NSWindowStyleMaskClosable) != 0];
     // Update the fullscreen menu strip before _updatePlatformTitlebarKindForStyleMask: runs
     // _updateMenuViewForInvisibleTitlebar with the previous frame size.
     [self _updateMenuViewForFullScreen];
@@ -5306,7 +5312,19 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     [self orderWindow: NSWindowOut relativeTo: 0];
 }
 
+// QUIRK: a hidden close button counts for -performClose: and its menu item, a disabled one does not. Documented is only
+// that a window without a close button beeps. Evidence: black-box observation on macOS 26.7.3 (tier 2), for windows and
+// panels. Test: appkit-window-perform-close.m
+- (BOOL) _hasEnabledCloseButton {
+    const NSWindowStyleMask needed = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable;
+    return ([self styleMask] & needed) == needed && [[self standardWindowButton: NSWindowCloseButton] isEnabled];
+}
+
 - (void) performClose: (id) sender {
+    if (![self _hasEnabledCloseButton]) {
+        NSBeep();
+        return;
+    }
     [self _askToCloseByUser];
 }
 
@@ -6743,6 +6761,8 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
         return [[[self firstResponder] undoManager] canRedo];
     if ([item action] == @selector(toggleToolbarShown:))
         return _toolbar != nil;
+    if ([item action] == @selector(performClose:))
+        return [self _hasEnabledCloseButton];
 
     return YES;
 }
