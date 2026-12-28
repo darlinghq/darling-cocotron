@@ -1262,9 +1262,9 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
 // The divider can move until the subview before it is empty (minimum) or the
 // subview after it is, leaving only the divider (maximum), within the room the
 // two have between them (a collapsed one has none); a delegate may narrow that.
-- (CGFloat) minPossiblePositionOfDividerAtIndex: (int) index {
-    NSAssert(index >= 0 && index < (NSInteger) [[self _arrangedList] count] - 1,
-             @"divider index out of range");
+- (CGFloat) minPossiblePositionOfDividerAtIndex: (NSInteger) index {
+    if (![self _hasDividerAtIndex: index])
+        return -1;
 
     CGFloat start, length0, length1;
     [self _getRoomStart: &start length0: &length0 length1: &length1 aroundDividerAtIndex: index];
@@ -1285,9 +1285,9 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
     return min;
 }
 
-- (CGFloat) maxPossiblePositionOfDividerAtIndex: (int) index {
-    NSAssert(index >= 0 && index < (NSInteger) [[self _arrangedList] count] - 1,
-             @"divider index out of range");
+- (CGFloat) maxPossiblePositionOfDividerAtIndex: (NSInteger) index {
+    if (![self _hasDividerAtIndex: index])
+        return -1;
 
     CGFloat start, length0, length1;
     [self _getRoomStart: &start length0: &length0 length1: &length1 aroundDividerAtIndex: index];
