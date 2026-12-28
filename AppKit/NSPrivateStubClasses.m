@@ -19,6 +19,7 @@
 
 #import <AppKit/NSItemBadge.h>
 #import <AppKit/NSTextFieldCell.h>
+#import <AppKit/NSTextFormattingViewController.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSViewController.h>
 #import "NSStubForwarding-Private.h"
@@ -95,8 +96,6 @@ NS_STUB_FORWARDING
 NS_STUB_FORWARDING
 @end
 
-@interface _NSTextFormattingViewController : NSViewController
-@end
 @implementation _NSTextFormattingViewController
 NS_STUB_FORWARDING
 @end
