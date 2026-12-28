@@ -1340,54 +1340,37 @@ static void NSTableHeaderFill(NSRect rect, NSColor *color) {
 
 @implementation NSGraphicsStyle (NSTextField)
 
+// macOS 27: both bezel styles use the same one-point line. Disabling
+// the field dims its text. See appkit-textfield-aqua.m and appkit-toolbar-controls-aqua.m.
+static NSColor *textFieldOutlineColor(void) {
+    return NSAquaInk(NSAquaDrawsDark() ? 23 : 38);
+}
+
+- (NSBezierPath *) textFieldBezelPathInRect: (NSRect) rect inset: (CGFloat) inset {
+    if (NSWidth(rect) <= 2 * inset || NSHeight(rect) <= 2 * inset)
+        return nil;
+    return NSAquaRoundedPath(NSInsetRect(rect, inset, inset), NSAquaCornerRadius(NSHeight(rect)) - inset);
+}
+
+- (void) drawTextFieldBezelInRect: (NSRect) rect background: (NSColor *) background {
+    // Keep the translucent outline over the parent, outside the fill.
+    [background setFill];
+    [[self textFieldBezelPathInRect: rect inset: 1] fill];
+    NSAquaFillRing(rect, NSAquaCornerRadius(NSHeight(rect)), 1, textFieldOutlineColor());
+}
+
+// GUESS: a scroll view uses the field's outline ink but keeps square corners.
+- (void) drawTextFieldOutlineInRect: (NSRect) rect {
+    NSAquaFillRing(rect, 0, 1, textFieldOutlineColor());
+}
+
 - (void) drawTextFieldBorderInRect: (NSRect) rect
                     bezeledNotLine: (BOOL) bezeledNotLine
 {
-    [self drawTextFieldBorderInRect: rect bezeledNotLine: bezeledNotLine enabled: YES];
-}
-
-// Keep the light bezel metrics below. In Dark Aqua the macOS 27 outline is
-// white at 23/255, and the interior follows the same dynamic color as the cell.
-// https://developer.apple.com/documentation/appkit/nscolor/textbackgroundcolor
-// Test: checkAppearanceChange in appkit-textfield-aqua.m
-static NSColor *textFieldOutlineColor(BOOL enabled) {
-    if (NSAquaDrawsDark())
-        return [NSColor colorWithCalibratedWhite: 1 alpha: 23 / 255.0];
-    return [NSColor colorWithCalibratedWhite: 0 alpha: enabled ? 0.2 : 0.1];
-}
-
-// The one point outline of a text field bezel, blended over what is under it (NSRectFill would replace the pixels,
-// so that a window, which has no transparency, showed the outline as solid black).
-static void textFieldBezelOutline(NSRect rect, BOOL enabled) {
-    if (NSWidth(rect) <= 0 || NSHeight(rect) <= 0)
-        return;
-    [textFieldOutlineColor(enabled) setFill];
-    CGFloat sideH = MAX(0.0, NSHeight(rect) - 2);
-    NSRect outline[4] = {NSMakeRect(NSMinX(rect), NSMinY(rect), NSWidth(rect), 1),
-                         NSMakeRect(NSMinX(rect), NSMaxY(rect) - 1, NSWidth(rect), 1),
-                         NSMakeRect(NSMinX(rect), NSMinY(rect) + 1, 1, sideH),
-                         NSMakeRect(NSMaxX(rect) - 1, NSMinY(rect) + 1, 1, sideH)};
-
-    NSRectFillListUsingOperation(outline, 4, NSCompositeSourceOver);
-}
-
-- (void) drawTextFieldOutlineInRect: (NSRect) rect enabled: (BOOL) enabled {
-    textFieldBezelOutline(rect, enabled);
-}
-
-- (void) drawTextFieldBorderInRect: (NSRect) rect bezeledNotLine: (BOOL) bezeledNotLine enabled: (BOOL) enabled {
-    if (bezeledNotLine) {
-        // QUIRK: the bezel of a text field on macOS 10.14 (light appearance) is a white rectangle with a
-        // one point outline of black at 20%, 10% when the field is disabled. Not documented. Evidence: black-box
-        // renders of NSTextField on macOS 10.14.4 at 1x (tier 2), probe mac-probes/aqua-toolbar.m of the
-        // research notes. Tests: appkit-textfield-aqua.m, appkit-toolbar-controls-aqua.m (test_quirk_field_bezels)
-        [[NSColor textBackgroundColor] setFill];
-        NSRectFill(NSInsetRect(rect, 1, 1));
-        textFieldBezelOutline(rect, enabled);
-    } else {
-        [[NSColor blackColor] setFill];
-        NSFrameRect(rect);
-    }
+    if (bezeledNotLine)
+        [self drawTextFieldBezelInRect: rect background: [NSColor textBackgroundColor]];
+    else // GUESS: plain line borders use secondary ink in both appearances.
+        NSAquaFillRing(rect, 0, 1, NSAquaInk(128));
 }
 
 - (void) drawTextViewInsertionPointInRect: (NSRect) rect
@@ -1731,31 +1714,9 @@ static void NSAquaDrawPopUpChevrons(NSRect body, BOOL pullsDown, BOOL enabled, N
 
 @implementation NSGraphicsStyle (NSSearchFieldAqua)
 
-// QUIRK: the rounded text field and search field look of macOS 10.14 (light appearance): a white rounded
-// rectangle with a 4 point radius and a one point outline of black at 20% (10% when disabled); a search field has
-// a dark gray magnifying glass at its left and, when it has text, a disc of black at 50% with a white cross at its
-// right. The glyphs are smaller at the small and mini control sizes. Not documented. Evidence: black-box renders of
-// NSSearchField and NSTextField on macOS 10.14.4 at 1x (tier 2), probes mac-probes/aqua-toolbar.m and
-// aqua-toolbar-2.m of the research notes.
-// Tests: appkit-textfield-aqua.m, appkit-toolbar-controls-aqua.m (test_quirk_field_bezels, test_quirk_search_glyphs)
-- (void) drawRoundedTextFieldBezelInRect: (NSRect) rect radius: (CGFloat) radius {
-    [self drawRoundedTextFieldBezelInRect: rect radius: radius enabled: YES];
-}
-
-- (void) drawRoundedTextFieldBezelInRect: (NSRect) rect radius: (CGFloat) radius enabled: (BOOL) enabled {
-    NSBezierPath *outline = [NSBezierPath bezierPathWithRoundedRect: NSInsetRect(rect, 0.5, 0.5)
-                                                            xRadius: radius - 0.5
-                                                            yRadius: radius - 0.5];
-
-    // the edge is a translucent line over the background, so the fill stops inside it
-    [[NSColor textBackgroundColor] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect: NSInsetRect(rect, 1, 1) xRadius: MAX(radius - 1, 0)
-                                     yRadius: MAX(radius - 1, 0)] fill];
-    [textFieldOutlineColor(enabled) setStroke];
-    [outline setLineWidth: 1];
-    [outline stroke];
-}
-
+// QUIRK: search glyph geometry from macOS 10.14.4 at 1x (tier 2),
+// probes aqua-toolbar.m and aqua-toolbar-2.m. Test: test_quirk_search_glyphs
+// in appkit-toolbar-controls-aqua.m.
 static int NSAquaSizeIndex(NSControlSize controlSize) {
     return controlSize == NSSmallControlSize ? 1 : (controlSize == NSMiniControlSize ? 2 : 0);
 }

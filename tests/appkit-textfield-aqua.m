@@ -1,10 +1,7 @@
 // Copyright (C) 2026 Lubos Dolezel
 //
-// Text fields and search fields look like the Aqua ones of macOS 10.14 in the light appearance: a white bezel with a
-// one point outline of black at 20%, square for a text field and rounded for a search field, which also has a
-// magnifying glass at its left and, when it has text, a gray cancel disc at its right. Expected values were sampled
-// from renders of 140 x 22 fields on Mac OS X 10.14.4 (black-box observation; QUIRK-tagged drawing in
-// NSGraphicsStyle (NSTextField, NSSearchFieldAqua) and NSSearchFieldCell).
+// macOS 27 bezel ink and corners from published iamcgn/swiftui-web renders
+// (see NSGraphicsStyle). Search glyphs based on the macOS 10.14.4 probes.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
@@ -65,7 +62,11 @@ static void checkAppearanceChange(NSTextField *field, BOOL search) {
         rgba(rep, 95, 1, inner);
         CHECK(bg[3] == 255 && (dark ? bg[0] < 80 : bg[0] > 240));
         CHECK(inner[3] == 255 && inner[0] == bg[0]);
-        CHECK(edge[3] > 10 && edge[3] < 70 && (dark ? edge[0] > 240 : edge[0] < 15));
+        CHECK(abs(edge[3] - (dark ? 23 : 38)) <= 2 && (dark ? edge[0] > 240 : edge[0] < 15));
+        // A six-point corner leaves (1,1) outside, where the old four-point
+        // curve already had fill. Recheck after changing appearance in place.
+        rgba(rep, 1, 1, edge);
+        CHECK(edge[3] <= 5);
         CHECK(contrastingPixels(rep, search ? 24 : 6, 85, bg[0], dark) >= 20);
         if (search) {
             CHECK(contrastingPixels(rep, 4, 20, bg[0], dark) >= 8);
@@ -90,14 +91,14 @@ int main(void)
         NSTextField *field = [[NSTextField alloc] initWithFrame: NSMakeRect(0, 0, 140, 22)];
         [field setStringValue: @"Text"];
         NSBitmapImageRep *rep = render(field);
-        // the outline is black at 20% on all sides, the inside white, the corners square
+        // the outline is black at 38/255 on all sides with a white interior and clear corners
         for (int i = 0; i < 4; i++) {
             int x = i < 2 ? 70 : (i == 2 ? 0 : 139), y = i == 0 ? 0 : (i == 1 ? 21 : 11);
             rgba(rep, x, y, c);
-            CHECK(c[3] > 35 && c[3] < 70);
+            CHECK(abs(c[3] - 38) <= 2);
         }
         rgba(rep, 0, 0, c);
-        CHECK(c[3] > 35 && c[3] < 70);
+        CHECK(c[3] == 0);
         rgba(rep, 60, 3, c);
         CHECK(c[0] > 250 && c[1] > 250 && c[2] > 250 && c[3] == 255);
         rgba(rep, 138, 11, c);
@@ -110,7 +111,7 @@ int main(void)
         rgba(rep, 0, 0, c);
         CHECK(c[3] < 30);
         rgba(rep, 70, 0, c);
-        CHECK(c[3] > 35 && c[3] < 70);
+        CHECK(abs(c[3] - 38) <= 2);
         rgba(rep, 100, 11, c);
         CHECK(c[0] > 250 && c[3] == 255);
         int dark = 0;

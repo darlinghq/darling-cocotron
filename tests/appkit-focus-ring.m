@@ -220,7 +220,7 @@ int main(void)
         [button setFocusRingType: NSFocusRingTypeDefault];
 
         // the outline of a text field bezel is blended over the window: drawn over an opaque light gray it is a
-        // darker gray, not black (a copy of the translucent black would show as solid black in a window)
+        // darker gray (236 times 217/255), not black (a copy of the translucent black would show as solid black in a window)
         {
             NSBitmapImageRep *gray = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes: NULL
                                                                              pixelsWide: 140
@@ -240,9 +240,9 @@ int main(void)
             [NSGraphicsContext restoreGraphicsState];
             int c[4];
             rgba(gray, 70, 0, c);
-            CHECK(c[0] > 180 && c[0] < 200 && c[3] == 255);
+            CHECK(abs(c[0] - 201) <= 2 && c[3] == 255);
             rgba(gray, 0, 11, c);
-            CHECK(c[0] > 180 && c[0] < 200 && c[3] == 255);
+            CHECK(abs(c[0] - 201) <= 2 && c[3] == 255);
         }
 
         // an unfocused text field has no ring, a focused one has the blue ring outside its bezel and no black
@@ -257,6 +257,8 @@ int main(void)
             CHECK(ringPixel(rep, 100, fieldTop - 1, 90, 160));
             CHECK(ringPixel(rep, 170, fieldMid, 90, 160));
             CHECK(ringPixel(rep, 100, fieldTop + 22, 90, 160));
+            // The ring turns with the bezel instead of tracing the square bounds.
+            CHECK(alphaAt(rep, 29, fieldTop) < 10);
             CHECK(alphaAt(rep, 28, fieldMid) < 50);
             CHECK(alphaAt(rep, 27, fieldMid) == 0);
 

@@ -217,10 +217,9 @@ typedef struct _Margins {
 @interface NSGraphicsStyle (NSTextField)
 - (void) drawTextFieldBorderInRect: (NSRect) rect
                     bezeledNotLine: (BOOL) bezeledNotLine;
-/* The square bezel of a text field: a white rectangle and a one point outline, lighter when disabled. */
-- (void) drawTextFieldBorderInRect: (NSRect) rect bezeledNotLine: (BOOL) bezeledNotLine enabled: (BOOL) enabled;
-/* Only the one point outline of a text field bezel, preserving the caller's background fill or transparency. */
-- (void) drawTextFieldOutlineInRect: (NSRect) rect enabled: (BOOL) enabled;
+- (NSBezierPath *) textFieldBezelPathInRect: (NSRect) rect inset: (CGFloat) inset;
+- (void) drawTextFieldBezelInRect: (NSRect) rect background: (NSColor *) background;
+- (void) drawTextFieldOutlineInRect: (NSRect) rect;
 - (void) drawTextViewInsertionPointInRect: (NSRect) rect
                                     color: (NSColor *) color;
 @end
@@ -290,9 +289,6 @@ typedef struct _Margins {
 @end
 
 @interface NSGraphicsStyle (NSSearchFieldAqua)
-/* A rounded bezel in the text background color (a 4 point radius for search fields and rounded text fields). */
-- (void) drawRoundedTextFieldBezelInRect: (NSRect) rect radius: (CGFloat) radius;
-- (void) drawRoundedTextFieldBezelInRect: (NSRect) rect radius: (CGFloat) radius enabled: (BOOL) enabled;
 /* The magnifying glass and the cancel button of a search field, sized for the control size. rect is the search or
    cancel button's rectangle, in a flipped or unflipped coordinate system; the handle of the glass points down on
    the screen either way. */

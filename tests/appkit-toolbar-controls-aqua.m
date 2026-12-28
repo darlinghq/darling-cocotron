@@ -1,13 +1,8 @@
 // Copyright (C) 2026 Lubos Dolezel
 //
-// The controls of toolbars look like the Aqua ones of macOS 10.14 in the light appearance: textured (rounded and
-// square), recessed and round-rect buttons, textured segmented controls and pop-up buttons, search fields and the
-// square and rounded bezels of text fields. The expected values were measured on renders of the same controls on
-// Mac OS X 10.14.4 at 1x (black-box observation; QUIRK-tagged drawing in NSGraphicsStyle (NSTexturedControlsAqua,
-// NSSearchFieldAqua, NSTextField), NSButtonCell, NSSegmentedCell, NSPopUpButtonCell, NSTextFieldCell and
-// NSSearchFieldCell). Titles are drawn in fonts that differ between the systems, so only their colours are
-// checked, not their shapes. Passes on macOS 10.14.4.
-//
+// macOS 27 controls (published iamcgn/swiftui-web renders, see NSGraphicsStyle).
+// The compact geometry and search glyphs come from macOS 10.14.4 at 1x.
+// Fonts vary between systems, so check the ink of the titles independently.
 // Build: clang -framework AppKit appkit-toolbar-controls-aqua.m (no ARC)
 #import <AppKit/AppKit.h>
 #include <stdio.h>
@@ -451,10 +446,10 @@ static void test_quirk_textured_popup(void) {
 static void test_quirk_field_bezels(void) {
     NSTextField *t = [[[NSTextField alloc] initWithFrame: NSMakeRect(0, 0, 140, 22)] autorelease];
     NSBitmapImageRep *rep = render(t);
-    CHECK(NEAR(px(rep, 70, 0).alpha, 51, 10) && NEAR(px(rep, 0, 11).alpha, 51, 10) && px(rep, 70, 11).white == 255);
+    CHECK(NEAR(px(rep, 70, 0).alpha, 38, 2) && NEAR(px(rep, 0, 11).alpha, 38, 2) && px(rep, 70, 11).white == 255);
     [t setEnabled: NO];
     rep = render(t);
-    CHECK(NEAR(px(rep, 70, 0).alpha, 26, 8) && NEAR(px(rep, 0, 11).alpha, 26, 8)); // lighter when disabled
+    CHECK(NEAR(px(rep, 70, 0).alpha, 38, 2) && NEAR(px(rep, 0, 11).alpha, 38, 2)); // only the text dims
     [t setEnabled: YES];
     // the background colour fills the bezel inside a white line
     [t setDrawsBackground: YES];
@@ -463,31 +458,42 @@ static void test_quirk_field_bezels(void) {
     Px y = px(rep, 70, 11);
     CHECK(y.r > 240 && y.g > 240 && y.b < 30);
     CHECK(px(rep, 70, 1).b > 240);
+    CHECK(px(rep, 1, 1).alpha <= 5 && px(rep, 2, 2).alpha < 240);
     // without a background the bezel is still white
     [t setDrawsBackground: NO];
     rep = render(t);
     CHECK(px(rep, 70, 11).white == 255 && px(rep, 70, 11).alpha == 255);
 
-    // the rounded bezel has a 4 point radius, and a fixed height centred in a taller frame
+    // the rounded bezel has a 6 point radius, and a fixed height centred in a taller frame
     NSTextField *r = [[[NSTextField alloc] initWithFrame: NSMakeRect(0, 0, 140, 22)] autorelease];
     [r setBezelStyle: NSTextFieldRoundedBezel];
     rep = render(r);
     dump("rounded field", rep, 0);
-    CHECK(px(rep, 0, 0).alpha <= 5 && NEAR(px(rep, 0, 5).alpha, 51, 12) && NEAR(px(rep, 0, 11).alpha, 51, 10));
-    CHECK(NEAR(px(rep, 70, 0).alpha, 51, 10) && px(rep, 70, 11).white == 255);
+    CHECK(px(rep, 0, 0).alpha <= 5 && NEAR(px(rep, 0, 5).alpha, 38, 4) && NEAR(px(rep, 0, 11).alpha, 38, 2));
+    CHECK(NEAR(px(rep, 70, 0).alpha, 38, 2) && px(rep, 70, 11).white == 255);
+    [r setDrawsBackground: YES];
+    [r setBackgroundColor: [NSColor yellowColor]];
+    rep = render(r);
+    CHECK(px(rep, 70, 11).b < 30 && px(rep, 70, 11).r > 240 && px(rep, 70, 11).g > 240);
+    CHECK(px(rep, 1, 1).alpha <= 5);
     [r setFrameSize: NSMakeSize(140, 32)];
     rep = render(r);
     dump("rounded field in 32", rep, 70);
-    CHECK(px(rep, 70, 4).alpha <= 5 && NEAR(px(rep, 70, 5).alpha, 51, 10) && NEAR(px(rep, 70, 26).alpha, 51, 10) &&
+    CHECK(px(rep, 70, 4).alpha <= 5 && NEAR(px(rep, 70, 5).alpha, 38, 2) && NEAR(px(rep, 70, 26).alpha, 38, 2) &&
           px(rep, 70, 27).alpha <= 5);
 
     NSSearchField *s = [[[NSSearchField alloc] initWithFrame: NSMakeRect(0, 0, 160, 32)] autorelease];
     rep = render(s);
-    CHECK(px(rep, 80, 4).alpha <= 5 && NEAR(px(rep, 80, 5).alpha, 51, 10) && NEAR(px(rep, 80, 26).alpha, 51, 10));
+    CHECK(px(rep, 80, 4).alpha <= 5 && NEAR(px(rep, 80, 5).alpha, 38, 2) && NEAR(px(rep, 80, 26).alpha, 38, 2));
+    [s setDrawsBackground: YES];
+    [s setBackgroundColor: [NSColor yellowColor]];
+    rep = render(s);
+    CHECK(px(rep, 80, 2).alpha == 0 && px(rep, 80, 29).alpha == 0);
+    CHECK(px(rep, 80, 11).b < 30 && px(rep, 80, 11).r > 240 && px(rep, 80, 11).g > 240);
     [s setFrameSize: NSMakeSize(160, 22)];
     [s setEnabled: NO];
     rep = render(s);
-    CHECK(NEAR(px(rep, 80, 0).alpha, 26, 8));
+    CHECK(NEAR(px(rep, 80, 0).alpha, 38, 2));
 
     // placeholders are drawn in the placeholder text colour, black at about 25%
     NSTextField *ph = [[[NSTextField alloc] initWithFrame: NSMakeRect(0, 0, 140, 22)] autorelease];
