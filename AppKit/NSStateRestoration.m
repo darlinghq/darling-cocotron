@@ -247,6 +247,13 @@ static BOOL WindowIsSaved(NSWindow *window) {
            [delegate applicationSupportsSecureRestorableState: self];
 }
 
+// QUIRK: whether this session's windows are restored next time, which NSQuitAlwaysKeepsWindows alone decides:
+// ApplePersistenceIgnoreState describes this launch and does not turn it off. Not documented; black-box
+// observation on macOS 26.7.3 through the runtime (tier 2). Test: tests/appkit-window-restoration-persistence.m
+- (BOOL) shouldRestoreStateOnNextLaunch {
+    return DefaultsFlag(@"NSQuitAlwaysKeepsWindows");
+}
+
 // Called when the application starts to terminate, before the delegate is asked whether it
 // may. NSQuitAlwaysKeepsWindows decides whether the windows are kept.
 // QUIRK: when it is not set, the saved state of the application is deleted at quit instead of

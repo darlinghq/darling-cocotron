@@ -209,6 +209,7 @@ set(AppKit_sources
 	NSScrollEdgeEffectStyle.m
 	NSImageHintSymbolScale.m
 	NSPasteboard.m
+	NSPublicProtocols.m
 	DarlingPortalFileChooser.m
 	NSSearchFieldCell.m
 	NSOutlineView.m

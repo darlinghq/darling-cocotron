@@ -42,6 +42,9 @@
 	NSData* _contentsOutline; // the XRectangles of the contents' outline
 	NSData* _contentsShape;   // what was last set: the outline and the child windows
 	BOOL _displayOverlay;    // -becomeDisplayOverlay: made this window the cover of a display
+	Window _focusBehindOverlay;  // who had the keyboard focus when such a window took it
+	int _focusBehindOverlayRevert;
+	BOOL _overlayTookFocus;
 	// A new size that -setRegion: asked for and that the server does not show yet: the window manager carries out the request
 	// for a managed window when it gets to it
 	BOOL _resizePending;

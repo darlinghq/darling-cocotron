@@ -43,6 +43,7 @@
 #include <algorithm>
 #include <atomic>
 #include <mutex>
+#include <optional>
 #include <time.h>
 #include <unordered_map>
 #include "CAMetalLogLimiter.h"
@@ -496,6 +497,26 @@ struct ObjCReleaseGuard {
 	~ObjCReleaseGuard() {
 		[obj release];
 	}
+};
+
+// Makes a GL context current and keeps it bound to this thread until the end of the scope. A context that other threads
+// use as well stays bound between two GL calls only inside CGLLockContext, and is bound by the first call, not before.
+struct GLContextHold {
+	CGLContextObj context;
+	CGLContextObj previous;
+
+	explicit GLContextHold(CGLContextObj glContext) : context(CGLRetainContext(glContext)), previous(CGLGetCurrentContext()) {
+		CGLLockContext(context);
+		CGLSetCurrentContext(context);
+		glGetError();
+	}
+	~GLContextHold() {
+		CGLSetCurrentContext(previous);
+		CGLUnlockContext(context);
+		CGLReleaseContext(context);
+	}
+	GLContextHold(const GLContextHold&) = delete;
+	GLContextHold& operator=(const GLContextHold&) = delete;
 };
 
 } // namespace
@@ -1546,7 +1567,35 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	// decided before the drawable lock is taken, as dropping a swapchain takes it
 	BOOL swapchain = [self updateSwapchain];
 
+	// The GL context is taken before the drawable lock. The main thread can have the context bound when it takes that lock
+	// in -prepareRender, so a thread that waited for the context with the lock held would block it.
+	// Test: tests/quartzcore-metal-layer-change-while-rendering.m
+	const auto drawableContext = [&]() -> CGLContextObj {
+		const BOOL possible = !swapchain && _device && _drawableSize.width > 0 && _drawableSize.height > 0;
+		return possible ? NS_EXTRA(CALayer, self)->_context.glContext : NULL;
+	};
+	CGLContextObj glContext = drawableContext();
+	std::optional<GLContextHold> hold;
+	if (glContext) {
+		hold.emplace(glContext);
+	}
+	decltype(_drawables) dropped; // goes after the lock
+
 	[_drawableCondition lock];
+
+	if (hold && NS_EXTRA(CALayer, self)->_context.glContext != glContext) {
+		// The layer got another context during the wait for this one: -_setContext: makes the drawables for that one.
+		[_drawableCondition unlock];
+		return;
+	}
+
+	if (!hold && drawableContext()) {
+		// Another thread completed what drawables need before this one had the lock, and may have made them already.
+		// Dropping those without making new ones would leave the layer without any.
+		[_drawableCondition unlock];
+		[self recreateDrawables];
+		return;
+	}
 
 	// drop all queued presentations
 	for (NSUInteger i = 0; i < _queuedDrawableCount; ++i) {
@@ -1565,7 +1614,12 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 		if (drawable) {
 			drawable->disown();
 		}
-		drawable = nullptr;
+	}
+	// A drawable deletes its GL objects, which can wait for a thread that holds the GL context and waits for this lock.
+	// With the context held here there is no such wait, and the memory is free before the new drawables are made.
+	std::swap(_drawables, dropped);
+	if (hold) {
+		dropped = {};
 	}
 	_usableDrawablesBitmap = 0;
 
@@ -1575,16 +1629,13 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 		return;
 	}
 
-	if (!_device || !NS_EXTRA(CALayer, self)->_context.glContext || _drawableSize.width == 0 || _drawableSize.height == 0) {
+	// the device and the size can have changed during the wait for the context as well
+	if (!hold || !drawableContext()) {
 		// can't create new drawables; a layer without a context gets them in -nextDrawable
 		[_drawableCondition broadcast];
 		[_drawableCondition unlock];
 		return;
 	}
-
-	CGLContextObj prev = CGLGetCurrentContext();
-	CGLContextObj glContext = NS_EXTRA(CALayer, self)->_context.glContext;
-	CGLSetCurrentContext(glContext);
 
 	CAMetalZeroCopyFlushDeferredGLObjects(glContext);
 
@@ -1612,8 +1663,6 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 			_showsFrameFromBefore = NO;
 		}
 	}
-
-	CGLSetCurrentContext(prev);
 }
 
 // Whether a present is queued that -prepareRender has not composited yet. The
@@ -1756,7 +1805,8 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 		if (_lastPresentedDrawable) {
 			_lastPresentedDrawable->didPresent();
 		}
-		_lastPresentedDrawable = drawable;
+		// the one before goes outside of the block, as in -recreateDrawables
+		std::swap(_lastPresentedDrawable, drawable);
 	}
 }
 
@@ -1878,11 +1928,12 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	//
 	// FIXME: if we're the layer for a root view, this won't be called (i think) so we'll just be leaked.
 	//        we'll probably have to add another private method to be called when the layer is released externally (e.g. by the layer context).
+	std::shared_ptr<CAMetalDrawableActual> last; // goes outside of the block, as in -recreateDrawables
 	@synchronized(self) {
 		if (_lastPresentedDrawable) {
 			// no way to tell if it was actually presented or not, so assume it was dropped
 			_lastPresentedDrawable->didDrop();
-			_lastPresentedDrawable = nullptr;
+			std::swap(_lastPresentedDrawable, last);
 		}
 	}
 	[super removeFromSuperlayer];

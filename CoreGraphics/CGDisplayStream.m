@@ -20,6 +20,7 @@
 #import <CoreGraphics/CGBitmapContext.h>
 #import <CoreGraphics/CGDisplayStream.h>
 #import <CoreGraphics/CGImage.h>
+#import <CoreGraphics/CGSWindow.h>
 #import <Foundation/Foundation.h>
 #import <IOSurface/IOSurfaceRef.h>
 #include <stdlib.h>
@@ -32,7 +33,11 @@
 
 // Where the window system lets the screen be read (see CGDirectDisplay.m), a stream reads it at its frame
 // interval. Elsewhere its frames come from a ScreenCast portal through PipeWire.
-extern CGImageRef CGSCopyScreenImage(CGRect rect, bool showsCursor);
+extern CGImageRef CGSCopyFilteredScreenImage(CGRect rect, bool showsCursor, CFDictionaryRef filter, bool again);
+
+const CFStringRef _kCGSDisplayStreamWindow = CFSTR("_kCGSDisplayStreamWindow");
+const CFStringRef _kCGSDisplayStreamExcludedProcesses = CFSTR("_kCGSDisplayStreamExcludedProcesses");
+const CFStringRef _kCGSDisplayStreamExceptedWindows = CFSTR("_kCGSDisplayStreamExceptedWindows");
 
 const CFStringRef kCGDisplayStreamShowCursor = CFSTR("kCGDisplayStreamShowCursor");
 const CFStringRef kCGDisplayStreamSourceRect = CFSTR("kCGDisplayStreamSourceRect");
@@ -105,6 +110,8 @@ enum {
     dispatch_queue_t _pollQueue;
     dispatch_source_t _pollTimer;
     CFDataRef _previousPixels;
+    // The properties that choose the windows in the frames, NULL for the whole screen.
+    CFDictionaryRef _filter;
 #if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
     struct darling_screen_capture_stream *_capture;
 #endif
@@ -330,6 +337,10 @@ static IOSurfaceRef createSurface(size_t width, size_t height, uint32_t pixelFor
     _preserveAspectRatio = propertyBool(properties, kCGDisplayStreamPreserveAspectRatio, NO);
     _sourceRect = propertyRect(properties, kCGDisplayStreamSourceRect, &_hasSourceRect);
     _destinationRect = propertyRect(properties, kCGDisplayStreamDestinationRect, &_hasDestinationRect);
+    if (properties != NULL && (CFDictionaryContainsKey(properties, _kCGSDisplayStreamWindow) ||
+            CFDictionaryContainsKey(properties, _kCGSDisplayStreamExcludedProcesses) ||
+            CFDictionaryContainsKey(properties, _kCGSDisplayStreamExceptedWindows)))
+        _filter = CFDictionaryCreateCopy(NULL, properties);
     {
         size_t i, count = _queueDepth;
         _surfaces = calloc(count, sizeof(IOSurfaceRef));
@@ -366,6 +377,7 @@ static IOSurfaceRef createSurface(size_t width, size_t height, uint32_t pixelFor
     }
     if (_runLoopSource != NULL) { CFRunLoopSourceInvalidate(_runLoopSource); CFRelease(_runLoopSource); }
     if (_queue != NULL) dispatch_release(_queue);
+    if (_filter != NULL) CFRelease(_filter);
     [_pending release];
     [_handler release];
     [super dealloc];
@@ -394,6 +406,9 @@ static IOSurfaceRef createSurface(size_t width, size_t height, uint32_t pixelFor
 }
 - (CGRect) capturedRect {
     CGRect bounds = CGDisplayBounds(_display);
+    // A single window is not cut at the display's edge.
+    if (_filter != NULL && CFDictionaryContainsKey(_filter, _kCGSDisplayStreamWindow))
+        return _hasSourceRect ? _sourceRect : CGRectNull;
     return _hasSourceRect ? CGRectIntersection(_sourceRect, bounds) : bounds;
 }
 - (CGRect) outputRectForSource: (CGRect) source {
@@ -459,11 +474,17 @@ static IOSurfaceRef createSurface(size_t width, size_t height, uint32_t pixelFor
 // One reading of the window system, on the poll queue: a frame when the screen changed, else the idle status.
 - (void) pollScreen: (CGRect) source {
     @autoreleasepool {
-        CGRect destination = [self outputRectForSource: source];
-        if (CGRectIsNull(destination) || CGRectIsEmpty(destination)) return;
-        CGImageRef image = CGSCopyScreenImage(source, _showCursor);
+        CGImageRef image = CGSCopyFilteredScreenImage(source, _showCursor, _filter, true);
         if (image == NULL) {
-            [self stopFromBackend];
+            // A single window can be hidden, or not have drawn itself yet: its frames go on when it can be read.
+            if (_filter == NULL || !CFDictionaryContainsKey(_filter, _kCGSDisplayStreamWindow))
+                [self stopFromBackend];
+            return;
+        }
+        CGRect destination = [self outputRectForSource: CGRectIsNull(source)
+            ? CGRectMake(0, 0, CGImageGetWidth(image), CGImageGetHeight(image)) : source];
+        if (CGRectIsNull(destination) || CGRectIsEmpty(destination)) {
+            CGImageRelease(image);
             return;
         }
         CFDataRef pixels = CGDataProviderCopyData(CGImageGetDataProvider(image));
@@ -510,6 +531,8 @@ static IOSurfaceRef createSurface(size_t width, size_t height, uint32_t pixelFor
             _surfaceStrides[slot], space, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
         CGColorSpaceRelease(space);
         if (context != NULL) {
+            // A window's picture can be transparent, and cover less than the one that was in the surface before.
+            if (_filter != NULL) CGContextClearRect(context, CGRectMake(0, 0, _outputWidth, _outputHeight));
             // The destination counts rows from the top, a context from the bottom.
             CGContextDrawImage(context, CGRectMake(destination.origin.x,
                 _outputHeight - CGRectGetMaxY(destination), destination.size.width, destination.size.height), image);
@@ -545,9 +568,9 @@ static IOSurfaceRef createSurface(size_t width, size_t height, uint32_t pixelFor
     if (_running) return kCGErrorSuccess;
     if (_surfaceCount == 0) return kCGErrorFailure;
     CGRect source = [self capturedRect];
-    if (CGRectIsEmpty(CGDisplayBounds(_display)) || CGRectIsNull(source) || CGRectIsEmpty(source))
+    if (CGRectIsEmpty(CGDisplayBounds(_display)) || (CGRectIsEmpty(source) && (_filter == NULL || _hasSourceRect)))
         return kCGErrorIllegalArgument;
-    CGImageRef probe = CGSCopyScreenImage(source, false);
+    CGImageRef probe = CGSCopyFilteredScreenImage(source, false, _filter, false);
     if (probe != NULL) {
         CGImageRelease(probe);
         [self markRunning];
@@ -561,6 +584,8 @@ static IOSurfaceRef createSurface(size_t width, size_t height, uint32_t pixelFor
         dispatch_resume(_pollTimer);
         return kCGErrorSuccess;
     }
+    // A ScreenCast portal gives the whole screen.
+    if (_filter != NULL) return kCGErrorFailure;
 #if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
     {
         CGRect bounds = CGDisplayBounds(_display);

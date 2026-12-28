@@ -1,7 +1,7 @@
 // CFLAGS: -framework CoreGraphics
 /* Checks CGSGetNumberOfDisplayModes against CGSGetCurrentDisplayMode and
- * CGSGetDisplayModeDescriptionOfLength, and the resolution in pixels per inch at words 10 and 11 of each mode's
- * description. Needs a display; without one it prints SKIP and exits 77. */
+ * CGSGetDisplayModeDescriptionOfLength, and the resolution in pixels per inch at words 10 and 11 and the pixels
+ * per point at word 52 of each mode's description. Needs a display; without one it prints SKIP and exits 77. */
 #include <CoreGraphics/CoreGraphics.h>
 #include <dlfcn.h>
 #include <math.h>
@@ -11,6 +11,12 @@
 
 static int failures;
 #define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
+
+static float scaleOf(const uint32_t *record) {
+    float scale;
+    memcpy(&scale, record + 52, sizeof(scale));
+    return scale;
+}
 
 int main(void) {
     int (*numModes)(CGDirectDisplayID, int *) = dlsym(RTLD_DEFAULT, "CGSGetNumberOfDisplayModes");
@@ -45,6 +51,7 @@ int main(void) {
         memset(record, 0, sizeof(record));
         CHECK(describe(display, i, record, sizeof(record)) == kCGErrorSuccess);
         CHECK(record[10] != 0 && record[11] != 0);
+        CHECK(scaleOf(record) >= 1);
         // the resolution is the mode's own, not the current one's
         if (record[2] <= narrowest) { narrowest = record[2]; lowest = record[10]; }
         if (record[2] >= widest) { widest = record[2]; highest = record[10]; }
@@ -62,6 +69,9 @@ int main(void) {
             size = CGSizeMake(size.height, size.width);
         CHECK(record[10] == (uint32_t) ceil(wide * 25.4 / size.width - 1e-6));
         CHECK(record[11] == (uint32_t) ceil(high * 25.4 / size.height - 1e-6));
+        CHECK(scaleOf(record) == (float) wide / CGDisplayModeGetWidth(mode));
+        memset(record, 0xEE, sizeof(record));
+        CHECK(describe(display, current, record, 211) == kCGErrorSuccess && record[52] == 0xEEEEEEEE); // no part of it
     }
     CGDisplayModeRelease(mode);
 

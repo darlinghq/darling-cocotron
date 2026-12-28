@@ -594,6 +594,32 @@ void CGEventSetLocation(CGEventRef event, CGPoint location)
 	if (!event)
 		return;
 	[(CGEvent*) event setLocation: location];
+	if (((CGEvent*) event)->_fields[kCGSEventHasWindowLocation] != 0)
+	{
+		CGEventSetWindowLocation(event, CGPointMake(-1, -1));
+		((CGEvent*) event)->_fields[kCGSEventHasWindowLocation] = 0;
+	}
+}
+
+void CGEventSetWindowLocation(CGEventRef event, CGPoint location)
+{
+	CGEvent* e = (CGEvent*) event;
+
+	if (!event)
+		return;
+	e->_fields[kCGSEventWindowLocationX] = (int64_t) doubleBits(location.x);
+	e->_fields[kCGSEventWindowLocationY] = (int64_t) doubleBits(location.y);
+	e->_fields[kCGSEventHasWindowLocation] = 1;
+}
+
+CGPoint CGEventGetWindowLocation(CGEventRef event)
+{
+	CGEvent* e = (CGEvent*) event;
+
+	if (!event)
+		return CGPointZero;
+	return CGPointMake(bitsDouble((uint64_t) e->_fields[kCGSEventWindowLocationX]),
+		bitsDouble((uint64_t) e->_fields[kCGSEventWindowLocationY]));
 }
 
 void CGEventKeyboardGetUnicodeString(CGEventRef event, UniCharCount maxStringLength, UniCharCount *actualStringLength, UniChar *unicodeString)

@@ -29,6 +29,7 @@
 #import <AppKit/NSPrivateConstants.h>
 
 NSString *const NSAppearanceNameAqua = @"NSAppearanceNameAqua";
+NSString *const NSAppearanceNameFunctionRow = @"NSAppearanceNameFunctionRow"; // Undocumented
 NSString *const NSAppearanceNameDarkAqua = @"NSAppearanceNameDarkAqua";
 NSString *const NSAppearanceNameSystem = @"NSAppearanceNameSystem";
 NSString *const NSAppearanceNameTouchBar = @"NSAppearanceNameTouchBar";

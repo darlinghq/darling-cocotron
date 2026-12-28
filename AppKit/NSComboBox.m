@@ -33,6 +33,10 @@ NSString *const NSComboBoxWillDismissNotification =
 NSString *const NSComboBoxWillPopUpNotification =
         @"NSComboBoxWillPopUpNotification";
 
+@interface NSTextView (NSComboBoxEditing)
+- (BOOL) _beginEditing;
+@end
+
 @implementation NSComboBox
 
 + (Class) cellClass {
@@ -221,6 +225,10 @@ NSString *const NSComboBoxWillPopUpNotification =
 
     if ([textView rangeForUserCompletion].location != NSNotFound)
         return NO;
+
+    // GUESS: choosing an item with the keyboard begins editing, so that the delegate can refuse it.
+    if ((selector == @selector(moveUp:) || selector == @selector(moveDown:)) && ![textView _beginEditing])
+        return YES;
 
     if (index == NSNotFound) {
         // With a data source the items are not stored here, so the typed text has nowhere to be kept.

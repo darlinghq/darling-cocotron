@@ -26,6 +26,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTableView.h>
 #import <Foundation/NSKeyedArchiver.h>
 
+@interface NSTextView (NSComboBoxEditing)
+- (BOOL) _beginEditing;
+@end
+
 @interface NSComboTableView : NSTableView
 @end
 
@@ -489,6 +493,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _buttonPressed = NO;
 
     if (selectedIndex != NSNotFound && selectedIndex < [items count]) {
+        // GUESS: choosing from the list begins editing, as with the keyboard, so that the delegate can refuse it.
+        NSText *current = [controlView respondsToSelector: @selector(currentEditor)] ? [(NSControl *) controlView currentEditor] : nil;
+        if ([current isKindOfClass: [NSTextView class]] && ![(NSTextView *) current _beginEditing])
+            return YES;
+
         id object = [items objectAtIndex: selectedIndex];
         [self setObjectValue: object];
         [nc postNotificationName: NSComboBoxSelectionDidChangeNotification object: controlView];

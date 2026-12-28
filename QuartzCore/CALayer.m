@@ -252,6 +252,16 @@ static void advanceShadowGeneration(uint32_t *generation) {
     [NS_EXTRA(CALayer, self)->_mask _setContext: context];
 }
 
+unsigned long CALayerChangeStamp(CALayer *layer) {
+    return __atomic_load_n(&NS_EXTRA(CALayer, layer)->_changeStamp, __ATOMIC_RELAXED);
+}
+
+static void markChanged(CALayer *self) {
+    static unsigned long stamps;
+    __atomic_store_n(&NS_EXTRA(CALayer, self)->_changeStamp, __atomic_add_fetch(&stamps, 1, __ATOMIC_RELAXED),
+                     __ATOMIC_RELAXED);
+}
+
 // A layer is changed from whatever thread the app uses, but its _context is not retained: the
 // context clears it while it is torn down, on the main thread. Another thread that read the
 // pointer and then messaged it could reach a context that is being freed, and a perform it
@@ -260,16 +270,27 @@ static void advanceShadowGeneration(uint32_t *generation) {
 // caller keeps alive and which the perform retains, to do it there; it looks at the pointer
 // only to skip the hop for a layer that has no context.
 - (void) _startContextTimer {
+    markChanged(self);
     if (![NSThread isMainThread]) {
         if (NS_EXTRA(CALayer, self)->_context == nil)
             return;
-        [self performSelectorOnMainThread: @selector(_startContextTimer)
+        // One request at a time: a thread that changes layers fast would queue more than the main thread can handle.
+        if (__atomic_exchange_n(&NS_EXTRA(CALayer, self)->_frameRequested, 1, __ATOMIC_ACQ_REL) != 0)
+            return;
+        [self performSelectorOnMainThread: @selector(_handleFrameRequest)
                                withObject: nil
                             waitUntilDone: NO
                                     modes: [NSArray arrayWithObjects: NSDefaultRunLoopMode, NSRunLoopCommonModes,
                                              @"NSModalPanelRunLoopMode", nil]];
         return;
     }
+    [NS_EXTRA(CALayer, self)->_context startTimerIfNeeded];
+}
+
+// The frame is drawn later on this thread, so it shows every change that found the request pending. A change after the
+// exchange makes a new request.
+- (void) _handleFrameRequest {
+    __atomic_exchange_n(&NS_EXTRA(CALayer, self)->_frameRequested, 0, __ATOMIC_ACQ_REL);
     [NS_EXTRA(CALayer, self)->_context startTimerIfNeeded];
 }
 
@@ -397,6 +418,7 @@ static void advanceShadowGeneration(uint32_t *generation) {
         return;
     NS_EXTRA(CALayer, self)->_anchorPoint = value;
     [self _markShadowChanged];
+    markChanged(self);
 }
 
 - (CGPoint) position {
@@ -443,6 +465,7 @@ static void advanceShadowGeneration(uint32_t *generation) {
 
     NS_EXTRA(CALayer, self)->_position = value;
     [self _markShadowPlacementChanged];
+    markChanged(self);
 }
 
 - (CGRect) bounds {
@@ -467,6 +490,7 @@ static void advanceShadowGeneration(uint32_t *generation) {
     BOOL sizeChanged = !CGSizeEqualToSize(oldBounds.size, value.size);
     NS_EXTRA(CALayer, self)->_bounds = value;
     [self _markShadowChanged];
+    markChanged(self);
     // QUIRK: a change of the bounds (an origin-only one included) marks the layer as
     // needing layout when needsLayoutOnGeometryChange is YES (the default), and
     // not when it is NO, a size change included. Position, anchorPoint,
@@ -670,6 +694,7 @@ static BOOL CALayerTransformIsAffine(CATransform3D t) {
 
     NS_EXTRA(CALayer, self)->_opacity = value;
     [self _markShadowPlacementChanged];
+    markChanged(self);
 }
 
 - (BOOL) isOpaque {
@@ -693,6 +718,7 @@ static BOOL CALayerTransformIsAffine(CATransform3D t) {
         return;
     NS_EXTRA(CALayer, self)->_opaque = value;
     [self _markShadowChanged];
+    markChanged(self);
 }
 
 // Setting a property to the value it already has changes nothing on screen,
@@ -1676,6 +1702,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
         return;
     value = [value copy];
     CAReplaceObject((id *) &NS_EXTRA(CALayer, self)->_filters, value);
+    [self _markShadowChanged];
     [self _startContextTimer];
 }
 
@@ -1920,6 +1947,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
 - (void) setBackgroundFilters: (NSArray *) value {
     value = [value copy];
     CAReplaceObject((id *) &NS_EXTRA(CALayer, self)->_backgroundFilters, value);
+    markChanged(self);
 }
 
 - (BOOL) isDoubleSided {
@@ -2348,6 +2376,7 @@ static CFTimeInterval layerTimeFromAbsolute(CALayer *layer, CFTimeInterval time)
 
 - (void) setBeginTime: (CFTimeInterval) value {
     NS_EXTRA(CALayer, self)->_beginTime = value;
+    markChanged(self);
 }
 
 - (CFTimeInterval) duration {
@@ -2364,6 +2393,7 @@ static CFTimeInterval layerTimeFromAbsolute(CALayer *layer, CFTimeInterval time)
 
 - (void) setTimeOffset: (CFTimeInterval) value {
     NS_EXTRA(CALayer, self)->_timeOffset = value;
+    markChanged(self);
 }
 
 - (CFTimeInterval) repeatDuration {
@@ -2380,6 +2410,7 @@ static CFTimeInterval layerTimeFromAbsolute(CALayer *layer, CFTimeInterval time)
 
 - (void) setSpeed: (float) value {
     NS_EXTRA(CALayer, self)->_speed = value;
+    markChanged(self);
 }
 
 - (float) repeatCount {
@@ -2485,6 +2516,9 @@ static inline void updateHasAnimationsLocked(CALayer *self) {
     NSMutableDictionary *animations = NS_EXTRA(CALayer, self)->_animations;
     BOOL has = animations != nil && [animations count] > 0;
     __atomic_store_n(&NS_EXTRA(CALayer, self)->_hasAnimations, has, __ATOMIC_RELEASE);
+    // A shadow that a frame makes now may show an animation that has gone.
+    if (!has)
+        [self _markShadowChanged];
 }
 
 static void removeAnimationLocked(CALayer *self, NSString *key) {
@@ -2516,6 +2550,20 @@ static void removeAnimationLocked(CALayer *self, NSString *key) {
         }
         return NO;
     }
+}
+
+- (CFTimeInterval) _nextAnimationTimeFrom: (CFTimeInterval) time {
+    CFTimeInterval next = INFINITY;
+    if (![self _hasAnyAnimations])
+        return next;
+    @synchronized(self) {
+        NSMutableDictionary *entries = objc_getAssociatedObject(self, &CALayerAnimationEntriesKey);
+        for (_CALayerAnimationEntry *entry in [entries allValues]) {
+            if (!entry->_didStop)
+                next = MIN(next, MAX(time, [entry->_animation beginTime]));
+        }
+    }
+    return next;
 }
 
 - (void) _stepAnimationForKey: (NSString *) key
@@ -2559,6 +2607,8 @@ static void removeAnimationLocked(CALayer *self, NSString *key) {
     }
 
     if (shouldStop) {
+        // One that began and ended since the last frame may leave its final value
+        markChanged(self);
         CATransition *running = nil;
         [self _transitionSnapshot: &running];
         [entry notifyDidStopFinished: YES];
@@ -2651,6 +2701,7 @@ static void removeAnimationLocked(CALayer *self, NSString *key) {
         [NS_EXTRA(CALayer, self)->_animationKeys removeAllObjects];
         updateHasAnimationsLocked(self);
     }
+    markChanged(self);
     [self _discardTransitionSnapshot];
     for (_CALayerAnimationEntry *entry in allEntries)
         [entry notifyDidStopFinished: NO];
@@ -2669,6 +2720,7 @@ static void removeAnimationLocked(CALayer *self, NSString *key) {
         removeAnimationLocked(self, key);
         updateHasAnimationsLocked(self);
     }
+    markChanged(self);
     CATransition *running = nil;
     [self _transitionSnapshot: &running];
     if (entry != nil) {
@@ -3077,7 +3129,9 @@ BOOL CALayerTransformComponent(NSString *tail, CATransform3D *t, CGFloat *value,
     NSString *head, *tail;
 
     if (!CALayerSplitKeyPath(path, &head, &tail)) {
-        if (!CALayerSetNamedElementPath(self, path, value))
+        if (CALayerSetNamedElementPath(self, path, value))
+            markChanged(self); // the element may be a filter
+        else
             [super setValue: value forKeyPath: path];
         return;
     }
@@ -3327,6 +3381,7 @@ static void makeLayerDefaults(void) {
     value = [value copy];
     CAReplaceObject((id *) &NS_EXTRA(CALayer, self)->_contentsSwizzle, value);
     [self _markShadowChanged];
+    markChanged(self);
 }
 
 - (NSString *) contentsScaling {
