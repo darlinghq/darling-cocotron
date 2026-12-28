@@ -51,6 +51,7 @@ set(QuartzCore_sources
 	CAMediaTimingFunction.m
 	CAPropertyAnimation.m
 	CARenderer.m
+	CARetire.m
 	CATransactionGroup.m
 	CATransaction.m
 	CATransform3D.m

@@ -1,4 +1,5 @@
 #import <AppKit/NSBitmapImageRep.h>
+#import <AppKit/NSColor.h>
 #import <AppKit/NSCIImageRep.h>
 #import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSImageRep.h>
@@ -6,6 +7,25 @@
 #include <limits.h>
 #ifndef __ppc__ // AppKit's ppc slice does not link CoreImage
 #import <QuartzCore/CIContext.h>
+#endif
+
+#ifndef __ppc__ // AppKit's ppc slice does not link CoreImage
+// The CIColor keeps the color space of the color's CGColor, as black-box observation of macOS 10.14.4 shows
+// (tests/appkit-ci-color-from-ns-color.m).
+@implementation CIColor (NSAppKitAdditions)
+
+- (instancetype) initWithColor: (NSColor *) color {
+    CGColorRef cgColor = [color CGColor];
+
+    // a pattern color has no components
+    if (cgColor == NULL || CGColorGetPattern(cgColor) != NULL) {
+        [self release];
+        return nil;
+    }
+    return [self initWithCGColor: cgColor];
+}
+
+@end
 #endif
 
 @implementation CIImage (CIImageRepAdditions)

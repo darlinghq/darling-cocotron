@@ -24,8 +24,8 @@
 //
 // Every property can be set; a set value replaces the computed default and is kept
 // per object. The defaults are those of macOS 10.14 and 26: views are not elements
-// and stand for their unignored descendants, controls stand for their cells, cells
-// and windows are elements, and parents are the nearest unignored ancestor. The
+// and stand for their unignored descendants, controls stand for their cells, cells,
+// text views and windows are elements, and parents are the nearest unignored ancestor. The
 // NSMenuItem defaults are observations, see the QUIRK comment there.
 //
 // Nothing here talks to an assistive-technology service: there is no such backend.
@@ -493,10 +493,14 @@ ACCESSIBILITY_COMMON_METHODS
     if (_NSAccessibilityStoredValue(self, NSAccessibilityChildrenAttribute, &value))
         return value;
 
+    // The view in which the text of a cell is edited is not told of besides the cell.
     NSCell *cell = [self cell];
-    NSArray *children = viewChildren(self);
-
-    return cell ? [[NSArray arrayWithObject: cell] arrayByAddingObjectsFromArray: children] : children;
+    NSMutableArray *children = [NSMutableArray arrayWithArray: viewChildren(self)];
+    if ([self currentEditor] != nil)
+        [children removeObjectIdenticalTo: [self currentEditor]];
+    if (cell != nil)
+        [children insertObject: cell atIndex: 0];
+    return children;
 }
 
 - (NSString *) accessibilityLabel {
@@ -523,6 +527,14 @@ ACCESSIBILITY_COMMON_METHODS
 @end
 
 @implementation NSTextView (NSAccessibility)
+
+- (BOOL) isAccessibilityElement {
+    return _NSAccessibilityStoredBool(self, _NSAccessibilityElementKey, YES);
+}
+
+- (NSAccessibilityRole) accessibilityRole {
+    return _NSAccessibilityStoredObject(self, NSAccessibilityRoleAttribute, NSAccessibilityTextAreaRole);
+}
 
 // The text of a secure text view is never given out, also not a value that was set for accessibility.
 - (id) accessibilityValue {
@@ -706,12 +718,10 @@ static BOOL imageIsNamed(NSImage *image, NSString *name, NSString *highlightedNa
         _NSAccessibilitySetStoredValue(self, NSAccessibilityValueAttribute, value);
         return;
     }
-    if ([value isKindOfClass: [NSAttributedString class]])
-        value = [value string];
-    if (![value isKindOfClass: [NSString class]]) {
-        NSAccessibilityRaiseBadArgumentException(self, NSAccessibilityValueAttribute, value);
+    // QUIRK: anything but a string, also an attributed string, is ignored without an error. Not documented. Evidence:
+    // black-box observation on macOS 26.7.3 (tier 2). Test: tests/appkit-accessibility-value-types.m
+    if (![value isKindOfClass: [NSString class]])
         return;
-    }
     _NSAccessibilityRemoveStoredValue(self, NSAccessibilityValueAttribute);
 
     NSControl *control = (NSControl *) viewOfElement(self);
@@ -793,12 +803,10 @@ static BOOL imageIsNamed(NSImage *image, NSString *name, NSString *highlightedNa
 // Moves the knob as the user would: the value stays in the slider's range and the action is sent (observed on macOS
 // 26.7.3).
 - (void) setAccessibilityValue: (id) value {
-    if (![self isEnabled])
+    // QUIRK: anything but a number, also a string, is ignored without an error. Not documented. Evidence: black-box
+    // observation on macOS 26.7.3 (tier 2). Test: tests/appkit-accessibility-value-types.m
+    if (![self isEnabled] || ![value isKindOfClass: [NSNumber class]])
         return;
-    if (![value respondsToSelector: @selector(doubleValue)]) {
-        NSAccessibilityRaiseBadArgumentException(self, NSAccessibilityValueAttribute, value);
-        return;
-    }
 
     NSControl *control = (NSControl *) viewOfElement(self);
     [self setDoubleValue: MIN(MAX([value doubleValue], [self minValue]), [self maxValue])];
