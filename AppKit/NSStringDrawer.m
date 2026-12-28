@@ -104,6 +104,41 @@ __attribute__((visibility("hidden")))
 
 @end
 
+// Where a string is measured or drawn without a size, a tail indent that is measured from the leading margin does not
+// wrap it (macOS 26).
+static NSParagraphStyle *unboundedStyle(NSParagraphStyle *style) {
+    if (style == nil || [style tailIndent] <= 0)
+        return style;
+    NSMutableParagraphStyle *changed = [[style mutableCopy] autorelease];
+    [changed setTailIndent: 0];
+    return changed;
+}
+
+static NSAttributedString *unboundedString(NSAttributedString *string) {
+    NSMutableAttributedString *changed = nil;
+    NSRange range;
+    for (NSUInteger at = 0; at < [string length]; at = NSMaxRange(range)) {
+        NSParagraphStyle *style = [string attribute: NSParagraphStyleAttributeName atIndex: at effectiveRange: &range];
+        NSParagraphStyle *unbounded = unboundedStyle(style);
+        if (unbounded == style)
+            continue;
+        if (changed == nil)
+            changed = [[string mutableCopy] autorelease];
+        [changed addAttribute: NSParagraphStyleAttributeName value: unbounded range: range];
+    }
+    return changed != nil ? changed : string;
+}
+
+static NSDictionary *unboundedAttributes(NSDictionary *attributes) {
+    NSParagraphStyle *style = [attributes objectForKey: NSParagraphStyleAttributeName];
+    NSParagraphStyle *unbounded = unboundedStyle(style);
+    if (unbounded == style)
+        return attributes;
+    NSMutableDictionary *changed = [[attributes mutableCopy] autorelease];
+    [changed setObject: unbounded forKey: NSParagraphStyleAttributeName];
+    return changed;
+}
+
 @implementation NSStringDrawer
 
 + (NSStringDrawer *) sharedStringDrawer {
@@ -259,8 +294,11 @@ __attribute__((visibility("hidden")))
 {
     if (maxSize.width == NSZeroSize.width &&
         maxSize.height == NSZeroSize.height)
+    {
         maxSize = NSMakeSize(NSStringDrawerLargeDimension,
                              NSStringDrawerLargeDimension);
+        attributes = unboundedAttributes(attributes);
+    }
     NSStringDrawer_Engine* engine =
             [self _engineForString: string
                         attributes: attributes
@@ -273,8 +311,11 @@ __attribute__((visibility("hidden")))
 {
     if (maxSize.width == NSZeroSize.width &&
         maxSize.height == NSZeroSize.height)
+    {
         maxSize = NSMakeSize(NSStringDrawerLargeDimension,
                              NSStringDrawerLargeDimension);
+        astring = unboundedString(astring);
+    }
 
     static NSStringDrawer_CacheItem* fastCacheKey;
     if (!fastCacheKey)
@@ -317,8 +358,11 @@ __attribute__((visibility("hidden")))
 {
     if (maxSize.width == NSZeroSize.width &&
         maxSize.height == NSZeroSize.height)
+    {
         maxSize = NSMakeSize(NSStringDrawerLargeDimension,
                              NSStringDrawerLargeDimension);
+        astring = unboundedString(astring);
+    }
     NSStringDrawer_Engine* engine =
             [self _engineForAttributedString: astring
                                      maxSize: maxSize];
@@ -391,13 +435,15 @@ __attribute__((visibility("hidden")))
         NSRange part;
         NSRect fragment = [_layoutManager lineFragmentRectForGlyphAtIndex: start effectiveRange: &part];
         NSRect used = [_layoutManager lineFragmentUsedRectForGlyphAtIndex: start effectiveRange: NULL];
-        CGFloat right = NSMaxX(used);
+        CGFloat left = NSMinX(used), right = NSMaxX(used);
         index = NSMaxRange(part);
         // A line with several runs, around an attachment say, has a fragment
         // for each, side by side.
         while (index < glyphs.length &&
                NSMinY([_layoutManager lineFragmentRectForGlyphAtIndex: index effectiveRange: &part]) == NSMinY(fragment)) {
-            right = NSMaxX([_layoutManager lineFragmentUsedRectForGlyphAtIndex: index effectiveRange: NULL]);
+            NSRect next = [_layoutManager lineFragmentUsedRectForGlyphAtIndex: index effectiveRange: NULL];
+            left = MIN(left, NSMinX(next));
+            right = NSMaxX(next);
             index = NSMaxRange(part);
         }
         NSRange chars = [_layoutManager characterRangeForGlyphRange: NSMakeRange(start, index - start) actualGlyphRange: NULL];
@@ -406,23 +452,24 @@ __attribute__((visibility("hidden")))
         CGFloat bottom = NSMaxY(used);
         if (NSMaxRange(chars) < [astring length] || extraLine.size.height > 0)
             bottom -= [[_textStorage attribute: NSParagraphStyleAttributeName atIndex: chars.location effectiveRange: NULL] lineSpacing];
-        // Each line adds two entries to the array.
+        // Each line adds three entries to the array.
         if ([lines count] > 0 && (bottom > maxSize.height + 0.01 ||
-                                  (maximumNumberOfLines > 0 && [lines count] / 2 >= maximumNumberOfLines))) {
+                                  (maximumNumberOfLines > 0 && [lines count] / 3 >= maximumNumberOfLines))) {
             complete = NO;
             break;
         }
         [lines addObject: [NSValue valueWithRange: chars]];
-        [lines addObject: [NSNumber numberWithDouble: right - NSMinX(used)]];
+        [lines addObject: [NSNumber numberWithDouble: right - left]];
+        [lines addObject: [NSNumber numberWithDouble: left]];
         height = bottom;
         CGFloat baseline = NSMaxY(fragment) - [[_layoutManager typesetter] baselineOffsetInLayoutManager: _layoutManager
                                                                                               glyphIndex: start];
-        if (firstBaseline != NULL && [lines count] == 2)
+        if (firstBaseline != NULL && [lines count] == 3)
             *firstBaseline = baseline;
         if (lastBaseline != NULL)
             *lastBaseline = baseline;
     }
-    NSUInteger count = [lines count] / 2;
+    NSUInteger count = [lines count] / 3;
     // The empty line after a newline at the end counts where it fits.
     if (complete && extraLine.size.height > 0 && NSMaxY(extraLine) <= maxSize.height + 0.01 &&
         (maximumNumberOfLines == 0 || count < maximumNumberOfLines)) {
@@ -438,9 +485,10 @@ __attribute__((visibility("hidden")))
 
     NSString *plain = [astring string];
     NSCharacterSet *spaces = [NSCharacterSet whitespaceCharacterSet];
-    CGFloat width = 0;
+    // Indents shift lines against each other: the text is as wide as all of them together (macOS 26).
+    CGFloat leftmost = CGFLOAT_MAX, rightmost = -CGFLOAT_MAX;
     NSRange last = NSMakeRange(0, 0);
-    for (NSUInteger i = 0; i + 1 < [lines count]; i += 2) {
+    for (NSUInteger i = 0; i + 2 < [lines count]; i += 3) {
         NSRange chars = [[lines objectAtIndex: i] rangeValue];
         CGFloat lineWidth = [[lines objectAtIndex: i + 1] doubleValue];
         NSUInteger end = NSMaxRange(chars);
@@ -454,9 +502,12 @@ __attribute__((visibility("hidden")))
                                         NSMakeRange(chars.location, end - chars.location)]
                                               inSize: NSZeroSize].width;
         }
-        width = MAX(width, lineWidth);
+        CGFloat left = [[lines objectAtIndex: i + 2] doubleValue];
+        leftmost = MIN(leftmost, left);
+        rightmost = MAX(rightmost, left + lineWidth);
         last = chars;
     }
+    CGFloat width = rightmost > leftmost ? rightmost - leftmost : 0;
 
     if (lastLine != NULL)
         *lastLine = last;
