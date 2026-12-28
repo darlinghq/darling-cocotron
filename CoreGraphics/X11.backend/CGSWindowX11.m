@@ -2128,7 +2128,8 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 // -[CGSConnectionX11 menuWindowShown:]).
 -(CGError) setToplevelHoldsInputForMenu:(BOOL) holds
 {
-	if (!_toplevel)
+	// Display overlay windows are what HIToolbox shows its menus in
+	if (!_toplevel && !_displayOverlay)
 		return kCGErrorIllegalArgument;
 	if (holds == _holdsMenuInput)
 		return kCGSErrorSuccess;

@@ -408,7 +408,8 @@ typedef struct {
 // Whether the window is the window of a menu that is being tracked while it is shown: the window system's pointer and
 // keyboard are held for the newest such window, so that a click elsewhere or a key reaches the menu whichever window has the
 // focus (X11; a window system with its own popup grab, Wayland, keeps it). The observer is told when the pointer is held or
-// let go (-nativeConnectionMenuGrabChanged:). Does nothing in a relative mouse mode, which holds the pointer itself.
+// let go (-nativeConnectionMenuGrabChanged:). Does nothing in a relative mouse mode, which holds the pointer itself. For
+// toplevel windows and display overlay windows (_CGSCreateDisplayOverlayWindow()).
 -(CGError) setToplevelHoldsInputForMenu:(BOOL) holds;
 
 // refuses (the queries answer for a window that is not so: not miniaturized, not fullscreen, not covered, not
