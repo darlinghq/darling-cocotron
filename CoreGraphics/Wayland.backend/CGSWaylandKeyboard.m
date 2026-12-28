@@ -610,13 +610,10 @@ static double repeatPreferenceMilliseconds(CFStringRef key) {
         [self releaseHeldHotKeys];
         _focus = NULL;
         [self stopKeyRepeat];
-        [self resetKeyboardModifiers];
         // The compositor sends the releases to the surface with the keyboard focus only: the keys down now stay
         // down in the key state tables for ever if the focus is not given back before they are let go. A key held
         // until the next enter is in the array of that event, and is reported down by the fallback of -isKeyDown:.
-        [self clearKeysDown];
-        const uint8_t none[32] = { 0 };
-        _CGSEventStreamSyncKeys(none);
+        [self forgetKeys];
         if ([observer respondsToSelector: @selector(nativeConnectionKeyboardFocusChanged:)])
             [observer nativeConnectionKeyboardFocusChanged: NULL];
         // The focus leaving a surface that the process unmapped or destroyed (its last window was closed or
@@ -763,6 +760,8 @@ static double repeatPreferenceMilliseconds(CFStringRef key) {
     [self stopKeyRepeat];
     [self resetComposition];
     [self cancelPendingModifier];
+    // The seat can take the keyboard away with no leave before.
+    [self forgetKeys];
     _focus = NULL;
     _hasPendingTimestamp = NO;
 }
@@ -779,7 +778,15 @@ static double repeatPreferenceMilliseconds(CFStringRef key) {
     [self releaseHeldHotKeys];
     _focus = NULL;
     [self stopKeyRepeat];
+    [self forgetKeys];
+}
+
+// The keys down now are not heard of any more: their releases go elsewhere.
+- (void) forgetKeys {
     [self resetKeyboardModifiers];
+    [self clearKeysDown];
+    const uint8_t none[32] = { 0 };
+    _CGSEventStreamSyncKeys(none);
 }
 
 @end

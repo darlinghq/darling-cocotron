@@ -322,6 +322,11 @@ void _CGSEventStreamSyncKeys(const uint8_t bitmap[32])
 	_CGEventStateSyncWindowSystemKeys(bitmap);
 }
 
+void _CGSEventStreamReleaseButtons(void)
+{
+	_CGEventStateReleaseWindowSystemButtons();
+}
+
 void _CGSEventSetClientData(CGEventRef event, CFTypeRef data)
 {
 	if (!event)

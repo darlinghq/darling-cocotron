@@ -774,15 +774,18 @@ static void recordLatency(CGEventTap* tap, uint64_t sentAt)
 // How many tap callbacks run on the main thread now (the main thread is the one that refreshes the window system's state of
 // the keys and buttons, which a callback must not: see _CGEventInTapCallback).
 static atomic_int g_mainThreadCallbacks;
+static __thread int t_callbacks;
 
 static void enterCallback(void)
 {
+	t_callbacks++;
 	if (pthread_main_np())
 		atomic_fetch_add(&g_mainThreadCallbacks, 1);
 }
 
 static void leaveCallback(void)
 {
+	t_callbacks--;
 	if (pthread_main_np())
 		atomic_fetch_sub(&g_mainThreadCallbacks, 1);
 }
@@ -793,6 +796,11 @@ static void leaveCallback(void)
 bool _CGEventInTapCallback(void)
 {
 	return pthread_main_np() && atomic_load(&g_mainThreadCallbacks) > 0;
+}
+
+bool _CGEventThreadInTapCallback(void)
+{
+	return t_callbacks > 0;
 }
 
 static void notifyTimeout(CGEventTap* tap)

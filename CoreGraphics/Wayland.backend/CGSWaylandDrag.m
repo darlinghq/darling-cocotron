@@ -23,6 +23,7 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 #import "CGSWindowWayland.h"
 #import <CoreGraphics/CGSSelection.h>
 #import <CoreGraphics/CoreGraphics.h>
+#import <CoreGraphics/CoreGraphicsPrivate.h>
 #import "WaylandLibrary.h"
 #import "WaylandProtocol.h"
 #include <math.h>
@@ -812,6 +813,10 @@ static BOOL offerUnchanged(void *context) {
     }
     if (proxy != _wlSource || _finished)
         return;
+    // The drag holds the pointer: the release of the button that began it is not sent here. The finished event can
+    // come after a newer press.
+    if (opcode == WP_DATA_SOURCE_EV_DROP_PERFORMED || (opcode == WP_DATA_SOURCE_EV_CANCELLED && !_dropped))
+        _CGSEventStreamReleaseButtons();
     if (opcode == WP_DATA_SOURCE_EV_ACTION) {
         _action = args[0].u;
     } else if (opcode == WP_DATA_SOURCE_EV_DROP_PERFORMED) {

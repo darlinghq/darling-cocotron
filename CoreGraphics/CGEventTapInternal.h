@@ -28,6 +28,8 @@ extern "C" {
 
 // Whether the calling thread is in the callback of an event tap (CGEventTap.m).
 extern bool _CGEventInTapCallback(void);
+// The same for the calling thread, whichever it is.
+extern bool _CGEventThreadInTapCallback(void);
 
 // The keyboard type that a source reports until it is given one, and the one that the events
 // made with CGEventCreateKeyboardEvent() carry when their source has not been given one.
@@ -46,12 +48,13 @@ extern void _CGEventStateReleasePrivateTable(int32_t tableId);
 // (and the combined one for the HID state).
 extern void _CGEventStateRecordEvent(CGEventRef event);
 extern void _CGEventStateSyncWindowSystemKeys(const uint8_t bitmap[32]);
+extern void _CGEventStateReleaseWindowSystemButtons(void);
 extern void _CGEventStateBeginWindowSystemPost(void);
 extern void _CGEventStateEndWindowSystemPost(void);
 extern bool _CGEventStateKeyDown(int32_t tableId, CGKeyCode key, bool* known);
 extern void _CGEventStateKeyBitmap(int32_t tableId, uint8_t bitmap[32]);
 extern bool _CGEventStateButtonDown(int32_t tableId, CGMouseButton button, bool* known);
-extern bool _CGEventStateFlags(int32_t tableId, CGEventFlags* flags);
+extern bool _CGEventStateFlags(int32_t tableId, CGEventFlags* flags, CGEventFlags notFromWindowSystem);
 extern bool _CGEventStateLastEventTime(int32_t tableId, CGEventType type, uint64_t* time);
 extern bool _CGEventStateCounter(int32_t tableId, CGEventType type, uint32_t* count);
 
