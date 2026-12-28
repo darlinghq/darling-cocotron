@@ -481,35 +481,6 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
 
 @end
 
-@interface NSObject (NSTextView_undoManager)
-- (NSUndoManager *) undoManagerForTextView: (NSTextView *) textView;
-@end
-
-@interface NSObject (NSTextView_delegate)
-
-- (BOOL) textView: (NSTextView *) textView doCommandBySelector: (SEL) selector;
-- (NSArray *) textView: (NSTextView *) textView
-                completions: (NSArray *) words
-        forPartialWordRange: (NSRange) range
-        indexOfSelectedItem: (NSInteger *) index;
-
-- (void) textViewDidChangeSelection: (NSNotification *) note;
-
-- (NSRange) textView: (NSTextView *) textView
-        willChangeSelectionFromCharacterRange: (NSRange) oldSelectedCharRange
-                             toCharacterRange: (NSRange) newSelectedCharRange;
-- (NSArray *) textView: (NSTextView *) textView
-        willChangeSelectionFromCharacterRanges:
-                (NSArray *) oldSelectedCharRanges
-                             toCharacterRanges:
-                                     (NSArray *) newSelectedCharRanges;
-
-- (BOOL) textView: (NSTextView *) textView
-        shouldChangeTextInRange: (NSRange) affectedCharRange
-              replacementString: (NSString *) replacementString;
-
-@end
-
 @protocol NSTextViewDelegate <NSTextDelegate>
 @optional
 - (BOOL) textView: (NSTextView *) textView clickedOnLink: (id) link atIndex: (NSUInteger) charIndex;

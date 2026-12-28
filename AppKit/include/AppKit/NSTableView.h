@@ -372,6 +372,13 @@ typedef NS_ENUM(NSInteger, NSTableRowActionEdge) {
 @property(nonatomic, copy) NSArray<NSSortDescriptor *> *sortDescriptors;
 @end
 
+// Sent by the field editor. Some are implemented in NSControl.
+@interface NSTableView (NSTableView_fieldEditor)
+- (void) textDidBeginEditing: (NSNotification *) notification;
+- (void) textDidEndEditing: (NSNotification *) notification;
+- (void) textDidChange: (NSNotification *) notification;
+@end
+
 @protocol NSTableViewDataSource <NSObject>
 @optional
 - (NSInteger) numberOfRowsInTableView: (NSTableView *) tableView;

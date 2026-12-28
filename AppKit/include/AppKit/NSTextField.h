@@ -88,10 +88,16 @@ NS_ASSUME_NONNULL_BEGIN
 
 @end
 
-@protocol NSTextFieldDelegate <NSObject>
+// Messages of the field editor, some implemented in NSControl. textShouldBeginEditing: is not sent yet.
+@interface NSTextField (NSTextField_fieldEditor)
+- (BOOL) textShouldBeginEditing: (NSText *) textObject;
+- (BOOL) textShouldEndEditing: (NSText *) textObject;
+- (void) textDidBeginEditing: (NSNotification *) notification;
+- (void) textDidEndEditing: (NSNotification *) notification;
+- (void) textDidChange: (NSNotification *) notification;
+@end
 
-// TODO
-
+@protocol NSTextFieldDelegate <NSControlTextEditingDelegate>
 @end
 
 NS_ASSUME_NONNULL_END

@@ -22,3 +22,10 @@ void _NSControlTrackingDequeued(NSEvent *event);
 void _NSControlTrackingFinish(void);
 // Something else has taken over the pointer, such as a dragging session.
 void _NSControlTrackingCancel(void);
+
+// What NSTextField and NSMatrix share of the messages of the field editor; they declare them publicly.
+@interface NSControl (NSControl_fieldEditor)
+- (void) textDidBeginEditing: (NSNotification *) note;
+- (void) textDidChange: (NSNotification *) note;
+- (void) textDidEndEditing: (NSNotification *) note;
+@end

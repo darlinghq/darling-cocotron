@@ -165,12 +165,6 @@ typedef NS_OPTIONS(NSUInteger, NSControlEvents) {
 
 @end
 
-@interface NSObject (NSControl_delegate)
-- (void) controlTextDidBeginEditing: (NSNotification *) note;
-- (void) controlTextDidChange: (NSNotification *) note;
-- (void) controlTextDidEndEditing: (NSNotification *) note;
-@end
-
 @protocol NSControlTextEditingDelegate <NSObject>
 @optional
 - (BOOL) control: (NSControl *) control
@@ -187,6 +181,9 @@ typedef NS_OPTIONS(NSUInteger, NSControlEvents) {
         didFailToValidatePartialString: (NSString *) string
                       errorDescription: (nullable NSString *) error;
 - (BOOL) control: (NSControl *) control isValidObject: (nullable id) obj;
+- (void) controlTextDidBeginEditing: (NSNotification *) notification;
+- (void) controlTextDidChange: (NSNotification *) notification;
+- (void) controlTextDidEndEditing: (NSNotification *) notification;
 @end
 
 NS_ASSUME_NONNULL_END
