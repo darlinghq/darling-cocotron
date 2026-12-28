@@ -290,8 +290,7 @@ typedef struct _Margins {
 @end
 
 @interface NSGraphicsStyle (NSSearchFieldAqua)
-/* A rounded white bezel (a 4 point radius for search fields and rounded text fields). The outline is lighter when
-   the field is disabled. */
+/* A rounded bezel in the text background color (a 4 point radius for search fields and rounded text fields). */
 - (void) drawRoundedTextFieldBezelInRect: (NSRect) rect radius: (CGFloat) radius;
 - (void) drawRoundedTextFieldBezelInRect: (NSRect) rect radius: (CGFloat) radius enabled: (BOOL) enabled;
 /* The magnifying glass and the cancel button of a search field, sized for the control size. rect is the search or

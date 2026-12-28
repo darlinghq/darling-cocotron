@@ -1354,12 +1354,22 @@ static void NSTableHeaderFill(NSRect rect, CGFloat white) {
     [self drawTextFieldBorderInRect: rect bezeledNotLine: bezeledNotLine enabled: YES];
 }
 
+// Keep the light bezel metrics below. In Dark Aqua the macOS 27 outline is
+// white at 23/255, and the interior follows the same dynamic color as the cell.
+// https://developer.apple.com/documentation/appkit/nscolor/textbackgroundcolor
+// Test: checkAppearanceChange in appkit-textfield-aqua.m
+static NSColor *textFieldOutlineColor(BOOL enabled) {
+    if (NSAquaDrawsDark())
+        return [NSColor colorWithCalibratedWhite: 1 alpha: 23 / 255.0];
+    return [NSColor colorWithCalibratedWhite: 0 alpha: enabled ? 0.2 : 0.1];
+}
+
 // The one point outline of a text field bezel, blended over what is under it (NSRectFill would replace the pixels,
 // so that a window, which has no transparency, showed the outline as solid black).
 static void textFieldBezelOutline(NSRect rect, BOOL enabled) {
     if (NSWidth(rect) <= 0 || NSHeight(rect) <= 0)
         return;
-    [[NSColor colorWithCalibratedWhite: 0 alpha: enabled ? 0.2 : 0.1] setFill];
+    [textFieldOutlineColor(enabled) setFill];
     CGFloat sideH = MAX(0.0, NSHeight(rect) - 2);
     NSRect outline[4] = {NSMakeRect(NSMinX(rect), NSMinY(rect), NSWidth(rect), 1),
                          NSMakeRect(NSMinX(rect), NSMaxY(rect) - 1, NSWidth(rect), 1),
@@ -1379,7 +1389,7 @@ static void textFieldBezelOutline(NSRect rect, BOOL enabled) {
         // one point outline of black at 20%, 10% when the field is disabled. Not documented. Evidence: black-box
         // renders of NSTextField on macOS 10.14.4 at 1x (tier 2), probe mac-probes/aqua-toolbar.m of the
         // research notes. Tests: appkit-textfield-aqua.m, appkit-toolbar-controls-aqua.m (test_quirk_field_bezels)
-        [[NSColor whiteColor] setFill];
+        [[NSColor textBackgroundColor] setFill];
         NSRectFill(NSInsetRect(rect, 1, 1));
         textFieldBezelOutline(rect, enabled);
     } else {
@@ -1917,11 +1927,11 @@ static void NSAquaDrawToggle(NSRect rect, BOOL radio, NSInteger state, BOOL high
                                                             xRadius: radius - 0.5
                                                             yRadius: radius - 0.5];
 
-    // the edge is a translucent line over the background, so the white stops inside it
-    [[NSColor whiteColor] setFill];
+    // the edge is a translucent line over the background, so the fill stops inside it
+    [[NSColor textBackgroundColor] setFill];
     [[NSBezierPath bezierPathWithRoundedRect: NSInsetRect(rect, 1, 1) xRadius: MAX(radius - 1, 0)
                                      yRadius: MAX(radius - 1, 0)] fill];
-    [[NSColor colorWithCalibratedWhite: 0 alpha: enabled ? 0.2 : 0.1] setStroke];
+    [textFieldOutlineColor(enabled) setStroke];
     [outline setLineWidth: 1];
     [outline stroke];
 }
@@ -1947,7 +1957,8 @@ static int NSAquaSizeIndex(NSControlSize controlSize) {
     NSBezierPath *handle = [NSBezierPath bezierPath];
     CGFloat start = (r + 0.5) * M_SQRT1_2, end = reach[index] * M_SQRT1_2;
 
-    [[NSColor colorWithCalibratedWhite: 0 alpha: 0.7] setStroke];
+    // GUESS: mirror the light glyph opacities in the dark appearance.
+    [NSAquaInk(0.7 * 255) setStroke];
     [glass setLineWidth: 1];
     [glass stroke];
     [handle moveToPoint: NSMakePoint(center.x + start, center.y + down * start)];
@@ -1969,13 +1980,13 @@ static int NSAquaSizeIndex(NSControlSize controlSize) {
     NSBezierPath *cross = [NSBezierPath bezierPath];
     CGFloat r = d * 3 / 14;
 
-    [[NSColor colorWithCalibratedWhite: 0 alpha: 0.5] setFill];
+    [NSAquaInk(0.5 * 255) setFill];
     [[NSBezierPath bezierPathWithOvalInRect: disc] fill];
     [cross moveToPoint: NSMakePoint(NSMidX(disc) - r, NSMidY(disc) - r)];
     [cross lineToPoint: NSMakePoint(NSMidX(disc) + r, NSMidY(disc) + r)];
     [cross moveToPoint: NSMakePoint(NSMidX(disc) - r, NSMidY(disc) + r)];
     [cross lineToPoint: NSMakePoint(NSMidX(disc) + r, NSMidY(disc) - r)];
-    [[NSColor whiteColor] setStroke];
+    [[NSColor textBackgroundColor] setStroke];
     [cross setLineWidth: MAX(1, 1.25 * d / 14)];
     [cross setLineCapStyle: NSButtLineCapStyle];
     [cross stroke];
