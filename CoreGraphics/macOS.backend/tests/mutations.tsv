@@ -49,15 +49,6 @@ present-retry-armed	CGSMacOSPresent.c	    if (retry->armed)\n        return CGS_
 present-retry-exhausted	CGSMacOSPresent.c	        retry->done = 0;\n        return CGS_RETRY_EXHAUSTED;	        return CGS_RETRY_EXHAUSTED;
 present-retry-success-reset	CGSMacOSPresent.c	    retry->armed = 0;\n    retry->done = 0;\n    return was_armed;	    retry->armed = 0;\n    return was_armed;
 present-retry-fired	CGSMacOSPresent.c	    retry->armed = 0;\n}\n\nint cgs_retry_succeeded	}\n\nint cgs_retry_succeeded
-geom-fit-hidden	CGSMacOSGeom.c	if (hidden && new_w != 0	if (0 && new_w != 0
-geom-fit-newmax	CGSMacOSGeom.c	fit.max_w = new_w;	fit.max_w = fit.w;
-geom-fit-clamp	CGSMacOSGeom.c	fit.w = fit.w < max_w ? fit.w : max_w;	fit.w = fit.w;
-geom-fit-height	CGSMacOSGeom.c	if (fit.w <= max_w && fit.h <= max_h)	if (fit.w <= max_w)
-geom-fit-limit	CGSMacOSGeom.c	if (hidden && new_w != 0 && new_h != 0)	if (hidden)
-order-below-offset	CGSMacOSOrder.c	at = rel < out ? rel + 1 : out;	at = rel < out ? rel : out;
-order-above-offset	CGSMacOSOrder.c	at = mode == CGS_ORDER_ABOVE && rel < out ? rel : 0;	at = mode == CGS_ORDER_ABOVE && rel < out ? rel + 1 : 0;
-order-no-relative-below	CGSMacOSOrder.c	at = rel < out ? rel + 1 : out;	at = rel < out ? rel + 1 : 0;
-order-out-keeps	CGSMacOSOrder.c	    if (mode == CGS_ORDER_OUT)\n        return out;	    if (mode == CGS_ORDER_OUT)\n        return count;
 host-global-lock	CGSMacOSHost.c	#include <dlfcn.h>	#include <dlfcn.h>\n#include <pthread.h>\nstatic pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 host-global-lock	CGSMacOSHost.c	out->status = cgs_host_note(host, host->api.present(host->conn, win->handle, &pd, now->bytes, bytes, rects, plan.n_rects));	pthread_mutex_lock(&g_mu);\n    out->status = cgs_host_note(host, host->api.present(host->conn, win->handle, &pd, now->bytes, bytes, rects, plan.n_rects));\n    pthread_mutex_unlock(&g_mu);
 host-global-lock	CGSMacOSHost.c	    return cgs_host_note(host, host->api.window_set(host->conn, win->handle, what, d, utf8, bytes));	    pthread_mutex_lock(&g_mu);\n    int32_t st = cgs_host_note(host, host->api.window_set(host->conn, win->handle, what, d, utf8, bytes));\n    pthread_mutex_unlock(&g_mu);\n    return st;
@@ -90,3 +81,14 @@ host-missing-name	CGSMacOSHost.c	        *missing = symbols[i].name;	        *mi
 host-drain-stops	CGSMacOSHost.c	if (status != DH_OK || fn(&event, context))	if (status != DH_OK || 1)
 host-timeout-retry	CGSMacOSHost.c	out->retry_ms = retry_failed(win);	out->retry_ms = retry_failed(win) * 0 + CGS_RETRY_NONE;
 host-success-cancel	CGSMacOSHost.c	        out->cancel_timer = retry_succeeded(win);\n    } else {	        out->cancel_timer = 0;\n    } else {
+geom-fit-hidden	CGSMacOSGeom.c	if (hidden && new_w != 0	if (0 && new_w != 0
+geom-fit-newmax	CGSMacOSGeom.c	fit.max_w = new_w;	fit.max_w = fit.w;
+geom-fit-clamp	CGSMacOSGeom.c	fit.w = fit.w < max_w ? fit.w : max_w;	fit.w = fit.w;
+geom-fit-height	CGSMacOSGeom.c	if (fit.w <= max_w && fit.h <= max_h)	if (fit.w <= max_w)
+geom-fit-limit	CGSMacOSGeom.c	if (hidden && new_w != 0 && new_h != 0)	if (hidden)
+order-below-offset	CGSMacOSOrder.c	at = rel < out ? rel + 1 : out;	at = rel < out ? rel : out;
+order-above-offset	CGSMacOSOrder.c	at = mode == CGS_ORDER_ABOVE && rel < out ? rel : 0;	at = mode == CGS_ORDER_ABOVE && rel < out ? rel + 1 : 0;
+order-no-relative-below	CGSMacOSOrder.c	at = rel < out ? rel + 1 : out;	at = rel < out ? rel + 1 : 0;
+order-out-keeps	CGSMacOSOrder.c	    if (mode == CGS_ORDER_OUT)\n        return out;	    if (mode == CGS_ORDER_OUT)\n        return count;
+
+host-dead-keeps-retry	CGSMacOSHost.c	        out->retry_ms = CGS_RETRY_NONE;\n    }\n    settle(win);	    }\n    settle(win);
