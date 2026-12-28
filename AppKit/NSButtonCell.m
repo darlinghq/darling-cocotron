@@ -1478,7 +1478,6 @@ static int buttonAttributeMask(NSCellAttribute attribute, BOOL *highlight) {
                                               pullsDown: [(NSPopUpButtonCell *) self pullsDown]
                                                 pressed: pressed
                                                 enabled: [self isEnabled]
-                                                 active: [[_controlView window] isKeyWindow]
                                             controlSize: [self controlSize]];
     return YES;
 }
@@ -1663,16 +1662,28 @@ static int buttonAttributeMask(NSCellAttribute attribute, BOOL *highlight) {
     [path stroke];
 }
 
+- (BOOL) _isProminentRoundedPushInView: (NSView *) controlView {
+    if (![self isBordered] || [self bezelStyle] != NSRoundedBezelStyle ||
+        [self isKindOfClass: [NSPopUpButtonCell class]])
+        return NO;
+    return ([[controlView window] defaultButtonCell] == self && [[controlView window] isKeyWindow]) ||
+           [self _aquaBezelOn];
+}
+
 // https://developer.apple.com/documentation/appkit/nsbutton/bezelcolor
 // QUIRK: flat prominent fill, disabled alpha 176/255 and rounded corners from the public macOS 27.0.1
 // renders at https://github.com/iamcgn/swiftui-web/tree/main/Fixtures/Goldens/button/looks (tier 2).
 // Test: testRoundedBezelColor in appkit-button-aqua.m.
-- (NSColor *) _roundedButtonTintInView: (NSView *) view {
+- (NSColor *) _roundedButtonBezelColorInView: (NSView *) view {
     if (![self isBordered] || [self bezelStyle] != NSRoundedBezelStyle ||
         [self isKindOfClass: [NSPopUpButtonCell class]] || ![view isKindOfClass: [NSButton class]] ||
         ([self showsBorderOnlyWhileMouseInside] && !NS_EXTRA(NSButtonCell, self)->_mouseInside))
         return nil;
-    NSColor *color = [(NSButton *) view bezelColor];
+    return [(NSButton *) view bezelColor];
+}
+
+- (NSColor *) _roundedButtonTintInView: (NSView *) view {
+    NSColor *color = [self _roundedButtonBezelColorInView: view];
     if (color == nil)
         return nil;
     if (![self isEnabled])
@@ -1735,13 +1746,6 @@ static NSColor *buttonInkForTint(NSColor *tint) {
     }
 
     frame = [self _bezelFrameForFrame: frame flipped: [controlView isFlipped]];
-
-    NSColor *tint = [self _roundedButtonTintInView: controlView];
-    if (tint != nil) {
-        [tint setFill];
-        [[self _tintedButtonPathInRect: frame] fill];
-        return;
-    }
 
     switch (NS_EXTRA(NSButtonCell, self)->_bezelStyle) {
 
@@ -1838,15 +1842,18 @@ static NSColor *buttonInkForTint(NSColor *tint) {
                     drawUnborderedButtonInRect: frame
                                      defaulted: defaulted];
         } else {
-            // pressed push-in buttons and default buttons are blue when drawn by the style
-            BOOL pressed = ([self highlightsBy] & NSPushInCellMask) && [self isHighlighted];
+            BOOL pressed = ([self highlightsBy] & (NSPushInCellMask | NSChangeGrayCellMask)) &&
+                           [self isHighlighted];
+            BOOL prominent = [self _isProminentRoundedPushInView: controlView];
+            NSColor *bezelColor = [self _roundedButtonBezelColorInView: controlView];
 
             if (![self _drawsPopUpBezelInRect: frame])
                 [[_controlView graphicsStyle] drawPushButtonInRect: frame
-                                                         defaulted: defaulted
-                                                           pressed: pressed || [self isVisuallyHighlighted]
+                                                         prominent: prominent
+                                                           pressed: pressed
                                                            enabled: [self isEnabled]
-                                                            active: [[controlView window] isKeyWindow]];
+                                                             color: bezelColor
+                                                       controlSize: [self controlSize]];
         }
         if (mirror)
             CGContextRestoreGState(context);
@@ -2008,6 +2015,8 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize, NSI
     NSColor *tint = [self _roundedButtonTintInView: _controlView];
     if (tint != nil)
         return buttonInkForTint(tint);
+    if ([self _isProminentRoundedPushInView: _controlView])
+        return [NSColor whiteColor];
     // the image takes the colour of the title on the macOS 26 bezel (the disabled dimming is the caller's)
     if ([self _drawsMacOS26TexturedRoundedBezel])
         return [self _macOS26TexturedRoundedInkOn: [self _aquaBezelOn] || [self _aquaBezelPressed] enabled: YES];
@@ -2109,12 +2118,8 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
             ink = buttonInkForTint(tint);
             if (![self isEnabled])
                 ink = [ink colorWithAlphaComponent: 0.5];
-        } else if ([self isBordered] && image == nil && [self bezelStyle] == NSRoundedBezelStyle && [self isEnabled]) {
-            // QUIRK: a plain title on the blue default or pressed bezel is white. Evidence: black-box
-            // renders on macOS 10.14.4 (tier 2). Test: appkit-button-aqua.m
-            BOOL pressed = ([self highlightsBy] & NSPushInCellMask) && [self isHighlighted];
-            if (pressed || (defaulted && [[controlView window] isKeyWindow]))
-                ink = [NSColor whiteColor];
+        } else if ([self _isProminentRoundedPushInView: controlView]) {
+            ink = [self isEnabled] ? [NSColor whiteColor] : [[NSColor whiteColor] colorWithAlphaComponent: 0.5];
         }
         if (ink != nil) {
             NSMutableAttributedString *colored = [[title mutableCopy] autorelease];
@@ -2485,14 +2490,10 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
     case NSShadowlessSquareBezelStyle:
         return [NSBezierPath bezierPathWithRect: frame];
     default: {
-        NSRect body = frame;
+        CGFloat radius = [[controlView graphicsStyle] pushButtonCornerRadiusForHeight: NSHeight(frame)
+                                                                            controlSize: [self controlSize]];
 
-        body.size.height -= 1;
-        if (![controlView isFlipped])
-            body.origin.y += 1;
-        CGFloat radius = MIN(4.5, NSHeight(body) / 4.5);
-
-        return [NSBezierPath bezierPathWithRoundedRect: body xRadius: radius yRadius: radius];
+        return [NSBezierPath bezierPathWithRoundedRect: frame xRadius: radius yRadius: radius];
     }
     }
 }

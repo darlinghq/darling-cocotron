@@ -51,10 +51,11 @@ static NSColor *NSAquaInk(CGFloat level) {
 }
 
 enum {
-    NSAquaFillLevel = 20,         // a stepper
+    NSAquaFillLevel = 20,         // a button, a pop-up button, a stepper
     NSAquaDisabledFillLevel = 10,
     NSAquaSelectedFillLevel = 50, // GUESS: also a pressed control
     NSAquaTrackLevel = 25,        // the track of a switch, an empty check box, a level indicator
+    NSAquaTextLevel = 216,        // titles and glyphs
     NSAquaDisabledTextLevel = 73,
 };
 
@@ -642,11 +643,11 @@ static void addMenuWindowShape(CGContextRef context, NSRect bounds, CGFloat r) {
 }
 
 - (void) drawPushButtonNormalInRect: (NSRect) rect defaulted: (BOOL) defaulted {
-    [self drawPushButtonInRect: rect defaulted: defaulted pressed: NO enabled: YES active: YES];
+    [self drawPushButtonInRect: rect prominent: defaulted pressed: NO enabled: YES color: nil controlSize: NSRegularControlSize];
 }
 
 - (void) drawPushButtonPressedInRect: (NSRect) rect {
-    [self drawPushButtonInRect: rect defaulted: NO pressed: YES enabled: YES active: YES];
+    [self drawPushButtonInRect: rect prominent: NO pressed: YES enabled: YES color: nil controlSize: NSRegularControlSize];
 }
 
 - (void) drawPushButtonHighlightedInRect: (NSRect) rect {
@@ -1726,166 +1727,70 @@ static void NSAquaDrawToggle(NSRect rect, BOOL radio, NSInteger state, BOOL high
 
 @implementation NSGraphicsStyle (NSPushButtonAqua)
 
-// QUIRK: the rounded push button look of macOS 10.14 (light appearance). Not documented. Evidence:
-// black-box renders of NSButton (rounded bezel) on macOS 10.14.4 at 1x (tier 2): the normal bezel is white
-// with a black outline at about 18% and a one pixel shadow below; a default button in an active window is
-// a vertical blue gradient from (107,161,250) to (17,100,255); a pressed button is a blue gradient from
-// (76,139,253) to (15,88,231); a disabled button is the normal one at half strength.
+// macOS 27: a push button is a flat rounded rectangle without an outline or a shadow. A plain one is an ink of 20 (10 when
+// disabled); a prominent one, the default button of the active window and a button that is on, has the accent colour, or
+// its own bezel colour, and a white title; disabled that colour is at 69% (176 of 255). The large control sizes are
+// capsules. GUESS: pressed, the ink is 50 and a colour is 20% closer to the ink, as WebKit draws it on macOS.
 // Test: appkit-button-aqua.m
 - (void) drawPushButtonInRect: (NSRect) rect
-                    defaulted: (BOOL) defaulted
+                    prominent: (BOOL) prominent
                       pressed: (BOOL) pressed
                       enabled: (BOOL) enabled
-                       active: (BOOL) active
+                        color: (NSColor *) color
+                  controlSize: (NSControlSize) controlSize
 {
-    CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
-    NSRect body = NSMakeRect(NSMinX(rect), NSMinY(rect) + 1, NSWidth(rect), NSHeight(rect) - 1);
-    CGFloat radius = MIN(4.5, NSHeight(body) / 4.5);
-    CGFloat alpha = enabled ? 1 : 0.5;
-    BOOL blue = pressed || (defaulted && enabled && active);
-    BOOL dark = NSAquaDrawsDark();
-    NSBezierPath *outline = [NSBezierPath bezierPathWithRoundedRect: NSInsetRect(body, 0.5, 0.5)
-                                                            xRadius: radius
-                                                            yRadius: radius];
-    NSBezierPath *shape = [NSBezierPath bezierPathWithRoundedRect: body xRadius: radius yRadius: radius];
+    BOOL capsule = controlSize == NSControlSizeLarge || controlSize == NSControlSizeExtraLarge;
 
     if (NSWidth(rect) < 2 || NSHeight(rect) < 4)
         return;
+    pressed = pressed && enabled;
+    if (prominent || color != nil)
+        [NSAquaMixInk(color != nil ? color : [NSColor controlAccentColor], pressed ? 0.2 : 0, enabled ? 1 : 176 / 255.0) setFill];
+    else
+        [NSAquaInk(!enabled ? NSAquaDisabledFillLevel : (pressed ? NSAquaSelectedFillLevel : NSAquaFillLevel)) setFill];
+    [NSAquaRoundedPath(rect, capsule ? NSHeight(rect) / 2 : NSAquaCornerRadius(NSHeight(rect))) fill];
+}
 
-    // the shadow below the bezel
-    if (dark) {
-        // The dark bezel is translucent, so the shadow is only the part outside the bezel (under it, it would
-        // darken the fill).
-        NSBezierPath *shadow = [NSBezierPath bezierPathWithRoundedRect: NSOffsetRect(body, 0, -1) xRadius: radius yRadius: radius];
-
-        [shadow appendBezierPath: shape];
-        [shadow setWindingRule: NSEvenOddWindingRule];
-        [[NSColor colorWithCalibratedWhite: 0 alpha: 0.14 * alpha] setFill];
-        [shadow fill];
-    } else {
-        [[NSColor colorWithCalibratedWhite: 0 alpha: 0.07 * alpha] setFill];
-        [[NSBezierPath bezierPathWithRoundedRect: NSOffsetRect(body, 0, -1) xRadius: radius yRadius: radius] fill];
-    }
-
-    if (blue) {
-        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-        CGFloat normal[8] = {107 / 255.0, 161 / 255.0, 250 / 255.0, 1, 17 / 255.0, 100 / 255.0, 1, 1};
-        CGFloat down[8] = {76 / 255.0, 139 / 255.0, 253 / 255.0, 1, 15 / 255.0, 88 / 255.0, 231 / 255.0, 1};
-        // the blue of the dark look is deeper
-        CGFloat darkNormal[8] = {26 / 255.0, 98 / 255.0, 231 / 255.0, 1, 23 / 255.0, 89 / 255.0, 206 / 255.0, 1};
-        CGFloat darkDown[8] = {39 / 255.0, 118 / 255.0, 244 / 255.0, 1, 34 / 255.0, 109 / 255.0, 231 / 255.0, 1};
-        CGGradientRef gradient = CGGradientCreateWithColorComponents(
-                space, dark ? (pressed ? darkDown : darkNormal) : (pressed ? down : normal), NULL, 2);
-
-        CGContextSaveGState(ctx);
-        [shape addClip];
-        CGContextDrawLinearGradient(ctx, gradient, CGPointMake(0, NSMaxY(body)), CGPointMake(0, NSMinY(body)), 0);
-        CGContextRestoreGState(ctx);
-        CGGradientRelease(gradient);
-        CGColorSpaceRelease(space);
-        if (dark) {
-            // a light line along the top edge of the blue
-            [[NSColor colorWithCalibratedWhite: 1 alpha: 0.18] setFill];
-            CGContextSaveGState(ctx);
-            [shape addClip];
-            NSRectFillUsingOperation(NSMakeRect(NSMinX(body), NSMaxY(body) - 1, NSWidth(body), 1), NSCompositeSourceOver);
-            CGContextRestoreGState(ctx);
-            [[NSColor colorWithCalibratedWhite: 0 alpha: 0.2] setStroke];
-        } else
-            [[NSColor colorWithCalibratedRed: 0.1 green: 0.4 blue: 0.98 alpha: 0.7] setStroke];
-    } else if (dark) {
-        // translucent white over the window colour, with a lighter line along the top edge
-        NSBezierPath *inner = [NSBezierPath bezierPathWithRoundedRect: NSInsetRect(body, 1, 1)
-                                                              xRadius: MAX(radius - 1, 0)
-                                                              yRadius: MAX(radius - 1, 0)];
-
-        [[NSColor colorWithCalibratedWhite: 1 alpha: 0.25 * alpha] setFill];
-        [inner fill];
-        CGContextSaveGState(ctx);
-        [inner addClip];
-        [[NSColor colorWithCalibratedWhite: 1 alpha: 0.08 * alpha] setFill];
-        NSRectFillUsingOperation(NSMakeRect(NSMinX(body), NSMaxY(body) - 2, NSWidth(body), 1), NSCompositeSourceOver);
-        CGContextRestoreGState(ctx);
-        [[NSColor colorWithCalibratedWhite: 0 alpha: 0.08 * alpha] setStroke];
-    } else {
-        // the edge is a translucent line over the background, so the white stops inside it
-        [[NSColor colorWithCalibratedWhite: 1 alpha: alpha] setFill];
-        [[NSBezierPath bezierPathWithRoundedRect: NSInsetRect(body, 1, 1)
-                                         xRadius: MAX(radius - 1, 0)
-                                         yRadius: MAX(radius - 1, 0)] fill];
-        [[NSColor colorWithCalibratedWhite: 0 alpha: 0.18 * alpha] setStroke];
-    }
-    [outline setLineWidth: 1];
-    [outline stroke];
+- (CGFloat) pushButtonCornerRadiusForHeight: (CGFloat) height controlSize: (NSControlSize) controlSize {
+    if (controlSize == NSControlSizeLarge || controlSize == NSControlSizeExtraLarge)
+        return height / 2;
+    return NSAquaCornerRadius(height);
 }
 
 @end
 
 @implementation NSGraphicsStyle (NSPopUpButtonAqua)
 
-// QUIRK: the pop-up and pull-down button look of macOS 10.14 (light appearance). Not documented.
-// Evidence: black-box renders of NSPopUpButton on macOS 10.14.4 at 1x and 2x (tier 2): the bezel is the
-// white push button bezel with an end cap on the right that is 16, 14 and 12 points wide for the regular,
-// small and mini control sizes, filled like a default push button (a pressed one like a pressed button),
-// holding two white chevrons (one down chevron for a pull-down); a disabled button is white at half
-// strength with gray chevrons, and the cap is not blue in a window that is not active.
+// The chevrons of a pop-up button, up over down, or the one down chevron of a pull-down button, near the right edge.
+// macOS 27, for the mini, small, regular and large sizes: they are 4.75, 4.75, 7 and 7.75 points wide, end 7, 9, 10.5
+// and 11.5 points before the edge, are 2.5 (mini and small) or 3.5 points high, start about 1.4 and 2.3 points from the
+// middle and are drawn with a line of 1.25 or 1.5 points. A pull-down chevron is half as wide as it is high.
+static void NSAquaDrawPopUpChevrons(NSRect body, BOOL pullsDown, BOOL enabled, NSControlSize controlSize) {
+    BOOL small = controlSize == NSSmallControlSize || controlSize == NSMiniControlSize;
+    CGFloat half = small ? 2.4 : 3.5, rise = small ? 2.5 : 3.5, gap = small ? 1.4 : 2.3;
+    CGFloat trailing = controlSize == NSMiniControlSize ? 7 : (controlSize == NSSmallControlSize ? 9 : 10.5);
+    CGFloat x = NSMaxX(body) - trailing - half, y = NSMidY(body);
+    NSBezierPath *chevrons = [NSBezierPath bezierPath];
+
+    if (pullsDown)
+        NSAquaAddChevron(chevrons, NSMakePoint(x, y - rise / 2), half, rise);
+    else {
+        NSAquaAddChevron(chevrons, NSMakePoint(x, y + gap + rise), half, -rise);
+        NSAquaAddChevron(chevrons, NSMakePoint(x, y - gap - rise), half, rise);
+    }
+    NSAquaStrokeGlyph(chevrons, small ? 1.25 : 1.5, NSAquaInk(enabled ? NSAquaTextLevel : NSAquaDisabledTextLevel));
+}
+
+// macOS 27: a pop-up or pull-down button is a push button with its chevrons; there is no coloured cap.
 // Test: appkit-popup-aqua.m
 - (void) drawPopUpButtonInRect: (NSRect) rect
                      pullsDown: (BOOL) pullsDown
                        pressed: (BOOL) pressed
                        enabled: (BOOL) enabled
-                        active: (BOOL) active
                    controlSize: (NSControlSize) controlSize
 {
-    static const CGFloat capWidths[3] = {16, 14, 12};
-    int index = controlSize == NSSmallControlSize ? 1 : (controlSize == NSMiniControlSize ? 2 : 0);
-    CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
-    NSRect body = NSMakeRect(NSMinX(rect), NSMinY(rect) + 1, NSWidth(rect), NSHeight(rect) - 1);
-    CGFloat radius = MIN(4.5, NSHeight(body) / 4.5);
-    CGFloat capWidth = capWidths[index];
-    NSRect cap = NSMakeRect(NSMaxX(body) - capWidth, NSMinY(body), capWidth, NSHeight(body));
-    BOOL blue = enabled && (active || pressed);
-    BOOL dark = NSAquaDrawsDark();
-
-    [self drawPushButtonInRect: rect defaulted: NO pressed: NO enabled: enabled active: active];
-    if (blue) {
-        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-        CGFloat normal[8] = {110 / 255.0, 163 / 255.0, 250 / 255.0, 1, 13 / 255.0, 97 / 255.0, 1, 1};
-        CGFloat down[8] = {76 / 255.0, 139 / 255.0, 253 / 255.0, 1, 15 / 255.0, 88 / 255.0, 231 / 255.0, 1};
-        CGFloat darkNormal[8] = {26 / 255.0, 98 / 255.0, 231 / 255.0, 1, 23 / 255.0, 89 / 255.0, 206 / 255.0, 1};
-        CGFloat darkDown[8] = {39 / 255.0, 118 / 255.0, 244 / 255.0, 1, 34 / 255.0, 109 / 255.0, 231 / 255.0, 1};
-        CGGradientRef gradient = CGGradientCreateWithColorComponents(
-                space, dark ? (pressed ? darkDown : darkNormal) : (pressed ? down : normal), NULL, 2);
-
-        CGContextSaveGState(ctx);
-        [[NSBezierPath bezierPathWithRoundedRect: body xRadius: radius yRadius: radius] addClip];
-        CGContextClipToRect(ctx, cap);
-        CGContextDrawLinearGradient(ctx, gradient, CGPointMake(0, NSMaxY(body)), CGPointMake(0, NSMinY(body)), 0);
-        CGContextRestoreGState(ctx);
-        CGGradientRelease(gradient);
-        CGColorSpaceRelease(space);
-    }
-
-    NSColor *mark = blue ? [NSColor whiteColor]
-                         : [NSColor colorWithCalibratedWhite: dark ? 1 : 0 alpha: enabled ? (dark ? 0.85 : 0.55) : 0.3];
-    CGFloat scale = capWidth / 16.5;
-    CGFloat cx = NSMidX(cap), cy = NSMidY(cap) + 0.5;
-    NSBezierPath *chevrons = [NSBezierPath bezierPath];
-
-    if (!pullsDown) {
-        [chevrons moveToPoint: NSMakePoint(cx - 3.2 * scale, cy + 2.2 * scale)];
-        [chevrons lineToPoint: NSMakePoint(cx, cy + 5.4 * scale)];
-        [chevrons lineToPoint: NSMakePoint(cx + 3.2 * scale, cy + 2.2 * scale)];
-    }
-    CGFloat down = pullsDown ? 0 : -2.2 * scale;
-    [chevrons moveToPoint: NSMakePoint(cx - 3.2 * scale, cy + down + (pullsDown ? 1.6 : 0) * scale)];
-    [chevrons lineToPoint: NSMakePoint(cx, cy + down - (pullsDown ? 1.6 : 3.2) * scale)];
-    [chevrons lineToPoint: NSMakePoint(cx + 3.2 * scale, cy + down + (pullsDown ? 1.6 : 0) * scale)];
-    [mark setStroke];
-    [chevrons setLineWidth: MAX(1.2, 1.5 * scale)];
-    [chevrons setLineCapStyle: NSRoundLineCapStyle];
-    [chevrons setLineJoinStyle: NSRoundLineJoinStyle];
-    [chevrons stroke];
+    [self drawPushButtonInRect: rect prominent: NO pressed: pressed enabled: enabled color: nil controlSize: controlSize];
+    NSAquaDrawPopUpChevrons(rect, pullsDown, enabled, controlSize);
 }
 
 @end
@@ -2159,30 +2064,11 @@ static void NSAquaFillGradient(NSBezierPath *path, NSRect rect, const CGFloat *t
                                enabled: (BOOL) enabled
                            controlSize: (NSControlSize) controlSize
 {
-    static const CGFloat fromRight[3] = {8.5, 7.5, 6.5}, gap[3] = {2.5, 1.5, 2};
-    int index = NSAquaSizeIndex(controlSize);
-    NSRect body = NSMakeRect(NSMinX(rect), NSMinY(rect) + 1, NSWidth(rect), NSHeight(rect) - 1);
-    CGFloat cx = NSMaxX(body) - fromRight[index], cy = NSMidY(body);
-    CGFloat half = (!pullsDown && index == 2) ? 2 : 3, height = (!pullsDown && index == 2) ? 2 : 3;
-    NSBezierPath *chevrons = [NSBezierPath bezierPath];
+    // closer to the edge than in a push button, because the room the title leaves for them is smaller
+    NSRect body = rect;
 
-    if (pullsDown) {
-        [chevrons moveToPoint: NSMakePoint(cx - half, cy + height / 2)];
-        [chevrons lineToPoint: NSMakePoint(cx, cy - height / 2)];
-        [chevrons lineToPoint: NSMakePoint(cx + half, cy + height / 2)];
-    } else {
-        [chevrons moveToPoint: NSMakePoint(cx - half, cy + gap[index])];
-        [chevrons lineToPoint: NSMakePoint(cx, cy + gap[index] + height)];
-        [chevrons lineToPoint: NSMakePoint(cx + half, cy + gap[index])];
-        [chevrons moveToPoint: NSMakePoint(cx - half, cy - gap[index])];
-        [chevrons lineToPoint: NSMakePoint(cx, cy - gap[index] - height)];
-        [chevrons lineToPoint: NSMakePoint(cx + half, cy - gap[index])];
-    }
-    [[NSColor colorWithCalibratedWhite: NSAquaDrawsDark() ? 1 : 0 alpha: enabled ? (NSAquaDrawsDark() ? 0.85 : 0.65) : 0.3] setStroke];
-    [chevrons setLineWidth: 1.1];
-    [chevrons setLineCapStyle: NSRoundLineCapStyle];
-    [chevrons setLineJoinStyle: NSMiterLineJoinStyle];
-    [chevrons stroke];
+    body.size.width += controlSize == NSMiniControlSize ? 3 : 4;
+    NSAquaDrawPopUpChevrons(body, pullsDown, enabled, controlSize == NSRegularControlSize ? NSSmallControlSize : controlSize);
 }
 
 @end

@@ -263,24 +263,24 @@ typedef struct _Margins {
 @end
 
 @interface NSGraphicsStyle (NSPushButtonAqua)
-/* The bezel of a rounded push button. rect is in an unflipped coordinate system and includes the one
-   point shadow below the bezel. A default button is blue in an active window; a pressed one is blue too. */
+/* The bezel of a rounded push button. A prominent one has the accent colour, or `color`, which may also be given on its own (the
+   button's bezel colour), and takes a white title. The coordinate system may be flipped or not. */
 - (void) drawPushButtonInRect: (NSRect) rect
-                    defaulted: (BOOL) defaulted
+                    prominent: (BOOL) prominent
                       pressed: (BOOL) pressed
                       enabled: (BOOL) enabled
-                       active: (BOOL) active;
+                        color: (NSColor *) color
+                  controlSize: (NSControlSize) controlSize;
+- (CGFloat) pushButtonCornerRadiusForHeight: (CGFloat) height controlSize: (NSControlSize) controlSize;
 @end
 
 @interface NSGraphicsStyle (NSPopUpButtonAqua)
-/* The bezel of a pop-up or pull-down button: a white bezel with a blue end cap on the right that holds the
-   up and down chevrons (a single down chevron for a pull-down). Same rectangle conventions as
-   -drawPushButtonInRect:defaulted:pressed:enabled:active:. */
+/* The bezel of a pop-up or pull-down button: that of a push button with the up and down chevrons near its right edge (a single
+   down chevron for a pull-down). rect is in an unflipped coordinate system. */
 - (void) drawPopUpButtonInRect: (NSRect) rect
                      pullsDown: (BOOL) pullsDown
                        pressed: (BOOL) pressed
                        enabled: (BOOL) enabled
-                        active: (BOOL) active
                    controlSize: (NSControlSize) controlSize;
 @end
 

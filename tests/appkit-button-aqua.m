@@ -166,10 +166,12 @@ static void testRoundedBezelColor(void) {
     [button removeFromSuperview];
 }
 
-static NSBitmapImageRep *renderPush(BOOL defaulted, BOOL pressed, BOOL enabled) {
+static NSBitmapImageRep *renderPushState(BOOL defaulted, BOOL pressed, BOOL enabled, BOOL on) {
     NSButton *button = [[NSButton alloc] initWithFrame: NSMakeRect(0, 0, 80, 32)];
     [[window contentView] addSubview: button];
     [button setBezelStyle: NSBezelStyleRounded];
+    [button setButtonType: on ? NSButtonTypePushOnPushOff : NSButtonTypeMomentaryPushIn];
+    [button setState: on ? NSControlStateValueOn : NSControlStateValueOff];
     [button setTitle: @"Button"];
     [button sizeToFit];
     [button setFrameSize: NSMakeSize(80, [button frame].size.height)];
@@ -186,16 +188,21 @@ static NSBitmapImageRep *renderPush(BOOL defaulted, BOOL pressed, BOOL enabled) 
     return rep;
 }
 
-// first row with alpha of at least 25 and last fully opaque row in the column
+static NSBitmapImageRep *renderPush(BOOL defaulted, BOOL pressed, BOOL enabled) {
+    return renderPushState(defaulted, pressed, enabled, NO);
+}
+
+// first and last row with alpha of at least 12 in the column
 static void pushRows(NSBitmapImageRep *rep, int x, int *top, int *bottom) {
     int c[4];
     *top = *bottom = -1;
     for (int y = 0; y < (int) [rep pixelsHigh]; y++) {
         rgba(rep, x, y, c);
-        if (c[3] >= 25 && *top < 0)
-            *top = y;
-        if (c[3] == 255)
+        if (c[3] >= 12) {
+            if (*top < 0)
+                *top = y;
             *bottom = y;
+        }
     }
 }
 
@@ -360,40 +367,80 @@ int main(void)
             CHECK([second defaultButtonCell] == [late cell]);
         }
 
-        // rounded push button: white bezel; blue gradient when default or pressed; fainter when disabled.
-        // Columns are sampled away from the title and from the rounded corners (the bezel starts 6 points in); rows are relative to the bezel's top and bottom edge.
-        int top, bottom;
-        NSBitmapImageRep *rep = renderPush(NO, NO, YES);
-        pushRows(rep, 10, &top, &bottom);
-        CHECK(top >= 0 && bottom - top >= 17 && bottom - top <= 21);
-        rgba(rep, 10, top + 5, c);
-        CHECK(near(c, 255, 255, 255, 4));
-        rgba(rep, 10, top, c);
-        CHECK(c[3] > 0 && c[3] < 140 && c[0] < 40);
-        rep = renderPush(YES, NO, YES);
-        pushRows(rep, 16, &top, &bottom);
-        rgba(rep, 16, top + 1, c);
-        CHECK(near(c, 107, 161, 250, 28));
-        rgba(rep, 16, bottom - 1, c);
-        CHECK(near(c, 17, 100, 255, 28));
-        rep = renderPush(NO, YES, YES);
-        pushRows(rep, 16, &top, &bottom);
-        rgba(rep, 16, top + 1, c);
-        CHECK(near(c, 76, 139, 253, 28));
-        rgba(rep, 16, bottom - 1, c);
-        CHECK(near(c, 15, 88, 231, 28));
-        rep = renderPush(NO, NO, NO);
-        pushRows(rep, 10, &top, &bottom);
-        rgba(rep, 10, top + 8, c);
-        CHECK(c[3] > 90 && c[3] < 200);
-        // a default button is not blue in a window that is not active
-        gActive = NO;
-        window = inactiveWindow;
-        rep = renderPush(YES, NO, YES);
-        pushRows(rep, 10, &top, &bottom);
-        rgba(rep, 10, top + 5, c);
-        CHECK(near(c, 255, 255, 255, 4));
-        gActive = YES;
+        // rounded push button (macOS 27): flat translucent ink (20 normal, 50 pressed, 10 disabled),
+        // flat accent color when default in a key window or when toggled on (alpha ~176/255 when disabled),
+        // no outline and no shadow row.
+        for (int dark = 0; dark < 2; dark++) {
+            NSAppearance *appearance = [NSAppearance appearanceNamed: dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+            int ink = dark ? 255 : 0;
+            int accent[4];
+            expectedToggleAccent(dark, 0.0, accent);
+            [window setAppearance: appearance];
+            [inactiveWindow setAppearance: appearance];
+
+            int top, bottom;
+            NSBitmapImageRep *rep = renderPush(NO, NO, YES);
+            pushRows(rep, 10, &top, &bottom);
+            CHECK(top >= 0 && bottom - top >= 18 && bottom - top <= 22);
+            // Flat fill: edge row matches interior row (no outline or shadow row)
+            rgba(rep, 10, top + 5, c);
+            CHECK(abs(c[0] - ink) <= 5 && c[3] >= 14 && c[3] <= 26);
+            rgba(rep, 10, top + 1, c);
+            CHECK(abs(c[0] - ink) <= 5 && c[3] >= 14 && c[3] <= 26);
+
+            // Default button in key window: flat accent fill + white title contrast
+            rep = renderPush(YES, NO, YES);
+            pushRows(rep, 10, &top, &bottom);
+            rgba(rep, 10, top + 2, c);
+            CHECK(near(c, accent[0], accent[1], accent[2], 8));
+            rgba(rep, 10, bottom - 2, c);
+            CHECK(near(c, accent[0], accent[1], accent[2], 8));
+            int whiteTitle = 0;
+            for (int y = top + 2; y < bottom - 2; y++)
+                for (int x = 20; x < 60; x++) {
+                    rgba(rep, x, y, c);
+                    if (c[3] > 200 && c[0] > 220 && c[1] > 220 && c[2] > 220)
+                        whiteTitle++;
+                }
+            CHECK(whiteTitle >= 8);
+
+            // Pressed plain push button: translucent ink 50/255 (NOT blue)
+            rep = renderPush(NO, YES, YES);
+            pushRows(rep, 10, &top, &bottom);
+            rgba(rep, 10, top + 5, c);
+            CHECK(abs(c[0] - ink) <= 6 && abs(c[2] - ink) <= 6 && c[3] >= 42 && c[3] <= 58);
+
+            // Disabled plain push button: translucent ink 10/255
+            rep = renderPush(NO, NO, NO);
+            pushRows(rep, 10, &top, &bottom);
+            rgba(rep, 10, top + 5, c);
+            CHECK(abs(c[0] - ink) <= 10 && c[3] >= 5 && c[3] <= 16);
+
+            // On-state push button: accent fill; disabled on-state: accent at alpha ~176/255
+            rep = renderPushState(NO, NO, YES, YES);
+            pushRows(rep, 10, &top, &bottom);
+            rgba(rep, 10, top + 5, c);
+            if (!near(c, accent[0], accent[1], accent[2], 8))
+                fprintf(stderr, "  dark=%d on-push got (%d,%d,%d,%d) want (%d,%d,%d,255)\n", dark, c[0], c[1], c[2], c[3], accent[0], accent[1], accent[2]);
+            CHECK(near(c, accent[0], accent[1], accent[2], 8));
+            rep = renderPushState(NO, NO, NO, YES);
+            pushRows(rep, 10, &top, &bottom);
+            rgba(rep, 10, top + 5, c);
+            CHECK(c[3] >= 165 && c[3] <= 188 && abs(c[2] - accent[2]) <= 12);
+
+            // Default button in inactive window: plain translucent ink 20/255
+            gActive = NO;
+            NSWindow *saved = window;
+            window = inactiveWindow;
+            rep = renderPush(YES, NO, YES);
+            pushRows(rep, 10, &top, &bottom);
+            rgba(rep, 10, top + 5, c);
+            CHECK(abs(c[0] - ink) <= 5 && c[3] >= 14 && c[3] <= 26);
+            window = saved;
+            gActive = YES;
+        }
+        [window setAppearance: [NSAppearance appearanceNamed: NSAppearanceNameAqua]];
+        [inactiveWindow setAppearance: [NSAppearance appearanceNamed: NSAppearanceNameAqua]];
     }
     if (failures)
         return 1;

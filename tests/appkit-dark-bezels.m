@@ -125,17 +125,25 @@ static void checkButton(const char *name, NSInteger bezel, NSInteger type, int s
 }
 
 static void testButtons(void) {
-    // rounded push button: translucent light grey in the dark appearance, white in Aqua
-    checkButton("rounded", NSRoundedBezelStyle, NSMomentaryPushInButton, Normal, 0.30, 0.55, 0.9, 1);
-    checkButton("rounded", NSRoundedBezelStyle, NSMomentaryPushInButton, Disabled, 0.20, 0.40, 0.55, 0);
-    // pressed: blue in both appearances, with light title
+    // rounded push button: flat translucent ink (20/255 normal, 10/255 disabled, 50/255 pressed) over 50/255 backdrop
+    // dark: 0.259 normal, 0.228 disabled, 0.354 pressed; aqua: 0.181 normal (darker than backdrop, black ink)
+    checkButton("rounded", NSRoundedBezelStyle, NSMomentaryPushInButton, Normal, 0.23, 0.30, -1, 1);
+    checkButton("rounded", NSRoundedBezelStyle, NSMomentaryPushInButton, Disabled, 0.21, 0.26, -1, 0);
+    {
+        NSBitmapImageRep *a = render(aqua, makeButton(NSRoundedBezelStyle, NSMomentaryPushInButton, Normal, @"Push"));
+        Sample sa = measure(a, 96, 32);
+
+        CHECK(sa.bezel >= 0.14 && sa.bezel < 50 / 255.0 - 0.005, "rounded normal Aqua bezel luma %.3f (expected translucent black ink)", sa.bezel);
+    }
+    // pressed: stronger translucent ink (NOT blue) in both appearances, with light title in dark mode
     {
         NSBitmapImageRep *d = render(dark, makeButton(NSRoundedBezelStyle, NSMomentaryPushInButton, Pressed, @"Push"));
         NSColor *c = [[d colorAtX: 20 y: 8 + 16] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
         Sample s = measure(d, 96, 32);
 
-        CHECK([c blueComponent] > [c redComponent] + 0.3, "rounded pressed dark is not blue");
-        CHECK(s.maxLuma > 0.8, "rounded pressed dark title is not light");
+        CHECK(s.bezel >= 0.31 && s.bezel <= 0.41, "rounded pressed dark bezel luma %.2f not in [0.31, 0.41]", s.bezel);
+        CHECK(fabs([c blueComponent] - [c redComponent]) < 0.05, "rounded pressed dark should be neutral ink, not blue");
+        CHECK(s.maxLuma - s.bezel >= 0.25, "rounded pressed dark title not light (%.2f on %.2f)", s.maxLuma, s.bezel);
     }
     checkButton("regularsquare", NSRegularSquareBezelStyle, NSMomentaryPushInButton, Normal, 0.25, 0.50, 0.75, 1);
     checkButton("regularsquare", NSRegularSquareBezelStyle, NSMomentaryPushInButton, Pressed, 0.30, 0.60, 0.65, 1);
@@ -196,15 +204,15 @@ static void testPopUp(void) {
     NSPopUpButton *p = [[NSPopUpButton alloc] initWithFrame: NSMakeRect(0, 0, 96, 26) pullsDown: NO];
     [p addItemsWithTitles: @[@"Pop", @"Two"]];
     NSBitmapImageRep *d = render(dark, p);
-    // left of the title, in the body of the bezel
+    // left of the title, in the body of the bezel (20/255 white over 50/255 backdrop = ~0.259)
     double l = luma(d, 8 + 8, 8 + 13);
-    CHECK(l >= 0.28 && l <= 0.56, "popup dark bezel luma %.2f", l);
-    // the chevrons of the end cap are light (when the cap is blue, white on blue; when not, light on grey)
+    CHECK(l >= 0.23 && l <= 0.30, "popup dark bezel luma %.2f", l);
+    // the chevrons are light on the dark translucent bezel
     double brightest = 0;
-    for (int x = 8 + 96 - 14; x < 8 + 96 - 3; x++)
+    for (int x = 8 + 96 - 18; x < 8 + 96 - 8; x++)
         for (int y = 8 + 4; y < 8 + 22; y++)
             brightest = MAX(brightest, luma(d, x, y));
-    CHECK(brightest > 0.75, "popup dark chevrons luma %.2f", brightest);
+    CHECK(brightest > 0.65, "popup dark chevrons luma %.2f", brightest);
 
     NSPopUpButton *t = [[NSPopUpButton alloc] initWithFrame: NSMakeRect(0, 0, 96, 26) pullsDown: NO];
     [t setBezelStyle: NSTexturedRoundedBezelStyle];

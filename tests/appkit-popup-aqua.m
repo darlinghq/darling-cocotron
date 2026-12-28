@@ -1,9 +1,9 @@
 // Copyright (C) 2026 Lubos Dolezel
 //
-// Pop-up and pull-down buttons look like the Aqua ones of macOS 10.14 in the light appearance: a white
-// bezel with a blue end cap on the right in an active window, holding white chevrons; a disabled button
-// is fainter and has no blue. Expected values were sampled from renders of 120 point wide buttons on
-// Mac OS X 10.14.4 (black-box observation; QUIRK-tagged drawing in NSGraphicsStyle (NSPopUpButtonAqua)).
+// Pop-up and pull-down buttons look like the macOS 27 ones in both light and dark appearances: a flat
+// translucent ink bezel (20/255 normal, 50/255 pressed, 10/255 disabled) with no coloured end cap, and
+// up/down chevrons (a single down chevron for a pull-down) near the right edge in text ink (216/255 enabled,
+// 73/255 disabled). Expected values come from the public macOS 27.0.1 renders referenced in NSGraphicsStyle.m.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
@@ -39,7 +39,16 @@ static NSBitmapImageRep *render(BOOL pullsDown, NSControlSize size, BOOL enabled
     [popup setFrameSize: NSMakeSize(120, [popup frame].size.height)];
     [popup setEnabled: enabled];
     [[popup cell] setHighlighted: pressed];
-    NSBitmapImageRep *rep = [popup bitmapImageRepForCachingDisplayInRect: [popup bounds]];
+    NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes: NULL
+                                                                     pixelsWide: (NSInteger) ceil(NSWidth([popup bounds]))
+                                                                     pixelsHigh: (NSInteger) ceil(NSHeight([popup bounds]))
+                                                                  bitsPerSample: 8
+                                                                samplesPerPixel: 4
+                                                                       hasAlpha: YES
+                                                                       isPlanar: NO
+                                                                 colorSpaceName: NSDeviceRGBColorSpace
+                                                                    bytesPerRow: 0
+                                                                   bitsPerPixel: 0] autorelease];
     [popup cacheDisplayInRect: [popup bounds] toBitmapImageRep: rep];
     [popup removeFromSuperview];
     return rep;
@@ -53,14 +62,14 @@ static void rgba(NSBitmapImageRep *rep, int x, int y, int *c) {
     c[3] = lround([color alphaComponent] * 255);
 }
 
-// the bezel's right edge in the middle row, and the middle row (first and last row with alpha >= 128
-// in a column left of the cap)
+// the bezel's right edge in the middle row, and the middle row (first and last row with alpha >= 6
+// in a column left of the chevrons)
 static void bezelExtent(NSBitmapImageRep *rep, int *right, int *midRow) {
     int c[4], top = -1, bottom = -1;
     *right = -1;
     for (int y = 0; y < (int) [rep pixelsHigh]; y++) {
-        rgba(rep, 30, y, c);
-        if (c[3] >= 128) {
+        rgba(rep, 60, y, c);
+        if (c[3] >= 6) {
             if (top < 0)
                 top = y;
             bottom = y;
@@ -69,9 +78,20 @@ static void bezelExtent(NSBitmapImageRep *rep, int *right, int *midRow) {
     *midRow = (top + bottom) / 2;
     for (int x = 0; x < (int) [rep pixelsWide]; x++) {
         rgba(rep, x, *midRow, c);
-        if (c[3] >= 128)
+        if (c[3] >= 6)
             *right = x;
     }
+}
+
+static int maxAlpha(NSBitmapImageRep *rep, int x0, int y0, int x1, int y1) {
+    int best = 0, c[4];
+    for (int y = y0; y <= y1; y++)
+        for (int x = x0; x <= x1; x++) {
+            rgba(rep, x, y, c);
+            if (c[3] > best)
+                best = c[3];
+        }
+    return best;
 }
 
 int main(void)
@@ -84,64 +104,80 @@ int main(void)
                                                     backing: NSBackingStoreBuffered
                                                       defer: NO];
         [window makeKeyAndOrderFront: nil];
+        NSWindow *inactiveWindow = [[NSWindow alloc] initWithContentRect: NSMakeRect(0, 0, 200, 100)
+                                                               styleMask: NSWindowStyleMaskTitled
+                                                                 backing: NSBackingStoreBuffered
+                                                                   defer: NO];
         int c[4], right, mid;
 
         // a new pop-up button has the rounded bezel style
         CHECK([[[NSPopUpButton alloc] initWithFrame: NSMakeRect(0, 0, 100, 26) pullsDown: NO] bezelStyle] == NSBezelStyleRounded);
 
-        for (int pullsDown = 0; pullsDown < 2; pullsDown++) {
-            NSBitmapImageRep *rep = render(pullsDown, NSControlSizeRegular, YES, NO);
-            bezelExtent(rep, &right, &mid);
-            CHECK(right > 100 && right < 120);
-            // the cap: blue, with the gradient of a default push button (darker lower down)
-            rgba(rep, right - 3, mid, c);
-            CHECK(c[3] == 255 && c[2] > 220 && c[0] < 110 && c[1] > 90 && c[1] < 170);
-            rgba(rep, right - 4, mid - 7, c);
-            CHECK(c[3] == 255 && c[2] > 230 && c[0] > 40 && c[0] < 130);
-            rgba(rep, right - 4, mid + 7, c);
-            CHECK(c[3] == 255 && c[2] > 230 && c[0] < 40);
-            // the body left of the cap is white, and the cap starts 16 points from the right edge
-            rgba(rep, right - 20, mid - 6, c);
-            CHECK(c[0] > 245 && c[1] > 245 && c[2] > 245 && c[3] == 255);
-            rgba(rep, right - 17, mid - 6, c);
-            CHECK(c[0] > 245 && c[1] > 245 && c[2] > 245);
-            rgba(rep, right - 14, mid - 6, c);
-            CHECK(c[0] < 120);
+        for (int dark = 0; dark < 2; dark++) {
+            NSAppearance *appearance = [NSAppearance appearanceNamed: dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+            int ink = dark ? 255 : 0;
+            [window setAppearance: appearance];
+            [inactiveWindow setAppearance: appearance];
 
-            // disabled: no blue, half strength
-            rep = render(pullsDown, NSControlSizeRegular, NO, NO);
-            bezelExtent(rep, &right, &mid);
-            rgba(rep, right - 3, mid, c);
-            CHECK(c[3] > 90 && c[3] < 200 && c[2] > 240);
+            for (int pullsDown = 0; pullsDown < 2; pullsDown++) {
+                NSBitmapImageRep *rep = render(pullsDown, NSControlSizeRegular, YES, NO);
+                bezelExtent(rep, &right, &mid);
+                CHECK(right > 100 && right < 120);
+                // Unified translucent ink bezel, no blue end cap
+                rgba(rep, right - 3, mid, c);
+                CHECK(abs(c[0] - ink) <= 5 && abs(c[2] - ink) <= 5 && c[3] >= 14 && c[3] <= 26);
+                rgba(rep, right - 24, mid, c);
+                CHECK(abs(c[0] - ink) <= 5 && abs(c[2] - ink) <= 5 && c[3] >= 14 && c[3] <= 26);
+
+                // Chevrons near right edge (around right - 18 .. right - 10)
+                int upper = maxAlpha(rep, right - 20, mid - 7, right - 9, mid - 2);
+                int middle = maxAlpha(rep, right - 17, mid - 1, right - 11, mid + 1);
+                int lower = maxAlpha(rep, right - 20, mid + 2, right - 9, mid + 7);
+                if (pullsDown) {
+                    int above = maxAlpha(rep, right - 20, mid - 7, right - 9, mid - 4);
+                    int below = maxAlpha(rep, right - 20, mid + 4, right - 9, mid + 7);
+                    CHECK(middle > 120 && above < 60 && below < 60);
+                } else {
+                    CHECK(upper > 120 && lower > 120 && middle < 60);
+                }
+
+                // Pressed: stronger translucent ink (50/255), still neutral
+                rep = render(pullsDown, NSControlSizeRegular, YES, YES);
+                bezelExtent(rep, &right, &mid);
+                rgba(rep, right - 24, mid, c);
+                CHECK(abs(c[0] - ink) <= 6 && abs(c[2] - ink) <= 6 && c[3] >= 42 && c[3] <= 58);
+
+                // Disabled: fainter bezel (10/255) and dimmer chevrons
+                rep = render(pullsDown, NSControlSizeRegular, NO, NO);
+                bezelExtent(rep, &right, &mid);
+                rgba(rep, right - 24, mid, c);
+                CHECK(abs(c[0] - ink) <= 10 && c[3] >= 5 && c[3] <= 16);
+                int disChevron = maxAlpha(rep, right - 20, mid - 7, right - 9, mid + 7);
+                CHECK(disChevron >= 35 && disChevron <= 100);
+            }
+
+            // Inactive window looks the same: unified translucent ink with visible chevrons
+            gActive = NO;
+            NSWindow *activeWindow = window;
+            window = inactiveWindow;
+            NSBitmapImageRep *inactive = render(NO, NSControlSizeRegular, YES, NO);
+            bezelExtent(inactive, &right, &mid);
+            rgba(inactive, right - 3, mid, c);
+            CHECK(abs(c[0] - ink) <= 5 && abs(c[2] - ink) <= 5 && c[3] >= 14 && c[3] <= 26);
+            CHECK(maxAlpha(inactive, right - 20, mid - 7, right - 9, mid - 2) > 120);
+            gActive = YES;
+            window = activeWindow;
+
+            // Small and mini control sizes keep unified ink and visible chevrons
+            for (int sz = 0; sz < 2; sz++) {
+                NSControlSize cs = sz == 0 ? NSControlSizeSmall : NSControlSizeMini;
+                NSBitmapImageRep *rep = render(NO, cs, YES, NO);
+                bezelExtent(rep, &right, &mid);
+                rgba(rep, right - 3, mid, c);
+                CHECK(abs(c[0] - ink) <= 5 && c[3] >= 14 && c[3] <= 26);
+                CHECK(maxAlpha(rep, right - 18, mid - 6, right - 6, mid + 6) > 120);
+            }
         }
-
-        // in a window that is not active the cap is white too (observed on Mac OS X 10.14.4)
-        gActive = NO;
-        NSWindow *activeWindow = window;
-        window = [[NSWindow alloc] initWithContentRect: NSMakeRect(0, 0, 200, 100)
-                                             styleMask: NSWindowStyleMaskTitled
-                                               backing: NSBackingStoreBuffered
-                                                 defer: NO];
-        NSBitmapImageRep *inactive = render(NO, NSControlSizeRegular, YES, NO);
-        bezelExtent(inactive, &right, &mid);
-        rgba(inactive, right - 3, mid, c);
-        CHECK(c[0] > 245 && c[1] > 245 && c[2] > 245 && c[3] == 255);
-        gActive = YES;
-        window = activeWindow;
-
-        // control sizes: the cap is 14 and 12 points wide
-        NSBitmapImageRep *rep = render(NO, NSControlSizeSmall, YES, NO);
-        bezelExtent(rep, &right, &mid);
-        rgba(rep, right - 12, mid - 5, c);
-        CHECK(c[0] < 130 && c[2] > 220);
-        rgba(rep, right - 16, mid - 5, c);
-        CHECK(c[0] > 240);
-        rep = render(NO, NSControlSizeMini, YES, NO);
-        bezelExtent(rep, &right, &mid);
-        rgba(rep, right - 10, mid - 4, c);
-        CHECK(c[0] < 130 && c[2] > 220);
-        rgba(rep, right - 14, mid - 4, c);
-        CHECK(c[0] > 240);
     }
     if (failures)
         return 1;
