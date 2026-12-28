@@ -277,6 +277,49 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
     return [NSArray arrayWithObject: [NSValue valueWithRange: NSMakeRange(caret, 0)]];
 }
 
+// A selection does not begin inside a composed character sequence (an emoji sequence, a letter and its marks): one that
+// would is widened to the start of that sequence, and to the end of the one it ends in. A caret moves to the start. A
+// selection that begins between sequences stays as asked. Black-box observation on macOS 26.7.3.
+// Test: appkit-textview-sequence-selection.m
+static NSRange NSTextViewRangeFromSequenceStart(NSRange range, NSString *string) {
+    NSUInteger length = [string length];
+    if (range.location == NSNotFound || range.location >= length)
+        return range;
+    NSUInteger start = [string rangeOfComposedCharacterSequenceAtIndex: range.location].location;
+    if (start == range.location)
+        return range;
+    if (range.length == 0)
+        return NSMakeRange(start, 0);
+    NSUInteger end = NSMaxRange(range);
+    if (end < length) {
+        NSRange last = [string rangeOfComposedCharacterSequenceAtIndex: end];
+        if (last.location < end)
+            end = NSMaxRange(last);
+    }
+    return NSMakeRange(start, end - start);
+}
+
+// The same for all ranges of a selection; those that then overlap become one.
+static NSArray *NSTextViewRangesFromSequenceStarts(NSArray *ranges, NSString *string) {
+    NSMutableArray *result = [NSMutableArray arrayWithCapacity: [ranges count]];
+    BOOL changed = NO;
+    for (NSValue *value in ranges) {
+        NSRange range = [value rangeValue];
+        NSRange whole = NSTextViewRangeFromSequenceStart(range, string);
+        if (!NSEqualRanges(range, whole))
+            changed = YES;
+        if (changed && [result count] > 0) {
+            NSRange previous = [[result lastObject] rangeValue];
+            if (NSIntersectionRange(previous, whole).length > 0) {
+                whole = NSUnionRange(previous, whole);
+                [result removeLastObject];
+            }
+        }
+        [result addObject: [NSValue valueWithRange: whole]];
+    }
+    return changed ? result : ranges;
+}
+
 BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards, NSRange *found) {
     NSString *findString = [[NSPasteboard pasteboardWithName: NSFindPboard] stringForType: NSStringPboardType];
     if ([findString length] == 0) {
@@ -875,7 +918,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 {
     switch (granularity) {
     case NSSelectByCharacter:
-        return range;
+        return NSTextViewRangeFromSequenceStart(range, [NS_EXTRA(NSTextView, self)->_textStorage string]);
 
     case NSSelectByWord:
         return [NS_EXTRA(NSTextView, self)->_textStorage doubleClickAtIndex: range.location];
@@ -923,6 +966,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
     // and when none is left the selection is a caret.
     NSUInteger textLength = [[self string] length];
     ranges = NSTextViewFitRangesToLength(ranges, textLength, NS_EXTRA(NSTextView, self)->_selectedRanges, self);
+    ranges = NSTextViewRangesFromSequenceStarts(ranges, [self string]);
 
     NS_EXTRA(NSTextView, self)->_hasVerticalGoal = NO;
     // Moving the selection ends marked text (the text stays).
@@ -950,6 +994,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
         NS_EXTRA(NSTextView, self)->_initialRanges = nil;
         // The delegate may answer ranges of its own.
         ranges = NSTextViewFitRangesToLength(ranges, textLength, oldRanges, self);
+        ranges = NSTextViewRangesFromSequenceStarts(ranges, [self string]);
     }
     [NS_EXTRA(NSTextView, self)->_selectedRanges setArray: ranges];
 
