@@ -170,6 +170,7 @@ static int connectionEvent(const dh_event *event, void *context);
     _idleTimer = CFRunLoopTimerCreate(NULL, CFAbsoluteTimeGetCurrent() + IDLE_POLL_SECONDS, IDLE_POLL_SECONDS, 0, 0,
                                       idleTimerFired, &context);
     CFRunLoopAddTimer(CFRunLoopGetMain(), _idleTimer, kCFRunLoopCommonModes);
+    [self readScreens];
     return self;
 }
 
@@ -274,7 +275,8 @@ static NSDictionary *modeDictionary(const dh_screen_info_t *info) {
 }
 
 // What the host says about its screens, read with no lock held: createScreens of the base class calls buildScreens with
-// the connection locked, where no dh_* call may be made.
+// the connection locked, where no dh_* call may be made. So it is read here, when the connection is made and when the
+// host says the screens changed, and buildScreens only turns the answer into CGSScreen objects.
 - (void) readScreens {
     NSMutableData *infos = [NSMutableData data];
     for (uint32_t i = 0;; i++) {
@@ -301,16 +303,6 @@ static NSDictionary *modeDictionary(const dh_screen_info_t *info) {
         [self newDoorbellForChannel: 0 doorbell: &_connectionDoorbell];
 }
 
-- (NSArray<CGSScreen *> *) createScreens {
-    BOOL read;
-    @synchronized(_screenLock) {
-        read = _screenData != nil;
-    }
-    if (!read)
-        [self readScreens];
-    return [super createScreens];
-}
-
 - (NSArray<CGSScreen *> *) buildScreens {
     NSData *infos;
     @synchronized(_screenLock) {
@@ -331,6 +323,15 @@ static NSDictionary *modeDictionary(const dh_screen_info_t *info) {
 }
 
 - (BOOL) getMainScalePct: (uint32_t *) scalePct maxY: (double *) maxY {
+    BOOL read;
+    @synchronized(_screenLock) {
+        read = _screenData != nil;
+    }
+    if (!read) {
+        // The first look found no screen: ask again.
+        [self readScreens];
+        [self invalidateScreens];
+    }
     NSArray *screens = [self createScreens];
     BOOL have = [screens count] > 0;
     @synchronized(_screenLock) {
