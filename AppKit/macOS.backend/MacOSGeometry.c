@@ -107,6 +107,10 @@ int mab_damage_pending(const mab_damage *damage) {
     return damage->full || damage->has_rect;
 }
 
+int mab_show_needs_flush(const mab_damage *damage, int has_backing) {
+    return has_backing && mab_damage_pending(damage);
+}
+
 mab_rect mab_damage_take(mab_damage *damage, uint32_t backing_w, uint32_t backing_h) {
     mab_rect rect = {0, 0, backing_w, backing_h};
     if (!damage->full && damage->has_rect) {

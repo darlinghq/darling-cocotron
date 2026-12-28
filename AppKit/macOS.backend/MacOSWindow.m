@@ -230,8 +230,11 @@ static void MacOSWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *
     // A frame the host cannot make (larger than the window was made for, while it is shown) comes back as an event, with
     // the frame that holds. A call that fails leaves the host with the frame it had, and AppKit with this one.
     CGError error = [_cgsWindow setToplevelFrame: frame];
-    if (error != kCGSErrorSuccess)
+    // After a loss every call fails: it is said once.
+    if (error != kCGSErrorSuccess && !_loggedFrameLoss) {
+        _loggedFrameLoss = YES;
         NSLog(@"macOS.backend: the host did not take the frame of window %ld (error %d)", (long) [self windowNumber], (int) error);
+    }
 }
 
 - (NSPoint) mouseLocationOutsideOfEventStream {
@@ -246,6 +249,13 @@ static void MacOSWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *
 
 - (void) showWindowWithoutActivation {
     [_cgsWindow orderWindow: kCGSOrderIn relativeTo: nil];
+    // A present while the window was hidden can have failed, and the host does not retry it.
+    BOOL flush;
+    @synchronized(self) {
+        flush = mab_show_needs_flush(&_damage, _context != nil);
+    }
+    if (flush)
+        [self flushThroughWindow];
 }
 
 - (void) showWindowForAppActivation: (NSRect) frame {

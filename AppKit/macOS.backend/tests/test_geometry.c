@@ -44,6 +44,14 @@ int main(void) {
     CHECK(mab_backing_extent(10, 128.8, 125, &w, &h) && w == 13 && h == 161);
     CHECK(mab_backing_extent(101, 101, 125, &w, &h) && w == 127 && h == 127);
     CHECK(mab_backing_extent(10, 10, 50, &w, &h) && w == 5 && h == 5);
+    // The tolerance is far smaller than any fraction of a pixel a window can have.
+    CHECK(mab_backing_extent(10.05, 10, 100, &w, &h) && w == 11 && h == 10);
+    CHECK(mab_backing_extent(10, 10.05, 100, &w, &h) && w == 10 && h == 11);
+    CHECK(mab_backing_extent(10.00005, 10, 100, &w, &h) && w == 11);
+    CHECK(mab_backing_extent(10, 10.00005, 100, &w, &h) && h == 11);
+    // A height of 0 is one pixel, whatever the width and the scale.
+    CHECK(mab_backing_extent(100, 0, 200, &w, &h) && w == 200 && h == 1);
+    CHECK(mab_backing_extent(0, 100, 200, &w, &h) && w == 1 && h == 200);
     CHECK(mab_backing_extent(10, 10, 400, &w, &h) && w == 40 && h == 40);
     w = 7;
     CHECK(!mab_backing_extent(NAN, 10, 100, &w, &h) && w == 7); // nothing written on failure
@@ -118,6 +126,22 @@ int main(void) {
     mab_damage_add(&d, (mab_rect){10, 10, 5, 5}, 0, 192, 256, 192); // a window with no size: everything
     CHECK(mab_damage_pending(&d));
     check_rect(mab_damage_take(&d, 256, 192), 0, 0, 256, 192);
+    mab_damage_add(&d, (mab_rect){10, 10, 5, 5}, 256, 0, 256, 192); // no height: everything
+    CHECK(mab_damage_pending(&d));
+    check_rect(mab_damage_take(&d, 256, 192), 0, 0, 256, 192);
+
+    // A present that failed leaves all pending, and showing the window flushes it; one that went through does not.
+    mab_damage_mark_full(&d);
+    (void) mab_damage_take(&d, 256, 192);
+    CHECK(!mab_show_needs_flush(&d, 1));
+    mab_damage_mark_full(&d); // what a failed present does
+    CHECK(mab_show_needs_flush(&d, 1));
+    CHECK(!mab_show_needs_flush(&d, 0)); // no backing yet: nothing to present
+    mab_damage_reset(&d);
+    (void) mab_damage_take(&d, 256, 192);
+    mab_damage_add(&d, (mab_rect){10, 10, 5, 5}, 256, 192, 256, 192);
+    CHECK(mab_show_needs_flush(&d, 1)); // a rectangle is pending as well
+    (void) mab_damage_take(&d, 256, 192);
 
     // The inset rectangle x 16..80, y 24..56 of plan P3, at scale 1 in a 256 x 192 backing.
     mab_damage_add(&d, (mab_rect){16, 24, 64, 32}, 256, 192, 256, 192);

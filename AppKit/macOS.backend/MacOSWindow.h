@@ -34,7 +34,7 @@
     NSUInteger _styleMask;
     CGRect _frame; // Cocoa global points
     NSMutableDictionary *_deviceDictionary;
-    BOOL _invalidated, _scaleUpdatePending, _frameReportPending, _loggedBackingSize;
+    BOOL _invalidated, _scaleUpdatePending, _frameReportPending, _loggedBackingSize, _loggedFrameLoss;
     uint32_t _announcedPct; // the scale AppKit was last told of (-platformWindow:didChangeBackingScaleFrom:)
     // The backing and what of it the host has not been given. A flush can come from another thread, so these and _frame and
     // _cgsWindow are guarded by @synchronized(self), never across a present (which can wait for the host). _generation
@@ -53,6 +53,10 @@
 @interface MacOSWindow (Internal)
 // The backing is replaced (a new size or scale): the host forgets the old one, and the NSWindow its contexts.
 - (void) dropBacking;
+// Presents what is pending, through the NSWindow's -flushWindow when there is one, which holds back while a flush is
+// disabled and flushes at the enable.
+- (void) flushThroughWindow;
+- (void) flushBufferRetained;
 // What the host says of the window, on the main thread.
 - (void) toplevelEvent: (const CGSToplevelEvent *) event;
 @end
