@@ -3707,6 +3707,7 @@ typedef struct {
     CGRect clip;
     double rate; // of its time against the absolute one
     CGSize reach; // of its blur and those of its superlayers
+    BOOL rewound; // the frame is of an earlier time than the previous one
 } CARendererComparison;
 
 static CGRect visiblePart(CGRect rect, CGRect clip) {
@@ -3798,7 +3799,7 @@ static BOOL drawsAnywhere(CALayer *layer, CATransform3D toRoot, CFTimeInterval l
 // Records the state of a layer and adds what it showed and shows to the update when it changed.
 // A change of a layer (its opacity, its transform) is one of its sublayers too.
 static void compareLayer(const CARendererComparison *comparison, CALayer *layer, CGRect extent,
-                         unsigned long stamp, BOOL animating) {
+                         unsigned long stamp, BOOL animating, BOOL replayed) {
     CARendererLayerState state = {extent, stamp, animating, comparison->reach};
 
     if (backdropBlurRadius(layer) > 0)
@@ -3806,7 +3807,7 @@ static void compareLayer(const CARendererComparison *comparison, CALayer *layer,
 
     NSData *data = comparison->previous != NULL ? (NSData *) CFDictionaryGetValue(comparison->previous, layer) : nil;
     const CARendererLayerState *old = [data bytes];
-    if (old == NULL || old->stamp != state.stamp || old->animating || state.animating) {
+    if (old == NULL || old->stamp != state.stamp || old->animating || state.animating || replayed) {
         addToUpdate(comparison, extent);
         if (old != NULL)
             addToUpdate(comparison, old->extent);
@@ -4037,7 +4038,8 @@ static CGRect drawnExtentOfLayer(CALayer *layer, CATransform3D superlayerToRoot,
         if (followsSublayers)
             for (CALayer *child in layer.sublayers)
                 animating = animating || treeAnimates(child, currentTime, rate, now);
-        compareLayer(comparison, layer, extent, followsSublayers ? stampWithSublayers : stamp, animating);
+        compareLayer(comparison, layer, extent, followsSublayers ? stampWithSublayers : stamp, animating,
+                     comparison->rewound && hasAnims);
     }
     return extent;
 }
@@ -4956,18 +4958,18 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
                              timeOfSuperlayer(root, [self _renderTime]));
 }
 
-// What changed in the layers since the last comparison. The first one, and one of an earlier time,
-// for which ended animations would have to run again, give all of the bounds.
+// What changed in the layers since the last comparison; the first one gives what the layers draw. For an
+// earlier time, ended animations may run again, so every layer with an animation counts as changed.
 - (CGRect) _compareLayers {
     CALayer *root = NS_EXTRA(CARenderer, self)->_rootLayer;
     CFTimeInterval time = NS_EXTRA(CARenderer, self)->_frameTime;
     CFDictionaryRef previous = NS_EXTRA(CARenderer, self)->_layerStates;
     CFMutableDictionaryRef current = CFDictionaryCreateMutable(NULL, 0, NULL, &kCFTypeDictionaryValueCallBacks);
     CGRect update = CGRectNull, backdrops = CGRectNull;
-    BOOL comparable = previous != NULL && time >= NS_EXTRA(CARenderer, self)->_comparedTime;
+    BOOL rewound = previous != NULL && time < NS_EXTRA(CARenderer, self)->_comparedTime;
     CARendererComparison comparison = {previous, current, &update, &backdrops,
                                        NS_EXTRA(CARenderer, self)->_bounds, time, CGRectInfinite,
-                                       rateOfSuperlayer(root), CGSizeZero};
+                                       rateOfSuperlayer(root), CGSizeZero, rewound};
 
     if (root != nil)
         drawnExtentOfLayer(root, CATransform3DIdentity, timeOfSuperlayer(root, time), NULL, &comparison);
@@ -4975,8 +4977,6 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
         CFDictionaryApplyFunction(previous, addLayerThatWentAway, &comparison);
     if (!CGRectIsNull(update))
         update = unionOfRects(update, backdrops);
-    if (!comparable && (root != nil || previous != NULL))
-        update = CGRectInfinite;
 
     NS_EXTRA(CARenderer, self)->_comparedTime = time;
     [self _setLayerStates: current];
