@@ -2821,14 +2821,26 @@ BOOL CALayerSetNamedElementPath(id object, NSString *path, id value) {
 
     if (array == nil)
         return NO;
-    if (index != NSNotFound && tail != nil) {
-        [[array objectAtIndex: index] setValue: value forKeyPath: tail];
-    } else if (index != NSNotFound) {
-        // A path that ends at the element replaces it.
-        NSMutableArray *changed = [NSMutableArray arrayWithArray: array];
-        [changed replaceObjectAtIndex: index withObject: value];
-        [object setValue: changed forKey: [path substringToIndex: [path rangeOfString: @"."].location]];
+    if (index == NSNotFound)
+        return YES;
+
+    NSString *property = [path substringToIndex: [path rangeOfString: @"."].location];
+    id element = [array objectAtIndex: index];
+    if (tail != nil && ![property isEqualToString: @"filters"] && ![property isEqualToString: @"backgroundFilters"]) {
+        [element setValue: value forKeyPath: tail];
+        return YES;
     }
+    // A path that ends at the element replaces it. A layer changes its filters on a copy as well, so the
+    // object it was given stays the same.
+    if (tail != nil) {
+        element = [[element copy] autorelease];
+        [element setValue: value forKeyPath: tail];
+        value = element;
+        [object _requestImplicitActionForKey: path];
+    }
+    NSMutableArray *changed = [NSMutableArray arrayWithArray: array];
+    [changed replaceObjectAtIndex: index withObject: value];
+    [object setValue: changed forKey: property];
     return YES;
 }
 
@@ -3243,7 +3255,7 @@ static void makeLayerDefaults(void) {
 
     CABasicAnimation *basic = [CABasicAnimation animationWithKeyPath: key];
 
-    [basic setFromValue: [self valueForKey: key]];
+    [basic setFromValue: [self valueForKeyPath: key]];
     // An implicit animation eases by the default curve unless the transaction
     // has a timing function, which the animation got when it was made.
     if ([basic timingFunction] == nil)
