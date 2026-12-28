@@ -501,8 +501,7 @@ static NSInteger compareZIndex(id first, id second, void *context)
     [_collectionViewLayout release];
     _collectionViewLayout = layout;
     [_collectionViewLayout _setCollectionView: self];
-    [self _enqueueItems: [[_loadedItems copy] autorelease]];
-    [_loadedItems removeAllObjects];
+    [self _removeAllItems];
     _NSCollectionViewSupplementaryState *suppState = cvSuppState(self, NO);
     if (suppState != nil && [suppState->shown count] > 0) {
         [self _enqueueSupplementaryViews: [[suppState->shown copy] autorelease]];
@@ -540,17 +539,24 @@ static NSInteger compareZIndex(id first, id second, void *context)
 // of them to the first index paths. Not documented. Evidence: black-box observation on macOS 26.7.3 and 10.14.4 (tier 2; darling's tests/collection-view.md).
 // Test: appkit-collection-view-layout.m test_scroll_reuses_items, test_reload_after_count_change
 // They are queued in index path order and handed out from the front.
+// The caller has taken them out of _loadedItems, so a delegate that reloads here doesn't see them again.
 - (void) _enqueueItems: (NSDictionary *) items {
+    BOOL tell = [_delegate respondsToSelector: @selector(collectionView:didEndDisplayingItem:forRepresentedObjectAtIndexPath:)];
     for (NSIndexPath *path in [[items allKeys] sortedArrayUsingSelector: @selector(compare:)]) {
         NSCollectionViewItem *item = [items objectForKey: path];
         NSString *identifier = [_itemIdentifiers objectForKey: [NSValue valueWithNonretainedObject: item]];
-        if (identifier == nil) {
-            // Not made by makeItemWithIdentifier:forIndexPath:, so nothing will ask for it again
+        // Not made by makeItemWithIdentifier:forIndexPath:, so nothing will ask for it again
+        if (identifier == nil)
             [[item view] removeFromSuperview];
+        else
+            [[item view] setHidden: YES];
+        // Sent before the item can be handed out again
+        if (tell)
+            [_delegate collectionView: self didEndDisplayingItem: item forRepresentedObjectAtIndexPath: path];
+        if (identifier == nil) {
             [item _setCollectionView: nil];
             continue;
         }
-        [[item view] setHidden: YES];
         if (_reuseQueues == nil)
             _reuseQueues = [[NSMutableDictionary alloc] init];
         NSMutableArray *queue = [_reuseQueues objectForKey: identifier];
@@ -560,6 +566,13 @@ static NSInteger compareZIndex(id first, id second, void *context)
         }
         [queue addObject: item];
     }
+}
+
+// A new dictionary, not an emptied one: a layout pass under way sees that it is out of date
+- (void) _removeAllItems {
+    NSDictionary *items = [_loadedItems autorelease];
+    _loadedItems = [[NSMutableDictionary alloc] init];
+    [self _enqueueItems: items];
 }
 
 - (void) _collectionViewLayout: (NSCollectionViewLayout *) layout
@@ -626,14 +639,24 @@ static NSInteger compareZIndex(id first, id second, void *context)
     [self _prepareLayoutIfNeeded];
 
     NSArray *elements = [_collectionViewLayout layoutAttributesForElementsInRect: [self visibleRect]];
-    NSMutableDictionary *previous = [[_loadedItems mutableCopy] autorelease];
+    // The data source and the delegate may reload, change the layout or lay out again from inside this pass. Each of
+    // these replaces _loadedItems, and this pass then stops and leaves the rest to the next one.
+    NSMutableDictionary *loaded = [[NSMutableDictionary alloc] initWithDictionary: _loadedItems];
+    [_loadedItems autorelease];
+    _loadedItems = loaded;
+    [[loaded retain] autorelease];
     // The items that leave go back for reuse first, so the data source gets them for the paths that come in
-    NSMutableDictionary *leaving = [[previous mutableCopy] autorelease];
+    NSMutableDictionary *leaving = [[loaded mutableCopy] autorelease];
     for (NSCollectionViewLayoutAttributes *attributes in elements)
         if (attributes.representedElementCategory == NSCollectionElementCategoryItem && attributes.indexPath != nil)
             [leaving removeObjectForKey: attributes.indexPath];
-    [previous removeObjectsForKeys: [leaving allKeys]];
+    [loaded removeObjectsForKeys: [leaving allKeys]];
     [self _enqueueItems: leaving];
+    if (_loadedItems != loaded) {
+        [self setNeedsLayout: YES];
+        return;
+    }
+    BOOL tellWillDisplay = [_delegate respondsToSelector: @selector(collectionView:willDisplayItem:forRepresentedObjectAtIndexPath:)];
     NSMutableDictionary *shown = [NSMutableDictionary dictionary];
     NSMutableDictionary *zIndexes = [NSMutableDictionary dictionary];
     BOOL ordered = NO;
@@ -643,13 +666,16 @@ static NSInteger compareZIndex(id first, id second, void *context)
         NSIndexPath *path = attributes.indexPath;
         if (path == nil || [shown objectForKey: path] != nil)
             continue;
-        NSCollectionViewItem *item = [previous objectForKey: path];
-        if (item != nil)
-            [previous removeObjectForKey: path];
-        else {
+        NSCollectionViewItem *item = [loaded objectForKey: path];
+        BOOL comesIn = item == nil;
+        if (comesIn) {
             item = [_dataSource collectionView: self itemForRepresentedObjectAtIndexPath: path];
             if (![item isKindOfClass: [NSCollectionViewItem class]] || [item view] == nil)
                 [NSException raise: NSInvalidArgumentException format: @"collection data source returned an invalid item"];
+            if (_loadedItems != loaded) {
+                [self setNeedsLayout: YES];
+                return;
+            }
             [item _setCollectionView: self];
         }
         [shown setObject: item forKey: path];
@@ -667,10 +693,25 @@ static NSInteger compareZIndex(id first, id second, void *context)
                      forKey: [NSValue valueWithNonretainedObject: view]];
         if (attributes.zIndex != 0)
             ordered = YES;
+        // The view calls above can get here again too
+        if (_loadedItems != loaded) {
+            if (comesIn)
+                [view setHidden: YES];
+            [self setNeedsLayout: YES];
+            return;
+        }
+        if (comesIn) {
+            // Recorded first, so that whatever removes it from here on also ends its display
+            [loaded setObject: item forKey: path];
+            // GUESS: sent with the view already in place; it isn't drawn before this pass returns
+            if (tellWillDisplay)
+                [_delegate collectionView: self willDisplayItem: item forRepresentedObjectAtIndexPath: path];
+            if (_loadedItems != loaded) {
+                [self setNeedsLayout: YES];
+                return;
+            }
+        }
     }
-    if (_loadedItems == nil)
-        _loadedItems = [[NSMutableDictionary alloc] init];
-    [_loadedItems setDictionary: shown];
 
     _NSCollectionViewSupplementaryState *suppState = cvSuppState(self, NO);
     BOOL handlesSupp = [_dataSource respondsToSelector: @selector(collectionView:viewForSupplementaryElementOfKind:atIndexPath:)];
@@ -777,8 +818,7 @@ static NSInteger compareZIndex(id first, id second, void *context)
     if (_dataSource != nil && (![_dataSource respondsToSelector:@selector(collectionView:numberOfItemsInSection:)]
         || ![_dataSource respondsToSelector:@selector(collectionView:itemForRepresentedObjectAtIndexPath:)]))
         [NSException raise:NSInvalidArgumentException format:@"collection data source lacks required methods"];
-    [self _enqueueItems: [[_loadedItems copy] autorelease]];
-    [_loadedItems removeAllObjects];
+    [self _removeAllItems];
     _NSCollectionViewSupplementaryState *suppState = cvSuppState(self, NO);
     if (suppState != nil && [suppState->shown count] > 0) {
         [self _enqueueSupplementaryViews: [[suppState->shown copy] autorelease]];

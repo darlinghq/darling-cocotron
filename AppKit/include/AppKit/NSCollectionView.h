@@ -197,6 +197,13 @@ typedef NS_OPTIONS(NSUInteger, NSCollectionViewScrollPosition) {
 - (void) collectionView: (NSCollectionView *) collectionView
     didDeselectItemsAtIndexPaths: (NSSet<NSIndexPath *> *) indexPaths;
 
+- (void) collectionView: (NSCollectionView *) collectionView
+                       willDisplayItem: (NSCollectionViewItem *) item
+    forRepresentedObjectAtIndexPath: (NSIndexPath *) indexPath;
+- (void) collectionView: (NSCollectionView *) collectionView
+                  didEndDisplayingItem: (NSCollectionViewItem *) item
+    forRepresentedObjectAtIndexPath: (NSIndexPath *) indexPath;
+
 - (BOOL) collectionView: (NSCollectionView *) collectionView
     canDragItemsAtIndexPaths: (NSSet<NSIndexPath *> *) indexPaths
                    withEvent: (NSEvent *) event;
