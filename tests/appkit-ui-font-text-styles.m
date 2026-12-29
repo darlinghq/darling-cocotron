@@ -19,12 +19,22 @@ static void check(int good, const char *what) {
 
 int main(void) {
     NSAutoreleasePool *pool = [NSAutoreleasePool new];
-    UIFont *body = [UIFont preferredFontForTextStyle: UIFontTextStyleBody];
-    UIFont *headline = [UIFont preferredFontForTextStyle: UIFontTextStyleHeadline];
-    check(body != nil && [body pointSize] > 0, "a font for the body style");
-    check(headline != nil && [headline pointSize] > 0, "a font for the headline style");
-    check([[UIFontDescriptor preferredFontDescriptorWithTextStyle: UIFontTextStyleBody] pointSize] == [body pointSize],
-          "the descriptor of the style has the size of its font");
+    // The sizes of a Mac Catalyst program with the Pad idiom on macOS 26.7.3.
+    struct {
+        NSString *style;
+        CGFloat size;
+    } styles[] = {
+        { UIFontTextStyleLargeTitle, 34 }, { UIFontTextStyleTitle1, 28 },      { UIFontTextStyleTitle2, 22 },
+        { UIFontTextStyleTitle3, 20 },     { UIFontTextStyleHeadline, 17 },    { UIFontTextStyleSubheadline, 15 },
+        { UIFontTextStyleBody, 17 },       { UIFontTextStyleCallout, 16 },     { UIFontTextStyleFootnote, 13 },
+        { UIFontTextStyleCaption1, 12 },   { UIFontTextStyleCaption2, 11 },
+    };
+    for (size_t i = 0; i < sizeof(styles) / sizeof(styles[0]); i++) {
+        const char *name = [styles[i].style UTF8String];
+        check([[UIFont preferredFontForTextStyle: styles[i].style] pointSize] == styles[i].size, name);
+        check([[UIFontDescriptor preferredFontDescriptorWithTextStyle: styles[i].style] pointSize] == styles[i].size, name);
+    }
+    check([[NSFont preferredFontForTextStyle: UIFontTextStyleBody options: @{}] pointSize] == 13, "NSFont keeps the Mac's size");
     CAReplicatorLayer *layer = [CAReplicatorLayer layer];
     check([layer instanceCount] == 1, "one instance");
     check(CATransform3DIsIdentity([layer instanceTransform]), "no transform");

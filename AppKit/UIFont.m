@@ -1,6 +1,20 @@
 #import <AppKit/UIFont.h>
 #import <AppKit/UIFontUnwrap.h>
 #import <AppKit/NSFontManager.h>
+#import <CoreText/CTFontSPI.h>
+
+// The font of a UIKit text style, with the sizes and weights a Mac Catalyst process with the Pad idiom gets, which is
+// the idiom UIDevice reports: 17 points for the body style where NSFont has 13 (macOS 26.7.3, black box).
+static NSFont *fontForTextStyle(UIFontTextStyle style) {
+    CGFloat weight = NSFontWeightRegular;
+    CGFloat size = CTFontDescriptorGetTextStyleSize((CFStringRef) style, NULL, kCTFontTextStylePlatformPhone, &weight, NULL);
+    // CoreText's table does not have the callout style.
+    if (size <= 0 && [style isEqualToString: UIFontTextStyleCallout]) {
+        size = 16;
+    }
+    // GUESS: a style that does not exist gives the font of the body style.
+    return [NSFont systemFontOfSize: size > 0 ? size : 17 weight: weight];
+}
 
 @implementation UIFontDescriptor
 
@@ -9,9 +23,8 @@
     return [self objectForKey: NSFontNameAttribute];
 }
 
-// GUESS: the sizes and weights are those of the Mac's text styles, not those iOS has for the same names.
 + (UIFontDescriptor *) preferredFontDescriptorWithTextStyle: (UIFontTextStyle) style {
-    NSFont *font = [NSFont preferredFontForTextStyle: style options: nil];
+    NSFont *font = fontForTextStyle(style);
     return [UIFontDescriptor fontDescriptorWithFontAttributes: [[font fontDescriptor] fontAttributes]];
 }
 
@@ -149,7 +162,7 @@ static UIFont *wrap(NSFont *font) {
 }
 
 + (UIFont *) preferredFontForTextStyle: (UIFontTextStyle) style {
-    return wrap([NSFont preferredFontForTextStyle: style options: nil]);
+    return wrap(fontForTextStyle(style));
 }
 
 + (NSArray *) familyNames {
