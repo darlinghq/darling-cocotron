@@ -302,8 +302,8 @@ typedef enum {
 // The point of one of this connection's windows' surfaces at a global location (the inverse of
 // -globalLocation:ofSurface:point:); NO when the surface is not one of its windows.
 - (BOOL) surfacePoint: (CGPoint *) point forGlobalLocation: (CGPoint) location ofSurface: (struct wl_proxy *) surface;
-// The pointer came into the surface.
-- (void) pointerEnteredSurface: (struct wl_proxy *) surface;
+// The pointer came into the surface, or a button was pressed in it.
+- (void) pointerEnteredSurface: (struct wl_proxy *) surface pressed: (BOOL) pressed;
 // Posts what the pointer decoder holds back until the compositor ends it (a scroll frame).
 - (void) flushPendingPointerEvents;
 // Posts the modifier key change the keyboard decoder holds back until the compositor confirms it.

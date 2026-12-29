@@ -419,7 +419,7 @@ static BOOL sProcessLastGlobalValid;
             _CGSEventStreamReleaseButtons();
         _grabGiven = NO;
         _wireFocus = (struct wl_proxy *) args[1].o;
-        [_connection pointerEnteredSurface: _wireFocus];
+        [_connection pointerEnteredSurface: _wireFocus pressed: NO];
         _wirePoint = CGPointMake(wl_fixed_to_double(args[2].f), wl_fixed_to_double(args[3].f));
         CGPoint local;
         struct wl_proxy *target = _pressed == 0
@@ -695,6 +695,8 @@ static BOOL sProcessLastGlobalValid;
     // The press goes to what is under the pointer now.
     if (pressed && _pressed == 0)
         [self retarget];
+    if (pressed)
+        [_connection pointerEnteredSurface: _wireFocus pressed: YES];
     if (_focus != NULL && serial != 0)
         [_connection inputPressedWithSerial: serial];
 

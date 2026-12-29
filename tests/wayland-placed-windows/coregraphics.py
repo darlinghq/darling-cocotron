@@ -9,7 +9,7 @@
 # GUEST_PROGRAM is coregraphics.m built for the guest. DARLING names the darling launcher (default: darling). Needs the
 # compositor; with KWin kscreen-doctor, with sway grim. With sway and $VIRTUAL_POINTER and $VIRTUAL_KEYBOARD (built
 # tests/wayland-virtual-pointer.c and tests/virtual-keyboard-keys.c), also that such a window that takes keyboard input has
-# the keyboard after a click in it, and not before.
+# the keyboard after a click in it, and not before; the same with KWin and $KWIN_FAKE_INPUT (built tests/kwin-fake-input.c).
 import os
 import subprocess
 import sys
@@ -46,6 +46,32 @@ def click_and_type(desktop, program):
     pointer.wait(timeout=30)
 
 
+def point_click_and_type_in_kwin(desktop, program):
+    helper = subprocess.Popen([os.environ["KWIN_FAKE_INPUT"]], env=desktop.env, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, text=True)
+    helper.stdout.readline()
+
+    def send(*commands):
+        for command in commands:
+            helper.stdin.write(command + "\n")
+            helper.stdin.flush()
+            helper.stdout.readline()
+        # The program looks at its events only while it does a command.
+        program.tell("held")
+        return program.lines("HELD")[-1] == "HELD 1"
+
+    program.tell("hide ff0000")
+    program.tell("keys ff0000 300 200 320 90")
+    send("abs %d %d" % (460, HEIGHT - 245), "rel 1 1")
+    check(not send("key 30 1"), "the pointer over it, it does not have the keyboard")
+    send("key 30 0")
+    send("button 272 1", "button 272 0")
+    check(send("key 30 1"), "clicked, it has the keyboard")
+    send("key 30 0")
+    helper.stdin.close()
+    helper.wait(timeout=30)
+
+
 def main():
     desktop = start_desktop()
     try:
@@ -70,6 +96,8 @@ def main():
         tell("show", (40, 610, 320, 90), "shown again on the first one")
         if len(sys.argv) > 2 and sys.argv[2] == "sway" and "VIRTUAL_POINTER" in os.environ and "VIRTUAL_KEYBOARD" in os.environ:
             click_and_type(desktop, program)
+        elif "KWIN_FAKE_INPUT" in os.environ:
+            point_click_and_type_in_kwin(desktop, program)
     finally:
         desktop.close()
     return finish()

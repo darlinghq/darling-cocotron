@@ -289,7 +289,7 @@ typedef enum {
 - (CGSWindowWayland *) subsurfaceRoot;
 // Hit testing of the windows attached to this one, for the pointer (see CGSWindowWayland.m).
 - (void) commitSubsurfaceParent;
-// The pointer came into the window or one attached to it.
+// The pointer came into the window or one attached to it, or a button was pressed there.
 - (void) pointerEnteredSurfaceTree;
 - (CGPoint) offsetInSubsurfaceRoot;
 - (struct wl_proxy *) surfaceAtPoint: (CGPoint) point localPoint: (CGPoint *) local depth: (int) depth;
