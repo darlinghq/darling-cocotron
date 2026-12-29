@@ -50,6 +50,9 @@ static int checkSDL(NSWindow *window, NSView *view) {
     CHECK(15, bounds.top == 0 && bounds.left == 0 && bounds.bottom == height && bounds.right == width);
     CHECK(16, pixels.top == -top && pixels.left == -left);
     CHECK(17, pixels.bottom - pixels.top >= top + height && pixels.right - pixels.left >= left + width);
+    // QUIRK (see -qdPort): the bounds of the pixel map are the window frame, as observed on Mac OS X 10.14.4.
+    CHECK(28, pixels.bottom - pixels.top == (int) [window frame].size.height
+              && pixels.right - pixels.left == (int) [window frame].size.width);
 
     long rowBytes = GetPixRowBytes(pixMap);
     unsigned char *first = (unsigned char *) GetPixBaseAddr(pixMap) + top * rowBytes + left * 4;

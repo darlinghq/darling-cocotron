@@ -22,6 +22,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #ifndef __LP64__
 
 #import <AppKit/NSGraphicsContext.h>
+#import <AppKit/NSScreen.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <dispatch/dispatch.h>
@@ -40,10 +41,13 @@ static void portFlushed(CFNotificationCenterRef center, void *observer,
 - (void) _portFlushed: (NSValue *) dirtyRect;
 @end
 
-// What was last applied to the port: the view's rectangle in the window, top down, and the port's own
-// pixel map. An association, as the instance size is fixed.
+// What was last applied to the port: the view's rectangle in the window, top down, the size of the window,
+// and the port's own pixel map; and the size its pixels were allocated with. An association, as the instance
+// size is fixed.
 typedef struct {
     Rect view;
+    short width, height;
+    short columns, rows;
     PixMapHandle pixMap;
 } QDLayout;
 static char layoutKey;
@@ -55,15 +59,22 @@ static char layoutKey;
     return YES;
 }
 
-// SDL 1.2 takes the port's base address for the window's first pixel and adds the offset of the view
-// itself, so the pixels start at the window's top left, with local (0,0) at the view's top left.
-// The pointer, the base address and the row size never change: programs keep all three.
+// QUIRK: the pixel map of the port is the window's, not the view's. Its base address is the top left pixel of
+// the window frame (title bar included) and its bounds are the frame in the view's local coordinates, so a
+// pixel at local (h,v) is (v - bounds.top) rows and (h - bounds.left) pixels from the base address; portRect
+// is the view's size with local (0,0) at its top left. Programs add the view's offset in the window to the
+// base address themselves. Not documented. Evidence: black-box observation on Mac OS X 10.14.4, i386 (tier 2);
+// SDL 1.2's Quartz video driver relies on it. Test: tests/appkit-quickdraw-view.m, checkSDL.
+// Each view has pixels of its own here (on macOS all views share the window's). The base address and the row
+// size never change, although macOS changes both when the window is resized.
 - (void *) qdPort {
     NSSize size = [self bounds].size;
     CGFloat left = 0, top = 0, columns = size.width, rows = size.height;
+    NSSize frame = size;
     if ([self window] != nil) {
         NSRect inWindow = [self convertRect: [self bounds] toView: nil];
         NSSize window = [[self window] frame].size;
+        frame = window;
         left = floor(MAX(NSMinX(inWindow), 0));
         top = floor(MAX(window.height - NSMaxY(inWindow), 0));
         columns = MAX(window.width, MAX(left, NSMinX([self frame])) + size.width);
@@ -91,7 +102,10 @@ static char layoutKey;
         if (NewGWorld(&port, 32, &all, NULL, NULL, 0) != noErr)
             return NULL;
         NSMutableData *data = [NSMutableData dataWithLength: sizeof(QDLayout)];
-        ((QDLayout *) [data mutableBytes])->pixMap = GetPortPixMap(port);
+        QDLayout *created = [data mutableBytes];
+        created->pixMap = GetPortPixMap(port);
+        created->columns = all.right;
+        created->rows = all.bottom;
         objc_setAssociatedObject(self, &layoutKey, data, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         _qdPort = port;
         CFNotificationCenterAddObserver(CFNotificationCenterGetLocalCenter(), self,
@@ -107,26 +121,36 @@ static char layoutKey;
     PixMapHandle pixMap = GetPortPixMap(port);
     Rect pixels;
     GetPixBounds(pixMap, &pixels);
-    BOOL fits = columns <= pixels.right - pixels.left && rows <= pixels.bottom - pixels.top;
+    BOOL fits = columns <= layout->columns && rows <= layout->rows;
+    short width = (short) ceil(frame.width), height = (short) ceil(frame.height);
     static BOOL logged;
     if (!fits && pixMap == layout->pixMap && !logged) {
         logged = YES;
         NSLog(@"NSQuickDrawView: the window has outgrown the pixels of its QuickDraw port");
     }
-    if (!EqualRect(&view, &layout->view) && pixMap == layout->pixMap && fits) {
+    BOOL moved = !EqualRect(&view, &layout->view);
+    if ((moved || width != layout->width || height != layout->height) && pixMap == layout->pixMap && fits) {
         Rect have, bounds;
         GetPortBounds(port, &have);
-        // The origin the program set (SetOrigin) stays.
-        SetRect(&bounds, have.left, have.top,
-                have.left + view.right - view.left, have.top + view.bottom - view.top);
-        OffsetRect(&pixels, have.left - view.left - pixels.left, have.top - view.top - pixels.top);
+        pixels.left = have.left - view.left;
+        pixels.top = have.top - view.top;
+        pixels.right = pixels.left + width;
+        pixels.bottom = pixels.top + height;
         (**pixMap).bounds = pixels;
-        SetPortBounds(port, &bounds);
-        RgnHandle visible = NewRgn();
-        RectRgn(visible, &bounds);
-        SetPortVisibleRegion(port, visible);
-        DisposeRgn(visible);
+        // A change of the window's size alone keeps the port rectangle the program set (PortSize).
+        if (moved) {
+            // The origin the program set (SetOrigin) stays.
+            SetRect(&bounds, have.left, have.top,
+                    have.left + view.right - view.left, have.top + view.bottom - view.top);
+            SetPortBounds(port, &bounds);
+            RgnHandle visible = NewRgn();
+            RectRgn(visible, &bounds);
+            SetPortVisibleRegion(port, visible);
+            DisposeRgn(visible);
+        }
         layout->view = view;
+        layout->width = width;
+        layout->height = height;
     }
     return _qdPort;
 }
