@@ -105,6 +105,10 @@ static inline void _CGSDrainScopedPool(NSAutoreleasePool **pool)
 -(CGImageRef) newImageOfScreenRect:(CGRect)rect showsCursor:(BOOL)showsCursor filter:(NSDictionary*)filter again:(BOOL)again;
 // Whether the window system lets a client read the screen, so that the method above gives images. NO is the default.
 -(BOOL) canReadScreen;
+// Whether a ScreenCast portal may be asked for the screen that the window system does not give. Its picture shows every
+// window, so this is NO as long as a window that is not shared exists, on the screen or not, or when that is not known.
+// The default asks the list that the processes of the container share.
+-(BOOL) allowsPortalCapture;
 // Whether events this process posts can reach other programs.
 -(BOOL) canPostEvents;
 // Asks the user to allow that, where the window system wants it, without waiting for the answer. The default does nothing.
@@ -337,6 +341,9 @@ static inline void _CGSDrainScopedPool(NSAutoreleasePool **pool)
 -(NSDictionary*) descriptionOfWindow:(CGSWindowID)windowID listing:(const CGSWindowListing*)listing title:(NSString*)title
 	owner:(pid_t)pid name:(NSString*)ownerName;
 -(void) addSharedWindowDescriptionsTo:(NSMutableArray<NSDictionary*>*)descriptions;
+// Whether every window in the list lets other programs read it, those of this process among them. NO when the list
+// cannot say.
+-(BOOL) allListedWindowsAreShared;
 @end
 
 // The window system's input focus moved to a window of this process (ours), or to another client; the

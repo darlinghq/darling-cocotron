@@ -80,6 +80,7 @@ static int takeEntry(CGSWindowID windowID)
 	if (fresh.layout == 0)
 	{
 		copyText(fresh.ownerName, sizeof(fresh.ownerName), [[NSProcessInfo processInfo] processName]);
+		fresh.listing.sharing = kCGWindowSharingReadOnly;
 		fresh.layout = kCGSSharedWindowLayout;
 	}
 	for (int i = 0; i < 2 * kCGSSharedWindowCount && taken < 0; i++)
@@ -99,6 +100,8 @@ static int takeEntry(CGSWindowID windowID)
 		taken = index;
 	}
 	pthread_mutex_unlock(&g_heldLock);
+	if (taken < 0)
+		atomic_store(_CGSSharedState() + kCGSSharedListWasFullWord, 1);
 	return taken;
 }
 
@@ -114,8 +117,8 @@ static void endWriting(CGSSharedWindow* entry)
 }
 
 // A consistent copy. An owner that is stopped while it writes, or a damaged entry, does not hold up the reader: after a
-// few tries it takes what is there, whose parts may then be of two states of the window.
-static void readEntry(const CGSSharedWindow* entry, CGSSharedWindow* copy)
+// few tries it takes what is there, whose parts may then be of two states of the window, and says NO.
+static bool readEntry(const CGSSharedWindow* entry, CGSSharedWindow* copy)
 {
 	for (int i = 0; i < 8; i++)
 	{
@@ -123,8 +126,9 @@ static void readEntry(const CGSSharedWindow* entry, CGSSharedWindow* copy)
 		memcpy(copy, entry, sizeof(*copy));
 		__atomic_thread_fence(__ATOMIC_ACQUIRE);
 		if (!(sequence & 1) && __atomic_load_n(&entry->sequence, __ATOMIC_RELAXED) == sequence)
-			return;
+			return true;
 	}
+	return false;
 }
 
 static bool isUsable(const CGSSharedWindow* entry)
@@ -151,13 +155,33 @@ static bool isUsable(const CGSSharedWindow* entry)
 	return _sharedEntry > 0 ? &_CGSSharedWindowList(&descriptor)->windows[_sharedEntry - 1] : NULL;
 }
 
+// Before the entry says that the window is not shared (any more)
+static void countUnshared(const CGSSharedWindow* entry, uint8_t sharing)
+{
+	if (sharing == kCGWindowSharingNone && entry->listing.sharing != kCGWindowSharingNone)
+		atomic_fetch_add(_CGSSharedState() + kCGSSharedUnsharedCountWord, 1);
+}
+
 -(void) shareListing:(const CGSWindowListing*) listing
 {
 	CGSSharedWindow* entry = [self _sharedWindow];
 	if (entry == NULL)
 		return;
+	countUnshared(entry, listing->sharing);
 	beginWriting(entry);
 	entry->listing = *listing;
+	endWriting(entry);
+}
+
+-(void) shareSharingType:(CGWindowSharingType) type
+{
+	CGSSharedWindow* entry = [self _sharedWindow];
+	if (entry == NULL)
+		return;
+	countUnshared(entry, type);
+	beginWriting(entry);
+	entry->layout = kCGSSharedWindowSharingLayout;
+	entry->listing.sharing = type;
 	endWriting(entry);
 }
 
@@ -289,6 +313,30 @@ static int compareForeignWindows(const void* a, const void* b)
 		[title release];
 	}
 	free(found);
+}
+
+-(BOOL) allListedWindowsAreShared
+{
+	int descriptor;
+	CGSSharedWindowList* list = _CGSSharedWindowList(&descriptor);
+	// A window that found no place in the list can be one that is not shared.
+	if (list == NULL || atomic_load(_CGSSharedState() + kCGSSharedListWasFullWord) != 0)
+		return NO;
+	for (int i = 0; i < kCGSSharedWindowCount; i++)
+	{
+		CGSWindowID windowID = __atomic_load_n(&list->windowIDs[i], __ATOMIC_ACQUIRE);
+		CGSSharedWindow entry;
+		if (windowID == 0)
+			continue;
+		if (readEntry(&list->windows[i], &entry) && (isUsable(&entry) || entry.layout == kCGSSharedWindowSharingLayout) &&
+			(entry.listing.sharing == kCGWindowSharingReadOnly || entry.listing.sharing == kCGWindowSharingReadWrite))
+			continue;
+		// Nobody's window, when its process has ended.
+		struct flock lock = entryLock(i, F_WRLCK);
+		if (g_held[i] || fcntl(descriptor, F_GETLK, &lock) != 0 || lock.l_type != F_UNLCK)
+			return NO;
+	}
+	return YES;
 }
 
 @end

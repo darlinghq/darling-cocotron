@@ -174,10 +174,21 @@ static inline unsigned X11WindowOwnerWindowID(Display *display, Window window) {
 /* Whether other programs may read a window's contents, as its owner says (kCGWindowSharingState). */
 #define X11_WINDOW_SHARING_ATOM "_DARLING_CGS_WINDOW_SHARING"
 
+/* On the root window while a window that is not shared can be in the root window's pixels (see
+ * CGSX11ScreenReaderMayShowUnsharedWindows()). It outlives the window's owner. */
+#define X11_UNSHARED_WINDOWS_ATOM "_DARLING_CGS_UNSHARED_WINDOWS"
+
 static inline void X11WindowOwnerPublishSharing(Display *display, Window window, CGWindowSharingType sharing) {
-    long value = sharing;
-    XChangeProperty(display, window, XInternAtom(display, X11_WINDOW_SHARING_ATOM, False), XA_CARDINAL, 32,
-                    PropModeReplace, (unsigned char *) &value, 1);
+    long value = sharing, unshared = 1;
+    Atom sharingAtom = XInternAtom(display, X11_WINDOW_SHARING_ATOM, False);
+    Atom unsharedAtom = XInternAtom(display, X11_UNSHARED_WINDOWS_ATOM, False);
+    /* Nobody may see one without the other. */
+    XGrabServer(display);
+    XChangeProperty(display, window, sharingAtom, XA_CARDINAL, 32, PropModeReplace, (unsigned char *) &value, 1);
+    if (sharing == kCGWindowSharingNone)
+        XChangeProperty(display, DefaultRootWindow(display), unsharedAtom, XA_CARDINAL, 32, PropModeReplace,
+                        (unsigned char *) &unshared, 1);
+    XUngrabServer(display);
 }
 
 /* What a window's owner published in the property of the atom above; a window without it can be read. */
