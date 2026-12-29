@@ -2643,17 +2643,9 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
 }
 
 - (BOOL) postEventToWindowSystem: (CGEventRef) event {
-    // A scroll event that was not given a location has the one where the pointer was seen last, or none. Not asked of
-    // the others: it can take a round trip to the compositor.
-    BOOL placed = YES;
-    if (CGEventGetType(event) == kCGEventScrollWheel) {
-        CGPoint location = CGEventGetLocation(event), last;
-        placed = location.x != CGFLOAT_MAX &&
-            !([(CGSWaylandPointer *) _pointerDecoder getLastGlobalLocation: &last] && CGPointEqualToPoint(location, last));
-    }
     // The thread that posts need not have an autorelease pool.
     NSArray<CGSScreen *> *screens = [self createScreens];
-    BOOL taken = CGSWaylandInputPost(event, screens, placed, [self keyboardFocus] != NULL);
+    BOOL taken = CGSWaylandInputPost(event, screens, [self keyboardFocus] != NULL);
     [screens release];
     return taken;
 }

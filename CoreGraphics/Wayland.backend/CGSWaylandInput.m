@@ -1007,7 +1007,7 @@ static BOOL postScroll(CGEventRef event) {
     return posted == NULL;
 }
 
-BOOL CGSWaylandInputPost(CGEventRef event, NSArray<CGSScreen *> *screens, BOOL placed, BOOL echo) {
+BOOL CGSWaylandInputPost(CGEventRef event, NSArray<CGSScreen *> *screens, BOOL echo) {
     CGEventType type = CGEventGetType(event), mouseType;
     uint32_t key = 0, button;
     BOOL down, keyboard = NO, string = NO;
@@ -1030,7 +1030,7 @@ BOOL CGSWaylandInputPost(CGEventRef event, NSArray<CGSScreen *> *screens, BOOL p
         sent = string ? postString(event, echo)
              : keyboard ? postKey(event, key, echo)
              : type != kCGEventScrollWheel ? postMouse(event, screens, echo)
-             : (!placed || sendMotion(CGEventGetLocation(event), screens, NULL)) && postScroll(event);
+             : (!_CGSEventHasGivenLocation(event) || sendMotion(CGEventGetLocation(event), screens, NULL)) && postScroll(event);
     pthread_mutex_unlock(&g_mutex);
     return sent;
 }

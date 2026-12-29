@@ -36,8 +36,8 @@ extern BOOL CGSWaylandInputAvailable(void);
 extern void CGSWaylandInputRequest(NSArray<CGSScreen *> *screens);
 // Gives the event to the desktop. NO: it was not taken, also while the user has not answered yet; the first event
 // that could be taken opens the dialog. `echo`: a window of this process has the keyboard, so a key comes back.
-// `placed`: the event says where it is to happen. If that place is not certain to be found, it is not taken.
-extern BOOL CGSWaylandInputPost(CGEventRef event, NSArray<CGSScreen *> *screens, BOOL placed, BOOL echo);
+// An event that was given a place that is not certain to be found is not taken.
+extern BOOL CGSWaylandInputPost(CGEventRef event, NSArray<CGSScreen *> *screens, BOOL echo);
 
 // Whether a key of wl_keyboard (an evdev code, and the keysym it gives) is the return of one that was posted. `posted`
 // gets the event, owned by the caller, or NULL for a key that was only pressed for its modifier or for a string.

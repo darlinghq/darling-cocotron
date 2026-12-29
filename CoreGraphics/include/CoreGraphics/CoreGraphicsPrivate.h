@@ -697,6 +697,8 @@ extern void _CGSEventStreamBeginEcho(CGEventRef posted, CGEventType type);
 extern void _CGSEventStreamEndEcho(void);
 // Whether the string of a keyboard event was set by a client, not derived from its key code.
 extern bool _CGSEventHasSetString(CGEventRef event);
+// Whether the event was given its location, which else is that of the pointer when it was first asked for.
+extern bool _CGSEventHasGivenLocation(CGEventRef event);
 // For the window system: the keys it knows to be down now, as a bitmap of 256 bits (bit n of the map, from the lowest
 // bit of the first byte, is the key code n). A key that _CGSEventStreamPost() reported as pressed and that is not in the
 // map has been released without the process hearing of it (the keyboard focus was elsewhere), and goes up in the

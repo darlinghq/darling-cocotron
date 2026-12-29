@@ -202,7 +202,7 @@ extern BOOL _CGSScreenWindowPointFromGlobal(CGPoint global, CGPoint* point);
 -(void) setLocation:(CGPoint) location
 {
 	_location = location;
-	_locationValid = YES;
+	_locationValid = _locationGiven = YES;
 }
 
 -(int64_t) integerValueForField:(CGEventField) field
@@ -467,6 +467,7 @@ extern BOOL _CGSScreenWindowPointFromGlobal(CGPoint global, CGPoint* point);
 	rv->_flags = _flags;
 	rv->_location = _location;
 	rv->_locationValid = _locationValid;
+	rv->_locationGiven = _locationGiven;
 	memcpy(rv->_fields, _fields, sizeof(_fields));
 	[rv setUnicodeString: _unicodeString length: _unicodeLength];
 	rv->_unicodeDerived = _unicodeDerived;
