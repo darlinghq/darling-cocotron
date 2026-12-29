@@ -56,4 +56,10 @@ NSString *const CGSubWindowBackdropDidChangeNotification = @"CGSubWindowBackdrop
 - (void) setOpaque: (BOOL) opaque {
 }
 
+- (void) showAtFirstPresent {
+}
+
+- (void) willPresent {
+}
+
 @end

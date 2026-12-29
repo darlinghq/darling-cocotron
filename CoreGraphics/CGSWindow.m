@@ -1137,15 +1137,14 @@ CGError _CGSWindowSetStyle(CGSConnectionID cid, CGSWindowID wid, uint32_t styleF
 // draws its own frame. An error where the window system cannot (the window is attached to another one, say).
 CGError _CGSWindowBeginMove(CGSConnectionID cid, CGSWindowID wid)
 {
+    CGS_SCOPED_POOL;
     CGSConnection *connection = _CGSConnectionForID(cid);
     if (connection == nil)
         return kCGErrorInvalidConnection;
-    CGSWindow *window = [[connection windowForId: wid] retain];
+    CGS_SCOPED_WINDOW window = [connection copyWindowForId: wid];
     if (window == nil)
         return kCGErrorIllegalArgument;
-    CGError error = [window beginToplevelMoveByWindowSystem];
-    [window release];
-    return error;
+    return [window beginToplevelMoveByWindowSystem];
 }
 
 CGError _CGSWindowSetOwner(CGSConnectionID cid, CGSWindowID wid, CGSWindowID owner)

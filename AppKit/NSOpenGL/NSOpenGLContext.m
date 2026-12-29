@@ -284,6 +284,11 @@ static void _swapNotification(CFNotificationCenterRef center, void *observer, CF
     [subwindow flush];
 }
 
+static void _willFirstSwapNotification(CFNotificationCenterRef center, void *observer, CFNotificationName name,
+                                       const void *object, CFDictionaryRef userInfo) {
+    [[(NSOpenGLContext *) observer _presentationSubwindow] willPresent];
+}
+
 - (CGSubWindow *) _presentationSubwindow {
     return NS_EXTRA(NSOpenGLContext, self)->_subwindow;
 }
@@ -307,6 +312,10 @@ static void _swapNotification(CFNotificationCenterRef center, void *observer, CF
 }
 
 - (void) _stopObservingPresentation {
+    CGSubWindow *surface = NS_EXTRA(NSOpenGLContext, self)->_subwindow;
+    if (surface != nil)
+        CFNotificationCenterRemoveObserver(CFNotificationCenterGetLocalCenter(), self,
+            kCGLWindowWillFirstSwapNotification, [surface nativeWindow]);
     if (!NS_EXTRA(NSOpenGLContext, self)->_presentObserved)
         return;
     CFNotificationCenterRemoveObserver(CFNotificationCenterGetLocalCenter(), self,
@@ -356,6 +365,10 @@ static void _swapNotification(CFNotificationCenterRef center, void *observer, CF
             (CGSWindowID) [window windowNumber],
             [NS_EXTRA(NSOpenGLContext, self)->_subwindow nativeWindow], rect.size);
         [self _startObservingPresentation];
+        [NS_EXTRA(NSOpenGLContext, self)->_subwindow showAtFirstPresent];
+        CFNotificationCenterAddObserver(CFNotificationCenterGetLocalCenter(), self, _willFirstSwapNotification,
+            kCGLWindowWillFirstSwapNotification, [NS_EXTRA(NSOpenGLContext, self)->_subwindow nativeWindow],
+            CFNotificationSuspensionBehaviorDeliverImmediately);
         if (attach)
             [self _attachDrawable];
         [window _restackSubWindows];
