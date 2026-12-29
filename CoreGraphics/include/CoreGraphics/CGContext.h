@@ -209,8 +209,7 @@ COREGRAPHICS_EXPORT void CGContextRotateCTM(CGContextRef context,
 COREGRAPHICS_EXPORT void CGContextClip(CGContextRef context);
 COREGRAPHICS_EXPORT void CGContextEOClip(CGContextRef context);
 COREGRAPHICS_EXPORT void CGContextClipToMask(CGContextRef context, CGRect rect,
-                                             CGImageRef image)
-    CF_SWIFT_NAME(CGContext.clip(self:to:mask:));
+                                             CGImageRef image);
 COREGRAPHICS_EXPORT void CGContextClipToRect(CGContextRef context, CGRect rect);
 COREGRAPHICS_EXPORT void
 CGContextClipToRects(CGContextRef context, const CGRect *rects, unsigned count);
@@ -244,8 +243,7 @@ CGContextSetCalibratedGrayStrokeColor(CGContextRef context, CGFloat gray,
 COREGRAPHICS_EXPORT void CGContextSetFillColor(CGContextRef context,
                                                const CGFloat *components);
 COREGRAPHICS_EXPORT void CGContextSetFillColorWithColor(CGContextRef context,
-                                                        CGColorRef color)
-    CF_SWIFT_NAME(CGContext.setFillColor(self:_:));
+                                                        CGColorRef color);
 COREGRAPHICS_EXPORT void CGContextSetGrayFillColor(CGContextRef context,
                                                    CGFloat gray, CGFloat alpha)
     CF_SWIFT_NAME(CGContext.setFillColor(self:gray:alpha:));
@@ -345,8 +343,7 @@ CGContextStrokeRectWithWidth(CGContextRef context, CGRect rect, CGFloat width);
 COREGRAPHICS_EXPORT void CGContextStrokeEllipseInRect(CGContextRef context,
                                                       CGRect rect);
 
-COREGRAPHICS_EXPORT void CGContextFillRect(CGContextRef context, CGRect rect)
-    CF_SWIFT_NAME(CGContext.fill(self:_:));
+COREGRAPHICS_EXPORT void CGContextFillRect(CGContextRef context, CGRect rect);
 COREGRAPHICS_EXPORT void
 CGContextFillRects(CGContextRef context, const CGRect *rects, unsigned count);
 COREGRAPHICS_EXPORT void CGContextFillEllipseInRect(CGContextRef context,
@@ -435,8 +432,7 @@ CGContextSetShouldSubpixelPositionFonts(CGContextRef context,
 COREGRAPHICS_EXPORT void
 CGContextDrawLinearGradient(CGContextRef c,
                             CGGradientRef gradient, CGPoint startPoint, CGPoint endPoint,
-                            CGGradientDrawingOptions options)
-    CF_SWIFT_NAME(CGContext.drawLinearGradient(self:_:start:end:options:));
+                            CGGradientDrawingOptions options);
 
 COREGRAPHICS_EXPORT void
 CGContextDrawRadialGradient(CGContextRef c,
