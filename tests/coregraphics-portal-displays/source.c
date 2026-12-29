@@ -3,8 +3,9 @@
 // Licensed under the MIT license, the same as the rest of this project.
 //
 // A PipeWire video source of one colour, which stands for a shared monitor: source WIDTH HEIGHT RRGGBB [COUNT]. Prints its
-// node. With COUNT it sends so many pictures, each with the next colour and the last two 10 ms apart from the one
-// before, and then is still. It starts again for every stream.
+// node. Without COUNT its upper left quarter is black, so that a picture of a part is noticed. With COUNT it sends so
+// many pictures of one colour each, each with the next colour and the last two 10 ms apart from the one before, and
+// then is still. It starts again for every stream.
 #include <pipewire/pipewire.h>
 #include <spa/param/video/format-utils.h>
 #include <stdio.h>
@@ -21,7 +22,7 @@ static void process(void *data) {
         return;
     struct spa_data *plane = &buffer->buffer->datas[0];
     for (uint32_t i = 0; plane->data != NULL && i < width * height; i++)
-        ((uint32_t *) plane->data)[i] = colour;
+        ((uint32_t *) plane->data)[i] = pictures == 0 && i % width < width / 2 && i / width < height / 2 ? 0 : colour;
     plane->chunk->offset = 0;
     plane->chunk->stride = width * 4;
     plane->chunk->size = width * height * 4;

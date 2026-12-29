@@ -30,6 +30,7 @@
 #include <mach/mach_time.h>
 #if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
 #include <screen_capture_backend.h>
+extern CGRect CGSCaptureFrameRect(const struct darling_screen_capture_frame *frame, CGRect rect, CGRect bounds);
 #endif
 
 // Where the window system lets the screen be read (see CGDirectDisplay.m), a stream reads it at its frame
@@ -690,6 +691,7 @@ static IOSurfaceRef createSurface(size_t width, size_t height, uint32_t pixelFor
     if (CGRectIsNull(source) || CGRectIsEmpty(source)) return;
     destination = [self outputRectForSource: source];
     if (CGRectIsNull(destination) || CGRectIsEmpty(destination)) return;
+    source = CGSCaptureFrameRect(frame, source, bounds);
     clock_gettime(CLOCK_MONOTONIC, &arrival);
     nowNs = (uint64_t) arrival.tv_sec * 1000000000ull + (uint64_t) arrival.tv_nsec;
     /* The compositor's buffer timestamp (a stream may repeat one timestamp for every buffer). */
@@ -721,7 +723,7 @@ static IOSurfaceRef createSurface(size_t width, size_t height, uint32_t pixelFor
     uint32_t dw = (uint32_t) destination.size.width, dh = (uint32_t) destination.size.height;
     IOSurfaceLock(surface, 0, NULL);
     if (darling_screen_capture_convert_bgra_rect(frame, base, stride, (uint32_t) _outputWidth, (uint32_t) _outputHeight,
-            (int32_t) (source.origin.x - bounds.origin.x), (int32_t) (source.origin.y - bounds.origin.y),
+            (int32_t) source.origin.x, (int32_t) source.origin.y,
             (uint32_t) source.size.width, (uint32_t) source.size.height, dx, dy, dw, dh) == 0) {
         uint32_t y;
         for (y = 0; y < dh; y++) swizzleBGRA(base + (dy + y) * stride + dx * 4, dw, _pixelFormat);

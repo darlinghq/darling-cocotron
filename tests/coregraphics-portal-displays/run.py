@@ -7,11 +7,11 @@
 # stand-in for the ScreenCast portal that shares a red picture as the main monitor and a blue one as the other. KWin only
 # provides the monitors, nothing is captured from it.
 #
-#   run.py GUEST-BINARY [both|main|other|rate]...
+#   run.py GUEST-BINARY [both|main|other|scaled|rate]...
 #
 # `both` (the default) shares both monitors. With `main` and `other` the user shares only that one, and the other display
-# must have no picture. `rate` is for ../cg-display-stream-frame-time.m: the main monitor sends 100 pictures, about 30 in a
-# second, and then is still.
+# must have no picture. With `scaled` both are shared, with two pixels for each point. `rate` is for
+# ../cg-display-stream-frame-time.m: the main monitor sends 100 pictures, about 30 in a second, and then is still.
 #
 # Needs a Darling with ENABLE_PIPEWIRE_CAPTURE (DARLING names the launcher, default: darling), kwin_wayland,
 # kscreen-doctor, dbus-daemon, pipewire, wireplumber, python3-gi and a C compiler with the PipeWire headers.
@@ -127,11 +127,12 @@ def run(case, program, source, work):
         wait_for(lambda: os.path.exists(runtime + "/pipewire-0"), "no PipeWire")
         start("wireplumber")
         time.sleep(1)
-        shared = ["main"] if case == "rate" else [name for name in MONITORS if case in ("both", name)]
+        shared = ["main"] if case == "rate" else [name for name in MONITORS if case in ("both", "scaled", name)]
         streams = []
         for name in shared:
+            pixels = 2 if case == "scaled" else 1
             picture = ["0", PICTURES] if case == "rate" else [MONITORS[name][0]]
-            node = start(source, str(WIDTH), str(HEIGHT), *picture).stdout.readline().strip()
+            node = start(source, str(WIDTH * pixels), str(HEIGHT * pixels), *picture).stdout.readline().strip()
             streams.append("%s:%d" % (node, MONITORS[name][1]))
         start(sys.executable, os.path.abspath(__file__), "--portal", *streams)
         time.sleep(1)
