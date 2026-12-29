@@ -62,6 +62,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - initWithCoder: (NSCoder *) coder {
     [super initWithCoder: coder];
+    [self setClipsToBounds: YES];
 
     if ([coder allowsKeyedCoding]) {
         NSKeyedUnarchiver *keyed = (NSKeyedUnarchiver *) coder;
@@ -172,6 +173,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - initWithFrame: (NSRect) frame {
     [super initWithFrame: frame];
+    // A clip view's layer clips its sublayers: the document is drawn by layers too, when the views are layer-backed.
+    [self setClipsToBounds: YES];
     _backgroundColor = [[NSColor controlBackgroundColor] retain];
     NS_EXTRA(NSClipView, self)->_copiesOnScroll = YES;
     NS_EXTRA(NSClipView, self)->_drawsBackground = YES;
@@ -410,13 +413,6 @@ static BOOL hasOverlappingSiblingAbove(NSView *view) {
     NSColor *resolved = [(id)_backgroundColor _resolvedColor];
     return resolved != nil && [resolved type] != NSColorTypePattern &&
            [resolved alphaComponent] >= 1.;
-}
-
-// A clip view's layer clips its sublayers: the document is drawn by layers too, when the views are layer-backed.
-- (CALayer *) makeBackingLayer {
-    CALayer *layer = [super makeBackingLayer];
-    layer.masksToBounds = YES;
-    return layer;
 }
 
 - (BOOL) isFlipped {
