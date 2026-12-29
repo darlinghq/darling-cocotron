@@ -327,24 +327,24 @@ static bool shapeWord(hb_font_t *font, KTWordCache *cache, hb_buffer_t *buffer, 
     return true;
 }
 
-// Shapes the item word by word. Each word is shaped with the spaces around it, so that what a font does between a word
-// and a space (kerning, contextual alternates) is there; only rules that look past a space into the next word are
-// missed. A space between two words is that of the first, with what the second one changes about it. Returns false when
-// the font does something with a space that cannot be taken apart like this: the item is then shaped as a whole.
+// Shapes the item word by word. Each word is shaped with the space before and after it and the character beyond that
+// space, so that what a font does with a space or looks at past it (kerning, forms chosen by a neighbouring capital or
+// digit) is there; only rules that look further into the next word are missed. A space between two words comes with the
+// first of them. Returns false when the glyphs cannot be taken apart at the spaces: the item is then shaped as a whole.
 static bool shapeWords(hb_font_t *font, KTWordCache *cache, hb_buffer_t *buffer, const UniChar *text, CFRange item,
                        hb_script_t script, KTGlyphs *result) {
     CFIndex start = item.location, end = start + item.length;
     KTGlyphs word = {0}, space = {0};
     UniChar single = ' ';
     bool ok = shapeWord(font, cache, buffer, &single, 1, HB_SCRIPT_COMMON, &space) && space.count == 1;
-    bool spaceAppended = false; // the space before `at` came with the word before it
+    bool plainSpace = false; // the space before `at` is not one a word was shaped with
     for (CFIndex at = start; ok && at < end;) {
         if (text[at] == ' ') {
             ok = reserveGlyphs(result, 1);
             if (ok) {
                 result->glyphs[result->count] = space.glyphs[0];
                 result->glyphs[result->count++].cluster = (uint32_t) (at - start);
-                spaceAppended = true;
+                plainSpace = true;
                 at++;
             }
             continue;
@@ -352,27 +352,40 @@ static bool shapeWords(hb_font_t *font, KTWordCache *cache, hb_buffer_t *buffer,
         CFIndex next = at + 1;
         while (next < end && text[next] != ' ')
             next++;
-        bool before = at > start && text[at - 1] == ' ', after = next < end;
-        CFIndex from = at - before, length = next + after - from;
+        CFIndex before = at > start && text[at - 1] == ' ', after = next < end;
+        // and the character beyond each of these spaces, unless it is half of a surrogate pair
+        if (before && at - 1 > start && (text[at - 2] < 0xD800 || text[at - 2] > 0xDFFF))
+            before = 2;
+        if (after && next + 1 < end && (text[next + 1] < 0xD800 || text[next + 1] > 0xDFFF))
+            after = 2;
+        CFIndex from = at - before, length = next + after - from, wordEnd = next - from;
         word.count = 0;
         ok = shapeWord(font, cache, buffer, text + from, length, script, &word);
-        CFIndex first = before, last = word.count - after;
-        ok = ok && first <= last && (!before || (word.count > 1 && word.glyphs[0].cluster == 0 &&
-                                                 word.glyphs[0].glyph == space.glyphs[0].glyph &&
-                                                 word.glyphs[1].cluster > 0)) &&
-             (!after || (word.glyphs[word.count - 1].cluster == (uint32_t) (length - 1) &&
-                         word.glyphs[word.count - 1].glyph == space.glyphs[0].glyph)) &&
-             reserveGlyphs(result, word.count);
+        // the glyphs of the word itself are those from `first` to `last`, and the space after it follows them
+        CFIndex first = 0, last;
+        while (ok && first < word.count && word.glyphs[first].cluster < (uint32_t) before)
+            first++;
+        for (last = first; ok && last < word.count && word.glyphs[last].cluster < (uint32_t) wordEnd; last++)
+            ;
+        ok = ok && first < last && word.glyphs[first].cluster == (uint32_t) before &&
+             (!before || (first > 0 && word.glyphs[first - 1].cluster == (uint32_t) before - 1 &&
+                          word.glyphs[first - 1].glyph == space.glyphs[0].glyph)) &&
+             (!after || (last < word.count && word.glyphs[last].cluster == (uint32_t) wordEnd &&
+                         word.glyphs[last].glyph == space.glyphs[0].glyph)) &&
+             reserveGlyphs(result, last - first + 1);
         if (!ok)
             break;
-        if (before && spaceAppended)
-            result->glyphs[result->count - 1].advance += word.glyphs[0].advance - space.glyphs[0].advance;
-        for (CFIndex i = first; i < word.count; i++) {
+        // spaces that no word came before take the kerning with the word after them from that word
+        if (before && plainSpace)
+            result->glyphs[result->count - 1].advance = word.glyphs[first - 1].advance;
+        if (after)
+            last++;
+        for (CFIndex i = first; i < last; i++) {
             result->glyphs[result->count] = word.glyphs[i];
             result->glyphs[result->count++].cluster += (uint32_t) (from - start);
         }
-        spaceAppended = after;
-        at = next + after;
+        plainSpace = false;
+        at = next + (after != 0);
     }
     free(word.glyphs);
     free(space.glyphs);
