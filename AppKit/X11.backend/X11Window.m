@@ -1378,13 +1378,13 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
                                              devicePoint.y / scale)];
 }
 
-// The window's frame in Cocoa's global space, as the window system's window has it (it follows the layout of the
-// monitors).
 // The height of the frame this window was last given or told of.
 - (CGFloat) frameHeight {
     return _frame.size.height;
 }
 
+// The window's frame in Cocoa's global space, as the window system's window has it (it follows the layout of the
+// monitors).
 - (O2Rect) frame {
     CGRect frame = [_cgsWindow toplevelFrame];
     return CGRectIsNull(frame) ? _frame : appKitFrame(frame);
