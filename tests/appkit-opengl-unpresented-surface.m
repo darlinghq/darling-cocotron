@@ -2,7 +2,7 @@
 //
 // An OpenGL surface that nothing was presented to covers nothing: a layer-hosting NSOpenGLView whose context is only
 // made current shows its layer, a plain NSOpenGLView whose context never flushed takes no part of the window, and the
-// surface shows once it is flushed, also when the flush comes from another thread and after a resize. Clicks on the
+// surface shows once it is flushed (or drawn into its front buffer), also when the flush comes from another thread and after a resize. Clicks on the
 // surface reach the view. The colors are read from the screen (CGWindowListCreateImage). Where that cannot read it
 // (Wayland), appkit-opengl-unpresented-surface-wayland.sh runs this with the argument "stages" and checks screenshots.
 // Build without ARC.
@@ -164,6 +164,23 @@ int main(int argc, char **argv) {
         }
         expect(plain->clicks == 1, "a click on the surface reaches the view");
         [window orderOut: nil];
+
+        // drawing into the front buffer of a double buffered context is seen without a swap
+        for (int finish = 0; finish < 2; finish++) {
+            GLView *front = view(&window, NO);
+            [[front openGLContext] makeCurrentContext];
+            glDrawBuffer(GL_FRONT);
+            glClearColor(1, 0, 0, 1);
+            glClear(GL_COLOR_BUFFER_BIT);
+            if (finish)
+                glFinish();
+            else
+                glFlush();
+            pump(1);
+            expectColor(window, 'r', finish ? "front buffer drawing shows at glFinish" : "front buffer drawing shows at glFlush");
+            [NSOpenGLContext clearCurrentContext];
+            [window orderOut: nil];
+        }
 
         GLView *threaded = view(&window, NO);
         NSOpenGLContext *context = [threaded openGLContext];
