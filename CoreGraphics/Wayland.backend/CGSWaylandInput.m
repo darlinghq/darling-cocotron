@@ -37,6 +37,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #define PORTAL_NAME "org.freedesktop.portal.Desktop"
 #define PORTAL_PATH "/org/freedesktop/portal/desktop"
@@ -65,6 +66,8 @@
 // How long the process may take to read of it, and how much is remembered for that.
 #define ECHO_NANOSECONDS 5000000000ull
 #define MAX_EXPECTED 1024 // a power of two
+// How long a key has to get through an input method before a modifier changes or a button goes down.
+#define KEY_NANOSECONDS 30000000ull
 
 // Something the desktop was given that may come back to a window of this process.
 typedef struct {
@@ -104,6 +107,7 @@ static int g_streamCount;
 static BOOL g_severalStreams; // whether to ask for one stream for each monitor
 static uint8_t g_held[32]; // evdev codes that are down in the session
 static uint32_t g_heldButtons;
+static uint64_t g_lastKeyDown; // when the desktop was last given a key that is no modifier
 
 // Its own mutex: the thread that reads from the compositor must not wait for the portal.
 static pthread_mutex_t g_echoMutex = PTHREAD_MUTEX_INITIALIZER;
@@ -690,6 +694,16 @@ static BOOL notify(DBusMessage *call) {
     return YES;
 }
 
+// With an input method, KWin hands it the keys and the program gets them when they come back, but modifiers and buttons
+// go to the program at once. One that follows a key too closely overtakes it: a capital arrives as a small letter, and a
+// click moves the focus away from text that is still to come. Nothing says when a key has arrived, so it is given time.
+// The mutex stays locked, which keeps the order of what other threads post.
+static void letLastKeyArrive(void) {
+    uint64_t passed = now() - g_lastKeyDown;
+    if (passed < KEY_NANOSECONDS)
+        usleep((useconds_t) ((KEY_NANOSECONDS - passed) / 1000));
+}
+
 static BOOL giveCode(const char *method, dbus_int32_t code, BOOL pressed) {
     DBusMessageIter arguments;
     DBusMessage *call = notifyCall(method, &arguments, NO);
@@ -719,23 +733,39 @@ static BOOL giveButton(uint32_t button, BOOL pressed) {
     return YES;
 }
 
-static BOOL sendKey(uint32_t key, BOOL pressed, BOOL echo, CGEventRef posted) {
-    if (g_state != SessionOpen)
-        return NO;
-    // Before it is sent: it may be back before the reply is.
-    if (echo)
-        expectEcho(kCGEventKeyDown, key, pressed, CGPointZero, posted);
-    if (giveKey(key, pressed))
-        return YES;
-    if (echo)
-        forgetEcho(kCGEventKeyDown, key);
-    return NO;
-}
-
 static uint32_t keyForVirtualKey(int64_t virtualKey) {
     // The table has X keycodes, which are the evdev codes plus 8.
     uint8_t keycode = virtualKey >= 0 && virtualKey < 256 ? carbonToX11[virtualKey] : 0;
     return keycode > 8 ? keycode - 8 : 0;
+}
+
+static BOOL isModifier(uint32_t key) {
+    static const CGKeyCode keys[] = {kVK_Shift,       kVK_RightShift, kVK_Control,      kVK_RightControl, kVK_Option,
+                                     kVK_RightOption, kVK_Command,    kVK_RightCommand, kVK_CapsLock};
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+        if (key == keyForVirtualKey(keys[i]))
+            return YES;
+    }
+    return NO;
+}
+
+static BOOL sendKey(uint32_t key, BOOL pressed, BOOL echo, CGEventRef posted) {
+    if (g_state != SessionOpen)
+        return NO;
+    BOOL modifier = isModifier(key);
+    if (modifier)
+        letLastKeyArrive();
+    // Before it is sent: it may be back before the reply is.
+    if (echo)
+        expectEcho(kCGEventKeyDown, key, pressed, CGPointZero, posted);
+    if (giveKey(key, pressed)) {
+        if (pressed && !modifier)
+            g_lastKeyDown = now();
+        return YES;
+    }
+    if (echo)
+        forgetEcho(kCGEventKeyDown, key);
+    return NO;
 }
 
 static BOOL isHeld(CGKeyCode virtualKey) {
@@ -816,6 +846,12 @@ static uint32_t keysymOfCharacter(uint32_t character) {
     return character < 0x100 ? character : 0x01000000 | character;
 }
 
+// Whether the desktop may have to press a modifier to type a character. The user's layout is not known here: it is no for
+// what layouts have without one.
+static BOOL mayNeedModifier(uint32_t character) {
+    return character > ' ' && character != 0x7f && !(character >= 'a' && character <= 'z');
+}
+
 // Whether the event has characters that its key does not type with its flags.
 static BOOL hasOwnString(CGEventRef event) {
     UniChar set[4], typed[4];
@@ -852,6 +888,9 @@ static BOOL postString(CGEventRef event, BOOL echo) {
             string[i + 1] < 0xE000)
             character = 0x10000 + ((character - 0xD800) << 10) + (string[++i] - 0xDC00);
         uint32_t keysym = keysymOfCharacter(character);
+        BOOL modified = mayNeedModifier(character);
+        if (modified)
+            letLastKeyArrive();
         // Both before the first: the key may be back before the reply is.
         if (echo) {
             expectEcho(kCGEventKeyDown, keysym | IS_KEYSYM, YES, CGPointZero, posted);
@@ -859,6 +898,9 @@ static BOOL postString(CGEventRef event, BOOL echo) {
         }
         if (giveCode("NotifyKeyboardKeysym", (dbus_int32_t) keysym, YES)) {
             posted = NULL;
+            g_lastKeyDown = now();
+            if (modified)
+                letLastKeyArrive();
             if (g_state == SessionOpen)
                 giveCode("NotifyKeyboardKeysym", (dbus_int32_t) keysym, NO);
         } else if (echo) {
@@ -952,6 +994,8 @@ static BOOL postMouse(CGEventRef event, NSArray<CGSScreen *> *screens, BOOL echo
     int count = pressModifiers(CGEventGetFlags(event), pressed, echo);
     BOOL sent = NO;
     if (count >= 0 && g_state == SessionOpen) {
+        if (down)
+            letLastKeyArrive();
         expectEcho(type, button, down, location, event);
         sent = giveButton(button, down);
         if (!sent)

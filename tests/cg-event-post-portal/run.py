@@ -164,6 +164,9 @@ case("keyboard only", "keyboard", ["other"],
      lambda calls: keys(calls) == other[:20] + other[22:] and pointer(calls) == [] and symbols(calls) == typed)
 case("other programs", "allow", ["other"],
      lambda calls: calls[:8] == asked and keys(calls) == other and pointer(calls) == clicks and symbols(calls) == typed)
+case("nothing overtakes a key", "allow", ["order"],
+     lambda calls: len(keys(calls)) == 16 and len(symbols(calls)) == 8 and "OVERTAKES A KEY" not in calls)
+case("small letters", "allow", ["fast"], lambda calls: len(keys(calls)) == 200 and len(symbols(calls)) == 200)
 # The keys went out and came back: the program got them from the compositor.
 case("own window", "allow", ["own"], lambda calls: calls[:8] == asked and len(keys(calls)) == 14)
 case("keys with an older time", "stale", ["own"], lambda calls: calls[:8] == asked and len(keys(calls)) == 14)

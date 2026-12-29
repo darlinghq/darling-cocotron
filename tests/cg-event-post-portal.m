@@ -6,6 +6,8 @@
 // it has asked the user. Driven by cg-event-post-portal/run.py, which stands in for the portal. Modes:
 //   preflight 0|1  only asks whether posting is possible
 //   other          posts while no window of this process is there, and exits with a key and a button held
+//   order          posts capitals in each way there is, and a click after them, while no window of this process is there
+//   fast           posts small letters, which takes no time to speak of
 //   points X Y...  posts a movement of the pointer to each of these places, a click and a scroll event at the first
 //                  one, and a scroll event that names no place
 //   many           posts thousands of movements to the window of another program: the memory in use does not grow
@@ -271,6 +273,29 @@ int main(int argc, char **argv) {
 		CHECK(CGPreflightPostEventAccess());
 		mouse(kCGEventLeftMouseDown, 30, 40, 0);
 		key(kKeyShift, true, kCGEventFlagMaskShift);
+	} else if (strcmp(mode, "order") == 0) {
+		CHECK(CGRequestPostEventAccess());
+		sleep(2);
+		stroke(0);
+		stroke(kCGEventFlagMaskShift);
+		stroke(0);
+		key(kKeyShift, true, kCGEventFlagMaskShift);
+		stroke(kCGEventFlagMaskShift);
+		key(kKeyShift, false, 0);
+		string(kKeyA, true, @"qRsT", 0);
+		string(kKeyA, false, @"qRsT", 0);
+		stroke(0);
+		mouse(kCGEventLeftMouseDown, 200, 100, 0);
+		mouse(kCGEventLeftMouseUp, 200, 100, 0);
+	} else if (strcmp(mode, "fast") == 0) {
+		CHECK(CGRequestPostEventAccess());
+		sleep(2);
+		uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+		for (int i = 0; i < 100; i++)
+			stroke(0);
+		for (int i = 0; i < 100; i++)
+			string(kKeyA, true, @"q", 0);
+		CHECK(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start < 2000000000);
 	} else if (strcmp(mode, "points") == 0) {
 		CHECK(CGRequestPostEventAccess());
 		sleep(2);
