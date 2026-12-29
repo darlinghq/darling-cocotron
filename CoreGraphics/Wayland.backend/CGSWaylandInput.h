@@ -39,6 +39,15 @@ extern void CGSWaylandInputRequest(NSArray<CGSScreen *> *screens);
 // An event that was given a place that is not certain to be found is not taken.
 extern BOOL CGSWaylandInputPost(CGEventRef event, NSArray<CGSScreen *> *screens, BOOL echo);
 
+// Whether the user has given the pointer to this process. Never opens the dialog, and does not wait for the portal.
+extern BOOL CGSWaylandInputHasPointer(void);
+// Moves the pointer without an event of the program. NO: it was not taken. Never opens the dialog.
+extern BOOL CGSWaylandInputMovePointer(CGPoint location, NSArray<CGSScreen *> *screens);
+// Where the desktop took the last movement to and when that was, of the clock below.
+extern BOOL CGSWaylandInputGetLastMotion(CGPoint *location, uint64_t *time);
+// When something happened that wl_pointer or wl_keyboard gives this time, in nanoseconds of CLOCK_UPTIME_RAW.
+extern uint64_t CGSWaylandInputTimeOfEvent(uint32_t milliseconds);
+
 // Whether a key of wl_keyboard (an evdev code, and the keysym it gives) is the return of one that was posted. `posted`
 // gets the event, owned by the caller, or NULL for a key that was only pressed for its modifier or for a string.
 // `milliseconds` is the time that wl_keyboard gave.

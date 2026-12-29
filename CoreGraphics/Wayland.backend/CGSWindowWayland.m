@@ -109,6 +109,7 @@ static uint64_t sOrderCounter;
 - (void) listingChanged {
     CGSWindowListing listing = [self listing];
     [self shareListing: &listing];
+    [_waylandConnection frameChangedOfSurface: _surface];
 }
 
 - (void) setSharingType: (CGWindowSharingType) type {

@@ -109,6 +109,8 @@ static uint32_t g_heldButtons;
 static pthread_mutex_t g_echoMutex = PTHREAD_MUTEX_INITIALIZER;
 static Expected g_expected[MAX_EXPECTED];       // a ring
 static unsigned g_firstExpected, g_endExpected; // the oldest, and the one after the newest
+static CGPoint g_lastMotion;                    // where the desktop took the last movement to
+static uint64_t g_lastMotionTime;               // 0: there was none
 
 // CLOCK_MONOTONIC of Linux, which compositors use. The clock of that name here goes on while the machine sleeps.
 static uint64_t now(void) {
@@ -145,15 +147,19 @@ static unsigned findExpected(CGEventType type, uint32_t code, BOOL pressed, CGPo
     return index;
 }
 
-// The same for something that happened at a time of the compositor. The process may read of it much later, but it
-// happened right after it was given: input of the user that is like a posted event is not taken for it.
-static unsigned findReturned(CGEventType type, uint32_t code, BOOL pressed, CGPoint location, uint32_t milliseconds) {
+uint64_t CGSWaylandInputTimeOfEvent(uint32_t milliseconds) {
     uint64_t present = now();
     uint32_t age = (uint32_t) (present / 1000000) - milliseconds;
     // The protocol does not say which clock it is. With another one than CLOCK_MONOTONIC, it happened just now.
     if (age > ECHO_NANOSECONDS / 1000000)
         age = 0;
-    uint64_t happened = present - age * 1000000ull;
+    return present - age * 1000000ull;
+}
+
+// The same for something that happened at a time of the compositor. The process may read of it much later, but it
+// happened right after it was given: input of the user that is like a posted event is not taken for it.
+static unsigned findReturned(CGEventType type, uint32_t code, BOOL pressed, CGPoint location, uint32_t milliseconds) {
+    uint64_t happened = CGSWaylandInputTimeOfEvent(milliseconds);
     // Both times are cut to milliseconds. A key that went through an input method can have a time from before it was
     // given: KWin gives it the one of the last input of the pointer.
     return findExpected(type, code, pressed, location, happened - RETURN_NANOSECONDS,
@@ -585,7 +591,7 @@ static void *askForSession(void *context) {
 
     pthread_mutex_lock(&g_mutex);
     if (opened) {
-        g_state = SessionOpen;
+        __atomic_store_n(&g_state, SessionOpen, __ATOMIC_RELEASE);
         atexit(releaseHeld);
     } else {
         endSession();
@@ -927,9 +933,15 @@ static BOOL sendMotion(CGPoint location, NSArray<CGSScreen *> *screens, CGEventR
     dbus_message_iter_append_basic(&arguments, DBUS_TYPE_UINT32, &stream.node);
     dbus_message_iter_append_basic(&arguments, DBUS_TYPE_DOUBLE, &x);
     dbus_message_iter_append_basic(&arguments, DBUS_TYPE_DOUBLE, &y);
+    uint64_t time = now();
     expectEcho(kCGEventMouseMoved, 0, NO, location, posted);
-    if (notify(call))
+    if (notify(call)) {
+        pthread_mutex_lock(&g_echoMutex);
+        g_lastMotion = location;
+        g_lastMotionTime = time;
+        pthread_mutex_unlock(&g_echoMutex);
         return YES;
+    }
     forgetEcho(kCGEventMouseMoved, 0);
     return NO;
 }
@@ -1005,6 +1017,27 @@ static BOOL postScroll(CGEventRef event) {
     if (finish && posted != NULL && g_state == SessionOpen)
         return sendScroll(0, YES, 0, YES, location, NULL);
     return posted == NULL;
+}
+
+BOOL CGSWaylandInputHasPointer(void) {
+    return __atomic_load_n(&g_state, __ATOMIC_ACQUIRE) == SessionOpen && (g_devices & DEVICE_POINTER);
+}
+
+BOOL CGSWaylandInputMovePointer(CGPoint location, NSArray<CGSScreen *> *screens) {
+    pthread_mutex_lock(&g_mutex);
+    if (g_state == SessionOpen)
+        checkSession();
+    BOOL moved = g_state == SessionOpen && (g_devices & DEVICE_POINTER) && sendMotion(location, screens, NULL);
+    pthread_mutex_unlock(&g_mutex);
+    return moved;
+}
+
+BOOL CGSWaylandInputGetLastMotion(CGPoint *location, uint64_t *time) {
+    pthread_mutex_lock(&g_echoMutex);
+    *location = g_lastMotion;
+    *time = g_lastMotionTime;
+    pthread_mutex_unlock(&g_echoMutex);
+    return *time != 0;
 }
 
 BOOL CGSWaylandInputPost(CGEventRef event, NSArray<CGSScreen *> *screens, BOOL echo) {
