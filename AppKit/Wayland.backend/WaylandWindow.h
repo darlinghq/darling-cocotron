@@ -232,6 +232,8 @@ typedef enum {
 - (void) keyboardFocusOnSurface: (BOOL) focused;
 - (void) mapAgain;
 - (void) pressed;
+// Asks for the keyboard anew for a layer surface that has it; NO for any other window.
+- (BOOL) raiseWithKeyboard;
 - (BOOL) isUnmapPending;
 - (void) pointerReleased;
 // Where a window that is a layer surface of its own is on the screen (see -[CGSWindowWayland getPlacedLayerOrigin:]).
