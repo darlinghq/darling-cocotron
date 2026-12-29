@@ -2,8 +2,8 @@
 //
 // An OpenGL surface that nothing was presented to covers nothing: a layer-hosting NSOpenGLView whose context is only
 // made current shows its layer, a plain NSOpenGLView whose context never flushed takes no part of the window, and the
-// surface shows once it is flushed (or drawn into its front buffer), also when the flush comes from another thread and after a resize. Clicks on the
-// surface reach the view. The colors are read from the screen (CGWindowListCreateImage). Where that cannot read it
+// surface shows once it is flushed (or, on X11, drawn into its front buffer), also when the flush comes from another
+// thread and after a resize. Clicks on the surface reach the view. The colors are read from the screen (CGWindowListCreateImage). Where that cannot read it
 // (Wayland), appkit-opengl-unpresented-surface-wayland.sh runs this with the argument "stages" and checks screenshots.
 // Build without ARC.
 #import <AppKit/AppKit.h>
@@ -165,8 +165,9 @@ int main(int argc, char **argv) {
         expect(plain->clicks == 1, "a click on the surface reaches the view");
         [window orderOut: nil];
 
-        // drawing into the front buffer of a double buffered context is seen without a swap
-        for (int finish = 0; finish < 2; finish++) {
+        // drawing into the front buffer of a double buffered context is seen without a swap. Not on Wayland, where
+        // nothing but a swap brings a buffer to the compositor.
+        for (int finish = 0; finish < 2 && !stages; finish++) {
             GLView *front = view(&window, NO);
             [[front openGLContext] makeCurrentContext];
             glDrawBuffer(GL_FRONT);

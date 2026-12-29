@@ -28,6 +28,6 @@ while kill -0 $guest 2>/dev/null || [ "$(grep -c '^STAGE' "$work/out")" -gt $see
 done
 wait $guest || status=1
 grep -E '^(PASS|FAIL)' "$work/out"
-[ $seen = 7 ] || { echo "FAIL only $seen of 7 stages"; status=1; }
+[ $seen = 5 ] || { echo "FAIL only $seen of 5 stages"; status=1; }
 [ $status = 0 ] && echo PASS || echo FAIL
 exit $status
