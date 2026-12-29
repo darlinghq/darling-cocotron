@@ -2633,6 +2633,7 @@ static NSDictionary *modeDictionary(int32_t width, int32_t height, double refres
         CGSScreen *screen = [[CGSScreen new] autorelease];
         screen.displayID = (CGDirectDisplayID) ([screens count] + 1);
         screen.bounds = bounds;
+        screen.desktopOrigin = logical ? CGPointMake(output->_logicalCurrent.x, output->_logicalCurrent.y) : bounds.origin;
         screen.backingScale = scale;
         if (output->_freeArea != nil)
             screen.freeArea = [output->_freeArea areaInBounds: bounds withMenuBars: output == first];
