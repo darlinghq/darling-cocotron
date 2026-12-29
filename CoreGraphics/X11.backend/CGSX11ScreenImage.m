@@ -413,7 +413,7 @@ CGImageRef CGSX11ScreenReaderCopyImage(CGSX11ScreenReader *reader, int x, int y,
 	BOOL clipped = left != x || top != y || right != x + width || bottom != y + height;
 	for (int row = 0; clipped && row < height; row++)
 		for (int column = 0; column < width; column++)
-			*(uint32_t *) (pixels + (size_t) row * stride + (size_t) column * 4) = 0xff000000u;
+			*(uint32_t *) (pixels + (size_t) row * stride + (size_t) column * 4) = CFSwapInt32HostToLittle(0xff000000u);
 
 	CGImageRef image = NULL;
 	if (left >= right || top >= bottom ||
