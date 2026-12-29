@@ -9,6 +9,12 @@
     return [self objectForKey: NSFontNameAttribute];
 }
 
+// GUESS: the sizes and weights are those of the Mac's text styles, not those iOS has for the same names.
++ (UIFontDescriptor *) preferredFontDescriptorWithTextStyle: (UIFontTextStyle) style {
+    NSFont *font = [NSFont preferredFontForTextStyle: style options: nil];
+    return [UIFontDescriptor fontDescriptorWithFontAttributes: [[font fontDescriptor] fontAttributes]];
+}
+
 @end
 
 NSFont *_NSFontUnwrappingUIFont(id value) {
@@ -140,6 +146,10 @@ static UIFont *wrap(NSFont *font) {
 
 + (UIFont *) monospacedDigitSystemFontOfSize: (CGFloat) fontSize weight: (CGFloat) weight {
     return wrap([NSFont monospacedDigitSystemFontOfSize: fontSize weight: weight]);
+}
+
++ (UIFont *) preferredFontForTextStyle: (UIFontTextStyle) style {
+    return wrap([NSFont preferredFontForTextStyle: style options: nil]);
 }
 
 + (NSArray *) familyNames {
