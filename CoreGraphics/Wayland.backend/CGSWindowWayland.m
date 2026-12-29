@@ -2308,7 +2308,7 @@ static const CGFloat kTitleStripHeight = 22;
 }
 
 // A placed window that takes keyboard input has the keyboard when the user gives it to it, by a click: "on demand" (of
-// protocol version 4, which the role needs). It is asked for only once the pointer is in the window: a compositor may give
+// protocol version 4, which the role needs). It is asked for only once the pointer is there: a compositor may give
 // a surface that is mapped with it the focus at once, and showing the window is not to take the keyboard.
 - (void) pointerEnteredSurfaceTree {
     if (_uiLayerKeyboardOffered || _role != CGSWaylandRoleLayer || _uiHints.kind != kCGSToplevelKindPlaced ||
