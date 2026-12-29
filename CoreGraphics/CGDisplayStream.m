@@ -23,6 +23,7 @@
 #import <CoreGraphics/CGSWindow.h>
 #import <Foundation/Foundation.h>
 #import <IOSurface/IOSurfaceRef.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -602,7 +603,8 @@ static IOSurfaceRef createSurface(size_t width, size_t height, uint32_t pixelFor
         callbacks.frame = receivePipeWireFrame;
         callbacks.error = receivePipeWireError;
         result = darling_screen_capture_open_display((int32_t) bounds.origin.x, (int32_t) bounds.origin.y, (uint32_t) bounds.size.width, (uint32_t) bounds.size.height, displays <= 1, _showCursor, darling_screen_capture_supports_hdr() ? 1 : 0, &callbacks, self, &_capture);
-        if (result != 0) return kCGErrorFailure;
+        // The user refused: told apart from a backend that failed.
+        if (result != 0) return result == -EACCES ? kCGErrorCannotComplete : kCGErrorFailure;
         result = darling_screen_capture_start(_capture, 1);
         if (result != 0) { darling_screen_capture_close(_capture); _capture = NULL; return kCGErrorFailure; }
         result = darling_screen_capture_wait(_capture, 5000);
@@ -610,7 +612,7 @@ static IOSurfaceRef createSurface(size_t width, size_t height, uint32_t pixelFor
     }
 #else
     /* Without a capture backend no frame can ever be delivered. */
-    return kCGErrorFailure;
+    return kCGErrorCannotComplete;
 #endif
     [self markRunning];
     CFRetain(self);

@@ -7,13 +7,14 @@
 # stand-in for the ScreenCast portal that shares a red picture as the main monitor and a blue one as the other. KWin only
 # provides the monitors, nothing is captured from it.
 #
-#   run.py GUEST-BINARY [both|main|other|scaled|nopos|rate]...
+#   run.py GUEST-BINARY [both|main|other|scaled|nopos|refused|rate]...
 #
 # As a real portal, the stand-in shares one monitor only unless the program asks to let the user choose several; every case
 # fails when it does not ask. `both` (the default) shares both monitors. With `main` and `other` the user shares only that
 # one, and the other display must have no picture. With `scaled` both are shared, with two pixels for each point. With
-# `nopos` the user shares the main one and the portal tells no positions, so both displays have its picture. `rate` is for
-# ../cg-display-stream-frame-time.m: the main monitor sends 100 pictures, about 30 in a second, and then is still.
+# `nopos` the user shares the main one and the portal tells no positions, so both displays have its picture. With
+# `refused` the user says no. `rate` is for ../cg-display-stream-frame-time.m: the main monitor sends 100 pictures, about
+# 30 in a second, and then is still.
 #
 # Needs a Darling with ENABLE_PIPEWIRE_CAPTURE (DARLING names the launcher, default: darling), kwin_wayland,
 # kscreen-doctor, dbus-daemon, pipewire, wireplumber, python3-gi and a C compiler with the PipeWire headers.
@@ -71,7 +72,7 @@ def portal(streams):
                 found.append((int(node), properties))
             results["streams"] = GLib.Variant("a(ua{sv})", found)
         invocation.return_value(GLib.Variant("(o)", (request,)))
-        bus.emit_signal(sender, request, "org.freedesktop.portal.Request", "Response", GLib.Variant("(ua{sv})", (0, results)))
+        bus.emit_signal(sender, request, "org.freedesktop.portal.Request", "Response", GLib.Variant("(ua{sv})", (method == "Start" and not streams, results)))
 
     def acquired(bus, name):
         bus.register_object("/org/freedesktop/portal/desktop", Gio.DBusNodeInfo.new_for_xml(PORTAL).interfaces[0], call,
@@ -153,7 +154,7 @@ def run(case, program, source, work):
         if case == "nopos":
             colours = [MONITORS["main"][0]] * len(MONITORS)
         else:
-            colours = [MONITORS[name][0] if name in shared else "none" for name in MONITORS]
+            colours = [MONITORS[name][0] if name in shared else "refused" if case == "refused" else "none" for name in MONITORS]
         # The guest must find the media daemon of the test, not the one of the caller's session.
         caller = {key: value for key, value in os.environ.items() if key not in ("PIPEWIRE_REMOTE", "PIPEWIRE_RUNTIME_DIR")}
         passed = subprocess.run(["timeout", "-s", "KILL", "60", os.environ.get("DARLING", "darling"), "shell", "env"] + guest +
