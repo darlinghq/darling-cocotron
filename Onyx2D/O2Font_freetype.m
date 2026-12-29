@@ -2061,8 +2061,23 @@ static NSString *variationAxisName(FT_Face face, FT_UInt nameID) {
     NSArray *axes = [self copyVariationAxes];
     if (axes == nil)
         return nil;
+    NSMutableDictionary *settings = _variation != nil ? [_variation mutableCopy] : [[NSMutableDictionary alloc] init];
+    // The faces of the system font are the named instances of its file: the weight of an instance other than the
+    // default one is a setting of the font, as on macOS (the bold system font has a 'wght' of 700).
+    if (_systemFaceName != nil) {
+        NSNumber *weightTag = [NSNumber numberWithUnsignedInt: FT_MAKE_TAG('w', 'g', 'h', 't')];
+        NSUInteger index = [[axes valueForKey: @"tag"] indexOfObject: weightTag];
+        FT_Fixed coordinates[16];
+        if (index != NSNotFound && [settings objectForKey: weightTag] == nil && [axes count] <= 16) {
+            @synchronized(self) {
+                if (FT_Get_Var_Design_Coordinates(_face, (FT_UInt) [axes count], coordinates) == 0 &&
+                    coordinates[index] / 65536.0 != [[[axes objectAtIndex: index] objectForKey: @"default"] doubleValue])
+                    [settings setObject: [NSNumber numberWithDouble: coordinates[index] / 65536.0] forKey: weightTag];
+            }
+        }
+    }
     [axes release];
-    return _variation != nil ? [_variation copy] : [[NSDictionary alloc] init];
+    return settings;
 }
 
 - (O2Font_freetype *) copyWithVariation: (NSDictionary *) variation {
