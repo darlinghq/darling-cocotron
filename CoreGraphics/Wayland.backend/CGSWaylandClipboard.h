@@ -36,18 +36,21 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
     // The MIME types of every offer the device introduced, by wl_data_offer.
     NSMutableDictionary *_offers;
     NSMutableArray *_types;
-    NSDictionary *_sourceData;
+    NSDictionary *_sourceData, *_deferredTypes;
+    struct wl_proxy *_controlDevice, *_controlSelection;
+    NSMutableDictionary *_controlOffers;
     NSInteger _changeCount;
-    NSUInteger _selectionGeneration;
+    NSUInteger _selectionGeneration, _notifiedGeneration, _sourceGeneration;
     uint32_t _changeSerial; // Serial of the input that made the pending change; 0 if none.
     BOOL _owned, _needsPublish, _publishQueued, _publishing;
-#ifdef __BLOCKS__
-    void (^_hostChangeHandler)(void);
-#endif
+    id _hostChangeTarget;
+    SEL _hostChangeAction;
     id<CGSSelectionSource> _delegateSource;
 }
 
 - (id) initWithConnection: (CGSConnectionWayland *) connection manager: (struct wl_proxy *) manager seat: (struct wl_proxy *) seat;
+- (void) observeDataControl: (struct wl_proxy *) manager
+                 deviceInterface: (const struct wl_interface *) deviceInterface seat: (struct wl_proxy *) seat;
 // Destroys the compositor objects; the connection calls this before it goes away.
 - (void) invalidate;
 // An input event of the seat that entitles the process to set the selection happened (a key press, a button press):
