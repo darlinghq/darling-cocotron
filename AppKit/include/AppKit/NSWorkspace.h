@@ -21,7 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/Foundation.h>
 
-@class NSColor, NSImage, NSScreen, NSView, NSRunningApplication, NSWorkspaceOpenConfiguration, UTType;
+@class NSColor, NSImage, NSScreen, NSView, NSRunningApplication, NSWorkspaceOpenConfiguration, NSAppleEventDescriptor, UTType;
 
 NS_ASSUME_NONNULL_BEGIN
 

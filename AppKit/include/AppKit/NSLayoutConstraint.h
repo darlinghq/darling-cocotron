@@ -111,10 +111,10 @@ typedef NS_OPTIONS(NSUInteger, NSLayoutFormatOptions) {
     NS_EXTRA_IVARS_END(NSLayoutConstraint)
 }
 
-+ (instancetype) constraintWithItem: (id) view1
++ (nonnull instancetype) constraintWithItem: (nonnull id) view1
                           attribute: (NSLayoutAttribute) attr1
                           relatedBy: (NSLayoutRelation) relation
-                             toItem: (id) view2
+                             toItem: (nullable id) view2
                           attribute: (NSLayoutAttribute) attr2
                          multiplier: (CGFloat) multiplier
                            constant: (CGFloat) c;
