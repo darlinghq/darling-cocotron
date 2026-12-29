@@ -7,6 +7,8 @@
 #  2. the host copies text, then HTML, and a process without AppKit pastes it;
 #  3. a process without AppKit copies, an AppKit process pastes it (NSPasteboard);
 #  4. an AppKit process copies (NSPasteboard), a process without AppKit pastes it.
+# Further down: the legacy text flavor, a process without a window, and that one host copy changes the pasteboard once
+# however many processes watch the host's clipboard.
 # BACKEND=x11 (default; DISPLAY names the X server, xclip is the host client) or BACKEND=wayland (WAYLAND_DISPLAY,
 # XDG_RUNTIME_DIR name a headless sway, wl-copy and wl-paste are the host clients, wtype types a key into the
 # focused window so that the compositor gives the client the keyboard focus and an input serial).
@@ -110,5 +112,19 @@ if [ "$BACKEND" = x11 ] || { command -v wayland-info >/dev/null &&
 	host_set "host-background-$$"
 	wait $reader
 	check "a windowless process notices a later host copy" $?
+
+	# 7
+	for n in 1 2 3; do
+		$DARLING shell "${GENV[@]}" /usr/bin/env -u HOSTCLIP_WINDOW "$CGBIN" count 15 "host-once-$$" </dev/null >"$TMP/n$n" 2>&1 &
+		ready "$TMP/n$n" ready
+	done
+	sleep 1
+	host_set "host-once-$$"
+	sleep 18
+	[ "$(cat "$TMP"/n[123] | grep -c '^rose 1$')" = 3 ]
+	once=$?
+	[ $once = 0 ] || head "$TMP"/n[123]
+	(exit $once)
+	check "one host copy changes the pasteboard once with three watching processes" $?
 fi
 exit $status
