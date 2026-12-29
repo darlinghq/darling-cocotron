@@ -236,6 +236,9 @@ static void _installStandardAppleEventHandler(id application, SEL selector, AEEv
                                                         andEventID: eventID];
 }
 
+static CFRunLoopObserverRef launchRunObserver = NULL;
+static void watchRunBeforeLaunch(CFRunLoopObserverRef observer, CFRunLoopActivity activity, void *info);
+
 @implementation NSApplication
 
 NS_EXTRA_DEALLOC(NSApplication)
@@ -645,6 +648,9 @@ static void registerApplicationBundle(void) {
     _installStandardAppleEventHandler(self, @selector(_handleOpenApplicationEvent:withReplyEvent:), kCoreEventClass, kAEOpenApplication);
     _installStandardAppleEventHandler(self, @selector(_handleReopenApplicationEvent:withReplyEvent:), kCoreEventClass, kAEReopenApplication);
 
+    launchRunObserver = CFRunLoopObserverCreate(NULL, kCFRunLoopEntry | kCFRunLoopExit, true, 0, watchRunBeforeLaunch, NULL);
+    CFRunLoopAddObserver(CFRunLoopGetMain(), launchRunObserver, kCFRunLoopCommonModes);
+
     return NSApp;
 }
 
@@ -705,7 +711,8 @@ static BOOL untitledFilePending = NO;
 // the handlers below then, and nothing is opened for it. Not documented. Evidence: black-box observation on macOS
 // 26.7.3 (tier 2) with handlers for open-application, reopen, documents and a URL.
 // Test: tests/appkit-launch-own-event-handlers.m
-// While -finishLaunching waits, this pre-dispatch handler takes note of the event and passes it on.
+// Until launching has finished, this pre-dispatch handler takes note of the event and passes it on. It is
+// installed only while the main run loop runs and while -finishLaunching waits.
 static AEEventID dispatchedInitialEvent = 0;
 static AEEventHandlerUPP programPreDispatchHandler = NULL;
 
@@ -714,6 +721,11 @@ static OSErr noteInitialEvent(const AppleEvent *event, AppleEvent *reply, SRefCo
     AEEventID eventID = 0;
     DescType type;
     Size size;
+    static BOOL passingOn = NO;
+
+    // A handler that the program installed over this one and that calls the one it replaced comes back here.
+    if (passingOn)
+        return errAEEventNotHandled;
 
     AEGetAttributePtr(event, keyEventClassAttr, typeType, &type, &eventClass, sizeof(eventClass), &size);
     AEGetAttributePtr(event, keyEventIDAttr, typeType, &type, &eventID, sizeof(eventID), &size);
@@ -723,8 +735,48 @@ static OSErr noteInitialEvent(const AppleEvent *event, AppleEvent *reply, SRefCo
           (eventID == kAEOpenApplication || eventID == kAEReopenApplication ||
            eventID == kAEOpenDocuments || eventID == kAEPrintDocuments))))
         dispatchedInitialEvent = eventID;
-    return programPreDispatchHandler != NULL ? programPreDispatchHandler(event, reply, refcon)
-                                             : errAEEventNotHandled;
+    if (programPreDispatchHandler == NULL)
+        return errAEEventNotHandled;
+    passingOn = YES;
+    OSErr result = programPreDispatchHandler(event, reply, refcon);
+    passingOn = NO;
+    return result;
+}
+
+static void startNotingInitialEvent(void) {
+    AEEventHandlerUPP current = NULL;
+
+    AEGetSpecialHandler(keyPreDispatch, &current, false);
+    if (current != noteInitialEvent) {
+        programPreDispatchHandler = current;
+        AEInstallSpecialHandler(keyPreDispatch, noteInitialEvent, false);
+    }
+}
+
+// A handler that the program installed meanwhile stays.
+static void stopNotingInitialEvent(void) {
+    AEEventHandlerUPP current = NULL;
+
+    AEGetSpecialHandler(keyPreDispatch, &current, false);
+    if (current == noteInitialEvent) {
+        AERemoveSpecialHandler(keyPreDispatch, noteInitialEvent, false);
+        if (programPreDispatchHandler != NULL)
+            AEInstallSpecialHandler(keyPreDispatch, programPreDispatchHandler, false);
+    }
+}
+
+// A program may take the event it was launched with before -finishLaunching, in an event loop of its own and
+// with handlers of its own. The runs of the main run loop are therefore watched from the start, so that
+// -finishLaunching does not wait for an event that has been handled already.
+static void watchRunBeforeLaunch(CFRunLoopObserverRef observer, CFRunLoopActivity activity, void *info) {
+    static int depth = 0;
+
+    if (activity == kCFRunLoopEntry) {
+        depth++;
+        startNotingInitialEvent();
+    } else if (depth > 0 && --depth == 0) {
+        stopNotingInitialEvent();
+    }
 }
 
 // Documents and URLs that arrive during launch after the initial event; opened when launching is done.
@@ -1991,6 +2043,13 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
 
     NSAutoreleasePool *pool = [NSAutoreleasePool new];
 
+    if (launchRunObserver != NULL) {
+        CFRunLoopObserverInvalidate(launchRunObserver);
+        CFRelease(launchRunObserver);
+        launchRunObserver = NULL;
+        stopNotingInitialEvent();
+    }
+
     NS_DURING [[NSNotificationCenter defaultCenter]
             postNotificationName: NSApplicationWillFinishLaunchingNotification
                           object: self];
@@ -2032,20 +2091,12 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
             NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow: INITIAL_EVENT_TIMEOUT];
 
             waitingForInitialEvent = !(noServer != NULL && atoi(noServer) != 0);
-            AEGetSpecialHandler(keyPreDispatch, &programPreDispatchHandler, false);
-            AEInstallSpecialHandler(keyPreDispatch, noteInitialEvent, false);
+            startNotingInitialEvent();
             while (waitingForInitialEvent && !initialEventHandled && dispatchedInitialEvent == 0 &&
                    [deadline timeIntervalSinceNow] > 0)
                 CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, true);
             waitingForInitialEvent = NO;
-            // The program may have installed another one meanwhile, which stays
-            AEEventHandlerUPP current = NULL;
-            AEGetSpecialHandler(keyPreDispatch, &current, false);
-            if (current == noteInitialEvent) {
-                AERemoveSpecialHandler(keyPreDispatch, noteInitialEvent, false);
-                if (programPreDispatchHandler != NULL)
-                    AEInstallSpecialHandler(keyPreDispatch, programPreDispatchHandler, false);
-            }
+            stopNotingInitialEvent();
             if (!initialEventHandled && dispatchedInitialEvent != 0) {
                 initialEventHandled = YES;
                 [self _finishLaunchingIsDefault: dispatchedInitialEvent == kAEOpenApplication];
