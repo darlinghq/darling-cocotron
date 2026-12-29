@@ -220,6 +220,9 @@ typedef enum {
 - (BOOL) wantsLayerSurface;
 // The place of a window that is a layer surface of its own among the others: higher is further in front.
 - (NSInteger) layerRank;
+// The keyboard focus came to the window's surface or left it. Only layer surfaces need it: a toplevel is told by the
+// activated state of its configures.
+- (void) keyboardFocusOnSurface: (BOOL) focused;
 - (void) mapAgain;
 - (BOOL) isUnmapPending;
 - (void) pointerReleased;

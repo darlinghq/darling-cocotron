@@ -117,8 +117,12 @@ class Kwin(Desktop):
         sizes = [w[2:] for w in self.stack()]
         return one[1:] in sizes and (other[1:] not in sizes or sizes.index(one[1:]) > sizes.index(other[1:]))
 
+    def point(self, x, y):
+        self.send("abs %d %d" % (x - 1, y - 1), "rel 1 1")
+
     def click(self, x, y):
-        self.send("abs %d %d" % (x - 1, y - 1), "rel 1 1", "button 272 1", "button 272 0")
+        self.point(x, y)
+        self.send("button 272 1", "button 272 0")
 
     def drag(self, points):
         self.send("abs %d %d" % points[0], "button 272 1")
@@ -185,8 +189,12 @@ class Sway(Desktop):
         """The first of the two has to be inside the second."""
         return self.place(*one) is not None
 
+    def point(self, x, y):
+        self.send("move %d %d" % (x - 1, y - 1), "move %d %d" % (x, y))
+
     def click(self, x, y):
-        self.send("move %d %d" % (x - 1, y - 1), "move %d %d" % (x, y), "click")
+        self.point(x, y)
+        self.send("click")
 
     def drag(self, points):
         self.send("move %d %d" % points[0], "down")
