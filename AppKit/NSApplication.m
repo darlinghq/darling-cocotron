@@ -67,6 +67,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSAppleEventDescriptor.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
+
+// private CGL (OpenGL.framework)
+extern void _CGLBeginUnpacedFlushes(void);
+extern void _CGLEndUnpacedFlushes(void);
 #import <pthread.h>
 #include <notify.h>
 #include <LaunchServices/LaunchServices.h>
@@ -2895,12 +2899,25 @@ static BOOL responderChainContains(id start, id obj) {
 
 // The windows are updated between the two notifications; only the windows on screen are updated (and their
 // toolbars validated), as documented. Test: tests/appkit-toolbar-closed-window-validation.m
+// Posts an update notification with the thread marked for CGL, which then does not hold this thread back for a flush
+// made by an observer (see _CGLBeginUnpacedFlushes).
+- (void) _postUpdateNotification: (NSNotificationName) name {
+    _CGLBeginUnpacedFlushes();
+    NS_DURING
+    [[NSNotificationCenter defaultCenter] postNotificationName: name object: self];
+    NS_HANDLER
+    _CGLEndUnpacedFlushes();
+    [localException raise];
+    NS_ENDHANDLER
+    _CGLEndUnpacedFlushes();
+}
+
 - (void) updateWindows {
-    [[NSNotificationCenter defaultCenter] postNotificationName: NSApplicationWillUpdateNotification object: self];
+    [self _postUpdateNotification: NSApplicationWillUpdateNotification];
     for (NSWindow *window in [[_windows copy] autorelease])
         if ([window isVisible])
             [window update];
-    [[NSNotificationCenter defaultCenter] postNotificationName: NSApplicationDidUpdateNotification object: self];
+    [self _postUpdateNotification: NSApplicationDidUpdateNotification];
 }
 
 - (void) _updateWindowsIfNeededInMode: (NSRunLoopMode) mode {
