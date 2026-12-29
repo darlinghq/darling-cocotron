@@ -566,6 +566,7 @@ static const CGEventFlags kHotKeyModifierMask =
     [_keyboardDecoder release];
     [(CGSWaylandPointer *) _pointerDecoder stop];
     [_pointerDecoder release];
+    free(_pendingWarp);
     [(CGSWaylandTouch *) _touchDecoder stop];
     [_touchDecoder release];
     [(CGSWaylandForeignToplevels *) _foreignToplevels stop];
@@ -2076,18 +2077,27 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
 }
 
 - (CGError) warpPointerToPoint: (CGPoint) point {
-    if ([NSThread isMainThread])
+    if ([NSThread isMainThread]) {
+        [self carryOutPendingWarp];
         return [(CGSWaylandPointer *) _pointerDecoder warpToGlobalPoint: point];
-    // A warp of another thread is carried out by the main one; whether it could be is not reported back.
-    [self performSelectorOnMainThread: @selector(warpOnMainThread:)
-                           withObject: [NSValue valueWithBytes: &point objCType: @encode(CGPoint)]
-                        waitUntilDone: YES];
+    }
+    // The main thread carries out a warp of another one. It may be waiting for that one, so it is not waited for:
+    // success says that the warp was taken, not that the pointer could be moved. Of several, the last one counts.
+    CGPoint *target = malloc(sizeof(*target));
+    *target = point;
+    free(__atomic_exchange_n(&_pendingWarp, target, __ATOMIC_ACQ_REL));
+    [self performSelectorOnMainThread: @selector(carryOutPendingWarp) withObject: nil waitUntilDone: NO];
     return kCGErrorSuccess;
 }
 
-- (void) warpOnMainThread: (NSValue *) value {
-    CGPoint point;
-    [value getValue: &point];
+- (void) carryOutPendingWarp {
+    if (__atomic_load_n(&_pendingWarp, __ATOMIC_RELAXED) == NULL)
+        return;
+    CGPoint *target = __atomic_exchange_n(&_pendingWarp, NULL, __ATOMIC_ACQ_REL);
+    if (target == NULL)
+        return;
+    CGPoint point = *target;
+    free(target);
     [(CGSWaylandPointer *) _pointerDecoder warpToGlobalPoint: point];
 }
 
@@ -2358,6 +2368,9 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
 }
 
 - (CGPoint) mouseLocation {
+    // The main thread sees where a warp of another thread took the pointer, also if it has not turned its run loop since.
+    if ([NSThread isMainThread])
+        [self carryOutPendingWarp];
     [self refreshHardwareState];
     // Wayland reports the pointer only through wl_pointer events over a client's
     // own surfaces: where it was last over one is all there is to report (its
