@@ -198,6 +198,11 @@ static NSAttributedString *endedAtLine(NSAttributedString *text, NSRange line, C
 
 // Bounds of the ink of a single line, with the baseline at y == 0, y up.
 static NSRect inkBounds(NSAttributedString *text) {
+    // the glyphs of the text system, which draws this string: one per character
+    NSMutableAttributedString *plain = [[text mutableCopy] autorelease];
+    [plain addAttribute: @"KTDefaultFeaturesDisabled" value: [NSNumber numberWithBool: YES]
+                  range: NSMakeRange(0, [plain length])];
+    text = plain;
     CTLineRef line = CTLineCreateWithAttributedString((CFAttributedStringRef) text);
     NSRect bounds = NSZeroRect;
     BOOL any = NO;

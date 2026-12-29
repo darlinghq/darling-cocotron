@@ -58,6 +58,14 @@ extern const CFStringRef KTRunStatusKey;
 // The pair kerning adjustment in points between two glyphs of a font, to be added to the advance of the first.
 CGFloat KTFontGetPairKerning(CTFontRef font, CGGlyph first, CGGlyph second);
 
+// Where a font object keeps what the shaper found out about it (one pointer, NULL at first).
+__attribute__((visibility("hidden")))
+const void **KTFontShapingSlot(CTFontRef font);
+
+// Where a font object keeps its shaping font (NULL at first; see KTShapingReleaseFont).
+__attribute__((visibility("hidden")))
+void **KTFontShaperSlot(CTFontRef font);
+
 // The glyphs of a composed character sequence (a flag, a keycap, joined emoji) in a font with colour bitmaps: one when
 // the font has a picture for the whole sequence. There must be room for count glyphs. Returns how many there are, 0 for
 // a font without colour bitmaps.

@@ -823,6 +823,25 @@ static bool appendShapedRuns(CFMutableArrayRef runs, CFAttributedStringRef copy,
     return true;
 }
 
+// An attribute of Darling's own frameworks: lay the text out one glyph per character, as QuickDraw text and AppKit's
+// text system are (NSStringDrawing measures ink with CoreText and draws with that system).
+#define KT_NO_DEFAULT_FEATURES CFSTR("KTDefaultFeaturesDisabled")
+
+// Appends a range whose characters the font all has, one glyph each in `glyphs`: shaped when the features that are on
+// by default (ligatures, contextual alternates, kerning of the layout tables) or a ligature attribute of 2 could change it.
+static bool appendFontRun(CFMutableArrayRef runs, CFAttributedStringRef copy, CFDictionaryRef attributes,
+                          CTFontRef font, CFRange range, const UniChar *characters, const CGGlyph *glyphs,
+                          bool rightToLeft, CGFloat *linePosition, CGFloat *ascent, CGFloat *descent, CGFloat *leading)
+{
+    if (!rightToLeft && !CFDictionaryContainsKey(attributes, KT_NO_DEFAULT_FEATURES) &&
+        (KTCoreTextDictionaryGetFloat(attributes, kCTLigatureAttributeName) >= 2 ||
+                         KTShapingDefaultsApply(font, glyphs, range.length)))
+        return appendShapedRuns(runs, copy, attributes, font, range, characters, false, linePosition, ascent, descent,
+                                leading);
+    return appendRun(runs, createRunWithGlyphs(copy, attributes, font, range, characters, glyphs, linePosition),
+                     ascent, descent, leading);
+}
+
 static bool appendLogicalRuns(CFMutableArrayRef runs, CFAttributedStringRef copy, CFIndex cursor, CFIndex length,
                               bool rightToLeft, CGFloat *linePosition, CGFloat *ascent, CGFloat *descent,
                               CGFloat *leading)
@@ -910,12 +929,10 @@ static bool appendLogicalRuns(CFMutableArrayRef runs, CFAttributedStringRef copy
                 unsigned char flag = position < rangeEnd ? clusterFlags[position - range.location] : kRunFlagNone;
                 if (position == rangeEnd || flag != kRunFlagNone) {
                     if (position > spanStart &&
-                        !appendRun(runs, createRunWithGlyphs(copy, attributes, font,
-                                                             CFRangeMake(spanStart, position - spanStart),
-                                                             characters + (spanStart - range.location),
-                                                             glyphs + (spanStart - range.location),
-                                                             linePosition),
-                                   ascent, descent, leading)) {
+                        !appendFontRun(runs, copy, attributes, font, CFRangeMake(spanStart, position - spanStart),
+                                       characters + (spanStart - range.location),
+                                       glyphs + (spanStart - range.location), rightToLeft, linePosition, ascent,
+                                       descent, leading)) {
                         ok = false;
                         break;
                     }
@@ -950,9 +967,8 @@ static bool appendLogicalRuns(CFMutableArrayRef runs, CFAttributedStringRef copy
             if (clusterFlags != stackFlags)
                 free(clusterFlags);
         } else {
-            ok = appendRun(runs, createRunWithGlyphs(copy, attributes, font, range,
-                                                     characters, glyphs, linePosition),
-                           ascent, descent, leading);
+            ok = appendFontRun(runs, copy, attributes, font, range, characters, glyphs, rightToLeft, linePosition,
+                               ascent, descent, leading);
         }
         free(heapChars);
         free(heapGlyphs);
@@ -1896,10 +1912,29 @@ static CFIndex orderedStringIndex(CTLineRef line, CGFloat x)
         for (CFIndex i = 0; i < CTRunGetGlyphCount(run); ++i) {
             if (advances[i].width == 0 || x >= positions[i].x + advances[i].width)
                 continue;
-            if ((x < positions[i].x + advances[i].width / 2) != rightToLeft)
-                return indices[i];
-            CFRange character = CFStringGetRangeOfComposedCharactersAtIndex(string, indices[i]);
-            return character.location + character.length;
+            // Where one glyph stands for several characters (a ligature), each has its share of it, as for carets.
+            CFRange covered = CTRunGetStringRange(run);
+            CFIndex next = covered.location + covered.length;
+            for (CFIndex j = 0; j < CTRunGetGlyphCount(run); ++j)
+                if (advances[j].width != 0 && indices[j] > indices[i] && indices[j] < next)
+                    next = indices[j];
+            CFIndex character = indices[i];
+            CGFloat left = positions[i].x, share = advances[i].width;
+            CFIndex parts = composedCount(string, indices[i], next);
+            if (parts > 1) {
+                share /= parts;
+                CFIndex part = (CFIndex) ((x - left) / share);
+                part = MAX(0, MIN(part, parts - 1));
+                left += part * share;
+                for (CFIndex skip = rightToLeft ? parts - 1 - part : part; skip > 0; --skip) {
+                    CFRange composed = caretRange(string, character);
+                    character = composed.location + composed.length;
+                }
+            }
+            if ((x < left + share / 2) != rightToLeft)
+                return character;
+            CFRange composed = CFStringGetRangeOfComposedCharactersAtIndex(string, character);
+            return composed.location + composed.length;
         }
     }
     return lineBaseLevel(line) == 1 ? range.location : range.location + range.length;
