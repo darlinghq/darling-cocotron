@@ -142,6 +142,9 @@ extern CGError _CGSWindowSetStyle(CGSConnectionID cid, CGSWindowID wid, uint32_t
 // Names the window that owns the window (0 for none; see -[CGSWindow setOwnerWindow:]). Takes effect when the window is next
 // ordered in, or at once for a window that is shown and can be attached to the new owner.
 extern CGError _CGSWindowSetOwner(CGSConnectionID cid, CGSWindowID wid, CGSWindowID owner);
+// Asks the window system to move the window with the pointer button that is down (the drag of a title bar the window draws
+// itself). Fails where the window system has no such move.
+extern CGError _CGSWindowBeginMove(CGSConnectionID cid, CGSWindowID wid);
 // Whether the window would be attached to the other one if that one were shown and owned it (see -[CGSWindow canAttachToOwnerWindow:])
 extern bool _CGSWindowCanAttach(CGSConnectionID cid, CGSWindowID wid, CGSWindowID owner);
 
