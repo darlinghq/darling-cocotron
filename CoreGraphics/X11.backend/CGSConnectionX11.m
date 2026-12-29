@@ -2744,6 +2744,7 @@ static NSDictionary* modeInfoToDictionary(const XRRModeInfo* mi, int depth, CGFl
 		cgScreen.displayID = X11MonitorDisplayID(i);
 		cgScreen.bounds = CGRectMake((monitors[i].x - monitors[primary].x) / scale,
 			(monitors[i].y - monitors[primary].y) / scale, monitors[i].width / scale, monitors[i].height / scale);
+		cgScreen.desktopOrigin = CGPointMake(monitors[i].x / scale, monitors[i].y / scale);
 		cgScreen.backingScale = scale;
 		cgScreen.nativeFrame = CGRectMake(monitors[i].x, monitors[i].y, monitors[i].width, monitors[i].height);
 		cgScreen.hasNativeFrame = YES;
