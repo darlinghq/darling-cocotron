@@ -37,6 +37,7 @@ set(CoreText_sources
 	CTRunDelegate.c
 	CTTypesetter.m
 	KTShaper.m
+	KTFontFeatures.m
 	KTFont.m
 	KTFont_FT.m
 	constants.c
