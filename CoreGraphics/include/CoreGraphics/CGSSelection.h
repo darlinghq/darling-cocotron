@@ -39,12 +39,15 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 // window system's own names (X11 targets, MIME types) are mapped to them and back.
 
 @protocol CGSSelectionSource <NSObject>
-// The data of a type of the selection this process owns, nil when it has none (the requesting client is then
-// refused). Called on the main thread, while an event of the window system is being handled (X11), or once the
-// selection is published (Wayland: for every type, at that time).
+// The data of a type of the selection this process owns, nil when it has none.
 - (NSData *) selectionDataForType: (NSString *) type;
-// Another client took the selection over from this process (the types declared are no longer offered).
+// Another client took the selection over from this process.
 - (void) selectionLost;
+
+@optional
+// Wayland normally snapshots the source at publication. A derived type can wait
+// until the compositor asks for it, like an X11 selection target.
+- (BOOL) selectionTypeIsDeferred: (NSString *) type;
 @end
 
 @protocol CGSSelectionEndpoint <NSObject>
@@ -72,12 +75,8 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 // system's events while it waits.
 - (NSData *) remoteDataForType: (NSString *) type;
 
-// Called on the main thread when another client has become the owner of the selection (while this process was
-// not its owner): what the process knew of the selection is out of date. X11 sends no event for that, so the
-// owner is polled.
-#ifdef __BLOCKS__
-- (void) setHostChangeHandler: (void (^)(void)) handler;
-#endif
+// Calls the target without arguments on the main thread when the external selection changes.
+- (void) setHostChangeTarget: (id) target action: (SEL) action;
 
 @optional
 // X11: the helper window that owns the selection and answers its requests, and the selection's atom. A drag

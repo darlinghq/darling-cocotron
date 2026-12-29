@@ -41,6 +41,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #include <strings.h>
 #include <unicode/uchar.h>
 #import "KTFontDescriptor.h"
+#import "KTFontFeatures.h"
 
 // CTFontRef and NSFont are toll-free bridged. AppKit's NSFont wraps a
 // KTFont, so an NSFont passed to these functions is unwrapped first.
@@ -76,6 +77,31 @@ static CTFontRef fontWithVertical(CTFontRef font, BOOL vertical) {
         objc_setAssociatedObject(ktFont(font), &fontVerticalKey, (id) kCFBooleanTrue,
                                  OBJC_ASSOCIATION_RETAIN);
     return font;
+}
+
+// The feature settings a font has, kept with the font object; see KTFontMergedFeatureSettings().
+static char fontFeatureSettingsKey;
+
+static NSArray *fontFeatureSettings(CTFontRef font) {
+    return objc_getAssociatedObject(ktFont(font), &fontFeatureSettingsKey);
+}
+
+// Applies settings on top of those of a font that is owned by the caller and not yet used.
+static CTFontRef fontWithFeatureSettings(CTFontRef font, NSArray *requested) {
+    if (font == NULL || requested == nil)
+        return font;
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSArray *settings = KTFontMergedFeatureSettings(font, fontFeatureSettings(font), requested);
+    objc_setAssociatedObject(ktFont(font), &fontFeatureSettingsKey, settings, OBJC_ASSOCIATION_COPY);
+    [pool drain];
+    return font;
+}
+
+static NSArray *featureSettingsOfAttributes(CTFontDescriptorRef attributes) {
+    if (attributes == NULL)
+        return nil;
+    return [(id) CTFontDescriptorCopyAttribute(attributes, kCTFontFeatureSettingsAttribute)
+            autorelease];
 }
 
 static id cascadeOfAttributes(CTFontDescriptorRef attributes) {
@@ -144,6 +170,7 @@ static CTFontRef fontWithVariationOfAttributes(CTFontRef font, CTFontDescriptorR
     if (result == NULL)
         return font;
     fontWithCascade(result, fontCascade(font));
+    fontWithFeatureSettings(result, fontFeatureSettings(font));
     CGAffineTransform matrix = fontMatrix(font);
     fontWithMatrix(result, &matrix);
     fontWithVertical(result, objc_getAssociatedObject(ktFont(font), &fontVerticalKey) != nil);
@@ -784,8 +811,8 @@ static CTFontRef fontOfNamelessDescriptor(CTFontDescriptorRef descriptor, CGFloa
     return result;
 }
 
-CTFontRef CTFontCreateWithFontDescriptor(CTFontDescriptorRef descriptor, CGFloat size,
-                                         const CGAffineTransform *matrix)
+static CTFontRef createWithDescriptor(CTFontDescriptorRef descriptor, CGFloat size,
+                                      const CGAffineTransform *matrix)
 {
     if (descriptor == NULL)
         return NULL;
@@ -865,6 +892,13 @@ CTFontRef CTFontCreateWithFontDescriptor(CTFontDescriptorRef descriptor, CGFloat
     return fontWithCascade(result, cascadeOfAttributes(descriptor));
 }
 
+CTFontRef CTFontCreateWithFontDescriptor(CTFontDescriptorRef descriptor, CGFloat size,
+                                         const CGAffineTransform *matrix)
+{
+    CTFontRef result = createWithDescriptor(descriptor, size, matrix);
+    return fontWithFeatureSettings(result, featureSettingsOfAttributes(descriptor));
+}
+
 CTFontRef CTFontCreateWithFontDescriptorAndOptions(CTFontDescriptorRef descriptor, CGFloat size,
                                                    const CGAffineTransform *matrix,
                                                    CTFontOptions options)
@@ -907,6 +941,8 @@ static CTFontRef copyWithAttributes(CTFontRef font, CGFloat size, const CGAffine
             CFRelease(name);
             if (result != NULL) {
                 result = fontWithVariationOfAttributes(result, attributes);
+                fontWithFeatureSettings(result, fontFeatureSettings(font));
+                fontWithFeatureSettings(result, featureSettingsOfAttributes(attributes));
                 return fontWithCascade(result, cascade);
             }
         }
@@ -917,6 +953,8 @@ static CTFontRef copyWithAttributes(CTFontRef font, CGFloat size, const CGAffine
     CGFontRelease(graphicsFont);
     result = fontWithVariationOfAttributes(result, attributes);
     result = fontWithUIFontTypeOfFont(result, font);
+    fontWithFeatureSettings(result, fontFeatureSettings(font));
+    fontWithFeatureSettings(result, featureSettingsOfAttributes(attributes));
     return fontWithCascade(result, cascade);
 }
 
@@ -1032,6 +1070,7 @@ static CTFontRef copyFontInFamily(CTFontRef font, CGFloat size, const CGAffineTr
     CFRelease(faces);
     if (originalName != NULL)
         CFRelease(originalName);
+    fontWithFeatureSettings(best, fontFeatureSettings(font));
     return fontWithCascade(best, fontCascade(font));
 }
 
@@ -1386,6 +1425,9 @@ CTFontDescriptorRef CTFontCopyFontDescriptor(CTFontRef font)
     NSArray *cascade = fontCascade(font);
     if (cascade != nil)
         [attributes setObject: cascade forKey: (NSString *) kCTFontCascadeListAttribute];
+    NSArray *featureSettings = fontFeatureSettings(font);
+    if (featureSettings != nil)
+        [attributes setObject: featureSettings forKey: (NSString *) kCTFontFeatureSettingsAttribute];
     if (objc_getAssociatedObject(object, &systemUIFontKey) != nil)
         [attributes setObject: (id) kCFBooleanTrue forKey: (NSString *) KTFontSystemUIAttribute];
     id uiFontType = objc_getAssociatedObject(object, &uiFontTypeKey);
@@ -2198,24 +2240,25 @@ CFDictionaryRef CTFontCopyVariation(CTFontRef font)
     return (CFDictionaryRef) settings;
 }
 
-CFArrayRef CTFontCopyFeatures(CTFontRef font)
-{
-    printf("STUB %s\n", __PRETTY_FUNCTION__);
-    return nil;
-}
-
 // The documented result is the non-default feature settings applied to the font, or NULL when the default
-// settings apply. No font made here has settings applied: creating one from a descriptor does not read the
-// descriptor's feature-settings attribute, so the default settings always apply.
+// settings apply.
 CFArrayRef CTFontCopyFeatureSettings(CTFontRef font)
 {
-    return NULL;
+    if (ktFont(font) == nil)
+        return NULL;
+    return (CFArrayRef) [fontFeatureSettings(font) retain];
 }
 
-// GUESS: private SPI, signature unverified (the arguments are ignored). false is the safe answer: this font has no
-// such feature setting.
+// GUESS: private SPI, signature unverified. Answers from the font's feature settings.
 CORETEXT_EXPORT bool CTFontHasFeatureSettingWithTypeAndSelector(CTFontRef font, int type, int selector)
 {
+    if (ktFont(font) == nil)
+        return false;
+    for (NSDictionary *setting in fontFeatureSettings(font))
+        if ([setting objectForKey: (NSString *) kCTFontFeatureTypeIdentifierKey] != nil &&
+            [[setting objectForKey: (NSString *) kCTFontFeatureTypeIdentifierKey] intValue] == type &&
+            [[setting objectForKey: (NSString *) kCTFontFeatureSelectorIdentifierKey] intValue] == selector)
+            return true;
     return false;
 }
 
@@ -2630,17 +2673,7 @@ CFBitVectorRef CTFontCopyGlyphCoverageForFeature(CTFontRef font, CFDictionaryRef
 {
     if (ktFont(font) == nil || feature == NULL)
         return NULL;
-    // Darling's layout applies no feature that is asked for by name (GSUB, morx), so a
-    // feature changes no glyph: the coverage is empty. It is a bit vector
-    // over all glyphs of the font, as callers read it without a NULL check.
-    CFIndex count = CTFontGetGlyphCount(font);
-    CFMutableBitVectorRef coverage = CFBitVectorCreateMutable(kCFAllocatorDefault, count);
-    if (coverage == NULL)
-        return NULL;
-    CFBitVectorSetCount(coverage, count);
-    CFBitVectorRef result = CFBitVectorCreateCopy(kCFAllocatorDefault, coverage);
-    CFRelease(coverage);
-    return result;
+    return KTFontCopyFeatureCoverage(font, feature);
 }
 
 CGFloat CTFontGetSbixImageSizeForGlyphAndContentsScale(CTFontRef font, const CGGlyph glyph,

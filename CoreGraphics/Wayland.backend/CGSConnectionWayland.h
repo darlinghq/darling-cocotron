@@ -87,6 +87,8 @@ typedef enum {
     CGSWaylandObjectDataDevice,
     CGSWaylandObjectDataOffer,
     CGSWaylandObjectDataSource,
+    CGSWaylandObjectControlDevice,
+    CGSWaylandObjectControlOffer,
     CGSWaylandObjectCursorScale,
     CGSWaylandObjectDecoration,
     CGSWaylandObjectTextInput,
@@ -97,6 +99,7 @@ typedef enum {
     CGSWaylandObjectFractionalScale, // the fractional-scale object of a UI layer window's surface
     CGSWaylandObjectFrameCallback,   // the frame callback of a UI layer window's presented frame
     CGSWaylandObjectPresentBuffer,   // one of the two buffers a UI layer window presents with
+    CGSWaylandObjectLayerPlaceSync,  // the sync after a commit that placed a kCGSToplevelKindPlaced window
     CGSWaylandObjectFreeArea,        // the layer surfaces and the pop-ups of a CGSWaylandFreeArea
 } CGSWaylandObjectKind;
 
@@ -117,6 +120,7 @@ typedef enum {
     // (a position for a toplevel), xdg-decoration (the frame is the compositor's).
     struct wl_proxy *_layerShell, *_plasmaShell, *_decorationManager;
     uint32_t _plasmaShellVersion;
+    unsigned _placedLayerCount; // the kCGSToplevelKindPlaced windows that are layer surfaces now
     // The window attached to its owner whose title bar the pointer holds (not retained), nil for none.
     CGSWindowWayland *_subsurfaceDragWindow;
     // KDE's appmenu protocol, when the compositor has it: a window tells where its application menu is (see
@@ -180,7 +184,7 @@ typedef enum {
     uint32_t _pointerConstraintsName, _relativePointerManagerName;
     // The clipboard (CGSWaylandClipboard), made from the data device manager and the seat; nil when the compositor
     // has no data device manager.
-    struct wl_proxy *_dataDeviceManager;
+    struct wl_proxy *_dataDeviceManager, *_extDataControlManager, *_wlrDataControlManager;
     id _clipboard;
     // The drag and drop of the data device (CGSWaylandDrag), made with the clipboard, whose device it shares.
     id _drag;
@@ -300,8 +304,8 @@ typedef enum {
 // The point of one of this connection's windows' surfaces at a global location (the inverse of
 // -globalLocation:ofSurface:point:); NO when the surface is not one of its windows.
 - (BOOL) surfacePoint: (CGPoint *) point forGlobalLocation: (CGPoint) location ofSurface: (struct wl_proxy *) surface;
-// The pointer came into the surface.
-- (void) pointerEnteredSurface: (struct wl_proxy *) surface;
+// The pointer came into the surface, or a button was pressed in it.
+- (void) pointerEnteredSurface: (struct wl_proxy *) surface pressed: (BOOL) pressed;
 // Posts what the pointer decoder holds back until the compositor ends it (a scroll frame).
 - (void) flushPendingPointerEvents;
 // Posts the modifier key change the keyboard decoder holds back until the compositor confirms it.

@@ -30,9 +30,15 @@
 #include <indium-kit/layer.hpp>
 #include "CAMetalZeroCopy.h"
 
+#import <objc/runtime.h>
+
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <mutex>
+#include <utility>
+
+#include "CAMetalPresentationScheduler.h"
 
 @class CAMetalLayerInternal;
 
@@ -126,56 +132,70 @@ public:
 // or straight to a window through a swapchain (CAMetalSwapchainDrawable).
 class CAMetalDrawableBase: public Indium::Drawable, public std::enable_shared_from_this<CAMetalDrawableBase> {
 public:
-	virtual ~CAMetalDrawableBase() {};
 
 	virtual std::shared_ptr<Indium::Texture> indiumTexture() = 0;
 	virtual NSUInteger drawableID() const = 0;
 	virtual CFTimeInterval presentedTime() const = 0;
+	virtual void presentNow() = 0;
+	virtual void drop() = 0;
 
-	// Called once, when present() is, before anything is presented.
-	virtual void setWantsToPresentCallback(std::function<void()> wantsToPresentCallback) = 0;
-	// Called once, after the drawable was shown or dropped.
-	virtual void setDidPresentCallback(std::function<void()> didPresentCallback) = 0;
+	explicit CAMetalDrawableBase(CAMetalLayerInternal* layer, uint64_t epoch);
+	virtual ~CAMetalDrawableBase();
+	void present() override;
+	uint64_t requestPresentation(CAMetalPresentationScheduler::Timing timing, CFTimeInterval value, bool ready);
+	CAMetalLayerInternal* presentationLayer() { return objc_loadWeak(&_layer); }
+	uint64_t presentationEpoch() const { return _presentationEpoch; }
+	uint64_t presentationToken() const { return _presentationToken; }
+	void setPresentationToken(uint64_t token) { _presentationToken = token; }
+
+	void setWantsToPresentCallback(std::function<void()> callback) { _wantsToPresentCallback = std::move(callback); }
+	void setDidPresentCallback(std::function<void()> callback) { _didPresentCallback = std::move(callback); }
 
 	// Marks the drawable as unused again (this has nothing to do with memory management).
 	virtual void release() = 0;
 	virtual void reset() = 0;
+
+protected:
+	void resetPresentationRequest();
+	bool finishPresentation(CFTimeInterval time);
+	void runDidPresentCallback();
+	CAMetalLayerInternal* _layer = nil;
+
+private:
+	const uint64_t _presentationEpoch;
+	std::atomic<uint64_t> _presentationToken { 0 };
+	std::atomic<bool> _presentationRequested { false };
+	std::atomic<bool> _presentationFinished { false };
+	std::function<void()> _wantsToPresentCallback;
+	std::function<void()> _didPresentCallback;
 };
 
 class CAMetalDrawableActual: public CAMetalDrawableBase {
 private:
 	std::shared_ptr<CAMetalDrawableTexture> _texture = nullptr;
-	CAMetalLayerInternal* _layer = nil;
 	std::shared_ptr<Indium::BinarySemaphore> _semaphore = nullptr;
 	GLuint _glSemaphore = 0;
-	std::function<void()> _wantsToPresentCallback = nullptr;
-	std::function<void()> _didPresentCallback = nullptr;
 	NSUInteger _drawableID = NSUIntegerMax;
 	CFTimeInterval _presentedTime = 0;
-	bool _queued = false;
-	bool _keepsSlot = false;
+	std::atomic<bool> _keepsSlot { false };
 	CGLContextObj _glContext = nullptr;
 	bool _glImportsSemaphores = false;
 
 	bool waitForRenderingOnCPU();
 	void synchronizeDMABuf();
-	void runDidPresentCallback();
 
 public:
 	CAMetalDrawableActual(CAMetalLayerInternal* layer, CGSize size, NSUInteger drawableID, Indium::PixelFormat pixelFormat, bool linearLight, std::shared_ptr<Indium::Device> device, CGLContextObj _glContext, bool glImportsSemaphores);
 	virtual ~CAMetalDrawableActual();
 
-	virtual void present() override;
+	virtual void presentNow() override;
+	virtual void drop() override;
 
 	std::shared_ptr<CAMetalDrawableTexture> texture();
 	virtual std::shared_ptr<Indium::Texture> indiumTexture() override;
 	virtual NSUInteger drawableID() const override;
 	virtual CFTimeInterval presentedTime() const override;
 
-	virtual void setWantsToPresentCallback(std::function<void()> wantsToPresentCallback) override;
-	virtual void setDidPresentCallback(std::function<void()> didPresentCallback) override;
-
-	void disown();
 
 	void synchronizeRender();
 	// After the compositor's GL commands that read the drawable were issued (see the definition).
@@ -196,26 +216,21 @@ public:
 class CAMetalSwapchainDrawable: public CAMetalDrawableBase {
 private:
 	std::shared_ptr<IndiumKit::Drawable> _drawable;
-	CAMetalLayerInternal* _layer = nil;
 	NSUInteger _drawableID;
 	std::atomic<CFTimeInterval> _presentedTime { 0 };
-	std::function<void()> _wantsToPresentCallback = nullptr;
-	std::function<void()> _didPresentCallback = nullptr;
-	std::atomic<bool> _presentRequested { false };
 	std::atomic<bool> _released { false };
 
 public:
-	CAMetalSwapchainDrawable(CAMetalLayerInternal* layer, std::shared_ptr<IndiumKit::Drawable> drawable, NSUInteger drawableID);
+	CAMetalSwapchainDrawable(CAMetalLayerInternal* layer, uint64_t epoch, std::shared_ptr<IndiumKit::Drawable> drawable, NSUInteger drawableID);
 	virtual ~CAMetalSwapchainDrawable();
 
-	virtual void present() override;
+	virtual void presentNow() override;
+	virtual void drop() override;
 
 	virtual std::shared_ptr<Indium::Texture> indiumTexture() override;
 	virtual NSUInteger drawableID() const override;
 	virtual CFTimeInterval presentedTime() const override;
 
-	virtual void setWantsToPresentCallback(std::function<void()> wantsToPresentCallback) override;
-	virtual void setDidPresentCallback(std::function<void()> didPresentCallback) override;
 
 	virtual void release() override;
 	virtual void reset() override;
@@ -228,6 +243,7 @@ public:
 {
 	NSUInteger _drawableID;
 	CFTimeInterval _presentedTime;
+	BOOL _presentationFinished;
 	std::shared_ptr<CAMetalDrawableBase> _drawable;
 	MTLTextureInternal* _texture;
 	CAMetalLayer* _layer;

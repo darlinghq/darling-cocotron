@@ -21,9 +21,6 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 #import <Foundation/Foundation.h>
 #import "CGSConnectionX11.h"
 #import <X11/Xatom.h>
-#ifdef __BLOCKS__
-#import <dispatch/dispatch.h>
-#endif
 #include <poll.h>
 #include <pthread.h>
 
@@ -81,6 +78,7 @@ static size_t MaximumPropertyBytes(Display *display) {
 - (void) selectionRequest: (XSelectionRequestEvent *) event;
 - (void) selectionNotify: (XSelectionEvent *) event;
 - (void) selectionClear: (XSelectionClearEvent *) event;
+- (void) pollHostOwner;
 - (void) propertyNotify: (XPropertyEvent *) event;
 - (Window) windowHandleValue;
 - (BOOL) servesTransferTo: (Window) requestor;
@@ -216,6 +214,9 @@ BOOL CGSX11SelectionHandleEvent(XEvent *event) {
     XFlush(_display);
 
     _owned = YES;
+    _watchedOwner = None;
+    _watchedTime = CurrentTime;
+    _timestampRequested = 0;
     if (_localTypes == nil)
         _localTypes = [NSMutableArray new];
     [self discardRemoteTypes];
@@ -256,13 +257,10 @@ BOOL CGSX11SelectionHandleEvent(XEvent *event) {
     // clipboard managers are notified before _window becomes invalid.
     [self giveUpSelectionOwner];
 
-#ifdef __BLOCKS__
-    if (_hostWatcher != nil) {
-        dispatch_source_cancel(_hostWatcher);
-        dispatch_release(_hostWatcher);
+    if (_hostWatcher != NULL) {
+        CFRunLoopTimerInvalidate(_hostWatcher);
+        CFRelease(_hostWatcher);
     }
-    [_hostChangeHandler release];
-#endif
 
     unregisterSelection(_window);
     XDestroyWindow(_display, _window);
@@ -625,6 +623,26 @@ BOOL CGSX11SelectionHandleEvent(XEvent *event) {
 }
 
 - (void) selectionNotify: (XSelectionEvent *) event {
+    if (_hostWatcher != NULL && event->selection == _selectionName && event->target == _timestampTarget) {
+        _timestampRequested = 0;
+        if (event->property == _timestampProperty) {
+            Atom type;
+            int format;
+            unsigned long count, remaining;
+            unsigned char *value = NULL;
+            if (XGetWindowProperty(_display, _window, _timestampProperty, 0, 1, True, XA_INTEGER,
+                                   &type, &format, &count, &remaining, &value) == Success &&
+                type == XA_INTEGER && format == 32 && count == 1 && remaining == 0) {
+                Time timestamp = *(unsigned long *) value;
+                if (timestamp != CurrentTime && _watchedTime != CurrentTime && timestamp != _watchedTime)
+                    _hostOwnerChanged = YES;
+                _watchedTime = timestamp;
+            }
+            if (value != NULL)
+                XFree(value);
+        }
+        return;
+    }
     // The reply to a request we are waiting for is the only one that says so.
     if (event->selection != _selectionName || event->target != _awaitingTarget)
         return;
@@ -832,40 +850,53 @@ BOOL CGSX11SelectionHandleEvent(XEvent *event) {
 
 #pragma mark Another client taking the selection
 
-// The ppc slice has no host clipboard bridge (CGSSelection.m), the only user of this
-#ifdef __BLOCKS__
-- (void) setHostChangeHandler: (void (^)(void)) handler {
-    [_hostChangeHandler release];
-    _hostChangeHandler = [handler copy];
-    if (_hostWatcher != nil || handler == nil)
-        return;
-
-    _hostWatcher = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
-    dispatch_source_set_timer(_hostWatcher, dispatch_time(DISPATCH_TIME_NOW, 0), 200 * NSEC_PER_MSEC,
-                              50 * NSEC_PER_MSEC);
-    dispatch_source_set_event_handler(_hostWatcher, ^{
-      [self pollHostOwner];
-    });
-    dispatch_resume(_hostWatcher);
+static void pollHostOwner(CFRunLoopTimerRef timer, void *info) {
+    (void) timer;
+    NSAutoreleasePool *pool = [NSAutoreleasePool new];
+    [(CGSX11Selection *) info pollHostOwner];
+    [pool drain];
 }
 
-// Another client having taken the selection is noticed by its owner changing. The owner is not looked at
-// while this endpoint believes it owns the selection: the X server's SelectionClear tells it first.
+- (void) setHostChangeTarget: (id) target action: (SEL) action {
+    _hostChangeTarget = target;
+    _hostChangeAction = action;
+    if (_hostWatcher != NULL || target == nil)
+        return;
+    _timestampTarget = XInternAtom(_display, "TIMESTAMP", False);
+    _timestampProperty = XInternAtom(_display, "DARLING_CLIPBOARD_TIMESTAMP", False);
+    CFRunLoopTimerContext context = { 0, self, NULL, NULL, NULL };
+    _hostWatcher = CFRunLoopTimerCreate(NULL, CFAbsoluteTimeGetCurrent(), 0.2, 0, 0, pollHostOwner, &context);
+    if (_hostWatcher != NULL)
+        CFRunLoopAddTimer(CFRunLoopGetMain(), _hostWatcher, kCFRunLoopCommonModes);
+}
+
+// Polling the owner also works in the background. TIMESTAMP detects a new
+// selection set by the same window, without blocking on its reply.
 - (void) pollHostOwner {
-    if (_owned)
+    if (_owned || _awaitingTarget != None)
         return;
     Window owner = XGetSelectionOwner(_display, _selectionName);
-    if (owner == _watchedOwner)
-        return;
-    _watchedOwner = owner;
+    if (owner != _watchedOwner) {
+        _watchedOwner = owner;
+        _watchedTime = CurrentTime;
+        _timestampRequested = 0;
+        _hostOwnerChanged = YES;
+    }
     if (owner == None || owner == _window)
         return;
-    // Drops what was known about the previous owner and counts the change.
-    [self observeSelectionOwner];
-    if (_hostChangeHandler != nil)
-        _hostChangeHandler();
+    if (_hostOwnerChanged) {
+        _hostOwnerChanged = NO;
+        [self discardRemoteTypes];
+        [self observeSelectionOwner];
+        [_hostChangeTarget performSelector: _hostChangeAction];
+    }
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (_timestampRequested == 0 || now - _timestampRequested >= SelectionTimeout) {
+        _timestampRequested = now;
+        XConvertSelection(_display, _selectionName, _timestampTarget, _timestampProperty, _window, CurrentTime);
+        XFlush(_display);
+    }
 }
-#endif /* __BLOCKS__ */
 
 @end
 

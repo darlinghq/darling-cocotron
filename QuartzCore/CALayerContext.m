@@ -19,7 +19,43 @@
 @interface CAMetalLayer (ContextPrivate)
 - (BOOL) hasQueuedDrawables;
 - (void) prepareRender;
+- (void) _finishMetalPresent: (BOOL)displayed;
+- (void) _dropQueuedMetalPresents;
+- (void) _setHiddenDrawableRefreshRate: (uint32_t)millihertz;
 @end
+
+static void setHiddenMetalRefreshRate(CALayer *layer, uint32_t millihertz) {
+    if ([layer isKindOfClass: [CAMetalLayer class]] &&
+        [layer respondsToSelector: @selector(_setHiddenDrawableRefreshRate:)])
+        [(CAMetalLayer *)layer _setHiddenDrawableRefreshRate: millihertz];
+    CALayer *mask = layer.mask;
+    if (mask)
+        setHiddenMetalRefreshRate(mask, millihertz);
+    for (CALayer *child in layer.sublayers)
+        setHiddenMetalRefreshRate(child, millihertz);
+}
+
+static void finishMetalPresents(CALayer *layer, BOOL displayed, BOOL dropQueued) {
+    // A presented handler can replace the layer tree during this walk.
+    NSArray *children = [layer.sublayers retain];
+    CALayer *mask = [layer.mask retain];
+    @try {
+        if ([layer isKindOfClass: [CAMetalLayer class]]) {
+            CAMetalLayer *metal = (CAMetalLayer *)layer;
+            if (dropQueued && [metal respondsToSelector: @selector(_dropQueuedMetalPresents)])
+                [metal _dropQueuedMetalPresents];
+            else if ([metal respondsToSelector: @selector(_finishMetalPresent:)])
+                [metal _finishMetalPresent: displayed];
+        }
+        for (CALayer *child in children)
+            finishMetalPresents(child, displayed, dropQueued);
+        if (mask)
+            finishMetalPresents(mask, displayed, dropQueued);
+    } @finally {
+        [children release];
+        [mask release];
+    }
+}
 #endif /* __ppc__ */
 
 // A layer can be given its EDR property before the view has a native surface,
@@ -74,6 +110,8 @@ static void UpdateSubwindowEDRContent(CALayer *layer, CGSubWindow *subwindow) {
         return nil;
     }
 
+    [self _updateSurfaceOpacity: nil];
+
     _frame = rect;
     _clipRect = CGRectInfinite;
     _deleteTextureIds = [[NSMutableArray alloc] init];
@@ -83,6 +121,18 @@ static void UpdateSubwindowEDRContent(CALayer *layer, CGSubWindow *subwindow) {
                                             options: nil] retain];
 
     return self;
+}
+
+// The window system blends what the context draws with what is below, unless the root layer says that nothing shows
+// through. The surface of a context is opaque by default, but only some EGL drivers can enforce that
+// (EGL_EXT_present_opaque): with them the parts that no layer draws were black.
+// Test: tests/quartzcore-layer-context-opacity.m
+- (void) _updateSurfaceOpacity: (CALayer *) root {
+    GLint wanted = [root isOpaque] && [root opacity] >= 1 && [root cornerRadius] == 0 && [root mask] == nil;
+    GLint opacity = -1;
+    CGLGetParameter(_glContext, kCGLCPSurfaceOpacity, &opacity);
+    if (opacity != wanted)
+        CGLSetParameter(_glContext, kCGLCPSurfaceOpacity, &wanted);
 }
 
 - (void) dealloc {
@@ -148,6 +198,17 @@ static void UpdateSubwindowEDRContent(CALayer *layer, CGSubWindow *subwindow) {
 // A transparent or hidden root layer still has a native child window.
 - (void) setHidden: (BOOL) hidden {
     _hidden = hidden;
+#ifndef __ppc__
+    uint32_t rate = 0;
+    if (hidden) {
+        if ([_subwindow respondsToSelector: @selector(refreshMillihertz)])
+            rate = [_subwindow refreshMillihertz];
+        if (rate == 0)
+            rate = 60000;
+    }
+    if (__atomic_exchange_n(&_hiddenMetalRefreshRate, rate, __ATOMIC_RELAXED) != rate)
+        setHiddenMetalRefreshRate(_layer, rate);
+#endif
     if (hidden) {
         [_subwindow hide];
     } else {
@@ -156,6 +217,10 @@ static void UpdateSubwindowEDRContent(CALayer *layer, CGSubWindow *subwindow) {
         if (_layer != nil)
             [self startTimerIfNeeded];
     }
+}
+
+- (uint32_t) hiddenMetalRefreshRate {
+    return __atomic_load_n(&_hiddenMetalRefreshRate, __ATOMIC_RELAXED);
 }
 
 // The pixels beneath the subwindow were redrawn: the layers blend with them again.
@@ -351,6 +416,9 @@ static BOOL drawableSizes(CGSubWindow *subwindow, CGSize size, GLint *width,
         return;
 
     @try {
+        // The context is current: a change makes its window surface again.
+        [self _updateSurfaceOpacity: layer];
+
         // A context's draw and read buffers start out as NONE when it is first
         // made current without a window surface, and a Metal layer does that to
         // create its drawables. Attaching the window later does not change them,
@@ -490,8 +558,14 @@ static BOOL drawableSizes(CGSubWindow *subwindow, CGSize size, GLint *width,
     [self updateDrawable];
     // Without a window surface, attaching would leave the context without a
     // drawable and the tree would be drawn into nothing.
-    if (_layer == nil || _cglWindow == NULL)
+    if (_layer == nil)
         return;
+    if (_cglWindow == NULL) {
+#ifndef __ppc__
+        finishMetalPresents(_layer, NO, YES);
+#endif
+        return;
+    }
     [self renderLayer: _layer];
 }
 
@@ -532,7 +606,7 @@ static BOOL layerTreeNeedsAnotherFrame(CALayer *layer) {
 // composites the tree as it is; the layers that need display are displayed by the next
 // regular pass.
 - (BOOL) renderPendingPresents {
-    if (_renderInProgress || ![NSThread isMainThread])
+    if (_renderInProgress || _hidden || ![NSThread isMainThread])
         return NO;
 
     [_renderer _setCompositesOnly: YES];
@@ -565,6 +639,9 @@ static BOOL layerTreeNeedsAnotherFrame(CALayer *layer) {
         [_timer invalidate];
         [_timer release];
         _timer = nil;
+#ifndef __ppc__
+        finishMetalPresents(_layer, NO, YES);
+#endif
         return;
     }
     // Consume requests for this frame before callbacks can request another.
@@ -646,8 +723,12 @@ static GLint metalLayerSwapInterval(CALayer *layer) {
 }
 
 - (void) flush {
-    if (_cglWindow == NULL)
+    if (_cglWindow == NULL || _hidden) {
+#ifndef __ppc__
+        finishMetalPresents(_layer, NO, NO);
+#endif
         return;
+    }
 
     // See -renderLayer:.
     if ([_subwindow requiresMainThreadPresentation] && ![NSThread isMainThread])
@@ -657,8 +738,12 @@ static GLint metalLayerSwapInterval(CALayer *layer) {
     // frame, such as a Metal layer's present, may have made another context
     // current, so make this one current on its window first.
     CGLContextObj previous = CGLGetCurrentContext();
-    if (CGLContextMakeCurrentAndAttachToWindow(_glContext, _cglWindow) != kCGLNoError)
+    if (CGLContextMakeCurrentAndAttachToWindow(_glContext, _cglWindow) != kCGLNoError) {
+#ifndef __ppc__
+        finishMetalPresents(_layer, NO, NO);
+#endif
         return;
+    }
 
     // A Metal layer's frames are synchronized with the display refresh unless
     // its displaySyncEnabled is NO, and they reach the screen through this
@@ -674,10 +759,14 @@ static GLint metalLayerSwapInterval(CALayer *layer) {
     CGLSetDrawableRefreshRate(_glContext,
         [_subwindow respondsToSelector: @selector(refreshMillihertz)]
         ? [_subwindow refreshMillihertz] : 0);
-    if (CGLFlushDrawable(_glContext) == kCGLNoError)
+    BOOL displayed = CGLFlushDrawable(_glContext) == kCGLNoError;
+    if (displayed)
         [_subwindow flush];
     if (previous != _glContext)
         CGLSetCurrentContext(previous);
+#ifndef __ppc__
+    finishMetalPresents(_layer, displayed, NO);
+#endif
 }
 
 @end

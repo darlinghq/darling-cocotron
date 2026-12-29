@@ -833,6 +833,7 @@ static void darlingCGWindowCaptureError(int error, void *userData)
 #endif
 
 extern CGImageRef CGSCopyScreenImage(CGRect rect, bool showsCursor);
+extern CGRect CGSDesktopRect(CGRect rect);
 
 // The screen under `bounds` as 32 bit little endian premultiplied ARGB, width x height pixels, NULL when
 // the screen cannot be read. The caller frees it.
@@ -872,6 +873,7 @@ static uint8_t *darlingCopyScreenPixels(CGRect bounds, uint32_t width, uint32_t 
     state.stride = stride;
     state.bytes = NULL;
 
+    bounds = CGSDesktopRect(bounds);
     if (darling_screen_capture_open((int32_t) bounds.origin.x, (int32_t) bounds.origin.y,
             width, height, 0, darling_screen_capture_supports_hdr() ? 1 : 0,
             &callbacks, &state, &stream) == 0) {
@@ -1023,7 +1025,7 @@ static CGSWindow *copyCGSWindowForNumber(CGWindowID number) {
     CGSConnection *connection = _CGSConnectionForID(CGSDefaultConnection);
     if (connection == nil || number == kCGNullWindowID)
         return nil;
-    CGSWindow *found = [[connection windowForId: number] retain];
+    CGSWindow *found = [connection copyWindowForId: number];
     if (found != nil)
         return found;
     NSArray *all = [connection copyAllWindows];
@@ -1101,70 +1103,84 @@ CGImageRef __nullable CGWindowListCreateImage(CGRect screenBounds,
 
 CGError _CGSWindowDrawImage(CGSConnectionID cid, CGSWindowID wid, CGImageRef image, CGPoint origin)
 {
+    CGS_SCOPED_POOL;
     CGSConnection *connection = _CGSConnectionForID(cid);
     if (connection == nil)
         return kCGErrorInvalidConnection;
-    CGSWindow *window = [[connection windowForId: wid] retain];
+    CGS_SCOPED_WINDOW window = [connection copyWindowForId: wid];
     if (window == nil)
         return kCGErrorIllegalArgument;
     CGError error = [window drawImage: image atPoint: origin];
-    [window release];
     return error;
 }
 
 CGImageRef _CGSWindowCopyContents(CGSConnectionID cid, CGSWindowID wid)
 {
     CGSConnection *connection = _CGSConnectionForID(cid);
-    CGSWindow *window = [[connection windowForId: wid] retain];
+    CGS_SCOPED_WINDOW window = [connection copyWindowForId: wid];
     CGImageRef image = [window copyContentsImage];
-    [window release];
     return image;
 }
 
 CGError _CGSWindowSetStyle(CGSConnectionID cid, CGSWindowID wid, uint32_t styleFlags)
 {
+    CGS_SCOPED_POOL;
     CGSConnection *connection = _CGSConnectionForID(cid);
     if (connection == nil)
         return kCGErrorInvalidConnection;
-    CGSWindow *window = [[connection windowForId: wid] retain];
+    CGS_SCOPED_WINDOW window = [connection copyWindowForId: wid];
     if (window == nil)
         return kCGErrorIllegalArgument;
     CGError error = [window setStyle: styleFlags];
-    [window release];
     return error;
+}
+
+// Has the window system move the window with the mouse button that is down, as a drag of its title bar does; for a window that
+// draws its own frame. An error where the window system cannot (the window is attached to another one, say).
+CGError _CGSWindowBeginMove(CGSConnectionID cid, CGSWindowID wid)
+{
+    CGS_SCOPED_POOL;
+    CGSConnection *connection = _CGSConnectionForID(cid);
+    if (connection == nil)
+        return kCGErrorInvalidConnection;
+    CGS_SCOPED_WINDOW window = [connection copyWindowForId: wid];
+    if (window == nil)
+        return kCGErrorIllegalArgument;
+    return [window beginToplevelMoveByWindowSystem];
 }
 
 CGError _CGSWindowSetOwner(CGSConnectionID cid, CGSWindowID wid, CGSWindowID owner)
 {
+    CGS_SCOPED_POOL;
     CGSConnection *connection = _CGSConnectionForID(cid);
     if (connection == nil)
         return kCGErrorInvalidConnection;
-    CGSWindow *window = [[connection windowForId: wid] retain];
+    CGS_SCOPED_WINDOW window = [connection copyWindowForId: wid];
     if (window == nil)
         return kCGErrorIllegalArgument;
     CGError error = [window setOwnerWindow: owner];
-    [window release];
     return error;
 }
 
 bool _CGSWindowCanAttach(CGSConnectionID cid, CGSWindowID wid, CGSWindowID owner)
 {
     CGSConnection *connection = _CGSConnectionForID(cid);
-    CGSWindow *window = [connection windowForId: wid], *ownerWindow = [connection windowForId: owner];
+    CGS_SCOPED_WINDOW window = [connection copyWindowForId: wid];
+    CGS_SCOPED_WINDOW ownerWindow = [connection copyWindowForId: owner];
 
     return window != nil && ownerWindow != nil && [window canAttachToOwnerWindow: ownerWindow];
 }
 
 CGError CGSSetWindowLevel(CGSConnectionID cid, CGSWindowID wid, CGWindowLevel level)
 {
+    CGS_SCOPED_POOL;
     CGSConnection *connection = _CGSConnectionForID(cid);
     if (connection == nil)
         return kCGErrorInvalidConnection;
-    CGSWindow *window = [[connection windowForId: wid] retain];
+    CGS_SCOPED_WINDOW window = [connection copyWindowForId: wid];
     if (window == nil)
         return kCGErrorIllegalArgument;
     CGError error = [window setLevel: level];
-    [window release];
     return error;
 }
 

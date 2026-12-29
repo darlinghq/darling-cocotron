@@ -13,6 +13,7 @@
     CGRect _clipRect;      // what shows of _frame, in the same coordinates; CGRectInfinite shows all of it
     BOOL _visible;
     BOOL _mapped;
+    BOOL _awaitsFirstPresent;
     BOOL _allowsParentDrawable;
     BOOL _usingParentDrawable;
     BOOL _syncsToDisplay;
@@ -37,4 +38,6 @@
 - (CGFloat) backingScaleFactor;
 - (CGSize) drawablePixelSize;
 
+// The window that holds this one has a new height (see -[X11Window placeSubWindows]).
+- (void) parentHeightDidChange;
 @end

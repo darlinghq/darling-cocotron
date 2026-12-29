@@ -6,12 +6,14 @@
 // Text shaping with HarfBuzz. Glyphs and advances are those CoreText gives for the font, so that a shaped and an
 // unshaped stretch of the same font agree; the rest (substitutions, positions) comes from the font's OpenType tables.
 #import "KTShaper.h"
+#import "KTFontFeatures.h"
 #import <Foundation/Foundation.h>
 #include <hb.h>
 #include <hb-ot.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unicode/uscript.h>
 
 // Positions of HarfBuzz are integers: this many of its units make a point.
@@ -56,11 +58,29 @@ static void createFontFuncs(void) {
     hb_font_funcs_make_immutable(fontFuncs);
 }
 
+// The tables of a font with feature settings: the settings of a font with a metamorphosis table are its default flags.
+static hb_blob_t *referenceShapingTable(hb_face_t *face, hb_tag_t tag, void *userData) {
+    if (tag != HB_TAG('m', 'o', 'r', 'x') && tag != HB_TAG('m', 'o', 'r', 't'))
+        return referenceTable(face, tag, userData);
+    NSArray *settings = (NSArray *) CTFontCopyFeatureSettings((CTFontRef) userData);
+    if (settings == nil)
+        return referenceTable(face, tag, userData);
+    CFDataRef data = CTFontCopyTable((CTFontRef) userData, (CTFontTableTag) tag, kCTFontTableOptionNoOptions);
+    CFDataRef set = data != NULL ? KTFontCopyMorphTable(data, tag == HB_TAG('m', 'o', 'r', 'x'), settings) : NULL;
+    if (data != NULL)
+        CFRelease(data);
+    [settings release];
+    if (set == NULL)
+        return NULL;
+    return hb_blob_create((const char *) CFDataGetBytePtr(set), (unsigned int) CFDataGetLength(set),
+                          HB_MEMORY_MODE_READONLY, (void *) set, (hb_destroy_func_t) CFRelease);
+}
+
 static hb_font_t *createFont(CTFontRef font) {
     static pthread_once_t once = PTHREAD_ONCE_INIT;
     pthread_once(&once, createFontFuncs);
 
-    hb_face_t *face = hb_face_create_for_tables(referenceTable, (void *) CFRetain(font), (hb_destroy_func_t) CFRelease);
+    hb_face_t *face = hb_face_create_for_tables(referenceShapingTable, (void *) CFRetain(font), (hb_destroy_func_t) CFRelease);
     hb_face_set_upem(face, CTFontGetUnitsPerEm(font));
     hb_font_t *tables = hb_font_create(face);
     hb_face_destroy(face);
@@ -156,7 +176,13 @@ static bool shapeSpan(const UniChar *text, CFIndex textLength, CFIndex textStart
     // Each glyph keeps the index of its own character (marks and reordered vowels too), as CoreText reports it.
     hb_buffer_set_cluster_level(buffer, HB_BUFFER_CLUSTER_LEVEL_CHARACTERS);
     hb_buffer_guess_segment_properties(buffer);
-    hb_shape(shapingFont, buffer, features, featureCount);
+    // the features of the font's own settings, then those of the attributes, which win
+    hb_feature_t all[64];
+    NSArray *settings = (NSArray *) CTFontCopyFeatureSettings(font);
+    unsigned int allCount = KTFontShapingFeatures(font, settings, all, 64 - featureCount);
+    [settings release];
+    memcpy(all + allCount, features, featureCount * sizeof(*all));
+    hb_shape(shapingFont, buffer, all, allCount + featureCount);
 
     unsigned int count = 0;
     hb_glyph_info_t *info = hb_buffer_get_glyph_infos(buffer, &count);

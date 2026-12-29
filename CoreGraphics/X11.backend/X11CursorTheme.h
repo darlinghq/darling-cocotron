@@ -99,7 +99,10 @@ static inline Cursor X11CreateImageCursor(Display* display, CGSCursor* cursor, d
 	CGPoint hotSpot = [cursor hotSpot];
 	ximage->xhot = (XcursorDim) fmin(fmax(floor(hotSpot.x * scale), 0.0), (double) width - 1);
 	ximage->yhot = (XcursorDim) fmin(fmax(floor(hotSpot.y * scale), 0.0), (double) height - 1);
-	memcpy(ximage->pixels, [pixels bytes], width * height * sizeof(XcursorPixel));
+	// The pixels are little-endian words; an XcursorPixel is a word of this process (big-endian on PowerPC)
+	const uint32_t* source = (const uint32_t*) [pixels bytes];
+	for (size_t i = 0; i < width * height; i++)
+		ximage->pixels[i] = CFSwapInt32LittleToHost(source[i]);
 
 	Cursor result = XcursorImageLoadCursor(display, ximage);
 	XcursorImageDestroy(ximage);

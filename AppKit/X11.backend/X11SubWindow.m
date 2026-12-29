@@ -25,7 +25,9 @@ static BOOL validSubWindowFrame(CGRect frame) {
     CGFloat top, left, bottom, right;
     CGNativeBorderFrameWidthsForStyle([_parent styleMask], &top, &left, &bottom,
                                       &right);
-    frame.origin.y = [_parent frame].size.height - CGRectGetMaxY(frame);
+    // Not -frame, which is the frame the window system has confirmed: while a resize is under way that is still the
+    // old one, and the child window would be placed from the wrong top.
+    frame.origin.y = [_parent frameHeight] - CGRectGetMaxY(frame);
     frame.origin.y -= top;
     frame.origin.x -= left;
     return frame;
@@ -275,7 +277,7 @@ static BOOL rectsOverlap(CGRect a, CGRect b) {
 // A native Metal child needs this ancestor mapped even while the layer
 // context is still drawing into the parent's GL drawable.
 - (void) updateMapping {
-    BOOL mapped = _visible && (!_usingParentDrawable || [_metalWindows count] != 0);
+    BOOL mapped = _visible && !_awaitsFirstPresent && (!_usingParentDrawable || [_metalWindows count] != 0);
     if (mapped == _mapped)
         return;
     _mapped = mapped;
@@ -290,6 +292,28 @@ static BOOL rectsOverlap(CGRect a, CGRect b) {
 - (void) tellParentOfChange {
     XSync(_display, False);
     [_parent subWindowsDidChange];
+}
+
+// A child window that nothing was drawn into still covers what is below it (with whatever the server has there),
+// unlike a Wayland subsurface without a buffer.
+// Test: tests/appkit-opengl-unpresented-surface.m
+- (void) showAtFirstPresent {
+    _awaitsFirstPresent = YES;
+    [self updateMapping];
+}
+
+// Mapped here, on the swapping thread, as a frame swapped to an unmapped window is lost. The connection is
+// shared between threads (XInitThreads()).
+- (void) willPresent {
+    if (!_awaitsFirstPresent || [_parent windowHandle] == None)
+        return;
+    _awaitsFirstPresent = NO;
+    if (_visible && !_usingParentDrawable) {
+        _mapped = YES;
+        XMapWindow(_display, _window);
+        XSync(_display, False);
+        [self performSelectorOnMainThread: @selector(tellParentOfChange) withObject: nil waitUntilDone: NO];
+    }
 }
 
 - (void) show {
@@ -321,6 +345,10 @@ static BOOL rectsOverlap(CGRect a, CGRect b) {
     [self placeMetalWindows];
     [self updateClipShape];
     [self tellParentOfChange];
+}
+
+- (void) parentHeightDidChange {
+    [self setFrame: _frame];
 }
 
 // What the owner clips the frame to (a clip view above the view) is cut out of the child window with the shape

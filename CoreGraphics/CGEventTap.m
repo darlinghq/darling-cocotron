@@ -660,9 +660,9 @@ static void watchdogFired(void)
 {
 	NSMutableArray* expired = nil;
 	uint64_t limit = (uint64_t) (kTapTimeoutSeconds * 1e9);
-	uint64_t now = nowNs();
 
 	pthread_mutex_lock(&g_lock);
+	uint64_t now = nowNs(); // not before the lock: an event could have been sent since
 	for (NSUInteger i = 0; i < [g_pending count];)
 	{
 		CGEventPass* pass = [g_pending objectAtIndex: i];

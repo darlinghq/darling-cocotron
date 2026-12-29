@@ -153,6 +153,9 @@ static int CGSWaylandDispatchEvent(const void *kind, void *proxy, uint32_t opcod
             case CGSWaylandObjectFrameCallback:
                 [(CGSWindowWayland *) object frameCallbackDone: (struct wl_proxy *) proxy];
                 break;
+            case CGSWaylandObjectLayerPlaceSync:
+                [(CGSWindowWayland *) object layerPlaceTaken: (struct wl_proxy *) proxy];
+                break;
             case CGSWaylandObjectFractionalScale:
                 if (opcode == WP_FRACTIONAL_EV_PREFERRED)
                     [(CGSWindowWayland *) object preferredScaleChanged: args[0].u];
@@ -241,6 +244,8 @@ static int CGSWaylandDispatchEvent(const void *kind, void *proxy, uint32_t opcod
             case CGSWaylandObjectDataDevice:
             case CGSWaylandObjectDataOffer:
             case CGSWaylandObjectDataSource:
+            case CGSWaylandObjectControlDevice:
+            case CGSWaylandObjectControlOffer:
                 [(CGSWaylandClipboard *) object handleEvent: opcode
                                                        kind: objectKind
                                                       proxy: (struct wl_proxy *) proxy
@@ -493,6 +498,12 @@ static const CGEventFlags kHotKeyModifierMask =
         _clipboard = [[CGSWaylandClipboard alloc] initWithConnection: self manager: _dataDeviceManager seat: _seat];
         if (_clipboard != nil) {
             _CGSHostClipboardStart(_clipboard);
+            if (_extDataControlManager != NULL)
+                [(CGSWaylandClipboard *) _clipboard observeDataControl: _extDataControlManager
+                    deviceInterface: &ext_data_control_device_v1_interface seat: _seat];
+            else if (_wlrDataControlManager != NULL)
+                [(CGSWaylandClipboard *) _clipboard observeDataControl: _wlrDataControlManager
+                    deviceInterface: &zwlr_data_control_device_v1_interface seat: _seat];
             _drag = [[CGSWaylandDrag alloc] initWithConnection: self clipboard: (CGSWaylandClipboard *) _clipboard];
             [(CGSWaylandClipboard *) _clipboard setDrag: _drag];
         }
@@ -530,6 +541,10 @@ static const CGEventFlags kHotKeyModifierMask =
     if (_inputTimestampsManager != NULL)
         WaylandMarshal(_inputTimestampsManager, WP_INPUT_TIMESTAMPS_MANAGER_DESTROY, NULL,
                        WL_MARSHAL_FLAG_DESTROY, NULL);
+    if (_extDataControlManager != NULL)
+        WaylandMarshal(_extDataControlManager, WP_DATA_CONTROL_DESTROY_MANAGER, NULL, WL_MARSHAL_FLAG_DESTROY, NULL);
+    if (_wlrDataControlManager != NULL)
+        WaylandMarshal(_wlrDataControlManager, WP_DATA_CONTROL_DESTROY_MANAGER, NULL, WL_MARSHAL_FLAG_DESTROY, NULL);
     if (_dataDeviceManager != NULL)
         WL.wl_proxy_destroy(_dataDeviceManager);
     [_afterDispatch release];
@@ -1220,6 +1235,12 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
                                             version: 1
                                                kind: CGSWaylandObjectNone object: nil];
         [(CGSWaylandTablet *) _tabletDecoder managerBound: manager name: managerName seat: _seat];
+    } else if (strcmp(interface, "ext_data_control_manager_v1") == 0 && _extDataControlManager == NULL) {
+        _extDataControlManager = [self bindGlobal: name interface: &ext_data_control_manager_v1_interface
+                                         version: 1 kind: CGSWaylandObjectNone object: nil];
+    } else if (strcmp(interface, "zwlr_data_control_manager_v1") == 0 && _wlrDataControlManager == NULL) {
+        _wlrDataControlManager = [self bindGlobal: name interface: &zwlr_data_control_manager_v1_interface
+                                         version: 1 kind: CGSWaylandObjectNone object: nil];
     } else if (strcmp(interface, "wl_data_device_manager") == 0 && _dataDeviceManager == NULL) {
         _dataDeviceManager = [self bindGlobal: name interface: &wl_data_device_manager_interface
                                       version: MIN(version, 3u)
@@ -2274,7 +2295,12 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
     return window;
 }
 
-- (void) pointerEnteredSurface: (struct wl_proxy *) surface {
+- (void) pointerEnteredSurface: (struct wl_proxy *) surface pressed: (BOOL) pressed {
+    // KWin (6.3.6), which has the plasma shell, activates a surface that starts to accept the keyboard: at the press, or
+    // the pointer moving over the window would take the keyboard. The wlroots compositors give it only to one that accepts
+    // it before the press.
+    if (_plasmaShell != NULL && !pressed)
+        return;
     CGPoint origin;
     [[[self windowOfPointerSurface: surface origin: &origin] subsurfaceRoot] pointerEnteredSurfaceTree];
 }
@@ -2615,6 +2641,7 @@ static NSDictionary *modeDictionary(int32_t width, int32_t height, double refres
         CGSScreen *screen = [[CGSScreen new] autorelease];
         screen.displayID = (CGDirectDisplayID) ([screens count] + 1);
         screen.bounds = bounds;
+        screen.desktopOrigin = logical ? CGPointMake(output->_logicalCurrent.x, output->_logicalCurrent.y) : bounds.origin;
         screen.backingScale = scale;
         if (output->_freeArea != nil)
             screen.freeArea = [output->_freeArea areaInBounds: bounds withMenuBars: output == first];

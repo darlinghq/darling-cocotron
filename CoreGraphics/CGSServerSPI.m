@@ -70,9 +70,10 @@ void _CGSResetMainConnection(void)
 CGError CGSSetWindowAlpha(CGSConnectionID connection, CGSWindowID windowID,
                           float alpha)
 {
+    CGS_SCOPED_POOL;
     // The identifier is a CGS window of the connection, or the window number AppKit reports for one of
     // its windows.
-    CGSWindow *window = [[_CGSConnectionForID(connection) windowForId: windowID] retain];
+    CGSWindow *window = [_CGSConnectionForID(connection) copyWindowForId: windowID];
     CGWindow *appWindow = [CGWindow windowWithWindowNumber: windowID];
 
     // GUESS: clamp to the NSWindow.alphaValue range (NaN becomes 0).
@@ -97,7 +98,8 @@ CGError CGSSetWindowAlpha(CGSConnectionID connection, CGSWindowID windowID,
 // for that, so the radius is accepted for a window that exists and the window is shown without the blur.
 CGError CGSSetWindowBackgroundBlurRadius(CGSConnectionID connection, CGSWindowID windowID, int radius)
 {
-    if ([_CGSConnectionForID(connection) windowForId: windowID] == nil &&
+    CGS_SCOPED_WINDOW window = [_CGSConnectionForID(connection) copyWindowForId: windowID];
+    if (window == nil &&
         [CGWindow windowWithWindowNumber: windowID] == nil)
         return kCGErrorIllegalArgument;
     return kCGErrorSuccess;

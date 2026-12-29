@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+# Copyright (C) 2026 Darling contributors
+#
+# Licensed under the MIT license, the same as the rest of this project.
+#
+# Host side of ../coregraphics-portal-displays.m: a private KWin with two monitors, the main one on the right, and a
+# stand-in for the ScreenCast portal that shares a red picture as the main monitor and a blue one as the other. KWin only
+# provides the monitors, nothing is captured from it.
+#
+#   run.py GUEST-BINARY [both|main|other]...
+#
+# `both` (the default) shares both monitors. With `main` and `other` the user shares only that one, and the other display
+# must have no picture.
+#
+# Needs a Darling with ENABLE_PIPEWIRE_CAPTURE (DARLING names the launcher, default: darling), kwin_wayland,
+# kscreen-doctor, dbus-daemon, pipewire, wireplumber, python3-gi and a C compiler with the PipeWire headers.
+import os
+import re
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+WIDTH, HEIGHT = 1280, 800
+MONITORS = {"main": ("ff0000", WIDTH), "other": ("0000ff", 0)}  # colour and x of the place on the desktop
+
+PORTAL = """<node><interface name="org.freedesktop.portal.ScreenCast">
+<method name="CreateSession"><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method>
+<method name="SelectSources"><arg type="o" direction="in"/><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method>
+<method name="Start"><arg type="o" direction="in"/><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/>
+<arg type="o" direction="out"/></method>
+<method name="OpenPipeWireRemote"><arg type="o" direction="in"/><arg type="a{sv}" direction="in"/><arg type="h" direction="out"/></method>
+<property name="AvailableSourceTypes" type="u" access="read"/><property name="AvailableCursorModes" type="u" access="read"/>
+<property name="version" type="u" access="read"/></interface></node>"""
+
+
+def portal(streams):
+    """The stand-in portal, which grants every request: NODE:X for each stream."""
+    from gi.repository import Gio, GLib
+
+    def call(bus, sender, path, interface, method, parameters, invocation):
+        arguments = parameters.unpack()
+        if method == "OpenPipeWireRemote":
+            remote = socket.socket(socket.AF_UNIX)
+            remote.connect(os.environ["XDG_RUNTIME_DIR"] + "/pipewire-0")
+            fds = Gio.UnixFDList()
+            invocation.return_value_with_unix_fd_list(GLib.Variant("(h)", (fds.append(remote.fileno()),)), fds)
+            return
+        options, results = arguments[-1], {}
+        base = "/org/freedesktop/portal/desktop/%s/" + sender[1:].replace(".", "_") + "/"
+        request = base % "request" + options["handle_token"]
+        if method == "CreateSession":
+            results["session_handle"] = GLib.Variant("s", base % "session" + options["session_handle_token"])
+        elif method == "Start":
+            results["streams"] = GLib.Variant("a(ua{sv})", [(int(node), {
+                "position": GLib.Variant("(ii)", (int(x), 0)), "size": GLib.Variant("(ii)", (WIDTH, HEIGHT)),
+                "source_type": GLib.Variant("u", 1)}) for node, x in (stream.split(":") for stream in streams)])
+        invocation.return_value(GLib.Variant("(o)", (request,)))
+        bus.emit_signal(sender, request, "org.freedesktop.portal.Request", "Response", GLib.Variant("(ua{sv})", (0, results)))
+
+    def acquired(bus, name):
+        bus.register_object("/org/freedesktop/portal/desktop", Gio.DBusNodeInfo.new_for_xml(PORTAL).interfaces[0], call,
+                            lambda bus, sender, path, interface, name: GLib.Variant(
+                                "u", {"AvailableSourceTypes": 1, "AvailableCursorModes": 3, "version": 5}[name]), None)
+
+    Gio.bus_own_name(Gio.BusType.SESSION, "org.freedesktop.portal.Desktop", Gio.BusNameOwnerFlags.NONE, acquired, None, None)
+    GLib.MainLoop().run()
+
+
+def wait_for(condition, what):
+    end = time.time() + 20
+    while time.time() < end:
+        result = condition()
+        if result:
+            return result
+        time.sleep(0.2)
+    sys.exit("FAIL: " + what)
+
+
+def run(case, program, source, work):
+    runtime = os.path.join(work, case)
+    os.mkdir(runtime, 0o700)
+    # Nothing that names a display or a media server of the caller reaches the private ones.
+    env = {key: value for key, value in os.environ.items() if key not in (
+        "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "PIPEWIRE_REMOTE", "PIPEWIRE_RUNTIME_DIR", "PULSE_SERVER")}
+    env.update(HOME=runtime, XDG_RUNTIME_DIR=runtime, XDG_CONFIG_HOME=runtime + "/config", XDG_STATE_HOME=runtime + "/state",
+               XDG_DATA_HOME=runtime + "/data", XDG_CACHE_HOME=runtime + "/cache",
+               DBUS_SESSION_BUS_ADDRESS="unix:path=" + runtime + "/bus", QT_QPA_PLATFORM="wayland")
+    wireplumber = runtime + "/config/wireplumber/wireplumber.conf.d"
+    os.makedirs(wireplumber)
+    with open(wireplumber + "/90-no-hardware.conf", "w") as f:
+        f.write("wireplumber.profiles = { main = { monitor.alsa = disabled monitor.alsa-midi = disabled monitor.bluez = disabled "
+                "monitor.bluez-midi = disabled monitor.v4l2 = disabled monitor.libcamera = disabled } }\n")
+    # Without service directories, so that nothing of the host is started on the bus.
+    with open(runtime + "/bus.conf", "w") as f:
+        f.write('<busconfig><type>session</type><listen>unix:path=%s/bus</listen><policy context="default"><allow '
+                'send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>' % runtime)
+    children = []
+
+    def start(*command, **more):
+        log = open(os.path.join(runtime, os.path.basename(command[0]) + ".log"), "a")
+        children.append(subprocess.Popen(command, env=dict(env, **more), stdin=subprocess.DEVNULL, stderr=log,
+                                         stdout=subprocess.PIPE if command[0] == source else log, text=True))
+        return children[-1]
+
+    def outputs(*settings):
+        text = subprocess.run(["kscreen-doctor"] + (list(settings) or ["-o"]), env=dict(env, WAYLAND_DISPLAY="displays"),
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout
+        return re.findall(r"Output: \d+ (\S+)", re.sub(r"\x1b\[[0-9;]*m", "", text))
+
+    try:
+        start("dbus-daemon", "--config-file=" + runtime + "/bus.conf", "--nofork")
+        wait_for(lambda: os.path.exists(runtime + "/bus"), "no bus")
+        # KWin starts before PipeWire, so that it has nothing to cast into.
+        start("kwin_wayland", "--virtual", "--no-lockscreen", "--no-global-shortcuts", "--output-count", "2", "--width",
+              str(WIDTH), "--height", str(HEIGHT), "--socket", "displays", KWIN_COMPOSE="Q")
+        wait_for(lambda: os.path.exists(runtime + "/displays"), "no compositor")
+        # By name: the guest's main display is the output KWin announces first, Virtual-0, while kscreen-doctor lists the
+        # outputs by priority.
+        first, second = sorted(wait_for(lambda: len(outputs()) == 2 and outputs(), "no two monitors"))
+        outputs("output.%s.position.%d,0" % (first, WIDTH), "output.%s.position.0,0" % second)
+        start("pipewire")
+        wait_for(lambda: os.path.exists(runtime + "/pipewire-0"), "no PipeWire")
+        start("wireplumber")
+        time.sleep(1)
+        shared = [name for name in MONITORS if case in ("both", name)]
+        streams = []
+        for name in shared:
+            node = start(source, str(WIDTH), str(HEIGHT), MONITORS[name][0]).stdout.readline().strip()
+            streams.append("%s:%d" % (node, MONITORS[name][1]))
+        start(sys.executable, os.path.abspath(__file__), "--portal", *streams)
+        time.sleep(1)
+        guest = ["WAYLAND_DISPLAY=" + runtime + "/displays", "XDG_RUNTIME_DIR=" + runtime, "DARLING_APPKIT_BACKEND=wayland",
+                 "DBUS_SESSION_BUS_ADDRESS=" + env["DBUS_SESSION_BUS_ADDRESS"]]
+        print("shared: " + case, flush=True)
+        return subprocess.run(["timeout", "-s", "KILL", "60", os.environ.get("DARLING", "darling"), "shell", "env"] + guest +
+                              ["/Volumes/SystemRoot" + program] +
+                              [MONITORS[name][0] if name in shared else "none" for name in MONITORS],
+                              stdin=subprocess.DEVNULL).returncode == 0
+    finally:
+        for child in reversed(children):
+            child.send_signal(signal.SIGTERM)
+            child.wait()
+
+
+def main():
+    work = tempfile.mkdtemp(prefix="portal-displays-", dir=os.environ.get("TMPDIR"))
+    source = os.path.join(work, "source")
+    flags = subprocess.run(["pkg-config", "--cflags", "--libs", "libpipewire-0.3"], stdout=subprocess.PIPE, text=True,
+                           check=True).stdout.split()
+    subprocess.run(["cc", "-o", source, os.path.join(os.path.dirname(os.path.abspath(__file__)), "source.c")] + flags, check=True)
+    results = [run(case, os.path.abspath(sys.argv[1]), source, work) for case in sys.argv[2:] or ["both"]]
+    print("OK" if all(results) else "FAILED")
+    return not all(results)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--portal"]:
+        portal(sys.argv[2:])
+    else:
+        sys.exit(main())

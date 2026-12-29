@@ -455,9 +455,12 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 // with a protocol error. -unmap keeps the surface so that the subsurfaces of EGL and Metal children
 // stay attached to it, which is right while the role stays the same. When the window is about to
 // be shown with the other role, the surface is replaced instead, and the children move to the new
-// one. Returns whether it was replaced.
+// one. So is a layer surface for another output: KWin (6.3.6) does not tell a surface that had one already the
+// preferred scale of the new output. Returns whether it was replaced.
 - (BOOL) prepareSurfaceForRole: (WaylandSurfaceRole) role {
-    if (_surface == NULL || _surfaceRole == WaylandSurfaceRoleNone || _surfaceRole == role)
+    if (_surface == NULL || _surfaceRole == WaylandSurfaceRoleNone ||
+        (_surfaceRole == role && !(role == WaylandSurfaceRoleLayer && ![self isMenuBar] &&
+                                   [(CGSWindowWayland *) _cgsWindow placedLayerSurfaceLeftOutput])))
         return NO;
     for (NSValue *value in _subwindows)
         [(WaylandSubWindow *) [value pointerValue] parentSurfaceWillBeReplaced];
@@ -624,7 +627,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 // (the display maps it then) or is asked to activate; modal windows and sheets are shown, as the
 // application cannot continue without them.
 - (BOOL) mapWouldTakeFocusFromOthers {
-    // The menu bar is a layer surface without keyboard interactivity: it takes no focus.
+    // A layer surface without keyboard interactivity takes no focus.
     if ([self wantsLayerSurface])
         return NO;
     if ([NSApp _mayTakeInputFocus] || [_display mappingForActivation])
@@ -645,12 +648,58 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 - (struct wl_proxy *) xdgSurface { return _xdgSurface; }
 - (struct wl_proxy *) layerSurface { return _layerSurface; }
 
-// The menu bar window is a layer surface along the top of the screen when the
-// compositor offers wlr-layer-shell; otherwise it is an ordinary borderless
-// toplevel, which the compositor places.
+- (BOOL) isMenuBar {
+    return [_delegate isKindOfClass: NSClassFromString(@"NSMenuBarWindow")];
+}
+
+// When the compositor offers wlr-layer-shell, the menu bar window is a layer surface along the top of the screen, and a
+// window above the windows of other applications is one at its frame; otherwise they are ordinary borderless toplevels,
+// which the compositor places.
 - (BOOL) wantsLayerSurface {
-    return _display->_layerShell != NULL &&
-           [_delegate isKindOfClass: NSClassFromString(@"NSMenuBarWindow")];
+    if (_display->_layerShell == NULL)
+        return NO;
+    if ([self isMenuBar])
+        return YES;
+    // CoreGraphics makes a window a layer surface from version 4 on (see -[CGSWindowWayland wantedUIRole]).
+    return WL.wl_proxy_get_version(_display->_layerShell) >= 4 &&
+           [_delegate respondsToSelector: @selector(_floatsAboveApplications)] &&
+           [(NSWindow *) _delegate _floatsAboveApplications] && ![self belongsToShownWindow] &&
+           ![(NSWindow *) _delegate canBecomeKeyWindow]; // making it key would not bring the keyboard
+}
+
+// A pop-up window (a menu or completion list drawn by a toolkit) is placed next to something in a window that is shown.
+// The user may have moved that window, which a client is not told, so the pop-up is placed relative to it, as a popup.
+// Not so a window that says it is on every space or stays put, or that covers a screen: its place is one on the screen.
+- (BOOL) belongsToShownWindow {
+    NSWindow *window = _delegate;
+    if (_staysLayerSurface || ![self wantsPopupRole] || [window parentWindow] != nil)
+        return NO;
+    if ([window collectionBehavior] & (NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorStationary))
+        return NO;
+    for (NSScreen *screen in [NSScreen screens])
+        if (NSContainsRect(_frame, [screen frame]))
+            return NO;
+    return [_display popupParentForGenericPopup: self] != nil;
+}
+
+// Another application's fullscreen window is in a space of its own, where a window is shown that joins all spaces or is
+// allowed with fullscreen windows.
+- (BOOL) isShownAboveFullscreen {
+    NSWindow *window = _delegate;
+    for (; window != nil; window = [window parentWindow])
+        if ([window collectionBehavior] &
+            (NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary))
+            return YES;
+    return NO;
+}
+
+- (BOOL) getPlacedOrigin: (CGPoint *) origin {
+    return [(CGSWindowWayland *) _cgsWindow getPlacedLayerOrigin: origin];
+}
+
+- (NSInteger) layerRank {
+    // Above every level.
+    return (NSInteger) _level + ([self isShownAboveFullscreen] ? (NSInteger) 1 << 30 : 0);
 }
 
 #pragma mark - Mapping
@@ -662,15 +711,30 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 }
 
 - (void) ensureMapped {
+    if (!_mapped && !_invalidated && ![self isMenuBar] && [self wantsLayerSurface])
+        [_display orderLayerWindow: self above: YES other: nil];
+    else
+        [self ensureMappedUnsynced];
+    [self syncHeldBack];
+}
+
+// Shown anew: as another kind of surface, or above the surfaces shown since. That is no new window to take the focus.
+- (void) mapAgain {
+    _staysLayerSurface = _layerSurface != NULL;
+    [self unmapUnsynced];
+    _remappingForRole = YES;
     [self ensureMappedUnsynced];
+    _remappingForRole = _staysLayerSurface = NO;
     [self syncHeldBack];
 }
 
 - (void) ensureMappedUnsynced {
     if (_unmapPending && !_invalidated) {
-        // Ordered out and in again within one pass of the run loop: nothing changed for the window.
+        // Ordered out and in again within one pass of the run loop: nothing changed for the window, but its level or
+        // collection behavior may have, and layer surfaces were ordered without it.
         _unmapPending = NO;
         _shouldBeMapped = YES;
+        [self updateLayerRole];
         return;
     }
     if (_mapped || _invalidated)
@@ -728,6 +792,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     _pendingClientDecorated = _display->_decorationManager == NULL || forceClient || owner != nil;
 
     BOOL layerRole = [self wantsLayerSurface];
+    _mappedAboveFullscreen = layerRole && [self isShownAboveFullscreen];
     WaylandSurfaceRole wantedRole = layerRole ? WaylandSurfaceRoleLayer
                                   : parent != nil ? WaylandSurfaceRolePopup
                                   : owner != nil ? WaylandSurfaceRoleSubsurface : WaylandSurfaceRoleToplevel;
@@ -736,13 +801,14 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 
     // What the window is, for the window system window that makes the role.
     CGSToplevelHints hints = {
-        .kind = layerRole ? kCGSToplevelKindDock
+        .kind = layerRole ? ([self isMenuBar] ? kCGSToplevelKindDock : kCGSToplevelKindPlaced)
                           : parent == nil ? kCGSToplevelKindNormal
                           : tooltip ? kCGSToplevelKindTooltip
                           : menu ? kCGSToplevelKindDropdownMenu : kCGSToplevelKindPopupMenu,
         .transientFor = parent != nil ? parent->_cgsWindow : owner != nil ? owner->_cgsWindow : nil,
         .owned = owner != nil,
         .ownedRect = owner != nil ? [self surfaceRectForAttachment] : CGRectNull,
+        .aboveFullscreen = _mappedAboveFullscreen,
     };
     [_cgsWindow setToplevelHints: &hints];
     [self syncCGFrame];
@@ -763,6 +829,8 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     // (kCGSToplevelEventWillShow) before it commits the surface for the first time.
     [_cgsWindow orderWindow: kCGSOrderIn relativeTo: nil];
     _surfaceCommitted = YES;
+    if (layerRole && ![self isMenuBar])
+        [_display layerWindowMapped: self];
     _pendingWidth = _pendingHeight = 0;
     _pendingActivated = NO;
     _pendingFullscreen = NO;
@@ -841,11 +909,28 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 
 // The window's presentation can change while it is mapped (its collection behavior).
 - (void) presentationChanged {
+    [self updateLayerRole];
     if (!_mapped || _toplevel == NULL)
         return;
     [self updateTaskbarPresence];
     [self updateDialogForToplevel];
     [_display flush];
+}
+
+// What decides whether a window is a layer surface, and which, can change while it is mapped (its level, its collection
+// behavior). For a window that was ordered out it matters when it is ordered in again.
+- (void) updateLayerRole {
+    if (!_mapped || _unmapPending || [self isMenuBar])
+        return;
+    _staysLayerSurface = _layerSurface != NULL;
+    // A window that gets a layer surface, or one in another layer, is mapped anew by the ordering.
+    if ([self wantsLayerSurface] && (_layerSurface == NULL || [self isShownAboveFullscreen] != _mappedAboveFullscreen))
+        [self unmapUnsynced];
+    if ([self wantsLayerSurface])
+        [_display orderLayerWindow: self above: YES other: nil];
+    else if (_layerSurface != NULL)
+        [self mapAgain];
+    _staysLayerSurface = NO;
 }
 
 - (void) updateApplicationMenu {
@@ -955,7 +1040,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 // anew, so the unmap waits for the end of the pass and is dropped if the window is ordered in by then.
 // Windows that are not application toplevels (pop-ups, the menu bar, windows never shown) unmap at once.
 - (void) hideWindow {
-    if (!_mapped || _toplevel == NULL || _popup != NULL) {
+    if (!_mapped || (_toplevel == NULL && (_layerSurface == NULL || [self isMenuBar])) || _popup != NULL) {
         [self unmap];
         return;
     }
@@ -975,6 +1060,10 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     [delegate platformWindowDeactivated: self checkForAppDeactivation: NO];
 }
 
+- (BOOL) isUnmapPending {
+    return _unmapPending;
+}
+
 - (void) unmapIfPending {
     if (_unmapPending)
         [self unmap];
@@ -991,19 +1080,30 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     [self unmap];
 }
 
+- (void) mapOrderedAbove: (BOOL) above other: (WaylandWindow *) other {
+    if (_unmapPending)
+        [self ensureMapped];
+    if (_invalidated || [self isMenuBar] || ![self wantsLayerSurface]) {
+        [self ensureMapped];
+        return;
+    }
+    [_display orderLayerWindow: self above: above other: other];
+    [self syncHeldBack];
+}
+
 // Clients can't restack or focus toplevels; the compositor decides the stacking. Ordering next to another window of
 // the application is kept in the order the process knows of its windows (-[NSApplication orderedWindows] and
 // +[NSWindow windowNumbersWithOptions:] list that order), as on the other backends.
 - (void) placeAboveWindow: (NSInteger) otherNumber {
-    [self ensureMapped];
     WaylandWindow *other = otherNumber != 0 ? (WaylandWindow *) [WaylandWindow windowWithWindowNumber: otherNumber] : nil;
+    [self mapOrderedAbove: YES other: other];
     if ([other isKindOfClass: [WaylandWindow class]] && other != self)
         [_cgsWindow orderToplevelAbove: other->_cgsWindow];
 }
 
 - (void) placeBelowWindow: (NSInteger) otherNumber {
-    [self ensureMapped];
     WaylandWindow *other = otherNumber != 0 ? (WaylandWindow *) [WaylandWindow windowWithWindowNumber: otherNumber] : nil;
+    [self mapOrderedAbove: NO other: other];
     if ([other isKindOfClass: [WaylandWindow class]] && other != self)
         [_cgsWindow orderToplevelBelow: other->_cgsWindow];
 }
@@ -1220,6 +1320,11 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 }
 
 - (void) outputsChanged {
+    if (_layerSurface != NULL && ![self isMenuBar])
+        [_cgsWindow setToplevelFrame: NSRectToCGRect(_frame)];
+    // The compositor closed the layer surface with its output (see -layerDismissedDeferred:).
+    if ([self isMapDeferred] && [self wantsLayerSurface])
+        [self ensureMapped];
     if (_toplevel == NULL)
         return;
     _fullscreenRecheckPending = YES;
@@ -1244,7 +1349,10 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 }
 
 - (void) setLevel: (int) value {
-    _level = value;
+    if (value != _level) {
+        _level = value;
+        [self updateLayerRole];
+    }
     [self updateLevelParent];
     [self updateDialogForToplevel];
 }
@@ -2012,6 +2120,9 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         if (_subsurfaceOwner != nil)
             [_display performAfterRunLoopPassTarget: self action: @selector(ownerLostDeferred:) object: [NSNumber numberWithUnsignedInteger: _surfaceGeneration] other: nil];
         break;
+    case kCGSToplevelEventDisplayLeft:
+        [_display performAfterRunLoopPassTarget: self action: @selector(displayLeftDeferred:) object: [NSNumber numberWithUnsignedInteger: _surfaceGeneration] other: nil];
+        break;
     case kCGSToplevelEventContentsShown:
         [_display performAfterRunLoopPassTarget: _display
                                          action: @selector(mapPopupsWaitingForParent)
@@ -2057,9 +2168,10 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
 // The end of a configure sequence of the compositor: apply the toplevel state.
 - (void) configured: (const CGSToplevelConfigure *) configure {
     if (_layerSurface != NULL) {
-        // A zero size leaves the choice to the client.
-        _pendingWidth = configure->width != 0 ? configure->width : (int32_t) ceil(_frame.size.width);
-        _pendingHeight = configure->height != 0 ? configure->height : (int32_t) ceil(_frame.size.height);
+        // A zero size leaves the choice to the client. A window at its frame has the size it asked for.
+        BOOL placed = ![self isMenuBar];
+        _pendingWidth = placed ? 0 : configure->width != 0 ? configure->width : (int32_t) ceil(_frame.size.width);
+        _pendingHeight = placed ? 0 : configure->height != 0 ? configure->height : (int32_t) ceil(_frame.size.height);
         _pendingActivated = NO;
         _pendingMaximized = _pendingFullscreen = NO;
         [self scheduleConfigureApply];
@@ -2104,7 +2216,7 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
 - (void) dismissed {
     NSUInteger generation = _surfaceGeneration;
     if (_layerSurface != NULL) {
-        // The bar is not a window the user closed, so it is only hidden.
+        // It is not a window the user closed, so it is only hidden.
         [_display performAfterDispatchTarget: self
                                       action: @selector(layerDismissedDeferred:)
                                       object: [NSNumber numberWithUnsignedInteger: generation]
@@ -2122,21 +2234,44 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     if (_invalidated || _surfaceGeneration != [generation unsignedIntegerValue] || _subsurfaceOwner == nil)
         return;
     BOOL wanted = _shouldBeMapped;
-    [self unmapUnsynced];
-    if (wanted) {
-        // The window was on the screen and only gets another kind of role: that is no new window to take the focus.
-        _remappingForRole = YES;
-        [self ensureMappedUnsynced];
-        _remappingForRole = NO;
-    }
+    if (wanted)
+        [self mapAgain];
+    else
+        [self unmapUnsynced];
     [_display flush];
 }
 
 - (void) layerDismissedDeferred: (NSNumber *) generation {
     if (!_mapped || _surfaceGeneration != [generation unsignedIntegerValue])
         return;
+    BOOL orderedOut = _unmapPending;
     [self unmap];
-    [_delegate orderOut: nil];
+    if ([self isMenuBar]) {
+        [_delegate orderOut: nil];
+        return;
+    }
+    if (orderedOut)
+        return;
+    // The window stays ordered in, and is shown on the displays that are left: now, when they are known, or once they are
+    // (-outputsChanged).
+    _shouldBeMapped = _mapDeferred = YES;
+    if ([(CGSWindowWayland *) _cgsWindow placedLayerSurfaceLeftOutput])
+        [self ensureMapped];
+    [self syncHeldBack];
+}
+
+- (void) displayLeftDeferred: (NSNumber *) generation {
+    // A window the user is dragging keeps its surface, which the pointer's events go to until the button is released (see
+    // -pointerReleased).
+    if (_mapped && !_unmapPending && _surfaceGeneration == [generation unsignedIntegerValue] &&
+        ![_display pointerHeldInWindow: self] &&
+        [(CGSWindowWayland *) _cgsWindow placedLayerSurfaceLeftOutput])
+        [self mapAgain];
+}
+
+- (void) pointerReleased {
+    if (_layerSurface != NULL && ![self isMenuBar])
+        [_display performAfterRunLoopPassTarget: self action: @selector(displayLeftDeferred:) object: [NSNumber numberWithUnsignedInteger: _surfaceGeneration] other: nil];
 }
 
 - (void) popupDismissedDeferred: (NSNumber *) generation tooltip: (NSNumber *) tooltip {

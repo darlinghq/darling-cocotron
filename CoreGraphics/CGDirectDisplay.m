@@ -253,7 +253,7 @@ CGError _CGSDisplaySetScreenWindow(CGDirectDisplayID display, CGSConnectionID ci
     if (size.width < 1 || size.height < 1 || size.width > available.width || size.height > available.height)
         return kCGErrorRangeCheck;
     CGSConnection *connection = _CGSConnectionForID(cid);
-    CGSWindow *window = [[connection windowForId: wid] retain];
+    CGSWindow *window = [connection copyWindowForId: wid];
     if (window == nil)
         return kCGErrorIllegalArgument;
 
@@ -3049,6 +3049,12 @@ CGImageRef CGSCopyScreenImage(CGRect rect, bool showsCursor) {
 }
 
 #if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
+// `rect` in the desktop's global space, in which a ScreenCast portal tells where its streams are.
+__attribute__((visibility("hidden"))) CGRect CGSDesktopRect(CGRect rect) {
+    CGPoint origin = [[windowSystemScreens(NULL) firstObject] desktopOrigin];
+    return CGRectOffset(rect, origin.x, origin.y);
+}
+
 // One captured frame, converted into the caller's pixels by the stream's frame callback.
 typedef struct {
     pthread_mutex_t lock;
@@ -3107,10 +3113,11 @@ CGImageRef CGDisplayCreateImageForRect(CGDirectDisplayID display, CGRect rect) {
 
     {
         struct darling_screen_capture_callbacks callbacks;
+        CGRect desktop = CGSDesktopRect(bounds);
         memset(&callbacks, 0, sizeof(callbacks));
         callbacks.frame = CGDisplayImageGrabFrame;
-        result = darling_screen_capture_open((int32_t) bounds.origin.x, (int32_t) bounds.origin.y,
-            (uint32_t) bounds.size.width, (uint32_t) bounds.size.height, 1,
+        result = darling_screen_capture_open((int32_t) desktop.origin.x, (int32_t) desktop.origin.y,
+            (uint32_t) desktop.size.width, (uint32_t) desktop.size.height, 1,
             darling_screen_capture_supports_hdr() ? 1 : 0, &callbacks, &grab, &stream);
     }
     if (result == 0 && stream != NULL) {

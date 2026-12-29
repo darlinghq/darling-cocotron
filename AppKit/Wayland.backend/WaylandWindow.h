@@ -118,6 +118,8 @@ typedef enum {
     // Ordered in by an application that may not take the input focus, so not mapped yet (see
     // -mapWouldTakeFocusFromOthers).
     BOOL _mapDeferred;
+    BOOL _staysLayerSurface; // it is one, and is mapped again
+    BOOL _mappedAboveFullscreen; // the layer it was mapped in (see -isShownAboveFullscreen)
     // The window was ordered out and is still mapped: the unmap waits for the end of the run loop pass, in
     // case the window is ordered in again within it (see -hideWindow).
     BOOL _unmapPending;
@@ -216,6 +218,13 @@ typedef enum {
 - (uint32_t) popupGrabSerial;
 // Whether the window is shown as a layer surface, as the menu bar is.
 - (BOOL) wantsLayerSurface;
+// The place of a window that is a layer surface of its own among the others: higher is further in front.
+- (NSInteger) layerRank;
+- (void) mapAgain;
+- (BOOL) isUnmapPending;
+- (void) pointerReleased;
+// Where a window that is a layer surface of its own is on the screen (see -[CGSWindowWayland getPlacedLayerOrigin:]).
+- (BOOL) getPlacedOrigin: (CGPoint *) origin;
 - (struct wl_proxy *) xdgSurface;
 - (void) unmap;
 // Tells the compositor where the application's main menu is (KDE's appmenu

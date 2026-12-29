@@ -43,6 +43,12 @@ extern NSString *const CGSubWindowBackdropDidChangeNotification;
 // The pixels the owner drew in the -backdropCaptureRect it was given: RGBA, 8 bits each, the top row first.
 - (void) setBackdropPixels: (const void *) pixels bytesPerRow: (size_t) bytesPerRow inRect: (CGRect) rect;
 
+// For the surface of an application's OpenGL context, which shows nothing until a frame was swapped to it:
+// -showAtFirstPresent keeps the subwindow out of sight, and -willPresent, called on the swapping thread before its
+// first swap, shows it. Backends whose subwindows are invisible without a frame need neither.
+- (void) showAtFirstPresent;
+- (void) willPresent;
+
 // Present after a successful drawable swap, on the window/UI thread.
 - (void) flush;
 - (BOOL) requiresMainThreadPresentation;
