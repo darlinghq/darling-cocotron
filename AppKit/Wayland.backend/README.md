@@ -66,6 +66,20 @@ chooses by the globals the compositor advertises, never by the application:
   - When a classic program's first window is closed, the next one takes its place and the others follow it.
   - When a classic program shows a window that the first one lies fully inside of, that window takes the place of the first one, which
     is attached to it, below it: a program that covers the screen with a backdrop and then with a larger window has both in place.
+- **wlr-layer-shell version 4** (`zwlr_layer_shell_v1`, KWin and the wlroots compositors; not Mutter or Weston), for windows
+  that are above the windows of other applications whether or not their own is active: borderless windows at the main menu
+  level and above that are panels or cannot become key, borderless nonactivating panels above the normal level that stay
+  when the application is not active, and their child windows (`DarlingWindowFloatsAboveApplications`). Each is a layer
+  surface exactly at its frame on the display that has most of it.
+  - It is above all ordinary windows, in the layer of the desktop's panels. It is above another application's fullscreen
+    window only if it joins all spaces or is a fullscreen auxiliary window (its collection behavior). The protocol cannot
+    put it between two applications' windows.
+  - It does not take the keyboard. A window that can become key stays an ordinary one.
+  - The compositor stacks these windows in the order they were shown in, so a window that has to go above one shown later is
+    shown anew. The user cannot move them with the compositor's own means; a drag that the program starts
+    (`-performWindowDragWithEvent:`, or a window movable by its background) works.
+  - A pop-up window that a program draws itself (not a panel, without a parent window) stays an `xdg_popup` of the
+    window it belongs to while one is shown, because a client is not told where the user moved that window.
 - A compositor that offers a zone protocol (`ext-zones`, still experimental as `xx-zones`) could place every window; the
   backend does not use it yet.
 

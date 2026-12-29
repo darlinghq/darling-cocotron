@@ -153,6 +153,9 @@ static int CGSWaylandDispatchEvent(const void *kind, void *proxy, uint32_t opcod
             case CGSWaylandObjectFrameCallback:
                 [(CGSWindowWayland *) object frameCallbackDone: (struct wl_proxy *) proxy];
                 break;
+            case CGSWaylandObjectLayerPlaceSync:
+                [(CGSWindowWayland *) object layerPlaceTaken: (struct wl_proxy *) proxy];
+                break;
             case CGSWaylandObjectFractionalScale:
                 if (opcode == WP_FRACTIONAL_EV_PREFERRED)
                     [(CGSWindowWayland *) object preferredScaleChanged: args[0].u];
@@ -2292,7 +2295,12 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
     return window;
 }
 
-- (void) pointerEnteredSurface: (struct wl_proxy *) surface {
+- (void) pointerEnteredSurface: (struct wl_proxy *) surface pressed: (BOOL) pressed {
+    // KWin (6.3.6), which has the plasma shell, activates a surface that starts to accept the keyboard: at the press, or
+    // the pointer moving over the window would take the keyboard. The wlroots compositors give it only to one that accepts
+    // it before the press.
+    if (_plasmaShell != NULL && !pressed)
+        return;
     CGPoint origin;
     [[[self windowOfPointerSurface: surface origin: &origin] subsurfaceRoot] pointerEnteredSurfaceTree];
 }

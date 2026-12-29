@@ -233,6 +233,7 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
 - (NSView *) _firstKeyViewInReadingOrder;
 - (void) _makeFirstResponder: (NSResponder *) responder selecting: (NSSelectionDirection) direction;
 - (void) _passKeyToFrontmostWindow;
+- (DarlingWindowTraits) _windowTraits;
 @end
 
 @interface NSApplication (private)
@@ -3016,7 +3017,18 @@ static NSArray *onScreenWindowDescriptions(void) {
 // shown, as the answers depend on the window's state then (a child window is attached by then, the
 // window is visible, so -canBecomeMainWindow answers for a window that is on screen).
 - (int) _windowPresentation {
-    DarlingWindowTraits traits = {
+    DarlingWindowTraits traits = [self _windowTraits];
+    return DarlingWindowPresentationFor(&traits);
+}
+
+// Whether the window is above the windows of other applications (see DarlingWindowPresentation.h for the rule).
+- (BOOL) _floatsAboveApplications {
+    DarlingWindowTraits traits = [self _windowTraits];
+    return DarlingWindowFloatsAboveApplications(&traits);
+}
+
+- (DarlingWindowTraits) _windowTraits {
+    return (DarlingWindowTraits) {
         .leavesWindowCycle = ([self collectionBehavior] & (NSWindowCollectionBehaviorTransient |
                                                           NSWindowCollectionBehaviorStationary |
                                                           NSWindowCollectionBehaviorIgnoresCycle)) != 0,
@@ -3029,9 +3041,12 @@ static NSArray *onScreenWindowDescriptions(void) {
         .isTooltip = [self isKindOfClass: [NSToolTipWindow class]],
         .isModal = [self isSheet] || [NSApp modalWindow] == self,
         .ignoresMouse = [self ignoresMouseEvents],
+        .isNonactivatingPanel = (NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskNonactivatingPanel) != 0 &&
+                                [self isKindOfClass: [NSPanel class]],
+        .hidesOnDeactivate = [self hidesOnDeactivate],
+        .parentFloats = [[self parentWindow] _floatsAboveApplications],
         .level = [self level],
     };
-    return DarlingWindowPresentationFor(&traits);
 }
 
 - (BOOL) canBecomeVisibleWithoutLogin {

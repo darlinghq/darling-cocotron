@@ -110,6 +110,8 @@ static void UpdateSubwindowEDRContent(CALayer *layer, CGSubWindow *subwindow) {
         return nil;
     }
 
+    [self _updateSurfaceOpacity: nil];
+
     _frame = rect;
     _clipRect = CGRectInfinite;
     _deleteTextureIds = [[NSMutableArray alloc] init];
@@ -119,6 +121,18 @@ static void UpdateSubwindowEDRContent(CALayer *layer, CGSubWindow *subwindow) {
                                             options: nil] retain];
 
     return self;
+}
+
+// The window system blends what the context draws with what is below, unless the root layer says that nothing shows
+// through. The surface of a context is opaque by default, but only some EGL drivers can enforce that
+// (EGL_EXT_present_opaque): with them the parts that no layer draws were black.
+// Test: tests/quartzcore-layer-context-opacity.m
+- (void) _updateSurfaceOpacity: (CALayer *) root {
+    GLint wanted = [root isOpaque] && [root opacity] >= 1 && [root cornerRadius] == 0 && [root mask] == nil;
+    GLint opacity = -1;
+    CGLGetParameter(_glContext, kCGLCPSurfaceOpacity, &opacity);
+    if (opacity != wanted)
+        CGLSetParameter(_glContext, kCGLCPSurfaceOpacity, &wanted);
 }
 
 - (void) dealloc {
@@ -402,6 +416,9 @@ static BOOL drawableSizes(CGSubWindow *subwindow, CGSize size, GLint *width,
         return;
 
     @try {
+        // The context is current: a change makes its window surface again.
+        [self _updateSurfaceOpacity: layer];
+
         // A context's draw and read buffers start out as NONE when it is first
         // made current without a window surface, and a Metal layer does that to
         // create its drawables. Attaching the window later does not change them,

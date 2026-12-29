@@ -1,8 +1,8 @@
 # Copyright (C) 2026 Darling contributors
 #
 # Private compositors without a real screen for the tests in this directory: KWin or sway, each with an output at the origin
-# and a second one with another scale to the right of it. Where a window is comes from the compositor: from KWin's window
-# list, or from a picture of sway's outputs.
+# and a second one with another scale to the right of it, with a virtual pointer and keyboard. Where a window is comes
+# from the compositor: from KWin's window list, or from a picture of sway's outputs.
 import os
 import re
 import signal
@@ -13,7 +13,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "appkit-global-menu"))
-from common import Bus, check, finish, read, require_no_lockscreen  # noqa: E402,F401
+from common import Bus, check, finish, read, require_no_lockscreen, start_virtual_input  # noqa: E402,F401
 
 WIDTH, HEIGHT = 1280, 720  # the first output
 
@@ -23,6 +23,14 @@ def wait_until(condition, seconds=10):
     while not condition() and time.time() < end:
         time.sleep(0.1)
     return condition()
+
+
+def build(work, name, source, protocol, header):
+    exe, code = os.path.join(work, name), os.path.join(work, name + "-protocol.c")
+    subprocess.run(["wayland-scanner", "client-header", protocol, os.path.join(work, header)], check=True)
+    subprocess.run(["wayland-scanner", "private-code", protocol, code], check=True)
+    subprocess.run(["cc", "-I", work, "-o", exe, source, code, "-lwayland-client", "-lm"], check=True)
+    return exe
 
 
 class Desktop:
@@ -48,18 +56,30 @@ class Desktop:
     def close(self):
         for program in self.programs:
             program.stop()
-        self.compositor.terminate()
-        self.compositor.wait()
+        for process in (self.input, self.compositor):
+            process.terminate()
+            process.wait()
         self.bus.close()
         print("work directory: " + self.work)
+
+    def send(self, *commands, wait=0.3):
+        for command in commands:
+            self.input.stdin.write(command + "\n")
+            self.input.stdin.flush()
+            self.input.stdout.readline()
+        time.sleep(wait)
 
 
 class Kwin(Desktop):
     second = (WIDTH, 0, 1440, 2560)
+    gives_keyboard_at_once = True
 
     def __init__(self):
         super().__init__()
         self.env["KWIN_WAYLAND_NO_PERMISSION_CHECKS"] = "1"
+        os.mkdir(self.env["XDG_CONFIG_HOME"])
+        with open(os.path.join(self.env["XDG_CONFIG_HOME"], "kwinrc"), "w") as f:
+            f.write("[EdgeBarrier]\nEdgeBarrier=0\n")  # it holds the pointer back between two outputs
         self.start(["kwin_wayland", "--virtual", "--no-lockscreen", "--width", str(2 * WIDTH), "--height", str(2 * HEIGHT),
                     "--output-count", "2"])
         require_no_lockscreen(self.compositor)
@@ -68,6 +88,10 @@ class Kwin(Desktop):
                        env=dict(self.env, QT_QPA_PLATFORM="wayland"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                        timeout=30, check=True)
         time.sleep(1)
+        exe = build(self.work, "fake-input", os.path.join(HERE, "..", "kwin-fake-input.c"),
+                    os.environ["KWIN_FAKE_INPUT_XML"], "fake-input-client-protocol.h")
+        self.input = subprocess.Popen([exe], env=self.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.input.stdout.readline()
         self.scripts = 0
 
     def stack(self):
@@ -88,9 +112,31 @@ class Kwin(Desktop):
     def place(self, color, width, height):
         return next((w[:2] for w in self.stack() if w[2:] == (width, height)), None)
 
+    def is_above(self, one, other):
+        """Whether the first of two windows, which are (color, width, height), is above the second."""
+        sizes = [w[2:] for w in self.stack()]
+        return one[1:] in sizes and (other[1:] not in sizes or sizes.index(one[1:]) > sizes.index(other[1:]))
+
+    def click(self, x, y):
+        self.send("abs %d %d" % (x - 1, y - 1), "rel 1 1", "button 272 1", "button 272 0")
+
+    def drag(self, points):
+        self.send("abs %d %d" % points[0], "button 272 1")
+        # As a tablet of a virtual machine does, and then as a mouse.
+        half = len(points) // 2
+        for point in points[1:half]:
+            self.send("abs %d %d" % point, wait=0.02)
+        for (x0, y0), (x1, y1) in zip(points[half - 1:], points[half:]):
+            self.send("rel %d %d" % (x1 - x0, y1 - y0), wait=0.02)
+        self.send("button 272 0")
+
+    def key(self, code):
+        self.send("key %d 1" % code, "key %d 0" % code)
+
 
 class Sway(Desktop):
     second = (WIDTH, 0, 800, 600)
+    gives_keyboard_at_once = False
 
     def __init__(self):
         super().__init__()
@@ -101,6 +147,7 @@ class Sway(Desktop):
             f.write("xwayland disable\noutput HEADLESS-2 mode %dx%d position 0 0\n"
                     "output HEADLESS-1 mode 1600x1200 position %d 0 scale 2\n" % (WIDTH, HEIGHT, WIDTH))
         self.start(["sway", "-c", config])
+        self.input = start_virtual_input(self.work, self.env, WIDTH + 800, HEIGHT)
 
     def picture(self):
         path = os.path.join(self.work, "picture.ppm")
@@ -133,6 +180,22 @@ class Sway(Desktop):
         place = (round(min(xs) / scale), round(min(ys) / scale))
         # grim blends the edges of an output that it scales up to the scale of the other.
         return place if abs(size[0] - width) <= 1 and abs(size[1] - height) <= 1 else place + size
+
+    def is_above(self, one, other):
+        """The first of the two has to be inside the second."""
+        return self.place(*one) is not None
+
+    def click(self, x, y):
+        self.send("move %d %d" % (x - 1, y - 1), "move %d %d" % (x, y), "click")
+
+    def drag(self, points):
+        self.send("move %d %d" % points[0], "down")
+        for point in points[1:]:
+            self.send("move %d %d" % point, wait=0.02)
+        self.send("up")
+
+    def key(self, code):
+        self.send("key %d" % code)
 
 
 class Program:
@@ -175,6 +238,23 @@ class Program:
 
 def start_desktop():
     return {"kwin": Kwin, "sway": Sway}[sys.argv[2] if len(sys.argv) > 2 else "kwin"]()
+
+
+def start_inactive(desktop, path):
+    """Two programs: one with a window that has the keyboard, and one that is not active, because the user clicked on that
+    window, and shows no window."""
+    other = Program(desktop, path)
+    other.tell("new 00ff00 titled 0 100 60 900 500")
+    other.tell("key 00ff00", 1.5)
+    program = Program(desktop, path)
+    program.tell("new 808080 titled 0 1020 60 200 200")
+    program.tell("key 808080", 1.5)
+    desktop.click(250, 400)
+    program.tell("hide 808080", 1)
+    program.tell("state")
+    state = program.lines("STATE")[-1]
+    check(state.startswith("STATE active 0 key none"), "the program is not active (%s)" % state[6:])
+    return other, program
 
 
 def expect_place(desktop, window, frame, what):
