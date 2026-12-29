@@ -153,6 +153,9 @@ static int CGSWaylandDispatchEvent(const void *kind, void *proxy, uint32_t opcod
             case CGSWaylandObjectFrameCallback:
                 [(CGSWindowWayland *) object frameCallbackDone: (struct wl_proxy *) proxy];
                 break;
+            case CGSWaylandObjectLayerPlaceSync:
+                [(CGSWindowWayland *) object layerPlaceTaken: (struct wl_proxy *) proxy];
+                break;
             case CGSWaylandObjectFractionalScale:
                 if (opcode == WP_FRACTIONAL_EV_PREFERRED)
                     [(CGSWindowWayland *) object preferredScaleChanged: args[0].u];

@@ -146,6 +146,9 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     NSMutableArray *_outputs;
     // WaylandWindows, not retained, most recently activated first.
     CFMutableArrayRef _windows;
+    // The windows shown as layer surfaces of their own (not the menu bar), lowest first: the compositor stacks them in the
+    // order they were mapped in.
+    CFMutableArrayRef _layerWindows;
     NSMutableArray *_afterDispatch;
     BOOL _afterDispatchRunQueued;
 
@@ -244,6 +247,9 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
 - (void) windowCreated: (WaylandWindow *) window;
 - (void) windowActivated: (WaylandWindow *) window;
 - (void) windowUnmapped: (WaylandWindow *) window;
+- (void) layerWindowMapped: (WaylandWindow *) window;
+- (BOOL) pointerHeldInWindow: (WaylandWindow *) window;
+- (void) orderLayerWindow: (WaylandWindow *) window above: (BOOL) above other: (WaylandWindow *) other;
 - (void) applicationFocusMayHaveLeft;
 - (void) menuGrabEndedByCompositor;
 - (BOOL) applicationKeepsFocusOfWindow: (WaylandWindow *) window;
