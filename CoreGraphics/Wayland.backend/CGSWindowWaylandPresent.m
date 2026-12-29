@@ -426,8 +426,19 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
 // configured, the last configure applied by the UI layer, and no change of fullscreen waiting for the compositor's answer.
 - (void) presentBackingIfPossible {
     if (!_uiBackingPending || !_ui || !_shown || _role == CGSWaylandRoleNone || _surface == NULL || !_uiConfigureApplied ||
-        _uiConfigureUnapplied || _uiFrameCallback != NULL || _uiFullscreenSettling || _uiBacking == nil)
+        _uiConfigureUnapplied || _uiFullscreenSettling || _uiBacking == nil)
         return;
+
+    // A compositor need not send the frame callback of a surface that nothing shows, as a window that a drawable's
+    // subsurface covers as a whole (sway does not). A new size does not wait for it: the window's geometry follows the
+    // commit, and the subsurface is clipped to the old geometry until then.
+    // Test: tests/appkit-wayland-release-after-done.sh (mode covered)
+    if (_uiFrameCallback != NULL) {
+        int32_t newWidth = _uiLogicalSize.width >= 1 ? (int32_t) _uiLogicalSize.width : (int32_t) _uiBackingWidth;
+        int32_t newHeight = _uiLogicalSize.height >= 1 ? (int32_t) _uiLogicalSize.height : (int32_t) _uiBackingHeight;
+        if (CGSizeEqualToSize(_uiCommittedSize, CGSizeMake(newWidth, newHeight)))
+            return;
+    }
 
     size_t width = _uiBackingWidth, height = _uiBackingHeight;
     size_t sourceStride = _uiBackingRowBytes;
@@ -527,6 +538,8 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
 
     BOOL first = _uiCommittedSize.width < 1;
     _uiCommittedSize = CGSizeMake(logicalWidth, logicalHeight);
+    if (_uiFrameCallback != NULL)
+        WL.wl_proxy_destroy(_uiFrameCallback);
     _uiFrameCallback = [self newFrameCallback];
 
     [self updateWindowGeometryForSize: _uiCommittedSize];

@@ -25,6 +25,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSPasteboardAliases.h"
 #import "NSMainThreadCall.h"
 #import <LaunchServices/LaunchServices.h>
+#import <HIServices/Pasteboard.h>
 #import <CoreFoundation/CFPasteboard_Private.h>
 #import <objc/runtime.h>
 #include <pthread.h>
@@ -634,6 +635,9 @@ static NSMutableDictionary *uniquePasteboards;
     return status;
 }
 
+// AppKit's string type can also be supplied by the Pasteboard Manager's legacy text view.
+static NSString *const kTraditionalMacText = @"com.apple.traditional-mac-plain-text";
+
 - (NSArray<NSPasteboardType> *) _typesOfItemID: (CFPasteboardItemID) item {
     NSPasteboardCFState *state = CF_STATE(self);
     CFArrayRef flavors = NULL;
@@ -641,6 +645,9 @@ static NSMutableDictionary *uniquePasteboards;
         return nil;
     NSArray *types = [[(NSArray *) flavors copy] autorelease];
     CFRelease(flavors);
+    if ([types containsObject: kTraditionalMacText] &&
+        ![NSPasteboardCanonicalTypes(types) containsObject: NSPasteboardTypeString])
+        return [types arrayByAddingObject: NSPasteboardTypeString];
     return types;
 }
 
@@ -664,6 +671,19 @@ static NSMutableDictionary *uniquePasteboards;
             return [(NSData *) data autorelease];
         if (status != kCFPasteboardBadFlavor)
             return nil;
+    }
+    if ([canonical isEqual: NSPasteboardTypeString]) {
+        CFPasteboardFlavorFlags flags;
+        if (CFPasteboardGetDataFlags(state->cf, item, (CFStringRef) kTraditionalMacText, &flags) == kCFPasteboardSuccess) {
+            PasteboardRef board = NULL;
+            CFDataRef data = NULL;
+            if (PasteboardCreate((CFStringRef) state->name, &board) == noErr) {
+                PasteboardSynchronize(board);
+                PasteboardCopyItemFlavorData(board, (PasteboardItemID) (uintptr_t) item, (CFStringRef) canonical, &data);
+                CFRelease(board);
+            }
+            return [(NSData *) data autorelease];
+        }
     }
     return nil;
 }
