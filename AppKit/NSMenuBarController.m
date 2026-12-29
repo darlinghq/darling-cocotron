@@ -118,7 +118,7 @@ static void ownershipNotified(void *controller);
 // The controller that has the main menu. A display also makes controllers without one, to look for a global menu.
 static NSMenuBarController *mainMenuController;
 
-static NSString *applicationName(void) {
++ (NSString *) applicationName {
     NSBundle *bundle = [NSBundle mainBundle];
     NSString *name = [bundle objectForInfoDictionaryKey: @"CFBundleDisplayName"];
 
@@ -364,7 +364,7 @@ static const NSTimeInterval barHideDelay = 0.5;
     [self cancelHide];
     if (_bar == nil)
         _bar = [[NSMenuBarWindow alloc] initWithMenu: _menu
-                                     applicationName: applicationName()];
+                                     applicationName: [NSMenuBarController applicationName]];
     [_bar placeAtTopOfScreen];
     // The bar is updated on every pass of the run loop that finds its state
     // changed; a bar that is already shown stays where it is.

@@ -25,17 +25,6 @@
 
 @implementation X11AppMenu
 
-static NSString *applicationName(void) {
-    NSBundle *bundle = [NSBundle mainBundle];
-    NSString *name = [bundle objectForInfoDictionaryKey: @"CFBundleDisplayName"];
-
-    if ([name length] == 0)
-        name = [bundle objectForInfoDictionaryKey: @"CFBundleName"];
-    if ([name length] == 0)
-        name = [[NSProcessInfo processInfo] processName];
-    return name;
-}
-
 - (instancetype) initWithDisplay: (Display *) display exporting: (BOOL) exporting {
     if ((self = [super init]) == nil)
         return nil;
@@ -65,7 +54,7 @@ static NSString *applicationName(void) {
 
     _exporter = [[NSDBusMenu alloc] initWithSessionBus];
     [_exporter setDelegate: self];
-    [_exporter setApplicationName: applicationName()];
+    [_exporter setApplicationName: [NSMenuBarController applicationName]];
 }
 
 - (BOOL) globalMenuPresent {
