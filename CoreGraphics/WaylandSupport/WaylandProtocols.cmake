@@ -28,6 +28,8 @@ if (WAYLAND_SCANNER_FOUND AND WAYLAND_PROTOCOLS_FOUND)
 endif ()
 
 set(WAYLAND_PROTOCOL_FILES
+	"${CMAKE_CURRENT_LIST_DIR}/protocols/ext-data-control-v1.xml"
+	"${CMAKE_CURRENT_LIST_DIR}/protocols/wlr-data-control-unstable-v1.xml"
 	"${WAYLAND_CORE_PROTOCOL_DIR}/wayland.xml"
 	"${WAYLAND_PROTOCOLS_DIR}/stable/xdg-shell/xdg-shell.xml"
 	"${WAYLAND_PROTOCOLS_DIR}/stable/viewporter/viewporter.xml"

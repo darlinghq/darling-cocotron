@@ -7,6 +7,8 @@
 #  2. the host copies text, then HTML, and a process without AppKit pastes it;
 #  3. a process without AppKit copies, an AppKit process pastes it (NSPasteboard);
 #  4. an AppKit process copies (NSPasteboard), a process without AppKit pastes it.
+# Further down: the legacy text flavor, a process without a window, and that one host copy changes the pasteboard once
+# however many processes watch the host's clipboard.
 # BACKEND=x11 (default; DISPLAY names the X server, xclip is the host client) or BACKEND=wayland (WAYLAND_DISPLAY,
 # XDG_RUNTIME_DIR name a headless sway, wl-copy and wl-paste are the host clients, wtype types a key into the
 # focused window so that the compositor gives the client the keyboard focus and an input serial).
@@ -84,4 +86,45 @@ ready "$TMP/p4" ready; sleep 1; kick
 wait $!
 check "a process without AppKit pastes what NSPasteboard copied" $?
 wait
+# 5. The same bytes that a classic program writes become UTF-8 and ICCCM STRING on request.
+$DARLING shell "${GENV[@]}" "$CGBIN" copylegacy 12 </dev/null >"$TMP/c5" 2>&1 &
+ready "$TMP/c5" copied; kick; sleep 1
+[ "$(host_get UTF8_STRING)" = "$(printf 'caf\303\251\nnext')" ]
+check "legacy text is offered as UTF8_STRING with LF" $?
+[ "$(host_get STRING)" = "$(printf 'caf\351\nnext')" ]
+check "legacy text is offered as Latin-1 STRING" $?
+[ "$(host_get "text/plain;charset=utf-8")" = "$(printf 'caf\303\251\nnext')" ]
+check "legacy text is offered as UTF-8 MIME text" $?
+wait
+
+$DARLING shell "${GENV[@]}" "$CGBIN" copyboth 10 </dev/null >"$TMP/c5b" 2>&1 &
+ready "$TMP/c5b" copied; kick; sleep 1
+[ "$(host_get)" = "explicit" ]
+check "stored UTF-8 takes precedence over legacy text" $?
+wait
+
+# 6. With data control on Wayland, a connection with no window sees a later host copy.
+if [ "$BACKEND" = x11 ] || { command -v wayland-info >/dev/null &&
+    wayland-info 2>/dev/null | grep -Eq 'ext_data_control_manager_v1|zwlr_data_control_manager_v1'; }; then
+	$DARLING shell "${GENV[@]}" /usr/bin/env -u HOSTCLIP_WINDOW "$CGBIN" paste 10 "host-background-$$" </dev/null >"$TMP/p6" 2>&1 &
+	reader=$!
+	ready "$TMP/p6" ready
+	host_set "host-background-$$"
+	wait $reader
+	check "a windowless process notices a later host copy" $?
+
+	# 7
+	for n in 1 2 3; do
+		$DARLING shell "${GENV[@]}" /usr/bin/env -u HOSTCLIP_WINDOW "$CGBIN" count 15 "host-once-$$" </dev/null >"$TMP/n$n" 2>&1 &
+		ready "$TMP/n$n" ready
+	done
+	sleep 1
+	host_set "host-once-$$"
+	sleep 18
+	[ "$(cat "$TMP"/n[123] | grep -c '^rose 1$')" = 3 ]
+	once=$?
+	[ $once = 0 ] || head "$TMP"/n[123]
+	(exit $once)
+	check "one host copy changes the pasteboard once with three watching processes" $?
+fi
 exit $status
