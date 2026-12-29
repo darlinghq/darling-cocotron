@@ -1134,6 +1134,21 @@ CGError _CGSWindowSetStyle(CGSConnectionID cid, CGSWindowID wid, uint32_t styleF
     return error;
 }
 
+// Has the window system move the window with the mouse button that is down, as a drag of its title bar does; for a window that
+// draws its own frame. An error where the window system cannot (the window is attached to another one, say).
+CGError _CGSWindowBeginMove(CGSConnectionID cid, CGSWindowID wid)
+{
+    CGSConnection *connection = _CGSConnectionForID(cid);
+    if (connection == nil)
+        return kCGErrorInvalidConnection;
+    CGSWindow *window = [[connection windowForId: wid] retain];
+    if (window == nil)
+        return kCGErrorIllegalArgument;
+    CGError error = [window beginToplevelMoveByWindowSystem];
+    [window release];
+    return error;
+}
+
 CGError _CGSWindowSetOwner(CGSConnectionID cid, CGSWindowID wid, CGSWindowID owner)
 {
     CGSConnection *connection = _CGSConnectionForID(cid);

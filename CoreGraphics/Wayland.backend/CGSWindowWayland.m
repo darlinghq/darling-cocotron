@@ -3177,6 +3177,30 @@ static const CGFloat kTitleStripHeight = 22;
     return surface;
 }
 
+// kCGSOrderAbove without a sibling is the front of the process' windows of the level. The compositor stacks toplevels,
+// but the order within a toplevel's surfaces is ours: this window (and what it is attached to) goes above the other
+// attached windows, and the windows attached to it that are not of a higher level go below it.
+- (void) raiseAmongAttachedWindows {
+    int depth = 0;
+    for (CGSWindowWayland *window = self; window->_role == CGSWaylandRoleSubsurface && depth < 16;
+         window = window->_subsurfaceParent, depth++) {
+        CGSWindowWayland *front = nil;
+        for (CGSWindowWayland *sibling in [window->_subsurfaceParent subsurfaceChildrenFrontFirst])
+            if (sibling != window && sibling->_shown && sibling->_level <= window->_level) {
+                front = sibling;
+                break;
+            }
+        if (front != nil && front->_subsurfaceOrder > MAX(window->_subsurfaceOrder, 0))
+            [window placeSubsurfaceNextTo: front above: YES];
+        else if (window->_subsurfaceOrder < 0)
+            [window placeSubsurfaceNextTo: window->_subsurfaceParent above: YES];
+    }
+    // Back one first: each goes directly below this window, so their order among themselves is kept.
+    for (CGSWindowWayland *child in [[self subsurfaceChildrenFrontFirst] reverseObjectEnumerator])
+        if (child->_subsurfaceOrder > 0 && child->_level <= _level)
+            [child placeSubsurfaceNextTo: self above: NO];
+}
+
 - (CGError) orderWindow: (CGSWindowOrderingMode) place
              relativeTo: (CGSWindow *) window
 {
@@ -3297,6 +3321,8 @@ static const CGFloat kTitleStripHeight = 22;
         [self listingChanged];
         static unsigned long shownOrder;
         _rawShownOrder = ++shownOrder;
+        if (place == kCGSOrderAbove)
+            [self raiseAmongAttachedWindows];
         BOOL restored = _unmappedToplevel;
         if (restored)
             [self restoreToplevelState];
