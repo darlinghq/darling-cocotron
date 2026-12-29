@@ -69,6 +69,22 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     }
 }
 
+// GUESS from the selector name (observed at run time on NSSegmentedControl): private toolbar
+// appearance scalar, stored and read back in NSControl's extra state; default 0.
+- (NSInteger) toolbarAppearance
+{
+    @synchronized(self) {
+        return NS_EXTRA(NSControl, self)->_toolbarAppearance;
+    }
+}
+
+- (void) setToolbarAppearance: (NSInteger) value
+{
+    @synchronized(self) {
+        NS_EXTRA(NSControl, self)->_toolbarAppearance = value;
+    }
+}
+
 // Operated at once: the click that activates the window is delivered to it
 // (see -[NSWindow sendEvent:]).
 - (BOOL) acceptsFirstMouse: (NSEvent *) event {
@@ -266,6 +282,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (NSString *) accessibilityIdentifierForSegment: (NSInteger) segment {
     return [(id) _cell accessibilityIdentifierForSegment: segment];
+}
+
+// GUESS from the selector name (observed at run time on NSSegmentedControl): one array of
+// accessibility user input labels per segment; stored only.
+- (void) setAccessibilityUserInputLabels: (NSArray *) labels forSegment: (NSInteger) segment {
+    [(id) _cell setAccessibilityUserInputLabels: labels forSegment: segment];
+}
+
+- (NSArray *) accessibilityUserInputLabelsForSegment: (NSInteger) segment {
+    return [(id) _cell accessibilityUserInputLabelsForSegment: segment];
 }
 
 - (void) setWidth: (CGFloat) width forSegment: (NSInteger) segment {

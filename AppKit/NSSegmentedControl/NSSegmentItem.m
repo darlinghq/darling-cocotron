@@ -20,6 +20,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSSegmentItem.h"
 #import <AppKit/NSImage.h>
 #import <AppKit/NSMenu.h>
+#import <Foundation/NSArray.h>
 #import <Foundation/NSString.h>
 
 @implementation NSSegmentItem
@@ -77,6 +78,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [_toolTip release];
     [_accessibilityLabel release];
     [_accessibilityIdentifier release];
+    [_accessibilityUserInputLabels release];
     [super dealloc];
 }
 
@@ -126,6 +128,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (NSString *) accessibilityLabel {
     return _accessibilityLabel;
+}
+
+- (NSArray *) accessibilityUserInputLabels {
+    return _accessibilityUserInputLabels;
 }
 
 - (CGFloat) width {
@@ -186,6 +192,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     label = [label copy];
     [_accessibilityLabel release];
     _accessibilityLabel = label;
+}
+
+- (void) setAccessibilityUserInputLabels: (NSArray *) labels {
+    labels = [labels copy];
+    [_accessibilityUserInputLabels release];
+    _accessibilityUserInputLabels = labels;
 }
 
 - (void) setWidth: (CGFloat) width {

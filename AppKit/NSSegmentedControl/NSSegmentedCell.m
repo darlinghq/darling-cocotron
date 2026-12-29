@@ -258,6 +258,16 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
     return [[_segments objectAtIndex: segment] accessibilityLabel];
 }
 
+// GUESS from the names (observed at run time on NSSegmentedControl): stored per segment, copied,
+// raising NSRangeException when segment is out of range, matching -setAccessibilityLabel:forSegment:.
+- (void) setAccessibilityUserInputLabels: (NSArray *) labels forSegment: (NSInteger) segment {
+    [[_segments objectAtIndex: segment] setAccessibilityUserInputLabels: labels];
+}
+
+- (NSArray *) accessibilityUserInputLabelsForSegment: (NSInteger) segment {
+    return [[_segments objectAtIndex: segment] accessibilityUserInputLabels];
+}
+
 // Kept for the same messages of NSSegmentedControl; nothing reads it for accessibility yet.
 - (void) setAccessibilityIdentifier: (NSString *) identifier forSegment: (NSInteger) segment {
     [[_segments objectAtIndex: segment] setAccessibilityIdentifier: identifier];
