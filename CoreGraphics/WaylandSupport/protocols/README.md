@@ -264,3 +264,17 @@ the backends build and use these features on systems whose wayland-protocols rel
 AppKit uses content type for surfaces whose role it knows (a fullscreen window is a game, a window
 shown while the process holds a display sleep assertion is video), and keyboard shortcuts inhibition for fullscreen windows. CoreGraphics
 uses input timestamps to date CGEvents.
+
+## Clipboard data control
+
+CoreGraphics uses these protocols to observe the regular clipboard without keyboard
+focus when the compositor grants access. The files retain their original permissive
+license notices.
+
+- `ext-data-control-v1.xml` comes from `staging/ext-data-control` in the local
+  wayland-protocols 1.44 package. Copyright 2018 Simon Ser, 2019 Ivan Molodetskikh
+  and 2024 Neal Gompa.
+- `wlr-data-control-unstable-v1.xml` is the wlr-protocols specification, from the
+  in-tree Vim submodule's `src/auto/wayland/protocols` copy at
+  `1a01e943edf2b5224fc0379f766b28caee760489`. Copyright 2018 Simon Ser and 2019
+  Ivan Molodetskikh.

@@ -84,4 +84,31 @@ ready "$TMP/p4" ready; sleep 1; kick
 wait $!
 check "a process without AppKit pastes what NSPasteboard copied" $?
 wait
+# 5. The same bytes that a classic program writes become UTF-8 and ICCCM STRING on request.
+$DARLING shell "${GENV[@]}" "$CGBIN" copylegacy 12 </dev/null >"$TMP/c5" 2>&1 &
+ready "$TMP/c5" copied; kick; sleep 1
+[ "$(host_get UTF8_STRING)" = "$(printf 'caf\303\251\nnext')" ]
+check "legacy text is offered as UTF8_STRING with LF" $?
+[ "$(host_get STRING)" = "$(printf 'caf\351\nnext')" ]
+check "legacy text is offered as Latin-1 STRING" $?
+[ "$(host_get "text/plain;charset=utf-8")" = "$(printf 'caf\303\251\nnext')" ]
+check "legacy text is offered as UTF-8 MIME text" $?
+wait
+
+$DARLING shell "${GENV[@]}" "$CGBIN" copyboth 10 </dev/null >"$TMP/c5b" 2>&1 &
+ready "$TMP/c5b" copied; kick; sleep 1
+[ "$(host_get)" = "explicit" ]
+check "stored UTF-8 takes precedence over legacy text" $?
+wait
+
+# 6. With data control on Wayland, a connection with no window sees a later host copy.
+if [ "$BACKEND" = x11 ] || { command -v wayland-info >/dev/null &&
+    wayland-info 2>/dev/null | grep -Eq 'ext_data_control_manager_v1|zwlr_data_control_manager_v1'; }; then
+	$DARLING shell "${GENV[@]}" /usr/bin/env -u HOSTCLIP_WINDOW "$CGBIN" paste 10 "host-background-$$" </dev/null >"$TMP/p6" 2>&1 &
+	reader=$!
+	ready "$TMP/p6" ready
+	host_set "host-background-$$"
+	wait $reader
+	check "a windowless process notices a later host copy" $?
+fi
 exit $status

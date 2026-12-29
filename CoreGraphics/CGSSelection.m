@@ -24,9 +24,6 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 #import <CoreGraphics/DarlingFileURIList.h>
 #import <CoreFoundation/CFPasteboard_Private.h>
 #import <Foundation/Foundation.h>
-#ifdef __BLOCKS__
-#import <dispatch/dispatch.h>
-#endif
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -39,6 +36,7 @@ static const NSTimeInterval CGSSelectionWriteTimeout = 5;
 
 // The UTI spellings of the types the window systems have their own names for.
 static NSString *const kTypeString = @"public.utf8-plain-text";
+static NSString *const kTypeLegacyText = @"com.apple.traditional-mac-plain-text";
 static NSString *const kTypeHTML = @"public.html";
 static NSString *const kTypePNG = @"public.png";
 static NSString *const kTypeTIFF = @"public.tiff";
@@ -239,9 +237,38 @@ id<CGSSelectionEndpoint> _CGSNativeConnectionNewSelection(NSString *name) {
 
 #pragma mark - The host clipboard and the general pasteboard
 
-// The bridge runs on the main queue and hears about host changes through a block: without Blocks and libdispatch (the
-// ppc slice) the host clipboard is not bridged to the general pasteboard.
-#ifdef __BLOCKS__
+// A stored Unicode representation takes precedence over the legacy flavor.
+static Boolean needsLegacyString(CFArrayRef types) {
+    CFRange range = CFRangeMake(0, CFArrayGetCount(types));
+
+    return CFArrayContainsValue(types, range, CFSTR("com.apple.traditional-mac-plain-text")) &&
+        !CFArrayContainsValue(types, range, CFSTR("public.utf8-plain-text")) &&
+        !CFArrayContainsValue(types, range, CFSTR("NSStringPboardType")) &&
+        !CFArrayContainsValue(types, range, CFSTR("public.utf16-plain-text")) &&
+        !CFArrayContainsValue(types, range, CFSTR("public.utf16-external-plain-text"));
+}
+
+static CFDataRef copyLegacyStringForHost(CFDataRef bytes, CFStringEncoding encoding) {
+    if (CFDataGetLength(bytes) > CGSSelectionTransferLimit)
+        return NULL;
+    CFStringRef decoded = CFStringCreateWithBytes(NULL, CFDataGetBytePtr(bytes), CFDataGetLength(bytes), encoding, false);
+    if (!decoded)
+        return NULL;
+    CFMutableStringRef text = CFStringCreateMutableCopy(NULL, 0, decoded);
+    CFRelease(decoded);
+    if (!text)
+        return NULL;
+    CFStringFindAndReplace(text, CFSTR("\r\n"), CFSTR("\n"), CFRangeMake(0, CFStringGetLength(text)), 0);
+    CFStringFindAndReplace(text, CFSTR("\r"), CFSTR("\n"), CFRangeMake(0, CFStringGetLength(text)), 0);
+    CFDataRef data = CFStringCreateExternalRepresentation(NULL, text, kCFStringEncodingUTF8, 0);
+    CFRelease(text);
+    if (data && CFDataGetLength(data) > CGSSelectionTransferLimit) {
+        CFRelease(data);
+        return NULL;
+    }
+    return data;
+}
+
 // Offers the general pasteboard of CoreFoundation to the host and imports what the host copies. The general
 // pasteboard lives in CoreFoundation's pasteboard (shared by every process of the user): the bridge is told
 // when it changed and exports it; a change of the host's selection is imported into it, text at once and the
@@ -250,22 +277,16 @@ id<CGSSelectionEndpoint> _CGSNativeConnectionNewSelection(NSString *name) {
     id<CGSSelectionEndpoint> _clipboard;
     CFPasteboardRef _general;
     BOOL _exportPending;
+    BOOL _offersLegacyString;
 }
 - (id) initWithClipboard: (id<CGSSelectionEndpoint>) clipboard;
 - (void) scheduleExport;
 - (void) export;
 - (void) hostClipboardChanged;
-- (NSData *) hostDataForType: (NSString *) type;
+- (void) fetchHostData: (NSMutableArray *) request;
 @end
 
 static CGSHostClipboardBridge *hostBridge;
-
-static void onMainThread(void (^block)(void)) {
-    if ([NSThread isMainThread])
-        block();
-    else
-        dispatch_sync(dispatch_get_main_queue(), block);
-}
 
 // The general pasteboard changed (here or in another process): publish it to the host.
 static void bridgeBoardChanged(CFStringRef name, CFPasteboardRef pasteboard, void *info) {
@@ -279,13 +300,17 @@ static void bridgeBoardChanged(CFStringRef name, CFPasteboardRef pasteboard, voi
 static CFDataRef bridgeCopyData(CFStringRef name, CFIndex itemIndex, CFStringRef flavor, void *info) {
     if (itemIndex != 0)
         return NULL;
-    __block NSData *data = nil;
-    @autoreleasepool {
-        onMainThread(^{
-          data = [[(CGSHostClipboardBridge *) info hostDataForType: (NSString *) flavor] retain];
-        });
-    }
-    return (CFDataRef) data;
+    NSAutoreleasePool *pool = [NSAutoreleasePool new];
+    CGSHostClipboardBridge *bridge = (CGSHostClipboardBridge *) info;
+    NSMutableArray *request = [NSMutableArray arrayWithObject: (NSString *) flavor];
+    if ([NSThread isMainThread])
+        [bridge fetchHostData: request];
+    else
+        [bridge performSelectorOnMainThread: @selector(fetchHostData:) withObject: request waitUntilDone: YES
+                                      modes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+    CFDataRef data = [request count] > 1 ? (CFDataRef) [[request lastObject] retain] : NULL;
+    [pool drain];
+    return data;
 }
 
 @implementation CGSHostClipboardBridge
@@ -304,16 +329,31 @@ static CFDataRef bridgeCopyData(CFStringRef name, CFIndex itemIndex, CFStringRef
         _general = CFPasteboardCreate(NULL, kCFPasteboardGeneral);
 
         [_clipboard setSource: self];
-        __block CGSHostClipboardBridge *bridge = self;
-        [_clipboard setHostChangeHandler: ^{
-          [bridge hostClipboardChanged];
-        }];
+        [_clipboard setHostChangeTarget: self action: @selector(hostClipboardChanged)];
     }
     return self;
 }
 
-- (NSData *) hostDataForType: (NSString *) type {
-    return [_clipboard remoteDataForType: type];
+- (void) dealloc {
+    if (_general != NULL)
+        CFRelease(_general);
+    [_clipboard release];
+    [super dealloc];
+}
+
+- (void) fetchHostData: (NSMutableArray *) request {
+    NSData *data = [_clipboard remoteDataForType: [request objectAtIndex: 0]];
+    if (data != nil)
+        [request addObject: data];
+}
+
+- (void) exportPending {
+    NSAutoreleasePool *pool = [NSAutoreleasePool new];
+    @synchronized(self) {
+        _exportPending = NO;
+    }
+    [self export];
+    [pool drain];
 }
 
 - (void) scheduleExport {
@@ -322,12 +362,10 @@ static CFDataRef bridgeCopyData(CFStringRef name, CFIndex itemIndex, CFStringRef
             return;
         _exportPending = YES;
     }
-    dispatch_async(dispatch_get_main_queue(), ^{
-      @synchronized(self) {
-          _exportPending = NO;
-      }
-      [self export];
-    });
+    NSAutoreleasePool *pool = [NSAutoreleasePool new];
+    [self performSelectorOnMainThread: @selector(exportPending) withObject: nil waitUntilDone: NO
+                                modes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+    [pool drain];
 }
 
 // Offers the general pasteboard to the host: its types are declared and the data is fetched from
@@ -338,6 +376,7 @@ static CFDataRef bridgeCopyData(CFStringRef name, CFIndex itemIndex, CFStringRef
     CFIndex count = 0;
     CFPasteboardItemID item;
     CFArrayRef flavors = NULL;
+    _offersLegacyString = NO;
     if (CFPasteboardGetItemCount(_general, &count) != kCFPasteboardSuccess || count < 1 ||
         CFPasteboardGetItemAtIndex(_general, 0, &item) != kCFPasteboardSuccess ||
         CFPasteboardCopyFlavorsForItem(_general, item, &flavors) != kCFPasteboardSuccess) {
@@ -354,7 +393,10 @@ static CFDataRef bridgeCopyData(CFStringRef name, CFIndex itemIndex, CFStringRef
         if (![types containsObject: flavor])
             [types addObject: flavor];
     }
+    _offersLegacyString = needsLegacyString(flavors);
     CFRelease(flavors);
+    if (_offersLegacyString)
+        [types addObject: kTypeString];
     [types removeObject: CGSHostClipboardOriginType];
     [types addObject: CGSHostClipboardOriginType];
     [_clipboard acquire];
@@ -388,18 +430,41 @@ static CFDataRef bridgeCopyData(CFStringRef name, CFIndex itemIndex, CFStringRef
 
 #pragma mark CGSSelectionSource
 
+- (BOOL) selectionTypeIsDeferred: (NSString *) type {
+    return [type isEqual: kTypeLegacyText] || (_offersLegacyString && [type isEqual: kTypeString]);
+}
+
 // A host program asks for a type that was offered.
 - (NSData *) selectionDataForType: (NSString *) type {
     if ([type isEqual: CGSHostClipboardOriginType])
         return [NSData data];
     CFIndex count = 0;
     CFPasteboardItemID item;
+    if (_general == NULL || CFPasteboardGetItemCount(_general, &count) != kCFPasteboardSuccess || count < 1 ||
+        CFPasteboardGetItemAtIndex(_general, 0, &item) != kCFPasteboardSuccess)
+        return nil;
+
     CFDataRef data = NULL;
-    if (_general != NULL && CFPasteboardGetItemCount(_general, &count) == kCFPasteboardSuccess && count > 0 &&
-        CFPasteboardGetItemAtIndex(_general, 0, &item) == kCFPasteboardSuccess &&
-        DarlingPasteboardCopyData(_general, item, (CFStringRef) type, &data) == kCFPasteboardSuccess && data != NULL)
+    CFPasteboardStatus status = DarlingPasteboardCopyData(_general, item, (CFStringRef) type, &data);
+    if (status == kCFPasteboardSuccess)
         return [(NSData *) data autorelease];
-    return nil;
+    if (status != kCFPasteboardBadFlavor || ![type isEqual: kTypeString])
+        return nil;
+
+    CFArrayRef flavors = NULL;
+    if (CFPasteboardCopyFlavorsForItem(_general, item, &flavors) != kCFPasteboardSuccess)
+        return nil;
+    Boolean legacy = needsLegacyString(flavors);
+    CFRelease(flavors);
+    if (!legacy || DarlingPasteboardCopyData(_general, item, (CFStringRef) kTypeLegacyText, &data) != kCFPasteboardSuccess || data == NULL)
+        return nil;
+
+    CFStringEncoding encoding = CFStringGetMostCompatibleMacStringEncoding(CFStringGetSystemEncoding());
+    if (!CFStringIsEncodingAvailable(encoding))
+        encoding = kCFStringEncodingMacRoman;
+    CFDataRef utf8 = copyLegacyStringForHost(data, encoding);
+    CFRelease(data);
+    return [(NSData *) utf8 autorelease];
 }
 
 - (void) selectionLost {
@@ -413,7 +478,3 @@ void _CGSHostClipboardStart(id<CGSSelectionEndpoint> clipboard) {
             hostBridge = [[CGSHostClipboardBridge alloc] initWithClipboard: clipboard];
     }
 }
-#else
-void _CGSHostClipboardStart(id<CGSSelectionEndpoint> clipboard) {
-}
-#endif

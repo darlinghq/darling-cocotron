@@ -7,6 +7,8 @@
 //   copy TEXT SECONDS    puts TEXT (and <b>TEXT</b> as public.html) on the clipboard and keeps running, serving it
 //   paste SECONDS TEXT   runs until the clipboard holds TEXT as UTF-8 text (exit 0) or SECONDS have passed (exit 1)
 //   pastehtml SECONDS TEXT   the same for a public.html flavor that contains TEXT
+//   copylegacy SECONDS  puts traditional Mac text, with an accent and CR
+//   copyboth SECONDS    puts traditional Mac text and an explicit UTF-8 flavor
 //   hold SECONDS         only runs for SECONDS
 // With HOSTCLIP_WINDOW set the process also shows a Carbon window: a Wayland compositor only tells a client about
 // the clipboard (and takes it from one) while a window of the client has the keyboard focus.
@@ -91,6 +93,25 @@ int main(int argc, char **argv)
 		printf("copied %s\n", argv[2]);
 		fflush(stdout);
 		run(atof(argv[3]), NULL, NULL);
+		return 0;
+	}
+	if ((strcmp(argv[1], "copylegacy") == 0 || strcmp(argv[1], "copyboth") == 0) && argc == 3) {
+		const UInt8 legacy[] = "caf\x8e\rnext";
+		CFDataRef bytes = CFDataCreate(NULL, legacy, sizeof(legacy) - 1);
+		if (PasteboardClear(pb) != noErr ||
+		    PasteboardPutItemFlavor(pb, (PasteboardItemID)1, CFSTR("com.apple.traditional-mac-plain-text"),
+		                            bytes, kPasteboardFlavorNoFlags) != noErr)
+			return 6;
+		CFRelease(bytes);
+		if (strcmp(argv[1], "copyboth") == 0) {
+			bytes = CFDataCreate(NULL, (const UInt8 *)"explicit", 8);
+			if (PasteboardPutItemFlavor(pb, (PasteboardItemID)1, kText, bytes, kPasteboardFlavorNoFlags) != noErr)
+				return 6;
+			CFRelease(bytes);
+		}
+		puts("copied");
+		fflush(stdout);
+		run(atof(argv[2]), NULL, NULL);
 		return 0;
 	}
 	if (strcmp(argv[1], "hold") == 0 && argc == 3) {
