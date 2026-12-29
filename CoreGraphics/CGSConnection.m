@@ -125,7 +125,8 @@ CGSSharedWindowList* _CGSSharedWindowList(int* outDescriptor)
 {
 	@synchronized(_windows)
 	{
-		return [_windows objectForKey: [NSNumber numberWithInt: winId]];
+		// retained under the lock: another thread may destroy the window, and so may the caller's next message to it
+		return [[[_windows objectForKey: [NSNumber numberWithInt: winId]] retain] autorelease];
 	}
 }
 
