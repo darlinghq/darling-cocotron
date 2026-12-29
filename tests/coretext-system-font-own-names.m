@@ -35,6 +35,15 @@ int main(void) {
         // the PostScript name in the file of Darling's system font
         if ([fileOf(system) hasSuffix: @"InterVariable.ttf"])
             same(system, @"InterVariable");
+        // The PostScript name that the file gives its bold instance creates a bold face, from the file or from an
+        // installed font of the same name
+        if ([fileOf(system) hasSuffix: @"InterVariable.ttf"]) {
+            CTFontRef named = CTFontCreateWithName(CFSTR("InterVariable-Bold"), 16, NULL);
+            BOOL ok = (CTFontGetSymbolicTraits(named) & kCTFontTraitBold) != 0;
+            printf("%s InterVariable-Bold -> %s\n", ok ? "PASS" : "FAIL", [fileOf(named) UTF8String]);
+            failures += !ok;
+            CFRelease(named);
+        }
         // The weight of the bold system font is a setting of its variable font, as on macOS
         CTFontRef bold = CTFontCreateUIFontForLanguage(kCTFontUIFontEmphasizedSystem, 16, NULL);
         for (int isBold = 0; isBold < 2; isBold++) {

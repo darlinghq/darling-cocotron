@@ -886,12 +886,14 @@ static NSArray *systemFaces(void) {
                 if (face->style_name != NULL) {
                     TT_Postscript *post = FT_Get_Sfnt_Table(face, FT_SFNT_POST);
                     double slant = post != NULL ? -(post->italicAngle / 65536.0) / 180.0 : 0;
+                    const char *own = FT_Get_Postscript_Name(face);
+                    NSString *instanceName = own != NULL ? [NSString stringWithUTF8String: own] : nil;
                     int fcSlant = (face->style_flags & FT_STYLE_FLAG_ITALIC) ? FC_SLANT_ITALIC : FC_SLANT_ROMAN;
                     NSString *style = [NSString stringWithUTF8String: face->style_name];
                     // A name of the system font, as ".SFNS-Medium": nothing finds the face by the font's own name.
                     NSString *postScriptName = [@".SFNS-" stringByAppendingString:
                             [style stringByReplacingOccurrencesOfString: @" " withString: @""]];
-                    [found addObject: [NSDictionary dictionaryWithObjectsAndKeys:
+                    NSMutableDictionary *described = [NSMutableDictionary dictionaryWithObjectsAndKeys:
                             SYSTEM_FONT_FAMILY, @"family",
                             postScriptName, @"postScriptName",
                             style, @"style",
@@ -903,9 +905,14 @@ static NSArray *systemFaces(void) {
                             [NSNumber numberWithDouble: normalizedWidthOfFace(FC_WIDTH_NORMAL)], @"width",
                             [NSNumber numberWithDouble: slant], @"slant",
                             [NSNumber numberWithLong: index], @"faceIndex",
-                            // only the instance of the default weight has the file's own name
-                            FcWeightFromOpenType(defaultWeight) == weights[i] ? fileName : nil, @"filePostScriptName",
-                            nil]];
+                            nil];
+                    // only the instance of the default weight has the file's own name
+                    if (FcWeightFromOpenType(defaultWeight) == weights[i] && fileName != nil)
+                        [described setObject: fileName forKey: @"filePostScriptName"];
+                    // the name the file gives this instance, as "InterVariable-Bold"
+                    if (instanceName != nil)
+                        [described setObject: instanceName forKey: @"instancePostScriptName"];
+                    [found addObject: described];
                 }
                 doneFace(face);
             }
@@ -1712,14 +1719,15 @@ static NSDictionary *systemFaceForSystemName(NSString *name) {
 }
 
 // The face of the bundled system font for a name that no installed font claims: the full name it is listed with
-// ("System Font Bold"), or the PostScript name that its file gives itself. A program that read such a name from a font
-// descriptor or from the file gets the same file back, whose glyph numbers it may already hold.
+// ("System Font Bold"), or a PostScript name that its file gives itself or one of its instances. A program that read
+// such a name from a font descriptor or from the file gets the same file back, whose glyph numbers it may already hold.
 static NSDictionary *systemFaceForOwnName(NSString *name) {
     NSArray *faces = systemFaces();
     for (NSUInteger i = 0; i < [faces count]; i++) {
         NSDictionary *face = [faces objectAtIndex: i];
         if ([[face objectForKey: @"fullName"] isEqualToString: name] ||
-            [[face objectForKey: @"filePostScriptName"] isEqualToString: name])
+            [[face objectForKey: @"filePostScriptName"] isEqualToString: name] ||
+            [[face objectForKey: @"instancePostScriptName"] isEqualToString: name])
             return face;
     }
     return nil;
