@@ -253,7 +253,7 @@ CGError _CGSDisplaySetScreenWindow(CGDirectDisplayID display, CGSConnectionID ci
     if (size.width < 1 || size.height < 1 || size.width > available.width || size.height > available.height)
         return kCGErrorRangeCheck;
     CGSConnection *connection = _CGSConnectionForID(cid);
-    CGSWindow *window = [[connection windowForId: wid] retain];
+    CGSWindow *window = [connection copyWindowForId: wid];
     if (window == nil)
         return kCGErrorIllegalArgument;
 
