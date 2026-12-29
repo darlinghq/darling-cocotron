@@ -67,6 +67,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSAppleEventDescriptor.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
+
+// private CGL (OpenGL.framework)
+extern void _CGLBeginUnpacedFlushes(void);
+extern void _CGLEndUnpacedFlushes(void);
 #import <pthread.h>
 #include <notify.h>
 #include <LaunchServices/LaunchServices.h>
@@ -2405,35 +2409,41 @@ static BOOL terminateAfterLastWindowClosedSetting(void) {
     [self finishLaunching];
     [pool release];
 
-    int scrollBurst = 0;
+    const NSTimeInterval updateInterval = 1.0 / 60;
+    NSTimeInterval lastUpdate = 0;
+    BOOL updatePending = NO;
 
     do {
         pool = [NSAutoreleasePool new];
         NSEvent *event;
 
+        // The windows are brought up to date after events, but at most once per frame of the display, however fast
+        // the events arrive (black-box, macOS 26.7.3: with 1000 events a second there are 60 update notifications a
+        // second). An update that is due later waits for that time, or for the first event after it.
+        NSDate *until = [NSDate distantFuture];
+        if (updatePending)
+            until = [NSDate dateWithTimeIntervalSinceNow: lastUpdate + updateInterval - [[NSProcessInfo processInfo] systemUptime]];
+
         event = [self nextEventMatchingMask: NSAnyEventMask
-                                  untilDate: [NSDate distantFuture]
+                                  untilDate: until
                                      inMode: NSDefaultRunLoopMode
                                     dequeue: YES];
 
-        NS_DURING [self sendEvent: event];
+        if (event != nil) {
+            NS_DURING [self sendEvent: event];
 
-        NS_HANDLER [self reportException: localException];
-        NS_ENDHANDLER
+            NS_HANDLER [self reportException: localException];
+            NS_ENDHANDLER
 
-        // Coalesce window toolbar/update work across queued scroll-wheel bursts.
-        NSEvent *nextQueued = ([event type] == NSScrollWheel && scrollBurst < 16)
-            ? _NSEventQueueNextEvent(NSAnyEventMask, [NSDate distantPast],
-                                     NSDefaultRunLoopMode, NO)
-            : nil;
-        if (nextQueued != nil && [nextQueued type] == NSScrollWheel) {
-            scrollBurst++;
-        } else {
-            scrollBurst = 0;
-            // The windows are brought up to date after each event
+            updatePending = YES;
+        }
+
+        if (updatePending && [[NSProcessInfo processInfo] systemUptime] - lastUpdate >= updateInterval) {
+            lastUpdate = [[NSProcessInfo processInfo] systemUptime];
+            updatePending = NO;
             [self updateWindows];
         }
-                [self _checkForReleasedWindows];
+        [self _checkForReleasedWindows];
         [self _checkForTerminate];
 
         [pool release];
@@ -2890,12 +2900,21 @@ static BOOL responderChainContains(id start, id obj) {
 
 // The windows are updated between the two notifications; only the windows on screen are updated (and their
 // toolbars validated), as documented. Test: tests/appkit-toolbar-closed-window-validation.m
+// The thread is marked for CGL while the windows are updated, which then does not hold it back for a flush made by an
+// observer of the application's or a window's update notifications (see _CGLBeginUnpacedFlushes).
 - (void) updateWindows {
+    _CGLBeginUnpacedFlushes();
+    NS_DURING
     [[NSNotificationCenter defaultCenter] postNotificationName: NSApplicationWillUpdateNotification object: self];
     for (NSWindow *window in [[_windows copy] autorelease])
         if ([window isVisible])
             [window update];
     [[NSNotificationCenter defaultCenter] postNotificationName: NSApplicationDidUpdateNotification object: self];
+    NS_HANDLER
+    _CGLEndUnpacedFlushes();
+    [localException raise];
+    NS_ENDHANDLER
+    _CGLEndUnpacedFlushes();
 }
 
 - (void) _updateWindowsIfNeededInMode: (NSRunLoopMode) mode {
