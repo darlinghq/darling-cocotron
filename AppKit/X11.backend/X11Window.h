@@ -119,6 +119,7 @@ extern NSString *const X11WindowBackingDidFlushNotification;
 // every value handed to X is in device pixels. One rounding serves the X window
 // and the backing surface, which the GL viewport follows.
 - (NSSize) deviceSize: (NSSize) size;
+- (CGFloat) frameHeight;
 - (O2Rect) deviceRect: (O2Rect) rect;
 // A copy of the window's drawn pixels in a rectangle of device pixels from the top-left
 // corner, or NULL if the window has no backing yet. Release it.

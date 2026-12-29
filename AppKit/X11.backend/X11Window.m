@@ -1049,6 +1049,8 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
     // pixel.
     BOOL sizeChanged = !NSEqualSizes(previousSize, frame.size);
     _frame = frame;
+    if (previousSize.height != frame.size.height)
+        [self placeSubWindows];
     if (sizeChanged)
         [self updateSizeHints: _styleMask widenedToFrame: YES];
     [_cgsWindow setToplevelFrame: windowSystemFrame(cocoaFrame)];
@@ -1378,6 +1380,11 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
 
 // The window's frame in Cocoa's global space, as the window system's window has it (it follows the layout of the
 // monitors).
+// The height of the frame this window was last given or told of.
+- (CGFloat) frameHeight {
+    return _frame.size.height;
+}
+
 - (O2Rect) frame {
     CGRect frame = [_cgsWindow toplevelFrame];
     return CGRectIsNull(frame) ? _frame : appKitFrame(frame);
@@ -1413,8 +1420,11 @@ static void X11WindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *ev
         // A pure move is reported too, and every pixel of a drag: the delegate is told whether the size changed
         // (resizing the background view, resetting the cursor rects and saving the frame is not for a move).
         O2Rect frame = appKitFrame(event->rect);
+        CGFloat previousHeight = _frame.size.height;
         [self invalidateContextWithNewSize: frame.size];
         _frame = frame;
+        if (previousHeight != frame.size.height)
+            [self placeSubWindows];
         [_delegate platformWindow: self frameChanged: [self frame] didSize: event->resized];
         break;
     }
@@ -1517,6 +1527,14 @@ static void X11WindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *ev
 
 - (NSPoint) transformPoint: (NSPoint) pos; {
     return NSMakePoint(pos.x, _frame.size.height - pos.y);
+}
+
+// A child window is placed from the top of this one and AppKit counts from the bottom, so all of them move when
+// the height changes, whether or not their views do.
+// Test: tests/src/opengl_subwindow_follows_window.m (darling)
+- (void) placeSubWindows {
+    for (NSUInteger i = 0; i < _subWindowOrderCount; i++)
+        [(X11SubWindow *) _subWindowOrder[i] parentHeightDidChange];
 }
 
 // X keeps the child windows of a window in the order they were created, with the last on top, and a view that gets

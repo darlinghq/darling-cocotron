@@ -37,4 +37,6 @@
 - (CGFloat) backingScaleFactor;
 - (CGSize) drawablePixelSize;
 
+// The window that holds this one has a new height (see -[X11Window placeSubWindows]).
+- (void) parentHeightDidChange;
 @end
