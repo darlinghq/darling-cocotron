@@ -203,7 +203,7 @@ class Program:
     def __init__(self, desktop, path, *args):
         self.log = os.path.join(desktop.work, "program%d.log" % len(desktop.programs))
         self.tag = "%s-%d" % (os.path.basename(desktop.work), len(desktop.programs))
-        env = ["DARLING_APPKIT_BACKEND=wayland", "DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/bus",
+        env = ["WAYLAND_DEBUG=client", "DARLING_APPKIT_BACKEND=wayland", "DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/bus",
                "XDG_RUNTIME_DIR=" + desktop.runtime,
                "WAYLAND_DISPLAY=" + os.path.join(desktop.runtime, desktop.env["WAYLAND_DISPLAY"])]
         self.process = subprocess.Popen(["timeout", "-s", "KILL", "150", os.environ.get("DARLING", "darling"), "shell", "env"] +

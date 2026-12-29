@@ -114,6 +114,8 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     _frame.size.width = MAX(_frame.size.width, 1.0);
     _frame.size.height = MAX(_frame.size.height, 1.0);
 
+    [self getFrameScale: &_bufferScale render: &_renderScale120];
+
     // The window system's window: its id is this window's number.
     CGSToplevelAttributes attributes = {
         .frame = NSRectToCGRect(_frame),
@@ -990,6 +992,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     _surfaceCommitted = YES;
     _toplevel = _xdgSurface = _layerSurface = NULL;
     [_surfaceOutputs removeAllObjects];
+    _enteredOutput = NO;
 
     _mapped = NO;
     [self updateIdleInhibitor];
@@ -1691,6 +1694,8 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
         [self updateFullscreen];
         [_display flush];
     }
+    if (!_enteredOutput)
+        [self updateScale]; // the frame may be on another screen now
 }
 
 - (NSPoint) transformPoint: (CGPoint) surfacePoint {
@@ -1794,17 +1799,38 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     [_display performAfterDispatchTarget: self action: @selector(scaleUpdateDeferred) object: nil other: nil];
 }
 
+// The scale of the screen the window's frame is on; a frame that is on none leaves the scale as it is.
+- (void) getFrameScale: (int32_t *) scale render: (uint32_t *) render {
+    NSScreen *screen = _display->_compositorVersion >= 3 ? [_delegate screen] : nil;
+    if (screen == nil)
+        return;
+    *scale = (int32_t) [screen backingScaleFactor];
+    *render = (uint32_t) *scale * 120;
+}
+
 - (void) scaleUpdateDeferred {
     _scaleUpdatePending = NO;
-    if (!_mapped || _delegate == nil)
+    [self updateScale];
+}
+
+- (void) updateScale {
+    if (_delegate == nil)
         return;
-    int32_t scale = 1;
-    if (_display->_compositorVersion >= 3)
-        for (NSValue *output in _surfaceOutputs)
-            scale = MAX(scale, [_display scaleForOutput: [output pointerValue]]);
-    uint32_t preferred = [_cgsWindow toplevelPreferredScale120];
-    uint32_t render = preferred != 0
-        ? WaylandIntegralScale120(preferred) : (uint32_t)MIN((uint64_t)scale * 120, UINT32_MAX);
+    int32_t scale = _bufferScale;
+    uint32_t render = _renderScale120;
+    if (!_enteredOutput) {
+        // The compositor tells the scale of a surface that is on an output. What the application makes before that
+        // (layers and images it fills while the window is hidden) is for the screen that -[NSWindow screen] answers.
+        [self getFrameScale: &scale render: &render];
+    } else {
+        scale = 1;
+        if (_display->_compositorVersion >= 3)
+            for (NSValue *output in _surfaceOutputs)
+                scale = MAX(scale, [_display scaleForOutput: [output pointerValue]]);
+        uint32_t preferred = [_cgsWindow toplevelPreferredScale120];
+        render = preferred != 0
+            ? WaylandIntegralScale120(preferred) : (uint32_t)MIN((uint64_t)scale * 120, UINT32_MAX);
+    }
     if (scale == _bufferScale && render == _renderScale120) return;
     CGFloat oldScale = _renderScale120 / 120.0;
     _bufferScale = scale;
@@ -2058,6 +2084,7 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     case WaylandObjectSurface:
         if (opcode == WP_SURFACE_EV_ENTER) {
             [_surfaceOutputs addObject: [NSValue valueWithPointer: args[0].o]];
+            _enteredOutput = YES;
             [self scheduleScaleUpdate];
         } else if (opcode == WP_SURFACE_EV_LEAVE) {
             [self outputRemoved: (struct wl_proxy *) args[0].o];
