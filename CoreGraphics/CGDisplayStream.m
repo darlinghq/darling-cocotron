@@ -25,7 +25,6 @@
 #import <IOSurface/IOSurfaceRef.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 #include <unistd.h>
 #include <mach/mach_time.h>
 #if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
@@ -421,9 +420,7 @@ static IOSurfaceRef createSurface(size_t width, size_t height, uint32_t pixelFor
 }
 // The surface the next frame goes into and its display time; NO when the frame is not to be delivered.
 - (BOOL) reserveSurface: (size_t *) slot time: (uint64_t *) time drops: (size_t *) drops {
-    struct timespec arrival;
-    clock_gettime(CLOCK_MONOTONIC, &arrival);
-    uint64_t nowNs = (uint64_t) arrival.tv_sec * 1000000000ull + (uint64_t) arrival.tv_nsec;
+    uint64_t nowNs = mach_absolute_time();
     @synchronized (self) {
         size_t i;
         if (!_running) return NO;
@@ -687,15 +684,14 @@ static IOSurfaceRef createSurface(size_t width, size_t height, uint32_t pixelFor
     CGRect bounds = CGDisplayBounds(_display);
     CGRect source = [self capturedRect];
     CGRect destination;
-    struct timespec arrival;
     uint64_t pts, nowNs;
     size_t slot = 0, drops = 0;
     if (CGRectIsNull(source) || CGRectIsEmpty(source)) return;
     destination = [self outputRectForSource: source];
     if (CGRectIsNull(destination) || CGRectIsEmpty(destination)) return;
     source = CGSCaptureFrameRect(frame, source, bounds);
-    clock_gettime(CLOCK_MONOTONIC, &arrival);
-    nowNs = (uint64_t) arrival.tv_sec * 1000000000ull + (uint64_t) arrival.tv_nsec;
+    // CLOCK_MONOTONIC is another clock on macOS. The host's one, of which the buffer's time is, is the mach time.
+    nowNs = mach_absolute_time();
     /* The compositor's buffer timestamp (a stream may repeat one timestamp for every buffer). */
     pts = frame->pts_ns > 0 ? (uint64_t) frame->pts_ns : nowNs;
     uint64_t due = 0;
@@ -712,8 +708,7 @@ static IOSurfaceRef createSurface(size_t width, size_t height, uint32_t pixelFor
         @synchronized (self) { if (!_running) return; }
         if (darling_pw_stream_wait_event(pipe, (int) ((due - nowNs) / 1000000)) != 0)
             return;
-        clock_gettime(CLOCK_MONOTONIC, &arrival);
-        nowNs = (uint64_t) arrival.tv_sec * 1000000000ull + (uint64_t) arrival.tv_nsec;
+        nowNs = mach_absolute_time();
         if (due > nowNs)
             usleep((useconds_t) ((due - nowNs) / 1000 + 1));
     }
