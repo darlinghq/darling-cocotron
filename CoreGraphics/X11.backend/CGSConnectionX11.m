@@ -1547,14 +1547,17 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 	_focusMovedSinceInput = YES;
 }
 
+static Time currentServerTime(Display* display);
+
 // The time of the last key or button press; before any, the time the launcher gave in DESKTOP_STARTUP_ID
 // ("..._TIME<milliseconds>", startup notification specification); else CurrentTime.
 -(Time) lastUserTime
 {
 	// The server ignores a focus change stamped before the last one, which was the process's own, made at the
-	// server's time: only the current time is good then.
+	// server's time: only the current time is good then. It has to be the server's, not CurrentTime: a window manager
+	// given CurrentTime in _NET_ACTIVE_WINDOW focuses with the time of the last event it saw, which can be the older one.
 	if (_focusMovedSinceInput)
-		return CurrentTime;
+		return currentServerTime(_display);
 	if (_lastUserTime != CurrentTime)
 		return _lastUserTime;
 
@@ -2744,6 +2747,7 @@ static NSDictionary* modeInfoToDictionary(const XRRModeInfo* mi, int depth, CGFl
 		cgScreen.displayID = X11MonitorDisplayID(i);
 		cgScreen.bounds = CGRectMake((monitors[i].x - monitors[primary].x) / scale,
 			(monitors[i].y - monitors[primary].y) / scale, monitors[i].width / scale, monitors[i].height / scale);
+		cgScreen.desktopOrigin = CGPointMake(monitors[i].x / scale, monitors[i].y / scale);
 		cgScreen.backingScale = scale;
 		cgScreen.nativeFrame = CGRectMake(monitors[i].x, monitors[i].y, monitors[i].width, monitors[i].height);
 		cgScreen.hasNativeFrame = YES;

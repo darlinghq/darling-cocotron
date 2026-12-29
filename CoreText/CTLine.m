@@ -872,8 +872,14 @@ static bool appendLogicalRuns(CFMutableArrayRef runs, CFAttributedStringRef copy
 
         CFStringGetCharacters(string, range, characters);
         bool needsShaping = false;
-        if (KTNeedsShaping(characters, range.length))
+        // Only the shaper applies feature settings, so all text of a font that has some goes through it.
+        CFArrayRef settings = CTFontCopyFeatureSettings(font);
+        if (settings != NULL) {
+            needsShaping = true;
+            CFRelease(settings);
+        } else if (KTNeedsShaping(characters, range.length)) {
             range.length = shapingStretch(string, range, characters, &needsShaping);
+        }
         if (needsShaping) {
             bool shaped = appendShapedRuns(runs, copy, attributes, font, range, characters, rightToLeft, linePosition,
                                            ascent, descent, leading);

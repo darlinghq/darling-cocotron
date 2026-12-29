@@ -36,6 +36,7 @@
 	CGRect _nativeFrame;
 	BOOL _hasNativeFrame;
 	CGRect _freeArea;
+	CGPoint _desktopOrigin;
 	NSString* _name;
 	NSString* _connectorName;
 	NSDictionary* _colorInfo;
@@ -56,6 +57,9 @@
 @property(readwrite, assign) BOOL hasNativeFrame;
 // The part of bounds that the desktop's own panels leave free, in the same space. Empty when it is not known.
 @property(readwrite, assign) CGRect freeArea;
+// The display's top-left corner in the desktop's global space, in points. The desktop, unlike CoreGraphics, need
+// not have its origin at the main display.
+@property(readwrite, assign) CGPoint desktopOrigin;
 // The name the window system gives the output (a description or connector name), or nil. It is
 // only used when the display has no EDID that names the monitor.
 @property(readwrite, copy) NSString* name;
