@@ -29,6 +29,8 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
+#include <sys/file.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 const NSUInteger CGSSelectionTransferLimit = 16 * 1024 * 1024;
@@ -283,10 +285,59 @@ static CFDataRef copyLegacyStringForHost(CFDataRef bytes, CFStringEncoding encod
 - (void) scheduleExport;
 - (void) export;
 - (void) hostClipboardChanged;
+- (void) importFlavors: (NSDictionary *) flavors;
 - (void) fetchHostData: (NSMutableArray *) request;
 @end
 
 static CGSHostClipboardBridge *hostBridge;
+
+// Every process that watches the host's clipboard sees the same change of it, but it may change the general
+// pasteboard only once. A file that the processes of a user take turns at records who imported last: that
+// process imports again, the others leave its import alone while it runs and the pasteboard holds it.
+typedef struct {
+    pid_t pid;
+    CFIndex changeCount;
+    uint64_t digest;
+} CGSHostImportRecord;
+
+static uint64_t hashBytes(uint64_t hash, const void *bytes, size_t length) {
+    for (size_t i = 0; i < length; i++)
+        hash = (hash ^ ((const uint8_t *) bytes)[i]) * 0x100000001b3ULL;
+    return hash;
+}
+
+// What an import puts on the pasteboard: the types, and the data that is taken at once.
+static uint64_t importDigest(NSDictionary *flavors) {
+    uint64_t hash = 0xcbf29ce484222325ULL;
+    for (NSString *type in [[flavors allKeys] sortedArrayUsingSelector: @selector(compare:)]) {
+        const char *name = [type UTF8String];
+        hash = hashBytes(hash, name, strlen(name) + 1);
+        id data = [flavors objectForKey: type];
+        if ([data isKindOfClass: [NSData class]]) {
+            uint64_t length = [data length];
+            hash = hashBytes(hashBytes(hash, &length, sizeof length), [data bytes], length);
+        }
+    }
+    return hash;
+}
+
+// The locked record file, or -1 if it cannot be had within a second: the import is then not held back.
+static int openImportRecord(void) {
+    char path[64];
+    snprintf(path, sizeof path, "/tmp/com.apple.darling.pasteboard-import.%u", (unsigned) getuid());
+    int fd = open(path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    struct stat info;
+    if (fd >= 0 && fstat(fd, &info) == 0 && info.st_uid == getuid()) {
+        for (int attempt = 0; attempt < 1000; attempt++) {
+            if (flock(fd, LOCK_EX | LOCK_NB) == 0)
+                return fd;
+            usleep(1000);
+        }
+    }
+    if (fd >= 0)
+        close(fd);
+    return -1;
+}
 
 // The general pasteboard changed (here or in another process): publish it to the host.
 static void bridgeBoardChanged(CFStringRef name, CFPasteboardRef pasteboard, void *info) {
@@ -425,7 +476,24 @@ static CFDataRef bridgeCopyData(CFStringRef name, CFIndex itemIndex, CFStringRef
         NSData *data = [type isEqual: kTypeString] ? [_clipboard remoteDataForType: type] : nil;
         [flavors setObject: data != nil ? (id) data : (id) [NSNull null] forKey: type];
     }
-    CFPasteboardHostBridgeReplaceContents(kCFPasteboardGeneral, (CFArrayRef) [NSArray arrayWithObject: flavors]);
+    [self importFlavors: flavors];
+}
+
+- (void) importFlavors: (NSDictionary *) flavors {
+    CGSHostImportRecord last, next = {getpid(), 0, importDigest(flavors)};
+    int fd = openImportRecord();
+    BOOL imported = fd >= 0 && _general != NULL && pread(fd, &last, sizeof last, 0) == sizeof last &&
+        last.pid != next.pid && last.digest == next.digest && kill(last.pid, 0) == 0 &&
+        last.changeCount == CFPasteboardGetChangeCount(_general);
+    if (!imported) {
+        next.changeCount = CFPasteboardHostBridgeReplaceContents(kCFPasteboardGeneral,
+                                                                 (CFArrayRef) [NSArray arrayWithObject: flavors]);
+        // A record that is not written whole is not believed: the next process imports as well.
+        if (fd >= 0 && next.changeCount != 0)
+            pwrite(fd, &next, sizeof next, 0);
+    }
+    if (fd >= 0)
+        close(fd);
 }
 
 #pragma mark CGSSelectionSource
