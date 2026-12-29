@@ -2,7 +2,8 @@
 //
 // Licensed under the MIT license, the same as the rest of this project.
 //
-// A PipeWire video source of one colour, which stands for a shared monitor: source WIDTH HEIGHT RRGGBB. Prints its node.
+// A PipeWire video source of one colour, which stands for a shared monitor: source WIDTH HEIGHT RRGGBB. Its upper left
+// quarter is black, so that a picture of a part is noticed. Prints its node.
 #include <pipewire/pipewire.h>
 #include <spa/param/video/format-utils.h>
 #include <stdio.h>
@@ -17,7 +18,7 @@ static void process(void *data) {
         return;
     struct spa_data *plane = &buffer->buffer->datas[0];
     for (uint32_t i = 0; plane->data != NULL && i < width * height; i++)
-        ((uint32_t *) plane->data)[i] = colour;
+        ((uint32_t *) plane->data)[i] = i % width < width / 2 && i / width < height / 2 ? 0 : colour;
     plane->chunk->offset = 0;
     plane->chunk->stride = width * 4;
     plane->chunk->size = width * height * 4;
