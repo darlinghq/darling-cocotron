@@ -2198,12 +2198,6 @@ CFDictionaryRef CTFontCopyVariation(CTFontRef font)
     return (CFDictionaryRef) settings;
 }
 
-CFArrayRef CTFontCopyFeatures(CTFontRef font)
-{
-    printf("STUB %s\n", __PRETTY_FUNCTION__);
-    return nil;
-}
-
 // The documented result is the non-default feature settings applied to the font, or NULL when the default
 // settings apply. No font made here has settings applied: creating one from a descriptor does not read the
 // descriptor's feature-settings attribute, so the default settings always apply.
