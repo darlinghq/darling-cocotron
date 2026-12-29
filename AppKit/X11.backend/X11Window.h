@@ -84,10 +84,11 @@ extern NSString *const X11WindowBackingDidFlushNotification;
     // The presentation hints as last written to the window.
     BOOL _bypassCompositorHint;
     BOOL _variableRefreshHint;
-    // The subwindows in the order they are drawn, the lowest first, as -orderSubWindows: last gave them (not
-    // retained: a subwindow takes itself out when it goes, see -forgetSubWindow:).
-    // every subwindow that still exists, not retained; _subWindowOrder is only what AppKit last ordered
+    // Every subwindow that still exists, not retained (a subwindow takes itself out when it goes, see
+    // -forgetSubWindow:).
     CFMutableArrayRef _subWindows;
+    // The subwindows in the order they are drawn, the lowest first, as -orderSubWindows: last gave them (not
+    // retained either). Not necessarily all of them.
     id *_subWindowOrder;
     NSUInteger _subWindowOrderCount;
 
