@@ -397,6 +397,9 @@ static NSDictionary *unboundedAttributes(NSDictionary *attributes) {
 
     NSMutableAttributedString *fixed = [[string mutableCopy] autorelease];
     [fixed fixFontAttributeInRange: NSMakeRange(0, [fixed length])];
+    // as the text system draws it: without the features on by default, which it does not apply
+    [fixed addAttribute: @"KTDefaultFeaturesDisabled" value: [NSNumber numberWithBool: YES]
+                  range: NSMakeRange(0, [fixed length])];
     // The glyphs are those of the shaped text: shaping chooses other forms and moves marks up and down.
     CTLineRef line = CTLineCreateWithAttributedString((CFAttributedStringRef) fixed);
     if (line == NULL)

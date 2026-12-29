@@ -823,13 +823,18 @@ static bool appendShapedRuns(CFMutableArrayRef runs, CFAttributedStringRef copy,
     return true;
 }
 
+// An attribute of Darling's own frameworks: lay the text out one glyph per character, as QuickDraw text and AppKit's
+// text system are (NSStringDrawing measures ink with CoreText and draws with that system).
+#define KT_NO_DEFAULT_FEATURES CFSTR("KTDefaultFeaturesDisabled")
+
 // Appends a range whose characters the font all has, one glyph each in `glyphs`: shaped when the features that are on
 // by default (ligatures, contextual alternates, kerning of the layout tables) or a ligature attribute of 2 could change it.
 static bool appendFontRun(CFMutableArrayRef runs, CFAttributedStringRef copy, CFDictionaryRef attributes,
                           CTFontRef font, CFRange range, const UniChar *characters, const CGGlyph *glyphs,
                           bool rightToLeft, CGFloat *linePosition, CGFloat *ascent, CGFloat *descent, CGFloat *leading)
 {
-    if (!rightToLeft && (KTCoreTextDictionaryGetFloat(attributes, kCTLigatureAttributeName) >= 2 ||
+    if (!rightToLeft && !CFDictionaryContainsKey(attributes, KT_NO_DEFAULT_FEATURES) &&
+        (KTCoreTextDictionaryGetFloat(attributes, kCTLigatureAttributeName) >= 2 ||
                          KTShapingDefaultsApply(font, glyphs, range.length)))
         return appendShapedRuns(runs, copy, attributes, font, range, characters, false, linePosition, ascent, descent,
                                 leading);
