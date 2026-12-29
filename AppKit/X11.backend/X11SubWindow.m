@@ -25,7 +25,9 @@ static BOOL validSubWindowFrame(CGRect frame) {
     CGFloat top, left, bottom, right;
     CGNativeBorderFrameWidthsForStyle([_parent styleMask], &top, &left, &bottom,
                                       &right);
-    frame.origin.y = [_parent frame].size.height - CGRectGetMaxY(frame);
+    // Not -frame, which is the frame the window system has confirmed: while a resize is under way that is still the
+    // old one, and the child window would be placed from the wrong top.
+    frame.origin.y = [_parent frameHeight] - CGRectGetMaxY(frame);
     frame.origin.y -= top;
     frame.origin.x -= left;
     return frame;
@@ -321,6 +323,10 @@ static BOOL rectsOverlap(CGRect a, CGRect b) {
     [self placeMetalWindows];
     [self updateClipShape];
     [self tellParentOfChange];
+}
+
+- (void) parentHeightDidChange {
+    [self setFrame: _frame];
 }
 
 // What the owner clips the frame to (a clip view above the view) is cut out of the child window with the shape

@@ -426,6 +426,8 @@ static NSArray<NSData *> *windowIconImages(X11Display *display) {
 
 - (void) dealloc {
     [self invalidate];
+    if (_subWindows != NULL)
+        CFRelease(_subWindows);
     free(_subWindowOrder);
     [_deviceDictionary release];
     [super dealloc];
@@ -1049,6 +1051,8 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
     // pixel.
     BOOL sizeChanged = !NSEqualSizes(previousSize, frame.size);
     _frame = frame;
+    if (previousSize.height != frame.size.height)
+        [self placeSubWindows];
     if (sizeChanged)
         [self updateSizeHints: _styleMask widenedToFrame: YES];
     [_cgsWindow setToplevelFrame: windowSystemFrame(cocoaFrame)];
@@ -1376,6 +1380,11 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
                                              devicePoint.y / scale)];
 }
 
+// The height of the frame this window was last given or told of.
+- (CGFloat) frameHeight {
+    return _frame.size.height;
+}
+
 // The window's frame in Cocoa's global space, as the window system's window has it (it follows the layout of the
 // monitors).
 - (O2Rect) frame {
@@ -1413,8 +1422,11 @@ static void X11WindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *ev
         // A pure move is reported too, and every pixel of a drag: the delegate is told whether the size changed
         // (resizing the background view, resetting the cursor rects and saving the frame is not for a move).
         O2Rect frame = appKitFrame(event->rect);
+        CGFloat previousHeight = _frame.size.height;
         [self invalidateContextWithNewSize: frame.size];
         _frame = frame;
+        if (previousHeight != frame.size.height)
+            [self placeSubWindows];
         [_delegate platformWindow: self frameChanged: [self frame] didSize: event->resized];
         break;
     }
@@ -1519,6 +1531,15 @@ static void X11WindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *ev
     return NSMakePoint(pos.x, _frame.size.height - pos.y);
 }
 
+// A child window is placed from the top of this one and AppKit counts from the bottom, so all of them move when
+// the height changes, whether or not their views do.
+// Test: tests/src/opengl_subwindow_follows_window.m (darling)
+- (void) placeSubWindows {
+    CFIndex count = _subWindows != NULL ? CFArrayGetCount(_subWindows) : 0;
+    for (CFIndex i = 0; i < count; i++)
+        [(X11SubWindow *) CFArrayGetValueAtIndex(_subWindows, i) parentHeightDidChange];
+}
+
 // X keeps the child windows of a window in the order they were created, with the last on top, and a view that gets
 // its subwindow late (a layer-backed view, an OpenGL view) would be above the views that follow it.
 - (void) orderSubWindows: (NSArray *) subwindows {
@@ -1555,6 +1576,11 @@ static void X11WindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *ev
 }
 
 - (void) forgetSubWindow: (id) subwindow {
+    if (_subWindows != NULL) {
+        CFIndex index = CFArrayGetFirstIndexOfValue(_subWindows, CFRangeMake(0, CFArrayGetCount(_subWindows)), subwindow);
+        if (index != kCFNotFound)
+            CFArrayRemoveValueAtIndex(_subWindows, index);
+    }
     NSUInteger kept = 0;
     for (NSUInteger i = 0; i < _subWindowOrderCount; i++)
         if (_subWindowOrder[i] != subwindow)
@@ -1565,8 +1591,14 @@ static void X11WindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *ev
 - (X11SubWindow *) createSubWindowWithFrame: (CGRect) frame {
     // Subwindows take this window's visual, so settle it before they exist.
     [self settleVisual];
-    return [[[X11SubWindow alloc] initWithParentWindow: self
-                                                 frame: frame] autorelease];
+    X11SubWindow *subwindow = [[[X11SubWindow alloc] initWithParentWindow: self
+                                                                    frame: frame] autorelease];
+    if (subwindow != nil) {
+        if (_subWindows == NULL)
+            _subWindows = CFArrayCreateMutable(NULL, 0, NULL);
+        CFArrayAppendValue(_subWindows, subwindow);
+    }
+    return subwindow;
 }
 
 // The window of the window system, for -[NSWindow windowRef]
