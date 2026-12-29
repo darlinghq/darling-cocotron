@@ -26,8 +26,17 @@
 
 #include <memory>
 #include <array>
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
+#include <unordered_map>
+
+#import <dispatch/dispatch.h>
+
+#include "CAMetalPresentationScheduler.h"
 
 class CAMetalDrawableActual;
+class CAMetalDrawableBase;
 
 namespace IndiumKit {
 	class Layer;
@@ -57,6 +66,9 @@ namespace IndiumKit {
 	NSUInteger _takenPresentCount;
 	uint8_t _usableDrawablesBitmap;
 	NSCondition* _drawableCondition;
+	// Hidden composited drawables do not reach the display's pacing. Guarded by _drawableCondition.
+	CFTimeInterval _hiddenDrawableInterval;
+	CFTimeInterval _lastHiddenDrawableTime;
 	// YES while the main thread waits for a drawable in -nextDrawable; guarded by _drawableCondition.
 	BOOL _mainThreadWaitingForDrawable;
 	std::shared_ptr<CAMetalDrawableActual> _lastPresentedDrawable;
@@ -113,15 +125,36 @@ namespace IndiumKit {
 	// Whether the layer, where it is in its tree, may be shown on a native surface of its own above the
 	// composited tree (CALayerCanPresentOnOwnPlane). Decided by every render pass, on the main thread.
 	BOOL _planeAllowed;
+
+	std::mutex _presentationMutex;
+	std::condition_variable _presentationCondition;
+	std::unique_ptr<CAMetalPresentationScheduler> _presentationScheduler;
+	std::unordered_map<uint64_t, std::shared_ptr<CAMetalDrawableBase>> _scheduledPresentations;
+	uint64_t _nextPresentationToken;
+	std::atomic<uint64_t> _presentationEpoch;
+	dispatch_source_t _presentationTimer;
+	CFTimeInterval _armedPresentationDeadline;
 }
 
-- (void)queuePresent: (NSUInteger)drawableID;
-- (void)releaseDrawable: (NSUInteger)drawableID;
-- (void)releaseDisplayedDrawable;
+- (id<CAMetalDrawable>)nextDrawableForLayer: (CAMetalLayer*)layer;
+- (void)setHiddenDrawableRefreshRate: (uint32_t)millihertz;
+- (void)queuePresent: (CAMetalDrawableActual*)drawable;
+- (void)releaseDrawable: (CAMetalDrawableActual*)drawable;
 // A drawable from the swapchain is no longer in use.
 - (void)releaseSwapchainDrawable;
 // Whether the layer presents through a swapchain on a native window.
 - (BOOL)presentsThroughSwapchain;
+
+- (uint64_t)presentationEpoch;
+- (uint64_t)scheduleDrawable: (std::shared_ptr<CAMetalDrawableBase>)drawable
+                      timing: (CAMetalPresentationScheduler::Timing)timing
+                       value: (CFTimeInterval)value
+                       ready: (BOOL)ready;
+- (void)presentationReady: (uint64_t)token;
+- (void)cancelPresentation: (uint64_t)token;
+- (void)presentationFinished: (uint64_t)token time: (CFTimeInterval)time;
+- (void)finishCompositedPresent: (BOOL)displayed;
+- (void)dropQueuedPresents;
 
 - (BOOL)hasQueuedDrawables;
 

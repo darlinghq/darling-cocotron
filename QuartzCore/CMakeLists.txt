@@ -85,6 +85,7 @@ set(QuartzCore_sources
 	CAOpenGLLayer.m
 	CAPresentationModifier.m
 	CAMetalLayer.mm
+	CAMetalPresentationScheduler.cpp
 	CAEAGLLayer.m
 	CAMetalDrawable.mm
 	CAMetalDisplayLink.mm
@@ -171,7 +172,7 @@ if (DARLING_PPC)
 	# CARemoteLayer.m (CARemoteLayerServer and CARemoteLayerClient, Mac OS X 10.7) needs remote contexts, which the ppc
 	# slice lacks (see CAContext.m), and blocks
 	foreach (source IN LISTS QuartzCore_sources)
-		if (source MATCHES "\\.mm$" OR source STREQUAL "CAEAGLLayer.m" OR source STREQUAL "CARemoteLayer.m")
+		if (source MATCHES "\\.mm$" OR source STREQUAL "CAEAGLLayer.m" OR source STREQUAL "CARemoteLayer.m" OR source STREQUAL "CAMetalPresentationScheduler.cpp")
 			continue ()
 		endif ()
 		list(APPEND quartzcore_ppc_sources "${qc_ppc_mirror}/${source}")

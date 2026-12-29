@@ -23,6 +23,7 @@
     BOOL _ownsCglWindow;
     BOOL _renderRequested;
     BOOL _hidden;
+    uint32_t _hiddenMetalRefreshRate;
     // The swap interval last set for the Metal layers in the tree, or -1.
     GLint _swapInterval;
     BOOL _renderInProgress;
@@ -37,6 +38,7 @@
 - (void) setClipRect: (CGRect) clip;
 - (void) setLayer: (CALayer *) layer;
 - (void) setHidden: (BOOL) hidden;
+- (uint32_t) hiddenMetalRefreshRate;
 - (void) setSubwindow: (CGSubWindow*) subwindow;
 // The native child window the tree is drawn into, and the root of that tree.
 - (CGSubWindow*) subwindow;
