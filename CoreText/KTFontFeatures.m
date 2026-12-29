@@ -89,6 +89,8 @@ CFArrayRef CTFontCopyFeatures(CTFontRef font) {
     CFDataRef table = CTFontCopyTable(font, 'feat', kCTFontTableOptionNoOptions);
     if (table == NULL)
         return NULL;
+    // callers need not have a pool of their own
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     BOOL extended = YES;
     CFDataRef morph = CTFontCopyTable(font, 'morx', kCTFontTableOptionNoOptions);
     if (morph == NULL) {
@@ -143,6 +145,7 @@ CFArrayRef CTFontCopyFeatures(CTFontRef font) {
     if (morph != NULL)
         CFRelease(morph);
     CFRelease(table);
+    [pool drain];
     if ([features count] == 0) {
         [features release];
         return NULL;
