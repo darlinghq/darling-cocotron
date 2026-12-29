@@ -1912,10 +1912,29 @@ static CFIndex orderedStringIndex(CTLineRef line, CGFloat x)
         for (CFIndex i = 0; i < CTRunGetGlyphCount(run); ++i) {
             if (advances[i].width == 0 || x >= positions[i].x + advances[i].width)
                 continue;
-            if ((x < positions[i].x + advances[i].width / 2) != rightToLeft)
-                return indices[i];
-            CFRange character = CFStringGetRangeOfComposedCharactersAtIndex(string, indices[i]);
-            return character.location + character.length;
+            // Where one glyph stands for several characters (a ligature), each has its share of it, as for carets.
+            CFRange covered = CTRunGetStringRange(run);
+            CFIndex next = covered.location + covered.length;
+            for (CFIndex j = 0; j < CTRunGetGlyphCount(run); ++j)
+                if (advances[j].width != 0 && indices[j] > indices[i] && indices[j] < next)
+                    next = indices[j];
+            CFIndex character = indices[i];
+            CGFloat left = positions[i].x, share = advances[i].width;
+            CFIndex parts = composedCount(string, indices[i], next);
+            if (parts > 1) {
+                share /= parts;
+                CFIndex part = (CFIndex) ((x - left) / share);
+                part = MAX(0, MIN(part, parts - 1));
+                left += part * share;
+                for (CFIndex skip = rightToLeft ? parts - 1 - part : part; skip > 0; --skip) {
+                    CFRange composed = caretRange(string, character);
+                    character = composed.location + composed.length;
+                }
+            }
+            if ((x < left + share / 2) != rightToLeft)
+                return character;
+            CFRange composed = CFStringGetRangeOfComposedCharactersAtIndex(string, character);
+            return composed.location + composed.length;
         }
     }
     return lineBaseLevel(line) == 1 ? range.location : range.location + range.length;
