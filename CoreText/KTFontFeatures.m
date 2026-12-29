@@ -749,7 +749,8 @@ static void addOpenTypeCoverage(CTFontRef font, NSDictionary *feature, CFMutable
 }
 
 // Observed on Mac OS X 10.14.4 (black-box, tier 2): the vector has a bit for every glyph, set for the glyphs a
-// substitution of the feature starts from, and an empty dictionary gives a vector of no bits.
+// substitution of the feature starts from, and an empty dictionary gives a vector of no bits. For an OpenType
+// ligature the glyphs after the first are set too here (HarfBuzz gives a lookup's input glyphs together).
 // Test: tests/coretext-font-feature-settings.m (testCoverage)
 CFBitVectorRef KTFontCopyFeatureCoverage(CTFontRef font, CFDictionaryRef feature) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];

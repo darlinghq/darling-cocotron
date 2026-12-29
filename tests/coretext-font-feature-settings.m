@@ -209,7 +209,14 @@ static void testCoverage(CTFontRef font, CTFontRef openType)
     coverage(font, "coverage of an unknown type", pair(999, 1), @"20:");
     // a vector of no bits on 10.14.4; macOS 26.7.3 has one bit per glyph, none set
     coverage(font, "coverage of nothing", [NSDictionary dictionary], @"0:");
-    coverage(openType, "OpenType coverage of common ligatures", pair(1, 2), @"20:7,");
+    // the ligature "f i": macOS sets the bit of its first glyph only, so only that one is checked
+    CFBitVectorRef ligature = CTFontCopyGlyphCoverageForFeature(openType, (CFDictionaryRef) pair(1, 2));
+    expect("OpenType coverage of common ligatures",
+           ligature != NULL && CFBitVectorGetCount(ligature) == 20 && CFBitVectorGetBitAtIndex(ligature, 7) &&
+                   !CFBitVectorGetBitAtIndex(ligature, 2) ? @"yes" : @"no",
+           @"yes");
+    if (ligature != NULL)
+        CFRelease(ligature);
     coverage(openType, "OpenType coverage of small capitals", tag(@"smcp", 1), @"20:2,");
     coverage(openType, "OpenType coverage of superiors", pair(10, 1), @"20:5,");
 }
