@@ -27,6 +27,29 @@
 
 NS_STUB_FORWARDING
 
+- (instancetype) initWithCoder: (NSCoder *) coder {
+    if ((self = [super initWithCoder: coder]) != nil) {
+        if ([coder allowsKeyedCoding]) {
+            // GUESS: keyed archive keys mirror the property names.
+            if ([coder containsValueForKey: @"NSCustomTouchBarItemView"])
+                _view = [[coder decodeObjectForKey: @"NSCustomTouchBarItemView"] retain];
+            if ([coder containsValueForKey: @"NSCustomTouchBarItemCustomizationLabel"])
+                _customizationLabel = [[coder decodeObjectForKey: @"NSCustomTouchBarItemCustomizationLabel"] copy];
+        }
+    }
+    return self;
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [super encodeWithCoder: coder];
+    if ([coder allowsKeyedCoding]) {
+        if (_view != nil)
+            [coder encodeObject: _view forKey: @"NSCustomTouchBarItemView"];
+        if (_customizationLabel != nil)
+            [coder encodeObject: _customizationLabel forKey: @"NSCustomTouchBarItemCustomizationLabel"];
+    }
+}
+
 - (void) dealloc {
     [_view release];
     [_customizationLabel release];
