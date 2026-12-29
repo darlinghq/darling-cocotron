@@ -52,9 +52,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (NSAttributedString *) attributedItemString: (NSString *) string {
-    NSDictionary *attributes = [NSDictionary dictionaryWithObjectsAndKeys: [self itemFont], NSFontAttributeName,
-                                                                           [NSColor selectedMenuItemTextColor],
-                                                                           NSForegroundColorAttributeName, nil];
+    NSDictionary *attributes = [NSDictionary dictionaryWithObject: [self itemFont] forKey: NSFontAttributeName];
 
     return [[[NSAttributedString alloc] initWithString: string attributes: attributes] autorelease];
 }

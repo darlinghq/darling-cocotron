@@ -291,6 +291,8 @@ static NSDictionary *sScrollerButtonAttributes = nil;
     }
 }
 
+// Text without a colour of its own is drawn in the colour of the item's state; coloured text keeps its colour, also
+// in the selected row (documented for -[NSMenuItem attributedTitle]).
 - (void) drawAttributedMenuItemText: (NSAttributedString *) string
                              inRect: (NSRect) rect
                             enabled: (BOOL) enabled
@@ -300,8 +302,6 @@ static NSDictionary *sScrollerButtonAttributes = nil;
     // trouble
     rect.size.width = ceilf(rect.size.width);
 
-    NSMutableAttributedString *mutableString = [string mutableCopy];
-
     Margins margins = [self menuItemTextMargins];
 
     rect.origin.x += margins.left;
@@ -309,30 +309,25 @@ static NSDictionary *sScrollerButtonAttributes = nil;
     rect.size.width -= (margins.left + margins.right);
     rect.size.height -= (margins.top + margins.bottom);
 
-    NSRange range = NSMakeRange(0, [string length]);
+    NSColor *color;
+    if (!enabled)
+        color = [NSColor disabledControlTextColor];
+    else
+        color = selected ? [NSColor selectedMenuItemTextColor] : [NSColor menuItemTextColor];
 
-    if (enabled) {
-        if (!selected) {
-            [mutableString
-                    addAttributes:
-                            [NSDictionary
-                                    dictionaryWithObject:
-                                            [NSColor menuItemTextColor]
-                                                  forKey: NSForegroundColorAttributeName]
-                            range: range];
-        }
-        [mutableString drawInRect: rect];
-    } else {
-        if (!selected) {
-            [mutableString
-                    addAttributes:
-                            [NSDictionary
-                                    dictionaryWithObject: [NSColor disabledControlTextColor]
-                                                  forKey: NSForegroundColorAttributeName]
-                            range: range];
-        }
-        [mutableString drawInRect: rect];
+    NSMutableAttributedString *text = [[string mutableCopy] autorelease];
+    NSUInteger length = [string length];
+    NSRange range = NSMakeRange(0, 0);
+
+    while (NSMaxRange(range) < length) {
+        id ownColor = [string attribute: NSForegroundColorAttributeName
+                                atIndex: NSMaxRange(range)
+                         effectiveRange: &range];
+        if (ownColor == nil)
+            [text addAttribute: NSForegroundColorAttributeName value: color range: range];
     }
+
+    [text drawInRect: rect];
 }
 
 - (void) drawMenuCheckmarkInRect: (NSRect) rect
