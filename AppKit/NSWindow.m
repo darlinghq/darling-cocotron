@@ -35,6 +35,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSImage.h>
 #import <AppKit/NSImageView.h>
 #import <AppKit/NSMainMenuView.h>
+#import "private-include/AppKit/NSMenuBarController.h"
 #import <AppKit/NSGlobalMenu+Private.h>
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSMenuItem.h>
@@ -1272,6 +1273,8 @@ static NSArray *onScreenWindowDescriptions(void) {
 
         NS_EXTRA(NSWindow, self)->_menuView = [[NSMainMenuView alloc] initWithFrame: menuFrame
                                                      menu: NS_EXTRA(NSWindow, self)->_menu];
+        // As in the menu bar, the first menu of the strip carries the application name.
+        [NS_EXTRA(NSWindow, self)->_menuView setApplicationName: [NSMenuBarController applicationName]];
         [NS_EXTRA(NSWindow, self)->_menuView setAutoresizingMask: NSViewWidthSizable | NSViewMinYMargin];
         [_backgroundView addSubview: NS_EXTRA(NSWindow, self)->_menuView];
         // The strip is there for a menu set later, and takes no room until there are items to show.

@@ -596,6 +596,7 @@ static void registerApplicationBundle(void) {
     _windows = [NSMutableArray new];
     _mainMenu = nil;
     NS_EXTRA(NSApplication, self)->_servicesMenu = nil;
+    NS_EXTRA(NSApplication, self)->_appleMenu = nil;
     NS_EXTRA(NSApplication, self)->_helpMenu = nil;
 
     NS_EXTRA(NSApplication, self)->_dockTile = [[NSDockTile alloc] initWithOwner: self];
@@ -3436,8 +3437,12 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
 
 // This is a method removed from official headers in 10.4,
 // but it still exists and is widely used.
+// The application menu is the first menu of the main menu; a menu given here is only kept. Setting it leaves the main
+// menu as it is (black-box, macOS 26.7.3).
 - (void) setAppleMenu: (NSMenu *) menu {
-    NSUnimplementedMethod();
+    [menu retain];
+    [NS_EXTRA(NSApplication, self)->_appleMenu release];
+    NS_EXTRA(NSApplication, self)->_appleMenu = menu;
 }
 
 - (NSMenu *) servicesMenu {
