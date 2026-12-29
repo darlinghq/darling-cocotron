@@ -8,6 +8,10 @@
 //   - one kEventHotKeyPressed and one kEventHotKeyReleased per activation;
 //   - the EventHotKeyID is the one given at registration;
 //   - duplicate and unmatched deactivations are ignored.
+// With arguments, [window] EXPECTED KEY:MODIFIERS..., it registers these hot keys instead, numbered from 1,
+// and expects the tokens in EXPECTED. With window it shows a window that gets the keyboard, and stays to the
+// end of the time, for tokens that must not come.
+//
 // The program prints READY once the registrations are in place, then the tokens it saw and
 // ALL PASSED or FAILED n. It needs no keyboard focus: run.py drives the portal from the bus.
 #import <AppKit/AppKit.h>
@@ -15,7 +19,7 @@
 #include <stdio.h>
 
 static NSMutableArray<NSString *> *events;
-static EventHotKeyRef hotKey1, hotKey2;
+static NSUInteger wanted = 2;
 static BOOL quit;
 static int failures;
 
@@ -36,13 +40,24 @@ static OSStatus hotKeyHandler(EventHandlerCallRef next, EventRef event, void *us
     }
     [events addObject: [NSString stringWithFormat: @"%c%u", GetEventKind(event) == kEventHotKeyPressed ? 'P' : 'R',
                                                (unsigned) identifier.id]];
-    if ([events count] == 2)
+    if ([events count] == wanted)
         quit = YES;
     return noErr;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     @autoreleasepool {
+        BOOL showsWindow = argc > 1 && strcmp(argv[1], "window") == 0;
+        argc -= showsWindow;
+        argv += showsWindow;
+        const char *defaults[] = {"P1 R1", "0:4096", "0:4608"}; // Control+A, Control+Shift+A
+        const char **arguments = argc > 1 ? (const char **) argv + 1 : defaults;
+        int count = argc > 1 ? argc - 2 : 2;
+        EventHotKeyRef hotKeys[count];
+        NSString *expected = [NSString stringWithUTF8String: arguments[0]];
+        wanted = [[expected componentsSeparatedByString: @" "] count];
+        if (showsWindow)
+            wanted = NSUIntegerMax;
         events = [NSMutableArray new];
         NSApplication *app = [NSApplication sharedApplication];
         [app setActivationPolicy: NSApplicationActivationPolicyRegular];
@@ -54,16 +69,26 @@ int main(void) {
                @"the hot key handler is installed");
 
         EventTargetRef target = GetApplicationEventTarget();
-        expect(RegisterEventHotKey(kVK_ANSI_A, controlKey, (EventHotKeyID){'hkpg', 1}, target, 0, &hotKey1) == noErr,
-               @"Control+A registers");
-        expect(RegisterEventHotKey(kVK_ANSI_A, controlKey | shiftKey, (EventHotKeyID){'hkpg', 2}, target, 0, &hotKey2) == noErr,
-               @"Control+Shift+A registers");
+        for (int i = 0; i < count; i++) {
+            unsigned key = 0, modifiers = 0;
+            sscanf(arguments[i + 1], "%u:%u", &key, &modifiers);
+            expect(RegisterEventHotKey(key, modifiers, (EventHotKeyID){'hkpg', i + 1}, target, 0, &hotKeys[i]) == noErr,
+                   [NSString stringWithFormat: @"%s registers", arguments[i + 1]]);
+        }
         [app finishLaunching];
+        if (showsWindow) {
+            NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(100, 100, 300, 200)
+                                                           styleMask: NSWindowStyleMaskTitled
+                                                             backing: NSBackingStoreBuffered
+                                                               defer: NO];
+            [app activateIgnoringOtherApps: YES];
+            [window makeKeyAndOrderFront: nil];
+        }
 
         printf("READY\n");
         fflush(stdout);
 
-        NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow: 30];
+        NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow: argc > 1 ? 12 : 30];
         while (!quit && [deadline timeIntervalSinceNow] > 0) {
             NSEvent *event = [app nextEventMatchingMask: NSEventMaskAny
                                               untilDate: [NSDate dateWithTimeIntervalSinceNow: 0.2]
@@ -75,12 +100,12 @@ int main(void) {
 
         NSString *seen = [events componentsJoinedByString: @" "];
         printf("seen: %s\n", [seen UTF8String]);
-        printf("expected: P1 R1\n");
-        expect([seen isEqualToString: @"P1 R1"],
+        printf("expected: %s\n", [expected UTF8String]);
+        expect([seen isEqualToString: expected],
                @"the portal's activation produces one Carbon press and one release");
 
-        expect(UnregisterEventHotKey(hotKey1) == noErr && UnregisterEventHotKey(hotKey2) == noErr,
-               @"the hot keys unregister");
+        for (int i = 0; i < count; i++)
+            expect(UnregisterEventHotKey(hotKeys[i]) == noErr, @"the hot key unregisters");
         RemoveEventHandler(handler);
     }
     printf(failures ? "FAILED %d\n" : "ALL PASSED\n", failures);

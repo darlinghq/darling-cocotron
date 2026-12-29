@@ -2513,7 +2513,7 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
 }
 
 - (BOOL) isHotKeyBoundToPortalWithUID: (int) uid {
-    return [(CGSWaylandPortalShortcuts *) _portalShortcuts isUIDBound: uid];
+    return [(CGSWaylandPortalShortcuts *) _portalShortcuts takesLocalPressOfUID: uid];
 }
 
 - (void) postPortalHotKeyEventForUID: (int) uid pressed: (BOOL) pressed {
