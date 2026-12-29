@@ -139,10 +139,16 @@ CGSSharedWindowList* _CGSSharedWindowList(int* outDescriptor)
 
 -(void) _windowInvalidated: (CGSWindowID) winId
 {
+	NSNumber* key = [NSNumber numberWithInt: winId];
+	CGSWindow* window;
+
 	@synchronized(_windows)
 	{
-		[_windows removeObjectForKey: [NSNumber numberWithInt: winId]];
+		window = [[_windows objectForKey: key] retain];
+		[_windows removeObjectForKey: key];
 	}
+	// Released after the dictionary has changed: a backend's -dealloc may ask for all windows
+	[window release];
 }
 
 -(void) dealloc
