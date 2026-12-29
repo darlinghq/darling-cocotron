@@ -2404,35 +2404,41 @@ static BOOL terminateAfterLastWindowClosedSetting(void) {
     [self finishLaunching];
     [pool release];
 
-    int scrollBurst = 0;
+    const NSTimeInterval updateInterval = 1.0 / 60;
+    NSTimeInterval lastUpdate = 0;
+    BOOL updatePending = NO;
 
     do {
         pool = [NSAutoreleasePool new];
         NSEvent *event;
 
+        // The windows are brought up to date after events, but at most once per frame of the display, however fast
+        // the events arrive (black-box, macOS 26.7.3: with 1000 events a second there are 60 update notifications a
+        // second). An update that is due later waits for that time, or for the first event after it.
+        NSDate *until = [NSDate distantFuture];
+        if (updatePending)
+            until = [NSDate dateWithTimeIntervalSinceNow: lastUpdate + updateInterval - [[NSProcessInfo processInfo] systemUptime]];
+
         event = [self nextEventMatchingMask: NSAnyEventMask
-                                  untilDate: [NSDate distantFuture]
+                                  untilDate: until
                                      inMode: NSDefaultRunLoopMode
                                     dequeue: YES];
 
-        NS_DURING [self sendEvent: event];
+        if (event != nil) {
+            NS_DURING [self sendEvent: event];
 
-        NS_HANDLER [self reportException: localException];
-        NS_ENDHANDLER
+            NS_HANDLER [self reportException: localException];
+            NS_ENDHANDLER
 
-        // Coalesce window toolbar/update work across queued scroll-wheel bursts.
-        NSEvent *nextQueued = ([event type] == NSScrollWheel && scrollBurst < 16)
-            ? _NSEventQueueNextEvent(NSAnyEventMask, [NSDate distantPast],
-                                     NSDefaultRunLoopMode, NO)
-            : nil;
-        if (nextQueued != nil && [nextQueued type] == NSScrollWheel) {
-            scrollBurst++;
-        } else {
-            scrollBurst = 0;
-            // The windows are brought up to date after each event
+            updatePending = YES;
+        }
+
+        if (updatePending && [[NSProcessInfo processInfo] systemUptime] - lastUpdate >= updateInterval) {
+            lastUpdate = [[NSProcessInfo processInfo] systemUptime];
+            updatePending = NO;
             [self updateWindows];
         }
-                [self _checkForReleasedWindows];
+        [self _checkForReleasedWindows];
         [self _checkForTerminate];
 
         [pool release];
