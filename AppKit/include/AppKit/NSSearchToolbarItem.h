@@ -5,7 +5,9 @@
 @interface NSSearchToolbarItem : NSToolbarItem {
     NSSearchField *_searchField;
     CGFloat _preferredWidthForSearchField;
+    CGFloat _minimumWidthForSearchFieldRepresentation;
     BOOL _resignsFirstResponderWithCancel;
+    BOOL _hasConfiguredSearchFieldWidth;
 }
 
 @property CGFloat preferredWidthForSearchField;

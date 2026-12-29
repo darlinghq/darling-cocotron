@@ -21,7 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSText.h>
 #import <Foundation/NSObject.h>
 
-@class NSImage, NSMenu;
+@class NSArray, NSImage, NSMenu;
 
 @interface NSSegmentItem : NSObject {
     NSInteger _tag;
@@ -34,6 +34,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSString *_toolTip;
     NSString *_accessibilityLabel;
     NSString *_accessibilityIdentifier;
+    NSArray *_accessibilityUserInputLabels;
     CGFloat _width;
     NSImageScaling _imageScaling;
     NSTextAlignment _alignment;
@@ -49,6 +50,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSString *) toolTip;
 - (NSString *) accessibilityLabel;
 - (NSString *) accessibilityIdentifier;
+- (NSArray *) accessibilityUserInputLabels;
 - (CGFloat) width;
 - (NSImageScaling) imageScaling;
 - (NSTextAlignment) alignment;
@@ -63,6 +65,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) setToolTip: (NSString *) toolTip;
 - (void) setAccessibilityLabel: (NSString *) label;
 - (void) setAccessibilityIdentifier: (NSString *) identifier;
+- (void) setAccessibilityUserInputLabels: (NSArray *) labels;
 - (void) setWidth: (CGFloat) width;
 - (void) setImageScaling: (NSImageScaling) value;
 - (void) setAlignment: (NSTextAlignment) alignment;
