@@ -19,5 +19,41 @@
 
 #import <QuartzCore/CAReplicatorLayer.h>
 
+// The properties are stored, with their documented defaults; the layer is not replicated yet.
 @implementation CAReplicatorLayer
+
+@synthesize instanceCount = _instanceCount;
+@synthesize preservesDepth = _preservesDepth;
+@synthesize instanceDelay = _instanceDelay;
+@synthesize instanceTransform = _instanceTransform;
+@synthesize instanceColor = _instanceColor;
+@synthesize instanceRedOffset = _instanceRedOffset;
+@synthesize instanceGreenOffset = _instanceGreenOffset;
+@synthesize instanceBlueOffset = _instanceBlueOffset;
+@synthesize instanceAlphaOffset = _instanceAlphaOffset;
+
+- (instancetype) init {
+    if ((self = [super init])) {
+        _instanceCount = 1;
+        _instanceTransform = CATransform3DIdentity;
+        _instanceColor = CGColorCreateGenericGray(1, 1);
+    }
+    return self;
+}
+
+- (void) dealloc {
+    CGColorRelease(_instanceColor);
+    [super dealloc];
+}
+
+- (CGColorRef) instanceColor {
+    return _instanceColor;
+}
+
+- (void) setInstanceColor: (CGColorRef) color {
+    CGColorRetain(color);
+    CGColorRelease(_instanceColor);
+    _instanceColor = color;
+}
+
 @end

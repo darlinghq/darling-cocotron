@@ -149,7 +149,7 @@ typedef NSString *NSFontTextStyleOptionKey NS_TYPED_ENUM;
     NS_LEGACY_IVAR_PAD(_NSFontDescriptorReserved, 20)
 }
 
-- initWithFontAttributes: (NSDictionary *) attributes;
+- (nonnull instancetype) initWithFontAttributes: (nonnull NSDictionary<NSFontDescriptorAttributeName, id> *) attributes;
 
 + fontDescriptorWithFontAttributes: (NSDictionary *) attributes;
 + fontDescriptorWithName: (NSString *) name
@@ -162,16 +162,16 @@ typedef NSString *NSFontTextStyleOptionKey NS_TYPED_ENUM;
 
 - (nullable id) objectForKey: (NSFontDescriptorAttributeName) attributeKey;
 
-- (CGFloat) pointSize;
+@property (readonly) CGFloat pointSize;
 - (NSAffineTransform *) matrix;
 - (NSFontSymbolicTraits) symbolicTraits;
 
-- (NSFontDescriptor *) fontDescriptorByAddingAttributes:
-        (NSDictionary *) attributes;
+- (nonnull NSFontDescriptor *) fontDescriptorByAddingAttributes:
+        (nonnull NSDictionary<NSFontDescriptorAttributeName, id> *) attributes;
 - (NSFontDescriptor *) fontDescriptorWithFace: (NSString *) face;
 - (NSFontDescriptor *) fontDescriptorWithFamily: (NSString *) family;
 - (NSFontDescriptor *) fontDescriptorWithMatrix: (NSAffineTransform *) matrix;
-- (NSFontDescriptor *) fontDescriptorWithSize: (CGFloat) pointSize;
+- (nonnull NSFontDescriptor *) fontDescriptorWithSize: (CGFloat) pointSize;
 - (NSFontDescriptor *) fontDescriptorWithSymbolicTraits:
         (NSFontSymbolicTraits) traits;
 - (nullable NSFontDescriptor *) fontDescriptorWithDesign:
