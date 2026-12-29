@@ -17,8 +17,11 @@
 #include <string.h>
 #include <unicode/uscript.h>
 
-// Positions of HarfBuzz are integers: this many of its units make a point.
-#define KT_UNITS_PER_POINT 1024.0
+// Positions of HarfBuzz are 32-bit integers. The finer unit keeps the sum of the advances of a line as exact as that of
+// the font's own advances; at sizes where it could overflow them, a coarser one is used.
+static double unitsPerPoint(CTFontRef font) {
+    return CTFontGetSize(font) < 8192 ? 65536.0 : 1024.0;
+}
 
 static hb_blob_t *referenceTable(hb_face_t *face, hb_tag_t tag, void *userData) {
     CFDataRef data = CTFontCopyTable((CTFontRef) userData, (CTFontTableTag) tag, kCTFontTableOptionNoOptions);
@@ -47,7 +50,7 @@ static hb_position_t glyphAdvance(hb_font_t *font, void *fontData, hb_codepoint_
     CGGlyph cgGlyph = (CGGlyph) glyph;
     CGSize advance = CGSizeZero;
     CTFontGetAdvancesForGlyphs((CTFontRef) fontData, kCTFontOrientationHorizontal, &cgGlyph, &advance, 1);
-    return (hb_position_t) lround(advance.width * KT_UNITS_PER_POINT);
+    return (hb_position_t) lround(advance.width * unitsPerPoint((CTFontRef) fontData));
 }
 
 static hb_font_funcs_t *fontFuncs;
@@ -85,7 +88,7 @@ static hb_font_t *createFont(CTFontRef font) {
     hb_face_set_upem(face, CTFontGetUnitsPerEm(font));
     hb_font_t *tables = hb_font_create(face);
     hb_face_destroy(face);
-    int scale = (int) lround(CTFontGetSize(font) * KT_UNITS_PER_POINT);
+    int scale = (int) lround(CTFontGetSize(font) * unitsPerPoint(font));
     hb_font_set_scale(tables, scale, scale);
 
     CFDictionaryRef variation = CTFontCopyVariation(font);
@@ -531,19 +534,20 @@ static bool shapeSpan(const UniChar *text, CFIndex textLength, CFIndex textStart
     span.indices = malloc(count * sizeof(*span.indices) + 1);
     ok = ok && span.glyphs != NULL && span.positions != NULL && span.advances != NULL && span.indices != NULL;
     if (ok) {
+        double units = unitsPerPoint((CTFontRef) font);
         for (unsigned int i = 0; i < count; i++) {
             const KTGlyph *glyph = &shaped.glyphs[i];
             span.glyphs[i] = glyph->glyph;
             span.indices[i] = textStart + item.location + glyph->cluster;
-            CGFloat advance = glyph->advance / KT_UNITS_PER_POINT;
+            CGFloat advance = glyph->advance / units;
             // kerning and tracking add their value once after a base and its marks, which have no advance
             if (spacing != 0 && glyph->advance != 0)
                 advance += spacing;
-            span.positions[i] = CGPointMake(span.width + glyph->xOffset / KT_UNITS_PER_POINT,
-                                            glyph->yOffset / KT_UNITS_PER_POINT);
+            span.positions[i] = CGPointMake(span.width + glyph->xOffset / units,
+                                            glyph->yOffset / units);
             // As on macOS, the advance of a glyph reaches from where it is drawn, its offset included, to where the
             // next one starts before its own offset. Marks keep none.
-            span.advances[i] = CGSizeMake(glyph->advance != 0 ? advance - glyph->xOffset / KT_UNITS_PER_POINT : advance, 0);
+            span.advances[i] = CGSizeMake(glyph->advance != 0 ? advance - glyph->xOffset / units : advance, 0);
             span.width += advance;
         }
         ok = handler(context, &span);
