@@ -3257,6 +3257,26 @@ static char inputContextKey;
         [subview _backingPropertiesDidChange];
 }
 
+// Asks the delegates in a layer tree whether their layers take the new scale of the window. A delegate that does not
+// answer keeps the scale of its layer; that of a layer that shows an NSImage is not asked.
+static void layersInheritContentsScale(CALayer *layer, CGFloat scale, NSWindow *window) {
+    id delegate = [layer delegate];
+    if ([delegate respondsToSelector: @selector(layer:shouldInheritContentsScale:fromWindow:)] &&
+        ![[layer contents] isKindOfClass: [NSImage class]] &&
+        [delegate layer: layer shouldInheritContentsScale: scale fromWindow: window])
+        [layer setContentsScale: scale];
+    for (CALayer *sublayer in [[[layer sublayers] copy] autorelease])
+        layersInheritContentsScale(sublayer, scale, window);
+}
+
+// Every layer of the window is in the tree of one view's layer that has no layer above it.
+- (void) _layersInheritBackingScale {
+    if ([self layer] != nil && [[self layer] superlayer] == nil)
+        layersInheritContentsScale([self layer], [_window backingScaleFactor], _window);
+    for (NSView *subview in [[[self subviews] copy] autorelease])
+        [subview _layersInheritBackingScale];
+}
+
 - (void) viewDidChangeEffectiveAppearance {
 }
 
