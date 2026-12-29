@@ -1092,6 +1092,70 @@ static void drawCircleArrowUpFill(NSRect box, CGFloat line) {
     [disc fill];
 }
 
+static void drawHeartFill(NSRect box, CGFloat line) {
+    (void)line;
+    NSBezierPath *path = [NSBezierPath bezierPath];
+    [path moveToPoint: at(box, 0.5, 0.04)];
+    [path curveToPoint: at(box, 0, 0.66) controlPoint1: at(box, 0.2, 0.28) controlPoint2: at(box, 0, 0.45)];
+    [path curveToPoint: at(box, 0.27, 0.95) controlPoint1: at(box, 0, 0.83) controlPoint2: at(box, 0.12, 0.95)];
+    [path curveToPoint: at(box, 0.5, 0.79) controlPoint1: at(box, 0.38, 0.95) controlPoint2: at(box, 0.46, 0.89)];
+    [path curveToPoint: at(box, 0.73, 0.95) controlPoint1: at(box, 0.54, 0.89) controlPoint2: at(box, 0.62, 0.95)];
+    [path curveToPoint: at(box, 1, 0.66) controlPoint1: at(box, 0.88, 0.95) controlPoint2: at(box, 1, 0.83)];
+    [path curveToPoint: at(box, 0.5, 0.04) controlPoint1: at(box, 1, 0.45) controlPoint2: at(box, 0.8, 0.28)];
+    [path closePath];
+    [path fill];
+}
+
+// A filled key that points down, with a hole in its head.
+static void drawKeyFill(NSRect box, CGFloat line) {
+    static const CGFloat blade[8][2] = {{0.41, 0.56}, {0.41, 0.1}, {0.5, 0}, {0.7, 0.13}, {0.59, 0.21}, {0.7, 0.3},
+                                        {0.59, 0.39}, {0.59, 0.56}};
+    NSBezierPath *head = discPath(part(box, 0.24, 0.48, 0.76, 1));
+    [head appendBezierPathWithOvalInRect: part(box, 0.42, 0.73, 0.58, 0.89)];
+    [head fill];
+    [polyline(box, line, blade, 8, YES) fill];
+}
+
+// A filled padlock; the shackle of an open one ends above the body on the right.
+static void drawPadlockFill(NSRect box, CGFloat line, BOOL open) {
+    box = squareOf(box);
+    NSRect body = part(box, 0.12, 0, 0.88, 0.56);
+    [[NSBezierPath bezierPathWithRoundedRect: body xRadius: line yRadius: line] fill];
+    CGFloat top = open ? 0.8 : 0.74;
+    NSBezierPath *shackle = strokePath(line);
+    [shackle moveToPoint: at(box, 0.28, 0.5)];
+    [shackle lineToPoint: at(box, 0.28, top)];
+    [shackle appendBezierPathWithArcWithCenter: at(box, 0.5, top) radius: 0.22 * NSWidth(box) startAngle: 180 endAngle: 0
+                                     clockwise: YES];
+    if (!open)
+        [shackle lineToPoint: at(box, 0.72, 0.5)];
+    [shackle stroke];
+}
+
+static void drawLockFill(NSRect box, CGFloat line) { drawPadlockFill(box, line, NO); }
+static void drawLockOpenFill(NSRect box, CGFloat line) { drawPadlockFill(box, line, YES); }
+
+// A page with a cut corner and a zipper down its middle.
+static void drawDocZipper(NSRect box, CGFloat line) {
+    static const CGFloat page[5][2] = {{0.12, 0}, {0.12, 1}, {0.62, 1}, {0.88, 0.74}, {0.88, 0}};
+    [polyline(box, line, page, 5, YES) stroke];
+    strokeLine(box, line, 0.44, 0.84, 0.56, 0.84);
+    strokeLine(box, line, 0.44, 0.63, 0.56, 0.63);
+    [[NSBezierPath bezierPathWithRoundedRect: part(box, 0.39, 0.16, 0.61, 0.44) xRadius: line / 2 yRadius: line / 2] fill];
+}
+
+// A dial with marks along its rim and a needle that points up to the right.
+static void drawSpeedometer(NSRect box, CGFloat line) {
+    static const CGFloat marks[4][2] = {{-1, 0}, {-0.7071, 0.7071}, {0, 1}, {1, 0}};
+    NSRect sq = squareOf(box);
+    strokeOval(sq, line);
+    for (int i = 0; i < 4; i++)
+        strokeLine(sq, line, 0.5 + 0.38 * marks[i][0], 0.5 + 0.38 * marks[i][1], 0.5 + 0.32 * marks[i][0],
+                   0.5 + 0.32 * marks[i][1]);
+    [[NSBezierPath bezierPathWithOvalInRect: part(sq, 0.4, 0.32, 0.6, 0.52)] fill];
+    strokeLine(sq, line, 0.5, 0.42, 0.72, 0.72);
+}
+
 static const struct {
     const char *name;
     GlyphDrawer draw;
@@ -1136,6 +1200,7 @@ static const struct {
     { "doc.plaintext", drawPageText },
     { "doc.text", drawPageText },
     { "doc.text.magnifyingglass", drawDocMagnifier },
+    { "doc.zipper", drawDocZipper },
     { "document.viewfinder.fill", drawDocViewfinderFill },
     { "eject.fill", drawEjectFill },
     { "envelope.and.arrow.3.down", drawEnvelopeArrows },
@@ -1147,6 +1212,7 @@ static const struct {
     { "folder", drawFolder },
     { "folder.fill", drawFolderFill },
     { "globe", drawNetwork },
+    { "heart.fill", drawHeartFill },
     { "highlighter", drawBrush },
     { "inset.filled.bottomhalf.rectangle", drawPanelBottom },
     { "inset.filled.bottomthird.square", drawPanelBottomThird },
@@ -1154,9 +1220,12 @@ static const struct {
     { "inset.filled.rectangle", drawInsetFilledRect },
     { "inset.filled.righthalf.rectangle", drawPanelRight },
     { "ipad.landscape.and.iphone", drawIpadAndIphone },
+    { "key.fill", drawKeyFill },
     { "laptopcomputer", drawLaptop },
     { "list.triangle", drawListTriangle },
     { "location", drawLocation },
+    { "lock.fill", drawLockFill },
+    { "lock.open.fill", drawLockOpenFill },
     { "macbook.and.vision.pro", drawLaptopHeadset },
     { "macwindow", drawMacWindow },
     { "memorychip", drawChip },
@@ -1189,6 +1258,7 @@ static const struct {
     { "safari", drawCompass },
     { "slider.horizontal.below.square.fill.and.square", drawSliderSquares },
     { "slider.horizontal.below.square.filled.and.square", drawSliderSquares },
+    { "speedometer", drawSpeedometer },
     { "square.dashed", drawSquareDashed },
     { "square.resize", drawSquareResize },
     { "square.stack.3d.down.right", drawOverlapPlain },
