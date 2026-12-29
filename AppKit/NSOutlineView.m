@@ -71,6 +71,9 @@ NSString *const NSOutlineViewShowHideButtonKey =
 - (CGFloat) _effectiveRowHeight;
 - (void) _recycleAllCellViews;
 - (BOOL) delegateShouldSelectRow: (NSInteger) row;
+- (NSString *) _typeSelectStringForColumn: (NSTableColumn *) column row: (NSInteger) row;
+- (BOOL) _shouldTypeSelectForEvent: (NSEvent *) event withCurrentSearchString: (NSString *) search;
+- (NSInteger) _typeSelectMatchFromRow: (NSInteger) startRow toRow: (NSInteger) endRow forString: (NSString *) search;
 - (BOOL) _userSelectRowIndexes: (NSIndexSet *) indexes byExtendingSelection: (BOOL) extend;
 - (BOOL) delegateShouldEditTableColumn: (NSTableColumn *) tableColumn
                                    row: (NSInteger) row;
@@ -1559,6 +1562,28 @@ static void keepExpansionStateOfHiddenItems(NSOutlineView *self, NSMapTable *kep
 //
 // NSTableColumn delegate override methods
 //
+- (NSString *) _typeSelectStringForColumn: (NSTableColumn *) column row: (NSInteger) row {
+    if ([_delegate respondsToSelector: @selector(outlineView:typeSelectStringForTableColumn:item:)])
+        return [_delegate outlineView: self typeSelectStringForTableColumn: column item: [self itemAtRow: row]];
+    // Keep the row callback available to existing delegates.
+    return [super _typeSelectStringForColumn: column row: row];
+}
+
+- (BOOL) _shouldTypeSelectForEvent: (NSEvent *) event withCurrentSearchString: (NSString *) search {
+    if ([_delegate respondsToSelector: @selector(outlineView:shouldTypeSelectForEvent:withCurrentSearchString:)])
+        return [_delegate outlineView: self shouldTypeSelectForEvent: event withCurrentSearchString: search];
+    return [super _shouldTypeSelectForEvent: event withCurrentSearchString: search];
+}
+
+- (NSInteger) _typeSelectMatchFromRow: (NSInteger) startRow toRow: (NSInteger) endRow forString: (NSString *) search {
+    if ([_delegate respondsToSelector: @selector(outlineView:nextTypeSelectMatchFromItem:toItem:forString:)]) {
+        id match = [_delegate outlineView: self nextTypeSelectMatchFromItem: [self itemAtRow: startRow]
+                                    toItem: [self itemAtRow: endRow] forString: search];
+        return match != nil ? [self rowForItem: match] : -1;
+    }
+    return [super _typeSelectMatchFromRow: startRow toRow: endRow forString: search];
+}
+
 - (BOOL) delegateShouldSelectTableColumn: (NSTableColumn *) tableColumn {
     if ([_delegate respondsToSelector: @selector(outlineView:
                                                shouldSelectTableColumn:)])

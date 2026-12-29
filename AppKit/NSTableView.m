@@ -31,6 +31,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #include <stdint.h>
 #include <stdlib.h>
 #import <AppKit/NSPrivateConstants.h>
+#import <AppKit/NSTypeSelect.h>
 #import "NSTableViewStyleData.h"
 
 NSString *const NSTableViewSelectionIsChangingNotification =
@@ -111,6 +112,7 @@ const CGFloat NSTableViewDefaultRowHeight = 17.0f;
 - (void) _viewWillDrawViewsOfRow: (NSInteger) row;
 - (void) _removeRowViewsOutsideRows: (NSRange) rows;
 - (BOOL) _typeSelectEvent: (NSEvent *) event;
+- (void) _resetTypeSelect;
 - (void) _updateToolTipAreas;
 - (void) noteSelectionIsChanging;
 - (void) noteSelectionDidChange;
@@ -1155,6 +1157,8 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 
 - (void) setAllowsTypeSelect: (BOOL) flag {
     NS_EXTRA(NSTableView, self)->_allowsTypeSelect = flag;
+    if (!flag)
+        [self _resetTypeSelect];
 }
 
 - (void) setAutosaveTableColumns: (BOOL) flag {
@@ -3601,11 +3605,11 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
     [self scrollRowToVisible: row];
 }
 
-// Typing selects the next row whose text begins with what was typed. The
-// text of the cells comes from tableView:typeSelectStringForTableColumn:row:,
-// or, without it, from the values of cell-based columns. The documentation
-// does not say how long a pause ends a search: one second is used.
-#define NSTableViewTypeSelectPause 1.0
+- (void) _resetTypeSelect {
+    [NS_EXTRA(NSTableView, self)->_typeSelectString release];
+    NS_EXTRA(NSTableView, self)->_typeSelectString = nil;
+}
+
 - (NSString *) _typeSelectStringForColumn: (NSTableColumn *) column row: (NSInteger) row {
     if ([_delegate respondsToSelector: @selector(tableView:typeSelectStringForTableColumn:row:)])
         return [_delegate tableView: self typeSelectStringForTableColumn: column row: row];
@@ -3617,32 +3621,54 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
     return [value isKindOfClass: [NSString class]] ? value : nil;
 }
 
+- (BOOL) _shouldTypeSelectForEvent: (NSEvent *) event withCurrentSearchString: (NSString *) search {
+    return ![_delegate respondsToSelector: @selector(tableView:shouldTypeSelectForEvent:withCurrentSearchString:)] ||
+        [_delegate tableView: self shouldTypeSelectForEvent: event withCurrentSearchString: search];
+}
+
+- (NSInteger) _typeSelectMatchFromRow: (NSInteger) startRow toRow: (NSInteger) endRow forString: (NSString *) search {
+    if ([_delegate respondsToSelector: @selector(tableView:nextTypeSelectMatchFromRow:toRow:forString:)])
+        return [_delegate tableView: self nextTypeSelectMatchFromRow: startRow toRow: endRow forString: search];
+
+    // Include the starting row and wrap so that every visible row can match.
+    NSInteger numberOfRows = [self numberOfRows];
+    CFLocaleRef locale = CFLocaleCopyCurrent();
+    CFStringRef folded = NSTypeSelectCopyFoldedString((CFStringRef) search, locale);
+    NSInteger match = -1;
+    for (NSInteger i = 0; i < numberOfRows && match < 0; i++) {
+        NSInteger row = (startRow + i) % numberOfRows;
+        if ([[self _delegateFilteredSelection: [NSIndexSet indexSetWithIndex: row]] count] == 0)
+            continue;
+        for (NSTableColumn *column in _tableColumns) {
+            NSString *text = [self _typeSelectStringForColumn: column row: row];
+            if (NSTypeSelectHasPrefix((CFStringRef) text, folded, locale)) {
+                match = row;
+                break;
+            }
+        }
+    }
+    CFRelease(folded);
+    CFRelease(locale);
+    return match;
+}
+
 - (BOOL) _typeSelectEvent: (NSEvent *) event {
     NSInteger numberOfRows = [self numberOfRows];
-    NSString *characters = [event characters];
-    NSUInteger flags = [event modifierFlags];
-
-    if (!NS_EXTRA(NSTableView, self)->_allowsTypeSelect || _editingCell != nil || numberOfRows == 0 || [characters length] == 0 ||
-        (flags & (NSCommandKeyMask | NSControlKeyMask)))
+    if (![self allowsTypeSelect] || _editingCell != nil || numberOfRows == 0)
         return NO;
-
-    unichar first = [characters characterAtIndex: 0];
-
-    // Control characters and the private-use function keys do not type
-    if (first < 0x20 || first == 0x7F || (first >= 0xF700 && first <= 0xF8FF))
+    NSString *characters = NSTypeSelectCharactersForEvent(event);
+    if (characters == nil)
         return NO;
 
     NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
-    NSString *current = NS_EXTRA(NSTableView, self)->_typeSelectString;
+    if (!NSTypeSelectCanContinue(NS_EXTRA(NSTableView, self)->_typeSelectTime, now))
+        [self _resetTypeSelect];
+    NSString *current = [[NS_EXTRA(NSTableView, self)->_typeSelectString retain] autorelease];
 
-    if (current != nil && now - NS_EXTRA(NSTableView, self)->_typeSelectTime > NSTableViewTypeSelectPause)
-        current = nil;
-
-    if ([_delegate respondsToSelector: @selector(tableView:shouldTypeSelectForEvent:withCurrentSearchString:)] &&
-        ![_delegate tableView: self shouldTypeSelectForEvent: event withCurrentSearchString: current])
+    if (![self _shouldTypeSelectForEvent: event withCurrentSearchString: current])
         return NO;
 
-    NSString *search = current != nil ? [current stringByAppendingString: characters] : characters;
+    NSString *search = NSTypeSelectExtend(current, characters);
     NSInteger selectedRow = [self selectedRow];
     NSInteger startRow = 0, endRow = 0;
 
@@ -3652,42 +3678,15 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
         endRow = current != nil ? 0 : selectedRow;
     }
 
-    NSInteger match = -1;
-
-    if ([_delegate respondsToSelector: @selector(tableView:nextTypeSelectMatchFromRow:toRow:forString:)]) {
-        match = [_delegate tableView: self nextTypeSelectMatchFromRow: startRow toRow: endRow forString: search];
-    } else {
-        // The range includes the start row, excludes the end row and wraps; equal rows cover the table
-        NSInteger count = (endRow - startRow + numberOfRows) % numberOfRows;
-        NSInteger i;
-
-        if (count == 0)
-            count = numberOfRows;
-        for (i = 0; i < count && match < 0; i++) {
-            NSInteger row = (startRow + i) % numberOfRows;
-
-            // Only rows that can be selected are candidates
-            if ([[self _delegateFilteredSelection: [NSIndexSet indexSetWithIndex: row]] count] == 0)
-                continue;
-            for (NSTableColumn *column in _tableColumns) {
-                NSString *text = [self _typeSelectStringForColumn: column row: row];
-
-                if ([text length] > 0 &&
-                    [text rangeOfString: search
-                                options: NSAnchoredSearch | NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch].location != NSNotFound) {
-                    match = row;
-                    break;
-                }
-            }
-        }
-    }
-
+    NSInteger match = [self _typeSelectMatchFromRow: startRow toRow: endRow forString: search];
     if (match >= 0 && match < numberOfRows) {
-        [NS_EXTRA(NSTableView, self)->_typeSelectString release];
+        [self _resetTypeSelect];
         NS_EXTRA(NSTableView, self)->_typeSelectString = [search copy];
-        if ([self delegateSelectionShouldChange] &&
-            [self _userSelectRowIndexes: [NSIndexSet indexSetWithIndex: match] byExtendingSelection: NO lastRow: match])
-            [self scrollRowToVisible: match];
+        if ([self delegateSelectionShouldChange]) {
+            if ([self _userSelectRowIndexes: [NSIndexSet indexSetWithIndex: match] byExtendingSelection: NO lastRow: match] ||
+                [self isRowSelected: match])
+                [self scrollRowToVisible: match];
+        }
     }
     // A search that finds nothing keeps the text that last matched
     NS_EXTRA(NSTableView, self)->_typeSelectTime = now;
