@@ -366,6 +366,11 @@ CGError _CGSActivateProcess(pid_t pid, uint32_t options)
 	return giveFocus(pid) ? kCGErrorSuccess : requestActivation(pid, options);
 }
 
+void _CGSGiveFocusToProcess(pid_t pid)
+{
+	(void) giveFocus(pid);
+}
+
 #define kCGSProcessHiddenNotificationPrefix "org.darlinghq.process-hidden."
 
 CGError _CGSSendProcessCommand(pid_t pid, uint32_t command)
