@@ -82,7 +82,9 @@ def wait_for(condition, what):
 def run(case, program, source, work):
     runtime = os.path.join(work, case)
     os.mkdir(runtime, 0o700)
-    env = {key: value for key, value in os.environ.items() if key not in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY")}
+    # Nothing that names a display or a media server of the caller reaches the private ones.
+    env = {key: value for key, value in os.environ.items() if key not in (
+        "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "PIPEWIRE_REMOTE", "PIPEWIRE_RUNTIME_DIR", "PULSE_SERVER")}
     env.update(HOME=runtime, XDG_RUNTIME_DIR=runtime, XDG_CONFIG_HOME=runtime + "/config", XDG_STATE_HOME=runtime + "/state",
                XDG_DATA_HOME=runtime + "/data", XDG_CACHE_HOME=runtime + "/cache",
                DBUS_SESSION_BUS_ADDRESS="unix:path=" + runtime + "/bus", QT_QPA_PLATFORM="wayland")
@@ -115,7 +117,9 @@ def run(case, program, source, work):
         start("kwin_wayland", "--virtual", "--no-lockscreen", "--no-global-shortcuts", "--output-count", "2", "--width",
               str(WIDTH), "--height", str(HEIGHT), "--socket", "displays", KWIN_COMPOSE="Q")
         wait_for(lambda: os.path.exists(runtime + "/displays"), "no compositor")
-        first, second = wait_for(lambda: len(outputs()) == 2 and outputs(), "no two monitors")
+        # By name: the guest's main display is the output KWin announces first, Virtual-0, while kscreen-doctor lists the
+        # outputs by priority.
+        first, second = sorted(wait_for(lambda: len(outputs()) == 2 and outputs(), "no two monitors"))
         outputs("output.%s.position.%d,0" % (first, WIDTH), "output.%s.position.0,0" % second)
         start("pipewire")
         wait_for(lambda: os.path.exists(runtime + "/pipewire-0"), "no PipeWire")
