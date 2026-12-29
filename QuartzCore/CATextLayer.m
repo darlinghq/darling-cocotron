@@ -137,8 +137,9 @@ static BOOL drawTruncatedLine(CGContextRef context, CTFontRef font,
                               NSString *alignmentMode, CGRect bounds,
                               CGFloat baseline)
 {
-    NSDictionary *attributes =
-            [NSDictionary dictionaryWithObject: (id) font forKey: (id) kCTFontAttributeName];
+    // the layer lays its other lines out one glyph per character: a cut line must look like them
+    NSDictionary *attributes = [NSDictionary dictionaryWithObjectsAndKeys: (id) font, (id) kCTFontAttributeName,
+            [NSNumber numberWithBool: YES], @"KTDefaultFeaturesDisabled", nil];
     NSAttributedString *string =
             [[NSAttributedString alloc] initWithString: text attributes: attributes];
     NSAttributedString *ellipsis =

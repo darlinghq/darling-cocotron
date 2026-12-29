@@ -53,6 +53,14 @@ typedef struct {
 // Returns false to stop.
 typedef bool (*KTShapedSpanHandler)(void *context, const KTShapedSpan *span);
 
+// Whether the features a font has on by default could change how some of these glyphs are shown.
+__attribute__((visibility("hidden")))
+bool KTShapingDefaultsApply(CTFontRef font, const CGGlyph *glyphs, CFIndex count);
+
+// Releases what KTFontShaperSlot() of a font object holds.
+__attribute__((visibility("hidden")))
+void KTShapingReleaseFont(void *shapingFont);
+
 // Shapes a range of the string that has one set of attributes and one direction, and hands its stretches of one font and
 // script to the handler in the order of the string. Returns false on failure.
 bool KTShapeRange(CFStringRef string, CFRange range, CFDictionaryRef attributes, CTFontRef font, bool rightToLeft,
