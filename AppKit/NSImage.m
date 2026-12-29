@@ -798,6 +798,53 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
     return self;
 }
 
+// The image of an icon of Icon Services is 32 points, with a representation for each size that the icon can be drawn
+// at; no icon fails an assertion. Black-box observation on macOS 26.7.3. Test: appkit-image-iconref.
+- initWithIconRef: (struct OpaqueIconRef *) iconRef {
+    NSParameterAssert(iconRef != NULL);
+
+    // The icon family of all the data holds the larger sizes as PNG images, named by their type.
+    static const struct {
+        char type[5];
+        unsigned points;
+    } pictures[] = { { "ic11", 16 }, { "ic12", 32 }, { "ic07", 128 }, { "ic13", 128 },
+                     { "ic08", 256 }, { "ic14", 256 }, { "ic09", 512 }, { "ic10", 512 } };
+    IconFamilyHandle family = NULL;
+    if (IconRefToIconFamily(iconRef, kSelectorAllAvailableData, &family) != noErr) {
+        [self release];
+        return nil;
+    }
+    self = [self initWithSize: NSMakeSize(32, 32)];
+
+    const uint8_t *bytes = (const uint8_t *) *family;
+    size_t length = GetHandleSize((Handle) family);
+    size_t offset = 8;
+    while (offset + 8 <= length) {
+        size_t chunk = ((size_t) bytes[offset + 4] << 24) | ((size_t) bytes[offset + 5] << 16) |
+                       ((size_t) bytes[offset + 6] << 8) | bytes[offset + 7];
+        if (chunk < 8 || chunk > length - offset)
+            break;
+        for (size_t i = 0; i < sizeof(pictures) / sizeof(pictures[0]); i++) {
+            if (memcmp(bytes + offset, pictures[i].type, 4) != 0)
+                continue;
+            NSData *data = [NSData dataWithBytes: bytes + offset + 8 length: chunk - 8];
+            NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData: data];
+            if (rep != nil) {
+                [rep setSize: NSMakeSize(pictures[i].points, pictures[i].points)];
+                [self addRepresentation: rep];
+            }
+        }
+        offset += chunk;
+    }
+    DisposeHandle((Handle) family);
+
+    if ([[self representations] count] == 0) {
+        [self release];
+        return nil;
+    }
+    return self;
+}
+
 - initWithData: (NSData *) data {
     Class repClass = [NSImageRep imageRepClassForData: data];
     NSArray *reps = nil;
