@@ -100,6 +100,14 @@ static uint64_t nowNs(void)
 }
 @end
 
+// More than a program posts before the first one comes back
+#define kSeenEvents 256
+typedef struct {
+	CGEventType type;
+	int64_t detail;
+	uint64_t until;
+} SeenEvent;
+
 @interface CGEventTap : NSObject {
 @public
 	uint32_t _tapId;
@@ -120,6 +128,10 @@ static uint64_t nowNs(void)
 	pid_t _owner;
 	uint32_t _callCount;
 	double _totalLatency, _minLatency, _maxLatency;
+	// The posted events the tap is not to see again, see noteSeenLocked()
+	SeenEvent _seen[kSeenEvents];
+	uint32_t _seenCount;
+	uint64_t _seenUntil;
 }
 
 -(instancetype) initWithLocation: (CGEventTapLocation) location
@@ -447,13 +459,8 @@ static BOOL sendToTap(CGEventTap* tap, CGEventPass* pass, BOOL listenOnly, uint3
 static void armWatchdogLocked(void);
 
 // What a process has posted and its taps have seen comes from the window system once more, in the process that has the
-// focus, and that one asks the taps of the others again. They must not see it twice. The window system does not carry
-// who posted it, so it is known by its kind and key or button, for a second.
-static struct {
-	CGEventType type;
-	int64_t detail;
-	uint64_t until;
-} g_seen[32];
+// focus, and that one asks each tap again. They must not see it twice. The window system does not carry who posted it,
+// so it is known by its kind and key or button, for a second. Each tap is asked on its own, so each has its own list.
 
 // A string is typed with whatever key the window system can give it.
 #define kAnyDetail -1
@@ -475,55 +482,55 @@ static int64_t detailOfEvent(CGEventRef event, CGEventType* type)
 	}
 }
 
-static void noteSeenLocked(CGEventRef event)
+static void noteSeenLocked(CGEventTap* tap, CGEventRef event)
 {
-	size_t slot = 0;
-	for (size_t i = 0; i < sizeof(g_seen) / sizeof(g_seen[0]); i++)
-		if (g_seen[i].until < g_seen[slot].until)
-			slot = i;
-	g_seen[slot].detail = detailOfEvent(event, &g_seen[slot].type);
+	SeenEvent* seen = &tap->_seen[tap->_seenCount++ % kSeenEvents];
+	seen->detail = detailOfEvent(event, &seen->type);
 	if (_CGSEventHasSetString(event))
-		g_seen[slot].detail = kAnyDetail;
-	g_seen[slot].until = nowNs() + NSEC_PER_SEC;
+		seen->detail = kAnyDetail;
+	seen->until = tap->_seenUntil = nowNs() + NSEC_PER_SEC;
 }
 
-static BOOL takeSeenLocked(CGEventRef event)
+static void noteSeenByOwnTapsLocked(CGEventRef event)
+{
+	for (size_t i = 0; i < g_tapCount; i++)
+		if (g_taps[i]->_owner == 0 && maskHasType(g_taps[i]->_mask, CGEventGetType(event)))
+			noteSeenLocked(g_taps[i], event);
+}
+
+static BOOL takeSeenLocked(CGEventTap* tap, CGEventRef event)
 {
 	CGEventType type;
 	int64_t detail = detailOfEvent(event, &type);
 	uint64_t now = nowNs();
-	size_t found = SIZE_MAX;
-	for (size_t i = 0; i < sizeof(g_seen) / sizeof(g_seen[0]); i++)
-		if (g_seen[i].until > now && g_seen[i].type == type &&
-			(g_seen[i].detail == detail || g_seen[i].detail == kAnyDetail) && (found == SIZE_MAX || g_seen[i].until < g_seen[found].until))
-			found = i;
-	if (found == SIZE_MAX)
+	if (tap->_seenUntil <= now) // the usual case
 		return NO;
-	g_seen[found].until = 0;
-	return YES;
+	for (uint32_t i = 0; i < kSeenEvents; i++) // the oldest one first
+	{
+		SeenEvent* seen = &tap->_seen[(tap->_seenCount + i) % kSeenEvents];
+		if (seen->until > now && seen->type == type && (seen->detail == detail || seen->detail == kAnyDetail))
+		{
+			seen->until = 0;
+			return YES;
+		}
+	}
+	return NO;
 }
 
 void _CGEventTapForgetSeen(CGEventRef event)
 {
 	pthread_mutex_lock(&g_lock);
-	takeSeenLocked(event);
-	pthread_mutex_unlock(&g_lock);
-}
-
-static BOOL hasOwnTapForLocked(CGEventRef event)
-{
 	for (size_t i = 0; i < g_tapCount; i++)
-		if (g_taps[i]->_owner == 0 && g_taps[i]->_enabled && maskHasType(g_taps[i]->_mask, CGEventGetType(event)))
-			return YES;
-	return NO;
+		if (g_taps[i]->_owner == 0)
+			takeSeenLocked(g_taps[i], event);
+	pthread_mutex_unlock(&g_lock);
 }
 
 static void finishPass(CGEventPass* pass)
 {
 	if (pass->external && ((CGEvent*) pass->event)->_fields[kCGSEventTapsOnly] == 0)
 	{
-		if (hasOwnTapForLocked(pass->event))
-			noteSeenLocked(pass->event);
+		noteSeenByOwnTapsLocked(pass->event);
 		queueOutgoing(pass->event);
 	}
 	else
@@ -1025,15 +1032,15 @@ void _CGEventTapRequested(uint32_t tapId, CGEventRef event, uint32_t flags)
 	pthread_mutex_lock(&g_lock);
 	CGEventTap* tap = ownTapLocked(tapId);
 
-	if (tap != nil && (tap->_options & kCGEventTapOptionListenOnly) && tap->_enabled &&
-		((flags & kCGTapEventPosted) || !takeSeenLocked(event)))
+	if (tap != nil && (tap->_options & kCGEventTapOptionListenOnly) &&
+		((flags & kCGTapEventPosted) || !takeSeenLocked(tap, event)) && tap->_enabled)
 	{
 		CGEventPass* pass = [[CGEventPass alloc] init];
 		pass->event = (CGEventRef) CFRetain(event);
 		sendToTap(tap, pass, YES, 0);
 		deferRelease(pass);
 		if (flags & kCGTapEventPosted)
-			noteSeenLocked(event);
+			noteSeenLocked(tap, event);
 	}
 	unlockAndRelease();
 }
