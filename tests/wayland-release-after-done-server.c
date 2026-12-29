@@ -13,12 +13,13 @@
 // The commits of a syncobj surface are checked against the protocol (points set if and only if a buffer is attached, acquire
 // before release on one timeline, a dma-buf buffer) and an acquire point that is not signalled when its commit arrives is
 // counted.
+// With "covered" it sends no frame callback, as for a surface that nothing shows, and releases replaced buffers all the same.
 // With "reject-dmabuf" the compositor refuses every dma-buf import the way Hyprland does: params.create answers failed, and
 // params.create_immed creates the wl_buffer, sends failed and destroys the wl_buffer, so a client that attaches it anyway is
 // disconnected ("invalid arguments"). It prints "REJECTED <imports refused> <format pairs it advertises>" at the end.
 // It prints "BUFFER <width> <height> <dmabuf|shm> <time in ms>" for every buffer a client commits and, when the client is gone,
 // "END <dmabuf buffers>" and, with syncobj, "SYNCOBJ <commits with points> <release points signalled> <acquire points
-// unsignalled>". Usage: wayland-release-after-done-server <socket name> [syncobj|syncobj-sway|syncobj-never|reject-dmabuf]
+// unsignalled>". Usage: wayland-release-after-done-server <socket name> [covered|syncobj|syncobj-sway|syncobj-never|reject-dmabuf]
 // Build: cc wayland-release-after-done-server.c xdg-shell-server.c linux-dmabuf-v1-server.c linux-drm-syncobj-v1-server.c
 // -lwayland-server (the headers and sources come from wayland-scanner server-header and private-code on xdg-shell.xml,
 // linux-dmabuf-v1.xml and linux-drm-syncobj-v1.xml)
@@ -62,6 +63,7 @@ struct buffer {
 // 0: no explicit sync, 1: syncobj offered and release points signalled, 2: offered and never signalled, 3: like 1, and the
 // release event follows the signal.
 static int sync_mode;
+static int covered;
 static int drm_fd = -1;
 static int sync_commits, sync_signals, sync_acquire_unsignalled;
 
@@ -146,7 +148,8 @@ static void surface_region(struct wl_client *c, struct wl_resource *r, struct wl
 static void surface_int(struct wl_client *c, struct wl_resource *r, int32_t value) {}
 
 static int send_done(void *data) {
-    for (int i = 0; i < committed_count; i++) {
+    // "covered": no frame callback is ever answered, the buffers are released all the same
+    for (int i = 0; i < committed_count && !covered; i++) {
         wl_callback_send_done(committed[i], 0);
         wl_resource_destroy(committed[i]);
     }
@@ -543,10 +546,12 @@ static void client_created(struct wl_listener *listener, void *data) {
 
 int main(int argc, char **argv) {
     if (argc < 2) {
-        fprintf(stderr, "usage: %s <socket name> [syncobj|syncobj-sway|syncobj-never|reject-dmabuf]\n", argv[0]);
+        fprintf(stderr, "usage: %s <socket name> [covered|syncobj|syncobj-sway|syncobj-never|reject-dmabuf]\n", argv[0]);
         return 2;
     }
-    if (argc > 2 && strcmp(argv[2], "reject-dmabuf") == 0)
+    if (argc > 2 && strcmp(argv[2], "covered") == 0)
+        covered = 1;
+    else if (argc > 2 && strcmp(argv[2], "reject-dmabuf") == 0)
         reject_dmabuf = 1;
     else if (argc > 2) {
         if (strcmp(argv[2], "syncobj") == 0)
