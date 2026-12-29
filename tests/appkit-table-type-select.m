@@ -220,6 +220,9 @@ static void checkOutline(void)
     [outline selectRowIndexes:[NSIndexSet indexSetWithIndex:[outline rowForItem:@"Branch"]] byExtendingSelection:NO];
     source->customMatch = YES;
     source->matchItem = @"Gamma";
+    // A reload keeps the prefix, and this case checks the range of a new search.
+    [outline setAllowsTypeSelect:NO];
+    [outline setAllowsTypeSelect:YES];
     key(@"q", 12, 0);
     expect([source->startItem isEqual:@"Leaf"] && [source->endItem isEqual:@"Branch"],
            @"the outline search range contains items");
