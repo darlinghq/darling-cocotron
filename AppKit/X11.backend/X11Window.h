@@ -86,6 +86,8 @@ extern NSString *const X11WindowBackingDidFlushNotification;
     BOOL _variableRefreshHint;
     // The subwindows in the order they are drawn, the lowest first, as -orderSubWindows: last gave them (not
     // retained: a subwindow takes itself out when it goes, see -forgetSubWindow:).
+    // every subwindow that still exists, not retained; _subWindowOrder is only what AppKit last ordered
+    CFMutableArrayRef _subWindows;
     id *_subWindowOrder;
     NSUInteger _subWindowOrderCount;
 

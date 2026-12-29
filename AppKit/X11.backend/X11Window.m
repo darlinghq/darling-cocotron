@@ -426,6 +426,8 @@ static NSArray<NSData *> *windowIconImages(X11Display *display) {
 
 - (void) dealloc {
     [self invalidate];
+    if (_subWindows != NULL)
+        CFRelease(_subWindows);
     free(_subWindowOrder);
     [_deviceDictionary release];
     [super dealloc];
@@ -1533,8 +1535,9 @@ static void X11WindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *ev
 // the height changes, whether or not their views do.
 // Test: tests/src/opengl_subwindow_follows_window.m (darling)
 - (void) placeSubWindows {
-    for (NSUInteger i = 0; i < _subWindowOrderCount; i++)
-        [(X11SubWindow *) _subWindowOrder[i] parentHeightDidChange];
+    CFIndex count = _subWindows != NULL ? CFArrayGetCount(_subWindows) : 0;
+    for (CFIndex i = 0; i < count; i++)
+        [(X11SubWindow *) CFArrayGetValueAtIndex(_subWindows, i) parentHeightDidChange];
 }
 
 // X keeps the child windows of a window in the order they were created, with the last on top, and a view that gets
@@ -1573,6 +1576,11 @@ static void X11WindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *ev
 }
 
 - (void) forgetSubWindow: (id) subwindow {
+    if (_subWindows != NULL) {
+        CFIndex index = CFArrayGetFirstIndexOfValue(_subWindows, CFRangeMake(0, CFArrayGetCount(_subWindows)), subwindow);
+        if (index != kCFNotFound)
+            CFArrayRemoveValueAtIndex(_subWindows, index);
+    }
     NSUInteger kept = 0;
     for (NSUInteger i = 0; i < _subWindowOrderCount; i++)
         if (_subWindowOrder[i] != subwindow)
@@ -1583,8 +1591,14 @@ static void X11WindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *ev
 - (X11SubWindow *) createSubWindowWithFrame: (CGRect) frame {
     // Subwindows take this window's visual, so settle it before they exist.
     [self settleVisual];
-    return [[[X11SubWindow alloc] initWithParentWindow: self
-                                                 frame: frame] autorelease];
+    X11SubWindow *subwindow = [[[X11SubWindow alloc] initWithParentWindow: self
+                                                                    frame: frame] autorelease];
+    if (subwindow != nil) {
+        if (_subWindows == NULL)
+            _subWindows = CFArrayCreateMutable(NULL, 0, NULL);
+        CFArrayAppendValue(_subWindows, subwindow);
+    }
+    return subwindow;
 }
 
 // The window of the window system, for -[NSWindow windowRef]
