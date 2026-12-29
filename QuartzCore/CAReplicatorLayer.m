@@ -22,7 +22,15 @@
 // The properties are stored, with their documented defaults; the layer is not replicated yet.
 @implementation CAReplicatorLayer
 
+@synthesize instanceCount = _instanceCount;
+@synthesize preservesDepth = _preservesDepth;
+@synthesize instanceDelay = _instanceDelay;
+@synthesize instanceTransform = _instanceTransform;
 @synthesize instanceColor = _instanceColor;
+@synthesize instanceRedOffset = _instanceRedOffset;
+@synthesize instanceGreenOffset = _instanceGreenOffset;
+@synthesize instanceBlueOffset = _instanceBlueOffset;
+@synthesize instanceAlphaOffset = _instanceAlphaOffset;
 
 - (instancetype) init {
     if ((self = [super init])) {
