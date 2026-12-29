@@ -121,13 +121,23 @@ CGSSharedWindowList* _CGSSharedWindowList(int* outDescriptor)
 	return self;
 }
 
--(CGSWindow*) windowForId:(CGSWindowID)winId
+-(CGSWindow*) copyWindowForId:(CGSWindowID)winId
 {
+	// the key is made without +numberWithInt:, which autoreleases
+	NSNumber* key = [[NSNumber alloc] initWithInt: winId];
+	CGSWindow* window;
+
 	@synchronized(_windows)
 	{
-		// retained under the lock: another thread may destroy the window, and so may the caller's next message to it
-		return [[[_windows objectForKey: [NSNumber numberWithInt: winId]] retain] autorelease];
+		window = [[_windows objectForKey: key] retain];
 	}
+	[key release];
+	return window;
+}
+
+-(CGSWindow*) windowForId:(CGSWindowID)winId
+{
+	return [[self copyWindowForId: winId] autorelease];
 }
 
 -(NSArray<CGSWindow*>*) copyAllWindows
@@ -799,7 +809,7 @@ static void* g_nativeObserver;
 
 -(CGError) destroyWindow:(CGSWindowID)winId
 {
-	CGSWindow* win = [self windowForId: winId];
+	CGS_SCOPED_WINDOW win = [self copyWindowForId: winId];
 	if (win == nil)
 		return kCGErrorIllegalArgument;
 	[win invalidate];

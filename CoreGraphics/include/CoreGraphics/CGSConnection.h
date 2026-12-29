@@ -19,6 +19,7 @@
 #ifndef CGSCONNECTION_H
 #define CGSCONNECTION_H
 #import <Foundation/NSObject.h>
+#import <Foundation/NSAutoreleasePool.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSDictionary.h>
 #include <CoreGraphics/CGSServerSPI.h>
@@ -33,6 +34,23 @@
 @class CGSCursor;
 @class CGSScreen;
 @class CGSKeyboardLayout;
+
+// A local variable declared with CGS_SCOPED_WINDOW releases the window it holds when it goes out of scope. The C entry points
+// use it with -copyWindowForId:, as their callers need not have an autorelease pool.
+static inline void _CGSReleaseScopedWindow(CGSWindow **window)
+{
+	[*window release];
+}
+#define CGS_SCOPED_WINDOW __attribute__((cleanup(_CGSReleaseScopedWindow))) CGSWindow *
+
+// A pool that is drained when the enclosing scope is left, for the C entry points that run window behaviour: a backend may
+// autorelease the window while it orders or changes it
+static inline void _CGSDrainScopedPool(NSAutoreleasePool **pool)
+{
+	[*pool drain];
+}
+#define CGS_SCOPED_POOL \
+	__attribute__((cleanup(_CGSDrainScopedPool), unused)) NSAutoreleasePool *scopedPool = [[NSAutoreleasePool alloc] init]
 
 @interface CGSConnection : NSObject {
 	CGSConnectionID _connectionId;
@@ -65,6 +83,9 @@
 }
 -(instancetype) initWithConnectionID:(CGSConnectionID)connId;
 -(void) dealloc;
+// The window, retained under the list's lock (the caller releases it): another thread may destroy it at any time
+-(CGSWindow*) copyWindowForId:(CGSWindowID)winId NS_RETURNS_RETAINED;
+// The same, autoreleased: for Objective-C callers, which run inside an autorelease pool
 -(CGSWindow*) windowForId:(CGSWindowID)winId;
 // A snapshot of the connection's windows (the caller releases it)
 -(NSArray<CGSWindow*>*) copyAllWindows;

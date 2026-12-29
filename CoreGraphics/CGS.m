@@ -426,10 +426,11 @@ bool _CGSProgramTakesFocus(void)
 
 CGError _CGSRequestWindowKeyboardFocus(uint32_t connection, uint32_t wid)
 {
+	CGS_SCOPED_POOL;
 	// The first request is the program coming up, which may take the focus as an application that is launching
 	// does; later ones only while it is the front process.
 	static BOOL asked;
-	CGSWindow* window = [_CGSConnectionForID(connection) windowForId: wid];
+	CGS_SCOPED_WINDOW window = [_CGSConnectionForID(connection) copyWindowForId: wid];
 
 	if (window == nil)
 		return kCGErrorIllegalArgument;
@@ -867,7 +868,12 @@ CGSConnection* _CGSConnectionForID(CGSConnectionID connId)
 {
 	@synchronized(g_connections)
 	{
-		return [g_connections objectForKey:[NSNumber numberWithInt: connId]];
+		// not +numberWithInt:, which autoreleases: C callers need not have a pool
+		NSNumber* key = [[NSNumber alloc] initWithInt: connId];
+		CGSConnection* connection = [g_connections objectForKey: key];
+
+		[key release];
+		return connection;
 	}
 }
 
@@ -877,7 +883,8 @@ static CGSConnectionID localWindowOwner(CGSWindowID windowID)
 	{
 		for (NSNumber* identifier in g_connections)
 		{
-			if ([[g_connections objectForKey: identifier] windowForId: windowID] != nil)
+			CGS_SCOPED_WINDOW window = [[g_connections objectForKey: identifier] copyWindowForId: windowID];
+			if (window != nil)
 				return [identifier unsignedIntValue];
 		}
 	}
@@ -1358,7 +1365,8 @@ int _CGSNativeConnectionKeyboardLayoutGroup(CFStringRef* name)
 void* _CGSNativeWindowForID(CGSConnectionID connId, CGSWindowID winId)
 {
 	CGSConnection* conn = _CGSConnectionForID(connId);
-	return [[conn windowForId: winId] nativeWindow];
+	CGS_SCOPED_WINDOW window = [conn copyWindowForId: winId];
+	return [window nativeWindow];
 }
 
 // The surfaces of application windows (see _CGSAddWindowSurface). They are not CGSSurface
@@ -1467,7 +1475,8 @@ static bool windowSurfaceForIDs(CGSWindowID winId, CGSSurfaceID surfaceId, Windo
 void* _CGSNativeWindowForSurfaceID(CGSConnectionID connId, CGSWindowID winId, CGSSurfaceID surfaceId)
 {
 	CGSConnection* conn = _CGSConnectionForID(connId);
-	void* native = [[[conn windowForId: winId] surfaceForId: surfaceId] nativeWindow];
+	CGS_SCOPED_WINDOW window = [conn copyWindowForId: winId];
+	void* native = [[window surfaceForId: surfaceId] nativeWindow];
 	WindowSurface surface;
 	if (native == NULL && conn != nil && windowSurfaceForIDs(winId, surfaceId, &surface))
 		native = surface.nativeWindow;
@@ -1612,7 +1621,7 @@ static CGError getWindow(CGSConnectionID cid, CGSWindowID wid, CGSWindow** out)
 	if (!c)
 		return kCGErrorInvalidConnection;
 
-	CGSWindow* window = [c windowForId: wid];
+	CGSWindow* window = [c copyWindowForId: wid];
 	if (!window)
 		return kCGErrorIllegalArgument;
 
@@ -1622,6 +1631,7 @@ static CGError getWindow(CGSConnectionID cid, CGSWindowID wid, CGSWindow** out)
 
 CGError CGSNewWindow(CGSConnectionID conn, CFIndex flags, float x_offset, float y_offset, const CGSRegionRef region, CGSWindowID* windowID)
 {
+	CGS_SCOPED_POOL;
 	CGSConnection* c = _CGSConnectionForID(conn);
 	if (!c)
 		return kCGErrorInvalidConnection;
@@ -1652,6 +1662,7 @@ BOOL _CGSToplevelWindowsSupportTranslucency(void)
 
 CGError CGSReleaseWindow(CGSConnectionID cid, CGSWindowID wid)
 {
+	CGS_SCOPED_POOL;
 	CGSConnection* c = _CGSConnectionForID(cid);
 	if (!c)
 		return kCGErrorInvalidConnection;
@@ -1660,7 +1671,8 @@ CGError CGSReleaseWindow(CGSConnectionID cid, CGSWindowID wid)
 
 CGError CGSSetWindowShape(CGSConnectionID cid, CGSWindowID wid, float x_offset, float y_offset, const CGSRegionRef shape)
 {
-	CGSWindow* window;
+	CGS_SCOPED_POOL;
+	CGS_SCOPED_WINDOW window = nil;
 	CGError err = getWindow(cid, wid, &window);
 
 	if (err != kCGSErrorSuccess)
@@ -1671,21 +1683,22 @@ CGError CGSSetWindowShape(CGSConnectionID cid, CGSWindowID wid, float x_offset, 
 
 OSStatus CGSOrderWindow(CGSConnectionID cid, CGSWindowID wid, CGSWindowOrderingMode place, CGSWindowID relativeToWindow)
 {
+	CGS_SCOPED_POOL;
 	CGSConnection* c = _CGSConnectionForID(cid);
 	if (!c)
 		return kCGErrorInvalidConnection;
 
-	CGSWindow* window = [c windowForId: wid];
+	CGS_SCOPED_WINDOW window = [c copyWindowForId: wid];
 	if (!window)
 		return kCGErrorIllegalArgument;
 
-	CGSWindow* relativeTo = [c windowForId: relativeToWindow];
+	CGS_SCOPED_WINDOW relativeTo = [c copyWindowForId: relativeToWindow];
 	return [window orderWindow: place relativeTo: relativeTo];
 }
 
 CGError _CGSWindowRecordOrigin(CGSConnectionID cid, CGSWindowID wid, const CGPoint *origin)
 {
-	CGSWindow* window;
+	CGS_SCOPED_WINDOW window = nil;
 	CGError err = getWindow(cid, wid, &window);
 
 	if (err != kCGSErrorSuccess)
@@ -1696,7 +1709,8 @@ CGError _CGSWindowRecordOrigin(CGSConnectionID cid, CGSWindowID wid, const CGPoi
 
 CGError CGSMoveWindow(CGSConnectionID cid, CGSWindowID wid, const CGPoint *window_pos)
 {
-	CGSWindow* window;
+	CGS_SCOPED_POOL;
+	CGS_SCOPED_WINDOW window = nil;
 	CGError err = getWindow(cid, wid, &window);
 	
 	if (err != kCGSErrorSuccess)
@@ -1791,7 +1805,7 @@ CGError CGSSetWindowCaptureExcludeShape(CGSConnectionID cid, CGSWindowID wid, CG
 
 CGError CGSGetWindowProperty(CGSConnectionID cid, CGSWindowID wid, CFStringRef key, CFTypeRef *outValue)
 {
-	CGSWindow* window;
+	CGS_SCOPED_WINDOW window = nil;
 	CGError err = getWindow(cid, wid, &window);
 	
 	if (err != kCGSErrorSuccess)
@@ -1802,7 +1816,7 @@ CGError CGSGetWindowProperty(CGSConnectionID cid, CGSWindowID wid, CFStringRef k
 
 CGError CGSSetWindowProperty(CGSConnectionID cid, CGSWindowID wid, CFStringRef key, CFTypeRef value)
 {
-	CGSWindow* window;
+	CGS_SCOPED_WINDOW window = nil;
 	CGError err = getWindow(cid, wid, &window);
 	
 	if (err != kCGSErrorSuccess)
@@ -1811,21 +1825,20 @@ CGError CGSSetWindowProperty(CGSConnectionID cid, CGSWindowID wid, CFStringRef k
 	return [window setProperty: key value: value];
 }
 
-CGError getSurface(CGSConnectionID cid, CGSWindowID wid, CGSSurfaceID sid, CGSSurface** surface)
+// The window comes back too: it owns the surface, and the caller holds it while it uses the surface
+CGError getSurface(CGSConnectionID cid, CGSWindowID wid, CGSSurfaceID sid, CGSWindow** window, CGSSurface** surface)
 {
-	CGSWindow* window;
-
-	CGError err = getWindow(cid, wid, &window);
+	CGError err = getWindow(cid, wid, window);
 	if (err != kCGSErrorSuccess)
 		return err;
 
-	*surface = [window surfaceForId: sid];
+	*surface = [*window surfaceForId: sid];
 	return (*surface) ? kCGSErrorSuccess : kCGErrorIllegalArgument;
 }
 
 CGError CGSAddSurface(CGSConnectionID cid, CGSWindowID wid, CGSSurfaceID *sid)
 {
-	CGSWindow* window;
+	CGS_SCOPED_WINDOW window = nil;
 
 	CGError err = getWindow(cid, wid, &window);
 	if (err != kCGSErrorSuccess)
@@ -1841,9 +1854,10 @@ CGError CGSAddSurface(CGSConnectionID cid, CGSWindowID wid, CGSSurfaceID *sid)
 
 CGError CGSRemoveSurface(CGSConnectionID cid, CGSWindowID wid, CGSSurfaceID sid)
 {
+	CGS_SCOPED_WINDOW window = nil;
 	CGSSurface* surface;
 
-	CGError err = getSurface(cid, wid, sid, &surface);
+	CGError err = getSurface(cid, wid, sid, &window, &surface);
 	if (err != kCGSErrorSuccess)
 		return err;
 
@@ -1857,9 +1871,10 @@ CGError CGSRemoveSurface(CGSConnectionID cid, CGSWindowID wid, CGSSurfaceID sid)
 // to.
 CGError CGSOrderSurface(CGSConnectionID cid, CGSWindowID wid, CGSSurfaceID sid, int place, int relativeTo)
 {
+	CGS_SCOPED_WINDOW window = nil;
 	CGSSurface* surface;
 
-	CGError err = getSurface(cid, wid, sid, &surface);
+	CGError err = getSurface(cid, wid, sid, &window, &surface);
 	if (err != kCGSErrorSuccess)
 		return err;
 	if (place < 0 || place > 2)
@@ -1870,9 +1885,10 @@ CGError CGSOrderSurface(CGSConnectionID cid, CGSWindowID wid, CGSSurfaceID sid, 
 
 CGError CGSSetSurfaceBounds(CGSConnectionID cid, CGSWindowID wid, CGSSurfaceID sid, CGRect rect)
 {
+	CGS_SCOPED_WINDOW window = nil;
 	CGSSurface* surface;
 
-	CGError err = getSurface(cid, wid, sid, &surface);
+	CGError err = getSurface(cid, wid, sid, &window, &surface);
 	if (err != kCGSErrorSuccess)
 		return err;
 
@@ -1906,7 +1922,7 @@ CGError CGSGetWindowBounds(CGSConnectionID cid, CGSWindowID wid, CGRect *outBoun
 	if (outBounds == NULL)
 		return kCGErrorIllegalArgument;
 
-	CGSWindow* window;
+	CGS_SCOPED_WINDOW window = nil;
 	CGError err = getWindow(cid, wid, &window);
 
 	if (err == kCGErrorIllegalArgument) {
@@ -1929,8 +1945,9 @@ CGError CGSGetSurfaceBounds(CGSConnectionID cid, CGSWindowID wid, CGSSurfaceID s
 	if (outBounds == NULL)
 		return kCGErrorIllegalArgument;
 
+	CGS_SCOPED_WINDOW window = nil;
 	CGSSurface* surface;
-	CGError err = getSurface(cid, wid, sid, &surface);
+	CGError err = getSurface(cid, wid, sid, &window, &surface);
 
 	if (err == kCGErrorIllegalArgument)
 	{
