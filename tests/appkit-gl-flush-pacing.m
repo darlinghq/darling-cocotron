@@ -4,7 +4,7 @@
 //
 // The pace of -[NSOpenGLContext flushBuffer] at swap interval 1: a timer faster than the display and a plain flush loop
 // stay near the refresh rate where the display paces swaps at all, and a 60 Hz timer that flushes keeps its rate when
-// the program also flushes from NSApplicationDidUpdateNotification while events arrive (our design, see CGL's swap
+// the program also flushes from an update notification of the application or of a window while events arrive (our design, see CGL's swap
 // pacing). Prints one line per check; exits non-zero on a FAIL.
 #import <AppKit/AppKit.h>
 #include <dlfcn.h>
@@ -67,10 +67,10 @@ static void expect(BOOL ok, NSString *what, double rate) {
 }
 
 // runs the application for two seconds with a flushing timer; returns the timer's rate
-- (double) rateOfTimer: (double) interval events: (double) rate updateFlushes: (BOOL) update {
+- (double) rateOfTimer: (double) interval events: (double) rate updateFlushes: (NSString *) update {
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
-    if (update)
-        [center addObserver: self selector: @selector(updated:) name: NSApplicationDidUpdateNotification object: NSApp];
+    if (update != nil)
+        [center addObserver: self selector: @selector(updated:) name: update object: nil];
     NSThread *thread = nil;
     if (rate > 0) {
         posting = 1;
@@ -143,13 +143,16 @@ int main(void) {
 
         for (int i = 0; i < 3; i++) {
             double events = i == 0 ? 0 : i == 1 ? 125 : 1000;
-            double rate = [probe rateOfTimer: 0.001 events: events updateFlushes: NO];
+            double rate = [probe rateOfTimer: 0.001 events: events updateFlushes: nil];
             if (paced)
                 expect(rate > 40 && rate < 75,
                        [NSString stringWithFormat: @"a 1 ms timer that flushes, %g events/s", events], rate);
-            rate = [probe rateOfTimer: 1.0 / 60 events: events updateFlushes: YES];
-            expect(rate > 48, [NSString stringWithFormat: @"a 60 Hz timer with a flush per update, %g events/s", events],
-                   rate);
+            // -updateWindows posts the application's notification and each window's
+            for (NSString *name in @[ NSApplicationDidUpdateNotification, NSWindowDidUpdateNotification ]) {
+                rate = [probe rateOfTimer: 1.0 / 60 events: events updateFlushes: name];
+                expect(rate > 48,
+                       [NSString stringWithFormat: @"a 60 Hz timer with a flush per %@, %g events/s", name, events], rate);
+            }
         }
     }
     return failures ? 1 : 0;

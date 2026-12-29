@@ -2899,25 +2899,21 @@ static BOOL responderChainContains(id start, id obj) {
 
 // The windows are updated between the two notifications; only the windows on screen are updated (and their
 // toolbars validated), as documented. Test: tests/appkit-toolbar-closed-window-validation.m
-// Posts an update notification with the thread marked for CGL, which then does not hold this thread back for a flush
-// made by an observer (see _CGLBeginUnpacedFlushes).
-- (void) _postUpdateNotification: (NSNotificationName) name {
+// The thread is marked for CGL while the windows are updated, which then does not hold it back for a flush made by an
+// observer of the application's or a window's update notifications (see _CGLBeginUnpacedFlushes).
+- (void) updateWindows {
     _CGLBeginUnpacedFlushes();
     NS_DURING
-    [[NSNotificationCenter defaultCenter] postNotificationName: name object: self];
+    [[NSNotificationCenter defaultCenter] postNotificationName: NSApplicationWillUpdateNotification object: self];
+    for (NSWindow *window in [[_windows copy] autorelease])
+        if ([window isVisible])
+            [window update];
+    [[NSNotificationCenter defaultCenter] postNotificationName: NSApplicationDidUpdateNotification object: self];
     NS_HANDLER
     _CGLEndUnpacedFlushes();
     [localException raise];
     NS_ENDHANDLER
     _CGLEndUnpacedFlushes();
-}
-
-- (void) updateWindows {
-    [self _postUpdateNotification: NSApplicationWillUpdateNotification];
-    for (NSWindow *window in [[_windows copy] autorelease])
-        if ([window isVisible])
-            [window update];
-    [self _postUpdateNotification: NSApplicationDidUpdateNotification];
 }
 
 - (void) _updateWindowsIfNeededInMode: (NSRunLoopMode) mode {
