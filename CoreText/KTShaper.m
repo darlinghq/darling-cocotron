@@ -106,18 +106,15 @@ static hb_font_t *createFont(CTFontRef font) {
 // The glyphs of a font that a feature on by default could replace or move: text without any of them is laid out glyph
 // by glyph, which is much faster. One set for all sizes of a font, never freed.
 typedef struct {
-    bool all;           // a metamorphosis table: whatever it does
-    bool spaceMatters;  // a substitution looks at the space glyph: words cannot be shaped one by one
+    bool all; // a metamorphosis table: whatever it does
     uint8_t glyphs[65536 / 8];
 } KTTriggerSet;
 
-// Adds the glyphs the lookups of the features change to `input`, and those they only look at to `context`.
-static void addInputGlyphs(hb_face_t *face, hb_tag_t table, const hb_tag_t *featureTags, hb_set_t *input,
-                           hb_set_t *context) {
+static void addInputGlyphs(hb_face_t *face, hb_tag_t table, const hb_tag_t *featureTags, hb_set_t *input) {
     hb_set_t *lookups = hb_set_create();
     hb_ot_layout_collect_lookups(face, table, NULL, NULL, featureTags, lookups);
     for (hb_codepoint_t lookup = HB_SET_VALUE_INVALID; hb_set_next(lookups, &lookup);)
-        hb_ot_layout_lookup_collect_glyphs(face, table, lookup, context, input, context, NULL);
+        hb_ot_layout_lookup_collect_glyphs(face, table, lookup, NULL, input, NULL, NULL);
     hb_set_destroy(lookups);
 }
 
@@ -137,16 +134,9 @@ static KTTriggerSet *createTriggerSet(CTFontRef font) {
     hb_blob_destroy(morx);
     hb_blob_destroy(mort);
     if (!set->all) {
-        hb_set_t *input = hb_set_create(), *context = hb_set_create();
-        addInputGlyphs(face, HB_OT_TAG_GSUB, substitutions, input, context);
-        hb_codepoint_t space = 0;
-        UniChar spaceCharacter = ' ';
-        CGGlyph spaceGlyph = 0;
-        CTFontGetGlyphsForCharacters(font, &spaceCharacter, &spaceGlyph, 1);
-        space = spaceGlyph;
-        set->spaceMatters = hb_set_has(input, space) || hb_set_has(context, space);
-        addInputGlyphs(face, HB_OT_TAG_GPOS, positioning, input, context);
-        hb_set_destroy(context);
+        hb_set_t *input = hb_set_create();
+        addInputGlyphs(face, HB_OT_TAG_GSUB, substitutions, input);
+        addInputGlyphs(face, HB_OT_TAG_GPOS, positioning, input);
         for (hb_codepoint_t glyph = HB_SET_VALUE_INVALID; hb_set_next(input, &glyph) && glyph < 65536;)
             if (glyph != 0)
                 set->glyphs[glyph / 8] |= 1 << (glyph % 8);
@@ -240,8 +230,8 @@ static bool reserveGlyphs(KTGlyphs *list, CFIndex more) {
 }
 
 // The words shaped before in a font, so that text met again is not shaped again. A word here is a stretch without
-// spaces, or a space; longer ones are shaped every time.
-#define KT_WORD_LENGTH 14
+// spaces with the space before and after it, if there is one; longer ones are shaped every time.
+#define KT_WORD_LENGTH 18
 #define KT_WORD_SLOTS 1024
 typedef struct {
     UniChar text[KT_WORD_LENGTH];
@@ -337,33 +327,55 @@ static bool shapeWord(hb_font_t *font, KTWordCache *cache, hb_buffer_t *buffer, 
     return true;
 }
 
-// Shapes the item word by word. A space is a word of its own; the pair kerning between it and its neighbours is what
-// the two characters shaped together differ by from the first one alone.
+// Shapes the item word by word. Each word is shaped with the spaces around it, so that what a font does between a word
+// and a space (kerning, contextual alternates) is there; only rules that look past a space into the next word are
+// missed. A space between two words is that of the first, with what the second one changes about it. Returns false when
+// the font does something with a space that cannot be taken apart like this: the item is then shaped as a whole.
 static bool shapeWords(hb_font_t *font, KTWordCache *cache, hb_buffer_t *buffer, const UniChar *text, CFRange item,
                        hb_script_t script, KTGlyphs *result) {
-    CFIndex end = item.location + item.length;
-    KTGlyphs pair = {0}, single = {0};
-    bool ok = true;
-    for (CFIndex at = item.location; ok && at < end;) {
-        CFIndex next = at + 1;
-        if (text[at] != ' ')
-            while (next < end && text[next] != ' ')
-                next++;
-        if (at > item.location && (text[at] == ' ' || text[at - 1] == ' ') && result->count > 0) {
-            pair.count = single.count = 0;
-            ok = shapeWord(font, cache, buffer, text + at - 1, 2, script, &pair) &&
-                 shapeWord(font, cache, buffer, text + at - 1, 1, script, &single);
-            if (ok && pair.count == 2 && single.count == 1)
-                result->glyphs[result->count - 1].advance += pair.glyphs[0].advance - single.glyphs[0].advance;
+    CFIndex start = item.location, end = start + item.length;
+    KTGlyphs word = {0}, space = {0};
+    UniChar single = ' ';
+    bool ok = shapeWord(font, cache, buffer, &single, 1, HB_SCRIPT_COMMON, &space) && space.count == 1;
+    bool spaceAppended = false; // the space before `at` came with the word before it
+    for (CFIndex at = start; ok && at < end;) {
+        if (text[at] == ' ') {
+            ok = reserveGlyphs(result, 1);
+            if (ok) {
+                result->glyphs[result->count] = space.glyphs[0];
+                result->glyphs[result->count++].cluster = (uint32_t) (at - start);
+                spaceAppended = true;
+                at++;
+            }
+            continue;
         }
-        CFIndex before = result->count;
-        ok = ok && shapeWord(font, cache, buffer, text + at, next - at, script, result);
-        for (CFIndex i = before; ok && i < result->count; i++)
-            result->glyphs[i].cluster += (uint32_t) (at - item.location);
-        at = next;
+        CFIndex next = at + 1;
+        while (next < end && text[next] != ' ')
+            next++;
+        bool before = at > start && text[at - 1] == ' ', after = next < end;
+        CFIndex from = at - before, length = next + after - from;
+        word.count = 0;
+        ok = shapeWord(font, cache, buffer, text + from, length, script, &word);
+        CFIndex first = before, last = word.count - after;
+        ok = ok && first <= last && (!before || (word.count > 1 && word.glyphs[0].cluster == 0 &&
+                                                 word.glyphs[0].glyph == space.glyphs[0].glyph &&
+                                                 word.glyphs[1].cluster > 0)) &&
+             (!after || (word.glyphs[word.count - 1].cluster == (uint32_t) (length - 1) &&
+                         word.glyphs[word.count - 1].glyph == space.glyphs[0].glyph)) &&
+             reserveGlyphs(result, word.count);
+        if (!ok)
+            break;
+        if (before && spaceAppended)
+            result->glyphs[result->count - 1].advance += word.glyphs[0].advance - space.glyphs[0].advance;
+        for (CFIndex i = first; i < word.count; i++) {
+            result->glyphs[result->count] = word.glyphs[i];
+            result->glyphs[result->count++].cluster += (uint32_t) (from - start);
+        }
+        spaceAppended = after;
+        at = next + after;
     }
-    free(pair.glyphs);
-    free(single.glyphs);
+    free(word.glyphs);
+    free(space.glyphs);
     return ok;
 }
 
@@ -490,11 +502,14 @@ static bool shapeSpan(const UniChar *text, CFIndex textLength, CFIndex textStart
     KTWordCache *cache = shapingFont != NULL ? hb_font_get_user_data(shapingFont, &wordCacheKey) : NULL;
     bool ok = shapingFont != NULL;
     if (ok && cache != NULL && allCount == 0 && !rightToLeft && language == HB_LANGUAGE_INVALID && set != NULL &&
-        !set->all && !set->spaceMatters && (script == HB_SCRIPT_LATIN || script == HB_SCRIPT_COMMON))
-        ok = shapeWords(shapingFont, cache, buffer, text, item, script, &shaped);
-    else if (ok)
+        !set->all && (script == HB_SCRIPT_LATIN || script == HB_SCRIPT_COMMON) &&
+        shapeWords(shapingFont, cache, buffer, text, item, script, &shaped)) {
+        // cached or shaped word by word
+    } else if (ok) {
+        shaped.count = 0;
         ok = shapeInto(shapingFont, buffer, text, textLength, item, script, rightToLeft, language, all, allCount,
                        &shaped);
+    }
     unsigned int count = (unsigned int) shaped.count;
     KTShapedSpan span = {font, CFRangeMake(textStart + item.location, item.length), count};
     span.glyphs = malloc(count * sizeof(*span.glyphs) + 1);
