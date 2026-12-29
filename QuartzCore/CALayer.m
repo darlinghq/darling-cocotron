@@ -784,6 +784,7 @@ static void unuseSurfaceContents(id contents) {
 - (void) setContents: (id) value {
     if (contentsUnchanged(self, value))
         return;
+    NS_EXTRA(CALayer, self)->_reducedScale = 0;
     id old = NS_EXTRA(CALayer, self)->_contents;
     value = [value retain];
     // The same object again (a surface written to since it was uploaded) keeps its count.
@@ -811,12 +812,22 @@ static void unuseSurfaceContents(id contents) {
     return NS_EXTRA(CALayer, self)->_contentsScale;
 }
 
+- (CGFloat) _pixelsPerPoint {
+    if (NS_EXTRA(CALayer, self)->_reducedScale > 0)
+        return NS_EXTRA(CALayer, self)->_reducedScale;
+    return NS_EXTRA(CALayer, self)->_contentsScale > 0 ? NS_EXTRA(CALayer, self)->_contentsScale : 1;
+}
+
 - (void) setContentsScale: (CGFloat) value {
     if (NS_EXTRA(CALayer, self)->_contentsScale == value)
         return;
     NS_EXTRA(CALayer, self)->_contentsScale = value;
     [self _markShadowChanged];
     [self _startContextTimer];
+    // What these layers show comes from their own properties, so they make it again. The contents of other
+    // layers stay as they are until -setNeedsDisplay.
+    if ([self _drawsOwnContent] || [self isKindOfClass: [CATextLayer class]])
+        [self setNeedsDisplay];
 }
 
 - (CGRect) contentsCenter {
@@ -1100,6 +1111,7 @@ static char CALayerModelLayerKey;
     [copy setMasksToBounds: [self masksToBounds]];
     NS_EXTRA(CALayer, copy)->_isOwnSurface = NS_EXTRA(CALayer, self)->_isOwnSurface;
     [copy setContents: [self contents]];
+    NS_EXTRA(CALayer, copy)->_reducedScale = NS_EXTRA(CALayer, self)->_reducedScale;
     [copy setContentsScale: [self contentsScale]];
     [copy setContentsGravity: [self contentsGravity]];
     [copy setContentsRect: [self contentsRect]];
@@ -1188,6 +1200,7 @@ static char CALayerModelLayerKey;
     [copy setMasksToBounds: [self masksToBounds]];
     NS_EXTRA(CALayer, copy)->_isOwnSurface = NS_EXTRA(CALayer, self)->_isOwnSurface;
     [copy setContents: [self contents]];
+    NS_EXTRA(CALayer, copy)->_reducedScale = NS_EXTRA(CALayer, self)->_reducedScale;
     [copy setContentsRect: [self contentsRect]];
     [copy setContentsCenter: [self contentsCenter]];
     [copy setContentsGravity: [self contentsGravity]];
@@ -2162,9 +2175,18 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     [self _startContextTimer];
 }
 
+// The pixels of a bitmap for a length of a layer
+static size_t pixelsForLength(CGFloat length, CGFloat scale) {
+    CGFloat pixels = MAX(length, 0) * scale;
+    // A third of a point times three is not exactly one: that must not add a pixel, which would blur the content.
+    if (scale != 1 && fabs(pixels - round(pixels)) < 1e-3)
+        pixels = round(pixels);
+    return (size_t) ceil(pixels);
+}
+
 // Draws the layer's content with -drawInContext: (or the delegate's
-// -drawLayer:inContext:) into a bitmap the size of the contents extent (the bounds
-// for most layers) and makes that the
+// -drawLayer:inContext:) into a bitmap with contentsScale pixels for each point of the
+// contents extent (the bounds for most layers) and makes that the
 // layer's contents, which the renderer uploads as a texture. A delegate that
 // implements -displayLayer: sets the contents itself instead.
 // While an animation of a key with +needsDisplayForKey: runs, the presentation copy draws, so
@@ -2181,8 +2203,13 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     }
 
     CGRect extent = [self _contentsExtent];
-    size_t width = CGRectIsNull(extent) ? 0 : (size_t) ceil(MAX(extent.size.width, 0));
-    size_t height = CGRectIsNull(extent) ? 0 : (size_t) ceil(MAX(extent.size.height, 0));
+    CGFloat scale = MAX(NS_EXTRA(CALayer, self)->_contentsScale, 0); // without a positive scale there are no pixels
+    // OpenGL does not take larger textures everywhere: a very large layer gets fewer pixels for a point, but not less than one.
+    CGFloat longest = MAX(extent.size.width, extent.size.height);
+    if (scale > 1 && longest * scale > 16384)
+        scale = MAX(16384 / longest, 1);
+    size_t width = CGRectIsNull(extent) ? 0 : pixelsForLength(extent.size.width, scale);
+    size_t height = CGRectIsNull(extent) ? 0 : pixelsForLength(extent.size.height, scale);
     if (width == 0 || height == 0) {
         [self setContents: nil];
         return;
@@ -2204,6 +2231,8 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
         CGContextTranslateCTM(context, 0, height);
         CGContextScaleCTM(context, 1, -1);
     }
+    if (scale != 1)
+        CGContextScaleCTM(context, scale, scale);
     CGContextTranslateCTM(context, -extent.origin.x, -extent.origin.y);
     // what drawing reads stays alive while other threads set new values
     const uint64_t frame = CAFrameBegin();
@@ -2221,6 +2250,8 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
 
     CGImageRef image = CGBitmapContextCreateImage(context);
     [self setContents: (id) image];
+    if (scale < NS_EXTRA(CALayer, self)->_contentsScale)
+        NS_EXTRA(CALayer, self)->_reducedScale = scale;
     if (image != NULL)
         CGImageRelease(image);
     CGContextRelease(context);

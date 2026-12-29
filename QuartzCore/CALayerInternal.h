@@ -96,6 +96,8 @@ static inline BOOL CASurfaceChangedSince(IOSurfaceRef surface, uint32_t seed) {
 // and CARenderer draws it over. The default is the bounds. A shape layer is not
 // clipped to its bounds, so its extent is where its path lies.
 - (CGRect) _contentsExtent;
+// The pixels of the contents for each point: contentsScale, or less when -display had to make fewer for a very large layer
+- (CGFloat) _pixelsPerPoint;
 // Called by CARenderer before -display with the part of the layer, in the layer's own
 // coordinates, that shows in the frame (CGRectNull: not known). A layer whose
 // extent can be huge makes content for that part only. The default ignores it.
