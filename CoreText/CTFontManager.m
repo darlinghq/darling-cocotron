@@ -7,6 +7,8 @@
 #include <errno.h>
 #include <pthread.h>
 
+// The value on macOS 26.7.3.
+const CFStringRef kCTFontManagerBundleIdentifier = CFSTR("com.apple.CoreText");
 const CFStringRef kCTFontManagerErrorDomain = CFSTR("com.apple.CoreText.CTFontManagerErrorDomain");
 const CFStringRef kCTFontManagerErrorFontURLsKey = CFSTR("CTFontManagerErrorFontURLs");
 const CFStringRef kCTFontManagerRegisteredFontsChangedNotification = CFSTR("CTFontManagerFontChangedNotification");
