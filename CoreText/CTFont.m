@@ -2135,6 +2135,12 @@ CGRect CTFontGetBoundingRectsForGlyphs(CTFontRef font, CTFontOrientation orienta
     return total;
 }
 
+const void **KTFontShapingSlot(CTFontRef font)
+{
+    KTFont *object = ktFont(font);
+    return object != nil ? &object->_shaping : NULL;
+}
+
 CGFloat KTFontGetPairKerning(CTFontRef font, CGGlyph first, CGGlyph second)
 {
     KTFont *object = ktFont(font);

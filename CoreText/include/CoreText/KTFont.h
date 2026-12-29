@@ -27,6 +27,7 @@ enum { CGNullGlyph = 0x0 };
     CGFloat _size;
     CGFloat _unitsPerEm;
     CGGlyph **_twoLevel;
+    @public const void *_shaping; // see KTFontShapingSlot()
 }
 
 - initWithFont: (CGFontRef) font size: (CGFloat) size;

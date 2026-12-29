@@ -823,6 +823,20 @@ static bool appendShapedRuns(CFMutableArrayRef runs, CFAttributedStringRef copy,
     return true;
 }
 
+// Appends a range whose characters the font all has, one glyph each in `glyphs`: shaped when the features that are on
+// by default (ligatures, contextual alternates, kerning of the layout tables) or a ligature attribute of 2 could change it.
+static bool appendFontRun(CFMutableArrayRef runs, CFAttributedStringRef copy, CFDictionaryRef attributes,
+                          CTFontRef font, CFRange range, const UniChar *characters, const CGGlyph *glyphs,
+                          bool rightToLeft, CGFloat *linePosition, CGFloat *ascent, CGFloat *descent, CGFloat *leading)
+{
+    if (!rightToLeft && (KTCoreTextDictionaryGetFloat(attributes, kCTLigatureAttributeName) >= 2 ||
+                         KTShapingDefaultsApply(font, glyphs, range.length)))
+        return appendShapedRuns(runs, copy, attributes, font, range, characters, false, linePosition, ascent, descent,
+                                leading);
+    return appendRun(runs, createRunWithGlyphs(copy, attributes, font, range, characters, glyphs, linePosition),
+                     ascent, descent, leading);
+}
+
 static bool appendLogicalRuns(CFMutableArrayRef runs, CFAttributedStringRef copy, CFIndex cursor, CFIndex length,
                               bool rightToLeft, CGFloat *linePosition, CGFloat *ascent, CGFloat *descent,
                               CGFloat *leading)
@@ -910,12 +924,10 @@ static bool appendLogicalRuns(CFMutableArrayRef runs, CFAttributedStringRef copy
                 unsigned char flag = position < rangeEnd ? clusterFlags[position - range.location] : kRunFlagNone;
                 if (position == rangeEnd || flag != kRunFlagNone) {
                     if (position > spanStart &&
-                        !appendRun(runs, createRunWithGlyphs(copy, attributes, font,
-                                                             CFRangeMake(spanStart, position - spanStart),
-                                                             characters + (spanStart - range.location),
-                                                             glyphs + (spanStart - range.location),
-                                                             linePosition),
-                                   ascent, descent, leading)) {
+                        !appendFontRun(runs, copy, attributes, font, CFRangeMake(spanStart, position - spanStart),
+                                       characters + (spanStart - range.location),
+                                       glyphs + (spanStart - range.location), rightToLeft, linePosition, ascent,
+                                       descent, leading)) {
                         ok = false;
                         break;
                     }
@@ -950,9 +962,8 @@ static bool appendLogicalRuns(CFMutableArrayRef runs, CFAttributedStringRef copy
             if (clusterFlags != stackFlags)
                 free(clusterFlags);
         } else {
-            ok = appendRun(runs, createRunWithGlyphs(copy, attributes, font, range,
-                                                     characters, glyphs, linePosition),
-                           ascent, descent, leading);
+            ok = appendFontRun(runs, copy, attributes, font, range, characters, glyphs, rightToLeft, linePosition,
+                               ascent, descent, leading);
         }
         free(heapChars);
         free(heapGlyphs);

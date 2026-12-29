@@ -6,6 +6,7 @@
 // Text shaping with HarfBuzz. Glyphs and advances are those CoreText gives for the font, so that a shaped and an
 // unshaped stretch of the same font agree; the rest (substitutions, positions) comes from the font's OpenType tables.
 #import "KTShaper.h"
+#import "KTCoreTextInternal.h"
 #import "KTFontFeatures.h"
 #import <Foundation/Foundation.h>
 #include <hb.h>
@@ -135,6 +136,98 @@ static hb_font_t *copyShapingFont(CTFontRef font) {
     return shapingFont;
 }
 
+// The glyphs of a font that a feature on by default could replace or move: text without any of them is laid out glyph
+// by glyph, which is much faster. One set for all sizes of a font, never freed.
+typedef struct {
+    bool all; // a metamorphosis table: whatever it does
+    uint8_t glyphs[65536 / 8];
+} KTTriggerSet;
+
+static void addInputGlyphs(hb_face_t *face, hb_tag_t table, const hb_tag_t *featureTags, hb_set_t *input) {
+    hb_set_t *lookups = hb_set_create();
+    hb_ot_layout_collect_lookups(face, table, NULL, NULL, featureTags, lookups);
+    for (hb_codepoint_t lookup = HB_SET_VALUE_INVALID; hb_set_next(lookups, &lookup);)
+        hb_ot_layout_lookup_collect_glyphs(face, table, lookup, NULL, input, NULL, NULL);
+    hb_set_destroy(lookups);
+}
+
+static KTTriggerSet *createTriggerSet(CTFontRef font) {
+    static const hb_tag_t substitutions[] = {HB_TAG('r', 'l', 'i', 'g'), HB_TAG('l', 'i', 'g', 'a'),
+                                             HB_TAG('c', 'l', 'i', 'g'), HB_TAG('c', 'a', 'l', 't'),
+                                             HB_TAG('r', 'c', 'l', 't'), HB_TAG_NONE};
+    // the kerning of a 'kern' table is applied without shaping
+    static const hb_tag_t positioning[] = {HB_TAG('k', 'e', 'r', 'n'), HB_TAG_NONE};
+    KTTriggerSet *set = calloc(1, sizeof(*set));
+    if (set == NULL)
+        return NULL;
+    hb_face_t *face = hb_face_create_for_tables(referenceTable, (void *) CFRetain(font), (hb_destroy_func_t) CFRelease);
+    hb_blob_t *morx = hb_face_reference_table(face, HB_TAG('m', 'o', 'r', 'x'));
+    hb_blob_t *mort = hb_face_reference_table(face, HB_TAG('m', 'o', 'r', 't'));
+    set->all = hb_blob_get_length(morx) != 0 || hb_blob_get_length(mort) != 0;
+    hb_blob_destroy(morx);
+    hb_blob_destroy(mort);
+    if (!set->all) {
+        hb_set_t *input = hb_set_create();
+        addInputGlyphs(face, HB_OT_TAG_GSUB, substitutions, input);
+        addInputGlyphs(face, HB_OT_TAG_GPOS, positioning, input);
+        for (hb_codepoint_t glyph = HB_SET_VALUE_INVALID; hb_set_next(input, &glyph) && glyph < 65536;)
+            if (glyph != 0)
+                set->glyphs[glyph / 8] |= 1 << (glyph % 8);
+        hb_set_destroy(input);
+    }
+    hb_face_destroy(face);
+    return set;
+}
+
+static const KTTriggerSet *triggerSet(CTFontRef font) {
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    static CFMutableDictionaryRef sets; // font name, glyph count and checksum -> KTTriggerSet *
+    const void **slot = KTFontShapingSlot(font);
+    if (slot == NULL)
+        return NULL;
+    const KTTriggerSet *set = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
+    if (set != NULL)
+        return set;
+
+    CFStringRef name = CTFontCopyPostScriptName(font);
+    CFDataRef head = CTFontCopyTable(font, kCTFontTableHead, kCTFontTableOptionNoOptions);
+    uint32_t checksum = 0;
+    if (head != NULL && CFDataGetLength(head) >= 12)
+        memcpy(&checksum, CFDataGetBytePtr(head) + 8, sizeof(checksum));
+    CFStringRef key = CFStringCreateWithFormat(NULL, NULL, CFSTR("%@/%ld/%u"), name, (long) CTFontGetGlyphCount(font),
+                                               (unsigned) checksum);
+    if (head != NULL)
+        CFRelease(head);
+    if (name != NULL)
+        CFRelease(name);
+
+    pthread_mutex_lock(&lock);
+    if (sets == NULL)
+        sets = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, NULL);
+    set = CFDictionaryGetValue(sets, key);
+    if (set == NULL) {
+        set = createTriggerSet(font);
+        if (set != NULL)
+            CFDictionarySetValue(sets, key, set);
+    }
+    pthread_mutex_unlock(&lock);
+    CFRelease(key);
+    __atomic_store_n(slot, (const void *) set, __ATOMIC_RELEASE);
+    return set;
+}
+
+bool KTShapingDefaultsApply(CTFontRef font, const CGGlyph *glyphs, CFIndex count) {
+    const KTTriggerSet *set = triggerSet(font);
+    if (set == NULL)
+        return false;
+    if (set->all)
+        return true;
+    for (CFIndex i = 0; i < count; i++)
+        if (set->glyphs[glyphs[i] / 8] & (1 << (glyphs[i] % 8)))
+            return true;
+    return false;
+}
+
 static UTF32Char codePointAt(const UniChar *text, CFIndex length, CFIndex at, CFIndex *units) {
     UniChar c = text[at];
     *units = 1;
@@ -176,13 +269,14 @@ static bool shapeSpan(const UniChar *text, CFIndex textLength, CFIndex textStart
     // Each glyph keeps the index of its own character (marks and reordered vowels too), as CoreText reports it.
     hb_buffer_set_cluster_level(buffer, HB_BUFFER_CLUSTER_LEVEL_CHARACTERS);
     hb_buffer_guess_segment_properties(buffer);
-    // the features of the font's own settings, then those of the attributes, which win
+    // The features of the attributes, then those of the font's own settings: what is asked for by name wins (black-box
+    // observation on Mac OS X 10.14.4: liga=0 beats NSLigatureAttributeName 2; test: coretext-default-features).
     hb_feature_t all[64];
+    memcpy(all, features, featureCount * sizeof(*all));
     NSArray *settings = (NSArray *) CTFontCopyFeatureSettings(font);
-    unsigned int allCount = KTFontShapingFeatures(font, settings, all, 64 - featureCount);
+    unsigned int allCount = featureCount + KTFontShapingFeatures(font, settings, all + featureCount, 64 - featureCount);
     [settings release];
-    memcpy(all + allCount, features, featureCount * sizeof(*all));
-    hb_shape(shapingFont, buffer, all, allCount + featureCount);
+    hb_shape(shapingFont, buffer, all, allCount);
 
     unsigned int count = 0;
     hb_glyph_info_t *info = hb_buffer_get_glyph_infos(buffer, &count);
@@ -233,7 +327,9 @@ bool KTShapeRange(CFStringRef string, CFRange range, CFDictionaryRef attributes,
         return false;
     CFStringGetCharacters(string, CFRangeMake(textStart, textLength), text);
 
-    hb_feature_t features[3];
+    // What HarfBuzz does by itself is what CoreText does without being asked: common, contextual and required ligatures,
+    // contextual alternates and kerning.
+    hb_feature_t features[5];
     unsigned int featureCount = 0;
     NSDictionary *values = (NSDictionary *) attributes;
     NSNumber *kern = [values objectForKey: (id) kCTKernAttributeName];
@@ -241,11 +337,20 @@ bool KTShapeRange(CFStringRef string, CFRange range, CFDictionaryRef attributes,
     if (kern != nil && [kern doubleValue] == 0)
         features[featureCount++] = (hb_feature_t){HB_TAG('k', 'e', 'r', 'n'), 0, HB_FEATURE_GLOBAL_START,
                                                   HB_FEATURE_GLOBAL_END};
+    // A ligature attribute of 0 switches the common and contextual ligatures off, one of 2 adds the rare ones; without
+    // the attribute, tracking switches ligatures off and a kerning does not (black-box observation on Mac OS X 10.14.4;
+    // test: coretext-default-features).
     NSNumber *ligatures = [values objectForKey: (id) kCTLigatureAttributeName];
-    if (ligatures != nil && [ligatures intValue] == 0) {
+    bool noLigatures = ligatures != nil ? [ligatures intValue] == 0 : [tracking doubleValue] != 0;
+    if (noLigatures) {
         features[featureCount++] = (hb_feature_t){HB_TAG('l', 'i', 'g', 'a'), 0, HB_FEATURE_GLOBAL_START,
                                                   HB_FEATURE_GLOBAL_END};
         features[featureCount++] = (hb_feature_t){HB_TAG('c', 'l', 'i', 'g'), 0, HB_FEATURE_GLOBAL_START,
+                                                  HB_FEATURE_GLOBAL_END};
+    } else if ([ligatures intValue] >= 2) {
+        features[featureCount++] = (hb_feature_t){HB_TAG('d', 'l', 'i', 'g'), 1, HB_FEATURE_GLOBAL_START,
+                                                  HB_FEATURE_GLOBAL_END};
+        features[featureCount++] = (hb_feature_t){HB_TAG('h', 'l', 'i', 'g'), 1, HB_FEATURE_GLOBAL_START,
                                                   HB_FEATURE_GLOBAL_END};
     }
     CGFloat spacing = [(tracking != nil ? tracking : kern) doubleValue];
