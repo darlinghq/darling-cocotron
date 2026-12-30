@@ -134,8 +134,8 @@ class Kwin(Desktop):
             self.send("rel %d %d" % (x1 - x0, y1 - y0), wait=0.02)
         self.send("button 272 0")
 
-    def key(self, code):
-        self.send("key %d 1" % code, "key %d 0" % code)
+    def key(self, code, wait=0.3):
+        self.send("key %d 1" % code, "key %d 0" % code, wait=wait)
 
 
 class Sway(Desktop):
@@ -202,8 +202,8 @@ class Sway(Desktop):
             self.send("move %d %d" % point, wait=0.02)
         self.send("up")
 
-    def key(self, code):
-        self.send("key %d" % code)
+    def key(self, code, wait=0.3):
+        self.send("key %d" % code, wait=wait)
 
 
 class Program:
