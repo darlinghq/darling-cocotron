@@ -379,7 +379,7 @@ static void markChanged(CALayer *self) {
         [layer _setContext: context];
     [changed release];
     [self _markShadowChanged];
-    [self setNeedsLayout];
+    [self _setNeedsLayoutForChange];
 }
 
 - (id<CALayerDelegate>) delegate {
@@ -502,7 +502,7 @@ static void markChanged(CALayer *self) {
     // counting -layoutSublayers calls after each change.
     // Test: tests/quartzcore-custom-layer-display.m (needsLayoutOnGeometryChange).
     if (NS_EXTRA(CALayer, self)->_needsLayoutOnGeometryChange)
-        [self setNeedsLayout];
+        [self _setNeedsLayoutForChange];
     if (sizeChanged && NS_EXTRA(CALayer, self)->_needsDisplayOnBoundsChange)
         [self setNeedsDisplay];
     // Any change of the bounds rectangle, an origin-only one included, informs
@@ -2298,13 +2298,28 @@ static size_t pixelsForLength(CGFloat length, CGFloat scale) {
 - (void) layoutIfNeeded {
     if (NS_EXTRA(CALayer, self)->_needsLayout) {
         NS_EXTRA(CALayer, self)->_needsLayout = NO;
-        [self layoutSublayers];
+        BOOL wasLayingOut = NS_EXTRA(CALayer, self)->_isLayingOut;
+        NS_EXTRA(CALayer, self)->_isLayingOut = YES;
+        @try {
+            [self layoutSublayers];
+        } @finally {
+            NS_EXTRA(CALayer, self)->_isLayingOut = wasLayingOut;
+        }
     }
     NSArray *children = [NS_EXTRA(CALayer, self)->_sublayers copy];
     for (CALayer *child in children)
         [child layoutIfNeeded];
     [children release];
     [NS_EXTRA(CALayer, self)->_mask layoutIfNeeded];
+}
+
+// A change of the sublayers or of the bounds asks for a layout.
+// QUIRK: not when it is made inside the layer's own -layoutSublayers, where only -setNeedsLayout itself asks for
+// another one. Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2), counting the
+// -layoutSublayers calls after each kind of change. Test: tests/quartzcore-change-inside-layout.m
+- (void) _setNeedsLayoutForChange {
+    if (!NS_EXTRA(CALayer, self)->_isLayingOut)
+        [self setNeedsLayout];
 }
 
 - (void) setNeedsLayout {

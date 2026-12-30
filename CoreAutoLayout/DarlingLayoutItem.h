@@ -60,6 +60,10 @@ enum {
 - (NSSize) _intrinsicContentSizeForLayoutWidth: (CGFloat) width;
 /* Whether that size depends on the width now. A view with the method above has this one. */
 - (BOOL) _wrapsAtLayoutWidth;
+/* The frame without the view's transform, which layout does not see, and how a pass sets it. A view without them has
+ * its frame. */
+- (NSRect) _layoutPlacedFrame;
+- (void) _layoutPlaceAt: (NSRect) frame;
 /* Public in AppKit and UIKit. */
 - (id) window;
 @required

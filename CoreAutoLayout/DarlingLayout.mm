@@ -83,6 +83,17 @@ struct ViewReads {
     bool keptX = false, keptY = false;
 };
 
+NSRect placedFrame(LayoutView view) {
+    return [view respondsToSelector:@selector(_layoutPlacedFrame)] ? [view _layoutPlacedFrame] : [view frame];
+}
+
+void placeAt(LayoutView view, NSRect frame) {
+    if ([view respondsToSelector:@selector(_layoutPlaceAt:)])
+        [view _layoutPlaceAt:frame];
+    else
+        [view setFrame:frame];
+}
+
 struct Geometry {
     kiwi::Variable x, y, width, height;
     ViewReads reads;
@@ -153,12 +164,23 @@ public:
 
     // Solves with the root held at its bounds and sets the frames of the views laid out with
     // constraints, and of layout guides.
-    void layout(LayoutView view) {
+    // Without setFrames the result is only there to be asked for with solvedSize.
+    void layout(LayoutView view, bool setFrames = true) {
         Pass pass(*this, view);
         if ([constraints count] == 0) { pass.done = true; return; }
         solve();
-        applyResults();
+        if (setFrames)
+            applyResults();
         pass.done = true;
+    }
+
+    // The size the last layout solve gave the view. False if that solve did not size it.
+    bool solvedSize(LayoutView view, NSSize *size) const {
+        auto found = geometry.find(view);
+        if (busy || !solved || found == geometry.end())
+            return false;
+        *size = NSMakeSize(found->second.width.value(), found->second.height.value());
+        return true;
     }
 
     // The root's size when it is pulled towards target at the given priority instead of being
@@ -385,7 +407,7 @@ private:
             if (solverSized && !read.placed)
                 return false;
             if (solverSized) {
-                NSRect now = [view frame];
+                NSRect now = placedFrame(view);
                 if ((!read.keptX && now.origin.x != read.applied.origin.x) || (!read.keptY && now.origin.y != read.applied.origin.y) ||
                     now.size.width != read.applied.size.width || now.size.height != read.applied.size.height)
                     return false;
@@ -548,7 +570,7 @@ private:
             CGFloat wrap = found == wrapWidths.end() ? 0 : found->second;
             // A frame that holds the natural width answered the unwrapped size already.
             if (wrap > 0 || size.width == noIntrinsicMetric ||
-                    [view frame].size.width - insets.left - insets.right < size.width)
+                    placedFrame(view).size.width - insets.left - insets.right < size.width)
                 size = [view _intrinsicContentSizeForLayoutWidth:wrap];
         }
         for (int axis = 0; axis < 2; ++axis) {
@@ -608,7 +630,7 @@ private:
     void autoresizing(LayoutView view, Geometry &g) {
         LayoutView parent = (LayoutView)[view superview];
         Geometry &p = geometry.at(parent);
-        NSRect frame = [view frame];
+        NSRect frame = placedFrame(view);
         NSRect bounds = [parent bounds];
         NSUInteger mask = [view autoresizingMask];
         double lowX = frame.origin.x - bounds.origin.x;
@@ -847,7 +869,7 @@ private:
             int parentIdx = itemIndex.at(parent);
             // The inverse of applyResults: the frame less the parent's bounds origin, which a clip view does not add.
             NSPoint offset = [parent _layoutIgnoresBoundsOrigin] ? NSZeroPoint : [parent bounds].origin;
-            NSPoint origin = NSMakePoint([view frame].origin.x - offset.x, [view frame].origin.y - offset.y);
+            NSPoint origin = NSMakePoint(placedFrame(view).origin.x - offset.x, placedFrame(view).origin.y - offset.y);
             generatedOwner = view;
             generatedOrdinal = 500;
             if (keepX) {
@@ -862,9 +884,9 @@ private:
                 unite(ufY, viewIdx, parentIdx);
             }
             if (keepWidth)
-                add(g.width == std::max<double>(0, [view frame].size.width));
+                add(g.width == std::max<double>(0, placedFrame(view).size.width));
             if (keepHeight)
-                add(g.height == std::max<double>(0, [view frame].size.height));
+                add(g.height == std::max<double>(0, placedFrame(view).size.height));
             g.reads.keptX = keepX && selfContainedX; g.reads.keptY = keepY && selfContainedY;
         }
         generatedOwner = nil;
@@ -1186,15 +1208,15 @@ private:
             // The frames set here are the result of this pass, not new input to the next one.
             LayoutView previous = viewBeingPlaced;
             viewBeingPlaced = entry.first;
-            NSRect before = [entry.first frame];
+            NSRect before = placedFrame(entry.first);
             @try {
-                [entry.first setFrame:entry.second];
+                placeAt(entry.first, entry.second);
             } @finally {
                 viewBeingPlaced = previous;
             }
             ViewReads &reads = geometry.at(entry.first).reads;
             reads.placed = true;
-            reads.applied = [entry.first frame];
+            reads.applied = placedFrame(entry.first);
             // QUIRK: the superview's -layout runs after a pass gave a view that translates no autoresizing mask a
             // new frame, also when nothing else marked the superview. Not documented. Evidence (tier 2): black-box
             // observation on macOS 26.1, P22 prints only frames: a document view with only minimum-size constraints
@@ -1203,7 +1225,7 @@ private:
             // -layout is what runs after each pass is inferred from those frames, not counted. The test passes on
             // macOS 26.7.3 and Mac OS X 10.14.4 (x86_64).
             // Test: tests/appkit-layout-superview-layout-after-solve.m
-            if (!NSEqualRects(before, [entry.first frame]))
+            if (!NSEqualRects(before, placedFrame(entry.first)))
                 [(LayoutView)[entry.first superview] _solverMovedSubview];
         }
         for (LayoutGuide guide : guides) {
@@ -1362,13 +1384,26 @@ NSSize DarlingLayoutMaxFittingSize(id root) {
     return result;
 }
 
-void DarlingLayoutSubtree(id root) {
+static void layoutSubtree(id root, bool setFrames) {
     bool temporary;
     Engine *engine = engineFor(root, Engine::LayoutMode, &temporary);
     std::string message;
-    if (!DarlingLayoutUnlessException([&] { engine->layout(root); }, &message))
+    if (!DarlingLayoutUnlessException([&] { engine->layout(root, setFrames); }, &message))
         NSLog(@"Unable to simultaneously satisfy constraints: %s", message.c_str());
     if (temporary) delete engine;
+}
+
+void DarlingLayoutSubtree(id root) {
+    layoutSubtree(root, true);
+}
+
+void DarlingLayoutSolveSubtree(id root) {
+    layoutSubtree(root, false);
+}
+
+BOOL DarlingLayoutSolvedSize(id view, id root, NSSize *size) {
+    _DarlingLayoutEngines *engines = layoutEngines(root, false);
+    return engines != nil && engines->layout != nullptr && engines->layout->solvedSize(view, size);
 }
 
 NSSize DarlingLayoutPreferredSize(id root, NSSize currentSize) {
