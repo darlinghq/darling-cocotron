@@ -896,7 +896,8 @@ static const CGEventFlags kHotKeyModifierMask =
 - (void) runQueuedPass {
     BOOL events = _refreshFinishQueued;
 
-    _refreshFinishQueued = _afterDispatchRunQueued = NO;
+    _refreshFinishQueued = NO;
+    __atomic_store_n(&_afterDispatchRunQueued, NO, __ATOMIC_RELEASE);
     if (events)
         [self processPendingEvents];
     else
@@ -909,11 +910,20 @@ static const CGEventFlags kHotKeyModifierMask =
 
 #pragma mark - After the dispatch
 
+// Protects _afterDispatch, which any thread may add to and the main thread empties. Held for the change of the array only,
+// never while a queued call runs or is released.
+static pthread_mutex_t afterDispatchLock = PTHREAD_MUTEX_INITIALIZER;
+
 #if __BLOCKS__
 - (void) performAfterDispatch: (void (^)(void)) block {
-    [_afterDispatch addObject: [[block copy] autorelease]];
-    // Outside a dispatch nothing would run the block before the compositor sends something.
-    if (!_dispatching)
+    block = [block copy];
+    pthread_mutex_lock(&afterDispatchLock);
+    [_afterDispatch addObject: block];
+    pthread_mutex_unlock(&afterDispatchLock);
+    [block release];
+    // Outside a dispatch nothing would run the block before the compositor sends something. The main thread dispatches; it
+    // may already be past its queue when another thread adds to it.
+    if (!_dispatching || !pthread_main_np())
         [self scheduleAfterDispatchRun];
 }
 #endif
@@ -923,26 +933,29 @@ static const CGEventFlags kHotKeyModifierMask =
                                                                            action: action
                                                                            object: object
                                                                             other: other];
+    pthread_mutex_lock(&afterDispatchLock);
     [_afterDispatch addObject: call];
+    pthread_mutex_unlock(&afterDispatchLock);
     [call release];
-    if (!_dispatching)
+    if (!_dispatching || !pthread_main_np())
         [self scheduleAfterDispatchRun];
 }
 
 - (void) scheduleAfterDispatchRun {
-    if (_afterDispatchRunQueued)
+    if (__atomic_exchange_n(&_afterDispatchRunQueued, YES, __ATOMIC_ACQ_REL))
         return;
-    _afterDispatchRunQueued = YES;
     [self signalQueuedPass];
 }
 
 // Runs the blocks that were queued before this pass. Blocks queued by those blocks wait for the next run loop
 // iteration, so that work which keeps queueing more work cannot keep the main thread here and starve the run loop.
 - (void) runAfterDispatchBlocks {
-    if ([_afterDispatch count] == 0)
+    pthread_mutex_lock(&afterDispatchLock);
+    NSArray *blocks = [_afterDispatch count] > 0 ? [_afterDispatch copy] : nil;
+    [_afterDispatch removeAllObjects]; // the copy keeps them
+    pthread_mutex_unlock(&afterDispatchLock);
+    if (blocks == nil)
         return;
-    NSArray *blocks = [_afterDispatch copy];
-    [_afterDispatch removeAllObjects];
     NSUInteger next = 0, count = [blocks count];
     @try {
         while (next < count) {
@@ -957,12 +970,15 @@ static const CGEventFlags kHotKeyModifierMask =
         }
     } @finally {
         // After a call that raised, the ones behind it still have to run: a window's configure may be among them.
+        pthread_mutex_lock(&afterDispatchLock);
         if (next < count)
             [_afterDispatch replaceObjectsInRange: NSMakeRange(0, 0)
                              withObjectsFromArray: blocks
                                             range: NSMakeRange(next, count - next)];
+        BOOL more = [_afterDispatch count] > 0;
+        pthread_mutex_unlock(&afterDispatchLock);
         [blocks release];
-        if ([_afterDispatch count] > 0)
+        if (more)
             [self scheduleAfterDispatchRun];
     }
 }
