@@ -17,6 +17,8 @@
     NSDictionary *_initialValues;
     BOOL _appliesImmediately;
     BOOL _invalidated;
+    BOOL _updatingDefaults;
+    BOOL _needsDefaultsUpdate;
     NSUInteger _generation;
 }
 - (id) initWithController: (NSUserDefaultsController *) controller;

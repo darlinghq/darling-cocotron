@@ -289,22 +289,108 @@ static BOOL valuesEqual(id a, id b) {
 }
 
 - (void) userDefaultsDidChange: (id) notification {
-    // It would be much easier if we have the key in the notification...
-    id defaults = _defaults;
+    (void)notification;
+    id sentinel = deletedSentinel();
 
-    NSArray *allKeys = [[defaults dictionaryRepresentation] allKeys];
-    for (NSString *key in allKeys) {
-        id val = [_cachedValues objectForKey: key];
-        id newVal = [defaults objectForKey: key];
-        if (![val isEqual: newVal]) {
-            [self willChangeValueForKey: key];
+    [_lock lock];
+    if (_invalidated || _defaults == nil) {
+        [_lock unlock];
+        return;
+    }
+    if (_updatingDefaults) {
+        _needsDefaultsUpdate = YES;
+        [_lock unlock];
+        return;
+    }
+    _updatingDefaults = YES;
+    [_lock unlock];
 
-            if (newVal) {
-                [_cachedValues setObject: newVal forKey: key];
-            } else {
-                [_cachedValues removeObjectForKey: key];
+    BOOL ownsUpdating = YES;
+    @try {
+        for (;;) {
+            NSUserDefaults *defaults = nil;
+            NSDictionary *initialValues = nil;
+            NSArray *cachedKeys = nil;
+            NSUInteger repGen = 0;
+
+            [_lock lock];
+            _needsDefaultsUpdate = NO;
+            if (_invalidated || _defaults == nil) {
+                _updatingDefaults = NO;
+                ownsUpdating = NO;
+                [_lock unlock];
+                break;
             }
-            [self didChangeValueForKey: key];
+            defaults = [_defaults retain];
+            initialValues = [_initialValues retain];
+            cachedKeys = [[_cachedValues allKeys] retain];
+            repGen = _generation;
+            [_lock unlock];
+
+            @try {
+                NSDictionary *rep = [defaults dictionaryRepresentation];
+                NSMutableSet *allKeys = [NSMutableSet setWithArray: [rep allKeys]];
+                [allKeys addObjectsFromArray: cachedKeys];
+
+                for (NSString *key in allKeys) {
+                    id rawCached = nil;
+                    [_lock lock];
+                    if (_invalidated || _generation != repGen) {
+                        [_lock unlock];
+                        break;
+                    }
+                    rawCached = [[_cachedValues objectForKey: key] retain];
+                    [_lock unlock];
+
+                    id val = (rawCached == sentinel) ? nil : rawCached;
+                    id repVal = [rep objectForKey: key];
+                    id effectiveNew = [(repVal != nil ? repVal : [initialValues objectForKey: key]) retain];
+                    @try {
+                        if (!valuesEqual(val, effectiveNew)) {
+                            BOOL didWill = NO;
+                            @try {
+                                [self willChangeValueForKey: key];
+                                didWill = YES;
+                                [_lock lock];
+                                if (!_invalidated && _generation == repGen) {
+                                    if (effectiveNew != nil)
+                                        [_cachedValues setObject: effectiveNew forKey: key];
+                                    else
+                                        [_cachedValues removeObjectForKey: key];
+                                    _generation++;
+                                    repGen = _generation;
+                                }
+                                [_lock unlock];
+                            } @finally {
+                                if (didWill)
+                                    [self didChangeValueForKey: key];
+                            }
+                        }
+                    } @finally {
+                        [rawCached release];
+                        [effectiveNew release];
+                    }
+                }
+            } @finally {
+                [cachedKeys release];
+                [initialValues release];
+                [defaults release];
+            }
+
+            [_lock lock];
+            if (!_needsDefaultsUpdate || _invalidated || _defaults == nil) {
+                _updatingDefaults = NO;
+                ownsUpdating = NO;
+                [_lock unlock];
+                break;
+            }
+            [_lock unlock];
+        }
+    } @finally {
+        if (ownsUpdating) {
+            [_lock lock];
+            _updatingDefaults = NO;
+            [_lock unlock];
         }
     }
 }
