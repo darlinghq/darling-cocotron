@@ -180,9 +180,8 @@ CGGradientRef CGGradientCreateWithColors(CGColorSpaceRef colorSpace,
         return NULL;
 
     if (colorSpace == NULL) {
-        /* Per Apple CoreGraphics docs, NULL space infers the color space from
-         * the colors array (preferring a wider space such as RGB if mixed with
-         * grayscale stops like UIColor.black/white). */
+        /* NULL is accepted: macOS 10.14 makes a gradient from colours of any space. Colours are not converted
+         * here beyond grey to RGB, so the space with the most components is taken. */
         for (i = 0; i < count; i++) {
             CGColorRef color = (CGColorRef)CFArrayGetValueAtIndex(colors, i);
             if (color == NULL || ![(id) color isKindOfClass: [O2Color class]])
@@ -229,7 +228,8 @@ CGGradientRef CGGradientCreateWithColors(CGColorSpaceRef colorSpace,
         }
 
         checkNumberOfComponents = CGColorGetNumberOfComponents(color);
-        if (checkNumberOfComponents == 2 && numberOfComponents == 4) {
+        if (checkNumberOfComponents == 2 &&
+            CGColorSpaceGetModel(colorSpace) == kCGColorSpaceModelRGB) {
             /* Expand grayscale + alpha into RGB + alpha. */
             const CGFloat *copy = CGColorGetComponents(color);
             components[(size_t)i * 4 + 0] = copy[0];
