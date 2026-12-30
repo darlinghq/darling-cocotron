@@ -3730,6 +3730,7 @@ static inline void clearOwnedBackingLayerDelegate(NSView *self) {
 
         if (NS_EXTRA(NSView, self)->_NSViewOwnsBackingLayer) {
             clearOwnedBackingLayerDelegate(self);
+            NS_EXTRA(NSView, self)->_clipsToBounds = [self clipsToBounds];
             [_layer release];
             _layer = nil;
         }
@@ -3751,6 +3752,7 @@ static inline void clearOwnedBackingLayerDelegate(NSView *self) {
         if (createdBackingLayer && ![_layer isKindOfClass: [NSViewBackingLayer class]])
             NS_EXTRA(NSView, self)->_hasExplicitLayerContentsRedrawPolicy = NO;
         [_layer setOpacity: NS_EXTRA(NSView, self)->_alphaValue];
+        [_layer setMasksToBounds: NS_EXTRA(NSView, self)->_clipsToBounds];
         configureLayerGeometry(self);
         configureLayerMask(self);
         if (NS_EXTRA(NSView, self)->_shadow != nil)
@@ -3833,6 +3835,10 @@ static inline void clearOwnedBackingLayerDelegate(NSView *self) {
         // Never again; a policy set after -setLayer: stays. Test: tests/appkit-view-custom-layer-redisplay.m
         if (value != nil && ![value isKindOfClass: [NSViewBackingLayer class]])
             NS_EXTRA(NSView, self)->_hasExplicitLayerContentsRedrawPolicy = NO;
+
+        // The next layer clips as this one did, whatever it was set to before.
+        NS_EXTRA(NSView, self)->_clipsToBounds = [self clipsToBounds];
+        [value setMasksToBounds: NS_EXTRA(NSView, self)->_clipsToBounds];
 
         value = [value retain];
 
@@ -6151,12 +6157,20 @@ static CGFloat inheritedSafeAreaInset(CGFloat parentInset, CGFloat distanceInsid
     }
 }
 
+// A change of this changes masksToBounds of the layer, and every new layer gets it.
+// QUIRK: a change of masksToBounds changes this as well, but only when the layer is one that AppKit made; a layer from
+// the program does not report back. Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2).
+// Test: tests/appkit-view-clips-to-bounds-layer.m
 - (BOOL) clipsToBounds {
-    return NS_EXTRA(NSView, self)->_clipsToBounds;
+    return [_layer isKindOfClass: [NSViewBackingLayer class]] ? [_layer masksToBounds]
+                                                              : NS_EXTRA(NSView, self)->_clipsToBounds;
 }
 
 - (void) setClipsToBounds: (BOOL) flag {
+    if (flag == [self clipsToBounds])
+        return;
     NS_EXTRA(NSView, self)->_clipsToBounds = flag;
+    [_layer setMasksToBounds: flag];
 }
 
 - (NSRect) preparedContentRect {
