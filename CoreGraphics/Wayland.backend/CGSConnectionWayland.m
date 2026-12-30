@@ -2104,6 +2104,7 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
     }
     // The main thread carries out a warp of another one. It may be waiting for that one, so it is not waited for:
     // success says that the warp was taken, not that the pointer could be moved. Of several, the last one counts.
+    // GUESS: what macOS returns for a warp of another thread that cannot be carried out.
     CGPoint *target = malloc(sizeof(*target));
     *target = point;
     free(__atomic_exchange_n(&_pendingWarp, target, __ATOMIC_ACQ_REL));
