@@ -3,6 +3,7 @@
 #import "NSPropertyDescription-Private.h"
 #import <CoreData/NSCoreDataAdditions.h>
 #import <CoreData/CoreData.h>
+#import "NSBatchRequests-Private.h"
 
 // GUESS: the archive keys; macOS's are not documented.
 @implementation NSCompositeAttributeDescription
@@ -130,6 +131,54 @@
     return self;
 }
 - (NSPersistentStoreRequestType) requestType { return NSFetchRequestType; }
+- (void) _wasUsedWithModel: (NSManagedObjectModel *) model { [_fetchRequest _wasUsedWithModel: model]; }
+
+- (NSAsynchronousFetchResult *) _unfinishedResultInContext: (NSManagedObjectContext *) context {
+    NSAsynchronousFetchResult *result = [[[NSAsynchronousFetchResult alloc] init] autorelease];
+
+    [result setFetchRequest: self];
+    [result setManagedObjectContext: context];
+    return result;
+}
+
+- (NSAsynchronousFetchResult *) _executeInContext: (NSManagedObjectContext *) context error: (NSError **) error {
+    if ([_fetchRequest _entityIfKnown] == nil)
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"a fetch for an entity the model does not have: %@", [_fetchRequest entityName]];
+    NSAsynchronousFetchResult *result = [self _unfinishedResultInContext: context];
+#if __BLOCKS__
+    void (^work)(void) = ^{
+        NSError *failure = nil;
+        NSArray *found = [context executeFetchRequest: _fetchRequest error: &failure];
+
+        [result setFinalResult: found];
+        if (found == nil)
+            [result setOperationError: failure];
+        if (_completionBlock != nil)
+            _completionBlock(result);
+    };
+
+    if ([context concurrencyType] == NSConfinementConcurrencyType)
+        work();
+    else
+        [context performBlock: work];
+#endif
+    return result;
+}
+
++ (NSAsynchronousFetchResult *) _resultOfFetch: (NSFetchRequest *) fetch
+                                     inContext: (NSManagedObjectContext *) context
+                                         error: (NSError **) error {
+    NSArray *found = [context executeFetchRequest: fetch error: error];
+
+    if (found == nil)
+        return nil;
+    NSAsynchronousFetchRequest *request = [[[self alloc] init] autorelease];
+    [request setFetchRequest: fetch];
+    NSAsynchronousFetchResult *result = [request _unfinishedResultInContext: context];
+    [result setFinalResult: found];
+    return result;
+}
 @end
 
 @interface NSSaveChangesRequest ()

@@ -504,7 +504,9 @@
             break;
 
         case NSTransformableAttributeType:
-            NSLog(@"Unhandled attribute type NSTransformableAttributeType");
+            // the in-memory store keeps the value itself; the XML file does not get it
+            if (![[self type] isEqualToString: NSInMemoryStoreType])
+                NSLog(@"Unhandled attribute type NSTransformableAttributeType");
             break;
         }
 

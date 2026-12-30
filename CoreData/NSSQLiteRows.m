@@ -23,14 +23,27 @@
 // behaviour is followed. Test: coredata-store-files.m.
 #define EXTERNAL_DATA_SIZE 131074
 
-static id transformerData(NSAttributeDescription *attribute, id value, BOOL toData) {
+// QUIRK: the transformer of an attribute turns values into data, except NSSecureUnarchiveFromDataTransformer, its
+// subclasses and the other transformers that unarchive from data: they turn data into values, so they run in reverse to
+// make the data. The subclasses are documented as the way to allow other classes, the direction is not. A name without a
+// transformer works like no name, and a value or data that the transformer refuses with an exception is an error of the
+// save or no value. Evidence: black-box observation on macOS 26.7.3 (tier 2). Test: tests/coredata-value-transformers.m
+id DarlingTransform(NSAttributeDescription *attribute, id value, BOOL toData) {
     NSString *name = [attribute valueTransformerName];
-    NSValueTransformer *transformer = [NSValueTransformer valueTransformerForName:name ? name : NSKeyedUnarchiveFromDataTransformerName];
-    // As documented, without a transformer name the keyed unarchiver is used; it and the other unarchive-from-data
-    // transformers turn data into values, so they run in reverse to make the data.
-    BOOL reversed = name == nil || [name isEqual:NSKeyedUnarchiveFromDataTransformerName] ||
-        [name isEqual:NSSecureUnarchiveFromDataTransformerName] || [name isEqual:NSUnarchiveFromDataTransformerName];
-    return reversed == toData ? [transformer reverseTransformedValue:value] : [transformer transformedValue:value];
+    NSValueTransformer *transformer = name ? [NSValueTransformer valueTransformerForName:name] : nil;
+
+    if (transformer == nil) {
+        name = NSKeyedUnarchiveFromDataTransformerName;
+        transformer = [NSValueTransformer valueTransformerForName:name];
+    }
+    BOOL reversed = [transformer isKindOfClass:[NSSecureUnarchiveFromDataTransformer class]]
+        || [name isEqual:NSKeyedUnarchiveFromDataTransformerName] || [name isEqual:NSUnarchiveFromDataTransformerName]
+        || [name isEqual:NSSecureUnarchiveFromDataTransformerName];
+    @try {
+        return reversed == toData ? [transformer reverseTransformedValue:value] : [transformer transformedValue:value];
+    } @catch (NSException *refusal) {
+        return nil;
+    }
 }
 
 @implementation NSSQLitePersistentStore (DarlingRows)
@@ -119,8 +132,11 @@ static NSString *externalName(const unsigned char *bytes, int length) {
             }
             break;
         case NSTransformableAttributeType:
-            bytes = transformerData(attribute, value, YES);
-            if (![bytes isKindOfClass:[NSData class]]) return NO;
+            bytes = DarlingTransform(attribute, value, YES);
+            if (![bytes isKindOfClass:[NSData class]]) {
+                _transformerRefused = YES;
+                return NO;
+            }
             break;
         default: return NO;
     }
@@ -161,7 +177,7 @@ static NSString *externalName(const unsigned char *bytes, int length) {
     int length = sqlite3_column_bytes(statement, index);
     NSData *data = [NSData dataWithBytes:bytes length:length];
     if ([attribute attributeType] == NSTransformableAttributeType)
-        return transformerData(attribute, data, NO);
+        return DarlingTransform(attribute, data, NO);
     if ([attribute allowsExternalBinaryDataStorage] && length > 0) {
         if (bytes[0] == 1)
             return [NSData dataWithBytes:bytes + 1 length:length - 1];

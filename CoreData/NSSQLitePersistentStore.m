@@ -923,6 +923,7 @@ static const char *conflictClause(NSManagedObject *object) {
 
 - (BOOL)_commitInserted:(NSSet *)inserted updated:(NSSet *)updated deleted:(NSSet *)deleted error:(NSError **)error {
     @synchronized(self) {
+        _transformerRefused = NO;
         if (_isReadOnly || ![self _execute:"BEGIN IMMEDIATE"]) return DarlingStoreError(error, NSPersistentStoreSaveError);
         NSMutableArray *newFiles = [NSMutableArray array], *oldFiles = [NSMutableArray array], *written = [NSMutableArray array];
         BOOL success = YES;
@@ -961,7 +962,9 @@ static const char *conflictClause(NSManagedObject *object) {
             for (NSString *file in newFiles)
                 [[NSFileManager defaultManager] removeItemAtPath:file error:NULL];
             // NSManagedObjectConstraintMergeError
-            return DarlingStoreError(error, code == SQLITE_CONSTRAINT ? 133021 : NSPersistentStoreSaveError);
+            // NSCoreDataError for a value its transformer refused
+            return DarlingStoreError(error, _transformerRefused ? 134060
+                    : code == SQLITE_CONSTRAINT ? 133021 : NSPersistentStoreSaveError);
         }
         for (NSString *file in oldFiles)
             [[NSFileManager defaultManager] removeItemAtPath:file error:NULL];

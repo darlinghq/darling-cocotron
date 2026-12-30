@@ -24,14 +24,6 @@ static NSDecimalNumber *decimalFromBytes(const unsigned char *bytes, int length)
     return [NSDecimalNumber decimalNumberWithDecimal:decimal];
 }
 
-static id transformedFromData(NSAttributeDescription *attribute, NSData *data) {
-    NSString *name = [attribute valueTransformerName];
-    NSValueTransformer *transformer = [NSValueTransformer valueTransformerForName:name ? name : NSKeyedUnarchiveFromDataTransformerName];
-    BOOL reversed = name == nil || [name isEqual:NSKeyedUnarchiveFromDataTransformerName] ||
-        [name isEqual:NSSecureUnarchiveFromDataTransformerName] || [name isEqual:NSUnarchiveFromDataTransformerName];
-    return reversed ? [transformer transformedValue:data] : [transformer reverseTransformedValue:data];
-}
-
 // The number part of a row identifier of the given entity, or nil if it is not of that form.
 static NSNumber *numberFromRowKey(NSString *key, NSString *entityName) {
     NSString *prefix = [entityName stringByAppendingString:@"/"];
@@ -167,7 +159,7 @@ static NSInteger compareReferences(id a, id b, void *context) {
                 break;
             }
             case NSTransformableAttributeType:
-                value = transformedFromData(attribute, [NSData dataWithBytes:sqlite3_column_blob(statement, 5) length:sqlite3_column_bytes(statement, 5)]);
+                value = DarlingTransform(attribute, [NSData dataWithBytes:sqlite3_column_blob(statement, 5) length:sqlite3_column_bytes(statement, 5)], NO);
                 break;
             default: break;
         }

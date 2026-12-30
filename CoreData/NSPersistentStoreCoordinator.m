@@ -21,6 +21,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSManagedObjectID-Private.h"
 #import "NSXMLPersistentStore.h"
 #import "NSSQLitePersistentStore.h"
+#import "NSManagedObjectContext-Private.h"
+#import <CoreData/NSFetchRequest.h>
+#import <CoreData/NSCoreDataAdditions.h>
+#import <CoreData/NSManagedObjectContext.h>
+#import <Foundation/NSException.h>
 #import <CoreData/NSManagedObject.h>
 #import <CoreData/CoreDataErrors.h>
 #import <CoreData/NSManagedObjectModel.h>
@@ -148,6 +153,25 @@ static char CoordinatorQueueKey;
         _name = copied;
     }
     [old release];
+}
+
+// QUIRK: the request's entity is not looked up by name here: a fetch request made from a name raises
+// NSObjectInaccessibleException, an asynchronous fetch NSInvalidArgumentException, and a fetch gives a plain array.
+// Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2). Test: tests/coredata-execute-request.m
+- (id) executeRequest: (NSPersistentStoreRequest *) request
+          withContext: (NSManagedObjectContext *) context
+                error: (NSError **) error
+{
+    if ([request isKindOfClass: [NSFetchRequest class]]) {
+        [(NSFetchRequest *) request entity];
+        return [context executeFetchRequest: (NSFetchRequest *) request error: error];
+    }
+#if __BLOCKS__ // the ppc slice has no asynchronous fetches
+    if ([request isKindOfClass: [NSAsynchronousFetchRequest class]])
+        [NSException raise: NSInvalidArgumentException
+                    format: @"a persistent store coordinator takes no asynchronous fetch request"];
+#endif
+    return [context _executeRequest: request error: error];
 }
 
 - (NSManagedObjectModel *) managedObjectModel {
