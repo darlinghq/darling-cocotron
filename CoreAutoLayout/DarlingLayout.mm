@@ -979,12 +979,22 @@ private:
     void solve() {
         build();
         ++counts.passes;
-        if (solved && sameRequired())
-            solveChangedTiers();
-        else if (solved && broken.empty() && solveIncrementalRequired())
-            return;
-        else
+        // Rounding errors add up in a solver that is changed in place. When that makes it fail, the pass is solved with a
+        // new one: leaving the views at the frames of an earlier pass would last until something else changes.
+        bool updated = false;
+        if (solved && !DarlingLayoutUnlessException([&] { updated = updateInPlace(); }, nullptr))
+            updated = false;
+        if (!updated)
             solveFromScratch();
+    }
+
+    // Returns false when the solver is to be made again.
+    bool updateInPlace() {
+        if (sameRequired()) {
+            solveChangedTiers();
+            return true;
+        }
+        return broken.empty() && solveIncrementalRequired();
     }
 
     // Whether this pass's required constraints are those of the last full rebuild.
@@ -1105,11 +1115,27 @@ private:
     // Adds every constraint to an empty solver in order. A required constraint that conflicts
     // with the ones added before it is broken: the layout goes on without it and the conflict is
     // logged, rather than the whole layout being abandoned.
+    //
+    // When rounding errors make the solver fail at a priority, the pass keeps what the ones above it give.
     void solveFromScratch() {
-        reset();
-        ++counts.rebuilds;
         std::map<Key, kiwi::Constraint> previouslyBroken;
         previouslyBroken.swap(broken);
+        addAllRequired(previouslyBroken);
+        std::string message;
+        if (!DarlingLayoutUnlessException([&] { solvePriorities(optional.begin()); }, &message)) {
+            auto end = optional.find(tiers.back().priority);
+            NSLog(@"Unable to simultaneously satisfy the constraints of priority %g and below: %s", end->first, message.c_str());
+            previouslyBroken.swap(broken);
+            broken.clear();
+            addAllRequired(previouslyBroken);
+            solvePriorities(optional.begin(), end);
+        }
+        solved = true;
+    }
+
+    void addAllRequired(const std::map<Key, kiwi::Constraint> &previouslyBroken) {
+        reset();
+        ++counts.rebuilds;
         scratchRequired.clear();
         scratchRootSize = [root bounds].size;
         scratchRootSizeConstraints = rootSize;
@@ -1128,15 +1154,16 @@ private:
             solver.addConstraint(constraint);
         for (const Item &item : required)
             addRequired(item.constraint, &item);
-        solvePriorities(optional.begin());
-        solved = true;
     }
 
     // Solves the optional constraints from the given priority down. Each priority is solved with
     // the higher ones fixed at what they reached: satisfied ones become required, and unsatisfied
     // ones keep the residual they were left with. Those fixes stay in the solver with their tier.
-    void solvePriorities(std::map<double, std::vector<Soft>, std::greater<double>>::const_iterator from) {
-        for (; from != optional.end(); ++from) {
+    using Priority = std::map<double, std::vector<Soft>, std::greater<double>>::const_iterator;
+    void solvePriorities(Priority from) { solvePriorities(from, optional.end()); }
+
+    void solvePriorities(Priority from, Priority end) {
+        for (; from != end; ++from) {
             ++counts.tierSolves;
             tiers.push_back(Tier{from->first, from->second, {}});
             Tier &tier = tiers.back();
@@ -1147,14 +1174,20 @@ private:
                 solver.addConstraint(soft.back());
             }
             solver.updateVariables();
+            std::vector<kiwi::Constraint> reached;
+            reached.reserve(tier.items.size());
             for (const Soft &item : tier.items) {
                 if (satisfied(item.constraint))
-                    tier.frozen.push_back(item.constraint | kiwi::strength::required);
+                    reached.push_back(item.constraint | kiwi::strength::required);
                 else
-                    tier.frozen.push_back(item.constraint.expression() == item.constraint.expression().value());
+                    reached.push_back(item.constraint.expression() == item.constraint.expression().value());
             }
             for (const auto &constraint : soft) solver.removeConstraint(constraint);
-            for (const auto &constraint : tier.frozen) solver.addConstraint(constraint);
+            // All of them hold at the solution just found. One that the solver still rejects contradicts the others by a
+            // rounding error, and those already fix what it would.
+            for (const auto &constraint : reached)
+                if (DarlingLayoutUnlessUnsatisfiable([&] { solver.addConstraint(constraint); }))
+                    tier.frozen.push_back(constraint);
         }
         solver.updateVariables();
     }
