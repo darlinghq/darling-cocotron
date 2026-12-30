@@ -50,6 +50,8 @@ enum {
 - (NSUInteger) autoresizingMask;
 - (NSEdgeInsets) alignmentRectInsets;
 @optional
+// Whether the view has a pass of its own for its contents. Taken as NO without it.
+- (BOOL) _layoutIsAlone;
 /* The insets from the view's edges that the margin attributes refer to. UIView
  * answers its layoutMargins; a view without the method has none. */
 - (NSEdgeInsets) _layoutMargins;

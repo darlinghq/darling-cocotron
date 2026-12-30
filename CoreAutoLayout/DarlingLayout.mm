@@ -440,12 +440,19 @@ private:
         }
     }
 
+    // Whether a view inside another's subtree has a pass of its own for its contents.
+    static bool isAlone(LayoutView view) {
+        return [view respondsToSelector:@selector(_layoutIsAlone)] && [view _layoutIsAlone];
+    }
+
     void collect(LayoutView view) {
         geometry[view].isGuide = false;
         seen.insert(view);
         size_t myIndex = traversal.size();
         traversal.push_back(view);
-        subtreeEnd.push_back(0);
+        subtreeEnd.push_back((int)myIndex + 1);
+        if (view != root && isAlone(view))
+            return; // only its frame counts here
         [constraints addObjectsFromArray:[view constraints]];
         [constraints addObjectsFromArray:[view _layoutEngineConstraints]];
         collectGuides([view layoutGuides]);
