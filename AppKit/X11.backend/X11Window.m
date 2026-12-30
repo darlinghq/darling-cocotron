@@ -29,6 +29,7 @@
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSWindow.h>
 #import "../NSWindow-Private.h"
+#import "../NSWindowOutline.h"
 #import "../DarlingWindowPresentation.h"
 #import <Foundation/NSBundle.h>
 #import <Foundation/NSException.h>
@@ -643,40 +644,19 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
 
 // The outline of a window without a frame: one device pixel along the rounded edge, drawn over the content
 // every time the window is flushed. The window's backing keeps what is drawn on it, so drawing it again must
-// change nothing: every pixel is either the opaque outline colour or untouched. The straight sides are
-// pixel-aligned rectangles, because a stroked outline is not exact along its whole length (its side drifts by a
-// fraction of a pixel, and from some row on it colours the pixel beside the edge too, which showed as a second
-// line along part of the left edge). The corners are quarter arcs drawn without antialiasing, so that their
-// partial coverage cannot accumulate over repeated flushes.
+// change nothing (NSDrawWindowOutline).
 - (void) drawChromelessOutline {
     if (!_chromeless || _context == nil || _invisibleWithoutCompositor)
         return;
-    CGFloat width = _frame.size.width, height = _frame.size.height, radius = X11ChromelessCornerRadius;
-    CGFloat line = 1.0 / [self backingScaleFactor];
-    CGFloat inset = line / 2;
-    if (width < 2 * radius + 2 || height < 2 * radius + 2)
+    CGFloat radius = X11ChromelessCornerRadius;
+    if (_frame.size.width < 2 * radius + 2 || _frame.size.height < 2 * radius + 2)
         return;
     O2ContextRef context = _context;
     O2ContextSaveGState(context);
     O2Float color[4] = {0.45, 0.45, 0.45, 1.0};
     O2ContextSetFillColor(context, color);
-    O2ContextSetStrokeColor(context, color);
     O2ContextSetShouldAntialias(context, NO);
-    O2ContextFillRect(context, O2RectMake(radius, 0, width - 2 * radius, line));
-    O2ContextFillRect(context, O2RectMake(radius, height - line, width - 2 * radius, line));
-    O2ContextFillRect(context, O2RectMake(0, radius, line, height - 2 * radius));
-    O2ContextFillRect(context, O2RectMake(width - line, radius, line, height - 2 * radius));
-    O2ContextSetLineWidth(context, line);
-    O2ContextBeginPath(context);
-    O2ContextMoveToPoint(context, inset, inset + radius);
-    O2ContextAddArcToPoint(context, inset, inset, inset + radius, inset, radius);
-    O2ContextMoveToPoint(context, width - inset - radius, inset);
-    O2ContextAddArcToPoint(context, width - inset, inset, width - inset, inset + radius, radius);
-    O2ContextMoveToPoint(context, width - inset, height - inset - radius);
-    O2ContextAddArcToPoint(context, width - inset, height - inset, width - inset - radius, height - inset, radius);
-    O2ContextMoveToPoint(context, inset + radius, height - inset);
-    O2ContextAddArcToPoint(context, inset, height - inset, inset, height - inset - radius, radius);
-    O2ContextStrokePath(context);
+    NSDrawWindowOutline(context, NSSizeToCGSize(_frame.size), [self backingScaleFactor], radius, NO);
     O2ContextRestoreGState(context);
 }
 
