@@ -56,6 +56,7 @@ static volatile pid_t activated; // as last reported
     if (raises) {
         raises = NO; // once: a compositor may move the focus back and forth
         [NSException raise: @"ObserverRaised" format: @"on purpose"];
+        raises = NO; // never reached: keeps the call above from being a tail call, so that this frame is in its stack
     }
 }
 - (void) note: (NSNotification *) notification {
