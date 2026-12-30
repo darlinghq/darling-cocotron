@@ -38,6 +38,14 @@ NSString *const NSColorPanelColorDidChangeNotification =
 static NSColorPanel *_colorPanel = nil;
 static NSUInteger _pickerMask = 0;
 
+// The smallest content in which every control of the color pickers is whole: the grayscale swatches need the
+// width and the CMYK sliders the height.
+static const NSSize smallestContentSize = {214, 320};
+
+// Where the area of the color pickers ends above the bottom of the panel: above the opacity controls, or, when
+// those are hidden, just above the bottom.
+static const CGFloat pickerAreaBottomWithOpacity = 47, pickerAreaBottom = 8;
+
 + (void) setColorPanel: (NSColorPanel *) colorPanel {
     [_colorPanel release];
     _colorPanel = [colorPanel retain];
@@ -56,6 +64,12 @@ static NSUInteger _pickerMask = 0;
             [_colorPanel center];
 
         [_colorPanel setFrameAutosaveName: @"NSColorPanel"];
+
+        // a saved frame may be smaller than the panel can be resized to
+        NSSize size = [[_colorPanel contentView] frame].size;
+        NSSize least = [_colorPanel contentMinSize];
+        if (size.width < least.width || size.height < least.height)
+            [_colorPanel setContentSize: NSMakeSize(MAX(size.width, least.width), MAX(size.height, least.height))];
     }
 
     return _colorPanel;
@@ -95,6 +109,17 @@ static NSUInteger _pickerMask = 0;
                 source: view
              slideBack: YES];
     return YES;
+}
+
+- (void) _tilePickerArea {
+    NSRect frame = [colorPickerView frame];
+    CGFloat bottom = [[self accessoryView] frame].size.height +
+                     (_showsAlpha ? pickerAreaBottomWithOpacity : pickerAreaBottom);
+    CGFloat top = NSMaxY(frame);
+
+    frame.origin.y = bottom;
+    frame.size.height = top - bottom;
+    [colorPickerView setFrame: frame];
 }
 
 - (void) swapInNewView: sender {
@@ -137,6 +162,22 @@ static NSUInteger _pickerMask = 0;
     NSUInteger i, count = [colorPickersClassArray count];
 
     [colorWell setBordered: NO];
+
+    [self setContentMinSize: smallestContentSize];
+    [self setMinSize: [self frameRectForContentRect: (NSRect) {NSZeroPoint, smallestContentSize}].size];
+
+    // The nib makes the area of the color pickers a box, which is here a plain container: the picker views
+    // take all of it, not what a box leaves inside its margins and below its title.
+    if ([colorPickerView isKindOfClass: [NSBox class]]) {
+        NSBox *area = (NSBox *) colorPickerView;
+
+        [area setTitlePosition: NSNoTitle];
+        [area setBorderType: NSNoBorder];
+        [area setContentViewMargins: NSZeroSize];
+        [area setTransparent: YES];
+    }
+
+    [self _tilePickerArea];
 
     _colorPickers = [[NSMutableArray alloc] init];
     [colorPickersMatrix renewRows: 1 columns: count];
@@ -191,6 +232,8 @@ static NSUInteger _pickerMask = 0;
 }
 
 static const char accessoryViewKey;
+// The minimum sizes the panel had before it got an accessory view
+static const char sizeLimitsKey;
 
 - (NSView *) accessoryView {
     return objc_getAssociatedObject(self, &accessoryViewKey);
@@ -239,6 +282,7 @@ static const char accessoryViewKey;
     [opacitySlider setHidden: _showsAlpha ? NO : YES];
     [opacityTextField setHidden: _showsAlpha ? NO : YES];
     [opacityPercentLabel setHidden: _showsAlpha ? NO : YES];
+    [self _tilePickerArea];
 
     if (_showsAlpha) {
         // Update the controls!
@@ -283,20 +327,43 @@ static const char accessoryViewKey;
         CGFloat height = [previous frame].size.height;
 
         [previous removeFromSuperview];
+
+        NSArray *limits = objc_getAssociatedObject(self, &sizeLimitsKey);
+        [self setMinSize: [[limits objectAtIndex: 0] sizeValue]];
+        [self setContentMinSize: [[limits objectAtIndex: 1] sizeValue]];
         [self _growByHeight: -height excluding: nil];
     }
     objc_setAssociatedObject(self, &accessoryViewKey, view, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (view != nil) {
         NSView *content = [self contentView];
-        CGFloat width = [content bounds].size.width;
         NSRect frame = [view frame];
+        NSSize minSize = [self minSize];
+        NSSize contentMinSize = [self contentMinSize];
+        CGFloat missing = frame.size.width - [content bounds].size.width;
 
+        objc_setAssociatedObject(self, &sizeLimitsKey,
+                                 [NSArray arrayWithObjects: [NSValue valueWithSize: minSize],
+                                                            [NSValue valueWithSize: contentMinSize], nil],
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
+        // The panel is never too small for the view: not now, and not when the user resizes it.
+        if (missing > 0) {
+            NSRect panelFrame = [self frame];
+
+            panelFrame.size.width += missing;
+            [self setFrame: panelFrame display: NO];
+        }
         [self _growByHeight: frame.size.height excluding: nil];
+        [self setMinSize: NSMakeSize(MAX(minSize.width, frame.size.width), minSize.height + frame.size.height)];
+        [self setContentMinSize: NSMakeSize(MAX(contentMinSize.width, frame.size.width),
+                                            contentMinSize.height + frame.size.height)];
+        CGFloat width = [content bounds].size.width;
         frame.origin = NSMakePoint(MAX(0.0, (width - frame.size.width) / 2.0), 0.0);
         [view setFrame: frame];
         [view setAutoresizingMask: NSViewMinXMargin | NSViewMaxXMargin | NSViewMaxYMargin];
         [content addSubview: view];
     }
+    [self _tilePickerArea];
 }
 
 - (void) setAction: (SEL) action {
