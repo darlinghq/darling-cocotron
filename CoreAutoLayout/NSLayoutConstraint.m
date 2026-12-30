@@ -544,8 +544,8 @@ static NSString *vflName(VFLParser *p) {
     return [p->format substringWithRange: NSMakeRange(start, p->position - start)];
 }
 
-// A number (signed only inside parentheses, where '-' can't be a
-// connection), a metric name or, when allowView, a view name.
+// A number (signed only inside parentheses or after a relation, where '-'
+// can't be a connection), a metric name or, when allowView, a view name.
 static CGFloat vflValue(VFLParser *p, BOOL allowSign, BOOL allowView, id *view) {
     unichar c = vflPeek(p);
     if (vflIsNameStart(c)) {
@@ -577,8 +577,8 @@ static CGFloat vflValue(VFLParser *p, BOOL allowSign, BOOL allowView, id *view) 
 }
 
 // "(pred, pred)" or, without parentheses, a single number or metric with an
-// optional "@priority". allowView marks the list inside a view's brackets, where
-// predicates may name views.
+// optional relation and "@priority". allowView marks the list inside a view's
+// brackets, where predicates may name views.
 static void vflPredicates(VFLParser *p, BOOL allowView, NSMutableData *out) {
     BOOL parens = vflPeek(p) == '(';
     if (parens)
@@ -586,7 +586,13 @@ static void vflPredicates(VFLParser *p, BOOL allowView, NSMutableData *out) {
     for (;;) {
         VFLPredicate pred = {NSLayoutRelationEqual, 0, nil, NSLayoutPriorityRequired};
         unichar r = vflPeek(p);
-        if (parens && (r == '=' || r == '<' || r == '>')) {
+        // QUIRK: one relation may also precede a spacing without parentheses, as in
+        // "->=8-", and then the value may be signed; the documented grammar has
+        // relations only inside parentheses. Lists still need them. Evidence:
+        // black-box observation through the public API on macOS 26.7.3 and 10.14.4
+        // (tier 2). Test: appkit-visual-format.m (bare relation).
+        BOOL related = r == '=' || r == '<' || r == '>';
+        if (related) {
             if (p->position + 1 >= p->length ||
                 [p->format characterAtIndex: p->position + 1] != '=')
                 vflFail(p, @"expected ==, <= or >=");
@@ -596,7 +602,7 @@ static void vflPredicates(VFLParser *p, BOOL allowView, NSMutableData *out) {
                 pred.relation = NSLayoutRelationGreaterThanOrEqual;
             p->position += 2;
         }
-        pred.constant = vflValue(p, parens, allowView && parens, &pred.view);
+        pred.constant = vflValue(p, parens || related, allowView && parens, &pred.view);
         // QUIRK: a priority may follow a spacing without parentheses, although the
         // documented grammar has it only inside them. Evidence: black-box
         // observation through the public API on macOS 26.7.3 and 10.14.4 (tier 2).
