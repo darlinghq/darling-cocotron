@@ -7,13 +7,22 @@
 //
 
 #import <Foundation/NSObject.h>
-@class NSMutableDictionary, NSUserDefaultsController;
+@class NSDictionary, NSLock, NSMutableDictionary, NSUserDefaults,
+        NSUserDefaultsController;
 
 @interface NSUserDefaultsControllerProxy : NSObject {
-    NSUserDefaultsController *_controller;
     NSMutableDictionary *_cachedValues;
+    NSLock *_lock;
+    NSUserDefaults *_defaults;
+    NSDictionary *_initialValues;
+    BOOL _appliesImmediately;
+    BOOL _invalidated;
+    NSUInteger _generation;
 }
 - (id) initWithController: (NSUserDefaultsController *) controller;
+- (void) invalidate;
+- (void) _setInitialValues: (NSDictionary *) values;
+- (void) _setAppliesImmediately: (BOOL) flag;
 - (void) save;
 - (void) revert;
 - (void) revertToInitialValues;
