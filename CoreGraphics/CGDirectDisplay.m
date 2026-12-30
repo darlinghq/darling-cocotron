@@ -1909,6 +1909,8 @@ CGError CGDisplayCapture(CGDirectDisplayID display) {
     initDisplayState();
     @synchronized(gDisplayStateLock) {
         [stateForDisplay(display) setObject: [NSNumber numberWithBool: YES] forKey: @"captured"];
+        // The frameworks take the menu bar off the display on the next pass of the main run loop
+        CFRunLoopWakeUp(CFRunLoopGetMain());
     }
     return kCGErrorSuccess;
 }
@@ -1929,6 +1931,7 @@ CGError CGDisplayRelease(CGDirectDisplayID display) {
         NSMutableDictionary *state = [gDisplayState objectForKey: [NSNumber numberWithUnsignedInt: display]];
         known = [state objectForKey: @"captured"] != nil || [state objectForKey: @"original"] != nil;
         [state removeObjectForKey: @"captured"];
+        CFRunLoopWakeUp(CFRunLoopGetMain());
     }
     if (!known)
         return kCGErrorIllegalArgument;
@@ -1960,6 +1963,7 @@ CGError CGReleaseAllDisplays(void) {
             if ([state objectForKey: @"captured"] || [state objectForKey: @"original"])
                 any = YES;
             [state removeObjectForKey: @"captured"];
+            CFRunLoopWakeUp(CFRunLoopGetMain());
         }
     }
     for (NSNumber *key in ids)
@@ -3097,7 +3101,8 @@ static void CGDisplayImageGrabFrame(const struct darling_screen_capture_frame *f
 }
 #endif
 
-CGImageRef CGDisplayCreateImageForRect(CGDirectDisplayID display, CGRect rect) {
+// The part of `rect` that is on the display, NULL when the display cannot be read.
+__attribute__((visibility("hidden"))) CGImageRef CGSCopyDisplayImage(CGDirectDisplayID display, CGRect rect, bool showsCursor) {
     CGRect bounds = CGDisplayBounds(display);
     CGRect captureRect = CGRectIntersection(rect, bounds);
     if (CGRectIsNull(captureRect) || CGRectIsEmpty(captureRect))
@@ -3134,7 +3139,7 @@ CGImageRef CGDisplayCreateImageForRect(CGDirectDisplayID display, CGRect rect) {
         callbacks.frame = CGDisplayImageGrabFrame;
         // Where the portal tells where its streams are and none is this display's, there is no picture of it.
         result = darling_screen_capture_open_display((int32_t) desktop.origin.x, (int32_t) desktop.origin.y,
-            (uint32_t) desktop.size.width, (uint32_t) desktop.size.height, displays <= 1, 1,
+            (uint32_t) desktop.size.width, (uint32_t) desktop.size.height, displays <= 1, showsCursor,
             darling_screen_capture_supports_hdr() ? 1 : 0, &callbacks, &grab, &stream);
     }
     if (result == 0 && stream != NULL) {
@@ -3169,6 +3174,10 @@ CGImageRef CGDisplayCreateImageForRect(CGDirectDisplayID display, CGRect rect) {
 #else
     return NULL;
 #endif
+}
+
+CGImageRef CGDisplayCreateImageForRect(CGDirectDisplayID display, CGRect rect) {
+    return CGSCopyDisplayImage(display, rect, true);
 }
 
 CGImageRef CGDisplayCreateImage(CGDirectDisplayID displayID) {

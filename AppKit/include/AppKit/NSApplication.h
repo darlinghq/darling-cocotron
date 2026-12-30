@@ -193,7 +193,6 @@ typedef NSString *NSAboutPanelOptionKey NS_TYPED_ENUM;
         void *_lock;
         NSMutableArray *_orderedWindows; // get rid of
         NSTimer *_attentionTimer;
-        NSApplicationPresentationOptions _presentationOptions;
         NSRemoteNotificationType _remoteNotificationTypes;
         BOOL _registeredForRemoteNotifications;
         BOOL _finishedLaunching;

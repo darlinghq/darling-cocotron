@@ -148,6 +148,7 @@ typedef enum {
     // A Unix domain socket, not a Mach port, so CFRunLoop is used directly.
     CFSocketRef _cfSocket;
     CFRunLoopSourceRef _source;
+    CFRunLoopSourceRef _queuedSource; // runs what was queued outside a dispatch (see -signalQueuedPass)
     NSMutableArray *_outputs;
     // Color management and representation, when the compositor offers them (WaylandColorManager).
     id _color;
@@ -227,7 +228,7 @@ typedef enum {
     // part of the displays the first look finds, not a change.
     BOOL _setupDone;
     // The displays changed in this pass over the events; the observer is told when it is over.
-    BOOL _layoutChangedForObserver;
+    BOOL _layoutChanged, _layoutChangedForObserver;
     // libnotify registration for requests to activate this process' windows.
     BOOL _activationRegistered;
     int _activationNotifyToken;
