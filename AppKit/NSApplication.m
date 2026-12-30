@@ -616,12 +616,14 @@ static void registerApplicationBundle(void) {
     if (NSApp)
         NSAssert(!NSApp, @"NSApplication is a singleton");
     NSApp = self;
+    // Before the connection to the window system: other processes send commands as soon as it is there, and one that is
+    // sent before this process listens is lost.
+    observeProcessCommands(self);
     NS_EXTRA(NSApplication, self)->_display = [[NSDisplay currentDisplay] retain];
     // An application connects to the window system as it starts, which is also what makes it
     // known as an application to other processes.
     (void) CGSMainConnectionID();
     _CGSSetProcessActivationPolicy((int) [self activationPolicy]);
-    observeProcessCommands(self);
     observeMenuBarOwnership();
     registerApplicationBundle();
 
