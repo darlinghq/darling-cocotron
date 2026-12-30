@@ -2098,8 +2098,12 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
             waitingForInitialEvent = !(noServer != NULL && atoi(noServer) != 0);
             startNotingInitialEvent();
             while (waitingForInitialEvent && !initialEventHandled && dispatchedInitialEvent == 0 &&
-                   [deadline timeIntervalSinceNow] > 0)
-                CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, true);
+                   [deadline timeIntervalSinceNow] > 0) {
+                // The first events of the windows arrive here, and timers fire.
+                NS_DURING CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, true);
+                NS_HANDLER [self reportException: localException];
+                NS_ENDHANDLER
+            }
             waitingForInitialEvent = NO;
             stopNotingInitialEvent();
             if (!initialEventHandled && dispatchedInitialEvent != 0) {
@@ -2438,13 +2442,20 @@ static BOOL terminateAfterLastWindowClosedSetting(void) {
             updatePending = YES;
         }
 
-        if (updatePending && [[NSProcessInfo processInfo] systemUptime] - lastUpdate >= updateInterval) {
+        BOOL update = updatePending && [[NSProcessInfo processInfo] systemUptime] - lastUpdate >= updateInterval;
+        if (update) {
             lastUpdate = [[NSProcessInfo processInfo] systemUptime];
             updatePending = NO;
-            [self updateWindows];
         }
+        // Observers of the updates and window delegates run here: what they raise is reported like what an event's
+        // handler raises.
+        NS_DURING
+        if (update)
+            [self updateWindows];
         [self _checkForReleasedWindows];
         [self _checkForTerminate];
+        NS_HANDLER [self reportException: localException];
+        NS_ENDHANDLER
 
         [pool release];
     } while (_running);
