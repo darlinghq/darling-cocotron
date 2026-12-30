@@ -1909,6 +1909,8 @@ CGError CGDisplayCapture(CGDirectDisplayID display) {
     initDisplayState();
     @synchronized(gDisplayStateLock) {
         [stateForDisplay(display) setObject: [NSNumber numberWithBool: YES] forKey: @"captured"];
+        // The frameworks take the menu bar off the display on the next pass of the main run loop
+        CFRunLoopWakeUp(CFRunLoopGetMain());
     }
     return kCGErrorSuccess;
 }
@@ -1929,6 +1931,7 @@ CGError CGDisplayRelease(CGDirectDisplayID display) {
         NSMutableDictionary *state = [gDisplayState objectForKey: [NSNumber numberWithUnsignedInt: display]];
         known = [state objectForKey: @"captured"] != nil || [state objectForKey: @"original"] != nil;
         [state removeObjectForKey: @"captured"];
+        CFRunLoopWakeUp(CFRunLoopGetMain());
     }
     if (!known)
         return kCGErrorIllegalArgument;
@@ -1960,6 +1963,7 @@ CGError CGReleaseAllDisplays(void) {
             if ([state objectForKey: @"captured"] || [state objectForKey: @"original"])
                 any = YES;
             [state removeObjectForKey: @"captured"];
+            CFRunLoopWakeUp(CFRunLoopGetMain());
         }
     }
     for (NSNumber *key in ids)

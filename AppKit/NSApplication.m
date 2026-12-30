@@ -243,6 +243,10 @@ static void _installStandardAppleEventHandler(id application, SEL selector, AEEv
 static CFRunLoopObserverRef launchRunObserver = NULL;
 static void watchRunBeforeLaunch(CFRunLoopObserverRef observer, CFRunLoopActivity activity, void *info);
 
+@interface NSWindow (NSMenuStripVisibility)
++ (void) _updateMenuStripsForMenuBarVisibility;
+@end
+
 @implementation NSApplication
 
 NS_EXTRA_DEALLOC(NSApplication)
@@ -3878,7 +3882,8 @@ static NSTimeInterval lastActivationTime;
 }
 
 - (NSApplicationPresentationOptions) presentationOptions {
-    return NS_EXTRA(NSApplication, self)->_presentationOptions;
+    // Kept in CoreGraphics, where HIToolbox's SetSystemUIMode() and HideMenuBar() change the same state
+    return _CGSPresentationOptions();
 }
 
 - (void) setPresentationOptions: (NSApplicationPresentationOptions) options {
@@ -3909,8 +3914,8 @@ static NSTimeInterval lastActivationTime;
          options & NSApplicationPresentationDisableMenuBarTransparency ||
          options & NSApplicationPresentationDisableProcessSwitching ||
          options & NSApplicationPresentationDisableSessionTermination) &&
-        ((options & NSApplicationPresentationHideDock) == 0 ||
-         (options & NSApplicationPresentationAutoHideDock) == 0)) {
+        (options & (NSApplicationPresentationHideDock |
+                    NSApplicationPresentationAutoHideDock)) == 0) {
         [NSException
                  raise: NSInvalidArgumentException
                 format: @"One of NSApplicationPresentationDisableForceQuit, "
@@ -3936,7 +3941,8 @@ static NSTimeInterval lastActivationTime;
     }
 #endif
 
-    NS_EXTRA(NSApplication, self)->_presentationOptions = options;
+    _CGSSetPresentationOptions(options);
+    [NSWindow _updateMenuStripsForMenuBarVisibility];
 }
 
 @end

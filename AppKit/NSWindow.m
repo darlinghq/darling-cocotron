@@ -987,13 +987,25 @@ static BOOL menuStripMainTouched;
             ![self _hasInvisibleTitlebarForStyleMask: NS_EXTRA(NSWindow, self)->_styleMask]);
 }
 
+// Gives the windows their strip or takes it from them when the menu bar was hidden or shown (presentation options,
+// HIToolbox's calls, a captured display)
++ (void) _updateMenuStripsForMenuBarVisibility {
+    static BOOL hidden;
+
+    if (NSApp == nil || hidden == _CGSMenuBarHidden())
+        return;
+    hidden = !hidden;
+    for (NSWindow *window in [NSApp windows])
+        [window _updateMenuViewForInvisibleTitlebar];
+}
+
 - (BOOL) hasMainMenu {
     // A window that shows no title bar of its own (the application's content covers the title bar area) has
     // no room for the strip either, as with a full-size content view: the frame is the content (unless the strip
     // is the only menu, +_menuStripIsOnlyMenu). Nor is there a strip when there is no menu item to show. With the
     // strip in the main window only, the window has it while it is the one chosen for it
     // (+_updateMainWindowMenuStrips).
-    return [self _menuStripPossible] && [self _hasMenuItemsToShow] &&
+    return !_CGSMenuBarHidden() && [self _menuStripPossible] && [self _hasMenuItemsToShow] &&
            (![NSWindow _menuStripOnMainWindowOnly] || NS_EXTRA(NSWindow, self)->_carriesMenuStrip);
 }
 
@@ -1001,7 +1013,7 @@ static BOOL menuStripMainTouched;
 // The class-level frame computations use it, as they run before there is a window to ask. With the strip in the main
 // window only, a window starts without it (it is not the main window yet) and grows when it gets it.
 + (BOOL) _reservesMenuStripForStyleMask: (NSWindowStyleMask) styleMask {
-    return ![NSWindow _menuStripOnMainWindowOnly] && [self hasMainMenuForStyleMask: styleMask] &&
+    return !_CGSMenuBarHidden() && ![NSWindow _menuStripOnMainWindowOnly] && [self hasMainMenuForStyleMask: styleMask] &&
            [[NSApp mainMenu] numberOfItems] > 0;
 }
 
