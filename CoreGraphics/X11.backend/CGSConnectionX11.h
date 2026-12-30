@@ -100,6 +100,7 @@ struct X11WatchedWindow;
 	NSObject* _screenReaderLock;
 	struct CGSX11ScreenReader* _screenReader;
 	BOOL _screenReaderTried;
+	BOOL _looksForUnsharedWindows;
 	// Closes the reader some time after the last picture of chosen windows. NULL until the first one.
 	dispatch_source_t _screenReaderTimer;
 	dispatch_queue_t _screenReaderQueue;

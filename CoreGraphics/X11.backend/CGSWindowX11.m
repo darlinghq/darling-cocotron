@@ -1628,7 +1628,7 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	if (_window != None)
 	{
 		X11WindowOwnerPublishSharing(_display, _window, type);
-		XFlush(_display);
+		XSync(_display, False); // a picture is taken over another connection, whose requests could be carried out first
 	}
 }
 
