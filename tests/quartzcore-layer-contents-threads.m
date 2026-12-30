@@ -2,14 +2,14 @@
 //
 // Core Animation promises not to corrupt its data when several threads use it at once (+[CATransaction lock]). Two
 // threads set the contents of one layer here. Every object set has to be released once, and no surface may count as in
-// use when the layer has given it up. No window is needed.
+// use when the layer has given it up. The same goes for the masks of a layer. No window is needed.
 #import <Foundation/Foundation.h>
 #import <IOSurface/IOSurface.h>
 #import <QuartzCore/QuartzCore.h>
 #include <pthread.h>
 #include <stdio.h>
 
-enum { OBJECTS = 100000 };
+enum { OBJECTS = 100000, MASKS = 50000, ROUNDS = 20000 };
 
 // Counts its owners and stays in memory without any, so that a release too many is counted and does no harm.
 @interface Contents : NSObject {
@@ -31,10 +31,32 @@ static int tooMany;
 }
 @end
 
+static int masksGone;
+
+@interface Mask : CALayer
+@end
+
+@implementation Mask
+- (void) dealloc {
+    __atomic_add_fetch(&masksGone, 1, __ATOMIC_ACQ_REL);
+    [super dealloc];
+}
+@end
+
 static CALayer *layer;
+static Mask *masks[2][MASKS];
+static CALayer *shared; // a mask that both threads set
+static int looseMasks;
 static Contents *objects[2][OBJECTS];
 static IOSurfaceRef surfaces[2];
-static int ready;
+static int ready, arrived;
+
+// Both threads leave this together.
+static void meet(int round) {
+    __atomic_add_fetch(&arrived, 1, __ATOMIC_ACQ_REL);
+    while (__atomic_load_n(&arrived, __ATOMIC_ACQUIRE) < 2 * (round + 1))
+        ;
+}
 
 static void *setContents(void *argument) {
     int thread = (int) (long) argument;
@@ -48,6 +70,22 @@ static void *setContents(void *argument) {
     [CATransaction flush];
     for (int i = 0; i < OBJECTS; i++)
         [layer setContents: (id) surfaces[(i + thread) & 1]];
+    for (int i = 0; i < MASKS; i++) {
+        [layer setMask: masks[thread][i]];
+        [masks[thread][i] release];
+    }
+    // Both set the same mask at once, the first of them sees after it whether the mask belongs to the layer, and takes it
+    // out again.
+    for (int i = 0; i < ROUNDS; i++) {
+        meet(3 * i);
+        [layer setMask: shared];
+        meet(3 * i + 1);
+        if (thread == 0) {
+            looseMasks += [layer mask] != shared || [shared superlayer] != layer;
+            [layer setMask: nil];
+        }
+        meet(3 * i + 2);
+    }
     [CATransaction flush];
     [pool drain];
     return NULL;
@@ -69,8 +107,11 @@ int main(void) {
         surfaces[thread] = IOSurfaceCreate((CFDictionaryRef) properties);
         for (int i = 0; i < OBJECTS; i++)
             objects[thread][i] = [Contents alloc];
+        for (int i = 0; i < MASKS; i++)
+            masks[thread][i] = [Mask new];
     }
     layer = [CALayer new];
+    shared = [CALayer new];
 
     pthread_t other;
     pthread_create(&other, NULL, setContents, (void *) 1L);
@@ -90,6 +131,17 @@ int main(void) {
     [CATransaction flush];
     failed += expect("uses of the first surface", IOSurfaceGetUseCount(surfaces[0]), 0);
     failed += expect("uses of the second surface", IOSurfaceGetUseCount(surfaces[1]), 0);
+
+    [layer setMask: nil];
+    [CATransaction flush];
+    [pool drain];
+    pool = [NSAutoreleasePool new];
+    // The main thread's own masks may wait for its run loop.
+    for (int i = 0; i < 100 && masksGone < 2 * MASKS; i++)
+        [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.02]];
+    failed += expect("masks deallocated", masksGone, 2 * MASKS);
+    failed += expect("rounds in which the mask set by both was not the layer's", looseMasks, 0);
+    failed += expect("owners of that mask", [shared retainCount], 1);
 
     printf(failed ? "FAILED %d\n" : "ALL PASSED\n", failed);
     [pool drain];

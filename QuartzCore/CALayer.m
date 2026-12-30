@@ -1740,12 +1740,17 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     [value retain];
     if ([value superlayer] != nil)
         [value removeFromSuperlayer];
-    CALayer *old = NS_EXTRA(CALayer, self)->_mask;
-    [old _setContext: nil];
-    [old _setSuperLayer: nil];
-    NS_EXTRA(CALayer, self)->_mask = value;
     [value _setSuperLayer: self];
     [value _setContext: NS_EXTRA(CALayer, self)->_context];
+    // In one step, as in -setContents:: from here on another thread may take the new mask out and give it up.
+    // Test: tests/quartzcore-layer-contents-threads.m
+    CALayer *old = (CALayer *) __atomic_exchange_n((void **) &NS_EXTRA(CALayer, self)->_mask, (void *) value,
+                                                   __ATOMIC_ACQ_REL);
+    // Two threads may set the same mask: it stays then, and only the second reference to it is given up.
+    if (old != value) {
+        [old _setContext: nil];
+        [old _setSuperLayer: nil];
+    }
     CARetireObject(old);
     [self _markShadowChanged];
     [self _startContextTimer];
