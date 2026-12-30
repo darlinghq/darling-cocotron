@@ -164,6 +164,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSPopUpButtonCell.h>
 #import <AppKit/NSPopover.h>
 #import <AppKit/NSPopoverTouchBarItem.h>
+#import <AppKit/NSPressureConfiguration.h>
 #import <AppKit/NSPrintInfo.h>
 #import <AppKit/NSPrintOperation.h>
 #import <AppKit/NSPrintPanel.h>
