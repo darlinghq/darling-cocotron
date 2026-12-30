@@ -2685,6 +2685,10 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
 - (BOOL) obtainPermanentIDsForObjects: (NSArray *) objects
                                 error: (NSError **) error
 {
+    // a SQLite store takes its numbers out of the database, at once for all of one kind
+    for (NSPersistentStore *store in [[self _coordinator] persistentStores])
+        if ([store isKindOfClass: [NSSQLitePersistentStore class]])
+            [(NSSQLitePersistentStore *) store _reserveReferenceObjectsForObjects: objects];
 
     for (NSManagedObject *check in objects) {
         NSManagedObjectID *checkID = [check objectID];

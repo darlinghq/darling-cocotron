@@ -1,13 +1,18 @@
 #import <CoreData/NSAtomicStore.h>
 #include <sqlite3.h>
 
+@class DarlingSQLSchema;
+
 @interface NSSQLitePersistentStore : NSAtomicStore {
     sqlite3 *_database;
-    NSData *_modelDescription;
+    DarlingSQLSchema *_schema;
+    NSData *_modelDescription; // what stores of the earlier layout were written with
     NSData *_oldModelDescription; // as written while a relationship was not optional by default
     NSArray *_selectedEntities;
-    long long _revision;
-    NSMutableDictionary *_lastNumbers; // entity name -> highest object number handed out
+    int _dataVersion; // changes when another connection has written
+    NSDictionary *_openedMetadata; // the metadata as last read or written
+    BOOL _metadataChanged;
+    NSMutableDictionary *_numbers; // root table -> the last primary key reserved and not yet used
 }
 + (BOOL)_replacePersistentStoreAtURL:(NSURL *)destinationURL
                   destinationOptions:(NSDictionary *)destinationOptions
@@ -19,4 +24,5 @@
                           error:(NSError **)error;
 - (BOOL)_commitInserted:(NSSet *)inserted updated:(NSSet *)updated deleted:(NSSet *)deleted error:(NSError **)error;
 - (long long)_versionForObjectID:(NSManagedObjectID *)objectID;
+- (void)_reserveReferenceObjectsForObjects:(NSArray *)objects;
 @end
