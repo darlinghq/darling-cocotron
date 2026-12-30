@@ -4,10 +4,11 @@
 # An application whose window has the keyboard brings the window of another application to the front, and that window gets the
 # keyboard; by each of the calls for it. An application that does not have the keyboard gets no such thing from KWin.
 #
-#   switch.py GUEST_PROGRAM [KIND]
+#   switch.py GUEST_PROGRAM [KIND [frontmost]]
 #
-# GUEST_PROGRAM is switch.m built for the guest, KIND the kind of window that asks (window, the default, or panel). DARLING
-# names the darling launcher (default: darling), KWIN_FAKE_INPUT the built tests/kwin-fake-input.c. Needs KWin and
+# GUEST_PROGRAM is switch.m built for the guest, KIND the kind of window that asks (window, the default, or panel). With
+# "frontmost" the accessibility attribute AXFrontmost is tried too, which needs an AppKit that answers accessibility
+# requests. DARLING names the darling launcher (default: darling), KWIN_FAKE_INPUT the built tests/kwin-fake-input.c. Needs KWin and
 # kscreen-doctor.
 import os
 import signal
@@ -67,7 +68,7 @@ def main():
             got = keyboard()
             check(got == name, "%s: the keyboard is with %s" % (what, got))
 
-        for how in ("running", "cps", "manager"):
+        for how in ["running", "cps", "manager", "give"] + sys.argv[3:]:
             asking.click()
             expect("the asking application", "%s, before" % how)
             asking.tell("ask %s %s" % (how, target.pid), 1)

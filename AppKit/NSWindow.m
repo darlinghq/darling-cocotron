@@ -5961,9 +5961,12 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 }
 
 - (BOOL) _isNonactivatingPanel {
-    return (NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskNonactivatingPanel) &&
-           [self isKindOfClass: [NSPanel class]] &&
-           [[NSDisplay currentDisplay] respondsToSelector: @selector(panelsTakeKeyboardWithoutActivating)];
+    if (!(NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskNonactivatingPanel) || ![self isKindOfClass: [NSPanel class]])
+        return NO;
+    if ([[NSDisplay currentDisplay] respondsToSelector: @selector(panelsTakeKeyboardWithoutActivating)])
+        return YES;
+    id platform = [self _platformWindow];
+    return [platform respondsToSelector: @selector(takesKeyboardWithoutActivating)] && [platform takesKeyboardWithoutActivating];
 }
 
 // QUIRK: sent to Xcode's workspace window while it is shown. The selector names came from runtime observation and the

@@ -114,6 +114,8 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     _frame.size.width = MAX(_frame.size.width, 1.0);
     _frame.size.height = MAX(_frame.size.height, 1.0);
 
+    [self getFrameScale: &_bufferScale render: &_renderScale120];
+
     // The window system's window: its id is this window's number.
     CGSToplevelAttributes attributes = {
         .frame = NSRectToCGRect(_frame),
@@ -663,8 +665,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     // CoreGraphics makes a window a layer surface from version 4 on (see -[CGSWindowWayland wantedUIRole]).
     return WL.wl_proxy_get_version(_display->_layerShell) >= 4 &&
            [_delegate respondsToSelector: @selector(_floatsAboveApplications)] &&
-           [(NSWindow *) _delegate _floatsAboveApplications] && ![self belongsToShownWindow] &&
-           ![(NSWindow *) _delegate canBecomeKeyWindow]; // making it key would not bring the keyboard
+           [(NSWindow *) _delegate _floatsAboveApplications] && ![self belongsToShownWindow];
 }
 
 // A pop-up window (a menu or completion list drawn by a toolkit) is placed next to something in a window that is shown.
@@ -697,6 +698,20 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     return [(CGSWindowWayland *) _cgsWindow getPlacedLayerOrigin: origin];
 }
 
+// See -[NSWindow _isNonactivatingPanel]: such a panel has the keyboard while the focus of the other surfaces, and with it
+// the activation of the application, stays where it is.
+- (BOOL) takesKeyboardWithoutActivating {
+    return ![self isMenuBar] && [self wantsLayerSurface];
+}
+
+- (void) keyboardFocusOnSurface: (BOOL) focused {
+    if (_layerSurface == NULL || [self isMenuBar])
+        return;
+    _pendingActivated = focused;
+    if (_configured)
+        [self scheduleConfigureApply];
+}
+
 - (NSInteger) layerRank {
     // Above every level.
     return (NSInteger) _level + ([self isShownAboveFullscreen] ? (NSInteger) 1 << 30 : 0);
@@ -721,7 +736,9 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 // Shown anew: as another kind of surface, or above the surfaces shown since. That is no new window to take the focus.
 - (void) mapAgain {
     _staysLayerSurface = _layerSurface != NULL;
+    BOOL keyRequested = _keyRequested;
     [self unmapUnsynced];
+    _keyRequested = keyRequested;
     _remappingForRole = YES;
     [self ensureMappedUnsynced];
     _remappingForRole = _staysLayerSurface = NO;
@@ -809,6 +826,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
         .owned = owner != nil,
         .ownedRect = owner != nil ? [self surfaceRectForAttachment] : CGRectNull,
         .aboveFullscreen = _mappedAboveFullscreen,
+        .acceptsKeyboardInput = layerRole && ![self isMenuBar] && [_delegate canBecomeKeyWindow],
     };
     [_cgsWindow setToplevelHints: &hints];
     [self syncCGFrame];
@@ -829,8 +847,13 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     // (kCGSToplevelEventWillShow) before it commits the surface for the first time.
     [_cgsWindow orderWindow: kCGSOrderIn relativeTo: nil];
     _surfaceCommitted = YES;
-    if (layerRole && ![self isMenuBar])
+    if (layerRole && ![self isMenuBar]) {
         [_display layerWindowMapped: self];
+        // The new surface does not have the keyboard, whatever the one before had, nor does a window that was made key
+        // while it had none.
+        if (_keyRequested || [(NSWindow *) _delegate isKeyWindow])
+            [_cgsWindow requestToplevelKeyboardFocus];
+    }
     _pendingWidth = _pendingHeight = 0;
     _pendingActivated = NO;
     _pendingFullscreen = NO;
@@ -924,8 +947,11 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
         return;
     _staysLayerSurface = _layerSurface != NULL;
     // A window that gets a layer surface, or one in another layer, is mapped anew by the ordering.
-    if ([self wantsLayerSurface] && (_layerSurface == NULL || [self isShownAboveFullscreen] != _mappedAboveFullscreen))
+    if ([self wantsLayerSurface] && (_layerSurface == NULL || [self isShownAboveFullscreen] != _mappedAboveFullscreen)) {
+        BOOL keyRequested = _keyRequested;
         [self unmapUnsynced];
+        _keyRequested = keyRequested;
+    }
     if ([self wantsLayerSurface])
         [_display orderLayerWindow: self above: YES other: nil];
     else if (_layerSurface != NULL)
@@ -990,6 +1016,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     _surfaceCommitted = YES;
     _toplevel = _xdgSurface = _layerSurface = NULL;
     [_surfaceOutputs removeAllObjects];
+    _enteredOutput = NO;
 
     _mapped = NO;
     [self updateIdleInhibitor];
@@ -1143,6 +1170,8 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     // Without the compositor's focus a window that is shown waits for it. A window that already has
     // it (it was ordered in and focused without becoming key) or that is never shown, so never gets
     // it, is reported as activated now.
+    if (_layerSurface != NULL && !_activated && ![self isMenuBar])
+        [_cgsWindow requestToplevelKeyboardFocus];
     if (!_fullyTransparent && !_activated)
         return;
     [_display performAfterDispatchTarget: self action: @selector(activationDeferred) object: nil other: nil];
@@ -1691,6 +1720,8 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
         [self updateFullscreen];
         [_display flush];
     }
+    if (!_enteredOutput)
+        [self updateScale]; // the frame may be on another screen now
 }
 
 - (NSPoint) transformPoint: (CGPoint) surfacePoint {
@@ -1794,17 +1825,38 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     [_display performAfterDispatchTarget: self action: @selector(scaleUpdateDeferred) object: nil other: nil];
 }
 
+// The scale of the screen the window's frame is on; a frame that is on none leaves the scale as it is.
+- (void) getFrameScale: (int32_t *) scale render: (uint32_t *) render {
+    NSScreen *screen = _display->_compositorVersion >= 3 ? [_delegate screen] : nil;
+    if (screen == nil)
+        return;
+    *scale = (int32_t) [screen backingScaleFactor];
+    *render = (uint32_t) *scale * 120;
+}
+
 - (void) scaleUpdateDeferred {
     _scaleUpdatePending = NO;
-    if (!_mapped || _delegate == nil)
+    [self updateScale];
+}
+
+- (void) updateScale {
+    if (_delegate == nil)
         return;
-    int32_t scale = 1;
-    if (_display->_compositorVersion >= 3)
-        for (NSValue *output in _surfaceOutputs)
-            scale = MAX(scale, [_display scaleForOutput: [output pointerValue]]);
-    uint32_t preferred = [_cgsWindow toplevelPreferredScale120];
-    uint32_t render = preferred != 0
-        ? WaylandIntegralScale120(preferred) : (uint32_t)MIN((uint64_t)scale * 120, UINT32_MAX);
+    int32_t scale = _bufferScale;
+    uint32_t render = _renderScale120;
+    if (!_enteredOutput) {
+        // The compositor tells the scale of a surface that is on an output. What the application makes before that
+        // (layers and images it fills while the window is hidden) is for the screen that -[NSWindow screen] answers.
+        [self getFrameScale: &scale render: &render];
+    } else {
+        scale = 1;
+        if (_display->_compositorVersion >= 3)
+            for (NSValue *output in _surfaceOutputs)
+                scale = MAX(scale, [_display scaleForOutput: [output pointerValue]]);
+        uint32_t preferred = [_cgsWindow toplevelPreferredScale120];
+        render = preferred != 0
+            ? WaylandIntegralScale120(preferred) : (uint32_t)MIN((uint64_t)scale * 120, UINT32_MAX);
+    }
     if (scale == _bufferScale && render == _renderScale120) return;
     CGFloat oldScale = _renderScale120 / 120.0;
     _bufferScale = scale;
@@ -2058,6 +2110,7 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     case WaylandObjectSurface:
         if (opcode == WP_SURFACE_EV_ENTER) {
             [_surfaceOutputs addObject: [NSValue valueWithPointer: args[0].o]];
+            _enteredOutput = YES;
             [self scheduleScaleUpdate];
         } else if (opcode == WP_SURFACE_EV_LEAVE) {
             [self outputRemoved: (struct wl_proxy *) args[0].o];
@@ -2172,7 +2225,8 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         BOOL placed = ![self isMenuBar];
         _pendingWidth = placed ? 0 : configure->width != 0 ? configure->width : (int32_t) ceil(_frame.size.width);
         _pendingHeight = placed ? 0 : configure->height != 0 ? configure->height : (int32_t) ceil(_frame.size.height);
-        _pendingActivated = NO;
+        if (!placed)
+            _pendingActivated = NO;
         _pendingMaximized = _pendingFullscreen = NO;
         [self scheduleConfigureApply];
         return;

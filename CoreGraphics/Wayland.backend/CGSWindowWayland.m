@@ -3137,7 +3137,10 @@ static const CGFloat kTitleStripHeight = 22;
 - (CGError) requestToplevelKeyboardFocus {
     if (!_ui)
         return kCGErrorNotImplemented;
-    [_waylandConnection requestActivationOfWindow: self];
+    if (_role == CGSWaylandRoleLayer && _uiHints.kind == kCGSToplevelKindPlaced)
+        [self requestKeyboardForLayerSurface];
+    else
+        [_waylandConnection requestActivationOfWindow: self];
     return kCGSErrorSuccess;
 }
 
@@ -3150,6 +3153,22 @@ static const CGFloat kTitleStripHeight = 22;
     if (active && [self isShown] && [self role] == CGSWaylandRoleToplevel)
         [_waylandConnection requestActivationOfWindow: self];
     return kCGSErrorSuccess;
+}
+
+// A layer surface gets the keyboard focus on demand from now on: KWin gives it to a surface that starts to accept it at
+// once, other compositors at the user's next click on it. The surface may accept it already, so that is taken back first.
+// Never "exclusive": the wlroots compositors then keep the keyboard on the surface whatever the user clicks, for as long
+// as the surface is there, also when its program hangs.
+- (void) requestKeyboardForLayerSurface {
+    if (_uiLayerKeyboardOffered) {
+        _uiHints.acceptsKeyboardInput = false;
+        [self sendPlacedLayerKeyboard];
+        [self commitUISurface];
+    }
+    _uiHints.acceptsKeyboardInput = _uiLayerKeyboardOffered = true;
+    [self sendPlacedLayerKeyboard];
+    [self commitUISurface];
+    [_waylandConnection flush];
 }
 
 // The only client-side way to bring a minimized toplevel back is to ask for its activation (xdg-activation-v1); the

@@ -38,6 +38,7 @@ COREGRAPHICS_EXPORT CGSConnectionID CGSMainConnectionID(void);
 COREGRAPHICS_EXPORT CGPoint CGSCurrentInputPointerPosition(void);
 COREGRAPHICS_EXPORT CGError CGSSetWindowAlpha(CGSConnectionID, CGSWindowID, float alpha);
 COREGRAPHICS_EXPORT CGError CGSSetWindowBackgroundBlurRadius(CGSConnectionID, CGSWindowID, int radius);
+COREGRAPHICS_EXPORT CGError CGSSetWindowBackgroundBlurRadiusStyle(CGSConnectionID, CGSWindowID, int radius, int style);
 
 // Properties of a connection, set and read by the connection that owns them. A property that was
 // never set reads as NULL; setting NULL removes it.
