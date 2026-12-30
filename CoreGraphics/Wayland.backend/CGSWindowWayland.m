@@ -716,6 +716,16 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
     [self performSelectorOnMainThread: @selector(mapModalWindowsInFront) withObject: nil waitUntilDone: NO];
 }
 
+// While a modal window is away to be mapped again, the compositor activates another window, as for any window that is
+// closed. That activation is no click: the modal windows would be mapped again for it, and so on without an end. So
+// activations say nothing from then on until a modal window is activated; a button press always counts.
+- (void) activatedAmongModalWindows {
+    if ([self isModalLevel])
+        _waylandConnection->_modalWindowsReturning = NO;
+    else if (!_waylandConnection->_modalWindowsReturning)
+        [self keepModalWindowsInFront];
+}
+
 - (void) mapModalWindowsInFront {
     _modalRaisePending = NO;
     NSArray *windows = [_waylandConnection copyAllWindows];
@@ -732,6 +742,8 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
         }
     }
     [windows release];
+    if ([modals count] > 0)
+        _waylandConnection->_modalWindowsReturning = YES;
     for (CGSWindowWayland *window in modals) {
         [window orderWindow: kCGSOrderOut relativeTo: nil];
         [window orderWindow: kCGSOrderIn relativeTo: nil];
@@ -1819,7 +1831,7 @@ static const CGFloat kTitleStripHeight = 22;
             if (activated)
                 [self bumpOrder];
             if (activated)
-                [self keepModalWindowsInFront];
+                [self activatedAmongModalWindows];
             _CGSPostWindowEvent(activated ? kCGSWindowEventActivated : kCGSWindowEventDeactivated,
                                 self.windowId, CGRectNull);
         }

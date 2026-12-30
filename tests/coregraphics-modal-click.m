@@ -8,7 +8,8 @@
 // AppKit): a document window (blue) at the normal level and a smaller window (red) at kCGModalPanelWindowLevel, which the
 // compositor places. Prints "READY" once both are shown and stays for DURATION seconds (default 20), while
 // coregraphics-modal-click.sh clicks the document window and looks at the screen.
-// Usage: coregraphics-modal-click [DURATION]
+// With BLOCKED, the program handles no events for that many seconds after "READY", for coregraphics-modal-focus.sh.
+// Usage: coregraphics-modal-click [DURATION [BLOCKED]]
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <CoreGraphics/CGSConnection.h>
@@ -62,6 +63,8 @@ int main(int argc, char **argv) {
         }
         printf("READY\n");
         fflush(stdout);
+        if (argc > 2)
+            [NSThread sleepForTimeInterval: atof(argv[2])];
         spin(argc > 1 ? atof(argv[1]) : 20);
     }
     return 0;

@@ -136,6 +136,7 @@ typedef enum {
     struct wl_proxy *_activation;
     uint32_t _activationName;
 
+    BOOL _modalWindowsReturning; // see -[CGSWindowWayland activatedAmongModalWindows]
 @protected
     // The request for activation that waits for its token, and the window it is for (retained).
     struct wl_proxy *_activationToken;
