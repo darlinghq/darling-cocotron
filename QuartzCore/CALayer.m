@@ -511,6 +511,16 @@ static void markChanged(CALayer *self) {
         [self resizeSublayersWithOldSize: oldBounds.size];
 }
 
+// SPI. GUESS: returns the layer's bounds size. Not documented; -size was
+// observed via unrecognized-selector dispatch on a CALayer subclass; whether
+// it lives on CALayer vs a category, reads bounds.size vs frame.size under a
+// transform, or suppresses @dynamic size synthesis in subclasses has not been
+// measured on real macOS yet.
+// Test: tests/quartzcore-layer-size.m.
+- (CGSize) size {
+    return [self bounds].size;
+}
+
 // Splits the change of a superlayer's extent along one axis between the parts of
 // a sublayer that its mask makes flexible. Returns the new origin and length.
 static void CALayerAutoresizeAxis(CGFloat *origin, CGFloat *length, CGFloat delta, BOOL minMargin, BOOL sizable, BOOL maxMargin) {
@@ -2925,6 +2935,8 @@ static BOOL getCGObjectProperty(id self, NSString *key, id *value) {
         return [NSValue valueWithRect: NS_EXTRA(CALayer, self)->_bounds];
     if ([key isEqualToString: @"frame"])
         return [NSValue valueWithRect: [self frame]];
+    if ([key isEqualToString: @"size"])
+        return [NSValue valueWithSize: NSSizeFromCGSize([self size])];
     // Colours are objects to key-value coding, transforms NSValues.
     if ([key isEqualToString: @"backgroundColor"])
         return (id) NS_EXTRA(CALayer, self)->_backgroundColor;
