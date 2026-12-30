@@ -67,6 +67,8 @@ struct wl_proxy;
     // waits for the enter that usually follows, as the observer already is where that will be.
     BOOL _redirected, _leavePending;
     uint32_t _enterSerial;
+    // When the latest motion, button or axis event happened, in milliseconds of the compositor's clock.
+    uint32_t _eventTime;
     // The serial of the latest button press while a button is still down in a surface of the process, 0 otherwise: what a
     // drag that starts from the press is tied to.
     uint32_t _dragSerial;
