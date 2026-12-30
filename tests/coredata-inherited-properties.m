@@ -355,6 +355,28 @@ static void checkOldStore(void) {
     [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
 }
 
+// The entities of one hierarchy share a table now, the earlier layout numbered each by itself: a number stays unless
+// another entity of the hierarchy has it, so that object URIs a program has kept mostly still hold.
+static void checkOldNumbers(void) {
+    NSURL *url = oldStore(oldPlainStore);
+    sqlite3 *database = NULL;
+    CHECK(sqlite3_open([[url path] fileSystemRepresentation], &database) == SQLITE_OK);
+    CHECK(sqlite3_exec(database, "INSERT INTO darling_objects VALUES('Child/5','Child',1); "
+                                 "INSERT INTO darling_objects VALUES('Loose/1','Loose',1); "
+                                 "INSERT INTO darling_objects VALUES('Loose/3','Loose',1)", NULL, NULL, NULL) == SQLITE_OK);
+    sqlite3_close(database);
+    NSManagedObjectContext *context = contextFor(model(NO), NSSQLiteStoreType, url);
+    NSMutableArray *found = [NSMutableArray array];
+    for (NSManagedObject *object in fetch(context, @"Parent", YES))
+        [found addObject: [[[[object objectID] URIRepresentation] path] substringFromIndex: 1]];
+    CHECK([sorted(found) isEqual: (@[@"Child/p1", @"Child/p5", @"Loose/p3", @"Loose/p6"])]);
+    NSManagedObject *added = insert(@"Loose", context);
+    [added setValue: @"new" forKey: @"title"];
+    CHECK([context save: NULL]);
+    CHECK([[[[added objectID] URIRepresentation] lastPathComponent] isEqual: @"p7"]);
+    [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
+}
+
 // The inherited relationship leads out of a configuration with the sub-entities only, which the store refuses as it
 // does for a relationship of their own. GUESS: what macOS does with such a configuration.
 static void checkConfiguration(void) {
@@ -402,8 +424,10 @@ int main(void) {
         checkEntities(m); // in use
         checkStore(NSSQLiteStoreType);
         checkStore(NSXMLStoreType);
-        if (onDarling())
+        if (onDarling()) {
             checkOldStore();
+            checkOldNumbers();
+        }
         checkConfiguration();
         if (onDarling())
             checkExistingConfiguration();

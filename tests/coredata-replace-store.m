@@ -296,6 +296,9 @@ int main(void) {
         /* Replace with compatible Darling store (different UUID) -> refreshes live cache + objectID URIs */
         err = nil;
         CHECK([attPSC replacePersistentStoreAtURL:attURL destinationOptions:nil withPersistentStoreFromURL:srcCDURL sourceOptions:nil storeType:NSSQLiteStoreType error:&err]);
+        // the coordinator has dropped the store, as on macOS; added again it is the source's
+        CHECK([[attPSC persistentStores] count] == 0);
+        attStore = [attPSC addPersistentStoreWithType:NSSQLiteStoreType configuration:nil URL:attURL options:nil error:&err];
         CHECK([[attStore identifier] isEqualToString:srcUUID]);
         CHECK(![oldUUID isEqualToString:srcUUID]);
         NSManagedObjectContext *attCtx = [[NSManagedObjectContext alloc] initWithConcurrencyType:NSMainQueueConcurrencyType];
