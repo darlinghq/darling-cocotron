@@ -1063,6 +1063,17 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     case WaylandObjectSeat:
         // The pointer, the keyboard and the touch screen of the seat are CoreGraphics': it binds its own seat
         // object and decodes them into CGEvents.
+        if (opcode == WP_SEAT_EV_CAPABILITIES)
+            _seatHasKeyboard = (args[0].u & WP_SEAT_CAPABILITY_KEYBOARD) != 0;
+        break;
+
+    case WaylandObjectFocusQuestion:
+        if (opcode == WP_KEYBOARD_EV_KEYMAP)
+            close(args[1].h);
+        else if (opcode == WP_KEYBOARD_EV_ENTER)
+            _answeredFocus = (struct wl_proxy *) args[1].o;
+        else if (opcode == WP_KEYBOARD_EV_LEAVE)
+            _answeredFocus = NULL;
         break;
 
         break;
@@ -1247,6 +1258,7 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
         _firstPressSerial = firstPress ? serial : 0;
         if (delegate != nil)
             CGEventSetIntegerValueField(event, kCGSMouseEventWindowKeyState, [delegate isKeyWindow] ? 1 : 2);
+        [window pressed];
         return wanted;
     }
     case kCGEventLeftMouseUp:
@@ -1413,6 +1425,32 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
 // The window that has the keyboard focus, from the surface CoreGraphics reports.
 - (WaylandWindow *) keyboardWindow {
     return [self windowForSurface: (struct wl_proxy *) _CGSNativeConnectionKeyboardFocus()];
+}
+
+// The surface of this process that has the keyboard, NULL when none has it, from the compositor and not from the events
+// handled so far: the user may have clicked another client's window while this process was busy. A keyboard object is told
+// of the focus when it is made. The answer comes to a queue of its own, so that nothing else is handled meanwhile.
+- (struct wl_proxy *) askKeyboardFocus {
+    if (!_seatHasKeyboard)
+        return NULL;
+    struct wl_event_queue *queue = WL.wl_display_create_queue(_wlDisplay);
+    if (queue == NULL)
+        return NULL;
+    union wl_argument none[1] = {{.o = NULL}};
+    struct wl_proxy *keyboard =
+            WaylandCreateObject(_seat, WP_SEAT_GET_KEYBOARD, &wl_keyboard_interface, none, WaylandObjectFocusQuestion, self);
+    WL.wl_proxy_set_queue(keyboard, queue);
+    _answeredFocus = NULL;
+    if (WL.wl_display_roundtrip_queue(_wlDisplay, queue) < 0)
+        _answeredFocus = NULL;
+    if (WL.wl_proxy_get_version(keyboard) >= 3)
+        WaylandMarshal(keyboard, WP_KEYBOARD_RELEASE, NULL, WL_MARSHAL_FLAG_DESTROY, NULL);
+    else
+        WL.wl_proxy_destroy(keyboard);
+    WL.wl_event_queue_destroy(queue);
+    // What was read for the other queues meanwhile is announced by nothing any more.
+    [self performAfterRunLoopPassTarget: self action: @selector(processPendingEvents) object: nil other: nil];
+    return _answeredFocus;
 }
 
 // The compositor lists a toplevel of another client as the activated one while none of this application's windows

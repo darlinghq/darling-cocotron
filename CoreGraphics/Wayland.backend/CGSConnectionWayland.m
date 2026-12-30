@@ -2905,6 +2905,10 @@ static NSInteger compareWindowListOrder(id a, id b, void *context) {
     return result;
 }
 
+- (BOOL) windowIgnoresMouse: (CGSWindowID) winId {
+    return [super windowIgnoresMouse: winId] || [self sharedWindowIgnoresMouse: winId];
+}
+
 - (CGSWindow *) newToplevelWindowWithAttributes: (const CGSToplevelAttributes *) attributes {
     CGSWindowID windowID = [self _allocateWindowID];
     CGSWindowWayland *window =

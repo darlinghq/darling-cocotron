@@ -214,17 +214,20 @@ static BOOL SameApplication(NSRunningApplication *a, NSRunningApplication *b) {
     }
 
     refreshingFrontApplication = YES;
-    if (frontChanged)
-        [self willChangeValueForKey: @"frontmostApplication"];
-    if (ownerChanged)
-        [self willChangeValueForKey: @"menuBarOwningApplication"];
-    frontApplication = [now retain];
-    menuBarOwner = [ownerNow retain];
-    if (ownerChanged)
-        [self didChangeValueForKey: @"menuBarOwningApplication"];
-    if (frontChanged)
-        [self didChangeValueForKey: @"frontmostApplication"];
-    refreshingFrontApplication = NO;
+    @try {
+        if (frontChanged)
+            [self willChangeValueForKey: @"frontmostApplication"];
+        if (ownerChanged)
+            [self willChangeValueForKey: @"menuBarOwningApplication"];
+        frontApplication = [now retain];
+        menuBarOwner = [ownerNow retain];
+        if (ownerChanged)
+            [self didChangeValueForKey: @"menuBarOwningApplication"];
+        if (frontChanged)
+            [self didChangeValueForKey: @"frontmostApplication"];
+    } @finally {
+        refreshingFrontApplication = NO; // also when an observer raises: later changes are still reported
+    }
 
     // The activation comes before the deactivation of the old front application, as on macOS.
     if (frontChanged && now != nil)
@@ -240,11 +243,42 @@ static BOOL SameApplication(NSRunningApplication *a, NSRunningApplication *b) {
 }
 
 #if __BLOCKS__
+// Exceptions of observers, until the run loop raises them again. Only the main thread uses these.
+static NSMutableArray *exceptions;
+static CFRunLoopSourceRef exceptionSource;
+
+static void raiseAgain(void *info) {
+    id exception = [[[exceptions objectAtIndex: 0] retain] autorelease];
+
+    [exceptions removeObjectAtIndex: 0];
+    if ([exceptions count] != 0)
+        CFRunLoopSourceSignal(exceptionSource);
+    @throw exception;
+}
+
+// For an exception in a block of the main queue: libdispatch ends the process for one that leaves the block. The caller
+// of the run loop gets it instead (NSApplication reports it and goes on).
+static void raiseFromRunLoop(id exception) {
+    if (exceptionSource == NULL) {
+        CFRunLoopSourceContext context = {.version = 0, .perform = raiseAgain};
+        exceptions = [NSMutableArray new];
+        exceptionSource = CFRunLoopSourceCreate(NULL, 0, &context);
+        CFRunLoopAddSource(CFRunLoopGetMain(), exceptionSource, kCFRunLoopCommonModes);
+    }
+    [exceptions addObject: exception];
+    CFRunLoopSourceSignal(exceptionSource);
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+
 static void watchFrontProcess(void) {
     int token;
     notify_register_dispatch(kCGSFrontProcessNotificationName, &token, dispatch_get_main_queue(),
         ^(int unused) {
-            [[NSWorkspace sharedWorkspace] _refreshFrontApplicationPosting: YES];
+            @try {
+                [[NSWorkspace sharedWorkspace] _refreshFrontApplicationPosting: YES];
+            } @catch (id exception) {
+                raiseFromRunLoop(exception);
+            }
         });
 }
 #else
@@ -370,20 +404,23 @@ static void applicationsExited(CFSocketRef socket, CFSocketCallBackType type, CF
 
     // Another thread may still be making the array: an exit taken from the queue before that would be lost
     pthread_once(&runningApplicationsOnce, startRunningApplications);
-    while (kevent(exitQueue, NULL, 0, &event, 1, &now) > 0) {
-        for (NSUInteger i = 0; i < [runningApplications count]; i++) {
-            NSRunningApplication *application = [[[runningApplications objectAtIndex: i] retain] autorelease];
-            if ([application processIdentifier] != (pid_t) event.ident)
-                continue;
+    @try {
+        while (kevent(exitQueue, NULL, 0, &event, 1, &now) > 0) {
+            for (NSUInteger i = 0; i < [runningApplications count]; i++) {
+                NSRunningApplication *application = [[[runningApplications objectAtIndex: i] retain] autorelease];
+                if ([application processIdentifier] != (pid_t) event.ident)
+                    continue;
 
-            NSMutableArray *left = [NSMutableArray arrayWithArray: runningApplications];
-            [left removeObjectAtIndex: i];
-            changeRunningApplications(NSKeyValueChangeRemoval, [NSIndexSet indexSetWithIndex: i], left);
-            postIfRegular(NSWorkspaceDidTerminateApplicationNotification, application);
-            break;
+                NSMutableArray *left = [NSMutableArray arrayWithArray: runningApplications];
+                [left removeObjectAtIndex: i];
+                changeRunningApplications(NSKeyValueChangeRemoval, [NSIndexSet indexSetWithIndex: i], left);
+                postIfRegular(NSWorkspaceDidTerminateApplicationNotification, application);
+                break;
+            }
         }
+    } @finally {
+        CFSocketEnableCallBacks(socket, kCFSocketReadCallBack); // also when an observer raises
     }
-    CFSocketEnableCallBacks(socket, kCFSocketReadCallBack);
     [pool drain];
 }
 
@@ -403,7 +440,11 @@ static void startRunningApplications(void) {
     int token;
     notify_register_dispatch(kCGSProcessConnectionsNotificationName, &token, dispatch_get_main_queue(),
         ^(int unused) {
-            applicationsConnected(NULL);
+            @try {
+                applicationsConnected(NULL);
+            } @catch (id exception) {
+                raiseFromRunLoop(exception);
+            }
         });
 #else
     _NSObserveNotifyNameOnMainRunLoop(kCGSProcessConnectionsNotificationName, applicationsConnected, NULL, NULL);

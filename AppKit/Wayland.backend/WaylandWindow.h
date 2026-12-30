@@ -132,6 +132,12 @@ typedef enum {
     BOOL _genericPopup; // an xdg_popup for a pop-up window that is not a menu or tool tip (see DarlingWindowPresentation.h)
     // -makeKey was called and the activation it asks for has not arrived yet.
     BOOL _keyRequested;
+    // Since when the keyboard is wanted for a surface that the compositor does not show yet: the window was made key, or
+    // the surface before had the keyboard. 0 when it is not.
+    uint64_t _keyboardWanted;
+    // When the window appeared to the user, or was pressed without having the keyboard. The program can answer -isKeyWindow
+    // itself, without a -makeKey: such a window gets the keyboard then, if it says that it is key.
+    uint64_t _keyboardOffered;
     // Activations in the compositor's configure events of this window whose report to the NSWindow is still queued
     // on the display (see -awaitsActivation).
     NSUInteger _pendingActivationReports;
@@ -225,6 +231,7 @@ typedef enum {
 // activated state of its configures.
 - (void) keyboardFocusOnSurface: (BOOL) focused;
 - (void) mapAgain;
+- (void) pressed;
 - (BOOL) isUnmapPending;
 - (void) pointerReleased;
 // Where a window that is a layer surface of its own is on the screen (see -[CGSWindowWayland getPlacedLayerOrigin:]).
