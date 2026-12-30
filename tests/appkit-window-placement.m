@@ -21,7 +21,8 @@
 //   3. place-a moves to 320,140 (-setFrameOrigin:)
 //   4. place-b is made taller with its top edge kept (-setFrame:display:, the origin moves down in Cocoa's y up
 //      space): the window did not move
-// The lines SHOWN, MOVED and RESIZED say how far it got. Run with DARLING_APPKIT_BACKEND=wayland and
+//   5. place-b is made taller with its origin kept, as when a menu bar appears inside a window: not a move either
+// The lines SHOWN, MOVED, RESIZED and GROWN say how far it got. Run with DARLING_APPKIT_BACKEND=wayland and
 // WAYLAND_DISPLAY set.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
@@ -68,6 +69,13 @@ static NSWindow *makeWindow(NSString *title, CGFloat left, CGFloat top, CGFloat 
         frame.origin.y -= 100;
         [b setFrame: frame display: YES];
         puts("RESIZED");
+        break;
+    }
+    case 7: {
+        NSRect frame = [b frame];
+        frame.size.height += 22;
+        [b setFrame: frame display: YES];
+        puts("GROWN");
         break;
     }
     default:

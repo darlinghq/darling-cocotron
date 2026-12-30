@@ -9,7 +9,7 @@
 # WAYLAND_DISPLAY (an absolute host path) in the command's environment. Scenarios:
 #   plasma         the compositor has KDE's plasma shell: every toplevel is told where its top left corner is, in
 #                  the compositor's layout (the output lies at 1920,-100 in it, so display 200,100 is 2120,0),
-#                  again when the program moves it, and not when it only resizes with its top edge kept
+#                  again when the program moves it, and not when it only resizes with its top or bottom edge kept
 #   no-plasma      a compositor without the plasma shell (a compositor that places windows itself): no position
 #                  is sent and the windows work
 #   plasma-origin  as plasma, with the output at the origin of the layout
@@ -90,7 +90,7 @@ wait_for "$guest_out" '^SHOWN' || { echo "FAIL: the windows never appeared"; cat
 if [ "$mode" = owned ]; then
     wait_for "$guest_out" '^CROSSED' || fail "the program never got to the crossing"
 else
-    wait_for "$guest_out" '^RESIZED' || fail "the program never got to the resize"
+    wait_for "$guest_out" '^GROWN' || fail "the program never got to the resizes"
 fi
 sleep 1.5
 subsurfaces() { grep '^SUBSURFACE own-a ' "$server_out"; }
@@ -137,7 +137,7 @@ else
     expect "place-a position after the move" "^$mx $my\$" "$(positions place-a | sed -n 2p)"
     expect "place-a position count" '^2$' "$(positions place-a | wc -l)"
     expect "place-b initial position" "^$bx $by\$" "$(positions place-b | sed -n 1p)"
-    expect "place-b is not moved by a resize that keeps its top edge" '^1$' "$(positions place-b | wc -l)"
+    expect "place-b is not moved by resizes that keep its top or bottom edge" '^1$' "$(positions place-b | wc -l)"
 fi
 ;;
 esac
