@@ -1067,8 +1067,12 @@ BOOL CGSWaylandInputHasPointer(void) {
     return __atomic_load_n(&g_state, __ATOMIC_ACQUIRE) == SessionOpen && (g_devices & DEVICE_POINTER);
 }
 
-BOOL CGSWaylandInputMovePointer(CGPoint location, NSArray<CGSScreen *> *screens) {
+BOOL CGSWaylandInputMovePointer(CGPoint location, NSArray<CGSScreen *> *screens, const uint32_t *newest, uint32_t number) {
     pthread_mutex_lock(&g_mutex);
+    if (__atomic_load_n(newest, __ATOMIC_SEQ_CST) != number) {
+        pthread_mutex_unlock(&g_mutex);
+        return YES;
+    }
     if (g_state == SessionOpen)
         checkSession();
     BOOL moved = g_state == SessionOpen && (g_devices & DEVICE_POINTER) && sendMotion(location, screens, NULL);

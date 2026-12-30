@@ -202,8 +202,13 @@ typedef enum {
     // (see -performAfterDispatchTarget:action:object:other:).
     NSMutableArray *_afterDispatch;
     BOOL _afterDispatchRunQueued, _dispatching, _refreshingInput, _refreshFinishQueued;
-    // Where another thread asked the pointer to go, until the main thread takes it there, or NULL. Allocated; atomic.
-    CGPoint *_pendingWarp;
+    // Where another thread asked the pointer to go, until the main thread has taken it there. Under _warpLock, with which
+    // nothing is called or waited for; _warpPending is atomic, for a look without it.
+    NSLock *_warpLock;
+    CGPoint _pendingWarp;
+    BOOL _warpPending;
+    uint32_t _warpNumber; // counts the warps, atomic: one that is not the last any more is not carried out
+    BOOL _carryingOutWarp; // main thread only
     // pointer-warp-v1, when the compositor offers it: CGWarpMouseCursorPosition() sends a warp request
     // instead of asking for a short pointer lock.
     struct wl_proxy *_pointerWarp;

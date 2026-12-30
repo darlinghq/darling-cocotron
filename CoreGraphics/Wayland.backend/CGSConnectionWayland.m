@@ -417,6 +417,7 @@ static const CGEventFlags kHotKeyModifierMask =
     _outputs = [NSMutableArray new];
     // Before the first event: the seat gives the pointer, and with it work to do after the dispatch, during the setup.
     _afterDispatch = [NSMutableArray new];
+    _warpLock = [NSLock new];
     _color = [[WaylandColorManager alloc] initWithDispatcher: CGSWaylandDispatch owner: self];
     _render = [[WaylandRenderManager alloc] initWithDispatcher: CGSWaylandDispatch];
     // The keyboard layout is described from the system default until the compositor's keymap arrives.
@@ -612,7 +613,7 @@ static const CGEventFlags kHotKeyModifierMask =
     [_keyboardDecoder release];
     [(CGSWaylandPointer *) _pointerDecoder stop];
     [_pointerDecoder release];
-    free(_pendingWarp);
+    [_warpLock release];
     [(CGSWaylandTouch *) _touchDecoder stop];
     [_touchDecoder release];
     [(CGSWaylandForeignToplevels *) _foreignToplevels stop];
@@ -2237,40 +2238,72 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
         [_pointerDecoder performSelectorOnMainThread: @selector(noteWarpReach) withObject: nil waitUntilDone: NO];
 }
 
+// Where no window of the process has the pointer, only the desktop can move it, once the user has allowed that to the
+// process. A warp does not ask the user: many programs warp and never post an event.
+- (BOOL) desktopWarpsToPoint: (CGPoint) point {
+    return CGSWaylandInputHasPointer() && [(CGSWaylandPointer *) _pointerDecoder warpIsOutOfReach: point];
+}
+
+// Waits for the desktop. Returns YES also when a later warp has taken the place of this one.
+- (BOOL) moveDesktopPointerToPoint: (CGPoint) point warpNumber: (uint32_t) number {
+    NSArray<CGSScreen *> *screens = [self createScreens];
+    BOOL moved = CGSWaylandInputMovePointer(point, screens, &_warpNumber, number);
+    [screens release];
+    return moved;
+}
+
 - (CGError) warpPointerToPoint: (CGPoint) point {
-    BOOL main = [NSThread isMainThread];
-    if (main)
-        [self carryOutPendingWarp];
-    // Where no window of the process has the pointer, only the desktop can move it, once the user has allowed that to
-    // the process. A warp does not ask the user: many programs warp and never post an event.
-    if (CGSWaylandInputHasPointer() && [(CGSWaylandPointer *) _pointerDecoder warpIsOutOfReach: point]) {
-        free(__atomic_exchange_n(&_pendingWarp, NULL, __ATOMIC_ACQ_REL));
-        NSArray<CGSScreen *> *screens = [self createScreens];
-        BOOL moved = CGSWaylandInputMovePointer(point, screens);
-        [screens release];
-        return moved ? kCGErrorSuccess : kCGErrorCannotComplete;
-    }
+    BOOL desktop = [self desktopWarpsToPoint: point], main = [NSThread isMainThread];
+    [_warpLock lock];
+    uint32_t number = __atomic_add_fetch(&_warpNumber, 1, __ATOMIC_SEQ_CST);
+    _pendingWarp = point;
+    __atomic_store_n(&_warpPending, !desktop && !main, __ATOMIC_RELEASE);
+    [_warpLock unlock];
+    if (desktop)
+        return [self moveDesktopPointerToPoint: point warpNumber: number] ? kCGErrorSuccess : kCGErrorCannotComplete;
     if (main)
         return [(CGSWaylandPointer *) _pointerDecoder warpToGlobalPoint: point];
     // The main thread carries out a warp of another one. It may be waiting for that one, so it is not waited for:
     // success says that the warp was taken, not that the pointer could be moved. Of several, the last one counts.
     // GUESS: what macOS returns for a warp of another thread that cannot be carried out.
-    CGPoint *target = malloc(sizeof(*target));
-    *target = point;
-    free(__atomic_exchange_n(&_pendingWarp, target, __ATOMIC_ACQ_REL));
     [self performSelectorOnMainThread: @selector(carryOutPendingWarp) withObject: nil waitUntilDone: NO];
     return kCGErrorSuccess;
 }
 
+- (BOOL) getPendingWarp: (CGPoint *) point number: (uint32_t *) number {
+    if (!__atomic_load_n(&_warpPending, __ATOMIC_ACQUIRE))
+        return NO;
+    [_warpLock lock];
+    BOOL pending = _warpPending;
+    *point = _pendingWarp;
+    *number = _warpNumber;
+    [_warpLock unlock];
+    return pending;
+}
+
+// The warp waits until it is done, so that what another thread posts or reads meanwhile comes after it.
+- (void) carryOutPendingWarpWithDesktop: (BOOL) withDesktop {
+    CGPoint point;
+    uint32_t number;
+    if (_carryingOutWarp || ![self getPendingWarp: &point number: &number])
+        return;
+    BOOL desktop = [self desktopWarpsToPoint: point];
+    if (desktop && !withDesktop)
+        return;
+    _carryingOutWarp = YES;
+    if (desktop)
+        [self moveDesktopPointerToPoint: point warpNumber: number];
+    else
+        [(CGSWaylandPointer *) _pointerDecoder warpToGlobalPoint: point];
+    _carryingOutWarp = NO;
+    [_warpLock lock];
+    if (_warpNumber == number)
+        __atomic_store_n(&_warpPending, NO, __ATOMIC_RELEASE);
+    [_warpLock unlock];
+}
+
 - (void) carryOutPendingWarp {
-    if (__atomic_load_n(&_pendingWarp, __ATOMIC_RELAXED) == NULL)
-        return;
-    CGPoint *target = __atomic_exchange_n(&_pendingWarp, NULL, __ATOMIC_ACQ_REL);
-    if (target == NULL)
-        return;
-    CGPoint point = *target;
-    free(target);
-    [self warpPointerToPoint: point];
+    [self carryOutPendingWarpWithDesktop: YES];
 }
 
 // The windows are ordered from any thread; the lock is made on the one that reads the connection.
@@ -2545,9 +2578,14 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
 }
 
 - (CGPoint) mouseLocation {
-    // The main thread sees where a warp of another thread took the pointer, also if it has not turned its run loop since.
+    // Every thread sees where a warp took the pointer, also if the main thread has not turned its run loop since. Nothing
+    // here waits for the desktop.
+    CGPoint target;
+    uint32_t number;
     if ([NSThread isMainThread])
-        [self carryOutPendingWarp];
+        [self carryOutPendingWarpWithDesktop: NO];
+    else if ([self getPendingWarp: &target number: &number] && ![(CGSWaylandPointer *) _pointerDecoder warpIsOutOfReach: target])
+        return target;
     [self refreshHardwareState];
     // Wayland reports the pointer only through wl_pointer events over a client's
     // own surfaces: where it was last over one is all there is to report (its
@@ -2683,11 +2721,17 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
     NSArray<CGSScreen *> *screens = [self createScreens];
     // A warp that the main thread has not carried out yet comes before the event. A mouse event moves the pointer to its
     // own place, so that the warp is over.
-    if (__atomic_load_n(&_pendingWarp, __ATOMIC_RELAXED) != NULL && CGSWaylandInputHasPointer() && [self mouseAssociated]) {
-        CGPoint *target = __atomic_exchange_n(&_pendingWarp, NULL, __ATOMIC_ACQ_REL);
-        if (target != NULL && _CGEventClassOfType(CGEventGetType(event)) != CGEventClassMouse)
-            CGSWaylandInputMovePointer(*target, screens);
-        free(target);
+    CGPoint target;
+    uint32_t number;
+    if (CGSWaylandInputHasPointer() && [self getPendingWarp: &target number: &number] && [self mouseAssociated]) {
+        if (_CGEventClassOfType(CGEventGetType(event)) != CGEventClassMouse)
+            CGSWaylandInputMovePointer(target, screens, &_warpNumber, number);
+        [_warpLock lock];
+        if (_warpNumber == number) {
+            __atomic_add_fetch(&_warpNumber, 1, __ATOMIC_SEQ_CST);
+            __atomic_store_n(&_warpPending, NO, __ATOMIC_RELEASE);
+        }
+        [_warpLock unlock];
     }
     BOOL taken = CGSWaylandInputPost(event, screens, [self keyboardFocus] != NULL);
     [screens release];
