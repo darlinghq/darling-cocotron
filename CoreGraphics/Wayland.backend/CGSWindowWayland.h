@@ -200,8 +200,9 @@ typedef enum {
     // What the events of the configure sequence in progress said.
     CGSToplevelConfigure _uiPending;
     BOOL _uiMinimizeAdvertised;
-    BOOL _uiPositionSent; // the plasma surface was told the position below
-    CGPoint _uiPositionSentTopLeft;
+    BOOL _uiPositionSent; // the plasma surface was told where the window is; the frame and offset seen last:
+    CGRect _uiPositionFrame;
+    CGPoint _uiPositionOffset;
     BOOL _uiSkipsTaskbar; // the task lists leave the window out (plasma shell)
     BOOL _uiIgnoresMouse;
     // The compositor's first configure of the role was acknowledged: content may be attached.
