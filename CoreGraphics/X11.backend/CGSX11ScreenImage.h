@@ -26,7 +26,7 @@ void CGSX11ScreenReaderDestroy(CGSX11ScreenReader *reader);
 
 // An opaque image of the root window rectangle, in device pixels, with the pointer's picture drawn
 // into it when asked. Parts outside the screen are black. NULL on failure. The caller releases it.
-// Not thread safe: the caller serialises the calls.
+// Not thread safe: the caller serialises the calls. When the caller holds the server (see below), this function releases it.
 CGImageRef CGSX11ScreenReaderCopyImage(CGSX11ScreenReader *reader, int x, int y, int width, int height, BOOL showsCursor);
 
 // A window that a reader made for itself has this property. It is no part of the screen for any reader.
@@ -47,12 +47,28 @@ typedef struct {
 	pid_t owner; // the Darling process that the client belongs to, or 0
 	NSInteger number; // the client's in the window list
 	BOOL shared; // its owner lets other programs read it
+	BOOL viewable;
 	int x, y, width, height; // on the screen, inside the border
 } CGSX11ScreenWindow;
 
-// The windows on the screen, bottom to top. NULL when the server does not tell all about them, so that nobody takes a
-// window that must not be read for one that can. The caller holds the server, and frees the list.
-CGSX11ScreenWindow *CGSX11ScreenReaderCopyWindowList(CGSX11ScreenReader *reader, int *count);
+// The windows on the screen, and the hidden ones when asked, bottom to top. NULL when the server does not tell all about
+// them, so that nobody takes a window that must not be read for one that can. The caller holds the server, and frees the
+// list.
+CGSX11ScreenWindow *CGSX11ScreenReaderCopyWindowList(CGSX11ScreenReader *reader, BOOL hidden, int *count);
+
+// A window that is not shared can be in the root window's pixels when it is gone, or hidden, until whatever draws there has
+// done so: a compositing window manager, which can also let it fade out, or the window below it. So the root window is not
+// read from the time such a window exists, hidden or not, until its pixels are known to be gone: every window on the screen
+// has drawn itself since they were taken off it. Nothing tells what a compositing window manager has drawn, so while there is
+// one that time does not end.
+// The caller of these three holds the server.
+// Whether that time lasts. YES as well when the server does not say.
+BOOL CGSX11ScreenReaderMayShowUnsharedWindows(CGSX11ScreenReader *reader);
+// Whether it can end, by the list of all windows, hidden ones too.
+BOOL CGSX11ScreenReaderSettled(CGSX11ScreenReader *reader, const CGSX11ScreenWindow *windows, int count);
+// Ends it, once the windows on the screen are prepared, unless one of them has not drawn itself, or the server does not keep
+// its pixels.
+void CGSX11ScreenReaderForgetUnsharedWindows(CGSX11ScreenReader *reader, const CGSX11ScreenWindow *windows, int count);
 
 // Whether there is a compositing window manager. It has the server keep the pixels of all windows itself.
 BOOL CGSX11ScreenReaderIsComposited(CGSX11ScreenReader *reader);

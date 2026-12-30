@@ -69,6 +69,7 @@ typedef struct {
 
 struct CGSX11ScreenReader {
 	Display *display;
+	BOOL holdsServer;
 	KnownWindow *known;
 	int knownCount;
 #if HOST_LIBRARIES
@@ -345,6 +346,7 @@ static BOOL readRectangle(CGSX11ScreenReader *reader, Drawable source, int depth
 	if (reader->shmUsable) {
 		if (makeSegment(reader, width, height, depth) &&
 			XShmGetImage(reader->display, source, reader->image, x, y, AllPlanes)) {
+			CGSX11ScreenReaderReleaseServer(reader); // the rest does not need it
 			setChannels(reader->image);
 			convert(reader->image, target, targetStride);
 			return YES;
@@ -356,6 +358,7 @@ static BOOL readRectangle(CGSX11ScreenReader *reader, Drawable source, int depth
 	XImage *image = XGetImage(reader->display, source, x, y, width, height, AllPlanes, ZPixmap);
 	if (image == NULL)
 		return NO;
+	CGSX11ScreenReaderReleaseServer(reader);
 	setChannels(image);
 	convert(image, target, targetStride);
 	X11DestroyImage(image);
@@ -391,12 +394,12 @@ static void drawCursor(CGSX11ScreenReader *reader, int x, int y, int width, int 
 #endif
 
 CGImageRef CGSX11ScreenReaderCopyImage(CGSX11ScreenReader *reader, int x, int y, int width, int height, BOOL showsCursor) {
-	if (reader == NULL || width <= 0 || height <= 0 || width > 32767 || height > 32767)
-		return NULL;
-
 	XWindowAttributes root;
-	if (!XGetWindowAttributes(reader->display, DefaultRootWindow(reader->display), &root))
+	if (width <= 0 || height <= 0 || width > 32767 || height > 32767 ||
+		!XGetWindowAttributes(reader->display, DefaultRootWindow(reader->display), &root)) {
+		CGSX11ScreenReaderReleaseServer(reader);
 		return NULL;
+	}
 	int left = x > 0 ? x : 0, top = y > 0 ? y : 0;
 	int right = x + width < root.width ? x + width : root.width;
 	int bottom = y + height < root.height ? y + height : root.height;
@@ -405,8 +408,10 @@ CGImageRef CGSX11ScreenReaderCopyImage(CGSX11ScreenReader *reader, int x, int y,
 	CGContextRef context = CGBitmapContextCreate(NULL, width, height, 8, (size_t) width * 4, space,
 		kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little);
 	CGColorSpaceRelease(space);
-	if (context == NULL)
+	if (context == NULL) {
+		CGSX11ScreenReaderReleaseServer(reader);
 		return NULL;
+	}
 	uint8_t *pixels = CGBitmapContextGetData(context);
 	size_t stride = CGBitmapContextGetBytesPerRow(context);
 	// Black where the rectangle reaches past the screen; the screen's own pixels overwrite the rest.
@@ -425,6 +430,7 @@ CGImageRef CGSX11ScreenReaderCopyImage(CGSX11ScreenReader *reader, int x, int y,
 #endif
 		image = CGBitmapContextCreateImage(context);
 	}
+	CGSX11ScreenReaderReleaseServer(reader);
 	CGContextRelease(context);
 	return image;
 }
@@ -441,10 +447,14 @@ static void followWindows(CGSX11ScreenReader *reader);
 void CGSX11ScreenReaderHoldServer(CGSX11ScreenReader *reader) {
 	XGrabServer(reader->display);
 	XSync(reader->display, False);
+	reader->holdsServer = YES;
 	followWindows(reader);
 }
 
 void CGSX11ScreenReaderReleaseServer(CGSX11ScreenReader *reader) {
+	if (!reader->holdsServer)
+		return;
+	reader->holdsServer = NO;
 	XUngrabServer(reader->display);
 	XFlush(reader->display);
 }
@@ -516,7 +526,7 @@ static BOOL findClient(Display *display, Window window, Window *client) {
 		(*client != None || findMarked(display, window, XInternAtom(display, "_NET_WM_PID", True), client));
 }
 
-static BOOL identify(CGSX11ScreenReader *reader, Window window, KnownWindow *result) {
+static BOOL identify(CGSX11ScreenReader *reader, Window window, BOOL viewable, KnownWindow *result) {
 	Display *display = reader->display;
 	Atom type;
 	unsigned long value;
@@ -533,8 +543,9 @@ static BOOL identify(CGSX11ScreenReader *reader, Window window, KnownWindow *res
 	if (!result->readers) {
 		if (!findClient(display, window, &result->client))
 			return NO;
-		// A window without a client can get one, so it is looked at every time.
-		if (result->client == None)
+		// A window without a client can get one, and one that was not shown yet has not said all about itself. These are
+		// looked at every time.
+		if (result->client == None || !viewable)
 			return YES;
 		// Its number is the one that its owner lists it under (see the window list of CGSConnectionX11).
 		result->owner = X11WindowOwnerPID(display, result->client);
@@ -576,7 +587,7 @@ static BOOL readSharing(Display *display, Window window, Atom sharing, BOOL *sha
 	return known;
 }
 
-CGSX11ScreenWindow *CGSX11ScreenReaderCopyWindowList(CGSX11ScreenReader *reader, int *count) {
+CGSX11ScreenWindow *CGSX11ScreenReaderCopyWindowList(CGSX11ScreenReader *reader, BOOL hidden, int *count) {
 	Display *display = reader->display;
 	Window root, parent, *children = NULL;
 	unsigned childCount = 0;
@@ -592,9 +603,9 @@ CGSX11ScreenWindow *CGSX11ScreenReaderCopyWindowList(CGSX11ScreenReader *reader,
 		XWindowAttributes attributes;
 		KnownWindow known;
 		complete = XGetWindowAttributes(display, children[i], &attributes) != 0;
-		if (!complete || attributes.map_state != IsViewable || attributes.class != InputOutput)
+		if (!complete || (attributes.map_state != IsViewable && !hidden) || attributes.class != InputOutput)
 			continue;
-		complete = identify(reader, children[i], &known);
+		complete = identify(reader, children[i], attributes.map_state == IsViewable, &known);
 		if (!complete || known.readers)
 			continue;
 		BOOL shared = NO;
@@ -606,7 +617,7 @@ CGSX11ScreenWindow *CGSX11ScreenReaderCopyWindowList(CGSX11ScreenReader *reader,
 				attributes.x >= screen.width || attributes.y >= screen.height))
 			continue;
 		windows[(*count)++] = (CGSX11ScreenWindow) { .window = children[i], .client = known.client, .owner = known.owner,
-			.number = known.number, .shared = shared,
+			.number = known.number, .shared = shared, .viewable = attributes.map_state == IsViewable,
 			.x = attributes.x + attributes.border_width, .y = attributes.y + attributes.border_width,
 			.width = attributes.width, .height = attributes.height };
 	}
@@ -616,6 +627,21 @@ CGSX11ScreenWindow *CGSX11ScreenReaderCopyWindowList(CGSX11ScreenReader *reader,
 		return windows;
 	free(windows);
 	return NULL;
+}
+
+BOOL CGSX11ScreenReaderMayShowUnsharedWindows(CGSX11ScreenReader *reader) {
+	Display *display = reader->display;
+	Atom type;
+	unsigned long value;
+	return !readProperty(display, DefaultRootWindow(display), XInternAtom(display, X11_UNSHARED_WINDOWS_ATOM, True), &type,
+		&value) || type != None;
+}
+
+BOOL CGSX11ScreenReaderSettled(CGSX11ScreenReader *reader, const CGSX11ScreenWindow *windows, int count) {
+	for (int i = 0; i < count; i++)
+		if (!windows[i].shared)
+			return NO;
+	return !CGSX11ScreenReaderIsComposited(reader);
 }
 
 #if HOST_LIBRARIES
@@ -667,7 +693,7 @@ static void drawAgain(CGSX11ScreenReader *reader, ReaderWindow *window) {
 	countDrawing(reader, window); // the background, which the server draws at once
 	// A window of this process is drawn here: the thread that draws it can be the one that waits for the picture.
 	KnownWindow known;
-	window->answered = identify(reader, window->window, &known) && CGSX11DrawWindowFromBacking(display, known.client);
+	window->answered = identify(reader, window->window, YES, &known) && CGSX11DrawWindowFromBacking(display, known.client);
 }
 
 static BOOL isViewable(Display *display, Window window, XWindowAttributes *attributes) {
@@ -854,6 +880,22 @@ static BOOL makeBackdrop(CGSX11ScreenReader *reader, const XWindowAttributes *ro
 }
 
 #endif
+
+void CGSX11ScreenReaderForgetUnsharedWindows(CGSX11ScreenReader *reader, const CGSX11ScreenWindow *windows, int count) {
+#if HOST_LIBRARIES
+	for (int i = 0; i < count; i++) {
+		ReaderWindow *window = findWindow(reader, windows[i].window);
+		if (window == NULL || window->damage != None)
+			return;
+	}
+	// The backdrop takes the pixels off that are left where no window is.
+	XWindowAttributes root;
+	if (!XGetWindowAttributes(reader->display, DefaultRootWindow(reader->display), &root) || !makeBackdrop(reader, &root))
+		return;
+	XDeleteProperty(reader->display, DefaultRootWindow(reader->display),
+		XInternAtom(reader->display, X11_UNSHARED_WINDOWS_ATOM, False));
+#endif
+}
 
 // Has the server keep the pixels of the windows. YES when their owners have drawn all of them, or are not worth waiting for.
 BOOL CGSX11ScreenReaderPrepareWindows(CGSX11ScreenReader *reader, const CGSX11ScreenWindow *windows, int count, BOOL patient, BOOL last) {
