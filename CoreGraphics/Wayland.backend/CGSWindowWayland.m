@@ -1636,17 +1636,23 @@ static const CGFloat kTitleStripHeight = 22;
             return;
     }
     if (!_uiFullscreen && !_uiPending.maximized && !CGRectIsNull(_uiFrame)) {
-        CGFloat mainHeight = CGDisplayBounds(CGMainDisplayID()).size.height;
-        CGPoint topLeft = CGPointMake(_uiFrame.origin.x - _uiContentOffset.x,
-                                      mainHeight - CGRectGetMaxY(_uiFrame) - _uiContentOffset.y);
-        // Only a corner that the application moved is sent: the compositor does not report where the user put the
-        // window, and sending the same corner again would put it back.
-        if (!_uiPositionSent || !CGPointEqualToPoint(topLeft, _uiPositionSentTopLeft)) {
+        // Only a move by the application is sent: the compositor does not report where the user put the window, so
+        // whatever is sent puts it back. A resize that keeps the top edge or the bottom edge is not a move (the
+        // latter is also how the menu bar inside a window comes and goes).
+        BOOL moved = !_uiPositionSent || !CGPointEqualToPoint(_uiContentOffset, _uiPositionOffset) ||
+                     CGRectGetMinX(_uiFrame) != CGRectGetMinX(_uiPositionFrame) ||
+                     (CGRectGetMinY(_uiFrame) != CGRectGetMinY(_uiPositionFrame) &&
+                      CGRectGetMaxY(_uiFrame) != CGRectGetMaxY(_uiPositionFrame));
+        _uiPositionFrame = _uiFrame;
+        _uiPositionOffset = _uiContentOffset;
+        if (moved) {
+            CGFloat mainHeight = CGDisplayBounds(CGMainDisplayID()).size.height;
+            CGPoint topLeft = CGPointMake(_uiFrame.origin.x - _uiContentOffset.x,
+                                          mainHeight - CGRectGetMaxY(_uiFrame) - _uiContentOffset.y);
             CGPoint where = [_waylandConnection compositorPointForDisplayPoint: topLeft];
             union wl_argument position[2] = {{.i = (int32_t) lround(where.x)}, {.i = (int32_t) lround(where.y)}};
             WaylandMarshal(_plasmaSurface, WP_PLASMA_SURFACE_SET_POSITION, NULL, 0, position);
             _uiPositionSent = YES;
-            _uiPositionSentTopLeft = topLeft;
         }
     }
     union wl_argument skip[1] = {{.u = _uiSkipsTaskbar ? 1 : 0}};
