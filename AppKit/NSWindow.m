@@ -1074,9 +1074,11 @@ static NSArray *onScreenWindowDescriptions(void) {
         if (!CGRectMakeWithDictionaryRepresentation((CFDictionaryRef) [description objectForKey: (NSString *) kCGWindowBounds],
                                                     &bounds))
             continue;
-        // A press goes through a window that ignores the mouse to what is below it.
+        // A press goes through a window that does not take the mouse there to what is below it.
         NSInteger number = [[description objectForKey: (NSString *) kCGWindowNumber] integerValue];
-        if (CGRectContainsPoint(bounds, cgPoint) && !_CGSWindowIgnoresMouse(CGSMainConnectionID(), (CGSWindowID) number))
+        if (CGRectContainsPoint(bounds, cgPoint) &&
+            _CGSWindowTakesMouse(CGSMainConnectionID(), (CGSWindowID) number,
+                                 CGPointMake(cgPoint.x - bounds.origin.x, cgPoint.y - bounds.origin.y)))
             return number;
     }
     return 0;
@@ -2547,8 +2549,13 @@ static void observeThreads(void) {
     [_platformWindow setHasShadow: value];
 }
 
+- (BOOL) _takesMouseWhereDrawn {
+    return !NS_EXTRA(NSWindow, self)->_ignoresMouseEventsSet && ![self isOpaque];
+}
+
 - (void) setIgnoresMouseEvents: (BOOL) value {
     NS_EXTRA(NSWindow, self)->_ignoresMouseEvents = value;
+    NS_EXTRA(NSWindow, self)->_ignoresMouseEventsSet = YES;
     [_platformWindow syncDelegateProperties];
 }
 

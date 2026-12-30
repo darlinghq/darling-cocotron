@@ -205,6 +205,22 @@ typedef enum {
     CGPoint _uiPositionOffset;
     BOOL _uiSkipsTaskbar; // the task lists leave the window out (plasma shell)
     BOOL _uiIgnoresMouse;
+    // Where the window takes the mouse when that is where it draws something: the mask of the backing that was committed last
+    // (NULL: none yet, the whole window takes it), and the rectangles of it and of the child surfaces. Only the main thread
+    // uses this, but for what is named below.
+    BOOL _uiMouseWhereDrawn;
+    uint8_t *_uiDrawnMask;
+    size_t _uiDrawnMaskWidth, _uiDrawnMaskHeight, _uiDrawnCell; // cells, and pixels of one
+    CGSDrawnRect *_uiDrawnRects, *_uiDrawnChildRects;
+    size_t _uiDrawnRectCount, _uiDrawnChildRectCount;
+    CGRect _uiDrawnStale;     // the part of the backing that the mask is not up to date with, in pixels
+    CFAbsoluteTime _uiDrawnPause; // the mask is not updated before this
+    double _uiDrawnTook;          // the last update, in seconds
+    BOOL _uiDrawnUpdatePending;
+    CGRect _uiDrawnElsewhere;     // the part of the backing that another thread presented since
+    int _uiDrawnElsewherePending; // the main thread was asked to look at it (atomic)
+    // The input region the surface has: the rectangles, or nil for all of it. Read by any thread.
+    NSData *_uiInputRegion;
     // The compositor's first configure of the role was acknowledged: content may be attached.
     BOOL _uiConfigured;
     // alpha-modifier-v1's object for the surface, and the opacity the UI layer asked for.
@@ -408,6 +424,12 @@ typedef enum {
 - (void) frameCallbackDone: (struct wl_proxy *) callback;
 // Shows the backing if there is one waiting and the window is ready for a frame.
 - (void) presentBackingIfPossible;
+// Where the window takes the mouse (see -setToplevelTakesMouseWhereDrawn: in CGSWindow.h), in points of the surface.
+- (void) setInputRegion: (NSData *) rects;
+- (BOOL) inputRegionContainsPoint: (CGPoint) point;
+- (void) updateInputRegion;
+- (void) frameOfOtherThreadCommitted;
+- (void) forgetDrawnMask;
 // The window is shown (a new role) or hidden (the role is gone, the surface unmapped), or going away.
 - (void) presentSurfaceShown;
 - (void) presentSurfaceHidden;

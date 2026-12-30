@@ -136,6 +136,9 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
 
 #pragma mark - The backing
 
+// Guards _uiBacking with its size, _uiDrawnElsewhere and _uiInputRegion. Nothing waits or takes another lock under it.
+static pthread_mutex_t sDrawnLock = PTHREAD_MUTEX_INITIALIZER;
+
 - (BOOL) presentBackingBytes: (const void *) bytes
                        width: (size_t) width
                       height: (size_t) height
@@ -153,12 +156,15 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
                             _uiBackingOpaque != opaque);
 
     [owner retain];
-    [_uiBacking release];
+    pthread_mutex_lock(&sDrawnLock);
+    id before = _uiBacking;
     _uiBacking = owner;
     _uiBackingBytes = bytes;
     _uiBackingWidth = width;
     _uiBackingHeight = height;
     _uiBackingRowBytes = rowBytes;
+    pthread_mutex_unlock(&sDrawnLock);
+    [before release];
     _uiBackingOpaque = opaque;
 
     CGRect full = CGRectMake(0, 0, width, height);
@@ -189,9 +195,12 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
 }
 
 - (void) discardPresentedBacking {
-    [_uiBacking release];
+    pthread_mutex_lock(&sDrawnLock);
+    id before = _uiBacking;
     _uiBacking = nil;
     _uiBackingBytes = NULL;
+    pthread_mutex_unlock(&sDrawnLock);
+    [before release];
     pthread_mutex_lock(&sMarksLock);
     _uiBackingPending = NO;
     _uiBackingDamage = CGRectNull;
@@ -228,6 +237,239 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
 
 - (void) presentSurfaceShown {
     _uiConfigureApplied = _uiConfigureUnapplied = NO;
+}
+
+#pragma mark - Where the window takes the mouse
+
+// The mask, its rectangles and those of the child surfaces, and the requests for the input region belong to the main thread.
+// A view that another thread displays is presented there: that thread leaves the changed part in _uiDrawnElsewhere, and
+// the main thread looks at it after the commit (-lookAtFrameOfOtherThread).
+
+- (void) setInputRegion: (NSData *) rects {
+    pthread_mutex_lock(&sDrawnLock);
+    NSData *before = _uiInputRegion;
+    _uiInputRegion = [rects retain];
+    pthread_mutex_unlock(&sDrawnLock);
+    [before release];
+}
+
+- (BOOL) inputRegionContainsPoint: (CGPoint) point {
+    pthread_mutex_lock(&sDrawnLock);
+    const CGSDrawnRect *rects = [_uiInputRegion bytes];
+    size_t count = [_uiInputRegion length] / sizeof(*rects);
+    BOOL found = _uiInputRegion == nil;
+    for (size_t i = 0; i < count && !found; i++)
+        found = point.x >= rects[i].x && point.y >= rects[i].y && point.x < rects[i].x + rects[i].width &&
+                point.y < rects[i].y + rects[i].height;
+    pthread_mutex_unlock(&sDrawnLock);
+    return found;
+}
+
+// The surface takes the mouse as a whole until a backing is committed again.
+- (void) forgetDrawnMask {
+    if (![NSThread isMainThread]) {
+        [self performSelectorOnMainThread: _cmd
+                               withObject: nil
+                            waitUntilDone: NO
+                                    modes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+        return;
+    }
+    free(_uiDrawnMask);
+    free(_uiDrawnRects);
+    _uiDrawnMask = NULL;
+    _uiDrawnRects = NULL;
+    _uiDrawnRectCount = 0;
+    [self setInputRegion: nil];
+}
+
+// Whether nothing at all is drawn in a part of the backing, which is most of a clear window.
+static BOOL allTransparent(const uint8_t *bytes, size_t rowBytes, size_t width, size_t height) {
+    const uint8_t alphaBytes[4] = {0, 0, 0, 255};
+    uint32_t alpha;
+    memcpy(&alpha, alphaBytes, 4);
+    for (; height > 0; height--, bytes += rowBytes) {
+        uint32_t any = 0, pixel;
+        for (size_t i = 0; i < width; i++) {
+            memcpy(&pixel, bytes + i * 4, 4);
+            any |= pixel;
+        }
+        if (any & alpha)
+            return NO;
+    }
+    return YES;
+}
+
+- (void) drawnMaskPauseExpired {
+    _uiDrawnUpdatePending = NO;
+    if (!_uiMouseWhereDrawn || _surface == NULL || _uiCommittedSize.width < 1 || (_uiDrawnMask != NULL && CGRectIsNull(_uiDrawnStale)))
+        return;
+    [self updateDrawnMaskInRect: CGRectNull logicalWidth: (int32_t) _uiCommittedSize.width];
+    [self commitToplevelStateChanges];
+}
+
+// On that thread.
+- (void) frameOfOtherThreadCommitted {
+    if (!__atomic_exchange_n(&_uiDrawnElsewherePending, 1, __ATOMIC_ACQ_REL))
+        [self performSelectorOnMainThread: @selector(lookAtFrameOfOtherThread)
+                               withObject: nil
+                            waitUntilDone: NO
+                                    modes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+}
+
+- (void) lookAtFrameOfOtherThread {
+    __atomic_exchange_n(&_uiDrawnElsewherePending, 0, __ATOMIC_ACQ_REL); // before the state is read: a later frame asks again
+    pthread_mutex_lock(&sDrawnLock);
+    CGRect part = _uiDrawnElsewhere;
+    _uiDrawnElsewhere = CGRectNull;
+    pthread_mutex_unlock(&sDrawnLock);
+    if (!_uiMouseWhereDrawn || _surface == NULL || _uiCommittedSize.width < 1)
+        return;
+    if (!CGRectIsNull(part))
+        [self updateDrawnMaskInRect: part logicalWidth: (int32_t) _uiCommittedSize.width];
+    // This asks for the rectangles of the child surfaces, too.
+    [self commitToplevelStateChanges];
+}
+
+// Brings the mask up to date with the part of the backing that is committed, now or after the pause that the last update
+// asks for. Without a mask it is made for all of the backing. On the main thread.
+- (void) updateDrawnMaskInRect: (CGRect) part logicalWidth: (int32_t) logicalWidth {
+    // Another thread can present another backing meanwhile.
+    pthread_mutex_lock(&sDrawnLock);
+    id backing = [_uiBacking retain];
+    const uint8_t *bytes = _uiBackingBytes;
+    const size_t pixelsWide = _uiBackingWidth, pixelsHigh = _uiBackingHeight, rowBytes = _uiBackingRowBytes;
+    pthread_mutex_unlock(&sDrawnLock);
+    if (backing != nil && bytes != NULL)
+        [self updateDrawnMaskInRect: part logicalWidth: logicalWidth bytes: bytes width: pixelsWide height: pixelsHigh bytesPerRow: rowBytes];
+    [backing release];
+}
+
+- (void) updateDrawnMaskInRect: (CGRect) part
+                  logicalWidth: (int32_t) logicalWidth
+                         bytes: (const uint8_t *) bytes
+                         width: (size_t) pixelsWide
+                        height: (size_t) pixelsHigh
+                   bytesPerRow: (size_t) rowBytes {
+    size_t cell = (size_t) MAX(1, lround((double) kCGSDrawnCellPoints * pixelsWide / logicalWidth));
+    size_t width = (pixelsWide + cell - 1) / cell, height = (pixelsHigh + cell - 1) / cell;
+    BOOL fits = _uiDrawnMask != NULL && _uiDrawnMaskWidth == width && _uiDrawnMaskHeight == height && _uiDrawnCell == cell;
+    const CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
+    part = CGRectUnion(_uiDrawnStale, part);
+    // The bound keeps a clock that was set back from stopping the updates.
+    if (start < _uiDrawnPause && _uiDrawnPause - start <= 0.1) {
+        _uiDrawnStale = part;
+        if (!fits) {
+            [self forgetDrawnMask];
+            if (!_uiIgnoresMouse)
+                WaylandMarshal(_surface, WP_SURFACE_SET_INPUT_REGION, NULL, 0, (union wl_argument[1]) {{.o = NULL}});
+        }
+        if (!_uiDrawnUpdatePending) {
+            _uiDrawnUpdatePending = YES;
+            [self performSelector: @selector(drawnMaskPauseExpired)
+                       withObject: nil
+                       afterDelay: _uiDrawnPause - start
+                          inModes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+        }
+        return;
+    }
+    _uiDrawnStale = CGRectNull;
+    part = CGRectIntersection(part, CGRectMake(0, 0, pixelsWide, pixelsHigh));
+    if (!fits) {
+        free(_uiDrawnMask);
+        _uiDrawnMask = malloc(width * height);
+        _uiDrawnMaskWidth = width;
+        _uiDrawnMaskHeight = height;
+        _uiDrawnCell = cell;
+        part = CGRectMake(0, 0, pixelsWide, pixelsHigh);
+    }
+    if (CGRectIsEmpty(part))
+        return;
+    const uint8_t limit = (uint8_t) ceil(kCGSDrawnAlpha * 255);
+    size_t right = MIN(width, ((size_t) CGRectGetMaxX(part) + cell - 1) / cell);
+    size_t bottom = MIN(height, ((size_t) CGRectGetMaxY(part) + cell - 1) / cell);
+    const size_t left = (size_t) part.origin.x / cell;
+    for (size_t y = (size_t) part.origin.y / cell; y < bottom; y++) {
+        const uint8_t *rows = bytes + y * cell * rowBytes;
+        const size_t rowCount = MIN(cell, pixelsHigh - y * cell);
+        for (size_t x = left; x < right; x++) {
+            // A look at 16 cells at once
+            size_t next = MIN(x + 16, right);
+            if ((x - left) % 16 == 0 &&
+                allTransparent(rows + x * cell * 4, rowBytes, MIN(next * cell, pixelsWide) - x * cell, rowCount)) {
+                memset(_uiDrawnMask + y * width + x, 0, next - x);
+                x = next - 1;
+                continue;
+            }
+            size_t pixels = MIN(cell, pixelsWide - x * cell);
+            uint8_t drawn = 0;
+            for (size_t row = 0; row < rowCount && !drawn; row++) {
+                // The alpha is the last byte of a pixel.
+                const uint8_t *alpha = rows + row * rowBytes + x * cell * 4 + 3;
+                for (size_t i = 0; i < pixels; i++)
+                    drawn |= alpha[i * 4] >= limit;
+            }
+            _uiDrawnMask[y * width + x] = drawn ? 255 : 0;
+        }
+    }
+    free(_uiDrawnRects);
+    _uiDrawnRects = CGSDrawnMaskCopyRects(_uiDrawnMask, width, height, (double) cell * logicalWidth / pixelsWide,
+                                          &_uiDrawnRectCount);
+    const CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    _uiDrawnPause = now + CGSDrawnMaskPause(now - start, &_uiDrawnTook);
+}
+
+- (CGError) setToplevelTakesMouseWhereDrawn: (BOOL) whereDrawn {
+    if (!_ui)
+        return kCGErrorNotImplemented;
+    if (_uiMouseWhereDrawn == whereDrawn)
+        return kCGSErrorSuccess;
+    _uiMouseWhereDrawn = whereDrawn;
+    if (whereDrawn) {
+        // There is no mask yet, so this makes it for all of the backing.
+        if (_uiCommittedSize.width >= 1)
+            [self updateDrawnMaskInRect: CGRectNull logicalWidth: (int32_t) _uiCommittedSize.width];
+    } else {
+        [self forgetDrawnMask];
+        [self setToplevelIgnoresMouseEvents: _uiIgnoresMouse];
+    }
+    return kCGSErrorSuccess;
+}
+
+- (void) setToplevelDrawnRects: (const CGSDrawnRect *) rects count: (size_t) count {
+    free(_uiDrawnChildRects);
+    _uiDrawnChildRects = malloc(count * sizeof(*rects) + 1);
+    memcpy(_uiDrawnChildRects, rects, count * sizeof(*rects));
+    _uiDrawnChildRectCount = count;
+    [self updateInputRegion];
+}
+
+// The input region is part of the state that the surface's next commit applies.
+- (void) updateInputRegion {
+    if (!_uiMouseWhereDrawn || _uiIgnoresMouse || _uiDrawnMask == NULL || _surface == NULL)
+        return;
+    NSMutableData *rects = [[NSMutableData alloc] initWithBytes: _uiDrawnRects length: _uiDrawnRectCount * sizeof(CGSDrawnRect)];
+    [rects appendBytes: _uiDrawnChildRects length: _uiDrawnChildRectCount * sizeof(CGSDrawnRect)];
+    // -setToplevelIgnoresMouseEvents: of another thread can replace it at any time.
+    pthread_mutex_lock(&sDrawnLock);
+    NSData *before = [_uiInputRegion retain];
+    pthread_mutex_unlock(&sDrawnLock);
+    if (![rects isEqual: before]) {
+        struct wl_proxy *region = [_waylandConnection createObject: _waylandConnection->_compositor
+                                                            opcode: WP_COMPOSITOR_CREATE_REGION
+                                                         interface: &wl_region_interface
+                                                         arguments: (union wl_argument[1]) {{.o = NULL}}
+                                                              kind: CGSWaylandObjectNone
+                                                            object: nil];
+        const CGSDrawnRect *rect = [rects bytes];
+        for (size_t i = 0; i < [rects length] / sizeof(*rect); i++)
+            WaylandMarshal(region, WP_REGION_ADD, NULL, 0, (union wl_argument[4]) {{.i = rect[i].x}, {.i = rect[i].y},
+                                                                                   {.i = rect[i].width}, {.i = rect[i].height}});
+        WaylandMarshal(_surface, WP_SURFACE_SET_INPUT_REGION, NULL, 0, (union wl_argument[1]) {{.o = (struct wl_object *) region}});
+        WaylandMarshal(region, WP_REGION_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY, (union wl_argument[1]) {{.o = NULL}});
+        [self setInputRegion: rects];
+    }
+    [before release];
+    [rects release];
 }
 
 - (void) presentTeardown {
@@ -561,6 +803,17 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
         damage[3].i = (int32_t) part.size.height;
     }
     WaylandMarshal(_surface, compositorVersion >= 4 ? WP_SURFACE_DAMAGE_BUFFER : WP_SURFACE_DAMAGE, NULL, 0, damage);
+
+    if (_uiMouseWhereDrawn) {
+        CGRect part = CGRectIsNull(_uiBackingDamage) ? full : CGRectIntersection(_uiBackingDamage, full);
+        if ([NSThread isMainThread]) {
+            [self updateDrawnMaskInRect: part logicalWidth: logicalWidth];
+        } else {
+            pthread_mutex_lock(&sDrawnLock);
+            _uiDrawnElsewhere = CGRectUnion(_uiDrawnElsewhere, part);
+            pthread_mutex_unlock(&sDrawnLock);
+        }
+    }
 
     BOOL first = _uiCommittedSize.width < 1;
     _uiCommittedSize = CGSizeMake(logicalWidth, logicalHeight);

@@ -218,17 +218,68 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     // An alpha value set before the platform window existed.
     if (_delegate != nil)
         [self setAlphaValue: [_delegate alphaValue]];
-    if ([_delegate ignoresMouseEvents] != _ignoresMouse) {
+    if ([_delegate ignoresMouseEvents] != _ignoresMouse || [_delegate _takesMouseWhereDrawn] != _mouseWhereDrawn) {
         [self updateIgnoresMouse];
         if (_surfaceCommitted)
             [self commitSurface];
+    } else if (![NSThread isMainThread]) {
+        [self askMainThread: @selector(mouseCallOfOtherThread) pending: &_mouseCallPending];
     }
+}
+
+// On another thread. The main thread is asked once, however many calls there are until it comes to it.
+- (void) askMainThread: (SEL) selector pending: (int *) pending {
+    if (!__atomic_exchange_n(pending, 1, __ATOMIC_ACQ_REL))
+        [self performSelectorOnMainThread: selector
+                               withObject: nil
+                            waitUntilDone: NO
+                                    modes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+}
+
+// The main thread can be in the middle of an earlier call, or of a commit, and tell the window system window something
+// older after another thread did. So it says once more what counts now, also when that seems to be the same.
+- (void) mouseCallOfOtherThread {
+    __atomic_exchange_n(&_mouseCallPending, 0, __ATOMIC_ACQ_REL); // before the state is read: a later call asks again
+    if (_delegate == nil)
+        return;
+    [self updateIgnoresMouse];
+    if (_surfaceCommitted)
+        [self commitSurface];
 }
 
 // The pointer goes to what is below a window that ignores the mouse. A tool tip leaves it with its parent.
 - (void) updateIgnoresMouse {
     _ignoresMouse = [_delegate ignoresMouseEvents];
     [_cgsWindow setToplevelIgnoresMouseEvents: _ignoresMouse || (_popup != NULL && [self isTooltip])];
+    if (![NSThread isMainThread]) {
+        [self askMainThread: @selector(mouseCallOfOtherThread) pending: &_mouseCallPending];
+        return;
+    }
+    if (_mouseWhereDrawn == [_delegate _takesMouseWhereDrawn])
+        return;
+    _mouseWhereDrawn = !_mouseWhereDrawn;
+    [_cgsWindow setToplevelTakesMouseWhereDrawn: _mouseWhereDrawn];
+}
+
+- (BOOL) takesMouseWhereDrawn {
+    return _mouseWhereDrawn;
+}
+
+// Before a commit of the window's surface, whose state the rectangles are part of. They belong to the main thread, which
+// commits once more after another one did.
+- (void) updateDrawnRects {
+    if (!_mouseWhereDrawn || ![NSThread isMainThread])
+        return;
+    NSMutableData *rects = [NSMutableData data];
+    for (NSValue *value in _subwindows)
+        [(WaylandSubWindow *) [value pointerValue] appendDrawnRectsTo: rects];
+    [_cgsWindow setToplevelDrawnRects: [rects bytes] count: [rects length] / sizeof(CGSDrawnRect)];
+}
+
+- (void) commitDrawnRects {
+    __atomic_exchange_n(&_drawnRectsPending, 0, __ATOMIC_ACQ_REL); // before the state is read
+    if (_surfaceCommitted)
+        [self commitSurface];
 }
 
 - (struct wl_proxy *) surface {
@@ -552,7 +603,9 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
         [(WaylandSubWindow *) [value pointerValue] parentSurfaceCommitted];
 }
 - (id) willCommitParentSurface {
-    return [self preparePendingSubwindowsFlushingStackIfNeeded: YES];
+    id token = [self preparePendingSubwindowsFlushingStackIfNeeded: YES];
+    [self updateDrawnRects];
+    return token;
 }
 - (void) didCommitParentSurface: (id) token {
     [self completeSubwindowsAfterParentCommit: (NSArray *) token];
@@ -562,9 +615,12 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
         return;
     NSArray *pendingUnsets = [self preparePendingSubwindowsFlushingStackIfNeeded: NO];
     [self stackSubwindows];
+    [self updateDrawnRects];
     union wl_argument none[] = {{.o = NULL}};
     WaylandMarshal(parentSurface, WP_SURFACE_COMMIT, NULL, 0, none);
     [self completeSubwindowsAfterParentCommit: pendingUnsets];
+    if (_mouseWhereDrawn && ![NSThread isMainThread])
+        [self askMainThread: @selector(commitDrawnRects) pending: &_drawnRectsPending];
 }
 - (void) updateSubwindows {
     for (NSValue *value in _subwindows)
@@ -1702,6 +1758,7 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     if (_isOpaque != value && _context != nil)
         _pendingDamageFull = YES;
     _isOpaque = value;
+    [self syncDelegateProperties];
 }
 
 - (void) setAlphaValue: (CGFloat) value {

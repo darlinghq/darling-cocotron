@@ -287,6 +287,13 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
     return kCGErrorNotImplemented;
 }
 
+- (CGError) setToplevelTakesMouseWhereDrawn: (BOOL) whereDrawn {
+    return kCGErrorNotImplemented;
+}
+
+- (void) setToplevelDrawnRects: (const CGSDrawnRect *) rects count: (size_t) count {
+}
+
 - (CGError) setToplevelDecorated: (BOOL) decorated {
     return kCGErrorNotImplemented;
 }
@@ -440,6 +447,10 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
 
 - (BOOL) ignoresMouse {
     return (_styleFlags & kCGSWindowStyleIgnoresMouse) != 0;
+}
+
+- (BOOL) takesMouseAtPoint: (CGPoint) point {
+    return ![self ignoresMouse];
 }
 
 - (CGError) setStyle: (uint32_t) styleFlags {
@@ -1090,10 +1101,12 @@ CGError _CGSWindowBeginMove(CGSConnectionID cid, CGSWindowID wid)
     return [window beginToplevelMoveByWindowSystem];
 }
 
-bool _CGSWindowIgnoresMouse(CGSConnectionID cid, CGSWindowID wid)
+bool _CGSWindowTakesMouse(CGSConnectionID cid, CGSWindowID wid, CGPoint point)
 {
     CGS_SCOPED_POOL;
-    return [_CGSConnectionForID(cid) windowIgnoresMouse: wid];
+    CGSConnection *connection = _CGSConnectionForID(cid);
+    CGS_SCOPED_WINDOW window = [connection copyWindowForId: wid];
+    return window != nil ? [window takesMouseAtPoint: point] : ![connection windowIgnoresMouse: wid];
 }
 
 CGError _CGSWindowSetOwner(CGSConnectionID cid, CGSWindowID wid, CGSWindowID owner)

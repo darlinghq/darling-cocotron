@@ -316,6 +316,8 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     _scaleRedrawRequested = NO;
     [self removeRole];
     [self detachMetalSubsurfaces];
+    if ([_parent takesMouseWhereDrawn])
+        [_parent commitDrawnRects];
     [[_parent waylandDisplay] flush];
 }
 - (void) show {
@@ -329,6 +331,22 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     WaylandMarshal(_subsurface, WP_SUBSURFACE_PLACE_ABOVE, NULL, 0, args);
 }
 - (BOOL) requiresMainThreadPresentation { return NO; }
+static void appendDrawnRect(NSMutableData *rects, CGRect rect) {
+    if (CGRectIsEmpty(rect))
+        return;
+    CGSDrawnRect drawn = {(int32_t) rect.origin.x, (int32_t) rect.origin.y, (int32_t) rect.size.width, (int32_t) rect.size.height};
+    [rects appendBytes: &drawn length: sizeof(drawn)];
+}
+- (void) appendDrawnRectsTo: (NSMutableData *) rects {
+    // What the surfaces show is not known here: all of them counts.
+    if (_subsurface != NULL)
+        appendDrawnRect(rects, _presentedRect);
+    for (WaylandMetalSurface *metal in [self metalSurfaces]) {
+        CGPoint origin = [self placeOfMetalSurface: metal];
+        if (metal->subsurface != NULL)
+            appendDrawnRect(rects, CGRectMake(origin.x, origin.y, ceil(metal->frame.size.width), ceil(metal->frame.size.height)));
+    }
+}
 - (uint32_t) refreshMillihertz { return [_parent refreshMillihertz]; }
 
 #pragma mark - Color management
@@ -540,6 +558,14 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     return CGSizeMake(width, height);
 }
 
+// In the parent's surface.
+- (CGPoint) placeOfMetalSurface: (WaylandMetalSurface *) metal {
+    NSPoint offset = [_parent contentOffset];
+    CGRect inParent = CGRectOffset(metal->frame, _frame.origin.x, _frame.origin.y);
+    return CGPointMake(floor(inParent.origin.x + offset.x),
+                       floor([_parent frame].size.height - CGRectGetMaxY(inParent) + offset.y));
+}
+
 - (void) placeMetalSurface: (WaylandMetalSurface *) metal frame: (CGRect) frame {
     [self placeMetalSurface: metal frame: frame commitParent: YES];
 }
@@ -549,11 +575,8 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     if ([_parent isInvalidated])
         return;
     if (metal->subsurface) {
-        NSPoint offset = [_parent contentOffset];
-        CGRect inParent = CGRectOffset(frame, _frame.origin.x, _frame.origin.y);
-        int32_t x = (int32_t) floor(inParent.origin.x + offset.x);
-        int32_t y = (int32_t) floor([_parent frame].size.height - CGRectGetMaxY(inParent) + offset.y);
-        union wl_argument position[] = {{.i = x}, {.i = y}};
+        CGPoint place = [self placeOfMetalSurface: metal];
+        union wl_argument position[] = {{.i = (int32_t) place.x}, {.i = (int32_t) place.y}};
         WaylandMarshal(metal->subsurface, WP_SUBSURFACE_SET_POSITION, NULL, 0, position);
     }
 
