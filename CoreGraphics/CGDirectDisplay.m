@@ -3128,7 +3128,7 @@ CGImageRef CGDisplayCreateImageForRect(CGDirectDisplayID display, CGRect rect) {
         CGGetOnlineDisplayList(0, NULL, &displays);
         memset(&callbacks, 0, sizeof(callbacks));
         callbacks.frame = CGDisplayImageGrabFrame;
-        // Where the portal gives no stream of this display, there is no picture of it.
+        // Where the portal tells where its streams are and none is this display's, there is no picture of it.
         result = darling_screen_capture_open_display((int32_t) desktop.origin.x, (int32_t) desktop.origin.y,
             (uint32_t) desktop.size.width, (uint32_t) desktop.size.height, displays <= 1, 1,
             darling_screen_capture_supports_hdr() ? 1 : 0, &callbacks, &grab, &stream);

@@ -7,10 +7,11 @@
 # stand-in for the ScreenCast portal that shares a red picture as the main monitor and a blue one as the other. KWin only
 # provides the monitors, nothing is captured from it.
 #
-#   run.py GUEST-BINARY [both|main|other|scaled|rate]...
+#   run.py GUEST-BINARY [both|main|other|scaled|nopos|rate]...
 #
 # `both` (the default) shares both monitors. With `main` and `other` the user shares only that one, and the other display
-# must have no picture. With `scaled` both are shared, with two pixels for each point. `rate` is for
+# must have no picture. With `scaled` both are shared, with two pixels for each point. With `nopos` the user shares the main
+# one and the portal tells no positions, so both displays have its picture. `rate` is for
 # ../cg-display-stream-frame-time.m: the main monitor sends 100 pictures, about 30 in a second, and then is still.
 #
 # Needs a Darling with ENABLE_PIPEWIRE_CAPTURE (DARLING names the launcher, default: darling), kwin_wayland,
@@ -39,7 +40,7 @@ PORTAL = """<node><interface name="org.freedesktop.portal.ScreenCast">
 
 
 def portal(streams):
-    """The stand-in portal, which grants every request: NODE:X for each stream."""
+    """The stand-in portal, which grants every request: NODE:X for each stream, X empty when its place is not told."""
     from gi.repository import Gio, GLib
 
     def call(bus, sender, path, interface, method, parameters, invocation):
@@ -56,9 +57,13 @@ def portal(streams):
         if method == "CreateSession":
             results["session_handle"] = GLib.Variant("s", base % "session" + options["session_handle_token"])
         elif method == "Start":
-            results["streams"] = GLib.Variant("a(ua{sv})", [(int(node), {
-                "position": GLib.Variant("(ii)", (int(x), 0)), "size": GLib.Variant("(ii)", (WIDTH, HEIGHT)),
-                "source_type": GLib.Variant("u", 1)}) for node, x in (stream.split(":") for stream in streams)])
+            found = []
+            for node, x in (stream.split(":") for stream in streams):
+                properties = {"size": GLib.Variant("(ii)", (WIDTH, HEIGHT)), "source_type": GLib.Variant("u", 1)}
+                if x:
+                    properties["position"] = GLib.Variant("(ii)", (int(x), 0))
+                found.append((int(node), properties))
+            results["streams"] = GLib.Variant("a(ua{sv})", found)
         invocation.return_value(GLib.Variant("(o)", (request,)))
         bus.emit_signal(sender, request, "org.freedesktop.portal.Request", "Response", GLib.Variant("(ua{sv})", (0, results)))
 
@@ -127,22 +132,25 @@ def run(case, program, source, work):
         wait_for(lambda: os.path.exists(runtime + "/pipewire-0"), "no PipeWire")
         start("wireplumber")
         time.sleep(1)
-        shared = ["main"] if case == "rate" else [name for name in MONITORS if case in ("both", "scaled", name)]
+        shared = ["main"] if case in ("rate", "nopos") else [name for name in MONITORS if case in ("both", "scaled", name)]
         streams = []
         for name in shared:
             pixels = 2 if case == "scaled" else 1
             picture = ["0", PICTURES] if case == "rate" else [MONITORS[name][0]]
             node = start(source, str(WIDTH * pixels), str(HEIGHT * pixels), *picture).stdout.readline().strip()
-            streams.append("%s:%d" % (node, MONITORS[name][1]))
+            streams.append("%s:%s" % (node, "" if case == "nopos" else MONITORS[name][1]))
         start(sys.executable, os.path.abspath(__file__), "--portal", *streams)
         time.sleep(1)
         guest = ["WAYLAND_DISPLAY=" + runtime + "/displays", "XDG_RUNTIME_DIR=" + runtime, "DARLING_APPKIT_BACKEND=wayland",
                  "DBUS_SESSION_BUS_ADDRESS=" + env["DBUS_SESSION_BUS_ADDRESS"]]
         print("shared: " + case, flush=True)
+        if case == "nopos":
+            colours = [MONITORS["main"][0]] * len(MONITORS)
+        else:
+            colours = [MONITORS[name][0] if name in shared else "none" for name in MONITORS]
         return subprocess.run(["timeout", "-s", "KILL", "60", os.environ.get("DARLING", "darling"), "shell", "env"] + guest +
                               ["/Volumes/SystemRoot" + program] +
-                              ([PICTURES] if case == "rate" else
-                               [MONITORS[name][0] if name in shared else "none" for name in MONITORS]),
+                              ([PICTURES] if case == "rate" else colours),
                               stdin=subprocess.DEVNULL).returncode == 0
     finally:
         for child in reversed(children):
