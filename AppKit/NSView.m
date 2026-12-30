@@ -2655,6 +2655,16 @@ static int setWindowDepth;
         [self setNextResponder: superview];
 }
 
+// Whether the layers of a view or of a view in it have a native window of their own.
+static BOOL hasNativeSubwindow(NSView *view) {
+    if (view->_layer != nil)
+        return [view _layerContextSubWindow] != nil;
+    for (NSView *subview in view->_subviews)
+        if (hasNativeSubwindow(subview))
+            return YES;
+    return NO;
+}
+
 - (void) _insertSubview: (NSView *) view atIndex: (NSInteger) index {
     if (view == nil)
         return;
@@ -2738,6 +2748,11 @@ static int setWindowDepth;
     // A layer added to the superlayer goes to the end, and the layer of a view
     // that was only moved within its superview does not move at all.
     [self _synchronizeSublayerOrder];
+
+    // The same goes for native windows; those made in -_setWindow: came before the view was in the list of subviews.
+    // Test: tests/appkit-layer-backed-subview-order.m
+    if (_layer == nil && _window != nil && hasNativeSubwindow(view))
+        [_window _restackSubWindows];
 }
 
 // used when a nib's custom view hands its subviews to the view of the custom class
@@ -2813,6 +2828,8 @@ static int setWindowDepth;
     if (![_subviews isEqualToArray: ordered]) {
         [_subviews setArray: ordered];
         [self _synchronizeSublayerOrder];
+        if (_layer == nil && _window != nil && hasNativeSubwindow(self))
+            [_window _restackSubWindows];
     }
 }
 
@@ -2825,6 +2842,8 @@ static int setWindowDepth;
 
     [_subviews sortUsingFunction: compareFunction context: context];
     [self _synchronizeSublayerOrder];
+    if (_layer == nil && _window != nil && hasNativeSubwindow(self))
+        [_window _restackSubWindows];
     [self setNeedsDisplay: YES];
 }
 
