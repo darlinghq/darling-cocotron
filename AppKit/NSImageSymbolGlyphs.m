@@ -563,6 +563,16 @@ static void fillSparkle(NSRect box, CGFloat line, CGFloat x, CGFloat y, CGFloat 
     [polyline(box, line, star, 8, YES) fill];
 }
 
+// A circle outline or filled disc.
+static void drawCircle(NSRect box, CGFloat line) {
+    strokeOval(squareOf(box), line);
+}
+
+static void drawCircleFill(NSRect box, CGFloat line) {
+    (void) line;
+    [[NSBezierPath bezierPathWithOvalInRect: squareOf(box)] fill];
+}
+
 // A circle with its right half filled.
 static void drawAppearance(NSRect box, CGFloat line) {
     NSRect circle = squareOf(box);
@@ -1192,6 +1202,8 @@ static const struct {
     { "checklist", drawChecklist },
     { "checkmark.diamond", drawCheckDiamond },
     { "checkmark.seal", drawCheckSeal },
+    { "circle", drawCircle },
+    { "circle.fill", drawCircleFill },
     { "circle.rectangle.dashed", drawCircleRectDashed },
     { "circle.rectangle.filled.pattern.diagonalline", drawHatchedShapes },
     { "command.square.fill", drawCommandSquareFill },
