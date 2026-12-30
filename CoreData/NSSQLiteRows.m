@@ -72,8 +72,13 @@ static NSString *externalName(const unsigned char *bytes, int length) {
         case NSDecimalAttributeType: {
             if (![value isKindOfClass:[NSNumber class]]) return NO;
             NSDecimal decimal = [value decimalValue];
-            if (NSDecimalIsNotANumber(&decimal)) return NO;
-            // the column keeps what a double or a 64-bit integer holds
+            // QUIRK: a number that is no decimal (NaN, or beyond a decimal's range) is saved, as the text NaN. Observed
+            // on stores of macOS 10.14.4 and 26.7.3. Test: coredata-sqlite-decimal.
+            if (NSDecimalIsNotANumber(&decimal) || (![value isKindOfClass:[NSDecimalNumber class]] &&
+                    !(fabs([value doubleValue]) <= [[NSDecimalNumber maximumDecimalNumber] doubleValue])))
+                return DarlingBindString(statement, index, @"NaN") == SQLITE_OK;
+            // QUIRK: the column keeps what a double or a 64-bit integer holds, so most other decimals are read back with
+            // 15 digits. Same evidence and test.
             return DarlingBindString(statement, index, NSDecimalString(&decimal, nil)) == SQLITE_OK;
         }
         case NSStringAttributeType:
@@ -130,8 +135,11 @@ static NSString *externalName(const unsigned char *bytes, int length) {
         case NSDateAttributeType:
             return [NSDate dateWithTimeIntervalSinceReferenceDate:sqlite3_column_double(statement, index)];
         case NSDecimalAttributeType:
-            if (sqlite3_column_type(statement, index) == SQLITE_INTEGER)
-                return [NSDecimalNumber decimalNumberWithString:DarlingColumnString(statement, index)];
+            if (sqlite3_column_type(statement, index) != SQLITE_FLOAT)
+                {
+                NSString *string = DarlingColumnString(statement, index);
+                return [string isEqual:@"NaN"] ? [NSDecimalNumber notANumber] : [NSDecimalNumber decimalNumberWithString:string];
+            }
             // 15 digits, as many as a double keeps
             return [NSDecimalNumber decimalNumberWithString:
                 [NSString stringWithFormat:@"%.15g", sqlite3_column_double(statement, index)]];

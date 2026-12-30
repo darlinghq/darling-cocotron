@@ -434,8 +434,13 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
     NSManagedObjectModel *model = [[self persistentStoreCoordinator] managedObjectModel];
     NSArray *entities = [model entitiesForConfiguration:[self configurationName]];
     if (![entities count]) return DarlingStoreError(error, NSPersistentStoreIncompatibleSchemaError);
+    // An existing store is not refused for what a sub-entity inherits (a configuration may lack the parent):
+    // saving an object fails if it sets what the store cannot hold.
+    struct stat file;
+    BOOL exists = [[self URL] isFileURL] && stat([[[self URL] path] fileSystemRepresentation], &file) == 0;
     for (NSEntityDescription *entity in entities) {
-        for (NSPropertyDescription *property in [[entity propertiesByName] allValues]) {
+        NSDictionary *checked = exists ? [entity _ownPropertiesByName] : [entity propertiesByName];
+        for (NSPropertyDescription *property in [checked allValues]) {
             if ([property isKindOfClass:[NSAttributeDescription class]]) {
                 switch ([(NSAttributeDescription *)property attributeType]) {
                     case NSStringAttributeType: case NSInteger16AttributeType: case NSInteger32AttributeType: case NSInteger64AttributeType:
@@ -470,36 +475,54 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
 }
 
 // Whether the database's tables are those of the model: the entities with their numbers, the columns and join tables.
-- (BOOL)_tablesMatch {
-    NSMutableSet *entities = [NSMutableSet set], *expected = [NSMutableSet set];
+// The statements that add the columns the database lacks; nil when it is not this model's otherwise: the entities with
+// their numbers and the join tables have to be there, and no column too many.
+- (NSArray *)_missingColumns {
+    NSMutableSet *expected = [NSMutableSet set];
     for (DarlingSQLEntity *entity in [_schema entities])
         [expected addObject:[NSString stringWithFormat:@"%d %@", entity->number, [[entity->entity name] uppercaseString]]];
-    [entities unionSet:[self _names:"SELECT Z_ENT || ' ' || Z_NAME FROM Z_PRIMARYKEY"]];
-    if (![entities isEqual:expected]) return NO;
+    if (![[self _names:"SELECT Z_ENT || ' ' || Z_NAME FROM Z_PRIMARYKEY"] isEqual:expected]) return nil;
     NSSet *tables = [self _names:"SELECT name FROM sqlite_master WHERE type='table'"];
+    NSMutableArray *missing = [NSMutableArray array];
     for (DarlingSQLEntity *root in [_schema roots]) {
-        NSMutableSet *columns = [NSMutableSet setWithObjects:@"Z_PK", @"Z_ENT", @"Z_OPT", nil];
-        for (DarlingSQLColumn *column in root->columns)
-            [columns addObject:[column->name uppercaseString]];
-        NSString *sql = [NSString stringWithFormat:@"SELECT name FROM pragma_table_info('%@')", [root->table stringByReplacingOccurrencesOfString:@"'" withString:@"''"]];
-        if (![[self _names:[sql UTF8String]] isEqual:columns]) return NO;
+        NSString *sql = [NSString stringWithFormat:@"SELECT name FROM pragma_table_info('%@')",
+            [root->table stringByReplacingOccurrencesOfString:@"'" withString:@"''"]];
+        NSMutableSet *columns = [NSMutableSet setWithSet:[self _names:[sql UTF8String]]];
+        for (NSString *name in [NSArray arrayWithObjects:@"Z_PK", @"Z_ENT", @"Z_OPT", nil]) {
+            if (![columns containsObject:name]) return nil;
+            [columns removeObject:name];
+        }
+        for (DarlingSQLColumn *column in root->columns) {
+            NSString *name = [column->name uppercaseString];
+            if ([columns containsObject:name])
+                [columns removeObject:name];
+            else
+                [missing addObject:[NSString stringWithFormat:@"ALTER TABLE %@ ADD COLUMN %@ %s",
+                    DarlingSQLQuote(root->table), DarlingSQLQuote(column->name), column->type]];
+        }
+        if ([columns count]) return nil;
     }
     for (DarlingSQLRelation *relation in [_schema relations])
-        if (relation->kind == DarlingSQLJoin && ![tables containsObject:[relation->table uppercaseString]]) return NO;
-    return YES;
+        if (relation->kind == DarlingSQLJoin && ![tables containsObject:[relation->table uppercaseString]]) return nil;
+    return missing;
 }
 
-// Whether a database of macOS's layout is a store of this model.
-- (BOOL)_isCompatible:(NSDictionary *)metadata {
+// Whether a database of macOS's layout is a store of this model. macOS's version hashes cannot be computed, so the
+// tables decide. Columns the model adds are added when the options ask for an inferred migration.
+- (BOOL)_isCompatible {
     [_schema adoptJoinTables:[self _names:"SELECT name FROM sqlite_master WHERE type='table'"]];
-    NSDictionary *stored = [metadata objectForKey:NSStoreModelVersionHashesKey];
-    BOOL same = [stored isKindOfClass:[NSDictionary class]];
-    for (NSEntityDescription *entity in _selectedEntities)
-        same = same && [[stored objectForKey:[entity name]] isEqual:[entity versionHash]];
-    if (same)
-        return [self _tablesMatch];
-    // Darling's hashes tell another model; macOS's cannot be compared, so the tables decide.
-    return ![metadata objectForKey:darlingStoreKey] && [self _tablesMatch];
+    NSArray *missing = [self _missingColumns];
+    if (![missing count]) return missing != nil;
+    if (_isReadOnly || ![[[self options] objectForKey:NSMigratePersistentStoresAutomaticallyOption] boolValue] ||
+        ![[[self options] objectForKey:NSInferMappingModelAutomaticallyOption] boolValue] ||
+        ![self _execute:"BEGIN IMMEDIATE"])
+        return NO;
+    for (NSString *statement in missing)
+        if (![self _run:statement]) {
+            [self _execute:"ROLLBACK"];
+            return NO;
+        }
+    return [self _execute:"COMMIT"];
 }
 
 // Whether a database of the earlier layout was written for this model.
@@ -521,8 +544,7 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
         [hashes setObject:[entity versionHash] forKey:[entity name]];
     NSArray *identifiers = [[model versionIdentifiers] allObjects];
     return [NSDictionary dictionaryWithObjectsAndKeys:NSSQLiteStoreType, NSStoreTypeKey, hashes, NSStoreModelVersionHashesKey,
-        identifiers ? identifiers : [NSArray array], @"NSStoreModelVersionIdentifiers", @"2", @"_NSAutoVacuumLevel",
-        [NSNumber numberWithBool:YES], darlingStoreKey, nil];
+        identifiers ? identifiers : [NSArray array], @"NSStoreModelVersionIdentifiers", @"2", @"_NSAutoVacuumLevel", nil];
 }
 
 // Makes the tables and Z_METADATA of an empty store; inside the caller's transaction.
@@ -742,7 +764,7 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
     }
     NSDictionary *metadata = readMetadata(_database);
     if (!metadata) return DarlingStoreError(error, NSPersistentStoreOpenError);
-    if (![self _isCompatible:metadata]) return DarlingStoreError(error, NSPersistentStoreIncompatibleSchemaError);
+    if (![self _isCompatible]) return DarlingStoreError(error, NSPersistentStoreIncompatibleSchemaError);
     // only now is the file known to be a store of this model, and may be written
     if (exists && !_isReadOnly) [self _applyPragmas];
     // the object IDs carry it
@@ -834,6 +856,7 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
 // What an object with the unique values of a row there is does with that row, as the context's merge policy has it.
 static const char *conflictClause(NSManagedObject *object) {
     id policy = [[object managedObjectContext] mergePolicy];
+    if (![policy isKindOfClass:[NSMergePolicy class]]) return "";
     switch ([policy mergeType]) {
         case NSMergeByPropertyObjectTrumpMergePolicyType: case NSOverwriteMergePolicyType: return "OR REPLACE ";
         case NSMergeByPropertyStoreTrumpMergePolicyType: case NSRollbackMergePolicyType: return "OR IGNORE ";
@@ -931,7 +954,7 @@ static const char *conflictClause(NSManagedObject *object) {
         _objectIDTable = newTable;
         NSDictionary *metadata = readMetadata(srcDb);
         BOOL legacy = metadata == nil;
-        BOOL compatible = legacy ? [self _isCompatibleLegacy] : [self _isCompatible:metadata];
+        BOOL compatible = legacy ? [self _isCompatibleLegacy] : [self _isCompatible];
         if (compatible) {
             if (legacy) metadata = legacyMetadata(srcDb);
             [self setIdentifier:[metadata objectForKey:NSStoreUUIDKey]];

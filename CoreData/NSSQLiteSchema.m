@@ -362,7 +362,8 @@ static BOOL namesJoin(DarlingSQLRelation *a, DarlingSQLRelation *b) {
     for (DarlingSQLEntity *entity in _entities)
         [self _inherit: entity];
     for (DarlingSQLEntity *entity in _entities)
-        [self _describeIndexes: entity];
+        if ([[self roots] containsObject: entity->root]) // a configuration may leave the table out
+                [self _describeIndexes: entity];
     return self;
 }
 
