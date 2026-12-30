@@ -9,7 +9,7 @@
 //                                               become the key window), spaces (joins all of them), hides (on deactivation),
 //                                               drag (a click moves it)
 //   show|hide|key|below|above RRGGBB [RRGGBB]   orders it
-//   frame RRGGBB X Y W H, level RRGGBB N, behavior RRGGBB N (collection behavior), child RRGGBB PARENT, state,
+//   frame RRGGBB X Y W H, level RRGGBB N, alpha RRGGBB N, behavior RRGGBB N (collection behavior), child RRGGBB PARENT, state,
 //   stop MILLISECONDS (stops the process itself), crash
 // What semicolons separate is done in one pass of the run loop.
 #import <AppKit/AppKit.h>
@@ -113,6 +113,8 @@ static NSMutableDictionary *windows;
         [window setFrame: NSMakeRect(n[0], n[1], n[2], n[3]) display: YES];
     } else if ([command isEqual: @"level"]) {
         [window setLevel: n[0]];
+    } else if ([command isEqual: @"alpha"]) {
+        [window setAlphaValue: n[0]];
     } else if ([command isEqual: @"behavior"]) {
         [window setCollectionBehavior: n[0]];
     } else if ([command isEqual: @"child"]) {
