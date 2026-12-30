@@ -16,9 +16,6 @@
 #include <dlfcn.h>
 #include <pthread.h>
 
-extern CFTypeRef AXUIElementCreateApplication(pid_t pid);
-extern int32_t AXUIElementSetAttributeValue(CFTypeRef element, CFStringRef attribute, CFTypeRef value);
-
 static NSWindow *window;
 static char keyHow[20]; // what the next key asks for
 static pid_t keyPid;
