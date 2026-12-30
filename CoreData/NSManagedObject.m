@@ -23,6 +23,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSManagedObjectMutableSet.h"
 #import "NSManagedObjectSet.h"
 #import "NSManagedObjectSetEnumerator.h"
+#import "NSOrderedRelationship.h"
 #import <CoreData/NSAtomicStoreCacheNode.h>
 #import <CoreData/CoreDataErrors.h>
 #import <Foundation/NSException.h>
@@ -219,6 +220,8 @@ struct _NSManagedObjectState {
     BOOL rowFoundGone;                     // emptied: no fetch lists it unless its store does
     BOOL hadContext;                       // it has one, or had one that was deallocated; NO after a reset
     NSMutableSet *unfiredSets;             // to-many keys whose set was given out but not used
+    NSUInteger takingOldValue;             // key-value observing asks what an ordered relationship holds before a change
+    NSMutableDictionary *orderBefore;      // ordered relationships before their last change, for undo
 };
 
 @implementation NSManagedObject
@@ -348,6 +351,7 @@ struct _NSManagedObjectState {
     [_state->droppedReferences release];
     [_state->accessedRelationships release];
     [_state->unfiredSets release];
+    [_state->orderBefore release];
     [self _dropEventValues];
     [_committedValues release];
     free(_state);
@@ -572,7 +576,13 @@ static BOOL sameAsStored(id changed, id stored) {
         // without a context there are no objects to give for the IDs
         if ([self managedObjectContext] == nil)
             [result removeObjectForKey: key];
-        else if ([value isKindOfClass: [NSSet class]]) {
+        else if ([value isKindOfClass: [DarlingOrderedMembers class]]) {
+            NSMutableOrderedSet *objects = [NSMutableOrderedSet orderedSet];
+
+            for (NSManagedObjectID *objectID in value)
+                [objects addObject: [_context objectWithID: objectID]];
+            [result setObject: objects forKey: key];
+        } else if ([value isKindOfClass: [NSSet class]]) {
             NSMutableSet *objects = [NSMutableSet set];
 
             for (NSManagedObjectID *objectID in value)
@@ -666,7 +676,7 @@ static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *
         return nil;
     if (![(NSRelationshipDescription *) property isToMany])
         return [value objectID];
-    NSMutableSet *ids = [NSMutableSet set];
+    NSMutableSet *ids = DarlingMembers([(NSRelationshipDescription *) property isOrdered]);
 
     for (NSAtomicStoreCacheNode *related in value)
         [ids addObject: [related objectID]];
@@ -1131,6 +1141,14 @@ static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *
 
         id result = [self _primitiveIDsForKey: propertyName];
 
+        if ([relationship isToMany] && [relationship isOrdered]) {
+            NSManagedObjectOrderedSet *view = [[[NSManagedObjectOrderedSet alloc] initWithObject: self
+                                                        key: propertyName primitive: NO] autorelease];
+            // what observers keep as the old value must not follow the change
+            result = _state->takingOldValue ? (id) [NSOrderedSet orderedSetWithArray: [view array]] : (id) view;
+            [self didAccessValueForKey: propertyName];
+            return result;
+        }
         if ([relationship isToMany] && !result)
             result = [NSSet set];
         if (result != nil) {
@@ -1208,26 +1226,95 @@ static NSUndoManager *openOwnUndoGroup(NSManagedObjectContext *context) {
                 refused = oldOwner;
             else {
                 id oldOwnerValue = [oldOwner _primitiveIDsForKey:propertyName];
-                [oldOwner willChangeValueForKey:propertyName];
                 if ([relationship isToMany]) {
-                    NSMutableSet *remaining = [NSMutableSet setWithSet:oldOwnerValue ?: [NSSet set]];
+                    NSMutableSet *remaining = [[oldOwnerValue ?: DarlingMembers([relationship isOrdered]) mutableCopy] autorelease];
                     [remaining removeObject:targetID];
-                    [oldOwner _setPrimitiveIDs:remaining forKey:propertyName];
-                } else [oldOwner _setPrimitiveIDs:nil forKey:propertyName];
-                [oldOwner didChangeValueForKey:propertyName];
+                    [oldOwner _changeRelationship:relationship from:oldOwnerValue to:remaining];
+                } else {
+                    [oldOwner willChangeValueForKey:propertyName];
+                    [oldOwner _setPrimitiveIDs:nil forKey:propertyName];
+                    [oldOwner didChangeValueForKey:propertyName];
+                }
             }
         }
-        [target willChangeValueForKey:inverseName];
         if ([inverse isToMany]) {
-            NSMutableSet *set = [NSMutableSet setWithSet:oldInverse ?: [NSSet set]];
+            NSMutableSet *set = [[oldInverse ?: DarlingMembers([inverse isOrdered]) mutableCopy] autorelease];
             if (added) [set addObject:[self objectID]]; else [set removeObject:[self objectID]];
-            [target _setPrimitiveIDs:set forKey:inverseName];
-        } else if (added || oldInverse == [self objectID]) {
-            [target _setPrimitiveIDs:(added ? [self objectID] : nil) forKey:inverseName];
+            [target _changeRelationship:inverse from:oldInverse to:set];
+        } else {
+            [target willChangeValueForKey:inverseName];
+            if (added || oldInverse == [self objectID])
+                [target _setPrimitiveIDs:(added ? [self objectID] : nil) forKey:inverseName];
+            [target didChangeValueForKey:inverseName];
         }
-        [target didChangeValueForKey:inverseName];
     }
     return refused;
+}
+
+// Gives a to-many relationship new members; an ordered one tells observers where its one member came or went.
+- (void) _changeRelationship: (NSRelationshipDescription *) relationship from: (NSSet *) old to: (NSSet *) new {
+    NSString *key = [relationship name];
+    NSIndexSet *indexes = nil;
+    NSKeyValueChange kind = NSKeyValueChangeInsertion;
+
+    if ([relationship isOrdered] && [new count] == [old count] + 1)
+        indexes = [NSIndexSet indexSetWithIndex: [old count]];
+    else if ([relationship isOrdered] && [new count] + 1 == [old count]) {
+        NSUInteger index = 0;
+
+        for (id member in old) {
+            if (![new containsObject: member])
+                break;
+            index++;
+        }
+        kind = NSKeyValueChangeRemoval;
+        indexes = [NSIndexSet indexSetWithIndex: index];
+    }
+    if (indexes != nil)
+        [self willChange: kind valuesAtIndexes: indexes forKey: key];
+    else
+        [self willChangeValueForKey: key];
+    [self _setPrimitiveIDs: new forKey: key];
+    if (indexes != nil)
+        [self didChange: kind valuesAtIndexes: indexes forKey: key];
+    else
+        [self didChangeValueForKey: key];
+}
+
+// A change made through the value or a generated accessor of an ordered relationship.
+- (void) _setOrderedObjects: (NSArray *) objects forKey: (NSString *) key kind: (NSKeyValueChange) kind
+                    indexes: (NSIndexSet *) indexes {
+    NSRelationshipDescription *relationship = [self _relationshipNamed: key];
+
+    [self _requireContext];
+    if (_isFault)
+        [self _use: key];
+    NSMutableSet *newIDs = DarlingMembers(YES);
+    for (NSManagedObject *target in objects)
+        [newIDs addObject: [self _IDOfRelated: target by: relationship]];
+    NSSet *oldIDs = [[[self _primitiveIDsForKey: key] ?: newIDs copy] autorelease];
+    if ([self _primitiveIDsForKey: key] == nil)
+        oldIDs = DarlingMembers(YES);
+    NSUndoManager *ownGroup = openOwnUndoGroup(_context);
+    if (kind != 0)
+        [self willChange: kind valuesAtIndexes: indexes forKey: key];
+    else
+        [self willChangeValueForKey: key];
+    [self _setPrimitiveIDs: newIDs forKey: key];
+    if (kind != 0)
+        [self didChange: kind valuesAtIndexes: indexes forKey: key];
+    else
+        [self didChangeValueForKey: key];
+    NSManagedObject *refused = [self _changeInverseOf: relationship from: oldIDs to: newIDs];
+    [ownGroup endUndoGrouping];
+    [refused _raiseInaccessible];
+}
+
+- (NSSet *) _takeOrderBefore: (NSString *) key {
+    NSSet *before = [[[_state->orderBefore objectForKey: key] retain] autorelease];
+
+    [_state->orderBefore removeObjectForKey: key];
+    return before;
 }
 
 static NSSet *relatedIDs(id value) {
@@ -1275,7 +1362,28 @@ static NSSet *relatedIDs(id value) {
     if (_isFault)
         [self _use: key];
     [self _relationshipWillChange: key];
+    _state->takingOldValue++;
     [super willChangeValueForKey: key];
+    _state->takingOldValue--;
+}
+
+- (void) willChange: (NSKeyValueChange) kind valuesAtIndexes: (NSIndexSet *) indexes forKey: (NSString *) key {
+    if (_isFault)
+        [self _use: key];
+    [self _relationshipWillChange: key];
+    _state->takingOldValue++;
+    [super willChange: kind valuesAtIndexes: indexes forKey: key];
+    _state->takingOldValue--;
+}
+
+- (void) didChange: (NSKeyValueChange) kind valuesAtIndexes: (NSIndexSet *) indexes forKey: (NSString *) key {
+    NSUndoManager *ownGroup = [self _undoGroupForPrimitiveChange: key];
+    id before = [self _takePrimitiveCapture: key];
+
+    [super didChange: kind valuesAtIndexes: indexes forKey: key];
+    NSManagedObject *refused = [self _applyPrimitiveCapture: before forKey: key];
+    [ownGroup endUndoGrouping];
+    [refused _raiseInaccessible];
 }
 
 - (NSUndoManager *) _undoGroupForPrimitiveChange: (NSString *) key {
@@ -1356,7 +1464,8 @@ static NSSet *relatedIDs(id value) {
         return;
     } else if ([property isKindOfClass: [NSRelationshipDescription class]]) {
         NSRelationshipDescription *relationship = (NSRelationshipDescription *)property;
-        NSMutableSet *newIDs = [NSMutableSet set];
+        BOOL ordered = [relationship isToMany] && [relationship isOrdered];
+        NSMutableSet *newIDs = DarlingMembers(ordered);
         NSSet *newObjects = [relationship isToMany] ? value : (value ? [NSSet setWithObject:value] : [NSSet set]);
         for (NSManagedObject *target in newObjects)
             [newIDs addObject:[self _IDOfRelated:target by:relationship]];
@@ -1385,6 +1494,8 @@ static NSSet *relatedIDs(id value) {
         return;
     }
     [self _requireContext];
+    if ([property isKindOfClass: [NSRelationshipDescription class]])
+        [self _requireOrderedSet: value for: (NSRelationshipDescription *) property];
     NSString *classKey = [[self entity] _classSetterKeyForProperty: property ofClass: [self class]];
     if (classKey != nil)
         [super setValue: value forKey: classKey];
@@ -1392,7 +1503,42 @@ static NSSet *relatedIDs(id value) {
         [self _setValue: value forProperty: property];
 }
 
+// As on macOS an ordered relationship takes an ordered set; anything empty will do too.
+- (void) _requireOrderedSet: (id) value for: (NSRelationshipDescription *) relationship {
+    if ([relationship isToMany] && [relationship isOrdered] && value != nil && ![value isKindOfClass: [NSOrderedSet class]]
+            && !([value isKindOfClass: [NSSet class]] && [value count] == 0))
+        [NSException raise: NSInvalidArgumentException
+                    format: @"Unacceptable type of value for ordered to-many relationship %@: an NSOrderedSet, not %@",
+                            [relationship name], [value class]];
+}
+
+- (NSMutableOrderedSet *) mutableOrderedSetValueForKey: (NSString *) key {
+    NSRelationshipDescription *relationship = [self _relationshipNamed: key];
+
+    if (relationship == nil)
+        return [super mutableOrderedSetValueForKey: key];
+    if (![relationship isToMany] || ![relationship isOrdered])
+        [NSException raise: NSInvalidArgumentException
+                    format: @"NSManagedObjects of entity '%@' do not support -mutableOrderedSetValueForKey: for '%@'",
+                            [[self entity] name], key];
+    return [[[NSManagedObjectOrderedSet alloc] initWithObject: self key: key primitive: NO] autorelease];
+}
+
+- (NSMutableArray *) mutableArrayValueForKey: (NSString *) key {
+    if ([[self _relationshipNamed: key] isToMany])
+        [NSException raise: NSInvalidArgumentException
+                    format: @"NSManagedObjects of entity '%@' do not support -mutableArrayValueForKey: for '%@'",
+                            [[self entity] name], key];
+    return [super mutableArrayValueForKey: key];
+}
+
 - (NSMutableSet *) mutableSetValueForKey: (NSString *) key {
+    NSRelationshipDescription *relationship = [self _relationshipNamed: key];
+
+    if ([relationship isToMany] && [relationship isOrdered])
+        [NSException raise: NSInvalidArgumentException
+                    format: @"NSManagedObjects of entity '%@' do not support -mutableSetValueForKey: for '%@'",
+                            [[self entity] name], key];
     return [[[NSManagedObjectMutableSet alloc] initWithManagedObject: self
                                                                  key: key]
             autorelease];
@@ -1405,6 +1551,8 @@ static NSSet *relatedIDs(id value) {
         [self _use: key];
     NSRelationshipDescription *relationship = [self _relationshipNamed: key];
 
+    if ([relationship isToMany] && [relationship isOrdered])
+        return [[[NSManagedObjectOrderedSet alloc] initWithObject: self key: key primitive: YES] autorelease];
     if ([relationship isToMany])
         return [[[NSManagedObjectPrimitiveSet alloc] initWithManagedObject: self key: key] autorelease];
 
@@ -1483,7 +1631,8 @@ static NSSet *relatedIDs(id value) {
         [_state->primitiveBefore setObject: relatedIDs([self _primitiveIDsForKey: key]) forKey: key];
     if (relationship != nil && value != nil) {
         if ([relationship isToMany]) {
-            NSMutableSet *ids = [NSMutableSet set];
+            [self _requireOrderedSet: value for: relationship];
+            NSMutableSet *ids = DarlingMembers([relationship isOrdered]);
 
             for (id object in value)
                 [ids addObject: [self _IDOfRelated: object by: relationship]];
@@ -1520,6 +1669,24 @@ static NSSet *relatedIDs(id value) {
         if (_state->nextEventValues == nil)
             _state->nextEventValues = [[NSMutableDictionary alloc] init];
         values = _state->nextEventValues;
+    }
+    BOOL ordered = [property isKindOfClass: [NSRelationshipDescription class]]
+            && [(NSRelationshipDescription *) property isToMany] && [(NSRelationshipDescription *) property isOrdered];
+    if (ordered) {
+        // whatever collection it came from, what is kept has an order
+        if ([value isKindOfClass: [NSSet class]] && ![value isKindOfClass: [DarlingOrderedMembers class]]) {
+            NSMutableSet *members = DarlingMembers(YES);
+
+            for (id member in value)
+                [members addObject: member];
+            value = members;
+        }
+        if ([_context undoManager] != nil) {
+            if (_state->orderBefore == nil)
+                _state->orderBefore = [[NSMutableDictionary alloc] init];
+            [_state->orderBefore setObject: ([[[self _primitiveIDsForKey: key] copy] autorelease] ?: DarlingMembers(YES))
+                                    forKey: key];
+        }
     }
     if (property != nil && [values objectForKey: key] == nil) {
         id old = [[[self _primitiveIDsForKey: key] copy] autorelease];

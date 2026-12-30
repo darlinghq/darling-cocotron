@@ -1,4 +1,5 @@
 #import "NSManagedObjectContext-Private.h"
+#import "NSOrderedRelationship.h"
 #import "NSXMLPersistentStore.h"
 #import "NSManagedObjectID-Private.h"
 #import "NSManagedObject-Private.h"
@@ -340,7 +341,7 @@
                 [idrefsString length]
                         ? [idrefsString componentsSeparatedByString: @" "]
                         : nil;
-        id objectValue = [NSMutableSet set];
+        id objectValue = DarlingMembers([description isOrdered]);
 
         for (NSString *ref in idrefs) {
             NSAtomicStoreCacheNode *cacheNode =
@@ -536,7 +537,7 @@
         id value = [[managedObject managedObjectContext]
                 _storableIDs: [managedObject _primitiveIDsForKey: relationshipName]];
         NSSet *valueSet;
-        NSMutableSet *cacheNodeSet = [NSMutableSet set];
+        NSMutableSet *cacheNodeSet = DarlingMembers([relationshipDescription isOrdered]);
 
         if ([relationshipDescription isToMany]) {
             if (value != nil && ![value isKindOfClass: [NSSet class]]) {

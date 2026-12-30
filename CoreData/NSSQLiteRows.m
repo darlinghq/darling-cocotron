@@ -9,6 +9,7 @@
 // Test: coredata-sqlite-schema.
 
 #import "NSSQLitePersistentStore-Private.h"
+#import "NSOrderedRelationship.h"
 #import "NSManagedObjectID-Private.h"
 #import "NSEntityDescription-Private.h"
 #import <CoreData/NSAtomicStoreCacheNode.h>
@@ -189,10 +190,10 @@ static NSAtomicStoreCacheNode *nodeOf(NSDictionary *tables, DarlingSQLEntity *en
     return node && [[[node objectID] entity] _isKindOfEntity:entity->entity] ? node : nil;
 }
 
-static void addTarget(NSMutableDictionary *cache, NSString *name, NSAtomicStoreCacheNode *target) {
+static void addTarget(NSMutableDictionary *cache, NSString *name, NSAtomicStoreCacheNode *target, BOOL ordered) {
     NSMutableSet *set = [cache objectForKey:name];
     if (set == nil) {
-        set = [NSMutableSet set];
+        set = DarlingMembers(ordered);
         [cache setObject:set forKey:name];
     }
     [set addObject:target];
@@ -240,7 +241,8 @@ static void addTarget(NSMutableDictionary *cache, NSString *name, NSAtomicStoreC
                     [cache setObject:value forKey:name];
             }
             for (DarlingSQLRelation *relation in relations) {
-                if (relation->kind == DarlingSQLJoin || ![relation->table isEqual:root->table])
+                if (relation->kind == DarlingSQLJoin || ![relation->table isEqual:root->table]
+                        || relation->orderColumn != nil && relation->kind == DarlingSQLForeign) // read by their keys below
                     continue;
                 int index = columnIndex(columns, relation->column);
                 if (index < 0 || sqlite3_column_type(statement, index) == SQLITE_NULL)
@@ -260,10 +262,17 @@ static void addTarget(NSMutableDictionary *cache, NSString *name, NSAtomicStoreC
         if (failed) break;
     }
     for (DarlingSQLRelation *relation in relations) {
-        if (failed || relation->kind != DarlingSQLJoin)
+        BOOL join = relation->kind == DarlingSQLJoin;
+        if (failed || !join && (relation->kind != DarlingSQLForeign || relation->orderColumn == nil))
             continue;
-        sqlite3_stmt *statement = [self _prepare:[[NSString stringWithFormat:@"SELECT %@,%@ FROM %@",
-            DarlingSQLQuote(relation->ownerColumn), DarlingSQLQuote(relation->targetColumn), DarlingSQLQuote(relation->table)] UTF8String]];
+        NSString *ownerColumn = join ? relation->ownerColumn : relation->column;
+        NSString *targetColumn = join ? relation->targetColumn : @"Z_PK";
+        // equal or missing keys, which another writer may leave, go by the object's number
+        NSString *order = relation->orderColumn ? [NSString stringWithFormat:@" ORDER BY %@,%@",
+            DarlingSQLQuote(relation->orderColumn), DarlingSQLQuote(targetColumn)] : @"";
+        sqlite3_stmt *statement = [self _prepare:[[NSString stringWithFormat:@"SELECT %@,%@ FROM %@ WHERE %@ IS NOT NULL%@",
+            DarlingSQLQuote(ownerColumn), DarlingSQLQuote(targetColumn), DarlingSQLQuote(relation->table),
+            DarlingSQLQuote(ownerColumn), order] UTF8String]];
         if (!statement) { failed = YES; break; }
         int status;
         while ((status = sqlite3_step(statement)) == SQLITE_ROW)
@@ -289,7 +298,7 @@ static void addTarget(NSMutableDictionary *cache, NSString *name, NSAtomicStoreC
         NSMutableDictionary *cache = [caches objectForKey:[NSString stringWithFormat:@"%@/%lld", relation->source->table, owner]];
         NSString *name = [relation->relationship name];
         if ([relation->relationship isToMany])
-            addTarget(cache, name, to);
+            addTarget(cache, name, to, [relation->relationship isOrdered]);
         else
             [cache setObject:to forKey:name];
     }
@@ -335,11 +344,21 @@ static void addTarget(NSMutableDictionary *cache, NSString *name, NSAtomicStoreC
     }
 }
 
+// The column of the ordering keys that an ordered inverse keeps beside a to-one relationship's column.
+- (NSString *)_orderColumnBeside:(DarlingSQLRelation *)toOne {
+    for (DarlingSQLRelation *relation in [_schema relations])
+        if (relation->kind == DarlingSQLForeign && relation->orderColumn != nil && [relation->table isEqual:toOne->table]
+            && [relation->column isEqual:toOne->column])
+            return relation->orderColumn;
+    return nil;
+}
+
 - (BOOL)_writeRow:(DarlingSQLEntity *)entity number:(long long)number version:(long long)version
            values:(NSDictionary *)values keys:(NSArray *)keys inserted:(BOOL)inserted
          newFiles:(NSMutableArray *)newFiles oldFiles:(NSMutableArray *)oldFiles conflicts:(const char *)conflicts
 {
     NSMutableArray *columns = [NSMutableArray array], *bound = [NSMutableArray array];
+    NSMutableString *cleared = [NSMutableString string];
     for (NSString *name in keys) {
         DarlingSQLColumn *column = [entity->attributes objectForKey:name];
         DarlingSQLRelation *relation = [entity->relations objectForKey:name];
@@ -357,6 +376,12 @@ static void addTarget(NSMutableDictionary *cache, NSString *name, NSAtomicStoreC
                     || ![[target entity] _isKindOfEntity:[relation->relationship destinationEntity]])
                     return NO;
             }
+            // a row that leaves one owner of an ordered relationship has no place with the next yet
+            NSString *order = inserted ? nil : [self _orderColumnBeside:relation];
+            if (order != nil)
+                [cleared appendFormat:@",%@=CASE WHEN %@ IS %@ THEN %@ ELSE NULL END", DarlingSQLQuote(order),
+                    DarlingSQLQuote(relation->column), target ? [[target referenceObject] description] : @"NULL",
+                    DarlingSQLQuote(order)];
             [columns addObject:relation->column];
             [bound addObject:target ? [NSArray arrayWithObject:[target referenceObject]] : [NSArray array]];
             if (relation->entityColumn != nil) {
@@ -379,6 +404,7 @@ static void addTarget(NSMutableDictionary *cache, NSString *name, NSAtomicStoreC
         [sql appendFormat:@"UPDATE %s%@ SET Z_OPT=%lld", conflicts, DarlingSQLQuote(entity->table), version + 1];
         for (NSString *column in columns)
             [sql appendFormat:@",%@=?", DarlingSQLQuote(column)];
+        [sql appendString:cleared];
         // The context has settled conflicts before; this catches a row written since.
         [sql appendFormat:@" WHERE Z_PK=%lld AND Z_ENT=%d AND ifnull(Z_OPT,1)=%lld", number, entity->number, version];
     }
@@ -400,11 +426,108 @@ static void addTarget(NSMutableDictionary *cache, NSString *name, NSAtomicStoreC
     return success;
 }
 
+// Ordering keys for members whose keys are now those given, 0 for none: as many of them as are in order stay, so that
+// a move writes few rows, and the others go between them, as macOS does it: 1024 apart at either end, halfway between
+// two, the first of a new list at 2048. Without room every key is given anew.
+static void orderKeys(long long *keys, NSUInteger count) {
+    // length[i] is that of the longest increasing run of keys that starts at i; head[n] the highest key starting one of n
+    NSUInteger *length = calloc(count, sizeof(*length)), longest = 0;
+    long long *head = calloc(count + 1, sizeof(*head));
+    char *stays = calloc(count, 1);
+
+    for (NSUInteger i = count; i-- > 0; ) {
+        if (keys[i] <= 0)
+            continue;
+        NSUInteger low = 0, high = longest;
+        while (low < high) {
+            NSUInteger middle = (low + high) / 2;
+            if (head[middle + 1] > keys[i]) low = middle + 1; else high = middle;
+        }
+        length[i] = low + 1;
+        if (low + 1 > longest) { longest = low + 1; head[longest] = keys[i]; }
+        else if (keys[i] > head[low + 1]) head[low + 1] = keys[i];
+    }
+    // of the longest runs the one of the earliest members stays
+    long long last = 0;
+    NSUInteger needed = longest;
+    for (NSUInteger i = 0; i < count && needed > 0; i++)
+        if (length[i] >= needed && keys[i] > last) {
+            stays[i] = 1;
+            last = keys[i];
+            needed--;
+        }
+    BOOL anew = longest == 0;
+    for (NSUInteger start = 0; !anew && start < count; ) {
+        if (stays[start]) { start++; continue; }
+        NSUInteger end = start;
+        while (end < count && !stays[end]) end++;
+        long long run = end - start, low = start > 0 ? keys[start - 1] : 0, high = end < count ? keys[end] : 0;
+        long long step = 1024, first;
+        if (end == count)
+            first = low + 1024;
+        else if (start == 0 && high > 1024 * run)
+            first = high - 1024 * run;
+        else {
+            step = (high - low) / (run + 1);
+            first = low + step;
+        }
+        if (step < 1)
+            anew = YES;
+        else
+            for (NSUInteger i = start; i < end; i++)
+                keys[i] = first + step * (long long)(i - start);
+        start = end;
+    }
+    if (anew)
+        for (NSUInteger i = 0; i < count; i++)
+            keys[i] = 2048 + 1024 * (long long)i;
+    free(length); free(head); free(stays);
+}
+
 static NSString *numberList(NSSet *targets) {
     NSMutableArray *numbers = [NSMutableArray array];
     for (NSManagedObjectID *target in targets)
         [numbers addObject:[[target referenceObject] description]];
     return [numbers componentsJoinedByString:@","];
+}
+
+// Writes the ordering keys of an ordered relationship's rows: those of owner, found by the number of their target.
+- (BOOL)_writeOrderOf:(NSArray *)targets in:(DarlingSQLRelation *)relation owner:(long long)number {
+    NSUInteger count = [targets count];
+    if (count == 0)
+        return YES;
+    // a relationship held by the objects' own rows, or by a join table
+    BOOL join = relation->kind == DarlingSQLJoin;
+    NSString *table = DarlingSQLQuote(relation->table), *order = DarlingSQLQuote(relation->orderColumn),
+             *owner = DarlingSQLQuote(join ? relation->ownerColumn : relation->column),
+             *column = DarlingSQLQuote(join ? relation->targetColumn : @"Z_PK");
+    sqlite3_stmt *statement = [self _prepare:[[NSString stringWithFormat:@"SELECT %@,%@ FROM %@ WHERE %@=%lld",
+        column, order, table, owner, number] UTF8String]];
+    if (!statement)
+        return NO;
+    NSMutableDictionary *written = [NSMutableDictionary dictionary];
+    int status;
+    while ((status = sqlite3_step(statement)) == SQLITE_ROW)
+        [written setObject:[NSNumber numberWithLongLong:sqlite3_column_int64(statement, 1)]
+                    forKey:[NSNumber numberWithLongLong:sqlite3_column_int64(statement, 0)]];
+    sqlite3_finalize(statement);
+    if (status != SQLITE_DONE)
+        return NO;
+    long long *keys = calloc(count, sizeof(*keys));
+    for (NSUInteger i = 0; i < count; i++)
+        keys[i] = [[written objectForKey:[NSNumber numberWithLongLong:
+                       [[[targets objectAtIndex:i] referenceObject] longLongValue]]] longLongValue];
+    orderKeys(keys, count);
+    BOOL success = YES;
+    for (NSUInteger i = 0; success && i < count; i++) {
+        long long other = [[[targets objectAtIndex:i] referenceObject] longLongValue];
+        NSNumber *was = [written objectForKey:[NSNumber numberWithLongLong:other]];
+        if (was == nil || [was longLongValue] != keys[i])
+            success = [self _run:[NSString stringWithFormat:@"UPDATE %@ SET %@=%lld WHERE %@=%lld AND %@=%lld", table,
+                order, keys[i], owner, number, column, other]];
+    }
+    free(keys);
+    return success;
 }
 
 - (BOOL)_writeRelations:(DarlingSQLEntity *)entity number:(long long)number values:(NSDictionary *)values keys:(NSArray *)keys {
@@ -428,12 +551,9 @@ static NSString *numberList(NSSet *targets) {
                 if (![self _run:[NSString stringWithFormat:@"UPDATE %@ SET %@=%lld%@ WHERE Z_PK=%lld AND %@ IS NOT %lld", table,
                         column, number, order ? [NSString stringWithFormat:@",%@=NULL", order] : @"", other, column, number]])
                     return NO;
-                // an object keeps its place; a new one goes to the end
-                if (order && ![self _run:[NSString stringWithFormat:
-                        @"UPDATE %@ SET %@=(SELECT ifnull(max(%@),0)+1024 FROM %@ WHERE %@=%lld) WHERE Z_PK=%lld AND %@ IS NULL",
-                        table, order, order, table, column, number, other, order]])
-                    return NO;
             }
+            if (order && ![self _writeOrderOf:[targets allObjects] in:relation owner:number])
+                return NO;
         } else {
             NSString *owner = DarlingSQLQuote(relation->ownerColumn), *column = DarlingSQLQuote(relation->targetColumn);
             if (![self _run:[NSString stringWithFormat:@"DELETE FROM %@ WHERE %@=%lld AND %@ NOT IN (%@)", table, owner, number,
@@ -444,11 +564,9 @@ static NSString *numberList(NSSet *targets) {
                 if (![self _run:[NSString stringWithFormat:@"INSERT OR IGNORE INTO %@ (%@,%@) VALUES(%lld,%lld)", table, owner,
                         column, number, other]])
                     return NO;
-                if (order && ![self _run:[NSString stringWithFormat:
-                        @"UPDATE %@ SET %@=(SELECT ifnull(max(%@),0)+1024 FROM %@ WHERE %@=%lld) WHERE %@=%lld AND %@=%lld AND %@ IS NULL",
-                        table, order, order, table, owner, number, owner, number, column, other, order]])
-                    return NO;
             }
+            if (order && ![self _writeOrderOf:[targets allObjects] in:relation owner:number])
+                return NO;
         }
     }
     return YES;

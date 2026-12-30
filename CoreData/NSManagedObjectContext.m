@@ -25,6 +25,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSCompoundPredicate.h>
 #import <Foundation/NSExpression.h>
 #import "NSManagedObject-Private.h"
+#import "NSOrderedRelationship.h"
 #import "NSManagedObjectContext-Private.h"
 #import "NSManagedObjectID-Private.h"
 #import "NSPersistentStoreCoordinator-Private.h"
@@ -239,6 +240,27 @@ static NSMutableSet *relatedObjects(id value) {
     // reported also when it equals the saved state again, as macOS 26.7.3 sends objectWillChange
     if ([[object managedObjectContext] objectRegisteredForID: [object objectID]] == object)
         [[object managedObjectContext] _reportUpdatedByUndo: [NSSet setWithObject: object]];
+}
+
+// An ordered relationship is taken back to what it held, in its order; each side has a record of its own.
+- (void) undoOrder: (NSDictionary *) change {
+    NSManagedObject *object = [change objectForKey: @"object"];
+    NSManagedObjectContext *context = [object managedObjectContext];
+    NSString *key = [change objectForKey: @"key"];
+    NSMutableSet *members = DarlingMembers(YES);
+
+    if ([context objectRegisteredForID: [object objectID]] != object)
+        return;
+    [context _noteSnapshotEvents: NSSnapshotEventUndoUpdate of: object];
+    for (NSManagedObjectID *objectID in [change objectForKey: @"members"])
+        if ([objectID isTemporaryID] == NO || [context objectRegisteredForID: objectID] != nil)
+            [members addObject: objectID];
+    [object willChangeValueForKey: key];
+    [object _setPrimitiveIDs: members forKey: key];
+    [object didChangeValueForKey: key];
+    if (![[context undoManager] isRedoing])
+        [context _objectDidChangeThroughUndo: object];
+    [context _reportUpdatedByUndo: [NSSet setWithObject: object]];
 }
 
 // Undo and redo take back what one side of a relationship gained and lost, so what it got since by other means stays
@@ -734,7 +756,7 @@ static BOOL writtenSince(NSArray *conflicts, NSDictionary *handed) {
 static NSSet *merged(NSSet *ids, NSSet *on, NSSet *off, BOOL toMany) {
     if (!toMany && [on count] > 0)
         return on;
-    NSMutableSet *result = [NSMutableSet setWithSet: ids];
+    NSMutableSet *result = [[ids mutableCopy] autorelease]; // an ordered relationship's keeps its order
 
     if (off != nil)
         [result minusSet: off];
@@ -2482,8 +2504,10 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
         return;
     [referrer _setUnused: NO];
     [referrer willChangeValueForKey: key];
-    [referrer _setPrimitiveIDs: (toMany ? [(current ?: [NSSet set]) setByAddingObject: [object objectID]]
-            : (id) [object objectID]) forKey: key];
+    NSMutableSet *members = [[(current ?: [NSSet set]) mutableCopy] autorelease];
+    if (toMany)
+        [members addObject: [object objectID]];
+    [referrer _setPrimitiveIDs: (toMany ? (id) members : (id) [object objectID]) forKey: key];
     [referrer didChangeValueForKey: key];
 }
 
@@ -2765,6 +2789,17 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
                                      object: [NSDictionary dictionaryWithObjectsAndKeys:
                                                                    object, @"object", keyPath, @"key",
                                                                    old ?: [NSNull null], @"value", nil]];
+        } else if (_undoManager != nil && relationship
+                && [[[[object entity] relationshipsByName] objectForKey: keyPath] isOrdered]) {
+            NSSet *before = [object _takeOrderBefore: keyPath];
+
+            if (before != nil)
+                [self _registerUndoWithSelector: @selector(undoOrder:)
+                                         object: [NSDictionary dictionaryWithObjectsAndKeys:
+                                                                       object, @"object", keyPath, @"key",
+                                                                       before, @"members", nil]];
+            if (deleted && ![_undoManager isUndoing] && ![_undoManager isRedoing])
+                [self _registerUndoWithSelector: @selector(undoDelete:) object: object];
         } else if (_undoManager != nil && relationship) {
             // Copies: the old and new values may be live views. Both are empty when the same value was set again,
             // which is an undo step too (macOS 26.7.3).
@@ -3073,11 +3108,11 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
 // of an inserted object (an undone insertion has no row). Memory keeps what it has.
 - (id) _storableIDs: (id) value {
     if ([value isKindOfClass: [NSSet class]]) {
-        NSMutableSet *kept = [NSMutableSet set];
+        NSMutableSet *kept = [[value mutableCopy] autorelease]; // in its order, where it has one
 
-        for (NSManagedObjectID *objectID in value)
-            if ([self _storableIDs: objectID] != nil)
-                [kept addObject: objectID];
+        for (NSManagedObjectID *objectID in [value allObjects])
+            if ([self _storableIDs: objectID] == nil)
+                [kept removeObject: objectID];
         return kept;
     }
     if (![value isKindOfClass: [NSManagedObjectID class]])

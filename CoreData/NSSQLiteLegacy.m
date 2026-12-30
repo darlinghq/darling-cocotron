@@ -5,6 +5,7 @@
 // Reading the layout Darling's SQLite store had before it took macOS's: one table of objects and one of values.
 
 #import "NSSQLitePersistentStore-Private.h"
+#import "NSOrderedRelationship.h"
 #import "NSManagedObjectID-Private.h"
 #import "NSEntityDescription-Private.h"
 #include <limits.h>
@@ -42,6 +43,10 @@ static NSNumber *numberFromRowKey(NSString *key, NSString *entityName) {
         value = value * 10 + (c - '0');
     }
     return value > 0 ? [NSNumber numberWithLongLong:value] : nil;
+}
+
+static NSInteger compareReferences(id a, id b, void *context) {
+    return [[[a objectID] referenceObject] compare:[[b objectID] referenceObject]];
 }
 
 @implementation NSSQLitePersistentStore (DarlingLegacy)
@@ -183,7 +188,7 @@ static NSNumber *numberFromRowKey(NSString *key, NSString *entityName) {
         NSMutableDictionary *cache = [caches objectForKey:source];
         if ([relationship isToMany]) {
             NSMutableSet *set = [cache objectForKey:key];
-            if (!set) { set = [NSMutableSet set]; [cache setObject:set forKey:key]; }
+            if (!set) { set = DarlingMembers([relationship isOrdered]); [cache setObject:set forKey:key]; }
             [set addObject:target];
         } else {
             if ([cache objectForKey:key]) { status = SQLITE_CORRUPT; break; }
@@ -192,6 +197,17 @@ static NSNumber *numberFromRowKey(NSString *key, NSString *entityName) {
     }
     sqlite3_finalize(statement);
     if (status != SQLITE_DONE) { DarlingStoreError(error, NSPersistentStoreOpenError); return nil; }
+    // the earlier layout kept no order: an ordered relationship gets its objects by their numbers, the oldest first
+    for (NSString *reference in caches)
+        for (id value in [[caches objectForKey:reference] allValues])
+            if ([value isKindOfClass:[DarlingOrderedMembers class]])
+            {
+                NSMutableOrderedSet *members = [value orderedMembers];
+                NSArray *sorted = [[members array] sortedArrayUsingFunction:compareReferences context:NULL];
+
+                [members removeAllObjects];
+                [members addObjectsFromArray:sorted];
+            }
     for (NSString *reference in nodes) [[nodes objectForKey:reference] setPropertyCache:[caches objectForKey:reference]];
     return nodes;
 }
