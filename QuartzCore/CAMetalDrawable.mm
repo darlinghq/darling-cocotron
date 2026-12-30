@@ -243,15 +243,7 @@ static bool glImportsMemoryObjects(const std::shared_ptr<Indium::PrivateDevice>&
 };
 
 bool CAMetalDrawableGLImportsSemaphores() {
-	GLint count = 0;
-	glGetIntegerv(GL_NUM_EXTENSIONS, &count);
-	for (GLint i = 0; i < count; ++i) {
-		const char* name = reinterpret_cast<const char*>(glGetStringi(GL_EXTENSIONS, i));
-		if (name && strcmp(name, "GL_EXT_semaphore_fd") == 0) {
-			return true;
-		}
-	}
-	return false;
+	return _CGLHostHasExtension("GL_EXT_semaphore_fd") > 0;
 };
 
 // Whether the drawable's image is to be shared with GL as a DMA-BUF (see CAMetalZeroCopy.h). Says why not, once, when
