@@ -1015,8 +1015,11 @@ void CGContextSetShouldAntialiasFonts(CGContextRef context, bool shouldAntialias
     O2ContextSetShouldAntialiasFonts((O2ContextRef)context, shouldAntialiasFonts);
 }
 
+// SPI. The styles are not implemented: whether text is antialiased stays what
+// CGContextSetShouldAntialiasFonts set, whatever the style (0 is the default style, not "off").
 void CGContextSetFontAntialiasingStyle(CGContextRef context, int style) {
-    O2ContextSetShouldAntialiasFonts((O2ContextRef)context, style != 0);
+    (void) context;
+    (void) style;
 }
 
 bool CGContextGetShouldAntialiasFonts(CGContextRef context) {

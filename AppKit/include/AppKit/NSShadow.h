@@ -31,7 +31,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 @property (nonatomic, assign) NSSize shadowOffset;
-@property (nonatomic, retain, nullable) id shadowColor;
+@property (nonatomic, copy, nullable) NSColor *shadowColor;
 @property (nonatomic, assign) CGFloat shadowBlurRadius;
 
 - (void) set;

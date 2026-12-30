@@ -153,32 +153,38 @@ bool CTFontManagerRegisterFontsForURLs(CFArrayRef fontURLs, CTFontManagerScope s
     CFIndex count = fontURLs != NULL ? CFArrayGetCount(fontURLs) : 0;
     NSMutableArray *errList = [NSMutableArray array];
     NSMutableArray *added = [NSMutableArray array];
+    bool failed = false;
     for (CFIndex i = 0; i < count; i++) {
         CFURLRef url = (CFURLRef) CFArrayGetValueAtIndex(fontURLs, i);
         CFErrorRef err = NULL;
         if (registerFontsForURL(url, scope, errors != NULL ? &err : NULL)) {
             if (url != NULL)
                 [added addObject: (NSURL *) url];
-        } else if (err != NULL) {
-            [errList addObject: (NSError *) err];
-            CFRelease(err);
+        } else {
+            failed = true;
+            if (err != NULL) {
+                [errList addObject: (NSError *) err];
+                CFRelease(err);
+            }
         }
     }
     if ([added count] > 0)
         postFontsChanged(kCTFontManagerAvailableFontURLsAddedKey, added);
     if (errors != NULL)
         *errors = [errList count] > 0 ? (CFArrayRef) [errList copy] : NULL;
-    return [errList count] == 0;
+    return !failed;
 }
 
 bool CTFontManagerUnregisterFontsForURLs(CFArrayRef fontURLs, CTFontManagerScope scope, CFArrayRef * errors)
 {
     CFIndex count = fontURLs != NULL ? CFArrayGetCount(fontURLs) : 0;
     NSMutableArray *errList = [NSMutableArray array];
+    bool failed = false;
     for (CFIndex i = 0; i < count; i++) {
         CFURLRef url = (CFURLRef) CFArrayGetValueAtIndex(fontURLs, i);
         CFErrorRef err = NULL;
         if (!CTFontManagerUnregisterFontsForURL(url, scope, errors != NULL ? &err : NULL)) {
+            failed = true;
             if (err != NULL) {
                 [errList addObject: (NSError *) err];
                 CFRelease(err);
@@ -187,7 +193,7 @@ bool CTFontManagerUnregisterFontsForURLs(CFArrayRef fontURLs, CTFontManagerScope
     }
     if (errors != NULL)
         *errors = [errList count] > 0 ? (CFArrayRef) [errList copy] : NULL;
-    return [errList count] == 0;
+    return !failed;
 }
 
 // The codes are those of macOS 26.7.3, except that macOS also answers NotRegistered for a scope other than that of the
