@@ -35,6 +35,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSImage.h>
 #import <AppKit/NSImageView.h>
 #import <AppKit/NSMainMenuView.h>
+#import "private-include/AppKit/NSMenuBarController.h"
 #import <AppKit/NSGlobalMenu+Private.h>
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSMenuItem.h>
@@ -1272,6 +1273,8 @@ static NSArray *onScreenWindowDescriptions(void) {
 
         NS_EXTRA(NSWindow, self)->_menuView = [[NSMainMenuView alloc] initWithFrame: menuFrame
                                                      menu: NS_EXTRA(NSWindow, self)->_menu];
+        // As in the menu bar, the first menu of the strip carries the application name.
+        [NS_EXTRA(NSWindow, self)->_menuView setApplicationName: [NSMenuBarController applicationName]];
         [NS_EXTRA(NSWindow, self)->_menuView setAutoresizingMask: NSViewWidthSizable | NSViewMinYMargin];
         [_backgroundView addSubview: NS_EXTRA(NSWindow, self)->_menuView];
         // The strip is there for a menu set later, and takes no room until there are items to show.
@@ -3917,8 +3920,10 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     NS_EXTRA(NSWindow, self)->_flushNeeded = NO;
     BOOL doFlush = YES;
 
+    // An OpenGL content view shows its own pixels. That leaves nothing to flush only when it covers the whole window: a
+    // menu in the window (and whatever else the frame view draws around the content) is in the backing.
     if ([self isOpaque] && [_contentView isKindOfClass: [NSOpenGLView class]] &&
-        [_contentView isOpaque]) {
+        [_contentView isOpaque] && NSContainsRect([_contentView frame], [_backgroundView bounds])) {
         doFlush = NO;
     }
     if (doFlush) {

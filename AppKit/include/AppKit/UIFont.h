@@ -24,11 +24,38 @@ enum {
     UIFontDescriptorTraitLooseLeading = 1u << 16,
 };
 
+@class UIFontDescriptor;
+
+typedef NSString *UIFontTextStyle NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(UIFont.TextStyle);
+APPKIT_EXPORT UIFontTextStyle const UIFontTextStyleLargeTitle;
+APPKIT_EXPORT UIFontTextStyle const UIFontTextStyleTitle1;
+APPKIT_EXPORT UIFontTextStyle const UIFontTextStyleTitle2;
+APPKIT_EXPORT UIFontTextStyle const UIFontTextStyleTitle3;
+APPKIT_EXPORT UIFontTextStyle const UIFontTextStyleHeadline;
+APPKIT_EXPORT UIFontTextStyle const UIFontTextStyleSubheadline;
+APPKIT_EXPORT UIFontTextStyle const UIFontTextStyleBody;
+APPKIT_EXPORT UIFontTextStyle const UIFontTextStyleCallout;
+APPKIT_EXPORT UIFontTextStyle const UIFontTextStyleFootnote;
+APPKIT_EXPORT UIFontTextStyle const UIFontTextStyleCaption1;
+APPKIT_EXPORT UIFontTextStyle const UIFontTextStyleCaption2;
+
 @interface UIFontDescriptor : NSFontDescriptor
 
 @property(readonly, nullable) NSString *postscriptName;
++ (UIFontDescriptor *)preferredFontDescriptorWithTextStyle:(UIFontTextStyle)style;
 
 @end
+
+typedef CGFloat UIFontWeight NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(UIFont.Weight);
+APPKIT_EXPORT const UIFontWeight UIFontWeightUltraLight;
+APPKIT_EXPORT const UIFontWeight UIFontWeightThin;
+APPKIT_EXPORT const UIFontWeight UIFontWeightLight;
+APPKIT_EXPORT const UIFontWeight UIFontWeightRegular;
+APPKIT_EXPORT const UIFontWeight UIFontWeightMedium;
+APPKIT_EXPORT const UIFontWeight UIFontWeightSemibold;
+APPKIT_EXPORT const UIFontWeight UIFontWeightBold;
+APPKIT_EXPORT const UIFontWeight UIFontWeightHeavy;
+APPKIT_EXPORT const UIFontWeight UIFontWeightBlack;
 
 @interface UIFont : NSObject <NSCopying, NSSecureCoding> {
     NSFont *_font;
@@ -37,11 +64,11 @@ enum {
 + (nullable UIFont *) fontWithName: (NSString *) fontName size: (CGFloat) fontSize;
 + (UIFont *) fontWithDescriptor: (NSFontDescriptor *) descriptor size: (CGFloat) pointSize;
 + (UIFont *) systemFontOfSize: (CGFloat) fontSize;
-+ (UIFont *) systemFontOfSize: (CGFloat) fontSize weight: (CGFloat) weight;
++ (UIFont *) systemFontOfSize: (CGFloat) fontSize weight: (UIFontWeight) weight;
 + (UIFont *) boldSystemFontOfSize: (CGFloat) fontSize;
 + (UIFont *) italicSystemFontOfSize: (CGFloat) fontSize;
-+ (UIFont *) monospacedSystemFontOfSize: (CGFloat) fontSize weight: (CGFloat) weight;
-+ (UIFont *) monospacedDigitSystemFontOfSize: (CGFloat) fontSize weight: (CGFloat) weight;
++ (UIFont *) monospacedSystemFontOfSize: (CGFloat) fontSize weight: (UIFontWeight) weight;
++ (UIFont *) monospacedDigitSystemFontOfSize: (CGFloat) fontSize weight: (UIFontWeight) weight;
 + (NSArray<NSString *> *) familyNames;
 + (NSArray<NSString *> *) fontNamesForFamilyName: (NSString *) familyName;
 
@@ -55,8 +82,9 @@ enum {
 @property(readonly) CGFloat leading;
 @property(readonly) CGFloat lineHeight;
 
++ (UIFont *) preferredFontForTextStyle: (UIFontTextStyle) style;
 - (UIFont *) fontWithSize: (CGFloat) fontSize;
-- (UIFontDescriptor *) fontDescriptor;
+@property(readonly) UIFontDescriptor *fontDescriptor;
 
 // The NSFont this one wraps: AppKit text layout needs a real NSFont (a CTFontRef).
 - (NSFont *) _wrappedFont;

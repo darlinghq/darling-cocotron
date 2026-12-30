@@ -19,5 +19,26 @@
 
 #import <QuartzCore/CALayer.h>
 
-@interface CAReplicatorLayer : CALayer
+@interface CAReplicatorLayer : CALayer {
+  @private
+    // declared here for the fragile runtime (i386 and ppc), which has no instance variables of @synthesize's own
+    NSInteger _instanceCount;
+    BOOL _preservesDepth;
+    CFTimeInterval _instanceDelay;
+    CATransform3D _instanceTransform;
+    CGColorRef _instanceColor;
+    float _instanceRedOffset;
+    float _instanceGreenOffset;
+    float _instanceBlueOffset;
+    float _instanceAlphaOffset;
+}
+@property NSInteger instanceCount;
+@property BOOL preservesDepth;
+@property CFTimeInterval instanceDelay;
+@property CATransform3D instanceTransform;
+@property (nullable) CGColorRef instanceColor;
+@property float instanceRedOffset;
+@property float instanceGreenOffset;
+@property float instanceBlueOffset;
+@property float instanceAlphaOffset;
 @end

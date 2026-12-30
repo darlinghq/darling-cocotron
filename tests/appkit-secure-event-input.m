@@ -98,14 +98,19 @@ static int other(const char *path, const char *answer) {
         }
         if (command == 'x')
             execl(path, path, "other", "x", NULL);
+        // Whether such a panel can have the keyboard at all: on X11; no Wayland client can take it without being activated.
+        if (command == 'n' &&
+            ![[NSClassFromString(@"NSDisplay") currentDisplay] respondsToSelector: @selector(panelsTakeKeyboardWithoutActivating)])
+            command = '!';
         write(STDOUT_FILENO, &command, 1);
     }
     return 0;
 }
 
-static void tell(char command) {
+static char tell(char command) {
     write(commands[1], &command, 1);
     read(answers[0], &command, 1);
+    return command;
 }
 
 static void startOther(void) {
@@ -196,8 +201,10 @@ int main(int argc, char **argv) {
     tell('w');
     pid_t front = child;
     commands[1] = first[0], answers[0] = first[1], child = firstChild;
-    tell('n');
-    expect(IsSecureEventInputEnabled(), "a secure text field in a nonactivating panel has the keyboard");
+    if (tell('n') == '!')
+        printf("SKIP a secure text field in a nonactivating panel (the panel cannot take the keyboard here)\n");
+    else
+        expect(IsSecureEventInputEnabled(), "a secure text field in a nonactivating panel has the keyboard");
     tell('c');
     expect(!IsSecureEventInputEnabled(), "that panel is closed");
     kill(front, SIGKILL);

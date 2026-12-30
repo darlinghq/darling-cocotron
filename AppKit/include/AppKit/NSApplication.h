@@ -175,6 +175,7 @@ typedef NSString *NSAboutPanelOptionKey NS_TYPED_ENUM;
         NSDisplay *_display;
         NSMenu *_windowsMenu;
         NSMenu *_servicesMenu;
+        NSMenu *_appleMenu;
         NSMenu *_helpMenu;
 
         NSImage *_applicationIconImage;

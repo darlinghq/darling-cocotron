@@ -78,6 +78,7 @@ typedef NS_OPTIONS(NSUInteger, NSControlEvents) {
         BOOL _celllessDisabled; // zero-initialized NO means enabled by default when _cell == nil
         BOOL _ignoresMultiClick;
         NSMutableArray *_controlTargets;
+        NSInteger _toolbarAppearance; // GUESS: private toolbar appearance value stored as scalar
     NS_EXTRA_IVARS_END(NSControl)
 }
 
