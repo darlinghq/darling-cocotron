@@ -434,6 +434,10 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
 
 @synthesize styleFlags = _styleFlags;
 
+- (BOOL) ignoresMouse {
+    return (_styleFlags & kCGSWindowStyleIgnoresMouse) != 0;
+}
+
 - (CGError) setStyle: (uint32_t) styleFlags {
     _styleFlags = styleFlags;
     return kCGSErrorSuccess;
@@ -1080,6 +1084,12 @@ CGError _CGSWindowBeginMove(CGSConnectionID cid, CGSWindowID wid)
     if (window == nil)
         return kCGErrorIllegalArgument;
     return [window beginToplevelMoveByWindowSystem];
+}
+
+bool _CGSWindowIgnoresMouse(CGSConnectionID cid, CGSWindowID wid)
+{
+    CGS_SCOPED_POOL;
+    return [_CGSConnectionForID(cid) windowIgnoresMouse: wid];
 }
 
 CGError _CGSWindowSetOwner(CGSConnectionID cid, CGSWindowID wid, CGSWindowID owner)

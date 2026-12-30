@@ -1086,8 +1086,10 @@ static NSArray *onScreenWindowDescriptions(void) {
         if (!CGRectMakeWithDictionaryRepresentation((CFDictionaryRef) [description objectForKey: (NSString *) kCGWindowBounds],
                                                     &bounds))
             continue;
-        if (CGRectContainsPoint(bounds, cgPoint))
-            return [[description objectForKey: (NSString *) kCGWindowNumber] integerValue];
+        // A press goes through a window that ignores the mouse to what is below it.
+        NSInteger number = [[description objectForKey: (NSString *) kCGWindowNumber] integerValue];
+        if (CGRectContainsPoint(bounds, cgPoint) && !_CGSWindowIgnoresMouse(CGSMainConnectionID(), (CGSWindowID) number))
+            return number;
     }
     return 0;
 }
