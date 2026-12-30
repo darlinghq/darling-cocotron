@@ -2,19 +2,31 @@
 //
 // Licensed under the MIT license, the same as the rest of this project.
 //
-// Keys posted with CGEventPost() on Wayland, where the desktop's RemoteDesktop portal gives them to other programs after
+// Events posted with CGEventPost() on Wayland, where the desktop's RemoteDesktop portal gives them to other programs after
 // it has asked the user. Driven by cg-event-post-portal/run.py, which stands in for the portal. Modes:
 //   preflight 0|1  only asks whether posting is possible
-//   other          posts keys while no window of this process is there, and exits with one held
+//   other          posts while no window of this process is there, and exits with a key and a button held
+//   points X Y...  posts a movement of the pointer to each of these places, a click and a scroll event at the first
+//                  one, and a scroll event that names no place
+//   many           posts thousands of movements to the window of another program: the memory in use does not grow
+//   window         that other program, which waits for a click
+//   user           clicks in the window of another program, opens a window there, and the user clicks at the same place
+//   mouse          posts to a window of its own, allowed: each mouse event is seen once, as the keys are in "own"
 //   own            posts to a window of its own, allowed: each key is seen once at the event tap and in the application
 //   late           the same with many keys, read more than two seconds later
 //   picky          posts to a window of its own, and the desktop does not take the second of the two keys
-//   ended          posts to a window of its own before the answer, and after the session was refused or has ended
+//   ended          posts to a window of its own before the answer, and after the session was refused, has ended, or does not
+//                  have the keyboard
 //   silent         the user never answers
 
 #import <Cocoa/Cocoa.h>
+#include <malloc/malloc.h>
+#include <signal.h>
+#include <spawn.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 static int failures;
@@ -24,6 +36,7 @@ enum { kKeyA = 0, kKeyS = 1, kKeyCommand = 55, kKeyShift = 56, kUserData = 0x515
 
 static int tapped[32], arrived[32], marked;
 static char characters[64];
+static CGFloat scrolledX, scrolledY;
 
 static void key(CGKeyCode code, bool down, CGEventFlags flags) {
 	CGEventRef event = CGEventCreateKeyboardEvent(NULL, code, down);
@@ -39,6 +52,26 @@ static CGEventRef tap(CGEventTapProxy proxy, CGEventType type, CGEventRef event,
 	return event;
 }
 
+static void mouse(CGEventType type, CGFloat x, CGFloat y, CGEventFlags flags) {
+	CGMouseButton button = type == kCGEventRightMouseDown || type == kCGEventRightMouseUp ? kCGMouseButtonRight :
+		type == kCGEventOtherMouseDown || type == kCGEventOtherMouseUp ? 3 : kCGMouseButtonLeft;
+	CGEventRef event = CGEventCreateMouseEvent(NULL, type, CGPointMake(x, y), button);
+	CGEventSetFlags(event, flags);
+	CGEventSetIntegerValueField(event, kCGEventSourceUserData, kUserData);
+	CGEventPost(kCGHIDEventTap, event);
+	CFRelease(event);
+}
+
+// Without a place when x is less than zero.
+static void scroll(CGScrollEventUnit unit, int32_t up, int32_t left, CGFloat x, CGFloat y) {
+	CGEventRef event = CGEventCreateScrollWheelEvent(NULL, unit, 2, up, left);
+	if (x >= 0)
+		CGEventSetLocation(event, CGPointMake(x, y));
+	CGEventSetIntegerValueField(event, kCGEventSourceUserData, kUserData);
+	CGEventPost(kCGHIDEventTap, event);
+	CFRelease(event);
+}
+
 static void run(NSTimeInterval seconds) {
 	NSDate *end = [NSDate dateWithTimeIntervalSinceNow: seconds];
 	while (end.timeIntervalSinceNow > 0) {
@@ -51,6 +84,10 @@ static void run(NSTimeInterval seconds) {
 				marked++;
 			if (event.type == NSEventTypeKeyDown)
 				strlcat(characters, event.characters.UTF8String, sizeof(characters));
+			if (event.type == NSEventTypeScrollWheel) {
+				scrolledX += event.scrollingDeltaX;
+				scrolledY += event.scrollingDeltaY;
+			}
 			// The keys do nothing in the window.
 			if (event.type != NSEventTypeKeyDown && event.type != NSEventTypeKeyUp)
 				[NSApp sendEvent: event];
@@ -66,11 +103,24 @@ static void forget(void) {
 	marked = 0;
 }
 
+// Without a frame, so that the desktop can be told to put it where the program believes it is: its corner is at
+// 100, 420.
+@interface Window : NSWindow
+@end
+
+@implementation Window
+- (BOOL) canBecomeKeyWindow {
+	return YES;
+}
+@end
+
 static void openWindow(void) {
 	[NSApplication sharedApplication];
 	[NSApp setActivationPolicy: NSApplicationActivationPolicyRegular];
-	NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(100, 100, 300, 200)
-		styleMask: NSWindowStyleMaskTitled backing: NSBackingStoreBuffered defer: NO];
+	NSWindow *window = [[Window alloc] initWithContentRect: NSMakeRect(100, 100, 300, 200)
+		styleMask: NSWindowStyleMaskBorderless backing: NSBackingStoreBuffered defer: NO];
+	window.title = @"portal";
+	window.acceptsMouseMovedEvents = YES;
 	[window makeKeyAndOrderFront: nil];
 	[NSApp activateIgnoringOtherApps: YES];
 	CFMachPortRef port = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionListenOnly,
@@ -92,6 +142,73 @@ static void expect(const char *when, int downs, int ups, int modifiers, const ch
 	CHECK(marked == downs + ups + modifiers);
 	CHECK(strcmp(characters, text) == 0);
 	forget();
+}
+
+// The mouse events, each of them once at the tap and in the application. The tap alone sees the movements away from the
+// window, which reach whatever is there.
+static void expectMouse(const char *when, int away, int moved, int left, int dragged, int right, int other,
+		int scrolled) {
+	const struct {
+		const char *name;
+		CGEventType type;
+		int count;
+	} all[] = {
+		{ "moved", kCGEventMouseMoved, moved }, { "left down", kCGEventLeftMouseDown, left },
+		{ "left up", kCGEventLeftMouseUp, left }, { "dragged", kCGEventLeftMouseDragged, dragged },
+		{ "right down", kCGEventRightMouseDown, right }, { "right up", kCGEventRightMouseUp, right },
+		{ "other down", kCGEventOtherMouseDown, other }, { "other up", kCGEventOtherMouseUp, other },
+		{ "scrolled", kCGEventScrollWheel, scrolled },
+	};
+	int total = 0;
+	for (int i = 0; i < 9; i++) {
+		printf("%s: %s %d/%d (tap/application)\n", when, all[i].name, tapped[all[i].type], arrived[all[i].type]);
+		CHECK(tapped[all[i].type] == all[i].count + (i == 0 ? away : 0));
+		CHECK(arrived[all[i].type] == all[i].count);
+		total += all[i].count;
+	}
+	printf("%s: marked %d, scrolled %g and %g\n", when, marked, scrolledY, scrolledX);
+	CHECK(marked == total);
+	scrolledX = scrolledY = 0;
+	forget();
+}
+
+// Another program, with a window where the one of this process would be.
+static pid_t openOther(const char *program) {
+	extern char **environ;
+	char *arguments[] = { (char *) program, "window", NULL };
+	pid_t child = 0;
+	CHECK(posix_spawn(&child, program, NULL, NULL, arguments, environ) == 0);
+	sleep(4);
+	return child;
+}
+
+static bool closeOther(pid_t child) {
+	int status = -1;
+	return waitpid(child, &status, 0) == child && status == 0;
+}
+
+static int compare(const void *a, const void *b) {
+	return *(const double *) a < *(const double *) b ? -1 : 1;
+}
+
+// Posts movements and gives the median time of one, in microseconds.
+static double postMany(int count) {
+	double *times = malloc(count * sizeof(double));
+	for (int i = 0; i < count; i++) {
+		uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+		mouse(kCGEventMouseMoved, 120 + i % 200, 440 + i % 100, 0);
+		times[i] = (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start) / 1000.0;
+	}
+	qsort(times, count, sizeof(double), compare);
+	double median = times[count / 2];
+	free(times);
+	return median;
+}
+
+static size_t memoryInUse(void) {
+	malloc_statistics_t statistics;
+	malloc_zone_statistics(NULL, &statistics);
+	return statistics.size_in_use;
 }
 
 static void stroke(CGEventFlags flags) {
@@ -119,7 +236,101 @@ int main(int argc, char **argv) {
 		key(kKeyS, false, kCGEventFlagMaskCommand);
 		key(kKeyCommand, false, 0);
 		CHECK(CGPreflightPostEventAccess());
+		mouse(kCGEventMouseMoved, 200, 100, 0);
+		mouse(kCGEventLeftMouseDown, 210.5, 110, 0);
+		mouse(kCGEventLeftMouseDragged, 220, 120, 0);
+		mouse(kCGEventLeftMouseUp, 220, 120, 0);
+		mouse(kCGEventRightMouseDown, 10, 20, kCGEventFlagMaskCommand);
+		mouse(kCGEventRightMouseUp, 10, 20, 0);
+		mouse(kCGEventOtherMouseDown, 10, 20, 0);
+		mouse(kCGEventOtherMouseUp, 10, 20, 0);
+		// Two lines up and one to the right, then 25 points down.
+		scroll(kCGScrollEventUnitLine, 2, -1, 10, 20);
+		scroll(kCGScrollEventUnitPixel, -25, 0, 10, 20);
+		CHECK(CGPreflightPostEventAccess());
+		mouse(kCGEventLeftMouseDown, 30, 40, 0);
 		key(kKeyShift, true, kCGEventFlagMaskShift);
+	} else if (strcmp(mode, "points") == 0) {
+		CHECK(CGRequestPostEventAccess());
+		sleep(2);
+		CGDirectDisplayID displays[8];
+		uint32_t count = 0;
+		CGGetActiveDisplayList(8, displays, &count);
+		for (uint32_t i = 0; i < count; i++) {
+			CGRect bounds = CGDisplayBounds(displays[i]);
+			printf("display %g,%g %gx%g\n", bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height);
+		}
+		for (int i = 2; i + 1 < argc; i += 2)
+			mouse(kCGEventMouseMoved, atof(argv[i]), atof(argv[i + 1]), 0);
+		CGPoint first = CGPointMake(atof(argv[2]), atof(argv[3]));
+		mouse(kCGEventLeftMouseDown, first.x, first.y, 0);
+		mouse(kCGEventLeftMouseUp, first.x, first.y, 0);
+		scroll(kCGScrollEventUnitLine, 1, 0, first.x, first.y);
+		scroll(kCGScrollEventUnitLine, -1, 0, -1, -1);
+	} else if (strcmp(mode, "window") == 0) {
+		openWindow();
+		for (int i = 0; i < 80 && arrived[kCGEventLeftMouseUp] == 0; i++)
+			run(0.5);
+		printf("the other program: %d movements, %d and %d clicks\n", arrived[kCGEventMouseMoved],
+			arrived[kCGEventLeftMouseDown], arrived[kCGEventLeftMouseUp]);
+		CHECK(arrived[kCGEventLeftMouseDown] == 1 && arrived[kCGEventLeftMouseUp] == 1 && marked == 0);
+	} else if (strcmp(mode, "many") == 0) {
+		pid_t other = openOther(argv[0]);
+		CHECK(CGRequestPostEventAccess());
+		sleep(2);
+		size_t memory[4];
+		for (int i = 0; i < 4; i++) {
+			double median = postMany(i == 0 ? 100 : 3000);
+			// What may still come back is kept for five seconds, until the next one is posted.
+			usleep(5200000);
+			mouse(kCGEventMouseMoved, 200, 500, 0);
+			memory[i] = memoryInUse();
+			printf("after %d movements: %zu bytes in use, %.0f microseconds for one\n", 100 + i * 3000, memory[i], median);
+		}
+		CHECK(memory[3] < memory[1] + 100000);
+		mouse(kCGEventLeftMouseDown, 200, 500, 0);
+		mouse(kCGEventLeftMouseUp, 200, 500, 0);
+		CHECK(closeOther(other));
+	} else if (strcmp(mode, "user") == 0) {
+		pid_t other = openOther(argv[0]);
+		CHECK(CGRequestPostEventAccess());
+		sleep(2);
+		mouse(kCGEventLeftMouseDown, 200, 500, 0);
+		mouse(kCGEventLeftMouseUp, 200, 500, 0);
+		// The user clicks 3.5 seconds after it, moves the pointer away and back.
+		openWindow();
+		run(2.5);
+		printf("the user: down %d/%d, up %d/%d, moved %d/%d (tap/application), marked %d\n", tapped[kCGEventLeftMouseDown],
+			arrived[kCGEventLeftMouseDown], tapped[kCGEventLeftMouseUp], arrived[kCGEventLeftMouseUp],
+			tapped[kCGEventMouseMoved], arrived[kCGEventMouseMoved], marked);
+		CHECK(tapped[kCGEventLeftMouseDown] == 1 && arrived[kCGEventLeftMouseDown] == 1);
+		CHECK(tapped[kCGEventLeftMouseUp] == 1 && arrived[kCGEventLeftMouseUp] == 1);
+		CHECK(tapped[kCGEventMouseMoved] == 2 && arrived[kCGEventMouseMoved] == 2);
+		CHECK(marked == 0);
+		CHECK(closeOther(other));
+	} else if (strcmp(mode, "mouse") == 0) {
+		openWindow();
+		CHECK(CGRequestPostEventAccess());
+		run(2);
+		forget();
+		dispatch_async(dispatch_get_global_queue(0, 0), ^{
+			// Into the window, in it, and out of it.
+			mouse(kCGEventMouseMoved, 200, 500, 0);
+			mouse(kCGEventMouseMoved, 210, 510, 0);
+			mouse(kCGEventLeftMouseDown, 220, 510, 0);
+			mouse(kCGEventLeftMouseDragged, 230, 510, 0);
+			mouse(kCGEventLeftMouseUp, 230, 510, 0);
+			mouse(kCGEventRightMouseDown, 230, 510, 0);
+			mouse(kCGEventRightMouseUp, 230, 510, 0);
+			mouse(kCGEventOtherMouseDown, 230, 510, 0);
+			mouse(kCGEventOtherMouseUp, 230, 510, 0);
+			scroll(kCGScrollEventUnitLine, 3, 0, 230, 510);
+			scroll(kCGScrollEventUnitPixel, -25, 0, 230, 510);
+			mouse(kCGEventMouseMoved, 10, 10, 0);
+		});
+		run(3);
+		CHECK(fabs(scrolledX) < 0.01);
+		expectMouse("a window of its own", 1, 2, 1, 1, 1, 1, 2);
 	} else if (strcmp(mode, "own") == 0) {
 		openWindow();
 		CHECK(CGRequestPostEventAccess());
@@ -169,6 +380,10 @@ int main(int argc, char **argv) {
 		expect("the first after it", 1, 1, 0, "a");
 		CHECK(!CGPreflightPostEventAccess());
 		CHECK(!CGRequestPostEventAccess());
+		mouse(kCGEventLeftMouseDown, 200, 500, 0);
+		mouse(kCGEventLeftMouseUp, 200, 500, 0);
+		run(1);
+		expectMouse("later", 0, 0, 1, 0, 0, 0, 0);
 		stroke(kCGEventFlagMaskShift);
 		run(1);
 		expect("later", 1, 1, 0, argc > 2 ? argv[2] : "A");

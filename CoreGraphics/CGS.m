@@ -32,6 +32,7 @@
 #import <CoreGraphics/CGSSurface.h>
 #import <CoreGraphics/CGSNativeConnection.h>
 #include "CGSMainThread.h"
+#include "CGEventTapInternal.h"
 #include <pthread.h>
 #include <math.h>
 #include <stdio.h>
@@ -270,7 +271,67 @@ Boolean _CGSProcessHasConnection(pid_t pid)
 	return start == 0 ? state == 1 : state == start;
 }
 
-CGError _CGSActivateProcess(pid_t pid, uint32_t options)
+static CGSConnection* nativeConnection(void);
+static BOOL giveFocus(pid_t pid);
+
+// libnotify, as the other requests to a process (see _CGSSendProcessCommand): the Darwin center of
+// CFNotificationCenter does not reach other processes. The target's connection to the window system
+// receives it.
+static CGError postActivationRequest(pid_t pid)
+{
+	char name[64];
+	snprintf(name, sizeof(name), kCGSProcessActivationNotificationPrefix "%d", (int) pid);
+	return notify_post(name) == NOTIFY_STATUS_OK ? kCGErrorSuccess : kCGErrorCannotComplete;
+}
+
+static void giveFocusOnMainThread(void* context)
+{
+	const pid_t pid = (pid_t) (intptr_t) context;
+	if (!giveFocus(pid))
+		(void) postActivationRequest(pid);
+}
+
+// Asks a process to activate its windows, with the permission of this process, which has the focus. Returns NO if there is
+// no such permission to give; the process is then to be asked without one.
+static BOOL giveFocus(pid_t pid)
+{
+	_CGSLoadBackendOnce();
+	if ([g_backendClass nativeConnectionKind] != CGSNativeConnectionKindWayland || pid <= 0 || pid == getpid())
+		return NO;
+	// A process without a connection does not get one for this.
+	if (!_CGSProcessHasConnection(getpid()) || !_CGSProcessHasConnection(pid))
+		return NO;
+	CGSConnection* connection = nativeConnection();
+	if ([connection keyboardFocus] == NULL)
+		return NO;
+	// The surface that has the focus belongs to the main thread, which can destroy it at any time.
+	if (!pthread_main_np())
+	{
+		_CGSPerformOnMainThread(giveFocusOnMainThread, (void*) (intptr_t) pid);
+		return YES;
+	}
+	NSString* token = [connection copyActivationToken];
+	const BOOL given = token != nil && _CGEventPortSendActivationToken([token UTF8String], pid);
+	[token release];
+	return given;
+}
+
+static void activateWithToken(void* context)
+{
+	NSString* token = (NSString*) context;
+	[nativeConnection() activationRequestedWithToken: token];
+	[token release];
+}
+
+void _CGSActivationTokenReceived(const char* bytes, size_t length)
+{
+	NSString* token = [[NSString alloc] initWithBytes: bytes length: length encoding: NSUTF8StringEncoding];
+	if (token != nil)
+		_CGSPerformOnMainThread(activateWithToken, token);
+}
+
+// _CGSActivateProcess() without a permission of this process
+static CGError requestActivation(pid_t pid, uint32_t options)
 {
 	if (pid <= 0)
 		return kCGErrorIllegalArgument;
@@ -297,12 +358,12 @@ CGError _CGSActivateProcess(pid_t pid, uint32_t options)
 		[g_backendClass activateWindowsOfProcess: pid options: options] == kCGErrorSuccess)
 		return kCGErrorSuccess;
 
-	// libnotify, as the other requests to a process (see _CGSSendProcessCommand): the Darwin center of
-	// CFNotificationCenter does not reach other processes. The target's connection to the window system
-	// receives it.
-	char name[64];
-	snprintf(name, sizeof(name), kCGSProcessActivationNotificationPrefix "%d", (int) pid);
-	return notify_post(name) == NOTIFY_STATUS_OK ? kCGErrorSuccess : kCGErrorCannotComplete;
+	return postActivationRequest(pid);
+}
+
+CGError _CGSActivateProcess(pid_t pid, uint32_t options)
+{
+	return giveFocus(pid) ? kCGErrorSuccess : requestActivation(pid, options);
 }
 
 #define kCGSProcessHiddenNotificationPrefix "org.darlinghq.process-hidden."
@@ -841,6 +902,9 @@ CGError _CGSRequestFrontProcess(pid_t pid, uint32_t options)
 	if (pid <= 0)
 		return kCGErrorIllegalArgument;
 
+	// Before the state changes: a panel of this process that hides when another application is active has the focus until then.
+	const BOOL given = giveFocus(pid);
+
 	// The state changes at once and for every process, as on macOS, where GetFrontProcess() and
 	// NSWorkspace already answer with the requested process when the call returns. The window
 	// system is asked to move the input focus after it; the processes report their focus as
@@ -860,7 +924,8 @@ CGError _CGSRequestFrontProcess(pid_t pid, uint32_t options)
 	}
 
 	// Whether the windows could be asked to activate is not an error of the request.
-	(void) _CGSActivateProcess(pid, (options & kCGSRequestFrontProcessFrontWindowOnly) ? kCGSActivateProcessFrontWindowOnly : 0);
+	if (!given)
+		(void) requestActivation(pid, (options & kCGSRequestFrontProcessFrontWindowOnly) ? kCGSActivateProcessFrontWindowOnly : 0);
 	return kCGErrorSuccess;
 }
 

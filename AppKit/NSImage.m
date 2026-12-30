@@ -354,6 +354,8 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
 - (BOOL) _focusBitmapHasNoAlphaForOldPrograms;
 @end
 
+static NSSize destinationScale(NSGraphicsContext *context, NSDictionary *hints);
+
 @implementation NSImage
 
 + (BOOL) supportsSecureCoding {
@@ -926,7 +928,11 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
     NSSize size = (proposedDestRect != NULL) ? proposedDestRect->size : [self size];
     if (!(size.width > 0 && size.height > 0 && isfinite(size.width) && isfinite(size.height)))
         return NULL;
-    size_t width = ceil(size.width), height = ceil(size.height);
+    // The rect is in the coordinates of the context or of the transform hint, and the image gets their pixels.
+    // Without both it has a pixel for each point (macOS takes the scale of the screen).
+    NSSize scale = context != nil || [hints objectForKey: NSImageHintCTM] != nil ? destinationScale(context, hints)
+                                                                                 : NSMakeSize(1, 1);
+    size_t width = ceil(size.width * scale.width - 1e-6), height = ceil(size.height * scale.height - 1e-6);
 
     CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
     // An explicit byte order: Onyx2D stores the default order as ABGR, unlike Apple's RGBA.
@@ -936,12 +942,13 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
     if (bitmap == NULL)
         return NULL;
     CGContextClearRect(bitmap, CGRectMake(0, 0, width, height));
+    CGContextScaleCTM(bitmap, width / size.width, height / size.height);
 
     // The thread dictionary may be the only owner of the current context.
     NSGraphicsContext *previous = [[NSGraphicsContext currentContext] retain];
     [NSGraphicsContext setCurrentContext:
             [NSGraphicsContext graphicsContextWithGraphicsPort: bitmap flipped: NO]];
-    [self drawInRect: NSMakeRect(0, 0, width, height)
+    [self drawInRect: NSMakeRect(0, 0, size.width, size.height)
             fromRect: NSZeroRect
            operation: NSCompositeSourceOver
             fraction: 1.0];

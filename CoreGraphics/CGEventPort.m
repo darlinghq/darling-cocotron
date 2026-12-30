@@ -43,6 +43,7 @@
 #include <pthread.h>
 #include <servers/bootstrap.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/event.h>
 #include <time.h>
 #include <unistd.h>
@@ -60,6 +61,7 @@ enum {
 	kTapEventMessage, // an event for a tap of the receiver
 	kListTapsMessage, // with a right to send the list
 	kTapListMessage, // CGEventTapDescription, `length` bytes of them
+	kActivationTokenMessage, // the characters of a token of the compositor
 };
 // How long to wait for a process that has not taken the last 1024 events. After that the event is dropped, and so are the
 // next ones without waiting, until the process takes events again.
@@ -256,7 +258,7 @@ static void deliver(EventMessage* message, const mach_msg_audit_trailer_t* trail
 
 	const uint32_t tapId = CFSwapInt32LittleToHost(message->tapId), flags = CFSwapInt32LittleToHost(message->flags);
 	const uint32_t length = CFSwapInt32LittleToHost(message->length);
-	CGEvent* event = length > 0 && identifier != kTapListMessage ? createEvent(message) : nil;
+	CGEvent* event = length > 0 && (identifier == kPostedEventMessage || identifier == kTapEventMessage) ? createEvent(message) : nil;
 
 	switch (identifier)
 	{
@@ -281,6 +283,9 @@ static void deliver(EventMessage* message, const mach_msg_audit_trailer_t* trail
 			break;
 		case kTapListMessage:
 			receiveTapList(message, length, sender);
+			break;
+		case kActivationTokenMessage:
+			_CGSActivationTokenReceived((const char*) (message + 1), length);
 			break;
 	}
 	[event release];
@@ -594,18 +599,19 @@ static Target* targetLocked(pid_t pid)
 	return &g_targets[slot];
 }
 
-void _CGEventSendToProcess(CGEventRef event, pid_t pid)
+// Sends and frees the message. Returns whether the process has it in its queue.
+static bool sendToProcess(EventMessage* message, pid_t pid)
 {
+	kern_return_t kr = KERN_FAILURE;
+
 	// The events of one thread arrive in order: the lock is held until the event is in the queue
 	pthread_mutex_lock(&g_targetsLock);
 	for (int attempt = 0; attempt < 2; attempt++)
 	{
-		Target* target = targetLocked(pid);
-		EventMessage* message = target != NULL ? createMessage(kPostedEventMessage, event, 0, 0) : NULL;
-		if (message == NULL)
+		Target* target = message != NULL ? targetLocked(pid) : NULL;
+		if (target == NULL)
 			break;
-		kern_return_t kr = sendMessage(message, target->port, false, target->stalled ? 0 : kSendTimeoutMs);
-		free(message);
+		kr = sendMessage(message, target->port, false, target->stalled ? 0 : kSendTimeoutMs);
 		target->stalled = kr == MACH_SEND_TIMED_OUT;
 		if (kr != MACH_SEND_INVALID_DEST)
 			break;
@@ -614,4 +620,27 @@ void _CGEventSendToProcess(CGEventRef event, pid_t pid)
 		target->port = MACH_PORT_NULL;
 	}
 	pthread_mutex_unlock(&g_targetsLock);
+	free(message);
+	return kr == KERN_SUCCESS;
+}
+
+void _CGEventSendToProcess(CGEventRef event, pid_t pid)
+{
+	sendToProcess(createMessage(kPostedEventMessage, event, 0, 0), pid);
+}
+
+bool _CGEventPortSendActivationToken(const char* token, pid_t pid)
+{
+	const size_t length = strlen(token);
+	const mach_msg_size_t size = (sizeof(EventMessage) + length + 3) & ~3u;
+	EventMessage* message = calloc(1, size);
+
+	if (message != NULL)
+	{
+		message->header.msgh_size = size;
+		message->header.msgh_id = kActivationTokenMessage;
+		message->length = CFSwapInt32HostToLittle((uint32_t) length);
+		memcpy(message + 1, token, length);
+	}
+	return sendToProcess(message, pid);
 }

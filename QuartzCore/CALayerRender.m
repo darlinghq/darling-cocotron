@@ -124,7 +124,7 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect bounds,
     } else {
         CGImageRetain(image);
     }
-    CGFloat scale = [self contentsScale] > 0 ? [self contentsScale] : 1;
+    CGFloat scale = [self _pixelsPerPoint];
     CGRect rect = contentsRectForGravity(
             [self contentsGravity], [self bounds],
             CGSizeMake(CGImageGetWidth(image) / scale,

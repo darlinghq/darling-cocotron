@@ -367,7 +367,9 @@ extern CFDictionaryRef _CGSDisplayCopyColorInfo(CGDirectDisplayID display);
 // activated; otherwise all of its windows are raised, keeping their stacking order.
 // A process this system has no direct way to activate (Wayland offers none) is asked
 // through a per-process Darwin notification that the process' own windowing backend
-// answers; so success only means the request was made. Returns kCGErrorIllegalArgument
+// answers; so success only means the request was made. A Wayland compositor grants it when the
+// caller has the input focus, which then hands its permission to the process (it waits for the
+// compositor for up to 100 ms), and as a rule refuses it otherwise. Returns kCGErrorIllegalArgument
 // for a pid that is not positive, kCGErrorSuccess otherwise, and
 // kCGErrorCannotComplete when no request could be made, which includes a process (other than the
 // caller) that never connected to the window system, see _CGSProcessHasConnection().
