@@ -9,9 +9,10 @@
 #
 #   run.py GUEST-BINARY [both|main|other|scaled|nopos|rate]...
 #
-# `both` (the default) shares both monitors. With `main` and `other` the user shares only that one, and the other display
-# must have no picture. With `scaled` both are shared, with two pixels for each point. With `nopos` the user shares the main
-# one and the portal tells no positions, so both displays have its picture. `rate` is for
+# As a real portal, the stand-in shares one monitor only unless the program asks to let the user choose several; every case
+# fails when it does not ask. `both` (the default) shares both monitors. With `main` and `other` the user shares only that
+# one, and the other display must have no picture. With `scaled` both are shared, with two pixels for each point. With
+# `nopos` the user shares the main one and the portal tells no positions, so both displays have its picture. `rate` is for
 # ../cg-display-stream-frame-time.m: the main monitor sends 100 pictures, about 30 in a second, and then is still.
 #
 # Needs a Darling with ENABLE_PIPEWIRE_CAPTURE (DARLING names the launcher, default: darling), kwin_wayland,
@@ -41,6 +42,7 @@ PORTAL = """<node><interface name="org.freedesktop.portal.ScreenCast">
 
 def portal(streams):
     """The stand-in portal, which grants every request: NODE:X for each stream, X empty when its place is not told."""
+    multiple = {}  # by session, what SelectSources asked for
     from gi.repository import Gio, GLib
 
     def call(bus, sender, path, interface, method, parameters, invocation):
@@ -54,11 +56,15 @@ def portal(streams):
         options, results = arguments[-1], {}
         base = "/org/freedesktop/portal/desktop/%s/" + sender[1:].replace(".", "_") + "/"
         request = base % "request" + options["handle_token"]
+        if method == "SelectSources":
+            multiple[arguments[0]] = options.get("multiple", False)
+            print("SelectSources multiple=%s" % multiple[arguments[0]], flush=True)
         if method == "CreateSession":
             results["session_handle"] = GLib.Variant("s", base % "session" + options["session_handle_token"])
         elif method == "Start":
             found = []
-            for node, x in (stream.split(":") for stream in streams):
+            chosen = streams if multiple.get(arguments[0]) else streams[:1]
+            for node, x in (stream.split(":") for stream in chosen):
                 properties = {"size": GLib.Variant("(ii)", (WIDTH, HEIGHT)), "source_type": GLib.Variant("u", 1)}
                 if x:
                     properties["position"] = GLib.Variant("(ii)", (int(x), 0))
@@ -148,10 +154,19 @@ def run(case, program, source, work):
             colours = [MONITORS["main"][0]] * len(MONITORS)
         else:
             colours = [MONITORS[name][0] if name in shared else "none" for name in MONITORS]
-        return subprocess.run(["timeout", "-s", "KILL", "60", os.environ.get("DARLING", "darling"), "shell", "env"] + guest +
+        # The guest must find the media daemon of the test, not the one of the caller's session.
+        caller = {key: value for key, value in os.environ.items() if key not in ("PIPEWIRE_REMOTE", "PIPEWIRE_RUNTIME_DIR")}
+        passed = subprocess.run(["timeout", "-s", "KILL", "60", os.environ.get("DARLING", "darling"), "shell", "env"] + guest +
                               ["/Volumes/SystemRoot" + program] +
                               ([PICTURES] if case == "rate" else colours),
-                              stdin=subprocess.DEVNULL).returncode == 0
+                              stdin=subprocess.DEVNULL, env=caller).returncode == 0
+        with open(os.path.join(runtime, os.path.basename(sys.executable) + ".log")) as f:
+            asked = re.findall(r"SelectSources multiple=(\w+)", f.read())
+        if not asked or "False" in asked:
+            print("FAIL: SelectSources multiple: %s" % (", ".join(asked) or "not called"))
+            return False
+        print("PASS: SelectSources multiple: " + ", ".join(asked))
+        return passed
     finally:
         for child in reversed(children):
             child.send_signal(signal.SIGTERM)
