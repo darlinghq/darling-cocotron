@@ -10,6 +10,7 @@
 //                  one, and a scroll event that names no place
 //   many           posts thousands of movements to the window of another program: the memory in use does not grow
 //   window         that other program, which waits for a click
+//   warp 0|1       warps the pointer without and with the permission, over no window of this process and over one
 //   user           clicks in the window of another program, opens a window there, and the user clicks at the same place
 //   mouse          posts to a window of its own, allowed: each mouse event is seen once, as the keys are in "own"
 //   own            posts to a window of its own, allowed: each key is seen once at the event tap and in the application
@@ -201,6 +202,16 @@ static bool closeOther(pid_t child) {
 	return waitpid(child, &status, 0) == child && status == 0;
 }
 
+static bool pointerIsAt(CGFloat x, CGFloat y) {
+	CGEventRef event = CGEventCreate(NULL);
+	CGPoint location = CGEventGetLocation(event);
+	CFRelease(event);
+	bool there = fabs(location.x - x) <= 1 && fabs(location.y - y) <= 1;
+	if (!there)
+		printf("the pointer is at %g, %g and not at %g, %g\n", location.x, location.y, x, y);
+	return there;
+}
+
 static int compare(const void *a, const void *b) {
 	return *(const double *) a < *(const double *) b ? -1 : 1;
 }
@@ -329,6 +340,40 @@ int main(int argc, char **argv) {
 		CHECK(tapped[kCGEventMouseMoved] == 2 && arrived[kCGEventMouseMoved] == 2);
 		CHECK(marked == 0);
 		CHECK(closeOther(other));
+	} else if (strcmp(mode, "warp") == 0) {
+		CHECK(CGWarpMouseCursorPosition(CGPointMake(300, 200)) != kCGErrorSuccess);
+		if (argc > 2 && argv[2][0] == '1') {
+			CHECK(CGRequestPostEventAccess());
+			sleep(2);
+			CHECK(CGWarpMouseCursorPosition(CGPointMake(300, 200)) == kCGErrorSuccess);
+			CHECK(pointerIsAt(300, 200));
+			mouse(kCGEventLeftMouseDown, 300, 200, 0);
+			mouse(kCGEventLeftMouseUp, 300, 200, 0);
+			// The user may have moved the pointer since: an event with a place goes there.
+			scroll(kCGScrollEventUnitLine, 1, 0, 300, 200);
+			// The main thread waits for the one that warps.
+			dispatch_semaphore_t warped = dispatch_semaphore_create(0);
+			dispatch_async(dispatch_get_global_queue(0, 0), ^{
+				CHECK(CGWarpMouseCursorPosition(CGPointMake(310, 210)) == kCGErrorSuccess);
+				CHECK(pointerIsAt(310, 210));
+				dispatch_semaphore_signal(warped);
+			});
+			CHECK(dispatch_semaphore_wait(warped, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
+			openWindow();
+			mouse(kCGEventMouseMoved, 200, 500, 0);
+			run(0.5);
+			CHECK(pointerIsAt(200, 500));
+			// In the window it is the program's own warp, and out of it right after that the desktop's again.
+			CHECK(CGWarpMouseCursorPosition(CGPointMake(220, 520)) == kCGErrorSuccess);
+			CHECK(pointerIsAt(220, 520));
+			CHECK(CGWarpMouseCursorPosition(CGPointMake(600, 300)) == kCGErrorSuccess);
+			CHECK(pointerIsAt(600, 300));
+			run(0.5);
+			CHECK(pointerIsAt(600, 300));
+			mouse(kCGEventMouseMoved, 210, 510, 0);
+			run(0.5);
+			CHECK(pointerIsAt(210, 510));
+		}
 	} else if (strcmp(mode, "mouse") == 0) {
 		openWindow();
 		CHECK(CGRequestPostEventAccess());

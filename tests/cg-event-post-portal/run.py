@@ -179,6 +179,12 @@ case("portal gone", "leaves", ["ended"], lambda calls: calls == asked + ["KEY 30
 case("own window, mouse", "allow", ["mouse"],
      lambda calls: sum(not call.startswith("MOVE") for call in pointer(calls)) == 10)
 
+case("a warp does not ask", "allow", ["warp", "0"], lambda calls: calls == [])
+warped = "MOVE 1 300 200"
+case("warps", "allow", ["warp", "1"],
+     lambda calls: calls[:8] == asked and pointer(calls) == [warped, warped, left + "1", warped, left + "0", warped,
+                                                             "WHEEL 0 -1", "MOVE 1 310 210", "MOVE 1 200 500",
+                                                             "MOVE 1 600 300", "MOVE 1 210 510"])
 case("thousands to another program", "allow", ["many"], lambda calls: len(pointer(calls)) == 9108)
 case("the user clicks there too", "user", ["user"], lambda calls: len(pointer(calls)) == 4)
 
