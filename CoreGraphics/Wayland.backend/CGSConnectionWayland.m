@@ -786,6 +786,10 @@ static const CGEventFlags kHotKeyModifierMask =
     _dispatching = NO;
     // What runs from here is allowed to raise; the hardware state must still be read afterwards.
     @try {
+        if (_layoutChanged) {
+            _layoutChanged = NO;
+            [self displayLayoutChanged];
+        }
         [self runAfterDispatchBlocks];
 
         // What the framework with the windows lives on the same connection: every listener of every
@@ -1623,7 +1627,7 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
 - (void) waylandColorManagerOutputInfoChanged: (WaylandColorManager *) manager {
     (void) manager;
     [self invalidateScreens];
-    [self displayLayoutChanged];
+    _layoutChanged = YES; // the program's callbacks are told after the dispatch
     id observer = [CGSConnection nativeObserver];
     if ([observer respondsToSelector: @selector(nativeConnectionDisplayColorSpaceChanged)])
         [observer nativeConnectionDisplayColorSpaceChanged];
@@ -1648,11 +1652,10 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
 
 // What changed in the outputs is a change of the displays, for the callbacks once the setup is over.
 - (void) outputsChanged {
-    if (_setupDone) {
-        [self displayLayoutChanged];
-        _layoutChangedForObserver = YES;
-    } else
-        [self invalidateScreens];
+    [self invalidateScreens];
+    // The program's callbacks are told after the dispatch (see -processPendingEvents).
+    if (_setupDone)
+        _layoutChanged = _layoutChangedForObserver = YES;
 }
 
 - (void) publishOutput: (CGSWaylandOutput *) output {
