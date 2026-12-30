@@ -802,6 +802,16 @@ static void* g_nativeObserver;
 		[observer nativeConnectionActivationRequested];
 }
 
+-(NSString*) copyActivationToken
+{
+	return nil;
+}
+
+-(void) activationRequestedWithToken:(NSString*)token
+{
+	[self activationRequested];
+}
+
 -(NSArray<NSDictionary*>*) copyWindowDescriptions
 {
 	return [[NSArray alloc] init];

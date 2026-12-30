@@ -75,6 +75,11 @@ extern void _CGEventStreamEnqueue(CGEventRef event);
 __attribute__((visibility("hidden"))) void _CGEventPortOpen(void);
 __attribute__((visibility("hidden"))) void _CGEventSendToProcess(CGEventRef event, pid_t pid);
 
+// The same way, the permission to take the focus (see -[CGSConnection copyActivationToken]). Returns false if the process
+// takes no messages. In that process, _CGSActivationTokenReceived() (CGS.m) gets it.
+__attribute__((visibility("hidden"))) bool _CGEventPortSendActivationToken(const char* token, pid_t pid);
+__attribute__((visibility("hidden"))) void _CGSActivationTokenReceived(const char* token, size_t length);
+
 #pragma GCC visibility push(hidden)
 // Taps of other processes (CGEventTap.m keeps them in its chain, CGEventPort.m talks to the processes). A process that
 // receives an event for one of its windows sends it to the taps of the others before it hands it to its application.

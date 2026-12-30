@@ -292,6 +292,7 @@ static int CGSWaylandDispatch(const void *kind, void *proxy, uint32_t opcode,
 @interface CGSConnectionWayland ()
 - (void) processPendingEvents;
 - (void) refreshHardwareState;
+- (void) processPendingEventsLater;
 - (void) scheduleAfterDispatchRun;
 - (void) runAfterDispatchBlocks;
 - (void) reportFocusMovedToAnotherClientIfNoToplevelIsShown;
@@ -838,18 +839,24 @@ static const CGEventFlags kHotKeyModifierMask =
     _dispatching = NO;
     _refreshingInput = NO;
 
-    if (received && !_refreshFinishQueued) {
-        _refreshFinishQueued = YES;
+    if (received)
+        [self processPendingEventsLater];
+}
+
+// For events that were read outside of the run loop, which nothing on the connection announces to it any more.
+- (void) processPendingEventsLater {
+    if (_refreshFinishQueued)
+        return;
+    _refreshFinishQueued = YES;
 #if __BLOCKS__
-        dispatch_async(dispatch_get_main_queue(), ^{
-            self->_refreshFinishQueued = NO;
-            [self processPendingEvents];
-        });
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self->_refreshFinishQueued = NO;
+        [self processPendingEvents];
+    });
 #else
-        [self performSelectorOnMainThread: @selector(refreshFinished) withObject: nil waitUntilDone: NO
-                                    modes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+    [self performSelectorOnMainThread: @selector(refreshFinished) withObject: nil waitUntilDone: NO
+                                modes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
 #endif
-    }
 }
 
 #if !__BLOCKS__
@@ -1002,6 +1009,10 @@ static void activationMessageReceived(CFMachPortRef port, void *message, CFIndex
 #endif
 
 - (void) activationRequested {
+    [self activationRequestedWithToken: nil];
+}
+
+- (void) activationRequestedWithToken: (NSString *) token {
     // The compositor reports the changes of the keyboard focus. When this process has it already, none will come: another
     // process became the front process without it. This posts the request again, for the windows.
     pid_t front = 0;
@@ -1010,10 +1021,62 @@ static void activationMessageReceived(CFMachPortRef port, void *message, CFIndex
         _CGSRequestFrontApplication(getpid(), kCGSRequestFrontProcessFrontWindowOnly) == kCGErrorSuccess)
         return;
     [super activationRequested];
-    if (_activation == NULL || _activationToken != NULL)
-        return;
     CGSWindowWayland *window = [self windowForActivation];
-    [self requestActivationOfWindow: window from: window];
+    if (token != nil)
+        [self activateWindow: window withToken: [token UTF8String]];
+    else
+        [self requestActivationOfWindow: window from: window];
+}
+
+// How long the compositor may take to answer with a token. It takes a fraction of a millisecond when it is idle.
+static const int kActivationTokenTimeoutMs = 100;
+
+// Compositors give a token only to the client whose surface has the focus, and only the holder of a token can move the
+// focus. The answer comes to a queue of its own, so that nothing else is handled while it is waited for, which may be in the
+// middle of an event. A token that comes later than that belongs to a destroyed object and is dropped by libwayland.
+- (NSString *) copyActivationToken {
+    struct wl_proxy *focus = [self keyboardFocus];
+    if (_activation == NULL || focus == NULL)
+        return nil;
+    struct wl_event_queue *queue = WL.wl_display_create_queue(_wlDisplay);
+    if (queue == NULL)
+        return nil;
+    union wl_argument none[1] = {{.o = NULL}};
+    struct wl_proxy *request = [self createObject: _activation
+                                           opcode: WP_ACTIVATION_GET_TOKEN
+                                        interface: &xdg_activation_token_v1_interface
+                                        arguments: none
+                                             kind: CGSWaylandObjectGivenActivationToken
+                                           object: self];
+    if (request != NULL) {
+        WL.wl_proxy_set_queue(request, queue);
+        [self commitActivationToken: request forSurface: focus];
+
+        const uint64_t end = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + kActivationTokenTimeoutMs * 1000000ull;
+        int result = 0;
+        while (_givenActivationToken == nil && result >= 0) {
+            const uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+            if (now >= end)
+                break;
+            if (WL.wl_display_prepare_read_queue(_wlDisplay, queue) == 0) {
+                WL.wl_display_flush(_wlDisplay);
+                struct pollfd pfd = {.fd = WL.wl_display_get_fd(_wlDisplay), .events = POLLIN};
+                if (poll(&pfd, 1, (int) ((end - now) / 1000000) + 1) > 0)
+                    result = WL.wl_display_read_events(_wlDisplay);
+                else
+                    WL.wl_display_cancel_read(_wlDisplay);
+            }
+            if (result >= 0)
+                result = WL.wl_display_dispatch_queue_pending(_wlDisplay, queue);
+        }
+        WaylandMarshal(request, WP_ACTIVATION_TOKEN_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY, NULL);
+        [self flush];
+        [self processPendingEventsLater];
+    }
+    WL.wl_event_queue_destroy(queue);
+    NSString *token = _givenActivationToken;
+    _givenActivationToken = nil;
+    return token;
 }
 
 - (CGSWindowWayland *) windowForActivation {
@@ -1064,18 +1127,23 @@ static void activationMessageReceived(CFMachPortRef port, void *message, CFIndex
                                    object: self];
     if (_activationToken == NULL)
         return NO;
-    if (_inputSerial != 0 && _seat != NULL) {
-        union wl_argument serial[2] = {{.u = _inputSerial}, {.o = (struct wl_object *) _seat}};
-        WaylandMarshal(_activationToken, WP_ACTIVATION_TOKEN_SET_SERIAL, NULL, 0, serial);
-    }
-    if (requester != nil && requester->_surface != NULL) {
-        union wl_argument forSurface[1] = {{.o = (struct wl_object *) requester->_surface}};
-        WaylandMarshal(_activationToken, WP_ACTIVATION_TOKEN_SET_SURFACE, NULL, 0, forSurface);
-    }
-    WaylandMarshal(_activationToken, WP_ACTIVATION_TOKEN_COMMIT, NULL, 0, NULL);
+    [self commitActivationToken: _activationToken forSurface: requester != nil ? requester->_surface : NULL];
     _activationWindow = [window retain];
     [self flush];
     return YES;
+}
+
+// Asks for the token on behalf of the surface, NULL for none, with the last input of the process.
+- (void) commitActivationToken: (struct wl_proxy *) token forSurface: (struct wl_proxy *) surface {
+    if (_inputSerial != 0 && _seat != NULL) {
+        union wl_argument serial[2] = {{.u = _inputSerial}, {.o = (struct wl_object *) _seat}};
+        WaylandMarshal(token, WP_ACTIVATION_TOKEN_SET_SERIAL, NULL, 0, serial);
+    }
+    if (surface != NULL) {
+        union wl_argument forSurface[1] = {{.o = (struct wl_object *) surface}};
+        WaylandMarshal(token, WP_ACTIVATION_TOKEN_SET_SURFACE, NULL, 0, forSurface);
+    }
+    WaylandMarshal(token, WP_ACTIVATION_TOKEN_COMMIT, NULL, 0, NULL);
 }
 
 - (void) cancelActivationRequest {
@@ -1088,12 +1156,16 @@ static void activationMessageReceived(CFMachPortRef port, void *message, CFIndex
 }
 
 - (void) activationTokenDone: (const char *) token {
-    struct wl_proxy *surface = _activationWindow != nil ? _activationWindow->_surface : NULL;
-    if (_activation != NULL && surface != NULL) {
-        union wl_argument args[2] = {{.s = token}, {.o = (struct wl_object *) surface}};
-        WaylandMarshal(_activation, WP_ACTIVATION_ACTIVATE, NULL, 0, args);
-    }
+    [self activateWindow: _activationWindow withToken: token];
     [self cancelActivationRequest];
+    [self flush];
+}
+
+- (void) activateWindow: (CGSWindowWayland *) window withToken: (const char *) token {
+    if (_activation == NULL || window == nil || window->_surface == NULL)
+        return;
+    union wl_argument args[2] = {{.s = token}, {.o = (struct wl_object *) window->_surface}};
+    WaylandMarshal(_activation, WP_ACTIVATION_ACTIVATE, NULL, 0, args);
     [self flush];
 }
 
@@ -1747,6 +1819,11 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
     case CGSWaylandObjectActivationToken:
         if (opcode == WP_ACTIVATION_TOKEN_EV_DONE)
             [self activationTokenDone: args[0].s];
+        break;
+
+    case CGSWaylandObjectGivenActivationToken:
+        if (opcode == WP_ACTIVATION_TOKEN_EV_DONE)
+            _givenActivationToken = [[NSString alloc] initWithUTF8String: args[0].s];
         break;
 
     case CGSWaylandObjectOutput:
