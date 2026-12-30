@@ -115,6 +115,7 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
         BOOL _opaque;
         id _contents;
         CGFloat _contentsScale;
+        CGFloat _reducedScale; // the scale of contents that -display made with less than contentsScale, else 0
         CGRect _contentsCenter;
         NSString *_contentsFormat;
         NSString *_contentsGravity;

@@ -3257,6 +3257,26 @@ static char inputContextKey;
         [subview _backingPropertiesDidChange];
 }
 
+// Asks the delegates in a layer tree whether their layers take the new scale of the window. A delegate that does not
+// answer keeps the scale of its layer; that of a layer that shows an NSImage is not asked.
+static void layersInheritContentsScale(CALayer *layer, CGFloat scale, NSWindow *window) {
+    id delegate = [layer delegate];
+    if ([delegate respondsToSelector: @selector(layer:shouldInheritContentsScale:fromWindow:)] &&
+        ![[layer contents] isKindOfClass: [NSImage class]] &&
+        [delegate layer: layer shouldInheritContentsScale: scale fromWindow: window])
+        [layer setContentsScale: scale];
+    for (CALayer *sublayer in [[[layer sublayers] copy] autorelease])
+        layersInheritContentsScale(sublayer, scale, window);
+}
+
+// Every layer of the window is in the tree of one view's layer that has no layer above it.
+- (void) _layersInheritBackingScale {
+    if ([self layer] != nil && [[self layer] superlayer] == nil)
+        layersInheritContentsScale([self layer], [_window backingScaleFactor], _window);
+    for (NSView *subview in [[[self subviews] copy] autorelease])
+        [subview _layersInheritBackingScale];
+}
+
 - (void) viewDidChangeEffectiveAppearance {
 }
 
@@ -3730,6 +3750,7 @@ static inline void clearOwnedBackingLayerDelegate(NSView *self) {
 
         if (NS_EXTRA(NSView, self)->_NSViewOwnsBackingLayer) {
             clearOwnedBackingLayerDelegate(self);
+            NS_EXTRA(NSView, self)->_clipsToBounds = [self clipsToBounds];
             [_layer release];
             _layer = nil;
         }
@@ -3751,6 +3772,7 @@ static inline void clearOwnedBackingLayerDelegate(NSView *self) {
         if (createdBackingLayer && ![_layer isKindOfClass: [NSViewBackingLayer class]])
             NS_EXTRA(NSView, self)->_hasExplicitLayerContentsRedrawPolicy = NO;
         [_layer setOpacity: NS_EXTRA(NSView, self)->_alphaValue];
+        [_layer setMasksToBounds: NS_EXTRA(NSView, self)->_clipsToBounds];
         configureLayerGeometry(self);
         configureLayerMask(self);
         if (NS_EXTRA(NSView, self)->_shadow != nil)
@@ -3833,6 +3855,10 @@ static inline void clearOwnedBackingLayerDelegate(NSView *self) {
         // Never again; a policy set after -setLayer: stays. Test: tests/appkit-view-custom-layer-redisplay.m
         if (value != nil && ![value isKindOfClass: [NSViewBackingLayer class]])
             NS_EXTRA(NSView, self)->_hasExplicitLayerContentsRedrawPolicy = NO;
+
+        // The next layer clips as this one did, whatever it was set to before.
+        NS_EXTRA(NSView, self)->_clipsToBounds = [self clipsToBounds];
+        [value setMasksToBounds: NS_EXTRA(NSView, self)->_clipsToBounds];
 
         value = [value retain];
 
@@ -6151,12 +6177,20 @@ static CGFloat inheritedSafeAreaInset(CGFloat parentInset, CGFloat distanceInsid
     }
 }
 
+// A change of this changes masksToBounds of the layer, and every new layer gets it.
+// QUIRK: a change of masksToBounds changes this as well, but only when the layer is one that AppKit made; a layer from
+// the program does not report back. Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2).
+// Test: tests/appkit-view-clips-to-bounds-layer.m
 - (BOOL) clipsToBounds {
-    return NS_EXTRA(NSView, self)->_clipsToBounds;
+    return [_layer isKindOfClass: [NSViewBackingLayer class]] ? [_layer masksToBounds]
+                                                              : NS_EXTRA(NSView, self)->_clipsToBounds;
 }
 
 - (void) setClipsToBounds: (BOOL) flag {
+    if (flag == [self clipsToBounds])
+        return;
     NS_EXTRA(NSView, self)->_clipsToBounds = flag;
+    [_layer setMasksToBounds: flag];
 }
 
 - (NSRect) preparedContentRect {

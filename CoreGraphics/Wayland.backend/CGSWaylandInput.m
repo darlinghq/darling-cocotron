@@ -20,6 +20,7 @@
 
 // The D-Bus interfaces are described by the xdg-desktop-portal documentation:
 // https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html
+// https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.ScreenCast.html
 // https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Request.html
 // https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Session.html
 
@@ -30,6 +31,7 @@
 #import <Foundation/NSAutoreleasePool.h>
 #import <Foundation/NSString.h>
 
+#include <math.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -38,26 +40,45 @@
 #define PORTAL_NAME "org.freedesktop.portal.Desktop"
 #define PORTAL_PATH "/org/freedesktop/portal/desktop"
 #define REMOTE_DESKTOP_INTERFACE "org.freedesktop.portal.RemoteDesktop"
+#define SCREEN_CAST_INTERFACE "org.freedesktop.portal.ScreenCast"
 #define REQUEST_INTERFACE "org.freedesktop.portal.Request"
 #define SESSION_INTERFACE "org.freedesktop.portal.Session"
 
 #define DEVICE_KEYBOARD 1u
+#define DEVICE_POINTER 2u
+#define SOURCE_MONITOR 1u
+// BTN_LEFT of Linux; the right, middle and further buttons follow it.
+#define FIRST_BUTTON 0x110
+#define BUTTONS 16
+#define MAX_STREAMS 16
 
 // How long an answer that needs no user, the user's answer, and the reply to one event may take.
 #define CALL_TIMEOUT_MS 5000
 #define DIALOG_TIMEOUT_MS 120000
 #define EVENT_TIMEOUT_MS 1500
-// A key that the desktop kept for itself never comes back. After this time, a key is not taken for its return.
+// What the desktop kept for itself, or gave to another program, never comes back. Something is the return of what was
+// given if it happened in this time after it.
+#define RETURN_NANOSECONDS 500000000ull
+// How long the process may take to read of it, and how much is remembered for that.
 #define ECHO_NANOSECONDS 5000000000ull
+#define MAX_EXPECTED 1024 // a power of two
 
-// A key the desktop was given that is to come back to a window of this process.
-typedef struct Expected {
-    struct Expected *next;
-    uint32_t key;
+// Something the desktop was given that may come back to a window of this process.
+typedef struct {
+    CGEventType type; // the key down type for all of the keyboard, the moved type for all movements
+    uint32_t code;    // the evdev code of a key, the number of a button, the axis of a scroll event
     BOOL pressed;
+    CGPoint location; // of a pointer event
     uint64_t time;
-    CGEventRef posted; // retained, NULL for a key pressed for its modifier
+    CGEventRef posted; // retained, NULL for what was only done for another event
 } Expected;
+
+// A monitor, or the whole desktop, on which the portal takes positions.
+typedef struct {
+    dbus_uint32_t node;
+    BOOL placed; // whether the portal says where it is
+    CGRect rect; // in the desktop's global space
+} Stream;
 
 typedef enum {
     SessionNone,
@@ -69,64 +90,181 @@ typedef enum {
 static pthread_mutex_t g_mutex = PTHREAD_MUTEX_INITIALIZER;
 static SessionState g_state;
 static BOOL g_available; // the portal has been found to take keys
+static dbus_uint32_t g_portalDevices; // the keyboard and the pointer, as far as the portal has them
 static DBusConnection *g_bus;
 static char *g_owner, *g_session;
+static dbus_uint32_t g_devices; // what the user gave
+static Stream g_streams[MAX_STREAMS];
+static int g_streamCount;
+static BOOL g_severalStreams; // whether to ask for one stream for each monitor
 static uint8_t g_held[32]; // evdev codes that are down in the session
+static uint32_t g_heldButtons;
 
 // Its own mutex: the thread that reads from the compositor must not wait for the portal.
 static pthread_mutex_t g_echoMutex = PTHREAD_MUTEX_INITIALIZER;
-static Expected *g_expected; // oldest first
+static Expected g_expected[MAX_EXPECTED];       // a ring
+static unsigned g_firstExpected, g_endExpected; // the oldest, and the one after the newest
 
+// CLOCK_MONOTONIC of Linux, which compositors use. The clock of that name here goes on while the machine sleeps.
 static uint64_t now(void) {
-    struct timespec time;
-    clock_gettime(CLOCK_MONOTONIC, &time);
-    return (uint64_t) time.tv_sec * 1000000000ull + time.tv_nsec;
+    return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
 }
 
 #pragma mark - Echoes
 
-static void freeExpectedUpTo(Expected *last) {
-    Expected *expected;
-    do {
-        expected = g_expected;
-        g_expected = expected->next;
+static Expected *expectedAt(unsigned index) {
+    return &g_expected[index % MAX_EXPECTED];
+}
+
+// The functions down to CGSWaylandInputTakeEcho() are called with g_echoMutex held.
+
+static void dropExpectedBefore(unsigned end) {
+    for (; g_firstExpected != end; g_firstExpected++) {
+        Expected *expected = expectedAt(g_firstExpected);
         if (expected->posted != NULL)
             CFRelease(expected->posted);
-        free(expected);
-    } while (expected != last && g_expected != NULL);
+    }
 }
 
-static void expectEcho(uint32_t key, BOOL pressed, CGEventRef posted) {
-    Expected *expected = malloc(sizeof(Expected)), **end = &g_expected;
-    *expected = (Expected){NULL, key, pressed, now(), posted != NULL ? (CGEventRef) CFRetain(posted) : NULL};
+// The first one that was given to the desktop between two times, or g_endExpected.
+static unsigned findExpected(CGEventType type, uint32_t code, BOOL pressed, CGPoint location, uint64_t earliest,
+                             uint64_t latest) {
+    unsigned index = g_firstExpected;
+    for (; index != g_endExpected; index++) {
+        const Expected *expected = expectedAt(index);
+        if (expected->type == type && expected->code == code && expected->pressed == pressed &&
+            expected->time >= earliest && expected->time <= latest &&
+            fabs(expected->location.x - location.x) <= 1 && fabs(expected->location.y - location.y) <= 1)
+            break;
+    }
+    return index;
+}
+
+// The same for something that happened at a time of the compositor. The process may read of it much later, but it
+// happened right after it was given: input of the user that is like a posted event is not taken for it.
+static unsigned findReturned(CGEventType type, uint32_t code, BOOL pressed, CGPoint location, uint32_t milliseconds) {
+    uint64_t present = now();
+    uint32_t age = (uint32_t) (present / 1000000) - milliseconds;
+    // The protocol does not say which clock it is. With another one than CLOCK_MONOTONIC, it happened just now.
+    if (age > ECHO_NANOSECONDS / 1000000)
+        age = 0;
+    uint64_t happened = present - age * 1000000ull;
+    // Both times are cut to milliseconds. A key that went through an input method can have a time from before it was
+    // given: KWin gives it the one of the last input of the pointer.
+    return findExpected(type, code, pressed, location, happened - RETURN_NANOSECONDS,
+                        type == kCGEventKeyDown ? now() : happened + 1000000);
+}
+
+// Input comes back in the order it was given: what is here means that what was before it does not come any more.
+static BOOL takeExpected(unsigned index, CGEventRef *posted) {
+    if (index == g_endExpected)
+        return NO;
+    *posted = expectedAt(index)->posted;
+    expectedAt(index)->posted = NULL;
+    dropExpectedBefore(index + 1);
+    return YES;
+}
+
+BOOL CGSWaylandInputTakeEcho(uint32_t key, BOOL pressed, uint32_t milliseconds, CGEventRef *posted) {
     pthread_mutex_lock(&g_echoMutex);
-    while (*end != NULL)
-        end = &(*end)->next;
-    *end = expected;
+    BOOL taken = takeExpected(findReturned(kCGEventKeyDown, key, pressed, CGPointZero, milliseconds), posted);
+    pthread_mutex_unlock(&g_echoMutex);
+    return taken;
+}
+
+static void expectEcho(CGEventType type, uint32_t code, BOOL pressed, CGPoint location, CGEventRef posted) {
+    Expected expected = {type, code, pressed, location, now(), posted};
+    if (posted != NULL)
+        CFRetain(posted);
+    pthread_mutex_lock(&g_echoMutex);
+    // Nothing comes back of what went to other programs, so it is dropped here.
+    while (g_firstExpected != g_endExpected && (g_endExpected - g_firstExpected == MAX_EXPECTED ||
+                                                expected.time - expectedAt(g_firstExpected)->time > ECHO_NANOSECONDS))
+        dropExpectedBefore(g_firstExpected + 1);
+    *expectedAt(g_endExpected++) = expected;
     pthread_mutex_unlock(&g_echoMutex);
 }
 
-// The keys come back in the order they were given: one that is here means that those before it do not come any more.
-BOOL CGSWaylandInputTakeEcho(uint32_t key, BOOL pressed, CGEventRef *posted) {
+// Takes back what was expected for something that then was not taken. Events are given one at a time, so it is the
+// last, unless it is back already.
+static void forgetEcho(CGEventType type, uint32_t code) {
     pthread_mutex_lock(&g_echoMutex);
-    uint64_t oldest = now() - ECHO_NANOSECONDS;
-    Expected *found = g_expected;
-    while (found != NULL && (found->key != key || found->pressed != pressed || found->time < oldest))
-        found = found->next;
-    if (found != NULL) {
-        *posted = found->posted;
-        found->posted = NULL;
-        freeExpectedUpTo(found);
+    if (g_firstExpected != g_endExpected) {
+        Expected *last = expectedAt(g_endExpected - 1);
+        if (last->type == type && last->code == code) {
+            if (last->posted != NULL)
+                CFRelease(last->posted);
+            g_endExpected--;
+        }
     }
     pthread_mutex_unlock(&g_echoMutex);
-    return found != NULL;
 }
 
-void CGSWaylandInputForgetEchoes(void) {
+void CGSWaylandInputForgetKeyEchoes(void) {
     pthread_mutex_lock(&g_echoMutex);
-    if (g_expected != NULL)
-        freeExpectedUpTo(NULL);
+    for (unsigned index = g_firstExpected; index != g_endExpected; index++) {
+        Expected *expected = expectedAt(index);
+        if (expected->type != kCGEventKeyDown)
+            continue;
+        if (expected->posted != NULL)
+            CFRelease(expected->posted);
+        expected->posted = NULL;
+        expected->type = kCGEventNull;
+    }
     pthread_mutex_unlock(&g_echoMutex);
+}
+
+// What a mouse event is in the table above. Whether it is one.
+static BOOL describe(CGEventRef event, CGEventType *type, uint32_t *code, BOOL *pressed) {
+    *type = CGEventGetType(event);
+    *code = 0;
+    *pressed = NO;
+    switch (*type) {
+    case kCGEventMouseMoved:
+    case kCGEventLeftMouseDragged: case kCGEventRightMouseDragged: case kCGEventOtherMouseDragged:
+        *type = kCGEventMouseMoved;
+        return YES;
+    case kCGEventLeftMouseDown: case kCGEventRightMouseDown: case kCGEventOtherMouseDown:
+        *pressed = YES;
+        break;
+    case kCGEventLeftMouseUp: case kCGEventRightMouseUp: case kCGEventOtherMouseUp:
+        break;
+    default:
+        return NO;
+    }
+    if (*type == kCGEventRightMouseDown || *type == kCGEventRightMouseUp)
+        *code = 1;
+    else if (*type == kCGEventOtherMouseDown || *type == kCGEventOtherMouseUp)
+        *code = (uint32_t) CGEventGetIntegerValueField(event, kCGMouseEventButtonNumber);
+    *type = kCGEventLeftMouseDown;
+    return YES;
+}
+
+BOOL CGSWaylandInputTakePointerEcho(CGEventRef event, uint32_t milliseconds, CGEventRef *posted) {
+    CGPoint location = CGEventGetLocation(event);
+    CGEventType type;
+    uint32_t code;
+    BOOL pressed;
+    if (!describe(event, &type, &code, &pressed)) {
+        if (type != kCGEventScrollWheel)
+            return NO;
+        code = CGEventGetDoubleValueField(event, kCGScrollWheelEventFixedPtDeltaAxis1) == 0;
+    }
+    pthread_mutex_lock(&g_echoMutex);
+    BOOL taken = takeExpected(findReturned(type, code, pressed, location, milliseconds), posted);
+    pthread_mutex_unlock(&g_echoMutex);
+    return taken;
+}
+
+BOOL CGSWaylandInputExpectsMotion(CGPoint location, uint32_t *milliseconds) {
+    uint64_t present = now();
+    pthread_mutex_lock(&g_echoMutex);
+    unsigned index = findExpected(kCGEventMouseMoved, 0, NO, location, present - ECHO_NANOSECONDS, present);
+    BOOL expects = index != g_endExpected && expectedAt(index)->posted != NULL;
+    if (expects)
+        *milliseconds = (uint32_t) (expectedAt(index)->time / 1000000);
+    pthread_mutex_unlock(&g_echoMutex);
+    return expects;
 }
 
 #pragma mark - Session
@@ -170,7 +308,7 @@ static void disconnect(DBusConnection *bus) {
     dbus_connection_unref(bus);
 }
 
-// Finds the portal and whether it takes keys. Called with g_mutex held, before the session is asked for.
+// Finds the portal and whether it takes input. Called with g_mutex held, before the session is asked for.
 static void findPortal(void) {
     static BOOL tried;
     if (tried)
@@ -198,6 +336,7 @@ static void findPortal(void) {
             if (dbus_message_iter_get_arg_type(&value) == DBUS_TYPE_UINT32) {
                 dbus_uint32_t types;
                 dbus_message_iter_get_basic(&value, &types);
+                g_portalDevices = types & (DEVICE_KEYBOARD | DEVICE_POINTER);
                 g_available = (types & DEVICE_KEYBOARD) != 0;
             }
         }
@@ -227,7 +366,7 @@ static BOOL endsSession(DBusMessage *message) {
 // Makes a call whose answer comes as the Response signal of a request, and waits for that. Returns the signal when the
 // answer is a success, with `results` at its dictionary, NULL otherwise.
 static DBusMessage *request(DBusMessage *call, DBusMessageIter *arguments, const char *token, const char *sessionToken,
-                            dbus_uint32_t types, int timeout, DBusMessageIter *results) {
+                            dbus_uint32_t types, BOOL multiple, int timeout, DBusMessageIter *results) {
     DBusMessageIter options;
     dbus_message_iter_open_container(arguments, DBUS_TYPE_ARRAY, "{sv}", &options);
     appendOption(&options, "handle_token", DBUS_TYPE_STRING, &token);
@@ -235,6 +374,9 @@ static DBusMessage *request(DBusMessage *call, DBusMessageIter *arguments, const
         appendOption(&options, "session_handle_token", DBUS_TYPE_STRING, &sessionToken);
     if (types != 0)
         appendOption(&options, "types", DBUS_TYPE_UINT32, &types);
+    dbus_bool_t yes = TRUE;
+    if (multiple)
+        appendOption(&options, "multiple", DBUS_TYPE_BOOLEAN, &yes);
     dbus_message_iter_close_container(arguments, &options);
 
     DBusMessage *reply = dbus_connection_send_with_reply_and_block(g_bus, call, CALL_TIMEOUT_MS, NULL);
@@ -279,15 +421,53 @@ static DBusMessage *request(DBusMessage *call, DBusMessageIter *arguments, const
     return answer;
 }
 
-static DBusMessage *remoteDesktopCall(const char *method, DBusMessageIter *arguments) {
-    DBusMessage *call = dbus_message_new_method_call(PORTAL_NAME, PORTAL_PATH, REMOTE_DESKTOP_INTERFACE, method);
+static DBusMessage *portalCall(const char *interface, const char *method, DBusMessageIter *arguments) {
+    DBusMessage *call = dbus_message_new_method_call(PORTAL_NAME, PORTAL_PATH, interface, method);
     dbus_message_iter_init_append(call, arguments);
     if (g_session != NULL)
         dbus_message_iter_append_basic(arguments, DBUS_TYPE_OBJECT_PATH, &g_session);
     return call;
 }
 
-// CreateSession, SelectDevices and Start, which shows the dialog. Whether the user gave the keyboard.
+// Two numbers in a structure, as sizes and positions are given.
+static BOOL readPair(DBusMessageIter *properties, const char *key, CGFloat *first, CGFloat *second) {
+    DBusMessageIter value, fields;
+    if (!findValue(properties, key, &value) || dbus_message_iter_get_arg_type(&value) != DBUS_TYPE_STRUCT)
+        return NO;
+    CGFloat *numbers[2] = {first, second};
+    dbus_message_iter_recurse(&value, &fields);
+    for (int i = 0; i < 2; i++, dbus_message_iter_next(&fields)) {
+        dbus_int32_t number;
+        if (dbus_message_iter_get_arg_type(&fields) != DBUS_TYPE_INT32)
+            return NO;
+        dbus_message_iter_get_basic(&fields, &number);
+        *numbers[i] = number;
+    }
+    return YES;
+}
+
+static void readStreams(DBusMessageIter *value) {
+    DBusMessageIter entries, fields;
+    if (dbus_message_iter_get_arg_type(value) != DBUS_TYPE_ARRAY)
+        return;
+    dbus_message_iter_recurse(value, &entries);
+    for (; dbus_message_iter_get_arg_type(&entries) == DBUS_TYPE_STRUCT && g_streamCount < MAX_STREAMS;
+            dbus_message_iter_next(&entries)) {
+        Stream stream = {0};
+        dbus_message_iter_recurse(&entries, &fields);
+        if (dbus_message_iter_get_arg_type(&fields) != DBUS_TYPE_UINT32)
+            return;
+        dbus_message_iter_get_basic(&fields, &stream.node);
+        dbus_message_iter_next(&fields);
+        // Without a size there is no telling what it shows.
+        if (!readPair(&fields, "size", &stream.rect.size.width, &stream.rect.size.height))
+            continue;
+        stream.placed = readPair(&fields, "position", &stream.rect.origin.x, &stream.rect.origin.y);
+        g_streams[g_streamCount++] = stream;
+    }
+}
+
+// CreateSession, SelectDevices, SelectSources and Start, which shows the dialog. Whether the user gave something.
 static BOOL openSession(void) {
     DBusMessageIter arguments, results, value;
     DBusMessage *call, *answer;
@@ -297,8 +477,8 @@ static BOOL openSession(void) {
     if (registered != NULL)
         dbus_message_unref(registered);
 
-    call = remoteDesktopCall("CreateSession", &arguments);
-    answer = request(call, &arguments, "darling_input_create", "darling_input", 0, CALL_TIMEOUT_MS, &results);
+    call = portalCall(REMOTE_DESKTOP_INTERFACE, "CreateSession", &arguments);
+    answer = request(call, &arguments, "darling_input_create", "darling_input", 0, NO, CALL_TIMEOUT_MS, &results);
     if (answer == NULL)
         return NO;
     if (findValue(&results, "session_handle", &value) && (dbus_message_iter_get_arg_type(&value) == DBUS_TYPE_STRING ||
@@ -312,42 +492,60 @@ static BOOL openSession(void) {
     if (g_session == NULL)
         return NO;
 
-    call = remoteDesktopCall("SelectDevices", &arguments);
-    answer = request(call, &arguments, "darling_input_devices", NULL, DEVICE_KEYBOARD, CALL_TIMEOUT_MS, &results);
+    call = portalCall(REMOTE_DESKTOP_INTERFACE, "SelectDevices", &arguments);
+    answer = request(call, &arguments, "darling_input_devices", NULL, g_portalDevices, NO, CALL_TIMEOUT_MS,
+                     &results);
     if (answer == NULL)
         return NO;
     dbus_message_unref(answer);
 
+    // Positions are given on the stream of a monitor. Where there are none, the keyboard can still be used.
+    if (g_portalDevices & DEVICE_POINTER) {
+        call = portalCall(SCREEN_CAST_INTERFACE, "SelectSources", &arguments);
+        answer = request(call, &arguments, "darling_input_sources", NULL, SOURCE_MONITOR, g_severalStreams, CALL_TIMEOUT_MS,
+                         &results);
+        if (answer != NULL)
+            dbus_message_unref(answer);
+    }
+
     const char *parentWindow = "";
-    call = remoteDesktopCall("Start", &arguments);
+    call = portalCall(REMOTE_DESKTOP_INTERFACE, "Start", &arguments);
     dbus_message_iter_append_basic(&arguments, DBUS_TYPE_STRING, &parentWindow);
-    answer = request(call, &arguments, "darling_input_start", NULL, 0, DIALOG_TIMEOUT_MS, &results);
+    answer = request(call, &arguments, "darling_input_start", NULL, 0, NO, DIALOG_TIMEOUT_MS, &results);
     if (answer == NULL)
         return NO;
-    dbus_uint32_t devices = 0;
     if (findValue(&results, "devices", &value) && dbus_message_iter_get_arg_type(&value) == DBUS_TYPE_UINT32)
-        dbus_message_iter_get_basic(&value, &devices);
+        dbus_message_iter_get_basic(&value, &g_devices);
+    g_devices &= DEVICE_KEYBOARD | DEVICE_POINTER;
+    if (findValue(&results, "streams", &value))
+        readStreams(&value);
     dbus_message_unref(answer);
-    return (devices & DEVICE_KEYBOARD) != 0;
+    return g_devices != 0;
 }
 
 // Called with g_mutex held. Closing the connection also ends the session, and a dialog that is still there.
 static void endSession(void) {
     g_state = SessionEnded;
     memset(g_held, 0, sizeof(g_held));
+    g_heldButtons = 0;
     if (g_bus != NULL)
         disconnect(g_bus);
     g_bus = NULL;
 }
 
 static BOOL giveKey(uint32_t key, BOOL pressed);
+static BOOL giveButton(uint32_t button, BOOL pressed);
 
-// The desktop would keep the keys down when the process ends.
-static void releaseKeys(void) {
+// The desktop would keep the keys and buttons down when the process ends.
+static void releaseHeld(void) {
     pthread_mutex_lock(&g_mutex);
     for (uint32_t key = 0; key < 256 && g_state == SessionOpen; key++) {
         if (g_held[key / 8] & (1 << (key % 8)))
             giveKey(key, NO);
+    }
+    for (uint32_t button = 0; button < BUTTONS && g_state == SessionOpen; button++) {
+        if (g_heldButtons & (1u << button))
+            giveButton(button, NO);
     }
     pthread_mutex_unlock(&g_mutex);
 }
@@ -361,7 +559,7 @@ static void *askForSession(void *context) {
     pthread_mutex_lock(&g_mutex);
     if (opened) {
         g_state = SessionOpen;
-        atexit(releaseKeys);
+        atexit(releaseHeld);
     } else {
         endSession();
     }
@@ -369,10 +567,29 @@ static void *askForSession(void *context) {
     return NULL;
 }
 
+// The portal and the compositor may round the size of a display with a fractional scale differently.
+static BOOL sameSize(CGSize a, CGSize b) {
+    return fabs(a.width - b.width) <= 1 && fabs(a.height - b.height) <= 1;
+}
+
+// The display in the desktop's global space, in which the portal has its positions. CoreGraphics has the main display's
+// corner at zero.
+static CGRect desktopRect(CGSScreen *screen) {
+    CGRect rect = {[screen desktopOrigin], [screen bounds].size};
+    return rect;
+}
+
 // Called with g_mutex held.
-static void askOnce(void) {
+static void askOnce(NSArray<CGSScreen *> *screens) {
     if (g_state != SessionNone)
         return;
+    // A portal need not say where its streams are. Displays of one size can then not be told apart, but there may
+    // be one stream for all of the desktop.
+    g_severalStreams = YES;
+    for (CGSScreen *one in screens) {
+        for (CGSScreen *other in screens)
+            g_severalStreams &= one == other || !sameSize([one bounds].size, [other bounds].size);
+    }
     findPortal();
     pthread_t thread;
     if (g_available && pthread_create(&thread, NULL, askForSession, NULL) == 0) {
@@ -402,29 +619,35 @@ BOOL CGSWaylandInputAvailable(void) {
     else if (g_state == SessionOpen)
         checkSession();
     BOOL available = g_available && g_state != SessionEnded;
+    // What the user did give is still taken.
+    if (g_state == SessionOpen && g_devices != g_portalDevices)
+        available = NO;
     pthread_mutex_unlock(&g_mutex);
     return available;
 }
 
-void CGSWaylandInputRequest(void) {
+void CGSWaylandInputRequest(NSArray<CGSScreen *> *screens) {
     pthread_mutex_lock(&g_mutex);
-    askOnce();
+    askOnce(screens);
     pthread_mutex_unlock(&g_mutex);
 }
 
 #pragma mark - Events
 
-// Waits for the reply: an error is how the portal says that it did not take the key. Called with g_mutex held.
-static BOOL giveKey(uint32_t key, BOOL pressed) {
-    DBusMessageIter arguments, options;
-    DBusMessage *call = remoteDesktopCall("NotifyKeyboardKeycode", &arguments);
-    dbus_int32_t code = (dbus_int32_t) key;
-    dbus_uint32_t state = pressed;
-    dbus_message_iter_open_container(&arguments, DBUS_TYPE_ARRAY, "{sv}", &options);
-    dbus_message_iter_close_container(&arguments, &options);
-    dbus_message_iter_append_basic(&arguments, DBUS_TYPE_INT32, &code);
-    dbus_message_iter_append_basic(&arguments, DBUS_TYPE_UINT32, &state);
+// Starts a call for an input event, up to its options.
+static DBusMessage *notifyCall(const char *method, DBusMessageIter *arguments, BOOL finish) {
+    DBusMessageIter options;
+    DBusMessage *call = portalCall(REMOTE_DESKTOP_INTERFACE, method, arguments);
+    dbus_bool_t yes = TRUE;
+    dbus_message_iter_open_container(arguments, DBUS_TYPE_ARRAY, "{sv}", &options);
+    if (finish)
+        appendOption(&options, "finish", DBUS_TYPE_BOOLEAN, &yes);
+    dbus_message_iter_close_container(arguments, &options);
+    return call;
+}
 
+// Waits for the reply: an error is how the portal says that it did not take the event. Called with g_mutex held.
+static BOOL notify(DBusMessage *call) {
     DBusError error;
     dbus_error_init(&error);
     DBusMessage *reply = dbus_connection_send_with_reply_and_block(g_bus, call, EVENT_TIMEOUT_MS, &error);
@@ -437,6 +660,21 @@ static BOOL giveKey(uint32_t key, BOOL pressed) {
         return NO;
     }
     dbus_message_unref(reply);
+    return YES;
+}
+
+static BOOL giveCode(const char *method, dbus_int32_t code, BOOL pressed) {
+    DBusMessageIter arguments;
+    DBusMessage *call = notifyCall(method, &arguments, NO);
+    dbus_uint32_t state = pressed;
+    dbus_message_iter_append_basic(&arguments, DBUS_TYPE_INT32, &code);
+    dbus_message_iter_append_basic(&arguments, DBUS_TYPE_UINT32, &state);
+    return notify(call);
+}
+
+static BOOL giveKey(uint32_t key, BOOL pressed) {
+    if (!giveCode("NotifyKeyboardKeycode", (dbus_int32_t) key, pressed))
+        return NO;
     if (pressed)
         g_held[key / 8] |= 1 << (key % 8);
     else
@@ -444,20 +682,14 @@ static BOOL giveKey(uint32_t key, BOOL pressed) {
     return YES;
 }
 
-// Takes back what was expected for something that then was not taken. Events are given one at a time, so it is the last,
-// unless it is back already.
-static void forgetEcho(uint32_t key, BOOL pressed) {
-    pthread_mutex_lock(&g_echoMutex);
-    Expected **last = &g_expected;
-    while (*last != NULL && (*last)->next != NULL)
-        last = &(*last)->next;
-    if (*last != NULL && (*last)->key == key && (*last)->pressed == pressed) {
-        if ((*last)->posted != NULL)
-            CFRelease((*last)->posted);
-        free(*last);
-        *last = NULL;
-    }
-    pthread_mutex_unlock(&g_echoMutex);
+static BOOL giveButton(uint32_t button, BOOL pressed) {
+    if (!giveCode("NotifyPointerButton", (dbus_int32_t) (FIRST_BUTTON + button), pressed))
+        return NO;
+    if (pressed)
+        g_heldButtons |= 1u << button;
+    else
+        g_heldButtons &= ~(1u << button);
+    return YES;
 }
 
 static BOOL sendKey(uint32_t key, BOOL pressed, BOOL echo, CGEventRef posted) {
@@ -465,11 +697,11 @@ static BOOL sendKey(uint32_t key, BOOL pressed, BOOL echo, CGEventRef posted) {
         return NO;
     // Before it is sent: it may be back before the reply is.
     if (echo)
-        expectEcho(key, pressed, posted);
+        expectEcho(kCGEventKeyDown, key, pressed, CGPointZero, posted);
     if (giveKey(key, pressed))
         return YES;
     if (echo)
-        forgetEcho(key, pressed);
+        forgetEcho(kCGEventKeyDown, key);
     return NO;
 }
 
@@ -484,17 +716,41 @@ static BOOL isHeld(CGKeyCode virtualKey) {
     return (g_held[key / 8] & (1 << (key % 8))) != 0;
 }
 
+static const struct {
+    CGEventFlags flag;
+    CGKeyCode left, right;
+} modifiers[] = {
+    {kCGEventFlagMaskShift, kVK_Shift, kVK_RightShift},
+    {kCGEventFlagMaskControl, kVK_Control, kVK_RightControl},
+    {kCGEventFlagMaskAlternate, kVK_Option, kVK_RightOption},
+    {kCGEventFlagMaskCommand, kVK_Command, kVK_RightCommand},
+};
+
+// The modifiers the flags ask for go down around the event, unless they were posted before it. `pressed` gets the keys.
+// Returns how many, or less than zero when one was not taken.
+static int pressModifiers(CGEventFlags flags, uint32_t *pressed, BOOL echo) {
+    int count = 0;
+    for (int i = 0; i < 4; i++) {
+        if (!(flags & modifiers[i].flag) || isHeld(modifiers[i].left) || isHeld(modifiers[i].right))
+            continue;
+        uint32_t modifier = keyForVirtualKey(modifiers[i].left);
+        if (!sendKey(modifier, YES, echo, NULL)) {
+            while (count > 0)
+                sendKey(pressed[--count], NO, echo, NULL);
+            return -1;
+        }
+        pressed[count++] = modifier;
+    }
+    return count;
+}
+
+static void releaseModifiers(const uint32_t *pressed, int count, BOOL echo) {
+    while (count > 0)
+        sendKey(pressed[--count], NO, echo, NULL);
+}
+
 // Called with g_mutex held and the session open.
 static BOOL postKey(CGEventRef event, uint32_t key, BOOL echo) {
-    static const struct {
-        CGEventFlags flag;
-        CGKeyCode left, right;
-    } modifiers[] = {
-        {kCGEventFlagMaskShift, kVK_Shift, kVK_RightShift},
-        {kCGEventFlagMaskControl, kVK_Control, kVK_RightControl},
-        {kCGEventFlagMaskAlternate, kVK_Option, kVK_RightOption},
-        {kCGEventFlagMaskCommand, kVK_Command, kVK_RightCommand},
-    };
     CGKeyCode virtualKey = (CGKeyCode) CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode);
     CGEventType type = CGEventGetType(event);
     CGEventFlags flags = CGEventGetFlags(event);
@@ -513,40 +769,172 @@ static BOOL postKey(CGEventRef event, uint32_t key, BOOL echo) {
     if (type == kCGEventFlagsChanged)
         return NO;
 
-    // The modifiers the flags ask for go down around the key, unless they were posted before it.
     uint32_t pressed[4];
-    int count = 0;
-    BOOL sent = YES;
-    for (int i = 0; i < 4 && sent; i++) {
-        if (!(flags & modifiers[i].flag) || isHeld(modifiers[i].left) || isHeld(modifiers[i].right))
-            continue;
-        uint32_t modifier = keyForVirtualKey(modifiers[i].left);
-        sent = sendKey(modifier, YES, echo, NULL);
-        if (sent)
-            pressed[count++] = modifier;
-    }
-    sent = sent && sendKey(key, type == kCGEventKeyDown, echo, event);
-    while (count > 0)
-        sendKey(pressed[--count], NO, echo, NULL);
+    int count = pressModifiers(flags, pressed, echo);
+    BOOL sent = count >= 0 && sendKey(key, type == kCGEventKeyDown, echo, event);
+    releaseModifiers(pressed, count, echo);
     return sent;
 }
 
-BOOL CGSWaylandInputPost(CGEventRef event, BOOL echo) {
-    CGEventType type = CGEventGetType(event);
-    if (type != kCGEventKeyDown && type != kCGEventKeyUp && type != kCGEventFlagsChanged)
+// The stream that shows the place of a desktop point, and where on it. A stream without a position is found by its
+// size: that of one display only, or of all of them together. NO when it is not certain which one it is.
+static BOOL findStream(CGPoint point, NSArray<CGSScreen *> *screens, Stream *stream, CGPoint *local) {
+    for (int i = 0; i < g_streamCount; i++) {
+        *stream = g_streams[i];
+        if (stream->placed && CGRectContainsPoint(stream->rect, point)) {
+            *local = CGPointMake(point.x - stream->rect.origin.x, point.y - stream->rect.origin.y);
+            return YES;
+        }
+    }
+
+    CGRect all = CGRectNull, under = CGRectNull;
+    for (CGSScreen *screen in screens) {
+        CGRect rect = desktopRect(screen);
+        all = CGRectUnion(all, rect);
+        if (CGRectContainsPoint(rect, point))
+            under = rect;
+    }
+    if (CGRectIsNull(under))
         return NO;
-    uint32_t key = keyForVirtualKey(CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode));
-    // The key alone would type something else than the characters that were set.
-    if (key == 0 || _CGSEventHasSetString(event))
+    int alike = 0;
+    for (CGSScreen *screen in screens)
+        alike += sameSize([screen bounds].size, under.size) && !CGRectEqualToRect(desktopRect(screen), under);
+    CGRect candidates[2] = {all, under};
+    for (int i = 0; i < (alike == 0 ? 2 : 1); i++) {
+        int found = 0;
+        for (int j = 0; j < g_streamCount; j++) {
+            if (!g_streams[j].placed && sameSize(g_streams[j].rect.size, candidates[i].size)) {
+                *stream = g_streams[j];
+                found++;
+            }
+        }
+        if (found == 1) {
+            *local = CGPointMake(point.x - candidates[i].origin.x, point.y - candidates[i].origin.y);
+            return YES;
+        }
+    }
+    return NO;
+}
+
+// Moves the pointer to where the event is, for the event itself or with a NULL `posted` on the way to a click. It may
+// come back or not: a program does not learn whether one of its windows is there.
+static BOOL sendMotion(CGPoint location, NSArray<CGSScreen *> *screens, CGEventRef posted) {
+    CGSScreen *main = [screens firstObject];
+    CGPoint point = location, local;
+    Stream stream;
+    point.x += [main desktopOrigin].x - [main bounds].origin.x;
+    point.y += [main desktopOrigin].y - [main bounds].origin.y;
+    if (main == nil || !findStream(point, screens, &stream, &local))
         return NO;
+
+    DBusMessageIter arguments;
+    DBusMessage *call = notifyCall("NotifyPointerMotionAbsolute", &arguments, NO);
+    double x = local.x, y = local.y;
+    dbus_message_iter_append_basic(&arguments, DBUS_TYPE_UINT32, &stream.node);
+    dbus_message_iter_append_basic(&arguments, DBUS_TYPE_DOUBLE, &x);
+    dbus_message_iter_append_basic(&arguments, DBUS_TYPE_DOUBLE, &y);
+    expectEcho(kCGEventMouseMoved, 0, NO, location, posted);
+    if (notify(call))
+        return YES;
+    forgetEcho(kCGEventMouseMoved, 0);
+    return NO;
+}
+
+// Called with g_mutex held and the session open.
+static BOOL postMouse(CGEventRef event, NSArray<CGSScreen *> *screens, BOOL echo) {
+    CGPoint location = CGEventGetLocation(event);
+    CGEventType type;
+    uint32_t button;
+    BOOL down;
+    if (!describe(event, &type, &button, &down) || button >= BUTTONS)
+        return NO;
+    if (type == kCGEventMouseMoved)
+        return sendMotion(location, screens, event);
+
+    // A click is made where the event says, or not at all.
+    if (!sendMotion(location, screens, NULL))
+        return NO;
+    uint32_t pressed[4];
+    int count = pressModifiers(CGEventGetFlags(event), pressed, echo);
+    BOOL sent = NO;
+    if (count >= 0 && g_state == SessionOpen) {
+        expectEcho(type, button, down, location, event);
+        sent = giveButton(button, down);
+        if (!sent)
+            forgetEcho(type, button);
+    }
+    releaseModifiers(pressed, count, echo);
+    return sent;
+}
+
+// One step of a wheel, or a movement in points, on one axis (0 vertical, 1 horizontal). The portal counts down and to
+// the right, a scroll event up and to the left.
+static BOOL sendScroll(dbus_uint32_t axis, BOOL continuous, double delta, BOOL finish, CGPoint location,
+                       CGEventRef posted) {
+    DBusMessageIter arguments;
+    DBusMessage *call = notifyCall(continuous ? "NotifyPointerAxis" : "NotifyPointerAxisDiscrete", &arguments, finish);
+    if (continuous) {
+        double x = axis == 1 ? -delta : 0, y = axis == 0 ? -delta : 0;
+        dbus_message_iter_append_basic(&arguments, DBUS_TYPE_DOUBLE, &x);
+        dbus_message_iter_append_basic(&arguments, DBUS_TYPE_DOUBLE, &y);
+    } else {
+        dbus_int32_t steps = delta > 0 ? -1 : 1;
+        dbus_message_iter_append_basic(&arguments, DBUS_TYPE_UINT32, &axis);
+        dbus_message_iter_append_basic(&arguments, DBUS_TYPE_INT32, &steps);
+    }
+    expectEcho(kCGEventScrollWheel, axis, NO, location, posted);
+    if (notify(call))
+        return YES;
+    forgetEcho(kCGEventScrollWheel, axis);
+    return NO;
+}
+
+// Scrolls what is under the pointer. The first of the steps that make up the event comes back as the event. Called with
+// g_mutex held and the session open.
+static BOOL postScroll(CGEventRef event) {
+    BOOL continuous = CGEventGetIntegerValueField(event, kCGScrollWheelEventIsContinuous) != 0;
+    int64_t phase = CGEventGetIntegerValueField(event, kCGScrollWheelEventScrollPhase);
+    BOOL finish = continuous && (phase == kCGScrollPhaseEnded || phase == kCGScrollPhaseCancelled);
+    CGPoint location = CGEventGetLocation(event);
+    CGEventRef posted = event;
+
+    for (dbus_uint32_t axis = 0; axis < 2; axis++) {
+        int64_t delta = CGEventGetIntegerValueField(event, continuous
+                ? (axis == 0 ? kCGScrollWheelEventPointDeltaAxis1 : kCGScrollWheelEventPointDeltaAxis2)
+                : (axis == 0 ? kCGScrollWheelEventDeltaAxis1 : kCGScrollWheelEventDeltaAxis2));
+        int64_t count = continuous ? delta != 0 : MIN(llabs(delta), 100);
+        for (int64_t i = 0; i < count && g_state == SessionOpen; i++) {
+            if (sendScroll(axis, continuous, delta, finish, location, posted))
+                posted = NULL;
+        }
+    }
+    if (finish && posted != NULL && g_state == SessionOpen)
+        return sendScroll(0, YES, 0, YES, location, NULL);
+    return posted == NULL;
+}
+
+BOOL CGSWaylandInputPost(CGEventRef event, NSArray<CGSScreen *> *screens, BOOL placed, BOOL echo) {
+    CGEventType type = CGEventGetType(event), mouseType;
+    uint32_t key = 0, button;
+    BOOL down;
+    if (type == kCGEventKeyDown || type == kCGEventKeyUp || type == kCGEventFlagsChanged) {
+        key = keyForVirtualKey(CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode));
+        // The key alone would type something else than the characters that were set.
+        if (key == 0 || _CGSEventHasSetString(event))
+            return NO;
+    } else if (type != kCGEventScrollWheel && !describe(event, &mouseType, &button, &down)) {
+        return NO;
+    }
 
     BOOL sent = NO;
     pthread_mutex_lock(&g_mutex);
-    askOnce();
+    askOnce(screens);
     if (g_state == SessionOpen)
         checkSession();
-    if (g_state == SessionOpen)
-        sent = postKey(event, key, echo);
+    if (g_state == SessionOpen && (g_devices & (key != 0 ? DEVICE_KEYBOARD : DEVICE_POINTER)))
+        sent = key != 0 ? postKey(event, key, echo)
+             : type != kCGEventScrollWheel ? postMouse(event, screens, echo)
+             : (!placed || sendMotion(CGEventGetLocation(event), screens, NULL)) && postScroll(event);
     pthread_mutex_unlock(&g_mutex);
     return sent;
 }

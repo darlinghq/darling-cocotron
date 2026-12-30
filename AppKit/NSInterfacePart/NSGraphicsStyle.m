@@ -379,7 +379,7 @@ static NSDictionary *sScrollerButtonAttributes = nil;
     }
 
     NSRect proposed = NSMakeRect(0, 0, size.width, size.height);
-    CGImageRef mask = [image CGImageForProposedRect: &proposed context: nil hints: nil];
+    CGImageRef mask = [image CGImageForProposedRect: &proposed context: [NSGraphicsContext currentContext] hints: nil];
     if (mask == NULL)
         return;
 

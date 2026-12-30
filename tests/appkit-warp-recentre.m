@@ -6,7 +6,8 @@
 // to the centre of its window every frame, whether or not the mouse moved: it reads the location, takes the distance from
 // the centre as the motion of the frame, and warps. The total has to be the motion the driver made (a motion that falls
 // between the read and the warp of its frame is lost on every window system, so a tenth may be missing), and the pointer
-// has to stay at the centre once the mouse rests. Driven by appkit-warp-recentre.sh.
+// has to stay at the centre once the mouse rests. And a warp of another thread, which the main thread waits for.
+// Driven by appkit-warp-recentre.sh.
 // Usage: appkit-warp-recentre [window|capture]
 // capture: the display is captured and the window covers it (set CAPTURE=1 for the driver).
 // Prints the measured values, then PASS/FAIL lines, then ALL PASSED or FAILED n.
@@ -83,6 +84,29 @@ int main(int argc, char **argv) {
         CGFloat primaryHeight = NSHeight([[[NSScreen screens] objectAtIndex: 0] frame]);
         NSRect frame = [window frame];
         CGPoint center = CGPointMake(floor(NSMidX(frame)), floor(primaryHeight - NSMidY(frame)));
+
+        // 0. a warp of another thread, while this one waits for that thread
+        CGPoint corner = CGPointMake(center.x - 100, center.y - 80);
+        dispatch_semaphore_t warped = dispatch_semaphore_create(0);
+        dispatch_async(dispatch_get_global_queue(0, 0), ^{
+            CGWarpMouseCursorPosition(corner);
+            dispatch_semaphore_signal(warped);
+        });
+        BOOL returned = dispatch_semaphore_wait(warped, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)) == 0;
+        CGPoint seen = location();
+        fprintf(stderr, "warp of another thread: %s, corner (%.0f, %.0f), location (%.1f, %.1f)\n",
+                returned ? "returned" : "still waits", corner.x, corner.y, seen.x, seen.y);
+        expect(returned, "a warp of another thread does not wait for the main thread");
+        // The X11 backend moves the pointer in the next turn of the run loop.
+        const char *backend = getenv("DARLING_APPKIT_BACKEND");
+        if (backend != NULL && strcmp(backend, "x11") == 0)
+            fprintf(stderr, "SKIP the main thread sees the target of a warp of another thread at once (X11)\n");
+        else
+            expect(fabs(seen.x - corner.x) < 1.5 && fabs(seen.y - corner.y) < 1.5,
+                   "the main thread sees the target of a warp of another thread at once");
+        pump(0.6);
+        seen = location();
+        expect(fabs(seen.x - corner.x) < 1.5 && fabs(seen.y - corner.y) < 1.5, "the pointer stays there");
 
         // 1. one warp, then one motion of the mouse
         CGError err = CGWarpMouseCursorPosition(center);

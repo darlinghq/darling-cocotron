@@ -461,6 +461,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         BOOL _isPlacedOnGivenScreen;
         // Set by the private -setInspectorBar:; nil by default.
         id _inspectorBar;
+        BOOL _titlebarHandlesDoubleClickWhenTransparent;
     NS_EXTRA_IVARS_END(NSWindow)
 }
 
