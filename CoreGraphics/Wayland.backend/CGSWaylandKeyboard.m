@@ -627,7 +627,7 @@ static double repeatPreferenceMilliseconds(CFStringRef key) {
         // The focus moving from one surface of the process to another arrives as a leave and an enter in
         // the same dispatch; a leave that no enter follows means another client has the focus.
 #if __BLOCKS__
-        dispatch_async(dispatch_get_main_queue(), ^{
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
             [self reportFocusLostIfNoKeyboardFocus];
         });
 #else
