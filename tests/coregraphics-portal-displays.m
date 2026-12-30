@@ -13,6 +13,7 @@
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 #import <IOSurface/IOSurfaceRef.h>
+#include <mach/mach_time.h>
 #include <stdio.h>
 
 static int failures;
@@ -39,6 +40,7 @@ int main(int argc, char **argv) {
         for (uint32_t i = 0; i < count; i++) {
             char image[8] = "none", stream[8] = "none";
             char *frame = stream;
+            __block uint64_t shown = 0, delivered = 0;
             CGImageRef picture = CGDisplayCreateImage(displays[i]);
             if (picture != NULL) {
                 CFDataRef pixels = CGDataProviderCopyData(CGImageGetDataProvider(picture));
@@ -54,6 +56,10 @@ int main(int argc, char **argv) {
                 ^(CGDisplayStreamFrameStatus status, uint64_t time, IOSurfaceRef surface, CGDisplayStreamUpdateRef update) {
                     if (status != kCGDisplayStreamFrameStatusFrameComplete)
                         return;
+                    if (shown == 0) {
+                        shown = time;
+                        delivered = mach_absolute_time();
+                    }
                     colour(frame, IOSurfaceGetBaseAddress(surface), IOSurfaceGetBytesPerRow(surface) * 9 + 16 * 4);
                     dispatch_semaphore_signal(arrived);
                 });
@@ -66,6 +72,16 @@ int main(int argc, char **argv) {
                 dispatch_sync(queue, ^{});
             }
             compare(displays[i], "stream", stream, argv[i + 1]);
+            // The display time is a mach time, and no frame is delivered before it is shown.
+            if (delivered != 0) {
+                mach_timebase_info_data_t base;
+                mach_timebase_info(&base);
+                double late = (double) (int64_t) (delivered - shown) * base.numer / base.denom;
+                bool right = shown <= delivered && late < NSEC_PER_SEC;
+                printf("%s: display %u, frame delivered %.1f ms after its display time\n", right ? "PASS" : "FAIL", displays[i],
+                    late / 1e6);
+                failures += !right;
+            }
         }
     }
     return failures != 0;
