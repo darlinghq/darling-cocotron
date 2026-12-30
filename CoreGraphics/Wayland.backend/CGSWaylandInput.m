@@ -89,7 +89,8 @@ typedef enum {
 
 static pthread_mutex_t g_mutex = PTHREAD_MUTEX_INITIALIZER;
 static SessionState g_state;
-static BOOL g_available; // the portal has been found to take keys and the pointer
+static BOOL g_available; // the portal has been found to take keys
+static dbus_uint32_t g_portalDevices; // the keyboard and the pointer, as far as the portal has them
 static DBusConnection *g_bus;
 static char *g_owner, *g_session;
 static dbus_uint32_t g_devices; // what the user gave
@@ -335,7 +336,8 @@ static void findPortal(void) {
             if (dbus_message_iter_get_arg_type(&value) == DBUS_TYPE_UINT32) {
                 dbus_uint32_t types;
                 dbus_message_iter_get_basic(&value, &types);
-                g_available = (types & DEVICE_KEYBOARD) && (types & DEVICE_POINTER);
+                g_portalDevices = types & (DEVICE_KEYBOARD | DEVICE_POINTER);
+                g_available = (types & DEVICE_KEYBOARD) != 0;
             }
         }
         if (g_available)
@@ -491,18 +493,20 @@ static BOOL openSession(void) {
         return NO;
 
     call = portalCall(REMOTE_DESKTOP_INTERFACE, "SelectDevices", &arguments);
-    answer = request(call, &arguments, "darling_input_devices", NULL, DEVICE_KEYBOARD | DEVICE_POINTER, NO, CALL_TIMEOUT_MS,
+    answer = request(call, &arguments, "darling_input_devices", NULL, g_portalDevices, NO, CALL_TIMEOUT_MS,
                      &results);
     if (answer == NULL)
         return NO;
     dbus_message_unref(answer);
 
     // Positions are given on the stream of a monitor. Where there are none, the keyboard can still be used.
-    call = portalCall(SCREEN_CAST_INTERFACE, "SelectSources", &arguments);
-    answer = request(call, &arguments, "darling_input_sources", NULL, SOURCE_MONITOR, g_severalStreams, CALL_TIMEOUT_MS,
-                     &results);
-    if (answer != NULL)
-        dbus_message_unref(answer);
+    if (g_portalDevices & DEVICE_POINTER) {
+        call = portalCall(SCREEN_CAST_INTERFACE, "SelectSources", &arguments);
+        answer = request(call, &arguments, "darling_input_sources", NULL, SOURCE_MONITOR, g_severalStreams, CALL_TIMEOUT_MS,
+                         &results);
+        if (answer != NULL)
+            dbus_message_unref(answer);
+    }
 
     const char *parentWindow = "";
     call = portalCall(REMOTE_DESKTOP_INTERFACE, "Start", &arguments);
@@ -616,7 +620,7 @@ BOOL CGSWaylandInputAvailable(void) {
         checkSession();
     BOOL available = g_available && g_state != SessionEnded;
     // What the user did give is still taken.
-    if (g_state == SessionOpen && g_devices != (DEVICE_KEYBOARD | DEVICE_POINTER))
+    if (g_state == SessionOpen && g_devices != g_portalDevices)
         available = NO;
     pthread_mutex_unlock(&g_mutex);
     return available;

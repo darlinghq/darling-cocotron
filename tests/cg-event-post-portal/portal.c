@@ -11,6 +11,7 @@
 //   deny      the user refuses
 //   silent    the user never answers
 //   pointer   there is only a pointer to be had
+//   keyboard  there is only a keyboard to be had
 //   nokeys    the user gives no keyboard
 //   closes    the user allows it, and ends the session at the first key, which is refused
 //   picky     as allow, but the key S is not taken
@@ -235,7 +236,7 @@ static DBusHandlerResult answer(DBusConnection *bus, DBusMessage *message, void 
     if (interface == NULL || dbus_message_get_type(message) != DBUS_MESSAGE_TYPE_METHOD_CALL)
         return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
     if (!strcmp(interface, DBUS_INTERFACE_PROPERTIES)) {
-        dbus_uint32_t types = strcmp(mode, "pointer") ? 3 : 2;
+        dbus_uint32_t types = !strcmp(mode, "pointer") ? 2 : !strcmp(mode, "keyboard") ? 1 : 3;
         say("Get");
         dbus_message_iter_init_append(reply, &iterator);
         dbus_message_iter_open_container(&iterator, DBUS_TYPE_VARIANT, "u", &variant);
@@ -320,7 +321,7 @@ static DBusHandlerResult answer(DBusConnection *bus, DBusMessage *message, void 
                !strcmp(member, "Start")) {
         char token[64] = "", session_token[64] = "", sender[64], request[256];
         const char *path = request, *handle = session;
-        dbus_uint32_t response = 0, devices = strcmp(mode, "nokeys") ? 3 : 2;
+        dbus_uint32_t response = 0, devices = !strcmp(mode, "nokeys") ? 2 : !strcmp(mode, "keyboard") ? 1 : 3;
         DBusMessageIter results;
 
         say("%s", member);

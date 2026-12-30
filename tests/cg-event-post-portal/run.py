@@ -146,6 +146,8 @@ clicks = ["MOVE 1 200 100", "MOVE 1 210.5 110", left + "1", "MOVE 1 220 120", "M
 case("preflight", "allow", ["preflight", "1"], lambda calls: calls == ["Get"])
 case("no portal", None, ["preflight", "0"], lambda calls: True)
 case("no keyboard to be had", "pointer", ["preflight", "0"], lambda calls: calls == ["Get"])
+case("keyboard only, preflight", "keyboard", ["preflight", "1"], lambda calls: calls == ["Get"])
+case("keyboard only", "keyboard", ["other"], lambda calls: keys(calls) == other and pointer(calls) == [])
 case("other programs", "allow", ["other"],
      lambda calls: calls[:8] == asked and keys(calls) == other and pointer(calls) == clicks)
 # The keys went out and came back: the program got them from the compositor.
