@@ -68,6 +68,9 @@ int main(void) {
         CHECK(13, found);
         number(mode, kCGDisplayBitsPerPixel, &found);
         CHECK(14, found);
+        // programs hand the value to CFBooleanGetValue without looking
+        CFTypeRef usable = CFDictionaryGetValue(mode, kCGDisplayModeUsableForDesktopGUI);
+        CHECK(63, usable != NULL && CFGetTypeID(usable) == CFBooleanGetTypeID());
     }
 
     // Best mode: a request for the current mode is an exact match.
