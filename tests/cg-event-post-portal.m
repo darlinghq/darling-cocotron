@@ -14,6 +14,7 @@
 //   mouse          posts to a window of its own, allowed: each mouse event is seen once, as the keys are in "own"
 //   own            posts to a window of its own, allowed: each key is seen once at the event tap and in the application
 //   late           the same with many keys, read more than two seconds later
+//   strings        posts strings to a window of its own, allowed: each comes once, down and up in turn
 //   picky          posts to a window of its own, and the desktop does not take the second of the two keys
 //   ended          posts to a window of its own before the answer, and after the session was refused, has ended, or does not
 //                  have the keyboard
@@ -35,12 +36,23 @@ static int failures;
 enum { kKeyA = 0, kKeyS = 1, kKeyCommand = 55, kKeyShift = 56, kUserData = 0x5151 };
 
 static int tapped[32], arrived[32], marked;
-static char characters[64];
+static char characters[64], order[64];
 static CGFloat scrolledX, scrolledY;
 
 static void key(CGKeyCode code, bool down, CGEventFlags flags) {
 	CGEventRef event = CGEventCreateKeyboardEvent(NULL, code, down);
 	CGEventSetFlags(event, flags);
+	CGEventSetIntegerValueField(event, kCGEventSourceUserData, kUserData);
+	CGEventPost(kCGHIDEventTap, event);
+	CFRelease(event);
+}
+
+static void string(CGKeyCode code, bool down, NSString *text, CGEventFlags flags) {
+	UniChar buffer[32];
+	[text getCharacters: buffer range: NSMakeRange(0, text.length)];
+	CGEventRef event = CGEventCreateKeyboardEvent(NULL, code, down);
+	CGEventSetFlags(event, flags);
+	CGEventKeyboardSetUnicodeString(event, text.length, buffer);
 	CGEventSetIntegerValueField(event, kCGEventSourceUserData, kUserData);
 	CGEventPost(kCGHIDEventTap, event);
 	CFRelease(event);
@@ -82,6 +94,8 @@ static void run(NSTimeInterval seconds) {
 				arrived[event.type]++;
 			if (event.CGEvent != NULL && CGEventGetIntegerValueField(event.CGEvent, kCGEventSourceUserData) == kUserData)
 				marked++;
+			if (event.type == NSEventTypeKeyDown || event.type == NSEventTypeKeyUp)
+				strlcat(order, event.type == NSEventTypeKeyDown ? "d" : "u", sizeof(order));
 			if (event.type == NSEventTypeKeyDown)
 				strlcat(characters, event.characters.UTF8String, sizeof(characters));
 			if (event.type == NSEventTypeScrollWheel) {
@@ -99,7 +113,7 @@ static void run(NSTimeInterval seconds) {
 static void forget(void) {
 	memset(tapped, 0, sizeof(tapped));
 	memset(arrived, 0, sizeof(arrived));
-	characters[0] = '\0';
+	characters[0] = order[0] = '\0';
 	marked = 0;
 }
 
@@ -236,6 +250,13 @@ int main(int argc, char **argv) {
 		key(kKeyS, false, kCGEventFlagMaskCommand);
 		key(kKeyCommand, false, 0);
 		CHECK(CGPreflightPostEventAccess());
+		string(kKeyA, true, @"Q\u00e9\u6f22\U0001f600\r", 0);
+		string(kKeyA, false, @"Q\u00e9\u6f22\U0001f600\r", 0);
+		// What the keys type by themselves, as in an event that is posted again.
+		string(kKeyA, true, @"a", 0);
+		string(kKeyA, false, @"a", 0);
+		string(kKeyS, true, @"s", kCGEventFlagMaskCommand);
+		string(kKeyS, false, @"s", kCGEventFlagMaskCommand);
 		mouse(kCGEventMouseMoved, 200, 100, 0);
 		mouse(kCGEventLeftMouseDown, 210.5, 110, 0);
 		mouse(kCGEventLeftMouseDragged, 220, 120, 0);
@@ -348,6 +369,33 @@ int main(int argc, char **argv) {
 		stroke(0);
 		run(1);
 		expect("the main thread", 1, 1, 0, "a");
+	} else if (strcmp(mode, "strings") == 0) {
+		openWindow();
+		CHECK(CGRequestPostEventAccess());
+		run(2);
+		forget();
+		dispatch_async(dispatch_get_global_queue(0, 0), ^{
+			for (int i = 0; i < 2; i++) {
+				string(kKeyA, true, @";", 0);
+				string(kKeyA, false, @";", 0);
+			}
+			string(kKeyA, true, @"q;", 0);
+			// Late enough for all of it to be back.
+			usleep(300000);
+			string(kKeyA, false, @"q;", 0);
+			stroke(0);
+		});
+		run(2);
+		CHECK(strcmp(order, "dudududu") == 0);
+		expect("strings", 4, 4, 0, ";;q;a");
+		// Nothing is read while these are posted.
+		for (int i = 0; i < 10; i++) {
+			string(kKeyA, true, @"q", 0);
+			string(kKeyA, false, @"q", 0);
+		}
+		run(1);
+		CHECK(strcmp(order, "dudududududududududu") == 0);
+		expect("many strings", 10, 10, 0, "qqqqqqqqqq");
 	} else if (strcmp(mode, "picky") == 0) {
 		openWindow();
 		CHECK(CGRequestPostEventAccess());
@@ -380,6 +428,10 @@ int main(int argc, char **argv) {
 		expect("the first after it", 1, 1, 0, "a");
 		CHECK(!CGPreflightPostEventAccess());
 		CHECK(!CGRequestPostEventAccess());
+		string(kKeyA, true, @"q;", 0);
+		string(kKeyA, false, @"q;", 0);
+		run(1);
+		expect("a string", 1, 1, 0, "q;");
 		mouse(kCGEventLeftMouseDown, 200, 500, 0);
 		mouse(kCGEventLeftMouseUp, 200, 500, 0);
 		run(1);
