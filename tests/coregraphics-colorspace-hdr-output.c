@@ -88,6 +88,7 @@ int main(void) {
     checkRequiredRGB(kCGColorSpaceDisplayP3_PQ, 1, 0);
     checkRequiredRGB(kCGColorSpaceITUR_2020_sRGBGamma, 0, 0);
     checkRequiredRGB(kCGColorSpaceITUR_709_PQ, 1, 0);
+    checkRequiredRGB(kCGColorSpaceITUR_709_HLG, 1, 1);
 
     CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
     if (CGColorSpaceIsHDR(rgb) || !CGColorSpaceSupportsOutput(rgb)) {

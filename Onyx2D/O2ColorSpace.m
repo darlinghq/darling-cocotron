@@ -221,6 +221,7 @@ O2ColorSpaceRef O2ColorSpaceCreateWithName(CFStringRef name) {
         CFSTR("kCGColorSpaceDisplayP3_HLG"),
         CFSTR("kCGColorSpaceDisplayP3_PQ"),
         CFSTR("kCGColorSpaceITUR_709_PQ"),
+        CFSTR("kCGColorSpaceITUR_709_HLG"),
         CFSTR("kCGColorSpaceITUR_2020_sRGBGamma"),
         CFSTR("kCGColorSpaceITUR_2100_PQ"),
         CFSTR("kCGColorSpaceITUR_2100_HLG"),
