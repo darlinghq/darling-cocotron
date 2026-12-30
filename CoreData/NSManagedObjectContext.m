@@ -264,7 +264,7 @@ static NSMutableSet *relatedObjects(id value) {
 }
 
 // Undo and redo take back what one side of a relationship gained and lost, so what it got since by other means stays
-// (macOS 26.7.3, after a merge). Every side has a record of its own and the observer records the step back. An object
+// (macOS 26.7.3, after a merge). Every side has a record of its own, which records the step back. An object
 // that is gone (its deletion saved, its insertion undone) is left out.
 - (void) undoRelationship: (NSDictionary *) change {
     NSManagedObject *object = [change objectForKey: @"object"];
@@ -1063,11 +1063,9 @@ static void runBlockOfContext(NSManagedObjectContext *context, void (^block)(voi
 }
 
 // Objects may outlive the context. Their pointer to it is weak, so those it dropped earlier need nothing here; those it
-// still holds lose their values and its observer.
+// still holds lose their values.
 - (void) _detachObjectsForDealloc {
     for (NSManagedObject *object in _registeredObjects) {
-        for (NSString *key in [[[object entity] propertiesByName] allKeys])
-            [object removeObserver: self forKeyPath: key];
         [object _detachFromGoneContext: self];
     }
 }
@@ -1514,11 +1512,6 @@ static void takeRelated(void *argument) {
 
             if ([objectID persistentStore] == store) {
 
-                NSEntityDescription *entity = [check entity];
-                NSArray *properties = [[entity propertiesByName] allKeys];
-
-                for (NSString *key in properties)
-                    [check removeObserver: self forKeyPath: key];
                 [check _detach];
 
                 [_registeredObjects removeObject: check];
@@ -1659,7 +1652,7 @@ static void takeRelated(void *argument) {
 }
 
 // Documented: sends undo to the context's undo manager. The context records there the changes of
-// attribute values (see observeValueForKeyPath:ofObject:change:context:), insertions and deletions
+// attribute values (see -_object:didChangeProperty:from:), insertions and deletions
 // of objects; an undo sets the previous value again, drops an insertion or restores a deleted
 // object, and records the inverse, which redo applies. Observed on macOS 10.14.4 and 26.7.3 (probe
 // und1.m of batch11b): a save does not end the history, a rollback does; undoing every change of
@@ -1699,8 +1692,6 @@ static void takeRelated(void *argument) {
     for (NSManagedObject *object in [_registeredObjects allObjects]) {
         [invalidated addObject: [object objectID]];
         [object _forgetOpenPairs];
-        for (NSString *key in [[[object entity] propertiesByName] allKeys])
-            [object removeObserver: self forKeyPath: key];
         [object _detach];
     }
     [_registeredObjects removeAllObjects];
@@ -1733,7 +1724,6 @@ static void takeRelated(void *argument) {
     [changed unionSet: _deletedObjects];
     for (NSManagedObject *object in _registeredObjects) [object _discardPendingValues];
     for (NSManagedObject *object in _insertedObjects) {
-        for (NSString *key in [[[object entity] propertiesByName] allKeys]) [object removeObserver:self forKeyPath:key];
         [_registeredObjects removeObject:object];
         NSMapRemove(_objectIdToObject, [object objectID]);
     }
@@ -1765,18 +1755,6 @@ static void takeRelated(void *argument) {
 - (void) _registerObject: (NSManagedObject *) object {
     [_registeredObjects addObject: object];
     NSMapInsert(_objectIdToObject, [object objectID], object);
-
-    NSEntityDescription *entity = [object entity];
-    NSDictionary *propsByName = [entity propertiesByName];
-    NSArray *properties = [propsByName allKeys];
-
-    for (NSString *key in properties) {
-        [object addObserver: self
-                 forKeyPath: key
-                    options: NSKeyValueObservingOptionNew |
-                             NSKeyValueObservingOptionOld
-                    context: nil];
-    }
 }
 
 - (NSManagedObject *) objectWithID: (NSManagedObjectID *) objectID {
@@ -2676,8 +2654,6 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
     // one deleted without an undo step has been told already
     if (![_deletedObjects containsObject: object])
         [object prepareForDeletion];
-    for (NSString *key in [[[object entity] propertiesByName] allKeys])
-        [object removeObserver: self forKeyPath: key];
     [_registeredObjects removeObject: object];
     NSMapRemove(_objectIdToObject, [object objectID]);
     [_insertedObjects removeObject: object];
@@ -2752,8 +2728,6 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
         // A read of a reference to the saved deletion registered a new object under its ID: that one gives way.
         if (known != nil && known != object && ![_insertedObjects containsObject: known]
                 && ![_deletedObjects containsObject: known] && [[known _changedIDs] count] == 0) {
-            for (NSString *key in [[[known entity] propertiesByName] allKeys])
-                [known removeObserver: self forKeyPath: key];
             [known _detach]; // before its owners release it
             [_registeredObjects removeObject: known];
             NSMapRemove(_objectIdToObject, [known objectID]);
@@ -2978,14 +2952,19 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
         [self _processPendingChanges];
 }
 
-- (void) observeValueForKeyPath: (NSString *) keyPath
-                       ofObject: (id) object
-                         change: (NSDictionary *) change
-                        context: (void *) context
+- (BOOL) _wantsValuesBeforeChanges {
+    return _undoManager != nil && !_mergingChanges;
+}
+
+// What NSManagedObject's -didChange... methods tell. old is the value before the change, NSNull for none, or nil if it
+// was not asked for.
+- (void) _object: (NSManagedObject *) object didChangeProperty: (NSPropertyDescription *) property from: (id) old
 {
+    NSString *keyPath = [property name];
+
     if (!_mergingChanges && NSMapGet(_objectIdToObject, [object objectID]) == object) {
         BOOL deleted = [_deletedObjects containsObject: object];
-        BOOL relationship = [[[object entity] relationshipsByName] objectForKey: keyPath] != nil;
+        BOOL relationship = [property isKindOfClass: [NSRelationshipDescription class]];
 
         // A pending deletion keeps its state; only its relationships are still recorded for undo.
         if (deleted && !relationship)
@@ -2996,15 +2975,14 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
         }
         if (!deleted && ![_pendingInserted containsObject:object])
             [_pendingUpdated addObject:object];
-        if (_undoManager != nil && [[[object entity] attributesByName] objectForKey: keyPath] != nil) {
-            id old = [change objectForKey: NSKeyValueChangeOldKey];
-
-            [self _registerUndoWithSelector: @selector(undoChange:)
+        if (_undoManager != nil && !relationship) {
+            if (old != nil)
+                [self _registerUndoWithSelector: @selector(undoChange:)
                                      object: [NSDictionary dictionaryWithObjectsAndKeys:
                                                                    object, @"object", keyPath, @"key",
-                                                                   old ?: [NSNull null], @"value", nil]];
+                                                                   old, @"value", nil]];
         } else if (_undoManager != nil && relationship
-                && [[[[object entity] relationshipsByName] objectForKey: keyPath] isOrdered]) {
+                && [(NSRelationshipDescription *) property isOrdered]) {
             NSSet *before = [object _takeOrderBefore: keyPath];
 
             if (before != nil)
@@ -3014,11 +2992,11 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
                                                                        before, @"members", nil]];
             if (deleted && ![_undoManager isUndoing] && ![_undoManager isRedoing])
                 [self _registerUndoWithSelector: @selector(undoDelete:) object: object];
-        } else if (_undoManager != nil && relationship) {
+        } else if (_undoManager != nil && relationship && old != nil) {
             // Copies: the old and new values may be live views. Both are empty when the same value was set again,
             // which is an undo step too (macOS 26.7.3).
-            NSMutableSet *removed = relatedObjects([change objectForKey: NSKeyValueChangeOldKey]);
-            NSMutableSet *added = relatedObjects([change objectForKey: NSKeyValueChangeNewKey]);
+            NSMutableSet *removed = relatedObjects(old);
+            NSMutableSet *added = relatedObjects([object valueForKey: keyPath]);
             NSSet *before = [NSSet setWithSet: removed];
 
             [removed minusSet: added];
@@ -3203,8 +3181,6 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
             [object _didCommit];
     }
     for (NSManagedObject *object in _deletedObjects) {
-        for (NSString *key in [[[object entity] propertiesByName] allKeys])
-            [object removeObserver: self forKeyPath: key];
         NSMapRemove(_objectIdToObject, [object objectID]);
         [_registeredObjects removeObject: object];
         if ([object _isRowFoundGone]) [object _detach];
@@ -3699,9 +3675,7 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
                 else if ([referrers containsObject:object]) [object _dropCommittedValues];
             }
             for (NSManagedObject *object in _deletedObjects) {
-                // undoing the deletion registers, and observes, the object again
-                for (NSString *key in [[[object entity] propertiesByName] allKeys])
-                    [object removeObserver: self forKeyPath: key];
+                // undoing the deletion registers the object again
                 NSMapRemove(_objectIdToObject, [object objectID]);
                 [_registeredObjects removeObject:object];
                 if ([object _isRowFoundGone]) [object _detach];

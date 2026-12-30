@@ -5,6 +5,8 @@
 
 @class NSAtomicStoreCacheNode, NSPersistentStoreCoordinator;
 
+@class NSPropertyDescription;
+
 @interface NSFetchRequest (DarlingRows)
 - (NSArray *) _dictionaryRowsForObjects: (NSArray *) objects;
 @end
@@ -30,6 +32,9 @@ enum { DarlingVersionUnread = -2 };
 - (BOOL) _isReportingChanges;
 // an unmodeled property of object changed, and its class wants that to count
 - (void) _noteUnmodeledChange: (NSManagedObject *) object;
+// YES while the context records undo steps of changes, which then need the values from before
+- (BOOL) _wantsValuesBeforeChanges;
+- (void) _object: (NSManagedObject *) object didChangeProperty: (NSPropertyDescription *) property from: (id) old;
 - (NSDictionary *) _storableChangesOf: (NSManagedObject *) object;
 - (void) _performSync: (void (*)(void *context)) function context: (void *) context;
 // for a child context: the values without the relationships of unread, which it asks for on first use
