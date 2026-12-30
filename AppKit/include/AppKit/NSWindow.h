@@ -23,6 +23,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/AppKitExport.h>
 #import <AppKit/NSResponder.h>
+#import <AppKit/NSLayoutConstraint.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSApplication.h>
 #import <ApplicationServices/ApplicationServices.h>
@@ -462,6 +463,10 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         // Set by the private -setInspectorBar:; nil by default.
         id _inspectorBar;
         BOOL _titlebarHandlesDoubleClickWhenTransparent;
+        BOOL _hasHorizontalAnchorAttribute;
+        BOOL _hasVerticalAnchorAttribute;
+        NSLayoutAttribute _horizontalAnchorAttribute;
+        NSLayoutAttribute _verticalAnchorAttribute;
     NS_EXTRA_IVARS_END(NSWindow)
 }
 
@@ -729,6 +734,10 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
 - (void) display;
 - (void) updateConstraintsIfNeeded;
 - (void) layoutIfNeeded;
+- (NSLayoutAttribute) anchorAttributeForOrientation:
+        (NSLayoutConstraintOrientation) orientation;
+- (void) setAnchorAttribute: (NSLayoutAttribute) attr
+             forOrientation: (NSLayoutConstraintOrientation) orientation;
 
 - (void) invalidateShadow;
 
