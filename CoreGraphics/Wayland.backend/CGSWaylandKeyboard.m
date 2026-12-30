@@ -606,7 +606,7 @@ static double repeatPreferenceMilliseconds(CFStringRef key) {
     }
 
     case WP_KEYBOARD_EV_LEAVE: {
-        CGSWaylandInputForgetEchoes();
+        CGSWaylandInputForgetKeyEchoes();
         [self releaseHeldHotKeys];
         _focus = NULL;
         [self stopKeyRepeat];
@@ -665,7 +665,7 @@ static double repeatPreferenceMilliseconds(CFStringRef key) {
             [_heldKeyIdentities removeObjectForKey: [NSNumber numberWithUnsignedInt: keycode]];
         }
         CGEventRef posted = NULL;
-        BOOL echo = CGSWaylandInputTakeEcho(args[2].u, pressed, &posted);
+        BOOL echo = CGSWaylandInputTakeEcho(args[2].u, pressed, args[1].u, &posted);
         if (echo && modifier < 0)
             _CGSEventStreamBeginEcho(posted, pressed ? kCGEventKeyDown : kCGEventKeyUp);
         do {
