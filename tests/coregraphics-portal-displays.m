@@ -71,9 +71,12 @@ int main(int argc, char **argv) {
             compare(displays[i], "stream", stream, argv[i + 1]);
             // The display time is a mach time, and no frame is delivered before it is shown.
             if (delivered != 0) {
-                bool right = shown <= delivered && delivered - shown < NSEC_PER_SEC;
+                mach_timebase_info_data_t base;
+                mach_timebase_info(&base);
+                double late = (double) (int64_t) (delivered - shown) * base.numer / base.denom;
+                bool right = shown <= delivered && late < NSEC_PER_SEC;
                 printf("%s: display %u, frame delivered %.1f ms after its display time\n", right ? "PASS" : "FAIL", displays[i],
-                    (double) (int64_t) (delivered - shown) / 1e6);
+                    late / 1e6);
                 failures += !right;
             }
         }
