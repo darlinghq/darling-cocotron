@@ -73,6 +73,8 @@ int main(void) {
                                                    requiringSecureCoding: NO
                                                                    error: NULL];
         CHECK(customData != nil);
+        // The keys are stored as strings in a binary property list; this is the one macOS uses.
+        CHECK([customData rangeOfData: [@"NSTouchBarItemCustomizationLabel" dataUsingEncoding: NSASCIIStringEncoding] options: 0 range: NSMakeRange(0, [customData length])].location != NSNotFound);
         NSArray *decodedCustomArr = nil;
         raised = NO;
         @try {

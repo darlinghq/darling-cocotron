@@ -72,7 +72,7 @@ NS_STUB_FORWARDING
 
 - (instancetype) initWithCoder: (NSCoder *) coder {
     if ((self = [super init]) != nil) {
-        // GUESS: keyed archive keys mirror the property names; archives that omit
+        // The keys are those of an archive made by macOS 26.7.3 and 27.3; archives that omit
         // them (including nibs using private keys) still decode a valid item
         // instead of falling through NS_STUB_FORWARDING and returning nil.
         if ([coder allowsKeyedCoding]) {

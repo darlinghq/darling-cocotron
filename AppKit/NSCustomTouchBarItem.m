@@ -30,11 +30,11 @@ NS_STUB_FORWARDING
 - (instancetype) initWithCoder: (NSCoder *) coder {
     if ((self = [super initWithCoder: coder]) != nil) {
         if ([coder allowsKeyedCoding]) {
-            // GUESS: keyed archive keys mirror the property names.
+            // The keys are those of an archive made by macOS 26.7.3 and 27.3.
             if ([coder containsValueForKey: @"NSCustomTouchBarItemView"])
                 _view = [[coder decodeObjectForKey: @"NSCustomTouchBarItemView"] retain];
-            if ([coder containsValueForKey: @"NSCustomTouchBarItemCustomizationLabel"])
-                _customizationLabel = [[coder decodeObjectForKey: @"NSCustomTouchBarItemCustomizationLabel"] copy];
+            if ([coder containsValueForKey: @"NSTouchBarItemCustomizationLabel"])
+                _customizationLabel = [[coder decodeObjectForKey: @"NSTouchBarItemCustomizationLabel"] copy];
         }
     }
     return self;
@@ -46,7 +46,7 @@ NS_STUB_FORWARDING
         if (_view != nil)
             [coder encodeObject: _view forKey: @"NSCustomTouchBarItemView"];
         if (_customizationLabel != nil)
-            [coder encodeObject: _customizationLabel forKey: @"NSCustomTouchBarItemCustomizationLabel"];
+            [coder encodeObject: _customizationLabel forKey: @"NSTouchBarItemCustomizationLabel"];
     }
 }
 
