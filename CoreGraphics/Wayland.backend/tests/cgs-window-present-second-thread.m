@@ -9,6 +9,8 @@
 // presented the window's other buffer. The window's commit observer, which AppKit uses for a window's subsurfaces, runs in
 // the present after the commit; the observer of this test waits there on the other thread, for the main thread to get that
 // far. The main thread presents one more frame at the end, which has to be committed.
+// Then one thread presents a frame while the other one is still in the present of the frame before. The later frame has to be
+// committed as well, although nothing is drawn after it.
 // Run it with DARLING_APPKIT_BACKEND=wayland in a compositor of its own; SKIP on another backend. Prints FAIL lines, then
 // "RESULT failures=n". Build with -framework Foundation -framework CoreGraphics.
 #import <Foundation/Foundation.h>
@@ -23,7 +25,8 @@ enum { W = 200, H = 100, FRAMES = 4 };
 static uint32_t pixels[W * H];
 static CGSWindow *window;
 static int applied;
-static atomic_int commits, finished;
+static atomic_int commits, finished, inside;
+static BOOL frameInside;
 
 @interface CGSWindow (CommitObserver)
 - (void) setSurfaceCommitObserver: (id) observer;
@@ -37,8 +40,16 @@ static atomic_int commits, finished;
 }
 - (void) didCommitParentSurface: (id) token {
     atomic_fetch_add(&commits, 1);
-    if (!pthread_main_np())
+    if (frameInside) {
+        // Until the other thread's frame has been presented.
+        frameInside = NO;
+        atomic_store(&finished, 0);
+        atomic_store(&inside, 1);
+        while (!atomic_load(&finished))
+            usleep(1000);
+    } else if (!pthread_main_np()) {
         usleep(100000);
+    }
 }
 @end
 
@@ -70,6 +81,35 @@ static void *presentOne(void *owner) {
     }
     atomic_store(&finished, 1);
     return NULL;
+}
+
+static void *presentWhileInside(void *owner) {
+    while (!atomic_load(&inside))
+        usleep(1000);
+    return presentOne(owner);
+}
+
+static int checkFrameInside(id owner, BOOL mainFirst) {
+    pthread_t thread;
+    int before = atomic_load(&commits);
+    atomic_store(&inside, 0);
+    frameInside = YES;
+    if (mainFirst) {
+        pthread_create(&thread, NULL, presentWhileInside, owner);
+        present(owner, 0xFFFF0000);
+    } else {
+        pthread_create(&thread, NULL, presentOne, owner);
+        presentWhileInside(owner);
+    }
+    pthread_join(thread, NULL);
+    spin(1.0);
+    int seen = atomic_load(&commits) - before;
+    printf("%d commits for two frames, the first one of the %s thread\n", seen, mainFirst ? "main" : "other");
+    if (seen < 2) {
+        printf("FAIL: a frame presented while the other thread was in a present was not committed\n");
+        return 1;
+    }
+    return 0;
 }
 
 int main(void) {
@@ -112,6 +152,8 @@ int main(void) {
             printf("FAIL: a frame presented after those of another thread was not committed\n");
             failures++;
         }
+        failures += checkFrameInside(owner, YES);
+        failures += checkFrameInside(owner, NO);
         printf("RESULT failures=%d\n", failures);
         return failures != 0;
     }

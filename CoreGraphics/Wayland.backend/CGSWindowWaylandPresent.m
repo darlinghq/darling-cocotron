@@ -33,11 +33,23 @@
 #include <dispatch/dispatch.h>
 #include <errno.h>
 #include <math.h>
+#include <pthread.h>
 #include <string.h>
 #include <unistd.h>
 
+// Protects what is marked for the next frame (_uiBackingPending, _uiBackingDamage, _uiBackingMarks and the buffers' dirty
+// rectangles) of every window: one thread can mark a frame while another one presents. Held for a few instructions, never
+// during a copy or a request.
+static pthread_mutex_t sMarksLock = PTHREAD_MUTEX_INITIALIZER;
+
 static inline CGRect unionDirtyRect(CGRect existing, CGRect added) {
     return CGRectIsNull(existing) ? added : CGRectUnion(existing, added);
+}
+
+static void markDirty(struct CGSWaylandPresentBuffer *buffer, CGRect rect) {
+    pthread_mutex_lock(&sMarksLock);
+    buffer->dirty = unionDirtyRect(buffer->dirty, rect);
+    pthread_mutex_unlock(&sMarksLock);
 }
 
 static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPresentBuffer *buffer) {
@@ -150,6 +162,8 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
     _uiBackingOpaque = opaque;
 
     CGRect full = CGRectMake(0, 0, width, height);
+    pthread_mutex_lock(&sMarksLock);
+    _uiBackingMarks++;
     if (backingReplaced) {
         for (int i = 0; i < 2; i++)
             if (_uiBuffers[i].buffer != NULL)
@@ -169,6 +183,7 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
                     _uiBuffers[i].dirty = unionDirtyRect(_uiBuffers[i].dirty, part);
         }
     }
+    pthread_mutex_unlock(&sMarksLock);
     [self presentBackingIfPossible];
     return YES;
 }
@@ -177,8 +192,10 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
     [_uiBacking release];
     _uiBacking = nil;
     _uiBackingBytes = NULL;
+    pthread_mutex_lock(&sMarksLock);
     _uiBackingPending = NO;
     _uiBackingDamage = CGRectNull;
+    pthread_mutex_unlock(&sMarksLock);
 }
 
 - (void) toplevelConfigureApplied {
@@ -201,8 +218,11 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
         discardBuffer(_waylandConnection, &_uiBuffers[i]);
     _uiConfigureApplied = _uiConfigureUnapplied = NO;
     if (_uiBacking != nil) {
+        pthread_mutex_lock(&sMarksLock);
+        _uiBackingMarks++;
         _uiBackingPending = YES;
         _uiBackingDamage = CGRectMake(0, 0, _uiBackingWidth, _uiBackingHeight);
+        pthread_mutex_unlock(&sMarksLock);
     }
 }
 
@@ -305,7 +325,7 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
                     reusable->width = width;
                     reusable->height = height;
                     reusable->format = format;
-                    reusable->dirty = CGRectMake(0, 0, width, height);
+                    markDirty(reusable, CGRectMake(0, 0, width, height));
                     return reusable;
                 }
                 CFRelease(surface);
@@ -359,7 +379,7 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
     reusable->width = width;
     reusable->height = height;
     reusable->format = format;
-    reusable->dirty = CGRectMake(0, 0, width, height);
+    markDirty(reusable, CGRectMake(0, 0, width, height));
     return reusable;
 }
 
@@ -457,8 +477,15 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
         return;
     }
 
+    // Read before the pixels are: what another thread draws and marks from here on is for the next frame.
+    pthread_mutex_lock(&sMarksLock);
+    unsigned marks = _uiBackingMarks;
+    CGRect dirty = buffer->dirty, damaged = _uiBackingDamage;
+    buffer->dirty = CGRectNull;
+    pthread_mutex_unlock(&sMarksLock);
+
     CGRect full = CGRectMake(0, 0, width, height);
-    CGRect copyRect = CGRectIsNull(buffer->dirty) ? CGRectNull : CGRectIntersection(CGRectIntegral(buffer->dirty), full);
+    CGRect copyRect = CGRectIsNull(dirty) ? CGRectNull : CGRectIntersection(CGRectIntegral(dirty), full);
     if (!CGRectIsNull(copyRect) && !CGRectIsEmpty(copyRect) &&
         copyRect.origin.x >= 0 && copyRect.origin.y >= 0 &&
         copyRect.size.width >= 1 && copyRect.size.height >= 1) {
@@ -477,8 +504,10 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
             // Both start with the top row. An IOSurface's stride can differ from the tight shm stride.
 #ifdef WAYLAND_HAS_IOSURFACE
             if (buffer->surface != NULL) {
-                if (IOSurfaceLock(buffer->surface, 0, NULL) != kIOSurfaceSuccess)
+                if (IOSurfaceLock(buffer->surface, 0, NULL) != kIOSurfaceSuccess) {
+                    markDirty(buffer, dirty);
                     return;
+                }
                 uint8_t *destination = (uint8_t *) IOSurfaceGetBaseAddressOfPlane(buffer->surface, 0);
                 size_t destinationStride = IOSurfaceGetBytesPerRowOfPlane(buffer->surface, 0);
                 if (destination != NULL && destinationStride >= width * 4) {
@@ -497,14 +526,11 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
                            pixels + row * sourceStride + xOffset, rowCopyBytes);
                 copied = YES;
             }
-            if (!copied)
+            if (!copied) {
+                markDirty(buffer, dirty);
                 return;
-            buffer->dirty = CGRectNull;
-        } else {
-            buffer->dirty = CGRectNull;
+            }
         }
-    } else {
-        buffer->dirty = CGRectNull;
     }
 
     uint32_t compositorVersion = WL.wl_proxy_get_version(_waylandConnection->_compositor);
@@ -525,7 +551,7 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
     if (compositorVersion >= 4) {
         CGRect part = full;
         if (CGSizeEqualToSize(_uiCommittedSize, CGSizeMake(logicalWidth, logicalHeight))) {
-            part = CGRectIntersection(_uiBackingDamage, full);
+            part = CGRectIntersection(damaged, full);
             if (CGRectIsNull(part) || part.size.width < 1 || part.size.height < 1)
                 part = full;
         }
@@ -553,8 +579,12 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
         [self commitSubsurfaceParent];
         [_waylandConnection pointerTargetsChanged];
     }
-    _uiBackingPending = NO;
-    _uiBackingDamage = CGRectNull;
+    pthread_mutex_lock(&sMarksLock);
+    if (marks == _uiBackingMarks) {
+        _uiBackingPending = NO;
+        _uiBackingDamage = CGRectNull;
+    }
+    pthread_mutex_unlock(&sMarksLock);
     [_waylandConnection flush];
     if (first) {
         CGSToplevelEvent event = {.kind = kCGSToplevelEventContentsShown, .rect = CGRectNull};
