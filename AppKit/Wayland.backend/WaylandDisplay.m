@@ -1424,7 +1424,12 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
 - (void) nativeConnectionKeyboardFocusChanged: (void *) surface {
     if (surface != NULL) {
         _keyboardWindowUnmapped = NO;
-        _keyboardFocusWindow = [self windowForSurface: (struct wl_proxy *) surface];
+        WaylandWindow *window = [self windowForSurface: (struct wl_proxy *) surface];
+        if (window != _keyboardFocusWindow) {
+            [_keyboardFocusWindow keyboardFocusOnSurface: NO];
+            [window keyboardFocusOnSurface: YES];
+        }
+        _keyboardFocusWindow = window;
         return;
     }
     // The keyboard focus leaves a window that the application itself unmapped (the last window closed,
@@ -1436,6 +1441,7 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
     BOOL ownUnmapping = _keyboardWindowUnmapped ||
             ([_keyboardFocusWindow isPopup] && ![_keyboardFocusWindow isTooltip] && ![_keyboardFocusWindow isGenericPopup]);
     _keyboardWindowUnmapped = NO;
+    [_keyboardFocusWindow keyboardFocusOnSurface: NO];
     _keyboardFocusWindow = nil;
     if (!ownUnmapping)
         [self applicationFocusMayHaveLeft];

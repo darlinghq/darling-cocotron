@@ -1053,8 +1053,15 @@ static const CGFloat kTitleStripHeight = 22;
         } else if ((_role == CGSWaylandRoleSubsurface) != (wanted != nil)) {
             [self orderWindow: kCGSOrderOut relativeTo: nil];
         } else if (_role == CGSWaylandRoleToplevel) {
-            // Not attached (it lies outside its owner): related to it instead.
+            // Not attached (it lies outside its owner): related to it instead. A compositor without KWin's shell puts a window
+            // that is shown over all others, also over one that becomes its child then: that one is mapped again, over it.
+            CGSWindowWayland *before = _levelParent;
             [self updateLevelParent];
+            if (_shown && _levelParent != nil && _levelParent != before && _levelParent->_rawShownOrder > _rawShownOrder &&
+                _waylandConnection->_plasmaShell == NULL && [self withContentsFunction: noContentsAction context: NULL]) {
+                [self orderWindow: kCGSOrderOut relativeTo: nil];
+                [self orderWindow: kCGSOrderIn relativeTo: nil];
+            }
             [_waylandConnection flush];
         }
     }
@@ -3137,7 +3144,10 @@ static const CGFloat kTitleStripHeight = 22;
 - (CGError) requestToplevelKeyboardFocus {
     if (!_ui)
         return kCGErrorNotImplemented;
-    [_waylandConnection requestActivationOfWindow: self];
+    if (_role == CGSWaylandRoleLayer && _uiHints.kind == kCGSToplevelKindPlaced)
+        [self requestKeyboardForLayerSurface];
+    else
+        [_waylandConnection requestActivationOfWindow: self];
     return kCGSErrorSuccess;
 }
 
@@ -3152,6 +3162,22 @@ static const CGFloat kTitleStripHeight = 22;
     return kCGSErrorSuccess;
 }
 
+// A layer surface gets the keyboard focus on demand from now on: KWin gives it to a surface that starts to accept it at
+// once, other compositors at the user's next click on it. The surface may accept it already, so that is taken back first.
+// Never "exclusive": the wlroots compositors then keep the keyboard on the surface whatever the user clicks, for as long
+// as the surface is there, also when its program hangs.
+- (void) requestKeyboardForLayerSurface {
+    if (_uiLayerKeyboardOffered) {
+        _uiHints.acceptsKeyboardInput = false;
+        [self sendPlacedLayerKeyboard];
+        [self commitUISurface];
+    }
+    _uiHints.acceptsKeyboardInput = _uiLayerKeyboardOffered = true;
+    [self sendPlacedLayerKeyboard];
+    [self commitUISurface];
+    [_waylandConnection flush];
+}
+
 // The only client-side way to bring a minimized toplevel back is to ask for its activation (xdg-activation-v1); the
 // compositor decides, and may only mark the window as wanting attention. The window counts as shown again from the
 // request on. If no request could be made (one is waiting for its token) the state stays, and asking again later works. A
@@ -3161,7 +3187,7 @@ static const CGFloat kTitleStripHeight = 22;
     if (!_ui)
         return kCGErrorNotImplemented;
     _uiMinimizeWaits = NO;
-    if (_uiMinimized && [_waylandConnection requestActivationOfWindow: self])
+    if (_uiMinimized && [_waylandConnection requestRestoreOfWindow: self])
         [self endMinimized];
     return kCGSErrorSuccess;
 }

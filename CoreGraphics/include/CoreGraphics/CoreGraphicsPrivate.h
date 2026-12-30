@@ -375,6 +375,10 @@ extern CFDictionaryRef _CGSDisplayCopyColorInfo(CGDirectDisplayID display);
 // caller) that never connected to the window system, see _CGSProcessHasConnection().
 #define kCGSActivateProcessFrontWindowOnly 1
 CGError _CGSActivateProcess(pid_t pid, uint32_t options);
+// For a process that was made to come to the front in another way than _CGSActivateProcess(), by a message of its own: hands
+// it the input focus, where only the process that has the focus can give it away (Wayland). Does nothing on other window
+// systems, or when this process does not have the focus.
+void _CGSGiveFocusToProcess(pid_t pid);
 // Whether the process with this pid is a live process that has connected to the window system,
 // as every process does that creates a connection (CGSNewConnection, CGSMainConnectionID; AppKit
 // does so when NSApplication is created). Processes that never did, such as command line tools

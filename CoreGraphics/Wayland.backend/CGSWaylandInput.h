@@ -39,10 +39,11 @@ extern void CGSWaylandInputRequest(NSArray<CGSScreen *> *screens);
 // `placed`: the event says where it is to happen. If that place is not certain to be found, it is not taken.
 extern BOOL CGSWaylandInputPost(CGEventRef event, NSArray<CGSScreen *> *screens, BOOL placed, BOOL echo);
 
-// Whether a key of wl_keyboard (an evdev code) is the return of one that was posted. `posted` gets the event, owned
-// by the caller, or NULL for a key that was only pressed for its modifier. `milliseconds` is the time that
-// wl_keyboard gave.
-extern BOOL CGSWaylandInputTakeEcho(uint32_t key, BOOL pressed, uint32_t milliseconds, CGEventRef *posted);
+// Whether a key of wl_keyboard (an evdev code, and the keysym it gives) is the return of one that was posted. `posted`
+// gets the event, owned by the caller, or NULL for a key that was only pressed for its modifier or for a string.
+// `milliseconds` is the time that wl_keyboard gave.
+extern BOOL CGSWaylandInputTakeEcho(uint32_t key, uint32_t keysym, BOOL pressed, uint32_t milliseconds,
+                                    CGEventRef *posted);
 // The keyboard has left the windows of this process: no key comes back any more.
 extern void CGSWaylandInputForgetKeyEchoes(void);
 // The same for the mouse or scroll event that was made of what wl_pointer said. It has to be where one was posted.

@@ -143,6 +143,7 @@ typedef enum {
     BOOL _toplevelIconSet; // the compositor was given an icon for the toplevel
     BOOL _activated;
     NSMutableSet *_surfaceOutputs;
+    BOOL _enteredOutput; // the surface has been on an output since it was mapped
     int32_t _bufferScale; // Integer output fallback, not fractional wire scale.
     uint32_t _renderScale120;
     BOOL _scaleUpdatePending, _subwindowRedrawPending, _subwindowRedrawNeeded;
@@ -220,6 +221,9 @@ typedef enum {
 - (BOOL) wantsLayerSurface;
 // The place of a window that is a layer surface of its own among the others: higher is further in front.
 - (NSInteger) layerRank;
+// The keyboard focus came to the window's surface or left it. Only layer surfaces need it: a toplevel is told by the
+// activated state of its configures.
+- (void) keyboardFocusOnSurface: (BOOL) focused;
 - (void) mapAgain;
 - (BOOL) isUnmapPending;
 - (void) pointerReleased;

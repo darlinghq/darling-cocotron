@@ -105,6 +105,12 @@ CGError CGSSetWindowBackgroundBlurRadius(CGSConnectionID connection, CGSWindowID
     return kCGErrorSuccess;
 }
 
+CGError CGSSetWindowBackgroundBlurRadiusStyle(CGSConnectionID connection, CGSWindowID windowID, int radius, int style)
+{
+    (void)style;
+    return CGSSetWindowBackgroundBlurRadius(connection, windowID, radius);
+}
+
 #pragma mark - Connection properties
 
 static pthread_mutex_t connectionPropertiesLock = PTHREAD_MUTEX_INITIALIZER;

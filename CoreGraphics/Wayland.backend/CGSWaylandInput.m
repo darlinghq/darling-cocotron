@@ -27,6 +27,7 @@
 #import "CGSWaylandInput.h"
 #import "../X11.backend/CarbonKeys.h"
 #import "CGSWaylandPortal.h"
+#include <xkbcommon/xkbcommon-keysyms.h>
 #import <CoreGraphics/CoreGraphicsPrivate.h>
 #import <Foundation/NSAutoreleasePool.h>
 #import <Foundation/NSString.h>
@@ -51,6 +52,8 @@
 #define FIRST_BUTTON 0x110
 #define BUTTONS 16
 #define MAX_STREAMS 16
+// Set in the code of a key that was given as a keysym. Keysyms have 29 bits at most.
+#define IS_KEYSYM 0x80000000u
 
 // How long an answer that needs no user, the user's answer, and the reply to one event may take.
 #define CALL_TIMEOUT_MS 5000
@@ -66,8 +69,10 @@
 // Something the desktop was given that may come back to a window of this process.
 typedef struct {
     CGEventType type; // the key down type for all of the keyboard, the moved type for all movements
-    uint32_t code;    // the evdev code of a key, the number of a button, the axis of a scroll event
+    // The evdev code of a key or its keysym with IS_KEYSYM, the number of a button, the axis of a scroll event.
+    uint32_t code;
     BOOL pressed;
+    BOOL typed;       // a character of a string
     CGPoint location; // of a pointer event
     uint64_t time;
     CGEventRef posted; // retained, NULL for what was only done for another event
@@ -165,15 +170,24 @@ static BOOL takeExpected(unsigned index, CGEventRef *posted) {
     return YES;
 }
 
-BOOL CGSWaylandInputTakeEcho(uint32_t key, BOOL pressed, uint32_t milliseconds, CGEventRef *posted) {
+BOOL CGSWaylandInputTakeEcho(uint32_t key, uint32_t keysym, BOOL pressed, uint32_t milliseconds, CGEventRef *posted) {
     pthread_mutex_lock(&g_echoMutex);
-    BOOL taken = takeExpected(findReturned(kCGEventKeyDown, key, pressed, CGPointZero, milliseconds), posted);
+    unsigned index = findReturned(kCGEventKeyDown, key, pressed, CGPointZero, milliseconds);
+    if (index == g_endExpected) {
+        index = findReturned(kCGEventKeyDown, keysym | IS_KEYSYM, pressed, CGPointZero, milliseconds);
+        // The key it was typed with is known now. Its release may come when it gives another keysym.
+        if (index != g_endExpected && pressed && index + 1 != g_endExpected &&
+            expectedAt(index + 1)->code == (keysym | IS_KEYSYM))
+            expectedAt(index + 1)->code = key;
+    }
+    BOOL taken = takeExpected(index, posted);
     pthread_mutex_unlock(&g_echoMutex);
     return taken;
 }
 
 static void expectEcho(CGEventType type, uint32_t code, BOOL pressed, CGPoint location, CGEventRef posted) {
-    Expected expected = {type, code, pressed, location, now(), posted};
+    BOOL typed = type == kCGEventKeyDown && (code & IS_KEYSYM);
+    Expected expected = {type, code, pressed, typed, location, now(), posted};
     if (posted != NULL)
         CFRetain(posted);
     pthread_mutex_lock(&g_echoMutex);
@@ -198,6 +212,19 @@ static void forgetEcho(CGEventType type, uint32_t code) {
         }
     }
     pthread_mutex_unlock(&g_echoMutex);
+}
+
+// The key up of a string whose last character has been typed: it goes with the release that is still to come back. NO
+// when that has been here already.
+static BOOL joinRelease(CGEventRef event) {
+    pthread_mutex_lock(&g_echoMutex);
+    Expected *last = expectedAt(g_endExpected - 1);
+    BOOL joined = g_firstExpected != g_endExpected && last->type == kCGEventKeyDown && !last->pressed && last->typed &&
+                  last->posted == NULL;
+    if (joined)
+        last->posted = (CGEventRef) CFRetain(event);
+    pthread_mutex_unlock(&g_echoMutex);
+    return joined;
 }
 
 void CGSWaylandInputForgetKeyEchoes(void) {
@@ -776,6 +803,73 @@ static BOOL postKey(CGEventRef event, uint32_t key, BOOL echo) {
     return sent;
 }
 
+// The keysym that types a character.
+static uint32_t keysymOfCharacter(uint32_t character) {
+    if (character == '\r' || character == '\n')
+        return XKB_KEY_Return;
+    if (character == '\t')
+        return XKB_KEY_Tab;
+    if (character == 8 || character == 0x7f)
+        return XKB_KEY_BackSpace;
+    if (character == 0x1b)
+        return XKB_KEY_Escape;
+    return character < 0x100 ? character : 0x01000000 | character;
+}
+
+// Whether the event has characters that its key does not type with its flags.
+static BOOL hasOwnString(CGEventRef event) {
+    UniChar set[4], typed[4];
+    if (!_CGSEventHasSetString(event))
+        return NO;
+    CGKeyCode code = (CGKeyCode) CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode);
+    CGEventRef key = CGEventCreateKeyboardEvent(NULL, code, true);
+    CGEventSetFlags(key, CGEventGetFlags(event));
+    size_t length = _CGEventGetKeyCharacters(key, false, typed, 4);
+    CFRelease(key);
+    UniCharCount count = 0;
+    CGEventKeyboardGetUnicodeString(event, 0, &count, NULL);
+    if (count != length || count > 4)
+        return YES;
+    CGEventKeyboardGetUnicodeString(event, 4, &count, set);
+    return memcmp(set, typed, count * sizeof(UniChar)) != 0;
+}
+
+// Each character is pressed and released when the key down is posted: the desktop would repeat a key left down, and a
+// key up need not be posted for a string. Called with g_mutex held and the session open.
+static BOOL postString(CGEventRef event, BOOL echo) {
+    // With no window of ours there, nobody waits for the key up.
+    if (CGEventGetType(event) == kCGEventKeyUp)
+        return !echo || joinRelease(event);
+
+    UniCharCount length = 0;
+    CGEventKeyboardGetUnicodeString(event, 0, &length, NULL);
+    UniChar *string = malloc(length * sizeof(UniChar));
+    CGEventKeyboardGetUnicodeString(event, length, &length, string);
+    CGEventRef posted = event;
+    for (UniCharCount i = 0; i < length && g_state == SessionOpen; i++) {
+        uint32_t character = string[i];
+        if (character >= 0xD800 && character < 0xDC00 && i + 1 < length && string[i + 1] >= 0xDC00 &&
+            string[i + 1] < 0xE000)
+            character = 0x10000 + ((character - 0xD800) << 10) + (string[++i] - 0xDC00);
+        uint32_t keysym = keysymOfCharacter(character);
+        // Both before the first: the key may be back before the reply is.
+        if (echo) {
+            expectEcho(kCGEventKeyDown, keysym | IS_KEYSYM, YES, CGPointZero, posted);
+            expectEcho(kCGEventKeyDown, keysym | IS_KEYSYM, NO, CGPointZero, NULL);
+        }
+        if (giveCode("NotifyKeyboardKeysym", (dbus_int32_t) keysym, YES)) {
+            posted = NULL;
+            if (g_state == SessionOpen)
+                giveCode("NotifyKeyboardKeysym", (dbus_int32_t) keysym, NO);
+        } else if (echo) {
+            forgetEcho(kCGEventKeyDown, keysym | IS_KEYSYM);
+            forgetEcho(kCGEventKeyDown, keysym | IS_KEYSYM);
+        }
+    }
+    free(string);
+    return posted == NULL;
+}
+
 // The stream that shows the place of a desktop point, and where on it. A stream without a position is found by its
 // size: that of one display only, or of all of them together. NO when it is not certain which one it is.
 static BOOL findStream(CGPoint point, NSArray<CGSScreen *> *screens, Stream *stream, CGPoint *local) {
@@ -916,11 +1010,12 @@ static BOOL postScroll(CGEventRef event) {
 BOOL CGSWaylandInputPost(CGEventRef event, NSArray<CGSScreen *> *screens, BOOL placed, BOOL echo) {
     CGEventType type = CGEventGetType(event), mouseType;
     uint32_t key = 0, button;
-    BOOL down;
+    BOOL down, keyboard = NO, string = NO;
     if (type == kCGEventKeyDown || type == kCGEventKeyUp || type == kCGEventFlagsChanged) {
+        keyboard = YES;
+        string = type != kCGEventFlagsChanged && hasOwnString(event);
         key = keyForVirtualKey(CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode));
-        // The key alone would type something else than the characters that were set.
-        if (key == 0 || _CGSEventHasSetString(event))
+        if (key == 0 && !string)
             return NO;
     } else if (type != kCGEventScrollWheel && !describe(event, &mouseType, &button, &down)) {
         return NO;
@@ -931,8 +1026,9 @@ BOOL CGSWaylandInputPost(CGEventRef event, NSArray<CGSScreen *> *screens, BOOL p
     askOnce(screens);
     if (g_state == SessionOpen)
         checkSession();
-    if (g_state == SessionOpen && (g_devices & (key != 0 ? DEVICE_KEYBOARD : DEVICE_POINTER)))
-        sent = key != 0 ? postKey(event, key, echo)
+    if (g_state == SessionOpen && (g_devices & (keyboard ? DEVICE_KEYBOARD : DEVICE_POINTER)))
+        sent = string ? postString(event, echo)
+             : keyboard ? postKey(event, key, echo)
              : type != kCGEventScrollWheel ? postMouse(event, screens, echo)
              : (!placed || sendMotion(CGEventGetLocation(event), screens, NULL)) && postScroll(event);
     pthread_mutex_unlock(&g_mutex);
