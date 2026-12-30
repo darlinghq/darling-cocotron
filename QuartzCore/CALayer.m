@@ -10,6 +10,7 @@
 #import <QuartzCore/CALayerContext.h>
 #import <QuartzCore/CAMediaTimingFunction.h>
 #import <QuartzCore/CAScrollLayer.h>
+#import <QuartzCore/CAShapeLayer.h>
 #import <QuartzCore/CATransition.h>
 #import <QuartzCore/CATextLayer.h>
 #import <QuartzCore/CATransaction.h>
@@ -1194,6 +1195,8 @@ static char CALayerModelLayerKey;
     [copy setContentsScale: [self contentsScale]];
     [copy setGeometryFlipped: [self isGeometryFlipped]];
     [copy setName: [self name]];
+    if ([self isKindOfClass: [CAShapeLayer class]])
+        [(CAShapeLayer *) self _copyShapeValuesTo: (CAShapeLayer *) copy];
     _CALayerApplyAnimations(self, copy,
                             [self convertTime: CACurrentMediaTime() fromLayer: nil]);
 
@@ -2180,6 +2183,12 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
         return;
     }
 
+    CAShapeLayer *shapeValues = nil;
+    if ([self isKindOfClass: [CAShapeLayer class]]) {
+        shapeValues = animated ? (CAShapeLayer *) [self presentationLayer] : nil;
+        [(CAShapeLayer *) self _setDrawnValues: shapeValues];
+    }
+
     CGRect extent = [self _contentsExtent];
     size_t width = CGRectIsNull(extent) ? 0 : (size_t) ceil(MAX(extent.size.width, 0));
     size_t height = CGRectIsNull(extent) ? 0 : (size_t) ceil(MAX(extent.size.height, 0));
@@ -2210,8 +2219,10 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     @try {
         NSAutoreleasePool *pool = [NSAutoreleasePool new];
         CALayer *drawn = self;
-        // The copy of a text or shape layer lacks its string or path, so these draw themselves.
-        if (animated && ![self _drawsOwnContent] && ![self isKindOfClass: [CATextLayer class]])
+        // The copy of a text layer lacks its string, so it draws itself.
+        if (shapeValues != nil)
+            drawn = shapeValues;
+        else if (animated && ![self _drawsOwnContent] && ![self isKindOfClass: [CATextLayer class]])
             drawn = [self presentationLayer] ?: self;
         [drawn drawInContext: context];
         [pool drain];
