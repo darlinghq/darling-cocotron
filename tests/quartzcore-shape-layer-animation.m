@@ -3,7 +3,8 @@
 // CARenderer draws a CAShapeLayer with the values its animations give the shape properties (path,
 // fillColor, strokeColor, strokeEnd, lineWidth), also when the layer's own path is nil, as
 // animation libraries leave it; presentationLayer has the same values, and without the animation the
-// layer's own values show again. Documented: these properties are animatable.
+// layer's own values show again. Documented: these properties are animatable. Also: key-value coding
+// sets and reads the colour and path properties.
 // Needs a GL-capable backend (X11 on Xvfb).
 // Exit 2/3: no GL context; otherwise 1 if a check failed.
 #import <AppKit/AppKit.h>
@@ -22,13 +23,9 @@ static unsigned char pixels[W * H * 4];
 static CARenderer *renderer;
 
 static void render(void) {
-    [CATransaction flush];
     glClearColor(0.5, 0.5, 0.5, 1);
     glClear(GL_COLOR_BUFFER_BIT);
-    [renderer beginFrameAtTime: CACurrentMediaTime() timeStamp: NULL];
-    [renderer addUpdateRect: renderer.bounds];
     [renderer render];
-    [renderer endFrame];
     glFinish();
     glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
 }
@@ -81,6 +78,9 @@ int main(void) {
         root.anchorPoint = CGPointZero;
         root.position = CGPointZero;
         root.bounds = CGRectMake(0, 0, W, H);
+        CGColorRef gray = CGColorCreateGenericRGB(0.5, 0.5, 0.5, 1);
+        root.backgroundColor = gray;
+        CGColorRelease(gray);
         CAShapeLayer *layer = [CAShapeLayer layer];
         layer.anchorPoint = CGPointZero;
         layer.position = CGPointZero;
@@ -145,6 +145,30 @@ int main(void) {
         [layer removeAllAnimations];
         render();
         CHECK(BLUE(28, 20) && CLEAR(20, 23), "the layer's own stroke again");
+
+        // Key-value coding sets the path and colours, and reads them back.
+        CAShapeLayer *coded = [CAShapeLayer layer];
+        [coded setValue: (id) small forKey: @"path"];
+        CHECK(coded.path != NULL && CGPathEqualToPath(coded.path, small), "setValue:forKey: path");
+        CHECK([coded valueForKey: @"path"] != nil, "valueForKey: path");
+        [coded setValue: (id) large forKeyPath: @"path"];
+        CHECK(coded.path != NULL && CGPathEqualToPath(coded.path, large), "setValue:forKeyPath: path");
+        [coded setValue: (id) blue forKeyPath: @"fillColor"];
+        CHECK(coded.fillColor != NULL && CGColorEqualToColor(coded.fillColor, blue), "setValue: fillColor");
+        [coded setValue: (id) blue forKey: @"strokeColor"];
+        CHECK(coded.strokeColor != NULL && CGColorEqualToColor(coded.strokeColor, blue), "setValue: strokeColor");
+        CHECK([coded valueForKey: @"fillColor"] != nil, "valueForKey: fillColor");
+        [coded setValue: (id) blue forKey: @"backgroundColor"];
+        CHECK(coded.backgroundColor != NULL && CGColorEqualToColor(coded.backgroundColor, blue), "setValue: backgroundColor");
+        [coded setValue: (id) small forKey: @"shadowPath"];
+        CHECK(coded.shadowPath != NULL && CGPathEqualToPath(coded.shadowPath, small), "setValue: shadowPath");
+        coded.path = large;
+        CHECK([coded valueForKey: @"path"] != nil && CGPathEqualToPath((CGPathRef) [coded valueForKey: @"path"], large),
+              "valueForKey: after -setPath:");
+        [coded setValue: nil forKey: @"path"];
+        CHECK(coded.path == NULL, "setValue:nil path");
+        [coded setValue: @4 forKeyPath: @"lineWidth"];
+        CHECK(coded.lineWidth == 4, "setValue: lineWidth");
 
         CHECK(glGetError() == GL_NO_ERROR, "GL error");
         [view unlockFocus];

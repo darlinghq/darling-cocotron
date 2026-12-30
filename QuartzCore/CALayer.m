@@ -2839,14 +2839,56 @@ static void removeAnimationLocked(CALayer *self, NSString *key) {
     return [_CALayerValues(self) objectForKey: key];
 }
 
+// Whether a type encoding is that of a Core Graphics object (CGColorRef, CGPathRef).
+static BOOL isCGObjectType(const char *type) {
+    if (type[0] == 'r')
+        type++;
+    return strncmp(type, "^{CG", 4) == 0;
+}
+
+// Colours and paths are objects to key-value coding (Core Animation Programming Guide, "Key-Value
+// Coding Extensions"; setValue:forKey:@"path" is how animation libraries set a shape layer's path),
+// but not to the generic implementation, which would keep them beside the property. Observed on
+// macOS 26.7.3 as well. Test: tests/quartzcore-shape-layer-animation.m.
+static BOOL setCGObjectProperty(id self, id value, NSString *key) {
+    if ([key length] == 0)
+        return NO;
+    SEL setter = NSSelectorFromString([NSString stringWithFormat: @"set%@%@:",
+            [[key substringToIndex: 1] uppercaseString], [key substringFromIndex: 1]]);
+    Method method = class_getInstanceMethod(object_getClass(self), setter);
+    char type[64] = "";
+    if (method == NULL || method_getNumberOfArguments(method) != 3)
+        return NO;
+    method_getArgumentType(method, 2, type, sizeof(type));
+    if (!isCGObjectType(type))
+        return NO;
+    ((void (*)(id, SEL, const void *)) method_getImplementation(method))(self, setter, value);
+    return YES;
+}
+
+static BOOL getCGObjectProperty(id self, NSString *key, id *value) {
+    SEL getter = NSSelectorFromString(key);
+    Method method = class_getInstanceMethod(object_getClass(self), getter);
+    char type[64] = "";
+    if (method == NULL || method_getNumberOfArguments(method) != 2)
+        return NO;
+    method_getReturnType(method, type, sizeof(type));
+    if (!isCGObjectType(type))
+        return NO;
+    *value = (id) ((const void *(*) (id, SEL)) method_getImplementation(method))(self, getter);
+    return YES;
+}
+
 - (void) setValue: (id) value forKey: (NSString *) key {
-    if (![self _setDynamicValue: value forKey: key])
+    if (![self _setDynamicValue: value forKey: key] && !setCGObjectProperty(self, value, key))
         [super setValue: value forKey: key];
 }
 
 - valueForKey: (NSString *) key {
     id dynamicValue;
     if ([self _getDynamicValue: &dynamicValue forKey: key])
+        return dynamicValue;
+    if (getCGObjectProperty(self, key, &dynamicValue))
         return dynamicValue;
     if ([key isEqualToString: @"bounds"])
         return [NSValue valueWithRect: NS_EXTRA(CALayer, self)->_bounds];
