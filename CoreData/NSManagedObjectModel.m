@@ -20,17 +20,20 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreData/NSFetchedPropertyDescription.h>
 #import <CoreData/NSFetchRequest.h>
 #import <CoreData/NSManagedObjectModel.h>
+#import <CoreData/NSPersistentStoreCoordinator.h>
 #import <CoreData/NSRelationshipDescription.h>
 
 #import <Foundation/NSBundle.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSFileManager.h>
+#import <Foundation/NSIndexSet.h>
 #import <Foundation/NSKeyedUnarchiver.h>
 #import <Foundation/NSPredicate.h>
 #import <Foundation/NSRaise.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSURL.h>
 #import "NSEntityDescription-Private.h"
+#import "NSManagedObjectContext-Private.h"
 #import "NSManagedObjectModel-Private.h"
 
 @interface NSRelationshipDescription (ModelMergePrivate)
@@ -66,6 +69,18 @@ static NSMutableSet *LiveModels;
     NSSet *names = [NSSet setWithArray:[matches valueForKey:@"name"]];
     if (entityName)
         *entityName = [names count] == 1 ? [names anyObject] : @"";
+#ifdef __BLOCKS__
+    // QUIRK: if several models in use have the class, a block of a context gets the entity in the model of that context. Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2).
+    // Test: tests/coredata-entity-in-block.m
+    NSManagedObjectContext *context = [NSManagedObjectContext _contextOfCurrentBlock];
+    if (context && [matches count] > 1) {
+        NSManagedObjectModel *model = [[context persistentStoreCoordinator] managedObjectModel];
+        NSIndexSet *others = [matches indexesOfObjectsPassingTest:^BOOL(id entity, NSUInteger index, BOOL *stop) {
+            return [entity managedObjectModel] != model;
+        }];
+        [matches removeObjectsAtIndexes:others];
+    }
+#endif
     if ([matches count] == 1)
         return [matches lastObject];
     NSLog(@"CoreData: error: +[%@ entity] %@", managedClass, [matches count] == 0
