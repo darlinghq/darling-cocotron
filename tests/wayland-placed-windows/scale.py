@@ -29,7 +29,8 @@ def main():
             for tag in "BEFORE", "WINDOW":
                 words = re.search("^%s %s (.*)" % (tag, name), text, re.M).group(1).split()
                 found.append({k: float(v) for k, v in zip(words[::2], words[1::2])})
-            buffers = [tuple(map(int, b)) for b in re.findall(r"create_buffer\(new id wl_buffer[@#]\d+, 0, (\d+), (\d+),", text)]
+            buffers = [tuple(map(int, b)) for b in re.findall(r"(?:create_buffer\(new id wl_buffer[@#]\d+, 0|zwp_linux_buffer_params_v1[@#]\d+\.create(?:_immed)?\("
+                                                     r"(?:new id wl_buffer[@#]\d+, )?)(?:, )?(\d+), (\d+),", text)]
             return found[0], found[1], buffers
 
         def answers(state, scale, what):
