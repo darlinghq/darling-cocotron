@@ -105,6 +105,7 @@ static uint64_t nowNs(void)
 typedef struct {
 	CGEventType type;
 	int64_t detail;
+	CGEventFlags modifiers;
 	uint64_t until;
 } SeenEvent;
 
@@ -464,6 +465,13 @@ static void armWatchdogLocked(void);
 
 // A string is typed with whatever key the window system can give it.
 #define kAnyDetail -1
+// The key code of a change of the flags that the window system named no key for.
+#define kNoKey 0xFFFF
+
+static CGEventFlags modifiersOfEvent(CGEventRef event)
+{
+	return CGEventGetFlags(event) & (kCGEventFlagMaskShift | kCGEventFlagMaskControl | kCGEventFlagMaskAlternate | kCGEventFlagMaskCommand);
+}
 
 static int64_t detailOfEvent(CGEventRef event, CGEventType* type)
 {
@@ -488,6 +496,7 @@ static void noteSeenLocked(CGEventTap* tap, CGEventRef event)
 	seen->detail = detailOfEvent(event, &seen->type);
 	if (_CGSEventHasSetString(event))
 		seen->detail = kAnyDetail;
+	seen->modifiers = modifiersOfEvent(event);
 	seen->until = tap->_seenUntil = nowNs() + NSEC_PER_SEC;
 }
 
@@ -508,7 +517,12 @@ static BOOL takeSeenLocked(CGEventTap* tap, CGEventRef event)
 	for (uint32_t i = 0; i < kSeenEvents; i++) // the oldest one first
 	{
 		SeenEvent* seen = &tap->_seen[(tap->_seenCount + i) % kSeenEvents];
-		if (seen->until > now && seen->type == type && (seen->detail == detail || seen->detail == kAnyDetail))
+		if (seen->until <= now || seen->type != type)
+			continue;
+		// With an input method the modifiers can come back before their key, which follows as an event of its own.
+		if (type == kCGEventFlagsChanged && detail == kNoKey && seen->modifiers == modifiersOfEvent(event))
+			return YES;
+		if (seen->detail == detail || seen->detail == kAnyDetail)
 		{
 			seen->until = 0;
 			return YES;
