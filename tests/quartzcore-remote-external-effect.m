@@ -20,6 +20,11 @@ int main(void)
 		}
 #endif
 		Class cls = NSClassFromString(@"CARemoteExternalEffect");
+		if (![NSStringFromClass([cls superclass]) isEqualToString:@"CARemoteEffect"] ||
+			[[cls superclass] superclass] != [NSObject class]) {
+			fprintf(stderr, "FAIL: CARemoteExternalEffect is not a CARemoteEffect\n");
+			failures++;
+		}
 		if (!cls || ![cls isSubclassOfClass:[NSObject class]]) {
 			fprintf(stderr, "FAIL: NSClassFromString(CARemoteExternalEffect) invalid\n");
 			failures++;

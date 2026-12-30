@@ -47,9 +47,15 @@ NSString *const kCAContentsFormatRGBA8ColorRGBA8LinearGlyphMask = @"RGBA8ColorRG
 @implementation CAPortalLayer
 @end
 
-// Private remote effect class. GUESS: NSObject superclass and empty placeholder interface;
-// unimplemented selectors fail loud via the ObjC runtime.
-@interface CARemoteExternalEffect : NSObject
+// Private remote effect classes: empty placeholders, unimplemented selectors fail loud via the ObjC runtime.
+// The superclasses are the ones the runtime reports on macOS 26.7.3 and 27.3.
+@interface CARemoteEffect : NSObject
+@end
+
+@implementation CARemoteEffect
+@end
+
+@interface CARemoteExternalEffect : CARemoteEffect
 @end
 
 @implementation CARemoteExternalEffect
