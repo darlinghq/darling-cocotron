@@ -16,6 +16,7 @@ static int failures;
 @implementation ActiveWindow
 - (BOOL) isKeyWindow { return YES; }
 - (BOOL) isMainWindow { return YES; }
+- (CGFloat) backingScaleFactor { return 1; } // the values below are for one pixel per point
 @end
 @interface ActiveApp : NSApplication
 @end
