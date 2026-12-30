@@ -172,12 +172,31 @@ CGGradientRef CGGradientCreateWithColors(CGColorSpaceRef colorSpace,
     CGFloat *components;
     CGGradientRef gradient;
 
-    if (colorSpace == NULL || colors == NULL)
+    if (colors == NULL)
         return NULL;
 
     count = CFArrayGetCount(colors);
     if (count == 0)
         return NULL;
+
+    if (colorSpace == NULL) {
+        /* Per Apple CoreGraphics docs, NULL space infers the color space from
+         * the colors array (preferring a wider space such as RGB if mixed with
+         * grayscale stops like UIColor.black/white). */
+        for (i = 0; i < count; i++) {
+            CGColorRef color = (CGColorRef)CFArrayGetValueAtIndex(colors, i);
+            if (color == NULL || ![(id) color isKindOfClass: [O2Color class]])
+                continue;
+            CGColorSpaceRef cs = CGColorGetColorSpace(color);
+            if (cs != NULL) {
+                if (colorSpace == NULL ||
+                    CGColorSpaceGetNumberOfComponents(cs) > CGColorSpaceGetNumberOfComponents(colorSpace))
+                    colorSpace = cs;
+            }
+        }
+        if (colorSpace == NULL)
+            return NULL;
+    }
 
     numberOfComponents = CGColorSpaceGetNumberOfComponents(colorSpace) + 1;
     if (numberOfComponents > CGGradientMaximumComponents)
@@ -210,7 +229,14 @@ CGGradientRef CGGradientCreateWithColors(CGColorSpaceRef colorSpace,
         }
 
         checkNumberOfComponents = CGColorGetNumberOfComponents(color);
-        if (checkNumberOfComponents != numberOfComponents) {
+        if (checkNumberOfComponents == 2 && numberOfComponents == 4) {
+            /* Expand grayscale + alpha into RGB + alpha. */
+            const CGFloat *copy = CGColorGetComponents(color);
+            components[(size_t)i * 4 + 0] = copy[0];
+            components[(size_t)i * 4 + 1] = copy[0];
+            components[(size_t)i * 4 + 2] = copy[0];
+            components[(size_t)i * 4 + 3] = copy[1];
+        } else if (checkNumberOfComponents != numberOfComponents) {
             /* Only the component count is compared; a different count is refused, as nothing converts colours. */
             NSLog(@"CGGradientCreateWithColors, colour %ld has %zu components "
                   @"but the gradient's space has %zu, and colour conversion is "
@@ -218,9 +244,7 @@ CGGradientRef CGGradientCreateWithColors(CGColorSpaceRef colorSpace,
                   numberOfComponents);
             free(components);
             return NULL;
-        }
-
-        {
+        } else {
             const CGFloat *copy = CGColorGetComponents(color);
             for (j = 0; j < numberOfComponents; j++)
                 components[(size_t)i * numberOfComponents + j] = copy[j];
