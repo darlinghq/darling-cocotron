@@ -22,8 +22,9 @@ static void compare(CGDirectDisplayID display, const char *what, const char *got
     failures += strcmp(got, expected) != 0;
 }
 
-static void colour(char *text, const void *pixel) {
-    snprintf(text, 8, "%06x", *(const uint32_t *) pixel & 0xffffff);
+// The last pixel of a picture: the upper left quarter of each monitor is black.
+static void colour(char *text, const void *pixels, size_t size) {
+    snprintf(text, 8, "%06x", ((const uint32_t *) pixels)[size / 4 - 1] & 0xffffff);
 }
 
 int main(int argc, char **argv) {
@@ -41,7 +42,7 @@ int main(int argc, char **argv) {
             CGImageRef picture = CGDisplayCreateImage(displays[i]);
             if (picture != NULL) {
                 CFDataRef pixels = CGDataProviderCopyData(CGImageGetDataProvider(picture));
-                colour(image, CFDataGetBytePtr(pixels));
+                colour(image, CFDataGetBytePtr(pixels), CFDataGetLength(pixels));
                 CFRelease(pixels);
                 CGImageRelease(picture);
             }
@@ -53,7 +54,7 @@ int main(int argc, char **argv) {
                 ^(CGDisplayStreamFrameStatus status, uint64_t time, IOSurfaceRef surface, CGDisplayStreamUpdateRef update) {
                     if (status != kCGDisplayStreamFrameStatusFrameComplete)
                         return;
-                    colour(frame, IOSurfaceGetBaseAddress(surface));
+                    colour(frame, IOSurfaceGetBaseAddress(surface), IOSurfaceGetBytesPerRow(surface) * 9 + 16 * 4);
                     dispatch_semaphore_signal(arrived);
                 });
             if (CGDisplayStreamStart(source) == kCGErrorSuccess) {

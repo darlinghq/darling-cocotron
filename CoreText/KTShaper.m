@@ -8,6 +8,7 @@
 #import "KTShaper.h"
 #import "KTCoreTextInternal.h"
 #import "KTFontFeatures.h"
+#import "KTDefaultIgnorables.h"
 #import <Foundation/Foundation.h>
 #include <hb.h>
 #include <hb-ot.h>
@@ -489,8 +490,9 @@ static bool fontCovers(CTFontRef font, const UniChar *text, CFRange cluster) {
     for (CFIndex i = 0; i < cluster.length;) {
         CFIndex units;
         UTF32Char c = codePointAt(text, cluster.location + cluster.length, cluster.location + i, &units);
-        // joiners, variation selectors and tags need no glyph of their own
-        if (!(c == 0x200C || c == 0x200D || (c >= 0xFE00 && c <= 0xFE0F) || (c >= 0xE0000 && c <= 0xE0FFF))) {
+        // default-ignorable characters (joiners, direction marks, variation selectors, tags) need no glyph of their
+        // own, so none of them asks for a fallback font
+        if (!((c <= 0xFFFF && KTIsDefaultIgnorableCharacter((unsigned short) c)) || (c >= 0xE0000 && c <= 0xE0FFF))) {
             CGGlyph glyphs[2] = {0, 0};
             CTFontGetGlyphsForCharacters(font, text + cluster.location + i, glyphs, units);
             if (glyphs[0] == 0)
@@ -572,6 +574,11 @@ bool KTShapeRange(CFStringRef string, CFRange range, CFDictionaryRef attributes,
     if (text == NULL)
         return false;
     CFStringGetCharacters(string, CFRangeMake(textStart, textLength), text);
+    // HarfBuzz does not count the annotation controls among the ignorable characters and would draw the font's
+    // missing glyph for them: it gets one that it hides
+    for (CFIndex i = 0; i < textLength; i++)
+        if (text[i] >= 0xFFF9 && text[i] <= 0xFFFB)
+            text[i] = 0x200B;
 
     // What HarfBuzz does by itself is what CoreText does without being asked: common, contextual and required ligatures,
     // contextual alternates and kerning.
@@ -644,6 +651,9 @@ bool KTShapeRange(CFStringRef string, CFRange range, CFDictionaryRef attributes,
             script = USCRIPT_COMMON;
 
         CTFontRef clusterFont = font;
+        // a cluster of nothing but an ignorable character stays with the stretch before it
+        if (spanFont != NULL && cluster.length == 1 && KTIsDefaultIgnorableCharacter(text[cluster.location]))
+            clusterFont = spanFont;
         bool emoji = c >= 0x1F000;
         if (emoji || !fontCovers(font, text, cluster)) {
             // the fallback found last serves as long as it has the glyphs

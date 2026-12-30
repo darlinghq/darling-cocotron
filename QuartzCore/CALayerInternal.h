@@ -20,6 +20,7 @@
 #import <QuartzCore/CALayer.h>
 #import <QuartzCore/CALayerContext.h>
 #import <QuartzCore/CARenderer.h>
+#import <QuartzCore/CAShapeLayer.h>
 
 @class CAArchiveWriter, CAArchiveReader;
 
@@ -45,6 +46,14 @@ CGRect CALayerContentsRectForGravity(NSString *gravity, CGRect rect, CGSize size
 static inline BOOL CASurfaceChangedSince(IOSurfaceRef surface, uint32_t seed) {
     return IOSurfaceGetSeed(surface) != seed || _IOSurfaceHasPendingGPUWrite(surface);
 }
+@interface CAShapeLayer (CAShapeLayerAnimation)
+// Gives a presentation copy the model's shape properties.
+- (void) _copyShapeValuesTo: (CAShapeLayer *) copy;
+// The presentation copy that -display draws while a shape property is animated, else nil.
+- (void) _setDrawnValues: (CAShapeLayer *) values;
+- (CGRect) _pathExtent;
+@end
+
 #endif /* __ppc__ */
 
 @interface CALayer (Internal)

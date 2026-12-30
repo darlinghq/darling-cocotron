@@ -63,6 +63,22 @@ static CFIndex glyphsOf(CTLineRef line, CGGlyph *glyphs, CGSize *advances)
     return total;
 }
 
+// A character that is only ever invisible asks for no fallback font, also where the font has no glyph for it.
+static void expectNoFallback(NSFont *font, unsigned short c)
+{
+    unichar texts[3][3] = { { c, 'a', 'b' }, { 'a', c, 'b' }, { 'a', 'b', c } };
+    NSString *wanted = [(NSString *) CTFontCopyPostScriptName((CTFontRef) font) autorelease];
+    for (int i = 0; i < 3; i++) {
+        CTLineRef line = lineFor([NSString stringWithCharacters:texts[i] length:3], font);
+        for (id run in (NSArray *) CTLineGetGlyphRuns(line)) {
+            CTFontRef used = CFDictionaryGetValue(CTRunGetAttributes((CTRunRef) run), kCTFontAttributeName);
+            expect([[(NSString *) CTFontCopyPostScriptName(used) autorelease] isEqualToString:wanted],
+                    "uses no fallback font", c);
+        }
+        CFRelease(line);
+    }
+}
+
 int main(void)
 {
     @autoreleasepool {
@@ -76,6 +92,8 @@ int main(void)
 
         for (int f = 0; f < 2; f++) {
             NSFont *font = fonts[f];
+            for (int i = 0; i < (int) (sizeof(deleted) / sizeof(*deleted)); i++)
+                expectNoFallback(font, deleted[i]);
             NSDictionary *attributes = @{ NSFontAttributeName: font };
             CTLineRef plain = lineFor(@"ab", font);
             double width = CTLineGetTypographicBounds(plain, NULL, NULL, NULL);
