@@ -596,10 +596,12 @@ static IOSurfaceRef createSurface(size_t width, size_t height, uint32_t pixelFor
         int result;
         if (CGRectIsEmpty(bounds)) return kCGErrorIllegalArgument;
         bounds = CGSDesktopRect(bounds);
+        uint32_t displays = 0;
+        CGGetOnlineDisplayList(0, NULL, &displays);
         memset(&callbacks, 0, sizeof(callbacks));
         callbacks.frame = receivePipeWireFrame;
         callbacks.error = receivePipeWireError;
-        result = darling_screen_capture_open((int32_t) bounds.origin.x, (int32_t) bounds.origin.y, (uint32_t) bounds.size.width, (uint32_t) bounds.size.height, _showCursor, darling_screen_capture_supports_hdr() ? 1 : 0, &callbacks, self, &_capture);
+        result = darling_screen_capture_open_display((int32_t) bounds.origin.x, (int32_t) bounds.origin.y, (uint32_t) bounds.size.width, (uint32_t) bounds.size.height, displays <= 1, _showCursor, darling_screen_capture_supports_hdr() ? 1 : 0, &callbacks, self, &_capture);
         if (result != 0) return kCGErrorFailure;
         result = darling_screen_capture_start(_capture, 1);
         if (result != 0) { darling_screen_capture_close(_capture); _capture = NULL; return kCGErrorFailure; }
