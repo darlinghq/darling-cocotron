@@ -1053,8 +1053,15 @@ static const CGFloat kTitleStripHeight = 22;
         } else if ((_role == CGSWaylandRoleSubsurface) != (wanted != nil)) {
             [self orderWindow: kCGSOrderOut relativeTo: nil];
         } else if (_role == CGSWaylandRoleToplevel) {
-            // Not attached (it lies outside its owner): related to it instead.
+            // Not attached (it lies outside its owner): related to it instead. A compositor without KWin's shell puts a window
+            // that is shown over all others, also over one that becomes its child then: that one is mapped again, over it.
+            CGSWindowWayland *before = _levelParent;
             [self updateLevelParent];
+            if (_shown && _levelParent != nil && _levelParent != before && _levelParent->_rawShownOrder > _rawShownOrder &&
+                _waylandConnection->_plasmaShell == NULL && [self withContentsFunction: noContentsAction context: NULL]) {
+                [self orderWindow: kCGSOrderOut relativeTo: nil];
+                [self orderWindow: kCGSOrderIn relativeTo: nil];
+            }
             [_waylandConnection flush];
         }
     }
@@ -3180,7 +3187,7 @@ static const CGFloat kTitleStripHeight = 22;
     if (!_ui)
         return kCGErrorNotImplemented;
     _uiMinimizeWaits = NO;
-    if (_uiMinimized && [_waylandConnection requestActivationOfWindow: self])
+    if (_uiMinimized && [_waylandConnection requestRestoreOfWindow: self])
         [self endMinimized];
     return kCGSErrorSuccess;
 }

@@ -141,6 +141,7 @@ typedef enum {
     // The request for activation that waits for its token, and the window it is for (retained).
     struct wl_proxy *_activationToken;
     CGSWindowWayland *_activationWindow;
+    BOOL _activationRestores; // the window is minimized, and nothing else would show it again
     // The token for another process that -copyActivationToken waits for, once it is there.
     NSString *_givenActivationToken;
     struct wl_proxy *_registry;
@@ -328,9 +329,12 @@ typedef enum {
 // because compositors refuse requests that cannot be tied to user input. The requester is the window the token names as the
 // one that asks (xdg-activation set_surface), nil for none: GUESS: the protocol allows no surface, and some compositors refuse
 // that. The variant without a requester picks one: a shown window other than the one to activate. Returns whether a
-// request was made; one is not while another waits for its token, and then nothing was asked.
+// request was made. While another one waits for its token, the token goes to the window asked for last (NO if the one that waits
+// is to restore a minimized window; nothing was asked then).
 - (BOOL) requestActivationOfWindow: (CGSWindowWayland *) window from: (CGSWindowWayland *) requester;
 - (BOOL) requestActivationOfWindow: (CGSWindowWayland *) window;
+// The same for a minimized window; NO while another request waits, as the window stays minimized then.
+- (BOOL) requestRestoreOfWindow: (CGSWindowWayland *) window;
 - (void) cancelActivationRequest;
 - (void) activationTokenDone: (const char *) token;
 - (void) commitActivationToken: (struct wl_proxy *) token forSurface: (struct wl_proxy *) surface;
