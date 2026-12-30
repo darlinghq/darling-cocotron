@@ -462,6 +462,9 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         // Set by the private -setInspectorBar:; nil by default.
         id _inspectorBar;
         BOOL _titlebarHandlesDoubleClickWhenTransparent;
+        // Set by the private -setTitlebarHeight: / -setStandardWindowButtonGroupOffset: (SPI).
+        CGFloat _titlebarHeight;
+        NSPoint _standardWindowButtonGroupOffset;
     NS_EXTRA_IVARS_END(NSWindow)
 }
 
